@@ -894,6 +894,209 @@ for (const [how, called, morning] of [
     expect(c.store['owed:t2']).toEqual(open(rows[1] as Kept, OTHER_ASKING))
   })
 
+// ---- A hook cut after a batch's dialog closed: each row is read by its own question (#4644) ----
+
+const TICK_2 = 'Making report 2 faster (Recommended)'
+const IDS = ['t1', 't2', 't3'] as const
+type Rows = Record<(typeof IDS)[number], Row>
+const HANDED_INPUT = 'exactly this input:'
+const BIGGER_TOO = 'Build the bigger version too'
+const STOP = 'Stop at what was built'
+
+/**
+ * A night of three rows whose batch Dan answered by ticking the second, run through the tool and
+ * the hook: the batch as the tool kept it and as the hook kept it once ended, the call, what the
+ * dialog answered, and each row as the store held it before the dialog, while it was open and
+ * after the hook wrote his answer.
+ */
+const batchAnswered = async ($: T$, on: Parameters<typeof treeWorld>[1]) => {
+  const w = await night($, on, 3)
+  const state: { kept?: unknown; ended?: unknown } = {}
+  w.ctl.stateWritten = { key: 'owedBatch', change: v => (state.kept = v) }
+  const call = callIn(said(await batched($, { bigger: ['t2'], why: WHY })))
+  const rows = () => Object.fromEntries(IDS.map(id => [id, JSON.parse(JSON.stringify(rowAt(w, id))) as Row])) as Rows
+  const before = rows()
+  let during = before
+  w.ctl.whileOpen = () => {
+    during = rows()
+    w.ctl.whileOpen = undefined
+  }
+  w.ctl.stateWritten = { key: 'owedBatchEnded', change: v => (state.ended = v) }
+  w.ctl.answer = TICK_2
+  await ask($, call)
+  w.ctl.stateWritten = undefined
+  const asked = String(call.questions[0]?.question)
+  return { w, call, asked, before, during, after: rows(), kept: state.kept, ended: state.ended, dialog: { result: { questions: call.questions, answers: { [asked]: TICK_2 } as Record<string, unknown> } } }
+}
+const storeOf = (rows: Partial<Rows>) => Object.fromEntries(Object.entries(rows).map(([id, row]) => [`owed:${id}`, row]))
+type Cut = ReturnType<typeof engine>
+const cutAfter = async (c: Cut, input: object, settled: unknown, kind = 'timeout') => {
+  const r = (await catchOf(owedFeature as never)(c.$, { tool: 'AskUserQuestion', tool_use_id: 'q1', ...input }, cutNext(true, settled, kind))) as R
+  return { r, told: (r.context ?? []).join(' ') }
+}
+/** The same batch's question as the second question of a morning picker, and what that dialog answered. */
+const inMorning = (x: Awaited<ReturnType<typeof batchAnswered>>) => {
+  const other = { question: 'Run it now?', header: 'Held', multiSelect: false, options: [{ label: '4.1 Run it now', description: 'Runs the held command.' }, { label: 'None: leave it', description: 'Nothing runs.' }] }
+  const morning = { questions: [other, x.call.questions[0]], metadata: { source: 'scope-modes-morning:m1', parts: ['scope-modes-morning:m1', `${OWED_SOURCE}:b1`] } }
+  return { morning, dialog: { result: { questions: morning.questions, answers: { [other.question]: 'None: leave it', [x.asked]: TICK_2 } } } }
+}
+const handedIn = (told: string): unknown => JSON.parse(told.slice(told.lastIndexOf(HANDED_INPUT) + HANDED_INPUT.length))
+const failures = (c: Cut) => c.logs.filter(l => l.startsWith(FAILED))
+const unanswered = (c: Cut) => c.events().filter(l => l.kind === 'owed-unanswered')
+const answered = (c: Cut) => c.decisions().map(l => [l.kind, l.owed, l.chose])
+
+test("a hook cut after a batch with some rows recorded names the rows that hold Dan's answer and those that do not, and hands back a call that asks again for the rest only (#4644)", KIT_SCOPE_LIVE, async ($, on) => {
+  const x = await batchAnswered($, on)
+  expect(x.during.t3.asking).toMatchObject({ session: 's1' })
+  const c = engine(storeOf({ t1: x.after.t1, t2: x.after.t2, t3: x.during.t3 }), { owedBatch: x.kept })
+  const { r, told } = await cutAfter(c, x.call, x.dialog)
+  expect(r.result).toEqual(x.dialog.result)
+  expect(failures(c)).toEqual([expect.stringContaining(`${FAILED}record Dan's answers to batch b1 (it ran out of time), so his answer is recorded for t1 and t2 but not for t3, and the decisions.jsonl lines for t1 and t2, which were missing, are now written;`)])
+  expect(told).toContain(`Dan chose ${BIGGER_TOO} for Making report 2 faster`)
+  expect(told).toContain('The other 1 is kept as built. Recorded on t1 and t2.')
+  expect(told).toContain(`Start nothing on the strength of his answer for t3 (Making report 3 faster). Tell Dan so in one line, then ask him again for that row only: call ${BATCH} again`)
+  expect(told).not.toContain('with the same call')
+  expect(handedIn(told)).toEqual({ bigger: [], why: WHY })
+  // Nothing is recorded from the dialog's result: the row without an answer is left without one.
+  expect(c.store['owed:t3']).toEqual(x.before.t3)
+  expect(c.store['owed:t1']).toEqual(x.after.t1)
+  expect(c.store['owed:t2']).toEqual(x.after.t2)
+  expect(unanswered(c)).toMatchObject([{ batch: 'b1', owed: ['t3'], why: 'hook-cut' }])
+  expect(answered(c)).toEqual([['owed-answered', 't1', 'keep'], ['owed-answered', 't2', 'bigger']])
+
+  const two = engine(storeOf({ t1: x.after.t1, t2: x.during.t2, t3: x.during.t3 }), { owedBatch: x.kept })
+  const rest = await cutAfter(two, x.call, x.dialog)
+  expect(rest.told).toContain('Dan kept it as built: no bigger version is built. Recorded on t1.')
+  expect(rest.told).toContain(`Start nothing on the strength of his answer for t2 (Making report 2 faster) and t3 (Making report 3 faster). Tell Dan so in one line, then ask him again for those rows only: call ${BATCH} again`)
+  expect(handedIn(rest.told)).toEqual({ bigger: ['t2'], why: WHY })
+  expect(answered(two)).toEqual([['owed-answered', 't1', 'keep']])
+
+  // The call handed back, sent to the tool where one row is still owed, words that row alone.
+  x.w.store['owed:t3'] = x.before.t3
+  const again = await batched($, handedIn(told) as object, 'b2')
+  expect(again.deny).toBeUndefined()
+  expect(labelsOf(callIn(said(again)))).toEqual(['None: keep it as built (Recommended)', 'Making report 3 faster'])
+})
+
+test('a hook cut after a batch with no row recorded says so of every row, and asks again with the same call while the batch is kept and through the tool once it is ended (#4644)', KIT_SCOPE_LIVE, async ($, on) => {
+  const x = await batchAnswered($, on)
+  const c = engine(storeOf(x.during), { owedBatch: x.kept })
+  const { r, told } = await cutAfter(c, x.call, x.dialog)
+  expect(r.result).toEqual(x.dialog.result)
+  expect(failures(c)).toEqual([expect.stringContaining(`${FAILED}record Dan's answers to batch b1 (it ran out of time), so his answer is not recorded for any of its 3 rows`)])
+  expect(told).toContain('Start nothing on the strength of this answer. Tell Dan so in one line, then ask him again with the same call.')
+  expect(told).not.toContain('Recorded on')
+  for (const id of IDS) expect(c.store[`owed:${id}`]).toEqual(x.before[id])
+  expect(unanswered(c)).toMatchObject([{ batch: 'b1', owed: ['t1', 't2', 't3'], why: 'hook-cut' }])
+  expect(answered(c)).toEqual([])
+
+  // The hook keeps the batch it ended, so a cut after that still finds its rows.
+  expect(x.ended).toMatchObject({ id: 'b1', session: 's1' })
+  const ended = engine(storeOf(x.before), { owedBatchEnded: x.ended })
+  const after = await cutAfter(ended, x.call, x.dialog)
+  expect(failures(ended)).toEqual([expect.stringContaining(`${FAILED}record Dan's answers to batch b1 (it ran out of time), so his answer is not recorded for any of its 3 rows`)])
+  expect(after.told).not.toContain('with the same call')
+  expect(after.told).toContain(`Start nothing on the strength of his answer for t1 (Making the report page faster), t2 (Making report 2 faster) and t3 (Making report 3 faster). Tell Dan so in one line, then ask him again for those rows only: call ${BATCH} again`)
+  expect(handedIn(after.told)).toEqual({ bigger: ['t2'], why: WHY })
+})
+
+test("a hook cut after a batch with every row recorded says each answer stands, writes the decisions lines the cut left out once, and asks nothing again (#4644)", KIT_SCOPE_LIVE, async ($, on) => {
+  const x = await batchAnswered($, on)
+  expect(x.ended).toMatchObject({ id: 'b1', session: 's1' })
+  for (const state of [{ owedBatch: x.kept }, { owedBatchEnded: x.ended }]) {
+    const c = engine(storeOf(x.after), state)
+    const { r, told } = await cutAfter(c, x.call, x.dialog, 'error')
+    expect(r.result).toEqual(x.dialog.result)
+    expect(failures(c)).toEqual([
+      expect.stringContaining(`${FAILED}finish answering after Dan's answers to batch b1 (it failed), so his answer for each of its 3 rows stands in the guard's store, and the decisions.jsonl lines for t1, t2 and t3, which were missing, are now written`),
+    ])
+    expect(told).toContain(`Dan chose ${BIGGER_TOO} for Making report 2 faster`)
+    expect(told).toContain('The other 2 are kept as built. Recorded on t1, t2 and t3.')
+    for (const never of ['Start nothing', 'ask him again', 'not recorded', HANDED_INPUT]) expect(told).not.toContain(never)
+    expect(answered(c)).toEqual([['owed-answered', 't1', 'keep'], ['owed-answered', 't2', 'bigger'], ['owed-answered', 't3', 'keep']])
+    expect(unanswered(c)).toEqual([])
+    for (const id of IDS) expect(c.store[`owed:${id}`]).toEqual(x.after[id])
+    const again = await cutAfter(c, x.call, x.dialog, 'error')
+    expect(again.told).toContain('so his answer for each of its 3 rows was recorded before that')
+    expect(c.decisions()).toHaveLength(3)
+  }
+})
+
+test("a hook cut after the morning picker that holds a batch's question closed says which rows hold Dan's answer, and hands back the guard's question to ask by itself (#4644)", KIT_SCOPE_LIVE, async ($, on) => {
+  const x = await batchAnswered($, on)
+  const { morning, dialog } = inMorning(x)
+
+  const some = engine(storeOf({ t1: x.after.t1, t2: x.after.t2, t3: x.during.t3 }), { owedBatch: x.kept })
+  const part = await cutAfter(some, morning, dialog)
+  expect(part.r.result).toEqual(dialog.result)
+  expect(failures(some)).toEqual([expect.stringContaining(`${FAILED}record Dan's answers to batch b1 (it ran out of time), so his answer is recorded for t1 and t2 but not for t3, and the decisions.jsonl lines for t1 and t2, which were missing, are now written;`)])
+  expect(part.told).toContain('Recorded on t1 and t2.')
+  expect(part.told).toContain(`Start nothing on the strength of his answer for t3 (Making report 3 faster). Tell Dan so in one line, then ask him again for that row only: call ${BATCH} again`)
+  expect(handedIn(part.told)).toEqual({ bigger: [], why: WHY })
+  expect(some.store['owed:t3']).toEqual(x.before.t3)
+
+  // The morning picker is asked once, so with no row recorded the guard's question is handed back alone.
+  const none = engine(storeOf(x.during), { owedBatch: x.kept })
+  const asks = await cutAfter(none, morning, dialog)
+  expect(failures(none)).toEqual([expect.stringContaining('so his answer is not recorded for any of its 3 rows')])
+  expect(asks.told).not.toContain('with the same call')
+  expect(asks.told).toContain(`Start nothing on the strength of this answer. Tell Dan so in one line, then ask him the guard's question by itself: AskUserQuestion with ${HANDED_INPUT}`)
+  expect(handedIn(asks.told)).toEqual(x.call)
+  for (const id of IDS) expect(none.store[`owed:${id}`]).toEqual(x.before[id])
+
+  const all = engine(storeOf(x.after), { owedBatchEnded: x.ended })
+  const stands = await cutAfter(all, morning, dialog)
+  expect(stands.told).toContain('Recorded on t1, t2 and t3.')
+  expect(stands.told).not.toContain('Start nothing')
+  expect(unanswered(all)).toEqual([])
+})
+
+test('a hook cut after a morning picker whose batch the guard no longer keeps, or after a call whose batch could not be read, says his answer is not known to be recorded and never hands back the same call (#4644)', KIT_SCOPE_LIVE, async ($, on) => {
+  const x = await batchAnswered($, on)
+  const { morning, dialog } = inMorning(x)
+  const toTool = `Start nothing on the strength of this answer. Tell Dan so in one line, then call ${BATCH} again and ask with the input it hands back, which leaves out every question that holds an answer of his.`
+
+  const gone = engine(storeOf(x.after), {})
+  const lost = await cutAfter(gone, morning, dialog)
+  expect(lost.r.result).toEqual(dialog.result)
+  expect(failures(gone)).toEqual([expect.stringContaining(`${FAILED}record Dan's answer on b1 (it ran out of time), so whether his answer is recorded is not known: the guard holds no question under that id and keeps no batch under it now;`)])
+  expect(lost.told).toContain(toTool)
+  expect(lost.told).not.toContain('with the same call')
+
+  const c = engine(storeOf(x.during), { owedBatch: x.kept })
+  ;(c.$.state as { get: unknown }).get = async () => Promise.reject(new Error('the state could not be read'))
+  const unread = await cutAfter(c, x.call, x.dialog)
+  expect(failures(c)).toEqual([
+    expect.stringContaining(`${FAILED}read the batch on b1 (the state could not be read), so whether it names a batch is not known`),
+    expect.stringContaining(`${FAILED}record Dan's answer on b1 (it ran out of time), so whether his answer is recorded is not known: the guard holds no question under that id;`),
+  ])
+  expect(unread.told).toContain(toTool)
+  expect(unread.told).not.toContain('with the same call')
+  for (const id of IDS) expect((c.store[`owed:${id}`] as Row).answer).toBeUndefined()
+})
+
+test('a row whose stored answer is not the one this dialog gave is named with both answers, and one the store holds no question for is never counted as recorded (#4644)', KIT_SCOPE_LIVE, async ($, on) => {
+  const x = await batchAnswered($, on)
+  const elsewhere = { ...x.after.t1, answer: { ...x.after.t1.answer, chose: 'bigger', session: 's2' } }
+  const c = engine(storeOf({ t1: elsewhere, t2: x.after.t2 }), { owedBatch: x.kept })
+  const { told } = await cutAfter(c, x.call, x.dialog)
+  expect(failures(c)).toEqual([
+    expect.stringContaining(
+      `${FAILED}record Dan's answers to batch b1 (it ran out of time, and the store already held ${BIGGER_TOO} for t1, where this dialog answered ${STOP}), so his answer is recorded for t2, t1 holds another answer than this dialog gave, the store holds no question the guard can read under t3, and the decisions.jsonl line for t2, which was missing, is now written;`,
+    ),
+  ])
+  expect(told).toContain('Recorded on t2.')
+  expect(told).not.toContain('Recorded on t1')
+  expect(told).toContain(`The store holds ${BIGGER_TOO} for t1 (Making the report page faster), and this dialog answered ${STOP}. Start nothing on the strength of this dialog's answer for t1. Tell Dan both answers in one line, and do what he then says.`)
+  expect(told).toContain(`Start nothing on the strength of his answer for t3 (Making report 3 faster). Tell Dan so in one line, then ask him again for that row only: call ${BATCH} again`)
+  expect(handedIn(told)).toEqual({ bigger: [], why: WHY })
+  expect(c.errors().filter(l => l.doing === "record Dan's answers to batch b1")).toMatchObject([{ error: `it ran out of time, and the store already held ${BIGGER_TOO} for t1, where this dialog answered ${STOP}` }])
+  // A line is written only for the row whose stored answer this dialog gave.
+  expect(answered(c)).toEqual([['owed-answered', 't2', 'bigger']])
+  expect(c.store['owed:t1']).toEqual(elsewhere)
+  expect(unanswered(c)).toMatchObject([{ batch: 'b1', owed: ['t3'], why: 'hook-cut' }])
+})
+
 test("rule 5: a batch row's answer refused because another is already stored is written to the errors file with the answer that was refused, and the row holds no record of an open dialog afterwards", KIT_SCOPE_LIVE, async ($, on) => {
   const w = await night($, on, 2)
   const call = callIn(said(await batched($, { bigger: [], why: WHY })))

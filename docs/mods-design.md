@@ -11290,6 +11290,20 @@ twice. Since #4582 the batch's dialog counts as a dialog on each of its rows: a 
 asked in another session is left out of the batch, and each row holds this session's record while the
 dialog is open ("One dialog on a question or an offer at a time", below).
 
+Since #4644 a hook cut after a batch's dialog closed answers row by row (`unfinishedBatch` in
+`hooks/owed.ts`), asked alone or inside the morning picker. Until then the catch read the store
+under the batch's id, found nothing and said his answer was not recorded, whatever rows held one,
+and said nothing at all for a batch in the morning picker. Now it reads each row's own question,
+and a row counts as holding his answer only where that question holds one in the store: nothing is
+recorded from the dialog's result, which is read only to tell a stored answer this dialog gave from
+another, named with both. The session is told which rows hold his answer and which do not, and a
+decisions line a stored answer lacks is written. With no row recorded and the batch still kept it
+asks again with the same call (in the morning picker, which is asked once, with the guard's
+question handed back to ask by itself). Otherwise it hands back the batch tool's input for the rows
+without an answer, and the tool, which reads the store itself, words only questions that still hold
+none. The hook keeps the batch it ended under a second state key (`owedBatchEnded`), so a cut that
+lands once the batch is ended still finds its rows.
+
 ### One dialog on a question or an offer at a time (#4582), built 2026-12-07
 
 Dan was shown the same guard question in two sessions 4 times between 2026-12-03 and 2026-12-06,
