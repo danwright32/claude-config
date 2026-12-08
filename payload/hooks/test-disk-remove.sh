@@ -1354,7 +1354,7 @@ check "and the status counts it skipped, nothing removed" "$(eq "$(stf removed) 
 
 # In progress, then stalled, then killed outright: the trash stub waits on the third item, as in 14.
 fresh
-for n in 1 2 3 4 5; do printf 'x\n' > "$H/w/k$n"; item "k$n" fixture trash "$H/w/k$n"; done
+for n in 1 2 3 4 5; do printf 'x\n' > "$H/w/k$n"; item "k$n" fixture trash "$H/w/k$n" 20480; done
 record s1 10; plan "$H/plan" s1 k1 k2 k3 k4 k5
 PIDF="$DC_ROOT/dr.pid"; REL="$DC_ROOT/release"; rm -f "$PIDF" "$REL"
 dc_stub trash "for a in \"\$@\"; do case \"\$a\" in -*) ;; */k3) echo reached > $(printf %q "$PIDF"); n=0; while [ ! -e $(printf %q "$REL") ] && [ \$n -lt $((HANG_S * 10)) ]; do sleep 0.1; n=\$((n + 1)); done; /bin/rm -f \"\$a\" ;; *) /bin/rm -f \"\$a\" ;; esac; done"
@@ -1365,7 +1365,8 @@ drpid="$(readlink "$STATE/remove.lock" 2>/dev/null)"
 status_of
 check "--status while the run is working says running, exit 10" "$([ "$RC" -eq 10 ] && echo ok || echo "exit $RC: $OUT_TEXT")"
 check "and how far it has got" "$(has "$OUT_TEXT" "running: 2 of 5 item(s) done")"
-check "and the item in hand" "$(has "$OUT_TEXT" "now on $H/w/k3")"
+check "and the item in hand, with its size as scanned" "$(has "$OUT_TEXT" "now on $H/w/k3 (20 KB as scanned)")"
+check "and --status prints no shell error" "$([ -z "$(grep -F "syntax error" <<< "$OUT_TEXT")" ] && echo ok || echo "$OUT_TEXT")"
 check "the status file names the run's own pid" "$(eq "$(stf pid)" "$drpid")"
 check "and its verified total so far is the two items done" "$(eq "$(stf kib_trashed)" 24)"
 status_of DISK_CLEAN_NOW="$(( $(date +%s) + 3600 ))"
@@ -1398,6 +1399,22 @@ status_of
 check "--status reads it as stopped, exit 12" "$([ "$RC" -eq 12 ] && echo ok || echo "exit $RC: $OUT_TEXT")"
 check "and says it was stopped by a signal" "$(has "$OUT_TEXT" "stopped by signal TERM")"
 check "the lock was released" "$(gone "$STATE/remove.lock")"
+
+# A rerun of that plan, held at its free space reading, which comes before its first item: the
+# skill reads --status right after starting a rerun, so the stopped run's status must already be gone.
+default_stubs
+rm -f "$PIDF" "$REL"
+dc_stub df "[ -e $(printf %q "$REL") ] || echo reached > $(printf %q "$PIDF"); n=0; while [ ! -e $(printf %q "$REL") ] && [ \$n -lt $((HANG_S * 10)) ]; do sleep 0.1; n=\$((n + 1)); done; printf 'Filesystem 1024-blocks Used Available Capacity Mounted\n/dev/x 100 50 5000 50%% /\n'"
+( dc_run bash "$DR" --plan "$H/plan" > "$DC_ROOT/rerun.out" 2>&1 ) &
+bg=$!
+hang_wait "[ -s \"\$PIDF\" ]"
+status_of
+check "--status on a rerun not yet at its first item says running, exit 10, never the stopped run's answer" \
+  "$([ "$RC" -eq 10 ] && echo ok || echo "exit $RC: $OUT_TEXT")"
+: > "$REL"
+wait "$bg" 2>/dev/null
+default_stubs
+check "and the rerun finishes" "$(eq "$(stf state)" finished)"
 run --status
 check "--status with no plan file is refused with exit 2" "$(eq "$RC" 2)"
 

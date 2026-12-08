@@ -579,7 +579,11 @@ if [ "$MODE" = status ]; then
   verified="verified $(human "$(num_or_0 "$R_kib_removed")") freed and $(human "$(num_or_0 "$R_kib_trashed")") moved to the Trash"
   took="$(dur_words $(( $(num_or_0 "$R_updated_at") - $(num_or_0 "$R_started_at") )))"
   since=$(( NOW - $(num_or_0 "$R_updated_at") ))
-  inhand=""; [ -z "$R_current" ] || inhand="$R_current$(case "$R_current_kib" in ''|*[!0-9]*) ;; *) printf ' (%s as scanned)' "$(human "$R_current_kib")" ;; esac)"
+  # Not a case inside $( ): bash 3.2, the one macOS ships, reads its first ) as the end of the
+  # substitution and prints a syntax error in place of the size.
+  inhand_kib=""
+  case "$R_current_kib" in ''|*[!0-9]*) ;; *) inhand_kib=" ($(human "$R_current_kib") as scanned)" ;; esac
+  inhand=""; [ -z "$R_current" ] || inhand="$R_current$inhand_kib"
   case "$R_state" in
     finished)
       echo "finished: $R_done of $R_total item(s) in $took, exit $R_exit: $counts; $verified. The run's own output names each item."
@@ -699,6 +703,13 @@ if [ -f "$STATE/removals/$PLAN_SID.status" ]; then
   fi
 fi
 
+# This run's status replaces the earlier run's as soon as that has been read, before the settling
+# and the free space reading below, so a --status taken right after starting never answers for it.
+N_REMOVED=0 N_TRASHED=0 N_TRUNCATED=0 N_SKIPPED=0 N_FAILED=0
+K_REMOVED=0 K_TRASHED=0 K_TRUNCATED=0 MARK_FAILED=""
+STATUS="$STATE/removals/$PLAN_SID.status" ST_STATE=running ST_STARTED="$((T0 + SECONDS))"
+write_status
+
 # An earlier run for this scan that was killed or crashed left an INTENT with no OUTCOME. Each is
 # reported and settled now, by whether its target is still there, so it never reads as healthy (L617).
 if [ -f "$LOG" ]; then
@@ -741,10 +752,6 @@ df_mb() { df -Pm "$DF_VOL" </dev/null 2>/dev/null | awk 'NR == 2 && $4 ~ /^[0-9]
 DF_BEFORE="$(df_mb)"
 
 echo "disk-remove: plan $PLAN, scan $PLAN_SID (taken $((AGE / 60)) minute(s) ago), $PLAN_N item(s)."
-N_REMOVED=0 N_TRASHED=0 N_TRUNCATED=0 N_SKIPPED=0 N_FAILED=0
-K_REMOVED=0 K_TRASHED=0 K_TRUNCATED=0 MARK_FAILED=""
-STATUS="$STATE/removals/$PLAN_SID.status" ST_STATE=running ST_STARTED="$((T0 + SECONDS))"
-write_status
 echo "Progress: bash ~/.claude/hooks/lib/disk-remove.sh --status $PLAN"
 
 # The outcome of one item: printed, logged, counted.
