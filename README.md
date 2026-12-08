@@ -17205,7 +17205,9 @@ stays on Dan's Macs. Dan picked the version that publishes itself (claude-config
   the run fails and its reason says which to set. It pushes nothing that validate refuses, nothing
   over a newer published version, no other text under the version already published, and nothing
   while its own file differs from main's copy. A push that lost a race is tried once more from a
-  fresh fetch.
+  fresh fetch. One publish runs at a time: two receives can start it together, so it holds a lock
+  on `publish.lock` beside the record, and a run that finds the lock held leaves the work to the
+  holder, printing and recording nothing.
 - **A Mac with the file but no access** records a skip naming the account and says so once per
   text in the sync's output. The question is `gh api repos/<owner/name> -q .permissions.push`. For
   an account that is not a collaborator GitHub never answers `false`: the repository is private, so

@@ -45,6 +45,7 @@ Environment (each for tests, or a Mac that keeps its tools elsewhere):
   SHARED_SKILL_NOW     the time, as epoch seconds
 """
 import argparse
+import fcntl
 import hashlib
 import json
 import os
@@ -389,14 +390,37 @@ def read_target(state):
 
 
 def publish(args):
-    now = int(os.environ.get("SHARED_SKILL_NOW") or time.time())
-    repo, state = Path(args.repo).resolve(), Path(args.state)
+    """One publish at a time per state folder: two receives can start this at once, and they would
+    share one working copy and one record. A run that finds the lock held leaves everything to the
+    holder. flock is released when the process ends, so a crashed holder leaves no stale lock."""
     remote = os.environ.get("SHARED_SKILL_REMOTE", "")
     base = os.environ.get("SHARED_SKILL_REMOTE_BASE", "")
+    # Refused before the lock, so a suite run writes nothing into a state folder it may not own.
     if not remote and not base and os.environ.get("CLAUDE_SUITE_RUN_ID"):
         print(f"Refusing to publish: this is a test suite run (CLAUDE_SUITE_RUN_ID={os.environ['CLAUDE_SUITE_RUN_ID']}) "
               "and neither SHARED_SKILL_REMOTE nor SHARED_SKILL_REMOTE_BASE is set, so GitHub would be used.")
         return 2
+    state = Path(args.state)
+    try:
+        state.mkdir(parents=True, exist_ok=True)
+        lock = open(state / "publish.lock", "a")
+    except OSError as e:
+        print(f"The {PLUGIN} plugin was not published: its lock and record in {state} could not be written: "
+              f"{type(e).__name__}: {e}.")
+        return 1
+    with lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return 0
+        return publish_locked(args)
+
+
+def publish_locked(args):
+    now = int(os.environ.get("SHARED_SKILL_NOW") or time.time())
+    repo, state = Path(args.repo).resolve(), Path(args.state)
+    remote = os.environ.get("SHARED_SKILL_REMOTE", "")
+    base = os.environ.get("SHARED_SKILL_REMOTE_BASE", "")
     slug = os.environ.get("SHARED_SKILL_SLUG", "") if remote else None
     clone = Path(os.environ.get("SHARED_SKILL_CLONE") or state / "shared-repo")
     old = read_status(state)

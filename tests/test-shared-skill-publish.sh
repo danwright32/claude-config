@@ -198,6 +198,7 @@ mkdir -p "$WORK/state0"; printf 'acme/team-plugins\n' > "$WORK/state0/target"
 out="$(SHARED_SKILL_GH="$STUBS/gh" SHARED_SKILL_CLAUDE="$STUBS/claude" python3 "$PUBLISH" publish --repo "$cfg0" --state "$WORK/state0" 2>&1)"; rc=$?
 check "under a suite run, a publish with no remote set refuses instead of using the real one" \
   test "$rc" -ne 0 -a -n "$(grep -F 'test suite' <<< "$out")"
+check "and writes nothing into the state folder, not even its lock" test ! -e "$WORK/state0/publish.lock" -a ! -e "$WORK/state0/status"
 [ "$rc" -ne 0 ] || say_out "$out"
 
 # ==== R1: the real skill builds into a copy that names nothing it must not ====
@@ -393,6 +394,28 @@ printf 'not a repository\n' > "$WORK/state-t2-target"; mkdir -p "$WORK/state-t2"
 out="$(publish_target "$cfg_t" "$WORK/state-t2")"; rc=$?
 check "a target file that is not owner/name is a failure naming the file" \
   test "$rc" -eq 1 -a "$(status_of "$WORK/state-t2" outcome)" = failed -a -n "$(grep -F 'target' <<< "$(status_of "$WORK/state-t2" reason)")"
+
+# ==== two publishes never overlap: a run that finds another holding the lock does nothing ====
+# Two receives (the watch daemon's and a manual sync) can start the publisher at once, and both
+# would share one working copy and one record.
+cfg_l="$(make_config mac-l)"; shared_l="$(make_shared shared-l)"; st_l="$WORK/state-l"; mkdir -p "$st_l"
+headl="$(shared_head "$shared_l")"; : > "$WORK/gh-l.log"
+python3 -c 'import fcntl, sys, time
+f = open(sys.argv[1], "a"); fcntl.flock(f, fcntl.LOCK_EX); open(sys.argv[2], "w").close(); time.sleep(120)' \
+  "$st_l/publish.lock" "$WORK/lock-held" &
+holder=$!
+for _ in $(seq 1 300); do [ -e "$WORK/lock-held" ] && break; sleep 0.1; done
+check "lock: the test's holder took the lock" test -e "$WORK/lock-held"
+out="$(GH_LOG="$WORK/gh-l.log" publish "$cfg_l" "$st_l" "$shared_l")"; rc=$?
+kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+check "lock held by another run: exits 0 and prints nothing" test "$rc" -eq 0 -a -z "$out"
+check "lock held by another run: writes no record" test ! -e "$st_l/status"
+check "lock held by another run: the shared repository is unchanged and GitHub is asked nothing" \
+  test "$(shared_head "$shared_l")" = "$headl" -a ! -s "$WORK/gh-l.log"
+[ -z "$out" ] || say_out "$out"
+out="$(GH_LOG="$WORK/gh-l.log" publish "$cfg_l" "$st_l" "$shared_l")"; rc=$?
+check "lock released: the next run publishes" \
+  test "$rc" -eq 0 -a "$(status_of "$st_l" outcome)" = ok -a "$(shared_head "$shared_l")" != "$headl"
 
 # ==== the Mac that cannot push skips, with its reason, never silently ====
 cfg_n="$(make_config mac-n)"; shared_n="$(make_shared shared-n)"; st_n="$WORK/state-n"
