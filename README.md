@@ -714,13 +714,54 @@ can rely on, and `tests/test-memory-backup.sh` holds it to that.
   pass: a long random value (32 or more hex characters, or 24 or more with both cases and a digit)
   is held when the label nearest before it in its sentence is a secret word (token, key, password,
   hardcoded, pass, auth), and passes when that label names an id, a hash or a version, when the
-  sentence calls it public, or when nothing labels it. Measured on this Mac's 2,655 notes on
-  2026-12-08, that found the 6 keys a reader picked out and none of the 121 labeled ids; the
+  sentence calls it public, or when nothing labels it. A value that splits at its underscores
+  into four or more parts of at most 12 characters, two or more of them plain words of 3 or more
+  letters, is a variable's name and passes too. Measured
+  on the work MacBook's notes on 2026-12-08, that finds 5 keys and none of the 121 labeled ids; the
   unlabeled values there were ids too, which is why an unlabeled value passes.
+- **A short key a note names** (#4688): a value is also a key, at any length from 6 characters,
+  when the note names it as a secret: a link part (`?key=`, `&token=`), a `NAME=value` line whose
+  name holds KEY, TOKEN, SECRET, PASSWORD, PASSWD, PWD, PASS or CREDENTIAL, a JSON or YAML field
+  under any of those names (PASS only as a word of its own, so not `bypass`) with a quoted value
+  anywhere or as a YAML line that is only `name: value`, or an Authorization header. A
+  placeholder (`$VAR`, `${...}`, `$(...)`, `{{...}}`, `%VAR%`, a name in brackets such as
+  `<your-key>`, text cut off with `...` at either end, a pattern ending in `.*` or `:*`), a link or
+  dotted plain words (`process.env.TOKEN`; a JWT's random parts are a key), text with spaces,
+  plain words or a camelCase name, a bare `name: value,` line (code, not YAML), and a name with
+  PUBLIC, PUBLISHABLE or ANON as a word of its own (not `CANONICAL`) pass.
+  Measured on the work MacBook's notes on 2026-12-08, it holds one value, a real password, and
+  passes every placeholder, reference, line of code and made up test value there; a passphrase of
+  plain lowercase words would pass too. An all capitals placeholder joined by hyphens or
+  underscores (`KEY-IN-1PASSWORD`: two or more parts of letters, each with at most one digit before
+  them) is plain words and passes; a part of digits, or with a digit inside it, is a key's, and so
+  is a run whose parts all have one length of 4 or more, the shape of a license key (#4698).
+- **Every copy of a held key** (#4698): once a value is held, every other place it is written is
+  held with it, in any note read in the same run, on its own or inside a longer run of characters
+  (a command, a link), labeled `copy of` and the original's label. A value under 6 characters is
+  not searched for, since it would match inside ordinary words, and a value of digits alone is a
+  copy only as a whole number, never inside a longer one. A pass reads only the notes that
+  changed, so a copy in a note already backed up is found by the sweep, which reads every note.
+- **A removed key is remembered** (#4698): `--strip` writes a salted SHA-256 digest of each value
+  of 6 or more characters it removes to `~/.claude/state/memory-backup/removed`, one per line,
+  before it changes the first note. The salt is 16 random bytes in `removed.salt` beside it. Both
+  files are readable by this user alone and neither ever holds a value. Every pass, sweep and
+  rebuild then holds a note one of those values is written in again, labeled
+  `copy of a removed key`, whatever is written beside it, until both files are deleted, which is
+  how to forget them. A fingerprint file that cannot be read, holds a line that is not a digest,
+  or has lost its salt fails the pass rather than reading as empty. The limits: a note is cut at
+  white space, quotes, brackets, commas, semicolons and equals signs, and each piece of 6 or more
+  characters is checked as it stands and without the punctuation at its ends, so a removed value
+  written inside a longer piece (after `user:` in a link, or joined to more text by `&` or `/`) is
+  not seen, and neither is one that itself holds a character the note is cut at. A removed value
+  is remembered without the punctuation at its own ends only when what is left would itself be
+  held as a value, so after `password!` is removed the word `password` stays free to use, and
+  `password!.` with a full stop after it is not seen. Each Mac remembers only what its own strip
+  removed.
 - **Taking keys out:** `./claude-sync memory-secrets-sweep` lists every key in the notes on disk by
   note, line and label, never the value: the key check's own and what gitleaks flags, which it
-  reads from a scratch copy of the memory folders alone. With `--strip` it replaces each with
-  `<secret removed YYYY-MM-DD>`, adds it to `~/.claude/state/memory-backup/rotate` before it
+  reads from a scratch copy of the memory folders alone. With `--strip` it replaces each, and every
+  copy of it, with `<secret removed YYYY-MM-DD>`, adds it to
+  `~/.claude/state/memory-backup/rotate` before it
   changes the first note, and `stuck` asks for each one to be rotated until that file is deleted.
   A key gitleaks found but could not place on one line (spread over lines, or decoded) is listed
   for a hand edit and the strip exits 1. `./claude-sync memory-backup-rebuild`
@@ -833,9 +874,12 @@ No conversation text. `hooks/limit-messages.py` writes it from the StopFailure a
 hooks, and its header holds where a limit message can be seen and why.
 
 A normal run prints nothing, awake or asleep, and records the same either way. A run that fails (a
-payload that is not a JSON object, a record it cannot write, anything else) keeps the failure in
-`failures.jsonl` beside the record, which `days` reports. While Dan is awake it also prints one
-plain line saying what failed and exits 1. While the Mac is asleep it prints nothing and leaves the
+payload that is not a JSON object, a transcript it cannot read, a record it cannot write, anything
+else) keeps the failure in `failures.jsonl` beside the record, which `days` reports. While Dan is
+awake it also prints one plain line saying what failed and exits 1. The line names the step that
+failed: a transcript that cannot be read is named as that transcript, never as the record folder,
+and the transcript is read first, so when both fail the transcript is the one named. A transcript
+not there at all when the hook looks is not a failure: the hook's own wording is recorded instead. While the Mac is asleep it prints nothing and leaves the
 failure as a finding in the morning report instead (Dan's choice, 2026-11-24). Whether the Mac is
 asleep is `lib/sleep.sh`'s `sleep_active`, and one that cannot be asked counts as awake.
 
@@ -3238,16 +3282,85 @@ to, so none of those calls says merge. Three readings close that:
   folder, or the one a `cd` in the command moved to. A command that names a merge anywhere and
   sends a document from a file is refused without the file being read, as it was before.
 - Standard input, in the guard only: a typed command's standard input is not there to read. For a
-  `gh api` call that names graphql, the guard keeps standard input in a file only this user reads,
-  hands the gates the call with that file in its place, removes the file, and gh then reads the
-  same bytes. Input it cannot keep is refused. No other call's standard input is read.
+  `gh api` call whose address may be GraphQL's (`mfw_names_graphql`, below), the guard keeps
+  standard input in a file only this user reads, hands the gates the call with that file in its
+  place, removes the file, and gh then reads the same bytes. Input it cannot keep is refused. No
+  other call's standard input is read or copied, a body sent to `repos/{owner}/{repo}/issues`
+  included.
 - A gh alias, in the guard only. A first word that is not one of gh's own commands is asked of
   `work_names_publish_gate.py --alias`, the one reader of `gh alias list`, and the alias is judged
   as the command it runs: gh and its words for a plain alias, `sh -c` with its text and arguments
   for a shell alias. When the aliases cannot be read, such a word is refused, since it may be an
-  alias that merges. A plain alias that sends GraphQL what is on standard input is refused, in
-  each spelling the guard reads as standard input in a call's own words. An alias written behind
-  a flag is not read here: the work names judge refuses one whatever it runs.
+  alias that merges. A plain alias that may send GraphQL what is on standard input (it reads
+  standard input, and its address may be GraphQL's by the same test) is refused, in each spelling
+  the guard reads as standard input in a call's own words. An alias written behind a flag is not
+  read here: the work names judge refuses one whatever it runs.
+
+What a `gh api` call does is read from the address gh requests, never from one spelling of it
+(claude-config#4599). gh sends the bare word `graphql` to the host's GraphQL address, requests an
+address holding `://` as written whatever `--hostname` says, puts anything else after the host's
+REST prefix less one leading slash, and fills `{owner}`, `{repo}`, `{branch}` and their `:name`
+forms in from the checkout first. So `/graphql`, `https://api.github.com/graphql`, either with a
+query string, and `--hostname github.com` in front all reach GitHub's GraphQL address, and
+`lib/merge-selector.py` reads each as it reads the bare word. Only the bare word is sent as
+GraphQL by gh itself, with every field a variable; in the other spellings a field is a variable
+only when it is written under `variables[...]`, and the reader takes a node or a pin from there
+alone. An address is placed only when it is exactly GitHub's GraphQL address or a merge endpoint
+written plainly (`repos/<owner>/<name>/pulls/<number>/merge`, with or without a query string).
+What GitHub's servers make of any other spelling was not measured, since asking them is a request
+to GitHub. So an address that could be either one under a looser reading (other capitals, a
+trailing slash, an escape, a dot segment, a second slash, a backslash where a slash would stand,
+the word with a dot, a semicolon or any other punctuation after it, a placeholder outside
+`repos/{owner}/{repo}`, and for GraphQL another scheme, port or host, an Enterprise host included)
+is unplaced, and a call sent there is refused when it names a merge: a merge mutation's name
+anywhere in a field or in a file it sends, or a merge endpoint by any method but GET. The refusal
+names the address gh would request. A merge endpoint written plainly in a whole address that is
+not `https://api.github.com/...` gets the refusal it got before, as an endpoint whose repository
+cannot be read. A call sent to an unplaced address that names no merge passes. The filter in
+front of the reader has one definition, `mfw_names_graphql` in `lib/merge-first-words.sh`, which
+says from a command's text whether an address in it may be GraphQL's: the word in any capitals,
+an escape anywhere, or a placeholder gh fills in (`{owner}`, `{repo}`, `{branch}` and their
+`:name` forms) that may be the last segment of the address, the one the reader places. A
+placeholder is read as inside a path that goes on only when a slash and the start of another
+segment follow it and no `..` comes after it, so `repos/{owner}/{repo}/issues/7/comments` is not
+sent on, and `{repo}`, `orgs/{owner}`, `gra{branch}` and `x/{repo}/y/..` are. The text is not cut
+into words, so the filter does not read what stands before a placeholder:
+`repos/{owner}/{repo}` at the end of an address is sent on too, and the reader then places it as
+the repository it is. The gates' first filter (`mfw_may_merge`) and `mt__gh_may_send_document`
+in `lib/merge-target.sh` ask it of a call that names a file, and the guard asks it before it
+keeps standard input and before it refuses an alias that reads standard input. Where
+`lib/merge-first-words.sh` does not load, `mt__gh_may_send_document` reads on every call that
+names a file, and the guard's fallback in `bin/gh`, which asks that file first, falls to a
+pattern written by hand that holds every placeholder wherever it stands. `test-merge-target.sh`
+builds addresses from each placeholder in the reader's own pattern (`FILLED`), has the reader
+place each one (`api_address`), and fails when the filter does not send on an address the reader
+may place at a GraphQL or a merge endpoint, when it sends on an ordinary path, or when the
+pattern in `bin/gh` leaves a placeholder out. An address still escaped after eight rounds of
+undoing escapes is unplaced too.
+A pull request's merge endpoint in another spelling has a filter of its own beside that one,
+`mfw_names_merge_endpoint` in the same file, because a call to it by any method but GET is a
+merge with no file and none of a merge's words: `gh api -X PUT repos/acme/widget/pulls/7/MERGE`,
+`.../pulls/7/%6Derge`, and `.../pulls/7/{repo}` in a checkout whose repository is named merge.
+It sends on a text that names `api` and holds the word merge in any capitals, an escape, or a
+placeholder that may be the last segment, which is the same reading of escapes and placeholders
+`mfw_names_graphql` makes (`mfw__respelled`, one copy). The gates' first filter asks it with or
+without a file, the reader asks it wherever it decides whether a command as written is read for
+a merge (`mt__gh_read_on` in `lib/merge-target.sh`), and the fallback in `bin/gh` asks it, with
+the same pattern by hand where the file does not load. A text that does not name `api` is not
+asked, so an escape in `printf '%02d'` or `git log --format=%ad` loads no reader. A `gh api`
+read whose address holds an escape or ends in a placeholder is sent on, and the reader answers
+that a GET merges nothing. `test-merge-target.sh` holds this filter to the reader's placing of
+each address as well. With python3 or jq missing the first filter sends on only a payload that
+holds a merge's words, as before. Two readings stay as they were and do not see an address in
+another spelling: one held in a variable (`E=.../%6Derge; gh api -X PUT "$E"`) and one inside a
+script file the command runs, each of which starts from a merge's words.
+`lib/merge-gates.sh` does not load beside a `lib/merge-first-words.sh` that lacks
+`mfw_names_graphql` or `mfw_names_merge_endpoint` (an install caught half way), so the guard
+refuses a merge, a `gh api` call whose address may be a merge endpoint in another spelling, and
+a document sent to GraphQL from a file or standard input, as it does when the library is gone.
+`test-merge-target.sh` holds one list of spellings to the reader and to the real gh, which it asks
+with every connection handed to a proxy on a closed local port, so nothing is sent, and prints
+`SUITE-PART-UNMEASURED` where no real gh is on the path or gh does not stop at that port.
 
 A reader that stops is not a command that merges nothing. `lib/merge-selector.py` prints one line
 and exits 0 when it has read a command, whether or not the command merges. When it ends any other
@@ -3272,12 +3385,36 @@ holds an API merge to the same commit pin as `gh pr merge`, as `-f sha=<head>` o
 `block-red-merge.sh` and `require-changelog-tag.sh` are no longer registered behind an `if` of
 `Bash(gh pr merge*)`, which had kept both from ever seeing an API merge, and the changelog gate from
 seeing a repo's own merge tool; each leaves at once on a command that names no merge, no push and
-no graphql and may run no script file, and loads the shared reader for any other (`lib/merge-first-words.sh`,
+no graphql, no `gh api` address that may be a merge endpoint in another spelling, and may run no
+script file, and loads the shared reader for any other (`lib/merge-first-words.sh`,
 the filter every merge gate asks first, claude-config#3772, below). What counts as a
 merge is held to the overnight judge's answer by one table both suites read,
 `payload/mods/scope-modes/tests/api-merge-cases.ts`. Merging one branch into another with no pull
 request (`repos/<o>/<r>/merges`, `mergeBranch`) is refused overnight but not judged by the gates,
 which have no pull request to read, and the table says so.
+
+The overnight judge reads whether a `gh api` call is GraphQL from the address gh requests too
+(claude-config#4649), in one function its three judges ask (`graphqlCall` in
+`payload/mods/scope-modes/hooks/nobuild.ts`, asked by the night's merge and deploy rule, the
+night's gh rule and no build), where each had tested for the bare word `graphql` alone. A call sent
+to exactly GitHub's GraphQL address (`/graphql`, the whole address, either with a query string) is
+read as the bare word is. One sent where a looser reading of the address could lead there, or to a
+placeholder gh fills in from the checkout (`{branch}` on a branch named graphql), is read as
+GraphQL when it carries a document (a `query=` field or `--input`) and is still judged as the REST
+call it is spelled as, and a refusal read from its document names the address. `--hostname` is not
+weighed: an address with no `://` is read as GitHub's, which reads more calls as GraphQL and never
+fewer. Three kinds of call that were refused before go ahead now. No build lets a read, and
+issue, label and milestone work, sent to `/graphql` or the whole address go ahead as it does at
+the bare word, where it refused any write to an address it did not know. The night's gh rule lets
+a read sent to the address with its scheme or host in capitals (`HTTPS://API.GITHUB.COM/graphql`)
+go ahead, where it refused a POST to an endpoint it took for REST; a mutation sent there is still
+refused. And it reads `gh api //graphql` or `gh api https://api.github.com//graphql` with nothing
+sent as the GET it is spelled as, where it took every leading slash off and refused a GraphQL call
+with no document; with a document, either is read as GraphQL and as a POST to a REST endpoint, and
+refused. The spellings are listed in `payload/mods/scope-modes/tests/graphql-address-cases.ts`,
+the mod's own rows until the gates read the same list, and
+`tests/test-scope-modes-graphql-address.sh` fails on a line of the mod's hooks that tests an
+address against the word by hand.
 
 Two ways of merging were written so that no reading saw a merge, and each passed every gate
 (claude-config#3772, measured on 2026-11-26 by handing each to `block-red-merge.sh` beside the plain
@@ -3350,7 +3487,8 @@ cases, with a row for every merge gate the hooks block registers.
 A merge inside a script file is read too (claude-config#3772). `bash land.sh`, `./land.sh` and
 `source land.sh` hold none of a merge's words, so every gate dropped them before it loaded the
 reader. Each merge gate now asks one shared filter first (`lib/merge-first-words.sh`): a payload
-that names a merge, a push or graphql, or that may run a script file by the test `check-wrapped-commands.sh` already
+that names a merge, a push or graphql, that names `gh api` and an address that may be a merge
+endpoint in another spelling (claude-config#4599), or that may run a script file by the test `check-wrapped-commands.sh` already
 uses (`lib/script-run-words.sh`), goes on to the reader, and the gate hands the reader the session's
 directory. The reader (`mt__script_route`) opens each shell script the command runs, and the scripts
 those run, and asks of their commands what it asks of a typed command. A script that merges, by gh,
@@ -6139,7 +6277,15 @@ alone). With the lock free the whole gate took 38 to 43 seconds, three readings 
 to 35 on 2026-11-01, the slowest scanner `test-suite-scratch-isolation.sh` at 35 to 41 seconds, and
 41 again during another builder's full run at 44 to 51. After the move, with the lock held for the
 whole run, it passed in 60 seconds at load average 160, the slowest scanner 51 seconds and the moved
-scan 7, so the 150 second budget stayed (140 since #3357, which put a hard stop over the whole run)
+scan 7, so the 150 second budget stayed (140 since #3357, which put a hard stop over the whole run).
+On 2026-11-25 (#3662) `test-suite-scratch-isolation.sh`, then the gate's largest scanner on a push
+that changes no suite (60 to 66 seconds alone, 50 to 53 of processor time, three readings at load
+average 18 to 117), was
+cut to 7 to 14 seconds alone (6 to 8 of processor time, four readings at load average 53 to 113)
+by classifying each file's names in one perl pass. The largest left is
+`test-slack-drafts-only-gate-runners.sh`, 85 to 89 seconds of processor time alone (three
+readings), run only when a push changes a suite, and the only scanner unfinished at the budget in
+a gate run at load average 99 to 265 the same evening
 
 </td></tr>
 <tr><td>

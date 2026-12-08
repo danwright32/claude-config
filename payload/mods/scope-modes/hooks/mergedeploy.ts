@@ -1,5 +1,5 @@
 import type { ModKitGh } from '../.claude-plugin/types/mod-kit/index.d.ts'
-import { deployWith, hasFlag, operations, runnerScript, type Cmd } from './nobuild.ts'
+import { deployWith, graphqlCall, graphqlWords, hasFlag, operations, runnerScript, type Cmd } from './nobuild.ts'
 import { resolveDir, syncCall } from './overnight.ts'
 import { gitEnvNamed, gitFolder, gitGlobals, gitPlace, gitSpellsNaming } from './gitplace.ts'
 
@@ -292,14 +292,17 @@ export const actsOf = (c: Cmd, where: Where): Act[] => {
       // endpoint whose repository cannot be read is one that cannot be told (null), never the
       // command's or the checkout's (#961).
       const at = a.api.repo === undefined ? repo : a.api.repo
-      if (endpoint === 'graphql') {
+      const graphql = graphqlCall(a.api)
+      if (graphql) {
+        const said = graphqlWords(graphql, endpoint)
         const fields = doc === null ? null : operations(doc).filter(o => o.kind === 'mutation').flatMap(o => (o.spreads ? ['...'] : o.fields))
-        if (fields === null) out.push({ kind: 'merge', what: 'call the GitHub API with a query that could not be read', repo: at })
+        if (fields === null) out.push({ kind: 'merge', what: said('call the GitHub API with a query that could not be read'), repo: at })
         else {
-          if (fields.some(f => f === '...' || MERGE_MUTATION.test(f))) out.push({ kind: 'merge', what: 'merge a PR through the GitHub API', repo: at })
-          if (fields.some(f => BRANCH_MUTATION.test(f))) out.push({ kind: 'push-default', what: 'write a branch through the GitHub API, which can be the default branch', repo: at })
+          if (fields.some(f => f === '...' || MERGE_MUTATION.test(f))) out.push({ kind: 'merge', what: said('merge a PR through the GitHub API'), repo: at })
+          if (fields.some(f => BRANCH_MUTATION.test(f))) out.push({ kind: 'push-default', what: said('write a branch through the GitHub API, which can be the default branch'), repo: at })
         }
-      } else if (method !== 'GET' && endpoint) {
+      }
+      if (graphql !== 'sure' && method !== 'GET' && endpoint) {
         if (/\/pulls\/\d+\/merge\/?$/.test(endpoint) || /\/merges\/?$/.test(endpoint)) out.push({ kind: 'merge', what: `merge through the GitHub API (${endpoint})`, repo: at })
         if (/\/dispatches\/?$/.test(endpoint)) out.push({ kind: 'deploy', what: `start a workflow through the GitHub API (${endpoint})`, repo: at })
         const ref = /\/git\/refs\/heads\/(.+?)\/?$/.exec(endpoint)?.[1]
