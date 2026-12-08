@@ -857,8 +857,8 @@ read_times "after the plain script, one that makes cat an alias has the file rea
 run_reads "bash by-var-sed.sh; bash by-var-path.sh"
 read_times "after the plain script, one that exports PATH has the file its sed feeds read again" feeds-sed.sh 2
 # What the shadowing changes in a script on disk is a file its cat writes and then runs, and a
-# write turns the kept answers off for the rest of the call, so this was refused before the key
-# held the texts around the reading. Held so that it stays refused whatever serves the answer.
+# write turns the kept answers off for the rest of the call, so the refusal here does not depend on
+# the key of the kept answers. Held so that it stays refused whatever serves the answer.
 printf '%s\n' 'L=./copy.sh' 'bash "$L"' > "$M/by-var-copy.sh"
 printf '%s\n' "$FN" 'export -f cat' 'L=./copy.sh' 'bash "$L"' > "$M/by-var-copy-own-cat.sh"
 run "bash by-var-copy.sh" "$M";                     plain23 "a script that runs, by a variable, a file that runs what its cat wrote"

@@ -142,8 +142,8 @@ def defined(text):
     comment or in text to print counts too: the answer only ever adds a doubt (exact_shadowed).
 
     What `(?<![\\w:.-])([A-Za-z_][\\w:.-]*)\\s*\\(\\s*\\)` finds, read back from each pair of
-    brackets: a text holds few of those and many names, and the pattern tried at every name took
-    0.08 s on the 1.9 MB of tests/test-claude-sync.sh where this takes 0.001."""
+    brackets: a text holds far fewer `()` pairs than names, so the cost scales with the pairs
+    rather than with every name the pattern would be tried at."""
     names = set()
     for pair in BRACKETS.finditer(text):
         end = pair.start()
