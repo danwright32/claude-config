@@ -514,8 +514,9 @@ const throwaway = (path: string | undefined, at: Where): boolean => path !== und
 
 // #2948: the pause a long reading takes between pieces (rules.ts namesInPieces, pacer): a call to the
 // engine's clock, which crosses to the engine and back, so the hooks worker answers its heartbeat
-// meanwhile. Measured 2026-11-15 on Claude Code 2.1.325: 7 s of reading paced by it missed no
-// heartbeat, and the same 7 s in one stretch lost the worker (tests/test-large-git-apply-engine.sh).
+// meanwhile. A reading paced by it outlasts the heartbeat window (5 s on Claude Code 2.1.337, 20 s on
+// 2.1.339) with no miss, where one stretch past the window loses the worker
+// (tests/test-large-git-apply-engine.sh measures both).
 const pauseTurn = ($: EngineInterface) => async (): Promise<void> => {
   await $.clock.now()
 }

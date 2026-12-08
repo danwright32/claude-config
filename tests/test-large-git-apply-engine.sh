@@ -17,7 +17,7 @@
 #   - every: every mod in payload/mods. No heartbeat is missed, every tool.check and tool.call hook
 #     settles within SETTLE_MS, and the call has its answer: applied, or held by a guard (the
 #     design round guard holds it here, since nobody has answered for the scratch checkout).
-#   - whole (the control, L1): mod-kit and tests/large-apply-probe, a stand-in hook reading for
+#   - whole (the control): mod-kit and tests/large-apply-probe, a stand-in hook reading for
 #     WHOLE_SPIN_MS in one stretch. The heartbeat is missed, so this suite is seen to catch a hook that
 #     stops answering, and the engine's log names the stand-in, which is how the hook that did not
 #     answer is named. The log's miss line also states the engine's heartbeat window.
@@ -26,7 +26,7 @@
 #     settles after the window, so that pause keeps the worker answering through a reading longer
 #     than the heartbeat.
 # The window is read from the engine rather than written here: 2.1.325 to 2.1.337 used 5000ms and
-# 2.1.339 uses 20000ms (#4655), which a 7 s stretch no longer reaches.
+# 2.1.339 uses 20000ms (#4655).
 #
 # It says SUITE-PART-UNMEASURED, never a pass, when it cannot measure: CI (no Claude Code there), no
 # claude, python3 or git, or a session that does not finish within its deadline.

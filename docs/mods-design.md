@@ -212,8 +212,9 @@ and settles its own surfaces in rounds of its own before it is built.
      runs, as it did before this change; every other call scope modes is cut on is refused. This
      one is read in the test engine with a hook that throws (scope modes' `tests/cut.test.ts`),
      not in a live session.
-   - **A hook that never yields is stopped at about 6 s, and what follows depends on the catch.**
-     The hooks worker misses a heartbeat at 5 s and is replaced. A mod with a catch stays loaded,
+   - **A hook that never yields is stopped just after the heartbeat window, and what follows depends
+     on the catch.** The hooks worker misses a heartbeat at the end of its window (5 s on Claude Code
+     2.1.337, stopped at about 6 s; 20 s on 2.1.339, stopped at about 21 s) and is replaced. A mod with a catch stays loaded,
      its catch refuses the call (3 of 3 on a probe, 3 of 3 on the style check), and it judges the
      next calls of the session as before (3 of 3). A mod with no catch is unloaded and judges
      nothing afterwards: the next call it would have refused ran, and it saw none of the three

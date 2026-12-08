@@ -1,6 +1,7 @@
 // A stand-in hook for tests/test-large-git-apply-engine.sh (#2948). Never installed: it lives outside
-// payload. On a Bash call it reads for LARGE_APPLY_SPIN_MS of real time (the suite sets it from the
-// heartbeat window it measures), as a guard reading a large patch slowly would, in the way
+// payload. On a Bash call it reads for LARGE_APPLY_SPIN_MS of real time (the suite sets it: a fixed
+// length past any window for whole, the measured window plus 2 s for pieces), as a guard reading a
+// large patch slowly would, in the way
 // LARGE_APPLY_PROBE says:
 //   - whole: in one stretch with no pause, as the design round guard's name reader did on a patch
 //     holding a font inlined as base64 (#2948). The hooks worker then answers no heartbeat, and the

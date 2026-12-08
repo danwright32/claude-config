@@ -146,9 +146,7 @@ check "no agent instruction file names a merge step" "$([ -z "$hits" ] && echo o
 # day: findings.md and Summary-2.md refused; my-findings.md, findings.txt and evidence.md written).
 # REFUSED_MD is the pattern's source, its one home in this repository. A bundle up to 2.1.337 holds
 # it as the literal /SOURCE/i; 2.1.339 holds every regex as its bare source with the flags stored
-# apart, so the source is what both carry, and the i flag is not readable there (#4655: measured
-# from a subagent on 2.1.339, report-probe.md, Summary-probe.md, findings.md and analysis-x.md
-# refused; my-findings.md, findings.txt, NOTES-probe.md and evidence-probe.md written).
+# apart, so the source is what both carry, and the i flag is not readable there (#4655).
 REFUSED_MD='^(REPORT|SUMMARY|FINDINGS|ANALYSIS).*\.md$'
 # Rule C, over any file: prints file:line:name for each .md file name, standing after a backtick, a
 # slash, a quote or white space, that the pattern refuses.
@@ -215,9 +213,13 @@ cc_bin="${BUILDER_BRIEFS_CLAUDE_BIN:-}"
 if [ -z "$cc_bin" ] && command -v claude >/dev/null 2>&1; then
   cc_bin="$(readlink -f "$(command -v claude)" 2>/dev/null)"
 fi
+# The pattern now sits in a pool of regex sources far from the refusal's event name, so each alone
+# could outlive the refusal; ok needs both.
 check_refusal_pattern() { # check_refusal_pattern <bundle>: ok, or why the wording no longer holds
-  if LC_ALL=C grep -a -F -q -- "$REFUSED_MD" "$1"; then echo ok
-  elif LC_ALL=C grep -a -F -q -- 'tengu_subagent_md_report_blocked' "$1"; then
+  local has_event=0
+  LC_ALL=C grep -a -F -q -- 'tengu_subagent_md_report_blocked' "$1" && has_event=1
+  if [ "$has_event" = 1 ] && LC_ALL=C grep -a -F -q -- "$REFUSED_MD" "$1"; then echo ok
+  elif [ "$has_event" = 1 ]; then
     echo "Claude Code at $1 still refuses subagent report files but no longer with $REFUSED_MD: re-measure it and update REFUSED_MD, rule C and the wording in CLAUDE.md and agent-rules.md"
   else
     echo "Claude Code at $1 no longer carries the subagent report file refusal: re-measure, and if it is gone drop the wording from CLAUDE.md and agent-rules.md"
@@ -233,8 +235,11 @@ check "the bundle check passes the pattern held as a bare source (2.1.339 layout
 printf '%s\n' 'tengu_subagent_md_report_blocked is a directory' '^(?:--file|-f)$^(REPORT|SUMMARY|FINDINGS|NOTES).*\.md$/__mocks__/' > "$FIX/source-pool-changed.bin"
 check "the bundle check fails on a changed pattern held as a bare source" \
   "$([ "$(check_refusal_pattern "$FIX/source-pool-changed.bin")" != ok ] && echo ok || echo "passed a bundle whose pattern changed")"
+printf '%s\n' '^(?:--file|-f)$^(REPORT|SUMMARY|FINDINGS|ANALYSIS).*\.md$/__mocks__/' > "$FIX/pattern-without-event.bin"
+check "the bundle check fails on the pattern with no refusal event beside it" \
+  "$([ "$(check_refusal_pattern "$FIX/pattern-without-event.bin")" != ok ] && echo ok || echo "passed a bundle holding the pattern but no tengu_subagent_md_report_blocked")"
 if [ -n "$cc_bin" ] && [ -f "$cc_bin" ]; then
-  check "the installed Claude Code refuses exactly the names the rules give" "$(check_refusal_pattern "$cc_bin")"
+  check "the installed Claude Code carries the report file refusal with the pattern the rules give" "$(check_refusal_pattern "$cc_bin")"
 else
   echo "SUITE-PART-UNMEASURED the refused file name pattern was not checked against Claude Code, because no installed bundle could be read"
 fi
