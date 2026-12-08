@@ -714,9 +714,11 @@ can rely on, and `tests/test-memory-backup.sh` holds it to that.
   pass: a long random value (32 or more hex characters, or 24 or more with both cases and a digit)
   is held when the label nearest before it in its sentence is a secret word (token, key, password,
   hardcoded, pass, auth), and passes when that label names an id, a hash or a version, when the
-  sentence calls it public, or when nothing labels it. Measured on this Mac's 2,655 notes on
-  2026-12-08, that found the 6 keys a reader picked out and none of the 121 labeled ids; the
-  unlabeled values there were ids too, which is why an unlabeled value passes.
+  sentence calls it public, or when nothing labels it. A value that splits at its underscores
+  into four or more parts of at most 12 characters is a variable's name and passes too. Measured
+  on the work MacBook's notes on 2026-12-08, that finds 5 keys and none of the 121 labeled ids; the
+  unlabeled values there were ids too, which is why an unlabeled value passes. A sixth value a
+  reader had picked out, and the first strip took out, was an environment variable's name.
 - **Taking keys out:** `./claude-sync memory-secrets-sweep` lists every key in the notes on disk by
   note, line and label, never the value: the key check's own and what gitleaks flags, which it
   reads from a scratch copy of the memory folders alone. With `--strip` it replaces each with

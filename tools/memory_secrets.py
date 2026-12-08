@@ -54,6 +54,11 @@ class Unreadable(Exception):
 def looks_random(value):
     if HEX.fullmatch(value):
         return True
+    # A variable's name splits into several short parts at its underscores; a key with a prefix
+    # (sk_live_...) keeps one long random part.
+    parts = value.split("_")
+    if len(parts) >= 4 and max(len(p) for p in parts) <= 12:
+        return False
     return (
         len(value) >= 24
         and re.search(r"[A-Z]", value) is not None
