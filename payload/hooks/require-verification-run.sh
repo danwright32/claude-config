@@ -19,8 +19,9 @@
 # new file no area owns needs an owner merged first.
 #
 # WHAT PASSES. Every changed file lands in exactly one bucket, and each touched area's newest record
-# at the head (or at an earlier commit whose later patch, in this pull request's own files, leaves the
-# area untouched) passes every check and done when item. Its receipt is on this machine, shows serve
+# at the head (or at an earlier commit since which this pull request's own patch leaves the area
+# untouched: a change the base branch alone made to a file, merged into the branch since, is not the
+# pull request's, #3574) passes every check and done when item. Its receipt is on this machine, shows serve
 # stopped, a clean egress verdict, a build stamp equal to the record's commit, and a successful drive
 # call for the area. The merge is pinned to the head judged (--match-head-commit), read by the same
 # lib/merge-target.sh reading block-red-merge.sh uses; a repository's own merge tool pins for itself
@@ -69,16 +70,30 @@ case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=
 HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 payload=$(cat)
 
-# Before every Bash command, so the commonest case leaves here before anything is loaded, by the
-# words every merge route names (mt__might_merge in lib/merge-target.sh).
-case "$payload" in *merge*|*Merge*|*enqueuePullRequest*) ;; *) exit 0 ;; esac
+# Before every Bash command, so the commonest case leaves here before anything is loaded: a payload
+# in which the first filter finds no route to a merge (lib/merge-first-words.sh says which
+# payloads it sends on).
+# shellcheck source=lib/merge-first-words.sh
+{ . "$HOOK_DIR/lib/merge-first-words.sh" 2>/dev/null && declare -F mfw_may_merge >/dev/null; } || {
+  # Without the filter nothing says which commands the reader is worth loading for. A payload
+  # naming a merge is refused, naming the file; every other payload goes on to the reader, and
+  # leaves here only where the filter itself would have had it leave, with python3 or jq missing.
+  case "$payload" in
+    *ALLOW_UNVERIFIED_MERGE=1*) ;;
+    *merge*|*Merge*|*enqueuePullRequest*)
+      echo "Cannot judge this merge's verification runs: require-verification-run.sh could not load $HOOK_DIR/lib/merge-first-words.sh, or lib/script-run-words.sh beneath it, which says whether a command could merge a pull request at all, so this gate is not whole and whether every area the merge touches has a passing verification run was not checked. A library this gate cannot load is not a merge with nothing to check. Reinstall the hooks with claude-sync pull. Deliberate override: ALLOW_UNVERIFIED_MERGE=1 <the same command>." >&2
+      exit 2 ;;
+  esac
+  mfw_may_merge() { command -v python3 >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; }
+}
+mfw_may_merge "$payload" || exit 0
 
 # shellcheck source=lib/merge-target.sh
 { . "$HOOK_DIR/lib/merge-target.sh" 2>/dev/null && declare -F mt_runs_merge >/dev/null; } || {
   # A library this gate cannot load is not a merge with nothing to check (claude-config#1900,
   # L10). Past the words above this may be a merge, so it is refused, naming the file.
   case "$payload" in *ALLOW_UNVERIFIED_MERGE=1*) exit 0 ;; esac
-  echo "Cannot judge this merge's verification runs: require-verification-run.sh could not load $HOOK_DIR/lib/merge-target.sh, or lib/push-scope.sh beneath it, which reads whether this command merges a pull request and which one, so whether every area it touches has a passing verification run could not be checked. A library this gate cannot load is not a merge with nothing to check. Reinstall the hooks with claude-sync pull. Deliberate override: ALLOW_UNVERIFIED_MERGE=1 <the same command>." >&2
+  echo "Cannot judge this merge's verification runs: require-verification-run.sh could not load $HOOK_DIR/lib/merge-target.sh${MT_UNLOADED:+ (it stopped at lib/$MT_UNLOADED, which it loads)}, which reads whether this command merges a pull request and which one, so whether every area it touches has a passing verification run could not be checked. A library this gate cannot load is not a merge with nothing to check. Reinstall the hooks with claude-sync pull. Deliberate override: ALLOW_UNVERIFIED_MERGE=1 <the same command>." >&2
   exit 2
 }
 
@@ -108,11 +123,11 @@ fi
 # through (claude-config#1944). A payload still unreadable is judged by its words (#1922).
 payload="$(ps_clean_payload "$payload")"
 parsed=$(ps_parse_payload "$payload" raw) \
-  || ps_unparsed_refuse "$payload" require-verification-run.sh ALLOW_UNVERIFIED_MERGE "a merge of a pull request" '*merge*' '*Merge*' '*enqueuePullRequest*'
+  || mt_unparsed_refuse "$payload" require-verification-run.sh ALLOW_UNVERIFIED_MERGE "a merge of a pull request" '*merge*' '*Merge*' '*enqueuePullRequest*'
 command="${parsed%%$'\x1f'*}"
 cwd="${parsed#*$'\x1f'}"
 
-mt_runs_merge "$command" || exit 0
+mt_runs_merge "$command" "$cwd" "$payload" || exit 0
 
 case "$command" in
   *ALLOW_UNVERIFIED_MERGE=1*) exit 0 ;;
@@ -301,7 +316,19 @@ judge_failed(){
 }
 
 judge || judge_failed
-if [ "$(printf '%s' "$verdict" | jq -r 'has("need")' 2>/dev/null)" = "true" ]; then
+# The judge asks for what it lacks and is asked again once it is fetched. One round is the rule. An
+# older record whose area changed since, after a merge into the branch, takes up to three more
+# (#3574): the pull request's patch at the record's commit and at the head, then the base branch's
+# own change between the two commits those name, then, only when those leave every file as the base
+# branch's change alone, each such file's mode at the four commits, which no compare shows. A merge
+# that changed only files the pull request does not list takes one more, the patch at the record's
+# commit, which says whether the pull request dropped a change (#3838). Pictures taken at an older
+# commit are asked about in the same rounds, by the same reads. The last round's answer is final:
+# what is still missing then is GitHub unreadable, never a pass.
+NEED_ROUNDS=4
+round=0
+while [ "$(printf '%s' "$verdict" | jq -r 'has("need")' 2>/dev/null)" = "true" ]; do
+  round=$((round + 1))
   mkdir -p "$WORK/guides" "$WORK/compare"
   # Split by parameter expansion, never `IFS=$'\t' read`, which collapses an empty field.
   loop_input="$(printf '%s' "$verdict" | jq -r '.need.guides[]? | "\(.area)\t\(.path)"')" || true
@@ -326,6 +353,28 @@ LOOP_INPUT
   done <<LOOP_INPUT
 $loop_input
 LOOP_INPUT
+  # GitHub's compare of any two commits the judge names (#3574). Each is a commit GitHub itself
+  # reported or a record's own, and only 40 hex characters reach a GitHub path.
+  loop_input="$(printf '%s' "$verdict" | jq -r '.need.diffs[]? | "\(.from)\t\(.to)"')" || true
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    from="${line%%$'\t'*}"; to="${line#*$'\t'}"
+    [[ "$from" =~ ^[0-9a-f]{40}$ && "$to" =~ ^[0-9a-f]{40}$ ]] || continue
+    vr_get "$WORK/compare/$from...$to.json" "the changes from $from to $to" "repos/$api_slug/compare/$from...$to"
+    keep_or_fail "$WORK/compare/$from...$to.json" "$?"
+  done <<LOOP_INPUT
+$loop_input
+LOOP_INPUT
+  # The modes of the files a record would otherwise outlive (#3574): one GraphQL read however many
+  # files and commits, since GitHub's compare shows no change of mode. The judge wrote the query,
+  # with every commit and path as a variable and none in the query's own text, and it is sent as it
+  # is. A read that fails leaves modes.err, which the judge refuses on.
+  modes_ask="$(printf '%s' "$verdict" | jq -c '.need.modes // empty' 2>/dev/null)" || modes_ask=""
+  if [ -n "$modes_ask" ]; then
+    printf '%s' "$modes_ask" > "$WORK/modes.ask"
+    vr_get "$WORK/modes.json" "the file modes" graphql --input "$WORK/modes.ask"
+    keep_or_fail "$WORK/modes.json" "$?"
+  fi
   # The screenshots check's reads (#2516), asked only when a pictures block makes them matter:
   # whether the repository is public, and each folder of pictures on the pr-screenshots branch at
   # the commit the block links.
@@ -346,8 +395,12 @@ LOOP_INPUT
   done <<LOOP_INPUT
 $loop_input
 LOOP_INPUT
-  judge --final || judge_failed
-fi
+  if [ "$round" -ge "$NEED_ROUNDS" ]; then
+    judge --final || judge_failed
+    break
+  fi
+  judge || judge_failed
+done
 
 decision=$(printf '%s' "$verdict" | jq -r '.decision // ""' 2>/dev/null)
 text=$(printf '%s' "$verdict" | jq -r '.text // ""' 2>/dev/null)

@@ -41,13 +41,18 @@ trap 'rm -rf "$WORK"' EXIT
 # transcript <file> <kind>...: a session transcript holding one Agent dispatch per kind, in the
 # shape Claude Code writes them (compact JSON, one content block per assistant line). A kind is
 # "builder" (a worktree dispatch), "explore" (read only), "session" (a brief carrying the commit
-# session line, no worktree), "self" (a builder whose id is this call's own, toolu_x) or "junk" (a
-# line that is not JSON). A line of ordinary chat comes first.
+# session line, no worktree), "self" (a builder whose id is this call's own, toolu_x), "typed" (a
+# dispatch of the builder agent type with no worktree and no session line, claude-config#3389) or
+# "junk" (a line that is not JSON). A line of ordinary chat comes first. The file is named for its
+# session, s, and each line carries that id, as a real record's does; TX_SESSION names another id
+# for the lines to carry.
 transcript() {
+  mkdir -p "${1%/*}"
   python3 - "$@" <<'PY'
-import json, sys
+import json, os, sys
 path, kinds = sys.argv[1], sys.argv[2:]
-lines = [json.dumps({"type": "user", "message": {"role": "user", "content": "work the list"}},
+sid = os.environ.get("TX_SESSION") or "s"
+lines = [json.dumps({"type": "user", "sessionId": sid, "message": {"role": "user", "content": "work the list"}},
                     separators=(",", ":"))]
 for n, k in enumerate(kinds):
     if k == "junk":
@@ -60,32 +65,36 @@ for n, k in enumerate(kinds):
         inp = {"description": "look", "prompt": "find it", "subagent_type": "Explore"}
     elif k == "session":
         inp["prompt"] += " Claude-Session: https://claude.ai/code/session_x"
+    elif k == "typed":
+        inp["subagent_type"] = "builder"
     tid = "toolu_x" if k == "self" else "toolu_%d" % n
-    lines.append(json.dumps({"type": "assistant", "timestamp": "2026-11-13T10:00:00Z",
+    lines.append(json.dumps({"type": "assistant", "sessionId": sid, "timestamp": "2026-11-13T10:00:00Z",
                              "message": {"role": "assistant", "content": [
                                  {"type": "tool_use", "id": tid, "name": "Agent", "input": inp}]}},
                             separators=(",", ":")))
 open(path, "w").write("\n".join(lines) + "\n")
 PY
 }
-ORCH="$WORK/orchestrating.jsonl"; transcript "$ORCH" builder builder
-ORDINARY="$WORK/ordinary.jsonl"; transcript "$ORDINARY"
-ONE="$WORK/one-builder.jsonl"; transcript "$ONE" builder
-READONLY="$WORK/readonly.jsonl"; transcript "$READONLY" explore explore explore builder
-OWN="$WORK/own-call.jsonl"; transcript "$OWN" builder self
-SESSIONLINE="$WORK/session-line.jsonl"; transcript "$SESSIONLINE" session builder
-JUNK="$WORK/junk.jsonl"; transcript "$JUNK" junk builder junk builder
+ORCH="$WORK/orchestrating/s.jsonl"; transcript "$ORCH" builder builder
+ORDINARY="$WORK/ordinary/s.jsonl"; transcript "$ORDINARY"
+ONE="$WORK/one-builder/s.jsonl"; transcript "$ONE" builder
+READONLY="$WORK/readonly/s.jsonl"; transcript "$READONLY" explore explore explore builder
+OWN="$WORK/own-call/s.jsonl"; transcript "$OWN" builder self
+SESSIONLINE="$WORK/session-line/s.jsonl"; transcript "$SESSIONLINE" session builder
+JUNK="$WORK/junk/s.jsonl"; transcript "$JUNK" junk builder junk builder
 
 # The session transcript every payload names, set before a run; NONE leaves the field out. AGENT_ID
-# set marks the call as made inside a subagent.
+# set marks the call as made inside a subagent. SESSION_ID is the session the payload gives, and
+# NONE leaves that field out.
 TRANSCRIPT="$ORCH"
 AGENT_ID=""
+SESSION_ID="s"
 
 # payload <tool> <subagent_type> <isolation> <model> <prompt>: an empty argument is a field left OUT.
 payload() {
   python3 -c '
 import json, sys
-tool, st, iso, model, prompt, transcript, agent = sys.argv[1:8]
+tool, st, iso, model, prompt, transcript, agent, session = sys.argv[1:9]
 ti = {"description": "do the work", "prompt": prompt}
 if st:
     ti["subagent_type"] = st
@@ -95,14 +104,16 @@ if model == "EMPTY":
     ti["model"] = ""
 elif model:
     ti["model"] = model
-d = {"session_id": "s", "cwd": "/tmp", "hook_event_name": "PreToolUse",
+d = {"session_id": session, "cwd": "/tmp", "hook_event_name": "PreToolUse",
      "tool_name": tool, "tool_input": ti, "tool_use_id": "toolu_x"}
+if session == "NONE":
+    del d["session_id"]
 if transcript != "NONE":
     d["transcript_path"] = transcript
 if agent:
     d["agent_id"] = agent
 print(json.dumps(d))
-' "$1" "${2:-}" "${3:-}" "${4:-}" "${5:-}" "$TRANSCRIPT" "$AGENT_ID"
+' "$1" "${2:-}" "${3:-}" "${4:-}" "${5:-}" "$TRANSCRIPT" "$AGENT_ID" "$SESSION_ID"
 }
 
 RC=0; OUT=""; ERR=""
@@ -195,7 +206,7 @@ TRANSCRIPT="NONE"
 run Agent general-purpose worktree "" "build the thing"
 if [ "$RC" -eq 0 ]; then check "a payload naming no transcript is let through" ok; else check "a payload naming no transcript is let through" "exit $RC"; fi
 notices "and says the gate did not run" "BUILDER MODEL GATE DID NOT RUN"
-TRANSCRIPT="$WORK/not-there.jsonl"
+TRANSCRIPT="$WORK/not-there/s.jsonl"
 run Agent general-purpose worktree "" "build the thing"
 if [ "$RC" -eq 0 ]; then check "a transcript that is not there is let through" ok; else check "a transcript that is not there is let through" "exit $RC"; fi
 notices "and says so" "BUILDER MODEL GATE DID NOT RUN"
@@ -207,12 +218,35 @@ if [ "$RC" -eq 0 ]; then check "a transcript scan past its deadline lets the cal
 notices "and says how long it took" "longer than 0 seconds"
 BUILDER_MODEL_GATE_SCAN_SECONDS=nonsense run Agent general-purpose worktree "" "build the thing"
 refused "a deadline that is not a number falls back to the default, and the gate still judges"
-TRANSCRIPT="$WORK/not-there.jsonl"
+TRANSCRIPT="$WORK/not-there/s.jsonl"
 run Agent general-purpose worktree opus "build the thing"
 allowed "a builder naming a model never needs the transcript"
 run Agent Explore "" "" "find where it lives"
 allowed "nor does a read only agent"
 TRANSCRIPT="$ORCH"
+
+echo "builder model gate: a transcript it cannot tell is the session's"
+# Which record is the session's is told from its name and the id its lines carry, by the shared
+# reader (lib/session_record.py). One that is not is not counted from: the call is let through
+# and the gate says it did not run.
+let_through() { if [ "$RC" -eq 0 ]; then check "$1" ok; else check "$1" "exit $RC, stderr: ${ERR:0:200}"; fi; }
+OTHERS="$WORK/others/t.jsonl"; transcript "$OTHERS" builder builder
+TRANSCRIPT="$OTHERS"
+run Agent general-purpose worktree "" "build the thing"
+let_through "a transcript named for another session is not counted from"
+notices "and says the gate did not run, and why" "not named for the session"
+STRANGER="$WORK/stranger/s.jsonl"; TX_SESSION=t transcript "$STRANGER" builder builder
+TRANSCRIPT="$STRANGER"
+run Agent general-purpose worktree "" "build the thing"
+let_through "a transcript none of whose lines carries the session's id is not counted from"
+notices "and says so" "holds no line of the session s"
+TRANSCRIPT="$ORCH"; SESSION_ID="NONE"
+run Agent general-purpose worktree "" "build the thing"
+let_through "a payload carrying no session id is let through"
+notices "and says so" "carries no session_id"
+SESSION_ID="s"
+run Agent general-purpose worktree "" "build the thing"
+refused "and the session's own record is counted from as before"
 
 echo "builder model gate: a payload it cannot read"
 run_raw 'this is not json'
@@ -252,6 +286,42 @@ PY
 )"
   check "the hook is registered under PreToolUse for Agent calls only, failing closed" "$wiring"
 fi
+
+# THE BUILDER AGENT TYPE (claude-config#3389). Builders may be dispatched as the agent type named
+# builder in place of general-purpose. The model rule must hold for it exactly as it does today, so
+# every case above is asked again of the type. And the type is itself the statement that the
+# dispatch is a builder: where a general-purpose dispatch is only known for one by its worktree or
+# its session line, a builder typed dispatch with neither is still a builder, and still counts
+# toward a session being an orchestrating one. Both only add refusals.
+echo "builder model gate: the builder agent type"
+AGENT_ID=""
+TRANSCRIPT="$ORCH"
+run Agent builder worktree opus "build the thing"
+allowed "a builder typed worktree dispatch naming opus"
+run Agent builder worktree "" "build the thing"
+refused "a builder typed worktree dispatch with no model"
+says "and it names the tiers" "sonnet"
+run Agent builder "" "" "build it. $SESSION_LINE"
+refused "a builder typed dispatch carrying the session line with no model"
+run Agent builder worktree EMPTY "build the thing"
+refused "a builder typed dispatch whose model is an empty string"
+run Agent builder "" "" "build the thing"
+refused "a builder typed dispatch with no model, no worktree and no session line"
+says "and it points at the rule's home" "Which model a builder runs on"
+run Agent builder "" opus "build the thing"
+allowed "the same dispatch once it names a model"
+TYPED="$WORK/typed/s.jsonl"; transcript "$TYPED" typed typed
+TRANSCRIPT="$TYPED"
+run Agent general-purpose worktree "" "build the thing"
+refused "two earlier builder typed dispatches make the session an orchestrating one"
+TYPEDONE="$WORK/typed-one/s.jsonl"; transcript "$TYPEDONE" typed
+TRANSCRIPT="$TYPEDONE"
+run Agent builder "" "" "build the thing"
+allowed "a session's second builder typed dispatch is not stopped, as its second builder never is"
+TRANSCRIPT="$ORDINARY"
+run Agent builder "" "" "build the thing"
+allowed "an ordinary session's first builder typed dispatch is not stopped"
+TRANSCRIPT="$ORCH"
 
 echo
 echo "passed: $pass, failed: $fail"

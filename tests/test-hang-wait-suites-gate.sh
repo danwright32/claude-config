@@ -14,6 +14,10 @@
 # Only judging the real scripts finds the next one, so this does that. A refusal of that kind fails
 # here, naming the script and the gate's reason. A refusal for another reason is printed, never
 # failed: it is not this class, and it is not this suite's to settle.
+#
+# A library those scripts' hooks source loses them their names the same way when it sets a name it
+# does not spell out, so lib/push-scope.sh has a row of its own beside the controls, whose words
+# name the library.
 set -uo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -104,7 +108,13 @@ top='DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"'
 py="python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import ctl_helper' \"\$DIR/../tools/lib\""
 printf '%s\n' '#!/bin/bash' "$top" ". \"$HOOKS/lib/hang-wait.sh\"" 'f="$1"' "hang_wait \"[ -e '\$f' ]\"" "$py" > "$W/ctl/tests/built.sh"
 printf '%s\n' '#!/bin/bash' "$top" ". \"$HOOKS/lib/hang-wait.sh\"" 'f="$1"' "hang_wait '[ -e \"\$f\" ]'" "$py" > "$W/ctl/tests/written.sh"
-printf '%s\n' tests/built.sh tests/written.sh > "$W/ctl.list"
+# The reader library the push hooks source (lib/push-scope.sh) is held to the same reading: a
+# script that sources it and then reaches a module through its own folder is allowed. A command in
+# that library that sets a name it does not spell out (an eval, or an unset or a printf -v of a name
+# worked out as the shell runs) leaves the gate sure of no name past the source, and every script
+# below that runs a hook sourcing the library is then refused, in words about a wait (#3772).
+printf '%s\n' '#!/bin/bash' "$top" ". \"$HOOKS/lib/push-scope.sh\"" "$py" > "$W/ctl/tests/reader.sh"
+printf '%s\n' tests/built.sh tests/written.sh tests/reader.sh > "$W/ctl.list"
 judge "$W/ctl" "$W/ctl.list" "$W/ctl.out"
 built="$(grep -F "	tests/built.sh	" "$W/ctl.out")"
 written="$(grep -F "	tests/written.sh	" "$W/ctl.out")"
@@ -113,6 +123,9 @@ case "$built" in 2*) placed_nowhere "$built" && check "the control: a wait on a 
   *) check "the control: a wait on a condition built from a value, then an import through a variable, is refused as placed nowhere" "not refused: ${built:0:400}" ;; esac
 case "$written" in "0	tests/written.sh	") check "the control: the same with the condition written out is allowed" ok ;;
   *) check "the control: the same with the condition written out is allowed" "${written:0:400}" ;; esac
+reader="$(grep -F "	tests/reader.sh	" "$W/ctl.out")"
+case "$reader" in "0	tests/reader.sh	") check "a script that sources lib/push-scope.sh and then imports through its own folder is allowed" ok ;;
+  *) check "a script that sources lib/push-scope.sh and then imports through its own folder is allowed" "${reader:0:400}. lib/push-scope.sh holds a command that sets a name it does not spell out, so the gate is sure of no name past it: write every name that library sets out in the file" ;; esac
 
 # The real scripts: every shell file the repository ships whose code sources lib/hang-wait.sh.
 bash "$HOOKS/lib/repo-files.sh" "$ROOT" > "$W/files" 2>"$W/files.err" || { check "the repository's files were listed" "$(cat "$W/files.err")"; }

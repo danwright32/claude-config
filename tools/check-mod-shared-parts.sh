@@ -122,6 +122,13 @@
 #             call's own arguments off by hand (a line         eight mods did it by hand in twelve places,
 #             naming both agentId and consent: a destructure   so a key the engine added had to be learned
 #             or a list of the keys)                            by every copy). One key read alone passes.
+#   unanswered-read                                             askedTwice from the copy of hooks/reask.ts
+#             reading by hand that a call to another mod's     kept at hooks/mod-kit/reask.ts (#3673: which
+#             noun went unanswered: a pattern written in       failure is asked again, how often in one
+#             place, or text handed to RegExp or a string      call, and what a silence then says, is
+#             search (written in place, joined by +, or a      decided in one place). Told by trying each
+#             const of the file), that finds Claude Code's     against that sentence, not by a spelling.
+#             sentence and no other sharing its words          Not followed: text built at run time
 #   press  a hooks file with a ui.press hook that names      on('modkit.press', ...): a click and a typed
 #             mod-kit anywhere (any line, or a constant)        /press both raise it, so a button drawn as
 #                                                               "type: /press <mod> <button>" where a click
@@ -183,6 +190,10 @@
 # the grace lets the call run, so a rerun straight inside neverThrows, `neverThrows(() => hook($, e,
 # next), ...)`, fails: it starts through withinGrace from the same hold.ts, which holds the call when
 # too little of the grace is left (ask before saving's rerunInGrace in its rules.ts, tested there).
+# Since #3655 a catch may instead answer straight through cutCall, cutCheck or cutOwn, which that
+# hold.ts builds on neverThrows, where its file imports the name from ./mod-kit/hold.ts; a rerun
+# handed to one as `work: () => hook($, e, next)` fails as the bare one does. Whether every tool
+# hook HAS such a catch is tools/check-mod-guard-catch.sh's question, not this tool's.
 #
 # And one shared part every mod must USE rather than must not copy (#707):
 #   screen    a mod that answers a tool call itself (returns     ask $.modkit.screen(e) first, and answer with
@@ -333,6 +344,25 @@ for d in "$dir"/*/; do
       *) echo "check-mod-shared-parts: $name's $at waits on real time ($what), which a busy Mac stretches toward the 10,000 ms of real time Claude Code gives each hook and the test clock never moves: move the time the mod sees with mock.clock(on) and clock.advance, and wait on the condition itself, never a time (L290)." ;;
     esac
   done <<< "$waits"
+  # uncounted patterns (#3924): a file that imports counted() hands every pattern it runs through
+  # it, so its tests count the steps each takes, which the Mac's load cannot move as it moves a time.
+  # A pattern run without it is work no count sees. Read by ts_source.py uncounted-patterns, whose
+  # last line lists the files under the rule; exit 1 is a file it could not read.
+  uncounted="$(python3 -I "$TS_SOURCE" uncounted-patterns "${d%/}")"; rc=$?
+  if [ "$rc" -gt 1 ] || [[ "$uncounted" != *$'counted\t'* ]]; then
+    failed=1
+    echo "check-mod-shared-parts: $name could not be read for patterns run without counted() (the reader exited $rc), so it was not checked."
+  fi
+  while IFS= read -r h; do
+    [ -n "$h" ] || continue
+    at="${h%%$'\t'*}"; what="${h#*$'\t'}"
+    [ "$at" = counted ] && continue
+    failed=1
+    case "$what" in
+      'cannot be read:'*) echo "check-mod-shared-parts: $name's $at $what, so whether it runs a pattern without counted() was not checked." ;;
+      *) echo "check-mod-shared-parts: $name's $at $what, so no test counts the steps it takes: write it on counted(...) where it runs, as every other pattern in that file is." ;;
+    esac
+  done <<< "$uncounted"
   [ "$name" = mod-kit ] && continue
   [ -d "$d/hooks" ] || continue
   sd="$stripped/$name/"
@@ -345,6 +375,29 @@ for d in "$dir"/*/; do
       echo "check-mod-shared-parts: $name keeps its own $label at ${h#"$sd"}: use $remedy from mod-kit instead."
     done <<< "$hits"
   done
+  # unanswered read (#3673): Claude Code fails a call to another mod's noun that got no answer in
+  # the words "<noun>: <mod> did not answer within <n>ms", and which failure is asked again, and how
+  # often in one call, is decided once, in askedTwice. Read by ts_source.py unanswered-readers, not
+  # by a pattern over lines: it tries every pattern and every search text in the mod's hooks against
+  # that sentence and against others that share its words, so a reader is told by what it finds,
+  # however it is spelled, and a mod that only says the words, or reads another service's, passes.
+  # What it does not follow is said where it is written (L400). Exit 1 is a file it could not read,
+  # named among the lines. Exit 1 with no such line is the reader broken, as any other exit is: an
+  # uncaught Python error ends in 1 too and prints no line, and that is no mod with nothing to name.
+  readers="$(python3 -I "$TS_SOURCE" unanswered-readers "${d%/}")"; rc=$?
+  if [ "$rc" -gt 1 ] || { [ "$rc" -eq 1 ] && [[ "$readers" != *$'\tcannot be read:'* ]]; }; then
+    failed=1
+    echo "check-mod-shared-parts: $name's hooks could not be read for a reader of an unanswered call of its own (the reader exited $rc), so they were not checked."
+  fi
+  while IFS= read -r h; do
+    [ -n "$h" ] || continue
+    failed=1
+    at="${h%%$'\t'*}"; what="${h#*$'\t'}"
+    case "$what" in
+      'cannot be read:'*) echo "check-mod-shared-parts: $name's $at $what, so whether it reads an unanswered call itself was not checked." ;;
+      *) echo "check-mod-shared-parts: $name keeps its own unanswered-read at $at ($what): use askedTwice(() => \$.noun.member(...), mod, call), which asks a read left unanswered once more and gives one call one second ask in all, from the copy of hooks/reask.ts kept at hooks/mod-kit/reask.ts from mod-kit instead." ;;
+    esac
+  done <<< "$readers"
   # copies (#712, #730): each file under the mod's tests/mod-kit is a copy of mod-kit's own, byte for
   # byte, so its tests read with the reader every mod uses.
   if [ -d "$d/tests/mod-kit" ]; then
@@ -467,23 +520,38 @@ for d in "$dir"/*/; do
   # `next.called ? next(e) : neverThrows(...)`: that call has already run, so the tool's own failure
   # must reach Claude rather than a refusal saying it did not run. Every catch before next goes
   # through neverThrows. A promise's own catch takes an error, never `$`, and is not matched.
+  #
+  # Since #3655 the same file builds the whole catch of a tool hook, and a catch may answer straight
+  # through one of those instead, `.catch(($, e, next) => cutCall(...))`, cutCheck or cutOwn, which
+  # run whatever the guard hands them inside neverThrows. That spelling is the kit's only where the
+  # name is the kit's, so the file must import it, under its own name, from ./mod-kit/hold.ts: a
+  # function of the mod's own called cutCall, or another import renamed to it, is a mod's own catch.
   while IFS= read -r h; do
     [ -n "$h" ] || continue
     failed=1
-    echo "check-mod-shared-parts: $name keeps its own catch at ${h#"$sd"}: a guard's catch that throws holds nothing, so answer straight through neverThrows(work, fallback, last), with only a replay after next() allowed outside it as next.called ? next(e) : neverThrows(...), from the copy of hooks/hold.ts kept at hooks/mod-kit/hold.ts, on the catch's own line."
-  done <<< "$(grep -rnE --include='*.ts' --include='*.tsx' --include='*.js' --include='*.mjs' --exclude-dir=mod-kit '\.catch\((async )?\(\$' "$sd/hooks" 2>/dev/null | grep -vE '\.catch\((async )?\(\$[^)]*\) *=> *(next\.called \? next\(e\) : )?neverThrows\(')"
+    echo "check-mod-shared-parts: $name keeps its own catch at ${h#"$sd"}: a guard's catch that throws holds nothing, so answer straight through neverThrows(work, fallback, last), with only a replay after next() allowed outside it as next.called ? next(e) : neverThrows(...), or straight through cutCall, cutCheck or cutOwn, from the copy of hooks/hold.ts kept at hooks/mod-kit/hold.ts, on the catch's own line."
+  done <<< "$(grep -rnE --include='*.ts' --include='*.tsx' --include='*.js' --include='*.mjs' --exclude-dir=mod-kit '\.catch\((async )?\(\$' "$sd/hooks" 2>/dev/null | grep -vE '\.catch\((async )?\(\$[^)]*\) *=> *((next\.called \? next\(e\) : )?neverThrows|cut(Call|Check|Own))\(')"
+  while IFS= read -r h; do
+    [ -n "$h" ] || continue
+    kit="$(printf '%s\n' "$h" | sed -E 's/.*\.catch\((async )?\(\$[^)]*\) *=> *(cut(Call|Check|Own))\(.*/\2/')"
+    tr '\n' ' ' < "${h%%:*}" | grep -qE "import *\{([^}]*,)? *$kit *(,[^}]*)?\} *from *['\"]\./mod-kit/hold(\.ts)?['\"]" && continue
+    failed=1
+    echo "check-mod-shared-parts: $name keeps its own catch at ${h#"$sd"}: it answers through a $kit that its file does not import, under that name, from ./mod-kit/hold.ts, so it is not the shared catch: import { $kit } from './mod-kit/hold.ts', the copy of hooks/hold.ts kept at hooks/mod-kit/hold.ts."
+  done <<< "$(grep -rnE --include='*.ts' --include='*.tsx' --include='*.js' --include='*.mjs' --exclude-dir=mod-kit '\.catch\((async )?\(\$[^)]*\) *=> *cut(Call|Check|Own)\(' "$sd/hooks" 2>/dev/null)"
   # grace (#2039): a catch that judges the call once more, `neverThrows(() => hook($, e, next), ...)`,
   # runs the hook's whole judgement inside the 1,000 ms the engine gives a catch (its next.budget,
   # read 2026-11-05), and a catch cut at
   # that grace lets the call RUN. So such a rerun starts only through withinGrace from the same copy
   # of hold.ts, which holds the call when too little of the grace is left, or through a function of
   # the guard's own built on it (ask before saving's rerunInGrace). A catch answering only a refusal
-  # does no slow work and is not matched.
+  # does no slow work and is not matched. The shared catches of #3655 take the same rerun as the
+  # `work` they are handed, `cutCall(mod, e, next, { work: () => hook($, e, next) })`, and run it
+  # inside neverThrows, so that spelling is held to the same rule.
   while IFS= read -r h; do
     [ -n "$h" ] || continue
     failed=1
     echo "check-mod-shared-parts: $name reruns its hook in a catch at ${h#"$sd"} with no check of the time left: a catch cut at its 1,000 ms grace lets the call run, so start the rerun through withinGrace(next.budget, () => hook(\$, e, next), outOfTime) from the copy of hooks/hold.ts kept at hooks/mod-kit/hold.ts, with outOfTime refusing in the guard's own could not check words."
-  done <<< "$(grep -rnE --include='*.ts' --include='*.tsx' --include='*.js' --include='*.mjs' --exclude-dir=mod-kit 'neverThrows\((async )?\(\) *=> *[A-Za-z_][A-Za-z0-9_]*\(\$, *e, *next\)' "$sd/hooks" 2>/dev/null)"
+  done <<< "$(grep -rnE --include='*.ts' --include='*.tsx' --include='*.js' --include='*.mjs' --exclude-dir=mod-kit '(neverThrows\(|\bwork *: *)(async )?\(\) *=> *[A-Za-z_][A-Za-z0-9_]*\(\$, *e, *next\)' "$sd/hooks" 2>/dev/null)"
   # press (#939): a file naming the ui.press event and mod-kit anywhere in its code, however the hook
   # is laid out: its call or its filter across lines, or the filter held in a constant (lessons review
   # of #957). A click alone reaches such a hook; mod-kit's typed /press raises modkit.press, which it

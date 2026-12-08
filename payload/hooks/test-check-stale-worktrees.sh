@@ -71,6 +71,10 @@ export GH_CLOSED="$TMP/closed.tsv"
 # the runner, would otherwise be judged by whatever the Mac is doing tonight (#2943).
 export CLAUDE_SLEEP_RECORD="$TMP/sleep/current.json"
 export CLAUDE_SESSION_REGISTRY_DIR="$TMP/sessions"
+# An empty registry and transcripts folder of its own, so no session is open unless a case writes one
+# (#4516): a registry that is missing is one that cannot be read, which keeps every worktree.
+export CLAUDE_PROJECTS_DIR="$TMP/projects"
+mkdir -p "$CLAUDE_SESSION_REGISTRY_DIR" "$CLAUDE_PROJECTS_DIR"
 
 OUT=""; RC=0
 run(){ : >"$GH_CALLS"; OUT="$(STALE_WT_GH="$TMP/bin/gh" bash "$SCRIPT" "$@" 2>&1)"; RC=$?; }
@@ -887,7 +891,10 @@ check "#2988 and it says where the overnight sessions worked could not be read" 
 check_eq "#2988 and removes nothing, the worker's worktree included" no "$(sgone agent-sleeper)"
 rm -f "$TMP/sessions/s-odd.json"
 
-# Sleep mode over (the record past its end): the worker's worktree goes like any other.
+# Sleep mode over (the record past its end): the worker's worktree goes like any other. The worker's
+# session is back in the main checkout, since an open session still in the worktree keeps it (#4516).
+printf '{"v":1,"sessionId":"s-worker","cwd":"%s","repoRoot":"%s","startedAt":%s,"lastSeen":%s,"closedAt":null,"edits":[]}\n' \
+  "$SREPO" "$SREPO" "$NOW_MS" "$NOW_MS" >"$TMP/sessions/s-worker.json"
 sleep_record "$((NOW_MS - 1000))" '["s-worker"]'
 run --remove "$SREPO"
 check "#2943 once sleep mode has ended the worker's worktree is removed" "removed agent-sleeper [fix/803-sleeper]" "$OUT"
@@ -947,6 +954,96 @@ check "#2988 with no record of the push, a remote copy whose last commit is rece
 # Past the window, nothing keeps it.
 STALE_WT_PUSHED_HOURS=0 run --remove "$SREPO"
 check "#2988 once the push is older than the window it is removed" "removed agent-fresh [fix/806-fresh]: every commit on it is also on another branch" "$OUT"
+
+# --- #4516: a worktree an open Claude Code session is working in ------------
+# The session started somewhere else and then ran `cd` into a worktree, which Claude Code carries
+# from one Bash call to the next. Between commands nothing runs in the folder (rule 4 sees nothing),
+# and the session's registry record still names where it started. The worktree is landed, clean,
+# aged and idle, so it passes every rule the sweep had before #4516: only rule 9 keeps it. The
+# registry and the transcripts are this fixture's own, a stand in session, never a real one.
+LREPO="$TMP/lrepo"; mkdir -p "$LREPO"; G -C "$LREPO" init -q -b main
+printf 'x\n' >"$LREPO/f.txt"; G -C "$LREPO" add f.txt; G -C "$LREPO" commit -qm base
+LWT="$LREPO/.claude/worktrees"; mkdir -p "$LWT"
+ladd(){ # ladd <branch> <folder> <PR>: a landed, clean, aged worktree with an empty sub folder
+  G -C "$LREPO" worktree add -q -b "$1" "$LWT/$2" >/dev/null 2>&1
+  G -C "$LWT/$2" commit -q --allow-empty -m "work on $1"
+  merged "$1" "$LWT/$2" HEAD "$3"
+  mkdir -p "$LWT/$2/sub"
+  find "$LWT/$2" -exec touch -t 202601010000 {} + 2>/dev/null
+}
+lgone(){ [ -e "$LWT/$1" ] && echo no || echo yes; }
+: >"$GH_OPEN"; : >"$GH_CLOSED"
+LREG="$TMP/lsessions"; LPROJ="$TMP/lprojects"; LSTART="$TMP/elsewhere"
+LFOLD="$(printf '%s' "$LSTART" | sed 's/[^A-Za-z0-9]/-/g')"
+mkdir -p "$LREG" "$LPROJ/$LFOLD" "$LSTART"
+NOW_MS="$(( $(date +%s) * 1000 ))"
+live_record(){ # live_record <closedAt>: s-live, started in $LSTART, seen just now
+  printf '{"v":1,"sessionId":"s-live","cwd":"%s","repoRoot":null,"startedAt":%s,"lastSeen":%s,"closedAt":%s,"edits":[]}\n' \
+    "$LSTART" "$NOW_MS" "$NOW_MS" "$1" >"$LREG/s-live.json"
+}
+live_record null
+# Its transcript, where Claude Code keeps it: it moved into agent-live/sub, and the entries after
+# that move record no folder, or are a subagent's (isSidechain), which is not where the session is.
+{
+  printf '{"type":"user","cwd":"%s","isSidechain":false}\n' "$LSTART"
+  printf '{"type":"assistant","cwd":"%s/agent-live/sub","isSidechain":false}\n' "$LWT"
+  printf '{"type":"assistant","cwd":"%s","isSidechain":true}\n' "$LSTART"
+  printf '{"type":"last-prompt"}\n'
+} >"$LPROJ/$LFOLD/s-live.jsonl"
+lrun(){ CLAUDE_SLEEP_RECORD="$TMP/l-no-sleep.json" CLAUDE_SESSION_REGISTRY_DIR="${LREG_AT:-$LREG}" CLAUDE_PROJECTS_DIR="$LPROJ" run "$@"; }
+ladd fix/900-live agent-live 900
+ladd fix/901-stale agent-stale 901
+lrun --remove "$LREPO"
+check "#4516 a worktree an open session has moved into is kept, naming the session" \
+  "keeping agent-live [fix/900-live]: Claude Code session s-live has it as its working folder" "$OUT"
+check_eq "#4516 and is still there" no "$(lgone agent-live)"
+check "#4516 control: a landed worktree no session is in is removed in the same run" "removed agent-stale [fix/901-stale]: PR #901 merged" "$OUT"
+check_eq "#4516 control: and is gone" yes "$(lgone agent-stale)"
+# The merge's own removal asks the same rule.
+lrun --remove --just-merged "$LWT/agent-live" "$LREPO"
+check "#4516 the removal a merge asks for keeps it too" \
+  "keeping agent-live [fix/900-live]: Claude Code session s-live has it as its working folder" "$OUT"
+check_eq "#4516 and is still there" no "$(lgone agent-live)"
+
+# Where sessions are cannot be read: the worktree is kept, and the line says why, never that no
+# session is in it.
+LREG_AT="$TMP/l-no-registry" lrun --remove "$LREPO"
+check "#4516 a session registry that cannot be read keeps the worktree, saying so" \
+  "keeping agent-live [fix/900-live]: where each open Claude Code session is working could not be read (the session registry $TMP/l-no-registry could not be read" "$OUT"
+check "#4516 and says what that leaves untold" "so whether a session is working in it cannot be told" "$OUT"
+check_eq "#4516 and is still there" no "$(lgone agent-live)"
+ladd fix/902-unjudged agent-unjudged 902
+printf '{"v":1,"sessionId":"s-broken",' >"$LREG/s-broken.json"
+lrun --remove "$LREPO"
+check "#4516 a registry record written in the last five minutes that cannot be read keeps a worktree no session is known to be in" \
+  "keeping agent-unjudged [fix/902-unjudged]: where each open Claude Code session is working could not be read (s-broken.json in the session registry changed in the last five minutes and cannot be read" "$OUT"
+check_eq "#4516 and is still there" no "$(lgone agent-unjudged)"
+rm -f "$LREG/s-broken.json"
+# A live record that names no session is never taken for the asker's own and dropped: no session
+# asks here, so it reaches the check that refuses a record it cannot name.
+printf '{"v":1,"cwd":"%s","repoRoot":null,"startedAt":%s,"lastSeen":%s,"closedAt":null,"edits":[]}\n' \
+  "$LSTART" "$NOW_MS" "$NOW_MS" >"$LREG/s-noid.json"
+lrun --remove "$LREPO"
+check "#4516 a live registry record naming no session keeps a worktree no session is known to be in" \
+  "keeping agent-unjudged [fix/902-unjudged]: where each open Claude Code session is working could not be read (an open session's registry record names no session id this reader accepts" "$OUT"
+check_eq "#4516 and is still there" no "$(lgone agent-unjudged)"
+rm -f "$LREG/s-noid.json"
+chmod 000 "$LPROJ/$LFOLD/s-live.jsonl"
+if [ -r "$LPROJ/$LFOLD/s-live.jsonl" ]; then
+  echo "SUITE-PART-UNMEASURED this user can read a file with no read permission, so a transcript that cannot be read cannot be made"
+else
+  lrun --remove "$LREPO"
+  check "#4516 a transcript that cannot be read keeps the worktree, saying so" \
+    "keeping agent-unjudged [fix/902-unjudged]: where each open Claude Code session is working could not be read (session s-live's transcript" "$OUT"
+  check_eq "#4516 and is still there" no "$(lgone agent-unjudged)"
+fi
+chmod 644 "$LPROJ/$LFOLD/s-live.jsonl"
+# Once the session has ended, nothing keeps either.
+live_record "$NOW_MS"
+lrun --remove "$LREPO"
+check "#4516 once the session has ended the worktree it was in is removed" "removed agent-live [fix/900-live]: PR #900 merged" "$OUT"
+check "#4516 and so is the one no session could be told to be in" "removed agent-unjudged [fix/902-unjudged]: PR #902 merged" "$OUT"
+check_eq "#4516 and both are gone" "yes yes" "$(lgone agent-live) $(lgone agent-unjudged)"
 
 kill "$BUSY" 2>/dev/null
 echo

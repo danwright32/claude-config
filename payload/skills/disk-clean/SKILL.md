@@ -120,7 +120,7 @@ open -a "Google Chrome" <folder>/disk-clean-review.html
 ```
 
 Tell him: everything starts unticked; tick what should go, press Copy selection, and paste it here.
-Greyed rows are what the scan will not remove, each with its reason. The selection must be
+Grayed rows are what the scan will not remove, each with its reason. The selection must be
 confirmed within an hour of the scan, after which disk-remove refuses it and the scan has to be run
 again.
 
@@ -256,4 +256,4 @@ the Trash in Finder, which asks for his password itself. Once he says he ran it,
 gone with `ls -d` and read `df -m /System/Volumes/Data` again for the gain.
 
 The macOS symbol cache, which can reach hundreds of gigabytes, is root only and not part of the
-scan; when the totals do not explain a full disk, the disk-full skill's step 6 has its commands.
+scan; when the totals do not explain a full disk, the disk-full skill's step 7 has its commands.

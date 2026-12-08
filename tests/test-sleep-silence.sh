@@ -88,8 +88,11 @@ settings:Stop:check-later-nudge.sh
 settings:Stop:feature-issue-review.sh
 settings:Stop:session-reflection.sh
 settings:Stop:pr-merge-quiz.sh
+settings:SubagentStop:agent-leftovers-gate.sh
 settings:SubagentStop:limit-messages.py
 settings:StopFailure:limit-messages.py
+mod:bigger-is-better/hooks/owed.ts:classic.Stop
+mod:goal-box/hooks/register.ts:classic.Stop
 mod:goal-tracker/hooks/register.tsx:notify:notifier
 mod:scope-modes/hooks/register.ts:leavePrOpen:ask
 mod:scope-modes/hooks/register.ts:leaveBranch:ask
@@ -99,6 +102,23 @@ mod:scope-modes/hooks/register.ts:classic.PermissionRequest
 mod:scope-modes/hooks/register.ts:classic.PermissionDenied
 mod:scope-modes/hooks/register.ts:classic.StopFailure
 sync:notify
+EOF
+
+# ---- the recorded list: every shell route that hears /wake-here (claude-config#4437) ----
+# A session Dan took out of the night with /wake-here is awake while the Mac sleeps on, and a shell
+# route knows it only by handing the predicate its session (sleep_active --payload or --session).
+# The routes that do are recorded here and held both ways in section 2: a listed route that hands
+# the predicate no session fails, and so does one that hands it one and is not listed. Each is then
+# RUN with its session's mark beside an asleep record, and must reach Dan. A consulting route not
+# listed has no session to hand over where it asks, so it keeps the Mac's reading, and is run the
+# same way and held to staying silent. This is not the exempt list either.
+HEARS="$WORK/hears.txt"
+cat > "$HEARS" <<'EOF'
+settings:Stop:turn-end-sound.sh
+settings:Stop:check-later-nudge.sh
+settings:Stop:feature-issue-review.sh
+settings:Stop:session-reflection.sh
+settings:SubagentStop:agent-leftovers-gate.sh
 EOF
 
 # ---- 1. the routes, derived ----
@@ -351,14 +371,19 @@ for c in afplay terminal-notifier; do
   chmod +x "$STUBS/$c"
 done
 
-world() {   # world <name> <asleep|awake> -> sets H (a home of its own) and STUB_LOG
+world() {   # world <name> <asleep|awake|left> -> sets H (a home of its own) and STUB_LOG
   H="$WORK/$1-$2/home"
   mkdir -p "$H/.claude/state/sleep" "$WORK/$1-$2/tmp"
   export STUB_LOG="$WORK/$1-$2/stub.log"; : > "$STUB_LOG"
-  if [ "$2" = asleep ]; then
+  # `left` and `others` are asleep too: the record stands, and leave_night then marks one session out of it.
+  if [ "$2" != awake ]; then
     printf '{"v":1,"generation":"g-test","since":%s,"until":%s,"night":"2026-10-07","bootTime":%s,"report":"%s/r.md","startedBy":{"sessionId":"s0","cwd":"/"},"workers":[],"placeBefore":"home"}\n' \
       "$((NOW_MS - 60000))" "$((NOW_MS + 3600000))" "$BOOT" "$H" > "$H/.claude/state/sleep/current.json"
   fi
+}
+leave_night() {   # leave_night <session> -> that session's /wake-here mark, beside the current world's record
+  mkdir -p "$H/.claude/state/sleep/awake/g-test"
+  printf '{"v":1,"generation":"g-test","session":"%s","at":%s}\n' "$1" "$NOW_MS" > "$H/.claude/state/sleep/awake/g-test/$1.json"
 }
 transcript() {   # a turn that did real work, so the end of turn hooks take their full path
   printf '%s\n' '{"type":"user","message":{"role":"user","content":"do the thing"}}' \
@@ -394,6 +419,11 @@ seed_route() {   # seed_route <script> <arguments>
       RUN_EXTRA=',"error":"rate_limit","last_assistant_message":"You have hit your 5-hour limit"'
       RUN_STDERR=1
       ;;
+    "agent-leftovers-gate.sh ")
+      # It speaks only at an agent's stop, a payload carrying an agent_id (#3561). No shell of this
+      # world's session is recorded, which it says once a session: the thing it speaks about here.
+      RUN_EXTRA=',"agent_id":"sleep-silence-agent-1"'
+      ;;
     "check-later-nudge.sh ")
       # A turn that promises to look again on a later day (#2079), the thing it speaks about.
       RUN_LAST_TEXT="I'll check again tomorrow."
@@ -427,8 +457,43 @@ while IFS=$'\t' read -r route consults where args; do
   world "$script" asleep; seed_route "$script" "$args"; out="$(run_route "$script" "$ev" $args)"
   [ -z "$out" ] && [ ! -s "$STUB_LOG" ] && check "$script on $ev is silent while asleep" ok \
     || check "$script on $ev is silent while asleep" "printed '${out:0:200}', ran: $(cat "$STUB_LOG")"
+  # The session Dan took out of the night with /wake-here (#4437): the record stands, and its own
+  # mark is beside it. Whether the route hands the predicate its session is read from its source
+  # and held to the recorded list, and then the route is run and held to what that means.
+  hands=no; grep -Eq 'sleep_active --(session|payload) ' "$where" && hands=yes
+  listed=no; grep -qxF "$route" "$HEARS" && listed=yes
+  [ "$hands" = "$listed" ] && check "$route hands the predicate its session exactly when it is recorded as hearing /wake-here" ok \
+    || check "$route hands the predicate its session exactly when it is recorded as hearing /wake-here" "its source hands one: $hands; on the recorded list: $listed. Change the list in the same pull request as the hook"
+  # shellcheck disable=SC2086
+  world "$script" left; seed_route "$script" "$args"; leave_night "${RUN_SESSION:-s1}"; out="$(run_route "$script" "$ev" $args)"
+  if [ "$listed" = yes ]; then
+    if [ -n "$out" ] || [ -s "$STUB_LOG" ]; then check "$script on $ev reaches Dan in a session he took out of the night" ok
+    else check "$script on $ev reaches Dan in a session he took out of the night" "it stayed silent, so /wake-here did not reach it"; fi
+  else
+    [ -z "$out" ] && [ ! -s "$STUB_LOG" ] && check "$script on $ev hands the predicate no session, so it keeps the Mac's reading in a session that left the night" ok \
+      || check "$script on $ev hands the predicate no session, so it keeps the Mac's reading in a session that left the night" "printed '${out:0:200}', ran: $(cat "$STUB_LOG")"
+  fi
+  # Another session's mark wakes nobody else, whatever the route hands over.
+  # shellcheck disable=SC2086
+  world "$script" others; seed_route "$script" "$args"; leave_night some-other-session; out="$(run_route "$script" "$ev" $args)"
+  [ -z "$out" ] && [ ! -s "$STUB_LOG" ] && check "$script on $ev stays silent when only another session left the night" ok \
+    || check "$script on $ev stays silent when only another session left the night" "printed '${out:0:200}', ran: $(cat "$STUB_LOG")"
 done < "$ROUTES"
 RUN_EXTRA=""; RUN_STDERR=""   # what one route was seeded with is never carried into the runs below
+# Every recorded route was met above: one that names a route no longer found would be held to nothing.
+while IFS= read -r route; do
+  [ -n "$route" ] || continue
+  awk -F'\t' -v r="$route" '$1 == r && $2 == "yes" { found = 1 } END { exit found ? 0 : 1 }' "$ROUTES" \
+    && check "$route, recorded as hearing /wake-here, is a route that consults the predicate" ok \
+    || check "$route, recorded as hearing /wake-here, is a route that consults the predicate" "not found among the consulting routes, so nothing above ran it"
+done < "$HEARS"
+# The control for the runs above: in that world the Mac reads asleep, and only the session that left reads otherwise.
+world control left; leave_night s1
+[ "$(env HOME="$H" bash -c ". \"$HOOKS/lib/sleep.sh\" && sleep_state")" = asleep ] \
+  && [ "$(env HOME="$H" bash -c ". \"$HOOKS/lib/sleep.sh\" && sleep_state --session s1")" = awake-here ] \
+  && [ "$(env HOME="$H" bash -c ". \"$HOOKS/lib/sleep.sh\" && sleep_state --session s2")" = asleep ] \
+  && check "the world of a session that left reads asleep for the Mac and for any other session, and awake here for that one (the control)" ok \
+  || check "the world of a session that left reads asleep for the Mac and for any other session, and awake here for that one (the control)" "the predicate reads it otherwise, so the runs above prove nothing"
 
 # A record that cannot be read counts as awake: the sound still plays.
 world unreadable awake; printf 'not json' > "$H/.claude/state/sleep/current.json"
@@ -479,7 +544,7 @@ fanout() {
   mkdir -p "$H/.claude/state"
   printf -- '- **L1. one\n- **L2. two\n' > "$H/.claude/LESSONS.md"
   printf 'L1 baseline\n' > "$H/.claude/state/lesson-fanout.done"
-  printf '{}' | env HOME="$H" CLAUDE_HOME="$H/.claude" LESSON_FANOUT_NOW=1000000 bash "$HOOKS/lesson-fanout-notice.sh" 2>/dev/null
+  printf '{"session_id":"s1"}' | env HOME="$H" CLAUDE_HOME="$H/.claude" LESSON_FANOUT_NOW=1000000 bash "$HOOKS/lesson-fanout-notice.sh" 2>/dev/null
 }
 world fanout awake; out="$(fanout)"
 case "$out" in *'"decision"'*L2*) check "the lesson fan out asks for a new lesson while awake (the control)" ok ;;
@@ -488,6 +553,12 @@ world fanout asleep; out="$(fanout)"
 [ -z "$out" ] && check "the lesson fan out stands down while asleep" ok || check "the lesson fan out stands down while asleep" "got '${out:0:200}'"
 [ ! -e "$H/.claude/state/lesson-fanout-notice.stamp" ] && check "and spends no cooldown, so the morning still asks" ok \
   || check "and spends no cooldown, so the morning still asks" "the cooldown stamp was written"
+# In the session Dan took out of the night (#4437) somebody is there to run it, so it asks again.
+world fanout left; leave_night s1; out="$(fanout)"
+case "$out" in *'"decision"'*L2*) check "the lesson fan out asks again in a session Dan took out of the night" ok ;;
+  *) check "the lesson fan out asks again in a session Dan took out of the night" "got '${out:0:200}'" ;; esac
+world fanout others; leave_night some-other-session; out="$(fanout)"
+[ -z "$out" ] && check "and stands down still when only another session left the night" ok || check "and stands down still when only another session left the night" "got '${out:0:200}'"
 
 # The PR quiz: a merge is quizzed while awake, and not while asleep.
 quiz() {

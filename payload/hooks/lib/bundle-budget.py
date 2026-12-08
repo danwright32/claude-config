@@ -2,7 +2,7 @@
 """Weigh a repository's client bundle and judge it against the recorded budget (claude-config#432).
 
     bundle-budget.py --repo DIR --head-time SECONDS --remote URL --state-dir DIR
-                     [--accept] [--pct 3] [--abs 10240]
+                     [--part FOLDER] [--accept] [--pct 3] [--abs 10240]
 
 Driven by check-bundle-budget.sh, and directly by test-check-bundle-budget.sh. It prints what it
 found on stdout, one thought per line, and exits:
@@ -40,6 +40,12 @@ one reader every count ratchet in this config uses rather than a second parser (
     # recorded: <date> (<why>)
     # source: <chunks directory>
     total: <bytes gzipped>
+
+A build in a folder below the top has a record of its own (--part, the folder as git names it from
+the top), in a file named `<the repository's sha256>.part-<16 hex of the folder's sha256>.txt`. One
+record for two builds would have each push judge one build against the other's total. Until a
+folder has its record, it is judged against the repository's one record, because a push typed in
+that folder used to be recorded there.
 
 The record follows every total that PASSES: a smaller total replaces it, growth inside the margin
 replaces it, and growth past the margin replaces it only through an explicit acceptance (--accept,
@@ -145,8 +151,16 @@ def refused_shape(repo):
     return None
 
 
-def state_path(state_dir, remote):
-    return os.path.join(state_dir, hashlib.sha256(remote.encode("utf-8")).hexdigest() + ".txt")
+def state_path(state_dir, remote, part=""):
+    """The record for the repository's top, or for the folder `part` names from the top.
+
+    A folder's record keeps the repository's name before its first dot, so the records of one
+    repository can be counted as one.
+    """
+    name = hashlib.sha256(remote.encode("utf-8")).hexdigest()
+    if part:
+        name += ".part-" + hashlib.sha256(part.encode("utf-8")).hexdigest()[:16]
+    return os.path.join(state_dir, name + ".txt")
 
 
 def read_record(path):
@@ -199,6 +213,7 @@ def main(argv):
     ap.add_argument("--head-time", required=True, type=int)
     ap.add_argument("--remote", required=True)
     ap.add_argument("--state-dir", required=True)
+    ap.add_argument("--part", default="")
     ap.add_argument("--accept", action="store_true")
     ap.add_argument("--pct", type=float, default=DEFAULT_PCT)
     ap.add_argument("--abs", dest="abs_", type=int, default=DEFAULT_ABS)
@@ -234,17 +249,28 @@ def main(argv):
         return NOT_WEIGHED
 
     total = sum(r[0] for r in rows)
-    path = state_path(a.state_dir, a.remote)
+    path = state_path(a.state_dir, a.remote, a.part)
+    owner = f"{a.remote}, folder {a.part}" if a.part else a.remote
     status, recorded = read_record(path)
+    # A folder with no record of its own starts from the repository's one record, which is what a
+    # push typed in that folder was judged against before each folder kept its own. Starting it at
+    # a first measurement would let one push's growth through unjudged.
+    read_from = path
+    carried = False
+    if a.part and status == "none":
+        whole = state_path(a.state_dir, a.remote)
+        whole_status, whole_recorded = read_record(whole)
+        if whole_status != "none":
+            status, recorded, read_from, carried = whole_status, whole_recorded, whole, True
 
     if status == "unreadable":
-        print(f"bundle-budget: the recorded budget at {path} could not be read (it needs a "
+        print(f"bundle-budget: the recorded budget at {read_from} could not be read (it needs a "
               f"`total: <bytes>` line), so this push was not judged. Delete that file and the next "
               "push records afresh.")
         return NOT_WEIGHED
 
     if status == "none":
-        write_record(path, a.remote, total, source, "first measurement")
+        write_record(path, owner, total, source, "first measurement")
         print(f"bundle-budget: first measurement, recorded {fmt(total)} bytes gzipped from {source} "
               f"({len(rows)} chunks, built {built}). Later pushes are judged against it.")
         return 0
@@ -252,12 +278,16 @@ def main(argv):
     grown, stale = ratchet.verdict({"total": recorded}, {"total": total})
 
     if stale:
-        write_record(path, a.remote, total, source, "lowered: a smaller build replaced the record")
+        write_record(path, owner, total, source, "lowered: a smaller build replaced the record")
         print(f"bundle-budget: the client bundle shrank from {fmt(recorded)} to {fmt(total)} bytes "
               f"gzipped ({source}, {len(rows)} chunks). Recorded the smaller total.")
         return 0
 
     if not grown:
+        if carried:
+            # Written even though nothing changed, so the folder stops reading the repository's
+            # one record, which another folder's push can move.
+            write_record(path, owner, total, source, "carried over from the repository's one record")
         print(f"bundle-budget: the client bundle is unchanged at {fmt(total)} bytes gzipped "
               f"({source}, {len(rows)} chunks).")
         return 0
@@ -268,7 +298,7 @@ def main(argv):
     past_both = growth > a.abs_ and pct > a.pct
 
     if a.accept:
-        write_record(path, a.remote, total, source, "accepted growth (ACCEPT_BUNDLE_GROWTH=1)")
+        write_record(path, owner, total, source, "accepted growth (ACCEPT_BUNDLE_GROWTH=1)")
         print(f"bundle-budget: accepted growth from {fmt(recorded)} to {fmt(total)} bytes gzipped "
               f"(+{fmt(growth)}, {pct_text}) and recorded the new total.")
         print_largest(rows)
@@ -281,7 +311,7 @@ def main(argv):
         # gives up, said rather than hidden (L93): growth made of several pushes each inside the
         # margin is never judged as a whole. A repository where that matters commits its own record
         # and judges against the merge base, and the hook stands down there.
-        write_record(path, a.remote, total, source, "moved: growth inside the margin passed")
+        write_record(path, owner, total, source, "moved: growth inside the margin passed")
         print(f"bundle-budget: the client bundle grew from {fmt(recorded)} to {fmt(total)} bytes "
               f"gzipped (+{fmt(growth)}, {pct_text}), inside the margin ({a.pct:g}% and "
               f"{fmt(a.abs_)} bytes, both must be exceeded). The record moves to "
@@ -295,7 +325,7 @@ def main(argv):
     print(f"Measured from {source} ({label}, {len(rows)} chunks, built {built}, after HEAD's "
           "commit).")
     print_largest(rows)
-    print(f"The recorded budget is in {path}.")
+    print(f"The recorded budget is in {read_from}.")
     return 2
 
 

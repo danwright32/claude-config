@@ -13,6 +13,7 @@
 #   pr-review.sh start   --dir <repo> [--sha <head>] [--base-ref <ref>] [--branch <name>] [--pr <number>] [--gate merge|push]
 #   pr-review.sh check   --dir <repo> [--sha <head>] [--base-ref <ref>] [--branch <name>] [--pr <number>] [--gate merge|push]
 #   pr-review.sh restart --dir <repo> [--sha <head>] [--base-ref <ref>] [--branch <name>] [--pr <number>] [--gate merge|push]
+#   pr-review.sh outcome --dir <repo> [--sha <head>]
 #
 # start: begins a detached review of <base>..<head> and returns at once. <base> is the merge base
 #   of the head with --base-ref (default: origin's default branch). A ref on origin is FETCHED
@@ -38,6 +39,12 @@
 #   starts finds it.
 # restart: throws away this head's review, whatever state it is in, and starts it again. The remedy
 #   the refusals name for a review that failed or ran out of time.
+# outcome: what this head's review record holds, for a caller that has check's exit code and must
+#   tell which refusal it was without reading check's words (review-before-pr-gate.sh,
+#   claude-config#4358). It starts nothing, records nothing and decides nothing. One line, tab
+#   separated: none, running or finished; the finished review's status; the seconds it has run or
+#   took; its deadline in seconds while it runs. A field with nothing to say holds a dash, never
+#   nothing, since a reader splitting on tabs in a shell loses an empty field.
 # --gate push: the push gate asking (pr-review-push-gate.sh, claude-config#599). Same verdicts, its
 #   own words, and a presented read key recorded where only pushes read it (see below).
 # A finished review is reused by check only when it covers the range asked about: with --base-ref,
@@ -187,7 +194,7 @@ PRR_STEP_BACK_ROUNDS=3
 # The pull request's number, once answered_findings has read it, which a round is recorded under.
 prr_pr_number=""
 
-usage() { echo "usage: pr-review.sh start|check|restart --dir <repo> [--sha <head>] [--base-ref <ref>] [--branch <name>] [--pr <number>] [--gate merge|push]" >&2; exit 64; }
+usage() { echo "usage: pr-review.sh start|check|restart|outcome --dir <repo> [--sha <head>] [--base-ref <ref>] [--branch <name>] [--pr <number>] [--gate merge|push]" >&2; exit 64; }
 
 verb="${1:-}"; shift || true
 dir="."; sha=""; base_ref=""; branch_arg=""; gate="merge"; pr_arg=""
@@ -203,7 +210,7 @@ while [ $# -gt 0 ]; do
 done
 case "$pr_arg" in *[!0-9]*) echo "pr-review.sh: --pr takes the pull request's number, not $pr_arg." >&2; usage ;; esac
 # _groups is internal: the detached process that runs a branch's groups and writes its review (#601).
-case "$verb" in start|check|restart|_groups) ;; *) usage ;; esac
+case "$verb" in start|check|restart|outcome|_groups) ;; *) usage ;; esac
 # --gate: which action is asking (claude-config#599). It changes the WORDS of check's answers and
 # where a presented read key is recorded, never the verdict: a push presenting the key records it in
 # <review>.push-acknowledged, which a later push reads and a merge does NOT, so the merge gate asks
@@ -2058,8 +2065,28 @@ pr_read_note() {
   echo "(This review could not read the pull request's description and comments (${why:-gh gave no reason}), so an answer given there to an earlier finding, on either Mac, was not shown to it.)"
 }
 
+do_outcome() {
+  # Each time is read on its own, and a span with either end unreadable is a dash: never one
+  # counted from zero or from now, which would read as a real duration.
+  local now st dl span=-
+  now="$(date +%s)"
+  if [ -e "$final" ]; then
+    st="$(meta_of "$final" started)"; dl="$(meta_of "$final" finished)"
+    case "$st" in ''|*[!0-9]*) ;; *) case "$dl" in ''|*[!0-9]*) ;; *) span=$((dl - st)) ;; esac ;; esac
+    printf 'finished\t%s\t%s\t-\n' "$(meta_of "$final" status | grep . || echo -)" "$span"
+  elif [ -e "$pending" ]; then
+    st="$(meta_of "$pending" started)"; dl="$(meta_of "$pending" deadline)"
+    case "$st" in ''|*[!0-9]*) ;; *) span=$((now - st)) ;; esac
+    case "$dl" in ''|*[!0-9]*) dl="$PRR_DEADLINE" ;; esac
+    printf 'running\t-\t%s\t%s\n' "$span" "$dl"
+  else
+    printf 'none\t-\t-\t-\n'
+  fi
+}
+
 case "$verb" in
   start) do_start ;;
+  outcome) do_outcome ;;
   # Every verdict names what the review did not read (#583); a review still running is said by
   # its start line, which named them already.
   check) do_check; rc=$?; [ "$rc" -eq 3 ] || { ar_left_out_note "$leftout" "$(meta_of "$final" status)"; ar_embedded_note "$embedded" "$(meta_of "$final" status)"; pr_read_note; }; exit "$rc" ;;
