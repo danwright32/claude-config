@@ -733,11 +733,13 @@ can rely on, and `tests/test-memory-backup.sh` holds it to that.
   passes every placeholder, reference, line of code and made up test value there; a passphrase of
   plain lowercase words would pass too. An all capitals placeholder joined by hyphens or
   underscores (`KEY-IN-1PASSWORD`: two or more parts of letters, each with at most one digit before
-  them) is plain words and passes; a part of digits, or with a digit inside it, is a key's (#4698).
+  them) is plain words and passes; a part of digits, or with a digit inside it, is a key's, and so
+  is a run whose parts all have one length of 4 or more, the shape of a license key (#4698).
 - **Every copy of a held key** (#4698): once a value is held, every other place it is written is
   held with it, in any note read in the same run, on its own or inside a longer run of characters
   (a command, a link), labeled `copy of` and the original's label. A value under 6 characters is
-  not searched for, since it would match inside ordinary words. A pass reads only the notes that
+  not searched for, since it would match inside ordinary words, and a value of digits alone is a
+  copy only as a whole number, never inside a longer one. A pass reads only the notes that
   changed, so a copy in a note already backed up is found by the sweep, which reads every note.
 - **A removed key is remembered** (#4698): `--strip` writes a salted SHA-256 digest of each value
   of 6 or more characters it removes to `~/.claude/state/memory-backup/removed`, one per line,
@@ -750,8 +752,11 @@ can rely on, and `tests/test-memory-backup.sh` holds it to that.
   white space, quotes, brackets, commas, semicolons and equals signs, and each piece of 6 or more
   characters is checked as it stands and without the punctuation at its ends, so a removed value
   written inside a longer piece (after `user:` in a link, or joined to more text by `&` or `/`) is
-  not seen, and neither is one that itself holds a character the note is cut at. Each Mac
-  remembers only what its own strip removed.
+  not seen, and neither is one that itself holds a character the note is cut at. A removed value
+  is remembered without the punctuation at its own ends only when what is left would itself be
+  held as a value, so after `password!` is removed the word `password` stays free to use, and
+  `password!.` with a full stop after it is not seen. Each Mac remembers only what its own strip
+  removed.
 - **Taking keys out:** `./claude-sync memory-secrets-sweep` lists every key in the notes on disk by
   note, line and label, never the value: the key check's own and what gitleaks flags, which it
   reads from a scratch copy of the memory folders alone. With `--strip` it replaces each, and every

@@ -18,7 +18,8 @@ a link, text with spaces, plain words or a camelCase name, or under a name that 
 bare name: value line ending in a comma is code, not YAML, and is not read.
 
 Every other place a held value of 6 or more characters is written, in any note of the tree, bare or
-inside a longer run of characters, is a key too, labeled a copy of the original.
+inside a longer run of characters, is a key too, labeled a copy of the original. A value of digits
+alone is a copy only as a whole number.
 
     memory_secrets.py scan <tree>          paths (inside tree) of the notes holding a key; exit 1
     memory_secrets.py report <tree>        path:line: label for each key found; exit 1
@@ -34,7 +35,9 @@ copy of a removed key. The salt is 16 random bytes in <file>.salt, made by the f
 has a value to remember. Neither file ever holds a value. A note is cut at white space, quotes,
 brackets, commas, semicolons and equals signs, and each piece of 6 or more characters is checked
 as it stands and without the punctuation at its ends, so a removed value written inside a longer
-piece, or one that holds a character the note is cut at, is not seen. No fingerprint file means
+piece, or one that holds a character the note is cut at, is not seen. A removed value is
+remembered without the punctuation at its own ends only when what is left would itself be held
+as a value, so a plain word left that way stays free to use. No fingerprint file means
 nothing is remembered.
 
 Exit 0 means every note was read and none holds a key; 2 means a note, the tree or the fingerprint
@@ -145,19 +148,30 @@ BRACKETED = re.compile(r"<([^<>]*)>?|\[([^\[\]]*)\]?")
 # (process.env.TOKEN). A JWT is dotted too, but its parts are random.
 REFERENCE = re.compile(r"://")
 # Words joined by hyphens or underscores, a camelCase name, or an all capitals name. Each part
-# after the first opens with a separator or a capital, so a run splits only one way. The last form
-# is an all capitals placeholder (KEY-IN-1PASSWORD): two or more parts of letters, each with at
-# most one digit before them, so a part of digits or with a digit inside it is not a word.
-WORDS = re.compile(
-    r"[A-Za-z][a-z]*(?:[-_][A-Za-z][a-z]*|[A-Z][a-z]+)*|[A-Z]+(?:_[A-Z]+)*"
-    r"|[0-9]?[A-Z]{2,}(?:[-_][0-9]?[A-Z]{2,})+"
-)
+# after the first opens with a separator or a capital, so a run splits only one way.
+WORDS = re.compile(r"[A-Za-z][a-z]*(?:[-_][A-Za-z][a-z]*|[A-Z][a-z]+)*|[A-Z]+(?:_[A-Z]+)*")
+# An all capitals placeholder (KEY-IN-1PASSWORD): two or more parts of letters, each with at most
+# one digit before them, so a part of digits or with a digit inside it is not a word.
+CAPS_WORDS = re.compile(r"[0-9]?[A-Z]{2,}(?:[-_][0-9]?[A-Z]{2,})+")
+LICENSE_PART = 4
 # PUBLIC, PUBLISHABLE or ANON as a word of the name (NEXT_PUBLIC_, anon_key, supabaseAnonKey), never
 # inside another word (CANONICAL, REPUBLIC, PUBLICATION).
 PUBLIC_NAME = re.compile(
     r"(?:^|[_-])(?i:publishable|public|anon)(?=$|[_-]|(?<=[a-z])[A-Z])"
     r"|(?<=[a-z])(?:Publishable|Public|Anon)(?=$|[_-]|[A-Z])"
 )
+
+
+def plain_words(text):
+    """Whether text is plain words or a name rather than a value. An all capitals run whose parts
+    all have one length of LICENSE_PART or more (XXXXX-XXXXX-XXXXX) has a license key's shape,
+    which words joined into a placeholder do not, so it is a value."""
+    if WORDS.fullmatch(text):
+        return True
+    if not CAPS_WORDS.fullmatch(text):
+        return False
+    lengths = {len(part) for part in re.split(r"[-_]", text)}
+    return len(lengths) > 1 or min(lengths) < LICENSE_PART
 
 
 def bracketed(value):
@@ -167,7 +181,7 @@ def bracketed(value):
         return False
     inner = m.group(1) if m.group(1) is not None else m.group(2)
     # A word may end in digits (<base64>, <token2>); digits inside a word (<Ab3xQ9) are not a name.
-    return bool(re.search(r"\s", inner) or WORDS.fullmatch(re.sub(r"(?<=[A-Za-z])\d+(?=$|[-_])", "", inner)))
+    return bool(re.search(r"\s", inner) or plain_words(re.sub(r"(?<=[A-Za-z])\d+(?=$|[-_])", "", inner)))
 
 
 def named_value(name, value, raw=None):
@@ -180,9 +194,9 @@ def named_value(name, value, raw=None):
         or PLACEHOLDER.search(raw or value)
         or bracketed(value)
         or REFERENCE.search(value)
-        or ("." in value and all(WORDS.fullmatch(p) for p in value.split(".")))
+        or ("." in value and all(plain_words(p) for p in value.split(".")))
         or re.search(r"\s", value)
-        or WORDS.fullmatch(value)
+        or plain_words(value)
         or PUBLIC_NAME.search(name)
     )
 
@@ -407,12 +421,18 @@ class Remembered:
         return found
 
     def add(self, values):
-        """Remembers each value of NAMED_MIN or more characters, as it stands and without the
-        punctuation at its ends, so a full stop after it in a later note does not hide it."""
+        """Remembers each value of NAMED_MIN or more characters as it stands, and without the
+        punctuation at its ends too, so a full stop after it in a later note does not hide it.
+        That shorter form is remembered only when it would itself be held as a value: what is
+        left of password! is a word every later note may use."""
         forms = set()
         for value in values:
+            if len(value) < NAMED_MIN:
+                continue
+            forms.add(value)
             start, end = core(value)
-            forms.update(f for f in (value, value[start:end]) if len(f) >= NAMED_MIN)
+            if named_value("", value[start:end]):
+                forms.add(value[start:end])
         if not forms:
             return
         try:
@@ -434,21 +454,39 @@ class Remembered:
         self.digests.update(new)
 
 
-def add_span(spans, start, end, label):
-    """Adds a stretch to one line's findings. Stretches lying across each other become one, under
-    the label that was there first, or replacing one would leave part of the other."""
-    overlap = [s for s in spans if s[0] < end and start < s[1]]
-    for s in overlap:
-        start, end = min(start, s[0]), max(end, s[1])
-        spans.remove(s)
-    spans.append([start, end, overlap[0][2] if overlap else label])
+def merged(spans):
+    """One line's findings, given as [start, end, label] in the order they were found, with the
+    stretches lying across each other made one under the label found first, or replacing one
+    would leave part of the other. Sorted once, so a line of many findings is read in one pass."""
+    out = []
+    for start, end, order in sorted((s[0], s[1], i) for i, s in enumerate(spans)):
+        if out and start < out[-1][1]:
+            last = out[-1]
+            last[1] = max(last[1], end)
+            last[2] = min(last[2], order)
+        else:
+            out.append([start, end, order])
+    return [[start, end, spans[order][2]] for start, end, order in out]
+
+
+def copies_in_line(line, value):
+    """Where a held value stands in a line, as (start, end), each place it starts counted. A value
+    of digits alone is a copy only as a whole number: inside a longer one it is part of a date
+    or a count."""
+    digits = value.isascii() and value.isdigit()
+    at = line.find(value)
+    while at != -1:
+        end = at + len(value)
+        if not (digits and (line[at - 1:at].isdigit() or line[end:end + 1].isdigit())):
+            yield at, end
+        at = line.find(value, at + 1)
 
 
 def keys_in_note(text, rel, flagged, remembered=None):
-    """Each key in the note as {line number: [[start, end, label]]}, each gitleaks finding that
-    cannot be placed on its line as (line number, label), and each value held as (value, label). A
-    key spread over several lines or a value gitleaks decoded is not on the line it names, so it is
-    left for a hand edit."""
+    """Each key in the note as {line number: [[start, end, label]]}, in the order found and not
+    yet merged, each gitleaks finding that cannot be placed on its line as (line number, label),
+    and each value held as (value, label). A key spread over several lines or a value gitleaks
+    decoded is not on the line it names, so it is left for a hand edit."""
     keys = {}
     unplaced = []
     held = []
@@ -464,12 +502,11 @@ def keys_in_note(text, rel, flagged, remembered=None):
                 unplaced.append((number, label + HAND))
                 continue
             held.append((value, label))
-            for start in starts:
-                add_span(spans, start, start + len(value), label)
+            spans.extend([start, start + len(value), label] for start in starts)
         if remembered is not None:
             for start, end in remembered.spans(line):
                 held.append((line[start:end], REMOVED))
-                add_span(spans, start, end, REMOVED)
+                spans.append([start, end, REMOVED])
         if spans:
             keys[number] = spans
     for at, _, label in flagged.get(rel, []):
@@ -499,17 +536,16 @@ def keys_in_tree(tree, projects=False, flagged=None, remembered=None):
     # A value under NAMED_MIN characters stands inside ordinary words, and the length also keeps
     # an empty value, which every position of every line would match, from being searched for.
     values = {value: label for value, label in values.items() if len(value) >= NAMED_MIN}
-    for _, _, text, keys, _ in read_notes:
+    for note in read_notes:
+        text, keys = note[2], note[3]
         present = [value for value in values if value in text]
-        if not present:
-            continue
-        for number, line in enumerate(text.split("\n"), 1):
+        for number, line in enumerate(text.split("\n") if present else [], 1):
             for value in present:
                 label = values[value] if values[value].startswith(COPY) else COPY + values[value]
-                at = line.find(value)
-                while at != -1:
-                    add_span(keys.setdefault(number, []), at, at + len(value), label)
-                    at = line.find(value, at + 1)
+                copies = [[start, end, label] for start, end in copies_in_line(line, value)]
+                if copies:
+                    keys.setdefault(number, []).extend(copies)
+        note[3] = {number: merged(spans) for number, spans in keys.items()}
     return [note for note in read_notes if note[3] or note[4]], values
 
 
@@ -541,10 +577,12 @@ def strip(tree, date, projects=False, flagged=None, rotate=None, remembered=None
         lines = text.split("\n")
         for number in sorted(keys):
             line = lines[number - 1]
-            for start, end, label in sorted(keys[number], reverse=True):
-                line = line[:start] + f"<secret removed {date}>" + line[end:]
+            kept, at = [], 0
+            for start, end, label in sorted(keys[number]):
+                kept += [line[at:start], f"<secret removed {date}>"]
+                at = end
                 removed.append((rel, number, label))
-            lines[number - 1] = line
+            lines[number - 1] = "".join(kept) + line[at:]
         edits.append((path, "\n".join(lines)))
     if remembered is not None and removed:
         remembered.add(values)

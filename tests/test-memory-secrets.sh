@@ -98,20 +98,23 @@ note yaml-passwd        "passwd: $(mixed 10 w2)"
 note camel-pass         "{ \"dbPass\": \"$(mixed 10 w3)\" }"
 note named-bypass       "{ \"bypass\": \"$(mixed 10 w4)\", \"passage\": \"$(mixed 10 w5)\" }"
 # An all capitals placeholder joined by hyphens or underscores is plain words, each part letters
-# with at most one digit before them. A part of digits, or with a digit inside, is a key's.
-note caps-placeholder   "open \`/?key=KEY-IN-1PASSWORD\` and set API_KEY=KEY_IN-1PASSWORD"
+# with at most one digit before them. A part of digits, or with a digit inside, is a key's, and
+# so is a run whose parts all have one length of 4 or more, which is a license key's shape.
+note caps-placeholder   "open \`/?key=KEY-IN-1PASSWORD\` and set API_KEY=KEY_IN-1PASSWORD or TOKEN=YOUR-API-KEY"
 note caps-digits        "KEY=$(printf '%s-%s-%s' ABCD 1234 EFGH)"
 note caps-mixed         "API_KEY=$(printf '%s-%s-%s' AB3X 9QZ1 KM2P)"
+note caps-license       "LICENSE_KEY=$(printf '%s-%s-%s-%s' XKQJW PLMNB TRDFG HZCVY)"
+note caps-license-digit "LICENSE_KEY=$(printf '%s-%s-%s-%s' 2XKQJ 7PLMN 4TRDF 9HZCV)"
 
 out="$(python3 -I "$TOOL" scan "$T" 2>&1)"; rc=$?
 check "scan: exits 1 when a note holds a key ($out)" [ "$rc" -eq 1 ]
-for n in shared-token engine-token api-key-header hardcoded old-token pass-param password public-elsewhere stripe-shape short-parts link-key assign-pass field-key header-bearer yaml-unquoted field-caps bearer-jwt dollar-pass star-pass lt-pass dots-pass canon-secret pwd-field yaml-passwd camel-pass caps-digits caps-mixed; do
+for n in shared-token engine-token api-key-header hardcoded old-token pass-param password public-elsewhere stripe-shape short-parts link-key assign-pass field-key header-bearer yaml-unquoted field-caps bearer-jwt dollar-pass star-pass lt-pass dots-pass canon-secret pwd-field yaml-passwd camel-pass caps-digits caps-mixed caps-license caps-license-digit; do
   check "scan: flags $n" has "$out" "-p/memory/$n.md"
 done
 for n in zone-id namespace anon-key auth-walled account folder run-id commit unlabeled env-var-name uuid words short md5 named-placeholders named-references named-code named-camel named-words named-public named-bypass caps-placeholder; do
   check "scan: passes $n" lacks "$out" "-p/memory/$n.md"
 done
-check "scan: prints each flagged note once, as a path inside the tree" [ "$(grep -c . <<< "$out")" -eq 27 ]
+check "scan: prints each flagged note once, as a path inside the tree" [ "$(grep -c . <<< "$out")" -eq 29 ]
 
 # The report names where and why, never the value.
 out="$(python3 -I "$TOOL" report "$T" 2>&1)"
@@ -187,10 +190,13 @@ check "gitleaks: and says so without a traceback" lacks "$out" "Traceback"
 RO="$WORK/readonly"; mkdir -p "$RO/-p/memory"
 printf 'token %s\n' "$(hex 32 r)" > "$RO/-p/memory/n.md"
 chmod 555 "$RO/-p/memory"
-out="$(python3 -I "$TOOL" strip "$RO" 2026-12-08 --projects 2>&1)"; rc=$?
+mkdir -p "$WORK/ro-state"
+out="$(python3 -I "$TOOL" strip "$RO" 2026-12-08 --projects --removed "$WORK/ro-state/removed" 2>&1)"; rc=$?
 chmod 755 "$RO/-p/memory"
 check "strip: a note it cannot write exits 2, not 1 ($rc)" [ "$rc" -eq 2 ]
 check "strip: and says so without a traceback" lacks "$out" "Traceback"
+check "strip: the note it could not write still holds the value (control)" has "$(cat "$RO/-p/memory/n.md")" "$(hex 32 r)"
+check "strip: the value is remembered before any note is written, so a strip that stops there still holds it" [ "$(grep -c -E '^[0-9a-f]{64}$' "$WORK/ro-state/removed" 2>/dev/null)" = 1 ]
 
 # A key ending its sentence is still a key; a value running on into a file name or a path is not one.
 E="$WORK/end"; mkdir -p "$E/-p/memory"
@@ -226,7 +232,7 @@ check "unplaced: and names what is left for a hand edit" has "$out" "-p/memory/n
 R="$WORK/rot"; cp -R "$T" "$R"; rm -f "$WORK/rotate.txt"
 python3 -I "$TOOL" strip "$R" 2026-12-08 --rotate "$WORK/rotate.txt" >/dev/null 2>&1
 check "rotate: the record lists each key removed" has "$(cat "$WORK/rotate.txt" 2>/dev/null)" "-p/memory/shared-token.md:1: token"
-check "rotate: one line per key" [ "$(grep -c . "$WORK/rotate.txt" 2>/dev/null)" -eq 28 ]
+check "rotate: one line per key" [ "$(grep -c . "$WORK/rotate.txt" 2>/dev/null)" -eq 30 ]
 
 # Strip keeps every other byte: Windows line ends, a missing final newline, bytes that are not UTF-8.
 B="$WORK/bytes"; mkdir -p "$B/-p/memory"
@@ -328,6 +334,35 @@ printf 'the old one was %s!. Do not use it\n' "$PW3" > "$P3/-p/memory/b.md"
 out="$(python3 -I "$TOOL" report "$P3" --removed "$FP/removed" 2>&1)"
 check "remembered: a value ending in punctuation is held before a full stop ($out)" has "$out" "-p/memory/b.md:1: copy of a removed key"
 check "remembered: the file still holds no value" [ -z "$(grep -F -- "$PW3" "$FP/removed" 2>/dev/null)" ]
+# A plain word left when the punctuation is taken off a removed value is not remembered, since it
+# stands in ordinary sentences. The value as it was written still is.
+WORD=password
+P4="$WORK/word"; mkdir -p "$P4/-p/memory" "$WORK/word-later/-p/memory"
+printf 'ADMIN_PASSWORD=%s!\n' "$WORD" > "$P4/-p/memory/a.md"
+before_lines="$(grep -c . "$FP/removed" 2>/dev/null)"
+out="$(python3 -I "$TOOL" strip "$P4" 2026-12-08 --removed "$FP/removed" 2>&1)"
+check "remembered: a word with punctuation after it is removed where a note names it ($out)" has "$out" "-p/memory/a.md:1: setting ADMIN_PASSWORD"
+check "remembered: and remembered once, as it was written" [ "$(grep -c . "$FP/removed" 2>/dev/null)" = "$((before_lines + 1))" ]
+printf 'Reset the %s from the admin page.\nThe %sless login and %s_hash column stay.\n' "$WORD" "$WORD" "$WORD" > "$WORK/word-later/-p/memory/prose.md"
+cp "$WORK/word-later/-p/memory/prose.md" "$WORK/prose.before"
+out="$(python3 -I "$TOOL" scan "$WORK/word-later" --removed "$FP/removed" 2>&1)"; rc=$?
+check "remembered: the word alone, and inside longer words, passes in a later note ($out)" [ "$rc" -eq 0 ]
+python3 -I "$TOOL" strip "$WORK/word-later" 2026-12-09 --removed "$FP/removed" >/dev/null 2>&1
+check "remembered: and a strip leaves that note byte for byte" cmp -s "$WORK/word-later/-p/memory/prose.md" "$WORK/prose.before"
+printf 'the old login was %s! then\n' "$WORD" > "$WORK/word-later/-p/memory/again.md"
+out="$(python3 -I "$TOOL" report "$WORK/word-later" --removed "$FP/removed" 2>&1)"
+check "remembered: the value as it was written is still held ($out)" has "$out" "-p/memory/again.md:1: copy of a removed key"
+check "remembered: without holding the note that only uses the word" lacks "$out" "prose.md"
+
+# A value of digits alone is a copy only as a whole number, never inside a longer one.
+D="$WORK/digits"; mkdir -p "$D/-p/memory"
+NUM="$(printf '%s%s' 2026 12)"
+printf 'DB_PASS=%s\nrun started %s08T101500 and build 1%s4 passed\nthe pin is %s, alone\n' "$NUM" "$NUM" "$NUM" "$NUM" > "$D/-p/memory/a.md"
+out="$(python3 -I "$TOOL" report "$D" 2>&1)"
+check "copies: a value of digits is a copy where it stands as a whole number ($out)" has "$out" "-p/memory/a.md:3: copy of setting DB_PASS"
+check "copies: and not inside a longer number" lacks "$out" "a.md:2:"
+python3 -I "$TOOL" strip "$D" 2026-12-08 >/dev/null 2>&1
+check "copies: so a strip leaves the longer numbers whole" [ "$(sed -n 2p "$D/-p/memory/a.md")" = "run started ${NUM}08T101500 and build 1${NUM}4 passed" ]
 
 # No fingerprint file means nothing is remembered. One that cannot be read, or holds a line that is
 # not a digest, or has lost its salt, is a failure in every mode, never an empty memory.
@@ -376,6 +411,27 @@ t0=$(date +%s)
 python3 -I "$TOOL" scan "$L" --removed "$FP/removed" >/dev/null 2>&1; rc=$?
 t1=$(date +%s)
 check "speed: and in under 5 seconds with removed values remembered ($((t1 - t0))s, rc $rc)" [ $((t1 - t0)) -lt 5 -a "$rc" -eq 1 ]
+# Many copies on one line are read, and replaced, in one pass over the line.
+M="$WORK/many"; mkdir -p "$M/-p/memory"
+PW4="$(mixed 12 c4)"
+python3 -I -c 'import sys; print("DB_PASSWORD=" + sys.argv[1]); print(" ".join([sys.argv[1]] * 40000))' "$PW4" > "$M/-p/memory/a.md"
+t0=$(date +%s)
+python3 -I "$TOOL" report "$M" > "$WORK/many.out" 2>&1; rc=$?
+t1=$(date +%s)
+n="$(grep -c 'a.md:2: copy of setting DB_PASSWORD' "$WORK/many.out")"
+check "speed: 40,000 copies on one line are each listed ($n, rc $rc)" [ "$n" -eq 40000 -a "$rc" -eq 1 ]
+check "speed: in under 5 seconds ($((t1 - t0))s)" [ $((t1 - t0)) -lt 5 ]
+t0=$(date +%s)
+python3 -I "$TOOL" strip "$M" 2026-12-08 --removed "$FP/removed" >/dev/null 2>&1; rc=$?
+t1=$(date +%s)
+check "speed: and all replaced by a strip in under 5 seconds ($((t1 - t0))s, rc $rc)" [ $((t1 - t0)) -lt 5 -a "$rc" -eq 0 -a "$(grep -c -F -- "$PW4" "$M/-p/memory/a.md")" -eq 0 ]
+python3 -I -c 'import sys; print(" ".join([sys.argv[1]] * 40000))' "$PW4" > "$M/-p/memory/a.md"
+t0=$(date +%s)
+python3 -I "$TOOL" report "$M" --removed "$FP/removed" > "$WORK/many.out" 2>&1; rc=$?
+t1=$(date +%s)
+n="$(grep -c 'a.md:1: copy of a removed key' "$WORK/many.out")"
+check "speed: 40,000 copies of a removed value on one line are each listed ($n, rc $rc)" [ "$n" -eq 40000 -a "$rc" -eq 1 ]
+check "speed: in under 5 seconds too ($((t1 - t0))s)" [ $((t1 - t0)) -lt 5 ]
 
 printf 'SUITE-RESULT passed=%d failed=%d\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
