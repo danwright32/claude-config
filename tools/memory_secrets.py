@@ -11,6 +11,12 @@ a hash or a version, when its sentence calls it public or publishable, and when 
 Notes quote many account, zone, folder and run ids with no label at all, and none of those measured
 on 2026-12-08 was a key, so an unlabeled value passing is the choice that keeps ids from being held.
 
+A value the note names as a secret is a key too, at any length from 6 characters: a link part
+(?key=, &token=), a NAME=value line, a field with a quoted value, a YAML line that is only
+name: value, or an Authorization header. It passes when it is a placeholder, a dotted reference or
+a link, text with spaces, plain words or a camelCase name, or under a name that calls it public. A
+bare name: value line ending in a comma is code, not YAML, and is not read.
+
     memory_secrets.py scan <tree>          paths (inside tree) of the notes holding a key; exit 1
     memory_secrets.py report <tree>        path:line: label for each key found; exit 1
     memory_secrets.py strip <tree> <date>  replace each key with <secret removed date>, in place
@@ -89,8 +95,96 @@ def clause_before(line, start):
     return SENTENCE_END.split(before)[-1]
 
 
+SECRET_NAME = r"(?:api[_-]?key|apikey|access[_-]?token|auth[_-]?token|client[_-]?secret|secret|token|password|passwd|pwd|pass|key|auth|sig|signature|credential)"
+# Each pattern takes a whole name, anchored at its start, and the name is checked for a secret word
+# afterwards: a name pattern holding the word between two runs backtracks over every split of a
+# long run full of those words. A quoted value (JSON) is read anywhere; a bare one only as a whole
+# YAML line, since a bare value inside a line is code or prose (hasSecret: !!x, **KEY:** the
+# reason), and a line ending in a comma is a member of an object in code.
+SETTING_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|PASSWD|PWD|PASS|CREDENTIAL")
+# PASS is read only as a word of its own (db_pass, dbPass), since bypass and passage hold it.
+FIELD_NAME = re.compile(
+    r"(?i:key|token|secret|passw(?:or)?d|pwd|credential)"
+    r"|(?:^|_)(?i:pass)(?=$|_|[A-Z])|(?<=[a-z])Pass(?![a-z])"
+)
+NAMED = (
+    ("link", re.compile(r"[?&](" + SECRET_NAME + r")=([^&\s`'\")\]>#]+)", re.I), None),
+    ("setting", re.compile(r"(?<![A-Za-z0-9_])([A-Z0-9_]+)\s*=\s*['\"]?([^\s'\"`,;]+)"), SETTING_NAME),
+    ("field", re.compile(r"(?<![A-Za-z0-9_])[\"']?([A-Za-z0-9_]+)[\"']?\s*:\s*[\"']([^\"'\n]+)[\"']"), FIELD_NAME),
+    ("yaml", re.compile(r"^\s*(?:-\s+)?([A-Za-z0-9_]+)\s*:\s*([^\s\"'`#,]+)\s*$"), FIELD_NAME),
+    ("header", re.compile(r"(Authorization)\s*:\s*(?:Bearer|Basic|Token)\s+([^\s`'\"]+)", re.I), None),
+)
+NAMED_MIN = 6
+# What a note names as a secret but is not a value: a placeholder, a reference to where the value
+# lives, prose, or plain words such as a made up local test value.
+# A placeholder: a shell or template reference ($VAR, ${...}, $(...), {{...}}, %VAR%), text cut off
+# at either end (sk_live_...), a pattern ending in .* or :*, only stars, or x's. A value that only
+# starts with $ or holds a * or ... among other characters ($ecret1, Ab3*x, Ab3...x) is a password.
+PLACEHOLDER = re.compile(
+    r"^\$\{|^\$\(|^\$[A-Za-z_][A-Za-z_.]*$|^\{\{|^%[A-Za-z_]+%?$|^(?:\.\.\.|\u2026)|(?:\.\.\.|\u2026)$"
+    r"|^\**$|[.:]\*$|^x+$",
+    re.I,
+)
+# A name in brackets (<your-key>, [token], <secret removed ...>), cut off at the end or not: its
+# text is plain words or has spaces. <Ab3xQ9 is a password.
+BRACKETED = re.compile(r"<([^<>]*)>?|\[([^\[\]]*)\]?")
+# A reference to where a value lives: a link, or dotted names that are each plain words
+# (process.env.TOKEN). A JWT is dotted too, but its parts are random.
+REFERENCE = re.compile(r"://")
+# Words joined by hyphens or underscores, a camelCase name, or an all capitals name. Each part
+# after the first opens with a separator or a capital, so a run splits only one way.
+WORDS = re.compile(r"[A-Za-z][a-z]*(?:[-_][A-Za-z][a-z]*|[A-Z][a-z]+)*|[A-Z]+(?:_[A-Z]+)*")
+# PUBLIC, PUBLISHABLE or ANON as a word of the name (NEXT_PUBLIC_, anon_key, supabaseAnonKey), never
+# inside another word (CANONICAL, REPUBLIC, PUBLICATION).
+PUBLIC_NAME = re.compile(
+    r"(?:^|[_-])(?i:publishable|public|anon)(?=$|[_-]|(?<=[a-z])[A-Z])"
+    r"|(?<=[a-z])(?:Publishable|Public|Anon)(?=$|[_-]|[A-Z])"
+)
+
+
+def bracketed(value):
+    """Whether a value is a name in brackets rather than a password that starts with one."""
+    m = BRACKETED.fullmatch(value)
+    if m is None:
+        return False
+    inner = m.group(1) if m.group(1) is not None else m.group(2)
+    # A word may end in digits (<base64>, <token2>); digits inside a word (<Ab3xQ9) are not a name.
+    return bool(re.search(r"\s", inner) or WORDS.fullmatch(re.sub(r"(?<=[A-Za-z])\d+(?=$|[-_])", "", inner)))
+
+
+def named_value(name, value, raw=None):
+    """Whether a value a note names as a secret is one: long enough, and not a placeholder, a
+    reference, prose, plain words, or under a name that calls it public. raw is the value before
+    trailing punctuation was taken off, which still shows text cut off with ..."""
+    return not (
+        len(value) < NAMED_MIN
+        or PLACEHOLDER.search(value)
+        or PLACEHOLDER.search(raw or value)
+        or bracketed(value)
+        or REFERENCE.search(value)
+        or ("." in value and all(WORDS.fullmatch(p) for p in value.split(".")))
+        or re.search(r"\s", value)
+        or WORDS.fullmatch(value)
+        or PUBLIC_NAME.search(name)
+    )
+
+
+def named_in_line(line):
+    """Each value the line names as a secret, as (start, end, label), at any length from NAMED_MIN."""
+    found = []
+    for kind, pattern, secret_name in NAMED:
+        for m in pattern.finditer(line):
+            name = m.group(1)
+            if secret_name is not None and not secret_name.search(name):
+                continue
+            value = m.group(2).rstrip(".,;:)")
+            if named_value(name, value, m.group(2)):
+                found.append((m.start(2), m.start(2) + len(value), f"{kind} {name}"))
+    return found
+
+
 def keys_in_line(line):
-    """Each key in one line, as (start, end, label)."""
+    """Each key in one line, as (start, end, label), no two overlapping."""
     found = []
     for m in RUN.finditer(line):
         value = m.group(1)
@@ -102,7 +196,10 @@ def keys_in_line(line):
         label = nearest_label(clause)
         if label is not None and label[0] == "secret":
             found.append((m.start(1), m.end(1), label[1]))
-    return found
+    for start, end, label in named_in_line(line):
+        if not any(s < end and start < e for s, e, _ in found):
+            found.append((start, end, label))
+    return sorted(found)
 
 
 def unreadable_folder(error):
