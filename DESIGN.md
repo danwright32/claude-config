@@ -4653,3 +4653,55 @@ was stopped at its limit: recheck now fits, it runs when asked rather than up to
 it is the one command every other notice and `status` already name. Both read one setting,
 `SYNC_NIGHTLY_SUITE_TIMEOUT`, through `nightly_suite_limit`, so the two cannot come to differ.
 
+## A transcript is tied to its session by its name and its lines, never by the call being judged (#4585)
+
+`review-before-pr-gate.sh` refused `gh pr create` with RECORD NOT READ when the session's
+transcript did not hold the call after a wait of a second and a half, taking the call's id in the
+file as the proof the file was the session's (#4584, #4585). Dan picked the bigger of two versions
+offered on #4585: measure when Claude Code writes a call, and build one shared reader on the
+measurement for every hook that looks for its own call. The readings are in the README, "When
+Claude Code writes a call to the transcript". The choices:
+
+- **No wait can be the proof.** Measured on 2026-12-07: in the terminal interface 8 of 13 calls
+  held by a hook for 2 to 4 seconds were written only once every PreToolUse hook of the call had
+  ended, about 0.12 seconds after. A longer wait would have seen the same 5 the old wait could
+  see. Rejected with it: refusing and asking for the call again, since the new call waits behind
+  the same write.
+- **The tie is the file's name and a line's `sessionId`.** Both are there from a session's first
+  line: `<session id>.jsonl` named the transcript in 1,583 of 1,583 real payloads, and a line
+  carried the id in 46 of 46 real transcripts (read on 2026-12-07 from this Mac's record of the
+  pickers Dan answered). A payload with no session id, a file named for
+  another session and a file with no line of the session are refused where the gate refused a
+  record it could not read before. What this gives up against the call's id: the id was minted
+  for one call, and the name and the session id are known for the whole session, so a file put at
+  the transcript's own path under the session's name, with a line carrying its id, reads as the
+  session's. That path is Claude Code's to name and the session's own to write, which was as true
+  of the old proof.
+- **The gate still waits for its call, and no longer refuses when the wait runs out.** A review
+  agent started in the same message as the opening is written with the opening's own line
+  (measured on 2026-12-07, 2 of 2), so reading up to the call is what lets the gate hold for it.
+  The wait is the old one, 0.1, 0.2, 0.4 and 0.8 seconds, which covers every arrival measured
+  that day while a hook ran (the latest at 1.12 seconds). Where the line has not come, the gate
+  reads the record as it stands and says that a reviewer started in that message was not held
+  for. Considered: no wait
+  at all, which would pass over that reviewer every time; and holding the opening whenever the
+  line is missing, which is the fault being fixed. What is left open is told to the session each
+  time and is in the README's list of what the gate does not see.
+- **The session is told the record was behind, and Dan is not.** A late line is the usual case
+  for a call that follows a tool result (5 of 5, measured 2026-12-07), so a notice to Dan would
+  show on most openings and give him nothing to act on. Only the session knows whether its
+  message started a review agent, so the words go to it as context, with what to do if it did.
+- **One reader, and a scan for a second.** `lib/session_record.py` holds the tie and the wait.
+  `lib/review-agents.py`, `builder-model-gate.sh`, `lib/announce-approval.py` and
+  `limit-messages.py` ask it. `limit-messages.py` waits for a StopFailure's message and not a
+  call, with waits of its own that were not measured here; it was moved so that the shared reader
+  is the only place that sleeps for a transcript write, and its waits and its fallback are as
+  they were. It asks the library only when there is a wait to make, and a library that is
+  missing or of another version costs the wait and never the record: the hook's own wording is
+  recorded and the failure says the wait was not made. `tests/test-own-call-wait.sh` fails a
+  loop that sleeps in code naming the transcript or the call's id anywhere else. No mod reads a
+  transcript for its own call.
+- **The builder model gate lets through what the review gate refuses.** A transcript it cannot
+  tie to the session is one it cannot count builders in, and it lets that through with a notice,
+  as it always has a transcript it could not read: it fails open by design (#2027).
+

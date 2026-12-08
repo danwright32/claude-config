@@ -4837,10 +4837,10 @@ the shell expands first (`$X --dry-run`), is read as an opening, the reading tha
 What it cannot read it refuses as RECORD NOT READ, never as one of the two cases: a payload naming
 no transcript or carrying no id for the call, an opening whose payload names no folder (an empty
 one or none, which would otherwise be judged in the folder the hook's own process stands in), a
-transcript that cannot be opened, that does not
-hold the call being judged (an empty file, or another session's record; a subagent's call is
-looked for in the agent's own record beside it, and a call not yet written is waited for, about a
-second and a half), or that holds a declared review on a line that will not parse, an agent not
+payload carrying no session id, a transcript that cannot be opened, that is not named for the
+session the payload gives (`<session id>.jsonl`), that holds no line carrying that session's id
+(an empty file, or another session's record under this one's name), or that holds a declared
+review on a line that will not parse, an agent not
 yet reported whose brief has a line that begins with the label and names no one branch (words
 after the branch, a placeholder in angle brackets or the word branch in round or square ones, a
 link, two names joined by a comma behind a bracket, the label in capitals with no colon), a launch
@@ -4856,6 +4856,18 @@ is refused by it too. STILL RUNNING and FINDINGS UNREAD say what to do next in t
 words; RECORD NOT READ says what could not be read, and the next step where there is one. There
 is no override: an agent that will never report, because the session was restarted under it, is
 ended with a `TaskStop` naming its agent id, read from the answer as above.
+
+The record is never refused for not holding the `gh pr create` being judged (#4585, #4584).
+Claude Code can write a call to the record after the call's hooks have ended ("When Claude Code
+writes a call to the transcript", below), so the record is tied to the session by its name and by
+a line carrying the session's id, which are there from the session's first line. The call's own
+line is still waited for, about a second and a half (a subagent's in the agent's own record
+beside the session's), because a review agent started in the same message is written with it.
+Where the line has not come by then the review agents are read from the record as it stands and
+the opening passes. The session is told so, and that a review agent started in that same message
+is not in the record either and was not held for, with what to do if it started one. That is
+handed to the session alone and is no notice to Dan: only the session knows whether its message
+started a review agent, and a late line is the usual case for a call that follows a tool result.
 
 A payload that does not hold gh as a word of its own with pr after it leaves at the first test,
 before any library is loaded, which is nearly every command. One that does hold them (`gh pr
@@ -4887,7 +4899,9 @@ Claude Code's words, or the shared reader's with this guard's next step after th
 only in the second case.
 
 What it does not see: a reviewer dispatched without the line, a reviewer a subagent dispatched
-(its call is in the subagent's transcript), findings that were shown and not fixed, and the
+(its call is in the subagent's transcript), a reviewer started in the same message as the
+opening where Claude Code had not written that message to the record when the wait ran out (the
+session is told each time, as above), findings that were shown and not fixed, and the
 session's own reading of the diff, which has no running state. Nor an opening the shared reader `ps_is_gh_pr_create` does not
 read as one, which no gate that reads an opening sees: gh or one of its words held in a variable
 or made by a command substitution, a backslash inside the word gh, `gh api` or curl writing to the
@@ -5034,6 +5048,70 @@ The lessons review's state at a
 past opening is recorded nowhere and is not counted from records. What the guard itself refused
 once installed is counted from its ledger, by case and for both halves, and a Mac with no ledger
 is said to have none (`--ledger` names another file). Tests: `tools/test-review-before-pr-count.sh`.
+
+#### When Claude Code writes a call to the transcript (#4585)
+
+A hook is handed the session's id (`session_id`), the path of the session's transcript
+(`transcript_path`) and the id of the call it is judging (`tool_use_id`). Claude Code writes that
+call to the transcript on its own time, and no hook can count on finding it there. Measured on
+2026-12-07 on the personal MacBook, Claude Code 2.1.337, with a probe hook added to throwaway
+sessions through `--settings` (23 calls; the probe logged when it started and ended and watched
+the transcript for the call's id every 5 ms):
+
+- When a call's PreToolUse hook started, the transcript held the call in 0 of 23.
+- In the terminal interface (2026-12-07), with a hook holding the call for 2 to 4 seconds (13
+  calls), the line arrived while the hook still ran in 5, between 0.06 and 1.12 seconds after
+  it started, and only once every PreToolUse hook of the call had ended in 8, about 0.12
+  seconds after. All 5 calls that followed a tool result in the same turn were in the second
+  group. So a hook that waits for its own call, however long, does not see it for those.
+- Headless (`claude -p`), the line arrived 0.05 to 0.23 seconds after the hook started, whether
+  or not the hook was still running (4 calls).
+- The size of the transcript file changed nothing: 12.7 MB read the same as 0.5 MB. A session
+  whose live conversation is itself very long was not reproduced.
+- What the response before wrote is there: at the start of a later call's hook, the call before
+  it and its result were in the transcript, 8 of 8. A call made earlier in the same message was
+  not (2 of 2), and arrived with the later call's own line.
+- A subagent's call is handed the session's transcript and the session's id, and is written to
+  the agent's own record (`<transcript minus .jsonl>/subagents/agent-<agent id>.jsonl`).
+- Over the pickers Dan answered in real sessions (1,583 notes over 46 sessions since 2026-11-26,
+  read through `announce-approval.py list`), the transcript held the picker's call when its
+  PostToolUse hook ran in 262 and did not in 1,321.
+- What does tie a transcript to its session: in those 1,583 payloads the file was named
+  `<session id>.jsonl` every time, and in all 46 transcripts (median 8.2 MB, largest 402 MB) a
+  line carried the session's id as its `sessionId`.
+
+`hooks/lib/session_record.py` is the one reader built on that, and the one place that waits for
+Claude Code to write to a transcript. `named()` takes the path and the session from the payload
+and refuses a file not named for the session; `Record` reads the file a whole line at a time and
+says whether a line carries the session's id; `read_to_call()` holds the one bounded wait for a
+call's line (0.1, 0.2, 0.4 and 0.8 seconds, which covers every arrival measured while a hook
+ran) and answers whether the line came, which a hook says and never refuses on; `call_block()`
+answers with a call's own words where the record holds them and never waits; `waited()` is the
+wait itself for a hook whose own line is not a call's. Its users, each with what it asks and
+what it does when its own line is not there:
+
+- `lib/review-agents.py`, for `review-before-pr-gate.sh`: the record tied to the session, read
+  up to the call where it can be. Without the call's line the review agents are read from the
+  record as it stands, and the session is told so.
+- `builder-model-gate.sh`: the record tied to the session, to count earlier builder dispatches.
+  The call is left out of the count where it is there and is never looked for.
+- `lib/announce-approval.py`, for `announce-answer-note.sh`: the picker's own words, on a line
+  of the session. Without them the note is written from the hook's own copy of the picker, as
+  before.
+- `limit-messages.py` (StopFailure): its own waits (0, 1, 2 and 4 seconds, not measured here)
+  for the limit message of its event. Without it the hook's own wording is recorded in its
+  place, as before. The library is asked only when there is a wait to make; where it is
+  missing, the message is recorded without the wait and the failure says so.
+
+A transcript that cannot be tied to the session is refused by the review gate (RECORD NOT READ)
+and let through with a notice by the builder model gate, as each did before for a transcript it
+could not read. Tests: `hooks/test-session-record.sh` for the reader, and each user's own suite
+for what it does with the answer. `tests/test-own-call-wait.sh` fails a hook or mod that holds a
+loop that sleeps
+in code naming the transcript or the call's id, anywhere but the shared reader. It reads every
+source file under `payload/hooks` and `payload/mods` but suites, fixtures and type declarations,
+keeps no list of files let off, and matches the shape of such a wait in text: a wait made
+through a helper named for something else is not seen.
 
 #### Scoring the review itself
 
