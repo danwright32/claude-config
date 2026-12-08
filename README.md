@@ -14795,8 +14795,9 @@ claim's `sleep/N` branch or in its reserved worktree, whoever made it, #1119), t
 weekly limit at 95% or an hour with no weekly reading lets it stop with a note; a Stop while the
 session's own subagent is still working (running, and not judged quiet by the job watcher), a job
 it kept has not stalled, or a Monitor the session itself started is listed as running in the stop's
-own `background_tasks` (#2897; a subagent's Monitor in that list is not counted, #4580) is no idle turn: the session rests, unblocked, until that work's report
-starts it or ten minutes pass, each rest counted against the night's cap, and the breaker counts
+own `background_tasks` (#2897; a subagent's Monitor in that list is not counted, #4580) is no
+idle turn: the session rests, unblocked, until that work's report starts it or ten minutes pass,
+each rest counted against the night's cap, and the breaker counts
 afresh from it (#2511, `hooks/busy.ts`); a claim is parked
 after 2 attempts or 2 active hours, each claim the session holds timed from its own start, and a
 `sleep_note` done note naming an issue ends the writer's own claim on it, so finished work is
