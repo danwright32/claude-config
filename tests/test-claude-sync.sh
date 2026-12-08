@@ -13847,13 +13847,19 @@ dbg "send carrying the organisation in a file whose name holds a double quote: r
 check "#3499 a file whose name holds a double quote is scanned for work names, and the send refused" \
   "[ '$rc_wng2' -ne 0 ] && line_has \"\$out_wng2\" 'names a work organisation' 'agents/quo\"ted\.md:1' && out_lacks \"\$out_wng2\" 'acme-hq'"
 rm -f "$WNG/agents/quo\"ted.md"
-printf 'see acme-hq/widgets#12 for the history\n' > "$WNG/agents/two
+# Since claude-config#3540 the send never stages a name holding a line break, so such a file reaches
+# the scan only as a staged copy an older version of the tool left in the clone, which the send
+# commits. Made here by hand, as that version made it, so the scan still meets one.
+mkdir -p "$WNC/payload/agents"
+printf 'see acme-hq/widgets#12 for the history\n' > "$WNC/payload/agents/two
 lines.md"
 if out_wng3="$(_wng)"; then rc_wng3=0; else rc_wng3=$?; fi
 dbg "send carrying the organisation in a file whose name holds a line break: rc=$rc_wng3 $out_wng3"
 check "#3499 a file whose name holds a line break is scanned for work names, and the send refused" \
   "[ '$rc_wng3' -ne 0 ] && line_has \"\$out_wng3\" 'names a work organisation' 'lines\.md:1' && out_lacks \"\$out_wng3\" 'acme-hq'"
 check "#3499 and neither reached the shared repo" "[ \"\$(git -C '$WNB' rev-parse main)\" = '$wn_head0' ]"
+rm -f "$WNC/payload/agents/two
+lines.md"
 
 section "== a refused send is reported by status and stuck until a send gets through, and a lesson naming a work organisation is caught when written (#2530) =="
 # On one Mac the change watcher's send was refused 71 times by the work names scan, and the only
@@ -14846,7 +14852,7 @@ if out_lb4="$(_lb bash "$SCRIPT" sync)"; then rc_lb4=0; else rc_lb4=$?; fi
 dbg "a sync that sends: rc=$rc_lb4 $out_lb4"
 lb_tree4="$(git -C "$LBB" ls-tree -r --name-only main -- payload/hooks 2>/dev/null || true)"
 check "#3540 a sync sends the ordinary files and never the one whose name holds a line break" \
-  "[ '$rc_lb4' -eq 0 ] && grep -qx 'payload/hooks/plain\.sh' <<< \"\$lb_tree4\" && ! grep -q 'lines\.sh' <<< \"\$lb_tree4\""
+  "[ '$rc_lb4' -eq 0 ] && grep -q '^payload/hooks/plain\.sh$' <<< \"\$lb_tree4\" && ! grep -q 'lines\.sh' <<< \"\$lb_tree4\""
 check "#3540 and it is still on this Mac afterwards" "grep -qx 'echo two lines' \"$LBH/hooks/\$lb_nl\""
 # A copy the shared repo holds under such a name, put there by an older version, is never received,
 # so it can neither replace this Mac's copy nor be removed again by the next apply, and it is said.
