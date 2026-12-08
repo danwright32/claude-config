@@ -3184,16 +3184,85 @@ to, so none of those calls says merge. Three readings close that:
   folder, or the one a `cd` in the command moved to. A command that names a merge anywhere and
   sends a document from a file is refused without the file being read, as it was before.
 - Standard input, in the guard only: a typed command's standard input is not there to read. For a
-  `gh api` call that names graphql, the guard keeps standard input in a file only this user reads,
-  hands the gates the call with that file in its place, removes the file, and gh then reads the
-  same bytes. Input it cannot keep is refused. No other call's standard input is read.
+  `gh api` call whose address may be GraphQL's (`mfw_names_graphql`, below), the guard keeps
+  standard input in a file only this user reads, hands the gates the call with that file in its
+  place, removes the file, and gh then reads the same bytes. Input it cannot keep is refused. No
+  other call's standard input is read or copied, a body sent to `repos/{owner}/{repo}/issues`
+  included.
 - A gh alias, in the guard only. A first word that is not one of gh's own commands is asked of
   `work_names_publish_gate.py --alias`, the one reader of `gh alias list`, and the alias is judged
   as the command it runs: gh and its words for a plain alias, `sh -c` with its text and arguments
   for a shell alias. When the aliases cannot be read, such a word is refused, since it may be an
-  alias that merges. A plain alias that sends GraphQL what is on standard input is refused, in
-  each spelling the guard reads as standard input in a call's own words. An alias written behind
-  a flag is not read here: the work names judge refuses one whatever it runs.
+  alias that merges. A plain alias that may send GraphQL what is on standard input (it reads
+  standard input, and its address may be GraphQL's by the same test) is refused, in each spelling
+  the guard reads as standard input in a call's own words. An alias written behind a flag is not
+  read here: the work names judge refuses one whatever it runs.
+
+What a `gh api` call does is read from the address gh requests, never from one spelling of it
+(claude-config#4599). gh sends the bare word `graphql` to the host's GraphQL address, requests an
+address holding `://` as written whatever `--hostname` says, puts anything else after the host's
+REST prefix less one leading slash, and fills `{owner}`, `{repo}`, `{branch}` and their `:name`
+forms in from the checkout first. So `/graphql`, `https://api.github.com/graphql`, either with a
+query string, and `--hostname github.com` in front all reach GitHub's GraphQL address, and
+`lib/merge-selector.py` reads each as it reads the bare word. Only the bare word is sent as
+GraphQL by gh itself, with every field a variable; in the other spellings a field is a variable
+only when it is written under `variables[...]`, and the reader takes a node or a pin from there
+alone. An address is placed only when it is exactly GitHub's GraphQL address or a merge endpoint
+written plainly (`repos/<owner>/<name>/pulls/<number>/merge`, with or without a query string).
+What GitHub's servers make of any other spelling was not measured, since asking them is a request
+to GitHub. So an address that could be either one under a looser reading (other capitals, a
+trailing slash, an escape, a dot segment, a second slash, a backslash where a slash would stand,
+the word with a dot, a semicolon or any other punctuation after it, a placeholder outside
+`repos/{owner}/{repo}`, and for GraphQL another scheme, port or host, an Enterprise host included)
+is unplaced, and a call sent there is refused when it names a merge: a merge mutation's name
+anywhere in a field or in a file it sends, or a merge endpoint by any method but GET. The refusal
+names the address gh would request. A merge endpoint written plainly in a whole address that is
+not `https://api.github.com/...` gets the refusal it got before, as an endpoint whose repository
+cannot be read. A call sent to an unplaced address that names no merge passes. The filter in
+front of the reader has one definition, `mfw_names_graphql` in `lib/merge-first-words.sh`, which
+says from a command's text whether an address in it may be GraphQL's: the word in any capitals,
+an escape anywhere, or a placeholder gh fills in (`{owner}`, `{repo}`, `{branch}` and their
+`:name` forms) that may be the last segment of the address, the one the reader places. A
+placeholder is read as inside a path that goes on only when a slash and the start of another
+segment follow it and no `..` comes after it, so `repos/{owner}/{repo}/issues/7/comments` is not
+sent on, and `{repo}`, `orgs/{owner}`, `gra{branch}` and `x/{repo}/y/..` are. The text is not cut
+into words, so the filter does not read what stands before a placeholder:
+`repos/{owner}/{repo}` at the end of an address is sent on too, and the reader then places it as
+the repository it is. The gates' first filter (`mfw_may_merge`) and `mt__gh_may_send_document`
+in `lib/merge-target.sh` ask it of a call that names a file, and the guard asks it before it
+keeps standard input and before it refuses an alias that reads standard input. Where
+`lib/merge-first-words.sh` does not load, `mt__gh_may_send_document` reads on every call that
+names a file, and the guard's fallback in `bin/gh`, which asks that file first, falls to a
+pattern written by hand that holds every placeholder wherever it stands. `test-merge-target.sh`
+builds addresses from each placeholder in the reader's own pattern (`FILLED`), has the reader
+place each one (`api_address`), and fails when the filter does not send on an address the reader
+may place at a GraphQL or a merge endpoint, when it sends on an ordinary path, or when the
+pattern in `bin/gh` leaves a placeholder out. An address still escaped after eight rounds of
+undoing escapes is unplaced too.
+A pull request's merge endpoint in another spelling has a filter of its own beside that one,
+`mfw_names_merge_endpoint` in the same file, because a call to it by any method but GET is a
+merge with no file and none of a merge's words: `gh api -X PUT repos/acme/widget/pulls/7/MERGE`,
+`.../pulls/7/%6Derge`, and `.../pulls/7/{repo}` in a checkout whose repository is named merge.
+It sends on a text that names `api` and holds the word merge in any capitals, an escape, or a
+placeholder that may be the last segment, which is the same reading of escapes and placeholders
+`mfw_names_graphql` makes (`mfw__respelled`, one copy). The gates' first filter asks it with or
+without a file, the reader asks it wherever it decides whether a command as written is read for
+a merge (`mt__gh_read_on` in `lib/merge-target.sh`), and the fallback in `bin/gh` asks it, with
+the same pattern by hand where the file does not load. A text that does not name `api` is not
+asked, so an escape in `printf '%02d'` or `git log --format=%ad` loads no reader. A `gh api`
+read whose address holds an escape or ends in a placeholder is sent on, and the reader answers
+that a GET merges nothing. `test-merge-target.sh` holds this filter to the reader's placing of
+each address as well. With python3 or jq missing the first filter sends on only a payload that
+holds a merge's words, as before. Two readings stay as they were and do not see an address in
+another spelling: one held in a variable (`E=.../%6Derge; gh api -X PUT "$E"`) and one inside a
+script file the command runs, each of which starts from a merge's words.
+`lib/merge-gates.sh` does not load beside a `lib/merge-first-words.sh` that lacks
+`mfw_names_graphql` or `mfw_names_merge_endpoint` (an install caught half way), so the guard
+refuses a merge, a `gh api` call whose address may be a merge endpoint in another spelling, and
+a document sent to GraphQL from a file or standard input, as it does when the library is gone.
+`test-merge-target.sh` holds one list of spellings to the reader and to the real gh, which it asks
+with every connection handed to a proxy on a closed local port, so nothing is sent, and prints
+`SUITE-PART-UNMEASURED` where no real gh is on the path or gh does not stop at that port.
 
 A reader that stops is not a command that merges nothing. `lib/merge-selector.py` prints one line
 and exits 0 when it has read a command, whether or not the command merges. When it ends any other
@@ -3218,7 +3287,8 @@ holds an API merge to the same commit pin as `gh pr merge`, as `-f sha=<head>` o
 `block-red-merge.sh` and `require-changelog-tag.sh` are no longer registered behind an `if` of
 `Bash(gh pr merge*)`, which had kept both from ever seeing an API merge, and the changelog gate from
 seeing a repo's own merge tool; each leaves at once on a command that names no merge, no push and
-no graphql and may run no script file, and loads the shared reader for any other (`lib/merge-first-words.sh`,
+no graphql, no `gh api` address that may be a merge endpoint in another spelling, and may run no
+script file, and loads the shared reader for any other (`lib/merge-first-words.sh`,
 the filter every merge gate asks first, claude-config#3772, below). What counts as a
 merge is held to the overnight judge's answer by one table both suites read,
 `payload/mods/scope-modes/tests/api-merge-cases.ts`. Merging one branch into another with no pull
@@ -3296,7 +3366,8 @@ cases, with a row for every merge gate the hooks block registers.
 A merge inside a script file is read too (claude-config#3772). `bash land.sh`, `./land.sh` and
 `source land.sh` hold none of a merge's words, so every gate dropped them before it loaded the
 reader. Each merge gate now asks one shared filter first (`lib/merge-first-words.sh`): a payload
-that names a merge, a push or graphql, or that may run a script file by the test `check-wrapped-commands.sh` already
+that names a merge, a push or graphql, that names `gh api` and an address that may be a merge
+endpoint in another spelling (claude-config#4599), or that may run a script file by the test `check-wrapped-commands.sh` already
 uses (`lib/script-run-words.sh`), goes on to the reader, and the gate hands the reader the session's
 directory. The reader (`mt__script_route`) opens each shell script the command runs, and the scripts
 those run, and asks of their commands what it asks of a typed command. A script that merges, by gh,
