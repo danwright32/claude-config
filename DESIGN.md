@@ -1965,8 +1965,9 @@ allowed the tool's call, as `test-merge-tool-caller.sh` now holds every gate to.
 know who is calling, and there were two ways to tell it. A marker
 (the tool exporting a word, or the guard setting one for the gates) is something any program or
 session can set, which is the reason the guard already hands the gates no override word. So the
-gate reads the processes the call came through: `ps -A -o pid=,ppid=,command=`, once, by its full
-path, walked up from the gate itself. The guard is not asked to do the reading and pass the answer
+gate reads the processes the call came through: `ps -A -ww -o pid=,ppid=,command=`, once, by its
+full path, walked up from the gate itself. `-ww` is what keeps a long command line whole, where
+`ps` would otherwise cut it at the width of the screen. The guard is not asked to do the reading and pass the answer
 on, because the answer would then be a word in the gate's environment again; each gate that needs
 it asks `mc_tool_caller` from its own process, under the guard or as a hook.
 

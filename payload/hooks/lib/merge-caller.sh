@@ -82,7 +82,12 @@
 #     from. A shell cannot, and a shell must hold the file open besides.
 #   - A change to the file after the process read it and before this reads it.
 # The process table is read with ps and what the system holds about a process with lsof, each by
-# its full path (or from /proc), so a program of either name earlier on PATH is not asked.
+# its full path (or from /proc), so a program of either name earlier on PATH is not asked. git is
+# run the same way, from a folder only root can write: on macOS the Command Line Tools' own git,
+# never /usr/bin/git, which is a stub that picks the real git through a developer folder the
+# caller's environment can name (DEVELOPER_DIR, TOOLCHAINS and others), a lookup cache in the
+# user's own temporary folder, and by default Xcode in /Applications, which an admin can write.
+# Where that git is missing the answer is 2, never a git found some other way.
 
 # The interpreters that read a script whole and close it before running it, so that no open file
 # says which script they run. Every other interpreter must hold its script open.
@@ -91,6 +96,9 @@ MC_READS_WHOLE="python python3"
 MC_SH_BODIES="dash"
 # As many words of a command line as are tried as the end of a script's path.
 MC_MOST_WORDS=256
+# The git the comparison with the commit is made by, on macOS and elsewhere.
+MC_GIT_DARWIN="/Library/Developer/CommandLineTools/usr/bin/git"
+MC_GIT_OTHER="/usr/bin/git"
 
 # Every process, one a line: its id, its parent's id and its command line.
 mc__ps() {
@@ -275,16 +283,35 @@ MC_WORDS
 # git, asked about DIR's own repository whatever the caller's environment points git at or
 # configures it with. Config the repository's own files hold is still read, so a caller who can
 # write them can still set what git does: the comparison below hashes with --no-filters for that.
+# The git is the one at a fixed path (MC_GIT_DARWIN or MC_GIT_OTHER), and the variables that would
+# have it load other code are cleared too.
 mc__git() {  # $1 = DIR, the rest = git's words
   local dir="$1" v; shift
+  [ -n "${MC_GIT_BIN:-}" ] || return 127
   (
     unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
-          GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_NAMESPACE \
-          GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM
-    for v in ${!GIT_CONFIG_KEY_*} ${!GIT_CONFIG_VALUE_*}; do unset "$v"; done
+          GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_NAMESPACE GIT_EXEC_PATH \
+          GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM \
+          DEVELOPER_DIR TOOLCHAINS EXTERNAL_TOOLCHAINS_DIR SDKROOT PLATFORM_NAME \
+          XCODE_DEVELOPER_USR_PATH XCODE_OVERRIDING_SDKS_DIRECTORY xcrun_db \
+          LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT
+    for v in ${!GIT_CONFIG_KEY_*} ${!GIT_CONFIG_VALUE_*} ${!DYLD_*}; do unset "$v"; done
     export GIT_CONFIG_NOSYSTEM=1
-    exec git -C "$dir" "$@"
+    exec "$MC_GIT_BIN" -C "$dir" "$@"
   )
+}
+
+# Sets MC_GIT_BIN to the git at the fixed path for this system, or returns 1 with none.
+mc__find_git() {
+  local want
+  MC_GIT_BIN=""
+  case "$(/usr/bin/uname -s 2>/dev/null)" in
+    Darwin) want="$MC_GIT_DARWIN" ;;
+    '') return 1 ;;
+    *) want="$MC_GIT_OTHER" ;;
+  esac
+  [ -f "$want" ] && [ -x "$want" ] || return 1
+  MC_GIT_BIN="$want"
 }
 
 mc_tool_caller() {  # $1 = DIR, $2 = PATH
@@ -324,6 +351,10 @@ MC_LIST
     if [ -n "$unread" ]; then MC_WHY="$unread"; return 2; fi
     return 1
   fi
+  mc__find_git || {
+    MC_WHY="process $found is running $path, and no git was found at $MC_GIT_DARWIN (macOS, the Command Line Tools) or $MC_GIT_OTHER (elsewhere) to compare the file with the commit, and a git from anywhere else is not used"
+    return 2
+  }
   mc__git "$dir" rev-parse -q --verify HEAD >/dev/null 2>&1 || {
     MC_WHY="process $found is running $path, and no commit could be read in $dir to compare the file with"
     return 2

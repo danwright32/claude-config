@@ -451,7 +451,14 @@ tool_rows() {  # $1 = a name for the folders, $2 = the tool's declared path
   if [ "$(GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=filter.mcdrop.clean GIT_CONFIG_VALUE_0="'$WORK/clean-filter'" GIT_CONFIG_KEY_1=core.attributesFile GIT_CONFIG_VALUE_1="$WORK/attributes" git -C "$REPO" hash-object -- "$path")" = "$(git -C "$REPO" rev-parse "HEAD:./$path")" ]; then pass; else fail "control: $path: the clean filter set through the environment does not make git hash the edited tool as committed, so the row below says nothing"; fi
   GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=filter.mcdrop.clean GIT_CONFIG_VALUE_0="'$WORK/clean-filter'" GIT_CONFIG_KEY_1=core.attributesFile GIT_CONFIG_VALUE_1="$WORK/attributes" \
     table_row "$path" "the tool edited, under a clean filter set through the caller's environment" 3 "$runner $path $words" "as committed at HEAD"
+  # A git earlier on PATH that answers every question with the committed blob. It runs no git.
+  mkdir -p "$WORK/$name-fakegit"
+  printf '#!/bin/sh\necho %s\n' "$(git -C "$REPO" rev-parse "HEAD:./$path")" > "$WORK/$name-fakegit/git"
+  chmod +x "$WORK/$name-fakegit/git"
+  if [ "$(PATH="$WORK/$name-fakegit:$PATH" git hash-object -- "$path")" = "$(git -C "$REPO" rev-parse "HEAD:./$path")" ]; then pass; else fail "control: $path: the git put first on PATH does not answer with the committed blob, so the row below says nothing"; fi
+  PATH="$WORK/$name-fakegit:$PATH" table_row "$path" "the tool edited, with a git first on PATH that answers with the committed blob" 3 "$runner $path $words" "as committed at HEAD"
   git -C "$REPO" checkout -q -- "$path"
+  MC_GIT_DARWIN="$WORK/no-such-git" MC_GIT_OTHER="$WORK/no-such-git" table_row "$path" "the tool as committed, with no git at the fixed path" 2 "$runner $path $words" "no git"
 
   # A table that names one process twice, as a line written inside a command line would.
   got="$( mc__ps() { printf '%s %s the suite\n%s 1 cat x\n%s 1 %s %s\n' "$$" "$in_repo" "$in_repo" "$in_repo" "$runner" "$REPO/$path"; }
