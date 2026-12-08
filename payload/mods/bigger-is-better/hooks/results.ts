@@ -42,7 +42,7 @@ import { dispatchedUnder } from './agents.ts'
 import { READER_ROWS, asked, readAbout, readTyped, rowsFact, typedSaid, type About, type Answer as Choice, type Parts, type Step, type Typed } from './asked.ts'
 import type { Claimed, ClaimedJob } from './claimed.ts'
 import { GUARD, GUARD_SAID, MOD, type OffersTool } from './feature.ts'
-import { among, isCount, isTime } from './kept-values.ts'
+import { among, isCount, isTime, writtenLater } from './kept-values.ts'
 import { biggerOwed } from './mod-kit/biggerisbetter.ts'
 import { askAnyAccount, type GhRunner } from './mod-kit/ghaccounts.ts'
 import { cutCall, cutOwn } from './mod-kit/hold.ts'
@@ -50,12 +50,16 @@ import { shownFault } from './mod-kit/shown.ts'
 import { errorText } from './mod-kit/skew.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { DIRECTIONS, OFFER_ID, isFields, type Fields, type Promises, type StoredPick } from './offer-format-3.ts'
-import { KINDS_OF_WORK, OfferUnread, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
+import { KINDS_OF_WORK, OFFER_TOOL, OfferUnread, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
 import { handedOf } from './handed.ts'
 import { PARTS_SCHEMA, partsFaults, readParts, verdictFrom, type PromisePart } from './promise-parts.ts'
 import { OFFER_FIRST, QuestionUnread, QuestionUnworded, absence, askSaid, converted, dayOf, oweAsked, questionAt, releasedFrom, withdrawn, type Owed, type Waiting } from './owed.ts'
 import {
+  CLAIM_TOOL,
+  COVER_TOOL,
   KEEP_DAYS,
+  NEWER_GUARD,
+  PASS_LATEST,
   PASS_PREFIX,
   SUBAGENT,
   bare,
@@ -68,6 +72,7 @@ import {
   live,
   offerFault,
   oneOf,
+  passKey,
   readPass,
   refusal,
   refused,
@@ -79,10 +84,11 @@ import {
   subjectsRead,
   unkept,
   type Answer,
+  type Broken,
   type Pass,
 } from './passes.ts'
 import { FolderGone } from './programs.ts'
-import { DECISIONS, event, headlessOf, logged } from './records.ts'
+import { DECISIONS, errorKept, event, headlessOf, logged } from './records.ts'
 import { fault, ran, step } from './step.ts'
 import { TRIES } from './versions.ts'
 import { behind, mergeOf, originOf, type MergeCommand } from './watcher.ts'
@@ -242,7 +248,9 @@ const readResult1: ResultReader = (offer, x) => {
     r.question = x.question
   }
   if (x.answer !== undefined) {
-    if (r.question === undefined) return { unread: 'it holds an answer and no question' }
+    // A result the guard could not judge is asked about at a judge step whose question is kept
+    // beside it, so his answer there is on the result with no question.
+    if (r.question === undefined && r.verdict !== 'unjudged') return { unread: 'it holds an answer and no question' }
     const a = chosenIn(x.answer)
     if (a === undefined) return { unread: 'it holds an answer and its record of that does not read' }
     r.answer = a
@@ -621,13 +629,24 @@ const PREFIX = 'result:'
 const keyOf = (offer: string) => `${PREFIX}${offer}`
 
 type Held = { version: number; result?: Result }
+/** What the store holds under a result's key that does not read as one: why, the value, and whether a newer guard wrote it. */
+type UnreadResult = { version: number; unread: string; value: unknown; newer: boolean }
 
-async function resultAt($: EngineInterface, offer: string): Promise<Held> {
+// What the store holds as the result of `offer`: the result, nothing, or what does not read as
+// one, for a caller that holds a merge for it or writes a new result over it. Throws only where
+// the store fails the read.
+async function resultHeld($: EngineInterface, offer: string): Promise<Held | UnreadResult> {
   const r = await storeRead($, keyOf(offer))
   if (r.value === undefined || r.value === null) return { version: r.version }
   const read = readResult(offer, r.value)
-  if ('unread' in read) throw new Error(`what the store holds as the result of offer ${offer} no longer reads as one: ${read.unread}`)
+  if ('unread' in read) return { version: r.version, unread: read.unread, value: r.value, newer: writtenLater(r.value, RESULT_FORMAT) }
   return { version: r.version, result: read.result }
+}
+
+async function resultAt($: EngineInterface, offer: string): Promise<Held> {
+  const held = await resultHeld($, offer)
+  if ('unread' in held) throw new Error(`what the store holds as the result of offer ${offer} no longer reads as one: ${held.unread}`)
+  return held
 }
 
 // Every result the store holds. The offers come from the store's keys, never from a stored value.
@@ -658,18 +677,19 @@ async function changedResult($: EngineInterface, offer: string, change: (r: Resu
   throw new Error('the result was changed by another write each time it was tried')
 }
 
-// Every pass the store holds that reads as one, and how many do not.
-async function passesKept($: EngineInterface, keys: readonly string[]): Promise<{ passes: Pass[]; unread: number }> {
+// Every pass the store holds that reads as one, how many do not, and each of those in `broken`.
+async function passesKept($: EngineInterface, keys: readonly string[]): Promise<{ passes: Pass[]; unread: number; broken: Broken[] }> {
   const passes: Pass[] = []
-  let unread = 0
+  const broken: Broken[] = []
   for (const key of keys.filter(k => k.startsWith(PASS_PREFIX))) {
     const v: unknown = await $.store.get(key)
     if (v === undefined || v === null) continue
-    const read = isFields(v) && typeof v.subject === 'string' ? readPass(v.subject, v) : { unread: 'it names no subject' }
-    if ('unread' in read) unread += 1
+    const subject = isFields(v) && typeof v.subject === 'string' ? v.subject : undefined
+    const read = subject !== undefined ? readPass(subject, v) : { unread: 'it names no subject' }
+    if ('unread' in read) broken.push({ key, subjects: subject !== undefined ? [subject] : [], why: read.unread, newer: writtenLater(v, PASS_LATEST) })
     else passes.push(read.pass)
   }
-  return { passes, unread }
+  return { passes, unread: broken.length, broken }
 }
 
 type TwoOf<F> = F extends Stored ? F & { offer: Extract<F['offer'], { bigger: unknown }> } : never
@@ -680,6 +700,20 @@ async function twoVersions($: EngineInterface, offer: string): Promise<StoredTwo
   const s = await storedOffer($, offer)
   return s !== undefined && 'bigger' in s.offer ? (s as StoredTwo) : undefined
 }
+
+// Whether the stored offer says Dan picked something other than its bigger version. An offer that
+// is gone or cannot be read says nothing, so the pick is taken as the bigger one, which owes a result.
+async function noBiggerPick($: EngineInterface, offer: string): Promise<boolean> {
+  try {
+    const pick = (await storedOffer($, offer))?.picked?.picked
+    return pick !== undefined && pick !== 'bigger'
+  } catch {
+    return false
+  }
+}
+
+/** What stands as the promise on a result of an offer the guard can no longer read, for Dan to judge it by. */
+const unreadPromise = (offer: string): string => `what offer ${offer} promised, which the guard can no longer read`
 
 // A sentence of what a version removes names no file, so the one format whose offers hold only
 // those sentences lists none.
@@ -983,18 +1017,31 @@ async function jobFor($: EngineInterface, offer: string, main: string, placedKey
   const best = mine.find(x => x.p.subject === placedKey && live(x.p)) ?? mine.find(x => live(x.p)) ?? mine[0]
   if (best !== undefined) return { subject: best.p.subject, branch: best.at.branch, shown: best.at.shown, lasting: best.p.lasting, ended: best.p.ended !== undefined, kindOfWork: best.p.kindOfWork, whatItIsFor: best.p.whatItIsFor }
   const passing = (subject: string): boolean => kept.passes.some(p => p.subject === subject && live(p))
-  const under = (await claimedUnder($, offer)).jobs.flatMap(j => {
+  const all = await claimedKept($, keys)
+  const lost = all.broken.find(b => b.offer === offer)
+  if (lost?.newer) throw new Error(`what the store holds as the jobs claimed under offer ${offer} is not read here: ${lost.why}. ${NEWER_GUARD}`)
+  const under = (all.records.find(c => c.offer === offer)?.jobs ?? []).flatMap(j => {
     const at = j.picked === 'bigger' ? placedIn(j.subject, main) : undefined
     return at === undefined ? [] : [{ j, at }]
   })
   if (under.length) {
-    const records = (await claimedKept($, keys)).records
+    const records = all.records
     const claimed = under.map(x => ({ ...x, merged: endedSince(x.j, records, kept.passes) !== undefined }))
     const job = claimed.find(x => x.j.subject === placedKey && !x.merged) ?? claimed.find(x => !x.merged) ?? claimed[0]
     if (job !== undefined) {
       const { j, at, merged } = job
       return { subject: j.subject, branch: at.branch, shown: at.shown, lasting: j.lasting, ended: merged, kindOfWork: j.kindOfWork, whatItIsFor: j.whatItIsFor, ...(passing(j.subject) ? {} : { unheld: 'no-pass' as const }) }
     }
+  }
+  // A record of this guard's own format that does not read: each subject its value still names
+  // stands as a job, as the merge hold judges it, so the result that hold asks for can be recorded.
+  if (lost !== undefined) {
+    const named = lost.subjects.flatMap(subject => {
+      const at = placedIn(subject, main)
+      return at === undefined ? [] : [{ subject, at }]
+    })
+    const job = named.find(x => x.subject === placedKey) ?? named[0]
+    if (job !== undefined) return { subject: job.subject, branch: job.at.branch, shown: job.at.shown, lasting: true, ended: false, ...(passing(job.subject) ? {} : { unheld: 'no-pass' as const }) }
   }
   if (prior !== undefined)
     return {
@@ -1073,13 +1120,23 @@ async function takeResult($: EngineInterface, input: Record<string, unknown>, ca
   if (placing.value === null) return refused($, 'result', 'no-checkout', `${clip(path)} is in no git checkout, so it does not say which repository the job is in. Nothing was recorded.`)
   const { main, key: placedKey } = placing.value
   const reading = await step($, `read what it keeps for offer ${offer}`, 'nothing was recorded', async () => {
-    const was = await resultAt($, offer)
+    const held = await resultHeld($, offer)
+    // What does not read as a result is no result to carry anything over from: this one is written over it.
+    const lost = 'unread' in held ? held : undefined
+    const was: Held = 'unread' in held ? { version: held.version } : held
     const job = await jobFor($, offer, main, placedKey, was.result?.main === main ? was.result : undefined)
-    if (job === undefined) return { was, job, stored: undefined, found: await foundFor($, offer, main) }
-    return { was, job, stored: await twoVersions($, offer), found: undefined }
+    if (job === undefined) return { was, lost, job, stored: undefined, offerLost: undefined, found: await foundFor($, offer, main) }
+    // An offer that is gone or does not read leaves the job standing with no promise to judge by.
+    try {
+      const stored = await twoVersions($, offer)
+      return { was, lost, job, stored, offerLost: stored === undefined ? { why: 'it is no longer stored', newer: false } : undefined, found: undefined }
+    } catch (err) {
+      if (!(err instanceof OfferUnread)) throw err
+      return { was, lost, job, stored: undefined, offerLost: { why: err.message, newer: err.newer }, found: undefined }
+    }
   })
   if ('said' in reading) return unkept(reading, AGAIN)
-  const { was, job, stored, found: nothing } = reading.value
+  const { was, lost, job, stored, offerLost, found: nothing } = reading.value
   if (job === undefined)
     return refused(
       $,
@@ -1088,17 +1145,33 @@ async function takeResult($: EngineInterface, input: Record<string, unknown>, ca
       `No job in ${base(main)} is built under Dan's pick of the bigger version of offer ${offer}. What the guard found: ${nothing?.said ?? ''} A result is recorded for a job claimed under his pick of a bigger version, with the path of a file in that job's repository. Nothing was recorded.`,
       { offer, ...nothing?.facts },
     )
+  // A result a newer guard wrote holds what this one cannot read, so it is never written over here.
+  if (lost?.newer) return refused($, 'result', 'newer-format', `What the store holds as the result of offer ${offer} is not written over: ${lost.unread}. Nothing was recorded. ${NEWER_GUARD} Record the result there.`, { offer })
   const prior = was.result?.main === main ? was.result : undefined
-  const promised = stored?.offer.bigger.promises ?? prior?.promised
+  // With no offer to read and no promise carried on an earlier result, the result is kept as one
+  // the guard cannot judge, under words that say so, and Dan is asked whether it met the promise.
+  const carried = prior?.promised !== undefined && prior.promised.text !== unreadPromise(offer) ? prior.promised : undefined
+  const unjudged = stored === undefined && carried === undefined && offerLost !== undefined
+  if (unjudged && offerLost.newer)
+    return refused($, 'result', 'newer-format', `Offer ${offer} is not read by this session's guard: ${offerLost.why}. Nothing was recorded. ${NEWER_GUARD} Record the result there.`, { offer })
+  const promised = stored?.offer.bigger.promises ?? carried ?? (unjudged ? { text: unreadPromise(offer) } : undefined)
   const kindOfWork = job.kindOfWork ?? stored?.offer.kindOfWork
   const whatItIsFor = job.whatItIsFor ?? stored?.offer.whatItIsFor
+  // Left for a job known only by a record of claimed jobs that does not read, whose offer cannot
+  // be read either: nothing the guard keeps says what kind of work it is.
   if (promised === undefined || kindOfWork === undefined || whatItIsFor === undefined)
-    return refused($, 'result', 'offer-gone', `Offer ${offer} is no longer stored, so the guard cannot read what it promised. Nothing was recorded. Tell Dan the result yourself, beside what was promised.`, { offer })
+    return refused(
+      $,
+      'result',
+      'offer-gone',
+      `The guard can read neither offer ${offer}${offerLost !== undefined ? ` (${offerLost.why})` : ''} nor what kind of work this job is, so it has nothing to keep a result under. Nothing was recorded. Tell Dan the result yourself, beside what was promised: no session can run this merge, so it is his to run.`,
+      { offer },
+    )
 
   const label = input.label as (typeof TOOL_LABELS)[number]
   const number = typeof input.number === 'number' ? input.number : undefined
   // Refused before anything is written: a call the guard cannot judge from is sent again whole, and is never kept as a question for Dan.
-  const judging = label === 'after-ship' ? { verdict: 'pending' as const } : verdictFrom(promised, number, input.parts)
+  const judging = label === 'after-ship' ? { verdict: 'pending' as const } : unjudged ? { verdict: 'unjudged' as const } : verdictFrom(promised, number, input.parts)
   if ('faults' in judging) return refused($, 'result', judging.why, refusal('result', judging.faults), { offer })
   const parts = 'parts' in judging ? judging.parts : undefined
   const shipped = prior?.shipped === true || prior?.label === UNRECORDED || (prior?.label === 'after-ship' && prior.date !== undefined && now >= dueFrom(prior.date)) || job.ended
@@ -1127,6 +1200,16 @@ async function takeResult($: EngineInterface, input: Record<string, unknown>, ca
   const asks = r.verdict === 'short' || r.verdict === 'unjudged'
   let asked: Owed | undefined
   let kept: Result = r
+  // What the store held and could not be read goes to the errors file before this result is
+  // written over it, and where it cannot be kept there nothing is written.
+  let over = ''
+  if (lost !== undefined) {
+    const aside = await step($, `keep what the store held as the result of offer ${offer} before a new result is written over it`, 'nothing was recorded', () =>
+      errorKept($, `read what the store held as the result of offer ${offer}, kept here before a new result is written over it`, lost.unread, lost.value),
+    )
+    if ('said' in aside) return unkept(aside, AGAIN)
+    over = ` What the store held as its result before did not read as one (${lost.unread}) and was written over: ${aside.value}.`
+  }
   // The judge step of the result this one replaces, read before its record is written over.
   let oldJudge: string | undefined
   const keeping = await step($, 'keep this result', 'nothing was recorded', async () => {
@@ -1194,7 +1277,8 @@ async function takeResult($: EngineInterface, input: Record<string, unknown>, ca
     `the result stands in the guard's store and is missing from ${DECISIONS}`,
   )
   const where = `Recorded for ${job.shown} (offer ${offer})`
-  const also = left === undefined ? '' : ` ${left}`
+  const unread = unjudged ? ` The guard can no longer read offer ${offer} (${offerLost.why}), so it cannot judge this result against what the offer promised: Dan is asked whether it met it.` : ''
+  const also = `${left === undefined ? '' : ` ${left}`}${over}${unread}`
   const unheldSaid = `${job.shown} ${job.unheld === 'other-pass' ? 'is no longer built under this offer' : 'holds no pass the guard keeps any more'}, so the guard holds no merge`
   if (asked !== undefined) {
     await logged(
@@ -1276,9 +1360,11 @@ type Unread = { count: number; why: string }
 // A released job's pass names no offer, so its offer is read from the question its release left,
 // or, for an agent's branch, from the record its claim kept beside the pass (handed.ts). A record
 // that does not read leaves out only its own job, which is released and so never held, and is
-// counted in `handedUnread` with the first reason. A record of an offer's claimed jobs that does
-// not read leaves out the picks it holds, and is counted in `claimedUnread`.
-async function standing($: EngineInterface): Promise<{ jobs: Standing[]; unread: number; handedUnread: Unread; claimedUnread: Unread }> {
+// counted in `handedUnread` with the first reason. A pass that does not read leaves out its job,
+// and a record of an offer's claimed jobs that does not read leaves out the picks it holds: each
+// is in `broken`, for the merge of a branch it is kept for to be held, and `passes` holds every
+// pass that reads.
+async function standing($: EngineInterface): Promise<{ jobs: Standing[]; passes: Pass[]; broken: Broken[]; handedUnread: Unread }> {
   const keys = await $.store.keys()
   const kept = await passesKept($, keys)
   const claimed = await claimedKept($, keys)
@@ -1309,7 +1395,7 @@ async function standing($: EngineInterface): Promise<{ jobs: Standing[]; unread:
     const by = e.job.over?.offer
     jobs.push({ offer: e.offer, picked: 'bigger', subject: e.job.subject, lasting: e.job.lasting, earlier: true, ...(by !== undefined ? { by } : {}) })
   }
-  return { jobs, unread: kept.unread, handedUnread, claimedUnread: { count: claimed.unread, why: claimed.why } }
+  return { jobs, passes: kept.passes, broken: [...kept.broken, ...claimed.broken], handedUnread }
 }
 
 type Pull = { number: number; state: string; head: string; closes: number[]; additions: number; deletions: number; changedFiles: number; files: { path: string; deleted: boolean }[] }
@@ -1351,21 +1437,32 @@ async function pullRead($: EngineInterface, root: string, main: string, gh: Merg
 // The jobs a pull request is the work of: its branch's, and each issue's it closes or its branch
 // names where this session read that branch.
 async function jobsOf($: EngineInterface, mine: readonly Standing[], main: string, pull: Pull): Promise<Standing[]> {
+  return jobsAmong(mine, await subjectsOf($, main, pull))
+}
+// The subjects a pull request is the work of, its branch's first.
+async function subjectsOf($: EngineInterface, main: string, pull: Pull): Promise<Set<string>> {
   const read = await subjectsRead($)
   const named = 'unread' in read ? [] : read.subjects.filter(s => s.main === main && s.branch === pull.head).flatMap(s => s.issues)
-  const subjects = new Set([`${main}@${pull.head}`, ...[...pull.closes, ...named].map(n => issueSubject(main, n))])
-  // A branch's own pass first, so a job with a pass on its branch and on an issue is named by its branch.
-  return mine.filter(j => subjects.has(j.subject)).sort((a, b) => Number(a.subject.startsWith('issue:')) - Number(b.subject.startsWith('issue:')))
+  return new Set([`${main}@${pull.head}`, ...[...pull.closes, ...named].map(n => issueSubject(main, n))])
 }
+// A branch's own pass first, so a job with a pass on its branch and on an issue is named by its branch.
+const jobsAmong = (mine: readonly Standing[], subjects: ReadonlySet<string>): Standing[] =>
+  mine.filter(j => subjects.has(j.subject)).sort((a, b) => Number(a.subject.startsWith('issue:')) - Number(b.subject.startsWith('issue:')))
 
 /**
  * One reason a merge is held: what the session is told, and what Dan reads on the card. `earlier`
  * is there for a pick the branch was claimed under before the one it is built under now: the offer
- * that claimed it next, or null where the record does not say.
+ * that claimed it next, or null where the record does not say. `offer` is empty for a hold that is
+ * for no job the guard could read: a pass or a record of claimed jobs that does not read.
  */
-type Hold = { offer: string; pr: number; shown: string; why: string; said: string; card: string; safe: string; earlier?: string | null }
+export type Hold = { offer: string; pr: number; shown: string; why: string; said: string; card: string; safe: string; earlier?: string | null }
 
 const SAFE_ASK ='The session asks you the question, then sends the same merge again.'
+const SAFE_TOLD = 'The session tells you what failed, then sends the same merge again.'
+// The safe way on the card of a hold for a record a newer version of the guard wrote. A held merge
+// is told to send the same merge again after NEWER_GUARD, which is then from that session.
+const NEWER_SAFE = 'A new session, started once the config is pulled, sends the same merge.'
+const HELD_AGAIN = 'If the same merge is held for this again, tell Dan so in one line.'
 
 // Whether the picked version lists a deleted file: its path, whole and to the character, is one
 // of the paths listed. A file of the same name elsewhere is another file, and no list is no file.
@@ -1457,6 +1554,22 @@ async function removalJudged(
   return [hold('removal-unanswered', `${said} ${askSaid(q)}\n`, card, SAFE_ASK)]
 }
 
+// A job's result as the merge hold reads it: the result or none, or the failure to read it with
+// what the session is told clears it. One a newer guard wrote is read by a session on that guard,
+// one that reads under no format is recorded again over it, and a read the store failed is sent again.
+async function resultForMerge($: EngineInterface, offer: string): Promise<{ held: Held } | { err: unknown; route: string; safe: string }> {
+  let read: Held | UnreadResult
+  try {
+    read = await resultHeld($, offer)
+  } catch (err) {
+    return { err, route: HELD_AGAIN, safe: 'The session sends the same merge again.' }
+  }
+  if (!('unread' in read)) return { held: read }
+  const err = new Error(read.unread)
+  if (read.newer) return { err, route: NEWER_GUARD, safe: NEWER_SAFE }
+  return { err, route: `Record the result again with ${RESULT_TOOL}: it is written over what the store holds, which is kept in the errors file first.`, safe: 'The session records the result again, then sends the same merge again.' }
+}
+
 // One job under a bigger pick, judged for the merge of its pull request: every reason to hold it.
 async function jobJudged($: EngineInterface, callId: unknown, job: Standing, main: string, pull: Pull): Promise<Hold[]> {
   const at = placedIn(job.subject, main) ?? { branch: null, shown: clip(job.subject) }
@@ -1476,7 +1589,14 @@ async function jobJudged($: EngineInterface, callId: unknown, job: Standing, mai
     if (offerUnread !== undefined && !(offerUnread instanceof OfferUnread)) throw offerUnread
     return stored
   }
-  const held = await resultAt($, job.offer)
+  // A result that cannot be read is a hold of its own: what the job came to is not known, so its
+  // merge is never let through for it.
+  const read = await resultForMerge($, job.offer)
+  if ('err' in read) {
+    const said = await fault($, `read the result of offer ${job.offer}, kept in its store as ${keyOf(job.offer)}`, 'its merge is held', read.err)
+    return [hold('result-unread', `${said} ${read.route}`, `the guard cannot read the result it keeps for ${at.shown}.`, read.safe)]
+  }
+  const held = read.held
   if (held.result === undefined || held.result.label === UNRECORDED) {
     const promise = stored !== undefined ? ` (${quoted(stored.offer.bigger.promises.text)})` : ''
     return [
@@ -1525,7 +1645,7 @@ async function jobJudged($: EngineInterface, callId: unknown, job: Standing, mai
           'question-unread',
           `Its result waits on an answer from Dan. ${said} Tell Dan so in one line, and send the same merge again once the guard can ask him.`,
           `the result for ${at.shown} waits on your answer, and the guard could not read or word its question.`,
-          'The session tells you what failed, then sends the same merge again.',
+          SAFE_TOLD,
         ),
       )
     } else if (r.answer === undefined && open !== undefined) {
@@ -1551,8 +1671,19 @@ async function jobJudged($: EngineInterface, callId: unknown, job: Standing, mai
   // A deleted file is asked about under the pick the branch is built under now.
   if (job.earlier) return holds
   if (stored === undefined) {
-    // With no list to read, a deleted file cannot be said to be missing from it.
-    if (pull.files.some(f => f.deleted)) await fault($, `read the files offer ${job.offer} lists among those it deletes`, `the files pull request ${pull.number} deletes were not checked against it`, offerUnread)
+    // With no list to read, no deleted file can be said to be on it, so each one Dan has not
+    // allowed holds the merge: nothing is asked, since the question is worded from the list.
+    const unchecked = unlistedIn(pull, r, { format: 0, paths: undefined, said: [] })
+    if (!unchecked.length) return holds
+    const count = many(unchecked.length, 'file')
+    const said = await fault($, `read the files offer ${job.offer} lists among those it deletes`, `its merge is held for the ${count} pull request ${pull.number} deletes (${filesSaid(unchecked)})`, offerUnread)
+    const newer = offerUnread instanceof OfferUnread && offerUnread.newer
+    const route = newer
+      ? NEWER_GUARD
+      : offerUnread instanceof OfferUnread
+        ? `Tell Dan so in one line. To go on without that offer, put ${fileWords(unchecked.length).them} back on the branch, or make a new offer for this work with ${OFFER_TOOL} and, once Dan has picked a version, claim the branch under it: the files it deletes are then checked against that pick.`
+        : HELD_AGAIN
+    holds.push(hold('offer-unread', `${said} ${route}`, `it deletes ${count} for ${at.shown}, and the guard cannot read the offer that says which files the bigger version deletes.`, newer ? NEWER_SAFE : SAFE_TOLD))
     return holds
   }
   // A deletion Dan has not allowed holds the merge whether or not its question can be kept, read
@@ -1581,7 +1712,7 @@ async function jobJudged($: EngineInterface, callId: unknown, job: Standing, mai
       'question-unread',
       `It deletes ${count}${listed.paths === undefined ? '' : ' the picked version did not list among the files it deletes'} (${filesSaid(unlisted)}). ${said} Tell Dan so in one line, and send the same merge again once the guard can ask him.`,
       `it deletes ${count} you have not allowed, for ${at.shown}, and the guard could not keep, read or word the question about ${words.them}.`,
-      'The session tells you what failed, then sends the same merge again.',
+      SAFE_TOLD,
     ),
   )
   return holds
@@ -1595,10 +1726,76 @@ async function unreadMerge($: EngineInterface, why: string, code: string, pr: st
   await fault($, 'read which pull request a merge command is for', 'the merge was not held', new Error(why))
 }
 
+/**
+ * Each job of a merge judged on its own. What judging one throws is said as the guard's own failure
+ * for that job alone, which is then not held for, and every other job is still judged: one failure
+ * never takes another job's hold with it. Never throws.
+ */
+export async function judgedApart<J extends { offer: string }>($: EngineInterface, pr: number, jobs: readonly J[], judge: (job: J) => Promise<Hold[]>): Promise<Hold[]> {
+  const holds: Hold[] = []
+  for (const job of jobs) {
+    const one = await step($, `judge the job under offer ${job.offer} before the merge of pull request ${pr}`, 'the merge was not held for that job, and every other job of the merge was still judged', () => judge(job))
+    if ('said' in one) await event($, 'merge-hold-unread', { why: 'job-failed', pr: String(pr), offer: job.offer, error: clip(readable(one.err)) })
+    else holds.push(...one.value)
+  }
+  return holds
+}
+
+// The records in `lost` kept for a subject the pull request is the work of, each with that subject.
+// A pass is found by the key a pass of one of those subjects is kept under, whatever its value
+// says, or by the branch its value still names: a branch's pass can be kept under the key of
+// another session, and an issue's is kept under one key only. A record of claimed jobs counts only for a
+// subject whose live pass names another offer: where the pass names the record's own offer the
+// record says nothing the pass does not, and a subject with no live pass is held for nothing.
+async function unreadFor($: EngineInterface, lost: readonly Broken[], subjects: ReadonlySet<string>, passes: readonly Pass[]): Promise<{ record: Broken; subject: string }[]> {
+  if (!lost.length) return []
+  const session = await $.session.id()
+  const keys = new Map<string, string>()
+  for (const s of subjects) for (const lasting of [true, false]) keys.set(await passKey(s, lasting, session), s)
+  return lost.flatMap(record => {
+    const offer = record.offer
+    const subject =
+      offer === undefined
+        ? (keys.get(record.key) ?? record.subjects.find(s => subjects.has(s) && !s.startsWith('issue:')))
+        : record.subjects.find(s => subjects.has(s) && passes.some(p => p.subject === s && live(p)) && !passes.some(p => p.subject === s && p.kind === 'claimed' && p.offer === offer))
+    return subject === undefined ? [] : [{ record, subject }]
+  })
+}
+
+// The hold for a pass or a record of claimed jobs that cannot be read and is kept for `subject`, a
+// subject of the pull request. What it would have said of the job is not known, so the merge is
+// held for the record itself, under no offer.
+async function unreadHold($: EngineInterface, record: Broken, subject: string, main: string, pull: Pull): Promise<Hold> {
+  const shown = placedIn(subject, main)?.shown ?? clip(subject)
+  const pass = record.offer === undefined
+  const doing = pass ? `read the pass it keeps for ${shown}, in its store as ${record.key}` : `read the jobs claimed under offer ${record.offer}, in its store as ${record.key}`
+  const said = await fault($, doing, 'this merge is held', new Error(record.why))
+  const means = pass
+    ? 'With no pass to read, the guard cannot tell which version the job is built under or whether a result is owed for it.'
+    : `That record names ${shown}, so a result may be owed for a bigger pick it was claimed under before.`
+  // A claim under Dan's pick sets aside each pass kept for its subject that does not read (keepPass).
+  const again = subject.startsWith('issue:') ? `Name the issue again with ${COVER_TOOL}` : `Claim it again with ${CLAIM_TOOL}`
+  const route = record.newer ? NEWER_GUARD : `${again} under an offer Dan picked: the new pass is written over this one, which is kept in the errors file first.`
+  return {
+    offer: '',
+    pr: pull.number,
+    shown: placedIn(`${main}@${pull.head}`, main)?.shown ?? clip(pull.head),
+    why: 'record-unread',
+    said: `${said} ${means} ${route}`,
+    card: pass ? `the guard cannot read the pass it keeps for ${shown}.` : `the guard cannot read the jobs it keeps as claimed under offer ${record.offer}, which name ${shown}.`,
+    safe: record.newer ? NEWER_SAFE : 'The session claims the work again under your pick, then sends the same merge again.',
+  }
+}
+
+/** What the store holds as a merge is judged: the jobs it reads, every pass that reads, and each pass or record of claimed jobs that does not. */
+type Kept = { jobs: readonly Standing[]; passes: readonly Pass[]; broken: readonly Broken[] }
+
 // One merge a command runs, in the folder it runs in: the reasons to hold it. The guard's own
 // records are read first, and GitHub is asked only where they hold a job under a bigger pick in
-// that folder's repository.
-async function mergeHeld($: EngineInterface, callId: unknown, gh: MergeCommand, folder: string | null, jobs: readonly Standing[], after: After[]): Promise<Hold[]> {
+// that folder's repository, or a pass or a record of claimed jobs that does not read and may be
+// kept for a branch of it. The key of each such record the merge is held for is added to `heldFor`.
+async function mergeHeld($: EngineInterface, callId: unknown, gh: MergeCommand, folder: string | null, kept: Kept, after: After[], heldFor: Set<string>): Promise<Hold[]> {
+  const { jobs, passes, broken } = kept
   const pr = gh.positionals[0] ?? 'of this branch'
   const bigger = (list: readonly Standing[]) => list.filter(j => j.picked === 'bigger')
   if (folder === null) {
@@ -1609,42 +1806,77 @@ async function mergeHeld($: EngineInterface, callId: unknown, gh: MergeCommand, 
   if (at === null) return []
   const main = at.main
   const mine = jobs.filter(j => placedIn(j.subject, main) !== undefined)
-  if (!mine.length) return []
+  // A record whose value names no subject may be of any repository, so it is looked for in each.
+  const lost = broken.filter(b => !b.subjects.length || b.subjects.some(s => placedIn(s, main) !== undefined))
+  if (!mine.length && !lost.length) return []
   if (gh.unreadable || gh.named === null) {
     if (bigger(mine).length) await unreadMerge($, 'its words cannot be read', 'unreadable-command', pr)
     return []
   }
   if (gh.named !== undefined && gh.named.toLowerCase() !== (await originOf($, at.root))) return []
-  if (!bigger(mine).length) {
-    after.push({ root: at.root, main, gh, pr, jobs: mine })
+  // A job with no bigger pick is sized once its merge has returned, whatever is read ahead of it.
+  const sizedAfter = () => {
+    if (mine.length && !bigger(mine).length) after.push({ root: at.root, main, gh, pr, jobs: mine })
+  }
+  if (!bigger(mine).length && !lost.length) {
+    sizedAfter()
     return []
   }
   const read = await pullRead($, at.root, main, gh, LOOKUP_MS)
   if ('unread' in read) {
     await event($, 'merge-hold-unread', { why: 'gh-failed', pr, error: read.unread })
     await fault($, `read pull request ${pr} before its merge`, 'the merge was not held for a result or a deleted file', new Error(read.unread))
+    sizedAfter()
     return []
   }
   const pull = read.pull
   if (pull.state !== 'OPEN' && pull.state !== 'MERGED') return []
-  const matched = await jobsOf($, mine, main, pull)
-  if (!matched.length) return []
+  const subjects = await subjectsOf($, main, pull)
+  const matched = jobsAmong(mine, subjects)
+  const unread = pull.state === 'OPEN' ? await unreadFor($, lost, subjects, passes) : []
+  if (!matched.length && !unread.length) return []
   const built = matched.filter(j => !j.earlier)
   if (built.length) after.push({ root: at.root, main, gh, pr, jobs: built, pull })
   // Each offer once, as the job a pass names it for where there is one.
   const judged = [...bigger(built), ...bigger(matched).filter(j => j.earlier)].filter((j, i, all) => all.findIndex(x => x.offer === j.offer) === i)
-  if (pull.state !== 'OPEN' || !judged.length) return []
-  if (pull.files.length < pull.changedFiles)
+  if (pull.state !== 'OPEN' || (!judged.length && !unread.length)) return []
+  if (judged.length && pull.files.length < pull.changedFiles)
     await fault(
       $,
       `read every file of pull request ${pull.number} before its merge`,
       'a deletion among the rest was not checked against the files the picked version lists as deleted',
       new Error(`gh listed ${pull.files.length} of its ${pull.changedFiles} files`),
     )
-  const holds: Hold[] = []
-  for (const job of judged) holds.push(...(await jobJudged($, callId, job, main, pull)))
-  const offers = judged.map(j => j.offer)
-  if (holds.length) await event($, 'merge-held', { pr: pull.number, offers: [...new Set(holds.map(h => h.offer))], why: holds.map(h => h.why) })
+  // A record of claimed jobs of this guard's own format that does not read is taken at its most:
+  // the subject it names is judged as a job that still owes the result of the record's offer,
+  // unless the stored offer says Dan picked no bigger version of it. Its way out is that result.
+  const owing = new Map<Standing, string>()
+  const records: typeof unread = []
+  for (const u of unread) {
+    const offer = u.record.offer
+    if (offer === undefined || u.record.newer) {
+      records.push(u)
+      continue
+    }
+    if ([...judged, ...owing.keys()].some(j => j.offer === offer) || (await noBiggerPick($, offer))) continue
+    const by = passes.find(p => p.subject === u.subject && live(p) && p.kind === 'claimed')?.offer
+    const shown = placedIn(u.subject, main)?.shown ?? clip(u.subject)
+    const said = await fault($, `read the jobs claimed under offer ${offer}, in its store as ${u.record.key}`, `${shown}, which it names, is judged as a job that still owes the result of that offer`, new Error(u.record.why))
+    owing.set({ offer, picked: 'bigger', subject: u.subject, lasting: true, earlier: true, ...(by !== undefined ? { by } : {}) }, said)
+    heldFor.add(u.record.key)
+  }
+  const holds = await judgedApart($, pull.number, [...judged, ...owing.keys()], async job => {
+    const found = await jobJudged($, callId, job, main, pull)
+    const said = owing.get(job)
+    return said === undefined ? found : found.map(h => ({ ...h, said: `${said} ${h.said}` }))
+  })
+  for (const u of records) {
+    holds.push(await unreadHold($, u.record, u.subject, main, pull))
+    heldFor.add(u.record.key)
+  }
+  const offers = [...judged, ...owing.keys()].map(j => j.offer)
+  if (holds.length)
+    await event($, 'merge-held', { pr: pull.number, offers: [...new Set(holds.map(h => h.offer).filter(o => o !== ''))], ...(records.length ? { records: records.map(u => u.record.key) } : {}), why: holds.map(h => h.why) })
   else await event($, 'merge-passed', { pr: pull.number, offers })
   return holds
 }
@@ -1658,10 +1890,12 @@ const heldSaid = (holds: readonly Hold[]): string => {
     if (holds.findIndex(x => x.offer === h.offer && x.pr === h.pr) !== holds.indexOf(h)) continue
     const reasons = holds.filter(x => x.offer === h.offer && x.pr === h.pr).map(x => x.said)
     const job =
-      h.earlier === undefined
-        ? `a job built under Dan's pick of the bigger version (offer ${h.offer}).`
-        : `a job claimed under Dan's pick of the bigger version (offer ${h.offer}) before its branch was claimed ${h.earlier === null ? 'again' : `under offer ${h.earlier}`}. A result is owed for every bigger pick a branch was claimed under.`
-    blocks.push(`${GUARD_SAID} is holding this merge of pull request #${h.pr} (${h.shown}), ${job} ${reasons.join(' ')}`)
+      h.offer === ''
+        ? ':'
+        : h.earlier === undefined
+          ? `, a job built under Dan's pick of the bigger version (offer ${h.offer}).`
+          : `, a job claimed under Dan's pick of the bigger version (offer ${h.offer}) before its branch was claimed ${h.earlier === null ? 'again' : `under offer ${h.earlier}`}. A result is owed for every bigger pick a branch was claimed under.`
+    blocks.push(`${GUARD_SAID} is holding this merge of pull request #${h.pr} (${h.shown})${job} ${reasons.join(' ')}`)
   }
   return `${blocks.join(' ')} Then send the same merge again.`.replace(/\n /g, '\n')
 }
@@ -1673,21 +1907,26 @@ const heldSaid = (holds: readonly Hold[]): string => {
 async function mergeJudged($: EngineInterface, callId: unknown, command: string): Promise<{ deny?: string; after: After[] }> {
   const after: After[] = []
   const judged = await step($, 'judge a merge before it ran', 'the merge was not held', async (): Promise<{ deny?: string; after: After[] }> => {
-    const { jobs, unread, handedUnread, claimedUnread } = await standing($)
-    if (!jobs.length && !unread && !handedUnread.count && !claimedUnread.count) return { after }
+    const { jobs, passes, broken, handedUnread } = await standing($)
+    if (!jobs.length && !broken.length && !handedUnread.count) return { after }
     const cwd = await $.session.cwd()
     const home = (await $.env.get('HOME')) ?? ''
     const holds: Hold[] = []
+    const heldFor = new Set<string>()
     let merges = 0
     for (const c of await $.modkit.pipeline({ command, cwd, home })) {
       const gh = await mergeOf($, c)
       if (gh === undefined) continue
       merges += 1
-      if (jobs.length) holds.push(...(await mergeHeld($, callId, gh, c.folder === undefined ? cwd : c.folder, jobs, after)))
+      if (jobs.length || broken.length) holds.push(...(await mergeHeld($, callId, gh, c.folder === undefined ? cwd : c.folder, { jobs, passes, broken }, after, heldFor)))
     }
+    // A record no merge of this command was held for is not known to be of any of them, and is said as the guard's own failure.
+    const unheld = broken.filter(b => !heldFor.has(b.key))
+    const unread = unheld.filter(b => b.offer === undefined).length
+    const claimedUnread = unheld.filter(b => b.offer !== undefined)
     if (merges && unread) await fault($, `read ${unread} of the passes it keeps before a merge`, 'a merge for a job built under one of them was not held', new Error('a stored pass no longer reads as one'))
-    if (merges && claimedUnread.count)
-      await fault($, `read ${claimedUnread.count} of the records it keeps of the jobs claimed under an offer before a merge`, 'a merge for a job claimed under one of them was not held', new Error(claimedUnread.why))
+    if (merges && claimedUnread.length)
+      await fault($, `read ${claimedUnread.length} of the records it keeps of the jobs claimed under an offer before a merge`, 'a merge for a job claimed under one of them was not held', new Error(claimedUnread[0]?.why ?? ''))
     if (merges && handedUnread.count)
       await fault(
         $,

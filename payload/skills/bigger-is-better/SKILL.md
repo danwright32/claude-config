@@ -559,7 +559,12 @@ record beside that promise before it merges, and the guard holds the merge until
    the same name in another folder is another file, and a sentence of what the version removes
    lists none. So when you make an offer, list every file its bigger version deletes, by its path
    from the root of the repository, under `removesPaths`. An offer Dan answered before offers
-   carried that list has none, so every file its pull request deletes is asked about. A held merge
+   carried that list has none, so every file its pull request deletes is asked about. The guard
+   also holds a merge where it cannot read a record it keeps of the job: its result, its offer
+   where the pull request deletes a file, the pass of its branch, or the jobs claimed under an
+   offer. The refusal names the record and what clears it: recording the result again, claiming
+   the work again under an offer Dan picked, or pulling the config and starting a new session.
+   A held merge
    is no failure: do what the refusal says, then send the same merge again.
 5. A result recorded as `after-ship` is listed to Dan at each session start in that repository once
    its day has passed, and so is a bigger pick whose pull request merged with no result. Measure it

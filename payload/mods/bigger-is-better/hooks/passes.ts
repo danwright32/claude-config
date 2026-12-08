@@ -20,7 +20,7 @@ import type { EngineInterface, On } from 'claude-code'
 import type { BiggerIsBetterSubjects } from '../types/index.d.ts'
 import { CLAIMED_FORMAT, CLAIMED_PREFIX, claimedKey, noted, readClaimed, takenBack, unmarked, writtenOver, type Claimed, type ClaimedJob, type ClaimedPass } from './claimed.ts'
 import { GUARD, GUARD_SAID, MOD, type OffersTool } from './feature.ts'
-import { PICKS, among, isCount, isTime } from './kept-values.ts'
+import { PICKS, among, isCount, isTime, writtenLater } from './kept-values.ts'
 import { cutOwn } from './mod-kit/hold.ts'
 import { shownFault } from './mod-kit/shown.ts'
 import { errorText } from './mod-kit/skew.ts'
@@ -28,7 +28,7 @@ import { toolArgs } from './mod-kit/toolargs.ts'
 import { OFFER_ID, isFields, type Fields, type StoredPick } from './offer-format-3.ts'
 import { KINDS_OF_WORK, OFFER_TOOL, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
 import { pairingStands } from './pairings-file.ts'
-import { DECISIONS, TooOld, event, headlessOf, logged } from './records.ts'
+import { DECISIONS, TooOld, errorKept, errorsShown, event, headlessOf, logged } from './records.ts'
 import { ran, step } from './step.ts'
 import { TRIES, deleteAt, readAt, setAt } from './versions.ts'
 
@@ -174,6 +174,8 @@ const readPass1: PassReader = (subject, x) => {
 // One reader a format. A pass is judged by the reader of the format it names, so a rule a later
 // format adds cannot unread a pass already written.
 const PASS_READERS: ReadonlyMap<number, PassReader> = new Map([[1, readPass1]])
+/** The latest format a pass is read under here. */
+export const PASS_LATEST = Math.max(...PASS_READERS.keys())
 
 /**
  * A value the store holds as the pass of `subject`, read as a pass again, all of it, or the reason
@@ -500,11 +502,14 @@ export const passKey = async (subject: string, lasting: boolean, session: string
 
 type Held = { key: string; version: number; pass?: Pass }
 
+/** What heldAt throws where the store holds a value under a pass's key that does not read as one. */
+class PassUnread extends Error {}
+
 export async function heldAt($: EngineInterface, key: string, subject: string): Promise<Held> {
   const r = await readAt($, key)
   if (r.value === undefined || r.value === null) return { key, version: r.version }
   const read = readPass(subject, r.value)
-  if ('unread' in read) throw new Error(`what the store holds as the pass for ${subject} no longer reads as one: ${read.unread}`)
+  if ('unread' in read) throw new PassUnread(`what the store holds as the pass for ${subject} no longer reads as one: ${read.unread}`)
   return { key, version: r.version, pass: read.pass }
 }
 
@@ -520,11 +525,21 @@ export async function claimedUnder($: EngineInterface, offer: string): Promise<{
 }
 
 /**
- * Every record of the jobs claimed under an offer that the store keeps and reads, among `keys`, with
- * how many it keeps that do not read and why the first does not. Throws when the store fails.
+ * A pass, or a record of the jobs claimed under an offer, that the store keeps and this guard cannot
+ * read: the key it is kept under, each subject its value still names, why it does not read, and
+ * whether a newer guard wrote it. `offer` is there for a record of claimed jobs. The subjects come
+ * from a value no reader took, so they say where to look and nothing else about the record.
  */
-export async function claimedKept($: EngineInterface, keys: readonly string[]): Promise<{ records: Claimed[]; unread: number; why: string }> {
+export type Broken = { key: string; subjects: string[]; why: string; newer: boolean; offer?: string }
+
+/**
+ * Every record of the jobs claimed under an offer that the store keeps and reads, among `keys`, with
+ * how many it keeps that do not read, why the first does not, and each of those in `broken`. Throws
+ * when the store fails.
+ */
+export async function claimedKept($: EngineInterface, keys: readonly string[]): Promise<{ records: Claimed[]; unread: number; why: string; broken: Broken[] }> {
   const records: Claimed[] = []
+  const broken: Broken[] = []
   let unread = 0
   let why = ''
   for (const key of keys) {
@@ -535,9 +550,12 @@ export async function claimedKept($: EngineInterface, keys: readonly string[]): 
     if ('unread' in read) {
       unread += 1
       if (!why) why = read.unread
+      const jobs: unknown[] = isFields(r.value) && Array.isArray(r.value.jobs) ? r.value.jobs : []
+      const subjects = jobs.flatMap(j => (isFields(j) && typeof j.subject === 'string' ? [j.subject] : []))
+      broken.push({ key, offer: key.slice(CLAIMED_PREFIX.length), subjects, why: read.unread, newer: writtenLater(r.value, CLAIMED_FORMAT) })
     } else records.push(read.claimed)
   }
-  return { records, unread, why }
+  return { records, unread, why, broken }
 }
 
 // One change to the jobs kept under an offer, written over the version they were read at and read
@@ -592,11 +610,47 @@ export async function overTakenBack($: EngineInterface, offer: string, subject: 
   await claimedChanged($, offer, jobs => unmarked(jobs, subject, at))
 }
 
+const passesSaid = (n: number) => `${n} ${n === 1 ? 'pass' : 'passes'}`
+
+/** What a hold or a refusal says of a record a newer version of the guard wrote. */
+export const NEWER_GUARD = "A newer version of the guard wrote it, which this session's guard cannot read. Pull the config (claude-sync pull) and start a new session: its guard reads it."
+
+// Sets aside every pass kept for `subject` that reads under no format, at `key` or under another
+// key whose value still names the subject, so a claim under Dan's pick is written where none
+// stands. Each goes whole to the errors file and only then is removed, and where it cannot be kept
+// there this throws with nothing removed. One a newer guard wrote is never removed: at `key` this
+// throws, and under another key it is left. It answers why each one set aside did not read.
+async function unreadAside($: EngineInterface, among: readonly string[], key: string, subject: string): Promise<string[]> {
+  const whys: string[] = []
+  for (const k of among) {
+    const r = await readAt($, k)
+    if (r.value === undefined || r.value === null) continue
+    const named = isFields(r.value) && typeof r.value.subject === 'string' ? r.value.subject : undefined
+    if (k !== key && named !== subject) continue
+    const read = named !== undefined ? readPass(named, r.value) : { unread: 'it names no subject' }
+    if (!('unread' in read)) continue
+    if (writtenLater(r.value, PASS_LATEST)) {
+      if (k === key) throw new Error(`what the store holds as the pass for ${subject} is not written over: ${read.unread}. ${NEWER_GUARD}`)
+      continue
+    }
+    await errorKept($, `read what the store held as a pass for ${subject}, in its store as ${k}, kept here before a claim under Dan's pick replaces it`, read.unread, r.value)
+    if (!(await deleteAt($, k, r.version))) throw new Error('a pass that does not read was changed by another write as it was set aside')
+    whys.push(read.unread)
+  }
+  if (whys.length) await $.ui.log(`${GUARD_SAID} set aside ${passesSaid(whys.length)} it kept that did not read as one (${whys.join('; ')}), for a claim under Dan's pick; ${whys.length === 1 ? 'it is' : 'each is'} kept in ${await errorsShown($)}.`)
+  return whys
+}
+
 // A pass written over what the store held when it was read, and never over a live pass from Dan's
 // answer when the new one is a tool's. It answers the pass that stands in its way, or what it wrote
 // with what the key held before: `replaced` where that was a live pass, `before` live or ended.
 // `sending` is handed what the key held each time a write is about to be sent, so a caller that
 // undoes its writes knows of one the store kept and this could not read back.
+//
+// A claim under Dan's pick is the way out of a pass that reads under no format: each such pass
+// kept for its subject is set aside first (unreadAside), and `aside` says why each did not read.
+// A pass a tool writes of its own accord sets nothing aside, since what does not read may be a
+// pass from Dan's answer, which no tool's pass is written over.
 //
 // Every pass is written here, so the jobs claimed under each offer are kept here too, each before
 // the write that needs it: a claim's own job before its pass, and the job of a claim under another
@@ -610,7 +664,7 @@ export async function keepPass(
   key: string,
   next: (was: Pass | undefined) => Pass,
   sending?: (held: Held) => void,
-): Promise<{ kept: Pass; version: number; replaced?: Pass; before?: Pass; job?: { was?: ClaimedJob } } | { standing: Pass }> {
+): Promise<{ kept: Pass; version: number; replaced?: Pass; before?: Pass; job?: { was?: ClaimedJob }; aside?: string[] } | { standing: Pass }> {
   // Each is set as its write is about to be sent, so a write the store keeps and cannot read back is still undone.
   const put: { job?: { claim: ClaimedPass; was?: ClaimedJob }; marks: { offer: string; subject: string; at: string }[] } = { marks: [] }
   // Undoes both, and answers what it could not undo. Taking back what is not there writes nothing.
@@ -631,10 +685,22 @@ export async function keepPass(
       }
     return left
   }
+  const first = next(undefined)
+  const dans = first.from === 'dan' && first.kind === 'claimed'
+  // A branch's pass can be kept under the key of another session, so every pass is looked through
+  // for one of its subject. An issue's is kept under one key, read below.
+  const aside = dans && !first.subject.startsWith('issue:') ? await unreadAside($, (await $.store.keys()).filter(k => k.startsWith(PASS_PREFIX)), key, first.subject) : []
   let standing: Pass | undefined
   try {
     for (let i = 0; i < TRIES; i++) {
-      const held = await heldAt($, key, next(undefined).subject)
+      let held: Held
+      try {
+        held = await heldAt($, key, first.subject)
+      } catch (err) {
+        if (!dans || !(err instanceof PassUnread)) throw err
+        aside.push(...(await unreadAside($, [key], key, first.subject)))
+        held = await heldAt($, key, first.subject)
+      }
       const was = live(held.pass) ? held.pass : undefined
       const pass = next(was)
       if (pass.from === 'tool' && was?.from === 'dan') {
@@ -665,6 +731,7 @@ export async function keepPass(
         ...(was !== undefined ? { replaced: was } : {}),
         ...(held.pass !== undefined ? { before: held.pass } : {}),
         ...(job !== undefined ? { job: job.was !== undefined ? { was: job.was } : {} } : {}),
+        ...(aside.length ? { aside } : {}),
       }
     }
     if (standing === undefined) throw new Error('the pass was changed by another write each time it was tried')
@@ -1027,7 +1094,11 @@ async function takeClaim($: EngineInterface, input: Record<string, unknown>, age
     `the claim stands in the guard's store and is missing from ${DECISIONS}`,
   )
   const lasts = subject.lasting ? "It lasts until the guard sees this branch's pull request merge." : 'It lasts for this session only, since this checkout is on no branch that names an issue.'
-  return { result: `Changes to ${subject.shown} are now built under offer ${id}, ${versionOf(stored).name.replace('you asked', 'Dan asked')}, and Dan was shown a line saying so. ${lasts}` }
+  const aside = kept.aside ?? []
+  const over = aside.length
+    ? ` The guard kept ${passesSaid(aside.length)} for it that did not read as one (${aside.join('; ')}), and this claim replaces ${aside.length === 1 ? 'it: it is' : 'them: each is'} kept in ${await errorsShown($)}.`
+    : ''
+  return { result: `Changes to ${subject.shown} are now built under offer ${id}, ${versionOf(stored).name.replace('you asked', 'Dan asked')}, and Dan was shown a line saying so. ${lasts}${over}` }
 }
 
 async function takeCover($: EngineInterface, input: Record<string, unknown>, agent: string | null): Promise<Answer> {
