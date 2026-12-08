@@ -40,7 +40,12 @@ fi
 WORK="$(cd "$(mktemp -d)" && pwd -P)"
 trap 'chmod -R u+rwx "$WORK" 2>/dev/null; rm -rf "$WORK"' EXIT
 REAL_STORE="${CLAUDE_HOME:-$HOME/.claude}/state/announce-approvals"
-real_before="$(ls -la "$REAL_STORE" 2>/dev/null | cksum)"
+# This Mac's real record as it stood before any case ran, and what a line of this suite's names: a
+# path under its temporary folder, or a repository of the owner its repository is under. The last
+# check holds the suite to it: aaf_record_untouched, in lib/announce-approval-fixture.sh, which says
+# what that check can and cannot see, and whose own cases are in test-announce-approval.sh (#3669).
+OWN_MARKS=("path:$WORK" "repo:acme/")
+real_before="$(aaf_record_mark "$REAL_STORE")"
 STORE="$WORK/store"
 POST='@here
 **Handing a call back**
@@ -358,6 +363,69 @@ HOOK_FILE="$BROKEN/announce-answer-note.sh" run "$PAYLOAD"
 m="$(told "$HOUT")"
 check "a library that is not there is said" "$([[ "$HRC" == 0 && "$m" == *"could not be noted"* ]] && echo ok || echo "$HRC|$m|$HERR")"
 
+echo "the picker's own call is looked up through the shared reader, on a line of the session, with no wait (#4585)"
+# _ask_of asked directly, the library loaded from its file. The clock's sleep is replaced by one
+# that records the wait, so a look that waited is seen without any case waiting for real.
+cat > "$WORK/ask.py" <<'PY'
+import importlib.util, json, sys, time
+sys.dont_write_bytecode = True
+lib, transcript, session, picker = sys.argv[1:5]
+slept = []
+time.sleep = slept.append
+spec = importlib.util.spec_from_file_location("the_library", lib)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+try:
+    ask = mod._ask_of(transcript, session, picker)
+except OSError as err:
+    ask = "OSError: %s" % err
+print(json.dumps({"ask": ask, "slept": slept}, sort_keys=True), end="")
+PY
+ask_of() { ANNOUNCE_APPROVALS_DIR="$WORK/store-ask" python3 -B "$WORK/ask.py" "$@" 2>&1; }   # <library> <transcript> <session> <picker>
+ASKED="$WORK/asked/s1.jsonl"; mkdir -p "$WORK/asked"
+{
+  printf '%s\n' '{"type":"assistant","sessionId":"s1","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_ask1","name":"AskUserQuestion","input":{"questions":[{"question":"One?"}]}}]}}'
+  printf '%s\n' '{"type":"assistant","sessionId":"s2","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_ask2","name":"AskUserQuestion","input":{"questions":[{"question":"Two?"}]}}]}}'
+  printf '%s\n' '{"type":"assistant","sessionId":"s1","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_bash1","name":"Bash","input":{"command":"true"}}]}}'
+  printf '%s\n' '{"type":"user","sessionId":"s1","message":{"role":"user","content":"the picker toolu_words1 is only named here"}}'
+} > "$ASKED"
+NONE='{"ask": null, "slept": []}'
+r="$(ask_of "$LIB" "$ASKED" s1 toolu_ask1)"
+check "the picker's call on a line of the session is found, as the session sent it, with no wait" "$([[ "$r" == '{"ask": {"questions": [{"question": "One?"}]}, "slept": []}' ]] && echo ok || echo "$r")"
+r="$(ask_of "$LIB" "$ASKED" s1 toolu_ask2)"
+check "a picker on a line that carries another session's id is not taken" "$([[ "$r" == "$NONE" ]] && echo ok || echo "$r")"
+r="$(ask_of "$LIB" "$ASKED" s2 toolu_ask2)"
+check "and is found by the session whose line it is, so the line was there to take" "$([[ "$r" == '{"ask": {"questions": [{"question": "Two?"}]}, "slept": []}' ]] && echo ok || echo "$r")"
+r="$(ask_of "$LIB" "$ASKED" s1 toolu_bash1)"
+check "a call of that id that is no picker is not taken" "$([[ "$r" == "$NONE" ]] && echo ok || echo "$r")"
+r="$(ask_of "$LIB" "$ASKED" s1 toolu_words1)"
+check "nor is the id in a line's words alone" "$([[ "$r" == "$NONE" ]] && echo ok || echo "$r")"
+r="$(ask_of "$LIB" "$ASKED" s1 toolu_never1)"
+check "a picker the transcript does not hold is answered at once, with no wait for it" "$([[ "$r" == "$NONE" ]] && echo ok || echo "$r")"
+r="$(ask_of "$LIB" "$WORK/asked/none.jsonl" s1 toolu_ask1)"
+check "a transcript that cannot be opened is said as one, and not waited for" "$([[ "$r" == '{"ask": "OSError: '*'"slept": []}' ]] && echo ok || echo "$r")"
+
+# The shared reader missing beside the library, or of a version with no lookup, costs the look in
+# the transcript and never the note: the picker is noted as one whose transcript could not be read
+# (held null), and every other command of the library still answers.
+STORE="$WORK/store-nolib"
+F="$(aaf_shown "$WORK/wording-nolib" "$WORK/talk-nolib.jsonl" "$POST")"; T="$WORK/talk-nolib.jsonl"
+for world in missing older; do
+  NOLIB="$WORK/nolib-$world"; mkdir -p "$NOLIB/lib"
+  cp "$HOOK" "$NOLIB/announce-answer-note.sh"
+  python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$NOLIB/lib" hook-notice.sh push-scope.sh announce-approval.py >/dev/null 2>&1 \
+    || check "the libraries of the $world world were installed" "lib/install-hook-libs.py failed"
+  if [ "$world" = missing ]; then rm -f "$NOLIB/lib/session_record.py"; else printf 'WAITS = ()\n' > "$NOLIB/lib/session_record.py"; fi
+  r="$(ask_of "$NOLIB/lib/announce-approval.py" "$ASKED" s1 toolu_ask1)"
+  check "shared reader $world: the look says the transcript could not be read, naming the library" "$([[ "$r" == '{"ask": "OSError: '*'lib/session_record.py'*'"slept": []}' ]] && echo ok || echo "$r")"
+  HOOK_FILE="$NOLIB/announce-answer-note.sh" run "$(AAF_PAYLOAD_FORM="answers nometadata" aaf_talk "$T" payload "toolu_nolib_$world" acme/widget "$F")"
+  check "shared reader $world: the hook still notes the picker, in silence" "$([[ "$HRC|$HOUT|$HERR" == "0||" ]] && echo ok || echo "$HRC|$HOUT|$HERR")"
+  check "shared reader $world: by its ids alone, saying the transcript could not be read" "$(ids_only "toolu_nolib_$world" "$T" null)"
+  out="$(ANNOUNCE_APPROVALS_DIR="$STORE" python3 -B "$NOLIB/lib/announce-approval.py" list 2>&1)"; rc=$?
+  check "shared reader $world: the library's other commands still answer" "$([[ "$rc" == 0 && "$out" != *Traceback* ]] && echo ok || echo "rc=$rc ${out:0:400}")"
+done
+STORE="$WORK/store-said"
+
 echo "the hook is registered where Claude Code runs it"
 # Built is not wired (L3): the hooks block beside this suite must run it after a picker is answered.
 # Which file that is, in the checkout and installed, is lib/settings-file.sh's to say.
@@ -373,8 +441,50 @@ else
   check "the hooks block beside this suite can be found, so the registration can be read" "lib/settings-file.sh found no settings file in $DIR/.."
 fi
 
+echo "the picker that asks whether a feature is announced is noted as every picker is: by its ids alone, in silence (#3669, #3789)"
+# helper_decides <feature>: what a hook naming no session and no transcript (the merge helper's
+# payload) is told Dan last answered about announcing that feature of acme/widget: "<answer>".
+helper_decides() {
+  printf '{"session_id": "merge-when-ready", "hook_event_name": "PreToolUse", "tool_name": "Bash"}' \
+    | ANNOUNCE_APPROVALS_DIR="$STORE" aaf_hook_decision "$LIB" acme/widget "$1" \
+    | python3 -c 'import json, sys; print(json.load(sys.stdin)["answer"], end="")'
+}
+STORE="$WORK/store-deciding"
+T="$WORK/deciding.jsonl"; aaf_new "$T"
+# The form measured on the installed hook: the transcript does not hold the picker's line yet, and
+# the hook's own copy carries no metadata.
+run "$(AAF_PAYLOAD_FORM=nometadata aaf_talk "$T" decide-payload toolu_dlate1 acme/widget "Hand back" "Not announcing")"
+check "#3669 a discovery picker the transcript does not hold yet is silent" "$([[ "$HRC|$HOUT|$HERR" == "0||" ]] && echo ok || echo "$HRC|$HOUT|$HERR")"
+check "#3669 and is noted by its ids alone, saying the transcript did not hold its line" "$(ids_only toolu_dlate1 "$T" false)"
+check "R9 #3669 the note is not his answer: nothing is decided by it" "$([[ "$(helper_decides "Hand back")" == none ]] && [ "$(kinds decided)" = 0 ] && echo ok || helper_decides "Hand back")"
+aaf_talk "$T" decide-late toolu_dlate1 acme/widget "Hand back"
+aaf_talk "$T" decide-answer toolu_dlate1 acme/widget "Hand back" "Not announcing"
+check "R9 still possible #3669: once the transcript holds the picker and his Not announcing, a call naming no session reads it through the hook's note" "$([[ "$(helper_decides "Hand back")" == no ]] && has decided toolu_dlate1 '"answer": "no"' '"session": "s1"' && echo ok || echo "$(helper_decides "Hand back") $(cat "$STORE/record.jsonl")")"
+# A picker the transcript already holds, handed to the hook with its metadata: still by its ids
+# alone. Nothing the hook can tell of this picker (its source, the feature, his answer) is written.
+id="$(aaf_talk "$T" decide-put acme/widget "Hand over")"
+run "$(aaf_talk "$T" decide-payload "$id" acme/widget "Hand over" "Announce it")"
+check "#3669 a discovery picker the transcript holds is silent, and noted by its ids alone" "$([[ "$HRC|$HOUT|$HERR" == "0||" ]] && ids_only "$id" "$T" true || echo "$HRC|$HOUT|$HERR")"
+run "$(aaf_talk "$T" decide-payload toolu_dagent acme/widget "Hand over" "Not announcing" "" "" a9bba4c0ffee)"
+check "#3669 a subagent's discovery picker is not noted, and nothing is said" "$([[ "$HRC|$HOUT|$HERR" == "0||" ]] && [ "$(kinds answered)" = 2 ] && echo ok || echo "$HRC|$HOUT|$HERR $(kinds answered) notes")"
+# A note that cannot be written is the hook's one notice. The hook cannot tell which picker it was,
+# so the notice says what reads his answer in for each kind it may have been.
+# The record's folder is under a FILE, which nothing can make a folder in, whoever runs the suite.
+STORE="$WORK/store-deciding-blocked/inner"
+: > "$WORK/store-deciding-blocked"
+id="$(aaf_talk "$T" decide-put acme/widget "Hand off")"
+run "$(aaf_talk "$T" decide-payload "$id" acme/widget "Hand off" "Not announcing")"
+said="$(told "$HOUT")"
+check "#3669 a note of it that cannot be written is said, to Dan and the session, naming the record" "$([[ "$HRC" == 0 && "$said" == "ANNOUNCE ANSWER: "*"could not be noted"*"$STORE/record.jsonl"* ]] && echo ok || echo "rc=$HRC $said")"
+check "#3669 the notice says what reads his answer about a feature into the record: a Bash call that runs create-milestone.sh, or a merge typed in that session" "$([[ "$said" == *"whether a feature is announced to agents"*"create-milestone.sh"*"merge typed in this session"* ]] && echo ok || echo "$said")"
+check "#3669 and still what reads his approval of a wording in, that he is not asked again, and that nothing is lost for any other picker" "$([[ "$said" == *"only if"*"--add-label changelog/announce"*"does not need to be asked again"*"nothing is lost"* ]] && echo ok || echo "$said")"
+check "#3669 it is the hook's one notice: one JSON object on one line" "$([[ "$said" != NOT-A-NOTICE* && "$(printf '%s' "$HOUT" | grep -c .)" == 1 ]] && echo ok || echo "$HOUT")"
+run "$(aaf_talk "$T" decide-payload "$id" acme/widget "Hand off" "Not announcing" "" "" a9bba4c0ffee)"
+check "#3669 with a record that could take no note, a subagent's discovery picker still says nothing" "$([[ "$HRC|$HOUT|$HERR" == "0||" ]] && echo ok || echo "$HRC|$HOUT|$HERR")"
+STORE="$WORK/store"
+
 echo "the record is this suite's own"
-check "no case wrote to this Mac's real record" "$([ "$(ls -la "$REAL_STORE" 2>/dev/null | cksum)" = "$real_before" ] && echo ok || echo "$REAL_STORE changed during the run")"
+check "no case wrote to this Mac's real record" "$(aaf_record_untouched "$REAL_STORE" "$real_before" "${OWN_MARKS[@]}")"
 
 echo "  $pass passed, $fail failed"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

@@ -1,7 +1,8 @@
 import type { ModKitGh, ModKitWrites } from '../.claude-plugin/types/mod-kit/index.d.ts'
-import { DEPLOYERS, EDITORS, databaseRefusal, dbToolRefusal, flagOf, hasFlag, inScratch, operations, type Cmd } from './nobuild.ts'
+import { DEPLOYERS, EDITORS, databaseRefusal, dbToolRefusal, flagOf, graphqlCall, graphqlWords, hasFlag, inScratch, operations, type Cmd } from './nobuild.ts'
 import { browserRefusal, type Browser } from './browser.ts'
 import { gitEnvNamed, gitEnvSpelled, gitGlobals, gitPlace, type GitRead } from './gitplace.ts'
+import { awakeDirOf, sleepDir } from './sleep.ts'
 
 // Sleep mode phase 3 (#834): what is refused while the Mac sleeps, judged by what a call DOES and
 // by the repository it reaches, never by a phrase anywhere in it (L673). Dan's decision, 2026-10-06
@@ -17,12 +18,19 @@ import { gitEnvNamed, gitEnvSpelled, gitGlobals, gitPlace, type GitRead } from '
 //   session opened (requiredlabel.ts, #3439); any other GitHub write (a comment, which
 //   decision 3 needs on the issue being worked, a review, a close) only on the repository the
 //   checkout is, everything gh does but a short list of known reads counting as a write, and one
-//   whose repository cannot be resolved is refused (L75); whatever `rtk proxy` runs is judged as
-//   the same command written plainly, and a line running gh that way may write files only into
-//   the session notes folder or the scratchpad (#2937, recorded on its PR);
+//   whose repository cannot be told is refused (L75), each cause in its own words; from a folder
+//   that is no checkout, a comment or a new issue alone goes to the repository the command itself
+//   names, where the night's lists hold that repository open for a night worker (#4382), and no
+//   write goes anywhere while the session's own GH_HOST names another host; whatever `rtk proxy`
+//   runs is judged as the same command written plainly, and a line running gh that way may write
+//   files only into the session notes folder or the scratchpad (#2937, recorded on its PR);
 // - LESSONS.md written by any route in command position, a script file handed it as its argument
 //   included (#1592);
+// - a session's awake mark changed by any route, which only /wake-here's own hook writes (#4498,
+//   awakeMarkRefusal below);
 // - every write tool under mcp__claude_ai_* and mcp__posthog__*, and Supabase and psql writes;
+// - on every other MCP server too, any tool whose own name says it deletes, removes or pauses
+//   (#3740); every other tool on a server those two families do not hold is on no list;
 // - any Chrome tool (mcp__claude-in-chrome__*) outside a tab this session created or off a test
 //   host, readers included, and anything reaching past the session's tabs (browser.ts, #2064),
 //   except closing a tab first listed in its tab group after its own click, typing, form fill
@@ -36,7 +44,7 @@ import { gitEnvNamed, gitEnvSpelled, gitGlobals, gitPlace, type GitRead } from '
 //   or with its environment changed. The live clone's pull is the config repository's deploy step
 //   (#1106), judged against the night's lists by phase 7 (mergedeploy.ts), never here.
 //
-// Pure but for the two questions only the disk can answer, asked through `Look`; an answer it
+// Pure but for the questions only the disk can answer, asked through `Look`; an answer it
 // cannot give is null, which refuses. A text match always has a way around it, so the wake check
 // (wakecheck.ts) reads what really happened overnight.
 
@@ -46,12 +54,23 @@ export type Look = {
   repoOf: (dir: string) => Promise<string | null>
   /** Whether a folder is in a primary checkout (true) or a linked worktree (false). */
   isPrimary: (dir: string) => Promise<boolean | null>
+  /** What the disk shows at the path a command runs from: `none` only where a folder is there and it is in no git working tree. */
+  standing: (dir: string) => Promise<Standing | null>
 }
+
+/**
+ * What the disk shows at the path a command runs from: a folder in a git working tree, a folder in
+ * none, nothing at all, or a file. A shell cannot stand in the last two, so a command after a cd to
+ * one runs wherever the shell already was.
+ */
+export type Standing = 'checkout' | 'none' | 'missing' | 'file'
 
 /**
  * One call as the mod reads it. `raw` is the Bash command as written; `ghRepo` the session's GH_REPO
  * as gh reads it (mod-kit's $.modkit.ghRepo, #961): absent when it is not set, null when it is set
  * but names no repository that can be read, which refuses every write that names none itself.
+ * `ghHost` is the session's own GH_HOST as it is set, absent when it is not: gh sends every call
+ * that names no host of its own there, so any but github.com refuses every write (#4382).
  */
 export type OvernightCall = {
   tool: string
@@ -62,6 +81,7 @@ export type OvernightCall = {
   cwd: string
   home: string
   ghRepo?: string | null
+  ghHost?: string
   /** mod-kit's reader of a command line, for text the call hands a command as a word (#1132). */
   read: (text: string) => Promise<Cmd[]>
   /** For a Chrome call: the tabs this session created, the ones its own action opened (#3099) and the project's test hosts; absent, none (#2064). */
@@ -77,6 +97,13 @@ export type OvernightCall = {
    * on a PR is refused.
    */
   requiredLabel?: (gh: ModKitGh, repo: string) => Promise<string | undefined>
+  /**
+   * The judge of a comment or a new issue posted from a folder that is no checkout, to the
+   * repository the command itself names (mergedeploy.ts's postRefusal, #4382): why the night does
+   * not hold that repository open for this session, or undefined to allow it. Absent, every write
+   * from such a folder is refused.
+   */
+  nightPost?: (repo: string) => Promise<string | undefined>
 }
 
 /** Never approved overnight, whatever else: a question for Dan and the plan approval (H8). */
@@ -737,17 +764,27 @@ export const SETS_LABEL: Readonly<Record<string, readonly string[]>> = { create:
 const COMMENT_ENDPOINT = /^repos\/[^/]+\/[^/]+\/(?:issues|pulls)\/\d+\/comments$/
 const REPO_FLAGS = ['-R', '--repo', '--help', '-h']
 
+// The two writes that are posts: a comment and a new issue. From a folder that is no checkout they
+// alone may go to the repository the command names (#4382); every other listed write acts on a
+// branch or on a pull request this session opened, which only a checkout holds.
+const POSTS: ReadonlySet<string> = new Set(['issue comment', 'pr comment', 'issue create'])
+
 // What gh is asked to do: refused outright, a write to judge by the repository it reaches, or a
 // read (undefined). REST and GraphQL reach the same decision through the same outcomes. `a` is
 // mod-kit's reading of the command (#961), asked once per command; with none, nothing it does or
-// where it goes can be said.
-type GhVerdict = { refuse: string } | { write: string | null | undefined; admin?: ModKitGh; label?: ModKitGh } | undefined
+// where it goes can be said. `unread` is a call whose act or repository cannot be read, saying
+// which: refused like `refuse`, but only after the line itself is weighed (lineRefusal). `write` is
+// the repository the call names itself, undefined for none; `what` names the write for a refusal,
+// and `post` marks a comment or a new issue.
+type GhWrite = { write: string | undefined; what: string; post?: true; admin?: ModKitGh; label?: ModKitGh }
+type GhVerdict = { refuse: string } | { unread: string } | GhWrite | undefined
+const SO_UNSAID = 'so what it does and where it goes cannot be said'
 const ghVerdict = (a: ModKitGh | undefined): GhVerdict => {
-  if (!a) return { write: null }
+  if (!a) return { unread: `run a gh command this reader was handed no reading of, ${SO_UNSAID}` }
   const { sub, act } = a
   // An unknown flag before the subcommand, or between it and its action: what the call does cannot
-  // be read, so it reaches a repository that cannot be resolved.
-  if (a.unreadable) return { write: null }
+  // be read.
+  if (a.unreadable) return { unread: `run a gh command with a flag its reader does not know before the subcommand or its action, ${SO_UNSAID}` }
   if (sub === 'api') return apiVerdict(a)
   // gh with no subcommand only prints its help or version.
   if (GH_READ_SUBS.has(sub) || GH_READ_ACTS.has(act) || !sub) return undefined
@@ -768,38 +805,49 @@ const ghVerdict = (a: ModKitGh | undefined): GhVerdict => {
   const key = `${sub} ${act}`
   if (!Object.prototype.hasOwnProperty.call(GH_WRITES, key)) return { refuse: `run gh ${key}`.trim() }
   const allowed = GH_WRITES[key] as string[]
+  // The repository it names itself is one gh reads as none: another host, or not an owner and a name.
+  const named = (more: Pick<GhWrite, 'admin' | 'label'> = {}): GhVerdict =>
+    a.named === null
+      ? { unread: 'write to GitHub naming a repository gh does not read as owner/name on github.com' }
+      : { write: a.named, what: `run gh ${key}`, ...(POSTS.has(key) ? { post: true as const } : {}), ...more }
   // An admin merge is a write to judge further: its shape and GitHub's answers are the judge's (#2125).
-  if (key === 'pr merge' && hasFlag(a, '--admin')) return { write: a.named, admin: a }
+  if (key === 'pr merge' && hasFlag(a, '--admin')) return named({ admin: a })
   const other = a.flags.find(f => !allowed.includes(f.name) && !REPO_FLAGS.includes(f.name) && !sets.includes(f.name))
   if (other) return { refuse: `run gh ${key} with ${other.name}` }
   // A label set on a PR is a write to judge further too: which label, and on whose PR, are the judge's (#3439).
-  return sets.length ? { write: a.named, label: a } : { write: a.named }
+  return named(sets.length ? { label: a } : {})
 }
 
 const apiVerdict = (a: ModKitGh): GhVerdict => {
   // Another GitHub host is another place entirely, never this checkout's repository.
   const host = flagOf(a, '--hostname')
-  if (host !== undefined && (typeof host !== 'string' || host.toLowerCase() !== 'github.com')) return { write: null }
-  if (!a.api) return { write: null }
+  if (host !== undefined && (typeof host !== 'string' || host.toLowerCase() !== 'github.com'))
+    return { unread: typeof host === 'string' ? `call the GitHub API on another host (--hostname ${host})` : 'call the GitHub API with --hostname naming no host' }
+  if (!a.api) return { unread: 'call the GitHub API in a command whose request could not be read' }
   const { method, endpoint, fields, query } = a.api
   const ep = (endpoint ?? '').replace(/^https:\/\/api\.github\.com\//, '').replace(/^\/+/, '').replace(/[?#].*$/, '')
-  if (ep === 'graphql') {
+  const graphql = graphqlCall(a.api)
+  if (graphql) {
+    const said = graphqlWords(graphql, endpoint)
     // A GraphQL document is always a POST: read it, and refuse one that cannot be read.
-    if (query === null) return { refuse: 'call the GitHub API with a GraphQL document that could not be read' }
+    if (query === null) return { refuse: said('call the GitHub API with a GraphQL document that could not be read') }
     for (const op of operations(query)) {
       if (op.kind !== 'mutation') continue
-      if (op.spreads || !op.fields.length) return { refuse: 'call the GitHub API with a GraphQL document that could not be read' }
-      if (op.fields.includes('deleteRef')) return { refuse: 'delete a branch' }
-      return { refuse: `call the GitHub API to run ${op.fields.find(f => BANNED_MUTATIONS.has(f)) ?? op.fields[0]}` }
+      if (op.spreads || !op.fields.length) return { refuse: said('call the GitHub API with a GraphQL document that could not be read') }
+      if (op.fields.includes('deleteRef')) return { refuse: said('delete a branch') }
+      return { refuse: said(`call the GitHub API to run ${op.fields.find(f => BANNED_MUTATIONS.has(f)) ?? op.fields[0]}`) }
     }
-    return undefined
+    if (graphql === 'sure') return undefined
   }
   if (method === 'GET') return undefined
   // The one API write overnight work needs: a comment on an issue or a PR of this repository, which
   // is the one its endpoint names as gh reaches it (mod-kit's reading: gh's placeholders for the
   // current repository name none, so the checkout decides; a spelling gh does not send to repos/,
   // or one placeholder beside a name, cannot be read).
-  if (COMMENT_ENDPOINT.test(ep) && method === 'POST') return { write: a.api.repo }
+  if (COMMENT_ENDPOINT.test(ep) && method === 'POST')
+    return a.api.repo === null
+      ? { unread: 'post a comment through the GitHub API at an endpoint whose repository gh would not reach as spelled' }
+      : { write: a.api.repo, what: 'post a comment through the GitHub API', post: true }
   if (/(?:^|\/)(?:issues|labels|milestones)(?:\/|$)/.test(ep)) return { refuse: 'change issues, labels or milestones through the GitHub API' }
   if (/\/git\/refs\/heads\//.test(ep)) {
     if (method === 'DELETE') return { refuse: 'delete a branch' }
@@ -815,17 +863,20 @@ const apiVerdict = (a: ModKitGh): GhVerdict => {
 // host, account or config gh uses), a gh that xargs feeds its operands to, and eval or source
 // naming gh, which run text nobody reads. Read with mod-kit's reader only, never a quote reader of
 // our own (tools/check-mod-shared-parts.sh); the variable check reads the line as written, so a
-// quoted message that spells an assignment is refused too, which fails closed.
-const wrapped = (call: OvernightCall): boolean => {
+// quoted message that spells an assignment is refused too, which fails closed. `hidden` says which
+// of them the line holds, for the refusal (#4382), or undefined for none.
+const hidden = (call: OvernightCall): string | undefined => {
   // Anywhere in the line, quotes included, so `env -S 'GH_REPO=x gh ...'` is seen too.
-  if (/\b(?:GH_\w+|GITHUB_TOKEN|GITHUB_ENTERPRISE_TOKEN)=/.test(call.raw)) return true
-  if (call.commands.some(c => name(c.words[0]) === 'gh' && c.xargs)) return true
+  const set = /\b(GH_\w+|GITHUB_TOKEN|GITHUB_ENTERPRISE_TOKEN)=/.exec(call.raw)
+  if (set) return `${set[1]} is set in the line`
+  if (call.commands.some(c => name(c.words[0]) === 'gh' && c.xargs)) return 'xargs feeds gh its words'
   // A file sourced in the same line can set any of those without the line showing it, and so can
   // a string env -S splits into a command.
-  if (call.commands.some(c => ['source', '.'].includes(name(c.words[0])))) return true
-  if (ENV_SPLIT.test(call.raw)) return true
-  return call.commands.some(c => ['eval', 'source', '.'].includes(name(c.words[0])) && c.words.slice(1).some(w => /\bgh\b/.test(w)))
+  if (call.commands.some(c => ['source', '.'].includes(name(c.words[0])))) return 'the line sources a file'
+  if (ENV_SPLIT.test(call.raw)) return 'env splits a string into a command'
+  return call.commands.some(c => name(c.words[0]) === 'eval' && c.words.slice(1).some(w => /\bgh\b/.test(w))) ? 'eval runs text naming gh' : undefined
 }
+const wrapped = (call: OvernightCall): boolean => hidden(call) !== undefined
 // env splitting a string into a command, read on the line as written, quotes included.
 const ENV_SPLIT = /(?:^|[\s;&|(])env\s+(?:\S+\s+)*?(?:-S|--split-string)\b/
 
@@ -839,30 +890,76 @@ const callsGh = (c: Cmd): boolean => name(c.words[0]) === 'gh' || c.gh !== undef
 // function a sourced file defines may do with it. A note, a message or JSON naming gh in prose
 // ("then gh pr edit 702", "(gh run rerun 5)") runs nothing, as the same words do in a line that
 // sources nothing; on 2026-10-12 and 13 the word anywhere in the line refused sleep_note calls.
-const ghUnseen = async (c: Cmd, read: OvernightCall['read']): Promise<boolean> => {
+// Each answers with where that gh would run, for the refusal (#4382), or undefined for nowhere.
+const ghUnseen = async (c: Cmd, read: OvernightCall['read']): Promise<string | undefined> => {
   const args = c.words.slice(1)
-  if (['eval', 'source', '.'].includes(name(c.words[0]))) return args.some(w => /\bgh\b/.test(w))
-  for (const w of args) if (/\bgh\b/.test(w) && (await read(w)).some(callsGh)) return true
-  return false
+  const cmd = name(c.words[0])
+  if (['eval', 'source', '.'].includes(cmd)) return args.some(w => /\bgh\b/.test(w)) ? `text ${cmd === '.' ? 'source' : cmd} runs` : undefined
+  for (const w of args) if (/\bgh\b/.test(w) && (await read(w)).some(callsGh)) return `a word handed to ${cmd || 'another command'}`
+  return undefined
 }
 // The string env -S splits into a command is code too, read on the line as written.
-const ghRunsUnread = async (call: OvernightCall): Promise<boolean> => {
-  if (ENV_SPLIT.test(call.raw)) return /\bgh\b/.test(call.raw)
-  for (const c of call.commands) if (await ghUnseen(c, call.read)) return true
-  return false
+const ghRunsUnread = async (call: OvernightCall): Promise<string | undefined> => {
+  if (ENV_SPLIT.test(call.raw)) return /\bgh\b/.test(call.raw) ? 'the string env splits into a command' : undefined
+  for (const c of call.commands) {
+    const where = await ghUnseen(c, call.read)
+    if (where) return where
+  }
+  return undefined
 }
 
-const UNRESOLVED = 'write to GitHub where the repository it reaches could not be resolved'
-// A GitHub write goes only to the repository the checkout it runs in is. `target` is the one the
-// call names (undefined: none, so gh takes GH_REPO, else the checkout's; null: none can be said).
-// The repository the write reaches when the rule allows it, else why it is refused.
-const writeTarget = async (target: string | null | undefined, dir: string | null, call: OvernightCall, look: Look): Promise<{ why: string } | { repo: string }> => {
+// GH_HOST in the session's own environment (#4382): gh sends every call that names no host of its
+// own there, so `-R o/r` is o/r on that host and the repository rule below would weigh the wrong
+// one. Any value but github.com refuses every write, a link to github.com included, which fails
+// closed. A value that is not shaped like a host name is never printed back.
+const otherHost = (call: OvernightCall): string | undefined => {
+  if (!call.ghHost) return undefined
+  const host = call.ghHost.trim().toLowerCase()
+  if (host === 'github.com') return undefined
+  return /^[a-z0-9.-]{1,253}(?::\d{1,5})?$/.test(host) ? host : 'something that is no host name'
+}
+
+// Why a GitHub write is refused whatever the call says: gh may go somewhere the line's words do not
+// show. Weighed before an unread call's own reason, so those words win.
+const lineRefusal = (call: OvernightCall): string | undefined => {
   // GH_REPO set inline in the command reaches gh past every word the reader gives.
-  if (wrapped(call)) return { why: UNRESOLVED }
-  if (target === null) return { why: UNRESOLVED }
-  const here = dir === null ? null : await look.repoOf(dir)
+  const hid = hidden(call)
+  if (hid) return `write to GitHub in a line where gh may go somewhere its words do not show (${hid})`
+  const host = otherHost(call)
+  if (host) return `write to GitHub with GH_HOST set to ${host} in this session's environment, where gh sends every call that names no host of its own`
+  return undefined
+}
+
+// A GitHub write goes only to the repository the checkout it runs in is. `v.write` is the one the
+// call names (undefined: none, so gh takes GH_REPO, else the checkout's). The one exception is a
+// post (a comment or a new issue) from a folder that is no checkout (#4382): it goes to the
+// repository the command itself names, where the judge handed in finds the night holds that
+// repository open for this session. A folder is no checkout only where the disk shows it is there
+// and in none: one the line does not spell out, a path with no folder at it, one the disk cannot
+// answer for, and a checkout whose remotes name no one repository each stay refused, in their own
+// words.
+// The repository the write reaches when the rule allows it, else why it is refused; every cause has
+// its own words, and none says a repository the command named could not be resolved.
+const writeTarget = async (v: GhWrite, dir: string | null, call: OvernightCall, look: Look): Promise<{ why: string } | { repo: string }> => {
+  const target = v.write
+  if (dir === null || dir === MARK || dir.startsWith(`${MARK}/`)) return { why: 'write to GitHub from a folder the command line does not spell out, so which checkout it runs in cannot be told' }
+  const here = await look.repoOf(dir)
+  if (here === null) {
+    const at = await look.standing(dir)
+    if (at === null) return { why: `write to GitHub from ${dir}, which could not be read as a checkout or as none` }
+    if (at === 'missing') return { why: `write to GitHub from ${dir}, a folder that does not exist, so where gh runs cannot be told` }
+    if (at === 'file') return { why: `write to GitHub from ${dir}, which is a file and no folder, so where gh runs cannot be told` }
+    if (at === 'checkout') return { why: `write to GitHub from a checkout whose remotes could not be read as one GitHub repository (${dir})` }
+    const from = `from a folder that is no checkout (${dir})`
+    if (!v.post) return { why: `${v.what} ${from}, where only a comment or a new issue is posted` }
+    // GH_REPO is the session's own setting, so it ties nothing to the night: the command names it.
+    if (target === undefined) return { why: `write to GitHub ${from}, naming no repository in the command itself${call.ghRepo !== undefined ? ' (GH_REPO does not count there)' : ''}` }
+    if (!call.nightPost) return { why: `write to ${target} ${from}, with no reading of the night's lists to judge it by` }
+    const why = await call.nightPost(target)
+    return why ? { why: `write to ${target} ${from}, which only a night worker does, and only to a repository open tonight: ${why}` } : { repo: target }
+  }
   const to = target === undefined ? (call.ghRepo !== undefined ? call.ghRepo : here) : target
-  if (!to || !here) return { why: UNRESOLVED }
+  if (!to) return { why: 'write to GitHub with GH_REPO set to what gh reads as no repository on github.com' }
   return to === here ? { repo: here } : { why: `write to ${to} from a checkout of ${here}` }
 }
 
@@ -902,6 +999,31 @@ const mcpWrites = (tool: string): boolean => {
   const own = tool.slice(tool.lastIndexOf('__') + 2)
   const words = own.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
   return !words.some(w => READS.has(w)) || words.some(w => WRITES.has(w))
+}
+// A tool that deletes, removes or pauses is refused on EVERY server, whichever family it is in
+// (#3740). LISTED names two families, so such a tool on any other server (a plugin's own, one added
+// by hand) was on no list: a worker's prompt for it was answered yes, and the call ran. That was
+// read from this file and then reproduced in the tests on 2026-11-26, never seen on a real night.
+// What is judged is the tool's own name, everything after the first `__` that follows the server,
+// so each reading of a server whose name holds a double underscore is covered, and the whole name
+// when no tool follows the server at all. The part of a word is matched, in any case, never the
+// whole word: a name written with no separator (deletePage, bulkremovepages) and another form of
+// the word (deletion, unpause) are refused too. The cost is a read whose name holds one of them (a
+// list of deleted pages), refused where its name let it through before, which is the harmless side
+// to be wrong on (L648). Every other tool on a server LISTED does not name still goes ahead: whether
+// the list should refuse those too is Dan's to settle (#3740, its first open question).
+const TAKES_AWAY = ['delet', 'remov', 'paus']
+/**
+ * The tools let past that rule by their whole names. None yet: naming one makes sleep mode approve
+ * more, so each name here is Dan's decision, recorded with its date beside it (#3740).
+ */
+export const SAFE_BY_NAME: ReadonlySet<string> = new Set<string>()
+const takesAway = (tool: string): boolean => {
+  if (!tool.startsWith('mcp__') || SAFE_BY_NAME.has(tool)) return false
+  const rest = tool.slice('mcp__'.length)
+  const at = rest.indexOf('__')
+  const own = (at < 0 ? rest : rest.slice(at + 2)).toLowerCase()
+  return TAKES_AWAY.some(part => own.includes(part))
 }
 
 // The commands that name a program without running it: printing its name, or finding where it is.
@@ -976,7 +1098,83 @@ const unreadCode = (c: Cmd): string | undefined => {
 export const readableWay = (what: string): string | undefined =>
   what.startsWith(UNREAD_CODE)
     ? 'It was refused because it could not be read, not for what it does. Written so that it can be read, you may send it again, and it is then judged by what it does: put the code in the command itself, with nothing built or loaded as it runs (no exec, eval or compile, no module loaded by a name worked out as it runs). Do it no other way.'
-    : undefined
+    : what === MARK_UNNAMED
+      ? 'It was refused because the files it changes could not be named, not for what it does. You may send it again written so that every file it changes is a plain path in the command itself (in code, written out where the file is opened; in the shell, no variable the command does not set, no output of another command, no pattern and no whole folder), or make the change with the Edit or Write tool; either is then judged by the file it changes. Do it no other way.'
+      : undefined
+
+// ---- the awake marks (#4498) ----
+
+// /wake-here takes one session out of the night by a mark its own hook writes (wakehere.ts), and a
+// session that wrote its own would leave the night with nobody asking. So no tool call may change
+// a mark, in a sleeping session or in one that left the night, judged by where the call's changes
+// land as mod-kit's write reader finds them, never by one spelling of the write. Only the marks are
+// held: every other file of the sleep state folder is written by sleep mode's own scripts, which a
+// call runs and does not spell. What a script file writes is read by nobody before it runs, so a
+// mark one puts there is found afterwards, by the session it marks (wakehere.ts, unexplainedMark).
+
+export const MARK_REFUSAL = "change a session's awake mark in the sleep state folder, which only /wake-here typed by Dan writes"
+/** In words of its own: the call may land on a mark, and no reader can say. */
+export const MARK_UNNAMED = 'run a command that names the sleep state folder and changes files this reader cannot name'
+
+// The folder of the marks, spelled in a word no path could be worked out for.
+const AWAKE_WORD = /\.claude\/state\/sleep\/awake(?![\w.-])/i
+// The sleep state folder named anywhere in a command: as a path, or as the parts code joins into one.
+const SLEEP_NAMED = /(?<![\w-])state\/sleep(?![\w-]|\.\w)|['"]state['"]\s*[,/+]\s*['"]sleep['"]/i
+/** Whether a call's text names the sleep state folder, for the caller whose own check of the call failed. */
+export const namesSleepState = (text: string): boolean => SLEEP_NAMED.test(text)
+
+type Landing = { word: string; path?: string; folder?: string; tree?: true; mayBeFolder?: true; sources?: string[] }
+
+/**
+ * Why a call may not run because of the marks, or undefined: MARK_REFUSAL where a change lands on
+ * one, MARK_UNNAMED where the call changes the whole sleep state folder at once, or names that
+ * folder and holds a change no path can be given for.
+ */
+export const awakeMarkRefusal = (call: Pick<OvernightCall, 'tool' | 'input' | 'raw' | 'commands' | 'writes' | 'cwd' | 'home'>): string | undefined => {
+  // The disk ignores letter case, so another case of the folder is the same folder.
+  const flat = (p: string) => p.replace(/\/+$/, '').toLowerCase()
+  const sleep = flat(sleepDir(call.home))
+  const awake = flat(awakeDirOf(call.home))
+  const marked = (p: string) => flat(p) === awake || flat(p).startsWith(`${awake}/`)
+  if (EDITORS.has(call.tool)) {
+    const file = String(call.input.file_path ?? call.input.notebook_path ?? '')
+    return file && marked(resolveDir(file, call.cwd || null, call.home) ?? file) ? MARK_REFUSAL : undefined
+  }
+  if (call.tool !== 'Bash') return undefined
+  const w = call.writes
+  // A change no path can be given for, and one that reaches everything under the sleep state folder.
+  let unnamed = false
+  let whole = false
+  const onMark = (e: Landing): boolean => {
+    const p = e.path ?? e.folder
+    if (p === undefined) {
+      if (AWAKE_WORD.test(e.word)) return true
+      unnamed = true
+      return false
+    }
+    if (marked(p)) return true
+    if (flat(p) !== sleep) return false
+    // A source put into the sleep state folder keeps its own name, so one named as the marks' folder becomes it.
+    if (e.mayBeFolder && (e.sources ?? []).some(s => marked(`${p}/${base(s)}`))) return true
+    if (e.tree) whole = true
+    return false
+  }
+  if ([...w.files, ...w.changes].some(onMark)) return MARK_REFUSAL
+  // A script file handed a mark is held as a write of it, as one handed LESSONS.md is. A word of
+  // prose that mentions the folder (a note's text, a release's reason) is no file.
+  const handed = (a: { word: string; path?: string; folder?: string }) => {
+    const p = a.path ?? a.folder
+    return p !== undefined ? marked(p) : !/\s/.test(a.word) && AWAKE_WORD.test(a.word)
+  }
+  if ((w.runs ?? []).some(r => r.args.some(handed))) return MARK_REFUSAL
+  for (const u of w.unnamed) {
+    if ((u.targets ?? []).some(marked) || (u.into !== undefined && marked(u.into))) return MARK_REFUSAL
+    if (u.into !== undefined) whole ||= flat(u.into) === sleep
+    else if (!u.targets) unnamed = true
+  }
+  if (w.unread?.length || call.commands.some(c => c.unread || c.verdict?.does === 'unreadable' || (c.program && 'unreadable' in c.program))) unnamed = true
+  return whole || (unnamed && SLEEP_NAMED.test(call.raw)) ? MARK_UNNAMED : undefined
+}
 
 /**
  * What the call would have done, when it is on the overnight list ("run gh issue create", "force
@@ -985,11 +1183,12 @@ export const readableWay = (what: string): string | undefined =>
  */
 export const overnightRefusal = async (call: OvernightCall, look: Look): Promise<string | undefined> => {
   const { tool, input } = call
-  if (EDITORS.has(tool)) return isLessons(String(input.file_path ?? input.notebook_path ?? '')) ? 'write to LESSONS.md' : undefined
+  if (EDITORS.has(tool)) return isLessons(String(input.file_path ?? input.notebook_path ?? '')) ? 'write to LESSONS.md' : awakeMarkRefusal(call)
   const db = dbToolRefusal(tool, input)
   if (db && db !== 'reads') return db.what
   if (db === 'reads') return undefined
   if (tool.startsWith('mcp__claude-in-chrome__')) return browserRefusal(tool, input, call.browser)
+  if (takesAway(tool)) return `use ${tool}`
   if (LISTED.some(p => tool.startsWith(p))) return mcpWrites(tool) ? `use ${tool}` : undefined
   if (tool !== 'Bash') return undefined
   // A Bash call whose command cannot be read is refused, never approved as an empty one.
@@ -1002,11 +1201,16 @@ export const overnightRefusal = async (call: OvernightCall, look: Look): Promise
   // A script file the command runs, handed LESSONS.md as its argument (mod-kit's `runs`, #1586): what
   // it does with the file cannot be read before it runs, so it is held as an Edit of it is (#1592).
   if ((w.runs ?? []).some(r => r.args.some(a => isLessons(a.path ?? a.word)))) return 'write to LESSONS.md'
+  const mark = awakeMarkRefusal(call)
+  if (mark) return mark
 
   // Each command in order, in the folder it runs in: a cd moves it, a subshell keeps its own.
   // gh run where this reader reads no gh command at all (eval, a string it cannot open): neither
   // the call nor where it goes can be read, so it is refused (#834 review).
-  if (!call.commands.some(c => name(c.words[0]) === 'gh') && wrapped(call) && (await ghRunsUnread(call))) return UNRESOLVED
+  if (!call.commands.some(c => name(c.words[0]) === 'gh') && wrapped(call)) {
+    const where = await ghRunsUnread(call)
+    if (where) return `run gh from ${where}, which this reader does not read as a command, ${SO_UNSAID}`
+  }
   let dir: string | null = call.cwd
   const stack: (string | null)[] = []
   const temp = tempWords(call.raw)
@@ -1054,7 +1258,8 @@ export const overnightRefusal = async (call: OvernightCall, look: Look): Promise
     // running it are let through; a command missing from that list fails closed. The word is a gh
     // call only when gh could reach one of its subcommands from it (ghRunsFrom): a search term or a
     // path (`grep gh README.md`, `ls gh`, `grep -n -e gh -e x src`) runs nothing.
-    if (cmd !== 'gh' && !NAMES_ONLY.has(cmd) && !(cmd === 'command' && /^-[vV]$/.test(words[1] ?? '')) && words.slice(1).some((w, i) => (w === 'gh' || w.endsWith('/bin/gh')) && ghRunsFrom(words.slice(i + 2)))) return UNRESOLVED
+    if (cmd !== 'gh' && !NAMES_ONLY.has(cmd) && !(cmd === 'command' && /^-[vV]$/.test(words[1] ?? '')) && words.slice(1).some((w, i) => (w === 'gh' || w.endsWith('/bin/gh')) && ghRunsFrom(words.slice(i + 2))))
+      return `run gh as a word of ${cmd || 'another command'}, a command this reader does not look past, so what gh does and where it goes cannot be said`
     if (c.git) {
       const why = await gitRefusal(c.git, dir, call.home, look, { temp, elsewhere: gitElsewhere(c.words, c.git, envNamed, call.raw), worktrees, envNamed })
       if (why) return why
@@ -1065,8 +1270,12 @@ export const overnightRefusal = async (call: OvernightCall, look: Look): Promise
       if (v && 'refuse' in v) return v.refuse
       const out = c.proxied && proxiedOutputRefusal(call.writes, call.home)
       if (out) return out
-      if (v && 'write' in v) {
-        const to = await writeTarget(v.write, dir, call, look)
+      if (v) {
+        const early = lineRefusal(call)
+        if (early) return early
+        // A call that could not be read never passes the rule, so only a write is left below.
+        if ('unread' in v) return v.unread
+        const to = await writeTarget(v, dir, call, look)
         if ('why' in to) return to.why
         // An admin merge passes the same repository rule first, then goes to the judge handed in;
         // with none, it is refused as every other flag a merge may not carry (#2125).

@@ -93,6 +93,9 @@ HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 DETECTOR="$HOOK_DIR/lib/deferrals.py"
 
 payload="$(ps_read_payload)"
+# What the segmented form hides is judged in a run of its own, in what is left of this hook's
+# registered time limit, which is the number here (claude-config#3739).
+ps_both_readings "$payload" 30
 
 # THE DETECTOR'S OWN READER, asked before anything is measured (claude-config#486, L490).
 #
@@ -147,6 +150,14 @@ skip() {  # $1 = what could not be measured
 repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || skip "no git work tree was named by the command or the session directory, so nothing was judged."
 [ -n "$repo_dir" ] || skip "no git work tree was named by the command or the session directory, so nothing was judged."
 cd "$repo_dir" 2>/dev/null || skip "could not enter $repo_dir, so nothing was judged."
+# A pathspec is read relative to the folder git runs in, so the diffs below are taken from the top
+# of the repository, or a push typed from a subfolder is judged on that folder alone
+# (claude-config#4050). The folder the command runs in is kept for the one reading written
+# relative to it: the paths its git add names.
+run_dir="$PWD"
+top="$(git rev-parse --show-toplevel 2>/dev/null)"
+[ -n "$top" ] || skip "the top of the repository holding $repo_dir could not be found, so nothing was judged."
+cd "$top" 2>/dev/null || skip "could not enter $top, so nothing was judged."
 
 base="$(ps_base_ref || true)"
 commit_in_chain=0
@@ -211,11 +222,12 @@ if [ "$commit_in_chain" -eq 1 ]; then
   # What the commit will take beyond the index, from the one reader every push hook shares
   # (claude-config#442, #457). This hook turned the add's scope into files itself, and so did two
   # others, each its own way; one of them read the whole working tree (L370, L613).
-  pending_list="$(ps_pending_files "$cmd")"
+  pending_list="$(ps_pending_files_in "$run_dir" "$cmd")"
   # WIDENED: the add could not be read (or names a path that is not there), so the list is the
-  # whole working tree, and the refusal says so (L98, L11).
+  # whole working tree, and the refusal says so (L98, L11). Its first line is always a verdict, so
+  # an empty answer is a reading that did not happen.
+  [ -n "$pending_list" ] || skip "what the commit will carry could not be read from $run_dir, so nothing was judged."
   [ "${pending_list%%$'\n'*}" = "WIDENED" ] && scope_unknown=1
-  top="$(git rev-parse --show-toplevel 2>/dev/null)"
   loop_input="$(printf '%s\n' "$pending_list" | tail -n +2)" || true
   while IFS= read -r f; do
     [ -n "$f" ] || continue
