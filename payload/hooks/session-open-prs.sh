@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Global Stop hook: tells a session, before it ends, which pull requests it touched are still open
-# and Dan's, so it merges each, asks Dan to leave it open, or closes it, rather than leaving it for
-# nobody (claude-config#4691). The reading and the wording are lib/session-open-prs.py's; this file
-# only decides whether to run it.
+# Global Stop hook: tells a session, before it ends, which pull requests it opened itself are still
+# open and Dan's, so it merges each through the sorter's check or asks Dan, rather than leaving it
+# for nobody (claude-config#4691). The reading and the wording are lib/session-open-prs.py's; this
+# file only decides whether to run it.
 #
 # Stands down, as session-reflection.sh does, for a detached run (nobody reads its stop), while Dan
 # is asleep (the overnight driver settles its own pull requests), on its own continuation, and for a
-# conversation with a <transcript>.skip-stop-hooks file. Each pull request is said once per session,
-# so it cannot loop.
+# conversation with a <transcript>.skip-stop-hooks file. It blocks once per turn end at most, since
+# it stands down on its own continuation, so it cannot loop.
 
 set -uo pipefail
 

@@ -1,21 +1,32 @@
 #!/usr/bin/env python3
 """The end of turn check that a session is not about to leave its pull requests open (#4691).
 
-Run by session-open-prs.sh at the end of a turn that did work. It reads the pull requests this
-session touched from the pr-link records Claude Code writes into the transcript (the same reading
-the goal box uses), asks old-pull-requests.py which of them are still open and Dan's, and prints a
-Stop hook block naming them, so the session settles each one (merge it, ask Dan with
-leave_pr_open, or close it with a comment) before it ends.
+Run by session-open-prs.sh at the end of a turn. It tells the session about the pull requests the
+session itself opened that are still open and Dan's, with what the sorter
+(skills/next-issue/old-pull-requests.py) says may happen to each: one that changes no safety
+control is merged through the sorter's check, and one that waits on Dan is put to him. Nothing is
+merged or closed here.
 
-Each pull request is told once per session: the reminder repeated at every turn end while a
-session is seeing one through to merge would be read past. One the session leaves open anyway is
-picked up by /next-issue and counted by the scheduled count once it is 2 days old. One the session
-already put to Dan with leave_pr_open is not told.
+WHICH ARE ITS OWN. Only a pull request the transcript proves this session opened: a Bash call of
+its own that runs `gh pr create`, whose result is not an error and holds a line that is only a
+pull request's link, which is what gh prints for the one it opened. The pr-link records Claude
+Code writes are no such proof: one is written when a session only views a pull request, so they
+name other sessions' pull requests too.
 
-State, one JSON file per session in --state-dir: the transcript offset read up to, the pull
-requests linked so far, those told, and those found merged, closed or not Dan's (never asked
-again). Reading from the offset keeps the work at a turn's end to the turn's own lines, whatever
-the transcript's length.
+WHAT IT COSTS. A turn end with no pull request of its own left to tell reads the turn's own lines
+and asks GitHub nothing. Otherwise each gh call is held to OLD_PRS_GH_TIMEOUT seconds (5) and the
+whole reading to OLD_PRS_DEADLINE seconds (12). A pull request that could not be read is said in
+one line at every turn end it could not be read, and read again at the next. One not reached in
+that time, where nothing failed, is read at the next turn end and nothing is said of it.
+
+Each open pull request is told once per session. One the session leaves open anyway is listed by
+/next-issue and counted by the daily count once it is 2 days old. One the session already put to
+Dan with leave_pr_open is not told.
+
+State, one JSON file per session in --state-dir: the transcript offset read up to, the ids of
+`gh pr create` calls whose results are not in yet and of the last ones whose results are, the pull
+requests opened, those told, those found merged, closed or not Dan's (never asked again), and
+those put to Dan.
 
 Usage: session-open-prs.py --transcript <path> --session <id> --state-dir <dir> --helper <path>
 Prints the block's JSON, or nothing. Always exits 0: a check that cannot run says so in its block.
@@ -28,7 +39,11 @@ import subprocess
 import sys
 
 LEAVE_TOOL = "mcp__scope-modes__leave_pr_open"
-REPO = re.compile(r"^[\w.-]+/[\w.-]+$")
+# gh pr create where a command starts, after any variables set for it: not the words in a string.
+CREATE = re.compile(r'(?:^|[;&|(\n])\s*(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|\S*)\s+)*gh\s+pr\s+create\b')
+LINK_LINE = re.compile(r"^\s*https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)\s*$", re.M)
+CHECK = "python3 ~/.claude/skills/next-issue/old-pull-requests.py check"
+WATCHER = "bash ~/.claude/hooks/lib/merge-when-ready.sh"
 
 
 def load_state(path):
@@ -49,46 +64,94 @@ def save_state(path, state):
     os.replace(tmp, path)
 
 
-def read_new(transcript, offset, linked, handed):
-    """Adds the pr-link records and leave_pr_open calls after offset; returns the new offset."""
+def strings(st, key):
+    return [k for k in st.get(key, []) if isinstance(k, str)] if isinstance(st.get(key), list) else []
+
+
+def text_of(content):
+    if isinstance(content, str):
+        return content
+    return "\n".join(p.get("text", "") for p in content if isinstance(p, dict) and isinstance(p.get("text"), str)) \
+        if isinstance(content, list) else ""
+
+
+def read_new(transcript, offset, pending, done, created, handed):
+    """Reads the whole lines after offset: the pull requests this session opened, and its
+    leave_pr_open calls. Returns the new offset."""
     try:
         size = os.path.getsize(transcript)
+        f = open(transcript, "rb")
     except OSError:
         return offset
-    if offset > size:
-        offset = 0
-    with open(transcript, "rb") as f:
-        f.seek(offset)
-        data = f.read()
-    end = data.rfind(b"\n") + 1
-    for raw in data[:end].splitlines():
-        if b"pr-link" not in raw and LEAVE_TOOL.encode() not in raw:
-            continue
-        try:
-            o = json.loads(raw)
-        except ValueError:
-            continue
-        if not isinstance(o, dict):
-            continue
-        if o.get("type") == "pr-link":
-            repo, n = o.get("prRepository"), o.get("prNumber")
-            if isinstance(repo, str) and REPO.match(repo) and isinstance(n, int) and n > 0:
-                key = f"{repo.lower()}#{n}"
-                if key not in linked:
-                    linked.append(key)
-            continue
-        content = (o.get("message") or {}).get("content") if isinstance(o.get("message"), dict) else None
-        for part in content if isinstance(content, list) else []:
-            if isinstance(part, dict) and part.get("type") == "tool_use" and part.get("name") == LEAVE_TOOL:
+    with f:
+        f.seek(offset if offset <= size else 0)
+        offset = f.tell()
+        for raw in f:
+            if not raw.endswith(b"\n"):
+                break
+            offset += len(raw)
+            # Most lines are neither: a create call, the result of one awaited, or a leave_pr_open call.
+            if b"create" not in raw and LEAVE_TOOL.encode() not in raw and not any(i.encode() in raw for i in pending):
+                continue
+            try:
+                o = json.loads(raw)
+            except ValueError:
+                continue
+            content = o.get("message", {}).get("content") if isinstance(o, dict) and isinstance(o.get("message"), dict) else None
+            for part in content if isinstance(content, list) else []:
+                if not isinstance(part, dict):
+                    continue
                 inp = part.get("input") if isinstance(part.get("input"), dict) else {}
-                if isinstance(inp.get("pr"), int):
-                    handed.append(f"{str(inp.get('repo') or '*').lower()}#{inp['pr']}")
-    return offset + end
+                if part.get("type") == "tool_use" and part.get("name") == "Bash":
+                    # A call can be written to the transcript twice, the second time after its result.
+                    if (isinstance(part.get("id"), str) and part["id"] not in pending and part["id"] not in done
+                            and CREATE.search(str(inp.get("command") or ""))):
+                        pending.append(part["id"])
+                elif part.get("type") == "tool_use" and part.get("name") == LEAVE_TOOL:
+                    if isinstance(inp.get("pr"), int):
+                        handed.append(f"{str(inp.get('repo') or '*').lower()}#{inp['pr']}")
+                elif part.get("type") == "tool_result" and part.get("tool_use_id") in pending:
+                    pending.remove(part["tool_use_id"])
+                    done.append(part["tool_use_id"])
+                    if part.get("is_error"):
+                        continue
+                    for repo, n in LINK_LINE.findall(text_of(part.get("content"))):
+                        key = f"{repo.lower()}#{n}"
+                        if key not in created:
+                            created.append(key)
+    # A result is awaited for a turn or two, and a second writing follows its result closely.
+    del pending[:-20], done[:-100]
+    return offset
 
 
 def is_handed(key, handed):
     repo, _, n = key.partition("#")
     return f"{repo}#{n}" in handed or f"*#{n}" in handed
+
+
+def seconds(name, default):
+    try:
+        v = float(os.environ.get(name) or default)
+    except ValueError:
+        return default
+    return v if v > 0 else default
+
+
+def told_words(key, bucket, why, title):
+    repo, _, n = key.partition("#")
+    name = f"{key} ({title})" if title else key
+    if bucket == "merge":
+        return (f"{name} may merge: {why}. Merge it once its checks are green, from a checkout of {repo}, with the "
+                f"check and the watcher in one command, so nothing merges that the check refuses: {CHECK} {n} --own "
+                f"&& {WATCHER} {n} --repo {repo} --squash --delete-branch (the repository's usual merge method in "
+                f"place of --squash). If the check refuses it, it waits on Dan: ask him with {LEAVE_TOOL}, giving the "
+                "check's reason, and never merge it without his answer.")
+    if bucket == "ask about closing":
+        return (f"{name} may no longer be wanted: {why}. Never merge or close it without his answer. Ask Dan now, in a "
+                f"picker that names pull request {n} and no other, with the answers Merge it once green, Close it "
+                "unmerged and Leave it open, and do only what he picks.")
+    return (f"{name} waits on Dan: {why}. Never merge or close it without his answer. Ask him now with {LEAVE_TOOL}, "
+            "giving that reason: his Merge it is his sign off, and his Leave it open is recorded.")
 
 
 def main():
@@ -101,60 +164,66 @@ def main():
     os.makedirs(o.state_dir, exist_ok=True)
     path = os.path.join(o.state_dir, f"{o.session}.json")
     st = load_state(path)
-    linked = [k for k in st.get("linked", []) if isinstance(k, str)]
-    told = set(k for k in st.get("told", []) if isinstance(k, str))
-    settled = set(k for k in st.get("settled", []) if isinstance(k, str))
-    handed = [k for k in st.get("handed", []) if isinstance(k, str)]
-    offset = st.get("offset") if isinstance(st.get("offset"), int) else 0
-    offset = read_new(o.transcript, offset, linked, handed)
-    asked = [k for k in linked if k not in told and k not in settled and not is_handed(k, handed)]
+    pending, done, created, handed = (strings(st, k) for k in ("pending", "done", "created", "handed"))
+    told, settled = set(strings(st, "told")), set(strings(st, "settled"))
+    before = st.get("offset") if isinstance(st.get("offset"), int) and st.get("offset") >= 0 else 0
+    offset = read_new(o.transcript, before, pending, done, created, handed)
+    asked = [k for k in created if k not in told and k not in settled and not is_handed(k, handed)]
     said = None
     if asked:
-        args = ["python3", o.helper, "mine"]
+        allowed = seconds("OLD_PRS_DEADLINE", 12.0)
+        args = ["python3", o.helper, "mine", "--deadline", f"{allowed:g}"]
         for k in asked:
             args += ["--pr", k]
+        env = dict(os.environ, OLD_PRS_GH_TIMEOUT=f"{seconds('OLD_PRS_GH_TIMEOUT', 5.0):g}")
         try:
-            # Under the hook's own 60 second limit, each gh call held to 10 of them.
-            env = dict(os.environ, OLD_PRS_GH_TIMEOUT=os.environ.get("OLD_PRS_GH_TIMEOUT") or "10")
-            run = subprocess.run(args, capture_output=True, text=True, timeout=45, env=env)
+            # The helper stops asking GitHub at its deadline; this is only for a helper that hangs.
+            run = subprocess.run(args, capture_output=True, text=True, timeout=allowed + 10, env=env)
             out, code, err = run.stdout, run.returncode, run.stderr.strip()
         except (OSError, subprocess.TimeoutExpired) as e:
             out, code, err = "", 2, str(e)
-        still, failed = [], []
+        still, failed, later = [], [], 0
         for line in out.splitlines():
             f = line.split("\t")
-            if len(f) >= 2 and f[1] in asked:
-                if f[0] == "OPEN":
-                    still.append((f[1], f[2] if len(f) > 2 else ""))
-                elif f[0] in ("SETTLED", "FOREIGN"):
-                    settled.add(f[1])
-                elif f[0] == "FAILED":
-                    failed.append(f"{f[1]} ({f[2] if len(f) > 2 else 'no reason given'})")
+            if len(f) < 2 or f[1] not in asked:
+                continue
+            if f[0] == "OPEN" and len(f) >= 5:
+                still.append(told_words(f[1], f[2], f[3], f[4]))
+                told.add(f[1])
+            elif f[0] in ("SETTLED", "FOREIGN"):
+                settled.add(f[1])
+            elif f[0] == "FAILED":
+                failed.append(f"{f[1]} ({f[2] if len(f) > 2 else 'no reason given'})")
+            elif f[0] == "LATER":
+                later += 1
         if code not in (0, 2) or (code == 2 and not failed):
-            failed = [f"old-pull-requests.py mine exited {code}: {err.splitlines()[0] if err else 'it printed nothing'}"]
-        told.update(k for k, _ in still)
+            failed = [f"{', '.join(asked)} (old-pull-requests.py mine exited {code}: "
+                      f"{err.splitlines()[0] if err else 'it printed nothing'})"]
         parts = []
         if still:
-            names = "; ".join(f"{k} ({t})" if t else k for k, t in still)
-            parts.append(
-                f"OPEN PULL REQUESTS: this session leaves {names} open. Before it ends, settle each one: merge it "
-                "with bash ~/.claude/hooks/lib/merge-when-ready.sh <n> --repo <owner/name> --squash --delete-branch, "
-                f"ask Dan with {LEAVE_TOOL} when it has to stay open, or close it with a comment saying why. "
-                "If you are seeing it through to merge now, carry on. Each is said once; one left open is picked up "
-                "by /next-issue once it is 2 days old.")
-        if failed and not st.get("failure_told"):
-            parts.append("OPEN PULL REQUESTS: whether these pull requests this session touched are still open could not "
-                         f"be read: {'; '.join(failed)}. Check each with gh pr view before this session ends.")
-            st["failure_told"] = True
+            parts.append("OPEN PULL REQUESTS: this session opened " + plural_prs(len(still)) + " still open. " + " ".join(still)
+                         + " Each is said once; if you are already seeing one through, carry on. One still open in "
+                         "2 days is listed by /next-issue.")
+        if failed:
+            parts.append(f"OPEN PULL REQUESTS: could not read {'; '.join(failed)}, which this session opened, so whether "
+                         f"{'it' if len(failed) == 1 else 'each'} still waits to be settled is unknown"
+                         + (f", and {later} more {'was' if later == 1 else 'were'} not reached in the time allowed" if later else "")
+                         + ". All of these are read again at the next turn end.")
         said = " ".join(parts) or None
-    st.update(offset=offset, linked=linked, told=sorted(told), settled=sorted(settled), handed=handed)
-    try:
-        save_state(path, st)
-    except OSError as e:
-        said = (said + " " if said else "") + f"OPEN PULL REQUESTS: this check could not record what it said in {path} ({e}), so it may say it again."
+    state = dict(offset=offset, pending=pending, done=done, created=created, told=sorted(told), settled=sorted(settled),
+                 handed=handed)
+    if state != {k: st.get(k) for k in state}:
+        try:
+            save_state(path, state)
+        except OSError as e:
+            said = (said + " " if said else "") + f"OPEN PULL REQUESTS: this check could not record what it said in {path} ({e}), so it may say it again."
     if said:
         print(json.dumps({"decision": "block", "reason": said}))
     return 0
+
+
+def plural_prs(n):
+    return "a pull request that is" if n == 1 else f"{n} pull requests that are"
 
 
 if __name__ == "__main__":
