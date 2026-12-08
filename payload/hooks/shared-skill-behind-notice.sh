@@ -39,7 +39,7 @@ NAME="[Shared skill]"
 now="${CLAUDE_SHARED_SKILL_NOW:-}"
 case "$now" in ''|*[!0-9]*) now="$(date +%s)" ;; esac
 
-field(){ sed -n "s/^$1	//p" "$STATUS" 2>/dev/null | head -1; }
+field(){ awk -F'\t' -v k="$1" '$1 == k { sub(/^[^\t]*\t/, ""); print; exit }' "$STATUS" 2>/dev/null; }
 et(){ case "${1:-}" in ''|*[!0-9]*) printf 'an unknown time' ;; *) TZ=America/New_York date -r "$1" '+%-I:%M %p ET on %b %-d' 2>/dev/null || printf 'an unknown time' ;; esac; }
 RETRY="To try now, run: python3 $REPO/tools/shared-skill/publish.py publish"
 

@@ -338,7 +338,7 @@ if [ -n "$REAL_CLAUDE" ] && "$REAL_CLAUDE" plugin validate --help >/dev/null 2>&
   check "R3: the real validate passes the built copy, which is then pushed" test "$rc" -eq 0 -a "$(status_of "$WORK/state-r2" outcome)" = ok
   [ "$rc" -eq 0 ] || say_out "$out"
 else
-  echo "UNMEASURED: no claude command on this machine, so the real validate was not run"
+  echo "SUITE-PART-UNMEASURED the real claude plugin validate cases: no claude command on this machine"
 fi
 
 # ==== a failed push is recorded, and nothing is half done ====
@@ -451,6 +451,11 @@ said="$(notice "$cfg_n" "$st_n" "$now")"
 check "R2: a Mac that cannot push says nothing at session start" test -z "$said"
 said="$(notice "$cfg_n" "$WORK/state-n3" "$now")"
 check "R2: a Mac whose account cannot see the repository says nothing at session start" test -z "$said"
+mkdir -p "$WORK/state-hand"
+printf 'outcome\tfailed\nreason\tthe push was refused:\tremote  said no\nreason\ta later line\nbehind_since\t1\n' > "$WORK/state-hand/status"
+said="$(notice "$cfg_v" "$WORK/state-hand" "$now")"
+check "R2: a recorded reason with a tab and spaces is said whole" has "$said" "remote  said no"
+check "R2: and from the first line that holds it" lacks "$said" "a later line"
 # A change that landed on main and was never published: no line within the cycle, a line after it.
 commit_skill "$cfg_a" "Name the kind of work, and say it."
 landed="$(git -C "$cfg_a" log -1 --format=%ct origin/main)"
