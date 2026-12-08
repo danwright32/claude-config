@@ -56,7 +56,7 @@ else
     *merge*|*Merge*|*enqueuePullRequest*) mg_unread=1 ;;
     # GraphQL's address in any spelling gh requests, as mfw_names_graphql in
     # lib/merge-first-words.sh tests it, which may be the file that did not load.
-    *[Gg][Rr][Aa][Pp][Hh][Qq][Ll]*|*%[0-9A-Fa-f][0-9A-Fa-f]*|*"{branch}"*|*:branch*)
+    *[Gg][Rr][Aa][Pp][Hh][Qq][Ll]*|*%[0-9A-Fa-f][0-9A-Fa-f]*|*"{owner}"*|*"{repo}"*|*"{branch}"*|*:owner*|*:repo*|*:branch*)
       case "$*" in *@*|*--input*) mg_unread=1 ;; esac ;;
   esac
   if [ "$mg_unread" -eq 1 ]; then

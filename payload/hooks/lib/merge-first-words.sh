@@ -35,11 +35,13 @@ _MFW_LIB="${BASH_SOURCE[0]%/*}"; [ "$_MFW_LIB" != "${BASH_SOURCE[0]}" ] || _MFW_
 
 # Whether a text may name a GraphQL address without spelling graphql as written
 # (claude-config#4599): gh requests the address in any capitals, with an escape in it, or with the
-# checkout's branch filled in for a placeholder, and what stands there is the reader's to place.
-# mt__gh_may_send_document in lib/merge-target.sh and the fallback in bin/gh test the same words.
+# checkout's owner, repository or branch filled in for a placeholder, and what stands there is the
+# reader's to place. mt__gh_may_send_document in lib/merge-target.sh and the fallback in bin/gh
+# test the same words, and test-merge-target.sh fails when one of the three leaves out a
+# placeholder lib/merge-selector.py fills in (FILLED).
 mfw_names_graphql() {   # $1 = a payload, or a call's words
   case "$1" in
-    *[Gg][Rr][Aa][Pp][Hh][Qq][Ll]*|*%[0-9A-Fa-f][0-9A-Fa-f]*|*"{branch}"*|*:branch*) return 0 ;;
+    *[Gg][Rr][Aa][Pp][Hh][Qq][Ll]*|*%[0-9A-Fa-f][0-9A-Fa-f]*|*"{owner}"*|*"{repo}"*|*"{branch}"*|*:owner*|*:repo*|*:branch*) return 0 ;;
   esac
   return 1
 }

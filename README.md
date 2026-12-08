@@ -3141,7 +3141,11 @@ not `https://api.github.com/...` gets the refusal it got before, as an endpoint 
 cannot be read. A call sent to an unplaced address that names no merge passes. The filters in
 front of the reader (`mfw_names_graphql` in `lib/merge-first-words.sh`, `mt__gh_may_send_document`
 in `lib/merge-target.sh`, and the fallback in `bin/gh`) send on a call that names a file and
-spells the address in any capitals, with an escape or with a branch placeholder.
+spells the address in any capitals, with an escape or with any placeholder gh fills in
+(`{owner}`, `{repo}`, `{branch}` and their `:name` forms). The three are written by hand, the
+fallback because it has to work when the library does not load, and `test-merge-target.sh` reads
+the placeholders from the reader's own pattern (`FILLED`) and fails when one of them leaves a
+placeholder out. An address still escaped after eight rounds of undoing escapes is unplaced too.
 `lib/merge-gates.sh` does not load beside a `lib/merge-first-words.sh` that lacks
 `mfw_names_graphql` (an install caught half way), so the guard refuses a merge, and a document
 sent to GraphQL from a file or standard input, as it does when the library is gone.

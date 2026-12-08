@@ -510,15 +510,17 @@ mt__might_merge() {  # $1 = command or payload
 # one its text is read in, and the guard on gh reads the call where it runs.
 #
 # The address need not spell graphql as written (claude-config#4599): gh requests it in any
-# capitals, with an escape in it, or with the checkout's branch filled in for a placeholder, and
-# what stands at such an address is the reader's to place. So each of those is read on too. The
-# same words are tested by mfw_names_graphql in lib/merge-first-words.sh, for the gates' first
-# filter and the guard on gh, and by the guard's own fallback in bin/gh.
+# capitals, with an escape in it, or with the checkout's owner, repository or branch filled in for
+# a placeholder, and what stands at such an address is the reader's to place. So each of those is
+# read on too. The same words are tested by mfw_names_graphql in lib/merge-first-words.sh, for the
+# gates' first filter and the guard on gh, and by the guard's own fallback in bin/gh. This file
+# loads without that one, so the words are written here too, and test-merge-target.sh fails when
+# one of the three leaves out a placeholder lib/merge-selector.py fills in (FILLED).
 MT__DOC_OFF=""
 mt__gh_may_send_document() {  # $1 = command
   [ -n "$MT_SESSION_DIR" ] && [ -z "$MT__DOC_OFF" ] || return 1
   case "$1" in
-    *[Gg][Rr][Aa][Pp][Hh][Qq][Ll]*|*%[0-9A-Fa-f][0-9A-Fa-f]*|*"{branch}"*|*:branch*) ;;
+    *[Gg][Rr][Aa][Pp][Hh][Qq][Ll]*|*%[0-9A-Fa-f][0-9A-Fa-f]*|*"{owner}"*|*"{repo}"*|*"{branch}"*|*:owner*|*:repo*|*:branch*) ;;
     *) return 1 ;;
   esac
   case "$1" in *@*|*--input*) return 0 ;; esac

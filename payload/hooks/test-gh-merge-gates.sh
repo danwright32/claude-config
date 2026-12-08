@@ -219,7 +219,8 @@ for g in $merge_gates; do
   # another way, and an address nothing here can place, in capitals or spelled with an escape.
   for c in 'gh api /graphql -F query=@land.graphql' 'gh api https://api.github.com/graphql --input body.json' \
     'gh api GRAPHQL -F query=@land.graphql' 'gh api %67raphql --input body.json' 'gh api GRAPHQL -F query=@gone.graphql' \
-    "gh api '{branch}' --input body.json"; do
+    "gh api '{branch}' --input body.json" "gh api '{repo}' -F query=@land.graphql" "gh api '{owner}' --input body.json" \
+    'gh api :repo --input body.json' 'gh api :owner -F query=@land.graphql'; do
     out="$(gate "$g" "$FEAT" "$c")"
     if refused "$out"; then pass; else fail "$g did not refuse the typed call [$c], whose merge is in a file or whose file cannot be read: $out"; fi
   done
@@ -230,7 +231,8 @@ for g in $merge_gates; do
     out="$(gate "$g" "$FEAT" "$c")"
     if refused "$out"; then pass; else fail "$g did not refuse the typed call [$c], which merges at an address nothing here can place: $out"; fi
   done
-  for c in 'gh api /graphql -F query=@look.graphql' 'gh api GRAPHQL --input look.json' 'gh api %67raphql -F query=@look.graphql'; do
+  for c in 'gh api /graphql -F query=@look.graphql' 'gh api GRAPHQL --input look.json' 'gh api %67raphql -F query=@look.graphql' \
+    "gh api '{repo}' --input look.json" "gh api 'repos/{owner}/{repo}/issues/7/comments' -F body=@land.graphql"; do
     out="$(gate "$g" "$FEAT" "$c")"
     if refused "$out"; then fail "$g refused the typed call [$c], whose file only reads: $out"; else pass; fi
   done
@@ -644,7 +646,7 @@ for form in "-F query=@look.graphql" "--input look.json" "--input -"; do
   if ! holds "$out" "exit=0" && ! called "api graphql" && holds "$out" "could not load"; then pass; else fail "with lib/merge-gates.sh gone a GraphQL document from a file or standard input ($form) was not refused for it: $out"; fi
 done
 # The same at another spelling of the GraphQL address (#4599).
-for addr in /graphql GRAPHQL Graphql %67raphql '{branch}' :branch; do
+for addr in /graphql GRAPHQL Graphql %67raphql '{branch}' :branch '{repo}' :repo '{owner}' :owner; do
   for form in "-F query=@look.graphql" "--input -"; do
     : > "$CALLS"
     # shellcheck disable=SC2086 # the form is two words by design

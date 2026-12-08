@@ -865,6 +865,8 @@ r|--hostname ghe.example.invalid|repos/acme/widget/pulls/7/merge|https://ghe.exa
 r|--hostname ghe.example.invalid|https://api.github.com/repos/acme/widget/pulls/7/merge|https://api.github.com/repos/acme/widget/pulls/7/merge|rest
 r|-|https://ghe.example.invalid/api/v3/repos/acme/widget/pulls/7/merge|https://ghe.example.invalid/api/v3/repos/acme/widget/pulls/7/merge|endpoint
 g|-|graphql;x|https://api.github.com/graphql;x|address
+g|-|%252525252525252567raphql|https://api.github.com/%252525252525252567raphql|address
+r|-|repos/acme/widget/pull%252525252525252573/7/merge|https://api.github.com/repos/acme/widget/pull%252525252525252573/7/merge|address
 g|-|/graphql;x|https://api.github.com/graphql;x|address
 g|-|graphql,x|https://api.github.com/graphql,x|address
 g|-|graphql:x|https://api.github.com/graphql:x|address
@@ -2317,6 +2319,34 @@ doc_passes "gh api %67raphql --input look.json" "#4599 a request body that only 
 doc_merges "gh api '{branch}' --input body.json" "https://api.github.com/{branch}" "#4599 a request body that merges, sent to an address that is the checkout's branch"
 doc_merges "gh api :branch --input body.json" "https://api.github.com/:branch" "#4599 the same with the placeholder's other form"
 doc_passes "gh api '{branch}' --input look.json" "#4599 a request body that only reads, sent to an address that is the checkout's branch"
+# Every placeholder gh fills in may be the word, in a repository or for an owner named graphql.
+for a in "'{repo}'" "'{owner}'" ":repo" ":owner"; do
+  bare="$(printf '%s' "$a" | tr -d "'")"
+  doc_merges "gh api $a --input body.json" "https://api.github.com/$bare" "#4599 a request body that merges, sent to an address that is the placeholder [$bare]"
+  doc_merges "gh api $a -F query=@land.graphql" "https://api.github.com/$bare" "#4599 a merge in a file sent to an address that is the placeholder [$bare]"
+  doc_passes "gh api $a --input look.json" "#4599 a request body that only reads, sent to an address that is the placeholder [$bare]"
+done
+doc_passes "gh api 'repos/{owner}/{repo}/issues/7/comments' -F body=@land.graphql" "#4599 control: a file that names the mutation, sent to the checkout's repository where no GraphQL endpoint stands"
+# The filters in front of the reader are written by hand in three files, and each must send on
+# every placeholder the reader fills in (FILLED in lib/merge-selector.py), or an address the
+# reader would refuse never reaches it.
+filled_names="$(sed -n 's/^FILLED = re\.compile(r":(?:\([a-z|]*\))\\b|\\{(?:\([a-z|]*\))\\}")$/\1 \2/p' "$HOOK_DIR/lib/merge-selector.py")"
+n_filled=0
+if [ -n "$filled_names" ] && [ "${filled_names% *}" = "${filled_names#* }" ]; then
+  for name in $(printf '%s' "${filled_names% *}" | tr '|' ' '); do
+    n_filled=$((n_filled + 1))
+    for f in lib/merge-first-words.sh lib/merge-target.sh bin/gh; do
+      n_lines="$(grep -c -F '*[Gg][Rr][Aa][Pp][Hh][Qq][Ll]*' "$HOOK_DIR/$f")"
+      line="$(grep -F '*[Gg][Rr][Aa][Pp][Hh][Qq][Ll]*' "$HOOK_DIR/$f")"
+      case "$n_lines|$line" in
+        1\|*"*\"{$name}\"*"*"*:$name*"*) pass ;;
+        *) fail "#4599 the filter in $f does not send on the placeholder [$name] in both its forms, which lib/merge-selector.py fills in ($n_lines lines hold the filter): $line" ;;
+      esac
+    done
+  done
+fi
+# The control: a pattern that read as no names would agree with any filter at all.
+if [ "$n_filled" -ge 3 ]; then pass; else fail "#4599 the placeholders lib/merge-selector.py fills in read as $n_filled names: [$filled_names]"; fi
 doc_passes "gh api repos/acme/widget/issues/7/comments -F body=@land.graphql" "#4599 control: a file that names the mutation, sent where no GraphQL endpoint stands"
 rm -rf "$DOCS" "$OTHER"
 

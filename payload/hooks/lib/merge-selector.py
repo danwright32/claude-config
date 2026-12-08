@@ -581,15 +581,14 @@ def url_parts(url):
 def loose_segments(path):
     """The path's segments as a server reading it loosely might take them: escapes undone,
     capitals lowered, a backslash taken as a slash, spaces at an edge dropped, and empty and dot
-    segments resolved. A
-    placeholder gh fills in is a mark, but for {owner} and {repo} standing whole where
-    repos/{owner}/{repo} has them, which name a repository and nothing else."""
+    segments resolved. A placeholder gh fills in is a mark, but for {owner} and {repo} standing
+    whole where repos/{owner}/{repo} has them, which name a repository and nothing else. None for
+    a path whose escapes are nested deeper than this undoes, which was read to no end."""
     text = FILLED.sub(lambda m: BRANCH_MARK if "branch" in m.group(0) else NAME_MARK, path)
     for _ in range(8):
-        undone = urllib.parse.unquote(text)
-        if undone == text:
-            break
-        text = undone
+        text = urllib.parse.unquote(text)
+    if urllib.parse.unquote(text) != text:
+        return None
     segs = []
     for seg in text.lower().replace("\\", "/").split("/"):
         seg = seg.strip()
@@ -627,6 +626,9 @@ def api_address(endpoint, host):
     url = requested(endpoint, host)
     scheme, authority, path = url_parts(url)
     segs = loose_segments(path)
+    if segs is None:
+        # A path not read to its end may be either one, and holding an escape it is exactly neither.
+        return {"url": url, "graphql": "unplaced", "merge": "unplaced"}
     graphql = merge = ""
     if (scheme, authority.lower(), path) == GITHUB_GRAPHQL:
         graphql = "placed"
