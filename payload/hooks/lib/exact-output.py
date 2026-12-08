@@ -71,11 +71,14 @@ allowed, and so were a bare cat after PATH was set and a script called cp (seen 
 what tee writes, through believed, which keeps the pieces and adds one the gate could not read;
 and what cp, mv, ln, install and link copy, through copy_believed. echo and printf by their
 bare names are the shell's builtins, which PATH does not move. For these readings PATH named in
-the text of a script on disk is not counted (system_program says why). Still believed by its
-name alone:
-what dd, tar, unzip, sed -i, awk, a git checkout and a compiler write (lib/program-writes.py
-note_program), a program taken to write or do nothing (NON_WRITERS there, the gate's SH_INERT),
-and $(dirname X).
+the text of a script on disk is not counted (system_program says why). What dd, tar, unzip, sed
+-i, awk, an interpreter given code, a git checkout and a compiler write, and a program taken to
+write nothing (NON_WRITERS), ask it too, in lib/program-writes.py (note_program, named_certain).
+Still believed by its name alone: any of those behind a word that runs it for the shell (env,
+command), which note_program cannot see until the gate's note_writes hands it the command as
+written, and with them a program named for a builtin behind env; a program the gate's own walk
+takes to do nothing or to be a shell or an interpreter (its SH_INERT and GIT_INERT, `./bash -c
+...`); PIPE_SAFE in lib/data-names.py and DATA_FILTERS in lib/shell-words.py; and $(dirname X).
 
 slack_drafts_only_gate.py loads this file and gives its Judge the class make() returns as a base, so
 the methods use the Judge's own state (shell) and readers (made_from, resolve, sh_cwd, sh_funcs,
@@ -102,18 +105,56 @@ GIT_SPEC = re.compile(r"([0-9a-f]{7,40}):([^:\0\n]+)")
 GIT_PLACES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE",
               "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CEILING_DIRECTORIES", "GIT_CONFIG_GLOBAL",
               "GIT_CONFIG_SYSTEM", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS")
+# The brackets of a function written `name()`, wherever in a text (defined).
+BRACKETS = re.compile(r"\(\s*\)")
 ALIAS = r"(?m)(?<![\w.-])alias\s[^\n]*(?<![\w.-])%s="
 # Each stretch of a text ALIAS can match in, from the word alias to the end of its line.
 ALIAS_LINE = re.compile(r"(?m)(?<![\w.-])alias\s[^\n]*")
 # PATH as a name of its own (never part of PYTHONPATH or GIT_EXEC_PATH), written any way at all.
 PATH_NAMED = re.compile(r"(?<!\w)PATH(?!\w)")
-# The programs among those the gate reads by name that bash, zsh and dash each run as a builtin of
-# their own where the name is written bare, whatever PATH holds (system_program).
-BUILTINS = frozenset({"echo", "printf"})
+# The names among those the gate reads that the shell runs itself where the name is written bare,
+# whatever PATH holds (system_program). echo and printf are builtins of bash, zsh and dash alike.
+# The rest are reserved words or builtins of both bash and zsh, the shells a typed command runs
+# in, and are asked only by lib/program-writes.py (named_certain), which marks nothing in a script
+# on disk; they are its NON_WRITERS that are the shell's own. dash lacks some of them ([[, pushd,
+# source), so a string typed for `dash -c` that uses one is read as bash would run it. shopt is
+# bash's alone and setopt zsh's alone, so neither is here: the other shell looks for it on PATH.
+# This is the Slack drafts gate's one list of them, as system_program is its one judgement
+# (claude-config#3440).
+BUILTINS = frozenset({
+    "echo", "printf",
+    "cd", "pushd", "popd", "test", "[", "[[", "]]", "type", "hash", "true", "false", ":", "export", "unset",
+    "set", "local", "declare", "typeset", "readonly", "kill", "wait", "source", ".", "exit", "return",
+    "shift", "for", "select", "case", "esac", "in", "while", "until", "if", "then", "elif", "else", "fi",
+    "do", "done", "function", "{", "}", "!", "let", "read", "getopts", "alias", "builtin", "command",
+    "exec", "eval", "trap", "ulimit", "umask", "time"})
 
 
 class Outside(Exception):
     """The program or its input is outside what is emulated exactly."""
+
+
+def defined(text):
+    """The names text writes as functions, `name()`, anywhere in it and not only at the start of a
+    line: after `;`, `&&`, `|`, `{`, `(` or `then`, and inside a string a shell is handed (`bash -c
+    'cat() { ...; }; ...'`), whose commands are judged under the text of the line that holds the
+    string. A text is not parsed for where a command may start, so a name written that way in a
+    comment or in text to print counts too: the answer only ever adds a doubt (exact_shadowed).
+
+    What `(?<![\\w:.-])([A-Za-z_][\\w:.-]*)\\s*\\(\\s*\\)` finds, read back from each pair of
+    brackets: a text holds far fewer `()` pairs than names, so the cost scales with the pairs
+    rather than with every name the pattern would be tried at."""
+    names = set()
+    for pair in BRACKETS.finditer(text):
+        end = pair.start()
+        while end and text[end - 1].isspace():
+            end -= 1
+        start = end
+        while start and (text[start - 1].isalnum() or text[start - 1] in "_:.-"):
+            start -= 1
+        if start < end and (text[start] == "_" or (text[start].isascii() and text[start].isalpha())):
+            names.add(text[start:end])
+    return names
 
 
 def bracket(raw, i):
@@ -547,7 +588,8 @@ def make(unknown_dir, system_bin):
             as worked out and name its last part, is for certain the system's own of that name
             (module docstring, "The program"). The one judgement of that for the whole gate
             (claude-config#3440): every reading of what a program prints, copies or writes by its
-            name asks it, here (exact_output, believed, copy_believed), so the forms it takes and
+            name asks it, here (exact_output, believed, copy_believed) and in
+            lib/program-writes.py (named_certain, for note_program), so the forms it takes and
             the forms it leaves have one home. By a path, only in a folder the gate takes for the
             system's. By its bare name, only where nothing says the shell may find another: the
             session's PATH, PATH named in a text that runs the command, a word in front that runs
@@ -558,21 +600,29 @@ def make(unknown_dir, system_bin):
             all, so for those only the function and the alias are asked.
 
             scripts False leaves out one thing: PATH named in the text of a script on DISK. It
-            is passed for the readings of printf, echo, cat, tee and the copiers, and only for
-            them. 160 of this repository's 315 suites name PATH somewhere, most of them make a
-            file with cat or cp and then run it, and with that text counted the gate refused the
-            run of its own suite, of tests/test-mods.sh and of test-scanners-before-push.sh (8
-            cases of test-slack-drafts-only-gate.sh, 2026-11-22). A script on disk is read by the
-            gate before it runs, and a post built inside one is outside what the gate answers
-            (the gate's note_unreadable says the same of a path it cannot work out there). PATH
-            named in the command line that was typed still counts, for the line and for every
-            script it runs."""
+            is passed for the readings of printf, echo, cat, tee and the copiers, and for the
+            programs lib/program-writes.py reads by name (named_certain), which marks no file
+            in a script on disk, and only for them. 160 of this repository's 315 suites name
+            PATH somewhere, most of them make a file with cat or cp and then run it, and with
+            that text counted the gate refused the run of its own suite, of tests/test-mods.sh
+            and of test-scanners-before-push.sh (8 cases of test-slack-drafts-only-gate.sh,
+            2026-11-22). A script on disk is read by the gate before it runs, and a post built
+            inside one is outside what the gate answers (the gate's note_unreadable says the
+            same of a path it cannot work out there). PATH named in the command line that was
+            typed still counts, for the line and for every script it runs."""
+            return self.system_doubt(word, name, text, scripts) is None
+
+        def system_doubt(self, word, name, text, scripts=True):
+            """system_program's judgement with its reason: None where the program is for certain
+            the system's own, else which of the five things said it may not be, for the refusal
+            to name (not_the_systems): "path", "session", "runner", "shadowed" or "PATH". A
+            caller that words a refusal asks it after system_program has said no."""
             bare = "/" not in word
             builtin = bare and name in BUILTINS
             if not bare and os.path.dirname(word) not in system_bin:
-                return False
+                return "path"
             if bare and not builtin and not self.exact_session_path():
-                return False
+                return "session"
             # A text that begins with the program's own word has no word in front of it, so the
             # shared reader is asked only of the others: asked of every cat and cp of a long
             # script, it took judging `bash tests/test-claude-sync.sh` past its cost limit
@@ -580,16 +630,16 @@ def make(unknown_dir, system_bin):
             head = text.lstrip()
             begins = head.startswith(word) and head[len(word):len(word) + 1] in ("", " ", "\t", "\n")
             if not builtin and not begins and self.exact_run_for_it(text):
-                return False
+                return "runner"
             ctx = self.shell
             while ctx is not None:
                 if self.exact_shadowed(ctx["text"], name):
-                    return False  # a function or an alias of that name is not the program
+                    return "shadowed"  # a function or an alias of that name is not the program
                 if bare and not builtin and (scripts or not ctx.get("on_disk")) \
                         and self.exact_names_path(ctx["text"]):
-                    return False
+                    return "PATH"
                 ctx = ctx.get("parent")
-            return True
+            return None
 
         def believed(self, pieces, word, name, text):
             """pieces, what the program named name is read as printing or writing (the gate's
@@ -603,7 +653,8 @@ def make(unknown_dir, system_bin):
             and is answered first, so a program the gate reads nothing of costs nothing here."""
             if pieces is None or self.system_program(word, name, text, scripts=False):
                 return pieces
-            return list(pieces) + [("unknown", None, self.not_the_systems(name))]
+            doubt = self.system_doubt(word, name, text, scripts=False)
+            return list(pieces) + [("unknown", None, self.not_the_systems(name, doubt, word))]
 
         def copy_believed(self, name, args, vals, d, text):
             """After the gate's note_writes has read a cp, mv, ln, install or link by its sources:
@@ -615,7 +666,7 @@ def make(unknown_dir, system_bin):
             any program the gate does not know may (note_named in lib/program-writes.py)."""
             if self.system_program(vals[0], name, text, scripts=False):
                 return
-            label = self.not_the_systems(name)
+            label = self.not_the_systems(name, self.system_doubt(vals[0], name, text, scripts=False), vals[0])
             on_disk = self.shell.get("on_disk")
             for i, (a, v) in enumerate(zip(args[1:], vals[1:]), 1):
                 if v is not None and v.startswith("-"):
@@ -628,10 +679,51 @@ def make(unknown_dir, system_bin):
                 elif not on_disk:
                     self.note_named(a, v, d, label)
 
-        @staticmethod
-        def not_the_systems(name):
-            """What a refusal says wrote a file, for a program not certain to be the system's."""
-            return f"{name}, which is not certain to be the system's own {name}"
+        def not_the_systems(self, name, doubt, word):
+            """What a refusal says wrote a file, for a program not certain to be the system's:
+            its name, what in the command said so (doubt, system_doubt's answer for word) and
+            the way of writing it that is believed. One sentence used to serve every cause, so
+            a session that tripped on the word PATH inside a grep pattern could not tell that
+            from a path or a function of the name, nor that the program's full path in a system
+            folder passes (`export PATH=...; /bin/chmod +x run.sh; ./run.sh` does, where the
+            bare chmod is refused): each such refusal cost a dispatched agent a round trip
+            (review of pull request 3782, 2026-11-27)."""
+            own = self.systems_path(name)
+            full = f"by its full path, {own}," if own else "by a full path in one of the system's folders,"
+            if doubt == "path":
+                shown = f"the path {word}, which is" if len(word) <= 120 and word.isprintable() else "a path"
+                why = f"it is run by {shown} outside the folders this gate takes for the system's"
+                fix = f"written as the bare name {name}, or {full} it is taken for the system's own"
+            elif doubt == "session":
+                why = ("the session's PATH holds a folder that is not written as a whole path, where a "
+                       "bare name may find any file")
+                fix = f"written {full} it is taken for the system's own"
+            elif doubt == "runner":
+                why = ("a word in front of it runs it for the shell (env, sudo, xargs and the like), "
+                       "which can change where it is looked for")
+                fix = f"with no such word in front, {name} is taken for the system's own"
+            elif doubt == "shadowed":
+                why = f"this command defines a function or an alias named {name}"
+                fix = (f"{name}() written anywhere in the command counts, inside a string too; with that "
+                       f"function or alias under another name, {name} is taken for the system's own")
+            else:
+                why = ("the word PATH appears in this command, and PATH decides where the shell finds "
+                       "a bare name")
+                fix = f"written {full} it is taken for the system's own"
+            return f"{name}, which is not certain to be the system's own {name} because {why} ({fix})"
+
+        def systems_path(self, name):
+            """The whole path of a file called name in one of the folders the gate takes for the
+            system's, /bin and /usr/bin asked first, or None where none of them holds one: the
+            way of writing the program that not_the_systems can say is believed. Worked out once
+            for each name."""
+            def work():
+                for folder in sorted(system_bin, key=lambda f: (f not in ("/bin", "/usr/bin"), f)):
+                    path = os.path.join(folder, name)
+                    if os.path.isfile(path):
+                        return path
+                return None
+            return self.exact_once(("systems path", name), work)
 
         def exact_shadowed(self, text, name):
             """Whether text defines a function or an alias called name, so that the word in a command
@@ -655,10 +747,36 @@ def make(unknown_dir, system_bin):
                 # text, not once for each name: since claude-config#3440 this is asked of echo,
                 # printf, cat, cp and the rest too, and tests/test-claude-sync.sh is 1.8 MB (its
                 # cost case read 62.1 and 63.5 units against 57.0 with the search made per name).
-                funcs = self.exact_once(("functions", text), lambda: self.sh_funcs(text))
-                aliases = self.exact_once(("alias lines", text), lambda: "\n".join(ALIAS_LINE.findall(text)))
+                funcs, aliases = self.exact_defined(text), self.exact_alias_lines(text)
                 memo[key] = name in funcs or bool(aliases and re.search(ALIAS % re.escape(name), aliases))
             return memo[key]
+
+        def exact_defined(self, text):
+            """The names text defines as functions, wherever in it (defined), with those the gate's
+            own sh_funcs finds (`function name`, which needs no brackets). Wider than sh_funcs on
+            purpose, and only for a caller a name found makes refuse more (system_doubt, and
+            raw_unchanged in lib/program-writes.py); where one found is a function whose body is
+            read in place of a program, sh_funcs is the one to ask."""
+            return self.exact_once(("functions", text), lambda: frozenset(defined(text) | self.sh_funcs(text)))
+
+        def exact_alias_lines(self, text):
+            """Each stretch of text an alias can be set in (ALIAS_LINE), joined."""
+            return self.exact_once(("alias lines", text), lambda: "\n".join(ALIAS_LINE.findall(text)))
+
+        def exact_context(self):
+            """Everything system_doubt reads of the texts around a command, for script()'s key: for
+            the text being read and each text that runs it, the functions it defines, its alias
+            lines, whether it names PATH and whether it is a script on disk. A script found clean
+            under one text is clean under another only where these are the same, since they
+            decide whether a program it runs by name is the system's own."""
+            around = []
+            ctx = self.shell
+            while ctx is not None:
+                text = ctx["text"]
+                around.append((self.exact_defined(text), self.exact_alias_lines(text),
+                               self.exact_names_path(text), bool(ctx.get("on_disk"))))
+                ctx = ctx.get("parent")
+            return tuple(around)
 
         def exact_once(self, key, work):
             """work()'s answer for key, worked out once: each of the three askings below depends

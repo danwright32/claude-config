@@ -71,8 +71,10 @@ NOPIDF="$FIX/nosuchpidfile"
 
 # Started by a subshell that ends at once and writes nowhere, its pid recorded, so it is never this
 # suite's child: one that ran out while a check was printing would cut the line short on bash 3.2
-# (L1035, #2040).
-( bash -c 'exec -a "'"$FIX"'/src/claude-sync watch" sleep 300' </dev/null >/dev/null 2>&1 &
+# (L1035, #2040). It sleeps longer than the suite may run (SUITE_WALL_DEFAULT is 1200 seconds): at
+# 300 a run slowed past five minutes by a loaded Mac lost its watcher partway, and every refusal
+# expected after that came back allowed (seen in the sibling suite on 2026-11-26, #3775).
+( bash -c 'exec -a "'"$FIX"'/src/claude-sync watch" sleep 1500' </dev/null >/dev/null 2>&1 &
   printf '%s\n' "$!" > "$PIDF" ) </dev/null >/dev/null 2>&1
 WPID="$(cat "$PIDF" 2>/dev/null)"
 # Waited on the CONDITION rather than for a fixed time, so this is not timing the machine (L290).
@@ -120,6 +122,7 @@ allowed(){ # allowed <description>
   else check "$1" "exit $RC, said: ${OUT:0:160}"; fi
 }
 says(){ case "$OUT" in *"$2"*) check "$1" ok ;; *) check "$1" "did not say '$2'" ;; esac; }
+unsaid(){ case "$OUT" in *"$2"*) check "$1" "it said '$2'" ;; *) check "$1" ok ;; esac; }
 
 echo "payload write gate: it refuses exactly the state that loses work"
 
@@ -429,6 +432,20 @@ runbash "sh -s <<'EOF'
 $NOTE_BODY
 EOF" "$FIX/dev"
 refused "#2722 through sh -s too"
+# Every command of a heredoc a shell reads its commands from is judged, one behind an & on a line
+# of the body included (claude-config#4497).
+runbash "bash <<'EOF'
+echo a & cp $FIX/elsewhere/notes.md $FIX/dev/payload/hooks/new.sh
+EOF" "$FIX/dev"
+refused "#4497 a copy into payload behind an & on a line of a heredoc bash reads is refused"
+runbash "cat <<'EOF' | bash
+echo a & cp $FIX/elsewhere/notes.md $FIX/dev/payload/hooks/new.sh
+EOF" "$FIX/dev"
+refused "#4497 the same in a heredoc to cat piped to bash"
+runbash "bash <<'EOF'
+echo a & cp $FIX/elsewhere/notes.md $FIX/elsewhere/copy.md
+EOF" "$FIX/dev"
+allowed "#4497 control: a copy outside any clone on such a line is allowed"
 runbash "python3 - <<'EOF'
 $NOTE_BODY
 EOF" "$FIX/dev"
@@ -658,6 +675,151 @@ runbash "sudo git -C $FIX/dev restore payload/LESSONS.md" "$FIX/elsewhere"
 refused "#1188 a restore behind sudo is refused"
 runbash "env GIT_PAGER=cat git -C $FIX/dev checkout main" "$FIX/elsewhere"
 allowed "#1188 control: a branch checkout behind env names no path"
+# Git writes in the work tree a command names, however it names it (claude-config#3947): with
+# --work-tree, with GIT_WORK_TREE written on the command, or through the git folder --git-dir or
+# GIT_DIR names when that folder's own core.worktree names one. Each row below is typed outside
+# every checkout, where a path read from the session's folder lands nowhere at risk.
+runbash "git --git-dir=$FIX/dev/.git --work-tree=$FIX/dev checkout -- payload" "$FIX/elsewhere"
+refused "#3947 a checkout of payload/ naming the checkout with --git-dir= and --work-tree= is refused"
+says "#3947 and the refusal names the file's place in that checkout" "$FIX/dev/payload"
+runbash "git --work-tree=$FIX/dev checkout -- payload/LESSONS.md" "$FIX/elsewhere"
+refused "#3947 --work-tree=<dir> alone names the folder the path is in"
+runbash "git --work-tree $FIX/dev restore payload/LESSONS.md" "$FIX/elsewhere"
+refused "#3947 and so does --work-tree <dir>, its folder a word of its own"
+runbash "GIT_WORK_TREE=$FIX/dev git checkout -- payload/LESSONS.md" "$FIX/elsewhere"
+refused "#3947 GIT_WORK_TREE=<dir> written before git names it too"
+runbash "env GIT_DIR=$FIX/dev/.git GIT_WORK_TREE=$FIX/dev git rm payload/LESSONS.md" "$FIX/elsewhere"
+refused "#3947 and so do GIT_DIR and GIT_WORK_TREE behind env"
+runbash "git -C $FIX --work-tree=dev checkout -- payload/LESSONS.md" "$FIX/elsewhere"
+refused "#3947 a --work-tree written from the folder -C names is read from that folder"
+runbash "GIT_DIR=$FIX/dev/.git git -C $FIX --work-tree dev restore payload/LESSONS.md" "$FIX/elsewhere"
+refused "#3947 a mix of GIT_DIR, -C and --work-tree <dir> is refused"
+runbash "GIT_WORK_TREE=$FIX/elsewhere git --work-tree=$FIX/dev checkout -- payload/LESSONS.md" "$FIX/elsewhere"
+refused "#3947 --work-tree on the command is the one git takes over GIT_WORK_TREE"
+runbash "GIT_WORK_TREE=$FIX/dev git --work-tree=$FIX/elsewhere checkout -- payload/LESSONS.md" "$FIX/elsewhere"
+allowed "#3947 control: and where that one names a folder at no risk, the write is allowed"
+# A setting whose folder is itself named git is a setting, never the program: taken for the
+# program, everything written before it went unread and the write was judged where the session is.
+mkdir -p "$FIX/w3947/git/payload"
+: > "$FIX/w3947/git/claude-sync"
+: > "$FIX/w3947/git/payload/LESSONS.md"
+git init -q "$FIX/w3947/git" 2>/dev/null
+runbash "GIT_WORK_TREE=$FIX/w3947/git git checkout -- payload" "$FIX/elsewhere"
+refused "#3947 GIT_WORK_TREE naming a checkout whose folder is called git is read as the setting it is"
+says "#3947 and the refusal names the file's place in that checkout" "$FIX/w3947/git/payload"
+runbash "env GIT_WORK_TREE=$FIX/w3947/git git checkout -- payload" "$FIX/elsewhere"
+refused "#3947 and so is the same setting behind env"
+runbash "GIT_WORK_TREE=$FIX/w3947/git /usr/bin/git checkout -- payload" "$FIX/elsewhere"
+refused "#3947 and before a program named by its path"
+runbash "GIT_WORK_TREE=\$D/git git checkout -- payload/LESSONS.md" "$FIX/elsewhere"
+refused "#3947 a GIT_WORK_TREE ending in /git that only the shell can work out is refused"
+says "#3947 in the words for a folder that could not be read" "could not read the folder"
+runbash "GIT_DIR=$FIX/nosuch3947/git git checkout -- payload/LESSONS.md" "$FIX/elsewhere"
+refused "#3947 a GIT_DIR ending in /git that git cannot answer for is refused"
+says "#3947 naming the setting" "GIT_DIR=$FIX/nosuch3947/git"
+runbash "/usr/bin/git --work-tree=$FIX/dev checkout -- payload/LESSONS.md" "$FIX/elsewhere"
+refused "#3947 control: a program named by its path, /usr/bin/git, is the program"
+runbash "GIT_WORK_TREE=$FIX/dev /usr/bin/git checkout -- payload/LESSONS.md" "$FIX/elsewhere"
+refused "#3947 control: and a setting before it is read"
+runbash "GIT_WORK_TREE=$FIX/elsewhere/git git checkout -- payload/LESSONS.md" "$FIX/elsewhere"
+allowed "#3947 control: a setting ending in /git that names a folder at no risk is allowed"
+# Which words are settings is asked of lib/shell-words.py (command_settings). With that file
+# missing, every word before the subcommand is read for the settings among them, so a setting is
+# still read, one whose folder is called git included.
+mkdir -p "$FIX/noreader3947"
+cp "$HOOK" "$FIX/noreader3947/payload-write-gate.sh"
+cp -R "$DIR/lib" "$FIX/noreader3947/lib"
+rm -f "$FIX/noreader3947/lib/shell-words.py"
+HOOK_SAVED="$HOOK"; HOOK="$FIX/noreader3947/payload-write-gate.sh"
+runbash "GIT_WORK_TREE=$FIX/w3947/git git checkout -- payload" "$FIX/elsewhere"
+refused "#3947 with no shared reader, a setting whose folder is called git is still read"
+says "#3947 and the refusal names the file's place in that checkout" "$FIX/w3947/git/payload"
+runbash "env GIT_WORK_TREE=$FIX/w3947/git /usr/bin/git checkout -- payload" "$FIX/elsewhere"
+refused "#3947 and so is one behind env, before a program named by its path"
+runbash "GIT_WORK_TREE=$FIX/elsewhere/git git checkout -- payload" "$FIX/elsewhere"
+allowed "#3947 control: with no shared reader, a setting that names a folder at no risk is allowed"
+HOOK="$HOOK_SAVED"
+# With the reader there and its reading of the settings failing, the same words are read. A reading
+# that fails outright is refused only for a command holding payload/ (refuse_unread), which a
+# checkout of the bare word payload does not, so left to fail it let this write through.
+mkdir -p "$FIX/brokensettings3947"
+cp "$HOOK" "$FIX/brokensettings3947/payload-write-gate.sh"
+cp -R "$DIR/lib" "$FIX/brokensettings3947/lib"
+python3 - "$FIX/brokensettings3947/lib/shell-words.py" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+s = s.replace('def command_settings(words):\n', 'def command_settings(words):\n    raise RuntimeError("broken for the test")\n', 1)
+open(p, "w").write(s)
+PY
+grep -q 'broken for the test' "$FIX/brokensettings3947/lib/shell-words.py" && check "#3947 the reader whose reading of the settings fails is in place" ok || check "#3947 the reader whose reading of the settings fails is in place" "the replace matched nothing"
+HOOK="$FIX/brokensettings3947/payload-write-gate.sh"
+runbash "GIT_WORK_TREE=$FIX/w3947/git git checkout -- payload" "$FIX/elsewhere"
+refused "#3947 with the reading of the settings failing, a setting whose folder is called git is still read"
+says "#3947 and the refusal names the file's place in that checkout" "$FIX/w3947/git/payload"
+runbash "GIT_WORK_TREE=$FIX/elsewhere/git git checkout -- payload" "$FIX/elsewhere"
+allowed "#3947 control: with that reading failing, a setting that names a folder at no risk is allowed"
+HOOK="$HOOK_SAVED"
+# A git folder named alone writes in the folder the command runs in, unless the git folder's own
+# core.worktree names a work tree. Only git reads that in full, so git is asked.
+git init -q "$FIX/gd3947" 2>/dev/null
+git -C "$FIX/gd3947" config core.worktree "$FIX/dev" 2>/dev/null
+if [ "$(cd "$FIX/elsewhere" && git --git-dir="$FIX/gd3947/.git" rev-parse --show-toplevel 2>/dev/null)" != "$FIX/dev" ]; then
+  echo "SUITE-PART-UNMEASURED #3947 a git folder whose core.worktree names the checkout: git did not give that checkout as its work tree, so no row could ask about one"
+else
+  runbash "git --git-dir=$FIX/gd3947/.git checkout -- payload/LESSONS.md" "$FIX/elsewhere"
+  refused "#3947 --git-dir=<dir> alone is refused where that git folder works in the checkout"
+  says "#3947 naming the file in the checkout" "$FIX/dev/payload/LESSONS.md"
+  runbash "git --git-dir $FIX/gd3947/.git restore payload/LESSONS.md" "$FIX/elsewhere"
+  refused "#3947 and so is --git-dir <dir>, its folder a word of its own"
+  runbash "GIT_DIR=$FIX/gd3947/.git git checkout -- payload/LESSONS.md" "$FIX/elsewhere"
+  refused "#3947 and GIT_DIR=<dir> written before git"
+  runbash "git --git-dir=$FIX/gd3947/.git log -- payload/LESSONS.md" "$FIX/elsewhere"
+  allowed "#3947 control: a log through that git folder writes nothing, and is allowed"
+fi
+runbash "git --git-dir=$FIX/dev/.git checkout -- payload/LESSONS.md" "$FIX/elsewhere"
+allowed "#3947 control: the checkout's own git folder named alone writes where the command runs, outside every checkout"
+# A folder this gate cannot read is refused in words of its own, never judged where the session is.
+UNREAD_3947="could not read the folder"
+runbash "git --work-tree=\$D checkout -- payload/LESSONS.md" "$FIX/elsewhere"
+refused "#3947 a --work-tree only the shell can work out is refused"
+says "#3947 in words that say the folder could not be read" "$UNREAD_3947"
+says "#3947 naming what named it" "--work-tree=\$D"
+says "#3947 and saying what to do instead" "Write that folder out in full"
+unsaid "#3947 and not telling a git command to be run as a copy or a move" "the copy, move, redirect"
+runbash "GIT_WORK_TREE=\"\$D\" git restore payload/LESSONS.md" "$FIX/elsewhere"
+refused "#3947 so is a GIT_WORK_TREE only the shell can work out"
+says "#3947 in the same words" "$UNREAD_3947"
+runbash "git --git-dir \$D/.git checkout -- payload/LESSONS.md" "$FIX/elsewhere"
+refused "#3947 and a --git-dir only the shell can work out, whose work tree nothing can ask after"
+says "#3947 in the same words" "$UNREAD_3947"
+runbash "GIT_DIR=$FIX/nosuch3947/.git git checkout -- payload/LESSONS.md" "$FIX/elsewhere"
+refused "#3947 and a git folder git itself cannot answer for"
+says "#3947 in the same words" "$UNREAD_3947"
+says "#3947 saying git could not say where that git folder works" "git could not say which work tree"
+says "#3947 and that naming the work tree is the way on" "Name the work tree too, with --work-tree"
+runbash "git --work-tree=\$D checkout -- src/a.c" "$FIX/elsewhere"
+allowed "#3947 control: an unread folder in a command that names no payload path, run outside one, is not refused"
+# A command that only reads is allowed whatever folder it names, as it was.
+runbash "git --git-dir=$FIX/dev/.git --work-tree=$FIX/dev status" "$FIX/elsewhere"
+allowed "#3947 control: a status naming the checkout both ways is allowed"
+runbash "git --git-dir=$FIX/dev/.git --work-tree=$FIX/dev diff -- payload/LESSONS.md" "$FIX/elsewhere"
+allowed "#3947 control: so is a diff of a payload path"
+runbash "GIT_DIR=$FIX/dev/.git GIT_WORK_TREE=$FIX/dev git show HEAD:payload/LESSONS.md" "$FIX/elsewhere"
+allowed "#3947 control: and a show"
+runbash "git --work-tree=\$D log -- payload/LESSONS.md" "$FIX/elsewhere"
+allowed "#3947 control: and a log in a folder this gate cannot read"
+runbash "git --git-dir=$FIX/dev/.git --work-tree=$FIX/dev checkout main" "$FIX/elsewhere"
+allowed "#3947 control: a branch checkout names no path, as with -C"
+# A write that lands outside every checkout at risk is allowed, however its folder is named.
+runbash "git --git-dir=$FIX/elsewhere/r/.git --work-tree=$FIX/elsewhere/r checkout -- payload/LESSONS.md" "$FIX/elsewhere"
+allowed "#3947 control: a checkout into a folder that is no checkout is allowed"
+runbash "git --work-tree=$FIX/src checkout -- payload/LESSONS.md" "$FIX/elsewhere"
+allowed "#3947 control: so is one into the clone the watcher runs from"
+runbash "git --git-dir=$FIX/dev/.git --work-tree=$FIX/dev checkout -- tests/a.sh" "$FIX/elsewhere"
+allowed "#3947 control: and one into the checkout that rewrites nothing under payload/"
+runbash "git --work-tree=$FIX/dev checkout -- payload/LESSONS.md" "$FIX/dev/tests"
+allowed "#3947 control: typed inside the work tree it names, a path is read from where the command runs, as git reads it"
 # A write another program runs is the same write (claude-config#1478): a shell's -c string, eval and
 # env -S are read as commands of their own where they run, and the launchers are read through.
 runbash "bash -c 'cp /tmp/x $FIX/dev/payload/LESSONS.md'" "$FIX/dev"
@@ -1531,6 +1693,150 @@ if [ "$RC" -eq 2 ]; then check "#3165 with git status failing before the call, t
 else check "#3165 with git status failing before the call, the removed worktree's files are reported as before" "exit $RC, said: ${OUT:0:160}"; fi
 says "#3165 with the hold advice as before" "claude-sync hold 120"
 says "#3165 naming them" "$R/wt7/payload/hooks/h.sh"
+
+echo "payload write gate: a watcher it cannot read is not one that is absent (claude-config#3547)"
+
+# The watcher's command line is read with ps. Its failure was discarded, so a ps that could not run
+# gave an empty answer, the gate read that as no watcher, and every payload write was allowed with
+# nothing said: found on 2026-11-24 under a wrapper that forbade ps. Each case below takes ps away
+# for the gate alone, a stand in first on PATH that fails or a PATH that reaches none, so the fault
+# stays visible whatever a wrapper around the suite allows.
+SID=""
+rm -f "$HOLD"
+BADPS="$FIX/badps"; QUIETPS="$FIX/quietps"; mkdir -p "$BADPS" "$QUIETPS"
+printf '#!/bin/sh\necho "ps: operation not permitted" >&2\nexit 1\n' > "$BADPS/ps"
+printf '#!/bin/sh\nexit 0\n' > "$QUIETPS/ps"
+chmod +x "$BADPS/ps" "$QUIETPS/ps"
+# The fixture's own premise, asserted rather than assumed (L159).
+if PATH="$BADPS:$PATH" ps -o command= -p "$WPID" >/dev/null 2>&1; then
+  check "#3547 the stand in ps really fails" "it answered, so nothing below measures a ps that cannot run"
+else check "#3547 the stand in ps really fails" ok; fi
+UNREAD_WORDS="could not read whether a watch daemon is live"
+LIVE_WORDS="a watch daemon is live on this Mac running from another clone"
+
+PATH="$BADPS:$PATH" edit "$FIX/dev/payload/LESSONS.md" "$FIX/dev"
+refused "#3547 with a ps that fails, a payload Edit in a development checkout is refused, not allowed"
+says "#3547 and the refusal says the watcher could not be read" "$UNREAD_WORDS"
+says "#3547 and names the command it ran" "ps -o command= -p $WPID"
+says "#3547 and how that command ended" "exited 1"
+says "#3547 and the file it refused" "$FIX/dev/payload/LESSONS.md"
+says "#3547 and gives the hold command, which needs no ps" "claude-sync hold"
+says "#3547 and the way that needs no hold at all" "Edit ~/.claude directly"
+# A message may claim only what its check measured (L11): nothing here saw a live watcher.
+unsaid "#3547 and it does not claim a watcher is live, which nothing measured" "$LIVE_WORDS"
+PATH="$BADPS:$PATH" runbash "echo x > payload/LESSONS.md" "$FIX/dev"
+refused "#3547 with a ps that fails, a shell write under payload is refused too"
+says "#3547 saying the watcher could not be read" "$UNREAD_WORDS"
+PATH="$BADPS:$PATH" runbash "cp /tmp/x \"\$P/payload/LESSONS.md\"" "$FIX/dev"
+refused "#3547 and so is a write to a path only the shell can work out"
+says "#3547 saying the watcher could not be read" "$UNREAD_WORDS"
+PATH="$QUIETPS:$PATH" edit "$FIX/dev/payload/LESSONS.md" "$FIX/dev"
+refused "#3547 a ps that exits 0 and says nothing of a running process is refused the same way"
+says "#3547 saying the watcher could not be read" "$UNREAD_WORDS"
+# Which clone the watcher runs from is read from the same command line, so its own clone cannot be
+# told from any other while ps cannot run, and is refused with the rest.
+PATH="$BADPS:$PATH" edit "$FIX/src/payload/LESSONS.md" "$FIX/src"
+refused "#3547 the clone the watcher runs from cannot be told apart then, and is refused too"
+says "#3547 saying the watcher could not be read" "$UNREAD_WORDS"
+PATH="$BADPS:$PATH" edit "$G/primary/payload/a.md" "$G/primary"
+refused "#3547 and the primary checkout of a repository with worktrees"
+
+# ps MISSING, not failing: a PATH that reaches everything this gate runs but ps.
+NOPS_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/payload-write-gate-nops.XXXXXXXX")"
+NOPS="$NOPS_ROOT/bin"; NOPSPY="$NOPS_ROOT/nopy"; mkdir -p "$NOPS" "$NOPSPY"
+for tool in bash sh grep sed awk tr cat cut head sort dirname basename env uname mkdir mv rm date find comm cmp touch python3 git; do
+  toolpath="$(command -v "$tool" 2>/dev/null)"
+  [ -n "$toolpath" ] && ln -s "$toolpath" "$NOPS/$tool" 2>/dev/null
+  [ -n "$toolpath" ] && [ "$tool" != python3 ] && ln -s "$toolpath" "$NOPSPY/$tool" 2>/dev/null
+done
+if PATH="$NOPS" "$NOPS/bash" -c 'command -v ps >/dev/null 2>&1'; then
+  check "#3547 the bare directory really reaches no ps" "it found one, so nothing below measures its absence"
+else check "#3547 the bare directory really reaches no ps" ok; fi
+# And a python3 that runs from it, or the refusal below would be the missing reader's (#480).
+if [ "$(PATH="$NOPS" "$NOPS/bash" -c 'python3 -c "print(1)"' 2>/dev/null)" = 1 ]; then
+  check "#3547 and still reaches a python3 that runs" ok
+else check "#3547 and still reaches a python3 that runs" "python3 did not run from the bare directory, so the case below would measure that instead"; fi
+PATH="$NOPS" edit "$FIX/dev/payload/LESSONS.md" "$FIX/dev"
+refused "#3547 with no ps on PATH, a payload write is refused, not allowed"
+says "#3547 saying the watcher could not be read" "$UNREAD_WORDS"
+says "#3547 and that ps could not be started" "exited 127"
+unsaid "#3547 and it is not the missing reader's refusal" "python3 is not on PATH"
+# Neither reader: the call cannot be read and nor can the watcher. Refused, saying both.
+if PATH="$NOPSPY" "$NOPSPY/bash" -c 'command -v python3 >/dev/null 2>&1 || command -v ps >/dev/null 2>&1'; then
+  check "#3547 the second bare directory reaches neither python3 nor ps" "it found one"
+else check "#3547 the second bare directory reaches neither python3 nor ps" ok; fi
+OUT="$(printf '{"tool_name":"Edit","session_id":"","cwd":"%s","tool_input":{"file_path":"%s"}}' "$FIX/dev" "$FIX/dev/payload/LESSONS.md" \
+  | ( cd "$FIX/dev" && env SYNC_WATCH_PID_FILE="$PIDF" SYNC_HOLD_FILE="$HOLD" PATH="$NOPSPY" "$NOPSPY/bash" "$HOOK" 2>&1 ))"; RC=$?
+refused "#3547 with neither python3 nor ps, a call naming payload/ is refused, not allowed"
+says "#3547 naming the reader of the call that is missing" "python3"
+says "#3547 and saying the watcher could not be read either" "$UNREAD_WORDS"
+unsaid "#3547 without claiming a watcher is live" "$LIVE_WORDS"
+rm -rf "$NOPS_ROOT"
+
+# What no command text can show is still caught after it runs: the note is taken before the call
+# when the watcher could not be read, and the change is reported after it in those words.
+PATH="$BADPS:$PATH" prepost PreToolUse "python3 $FIX/w.py" "$FIX/dev" u1
+allowed "#3547 a script file is not refused before it runs over a ps that fails, since nothing shows its target"
+printf 'unread one\n' > "$FIX/dev/payload/LESSONS.md"
+PATH="$BADPS:$PATH" prepost PostToolUse "python3 $FIX/w.py" "$FIX/dev" u1
+if [ "$RC" -eq 2 ]; then check "#3547 and a payload file it changed is reported afterwards" ok
+else check "#3547 and a payload file it changed is reported afterwards" "exit $RC, said: ${OUT:0:160}"; fi
+says "#3547 naming the file" "$FIX/dev/payload/LESSONS.md"
+says "#3547 saying the watcher could not be read" "$UNREAD_WORDS"
+says "#3547 and giving the hold command" "claude-sync hold"
+unsaid "#3547 without claiming a watcher was live" "with a watch daemon live from another clone"
+# ps failing only AFTER the call: the note was taken with a live watcher seen, and a reading that
+# fails afterwards is not the watcher having gone.
+prepost PreToolUse "python3 $FIX/w.py" "$FIX/dev" u2
+printf 'unread two\n' > "$FIX/dev/payload/LESSONS.md"
+PATH="$BADPS:$PATH" prepost PostToolUse "python3 $FIX/w.py" "$FIX/dev" u2
+if [ "$RC" -eq 2 ]; then check "#3547 a ps that fails only after the call does not silence the report" ok
+else check "#3547 a ps that fails only after the call does not silence the report" "exit $RC, said: ${OUT:0:160}"; fi
+says "#3547 which says the watcher could not be read" "$UNREAD_WORDS"
+
+# And nothing else (L36, L54). A hold is read without ps, so the way on the refusal names works.
+printf '%s\n' "$(( $(date +%s) + 3600 ))" > "$HOLD"
+PATH="$BADPS:$PATH" edit "$FIX/dev/payload/LESSONS.md" "$FIX/dev"
+allowed "#3547 a hold in force still lets the write through while ps cannot run"
+PATH="$BADPS:$PATH" prepost PreToolUse "python3 $FIX/w.py" "$FIX/dev" u3
+printf 'unread three\n' > "$FIX/dev/payload/LESSONS.md"
+PATH="$BADPS:$PATH" prepost PostToolUse "python3 $FIX/w.py" "$FIX/dev" u3
+allowed "#3547 and a change made under that hold is not reported"
+rm -f "$HOLD"
+# Nothing mirrors into a linked worktree on its own branch, wherever a watcher runs from.
+PATH="$BADPS:$PATH" edit "$G/wt/payload/a.md" "$G/wt"
+allowed "#3547 a linked worktree on its own branch is still let through while ps cannot run"
+PATH="$BADPS:$PATH" edit "$FIX/dev/tests/a.sh" "$FIX/dev"
+allowed "#3547 a write outside payload is not refused over a ps it never needed"
+PATH="$BADPS:$PATH" runbash "cat $FIX/dev/payload/LESSONS.md" "$FIX/dev"
+allowed "#3547 nor is a command that only reads a payload file"
+# ps is asked only about a pid that is running: with no pid file, or one naming a dead pid, there
+# is no watcher, and that is settled without it.
+PATH="$BADPS:$PATH" edit "$FIX/dev/payload/LESSONS.md" "$FIX/dev" "$NOPIDF"
+allowed "#3547 with no pid file the write is allowed whatever ps does"
+printf '%s\n' "999999" > "$FIX/dead.pid"
+PATH="$BADPS:$PATH" edit "$FIX/dev/payload/LESSONS.md" "$FIX/dev" "$FIX/dead.pid"
+allowed "#3547 and with a pid file naming a dead pid"
+# The shell's own test of the pid can be refused as well: kill -0 exits 1 for a process it may not
+# signal exactly as for one that is gone, so a refusal was read as a dead pid. Pid 1 is running on
+# every machine and belongs to another account, so the gate's shell may not signal it.
+printf '1\n' > "$FIX/init.pid"
+if kill -0 1 2>/dev/null; then
+  echo "SUITE-PART-UNMEASURED #3547 a pid the gate may not signal: this account may signal pid 1, so none could be found"
+else
+  PATH="$BADPS:$PATH" edit "$FIX/dev/payload/LESSONS.md" "$FIX/dev" "$FIX/init.pid"
+  refused "#3547 a pid the gate may not signal, with a ps that fails, is refused, not taken for a dead one"
+  says "#3547 saying the watcher could not be read" "$UNREAD_WORDS"
+  edit "$FIX/dev/payload/LESSONS.md" "$FIX/dev" "$FIX/init.pid"
+  allowed "#3547 control: once ps says that pid is another process, there is no watcher and the write is allowed"
+fi
+# The controls: with ps answering, the same writes are judged exactly as before (L159).
+edit "$FIX/dev/payload/LESSONS.md" "$FIX/dev"
+refused "#3547 control: with ps answering, the write is refused for the live watcher"
+says "#3547 control: in the words for a watcher that was seen" "$LIVE_WORDS"
+unsaid "#3547 control: and not in the words for one that could not be read" "$UNREAD_WORDS"
+edit "$FIX/src/payload/LESSONS.md" "$FIX/src"
+allowed "#3547 control: and the clone the watcher runs from is let through again"
 
 echo
 echo "passed: $pass, failed: $fail"

@@ -39,6 +39,10 @@
 # before #1998 that alone refused the push, so failing open there would loosen the gate. And the
 # first call refuses when too little time is left to start it, or when it runs to a timeout the
 # deadline shortened (#2249): the hook used to be killed there, which refused with no reason.
+# One more refuses before anything is read: a lib/push-scope.sh that is missing, or in place and
+# leaving a function this gate calls undefined, empty or cut short, where the gate cannot tell a
+# push from any other command. A command naming a push is refused then, naming the file, with no
+# override (#4117). Any other library missing is still let through saying so.
 #
 # Every push it reaches is recorded, override included, in the ledger the simplify gate writes too
 # (claude-config#1075, #1077): lib/push-gate-report.py reads it.
@@ -112,15 +116,27 @@ fail_open() {   # $1 = why  $2 = judged, when a judge was called
 
 # A silent allow, recorded. A record that could not be written is said in one line (a systemMessage,
 # the push still runs), never swallowed and never turned into a refusal.
+#
+# A pass by a judge that read the commit subjects with no note (PC_NOTE_OFF, set where the judge's
+# input is built) speaks when the missing note is a fault. A list too long to show is a property of
+# the push, and is on the record's line only (pc_record).
 allow() {   # $1 = outcome  $2 = detail  $3 = judged
-  pc_record "$1" "${2:-}" "${3:-}" && exit 0
+  if pc_record "$1" "${2:-}" "${3:-}"; then
+    [ "$1" = pass ] && [ -n "${PC_NOTE_OFF:-}" ] && [ "${PC_NOTE_FAULT:-0}" -eq 1 ] \
+      && hook_allow_notice "TEST GATE judged this push with no note on how to read its commit subjects ($PC_NOTE_OFF). The judge passed it, so the push is allowed."
+    exit 0
+  fi
   hook_allow_notice "TEST GATE allowed this push ($1), but its record could not be written to $(pc_ledger_path)."
 }
 
 # A refusal, recorded, its message on stdin. A record that could not be written is added to the
-# message rather than lost.
+# message rather than lost. A judge that read the subjects with no note is said under the message.
 refuse() {   # $1 = outcome  $2 = detail  $3 = judged
   cat >&2
+  if [ -n "${PC_NOTE_OFF:-}" ]; then
+    echo "Note: the judge was shown this push's commit subjects with no note on how to read them" >&2
+    echo "and no list of the paths changed in the range this gate judges, because $PC_NOTE_OFF." >&2
+  fi
   pc_record "$1" "${2:-}" "${3:-}" || echo "(This refusal could not be written to the gate's record, $(pc_ledger_path).)" >&2
   exit 2
 }
@@ -130,17 +146,41 @@ refuse() {   # $1 = outcome  $2 = detail  $3 = judged
 # copy per hook. Deliberately NOT shared: what an empty range means. This gate
 # treats it as blindness and says so (see step 3); an advisory hook cannot.
 HOOK_DIR="$TG_DIR"
+# What the push carries, the judge call and the record, shared with simplify-before-push.sh
+# (claude-config#1076): the two gates each kept a copy, and the copies had drifted. Loaded first
+# because it holds PC_PS_NEEDS, the functions of lib/push-scope.sh this gate reaches, which the
+# load of that library asks for. Asked with no names, declare -F answers yes, so a copy of this
+# library that holds no such list is said and let through, as with the file missing.
+# shellcheck source=lib/push-changes.sh
+. "$HOOK_DIR/lib/push-changes.sh" 2>/dev/null || fail_open "shared push-changes library missing"
+PC_GATE=tests
+[ -n "${PC_PS_NEEDS+set}" ] || fail_open "shared push-changes library is older than this gate, or cut short, and holds no list of the push-scope functions to ask for"
 # shellcheck source=lib/push-scope.sh
-. "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null || fail_open "shared push-scope library missing"
+{ . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null && declare -F "${PC_PS_NEEDS[@]}" >/dev/null; } || {
+  # Unlike the other libraries this gate loads, this one is not let through when it is gone.
+  # Missing, or in place and leaving a function this gate calls undefined, it is not a push with
+  # nothing to check (claude-config#4117): the gate can then not tell a push from any other
+  # command, so a command naming one is refused, naming the file, and any other passes. No override
+  # is read: the raw text cannot say where in the command one stands, and an override is recorded,
+  # which takes this library.
+  payload="$(cat)"
+  case "$payload" in *push*) ;; *) exit 0 ;; esac
+  if [ ! -e "$HOOK_DIR/lib/push-scope.sh" ]; then
+    echo "BLOCKED: require-tests-before-push.sh has no $HOOK_DIR/lib/push-scope.sh beside it. The file is missing, and this gate reads whether a command pushes and what the push carries with it, so this command could not be checked for tests. A library that is not there is not a push with nothing to check. Put the file back by copying payload/hooks/lib/push-scope.sh to that path from the clone claude-sync runs from (~/claude-config-sync), in a terminal of your own: from Claude, a command naming this file is refused as this one was." >&2
+    exit 2
+  fi
+  lacks=""
+  for needed in "${PC_PS_NEEDS[@]}"; do declare -F "$needed" >/dev/null || lacks="$lacks $needed"; done
+  # With every name defined the load itself ended in an error, which a cut below them all does.
+  if [ -n "$lacks" ]; then why="loading that file did not define$lacks, which this gate calls to read whether this command pushes and what the push carries"
+  else why="loading that file ended in an error, so what it defines cannot be relied on to read whether this command pushes and what the push carries"; fi
+  echo "BLOCKED: require-tests-before-push.sh has $HOOK_DIR/lib/push-scope.sh beside it, and $why. The file is empty, cut short or not the one this gate reads with, so this command could not be checked for tests. A library this gate cannot rely on is not a push with nothing to check. Put the file back by copying payload/hooks/lib/push-scope.sh over it from the clone claude-sync runs from (~/claude-config-sync), in a terminal of your own: from Claude, a command naming this file is refused as this one was. A claude-sync pull can leave the file as it is, since it takes a file changed on this Mac for an edit made here." >&2
+  exit 2
+}
 # is_test / is_source: the file classifier, shared with simplify-before-push.sh so the two gates
 # cannot drift over what counts as source (L263). It moved to the lib verbatim from here.
 # shellcheck source=lib/source-class.sh
 . "$HOOK_DIR/lib/source-class.sh" 2>/dev/null || fail_open "shared source-class library missing"
-# What the push carries, the judge call and the record, shared with simplify-before-push.sh
-# (claude-config#1076): the two gates each kept a copy, and the copies had drifted.
-# shellcheck source=lib/push-changes.sh
-. "$HOOK_DIR/lib/push-changes.sh" 2>/dev/null || fail_open "shared push-changes library missing"
-PC_GATE=tests
 # Whether a file's added code handles failure: the one predicate the lessons advisory and the
 # lessons review read too (claude-config#1477). It tells the judge's failure path SPECIAL CASE which
 # files it applies to, so a label reading "Fail the run" is not error handling.
@@ -174,7 +214,9 @@ gate_clock() {
 # 1. Parse the hook payload (JSON on stdin) -> command + cwd.
 # ---------------------------------------------------------------------------
 payload="$(ps_read_payload)"
-
+# What the segmented form hides is judged in a run of its own, in what is left of this hook's
+# registered time limit, which is the number here (claude-config#3739).
+ps_both_readings "$payload" 120
 
 parsed="$(ps_parse_payload "$payload" segmented)" || fail_open "hook payload did not parse"
 cmd="${parsed%%$'\x1f'*}"
@@ -750,8 +792,20 @@ source_list_str="$source_list"; [ -n "$source_list_str" ] || source_list_str="  
 # can tell which changes it is judging (only the push's) from which tests it may count (both).
 earlier_str=""
 [ -n "$earlier_list" ] && earlier_str="$(printf 'TEST FILES ALREADY ON THIS BRANCH, pushed earlier (they count as tests too):\n%s' "$earlier_list")"$'\n'
-judge_input="$(printf 'COMMIT MESSAGES:\n%s\n\nTEST FILES CHANGED IN THIS PUSH, new OR modified existing -- all count as tests:\n%s\n%sSOURCE FILES CHANGED IN THIS PUSH:\n%s\nFAILURE HANDLING FILES (their added code catches, raises, branches on an error or status, or retries):\n%s\nDIFF:\n%s\n' \
-  "$msgs" "$test_list_str" "$earlier_str" "$source_list_str" "$failure_files" "$diff")"
+# The note on how to read the subjects sits right under them, with the list of every path it rests
+# on (lib/push-changes.sh, #3901). Only this first reading names changes, so the further readings,
+# which judge its numbered list, do not carry it. Where the list could not be built whole and true
+# (pc_paths says when: among them a push holding a copy counted as tested, which is never named to
+# the judge), or the library beside this gate is older than the gate and has no note, the judge is
+# shown neither, and PC_NOTE_OFF says why: every record and refusal after this carries it, and a
+# pass says it too when it is a fault (PC_NOTE_FAULT).
+PC_NOTE_BLOCK=""; PC_NOTE_FAULT=1
+PC_NOTE_OFF="lib/push-changes.sh beside this gate is older than the gate and holds no note"
+if declare -F pc_subjects_note_set >/dev/null 2>&1; then
+  pc_subjects_note_set "$(printf '%s' "$modkit_list" | sed 's/^  - //')"
+fi
+judge_input="$(printf 'COMMIT MESSAGES:\n%s\n%s\nTEST FILES CHANGED IN THIS PUSH, new OR modified existing -- all count as tests:\n%s\n%sSOURCE FILES CHANGED IN THIS PUSH:\n%s\nFAILURE HANDLING FILES (their added code catches, raises, branches on an error or status, or retries):\n%s\nDIFF:\n%s\n' \
+  "$msgs" "$PC_NOTE_BLOCK" "$test_list_str" "$earlier_str" "$source_list_str" "$failure_files" "$diff")"
 
 # ---------------------------------------------------------------------------
 # 6. The rest of the tests, when the first call was cut short of them (claude-config#1998).

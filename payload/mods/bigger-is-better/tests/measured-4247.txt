@@ -1,0 +1,75 @@
+Two measurements the pull request for #4247 cites that docs/mods-design.md does not hold: which
+Claude Code releases the mod's tests pass on, and a live comparison of the watcher on phase 3's
+code and on this change's.
+
+Both on one Mac on 2026-12-03, between 12:20 and 12:50 in the morning, US Eastern time, with other
+sessions building and testing on the same Mac throughout. <scratch> stands for a folder made for
+the run, and session ids are left out.
+
+
+1. The mod's tests on five Claude Code releases
+
+   The mod as at commit 1a94c9ede, the tip of 4179-bigger-is-better-passes at the time, taken with
+   git archive into <scratch>/tree, so no checkout was touched. Each release was installed by
+   tools/install-claude-code.sh itself into <scratch>/cc-<version>, with CLAUDE_CODE_VERSION_FILE
+   pointed at a file holding that version, and HOME was an empty folder for every run, as on the
+   runner. The same command for each release, only the binary changing:
+
+       claude plugin test <scratch>/tree/payload/mods/bigger-is-better
+
+   In the order run:
+
+   release   at      load (1 minute)   exit   pass   fail   took
+   2.1.328   12:23   13.40             1      201    67     4.94 s
+   2.1.335   12:24   13.36             0      268     0     3.96 s
+   2.1.331   12:24   14.63             1      201    67     4.66 s
+   2.1.333   12:25   14.32             0      268     0     4.95 s
+   2.1.332   12:25   14.92             1      201    67     4.18 s
+
+   268 tests across 5 files. The 67 failing on 2.1.332 are the same 67 test names as on 2.1.328
+   (the two outputs were compared). On 2.1.328 they are 25 in tests/passes.test.ts and 42 in
+   tests/watcher.test.ts. No failure was a time limit. 2.1.329, 2.1.330 and 2.1.334 were not
+   installed.
+
+   What the failing tests received, counted from the 2.1.328 output: 21 times the claim tool's
+   refusal "could not keep the pass for this claim (the store gave no version with what it
+   holds)", 9 times the cover tool's, 5 times the exempt tool's, and 16 times no would-have-held
+   line where one was expected. Among the others: a pass expected and not there, and a sweep that
+   left an offer it was expected to remove. The refusal is the guard's own, thrown where
+   $.store.get(key, {isVersioned: true}) answers with no numeric version.
+
+   What this settles: the first release on which the mod's tests pass is 2.1.333, and 2.1.332
+   fails them the same way 2.1.328 does.
+
+
+2. Four Writes in one message, on phase 3's code and on this change's
+
+   Claude Code 2.1.335, headless, on a scripted stand in for the model, with a home folder and a
+   repository made for the run and only mod-kit and the guard loaded. Each session sent one
+   message of four Writes, to a.txt, b.txt, c.txt and d.txt on a branch with no pass, then waited
+   6 seconds, sent one more Write and waited again. Four new sessions on each code, the repository
+   made again before each. Between about 12:47 and 12:50, load average (1 minute) 12 to 17.
+
+   Phase 3's code: the guard's hooks as they were before this change. The commit they were copied
+   from is not recorded; this change's branch was cut from phase 3 at 1a94c9ede.
+   This change's code: a copy of the branch's working tree, its hooks folder the same as the
+   branch's by diff -r. The commit is not recorded.
+
+   The would-have-held lines each session wrote, with the file each named and its ms field (how
+   long after its call returned the line was written):
+
+   phase 3's code      four sessions, one line each: a.txt 102, a.txt 114, a.txt 111, b.txt 71
+   this change's code  four sessions, one line each: a.txt 113, a.txt 135, a.txt 152, a.txt 140
+
+   The records of three of the phase 3 sessions (b.txt 71, a.txt 114, a.txt 111) and of all four
+   of this change's were still in <scratch> when this record was written, and match. The fourth
+   phase 3 session's (a.txt 102) was not; its line is known only from the notes kept at the time.
+
+   What this shows: on phase 3's code, in one session of four, the line named the second file and
+   was written sooner than any other, so the four calls were judged side by side and the line
+   went to whichever got there first. On this change's code every line named the first file. Four
+   sessions on each code is a small sample: it shows the order differing once on the old code and
+   never on the new, and no more. Two lines in one session were not seen live on either.
+
+   Not measured live: a store failure in the middle of a cover, a state read failure at a merge,
+   a real gh pr merge, and any release older than 2.1.335.

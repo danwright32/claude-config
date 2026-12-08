@@ -44,6 +44,10 @@ TMP="$(cd "$TMP" && pwd -P)"
 # The runners this suite starts are in sessions of their own, so the deadline's process tree kill
 # cannot reach them. Opening every gate lets each one finish on its own in a moment.
 trap 'touch "$TMP"/gate* 2>/dev/null; rm -rf "$TMP"' EXIT
+# The real check asks where each open session is working, and a registry it cannot read keeps every
+# worktree. Empty fixture folders give the same answer on a Mac and on CI, and never read this Mac's.
+export CLAUDE_SESSION_REGISTRY_DIR="$TMP/sessions" CLAUDE_PROJECTS_DIR="$TMP/projects"
+mkdir -p "$CLAUDE_SESSION_REGISTRY_DIR" "$CLAUDE_PROJECTS_DIR"
 
 pass=0; fail=0
 ok(){ pass=$((pass + 1)); }

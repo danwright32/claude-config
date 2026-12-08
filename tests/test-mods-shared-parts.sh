@@ -303,6 +303,54 @@ rm -f "$M9RT/mod-kit/tests/kit.test.ts" "$M9RT/waits/tests/register.test.ts" "$M
 out="$(bash "$SHARED" "$M9RT" 2>&1)"; code=$?
 [ "$code" -eq 0 ] && check "#1789: with no real wait in any mod test, the run passes" ok \
   || check "#1789: with no real wait in any mod test, the run passes" "exit=$code out=$out"
+
+# #3924: a file that imports counted() hands every pattern it runs through it, so a test can count the
+# steps each one takes. A pattern run without it is work no count sees, so it fails, by file and line.
+M9CP="$TMPROOT/m9cp"
+mkmodsrc "$M9CP" counts "export const register = () => {}"
+printf "export const counting: { mark: ((rx: RegExp) => void) | null } = { mark: null }\nexport const counted = <R extends RegExp>(rx: R): R => rx\n" > "$M9CP/counts/hooks/counted.ts"
+cat > "$M9CP/counts/hooks/judge.ts" <<'TS'
+import { counted } from './counted.ts'
+const NAME = /\bname\b/i
+export const a = (s: string) => counted(NAME).test(s)
+export const b = (s: string) => NAME.test(s)
+export const c = (s: string) => /x/.exec(s)
+export const d = (s: string) => s.replace(counted(/’/g), "'")
+export const e = (s: string) => s.replace(/’/g, "'")
+export const f = (s: string) => [...s.matchAll(new RegExp('a', 'g'))]
+export const g = (s: string) => s.split('\n').map(l => l.split(counted(/\s+/)))
+export const h = (s: string, rx: RegExp) => s.search(rx)
+// NAME.test(s) and s.search(rx) in a comment run nothing
+export const i = (s: string) => `${s.match(/y/g)}`
+export const j = (s: string) => [NAME].some(rx => counted(rx).test(s))
+export const k = (s: string) => (s ? NAME : NAME).test(s)
+export const l = (s: string) => counted(NAME).test(s) && 'NAME.test(s)'.length > 0 && s.replace(`a`, 'b') !== ''
+export const m = (s: string) => NAME['test'](s)
+export const n = (s: string) => s.replace?.(NAME, '')
+export const o = (s: string) => [...(s.matchAll?.(/a/g) ?? [])]
+export const p = (s: string) => NAME[Symbol.replace](s, '')
+export const q = (s: string) => counted(NAME).test.call(NAME, s)
+export const r = () => ['a'].some(NAME.test, NAME)
+export const t = (s: string) => counted(NAME)['test'](s) && counted(NAME)?.test(s) && s.split?.('x') && counted(NAME).exec.call(counted(NAME), s)
+export const u = (s: string) => Reflect.apply(RegExp.prototype.exec, NAME, [s])
+TS
+printf "export const p = (s: string) => /x/.test(s)\n" > "$M9CP/counts/hooks/plain.ts"
+mkdir -p "$M9CP/counts/tests"
+printf "import { counted } from '../hooks/counted.ts'\nconst T = /t/\nexport const ok = (s: string) => counted(T).test(s)\nexport const bad = (s: string) => s.search(T)\n" > "$M9CP/counts/tests/frozen.ts"
+out="$(bash "$SHARED" "$M9CP" 2>&1)"; code=$?
+[ "$code" -eq 1 ] && check "#3924: a pattern run without counted() in a file that imports it fails the run" ok \
+  || check "#3924: a pattern run without counted() in a file that imports it fails the run" "exit=$code out=$out"
+for at in "hooks/judge.ts:4" "hooks/judge.ts:5" "hooks/judge.ts:7" "hooks/judge.ts:8" "hooks/judge.ts:10" "hooks/judge.ts:12" "hooks/judge.ts:14" "hooks/judge.ts:16" "hooks/judge.ts:17" "hooks/judge.ts:18" "hooks/judge.ts:19" "hooks/judge.ts:20" "hooks/judge.ts:21" "hooks/judge.ts:23" "tests/frozen.ts:4"; do
+  printf '%s\n' "$out" | grep -F "counts's $at " | grep -qF 'counted(' \
+    && check "#3924: $at is named, pointing at counted()" ok \
+    || check "#3924: $at is named, pointing at counted()" "$out"
+done
+n="$(printf '%s\n' "$out" | grep -c "counts's .* counted(")"
+[ "$n" -eq 15 ] && check "#3924: a pattern handed through counted(), a string, a comment and a file without the import pass" ok \
+  || check "#3924: a pattern handed through counted(), a string, a comment and a file without the import pass" "named $n, not 15: $out"
+listed="$(python3 -I "$ROOT/tools/lib/ts_source.py" uncounted-patterns "$M9CP/counts" | tail -n 1)"
+[ "$listed" = "$(printf 'counted\thooks/judge.ts tests/frozen.ts')" ] && check "#3924: the files under the rule are listed, so a file that drops the import is seen" ok \
+  || check "#3924: the files under the rule are listed, so a file that drops the import is seen" "$listed"
 # #698: the band and result row were caught in one literal form on one line; a probe of 11 hand
 # rolled forms caught 3. The engine takes an unfiltered ui.render hook that tests e.component, and a
 # filter however it is spelled, so each form a mod could write is caught, with the remedy for it.
@@ -747,6 +795,76 @@ for m in keys-destructure keys-kept keys-list; do
     || check "#3190: and names $m, pointing it at the copy of hooks/toolargs.ts" "$out"
 done
 case "$out" in *clean-asks-args*) check "#3190: a mod asking the copy of hooks/toolargs.ts, or reading one key alone, passes" "$out" ;; *) check "#3190: a mod asking the copy of hooks/toolargs.ts, or reading one key alone, passes" ok ;; esac
+# #3673: a read of another mod's noun that Claude Code left unanswered is asked once more through
+# askedTwice from the copy of mod-kit's hooks/reask.ts, so which failure is asked again, and what a
+# second silence says, is decided in one place. A mod matching that failure's words by a pattern of
+# its own fails the run, pointed at that copy. A mod asking the copy, or only saying the words in a
+# sentence with the figure written out, passes.
+M9U="$TMPROOT/m9-unanswered-read"
+mkmodsrc "$M9U" clean-asks-twice "const tree = await askedTwice(() => \$.modkit.workingTree({ path }), 'clean-asks-twice')"
+mkmodsrc "$M9U" clean-says-it "const WHY = 'the session list did not answer within 10000ms, so the call was held'"
+mkmodsrc "$M9U" silence-pattern "const UNANSWERED = /\bdid not answer within \d+ ?ms\b/; if (UNANSWERED.test(String(err))) return ask()"
+mkmodsrc "$M9U" silence-built "const again = new RegExp('did not answer within \\\\d+ms').test(why)"
+out="$(bash "$SHARED" "$M9U" 2>&1)"; code=$?
+[ "$code" -eq 1 ] && check "#3673: a mod reading an unanswered call's words by a pattern of its own fails the run" ok || check "#3673: a mod reading an unanswered call's words by a pattern of its own fails the run" "exit=$code out=$out"
+for m in silence-pattern silence-built; do
+  printf '%s\n' "$out" | grep "$m keeps its own unanswered-read" | grep -q 'hooks/mod-kit/reask.ts' && check "#3673: and names $m, pointing it at the copy of hooks/reask.ts" ok \
+    || check "#3673: and names $m, pointing it at the copy of hooks/reask.ts" "$out"
+done
+case "$out" in *clean-asks-twice*|*clean-says-it*) check "#3673: a mod asking the copy of hooks/reask.ts, or saying the words in a sentence, passes" "$out" ;; *) check "#3673: a mod asking the copy of hooks/reask.ts, or saying the words in a sentence, passes" ok ;; esac
+# #3673: the rule goes by trying, never by one spelling. Every pattern and every search text in a
+# mod's hooks is tried against Claude Code's sentence and against other sentences that share its
+# words, so a reader of that sentence fails however it is spelled, and a mod that only says the
+# words, or reads another service's, passes. A rule that goes by one spelling passes a planted
+# reader spelled another way and fails an honest mod that holds the spelling.
+M9R="$TMPROOT/m9-unanswered-tried"
+mkmodsrc "$M9R" planted-old-copy "const UNANSWERED = /\bdid not answer within \d+ ?ms\b/
+export const twice = async ask => { try { return await ask() } catch (err) { if (!UNANSWERED.test(String(err))) throw err } return ask() }"
+mkmodsrc "$M9R" planted-built "const again = new RegExp('did not answer within \\\\d+ms').test(why)"
+mkmodsrc "$M9R" planted-no-figure "const again = /did not answer within/.test(why)"
+mkmodsrc "$M9R" planted-digit-class "const again = /did not answer within [0-9]+ ?ms/.test(why)"
+mkmodsrc "$M9R" planted-includes "const again = why.includes('did not answer within')"
+mkmodsrc "$M9R" planted-spaced "const again = /did\s+not\s+answer\s+within\s+\d+/.test(why)"
+mkmodsrc "$M9R" planted-split "const again = new RegExp('did not answer ' + 'within \\\\d+').test(why)"
+mkmodsrc "$M9R" planted-const "const WORDS = 'did not answer within'
+const again = why.indexOf(WORDS) >= 0"
+mkmodsrc "$M9R" planted-any-case "const again = /DID NOT ANSWER WITHIN/i.test(why)"
+mkmodsrc "$M9R" planted-not-python "const again = /mod-kit did not answer within \p{Nd}+ms/u.test(why)"
+mkmodsrc "$M9R" honest-asks-shared "import { askedTwice } from './mod-kit/reask.ts'
+const tree = await askedTwice(() => \$.modkit.workingTree({ path }), 'honest-asks-shared', call)"
+mkmodsrc "$M9R" honest-sentence "const WHY = 'the session list did not answer within 10000ms, so the call was held'"
+mkmodsrc "$M9R" honest-comment "// Claude Code's words are matched elsewhere by /did not answer within \d+ ?ms/, never here.
+export const register = on => { on('tool.call', async (\$, e, next) => next(e)) }"
+mkmodsrc "$M9R" honest-own-timeout "const SLOW = /GitHub did not answer within \d+ seconds/
+export const slow = why => SLOW.test(why)"
+mkmodsrc "$M9R" honest-says-pattern "const HELP = 'search the log for: did not answer within \\\\d+ms'"
+mkmodsrc "$M9R" honest-person "const away = /did not answer/.test(said) || said.includes('did not answer:')"
+mkmodsrc "$M9R" honest-duration "const ms = /(\d+) ?ms\b/.exec(why); const soon = why.includes('within')"
+mkmodsrc "$M9R" honest-says-template "const why = \`\${who} did not answer within \${limit / 1000} seconds\`"
+mkmodsrc "$M9R" honest-not-python "const word = /\p{Lu}\p{Ll}+/u.test(name)"
+out="$(bash "$SHARED" "$M9R" 2>&1)"; code=$?
+[ "$code" -eq 1 ] && check "#3673: mods reading an unanswered call's words their own way fail the run, among mods that do not" ok || check "#3673: mods reading an unanswered call's words their own way fail the run, among mods that do not" "exit=$code out=$out"
+for m in planted-old-copy planted-built planted-no-figure planted-digit-class planted-includes planted-spaced planted-split planted-const planted-any-case planted-not-python; do
+  printf '%s\n' "$out" | grep "$m keeps its own unanswered-read" | grep -q 'hooks/mod-kit/reask.ts' && check "#3673: a reader of an unanswered call's words fails however it is spelled: $m" ok \
+    || check "#3673: a reader of an unanswered call's words fails however it is spelled: $m" "$out"
+done
+for m in honest-asks-shared honest-sentence honest-comment honest-own-timeout honest-says-pattern honest-person honest-duration honest-says-template honest-not-python; do
+  case "$out" in *"$m"*) check "#3673: a mod that reads no unanswered call of its own passes: $m" "$out" ;; *) check "#3673: a mod that reads no unanswered call of its own passes: $m" ok ;; esac
+done
+printf '%s\n' "$out" | grep -q 'planted-const keeps its own unanswered-read at hooks/register.ts:2 ' && check "#3673: a search that names a const is named at the line of the search" ok || check "#3673: a search that names a const is named at the line of the search" "$out"
+# #3673: a reader that broke is not a mod with nothing to name. An uncaught Python error ends in
+# exit 1, the exit of a file that could not be read, and prints no line, so the scan takes exit 1 as
+# read only where a line names the file. The stand in python3 ends that way for this reader alone
+# and hands every other call to the real one.
+M9B="$TMPROOT/m9-unanswered-broken"
+mkmodsrc "$M9B" planted-built "const again = new RegExp('did not answer within \\\\d+ms').test(why)"
+M9BIN="$TMPROOT/m9-unanswered-broken-bin"; mkdir -p "$M9BIN"
+printf '#!/bin/bash\nfor a in "$@"; do [ "$a" = unanswered-readers ] && exit 1; done\nexec "%s" "$@"\n' "$(command -v python3)" > "$M9BIN/python3"
+chmod +x "$M9BIN/python3"
+out="$(PATH="$M9BIN:$PATH" bash "$SHARED" "$M9B" 2>&1)"; code=$?
+[ "$code" -eq 1 ] && printf '%s\n' "$out" | grep -q "planted-built's hooks could not be read for a reader of an unanswered call of its own (the reader exited 1)" \
+  && check "#3673: a reader of unanswered calls that broke fails the run, said in words, never passed as nothing found" ok \
+  || check "#3673: a reader of unanswered calls that broke fails the run, said in words, never passed as nothing found" "exit=$code out=$out"
 # #3321: a mod that reads the answers Claude Code's question dialog hands back acts on what Dan
 # chose, and his answer covers only text he could read, so it first judges the call with askFault
 # from the copy of mod-kit's hooks/shown.ts. A mod reading the answers without it fails the run,
@@ -849,6 +967,45 @@ for m in grace-rerun grace-rerun-async; do
   printf '%s\n' "$out" | grep "$m reruns its hook" | grep -q 'withinGrace(next.budget' && check "#2039: and names $m, pointing it at withinGrace" ok \
     || check "#2039: and names $m, pointing it at withinGrace" "$out"
 done
+# #3655: hold.ts now builds the whole catch of a tool hook (cutCall, cutCheck, cutOwn, each on
+# neverThrows), and a catch answering straight through one of them passes, but only where the name
+# IS the kit's: imported under its own name from ./mod-kit/hold.ts. A function of the mod's own
+# with that name, another import renamed to it, or the name from another file is a mod's own catch
+# and fails as one. A rerun handed over as `work` with no check of the grace fails as the bare
+# rerun does.
+M9CUT="$TMPROOT/m9-cut"
+mkmodsrc "$M9CUT" clean-cuts "import { cutCall, cutCheck, cutOwn, withinGrace } from './mod-kit/hold.ts'
+const h = async (\$, e, next) => next(e)
+on('tool.call', h).catch((\$, e, next) => cutCall('the mod', e, next))
+on('tool.check', h).catch((\$, e, next) => cutCheck('the mod', next, { work: () => withinGrace(next.budget, () => h(\$, e, next), () => ({ decision: 'deny', reason: 'late' })) }))
+on('tool.call', { tool: 'mine' }, h).catch(async (\$, e, next) => cutOwn('the mod', next, {
+  held: () => ({ deny: 'x' }),
+}))"
+mkmodsrc "$M9CUT" cut-local "const cutCall = () => undefined
+const h = async (\$, e, next) => next(e); on('tool.call', h).catch((\$, e, next) => cutCall('the mod', e, next))"
+mkmodsrc "$M9CUT" cut-renamed "import { withinGrace as cutCheck } from './mod-kit/hold.ts'
+const h = async (\$, e, next) => next(e); on('tool.check', h).catch((\$, e, next) => cutCheck('the mod', next))"
+mkmodsrc "$M9CUT" cut-elsewhere "import { cutOwn } from './mine.ts'
+const h = async (\$, e, next) => next(e); on('tool.call', h).catch((\$, e, next) => cutOwn('the mod', next))"
+mkmodsrc "$M9CUT" cut-rerun "import { cutCall } from './mod-kit/hold.ts'
+const h = async (\$, e, next) => next(e); on('tool.call', h).catch((\$, e, next) => cutCall('the mod', e, next, { work: () => h(\$, e, next) }))"
+mkmodsrc "$M9CUT" cut-rerun-async "import { cutCheck } from './mod-kit/hold.ts'
+const h = async (\$, e, next) => next(e); on('tool.check', h).catch((\$, e, next) => cutCheck('the mod', next, {
+  work: async () => h(\$, e, next),
+}))"
+out="$(bash "$SHARED" "$M9CUT" 2>&1)"; code=$?
+[ "$code" -eq 1 ] && check "#3655: a catch through a cut name that is not the kit's fails the run" ok || check "#3655: a catch through a cut name that is not the kit's fails the run" "exit=$code out=$out"
+for m in cut-local cut-renamed cut-elsewhere; do
+  printf '%s\n' "$out" | grep "$m keeps its own catch" | grep -q "does not import, under that name, from ./mod-kit/hold.ts" && check "#3655: and names $m, saying the name is not imported from the kit's copy" ok \
+    || check "#3655: and names $m, saying the name is not imported from the kit's copy" "$out"
+done
+for m in cut-rerun cut-rerun-async; do
+  printf '%s\n' "$out" | grep "$m reruns its hook" | grep -q 'withinGrace(next.budget' && check "#3655: a rerun handed to a shared catch as work fails in $m, pointed at withinGrace" ok \
+    || check "#3655: a rerun handed to a shared catch as work fails in $m, pointed at withinGrace" "$out"
+  printf '%s\n' "$out" | grep -q "$m keeps its own catch" && check "#3655: and $m's catch itself, the kit's, is not called its own" "$out" \
+    || check "#3655: and $m's catch itself, the kit's, is not called its own" ok
+done
+case "$out" in *clean-cuts*) check "#3655: catches answering through the kit's cutCall, cutCheck and cutOwn pass" "$out" ;; *) check "#3655: catches answering through the kit's cutCall, cutCheck and cutOwn pass" ok ;; esac
 # #1205: the status bar and the account room each followed a /login with their own copy of the
 # reading and its half minute wait. A mod hooking the login command itself fails the run, pointed at
 # modkit.login; a mod hooking the event mod-kit raises passes.
@@ -983,6 +1140,13 @@ if [ -d "$ROOT/payload/mods" ]; then
   out="$(bash "$SHARED" "$ROOT/payload/mods" 2>&1)"; code=$?
   [ "$code" -eq 0 ] && check "no mod in payload/mods keeps its own copy of a shared part" ok \
     || check "no mod in payload/mods keeps its own copy of a shared part" "exit=$code out=$out"
+  # #3924: the manual steps check's cost tests count the steps of the patterns handed through
+  # counted(), so a file of the check that dropped the import would leave its patterns uncounted.
+  listed="$(python3 -I "$ROOT/tools/lib/ts_source.py" uncounted-patterns "$ROOT/payload/mods/manual-steps" | tail -n 1)"
+  for f in hooks/typed.ts hooks/waiting.ts tests/typed-main.ts; do
+    case " ${listed#counted$'\t'} " in *" $f "*) check "#3924: manual-steps' $f hands its patterns through counted()" ok ;;
+      *) check "#3924: manual-steps' $f hands its patterns through counted()" "$listed" ;; esac
+  done
 fi
 
 mods_harness_result

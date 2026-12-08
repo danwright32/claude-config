@@ -2,7 +2,7 @@ import type { EngineInterface, Register } from 'claude-code'
 import type {} from '../types/index.d.ts'
 import { askAnyAccount, type GhRun } from './mod-kit/ghaccounts.ts'
 import { errorText, missingOf } from './mod-kit/skew.ts'
-import { neverThrows } from './mod-kit/hold.ts'
+import { cutCall, cutCheck, cutOwn } from './mod-kit/hold.ts'
 import type { ModKitCommand, ModKitGh } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import {
   DIR_SHOWN,
@@ -88,7 +88,7 @@ import {
 import { currentText } from './mod-kit/inputs.ts'
 import { withoutOwnFolder } from './mod-kit/scriptvars.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
-import { askFault } from './mod-kit/shown.ts'
+import { askFault, drawnQuestion } from './mod-kit/shown.ts'
 import { declinedNote, engineFacts, namedReaders, type Named } from './named.ts'
 
 // The area check (claude-config#1506), phase 2 (#1509): the HOLD. Dan, 2026-10-22: sessions build
@@ -1331,7 +1331,9 @@ export const register: Register = on => {
     } finally {
       fromAgent.delete(id)
     }
-  })
+    // This hook judges a subagent's call alone, and is the first asked when any tool.call hook
+    // here fails (hold.ts), so for the main session's call it leaves the answer to the catch below.
+  }).catch(($, e, next) => cutCall('the area check', e, next, { mine: () => e.agentId !== undefined }))
 
   // A pull request command, the main session's or a subagent's (#1510): refused while its
   // description lacks an area check line for a file decided on its branch. Its own failure holds a
@@ -1377,7 +1379,7 @@ export const register: Register = on => {
       await failed($, cwd, new Error(why), 'command')
     }
     return next(e)
-  }).catch(($, e, next) => next.called ? next(e) : neverThrows(() => prCaught(e, next.error), () => ({ deny: PR_HELD }), { deny: PR_HELD }))
+  }).catch(($, e, next) => cutCall('the area check', e, next, { work: () => prCaught(e, next.error), held: () => ({ deny: PR_HELD }), last: { deny: PR_HELD } }))
 
   // The main session's edit, judged beneath every mod's tool.call hook, after the settings hooks: an
   // edit one of them refuses is refused in its words, and never held, judged or claimed. A query
@@ -1394,7 +1396,7 @@ export const register: Register = on => {
     if (decided.decision === 'deny') return decided
     const v = path ? await gate($, e.tool, id, path, null) : await gateShell($, id, command as string, null)
     return 'deny' in v ? { decision: 'deny', reason: v.deny } : decided
-  })
+  }).catch(($, e, next) => cutCheck('the area check', next))
 
   // The decision, under the held call's id, by the session or agent it was held for. Answered here
   // and never passed down, so the guards beneath are asked through mod-kit's screen first (#707).
@@ -1419,7 +1421,7 @@ export const register: Register = on => {
     }
     await release($, h, { decision: 'proceed', reason: input.reason as string })
     return { result: `Recorded: this work goes ahead on ${heldNames(h)}. ${again(h, agent)}` }
-  }).catch(($, e, next) => neverThrows(() => undecided(msg(next.error)), () => HELD, HELD))
+  }).catch(($, e, next) => cutOwn('the area check', next, { work: () => undecided(msg(next.error)), held: () => HELD, last: HELD }))
 
   // Dan's restructure question, asked in Claude Code's own dialog: the hook words the question and
   // its answers, and reads his choice from the dialog's own result, the one place it comes from him.
@@ -1438,8 +1440,13 @@ export const register: Register = on => {
     // fails is refused before he is asked, and nothing is recorded. The hook words the question,
     // so what a session can change is a field it sent; a name the question shows that is itself
     // at fault cannot be asked about, which is said and never hidden (L111).
-    const sent = { ...e, questions: [{ question: q.question, header: HEADER, options: q.options, multiSelect: false }] } as typeof e
-    const unread = askFault(sent as unknown as Record<string, unknown>)
+    // Asked as labeled lines where a name the question shows set it in columns (#4512), which is
+    // the text the check below judges and the one his answer comes back under. The held files'
+    // names are kept exactly as they are, so a name holding a run of spaces is never closed up.
+    const names = heldFiles(h).map(f => f.rel)
+    const asked = drawnQuestion(q.question, names)
+    const sent = { ...e, questions: [{ question: asked, header: HEADER, options: q.options, multiSelect: false }] } as typeof e
+    const unread = askFault(sent as unknown as Record<string, unknown>, names)
     if (unread !== undefined)
       return {
         deny: `${unread.what} would not reach Dan as written: ${unread.fault}. He decides on the words he can read whole, so nothing was asked, nothing is recorded and ${heldNames(h)} ${h.more?.length ? 'stay' : 'stays'} held. The area check words this question and its answers, so send it with no field beside the questions that holds what is at fault. Where what is at fault is a name the question shows (a file's or an issue's), it cannot be asked as it stands: tell Dan in one line what is held and why.`,
@@ -1449,8 +1456,8 @@ export const register: Register = on => {
     const say = (text: string) => ({ ...r, context: [...(r.context ?? []), text] })
     const out = (r.result ?? {}) as AskResult
     if (out.afkTimeoutMs !== undefined) return say(`Dan did not answer: the dialog closed by itself while he was away, so nothing is recorded and ${heldNames(h)} ${h.more?.length ? 'stay' : 'stays'} held. Ask him again when he is back.`)
-    const shown = typeof out.questions?.[0]?.question === 'string' ? (out.questions[0].question as string) : q.question
-    const chosen = out.answers?.[shown] ?? out.answers?.[q.question]
+    const shown = typeof out.questions?.[0]?.question === 'string' ? (out.questions[0].question as string) : asked
+    const chosen = out.answers?.[shown] ?? out.answers?.[asked]
     if (typeof chosen !== 'string' || !chosen.trim()) return say(`Dan gave no answer, so nothing is recorded and ${heldNames(h)} ${h.more?.length ? 'stay' : 'stays'} held. Ask him again, or leave it.`)
     if (!q.options.some(o => o.label === chosen)) {
       const parts = { still: `${heldNames(h)} ${h.more?.length ? 'stay' : 'stays'} held`, again: `ask him again: ${asking(h)}` }
@@ -1476,7 +1483,7 @@ export const register: Register = on => {
     }
     await release($, h, { decision: 'proceed', by: 'dan' })
     return say(`Dan chose Proceed anyway: this work goes ahead on ${heldNames(h)}. ${again(h, null)}`)
-  })
+  }).catch(($, e, next) => cutCall('the area check', e, next))
 
   // The questions waiting on Dan, said beside each prompt of the main session until he answers.
   on('prompt.submit', async ($, e, next) => {
