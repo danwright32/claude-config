@@ -3029,8 +3029,9 @@ merge. A typed
 written in the header of `lib/merge-caller.sh`: the folder a process was started in (a relative
 path is read against where the process is now), what an interpreter was told through its
 environment or start files, the other files the tool loads, which `gh` the tool's PATH reaches, a
-process other than a shell that writes over its own command line, and a change to the file after
-the process read it. `test-merge-tool-caller.sh` runs
+process other than a shell that writes over its own command line, a change to the file after
+the process read it, and a copy of another program saved under an interpreter's name (a program
+is an interpreter by its file's name alone). `test-merge-tool-caller.sh` runs
 every merge gate `lib/merge-gates.sh` lists against the call each declared tool makes, in a
 fixture repository carrying that tool, so a gate registered later that refuses it fails the suite,
 and so does a pinned tool added to the declaration with no stand in there.

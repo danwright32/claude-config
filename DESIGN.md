@@ -1998,8 +1998,10 @@ started; an interpreter's environment and start files can run other commands und
 real command line (for a shell the start file must now open the tool's file as well); the other
 files a tool loads are not compared with the commit, and a Python tool finds a module in its own
 folder first; PATH decides which `gh` the tool's own words reach; a process other than a shell
-can write over the memory its command line is listed from; and the file is compared when the gate
-runs, not when the process read it. The rule it lifts chooses the route and nothing else, so what
+can write over the memory its command line is listed from; the file is compared when the gate
+runs, not when the process read it; and a program is an interpreter by its file's name alone, so a
+copy of another program saved as `python3` passes that check and skips the open file check that
+follows it. The rule it lifts chooses the route and nothing else, so what
 such a construction gains is a merge that is still green, level with its base and pinned to the
 commit that was judged, made without the tool's own waiting and its check afterwards.
 
