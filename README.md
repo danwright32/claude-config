@@ -3802,13 +3802,26 @@ every gate but the merge gates, and the force push gate, the no verify gate, the
 the database ask, the payload write gate and the stacked branch delete gate each passed the
 command behind them. The merge gates no longer ask for the reading: it is the one every caller
 gets, from the same code and with no second list of words. The count of `repeat` is not read, so
-a command behind `repeat 0`, which zsh runs no times, is judged as one that runs. Each of those
-gates is held to a call behind each entry of `FORMS_IN_FRONT` in `lib/shell-feed-shapes.py`
-(`coproc`, and `repeat` bare, with braces and with a modifier), run under a real zsh, and the
+a command behind `repeat 0`, which zsh runs no times, is judged as one that runs, and zsh reads no
+option of `repeat`, so a count that starts with a minus (`repeat -1+2 cmd`) is the count. Each
+of those gates is held to a call behind each entry of `FORMS_IN_FRONT` in
+`lib/shell-feed-shapes.py` (`coproc`, and `repeat` bare, with braces, with a modifier and with
+such a count), run under a real zsh, and the
 suites of the force push gate, the no verify gate, the worktree gate, the database ask and the
 stacked branch delete gate hold `repeat 0` and the heads of a short `for` and a short test as
 rows of their own. A gate that judges a push by the commit it sends (tests, style, scope) reads
 a push behind these forms through `lib/push-scope.sh`, which test-merge-push-route.sh holds.
+
+The same reading starts a command at a brace zsh opens or ends a group with in the middle of a
+line (`{ true } always { gh pr merge 7 }`). A brace standing behind a command's name is that
+command's word to bash, and a `{` there is to zsh too: `{ git commit -m { --no-verify; }` runs
+the commit with a message of `{` in both, and `bash -c '{ git commit -m } --no-verify; }'` runs
+it with a message of `}`. Cut alone, such a line left the flag out of the command it belongs to.
+So where the reading starts a command at a brace behind a command's name, the command as typed
+is a record too, after the others (`commands()`'s `wholes`, added by the record builder), and a
+gate judges both. The calls of `BRACE_WORDS` in `lib/shell-feed-shapes.py` hold the worktree
+gate, the no verify gate, the force push gate, the database ask and the stacked branch delete
+gate to it under a real bash and zsh.
 
 One caller asks for these words as the command's name, in its own call (`--modifiers=name` among
 the reader's first arguments, or `MODIFIERS_NAME` set on the module before it loads): the Slack

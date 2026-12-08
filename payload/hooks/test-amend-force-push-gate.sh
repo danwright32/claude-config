@@ -154,6 +154,14 @@ agent_refused "#4597 push --force behind a short test" 'if [[ -n x ]] git push -
 agent_refused "#4597 commit --amend behind repeat after a cd" 'cd /tmp/repo && repeat 1 git commit --amend --no-edit'
 agent_refused "#4597 commit --amend in a string a shell behind coproc runs" "coproc bash -c 'git commit --amend --no-edit'"
 agent_refused "#4597 commit --amend in a string eval behind repeat runs" "repeat 1 eval 'git commit --amend --no-edit'"
+agent_refused "#4597 push --force behind repeat and a count that starts with a minus" 'repeat -1+2 git push --force origin main'
+# A brace standing as a word behind a command's name opens and closes no group: bash and zsh hand
+# a { there to the command, and bash hands it a } too, so the flag after it is that command's.
+agent_refused "#4597 push --force behind a { that is an option's value, in a group" '{ git push -o { --force origin main; }'
+agent_refused "#4597 push --force behind a } that is an option's value, in a group" '{ git push -o } --force origin main; }'
+agent_refused "#4597 push --force behind a } that is an option's value, in a string bash runs" "bash -c '{ git push -o } --force origin main; }'"
+agent_refused "#4597 commit --amend behind a { that is the message, in a group" '{ git commit -m { --amend; }'
+agent_refused "#4597 push --force in the part of a group zsh always runs" '{ true } always { git push --force origin main }'
 
 # ---------------------------------------------------------------------------------------------
 echo "a subagent's plain commit and push go through, and so does a mention of the flags"
@@ -183,6 +191,7 @@ agent_allowed "#4597 a plain push behind repeat" 'repeat 2 git push origin featu
 agent_allowed "#4597 a plain push behind the head of a short for" 'for x (1) git push origin feature'
 agent_allowed "#4597 an echo of a force push behind repeat" 'repeat 3 echo "never git push --force"'
 agent_allowed "#4597 an echo of a force push behind coproc" 'coproc echo "never git push --force"'
+agent_allowed "#4597 a plain push whose option's value is a {, in a group" '{ git push -o { origin feature; }'
 
 # ---------------------------------------------------------------------------------------------
 echo "the main session is not judged"

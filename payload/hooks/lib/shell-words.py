@@ -1027,7 +1027,7 @@ def heredoc_close(s, j, word, strip_tabs, quoted, line_break="\n"):
         pos = m.end()
 
 
-def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, unsure=None, joined=None, lines=None, typed=False, reread=None):
+def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, unsure=None, joined=None, lines=None, typed=False, reread=None, wholes=None):
     """Every simple command in s, in the order the shell finishes reading them, as (dir, text).
 
     reread, when a list, is given the text another shell may read differently from this one
@@ -1147,6 +1147,14 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
     what ended it: ";" (a `;` or a line break), "&&", "||", "|" (a pipe, `|&` too), "&" (sent to
     the background), "#" (a comment), ")" (its subshell or substitution closing), "\\n" (the line
     a heredoc opens on), "case" (the text before a case pattern, its head, ended where the pattern starts) or "end".
+
+    wholes, a list, is given (cwd, text) for each command the reading started a second command
+    inside of at a brace standing behind that command's name (claude-config#4597): the command as
+    typed, from its start to the separator that ends it. zsh ends a group at a } there and opens
+    one at a { there inside a group, which is the reading the result holds; bash hands the
+    command both as words, and zsh a { where no group is open, so the words behind the brace are
+    that command's too. The result and parts are the same whether or not it is asked for, and a
+    reading not asked for it keeps what it found for the record builder (_wholes_of).
     So a caller can read a command's text as one word for each substitution in it, whose own
     commands it is given separately, and know which shell each command
     runs in, a pipeline's members and a backgrounded command each running in one of their own
@@ -1155,6 +1163,7 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
     n = len(s)
     line_break = "\n" if typed or "\n" in s else "; "
     out, pending = [], []
+    kept = [] if wholes is None else wholes
     frames = [{"k": "top", "start": 0, "cwd": cwd, "old": None, "id": 0, "inner": [], "openers": []}]
     ids = [0]
     # The unquoted heredoc bodies being read, innermost last: each is also a frame, kind "hd", that
@@ -1262,7 +1271,18 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
         f["cases"][-1] = "body"
         f["start"] = at + 1
 
-    def cut(f, end, how):
+    def keep_whole(f, before):
+        """A brace is about to start a command inside the one f holds: where it stands behind
+        that command's name, or where that cannot be read, the command as typed is kept for
+        wholes from here to the separator that ends it."""
+        if "whole" not in f and _zsh_name_before(before) != "":
+            f["whole"] = (f["start"], f["cwd"])
+
+    def cut(f, end, how, at_brace=False):
+        if not at_brace and "whole" in f:
+            at, was_in = f.pop("whole")
+            if s[at:end].strip():
+                kept.append((was_in, s[at:end]))
         note_case(f, end)
         text = s[f["start"]:end]
         if not text.strip():
@@ -1531,12 +1551,14 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
                 elif (not _zsh_argument(before, f.get("groups", 0)) if alone
                       else _zsh_starts_command(before)):
                     f["groups"] = f.get("groups", 0) + 1
-                    cut(f, i, ";")
+                    keep_whole(f, before)
+                    cut(f, i, ";", True)
                     f["start"] = i
             elif alone and f.get("groups", 0):
                 f["groups"] -= 1
                 if before.strip():
-                    cut(f, i, ";")
+                    keep_whole(f, before)
+                    cut(f, i, ";", True)
                     f["start"] = i
         if s.startswith("<<<", i):
             i += 3
@@ -1691,7 +1713,36 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
     if lines is not None and pending and line_break == "\n":
         lines.append(("end", n, [at for _, _, _, _, at, _ in pending]))
     cut(frames[0], n, "end")
+    if kept is not wholes:
+        _LAST_WHOLES[0] = ((s, cwd, typed), tuple(kept))
     return out
+
+
+# What the last reading that was not asked for wholes found of them, and of which text: the
+# record builder calls commands() by its name, which a caller may have put a function of its own
+# in front of (one that remembers readings, one that asks for unsure), so it is handed nothing
+# that function does not know, and reads the wholes of the text it just read from here. One
+# entry, replaced whole, so a reader on another thread never pairs one text with another's.
+_LAST_WHOLES = [(None, ())]
+_commands_read = commands
+
+
+def _wholes_of(s, cwd):
+    """The wholes of commands(s, cwd), which the caller has just run: what that reading kept, or,
+    where the function in front of commands() answered without a reading (a remembered answer),
+    a reading of its own for a text that holds a brace."""
+    if not ZSH_PAST:
+        return []
+    read, kept = _LAST_WHOLES[0]
+    if read == (s, cwd, False):
+        return list(kept)
+    found = []
+    if "{" in s or "}" in s:
+        try:
+            _commands_read(s, cwd, wholes=found)
+        except Unreadable:
+            return []
+    return found
 
 
 def command_words(text):
@@ -2581,6 +2632,10 @@ def past_runners(rest, passed=None, unread=None):
             opt, after_opt = first_word(s)
             if opt is None:
                 return rest, assigns
+            if w.split("/")[-1] == "repeat":
+                # zsh reads no option of repeat's: the word after it is the count whatever it
+                # starts with, so `repeat -1+2 cmd` runs cmd once.
+                break
             if opt == "--":
                 s = after_opt
                 break
@@ -3968,8 +4023,9 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True):
     for a caller whose own reading does not look behind that word."""
     try:
         cut, crude = commands(s, cwd), False
+        wholes = _wholes_of(s, cwd)
     except Unreadable:
-        cut, crude = crude_commands(s, cwd), True
+        cut, crude, wholes = crude_commands(s, cwd), True, []
     # What each command is handed, asked only of a line that hands a shell or a script file
     # something, and never of a line only the crude cut can read, which says so already. The
     # line is read plainly first and where each command is (with any heredoc bodies) only once
@@ -3978,7 +4034,11 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True):
     # afresh (claude-config#4497).
     fed, cut_whole = None, not crude
     out = []
-    for nth, (d, t) in enumerate(cut):
+    # A command the reading cut at a brace standing behind its name is a record as typed too,
+    # after the others (commands()'s wholes), so the words behind the brace are judged as that
+    # command's as well as the start of one of their own. What the line hands it some other way
+    # than as a string is read with the records it was cut into, so nth is None for it.
+    for nth, (d, t) in list(enumerate(cut)) + [(None, whole) for whole in wholes]:
         if fields:
             rest, assigns, field = program_field(t)
         else:
@@ -4026,7 +4086,7 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True):
                 inner, _ = _records(found_script[1], d, depth + 1, scripts, fields, feed=feed)
                 if not inner:
                     del scripts[at]
-        if string is None and cut_whole and (wrapper in SHELLS or wrapper in ("source", "direct")) \
+        if string is None and cut_whole and nth is not None and (wrapper in SHELLS or wrapper in ("source", "direct")) \
                 and (feed is True or (feed == "builtin" and _behind_builtin(rest))):
             # Its commands, never its reason: the record keeps the reason it has below. A text
             # only the crude cut can read is in no record's text, so the reading says so itself,

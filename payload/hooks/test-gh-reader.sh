@@ -147,6 +147,23 @@ check_eq "#4597 a group in braces behind a short for is a command of its own" "|
 # it; a cd behind coproc runs in a shell of its own and moves none.
 check_eq "#4597 a cd behind repeat moves the commands after it" "|repeat 1 cd /x ;/x| $G push;" "$(where "repeat 1 cd /x && $G push")"
 check_eq "#4597 a cd behind coproc moves none" "|coproc cd /x ;| $G push;" "$(where "coproc cd /x && $G push")"
+# zsh reads no option of repeat's, so a count that starts with a minus is the count.
+check_eq "#4597 a count that starts with a minus is the count" "$G|push||--force,origin,main" "$(reading "repeat -1+2 $G push --force origin main")"
+check_eq "#4597 a count that starts with two minuses is the count" "gh|pr|merge|7" "$(reading 'repeat --n gh pr merge 7')"
+check_eq "#4597 a cd behind repeat and such a count moves the commands after it" "|repeat -1+2 cd /x ;/x| $G push;" "$(where "repeat -1+2 cd /x && $G push")"
+# A brace standing as a word behind a command's name is that command's word to bash, and a { there
+# is to zsh as well, so where the reading starts a command at such a brace the command as it was
+# typed is a record too, after the others.
+texts(){ printf '%s' "$1" | python3 -B "$SW" "${2:-read}" ${2:+read} | python3 -c '
+import sys
+print("|".join(rec.split("\x1c")[1].strip() for rec in sys.stdin.read().split("\x1e") if rec), end="")'; }
+check_eq "#4597 a { behind a command's name in a group: the command as typed is a record too" "{ $G commit -m|{ -x|}|{ $G commit -m { -x" "$(texts "{ $G commit -m { -x; }")"
+check_eq "#4597 a } behind a command's name in a group: the command as typed is a record too" "{ $G commit -m|} -x|}|{ $G commit -m } -x" "$(texts "{ $G commit -m } -x; }")"
+check_eq "#4597 and so it is in a string a shell is handed" "bash -c '{ $G commit -m } -x; }'|{ $G commit -m|} -x|}|{ $G commit -m } -x" "$(texts "bash -c '{ $G commit -m } -x; }'")"
+check_eq "#4597 a group zsh ends in the middle of a line is still cut there" "{ true|} always|{ gh pr merge 7|}|{ true } always { gh pr merge 7 }" "$(texts '{ true } always { gh pr merge 7 }')"
+check_eq "#4597 control: a group whose braces stand where a command starts adds no record" "{ echo a|}" "$(texts '{ echo a; }')"
+check_eq "#4597 control: a group behind a short test adds no record" "if [[ -n x ]]|{ echo a|}" "$(texts 'if [[ -n x ]] { echo a; }')"
+check_eq "#4597 control: asked for as names, a brace cuts nothing and adds no record" "{ $G commit -m { -x|}" "$(texts "{ $G commit -m { -x; }" --modifiers=name)"
 # A caller that judges these words itself is answered with them as the command's name, by the
 # asking it already makes for the modifiers.
 check_eq "#4597 asked for as names, coproc is the command's name" "" "$(named "coproc $G push --force")"

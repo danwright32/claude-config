@@ -38,7 +38,7 @@ sfs_setup
 echo "the generator: the same calls every time, and as many as its parts make"
 # Feeders, launches, calls with no shell named, and calls in all. A part added or removed changes
 # this line on purpose, in the commit that does it.
-EXPECTED_COUNTS="32 20 22 662"
+EXPECTED_COUNTS="32 20 23 663"
 got="$(python3 -B "$SFS_ENGINE" count 2>&1)"
 if [ "$got" = "$EXPECTED_COUNTS" ]; then check "the parts make the calls expected" ok
 else check "the parts make the calls expected" "count printed [$got], expected [$EXPECTED_COUNTS]"; fi
@@ -82,7 +82,8 @@ for want in \
   "coproc git worktree add /tmp/x -b y; wait" \
   "repeat 1 git worktree add /tmp/x -b y" \
   "repeat 2 { git worktree add /tmp/x -b y }" \
-  "repeat 1 noglob git worktree add /tmp/x -b y"; do
+  "repeat 1 noglob git worktree add /tmp/x -b y" \
+  "repeat -1+2 git worktree add /tmp/x -b y"; do
   if grep -qxF -- "\"$want\"" "$WORK/list-calls"; then check "the list holds the command typed behind one of zsh's forms" ok
   else check "the list holds the command typed behind one of zsh's forms" "not found: $want"; fi
 done
