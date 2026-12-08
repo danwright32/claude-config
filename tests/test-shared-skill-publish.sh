@@ -404,15 +404,18 @@ check "a target file that is not owner/name is a failure naming the file" \
 # ==== two publishes never overlap: a second run waits its turn, then publishes main as it is then ====
 # Two receives (the watch daemon's and a manual sync) can start the publisher at once. They would
 # share one working copy and one record, and the first built from the main it read when it started.
-hold_lock(){   # $1 = lock file, $2 = file written once it is held. Holds until killed, at most 1200 s.
-  python3 -c 'import fcntl, signal, sys
+# The holder is started by a subshell that ends at once, so it is never this script's child; its
+# pid is kept in a file, and it is killed by that pid here and on the way out.
+hold_lock(){   # $1 = lock file, $2 = file written once it is held, $3 = pid file. Holds until killed, at most 1200 s.
+  ( python3 -c 'import fcntl, signal, sys
 signal.alarm(1200)
 f = open(sys.argv[1], "a"); fcntl.flock(f, fcntl.LOCK_EX); open(sys.argv[2], "w").close()
-signal.pause()' "$1" "$2" >/dev/null 2>&1 &
-  BACKGROUND="$BACKGROUND $!"
+signal.pause()' "$1" "$2" </dev/null >/dev/null 2>&1 & printf '%s\n' "$!" > "$3" ) </dev/null >/dev/null 2>&1
+  holder="$(cat "$3")"
+  BACKGROUND="$BACKGROUND $holder"
 }
 cfg_l="$(make_config mac-l)"; shared_l="$(make_shared shared-l)"; st_l="$WORK/state-l"; mkdir -p "$st_l"
-hold_lock "$st_l/publish.lock" "$WORK/lock-held-a"; holder=$!
+hold_lock "$st_l/publish.lock" "$WORK/lock-held-a" "$WORK/holder-a.pid"
 hang_wait '[ -e "$WORK/lock-held-a" ]'
 check "lock: the test's holder took the lock" test -e "$WORK/lock-held-a"
 ( SHARED_SKILL_LOCK_WAITING="$WORK/waiting-a" publish "$cfg_l" "$st_l" "$shared_l" > "$WORK/out-a" 2>&1
@@ -421,7 +424,7 @@ waiter=$!; BACKGROUND="$BACKGROUND $waiter"
 hang_wait '[ -e "$WORK/waiting-a" ]'
 check "lock held: the second run waits rather than leaving" test -e "$WORK/waiting-a" -a ! -e "$WORK/rc-a"
 commit_skill "$cfg_l" "Newer text landed while the publish waited."
-kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+kill "$holder" 2>/dev/null
 wait "$waiter" 2>/dev/null
 check "lock released: the waiting run publishes, and exits 0" \
   test "$(cat "$WORK/rc-a" 2>/dev/null)" = 0 -a "$(status_of "$st_l" outcome)" = ok
@@ -429,10 +432,10 @@ check "lock released: what it publishes is main as it is once it holds the lock"
   has "$(shared_file "$shared_l" "plugins/bigger-is-better/skills/bigger-is-better/SKILL.md")" "Newer text landed while the publish waited."
 [ "$(cat "$WORK/rc-a" 2>/dev/null)" = 0 ] || say_out "$(cat "$WORK/out-a" 2>/dev/null)"
 st_b="$WORK/state-lb"; mkdir -p "$st_b"
-hold_lock "$st_b/publish.lock" "$WORK/lock-held-b"; holder=$!
+hold_lock "$st_b/publish.lock" "$WORK/lock-held-b" "$WORK/holder-b.pid"
 hang_wait '[ -e "$WORK/lock-held-b" ]'
 out="$(SHARED_SKILL_LOCK_SECONDS=1 publish "$cfg_l" "$st_b" "$shared_l")"; rc=$?
-kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+kill "$holder" 2>/dev/null
 check "lock never released: the run gives up, recorded as failed, and exits 1" \
   test "$rc" -eq 1 -a "$(status_of "$st_b" outcome)" = failed
 check "lock never released: the reason says another publish held the lock, and for how long" \
