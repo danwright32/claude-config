@@ -3149,16 +3149,19 @@ to, so none of those calls says merge. Three readings close that:
   folder, or the one a `cd` in the command moved to. A command that names a merge anywhere and
   sends a document from a file is refused without the file being read, as it was before.
 - Standard input, in the guard only: a typed command's standard input is not there to read. For a
-  `gh api` call that names graphql, the guard keeps standard input in a file only this user reads,
-  hands the gates the call with that file in its place, removes the file, and gh then reads the
-  same bytes. Input it cannot keep is refused. No other call's standard input is read.
+  `gh api` call whose address may be GraphQL's (`mfw_names_graphql`, below), the guard keeps
+  standard input in a file only this user reads, hands the gates the call with that file in its
+  place, removes the file, and gh then reads the same bytes. Input it cannot keep is refused. No
+  other call's standard input is read or copied, a body sent to `repos/{owner}/{repo}/issues`
+  included.
 - A gh alias, in the guard only. A first word that is not one of gh's own commands is asked of
   `work_names_publish_gate.py --alias`, the one reader of `gh alias list`, and the alias is judged
   as the command it runs: gh and its words for a plain alias, `sh -c` with its text and arguments
   for a shell alias. When the aliases cannot be read, such a word is refused, since it may be an
-  alias that merges. A plain alias that sends GraphQL what is on standard input is refused, in
-  each spelling the guard reads as standard input in a call's own words. An alias written behind
-  a flag is not read here: the work names judge refuses one whatever it runs.
+  alias that merges. A plain alias that may send GraphQL what is on standard input (it reads
+  standard input, and its address may be GraphQL's by the same test) is refused, in each spelling
+  the guard reads as standard input in a call's own words. An alias written behind a flag is not
+  read here: the work names judge refuses one whatever it runs.
 
 What a `gh api` call does is read from the address gh requests, never from one spelling of it
 (claude-config#4599). gh sends the bare word `graphql` to the host's GraphQL address, requests an
@@ -3180,14 +3183,27 @@ is unplaced, and a call sent there is refused when it names a merge: a merge mut
 anywhere in a field or in a file it sends, or a merge endpoint by any method but GET. The refusal
 names the address gh would request. A merge endpoint written plainly in a whole address that is
 not `https://api.github.com/...` gets the refusal it got before, as an endpoint whose repository
-cannot be read. A call sent to an unplaced address that names no merge passes. The filters in
-front of the reader (`mfw_names_graphql` in `lib/merge-first-words.sh`, `mt__gh_may_send_document`
-in `lib/merge-target.sh`, and the fallback in `bin/gh`) send on a call that names a file and
-spells the address in any capitals, with an escape or with any placeholder gh fills in
-(`{owner}`, `{repo}`, `{branch}` and their `:name` forms). The three are written by hand, the
-fallback because it has to work when the library does not load, and `test-merge-target.sh` reads
-the placeholders from the reader's own pattern (`FILLED`) and fails when one of them leaves a
-placeholder out. An address still escaped after eight rounds of undoing escapes is unplaced too.
+cannot be read. A call sent to an unplaced address that names no merge passes. The filter in
+front of the reader has one definition, `mfw_names_graphql` in `lib/merge-first-words.sh`, which
+says from a command's text whether an address in it may be GraphQL's: the word in any capitals,
+an escape anywhere, or a placeholder gh fills in (`{owner}`, `{repo}`, `{branch}` and their
+`:name` forms) that may be the last segment of the address, the one the reader places. A
+placeholder is read as inside a path that goes on only when a slash and the start of another
+segment follow it and no `..` comes after it, so `repos/{owner}/{repo}/issues/7/comments` is not
+sent on, and `{repo}`, `orgs/{owner}`, `gra{branch}` and `x/{repo}/y/..` are. The text is not cut
+into words, so the filter does not read what stands before a placeholder:
+`repos/{owner}/{repo}` at the end of an address is sent on too, and the reader then places it as
+the repository it is. The gates' first filter (`mfw_may_merge`) and `mt__gh_may_send_document`
+in `lib/merge-target.sh` ask it of a call that names a file, and the guard asks it before it
+keeps standard input and before it refuses an alias that reads standard input. Where
+`lib/merge-first-words.sh` does not load, `mt__gh_may_send_document` reads on every call that
+names a file, and the guard's fallback in `bin/gh`, which asks that file first, falls to a
+pattern written by hand that holds every placeholder wherever it stands. `test-merge-target.sh`
+builds addresses from each placeholder in the reader's own pattern (`FILLED`), has the reader
+place each one (`api_address`), and fails when the filter does not send on an address the reader
+may place at a GraphQL or a merge endpoint, when it sends on an ordinary path, or when the
+pattern in `bin/gh` leaves a placeholder out. An address still escaped after eight rounds of
+undoing escapes is unplaced too.
 `lib/merge-gates.sh` does not load beside a `lib/merge-first-words.sh` that lacks
 `mfw_names_graphql` (an install caught half way), so the guard refuses a merge, and a document
 sent to GraphQL from a file or standard input, as it does when the library is gone.

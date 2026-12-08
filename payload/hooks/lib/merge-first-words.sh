@@ -36,13 +36,34 @@ _MFW_LIB="${BASH_SOURCE[0]%/*}"; [ "$_MFW_LIB" != "${BASH_SOURCE[0]}" ] || _MFW_
 # Whether a text may name a GraphQL address without spelling graphql as written
 # (claude-config#4599): gh requests the address in any capitals, with an escape in it, or with the
 # checkout's owner, repository or branch filled in for a placeholder, and what stands there is the
-# reader's to place. mt__gh_may_send_document in lib/merge-target.sh and the fallback in bin/gh
-# test the same words, and test-merge-target.sh fails when one of the three leaves out a
-# placeholder lib/merge-selector.py fills in (FILLED).
+# reader's to place. This is the one definition: mt__gh_may_send_document in lib/merge-target.sh
+# and the guard on gh ask it, and test-merge-target.sh holds it to the reader's own placing of
+# each address (api_address in lib/merge-selector.py).
+#
+# A placeholder may be the word only in the last segment of the address, which is the one the
+# reader places. It is read as inside a path that goes on only when a slash and the start of
+# another segment follow it and no `..` comes after it: a dot segment takes away the segments
+# before it, and a loose reading drops a segment that is empty or blank. Anything else after it
+# (the end of a word, a query, a backslash, more of the same segment) leaves it the last. The
+# text is not cut into words, so what stands before a placeholder is not read, and
+# repos/{owner}/{repo} at the end of an address is sent on for the reader to place. gh takes
+# :owner, :repo and :branch as a placeholder only where no letter, digit or underscore follows,
+# and those are written out one by one because a range can hold other letters under a locale.
 mfw_names_graphql() {   # $1 = a payload, or a call's words
+  local mark word
   case "$1" in
-    *[Gg][Rr][Aa][Pp][Hh][Qq][Ll]*|*%[0-9A-Fa-f][0-9A-Fa-f]*|*"{owner}"*|*"{repo}"*|*"{branch}"*|*:owner*|*:repo*|*:branch*) return 0 ;;
+    *[Gg][Rr][Aa][Pp][Hh][Qq][Ll]*|*%[0-9A-Fa-f][0-9A-Fa-f]*) return 0 ;;
+    *"{owner}"*|*"{repo}"*|*"{branch}"*|*:owner*|*:repo*|*:branch*) ;;
+    *) return 1 ;;
   esac
+  for mark in '{owner}' '{repo}' '{branch}' ':owner' ':repo' ':branch'; do
+    word=""
+    case "$mark" in :*) word='abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_' ;; esac
+    # shellcheck disable=SC2254 # $word is the inside of a bracket by design
+    case "$1" in
+      *"$mark"|*"$mark"/|*"$mark"[!/$word]*|*"$mark"/[!-A-Za-z0-9_{:]*|*"$mark"*..*) return 0 ;;
+    esac
+  done
   return 1
 }
 

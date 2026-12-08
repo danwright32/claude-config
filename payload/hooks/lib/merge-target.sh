@@ -512,19 +512,20 @@ mt__might_merge() {  # $1 = command or payload
 # The address need not spell graphql as written (claude-config#4599): gh requests it in any
 # capitals, with an escape in it, or with the checkout's owner, repository or branch filled in for
 # a placeholder, and what stands at such an address is the reader's to place. So each of those is
-# read on too. The same words are tested by mfw_names_graphql in lib/merge-first-words.sh, for the
-# gates' first filter and the guard on gh, and by the guard's own fallback in bin/gh. This file
-# loads without that one, so the words are written here too, and test-merge-target.sh fails when
-# one of the three leaves out a placeholder lib/merge-selector.py fills in (FILLED).
+# read on too. Which text may name such an address has one definition, mfw_names_graphql in
+# lib/merge-first-words.sh, which the gates' first filter and the guard on gh ask as well. This
+# file loads without that one, so it is loaded here where no caller has loaded it. With it not
+# loadable nothing says which addresses may be GraphQL's, so every command naming a file is read
+# on, which costs a read and refuses nothing the reader would not.
 MT__DOC_OFF=""
 mt__gh_may_send_document() {  # $1 = command
   [ -n "$MT_SESSION_DIR" ] && [ -z "$MT__DOC_OFF" ] || return 1
-  case "$1" in
-    *[Gg][Rr][Aa][Pp][Hh][Qq][Ll]*|*%[0-9A-Fa-f][0-9A-Fa-f]*|*"{owner}"*|*"{repo}"*|*"{branch}"*|*:owner*|*:repo*|*:branch*) ;;
-    *) return 1 ;;
-  esac
-  case "$1" in *@*|*--input*) return 0 ;; esac
-  return 1
+  case "$1" in *@*|*--input*) ;; *) return 1 ;; esac
+  # shellcheck source=merge-first-words.sh
+  declare -F mfw_names_graphql >/dev/null \
+    || { . "$_MT_LIB/merge-first-words.sh" 2>/dev/null && declare -F mfw_names_graphql >/dev/null; } \
+    || return 0
+  mfw_names_graphql "$1"
 }
 
 # Keeps the session's directory a caller handed, and the hook payload where it handed one. What a

@@ -54,13 +54,23 @@ else
   mg_unread=0
   case "$*" in
     *merge*|*Merge*|*enqueuePullRequest*) mg_unread=1 ;;
-    # GraphQL's address in any spelling gh requests, as mfw_names_graphql in
-    # lib/merge-first-words.sh tests it, which may be the file that did not load.
-    *[Gg][Rr][Aa][Pp][Hh][Qq][Ll]*|*%[0-9A-Fa-f][0-9A-Fa-f]*|*"{owner}"*|*"{repo}"*|*"{branch}"*|*:owner*|*:repo*|*:branch*)
-      case "$*" in *@*|*--input*) mg_unread=1 ;; esac ;;
+    *@*|*--input*)
+      # Which addresses may be GraphQL's is mfw_names_graphql's to say, in
+      # lib/merge-first-words.sh, which loads without the library that did not. Where that is
+      # the file that did not load, or it holds no such function, nothing says: the last resort
+      # is the address in any spelling gh requests, with a placeholder wherever it stands.
+      # shellcheck source=../lib/merge-first-words.sh
+      if declare -F mfw_names_graphql >/dev/null \
+        || { . "$mg_bin/../lib/merge-first-words.sh" 2>/dev/null && declare -F mfw_names_graphql >/dev/null; }; then
+        if mfw_names_graphql "$*"; then mg_unread=1; fi
+      else
+        case "$*" in
+          *[Gg][Rr][Aa][Pp][Hh][Qq][Ll]*|*%[0-9A-Fa-f][0-9A-Fa-f]*|*"{owner}"*|*"{repo}"*|*"{branch}"*|*:owner*|*:repo*|*:branch*) mg_unread=1 ;;
+        esac
+      fi ;;
   esac
   if [ "$mg_unread" -eq 1 ]; then
-    echo "gh: this call was not sent to GitHub. The guard on gh ($here/gh) could not load $here/../lib/merge-gates.sh, or lib/merge-first-words.sh beneath it, which says whether a call merges a pull request and asks the merge gates about one that does, so this call, which names a merge or sends GraphQL a document from a file or from standard input, was judged by nothing. Reinstall the hooks with claude-sync pull." >&2
+    echo "gh: this call was not sent to GitHub. The guard on gh ($here/gh) could not load $here/../lib/merge-gates.sh, or lib/merge-first-words.sh beneath it, which says whether a call merges a pull request and asks the merge gates about one that does, so this call, which names a merge or may send GraphQL a document from a file or from standard input, was judged by nothing. Reinstall the hooks with claude-sync pull." >&2
     exit 1
   fi
 fi

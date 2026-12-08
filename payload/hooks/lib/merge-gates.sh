@@ -235,12 +235,14 @@ mg__alias() {  # gh's arguments
   return 1
 }
 
-# Does this call send GitHub's GraphQL address what it reads on standard input (--input -, or a
+# May this call send GitHub's GraphQL address what it reads on standard input (--input -, or a
 # field of =@-)? Only such a call has its standard input read here: a document on it names no
 # merge in the call's words and may hold one. Any other call's standard input is left alone.
 # The alias reader answers for the same spellings in an alias's words (alias_word_reads_stdin in
 # work_names_publish_gate.py), and test-gh-merge-gates.sh asks it about each one written here.
-# The address is any spelling that may name a GraphQL one (mfw_names_graphql, claude-config#4599).
+# The address is any spelling that may name a GraphQL one (mfw_names_graphql, claude-config#4599),
+# which a placeholder inside a path that goes on is not: a body for repos/{owner}/{repo}/issues
+# is left on standard input, however large it is.
 mg__sends_stdin() {  # gh's arguments
   local a api=0 reads=0
   mfw_names_graphql " $* " || return 1
@@ -264,7 +266,7 @@ mg__keep_stdin() {
     cat > "$MG_STDIN" && return 0
     rm -f "$MG_STDIN"; MG_STDIN=""; trap - EXIT
   fi
-  mg__refuse_unread "This call sends GitHub's GraphQL address what it reads on standard input, and the guard on gh could not keep standard input in a file under ${TMPDIR:-/tmp} to read it, so whether it merges a pull request was not read. Standard input nothing read is not a call with nothing on it."
+  mg__refuse_unread "This call may send GitHub's GraphQL address what it reads on standard input, and the guard on gh could not keep standard input in a file under ${TMPDIR:-/tmp} to read it, so whether it merges a pull request was not read. Standard input nothing read is not a call with nothing on it."
   return 1
 }
 
@@ -295,7 +297,7 @@ mg__judge() {  # gh's arguments
     MG_SHOWN="$MG_SHOWN, which is the gh alias $MG_ALIAS and runs: $MG_ALIAS_TEXT"
     mfw_may_merge "$MG_TEXT" || return 0
     if [ "$MG_ALIAS_STDIN" = stdin ] && mfw_names_graphql "$MG_ALIAS_TEXT"; then
-      mg__refuse_unread "gh $1 is the gh alias $MG_ALIAS, which sends GitHub's GraphQL address what it reads on standard input ($MG_ALIAS_TEXT). The guard on gh does not read standard input through an alias, so whether this call merges a pull request cannot be told. Run the call the alias stands for itself."
+      mg__refuse_unread "gh $1 is the gh alias $MG_ALIAS, which may send GitHub's GraphQL address what it reads on standard input ($MG_ALIAS_TEXT). The guard on gh does not read standard input through an alias, so whether this call merges a pull request cannot be told. Run the call the alias stands for itself."
       return 1
     fi
   else

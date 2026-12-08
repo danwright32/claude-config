@@ -2327,26 +2327,105 @@ for a in "'{repo}'" "'{owner}'" ":repo" ":owner"; do
   doc_passes "gh api $a --input look.json" "#4599 a request body that only reads, sent to an address that is the placeholder [$bare]"
 done
 doc_passes "gh api 'repos/{owner}/{repo}/issues/7/comments' -F body=@land.graphql" "#4599 control: a file that names the mutation, sent to the checkout's repository where no GraphQL endpoint stands"
-# The filters in front of the reader are written by hand in three files, and each must send on
-# every placeholder the reader fills in (FILLED in lib/merge-selector.py), or an address the
-# reader would refuse never reaches it.
+# One filter stands in front of the reader for a document in a file: mfw_names_graphql in
+# lib/merge-first-words.sh, which mt__gh_may_send_document asks too. It answers from a command's
+# text, so it is held here to the reader's own placing of each address (api_address in
+# lib/merge-selector.py): every address the reader may place at a GraphQL or a merge endpoint is
+# sent on, and a placeholder inside a path that goes on, which names the checkout's repository
+# and no endpoint, is not.
+# shellcheck source=lib/merge-first-words.sh
+. "$HOOK_DIR/lib/merge-first-words.sh"
+if declare -F mfw_names_graphql >/dev/null && declare -F mfw_may_merge >/dev/null; then pass
+else fail "#4599 control: lib/merge-first-words.sh did not load with mfw_names_graphql, so the rows below ask nothing"; fi
 filled_names="$(sed -n 's/^FILLED = re\.compile(r":(?:\([a-z|]*\))\\b|\\{(?:\([a-z|]*\))\\}")$/\1 \2/p' "$HOOK_DIR/lib/merge-selector.py")"
 n_filled=0
+MT_SESSION_DIR="$DOCS"
 if [ -n "$filled_names" ] && [ "${filled_names% *}" = "${filled_names#* }" ]; then
   for name in $(printf '%s' "${filled_names% *}" | tr '|' ' '); do
     n_filled=$((n_filled + 1))
-    for f in lib/merge-first-words.sh lib/merge-target.sh bin/gh; do
-      n_lines="$(grep -c -F '*[Gg][Rr][Aa][Pp][Hh][Qq][Ll]*' "$HOOK_DIR/$f")"
-      line="$(grep -F '*[Gg][Rr][Aa][Pp][Hh][Qq][Ll]*' "$HOOK_DIR/$f")"
-      case "$n_lines|$line" in
-        1\|*"*\"{$name}\"*"*"*:$name*"*) pass ;;
-        *) fail "#4599 the filter in $f does not send on the placeholder [$name] in both its forms, which lib/merge-selector.py fills in ($n_lines lines hold the filter): $line" ;;
-      esac
+    for form in "{$name}" ":$name"; do
+      if mfw_names_graphql "gh api $form --input body.json"; then pass; else fail "#4599 mfw_names_graphql does not send on an address that is the placeholder [$form], which lib/merge-selector.py fills in"; fi
+      if mt__gh_may_send_document "gh api $form --input body.json"; then pass; else fail "#4599 mt__gh_may_send_document does not read on a file sent to an address that is the placeholder [$form], which lib/merge-selector.py fills in"; fi
     done
+    # The guard's last resort, for when the file holding the filter did not load, is written by
+    # hand in bin/gh and is asked nothing here, so its words are read.
+    n_lines="$(grep -c -F '*[Gg][Rr][Aa][Pp][Hh][Qq][Ll]*' "$HOOK_DIR/bin/gh")"
+    line="$(grep -F '*[Gg][Rr][Aa][Pp][Hh][Qq][Ll]*' "$HOOK_DIR/bin/gh")"
+    case "$n_lines|$line" in
+      1\|*"*\"{$name}\"*"*"*:$name*"*) pass ;;
+      *) fail "#4599 the last resort in bin/gh does not hold the placeholder [$name] in both its forms, which lib/merge-selector.py fills in ($n_lines lines hold it): $line" ;;
+    esac
   done
 fi
 # The control: a pattern that read as no names would agree with any filter at all.
 if [ "$n_filled" -ge 3 ]; then pass; else fail "#4599 the placeholders lib/merge-selector.py fills in read as $n_filled names: [$filled_names]"; fi
+# The addresses are built from each placeholder with what may stand before and after it, as
+# written and as a loose reading undoes it, and the reader places each one. The reader prints its
+# own answer as it loads, so the rows go to a file.
+cat > "$DOCS/addresses.py" <<'PY'
+import importlib.util
+import itertools
+import sys
+
+spec = importlib.util.spec_from_file_location("merge_selector", sys.argv[1])
+reader = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(reader)
+
+marks = [form % name for name in sys.argv[3].split("|") for form in ("{%s}", ":%s")]
+front = ["", "/", "repos/", "repos/acme/", "repos/{owner}/", "repos/:owner/", "orgs/", "x/", "gra", "x",
+         "https://api.github.com/", "https://", "repos/acme/widget/pulls/7/", "//", "./", "a/../"]
+back = ["", "/", "/issues", "/issues/7/comments", "/..", "/x/..", "/x/../..", "/x/ ..", "/.", "/./x",
+        "?x=1", "#x", "/x?y=..", "x", "ql", ".git", "\\x", "\\..", "/x\\..", "/ ", "/ /x", "//x",
+        "/{repo}", "/:repo", "/{repo}/pulls", "/x/y/../..", "/x/y/..", "/-x", "/_x", "/7", "s", "_x",
+        "/{branch}", "/{x}", "/:x", "/x/\u00a0.."]
+spelled = ["graphql", "/graphql", "GRAPHQL", "Graphql", "graphql/", "graphql;x", "graphql.json",
+           "https://api.github.com/graphql", "https://ghe.example.invalid/api/graphql", "%67raphql",
+           "gra%70hql", "x/%2e%2e/graphql", "x/%2E%2E/%67raphql", "%2567raphql", "api/v3/../graphql"]
+ordinary = ["repos/{owner}/{repo}/issues/7/comments", "repos/:owner/:repo/issues/7/comments",
+            "/repos/{owner}/{repo}/pulls?state=open", "repos/{owner}/{repo}/contents/README.md",
+            "repos/{owner}/{repo}/git/refs/heads/main", "repos/acme/widget/branches/{branch}/protection",
+            "repos/{owner}/{repo}/branches/:branch/protection", "orgs/{owner}/repos",
+            "repos/{owner}/{repo}/issues/7/comments?per_page=100", "repos/acme/widget/issues/7/comments"]
+
+with open(sys.argv[2], "w") as rows:
+    seen = set()
+    for kind, addresses in (("ordinary", ordinary), ("spelled", spelled),
+                            ("built", (f + m + b for f, m, b in itertools.product(front, marks, back)))):
+        for address in addresses:
+            if address in seen:
+                continue
+            seen.add(address)
+            where = reader.api_address(address, "")
+            rows.write("%s\t%s\t%s\t%s\n" % (kind, where["graphql"] or "-", where["merge"] or "-", address))
+PY
+n_may=0; n_not=0; n_ordinary=0
+if MT_CMD="" python3 "$DOCS/addresses.py" "$HOOK_DIR/lib/merge-selector.py" "$DOCS/addresses.tsv" "${filled_names% *}" >/dev/null 2>"$DOCS/addresses.err"; then
+  while IFS=$'\t' read -r kind in_graphql in_merge address; do
+    case "$kind|$in_graphql|$in_merge" in
+      ordinary\|-\|-)
+        n_ordinary=$((n_ordinary + 1))
+        if mfw_names_graphql " gh api $address --input - "; then fail "#4599 mfw_names_graphql sends on [$address], an ordinary path the reader places at no GraphQL or merge endpoint"; else pass; fi
+        if mt__gh_may_send_document "gh api '$address' -F body=@note.md"; then fail "#4599 mt__gh_may_send_document reads on a file sent to [$address], an ordinary path the reader places at no GraphQL or merge endpoint"; else pass; fi ;;
+      ordinary\|*)
+        fail "#4599 control: the reader places the ordinary path [$address] at an endpoint (graphql [$in_graphql], merge [$in_merge]), so it is no row of a path that names none" ;;
+      *\|-\|-) n_not=$((n_not + 1)) ;;
+      *)
+        n_may=$((n_may + 1))
+        if mfw_names_graphql " gh api $address --input - "; then pass; else fail "#4599 mfw_names_graphql does not send on [$address], which the reader may place at an endpoint (graphql [$in_graphql], merge [$in_merge])"; fi
+        if mt__gh_may_send_document "gh api '$address' --input body.json"; then pass; else fail "#4599 mt__gh_may_send_document does not read on a file sent to [$address], which the reader may place at an endpoint (graphql [$in_graphql], merge [$in_merge])"; fi ;;
+    esac
+  done < "$DOCS/addresses.tsv"
+else
+  fail "#4599 the reader could not be asked where each address leads: $(tail -1 "$DOCS/addresses.err")"
+fi
+# The control: rows that asked about few addresses, or of one kind only, would hold the filter to little.
+if [ "$n_may" -ge 500 ] && [ "$n_not" -ge 500 ] && [ "$n_ordinary" -ge 10 ]; then pass
+else fail "#4599 control: the reader placed $n_may addresses at an endpoint and $n_not at none, with $n_ordinary ordinary paths, so the rows above held the filter to few of them"; fi
+MT_SESSION_DIR=""
+# The gates' first filter reads the whole payload, and answers the same of both.
+if mfw_may_merge '{"tool_name":"Bash","tool_input":{"command":"gh api repos/{owner}/{repo}/issues/7/comments --input -"}}'; then fail "#4599 the first filter sends on a request body for a comment on the checkout's repository, which names no merge and no GraphQL address"; else pass; fi
+if mfw_may_merge '{"tool_name":"Bash","tool_input":{"command":"gh api {repo} --input -"}}'; then pass; else fail "#4599 the first filter does not send on a request body for an address that is the placeholder {repo}"; fi
+if mfw_may_merge '{"tool_name":"Bash","tool_input":{"command":"gh api orgs/{owner} -F query=@land.gql"}}'; then pass; else fail "#4599 the first filter does not send on a file for an address that ends in the placeholder {owner}"; fi
 doc_passes "gh api repos/acme/widget/issues/7/comments -F body=@land.graphql" "#4599 control: a file that names the mutation, sent where no GraphQL endpoint stands"
 rm -rf "$DOCS" "$OTHER"
 
