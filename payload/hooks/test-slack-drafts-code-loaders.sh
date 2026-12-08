@@ -387,9 +387,9 @@ done
 
 echo "slack drafts only: a function written mid line is one of the script's own between a write and its import (claude-config#4623)"
 
-# raw_unchanged took a program between the write and the import for one that writes nothing unless
-# the script defines a function of that name, and looked for the definition only at the start of a
-# line: `true; ls() { ... }` left `ls` read as the system's, and the import as the earlier text.
+# raw_unchanged takes a program between the write and the import for one that writes nothing unless
+# the script defines a function of that name, and a definition can stand anywhere on a line
+# (`true; ls() { ... }`), so each place it can stand is held here.
 between4623() { # between4623 <name> <line before the write> <line between the write and the import>
   printf '%s\n' '#!/usr/bin/env bash' 'TMPROOT="$(mktemp -d "${TMPDIR:-/tmp}/bg2912.XXXXXXXX")"' 'mkdir -p "$TMPROOT/fault/lib"' \
     "$2" "printf 'X = 1\\n' > \"\$TMPROOT/fault/lib/fault_probe.py\"" "$3" \
