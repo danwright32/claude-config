@@ -282,6 +282,7 @@ def check(text, kind, urgent=False, apps=(), *, record=None, alert=None):
 
     every_link = ANY_LINK.findall(outside)
     every_line = [line.strip() for line in text.split("\n") if line.strip()]
+    listed = [line for line in items if ANY_LINK.search(line)]
 
     def closing_links(closing, not_last):
         """The links on lines of their own end the message, and each is labelled with a verb and the
@@ -296,17 +297,17 @@ def check(text, kind, urgent=False, apps=(), *, record=None, alert=None):
                 return
 
     if len(every_link) <= 1:
-        # One link is judged exactly as it was before several were allowed.
-        if kind in LINK_REQUIRED and not links:
+        # One link stands alone on the last line, or on the list line of the one thing it opens,
+        # as each of several listed things may link its own page.
+        if kind in LINK_REQUIRED and not links and not listed:
             fail("link-missing", f"a {kind} ends with one labelled link to the thing itself")
-        if every_link and not links:
+        if every_link and not links and not listed:
             fail("link-count", "a link inside a sentence; one link stands alone on the last line")
         closing_links(links[-1:], "the link is not the last line")
     else:
         # Dan, 18 Nov 2026 (#3226): "Multiple links are fine if they genuinely link to different
         # pages and I have to go to each of them to fix the problem." Only the first half can be
         # measured: each target differs. The second half is the writer's.
-        listed = [line for line in items if ANY_LINK.search(line)]
         placed = len(links) + len(listed)
         if kind in LINK_REQUIRED and not placed:
             fail("link-missing", f"a {kind} ends with a labelled link to the thing itself, or links each listed thing to its own page")

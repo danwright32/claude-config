@@ -25,7 +25,7 @@ webhook and an HTTP 503 are, and they have never seen your code.
 | 2. One sentence | The one fact that neither the first line nor the error block carries: a cause, or a next step that is specific. Empty on most alerts. Slots 1 and 2 together come to 200 characters at most. |
 | 3. List | The affected things, one per line, up to 5 lines, then `and N more`. |
 | 4. Error block | What the other system answered, as it sent it, in one code block of up to 500 characters cut on a word boundary. |
-| 5. Link | The last line: a link straight to the failed thing, labeled with a verb and the thing it opens (`View run`, `Open sync page`). When the reader has to open several pages to fix it, each listed thing links its own page instead, or more closing lines do. |
+| 5. Link | The last line: a link straight to the failed thing, labeled with a verb and the thing it opens (`View run`, `Open sync page`). When the reader opens each listed thing's own page to fix it, each listed thing links its own page instead, a list of one included, or more closing lines do. |
 
 A brief usually holds more facts than the message has slots. Fill the slots, and the message is
 finished: every other fact (what it means for customers, how the check decides, when it posts
