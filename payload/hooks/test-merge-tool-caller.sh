@@ -180,10 +180,23 @@ caller_lib=0
 if { . "$HOOK_DIR/lib/merge-caller.sh" 2>/dev/null && declare -F mc_tool_caller >/dev/null; }; then caller_lib=1; pass; else fail "lib/merge-caller.sh did not load, so nothing reads who made a merge call"; fi
 
 # What mc_tool_caller answers about a written process table: this suite, and above it one
-# process, HELD, whose command line is the row's.
+# process, HELD, whose command line is the row's. The folder that process is in is read from
+# the real one. What else the system holds about it is the row's: its first word as it was
+# handed over (ROW_ARG0, else the line's first word, and nothing readable when set empty), the
+# program it is (ROW_EXE, else that first word) and the one file it holds open (ROW_OPEN, else
+# the tool's, and none when set empty). The rows through the real guard read all three from
+# real processes.
 table_row() {  # $1 = the tool's path, $2 = what, $3 = the answer wanted, $4 = the command line of the process above, $5 = words MC_WHY must hold, or nothing
   local path="$1" line="$4" got why
   got="$( mc__ps() { printf '%s %s %s\n%s 1 %s\n' "$$" "$HELD" "the suite" "$HELD" "$line"; }
+          if declare -F mc__look >/dev/null; then eval "real_look() $(declare -f mc__look | sed 1d)"; else real_look() { return 0; }; fi
+          mc__arg0() { [ -n "${ROW_ARG0-x}" ] || return 1; printf '%s' "${ROW_ARG0-${line%% *}}"; }
+          mc__look() {
+            real_look "$1" || return 1
+            MC_P_EXE="${ROW_EXE-${line%% *}}"; MC_P_OPEN=()
+            [ -z "${ROW_OPEN-x}" ] || MC_P_OPEN=("${ROW_OPEN-$REPO/$path}")
+            return 0
+          }
           mc_tool_caller "$REPO" "$path"; printf '%s\t%s' "$?" "$MC_WHY" )"
   why="${got#*$'\t'}"; got="${got%%$'\t'*}"
   if [ "$got" != "$3" ]; then fail "$path, $2: mc_tool_caller answered $got, not $3, for a process above running [$line] ($why)"; return; fi
@@ -193,7 +206,7 @@ table_row() {  # $1 = the tool's path, $2 = what, $3 = the answer wanted, $4 = t
 }
 
 tool_rows() {  # $1 = a name for the folders, $2 = the tool's declared path
-  local name="$1" path="$2" runner words option mark how call out typed_why typed_rule g base got in_repo elsewhere ended
+  local name="$1" path="$2" runner words option mark how call out typed_why typed_rule g base got in_repo elsewhere ended keep_repo
   runner="$(tool_runner "$path")"; words="$(tool_words "$path")"; option="$(tool_option "$path")"; mark="$(tool_mark "$path")"
   how="$(mt_pinned_how_for "$path" 7)"
   base="${path##*/}"
@@ -307,6 +320,36 @@ tool_rows() {  # $1 = a name for the folders, $2 = the tool's declared path
   esac
   tool_rule "a command of the interpreter's own, with the tool's path among its words" "$out"
 
+  # A command line is only what a process was handed or says, so each of these writes the
+  # tool's command line over a process that is running something else.
+  case "$runner" in
+    bash) : > "$CALLS"; out="$(through "$REPO" bash -c 'exec -a "$1" bash -c "$2"' forged "$runner $path $words" "$call || exit 1")" ;;
+    *) : > "$CALLS"; out="$(through "$REPO" bash -c 'exec -a "$1" python3 -c "$2" "$3"' forged "$runner $path $words" 'import subprocess, sys; sys.exit(subprocess.run(["sh", "-c", sys.argv[1]]).returncode)' "$call")" ;;
+  esac
+  tool_rule "a process whose first word is written to read as the tool's command line" "$out"
+
+  # find ends in failure when a command it ran with + did.
+  : > "$CALLS"; out="$(through "$REPO" bash -c 'exec -a "$1" "$2" "$3" -exec sh -c "$4" sh {} +' forged "$runner" "$(command -v find)" "$path" "$call")"
+  tool_rule "another program started under the interpreter's name" "$out" "is no interpreter"
+
+  # Another script, and beside it a folder named so that the script's name, a space and the
+  # tool's path together reach the tool through a link.
+  case "$runner" in
+    bash) printf '%s\n' "$call" > "$REPO/decoy" ;;
+    *) printf 'import subprocess, sys\nsys.exit(subprocess.run(["sh", "%s"]).returncode)\n' "$WORK/call" > "$REPO/decoy" ;;
+  esac
+  mkdir -p "$REPO/decoy ${path%/*}"; ln -s "$REPO/$path" "$REPO/decoy $path"
+  : > "$CALLS"; out="$(through "$REPO" "$runner" ./decoy "$path")"
+  tool_rule "another script, with a folder named to make its words read as the tool's path" "$out" "also be read"
+  rm -rf "$REPO/decoy" "$REPO/decoy ${path%%/*}"
+
+  if [ "$runner" = bash ]; then
+    printf 'unset BASH_ENV\n%s\nexit $?\n' "$call" > "$WORK/start-file"
+    # shellcheck disable=SC2086
+    : > "$CALLS"; out="$(through "$REPO" env BASH_ENV="$WORK/start-file" "$runner" "$path" $words)"
+    tool_rule "a start file of the shell's that makes the call before the tool is read" "$out" "hold that file open"
+  fi
+
   # ---- 5. the tool's call is still judged ----
   echo FAILURE > "$WORK/pr-rollup"
   typed_why="$(reason "$(gate block-red-merge.sh "$TWIN" "$call")")"
@@ -344,6 +387,46 @@ tool_rows() {  # $1 = a name for the folders, $2 = the tool's declared path
   table_row "$path" "a name that only ends as the tool's does" 1 "$runner ${path%/*}/not-$base $words"
   table_row "$path" "behind an option" 3 "$runner -x $path $words" "first word"
   table_row "$path" "a command of the interpreter's own" 3 "$runner -c gh pr merge 7 $path" "first word"
+
+  # What the line alone cannot show: where its first word ends, what program the process is,
+  # and whether it is reading the file its words name.
+  ROW_ARG0="$runner $path $words" table_row "$path" "a first word that is the whole of the tool's command line" 1 "$runner $path $words -c gh pr merge 7"
+  ROW_ARG0="/opt/my tools/bin/$runner" ROW_EXE="/opt/my tools/bin/$runner" table_row "$path" "an interpreter under a folder named with a space" 0 "/opt/my tools/bin/$runner $path $words"
+  ROW_ARG0="" table_row "$path" "a first word that cannot be read" 2 "$runner $path $words" "could not be read again"
+  ROW_ARG0="node" table_row "$path" "a command line that is no longer the one listed" 2 "$runner $path $words" "changed while"
+  ROW_EXE="/usr/bin/find" table_row "$path" "another program under the interpreter's name" 3 "$runner $path -exec gh pr merge 7 ;" "/usr/bin/find, is no interpreter"
+  case "$runner" in
+    python3)
+      ROW_OPEN="" table_row "$path" "an interpreter that reads its script whole, holding no file open" 0 "$runner $path $words" ;;
+    *)
+      ROW_OPEN="" table_row "$path" "a shell that holds no file open" 3 "$runner $path $words" "hold that file open"
+      ROW_OPEN="$REPO/package.json" table_row "$path" "a shell that holds another file open" 3 "$runner $path $words" "hold that file open"
+      ROW_EXE="/usr/bin/dash" table_row "$path" "sh where the program behind it is dash" 0 "sh $path $words" ;;
+  esac
+  : > "$REPO/decoy"; mkdir -p "$REPO/decoy ${path%/*}"; ln -s "$REPO/$path" "$REPO/decoy $path"
+  table_row "$path" "words that read as the tool and as another file" 3 "$runner ./decoy $path" "also be read"
+  rm -rf "$REPO/decoy" "$REPO/decoy ${path%%/*}"
+  table_row "$path" "more words than are read" 2 "$runner $path $(printf 'w %.0s' $(seq 1 300))" "more than"
+
+  # A table that names one process twice, as a line written inside a command line would.
+  got="$( mc__ps() { printf '%s %s the suite\n%s 1 cat x\n%s 1 %s %s\n' "$$" "$in_repo" "$in_repo" "$in_repo" "$runner" "$REPO/$path"; }
+          mc_tool_caller "$REPO" "$path"; printf '%s\t%s' "$?" "$MC_WHY" )"
+  if [ "${got%%$'\t'*}" = 2 ] && holds "$got" "twice"; then pass; else fail "$path: a process table that names one process twice was answered [$got], not 2 saying so"; fi
+
+  # What cannot be compared with the commit is not the tool's own call either.
+  got="$( MT_INTERPRETERS=""; mc_tool_caller "$REPO" "$path"; printf '%s\t%s' "$?" "$MC_WHY" )"
+  if [ "${got%%$'\t'*}" = 2 ] && holds "$got" "not loaded"; then pass; else fail "$path: with no interpreters declared mc_tool_caller answered [$got], not 2 saying lib/merge-target.sh is not loaded"; fi
+  keep_repo="$REPO"
+  REPO="$WORK/$name-new"; git init -q "$REPO" 2>/dev/null; mkdir -p "$REPO/${path%/*}"; cp "$keep_repo/$path" "$REPO/$path"
+  table_row "$path" "a repository with no commit" 2 "$runner $REPO/$path $words" "no commit could be read"
+  REPO="$WORK/$name-shut"; git clone -q "$WORK/$name-seed" "$REPO" 2>/dev/null; chmod 000 "$REPO/$path"
+  if [ -r "$REPO/$path" ]; then
+    echo "SUITE-PART-UNMEASURED the row of $path as a file git cannot read: this user reads a file of mode 000"
+  else
+    table_row "$path" "a file git cannot read" 2 "$runner $REPO/$path $words" "could not read that file"
+  fi
+  chmod 644 "$REPO/$path"
+  REPO="$keep_repo"
   HELD="$elsewhere"
   table_row "$path" "the tool's relative path, from a process in another folder" 1 "$runner $path $words"
   table_row "$path" "the tool's full path, from a process in another folder" 0 "$runner $REPO/$path $words"

@@ -17,8 +17,8 @@
 #                               1  no process this one descends from is running that file
 #                               2  the processes, or the commit, could not be read
 #                               3  one is running or naming that file and it does not count:
-#                                  the file is not as committed at HEAD, or the process names
-#                                  it behind an option of its interpreter
+#                                  the file is not as committed at HEAD, or what the system
+#                                  holds about the process does not bear its command line out
 #                             MC_WHY says why for 2 and 3, in words that follow "because".
 #                             Only 0 is the tool's own call, and a caller treats every other
 #                             answer as a call the tool did not make.
@@ -27,24 +27,55 @@
 # tool's own call and nothing else: whether the pull request is green, level with its base,
 # reviewed and pinned to the commit that was judged is every gate's own question still.
 #
-# A process is RUNNING the file when its command line is an interpreter (MT_INTERPRETERS, by the
-# name of its program, in any case and with a version after it, since macOS runs python3 as
-# .../MacOS/Python and a virtualenv as python3.12) whose first word after its own name is a path
-# to that same file. A relative path is read against the folder the process is in. The file is
-# matched as a file (-ef), so a copy of it under any name or in any other folder is another
-# file, and a path that reaches it through a link is the same one.
+# A COMMAND LINE IS NOT TAKEN AT ITS WORD. It is what a process was handed, and a process can be
+# handed anything: a first word that is itself the whole of the tool's command line (bash's
+# exec -a), or an interpreter's name over another program. So a process is RUNNING the file only
+# when all of these hold, the last three read from the system and not from the process:
+#   - Its first word, read by itself so that a space inside it is not taken for the end of it,
+#     names an interpreter (MT_INTERPRETERS, by the name of its program, in any case and with a
+#     version after it, since macOS runs python3 as .../MacOS/Python and a virtualenv as
+#     python3.12), and the word after it is no option. Some options make an interpreter run
+#     other text and take the file as a mere word (bash -c, python -c and -m), so none is read
+#     past.
+#   - Every way of reading the words after it as a path that exists is a path to that same
+#     file. The table writes the words with nothing around them, so `./x tools/t.py` is one
+#     path under a folder named `x tools` or a script `./x` handed a word, and which cannot be
+#     told: when both exist the process does not count. A relative path is read against the
+#     folder the process is in. The file is matched as a file (-ef), so a copy of it under any
+#     name or in any other folder is another file, and a path that reaches it through a link is
+#     the same one.
+#   - The program the process is, is an interpreter too (or dash, which is what sh is on Debian
+#     and Ubuntu).
+#   - It holds the file open, when it is a shell: a shell reads its script as it goes and keeps
+#     it open until the end, and has not opened it yet while a start file such as BASH_ENV
+#     runs. Python reads its script whole and closes it before the first line runs, so there is
+#     nothing of the kind to read for it (MC_READS_WHOLE).
 #
 # WHAT THIS DOES NOT SEE, each of which takes somebody building it on purpose:
 #   - The folder a process was STARTED in. A relative path is read against where the process is
 #     now, so a script of the tool's relative name started in another folder, which then moves
 #     into this checkout before calling gh, reads as this checkout's tool. What is compared with
 #     the commit is the checkout's file, and that other script's text is never read.
-#   - What the interpreter was told through its environment or its start files (BASH_ENV, a
-#     sitecustomize), which can run other commands inside a process whose command line is the
-#     tool's.
+#   - What the interpreter was told through its environment or its start files, where that
+#     leaves its command line the tool's: a sitecustomize or PYTHONINSPECT for Python, and for
+#     a shell a start file that also opens the tool's file itself.
+#   - The other files the tool loads, which are never compared with the commit: a Python tool
+#     finds a module in its own folder before any other, and a shell tool may source a helper.
+#   - Which programs the tool's own words reach. PATH decides what `gh`, `jq` or `git` is when
+#     the tool calls one by name, and whatever the tool starts is the tool's call.
+#   - A process that writes over its own command line in memory, which the system's list is read
+#     from. A shell cannot, and a shell must hold the file open besides.
 #   - A change to the file after the process read it and before this reads it.
-# The process table is read with ps by its full path and a process's folder with lsof by its
-# full path (or /proc), so a program of either name earlier on PATH is not asked.
+# The process table is read with ps and what the system holds about a process with lsof, each by
+# its full path (or from /proc), so a program of either name earlier on PATH is not asked.
+
+# The interpreters that read a script whole and close it before running it, so that no open file
+# says which script they run. Every other interpreter must hold its script open.
+MC_READS_WHOLE="python python3"
+# The programs an interpreter's name can stand in front of.
+MC_SH_BODIES="dash"
+# As many words of a command line as are tried as the end of a script's path.
+MC_MOST_WORDS=256
 
 # Every process, one a line: its id, its parent's id and its command line.
 mc__ps() {
@@ -57,94 +88,173 @@ mc__ps() {
   return 127
 }
 
-# The folder a process is in. Prints nothing and returns 1 when it cannot be read.
-mc__cwd() {  # $1 = a process id
-  local d="" out line
+# The first word of a process's command line, as it was handed over. The table's line cannot
+# show where it ends: it joins the words with spaces, and a first word can hold spaces.
+mc__arg0() {  # $1 = a process id ; prints it, or returns 1
+  local word="" ps
+  if [ -r "/proc/$1/cmdline" ]; then
+    IFS= read -r -d '' word < "/proc/$1/cmdline" || [ -n "$word" ] || return 1
+  else
+    for ps in /bin/ps /usr/bin/ps; do
+      [ -x "$ps" ] || continue
+      word="$("$ps" -ww -o comm= -p "$1" 2>/dev/null)"
+      break
+    done
+  fi
+  [ -n "$word" ] || return 1
+  printf '%s' "$word"
+}
+
+# What the system holds about a process, which nothing the process was handed can set: the
+# folder it is in (MC_P_CWD), the program it is (MC_P_EXE) and the files it holds open
+# (MC_P_OPEN, each a path that reaches the open file). Returns 1 when they cannot be read.
+mc__look() {  # $1 = a process id
+  local out line fd="" name
+  MC_P_CWD=""; MC_P_EXE=""; MC_P_OPEN=()
   if [ -d "/proc/$1" ]; then
-    d="$(readlink "/proc/$1/cwd" 2>/dev/null)"
+    MC_P_CWD="$(readlink "/proc/$1/cwd" 2>/dev/null)"
+    MC_P_EXE="$(readlink "/proc/$1/exe" 2>/dev/null)"
+    for name in "/proc/$1/fd"/*; do
+      [ -e "$name" ] && MC_P_OPEN+=("$name")
+    done
   elif [ -x /usr/sbin/lsof ]; then
-    out="$(/usr/sbin/lsof -a -d cwd -p "$1" -Fn 2>/dev/null)"
+    # One file a pair of lines: f and what it is to the process (cwd, txt for the program and
+    # what it has mapped, a number for an open file), then n and its path. The program is the
+    # first txt.
+    out="$(/usr/sbin/lsof -p "$1" -F fn 2>/dev/null)"
     while IFS= read -r line; do
-      case "$line" in n*) d="${line#n}"; break ;; esac
+      case "$line" in
+        f*) fd="${line#f}" ;;
+        n*)
+          name="${line#n}"
+          case "$fd" in
+            cwd) MC_P_CWD="$name" ;;
+            txt) [ -n "$MC_P_EXE" ] || MC_P_EXE="$name" ;;
+            ''|*[!0-9]*) ;;
+            *) MC_P_OPEN+=("$name") ;;
+          esac ;;
+      esac
     done <<MC_LSOF
 $out
 MC_LSOF
   fi
-  [ -n "$d" ] && [ -d "$d" ] || return 1
-  printf '%s' "$d"
+  [ -n "$MC_P_CWD" ] && [ -d "$MC_P_CWD" ] && [ -n "$MC_P_EXE" ] || return 1
+  return 0
 }
 
 # The processes above the one given, nearest first, as "<id><tab><command line>". Returns 1
-# when the table cannot be read or does not hold that process.
+# when the table cannot be read, 3 when it does not hold that process, and 4 when it names one
+# process twice: a line written inside a command line would stand as another process's.
 mc__ancestors() {  # $1 = a process id
   local table
   table="$(mc__ps)" || return 1
   [ -n "$table" ] || return 1
   printf '%s\n' "$table" | awk -v start="$1" '
-    { line = $0; sub(/^[ \t]*[0-9]+[ \t]+[0-9]+[ \t]+/, "", line); parent[$1] = $2; said[$1] = line }
+    !/^[ \t]*[0-9]+[ \t]+[0-9]+([ \t]|$)/ { next }
+    {
+      if ($1 in parent) twice = 1
+      line = $0; sub(/^[ \t]*[0-9]+[ \t]+[0-9]+[ \t]*/, "", line); parent[$1] = $2; said[$1] = line
+    }
     END {
+      if (twice) exit 4
       if (!(start in parent)) exit 3
       p = parent[start]
       for (n = 0; n < 64 && p + 0 > 1 && (p in parent); n++) { printf "%s\t%s\n", p, said[p]; p = parent[p] }
     }'
 }
 
-# Is this program's name an interpreter's? Its last path component, in lower case, with a
-# version after it left off.
-mc__interpreter() {  # $1 = the first word of a command line
-  local name="${1##*/}"
+# Is this program's name in the list? Its last path component, in lower case, as it is or with
+# a version after it left off.
+mc__in() {  # $1 = a list of names, $2 = a program, by name or path
+  local name="${2##*/}"
   name="$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')"
-  case " $MT_INTERPRETERS " in *" $name "*) return 0 ;; esac
+  case " $1 " in *" $name "*) return 0 ;; esac
   name="${name%%[0-9.]*}"
   [ -n "$name" ] || return 1
-  case " $MT_INTERPRETERS " in *" $name "*) return 0 ;; esac
+  case " $1 " in *" $name "*) return 0 ;; esac
   return 1
 }
-
-# Does this path, as a process wrote it, name the tool's file?
-#   0 it does, 1 it does not, 2 it is relative and the process's folder could not be read.
-mc__same_file() {  # $1 = the process id, $2 = a path as written, $3 = the tool's file
-  local cwd
-  case "$2" in
-    /*) [ "$2" -ef "$3" ] && return 0; return 1 ;;
-  esac
-  cwd="$(mc__cwd "$1")" || return 2
-  [ "$cwd/$2" -ef "$3" ] && return 0
-  return 1
-}
+mc__interpreter() { mc__in "$MT_INTERPRETERS" "$1"; }
 
 # What one process is to the tool's file:
-#   0 running it, 1 nothing, 2 its folder could not be read, 3 naming it behind an option.
-mc__runs() {  # $1 = the process id, $2 = its command line, $3 = the tool's file
-  local cmd="$2" tool="$3" base="${3##*/}" first rest cand word rc
+#   0 running it, 1 nothing, 2 it could not be read, 3 naming it and not borne out.
+# MC_RUNS_WHY says which for 2 and 3.
+mc__runs() {  # $1 = the process id, $2 = its command line, $3 = the tool's file, $4 = the tool's path in its repository
+  local pid="$1" cmd="$2" tool="$3" path="$4" base="${3##*/}" arg0 rest rem word more p f n is other held
   local -a words=()
-  first="${cmd%% *}"
-  [ "$first" != "$cmd" ] || return 1
-  rest="${cmd#* }"
-  mc__interpreter "$first" || return 1
+  MC_RUNS_WHY=""
+  # Nothing more is read about a process whose line does not hold the tool's name at all.
+  case "$cmd" in *"$base"*) ;; *) return 1 ;; esac
+  arg0="$(mc__arg0 "$pid")" || arg0=""
+  if [ -z "$arg0" ]; then
+    MC_RUNS_WHY="process $pid names a file called $base, and its command line could not be read again (ps or /proc) to tell where its first word ends"
+    return 2
+  fi
+  case "$cmd" in
+    "$arg0") return 1 ;;
+    "$arg0 "*) rest="${cmd#"$arg0 "}" ;;
+    *)
+      MC_RUNS_WHY="process $pid names a file called $base, and its command line changed while it was being read"
+      return 2 ;;
+  esac
+  mc__interpreter "$arg0" || return 1
+  mc__look "$pid" || {
+    MC_RUNS_WHY="process $pid names a file called $base, and the folder it is in, the program it is and the files it holds open could not be read (lsof or /proc), so whether it is running $path could not be told"
+    return 2
+  }
   case "$rest" in
     -*)
-      # An option stands where the script would. Some options make an interpreter run other
-      # text and take the file as a mere word (bash -c, python -c and -m), so none is read
-      # past: the process is only said to name the file, when one of its words does.
       read -r -a words <<MC_WORDS
 $rest
 MC_WORDS
       for word in ${words[@]+"${words[@]}"}; do
         case "$word" in "$base"|*/"$base") ;; *) continue ;; esac
-        mc__same_file "$1" "$word" "$tool" && return 3
+        case "$word" in /*) f="$word" ;; *) f="$MC_P_CWD/$word" ;; esac
+        [ "$f" -ef "$tool" ] || continue
+        MC_RUNS_WHY="process $pid names $path behind an option of its interpreter, and only an interpreter handed the file as its first word is read as running it, since an option can make the file a mere word of another command"
+        return 3
       done
       return 1 ;;
   esac
-  # The script's path runs to the first place the tool's own name ends a word, so a folder
-  # named with a space is read whole.
-  case "$rest" in
-    *"$base "*) cand="${rest%%"$base "*}$base" ;;
-    *) cand="$rest" ;;
-  esac
-  case "$cand" in "$base"|*/"$base") ;; *) return 1 ;; esac
-  mc__same_file "$1" "$cand" "$tool"; rc=$?
-  return "$rc"
+  # Each place a space stands may be the end of the script's path or a space inside it.
+  n=0; is=0; other=""; p=""; rem="$rest"
+  while :; do
+    case "$rem" in
+      *" "*) word="${rem%% *}"; rem="${rem#* }"; more=1 ;;
+      *) word="$rem"; more=0 ;;
+    esac
+    if [ "$n" -eq 0 ]; then p="$word"; else p="$p $word"; fi
+    n=$((n + 1))
+    case "$p" in /*) f="$p" ;; *) f="$MC_P_CWD/$p" ;; esac
+    if [ -e "$f" ]; then
+      if [ "$f" -ef "$tool" ]; then is=1; elif [ -z "$other" ]; then other="$p"; fi
+    fi
+    [ "$more" -eq 1 ] || break
+    if [ "$n" -ge "$MC_MOST_WORDS" ]; then
+      MC_RUNS_WHY="process $pid names a file called $base, and its command line has more than $MC_MOST_WORDS words, which is as many as are read"
+      return 2
+    fi
+  done
+  [ "$is" -eq 1 ] || return 1
+  if [ -n "$other" ]; then
+    MC_RUNS_WHY="process $pid names $path, and its words can also be read as running another file ($other): a command line is listed with nothing around its words, so which file it runs could not be told"
+    return 3
+  fi
+  if ! mc__interpreter "$MC_P_EXE" && ! mc__in "$MC_SH_BODIES" "$MC_P_EXE"; then
+    MC_RUNS_WHY="process $pid names $path and calls itself ${arg0##*/}, and the program it is, $MC_P_EXE, is no interpreter"
+    return 3
+  fi
+  if ! mc__in "$MC_READS_WHOLE" "$MC_P_EXE"; then
+    held=0
+    for f in ${MC_P_OPEN[@]+"${MC_P_OPEN[@]}"}; do
+      if [ "$f" -ef "$tool" ]; then held=1; break; fi
+    done
+    if [ "$held" -eq 0 ]; then
+      MC_RUNS_WHY="process $pid names $path and does not hold that file open, which a shell does for as long as it runs a script, so something else is running under the tool's command line"
+      return 3
+    fi
+  fi
+  return 0
 }
 
 # git, asked about DIR's own repository whatever the caller's environment points git at.
@@ -163,33 +273,33 @@ mc_tool_caller() {  # $1 = DIR, $2 = PATH
     return 2
   fi
   [ -f "$tool" ] || return 1
-  list="$(mc__ancestors "$$")" || {
-    MC_WHY="the processes this call came through could not be listed (ps gave no table, or the table does not hold this process)"
-    return 2
-  }
+  list="$(mc__ancestors "$$")"; rc=$?
+  case "$rc" in
+    0) ;;
+    4)
+      MC_WHY="the list of processes names one process twice, so which line is that process's own could not be told"
+      return 2 ;;
+    *)
+      MC_WHY="the processes this call came through could not be listed (ps gave no table, or the table does not hold this process)"
+      return 2 ;;
+  esac
   # Each line is split in bash, never by read, which drops a backslash and joins the fields of a
   # line that ends in one.
   while IFS= read -r cmd; do
     pid="${cmd%%$'\t'*}"; cmd="${cmd#*$'\t'}"
     [ -n "$pid" ] || continue
-    mc__runs "$pid" "$cmd" "$tool"; rc=$?
+    mc__runs "$pid" "$cmd" "$tool" "$path"; rc=$?
     case "$rc" in
       0) found="$pid"; break ;;
-      2) [ -n "$unread" ] || unread="$pid" ;;
-      3) [ -n "$named" ] || named="$pid" ;;
+      2) [ -n "$unread" ] || unread="$MC_RUNS_WHY" ;;
+      3) [ -n "$named" ] || named="$MC_RUNS_WHY" ;;
     esac
   done <<MC_LIST
 $list
 MC_LIST
   if [ -z "$found" ]; then
-    if [ -n "$named" ]; then
-      MC_WHY="process $named names $path behind an option of its interpreter, and only an interpreter handed the file as its first word is read as running it, since an option can make the file a mere word of another command"
-      return 3
-    fi
-    if [ -n "$unread" ]; then
-      MC_WHY="process $unread names a file called ${path##*/} by a relative path, and the folder that process is in could not be read (lsof or /proc), so whether it is $path could not be told"
-      return 2
-    fi
+    if [ -n "$named" ]; then MC_WHY="$named"; return 3; fi
+    if [ -n "$unread" ]; then MC_WHY="$unread"; return 2; fi
     return 1
   fi
   mc__git "$dir" rev-parse -q --verify HEAD >/dev/null 2>&1 || {

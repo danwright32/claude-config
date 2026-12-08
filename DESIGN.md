@@ -1965,22 +1965,42 @@ allowed the tool's call, as `test-merge-tool-caller.sh` now holds every gate to.
 know who is calling, and there were two ways to tell it. A marker
 (the tool exporting a word, or the guard setting one for the gates) is something any program or
 session can set, which is the reason the guard already hands the gates no override word. So the
-gate reads the processes the call came through, which a caller does not choose by typing a
-command: `ps -A -o pid=,ppid=,command=`, once, by its full path, walked up from the gate itself.
-The guard is not asked to do the reading and pass the answer on, because the answer would then be
-a word in the gate's environment again; each gate that needs it asks `mc_tool_caller` from its own
-process, under the guard or as a hook. A process counts as the tool when its command line is an
-interpreter with the tool's path as its first word and that path is the repository's own file
-(the same file, not a file of the same name), and the file is the blob the commit at HEAD holds.
-HEAD, not the default branch, so a pull request that changes the tool can be merged by the tool it
-carries, as committed. No option of the interpreter is read past, since some make the file a mere
-word of another command (`bash -c`); a tool started behind one is refused in words that say so.
-The limits are written in the header of `lib/merge-caller.sh` and each takes building on purpose:
-a relative path is read against where the process is now, not where it started; an interpreter's
-environment and start files are not read; and the file is compared when the gate runs, not when
-the process read it. The rule it lifts chooses the route and nothing else, so what such a
-construction gains is a merge that is still green, level with its base and pinned to the commit
-that was judged, made without the tool's own waiting and its check afterwards.
+gate reads the processes the call came through: `ps -A -o pid=,ppid=,command=`, once, by its full
+path, walked up from the gate itself. The guard is not asked to do the reading and pass the answer
+on, because the answer would then be a word in the gate's environment again; each gate that needs
+it asks `mc_tool_caller` from its own process, under the guard or as a hook.
+
+A command line is not taken at its word either, because it is only what a process was handed.
+The first version read the table's line alone, and its review found one typed command that wears
+the tool's line with no file written: bash's `exec -a` sets a first word that is itself
+`bash .github/scripts/merge-pr.sh`, over a process running anything. Measured on 2026-12-07 on
+macOS, through the real guard, that call, `find` started under the name `bash`, another script
+beside a folder named so its words reach the tool through a link, and a `BASH_ENV` file that makes
+the call before the tool is read were all let through. So a process counts as the tool only when
+four things hold, the last three read from the system (`lsof` by its full path, or `/proc`) and
+not from the process. Its first word, read by itself (`ps -o comm=`, which on macOS is that word
+with its spaces), names an interpreter and no option follows it, since some options make the
+file a mere word of another command (`bash -c`). Every way of reading the words after it as a
+path that exists is the repository's own tool file, the same file and not one of the same name:
+the table writes words with nothing around them, so where two readings exist the process does
+not count. The program the process is, is an interpreter. And a shell holds the file open: bash,
+sh, zsh and dash were each measured holding their script open through its last line and inside a
+function called there, and bash has not opened it while `BASH_ENV` runs. Python reads its script
+whole and closes it before the first line runs, so nothing of that kind exists to read for a
+Python tool. Then the file must be the blob the commit at HEAD holds. HEAD, not the default
+branch, so a pull request that changes the tool can be merged by the tool it carries, as
+committed.
+
+What is left is written in the header of `lib/merge-caller.sh`, and none of it could be closed
+from outside the process: a relative path is read against where the process is now, not where it
+started; an interpreter's environment and start files can run other commands under the tool's
+real command line (for a shell the start file must now open the tool's file as well); the other
+files a tool loads are not compared with the commit, and a Python tool finds a module in its own
+folder first; PATH decides which `gh` the tool's own words reach; a process other than a shell
+can write over the memory its command line is listed from; and the file is compared when the gate
+runs, not when the process read it. The rule it lifts chooses the route and nothing else, so what
+such a construction gains is a merge that is still green, level with its base and pinned to the
+commit that was judged, made without the tool's own waiting and its check afterwards.
 
 A merge the call's words do not name (#4360). The issue's own routes (a Makefile, a Python file, a
 package script) were closed by the guard, wherever gh is found by name. What was left through gh
