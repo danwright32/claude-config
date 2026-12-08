@@ -18011,9 +18011,13 @@ memory_backup_stuck_records(){   # $1 = now
   agentdir="$(launchagents_for_this_home)"
   [ -n "$agentdir" ] || return 0
   this_mac_is_retired && return 0
-  if [ ! -f "$agentdir/$MEMORY_BACKUP_LABEL.plist" ]; then
+  local label missing=""
+  for label in "$MEMORY_BACKUP_LABEL" "$MEMORY_DRILL_LABEL"; do
+    [ -f "$agentdir/$label.plist" ] || missing="$missing $label"
+  done
+  if [ -n "$missing" ]; then
     if [ -f "$agentdir/com.claudesync.timer.plist" ] || [ -f "$agentdir/com.claudesync.watch.plist" ]; then
-      printf 'memory-backup-not-installed\t-\t-\t%s\n' "the backup of this Mac's memory notes is not installed, so losing this Mac loses them. Install it with: claude-sync install-autosync"
+      printf 'memory-backup-not-installed\t-\t-\t%s\n' "the backup of this Mac's memory notes is not fully installed (missing:$missing), so its notes may be backed up nowhere or never checked. Install it with: claude-sync install-autosync"
     fi
     return 0
   fi

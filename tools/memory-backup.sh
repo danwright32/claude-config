@@ -46,6 +46,7 @@ DRILL_OVERDUE=691200  # 8 days with no drill passing is said
 DRILL_EVERY=518400    # drill-if-due runs the drill once 6 days have passed since the last pass
 RECENT=900            # the drill ignores notes changed in the last 15 minutes
 FAIL_AFTER=3          # failed passes in a row before one is said: 15 minutes of failing
+FAIL_GAP=1800         # a failure more than 30 minutes after the last one starts a new count
 PUSH_LIMIT=120
 LOCK_BIRTH=60         # a lock with no pid yet is still being taken for this many seconds
 
@@ -62,7 +63,9 @@ record_run(){   # passed|held|failed  reason
   local count=0 first="-" pw po pr pc pf
   if [ "$1" = failed ]; then
     [ -f "$STATE/last-run" ] && IFS=$'\t' read -r pw po pr pc pf < "$STATE/last-run" || true
-    if [ "${po:-}" = failed ] && is_number "${pc:-}"; then
+    # Passes run every 5 minutes while the Mac is awake, so a gap longer than FAIL_GAP is a sleep,
+    # and a failure after it starts a new stretch rather than finishing one from before.
+    if [ "${po:-}" = failed ] && is_number "${pc:-}" && is_number "${pw:-}" && [ $(( $(now) - pw )) -le "$FAIL_GAP" ]; then
       count="$pc"; is_number "${pf:-}" && first="$pf"
     fi
     count=$((count + 1)); [ "$first" = "-" ] && first="$(now)"
@@ -195,10 +198,23 @@ backup_pass(){
   return 0
 }
 
-clone_into_checkout(){   # url
-  git clone -q --bare "$1" "$CHECKOUT" || { echo "could not clone $1" >&2; return 1; }
-  git --git-dir="$CHECKOUT" config core.bare false
-  git --git-dir="$CHECKOUT" update-ref "$PUSHED_REF" HEAD 2>/dev/null
+# Clones beside the checkout and writes back the missing notes from there, moving the clone into
+# place only once every note is written. A restore that stops partway leaves this Mac not set up,
+# because a checkout whose index never matched the backup would have its next pass read every note
+# not yet written as deleted.
+clone_and_restore(){   # url
+  local final="$CHECKOUT" part="$CHECKOUT.partial.$$" rc
+  rm -rf "$part"
+  git clone -q --bare "$1" "$part" || { echo "could not clone $1" >&2; rm -rf "$part"; return 1; }
+  git --git-dir="$part" config core.bare false
+  git --git-dir="$part" update-ref "$PUSHED_REF" HEAD 2>/dev/null
+  CHECKOUT="$part"; restore_missing; rc=$?; CHECKOUT="$final"
+  if [ "$rc" -ne 0 ]; then
+    rm -rf "$part"
+    echo "Not every note could be written, so this Mac is not set up yet. The notes written so far stay; run this again once the problem above is fixed, and it writes the rest." >&2
+    return 1
+  fi
+  mv "$part" "$final" || { echo "could not move the clone into $final" >&2; rm -rf "$part"; return 1; }
   write_record set-up "$(now)"
 }
 
@@ -231,8 +247,7 @@ setup_locked(){   # url
   elif [ -n "$(GIT_TERMINAL_PROMPT=0 git ls-remote "$url" 2>/dev/null)" ]; then
     # A repository that already holds notes: bring them here first, or the first pass would read
     # every note this Mac lacks as deleted and push a backup without them.
-    clone_into_checkout "$url" || return 1
-    restore_missing || return 1
+    clone_and_restore "$url" || return 1
   else
     git init -q --bare -b main "$CHECKOUT" || return 1
     git --git-dir="$CHECKOUT" config core.bare false
@@ -256,10 +271,10 @@ restore_locked(){   # url
       echo "This Mac already backs up to $current, so restore brings notes back only from there. To restore from it: claude-sync memory-restore $current" >&2
       return 1
     fi
+    restore_missing || return 1
   else
-    clone_into_checkout "$url" || return 1
+    clone_and_restore "$url" || return 1
   fi
-  restore_missing || return 1
   echo "This Mac backs up to $url."
 }
 
@@ -269,16 +284,24 @@ do_restore(){   # url
 }
 
 do_drill(){
-  local tmp missing="" changed="" path t cutoff reason notes=0 compared=0
+  local tmp missing="" changed="" path t cutoff reason notes=0 compared=0 held_in_repo
   is_set_up || { echo "memory backup is not set up on this Mac" >&2; return 1; }
   do_backup >/dev/null 2>&1
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/memory-drill.XXXXXX")" || return 1
   if ! GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 "$(git --git-dir="$CHECKOUT" remote get-url origin)" "$tmp/clone" 2>"$tmp/err"; then
     # Says nothing about the backup itself, so it is not a failed drill: drill-if-due tries again
     # the next day, and stuck speaks once no drill has passed in 8 days.
+    # A failed drill stays on record until a drill passes, so it is not quieted by a try that
+    # could not look.
     reason="could not reach the private repository: $(head -c 200 "$tmp/err" | tr '\n' ' ')"
-    write_record drill "$(now)	unreachable	$reason"
+    [ "$(cut -f2 "$STATE/drill" 2>/dev/null)" = failed ] || write_record drill "$(now)	unreachable	$reason"
     echo "Drill not run: $reason" >&2
+    rm -rf "$tmp"; return 1
+  fi
+  if ! (cd "$PROJECTS" && find . -mindepth 3 -path './*/memory/*' -type f ! -name .DS_Store) > "$tmp/list" 2>"$tmp/err"; then
+    reason="could not read every memory folder in $PROJECTS: $(head -c 200 "$tmp/err" | tr '\n' ' ')"
+    write_record drill "$(now)	failed	$reason"
+    echo "Drill failed: $reason" >&2
     rm -rf "$tmp"; return 1
   fi
   cutoff=$(( $(now) - RECENT ))
@@ -291,8 +314,13 @@ do_drill(){
     compared=$((compared + 1))
     if [ ! -f "$tmp/clone/$path" ]; then missing="$missing $path"
     elif ! cmp -s "$PROJECTS/$path" "$tmp/clone/$path"; then changed="$changed $path"; fi
-  done < <(cd "$PROJECTS" && find . -mindepth 3 -path './*/memory/*' -type f ! -name .DS_Store | sed 's|^\./||' | awk -F/ '$2 == "memory"')
+  done < <(sed 's|^\./||' "$tmp/list" | awk -F/ '$2 == "memory"')
+  held_in_repo="$(git -C "$tmp/clone" ls-files 2>/dev/null | awk -F/ '$2 == "memory"' | grep -c .)"
   rm -rf "$tmp"
+  if [ "$notes" -eq 0 ] && [ "${held_in_repo:-0}" -gt 0 ]; then
+    echo "Drill had nothing to compare: this Mac has no memory notes but the repository holds $held_in_repo. No pass is recorded. To bring them back: claude-sync memory-restore $(git --git-dir="$CHECKOUT" remote get-url origin 2>/dev/null)" >&2
+    return 1
+  fi
   if [ -n "$missing$changed" ]; then
     reason=""
     [ -n "$missing" ] && reason="missing from the repository:$missing"

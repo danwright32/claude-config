@@ -164,6 +164,11 @@ printf '%s\tfailed\tthe push to the private repository failed: no route\t1\t%s\n
 out="$(MEMORY_BACKUP_NOW="$now" MEMORY_BACKUP_WAKETIME=0 MEMORY_BACKUP_BOOTTIME="$(( now - 9 * 3600 ))" mb stuck-records 2>&1)"
 check "overdue: gives what the last pass said ($out)" has "$out" "no route"
 check "overdue: and points at no log the tool never writes" lacks "$out" ".claude-sync.log"
+printf '%s\tfailed\tbefore the Mac slept\t2\t%s\n' "$(( $(date +%s) - 7200 ))" "$(( $(date +%s) - 7500 ))" > "$STATE/last-run"
+printf 'after the sleep\n' > "$H/.claude/projects/-proj-a/memory/aftersleep.md"
+noscan
+check "count: the pass after the sleep failed (control)" [ "$(cut -f2 "$STATE/last-run")" = "failed" ]
+check "count: a failure 2 hours after the last one starts a new count, since the Mac slept between" [ "$(cut -f4 "$STATE/last-run")" = "1" ]
 mb backup >/dev/null 2>&1
 
 # --- not set up ---
@@ -216,6 +221,10 @@ check "drill: and names the missing note" has "$out" "-proj-b/memory/clean.md"
 git --git-dir="$H/.claude-memory-backup" remote set-url origin "$WORK/missing.git"
 MEMORY_BACKUP_NOW="$LATER" mb drill >/dev/null 2>&1; rc=$?
 check "drill unreachable: exits non zero" [ "$rc" -ne 0 ]
+out="$(MEMORY_BACKUP_NOW="$LATER" mb stuck-records 2>&1)"
+check "drill unreachable: keeps an earlier failed drill on record until one passes ($out)" has "$out" "memory-drill-failed"
+printf '%s\tpassed\t-\n' "$LATER" > "$STATE/drill"
+MEMORY_BACKUP_NOW="$LATER" mb drill >/dev/null 2>&1
 out="$(MEMORY_BACKUP_NOW="$LATER" mb stuck-records 2>&1)"
 check "drill unreachable: is not said as a failed drill ($out)" lacks "$out" "memory-drill-failed"
 check "drill unreachable: and not as overdue while the last pass is recent ($out)" lacks "$out" "memory-drill-overdue"
@@ -285,6 +294,38 @@ check "lock: one taken a moment ago with no pid yet is not taken over" lacks "$(
 touch -t 202001010000 "$S6/lock"
 mb6 backup >/dev/null 2>&1
 check "lock: one with no pid that is a minute old is taken over" has "$(git --git-dir="$REMOTE5" ls-tree -r --name-only main)" "midtake.md"
+
+# --- a restore that fails partway leaves this Mac not set up ---
+H7="$WORK/home7"; mkdir -p "$H7/.claude/projects/-proj-b/memory"
+mb7(){ HOME="$H7" CLAUDE_HOME="$H7/.claude" MEMORY_BACKUP_SCANNER="$SCAN" bash "$TOOL" "$@"; }
+chmod 555 "$H7/.claude/projects/-proj-b/memory"
+out="$(mb7 restore "$REMOTE5" 2>&1)"; rc=$?
+check "partial restore: a restore that cannot write every note fails ($out)" [ "$rc" -ne 0 ]
+check "partial restore: it wrote the notes it could (control: the failure came partway)" [ -f "$H7/.claude/projects/-proj-a/memory/note.md" ]
+check "partial restore: and leaves this Mac not set up, so no pass can push a backup missing notes" [ ! -e "$H7/.claude-memory-backup" ]
+n5="$(count5)"
+mb7 backup >/dev/null 2>&1
+check "partial restore: a pass afterwards changes nothing in the repository" [ "$(count5)" -eq "$n5" ]
+chmod 755 "$H7/.claude/projects/-proj-b/memory"
+out="$(mb7 restore "$REMOTE5" 2>&1)"; rc=$?
+check "partial restore: run again once the folder can be written, it exits 0 ($out)" [ "$rc" -eq 0 ]
+check "partial restore: and brings the rest back" [ "$(cat "$H7/.claude/projects/-proj-b/memory/sub/deep.md" 2>/dev/null)" = "nested" ]
+
+# --- the drill on a Mac with no notes, and on one whose folder it cannot read ---
+out="$(mb5 drill 2>&1)"
+check "drill: a Mac with no notes whose repository holds some records no pass ($out)" [ ! -f "$H5/.claude/state/memory-backup/drill-ok" ]
+check "drill: and says what the repository holds" has "$out" "no memory notes but the repository holds"
+H8="$WORK/home8"; mkdir -p "$H8/.claude/projects"; REMOTE8="$WORK/remote8.git"; git init -q --bare -b main "$REMOTE8"
+mb8(){ HOME="$H8" CLAUDE_HOME="$H8/.claude" MEMORY_BACKUP_SCANNER="$SCAN" bash "$TOOL" "$@"; }
+mb8 setup "$REMOTE8" >/dev/null 2>&1
+out="$(mb8 drill 2>&1)"; rc=$?
+check "drill: a Mac with no notes and an empty repository passes, with nothing to lose ($out)" [ "$rc" -eq 0 ]
+check "drill: and records the pass" [ -f "$H8/.claude/state/memory-backup/drill-ok" ]
+chmod 000 "$H6/.claude/projects"
+out="$(mb6 drill 2>&1)"; rc=$?
+chmod 755 "$H6/.claude/projects"
+check "drill: a projects folder it cannot read fails the drill ($out)" [ "$rc" -ne 0 ]
+check "drill: and is recorded as failed" [ "$(cut -f2 "$S6/drill")" = "failed" ]
 
 printf 'SUITE-RESULT passed=%d failed=%d\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
