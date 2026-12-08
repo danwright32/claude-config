@@ -163,6 +163,21 @@ check_eq "#4597 and so it is in a string a shell is handed" "bash -c '{ $G commi
 check_eq "#4597 a group zsh ends in the middle of a line is still cut there" "{ true|} always|{ gh pr merge 7|}|{ true } always { gh pr merge 7 }" "$(texts '{ true } always { gh pr merge 7 }')"
 check_eq "#4597 control: a group whose braces stand where a command starts adds no record" "{ echo a|}" "$(texts '{ echo a; }')"
 check_eq "#4597 control: a group behind a short test adds no record" "if [[ -n x ]]|{ echo a|}" "$(texts 'if [[ -n x ]] { echo a; }')"
+# The command as typed is read for what the line hands it, as the commands it was cut into are.
+# A { behind a command's own name is that command's word in bash and in zsh, so a here string or
+# heredoc behind it is the shell's own input and the line is read in full. Behind a }, zsh ends
+# the group, so what the shell in it is handed is not told by its own words.
+read_exit(){ printf '%s' "$1" | python3 -B "$SW" read >/dev/null 2>&1; echo $?; }
+check_eq "#4597 a shell with a { among its words is read for the here string behind it" "{ bash -s|{ <<< 'echo hi'|}|{ bash -s { <<< 'echo hi'|echo hi" "$(texts "{ bash -s { <<< 'echo hi'; }")"
+check_eq "#4597 and that line is read in full" "0" "$(read_exit "{ bash -s { <<< 'echo hi'; }")"
+check_eq "#4597 so is one with a heredoc behind the {" "0" "$(read_exit "$(printf '{ bash -s { <<EOF\necho hi\nEOF\n}')")"
+check_eq "#4597 a shell with a } among its words is read for the here string behind it too" "{ bash -s|} <<< 'echo hi'|}|{ bash -s } <<< 'echo hi'|echo hi" "$(texts "{ bash -s } <<< 'echo hi'; }")"
+check_eq "#4597 control: behind a }, where zsh ends the group, the line is not read in full" "3" "$(read_exit "{ bash -s } <<< 'echo hi'; }")"
+check_eq "#4597 control: a shell in a group with no input of its own is still not read in full" "3" "$(read_exit '{ bash -s { x; }')"
+check_eq "#4597 control: nor is a shell in a group zsh opens behind a test" "3" "$(read_exit "if [[ -n x ]] { bash -s <<< 'echo a' } else { bash -s }")"
+check_eq "#4597 control: nor one in a group zsh opens behind a loop's own command" "3" "$(read_exit '{ while true { bash -s; break } }')"
+check_eq "#4597 a file named behind the { is that shell's input, so a pipe into it is not all it is handed" "3" "$(read_exit "echo 'echo ok' | { bash -s { < /nonexistent/x; }")"
+check_eq "#4597 control: a second shell of the group with no input is still not read in full" "3" "$(read_exit "{ bash -s { <<< 'echo a'; bash -s; }")"
 check_eq "#4597 control: asked for as names, a brace cuts nothing and adds no record" "{ $G commit -m { -x|}" "$(texts "{ $G commit -m { -x; }" --modifiers=name)"
 # A caller that judges these words itself is answered with them as the command's name, by the
 # asking it already makes for the modifiers.

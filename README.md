@@ -3823,6 +3823,15 @@ gate judges both. The calls of `BRACE_WORDS` in `lib/shell-feed-shapes.py` hold 
 gate, the no verify gate, the force push gate, the database ask and the stacked branch delete
 gate to it under a real bash and zsh.
 
+The command as typed is read for what the line hands it as well (a here string, a heredoc, a
+pipe, a file), as every other record is, among the commands the line would hold had no brace cut
+it: `{ bash -s { <<< 'echo hi'; }` hands `echo hi` to that shell, and the line is read in full.
+The command the cut left at its start (`{ bash -s`) is handed nothing a reading can tell. Where
+the brace is a `{` every shell hands the command as a word (`_word_in_every_shell`), no shell
+runs that shorter command, so what cannot be told of it is dropped once the command as typed has
+been read for the same. Behind a `}`, a loop's or a test's head, a modifier or a setting it is
+kept, and the line is not read in full.
+
 One caller asks for these words as the command's name, in its own call (`--modifiers=name` among
 the reader's first arguments, or `MODIFIERS_NAME` set on the module before it loads): the Slack
 drafts gate. The one asking answers it with the modifiers, `coproc`, `repeat` and the short forms
