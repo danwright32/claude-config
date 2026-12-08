@@ -39,8 +39,14 @@ DEADLINE=60
 id_of(){ printf '%s' "$1" | { shasum -a 256 2>/dev/null || sha256sum; } | awk '{ print substr($1, 1, 10) }'; }
 
 # ---- the fixture: as many lines to an entry as the real file, rules wrapped with mixed whitespace ----
-real_count="$(grep -cE '^- \*\*L[0-9]+\.' "$HERE/../payload/LESSONS.md" 2>/dev/null || true)"
-case "$real_count" in ''|*[!0-9]*|0) real_count=1000 ;; esac
+. "$HERE/../payload/hooks/lib/whole-number.sh" && declare -F whole_above_zero >/dev/null || {
+  echo "FAIL: $(basename "$0"): lib/whole-number.sh is missing, so the size of the real lessons file cannot be read."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+real_count=1000
+_counted="$(grep -cE '^- \*\*L[0-9]+\.' "$HERE/../payload/LESSONS.md" 2>/dev/null || true)"
+if _wn_got="$(whole_above_zero "$_counted")"; then real_count="$_wn_got"; fi
 N=$((real_count * 3))
 # Rule n reads "Rule n keeps its words when re wrapped", written across two lines with a tab and a
 # double space, which the id must ignore. The last number is shared by a second entry, so a lookup

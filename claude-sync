@@ -4736,7 +4736,7 @@ lesson_ids_in(){   # $1 = lessons file
     ( cd "$d" && { shasum -a 256 -- [0-9]* 2>/dev/null || sha256sum -- [0-9]*; } ) > "$d/.sums" || rc=2
   fi
   if [ "$rc" = 0 ] && [ -s "$d/.keys" ]; then
-    awk 'FNR == NR { key[$1] = substr($2, 2) " " $3; next }
+    awk 'FILENAME == ARGV[1] { key[$1] = substr($2, 2) " " $3; next }
          { name = $2; sub(/^\*/, "", name); if (name in key) print key[name], substr($1, 1, 10) }' \
       "$d/.keys" "$d/.sums" | sort -n -k1,1 -k2,2 | awk '{ print "L" $1, $2, $3 }' || rc=2
   fi
