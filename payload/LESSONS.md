@@ -5845,6 +5845,11 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge whether another writer moved a field by that field's own prior value, never the record's last modified time, which any write to any field moves.
 
 ## Security and privacy
+- **L896. A server page that hands a whole record to a component running in the browser sends
+  every field of it to every visitor, used or not, so pass only the fields that component reads.**
+  (trypennie#765, 2026-12-08)
+  NO CHECK: no scan can tell which fields of a passed record a browser component needs; React taint marks could hold it per project
+  SHORT: A record passed whole to a browser component ships every field to every visitor, so pass only the fields it reads.
 - **L895. A signature must also cover every field its verifier reads to decide how to verify, such
   as the key id or the hash format, because a writer who can change that field turns an altered
   record into one that merely cannot be checked.**
