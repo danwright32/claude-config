@@ -511,7 +511,7 @@ function f g { bash post.sh }; g
 function f g () { $POST }; g
 EOF
 
-gate_says refused "#4663 a group in braces behind a form ends its last command at the brace" "$FORM" 3<<EOF
+gate_says refused "#4663 a script fed by a redirection or a pipe to a group in braces ending its last command at the brace, behind a form or always, or piped to a form behind a form" "$FORM" 3<<EOF
 for x (1) { bash < post.sh }
 if [[ -n x ]] { bash < post.sh }
 for x (1) { python3 < post.py }
