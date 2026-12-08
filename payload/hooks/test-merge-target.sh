@@ -863,6 +863,23 @@ r|-|repos/acme/widget/pulls/7/merge//|https://api.github.com/repos/acme/widget/p
 r|-|https://API.github.com/repos/acme/widget/pulls/7/merge|https://API.github.com/repos/acme/widget/pulls/7/merge|endpoint
 r|--hostname ghe.example.invalid|repos/acme/widget/pulls/7/merge|https://ghe.example.invalid/api/v3/repos/acme/widget/pulls/7/merge|rest
 r|--hostname ghe.example.invalid|https://api.github.com/repos/acme/widget/pulls/7/merge|https://api.github.com/repos/acme/widget/pulls/7/merge|rest
+r|-|https://ghe.example.invalid/api/v3/repos/acme/widget/pulls/7/merge|https://ghe.example.invalid/api/v3/repos/acme/widget/pulls/7/merge|endpoint
+g|-|graphql;x|https://api.github.com/graphql;x|address
+g|-|/graphql;x|https://api.github.com/graphql;x|address
+g|-|graphql,x|https://api.github.com/graphql,x|address
+g|-|graphql:x|https://api.github.com/graphql:x|address
+g|-|graphql!|https://api.github.com/graphql!|address
+g|-|graphql-x|https://api.github.com/graphql-x|address
+g|-|graphql\|https://api.github.com/graphql%5C|address
+g|-|x\..\graphql|https://api.github.com/x%5C..%5Cgraphql|address
+g|-|https://api.github.com/graphql;x|https://api.github.com/graphql;x|address
+g|-|https://api.github.com/graphql\|https://api.github.com/graphql%5C|address
+r|-|repos/acme/widget/pulls/7/merge;x|https://api.github.com/repos/acme/widget/pulls/7/merge;x|address
+r|-|repos/acme/widget/pulls/7;x/merge|https://api.github.com/repos/acme/widget/pulls/7;x/merge|address
+r|-|repos/acme/widget/pulls;x/7/merge|https://api.github.com/repos/acme/widget/pulls;x/7/merge|address
+r|-|repos/acme/widget/pulls\7\merge|https://api.github.com/repos/acme/widget/pulls%5C7%5Cmerge|address
+r|-|repos/acme/widget/pulls/7\merge|https://api.github.com/repos/acme/widget/pulls/7%5Cmerge|address
+r|-|repos\acme\widget\pulls\7\merge|https://api.github.com/repos%5Cacme%5Cwidget%5Cpulls%5C7%5Cmerge|address
 ROWS
 )"
 ADDR_DOC="-f query='mutation { mergePullRequest(input: {pullRequestId: \"PR_kwDOA1\"}) { clientMutationId } }'"
@@ -920,10 +937,11 @@ case "$got" in 0\|untold\|*"https://api.github.com/GRAPHQL"*) pass ;; *) fail "#
 # The harmless side: a read is no merge at any address, and neither is a body that names the
 # mutation where the address is plainly no GraphQL endpoint.
 ADDR_LOOK="-f query='query { repository(owner: \"acme\", name: \"widget\") { pullRequest(number: 7) { mergeable } } }'"
-for a in /graphql https://api.github.com/graphql GRAPHQL graphql/ %67raphql "--hostname ghe.example.invalid graphql"; do
+for a in /graphql https://api.github.com/graphql GRAPHQL graphql/ %67raphql "'graphql;x'" "'graphql\\'" "--hostname ghe.example.invalid graphql"; do
   eq "$(untold "" "" "gh api $a $ADDR_LOOK")" "1|||" "#4599 control: a read sent to [$a] is no merge"
 done
 eq "$(untold "" "" "gh api repos/acme/widget/issues -f title=x -f body='it should call mergePullRequest'")" "1|||" "#4599 control: an issue naming the mutation, sent where no GraphQL endpoint stands, is no merge"
+eq "$(untold "" "" "gh api -X PATCH repos/graphql/graphql-js -f description='a client, with no mutation named'")" "1|||" "#4599 control: a write to a repository whose name starts with the word graphql, naming no merge, is no merge"
 eq "$(untold "" "" "gh api 'repos/acme/widget/pulls/7/merge?x=1'")" "1|||" "#4599 control: a GET of the merge endpoint with a query string is no merge"
 eq "$(untold "" "" "gh api 'repos/acme/widget/pulls/7/./merge'")" "1|||" "#4599 control: a GET of a merge endpoint nothing places is no merge"
 # gh fills {owner}, {repo} and {branch}, and their :name forms, in from the checkout before it

@@ -46,8 +46,11 @@
 # own costs a start of the alias reader as well.
 
 _MG_LIB="${BASH_SOURCE[0]%/*}"; [ "$_MG_LIB" != "${BASH_SOURCE[0]}" ] || _MG_LIB=.
+# Both filters are asked for by name: a copy of that file without mfw_names_graphql would leave a
+# GraphQL body on standard input unread, so beside one this file does not load.
 # shellcheck source=merge-first-words.sh
-{ . "$_MG_LIB/merge-first-words.sh" 2>/dev/null && declare -F mfw_may_merge >/dev/null; } || return 1
+{ . "$_MG_LIB/merge-first-words.sh" 2>/dev/null && declare -F mfw_may_merge >/dev/null \
+  && declare -F mfw_names_graphql >/dev/null; } || return 1
 
 mg_gate_files() {  # $1 = the settings file holding the hooks block, $2 = the hooks folder
   jq -r '.hooks.PreToolUse[]? | select((.matcher // "") | test("(^|[|])Bash($|[|])")) | .hooks[]? | .command' "$1" 2>/dev/null \

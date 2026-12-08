@@ -655,6 +655,21 @@ done
 out="$(copy gh api graphql -f query='query { viewer { login } }')"
 if holds "$out" "exit=0"; then pass; else fail "control: with lib/merge-gates.sh gone a GraphQL document written in the call, naming no merge, did not run: $out"; fi
 mv "$T_HOOKS/lib/merge-gates.sh.gone" "$T_HOOKS/lib/merge-gates.sh"
+# An install caught half way holds this guard beside a lib/merge-first-words.sh that cannot say
+# which addresses may be GraphQL's. A guard that cannot ask that has not loaded.
+mv "$T_HOOKS/lib/merge-first-words.sh" "$T_HOOKS/lib/merge-first-words.sh.kept"
+printf '%s\n' 'mfw_may_merge() { case "$1" in *merge*|*Merge*|*enqueuePullRequest*|*push*|*graphql*) return 0 ;; esac; return 1; }' > "$T_HOOKS/lib/merge-first-words.sh"
+for addr in graphql /graphql GRAPHQL %67raphql; do
+  : > "$CALLS"
+  out="$(copy gh api "$addr" --input - < /dev/null)"
+  if ! holds "$out" "exit=0" && ! called "api $addr" && holds "$out" "could not load"; then pass; else fail "with a lib/merge-first-words.sh that cannot name a GraphQL address, a request body on standard input sent to [$addr] was not refused for it: $out"; fi
+done
+: > "$CALLS"
+out="$(copy gh pr merge 7 --squash)"
+if ! holds "$out" "exit=0" && ! called "pr merge" && holds "$out" "could not load"; then pass; else fail "with a lib/merge-first-words.sh that cannot name a GraphQL address, a merge was not refused for it: $out"; fi
+out="$(copy gh run list)"
+if holds "$out" "exit=0" && called "run list"; then pass; else fail "control: with a lib/merge-first-words.sh that cannot name a GraphQL address, gh run list did not reach gh: $out"; fi
+mv "$T_HOOKS/lib/merge-first-words.sh.kept" "$T_HOOKS/lib/merge-first-words.sh"
 
 # A reader that stops answers nothing, and a call nothing read is put to the gates as a merge,
 # never run as one that merges nothing (#4360).

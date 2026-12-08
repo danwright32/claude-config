@@ -3131,14 +3131,20 @@ alone. An address is placed only when it is exactly GitHub's GraphQL address or 
 written plainly (`repos/<owner>/<name>/pulls/<number>/merge`, with or without a query string).
 What GitHub's servers make of any other spelling was not measured, since asking them is a request
 to GitHub. So an address that could be either one under a looser reading (other capitals, a
-trailing slash, an escape, a dot segment, a second slash, a format after a dot, a placeholder
-outside `repos/{owner}/{repo}`, another scheme, port or host, an Enterprise host included) is
-unplaced, and a call sent there is refused when it names a merge: a merge mutation's name
+trailing slash, an escape, a dot segment, a second slash, a backslash where a slash would stand,
+the word with a dot, a semicolon or any other punctuation after it, a placeholder outside
+`repos/{owner}/{repo}`, and for GraphQL another scheme, port or host, an Enterprise host included)
+is unplaced, and a call sent there is refused when it names a merge: a merge mutation's name
 anywhere in a field or in a file it sends, or a merge endpoint by any method but GET. The refusal
-names the address gh would request. A call sent there that names no merge passes. The filters in
+names the address gh would request. A merge endpoint written plainly in a whole address that is
+not `https://api.github.com/...` gets the refusal it got before, as an endpoint whose repository
+cannot be read. A call sent to an unplaced address that names no merge passes. The filters in
 front of the reader (`mfw_names_graphql` in `lib/merge-first-words.sh`, `mt__gh_may_send_document`
 in `lib/merge-target.sh`, and the fallback in `bin/gh`) send on a call that names a file and
 spells the address in any capitals, with an escape or with a branch placeholder.
+`lib/merge-gates.sh` does not load beside a `lib/merge-first-words.sh` that lacks
+`mfw_names_graphql` (an install caught half way), so the guard refuses a merge, and a document
+sent to GraphQL from a file or standard input, as it does when the library is gone.
 `test-merge-target.sh` holds one list of spellings to the reader and to the real gh, which it asks
 with every connection handed to a proxy on a closed local port, so nothing is sent, and prints
 `SUITE-PART-UNMEASURED` where no real gh is on the path or gh does not stop at that port.

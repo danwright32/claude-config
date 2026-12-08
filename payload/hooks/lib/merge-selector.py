@@ -536,8 +536,8 @@ def named_document(flags, fields, has_input):
 # from the checkout first, so an address holding one outside repos/{owner}/{repo} ends wherever
 # that checkout says.
 # What GitHub's servers make of a path that is not written exactly (capitals, a trailing slash,
-# an escape, a dot segment, a second slash, another host or port) is not measured, since asking
-# them is a request to GitHub. So an address is PLACED only when it is exactly GitHub's GraphQL
+# an escape, a dot segment, a second slash, a backslash, punctuation after the word, another host
+# or port) is not measured, since asking them is a request to GitHub. So an address is PLACED only when it is exactly GitHub's GraphQL
 # address or a plainly written merge endpoint, and one that could be either under a looser
 # reading is unplaced: a call sent there is refused when it names a merge.
 GITHUB_GRAPHQL = ("https", "api.github.com", "/graphql")
@@ -559,10 +559,12 @@ def api_bases(host):
 
 
 def requested(endpoint, host):
-    """The address gh requests for an endpoint, its placeholders left as written."""
+    """The address gh requests for an endpoint, its placeholders left as written. gh sends a
+    backslash in a path as its escape."""
     rest, graphql = api_bases(host or "github.com")
     if endpoint == "graphql":
         return graphql
+    endpoint = endpoint.replace("\\", "%5C")
     if "://" in endpoint:
         scheme, after = endpoint.split("://", 1)
         return scheme.lower() + "://" + after
@@ -578,7 +580,8 @@ def url_parts(url):
 
 def loose_segments(path):
     """The path's segments as a server reading it loosely might take them: escapes undone,
-    capitals lowered, spaces at an edge dropped, and empty and dot segments resolved. A
+    capitals lowered, a backslash taken as a slash, spaces at an edge dropped, and empty and dot
+    segments resolved. A
     placeholder gh fills in is a mark, but for {owner} and {repo} standing whole where
     repos/{owner}/{repo} has them, which name a repository and nothing else."""
     text = FILLED.sub(lambda m: BRANCH_MARK if "branch" in m.group(0) else NAME_MARK, path)
@@ -588,7 +591,7 @@ def loose_segments(path):
             break
         text = undone
     segs = []
-    for seg in text.lower().split("/"):
+    for seg in text.lower().replace("\\", "/").split("/"):
         seg = seg.strip()
         if seg == "..":
             del segs[-1:]
@@ -604,9 +607,17 @@ def filled(seg):
 
 
 def could_be(seg, word):
-    """Whether a loosely read segment may be `word` to a server: the word, the word with a format
-    after a dot, or a segment holding a placeholder."""
-    return seg == word or seg.startswith(word + ".") or filled(seg)
+    """Whether a loosely read segment may be `word` to a server: the word, the word with anything
+    but a letter or a digit after it (a format after a dot, a parameter after a semicolon), or a
+    segment holding a placeholder."""
+    return (seg.startswith(word) and not seg[len(word):len(word) + 1].isalnum()) or filled(seg)
+
+
+def could_be_number(seg):
+    """The same for a pull request's number: digits, with anything but a letter or a digit after
+    them, or a segment holding a placeholder."""
+    digits = re.match(r"[0-9]+", seg)
+    return bool(digits and not seg[digits.end():digits.end() + 1].isalnum()) or filled(seg)
 
 
 def api_address(endpoint, host):
@@ -623,8 +634,8 @@ def api_address(endpoint, host):
         graphql = "unplaced"
     if PLAIN_MERGE.match(path):
         merge = "placed"
-    elif len(segs) >= 3 and could_be(segs[-3], "pulls") and could_be(segs[-1], "merge") and (
-            segs[-2].isdigit() or filled(segs[-2])):
+    elif len(segs) >= 3 and could_be(segs[-3], "pulls") and could_be(segs[-1], "merge") \
+            and could_be_number(segs[-2]):
         merge = "unplaced"
     elif segs and BRANCH_MARK in segs[-1] and "pulls" in segs[:-1]:
         # A branch's name may hold slashes, so one filled in last may be the number and the word.
