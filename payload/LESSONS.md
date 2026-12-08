@@ -9153,6 +9153,9 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A plan shipped with its own audit unresolved is read as THE plan, so file the correction as a gating issue alongside the phase issues.
 
 ## Cross-system reliability
+- **L897. Work a Worker must finish even if its caller hangs up goes in ctx.waitUntil, since a
+  disconnect cancels every pending await and strands it half done.** (bidspoke#4699, 2026-12-08)
+  NO CHECK: which awaited work must outlive a disconnect is a judgment no static scan can make
 - **L894. A pre-push hook must judge the refs git passes it on standard input, never HEAD, because
   a push can name a branch other than the one checked out and the hook then passes or blocks the
   wrong commits.** (new-agent-onboarding#1001, 2026-12-07)
