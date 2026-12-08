@@ -1559,6 +1559,93 @@ describe('commands: a shell in a loop over words written out is read once for ea
     expect(followed('for path in /s/dir; do for t in a.sh b.sh; do bash $t; done; done')).toBe(false)
     expect(followed('for path; do for t in a.sh b.sh; do bash $t; done; done')).toBe(false)
   })
+  test('a word that runs a file as commands of this shell counts wherever a command may begin', () => {
+    // Controls: a `.` that ends its command names a folder, since the builtin takes a file after it.
+    expect(followed('for t in a.sh; do ls .; bash $t; done')).toBe(true)
+    expect(followed('for t in a.sh; do git add . && bash $t; done')).toBe(true)
+    expect(followed('for b in /bin/bash; do ls .; $b x.sh; done')).toBe(true)
+    const asWritten = [
+      // zsh takes a command straight after the brace that closes a list.
+      'for t in a.sh; do if { true } . ./env.sh; bash $t; done',
+      'for b in /bin/bash; do if { true } . ./env.sh; $b x.sh; done',
+      'for t in a.sh; do while { false } . ./env.sh; bash $t; done',
+      'for t in a.sh; do if { true } builtin . ./env.sh; bash $t; done',
+      'for t in a.sh; do if { true } typeset -i n=u; bash $t; done',
+      'for t in a.sh; do { true } always { . ./env.sh }; bash $t; done',
+      // After each other word or mark a shell lets a command follow.
+      'for t in a.sh; do case x in (x) . ./env.sh;; esac; bash $t; done',
+      'for t in a.sh; do case x in (x) true;& (y) . ./env.sh;| (z) let n=1;; esac; bash $t; done',
+      'for t in a.sh; do for u (x) . ./env.sh; bash $t; done',
+      'for t in a.sh; do X=1 . ./env.sh; bash $t; done',
+      'for t in a.sh; do ! . ./env.sh; bash $t; done',
+      'for t in a.sh; do time . ./env.sh; bash $t; done',
+      'for t in a.sh; do coproc . ./env.sh; bash $t; done',
+      'for t in a.sh; do if true; then . ./env.sh; else . ./other.sh; fi; bash $t; done',
+      'for t in a.sh; do true && . ./env.sh; bash $t; done',
+      'for t in a.sh; do\n. ./env.sh\nbash $t; done',
+      'for t in a.sh; do nocorrect time X=1 . ./env.sh; bash $t; done',
+      'for t in a.sh; do foreach u (x) . ./env.sh; end; bash $t; done',
+      // A sum wherever its word stands.
+      'for t in a.sh; do if { true } let n=1; bash $t; done',
+      'for t in a.sh; do repeat 2 integer n=u; bash $t; done',
+      // A `.` with a word after it, whatever stands before it.
+      'for t in a.sh; do find . -name x; bash $t; done',
+    ]
+    expect(asWritten.filter(followed)).toEqual([])
+  })
+  test('text of several words that names the loop variable leaves the loop as written', () => {
+    // Control: such text naming another variable.
+    expect(followed(`for t in a.sh; do echo 'read u < list.txt'; bash $t; done`)).toBe(true)
+    // Control: the name ending a path or an option in such text is no variable's name.
+    expect(followed(`for sh in /bin/bash /bin/zsh; do $sh -c 'lib/run.sh 12 --squash'; done`)).toBe(true)
+    const asWritten = [
+      // A builtin may keep the text and run it as commands of this shell.
+      `for t in a.sh; do zstyle -e :x y 'read t < list.txt'; zstyle -s :x y out; bash $t; done`,
+      `zstyle -e :x y 'read t < list.txt'; for t in a.sh; do zstyle -t :x y; bash $t; done`,
+      `for t in a.sh; do mapfile -c 1 -C 'printf -v t %.0s%s' arr < list.txt; bash $t; done`,
+      `for t in a.sh; do mapfile -c 1 -C 'read -r t <<<' arr < list.txt; bash $t; done`,
+      `for b in /bin/bash; do zstyle -e :x y 'read b < list.txt'; zstyle -s :x y out; $b x.sh; done`,
+      `for t in a.sh; do echo 'now t is set'; bash $t; done`,
+      // The name attached to an option, and the name beside quotes the shell takes out.
+      `for t in a.sh; do zstyle -e :x y 'printf -vt x'; zstyle -s :x y out; bash $t; done`,
+      `for b in /bin/bash; do zstyle -e :x y 'read $u""b < list.txt'; zstyle -s :x y out; $b x.sh; done`,
+    ]
+    expect(asWritten.filter(followed)).toEqual([])
+  })
+  test('text a builtin may keep and run later fills in no word of a shell', () => {
+    // Controls: plain text, and text the shell does not fill in handed to a program read by its kind.
+    expect(followed(`for t in a.sh; do echo 'all of it ran'; bash $t; done`)).toBe(true)
+    expect(followed(`for t in a.sh; do bash $t 2>&1 | awk '{print $1}'; done`)).toBe(true)
+    expect(followed(`for t in a.sh; do bash -c 'echo $HOME'; bash $t; done`)).toBe(true)
+    const tail = 'zstyle -s :x y out; bash $t; done'
+    const asWritten = [
+      // A word that runs text or works out a sum, inside text of several words.
+      `for t in a.sh; do zstyle -e :x y '. ./env.sh'; ${tail}`,
+      `for t in a.sh; do zstyle -e :x y 'source ./env.sh'; ${tail}`,
+      `for t in a.sh; do zstyle -e :x y 'if { true } . ./env.sh'; ${tail}`,
+      `for t in a.sh; do zstyle -e :x y 'eval "x"'; ${tail}`,
+      `for t in a.sh; do zstyle -e :x y 'typeset -i n=u'; ${tail}`,
+      `for t in a.sh; do zstyle -e :x y 'u=1;let n=u'; ${tail}`,
+      `for t in a.sh; do zstyle -e :x y '{. ./env.sh}'; ${tail}`,
+      `for t in a.sh; do zstyle -e :x y 'source<&0 ./env.sh'; ${tail}`,
+      // The same typed with quotes or a backslash the shell takes out when the text is run.
+      `for t in a.sh; do zstyle -e :x y "'.' ./env.sh"; ${tail}`,
+      `for t in a.sh; do zstyle -e :x y "s''ource ./env.sh"; ${tail}`,
+      `for t in a.sh; do zstyle -e :x y 's\\ource ./env.sh'; ${tail}`,
+      // Text the shell fills in only when it is run, handed to a program not read by its kind.
+      `for t in a.sh; do zstyle -e :x y 's\${u}ource ./env.sh'; ${tail}`,
+      `for t in a.sh; do zstyle -e :x y '$=u'; ${tail}`,
+      `u='. ./env.sh'; for t in a.sh; do zstyle -e :x y '$=u'; ${tail}`,
+      `for t in a.sh; do zstyle -e :x y 'read\${IFS}t'; ${tail}`,
+      "for t in a.sh; do zstyle -e :x y '`cat cmd.txt`'; " + tail,
+      `for t in a.sh; do bash $t 2>&1 | grep -E 'ok$'; done`,
+      // A word of the loop's own list.
+      'for c in "make test" "source env.sh"; do sh -c "$c"; done',
+    ]
+    expect(asWritten.filter(followed)).toEqual([])
+    // The program a loop names is read as before beside such text.
+    expect(body(`for b in /bin/bash; do zstyle -e :x y '. ./env.sh'; $b x.sh; done`)).toContain('/bin/bash x.sh')
+  })
 })
 
 // #3398 (Dan, 2026-11-22: "Follow the variable first"): a folder the call names with a variable it

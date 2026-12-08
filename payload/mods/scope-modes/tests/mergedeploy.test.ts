@@ -375,7 +375,7 @@ describe('what a command does, by effect', () => {
   // cannot be read.
   const unreadMerge = (command: string) => acts(command).some(a => a.kind === 'merge' && a.repo === null && /cannot (?:be read|follow)/.test(a.what))
   const PROBE = "cat > /s/probe.sh <<'EOF'\nprintf '%s\\n' \"${LC_ALL:-unset}\"\nlocale\nEOF\n"
-  test('a loop over suites or commands written out, each run by a shell the line names, is no merge (#4329)', () => {
+  test('a loop over suites or commands written out, each run by a shell the line names, is no merge', () => {
     const run = [
       // Test suites run by `bash $t` behind a cd into a worktree.
       'cd /w/tree && for t in tests/test-alpha.sh tests/test-beta.sh; do bash $t; done',
@@ -391,7 +391,7 @@ describe('what a command does, by effect', () => {
     ]
     for (const command of run) expect({ command, acts: acts(command) }).toEqual({ command, acts: [] })
   })
-  test('a command the reader cannot read for anything but a loop over words written out is still held (#4329)', () => {
+  test('a command the reader cannot read for anything but a loop over words written out is still held', () => {
     const held = [
       // A program named by a variable the line sets, which is no loop.
       'cd /w/tree && C=./claude-sync; $C lesson L1',
@@ -402,7 +402,7 @@ describe('what a command does, by effect', () => {
     ]
     for (const command of held) expect({ command, held: unreadMerge(command) }).toEqual({ command, held: true })
   })
-  test('what such a loop really merges, deploys or pushes is judged as the merge, deploy or push it is (#4329)', () => {
+  test('what such a loop really merges, deploys or pushes is judged as the merge, deploy or push it is', () => {
     const helper = { kind: 'merge', what: 'merge a PR with merge-when-ready.sh', repo: 'o/r' }
     // A value that is the merge helper, or a path to it, beside one that is a suite.
     expect(acts('for t in tests/test-alpha.sh /opt/hooks/lib/merge-when-ready.sh; do bash $t 12 --repo o/r; done')).toEqual([helper])
@@ -415,7 +415,7 @@ describe('what a command does, by effect', () => {
     // A path to it the shell fills in is no word written out, so it cannot be read.
     expect(unreadMerge('for t in tests/test-alpha.sh ~/.claude/hooks/lib/merge-when-ready.sh; do bash $t 12 --repo o/r; done')).toBe(true)
   })
-  test('a loop whose values the line does not write out, or whose variable anything else may set, is still held (#4329)', () => {
+  test('a loop whose values the line does not write out, or whose variable anything else may set, is still held', () => {
     const held = [
       // A substitution, a pattern, the arguments, a file's lines.
       'for t in $(ls tests); do bash $t; done',
@@ -445,6 +445,18 @@ describe('what a command does, by effect', () => {
       // A name the shell keeps for itself, which decides where it finds the program.
       'for PATH in /s/dir; do bash $PATH; done',
       'for path in tests/test-alpha.sh tests/test-beta.sh; do bash $path; done',
+      // A file run as commands of this shell, after a word zsh lets a command follow.
+      'for t in tests/test-alpha.sh; do if { true } . ./env.sh; bash $t; done',
+      'for t in tests/test-alpha.sh; do while { false } . ./env.sh; bash $t; done',
+      'for t in tests/test-alpha.sh; do if { true } builtin . ./env.sh; bash $t; done',
+      'for t in tests/test-alpha.sh; do if { true } typeset -i n=u; bash $t; done',
+      'for b in /bin/bash; do if { true } . ./env.sh; $b tests/test-alpha.sh; done',
+      // Text a builtin keeps and runs, which names the variable or runs a file.
+      `for t in tests/test-alpha.sh; do zstyle -e :x y 'read t < list.txt'; zstyle -s :x y out; bash $t; done`,
+      `zstyle -e :x y 'read t < list.txt'; for t in tests/test-alpha.sh; do zstyle -t :x y; bash $t; done`,
+      `for t in tests/test-alpha.sh; do mapfile -c 1 -C 'printf -v t %.0s%s' arr < list.txt; bash $t; done`,
+      `for t in tests/test-alpha.sh; do zstyle -e :x y '. ./env.sh'; zstyle -s :x y out; bash $t; done`,
+      `for t in tests/test-alpha.sh; do zstyle -e :x y 's\${u}ource ./env.sh'; zstyle -s :x y out; bash $t; done`,
     ]
     for (const command of held) expect({ command, held: unreadMerge(command) }).toEqual({ command, held: true })
   })
