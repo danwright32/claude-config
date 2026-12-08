@@ -1362,7 +1362,10 @@ Now both Macs send the same way, so the one path is the one used every day:
 - A pull request closed without merging is said and notified, and its commits go out in a new one. A run that pushed the branch and died before opening the pull request leaves the branch
   carrying the commits, and the next run opens the pull request without pushing again.
 - Every gh failure on the way (the pull request could not be listed, opened, read or merged) is said
-  with gh's own words. One that leaves commits unsent is recorded in `.send-push-refused`, and `stuck`
+  with gh's own words. Every call to GitHub on this route runs under the sync lock, so each is
+  stopped once it has not answered within `SYNC_PR_TIMEOUT=60` (in seconds, a setting); that is said
+  as GitHub not answering and recorded as unreadable, never read as an answer (a list that did not
+  answer is never read as no pull request open, and a merge that did not answer never as merged). One that leaves commits unsent is recorded in `.send-push-refused`, and `stuck`
   says so with its cause until a send gets through, at once as `send-blocked`, since waiting does
   not open a pull request. A record of the pull request that cannot be written is said too.
 
@@ -17722,7 +17725,7 @@ has merged or been closed; the change watcher's timer, which ticks while it is t
 
 absent means no sync pull request of this Mac's is open, the normal state. One line, tab separated:
 the pull request's number, the sync branch, the head last sent or read, when it was opened, its state
-(`open`, `failed`, `merge-refused`, `unreadable`), since when, when GitHub was last asked, when its
+(`open`, `failed`, `conflict`, `merge-refused`, `unreadable`), since when, when GitHub was last asked, when its
 failure was last notified, and why. A record that will not parse is reported as `sync-pr-unreadable`
 
 </td></tr>

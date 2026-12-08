@@ -6597,9 +6597,10 @@ home_paths_at_push(){   # $1 = the commit the shared branch stands at  $2 = the 
 #
 # A LEASE IS A FORCE WHEN THE BRANCH IS WHERE IT NAMES. Measured on git 2.51.1, with no + and no
 # --force: a push naming the commit the branch stands at REPLACES the branch with a commit that
-# does not hold it, where the same push with no lease is refused. So the lease is only ever given
-# to a push that could not need it: the commit to send must descend from the commit the lease
-# names, checked here, on the two ids the push is then made with. A clone that is not on top of
+# does not hold it, where the same push with no lease is refused. So on the direct route the lease
+# is only ever given to a push that could not need it: the commit to send must descend from the
+# commit the lease names, checked here, on the two ids the push is then made with. On the sync pull
+# request route the lease names the sync branch's tip and is a force on purpose (sync_pr_prepare). A clone that is not on top of
 # the branch as it last saw it does not push at all (PUSH_REFUSED says not-on-top), and the
 # caller's way on is the one a refused push always had, a sync, which fetches first. The branch
 # not yet being there at all is a lease too: an empty one, which git reads as "must not exist".
@@ -6607,7 +6608,9 @@ home_paths_at_push(){   # $1 = the commit the shared branch stands at  $2 = the 
 # What the caller is told: 0 when the push landed, and otherwise PUSH_REFUSED says why
 # (not-on-top: not tried; held: the home path check refused what it would change there, in its
 # own words, handed back or ending the run as the caller arranged; git: git refused, and
-# PUSH_SAID holds what it said, which for a branch that moved is "stale info").
+# PUSH_SAID holds what it said, which for a branch that moved is "stale info"; ruleset: GitHub's
+# rules refused it; pr-open and pr-read: the sync pull request could not be opened, or which one is
+# open could not be read).
 # tests/test-claude-sync.sh fails on a push or a send-pack of the branch written anywhere else.
 PUSH_REFUSED=""; PUSH_SAID=""
 PUSH_NOT_TRIED_WORDS="this clone's commits do not sit on top of the shared repo as this clone last saw it, so a push could not simply add to it and was not tried"
@@ -6679,6 +6682,16 @@ case "${SYNC_SEND_ROUTE:-}" in
   *) echo "claude-sync: SYNC_SEND_ROUTE='$SYNC_SEND_ROUTE' is neither pr nor direct, so the route is read from where origin points instead." >&2
      SYNC_SEND_ROUTE="" ;;
 esac
+# Every call to GitHub on the sync pull request route runs while the sync lock is held, so each is
+# bounded: a connection that stalls would otherwise hold off every other sync and every watcher tick.
+# Through run_bounded, which exits 124 when the limit ended the call; that is said in its own words
+# and recorded as an answer that could not be read, never as an answer.
+SYNC_PR_TIMEOUT="${SYNC_PR_TIMEOUT:-60}"
+case "$SYNC_PR_TIMEOUT" in ''|*[!0-9]*|0) SYNC_PR_TIMEOUT=60 ;; esac
+pr_bounded(){ run_bounded "$SYNC_PR_TIMEOUT" "$@"; }
+pr_unanswered_words(){   # $1 = what was asked
+  printf 'GitHub did not answer within %ss (SYNC_PR_TIMEOUT) when asked %s, so the call was stopped' "$SYNC_PR_TIMEOUT" "$1"
+}
 send_route(){   # -> pr | direct
   local url
   case "${SYNC_SEND_ROUTE:-}" in
@@ -6794,7 +6807,8 @@ sync_pr_prepare(){   # $1 = the commit to send  $2 = the shared branch's commit 
     record_push_refused pr-open "" "$PUSH_SAID"
     return 1
   fi
-  out="$(git -C "$SYNC_REPO" ls-remote origin "refs/heads/$SYNC_PR_DEST" 2>&1)" || rc=$?
+  out="$(pr_bounded git -C "$SYNC_REPO" ls-remote origin "refs/heads/$SYNC_PR_DEST" 2>&1)" || rc=$?
+  [ "$rc" -ne 124 ] || out="$(pr_unanswered_words "where branch $SYNC_PR_DEST stands")"
   if [ "$rc" -ne 0 ]; then
     PUSH_REFUSED=git; PUSH_SAID="$out"
     record_push_refused git "$SYNC_PR_DEST" "$(push_refusal_detail git "$out")"
@@ -6869,7 +6883,8 @@ sync_pr_open(){   # $1 = the commit sent  $2 = the shared branch  $3 = 0 when th
     record_push_refused pr-read "$sb" "$PUSH_SAID"
     return 1
   fi
-  out="$("$gh" pr list --repo "$slug" --head "$sb" --base "$base" --state open --json number --jq '.[].number' 2>&1)" || rc=$?
+  out="$(pr_bounded "$gh" pr list --repo "$slug" --head "$sb" --base "$base" --state open --json number --jq '.[].number' 2>&1)" || rc=$?
+  [ "$rc" -ne 124 ] || out="$(pr_unanswered_words "which pull request is open for $sb")"
   if [ "$rc" -ne 0 ]; then
     PUSH_REFUSED=pr-read; PUSH_SAID="$out"
     record_push_refused pr-read "$sb" "$(push_refusal_detail git "$out")"
@@ -6880,8 +6895,10 @@ sync_pr_open(){   # $1 = the commit sent  $2 = the shared branch  $3 = 0 when th
   if [ -z "$n" ]; then
     sync_pr_say_gone "$gh" "$slug" "$sb"
     rc=0
-    out="$("$gh" pr create --repo "$slug" --base "$base" --head "$sb" --title "sync from $(sync_hostname)" \
+    out="$(pr_bounded "$gh" pr create --repo "$slug" --base "$base" --head "$sb" --title "sync from $(sync_hostname)" \
       --body "Sent by claude-sync from $(sync_hostname). It merges itself with a merge commit, keeping each sync commit, once the suite check passes." 2>&1)" || rc=$?
+    # One that was opened all the same is found by the next run's list, never opened twice.
+    [ "$rc" -ne 124 ] || out="$(pr_unanswered_words "whether the pull request was opened")"
     n="$(awk '/\/pull\/[0-9]+/ { sub(/.*\/pull\//, ""); sub(/[^0-9].*/, ""); print; exit }' <<< "$out")"
     if [ "$rc" -ne 0 ] || [ -z "$n" ]; then
       PUSH_REFUSED=pr-open; PUSH_SAID="$out"
@@ -6919,7 +6936,8 @@ sync_pr_say_gone(){   # $1 = gh  $2 = owner/name  $3 = the branch
   local out rc=0 st
   sync_pr_read || return 0
   [ "$SPR_BRANCH" = "$3" ] || return 0
-  out="$("$1" pr view "$SPR_N" --repo "$2" --json state,headRefOid --jq '.state + " " + .headRefOid' 2>&1)" || rc=$?
+  out="$(pr_bounded "$1" pr view "$SPR_N" --repo "$2" --json state,headRefOid --jq '.state + " " + .headRefOid' 2>&1)" || rc=$?
+  [ "$rc" -ne 124 ] || out="$(pr_unanswered_words "what became of #$SPR_N")"
   st="${out%% *}"
   if [ "$rc" -ne 0 ]; then
     echo "claude-sync: sync pull request #$SPR_N is no longer open for branch $3, and what became of it could not be read, so a new one is opened for the commits it carried. gh said: $(printf '%s' "$out" | tr '\n' ' ')" >&2
@@ -6931,7 +6949,7 @@ sync_pr_say_gone(){   # $1 = gh  $2 = owner/name  $3 = the branch
 }
 
 # What became of the sync pull request, on the path every mutating run takes, and the merge once its
-# tests passed. Asked at most once every SYNC_PR_ASK_EVERY seconds (60): it costs two calls to GitHub.
+# tests passed. SYNC_PR_ASK_EVERY spaces out how often GitHub is asked.
 sync_pr_advance(){
   have_git || return 0
   local rc=0 now slug gh out st oid mg ci every="${SYNC_PR_ASK_EVERY:-60}"
@@ -6952,7 +6970,13 @@ sync_pr_advance(){
     return 0
   fi
   rc=0
-  out="$("$gh" pr view "$SPR_N" --repo "$slug" --json state,headRefOid,mergeable --jq '.state + " " + .headRefOid + " " + .mergeable' 2>&1)" || rc=$?
+  out="$(pr_bounded "$gh" pr view "$SPR_N" --repo "$slug" --json state,headRefOid,mergeable --jq '.state + " " + .headRefOid + " " + .mergeable' 2>&1)" || rc=$?
+  if [ "$rc" -eq 124 ]; then
+    out="$(pr_unanswered_words "what became of #$SPR_N")"
+    echo "claude-sync: whether sync pull request #$SPR_N has merged could not be read, so it was neither merged nor checked on this run: $out." >&2
+    sync_pr_set_state unreadable "$out"
+    return 0
+  fi
   st=""; oid=""; mg=""
   [ "$rc" -ne 0 ] || read -r st oid mg _ <<< "$out" || true
   if [ "$rc" -ne 0 ] || ! is_object_id "$oid"; then
@@ -6993,7 +7017,14 @@ sync_pr_advance(){
         return 0
       fi
       rc=0
-      out="$("$gh" pr merge "$SPR_N" --repo "$slug" --merge --match-head-commit "$oid" 2>&1)" || rc=$?
+      out="$(pr_bounded "$gh" pr merge "$SPR_N" --repo "$slug" --merge --match-head-commit "$oid" 2>&1)" || rc=$?
+      if [ "$rc" -eq 124 ]; then
+        # It may have merged all the same: the next run reads which, and lands it if so.
+        out="$(pr_unanswered_words "the merge of #$SPR_N")"
+        echo "claude-sync: sync pull request #$SPR_N passed its tests, and whether it merged is not known: $out. The next run reads what became of it." >&2
+        sync_pr_set_state unreadable "$out"
+        return 0
+      fi
       if [ "$rc" -ne 0 ]; then
         out="$(printf '%s' "$out" | tr '\n' ' ')"
         sync_pr_set_state merge-refused "passed its tests, but the merge was refused (gh said: ${out:0:300})"
@@ -7010,6 +7041,9 @@ sync_pr_advance(){
     pending|none) sync_pr_set_state open "" ;;
     rate-limited|rate-limited-secondary)
       sync_pr_set_state unreadable "$(ci_rate_limit_note "$ci")" ;;
+    timed-out)
+      echo "claude-sync: whether sync pull request #$SPR_N passed its tests could not be read: $(pr_unanswered_words "its checks")." >&2
+      sync_pr_set_state unreadable "$(pr_unanswered_words "its checks")" ;;
     *) sync_pr_set_state unreadable "its test verdict could not be read" ;;
   esac
   return 0
@@ -7043,13 +7077,15 @@ sync_pr_failed_words(){   # $1 = when it was found, in words, or nothing
 sync_pr_landed(){   # $1 = owner/name  $2 = the head that merged
   local slug="$1" oid="$2" out rc=0 tip gh
   gh="$(sync_gh)"
-  out="$(git -C "$SYNC_REPO" ls-remote origin "refs/heads/$SPR_BRANCH" 2>&1)" || rc=$?
+  out="$(pr_bounded git -C "$SYNC_REPO" ls-remote origin "refs/heads/$SPR_BRANCH" 2>&1)" || rc=$?
+  [ "$rc" -ne 124 ] || out="$(pr_unanswered_words "where branch $SPR_BRANCH stands")"
   tip="${out%%[[:space:]]*}"
   if [ "$rc" -ne 0 ]; then
     echo "claude-sync: whether branch $SPR_BRANCH is still in the shared repo could not be read, so it was not deleted. git said: $(printf '%s' "$out" | tr '\n' ' ')" >&2
   elif [ "$tip" = "$oid" ]; then
     rc=0
-    out="$("$gh" api -X DELETE "repos/$slug/git/refs/heads/$SPR_BRANCH" 2>&1)" || rc=$?
+    out="$(pr_bounded "$gh" api -X DELETE "repos/$slug/git/refs/heads/$SPR_BRANCH" 2>&1)" || rc=$?
+    [ "$rc" -ne 124 ] || out="$(pr_unanswered_words "the deletion of $SPR_BRANCH")"
     if [ "$rc" -ne 0 ]; then
       echo "claude-sync: branch $SPR_BRANCH could not be deleted after its pull request merged; the next send replaces it. gh said: $(printf '%s' "$out" | tr '\n' ' ')" >&2
     fi
@@ -13301,6 +13337,10 @@ ci_run_hint(){   # -> a command that can only be about this clone's repository
 remote_ci_state(){   # $1 = commit sha  [$2 = the one check to read, by name]
   local gh slug out jq='.check_runs[] | (.conclusion // .status)'
   [ -z "${2:-}" ] || jq='.check_runs[] | [.name, (.conclusion // .status)] | @tsv'
+  # Asked by name only from the sync pull request, under the sync lock, so bounded there; timed-out
+  # is a state only that caller can get.
+  local bound=()
+  [ -z "${2:-}" ] || bound=(run_bounded "$SYNC_PR_TIMEOUT")
   gh="$(sync_gh)"
   command -v "$gh" >/dev/null 2>&1 || { printf 'unreadable'; return 0; }
   slug="$(repo_slug)" || { printf 'unreadable'; return 0; }
@@ -13309,8 +13349,13 @@ remote_ci_state(){   # $1 = commit sha  [$2 = the one check to read, by name]
   # account's REST limit used up, usually by another session on this Mac (claude-config#593).
   local err rc=0
   err="$(mktemp "${TMPDIR:-/tmp}/claude-sync-ci-err.XXXXXXXX" 2>/dev/null)" || err=""
-  out="$("$gh" api "repos/$slug/commits/$1/check-runs" \
+  out="$(${bound[@]+"${bound[@]}"} "$gh" api "repos/$slug/commits/$1/check-runs" \
         --jq "$jq" 2>"${err:-/dev/null}")" || rc=$?
+  if [ "$rc" -eq 124 ] && [ -n "${2:-}" ]; then
+    [ -n "$err" ] && rm -f "$err"
+    printf 'timed-out'
+    return 0
+  fi
   if [ "$rc" -ne 0 ]; then
     # The KIND comes from gh's own words, never inferred later: GitHub's secondary limit says so in
     # its body, and a 429 is that short lived kind too; only a primary limit has a reset to quote.
@@ -16470,7 +16515,8 @@ send_refused_record(){   # $1 = now
 
 # THE SYNC PULL REQUEST THIS MAC'S COMMITS WAIT IN (claude-config#4675), from the record the last run
 # that asked GitHub left, so this asks nothing of the network:
-#   sync-pr-failed       -  since it failed  its tests failed or were canceled, or the merge was refused
+#   sync-pr-failed       -  since it failed  its tests failed or were canceled, the merge was refused,
+#                                            or it conflicts with main
 #   sync-pr-waiting      -  opened           open past SYNC_SEND_STUCK_AFTER (two hours) without merging
 #   sync-pr-unreadable   -  -                the record is there and will not parse
 sync_pr_stuck_record(){   # $1 = now

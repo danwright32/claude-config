@@ -19,8 +19,9 @@
 #
 # CHEAP, because it runs on every prompt in every project. No network and no CI query: `stuck` reads
 # the small records the sync already keeps (.behind-skips, .ci-red-since, .watch-stale, since
-# #2530 .send-refused, and since #3396 the hook suite record .hook-tests) and takes no lock,
-# so it never waits on a watcher that is busy (L110). Measured 2026-09-17 on this Mac over 20 prompts
+# #2530 .send-refused, since #3396 the hook suite record .hook-tests, and since #4675 .sync-pr and
+# .send-push-refused), and since #4675 the clone's own range of commits not yet sent, read through
+# git. It takes no lock, so it never waits on a watcher that is busy (L110). Measured 2026-09-17 on this Mac over 20 prompts
 # each: 70ms per prompt with one clone to ask (75ms while a stuck stretch is on record), and 16ms on
 # a Mac with no automatic sync installed, which never starts claude-sync at all. Most of the 70 is
 # bash reading claude-sync itself. A fast path that skipped the tool when neither record file exists
@@ -316,8 +317,9 @@ while IFS= read -r clone; do
   done <<< "$recs"
 
   # Every stretch this session was told about that the clone no longer reports has ENDED. Only the
-  # two stuck directions, a stuck watcher, a refused send and unverified config (#3396) have an end
-  # worth saying; an unreadable record that
+  # two stuck directions, a stuck watcher, a refused send, unverified config (#3396), a blocked send,
+  # and a sync pull request that failed or waited too long (send-blocked, sync-pr-failed and
+  # sync-pr-waiting, #4675) have an end worth saying; an unreadable record that
   # became readable is followed by whatever it now says, which is its own notice if anything is wrong.
   while IFS= read -r t; do
     case "$t" in "$clone$T"*) ;; *) continue ;; esac

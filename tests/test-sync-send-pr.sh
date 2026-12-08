@@ -37,6 +37,8 @@
 #  18. A pull request that conflicts with main is reported at once.
 #  19. A push on the pull request route says where the commits went, never "Pushed.".
 #  20. A SYNC_SEND_ROUTE naming no route is said once a run.
+#  21. A call to GitHub that does not answer is bounded by SYNC_PR_TIMEOUT, said as that, and never
+#      read as an answer: not as no pull request open, and not as merged.
 #
 # Everything is a fixture: CLAUDE_HOME and SYNC_REPO are throwaways, the shared repo is a bare repo
 # on disk with a pre-receive hook playing main's ruleset, and gh is a stand in that records every
@@ -133,6 +135,8 @@ cat > "$GBIN/gh" <<STUB
 printf '%s\n' "\$*" >> "$GCALLS"
 f="$WORK/gh-fail-\$1-\${2:-}"
 if [ -f "\$f" ]; then cat "\$f" >&2; exit 1; fi
+# A call GitHub never answers: exec, so the process a time limit ends is the one that hangs.
+if [ -f "$WORK/gh-hang-\$1-\${2:-}" ]; then exec sleep 30; fi
 arg(){ local want="\$1"; shift; while [ \$# -gt 0 ]; do if [ "\$1" = "\$want" ]; then printf '%s' "\${2:-}"; return 0; fi; shift; done; return 1; }
 case "\$1" in
   api)
@@ -594,6 +598,39 @@ edit B b20 'a route nobody knows'
 o20="$(run B sync SYNC_SEND_ROUTE=sideways)"
 check "a route that is neither pr nor direct is said once in the run" \
   "[ \"\$(grep -c 'is neither pr nor direct' <<< \"\$o20\")\" = 1 ]" "$o20"
+
+# ---- 21. a call GitHub does not answer is bounded, said, and never read as an answer ----
+# Every one runs while the sync lock is held, so a stalled one would hold every other sync off. The
+# limit is set to one second here, and the stand in hangs for thirty.
+spr_state_b(){ awk -F '\t' 'NR == 1 { print $5 }' "$RB/.sync-pr" 2>/dev/null; }
+run B sync SYNC_SEND_ROUTE=pr >/dev/null
+check "(fixture) B has a sync pull request open" "[ -f '$RB/.sync-pr' ]" "$(cat "$GPRS")"
+: > "$WORK/gh-hang-pr-view"
+o21v="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_TIMEOUT=1)"
+rm -f "$WORK/gh-hang-pr-view"
+check "a pull request whose state GitHub does not answer for is said as that" \
+  "line_has \"\$o21v\" 'did not answer within 1s' && [ \"\$(spr_state_b)\" = unreadable ]" "$o21v
+$(cat "$RB/.sync-pr")"
+check "and the run let go of the lock" "[ ! -f '$RB/.sync-lock/pid' ]" "$o21v"
+edit B b21 'sent while GitHub does not answer the list'
+creates21="$(gh_count 'pr create')"; prs21="$(pr_count)"
+: > "$WORK/gh-hang-pr-list"
+o21l="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_TIMEOUT=1)"
+rm -f "$WORK/gh-hang-pr-list"
+check "a list of pull requests GitHub does not answer is said, and is never read as none open" \
+  "line_has \"\$o21l\" 'did not answer within 1s' && [ \"\$(gh_count 'pr create')\" = '$creates21' ] && [ \"\$(pr_count)\" = '$prs21' ]" "$o21l
+$(cat "$GPRS")"
+run B sync SYNC_SEND_ROUTE=pr >/dev/null
+n21="$(awk -F '\t' 'NR == 1 { print $1 }' "$RB/.sync-pr")"
+ci "$(branch_tip "$BB")" success
+: > "$WORK/gh-hang-pr-merge"
+o21m="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_TIMEOUT=1)"
+rm -f "$WORK/gh-hang-pr-merge"
+check "a merge GitHub does not answer is said as that, and not as merged or refused" \
+  "line_has \"\$o21m\" 'did not answer within 1s' && ! grep -q 'merged into main' <<< \"\$o21m\" && [ \"\$(spr_state_b)\" = unreadable ] && [ \"\$(awk -v n='$n21' '\$1 == n { print \$3 }' '$GPRS')\" = OPEN ]" "$o21m
+$(cat "$RB/.sync-pr")"
+o21n="$(run B sync SYNC_SEND_ROUTE=pr)"
+check "and the next run merges it" "line_has \"\$o21n\" \"#$n21\" 'merged into main'" "$o21n"
 
 # ---- where the writes landed (L322) ----
 check "the records are in the fixture clones, never this checkout" \
