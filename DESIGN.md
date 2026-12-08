@@ -2008,6 +2008,23 @@ and Dan's to decide. And the aliases are read by the reader the work names judge
 (`expand_alias`), asked through a second mode of the same file, so there is one reader of `gh
 alias list` and the guard's own list of gh's commands only saves starting it.
 
+The address a `gh api` call is sent to (#4599). The reader took a call as GraphQL only when its
+address was the bare word `graphql`, and gh sends `/graphql` and the whole address to the same
+place. Two things can be known about an address and only one was measurable. Where gh sends each
+spelling was measured against the real gh with every connection handed to a closed local port,
+and the suite keeps asking it. What GitHub's servers do with a path that is not written exactly
+was not, because asking them is a request to GitHub. So the reader places an address only when
+the request gh makes is exactly GitHub's GraphQL address or a plainly written merge endpoint, and
+refuses a call that names a merge at any address a looser reading could take for either. Refusing
+is the side to be wrong on: a spelling that turns out harmless costs a retyped address, and one
+read as harmless that a server accepts is a merge no gate saw. An Enterprise host is refused the
+same way, by `--hostname` or by a whole address. gh does send GraphQL there (measured:
+`https://<host>/api/graphql`), but the gates resolve a GraphQL merge's node by asking gh with no
+host named (`mt__node_target`), which is github.com, so a node from another host would be judged
+as whatever github.com holds under that id, or as nothing, and reading the wrong pull request is
+worse than reading none. The REST route keeps its
+reading of `--hostname`, since there the host is part of the repository the gates ask about.
+
 A session that started before the guard was installed has no guard in front, and the command hook
 cannot see its scripts' writes. Two ways were weighed: refuse every script that might make one, or
 keep that session's checks exactly as they were and tell it. Refusing would stop

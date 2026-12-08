@@ -150,6 +150,26 @@ api_row "gh's flags in front of pr merge" "merge 7" sh -c 'gh -R acme/widget pr 
 api_row "gh's flags between pr and merge" "merge 7" sh -c 'gh pr -R acme/widget merge 7 --squash'
 api_row "the REST merge endpoint" "pulls/7/merge" sh -c 'gh api -X PUT repos/acme/widget/pulls/7/merge'
 api_row "a GraphQL merge" "mergePullRequest" sh -c 'gh api graphql -f query="mutation { mergePullRequest(input: {pullRequestId: \"PR_x\"}) { clientMutationId } }"'
+# gh sends the call wherever its address leads, so every other spelling of GitHub's GraphQL
+# address, and every address nothing here can place, is a merge to the guard as the bare word is
+# (#4599). test-merge-target.sh holds each spelling to where the real gh sends it.
+GQL_DOC='-f query="mutation { mergePullRequest(input: {pullRequestId: \"PR_x\"}) { clientMutationId } }"'
+for addr in /graphql https://api.github.com/graphql "'graphql?x=1'" "--hostname github.com /graphql" \
+  graphql/ GRAPHQL /GRAPHQL Graphql https://api.github.com/GRAPHQL //graphql ./graphql %67raphql \
+  http://api.github.com/graphql "--hostname ghe.example.invalid graphql" "--hostname ghe.example.invalid /graphql" \
+  "'{branch}'" ":branch"; do
+  api_row "a GraphQL merge sent to [$addr]" "mergePullRequest" sh -c "gh api $addr $GQL_DOC"
+done
+for addr in "'repos/acme/widget/pulls/7/merge?x=1'" repos/acme/widget/pulls/7/./merge \
+  repos/acme/widget/pulls/7/x/../merge repos/acme/widget/pulls/7/Merge REPOS/acme/widget/pulls/7/merge \
+  repos/acme/widget/pull%73/7/merge; do
+  api_row "the REST merge endpoint written [$addr]" "/7/" sh -c "gh api -X PUT $addr"
+done
+: > "$CALLS"
+out="$(through sh -c 'gh api /graphql -f query="query { repository(owner: \"acme\", name: \"widget\") { pullRequest(number: 7) { mergeable } } }"')"
+if holds "$out" "was not sent to GitHub"; then fail "control: a read sent to /graphql was refused as a merge: $out"; else pass; fi
+out="$(through sh -c 'gh api GRAPHQL -f query="query { repository(owner: \"acme\", name: \"widget\") { pullRequest(number: 7) { mergeable } } }"')"
+if holds "$out" "was not sent to GitHub"; then fail "control: a read sent to an address nothing places was refused as a merge: $out"; else pass; fi
 
 # ---- a merge the call's own words do not name (#4360) ----
 echo "gh-merge-gates: a merge in a file, on standard input or behind a gh alias is refused (#4360)"
@@ -195,7 +215,28 @@ for g in $merge_gates; do
     out="$(gate "$g" "$FEAT" "$c")"
     if refused "$out"; then fail "$g refused the typed call [$c], whose file only reads: $out"; else pass; fi
   done
+  # The same at another spelling of the address (#4599): GitHub's own GraphQL address written
+  # another way, and an address nothing here can place, in capitals or spelled with an escape.
+  for c in 'gh api /graphql -F query=@land.graphql' 'gh api https://api.github.com/graphql --input body.json' \
+    'gh api GRAPHQL -F query=@land.graphql' 'gh api %67raphql --input body.json' 'gh api GRAPHQL -F query=@gone.graphql' \
+    "gh api '{branch}' --input body.json"; do
+    out="$(gate "$g" "$FEAT" "$c")"
+    if refused "$out"; then pass; else fail "$g did not refuse the typed call [$c], whose merge is in a file or whose file cannot be read: $out"; fi
+  done
+  for c in "gh api GRAPHQL -f query='mutation { mergePullRequest(input: {pullRequestId: \"PR_x\"}) { clientMutationId } }'" \
+    "gh api graphql/ -f query='mutation { enablePullRequestAutoMerge(input: {pullRequestId: \"PR_x\"}) { clientMutationId } }'" \
+    "gh api --hostname ghe.example.invalid graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"PR_x\"}) { clientMutationId } }'" \
+    'gh api -X PUT repos/acme/widget/pulls/7/./merge'; do
+    out="$(gate "$g" "$FEAT" "$c")"
+    if refused "$out"; then pass; else fail "$g did not refuse the typed call [$c], which merges at an address nothing here can place: $out"; fi
+  done
+  for c in 'gh api /graphql -F query=@look.graphql' 'gh api GRAPHQL --input look.json' 'gh api %67raphql -F query=@look.graphql'; do
+    out="$(gate "$g" "$FEAT" "$c")"
+    if refused "$out"; then fail "$g refused the typed call [$c], whose file only reads: $out"; else pass; fi
+  done
 done
+out="$(gate block-red-merge.sh "$FEAT" 'gh api GRAPHQL -F query=@land.graphql')"
+if holds "$out" "https://api.github.com/GRAPHQL" && holds "$out" "nothing here can place"; then pass; else fail "the typed refusal does not name the address gh would ask and say nothing here can place it: $out"; fi
 out="$(gate block-red-merge.sh "$FEAT" 'gh api graphql -F query=@land.graphql')"
 if holds "$out" "land.graphql" && holds "$out" "merges a pull request"; then pass; else fail "the typed refusal does not name the file and say it merges a pull request: $out"; fi
 out="$(gate block-red-merge.sh "$FEAT" 'gh api graphql -F query=@gone.graphql')"
@@ -224,6 +265,17 @@ doc_row "a request body nested too deep to parse" "--input deep.json" "merges a 
 doc_row "the same body on standard input" "--input -" "merges a pull request" sh -c 'gh api graphql --input - < deep.json'
 doc_row "a body whose first of two query keys names the merge after a newline escape" "--input after-newline.json" "merges a pull request" sh -c 'gh api graphql --input after-newline.json'
 doc_row "the same body on standard input" "--input -" "merges a pull request" sh -c 'gh api graphql --input - < after-newline.json'
+# Another spelling of the address (#4599): standard input is kept and read wherever the address
+# may lead to a GraphQL endpoint.
+doc_row "a document from a file, sent to /graphql" "query=@land.graphql" "land.graphql" sh -c 'gh api /graphql -F query=@land.graphql'
+doc_row "a request body on standard input, sent to /graphql" "--input -" "standard input" sh -c 'gh api /graphql --input - < body.json'
+doc_row "a request body on standard input, sent to the whole address" "--input -" "standard input" sh -c 'gh api https://api.github.com/graphql --input - < body.json'
+doc_row "a document from a file, sent to the address in capitals" "query=@land.graphql" "https://api.github.com/GRAPHQL" sh -c 'gh api GRAPHQL -F query=@land.graphql'
+doc_row "a request body on standard input, sent to the address in capitals" "--input -" "https://api.github.com/GRAPHQL" sh -c 'gh api GRAPHQL --input - < body.json'
+doc_row "a document on standard input, sent to the address spelled with an escape" "query=@-" "https://api.github.com/%67raphql" sh -c 'gh api %67raphql -F query=@- < land.graphql'
+: > "$CALLS"
+out="$(through sh -c 'gh api GRAPHQL --input - < look.json')"
+if holds "$out" "exit=0" && called "api GRAPHQL --input -"; then pass; else fail "control: a request body on standard input that only reads, sent to the address in capitals, did not reach gh: $out"; fi
 printf 'land-doc:\n\tgh api graphql -F query=@land.graphql\n' >> "$FEAT/Makefile"
 doc_row "make, whose recipe sends a file" "query=@land.graphql" "land.graphql" make -s land-doc
 cat > "$FEAT/land_doc.py" <<'PY'
@@ -260,6 +312,11 @@ doc_row "an alias whose request body is named as the standard input device" "byd
 # gh runs an alias with the call's arguments after it, so the spelling may stand in the call.
 doc_row "an alias handed --input - after it" "gq --input" "standard input" sh -c 'gh gq --input - < body.json'
 doc_row "an alias handed a field that reads standard input" "gq -F" "standard input" sh -c 'gh gq -F query=@- < land.graphql'
+# An alias whose address is another spelling of the GraphQL address (#4599) is read the same way.
+printf '%s\n' 'bycaps: api GRAPHQL --input -' 'byesc: api %67raphql -F query=@-' 'caps: api GRAPHQL' >> "$ALIAS_FILE"
+doc_row "an alias that sends what is on standard input to the address in capitals" "bycaps" "standard input" sh -c 'gh bycaps < body.json'
+doc_row "an alias that sends a document on standard input to the address spelled with an escape" "byesc" "standard input" sh -c 'gh byesc < land.graphql'
+doc_row "an alias for the address in capitals, handed a document file" "caps -F" "https://api.github.com/GRAPHQL" sh -c 'gh caps -F query=@land.graphql'
 : > "$CALLS"
 out="$(through sh -c 'gh gq -F query=@look.graphql')"
 if holds "$out" "was not sent to GitHub"; then fail "control: an alias handed a document file that only reads was refused: $out"; else pass; fi
@@ -585,6 +642,15 @@ for form in "-F query=@look.graphql" "--input look.json" "--input -"; do
   # shellcheck disable=SC2086 # the form is two words by design
   out="$(copy gh api graphql $form < /dev/null)"
   if ! holds "$out" "exit=0" && ! called "api graphql" && holds "$out" "could not load"; then pass; else fail "with lib/merge-gates.sh gone a GraphQL document from a file or standard input ($form) was not refused for it: $out"; fi
+done
+# The same at another spelling of the GraphQL address (#4599).
+for addr in /graphql GRAPHQL Graphql %67raphql '{branch}' :branch; do
+  for form in "-F query=@look.graphql" "--input -"; do
+    : > "$CALLS"
+    # shellcheck disable=SC2086 # the form is two words by design
+    out="$(copy gh api "$addr" $form < /dev/null)"
+    if ! holds "$out" "exit=0" && ! called "api $addr" && holds "$out" "could not load"; then pass; else fail "with lib/merge-gates.sh gone a document from a file or standard input ($form) sent to [$addr] was not refused for it: $out"; fi
+  done
 done
 out="$(copy gh api graphql -f query='query { viewer { login } }')"
 if holds "$out" "exit=0"; then pass; else fail "control: with lib/merge-gates.sh gone a GraphQL document written in the call, naming no merge, did not run: $out"; fi

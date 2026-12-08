@@ -3118,6 +3118,31 @@ to, so none of those calls says merge. Three readings close that:
   each spelling the guard reads as standard input in a call's own words. An alias written behind
   a flag is not read here: the work names judge refuses one whatever it runs.
 
+What a `gh api` call does is read from the address gh requests, never from one spelling of it
+(claude-config#4599). gh sends the bare word `graphql` to the host's GraphQL address, requests an
+address holding `://` as written whatever `--hostname` says, puts anything else after the host's
+REST prefix less one leading slash, and fills `{owner}`, `{repo}`, `{branch}` and their `:name`
+forms in from the checkout first. So `/graphql`, `https://api.github.com/graphql`, either with a
+query string, and `--hostname github.com` in front all reach GitHub's GraphQL address, and
+`lib/merge-selector.py` reads each as it reads the bare word. Only the bare word is sent as
+GraphQL by gh itself, with every field a variable; in the other spellings a field is a variable
+only when it is written under `variables[...]`, and the reader takes a node or a pin from there
+alone. An address is placed only when it is exactly GitHub's GraphQL address or a merge endpoint
+written plainly (`repos/<owner>/<name>/pulls/<number>/merge`, with or without a query string).
+What GitHub's servers make of any other spelling was not measured, since asking them is a request
+to GitHub. So an address that could be either one under a looser reading (other capitals, a
+trailing slash, an escape, a dot segment, a second slash, a format after a dot, a placeholder
+outside `repos/{owner}/{repo}`, another scheme, port or host, an Enterprise host included) is
+unplaced, and a call sent there is refused when it names a merge: a merge mutation's name
+anywhere in a field or in a file it sends, or a merge endpoint by any method but GET. The refusal
+names the address gh would request. A call sent there that names no merge passes. The filters in
+front of the reader (`mfw_names_graphql` in `lib/merge-first-words.sh`, `mt__gh_may_send_document`
+in `lib/merge-target.sh`, and the fallback in `bin/gh`) send on a call that names a file and
+spells the address in any capitals, with an escape or with a branch placeholder.
+`test-merge-target.sh` holds one list of spellings to the reader and to the real gh, which it asks
+with every connection handed to a proxy on a closed local port, so nothing is sent, and prints
+`SUITE-PART-UNMEASURED` where no real gh is on the path or gh does not stop at that port.
+
 A reader that stops is not a command that merges nothing. `lib/merge-selector.py` prints one line
 and exits 0 when it has read a command, whether or not the command merges. When it ends any other
 way (an error, no line, a line cut short), `mt__read_selector` in `lib/merge-target.sh` answers
