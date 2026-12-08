@@ -4764,3 +4764,45 @@ another record, is left open. The choices:
   read here, and a stop was not reproduced: the README's readings found a 12.7 MB transcript
   written like a small one and did not try a conversation that long.
 
+
+## Pull requests a session left open are picked up, and counted every day (#4691)
+
+A pull request is watched only by the session that opened it, so one left open when that session
+ends is watched by nothing. Dan chose the bigger version on 2026-12-08: the check at a session's
+end, the pickup in `/next-issue`, and a daily count for every repository on both Macs' project
+lists. How it works is in README, "Pull requests a session left open". The decisions:
+
+- **One reader.** `skills/next-issue/old-pull-requests.py` decides whose a pull request is, how old
+  it is and which bucket it is in, for the skill, the Stop hook (`mine`) and the daily count
+  (`count`). The project list is read through `hooks/lib/project-list.sh`, the one reader of it.
+- **Whose.** A pull request is Dan's when its author is one of the accounts `gh auth status` names
+  on the Mac. `--author @me` names only the active account, and his pull requests are opened under
+  more than one. A teammate's pull request in a work repository is never counted or touched.
+- **Orphaned means older than 2 days.** A session's own work is usually merged within the hour, so
+  a pull request 2 days old has outlived its session. Nothing reads whether the session is still
+  alive: a long running session working on one past 2 days can find it in another session's list,
+  and the merge path still goes through `merge-when-ready.sh`, which waits for green and the
+  lessons review.
+- **The buckets lean toward ask.** A pull request is merged without Dan only when no path, changed
+  line, description or unread fact suggests it changes what a control decides. Measured on this
+  repository on 2026-12-08: 53 old pull requests, 3 merge (tests only), 50 ask, 0 close. The rules
+  are word and path matches, so they also ask about changes that do not touch a control; that is the
+  harmless direction, and its cost is a question Dan answers in a picker. The merge itself is `check
+  <n> && merge-when-ready.sh <n>`, so a pull request that moved out of the merge bucket since the
+  list was read is not merged. A wrapper that merged inside Python would hide the merge from the
+  merge gates and the merge quiz, so the watcher is run as its own command.
+- **Close once, from either Mac.** `close <n>` reads the pull request fresh, refuses one no longer in
+  the close bucket, posts its comment only when no comment of its kind is there, closes, and reads
+  the state back. Two Macs closing at the same moment can still post two comments; nothing is
+  merged or lost by that.
+- **Told once per pull request.** The Stop hook says each open pull request once per session. Said
+  at every turn end while a session sees one through to merge, it would be read past; one left open
+  anyway is caught by the pickup and the count.
+- **Each Mac counts its own list.** The work MacBook's projects are in its own `projects.local.txt`,
+  which the sync never carries, so its count reads and keeps its work repositories only there.
+- **Where the alert goes.** The alert text follows the Slack alert standard and passes
+  `check_alert.py`, but it is shown as a desktop notification when it changes and as a `stuck`
+  record in every session while it lasts. This repository has no Slack route, and the drafts only
+  gate refuses code that posts, so posting it to Slack is a decision for Dan.
+- **Silence means healthy only with a missed run alert.** A clean day writes nothing Dan sees, so
+  `stuck` says a count not finished in two days, or never run since install.

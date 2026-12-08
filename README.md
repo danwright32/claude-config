@@ -604,7 +604,7 @@ lists the security default in it. Set `SYNC_MANAGED_SETTINGS` to check another p
 
 ## Automatic sync
 
-`install-autosync` sets up six launchd agents (and retires older ones), and installs
+`install-autosync` sets up nine launchd agents (and retires older ones), and installs
 the `claudesync` shell alias:
 
 - **`com.claudesync.watch`** — an fswatch process that runs a two-way `sync` on
@@ -636,6 +636,49 @@ the `claudesync` shell alias:
   a `failed` file beside it only when a read failed, and a `last-run` record that `stuck` reads for a
   failed or missed run. The morning sleep report reads those files and asks GitHub nothing. One run
   over 16 repositories took 67 s on 2026-12-07, with the Mac's load average near 70.
+- **`com.claudesync.old-prs`**, at 9:00 each day, runs `claude-sync old-prs`: the count of open pull
+  requests left by sessions that ended (claude-config#4691), described under "Pull requests a
+  session left open" below.
+
+### Pull requests a session left open (#4691)
+
+A pull request is looked after only while the session that opened it is alive. On 2026-12-08 this
+repository had 53 of Dan's open pull requests more than 2 days old, Overture 5 and Intonation 1,
+because nothing looked at one once its session ended. Three parts close that, one reader under all
+of them: `skills/next-issue/old-pull-requests.py`.
+
+- **Before a session ends.** The Stop hook `hooks/session-open-prs.sh` (its reading in
+  `hooks/lib/session-open-prs.py`) reads the pull requests the session touched from the transcript's
+  pr-link records, asks which are still open and opened under one of the Mac's GitHub accounts, and
+  blocks the stop once per pull request, saying to merge it, ask Dan with
+  `mcp__scope-modes__leave_pr_open`, or close it with a comment. One already put to Dan through that
+  tool is not told. It keeps the offset it read up to in `state/session-open-prs/<session>.json`, so a
+  turn end reads only the turn's own lines.
+- **Picked up later.** `/next-issue` runs `old-pull-requests.py list` before it ranks issues. Each
+  pull request of Dan's older than 2 days is sorted into **close** (an issue it names is closed),
+  **ask** (it is a draft, its description holds it for Dan's sign off, it changes a gate, guard,
+  hook, scanner, allowlist, exemption, settings, CI or the rules sessions follow, it deletes a test,
+  a changed line names a control word or removes a recorded decision of Dan's, or something about it
+  could not be read) or **merge** (none of those). `close <n>` closes only a close bucket pull
+  request, with one comment naming what replaced it however many sessions or Macs run it.
+  `check <n> && merge-when-ready.sh <n>` merges only a merge bucket one. An ask row is a question to
+  Dan in the picker and is never merged without his answer. Measured on this repository on
+  2026-12-08: 53 old, 3 in merge (tests only), 50 in ask, 0 in close.
+- **Counted every day.** `claude-sync old-prs` reads this Mac's own project list (its block of the
+  Projects section, or its `projects.local.txt` where the block keeps them there, so the work
+  MacBook counts its work repositories and nothing about them reaches this public repository), takes
+  each project's GitHub repository from its origin, and runs `old-pull-requests.py count`, which
+  reads a repository the active account cannot see with each other signed in account's token. It
+  writes `state/old-prs/list.tsv`, a `failed` file only when something could not be read, a
+  `last-run` record, and `alert.txt`, in the Slack alert standard, only when a pull request is old
+  or a repository could not be read. A clean day says nothing. Otherwise a desktop notification
+  shows the alert's first line when it changes, and `stuck` says each repository with any in every
+  session on this Mac until none is left. A run missed for two days, or never run since install, is
+  said by `stuck` as `old-prs-overdue`.
+
+Not done here: the alert is not posted to Slack. This repository has no Slack route of its own and
+the drafts only gate refuses code that posts, so the alert reaches Dan the way every other
+claude-sync job's does.
 
 ### The process counter (#4036)
 
