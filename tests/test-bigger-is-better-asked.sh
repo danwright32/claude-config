@@ -9,7 +9,8 @@
 #     number in hooks/owed.ts;
 #   - every `header:` and every header set as a constant, which is where a picker is worded by hand.
 # Each line found must be on the named list below, once: the offer's two pickers, which
-# hooks/offer.ts words from the offer's own store (#4364); the PARTS a feature hands the
+# hooks/offer.ts words from the offer's own store (#4364); the BATCH of a night's keep or build
+# bigger questions, one picker of tick boxes hooks/batch.ts words (#4561); the PARTS a feature hands the
 # constructor and the places that keep what it built; a RECORD, the write of a job's own record
 # (an urgent patch, a release), which holds no words of a question, since its question is built
 # from parts out of that record when it is first asked or held for; a picker NOT YET MOVED onto
@@ -47,10 +48,11 @@ HEADER="(^|[^A-Za-z0-9_])(header:|const header = ')"
 
 # The named list. One line an entry: kind | file | a regular expression the line's text, its
 # leading spaces taken off, matches | how many lines it covers | the issue | the reason.
-# A kind is OFFER, PARTS, RECORD, NOT YET MOVED or READS. No expression holds a "|".
+# A kind is OFFER, BATCH, PARTS, RECORD, NOT YET MOVED or READS. No expression holds a "|".
 read -r -d '' LIST <<'EOF' || true
 OFFER|offer.ts|^return \{ question: oneVersionLines\(offer\)\.map.*header: 'One version'|1|#4364|the picker of no bigger version keeps the wording it had, by Dan's decision of 2026-12-05, and is worded by offer.ts from the offer's own store
 OFFER|offer.ts|^return \{ question: twoVersionsQuestion\(offer\), header: 'Two versions'|1|#4364|the picker of two versions is worded by offer.ts from the offer's own store, and its facts are laid out by mod-kit's questionlayout.ts
+BATCH|batch.ts|header: HEADER,|3|#4561|the night's keep or build bigger questions asked as one picker (tick boxes, a stated answer or its read back), which batch.ts words from the night's rows, since the constructor in hooks/asked.ts asks for one pick and has no tick boxes
 PARTS|results.ts|header: 'Result'|3|#4375|the parts of the four result pickers, which hooks/asked.ts builds each question from
 PARTS|owed.ts|^v: ASKED_FORMAT,$|1|#4375|oweAsked keeps a question the constructor built from parts
 PARTS|owed.ts|^return \{ \.\.\.rest, v: ASKED_FORMAT, called, parts: made\.asked \}$|1|#4375|converted rewrites an older question in place as one the constructor built from parts

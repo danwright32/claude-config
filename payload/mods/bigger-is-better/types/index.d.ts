@@ -77,6 +77,8 @@ declare module 'claude-code' {
       results: BiggerIsBetterResults
       // When this session's start asked GitHub about a question, by the question's id.
       owedStart: Record<string, number>
+      // The keep or build bigger questions worded as one, while that question is asked; null once it is answered.
+      owedBatch: unknown
       listed: BiggerIsBetterListed
       tooOldTold: BiggerIsBetterTooOldTold
       programsFound: BiggerIsBetterProgramsFound
