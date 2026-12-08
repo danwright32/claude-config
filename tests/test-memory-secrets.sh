@@ -2,8 +2,11 @@
 # tools/memory_secrets.py: the check the memory backup runs beside gitleaks for a key written in a
 # note without a word gitleaks looks for. A long random value is a key when the label nearest
 # before it in its own sentence is a secret word, and passes when that label names an id, a hash or a
-# public value, or when it has no label at all. Every case below is a shape measured in real notes
-# on 2026-12-08. The values are made when the suite runs, so no key shaped text is in the file.
+# public value, or when it has no label at all. A value of 6 or more characters is also a key when
+# the note names it as a secret (a link part, a NAME=value line, a JSON or YAML field, an
+# Authorization header), unless it is a placeholder, a reference, prose, plain words or public.
+# The cases are shapes measured in real notes on 2026-12-08, plus made up edges of each rule. The
+# values are made when the suite runs, so no key shaped text is in the file.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TOOL="$HERE/../tools/memory_secrets.py"
@@ -58,20 +61,50 @@ note folder         "**Folder ID:** \`$(mixed 33 m)\`"
 note run-id         "Pipedream run $(mixed 27 n) failed"
 note commit         "now answers version: \"$(hex 40 o)\" and the drift check"
 note unlabeled      "- \`$(mixed 34 p)\` (a test user)"
+# A name of several short underscore parts, two or more of them words, passes after a secret word.
+note env-var-name   "    - engineToken env vars: user added \`Bidder_1A_rate_2B_APR_3C_Term4XYfinal\` and more"
+note stripe-shape   "the live secret is sk_live_$(mixed 24 v) in the dashboard"
+# Short underscore parts that mix in digits are a key's, not a name's.
+note short-parts    "token \`$(mixed 4 w1)_$(mixed 4 w2)_$(mixed 4 w3)_$(mixed 4 w4)_$(mixed 4 w5)7\`"
 note uuid           "originSessionId: $(python3 -I -c 'import uuid; print(uuid.uuid4())')"
 note words          "a very long word like Supercalifragilisticexpialidocious01 or abcdefghijklmnopqrstuvwxyzabcdef"
 note short          "token \`$(mixed 16 q)\`"
 note md5            "the trial script, md5 \`$(hex 32 r)\`"
+# A value the note names as a secret is a key at any length from 6 characters: a link part, a
+# NAME=value line, a JSON or YAML field, an Authorization header.
+note link-key       "Deployed; live test via \`/?key=$(mixed 16 x1)\` returns 200"
+note assign-pass    "set PREVIEW_PASSWORD=$(mixed 12 x2)! in the preview env"
+note field-key      "the config is { \"apiKey\": \"$(mixed 14 x3)\", \"region\": \"us\" }"
+note header-bearer  "curl -H 'Authorization: Bearer $(mixed 20 x4)' the endpoint"
+# Named, but not a value: placeholders, references, text, plain words and values under 6 characters.
+note named-placeholders "Authorization: Bearer \${API_TOKEN}; TOKEN=\$(gh auth token); API_KEY=<your-key>; ?key=...; KEY=abc; DB_PASSWORD=<secret removed 2026-12-08>; SECRET_KEY=[secret-key]; KEY=sk_live_...; Authorization: Basic <base64>"
+note named-references   "\"token\": \"process.env.TOKEN\", \"key\": \"https://example.com/path\", \"credential\": \"API Key Header\""
+note named-code         "  access_token: accessToken,"
+note named-camel        "\"token\": \"refreshAccessToken\""
+note named-words        "create .dev.vars containing OFFBOARD_API_TOKEN=test-offboard-token and \"token_type\": \"Bearer\""
+note named-public       "the browser gets NEXT_PUBLIC_SUPABASE_ANON_KEY=$(mixed 30 x5) and \"publishableKey\": \"$(mixed 20 x6)\""
+note yaml-unquoted      "  password: $(mixed 10 y1)"
+note field-caps         "env = { API_KEY: \"$(mixed 12 y2)\" }"
+note bearer-jwt         "Authorization: Bearer eyJ$(mixed 30 z1).eyJ$(mixed 40 z2).Sg$(mixed 30 z3)"
+note dollar-pass        "DB_PASSWORD=\$ecret$(mixed 8 z4)"
+note star-pass          "ADMIN_PWD=Ab3*$(mixed 8 z5)"
+note lt-pass            "DB_PASSWORD=<Ab3$(mixed 8 z6)"
+note dots-pass          "API_KEY=Ab3...$(mixed 8 z7)"
+note canon-secret       "CANONICAL_SECRET=$(mixed 12 z8) and REPUBLIC_KEY=$(mixed 12 z9)"
+note pwd-field          "{ \"pwd\": \"$(mixed 10 w1)\" }"
+note yaml-passwd        "passwd: $(mixed 10 w2)"
+note camel-pass         "{ \"dbPass\": \"$(mixed 10 w3)\" }"
+note named-bypass       "{ \"bypass\": \"$(mixed 10 w4)\", \"passage\": \"$(mixed 10 w5)\" }"
 
 out="$(python3 -I "$TOOL" scan "$T" 2>&1)"; rc=$?
 check "scan: exits 1 when a note holds a key ($out)" [ "$rc" -eq 1 ]
-for n in shared-token engine-token api-key-header hardcoded old-token pass-param password public-elsewhere; do
+for n in shared-token engine-token api-key-header hardcoded old-token pass-param password public-elsewhere stripe-shape short-parts link-key assign-pass field-key header-bearer yaml-unquoted field-caps bearer-jwt dollar-pass star-pass lt-pass dots-pass canon-secret pwd-field yaml-passwd camel-pass; do
   check "scan: flags $n" has "$out" "-p/memory/$n.md"
 done
-for n in zone-id namespace anon-key auth-walled account folder run-id commit unlabeled uuid words short md5; do
+for n in zone-id namespace anon-key auth-walled account folder run-id commit unlabeled env-var-name uuid words short md5 named-placeholders named-references named-code named-camel named-words named-public named-bypass; do
   check "scan: passes $n" lacks "$out" "-p/memory/$n.md"
 done
-check "scan: prints each flagged note once, as a path inside the tree" [ "$(grep -c . <<< "$out")" -eq 8 ]
+check "scan: prints each flagged note once, as a path inside the tree" [ "$(grep -c . <<< "$out")" -eq 25 ]
 
 # The report names where and why, never the value.
 out="$(python3 -I "$TOOL" report "$T" 2>&1)"
@@ -186,7 +219,7 @@ check "unplaced: and names what is left for a hand edit" has "$out" "-p/memory/n
 R="$WORK/rot"; cp -R "$T" "$R"; rm -f "$WORK/rotate.txt"
 python3 -I "$TOOL" strip "$R" 2026-12-08 --rotate "$WORK/rotate.txt" >/dev/null 2>&1
 check "rotate: the record lists each key removed" has "$(cat "$WORK/rotate.txt" 2>/dev/null)" "-p/memory/shared-token.md:1: token"
-check "rotate: one line per key" [ "$(grep -c . "$WORK/rotate.txt" 2>/dev/null)" -eq 8 ]
+check "rotate: one line per key" [ "$(grep -c . "$WORK/rotate.txt" 2>/dev/null)" -eq 26 ]
 
 # Strip keeps every other byte: Windows line ends, a missing final newline, bytes that are not UTF-8.
 B="$WORK/bytes"; mkdir -p "$B/-p/memory"
@@ -194,6 +227,14 @@ printf 'x\r\ntoken `%s`\r\nend \377' "$OURS" > "$B/-p/memory/crlf.md"
 printf 'x\r\ntoken `<secret removed 2026-12-08>`\r\nend \377' > "$WORK/expected-crlf"
 python3 -I "$TOOL" strip "$B" 2026-12-08 >/dev/null 2>&1
 check "bytes: strip keeps line ends, the missing final newline and odd bytes exactly" cmp -s "$B/-p/memory/crlf.md" "$WORK/expected-crlf"
+
+# A pasted blob is one long run on one line, and every pattern must read it in one pass.
+L="$WORK/long"; mkdir -p "$L/-p/memory"
+python3 -I -c 'print("blob " + "a" * 200000 + " end\nKEY=" + "a" * 5000 + "1\n" + "key" * 60000 + "\n" + "KEY" * 60000)' > "$L/-p/memory/blob.md"
+t0=$(date +%s)
+python3 -I "$TOOL" scan "$L" >/dev/null 2>&1; rc=$?
+t1=$(date +%s)
+check "speed: long runs, runs full of secret words and a 5,000 character named value scan in under 5 seconds ($((t1 - t0))s, rc $rc)" [ $((t1 - t0)) -lt 5 -a "$rc" -eq 1 ]
 
 printf 'SUITE-RESULT passed=%d failed=%d\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

@@ -2008,6 +2008,53 @@ and Dan's to decide. And the aliases are read by the reader the work names judge
 (`expand_alias`), asked through a second mode of the same file, so there is one reader of `gh
 alias list` and the guard's own list of gh's commands only saves starting it.
 
+The address a `gh api` call is sent to (#4599). The reader took a call as GraphQL only when its
+address was the bare word `graphql`, and gh sends `/graphql` and the whole address to the same
+place. Two things can be known about an address and only one was measurable. Where gh sends each
+spelling was measured against the real gh with every connection handed to a closed local port,
+and the suite keeps asking it. What GitHub's servers do with a path that is not written exactly
+was not, because asking them is a request to GitHub. So the reader places an address only when
+the request gh makes is exactly GitHub's GraphQL address or a plainly written merge endpoint, and
+refuses a call that names a merge at any address a looser reading could take for either. Refusing
+is the side to be wrong on: a spelling that turns out harmless costs a retyped address, and one
+read as harmless that a server accepts is a merge no gate saw. An Enterprise host is refused the
+same way, by `--hostname` or by a whole address. gh does send GraphQL there (measured:
+`https://<host>/api/graphql`), but the gates resolve a GraphQL merge's node by asking gh with no
+host named (`mt__node_target`), which is github.com, so a node from another host would be judged
+as whatever github.com holds under that id, or as nothing, and reading the wrong pull request is
+worse than reading none. The REST route keeps its
+reading of `--hostname`, since there the host is part of the repository the gates ask about.
+
+The filter in front of that reader (`mfw_names_graphql`) answers from a command's text, and it
+was wrong in both directions before it settled. It first left placeholders out, so an address the
+reader refuses never reached it, and then took a placeholder anywhere as a possible GraphQL
+address, so a comment body piped to `repos/{owner}/{repo}/issues/7/comments` was copied into a
+file and an alias sending one was refused as a GraphQL call. It now asks the reader's own
+question, whether the placeholder may be the last segment of the address. Two narrower readings
+were weighed and left. Reading `repos/{owner}/{repo}` at the end of an address as the repository,
+which the reader does, needs the words before the placeholder, and a quoted address with a space
+in it (`'x repos/{owner}/{repo}'`) is the same text as two words, so the filter would pass an
+address the reader refuses. Asking the reader itself costs a Python start on the calls the filter
+exists to keep from it. So the filter may be wider than the reader and must never be narrower, one
+definition is asked everywhere it can be loaded, and the suite holds it to the reader's own
+placing of each address.
+
+That filter was asked only beside a file, since a GraphQL document that names no merge in the
+command has to come from one. A merge endpoint needs no file: a PUT to
+`repos/acme/widget/pulls/7/%6Derge`, or to `.../pulls/7/{repo}` in a checkout whose repository
+is named merge, holds none of a merge's words, and the reader, which refuses both, was never
+handed either. So the endpoint has its own filter (`mfw_names_merge_endpoint`), which shares the
+reading of escapes and placeholders and adds the word merge in any capitals. It is asked only of
+a text that names `api`, the one gh command that requests an address. Without that test every
+command holding an escape (a printf format, a date format, an encoded URL) would load the reader
+in every merge gate. The cost of the test is that the word can be split by shell quoting
+(`gh a''pi`), as the word merge always could, and the guard on gh, which reads the words gh was
+handed, is what sees those. An address held in a variable, and one in a script file the command
+runs, are left to the readings that start from a merge's words: widening which variables are
+filled in sends more commands to the refusal for too many combinations, and the script reading
+keeps only the lines that name a merge, so each is a change to that reading and not to this
+filter.
+
 A session that started before the guard was installed has no guard in front, and the command hook
 cannot see its scripts' writes. Two ways were weighed: refuse every script that might make one, or
 keep that session's checks exactly as they were and tell it. Refusing would stop
