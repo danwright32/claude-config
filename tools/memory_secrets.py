@@ -3,7 +3,9 @@ beside them ("Hardcoded: `...`", "Shared token generated this session: `...`").
 
 A value is a candidate when it is a run of letters, digits, hyphens and underscores that looks
 random: 32 or more lowercase hex characters, or 24 or more holding an uppercase letter, a lowercase
-letter and a digit. A candidate is a key when the label nearest before it, in its own sentence, is a
+letter and a digit. A value that splits at its underscores into four or more parts of at most 12
+characters, two or more of them plain words of 3 or more letters, is a variable's name and is not
+a candidate. A candidate is a key when the label nearest before it, in its own sentence, is a
 secret word (token, key, password, hardcoded, ...). It passes when that label names an identifier,
 a hash or a version, when its sentence calls it public or publishable, and when nothing labels it.
 Notes quote many account, zone, folder and run ids with no label at all, and none of those measured
@@ -54,10 +56,12 @@ class Unreadable(Exception):
 def looks_random(value):
     if HEX.fullmatch(value):
         return True
-    # A variable's name splits into several short parts at its underscores; a key with a prefix
-    # (sk_live_...) keeps one long random part.
+    # A variable's name splits into several short parts at its underscores, two or more of them
+    # plain words. A key with a prefix (sk_live_...) keeps one long random part, and a key cut
+    # into short parts mixes digits into most of them.
     parts = value.split("_")
-    if len(parts) >= 4 and max(len(p) for p in parts) <= 12:
+    words = sum(1 for p in parts if len(p) >= 3 and p.isalpha())
+    if len(parts) >= 4 and max(len(p) for p in parts) <= 12 and words >= 2:
         return False
     return (
         len(value) >= 24

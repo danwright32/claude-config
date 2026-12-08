@@ -62,6 +62,8 @@ note unlabeled      "- \`$(mixed 34 p)\` (a test user)"
 # where a strip took one out as a key.
 note env-var-name   "    - engineToken env vars: user added \`Bidder_1A_rate_2B_APR_3C_Term4XYfinal\` and more"
 note stripe-shape   "the live secret is sk_live_$(mixed 24 v) in the dashboard"
+# Short underscore parts that mix in digits are a key's, not a name's.
+note short-parts    "token \`$(mixed 4 w1)_$(mixed 4 w2)_$(mixed 4 w3)_$(mixed 4 w4)_$(mixed 4 w5)7\`"
 note uuid           "originSessionId: $(python3 -I -c 'import uuid; print(uuid.uuid4())')"
 note words          "a very long word like Supercalifragilisticexpialidocious01 or abcdefghijklmnopqrstuvwxyzabcdef"
 note short          "token \`$(mixed 16 q)\`"
@@ -69,13 +71,13 @@ note md5            "the trial script, md5 \`$(hex 32 r)\`"
 
 out="$(python3 -I "$TOOL" scan "$T" 2>&1)"; rc=$?
 check "scan: exits 1 when a note holds a key ($out)" [ "$rc" -eq 1 ]
-for n in shared-token engine-token api-key-header hardcoded old-token pass-param password public-elsewhere stripe-shape; do
+for n in shared-token engine-token api-key-header hardcoded old-token pass-param password public-elsewhere stripe-shape short-parts; do
   check "scan: flags $n" has "$out" "-p/memory/$n.md"
 done
 for n in zone-id namespace anon-key auth-walled account folder run-id commit unlabeled env-var-name uuid words short md5; do
   check "scan: passes $n" lacks "$out" "-p/memory/$n.md"
 done
-check "scan: prints each flagged note once, as a path inside the tree" [ "$(grep -c . <<< "$out")" -eq 9 ]
+check "scan: prints each flagged note once, as a path inside the tree" [ "$(grep -c . <<< "$out")" -eq 10 ]
 
 # The report names where and why, never the value.
 out="$(python3 -I "$TOOL" report "$T" 2>&1)"
@@ -190,7 +192,7 @@ check "unplaced: and names what is left for a hand edit" has "$out" "-p/memory/n
 R="$WORK/rot"; cp -R "$T" "$R"; rm -f "$WORK/rotate.txt"
 python3 -I "$TOOL" strip "$R" 2026-12-08 --rotate "$WORK/rotate.txt" >/dev/null 2>&1
 check "rotate: the record lists each key removed" has "$(cat "$WORK/rotate.txt" 2>/dev/null)" "-p/memory/shared-token.md:1: token"
-check "rotate: one line per key" [ "$(grep -c . "$WORK/rotate.txt" 2>/dev/null)" -eq 9 ]
+check "rotate: one line per key" [ "$(grep -c . "$WORK/rotate.txt" 2>/dev/null)" -eq 10 ]
 
 # Strip keeps every other byte: Windows line ends, a missing final newline, bytes that are not UTF-8.
 B="$WORK/bytes"; mkdir -p "$B/-p/memory"
