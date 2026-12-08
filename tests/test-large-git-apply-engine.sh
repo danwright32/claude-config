@@ -153,7 +153,7 @@ if run_session whole whole "$WORK/mods/mod-kit:$WORK/probe" "$WHOLE_SPIN_MS"; th
   else check "$name" "no missed heartbeat in the log, so this suite cannot see one; if the engine's window has grown past ${WHOLE_SPIN_MS}ms, raise WHOLE_SPIN_MS"; fi
   if grep -q 'heartbeat verdict names large-apply-probe' "$WORK/whole.log"; then check "whole (control): the engine names the hook that did not answer" ok
   else check "whole (control): the engine names the hook that did not answer" "the engine said: $(grep -m 1 -o 'heartbeat verdict names .*' "$WORK/whole.log")"; fi
-  window_ms="$(sed -n -E 's/.*no answer to a heartbeat within ([0-9]+)ms.*/\1/p' "$WORK/whole.log" | head -1)"
+  window_ms="$(awk 'match($0, /no answer to a heartbeat within [0-9]+ms/) { s = substr($0, RSTART, RLENGTH); gsub(/[^0-9]/, "", s); print s; exit }' "$WORK/whole.log")"
   if [ -n "$window_ms" ] && [ "$window_ms" -gt 0 ] && [ "$window_ms" -lt "$WHOLE_SPIN_MS" ]; then check "whole (control): the engine states a heartbeat window shorter than the stretch (${window_ms}ms)" ok
   else check "whole (control): the engine states a heartbeat window shorter than the stretch" "its miss line gave ${window_ms:-no window}"; window_ms=""; fi
 fi
