@@ -15796,9 +15796,9 @@ a folder holding more files that could be held than are judged one by one), the 
 read", with why, and the other way through it names is to hand the script one file by
 its full path, which is judged as that file. It said such a command "writes a file whose name
 cannot be read", which read as a write for a command that only reads (#3550); what is held, and what
-may be decided, is as it was, and no sentence of the hold is longer than the one it replaces. It passes
-where it is in no checkout, or where the repository has no fast growing file and no structural issue
-naming a file. Removals, `touch`, `mkdir` and mode changes are not judged, and a
+may be decided, is as it was, and no sentence of the hold is longer than the one it replaces.
+It passes where it is in no checkout, or where the repository has no fast growing file and no
+structural issue naming a file. Removals, `touch`, `mkdir` and mode changes are not judged, and a
 program that builds its own file names (`node gen.js`) reads as writing nothing, so it is not held.
 Nor is what a program the write reader does not know is handed (`prettier --write src/big.ts` typed
 without `npx`), which the reader marks as a run since #3323: the area check leaves those runs out
