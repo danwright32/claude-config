@@ -8928,8 +8928,13 @@ milestone.
   answers. A read back that finds no offer is refused as a store that did not keep it. One that
   finds Dan's answer on the offer, landed after the write, is refused as an offer he answered,
   naming his answer by its label and saying he is not asked again (#4592): the store took the
-  write and holds his answer, so nothing is said as a failure. An offer that still waits is answered with the exact
-  AskUserQuestion input for the session to send, under `metadata.source`
+  write and holds his answer, so nothing is said as a failure. One that finds an offer waiting
+  is compared with the offer just written, by who sent it, when, and its fields, and another
+  offer there is never reported as this one stored: another session's offer dated no earlier
+  replaced it, and nothing of this send was kept, while any other was there before, so the store
+  took the write and did not keep it. A record that another session's dialog is open on the
+  offer changes none of what is compared. An offer that still waits as written is answered
+  with the exact AskUserQuestion input for the session to send, under `metadata.source`
   `bigger-is-better:<id>`. At the ask the hook reads the stored offer again, words the picker from
   it, and refuses a call whose questions are not that picker to the character (another wording,
   a description on an answer, a preview, a second question) or that sends any field beside the

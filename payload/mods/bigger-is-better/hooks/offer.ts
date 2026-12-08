@@ -26,8 +26,8 @@
 // answers written at one moment one lands and the other is refused, never written over the first;
 // and takeOffer storing an offer only over what it read under its id, so an answer of his that
 // landed there first is never written over and the offer is refused naming it, as is one whose
-// read back finds his answer on it, while a read back that finds no offer is a store that did not
-// keep it.
+// read back finds his answer on it, while a read back that finds no offer, or another offer
+// waiting under the id, is never an offer stored.
 
 import type { EngineInterface, On, ToolCallResult } from 'claude-code'
 import { LEFT_OPEN, dialogClosed, dialogOpened, elsewhereSaid, type Dialog, type Process } from './asking.ts'
@@ -614,6 +614,9 @@ const declinedMeans = (id: string): string =>
 // What the offer tool answers for an offer sent under an id whose offer Dan has answered: his
 // answer, what became of the offer sent (`sent`), and what his answer leaves.
 const answeredRefusal = (s: Stored, sent: string): string => `${answeredSaid(s)} ${sent}${s.state === 'declined' ? `: ${declinedMeans(s.id)}` : '. A new job gets a new offer.'}`
+// Whether an offer read from the store is the one a send wrote: who sent it, when, and its fields.
+// A dialog recorded as open on it since changes none of these.
+const sameSend = (a: Stored, b: Stored): boolean => a.session === b.session && a.at === b.at && a.agent === b.agent && JSON.stringify(a.offer) === JSON.stringify(b.offer)
 
 /** Where Dan gave a pick outside the offer's own picker: the question the guard owed him (`owed`), the label he chose there and the words he read. */
 export type AnsweredAt = { owed: string; label: string; question: string }
@@ -804,7 +807,8 @@ const takeOffer = async ($: EngineInterface, input: Record<string, unknown>, cal
   const offer = readOffer(input)
   // The offer is written only over what this read found under its id, so an answer of Dan's that
   // lands there between the read and the write is met on a fresh read and never written over.
-  const storing = await step($, 'store the offer', 'nothing was stored', async (): Promise<{ deny: string } | undefined> => {
+  let lost = 'nothing was stored'
+  const storing = await step($, 'store the offer', () => lost, async (): Promise<{ deny: string } | undefined> => {
     for (let i = 0; i < TRIES; i++) {
       const held = await offerAt($, id)
       const before = held.stored
@@ -818,6 +822,15 @@ const takeOffer = async ($: EngineInterface, input: Record<string, unknown>, cal
       // An answer of his can land on the offer just written before it is read back. The store took
       // the write and holds his answer, so that is said as his answer, never as a write that failed.
       if (back.state !== 'pending') return { deny: answeredRefusal(back, 'The store took the offer sent, and read back it holds his answer, so he is not asked again') }
+      if (!sameSend(back, kept)) {
+        // Another session's offer dated no earlier than this one was written after it. Any other
+        // offer waited there before this write, so the store took the write and did not keep it.
+        if (back.session !== kept.session && back.at >= kept.at) {
+          lost = 'nothing of this send was kept'
+          throw new Error("it was replaced by another session's offer sent under the same id in that moment")
+        }
+        throw new Error(`the store did not keep it: read back, ${back.session === kept.session ? 'another offer of this session waits' : 'an earlier offer of another session still waits'} under the id`)
+      }
       return undefined
     }
     throw new Error('the offer was changed by another write each time it was tried')

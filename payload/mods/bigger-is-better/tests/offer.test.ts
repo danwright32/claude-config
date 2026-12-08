@@ -1304,7 +1304,70 @@ for (const [what, lost] of [
     expect(w.decisions()).toEqual([])
   })
 
-const TOO_OLD =tooOldLine(OLD_RELEASE, STORE_VERSIONS_SINCE, 'the error is kept in ~/.claude-bigger-is-better/errors.jsonl')
+const OTHER_WORDS = withPath(TWO, 'recommended', 'asked')
+const LATER = new Date(T0 + 1000).toISOString()
+const EARLIER = new Date(T0 - 60_000).toISOString()
+// Another session's offer in other words, sent at `at` under the id of the offer it is handed.
+const sentElsewhere = (at: string) => (stored: unknown): unknown => ({ ...(stored as object), session: 's2', at, offer: readOffer(OTHER_WORDS) })
+
+for (const [what, at] of [
+  ['after it', LATER],
+  ['at the same instant', AT],
+] as const)
+  test(`#4592 R3: another session's offer that lands under the id ${what}, between the write of an offer and its read back, is never reported as this offer stored: the session is told it was replaced and that nothing of this send was kept`, KIT, async ($, on) => {
+    const { w, seen } = readBackAfter($, on, sentElsewhere(at))
+    await start($, w)
+    seen.armed = true
+    const r = await offer($, TWO)
+    expect(seen.landed).toBe(1)
+    expect(seen.over).toMatchObject({ state: 'pending', session: 's1', offer: two() })
+    expect(w.store['offer:o1']).toEqual(seen.after)
+    expect(r.deny).toContain(`${FAILED}store the offer (it was replaced by another session's offer sent under the same id in that moment), so nothing of this send was kept`)
+    expect(r.deny).toContain('Send the offer again, and if it fails again tell Dan.')
+    expect(r.result).toBeUndefined()
+    expect(said(r)).not.toMatch(/is stored and waits|Ask him now|AskUserQuestion/)
+    // No line says this offer was put to him, and the failure is said once and kept.
+    expect(w.decisions()).toEqual([])
+    expect(w.logs).toHaveLength(1)
+    expect(w.errors().map(l => l.doing)).toEqual(['store the offer'])
+  })
+
+for (const [what, before, told] of [
+  ['an earlier offer of another session', 'elsewhere', 'the store did not keep it: read back, an earlier offer of another session still waits under the id'],
+  ['an offer this session sent before', 'here', 'the store did not keep it: read back, another offer of this session waits under the id'],
+] as const)
+  test(`#4592 R3: a write the store took and did not keep, over ${what} that waits under the id, is never reported as this offer stored`, KIT, async ($, on) => {
+    const w = world($, on)
+    await start($, w)
+    if (before === 'here') await offered($, TWO)
+    else w.land('offer:o1', { v: STORED_FORMAT, id: 'o1', state: 'pending', at: EARLIER, session: 's2', headless: false, agent: null, offer: two() })
+    const waited = w.store['offer:o1']
+    const lines = w.decisions().length
+    w.ctl.setLost = true
+    const r = await offer($, OTHER_WORDS)
+    expect(w.store['offer:o1']).toEqual(waited)
+    expect(r.deny).toContain(`${FAILED}store the offer (${told}), so nothing was stored`)
+    expect(r.deny).not.toContain('replaced')
+    expect(r.result).toBeUndefined()
+    expect(said(r)).not.toMatch(/is stored and waits|Ask him now|AskUserQuestion/)
+    expect(w.decisions()).toHaveLength(lines)
+    expect(w.logs).toHaveLength(1)
+  })
+
+test('#4592 R3: an offer on which another session records its dialog as open, between the write of the offer and its read back, is still this offer stored, and the session is handed the call to ask with', KIT, async ($, on) => {
+  const { w, seen } = readBackAfter($, on, stored => ({ ...(stored as object), asking: { session: 's2', pid: 4242, started: AT, cwd: '/w/app', at: AT } }))
+  await start($, w)
+  seen.armed = true
+  const r = await offer($, TWO)
+  expect(seen.landed).toBe(1)
+  expect(w.store['offer:o1']).toEqual(seen.after)
+  expect(r.deny).toBeUndefined()
+  expect(handed(r).metadata).toEqual({ source: 'bigger-is-better:o1' })
+  expect(kinds(w.decisions())).toEqual(['offered'])
+  expect(w.logs).toEqual([])
+})
+
+const TOO_OLD = tooOldLine(OLD_RELEASE, STORE_VERSIONS_SINCE, 'the error is kept in ~/.claude-bigger-is-better/errors.jsonl')
 
 test('#4581 R1: on a Claude Code whose store takes no write over a version, an offer is refused in the one line Dan is shown and nothing is stored, so he is never asked for a choice nothing could keep', KIT, async ($, on) => {
   const w = world($, on)
