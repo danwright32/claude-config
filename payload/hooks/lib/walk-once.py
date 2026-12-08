@@ -25,8 +25,11 @@ a walk can turn on beyond its text, its script word and its $0 and $1... (the ke
   * The files it sources. Every reading of one (sh_bound_in) is kept as a call ("calls") and is
     MADE again, for the new directory, each time the walk is given again: that reads the file as
     it now is, counts the steps the walk would have counted, asks for the same walks of the files
-    inside it, and its answer must be the one the first walk got. So the gate takes the same
-    steps, and keeps the same readings, as it did walking the text again.
+    inside it, and its answer must be the one the first walk got. So must the functions known to
+    evaluate their argument, after each reading and not only the last: the walk judges every
+    command after a reading by them. So the gate takes the same steps, and keeps the same
+    readings, as it did walking the text again. A kept walk found not to hold part way is walked
+    afresh, after the readings already made again, which costs those readings' steps twice.
 
 Where any of that does not hold the text is walked again, as before. A walk given again is the
 first walk's answer with the one part that names the directory's certainty ("lost") written for
@@ -225,7 +228,7 @@ def make(max_depth, unknown_dir):
             if [t for _, t in cmds] != shared["shape"][0] or parts != shared["shape"][1]:
                 return None
             evals = {f: set(v) for f, v in shared["evals"].items()}
-            for how, path, names, word, bound in shared["calls"]:
+            for how, path, names, word, bound, after in shared["calls"]:
                 if how[0] == "fixed":
                     d, known, deep, given = unknown_dir, False, 1, None
                 else:
@@ -235,6 +238,11 @@ def make(max_depth, unknown_dir):
                     known = how[0] == "walk" and cwd_known and not how[2] and self.sh_dir(d) != unknown_dir
                     deep, given = depth + 1, evals
                 if not self.is_file(path) or self.walk_bound(how, path, names, d, known, word, deep, given) != bound:
+                    return None
+                # The walk reads its evaluating functions between readings, to judge each command
+                # after one, so they must stand after every reading as they stood in the kept
+                # walk, not only after the last.
+                if given is not None and evals != after:
                     return None
             if evals != shared["known"]["evals"]:
                 return None
@@ -261,7 +269,8 @@ def make(max_depth, unknown_dir):
             finally:
                 frame["inside"] -= 1
                 frame["fixed"] = was
-            frame["calls"].append((how, path, frozenset(names), word, frozenset(got)))
+            frame["calls"].append((how, path, frozenset(names), word, frozenset(got),
+                                   None if evals is None else {f: set(v) for f, v in evals.items()}))
             return got
 
         def walk_note(self, what, entry):

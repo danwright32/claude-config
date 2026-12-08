@@ -277,6 +277,44 @@ cp "$S/ok.sh" "$S/sub/pick.sh"
 same "#4328 the same two runs where neither folder's script posts" "bash twice.sh && cd sub && bash twice.sh"
 allowed "#4328 that call passes"
 
+# A sourced file that comes to define a function evaluating its argument EARLIER than it did in
+# the kept walk changes what the commands after it bind, though the walk ends knowing the same
+# such functions. The library sets a name, sources a file (which sources a helper that an earlier
+# command of the call writes), calls run_arg with an assignment to the name, sources the file
+# that defines run_arg, then sources the script the name gives. Before the helper is there
+# run_arg is not yet known to evaluate, so the name stays certain; once it is, the name is not,
+# and the gate refuses a path it cannot work out.
+printf '%s\n' 'run_arg() {' '  eval "$1"' '}' > "$S/lib/ev-def.sh"
+cp "$S/lib/ev-def.sh" "$S/lib/ev-late.sh"
+printf '%s\n' ". $S/lib/ev-helper.sh" > "$S/lib/ev-early.sh"
+printf '%s\n' 'PICKED=ok.sh' ". $S/lib/ev-early.sh" 'run_arg "PICKED=posts.sh"' ". $S/lib/ev-late.sh" ". \"$S/\$PICKED\"" > "$S/lib/ev-lib.sh"
+printf '%s\n' '#!/bin/bash' ". $S/lib/ev-lib.sh" > "$S/ev-run.sh"
+same "#4328 a library whose evaluating function is defined after its call, read from two folders" "bash ev-run.sh && cd sub && bash ../ev-run.sh"
+allowed "#4328 that library passes while the function is defined after the call"
+case "$(counted again)" in ''|none|0) check "#4328 and its walk was given again for the second folder" "given again: '$(counted again)'" ;;
+  *) check "#4328 and its walk was given again for the second folder" ok ;; esac
+# The same two runs with the helper written between them. A kept walk found not to hold is walked
+# afresh after the readings already made again, so the steps may only be more than walking afresh
+# every time, never fewer, and the exit and the words are the same.
+late="bash ev-run.sh && cp lib/ev-def.sh lib/ev-helper.sh && cd sub && bash ../ev-run.sh"
+judge afresh "$late"; late_rc=$RC; late_err=$ERR; late_steps="$(counted steps)"; late_walks="$(counted walks ev-lib.sh)"
+refused "#4328 walking afresh, a name a function evaluates over before the script it names is sourced is refused"
+says "#4328 and that refusal is the name that is not certain" "PICKED"
+judge shipped "$late"
+if [ "$RC" = "$late_rc" ] && [ "$ERR" = "$late_err" ]; then check "#4328 as shipped, the same exit and words where the function comes to be defined earlier than in the kept walk" ok
+else check "#4328 as shipped, the same exit and words where the function comes to be defined earlier than in the kept walk" "exit $RC (afresh $late_rc), stderr: ${ERR:0:300} (afresh: ${late_err:0:300})"; fi
+shipped_steps="$(counted steps)"
+if [ "$late_steps" != none ] && [ "$shipped_steps" != none ] && python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) >= float(sys.argv[2]) else 1)' "$shipped_steps" "$late_steps" 2>/dev/null; then
+  check "#4328 and no fewer steps than walking afresh" ok
+else check "#4328 and no fewer steps than walking afresh" "steps $shipped_steps (afresh $late_steps)"; fi
+case "$late_walks" in ''|none|0|1) check "#4328 and the library is walked as many times as walking afresh" "walking afresh counted '$late_walks' walks, so this holds the gate to nothing" ;;
+  *) if [ "$(counted walks ev-lib.sh)" = "$late_walks" ]; then check "#4328 and the library is walked as many times as walking afresh" ok
+     else check "#4328 and the library is walked as many times as walking afresh" "walked $(counted walks ev-lib.sh) times (afresh $late_walks)"; fi ;;
+esac
+judge check "$late"
+if [ "$RC" = "$late_rc" ] && [ "$ERR" = "$late_err" ] && [ "$(counted steps)" = "$shipped_steps" ]; then check "#4328 and with the check on, the same exit, words and steps as shipped" ok
+else check "#4328 and with the check on, the same exit, words and steps as shipped" "exit $RC (afresh $late_rc), steps $(counted steps) (shipped $shipped_steps), stderr: ${ERR:0:400}"; fi
+
 echo
 
 echo "passed: $pass, failed: $fail"
