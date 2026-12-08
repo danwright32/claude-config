@@ -11,7 +11,7 @@
 // subject; and a job with `over` having been read from a pass the store held.
 
 import { PICKS, among, isCount, isTime, isWords } from './kept-values.ts'
-import { KINDS_OF_WORK, OFFER_ID, WHAT_IT_IS_FOR, isFields, type StoredPick } from './offer-format-3.ts'
+import { KINDS_OF_WORK, OFFER_ID, WHAT_IT_IS_FOR, isFields, type StoredPick } from './offer-format-4.ts'
 
 export const CLAIMED_FORMAT = 1
 export const CLAIMED_PREFIX = 'claimed:'

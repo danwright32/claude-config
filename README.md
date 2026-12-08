@@ -16187,12 +16187,23 @@ offer already holds it where it is the same pick. So the offer's picker needs th
 the passes do, and on an older one it is refused before Dan is asked. The offer tool's own store of
 an offer is written the same way, so an offer sent again under an id never writes over an answer of
 his that landed there first: the offer is refused naming his answer. On that older Claude Code the
-offer tool refuses the offer in the one line he is shown and stores nothing. Any other wording under
+offer tool refuses the offer in the one line he is shown and stores nothing. Since #4582 a session
+records on a question or an offer that its dialog is open before Dan is asked, and while that record
+counts, another session is refused a dialog on it, told in which session and folder he is being
+asked, and its turn end is not held for it. A record counts while the process of the session that
+wrote it runs, for at most 2 hours, so a session that ended with its dialog up never blocks asking.
+It is taken off when he answers, when the dialog closes and when its hook is cut. New offers are
+stored under format 4, and a question with a dialog open under format 7 beside the format it rests
+in; earlier formats are read as before. The line written when his answer is refused because another
+is stored names both. Any other wording under
 that source is refused, and only a label Dan chose in the dialog is recorded. Two or more on return
 questions due at once are asked together (#4561): `mcp__bigger-is-better__batch` builds one picker
 for them, tick boxes for up to three and one stated answer for more (beside choosing them himself,
 which is read back to him in a second picker before it is recorded), and each is recorded as a
-single pick is. The hold is a `classic.Stop` hook, which runs only while the managed settings file
+single pick is. That picker is a dialog on each of its questions: the record of an open dialog is
+written on every one before he is asked and taken off each as a single dialog's is, and the batch
+tool leaves out a question he is being asked in another session and says where. The hold is a
+`classic.Stop` hook, which runs only while the managed settings file
 keeps Claude Code's security default out of first place; without it the list at each start still
 stands (`docs/mods-design.md`, "Urgent patches and work while Dan is away"). Since #4182
 `mcp__bigger-is-better__result` records what a job built under Dan's pick of a bigger version came

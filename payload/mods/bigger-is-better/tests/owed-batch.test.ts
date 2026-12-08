@@ -2,26 +2,18 @@ import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { ON_PAGE, RECORD } from '../hooks/batch.ts'
 import { OWED_SOURCE } from '../hooks/owed.ts'
-import { TWO } from './fixtures.ts'
-import { APP, KIT, KIT_SCOPE_LIVE, T0, ask, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
+import { KIT, KIT_SCOPE_LIVE, T0, ask, batched as batch, end, night, said, start, treeWorld, type R, type TW } from './world.ts'
 
 // The keep or build bigger questions of a night asked as one picker (#4561): the batch tool words
 // them together, the guard asks only its own wording, and each row's answer is recorded on its own
 // question exactly as a single pick is, from the dialog's own result and from nothing else.
 
 const BATCH = 'mcp__bigger-is-better__batch'
-const RELEASE = 'mcp__bigger-is-better__release'
-const FILE = `${APP}/src/report.ts`
 const WHY = 'Each was a small fix.'
 type Question = { question: string; header: string; multiSelect: boolean; options: { label: string; description: string }[] }
 type Call = { questions: Question[]; metadata: { source: string; parts?: string[] } }
 type Beside = { source: string; question: Question; rows?: { key: string; label: string }[] }
 
-const end = async ($: T$, w: TW) => {
-  const r = (await ($ as unknown as { classic: { Stop: (e: never) => Promise<unknown> } }).classic.Stop({ hook_event_name: 'Stop', stop_hook_active: false } as never)) as { block?: string }
-  await w.clock.settle()
-  return r
-}
 const jsonAfter = <T>(text: string, mark: string): T => {
   const line = text.split('\n').find(l => l.includes(mark))
   if (line === undefined) throw new Error(`no "${mark}" in: ${text}`)
@@ -29,29 +21,8 @@ const jsonAfter = <T>(text: string, mark: string): T => {
 }
 const callIn = (r: R) => jsonAfter<Call>(said(r), 'exactly this input:')
 const besideIn = (r: R) => jsonAfter<Beside>(said(r), 'as "beside":')
-const batch = async ($: T$, input: object, id = 'b1', extra: object = {}) => (await $.tool.call({ tool: BATCH, tool_use_id: id, ...input, ...extra } as never)) as R
 const kept = (w: TW, id: string) => w.store[`owed:${id}`] as Record<string, unknown> & { answer?: { chose: string; recommended?: string; wording?: number } }
 const answers = (w: TW) => w.decisions().filter(l => l.kind === 'owed-answered')
-
-/** A night that built `n` jobs as asked, each with a bigger version kept: one released through the tools, the rest kept as that one was. */
-const night = async ($: T$, on: Parameters<typeof treeWorld>[1], n: number) => {
-  const w = treeWorld($, on)
-  w.trees[APP] = onBranch('12-faster-report', [12])
-  await start($, w)
-  w.tctl.place = 'away'
-  expect((await offer($, TWO, 'o1')).deny).toBeUndefined()
-  expect(((await $.tool.call({ tool: RELEASE, tool_use_id: 't1', offer: 'o1', path: FILE } as never)) as R).deny).toBeUndefined()
-  w.trees[APP] = onBranch('12-faster-report', [12], { commits: [new Date(T0).toISOString()] })
-  w.tctl.place = undefined
-  await end($, w)
-  const first = w.store['owed:t1'] as { parts: { about: { what: string } } }
-  const made = w.store['offer:o1'] as { offer: Record<string, unknown> }
-  for (let k = 2; k <= n; k++) {
-    w.store[`offer:o${k}`] = { ...made, id: `o${k}`, offer: { ...made.offer, subject: `making report ${k} faster` } }
-    w.store[`owed:t${k}`] = { ...first, id: `t${k}`, offer: `o${k}`, parts: { ...first.parts, about: { ...first.parts.about, what: `The bigger version of making report ${k} faster` } } }
-  }
-  return w
-}
 
 test('the batch tool words the keep or build bigger questions waiting here as one question of ticks, and each tick is recorded on its own question as a single pick is', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await night($, on, 3)
