@@ -24,16 +24,32 @@ The bundle is a folder the hook writes:
   guides/<area>.md | .absent | .err      each touched area's guide at BASE
   compare/<sha>.json | .err    GitHub's compare of an older record's commit with the head (or with
                                the head a screenshots block was rendered at)
-  repo.json | repo.err         gh api repos/<slug>, read only when a screenshots block links images,
+  compare/<from>...<to>.json | .err      GitHub's compare of two commits the judge named (#3574): the
+                               base commit with an older record's commit and with the head, then the
+                               two merge bases those answers name. Asked only when a merge commit
+                               came since the record, or may have (GitHub's list of the commits
+                               between was cut short), and something calls for them: a file of the
+                               record's area that the pull request touches changed since (all
+                               three), or a file the pull request's list does not name did (the
+                               first alone, #3838). Pictures taken at an older commit ask the same
+                               about a file of a pictured area: all three for one the pull request
+                               touches, the first alone for one its list does not name (#3838)
+  modes.json | modes.err       GitHub's answer to the one GraphQL read the judge wrote (#3574): the
+                               mode of each file those compares would let a record outlive, at the
+                               four commits compared, since a compare shows no change of mode
+  repo.json | repo.err        gh api repos/<slug>, read only when a screenshots block links images,
                                for whether the repository is public (#2516)
   shots/<commit>.json | .err   the folder of pictures a screenshots block links, listed at that commit
   allow-no-screenshots         present when the merge command carries ALLOW_NO_SCREENSHOTS=1
 
 CLI: merge_check.py verdict <bundle> [--final]
-  Prints {"need": {"guides": [{area, path}], "compares": [sha], "listings": [{commit, folder}],
-  "repo": true or false}} while the bundle lacks something a verdict needs; the hook fetches those
-  (listings into shots/<commit>.json, the repository into repo.json) and asks again with --final,
-  where anything still missing is GitHub unreadable. Otherwise the verdict: {"mode", "passed",
+  Prints {"need": {"guides": [{area, path}], "compares": [sha], "diffs": [{from, to}], "modes":
+  null or {query, variables}, "listings": [{commit, folder}], "repo": true or false}} while the
+  bundle lacks something a verdict needs; the hook fetches those (diffs into
+  compare/<from>...<to>.json, the modes by sending that GraphQL query as it is and keeping the answer
+  in modes.json, listings into shots/<commit>.json, the repository into repo.json) and asks again,
+  since one answer can call for another, and the last time
+  with --final, where anything still missing is GitHub unreadable. Otherwise the verdict: {"mode", "passed",
   "decision" (allow or refuse), "text", "problems" [{kind, area, message}], "touched_areas",
   "head_sha", "say" (hand the text to the session on an allow), "screenshots" {mode, problems,
   note, overridden}}. The bundle may also hold allow-no-screenshots. In mode warn the verdict is also
@@ -55,6 +71,7 @@ screenshots-link-unresolved.
 
 import json
 import os
+import re
 import sys
 
 sys.dont_write_bytecode = True  # a module beside this one is carried by the sync: leave no cache (#2919)
@@ -67,6 +84,17 @@ import screenshots as shots  # noqa: E402
 PR_FILES_CAP = 3000
 COMPARE_FILES_CAP = 300
 LIST_MAX = 8   # files named in one message before "and N more"
+# A hunk's header in a patch: where it starts and how many lines it spans, old file then new. A
+# count left out is one line.
+HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+# The two modes git gives a regular file, as GitHub's GraphQL API reports a tree entry's mode: a
+# number (measured 33188 and 33261 either side of a commit that only made a file executable). Any
+# other is a symbolic link (120000), a submodule (160000) or a folder.
+REGULAR_MODES = (0o100644, 0o100755)
+# What to do about a read of GitHub that a merge needs whatever its runs: a new run reads it again
+# and fails the same way. Never said where trying again may not help, such as a folder of pictures
+# GitHub answered for and could not list, which may not be at that commit.
+AGAIN = shots.AGAIN
 
 
 def _read(path):
@@ -100,9 +128,282 @@ def _paths(entries):
     return out
 
 
+def _listed(cmp):
+    """Every path a compare's list of files names, or None when it gave no list that can be read:
+    no list at all, or one holding anything that is not an entry naming its file. Where a file's
+    absence from the list is what decides, a list that cannot be read is never an empty one."""
+    files = cmp.get("files")
+    if not isinstance(files, list):
+        return None
+    if not all(isinstance(e, dict) and isinstance(e.get("filename"), str) and e["filename"] for e in files):
+        return None
+    return _paths(files)
+
+
 def _named(paths):
     shown = ", ".join(paths[:LIST_MAX])
     return shown + (" and %d more" % (len(paths) - LIST_MAX) if len(paths) > LIST_MAX else "")
+
+
+def _hunks(patch):
+    """A patch as GitHub gives it for one file, as its hunks: where each starts and how many lines it
+    spans in the old file and in the new, and its lines. None for anything that is not a whole patch
+    (no text, a line that belongs to no hunk, a hunk shorter or longer than its header says), so a
+    patch GitHub cut short is never read as a smaller change."""
+    if not isinstance(patch, str) or not patch:
+        return None
+    out = []
+    for line in patch.split("\n"):
+        m = HUNK_RE.match(line)
+        if m:
+            old, olen, new, nlen = (int(g) if g is not None else 1 for g in m.groups())
+            out.append({"old": old, "olen": olen, "new": new, "nlen": nlen, "body": []})
+        elif not out or line[:1] not in (" ", "+", "-", "\\"):
+            return None
+        else:
+            out[-1]["body"].append(line)
+    for h in out:
+        marks = [line[0] for line in h["body"]]
+        if h["olen"] != marks.count(" ") + marks.count("-") or h["nlen"] != marks.count(" ") + marks.count("+"):
+            return None
+    return out
+
+
+def _whole(entry):
+    """The hunks of GitHub's entry for one file, or None unless its patch is there whole: readable by
+    _hunks, and adding and removing as many lines as GitHub counts for the file, so a patch that
+    stops after a whole hunk is caught too."""
+    hunks = _hunks(entry.get("patch"))
+    if hunks is None:
+        return None
+    marks = [line[0] for h in hunks for line in h["body"]]
+    counted = [n if isinstance(n, int) and not isinstance(n, bool) else None
+               for n in (entry.get("additions"), entry.get("deletions"))]
+    return hunks if [marks.count("+"), marks.count("-")] == counted else None
+
+
+def _blocks(hunks):
+    """Each run of changed lines in a patch: (the old file's line it starts at, how many old lines it
+    removes, how many lines it puts there). A run that removes nothing goes in before that line."""
+    out = []
+    for h in hunks:
+        at, run = h["old"] if h["olen"] else h["old"] + 1, None
+        for line in h["body"]:
+            mark = line[0]
+            if mark == " ":
+                at, run = at + 1, None
+            elif mark in "+-":
+                if run is None:
+                    run = [at, 0, 0]
+                    out.append(run)
+                run[1 if mark == "-" else 2] += 1
+                at += mark == "-"
+    return [tuple(run) for run in out]
+
+
+def _carried(blocks, first, count):
+    """How far a change (its _blocks) moves the old file's lines first to first + count - 1, when it
+    carries them over whole: None when it removes one of them or puts lines in between them."""
+    last, moved = first + count - 1, 0
+    for at, removed, added in blocks:
+        if removed and at + removed - 1 < first or not removed and at <= first:
+            moved += added - removed
+        elif at <= last:
+            return None
+    return moved
+
+
+def _entry(cmp, path):
+    """GitHub's entry for one file in a compare, or None when it lists none."""
+    files = cmp.get("files") if isinstance(cmp.get("files"), list) else []
+    return next((e for e in files if isinstance(e, dict) and e.get("filename") == path), None)
+
+
+def _merge_base(cmp):
+    """The commit a compare measured its changes from, or None when GitHub named none."""
+    mb = cmp.get("merge_base_commit")
+    sha = str(mb.get("sha") or "").lower() if isinstance(mb, dict) else ""
+    return sha if v.SHA_RE.match(sha) else None
+
+
+def _merge_since(cmp):
+    """Whether a merge commit came between a compare's two commits, in the words the refusal uses:
+    that one did when GitHub lists one, that one may have when it lists none but its list stops
+    short of all the commits, and None when its whole list holds none."""
+    commits = cmp.get("commits") if isinstance(cmp.get("commits"), list) else []
+    if any(isinstance(c, dict) and isinstance(c.get("parents"), list) and len(c["parents"]) > 1 for c in commits):
+        return "a merge into the branch came since"
+    total = cmp.get("total_commits")
+    if isinstance(total, int) and not isinstance(total, bool) and total > len(commits):
+        return "GitHub lists only the first %d of the %d commits since, so a merge into the branch may be among the" \
+               " rest" % (len(commits), total)
+    return None
+
+
+def _cut(cmp):
+    """Whether a compare's list of files is at GitHub's cap, so a file may be among those left out."""
+    return isinstance(cmp.get("files"), list) and len(cmp["files"]) >= COMPARE_FILES_CAP
+
+
+def _why_own(then, now, base, cut=()):
+    """Why the text of a file changed since a record is not the base branch's change alone, as
+    (told, why), or None when it is (claude-config#3574). `told` is True where GitHub's answers show
+    the pull request's own change, and False where whose change it was could not be told, so the
+    refusal never says the pull request changed a file that was only never compared (L11).
+
+    `then` and `now` are GitHub's entries for the file in the pull request's patch at the record's
+    commit and at the head, each measured from where the branch last took in the base branch, and
+    `base` its entry in the base branch's change between those two commits. The base alone changed
+    it when the pull request's patch has the same hunks at both, line for line with the lines around
+    them, and each hunk sits exactly where the base's change carries the lines it rests on. The head's
+    file is then the base's file with the hunks the run saw, on the same lines of it.
+
+    Comparing the two patches as text is not enough either way. Line numbers move whenever the base
+    adds a line above, and a hunk put back two rows down among identical lines, when the base dropped
+    two lines above, has the same text and the same numbers. Only the base's own change says where
+    each hunk belongs.
+
+    `cut` names which of "then", "now" and "base" came from a list at GitHub's cap. A file missing
+    from such a list may be among those left out, so its absence says nothing. An entry that is
+    there is whole whatever the list left out. The file's mode is not in any entry: _why_mode.
+    """
+    for entry, key, of, absent in (
+            (then, "then", "this pull request's patch at the record",
+             (True, "GitHub lists no change to it by this pull request at the record")),
+            (now, "now", "this pull request's patch at the head",
+             (False, "GitHub lists no change to it by this pull request at the head, though its list of this pull"
+                     " request's files names it")),
+            (base, "base", "the base branch's change since the record",
+             (True, "GitHub lists no change to it by the base branch since the record, so the change is this pull"
+                    " request's own"))):
+        if entry is None and key in cut:
+            return False, "GitHub lists only the first %d files of %s, and it is not among them" % (COMPARE_FILES_CAP, of)
+        if entry is None:
+            return absent
+    if any(e.get("status") != "modified" or e.get("previous_filename") for e in (then, now, base)):
+        return False, "it was added, removed or renamed, which is not compared line by line"
+    a, b, moved = _whole(then), _whole(now), _whole(base)
+    if a is None or b is None or moved is None:
+        return False, "GitHub gave no patch text for it that can be read whole (a binary or very large file)"
+    if [h["body"] for h in a] != [h["body"] for h in b]:
+        return True, "this pull request's patch to it differs from its patch at the record"
+    blocks = _blocks(moved)
+    for x, y in zip(a, b):
+        if not x["olen"]:
+            return False, "this pull request's patch to it starts from an empty file, which is not compared line by line"
+        by = _carried(blocks, x["old"], x["olen"])
+        if by is None:
+            return True, "the base branch changed lines inside the ones this pull request's patch to it rests on"
+        if (y["old"] - x["old"], y["new"] - x["new"]) != (by, by):
+            return True, ("this pull request's patch to it is the same text in a different place: the base branch's"
+                          " change puts its hunk at line %d of the file, and it is at line %d" % (x["old"] + by, y["old"]))
+    return None
+
+
+def _why_mode(then, at_record, now, at_head):
+    """Why a file's mode at the head is not the base branch's change alone, as (told, why) like
+    _why_own, or None when it is (claude-config#3574, the review of pull request 3823).
+
+    GitHub's compare carries no mode: a commit that only makes a file executable is listed as
+    modified with no patch, and one that also changes its text shows the text patch alone (measured
+    on this repository's commits 3e651bc2ba and 9385db6afc). So a file whose patches say the base
+    alone changed it is asked about once more. The four modes are the base branch's at the record
+    (`then`) and at the head's merge base (`now`), and the branch's at the record and at the head.
+    The pull request's change of mode must be the one the run saw: none at both, or the same one at
+    both. A mode only the base branch changed is the base's change, like its text. A symbolic link
+    or a submodule at any of the four is refused, since its patch is not a file's lines.
+    """
+    odd = [m for m in (then, at_record, now, at_head) if m not in REGULAR_MODES]
+    if odd:
+        return False, ("it is not a regular file at every commit compared (GitHub gives mode %o, a symbolic link, a"
+                       " submodule or a folder), which is not compared line by line" % odd[0])
+    if (then, at_record) == (now, at_head) or (then == at_record and now == at_head):
+        return None
+    return True, ("this pull request's change to its mode is not the one the run saw (at the record %o on the base"
+                  " branch and %o on this branch, at the head %o and %o)" % (then, at_record, now, at_head))
+
+
+def _why_dropped(then, listed, path):
+    """Why a file that changed since a record after a merge, and that the pull request's list of
+    changed files at the head does not name, is not the base branch's change alone, as (told, why)
+    like _why_own, or None when it is (claude-config#3838).
+
+    `then` is GitHub's compare of the base commit with the record's commit, and `listed` every path
+    it names. Read as diverged, the base commit holds commits the record's lacks, so the compare is
+    the pull request's patch at the record, measured from where the branch last took in the base
+    branch: a file it lists is one the pull request changed when the run was made and no longer
+    changes, and a file it does not list is the base branch's alone. Read any other way it is not
+    known to be that patch: as ahead the record's commit already held the base commit, so the
+    changes listed may be the base branch's own, merged in before the run, and as behind or
+    identical it holds no patch at all. Then nothing is told about any file. A file missing from a
+    list at GitHub's cap may be among those left out.
+    """
+    status = then.get("status")
+    if status != "diverged":
+        return False, ("GitHub compares the base commit with the record's commit as %s, not as diverged, so this pull"
+                       " request's patch at the record cannot be read from it" % (status or "unknown"))
+    if path in listed:
+        return True, "GitHub lists it in this pull request's patch at the record and not in its files at the head"
+    if _cut(then):
+        return False, ("GitHub lists only the first %d files of this pull request's patch at the record, and it is not"
+                       " among them" % COMPARE_FILES_CAP)
+    return None
+
+
+class _Asked:
+    """Who asks whose change a file was since a commit, a run record or the pictures: where a read
+    that failed is said (`sink`), the asker in the words a refusal uses (`it`), the commit asked
+    about (`sha`), what to do about a read that failed (`retry`), and how many were said (`said`)."""
+
+    def __init__(self, sink, it, sha, retry):
+        self.sink, self.it, self.sha, self.retry, self.said = sink, it, sha, retry, 0
+
+    def say(self, message):
+        self.said += 1
+        self.sink(message)
+
+
+def _modes_request(slug, wanted):
+    """The one GraphQL read that gives the mode of every (commit, path) in `wanted`, as the body gh
+    sends: {query, variables}. Every commit and path travels as a variable, never in the query's own
+    text, so a file's name cannot change what is asked. Each commit answers with its own oid and each
+    file with its own path, so the answer is read by what it says, not by where it sits (_modes_read).
+    One call whatever the count, where the trees API takes one call a commit and the contents API
+    gives no mode at all (measured, 2026-11-27)."""
+    owner, _, name = slug.partition("/")
+    commits, paths = sorted({c for c, _ in wanted}), sorted({p for _, p in wanted})
+    variables = {"owner": owner, "name": name}
+    variables.update(("c%d" % i, c) for i, c in enumerate(commits))
+    variables.update(("p%d" % j, p) for j, p in enumerate(paths))
+    declared = ["$owner:String!", "$name:String!"] + ["$c%d:GitObjectID!" % i for i in range(len(commits))] \
+        + ["$p%d:String!" % j for j in range(len(paths))]
+    asked = " ".join("c%d:object(oid:$c%d){... on Commit{oid %s}}" % (i, i, " ".join(
+        "f%d:file(path:$p%d){path mode type}" % (j, j) for j, p in enumerate(paths) if (c, p) in wanted))
+        for i, c in enumerate(commits))
+    return {"query": "query(%s){repository(owner:$owner,name:$name){%s}}" % (",".join(declared), asked),
+            "variables": variables}
+
+
+def _modes_read(answer):
+    """{(commit, path): mode} out of GitHub's answer to _modes_request, or None when it is not an
+    answer to trust whole: not an object, one that reports an error beside its data, or one holding
+    no repository. A commit or a file GitHub did not find answers null and is simply not in the
+    result, which the caller refuses on."""
+    if not isinstance(answer, dict) or answer.get("errors") or not isinstance(answer.get("data"), dict):
+        return None
+    repo = answer["data"].get("repository")
+    if not isinstance(repo, dict):
+        return None
+    out = {}
+    for commit in repo.values():
+        if not isinstance(commit, dict):
+            continue
+        oid = str(commit.get("oid") or "").lower()
+        for entry in commit.values():
+            if isinstance(entry, dict) and isinstance(entry.get("path"), str) \
+                    and isinstance(entry.get("mode"), int) and not isinstance(entry.get("mode"), bool):
+                out[(oid, entry["path"])] = entry["mode"]
+    return out
 
 
 def _choose(entries, area, head):
@@ -131,7 +432,10 @@ class _Verdict:
     def __init__(self, bundle, home):
         self.bundle, self.home = bundle, home
         self.problems = []
-        self.need = {"guides": [], "compares": [], "listings": [], "repo": False}
+        self.need = {"guides": [], "compares": [], "diffs": [], "modes": None, "listings": [], "repo": False}
+        # Every (commit, path) whose mode some area asked about in this pass, and whether one of them
+        # is not in the bundle yet. They are asked for together, in one read (asking).
+        self.modes_wanted, self.modes_missing = [], False
         self.shots = None
         view_text = _read(os.path.join(bundle, "view.json"))
         try:
@@ -158,16 +462,17 @@ class _Verdict:
         """The pages GitHub answered for `name`, or None after saying why there are none."""
         err = _read(self.path(name + ".err"))
         if err is not None:
-            self.add("github-unreadable", None, "GitHub could not be read for %s: %s" % (what, err.strip() or "no reason given"))
+            self.add("github-unreadable", None, "GitHub could not be read for %s: %s. %s" % (
+                what, err.strip().rstrip(".") or "no reason given", AGAIN))
             return None
         raw = _read(self.path(name + ".json"))
         if raw is None:
-            self.add("github-unreadable", None, "no answer from GitHub was recorded for %s" % what)
+            self.add("github-unreadable", None, "no answer from GitHub was recorded for %s. %s" % (what, AGAIN))
             return None
         try:
             return _pages(raw)
         except ValueError as e:
-            self.add("github-unreadable", None, "GitHub's answer for %s was not JSON: %s" % (what, e))
+            self.add("github-unreadable", None, "GitHub's answer for %s was not JSON: %s. %s" % (what, e, AGAIN))
             return None
 
     # -- the whole judgment --------------------------------------------------------------------
@@ -181,7 +486,7 @@ class _Verdict:
             return self.finish(None, [])
         mode = areas["mode"]
         if not v.SHA_RE.match(self.head):
-            self.add("github-unreadable", None, "GitHub did not report this pull request's head commit")
+            self.add("github-unreadable", None, "GitHub did not report this pull request's head commit. " + AGAIN)
             return self.finish(mode, [])
 
         self.judge_pin()
@@ -203,13 +508,28 @@ class _Verdict:
                     if not final and sha not in self.need["compares"]:
                         self.need["compares"].append(sha)
         self.judge_screenshots(areas, touched, pr_files, final)
-        if not final and any(self.need.values()):
+        if not final and any(self.need[k] for k in ("guides", "compares", "listings", "repo")):
+            # What every judgment starts from. An area is judged only once these are in.
+            self.asking()
             return {"need": self.need}
 
         for name in touched:
             if name in chosen:
-                self.judge_area(areas, name, guides[name], chosen[name], pr_files)
+                self.judge_area(areas, name, guides[name], chosen[name], pr_files, final)
+        if not final and self.asking():
+            # Something changed since an older record or the pictures, after a merge: GitHub is asked
+            # whose change it was. The pictures and every area ask in this one pass, so a round of
+            # reads answers them all and neither waits on the other (#3838).
+            return {"need": self.need}
         return self.finish(mode, touched)
+
+    def asking(self):
+        """Whether this pass leaves something for the hook to fetch. The modes are asked for here,
+        once every area has said which it wants: the answer is one file, so each ask must name them
+        all, or one area's answer would replace another's."""
+        if self.modes_missing:
+            self.need["modes"] = _modes_request(self.slug, self.modes_wanted)
+        return any(self.need.values())
 
     def have(self, parts):
         kind, key = parts
@@ -255,12 +575,14 @@ class _Verdict:
             return None
         err = _read(self.path("guides", name + ".err"))
         if err is not None:
-            self.add("github-unreadable", name, "GitHub could not be read for its guide %s on %s: %s" % (gpath, self.where, err.strip()))
+            self.add("github-unreadable", name, "GitHub could not be read for its guide %s on %s: %s. %s" % (
+                gpath, self.where, err.strip().rstrip("."), AGAIN))
             return None
         text = _read(self.path("guides", name + ".md"))
         if text is None:
             if final:
-                self.add("github-unreadable", name, "no answer from GitHub was recorded for its guide %s on %s" % (gpath, self.where))
+                self.add("github-unreadable", name, "no answer from GitHub was recorded for its guide %s on %s. %s" % (
+                    gpath, self.where, AGAIN))
             else:
                 self.need["guides"].append({"area": name, "path": gpath})
             return None
@@ -271,7 +593,7 @@ class _Verdict:
                 gpath, self.where, "; ".join(m for _, m in e.problems[:3])))
             return None
 
-    def judge_area(self, areas, name, guide, choice, pr_files):
+    def judge_area(self, areas, name, guide, choice, pr_files, final):
         entry, how = choice
         if how == "none":
             self.add("no-record", name, "no verification-run record for it is in this pull request's comments. Run the"
@@ -284,7 +606,7 @@ class _Verdict:
             return
         rec = entry["record"]
         at = "the record at %s (receipt %s)" % (rec["head_sha"][:7], rec["receipt_id"])
-        if how == "older" and not self.still_describes(areas, name, rec, pr_files):
+        if how == "older" and not self.still_describes(areas, name, rec, pr_files, final):
             return
         if not rec["passed"]:
             bad = [c for c in rec["checks"] + rec["done_when"] if c["result"] == "fail"]
@@ -310,21 +632,25 @@ class _Verdict:
                          at, ", ".join(i for i, _ in then) or "none", ", ".join(i for i, _ in now) or "none"))
         self.judge_receipt(name, rec, at)
 
-    def still_describes(self, areas, name, rec, pr_files):
-        """For a record at an older commit: does it still describe the area at the head? Says why not."""
+    def still_describes(self, areas, name, rec, pr_files, final):
+        """For a record at an older commit: does it still describe the area at the head? Says why not,
+        or asks in self.need for what GitHub has yet to answer."""
         sha = rec["head_sha"]
         err = _read(self.path("compare", sha + ".err"))
         if err is not None:
-            self.add("github-unreadable", name, "GitHub could not be read for the changes since its newest record at %s: %s" % (sha[:7], err.strip()))
+            self.add("github-unreadable", name, "GitHub could not be read for the changes since its newest record at"
+                     " %s: %s. %s" % (sha[:7], err.strip().rstrip("."), self.retry()))
             return False
         raw = _read(self.path("compare", sha + ".json"))
         if raw is None:
-            self.add("github-unreadable", name, "no answer from GitHub was recorded for the changes since its newest record at %s" % sha[:7])
+            self.add("github-unreadable", name, "no answer from GitHub was recorded for the changes since its newest"
+                     " record at %s. %s" % (sha[:7], self.retry()))
             return False
         try:
             cmp = json.loads(raw)
         except ValueError as e:
-            self.add("github-unreadable", name, "GitHub's compare of %s with the head was not JSON: %s" % (sha[:7], e))
+            self.add("github-unreadable", name, "GitHub's compare of %s with the head was not JSON: %s. %s" % (
+                sha[:7], e, self.retry()))
             return False
         status = cmp.get("status") if isinstance(cmp, dict) else None
         if status not in ("ahead", "identical"):
@@ -332,22 +658,255 @@ class _Verdict:
                      " (GitHub compares them as %s: the branch was rebased or force pushed), so it says nothing about"
                      " the head. Run it again at %s" % (sha[:7], self.head[:7], status or "unknown", self.head[:7]))
             return False
-        files = cmp.get("files") if isinstance(cmp.get("files"), list) else []
-        if len(files) >= COMPARE_FILES_CAP:
+        changed = _listed(cmp)
+        if changed is None:
+            self.add("github-unreadable", name, "GitHub's compare of %s with the head gave no list of files that can be"
+                     " read, so whether this area changed since its newest record cannot be told. %s" % (
+                         sha[:7], self.retry()))
+            return False
+        if _cut(cmp):
             self.add("stale-record", name, "its newest record is at %s, and GitHub lists only the first %d files"
                      " changed since, so whether this area changed cannot be told. Run it again at %s" % (
                          sha[:7], COMPARE_FILES_CAP, self.head[:7]))
             return False
-        # The pull request's OWN patch: a base change merged into the branch shows in the compare but
-        # not in the pull request's files, and was verified when it merged into the base.
-        since = [p for p in _paths(files) if p in pr_files]
-        b = v.bucket(areas, since)
+        # The pull request's OWN patch: a base change merged into the branch was verified when it
+        # merged into the base. In a file the pull request's list names, a change since the record is
+        # the base's, the pull request's own, or both, and own_changes says which (#3574). In a file
+        # its list does not name, the change is the base's, or the pull request's own commits took
+        # out a change the run saw, and dropped says which (#3838). A dropped file counts whichever
+        # area or exemption owns it: the run described a patch that held it.
+        b = v.bucket(areas, [p for p in changed if p in pr_files])
         mine = [f["path"] for f in b["files"] if f["bucket"] == "area:" + name]
-        if mine:
-            self.add("stale-record", name, "its newest record is at %s, and since then this pull request changed %s"
-                     " in this area, so it says nothing about %s. Run it again there" % (sha[:7], _named(mine), self.head[:7]))
+        gone = [p for p in changed if p not in pr_files]
+        q = _Asked(lambda message: self.add("github-unreadable", name, message), "its newest record", sha, self.retry())
+        told = self.changes(q, cmp, mine, gone, final)
+        if told is None:
+            return False
+        own, dropped = told
+        if own or dropped:
+            # What GitHub's answers show the pull request changed is said as that. What was only never
+            # compared is said as not told, never as a change the pull request made (L11).
+            changed, untold = ([p for p, told, _ in own if told is want] for want in (True, False))
+            left, unsure = ([p for p, told, _ in dropped if told is want] for want in (True, False))
+            parts = []
+            if changed and untold:
+                parts.append("since then this pull request changed %s in this area, and whether it changed %s could"
+                             " not be told" % (_named(changed), _named(untold)))
+            elif changed:
+                parts.append("since then this pull request changed %s in this area" % _named(changed))
+            elif untold:
+                parts.append("whether this pull request changed %s in this area since then could not be told" % _named(untold))
+            if left:
+                parts.append("since then %s changed and %s no longer among the files this pull request changes" % (
+                    _named(left), "is" if len(left) == 1 else "are"))
+            if unsure:
+                parts.append("whether this pull request dropped its change to %s since then could not be told" % _named(unsure))
+            what = ", and ".join(parts)
+            whys = ["%s: %s" % (p, why) for p, _, why in own + dropped if why]
+            self.add("stale-record", name, "its newest record is at %s, and %s, so it says nothing about %s. Run it"
+                     " again there%s" % (
+                         sha[:7], what, self.head[:7],
+                         " (%s, and a record outlives one only where each such file's change is the base branch's"
+                         " alone. %s%s)" % (
+                             _merge_since(cmp), "; ".join(whys[:LIST_MAX]),
+                             "; and %d more" % (len(whys) - LIST_MAX) if len(whys) > LIST_MAX else "") if whys else ""))
             return False
         return True
+
+    def retry(self):
+        """What to do about a read of GitHub that the question of whose change it was depends on."""
+        return "Try the merge again, or run this area again at %s: a record made at the head needs none of these" \
+               " reads" % self.head[:7]
+
+    def rerun(self):
+        """What to do about a receipt, or a log beside it, that cannot be read on this machine."""
+        return "Run this area again at %s on this machine: a new run writes a new receipt" % self.head[:7]
+
+    def base_commit(self, q):
+        """The pull request's base commit as GitHub reported it, or None after saying it did not."""
+        base = str(self.view.get("baseRefOid") or "").lower()
+        if v.SHA_RE.match(base):
+            return base
+        q.say("GitHub did not report this pull request's base commit, so whether the changes since %s at %s are its"
+              " own cannot be told. %s" % (q.it, q.sha[:7], q.retry))
+        return None
+
+    def changes(self, q, cmp, listed, gone, final):
+        """Whose change each file that changed since the commit `q.sha` was, for a run record made
+        there or for pictures taken there, as (own, dropped): own_changes' answer for `listed`
+        (those the pull request's list of changed files names) and dropped's for `gone` (those it
+        does not). None when either is not told, which is never a record that still describes the
+        head nor pictures that still show it: GitHub is then being asked for more (self.need), or
+        why was said through `q`, here when nothing else said it.
+        """
+        dropped = self.dropped(q, cmp, gone, final) if gone else []
+        if dropped is None and q.said:
+            own = None   # the read that failed has been said once: it is not asked for again
+        elif dropped and _merge_since(cmp):
+            own = []     # stale already, so GitHub is not asked whose change the listed files were
+        else:
+            own = self.own_changes(q, cmp, listed, final) if listed else []
+        if own is None or dropped is None:
+            if not q.said and (final or not (self.need["diffs"] or self.modes_missing)):
+                q.say("whether the changes since %s at %s are this pull request's own could not be told. %s" % (
+                    q.it, q.sha[:7], q.retry))
+            return None
+        return own, dropped
+
+    def dropped(self, q, cmp, paths, final):
+        """Of `paths` (files that changed since the commit `q.sha`, a record's or the one the
+        pictures were taken at, and that the pull request's list of changed files at the head does
+        not name): those that are not the base branch's change alone, as (path, told, why) like
+        own_changes, and None on the same terms (claude-config#3838).
+
+        With no merge commit since that commit every commit between is the pull request's own, so
+        each such file is one its commits changed and its list no longer names: the run described
+        another patch. Nothing more is asked. After a merge, or when one may have come, the file may
+        be one the base branch alone changed, which is most of what a merge of it brings. GitHub's
+        compare of the base commit with that commit says which, and _why_dropped holds the rule.
+        A file's absence from that compare's list is what clears it, so a list that cannot be read
+        clears nothing: it is said as unreadable.
+        """
+        if not _merge_since(cmp):
+            return [(p, True, None) for p in paths]
+        base = self.base_commit(q)
+        then = self.diff(q, base, q.sha, final) if base else None
+        if then is None:
+            return None
+        listed = _listed(then)
+        if listed is None:
+            q.say("GitHub's compare of %s with %s gave no list of files that can be read, so whether this pull request"
+                  " dropped a change since %s cannot be told. %s" % (base[:7], q.sha[:7], q.it, q.retry))
+            return None
+        whys = [(p, _why_dropped(then, set(listed), p)) for p in paths]
+        return [(p,) + why for p, why in whys if why]
+
+    def own_changes(self, q, cmp, paths, final):
+        """Of `paths` (files that the pull request touches and that changed since the commit `q.sha`,
+        a record's or the one the pictures were taken at): those that are not the base branch's
+        change alone, as (path, told, why).
+        `told` is True where the pull request is shown to have changed the file and False where that
+        could not be told (_why_own), and why is None when no merge came between. None when GitHub
+        has more to answer first (asked for in self.need) or could not be read (said through `q`),
+        which is never a record that still describes the head, nor pictures that still show it.
+
+        With no merge commit since the record every such change is the pull request's own, and
+        nothing more is asked. After a merge, or when GitHub's list of the commits since was cut
+        short so that one may be among those not listed, three more answers say whose change each
+        file was:
+        GitHub's compare of the base commit with the record's commit and with the head (the pull
+        request's patch at each, and where the branch last took in the base branch), and its compare
+        of those two merge bases (the base branch's own change). _why_own holds the rule. A compare
+        shows no change of mode, so when those three leave every file as the base's change alone,
+        one more read gives each file's mode at the four commits, and _why_mode holds that rule.
+        """
+        if not _merge_since(cmp):
+            return [(p, True, None) for p in paths]
+        base, sha = self.base_commit(q), q.sha
+        if base is None:
+            return None
+        then = self.diff(q, base, sha, final)
+        now = self.diff(q, base, self.head, final)
+        if then is None or now is None:
+            return None
+        was, at = _merge_base(then), _merge_base(now)
+        if was is None or at is None:
+            q.say("GitHub's compare of %s with %s named no merge base, so whether the changes since %s are its own"
+                  " cannot be told. %s" % (base[:7], (sha if was is None else self.head)[:7], q.it, q.retry))
+            return None
+        branch = self.view.get("baseRefName") or "the base branch"
+        if was == at:
+            # Said as what was measured, the two merge bases being one commit. That the branch took
+            # in nothing from the base is the usual cause, not the only one: a base commit GitHub
+            # reports from before the record's own merge base reads the same.
+            return [(p, False, "GitHub measures this pull request from the same commit of %s (%s) at the record and"
+                     " at the head, so a change of %s's since the record cannot be told from its own" % (
+                         branch, was[:7], branch)) for p in paths]
+        moved = self.diff(q, was, at, final)
+        if moved is None:
+            return None
+        if moved.get("status") != "ahead":
+            return [(p, False, "%s at %s is not a later commit than %s at %s (GitHub compares them as %s), so what %s"
+                     " changed between them cannot be told" % (
+                         branch, at[:7], branch, was[:7], moved.get("status") or "unknown", branch)) for p in paths]
+        capped = [key for key, c in (("then", then), ("now", now), ("base", moved)) if _cut(c)]
+        whys = [(p, _why_own(_entry(then, p), _entry(now, p), _entry(moved, p), capped)) for p in paths]
+        own = [(p,) + why for p, why in whys if why]
+        kept = [p for p, why in whys if why is None]
+        if own or not kept:
+            # Stale whatever the modes of the files left: nothing more is asked of GitHub.
+            return own
+        four = (was, sha, at, self.head)
+        modes = self.modes(q, [(c, p) for p in kept for c in four], final)
+        if modes is None:
+            return None
+        return [(p,) + why for p, why in ((p, _why_mode(*(modes[(c, p)] for c in four))) for p in kept) if why]
+
+    def modes(self, q, wanted, final):
+        """The mode of the file at each (commit, path) of `wanted`, as {(commit, path): mode} holding
+        every one of them. None when one is not in the bundle yet (asked for through self.need, or
+        said unreadable on the final ask) or GitHub could not be read for them (said): a mode that
+        was not read is never a mode nobody changed."""
+        self.modes_wanted += [w for w in wanted if w not in self.modes_wanted]
+        what = "the mode of %s at the commits compared, which says whether this pull request changed it since %s" % (
+            _named(sorted({p for _, p in wanted})), q.it)
+        err = _read(self.path("modes.err"))
+        if err is not None:
+            q.say("GitHub could not be read for %s: %s. %s" % (what, err.strip().rstrip("."), q.retry))
+            return None
+        raw = _read(self.path("modes.json"))
+        table = {}
+        if raw is not None:
+            try:
+                table = _modes_read(json.loads(raw))
+            except ValueError as e:
+                q.say("GitHub's answer for %s was not JSON: %s. %s" % (what, e, q.retry))
+                return None
+            if table is None:
+                q.say("GitHub's answer for %s reported an error or named no repository. %s" % (what, q.retry))
+                return None
+        missing = [w for w in wanted if w not in table]
+        if not missing:
+            return table
+        if final and raw is None:
+            q.say("no answer from GitHub was recorded for %s. %s" % (what, q.retry))
+        elif final:
+            q.say("GitHub gave no mode for %s at %s%s, so whether this pull request changed it since %s cannot be told."
+                  " %s" % (missing[0][1], missing[0][0][:7],
+                           " (nor for %d more)" % (len(missing) - 1) if len(missing) > 1 else "", q.it, q.retry))
+        elif not re.fullmatch(r"[^/\s]+/[^/\s]+", self.slug):
+            q.say("the repository this merge is in (%s) names no owner and repository, so GitHub cannot be asked for"
+                  " %s. %s" % (self.slug or "none given", what, q.retry))
+        else:
+            self.modes_missing = True
+        return None
+
+    def diff(self, q, a, b, final):
+        """GitHub's compare of commit `a` with commit `b`, as the bundle holds it. None when it is not
+        there yet (asked for in self.need, or said unreadable on the final ask) or could not be read
+        (said)."""
+        key = "%s...%s" % (a, b)
+        what = "the changes from %s to %s, which say whether the changes since %s are its own" % (a[:7], b[:7], q.it)
+        err = _read(self.path("compare", key + ".err"))
+        if err is not None:
+            q.say("GitHub could not be read for %s: %s. %s" % (what, err.strip().rstrip("."), q.retry))
+            return None
+        raw = _read(self.path("compare", key + ".json"))
+        if raw is None:
+            if final:
+                q.say("no answer from GitHub was recorded for %s. %s" % (what, q.retry))
+            elif {"from": a, "to": b} not in self.need["diffs"]:
+                self.need["diffs"].append({"from": a, "to": b})
+            return None
+        try:
+            cmp = json.loads(raw)
+        except ValueError as e:
+            q.say("GitHub's compare of %s with %s was not JSON: %s. %s" % (a[:7], b[:7], e, q.retry))
+            return None
+        if not isinstance(cmp, dict):
+            q.say("GitHub's compare of %s with %s was not a compare. %s" % (a[:7], b[:7], q.retry))
+            return None
+        return cmp
 
     def judge_receipt(self, name, rec, at):
         this = v.machine_name()
@@ -363,7 +922,7 @@ class _Verdict:
             if kind == "receipt-missing":
                 self.add("receipt-missing", name, "receipt %s, named by its record, is not on this machine: %s" % (rid, msg))
             else:
-                self.add("receipt-unreadable", name, "receipt %s could not be read (%s: %s)" % (rid, kind, msg))
+                self.add("receipt-unreadable", name, "receipt %s could not be read (%s: %s). %s" % (rid, kind, msg, self.rerun()))
             return
         wrong = []
         for key, want in (("receipt_id", rid), ("machine", this), ("head_sha", rec["head_sha"]),
@@ -383,7 +942,7 @@ class _Verdict:
         if verdict in (None, "unmeasured"):
             self.add("egress-unmeasured", name, "receipt %s records egress as unmeasured (%s), so the run cannot show"
                      " the served app reached nothing outside the project's egress.allow. Run the area again on a Mac"
-                     " where the egress monitor starts" % (rid, why))
+                     " where the egress monitor can measure the whole run" % (rid, why))
         elif verdict != "clean":
             self.add("egress-not-clean", name, "receipt %s records egress as %s, not clean: %s" % (rid, verdict, why))
         stamp, source = r.get("build_stamp"), r.get("build_stamp_source")
@@ -401,7 +960,8 @@ class _Verdict:
         try:
             drives = v.load_drives(rid, self.home)
         except v.VerificationError as e:
-            self.add("receipt-unreadable", name, "the drive log of receipt %s could not be read (%s: %s)" % (rid, *e.problems[0]))
+            self.add("receipt-unreadable", name, "the drive log of receipt %s could not be read (%s: %s). %s" % (
+                rid, *e.problems[0], self.rerun()))
             return
         if not any(d["area"] == name and d["exit"] == 0 for d in drives):
             self.add("no-drive", name, "receipt %s logged no successful drive call for this area, so nothing shows the run"
@@ -416,7 +976,8 @@ class _Verdict:
         try:
             rendered = v.load_rendered(rid, self.home)
         except v.VerificationError as e:
-            self.add("receipt-unreadable", name, "the rendered record log of receipt %s could not be read (%s: %s)" % (rid, *e.problems[0]))
+            self.add("receipt-unreadable", name, "the rendered record log of receipt %s could not be read (%s: %s). %s" % (
+                rid, *e.problems[0], self.rerun()))
             return
         if name not in rendered:
             self.add("record-not-rendered", name, "receipt %s holds no record render wrote for this area, so %s was not"
@@ -525,8 +1086,11 @@ class _Verdict:
         body = self.view.get("body") or ""
         found = shots.parse_block(body)
         m, changed, unread = found["manifest"], None, []
+        retry = "Try the merge again, or take the pictures again at %s: pictures taken at the head need none of these" \
+                " reads" % self.head[:7]
         if m and m["head_sha"] != self.head:
-            changed = self.changed_since(m["head_sha"], pr_files, unread)
+            q = _Asked(unread.append, "the pictures", m["head_sha"], retry)
+            changed = self.changed_since(q, areas, touched, pr_files, final)
         out = shots.judge(areas, touched, body, self.head, private, listings, changed, home=self.home)
         names = ", ".join(a["name"] for a in shots.ui_areas(areas, touched))
         for why in unread:
@@ -535,31 +1099,45 @@ class _Verdict:
             if unread:
                 continue
             if not final:
-                if sha not in self.need["compares"]:
+                # With the compare in, what is still not known is whose change it shows, which
+                # changed_since has asked for itself.
+                if sha not in self.need["compares"] and not self.have(("compare", sha)):
                     self.need["compares"].append(sha)
             else:
                 out["problems"].append({"kind": "screenshots-github-unreadable", "area": names, "message":
-                                        "no answer from GitHub was recorded for the changes since the pictures at %s" % sha[:7]})
+                                        "no answer from GitHub was recorded for the changes since the pictures at"
+                                        " %s. %s" % (sha[:7], retry)})
         if out["need"]["repo"]:
             if not final:
                 self.need["repo"] = True
             else:
                 out["problems"].append({"kind": "screenshots-github-unreadable", "area": names, "message":
-                                        "no answer from GitHub was recorded for whether this repository is public"})
+                                        "no answer from GitHub was recorded for whether this repository is public. "
+                                        + AGAIN})
         for want in out["need"]["listings"]:
             if not final:
                 self.need["listings"].append(want)
             else:
                 out["problems"].append({"kind": "screenshots-github-unreadable", "area": names, "message":
                                         "no answer from GitHub was recorded for %s at %s, so whether its pictures"
-                                        " exist cannot be told" % (want["folder"], want["commit"][:7])})
+                                        " exist cannot be told. %s" % (want["folder"], want["commit"][:7], AGAIN)})
         self.shots = out
 
-    def changed_since(self, sha, pr_files, unread):
-        """The pull request's own files changed since `sha`, None when not yet read; failures to `unread`."""
+    def changed_since(self, q, areas, touched, pr_files, final):
+        """The pull request's own files changed since the pictures at `q.sha`, None when not yet
+        known; a read that failed is said through `q`.
+
+        A file of a pictured area that changed since is asked about as a run record's is (changes):
+        one the pull request's list names counts only where the change is not the base branch's
+        alone, and one its list does not name counts where the pull request changed it when the
+        pictures were taken and no longer does, or where that cannot be told (claude-config#3838).
+        A file of any other area or exemption that the list does not name is not asked about: the
+        pictures do not show it."""
+        sha = q.sha
         err = _read(self.path("compare", sha + ".err"))
         if err is not None:
-            unread.append("GitHub could not be read for the changes since the pictures at %s: %s" % (sha[:7], err.strip()))
+            q.say("GitHub could not be read for the changes since the pictures at %s: %s. %s" % (
+                sha[:7], err.strip().rstrip("."), q.retry))
             return None
         raw = _read(self.path("compare", sha + ".json"))
         if raw is None:
@@ -567,13 +1145,26 @@ class _Verdict:
         try:
             cmp = json.loads(raw)
         except ValueError as e:
-            unread.append("GitHub's compare of %s with the head was not JSON: %s" % (sha[:7], e))
+            q.say("GitHub's compare of %s with the head was not JSON: %s. %s" % (sha[:7], e, q.retry))
             return None
-        files = cmp.get("files") if isinstance(cmp, dict) and isinstance(cmp.get("files"), list) else []
-        if not isinstance(cmp, dict) or cmp.get("status") not in ("ahead", "identical") or len(files) >= COMPARE_FILES_CAP:
+        if not isinstance(cmp, dict) or cmp.get("status") not in ("ahead", "identical") or _cut(cmp):
             # Rebased past the pictures, or too many files to tell: every file counts as changed.
             return sorted(pr_files)
-        return [p for p in _paths(files) if p in pr_files]
+        changed = _listed(cmp)
+        if changed is None:
+            q.say("GitHub's compare of %s with the head gave no list of files that can be read, so whether a pictured"
+                  " area changed since the pictures cannot be told. %s" % (sha[:7], q.retry))
+            return None
+        since = [p for p in changed if p in pr_files]
+        pictured = ["area:" + a["name"] for a in shots.ui_areas(areas, touched)]
+        shown, gone = ([f["path"] for f in v.bucket(areas, paths)["files"] if f["bucket"] in pictured]
+                       for paths in (since, [p for p in changed if p not in pr_files]))
+        if not shown and not gone:
+            return since
+        told = self.changes(q, cmp, shown, gone, final)
+        if told is None:
+            return None
+        return [p for p, _, _ in told[0] + told[1]]
 
 
 def verdict(bundle, home=None, final=False):

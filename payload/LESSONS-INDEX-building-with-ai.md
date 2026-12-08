@@ -5,6 +5,8 @@ clause saying what the failure looks like. Read the whole entry before a rule de
 anything: `~/claude-config-sync/claude-sync lesson L174`, or the entry in ~/.claude/LESSONS.md,
 which is NOT loaded into the session.
 
+- L884. A change to what a proof, judge or guard decides gets an independent read before merge; a patch answering a review finding is new unreviewed code.
+- L1042. A model writes record fields in order and cannot go back: ask for evidence before the verdict, and give the verdict a withdrawn value.
 - L860. A review that says safe means merge and file its optional items as issues; a build round for them brings another review that finds more.
 - L861. A review suggestion proposing a new guard, scanner or library is a new piece with its own issue, never a fix round of the piece reviewed.
 - L862. State whether a source reading guard stops honest mistakes or deliberate hiding, and tell every reviewer, or each round hunts a new disguise.
@@ -20,7 +22,7 @@ which is NOT loaded into the session.
 - L27. A rule that lives only in a prompt is a hope.
 - L194. A payload reducing a stored fact to a FLAG ABOUT ITSELF tells its reader the fact exists while denying it the value, and the rediscovery can fail.
 - L28. Treat a detached AI run as an untrusted subprocess.
-- L128. A field whose only writer is an AI prompt, and whose ABSENCE is a legitimate value, cannot tell an ignored instruction from a considered judgement.
+- L128. A field whose only writer is an AI prompt, and whose ABSENCE is a legitimate value, cannot tell an ignored instruction from a considered judgment.
 - L161. When an AI writes a fact the system already HOLDS, check what it wrote AGAINST that value: a presence check passes a contradicted fact.
 - L328. A reader that can INDEPENDENTLY source what the payload failed to send succeeds for a reason the sender never supplied, hiding the omission.
 - L333. Agents dispatched on ONE brief each reach the same finding, so any outward action they can take alone arrives as N records of one defect.

@@ -5,7 +5,11 @@
 # and that the orchestrator may suggest an override for one brief saying why. On 2026-11-09, with
 # Fable his default model, he split it into three tiers (claude-config#2547): Sonnet for a few
 # mechanical kinds, Fable for design, security and compliance work, Opus for everything else. On
-# 2026-11-19 he narrowed Sonnet to work that needs no judgement (claude-config#3290). The
+# 2026-11-19 he narrowed Sonnet to work that needs no judgement (claude-config#3290). On
+# 2026-11-24 he narrowed Fable to a change to what a design, security or compliance control decides
+# or shows, and reviews of one, after a sample of 50 Fable briefs found 16% were follow on work that
+# changed neither (claude-config#3393). On 2026-11-26 he took writing or rewording a message that
+# code posts to Slack out of design and put it on Opus (claude-config#3757). The
 # running agent cap is held by test-agent-cap.sh since #2546. The rule has ONE home, the "Which
 # model a builder runs on" section of the orchestrate skill, beside the dispatch board whose Model column it fills (L83).
 # Everything else that dispatches builders points at that section by name rather than restating the
@@ -77,7 +81,7 @@ has "carries Dan's no judgement decision date" '2026-11-19'
 has "carries the no judgement decision's issue" '#3290'
 has "quotes Dan's words on what Sonnet is fine for" 'any idiot could do'
 # Three tiers, each on its own bullet (Dan, 2026-11-09, claude-config#2547): Fable for design,
-# security and compliance work even when it is also a mechanical kind, Opus for everything else.
+# security and compliance work, Opus for everything else.
 # Judged per bullet, so a word sitting on the wrong tier's line fails rather than passing because
 # it appears somewhere in the section.
 bullet() { awk -v t="$1" '/^- / && index(tolower($0), tolower(t)) { print; exit }' <<< "$section"; }
@@ -90,16 +94,67 @@ on_line() { # on_line <description> <line> <fixed text>
 on_line "puts design work on Fable" "$fable_line" 'design'
 on_line "puts security work on Fable" "$fable_line" 'security'
 on_line "puts compliance work on Fable" "$fable_line" 'compliance'
-on_line "keeps Fable for them even when they are one of the mechanical kinds" "$fable_line" 'even when'
+# Narrowed to what a control decides or shows (Dan, 2026-11-24, claude-config#3393): of 50 Fable
+# briefs sampled, 8 were follow on work on a security item that changed neither, sent to Fable
+# because the bullet tied the model to the item, "even when it is also one of the kinds above".
+on_line "narrows Fable to a change to what a control decides or shows" "$fable_line" 'changes what a design, security or compliance control decides or shows'
+on_line "keeps reviews of such a change on Fable" "$fable_line" 'reviews of such a change'
+on_line "sends follow on work that changes neither to Opus or Sonnet" "$fable_line" 'changes neither'
+on_line "names Opus for that follow on work" "$fable_line" 'runs on Opus, or on Sonnet where it needs no judgment'
+on_line "gives a red check as follow on work" "$fable_line" 'a red check'
+on_line "gives a test flake as follow on work" "$fable_line" 'a test flake'
+on_line "gives finishing a merge or a push as follow on work" "$fable_line" 'finishing a merge or a push'
+on_line "counts a guard that enforces process or quality as a security control" "$fable_line" 'enforces process or quality'
+on_line "names the design round guard as one" "$fable_line" 'design round guard'
+on_line "names the area check as one" "$fable_line" 'area check'
+on_line "carries Dan's narrowing decision date" "$fable_line" '2026-11-24'
+on_line "carries the narrowing decision's issue" "$fable_line" '#3393'
+on_line "quotes Dan's choice" "$fable_line" 'Narrow to what a guard decides'
+# The old sentence tied the model to the item, which contradicts the follow on clause, so it is
+# gone. What survives of it: a Sonnet kind that does change what a control shows (a wording fix to
+# a guard's message) still runs on Fable, because what the change does decides the tier.
+check "the Fable bullet no longer ties the model to the item whatever the change" \
+  "$(grep -q -i -F 'even when it is also one of the kinds above' <<< "$fable_line" && echo "on: $fable_line" || echo ok)"
+on_line "says what the change does decides the tier, not its kind" "$fable_line" 'what the change does decides the tier'
+# A guard that posts its message to Slack fitted both this example and the Slack sentence below, so
+# Dan scoped the example to messages shown outside Slack (2026-11-26, claude-config#3757: "Add
+# 'outside Slack' to the guard line"). Rewording a guard's Slack message runs on Opus.
+on_line "keeps a guard's message on Fable only outside Slack" "$fable_line" 'the message a guard shows a person outside Slack runs on Fable'
+# The classes the sample used, fixed before it was read, so every orchestrator classes alike.
+has "defines security by who or what may act" 'who or what may act'
+has "counts secrets and private data as security" 'secrets or private data'
+has "leaves a gate's speed, timing or test runs out of security" "speed, timing or test runs"
+has "defines compliance as an obligation set outside the codebase" 'obligation set outside the codebase'
+has "defines design by how a person uses it" 'how a person uses it'
+has "classes a brief by its main task" 'by its main task'
+# Wording on a screen stays design, and so on Fable when it is the main task: Dan chose the narrow
+# sentence below over sending all wording to Opus (2026-11-26, claude-config#3757).
+has "keeps wording a person reads as design when it is the main task" 'wording a person reads included when that wording is the main task'
+# Slack message wording runs on Opus (Dan, 2026-11-26, claude-config#3757): an alert rewording job
+# went to Fable under the design definition above, and two of its agents each used about 460,000
+# tokens, while the slack-alerts skill and its checker already hold the standard. Dan approved this
+# sentence word for word, so it is held whole, and inside the paragraph that defines the classes,
+# where a reader classing a brief looks.
+SLACK_SENTENCE='Writing or rewording a message that code posts to Slack (an alert, an all clear, a reminder, a report) is not design under this rule and runs on Opus: the `slack-alerts` skill and its checker hold the standard (Dan, 2026-11-26).'
+classes_line="$(awk 'index($0, "What counts as each") == 1 { print; exit }' <<< "$section")"
+check "the rule sends Slack message wording to Opus, in Dan's approved sentence, in the paragraph defining the classes" \
+  "$(grep -q -F -- "$SLACK_SENTENCE" <<< "$classes_line" && echo ok || echo "the approved sentence is not on: ${classes_line:-the missing What counts as each paragraph}")"
+# The sentence hands the standard to a skill and its checker, so both must be there to hand it to.
+if [ -n "$PAYLOAD" ]; then
+  check "the slack-alerts skill the sentence names exists, with its checker" \
+    "$([ -f "$PAYLOAD/skills/slack-alerts/SKILL.md" ] && [ -f "$PAYLOAD/skills/slack-alerts/check_alert.py" ] && echo ok || echo "no skills/slack-alerts/SKILL.md and check_alert.py under $PAYLOAD")"
+else
+  echo "SUITE-PART-UNMEASURED $DIR/../.. is not the payload of a claude-config checkout, so the slack-alerts skill the rule names was not looked for"
+fi
 on_line "makes Opus the default for anything not listed" "$opus_line" 'everything else'
 check "the Opus bullet no longer claims design, security or compliance" \
   "$(grep -q -i -E 'design|security|compliance' <<< "$opus_line" && echo "on: $opus_line" || echo ok)"
-on_line "describes Sonnet by what it is for" "$sonnet_line" 'needs no judgement'
+on_line "describes Sonnet by what it is for" "$sonnet_line" 'needs no judgment'
 on_line "lists comment and wording fixes on Sonnet" "$sonnet_line" 'comment or wording fix'
-on_line "lists renames on Sonnet" "$sonnet_line" 'rename or move that changes no behaviour'
+on_line "lists renames on Sonnet" "$sonnet_line" 'rename or move that changes no behavior'
 on_line "lists filling in tests on Sonnet" "$sonnet_line" 'filling in tests for code that already exists'
-on_line "sends a review fix that changes logic or behaviour to Opus" "$sonnet_line" 'review finding that changes logic or behaviour runs on Opus'
-on_line "or to Fable where it is design, security or compliance work" "$sonnet_line" 'Fable where it is design, security or compliance work'
+on_line "sends a review fix that changes logic or behavior to Opus" "$sonnet_line" 'review finding that changes logic or behavior runs on Opus'
+on_line "or to Fable where it changes what a control decides or shows" "$sonnet_line" 'Fable where it changes what a design, security or compliance control decides or shows'
 check "the Sonnet bullet no longer offers any fix for a review comment" \
   "$(grep -q -i -F 'fix for a review comment' <<< "$sonnet_line" && echo "on: $sonnet_line" || echo ok)"
 has "says a fork ignores the model" 'fork ignores'
@@ -127,6 +182,10 @@ if [ -n "$CLAUDE_MD" ]; then
   # that design work runs on Opus (#2547).
   check "the pointer's summary names all three models" \
     "$(grep -q -F 'Sonnet' <<< "$pointer_lines" && grep -q -F 'Fable' <<< "$pointer_lines" && grep -q -F 'Opus' <<< "$pointer_lines" && echo ok || echo "the pointer line does not name Sonnet, Fable and Opus")"
+  # And its Fable summary is the narrowed one, so a reader who stops there does not send a red
+  # check on a security item to Fable (#3393).
+  check "the pointer's summary narrows Fable to what a control decides or shows" \
+    "$(grep -q -F 'what a design, security or compliance control decides or shows' <<< "$pointer_lines" && echo ok || echo "the pointer line still sends all design, security and compliance work to Fable")"
 else
   echo "SUITE-PART-UNMEASURED $DIR/../.. is not the payload of a claude-config checkout, so the pointer in its CLAUDE.md was not read"
 fi

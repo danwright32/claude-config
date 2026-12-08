@@ -167,7 +167,7 @@ describe('a PR Dan chose to leave open (#917)', () => {
   })
   test('pushed to since Dan chose: asked again, never carried over to the new commits', () => {
     const r = { ...open('bbb2222'), choice }
-    expect(outstanding(r)).toEqual(['PR #12 has new commits since Dan chose to leave it open: merge it, or ask him again (mcp__scope-modes__leave_pr_open)'])
+    expect(outstanding(r)).toEqual(['PR #12 has new commits since Dan chose to leave it open: merge it, or ask him again (mcp__scope-modes__leave_pr_open, with the answer you recommend and why)'])
     expect(settledByDan(r)).toBe(false)
   })
   test('a head GitHub did not give cannot be matched to his choice, and says so (L11)', () => {
@@ -237,7 +237,7 @@ describe('a PR Dan chose to leave closed (#1033)', () => {
 // earlier answer, naming the PR that superseded it. The comments below are measured from
 // danwright32/claude-config's closed unmerged PRs (#1595, #1627, #1644) and #1716's own closing comment.
 function REOPEN(n: number) {
-  return `PR #${n} was closed without merging: reopen it (gh pr reopen ${n}) and finish it, as Dan would rather merge it. Ask him whether to leave it closed (mcp__scope-modes__leave_pr_open) only when he said earlier that another PR superseded it, passing his words as dan_said`
+  return `PR #${n} was closed without merging: reopen it (gh pr reopen ${n}) and finish it, as Dan would rather merge it. Ask him whether to leave it closed (mcp__scope-modes__leave_pr_open, with the answer you recommend and why) only when he said earlier that another PR superseded it, passing his words as dan_said`
 }
 describe('a PR closed without merging is finished unless a recorded reason says it will never merge (#1767)', () => {
   const closedAt = '2026-10-23T18:26:34Z'
@@ -326,7 +326,7 @@ describe('a PR closed without merging is finished unless a recorded reason says 
     expect(outstanding(closed)).toEqual([REOPEN(1595)])
     const neverMerge = { from: 'comment' as const, pr: { number: 1606 }, quote: 'Replaced by #1606.' }
     expect(outstanding({ ...closed, pr: { number: 1595, state: 'CLOSED', issues: [], neverMerge } })).toEqual([
-      'PR #1595 was closed without merging, and its closing comment names PR #1606 ("Replaced by #1606."): ask Dan whether to leave it closed (mcp__scope-modes__leave_pr_open)',
+      'PR #1595 was closed without merging, and its closing comment names PR #1606 ("Replaced by #1606."): ask Dan whether to leave it closed (mcp__scope-modes__leave_pr_open, with the answer you recommend and why)',
     ])
     expect(neverMergeSaid(neverMerge, true)).toBe('its closing comment names PR #1606 ("Replaced by #1606.")')
     const dan = { from: 'dan' as const, pr: { repo: 'o/x', number: 3 }, quote: 'leave it, o/x#3 replaced it' }
@@ -341,7 +341,7 @@ describe('a PR closed without merging is finished unless a recorded reason says 
 // The finish check names the two ways out of uncommitted work while winding down: a cleanup branch
 // Dan agrees to (#1051), or his answer to leave it as it is (#1074).
 function UNCOMMITTED(files: string) {
-  return `there are uncommitted changes (${files}): commit them on a branch Dan agrees to (mcp__scope-modes__open_cleanup_branch), or ask him whether to leave them (mcp__scope-modes__leave_branch)`
+  return `there are uncommitted changes (${files}): commit them on a branch Dan agrees to (mcp__scope-modes__open_cleanup_branch), or ask him whether to leave them (mcp__scope-modes__leave_branch), each asked with the answer you recommend and why`
 }
 
 describe('uncommitted changes, by the files git status names (#1051)', () => {
@@ -443,6 +443,20 @@ describe("a branch that is not this session's, and Dan's answer to leave a branc
     const asked: Reading = { ...inherited, branch: left.branch, branchLeft: { ...left, files: ['notes.md'] } }
     expect(outstanding({ ...asked, dirty: ['notes.md'] })).toEqual([])
     expect(outstanding({ ...asked, dirty: ['notes.md', 'new.ts'] })).toEqual([UNCOMMITTED('new.ts')])
+  })
+  test('asked about files by their number alone, it settles up to that many uncommitted, and one more asks again (#3966)', () => {
+    const counted: Reading = { ...inherited, branch: left.branch, branchLeft: { ...left, files: [], unnamed: 2 } }
+    expect(outstanding({ ...counted, dirty: ['a.md'] })).toEqual([])
+    expect(outstanding({ ...counted, dirty: ['a.md', 'b.md'] })).toEqual([])
+    expect(outstanding({ ...counted, dirty: ['a.md', 'b.md', 'c.md'] })).toEqual([UNCOMMITTED('a.md, b.md, c.md')])
+  })
+  test('the finish check waits on nothing of a branch that is not the session\'s, and reads no uncommitted file beside a pull request, so the branch questions may not say a wait ends or goes on (#3966)', () => {
+    // No answer at all, a branch and a worktree still here, a merged pull request never looked up: nothing is outstanding.
+    expect(outstanding(inherited)).toEqual([])
+    // The session's own open pull request: only it is outstanding, whatever is uncommitted.
+    const open: Reading = { ...merged, pr: { number: 12, state: 'OPEN', head: 'aaa1111', issues: [] }, deploy: null, dirty: ['notes.md'] }
+    expect(outstanding(open)).toEqual(['PR #12 is not merged yet'])
+    expect(outstanding({ ...open, branchLeft: { ...left, files: [] } })).toEqual(['PR #12 is not merged yet'])
   })
 })
 

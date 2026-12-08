@@ -63,9 +63,13 @@ jobs:
   #          whatever the parts did and is green only when the deal and every part were. It also
   #          merges what each part measured into the one store the next run deals from.
   #
-  # The number of parts is the one setting below (HOOK_TESTS_DEAL) and the matrix is read from what
-  # the deal job made of it, never written twice. This repository is public, so its runners cost
-  # nothing; the price of a part is a runner slot held for its length (L307).
+  # The number of parts is worked out by the deal on each run, from a target and a cap set on its
+  # step below (#4355), and the matrix is read from the deal it made, never written twice. This repository is meant to be public
+  # (.github/expected-visibility), and while it is its runners cost nothing; the price of a part is
+  # a runner slot held for its length (L307). Private, it gets 2 core runners in place of 4 and is
+  # billed for their minutes, which these limits are not sized for: on 2026-11-24 it was private for
+  # some hours, suites ran past their limits and the minutes ran out (#3582).
+  # hooks/repo-visibility-notice.sh says so at session start.
   deal:
     runs-on: ubuntu-26.04
     # Every job here exceeds the suite's own thirty minute ceiling, which test-claude-sync.sh holds
@@ -88,6 +92,13 @@ jobs:
       reused-url: ${{ steps.reuse.outputs.reused-url }}
       tree: ${{ steps.reuse.outputs.tree }}
       tested-sha: ${{ steps.reuse.outputs.tested-sha }}
+      # Main's cold cost case, from tools/ci-cold-cost-streak.sh on a push to main (#3406); empty
+      # elsewhere. The fan in's verdict reads them.
+      cold-streak: ${{ steps.cold-streak.outputs.cold-streak }}
+      cold-streak-why: ${{ steps.cold-streak.outputs.cold-streak-why }}
+      # The same tool's second answer (#3863): whether the case ran slow over main's last nine runs.
+      cold-drift: ${{ steps.cold-streak.outputs.cold-drift }}
+      cold-drift-why: ${{ steps.cold-streak.outputs.cold-drift-why }}
     steps:
       # First, as in the parts job, where the runner reads it (claude-config#1901).
       - name: Record when the job started
@@ -133,6 +144,76 @@ jobs:
             : > "$RUNNER_TEMP/reuse.out"
           fi
           cat "$RUNNER_TEMP/reuse.out" >> "$GITHUB_OUTPUT"
+
+      # MAIN'S COLD COST CASE, UNMEASURED TOO LONG (claude-config#3406). Where every sample of the
+      # drafts gate's cold cost case runs out of the gate's 11 seconds, the case reports unmeasured
+      # and passes (Dan's decision of 2026-11-26), so a real slowdown could hide there. This reads
+      # the runs that proved main's newest trees and answers red when the case was unmeasured on
+      # each of the last few (the STREAK setting in the tool), green when one measured it, and
+      # unmeasured when the history cannot be read. On pushes to main only, here because this job
+      # alone may read the Actions API; it never fails this job, and the fan in's verdict turns red
+      # on its answer. A walk that exits non zero or runs past its time is an unmeasured answer,
+      # worded by the tool's settle mode, which is handed the walk's exit status.
+      #
+      # AND RUNNING SLOW OVER MAIN'S LAST RUNS (claude-config#3863). One run is held to a limit that
+      # follows its runner's speed (Dan's choice of 2026-11-27), with headroom for one run's scatter,
+      # so a steady rise under that headroom passes on every run. The same tool, on the same walk,
+      # reads the cold reading each of those runs handed back (part-cold-cost-<part>, below) and
+      # answers a second pair of lines, cold-drift and cold-drift-why: red when the middle one of the
+      # newest nine took more of its own limit than the DRIFT_LIMIT setting in the tool, unmeasured
+      # when fewer than nine had a reading. It reads nine trees where the streak often stopped at
+      # one, each three API calls and one download, inside the same 150 seconds.
+      #
+      # AND UNANSWERED TOO LONG (claude-config#3863, Dan's decision of 2026-11-29). An unmeasured
+      # second answer leaves main green, so readings that stopped being kept, a reader that broke
+      # or a walk that never finishes would look healthy for ever. The tool's settle mode counts the
+      # pushes to main in a row with no green or red second answer and answers red in its place at
+      # the DRIFT_UNANSWERED setting in the tool. The count is one small file carried from push to
+      # push in the cache, as the suite job carries what main did not test: the newest one main
+      # saved is fetched before the walk and the new one saved after it. A cache, not a record
+      # uploaded beside the readings, so an upload that fails takes the readings and leaves the
+      # count. Settle asks GitHub nothing and runs outside the walk's 150 seconds, so a walk
+      # stopped by that clock is counted like any other unanswered push. Where nothing was kept
+      # (the first push with this step, or no push to main in the seven days an unread cache
+      # lasts) the count starts at one. Neither cache step can fail this job. A settle that itself
+      # exits non zero counted nothing, so its answer is red at once, in words.
+      - name: Fetch how many pushes in a row the second cold cost check went unanswered
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/claude-config-cold-drift
+          key: claude-config-cold-drift-main-none
+          restore-keys: claude-config-cold-drift-main-
+
+      - name: Was main's cold cost case measured lately
+        id: cold-streak
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STREAK_REPO: ${{ github.repository }}
+        run: |
+          set +e
+          timeout 150 bash tools/ci-cold-cost-streak.sh > "$RUNNER_TEMP/cold-walk.out"
+          rc=$?
+          mkdir -p "$HOME/.cache/claude-config-cold-drift"
+          STREAK_RECORD="$HOME/.cache/claude-config-cold-drift/unanswered.txt" bash tools/ci-cold-cost-streak.sh settle "$RUNNER_TEMP/cold-walk.out" "$rc" > "$RUNNER_TEMP/cold-streak.out"
+          settled=$?
+          set -e
+          if [ "$settled" -ne 0 ]; then
+            printf 'cold-streak=unmeasured\ncold-streak-why=the count of main'"'"'s unanswered pushes itself exited %s after a walk that exited %s, so neither answer was read.\ncold-drift=red\ncold-drift-why=the count of main'"'"'s unanswered pushes itself exited %s after a walk that exited %s, so this push was not counted, and an unanswered check that nothing counts would leave main green for ever (#3863). Read this step'"'"'s log in the deal job.\n' "$settled" "$rc" "$settled" "$rc" > "$RUNNER_TEMP/cold-streak.out"
+          fi
+          cat "$RUNNER_TEMP/cold-streak.out"
+          cat "$RUNNER_TEMP/cold-streak.out" >> "$GITHUB_OUTPUT"
+
+      # Straight after the count is made, so no later step of this job can stand between the two.
+      - name: Keep that count for the next push to main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/claude-config-cold-drift
+          key: claude-config-cold-drift-main-${{ github.run_id }}-${{ github.run_attempt }}
 
       # What the last runs MEASURED, carried between them (claude-config#203, #144). Two stores
       # live here: what each suite cost, which decides the order the runner launches them in, and
@@ -185,20 +266,86 @@ jobs:
         # the rest; that is the point, not a duplicate.
         run: bash payload/hooks/test-check-home-paths.sh
 
+      # HOW MANY PARTS, worked out on each run from what the suites measured (claude-config#4355). A
+      # fixed number of parts lets each part grow with the suites; dealing to a target per part holds
+      # the run's length as suites are added, the cap bounds the runners one run asks for, and the fan
+      # in's "How long each job waited for a runner" says when the cap is too high for the account.
       - name: Deal the suites into parts by what they measured
         id: deal
         env:
-          # How many parts, and so how many jobs run the suites. Four puts the longest part near
-          # the two longest suites (test-claude-sync.sh and test-merge-when-ready.sh, about ten
-          # minutes each on 2026-11-09), so a fifth part would mostly wait on them.
-          HOOK_TESTS_DEAL: 4
+          HOOK_TESTS_DEAL: auto
+          # The most measured seconds of suites one part is dealt, in the unit the deal measures. It is
+          # the run length aimed at, less the deal job, a part's steps around its suites and the fan
+          # in, times the dealt seconds the slowest part of a run carries per second of wall clock. The
+          # floor under any target is the slowest single suite, which the deal's line names when it is
+          # what keeps a part over this. The figures behind the number, and the read only commands
+          # that re-measure them, are in README "CI runs the suites as several jobs"; it is changed by
+          # re-measuring, never by editing it to fit one run.
+          HOOK_TESTS_DEAL_PART_SECONDS: 745
+          # The most parts, and so part jobs, one run may start. How many jobs this account runs at
+          # once is not verified (README "CI runs the suites as several jobs" says what is known), so
+          # two runs at the cap together may queue, and the fan in's queue wait line is where that
+          # shows. Past the cap the deal still runs every suite, in larger parts, and says AT THE CAP.
+          # tests/test-ci-workflow.sh holds the cap under the one page of 100 jobs and artifacts the
+          # merge helper and the cold cost walk read a run in.
+          HOOK_TESTS_DEAL_MAX_PARTS: 16
+          REUSED_RUN: ${{ steps.reuse.outputs.reused-run }}
         run: |
-          set -o pipefail
-          bash payload/hooks/run-all-tests.sh > "$RUNNER_TEMP/deal.tsv"
+          set +e
+          bash payload/hooks/run-all-tests.sh > "$RUNNER_TEMP/deal.tsv" 2> "$RUNNER_TEMP/deal.said"
+          rc=$?
+          set -e
+          cat "$RUNNER_TEMP/deal.said"
+          [ "$rc" -eq 0 ] || { echo "The deal itself exited $rc, so no part job is started." >&2; exit "$rc"; }
           cat "$RUNNER_TEMP/deal.tsv"
-          echo "count=$HOOK_TESTS_DEAL" >> "$GITHUB_OUTPUT"
-          echo "parts=[$(seq -s, 1 "$HOOK_TESTS_DEAL")]" >> "$GITHUB_OUTPUT"
+          # The number of part jobs is the deal's own, the highest part it dealt a suite to, never a
+          # second setting. The runner refuses, in every part, a deal that misses or doubles a suite.
+          count="$(awk -F'\t' 'NF >= 2 && $1 + 0 > n { n = $1 + 0 } END { print n + 0 }' "$RUNNER_TEMP/deal.tsv")"
+          if [ "$count" -lt 1 ] || [ "$count" -gt "$HOOK_TESTS_DEAL_MAX_PARTS" ]; then
+            echo "The deal made $count part(s), outside 1 to the cap of $HOOK_TESTS_DEAL_MAX_PARTS, so no part job is started." >&2
+            exit 1
+          fi
+          if [ -n "$REUSED_RUN" ]; then
+            # Every part of a reuse only says which run it stood on, so one part job says it.
+            echo "This tree already passed in run $REUSED_RUN, so one part job says so and no suite runs."
+            count=1
+          else
+            { echo "### How the suites were dealt"; echo; grep -F 'run-all-tests: dealt ' "$RUNNER_TEMP/deal.said" | sed 's/^run-all-tests: //'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+          # paste, not seq -s, which ends the list with a comma on BSD.
+          echo "parts=[$(seq 1 "$count" | paste -sd, -)]" >> "$GITHUB_OUTPUT"
           { echo "dealt<<DEALT_EOF"; cat "$RUNNER_TEMP/deal.tsv"; echo "DEALT_EOF"; } >> "$GITHUB_OUTPUT"
+
+      # NO COMMIT CREDITS CLAUDE, WHEREVER IT WAS MADE (claude-config#4173). On the Macs one setting
+      # keeps that credit off commits and no hook checks it, and a session running anywhere else (a
+      # cloud thread loads none of the Mac's setup) writes it, which a squash then copies onto main.
+      # tools/ci-commit-credit.sh says what counts as credit and names each commit and line.
+      #
+      # In this job because it is the one job that runs in full on every pull request run: the parts
+      # and the fan in skip their work when the tree already passed (#2690), and a tree says nothing
+      # about what its commits' messages hold. So the event is this step's only condition, and it
+      # fails the job. tests/test-ci-workflow.sh refuses any other condition.
+      #
+      # Last in the job, so the history it fetches is in nobody else's way. The checkout is GitHub's
+      # merge of the pull request into its base, one commit deep, so the two parents are read from
+      # the commit itself and their history is fetched without any file: the first parent is the
+      # base and the second the head, and what lies between them is exactly what the pull request
+      # adds. Priced on 2026-12-03: one fetch of commits alone (about 4 MB) and one pass over them,
+      # in a job every pull request run already waits on.
+      - name: No commit of this pull request credits Claude as an author
+        if: github.event_name == 'pull_request'
+        run: |
+          # The header only, which ends at the first empty line: the message below it is free text.
+          parents="$(git cat-file -p HEAD | sed -n '/^$/q; s/^parent //p' | tr '\n' ' ')"
+          # shellcheck disable=SC2086
+          set -- $parents
+          if [ "$#" -ne 2 ]; then
+            echo "The commit checked out has $# parent(s), where GitHub's merge of a pull request has two, so the pull request's own commits could not be named and nothing was checked."
+            exit 1
+          fi
+          git fetch --no-tags --quiet --filter=tree:0 origin "$1" "$2"
+          bash tools/ci-commit-credit.sh "$1" "$2"
 
   parts:
     needs: deal
@@ -285,9 +432,9 @@ jobs:
     # merge. Raising the ceiling only buys room; the growth itself is still unmeasured and is the
     # thing to cut (L299), so this number is a backstop to come down again, not a budget.
     #
-    # FORTY since 2026-11-09 (claude-config#2463): each part runs about a quarter of the suites, so
-    # a part measures nearer ten minutes than forty, and the backstop still sits above the suite's
-    # own thirty minute ceiling as the check above requires.
+    # FORTY since 2026-11-09 (claude-config#2463): each part runs a share of the suites, bounded by
+    # HOOK_TESTS_DEAL_PART_SECONDS on the deal step, so a part measures well under forty minutes, and
+    # the backstop still sits above the suite's own thirty minute ceiling as the check above requires.
     timeout-minutes: 40
     steps:
       # FIRST, before anything that takes time (claude-config#1901). The runner reads this job's
@@ -392,12 +539,13 @@ jobs:
       - name: Install the pinned TypeScript compiler
         if: needs.deal.outputs.reused-run == ''
         # tools/check-mod-noun-waits.sh resolves every call a mod's noun makes with this compiler's
-        # own checker (#895) and refuses outright when it cannot load it, so tests/test-mods.sh
-        # needs it here. The lockfile pins the version and carries the linux-x64 binary.
+        # own checker (#895) and refuses outright when it cannot load it, so tests/test-mods-fixtures.sh
+        # needs it here, as tests/test-mods.sh does for the real mods' strict type check. The lockfile pins the version and carries the linux-x64 binary.
         run: npm ci --prefix tools/typescript --no-audit --no-fund
 
-      # Claude Code, so tests/test-mods.sh runs `claude plugin validate` and `claude plugin test` on
-      # every mod and tests/test-mods-load-engine.sh loads them all, and a mod that fails either is a
+      # Claude Code, so the real tree's parts (tests/test-mods.sh, test-mods-real-tree-2.sh and -3.sh,
+      # #3622) run `claude plugin validate` and `claude plugin test` on every mod between them and
+      # tests/test-mods-load-engine.sh loads them all, and a mod that fails either is a
       # red check (claude-config#3297). Until then this runner had no claude and both said UNMEASURED
       # inside a green check, so #3291 and #3285 reached main. One exact version, written in
       # .github/claude-code-version alone and read by tools/install-claude-code.sh alone, so raising it
@@ -413,7 +561,7 @@ jobs:
 
       # Left OFF the PATH and named to the mods' suites alone in MODS_CLAUDE: many other suites start a
       # real session whenever they find a claude, and none of them was written for this runner.
-      # MODS_CLAUDE also tells both suites a claude was promised, so one that cannot check the mods
+      # MODS_CLAUDE also tells each of those suites a claude was promised, so one that cannot check the mods
       # with it fails rather than saying UNMEASURED.
       - name: Install Claude Code for the mods' tests
         if: needs.deal.outputs.reused-run == ''
@@ -519,8 +667,42 @@ jobs:
         with:
           name: part-unmeasured-${{ matrix.part }}
           path: ${{ runner.temp }}/unmeasured.tsv
-          retention-days: 1
+          # Seven days, as the green-tree record beside it: tools/ci-cold-cost-streak.sh reads it
+          # back from the runs that proved main's last trees, which on a quiet week span days (#3406).
+          retention-days: 7
           if-no-files-found: warn
+
+      # THE COLD COST READING, KEPT FOR THE CHECK OVER MAIN'S LAST RUNS (claude-config#3863). The
+      # drafts gate's suite prints its cold cost case's readings and the limit this runner got as one
+      # note, which run-all-tests shows under the passing suite, and until this the part's log was
+      # the only place it lived. tools/ci-cold-cost-streak.sh holds that case over main's last nine
+      # runs, so the one part that ran the suite keeps the line and hands it on, kept the seven days
+      # the tree's green record is. A part whose log holds no such line keeps nothing and uploads
+      # nothing: an empty record would read as a run with a reading that could not be read. Neither
+      # step can turn a part red. Priced on 2026-11-28: a grep of one log on every part, and one
+      # upload of about a kilobyte from one part of each full run, on a Linux runner (multiplier 1,
+      # free on this public repository).
+      - name: Keep this part's cold cost reading
+        if: ${{ !cancelled() && needs.deal.outputs.reused-run == '' }}
+        continue-on-error: true
+        run: |
+          rm -f "$RUNNER_TEMP/cold-cost.txt"
+          if grep -F 'bash tests/test-claude-sync.sh from an empty cache: at ' "$RUNNER_TEMP/run-all-tests.log" > "$RUNNER_TEMP/cold-cost.part"; then
+            mv "$RUNNER_TEMP/cold-cost.part" "$RUNNER_TEMP/cold-cost.txt"
+          else
+            rm -f "$RUNNER_TEMP/cold-cost.part"
+            echo "This part's log holds no cold cost reading, so it hands none on."
+          fi
+
+      - name: Hand this part's cold cost reading to the check over main's last runs
+        if: ${{ !cancelled() && needs.deal.outputs.reused-run == '' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: part-cold-cost-${{ matrix.part }}
+          path: ${{ runner.temp }}/cold-cost.txt
+          retention-days: 7
+          if-no-files-found: ignore
 
       - name: The measured timings were actually used
         if: needs.deal.outputs.reused-run == ''
@@ -571,9 +753,10 @@ jobs:
           slots="$(sed -n 's/.* \([0-9][0-9]*\) slot(s) each.*/\1/p' "$log" | awk 'NR<=1')"
           case "${slots:-}" in ''|*[!0-9]*) slots=0 ;; esac
           if [ -z "$div" ]; then
-            # Only the sync suite divides its own work, and it runs in one part (#2463).
-            if ! awk -F'\t' -v p="$HOOK_TESTS_PART" '$1 == p && $2 == "tests/test-claude-sync.sh" { f = 1 } END { exit !f }' "$RUNNER_TEMP/deal.tsv"; then
-              echo "The sync suite, the one suite that divides its own work, was dealt to another part, so there was nothing here to divide."
+            # Only the sync suite divides its own work (#2463), and it is several suite files, its
+            # parts, each of which may be dealt to any of this job's parts (#3594, #3680).
+            if ! awk -F'\t' -v p="$HOOK_TESTS_PART" '$1 == p && $2 ~ /^tests\/test-claude-sync(-part[0-9]+)?\.sh$/ { f = 1 } END { exit !f }' "$RUNNER_TEMP/deal.tsv"; then
+              echo "No part of the sync suite, the one suite that divides its own work, was dealt here, so there was nothing here to divide."
               exit 0
             fi
             if [ "$slots" -le 1 ]; then
@@ -667,6 +850,11 @@ jobs:
     if: ${{ always() }}
     runs-on: ubuntu-26.04
     timeout-minutes: 35
+    # Read only access to the Actions API, for this run's own jobs and how long each waited for a
+    # runner (claude-config#4355), the workflow's contents: read token being unable to.
+    permissions:
+      contents: read
+      actions: read
     steps:
       # First, as in the parts job, where the runner reads it (claude-config#1901).
       - name: Record when the job started
@@ -676,12 +864,30 @@ jobs:
         env:
           DEAL: ${{ needs.deal.result }}
           PARTS: ${{ needs.parts.result }}
+          COLD_STREAK: ${{ needs.deal.outputs.cold-streak }}
+          COLD_STREAK_WHY: ${{ needs.deal.outputs.cold-streak-why }}
+          COLD_DRIFT: ${{ needs.deal.outputs.cold-drift }}
+          COLD_DRIFT_WHY: ${{ needs.deal.outputs.cold-drift-why }}
         run: |
           echo "deal: $DEAL; parts: $PARTS"
           if [ "$DEAL" != success ] || [ "$PARTS" != success ]; then
             echo "Not every job that runs the suites passed (the deal $DEAL, the parts $PARTS), so neither do the suites. The failing part's own log names the suite." >&2
             exit 1
           fi
+          # Main's cold cost case (#3406, #3863), both answered by the deal job on a push to main
+          # only. Each red is said before the step ends, so one never hides the other.
+          cold=0
+          case "$COLD_STREAK" in
+            red) echo "::error title=Cold cost case unmeasured on main::$COLD_STREAK_WHY"; cold=1 ;;
+            unmeasured) echo "::warning title=Cold cost case streak not measured::$COLD_STREAK_WHY" ;;
+            green) echo "Cold cost case on main: $COLD_STREAK_WHY" ;;
+          esac
+          case "$COLD_DRIFT" in
+            red) echo "::error title=Cold cost case over main's last runs, slow or unanswered too long::$COLD_DRIFT_WHY"; cold=1 ;;
+            unmeasured) echo "::warning title=Cold cost case over main's last runs not measured::$COLD_DRIFT_WHY" ;;
+            green) echo "Cold cost case over main's last runs: $COLD_DRIFT_WHY" ;;
+          esac
+          [ "$cold" -eq 0 ] || exit 1
 
       # On a reuse (claude-config#2690) the verdict above still runs, and this says, in the log and
       # on the run's summary page, which run and commit the green stands on. Nothing below runs.
@@ -753,6 +959,25 @@ jobs:
             mkdir -p "$HOME/.cache/claude-config-untested"
             cp "$out/record.tsv" "$HOME/.cache/claude-config-untested/main.tsv"
           fi
+
+      # HOW LONG EACH JOB WAITED FOR A RUNNER (claude-config#4355). The deal works out how many part
+      # jobs a run starts, up to HOOK_TESTS_DEAL_MAX_PARTS, so a run can ask for more runners than the
+      # account runs at once. This attempt's jobs are read once and said on the summary page, a job
+      # that waited more than a minute is warned of by name, and an answer that cannot be read is said
+      # as not measured. It reports only: the tool exits 0 and the step continues on an error.
+      - name: How long each job waited for a runner
+        if: ${{ !cancelled() && needs.deal.outputs.reused-run == '' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json" 2>&1 || true
+          bash tools/ci-queue-wait.sh "$RUNNER_TEMP/jobs.json" > "$RUNNER_TEMP/queue-wait.txt"
+          cat "$RUNNER_TEMP/queue-wait.txt"
+          { echo; echo "### Waiting for a runner"; echo; sed 's/^::warning title=\([^:]*\)::/\1: /' "$RUNNER_TEMP/queue-wait.txt"; } >> "$GITHUB_STEP_SUMMARY"
 
       # The store the deal read, then each part's new records over it, saved as the one entry the
       # next run's deal restores. Saved only here, once every part has passed.

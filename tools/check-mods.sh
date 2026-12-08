@@ -9,7 +9,9 @@
 # Exit codes, each distinct so a caller can never read one as another (L11, L53):
 #   0  every mod passed (the count is printed)
 #   1  at least one mod failed, each named with the engine's reason
-#   2  the mods folder does not exist
+#   2  the mods folder does not exist, or what was asked cannot be run as given: a name after it that
+#      is not a mod there or is named twice, names after one mod's own folder, or a round
+#      (CHECK_MODS_ROUND) with no names or a name that could leave its folder (#3622). Nothing checked.
 #   3  UNMEASURED: mods are present but there is no claude command to ask (L411, L490)
 #   4  UNMEASURED: claude answered that hooks modules are switched off in this process (its cached
 #      rollout switch, cachedGrowthBookFeatures.tengu_plugin_hooks_modules in the user's
@@ -23,6 +25,11 @@
 # A whole folder passing on a claude records that build as the one the mods last passed on, in this
 # Mac's ~/.claude/state (CHECK_MODS_LAST_PASSED moves it, set empty turns it off), and a whole folder
 # run on another build says so in its first line (#3297, LAST_PASSED below).
+#
+# check-mods.sh <mods dir> <mod> [<mod> ...] checks only the named mods of the folder, each exactly as
+# above (#3622): the real tree's parts. Such a run records nothing by itself; given CHECK_MODS_ROUND,
+# it joins its round, and the part completing a whole pass of the folder records it
+# (round_pass_write below).
 #
 # CLAUDE_BIN names the claude command; left unset it is found on PATH, then at ~/.local/bin/claude.
 # TSC_BIN names a TypeScript compiler for the strict type check; left unset it is the compiler pinned
@@ -80,6 +87,39 @@ if [ -z "$dir" ] || [ ! -d "$dir" ]; then
   exit 2
 fi
 dir="${dir%/}"
+# Names after the folder check those mods of it and no other (#3622): the real tree's parts each hand
+# over the mods dealt to them, since one run over every mod read 490 and 667 s on a runner on
+# 2026-11-25. Each named
+# mod is checked exactly as in a whole folder's run. A name that is not a mod there, or one named
+# twice, is refused before anything is checked, never skipped (L100).
+shift
+named=("$@")
+round="${CHECK_MODS_ROUND:-}"
+if [ "${#named[@]}" -gt 0 ]; then
+  for m in "${named[@]}"; do
+    if [ -z "$m" ] || [ "${m#*/}" != "$m" ] || [ "${m#.}" != "$m" ] || [ ! -f "$dir/$m/.claude-plugin/plugin.json" ]; then
+      echo "check-mods: '$m' is not a mod in $dir (a folder directly inside it holding .claude-plugin/plugin.json), so nothing was checked." >&2
+      exit 2
+    fi
+  done
+  dup="$(printf '%s\n' "${named[@]}" | LC_ALL=C sort | uniq -d | paste -sd' ' -)"
+  if [ -n "$dup" ]; then
+    echo "check-mods: $dup named more than once, so nothing was checked." >&2
+    exit 2
+  fi
+fi
+# CHECK_MODS_ROUND names the run the parts belong to, so their passes can be put together into the
+# record of the build every mod last passed on (LAST_PASSED below). Only parts have a round: a whole
+# folder records by itself.
+if [ -n "$round" ]; then
+  if [ "${#named[@]}" -eq 0 ]; then
+    echo "check-mods: CHECK_MODS_ROUND is for a run of named mods, a part of a round, and this run names none; a whole folder records its own pass. Nothing was checked." >&2
+    exit 2
+  fi
+  case "$round" in
+    *[!A-Za-z0-9._-]*|.*) echo "check-mods: CHECK_MODS_ROUND '$round' may hold only letters, digits, dots, dashes and underscores, and not start with a dot, since it names a folder. Nothing was checked." >&2; exit 2 ;;
+  esac
+fi
 
 mods=()
 # One mod's own folder is checked as that one mod (#3105), its dependencies read from the folder
@@ -87,17 +127,28 @@ mods=()
 # handed as "." still has a name, and logically, so a link to a mod (a folder of links, #2417) reads
 # its dependencies beside the link rather than beside the mod it points at.
 scope=""
-if [ -f "$dir/.claude-plugin/plugin.json" ]; then
+if [ -f "$dir/.claude-plugin/plugin.json" ] && [ "${#named[@]}" -gt 0 ]; then
+  echo "check-mods: $dir is one mod's own folder, so it has no mods to name. Hand the folder holding it, then the names. Nothing was checked." >&2
+  exit 2
+elif [ -f "$dir/.claude-plugin/plugin.json" ]; then
   one="$(cd "$dir" && pwd)"
   dir="$(dirname "$one")"
   mods=("$one")
   scope="1 mod checked: $(basename "$one"), its dependencies read from $dir"
   whole_folder=0
 else
+  # Every mod of the folder is listed, named or not: a round's record needs all of them (#3622).
+  folder_mods=()
   for d in "$dir"/*/; do
-    [ -f "$d.claude-plugin/plugin.json" ] && mods+=("${d%/}")
+    [ -f "$d.claude-plugin/plugin.json" ] || continue
+    folder_mods+=("$(basename "$d")")
+    if [ "${#named[@]}" -eq 0 ] || printf '%s\n' "${named[@]}" | grep -qxF "$(basename "$d")"; then mods+=("${d%/}"); fi
   done
   whole_folder=1
+  if [ "${#named[@]}" -gt 0 ]; then
+    whole_folder=0
+    scope="${#mods[@]} of ${#folder_mods[@]} mods checked in $dir: $(printf '%s\n' "${mods[@]}" | sed 's#.*/##' | paste -sd, - | sed 's/,/, /g')"
+  fi
 fi
 n=${#mods[@]}
 # A run that checks no mod is not a pass (#3105, L98): handed one mod's subfolder, or any folder with
@@ -125,7 +176,7 @@ cc_now=""
 # carries: each Mac's record is about the build it runs. Written only by a run, never by hand, and
 # kept here rather than in a library this script would source, since the area check lets this script
 # run by its texts (payload/mods/area-check/hooks/named.ts). CHECK_MODS_LAST_PASSED names another
-# file (tests/test-mods.sh points every fixture at none), and set empty turns both the note and the
+# file (tests/mods-harness.sh points every fixture at none), and set empty turns both the note and the
 # record off.
 LAST_PASSED="${CHECK_MODS_LAST_PASSED-$HOME/.claude/state/mods-last-passed.tsv}"
 last_passed_note(){   # $1 = build installed now: one line when the mods last passed on another
@@ -144,7 +195,45 @@ last_passed_write(){   # $1 = build: written beside the record and moved over it
   echo "check-mods: the pass above could not be recorded in $LAST_PASSED as the build the mods last passed on." >&2
   return 1
 }
-[ "$whole_folder" -eq 0 ] || last_passed_note "$cc_now"
+# A PART'S PASS, PUT TOGETHER WITH THE REST OF ITS ROUND (#3622). The record above still says one
+# thing: every mod in the folder passed on that build on this Mac. A part checks only some, so it never
+# writes the record from its own pass. It leaves the mods it passed and the build in a file of its
+# round (CHECK_MODS_ROUND, the run the parts belong to), written whole and then moved into place, and
+# then reads every file of the round: when they name every mod now in the folder, all on the build
+# installed now, the round is one whole pass and the record is written, by last_passed_write as a
+# whole run writes it. A failing or unmeasured part leaves no file, so its round never records.
+# There is no lock to be left held by a part that dies (L409): each part writes its own file before it
+# reads the others, so of two finishing at once the one reading last sees both, and if both do, both
+# move the same line into place. A part killed before its file is moved in leaves only a file named
+# .writing.*, which is never read. A round that never completed is removed after a day by the next
+# part to write one.
+round_pass_write(){   # $1 = build
+  local rounds="$LAST_PASSED.rounds" rd tmp passed missing m
+  [ -n "$LAST_PASSED" ] && [ -n "${1:-}" ] && [ -n "$round" ] || return 0
+  rd="$rounds/$round"
+  if ! mkdir -p "$rd" 2>/dev/null || ! tmp="$(mktemp "$rd/.writing.XXXXXX" 2>/dev/null)"; then
+    echo "check-mods: the pass above could not be recorded in round $round in $rounds, so this round will not record the build the mods last passed on." >&2
+    return 1
+  fi
+  find "$rounds" -mindepth 1 -maxdepth 1 -type d ! -name "$round" -mtime +0 -exec rm -rf {} + 2>/dev/null
+  if ! { printf '%s\n' "${mods[@]}" | sed 's#.*/##' | awk -v b="$1" '{ print b "\t" $0 }' > "$tmp" && mv -f "$tmp" "$rd/part.${tmp##*.}"; }; then
+    rm -f "$tmp"
+    echo "check-mods: the pass above could not be recorded in round $round in $rounds, so this round will not record the build the mods last passed on." >&2
+    return 1
+  fi
+  passed="$(find "$rd" -mindepth 1 -maxdepth 1 -type f -name 'part.*' 2>/dev/null | grep -E '/part\.[A-Za-z0-9]{6}$' \
+    | while IFS= read -r f; do cat "$f" 2>/dev/null; done | awk -F'\t' -v b="$1" '$1 == b { print $2 }' | LC_ALL=C sort -u)"
+  missing=0
+  for m in "${folder_mods[@]}"; do
+    printf '%s\n' "$passed" | grep -qxF "$m" || { missing=1; break; }
+  done
+  [ "$missing" -eq 0 ] || return 0
+  last_passed_write "$1" || return 1
+  rm -rf "$rd" 2>/dev/null
+  return 0
+}
+# The note is said by a whole folder's run, and by a part of a round, whose round is a whole one.
+{ [ "$whole_folder" -eq 1 ] || [ -n "$round" ]; } && last_passed_note "$cc_now"
 # CHECK_MODS_REQUIRE_CLAUDE=1 is a caller's promise that a working claude is here, made where the pull
 # request checks install one for the mods (#3297). With it, a run that could not check the mods with
 # claude is a failure, exit 6, rather than UNMEASURED: on that runner it means the install broke, and
@@ -175,22 +264,81 @@ done
 # Builds differ (#1185): 2.1.299 added prompt.attachment and session.compact, which 2.1.296 did not
 # route (2.1.297 and 2.1.298 were never measured). 2.1.331 added session.info and session.redact
 # (#3508), measured on 2026-11-23 against the builds then installed on the personal MacBook: 2.1.327
-# to 2.1.330 do not route them (2.1.300 to 2.1.326 were never measured). The hook check just below
+# to 2.1.330 do not route them (2.1.300 to 2.1.326 were never measured). 2.1.333 added
+# state.get{plugin=engine} (#4012), measured on 2026-11-30 against the builds then installed on the
+# personal MacBook: 2.1.331 and 2.1.332 do not route it, and 2.1.333 routes every other route listed
+# here and none besides. The hook check just below
 # uses EVERY route whatever build is installed, so a hook that is dead on the newest build fails on
 # every Mac and on CI; only the comparison with an installed build further down holds that build to
 # the routes listed for it.
+#
+# A route can carry a matcher, written as Claude Code writes it (session.append{door=attachment}):
+# the guard's handler then hears only the calls whose fields match, and so does a mod's hook with
+# one. A hook hears a route's calls unless the two name one field with different values, so a hook on
+# session.append with no door is passed over on these doors and runs on the others (#3697), and a
+# hook on state.get that names no plugin is passed over on the calls whose plugin is engine. Read
+# from the builds installed on the personal MacBook on 2026-11-25, 2.1.330 to 2.1.332, each of which
+# routes every route below that has no build of its own, and 2.1.328, read from CI's output on
+# 2026-11-26 (pull request 3784), routes them too; builds before 2.1.328 were never read for the
+# routes #3697 added (the session.append doors, telemetry.log and session.identity), so they are held
+# from the list's earliest build, which reports more, never less. The documentation says
+# telemetry.log is passed over from 2.1.328; no build before it was read.
+# session.identity's handler refuses a user tier caller and routes every other, so no call of it
+# reaches a user tier hook.
 BYPASSED_ROUTES_SINCE="attribution.text	0
 classic.*	0
 prompt.attachment	2.1.299
 prompt.compose	0
 prompt.context	0
 prompt.section	0
+session.append{door=attachment}	0
+session.append{door=compaction}	0
+session.append{door=hook-context}	0
 session.compact	2.1.299
+session.identity	0
 session.info	2.1.331
 session.redact	2.1.331
 settings.read	0
-skill.prompt	0"
-BYPASSED_ROUTES="$(printf '%s\n' "$BYPASSED_ROUTES_SINCE" | cut -f1)"
+skill.prompt	0
+state.get{plugin=engine}	2.1.333
+telemetry.log{to=collector}	0"
+# The routes the security default sends past the user tier for SOME of their calls (#3697): its
+# handler routes on a condition (a call from the Skill tool, a caller in the prepend or append tier,
+# its own reads) and hands every other call to the tier beneath. A hook on one runs, but not for
+# those calls. Read from the installed builds 2.1.330 to 2.1.332, each routing all of them, and for
+# 2.1.328 from CI's output on 2026-11-26 (pull request 3784), which routes every one but fs.list, so
+# fs.list is held from 2.1.330 (2.1.329 was never read). The routes in the list above were read
+# from the same sources, and 2.1.328 routes every one of them its build allows. 2.1.333, read on
+# the personal MacBook on 2026-11-30, routes these seven and no other for some of its calls.
+BYPASSED_SOME_SINCE="env.get	0
+fs.list	2.1.330
+fs.stat{resolve=true}	0
+session.append{door=note}	0
+session.append{door=tool-message}	0
+ui.log	0
+wasm.compile	0"
+# What the documentation names as passed over, so a route it names that the reading of a build cannot
+# find is said on a line of its own (#3697): either the reading misses a shape the route is written
+# in, or the build does not route it. From the table "Know which hooks of a user's mod don't run" on
+# code.claude.com/docs/en/plugins/mods/admin, read on 2026-11-25, each held from the build the page
+# gives or else the one the lists above hold it from, and from the guard's own readme for session.info, session.redact and session.identity. A route
+# named without a matcher is found when the build routes the event with any matcher.
+DOCUMENTED_ROUTES_SINCE="attribution.text	0
+classic.*	0
+prompt.attachment	2.1.299
+prompt.compose	0
+prompt.context	0
+prompt.section	0
+session.append{door=attachment}	0
+session.append{door=compaction}	0
+session.append{door=hook-context}	0
+session.compact	2.1.299
+session.identity	0
+session.info	2.1.331
+session.redact	2.1.331
+settings.read	0
+skill.prompt	0
+telemetry.log	2.1.328"
 BYPASS_KNOWN="${CHECK_MODS_BYPASS_KNOWN:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/sec-default-bypassed-hooks.tsv}"
 # Whether build $1 is at least build $2, compared number by number (2.1.40 is before 2.1.299).
 build_at_least(){   # $1 = build  $2 = first build
@@ -200,28 +348,149 @@ build_at_least(){   # $1 = build  $2 = first build
     exit 0 }'
 }
 # The routes build $1 is held to: those first routed at or before it, or every one when $1 is empty.
-routes_for_build(){   # $1 = build, or empty when it could not be read
+routes_for_build(){   # $1 = build, or empty when it could not be read  $2 = a list above (default: every call)
   local r since
   while IFS=$'\t' read -r r since; do
     [ -n "$r" ] || continue
     if [ -z "$1" ] || build_at_least "$1" "$since"; then printf '%s\n' "$r"; fi
-  done <<< "$BYPASSED_ROUTES_SINCE"
+  done <<< "${2-$BYPASSED_ROUTES_SINCE}"
 }
-is_bypassed(){   # $1 = event name
-  local r
-  # Read line by line, never word split, where classic.* would be expanded as a file pattern.
-  while IFS= read -r r; do
-    # Unquoted on purpose: classic.* is a pattern, and a dot in the others is a dot.
-    # shellcheck disable=SC2254
-    case "$1" in $r) return 0 ;; esac
-  done <<< "$BYPASSED_ROUTES"
-  return 1
+# Every hook of one mod by its key, with the routes it hears, in one pass: the two lists are read
+# into a table once, however many hooks the mod has. Three rounds of the lessons review of #3697
+# landed on the same shape, five small helpers that each ran their own text tools once per hook for
+# every route, so the cost grew with hooks times routes and each fix moved it to the next helper.
+# It reads events_of's lines and prints one line per key, in byte order: the key, the every call
+# routes it hears, then the some call routes it hears, each list joined by spaces. A key that hears
+# nothing is printed too, since the check for a listed hook that is gone needs every key. The three
+# are parted by the unit separator (0x1f), which read does not treat as white space, so an empty
+# list stays an empty field; a tab would close up around it.
+# A hook's key is its event with the part of its matcher a route reads: only a field some route of
+# its event matches on is kept, so the key changes only where a route reads the matcher. A hook
+# hears a route when its event and the route's can name one event (classic.* is a pattern, and a dot
+# in the others is a dot) and no field both match on has two different values.
+#
+# A hook's event can be a pattern too (#4016): Claude Code takes '*' for every event, '<namespace>.*'
+# for the events under a name, and a name or such a pattern negated with a leading '!', and its
+# own validator keys such a hook as it is written (session.*, !tool.*, state.get{plugin=*}; read from
+# `claude plugin validate` on 2.1.335). A pattern hook hears every listed route it covers, so it is
+# keyed by the pattern and reported once with those routes. Two readings come from the documentation
+# (code.claude.com/docs/en/plugins/mods/events, "Filter which events a hook handles", read on
+# 2026-12-03): '*' "matches most events, but not the telemetry events", so a hook on '*' is not held
+# to telemetry.log; and a matcher's { plugin: '*' } is "every mod", said there of the events that
+# draw and press, so a plugin written '*' hears a route whatever plugin the route names. Whether
+# that holds for state.get, and whether a negation or 'telemetry.*' is handed the telemetry events,
+# the documentation does not say: each is read the way that reports the hook. A star in any other
+# matcher field is one value ("A string matches one value").
+hooks_heard(){   # stdin = events_of's lines  $1 = the every call list  $2 = the some call list
+  perl -e '
+    # The event of a route or hook key, and its matcher pairs (k=v joined by commas, empty for none).
+    sub parts {
+      my ($k) = @_;
+      my $i = index($k, "{");
+      return ($k, "") if $i < 0;
+      return (substr($k, 0, $i), $k =~ /\}\z/ ? substr($k, $i + 1, length($k) - $i - 2) : "");
+    }
+    # Whether two event names can name one event, where a star in either stands for any run of
+    # characters: walked a character at a time from ($i, $j), each pair of places worked out once.
+    sub meets_at {
+      my ($a, $b, $i, $j, $seen) = @_;
+      return $seen->{"$i,$j"} //= do {
+        if ($i == @$a && $j == @$b) { 1 }
+        elsif ($i < @$a && $a->[$i] eq "*") { (meets_at($a, $b, $i + 1, $j, $seen) || ($j < @$b && meets_at($a, $b, $i, $j + 1, $seen))) ? 1 : 0 }
+        elsif ($j < @$b && $b->[$j] eq "*") { (meets_at($a, $b, $i, $j + 1, $seen) || ($i < @$a && meets_at($a, $b, $i + 1, $j, $seen))) ? 1 : 0 }
+        elsif ($i < @$a && $j < @$b && $a->[$i] eq $b->[$j]) { meets_at($a, $b, $i + 1, $j + 1, $seen) }
+        else { 0 }
+      };
+    }
+    # Whether a hook registered on $h hears any call of the route event $r. Each is cached, since a
+    # mod registers few events and the lists are short.
+    my %covers;
+    sub covers {
+      my ($h, $r) = @_;
+      return $covers{"$h\n$r"} //= do {
+        if ($h =~ /\A!(.*)\z/s) {
+          # A negation hears every event but the ones the rest of it names, so it misses a route
+          # only when that rest takes in the whole of the route.
+          my $re = join(".*", map { quotemeta } split(/\*/, $1, -1));
+          $r =~ /\A$re\z/s ? 0 : 1;
+        }
+        # A hook on every event is not handed the telemetry events, which are hooked by name.
+        elsif ($h eq "*" && $r =~ /\Atelemetry\./) { 0 }
+        else { meets_at([ split //, $h ], [ split //, $r ], 0, 0, {}) }
+      };
+    }
+    my @lists;
+    for my $text (@ARGV[0, 1]) {
+      my @routes;
+      for my $line (split /\n/, $text) {
+        my ($r) = split /\t/, $line;
+        next unless defined $r && length $r;
+        my ($ev, $p) = parts($r);
+        push @routes, { name => $r, ev => $ev, pairs => [ grep { length } split(/,/, $p) ] };
+      }
+      push @lists, \@routes;
+    }
+    # The fields any route of an event matches on, as ",a,b,", worked out once per event.
+    my %fields;
+    sub fields_of {
+      my ($ev) = @_;
+      return $fields{$ev} //= do {
+        my %f;
+        for my $l (@lists) {
+          for my $r (@$l) {
+            next unless covers($ev, $r->{ev});
+            for my $p (@{ $r->{pairs} }) { $f{$1} = 1 if $p =~ /\A([^=]*)=/; }
+          }
+        }
+        "," . join(",", sort keys %f) . ",";
+      };
+    }
+    # The routes of one list a hook key hears, joined by spaces, in the order of the list.
+    sub heard {
+      my ($key, $routes) = @_;
+      my ($kev, $kp) = parts($key);
+      my $hp = ",$kp,";
+      my @out;
+      ROUTE: for my $r (@$routes) {
+        next unless covers($kev, $r->{ev});
+        for my $p (@{ $r->{pairs} }) {
+          my ($k) = $p =~ /\A([^=]*)/;
+          # A plugin written as a star is every plugin, so it is never a different value.
+          next if $k eq "plugin" && index($hp, ",plugin=*,") >= 0;
+          next ROUTE if index($hp, ",$k=") >= 0 && index($hp, ",$p,") < 0;
+        }
+        push @out, $r->{name};
+      }
+      return join(" ", @out);
+    }
+    my %keys;
+    while (my $line = <STDIN>) {
+      chomp $line;
+      my ($ev, $pairs) = split /\t/, $line, 2;
+      next unless defined $ev && length $ev;
+      my $f = fields_of($ev);
+      my %kept;
+      for my $p (split /,/, defined $pairs ? $pairs : "") {
+        next unless length $p;
+        my ($k) = $p =~ /\A([^=]*)/;
+        $kept{$p} = 1 if index($f, ",$k,") >= 0;
+      }
+      my $kept = join(",", sort keys %kept);
+      $keys{ length $kept ? $ev . "{" . $kept . "}" : $ev } = 1;
+    }
+    for my $key (sort keys %keys) {
+      print join("\x1f", $key, heard($key, $lists[0]), heard($key, $lists[1])), "\n";
+    }' "$1" "$2"
 }
 # Every event a mod's own hook files register, one per line: on('<event>' in command position, in
 # hooks/ outside its tests, with whole comment lines taken out first so a comment naming one is not
 # one. Only a line that IS a comment is taken out: a // later in a line may be inside a string (a
 # URL), and cutting there would hide a hook after it (lessons review of #879). A trailing comment
 # naming an event is read as a hook, which fails loudly rather than passing a dead one.
+# Each line: the event, a tab, and the hook's matcher where it is an object literal written before
+# the handler, as k=v pairs joined by commas (#3697). Only a field whose value is a string, true or
+# false is kept: one the reading cannot see is left out, so the hook is read as hearing more calls,
+# and a hook it cannot place is reported rather than passed.
 events_of(){   # $1 = mod dir
   perl -MFile::Find -e '
     my @f;
@@ -230,7 +499,15 @@ events_of(){   # $1 = mod dir
       open(my $h, "<", $f) or die "cannot read $f: $!\n";
       local $/; my $s = <$h>; close $h;
       $s =~ s{^[ \t]*//[^\n]*}{}mg;
-      while ($s =~ /(?<![\w.\$])on\(\s*[\x27"]([A-Za-z][\w.*]*)[\x27"]/g) { print "$1\n" }
+      while ($s =~ /(?<![\w.\$])on\(\s*[\x27"](!?[A-Za-z][\w.*]*|\*)[\x27"](?:\s*,\s*\{([^{}]*)\})?/g) {
+        my ($ev, $m) = ($1, $2 // "");
+        my @p;
+        for my $kv (split /,/, $m) {
+          next unless $kv =~ /^\s*[\x27"]?(\w+)[\x27"]?\s*:\s*(?:\x27([^\x27]*)\x27|"([^"]*)"|(true|false))\s*$/;
+          push @p, "$1=" . ($2 // $3 // $4);
+        }
+        print "$ev\t" . join(",", sort @p) . "\n";
+      }
     }' "$1/hooks"
 }
 known_bypass=""
@@ -250,18 +527,46 @@ for d in "${mods[@]}"; do
     failed=1
     continue
   fi
-  # Read line by line, never word split: classic.* would be expanded as a file pattern.
-  while IFS= read -r ev; do
-    [ -n "$ev" ] || continue
-    is_bypassed "$ev" || continue
-    if printf '%s\n' "$known_bypass" | grep -qxF "$name	$ev"; then continue; fi
-    echo "check-mods: $name hooks $ev, which Claude Code's built-in security default sends past the user tier mods load in wherever it sits first (#875), so it runs only while /Library/Application Support/ClaudeCode/managed-settings.json keeps it out of first place (#876). Move it to an event that reaches a mod (tool.check for a PreToolUse check, turn.complete, command.run, session.end), or list it in $BYPASS_KNOWN with the issue deciding it."
+  # Each hook by its key (the event, with the part of its matcher a route reads) and the routes it
+  # hears, worked out for the whole mod in one process (#3697).
+  if ! heard_lines="$(hooks_heard "$BYPASSED_ROUTES_SINCE" "$BYPASSED_SOME_SINCE" <<< "$evs")"; then
+    echo "check-mods: $name: could not work out which routes its hooks hear (the reason is above), so it was stopped"
     failed=1
-  done <<< "$(printf '%s\n' "$evs" | LC_ALL=C sort -u)"
+    continue
+  fi
+  keys=""
+  # Read line by line, never word split: classic.* would be expanded as a file pattern. The fields
+  # are parted by the unit separator, so a hook that hears no every call route keeps that field empty.
+  while IFS=$'\x1f' read -r ev every some; do
+    [ -n "$ev" ] || continue
+    keys="$keys$ev
+"
+    [ -n "$every$some" ] || continue
+    if printf '%s\n' "$known_bypass" | grep -qxF "$name	$ev"; then continue; fi
+    how="sends past the user tier mods load in"
+    [ -n "$every" ] || how="sends past the user tier mods load in for some of its calls"
+    heard="$every${every:+${some:+ }}$some"
+    case "${ev%%\{*}" in
+      *\**|!*)
+        # A pattern hook goes on running for the other events it covers, so its line names the
+        # listed calls it covers and claims the dependence on the file for those alone (#4016).
+        covers="$every, which Claude Code's built-in security default sends past the user tier mods load in"
+        [ -n "$every" ] || covers="$some, which Claude Code's built-in security default sends past the user tier mods load in for some of their calls"
+        [ -z "$every" ] || [ -z "$some" ] || covers="$covers, and $some, which it sends past for some of their calls,"
+        echo "check-mods: $name hooks the pattern $ev, which covers $covers wherever it sits first (#875), so it runs on those only while /Library/Application Support/ClaudeCode/managed-settings.json keeps it out of first place (#876). Hook the events it needs by name, each one that reaches a mod (tool.check for a PreToolUse check, turn.complete, command.run, session.end), or list it in $BYPASS_KNOWN with the issue deciding it."
+        ;;
+      *)
+        as=""
+        case "$heard" in *\{*) as=" (as it routes $heard)" ;; esac
+        echo "check-mods: $name hooks $ev, which Claude Code's built-in security default $how$as wherever it sits first (#875), so it runs only while /Library/Application Support/ClaudeCode/managed-settings.json keeps it out of first place (#876). Move it to an event that reaches a mod (tool.check for a PreToolUse check, turn.complete, command.run, session.end), or list it in $BYPASS_KNOWN with the issue deciding it."
+        ;;
+    esac
+    failed=1
+  done <<< "$heard_lines"
   # A listed hook this mod no longer registers: the line comes down, or it would excuse the next one.
   while IFS= read -r ev; do
     [ -n "$ev" ] || continue
-    if ! printf '%s\n' "$evs" | grep -qxF "$ev"; then
+    if ! printf '%s\n' "$keys" | grep -qxF "$ev"; then
       echo "check-mods: $name no longer hooks $ev, so its line in $BYPASS_KNOWN must come down."
       failed=1
     fi
@@ -591,38 +896,146 @@ if [ -z "$bin" ] || [ ! -x "$bin" ]; then
   exit 3
 fi
 
-# The list of bypassed events above, against the routes this build's security default really has
-# (#875, L41): each is the literal e("<event>",(n,o,t)=>t.to(o,"append")) in its code, whatever the
-# minifier names its variables. A build that adds one would leave a new dead hook unflagged, and one
-# that drops one would flag a hook that now runs, so either difference fails. Read from the file the
-# command resolves to; a file holding no route at all (a stub, another build layout) is said, not
-# passed.
+# The lists of bypassed events above, against the routes this build's security default really has
+# (#875, L41, #3697), whatever the minifier names its variables. Each is one registration in its
+# code, in one of three shapes, with or without a matcher before the handler:
+#   e("classic.*",(n,o,t)=>t.to(o,"append"))                              routes every call
+#   e("session.append",{door:"attachment"},(n,o,t)=>t.to(o,"append"))     the same, with a matcher
+#   e("session.identity",(n,o,t)=>C?se(t.origin.plugin):t.to(o,"append")) refuses or routes: every call
+#   e("ui.log",(n,o,t)=>C?t.to(o,"append"):t(o))                          routes or passes on: some calls
+# A conditional handler whose other branch calls the tier beneath, or hands it on, routes some calls;
+# one whose other branch does neither routes every call. A handler with a body in braces, or async,
+# is not read (2.1.332's tool.check, tool.register and the like, which run the tier beneath too).
+# A build that adds a route would leave a new dead hook unflagged, and one that drops one would flag
+# a hook that now runs, so either difference fails, for each list. Read from the file the command
+# resolves to; a file holding no route at all (a stub, another build layout) is said, not passed.
 bin_file="$(readlink -f "$bin" 2>/dev/null || printf '%s' "$bin")"
 # Which build this is decides which routes it is held to (#1185); cc_now was read once, at the top.
-routes_now="$(grep -a -o -E '[A-Za-z_$]\("[A-Za-z.*]+",\([A-Za-z_$]+,[A-Za-z_$]+,[A-Za-z_$]+\)=>[A-Za-z_$]+\.to\([A-Za-z_$]+,"append"\)\)' "$bin_file" 2>/dev/null \
-  | sed -E 's/^.\("([^"]+)".*/\1/' | LC_ALL=C sort -u || true)"
-if [ -z "$routes_now" ]; then
+rid='[A-Za-z_$][A-Za-z0-9_$]*'
+rval='("[A-Za-z0-9_.-]*"|![01])'
+rhead="[A-Za-z_\$]\\(\"[A-Za-z.*]+\",(\\{[A-Za-z]+:$rval(,[A-Za-z]+:$rval)*\\},)?\\($rid,$rid,$rid\\)=>"
+rto="$rid\\.to\\($rid,\"append\"\\)"
+rcall="$rid\\([^();{}?:]*\\)"
+rcond='[^?,;{}]*\?'
+# Each route found, a tab, and every or some.
+routes_read="$(LC_ALL=C grep -a -o -E "$rhead($rto\\)|$rcond$rto:$rcall\\)|$rcond$rcall:$rto\\))" "$bin_file" 2>/dev/null \
+  | perl -ne '
+      next unless /^.\("([^"]+)",(?:\{([^{}]*)\},)?\(([\w\$]+),([\w\$]+),([\w\$]+)\)=>(.*)\)$/;
+      my ($ev, $m, $b, $c, $body) = ($1, $2 // "", $4, $5, $6);
+      my @p;
+      for (split /,/, $m) { push @p, "$1=" . (defined $2 ? $2 : ($3 eq "0" ? "true" : "false")) if /^(\w+):(?:"([^"]*)"|!([01]))$/ }
+      my $key = $ev . (@p ? "{" . join(",", sort @p) . "}" : "");
+      my $to = "$c.to($b,\"append\")";
+      my $how;
+      if ($body eq $to) { $how = "every" }
+      elsif ($body =~ /^[^?]*\?([^:]*):(.*)$/) {
+        my $other = $1 eq $to ? $2 : $1;
+        my ($f, $args) = $other =~ /^([\w\$]+)\((.*)\)$/ or next;
+        $how = ($f eq $c || grep { $_ eq $c } split /,/, $args) ? "some" : "every";
+      } else { next }
+      print "$key\t$how\n";
+    ' | LC_ALL=C sort -u || true)"
+if [ -z "$routes_read" ]; then
   echo "check-mods: UNMEASURED: no security default route was found in $bin_file, so the list of bypassed events was not compared with this build. The list in tools/check-mods.sh still applies." >&2
 else
   if [ -z "$cc_now" ]; then
     echo "check-mods: could not read which Claude Code build $bin is (from $bin --version), so its security default routes were compared with every route listed in tools/check-mods.sh, as the newest build's are." >&2
   fi
-  routes_list="$(routes_for_build "$cc_now" | LC_ALL=C sort -u)"
-  added="$(LC_ALL=C comm -13 <(printf '%s\n' "$routes_list") <(printf '%s\n' "$routes_now") | paste -sd' ' -)"
-  dropped="$(LC_ALL=C comm -23 <(printf '%s\n' "$routes_list") <(printf '%s\n' "$routes_now") | paste -sd' ' -)"
-  if [ -n "$added$dropped" ]; then
-    echo "check-mods: this Claude Code build (${cc_now:-version unread})'s security default routes past the user tier: $(printf '%s\n' "$routes_now" | paste -sd' ' -). The list in tools/check-mods.sh for this build differs${added:+ (not listed: $added)}${dropped:+ (listed, no longer routed: $dropped)}. Update BYPASSED_ROUTES_SINCE (each route with the first build that routes it), then check every mod hook on the events that changed."
+  # $1 = how (every or some)  $2 = the list  $3 = its name  $4 = what the routes are said as
+  compare_routes(){
+    local now list added dropped
+    now="$(printf '%s\n' "$routes_read" | awk -F'\t' -v h="$1" '$2 == h { print $1 }')"
+    list="$(routes_for_build "$cc_now" "$2" | LC_ALL=C sort -u)"
+    added="$(LC_ALL=C comm -13 <(printf '%s\n' "$list" | grep -v '^$') <(printf '%s\n' "$now" | grep -v '^$') | paste -sd' ' -)"
+    dropped="$(LC_ALL=C comm -23 <(printf '%s\n' "$list" | grep -v '^$') <(printf '%s\n' "$now" | grep -v '^$') | paste -sd' ' -)"
+    if [ -n "$added$dropped" ]; then
+      echo "check-mods: this Claude Code build (${cc_now:-version unread})'s security default routes past the user tier$4: $(printf '%s\n' "$now" | paste -sd' ' -). The list in tools/check-mods.sh for this build differs${added:+ (not listed: $added)}${dropped:+ (listed, no longer routed: $dropped)}. Update $3 (each route with the first build that routes it), then check every mod hook on the events that changed."
+      failed=1
+    fi
+  }
+  compare_routes every "$BYPASSED_ROUTES_SINCE" BYPASSED_ROUTES_SINCE ""
+  compare_routes some "$BYPASSED_SOME_SINCE" BYPASSED_SOME_SINCE " for some of their calls"
+  # A route the documentation names that this reading did not find, in any shape or either list, is
+  # said on a line of its own (#3697): the reading may be missing a shape, which nothing else shows.
+  found="$(printf '%s\n' "$routes_read" | cut -f1)"
+  while IFS= read -r doc; do
+    [ -n "$doc" ] || continue
+    if printf '%s\n' "$found" | grep -qxF "$doc"; then continue; fi
+    case "$doc" in *\{*) ;; *) printf '%s\n' "$found" | awk -v d="$doc{" 'index($0, d) == 1 { f = 1 } END { exit !f }' && continue ;; esac
+    echo "check-mods: the documentation names $doc as a route Claude Code's built-in security default sends past the user tier on this build (${cc_now:-version unread}), and the reading of $bin_file did not find it in any shape it reads. Either it is written in a shape the reading does not know, so a mod's hook on it is not checked, or this build does not route it. Find which before changing a list in tools/check-mods.sh."
     failed=1
-  fi
+  done <<< "$(routes_for_build "$cc_now" "$DOCUMENTED_ROUTES_SINCE")"
 fi
 
-# The engine's verdict lines: the item marks and the failure summary, a few at most. When there is
-# no such line, the exit code and the last lines of output instead, never an empty reason (#740).
+# The engine's verdict lines: the test runner's (fail) rows and its count of failures first, else
+# the lines naming a failure, a few at most. A passing row is never a verdict, since a test's name
+# can hold any of those words and passing rows print before a later file's failure (#3924), and nor
+# is a count of none, which would read as nothing failed. When there is no such line, the exit code
+# and the last lines of output besides passing rows instead, never an empty reason (#740).
 reason(){   # $1 = output  $2 = exit code
-  local r
-  r="$(printf '%s\n' "$1" | grep -E '[Ff]ail|[Ee]rror|refused|bad' | sed -n '1,3p' | sed 's/^ *//' | paste -sd';' -)"
-  [ -n "$r" ] || r="no verdict line; exit $2, last output: $(printf '%s\n' "$1" | grep -v '^[[:space:]]*$' | tail -n 3 | sed 's/^ *//' | paste -sd';' -)"
-  printf '%s' "$r"
+  local r n; local -x LC_ALL=C   # else the Mac's paste stops at a byte that is not UTF-8; -x for LANG
+  r="$(printf '%s\n' "$1" | grep -E '^\(fail\) ' | sed -n '1,3p' | paste -sd';' -)"
+  if [ -n "$r" ]; then
+    n="$(printf '%s\n' "$1" | grep -cE '^\(fail\) ')"
+    [ "$n" -le 3 ] || r="$r; and $((n - 3)) more failing test$([ "$n" -eq 4 ] || printf s)"
+    r="$r$(printf '%s\n' "$1" | grep -E '^ *[0-9]+ fail$' | sed -n '1p' | sed 's/^ */; /')"
+  fi
+  [ -n "$r" ] || r="$(printf '%s\n' "$1" | grep -vE '^\((pass|skip|todo)\) |^ *0 (fail|errors?)$' | grep -E '[Ff]ail|[Ee]rror|refused|bad' | sed -n '1,3p' | sed 's/^ *//' | paste -sd';' -)"
+  [ -n "$r" ] && { printf '%s' "$r"; return; }
+  r="$(printf '%s\n' "$1" | grep -v '^[[:space:]]*$' | grep -vE '^\((pass|skip|todo)\) ' | tail -n 3 | sed 's/^ *//' | paste -sd';' -)"
+  printf 'no verdict line; exit %s, %s' "$2" "${r:+last output: $r}"
+  [ -n "$r" ] || { grep -q '[^[:space:]]' <<< "$1" && printf 'and it printed no line but passing rows' || printf 'and it printed nothing'; }
+}
+# What a failed `claude plugin test` printed besides its passing rows, set under the mod's failure
+# line so it reaches the run's own output (#3924): each (fail) row with the message indented under
+# it and the file it is in, the totals, and anything else the runner printed (a test's own console
+# output, an error between tests). The kept file is on the machine that ran the check, which on
+# GitHub's runner is gone with it. At most FAIL_PART_MAX lines, half what run-all-tests.sh prints of
+# a failing suite (HOOK_TESTS_FAIL_DETAIL_MAX), so one failing mod leaves room for the rest of its
+# part. Past it, the (fail) rows, file names and totals come first, in order, up to one line short
+# of it, cutting later rows and totals. Message lines share the rest a level at a time (all first
+# lines before any second) so every failure shown says why; other output and a count come last.
+FAIL_PART_MAX=20
+failing_part(){   # $1 = output -> the lines
+  printf '%s\n' "$1" | LC_ALL=C awk -v max="$FAIL_PART_MAX" '
+    function add(s, c, b) { n++; line[n] = s; cls[n] = c; blk[n] = b }
+    /^\((pass|skip|todo)\) / { inblk = 0; next }
+    /^\(fail\) / {
+      if (file != "") { add(file, "must", 0); file = "" }
+      nb++; add($0, "must", nb); inblk = 1; next
+    }
+    /^$/ { inblk = 0; next }
+    /^[[:space:]]*$/ { next }
+    inblk && /^[[:space:]]/ { add($0, "msg", nb); nmsg[nb]++; next }
+    { inblk = 0 }
+    /^ *[0-9]+ (pass|fail|skip|todo|errors?|snapshots?)$/ || /^Ran [0-9]+ tests? / { add($0, "must", 0); next }
+    /^[^[:space:]].*\.(test|spec)\.[cm]?[jt]sx?:$/ { file = $0; next }
+    { add($0, "other", 0) }
+    END {
+      if (n <= max) { for (i = 1; i <= n; i++) print line[i]; exit }
+      budget = max - 1; must = 0
+      for (i = 1; i <= n; i++) if (cls[i] == "must") must++
+      left = budget - must; if (left < 0) left = 0
+      most = 0; for (b = 1; b <= nb; b++) if (nmsg[b] > most) most = nmsg[b]
+      share = 0
+      while (share < most) {
+        used = 0
+        for (b = 1; b <= nb; b++) used += (nmsg[b] < share + 1) ? nmsg[b] : share + 1
+        if (used > left) break
+        share++
+      }
+      used = 0
+      for (b = 1; b <= nb; b++) { keep[b] = (nmsg[b] < share) ? nmsg[b] : share; used += keep[b] }
+      for (b = 1; b <= nb && used < left; b++) if (keep[b] < nmsg[b]) { keep[b]++; used++ }
+      other = left - used; shown = 0; musts = 0; others = 0
+      for (i = 1; i <= n; i++) {
+        if (cls[i] == "must") show = (++musts <= budget)
+        else if (cls[i] == "msg") show = (++seen[blk[i]] <= keep[blk[i]])
+        else show = (++others <= other)
+        if (show) { print line[i]; shown++ }
+      }
+      printf "...and %d more line(s) of its output not shown here; its line above says where the whole output is, or why it is not kept\n", n - shown
+    }'
 }
 # Claude Code's refusal to run any plugin's code at all (2.1.289: "hooks modules are turned off in
 # this process: ..." or "hooks modules are turned off here (disableAllHooks, ...)"). It says nothing
@@ -676,6 +1089,7 @@ for i in "${!mods[@]}"; do
     fi
     if [ "$rc" -ne 0 ]; then
       echo "check-mods: $name failed claude plugin test: $(reason "$out" "$rc") ($(load_average_note)); $(kept_note "$name" plugin-test "$out")"
+      failing_part "$out" | sed 's/^/check-mods:   /'
       failed=1
       continue
     fi
@@ -704,6 +1118,11 @@ if [ "$unmeasured" -eq 1 ]; then
 fi
 # Every mod passed on this build. Recorded as the build the mods last passed on, for the note at the
 # top of the next run (#3297), only when the whole folder was checked: one mod passing says nothing
-# about the rest. A record that cannot be written is said, and the pass stands.
-[ "$whole_folder" -eq 0 ] || last_passed_write "$cc_now" || true
+# about the rest, unless it is a part whose round, with this pass, is a whole one (round_pass_write).
+# A record that cannot be written is said, and the pass stands.
+if [ "$whole_folder" -eq 1 ]; then
+  last_passed_write "$cc_now" || true
+elif [ -n "$round" ]; then
+  round_pass_write "$cc_now" || true
+fi
 exit 0

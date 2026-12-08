@@ -36,7 +36,7 @@ test('a recorded picker he could not read as written is refused, in words that s
   // Every field the dialog gets is judged: an answer, a field beside the questions, a second question.
   expect(unreadMorningPicker({ questions: [question('File these?', [`1.1 Rename${zw} the flag`])] }, none, offered)).toContain('Field "options" of the question would not reach Dan as written')
   expect(unreadMorningPicker({ title: `Morning${zw}`, questions: [question('3.1 Keep the old export flag?')] }, asked, none)).toContain('Field "title" would not reach Dan as written')
-  expect(unreadMorningPicker({ questions: [question('3.1 Keep the old export flag?'), question(`And${zw} this?`)] }, asked, none)).toContain('Field "questions" would not reach Dan as written')
+  expect(unreadMorningPicker({ questions: [question('3.1 Keep the old export flag?'), question(`And${zw} this?`)] }, asked, none)).toContain('Question 2 would not reach Dan as written')
   // Too long for the dialog to show whole, and markup a surface hides.
   expect(unreadMorningPicker({ questions: [question(`3.1 ${'word '.repeat(400)}`)] }, asked, none)).toContain('UTF-16 code units')
   expect(unreadMorningPicker({ questions: [question('3.1 Keep <flag> as it is?')] }, asked, none)).toContain('it holds "<flag>"')
