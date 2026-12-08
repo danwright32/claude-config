@@ -202,7 +202,7 @@ opened 'gh -R o/w pr create --fill' 52
 opened 'noglob gh pr create --fill' 53
 bash_call "# gh pr create
 gh pr view 54 --repo o/w --json url --jq .url" "https://github.com/o/w/pull/54"
-bash_call "cat <<'EOF' > /tmp/next.md
+bash_call "cat <<'EOF' > next.md
 gh pr create
 EOF
 gh pr view 55 --repo o/w --json url --jq .url" "https://github.com/o/w/pull/55"
@@ -226,7 +226,7 @@ lacks "create: the words in a heredoc's body, beside a view, open nothing" "o/w#
 
 # ==== a reader that cannot be loaded is said, and the command is read again once it can be ====
 # lib/session-open-prs.py run from a folder without lib/shell-words.py beside it.
-mkdir -p "$S/alone"; cp "$DIR/lib/session-open-prs.py" "$S/alone/"
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$S/alone" session-open-prs.py >/dev/null
 T="$S/t6.jsonl"; : > "$T"
 created o/w 61
 listing o/w "$(pr 61 OPEN dan-a)"

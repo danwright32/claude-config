@@ -4974,7 +4974,7 @@ lists. How it works is in README, "Pull requests a session left open". The decis
   touched. The call is found after any variables set for it and after `env` or `rtk`: a review's
   scan of 1,072 transcripts found 4 creates missed of 1,404, all written
   `GH_TOKEN=$(gh auth token -u name) gh pr create`, the form the global rules give for scoping an
-  account, whose value holds spaces. The same scan with the new pattern misses none of 1,408. A read that fails is said at every turn end it fails, in one line, with each gh call
+  account, whose value holds spaces. The call is now found by the shared reader, lib/shell-words.py, the way the push gates read a gh subcommand, which also finds it in a string handed to a shell, behind gh's own flags and behind a zsh precommand word. A read that fails is said at every turn end it fails, in one line, with each gh call
   held to 5 seconds and the reading to 12: the first build waited 40 seconds a turn and said so
   once.
 - **Each Mac counts its own list.** The work MacBook's projects are in its own `projects.local.txt`,
