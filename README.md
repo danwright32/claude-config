@@ -8208,7 +8208,8 @@ build a script on disk or a package script runs (`npm run build && node dist/x.j
 same way. Since #2854 a module a script on disk writes with literal text, by a path it cannot work
 out (`printf ... > "$TMPROOT/lib/m.py"`), is read where the same script then imports it from the
 folder named by the same words, provided the write certainly ran first and nothing between the two
-can change those words or that file; anything else about that folder is unknown, as before. A
+can change those words or that file (a function of the script's own run between them can, wherever
+in a line it is defined, claude-config#4623); anything else about that folder is unknown, as before. A
 `python3 -c` program that does not parse is refused, as before, where it is handed a file it could
 act on; the refusal now says what Python reports, so the code gets fixed.
 

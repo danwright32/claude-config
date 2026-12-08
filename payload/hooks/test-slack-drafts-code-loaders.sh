@@ -3,7 +3,7 @@
 # naming it as a script (claude-config#2912, #2977, #2978): a PHP include, the modules NODE_OPTIONS
 # names, a name perl's <> runs as a command, a file with a NUL in its first line run by zsh or dash.
 # Also the perl safe list's %SIG and sort by name, and lib/program-writes.py's raw_path and
-# raw_unchanged (#2912). And a cd built from $0 or BASH_SOURCE worked out (lib/data-names.py,
+# raw_unchanged (#2912, #4623). And a cd built from $0 or BASH_SOURCE worked out (lib/data-names.py,
 # #2913). And lib/sh-walk-shapes.py (#2912): a for loop over words written out sourcing a path built
 # from its name, NAME=value for one command in a function, and a function that evaluates its
 # argument. And text handed to eval or a shell's -c, read where the gate can read it (#3020), and a
@@ -384,6 +384,38 @@ for s in back group sub; do
   run_bg "bash $s.sh"
   read_refused "#2912 a program started in the background before the write may rewrite the module: $s"
 done
+
+echo "slack drafts only: a function written mid line is one of the script's own between a write and its import (claude-config#4623)"
+
+# raw_unchanged took a program between the write and the import for one that writes nothing unless
+# the script defines a function of that name, and looked for the definition only at the start of a
+# line: `true; ls() { ... }` left `ls` read as the system's, and the import as the earlier text.
+between4623() { # between4623 <name> <line before the write> <line between the write and the import>
+  printf '%s\n' '#!/usr/bin/env bash' 'TMPROOT="$(mktemp -d "${TMPDIR:-/tmp}/bg2912.XXXXXXXX")"' 'mkdir -p "$TMPROOT/fault/lib"' \
+    "$2" "printf 'X = 1\\n' > \"\$TMPROOT/fault/lib/fault_probe.py\"" "$3" \
+    "python3 -c 'import sys; sys.dont_write_bytecode = True; sys.path.insert(0, sys.argv[1]); import fault_probe' \"\$TMPROOT/fault/lib\"" \
+    > "$BG/$1.sh"
+}
+REWRITES='{ gen_tool "$1/fault/lib"; }'
+between4623 plain 'true' 'ls "$TMPROOT"'
+between4623 other "true; lsx() $REWRITES" 'ls "$TMPROOT"'
+between4623 line-start "ls() $REWRITES" 'ls "$TMPROOT"'
+between4623 after-semicolon "true; ls() $REWRITES" 'ls "$TMPROOT"'
+between4623 after-and "true && ls() $REWRITES" 'ls "$TMPROOT"'
+between4623 in-braces "{ ls() $REWRITES; }" 'ls "$TMPROOT"'
+between4623 keyword "true; function ls() $REWRITES" 'ls "$TMPROOT"'
+for s in plain other; do
+  run_bg "bash $s.sh"
+  allowed "#4623 the control: ls between the write and the import, with no function of that name, has the module read as written: $s"
+done
+run_bg "bash line-start.sh"
+read_refused "#4623 the control: ls defined at the start of a line may rewrite the module"
+for s in after-semicolon after-and in-braces; do
+  run_bg "bash $s.sh"
+  read_refused "#4623 ls defined mid line may rewrite the module: $s"
+done
+run_bg "bash keyword.sh"
+read_refused "#4623 the same written mid line with the function keyword is refused"
 
 echo "slack drafts only: a sourced path from BASH_SOURCE is worked out after a cd in the script (claude-config#2913)"
 

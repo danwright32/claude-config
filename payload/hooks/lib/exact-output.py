@@ -107,7 +107,7 @@ GIT_PLACES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTOR
               "GIT_CONFIG_SYSTEM", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS")
 # The brackets of a function written `name()`, wherever in a text (defined).
 BRACKETS = re.compile(r"\(\s*\)")
-ALIAS =r"(?m)(?<![\w.-])alias\s[^\n]*(?<![\w.-])%s="
+ALIAS = r"(?m)(?<![\w.-])alias\s[^\n]*(?<![\w.-])%s="
 # Each stretch of a text ALIAS can match in, from the word alias to the end of its line.
 ALIAS_LINE = re.compile(r"(?m)(?<![\w.-])alias\s[^\n]*")
 # PATH as a name of its own (never part of PYTHONPATH or GIT_EXEC_PATH), written any way at all.
@@ -754,8 +754,9 @@ def make(unknown_dir, system_bin):
         def exact_defined(self, text):
             """The names text defines as functions, wherever in it (defined), with those the gate's
             own sh_funcs finds (`function name`, which needs no brackets). Wider than sh_funcs on
-            purpose, and kept from its other callers: here a name found only raises a doubt, and
-            there one found is a function whose body is read in place of a program."""
+            purpose, and only for a caller a name found makes refuse more (system_doubt, and
+            raw_unchanged in lib/program-writes.py); where one found is a function whose body is
+            read in place of a program, sh_funcs is the one to ask."""
             return self.exact_once(("functions", text), lambda: frozenset(defined(text) | self.sh_funcs(text)))
 
         def exact_alias_lines(self, text):
