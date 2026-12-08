@@ -360,7 +360,8 @@ EOF
 
 echo "slack drafts only: a send behind one of zsh's short forms is refused (claude-config#4663)"
 
-# The words every refusal of that reading carries (lib/zsh-short-forms.py).
+# The words a refusal of that reading carries (lib/zsh-short-forms.py). The refusal for more
+# commands behind forms than the gate reads is worded on its own, and its rows check its own words.
 FORM="as a command, so they are read as one"
 # Two scripts that post nothing for the controls, and a zsh script holding each kind of line.
 printf '%s\n' 'echo ok' > "$P/ok.sh"
@@ -460,7 +461,7 @@ function { for x (1) $POST }
 for x (1) {for y (2) $POST}
 EOF
 
-gate_says refused "#4663 a test in braces in front of the command it guards" "$FORM" 3<<EOF
+gate_says refused "#4663 a test in braces or parentheses, or a function with no name, in front of the command it guards" "$FORM" 3<<EOF
 if { true } $POST
 if { true } bash post.sh
 if { true } python3 post.py
@@ -528,7 +529,7 @@ if true | (( 1 )) $POST
 EOF
 
 # The reader ends a command at the ) of a group, so the command behind one is cut apart already.
-gate_says refused "#4663 a test in parentheses in front of the command it guards is refused as it was" 3<<EOF
+gate_says refused "#4663 a test in parentheses or glued braces, or a function with no name, in front of the command it guards" 3<<EOF
 if (true) $POST
 if ( true ) $POST
 if (true)$POST
