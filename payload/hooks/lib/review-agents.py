@@ -153,13 +153,14 @@ stdout, one line per declared review that is not settled, tab separated:
   unread    <description> <agent id> <finished, ET> <the Agent call's id> <what ends the wait>
   stopped   <description> <agent id> <started, ET> <the Agent call's id> -     (said, never held)
   gone      <description> <agent id> <started, ET> <the Agent call's id> -     (said, never held)
-and, where the record did not hold the call being judged when the waits for it ran out, one of
+Where the record did not hold the call being judged when the waits for it ran out, one more line
+says so, and holds nothing. It is one of two. As the last line:
   behind    - - - <the id of the call being judged> -                          (said, never held)
-last, or, first, where the shared reader takes the record for one Claude Code has stopped writing
-calls to (the session's own call only, never a subagent's; claude-config#4653):
+Or, as the first line, where the shared reader takes the record for one Claude Code has stopped
+writing calls to (the session's own call only, never a subagent's; claude-config#4653):
   stalled   - - <its newest line of the conversation, ET> <the id of the call being judged> <how long ago that was>
-which holds nothing either. On that record no report, stop or later call will be written, so
-each running, resumed or unread line after it says that nothing this session calls ends the wait.
+While a record reads that way no report, stop or later call is read from it, so each running,
+resumed or unread line after a stalled line says that nothing this session calls ends the wait.
 A field with nothing to say (an agent with no id yet, a time that was not recorded) holds a dash.
 The last field of a stopped or gone line is the word again where the run that ended was one a send
 had started.
@@ -169,6 +170,7 @@ be read, with the reason alone on stdout. Exit 2: wrong arguments.
 import argparse
 import datetime
 import json
+import math
 import os
 import re
 import subprocess
@@ -258,11 +260,13 @@ def how_long(seconds):
 
 def clock():
     """The moment a record's age is judged against: the one REVIEW_BEFORE_PR_NOW hands in, in
-    seconds, or None for the clock's own where it names none or what it names is no number."""
+    seconds, or None for the clock's own where it names none or what it names is no moment (no
+    number, or one that is not finite, which would make an age no span of time can say)."""
     try:
-        return float(os.environ.get("REVIEW_BEFORE_PR_NOW") or "")
+        moment = float(os.environ.get("REVIEW_BEFORE_PR_NOW") or "")
     except ValueError:
         return None
+    return moment if math.isfinite(moment) else None
 
 
 def one_line(text):
@@ -742,9 +746,10 @@ def judge(path, branch, session=None, call=None, agent=None):
     lines = []
     reviews, caught_up, stalled = read_reviews(path, branch, session, call, agent)
     if stalled:
-        # The record has stopped taking the session's calls, so what it holds of each review is
-        # all it will ever hold. Said first, so each line after it is read knowing that. A line
-        # from another day carries its day.
+        # The record reads as one that has stopped taking the session's calls, so what it holds
+        # of each review may be all it will ever hold. Said first, so each line after it is read
+        # knowing that. A line twelve hours old or more carries its day, since its time of day
+        # alone could be taken for today's.
         ago = how_long(stalled[1])
         lines.append("\t".join(("stalled", "-", "-", eastern(stalled[0], dated=stalled[1] >= 43200) or "-", call, ago)))
     for call_id, review in reviews.items():
@@ -753,9 +758,9 @@ def judge(path, branch, session=None, call=None, agent=None):
             continue
         retry = "Wait for its report, then run this gh pr create again. "
         if stalled:
-            # Whatever would end the wait is read from the record, which will not hold it.
+            # Whatever would end the wait is read from the record, which may never hold it.
             retry = ""
-            way_out = "Nothing this session can call ends this wait: its report and a TaskStop's answer are read from this session's record, which has stopped"
+            way_out = "Nothing this session can call ends this wait while its record reads as stopped: its report and a TaskStop's answer are read from that record"
         elif state == "unread":
             # No stop is named: its report is queued, and a stop would not pass the opening.
             way_out = "Its report is queued for this session and is shown when this turn ends, so end the turn, read the report when it is shown, then run this gh pr create again. If it is never shown (the session was restarted with the report still queued), this session cannot open the pull request: report that to Dan, who can open it from a new session, whose record does not hold the call"
@@ -766,10 +771,11 @@ def judge(path, branch, session=None, call=None, agent=None):
             way_out = ("Nothing this session can call ends this wait: TaskStop takes a task's id, never a call's, and the record holds no agent id for this call (%s). It ends when the call's result or the agent's report is written to this session's record. If neither ever will be (the session was restarted under the call), this session cannot open the pull request: report that to Dan, who can open it from a new session, whose record does not hold the call"
                        % call_id)
         # A refusal made of one agent's words alone has no line of the gate's after it, so where
-        # the record has stopped those words say for how long and what is left to do.
+        # the record reads as stopped those words say for how long and what is left to do. The
+        # agent's report reaches the session whatever the record holds, so it is read first.
         alone = way_out
         if stalled:
-            alone += (" (Claude Code has written no line of the conversation to it for %s, and this gh pr create is not in it either). This session cannot open the pull request: report that to Dan, who can open it from a new session, whose record is written from its start"
+            alone += (" (Claude Code has written no line of the conversation to it for %s, and this gh pr create is not in it either). Its report still reaches this session as a task notification: read one that arrives and fix what it finds with new commits, then run this gh pr create once more. If this refusal comes back, report that to Dan, who can open the pull request from a new session, whose record is written from its start"
                       % ago)
         if state != "stopped" and review["chosen"] == "unclear":
             if state == "unread":

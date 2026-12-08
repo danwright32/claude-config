@@ -50,6 +50,7 @@ STALLED_AFTER, and what it was measured from are in the README, "When a record h
 import datetime
 import glob
 import json
+import math
 import os
 import time
 
@@ -237,12 +238,13 @@ def stopped_since(path, now=None, after=STALLED_AFTER):
     after seconds older than now, which is a record Claude Code has stopped writing calls to.
     None where the line is newer, which is a record that is only behind, and where the record
     holds no such line, which says nothing. now is the moment of the call, the clock's where none
-    is given. Raises OSError where the record cannot be opened."""
+    is given, and one that is not finite is no moment and says nothing either. Raises OSError
+    where the record cannot be opened."""
     newest = newest_message(path)
     if newest is None:
         return None
     age = (time.time() if now is None else now) - newest[1]
-    return (newest[0], age) if age > after else None
+    return (newest[0], age) if math.isfinite(age) and age > after else None
 
 
 def call_block(path, session, call):

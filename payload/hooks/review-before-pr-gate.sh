@@ -58,11 +58,13 @@
 # (claude-config#4653). Claude Code can stop writing a session's calls to its record while the
 # session goes on working, and then no report, stop or later call of that session is ever read
 # here. The reader says so where the record does not hold the call and its newest line of the
-# conversation is older than the shared reader's margin. An opening that passes then says the
-# record has stopped, to the session and to Dan, in place of saying the call was not written yet.
-# One that is refused for a review agent is refused under the same case, and says that nothing
-# this session calls ends the wait, where it would have named a wait or a stop. In both the remedy
-# named is a new session.
+# conversation is older than the shared reader's margin. That is what was read, and not why, so
+# the words are that the record reads as stopped: a Mac that slept in the middle of a turn reads
+# the same way once. An opening that passes then says so, to the session and to Dan, in place of
+# saying the call was not written yet. One that is refused for a review agent is refused under
+# the same case, and where it would have named a wait or a stop it says to read the agent's
+# report, which reaches the session whatever the record holds, and to run the opening once more.
+# The remedy named for a record that still reads as stopped then is a new session.
 #
 # There is no override. A review agent that will never report (the session was restarted under it)
 # is ended with a TaskStop naming its agent id, read from TaskStop's ANSWER and never from the call
@@ -332,8 +334,8 @@ detail=""      # what the lessons review found, when that is the case
 next=""        # what to do, one sentence a kind of hold
 said=""        # reviews that ended without reporting: said, never held
 behind=""      # the record did not hold this call when it was read: said to the session, never held
-stalled=""     # the record has stopped taking this session's calls: said, and changes no answer
-STALLED_NEXT="For a review agent named above: do not wait for it, and do not run this command again in this session, where the answer will be the same each time. The remedy is a new session, whose record is written from its start: report that to Dan, who can open the pull request from one."
+stalled=""     # the record reads as stopped: said, and changes no answer
+STALLED_NEXT="For a review agent named above: its report still reaches this session as a task notification, whatever the record holds, so read one that arrives and fix what it finds with new commits. Then run this gh pr create once more. If this refusal comes back saying the record still reads as stopped, nothing this session does is being read from it: report that to Dan, who can open the pull request from a new session, whose record is written from its start."
 hold() { held+="${held:+$'\n'}$1"; }
 todo() { case "$next" in *"$1"*) ;; *) next+="${next:+ }$1" ;; esac; }
 
@@ -410,12 +412,12 @@ while IFS=$'\t' read -r a_state a_desc a_id a_when a_call a_way; do
   # a_way is the reader's own sentence on what ends the wait. For an agent that will never report:
   # a TaskStop of its agent id, or, where the record holds no id for it, nothing a session calls.
   # For a report queued and not shown: the turn ending, and never a TaskStop. On a record that
-  # has stopped: nothing this session calls, since none of it will be written there.
+  # reads as stopped: nothing this session calls, while none of it is written there.
   case "$a_state" in
     stalled)
       # The reader's first line where it has one, so the lines after it are read knowing it. Its
       # time field is the record's newest line of the conversation and its last how long ago.
-      stalled="This session's record has stopped: Claude Code has written no line of the conversation to it for $a_way${a_when:+ (the newest is from $a_when)}, and this gh pr create is not in it either. A record that is only behind is behind by seconds." ;;
+      stalled="This session's record reads as stopped: Claude Code has written no line of the conversation to it for $a_way${a_when:+ (the newest is from $a_when)}, and this gh pr create is not in it either. A record that is only behind is behind by minutes at most." ;;
     running|resumed)
       if [ -n "$a_id" ]; then a_named=" (agent id $a_id)"; else a_named=" (the record holds no agent id for it)"; fi
       if [ "$a_state" = resumed ]; then
@@ -462,9 +464,9 @@ $detail}
 What to do next: $next
 $WHY"
 fi
-# Nothing held, on a record that has stopped: the opening passes as it would have, and what the
+# Nothing held, on a record that reads as stopped: the opening passes as it would have, and what the
 # record cannot show is said to Dan as well as the session, a new session being his to start.
-[ -z "$stalled" ] || said+="${said:+ }$stalled The review agents for $branch were read from the record as it stood then, so one started since is not in it and the pull request was not held for one. If this session started a review agent for $branch since then, it may still be running: read its report when it is shown and fix what it finds with new commits. Nothing this session does from here on is written to that record, so the remedy is a new session, whose record is written from its start."
+[ -z "$stalled" ] || said+="${said:+ }$stalled The review agents for $branch were read from the record as it stood then, so one started since is not in it and the pull request was not held for one. If this session started a review agent for $branch since then, it may still be running: read its report when it is shown and fix what it finds with new commits. If a later call says the same, nothing this session does is being written to its record, and the remedy is a new session, whose record is written from its start."
 # What a record that is behind leaves unread goes to the session alone: only the session knows
 # whether its message started a review agent, and Dan has nothing to act on.
 [ -n "$said" ] && hook_allow_notice "review-before-pr-gate: $said" PreToolUse "review-before-pr-gate: $said${behind:+ $behind}"

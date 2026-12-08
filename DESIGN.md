@@ -4741,8 +4741,16 @@ another record, is left open. The choices:
   on itself, and called late, the old words stand for half an hour longer.
 - **What the margin does not cover**, none of it in the sample: a Mac that slept in the middle
   of a turn, whose newest line is from before the sleep, and a picker that waited on Dan ahead
-  of the opening in the same message. Each would be told once that the record has stopped, with
-  the answer as it would have been.
+  of the opening in the same message. Each would be told once that the record reads as stopped,
+  with the answer as it would have been.
+- **The words say what was read, and keep the reviewer's findings.** The age and the missing
+  call are measured and the cause is not, so the gate says the record reads as stopped, and
+  that a record only behind is behind by minutes at most (809 seconds was the most read, on
+  2026-12-07). A refusal does not tell the session to give a reviewer up: its report reaches the
+  session as a notice whatever the record holds, so the session is told to read one that
+  arrives, fix what it finds and run the opening once more, which a record that slept through a
+  turn then passes or refuses as usual. Only where the same refusal comes back is Dan's new
+  session named.
 - **A subagent's opening is never called stopped.** Its call is looked for in the agent's own
   record, and the session's stands still for as long as the agent works, so its age says nothing.
 - **Dan is shown a stopped record, where he is not shown one that is behind.** A late line is
@@ -4750,7 +4758,8 @@ another record, is left open. The choices:
   session, is his to start.
 - **The clock has a seam.** `REVIEW_BEFORE_PR_NOW` hands the reader a moment in place of the
   Mac's clock, as `REVIEW_BEFORE_PR_RECORD_SLEEP` stands in for its wait, so the suite's rows
-  are stamped for a fixed moment and no load can turn them. It moves only which words are said.
+  are stamped for a fixed moment and no load can turn them. It moves only which words are said:
+  a value that is no number, or not a finite one, is not taken and the Mac's clock is asked.
 - **Why the record stopped is not known.** The transcript was on the work MacBook and was not
   read here, and a stop was not reproduced: the README's readings found a 12.7 MB transcript
   written like a small one and did not try a conversation that long.

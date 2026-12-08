@@ -282,6 +282,8 @@ check("stopped: a newest line older than the margin is a record that has stopped
 check("stopped: a newest line just inside the margin is a record that is only behind", told(lambda: sr.stopped_since(old, now=T0 + after - 1) is None))
 check("stopped: at the margin itself it is only behind", told(lambda: sr.stopped_since(old, now=T0 + after) is None))
 check("stopped: a newest line stamped after now is only behind", told(lambda: sr.stopped_since(old, now=T0 - 3600) is None))
+for endless in (float("inf"), float("-inf"), float("nan")):
+    check("stopped: a now of %r is no moment, and says nothing" % endless, told(lambda: sr.stopped_since(old, now=endless) is None))
 check("stopped: a margin handed in is the one used", told(lambda: sr.stopped_since(old, now=T0 + 61, after=60)), (at(T0), 61.0))
 check("stopped: a record with no line of the conversation is never called stopped",
       told(lambda: sr.stopped_since(new("none-yet-2", TAIL), now=T0 + 10 * after) is None))

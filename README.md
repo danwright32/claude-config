@@ -4873,17 +4873,21 @@ A record Claude Code has stopped writing calls to is told from one that is only 
 the call's line has not come and the newest line of the conversation the record holds (a line
 whose type is `user` or `assistant`, whatever else was written after it) is more than 30 minutes
 old, a margin set from readings of 2026-12-07. The answer is the one it would have been, in
-other words. An opening that passes says that
-the session's record has stopped, for how long and since which line, that a review agent started
-since is not in it and was not held for, and that the remedy is a new session; Dan is shown this
-too, a session being his to start. An opening refused for a review agent the record holds as
-running or unread is refused under the same case, and where the refusal named a wait, a
-`TaskStop` or the turn's end, none of which that record will ever show, it says that nothing
-this session calls ends the wait and that Dan can open the pull request from a new session. A
+other words, and the words are that the record reads as stopped: the age and the missing call
+are what was read, never why, and a Mac that slept in the middle of a turn reads the same way
+once. An opening that passes says so, for how long and since which line, that a review agent
+started since is not in it and was not held for, and that the remedy, where a later call says
+the same, is a new session; Dan is shown this too, a session being his to start. An opening
+refused for a review agent the record holds as running or unread is refused under the same
+case. Where the refusal named a wait, a `TaskStop` or the turn's end, none of which a stopped
+record will ever show, it says to read the agent's report, which reaches the session as a
+notice whatever the record holds, to fix what it finds, and to run the opening once more; and
+that where the same refusal comes back, Dan can open the pull request from a new session. A
 subagent's opening is never called stopped: the session's record stands still while an agent
 works. The margin is `STALLED_AFTER` in `lib/session_record.py`, with what it was measured from
 below ("When a record has stopped"); `REVIEW_BEFORE_PR_NOW` hands the reader a moment, in
-seconds, in place of the Mac's clock, for the suite.
+seconds, in place of the Mac's clock, for the suite, and one that is no moment (no number, or
+one that is not finite) is not taken.
 
 A payload that does not hold gh as a word of its own with pr after it leaves at the first test,
 before any library is loaded, which is nearly every command. One that does hold them (`gh pr
