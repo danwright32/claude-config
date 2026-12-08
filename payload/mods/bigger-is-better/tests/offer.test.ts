@@ -1367,6 +1367,39 @@ test('#4592 R3: an offer on which another session records its dialog as open, be
   expect(w.logs).toEqual([])
 })
 
+const ON_ANOTHER = 'That answer is on another offer sent under the same id, not on the one this call sent, and the store holds nothing of this send. Send this offer again unless his answer there is to the same job.'
+
+for (const [what, lost, lands, told] of [
+  ["another session's offer that replaced it", false, (stored: unknown) => pickedBetween('bigger', 'asked')(sentElsewhere(LATER)(stored)), `Offer o1 was already answered: Dan chose Bigger. ${ON_ANOTHER}`],
+  [
+    "another session's offer of one version that replaced it, which he closed",
+    false,
+    (stored: unknown) => declinedBetween({ ...(stored as object), session: 's2', at: LATER, offer: none() }),
+    `Offer o1 was already answered: Dan chose Look for a bigger version. ${ON_ANOTHER}`,
+  ],
+  ['an offer this session sent before, over which the store did not keep the write', true, pickedBetween('asked', 'bigger'), `Offer o1 was already answered: Dan chose As asked. ${ON_ANOTHER}`],
+] as const)
+  test(`#4592 R1: Dan's answer found by the read back on ${what}, is told as his answer on another offer: never as an answer to the offer this call sent, and never as a store that failed`, KIT, async ($, on) => {
+    const { w, seen } = readBackAfter($, on, lands)
+    await start($, w)
+    if (lost) await offered($, TWO)
+    const before = kinds(w.decisions())
+    if (lost) w.ctl.setLost = true
+    seen.armed = true
+    const r = await offer($, lost ? OTHER_WORDS : TWO)
+    expect(seen.landed).toBe(1)
+    // What the read back found is not the offer this call sent.
+    expect(JSON.stringify((seen.after as { offer: unknown }).offer)).not.toBe(JSON.stringify(readOffer(lost ? OTHER_WORDS : TWO)))
+    expect(w.store['offer:o1']).toEqual(seen.after)
+    expect(r.deny).toContain(told)
+    expect(r.result).toBeUndefined()
+    expect(said(r)).not.toMatch(/The store took the offer sent|he is not asked again|A new job gets a new offer|nothing is built on it/)
+    expect(said(r)).not.toMatch(/did not keep|could not|nothing was stored|tell Dan|is stored and waits|Ask him now/)
+    expect(w.logs).toEqual([])
+    expect(w.errors()).toEqual([])
+    expect(kinds(w.decisions())).toEqual(before)
+  })
+
 const TOO_OLD = tooOldLine(OLD_RELEASE, STORE_VERSIONS_SINCE, 'the error is kept in ~/.claude-bigger-is-better/errors.jsonl')
 
 test('#4581 R1: on a Claude Code whose store takes no write over a version, an offer is refused in the one line Dan is shown and nothing is stored, so he is never asked for a choice nothing could keep', KIT, async ($, on) => {

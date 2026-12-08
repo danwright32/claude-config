@@ -615,7 +615,7 @@ const declinedMeans = (id: string): string =>
 // answer, what became of the offer sent (`sent`), and what his answer leaves.
 const answeredRefusal = (s: Stored, sent: string): string => `${answeredSaid(s)} ${sent}${s.state === 'declined' ? `: ${declinedMeans(s.id)}` : '. A new job gets a new offer.'}`
 // Whether an offer read from the store is the one a send wrote: who sent it, when, and its fields.
-// A dialog recorded as open on it since changes none of these.
+// A dialog recorded as open on it since, and Dan's answer to it, change none of these.
 const sameSend = (a: Stored, b: Stored): boolean => a.session === b.session && a.at === b.at && a.agent === b.agent && JSON.stringify(a.offer) === JSON.stringify(b.offer)
 
 /** Where Dan gave a pick outside the offer's own picker: the question the guard owed him (`owed`), the label he chose there and the words he read. */
@@ -819,10 +819,17 @@ const takeOffer = async ($: EngineInterface, input: Record<string, unknown>, cal
       if (!(await setAt($, keyOf(id), kept, held.version))) continue
       const back = await storedOffer($, id)
       if (back === undefined) throw new Error('the store did not keep it')
-      // An answer of his can land on the offer just written before it is read back. The store took
-      // the write and holds his answer, so that is said as his answer, never as a write that failed.
-      if (back.state !== 'pending') return { deny: answeredRefusal(back, 'The store took the offer sent, and read back it holds his answer, so he is not asked again') }
-      if (!sameSend(back, kept)) {
+      const sent = sameSend(back, kept)
+      // An answer of his can land under the id before the read back, and it is said as his answer,
+      // never as a write that failed. Only an answer on the offer just written is said as an answer
+      // to it: one on another offer there says nothing of this send was answered or kept.
+      if (back.state !== 'pending')
+        return {
+          deny: sent
+            ? answeredRefusal(back, 'The store took the offer sent, and read back it holds his answer, so he is not asked again')
+            : `${answeredSaid(back)} That answer is on another offer sent under the same id, not on the one this call sent, and the store holds nothing of this send. Send this offer again unless his answer there is to the same job.`,
+        }
+      if (!sent) {
         // Another session's offer dated no earlier than this one was written after it. Any other
         // offer waited there before this write, so the store took the write and did not keep it.
         if (back.session !== kept.session && back.at >= kept.at) {
