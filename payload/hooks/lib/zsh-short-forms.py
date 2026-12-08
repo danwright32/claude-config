@@ -22,17 +22,19 @@ command behind it is judged by nothing:
 
 A form behind `repeat N`, `coproc` or a function with no name is found the same way. So is the
 body of a function with several names, `function A B { CMD }` and `A B () CMD`: the reader
-passes over a header of one name, so of these it passes over `function A` or nothing. A brace glued to the command, which zsh
-reads as the brace of a group (`for x (1) {CMD}`), is read apart from it.
+passes over a header of one name, so of these it passes over `function A` or nothing. A brace
+glued to the command, which zsh reads as the brace of a group (`for x (1) {CMD}`), is read apart
+from it.
 
 THE RULE (judge_behind_form). Each command found is judged as the command it is, by the Judge's
 own judge(), in the place it is written: what feeds the text feeds it, and a string a shell in it
 is handed is read as a command line. A group in parentheses behind a form is read as a command
 line of its own, and is refused as unread where a pipe feeds it, since the line read alone has
-lost what the pipe carries. A group in braces behind a form is read the same way: zsh ends its
-last command at the `}`, which the reader, read as it stands, takes for a word handed to that
-command (`for x (1) { bash < post.sh }`). This is one more reading of a command after the ones there were, so
-it can refuse a command those let through and never the reverse.
+lost what the pipe carries. A group in braces whose last command ends at the `}` with no `;` is
+read the same way: zsh ends that command at the `}`, which the reader, read as it stands, takes
+for a word handed to it (`cat post.sh | for x (1) { bash }`). This is one more reading of a
+command after the ones there were, so it can refuse a command those let through and never the
+reverse.
 
 Callers can rely on: None for a text that holds none of these forms, the reason a command behind
 one posts, or the reason one could not be read. Nothing in a text is run.

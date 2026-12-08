@@ -8514,29 +8514,32 @@ ends a command at the `)` of a group, so the command behind it was cut apart and
 Before, the gate took the form's first word for the command's name and
 judged the command behind it by nothing, so a send behind any of them was allowed: a `curl` to
 the posting endpoint behind each, and `bash post.sh`, `python3 post.py` and the other commands
-the gate refuses behind a short loop's head and behind a bare test. Now each
-command found is judged where it is written, by the same `judge()` every command goes through:
-what feeds the text feeds it, a string a shell in it is handed is read as a command line, and a
-form behind `repeat N`, `coproc` or a function with no name is found the same way. So is the body
-of a function with several names (`function A B { CMD }`, `A B () CMD`), of whose header the
-reader passes over one name at most. A brace glued
-to the command, which zsh reads as the brace of a group (`for x (1) {CMD}`), is read apart from
-it. Any word behind a `}` that stands alone is read as starting a command, so the words handed to
-a function with no name (`() { A } WORD`) are read as a command too, which errs toward refusing.
-A group behind a form, in parentheses or in braces, is read as a command line of its own, and is
-refused as unread where a pipe feeds it, since the line read alone has lost what the pipe carries
-(`cat post.sh | for x (1) { bash }`). zsh ends a group's last command at the `}` itself, so the
-group is read with that command ended there, and the `}` is not taken for a word handed to it.
-Past eight
-commands behind forms in one command's text, a typed command is refused as unread and a script on
-disk is left alone. A refusal for a command found behind a form says that zsh runs the words
-behind the quoted head "as a command, so they are read as one", which is how the suite tells this
-rule's refusals from another rule's; the refusal past eight says instead that more commands stand
-behind forms than the gate reads. zsh 5.9 takes every form in the suite, and the forms the issue
-names were also run there with stand in programs to confirm that zsh runs the command behind
-each. The forms every shell shares (`for x in 1 2; do CMD;
-done`, `if CMD; then`, `case x in x) CMD ;; esac`) the reader already cuts into commands, and
-nothing changes for them. The gate does this reading itself until it moves onto the shared
+the gate refuses behind a short loop's head and behind a bare test. Now each command found is
+judged where it is written, by the same `judge()` every command goes through: what feeds the text
+feeds it, a string a shell in it is handed is read as a command line, and a form behind
+`repeat N`, `coproc` or a function with no name is found the same way. So is the body of a
+function with several names (`function A B { CMD }`, `A B () CMD`), of whose header the reader
+passes over one name at most. A brace glued to the command, which zsh reads as the brace of a
+group (`for x (1) {CMD}`), is read apart from it. Any word behind a `}` that stands alone is read
+as starting a command, so the words handed to a function with no name (`() { A } WORD`) are read
+as a command too, which errs toward refusing. zsh ends a group's last command at the `}` itself,
+so a group behind a form is read with that command ended there, and the `}` is not taken for a
+word handed to it. A group behind a form that the reader does not cut apart, one in parentheses
+or one in braces whose last command ends at the `}` with no `;`, is read as a command line of
+its own, and is refused as unread where a pipe feeds it, since the line read alone has lost what
+the pipe carries (`cat post.sh | for x (1) { bash }`). A group in braces written with the `;`
+every shell asks for (`cat post.sh | for x (1) { bash; }`) the reader cuts at the `;`, and its
+command is judged with the pipe followed. Past eight commands behind forms in one command's
+text, a typed command is refused as unread and a script on disk is left alone. A refusal for a
+command found behind a form says that zsh runs the words behind the quoted head "as a command,
+so they are read as one", which is how the suite tells this rule's refusals from another rule's;
+the refusal past eight says instead that more commands stand behind forms than the gate reads.
+zsh 5.9 was asked to parse each form in the suite (`zsh -n`, which runs nothing) and takes them
+all where a line follows; `if TEST { CMD }` with nothing after it is a parse error, and a row
+that ends so is refused all the same. The forms the issue names were also run there with stand
+in programs to confirm that zsh runs the command behind each. The forms every shell shares
+(`for x in 1 2; do CMD; done`, `if CMD; then`, `case x in x) CMD ;; esac`) the reader already
+cuts into commands, and nothing changes for them. The gate does this reading itself until it moves onto the shared
 reader's own reading of zsh (claude-config#4049), which would replace it. Suite: the section for
 this rule in `test-slack-drafts-unknown-program.sh`.
 

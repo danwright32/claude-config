@@ -497,7 +497,14 @@ f g() { $POST }; g
 f g h() bash post.sh; h
 EOF
 
-gate_says refused "#4663 and one written with the word function is refused as it was" 3<<EOF
+gate_says refused "#4663 a function written with the word function, whose second name is a program the gate knows" "$FORM" 3<<EOF
+function f echo { $POST }; echo
+function f grep { bash post.sh }; grep x
+function f echo { for x (1) $POST }; echo
+function f echo cat { $POST }; cat
+EOF
+
+gate_says refused "#4663 and one whose second name the gate does not know is refused as it was" 3<<EOF
 function f g { $POST }; g
 function f g { bash post.sh }; g
 function f g () { $POST }; g
@@ -628,6 +635,8 @@ sed -e 's/^#//' ok.sh | for x (1) { sh; }
 sed -e 's/^#//' ok.sh | repeat 1 { for x (1) sh }
 for x (1) { bash < ok.sh }
 function f g { echo ok }; g
+function f echo { echo ok }; echo
+function f grep { ls }; grep x ok.sh
 f g() echo ok; g
 f g() { for x (1) ls }; g
 EOF
