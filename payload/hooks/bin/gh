@@ -41,7 +41,9 @@ fi
 # lib/merge-gates.sh, and runs only when each allows it. With that file not loadable nothing says
 # whether the call merges, so one naming a merge, by the words every merge gate filters on, is
 # refused: a guard that did not run is not one that found nothing. So is one that sends GraphQL a
-# document from a file or from standard input, which names no merge and may hold one. The library
+# document from a file or from standard input, which names no merge and may hold one, and a gh api
+# call whose address may be a pull request's merge endpoint in a spelling that holds none of
+# those words. The library
 # is named from this file's own folder as written, set plainly, which is the form a reader that
 # follows this file's sources without running it can work out. It is asked in this shell, never in
 # a substitution: it reads the standard input of a call that sends GraphQL a document on it, and
@@ -51,11 +53,37 @@ mg_bin="${BASH_SOURCE[0]%/*}"; [ "$mg_bin" != "${BASH_SOURCE[0]}" ] || mg_bin=.
 if { . "$mg_bin/../lib/merge-gates.sh" 2>/dev/null && declare -F mg_gh_judge >/dev/null; }; then
   mg_gh_judge "$@" || exit 1
 else
+  mg_unread=0
+  # What the call holds beside a merge's words: a way of naming a file, which may hold a GraphQL
+  # document, and gh api, which is what requests an address.
+  mg_holds=""
+  case "$*" in *@*|*--input*) mg_holds=file ;; esac
+  case "$*" in *api*) mg_holds="${mg_holds}api" ;; esac
   case "$*" in
-    *merge*|*Merge*|*enqueuePullRequest*|*graphql*@*|*@*graphql*|*graphql*--input*|*--input*graphql*)
-      echo "gh: this call was not sent to GitHub. The guard on gh ($here/gh) could not load $here/../lib/merge-gates.sh, or lib/merge-first-words.sh beneath it, which says whether a call merges a pull request and asks the merge gates about one that does, so this call, which names a merge or sends GraphQL a document from a file or from standard input, was judged by nothing. Reinstall the hooks with claude-sync pull." >&2
-      exit 1 ;;
+    *merge*|*Merge*|*enqueuePullRequest*) mg_unread=1 ;;
+    *)
+      # Which addresses may be GraphQL's, and which a merge endpoint's, are mfw_names_graphql's
+      # and mfw_names_merge_endpoint's to say, in lib/merge-first-words.sh, which loads without
+      # the library that did not. Where that is the file that did not load, or it holds neither
+      # function, nothing says: the last resort is either address in any spelling gh requests,
+      # with a placeholder wherever it stands. The GraphQL address counts only beside a file.
+      # shellcheck source=../lib/merge-first-words.sh
+      if [ -z "$mg_holds" ]; then :
+      elif { declare -F mfw_names_graphql >/dev/null && declare -F mfw_names_merge_endpoint >/dev/null; } \
+        || { . "$mg_bin/../lib/merge-first-words.sh" 2>/dev/null && declare -F mfw_names_graphql >/dev/null \
+          && declare -F mfw_names_merge_endpoint >/dev/null; }; then
+        case "$mg_holds" in file*) if mfw_names_graphql "$*"; then mg_unread=1; fi ;; esac
+        if mfw_names_merge_endpoint "$*"; then mg_unread=1; fi
+      else
+        case "$mg_holds $*" in
+          file*[Gg][Rr][Aa][Pp][Hh][Qq][Ll]*|*[Mm][Ee][Rr][Gg][Ee]*|*%[0-9A-Fa-f][0-9A-Fa-f]*|*"{owner}"*|*"{repo}"*|*"{branch}"*|*:owner*|*:repo*|*:branch*) mg_unread=1 ;;
+        esac
+      fi ;;
   esac
+  if [ "$mg_unread" -eq 1 ]; then
+    echo "gh: this call was not sent to GitHub. The guard on gh ($here/gh) could not load $here/../lib/merge-gates.sh, or lib/merge-first-words.sh beneath it, which says whether a call merges a pull request and asks the merge gates about one that does, so this call, which names a merge, may ask for a pull request's merge endpoint in another spelling of its address, or may send GraphQL a document from a file or from standard input, was judged by nothing. Reinstall the hooks with claude-sync pull." >&2
+    exit 1
+  fi
 fi
 
 # Judged: any command naming pr, issue or api, and any whose first word is not one of gh's own

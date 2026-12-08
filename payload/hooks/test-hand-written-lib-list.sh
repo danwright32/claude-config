@@ -91,11 +91,11 @@ check_eq "#2204 the install refuses a helper sourcing a file its folder does not
   "1 yes" "$rc $(says "needs-gone.sh line 2 sources no-such-2204.sh, which $TMPROOT/shbad does not have" "$said")"
 # The real helpers: merge-target.sh sources others, directly or through them, and every one arrives with it.
 # this-mac.sh holds the Mac name the ledger records, merge-read.sh is the half of the reading that
-# asks GitHub, and script-run-words.sh says whether a payload the reader cannot read as a call may
-# run a script file.
+# asks GitHub, script-run-words.sh says whether a payload the reader cannot read as a call may
+# run a script file, and merge-first-words.sh says which addresses may be GraphQL's.
 said="$(python3 "$INSTALL" "$DIR/lib" "$TMPROOT/mt" merge-target.sh 2>&1)"; rc=$?
-check_eq "#2204 #2561 #3772 installing merge-target.sh brings every helper it sources" \
-  "0 ai-review-common.sh gh-poll.sh hook-notice.sh merge-read.sh merge-target.sh push-scope.sh script-run-words.sh this-mac.sh whole-number.sh " \
+check_eq "#2204 #2561 #3772 #4599 installing merge-target.sh brings every helper it sources" \
+  "0 ai-review-common.sh gh-poll.sh hook-notice.sh merge-first-words.sh merge-read.sh merge-target.sh push-scope.sh script-run-words.sh this-mac.sh whole-number.sh " \
   "$rc $(ls "$TMPROOT/mt" | tr '\n' ' ')${said:+ said: $said}"
 # Every shell helper in lib/ installs on its own: each source line in every one resolves.
 every_sh="$(cd "$DIR/lib" && ls -- *.sh)"

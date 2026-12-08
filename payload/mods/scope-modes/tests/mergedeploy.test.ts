@@ -4,6 +4,7 @@ import { actsOf, addAnswer, dirsOf, HOLD_MERGES, isListed, judgeNight, MAY_DEPLO
 import type { ModKitGh } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import type { Cmd } from '../hooks/nobuild.ts'
 import { API_MERGE_CASES } from './api-merge-cases.ts'
+import { MAYBE_ADDRESSES, MERGE_DOCUMENT, NEVER_ADDRESSES, READ_DOCUMENT, SURE_ADDRESSES } from './graphql-address-cases.ts'
 import { mergeHelperArgs } from './mod-kit/hooks/gh.ts'
 import { GH_REPO_FIXTURES } from './mod-kit/tests/gh-fixtures.ts'
 import { readCommands } from './read.ts'
@@ -388,6 +389,32 @@ describe('what a command does, by effect', () => {
       .map(c => ({ command: c.command, repos: acts(c.command).filter(a => a.kind === 'merge').map(a => a.repo) }))
       .filter((r, i) => r.repos.length === 0 || r.repos.some(x => x !== withRepo[i]?.repo))
     expect(wrong).toEqual([])
+  })
+  // #4649: gh sends each of these spellings to GitHub's GraphQL address, or may, so a merge sent by
+  // one is a merge. The rows are the mod's own until the gates read the same spellings, since the
+  // shared table holds both recognisers to every row it carries.
+  test('a merge sent to the GraphQL address in any spelling gh sends there is a merge (#4649)', () => {
+    const sent = (address: string, flags = '') => kinds(`gh api${flags} '${address}' -f query='${MERGE_DOCUMENT}'`)
+    expect(SURE_ADDRESSES.filter(a => !sent(a).includes('merge'))).toEqual([])
+    expect(MAYBE_ADDRESSES.filter(a => !sent(a).includes('merge'))).toEqual([])
+    // Another host's address is read no more loosely than GitHub's.
+    expect(['graphql', '/graphql', 'https://api.github.com/graphql'].filter(a => !sent(a, ' --hostname ghe.example.invalid').includes('merge'))).toEqual([])
+    expect(acts(`gh api /graphql -f query='${MERGE_DOCUMENT}'`).map(a => a.what)).toEqual(['merge a PR through the GitHub API'])
+    expect(acts(`gh api '{branch}' -f query='${MERGE_DOCUMENT}'`).map(a => a.what)).toEqual(["merge a PR through the GitHub API, sent to {branch}, which may be GitHub's GraphQL address"])
+    // A document that cannot be read is judged as the strictest thing it could be, at each.
+    expect(kinds('gh api /graphql -F query=@land.graphql')).toEqual(['merge'])
+    expect(kinds('gh api https://api.github.com/graphql --input body.json')).toEqual(['merge'])
+    expect(acts(`gh api '{branch}' --input body.json`).map(a => a.what)).toEqual(["call the GitHub API with a query that could not be read, sent to {branch}, which may be GitHub's GraphQL address"])
+    expect(kinds(`gh api '/graphql?x=1' -f query='mutation { updateRef(input: {}) { clientMutationId } }'`)).toEqual(['push-default'])
+  })
+  test('control: a read sent there is no merge, and an address that is not GraphQL is read as before (#4649)', () => {
+    const read = (address: string) => kinds(`gh api '${address}' -f query='${READ_DOCUMENT}'`)
+    expect([...SURE_ADDRESSES, ...MAYBE_ADDRESSES].filter(a => read(a).length > 0)).toEqual([])
+    expect(MAYBE_ADDRESSES.filter(a => kinds(`gh api '${a}'`).length > 0)).toEqual([])
+    expect(NEVER_ADDRESSES.filter(a => kinds(`gh api '${a}' -f query='${MERGE_DOCUMENT}'`).length > 0)).toEqual([])
+    expect(acts('gh api -X PUT repos/o/r/pulls/12/merge')).toEqual([{ kind: 'merge', what: 'merge through the GitHub API (repos/o/r/pulls/12/merge)', repo: 'o/r' }])
+    // An address that may be GraphQL is still the REST call it is spelled as.
+    expect(kinds(`gh api -X PATCH repos/o/r/git/refs/heads/graphql -f sha=a1b2c3d4 -f query='${READ_DOCUMENT}'`, { defaultBranch: 'graphql', currentBranch: 'fix-843', scripts: null })).toEqual(['push-default'])
   })
   test('reads are not merges: viewing a PR, reading its merge state, a GraphQL query', () => {
     expect(kinds('gh pr view 12 --json mergeable')).toEqual([])
