@@ -14890,12 +14890,12 @@ record succeeds opens nothing and never says the report exists (#4613, Dan's dec
 with the Read tool and puts to Dan, as pickers after the one picker or as steps card items, only
 what in it needs him and was not already put to him (a session or claim gone quiet, a limit
 reached, an overnight check that failed or did not run, work that stopped partway), and a night
-where nothing more needs him adds nothing. A limit that reached 100% is also its own Needs a look
-row, so it reaches the one picker without any judgment. A morning turn that ends without a
-successful Read of that exact file raises a toast and puts the unread report to Dan with his next
-message in that session (`reportUnreadNote` in `hooks/wake.ts`); a read through Bash is not seen
-and reads as unread, and a mod reload mid turn drops the watch, so that turn goes unchecked. That
-session asks
+where nothing more needs him adds nothing. A limit that reached 100%, and a lasting save held for
+him, are each also a Needs a look row, so they reach the one picker without any judgment. A
+morning turn that ends without a successful Read of that exact file raises a toast and puts the
+unread report to Dan with his next message in that session (`reportUnreadNote` in
+`hooks/wake.ts`); a read through Bash is not seen and reads as unread, and a mod reload mid turn
+drops the watch, so that turn goes unchecked. That session asks
 each other worker still open for its own summary (one that closed or could not be told is said), and
 summarises its own night in a turn of its own after `/wake` or in the turn "I'm up" starts, then
 offers what the workers proposed, since nothing is filed and no lesson is added overnight: the
@@ -16835,8 +16835,8 @@ and usage, sessions gone quiet) repeated in every one. It exists from the first 
 and is rebuilt after every note, so it is there however the night ends. At wake it is finished: what was
 done is read from GitHub (merged pull requests and closed issues) and checked against what the
 sessions noted, with any disagreement flagged. Above that comes Needs a look (anything outward,
-anything that could not be checked, any session or claim that went quiet without saying why, and
-any limit that reached 100%),
+anything that could not be checked, any session or claim that went quiet without saying why, any
+limit that reached 100%, and any lasting save held for you),
 then Questions for you; below it Parked and failed, Proposed issues, Proposed lessons, Progress
 toward goals, Findings, and Limits and usage (each wait on a limit, the usage readings and paid
 usage). Its header says which sessions had no goal, and so did no work, and each worker's row at the

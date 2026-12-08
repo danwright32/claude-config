@@ -885,6 +885,13 @@ def limit_order(peak):
     return sorted(peak, key=lambda k: list(LIMIT_NAMES).index(k) if k in LIMIT_NAMES else 99)
 
 
+def save_said(n):
+    """A lasting save held overnight for Dan: its rule and the files it would go to."""
+    rule = " ".join(str(n.get("rule") or text_of(n) or "(no rule given)").split())
+    files = ", ".join(str(f) for f in n["files"]) if isinstance(n.get("files"), list) and n["files"] else "a file not named"
+    return "%s, to %s" % (rule, files)
+
+
 def build(record, notes, bad, final, now, github, session=None, all_notes=None, needs=None, morning=None):
     """The report. `session`, since #1287, is the one session it covers: `notes` are then its own
     with the whole Mac's kinds, and `all_notes` every note, read for which sessions went quiet.
@@ -996,6 +1003,10 @@ def build(record, notes, bad, final, now, github, session=None, all_notes=None, 
         pct, by, at = peak[k]
         if pct >= 100:
             look.append("Limit reached overnight: %s at %s%% (%s at %s)." % (LIMIT_NAMES.get(k, k), "%g" % pct, short(by), et_time(at)))
+    # A lasting save refused overnight waits on Dan's decision by definition, so it is a row too.
+    for n in notes:
+        if n["kind"] == "save":
+            look.append("Save waiting for you: %s (%s at %s)." % (save_said(n), short(n.get("by")), et_time(n["at"]) if num(n.get("at")) else "an unknown time"))
     if bad:
         look.append("%d line%s of the notes could not be read." % (bad, "" if bad == 1 else "s"))
     morning_row, morning_line = morning_said(morning)
@@ -1091,9 +1102,7 @@ def build(record, notes, bad, final, now, github, session=None, all_notes=None, 
                                        " (%s)" % ", ".join(extra) if extra else "", ". %s" % text_of(n) if text_of(n) else ""))
     section("Proposed issues", issues)
     section("Proposed lessons", [text_of(n) for n in notes if n["kind"] == "lesson"])
-    section("Saves waiting for you", ["%s, to %s" % (" ".join(str(n.get("rule") or text_of(n) or "(no rule given)").split()),
-                                                    ", ".join(str(f) for f in n["files"]) if isinstance(n.get("files"), list) and n["files"] else "a file not named")
-                                      for n in notes if n["kind"] == "save"])
+    section("Saves waiting for you", [save_said(n) for n in notes if n["kind"] == "save"])
     section("Progress toward goals", ["%s: %s" % (short(n.get("by")), text_of(n)) for n in notes if n["kind"] == "progress"])
     section("Findings", ["%s%s" % ("%s: " % n["repo"] if n.get("repo") else "", text_of(n)) for n in notes if n["kind"] == "finding"])
 

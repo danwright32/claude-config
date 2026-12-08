@@ -1271,7 +1271,7 @@ has "a record that cannot be read and ended before the night before began is pas
 # A limit reached overnight is one (Dan's words in #4613: "a limit reached"); a session gone quiet
 # already was. A night with neither hands over no row at all. Each night has a sleep folder of its
 # own, so no other night here is the one before it.
-quiet_night(){   # $1 = generation, $2 = the five hour limit's highest percent, $3 = whether a second worker went quiet (yes or no)
+quiet_night(){   # $1 = generation, $2 = the five hour limit's highest percent, $3 = whether a second worker went quiet (yes or no), $4 = "save" for a lasting save refused overnight
   local sd="$WORK/$1/.claude/state/sleep" workers='["aaaa1111"]'
   [ "$3" = yes ] && workers='["aaaa1111","bbbb2222"]'
   mkdir -p "$sd/ended" "$sd/notes"
@@ -1279,6 +1279,7 @@ quiet_night(){   # $1 = generation, $2 = the five hour limit's highest percent, 
     "$1" "$SINCE" "$((SINCE + 86400000))" "$DL" "$1" "$STAMP" "$workers" > "$sd/ended/$1.json"
   {
     echo '{"v":1,"kind":"heartbeat","at":'"$((SINCE + 600000))"',"by":"aaaa1111","usage":{"rateLimits":[{"kind":"five_hour","percentUsed":'"$2"'},{"kind":"seven_day","percentUsed":20}]},"generation":"'"$1"'"}'
+    [ "${4:-}" = save ] && echo '{"v":1,"kind":"save","at":'"$((SINCE + 650000))"',"by":"aaaa1111","files":["~/.claude/CLAUDE.md"],"rule":"Always ask first.","generation":"'"$1"'"}'
     echo '{"v":1,"kind":"stopped","at":'"$((SINCE + 700000))"',"by":"aaaa1111","text":"queue empty","generation":"'"$1"'"}'
     echo '{"v":1,"kind":"checked","at":'"$WOKE"',"by":"aaaa1111","text":"The overnight check read 0 repositories and left nothing out.","generation":"'"$1"'"}'
     echo '{"v":1,"kind":"woke","at":'"$WOKE"',"by":"aaaa1111","generation":"'"$1"'"}'
@@ -1295,6 +1296,12 @@ quiet_night g71 40 no
 check_eq "a night with neither puts nothing to Dan (#4613)" "" "$(needs_rows "$WORK/g71/.claude/state/sleep/notes/g71.needs.json")"
 has "a limit not reached is still said under Limits and usage, as its highest" "5 hour limit: highest 40%" \
   "$(cat "$WORK/g71/.claude/state/sleep/notes/g71.report.md" 2>/dev/null)"
+# A lasting save ask before saving refused overnight is Dan's decision by definition, so it is a row
+# the morning asks, never only a line under Saves waiting for you.
+quiet_night g72 40 no save
+check_eq "a save refused overnight is put to Dan as a row of its own (#4613)" \
+  "look|||Save waiting for you: Always ask first., to ~/.claude/CLAUDE.md (aaaa1111 at 11:52 PM ET)." \
+  "$(needs_rows "$WORK/g72/.claude/state/sleep/notes/g72.needs.json" | tr '\n' '|' | sed 's/|$//')"
 
 # ---- where the writes landed ----
 # The stamp is proved present in what this suite wrote before its absence from the real Downloads is

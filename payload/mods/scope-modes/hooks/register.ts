@@ -765,7 +765,7 @@ const askRepo = ($: EngineInterface, repo: string, path: string, waitMs: number)
     try {
       await sleepNote($, (await sleepPaths($)).current, { kind: 'question', at: await $.clock.now(), by: await $.session.id(), repo, questions: [question] })
     } catch (err) {
-      $.ui.toast(`${question} It could not be noted for the morning report either (${msg(err)}).`)
+      $.ui.toast(`${question} It could not be noted for the morning either (${msg(err)}).`)
     }
   })
 
@@ -3237,13 +3237,20 @@ const titleNow = async ($: EngineInterface): Promise<string | null> => {
   return custom ?? ai
 }
 const reportsDirOf = async ($: EngineInterface, generation: string) => `${(await sleepPaths($)).dir}/reports/${generation.replace(/[^\w.-]/g, '_')}`
-// This session's report on a night, as recorded, or null when it has none.
-const ownReport = async ($: EngineInterface, generation: string): Promise<string | null> => {
-  const f = `${await reportsDirOf($, generation)}/${await $.session.id()}.path`
-  if (!(await $.fs.exists(f))) return null
-  return (await $.fs.read(f)).trim() || null
+// Where a recorded report is written: under its recorded name in the night's own folder, as the
+// report script places it, since a night begun before #4613 recorded names in ~/Downloads.
+const placedIn = (dir: string, recorded: string): string | null => {
+  const name = recorded.trim().split('/').pop()
+  return name ? `${dir}/${name}` : null
 }
-// The paths every other session holds tonight.
+// This session's report on a night, where it is written, or null when it has none.
+const ownReport = async ($: EngineInterface, generation: string): Promise<string | null> => {
+  const dir = await reportsDirOf($, generation)
+  const f = `${dir}/${await $.session.id()}.path`
+  if (!(await $.fs.exists(f))) return null
+  return placedIn(dir, await $.fs.read(f))
+}
+// The paths every other session holds tonight, where they are written.
 const othersReports = async ($: EngineInterface, generation: string, self: string): Promise<Set<string>> => {
   const dir = await reportsDirOf($, generation)
   const ls = await run($, ['ls', dir])
@@ -3251,7 +3258,8 @@ const othersReports = async ($: EngineInterface, generation: string, self: strin
   if (ls.exitCode !== 0) return out
   for (const name of ls.stdout.split('\n').map(s => s.trim())) {
     if (!name.endsWith('.path') || name === `${self}.path`) continue
-    out.add((await $.fs.read(`${dir}/${name}`)).trim())
+    const at = placedIn(dir, await $.fs.read(`${dir}/${name}`))
+    if (at) out.add(at)
   }
   return out
 }

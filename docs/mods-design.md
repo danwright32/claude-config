@@ -2466,9 +2466,10 @@ morning offers what the night proposed, filing nothing he has not picked.
   `morningOf`) has its morning prompt read that file with the Read tool before the one picker and
   put to Dan, in pickers after it or as steps card items, only what needs him and was not already
   put to him: a session or claim gone quiet, a limit reached, an overnight check that failed or did
-  not run, work that stopped partway. A limit at 100% is also a Needs a look row, so it reaches the
-  one picker deterministically. A morning with no pickers of its own counts as asking only once the
-  judgment asks one (`asksOwn`), so an unanswered one is asked again and an empty one says nothing.
+  not run, work that stopped partway. A limit at 100% and a lasting save held for Dan are each also
+  a Needs a look row, so they reach the one picker deterministically. A morning with no pickers of
+  its own counts as asking only once the judgment asks one (`asksOwn`), so an unanswered one is
+  asked again and an empty one says nothing.
   The mod watches that morning turn: a successful Read tool result on that exact path marks it
   judged; a turn that completes without one toasts `REPORT_UNREAD_TOAST` and
   keeps `reportUnread` in state, so the next message carries `reportUnreadNote`, once. A file that

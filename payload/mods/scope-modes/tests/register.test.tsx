@@ -3151,6 +3151,25 @@ test('a session that did not end the night is not told to read the report, and i
   expect(w.toasts.some(t => t.startsWith(REPORT_UNREAD))).toBe(false)
 })
 
+test("a night begun before #4613 names this session's report in Downloads, and its morning points at the copy in the night's folder (#4613)", withDeps, async ($, on) => {
+  const { w, clock } = world(on, {
+    files: {
+      [CURRENT]: asleepRecord({ workers: ['s1', 's2'] }),
+      [NEEDS_AT]: needsFixture(NIGHT_NEEDS),
+      [`${SLEEP}/reports/g0/s1.path`]: `${'/Users'}/x/Downloads/1969-12-31 repo s1 sleep report.md\n`,
+    },
+    unreadableFiles: [NEEDS_AT],
+  })
+  await start($ as never, clock)
+  await clock.advance(MIN)
+  delete w.files[CURRENT]
+  await clock.advance(MIN)
+  await clock.settle()
+  const m = morningOf(w)[0] as string
+  expect(m).toContain(`the report at ${SLEEP}/reports/g0/1969-12-31 repo s1 sleep report.md lists under`)
+  expect(m).not.toContain('Downloads')
+})
+
 // The two checks of #4613: a night with a session gone quiet and a limit reached puts both to Dan at
 // wake, as rows of the one morning picker; a night with neither puts nothing.
 test('a night with a quiet session and a limit reached puts both to Dan at wake, and a night with neither puts nothing (#4613)', withDeps, async ($, on) => {
