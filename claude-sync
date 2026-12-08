@@ -4627,24 +4627,44 @@ write_lesson_index(){   # $1 = tree holding LESSONS.md
 # $3 picks WHICH entry under the number, counting from 1, because a number two lessons share has two
 # rule sentences and two ids, and answering with the first for both is how a duplicate made the fan
 # out file the wrong rule (claude-config#1140).
-lesson_rule_text(){   # $1 = lessons file  $2 = number, e.g. L174  $3 = which entry (default 1) -> the rule sentence, one line
-  # The rule runs to the closing `**`, which is usually SEVERAL lines down: almost every entry in
-  # the real file wraps. Reading only the first line would give two entries whose openings happen
-  # to match the same id, and would move an id whenever a line was re-wrapped.
-  awk -v want="$2" -v nth="${3:-1}" '
-    $0 ~ ("^- \\*\\*" want "\\.") && ++seen == nth {
-      buf = $0
-      sub("^- \\*\\*" want "\\. *", "", buf)
-      while (buf !~ /\*\*/) {
-        if ((getline nxt) <= 0) break
+#
+# The rule runs to the closing `**`, which is usually SEVERAL lines down: almost every entry in the
+# real file wraps. Reading only the first line would give two entries whose openings happen to match
+# the same id, and would move an id whenever a line was re-wrapped. A rule whose `**` never closes
+# runs on into whatever follows, the next entry included, because that is how every id already
+# handed out was derived.
+#
+# One program for both readers, so the one entry form and the every entry form cannot come to
+# different rule sentences and so different ids. With want set it prints that entry's rule and a
+# newline; with want empty it prints every entry as "Lnnn k", a \002, the rule, then a \001, since
+# neither byte is whitespace and the rule is normalized by tr with the separators in place.
+LESSON_RULE_AWK='
+  { line[NR] = $0 }
+  END {
+    for (i = 1; i <= NR; i++) {
+      if (want != "") {
+        if (line[i] !~ ("^- \\*\\*" want "\\.") || ++seen != nth) continue
+        num = want
+      } else {
+        if (!match(line[i], /^- \*\*L[0-9]+\./)) continue
+        num = substr(line[i], 5, RLENGTH - 5)
+        k = ++count[num]
+      }
+      buf = line[i]
+      sub("^- \\*\\*" num "\\. *", "", buf)
+      for (j = i + 1; buf !~ /\*\*/ && j <= NR; j++) {
+        nxt = line[j]
         sub(/^[[:space:]]+/, " ", nxt)
         buf = buf nxt
       }
       sub(/\*\*.*$/, "", buf)
-      print buf
-      exit
+      if (want != "") { print buf; exit }
+      if (buf != "") printf "%s %d\002%s\001", num, k, buf
     }
-  ' "$1" 2>/dev/null
+  }'
+lesson_rule_text(){   # $1 = lessons file  $2 = number, e.g. L174  $3 = which entry (default 1) -> the rule sentence, one line
+  [ -n "${2:-}" ] || return 0
+  awk -v want="$2" -v nth="${3:-1}" "$LESSON_RULE_AWK" "$1" 2>/dev/null
 }
 
 # Whitespace is collapsed first, so a lesson re-wrapped to a different line width keeps its id: the
@@ -4687,21 +4707,47 @@ lesson_entry_text(){   # $1 = lessons file  $2 = number  $3 = which entry (defau
 # The number a given id currently sits at, and WHICH entry under it, as "Lnnn k". Every entry is
 # hashed rather than a registry consulted, because a registry is state two Macs can disagree about
 # and this is a pure function of the file. Every entry under a shared number is tried, so the id of
-# the second lesson under a duplicated number finds that lesson rather than nothing.
+# the second lesson under a duplicated number finds that lesson rather than nothing. Where two
+# entries hold the same words, the lowest number answers.
+# Returns 1 when no entry has the id, and 2 when the entries could not be hashed, which is not the
+# same answer.
 lesson_number_for_id(){   # $1 = lessons file  $2 = id -> "Lnnn k", or nothing
-  local n k total
-  local loop_input; loop_input="$(lesson_numbers_in "$1" | sort -un)" || true
-  while IFS= read -r n; do
-    [ -n "$n" ] || continue
-    total="$(lesson_entry_count "$1" "L$n")"; k=1
-    while [ "$k" -le "$total" ]; do
-      if [ "$(lesson_id "$1" "L$n" "$k")" = "$2" ]; then printf 'L%s %s' "$n" "$k"; return 0; fi
-      k=$((k + 1))
-    done
-  done <<LOOP_INPUT
-$loop_input
-LOOP_INPUT
-  return 1
+  local all
+  all="$(lesson_ids_in "$1")" || return 2
+  awk -v id="$2" '$3 == id { printf "%s %s", $1, $2; found = 1; exit } END { exit !found }' <<< "$all"
+}
+
+# Every entry's id, as "Lnnn k id", numbers ascending and entries under one number in file order.
+# The same bytes lesson_id hashes, but a fixed number of processes for the whole file: hashing one
+# entry at a time costs several processes an entry, and several lookups by id at once then take
+# minutes, long enough to read as a hang (claude-config#4612). Each rule is written to a file of its
+# own so one shasum hashes them all.
+lesson_ids_in(){   # $1 = lessons file
+  local d rc=0
+  [ -f "$1" ] || return 2
+  d="$(mktemp -d "$(scratch_home_ready)/claude-sync-work.XXXXXXXX")" || return 2
+  awk -v want="" -v nth=1 "$LESSON_RULE_AWK" "$1" | tr -s '[:space:]' ' ' | awk -v dir="$d" '
+    BEGIN { RS = "\001" }
+    {
+      cut = index($0, "\002")
+      if (cut == 0) next
+      t = substr($0, cut + 1)
+      sub(/^ /, "", t); sub(/ $/, "", t)
+      f = dir "/" NR
+      printf "%s", t > f
+      close(f)
+      print NR, substr($0, 1, cut - 1) > (dir "/.keys")
+    }' || rc=2
+  if [ "$rc" = 0 ] && [ -s "$d/.keys" ]; then
+    ( cd "$d" && { shasum -a 256 -- [0-9]* 2>/dev/null || sha256sum -- [0-9]*; } ) > "$d/.sums" || rc=2
+  fi
+  if [ "$rc" = 0 ] && [ -s "$d/.keys" ]; then
+    awk 'FILENAME == ARGV[1] { key[$1] = substr($2, 2) " " $3; next }
+         { name = $2; sub(/^\*/, "", name); if (name in key) print key[name], substr($1, 1, 10) }' \
+      "$d/.keys" "$d/.sums" | sort -n -k1,1 -k2,2 | awk '{ print "L" $1, $2, $3 }' || rc=2
+  fi
+  rm -rf "$d"
+  return "$rc"
 }
 
 # One entry, in full, with its provenance: what the index sends you to.
@@ -4714,7 +4760,8 @@ do_lesson(){   # $1 = a number (L174) or an id, which survives a renumber
     # An ID is what somebody quoting a lesson somewhere this tool cannot reach should write down,
     # because it is the one reference a renumber cannot invalidate (claude-config#199).
     [0-9a-f][0-9a-f][0-9a-f][0-9a-f]*)
-      local found; found="$(lesson_number_for_id "$src" "$num")"
+      local found found_rc=0; found="$(lesson_number_for_id "$src" "$num")" || found_rc=$?
+      [ "$found_rc" != 2 ] || die "the id '$num' could not be looked up: hashing the entries of $src failed, so whether any lesson has that id is unknown. Look the lesson up by its number meanwhile."
       [ -n "$found" ] || die "no lesson in $src has the id '$num'. Ids are printed beside the number by 'claude-sync lesson'."
       byid="$num"; num="${found%% *}"; nth="${found##* }" ;;
     *) die "lesson needs a number, e.g. lesson L174, or an id (got '${num:-<nothing>}')" ;;
