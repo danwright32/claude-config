@@ -709,14 +709,20 @@ can rely on, and `tests/test-memory-backup.sh` holds it to that.
   back and named by `stuck`; the rest still go. With no scanner nothing is committed.
 - **Every version is kept**, so a note a session deleted or rewrote by mistake comes back with
   `git --git-dir ~/.claude-memory-backup log -- <path>` and `show <commit>:<path>`.
-- **Weekly drill** (`com.claudesync.memory-drill`, Sundays at 4:15): backs up, clones the
-  repository fresh into a scratch folder, and checks every note on disk is there with the same
-  contents, skipping notes changed in the last 15 minutes.
+- **Weekly drill** (`com.claudesync.memory-drill`): once 6 days have passed since a drill last
+  passed, the 4:15 run backs up, clones the repository fresh into a scratch folder, and checks
+  every note on disk is there with the same contents, skipping notes changed in the last 15
+  minutes. It runs daily and does nothing on the other days, so a drill that could not reach the
+  repository is tried again the next morning. `./claude-sync memory-drill` runs one at any time.
 - **Restore:** `./claude-sync memory-restore <clone url>` writes back every note that is missing
-  on disk and never overwrites one already there, then leaves the Mac backing up.
+  on disk and never overwrites one already there, then leaves the Mac backing up. Setup against a
+  repository that already holds notes does the same first, and no pass commits a backup with every
+  note gone while the repository holds some. Setup, restore and the 5 minute pass share one lock.
 - **It speaks only when there is something to look into**, through `stuck` and the prompt notice:
-  no backup confirmed in 2 hours on a Mac awake for more than 15 minutes, a held note, a failed
-  pass, or a failed or overdue drill.
+  no backup confirmed in 2 hours on a Mac running for more than 15 minutes since it last woke or
+  started, a held note, 3 failed passes in a row (one failure, such as a push on wake before the
+  network is up, is retried in 5 minutes and not said), a failed drill, or no drill passing in 8
+  days.
 
 ### Removing old leftovers by itself (#3235)
 

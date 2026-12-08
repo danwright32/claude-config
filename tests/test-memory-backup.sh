@@ -105,23 +105,45 @@ rm "$H/.claude/projects/-proj-a/memory/leaky.md"
 mb backup >/dev/null 2>&1
 check "key: once the note is gone, stuck is silent again" [ -z "$(mb stuck-records 2>&1)" ]
 
-# --- no scanner means nothing is pushed ---
+# --- a note whose type changes is scanned like any other change ---
+ln -s note.md "$H/.claude/projects/-proj-a/memory/linked.md"
+mb backup >/dev/null 2>&1
+mode(){ git --git-dir="$REMOTE" ls-tree main -- "$1" | cut -c1-6; }
+check "type change: a note that is a link is backed up as a link (control)" [ "$(mode -proj-a/memory/linked.md)" = "120000" ]
+rm "$H/.claude/projects/-proj-a/memory/linked.md"
+printf 'now FAKEKEY\n' > "$H/.claude/projects/-proj-a/memory/linked.md"
+mb backup >/dev/null 2>&1
+check "type change: a link that becomes a note holding a key never reaches the repository" [ "$(mode -proj-a/memory/linked.md)" = "120000" ]
+check "type change: and is named as held" has "$(mb stuck-records 2>&1)" "-proj-a/memory/linked.md"
+rm "$H/.claude/projects/-proj-a/memory/linked.md"
+mb backup >/dev/null 2>&1
+
+# --- no scanner means nothing is pushed, and three failed passes in a row are said ---
 printf 'unscanned\n' > "$H/.claude/projects/-proj-a/memory/unscanned.md"
-HOME="$H" CLAUDE_HOME="$H/.claude" MEMORY_BACKUP_SCANNER="$WORK/no-such-scanner" bash "$TOOL" backup >/dev/null 2>&1; rc=$?
+noscan(){ HOME="$H" CLAUDE_HOME="$H/.claude" MEMORY_BACKUP_SCANNER="$WORK/no-such-scanner" bash "$TOOL" backup >/dev/null 2>&1; }
+noscan; rc=$?
 check "no scanner: the pass fails" [ "$rc" -ne 0 ]
 check "no scanner: the unscanned note is not pushed" lacks "$(remote_files)" "unscanned.md"
 out="$(mb stuck-records 2>&1)"
-check "no scanner: stuck says the backup failed ($out)" has "$out" "memory-backup-failed"
+check "no scanner: one failed pass is not said yet, since the next one in 5 minutes may pass ($out)" lacks "$out" "memory-backup-failed"
+noscan; noscan
+out="$(mb stuck-records 2>&1)"
+check "no scanner: three failed passes in a row are said ($out)" has "$out" "memory-backup-failed"
+check "no scanner: with how many failed in a row" has "$out" "memory-backup-failed	3	"
+check "no scanner: and why" has "$out" "no secrets scanner"
 mb backup >/dev/null 2>&1
 check "no scanner: the next pass with a scanner pushes the note" has "$(remote_files)" "unscanned.md"
+check "no scanner: and a passing pass clears the count" [ -z "$(mb stuck-records 2>&1)" ]
 
 # --- a failed push is said ---
 git --git-dir="$H/.claude-memory-backup" remote set-url origin "$WORK/missing.git"
 printf 'after the remote moved\n' > "$H/.claude/projects/-proj-a/memory/moved.md"
 mb backup >/dev/null 2>&1; rc=$?
 check "push: a push that fails makes the pass fail" [ "$rc" -ne 0 ]
+check "push: one failed push, such as on a wake before the network is up, is not said" lacks "$(mb stuck-records 2>&1)" "memory-backup-failed"
+mb backup >/dev/null 2>&1; mb backup >/dev/null 2>&1
 out="$(mb stuck-records 2>&1)"
-check "push: stuck says the backup failed ($out)" has "$out" "memory-backup-failed"
+check "push: three failed pushes in a row are said ($out)" has "$out" "memory-backup-failed"
 git --git-dir="$H/.claude-memory-backup" remote set-url origin "$REMOTE"
 mb backup >/dev/null 2>&1; rc=$?
 check "push: the next pass pushes the commit the failed one made" has "$(remote_files)" "moved.md"
@@ -132,10 +154,16 @@ STATE="$H/.claude/state/memory-backup"
 now="$(date +%s)"
 printf '%s\tpassed\t-\n' "$(( now - 3 * 3600 ))" > "$STATE/last-run"
 printf '%s\n' "$(( now - 3 * 3600 ))" > "$STATE/last-ok"
-out="$(MEMORY_BACKUP_NOW="$now" MEMORY_BACKUP_WAKETIME="$(( now - 5 * 3600 ))" mb stuck-records 2>&1)"
+out="$(MEMORY_BACKUP_NOW="$now" MEMORY_BACKUP_WAKETIME="$(( now - 5 * 3600 ))" MEMORY_BACKUP_BOOTTIME="$(( now - 9 * 3600 ))" mb stuck-records 2>&1)"
 check "overdue: no backup in 3 hours on a Mac awake for 5 says so ($out)" has "$out" "memory-backup-overdue"
-out="$(MEMORY_BACKUP_NOW="$now" MEMORY_BACKUP_WAKETIME="$(( now - 120 ))" mb stuck-records 2>&1)"
+out="$(MEMORY_BACKUP_NOW="$now" MEMORY_BACKUP_WAKETIME="$(( now - 120 ))" MEMORY_BACKUP_BOOTTIME="$(( now - 9 * 3600 ))" mb stuck-records 2>&1)"
 check "overdue: a Mac that woke 2 minutes ago is given time to run ($out)" lacks "$out" "memory-backup-overdue"
+out="$(MEMORY_BACKUP_NOW="$now" MEMORY_BACKUP_WAKETIME=0 MEMORY_BACKUP_BOOTTIME="$(( now - 120 ))" mb stuck-records 2>&1)"
+check "overdue: a Mac started 2 minutes ago that has never slept is given time to run ($out)" lacks "$out" "memory-backup-overdue"
+printf '%s\tfailed\tthe push to the private repository failed: no route\t1\t%s\n' "$(( now - 3 * 3600 ))" "$(( now - 3 * 3600 ))" > "$STATE/last-run"
+out="$(MEMORY_BACKUP_NOW="$now" MEMORY_BACKUP_WAKETIME=0 MEMORY_BACKUP_BOOTTIME="$(( now - 9 * 3600 ))" mb stuck-records 2>&1)"
+check "overdue: gives what the last pass said ($out)" has "$out" "no route"
+check "overdue: and points at no log the tool never writes" lacks "$out" ".claude-sync.log"
 mb backup >/dev/null 2>&1
 
 # --- not set up ---
@@ -183,6 +211,80 @@ MEMORY_BACKUP_NOW="$LATER" mb drill >/dev/null 2>&1
 out="$(mb stuck-records 2>&1)"
 check "drill: stuck says the drill failed ($out)" has "$out" "memory-drill-failed"
 check "drill: and names the missing note" has "$out" "-proj-b/memory/clean.md"
+
+# --- a drill that cannot reach the repository is tried again, not called a failure ---
+git --git-dir="$H/.claude-memory-backup" remote set-url origin "$WORK/missing.git"
+MEMORY_BACKUP_NOW="$LATER" mb drill >/dev/null 2>&1; rc=$?
+check "drill unreachable: exits non zero" [ "$rc" -ne 0 ]
+out="$(MEMORY_BACKUP_NOW="$LATER" mb stuck-records 2>&1)"
+check "drill unreachable: is not said as a failed drill ($out)" lacks "$out" "memory-drill-failed"
+check "drill unreachable: and not as overdue while the last pass is recent ($out)" lacks "$out" "memory-drill-overdue"
+out="$(MEMORY_BACKUP_NOW="$(( LATER + 9 * 86400 ))" mb stuck-records 2>&1)"
+check "drill unreachable: no drill passing in 9 days is said ($out)" has "$out" "memory-drill-overdue"
+check "drill unreachable: with what the last try met" has "$out" "could not reach"
+git --git-dir="$H/.claude-memory-backup" remote set-url origin "$REMOTE"
+MEMORY_BACKUP_NOW="$LATER" mb drill-if-due >/dev/null 2>&1
+check "drill due: a drill that passed under a week ago is not run again" has "$(cat "$STATE/drill")" "unreachable"
+MEMORY_BACKUP_NOW="$(( LATER + 7 * 86400 ))" mb drill-if-due >/dev/null 2>&1
+check "drill due: one that passed a week ago runs (here it finds the lost note)" has "$(cut -f2 "$STATE/drill")" "failed"
+
+# --- install-autosync writes every job in the sync's own list ---
+INST="$WORK/install"; mkdir -p "$INST/home/.claude" "$INST/agents"
+env HOME="$INST/home" CLAUDE_HOME="$INST/home/.claude" SYNC_LAUNCHAGENTS="$INST/agents" SYNC_NO_LAUNCHCTL=1 \
+  SYNC_ZSHRC="$INST/zshrc" SYNC_FSWATCH=/usr/bin/true bash "$HERE/../claude-sync" install-autosync >/dev/null 2>&1; rc=$?
+check "install-autosync: exits 0 in a planted home" [ "$rc" -eq 0 ]
+labels="$(grep -m1 '^agent_labels()' "$HERE/../claude-sync" | grep -o 'com\.claudesync\.[a-z-]*')"
+check "install-autosync: the job list was read (control)" has "$labels" "com.claudesync.memory-drill"
+missing=""; for l in $labels; do [ -f "$INST/agents/$l.plist" ] || missing="$missing $l"; done
+check "install-autosync: writes every job in agent_labels (missing:$missing)" [ -z "$missing" ]
+check "install-autosync: the backup job also runs when the Mac starts" grep -q RunAtLoad "$INST/agents/com.claudesync.memory-backup.plist"
+check "install-autosync: the drill job runs the due check, so a missed drill is tried the next day" grep -q memory-drill-due "$INST/agents/com.claudesync.memory-drill.plist"
+
+# --- a pass never empties the backup ---
+H5="$WORK/home5"; plant_home "$H5"; REMOTE5="$WORK/remote5.git"; git init -q --bare -b main "$REMOTE5"
+mb5(){ HOME="$H5" CLAUDE_HOME="$H5/.claude" MEMORY_BACKUP_SCANNER="$SCAN" bash "$TOOL" "$@"; }
+count5(){ git --git-dir="$REMOTE5" ls-tree -r --name-only main | grep -c .; }
+mb5 setup "$REMOTE5" >/dev/null 2>&1
+check "empty: the planted notes were backed up (control)" [ "$(count5)" -eq 4 ]
+rm -rf "$H5/.claude/projects/-proj-a/memory" "$H5/.claude/projects/-proj-b/memory"
+mb5 backup >/dev/null 2>&1; rc=$?
+check "empty: a pass that would remove every note fails" [ "$rc" -ne 0 ]
+check "empty: and leaves every note in the repository" [ "$(count5)" -eq 4 ]
+check "empty: and says why" has "$(cut -f3 "$H5/.claude/state/memory-backup/last-run")" "no memory notes left"
+
+# --- setup against a repository that already holds notes, on a Mac with none ---
+H6="$WORK/home6"; mkdir -p "$H6/.claude/projects"
+mb6(){ HOME="$H6" CLAUDE_HOME="$H6/.claude" MEMORY_BACKUP_SCANNER="$SCAN" bash "$TOOL" "$@"; }
+S6="$H6/.claude/state/memory-backup"
+out="$(mb6 setup "$REMOTE5" 2>&1)"; rc=$?
+check "setup over notes: exits 0 ($out)" [ "$rc" -eq 0 ]
+check "setup over notes: brings the repository's notes onto this Mac" [ "$(cat "$H6/.claude/projects/-proj-b/memory/sub/deep.md" 2>/dev/null)" = "nested" ]
+check "setup over notes: never pushes a tree without them" [ "$(count5)" -eq 4 ]
+out="$(mb6 drill 2>&1)"
+check "drill: compares nothing when every note changed in the last 15 minutes ($out)" has "$out" "nothing to compare"
+check "drill: and records no pass for it" [ ! -f "$S6/drill-ok" ]
+out="$(MEMORY_BACKUP_NOW="$(( $(date +%s) + 9 * 86400 ))" mb6 stuck-records 2>&1)"
+check "drill: a Mac set up 9 days ago with no drill passed says so ($out)" has "$out" "memory-drill-overdue"
+
+# --- restore on a Mac already set up, and restore during a pass ---
+out="$(mb6 restore "$REMOTE" 2>&1)"; rc=$?
+check "restore elsewhere: a Mac already set up refuses another repository" [ "$rc" -ne 0 ]
+check "restore elsewhere: and names the one it backs up to ($out)" has "$out" "$REMOTE5"
+check "restore elsewhere: and still backs up there" [ "$(git --git-dir="$H6/.claude-memory-backup" remote get-url origin)" = "$REMOTE5" ]
+mkdir -p "$S6/lock"; printf '%s\n' "$$" > "$S6/lock/pid"
+out="$(mb6 restore "$REMOTE5" 2>&1)"; rc=$?
+check "restore during a pass: refused while a pass holds the lock" [ "$rc" -ne 0 ]
+check "restore during a pass: says to try again ($out)" has "$out" "run this again"
+rm -rf "$S6/lock"
+
+# --- a lock taken a moment ago has no pid yet ---
+mkdir -p "$S6/lock"
+printf 'mid take\n' > "$H6/.claude/projects/-proj-a/memory/midtake.md"
+mb6 backup >/dev/null 2>&1
+check "lock: one taken a moment ago with no pid yet is not taken over" lacks "$(git --git-dir="$REMOTE5" ls-tree -r --name-only main)" "midtake.md"
+touch -t 202001010000 "$S6/lock"
+mb6 backup >/dev/null 2>&1
+check "lock: one with no pid that is a minute old is taken over" has "$(git --git-dir="$REMOTE5" ls-tree -r --name-only main)" "midtake.md"
 
 printf 'SUITE-RESULT passed=%d failed=%d\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

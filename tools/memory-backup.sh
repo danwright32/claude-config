@@ -7,6 +7,7 @@
 #   memory-backup.sh backup                    one pass: stage what changed, scan it, commit, push
 #   memory-backup.sh restore <repository url>  bring the notes back on a new Mac, then set it up
 #   memory-backup.sh drill                     back up, clone the repository fresh, compare
+#   memory-backup.sh drill-if-due              the drill, when none has passed in 6 days
 #   memory-backup.sh stuck-records             the records `claude-sync stuck` prints
 #   memory-backup.sh status                    one line for `claude-sync status`
 #
@@ -15,15 +16,20 @@
 #   hold customer data and are outside every pathspec this script uses.
 # - Nothing is committed that the secrets scanner has not passed. A note it flags is held back and
 #   named in a record; the other notes still go. With no scanner, nothing is committed.
-# - restore never overwrites a note already on disk.
+# - No pass commits a tree with every note gone while the repository holds some.
+# - setup and restore never overwrite a note already on disk, and both bring back every note the
+#   repository holds that this Mac lacks.
+# - setup, restore and a pass hold one lock, so none of them sees another half done.
 # - The repository's git folder is $MEMORY_BACKUP_CHECKOUT and its work tree is the projects folder
 #   itself, so no note is copied anywhere on this Mac.
 #
 # Records under $MEMORY_BACKUP_STATE, each one line:
-#   last-run   <when> TAB <passed|failed> TAB <reason or ->
+#   last-run   <when> TAB <passed|held|failed> TAB <reason or -> TAB <failed in a row> TAB <first of them or ->
 #   last-ok    <when the repository was last confirmed to hold every staged note>
 #   held       the notes held back for a key, one path per line (absent when none)
-#   drill      <when> TAB <passed|failed> TAB <reason or ->
+#   set-up     <when this Mac was set up>
+#   drill      <when> TAB <passed|failed|unreachable> TAB <reason or ->
+#   drill-ok   <when a drill last passed>
 set -uo pipefail
 
 CLAUDE_HOME="${CLAUDE_HOME:-$HOME/.claude}"
@@ -36,31 +42,57 @@ NOT_DSSTORE=':(exclude,glob)**/.DS_Store'
 PUSHED_REF="refs/memory-backup/pushed"
 OVERDUE=7200          # no confirmed backup in 2 hours while awake
 WAKE_GRACE=900        # a Mac that woke less than 15 minutes ago gets time to run first
-DRILL_OVERDUE=691200  # 8 days: the drill runs weekly
+DRILL_OVERDUE=691200  # 8 days with no drill passing is said
+DRILL_EVERY=518400    # drill-if-due runs the drill once 6 days have passed since the last pass
 RECENT=900            # the drill ignores notes changed in the last 15 minutes
+FAIL_AFTER=3          # failed passes in a row before one is said: 15 minutes of failing
 PUSH_LIMIT=120
+LOCK_BIRTH=60         # a lock with no pid yet is still being taken for this many seconds
 
 now(){ printf '%s' "${MEMORY_BACKUP_NOW:-$(date +%s)}"; }
 g(){ git --git-dir="$CHECKOUT" --work-tree="$PROJECTS" "$@"; }
 is_set_up(){ [ -d "$CHECKOUT" ] && git --git-dir="$CHECKOUT" rev-parse --git-dir >/dev/null 2>&1; }
+is_number(){ case "$1" in ''|*[!0-9]*) return 1 ;; esac; }
 
 write_record(){   # name  line
   mkdir -p "$STATE" || return 1
   printf '%s\n' "$2" > "$STATE/$1.$$" && mv -f "$STATE/$1.$$" "$STATE/$1"
 }
-record_run(){ write_record last-run "$(now)	$1	${2:--}"; }
+record_run(){   # passed|held|failed  reason
+  local count=0 first="-" pw po pr pc pf
+  if [ "$1" = failed ]; then
+    [ -f "$STATE/last-run" ] && IFS=$'\t' read -r pw po pr pc pf < "$STATE/last-run" || true
+    if [ "${po:-}" = failed ] && is_number "${pc:-}"; then
+      count="$pc"; is_number "${pf:-}" && first="$pf"
+    fi
+    count=$((count + 1)); [ "$first" = "-" ] && first="$(now)"
+  fi
+  write_record last-run "$(now)	$1	${2:--}	$count	$first"
+}
 
 take_lock(){
   mkdir -p "$STATE" || return 1
   if mkdir "$STATE/lock" 2>/dev/null; then printf '%s\n' "$$" > "$STATE/lock/pid"; return 0; fi
-  local holder; holder="$(cat "$STATE/lock/pid" 2>/dev/null)"
-  case "$holder" in ''|*[!0-9]*) holder="" ;; esac
-  if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then return 1; fi
+  local holder born; holder="$(cat "$STATE/lock/pid" 2>/dev/null)"
+  if ! is_number "$holder"; then
+    # The holder writes its pid just after making the folder, so a young folder with none is held.
+    born="$(stat -f %m "$STATE/lock" 2>/dev/null || stat -c %Y "$STATE/lock" 2>/dev/null)"
+    is_number "$born" && [ $(( $(date +%s) - born )) -lt "$LOCK_BIRTH" ] && return 1
+  elif kill -0 "$holder" 2>/dev/null; then
+    return 1
+  fi
   rm -rf "$STATE/lock"
   mkdir "$STATE/lock" 2>/dev/null || return 1
   printf '%s\n' "$$" > "$STATE/lock/pid"
 }
 drop_lock(){ rm -rf "$STATE/lock"; }
+# For a command a person runs: says so when a pass holds the lock, rather than skipping quietly.
+with_lock(){
+  take_lock || { echo "a memory backup pass is running right now, so run this again in a minute" >&2; return 1; }
+  local rc; "$@"; rc=$?
+  drop_lock
+  return "$rc"
+}
 
 # A push bounded in time, with no prompt it could wait on.
 bounded_push(){
@@ -69,11 +101,12 @@ bounded_push(){
     git --git-dir="$CHECKOUT" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 push -q origin HEAD:main 2>&1
 }
 
-# Scans the staged additions and changes. Prints the paths the scanner flagged, one per line.
+# Scans every staged path that still exists, whatever kind of change brought it (a link that became
+# a file is a type change, not an addition). Prints the paths the scanner flagged, one per line.
 # Returns 0 clean, 1 flagged, 2 when the scan itself could not run.
 scan_staged(){
   local tmp files report rc
-  files="$(g diff --cached --no-renames --name-only --diff-filter=AM -z | tr '\0' '\n')"
+  files="$(g diff --cached --no-renames --name-only --diff-filter=d -z | tr '\0' '\n')"
   [ -n "$files" ] || return 0
   if ! command -v "$SCANNER" >/dev/null 2>&1 && [ ! -x "$SCANNER" ]; then
     echo "no secrets scanner: $SCANNER was not found" >&2; return 2
@@ -120,6 +153,14 @@ backup_pass(){
   if ! g add -A -- "$PATHSPEC" "$NOT_DSSTORE" 2>"$STATE/add.err"; then
     record_run failed "git could not stage the notes: $(head -c 200 "$STATE/add.err")"; return 1
   fi
+  # Every note gone at once is a moved or misread folder far more often than a choice, and the
+  # repository is what would bring them back.
+  if [ -z "${MEMORY_BACKUP_ALLOW_EMPTY:-}" ] && [ -z "$(g ls-files -- "$PATHSPEC" | head -n 1)" ] \
+    && g rev-parse -q --verify HEAD >/dev/null && [ -n "$(g ls-tree -r --name-only HEAD | head -n 1)" ]; then
+    g reset -q -- "$PATHSPEC" >/dev/null 2>&1
+    record_run failed "this Mac has no memory notes left in $PROJECTS although the backup holds some, so nothing was committed. To bring them back: claude-sync memory-restore $(git --git-dir="$CHECKOUT" remote get-url origin 2>/dev/null). If they were removed on purpose: MEMORY_BACKUP_ALLOW_EMPTY=1 claude-sync memory-backup"
+    return 1
+  fi
   flagged="$(scan_staged 2>"$STATE/scan.err")"; rc=$?
   if [ "$rc" -eq 2 ]; then
     g reset -q -- "$PATHSPEC" >/dev/null 2>&1
@@ -149,73 +190,105 @@ backup_pass(){
     g update-ref "$PUSHED_REF" HEAD
   fi
   write_record last-ok "$(now)"
-  if [ -n "$held_note" ]; then record_run failed "$held_note"; return 1; fi
+  if [ -n "$held_note" ]; then record_run held "$held_note"; return 1; fi
   record_run passed
   return 0
 }
 
-do_setup(){   # url
-  local url="$1"
-  [ -n "$url" ] || { echo "usage: memory-backup.sh setup <repository url>" >&2; return 2; }
-  if is_set_up; then
-    git --git-dir="$CHECKOUT" remote set-url origin "$url" 2>/dev/null || git --git-dir="$CHECKOUT" remote add origin "$url"
-  elif [ -n "$(GIT_TERMINAL_PROMPT=0 git ls-remote "$url" 2>/dev/null)" ]; then
-    git clone -q --bare "$url" "$CHECKOUT" || { echo "could not clone $url" >&2; return 1; }
-    git --git-dir="$CHECKOUT" config core.bare false
-    git --git-dir="$CHECKOUT" update-ref "$PUSHED_REF" HEAD
-    # The index from the clone's HEAD, so the first pass sees only real differences.
-    g reset -q
-  else
-    git init -q --bare -b main "$CHECKOUT" || return 1
-    git --git-dir="$CHECKOUT" config core.bare false
-    git --git-dir="$CHECKOUT" remote add origin "$url"
-  fi
-  mkdir -p "$STATE"
-  echo "Memory notes back up to $url from $CHECKOUT."
-  do_backup
+clone_into_checkout(){   # url
+  git clone -q --bare "$1" "$CHECKOUT" || { echo "could not clone $1" >&2; return 1; }
+  git --git-dir="$CHECKOUT" config core.bare false
+  git --git-dir="$CHECKOUT" update-ref "$PUSHED_REF" HEAD 2>/dev/null
+  write_record set-up "$(now)"
 }
 
-do_restore(){   # url
-  local url="$1" path kept=0 restored=0 kept_list=""
-  [ -n "$url" ] || { echo "usage: memory-backup.sh restore <repository url>" >&2; return 2; }
-  if ! is_set_up; then
-    git clone -q --bare "$url" "$CHECKOUT" || { echo "could not clone $url" >&2; return 1; }
-    git --git-dir="$CHECKOUT" config core.bare false
-    git --git-dir="$CHECKOUT" update-ref "$PUSHED_REF" HEAD
+# Writes every note the repository's newest backup holds that is missing on disk, never one that is
+# there, then sets the index to that backup so the next pass sees only real differences.
+restore_missing(){
+  local path kept=0 restored=0 kept_list=""
+  if git --git-dir="$CHECKOUT" rev-parse -q --verify HEAD >/dev/null; then
+    while IFS= read -r path; do
+      [ -n "$path" ] || continue
+      if [ -e "$PROJECTS/$path" ] || [ -L "$PROJECTS/$path" ]; then
+        kept=$((kept + 1)); kept_list="$kept_list  $path"$'\n'; continue
+      fi
+      mkdir -p "$PROJECTS/$(dirname -- "$path")" && git --git-dir="$CHECKOUT" show "HEAD:$path" > "$PROJECTS/$path" || { echo "could not restore $path" >&2; return 1; }
+      restored=$((restored + 1))
+    done < <(git --git-dir="$CHECKOUT" ls-tree -r --name-only HEAD | awk -F/ '$2 == "memory"')
+    g reset -q
   fi
-  while IFS= read -r path; do
-    [ -n "$path" ] || continue
-    if [ -e "$PROJECTS/$path" ]; then
-      kept=$((kept + 1)); kept_list="$kept_list  $path"$'\n'; continue
-    fi
-    mkdir -p "$PROJECTS/$(dirname -- "$path")" && git --git-dir="$CHECKOUT" show "HEAD:$path" > "$PROJECTS/$path" || { echo "could not restore $path" >&2; return 1; }
-    restored=$((restored + 1))
-  done < <(git --git-dir="$CHECKOUT" ls-tree -r --name-only HEAD | awk -F/ '$2 == "memory"')
-  g reset -q
-  mkdir -p "$STATE"
   echo "Restored $restored note(s) into $PROJECTS."
   if [ "$kept" -gt 0 ]; then
     echo "Left $kept note(s) alone because a copy was already on disk:"
     printf '%s' "$kept_list"
   fi
-  echo "This Mac now backs up to $url."
+}
+
+setup_locked(){   # url
+  local url="$1"
+  if is_set_up; then
+    git --git-dir="$CHECKOUT" remote set-url origin "$url" 2>/dev/null || git --git-dir="$CHECKOUT" remote add origin "$url"
+  elif [ -n "$(GIT_TERMINAL_PROMPT=0 git ls-remote "$url" 2>/dev/null)" ]; then
+    # A repository that already holds notes: bring them here first, or the first pass would read
+    # every note this Mac lacks as deleted and push a backup without them.
+    clone_into_checkout "$url" || return 1
+    restore_missing || return 1
+  else
+    git init -q --bare -b main "$CHECKOUT" || return 1
+    git --git-dir="$CHECKOUT" config core.bare false
+    git --git-dir="$CHECKOUT" remote add origin "$url"
+    write_record set-up "$(now)"
+  fi
+  echo "Memory notes back up to $url from $CHECKOUT."
+  backup_pass
+}
+
+do_setup(){   # url
+  [ -n "${1:-}" ] || { echo "usage: memory-backup.sh setup <repository url>" >&2; return 2; }
+  with_lock setup_locked "$1"
+}
+
+restore_locked(){   # url
+  local url="$1" current
+  if is_set_up; then
+    current="$(git --git-dir="$CHECKOUT" remote get-url origin 2>/dev/null)"
+    if [ "$current" != "$url" ]; then
+      echo "This Mac already backs up to $current, so restore brings notes back only from there. To restore from it: claude-sync memory-restore $current" >&2
+      return 1
+    fi
+  else
+    clone_into_checkout "$url" || return 1
+  fi
+  restore_missing || return 1
+  echo "This Mac backs up to $url."
+}
+
+do_restore(){   # url
+  [ -n "${1:-}" ] || { echo "usage: memory-backup.sh restore <repository url>" >&2; return 2; }
+  with_lock restore_locked "$1"
 }
 
 do_drill(){
-  local tmp missing="" changed="" path t cutoff reason
+  local tmp missing="" changed="" path t cutoff reason notes=0 compared=0
   is_set_up || { echo "memory backup is not set up on this Mac" >&2; return 1; }
   do_backup >/dev/null 2>&1
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/memory-drill.XXXXXX")" || return 1
   if ! GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 "$(git --git-dir="$CHECKOUT" remote get-url origin)" "$tmp/clone" 2>"$tmp/err"; then
-    write_record drill "$(now)	failed	could not clone the private repository: $(head -c 200 "$tmp/err" | tr '\n' ' ')"
+    # Says nothing about the backup itself, so it is not a failed drill: drill-if-due tries again
+    # the next day, and stuck speaks once no drill has passed in 8 days.
+    reason="could not reach the private repository: $(head -c 200 "$tmp/err" | tr '\n' ' ')"
+    write_record drill "$(now)	unreachable	$reason"
+    echo "Drill not run: $reason" >&2
     rm -rf "$tmp"; return 1
   fi
   cutoff=$(( $(now) - RECENT ))
   while IFS= read -r path; do
     [ -n "$path" ] || continue
+    notes=$((notes + 1))
     grep -qxF -- "$path" "$STATE/held" 2>/dev/null && continue
     t="$(stat -f %m "$PROJECTS/$path" 2>/dev/null || stat -c %Y "$PROJECTS/$path" 2>/dev/null)"
     [ -n "$t" ] && [ "$t" -gt "$cutoff" ] && continue
+    compared=$((compared + 1))
     if [ ! -f "$tmp/clone/$path" ]; then missing="$missing $path"
     elif ! cmp -s "$PROJECTS/$path" "$tmp/clone/$path"; then changed="$changed $path"; fi
   done < <(cd "$PROJECTS" && find . -mindepth 3 -path './*/memory/*' -type f ! -name .DS_Store | sed 's|^\./||' | awk -F/ '$2 == "memory"')
@@ -228,45 +301,62 @@ do_drill(){
     echo "Drill failed: $reason" >&2
     return 1
   fi
+  if [ "$notes" -gt 0 ] && [ "$compared" -eq 0 ]; then
+    echo "Drill had nothing to compare: every note changed in the last 15 minutes or is held back. No pass is recorded."
+    return 0
+  fi
   write_record drill "$(now)	passed	-"
-  echo "Drill passed: the private repository holds every note on this Mac."
+  write_record drill-ok "$(now)"
+  echo "Drill passed: the private repository holds every note on this Mac ($compared compared)."
 }
 
-waketime(){
-  if [ -n "${MEMORY_BACKUP_WAKETIME:-}" ]; then printf '%s' "$MEMORY_BACKUP_WAKETIME"; return; fi
-  sysctl -n kern.waketime 2>/dev/null | sed -n 's/.*sec = \([0-9]*\).*/\1/p'
+do_drill_if_due(){
+  local ok; ok="$(cat "$STATE/drill-ok" 2>/dev/null)"
+  is_number "$ok" && [ $(( $(now) - ok )) -lt "$DRILL_EVERY" ] && return 0
+  do_drill
+}
+
+# When this Mac last started running: the later of its last wake and its boot, since a Mac that
+# has never slept reports no wake.
+started(){
+  local w b
+  w="${MEMORY_BACKUP_WAKETIME-$(sysctl -n kern.waketime 2>/dev/null | sed -n 's/.*sec = \([0-9]*\).*/\1/p')}"
+  b="${MEMORY_BACKUP_BOOTTIME-$(sysctl -n kern.boottime 2>/dev/null | sed -n 's/.*sec = \([0-9]*\).*/\1/p')}"
+  is_number "$w" || w=0; is_number "$b" || b=0
+  if [ "$w" -gt "$b" ]; then printf '%s' "$w"; else printf '%s' "$b"; fi
 }
 
 # Records in claude-sync's stuck format: kind TAB count TAB first TAB sentence.
 do_stuck_records(){
-  local n when outcome reason ok wake held drill_when drill_outcome drill_reason
+  local n when outcome reason count first ok held drill_when drill_outcome drill_reason since last
   n="$(now)"
   if ! is_set_up; then
-    printf 'memory-backup-not-set-up\t-\t-\t%s\n' "the memory notes on this Mac are not backed up anywhere, so losing this Mac loses them. Make a private GitHub repository for them, then run: claude-sync memory-backup-setup <its clone url>"
+    printf 'memory-backup-not-set-up\t-\t-\t%s\n' "the memory notes on this Mac are not backed up anywhere, so losing this Mac loses them. Make a private GitHub repository for them, then run: claude-sync memory-backup-setup <its clone url> (on a new Mac, the repository the old one used brings its notes back)"
     return 0
   fi
   if [ -s "$STATE/held" ]; then
     held="$(tr '\n' ' ' < "$STATE/held" | sed 's/ $//')"
     printf 'memory-backup-key-held\t%s\t-\t%s\n' "$(grep -c . "$STATE/held")" "the memory backup is holding back note(s) that look like they hold a password or key, so they are not backed up: $held. Take the secret out of each note (it belongs in 1Password), and the next backup within 5 minutes sends it."
   fi
-  if [ -f "$STATE/last-run" ]; then
-    IFS=$'\t' read -r when outcome reason < "$STATE/last-run" 2>/dev/null || true
-    if [ "$outcome" = failed ] && ! { [ -s "$STATE/held" ] && case "$reason" in "held back "*) true ;; *) false ;; esac; }; then
-      printf 'memory-backup-failed\t1\t%s\t%s\n' "${when:--}" "the last memory backup failed: ${reason:-it gave no reason}. It tries again every 5 minutes; to run it now: claude-sync memory-backup"
-    fi
+  [ -f "$STATE/last-run" ] && IFS=$'\t' read -r when outcome reason count first < "$STATE/last-run" || true
+  if [ "${outcome:-}" = failed ] && is_number "${count:-}" && [ "$count" -ge "$FAIL_AFTER" ]; then
+    printf 'memory-backup-failed\t%s\t%s\t%s\n' "$count" "${first:--}" "the last $count memory backups failed in a row: ${reason:-it gave no reason}. It tries again every 5 minutes; to run it now: claude-sync memory-backup"
   fi
   ok="$(cat "$STATE/last-ok" 2>/dev/null)"
-  case "$ok" in ''|*[!0-9]*) ok="$(stat -f %m "$CHECKOUT" 2>/dev/null || stat -c %Y "$CHECKOUT" 2>/dev/null)" ;; esac
-  wake="$(waketime)"; case "$wake" in ''|*[!0-9]*) wake=0 ;; esac
-  if [ -n "$ok" ] && [ $(( n - ok )) -ge "$OVERDUE" ] && [ $(( n - wake )) -ge "$WAKE_GRACE" ]; then
-    printf 'memory-backup-overdue\t-\t%s\t%s\n' "$ok" "no memory backup has finished in $(( (n - ok) / 3600 )) hour(s) although it runs every 5 minutes, so notes written since are not backed up. Its output is in ~/.claude-sync.log; to run it now: claude-sync memory-backup"
+  is_number "$ok" || ok="$(cat "$STATE/set-up" 2>/dev/null)"
+  if is_number "$ok" && [ $(( n - ok )) -ge "$OVERDUE" ] && [ $(( n - $(started) )) -ge "$WAKE_GRACE" ]; then
+    last=""; [ "${outcome:-}" = failed ] && last=" The last pass said: ${reason:-nothing}."
+    printf 'memory-backup-overdue\t-\t%s\t%s\n' "$ok" "no memory backup has finished in $(( (n - ok) / 3600 )) hour(s) although it runs every 5 minutes, so notes written since are not backed up.$last To run it now: claude-sync memory-backup"
   fi
-  if [ -f "$STATE/drill" ]; then
-    IFS=$'\t' read -r drill_when drill_outcome drill_reason < "$STATE/drill" 2>/dev/null || true
-    if [ "$drill_outcome" = failed ]; then
-      printf 'memory-drill-failed\t1\t%s\t%s\n' "${drill_when:--}" "the weekly memory restore drill failed, so the backup cannot be trusted to bring every note back: ${drill_reason:-it gave no reason}. To run it again: claude-sync memory-drill"
-    elif case "$drill_when" in ''|*[!0-9]*) false ;; *) [ $(( n - drill_when )) -ge "$DRILL_OVERDUE" ] ;; esac; then
-      printf 'memory-drill-overdue\t-\t%s\t%s\n' "$drill_when" "the weekly memory restore drill last ran more than 8 days ago. To run it now: claude-sync memory-drill"
+  [ -f "$STATE/drill" ] && IFS=$'\t' read -r drill_when drill_outcome drill_reason < "$STATE/drill" || true
+  if [ "${drill_outcome:-}" = failed ]; then
+    printf 'memory-drill-failed\t1\t%s\t%s\n' "${drill_when:--}" "the memory restore drill failed, so the backup cannot be trusted to bring every note back: ${drill_reason:-it gave no reason}. To run it again: claude-sync memory-drill"
+  else
+    since="$(cat "$STATE/drill-ok" 2>/dev/null)"
+    is_number "$since" || since="$(cat "$STATE/set-up" 2>/dev/null)"
+    if is_number "$since" && [ $(( n - since )) -ge "$DRILL_OVERDUE" ]; then
+      last=""; [ "${drill_outcome:-}" = unreachable ] && last=" The last try said: ${drill_reason:-nothing}."
+      printf 'memory-drill-overdue\t-\t%s\t%s\n' "$since" "no memory restore drill has passed in $(( (n - since) / 86400 )) days, so nothing has checked lately that the backup brings every note back.$last To run it now: claude-sync memory-drill"
     fi
   fi
   return 0
@@ -275,7 +365,7 @@ do_stuck_records(){
 do_status(){
   if ! is_set_up; then echo "memory backup: not set up, so this Mac's memory notes are backed up nowhere. Set it up with: claude-sync memory-backup-setup <private repository url>"; return 0; fi
   local when outcome reason ok drill
-  IFS=$'\t' read -r when outcome reason < "$STATE/last-run" 2>/dev/null || true
+  [ -f "$STATE/last-run" ] && IFS=$'\t' read -r when outcome reason < "$STATE/last-run" || true
   ok="$(cat "$STATE/last-ok" 2>/dev/null)"
   drill="$(cut -f1,2 "$STATE/drill" 2>/dev/null | tr '\t' ' ')"
   echo "memory backup: to $(git --git-dir="$CHECKOUT" remote get-url origin 2>/dev/null), last pass ${outcome:-not run yet}${reason:+ ($reason)}, last confirmed $( [ -n "$ok" ] && echo "$(( ($(date +%s) - ok) / 60 )) minute(s) ago" || echo never ), drill ${drill:-not run yet}"
@@ -286,7 +376,8 @@ case "${1:-}" in
   backup)        do_backup ;;
   restore)       do_restore "${2:-}" ;;
   drill)         do_drill ;;
+  drill-if-due)  do_drill_if_due ;;
   stuck-records) do_stuck_records ;;
   status)        do_status ;;
-  *) echo "usage: memory-backup.sh setup <url> | backup | restore <url> | drill | stuck-records | status" >&2; exit 2 ;;
+  *) echo "usage: memory-backup.sh setup <url> | backup | restore <url> | drill | drill-if-due | stuck-records | status" >&2; exit 2 ;;
 esac
