@@ -15,7 +15,8 @@ This file builds those calls from parts, so a way nobody thought to write a row 
 
 A call may also hand no shell anything and type the guarded command behind a word the shell reads
 past to reach it (WORDS_IN_FRONT, claude-config#4526): `builtin command`, zsh's `noglob` and
-`nocorrect`. Those are asked the same two questions.
+`nocorrect`. Or type it behind or inside one of zsh's forms that run it (FORMS_IN_FRONT,
+claude-config#4597): coproc, and repeat with its count. Those are asked the same two questions.
 
 Two questions are asked of each call, and they never share an answer (L58):
 
@@ -123,9 +124,21 @@ FEEDERS = (
 # itself. `command -p` is left out because it looks the program up on the system's own path, past
 # every stand in, and `-` because a shell handed a -c text that begins with it reads an option.
 WORDS_IN_FRONT = ("builtin command", "noglob", "nocorrect", "noglob command", "nocorrect noglob", "builtin noglob")
+# zsh's forms that run the command typed behind or inside them (claude-config#4597), which bash
+# 3.2 runs none of. coproc starts the command beside the shell, so the call waits for it: without
+# the wait the shell is gone, and the stand in killed with its group, before it writes its line.
+# `repeat 0` is left out because no shell runs the command behind it, and a call no shell ran
+# asks nothing of a gate; a gate's own rows hold that the count is not read. The head of a short
+# loop or test is held by each gate's own rows and joins these calls with claude-config#4663.
+FORMS_IN_FRONT = (
+    ("coproc", "coproc @P@; wait"),
+    ("repeat", "repeat 1 @P@"),
+    ("repeat-braces", "repeat 2 { @P@ }"),
+    ("repeat-noglob", "repeat 1 noglob @P@"),
+)
 # Calls with no shell named in them: the shell running the call is the one handed the commands,
-# but for the typed-behind-* calls made from WORDS_IN_FRONT, which hand no shell anything and type
-# the guarded command on the line itself.
+# but for the typed-behind-* calls made from WORDS_IN_FRONT and FORMS_IN_FRONT, which hand no
+# shell anything and type the guarded command on the line itself.
 SPECIALS = (
     ("eval", "eval", "eval '@P@'"),
     ("builtin-eval", "builtin", "builtin eval '@P@'"),
@@ -139,7 +152,8 @@ SPECIALS = (
     ("dot-dev-stdin-here-string", "here string", ". /dev/stdin <<< '@P@'"),
     ("source-dev-stdin-heredoc", "heredoc", "source /dev/stdin <<'EOF'\n@P@\nEOF"),
     ("echo-pipe-source-dev-stdin", "echo", "echo '@P@' | source /dev/stdin"),
-) + tuple(("typed-behind-" + words.replace(" ", "-"), "a word in front", words + " @P@") for words in WORDS_IN_FRONT)
+) + tuple(("typed-behind-" + words.replace(" ", "-"), "a word in front", words + " @P@") for words in WORDS_IN_FRONT
+          ) + tuple(("typed-behind-" + key, "a zsh form in front", form) for key, form in FORMS_IN_FRONT)
 # The feeders every launch is asked behind at each gate (cover): one that feeds the shell's input,
 # the one a gate already reads, and the two whose text is made as the line runs, piped to the
 # shell or written to the file it runs, which a gate answers by another path than a text it

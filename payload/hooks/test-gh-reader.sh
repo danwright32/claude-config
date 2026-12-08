@@ -106,9 +106,55 @@ check_eq "#4526 asked for as names, builtin is the command's name" "" "$(named '
 check_eq "#4526 asked for as names, command is still passed over, as it always was" "$G|push||" "$(named "command $G push")"
 check_eq "#4526 asked for as names, a cd behind builtin moves none" "|builtin cd /x ;| $G push;" "$(printf '%s' "builtin cd /x && $G push" | python3 -B "$SW" --modifiers=name commands | tr '\037\036' '|;')"
 printf 'ls' | python3 -B "$SW" --modifiers=name tool >/dev/null; check_eq "#4526 the asking is taken off the arguments, so the mode still answers with exit 0" "0" "$?"
-# A caller that has coproc passed over has the modifiers passed over whatever else it asks.
-check_eq "#4526 the merge gates' asking still passes a modifier over" "gh|pr|merge|7" "$(printf 'coproc noglob gh pr merge 7' | python3 -B "$SW" --coproc=past tool | tr '\035\037' '|,')"
+# A caller that says coproc is passed over has the modifiers passed over whatever else it asks.
+check_eq "#4526 coproc said to be passed over still passes a modifier over" "gh|pr|merge|7" "$(printf 'coproc noglob gh pr merge 7' | python3 -B "$SW" --coproc=past tool | tr '\035\037' '|,')"
 check_eq "#4526 and does with both askings given" "gh|pr|merge|7" "$(printf 'coproc noglob gh pr merge 7' | python3 -B "$SW" --coproc=past --modifiers=name tool | tr '\035\037' '|,')"
+
+# --- zsh's forms that run the command behind them (claude-config#4597) ----------------------------
+# zsh starts the command behind coproc beside the shell, runs the one behind `repeat` and its
+# count, and runs the one behind the head of a short loop or a short test. Read as the command's
+# name, coproc, repeat, for and if each hid the command behind it from every gate but the merge
+# gates. The count is not read, so a command behind `repeat 0` is judged as one that runs.
+check_eq "#4597 coproc in front of git" "$G|push||--force,origin,main" "$(reading "coproc $G push --force origin main")"
+check_eq "#4597 a group behind coproc" "$G|push||--force,}" "$(reading "coproc { $G push --force }")"
+check_eq "#4597 a named coprocess, whose name is no word of the command" "$G|push||--force;,}" "$(reading "coproc P { $G push --force; }")"
+check_eq "#4597 repeat and its count in front of git" "$G|push||--force,origin,main" "$(reading "repeat 1 $G push --force origin main")"
+check_eq "#4597 repeat 0 in front of git, whose count is not read" "$G|push||--force" "$(reading "repeat 0 $G push --force")"
+check_eq "#4597 a count the shell works out" "$G|push||--force" "$(reading "repeat \$n $G push --force")"
+check_eq "#4597 a count written as an arithmetic, blanks and all" "$G|push||--force" "$(reading "repeat \$(( 1 + 1 )) $G push --force")"
+check_eq "#4597 repeat stacked on repeat" "gh|pr|merge|7" "$(reading 'repeat 1 repeat 2 gh pr merge 7')"
+check_eq "#4597 repeat, then a modifier" "$G|push||--force" "$(reading "repeat 1 noglob $G push --force")"
+check_eq "#4597 a quoted repeat, read with its quotes off" "gh|pr|merge|7" "$(reading '"repeat" 1 gh pr merge 7')"
+check_eq "#4597 the head of a short for" "$G|push||--force" "$(reading "for x (1) $G push --force")"
+check_eq "#4597 the head of a short for written with arithmetic" "gh|pr|merge|7" "$(reading 'for ((i=0;i<1;i++)) gh pr merge 7')"
+check_eq "#4597 a short test in front of the command it guards" "gh|pr|merge|7" "$(reading 'if [[ -n x ]] gh pr merge 7')"
+check_eq "#4597 an arithmetic test in front of the command it guards" "gh|pr|merge|7" "$(reading 'if (( 1 )) gh pr merge 7')"
+check_eq "#4597 coproc, then a runner with a setting" "$G|commit||-m,x" "$(reading "coproc env A=1 $G commit -m x")"
+check_eq "#4597 a setting, then repeat" "$G|commit||-m,x" "$(reading "A=1 repeat 1 $G commit -m x")"
+check_eq "#4597 a reserved word, then repeat" "gh|pr|create|" "$(reading 'then repeat 1 gh pr create')"
+check_eq "#4597 coproc in front of rtk's own subcommand" "rtk|init||-g" "$(reading 'coproc rtk init -g')"
+check_eq "#4597 control: coproc in front of another program runs no gh" "" "$(reading 'coproc ls gh pr create')"
+check_eq "#4597 control: repeat in front of another program runs no gh" "" "$(reading 'repeat 3 echo gh pr create')"
+check_eq "#4597 control: a short for in front of another program runs no gh" "" "$(reading 'for x (1) echo gh pr create')"
+check_eq "#4597 control: repeat as an argument is passed over by nothing" "" "$(reading 'echo repeat 3 gh pr create')"
+check_eq "#4597 control: coproc as an argument is passed over by nothing" "" "$(reading 'echo coproc gh pr create')"
+check_eq "#4597 control: repeat and its count with nothing behind them run neither" "" "$(reading 'repeat 3')"
+check_eq "#4597 control: coproc with nothing behind it runs neither" "" "$(reading 'coproc')"
+# The braces of a group are read as zsh reads them, so the command inside is one of its own.
+check_eq "#4597 a group in braces behind repeat is a command of its own" "|repeat 2 ;|{ $G push --force ;|};" "$(where "repeat 2 { $G push --force }")"
+check_eq "#4597 a group in braces behind a short for is a command of its own" "|for x (1 2) ;|{ $G push --force ;|};" "$(where "for x (1 2) { $G push --force }")"
+# A cd behind repeat or a short loop's head runs in the shell itself and moves the commands after
+# it; a cd behind coproc runs in a shell of its own and moves none.
+check_eq "#4597 a cd behind repeat moves the commands after it" "|repeat 1 cd /x ;/x| $G push;" "$(where "repeat 1 cd /x && $G push")"
+check_eq "#4597 a cd behind coproc moves none" "|coproc cd /x ;| $G push;" "$(where "coproc cd /x && $G push")"
+# A caller that judges these words itself is answered with them as the command's name, by the
+# asking it already makes for the modifiers.
+check_eq "#4597 asked for as names, coproc is the command's name" "" "$(named "coproc $G push --force")"
+check_eq "#4597 asked for as names, repeat is the command's name" "" "$(named "repeat 1 $G push --force")"
+check_eq "#4597 asked for as names, a short for's head is the command's name" "" "$(named "for x (1) $G push --force")"
+check_eq "#4597 asked for as names, the braces of a group open no command" "|repeat 2 { $G push --force };" "$(printf '%s' "repeat 2 { $G push --force }" | python3 -B "$SW" --modifiers=name commands | tr '\037\036' '|;')"
+check_eq "#4597 coproc alone asked for as a name leaves the modifiers passed over" "$G|push||--force" "$(printf '%s' "noglob $G push --force" | python3 -B "$SW" --coproc=name tool | tr '\035\037' '|,')"
+check_eq "#4597 and reads coproc as the name" "" "$(printf '%s' "coproc $G push --force" | python3 -B "$SW" --coproc=name tool | tr '\035\037' '|,')"
 # --- rtk's own subcommand, where rtk runs no other program (claude-config#1468) -------------------
 # rtk is read as a runner in front of gh and git (`rtk git push` is git push), so a command whose
 # rtk runs a subcommand of its own, `rtk init`, used to read as a command named init. The reading

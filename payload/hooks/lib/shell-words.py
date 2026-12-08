@@ -299,18 +299,21 @@ def split(s, limit=None):
 # of a word; inside quotes each is text. One read where the shell runs none (an escaped <, a test's
 # comparison) only gives a command more than are there, the direction a gate needs.
 RESERVED = {"!", "{", "if", "then", "else", "elif", "do", "while", "until", "time"}
-# coproc starts the command after it beside the shell, in a shell of its own. A caller that asks
-# has it passed over to reach that command's name, as the words above are: the merge gates' reader
-# (lib/merge-target.sh), to which `coproc gh pr merge 7` was a command named coproc
-# (claude-config#3772). Every other caller reads coproc as the command's name: the Slack drafts
-# gate refuses it as a program it does not know, and passing it over there would change what that
-# gate decides. A cd behind coproc moves no later command either way.
-# A caller asks in its own call, never through the environment: with --coproc=past as the first
-# argument when this file is run (--coproc=name says the other reading out loud; either is taken
-# off the arguments here, as is --modifiers=name, which the comment on ZSH_MODIFIERS below
-# explains), or by setting COPROC_PAST = True on the module before its code runs
-# when it is loaded. A variable would reach every program that loads this file from whatever a
-# session's environment held, and a cached judgement is keyed on none it does not know.
+# coproc starts the command after it beside the shell, in a shell of its own. Every caller has it
+# passed over to reach that command's name, as the words above are, with `repeat` and its count
+# and zsh's short forms (ZSH_PAST, claude-config#4597): read as a command named coproc, repeat or
+# for, the command behind it was judged by no gate that asks for a command by its name. A cd
+# behind coproc moves no later command either way.
+# A caller that judges these words itself asks for them as the command's name. The Slack drafts
+# gate does, by the asking it makes for the modifiers (the comment on ZSH_MODIFIERS below): it
+# judges what stands behind them with its own code (claude-config#4049).
+# A caller asks in its own call, never through the environment: with --coproc=name as the first
+# argument when this file is run (--coproc=past says the reading every caller gets out loud, and
+# holds whatever else is asked; either is taken off the arguments here, as is --modifiers=name),
+# or by setting COPROC_PAST = False on the module before its code runs when it is loaded
+# (COPROC_PAST = True is --coproc=past). A variable would reach every program that loads this
+# file from whatever a session's environment held, and a cached judgement is keyed on none it
+# does not know.
 # bash reads one word between coproc and a compound command as the coprocess's name
 # (`coproc P { git push; }`), so that word is passed over too: the text from the name up to what
 # opens the compound. Before a simple command the word is the command's own name.
@@ -318,7 +321,9 @@ STAYS_IN_SHELL = frozenset(RESERVED)
 _ASKED = set()
 while __name__ == "__main__" and sys.argv[1:2] and sys.argv[1] in ("--coproc=past", "--coproc=name", "--modifiers=name"):
     _ASKED.add(sys.argv.pop(1))
-if "--coproc=past" in _ASKED or globals().get("COPROC_PAST") is True:
+_MODIFIERS_NAMED = "--modifiers=name" in _ASKED or globals().get("MODIFIERS_NAME") is True
+_COPROC_NAMED = "--coproc=name" in _ASKED or globals().get("COPROC_PAST") is False or _MODIFIERS_NAMED
+if "--coproc=past" in _ASKED or globals().get("COPROC_PAST") is True or not _COPROC_NAMED:
     RESERVED.add("coproc")
 # zsh's precommand modifiers (zshmisc, "Precommand Modifiers"). Each runs the command after it,
 # and a session's commands run in zsh, so a reading that stops at one of these words takes the
@@ -333,8 +338,9 @@ if "--coproc=past" in _ASKED or globals().get("COPROC_PAST") is True:
 # arguments when this file is run, or MODIFIERS_NAME = True on the module before its code runs.
 # The Slack drafts gate asks: it refuses a program it does not know, so passing a word over there
 # would let through what it refuses today, and its own reading of these words is
-# claude-config#4049. A caller that asks for coproc to be passed over has the modifiers passed
-# over whatever else it asks, with zsh's short forms (ZSH_PAST, claude-config#3772).
+# claude-config#4049. A caller that asks for the modifiers as names is answered with coproc,
+# repeat and zsh's short forms as names too, because reading those needs the modifiers passed
+# over; one told that coproc is passed over has the modifiers passed over whatever else it asks.
 # ZSH_IN_SHELL names the modifiers that leave the command after them running in the shell itself,
 # so a cd behind one moves the commands after it, and a cd behind any other moves none. Its words
 # are written out because the tuple's order means nothing, and each must also be in
@@ -343,7 +349,7 @@ if "--coproc=past" in _ASKED or globals().get("COPROC_PAST") is True:
 ZSH_MODIFIERS = ("-", "builtin", "nocorrect", "noglob", "command", "exec")
 ZSH_IN_SHELL = frozenset(("-", "builtin", "nocorrect", "noglob"))
 ZSH_PAST = "coproc" in RESERVED
-MODIFIERS_PAST = ZSH_PAST or not ("--modifiers=name" in _ASKED or globals().get("MODIFIERS_NAME") is True)
+MODIFIERS_PAST = ZSH_PAST or not _MODIFIERS_NAMED
 COPROC_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\s+(?=[{(]|\[\[|(?:if|while|until|for|case|select)(?:\s|$))")
 
 

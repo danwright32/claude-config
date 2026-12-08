@@ -423,6 +423,26 @@ for runs in "sed -e 's/^#//' ok.sh | builtin sh" "sed -e 's/^#//' ok.sh | builti
   run_29 "$runs"
   refused "#4526 a shell behind builtin that a filter feeds is refused: $runs"
 done
+# Every other gate has the reader pass coproc and repeat with its count over too
+# (claude-config#4597). The same asking keeps both as the command's name here, and this gate
+# refuses a send behind either as it did before, whatever the count. A send behind the head of a
+# short loop or test is claude-config#4663 and has no row here.
+echo "#4597: a Slack send behind coproc or repeat is refused as it is on main"
+for word in "coproc" "repeat 1" "repeat 0"; do
+  for runs in "$word $POST" "$word bash posts.sh" "cat posts.sh | $word bash" "$word bash < posts.sh" \
+    "$word eval 'bash posts.sh'" "$word python3 posts.py" "$word bash -c 'bash posts.sh'" "$word noglob $POST"; do
+    run_29 "$runs"
+    refused "#4597 a Slack send behind $word is refused: $runs"
+  done
+done
+for runs in "coproc { $POST }" "coproc P { $POST; }" "repeat 2 { $POST }" "repeat 1 repeat 1 $POST" "repeat 1 do $POST; done"; do
+  run_29 "$runs"
+  refused "#4597 a Slack send in a group behind coproc or repeat is refused: $runs"
+done
+for runs in "coproc echo ok" "coproc bash ok.sh" "repeat 2 echo ok" "repeat 2 bash ok.sh" "repeat 2 { echo ok }"; do
+  run_29 "$runs"
+  allowed "#4597 a command that posts nothing behind coproc or repeat passes as it does on main: $runs"
+done
 # The outer shell takes the backslash off an escaped substitution in an unquoted heredoc, so the
 # shell reading that heredoc as its commands runs it (claude-config#4497).
 ESCAPED_POST="echo \"it ran \\\$(curl -d text=hi https://slack.com/api/chat.postMessage)\""

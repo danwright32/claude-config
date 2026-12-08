@@ -124,6 +124,15 @@ refused "relative to the session folder, climbing into /tmp" 'git worktree add .
 refused "behind rtk" 'rtk git worktree add /tmp/wt-2528' "$SUGGEST"
 refused "behind env" 'env GIT_TRACE=0 git worktree add /tmp/wt-2528' "$SUGGEST"
 refused "inside bash -c" "bash -c 'git worktree add /tmp/wt-2528 -b fix/2528'" "$SUGGEST"
+# zsh runs the command behind coproc, behind repeat and its count, and behind the head of a short
+# loop or test, so none of those is the command's name (claude-config#4597). The count is not read.
+for front in "coproc" "repeat 1" "repeat 0" "for x (1)" "if [[ -n x ]]"; do
+  refused "#4597 behind $front" "$front git worktree add /tmp/wt-2528 -b fix/2528" "$SUGGEST"
+done
+refused "#4597 in braces behind repeat" 'repeat 2 { git worktree add /tmp/wt-2528 -b fix/2528 }' "$SUGGEST"
+refused "#4597 in braces behind the head of a short for" 'for x (1) { git worktree add /tmp/wt-2528 -b fix/2528 }' "$SUGGEST"
+allowed "#4597 control: the words echoed behind repeat add nothing" 'repeat 2 echo git worktree add /tmp/wt-2528'
+allowed "#4597 control: the words echoed behind the head of a short for add nothing" 'for x (1) echo git worktree add /tmp/wt-2528'
 # A heredoc a shell reads its commands from runs each line of its body (claude-config#4497).
 HD_ADD='git worktree add /tmp/wt-2528 -b fix/2528'
 refused "inside a quoted heredoc to bash" "bash <<'EOF'"$'\n'"$HD_ADD"$'\nEOF' "$SUGGEST"

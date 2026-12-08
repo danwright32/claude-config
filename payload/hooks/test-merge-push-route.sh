@@ -857,9 +857,10 @@ nomerge "$FEAT" 'coproc git push origin feature' "a branch pushed to its own nam
 nomerge "$FEAT" 'coproc P { git status; }' "a named coproc that only reads"
 nomerge "$FEAT" 'coproc gh pr view 7' "a coproc that only reads a pull request"
 lands "$FEAT" "coproc cd $OWN; git push origin HEAD:main" 'the default branch' "a branch pushed to main after a coproc that changes folder to a checkout of main"
-# The reader itself, asked as lib/merge-target.sh asks it: a cd behind coproc is no cd, so the
-# commands after it are read in the folder they run in, and the name between coproc and a compound
-# is no word of the command.
+# The reader itself: a cd behind coproc is no cd, so the commands after it are read in the folder
+# they run in, and the name between coproc and a compound is no word of the command. Asked for
+# nothing it reads so for every caller (claude-config#4597), and a caller that judges coproc
+# itself asks for it as the command's name.
 cat > "$WORK/coproc-words.py" <<'PY'
 import importlib.util, sys
 sys.dont_write_bytecode = True
@@ -867,27 +868,36 @@ spec = importlib.util.spec_from_file_location("shell_words", sys.argv[1])
 sw = importlib.util.module_from_spec(spec)
 if sys.argv[2] == "past":
     sw.COPROC_PAST = True
+if sys.argv[2] == "name":
+    sw.COPROC_PAST = False
 spec.loader.exec_module(sw)
 print(sw.cd_target("coproc cd /x"), sw.cd_target("then cd /x"), sw.command_words("coproc P { git push")[:2], sw.command_words("coproc ls"))
 PY
 out="$(python3 "$WORK/coproc-words.py" "$HOOK_DIR/lib/shell-words.py" past 2>&1)"
-if [ "$out" = "None /x ['git', 'push'] ['ls']" ]; then pass; else fail "the reader, asked to pass coproc over, did not read a cd behind it as no cd and the words behind its name: $out"; fi
+if [ "$out" = "None /x ['git', 'push'] ['ls']" ]; then pass; else fail "the reader, told to pass coproc over, did not read a cd behind it as no cd and the words behind its name: $out"; fi
+out="$(python3 "$WORK/coproc-words.py" "$HOOK_DIR/lib/shell-words.py" nothing 2>&1)"
+if [ "$out" = "None /x ['git', 'push'] ['ls']" ]; then pass; else fail "#4597 the reader, asked for nothing, did not pass coproc over: $out"; fi
 out="$(python3 "$WORK/coproc-words.py" "$HOOK_DIR/lib/shell-words.py" name 2>&1)"
-if [ "$out" = "None /x ['coproc', 'P'] ['coproc', 'ls']" ]; then pass; else fail "the reader, not asked to pass coproc over, did not read coproc as the command's own name: $out"; fi
+if [ "$out" = "None /x ['coproc', 'P'] ['coproc', 'ls']" ]; then pass; else fail "the reader, asked for coproc as a name, did not read coproc as the command's own name: $out"; fi
 # Only a caller can ask, never the environment: a variable a session carried would change what
 # every other program that loads the reader decides, and no cached answer is keyed on it.
-out="$(SHELL_WORDS_PAST_COPROC=1 COPROC_PAST=1 python3 "$WORK/coproc-words.py" "$HOOK_DIR/lib/shell-words.py" name 2>&1)"
-if [ "$out" = "None /x ['coproc', 'P'] ['coproc', 'ls']" ]; then pass; else fail "the reader passed coproc over for a variable in the environment: $out"; fi
+out="$(SHELL_WORDS_COPROC=name COPROC_PAST=0 MODIFIERS_NAME=1 python3 "$WORK/coproc-words.py" "$HOOK_DIR/lib/shell-words.py" nothing 2>&1)"
+if [ "$out" = "None /x ['git', 'push'] ['ls']" ]; then pass; else fail "the reader read coproc as a name for a variable in the environment: $out"; fi
 # Run as a program, the reader is asked by its first argument, which is no word of the mode.
 out="$(printf '%s' 'coproc ls' | python3 "$HOOK_DIR/lib/shell-words.py" --coproc=past words 2>&1 | tr '\037' ' ')"
 if [ "$out" = "ls" ]; then pass; else fail "the reader run with --coproc=past did not pass coproc over: $out"; fi
 out="$(printf '%s' 'coproc ls' | python3 "$HOOK_DIR/lib/shell-words.py" --coproc=name words 2>&1 | tr '\037' ' ')"
 if [ "$out" = "coproc ls" ]; then pass; else fail "the reader run with --coproc=name did not read coproc as the command's name: $out"; fi
-out="$(printf '%s' 'coproc ls' | SHELL_WORDS_PAST_COPROC=1 python3 "$HOOK_DIR/lib/shell-words.py" words 2>&1 | tr '\037' ' ')"
-if [ "$out" = "coproc ls" ]; then pass; else fail "the reader run with no argument passed coproc over for a variable in the environment: $out"; fi
-# The shell side is asked by the library that loads, never by the environment either: a hook that
-# loads lib/push-scope.sh alone reads coproc as the command's name whatever the session carries.
-out="$(PS_WORDS_COPROC=--coproc=past bash -c '. "$1" || exit 1; if ps_runs_git "coproc git push origin main" push; then echo past; else echo name; fi' _ "$HOOK_DIR/lib/push-scope.sh" 2>&1)"
-if [ "$out" = name ]; then pass; else fail "lib/push-scope.sh, loaded alone, took its asking about coproc from the environment: $out"; fi
+out="$(printf '%s' 'coproc ls' | COPROC_PAST=0 python3 "$HOOK_DIR/lib/shell-words.py" words 2>&1 | tr '\037' ' ')"
+if [ "$out" = "ls" ]; then pass; else fail "#4597 the reader run with no argument did not pass coproc over, or took a name asking from the environment: $out"; fi
+# The shell side asks for nothing either, so a hook that loads lib/push-scope.sh alone, as the
+# gates that judge a push do, reads the push behind coproc, behind repeat and behind the head of a
+# short loop, whatever the session carries (claude-config#4597).
+for behind in "coproc git push origin main" "repeat 2 git push origin main" "for x (1) git push origin main"; do
+  out="$(PS_WORDS_COPROC=--coproc=name bash -c '. "$1" || exit 1; if ps_runs_git "$2" push; then echo push; else echo none; fi' _ "$HOOK_DIR/lib/push-scope.sh" "$behind" 2>&1)"
+  if [ "$out" = push ]; then pass; else fail "#4597 lib/push-scope.sh, loaded alone, did not read the push in [$behind]: $out"; fi
+done
+out="$(bash -c '. "$1" || exit 1; if ps_runs_git "$2" push; then echo push; else echo none; fi' _ "$HOOK_DIR/lib/push-scope.sh" "coproc echo git push origin main" 2>&1)"
+if [ "$out" = none ]; then pass; else fail "#4597 lib/push-scope.sh read an echo behind coproc as a push: $out"; fi
 
 mpr_harness_result

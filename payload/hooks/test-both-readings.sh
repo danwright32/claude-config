@@ -445,8 +445,7 @@ mkdir -p "$T/lib-fails"
 cp -R "$DIR/lib/." "$T/lib-fails/"
 cat > "$T/lib-fails/shell-words.py" <<PYEND
 import os, sys
-# The mode stands behind the caller's word about coproc, which the reader takes off first.
-if [a for a in sys.argv[1:] if not a.startswith("--coproc=")][:1] == ["second"]:
+if sys.argv[1:2] == ["second"]:
     sys.exit(1)
 os.execv(sys.executable, [sys.executable, "$DIR/lib/shell-words.py"] + sys.argv[1:])
 PYEND
