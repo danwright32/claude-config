@@ -600,7 +600,11 @@ rebuild_locked(){
       echo "the push of the rebuilt history failed, and the repository's main is not the rebuilt commit, so it is as it was: ${out:0:300}" >&2; return 1
     fi
   fi
-  g update-ref HEAD "$commit" && g update-ref "$PUSHED_REF" "$commit"
+  if ! { g update-ref HEAD "$commit" && g update-ref "$PUSHED_REF" "$commit"; }; then
+    # The old history is kept on this Mac, unpruned, so nothing is lost while this is put right.
+    echo "the repository at $url now holds the rebuilt history ($commit), but git could not move this Mac's backup onto it, so passes here will fail until it does. Move it with: git --git-dir $CHECKOUT update-ref HEAD $commit && git --git-dir $CHECKOUT update-ref $PUSHED_REF $commit" >&2
+    return 1
+  fi
   # The old history's objects stay on disk until nothing names them and they are pruned.
   g for-each-ref --format='%(refname)' refs/remotes refs/original | while IFS= read -r r; do g update-ref -d "$r"; done
   g reflog expire --expire=now --all && g gc -q --prune=now \

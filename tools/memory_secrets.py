@@ -148,10 +148,12 @@ def load_gitleaks(report, root):
             items = json.load(f) or []
     except (OSError, ValueError) as e:
         raise Unreadable(f"could not read the gitleaks report {report}: {e}")
+    if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+        raise Unreadable(f"the gitleaks report {report} is not a list of findings")
     base = os.path.realpath(root) + os.sep
     found = {}
     for item in items:
-        path = os.path.realpath(item.get("File", ""))
+        path = os.path.realpath(str(item.get("File", "")))
         if not path.startswith(base) or not isinstance(item.get("StartLine"), int) or not item.get("Secret"):
             raise Unreadable(f"the gitleaks report names a finding it does not place: {item.get('File', '?')}")
         found.setdefault(path[len(base):], []).append(
@@ -297,6 +299,12 @@ def main(argv):
         found = list(findings(tree, projects, flagged))
     except Unreadable as e:
         print(str(e), file=sys.stderr)
+        return 2
+    except Exception as e:
+        # Exit 1 means a key was found, which an uncaught error would otherwise also exit with.
+        print(f"the {mode} stopped on an error, so the result is not known (a strip may have changed some"
+              f" notes; the rotate record lists every key it meant to take out): {type(e).__name__}: {e}",
+              file=sys.stderr)
         return 2
     if mode == "scan":
         for rel in sorted({f[0] for f in found}):

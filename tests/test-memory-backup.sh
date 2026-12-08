@@ -461,7 +461,7 @@ check "rebuild: refused while a note on disk holds a key ($out)" [ "$rc" -ne 0 ]
 check "rebuild: and says to strip first" has "$out" "memory-secrets-sweep --strip"
 check "rebuild: and leaves the repository as it was" [ "$(git --git-dir="$REMOTE20" rev-parse main)" = "$before" ]
 
-out="$(MEMORY_BACKUP_NOW=1796770000 mb20 sweep --strip 2>&1)"; rc=$?
+out="$(TZ=UTC MEMORY_BACKUP_NOW=1796770000 mb20 sweep --strip 2>&1)"; rc=$?
 check "strip: exits 0 ($out)" [ "$rc" -eq 0 ]
 check "strip: the value is gone from the note" lacks "$(cat "$H20/.claude/projects/-proj-a/memory/lone.md")" "$KEY1"
 check "strip: a placeholder dated from the clock stands in its place" has "$(cat "$H20/.claude/projects/-proj-a/memory/lone.md")" "<secret removed 2026-12-08>"

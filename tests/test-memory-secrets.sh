@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # tools/memory_secrets.py: the check the memory backup runs beside gitleaks for a key written in a
 # note without a word gitleaks looks for. A long random value is a key when the label nearest
-# before it on its line is a secret word, and passes when that label names an id, a hash or a
+# before it in its own sentence is a secret word, and passes when that label names an id, a hash or a
 # public value, or when it has no label at all. Every case below is a shape measured in real notes
 # on 2026-12-08. The values are made when the suite runs, so no key shaped text is in the file.
 set -uo pipefail
@@ -46,7 +46,7 @@ note hardcoded      "Hardcoded: \`$(hex 32 d)\`"
 note old-token      "The old token value \`$(hex 32 e)\` should be considered compromised"
 note pass-param     "Read it from worker/thing.txt (pass \`$(hex 32 f)\`)."
 note password       "password=$(mixed 28 g)"
-# A word calling something else public earlier on the line does not make this value public.
+# A word calling something else public earlier in the line, in another sentence, does not make this value public.
 note public-elsewhere "Checked: the page is still 200 (public). Creds saved at \`worker/creds.txt\` (pass \`$(hex 32 s)\`). More later"
 # Not secrets: an id label is nearer than any secret word, the value is public, or nothing labels it.
 note zone-id        "My CF API token can see the zone (id $(hex 32 h)) but not the rest"
@@ -139,6 +139,18 @@ check "gitleaks: a finding outside the copy it scanned exits 2 ($out)" [ "$rc" -
 printf 'not json' > "$G/report.json"
 out="$(python3 -I "$TOOL" report "$G/real" --gitleaks "$G/report.json" --gitleaks-root "$G/copy" 2>&1)"; rc=$?
 check "gitleaks: a report that is not JSON exits 2 ($out)" [ "$rc" -eq 2 ]
+printf '[1]' > "$G/report.json"
+out="$(python3 -I "$TOOL" report "$G/real" --gitleaks "$G/report.json" --gitleaks-root "$G/copy" 2>&1)"; rc=$?
+check "gitleaks: a report whose findings are not objects exits 2, not 1 ($out)" [ "$rc" -eq 2 ]
+check "gitleaks: and says so without a traceback" lacks "$out" "Traceback"
+# 1 is this tool's answer for a key found, so a failure to write a note must never end in it.
+RO="$WORK/readonly"; mkdir -p "$RO/-p/memory"
+printf 'token %s\n' "$(hex 32 r)" > "$RO/-p/memory/n.md"
+chmod 555 "$RO/-p/memory"
+out="$(python3 -I "$TOOL" strip "$RO" 2026-12-08 --projects 2>&1)"; rc=$?
+chmod 755 "$RO/-p/memory"
+check "strip: a note it cannot write exits 2, not 1 ($rc)" [ "$rc" -eq 2 ]
+check "strip: and says so without a traceback" lacks "$out" "Traceback"
 
 # A key ending its sentence is still a key; a value running on into a file name or a path is not one.
 E="$WORK/end"; mkdir -p "$E/-p/memory"
