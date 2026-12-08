@@ -5845,6 +5845,12 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge whether another writer moved a field by that field's own prior value, never the record's last modified time, which any write to any field moves.
 
 ## Security and privacy
+- **L895. A signature must also cover every field its verifier reads to decide how to verify, such
+  as the key id or the hash format, because a writer who can change that field turns an altered
+  record into one that merely cannot be checked.**
+  (new-agent-onboarding#1030, 2026-12-08)
+  NO CHECK: which fields steer verification differs per design, so only a reviewer reading the verifier can see it
+  SHORT: A signature must cover every field the verifier reads to pick how to verify (key id, format), or a relabel turns altered into cannot be checked.
 - **L889. Error text from a database, CRM or partner API can repeat the value it refused, so any
   alert, log or chat post that quotes it must treat it as personal data and post the error kind
   and record id, never the raw text.**
