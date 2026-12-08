@@ -83,7 +83,7 @@ import {
   LIMITS, SLEEP_START, blockTold, endEvery, overdueClaim, parkedWith, parkedWithUnsaved, stuckWhy, decideFailure, decideStop, driverPath, freshDriver, heldClaim, overnightRules, progressOf, readDriver, releaseTold, resumeDue, resumeWords, sendItselfAsk, startFailBecause, startPrompt, unstartedSaid,
   type ClaimReading, type DriverReading, type DriverRecord, type Note, type Release, type Unstarted, type UnsavedPark,
 } from './driver.ts'
-import { busyNow } from './busy.ts'
+import { busyNow, noteStartedMonitor } from './busy.ts'
 import { overnightData } from './overnightdata.ts'
 import { errorText, missingOf, skewNews } from './mod-kit/skew.ts'
 import { HOLD_MAX_MS, whileHeld } from './mod-kit/held.ts'
@@ -4037,7 +4037,7 @@ const refusedHere = new Map<string, Map<number, string>>()
 
 // One Stop of an enrolled session: a block keeping it working, or null to let it stop.
 // backgroundTasks is Claude Code's list of the session's work in flight sent with the stop, from which
-// a running Monitor is work (#2897).
+// a running Monitor this session started is work (#2897, #4580).
 const driveStop = ($: EngineInterface, backgroundTasks?: unknown): Promise<{ block: string } | null | 'not-driven'> =>
   oneAtATime(async () => {
     const en = await enrolledNow($)
@@ -6831,6 +6831,8 @@ export const register: Register = on => {
       if (ownMorningPicker && answered !== undefined) ownMorningPicker[answered ? 'answered' : 'unanswered']++
       // The morning picker asked after the morning turn (the read back of its page, a row asked again) is that morning's too.
       if (ownMorning && !ownMorningPicker && pickerAnswered(r) !== undefined) await noteMorningCount($, morningIo($), morningGeneration, 1)
+      // A Monitor the session's own call started is the only kind a sleeping session rests on (#4580).
+      if (tool === 'Monitor' && input.agentId === undefined && !r.deny) await noteStartedMonitor($, r)
       if (mayOpen && !r.deny) await noteOpened($, raw, r)
       if (filing && !r.deny) await noteProposalFiled($, filing.dir, r)
       // A morning picker of proposals Dan answered: what he left is declined (#1389).
