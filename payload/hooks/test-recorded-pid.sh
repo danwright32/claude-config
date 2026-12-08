@@ -64,6 +64,31 @@ eq "#1909 nor one that is not a number" 1 "$(young "12x" "$now")"
 # kill -0 0 signals this process's own group and succeeds, so 0 would read as running.
 eq "#1909 and 0, which kill -0 answers for the whole process group, is not a process" 1 "$(young 0 "$now")"
 
+# A process the shell may not signal (under a sandbox that refuses signals, or another account's)
+# answers kill -0 with exit 1, as a gone one does, and only the words differ (claude-config#4163). The
+# stand in refuses kill -0 for a live pid in the words bash uses, and passes everything else to the
+# real kill, so a pid that has gone still says so.
+REFUSING_KILL='kill(){ if [ "${1:-}" = -0 ] && [ "$#" -eq 2 ] && builtin kill -0 "$2" 2>/dev/null; then echo "bash: kill: ($2) - Operation not permitted" >&2; return 1; fi; builtin kill "$@"; }'
+young_refused(){   # young_refused <pid> <seconds ago> -> the helper's exit code, kill -0 refused
+  bash -c 'eval "$4"; . "$1"; recorded_pid_young "$2" "$(( $(date +%s) - $3 ))"; echo $?' _ "$LIB" "$1" "$2" "$REFUSING_KILL"
+}
+eq "#4163 a running process the shell may not signal, recorded moments ago, still counts as itself" 0 "$(young_refused "$LIVE" 0)"
+eq "#4163 but not once the minute is past, whatever the refusal" 1 "$(young_refused "$LIVE" 3600)"
+eq "#4163 control: a process that has gone still never counts when kill -0 refuses the living" 1 "$(young_refused "$DEAD" 0)"
+# A copy with no pid-lock.sh beside it keeps the young process rule, reading kill -0 as it did before
+# pid_running: installed with what it sources, then pid-lock.sh removed on purpose.
+NOLOCK="$(mktemp -d "${TMPDIR:-/tmp}/claude-sync-work.recorded-nolock.XXXXXXXX")" || NOLOCK=""
+case "${NOLOCK%/}" in ''|/) bad "#4163 no throwaway folder for the copy without pid-lock.sh ('$NOLOCK')"; printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"; exit 1 ;; esac
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$NOLOCK" recorded-pid.sh >/dev/null || bad "#4163 recorded-pid.sh could not be installed into $NOLOCK"
+rm -f "$NOLOCK/pid-lock.sh"
+# Asked through a driver that names the copy by its path written out, which the Slack drafts gate
+# can follow where a sourced "$1" is not (claude-config#2538).
+printf '. %q\nrecorded_pid_young "$1" "$(date +%%s)"; echo $?\n' "$NOLOCK/recorded-pid.sh" > "$NOLOCK/driver.sh"
+eq "#4163 a copy with no pid-lock.sh beside it still counts a running process recorded moments ago" 0 \
+  "$(bash "$NOLOCK/driver.sh" "$LIVE")"
+eq "#4163 and still never counts a process that has gone" 1 "$(bash "$NOLOCK/driver.sh" "$DEAD")"
+rm -rf "$NOLOCK"
+
 # Every site that checks a recorded id by its command line takes the rule from here, never from a
 # window of its own (L370, L613). A site's own copy of the minute is what this replaced.
 for site in scanners-before-push.sh lib/suite-deadline.sh; do

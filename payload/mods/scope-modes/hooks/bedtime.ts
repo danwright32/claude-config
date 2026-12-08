@@ -198,9 +198,18 @@ export const askOptions = (q: OpenQuestion, last = false) => {
   return [...answers, ...(last && answers.length ? [] : [SKIP_QUESTION]), GO_TO_SLEEP]
 }
 
-/** The decision as posted on the issue: dated in ET, the question quoted, the answer as given (L249). */
-export const decisionComment = (question: string, answer: string, date: string) =>
-  [`**Decision from Dan, ${date} (ET)**, answered before bed as sleep mode started.`, '', ...question.split('\n').map(l => `> ${l}`), '', `Answer: ${answer}`].join('\n')
+/**
+ * The decision as posted on the issue: dated in ET, the question quoted, the answer as given (L249),
+ * and where he gave it: before bed, or in a morning picker after sleep ended (#4377).
+ */
+export const decisionComment = (question: string, answer: string, date: string, when: 'bedtime' | 'morning' = 'bedtime') =>
+  [
+    `**Decision from Dan, ${date} (ET)**, ${when === 'morning' ? 'answered in a morning picker after sleep mode ended' : 'answered before bed as sleep mode started'}.`,
+    '',
+    ...question.split('\n').map(l => `> ${l}`),
+    '',
+    `Answer: ${answer}`,
+  ].join('\n')
 
 // FNV-1a over the text, twice with different offsets: a file name that stands for the key.
 const fnv = (s: string, seed: number) => {

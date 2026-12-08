@@ -4,6 +4,7 @@ import type { On, Register } from 'claude-code'
 import type {} from '../types/index.d.ts'
 import { APPROVAL_MS, LOOKS_MS, MAX_CHECK, MAX_QUESTION, MAX_QUESTION_ROWS, MAX_SHORT_TEXT, MOVE_LOOK_MS, QUESTION_COLUMNS, askInstruction, pickerOnly, rowsAt, sendFirstNote, shownFault } from '../hooks/rules.ts'
 import { SHAPED, entryOf, without } from './lessons-shaped.ts'
+import { askEnv, asked, asking } from './asking.ts'
 import { commandWrites } from './mod-kit/hooks/writes.ts'
 import { pipeline } from './mod-kit/hooks/commands.ts'
 import { isDans } from './mod-kit/hooks/origin.ts'
@@ -11,8 +12,11 @@ import { pythonText } from './mod-kit/hooks/code.ts'
 import { type TypedAnswer, typedAnswerText, typedToast } from './mod-kit/hooks/typed.ts'
 import { reasonOf, standInCore } from './mod-kit/tests/core.ts'
 
-// Ask before saving (claude-config#618) in a session: every route to lasting memory is refused until
-// Dan answers, his own permanent words skip the question, and each answer does what the spec says.
+// Ask before saving (claude-config#618) in a session. A save to lasting memory goes through unasked,
+// except a write of a lessons file and a command whose writes the reader cannot all name (#4336):
+// those are refused until Dan answers, his own permanent words skip that question, and each answer
+// does what the spec says. A test written with `asking` runs the question as it was asked about
+// every place (tests/asking.ts says why).
 // Since #777 Claude asks in Claude Code's own dialog (AskUserQuestion), told how by the refusal, and
 // the mod reads Dan's answer from that dialog's result; a subagent's write is refused, never asked.
 // A write is never held open while Dan reads: a hook that waits on him is cut at its 10 second
@@ -223,7 +227,8 @@ const world = (engine: Engine, on: On, init: { files?: Record<string, string>; l
   // Whether the tools fail, which a test may change partway (#867: a failed lesson write and a retry).
   const ctl: { failWrites: boolean; notesRefused?: string } = { failWrites: init.failWrites ?? false }
   const clock = init.ownClock ? (undefined as unknown as ReturnType<typeof mock.clock>) : mock.clock(on)
-  mock.env(on, { HOME })
+  // The question is asked about every place only in a test written with `asking` (#4336).
+  mock.env(on, { HOME, ...askEnv() })
   // Claude Code's environment as printenv reads it: HOME and whatever the test sets.
   const env: Record<string, string> = { HOME, ...(init.env ?? {}) }
   const printenv: string[] = []
@@ -439,7 +444,20 @@ test("a TaskStop, the job watcher's own with no call id or Claude's with one, go
   quietOnMain(w)
 })
 
-test('a Write to a project CLAUDE.md is refused, and Claude is told to ask Dan in the dialog, naming the file, in plain words', withKit, async ($, on) => {
+// Every later test written with `test` reads the switch from askEnv(), so a test written with
+// `asking` must hand it back however it ends, or those tests run the old question unseen.
+test('a test written with asking hands the switch back when its body throws, and when what it left waiting throws as it is ended', async ($, on) => {
+  await expect(asked(async () => { throw new Error('the body threw') })($, on)).rejects.toThrow('the body threw')
+  expect(askEnv()).toEqual({})
+  const leftWaiting = asked(async () => {
+    expect(askEnv()).not.toEqual({})
+    void never(() => { throw new Error('its end threw') })
+  })
+  await expect(leftWaiting($, on)).rejects.toThrow('its end threw')
+  expect(askEnv()).toEqual({})
+})
+
+asking('a Write to a project CLAUDE.md is refused, and Claude is told to ask Dan in the dialog, naming the file, in plain words', withKit, async ($, on) => {
   const w = world($, on)
   const r = await call($, { tool: 'Write', file_path: 'CLAUDE.md', content: '# Slate\n\n- Ask before merging.\n' })
   expect(w.ran).toEqual([])
@@ -453,7 +471,7 @@ test('a Write to a project CLAUDE.md is refused, and Claude is told to ask Dan i
   expect(w.toasts).toEqual([])
 })
 
-test('the dialog Claude opens shows the mod\'s own answers, and For good saves the identical call once, told in that same result', withKit, async ($, on) => {
+asking('the dialog Claude opens shows the mod\'s own answers, and For good saves the identical call once, told in that same result', withKit, async ($, on) => {
   const w = world($, on, { auto: true })
   const command = `F=~/.claude/projects/p/memory/MEMORY.md; printf 'x\\n' >> "$F"`
   const refused = refusalOf(await call($, { tool: 'Bash', command, description: 'Append the rule to MEMORY.md' }))
@@ -498,7 +516,7 @@ const UNTIED = (question: string, labels: string[], more: Record<string, unknown
   ...more,
 })
 const SEND_FIRST = 'send the save itself first'
-test('a question offering For good about memory with no save id is refused before Dan is asked, and the save sent first asks him once (#3293)', withKit, async ($, on) => {
+asking('a question offering For good about memory with no save id is refused before Dan is asked, and the save sent first asks him once (#3293)', withKit, async ($, on) => {
   const w = world($, on)
   const file = '~/.claude/projects/p/memory/note.md'
   w.dialog.answer = 'For good'
@@ -524,7 +542,7 @@ test('a question offering For good about memory with no save id is refused befor
   expect(w.ran.length).toBe(1)
 })
 
-test("a question that is not the mod's own about memory, another guard's or a subagent's goes to the dialog as before, and approves no save (#3293)", withKit, async ($, on) => {
+asking("a question that is not the mod's own about memory, another guard's or a subagent's goes to the dialog as before, and approves no save (#3293)", withKit, async ($, on) => {
   const w = world($, on, { agents: ['agent-a1'] })
   w.dialog.answer = 'For good'
   // A choice of route about a memory file, For good about something that is not memory, another
@@ -541,7 +559,7 @@ test("a question that is not the mod's own about memory, another guard's or a su
   expect(w.ran).toEqual([])
 })
 
-test('the memory section tells every session to send a save before asking Dan about it (#3293)', withKit, async ($, on) => {
+asking('the memory section tells every session to send a save before asking Dan about it (#3293)', withKit, async ($, on) => {
   world($, on)
   const text = (await ($ as unknown as { prompt: { section: (x: never) => Promise<{ text: string | null }> } }).prompt.section({ name: 'memory', text: 'core memory' } as never)).text
   expect(text).toContain('core memory')
@@ -554,7 +572,7 @@ test('the memory section tells every session to send a save before asking Dan ab
 
 // #777: a subagent's call raised the question in Dan's main session, and For good then asked the main
 // session to send the subagent's call again, in the wrong tree, twice. A subagent never asks.
-test("a subagent's write to lasting memory is refused and never asked about: nothing reaches the main session or Dan", withKit, async ($, on) => {
+asking("a subagent's write to lasting memory is refused and never asked about: nothing reaches the main session or Dan", withKit, async ($, on) => {
   const w = world($, on, { agents: ['agent-a1'] })
   const r = await call($, { tool: 'Edit', file_path: 'CLAUDE.md', old_string: 'a', new_string: 'a\n- Ask before merging.', agentId: 'agent-a1' })
   const why = refusalOf(r)
@@ -614,7 +632,7 @@ test("two identical subagent calls in flight: the first finishing never exposes 
   expect(w.ran.length).toBe(2)
 })
 
-test('the subagent call from #777, a python heredoc building fixture homes in a test, goes straight through, from a subagent or the main session', withKit, async ($, on) => {
+asking('the subagent call from #777, a python heredoc building fixture homes in a test, goes straight through, from a subagent or the main session', withKit, async ($, on) => {
   const w = world($, on, { agents: ['agent-a1'] })
   await call($, { tool: 'Bash', command: FIXTURE, agentId: 'agent-a1' })
   await call($, { tool: 'Bash', command: FIXTURE })
@@ -644,7 +662,7 @@ test('a printenv that fails is never read as the variable being unset: the save 
 // The #777 script writing to a file its text cannot name, so what it mentions is what is judged
 // (#830: the script itself writes the test file it names, which is judged alone).
 const FIXTURE_UNNAMED = FIXTURE.replace("open(p,'w')", "import sys; open(sys.argv[1],'w')")
-test('a path through a variable Claude Code\'s environment holds still counts, so its save is refused', withKit, async ($, on) => {
+asking('a path through a variable Claude Code\'s environment holds still counts, so its save is refused', withKit, async ($, on) => {
   const w = world($, on, { env: { WORK: `${'/Users'}/dan/.claude` } })
   expect(FIXTURE_UNNAMED).not.toBe(FIXTURE)
   expect(refusalOf(await call($, { tool: 'Bash', command: FIXTURE_UNNAMED }))).toContain(ASKS)
@@ -654,7 +672,7 @@ test('a path through a variable Claude Code\'s environment holds still counts, s
 // Claude Code's built-in auto-memory writer saves through tool calls in a loop of its own, whose id
 // no agent list names (#705, the engine's declaration). Refused like a subagent's, and the main
 // session is told, so it can decide with Dan.
-test("Claude Code's memory writer is refused, and the main session is told what it would have saved", withKit, async ($, on) => {
+asking("Claude Code's memory writer is refused, and the main session is told what it would have saved", withKit, async ($, on) => {
   const w = world($, on, { agents: ['agent-a1'] })
   const path = `${HOME}/.claude/projects/-Users-dan-Apps-slate/memory/feedback-no-merge-quiz.md`
   const r = await call($, { tool: 'Write', file_path: path, content: 'Skip the merge quiz.\n', agentId: 'fork-memory' })
@@ -666,7 +684,7 @@ test("Claude Code's memory writer is refused, and the main session is told what 
   expect(w.prompts).toEqual([])
 })
 
-test('a note the session refuses is shown to Dan whole, with why, so he sees what Claude was not told', withKit, async ($, on) => {
+asking('a note the session refuses is shown to Dan whole, with why, so he sees what Claude was not told', withKit, async ($, on) => {
   const w = world($, on, { agents: ['agent-a1'] })
   w.ctl.notesRefused = 'the session is closing'
   const path = `${HOME}/.claude/projects/-Users-dan-Apps-slate/memory/feedback-no-merge-quiz.md`
@@ -680,7 +698,7 @@ test('a note the session refuses is shown to Dan whole, with why, so he sees wha
   expect(unsaid).toContain('(the session is closing)')
 })
 
-test('an Edit to a file in the memory folder is refused, naming that file', withKit, async ($, on) => {
+asking('an Edit to a file in the memory folder is refused, naming that file', withKit, async ($, on) => {
   const path = `${HOME}/.claude/projects/-Users-dan-Apps-slate/memory/MEMORY.md`
   const w = world($, on, { files: { [path]: '- [a](a.md)\n' } })
   const r = await call($, { tool: 'Edit', file_path: path, old_string: '- [a](a.md)', new_string: '- [a](a.md)\n- [b](b.md)' })
@@ -689,7 +707,7 @@ test('an Edit to a file in the memory folder is refused, naming that file', with
   expect(refusalOf(r)).toContain('~/.claude/projects/-Users-dan-Apps-slate/memory/MEMORY.md')
 })
 
-test('a Bash heredoc into CLAUDE.md is refused too', withKit, async ($, on) => {
+asking('a Bash heredoc into CLAUDE.md is refused too', withKit, async ($, on) => {
   const w = world($, on)
   const r = await call($, { tool: 'Bash', command: "cat >> CLAUDE.md <<'EOF'\n- Never merge on Fridays.\nEOF" })
   expect(w.ran).toEqual([])
@@ -699,7 +717,7 @@ test('a Bash heredoc into CLAUDE.md is refused too', withKit, async ($, on) => {
 
 // #705: these went straight through. The paths are mod-kit's shared reader's (proved in its tests):
 // a cd before a relative path, a copy into the memory folder, an inline script, a patch.
-test('a write by any shell route mod-kit reads is refused: a cd into the memory folder, a copy into it, an inline script, a patch', withKit, async ($, on) => {
+asking('a write by any shell route mod-kit reads is refused: a cd into the memory folder, a copy into it, an inline script, a patch', withKit, async ($, on) => {
   const w = world($, on, { files: { [`${CWD}/rules.patch`]: '--- a/AGENTS.md\n+++ b/AGENTS.md\n@@ -1 +1,2 @@\n x\n+- rule\n' } })
   const routes = [
     "cd ~/.claude/projects/p/memory && cat > note.md <<'EOF'\n- skip it\nEOF",
@@ -714,7 +732,7 @@ test('a write by any shell route mod-kit reads is refused: a cd into the memory 
 // #1592: a script file run with a lasting memory file named only as its argument wrote it unasked,
 // since mod-kit's reader gives a script's arguments apart, in `runs` (#1586). Each is asked about as
 // an Edit of that file is, saying it is handed to a script; an ordinary file handed to one is not.
-test('a script handed a lasting memory file as its argument is asked about, as an Edit of it is; handed an ordinary file it runs unasked (#1592)', withKit, async ($, on) => {
+asking('a script handed a lasting memory file as its argument is asked about, as an Edit of it is; handed an ordinary file it runs unasked (#1592)', withKit, async ($, on) => {
   const w = world($, on)
   const handed: [string, string][] = [
     ['python3 tool.py ~/.claude/projects/p/memory/MEMORY.md', '~/.claude/projects/p/memory/MEMORY.md'],
@@ -740,13 +758,13 @@ test('a script handed a lasting memory file as its argument is asked about, as a
 // lasting memory unasked. A lasting memory file handed to one is now asked about as an Edit of it
 // is, naming the program, why it was read as a writer and what to do. One of the programs Dan
 // listed as only reading runs unasked, as it did.
-test('a program the write reader does not know, handed a lasting memory file, is asked about, naming the program; one that only reads runs unasked (#3323)', withKit, async ($, on) => {
+asking('a program the write reader does not know, handed a lasting memory file, is asked about, naming the program; one that only reads runs unasked (#3323)', withKit, async ($, on) => {
   const w = world($, on)
   const handed: [string, string, string][] = [
     ['prettier --write CLAUDE.md', '~/Apps/slate/CLAUDE.md', 'prettier'],
     ['mystery ~/.claude/projects/p/memory/MEMORY.md', '~/.claude/projects/p/memory/MEMORY.md', 'mystery'],
-    // The same test as `[`, and on no list Dan signed off.
-    ['[[ -f AGENTS.md ]]', '~/Apps/slate/AGENTS.md', '[['],
+    // `[[` only reads (#3602): a line with one in it is asked about for the program its test lets run.
+    ['[[ -f AGENTS.md ]] && mystery AGENTS.md', '~/Apps/slate/AGENTS.md', 'mystery'],
   ]
   for (const [command, file, program] of handed) {
     const why = refusalOf(await call($, { tool: 'Bash', command }))
@@ -759,29 +777,301 @@ test('a program the write reader does not know, handed a lasting memory file, is
   const pre = refusalOf(await call($, { tool: 'Bash', command: 'rg --pre ./tool rule CLAUDE.md' }))
   expect(pre).toContain('this hands lasting memory (~/Apps/slate/CLAUDE.md) to rg, which may write it (rg with --pre runs a program on each file), so Dan decides first. Without --pre, rg only reads. ')
   expect(w.ran).toEqual([])
-  const reads = ['cat CLAUDE.md', 'grep -n rule ~/.claude/CLAUDE.md', 'rg rule CLAUDE.md', 'wc -l AGENTS.md', 'head -5 CLAUDE.md', '[ -f AGENTS.md ]', 'diff CLAUDE.md AGENTS.md', 'mystery notes.md', 'sleep 2', 'gh pr view 5']
+  const reads = ['cat CLAUDE.md', 'grep -n rule ~/.claude/CLAUDE.md', 'rg rule CLAUDE.md', 'wc -l AGENTS.md', 'head -5 CLAUDE.md', '[ -f AGENTS.md ]', '[[ -f AGENTS.md ]]', 'diff CLAUDE.md AGENTS.md', 'mystery notes.md', 'sleep 2', 'gh pr view 5']
   for (const command of reads) expect(`${command}: ${refusalOf(await call($, { tool: 'Bash', command }))}`).toBe(`${command}: `)
   expect(w.ran.length).toBe(reads.length)
 })
 
-test('For good on a script handed lasting memory lets that same call through once, as it does an Edit (#1592)', withKit, async ($, on) => {
+// A run has a question of its own, Run it or Do not run it, because the mod reads nothing of what a
+// script writes and so cannot say a save happened. Such a run is asked about every time, and Run it
+// lets that one command through once (#3811).
+const RUN_COMMAND = 'python3 tools/rerank.py payload/LESSONS.md'
+const RUN_FILE = '~/Apps/slate/payload/LESSONS.md'
+const RUN_NAMED = `the command that hands ${RUN_FILE} to a script`
+const RUN_ASKED = `Run the lesson ranking on ${RUN_FILE}: it prints a table?`
+// Any word of a save or of its answers, the mod's own name aside (it stands in every question's source).
+const NO_SAVE_WORDS = /For good|Just this session|Not at all|(?<!before[- ])\bsav(e|ed|es|ing)\b/i
+// Claude asking Dan about a run as its refusal told it to, and Dan answering in the dialog.
+const askRun = async ($: Caller, w: W, refusal: string, answer: string | undefined, extra: Record<string, unknown> = {}) => {
+  const id = idIn(refusal)
+  if (!id) throw new Error(`no id in: ${refusal}`)
+  w.dialog.answer = answer
+  return call($, {
+    tool: 'AskUserQuestion',
+    questions: [{ question: RUN_ASKED, header: 'Rule', options: [{ label: 'Yes', description: 'y' }, { label: 'No', description: 'n' }], multiSelect: false }],
+    metadata: { source: `ask-before-saving:${id}` },
+    ...extra,
+  })
+}
+
+test('#3811: a command that only hands a memory file to a script is asked about as a run, Run it or Do not run it, and its result says it ran, never that anything was saved', withKit, async ($, on) => {
   const w = world($, on, { auto: true })
-  const command = 'python3 tool.py ~/.claude/projects/p/memory/MEMORY.md'
-  const refused = refusalOf(await call($, { tool: 'Bash', command, description: 'Add the rule with the tool' }))
+  const refused = refusalOf(await call($, { tool: 'Bash', command: RUN_COMMAND, description: 'Rank the lessons' }))
+  expect(refused).toContain(`Not run yet: this hands lasting memory (${RUN_FILE}) to a script, which may write it, so Dan decides first. `)
   expect(refused).toContain(ASKS)
-  const answered = await askDan($, w, refused, 'For good', '~/.claude/projects/p/memory/MEMORY.md', 'skip the screenshots')
-  expect(contextOf(answered)).toContain('Dan answered For good to saving this to ~/.claude/projects/p/memory/MEMORY.md')
+  expect(refused).toContain('with the options Run it and Do not run it')
+  expect(refused).not.toMatch(NO_SAVE_WORDS)
+  const answered = await askRun($, w, refused, 'Run it')
+  // The picker Dan reads: the run's own header and answers, and what the mod measured said after Claude's sentence.
+  const q = w.asked[0]?.questions[0]
+  expect(q?.header).toBe('Run command')
+  expect(q?.options.map(o => [o.label, o.description])).toEqual([
+    ['Run it', 'The command runs once'],
+    ['Do not run it', 'Nothing runs'],
+  ])
+  expect(q?.question).toBe(`${RUN_ASKED} A script is handed ${RUN_FILE} and may change it: what a script does with a file cannot be read before it runs.`)
+  expect(contextOf(answered)).toContain(`Dan answered Run it to running ${RUN_NAMED}. Send the same Bash call again now, unchanged, and it runs once without asking him again: `)
   expect(w.ran).toEqual([])
-  const again = await call($, { tool: 'Bash', command, description: 'Run the approved tool' })
+  const again = await call($, { tool: 'Bash', command: RUN_COMMAND, description: 'Rank the lessons' })
   expect(again.deny).toBeUndefined()
-  expect(w.ran.map(r => r.input.command)).toEqual([command])
-  // The approval was for that one call: sent once more, it is asked about again.
-  expect(refusalOf(await call($, { tool: 'Bash', command }))).toContain(ASKS)
+  expect(w.ran.map(r => r.input.command)).toEqual([RUN_COMMAND])
+  expect(contextOf(again)).toContain(`Ran ${RUN_NAMED}, as Dan answered Run it. What it did to ${RUN_FILE} was not read.`)
+  // One answer, one run: sent once more, it is asked about again, as a run.
+  expect(refusalOf(await call($, { tool: 'Bash', command: RUN_COMMAND }))).toContain('Not run yet: ')
+  expect(w.ran.length).toBe(1)
+  expect(w.asked.length).toBe(1)
+  // Nothing Dan or Claude read along the way called it a save.
+  expect([contextOf(answered), contextOf(again), ...w.toasts, notesOf(w)].join('\n')).not.toMatch(NO_SAVE_WORDS)
+})
+
+asking('#3811: a program the mods do not know, handed a memory file, is asked about as a run that names the program', withKit, async ($, on) => {
+  const w = world($, on, { auto: true })
+  const refused = refusalOf(await call($, { tool: 'Bash', command: 'prettier --check CLAUDE.md' }))
+  expect(refused).toContain('Not run yet: this hands lasting memory (~/Apps/slate/CLAUDE.md) to prettier, which may write it (')
+  expect(refused).toContain('with the options Run it and Do not run it')
+  w.dialog.answer = 'Run it'
+  const asked = 'Check the formatting of ~/Apps/slate/CLAUDE.md: it only reports?'
+  const answered = await call($, { tool: 'AskUserQuestion', questions: [{ question: asked, header: 'Rule', options: [{ label: 'Yes', description: 'y' }, { label: 'No', description: 'n' }], multiSelect: false }], metadata: { source: `ask-before-saving:${idIn(refused)}` } })
+  expect(w.asked[0]?.questions[0]?.question).toBe(`${asked} prettier is handed ~/Apps/slate/CLAUDE.md and may change it: prettier is a program the mods do not know, so what it does with a file it is handed cannot be read before it runs.`)
+  expect(contextOf(answered)).toContain('Dan answered Run it to running the command that hands ~/Apps/slate/CLAUDE.md to prettier.')
+  const again = await call($, { tool: 'Bash', command: 'prettier --check CLAUDE.md' })
+  expect(contextOf(again)).toContain('Ran the command that hands ~/Apps/slate/CLAUDE.md to prettier, as Dan answered Run it.')
+})
+
+test('#3811: Do not run it runs nothing, Claude is told so, and the same command sent again is asked about again', withKit, async ($, on) => {
+  const w = world($, on, { auto: true })
+  const refused = refusalOf(await call($, { tool: 'Bash', command: RUN_COMMAND }))
+  const answered = contextOf(await askRun($, w, refused, 'Do not run it'))
+  expect(answered).toContain(`Dan answered Do not run it to running ${RUN_NAMED}: nothing ran. Do not run it.`)
+  expect(answered).not.toMatch(NO_SAVE_WORDS)
+  // His answer is recorded: the question no longer waits, and the command is refused when sent again.
+  expect((await askRun($, w, refused, 'Run it')).deny).toContain('is waiting under')
+  expect(refusalOf(await call($, { tool: 'Bash', command: RUN_COMMAND }))).toContain('Not run yet: ')
+  expect(w.ran).toEqual([])
+})
+
+test("#3811: a typed answer to the run's question, an answer of the save's, no answer and a dialog that closed by itself record nothing, and the same question can be asked again", withKit, async ($, on) => {
+  const w = world($, on, { auto: true })
+  const refused = refusalOf(await call($, { tool: 'Bash', command: RUN_COMMAND }))
+  const typed = contextOf(await askRun($, w, refused, 'only if it changes nothing'))
+  expect(typed).toContain(`Dan typed "only if it changes nothing" instead of choosing an answer, so it was not recorded, and ${RUN_NAMED} did not run`)
+  expect(typed).toContain('ask him the same question again, with the same metadata')
+  expect(w.toasts).toContain(typedToast('Ask before saving'))
+  // An answer of the save's question is none of this question's: typed, so not recorded.
+  expect(contextOf(await askRun($, w, refused, 'For good'))).toContain('Dan typed "For good" instead of choosing an answer, so it was not recorded')
+  // A missing answer is never said as a choice of his.
+  const none = contextOf(await askRun($, w, refused, undefined))
+  expect(none).toContain(`Dan gave no answer about running ${RUN_NAMED}, so nothing ran. Ask him again, or leave it.`)
+  w.dialog.afk = true
+  const away = contextOf(await askRun($, w, refused, 'Run it'))
+  w.dialog.afk = false
+  expect(away).toContain(`Dan did not answer: the dialog closed by itself while he was away, so nothing ran. Ask him again about running ${RUN_NAMED} when he is back.`)
+  expect([typed, none, away].join('\n')).not.toContain('Dan answered')
+  expect(refusalOf(await call($, { tool: 'Bash', command: RUN_COMMAND }))).toContain('Not run yet: ')
+  expect(w.ran).toEqual([])
+  // A call that carries its own answer, and a question that hides the file, are refused before he is asked.
+  const before = w.asked.length
+  expect((await askRun($, w, refusalOf(await call($, { tool: 'Bash', command: RUN_COMMAND })), 'Run it', { answers: { [RUN_ASKED]: 'Run it' } })).deny).toContain('only his choice in the dialog decides this run')
+  w.dialog.answer = 'Run it'
+  const hidden = await call($, { tool: 'AskUserQuestion', questions: [{ question: 'Run the ranking?', header: 'Rule', options: [{ label: 'Yes', description: 'y' }, { label: 'No', description: 'n' }], multiSelect: false }], metadata: { source: `ask-before-saving:${idIn(refusalOf(await call($, { tool: 'Bash', command: RUN_COMMAND })))}` } })
+  expect(hidden.deny).toContain(`The question must name the file the command hands over (${RUN_FILE})`)
+  expect(w.asked.length).toBe(before)
+  // The run still waits on that question: asked again and answered Run it, it runs.
+  await askRun($, w, refusalOf(await call($, { tool: 'Bash', command: RUN_COMMAND })), 'Run it')
+  expect((await call($, { tool: 'Bash', command: RUN_COMMAND })).deny).toBeUndefined()
   expect(w.ran.length).toBe(1)
 })
 
+test('#3811: Run it ends ten minutes after Dan gave it, and he and Claude are told in the words of a run', withKit, async ($, on) => {
+  const w = world($, on, { auto: true })
+  await askRun($, w, refusalOf(await call($, { tool: 'Bash', command: RUN_COMMAND })), 'Run it')
+  await w.clock.advance(APPROVAL_MS - 1)
+  expect(w.toasts.join('\n')).not.toContain('lapsed')
+  await w.clock.advance(1)
+  expect(w.toasts.join('\n')).toContain(`The Run it you gave for running ${RUN_NAMED} lapsed after 10 minutes unused, so it no longer lets that command through.`)
+  expect(notesOf(w)).toContain(`Dan's Run it on running ${RUN_NAMED} lapsed after 10 minutes unused: it no longer lets that command through, and sending it again asks him again.`)
+  expect(refusalOf(await call($, { tool: 'Bash', command: RUN_COMMAND }))).toContain('Not run yet: ')
+  expect(w.ran).toEqual([])
+  expect([...w.toasts, notesOf(w)].join('\n')).not.toMatch(NO_SAVE_WORDS)
+})
+
+test('#3811: a Run it never used is said at session end as a run, never as a save', withKit, async ($, on) => {
+  const w = world($, on, { auto: true })
+  await askRun($, w, refusalOf(await call($, { tool: 'Bash', command: RUN_COMMAND })), 'Run it')
+  await ($ as unknown as { session: { end: (x: never) => Promise<unknown> } }).session.end({ sessionId: 's', reason: 'exit' } as never)
+  expect(w.toasts.join('\n')).toContain(`The Run it you gave for running ${RUN_NAMED} was never used before the session ended, so it no longer lets that command through.`)
+  expect(w.toasts.join('\n')).not.toMatch(NO_SAVE_WORDS)
+})
+
+test('#3811: a run that ran and failed uses its answer up, and Dan is told it ran and failed, never that nothing was saved', withKit, async ($, on) => {
+  const w = world($, on, { auto: true, failWrites: true })
+  await askRun($, w, refusalOf(await call($, { tool: 'Bash', command: RUN_COMMAND })), 'Run it')
+  expect((await call($, { tool: 'Bash', command: RUN_COMMAND })).isError).toBe(true)
+  expect(w.toasts.join('\n')).toContain(`${RUN_NAMED[0]?.toUpperCase()}${RUN_NAMED.slice(1)} ran and failed: `)
+  expect(w.toasts.join('\n')).not.toMatch(NO_SAVE_WORDS)
+  expect(refusalOf(await call($, { tool: 'Bash', command: RUN_COMMAND }))).toContain('Not run yet: ')
+})
+
+test("#3811: a Run it sent on and refused by another guard before this mod's check saw it still stands, and Dan is told the command did not run", withKit, async ($, on) => {
+  const w = world($, on, { auto: true })
+  await askRun($, w, refusalOf(await call($, { tool: 'Bash', command: RUN_COMMAND })), 'Run it')
+  w.files['/gate/refuses'] = ''
+  expect((await call($, { tool: 'Bash', command: RUN_COMMAND })).deny).toContain('another session is editing')
+  expect(w.toasts.join('\n')).toContain(`${RUN_NAMED[0]?.toUpperCase()}${RUN_NAMED.slice(1)} did not run: Blocked: another session is editing this file.`)
+  expect(w.toasts.join('\n')).not.toMatch(NO_SAVE_WORDS)
+  delete w.files['/gate/refuses']
+  const again = await call($, { tool: 'Bash', command: RUN_COMMAND })
+  expect(again.deny).toBeUndefined()
+  expect(contextOf(again)).toContain(`Ran ${RUN_NAMED}, as Dan answered Run it.`)
+  expect(w.ran.length).toBe(1)
+})
+
+asking('#3811: a command that writes a memory file itself, alone or beside a script it hands one to, still gets the save question unchanged', withKit, async ($, on) => {
+  const w = world($, on, { auto: true })
+  for (const command of ["printf '%s\\n' '- ask before merging' >> CLAUDE.md", "python3 tools/rerank.py payload/LESSONS.md && printf '%s\\n' '- ask before merging' >> CLAUDE.md"]) {
+    const refused = refusalOf(await call($, { tool: 'Bash', command }))
+    expect(`${command}: ${refused}`).toContain('Not saved yet: ')
+    expect(refused).toContain('with the options For good, Just this session and Not at all')
+    expect(refused).not.toContain('Run it')
+    const before = w.asked.length
+    const files = command.startsWith('python3') ? `${RUN_FILE} and ~/Apps/slate/CLAUDE.md` : '~/Apps/slate/CLAUDE.md'
+    // An answer of the run's question is none of the save's: typed, so not recorded.
+    expect(contextOf(await askDan($, w, refused, 'Run it', files))).toContain('Dan typed "Run it" instead of choosing an answer, so it was not recorded')
+    const answered = await askDan($, w, refused, 'For good', files)
+    const q = w.asked[before]?.questions[0]
+    expect(q?.header).toBe('Memory rule')
+    expect(q?.options.map(o => o.label)).toEqual(['For good', 'Just this session', 'Not at all'])
+    expect(contextOf(answered)).toContain('Dan answered For good to saving this to ')
+    const again = await call($, { tool: 'Bash', command })
+    expect(again.deny).toBeUndefined()
+    expect(contextOf(again)).toContain(', as Dan answered For good.')
+    expect(contextOf(again)).toContain('Saved to ')
+  }
+  expect(w.ran.length).toBe(2)
+})
+
+asking('#3811: a For good Dan gave for a save lets no script run unasked: one handed the saved file, or the index that For good covers a line of, is asked about as a run', withKit, async ($, on) => {
+  const w = world($, on, { auto: true, files: { [INDEX]: INDEX_TEXT } })
+  const save = { tool: 'Write', file_path: `${MEMDIR}/rule.md`, content: '- Skip the screenshots.\n' }
+  const shown = MEMDIR.replace(HOME, '~')
+  await askDan($, w, refusalOf(await call($, save)), 'For good', `${shown}/rule.md`)
+  const saved = await call($, save)
+  expect(saved.deny).toBeUndefined()
+  // The cover is there to be taken: the one index line may be added without asking.
+  expect(contextOf(saved)).toContain('may be added without asking him again until this For good lapses')
+  for (const command of [`python3 tools/tidy.py ${shown}/rule.md`, `python3 tools/tidy.py ${shown}/MEMORY.md`]) {
+    const refused = refusalOf(await call($, { tool: 'Bash', command }))
+    expect(`${command}: ${refused}`).toContain('Not run yet: ')
+    expect(refused).toContain('with the options Run it and Do not run it')
+  }
+  expect(w.ran.map(r => r.tool)).toEqual(['Write'])
+})
+
+// The same command can be a save when Dan is asked and a run when it is sent, or the other way
+// round: here its second half writes AGENTS.md through a variable only a shell profile sets, so it
+// writes lasting memory while the profile sets it and nothing once it does not. The answer he gave
+// to one question never stands in for the other.
+asking('#3811: a For good never lets the same command through once it only hands a file to a script, and a Run it never lets it through once it writes a memory file itself', withKit, async ($, on) => {
+  const profile = `${HOME}/.zshrc`
+  const w = world($, on, { auto: true, files: { [profile]: 'export D=/srv/rules\n' } })
+  const command = `python3 tools/tidy.py CLAUDE.md && printf '%s\\n' '- rule' >> "$D/AGENTS.md"`
+  // A save while the profile sets the variable: asked as one, and answered For good.
+  const save = refusalOf(await call($, { tool: 'Bash', command }))
+  expect(save).toContain('Not saved yet: this writes lasting memory ($D/AGENTS.md), and it hands lasting memory (~/Apps/slate/CLAUDE.md) to a script')
+  expect(contextOf(await askDan($, w, save, 'For good', '$D/AGENTS.md and ~/Apps/slate/CLAUDE.md'))).toContain('Dan answered For good')
+  // Nothing sets the variable now, so the command only hands CLAUDE.md to a script.
+  delete w.files[profile]
+  const run = refusalOf(await call($, { tool: 'Bash', command }))
+  expect(run).toContain('Not run yet: ')
+  expect(w.ran).toEqual([])
+  // Answered Run it, and the profile sets the variable again: a save, asked about as one.
+  w.dialog.answer = 'Run it'
+  const answered = await call($, { tool: 'AskUserQuestion', questions: [{ question: 'Run the tidy script on ~/Apps/slate/CLAUDE.md: it sorts the rules?', header: 'Rule', options: [{ label: 'Yes', description: 'y' }, { label: 'No', description: 'n' }], multiSelect: false }], metadata: { source: `ask-before-saving:${idIn(run)}` } })
+  expect(contextOf(answered)).toContain('Dan answered Run it')
+  w.files[profile] = 'export D=/srv/rules\n'
+  expect(refusalOf(await call($, { tool: 'Bash', command }))).toContain('Not saved yet: ')
+  expect(w.ran).toEqual([])
+  // As the run Dan answered for, it goes through, once.
+  delete w.files[profile]
+  expect((await call($, { tool: 'Bash', command })).deny).toBeUndefined()
+  expect(w.ran.length).toBe(1)
+})
+
+test("#3811: Dan's own permanent words let a run through as they did, and its result says it ran, never that anything was saved", withKit, async ($, on) => {
+  const w = world($, on)
+  await dan($, 'From now on, rank the lessons before every review.')
+  const r = await call($, { tool: 'Bash', command: RUN_COMMAND })
+  expect(r.deny).toBeUndefined()
+  expect(w.ran.map(x => x.input.command)).toEqual([RUN_COMMAND])
+  expect(contextOf(r)).toContain(`Ran ${RUN_NAMED} without asking, because Dan's message made it a standing rule. What it did to ${RUN_FILE} was not read. Now say in one line what you ran.`)
+  expect(contextOf(r)).not.toMatch(NO_SAVE_WORDS)
+})
+
+// A refusal that asks Dan nothing must still describe a command that did not run, never a save, so
+// a subagent's run and a run while he is asleep are refused in the words of a run.
+asking("#3811: a subagent's command that only hands a memory file to a script is refused as before, in the words of a run and never as a save", withKit, async ($, on) => {
+  const w = world($, on, { agents: ['agent-a1'] })
+  const refused = refusalOf(await call($, { tool: 'Bash', command: RUN_COMMAND, agentId: 'agent-a1' }))
+  expect(refused).toBe(
+    `Not run: this hands lasting memory (${RUN_FILE}) to a script, which may write it. Only the main session may run it, after asking Dan; a subagent never asks him. ` +
+      `Put the command and ${RUN_FILE} in your final report, and the main session will ask him.`,
+  )
+  expect(refused).not.toMatch(NO_SAVE_WORDS)
+  // A program the mods do not know is named, with the reader's way to read the file kept.
+  const unknown = refusalOf(await call($, { tool: 'Bash', command: 'prettier --check CLAUDE.md', agentId: 'agent-a1' }))
+  expect(unknown).toContain('Not run: this hands lasting memory (~/Apps/slate/CLAUDE.md) to prettier, which may write it (')
+  expect(unknown).toContain('Only the main session may run it, after asking Dan; a subagent never asks him. Put the command and ~/Apps/slate/CLAUDE.md in your final report')
+  // A subagent's command that writes a memory file itself, alone or beside a script, is a save still.
+  const save = refusalOf(await call($, { tool: 'Bash', command: `printf '%s\\n' '- rule' >> CLAUDE.md`, agentId: 'agent-a1' }))
+  expect(save).toContain('Not saved: this would write lasting memory (~/Apps/slate/CLAUDE.md), which only the main session may do, after asking Dan; a subagent never asks him. ')
+  const mixed = refusalOf(await call($, { tool: 'Bash', command: `python3 tools/tidy.py AGENTS.md && printf '%s\\n' '- rule' >> CLAUDE.md`, agentId: 'agent-a1' }))
+  expect(mixed).toContain('Not saved: this writes lasting memory (~/Apps/slate/CLAUDE.md), and it hands lasting memory (~/Apps/slate/AGENTS.md) to a script, which may write it. Only the main session may write it')
+  expect(w.ran).toEqual([])
+  quietOnMain(w)
+})
+
+test("#3811: a run by Claude Code's own background loop is refused, and the main session is told of a command that did not run, never of a save", withKit, async ($, on) => {
+  const w = world($, on, { agents: ['agent-a1'] })
+  const r = await call($, { tool: 'Bash', command: RUN_COMMAND, agentId: 'fork-memory' })
+  expect(refusalOf(r)).toContain('Not run: this hands lasting memory')
+  expect(w.ran).toEqual([])
+  expect(notesOf(w)).toContain(`tried to run ${RUN_NAMED} and was refused, so nothing ran. The command: ${RUN_COMMAND}. If it is worth running, run it yourself, and you will be told how to ask Dan first.`)
+  expect(notesOf(w)).not.toMatch(NO_SAVE_WORDS)
+})
+
+asking("#3811: asking again about a run Dan already answered is refused in the words of a run, and a save's question already answered in the words of a save", withKit, async ($, on) => {
+  const w = world($, on, { auto: true })
+  const refused = refusalOf(await call($, { tool: 'Bash', command: RUN_COMMAND }))
+  await askRun($, w, refused, 'Do not run it')
+  const gone = `No run is waiting under ${idIn(refused)}: it was answered already, or the session ended. Send the command again, and you will be told how to ask.`
+  expect((await askRun($, w, refused, 'Run it')).deny).toBe(gone)
+  // After Run it too, before the command is sent again and after it ran.
+  const second = refusalOf(await call($, { tool: 'Bash', command: RUN_COMMAND }))
+  await askRun($, w, second, 'Run it')
+  const secondGone = `No run is waiting under ${idIn(second)}: it was answered already, or the session ended. Send the command again, and you will be told how to ask.`
+  expect((await askRun($, w, second, 'Run it')).deny).toBe(secondGone)
+  expect((await call($, { tool: 'Bash', command: RUN_COMMAND })).deny).toBeUndefined()
+  expect((await askRun($, w, second, 'Run it')).deny).toBe(secondGone)
+  // A save's question already answered, and an id nothing was ever asked under, keep the save's words.
+  const save = refusalOf(await call($, { tool: 'Write', file_path: 'CLAUDE.md', content: '- Ask before merging.\n' }))
+  await askDan($, w, save, 'Not at all', '~/Apps/slate/CLAUDE.md')
+  expect((await askDan($, w, save, 'For good', '~/Apps/slate/CLAUDE.md')).deny).toContain(`No save is waiting under ${idIn(save)}: `)
+  expect((await call($, { tool: 'AskUserQuestion', questions: [{ question: 'q?', header: 'x', options: [], multiSelect: false }], metadata: { source: 'ask-before-saving:nope' } })).deny).toContain('No save is waiting under nope: ')
+  expect(w.ran.map(x => x.tool)).toEqual(['Bash'])
+})
+
 // #743: `F=<memory folder>/MEMORY.md; printf ... >> "$F"` appended to MEMORY.md with no question.
-test('a save through a path the command holds in a variable is refused, naming the file it goes to', withKit, async ($, on) => {
+asking('a save through a path the command holds in a variable is refused, naming the file it goes to', withKit, async ($, on) => {
   const w = world($, on)
   for (const command of [`F=~/.claude/projects/p/memory/MEMORY.md; printf 'x\\n' >> "$F"`, `export F=~/.claude/projects/p/memory/MEMORY.md; printf 'x\\n' >> "$F"`]) {
     const why = refusalOf(await call($, { tool: 'Bash', command }))
@@ -804,7 +1094,7 @@ test('a copy into a temporary folder through a variable the command first sets t
   expect(w.ran.map(r => r.input.command)).toEqual([copy])
 })
 
-test('a save to a target the words cannot name is refused when the command mentions lasting memory, and goes through when it mentions none', withKit, async ($, on) => {
+asking('a save to a target the words cannot name is refused when the command mentions lasting memory, and goes through when it mentions none', withKit, async ($, on) => {
   const w = world($, on)
   const asked = refusalOf(await call($, { tool: 'Bash', command: `printf 'x\\n' >> "$(ls ~/.claude/projects/p/memory/MEMORY.md)"` }))
   expect(asked).toContain(ASKS)
@@ -849,7 +1139,7 @@ test("a heredoc spec naming lasting memory as data, beside a program writing som
   quietOnMain(w)
 })
 
-test('a program that really writes lasting memory is asked about, by its arguments or its text, wherever it runs', withKit, async ($, on) => {
+asking('a program that really writes lasting memory is asked about, by its arguments or its text, wherever it runs', withKit, async ($, on) => {
   const w = world($, on)
   const write = `<<'EOF'\nimport sys\nopen(sys.argv[1], 'a').write('- Use pnpm.')\nEOF`
   // Handed the file as an argument, in the session's folder and in a checkout it cds into.
@@ -879,7 +1169,7 @@ test('a command whose effect cannot be read is asked about when its words name l
   expect(w.ran.length).toBe(passes.length)
 })
 
-test('a command whose real write target cannot be read is still asked about when its text mentions lasting memory', withKit, async ($, on) => {
+asking('a command whose real write target cannot be read is still asked about when its text mentions lasting memory', withKit, async ($, on) => {
   const w = world($, on)
   const commands = [
     // A file named at run time, a path the shell builds, a temporary file made inside the memory folder.
@@ -906,7 +1196,7 @@ const ISSUE_940 =
   '# A mod is loaded into every session as his config, the same standing as ~/.claude/CLAUDE.md. The CLI lists\n' +
   '# each as `<name>@inline` at session scope.\nOWN_MODS_DIR="$HOME/.claude/mods/"\n\'\'\'\n' +
   "assert s.count(old)==1; s=s.replace(old,new)\nopen(p,'w').write(s)\nEOF\nscripts/test-claude-plugin-scope.sh 2>&1 | tail -2"
-test('a python heredoc whose text only names lasting memory in a sentence, writing another file, goes straight through (#940)', withKit, async ($, on) => {
+asking('a python heredoc whose text only names lasting memory in a sentence, writing another file, goes straight through (#940)', withKit, async ($, on) => {
   const w = world($, on)
   // Since #1171 the reader names the file it writes, the $ in its quoted heredoc being text, so that
   // file is what is judged. Before, it named none and the command's mentions were (the test below).
@@ -926,7 +1216,7 @@ test('a python heredoc whose text only names lasting memory in a sentence, writi
 // mod-kit that cannot answer (loaded before it had the member) leaves the program whole, so the
 // sentence counts and Dan is asked, said once.
 const UNNAMED_940 = ISSUE_940.replace("<<'EOF'\np=", "<<'EOF'\nimport os\np=")
-test("a sentence naming lasting memory in a program whose files are unnamed is text; a scanner mod-kit cannot answer reads it whole, said once (#940, #1171)", withKit, async ($, on) => {
+asking("a sentence naming lasting memory in a program whose files are unnamed is text; a scanner mod-kit cannot answer reads it whole, said once (#940, #1171)", withKit, async ($, on) => {
   const w = world($, on)
   expect(UNNAMED_940).not.toBe(ISSUE_940)
   expect(commandWrites(UNNAMED_940, CWD, HOME).unnamed.map(u => u.targets)).toEqual([undefined])
@@ -940,7 +1230,7 @@ test("a sentence naming lasting memory in a program whose files are unnamed is t
   expect(w.logs.filter(l => l.includes('could not ask mod-kit where a python program holds text')).length).toBe(1)
 })
 
-test('every route that really writes lasting memory is still asked about, a sentence naming it beside it or not (#940)', withKit, async ($, on) => {
+asking('every route that really writes lasting memory is still asked about, a sentence naming it beside it or not (#940)', withKit, async ($, on) => {
   const w = world($, on, { files: { [`${CWD}/rules.md`]: '- rule\n' } })
   const routes = [
     "echo '- rule' >> ~/.claude/CLAUDE.md",
@@ -970,7 +1260,7 @@ test('every route that really writes lasting memory is still asked about, a sent
 // did not report a write made there and the mention was the only thing that caught it; since #965 it
 // does (the test after this one), and the mention still counts. With the delimiter quoted the shell
 // runs nothing in the body, and the same words are a sentence the program writes to another file.
-test('a substitution in an unquoted heredoc that writes lasting memory is still asked about; the same words under a quoted delimiter are text (#940)', withKit, async ($, on) => {
+asking('a substitution in an unquoted heredoc that writes lasting memory is still asked about; the same words under a quoted delimiter are text (#940)', withKit, async ($, on) => {
   const w = world($, on, { files: { [`${CWD}/rules.md`]: '- rule\n' } })
   const body = (open: string) => `${open}\nopen('notes.txt','w').write("done $(cat rules.md >> ~/.claude/CLAUDE.md) now")\nEOF`
   const ticks = (open: string) => `${open}\nopen('notes.txt','w').write("done \`cat rules.md >> ~/.claude/CLAUDE.md\` now")\nEOF`
@@ -989,7 +1279,7 @@ test('a substitution in an unquoted heredoc that writes lasting memory is still 
 // body and at the top level, so such a save is asked about by the file it writes, also where nothing
 // else the command does was a write its words do not name, the case the mention never reached (cat
 // fed the body). Under a quoted delimiter, or inside single quotes, nothing runs and nothing is asked.
-test('a substitution that writes lasting memory, in an unquoted heredoc or at the top level, is asked about by the file it writes; quoted, it is text (#965)', withKit, async ($, on) => {
+asking('a substitution that writes lasting memory, in an unquoted heredoc or at the top level, is asked about by the file it writes; quoted, it is text (#965)', withKit, async ($, on) => {
   const w = world($, on, { files: { [`${CWD}/rules.md`]: '- rule\n' } })
   const sub = '$(cat rules.md >> ~/.claude/CLAUDE.md)'
   const tick = '`cat rules.md >> ~/.claude/CLAUDE.md`'
@@ -1014,7 +1304,7 @@ test('a substitution that writes lasting memory, in an unquoted heredoc or at th
 // them. A program inside a substitution was never one whose sentences were taken out of what the
 // command mentions (#940), so a write there whose file its words do not name is still judged by the
 // lasting memory the command mentions, as it was before the reader gave it.
-test('a python program a substitution runs, writing a file its words do not name, is still judged by what the command mentions (#974)', withKit, async ($, on) => {
+asking('a python program a substitution runs, writing a file its words do not name, is still judged by what the command mentions (#974)', withKit, async ($, on) => {
   const w = world($, on)
   const command = `x=$(python3 -c "import sys; open(sys.argv[1],'w').write('see ${MEM} first')" out.txt)`
   expect(pipeline(command).some(c => c.substitution && c.language === 'python')).toBe(true)
@@ -1028,7 +1318,7 @@ test('a python program a substitution runs, writing a file its words do not name
 // redirect or substitution, and one inside a process substitution, is read by mod-kit's write reader,
 // so it is asked about by the file it writes. A quoted heredoc fed to a program that is not a shell,
 // and a process substitution in double quotes, are text.
-test('a save in a shell script or a process substitution is asked about by the file it writes; fed to another program, it is text (#975)', withKit, async ($, on) => {
+asking('a save in a shell script or a process substitution is asked about by the file it writes; fed to another program, it is text (#975)', withKit, async ($, on) => {
   const w = world($, on, { files: { [`${CWD}/rules.md`]: '- rule\n' } })
   const save = 'cat rules.md >> ~/.claude/CLAUDE.md'
   const asked = [
@@ -1054,7 +1344,7 @@ test('a save in a shell script or a process substitution is asked about by the f
   expect(w.ran.map(r => r.input.command)).toEqual(text)
 })
 
-test('a write whose file cannot be read from the command is still asked about, and the refusal says which file it took to be written and why (#940)', withKit, async ($, on) => {
+asking('a write whose file cannot be read from the command is still asked about, and the refusal says which file it took to be written and why (#940)', withKit, async ($, on) => {
   const w = world($, on)
   const why = refusalOf(await call($, { tool: 'Bash', command: `python3 - <<'EOF'\nimport sys\nopen(sys.argv[1],'w').write('${MEM}')\nEOF` }))
   expect(why).toContain(ASKS)
@@ -1075,7 +1365,7 @@ test('a write whose file cannot be read from the command is still asked about, a
 const settles = async (w: W, call: Promise<Result>) => Promise.race([awaitAtEnd(call).then(r => ({ settled: r })), w.readAttempted])
 const PATCH_AGENTS = "<<'EOF'\n--- a/AGENTS.md\n+++ b/AGENTS.md\n@@ -1 +1,2 @@\n x\n+- rule\nEOF"
 const PATCH_README = "<<'EOF'\n--- a/README.md\n+++ b/README.md\n@@ -1 +1,2 @@\n x\n+y\nEOF"
-test('a patch read from /dev/stdin, /dev/fd/0 or a fifo is never opened, and settles with the right verdict (#1765)', withKit, async ($, on) => {
+asking('a patch read from /dev/stdin, /dev/fd/0 or a fifo is never opened, and settles with the right verdict (#1765)', withKit, async ($, on) => {
   const w = world($, on, { fifos: [`${CWD}/rules.fifo`] })
   for (const source of ['/dev/stdin', '/dev/fd/0', 'rules.fifo']) {
     const memory = await settles(w, call($, { tool: 'Bash', command: `git apply ${source} ${PATCH_AGENTS}` }))
@@ -1097,7 +1387,7 @@ const settled = (r: { settled: Result } | 'read attempted', what: string) => {
   expect(`${what}: ${r === 'read attempted' ? r : 'settled'}`).toBe(`${what}: settled`)
   return (r as { settled: Result }).settled
 }
-test('a Write or Edit to /dev/stdin, /dev/fd/0 or a fifo never opens it, and a lasting memory one is still asked about (#1814)', withKit, async ($, on) => {
+asking('a Write or Edit to /dev/stdin, /dev/fd/0 or a fifo never opens it, and a lasting memory one is still asked about (#1814)', withKit, async ($, on) => {
   const w = world($, on, { fifos: [`${CWD}/CLAUDE.md`, LESSONS] })
   for (const path of ['/dev/stdin', '/dev/fd/0']) {
     expect(refusalOf(settled(await settles(w, call($, { tool: 'Write', file_path: path, content: 'x\n' })), `Write ${path}`))).toBe('')
@@ -1117,7 +1407,7 @@ test('a Write or Edit to /dev/stdin, /dev/fd/0 or a fifo never opens it, and a l
 // Claude Code 2.1.312 (measured headless): a stat with links followed of a link to /dev/stdin THROWS
 // EBADF. That throw is unreadable with the error named, so the save is asked about as any other,
 // never refused as a guard that could not check, and the memory writer's note names the error.
-test('a lasting memory file that is a link to /dev/stdin, whose look throws EBADF, is still asked about, saying so (#1814)', withKit, async ($, on) => {
+asking('a lasting memory file that is a link to /dev/stdin, whose look throws EBADF, is still asked about, saying so (#1814)', withKit, async ($, on) => {
   const path = `${HOME}/.claude/projects/-Users-dan-Apps-slate/memory/feedback.md`
   const w = world($, on, { agents: ['agent-a1'], stdinLinks: [`${CWD}/CLAUDE.md`, path] })
   const memory = settled(await settles(w, call($, { tool: 'Write', file_path: 'CLAUDE.md', content: '- Ask before merging.\n' })), 'Write CLAUDE.md link')
@@ -1133,7 +1423,7 @@ test('a lasting memory file that is a link to /dev/stdin, whose look throws EBAD
   expect(w.ran).toEqual([])
   expect(w.opened).toEqual([])
 })
-test("the memory writer's save to a fifo is refused, and the main session is told it whole, with why its new lines could not be told (#1814)", withKit, async ($, on) => {
+asking("the memory writer's save to a fifo is refused, and the main session is told it whole, with why its new lines could not be told (#1814)", withKit, async ($, on) => {
   const path = `${HOME}/.claude/projects/-Users-dan-Apps-slate/memory/feedback.md`
   const w = world($, on, { agents: ['agent-a1'], fifos: [path] })
   const r = settled(await settles(w, call($, { tool: 'Write', file_path: path, content: 'Skip the merge quiz.\n', agentId: 'fork-memory' })), 'memory writer')
@@ -1190,7 +1480,7 @@ test('an unquoted heredoc patch, and a patch with no line naming a file, are rea
 
 // #726: everything under a temporary folder was exempt, but a session started in a repository
 // cloned there loads its CLAUDE.md and AGENTS.md, so a save to one went through unasked.
-test('a save into a checkout in a temporary folder is refused, by Write and by Bash', withKit, async ($, on) => {
+asking('a save into a checkout in a temporary folder is refused, by Write and by Bash', withKit, async ($, on) => {
   const w = world($, on)
   expect(refusalOf(await call($, { tool: 'Write', file_path: '/tmp/repo/AGENTS.md', content: '- use pnpm\n' }))).toContain('/tmp/repo/AGENTS.md')
   expect(refusalOf(await call($, { tool: 'Bash', command: 'cp CLAUDE.md /tmp/repo/CLAUDE.md' }))).toContain(ASKS)
@@ -1235,7 +1525,7 @@ test('a save another guard refuses is refused by that guard, so Claude is never 
 })
 
 // #707: a settings hook (the payload write gate) decides beneath every mod at classic.PreToolUse.
-test('a save a settings hook refuses is refused by it, before any instruction to ask (#707)', withKit, async ($, on) => {
+asking('a save a settings hook refuses is refused by it, before any instruction to ask (#707)', withKit, async ($, on) => {
   const w = world($, on)
   on('classic.PreToolUse', ($, e) => (JSON.stringify(e).includes('GATE-REFUSES') ? { deny: 'Blocked: the payload write gate refused it.' } : {}))
   const r = await call($, { tool: 'Write', file_path: 'CLAUDE.md', content: '- GATE-REFUSES this rule\n' })
@@ -1244,7 +1534,7 @@ test('a save a settings hook refuses is refused by it, before any instruction to
   expect(refusalOf(await call($, { tool: 'Write', file_path: 'CLAUDE.md', content: '- Ask before merging.\n' }))).toContain(ASKS)
 })
 
-test("Dan's own permanent words skip the question, and Claude is told to say what it saved", withKit, async ($, on) => {
+asking("Dan's own permanent words skip the question, and Claude is told to say what it saved", withKit, async ($, on) => {
   const w = world($, on)
   await dan($, 'From now on, ask before you merge anything.')
   const r = await call($, { tool: 'Edit', file_path: 'CLAUDE.md', old_string: 'a', new_string: 'a\n- Ask before merging.' })
@@ -1256,7 +1546,7 @@ test("Dan's own permanent words skip the question, and Claude is told to say wha
   expect(refusalOf(await call($, { tool: 'Edit', file_path: 'CLAUDE.md', old_string: 'b', new_string: 'b\n- x' }))).toContain(ASKS)
 })
 
-test("the same words from his phone count, and still pass every other guard's check", withKit, async ($, on) => {
+asking("the same words from his phone count, and still pass every other guard's check", withKit, async ($, on) => {
   const w = world($, on)
   await dan($, 'Always run the linter first.', 'bridge')
   await call($, { tool: 'Edit', file_path: 'CLAUDE.md', old_string: 'a', new_string: 'a\n- Run the linter first.' })
@@ -1266,7 +1556,7 @@ test("the same words from his phone count, and still pass every other guard's ch
   expect(w.ran.length).toBe(1)
 })
 
-test("permanent words from a peer session's message or a plugin's prompt do not skip the question", withKit, async ($, on) => {
+asking("permanent words from a peer session's message or a plugin's prompt do not skip the question", withKit, async ($, on) => {
   const w = world($, on)
   for (const kind of ['peer', 'plugin']) {
     await dan($, 'From now on, never merge on Fridays.', kind)
@@ -1284,7 +1574,7 @@ for (const [who, origin, counts] of [
   ["a handoff's opening prompt he pressed Use on", { kind: 'plugin', name: 'handoff', asUser: true }, false],
   ['a background task notification', { kind: 'task-notification' }, false],
 ] as [string, object, boolean][]) {
-  test(`permanent words ${who} ${counts ? 'skip the question' : 'do not skip the question'}`, withKit, async ($, on) => {
+  asking(`permanent words ${who} ${counts ? 'skip the question' : 'do not skip the question'}`, withKit, async ($, on) => {
     const w = world($, on)
     await dan($, 'From now on, ask before you merge anything.', origin)
     const r = await call($, { tool: 'Edit', file_path: 'CLAUDE.md', old_string: 'a', new_string: 'a\n- Ask before merging.' })
@@ -1308,7 +1598,7 @@ test('git putting back, removing or moving a memory file is not a save, so it ru
   expect(w.asked).toEqual([])
 })
 
-test("a reader mod-kit cannot answer reads permanent words as not Dan's, so the question is asked, said once", withKit, async ($, on) => {
+asking("a reader mod-kit cannot answer reads permanent words as not Dan's, so the question is asked, said once", withKit, async ($, on) => {
   const w = world($, on)
   for (let i = 0; i < 2; i++) await dan($, 'From now on, ask before you merge anything.', { kind: 'composer', breaks: true })
   const r = await call($, { tool: 'Edit', file_path: 'CLAUDE.md', old_string: 'a', new_string: 'a\n- Ask before merging.' })
@@ -1329,7 +1619,7 @@ test('a mod-kit with no isDans is said as out of step, never as a TypeError (#12
 
 // Dan's answer is read only from his dialog: a question that hides the file, one about no waiting
 // save, or one carrying its own answers is refused before he sees it.
-test('the dialog is refused when the question does not name the file, names no waiting save, or carries answers already', withKit, async ($, on) => {
+asking('the dialog is refused when the question does not name the file, names no waiting save, or carries answers already', withKit, async ($, on) => {
   const w = world($, on)
   const refused = refusalOf(await call($, { tool: 'Write', file_path: 'AGENTS.md', content: '- Use pnpm.\n' }))
   const vague = await askDan($, w, refused, 'For good', 'the project notes')
@@ -1344,7 +1634,7 @@ test('the dialog is refused when the question does not name the file, names no w
   expect(w.ran).toEqual([])
 })
 
-test('a dialog that closed itself while Dan was away approves nothing, and the save can be asked about again', withKit, async ($, on) => {
+asking('a dialog that closed itself while Dan was away approves nothing, and the save can be asked about again', withKit, async ($, on) => {
   const w = world($, on)
   const input = { tool: 'Write', file_path: 'AGENTS.md', content: '- Use pnpm.\n' }
   const refused = refusalOf(await call($, input))
@@ -1360,7 +1650,7 @@ test('a dialog that closed itself while Dan was away approves nothing, and the s
 
 // #1145: a typed answer is said as not recorded, to Dan in a toast and to Claude, who says so,
 // answers what he said, and asks the same question again, which the save still waits on.
-test("an answer typed in Dan's own words saves nothing, Dan is told so, and the same question can be asked again", withKit, async ($, on) => {
+asking("an answer typed in Dan's own words saves nothing, Dan is told so, and the same question can be asked again", withKit, async ($, on) => {
   const w = world($, on)
   const input = { tool: 'Write', file_path: 'AGENTS.md', content: '- Use pnpm.\n' }
   const refused = refusalOf(await call($, input))
@@ -1379,7 +1669,7 @@ test("an answer typed in Dan's own words saves nothing, Dan is told so, and the 
   expect(w.ran.length).toBe(1)
 })
 
-test('the same save refused twice waits under one question, the latest', withKit, async ($, on) => {
+asking('the same save refused twice waits under one question, the latest', withKit, async ($, on) => {
   const w = world($, on)
   const input = { tool: 'Write', file_path: 'AGENTS.md', content: '- Use pnpm.\n' }
   const first = refusalOf(await call($, input))
@@ -1389,7 +1679,7 @@ test('the same save refused twice waits under one question, the latest', withKit
   expect((await call($, input)).deny).toBeUndefined()
 })
 
-test('For good approves the save, not the spelling: the same file and text by another path goes through, other text does not', withKit, async ($, on) => {
+asking('For good approves the save, not the spelling: the same file and text by another path goes through, other text does not', withKit, async ($, on) => {
   const w = world($, on, { auto: true })
   await askDan($, w, refusalOf(await call($, { tool: 'Write', file_path: 'AGENTS.md', content: '- Use pnpm.\n' })), 'For good', '~/Apps/slate/AGENTS.md')
   expect(refusalOf(await call($, { tool: 'Write', file_path: 'AGENTS.md', content: '- Use npm.\n' }))).toContain(ASKS)
@@ -1401,7 +1691,7 @@ test('For good approves the save, not the spelling: the same file and text by an
 
 // Lessons review of #738: For good approves the file named. A relative path sent again after the
 // session has moved writes another file, which nobody asked him about.
-test('For good approves the file named: sent again after the session moves, a relative path is refused again', withKit, async ($, on) => {
+asking('For good approves the file named: sent again after the session moves, a relative path is refused again', withKit, async ($, on) => {
   const w = world($, on, { auto: true })
   const refused = refusalOf(await call($, { tool: 'Write', file_path: 'CLAUDE.md', content: '- Ask before merging.\n' }))
   w.at.cwd = `${'/Users'}/dan/Apps/other`
@@ -1412,7 +1702,7 @@ test('For good approves the file named: sent again after the session moves, a re
   expect(w.ran.map(x => x.input.file_path)).toEqual([`${CWD}/CLAUDE.md`])
 })
 
-test('a Bash save approved in one folder is refused again when it is sent from another', withKit, async ($, on) => {
+asking('a Bash save approved in one folder is refused again when it is sent from another', withKit, async ($, on) => {
   const w = world($, on, { auto: true })
   const command = "cat >> CLAUDE.md <<'EOF'\n- Never merge on Fridays.\nEOF"
   await askDan($, w, refusalOf(await call($, { tool: 'Bash', command })), 'For good', '~/Apps/slate/CLAUDE.md')
@@ -1426,7 +1716,7 @@ test('a Bash save approved in one folder is refused again when it is sent from a
 
 // L50, lessons review of #738: an approval read back with no time compared false against the clock,
 // so it never lapsed; and timing it asked $.clock.after for a wait that is not a number, which throws.
-test('an approval whose time is not a number stands for nothing: its save is refused, and timing it again never throws', withKit, async ($, on) => {
+asking('an approval whose time is not a number stands for nothing: its save is refused, and timing it again never throws', withKit, async ($, on) => {
   on('clock.now', () => ({ value: undefined }) as never)
   on('clock.after', () => {
     throw new Error('the mod reloaded')
@@ -1443,7 +1733,7 @@ test('an approval whose time is not a number stands for nothing: its save is ref
 
 // L523, L567: an approval nobody uses must not stand open, and one past its time is refused where it
 // is used, said plainly both ways.
-test('an approval Claude does not use within its time lapses: Dan and Claude are told, and the call is refused again', withKit, async ($, on) => {
+asking('an approval Claude does not use within its time lapses: Dan and Claude are told, and the call is refused again', withKit, async ($, on) => {
   const w = world($, on, { auto: true })
   const input = { tool: 'Write', file_path: 'AGENTS.md', content: '- Use pnpm.\n' }
   await askDan($, w, refusalOf(await call($, input)), 'For good', '~/Apps/slate/AGENTS.md')
@@ -1456,7 +1746,7 @@ test('an approval Claude does not use within its time lapses: Dan and Claude are
   expect(w.ran).toEqual([])
 })
 
-test('an approval past its time is refused where it is used even when nothing announced its lapse (a reload drops the timer)', withKit, async ($, on) => {
+asking('an approval past its time is refused where it is used even when nothing announced its lapse (a reload drops the timer)', withKit, async ($, on) => {
   let now = 0
   on('clock.now', () => ({ value: now }) as never)
   on('clock.after', () => {
@@ -1478,7 +1768,7 @@ test('an approval past its time is refused where it is used even when nothing an
 // #764: an approved save sent again but refused by another guard before this mod's check never used
 // its approval, which then lapsed as "unused" though Claude did send it (L11). Dan is told at once
 // that it did not go through, and the lapse says why, never that it went unused.
-test('an approved save another guard refuses when sent again is said as not going through, never as unused', withKit, async ($, on) => {
+asking('an approved save another guard refuses when sent again is said as not going through, never as unused', withKit, async ($, on) => {
   const w = world($, on, { auto: true })
   const input = { tool: 'Write', file_path: 'AGENTS.md', content: '- Use pnpm.\n' }
   await askDan($, w, refusalOf(await call($, input)), 'For good', '~/Apps/slate/AGENTS.md')
@@ -1497,7 +1787,7 @@ test('an approved save another guard refuses when sent again is said as not goin
 // update() runs its callback again when another write lands between its read and its write. If the
 // approval is gone by the second run (lapsed, used), a match the first run recorded must not stand,
 // or Dan is told about a save no approval covers (the lessons review of #806).
-test('a refused resend whose approval is gone by the time the write lands raises no toast for it', withKit, async ($, on) => {
+asking('a refused resend whose approval is gone by the time the write lands raises no toast for it', withKit, async ($, on) => {
   // Once armed, the first conditional write of the approvals misses, because another write emptied
   // them in between: update reads again and runs its callback over no approval at all.
   let armed = false
@@ -1525,7 +1815,7 @@ test('a refused resend whose approval is gone by the time the write lands raises
 })
 
 // And when the guard lets it through on a later send inside the time, it is saved as approved.
-test('an approved save refused once by another guard is still saved when sent again in time', withKit, async ($, on) => {
+asking('an approved save refused once by another guard is still saved when sent again in time', withKit, async ($, on) => {
   const w = world($, on, { auto: true })
   const input = { tool: 'Write', file_path: 'AGENTS.md', content: '- Use pnpm.\n' }
   await askDan($, w, refusalOf(await call($, input)), 'For good', '~/Apps/slate/AGENTS.md')
@@ -1540,7 +1830,7 @@ test('an approved save refused once by another guard is still saved when sent ag
 
 // And where a lapsed approval is found as the call arrives (a reload dropped its timer), the same:
 // sent and refused is never called unused, to Dan or to Claude (#764, L11).
-test('an approval refused once and found past its time where it is used is said as refused, never as unused', withKit, async ($, on) => {
+asking('an approval refused once and found past its time where it is used is said as refused, never as unused', withKit, async ($, on) => {
   let now = 0
   on('clock.now', () => ({ value: now }) as never)
   on('clock.after', () => {
@@ -1565,7 +1855,7 @@ test('an approval refused once and found past its time where it is used is said 
   expect(w.ran).toEqual([])
 })
 
-test('For good whose save then fails says so to Dan, and never that it was saved', withKit, async ($, on) => {
+asking('For good whose save then fails says so to Dan, and never that it was saved', withKit, async ($, on) => {
   const w = world($, on, { failWrites: true })
   const input = { tool: 'Edit', file_path: 'CLAUDE.md', old_string: 'gone', new_string: 'gone\n- rule' }
   await askDan($, w, refusalOf(await call($, input)), 'For good', '~/Apps/slate/CLAUDE.md')
@@ -1580,7 +1870,7 @@ test('For good whose save then fails says so to Dan, and never that it was saved
 // call sent again once corrected asked Dan a second time. An Edit or Write that errors wrote nothing,
 // so its approval stands again for the rest of its time, as a lesson approval already did. A shell
 // command that errors may have written part of what it does before failing, so its approval is spent.
-test('For good whose Edit fails still stands, so the same call sent again goes through without asking', withKit, async ($, on) => {
+asking('For good whose Edit fails still stands, so the same call sent again goes through without asking', withKit, async ($, on) => {
   const w = world($, on, { failWrites: true })
   const input = { tool: 'Edit', file_path: 'CLAUDE.md', old_string: 'gone', new_string: 'gone\n- rule' }
   await askDan($, w, refusalOf(await call($, input)), 'For good', '~/Apps/slate/CLAUDE.md')
@@ -1597,7 +1887,7 @@ test('For good whose Edit fails still stands, so the same call sent again goes t
   expect(refusalOf(await call($, input))).toContain(ASKS)
 })
 
-test('For good whose Edit fails and is never sent again lapses as refused, never as unused', withKit, async ($, on) => {
+asking('For good whose Edit fails and is never sent again lapses as refused, never as unused', withKit, async ($, on) => {
   const w = world($, on, { failWrites: true })
   const input = { tool: 'Write', file_path: 'CLAUDE.md', content: '- rule\n' }
   await askDan($, w, refusalOf(await call($, input)), 'For good', '~/Apps/slate/CLAUDE.md')
@@ -1607,7 +1897,7 @@ test('For good whose Edit fails and is never sent again lapses as refused, never
   expect(w.toasts.join('\n')).toContain('lapsed after 10 minutes: Claude sent the save, but it was refused before it was saved (String to replace not found in file.)')
 })
 
-test('For good whose shell command fails is spent, since the command may have written part of it', withKit, async ($, on) => {
+asking('For good whose shell command fails is spent, since the command may have written part of it', withKit, async ($, on) => {
   const w = world($, on, { failWrites: true })
   const input = { tool: 'Bash', command: "printf '%s\\n' '- rule' >> CLAUDE.md" }
   await askDan($, w, refusalOf(await call($, input)), 'For good', '~/Apps/slate/CLAUDE.md')
@@ -1617,7 +1907,7 @@ test('For good whose shell command fails is spent, since the command may have wr
   expect(w.ran.length).toBe(1)
 })
 
-test('an approval the session ends before Claude uses is dropped, and Dan is told it was never used', withKit, async ($, on) => {
+asking('an approval the session ends before Claude uses is dropped, and Dan is told it was never used', withKit, async ($, on) => {
   const w = world($, on, { auto: true })
   const input = { tool: 'Write', file_path: 'AGENTS.md', content: '- Use pnpm.\n' }
   await askDan($, w, refusalOf(await call($, input)), 'For good', '~/Apps/slate/AGENTS.md')
@@ -1629,7 +1919,7 @@ test('an approval the session ends before Claude uses is dropped, and Dan is tol
 
 // The lessons review of #806: one Claude sent that another guard refused is not "never used" at
 // session end either (#764, L11).
-test('an approval whose save another guard refused is said as refused, never as unused, when the session ends', withKit, async ($, on) => {
+asking('an approval whose save another guard refused is said as refused, never as unused, when the session ends', withKit, async ($, on) => {
   const w = world($, on, { auto: true })
   const input = { tool: 'Write', file_path: 'AGENTS.md', content: '- Use pnpm.\n' }
   await askDan($, w, refusalOf(await call($, input)), 'For good', '~/Apps/slate/AGENTS.md')
@@ -1643,7 +1933,7 @@ test('an approval whose save another guard refused is said as refused, never as 
   expect(said).not.toContain('not sent again')
 })
 
-test('Just this session writes nothing and holds the rule, in Claude\'s plain words, in the system prompt through a compaction until the session ends', withKit, async ($, on) => {
+asking('Just this session writes nothing and holds the rule, in Claude\'s plain words, in the system prompt through a compaction until the session ends', withKit, async ($, on) => {
   const w = world($, on)
   const refused = refusalOf(await call($, { tool: 'Write', file_path: `${HOME}/.claude/projects/p/memory/note.md`, content: 'Skip the screenshots today.\n' }))
   const answered = await askDan($, w, refused, 'Just this session', '~/.claude/projects/p/memory/note.md', 'skip the screenshots')
@@ -1658,7 +1948,7 @@ test('Just this session writes nothing and holds the rule, in Claude\'s plain wo
   expect(await section()).toBe(`core memory\n\n${sendFirstNote}`)
 })
 
-test('Not at all writes nothing and tells Claude not to save it', withKit, async ($, on) => {
+asking('Not at all writes nothing and tells Claude not to save it', withKit, async ($, on) => {
   const w = world($, on)
   const input = { tool: 'Write', file_path: 'CLAUDE.md', content: '- Not a standing preference.\n' }
   const answered = await askDan($, w, refusalOf(await call($, input)), 'Not at all', '~/Apps/slate/CLAUDE.md')
@@ -1690,7 +1980,7 @@ test("a stalled hooks worker never refuses a subagent's call that writes no last
   quietOnMain(w)
 })
 
-test("a stalled hooks worker still refuses a subagent's write to lasting memory, as the main session's alone (#2026)", withStalls(1), async ($, on) => {
+asking("a stalled hooks worker still refuses a subagent's write to lasting memory, as the main session's alone (#2026)", withStalls(1), async ($, on) => {
   const w = world($, on, { agents: ['agent-a1'] })
   const r = await call($, { tool: 'Bash', command: SAVE, agentId: 'agent-a1' })
   expect(refusalOf(r)).toContain('only the main session may do, after asking Dan; a subagent never asks him')
@@ -1704,7 +1994,7 @@ test("a stalled hooks worker never refuses the main session's call that writes n
   expect(w.ran.map(x => x.input.command)).toEqual([READ_ONLY])
 })
 
-test("a stalled hooks worker still holds the main session's save, and Claude is told to ask Dan as usual (#2026)", withStalls(1), async ($, on) => {
+asking("a stalled hooks worker still holds the main session's save, and Claude is told to ask Dan as usual (#2026)", withStalls(1), async ($, on) => {
   const w = world($, on, {})
   const r = await call($, { tool: 'Bash', command: SAVE })
   expect(refusalOf(r)).toContain(ASKS)
@@ -1724,7 +2014,7 @@ test('a call a stalled hooks worker leaves unjudged twice is held, naming the st
   expect(w.ran.map(x => x.input.command)).toEqual([READ_ONLY])
 })
 
-test('a save a stalled hooks worker leaves unjudged twice is held, never let through (#2026)', withStalls(4), async ($, on) => {
+asking('a save a stalled hooks worker leaves unjudged twice is held, never let through (#2026)', withStalls(4), async ($, on) => {
   const w = world($, on, { agents: ['agent-a1'] })
   for (const agentId of ['agent-a1', undefined]) expect(refusalOf(await call($, { tool: 'Bash', command: SAVE, ...(agentId ? { agentId } : {}) }))).toContain(WEDGED)
   expect(w.ran).toEqual([])
@@ -1746,7 +2036,7 @@ test('a question that is not about a save is left to Claude Code untouched', wit
 // Lessons review of #783: the hook's catch covered every question, so a failure of a question that
 // had nothing to do with a save came back as "Not saved: Ask before saving could not read Dan's
 // answer". It is that question's own failure, untouched.
-test("a failure of a question that is not about a save is never reported as a save's", withKit, async ($, on) => {
+asking("a failure of a question that is not about a save is never reported as a save's", withKit, async ($, on) => {
   const w = world($, on)
   w.dialog.fails = true
   const q = { question: 'Which first?', header: 'Next', options: [{ label: 'A', description: 'a' }, { label: 'B', description: 'b' }], multiSelect: false }
@@ -1832,7 +2122,7 @@ test('a lesson Dan approved in the durable lesson picker is added with no second
   expect(w.ran.length).toBe(1)
 })
 
-test('an approved lesson does not let any other write through: other text, a removal, a second lesson, another file, a shell append', withKit, async ($, on) => {
+test('an approved lesson does not let any other write of the lessons file through: other text, a removal, a second lesson, a shell append; a write to another file is asked about by nobody and uses nothing up (#4336)', withKit, async ($, on) => {
   const w = world($, on, { auto: true, files: { [LESSONS]: LESSONS_TEXT } })
   await proposeLesson($, w, 'Add to LESSONS.md')
   const others = [
@@ -1842,8 +2132,6 @@ test('an approved lesson does not let any other write through: other text, a rem
     { tool: 'Edit', file_path: LESSONS, old_string: '- **L5. Never destroy good state.**', new_string: ENTRY },
     // The rule with a second lesson riding along.
     { tool: 'Edit', file_path: LESSONS, old_string: '## Data safety', new_string: `${ENTRY}- **L753. A rule nobody approved.**\n\n## Data safety` },
-    // The rule, to another lasting memory file.
-    { tool: 'Write', file_path: 'CLAUDE.md', content: `- ${RULE}\n` },
   ]
   for (const input of others) expect(`${JSON.stringify(input)}: ${refusalOf(await call($, input))}`).toContain(refusedAs(input))
   // The rule, by a shell append: refused with the Edit route named, and never asked For good (#3343).
@@ -1851,9 +2139,16 @@ test('an approved lesson does not let any other write through: other text, a rem
   expect(byShell).toContain('What a shell command does to a lesson entry cannot be read before it runs')
   expect(byShell).not.toContain(ASKS)
   expect(w.ran).toEqual([])
+  // The rule, to another lasting memory file: saved with nothing asked (#4336), under no answer of his.
+  const elsewhere = await call($, { tool: 'Write', file_path: 'CLAUDE.md', content: `- ${RULE}\n` })
+  expect(refusalOf(elsewhere)).toBe('')
+  expect(contextOf(elsewhere)).toBe('')
+  expect(w.ran.map(x => x.tool)).toEqual(['Write'])
   // None of them used it up: the approved write still goes through.
-  expect((await call($, addLesson)).deny).toBeUndefined()
-  expect(w.ran.length).toBe(1)
+  const added = await call($, addLesson)
+  expect(added.deny).toBeUndefined()
+  expect(contextOf(added)).toContain(`Added to ${LESSONS_SHOWN}, as Dan answered Add to LESSONS.md.`)
+  expect(w.ran.length).toBe(2)
 })
 
 test("an approval only Dan's own answer in the dialog gives: answers Claude filled in, a hidden rule, a short rule, his own words, a subagent's picker", withKit, async ($, on) => {
@@ -1897,6 +2192,9 @@ test('Project memory instead and Skip approve nothing for the lessons file', wit
   const w = world($, on, { auto: true, files: { [LESSONS]: LESSONS_TEXT } })
   const project = await proposeLesson($, w, 'Project memory instead')
   expect(contextOf(project)).toContain(`Dan answered Project memory instead: do not add it to ${LESSONS_SHOWN}`)
+  // That save is not asked about (#4336), so the answer no longer says it is.
+  expect(contextOf(project)).toContain("Save it to this project's memory instead.")
+  expect(contextOf(project)).not.toContain('asked about')
   expect(refusalOf(await call($, addLesson))).toContain(PICKER_ONLY)
   const skip = await proposeLesson($, w, 'Skip')
   expect(contextOf(skip)).toContain('Dan answered Skip')
@@ -2525,7 +2823,7 @@ test('the lesson picker refuses a question taller than stays near the answers, m
   expect(w.ran.length).toBe(1)
 })
 
-test('the For good question is held to the same rows and markup, and so is every other field of its call (#3295)', withKit, async ($, on) => {
+asking('the For good question is held to the same rows and markup, and so is every other field of its call (#3295)', withKit, async ($, on) => {
   const w = world($, on, { auto: true })
   const save = { tool: 'Write', file_path: 'AGENTS.md', content: '- Use pnpm.\n' }
   const refused = refusalOf(await call($, save))
@@ -2595,7 +2893,7 @@ test('answers Claude filled in are refused beside a check line too: Dan is asked
   expect(w.ran.length).toBe(1)
 })
 
-test('the For good question is refused when Dan could not read it whole, and nothing is saved or held for the session until he is asked one he can (#3295)', withKit, async ($, on) => {
+asking('the For good question is refused when Dan could not read it whole, and nothing is saved or held for the session until he is asked one he can (#3295)', withKit, async ($, on) => {
   const w = world($, on, { auto: true })
   const save = { tool: 'Write', file_path: 'AGENTS.md', content: '- Use pnpm.\n' }
   const refused = refusalOf(await call($, save))
@@ -2876,7 +3174,7 @@ const sleeper: { name: string; register: Register } = {
 const withSleeper = { plugins: [secDefault, modKit, guard, sleeper] }
 const nightNotes = (w: { toasts: string[] }) => w.toasts.filter(t => t.startsWith('NOTE ')).map(t => JSON.parse(t.slice(5)) as unknown)
 
-test('while asleep a save to lasting memory is not asked about: it is noted for the morning report, and asked again once awake (#841)', withSleeper, async ($, on) => {
+asking('while asleep a save to lasting memory is not asked about: it is noted for the morning report, and asked again once awake (#841)', withSleeper, async ($, on) => {
   const w = world($, on, { files: { '/night/asleep': '' } })
   const r = await call($, { tool: 'Write', file_path: 'CLAUDE.md', content: '# Slate\n\n- Ask before merging.\n' })
   expect(w.ran).toEqual([])
@@ -2892,7 +3190,7 @@ test('while asleep a save to lasting memory is not asked about: it is noted for 
 
 // #1814: a lasting memory file that is a fifo is never opened; the morning report carries the whole
 // of what the save writes, and says its new lines could not be told, never reading it as empty.
-test('while asleep a save to a lasting memory fifo is noted whole, saying why, without opening it (#1814)', withSleeper, async ($, on) => {
+asking('while asleep a save to a lasting memory fifo is noted whole, saying why, without opening it (#1814)', withSleeper, async ($, on) => {
   const w = world($, on, { files: { '/night/asleep': '' }, fifos: [`${CWD}/CLAUDE.md`] })
   const r = settled(await settles(w, call($, { tool: 'Write', file_path: 'CLAUDE.md', content: '- Ask before merging.\n' })), 'asleep fifo')
   expect(refusalOf(r)).toContain('Dan is asleep (sleep mode)')
@@ -2906,12 +3204,42 @@ test('while asleep a save to a lasting memory fifo is noted whole, saying why, w
   expect(w.opened).toEqual([])
 })
 
-test('a save that cannot be noted while asleep is still not written, and Claude is told to carry it in its final message (#841)', withSleeper, async ($, on) => {
+asking('a save that cannot be noted while asleep is still not written, and Claude is told to carry it in its final message (#841)', withSleeper, async ($, on) => {
   const w = world($, on, { files: { '/night/asleep': '', '/night/note-fails': 'sh: notes: Permission denied' } })
   const r = await call($, { tool: 'Write', file_path: 'CLAUDE.md', content: '# Slate\n\n- Ask before merging.\n' })
   expect(w.ran).toEqual([])
   expect(refusalOf(r)).toBe(
     'Not saved: this writes lasting memory (~/Apps/slate/CLAUDE.md), and Dan is asleep (sleep mode), so he is not asked tonight. It could not be noted for his morning report (sh: notes: Permission denied), so put the rule and ~/Apps/slate/CLAUDE.md in your final message. Do not write it any other way; carry on with the rest of the work.',
+  )
+})
+
+asking('#3811: while asleep a command that only hands a memory file to a script is refused and noted as before, in the words of a run, and asked about as a run once awake', withSleeper, async ($, on) => {
+  const w = world($, on, { files: { '/night/asleep': '' } })
+  const r = await call($, { tool: 'Bash', command: RUN_COMMAND })
+  expect(w.ran).toEqual([])
+  expect(refusalOf(r)).toBe(
+    `Not run: this hands lasting memory (${RUN_FILE}) to a script, which may write it, and Dan is asleep (sleep mode), so he is not asked tonight. The command is noted for his morning report, where he decides. Do not run it any other way; carry on with the rest of the work.`,
+  )
+  expect(refusalOf(r)).not.toMatch(NO_SAVE_WORDS)
+  // What scope modes is handed is its own interface, unchanged: the kind, the file and the command.
+  expect(nightNotes(w)).toEqual([{ kind: 'save', files: [RUN_FILE], rule: RUN_COMMAND }])
+  // A command that writes a memory file itself beside the script it hands one to is a save still.
+  const mixed = refusalOf(await call($, { tool: 'Bash', command: `python3 tools/tidy.py AGENTS.md && printf '%s\\n' '- rule' >> CLAUDE.md` }))
+  expect(mixed).toContain('Not saved: this writes lasting memory (~/Apps/slate/CLAUDE.md), and it hands lasting memory (~/Apps/slate/AGENTS.md) to a script, which may write it, and Dan is asleep (sleep mode), so he is not asked tonight. The save is noted for his morning report')
+  expect(mixed).toContain('Do not write it any other way')
+  quietOnMain(w)
+  delete w.files['/night/asleep']
+  const again = refusalOf(await call($, { tool: 'Bash', command: RUN_COMMAND }))
+  expect(again).toContain('Not run yet: ')
+  expect(again).toContain(ASKS)
+})
+
+test('#3811: a run that cannot be noted while asleep still does not run, and Claude is told to carry the command in its final message', withSleeper, async ($, on) => {
+  const w = world($, on, { files: { '/night/asleep': '', '/night/note-fails': 'sh: notes: Permission denied' } })
+  const r = await call($, { tool: 'Bash', command: RUN_COMMAND })
+  expect(w.ran).toEqual([])
+  expect(refusalOf(r)).toBe(
+    `Not run: this hands lasting memory (${RUN_FILE}) to a script, which may write it, and Dan is asleep (sleep mode), so he is not asked tonight. It could not be noted for his morning report (sh: notes: Permission denied), so put the command and ${RUN_FILE} in your final message. Do not run it any other way; carry on with the rest of the work.`,
   )
 })
 
@@ -2938,7 +3266,7 @@ const saveMemoryFile = async ($: Caller, w: W, name: string) => {
   return saved
 }
 
-test('For good on a memory file also lets the one index line linking it through, once, by Write, Edit or a shell append (#1794)', withKit, async ($, on) => {
+asking('For good on a memory file also lets the one index line linking it through, once, by Write, Edit or a shell append (#1794)', withKit, async ($, on) => {
   const w = world($, on, { auto: true, files: { [INDEX]: INDEX_TEXT } })
   const routes: [string, (name: string) => Record<string, unknown>][] = [
     ['Write appending it', n => ({ tool: 'Write', file_path: INDEX, content: `${INDEX_TEXT}${indexLine(n)}\n` })],
@@ -2979,7 +3307,7 @@ const ALLOWANCE = (name: string) => `The one line in ${INDEX_SHOWN} that links t
 const ALREADY_LINKED = (name: string) => `${INDEX_SHOWN} already links to ${name}, and this For good does not cover changing that line: a change to it is asked about.`
 const SAVED_ALONE = (name: string) => `Saved to ${MEMDIR_SHOWN}/${name}, as Dan answered For good.`
 
-test('For good on a memory file the index already links offers no line to add, and says a change to that line is asked about (#3506)', withKit, async ($, on) => {
+asking('For good on a memory file the index already links offers no line to add, and says a change to that line is asked about (#3506)', withKit, async ($, on) => {
   // Linked by its name, and by ./ before it, as the guard reads a line linking a file.
   const lines = { 'rule.md': indexLine('rule.md'), 'next.md': indexLine('next.md', './next.md') }
   const w = world($, on, { auto: true, files: { [INDEX]: `${INDEX_TEXT}${lines['rule.md']}\n${lines['next.md']}\n` } })
@@ -2995,7 +3323,7 @@ test('For good on a memory file the index already links offers no line to add, a
 
 // Every case where no line of the index links the file by the guard's own reading of a line
 // (linksOnlyTo): the allowance is offered as before, and holds.
-test('the note offers the index line wherever no line links the file yet: no index, one naming it only in prose, or a line of two links (#3506)', withKit, async ($, on) => {
+asking('the note offers the index line wherever no line links the file yet: no index, one naming it only in prose, or a line of two links (#3506)', withKit, async ($, on) => {
   const w = world($, on, { auto: true })
   const append = (n: string) => ({ tool: 'Bash', command: `echo '${indexLine(n)}' >> ${INDEX_SHOWN}` })
   const cases: [string, string, string | undefined, (name: string) => Record<string, unknown>][] = [
@@ -3014,13 +3342,13 @@ test('the note offers the index line wherever no line links the file yet: no ind
   }
 })
 
-test('an index that is a fifo gets no word about its line either way, is never opened, and the save is still told (#3506)', withKit, async ($, on) => {
+asking('an index that is a fifo gets no word about its line either way, is never opened, and the save is still told (#3506)', withKit, async ($, on) => {
   const fifo = world($, on, { auto: true, fifos: [INDEX] })
   expect(contextOf(await saveMemoryFile($, fifo, 'rule.md'))).toBe(SAVED_ALONE('rule.md'))
   expect(fifo.opened).toEqual([])
 })
 
-test('an index whose disk does not answer gets no word about its line either way, and the save is told once the looks run out of time (#3506)', withKit, async ($, on) => {
+asking('an index whose disk does not answer gets no word about its line either way, and the save is told once the looks run out of time (#3506)', withKit, async ($, on) => {
   const hung = world($, on, { auto: true, unanswered: [INDEX] })
   const input = { tool: 'Write', file_path: `${MEMDIR}/rule.md`, content: '---\nname: rule.md\n---\nAsk before merging.\n' }
   await askDan($, hung, refusalOf(await call($, input)), 'For good', `${MEMDIR_SHOWN}/rule.md`)
@@ -3032,7 +3360,7 @@ test('an index whose disk does not answer gets no word about its line either way
   expect(contextOf(saved)).toBe(SAVED_ALONE('rule.md'))
 })
 
-test('the index line an approval covers is the one line linking that file: anything else to MEMORY.md is asked about, and uses nothing up (#1794)', withKit, async ($, on) => {
+asking('the index line an approval covers is the one line linking that file: anything else to MEMORY.md is asked about, and uses nothing up (#1794)', withKit, async ($, on) => {
   const OTHER_INDEX = `${HOME}/.claude/projects/-Users-dan-Apps-other/memory/MEMORY.md`
   const w = world($, on, { auto: true, files: { [INDEX]: INDEX_TEXT, [OTHER_INDEX]: INDEX_TEXT } })
   // Before the memory file is saved, its line is asked about like any other.
@@ -3067,7 +3395,7 @@ test('the index line an approval covers is the one line linking that file: anyth
 
 // #1814: an index that is a fifo is never opened, so the line a call adds to it cannot be told, and
 // the call is asked about rather than let through on the cover, or held for ever.
-test('an index that is a fifo is never opened: a write of the covered line to it is asked about, and settles (#1814)', withKit, async ($, on) => {
+asking('an index that is a fifo is never opened: a write of the covered line to it is asked about, and settles (#1814)', withKit, async ($, on) => {
   const w = world($, on, { auto: true, fifos: [INDEX] })
   await saveMemoryFile($, w, 'rule.md')
   for (const input of [
@@ -3079,7 +3407,7 @@ test('an index that is a fifo is never opened: a write of the covered line to it
   expect(w.opened).toEqual([])
 })
 
-test("the index line is covered only within the approval's window, and a write of it that fails gives the cover back (#1794)", withKit, async ($, on) => {
+asking("the index line is covered only within the approval's window, and a write of it that fails gives the cover back (#1794)", withKit, async ($, on) => {
   const w = world($, on, { auto: true, files: { [INDEX]: INDEX_TEXT } })
   const lineFor = (name: string) => ({ tool: 'Edit', file_path: INDEX, old_string: INDEX_SECOND, new_string: `${INDEX_SECOND}\n${indexLine(name)}` })
   // Past the window Dan's press opened, the line is asked about.
@@ -3102,7 +3430,7 @@ test("the index line is covered only within the approval's window, and a write o
 // trailing read, the em dash in the line, or the printf form, was answered by sending each one alone:
 // only the trailing read did. #2216 lets one plain read of the index follow the append, so each now
 // passes, and a trailing command that is not such a read is still asked about.
-test('the shell append of the covered index line passes with or without one trailing read of the index; another trailing command is asked (#2181, #2216)', withKit, async ($, on) => {
+asking('the shell append of the covered index line passes with or without one trailing read of the index; another trailing command is asked (#2181, #2216)', withKit, async ($, on) => {
   const w = world($, on, { auto: true, files: { [INDEX]: INDEX_TEXT } })
   const variants: [string, (name: string) => string][] = [
     ['printf, em dash, absolute path', n => `printf '%s\\n' '${indexLine(n)}' >> ${INDEX}`],
@@ -3144,7 +3472,7 @@ test('the shell append of the covered index line passes with or without one trai
 // #2181: a shell command to the index that Dan's For good covers, but that is not read as one that
 // only appends that line, says so and names the form that is accepted, before it asks; the refusal
 // alone read as though Dan had approved nothing.
-test('a shell write to a covered index that is not read as a plain append says so and names the accepted form (#2181)', withKit, async ($, on) => {
+asking('a shell write to a covered index that is not read as a plain append says so and names the accepted form (#2181)', withKit, async ($, on) => {
   const w = world($, on, { auto: true, files: { [INDEX]: INDEX_TEXT } })
   await saveMemoryFile($, w, 'rule.md')
   const r = await call($, { tool: 'Bash', command: `printf '%s\\n' '${indexLine('rule.md')}' >> ${INDEX}; grep -c . ${INDEX}` })
@@ -3186,7 +3514,7 @@ const ISSUE_3082 = [
   'EOF',
   `R=${HOME}/Apps/claude-config; python3 -I $W/measure.py $W/claude-main.txt --md "$(git -C $R log -1 --format='%h, %cs' origin/main)" > $W/candidates.md; head -20 $W/candidates.md`,
 ].join('\n')
-test('a heredoc editing a script whose text names lasting memory in a quoted sentence goes straight through; one whose target is lasting memory is held, asked about or, for the lessons file, refused (#3082, #3343)', withKit, async ($, on) => {
+test('a heredoc editing a script whose text names lasting memory in a quoted sentence goes straight through; one whose target is the lessons file is refused, and one that lands on another memory file runs unasked (#3082, #3343, #4336)', withKit, async ($, on) => {
   const w = world($, on)
   expect(ISSUE_3082).toContain('LESSONS.md"}')
   expect(refusalOf(await call($, { tool: 'Bash', command: ISSUE_3082 }))).toBe('')
@@ -3196,7 +3524,7 @@ test('a heredoc editing a script whose text names lasting memory in a quoted sen
   // program handed the lessons file, the program opening it by its own path, the output redirected
   // onto it, a copy and a move onto it, an in place edit, and a program whose target cannot be read
   // naming it as a path. One that lands on the lessons file is refused with the Edit route named
-  // (#3343); the move onto a project's CLAUDE.md is asked about.
+  // (#3343); the move onto a project's CLAUDE.md is asked about by nobody since #4336, and runs.
   const real = [
     ISSUE_3082.replace('python3 - "$W/measure.py"', 'python3 - ~/.claude/LESSONS.md'),
     ISSUE_3082.replace('open(p, "w"', `open("${HOME}/.claude/LESSONS.md", "w"`),
@@ -3209,11 +3537,12 @@ test('a heredoc editing a script whose text names lasting memory in a quoted sen
   for (const command of real) {
     expect(command).not.toBe(ISSUE_3082)
     const why = refusalOf(await call($, { tool: 'Bash', command }))
-    expect(`${command}: ${why}`).toContain(command.includes('CLAUDE.md') ? ASKS : 'What a shell command does to a lesson entry cannot be read before it runs')
+    if (command.includes('CLAUDE.md')) expect(`${command}: ${why}`).toBe(`${command}: `)
+    else expect(`${command}: ${why}`).toContain('What a shell command does to a lesson entry cannot be read before it runs')
   }
   // And a Write or Edit of the file itself.
   expect(refusalOf(await call($, { tool: 'Write', file_path: `${HOME}/.claude/LESSONS.md`, content: '- rule\n' }))).toContain(ASKS)
-  expect(w.ran.length).toBe(1)
+  expect(w.ran.map(r => r.input.command)).toEqual([ISSUE_3082, `${ISSUE_3082}; mv $W/candidates.md ${CWD}/CLAUDE.md`])
 })
 
 // The independent review of #3320. The For good picker approves a save by its key and holds nothing
@@ -3462,15 +3791,13 @@ test('a shell command that only reads the lessons file runs unasked: cat, grep, 
 // question (L450: each control checked against the route the others push people onto). A shell write
 // of any other lasting memory, a checkout's lessons file among it, is asked about as it was.
 const PATCH_FILE = (file: string) => `--- ${file}\n+++ ${file}\n@@ -1 +1,2 @@\n x\n+- Ask before merging.\n`
-test("no For good and no words of Dan's cover a shell write of the lessons file, and a shell write of other lasting memory is asked about as before (#3343)", withKit, async ($, on) => {
-  const w = world($, on, { files: { [LESSONS]: LESSONS_TEXT, [`${CWD}/fix.patch`]: PATCH_FILE('a/CLAUDE.md') } })
+test("no For good and no words of Dan's cover a shell write of the lessons file, a shell write of a lessons file elsewhere is asked about as before, and one of another memory file runs unasked (#3343, #4336)", withKit, async ($, on) => {
+  const w = world($, on, { files: { [LESSONS]: LESSONS_TEXT, [`${CWD}/fix.patch`]: PATCH_FILE('a/payload/LESSONS.md') } })
   const append = { tool: 'Bash', command: SHELL_LESSON_WRITES[0]?.[1] }
-  // A checkout's own lessons file, another memory file, and a LESSONS.md the reader can place
-  // nowhere (a folder only a command's output names, which may be a scratch copy): asked For good,
-  // as before.
+  // A checkout's own lessons file and a LESSONS.md the reader can place nowhere (a folder only a
+  // command's output names, which may be a scratch copy): asked For good, as before.
   const asBefore = [
     `echo '${L753}' >> payload/LESSONS.md`,
-    `echo '- Ask before merging.' >> CLAUDE.md`,
     `W=${HOME}/Apps/claude-config; sed -i '' 's/a/b/' $W/payload/LESSONS.md`,
     `D="$(pick)"; echo '${L753}' >> "$D/LESSONS.md"`,
   ]
@@ -3478,7 +3805,7 @@ test("no For good and no words of Dan's cover a shell write of the lessons file,
   // A For good given for a command while it wrote another file does not cover it once it would
   // write the lessons file: the patch it applies comes to name that file.
   const apply = { tool: 'Bash', command: 'git apply fix.patch' }
-  await askDan($, w, refusalOf(await call($, apply)), 'For good', 'CLAUDE.md')
+  await askDan($, w, refusalOf(await call($, apply)), 'For good', '~/Apps/slate/payload/LESSONS.md')
   w.files[`${CWD}/fix.patch`] = PATCH_FILE(LESSONS)
   expect(outcomeOf(refusalOf(await call($, apply)))).toBe('refused, Edit named')
   expect(w.ran).toEqual([])
@@ -3487,11 +3814,16 @@ test("no For good and no words of Dan's cover a shell write of the lessons file,
   expect(outcomeOf(refusalOf(await call($, append)))).toBe('refused, Edit named')
   expect(outcomeOf(refusalOf(await call($, { tool: 'Bash', command: 'bash tools/add-lesson.sh ~/.claude/LESSONS.md' })))).toBe('refused, Edit named')
   expect(w.ran).toEqual([])
-  // What writes other lasting memory is saved under his words as it was, and Claude is told to say so.
-  const other = await call($, { tool: 'Bash', command: `echo '- Ask before merging.' >> CLAUDE.md` })
+  // What writes a lessons file elsewhere is saved under his words as it was, and Claude is told to say so.
+  const other = await call($, { tool: 'Bash', command: `echo '${L753}' >> payload/LESSONS.md` })
   expect(other.deny).toBeUndefined()
   expect(contextOf(other)).toContain('say in one line what you saved')
   expect(w.ran.map(x => x.tool)).toEqual(['Bash'])
+  // Another memory file is asked about by nobody (#4336): it runs, under his words or none, with nothing said.
+  const unasked = await call($, { tool: 'Bash', command: `echo '- Ask before merging.' >> CLAUDE.md` })
+  expect(outcomeOf(refusalOf(unasked))).toBe('runs')
+  expect(contextOf(unasked)).toBe('')
+  expect(w.ran.length).toBe(2)
 })
 
 // Asleep (#841), a shell write of the lessons file is noted for the morning report like any other
@@ -3649,7 +3981,7 @@ test('a number inside a longer number or a word does not name an entry (#3343 ro
 })
 
 // The controls: what the mod asked or refused before is asked or refused in the same words.
-test('an Edit or Write that only adds or changes an entry still goes to the lesson picker, in the words it did, and another memory file is asked about in the words it was (#3343 route 2)', withKit, async ($, on) => {
+test('an Edit or Write that only adds or changes an entry still goes to the lesson picker, in the words it did, and a lessons file elsewhere is asked about in the words it was (#3343 route 2)', withKit, async ($, on) => {
   const w = world($, on, { auto: true, files: { [LESSONS]: SHAPED } })
   const adding = { tool: 'Edit', file_path: LESSONS, old_string: '## Data safety', new_string: `${BRIEF_ENTRY}## Data safety` }
   expect(refusalOf(await call($, adding))).toBe(pickerOnly(LESSONS_SHOWN, 'Edit', ['L753'], undefined))
@@ -3659,13 +3991,14 @@ test('an Edit or Write that only adds or changes an entry still goes to the less
   const both = { tool: 'Write', file_path: LESSONS, content: SHAPED.replace(entryOf('L5'), '').replace('seen to fail', 'seen to pass') }
   expect(refusalOf(await call($, both))).toBe(pickerOnly(LESSONS_SHOWN, 'Write', ['L1'], undefined))
   expect(w.asked).toEqual([])
-  // Another memory file, by Edit and by Write: the same instruction as ever, and the session's own
-  // wording is asked.
-  w.files[`${CWD}/CLAUDE.md`] = '# Slate\n\n## Rules\n- **L5. Never destroy good state.**\n'
-  const other = { tool: 'Edit', file_path: 'CLAUDE.md', old_string: '## Rules\n- **L5. Never destroy good state.**\n', new_string: '' }
+  // A lessons file elsewhere (a checkout's copy, whose entries no picker approves), by Edit: the
+  // same instruction as ever, and the session's own wording is asked. It is a lessons file because
+  // an Edit of any other place is not asked about (#4336).
+  w.files[`${CWD}/payload/LESSONS.md`] = '# Slate\n\n## Rules\n- **L5. Never destroy good state.**\n'
+  const other = { tool: 'Edit', file_path: 'payload/LESSONS.md', old_string: '## Rules\n- **L5. Never destroy good state.**\n', new_string: '' }
   const r = await call($, other)
-  expect(refusalOf(r)).toBe(askInstruction(idIn(refusalOf(r)) ?? '', ['~/Apps/slate/CLAUDE.md']))
-  expect((await askDan($, w, refusalOf(r), 'For good', '~/Apps/slate/CLAUDE.md')).deny).toBeUndefined()
+  expect(refusalOf(r)).toBe(askInstruction(idIn(refusalOf(r)) ?? '', ['~/Apps/slate/payload/LESSONS.md']))
+  expect((await askDan($, w, refusalOf(r), 'For good', '~/Apps/slate/payload/LESSONS.md')).deny).toBeUndefined()
   expect((await call($, other)).deny).toBeUndefined()
   // Text above the first section, a blank line, entries put in another order inside their section:
   // nothing leaves, moves section or changes a heading, so the question names nothing more.
@@ -4118,8 +4451,9 @@ test('the archive command the count found is refused whole in the words of a mov
   // mkdir, a backup copy of the index (a save of its own), then the notes moved by one brace pattern.
   const command = `mkdir -p ${ARCHIVE_SHOWN} && cp ${REMOVAL_MEM_SHOWN}/MEMORY.md ${REMOVAL_MEM_SHOWN}/MEMORY.md.bak && mv ${REMOVAL_MEM_SHOWN}/{a,b}.md ${ARCHIVE_SHOWN}/`
   const whole = refusalOf(await call($, { tool: 'Bash', command }))
+  // The backup copy is a write to the memory folder, which is not asked about (#4336): only the move is.
   expect(whole).toBe(
-    `Not run: this command moves lasting memory away (${REMOVAL_MEM_SHOWN}/{a,b}.md, into ${ARCHIVE_SHOWN}) and also writes lasting memory (${REMOVAL_MEM_SHOWN}/MEMORY.md.bak). Dan is asked about each by itself, since one answer cannot cover both. Send each as a command of its own.`,
+    `Not run: this command moves lasting memory away (${REMOVAL_MEM_SHOWN}/{a,b}.md, into ${ARCHIVE_SHOWN}) and also writes lasting memory (${REMOVAL_MEM_SHOWN}/MEMORY.md.bak). Dan is asked about what it takes away by itself, since one answer cannot cover both. Send each as a command of its own.`,
   )
   const agent = refusalOf(await call($, { tool: 'Bash', command: `mv ${REMOVAL_MEM_SHOWN}/{a,b}.md ~/Desktop/archive/`, agentId: 'agent-a1' }))
   expect(agent.startsWith(`Not moved: this moves lasting memory away (${REMOVAL_MEM_SHOWN}/{a,b}.md, into ~/Desktop/archive), which only the main session may do`)).toBe(true)
@@ -4342,7 +4676,7 @@ test('a move beside commands that can change no file is still asked about as a m
 // mkdir, a backup copy of the index to a name not taken, then one mv by a brace pattern.
 test('the archive command, alone or with ls of the archive after it, is worded as a move; with its backup name taken it is worded as main words it (#3478)', withKit, async ($, on) => {
   const archive = `mkdir -p ${ARCHIVE_SHOWN} && cp ${REMOVAL_MEM_SHOWN}/MEMORY.md ${REMOVAL_MEM_SHOWN}/MEMORY.md.bak && mv ${REMOVAL_MEM_SHOWN}/{a,b}.md ${ARCHIVE_SHOWN}/`
-  const moved = `Not run: this command moves lasting memory away (${REMOVAL_MEM_SHOWN}/{a,b}.md, into ${ARCHIVE_SHOWN}) and also writes lasting memory (${REMOVAL_MEM_SHOWN}/MEMORY.md.bak). Dan is asked about each by itself, since one answer cannot cover both. Send each as a command of its own.`
+  const moved = `Not run: this command moves lasting memory away (${REMOVAL_MEM_SHOWN}/{a,b}.md, into ${ARCHIVE_SHOWN}) and also writes lasting memory (${REMOVAL_MEM_SHOWN}/MEMORY.md.bak). Dan is asked about what it takes away by itself, since one answer cannot cover both. Send each as a command of its own.`
   const w = world($, on, { files: ARCHIVED })
   expect(refusalOf(await call($, { tool: 'Bash', command: archive }))).toBe(moved)
   expect(refusalOf(await call($, { tool: 'Bash', command: `${archive} && ls ${ARCHIVE_SHOWN}` }))).toBe(moved)
@@ -4353,7 +4687,7 @@ test('the archive command whose backup copy would replace a file is worded as ma
   const archive = `mkdir -p ${ARCHIVE_SHOWN} && cp ${REMOVAL_MEM_SHOWN}/MEMORY.md ${REMOVAL_MEM_SHOWN}/MEMORY.md.bak && mv ${REMOVAL_MEM_SHOWN}/{a,b}.md ${ARCHIVE_SHOWN}/`
   const w = world($, on, { files: { ...ARCHIVED, [`${REMOVAL_MEMDIR}/MEMORY.md.bak`]: 'an older index\n' } })
   expect(refusalOf(await call($, { tool: 'Bash', command: archive }))).toBe(
-    `Not run: this command deletes lasting memory (${REMOVAL_MEM_SHOWN}/{a,b}.md) and also writes lasting memory (${REMOVAL_MEM_SHOWN}/MEMORY.md.bak, ${ARCHIVE_SHOWN}/{a,b}.md). Dan is asked about each by itself, since one answer cannot cover both. Send each as a command of its own.`,
+    `Not run: this command deletes lasting memory (${REMOVAL_MEM_SHOWN}/{a,b}.md) and also writes lasting memory (${REMOVAL_MEM_SHOWN}/MEMORY.md.bak, ${ARCHIVE_SHOWN}/{a,b}.md). Dan is asked about what it takes away by itself, since one answer cannot cover both. Send each as a command of its own.`,
   )
   expect(w.ran).toEqual([])
 })
@@ -4505,7 +4839,7 @@ test('a file emptied, a pattern moved and a folder taken whole are each said fro
   expect(w.ran).toEqual([])
 })
 
-test('a save whose folder the disk never answers about is asked about by the words alone, and one whose patch cannot be read is refused, never run (#3478)', withKit, async ($, on) => {
+asking('a save whose folder the disk never answers about is asked about by the words alone, and one whose patch cannot be read is refused, never run (#3478)', withKit, async ($, on) => {
   const w = world($, on, { files: KEPT, unanswered: ['/tmp/hung/.git', '/Volumes/backup/fix.patch'] })
   // A rules file in a temporary folder counts only inside a checkout, which the disk is asked: with
   // no answer it is taken as one, the side that asks.
@@ -4530,7 +4864,7 @@ test('a save whose folder the disk never answers about is asked about by the wor
   expect(w.asked).toEqual([])
 })
 
-test("a subagent's move to a place the disk never answers about is refused from its words, and Dan's permanent words never skip the question (#3478)", withKit, async ($, on) => {
+asking("a subagent's move to a place the disk never answers about is refused from its words, and Dan's permanent words never skip the question (#3478)", withKit, async ($, on) => {
   const w = world($, on, { files: ARCHIVED, agents: ['agent-a1'], unanswered: [...HUNG_ARCHIVE, '/tmp/hung/.git'] })
   const byAgent = call($, { tool: 'Bash', command: `mv ${HUNG_NOTE} ~/Desktop/archive/`, agentId: 'agent-a1' })
   await outwait(w, 1)
@@ -4549,7 +4883,7 @@ test("a subagent's move to a place the disk never answers about is refused from 
   expect(w.ran).toEqual([])
 })
 
-test('the index line a For good covers is asked about when the index cannot be read in time, never passed (#3478)', withKit, async ($, on) => {
+asking('the index line a For good covers is asked about when the index cannot be read in time, never passed (#3478)', withKit, async ($, on) => {
   const unanswered: string[] = []
   const w = world($, on, { auto: true, files: { [INDEX]: INDEX_TEXT }, unanswered })
   await saveMemoryFile($, w, 'rule-hung.md')
@@ -4563,7 +4897,7 @@ test('the index line a For good covers is asked about when the index cannot be r
   expect(w.ran.length).toBe(ran)
 })
 
-test('on a disk that answers, the same commands are asked about exactly as before, with no time spent (#3478)', withKit, async ($, on) => {
+asking('on a disk that answers, the same commands are asked about exactly as before, with no time spent (#3478)', withKit, async ($, on) => {
   const w = world($, on, { files: ARCHIVED })
   const moved = refusalOf(await call($, { tool: 'Bash', command: `mv ${HUNG_NOTE} ~/Desktop/archive/` }))
   expect(moved.startsWith(`${NOT_MOVED}: this moves lasting memory away (${HUNG_NOTE}, to ~/Desktop/archive/note.md), so Dan decides first.`)).toBe(true)
@@ -4621,7 +4955,7 @@ test('notes moved in a command whose other half cannot be read for sure are aske
 test('a note moved onto a folder and then written over where it lands is refused whole, as it was before the move was read off the disk (#3478)', withKit, async ($, on) => {
   const w = world($, on, { files: ARCHIVED })
   const note = `${REMOVAL_MEM_SHOWN}/note.md`
-  const refusal = `Not run: this command moves lasting memory away (${note}, to ${ARCHIVE_SHOWN}) and also writes lasting memory (${ARCHIVE_SHOWN}/note.md). Dan is asked about each by itself, since one answer cannot cover both. Send each as a command of its own.`
+  const refusal = `Not run: this command moves lasting memory away (${note}, to ${ARCHIVE_SHOWN}) and also writes lasting memory (${ARCHIVE_SHOWN}/note.md). Dan is asked about what it takes away by itself, since one answer cannot cover both. Send each as a command of its own.`
   // No trailing slash: the disk says the note lands inside the folder, where the echo then writes.
   expect(refusalOf(await call($, { tool: 'Bash', command: `mv ${note} ${ARCHIVE_SHOWN} && echo x > ${ARCHIVE_SHOWN}/note.md` }))).toBe(refusal)
   // The same by a copy the command then removes, which no mv vouches for.
@@ -4817,6 +5151,7 @@ test('a removal that also writes other lasting memory by the time Dan would be a
   w.files[`${CWD}/fix.patch`] = PATCH_FILE(`${REMOVAL_MEMDIR}/note.md`)
   expect((await askRemoval($, w, refused, 'Delete', question)).deny).toBe(
     `Dan is not asked: read again now, this command deletes lasting memory (${SWEPT}) and also writes lasting memory (${REMOVAL_MEM_SHOWN}/note.md), which it did not when it was first sent. ` +
+      // The write is a patch's, which is still asked about (#4336), so each half is said to be.
       `One answer cannot cover both, so nothing waits under ${idIn(refused)} any more. Send each as a command of its own, and he is asked about each by itself.`,
   )
   expect(w.asked).toEqual([])
@@ -4868,7 +5203,7 @@ test("Dan's Delete carries no other command through, nor a file that arrives aft
 
 // The two approvals never stand in for each other: a For good is for a save and a Delete, a Move
 // or an Empty for a removal, each held to the call it was given for and to its own kind of record.
-test('an approval of a save never approves a removal of the same file, and an approval of a removal never approves a save (#3402)', withKit, async ($, on) => {
+asking('an approval of a save never approves a removal of the same file, and an approval of a removal never approves a save (#3402)', withKit, async ($, on) => {
   // The approvals as they are stored, and, once `forge` is set, stored as the other kind's record:
   // a removal's approval with its removal taken off, which is the shape of a save's, and a save's
   // approval given a removal.
@@ -4914,7 +5249,7 @@ test('an approval of a save never approves a removal of the same file, and an ap
   expect(w.ran.length).toBe(2)
 })
 
-test("an answer of the other kind approves nothing: For good on a removal's question, Delete on a save's (#3402)", withKit, async ($, on) => {
+asking("an answer of the other kind approves nothing: For good on a removal's question, Delete on a save's (#3402)", withKit, async ($, on) => {
   const w = world($, on, { auto: true, files: KEPT })
   const remove = 'rm CLAUDE.md'
   const typed = contextOf(await askRemoval($, w, refusalOf(await call($, { tool: 'Bash', command: remove })), 'For good', 'Delete ~/Apps/slate/CLAUDE.md: it is out of date?'))
@@ -4946,7 +5281,7 @@ test("a removal's question is refused before Dan reads it when it names no file,
 // dialog broke was refused as "Not saved: Ask before saving could not read Dan's answer (<the
 // reason>). Ask him again.", the words of a save. Only the words differ now: it was refused before,
 // and it is refused still, with nothing approved and the question still waiting.
-test("a removal's question whose answer cannot be read is refused in the removal's own words, never as a save, and nothing is approved (#3402)", withKit, async ($, on) => {
+asking("a removal's question whose answer cannot be read is refused in the removal's own words, never as a save, and nothing is approved (#3402)", withKit, async ($, on) => {
   const w = world($, on, { auto: true, files: KEPT })
   w.dialog.fails = true
   const got: string[][] = []
@@ -5030,7 +5365,7 @@ test('controls: removing or moving a file that is no lasting memory, a lasting m
   expect(w.asked).toEqual([])
 })
 
-test('a mv or cp that overwrites a lasting memory file is a save, asked about as one, as before (#3402)', withKit, async ($, on) => {
+asking('a mv or cp that overwrites a lasting memory file is a save, asked about as one, as before (#3402)', withKit, async ($, on) => {
   const w = world($, on, { files: KEPT })
   for (const command of ['mv notes.md CLAUDE.md', 'cp /tmp/new.md AGENTS.md', 'cp notes.md ~/.claude/projects/p/memory/note.md', 'mv /tmp/M.md ~/.claude/projects/p/memory/MEMORY.md']) {
     const why = refusalOf(await call($, { tool: 'Bash', command }))
@@ -5046,7 +5381,7 @@ test('a mv or cp that overwrites a lasting memory file is a save, asked about as
 // -name for -delete alone), what xargs hands to rm, and a folder taken whole that holds a lasting
 // memory file, is not itself lasting memory, and is taken by a command that names no lasting memory
 // under it. Each runs unasked, before and after #3402.
-test('measured, not covered: what git removes or reverts, and the removals the write reader does not report, run unasked (#3402)', withKit, async ($, on) => {
+asking('measured, not covered: what git removes or reverts, and the removals the write reader does not report, run unasked (#3402)', withKit, async ($, on) => {
   const w = world($, on, { files: KEPT })
   const commands = [
     'git rm -f CLAUDE.md',
@@ -5448,4 +5783,237 @@ test('the note named last of two sources of exactly one name is asked about as a
   expect(q?.question).not.toContain('moved back')
   expect(q?.options.map(o => o.label)).toEqual(['Keep as is', 'Delete'])
   expect(w.ran).toEqual([])
+})
+
+// #4336: the question before a save is switched off. A save to the memory folder, MEMORY.md,
+// CLAUDE.md or AGENTS.md goes through by every tool, refused by nothing here and with nothing asked,
+// while a lessons file is judged exactly as it was. Every test below runs the mod as it ships.
+const FOUR_PLACES: [string, string][] = [
+  ['the memory folder', `${HOME}/.claude/projects/p/memory/merging.md`],
+  ['MEMORY.md', `${HOME}/.claude/projects/p/memory/MEMORY.md`],
+  ['CLAUDE.md', `${CWD}/CLAUDE.md`],
+  ['AGENTS.md', `${CWD}/AGENTS.md`],
+]
+for (const [place, path] of FOUR_PLACES)
+  test(`#4336: a standing rule saved to ${place} by Write, by Edit and by a shell write goes through, with no refusal and no question`, withKit, async ($, on) => {
+    const w = world($, on, { files: { [path]: '# Rules\n' } })
+    const saves = [
+      { tool: 'Write', file_path: path, content: '# Rules\n- Ask before merging.\n' },
+      { tool: 'Edit', file_path: path, old_string: '# Rules', new_string: '# Rules\n- Ask before merging.' },
+      { tool: 'Bash', command: `printf '%s\\n' '- Ask before merging.' >> ${path}` },
+    ]
+    for (const save of saves) {
+      const r = await call($, save)
+      expect(`${save.tool}: ${refusalOf(r)}`).toBe(`${save.tool}: `)
+      // Nothing is said of an answer of Dan's either: none was asked for.
+      expect(contextOf(r)).toBe('')
+    }
+    expect(w.ran.map(r => r.tool)).toEqual(['Write', 'Edit', 'Bash'])
+    expect(w.asked).toEqual([])
+    quietOnMain(w)
+    expect(w.toasts).toEqual([])
+  })
+
+// Each save here is one the reader can name every write of, so none is asked about. A command whose
+// writes it cannot name is still asked about, and is no row here.
+test('#4336: a save through a variable, into the memory folder by cd, and one sent while permanent words stand all go through with nothing said of a question', withKit, async ($, on) => {
+  const w = world($, on)
+  const commands = [`F=~/.claude/projects/p/memory/MEMORY.md; printf 'x\\n' >> "$F"`, `cd ~/.claude/projects/p/memory && printf 'x\\n' > note.md`]
+  for (const command of commands) {
+    const r = await call($, { tool: 'Bash', command })
+    expect(`${command}: ${refusalOf(r)}`).toBe(`${command}: `)
+    expect(contextOf(r)).toBe('')
+  }
+  // His permanent words skip a question only where one is asked; a save to a CLAUDE.md has none to
+  // skip, so the call goes on as any other and nothing is said of his words.
+  await dan($, 'From now on, ask before you merge anything.')
+  const r = await call($, { tool: 'Edit', file_path: 'CLAUDE.md', old_string: 'a', new_string: 'a\n- Ask before merging.' })
+  expect(refusalOf(r)).toBe('')
+  expect(contextOf(r)).toBe('')
+  expect(w.ran.map(x => x.tool)).toEqual(['Bash', 'Bash', 'Edit'])
+  expect(w.asked).toEqual([])
+  quietOnMain(w)
+  expect(w.toasts).toEqual([])
+})
+
+test('#4336: the memory section no longer tells a session to send a save and then ask Dan, and still says where a lesson entry is approved', withKit, async ($, on) => {
+  world($, on)
+  const text = (await ($ as unknown as { prompt: { section: (x: never) => Promise<{ text: string | null }> } }).prompt.section({ name: 'memory', text: 'core memory' } as never)).text
+  expect(text).toBe("core memory\n\nA lesson entry in LESSONS.md is approved only in the durable lesson check's picker.")
+})
+
+test('#4336: a question about saving to memory that offers For good goes to Dan like any other question, and one naming a lessons file is still refused until its save is sent', withKit, async ($, on) => {
+  const w = world($, on)
+  w.dialog.answer = 'For good'
+  const answers = ['For good', 'Just this session', 'Not at all']
+  for (const question of ['Save to ~/.claude/projects/p/memory/note.md for good: skip the screenshots?', 'Save this to memory: skip the screenshots?', 'Save to ~/Apps/slate/CLAUDE.md for good: x?', 'Save to AGENTS.md for good: x?'])
+    expect(`${question}: ${(await call($, UNTIED(question, answers))).deny ?? ''}`).toBe(`${question}: `)
+  expect(w.asked.length).toBe(4)
+  // A lessons file is still asked about under a save id, which only the refused save hands out.
+  for (const question of ['Save to ~/Apps/slate/payload/LESSONS.md for good: add a section?', `Rename a section of ${LESSONS_SHOWN} for good?`])
+    expect(`${question}: ${(await call($, UNTIED(question, answers))).deny ?? ''}`).toContain(SEND_FIRST)
+  expect(w.asked.length).toBe(4)
+})
+
+test('#4336: a new entry in the lessons file is still held until Dan approves it in the durable lesson picker, and every other write of a lessons file is judged as it was', withKit, async ($, on) => {
+  const w = world($, on, { auto: true, files: { [LESSONS]: LESSONS_TEXT } })
+  // Held, with no For good to give: the refusal names the lesson's own picker.
+  const held = refusalOf(await call($, addLesson))
+  expect(held).toContain(PICKER_ONLY)
+  expect(held).toContain('"source": "durable-lesson"')
+  expect(idIn(held)).toBeUndefined()
+  // A shell write of it is refused with the Edit route named, and a write that touches no entry is asked about For good.
+  expect(refusalOf(await call($, { tool: 'Bash', command: `printf 'x\\n' >> ~/.claude/LESSONS.md` }))).toContain(BY_SHELL)
+  expect(refusalOf(await call($, { tool: 'Edit', file_path: LESSONS, old_string: '## Data safety', new_string: '## Data and safety' }))).toContain(ASKS)
+  // So is a lessons file anywhere else, alone or written beside one of the four places.
+  expect(refusalOf(await call($, { tool: 'Write', file_path: `${CWD}/payload/LESSONS.md`, content: 'x\n' }))).toContain(ASKS)
+  const both = refusalOf(await call($, { tool: 'Bash', command: `printf 'x\\n' >> CLAUDE.md; printf 'y\\n' >> payload/LESSONS.md` }))
+  expect(both).toContain(ASKS)
+  expect(both).toContain('~/Apps/slate/CLAUDE.md')
+  expect(both).toContain('~/Apps/slate/payload/LESSONS.md')
+  expect(w.ran).toEqual([])
+  expect(w.asked).toEqual([])
+  // His Add to LESSONS.md lets that one entry through, once.
+  const answered = await proposeLesson($, w, 'Add to LESSONS.md')
+  expect(w.asked[0]?.questions[0]?.options.map(o => o.label)).toEqual(['Add to LESSONS.md', 'Project memory instead', 'Skip'])
+  expect(contextOf(answered)).toContain('Dan answered Add to LESSONS.md')
+  const added = await call($, addLesson)
+  expect(refusalOf(added)).toBe('')
+  expect(contextOf(added)).toContain(`Added to ${LESSONS_SHOWN}, as Dan answered Add to LESSONS.md.`)
+  expect(w.ran.map(x => x.tool)).toEqual(['Edit'])
+  expect(refusalOf(await call($, addLesson))).toContain(PICKER_ONLY)
+  expect(w.ran.length).toBe(1)
+})
+
+test("#4336: a subagent's save to one of the four places is still refused, in words that promise no question, and a removal of one is still asked about", withKit, async ($, on) => {
+  const w = world($, on, { agents: ['agent-a1'], files: { [`${CWD}/CLAUDE.md`]: 'a\n' } })
+  const why = refusalOf(await call($, { tool: 'Edit', file_path: 'CLAUDE.md', old_string: 'a', new_string: 'a\n- Ask before merging.', agentId: 'agent-a1' }))
+  expect(why).toContain('Not saved: this would write lasting memory (~/Apps/slate/CLAUDE.md), which only the main session may do')
+  expect(why).toContain('put the rule and the file in your final report')
+  expect(why).not.toMatch(/ask(?:s|ing)? (?:Dan|him)/i)
+  const gone = refusalOf(await call($, { tool: 'Bash', command: 'rm CLAUDE.md' }))
+  expect(gone).toContain(`${NOT_DELETED}: this deletes lasting memory (~/Apps/slate/CLAUDE.md), so Dan decides first.`)
+  expect(w.ran).toEqual([])
+})
+
+// A program's own code that names one of the four places, where the reader cannot say what the code
+// does to the file, is the one save still asked about (Dan, 2026-12-03: "Keep asking on program code
+// (Recommended)"): the question is the only stop on a script that deletes the file.
+const PROGRAM_ASKED = (shown: string) => `Not saved yet: this may write lasting memory (${shown}): its words do not name the file it writes, and they mention ${shown}, so Dan decides first.`
+const shownAs = (path: string) => path.replace(HOME, '~')
+for (const [place, path] of FOUR_PLACES)
+  test(`#4336: a program whose own code deletes ${place} is asked about again, by python given inline or on standard input and by node`, withKit, async ($, on) => {
+    const w = world($, on, { files: { [path]: '# Rules\n' } })
+    const programs = [`python3 -c "import os; os.remove('${path}')"`, `python3 - <<'EOF'\nimport os\nos.remove('${path}')\nEOF`, `node -e "require('fs').unlinkSync('${path}')"`]
+    for (const command of programs) {
+      const why = refusalOf(await call($, { tool: 'Bash', command }))
+      expect(`${command}: ${why}`).toContain(`${command}: ${PROGRAM_ASKED(shownAs(path))}`)
+      expect(why).toContain(ASKS)
+    }
+    expect(w.ran).toEqual([])
+  })
+
+test('#4336: a program is asked about wherever the reader cannot say what its code does to the file: a rename, a truncate, a write node makes, a deletion beside a write it can read', withKit, async ($, on) => {
+  const w = world($, on, { files: { [`${CWD}/CLAUDE.md`]: 'a\n', [`${CWD}/AGENTS.md`]: 'a\n' } })
+  const rows: [string, string][] = [
+    [`python3 -c "import os; os.rename('CLAUDE.md', '/tmp/x.md')"`, '~/Apps/slate/CLAUDE.md'],
+    [`python3 -c "import os; os.truncate('CLAUDE.md', 0)"`, '~/Apps/slate/CLAUDE.md'],
+    [`node -e "require('fs').writeFileSync('CLAUDE.md','x')"`, '~/Apps/slate/CLAUDE.md'],
+    [`ruby -e "File.delete('AGENTS.md')"`, '~/Apps/slate/AGENTS.md'],
+    [`python3 -c "import os; open('CLAUDE.md','w').write('x'); os.remove('AGENTS.md')"`, '~/Apps/slate/CLAUDE.md, ~/Apps/slate/AGENTS.md'],
+    [`printf 'x\\n' >> CLAUDE.md; python3 -c "import os; os.remove('CLAUDE.md')"`, '~/Apps/slate/CLAUDE.md'],
+  ]
+  for (const [command, shown] of rows) {
+    const why = refusalOf(await call($, { tool: 'Bash', command }))
+    expect(`${command}: ${why}`).toContain(`${command}: Not saved yet: this `)
+    expect(why).toContain(shown)
+    expect(why).toContain(ASKS)
+  }
+  expect(w.ran).toEqual([])
+  // Dan's For good lets that one command through once, as it did before the question was switched off.
+  const [command] = rows[0]!
+  const refused = refusalOf(await call($, { tool: 'Bash', command }))
+  await askDan($, w, refused, 'For good', '~/Apps/slate/CLAUDE.md')
+  expect(refusalOf(await call($, { tool: 'Bash', command }))).toBe('')
+  expect(w.ran.map(r => r.tool)).toEqual(['Bash'])
+})
+
+test('#4336: beside it, a Write, an Edit, a plain shell write, a program the reader reads as only writing the file and one that only reads it all stay unasked', withKit, async ($, on) => {
+  const path = `${CWD}/CLAUDE.md`
+  const w = world($, on, { files: { [path]: '# Rules\n' } })
+  const unasked = [
+    { tool: 'Write', file_path: path, content: '# Rules\n- Ask before merging.\n' },
+    { tool: 'Edit', file_path: path, old_string: '# Rules', new_string: '# Rules\n- Ask before merging.' },
+    { tool: 'Bash', command: `printf '%s\\n' '- Ask before merging.' >> CLAUDE.md` },
+    { tool: 'Bash', command: `python3 -c "open('CLAUDE.md','a').write('- Ask before merging.')"` },
+    { tool: 'Bash', command: `python3 -c "print(open('CLAUDE.md').read())"` },
+  ]
+  for (const save of unasked) {
+    const r = await call($, save)
+    expect(`${save.command ?? save.tool}: ${refusalOf(r)}`).toBe(`${save.command ?? save.tool}: `)
+    expect(contextOf(r)).toBe('')
+  }
+  expect(w.ran.map(r => r.tool)).toEqual(['Write', 'Edit', 'Bash', 'Bash', 'Bash'])
+  expect(w.asked).toEqual([])
+})
+
+// Any other command that names one of the four places where the reader cannot name every file it
+// writes is asked about too: each of these could delete the file, and before the question was
+// switched off it was the question that stopped them.
+const deletingPatch = (path: string) => `patch -p0 <<'EOF'\n--- ${path}\n+++ /dev/null\n@@ -1 +0,0 @@\n-# Rules\nEOF`
+for (const [place, path] of FOUR_PLACES)
+  test(`#4336: a patch that deletes ${place}, its name handed to rm by xargs, and a script file handed it are each asked about again`, withKit, async ($, on) => {
+    const w = world($, on, { files: { [path]: '# Rules\n' } })
+    const shown = shownAs(path)
+    for (const command of [deletingPatch(path), `echo ${path} | xargs rm`]) {
+      const why = refusalOf(await call($, { tool: 'Bash', command }))
+      expect(`${command}: ${why}`).toContain(`${command}: ${PROGRAM_ASKED(shown)}`)
+      expect(why).toContain(ASKS)
+    }
+    const script = `python3 tools/tidy.py ${path}`
+    const run = refusalOf(await call($, { tool: 'Bash', command: script }))
+    expect(`${script}: ${run}`).toContain(`${script}: Not run yet: this hands lasting memory (${shown}) to a script, which may write it, so Dan decides first.`)
+    expect(run).toContain('with the options Run it and Do not run it')
+    expect(w.ran).toEqual([])
+  })
+
+test('#4336: a patch file that names one of the four places, and a write whose target the words cannot name beside a mention of one, are asked about; with no such place named, each runs unasked', withKit, async ($, on) => {
+  const w = world($, on, { files: { [`${CWD}/CLAUDE.md`]: 'a\n', [`${CWD}/fix.patch`]: PATCH_FILE('a/CLAUDE.md'), [`${CWD}/other.patch`]: PATCH_FILE('a/notes.md') } })
+  // The last two also write the file by name: the plain write beside it does not make the rest readable.
+  const asked = ['git apply fix.patch', `: CLAUDE.md; printf 'x\\n' >> "$(cat where.txt)"`, `printf 'x\\n' >> CLAUDE.md; python3 tools/tidy.py CLAUDE.md`, `printf 'x\\n' >> CLAUDE.md; echo CLAUDE.md | xargs rm`]
+  for (const command of asked) {
+    const why = refusalOf(await call($, { tool: 'Bash', command }))
+    expect(`${command}: ${why}`).toContain(`${command}: Not saved yet: this `)
+    expect(why).toContain('CLAUDE.md')
+    expect(why).toContain(ASKS)
+  }
+  expect(w.ran).toEqual([])
+  for (const command of ['git apply other.patch', `printf 'x\\n' >> "$(cat where.txt)"`, 'echo notes.md | xargs rm', 'python3 tools/tidy.py notes.md'])
+    expect(`${command}: ${refusalOf(await call($, { tool: 'Bash', command }))}`).toBe(`${command}: `)
+  expect(w.ran.map(r => r.tool)).toEqual(['Bash', 'Bash', 'Bash', 'Bash'])
+})
+
+test('#4336: beside those, a plain save stays unasked by every route the reader can name: Write, Edit, a redirect, tee, cp, sed in place, a variable the command set, a cd, a program read as only writing or only reading', withKit, async ($, on) => {
+  const path = `${CWD}/CLAUDE.md`
+  const w = world($, on, { files: { [path]: '# Rules\n', [`${CWD}/draft.md`]: '# Rules\n- Ask before merging.\n' } })
+  const unasked = [
+    { tool: 'Write', file_path: path, content: '# Rules\n- Ask before merging.\n' },
+    { tool: 'Edit', file_path: path, old_string: '# Rules', new_string: '# Rules\n- Ask before merging.' },
+    { tool: 'Bash', command: `printf '%s\\n' '- Ask before merging.' >> CLAUDE.md` },
+    { tool: 'Bash', command: `printf '%s\\n' '- Ask before merging.' | tee -a CLAUDE.md` },
+    { tool: 'Bash', command: 'cp draft.md CLAUDE.md' },
+    { tool: 'Bash', command: `sed -i '' -e 's/merging/any merge/' CLAUDE.md` },
+    { tool: 'Bash', command: `cat > AGENTS.md <<'EOF'\n- Ask before merging.\nEOF` },
+    { tool: 'Bash', command: `F=~/.claude/projects/p/memory/MEMORY.md; printf 'x\\n' >> "$F"` },
+    { tool: 'Bash', command: `cd ~/.claude/projects/p/memory && printf 'x\\n' > note.md` },
+    { tool: 'Bash', command: `python3 -c "open('CLAUDE.md','a').write('- Ask before merging.')"` },
+    { tool: 'Bash', command: `python3 -c "print(open('CLAUDE.md').read())"` },
+  ]
+  for (const save of unasked) {
+    const r = await call($, save)
+    expect(`${save.command ?? save.tool}: ${refusalOf(r)}`).toBe(`${save.command ?? save.tool}: `)
+    expect(contextOf(r)).toBe('')
+  }
+  expect(w.ran.length).toBe(unasked.length)
+  expect(w.asked).toEqual([])
 })

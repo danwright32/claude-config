@@ -9,6 +9,15 @@
 #
 #   mt_is_pr_merge   is this command actually a merge
 #   mt_runs_merge    does it cause one by any route, a repo's own tool included
+#   mt__unread_route does it merge by a route no gate can judge: built in a variable,
+#                      sent with curl or wget, inside a script file the command runs,
+#                      or as a push that lands another branch on the default branch
+#                      (#3772); a merge to both questions above, and refused by
+#                      mt_api_merge_untold
+#   mt_unparsed_refuse
+#                    what a merge gate does with a payload it could not read as a
+#                      call: refused where its words name a merge, a push or a
+#                      script run (#3772)
 #   MT_MERGE_TOOLS   the one declaration of those tools, and the helpers
 #                      mt_pinned_tool / mt_pinned_how that read it
 #   mt_repo_flag     the repository the merge names with --repo, -R or a pull
@@ -34,41 +43,11 @@
 #                      from, when the merge names a repository its directory
 #                      is not a checkout of (#1607)
 #   mt_pr_number     the pull request the command names, if it names one
-#   mt_remote_slug   owner/name from the git remote, read from the CURRENT
-#                      directory, so callers cd first
-#   mt_pr_view       the pull request's fields, from whichever logged-in
-#                      account can actually see the repo, proved to be about
-#                      the repo the remote names
-#   mt_gh_transient  whether a failed gh read is worth asking again: the
-#                      transport or GitHub's own server failed, rather than
-#                      GitHub answering no
-#   mt_gh_network_fault  whether gh's error names the network between this Mac
-#                      and GitHub failing, the one list of those shapes (#1735)
-#   mt_gh_read_class the one reading of a failed gh read every reader returns
-#                      through: transient, GitHub refusing the sign in (a 401
-#                      with no token, MT_SIGNIN_RC, #1615), the network to
-#                      GitHub failing (MT_CONNECT_RC, #1675, #1735), or an answer
-#                      to believe
-#   mt_retry_read    asks a read again while it fails transiently, its sign in
-#                      is refused, or the network to GitHub failed, through an
-#                      injected sleep, and never on a refusal (#1081, #1615,
-#                      #1675); mt_signin_said says a sign in that stayed refused,
-#                      mt_connect_said a connection that kept failing, and
-#                      mt_unanswered_said either, for a caller holding a code
-#   mt_signin_record each refused sign in written to this Mac's ledger, counted
-#                      across runs, and mt_signin_trend the sentence once the
-#                      last day holds enough of them (#1626)
-#   mt_gate_read_budget
-#                    a merge gate's read budget, longer when merge-when-ready.sh
-#                      asks the gate under no harness timeout (#1615)
-#   mt_view_class    whether an mt_pr_view answer was found, refused, or a
-#                      transient failure worth asking again
-#   mt_unfinished_runs
-#                    the workflow runs GitHub has created for a commit that have
-#                      not finished, whose checks may not have registered yet (#1087)
-#   mt_remote_path   whether a repository on GitHub holds a path, for a merge
-#                      naming a repository that is not the checkout it runs in, as
-#                      a reader mt_retry_read can ask again (#1096)
+#   lib/merge-read.sh
+#                    sourced below, the half that asks GitHub: mt_pr_view,
+#                      mt_remote_slug, mt_retry_read, the classes of a failed read
+#                      and the record of refused sign ins, and mt_review_allowed.
+#                      Its header lists them
 #   mt_pinned_tool_remote
 #                    the same question as mt_pinned_tool, asked of GitHub
 #   mt_push_gate_scope
@@ -119,14 +98,22 @@
 # caller's folder (claude-config#1104, test-lib-self-locate.sh).
 _MT_LIB="${BASH_SOURCE[0]%/*}"; [ "$_MT_LIB" != "${BASH_SOURCE[0]}" ] || _MT_LIB=.
 _MT_LIB="$(cd "${_MT_LIB:-/}" && pwd)"
+# MT_UNLOADED is the file name of the library that stopped this file loading, for the refusal of the
+# gate that sourced it: a gate sees only that this file did not load, and its sentence is true
+# whichever library is gone only by saying this name. Empty once this file has loaded, and unset
+# where this file itself is what is missing.
+MT_UNLOADED=""
 # The one test of a whole number above zero, 00 included as zero (claude-config#1948). Missing, this
 # file does not load, for the reason below, and every gate sourcing it refuses naming it.
 # shellcheck source=whole-number.sh
-{ . "$_MT_LIB/whole-number.sh" && declare -F whole_above_zero >/dev/null; } || return 1
+{ . "$_MT_LIB/whole-number.sh" && declare -F whole_above_zero >/dev/null; } || { MT_UNLOADED=whole-number.sh; return 1; }
 # Missing, this file does not load either (claude-config#1900). It carried on before, so every gate
 # sourcing it read it as loaded, then found no ps_ function to ask, read no merge, and allowed it.
 # shellcheck source=push-scope.sh
-{ . "$_MT_LIB/push-scope.sh" && declare -F ps_parse_payload >/dev/null; } || return 1
+{ . "$_MT_LIB/push-scope.sh" && declare -F ps_parse_payload >/dev/null; } || { MT_UNLOADED=push-scope.sh; return 1; }
+# The half of the reading that asks GitHub. Missing, this file does not load, as above.
+# shellcheck source=merge-read.sh
+{ . "$_MT_LIB/merge-read.sh" && declare -F mt_pr_view >/dev/null; } || { MT_UNLOADED=merge-read.sh; return 1; }
 
 # THE ONE DECLARATION of a repo's own merge tool. Every question anybody asks about
 # these tools is answered from here.
@@ -237,6 +224,22 @@ $(mt__commands "$1")
 MTEOF
 }
 
+# A text with each newline made $2 (a space when none is given), into MT__FLAT. By read, never by
+# ${text//newline/ }: bash 3.2 starts that pattern at every character of the text, and one command
+# holding 17 KB of program in a quoted word took 6.5 seconds of CPU each time it was flattened
+# (measured 2026-12-02 on the personal MacBook), which a script's kept lines are several times.
+mt__flat() {  # $1 = a text, $2 = what stands for each newline
+  local line sep="${2- }" first=1
+  MT__FLAT="$1"
+  case "$1" in *$'\n'*) ;; *) return 0 ;; esac
+  MT__FLAT=""
+  while IFS= read -r line; do
+    if [ "$first" -eq 1 ]; then MT__FLAT="$line"; first=0; else MT__FLAT+="$sep$line"; fi
+  done <<MTFLAT
+$1
+MTFLAT
+}
+
 # Every command as "<its leading assignments, 0x1d between>" 0x1f "<its text as written>" 0x1f "<the
 # command from its name on>", one per line (newlines inside a command made spaces), both read by the one reading (ps__read: lib/shell-words.py's command_rest, so the
 # reserved words come from the same RESERVED list the push walker uses), past any rtk, env or sudo in front
@@ -249,17 +252,18 @@ mt__commands() {  # $1 = command
   if [ "$rc" -ne 1 ]; then
     i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
     while [ "$i" -lt "$end" ]; do
-      cmd="${PS__R_CMD[$i]}"; assigns="${PS__R_ASSIGNS[$i]}"
-      text="${PS__R_TEXT[$i]}"
-      mt__print_command "${assigns//$'\n'/$'\x1d'}" "${text//$'\n'/ }" "${cmd//$'\n'/ }"
+      mt__flat "${PS__R_ASSIGNS[$i]}" $'\x1d'; assigns="$MT__FLAT"
+      mt__flat "${PS__R_TEXT[$i]}"; text="$MT__FLAT"
+      mt__flat "${PS__R_CMD[$i]}"; cmd="$MT__FLAT"
+      mt__print_command "$assigns" "$text" "$cmd"
       i=$((i + 1))
     done
     return 0
   fi
   while IFS= read -r seg; do
     mt_split_assignments "$seg"
-    assigns="${MT_ASSIGNS%$'\n'}"
-    mt__print_command "${assigns//$'\n'/$'\x1d'}" "$seg" "$MT_REST"
+    mt__flat "${MT_ASSIGNS%$'\n'}" $'\x1d'
+    mt__print_command "$MT__FLAT" "$seg" "$MT_REST"
   done <<MTEOF
 $(ps__crude_cut "$1")
 MTEOF
@@ -308,14 +312,23 @@ MTRTK
 # A caller asking several questions of one command calls ps__read on it in its own shell first, so
 # this, which runs in a subshell wherever it is read from, finds the reading already made.
 MT_SHELL_WORDS="$_MT_LIB/shell-words.py"
+# Every reading a shell that loads this file asks of lib/shell-words.py passes over coproc to
+# reach the command behind it: `coproc gh pr merge 7` and `coproc git push origin HEAD:main` run
+# the merge and the push beside the shell. Asked in each call, by the argument lib/push-scope.sh
+# hands the reader, never by an exported variable: that would reach every program a gate starts,
+# and could be set from outside this file. The line below reaches only a shell that loads this
+# file. A Python program that loads the reader as a module to judge a merge has to ask for itself
+# before the reader's code runs (lib/shell-words.py says how, beside its reserved words), or it
+# reads coproc as the command's name and the merge behind it as no merge.
+PS_WORDS_COPROC=--coproc=past
 mt_raw_segments() {  # $1 = command
   local rc i end text
   ps__read "$1"; rc=$?
   if [ "$rc" -ne 1 ]; then
     i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
     while [ "$i" -lt "$end" ]; do
-      text="${PS__R_TEXT[$i]}"
-      printf '%s\n' "${text//$'\n'/ }"
+      mt__flat "${PS__R_TEXT[$i]}"
+      printf '%s\n' "$MT__FLAT"
       i=$((i + 1))
     done
     return 0
@@ -340,7 +353,7 @@ mt_split_assignments() {  # $1 = one segment
   # The sentinel is printed only when the reader SUCCEEDED, so a crash falls through to the plain
   # reading below rather than answering with an empty command (L42, L490).
   out=""
-  command -v python3 >/dev/null 2>&1 && out="$(printf '%s' "$s" | python3 "$MT_SHELL_WORDS" split 2>/dev/null && printf x)"
+  command -v python3 >/dev/null 2>&1 && out="$(printf '%s' "$s" | python3 "$MT_SHELL_WORDS" "$PS_WORDS_COPROC" split 2>/dev/null && printf x)"
   if [ "${out%x}" != "$out" ]; then
     out="${out%x}"
     MT_ASSIGNS="${out%%$'\x1f'*}"
@@ -374,33 +387,6 @@ mt_presented_read_key() {  # $1 = command, $2 = the predicate the action's segme
 $(mt__commands "$1")
 MTEOF
   return 0
-}
-
-# What the push and merge gates print when the lessons review ALLOWS (claude-config#1356, #1924). A
-# PreToolUse hook's plain stdout on an allow is shown to neither the session nor Dan, so every allow
-# is handed over as JSON: the session reads it as additionalContext and Dan sees it as a
-# systemMessage. It decides nothing about the command (no permissionDecision), so the other hooks
-# and Dan's own confirmation still apply.
-#
-# Every allow, not only one carrying minor findings, which until #1924 was the only one handed over
-# while the rest were printed plain, to the debug log. That choice was reversed rather than kept,
-# because the other allows carry words meant to be read: one says its findings each repeat an
-# answered one and lists them "so an answer that no longer holds can still be acted on", one says
-# the findings were already read by a key, and the clean one, "finished with 0 findings", is the only
-# thing that tells a review that ran and passed from a gate that never ran (L98). They come once per
-# gated push or merge, not once per prompt, so they are not the noise L36 warns of.
-# The JSON is built by lib/hook-notice.sh, which needs neither jq nor python3 (#1906). It used to
-# fall back to stderr with exit 1 without them, and the gates calling this carry onFailure block,
-# which refuses the call on exit 1. Exits the hook, 0.
-mt_review_allowed() {   # $1 = the gate's name, $2 = the review's verdict
-  local text="$1: $2"
-  # The object alone, with nothing on stderr: the verdict is the whole of what it says.
-  if . "$_MT_LIB/hook-notice.sh" 2>/dev/null; then
-    hook_notice_json "$text" PreToolUse
-  else
-    printf '{"systemMessage": "%s (lib/hook-notice.sh is missing beside this hook)"}\n' "${text//[^A-Za-z0-9 .,:;()\/_=+#-]/}"
-  fi
-  exit 0
 }
 
 # Does pr-review-push-gate.sh hold this push for the lessons review of the whole branch? The ONE
@@ -507,12 +493,73 @@ MTEOF
 # all names a merge somewhere in it. Every route does, but not always in lower case (claude-config
 # #1181): gh pr merge, a merge tool, the REST merge endpoint and mergePullRequest say "merge",
 # enablePullRequestAutoMerge says "Merge", and the merge queue's enqueuePullRequest says neither. The
-# gates that filter a payload before they load this library (pr-review-gate.sh, block-red-merge.sh,
-# require-changelog-tag.sh) use the same three words, and each one's suite drives a GraphQL merge
-# through it.
+# gates filter a payload before they load this library with mfw_may_merge in
+# lib/merge-first-words.sh, which tests the same three words first and then sends on the payloads
+# that name no merge and may still hold one (a push, graphql, a merge endpoint in another
+# spelling, a run of a script file). The REST merge endpoint says "merge" only as gh's own form
+# writes it: in other capitals, with an escape or filled in for a placeholder it says none of the
+# three, and mt__gh_read_on below is what reads such a command on.
 mt__might_merge() {  # $1 = command or payload
   case "$1" in *merge*|*Merge*|*enqueuePullRequest*) return 0 ;; esac
   return 1
+}
+
+# A GraphQL document gh api reads from a file (-F query=@file, or the request's whole body with
+# --input file) holds the merge's words where the command holds none (claude-config#4360). So a
+# command naming graphql and either way of naming a file is read on as one naming a merge is, and
+# lib/merge-selector.py reads the file. Asked only with the session's folder, which is where a
+# file's name is read from, as the script files a command runs are. A script's own commands are
+# left as they were (MT__DOC_OFF, set by mt__script_walk): the folder a script runs in is not the
+# one its text is read in, and the guard on gh reads the call where it runs.
+#
+# The address need not spell graphql as written (claude-config#4599): gh requests it in any
+# capitals, with an escape in it, or with the checkout's owner, repository or branch filled in for
+# a placeholder, and what stands at such an address is the reader's to place. So each of those is
+# read on too. Which text may name such an address has one definition, mfw_names_graphql in
+# lib/merge-first-words.sh, which the gates' first filter and the guard on gh ask as well. This
+# file loads without that one, so it is loaded here where no caller has loaded it. With it not
+# loadable nothing says which addresses may be GraphQL's, so every command naming a file is read
+# on, which costs a read and refuses nothing the reader would not.
+MT__DOC_OFF=""
+mt__gh_may_send_document() {  # $1 = command
+  [ -n "$MT_SESSION_DIR" ] && [ -z "$MT__DOC_OFF" ] || return 1
+  case "$1" in *@*|*--input*) ;; *) return 1 ;; esac
+  # shellcheck source=merge-first-words.sh
+  declare -F mfw_names_graphql >/dev/null \
+    || { . "$_MT_LIB/merge-first-words.sh" 2>/dev/null && declare -F mfw_names_graphql >/dev/null; } \
+    || return 0
+  mfw_names_graphql "$1"
+}
+
+# A pull request's merge endpoint need not spell merge as written either (claude-config#4599): the
+# reader takes the last segment of a gh api address for the word in any capitals, with an escape
+# in it, or filled in for a placeholder, and a call there by any method but GET is a merge with no
+# file and none of a merge's words. Which text may name one has one definition,
+# mfw_names_merge_endpoint in lib/merge-first-words.sh, loaded here as mfw_names_graphql is above.
+# Nothing is read from a file for it, so it is asked with or without the session's folder. With
+# that file not loadable every command naming gh api is read on.
+mt__gh_may_name_endpoint() {  # $1 = command
+  # shellcheck source=merge-first-words.sh
+  declare -F mfw_names_merge_endpoint >/dev/null \
+    || { . "$_MT_LIB/merge-first-words.sh" 2>/dev/null && declare -F mfw_names_merge_endpoint >/dev/null; } \
+    || { case "$1" in *api*) return 0 ;; esac; return 1; }
+  mfw_names_merge_endpoint "$1"
+}
+
+# Whether a command as written is read for a merge through gh: it holds a merge's words, may send
+# GraphQL a document from a file, or may ask for a merge endpoint in another spelling. Every
+# question about the command as written starts here, so they read the same commands.
+mt__gh_read_on() {  # $1 = command
+  mt__might_merge "$1" || mt__gh_may_send_document "$1" || mt__gh_may_name_endpoint "$1"
+}
+
+# Keeps the session's directory a caller handed, and the hook payload where it handed one. What a
+# second argument asks for, and why an empty one is the folder the gate runs in, is said above
+# mt_is_pr_merge; what the payload is for is said above mt__share_take.
+mt__session_dir() {  # the arguments mt_is_pr_merge or mt_runs_merge was given
+  [ "$#" -ge 2 ] || return 0
+  MT_SESSION_DIR="${2:-$PWD}"
+  MT_CALL_PAYLOAD="${3:-}"
 }
 
 # True when a segment merges a pull request DIRECTLY: the gh merge command itself, or the GitHub API
@@ -530,15 +577,50 @@ mt__might_merge() {  # $1 = command or payload
 #
 # The cheap substring test comes first, so an ordinary command (which is every
 # command in every session, since both blocking gates ask this before anything
-# else) is answered by one glob and no subshell. Only a command with a `gh api` at a command start is
+# else) is answered by one glob and no subshell. That holds for the reading of the command as
+# written (mt__is_pr_merge_read), which is all a caller that hands no session directory asks. For
+# one that hands a directory, the script files the command runs and the pushes it makes are read
+# after it whatever the command holds (mt__unread_route). Only a command with a `gh api` at a
+# command start is
 # handed to lib/merge-selector.py (claude-config#1181), so gh pr merge is answered as cheaply as before.
+# A command naming no merge is read the same way when it names graphql and a file gh may read the
+# document from (mt__gh_may_send_document, claude-config#4360), or when it names gh api and an
+# address that may be a merge endpoint in another spelling (mt__gh_may_name_endpoint,
+# claude-config#4599), which costs any other command a glob or two more (mt__gh_read_on).
 #
-# With the reader missing, a `gh api` call that names a merge cannot be told from a read, so it is
+# With the reader missing, a `gh api` call that names a merge, or whose address may be a merge
+# endpoint in another spelling, cannot be told from a read, so it is
 # answered as a merge and every gate then refuses by naming the missing reader (mt_reader_missing),
 # never lets it through as nothing (L490). With nothing able to read the command at all, the crude
 # cut is asked with ps_runs_gh's crude reading, which can only see more merges than are there.
-mt_is_pr_merge() {  # $1 = command
-  mt__might_merge "$1" || return 1
+#
+# A merge by a route no gate can judge (a variable, curl or wget, a script file the command runs, a
+# push that lands on the default branch: mt__unread_route below, claude-config#3772) is a direct
+# merge too, so every gate asks about it,
+# and mt_api_merge_untold is where each then refuses it.
+#
+# $2, when given, is the session's directory, and asks for the script files the command runs and the
+# pushes it makes to be read as well. It is kept (MT_SESSION_DIR) for the questions asked after this
+# one, which take the command alone. A caller that hands no second argument asks only about the
+# command as written. One that hands an empty one is a gate whose payload named no folder: it is
+# answered from the folder it runs in, which is where a hook is started, because with an empty name
+# no script or push is read, and a merge in one passes.
+#
+# $3, when given, is the hook payload the command came in. It names the tool call, and the gates of
+# one tool call share one reading of the script files the command runs (mt__share_take).
+mt_is_pr_merge() {  # $1 = command, $2 = the session's directory, or nothing, $3 = the hook payload, or nothing
+  mt__session_dir "$@"
+  if mt__gh_read_on "$1"; then
+    mt__is_pr_merge_read "$1" && return 0
+  fi
+  mt__unread_route "$1"
+}
+
+# The reading mt_is_pr_merge makes of the command as it is written: gh pr merge or the GitHub API
+# through gh, and nothing mt__unread_route adds. That function asks this of each command it rebuilds
+# with a variable filled in, so it must never ask mt_is_pr_merge, which would ask it back.
+mt__is_pr_merge_read() {  # $1 = command
+  mt__gh_read_on "$1" || return 1
   local i end api=0 seg
   if ps__read "$1" || [ "$?" -eq 3 ]; then
     i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
@@ -570,10 +652,69 @@ LOOP_INPUT
 #
 # `merge` has to match EXACTLY there: `npm run merge-ready` only reports and
 # merges nothing, so a prefix match would fire on every look at a pull request.
-mt_runs_merge() {  # $1 = command
-  mt__might_merge "$1" || return 1
-  ps__read "$1" || :
+#
+# $2 is the session's directory and $3 the hook payload, as mt_is_pr_merge takes them.
+mt_runs_merge() {  # $1 = command, $2 = the session's directory, or nothing, $3 = the hook payload, or nothing
+  mt__session_dir "$@"
+  if mt__gh_read_on "$1"; then ps__read "$1" || :; fi
   mt_is_pr_merge "$1" && return 0
+  mt__might_merge "$1" || return 1
+  mt__runs_wrapper "$1"
+}
+
+# WHAT A MERGE GATE DOES WITH A PAYLOAD IT COULD NOT READ AS A CALL (claude-config#3772).
+# ps_unparsed_refuse (lib/push-scope.sh) judges such a payload by the gate's words, and a merge
+# gate's words name a merge. A merge by a script file the command runs, or by a push that lands a
+# branch on the default branch, names none, so a gate judging by a merge's words alone lets it
+# through unread. Here the word push counts beside the gate's own, and so does text that may run a
+# script file (srw_may_run_script, the question the first filter asks of the same payload).
+#
+# With lib/script-run-words.sh not loadable nothing says which payloads may run a script, so every
+# one may, which is that file's rule for a caller without it.
+#
+#   mt_unparsed_named <the payload's text, from ps_payload_text> <glob>...
+#     returns 0 when the text names one of the globs, a push, or may run a script file, with the
+#     clause saying which in MT_UNPARSED_WHY; 1 otherwise.
+#   mt_unparsed_refuse <payload> <gate file name> <override variable, or -> <what it judges> <glob>...
+#     exits: 0 when the call passes, 2 after saying why on stderr. It never returns.
+mt_unparsed_named() {
+  local text="$1" w
+  shift
+  MT_UNPARSED_WHY=""
+  for w in "$@" '*push*'; do
+    # shellcheck disable=SC2254 # each word is a pattern by design
+    case "$text" in $w) MT_UNPARSED_WHY="the payload names ${w//\*/}"; return 0 ;; esac
+  done
+  # shellcheck source=script-run-words.sh
+  if declare -F srw_may_run_script >/dev/null \
+    || { . "$_MT_LIB/script-run-words.sh" 2>/dev/null && declare -F srw_may_run_script >/dev/null; }; then
+    srw_may_run_script "$text" || return 1
+    MT_UNPARSED_WHY="the payload may run a script file, which can merge a pull request without naming a merge"
+  else
+    MT_UNPARSED_WHY="$_MT_LIB/script-run-words.sh, which says whether a payload may run a script file, did not load, so this one may"
+  fi
+  return 0
+}
+
+mt_unparsed_refuse() {
+  local payload="$1" gate="$2" override="$3" judged="$4" text
+  shift 4
+  # The shared refusal never returns, so it is asked in a subshell: what it refuses is refused in
+  # its one sentence, and what it passes is still asked about a script file below.
+  ( ps_unparsed_refuse "$payload" "$gate" "$override" "$judged" "$@" '*push*' ) || exit 2
+  text="$(ps_payload_text "$payload")"
+  if [ "$override" != "-" ]; then
+    case "$text" in *"$override=1"*) exit 0 ;; esac
+  fi
+  mt_unparsed_named "$text" || exit 0
+  printf 'BLOCKED: %s could not read its hook payload as a call (not JSON either jq or python3 reads, or JSON without the command as text where it belongs), and %s, so whether this command is %s could not be checked. A payload this gate cannot read is not a command with nothing to check (claude-config#1922, #2057, #3772).%s\n' \
+    "$gate" "$MT_UNPARSED_WHY" "$judged" \
+    "$([ "$override" != "-" ] && printf ' For this one command: %s=1 <the same command>.' "$override")" >&2
+  exit 2
+}
+
+# True when some command of the line runs a repo's own merge tool (mt_segment_runs_wrapper).
+mt__runs_wrapper() {  # $1 = command
   local seg
   local loop_input; loop_input="$(mt_command_segments "$1")" || true
   while IFS= read -r seg; do
@@ -581,6 +722,2968 @@ mt_runs_merge() {  # $1 = command
   done <<LOOP_INPUT
 $loop_input
 LOOP_INPUT
+  return 1
+}
+
+# ---- a merge by a route no gate can judge (claude-config#3772) ----
+# Every reading above is of the command as it is written, and a merge can be written so that none
+# of them sees one. mt__unread_route asks each such route in turn. The ones read in this section
+# hold the merge in the command's own words:
+#
+#   a variable    `X=gh; $X pr merge 7`, `CMD="gh pr merge 7"; $CMD`, `M=merge; gh pr $M 7`: the
+#                   program, the whole merge or gh's own words stand in a variable
+#   curl, wget    `curl -X PUT https://api.github.com/repos/<o>/<r>/pulls/7/merge`, or the merge
+#                   mutation posted to /graphql: the GitHub API asked without gh
+#
+# A merge inside a script file the command runs (mt__script_route) and a push that lands another
+# branch on the default branch (mt__push_route) each have a section further down.
+#
+# Each is a merge to mt_is_pr_merge and mt_runs_merge, and one whose pull request is untold to
+# mt_api_merge_untold, so every gate refuses it with the sentence set here, by the path it already
+# has for an API merge it cannot name. Refused, never judged: the pull request such a command
+# merges could be read out of some of them, but not the commit it would have to be pinned to, and
+# the same merge typed as gh pr merge is judged in full, which is the remedy the sentence gives.
+#
+# A VARIABLE IS FILLED IN ONLY FROM THE COMMAND ITSELF. A name the command sets to plain text
+# (`X=gh`, `export X=gh`, a value holding no $ or backtick) is replaced by each value it was given,
+# and the rebuilt command is read as any command is (mt__is_pr_merge_read, mt__runs_wrapper), so
+# `X=echo; $X pr merge 7` and `M=view; gh pr $M 7` are no merge. A name it never sets cannot be
+# filled in, and is refused only where the words around it are a merge's: as the program in front of
+# `pr merge` or an API merge (read with gh in its place), as gh's subcommand in front of `merge` or
+# an API merge's endpoint (read with pr and with api in its place), as the action after `gh pr`, or
+# as the whole of gh's words (`gh "$@"`, `gh "${A[@]}"`). So `$EDITOR notes.txt` beside a `git
+# merge-base` stays nothing, and `$PY tools/wait_for_checks.py 7 --merge` stays the repo's own tool
+# it has been since claude-config#584 (mt_is_interpreter), never a direct merge.
+#
+# EACH COMMAND SO REBUILT, EACH COMMAND WHOSE PROGRAM IS A VARIABLE AND EACH gh COMMAND HOLDING A
+# VARIABLE IS THEN READ WITH EVERY NAME THE COMMAND SETS FILLED IN (mt__cand_filled), by the
+# filling curl's words get: whatever the value holds, an array's words, another variable in turn,
+# a value added with NAME+=, an assignment written in front of the command that runs it
+# (`CMD="gh pr merge 7" bash -c '$CMD'`), every combination of the values up to MT_HTTP_FILLINGS,
+# and refused where there are more. So two names (`X=gh && Y=pr && $X $Y merge 7`), the whole
+# merge in an array (`A=(gh pr merge 7); "${A[@]}"`) and a name inside a gh api endpoint
+# (`E=merge; gh api -X PUT repos/<o>/<r>/pulls/7/$E`) are merges through a variable. This reading
+# only adds: a gh command that is a merge as written stays the plain reading's, which the gates
+# judge, whatever its other words hold (`N=7; gh pr merge $N`).
+#
+# curl AND wget ARE READ BY THEIR WORDS: a word naming a pull request's merge endpoint
+# (.../pulls/<n>/merge) with any method but GET or HEAD, where a body, a form or an upload with no
+# method written is a POST; a word holding a merge mutation's name; or a GraphQL address sent a
+# document from a file. Reading whether a pull request is merged (a GET of the same endpoint) is no
+# merge. The words are read as written and again with the variables the command sets filled in
+# (mt__http_filled below), and a client that is itself a variable is read with a client in its
+# place, as a program in front of `pr merge` is read with gh in its place.
+#
+# NOT READ, because the command does not hold the words: a variable set by an earlier command, a
+# value a substitution gives (`X=$(command -v gh)` beside a plain value for the same name), an
+# address, endpoint or body taken from a variable the command never sets or from an expansion
+# that edits its value (`${U:-...}`, `${U%...}`), a function or alias defined elsewhere, and a
+# program that is not gh, curl or wget. A merge inside a script file is read further down
+# (mt__script_route).
+#
+# Asked once per command per shell (MT__ROUTE_CMD): mt_is_pr_merge, mt_runs_merge and
+# mt_api_merge_untold each ask, and a rebuilt command costs a start of the reader.
+MT_HTTP_CLIENTS="curl wget"
+MT__ROUTE_CMD=""; MT__ROUTE_RC=1
+MT_ROUTE_KIND=""; MT_ROUTE_WHY=""
+MT__VARS=()
+MT__CANDS=(); MT__CAND_NAMES=(); MT__CAND_KIND=()
+
+# Is this word, as written, one whole expansion? Sets MT__VAR_NAME to the variable's name, or to
+# nothing for an expansion that is no plain name: a substitution, "$@", an array, a positional.
+mt__var_word() {  # $1 = one word as written
+  local w="$1"
+  MT__VAR_NAME=""
+  case "$w" in '"'*'"') w="${w#\"}"; w="${w%\"}" ;; esac
+  case "$w" in
+    '$('*|'`'*) return 0 ;;
+    '${'*'}') w="${w#??}"; w="${w%?}" ;;
+    '$'?*) w="${w#?}" ;;
+    *) return 1 ;;
+  esac
+  case "$w" in [0-9]*|*[!A-Za-z0-9_]*) return 0 ;; esac
+  MT__VAR_NAME="$w"
+  return 0
+}
+
+# Records NAME=value as a value the command gives NAME, when the value is plain text.
+mt__var_set() {  # $1 = NAME=value, outer quotes already removed
+  local name="${1%%=*}" value="${1#*=}"
+  case "$1" in *=*) ;; *) return 0 ;; esac
+  case "$name" in ''|[0-9]*|*[!A-Za-z0-9_]*) return 0 ;; esac
+  case "$value" in *'$'*|*'`'*|'('*) return 0 ;; esac
+  # Set by its place, never appended: an append walks the whole list in bash 3.2, and a long
+  # script gives a value on every line.
+  MT__VARS[${#MT__VARS[@]}]="$name=$value"
+}
+
+# Hands each NAME=value the command at one record sets to a function. Fails when that command is
+# not one that only sets names: assignments alone, or export, declare, local, readonly, typeset.
+mt__sets_at() {  # $1 = a record of the reading held, $2 = the function each NAME=value goes to
+  local cmd="${PS__R_CMD[$1]}" first rest line tok
+  if [ -z "$cmd" ]; then
+    while IFS= read -r line; do
+      [ -z "$line" ] || "$2" "$line"
+    done <<MTEOF
+${PS__R_ASSIGNS[$1]}
+MTEOF
+    return 0
+  fi
+  mt__flat "$cmd"; cmd="$MT__FLAT"
+  read -r first rest <<MTEOF
+$cmd
+MTEOF
+  case "$first" in
+    export|declare|local|readonly|typeset)
+      ps__words_at "$1"
+      for tok in ${PS__W[@]+"${PS__W[@]}"}; do "$2" "$tok"; done
+      return 0 ;;
+  esac
+  return 1
+}
+
+# The plain values the command gave a name, into MT__VALS; fails when it gave none.
+mt__var_values() {  # $1 = a name
+  local e
+  MT__VALS=()
+  [ -n "$1" ] || return 1
+  for e in ${MT__VARS[@]+"${MT__VARS[@]}"}; do
+    [ "${e%%=*}" = "$1" ] && MT__VALS+=("${e#*=}")
+  done
+  [ "${#MT__VALS[@]}" -gt 0 ]
+}
+
+# One rebuilt command to read once the walk is over, and the variable it was rebuilt from. A gh
+# command kept as it was written ($3 = written) is read only for what filling its variables in
+# adds: where it is a merge as written, the plain reading has it and the gates judge it. A
+# command whose program is still a variable ($3 = unfilled) is no merge to any reading until a
+# filling gives it a program, so only its fillings are read.
+mt__cand() {  # $1 = the rebuilt command, $2 = the variable as written, $3 = written, unfilled, numbered, or nothing
+  local n=${#MT__CANDS[@]}
+  MT__CANDS[$n]="$1"; MT__CAND_NAMES[$n]="$2"; MT__CAND_KIND[$n]="${3:-rebuilt}"
+}
+
+# The first word of a command that holds a variable, as written, into MT__VAR_WORD.
+mt__first_var_word() {  # $1 = a command as written
+  local tok
+  local -a toks=()
+  MT__VAR_WORD=""
+  read -r -a toks <<MTWORD
+$1
+MTWORD
+  for tok in ${toks[@]+"${toks[@]}"}; do
+    case "$tok" in *'$'*) MT__VAR_WORD="$tok"; return 0 ;; esac
+  done
+  return 1
+}
+
+# Does one command merge, by any reading asked of a command written out? A gh command kept as
+# written runs gh whatever is filled in, so only gh's own reading is asked of it, which costs
+# nothing for a text that names no merge.
+mt__cand_merges() {  # $1 = a command, $2 = written, or nothing
+  mt__is_pr_merge_read "$1" && return 0
+  [ "${2:-}" != written ] || return 1
+  mt__runs_wrapper "$1" || mt__cand_http "$1"
+}
+
+# A rebuilt command read again with the variables the command sets filled in (MT__HV_NAMES), one
+# combination of their values after another, as curl's words are (mt__http_filled). Returns 0 when
+# a filling merges, 2 when there are more fillings than are read, 1 otherwise.
+mt__cand_filled() {  # $1 = a rebuilt command holding a variable, $2 = written, or nothing
+  local next runs filled
+  local -a names=() picks=() counts=()
+  [ "${#MT__HV_NAMES[@]}" -gt 0 ] || return 1
+  # A merge names a merge, so a filling can only make one where the text does, or where it brings
+  # in a value that does. Any other text is left, which is what keeps a long script, whose every
+  # gh command holds a variable, from being read once for each.
+  [ -n "$MT__HV_HOT" ] || mt__hv_hot
+  mt__might_merge "$1" || mt__holds_hot "$1" || return 1
+  MT__CH_NAMES=(); MT__CH_PICK=(); MT__CH_COUNT=(); MT__FILL_RUNS=0
+  while :; do
+    mt__fill_word "$1"
+    [ "${#MT__CH_NAMES[@]}" -gt 0 ] || return 1
+    # The reading of a client's words starts a filling of its own, so this one is put back.
+    filled="$MT__FILLED"; runs="$MT__FILL_RUNS"
+    names=("${MT__CH_NAMES[@]}"); picks=("${MT__CH_PICK[@]}"); counts=("${MT__CH_COUNT[@]}")
+    if mt__cand_merges "$filled" "${2:-}"; then return 0; fi
+    MT__CH_NAMES=("${names[@]}"); MT__CH_PICK=("${picks[@]}"); MT__CH_COUNT=("${counts[@]}")
+    MT__FILL_RUNS="$runs"
+    next=0; mt__fillings_next || next=$?
+    [ "$next" -eq 0 ] || return "$next"
+  done
+}
+
+# A command with every whole word that is the variable $2 replaced by $3.
+mt__var_replaced() {  # $1 = a command as written, $2 = a name, $3 = its value
+  local tok out="" name="$2"
+  local -a toks=()
+  read -r -a toks <<MTREPL
+$1
+MTREPL
+  for tok in ${toks[@]+"${toks[@]}"}; do
+    case "$tok" in
+      "\$$name"|"\${$name}"|"\"\$$name\""|"\"\${$name}\"") out+="${out:+ }$3" ;;
+      *) out+="${out:+ }$tok" ;;
+    esac
+  done
+  printf '%s' "$out"
+}
+
+mt__route_variable() {  # $1 = the variable or expansion as written, $2 = what stands in it
+  MT_ROUTE_KIND=variable
+  MT_ROUTE_WHY="this command merges a pull request through a variable: $2 is held in $1 and never written in the command as a merge, so no gate can read which pull request it merges, or hold the merge to the commit it judged. Write the merge itself as the command: gh pr merge <number> --repo <owner>/<name>."
+}
+
+mt__route_http() {  # $1 = curl | wget, $2 = what it sends
+  MT_ROUTE_KIND=http
+  MT_ROUTE_WHY="this command asks GitHub to merge a pull request with $1 ($2), a route no gate reads, so nothing has read the pull request's checks, its lessons review or its changelog record, and nothing holds the merge to the commit it judged. Merge with gh pr merge <number> --repo <owner>/<name> instead."
+}
+
+# Does this one command ask GitHub to merge with curl or wget? $1 = the client, the rest its words.
+mt__http_merges() {
+  local client="$1" w prev="" method="" endpoint=0 mutation=0 graphql=0 file=0 body=0 get=0 v c
+  shift
+  for w in "$@"; do
+    # Asked of every word, a body's included, before anything below passes one over.
+    case "$w" in
+      *mergePullRequest*|*enablePullRequestAutoMerge*|*enqueuePullRequest*) mutation=1 ;;
+    esac
+    case "$prev" in
+      -X|--request|--method) method="$w"; prev=""; continue ;;
+      data) case "$w" in @*) file=1 ;; esac; prev=""; continue ;;
+      file) prev=""; continue ;;
+    esac
+    prev=""
+    case "$w" in
+      -X|--request|--method) prev="$w" ;;
+      --request=*|--method=*) method="${w#*=}" ;;
+      -G|--get) get=1 ;;
+      # A body that is a file named with no @: wget's, and curl's upload. wget's -T is a time to
+      # wait, so it makes no body, and the word after it is passed over as its value.
+      --post-file|--body-file|--upload-file) body=1; file=1; prev=file ;;
+      --post-file=*|--body-file=*|--upload-file=*) body=1; file=1 ;;
+      -T) if [ "$client" = curl ]; then body=1; file=1; fi; prev=file ;;
+      -d|--data|--data-*|--json|-F|--form|--form-string|--post-data|--body-data)
+        body=1; prev=data ;;
+      --data=*|--data-*=*|--json=*|--form=*|--form-string=*|--post-data=*|--body-data=*)
+        body=1; v="${w#*=}"; case "$v" in @*) file=1 ;; esac ;;
+      --*) ;;
+      -?*)
+        # A cluster of short flags, read a letter at a time, since the first that takes a value
+        # takes the rest of the word for it, or the next word: X the method, d and F a body, T a
+        # file to upload with curl and a time to wait with wget. A letter inside a value is no flag.
+        v="${w#-}"
+        while [ -n "$v" ]; do
+          c="${v:0:1}"; v="${v:1}"
+          case "$c" in
+            X) if [ -n "$v" ]; then method="$v"; else prev=-X; fi; break ;;
+            d|F) body=1; if [ -n "$v" ]; then case "$v" in @*) file=1 ;; esac; else prev=data; fi; break ;;
+            T) if [ "$client" = curl ]; then body=1; file=1; fi
+              [ -n "$v" ] || prev=file
+              break ;;
+            G) get=1 ;;
+          esac
+        done ;;
+      # A slash after the endpoint, or a variable or substitution there, which may hold nothing, is
+      # not a different path. A longer path written out is.
+      */pulls/*/merge|*/pulls/*/merge[?#]*|*/pulls/*/merge/|*/pulls/*/merge/[?#]*) endpoint=1 ;;
+      */pulls/*/merge[\$\`]*|*/pulls/*/merge/[\$\`]*) endpoint=1 ;;
+      */graphql|*/graphql[?#]*|*/graphql/|*/graphql/[?#]*) graphql=1 ;;
+    esac
+  done
+  if [ "$mutation" -eq 1 ]; then mt__route_http "$client" "a merge mutation"; return 0; fi
+  if [ "$graphql" -eq 1 ] && [ "$file" -eq 1 ]; then mt__route_http "$client" "a GraphQL document from a file, which may be a merge"; return 0; fi
+  [ "$endpoint" -eq 1 ] || return 1
+  case "$method" in
+    [Gg][Ee][Tt]|[Hh][Ee][Aa][Dd]) return 1 ;;
+    '') { [ "$body" -eq 1 ] && [ "$get" -eq 0 ]; } || return 1 ;;
+  esac
+  mt__route_http "$client" "the merge endpoint, with ${method:-a body}"
+  return 0
+}
+
+# ---- curl or wget with its words held in variables the command sets ----
+# `U=https://api.github.com/repos/<o>/<r>/pulls/7/merge; curl -X PUT "$U"` writes no word of a merge
+# into curl's own command, so the reading above passes it. The client's words are read a second
+# time with each $NAME, ${NAME} and ${NAME[@]} replaced by a value the command gives that name
+# anywhere on the line, since an assignment written after a function still reaches it. A value is
+# filled in whatever it holds, another variable included, and what it holds is filled in turn
+# (MT__FILL_DEPTH deep). A name set more than once is read with each value, every combination of
+# the names in play, for MT_HTTP_FILLINGS readings; a command with more is refused, because the
+# combinations left over are unread. The words as written are always read first, so this reading
+# can only find more merges.
+MT_HTTP_FILLINGS=16
+MT__FILL_DEPTH=4
+MT__HV_NAMES=(); MT__HV_VALS=(); MT__HV_AT=(); MT__HV_HOT=""
+MT__CH_NAMES=(); MT__CH_PICK=(); MT__CH_COUNT=(); MT__FILL_RUNS=0
+
+# Records NAME=value as a value the command gives NAME, whatever the value holds. An array is kept
+# as its words, their quotes removed. NAME+=value adds to each value the name has so far, and
+# each of those is kept beside the longer one, since whether the line runs is not read. A name is
+# given no more values than one past what the fillings read (MT_HTTP_FILLINGS): past that every
+# reading of it is refused as unread, so the rest would change nothing.
+mt__hvar_set() {  # $1 = NAME=value or NAME+=value, outer quotes already removed
+  local name="${1%%=*}" value="${1#*=}" k=0 n had=0 add=0 sep="" dq='"' sq="'"
+  case "$1" in *=*) ;; *) return 0 ;; esac
+  case "$name" in *+) add=1; name="${name%+}" ;; esac
+  case "$name" in ''|[0-9]*|*[!A-Za-z0-9_]*) return 0 ;; esac
+  case "$value" in
+    '('*')') value="${value#\(}"; value="${value%\)}"; value="${value//$dq/}"; value="${value//$sq/}"; sep=" " ;;
+  esac
+  if [ "$add" -eq 1 ]; then
+    n="${#MT__HV_NAMES[@]}"
+    while [ "$k" -lt "$n" ]; do
+      if [ "${MT__HV_NAMES[$k]}" = "$name" ]; then had=1; mt__hv_add "$name" "${MT__HV_VALS[$k]}$sep$value"; fi
+      k=$((k + 1))
+    done
+    [ "$had" -eq 0 ] || return 0
+  fi
+  mt__hv_add "$name" "$value"
+}
+
+# The values are found by a number worked out from the name (ps__key, MT__HV_AT), so one more is
+# compared only with the values its own name has: walking every value kept, for each value added,
+# cost the square of the names a long script sets.
+mt__hv_add() {  # $1 = a name, $2 = one value it is given
+  local IFS=$' \t\n' k n=0
+  ps__key "$1"
+  for k in ${MT__HV_AT[$PS__K]-}; do
+    if [ "${MT__HV_NAMES[$k]}" = "$1" ]; then
+      [ "${MT__HV_VALS[$k]}" != "$2" ] || return 0
+      n=$((n + 1))
+    fi
+  done
+  [ "$n" -le "$MT_HTTP_FILLINGS" ] || return 0
+  n=${#MT__HV_NAMES[@]}
+  MT__HV_AT[$PS__K]+=" $n"
+  MT__HV_NAMES[$n]="$1"; MT__HV_VALS[$n]="$2"
+}
+
+# The names a value of which names a merge, or holds a name that does (MT__FILL_DEPTH deep), into
+# MT__HV_HOT, each between blanks.
+mt__hv_hot() {
+  local pass=0 k name
+  MT__HV_HOT=" "
+  while [ "$pass" -lt "$MT__FILL_DEPTH" ]; do
+    k=0
+    while [ "$k" -lt "${#MT__HV_NAMES[@]}" ]; do
+      name="${MT__HV_NAMES[$k]}"
+      case "$MT__HV_HOT" in
+        *" $name "*) ;;
+        *) if mt__might_merge "${MT__HV_VALS[$k]}" || mt__holds_hot "${MT__HV_VALS[$k]}"; then MT__HV_HOT+="$name "; fi ;;
+      esac
+      k=$((k + 1))
+    done
+    pass=$((pass + 1))
+  done
+}
+
+# Does a text hold an expansion of one of those names?
+mt__holds_hot() {  # $1 = a text
+  local rest="$1" expr
+  while :; do
+    case "$rest" in *'$'*) ;; *) return 1 ;; esac
+    rest="${rest#*\$}"
+    expr="${rest#\{}"; expr="${expr%%[!A-Za-z0-9_]*}"
+    [ -n "$expr" ] || continue
+    case "$MT__HV_HOT" in *" $expr "*) return 0 ;; esac
+  done
+}
+
+# Hands mt__hvar_set every value the command at one record gives a name: a command that only sets
+# names (mt__sets_at), the assignments written in front of a command, which the command they are
+# in front of is run with (`CMD="gh pr merge 7" bash -c '$CMD'`), and NAME+=value.
+mt__hv_gather_at() {  # $1 = a record of the reading held
+  local cmd="${PS__R_CMD[$1]}" line value
+  mt__sets_at "$1" mt__hvar_set && return 0
+  while IFS= read -r line; do
+    [ -z "$line" ] || mt__hvar_set "$line"
+  done <<MTEOF
+${PS__R_ASSIGNS[$1]}
+MTEOF
+  [[ "$cmd" =~ ^[A-Za-z_][A-Za-z0-9_]*\+= ]] || return 0
+  mt__flat "$cmd"; cmd="$MT__FLAT"
+  value="${cmd#*=}"
+  case "$value" in
+    '"'*'"') value="${value#\"}"; value="${value%\"}" ;;
+    "'"*"'") value="${value#\'}"; value="${value%\'}" ;;
+  esac
+  mt__hvar_set "${cmd%%=*}=$value"
+}
+
+# The value the filling in hand gives a name, into MT__HV_VAL; fails for a name the command never
+# sets. A name met for the first time joins the filling with its first value.
+mt__hv_pick() {  # $1 = a name
+  local k=0 n=0 want=0 seen=-1
+  while [ "$k" -lt "${#MT__CH_NAMES[@]}" ]; do
+    if [ "${MT__CH_NAMES[$k]}" = "$1" ]; then seen="$k"; want="${MT__CH_PICK[$k]}"; break; fi
+    k=$((k + 1))
+  done
+  k=0
+  while [ "$k" -lt "${#MT__HV_NAMES[@]}" ]; do
+    if [ "${MT__HV_NAMES[$k]}" = "$1" ]; then
+      if [ "$n" -eq "$want" ]; then MT__HV_VAL="${MT__HV_VALS[$k]}"; fi
+      n=$((n + 1))
+    fi
+    k=$((k + 1))
+  done
+  [ "$n" -gt 0 ] || return 1
+  if [ "$seen" -lt 0 ]; then MT__CH_NAMES+=("$1"); MT__CH_PICK+=(0); MT__CH_COUNT+=("$n"); fi
+  return 0
+}
+
+# One text with each expansion of a name the command sets replaced by the value the filling in hand
+# gives it, into MT__FILLED.
+mt__fill_word() {  # $1 = a word as the shell reads it, or a piece of the command
+  local text="$1" rest out expr tail name pass=0 changed
+  while [ "$pass" -lt "$MT__FILL_DEPTH" ]; do
+    rest="$text"; out=""; changed=0
+    while :; do
+      case "$rest" in *'$'*) ;; *) break ;; esac
+      out+="${rest%%\$*}"; rest="${rest#*\$}"
+      case "$rest" in
+        '{'*'}'*) expr="${rest#\{}"; expr="${expr%%\}*}"; tail="${rest#*\}}" ;;
+        *) expr="${rest%%[!A-Za-z0-9_]*}"; tail="${rest#"$expr"}" ;;
+      esac
+      name="${expr%\[@\]}"; name="${name%\[\*\]}"
+      if mt__hv_pick "$name"; then out+="$MT__HV_VAL"; rest="$tail"; changed=1
+      else out+='$'; fi
+    done
+    text="$out$rest"
+    [ "$changed" -eq 1 ] || break
+    pass=$((pass + 1))
+  done
+  MT__FILLED="$text"
+}
+
+# Moves the filling in hand on to the next combination of values: the last name with a value left
+# takes it, and the names met after that one start over. Returns 1 when every combination has been
+# read, 2 when more are left than MT_HTTP_FILLINGS allows.
+mt__fillings_next() {
+  local k=$(( ${#MT__CH_NAMES[@]} - 1 ))
+  while [ "$k" -ge 0 ] && [ $(( ${MT__CH_PICK[$k]} + 1 )) -ge "${MT__CH_COUNT[$k]}" ]; do k=$((k - 1)); done
+  [ "$k" -ge 0 ] || return 1
+  MT__FILL_RUNS=$((MT__FILL_RUNS + 1))
+  [ "$MT__FILL_RUNS" -lt "$MT_HTTP_FILLINGS" ] || return 2
+  MT__CH_PICK[$k]=$(( ${MT__CH_PICK[$k]} + 1 ))
+  MT__CH_NAMES=("${MT__CH_NAMES[@]:0:$((k + 1))}")
+  MT__CH_PICK=("${MT__CH_PICK[@]:0:$((k + 1))}")
+  MT__CH_COUNT=("${MT__CH_COUNT[@]:0:$((k + 1))}")
+  return 0
+}
+
+# Would the shell cut this word's value into several words? True for a word that is one whole
+# expansion and is an array's, or a name's written with no quotes round it in the command.
+mt__fill_splits() {  # $1 = the word as the shell reads it, $2 = its command as written
+  local name
+  case "$1" in
+    '${'*'[@]}'|'${'*'[*]}') return 0 ;;
+    '${'*'}') name="${1#??}"; name="${name%?}" ;;
+    '$'?*) name="${1#?}" ;;
+    *) return 1 ;;
+  esac
+  case "$name" in *[!A-Za-z0-9_]*) return 1 ;; esac
+  case " $2 " in *" \$$name "*|*" \${$name} "*) return 0 ;; esac
+  return 1
+}
+
+# The second reading of one curl or wget command: its words with the variables the command sets
+# filled in, one combination of their values after another.
+mt__http_filled() {  # $1 = the client, $2 = its command as written, the rest its words
+  local client="$1" cmd="$2" w piece flat next
+  local -a filled=() pieces=()
+  shift 2
+  [ "${#MT__HV_NAMES[@]}" -gt 0 ] || return 1
+  MT__CH_NAMES=(); MT__CH_PICK=(); MT__CH_COUNT=(); MT__FILL_RUNS=0
+  while :; do
+    filled=()
+    for w in "$@"; do
+      case "$w" in *'$'*) ;; *) filled+=("$w"); continue ;; esac
+      mt__fill_word "$w"
+      if mt__fill_splits "$w" "$cmd"; then
+        mt__flat "$MT__FILLED"; flat="$MT__FLAT"; pieces=()
+        read -r -a pieces <<MTFILL
+$flat
+MTFILL
+        for piece in ${pieces[@]+"${pieces[@]}"}; do filled+=("$piece"); done
+      else
+        filled+=("$MT__FILLED")
+      fi
+    done
+    [ "${#MT__CH_NAMES[@]}" -gt 0 ] || return 1
+    if mt__http_merges "$client" ${filled[@]+"${filled[@]}"}; then return 0; fi
+    next=0; mt__fillings_next || next=$?
+    case "$next" in
+      1) return 1 ;;
+      2) mt__route_http "$client" "it may: its words are built from variables this command sets in more combinations than are read"
+         return 0 ;;
+    esac
+  done
+}
+
+# Moves k, the caller's own, past repeat at toks[k], the caller's own words cut at blanks, and past
+# its count. The count is one word as the shell cuts it, so the blanks an arithmetic expansion, a
+# substitution, a ${ } or a quoted string holds are in it: it ends at the first word that leaves
+# no bracket, brace, parenthesis or quote open. One that closes nothing by the last word is cut at
+# its first blank. Each character is compared with a quoted one, never matched by a pattern: a
+# bracket expression that holds ] is not read alike by every bash.
+mt__past_count() {
+  local at=$((k + 1)) word i
+  local round=0 square=0 curly=0 double=0 single=0 tick=0
+  while [ "$at" -lt "${#toks[@]}" ]; do
+    word="${toks[$at]}"; at=$((at + 1)); i=0
+    while [ "$i" -lt "${#word}" ]; do
+      case "${word:$i:1}" in
+        '(') round=$((round + 1)) ;;
+        ')') round=$((round - 1)) ;;
+        '[') square=$((square + 1)) ;;
+        ']') square=$((square - 1)) ;;
+        '{') curly=$((curly + 1)) ;;
+        '}') curly=$((curly - 1)) ;;
+        '"') double=$((1 - double)) ;;
+        "'") single=$((1 - single)) ;;
+        '`') tick=$((1 - tick)) ;;
+      esac
+      i=$((i + 1))
+    done
+    [ "$round" -eq 0 ] && [ "$square" -eq 0 ] && [ "$curly" -eq 0 ] || continue
+    [ "$double" -eq 0 ] && [ "$single" -eq 0 ] && [ "$tick" -eq 0 ] || continue
+    k=$at
+    return 0
+  done
+  k=$((k + 2))
+}
+
+# Does the command at one record ask GitHub to merge with curl or wget, as it is written or with
+# the variables the command sets filled in (MT__HV_NAMES, which the caller has gathered)?
+mt__http_at() {  # $1 = a record of the reading held
+  local cmd="${PS__R_CMD[$1]}" client tok k=0
+  local -a toks=()
+  mt__flat "$cmd"; cmd="$MT__FLAT"
+  read -r -a toks <<MTEOF
+$cmd
+MTEOF
+  # Past a runner in front (env and its settings, sudo, command, exec, nohup, time, rtk), and past
+  # the words zsh runs a command behind (its precommand modifiers, and repeat with its count).
+  while [ "$k" -lt "${#toks[@]}" ]; do
+    case "${toks[$k]}" in
+      repeat) mt__past_count ;;
+      env|sudo|command|exec|nohup|time|coproc|noglob|nocorrect|builtin|rtk|proxy|-*|[A-Za-z_]*=*) k=$((k + 1)) ;;
+      *) break ;;
+    esac
+  done
+  [ "$k" -lt "${#toks[@]}" ] || return 1
+  tok="${toks[$k]}"
+  for client in $MT_HTTP_CLIENTS; do
+    [ "${tok##*/}" = "$client" ] || continue
+    ps__words_at "$1"
+    if mt__http_merges "$client" ${PS__W[@]+"${PS__W[@]}"}; then return 0; fi
+    case "${PS__R_WORDS[$1]}" in *'$'*) ;; *) return 1 ;; esac
+    mt__http_filled "$client" "$cmd" ${PS__W[@]+"${PS__W[@]}"}
+    return
+  done
+  return 1
+}
+
+# A command rebuilt with a program filled in for a variable: does it ask GitHub to merge with curl
+# or wget?
+mt__cand_http() {  # $1 = the rebuilt command
+  local rc j end
+  mt__names_client "$1" || return 1
+  ps__read "$1"; rc=$?
+  [ "$rc" -ne 1 ] || return 1
+  j="${PS__M_FIRST[$PS__HIT]}"; end=$((j + PS__M_COUNT[PS__HIT]))
+  while [ "$j" -lt "$end" ]; do
+    if mt__http_at "$j"; then return 0; fi
+    j=$((j + 1))
+  done
+  return 1
+}
+
+mt__names_client() {  # $1 = a text
+  local client
+  for client in $MT_HTTP_CLIENTS; do
+    case "$1" in *"$client"*) return 0 ;; esac
+  done
+  return 1
+}
+
+# With nothing to read the command: the client one piece of the crude cut names, into MT__CLIENT.
+# Every word is read for the name, never only the first: curl behind a runner (env, sudo, command,
+# nohup) is the same curl, and this reading is meant to refuse every form the full one refuses.
+# The forms it is held to are the rows of test-merge-routes.sh asked with no python3.
+mt__crude_client() {  # $1 = one piece of the command
+  local tok client
+  local -a toks=()
+  read -r -a toks <<MTCRUDE
+$1
+MTCRUDE
+  for tok in ${toks[@]+"${toks[@]}"}; do
+    for client in $MT_HTTP_CLIENTS; do
+      if [ "${tok##*/}" = "$client" ]; then MT__CLIENT="$client"; return 0; fi
+    done
+  done
+  return 1
+}
+
+# With nothing to read the command: does one piece hold a client and a merge endpoint or mutation,
+# or a client, the word graphql and a body from a file (an @, a flag that names a file to send, or
+# a T among short flags)? A command that only writes the words out is refused here too.
+mt__crude_http() {  # $1 = one piece of the command
+  local tok from_file=0
+  local -a toks=()
+  case "$1" in
+    */pulls/*/merge*|*mergePullRequest*|*enablePullRequestAutoMerge*|*enqueuePullRequest*)
+      mt__crude_client "$1" || return 1
+      mt__route_http "$MT__CLIENT" "a merge endpoint or mutation"
+      return 0 ;;
+  esac
+  case "$1" in *graphql*) ;; *) return 1 ;; esac
+  case "$1" in
+    *@*|*--post-file*|*--body-file*|*--upload-file*) from_file=1 ;;
+    *)
+      read -r -a toks <<MTCRUDE
+$1
+MTCRUDE
+      # A T among short flags, before any letter that takes the rest of the word as its value.
+      for tok in ${toks[@]+"${toks[@]}"}; do
+        case "$tok" in --*|[!-]*) continue ;; esac
+        tok="${tok#-}"
+        while [ -n "$tok" ]; do
+          case "${tok:0:1}" in X|d|F) break ;; T) from_file=1; break ;; esac
+          tok="${tok:1}"
+        done
+      done ;;
+  esac
+  [ "$from_file" = 1 ] || return 1
+  mt__crude_client "$1" || return 1
+  mt__route_http "$MT__CLIENT" "a GraphQL document from a file, which may be a merge"
+}
+
+# With nothing to read the command: one piece of the crude cut recorded as NAME=value when it sets
+# a name, behind export and its kin or alone, a pair of quotes round the value removed.
+mt__crude_set() {  # $1 = one piece of the command
+  local s="$1" value
+  s="${s#"${s%%[![:space:]]*}"}"
+  case "$s" in
+    export[[:space:]]*|declare[[:space:]]*|local[[:space:]]*|readonly[[:space:]]*|typeset[[:space:]]*)
+      s="${s#*[[:space:]]}"; s="${s#"${s%%[![:space:]]*}"}" ;;
+  esac
+  [[ "$s" =~ ^[A-Za-z_][A-Za-z0-9_]*\+?= ]] || return 0
+  s="${s%"${s##*[![:space:]]}"}"
+  value="${s#*=}"
+  case "$value" in
+    '"'*'"') value="${value#\"}"; value="${value%\"}" ;;
+    "'"*"'") value="${value#\'}"; value="${value%\'}" ;;
+  esac
+  mt__hvar_set "${s%%=*}=$value"
+}
+
+# Does the command merge by a route no gate can judge? Returns 0 with MT_ROUTE_KIND (variable, http,
+# script, push) and MT_ROUTE_WHY, the sentence a gate refuses with; 1 when it does not. The answer
+# is kept for the command and the session directory it was asked with.
+mt__unread_route() {  # $1 = command
+  local key="$MT_SESSION_DIR"$'\x1f'"$1"
+  if [ "$MT__ROUTE_CMD" = "$key" ] && [ -n "$1" ]; then return "$MT__ROUTE_RC"; fi
+  MT_ROUTE_KIND=""; MT_ROUTE_WHY=""
+  mt__unread_route_find "$1" || mt__script_route "$1" || mt__push_route "$1" || mt__rtk_route "$1"
+  MT__ROUTE_RC=$?
+  MT__ROUTE_CMD="$key"
+  return "$MT__ROUTE_RC"
+}
+
+mt__unread_route_find() {  # $1 = command
+  mt__might_merge "$1" || mt__may_send_document "$1" || return 1
+  mt__unread_route_walk "$1"
+}
+
+# A document curl or wget sends to a GraphQL address from a file holds the merge's words where the
+# command holds none, so a command naming a client and graphql is read whatever else it spells.
+mt__may_send_document() {  # $1 = command
+  case "$1" in *graphql*) mt__names_client "$1" ;; *) return 1 ;; esac
+}
+
+# A merge endpoint whose number is a variable or a substitution nothing fills in
+# (.../pulls/$N/merge, .../pulls/$(gh pr view ...)/merge) is no endpoint to any reading: the number
+# is not one, and an unquoted substitution is cut into words at its spaces. Into MT__NUMBERED goes
+# the command with a number standing in that place, so the words around it say whether it merges,
+# and into MT__NUMBER_WORD what stood there. Only where that place is variables, substitutions and
+# plain characters and nothing else: a body that merely ends like the endpoint is left alone.
+mt__endpoint_numbered() {  # $1 = one command as written, on one line
+  local rest tail seg re='^(\$[A-Za-z_][A-Za-z0-9_]*|\$\{[^}]*\}|\$\([^()]*\)|`[^`]*`|[A-Za-z0-9_."-])+$'
+  MT__NUMBERED=""; MT__NUMBER_WORD=""
+  case "$1" in */pulls/*/merge*) ;; *) return 1 ;; esac
+  # Cut by the shortest removal from the front and by lengths: a longest removal tries every
+  # place in a long text.
+  rest="${1#*/pulls/}"; tail="${rest#*/merge}"
+  seg="${rest:0:$(( ${#rest} - ${#tail} - 6 ))}"
+  case "$seg" in *'$'*|*'`'*) ;; *) return 1 ;; esac
+  [[ "$seg" =~ $re ]] || return 1
+  MT__NUMBERED="${1:0:$(( ${#1} - ${#rest} ))}0/merge$tail"; MT__NUMBER_WORD="$seg"
+}
+
+# The reading mt__unread_route_find makes, for a text already known to be worth it. mt__script_route
+# asks it of a script's commands, which may hold no merge's word of their own where the command that
+# runs the script does (`gh "$@"` in a script told `pr "$(cat verb)" 7`, words the script reading
+# could not fill in).
+mt__unread_route_walk() {  # $1 = command
+  local rc i start end cmd first rest k name sub act word seg client c2 val cut next plain
+  MT__VARS=(); MT__CANDS=(); MT__CAND_NAMES=(); MT__CAND_KIND=()
+  MT__HV_NAMES=(); MT__HV_VALS=(); MT__HV_AT=(); MT__HV_HOT=""
+  ps__read "$1"; rc=$?
+  if [ "$rc" -eq 1 ]; then
+    # Nothing can read the command: the crude cut at every separator, which takes words that are
+    # only written out for words that run (L42), with the program in a variable read as gh, or as
+    # a client where its words hold a merge endpoint or mutation, or graphql and a body from a
+    # file, and no method read.
+    cut="$(ps__crude_cut "$1")"
+    while IFS= read -r seg; do mt__crude_set "$seg"; done <<MTEOF
+$cut
+MTEOF
+    while IFS= read -r seg; do
+      mt_split_assignments "$seg"
+      read -r first rest <<MTCRUDE
+$MT_REST
+MTCRUDE
+      if mt__var_word "$first"; then
+        if ps_runs_gh "gh $rest" pr merge; then
+          mt__route_variable "$first" "the program that runs pr merge"; return 0
+        fi
+        for client in $MT_HTTP_CLIENTS; do
+          if mt__crude_http "$client $rest"; then
+            mt__route_variable "$first" "the program sent a merge endpoint, a merge mutation or a GraphQL document from a file"; return 0
+          fi
+        done
+      fi
+      if mt__crude_http "$MT_REST"; then return 0; fi
+      # The same piece with the variables the command sets filled in, each combination in turn.
+      case "$MT_REST" in *'$'*) ;; *) continue ;; esac
+      [ "${#MT__HV_NAMES[@]}" -gt 0 ] || continue
+      # A piece that is a merge as written is the plain reading's; any other is a merge through
+      # a variable where a filling makes it one.
+      c2="$MT_REST"; plain=0
+      mt__is_pr_merge_read "$c2" && plain=1
+      MT__CH_NAMES=(); MT__CH_PICK=(); MT__CH_COUNT=(); MT__FILL_RUNS=0
+      while :; do
+        mt__fill_word "$c2"
+        [ "${#MT__CH_NAMES[@]}" -gt 0 ] || break
+        if mt__crude_http "$MT__FILLED"; then return 0; fi
+        if [ "$plain" -eq 0 ] && mt__is_pr_merge_read "$MT__FILLED"; then
+          mt__first_var_word "$c2" || :
+          mt__route_variable "$MT__VAR_WORD" "the merge, or the program that runs it,"; return 0
+        fi
+        next=0; mt__fillings_next || next=$?
+        case "$next" in
+          1) break ;;
+          2) mt__crude_client "$MT__FILLED" || break
+             mt__route_http "$MT__CLIENT" "it may: its words are built from variables this command sets in more combinations than are read"
+             return 0 ;;
+        esac
+      done
+    done <<MTEOF
+$cut
+MTEOF
+    return 1
+  fi
+  start="${PS__M_FIRST[$PS__HIT]}"; end=$((start + PS__M_COUNT[PS__HIT]))
+  # Every value the command gives a name, for the second reading of a curl or wget command and of
+  # each rebuilt command. Gathered apart from the ordered values below (MT__VARS), which say what
+  # stands in a program's place: these only ever add a reading, so a value set after its use
+  # never takes the place of the reading with gh.
+  case "$1" in
+    *'$'*)
+      i="$start"
+      while [ "$i" -lt "$end" ]; do mt__hv_gather_at "$i"; i=$((i + 1)); done ;;
+  esac
+  i="$start"
+  while [ "$i" -lt "$end" ]; do
+    # A command that only sets names: each plain value is one the names after it may hold.
+    if mt__sets_at "$i" mt__var_set; then i=$((i + 1)); continue; fi
+    mt__flat "${PS__R_CMD[$i]}"; cmd="$MT__FLAT"
+    if mt__endpoint_numbered "$cmd"; then mt__cand "$MT__NUMBERED" "$MT__NUMBER_WORD" numbered; fi
+    read -r first rest <<MTEOF
+$cmd
+MTEOF
+    # A substitution as the program runs to its closing bracket or backtick, spaces included.
+    case "$cmd" in
+      '$('*') '*|'"$('*') '*) first='$( )'; rest="${cmd#*) }" ;;
+      '`'*'` '*) first='` `'; c2="${cmd#?}"; rest="${c2#*\` }" ;;
+    esac
+    if mt__var_word "$first" || [ "$first" = '$( )' ] || [ "$first" = '` `' ]; then
+      # A repo's own merge tool run by an interpreter in a variable is already that tool to every
+      # reading (mt_is_interpreter, claude-config#584), whether the command sets the variable or
+      # not. Filled in and refused here, it would be the tool block-red-merge.sh sends people to,
+      # refused by block-red-merge.sh (L109).
+      if mt_segment_runs_wrapper "$cmd"; then i=$((i + 1)); continue; fi
+      name="$MT__VAR_NAME"
+      case "$first" in '$( )'|'` `') name="" ;; esac
+      if mt__var_values "$name"; then
+        for val in "${MT__VALS[@]}"; do mt__cand "$val $rest" "$first"; done
+      else
+        mt__cand "gh $rest" "$first"
+        # Read with a client in its place too, where its words could be a request to merge: every
+        # client's words are read alike, so one stands for all.
+        client=""
+        case "$rest" in
+          */pulls/*|*PullRequest*|*graphql*) client="${MT_HTTP_CLIENTS%% *}" ;;
+          *'$'*) [ "${#MT__HV_NAMES[@]}" -eq 0 ] || client="${MT_HTTP_CLIENTS%% *}" ;;
+        esac
+        [ -z "$client" ] || mt__cand "$client $rest" "$first"
+      fi
+      # And as it is written, for the reading with every name the command sets filled in: the
+      # program word's own quotes are taken off, so an array's words fill in as words.
+      case "$first" in
+        '$( )'|'` `') ;;
+        *) if [ "${#MT__HV_NAMES[@]}" -gt 0 ]; then
+             word="$first"
+             case "$word" in '"'*'"') word="${word#\"}"; word="${word%\"}" ;; esac
+             mt__cand "$word${rest:+ $rest}" "$first" unfilled
+           fi ;;
+      esac
+      i=$((i + 1)); continue
+    fi
+    case "${PS__R_TOOL[$i]}" in
+      gh$'\x1d'*)
+        if ! ps_runs_at gh "$i" pr merge; then
+          sub="$PS_RUN_SUB"; act="$PS_RUN_ACT"; word=""
+          case "$sub" in
+            *'$'*|*'`'*) word="$sub" ;;
+            pr) case "$act" in *'$'*|*'`'*) word="$act" ;; esac ;;
+          esac
+          if [ -n "$word" ]; then
+            # The reader cuts a word at its first closing bracket, so an array is known by its open one.
+            case "$word" in
+              '$@'|'$*'|*'[@'*|*'[*'*)
+                mt__route_variable "$word" "the whole of what gh is told to do"; return 0 ;;
+            esac
+            mt__var_word "$word"; name="$MT__VAR_NAME"
+            if mt__var_values "$name"; then
+              for val in "${MT__VALS[@]}"; do mt__cand "$(mt__var_replaced "$cmd" "$name" "$val")" "$word"; done
+            elif [ "$word" = "$act" ]; then
+              mt__route_variable "$word" "the action gh pr runs, which may be merge"; return 0
+            elif [ -n "$name" ]; then
+              mt__cand "$(mt__var_replaced "$cmd" "$name" pr)" "$word"
+              mt__cand "$(mt__var_replaced "$cmd" "$name" api)" "$word"
+            else
+              mt__route_variable "$word" "the gh subcommand"; return 0
+            fi
+          fi
+          # Any other word of gh's may hold a name the command sets (the end of a gh api
+          # endpoint, a second variable beside the one read above), so the command is read
+          # again with them filled in.
+          if [ "${#MT__HV_NAMES[@]}" -gt 0 ] && mt__first_var_word "$cmd"; then
+            mt__cand "$cmd" "$MT__VAR_WORD" written
+          fi
+        fi ;;
+    esac
+    if mt__http_at "$i"; then return 0; fi
+    i=$((i + 1))
+  done
+  # Each rebuilt command is read only now: reading one inside the walk could drop the reading the
+  # walk stands on (ps__read keeps a bounded number).
+  k=0
+  while [ "$k" -lt "${#MT__CANDS[@]}" ]; do
+    c2="${MT__CANDS[$k]}"
+    if [ "${MT__CAND_KIND[$k]}" != unfilled ] && mt__cand_merges "$c2" "${MT__CAND_KIND[$k]}"; then
+      if [ "${MT__CAND_KIND[$k]}" = numbered ]; then
+        mt__route_variable "${MT__CAND_NAMES[$k]}" "the number of the pull request its merge endpoint names"
+        return 0
+      fi
+      if [ "${MT__CAND_KIND[$k]}" != written ]; then
+        mt__route_variable "${MT__CAND_NAMES[$k]}" "the merge, or the program that runs it,"
+        return 0
+      fi
+    else
+      case "$c2" in
+        *'$'*)
+          next=0; mt__cand_filled "$c2" "${MT__CAND_KIND[$k]}" || next=$?
+          case "$next" in
+            0) mt__route_variable "${MT__CAND_NAMES[$k]}" "the merge, or the program that runs it,"
+               return 0 ;;
+            2) mt__route_variable "${MT__CAND_NAMES[$k]}" "a command built from variables this command sets in more combinations than are read, which may be a merge,"
+               return 0 ;;
+          esac ;;
+      esac
+    fi
+    k=$((k + 1))
+  done
+  return 1
+}
+
+# ---- a merge inside a script file the command runs (claude-config#3772) ----
+# `bash ./ship.sh`, `./ship.sh` and `source ./ship.sh` hold none of a merge's words, so every reading
+# above answers no, and each passed every gate while ship.sh ran gh pr merge. The script files a
+# command runs are read here: each shell script lib/shell-words.py can open (every_command,
+# script_text: handed to a shell, run by its path, or sourced, and the scripts those run in turn),
+# asked the same questions a typed command is asked (mt__is_pr_merge_read, mt__runs_wrapper,
+# mt__unread_route_walk). One that merges makes the command a merge whose pull request is untold,
+# refused with a sentence naming the file, as a variable or curl is.
+#
+# ASKED ONLY WITH THE SESSION'S DIRECTORY (MT_SESSION_DIR, which mt_is_pr_merge and mt_runs_merge
+# take): a script's relative name means nothing without it, and a caller that hands none is answered
+# about the command as written, at the cost it always had.
+#
+# ONE SCRIPT MAY MERGE: lib/merge-when-ready.sh beside this file, which asks every merge gate itself
+# before it merges. It is known by being that file on disk (the same file by any path or link),
+# never by its name, so a script named merge-when-ready.sh anywhere else is read as any script is.
+# A script that runs it is running that one merge, and is not refused for it.
+#
+# A repository's own merge tool run as the command (MT_MERGE_TOOLS, mt_segment_runs_wrapper) keeps
+# the reading it has, in which the gates judge its pull request; run from inside another script it
+# is a merge in a script. The tool is the file at its declared path beneath a folder holding .git
+# (the same file by any link), never a file of its name, and it is left unread only in a command
+# that reading takes for the tool's merge: the tool sourced, behind a shell's flag, or without the
+# flag it merges by is read as any script is, since no gate would judge a merge it made.
+#
+# The script's commands are cut by the reader's python, which hands back only the ones a merge
+# could be read from: each that names a merge, each plain assignment, each gh command holding a
+# variable, each command whose program is a variable where an assignment names a merge, curl or
+# wget sent to a GraphQL address, and, where an assignment names a merge, curl or wget holding a
+# variable with every assignment beside it. The questions are then asked of those, so a script of
+# thousands of lines costs the reading of a few.
+#
+# GH HANDED ALL AN ARRAY OR "$@" HOLDS (`gh "${args[@]}"`, `gh "$@"` in a function that wraps gh) is
+# handed back as each command those words can make, where the words can be read, so a script that
+# wraps gh is a merge only when something hands that gh a merge's words:
+#
+#   an array   every NAME=(...) in the file, with every choice of the NAME+=(...) beside it, since
+#              which of them run is not read; only when nothing else in the file writes the name
+#   "$@"       at the top level, the words each command that runs the file hands it (a file sourced
+#              at the top level has the words of the text that sources it); inside a function, the
+#              words of each call of it in any text read, the command itself included, and of each
+#              command whose program is a variable, which may be a call of it; in both, the words
+#              of each `set` beside it, and after a `shift` each of those with words dropped from
+#              the front. The function a command sits in is read off the braces the reader hands
+#              back as commands, and where they do not pair, every function the file defines counts
+#
+# A NUMBERED WORD ($1, ${2}) in a line handed back, an assignment or a command, is filled in from
+# those same lists of words where the shell would fill it in (not inside single quotes), and the
+# filled line is handed back beside it where it names a merge outside what single quotes hold
+# (`endpoint="$1"` in a script run with a pull request's merge address). Where the lists cannot
+# be read the line stands as written, a variable nothing here sets. So does a line holding a
+# substitution, whose inner commands are lines of their own: a copy of a whole program in a quoted
+# word for each call of its function would be one more long line for every reading.
+#
+# Where the words cannot be read the command is handed back as written, and the walk refuses it as
+# gh handed words nothing can read: a substitution among them, an array written any other way or
+# with more additions than MAX_APPENDS, a function handed to another command by name or named
+# inside a word, a file sourced inside a function, and a subcommand that is itself a variable. The
+# rebuilt command is then read as the same command written out would be, no more and no less.
+#
+# NOT READ: a script file that is not there when the gates run, one over the reader's size limit, a
+# name holding a variable, a program no shell reads (python, node, a compiled program), a script
+# that runs its own arguments as a command, and a script handed to a shell told only to check its
+# syntax, since none of the file runs: `-n` alone or in a cluster with e, f, u, v or x, or
+# `-o noexec`, where every word between the shell and the file is one of those, a flag of those
+# letters written with a plus, `-o` or `+o` with errexit, nounset, pipefail, xtrace, verbose or
+# posix, or a closing `--`. Any other word there (another flag, a long option, a quoted word, a
+# later `+n` or `+o noexec`) leaves the file a run.
+#
+# OTHER WAYS OF RUNNING A FILE. Read as the file run by its path is: a shell fed the file on its
+# input, or handed it with its input redirected (fed_file), and a name written as a pattern, read
+# as every file it matches up to MAX_MATCHES. Refused unread (mt__route_script_unread), in the
+# command as typed only, which is where the forms were counted and found rare (README):
+# a shell whose commands come down a pipe, from a here document, a here string or a process
+# substitution; commands taken out of a file by a substitution and handed to eval or a shell; a
+# shell on a file that find or xargs names only as it runs; a file the command writes from
+# another program's output and then runs, sources or feeds a shell (the reader's handed_unread;
+# one it writes with echo, printf or a here document is read, as the reader gives its commands).
+# Refused wherever it is: a script file run beneath as many others as are read (the reader's
+# MAX_DEPTH). Not read: a script run by make or npm, one on PATH named with no folder, a file the
+# command writes with cp, mv or a download before it runs it, and the refused forms inside a
+# script file.
+#
+# With no python3, or a reader that fails, each script is judged by its words: one that names a
+# merge anywhere is refused, which is more scripts than merge wherever the file is found (L42).
+# There the file is the first word after the shell that is no option, and after an option that
+# takes a value (`-o errexit`, `+O extglob`, `--rcfile <file>`) both the word after it and the
+# word after that are read as files. So `-n` or `-o noexec` before a script is refused like a
+# run. A shell whose commands come down a pipe or out of a substitution names no file there, and
+# is not read.
+MT_SESSION_DIR=""
+MT_MERGE_HELPER="$_MT_LIB/merge-when-ready.sh"
+
+mt__route_script() {  # $1 = the script file, $2 = how it merges
+  MT_ROUTE_KIND=script
+  MT_ROUTE_WHY="this command runs the script file $1, which merges a pull request ($2). A merge inside a script is one no gate reads: nothing has read the pull request's checks, its lessons review or its changelog record, and nothing holds the merge to the commit it judged. Run the merge as a command of its own, gh pr merge <number> --repo <owner>/<name>, or bash ~/.claude/hooks/lib/merge-when-ready.sh <number> --repo <owner>/<name>, which asks every gate itself, and run the rest of the script without it."
+}
+
+mt__script_route() {  # $1 = command
+  local rc i end ran=0 out rec path text how k row tools="" named=0 runs="" seg dirs ptext ukind="" uwhat=""
+  local -a paths=() texts=() pdirs=() ptexts=()
+  [ -n "$MT_SESSION_DIR" ] || return 1
+  case "$1" in */*|*sh*|*source*|*eval*|*.[[:space:]]*) ;; *) return 1 ;; esac
+  ps__read "$1"; rc=$?
+  [ "$rc" -ne 1 ] || { mt__script_route_crude "$1"; return; }
+  i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
+  while [ "$i" -lt "$end" ]; do
+    case "${PS__R_WRAP[$i]}" in *$'\x1d'*) ran=1; break ;; esac
+    i=$((i + 1))
+  done
+  [ "$ran" -eq 1 ] || return 1
+  for row in "${MT_MERGE_TOOLS[@]}"; do
+    row="${row%%|*}"; tools="$tools $row"
+    case "$1" in *"${row##*/}"*) named=1 ;; esac
+  done
+  # A merge tool is left unread only as the file at its declared path, in a command the tool
+  # reading takes for the tool's merge (mt_segment_runs_wrapper): there the gates judge its pull
+  # request. A file of its name anywhere else, and the tool run any other way, is read as any
+  # script is.
+  if [ "$named" -eq 1 ]; then
+    while IFS= read -r seg; do
+      if mt_segment_runs_wrapper "$seg"; then runs+="$seg"$'\n'; fi
+    done <<MTEOF
+$(mt_command_segments "$1")
+MTEOF
+  fi
+  # The command goes in on stdin, never the environment, which a long command can outgrow, and the
+  # tool runs on a descriptor of their own for the same reason.
+  # -B: loading shell-words.py as a module would otherwise leave a bytecode cache in the hooks' lib/.
+  out="$(printf '%s' "$1" | MT_SCRIPT_CWD="$MT_SESSION_DIR" MT_SCRIPT_HELPER="$MT_MERGE_HELPER" MT_SCRIPT_TOOLS="$tools" MT_SCRIPT_CLIENTS="$MT_HTTP_CLIENTS" MT_SCRIPT_READER="$MT_SHELL_WORDS" python3 -B -c '
+import glob, importlib.util, io, os, re, shlex, sys
+cmd = io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8", errors="replace").read()
+cwd = os.environ.get("MT_SCRIPT_CWD", "")
+helper = os.environ.get("MT_SCRIPT_HELPER", "")
+tools = set(os.environ.get("MT_SCRIPT_TOOLS", "").split())
+clients = set(os.environ.get("MT_SCRIPT_CLIENTS", "").split())
+spec = importlib.util.spec_from_file_location("shell_words", os.environ["MT_SCRIPT_READER"])
+sw = importlib.util.module_from_spec(spec)
+sw.COPROC_PAST = True
+spec.loader.exec_module(sw)
+WORDS = ("merge", "Merge", "enqueuePullRequest")
+SETTERS = ("export", "declare", "local", "readonly", "typeset")
+def named(text):
+    return any(w in text for w in WORDS)
+def filled(text):
+    return "$" in text or "`" in text
+def is_helper(path):
+    try:
+        return bool(helper) and os.path.samefile(path, helper)
+    except OSError:
+        return False
+# The commands the tool reading takes for a merge tool run, one a line, as mt_command_segments
+# writes them: only in one of those is a tool not read as a script.
+try:
+    with os.fdopen(3, "rb") as f:
+        runs = set(line.strip() for line in f.read().decode("utf-8", "replace").split("\n")) - {""}
+except OSError:
+    runs = set()
+def is_tool(path, rest):
+    run = rest.replace("\n", " ").strip()
+    words = run.split(None, 1)
+    if words and words[0].split("/")[-1] == "rtk":
+        run = words[1].strip() if len(words) > 1 else ""
+    if run not in runs:
+        return False
+    real = os.path.realpath(path)
+    for tool in tools:
+        tail = os.sep + tool
+        if real.endswith(tail) and os.path.exists(os.path.join(real[:-len(tail)] or os.sep, ".git")):
+            return True
+    return False
+WHOLE = re.compile(r"^\"?\$(?:([@*])|\{([@*])\}|\{([A-Za-z_][A-Za-z0-9_]*)\[[@*]\]\})\"?$")
+FUNC = re.compile(r"(?:^|[;&|{}()\s])(?:function\s+([A-Za-z_][A-Za-z0-9_:.+-]*)|([A-Za-z_][A-Za-z0-9_:.+-]*)\s*\(\s*\))")
+FDEF = re.compile(r"^(?:function\s+([A-Za-z_][A-Za-z0-9_:.+-]*)\s*(?:\(\s*\))?|([A-Za-z_][A-Za-z0-9_:.+-]*)\s*\(\s*\))\s*(\{(?=\s|$))?")
+DECL = re.compile(r"(?:^|[\s;&|({])(?:local|declare|typeset|readonly)(?:[ \t]+-[A-Za-z]+)*(?:[ \t]+[A-Za-z_][A-Za-z0-9_]*)*[ \t]+$")
+REDIR = re.compile(r"^[0-9]*[<>]")
+MAX_LINES = 256
+MAX_APPENDS = 4
+def words(text):
+    # The words of one command as written, quotes kept; None where a substitution is in play.
+    if "$(" in text or "`" in text or "<(" in text:
+        return None
+    out, cur, quote, i = [], "", "", 0
+    while i < len(text):
+        c = text[i]
+        if quote:
+            cur += c
+            if c == "\\" and quote == "\"" and i + 1 < len(text):
+                i += 1
+                cur += text[i]
+            elif c == quote:
+                quote = ""
+        elif c in "\"\x27":
+            quote = c
+            cur += c
+        elif c == "\\" and i + 1 < len(text):
+            cur += c + text[i + 1]
+            i += 1
+        elif c.isspace():
+            if cur:
+                out.append(cur)
+            cur = ""
+        else:
+            cur += c
+        i += 1
+    if quote:
+        return None
+    if cur:
+        out.append(cur)
+    return out
+def plain(word):
+    try:
+        got = shlex.split(word)
+    except ValueError:
+        return None
+    return got[0] if len(got) == 1 else None
+def quoted(value):
+    # One word holding this value. A word with a blank in it is never a subcommand, an action or
+    # an endpoint, so a variable inside one is dropped rather than read as a word that could be.
+    if "$" in value and any(c.isspace() for c in value):
+        value = value.replace("$", "")
+    if "$" in value:
+        return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+    return shlex.quote(value)
+def whole(word):
+    m = WHOLE.match(word)
+    return m and (m.group(3) or "@")
+def cleaned(toks):
+    # The words a command hands on, its redirections left out; None where one cannot be read.
+    out, skip = [], False
+    for tok in toks:
+        if skip:
+            skip = False
+            continue
+        if REDIR.match(tok):
+            skip = REDIR.sub("", tok, count=1).lstrip("<>&|") == ""
+            continue
+        if whole(tok):
+            out.append(tok)
+            continue
+        value = plain(tok)
+        if value is None:
+            return None
+        out.append(quoted(value))
+    return out
+def run_args(t, name):
+    # The words one command hands the script file it runs; None where they cannot be read.
+    toks = words(sw.program_field(t)[0])
+    if toks is None:
+        return None
+    for i, tok in enumerate(toks):
+        if plain(tok) == name:
+            return cleaned(toks[i + 1:])
+    return None
+FROM_FILE = re.compile(r"\$\(\s*(?:cat\s|<\s*[^<(\s])|`\s*cat\s")
+MAX_MATCHES = 32
+unread = []
+def fed_file(rest):
+    # The script file a shell whose input is redirected runs, where its words say: the file it is
+    # handed, or with none the one file its input comes from. None where its commands come down a
+    # pipe, from a here document or a here string, or out of a substitution.
+    toks = words(rest)
+    if toks is None:
+        return None
+    kept, feeds, i = [], [], 0
+    while i < len(toks):
+        tok = toks[i]
+        i += 1
+        if not REDIR.match(tok):
+            kept.append(tok)
+            continue
+        body = tok.lstrip("0123456789")
+        fd, target = tok[:len(tok) - len(body)], body.lstrip("<>&|")
+        if target == "" and i < len(toks):
+            target = toks[i]
+            i += 1
+        if body[:1] == "<" and fd in ("", "0"):
+            feeds.append(None if body[:2] in ("<<", "<&", "<>") else plain(target))
+    found = sw.wrapped(" ".join(kept))
+    name = sw.script_file(found[2]) if found and found[2] else None
+    if name:
+        return name
+    if found and found[2] == sw.WHY_INPUT and len(feeds) == 1 and feeds[0]:
+        return feeds[0]
+    return None
+CHECK_FLAGS = set("nefuvx")
+CHECK_NAMES = {"errexit", "nounset", "pipefail", "xtrace", "verbose", "posix"}
+def syntax_only(t, name):
+    # True when the shell this command hands the file is told only to check its syntax, so none of
+    # the file runs. Only the words between the shell and the file are options of the shell, and
+    # one of them that is not read here (a flag outside these, an option taking a value, a quoted
+    # word) leaves the file a run.
+    toks = words(sw.program_field(t)[0])
+    if toks is None:
+        return False
+    vals = [plain(tok) for tok in toks]
+    if name not in vals:
+        return False
+    end = vals.index(name)
+    start = next((i for i, v in enumerate(vals[:end]) if v and os.path.basename(v) in sw.SHELLS), None)
+    if start is None:
+        return False
+    on, i = False, start + 1
+    while i < end:
+        v = vals[i]
+        if v is None or v != toks[i]:
+            return False
+        if v == "--":
+            return on and i + 1 == end
+        if v in ("-o", "+o"):
+            if i + 1 >= end or vals[i + 1] != toks[i + 1]:
+                return False
+            if vals[i + 1] == "noexec":
+                on = v == "-o"
+            elif vals[i + 1] not in CHECK_NAMES:
+                return False
+            i += 2
+            continue
+        if len(v) < 2 or v[0] not in "-+" or not set(v[1:]) <= CHECK_FLAGS:
+            return False
+        if "n" in v[1:]:
+            on = v[0] == "-"
+        i += 1
+    return on
+def array_values(text, name):
+    # Every list of words the text gives an array: each NAME=(...) with every choice of the
+    # NAME+=(...) beside it, since nothing here reads which of them run. None where anything else
+    # may write the array, or an assignment cannot be read.
+    code = "\n".join(l for l in text.split("\n") if not l.lstrip().startswith("#"))
+    base, more = [], []
+    for m in re.finditer(r"(?<![A-Za-z0-9_])" + re.escape(name) + r"(?![A-Za-z0-9_])", code):
+        before, after = code[:m.start()], code[m.end():]
+        if after.startswith("=(") or after.startswith("+=("):
+            body = after[after.index("(") + 1:]
+            quote, j, close = "", 0, -1
+            while j < len(body):
+                c = body[j]
+                if quote:
+                    if c == "\\" and quote == "\"":
+                        j += 1
+                    elif c == quote:
+                        quote = ""
+                elif c in "\"\x27":
+                    quote = c
+                elif c == "\\":
+                    j += 1
+                elif c in "(`":
+                    return None
+                elif c == ")":
+                    close = j
+                    break
+                j += 1
+            if close < 0 or "`" in body[:close] or "$(" in body[:close]:
+                return None
+            try:
+                els = shlex.split(body[:close], comments=True)
+            except ValueError:
+                return None
+            (more if after.startswith("+") else base).append([quoted(e) for e in els])
+        elif after[:4] in ("[@]}", "[*]}") and (before.endswith("${") or before.endswith("${#")):
+            continue
+        elif after[:1] in ("", "\n", " ", "\t", ";") and DECL.search(before):
+            continue
+        else:
+            return None
+    if not base or len(more) > MAX_APPENDS:
+        return None
+    out = []
+    for b in base:
+        for pick in range(1 << len(more)):
+            ws = list(b)
+            for k, extra in enumerate(more):
+                if pick >> k & 1:
+                    ws = ws + extra
+            if ws not in out:
+                out.append(ws)
+    return out
+def contexts(ts):
+    # The function each command of a text sits in, read off the braces the reader hands back as
+    # commands: "" at the top level, and None for every command where the braces do not pair or a
+    # function has no brace to open it, so nothing is claimed about a shape this does not follow.
+    stack, out, pending, lost = [], [], None, False
+    for t in ts:
+        s = t.strip()
+        m = FDEF.match(s)
+        if pending is not None and not s.startswith("{"):
+            lost = True
+        if m and m.group(3):
+            stack.append(m.group(1) or m.group(2))
+        elif m:
+            pending = m.group(1) or m.group(2)
+        elif s == "{" or s.startswith("{ ") or s.startswith("{\t") or s.startswith("{\n"):
+            stack.append(pending)
+            pending = None
+        elif s.startswith("}"):
+            if stack:
+                stack.pop()
+            else:
+                lost = True
+        inside = [n for n in stack if n is not None]
+        out.append(inside[-1] if inside else "")
+    if lost or stack or pending is not None:
+        return [None] * len(ts)
+    return out
+# Every text read, by the script file it came from ("" for the command itself): its text, its
+# commands and the function each sits in. commands is every command of them all, with the text and
+# function it sits in; scripts the words each script file is run with.
+texts, commands, scripts, seen, order = {}, [], {}, set(), []
+# The folders each script is run in, for the push reading, which is made of the whole script there.
+rundirs = {}
+VARPROG = re.compile(r"^\"?[$]")
+def handed_to(path, trail=()):
+    # Every list of words a script file is run with; None among them where one cannot be read. The
+    # command itself is handed none.
+    if path == "":
+        return [[]]
+    if path in trail or path not in scripts:
+        return [None]
+    out = []
+    for h in scripts[path]:
+        for a in (handed_to(h[1], trail + (path,)) if isinstance(h, tuple) else [h]):
+            if a not in out:
+                out.append(a)
+    return out
+def positional(key, here, trail=()):
+    # Every list of words "$@" may hold for a command of one text: at the top level the words the
+    # file is run with, inside a function the words of each call of it from any text read, in both
+    # the words of each set beside it, and after a shift beside it each of those with words dropped
+    # from its front. A call that hands on "$@" hands on what that holds where the call sits.
+    # Where the function a command sits in is not known, all of these for every function the text
+    # defines. None where one of them cannot be read.
+    if (key, here) in trail:
+        return None
+    text, fields, ctx = texts[key]
+    out, shifts = [], False
+    if here in ("", None):
+        handed = handed_to(key)
+        if any(a is None for a in handed):
+            return None
+        out = [list(a) for a in handed]
+    for (t, rest, assigns, field), where in zip(fields, ctx):
+        head = rest.split(None, 1)
+        if not head or (here is not None and where != here):
+            continue
+        if head[0] == "shift":
+            shifts = True
+        if head[0] != "set":
+            continue
+        toks = words(rest)
+        if toks is None:
+            return None
+        k = 1
+        while k < len(toks) and toks[k][:1] in ("-", "+"):
+            k += 1
+            if toks[k - 1] == "--":
+                break
+        got = cleaned(toks[k:])
+        if got is None:
+            return None
+        if got:
+            out.append(got)
+    if here != "":
+        names = set([here]) if here is not None else set(m.group(1) or m.group(2) for m in FUNC.finditer(text))
+        for rest, k2, where in commands:
+            # A command whose program is a variable may be a call of the function too. One that
+            # names the function any other way (handed to another command, or inside a word) may
+            # call it with words nothing here reads.
+            if not VARPROG.match(rest) and not any(n in rest for n in names):
+                continue
+            if FDEF.match(rest) or not any(re.search(r"(?<![A-Za-z0-9_])" + re.escape(n) + r"(?![A-Za-z0-9_])", rest) for n in names) and not VARPROG.match(rest):
+                continue
+            toks = words(rest)
+            if toks is None or not (VARPROG.match(rest) or plain(toks[0]) in names):
+                return None
+            got = cleaned(toks[1:])
+            if got is None:
+                return None
+            at = [i for i, w in enumerate(got) if whole(w) == "@"]
+            if not at:
+                out.append(got)
+                continue
+            subs = positional(k2, where, trail + ((key, here),)) if len(at) == 1 else None
+            if subs is None:
+                return None
+            out = out + [got[:at[0]] + s + got[at[0] + 1:] for s in subs]
+    if shifts:
+        out = out + [ws[k:] for ws in out for k in range(1, len(ws) + 1)]
+    uniq = []
+    for ws in out:
+        if ws not in uniq:
+            uniq.append(ws)
+    if len(uniq) > MAX_LINES:
+        return None
+    return uniq or [[]]
+def expanded(rest, key, here):
+    # A gh command some of whose words are all an array or "$@" holds: each command it can be,
+    # or None where what they hold cannot be read.
+    toks = words(rest)
+    if toks is None or not any(whole(w) for w in toks):
+        return None
+    lines = [toks]
+    for _ in range(3):
+        nxt, changed = [], False
+        for ws in lines:
+            at = [i for i, w in enumerate(ws) if whole(w)]
+            if not at:
+                nxt.append(ws)
+                continue
+            name = whole(ws[at[0]])
+            subs = positional(key, here) if name == "@" else array_values(texts[key][0], name)
+            if subs is None:
+                return None
+            changed = True
+            for s in subs:
+                new = ws[:at[0]] + s + ws[at[0] + 1:]
+                if new not in nxt:
+                    nxt.append(new)
+        lines = [ws for ws in nxt if any(whole(w) for w in ws) or named(" ".join(ws)) or filled(" ".join(ws))]
+        if len(lines) > MAX_LINES:
+            return None
+        if not changed:
+            break
+    if any(whole(w) for ws in lines for w in ws):
+        return None
+    for ws in lines:
+        # A subcommand that is itself a variable leaves the words unread: no reading of the words
+        # after it says what gh is told to do. Which word is the subcommand is the shared reading
+        # of gh, and a command it does not read as gh is unread too.
+        field = sw.tool_field(" ".join(ws))
+        if not field.startswith("gh\x1d") or "$" in field.split("\x1d")[1]:
+            return None
+    return [" ".join(ws) for ws in lines]
+NUMBERED = re.compile(r"[$](?:([1-9])|[{]([1-9][0-9]*)[}])")
+HANDED = {}
+def shown(line):
+    # The line with what single quotes hold, and each escaped character, blanked: the shell fills
+    # no numbered word in there. As long as the line, so a place in one is the place in the other.
+    out, single, double, k = [], False, False, 0
+    while k < len(line):
+        c = line[k]
+        if single:
+            single = c != "\x27"
+            c = " "
+        elif c == "\\" and k + 1 < len(line):
+            out.append(" ")
+            k += 1
+            c = " "
+        elif c == "\x27" and not double:
+            single = True
+            c = " "
+        elif c == "\"":
+            double = not double
+        out.append(c)
+        k += 1
+    return "".join(out)
+def numbered(line, key, here):
+    # One line with each numbered word ($1, ${2}) the shell would fill in, filled in from the words
+    # its script or function is run with, once for each list of those words. Only the fillings
+    # that name a merge outside what single quotes hold: no other gives the reading a merge it
+    # did not have, and a program in a quoted word that names one is in the line as written.
+    # Nothing where the words cannot be read, and the line then stands as written, a variable
+    # nothing here sets.
+    if not NUMBERED.search(line):
+        return []
+    # A line holding a substitution stands as written too: the commands inside it are lines of
+    # their own and are filled in there.
+    if words(line) is None:
+        return []
+    mask = shown(line)
+    spots = list(NUMBERED.finditer(mask))
+    if not spots:
+        return []
+    # Asked once for each function of a text: a long script holds a numbered word on most lines.
+    if (key, here) not in HANDED:
+        HANDED[(key, here)] = positional(key, here)
+    subs = HANDED[(key, here)]
+    if subs is None:
+        return []
+    out = []
+    for ws in subs:
+        got, seen, at = "", "", 0
+        for m in spots:
+            n = int(m.group(1) or m.group(2))
+            word = ""
+            if n <= len(ws):
+                word = plain(ws[n - 1])
+                if word is None:
+                    word = ws[n - 1]
+            got += line[at:m.start()] + word
+            seen += mask[at:m.start()] + word
+            at = m.end()
+        got += line[at:]
+        seen += mask[at:]
+        if named(seen) and got not in out:
+            out.append(got)
+    return out
+def reduced(key):
+    text, fields, ctx = texts[key]
+    def sets(rest, assigns):
+        return bool(assigns) if not rest else rest.split(None, 1)[0] in SETTERS
+    def client(rest):
+        return any(w.strip("\"\x27").split("/")[-1] in clients for w in rest.split())
+    assigned = any(named(t) for t, rest, assigns, _ in fields if sets(rest, assigns))
+    sends = assigned and any(filled(rest) and client(rest) for t, rest, assigns, _ in fields if not sets(rest, assigns))
+    lines = []
+    def keep(line):
+        lines.append(line)
+        lines.extend(numbered(line, key, here))
+    for (t, rest, assigns, field), here in zip(fields, ctx):
+        if sets(rest, assigns):
+            if sends or not filled(t):
+                keep(rest or t)
+            else:
+                lines.extend(numbered(rest or t, key, here))
+            continue
+        if not rest:
+            continue
+        first = rest.split(None, 1)[0]
+        if field.startswith("gh\x1d") and filled(rest):
+            # Where all an array or "$@" holds can be read, the command is each command it can be.
+            got = expanded(rest, key, here)
+            if got is not None:
+                for line in got:
+                    keep(line)
+                continue
+        if named(rest):
+            keep(rest)
+        elif first.lstrip("\"")[:1] in ("$", "`"):
+            if assigned:
+                keep(rest)
+        elif field.startswith("gh\x1d"):
+            if filled(rest):
+                keep(rest)
+        elif client(rest) and ("graphql" in rest or (sends and filled(rest))):
+            keep(rest)
+    return "\n".join(lines)
+def walk(text, d, depth, me):
+    every = list(sw.every_command(text, d))
+    # The commands that run a file the text itself writes from a program output. The file as it
+    # is on disk now is not what will run, so such a command is refused unread, in the command
+    # as typed (claude-config#4507).
+    made = set(r.strip() for r, m in sw.handed_unread(text, d) if m) if me == "" else ()
+    fields = []
+    for rd, t, wrapper, why, _ in every:
+        rest, assigns, field = sw.program_field(t)
+        fields.append((t.strip(), rest.strip(), assigns, field))
+    ctx = contexts([f[0] for f in fields])
+    texts[me] = (text, fields, ctx)
+    for f, here in zip(fields, ctx):
+        commands.append((f[1], me, here))
+    for (rd, t, wrapper, why, _), f, here in zip(every, fields, ctx):
+        name = sw.script_file(why) if why else None
+        if why == sw.WHY_INPUT:
+            name = fed_file(f[1])
+            if name is None:
+                if me == "":
+                    unread.append(("input", ""))
+                continue
+        elif why == sw.WHY_VARIABLE and me == "" and FROM_FILE.search(t):
+            unread.append(("text", ""))
+            continue
+        if not name:
+            continue
+        if name == "{}" or name.startswith("<("):
+            if me == "":
+                unread.append(("found" if name == "{}" else "text", ""))
+            continue
+        if syntax_only(t, name):
+            continue
+        if f[1] in made:
+            unread.append(("made", ""))
+            continue
+        got = sw.script_text(name, rd, wrapper)
+        founds = [got] if got is not None else []
+        if not founds and rd and any(c in name for c in "*?["):
+            # A name written as a pattern is every file it matches: the shell runs the first.
+            for match in sorted(glob.glob(name if os.path.isabs(name) else os.path.join(rd, name)))[:MAX_MATCHES]:
+                got = sw.script_text(match, rd, wrapper)
+                if got is not None:
+                    founds.append(got)
+        if founds and depth >= sw.MAX_DEPTH:
+            unread.append(("deep", "%s, run beneath %d other script files" % (name, sw.MAX_DEPTH)))
+            continue
+        # A sourced file handed no words of its own has the words of the text that sources it, or
+        # of the function it is sourced in, which is not read.
+        handed = run_args(t, name)
+        if wrapper in ("source", ".") and handed == []:
+            handed = ("from", me) if here == "" else None
+        for found in founds:
+            # Asked before the file counts as seen: the same tool run a second way is still to be read.
+            if depth == 0 and is_tool(found[0], f[1]):
+                continue
+            if found[0] in seen:
+                if found[0] in scripts and handed not in scripts[found[0]]:
+                    scripts[found[0]].append(handed)
+                if found[0] in rundirs and rd not in rundirs[found[0]]:
+                    rundirs[found[0]].append(rd)
+                continue
+            seen.add(found[0])
+            if is_helper(found[0]):
+                continue
+            scripts[found[0]] = [handed]
+            rundirs[found[0]] = [rd]
+            walk(found[1], rd, depth + 1, found[0])
+            order.append(found[0])
+def pushing(key):
+    # The whole script, where a command of it names a push: a push is judged by the commands before
+    # it and the folder each runs in, which a cut to single lines would lose.
+    text, fields, _ = texts[key]
+    return text if any("push" in rest for _, rest, _, _ in fields) else ""
+walk(cmd, cwd, 0, "")
+out = [(p, reduced(p), pushing(p)) for p in order]
+clean = lambda s: s.replace("\x00", " ").replace("\x1d", " ").replace("\x1e", " ").replace("\x1f", " ")
+sys.stdout.write("".join(clean(p) + "\x1f" + "\x1d".join(clean(d) for d in rundirs[p]) + "\x1f" + clean(t) + "\x1f" + clean(pt) + "\x1e" for p, t, pt in out if t or pt))
+# What the command runs that nothing here can read, the first found: after the scripts, so a
+# merge that was read is the one named.
+sys.stdout.write("".join("\x1dunread\x1f" + kind + "\x1f" + clean(what) + "\x1f\x1e" for kind, what in unread[:1]))
+' 3<<< "$runs" 2>/dev/null)" || { mt__script_route_crude "$1"; return; }
+  while IFS= read -r -d $'\x1e' rec; do
+    IFS=$'\x1f' read -r -d '' path dirs text ptext <<< "$rec"
+    if [ "$path" = $'\x1d'unread ]; then ukind="$dirs"; uwhat="$text"; continue; fi
+    case "$ptext" in *$'\n') ptext="${ptext%$'\n'}" ;; esac
+    paths+=("$path"); texts+=("$text"); pdirs+=("$dirs"); ptexts+=("$ptext")
+  done <<< "$out"
+  # Each script is read only now, as mt__unread_route_walk reads its rebuilt commands last: a
+  # reading made inside the loop above would be of this function's own input. Where another gate of
+  # this tool call has made that reading already, its answer is taken and nothing is walked.
+  MT__SHARE_KEY=""
+  if [ "${#paths[@]}" -gt 0 ] && mt__share_take "$1"; then return "$MT__SHARE_RC"; fi
+  mt__script_walk "$1"; rc=$?
+  mt__share_give "$rc"
+  return "$rc"
+}
+
+# ONE WALK FOR THE GATES OF ONE TOOL CALL (claude-config#4337).
+#
+# Each merge gate is a process of its own and asks mt__script_route about the same command. Cutting
+# the script files into commands is cheap and every gate still does it for itself; the walk of
+# those commands (mt__script_walk) is what a long script costs. The first gate to reach the walk
+# keeps its answer in a record and a gate that finds the record takes the answer without walking.
+# lib/merge-reading-share.py keeps the records, and its header says what one is filed under and
+# when one is used: a record that is missing, cut short, altered, old, another reading's or in a
+# folder somebody else could write is no record, and the gate walks.
+#
+# A RECORD IS BOUND TO ONE TOOL CALL. A walk reads more than the script files: a push inside one is
+# judged by the checkout as it stands, and a record cannot be filed under what a checkout held. The
+# gates of one tool call all ask at the same moment, so the call's id (tool_use_id in the hook
+# payload) stands for that moment, and a record is never an answer for another call. A caller that
+# hands no payload, or one naming no call, shares nothing and reads as it always did.
+#
+# THE GATES OF ONE CALL START TOGETHER, so the first to ask claims the reading and the others wait
+# for its record: for as long as the claiming process lives and holds its claim, and no longer than
+# the two bounds below. A gate whose wait ends without a record walks for itself, so a claim left
+# by a gate that died costs the others one look.
+#
+# THE WAIT IS CHARGED TO THE WAITING GATE'S OWN CLOCK, which its time for reading GitHub is counted
+# on as well. A wait for a gate that is reading stands in for this gate's own walk of the same
+# script files, which is charged to that clock too and takes at least as long, so it takes from the
+# gate nothing the walk would not have. Only a wait that ends with no record is time the walk would
+# not have cost: one for a claim that was let go ends at once, which leaves a claim whose process
+# lives and is not the reader, and the bounds below are for that.
+MT_CALL_PAYLOAD=""
+MT__SHARE_DIR=""; MT__SHARE_KEY=""; MT__SHARE_MINE=0; MT__SHARE_RC=1; MT__SHARE_SAID=""
+# A gate stops waiting once its pauses come to MT__SHARE_WAIT_TENTHS tenths of a second, or once
+# the gate itself has been running MT__SHARE_WAIT_SECONDS by bash's own clock, which counts what
+# each look costs as well: whichever comes first. test-merge-reading-share.sh holds the second
+# under the shortest time any merge gate is registered with, so a gate whose wait runs out still
+# has time to read an ordinary script for itself. It is no shorter because a long reading is the
+# one worth waiting for: a gate that gives up starts the same walk again from nothing, beside the
+# gate still making it.
+MT__SHARE_WAIT_TENTHS=200
+MT__SHARE_WAIT_SECONDS=20
+# The process a claim names: the gates beside this one wait on it for as long as it lives.
+MT__SHARE_PID="$$"
+mt__share_pause() { sleep "0.$1"; }  # $1 = tenths of a second, 1 to 9
+
+# The record keeper's answer for this reading, into MT__SHARE_SAID: empty when it could not be asked.
+mt__share_ask() {  # $1 = command ; the cut's output is mt__script_route's $out
+  # The whole pipe is quiet, not the keeper alone: a keeper that is gone leaves printf a closed
+  # pipe to complain about.
+  MT__SHARE_SAID="$({ printf '%s\0' "$MT_CALL_PAYLOAD" "$MT_SESSION_DIR" "$1" "$out" \
+    | python3 -B "$_MT_LIB/merge-reading-share.py" take "$MT__SHARE_DIR" "$_MT_LIB" "$MT__SHARE_PID"; } 2>/dev/null)" || MT__SHARE_SAID=""
+}
+
+# True when MT__SHARE_SAID is a record: the route is then set as the walk that wrote it left it,
+# with that walk's answer in MT__SHARE_RC.
+mt__share_hit() {
+  local head="${MT__SHARE_SAID%%$'\n'*}" why
+  case "$MT__SHARE_SAID" in "hit "*$'\n'*x) ;; *) return 1 ;; esac
+  why="${MT__SHARE_SAID#*$'\n'}"; why="${why%x}"
+  case "${head##* }" in
+    0) [ -n "$why" ] || return 1
+       MT_ROUTE_KIND=script; MT_ROUTE_WHY="$why"; MT__SHARE_RC=0 ;;
+    1) [ -z "$why" ] || return 1
+       MT_ROUTE_KIND=""; MT_ROUTE_WHY=""; MT__SHARE_RC=1 ;;
+    *) return 1 ;;
+  esac
+}
+
+# 0 when a record of this reading was taken. 1 when the caller must walk, with MT__SHARE_KEY the
+# name its answer is to be given under, or empty where nothing is shared.
+mt__share_take() {  # $1 = command ; the cut's output is mt__script_route's $out
+  local cmd="$1" head key pid waited=0 tick
+  # Held by name from here: bash 3.2 copies a function's arguments for every function it calls.
+  set --
+  MT__SHARE_KEY=""; MT__SHARE_MINE=0
+  [ -n "$MT_CALL_PAYLOAD" ] || return 1
+  # Under this Mac's own state, never synced. A folder not named from the root would be looked for
+  # in whatever folder the gate runs in, which is a repository's.
+  MT__SHARE_DIR="${HOME:+$HOME/.claude/state/merge-readings}"
+  # Another folder is a suite's own, named only under the hooks' test runner: the environment a
+  # session sets reaches every hook, and a folder it named would be one it had filled.
+  if [ "${HOOK_TESTS_RUNNING:-}" = 1 ] && [ -n "${MT_READING_DIR:-}" ]; then MT__SHARE_DIR="$MT_READING_DIR"; fi
+  case "$MT__SHARE_DIR" in /*) ;; *) return 1 ;; esac
+  mt__share_ask "$cmd"
+  mt__share_hit && return 0
+  head="${MT__SHARE_SAID%%$'\n'*}"
+  key="${head#* }"; pid="${key#* }"; key="${key%% *}"
+  case "$key" in *[!0-9a-f]*) return 1 ;; esac
+  [ "${#key}" -eq 64 ] || return 1
+  case "$head" in
+    "mine "*) MT__SHARE_KEY="$key"; MT__SHARE_MINE=1; return 1 ;;
+    "held "*) ;;
+    *) return 1 ;;
+  esac
+  # A claim that names no process, this process, or one that is gone is nobody reading.
+  pid="$(whole_above_zero "$pid")" || pid=""
+  while [ -n "$pid" ] && [ "$pid" != "$MT__SHARE_PID" ] && kill -0 "$pid" 2>/dev/null && [ "$waited" -lt "$MT__SHARE_WAIT_TENTHS" ] && [ "$SECONDS" -lt "$MT__SHARE_WAIT_SECONDS" ]; do
+    # Looked for often at first, since most readings are done in under a second, then less often:
+    # each look is a process started, and a long reading is waited for by every other gate.
+    if [ "$waited" -lt 10 ]; then tick=1; elif [ "$waited" -lt 50 ]; then tick=3; else tick=9; fi
+    mt__share_pause "$tick"; waited=$((waited + tick))
+    [ ! -f "$MT__SHARE_DIR/$key" ] || break
+    # A claim let go is a reading that ended: its record is there by now, or none is coming.
+    [ -f "$MT__SHARE_DIR/$key.claim" ] || break
+  done
+  # Looked for once more whatever ended the wait: a gate may write its record and be gone between
+  # two looks.
+  if [ -f "$MT__SHARE_DIR/$key" ]; then
+    mt__share_ask "$cmd"
+    mt__share_hit && return 0
+  fi
+  MT__SHARE_KEY="$key"
+  return 1
+}
+
+# Gives the walk's answer to the gates still to ask, where mt__share_take left a name to give it
+# under, and lets go of this gate's claim.
+mt__share_give() {  # $1 = the walk's answer
+  [ -n "$MT__SHARE_KEY" ] || return 0
+  { printf '%s' "$MT_ROUTE_WHY" \
+    | python3 -B "$_MT_LIB/merge-reading-share.py" give "$MT__SHARE_DIR" "$MT__SHARE_KEY" "$1" "$MT__SHARE_PID"; } >/dev/null 2>&1 && return 0
+  # The record keeper lets go of the claim itself; where it could not run, the gates waiting on
+  # this one would wait until it ends.
+  [ "$MT__SHARE_MINE" = 0 ] || rm -f "$MT__SHARE_DIR/$MT__SHARE_KEY.claim"
+  return 0
+}
+
+# The walk of the commands the cut handed back, for mt__script_route: 0 with the route set for the
+# first script that merges, or that pushes to the default branch, 1 with it empty when none does.
+mt__script_walk() {  # $1 = command ; the scripts are the caller's paths, texts, pdirs and ptexts, what nothing can read its ukind and uwhat
+  local k=0 text how
+  # A script's gh api calls are read as written: no document file is read for one (see
+  # mt__gh_may_send_document).
+  local MT__DOC_OFF=1
+  while [ "$k" -lt "${#paths[@]}" ]; do
+    text="${texts[$k]}"; how=""
+    if mt__might_merge "$1" || mt__might_merge "$text" || mt__may_send_document "$text"; then
+      MT_ROUTE_KIND=""
+      if mt__is_pr_merge_read "$text"; then how="it runs gh pr merge, or asks the GitHub API to merge through gh"
+      elif mt__runs_wrapper "$text"; then how="it runs a merge tool"
+      elif mt__unread_route_walk "$text"; then
+        case "$MT_ROUTE_KIND" in
+          http) how="it asks the GitHub API to merge with curl or wget" ;;
+          *) how="its merge is built in a variable" ;;
+        esac
+      fi
+    fi
+    if [ -n "$how" ]; then mt__route_script "${paths[$k]}" "$how"; return 0; fi
+    if [ -n "${ptexts[$k]}" ]; then
+      mt__push_script_beside "$1" "${#paths[@]}"
+      if mt__script_pushes "${paths[$k]}" "${pdirs[$k]}" "${ptexts[$k]}"; then MT__PUSH_BESIDE=""; return 0; fi
+      MT__PUSH_BESIDE=""
+    fi
+    k=$((k + 1))
+  done
+  if [ -n "$ukind" ]; then mt__route_script_unread "$ukind" "$uwhat"; return 0; fi
+  MT_ROUTE_KIND=""; MT_ROUTE_WHY=""
+  return 1
+}
+
+# The refusal for a command that runs a shell's commands from somewhere nothing here can read
+# them: it is refused whatever they are, with the way to write it so they can be read.
+mt__route_script_unread() {  # $1 = input | text | found | made | deep, $2 = for deep, the file and how deep
+  local what how="Run the script file by its path, as bash <file> or ./<file>, so its commands are read"
+  case "$1" in
+    input) what="a shell that takes its commands on its input (a pipe, a here document, a here string or a process substitution)" ;;
+    text) what="commands taken out of a file by a substitution, as \$(cat <file>) or <(cat <file>)" ;;
+    found) what="a shell on a file that find or xargs names only as it runs ({})" ;;
+    made) what="a script file it writes itself from text that is not written in the command (the output of sed or another program, or a copy of other files)"
+          how="Write the script file in a command of its own, and run it in the next one, so its commands are read from the file" ;;
+    *) what="the script file $2, which is deeper than script files are read" ;;
+  esac
+  MT_ROUTE_KIND=script
+  MT_ROUTE_WHY="this command runs $what, so what it runs cannot be read before it runs, and a merge there would be one no gate reads: nothing would have read the pull request's checks, its lessons review or its changelog record. $how, and run a merge as a command of its own, gh pr merge <number> --repo <owner>/<name>, or bash ~/.claude/hooks/lib/merge-when-ready.sh <number> --repo <owner>/<name>."
+}
+
+# rtk in front of a command, with an option of rtk's own the reading does not know.
+#
+# rtk runs the words after its options, and every reading passes over those options as words that
+# take no value (lib/shell-words.py past_runners), which is true of the ones rtk 0.31.0 has: -v and
+# -u, alone or in a cluster, --verbose, --ultra-compact and --skip-env, before its subcommand or
+# after proxy, err, test or summary. An option not among them could take the next word as its
+# value, and then the word read as the command is not the one rtk runs: `rtk --config x proxy
+# ./ship.sh` reads as a program named x. So such a command is refused as one that cannot be read
+# where it also holds a script or a push (a word push, a path, a shell, source or eval), and passes
+# as before where it holds neither. Read in the command as typed and in the strings its wrappers
+# run; not read inside a script file.
+MT__RTK_OPT=""
+mt__rtk_known() {  # $1 = one word that begins with a dash
+  case "$1" in
+    --verbose|--ultra-compact|--skip-env|--help|--version|-h|-V|--) return 0 ;;
+    -*[!vu]*) return 1 ;;
+    -?*) return 0 ;;
+  esac
+  return 1
+}
+
+# Does one command run rtk with an option the reading does not know, in front of a script or a
+# push? Where the command is known from its own name on, rtk is looked for among the runners in
+# front of that name and at the name itself; with nothing to say where the name is, past the
+# runners the crude cut passes.
+mt__rtk_odd() {  # $1 = one command as written, $2 = the command from its own name on, or nothing
+  local text own head plain k=0 n at=-1 sub=0
+  local -a toks=() front=()
+  MT__RTK_OPT=""
+  case "$1" in *rtk*) ;; *) return 1 ;; esac
+  mt__flat "$1"; text="$MT__FLAT"
+  read -r -a toks <<MTEOF
+$text
+MTEOF
+  n="${#toks[@]}"
+  own=""
+  if [ -n "$2" ]; then
+    mt__flat "$2"; own="$MT__FLAT"
+    head="${text%"$own"}"
+    [ "$head" != "$text" ] || own=""
+  fi
+  if [ -n "$own" ]; then
+    read -r -a front <<MTEOF
+$head
+MTEOF
+    while [ "$k" -le "${#front[@]}" ] && [ "$k" -lt "$n" ]; do
+      case "${toks[$k]}" in rtk|*/rtk) at=$k ;; esac
+      k=$((k + 1))
+    done
+  else
+    while [ "$k" -lt "$n" ]; do
+      case "${toks[$k]}" in
+        rtk|*/rtk) at=$k; break ;;
+        repeat) mt__past_count ;;
+        env|sudo|command|exec|nohup|time|coproc|noglob|nocorrect|builtin|then|do|else|elif|if|while|until|'{'|'!'|-*|[A-Za-z_]*=*) k=$((k + 1)) ;;
+        *) break ;;
+      esac
+    done
+  fi
+  [ "$at" -ge 0 ] || return 1
+  k=$((at + 1))
+  while [ "$k" -lt "$n" ]; do
+    case "${toks[$k]}" in
+      -*) mt__rtk_known "${toks[$k]}" || { MT__RTK_OPT="${toks[$k]}"; break; } ;;
+      proxy|err|test|summary) [ "$sub" -eq 0 ] || break; sub=1 ;;
+      *) break ;;
+    esac
+    k=$((k + 1))
+  done
+  [ -n "$MT__RTK_OPT" ] || return 1
+  plain=" ${text//[\"\']/ } "
+  case "$plain" in
+    *[[:space:]]push[[:space:]]*|*/*|*[[:space:]]bash[[:space:]]*|*[[:space:]]sh[[:space:]]*|*[[:space:]]zsh[[:space:]]*|*[[:space:]]dash[[:space:]]*|*[[:space:]]ksh[[:space:]]*|*[[:space:]]source[[:space:]]*|*[[:space:]].[[:space:]]*|*[[:space:]]eval[[:space:]]*) return 0 ;;
+  esac
+  MT__RTK_OPT=""
+  return 1
+}
+
+mt__rtk_route() {  # $1 = command
+  local rc i end seg
+  case "$1" in *rtk*) ;; *) return 1 ;; esac
+  ps__read "$1"; rc=$?
+  if [ "$rc" -eq 1 ]; then
+    while IFS= read -r seg; do
+      mt_split_assignments "$seg"
+      if mt__rtk_odd "$MT_REST" ""; then mt__route_rtk; return 0; fi
+    done <<MTEOF
+$(ps__crude_cut "$1")
+MTEOF
+    return 1
+  fi
+  i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
+  while [ "$i" -lt "$end" ]; do
+    if mt__rtk_odd "${PS__R_TEXT[$i]}" "${PS__R_CMD[$i]}"; then mt__route_rtk; return 0; fi
+    i=$((i + 1))
+  done
+  return 1
+}
+
+mt__route_rtk() {
+  MT_ROUTE_KIND=script
+  MT_ROUTE_WHY="this command runs rtk with $MT__RTK_OPT, which is not an option of rtk's this reading knows, so which of the words after it rtk runs cannot be read before it runs, and a merge there, by a script file or a push to the default branch, would be one no gate reads: nothing would have read the pull request's checks, its lessons review or its changelog record. Write rtk with the options it is read with (-v, -u, --skip-env), or run the command with no rtk in front, and run a merge as a command of its own, gh pr merge <number> --repo <owner>/<name>, or bash ~/.claude/hooks/lib/merge-when-ready.sh <number> --repo <owner>/<name>."
+}
+
+# A script's commands given the push reading a typed command gets, as they are written
+# (mt__push_route_read), in each folder the script is run in. The refusal is the push's own
+# sentence, naming the script file.
+#
+# NOT READ: a push in a script whose words hold a variable or a substitution. A script sets names
+# in more places than a command does, and a push written with one (`git push origin "$branch"`) is
+# how a script usually pushes, so the filling and the refusal of an unfilled refspec that a typed
+# command gets (mt__push_route) would refuse scripts that land nothing.
+mt__script_pushes() {  # $1 = the script file, $2 = the folders it is run in, 0x1d between, $3 = its text
+  local dir rest="$2" base="$MT_SESSION_DIR"
+  local MT_SESSION_DIR="$base" MT__PUSH_SCRIPT=1
+  MT__PUSH_STRICT=0
+  while :; do
+    dir="${rest%%$'\x1d'*}"
+    case "$dir" in "") dir="$base" ;; /*) ;; *) dir="$base/$dir" ;; esac
+    MT_SESSION_DIR="$dir"
+    if mt__push_route_read "$3"; then
+      MT_ROUTE_KIND=script
+      MT_ROUTE_WHY="this command runs the script file $1, which ${MT_ROUTE_WHY#this command }"
+      return 0
+    fi
+    case "$rest" in *$'\x1d'*) rest="${rest#*$'\x1d'}" ;; *) break ;; esac
+  done
+  MT_ROUTE_KIND=""; MT_ROUTE_WHY=""
+  return 1
+}
+
+# The script route with nothing to cut the command or a script into commands: the crude cut at every
+# separator, the file each piece runs taken from its first words, and the file judged by whether it
+# names a merge at all.
+mt__script_route_crude() {  # $1 = command
+  local seg tok file k row tool text run real valued rtk
+  local -a toks=() files=()
+  while IFS= read -r seg; do
+    mt_split_assignments "$seg"
+    toks=()
+    read -r -a toks <<MTCRUDE
+$MT_REST
+MTCRUDE
+    # rtk's err, test and summary run the words after them, as its proxy does, and are passed over
+    # only right after rtk and its options: bare, each is a program of that name. zsh runs a command
+    # behind its precommand modifiers, and behind repeat and its count.
+    k=0; rtk=0
+    while [ "$k" -lt "${#toks[@]}" ]; do
+      case "${toks[$k]}" in
+        rtk|*/rtk) rtk=1; k=$((k + 1)) ;;
+        -*) k=$((k + 1)) ;;
+        err|test|summary) [ "$rtk" -eq 1 ] || break; rtk=0; k=$((k + 1)) ;;
+        repeat) rtk=0; mt__past_count ;;
+        env|sudo|command|exec|nohup|time|coproc|noglob|nocorrect|builtin|proxy|[A-Za-z_]*=*) rtk=0; k=$((k + 1)) ;;
+        *) break ;;
+      esac
+    done
+    [ "$k" -lt "${#toks[@]}" ] || continue
+    tok="${toks[$k]}"; run="${toks[*]:$k}"; files=()
+    case "${tok##*/}" in
+      bash|sh|zsh|dash|ksh|source|.)
+        k=$((k + 1)); valued=0
+        while [ "$k" -lt "${#toks[@]}" ]; do
+          case "${toks[$k]}" in
+            # An option that takes a value: the two long ones, and single letters holding o or O,
+            # with a dash or a plus. The word after one is read as a file as well as the word after
+            # that, since which of them the shell runs is not settled by these words alone.
+            --rcfile|--init-file) valued=1 ;;
+            --*) valued=0 ;;
+            [-+]*[oO]*) valued=1 ;;
+            # A shell fed a file on its input runs that file.
+            [-+]*|'<'|'0<') valued=0 ;;
+            *) files+=("${toks[$k]}"); [ "$valued" -eq 1 ] || break; valued=0 ;;
+          esac
+          k=$((k + 1))
+        done ;;
+      *) case "$tok" in */*) files+=("$tok") ;; esac ;;
+    esac
+    for file in ${files[@]+"${files[@]}"}; do
+      case "$file" in '<'[!\<\(\&]*) file="${file#<}" ;; esac
+      file="${file#[\"\']}"; file="${file%[\"\']}"
+      [ -n "$file" ] || continue
+      case "$file" in
+        '~/'*) file="$HOME/${file#\~/}" ;;
+        /*) ;;
+        *) file="$MT_SESSION_DIR/$file" ;;
+      esac
+      # A name written as a pattern is the first file it matches, which is the one the shell runs.
+      case "$file" in
+        *'*'*|*'?'*|*'['*)
+          if [ ! -f "$file" ]; then
+            file="$(compgen -G "$file" | { IFS= read -r seg; printf '%s' "$seg"; })"
+            [ -n "$file" ] || continue
+          fi ;;
+      esac
+      [ -f "$file" ] && [ -r "$file" ] || continue
+      [ "$file" -ef "$MT_MERGE_HELPER" ] && continue
+      # A merge tool is left unread on the same two conditions as in the full reading. Its folder is
+      # resolved and the file's own name is not, so a link to a tool is read here.
+      tool=0
+      if mt_segment_runs_wrapper "$run" && real="$(cd "${file%/*}" 2>/dev/null && pwd -P)"; then
+        real="$real/${file##*/}"
+        for row in "${MT_MERGE_TOOLS[@]}"; do
+          row="${row%%|*}"
+          case "$real" in */"$row") if [ -e "${real%/"$row"}/.git" ]; then tool=1; fi ;; esac
+        done
+      fi
+      [ "$tool" -eq 0 ] || continue
+      text="$(<"$file")" 2>/dev/null || continue
+      if mt__might_merge "$text"; then
+        mt__route_script "$file" "it names a merge, and nothing here could read its commands to see whether one runs: python3 or lib/shell-words.py is missing or failed"
+        return 0
+      fi
+      # Its pushes are read in the session's folder: this cut follows no cd in front of the script.
+      case "$text" in *push*)
+        mt__push_script_beside "$1" 1
+        if mt__script_pushes "$file" "" "$text"; then MT__PUSH_BESIDE=""; return 0; fi
+        MT__PUSH_BESIDE="" ;;
+      esac
+    done
+  done <<MTEOF
+$(ps__crude_cut "$1")
+MTEOF
+  return 1
+}
+
+# ---- a push that lands another branch on the default branch (claude-config#3772) ----
+# `git push origin HEAD:main` from a branch puts that branch's commits on main as merging its pull
+# request would, and no merge gate read it: the command names no merge. A git push whose
+# destination is the remote's default branch (ps__default_ref) is read here, and is a merge whose
+# pull request is untold when what it sends is not the default branch's own work:
+#
+#   another source  the refspec's source is another branch by name, or HEAD while another branch or
+#                   no branch is checked out, and it holds commits the remote's default branch lacks
+#   brought in      the default branch as it stands here holds, beyond the remote's, the tip of
+#                   another branch that a merge commit brought in, or the tip of a branch the remote
+#                   holds under another name
+#   not readable    something stands in front of the push, in the same command, that is not of
+#                   the harmless set (MT_PUSH_HARMLESS), or runs while the push does and is no
+#                   reader of its output (MT_PUSH_READERS), so the checkout the push will find is
+#                   not the one the gates see: refused with the instruction to run the push as a
+#                   command of its own
+#
+# HEAD, and a push that names no refspec, are the branch checked out as the gates find it: nothing
+# that could change it may stand in front of such a push. A push whose destination is plainly not
+# the default branch is passed whatever came before it.
+#
+# Work committed on the default branch itself is pushed as it always was, by a push that stands
+# alone or behind commands of the harmless set: `git push origin main` from a checkout of main.
+#
+# NOT READ: a local branch whose tip is one of the default branch's own unpushed commits. A branch
+# made where the default branch stands and a branch it was fast forwarded to in an earlier command
+# leave the same history, so neither is refused. Nor a branch squashed or cherry picked onto the
+# default branch, whose commits no other branch holds, a push with no refspec under a push setting
+# that sends other branches (ps_unread_push_source says the same), and a repository whose remote has
+# no default branch this reading can name.
+#
+# Asked only with the session's directory, as the script route is. With no python3 the push is
+# found by the crude cut at every separator, and its words and the commands in front of it are
+# read as they are with one.
+#
+# MT__PUSH_DEF is the remote's default branch as a remote tracking ref and MT__PUSH_CUR the branch
+# checked out. MT__PUSH_FETCHED is 1 after a fetch in front of the push, the one command of the
+# harmless set that changes what a push can send: what the remote's branches hold here.
+MT__PUSH_DEF=""; MT__PUSH_CUR=""; MT__PUSH_FETCHED=0
+
+mt__route_push() {  # $1 = the default branch, $2 = what the push sends there
+  MT_ROUTE_KIND=push
+  MT_ROUTE_WHY="this command pushes to $1, the default branch, $2. That lands a branch on $1 as merging its pull request would, by a route no gate reads: nothing has read a pull request's checks, its lessons review or its changelog record. Open a pull request for the branch and merge it with gh pr merge <number> --repo <owner>/<name>, or bash ~/.claude/hooks/lib/merge-when-ready.sh <number> --repo <owner>/<name>. Work committed on $1 itself is pushed from a checkout of $1, as git push origin $1."
+}
+
+# The refusal for a push whose answer a fetch in front of it decides: the push sends one of the
+# remote's branches as it stands here, which the fetch can move or make.
+mt__route_push_unknown() {  # $1 = the default branch, $2 = the earlier command, as a clause
+  MT_ROUTE_KIND=push
+  MT_ROUTE_WHY="this command pushes after $2, so whether the push lands another branch on $1, the default branch, cannot be read before the command runs: what it sends, or where, is whatever the earlier part leaves. Run the push as a command of its own, after the rest, so the gates read the checkout it will push from. A push that lands another branch on $1 is refused then as well: open a pull request for the branch and merge it with gh pr merge <number> --repo <owner>/<name>, or bash ~/.claude/hooks/lib/merge-when-ready.sh <number> --repo <owner>/<name>."
+}
+
+# The refusal for a push that cannot be read: a refspec that is a variable or a substitution nothing
+# here can fill in, or a repository named in a way no gate follows.
+mt__route_push_unread() {  # $1 = the default branch, or nothing, $2 = what could not be read, $3 = how to write it, or nothing
+  MT_ROUTE_KIND=push
+  MT_ROUTE_WHY="this command pushes with $2, so whether it lands another branch on ${1:+$1, }the default branch, cannot be read before the command runs. ${3:-Write the push with its branch names written out, as git push origin <branch>.} A push that lands another branch on the default branch is refused then as well: open a pull request for the branch and merge it with gh pr merge <number> --repo <owner>/<name>, or bash ~/.claude/hooks/lib/merge-when-ready.sh <number> --repo <owner>/<name>."
+}
+
+# ---- what may stand in front of a push that can reach the default branch (claude-config#3772) ----
+# Such a push is judged by the checkout as the gates find it (mt__push_lands), so nothing in the
+# same command may change that checkout before the push runs. The reading does not list what can
+# move a branch: it lists what cannot. A push that can reach the default branch (mt__push_reaches)
+# with anything else in front of it is refused as one that cannot be read (mt__route_push_front),
+# in words that say to run the push as a command of its own.
+#
+# MT_PUSH_HARMLESS is the whole set, one row to a command: its name, how its words are read, and
+# the options it may carry.
+#
+#   folder  one word, a folder written out
+#   text    any words
+#   format  any words, the first of them no option (printf -v sets a name)
+#   plain   words that are no options, and the options the row names: as written, a long one with
+#           =value after it, a dash and a number, or two dashes and whatever follows them
+#   remote  the row's options, then nothing, `show <name>` or `get-url <name>`
+#   fetch   the row's options and at most one word, the remote, so no refspec
+#
+# A command is read as it is written (mt__push_harmless). Text between single quotes is one word,
+# and so is text between double quotes that holds no $, no backquote and no backslash but \n or
+# \t. Outside quotes nothing may stand that the shell fills in or acts on: a variable, a
+# substitution, a brace, a glob, a comment, or a redirect other than to /dev/null or to another
+# descriptor. git may carry -C and a folder written out before its subcommand and nothing else, so
+# no setting and no alias. Before the command's name only the words that open a group or a
+# conditional may stand ((, {, if, then, elif, else, !), and rtk before git or ls: no name set for
+# it, and no env, command, builtin, exec, time, nice or xargs. A function, a loop and a case are
+# not among them, so a push inside one is refused where it can reach the default branch.
+MT__PUSH_LOOKS="--oneline --stat --shortstat --numstat --name-only --name-status --summary --graph --decorate --no-decorate --all --branches --remotes --tags --abbrev-commit --no-abbrev-commit --abbrev --color --no-color --format --pretty --date --since --until --after --before --author --grep --max-count --skip --reverse --first-parent --merges --no-merges --no-walk --follow --cached --staged --check --quiet --exit-code --diff-filter --unified --patch --no-patch --count --left-right --cherry-pick --cherry-mark --ancestry-path --topo-order --date-order --word-diff --ignore-all-space --ignore-space-change --find-renames --no-renames --raw --no-ext-diff --no-textconv --show-signature -p -s -q -w -b -M -u -z -n"
+MT_PUSH_HARMLESS=(
+  "cd|folder|"
+  "echo|text|"
+  "printf|format|"
+  "pwd|plain|-L -P"
+  "ls|plain|-a -A -l -h -t -r -R -1 -d -F -G -S -la -al -lh -lah -alh -lt -ltr -lart -lA --color"
+  "true|plain|"
+  "date|plain|-u -R -I"
+  "sleep|plain|"
+  "git status|plain|-s --short -b --branch -sb -bs --porcelain --long -u -uno -uall -unormal --untracked-files --ignored -v --verbose -z --show-stash --ahead-behind --no-ahead-behind --renames --no-renames --column --no-column"
+  "git log|plain|$MT__PUSH_LOOKS"
+  "git diff|plain|$MT__PUSH_LOOKS"
+  "git show|plain|$MT__PUSH_LOOKS"
+  "git rev-list|plain|$MT__PUSH_LOOKS"
+  "git rev-parse|plain|--abbrev-ref --short --verify --quiet -q --symbolic --symbolic-full-name --show-toplevel --show-prefix --show-cdup --git-dir --git-common-dir --absolute-git-dir --is-inside-work-tree --is-inside-git-dir --is-bare-repository --is-shallow-repository --all --branches --tags --remotes"
+  "git remote|remote|-v --verbose"
+  "git fetch|fetch|--all --prune -p --tags -t --no-tags -q --quiet -v --verbose --progress --no-progress --dry-run"
+)
+
+# What a push is piped into runs while the push does, and a command that starts beside a push can
+# move a branch before the push reads it: a copy over the branch's file is quicker to start than
+# git is. MT_PUSH_READERS is the whole set of commands a push that can reach the default
+# branch may be piped into: readers of its output, which write nothing with the options their rows
+# name. They are rows of the same kind as the harmless set's and are read by the same reading, so a
+# redirect to a file, or an option the row does not name, makes one no reader.
+#
+#   reader  as plain, and a dash with letters that are each a short option the row names, with
+#           digits behind them at most (-iE, -n5)
+#   lists   as reader, and -b, -c or -f with its list of digits, commas and dashes written
+#           against it (-c1-200, -f1,3), and -d with its one delimiter against it, quoted or not
+#
+# A reader is a reader only behind the push: in front of one it is held to the harmless set. A
+# fetch is the other way round. It is harmless in front of a push, where the reading knows it ran
+# (MT__PUSH_FETCHED), and not beside one, where it moves what the remote's branches hold here while
+# the push runs.
+MT_PUSH_READERS=(
+  "tail|reader|-n -c -q -v -r --lines --bytes --quiet --silent --verbose"
+  "head|reader|-n -c -q -v --lines --bytes --quiet --silent --verbose"
+  "grep|reader|-i -v -E -F -G -P -n -c -q -o -w -x -s -h -H -l -L -a -e -m -A -B -C --color --colour --line-buffered --ignore-case --no-ignore-case --invert-match --extended-regexp --fixed-strings --basic-regexp --perl-regexp --line-number --count --quiet --silent --only-matching --word-regexp --line-regexp --no-messages --no-filename --with-filename --text --regexp --max-count --after-context --before-context --context"
+  "cat|reader|-n -b -s -v -e -t -u -A -E -T --number --number-nonblank --squeeze-blank --show-all --show-ends --show-tabs --show-nonprinting"
+  "cut|lists|-b -c -f -d -s -w -n -z --bytes --characters --fields --delimiter --only-delimited --complement --output-delimiter --zero-terminated"
+  "wc|reader|-l -c -m -w -L --lines --bytes --chars --words --max-line-length"
+)
+
+# A set's names in a sentence, from the rows themselves.
+mt__push_set_names() {  # the rows of a set
+  local row out=""
+  for row in "$@"; do out="${out:+$out, }${row%%|*}"; done
+  printf '%s' "$out"
+}
+
+# Is a word one dash, then letters that are each a short option the row names, then digits at most?
+mt__push_cluster() {  # $1 = the word, $2 = the row's options
+  local w="${1#-}" c re='^[A-Za-z]+[0-9]*$'
+  [[ "$w" =~ $re ]] || return 1
+  w="${w%%[0-9]*}"
+  while [ -n "$w" ]; do
+    c="${w:0:1}"; w="${w:1}"
+    case " $2 " in *" -$c "*) ;; *) return 1 ;; esac
+  done
+  return 0
+}
+
+# Is a word one of a lists row's options with its value written against it: -b, -c or -f and a
+# list of digits, commas and dashes, or -d and one character? A quoted delimiter that is not a
+# plain character stands in the word as one 0x01.
+mt__push_listed() {  # $1 = the word, $2 = the row's options
+  local re='^-[bcf][0-9][0-9,-]*$'
+  case " $2 " in *" ${1:0:2} "*) ;; *) return 1 ;; esac
+  [[ "$1" =~ $re ]] && return 0
+  case "$1" in -d?) return 0 ;; esac
+  return 1
+}
+
+# The refusal for a push that can reach the default branch with something in the same command that
+# is not of the harmless set: the one place its words are written. $2 is what was found, in
+# general words and never the command's own text, which may hold a secret.
+mt__route_push_front() {  # $1 = the default branch, $2 = what was found, and where it stands
+  MT_ROUTE_KIND=push
+  MT_ROUTE_WHY="this command runs a push that can reach $1, the default branch, with $2, and nothing here knows that to be harmless, so what the push would send cannot be read before the command runs. Run what stands in front of the push as a command of its own first, then the push as a command of its own, as git push origin <branch>: the gates then judge the push by the checkout as it stands. A push that names another branch as where it goes, written out, is not held to this. What may stand in front of a push that can reach $1: $(mt__push_set_names "${MT_PUSH_HARMLESS[@]}"), each with plain words (cd to a folder written out, git fetch with no refspec, git remote changing nothing), and nothing run through another program. Such a push may be piped into $(mt__push_set_names "${MT_PUSH_READERS[@]}"), each with plain options and no redirect to a file, and nothing else may run while it does."
+}
+
+# One command as written with its opening words taken off, into MT__PUSH_BODY: the brackets and
+# reserved words that open a group or a conditional and run nothing themselves.
+MT__PUSH_BODY=""
+mt__push_opened() {  # $1 = one command as written
+  local t="$1"
+  while :; do
+    t="${t#"${t%%[![:space:]]*}"}"
+    case "$t" in
+      '('*) t="${t#\(}" ;;
+      '{'[[:space:]]*) t="${t#\{}" ;;
+      'if'[[:space:]]*) t="${t#if}" ;;
+      'then'[[:space:]]*) t="${t#then}" ;;
+      'elif'[[:space:]]*) t="${t#elif}" ;;
+      'else'[[:space:]]*) t="${t#else}" ;;
+      '!'[[:space:]]*) t="${t#!}" ;;
+      *) break ;;
+    esac
+  done
+  MT__PUSH_BODY="${t%"${t##*[![:space:]]}"}"
+}
+
+# One command as the shell reads its words, into MT__PUSH_WORDS, or 1 when it holds what the
+# shell fills in or acts on. A quoted text of plain characters is written into its word; any other
+# quoted text stands in its word as 0x01, or as 0x02 where it opens a word with a dash, so a
+# quoted option is never taken for a plain word. Allowed redirects are taken out.
+MT__PUSH_WORDS=()
+MT__PUSH_FILLED=0
+mt__push_words_plain() {  # $1 = one command as written, opening words already off
+  local rest="$1" out="" head body mark re
+  MT__PUSH_WORDS=(); MT__PUSH_FILLED=0
+  case "$rest" in *$'\x01'*|*$'\x02'*) return 1 ;; esac
+  while :; do
+    case "$rest" in *[\'\"]*) ;; *) out+="$rest"; break ;; esac
+    head="${rest%%[\'\"]*}"; out+="$head"; rest="${rest#"$head"}"
+    if [ "${rest:0:1}" = "'" ]; then
+      rest="${rest:1}"
+      case "$rest" in *\'*) ;; *) return 1 ;; esac
+      body="${rest%%\'*}"; rest="${rest#*\'}"
+    else
+      rest="${rest:1}"
+      case "$rest" in *\"*) ;; *) return 1 ;; esac
+      body="${rest%%\"*}"; rest="${rest#*\"}"
+      mark="${body//\\n/}"; mark="${mark//\\t/}"
+      case "$mark" in *'$'*|*'`'*|*'\'*) MT__PUSH_FILLED=1; return 1 ;; esac
+    fi
+    case "$body" in
+      *[!A-Za-z0-9_./:@%+=,^~-]*|'')
+        mark=$'\x01'
+        case "$body" in -*) case "$out" in ''|*[[:space:]]) mark=$'\x02' ;; esac ;; esac
+        out+="$mark" ;;
+      *) out+="$body" ;;
+    esac
+  done
+  re='(^|[[:space:]])([012]?>&[012]|[012&]?>>?[[:space:]]*/dev/null|<[[:space:]]*/dev/null)([[:space:]]|$)'
+  while [[ "$out" =~ $re ]]; do out="${out/"${BASH_REMATCH[0]}"/ }"; done
+  re='@\{(-?[0-9]+|u|upstream|push)\}'
+  while [[ "$out" =~ $re ]]; do out="${out/"${BASH_REMATCH[0]}"/@}"; done
+  case "$out" in
+    *'$'*|*'`'*|*'{'*|*'}'*|*'*'*|*'?'*|*'['*|*']'*) MT__PUSH_FILLED=1; return 1 ;;
+    *'\'*|*'('*|*')'*|*'<'*|*'>'*|*'|'*|*'&'*|*';'*|*'#'*|*'!'*|*$'\n'*) return 1 ;;
+  esac
+  read -r -a MT__PUSH_WORDS <<< "$out"
+  for head in ${MT__PUSH_WORDS[@]+"${MT__PUSH_WORDS[@]}"}; do
+    # A word that opens with = is a program's path to zsh.
+    case "$head" in =*) MT__PUSH_FILLED=1; return 1 ;; esac
+  done
+  return 0
+}
+
+# Is this one word, a command's first, the program git? The shared reading says
+# (lib/push-scope.sh's ps_runs_git), asked about the word with a subcommand behind it and nothing
+# else, so a wrapper, a path or another program's name in that place is never taken for git: a
+# command of the harmless set is written with its own words. The answer for the last word asked
+# about is kept, because one command line names git many times, and the caller's own reading of a
+# push is put back, which the ask would otherwise replace.
+MT__PUSH_GIT_WORD=""; MT__PUSH_GIT_IS=1
+mt__push_is_git() {  # $1 = a command's first word
+  local sub act rec
+  local -a args=()
+  case "$1" in ''|*/*|*[!A-Za-z0-9_.-]*) return 1 ;; esac
+  case "$1" in *git*) ;; *) return 1 ;; esac
+  if [ "$1" != "$MT__PUSH_GIT_WORD" ]; then
+    sub="${PS_RUN_SUB:-}"; act="${PS_RUN_ACT:-}"; rec="${PS__REC:-}"; args=(${PS_RUN_ARGS[@]+"${PS_RUN_ARGS[@]}"})
+    MT__PUSH_GIT_WORD="$1"; MT__PUSH_GIT_IS=1
+    ps_runs_git "$1 status" status && MT__PUSH_GIT_IS=0
+    PS_RUN_SUB="$sub"; PS_RUN_ACT="$act"; PS__REC="$rec"; PS_RUN_ARGS=(${args[@]+"${args[@]}"})
+  fi
+  return "$MT__PUSH_GIT_IS"
+}
+
+# Is one command of the harmless set, read with its own words? 1 when it is not, with what it is
+# in MT__PUSH_FRONT, as general words for the refusal, and MT__PUSH_FRONT_KIND, a fixed label:
+# commit, add, checkout, pull, merge, or other. A command that runs while a push does ($2) may be
+# a reader of the push's output as well (MT_PUSH_READERS), and may not be a fetch.
+MT__PUSH_FRONT=""; MT__PUSH_FRONT_KIND=""
+mt__push_harmless() {  # $1 = one command as written, $2 = anything when it runs while a push does
+  local name sub row how="" opts="" a k=1 n=0 ended=0 found=0 beside="${2:-}"
+  local -a pos=()
+  MT__PUSH_FRONT=""; MT__PUSH_FRONT_KIND=""
+  mt__push_opened "$1"
+  # A piece that opens with # is a comment to its line's end, which the crude cut leaves in.
+  case "$MT__PUSH_BODY" in ''|fi|'}'|')'|'#'*) return 0 ;; esac
+  MT__PUSH_FRONT_KIND=other
+  if ! mt__push_words_plain "$MT__PUSH_BODY"; then
+    if [ "$MT__PUSH_FILLED" = 1 ]; then MT__PUSH_FRONT="a command holding text the shell fills in as it runs (a variable, a substitution, a brace or a glob)"
+    else MT__PUSH_FRONT="a command holding a redirect to a file, a comment, or a quote or a bracket this reading cannot follow"; fi
+    return 1
+  fi
+  set -- ${MT__PUSH_WORDS[@]+"${MT__PUSH_WORDS[@]}"}
+  [ "$#" -gt 0 ] || return 0
+  if [ "$1" = rtk ]; then
+    case "${2:-}" in git|ls) shift ;; esac
+  fi
+  name="$1"
+  if mt__push_is_git "$name"; then
+    while [ "${2:-}" = -C ]; do
+      case "${3:-}" in ''|-*|*$'\x02'*) MT__PUSH_FRONT="a git command with -C and no folder written out"; return 1 ;; esac
+      shift 2
+    done
+    sub="${2:-}"
+    case "$sub" in
+      ''|-*|*[!a-z-]*) MT__PUSH_FRONT="a git command with a setting or an option in front of its subcommand"; return 1 ;;
+    esac
+    name="git $sub"; shift
+    case "$sub" in commit|add|checkout|pull|merge) MT__PUSH_FRONT_KIND="$sub" ;; esac
+  fi
+  shift
+  for row in "${MT_PUSH_HARMLESS[@]}"; do
+    case "$row" in "$name|"*) found=1; break ;; esac
+  done
+  if [ "$found" = 0 ] && [ -n "$beside" ]; then
+    for row in "${MT_PUSH_READERS[@]}"; do
+      case "$row" in "$name|"*) found=1; break ;; esac
+    done
+  fi
+  if [ "$found" = 0 ]; then
+    case "$name" in
+      *=*) MT__PUSH_FRONT="a name set in the command (NAME=value)" ;;
+      "git "*) if [ "${#name}" -le 28 ]; then MT__PUSH_FRONT="$name"; else MT__PUSH_FRONT="a git command"; fi ;;
+      *[!a-z0-9_-]*|'') MT__PUSH_FRONT="a command that is not of the harmless set" ;;
+      *) if [ "${#name}" -le 16 ]; then MT__PUSH_FRONT="a command that is not of the harmless set ($name)"; else MT__PUSH_FRONT="a command that is not of the harmless set"; fi ;;
+    esac
+    return 1
+  fi
+  row="${row#*|}"; how="${row%%|*}"; opts="${row#*|}"
+  MT__PUSH_FRONT_KIND=other
+  MT__PUSH_FRONT="$name with a word or an option the harmless set does not name for it"
+  case "$how" in
+    reader|lists) MT__PUSH_FRONT="$name with an option that is not named for a reader of the push's output" ;;
+    fetch) [ -z "$beside" ] || { MT__PUSH_FRONT="a git fetch (it changes what the remote's branches hold here)"; return 1; } ;;
+  esac
+  case "$how" in
+    text) MT__PUSH_FRONT=""; MT__PUSH_FRONT_KIND=""; return 0 ;;
+    format) case "${1:-}" in -*|$'\x02'*) return 1 ;; esac
+      MT__PUSH_FRONT=""; MT__PUSH_FRONT_KIND=""; return 0 ;;
+  esac
+  for a in "$@"; do
+    case "$a" in *$'\x02'*) return 1 ;; esac
+    if [ "$ended" = 1 ]; then pos+=("$a"); continue; fi
+    case "$a" in
+      --) ended=1 ;;
+      --?*=*) case " $opts " in *" ${a%%=*} "*) ;; *) return 1 ;; esac ;;
+      -*[!0-9]*|-)
+        if [ "$how" = lists ] && mt__push_listed "$a" "$opts"; then continue; fi
+        case "$a" in *$'\x01'*) return 1 ;; esac
+        case " $opts " in
+          *" $a "*) ;;
+          *) case "$how" in reader|lists) mt__push_cluster "$a" "$opts" || return 1 ;; *) return 1 ;; esac ;;
+        esac ;;
+      -*) ;;
+      *) pos+=("$a") ;;
+    esac
+  done
+  n="${#pos[@]}"
+  case "$how" in
+    folder) [ "$n" -eq 1 ] && [ "$#" -eq 1 ] || { MT__PUSH_FRONT="a cd that names no one folder written out"; return 1; } ;;
+    remote)
+      case "$n:${pos[0]:-}" in 0:|2:show|2:get-url) ;; *) return 1 ;; esac
+      case "${pos[*]:-}" in *$'\x01'*) return 1 ;; esac ;;
+    fetch)
+      [ "$n" -le 1 ] || { MT__PUSH_FRONT="git fetch with a refspec"; return 1; }
+      case "${pos[0]:-}" in *$'\x01'*|*:*|+*) return 1 ;; esac ;;
+  esac
+  MT__PUSH_FRONT=""; MT__PUSH_FRONT_KIND=""
+  return 0
+}
+
+# Is the push itself written as git push, with nothing in front of its name but the opening words
+# a harmless command may have, rtk, and names set for it that git does not read? 1 when it is
+# not, with what was found in MT__PUSH_FRONT.
+mt__push_plainly() {  # $1 = the push as written
+  local t a re='^(rtk[[:space:]]+)?git([[:space:]]+-C[[:space:]]+[^[:space:]]+)*[[:space:]]+push([[:space:]]|$)'
+  MT__PUSH_FRONT=""; MT__PUSH_FRONT_KIND=other
+  mt__push_opened "$1"; t="$MT__PUSH_BODY"
+  while :; do
+    a="${t%%[[:space:]]*}"
+    case "$a" in
+      GIT_*=*|PATH=*|HOME=*|XDG_*=*|IFS=*|ENV=*|BASH_ENV=*|ZDOTDIR=*|CDPATH=*|LD_*=*|DYLD_*=*)
+        MT__PUSH_FRONT="a name set for the push that git or the shell reads (${a%%=*})"; return 1 ;;
+      [A-Za-z_]*=*)
+        case "${a%%=*}" in *[!A-Za-z0-9_]*) break ;; esac
+        case "${a#*=}" in *[!A-Za-z0-9_./:@%+=,-]*) MT__PUSH_FRONT="a name set for the push to text that is not plain"; return 1 ;; esac
+        t="${t#"$a"}"; t="${t#"${t%%[![:space:]]*}"}" ;;
+      *) break ;;
+    esac
+  done
+  if [[ "$t" =~ $re ]]; then MT__PUSH_FRONT=""; MT__PUSH_FRONT_KIND=""; return 0; fi
+  MT__PUSH_FRONT="the push run through another program, inside a function, a loop or a case, or with a setting of git's in front of the word push"
+  return 1
+}
+
+# Can the push last read (PS_RUN_ARGS) reach the default branch? 0 with how in MT__PUSH_REACH:
+# named (a refspec's destination is the default branch), head (it is HEAD), none (the push names
+# no branch, so the branch checked out and its upstream decide), unread (a refspec the shell fills
+# in as it runs, or with nothing behind its colon). 1 for a push whose every refspec names another
+# branch, a tag or another namespace as where it goes, written out, and for a dry run, a deletion
+# and a push of tags only. A refspec that holds a variable or a substitution is unread only in a
+# reading with the command's own names filled in (MT__PUSH_STRICT): before that it may yet be
+# filled, and a script's is not read (mt__script_pushes).
+#
+# MT__PUSH_QUIET is 1 when the answer is 1 because of an option that makes the push send no
+# commit: a dry run, --delete, or --tags with no refspec. Each is that only as ps__push_words
+# reads it, the last of the option and its --no- form deciding, on a push whose options are sure.
+MT__PUSH_REACH=""; MT__PUSH_QUIET=0
+mt__push_reaches() {  # $1 = the default branch's short name
+  local a s dst re='\{[^}]*(,|\.\.)[^}]*\}'
+  local -a specs=()
+  MT__PUSH_REACH=""; MT__PUSH_QUIET=0
+  ps__push_words
+  if [ "$PS__PW_DRY" = 1 ] || [ "$PS__PW_DEL" = 1 ]; then MT__PUSH_QUIET=1; return 1; fi
+  if [ "$MT__PUSH_STRICT" = 1 ]; then
+    for a in ${PS_RUN_ARGS[@]+"${PS_RUN_ARGS[@]}"}; do
+      case "$a" in *'$'*|*'`'*) MT__PUSH_REACH=unread; return 0 ;; esac
+    done
+  fi
+  if [ "${#PS__PW_SPECS[@]}" -eq 0 ]; then
+    if [ "$PS__PW_WIDE" = --tags ] && [ "$PS__PW_SURE" = 1 ]; then MT__PUSH_QUIET=1; return 1; fi
+    MT__PUSH_REACH=none; return 0
+  fi
+  specs=("${PS__PW_SPECS[@]}")
+  # A word ps__push_words cut at a ), } or ; is read whole as well, as mt__push_lands reads it.
+  if [ "$MT__PUSH_EXACT" = 1 ]; then
+    for a in ${PS_RUN_ARGS[@]+"${PS_RUN_ARGS[@]}"}; do
+      case "$a" in -*|*'$('*|*'`'*) ;; *[\)\}\;]*) specs+=("$a") ;; esac
+    done
+  fi
+  for a in "${specs[@]}"; do
+    s="${a#+}"
+    case "$s" in *'$'*|*'`'*) continue ;; esac
+    if [[ "$s" =~ $re ]]; then MT__PUSH_REACH=unread; return 0; fi
+    case "$s" in *'*'*|*'?'*|*'['*) MT__PUSH_REACH=unread; return 0 ;; esac
+    case "$s" in *:*) dst="${s#*:}" ;; *) dst="$s" ;; esac
+    case "$dst" in \"*\") dst="${dst#\"}"; dst="${dst%\"}" ;; esac
+    if [ -z "$dst" ]; then MT__PUSH_REACH=unread; return 0; fi
+    if ps__names_head "$dst"; then MT__PUSH_REACH=head; return 0; fi
+    dst="${dst#refs/heads/}"; dst="${dst#heads/}"
+    if [ "$dst" = "$1" ]; then MT__PUSH_REACH=named; return 0; fi
+  done
+  return 1
+}
+
+# Can something written after the push run while it does? Read from the command's text behind the
+# push, to its end, because the push may stand in a group or a conditional that is piped or put in
+# the background as a whole: one & anywhere there (background), or one bar anywhere there (pipe).
+# The text is not parsed, so a bar or an & inside a quoted word counts as well, which refuses more
+# and never less. The first place the push's text stands is the one read, which has the most
+# behind it, and a push whose text is not found is read with the whole command behind it. What was
+# found into MT__PUSH_FRONT, which of the two into MT__PUSH_BESIDE_HOW, and the text behind the
+# push into MT__PUSH_BESIDE_REST.
+MT__PUSH_BESIDE_HOW=""; MT__PUSH_BESIDE_REST=""
+mt__push_beside() {  # $1 = the whole command, $2 = the push as written
+  local rest="$1" amp='(^|[^&<>|])&($|[^&>])' bar='(^|[^|>])[|]($|[^|])'
+  MT__PUSH_BESIDE_HOW=""; MT__PUSH_BESIDE_REST=""
+  if [ -n "$2" ]; then
+    case "$rest" in *"$2"*) rest="${rest#*"$2"}" ;; esac
+  fi
+  MT__PUSH_BESIDE_REST="$rest"
+  if [[ "$rest" =~ $amp ]]; then
+    MT__PUSH_BESIDE_HOW=background; MT__PUSH_FRONT_KIND=other
+    MT__PUSH_FRONT="an & behind the push that puts it, or a group it stands in, in the background, so what is written after it runs while the push does"
+    return 0
+  fi
+  if [[ "$rest" =~ $bar ]]; then
+    MT__PUSH_BESIDE_HOW=pipe; MT__PUSH_FRONT_KIND=other
+    MT__PUSH_FRONT="a pipe out of the push into another command, which runs while the push does"
+    return 0
+  fi
+  return 1
+}
+
+# The walk over a command's commands (mt__push_route_read) keeps the first one in front of a push
+# that is not of the harmless set in MT__PUSH_AHEAD, as words for the refusal, with its label in
+# MT__PUSH_AHEAD_KIND, and every push after it that can reach the default branch is refused for
+# it. MT__PUSH_BESIDE is what the walk over a script's commands starts from: what stands beside
+# the script in the command that runs it (mt__script_route).
+MT__PUSH_AHEAD=""; MT__PUSH_AHEAD_KIND=""; MT__PUSH_BESIDE=""
+mt__push_passed() {  # $1 = one command that is no push, as written
+  [ -z "$MT__PUSH_AHEAD" ] || return 0
+  mt__push_harmless "$1" || { MT__PUSH_AHEAD="$MT__PUSH_FRONT"; MT__PUSH_AHEAD_KIND="$MT__PUSH_FRONT_KIND"; }
+  return 0
+}
+
+# What stands beside a script in the command that runs it, into MT__PUSH_BESIDE: set when the
+# command runs more than one script file, or holds more than one command that is not of the
+# harmless set, the running of the script being one.
+mt__push_script_beside() {  # $1 = command, $2 = how many script files it runs
+  local rc i end n=0 seg
+  MT__PUSH_BESIDE=""
+  if [ "$2" -gt 1 ]; then n=2
+  else
+    ps__read "$1"; rc=$?
+    if [ "$rc" -ne 1 ]; then
+      i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
+      while [ "$i" -lt "$end" ] && [ "$n" -lt 2 ]; do
+        mt__push_harmless "${PS__R_TEXT[$i]}" || n=$((n + 1))
+        i=$((i + 1))
+      done
+    else
+      while IFS= read -r seg; do mt__push_harmless "$seg" || n=$((n + 1)); done <<MTEOF
+$(ps__crude_cut "$1")
+MTEOF
+    fi
+  fi
+  [ "$n" -lt 2 ] || MT__PUSH_BESIDE="another command beside the script, in the command that runs it,"
+  return 0
+}
+
+# The push the walk has reached (PS_RUN_ARGS): 0 with the refusal set when it can reach the default
+# branch and something not of the harmless set stands in front of it, it is not written plainly,
+# something runs beside it, or its refspec cannot be read. 1 for a push to judge by the checkout.
+# What a push is piped into runs while the push does. Nothing here says which of the commands
+# after the push the pipe reaches, so with a bar anywhere behind the push every command after it
+# is held to the harmless set and the readers (MT_PUSH_READERS): the commands the reading holds,
+# or the pieces of the crude cut where there is no reading.
+#
+# The whole command is read by name (MT__PUSH_WHOLE, which the walk holds) and is never an
+# argument here: bash 3.2 copies a function's arguments for every function it calls, and this is
+# called for every push of a long script.
+mt__push_fronted() {  # $1 = the push as written, $2 = the default branch's short name, $3 = the push's record, or nothing
+  local what="" j end seg
+  if ! mt__push_reaches "$2"; then
+    # An option that makes the push send nothing is git's to read, and nothing here knows every
+    # setting git reads its options under, so one handed to git on the push itself is not trusted
+    # to leave the option as it is written.
+    { [ "$MT__PUSH_QUIET" = 1 ] && mt__push_set "$1"; } || return 1
+    mt__route_push_unread "$2" "an option that makes it send nothing (a dry run, --delete or --tags alone) beside a setting handed to git on the same push (-c, --config-env, a GIT_ name, or text the shell fills in before the word push), which may change how git reads that option" "Run the push with no setting in front of the word push, as git push --dry-run origin <branch>."
+    PS__SOURCE="unread setting"; return 0
+  fi
+  if [ -n "$MT__PUSH_AHEAD" ]; then what="$MT__PUSH_AHEAD in front of it"
+  elif ! mt__push_plainly "$1"; then what="$MT__PUSH_FRONT"; MT__PUSH_AHEAD_KIND=other
+  elif mt__push_beside "$MT__PUSH_WHOLE" "$1"; then
+    what="$MT__PUSH_FRONT"; MT__PUSH_AHEAD_KIND=other
+    if [ "$MT__PUSH_BESIDE_HOW" = pipe ]; then
+      what=""
+      if [ -n "${3:-}" ]; then
+        j=$(($3 + 1)); end=$((PS__M_FIRST[PS__HIT] + PS__M_COUNT[PS__HIT]))
+        while [ "$j" -lt "$end" ]; do
+          if ! mt__push_harmless "${PS__R_TEXT[$j]}" beside; then
+            what="a pipe out of the push into $MT__PUSH_FRONT, which runs while the push does"; break
+          fi
+          j=$((j + 1))
+        done
+      else
+        while IFS= read -r seg; do
+          if ! mt__push_harmless "$seg" beside; then
+            what="a pipe out of the push into $MT__PUSH_FRONT, which runs while the push does"; break
+          fi
+        done <<MTEOF
+$(ps__crude_cut "$MT__PUSH_BESIDE_REST")
+MTEOF
+      fi
+    fi
+  elif [ -z "${3:-}" ] && [[ "$MT__PUSH_WHOLE" =~ (^|[^\&\<\>|])\&($|[^\&\>]) ]]; then
+    # The crude cut does not part a command at one &, so one anywhere in the command counts.
+    what="an & that puts a command in the background, so what is written after it runs while the push does"; MT__PUSH_AHEAD_KIND=other
+  fi
+  if [ -n "$what" ]; then
+    mt__route_push_front "$2" "$what"
+    PS__SOURCE="front $MT__PUSH_AHEAD_KIND"; return 0
+  fi
+  if [ "$MT__PUSH_REACH" = unread ]; then
+    mt__route_push_unread "$2" "a refspec the shell fills in as it runs (a variable, a substitution, a brace or a star), or one with no branch behind its colon"
+    PS__SOURCE="unread refspec"; return 0
+  fi
+  return 1
+}
+
+# Is the push handed a setting of git's on its own command: -c or --config-env in front of the
+# word push, a GIT_ name set for it, or text there that the shell fills in as the command runs?
+mt__push_set() {  # $1 = the push as written
+  local t="${1%%[[:space:]]push*}" re='(^|[[:space:]])(-c|--config-env(=[^[:space:]]*)?)([[:space:]]|$)'
+  t="${t//[\"\'\\]/}"
+  case "$t" in *'$'*|*'`'*|*GIT_*=*) return 0 ;; esac
+  [[ "$t" =~ $re ]]
+}
+
+# Does the command hold a push no reading finds as one: inside a trap, whose text the shell runs
+# later, or behind a subcommand of git written with a brace? What was found into MT__PUSH_FRONT.
+mt__push_hidden() {  # $1 = command
+  local rc i end seg re='(^|[[:space:];&|(])trap[[:space:]]'
+  MT__PUSH_FRONT=""
+  case "$1" in *trap*push*|*git*'{'*) ;; *) return 1 ;; esac
+  ps__read "$1"; rc=$?
+  if [ "$rc" -ne 1 ]; then
+    i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
+    while [ "$i" -lt "$end" ]; do
+      case "${PS__R_CMD[$i]}" in
+        trap[[:space:]]*push*) MT__PUSH_FRONT="the push written inside a trap, which the shell runs later, after whatever else the command does" ;;
+      esac
+      case "${PS__R_TOOL[$i]}" in
+        git$'\x1d'*'{'*$'\x1d'*$'\x1d'*) seg="${PS__R_TOOL[$i]#git$'\x1d'}"
+          case "${seg%%$'\x1d'*}" in *'{'*) MT__PUSH_FRONT="a subcommand of git written with a brace, which the shell fills in as it runs" ;; esac ;;
+      esac
+      [ -z "$MT__PUSH_FRONT" ] || return 0
+      i=$((i + 1))
+    done
+    return 1
+  fi
+  if [[ "$1" =~ $re ]]; then MT__PUSH_FRONT="the push written inside a trap, which the shell runs later, after whatever else the command does"; return 0; fi
+  re='(^|[[:space:];&|(])git[[:space:]]+\{'
+  if [[ "$1" =~ $re ]]; then MT__PUSH_FRONT="a subcommand of git written with a brace, which the shell fills in as it runs"; return 0; fi
+  return 1
+}
+
+# Does the command name the repository its git commands run in by a way no gate follows: git's
+# --git-dir or --work-tree on a push, GIT_DIR or GIT_WORK_TREE set anywhere in it, or a pushd? The
+# reading of a cd and of git -C (ps_repo_dir) knows none of them, so the push would be judged
+# against the session's repository. MT__PUSH_ELSE names the first found.
+MT__PUSH_ELSE=""
+mt__push_elsewhere() {  # $1 = command
+  local rc i end seg cut first
+  MT__PUSH_ELSE=""
+  case "$1" in *--git-dir*|*--work-tree*|*GIT_DIR*|*GIT_WORK_TREE*|*pushd*) ;; *) return 1 ;; esac
+  ps__read "$1"; rc=$?
+  if [ "$rc" -ne 1 ]; then
+    i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
+    while [ "$i" -lt "$end" ]; do
+      case $'\n'"${PS__R_ASSIGNS[$i]}" in
+        *$'\n'GIT_DIR=*) MT__PUSH_ELSE=GIT_DIR ;;
+        *$'\n'GIT_WORK_TREE=*) MT__PUSH_ELSE=GIT_WORK_TREE ;;
+      esac
+      case "${PS__R_CMD[$i]}" in
+        pushd|pushd[[:space:]]*) MT__PUSH_ELSE=pushd ;;
+        export[[:space:]]*GIT_DIR=*|declare[[:space:]]*GIT_DIR=*|typeset[[:space:]]*GIT_DIR=*) MT__PUSH_ELSE=GIT_DIR ;;
+        export[[:space:]]*GIT_WORK_TREE=*|declare[[:space:]]*GIT_WORK_TREE=*|typeset[[:space:]]*GIT_WORK_TREE=*) MT__PUSH_ELSE=GIT_WORK_TREE ;;
+        *--git-dir*) if ps_runs_at git "$i" push; then MT__PUSH_ELSE=--git-dir; fi ;;
+        *--work-tree*) if ps_runs_at git "$i" push; then MT__PUSH_ELSE=--work-tree; fi ;;
+      esac
+      [ -z "$MT__PUSH_ELSE" ] || return 0
+      i=$((i + 1))
+    done
+    return 1
+  fi
+  cut="$(ps__crude_cut "$1")"
+  while IFS= read -r seg; do
+    read -r first _ <<MTCRUDE
+$seg
+MTCRUDE
+    case "$seg" in
+      *GIT_DIR=*) MT__PUSH_ELSE=GIT_DIR ;;
+      *GIT_WORK_TREE=*) MT__PUSH_ELSE=GIT_WORK_TREE ;;
+      *--git-dir*) MT__PUSH_ELSE=--git-dir ;;
+      *--work-tree*) MT__PUSH_ELSE=--work-tree ;;
+    esac
+    case "${first#[(\{]}" in pushd) MT__PUSH_ELSE=pushd ;; esac
+    [ -z "$MT__PUSH_ELSE" ] || return 0
+  done <<MTEOF
+$cut
+MTEOF
+  return 1
+}
+
+# The remote's default branch the pushes of a command are judged against, as a remote tracking
+# ref: origin's (ps__default_ref), or where the repository has no origin, that of its one remote,
+# or of the remote the command's first push names. What a remote records as its default, then a
+# main or a master it holds.
+mt__push_default_ref() {  # $1 = the repository directory, $2 = command
+  local dir="$1" def remotes remote="" rc i end seg cut c
+  def="$(cd "$dir" 2>/dev/null && ps__default_ref)" && [ -n "$def" ] && { printf '%s' "$def"; return 0; }
+  remotes="$(git -C "$dir" remote 2>/dev/null)" || return 1
+  [ -n "$remotes" ] || return 1
+  case "$remotes" in
+    *$'\n'*)
+      ps__read "$2"; rc=$?
+      if [ "$rc" -ne 1 ]; then
+        i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
+        while [ "$i" -lt "$end" ]; do
+          if ps_runs_at git "$i" push; then ps__push_words; remote="$PS__PW_REMOTE"; break; fi
+          i=$((i + 1))
+        done
+      else
+        cut="$(ps__crude_cut "$2")"
+        while IFS= read -r seg; do
+          case "$seg" in *push*) if ps_runs_git "$seg" push; then ps__push_words; remote="$PS__PW_REMOTE"; break; fi ;; esac
+        done <<MTEOF
+$cut
+MTEOF
+      fi
+      case $'\n'"$remotes"$'\n' in *$'\n'"$remote"$'\n'*) ;; *) return 1 ;; esac ;;
+    *) remote="$remotes" ;;
+  esac
+  [ -n "$remote" ] || return 1
+  def="$(git -C "$dir" symbolic-ref --quiet "refs/remotes/$remote/HEAD" 2>/dev/null)"
+  if [ -n "$def" ]; then printf '%s' "${def#refs/remotes/}"; return 0; fi
+  for c in "$remote/main" "$remote/master"; do
+    if git -C "$dir" rev-parse --verify --quiet "refs/remotes/$c" >/dev/null 2>&1; then printf '%s' "$c"; return 0; fi
+  done
+  return 1
+}
+
+# The push read as written, then with each name the command sets to plain text filled in, every
+# combination in turn as the variable route fills curl's words (mt__fill_word), and with a program
+# or a subcommand that is still a variable taken for git and for push. The filled readings are the
+# strict ones (MT__PUSH_STRICT): a refspec that still holds a variable or a substitution there is
+# one nothing can fill in, and is refused where it may name the default branch.
+MT__PUSH_STRICT=0; MT__PUSH_EXACT=0; MT__PUSH_CAND=""
+# 1 while a script file's commands are read (mt__script_pushes), 0 for the command itself.
+MT__PUSH_SCRIPT=0
+mt__push_route() {  # $1 = command
+  local rc i end seg cut next all
+  [ -n "$MT_SESSION_DIR" ] || return 1
+  case "$1" in *push*) ;; *) return 1 ;; esac
+  # Held by name from here, never as an argument, which bash 3.2 copies for every function called:
+  # one is called below for each command of a long script.
+  all="$1"; set --
+  MT__PUSH_STRICT=0
+  mt__push_route_read "$all" && return 0
+  case "$all" in *'$'*|*'`'*) ;; *) return 1 ;; esac
+  MT__HV_NAMES=(); MT__HV_VALS=(); MT__HV_AT=(); MT__HV_HOT=""
+  ps__read "$all"; rc=$?
+  if [ "$rc" -ne 1 ]; then
+    i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
+    while [ "$i" -lt "$end" ]; do mt__hv_gather_at "$i"; i=$((i + 1)); done
+  else
+    cut="$(ps__crude_cut "$all")"
+    while IFS= read -r seg; do mt__crude_set "$seg"; done <<MTEOF
+$cut
+MTEOF
+  fi
+  MT__CH_NAMES=(); MT__CH_PICK=(); MT__CH_COUNT=(); MT__FILL_RUNS=0
+  MT__PUSH_STRICT=1
+  while :; do
+    mt__fill_word "$all"
+    mt__push_as_git "$MT__FILLED"
+    if mt__push_route_read "$MT__PUSH_CAND"; then MT__PUSH_STRICT=0; return 0; fi
+    [ "${#MT__CH_NAMES[@]}" -gt 0 ] || break
+    next=0; mt__fillings_next || next=$?
+    case "$next" in
+      1) break ;;
+      2) mt__route_push_unread "" "words built from variables this command sets in more combinations than are read"
+         MT__PUSH_STRICT=0; return 0 ;;
+    esac
+  done
+  MT__PUSH_STRICT=0
+  return 1
+}
+
+# A command with each program that is still a variable in front of the word push taken for git, and
+# each subcommand of git that is still a variable taken for push, into MT__PUSH_CAND: what the
+# variable holds is not known, and git push is the reading that refuses more.
+mt__push_as_git() {  # $1 = a command, the names it sets already filled in
+  local text="$1" n=0 m rep
+  local re1='(^|[;&|(]|[[:space:]])"?\$\{?[A-Za-z_][A-Za-z0-9_]*\}?"?[[:space:]]+push([[:space:]]|$)'
+  local re2='(^|[;&|(]|[[:space:]])git[[:space:]]+"?\$\{?[A-Za-z_][A-Za-z0-9_]*\}?"?([[:space:]]|$)'
+  while [ "$n" -lt 8 ] && [[ "$text" =~ $re1 ]]; do
+    m="${BASH_REMATCH[0]}"; rep="${BASH_REMATCH[1]}git push${BASH_REMATCH[2]}"
+    text=${text/"$m"/$rep}; n=$((n + 1))
+  done
+  while [ "$n" -lt 16 ] && [[ "$text" =~ $re2 ]]; do
+    m="${BASH_REMATCH[0]}"; rep="${BASH_REMATCH[1]}git push${BASH_REMATCH[2]}"
+    text=${text/"$m"/$rep}; n=$((n + 1))
+  done
+  MT__PUSH_CAND="$text"
+}
+
+mt__push_route_read() {  # $1 = command
+  local dir rd rc i end seg loop_input short front="" kind=""
+  # The command is held by name from here and no longer as an argument: bash 3.2 copies a
+  # function's arguments for every function it calls, and the walk below calls several for each
+  # command of a long script. mt__push_fronted reads it by this name.
+  local MT__PUSH_WHOLE="$1"; set --
+  if mt__push_hidden "$MT__PUSH_WHOLE"; then
+    mt__route_push_unread "" "$MT__PUSH_FRONT" "Run the push as a command of its own, written out, as git push origin <branch>."
+    return 0
+  fi
+  ps_is_git_push "$MT__PUSH_WHOLE" || return 1
+  if mt__push_elsewhere "$MT__PUSH_WHOLE"; then
+    mt__route_push_unread "" "its repository named by $MT__PUSH_ELSE, which no gate follows" "Name the repository with git -C <path> push, or with cd <path> in front of the push."
+    return 0
+  fi
+  # A script's commands that name a push are read in one start before ps_repo_dir asks about each
+  # in a subshell that keeps nothing, where a long script cost a start for each of them.
+  [ "$MT__PUSH_SCRIPT" = 0 ] || ps_read_pushes_ahead "$MT__PUSH_WHOLE"
+  dir="$(ps_repo_dir "$MT__PUSH_WHOLE" "$MT_SESSION_DIR" 2>/dev/null)"; rd=$?
+  # 2 is ps_repo_dir naming no repository for a push that names one: a cd or a git -C to a folder
+  # that is a variable or a substitution, is not there or is no repository, or pushes in more than
+  # one repository. Judged in the session's repository, or not at all, that push would pass
+  # unread. In a script the answer is about the whole file, so the push written where it can be
+  # read is not placed either, and the script is refused whole (mt__script_pushes).
+  if [ "$rd" -eq 2 ]; then
+    if [ "$MT__PUSH_SCRIPT" = 0 ]; then
+      mt__route_push_unread "" "its repository named by a cd or a git -C that cannot be read before the command runs (a folder that is a variable or a substitution, is not there yet, or is no repository), or with pushes in more than one repository" "Run the push as a command of its own with its folder written out, as git -C <path> push origin <branch>, one repository to a command."
+    else
+      mt__route_push_unread "" "a folder that cannot be read before the script runs (a push of it stands behind a cd or a git -C to a folder that is a variable or a substitution, is not there yet, or is no repository, or it pushes in more than one repository), so no push of the script can be placed" "Run each push the script makes as a command of its own with its folder written out, as git -C <path> push origin <branch>, one repository to a command."
+    fi
+    return 0
+  fi
+  { [ "$rd" -eq 0 ] && [ -n "$dir" ]; } || return 1
+  ps__read "$MT__PUSH_WHOLE" || :
+  MT__PUSH_DEF="$(mt__push_default_ref "$dir" "$MT__PUSH_WHOLE")" || return 1
+  [ -n "$MT__PUSH_DEF" ] || return 1
+  MT__PUSH_CUR="$(git -C "$dir" symbolic-ref --quiet --short HEAD 2>/dev/null)" || MT__PUSH_CUR=""
+  MT__PUSH_FETCHED=0
+  # A script's push has in front of it what stands beside the script in the command that runs it.
+  short="${MT__PUSH_DEF#*/}"; MT__PUSH_AHEAD="$MT__PUSH_BESIDE"; MT__PUSH_AHEAD_KIND="${MT__PUSH_BESIDE:+other}"
+  ps__read "$MT__PUSH_WHOLE"; rc=$?
+  if [ "$rc" -ne 1 ]; then
+    # Each command in the order the shell reaches it: a push that can reach the default branch is
+    # refused for the first command in front of it that is not of the harmless set, and otherwise
+    # judged by the checkout. ps_runs_at leaves the subcommand a record does run.
+    i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT])); MT__PUSH_EXACT=1
+    while [ "$i" -lt "$end" ]; do
+      if ps_runs_at git "$i" push; then
+        mt__push_fronted "${PS__R_TEXT[$i]}" "$short" "$i" && return 0
+        mt__push_lands "$dir" && return 0
+        [ -n "$MT__PUSH_AHEAD" ] || { MT__PUSH_AHEAD="another git push"; MT__PUSH_AHEAD_KIND=other; }
+      else
+        mt__push_passed "${PS__R_TEXT[$i]}"
+        [ "$PS_RUN_SUB" != fetch ] || MT__PUSH_FETCHED=1
+      fi
+      i=$((i + 1))
+    done
+    return 1
+  fi
+  MT__PUSH_EXACT=0
+  loop_input="$(ps__crude_cut "$MT__PUSH_WHOLE")" || true
+  while IFS= read -r seg; do
+    case "$seg" in
+      *push*) if ps_runs_git "$seg" push; then
+          mt__push_fronted "$seg" "$short" && return 0
+          mt__push_lands "$dir" && return 0
+          [ -n "$MT__PUSH_AHEAD" ] || { MT__PUSH_AHEAD="another git push"; MT__PUSH_AHEAD_KIND=other; }
+          continue
+        fi ;;
+    esac
+    mt__push_passed "$seg"
+    case "$seg" in *fetch*) if ps_runs_git "$seg" fetch; then MT__PUSH_FETCHED=1; fi ;; esac
+  done <<LOOP_INPUT
+$loop_input
+LOOP_INPUT
+  return 1
+}
+
+# Does a ref as written name the default branch's own commits: the branch here or on the remote,
+# or a commit behind either?
+mt__push_own() {  # $1 = a ref as written
+  local r="${1%%[~^]*}" short="${MT__PUSH_DEF#*/}"
+  case "$r" in
+    "$short"|"refs/heads/$short"|"heads/$short"|"$MT__PUSH_DEF"|"refs/remotes/$MT__PUSH_DEF"|"remotes/$MT__PUSH_DEF") return 0 ;;
+    HEAD|@|'@{u}'|'@{upstream}') [ "$MT__PUSH_CUR" = "$short" ] ;;
+    *) return 1 ;;
+  esac
+}
+
+# The judge mt__push_route_read hands each push to: 0 with the route set for the first refspec
+# that lands another branch on the default branch, or that may and cannot be read, 1 when none does.
+mt__push_lands() {  # $1 = the repository directory
+  local dir="$1" a src dst short="${MT__PUSH_DEF#*/}" sent ref name chain=""
+  local -a specs=()
+  PS__SOURCE=""
+  ps__push_words
+  [ "$PS__PW_DRY" = 1 ] && return 1
+  [ "$PS__PW_DEL" = 1 ] && return 1
+  specs=(${PS__PW_SPECS[@]+"${PS__PW_SPECS[@]}"})
+  # A push that names nothing sends the branch checked out to its own name, and one that sends
+  # every branch sends the default branch to its own. A push of tags alone sends no branch, where
+  # its options are sure (ps__push_words); where they are not it is read as naming nothing.
+  if [ "${#specs[@]}" -eq 0 ]; then
+    case "$PS__PW_WIDE" in
+      --all|--branches|--mirror) specs=("$short") ;;
+      --tags) [ "$PS__PW_SURE" = 1 ] && return 1
+        specs=(HEAD) ;;
+      *) specs=(HEAD) ;;
+    esac
+  fi
+  # ps__push_words cuts a word at the first ), } or ; for the crude cut's sake, which takes the end
+  # off a ref written with braces (feature^{commit}:main). Where the reader gave the words whole,
+  # each such word is read as a refspec as well, whole.
+  if [ "$MT__PUSH_EXACT" = 1 ]; then
+    for a in ${PS_RUN_ARGS[@]+"${PS_RUN_ARGS[@]}"}; do
+      case "$a" in -*|*'$('*|*'`'*) ;; *[\)\}\;]*) specs+=("$a") ;; esac
+    done
+  fi
+  for a in "${specs[@]}"; do
+    src="${a#+}"
+    case "$src" in *:*) dst="${src#*:}"; src="${src%%:*}" ;; *) dst="$src" ;; esac
+    # The crude cut leaves a word's quotes on it.
+    case "$src" in \"*\") src="${src#\"}"; src="${src%\"}" ;; esac
+    case "$dst" in \"*\") dst="${dst#\"}"; dst="${dst%\"}" ;; esac
+    [ -n "$src" ] || continue
+    # With every name the command sets filled in, a destination that is still a variable or a
+    # substitution, other than one that names the branch checked out, may be the default branch.
+    if [ "$MT__PUSH_STRICT" = 1 ] && ! ps__names_head "$dst"; then
+      case "$dst" in *'$'*|*'`'*)
+        mt__route_push_unread "$short" "a refspec written as a variable or a substitution nothing here can fill in ($a)"
+        PS__SOURCE="unread $a"; return 0 ;;
+      esac
+    fi
+    # HEAD is the branch checked out, which nothing in front of this push can have changed
+    # (mt__push_fronted).
+    if ps__names_head "$dst"; then dst="$MT__PUSH_CUR"; fi
+    dst="${dst#refs/heads/}"; dst="${dst#heads/}"
+    [ "$dst" = "$short" ] || continue
+    ps__short_ref "$src"
+    # A substitution that only names the commit checked out is HEAD.
+    case "$src" in '$(git rev-parse HEAD)'|'$(git rev-parse --verify HEAD)'|'$(git rev-parse @)'|'`git rev-parse HEAD`') src=HEAD ;; esac
+    if [ "$MT__PUSH_STRICT" = 1 ] && ! ps__names_head "$src"; then
+      case "$src" in *'$'*|*'`'*)
+        mt__route_push_unread "$short" "a refspec whose source is a variable or a substitution nothing here can fill in ($a)"
+        PS__SOURCE="unread $a"; return 0 ;;
+      esac
+    fi
+    if ps__names_head "$src"; then
+      sent="$(git -C "$dir" rev-parse --verify --quiet "HEAD^{commit}" 2>/dev/null)" || sent=""
+      name="$MT__PUSH_CUR"
+    else
+      sent="$(git -C "$dir" rev-parse --verify --quiet "$src^{commit}" 2>/dev/null)" || sent=""
+      name="$PS__SHORT"
+    fi
+    # A source that is no commit here is ps_unread_push_source's to refuse, unless a fetch in front
+    # of the push may make it.
+    if [ -z "$sent" ]; then
+      [ "$MT__PUSH_FETCHED" = 1 ] || continue
+      mt__route_push_unknown "$short" "a fetch, which can make the name $src, which is no commit here yet"
+      PS__SOURCE="unknown $src"; return 0
+    fi
+    # Nothing the remote's default branch lacks: the push lands nothing, unless a fetch before it
+    # may bring one of the remote's other branches forward.
+    if git -C "$dir" merge-base --is-ancestor "$sent" "$MT__PUSH_DEF" 2>/dev/null; then
+      if [ "$MT__PUSH_FETCHED" = 1 ] && ! mt__push_own "$src" && git -C "$dir" rev-parse --verify --quiet "refs/remotes/${src#refs/remotes/}" >/dev/null 2>&1; then
+        mt__route_push_unknown "$short" "a fetch, which can move what $src holds here"
+        PS__SOURCE="unknown $src"; return 0
+      fi
+      continue
+    fi
+    if [ "$name" != "$short" ]; then
+      if [ -n "$name" ]; then mt__route_push "$short" "the commits of the branch $name"
+      else mt__route_push "$short" "the commits of a checkout that is on no branch"; fi
+      PS__SOURCE="lands ${name:-HEAD}"; return 0
+    fi
+    # The default branch's own commits here, followed through first parents: a branch whose tip is
+    # one of them may only stand there, so a local one is passed over.
+    chain="$(git -C "$dir" rev-list --first-parent "$MT__PUSH_DEF..$sent" 2>/dev/null)" || chain=""
+    while IFS= read -r ref; do
+      [ -n "$ref" ] || continue
+      name="${ref#refs/remotes/}"
+      case "$ref" in
+        "refs/heads/$short"|refs/remotes/*/HEAD) continue ;;
+        refs/remotes/*) [ "${name#*/}" != "$short" ] || continue ;;
+      esac
+      case "$ref" in
+        refs/heads/*)
+          case $'\n'"$chain"$'\n' in *$'\n'"$(git -C "$dir" rev-parse --verify --quiet "$ref^{commit}" 2>/dev/null)"$'\n'*) continue ;; esac
+          name="${ref#refs/heads/}" ;;
+        *) name="${ref#refs/remotes/}" ;;
+      esac
+      mt__route_push "$short" "the commits of the branch $name, which $short holds here and the remote's $short does not"
+      PS__SOURCE="lands $name"; return 0
+    done <<MTEOF
+$(git -C "$dir" for-each-ref --format='%(refname)' --merged "$sent" --no-merged "$MT__PUSH_DEF" refs/heads refs/remotes 2>/dev/null)
+MTEOF
+  done
   return 1
 }
 
@@ -763,7 +3866,7 @@ mt_merge_targets() {  # $1 = command, $2 = session cwd, $3 = "where" to add a fo
   recs="$(ps__action_records "$cmd" mt_runs_merge)"; rc=$?
   [ "$rc" -eq 2 ] && return 2
   [ "$rc" -eq 0 ] || return 1
-  while IFS= read -r -d $'\x1e' rec; do hits+=("$rec"); done <<< "$recs"
+  while IFS= read -r -d $'\x1e' rec; do hits[${#hits[@]}]="$rec"; done <<< "$recs"
   [ "${#hits[@]}" -gt 1 ] || return 1
   for rec in "${hits[@]}"; do
     where="$(mt__merge_dir "${rec%%$'\x1f'*}" "$d")"
@@ -841,7 +3944,7 @@ mt__selector_input() {  # $1 = command
   if ps__read "$1" || [ "$?" -eq 3 ]; then
     i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
     while [ "$i" -lt "$end" ]; do
-      seg="${PS__R_CMD[$i]}"; seg="${seg//$'\n'/ }"
+      mt__flat "${PS__R_CMD[$i]}"; seg="$MT__FLAT"
       if ps_runs_at gh "$i" pr merge; then printf '%s\n' "$seg"; return 0; fi
       [ "$PS_RUN_SUB" = api ] && printf '%s\n' "$seg"
       i=$((i + 1))
@@ -857,13 +3960,62 @@ MTSEOF
   return 0
 }
 
+# The folder the command's gh api calls read a file's name from, into MT__DOC_DIR: the session's,
+# or the one the cds before a call moved its shell to, taken from the session's when it is not
+# written whole. Empty when two calls stand in different folders, when a cd names no folder that
+# is there, or when nothing could read the command: a name not written whole is then one nothing
+# here can place, and the selector refuses the call for it.
+MT__DOC_DIR=""
+mt__doc_dir() {  # $1 = command
+  local i end d one="" seen=0
+  MT__DOC_DIR=""
+  ps__read "$1" || [ "$?" -eq 3 ] || return 0
+  i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
+  while [ "$i" -lt "$end" ]; do
+    ps_runs_at gh "$i" api || :
+    if [ "$PS_RUN_SUB" = api ]; then
+      d="${PS__R_DIR[$i]}"
+      case "$d" in
+        "") d="$MT_SESSION_DIR" ;;
+        "~") d="$HOME" ;;
+        "~/"*) d="$HOME/${d#"~/"}" ;;
+        /*) ;;
+        *) d="$MT_SESSION_DIR/$d" ;;
+      esac
+      [ -d "$d" ] || return 0
+      if [ "$seen" -eq 1 ] && [ "$d" != "$one" ]; then return 0; fi
+      one="$d"; seen=1
+    fi
+    i=$((i + 1))
+  done
+  MT__DOC_DIR="$one"
+}
+
 # The selector's one line, read into MT_SEL_REPO, MT_SEL_PR, MT_SEL_ROUTE, MT_SEL_NODE, MT_SEL_PIN,
 # MT_SEL_WHY and MT_SEL_DETAIL (lib/merge-selector.py's header says what each holds). Split by
 # parameter expansion, never `IFS=$'\t' read`, which collapses the empty fields a tab separates.
+#
+# A selector that finished printed its one line, six tabs in it even when the command runs no
+# merge, and exited 0. One that ended any other way did not read the command, and its silence is
+# not the answer that nothing merges: the route is then untold with the why `stopped`, which this
+# function sets and the selector never prints, and MT_SEL_DETAIL says how the run ended. A reader
+# that is not installed is left as it was, since the gates refuse that by name (mt_reader_missing).
 mt__read_selector() {  # $1 = command
-  local sel k
+  local sel k files="" rc tab=$'\t' tabs
   local -a f=()
-  sel="$(mt__merge_selector "$(mt__selector_input "$1")")"
+  # A document file is read only for a command that names no merge: one that does was refused
+  # before any file was read, and reading its file must let through nothing refused without it.
+  MT__DOC_DIR=""
+  if ! mt__might_merge "$1" && mt__gh_may_send_document "$1"; then files=1; mt__doc_dir "$1"; fi
+  rc=0
+  sel="$(mt__merge_selector "$(mt__selector_input "$1")" "$files" "$MT__DOC_DIR")" || rc=$?
+  tabs="${sel//[!$tab]/}"
+  if { [ "$rc" -ne 0 ] || [ "${#tabs}" -ne 6 ]; } && ! mt_reader_missing; then
+    MT_SEL_REPO=""; MT_SEL_PR=""; MT_SEL_ROUTE=untold; MT_SEL_NODE=""; MT_SEL_PIN=""; MT_SEL_WHY=stopped
+    if [ "$rc" -ne 0 ]; then MT_SEL_DETAIL="exit status $rc"
+    else MT_SEL_DETAIL="it ended with exit status 0 and printed no answer"; fi
+    return 0
+  fi
   for k in 1 2 3 4 5 6; do
     f+=("${sel%%$'\t'*}")
     case "$sel" in *$'\t'*) sel="${sel#*$'\t'}" ;; *) sel="" ;; esac
@@ -968,9 +4120,19 @@ mt__node_target() {  # $1 = node id
 # Despite its name it answers for gh pr merge too where the repository flag cannot be read (an -R
 # value gh refuses, or one with no value, claude-config#1186): read as naming no repository, that
 # merge would be judged as this folder's pull request, the same wrong reading as an API merge's.
+# And for a merge by a route no gate can judge (mt__unread_route, claude-config#3772), whose
+# sentence names the route and the merge to type in its place.
 mt_api_merge_untold() {  # $1 = command
   MT_API_WHY=""; MT_API_ROUTE=""; MT_API_PIN=""
-  mt__might_merge "$1" || return 1
+  # A merge by a route no gate can judge (a variable, curl or wget, a script file the command runs,
+  # a push that lands on the default branch, claude-config#3772) is untold whatever else the
+  # command runs: beside a merge the gates can name, it is the one that would land unread. Asked
+  # before the test for a merge's words, which a command that runs a script or pushes need not hold.
+  if mt__unread_route "$1"; then
+    MT_API_ROUTE=untold; MT_API_WHY="$MT_ROUTE_WHY"
+    return 0
+  fi
+  mt__gh_read_on "$1" || return 1
   ps__read "$1" || :
   mt__read_selector "$1"
   MT_API_ROUTE="$MT_SEL_ROUTE"; MT_API_PIN="$MT_SEL_PIN"
@@ -984,11 +4146,15 @@ mt_api_merge_untold() {  # $1 = command
   esac
   case "$MT_SEL_WHY" in
     doc) MT_API_WHY="this command sends GitHub a GraphQL document that is not written in the command (it comes from ${MT_SEL_DETAIL:---input}), so nothing here can read whether it merges a pull request, or which one. Write the query into the command with -f query='...', or merge with gh pr merge." ;;
+    filedoc) MT_API_WHY="this command sends GitHub a GraphQL document that is not written in the command, and what it sends merges a pull request ($MT_SEL_DETAIL). A merge gate judges a merge that is written in the command, so this one is refused whatever state its pull request is in. Write the mutation into the command with -f query='...', or merge with gh pr merge." ;;
+    nofile) MT_API_WHY="this command sends GitHub a GraphQL document that is not written in the command, and where it comes from could not be read here ($MT_SEL_DETAIL), so nothing here can say whether it merges a pull request. Name a file that is there to read, or write the query into the command with -f query='...'." ;;
     spread) MT_API_WHY="this command's GraphQL mutation runs its fields through a fragment, so nothing here can read whether it merges a pull request, or which one. Write the fields into the mutation itself, or merge with gh pr merge." ;;
     many) MT_API_WHY="this command's GraphQL mutation merges more than one pull request, and a merge gate judges one pull request per command, so the merges after the first would land with no gate having read their checks, their lessons review or their changelog record. Run each merge as a command of its own." ;;
     noid) MT_API_WHY="this command merges a pull request through the GitHub API ($MT_SEL_DETAIL), but the pull request id it names cannot be read here: it is neither written in the mutation nor passed with -f. Write the id into the mutation or pass it with -f, or merge with gh pr merge." ;;
     endpoint) MT_API_WHY="this command merges a pull request through the GitHub API, but which repository its endpoint names ($MT_SEL_DETAIL) cannot be read here. Name it as repos/<owner>/<name>/pulls/<number>/merge, or merge with gh pr merge." ;;
+    address) MT_API_WHY="this command sends the GitHub API a call that may merge a pull request, to an address nothing here can place: gh would request $MT_SEL_DETAIL, which is neither GitHub's GraphQL address written as gh itself writes it (graphql, /graphql or https://api.github.com/graphql, on github.com) nor a pull request's merge endpoint written plainly (repos/<owner>/<name>/pulls/<number>/merge). What stands at an address in other capitals, with an escape, a backslash, a trailing slash, a dot segment, punctuation after the word or a placeholder in it, or on another host, was never measured, so no gate can say whether this merges a pull request, or which one. Write the address one of those ways, or merge with gh pr merge." ;;
     repo) MT_API_WHY="this command names the repository to merge in as \"$MT_SEL_DETAIL\" (with -R or --repo), which is not a repository gh can read: gh takes owner/name, with a host in front for GitHub Enterprise, and refuses to run anything else. So no gate can tell which pull request it merges, and judging this folder's pull request in its place would judge the wrong one. Name the repository as owner/name." ;;
+    stopped) MT_API_WHY="this command could not be read: the reader of the merge a command runs ($MT_SELECTOR) stopped before it answered ($MT_SEL_DETAIL), so nothing here can say whether this command merges a pull request, or which one. A reader that stopped is not a command that merges nothing. Run the command again. If the reader stops again, write the merge as gh pr merge <number> --repo <owner>/<name> in a command of its own, or reinstall the hooks with claude-sync pull." ;;
     norepo) MT_API_WHY="this command gives -R or --repo no value, so which repository it merges in cannot be read here, and gh refuses to run it. Name the repository as owner/name after the flag, or leave the flag out to merge in this folder's repository." ;;
     *) MT_API_WHY="this command merges a pull request through the GitHub API in a way nothing here can read. Merge with gh pr merge instead." ;;
   esac
@@ -1026,8 +4192,8 @@ mt_api_merge_untold() {  # $1 = command
 # IT NEEDS python3 and lib/merge-selector.py, and mt_reader_missing below is how a gate says so.
 # See that comment before reaching for a fallback reader.
 MT_SELECTOR="$_MT_LIB/merge-selector.py"
-mt__merge_selector() {  # $1 = command
-  MT_CMD="$1" python3 "$MT_SELECTOR" 2>/dev/null
+mt__merge_selector() {  # $1 = command, $2 = 1 to read a document gh api takes from a file, $3 = the folder its name is read from
+  MT_CMD="$1" MT_DOC_FILES="${2:-}" MT_DOC_DIR="${3:-}" python3 "$MT_SELECTOR" 2>/dev/null
 }
 
 # The repository the merge NAMES, as owner/name; empty when it names none (claude-config#463,
@@ -1249,722 +4415,6 @@ LOOP_INPUT
   MT_REVIEW_WHY="this merge names $named, but $where. The lessons review reads the pull request's branch from a checkout of its repository, and no checkout of $named is known on this Mac: none of the folders the lessons review has recorded working in, and none directly inside $d, is one. Run the same command from a checkout of $named (cd into it first, or clone it). Override, explained to Dan first: SKIP_PR_REVIEW=1 <the same command>."
   MT_REVIEW_DIR=""
   return 1
-}
-
-# owner/name from the git remote of the CURRENT directory.
-#
-# The identity comes from the remote, not from gh, because a check whose two
-# sides come from one lookup can only confirm that lookup is self-consistent,
-# never that it is correct (L70).
-mt_remote_slug() {
-  git config --get remote.origin.url 2>/dev/null \
-    | sed -E 's#^git@github\.com:##; s#^https://github\.com/##; s#\.git$##'
-}
-
-# An answer is usable when it is non-empty AND names the repo the remote names.
-# With no parseable remote there is nothing to compare against, so the identity
-# half is skipped rather than failing every repo that has no GitHub origin.
-mt_usable_answer() {  # $1 = json, $2 = remote slug
-  [ -n "$1" ] || return 1
-  [ -n "$2" ] || return 0
-  local url; url=$(printf '%s' "$1" | jq -r '.url // ""' 2>/dev/null)
-  [ -n "$url" ] || return 0
-  # GitHub names are case insensitive, and a slug typed with --repo keeps whatever case it was
-  # typed in while gh answers with the canonical one, so both sides are compared in lower case.
-  url=$(printf '%s' "$url" | tr '[:upper:]' '[:lower:]')
-  case "$url" in
-    "https://github.com/$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')/pull/"*) return 0 ;;
-    *) return 1 ;;
-  esac
-}
-
-# The pull request's fields, as JSON, or empty.
-#
-# The account gh has ACTIVE cannot necessarily see this repo. Dan runs concurrent
-# sessions under different GitHub accounts, and a repo owned by one 404s under
-# the other: gh then returns nothing, which is indistinguishable from a pull
-# request that does not exist. Measured 2026-08-30 on nursedexapp/nursedex, where
-# it blocked every merge.
-#
-# So: try the active account, then each other logged-in account, scoping the
-# token PER CALL. Never `gh auth switch`, which changes the shared keyring's
-# active account and would break whatever other session is using it.
-#
-# Answers with an ENVELOPE rather than the bare view, and with a global:
-#
-#   {"found":true,"view":{...}}
-#   {"found":false,"wrongRepo":"https://github.com/someone/else/pull/7"}
-#
-# because callers read this through a command substitution, which runs it in a
-# subshell, so anything it assigns to a variable is discarded on the way out. The
-# first version set a global here and the caller always saw it empty: an answer
-# about the WRONG repo was reported as gh having said nothing at all, which is a
-# different fault with a different remedy (L11). Its own test caught that.
-#
-# wrongRepo lets a caller tell "gh said nothing" from "gh answered about
-# something else" and refuse each in its own words.
-#
-# And "gh said nothing" is itself two causes (claude-config#463). notFound is true
-# when every attempt was answered with gh's own not found (no such pull request,
-# no such repository, a 404): the pull request is not there to judge. An answer that
-# proves the account could see the repository ends the walk there (#1173). Anything
-# else, a network or auth failure, leaves notFound false and puts gh's first
-# line in `error`, because that is "could not confirm", a different fault with a
-# different remedy (L11). A found answer carries `account`, empty for the active
-# one, so a caller that must ask GitHub more about the same repository asks as
-# the account that could see it.
-#
-# $4 is the repository the merge names with --repo, passed to gh the same way,
-# so the question is about the repository the merge is about.
-mt_pr_view() {  # $1 = pr number or empty, $2 = --json field list, $3 = remote slug, $4 = --repo value or empty
-  local pr="$1" fields="$2" slug="$3" repo="${4:-}" answer account token wrong="" errf err
-  local notfound=0 other="" other_account=""
-  local -a args=(pr view)
-  [ -n "$pr" ] && args+=("$pr")
-  [ -n "$repo" ] && args+=(--repo "$repo")
-  args+=(--json "$fields")
-  errf=$(mktemp "${TMPDIR:-/tmp}/mt-pr-view.XXXXXX" 2>/dev/null) || errf=""
-
-  # The empty first entry is the ACTIVE account, asked with no token of our own. The other
-  # accounts are listed only once it has failed (claude-config#1014): `gh auth status` checks every
-  # logged in account's token with a request of its own, and merge-when-ready.sh reads the pull
-  # request every minute, so listing them up front spent those requests on every look for nothing.
-  # The second entry stands for that list, read when the loop reaches it, which only a failed
-  # answer from the active account lets it do (a usable one returns from inside the loop).
-  # Walked by index and only ever appended to, never sliced, so no expansion of an empty array is
-  # reached under set -u on macOS bash 3.2 (L486).
-  local -a queue=("" "@others")
-  local qi=0
-  while [ "$qi" -lt "${#queue[@]}" ]; do
-    account="${queue[$qi]}"; qi=$((qi + 1))
-    if [ "$account" = "@others" ]; then
-      # shellcheck disable=SC2207
-      queue+=($(gh auth status 2>/dev/null | grep -oE 'account [A-Za-z0-9_.-]+' | awk '{print $2}' | sort -u))
-      continue
-    fi
-    if [ -z "$account" ]; then
-      answer=$(gh "${args[@]}" 2>"${errf:-/dev/null}")
-    else
-      token=$(gh auth token -u "$account" 2>/dev/null) || continue
-      [ -n "$token" ] || continue
-      answer=$(GH_TOKEN="$token" gh "${args[@]}" 2>"${errf:-/dev/null}")
-    fi
-    if mt_usable_answer "$answer" "$slug"; then
-      [ -n "$errf" ] && rm -f "$errf"
-      printf '%s' "$answer" | jq -c --arg account "$account" '{found: true, view: ., account: $account}'
-      return 0
-    fi
-    if [ -n "$answer" ]; then
-      [ -z "$wrong" ] && wrong=$(printf '%s' "$answer" | jq -r '.url // ""' 2>/dev/null)
-      continue
-    fi
-    err=""
-    [ -n "$errf" ] && err=$(awk 'NF { print; exit }' "$errf")
-    # Not found comes in two kinds (claude-config#1173). "no pull requests found" and "Could not
-    # resolve to a PullRequest" are answers GitHub gives only about a repository this account CAN
-    # see, and every account that can see a repository sees the same pull requests, so they are
-    # final: asking the others cost a token check per account and about 2 s per read (8 samples,
-    # 2026-10-13), on every lessons review started before its branch has a pull request. "Could not
-    # resolve to a Repository" and a 404 are what a repository only another account can see looks
-    # like, which is the case the walk exists for, so those go on to the next account.
-    case "$err" in
-      *"Could not resolve to a PullRequest"*|*"no pull requests found"*)
-        notfound=1; break ;;
-      *"Could not resolve to a Repository"*|*"HTTP 404"*)
-        notfound=1 ;;
-      *) [ -z "$other" ] && { other="${err:-gh printed nothing}"; other_account="$account"; } ;;
-    esac
-  done
-  [ -n "$errf" ] && rm -f "$errf"
-
-  # errorAccount is the account `error` came from, empty for the active one, so a reader told the sign
-  # in was refused can read that account's token again (claude-config#1615).
-  local nf=false
-  [ "$notfound" = 1 ] && [ -z "$other" ] && [ -z "$wrong" ] && nf=true
-  jq -nc --arg wrong "$wrong" --argjson nf "$nf" --arg error "$other" --arg ea "$other_account" \
-    '{found: false, wrongRepo: $wrong, notFound: $nf, error: $error, errorAccount: $ea}'
-  return 1
-}
-
-# Is this failed gh read worth asking again? Returns 0 when its error text names a
-# network fault (mt_gh_network_fault: a dial, a lookup, a handshake, a reset or a
-# connection cut short), a request GitHub took and did not answer in time, or
-# GitHub's own server failing (HTTP 5xx, GraphQL's "Something went wrong"), and 1
-# for everything else (claude-config#1061).
-#
-# It reads gh's error text because that is all gh gives: `gh api` and `gh pr view`
-# exit 1 for a 404 and for a dropped connection alike, and a transport fault has
-# no HTTP status at all. So this is the ONE place that reading happens (L35), and
-# it is an allow list: an answer GitHub actually gave (a 404, a 401, a pull
-# request that is not mergeable) and any error it does not recognise, an empty one
-# included, are believed the first time. Asking again cannot turn a refusal into a
-# yes, and retrying the unknown would hide a new fault behind a minute of waiting.
-# A rate limit answer is not transient here (asking again in seconds is what it forbids): it is read
-# by lib/gh-poll.sh's ghp_rate_limited, and a loop that follows that policy pauses for it instead
-# (claude-config#1482).
-mt_gh_transient() {  # $1 = the error text gh printed
-  local t
-  mt_gh_network_fault "${1:-}" && return 0
-  mt_gh_went_wrong "${1:-}" && return 0
-  t=$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]')
-  [ -n "$t" ] || return 1
-  case "$t" in
-    *"timed out"*|*"timeout awaiting"*|*"context deadline exceeded"*) return 0 ;;
-  esac
-  [[ "$t" =~ http\ 5[0-9][0-9] ]] && return 0
-  return 1
-}
-
-# GitHub's own "Something went wrong while executing your query": its GraphQL server failed to run the
-# request. A read with it is asked again (mt_gh_transient), and merge-when-ready.sh tries a merge that
-# met it again after reading it back (claude-config#2289), so both recognise it here, in one place (L370).
-mt_gh_went_wrong() {  # $1 = the error text gh printed
-  case "$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]')" in
-    *"something went wrong while executing your query"*) return 0 ;;
-  esac
-  return 1
-}
-
-# A SIGN IN GITHUB REFUSED IS ITS OWN OUTCOME (claude-config#1615). On 2026-10-23, at load averages up
-# to 342, merge-when-ready.sh 1606 stopped three times on "HTTP 401: Requires authentication
-# (https://api.github.com/graphql)" while waiting its turn, and the same read a few seconds later
-# answered, with GH_TOKEN unset and gh auth status healthy. "Requires authentication" is what GitHub
-# answers a request that carried NO token (one it will not take is "Bad credentials", measured the
-# same day). gh reads its token from the macOS keyring on every run, through /usr/bin/security,
-# giving up after three seconds ("timeout while trying to get secret from keyring" is in gh 2.89's
-# own text) and then sending the request with no token, which was the first suspect. It is NOT
-# reproduced: 300 parallel token reads at a load average of 84, and 30 more at an ambient 325 the
-# same evening, all came back with a token inside half a second, so load alone does not cause it.
-# Still open: the keyring failing for another reason, or GitHub briefly answering 401 to good
-# requests. The token read made after each refusal (mt_signin_token_state) is what will tell the
-# two apart the next time it happens (L177).
-#
-# So that 401 is neither believed the first time, as mt_gh_transient's allow list believes every answer
-# GitHub gave, nor counted as a transport fault: it is asked again by mt_retry_read as MT_SIGNIN_RC,
-# each try a new gh run with a fresh keyring read, and a refusal that outlasts the tries is said as
-# GitHub refusing the sign in N times (mt_signin_said), distinctly from a pull request GitHub could not
-# show (L11). 6, because every code below it already means something to a reader or a caller:
-# 3 (merge-when-ready's compare: 404), 4 and 5 (pr-review.sh: a library or a tool missing), 5
-# (merge-when-ready: a rate limit).
-#
-# Only the no token answer counts. "Bad credentials" is a token GitHub looked at and refused, which
-# asking again in seconds does not change, and pr-review.sh's pull request read has believed it the
-# first time since claude-config#1161 (its test "a refusal is read once"), so it stays believed (L542).
-MT_SIGNIN_RC=6
-mt_gh_signin_refused() {  # $1 = the error text gh printed
-  local t
-  t=$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]')
-  case "$t" in
-    *"bad credentials"*) return 1 ;;
-    *"requires authentication"*) return 0 ;;
-  esac
-  return 1
-}
-
-# THE NETWORK TO GITHUB FAILING IS ITS OWN OUTCOME (claude-config#1675, #1735). On 2026-10-24
-# merge-when-ready.sh stopped #1640 at 41m 36s with "could not read pull request #1640 ... (error
-# connecting to api.github.com). Nothing was merged." and no retry line, and another builder's run
-# stopped the same way. "error connecting to <host>" is what gh prints, with no HTTP status, when it
-# could not reach the host at all (gh 2.89 carries the text, followed by "check your internet
-# connection or https://githubstatus.com"; in gh's source it answers a failed name lookup), and it
-# names none of mt_gh_transient's transport words, so it was believed the first time, as if GitHub
-# had answered. GitHub never saw the request, so asking again is safe: mt_retry_read asks it again as
-# MT_CONNECT_RC, through the same injected sleep, counting each in MT_CONNECT_FAILS, and one that
-# outlasts the tries is said as this Mac not connecting to GitHub (mt_connect_said), never as a pull
-# request GitHub could not show or a sign in it refused (L11). 7, because 2 to 6 already mean
-# something to a reader or a caller (see MT_SIGNIN_RC). Kept apart from mt_gh_transient, whose 2 its
-# callers say as GitHub not answering in time: there the request went out, here it never left.
-#
-# EVERY NETWORK FAILURE, NOT ONE WORDING (claude-config#1735). On 2026-10-25, with #1675 installed, the
-# helper stopped #1732 at once on "Post \"https://api.github.com/graphql\": dial tcp 140.82.113.6:443:
-# connect: can't assign requested address", and the same shape had stopped three earlier reads: this Mac had
-# no local port left to connect from, so the request never left, but only "error connecting to" was
-# known here, and none of the transport words matched, so it was believed. So every network failure gh
-# passes through from Go's network library is read HERE, in one list (L35), and split by what it
-# measured (L11), in MT_CONNECT_PHASE:
-#   unreached  no request reached GitHub: "error connecting to", any "dial tcp" failure (a refused,
-#              unreachable or timed out connect, a name lookup, no local port to connect from), a
-#              name lookup or route that failed, a TLS handshake that did not finish, or a request
-#              cancelled while still waiting for its connection;
-#   dropped    a connection was made and failed before GitHub's answer arrived: a reset, a read or
-#              write on it that timed out or broke, or an answer cut off (EOF).
-# Measured shapes, every network failure in the helper output this Mac still kept on 2026-10-25 (task
-# outputs and session transcripts): the dial failure above (four stops: #958 twice, #1003, #1732),
-# "error connecting to api.github.com" (three stops: #888, #1640, #1643), "net/http: TLS handshake
-# timeout" (one stop, #1043) and "read tcp ...: read: connection reset by peer" (one stop, #1047, and
-# one retry), the last two retried as transient until now. The
-# transport words mt_gh_transient carried since #1061 all moved here, so a failure it retried before is
-# still retried, now said as what it is. A request GitHub took and did not answer in time (headers it
-# never sent, "context deadline exceeded") and GitHub's own 5xx stay transient, said as GitHub not
-# answering: there the request reached it.
-MT_CONNECT_RC=7
-mt_gh_network_fault() {  # $1 = the error text gh printed; sets MT_CONNECT_PHASE
-  local t
-  t=$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]')
-  [ -n "$t" ] || return 1
-  case $'\n'"$t" in
-    *$'\n'"error connecting to "*|*"dial tcp"*|*"dial udp"*|*"no such host"*|*"temporary failure in name resolution"*|\
-    *"network is unreachable"*|*"no route to host"*|*"can't assign requested address"*|*"connection refused"*|\
-    *"tls handshake"*|*"while waiting for connection"*)
-      MT_CONNECT_PHASE=unreached; return 0 ;;
-    *"read tcp"*|*"write tcp"*|*"connection reset"*|*"broken pipe"*|*"i/o timeout"*|*'": eof'*|*"unexpected eof"*)
-      MT_CONNECT_PHASE=dropped; return 0 ;;
-  esac
-  return 1
-}
-
-# How a failed gh read is asked again, the one reading every merge time reader returns through (L35):
-# MT_CONNECT_RC when the network to GitHub failed (mt_gh_network_fault, #1675, #1735), with
-# MT_CONNECT_PHASE saying how; 2 transient (mt_gh_transient: GitHub took the request and failed to
-# answer it); MT_SIGNIN_RC when GitHub refused the sign in; 1 for everything else, which is believed.
-# $2 is the account that was asked (empty for the active one), kept in MT_SIGNIN_ACCOUNT for the
-# token read mt_retry_read makes after a refused sign in. The network is read first since #1735, so a
-# transport fault the transient list used to answer for is now said as the connection it was.
-mt_gh_read_class() {  # $1 = the error text gh printed, $2 = account or empty
-  if mt_gh_network_fault "$1"; then
-    MT_CONNECT_ERR=$(printf '%s\n' "$1" | awk 'NF && !got { print; got = 1 }' | cut -c1-300)
-    return "$MT_CONNECT_RC"
-  fi
-  mt_gh_transient "$1" && return 2
-  if mt_gh_signin_refused "$1"; then
-    MT_SIGNIN_ACCOUNT="${2:-}"; MT_SIGNIN_KIND=refused
-    MT_SIGNIN_ERR=$(printf '%s\n' "$1" | awk 'NF && !got { print; got = 1 }' | cut -c1-300)
-    return "$MT_SIGNIN_RC"
-  fi
-  return 1
-}
-
-# Whether gh reads a token for the account $1 (empty for the active one) right now, as present or
-# empty in MT_SIGNIN_TOKEN. The token itself is never printed or kept (L691): only whether it was there.
-mt_signin_token_state() {  # $1 = account or empty
-  local tok
-  if [ -n "${1:-}" ]; then tok=$(gh auth token -u "$1" 2>/dev/null); else tok=$(gh auth token 2>/dev/null); fi
-  if [ -n "$tok" ]; then MT_SIGNIN_TOKEN=present; else MT_SIGNIN_TOKEN=empty; fi
-  tok=""
-}
-
-# The sentence for a read whose sign in was refused on every try, from what mt_retry_read counted. $1,
-# when given, is what was being read; $2 the last error, else MT_SIGNIN_ERR, the one the reader saw.
-# A refusal GitHub gave (MT_SIGNIN_REFUSALS) and a token gh could not read, so GitHub was never asked
-# (MT_SIGNIN_NOTOKENS), are counted and said apart (L11).
-mt_signin_said() {  # $1 = what was being read or empty, $2 = the last error or empty
-  local n="${MT_SIGNIN_REFUSALS:-0}" m="${MT_SIGNIN_NOTOKENS:-0}" what="${1:-}" err="${2:-${MT_SIGNIN_ERR:-}}" lead=""
-  mt__times() { if [ "$1" = 1 ]; then printf '1 time'; else printf '%s times' "$1"; fi; }
-  [ "$n" -gt 0 ] && lead="GitHub refused the sign in $(mt__times "$n")"
-  [ "$m" -gt 0 ] && lead="${lead:+$lead, and }gh read no token to sign in with $(mt__times "$m")"
-  [ -n "$lead" ] || lead="GitHub refused the sign in"
-  printf '%s%s%s; a token read straight after each came back %s. That is gh sending no token, or one GitHub would not take, not GitHub being unable to show it: check gh auth status, then run the same command again' \
-    "$lead" "${what:+ reading $what}" "${err:+ ($err)}" "${MT_SIGNIN_SEEN:-unread}"
-  # What this Mac has recorded across runs (claude-config#1626), unless the run already said it.
-  [ -n "${MT_SIGNIN_TREND:-}" ] && [ -z "${MT_SIGNIN_TREND_SAID:-}" ] && printf '. %s' "$MT_SIGNIN_TREND"
-  [ -n "${MT_SIGNIN_RECORD_NOTE:-}" ] && [ -z "${MT_SIGNIN_RECORD_NOTE_SAID:-}" ] && printf '. %s' "$MT_SIGNIN_RECORD_NOTE"
-  return 0
-}
-
-# The sentence for a read the network to GitHub failed on every try (claude-config#1675, #1735), from
-# what mt_retry_read counted. $1, when given, is what was being read; $2 the last error, else
-# MT_CONNECT_ERR, the one the reader saw. It claims only what each error measured (L11): a try that
-# never reached GitHub (MT_CONNECT_UNREACHED) is said as gh not connecting, one whose connection failed
-# before the answer arrived (MT_CONNECT_DROPPED) as the connection lost, each with its own count, and
-# neither as GitHub refusing the read or being unable to show it.
-mt_connect_said() {  # $1 = what was being read or empty, $2 = the last error or empty
-  local n="${MT_CONNECT_FAILS:-0}" u="${MT_CONNECT_UNREACHED:-}" d="${MT_CONNECT_DROPPED:-}"
-  local what="${1:-}" err="${2:-${MT_CONNECT_ERR:-}}" lead="" tail
-  mt__ctimes() { if [ "$1" = 1 ]; then printf '1 time'; else printf '%s times' "$1"; fi; }
-  case "$n" in ''|*[!0-9]*) n=0 ;; esac
-  case "$u" in ''|*[!0-9]*) u=0 ;; esac
-  case "$d" in ''|*[!0-9]*) d=0 ;; esac
-  # Counts that do not add up to the total were not kept by mt_retry_read for this read (a caller that
-  # set only the total, or another read's left over): the total is read by the last error's phase.
-  if [ $((u + d)) -ne "$n" ]; then
-    if [ "${MT_CONNECT_PHASE:-unreached}" = dropped ]; then u=0; d="$n"; else u="$n"; d=0; fi
-  fi
-  [ "$u" -gt 0 ] && lead="could not connect to GitHub $(mt__ctimes "$u")"
-  [ "$d" -gt 0 ] && lead="${lead:+$lead, and }lost the connection to GitHub $(mt__ctimes "$d")"
-  [ -n "$lead" ] || lead="could not connect to GitHub $(mt__ctimes "$n")"
-  if [ "$d" -gt 0 ] && [ "$u" -gt 0 ]; then
-    tail="gh could not reach it from this Mac, or the connection failed before its answer arrived, so GitHub never answered. That is the network between this Mac and GitHub failing"
-  elif [ "$d" -gt 0 ]; then
-    tail="the connection from this Mac failed before GitHub's answer arrived, so GitHub never answered. That is the network between this Mac and GitHub failing"
-  else
-    tail="gh could not reach it from this Mac, so GitHub never answered. That is this Mac's connection or name lookup failing"
-  fi
-  printf "%s%s%s: %s, not GitHub refusing the read or being unable to show it: check the connection, then run the same command again" \
-    "$lead" "${what:+ reading $what}" "${err:+ ($err)}" "$tail"
-}
-
-# The sentence for a read that ended in a refused sign in or a failed network, from the code it ended
-# with ($1), what was being read ($2) and the last error ($3), for a caller that would otherwise say
-# GitHub refused or could not answer (claude-config#1728, L11). Prints mt_signin_said or
-# mt_connect_said and returns 0; returns 1, printing nothing, for any other code, so a caller's own
-# sentence follows. One place, so no gate can say one of the two and forget the other (L621).
-mt_unanswered_said() {  # $1 = the code the read ended with, $2 = what was being read, $3 = the last error
-  case "${1:-}" in
-    "$MT_SIGNIN_RC") mt_signin_said "${2:-}" "${3:-}" ;;
-    "$MT_CONNECT_RC") mt_connect_said "${2:-}" "${3:-}" ;;
-    *) return 1 ;;
-  esac
-}
-
-# REFUSED SIGN INS ARE COUNTED ACROSS RUNS (claude-config#1626). mt_retry_read asks a refused sign in
-# again within one run (#1615), and on its own that is an expected outcome nothing counts (L77): a Mac
-# whose keyring read now fails often looks the same as one where it failed once under load, until a
-# merge finally stops. So every refusal mt_retry_read sees, the one place they are all counted, is
-# written down in a ledger of this Mac's, one tab separated line each: the time (epoch), the Mac, the
-# session (CLAUDE_CODE_SESSION_ID kept to a file name's characters, as lib/gh-poll.sh keys it, or
-# no-session), the run (MT_SIGNIN_RUN, which merge-when-ready.sh sets for itself and the gates it
-# asks, else this process), what ran it (the script's file name), the outcome (refused: GitHub's 401;
-# notoken: gh read no token for the account, so GitHub was never asked) and what the token read
-# straight after came to (present or empty). That last column is the evidence #1615 could not
-# reproduce: empty after a refusal is the keyring, present is GitHub refusing a good request.
-#
-# Never the account, the repository, the pull request, gh's error or the token (L222), so it names
-# nothing private and lives with the other per Mac records, in
-# ${MT_SIGNIN_LEDGER_DIR:-~/.claude/state/gh-signin}/refusals.tsv, which claude-sync never carries.
-# Only appended, one short line per write (O_APPEND keeps a line that size whole when two runs write at
-# once), under a lock each writer waits for (one that cannot take it writes unlocked and says so),
-# and kept for 90 days, Dan's choice (claude-config#1670): a
-# write drops the lines older than that by writing the rest to a new file and moving it over the log,
-# never by editing it in place (mt__signin_trim). It grows only on a refusal, about 80 bytes each.
-#
-# Read back on every refusal: when the last MT_SIGNIN_WINDOW_SECONDS (86400, a day) hold
-# MT_SIGNIN_ALERT_AT (5) or more, MT_SIGNIN_TREND is the sentence saying so, which mt_signin_said
-# carries into every stop on a refused sign in and merge-when-ready.sh says as the retry is announced.
-# 5 is a setting, not a measurement, since nothing was counted before this: between a one off under
-# load (1 or 2) and 2026-10-23's evening (three runs stopping after 4 refusals each). It speaks only
-# when a new refusal arrives, so it stands down by itself once they stop (L695). The clock is
-# MT_SIGNIN_CLOCK, a command printing epoch seconds, a seam like the sleep (L524).
-mt__signin_ledger(){ printf '%s/refusals.tsv' "${MT_SIGNIN_LEDGER_DIR:-${CLAUDE_HOME:-$HOME/.claude}/state/gh-signin}"; }
-mt__signin_now(){
-  local t=""
-  [ -n "${MT_SIGNIN_CLOCK:-}" ] && t="$("$MT_SIGNIN_CLOCK" 2>/dev/null)"
-  case "$t" in ''|*[!0-9]*) date +%s 2>/dev/null ;; *) printf '%s' "$t" ;; esac
-}
-
-# Append one refusal ($1 refused or notoken, $2 present or empty) and set MT_SIGNIN_TREND. Sets
-# MT_SIGNIN_RECORD_NOTE, the sentence saying so, when the line could not be written; never changes
-# what the read returns (L95).
-mt_signin_record(){  # $1 = refused|notoken, $2 = present|empty
-  local ledger now host session run caller err
-  ledger="$(mt__signin_ledger)"
-  now="$(mt__signin_now)"
-  case "$now" in
-    ''|*[!0-9]*) MT_SIGNIN_RECORD_NOTE="This refusal could not be recorded in $ledger (the time could not be read), so the count of refused sign ins across runs (claude-config#1626) is missing it"; return 0 ;;
-  esac
-  # Which Mac, the one reading every hook makes (lib/this-mac.sh, claude-config#2561).
-  declare -F this_mac_name >/dev/null || . "$_MT_LIB/this-mac.sh" 2>/dev/null
-  host="$(this_mac_name 2>/dev/null)"; host="${host//[!A-Za-z0-9-]/_}"
-  # The session as the polling policy keys it, one reading of it (L370).
-  declare -F ghp_session_key >/dev/null || . "$_MT_LIB/gh-poll.sh" 2>/dev/null
-  session="$(ghp_session_key 2>/dev/null)"; session="${session:-unknown}"
-  run="${MT_SIGNIN_RUN:-$$}"; run="${run//[!A-Za-z0-9_.-]/_}"
-  caller="${0##*/}"; caller="${caller//[!A-Za-z0-9_.-]/_}"
-  # Every writer waits for the log's lock to append and trim (claude-config#1670), so a trim, which
-  # replaces the file, never drops a line another run appends under it. A lock that cannot be taken in
-  # time is written past, unlocked and untrimmed, rather than not writing the line at all, and said:
-  # that one line is not safe from a trim another run makes at the same moment.
-  local locked=0
-  if ! err="$(mkdir -p "${ledger%/*}" 2>&1)"; then
-    err="${err%%$'\n'*}"
-    MT_SIGNIN_RECORD_NOTE="This refusal could not be recorded in $ledger (${err:-its folder could not be made}), so the count of refused sign ins across runs (claude-config#1626) is missing it"
-    return 0
-  fi
-  mt__signin_lock "$ledger" && locked=1
-  err="$( { printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$now" "${host:-unknown}" "$session" "$run" "${caller:-unknown}" "$1" "$2" >> "$ledger"; } 2>&1 )" || {
-    err="${err%%$'\n'*}"
-    [ "$locked" = 1 ] && rmdir "$ledger.lock" 2>/dev/null
-    MT_SIGNIN_RECORD_NOTE="This refusal could not be recorded in $ledger (${err:-the write failed}), so the count of refused sign ins across runs (claude-config#1626) is missing it"
-    return 0
-  }
-  if [ "$locked" = 1 ]; then
-    mt__signin_trim "$ledger" "$now"
-    rmdir "$ledger.lock" 2>/dev/null
-  else
-    MT_SIGNIN_RECORD_NOTE="This refusal was written without the lock to $ledger, since the record could not take the lock ($ledger.lock) another run held, so a trim another run makes at the same moment may drop it, and lines older than 90 days were not dropped this time (claude-config#1670)"
-  fi
-  MT_SIGNIN_TREND="$(mt_signin_trend "$now")"
-  return 0
-}
-
-# NINETY DAYS ARE KEPT (claude-config#1670). Dan, 2026-10-24, choosing how long the log is kept:
-# "Keep 90 days". When the log is next written, every line whose time is older than 90 days before
-# the clock (MT_SIGNIN_CLOCK) is dropped; a line whose time is not a number is kept, since nothing
-# can say it is old (L50). The log is only appended, so it is never edited in place: the kept lines
-# are written to a new file beside it and moved over it, and only while the writer holds the lock
-# every writer takes, so no line appended meanwhile is lost with the old file. A log with nothing to
-# drop is not rewritten. A trim that fails leaves the log whole and says so. MT_SIGNIN_TRIM_PAUSE
-# names a command run between writing the kept lines and the move, a seam the suite uses to append
-# from a second run at exactly that moment. The 24 hour count (mt_signin_trend) is unaffected.
-MT_SIGNIN_KEEP_SECONDS=$((90 * 86400))
-mt__signin_trim(){  # $1 = ledger  $2 = now
-  local ledger="$1" cutoff=$(( $2 - MT_SIGNIN_KEEP_SECONDS )) trim=""
-  awk -F'\t' -v cutoff="$cutoff" '$1 ~ /^[0-9]+$/ && $1 + 0 < cutoff { found = 1; exit } END { exit !found }' "$ledger" 2>/dev/null || return 0
-  trim="$(mktemp "$ledger.trim.XXXXXX" 2>/dev/null)" \
-    && awk -F'\t' -v cutoff="$cutoff" '!($1 ~ /^[0-9]+$/ && $1 + 0 < cutoff)' "$ledger" > "$trim" 2>/dev/null \
-    && { [ -z "${MT_SIGNIN_TRIM_PAUSE:-}" ] || "$MT_SIGNIN_TRIM_PAUSE"; } \
-    && mv -f "$trim" "$ledger" 2>/dev/null \
-    || {
-      [ -n "$trim" ] && rm -f "$trim" 2>/dev/null
-      MT_SIGNIN_RECORD_NOTE="This refusal was recorded in $ledger, but its lines older than 90 days could not be dropped, so it is growing past what is kept (claude-config#1670)"
-    }
-  return 0
-}
-
-# The log's lock, a directory beside it, since mkdir makes it or fails at once and whole. Waited for
-# MT_SIGNIN_LOCK_TRIES times (100), sleeping 0.05 seconds between through MT_SIGNIN_LOCK_SLEEP (a
-# seam, L524), so about five seconds, where a run holds it for one append and at most one rewrite of
-# a small file. A lock over a minute old was left by a run killed while holding it, and is broken
-# rather than stopping every later record for good. Two runs breaking the same stale lock at once can
-# let one remove the lock the other has just taken: a window of a few instructions, open only after a
-# holder died, whose worst case is the race the lock exists for.
-mt__signin_lock(){  # $1 = ledger
-  local lock="$1.lock" k=0 tries="${MT_SIGNIN_LOCK_TRIES:-}"
-  tries="$(whole_above_zero "$tries")" || tries=100
-  while [ "$k" -lt "$tries" ]; do
-    mkdir "$lock" 2>/dev/null && return 0
-    if [ -n "$(find "$lock" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then
-      rmdir "$lock" 2>/dev/null
-    else
-      "${MT_SIGNIN_LOCK_SLEEP:-sleep}" 0.05 2>/dev/null
-    fi
-    k=$((k + 1))
-  done
-  return 1
-}
-
-# The sentence for the refusals recorded in the last day, or nothing when they are under the
-# threshold. $1 is now, else the clock. A line whose time is not a number is not counted (L50).
-mt_signin_trend(){  # [$1 = now]
-  local now="${1:-}" at="${MT_SIGNIN_ALERT_AT:-}" win="${MT_SIGNIN_WINDOW_SECONDS:-}" ledger
-  case "$now" in ''|*[!0-9]*) now="$(mt__signin_now)" ;; esac
-  at="$(whole_above_zero "$at")" || at=5
-  win="$(whole_above_zero "$win")" || win=86400
-  ledger="$(mt__signin_ledger)"
-  [ -f "$ledger" ] || return 0
-  awk -F'\t' -v since="$((now - win))" -v hours="$(( (win + 1799) / 3600 ))" -v at="$at" -v path="$ledger" '
-    NF == 7 && $1 ~ /^[0-9]+$/ && $1 + 0 > since {
-      n++; if ($6 == "notoken") t++; else r++
-      if ($7 == "empty") e++; else if ($7 == "present") p++
-      key = $3 SUBSEP $4; if (!(key in runs)) { runs[key] = 1; m++ }
-    }
-    END {
-      if (n < at) exit
-      printf "Across runs, this Mac has recorded %d failed GitHub sign ins in the last %d hours (%d refused by GitHub, %d with no token gh could read), in %d %s, at or past the %d that means gh'"'"'s sign in is failing often rather than once under load; the token read straight after came back empty %d %s and present %d %s. The record is %s (claude-config#1626)", \
-        n, hours, r + 0, t + 0, m, (m == 1 ? "run" : "runs"), at, e + 0, (e == 1 ? "time" : "times"), p + 0, (p == 1 ? "time" : "times"), path
-    }' "$ledger" 2>/dev/null
-  return 0
-}
-
-# The read budget for a merge gate (claude-config#1615). A gate run by the harness is killed at its
-# timeout and says nothing, which for a PreToolUse gate can read as an allow, so it keeps a budget well
-# inside that timeout (#1081). merge-when-ready.sh asks the same gates itself, under no harness timeout,
-# and on 2026-10-23, at a load average of 342, a 15 second budget was spent before
-# require-verification-run.sh could read areas.json, twice, so it names a longer one in MT_GATE_READ_BUDGET_SECONDS. A budget only bounds
-# how long a read is asked again; a read that never answers refuses either way. $1 is the gate's own
-# setting (a test seam), which wins; $2 the gate's default.
-mt_gate_read_budget() {  # $1 = the gate's own setting or empty, $2 = its default
-  case "${1:-}" in ''|*[!0-9]*) ;; *) printf '%s' "$1"; return 0 ;; esac
-  case "${MT_GATE_READ_BUDGET_SECONDS:-}" in ''|*[!0-9]*) ;; *) printf '%s' "$MT_GATE_READ_BUDGET_SECONDS"; return 0 ;; esac
-  printf '%s' "$2"
-}
-
-# Run a reader, and run it again while it answers 2 (a transient failure, mt_gh_transient),
-# MT_SIGNIN_RC (GitHub refused the sign in, mt_gh_read_class) or MT_CONNECT_RC (the network to GitHub
-# failed, counted in MT_CONNECT_FAILS and, by MT_CONNECT_PHASE, in MT_CONNECT_UNREACHED or
-# MT_CONNECT_DROPPED, claude-config#1675, #1735), up to
-# $1 tries in all with $2 seconds between them (both the caller's settings, not measured), slept
-# through the command $3 so a test never waits on a clock (L524). A reader returns 0 (answered), 1 (GitHub answered no, or failed in a way nobody
-# recognised: believed the first time, since asking again cannot turn a refusal into a yes), 2,
-# MT_SIGNIN_RC or MT_CONNECT_RC. It
-# is called in this shell, never a subshell, so the globals it sets reach the caller.
-#
-# $4, when not empty, is a deadline in the shell's own SECONDS: a retry whose wait would end past it
-# is not made, and 2 comes back as if the tries had run out. A hook the harness kills for overrunning
-# its timeout says nothing at all, which for a PreToolUse gate can read as an allow, so a gate gives
-# its retries a budget well inside its timeout (#1081). $5, when not empty, is a function told the
-# try number and what the reader answered before each wait, for a caller that says what it is doing.
-#
-# A reader answering MT_SIGNIN_RC (GitHub refused the sign in, claude-config#1615) is asked again by
-# the same rule, through the same injected sleep (L524), and each refusal is followed by one token read
-# for the account asked (mt_signin_token_state), so what the keyring gave is recorded where the
-# refusal is: MT_SIGNIN_REFUSALS counts them and MT_SIGNIN_SEEN lists what each token read came to.
-# Tries spent, it returns the last outcome, so a refused sign in is never reported as an answer and
-# every caller's `-eq 0 ||` refusal holds exactly as before. That outcome is also kept in MT_RETRY_RC,
-# for a caller whose own code is not the read's (a probe of several paths, claude-config#1728).
-#
-# One implementation, shared by merge-when-ready.sh and block-red-merge.sh, which both learned it
-# (claude-config#1061, #1081): two copies of a retry rule drift in exactly the part that matters, which
-# errors are asked again (L370).
-mt_retry_read() {  # $1 = tries, $2 = wait seconds, $3 = sleep command, $4 = deadline or empty, $5 = announcer or empty, $6 = reader
-  local tries="$1" wait="$2" sleeper="$3" deadline="$4" announce="$5" reader="$6" try=1 rc
-  case "$tries" in ''|*[!0-9]*) tries=1 ;; esac
-  [ "$tries" -ge 1 ] || tries=1
-  case "$wait" in ''|*[!0-9]*) wait=0 ;; esac
-  MT_SIGNIN_REFUSALS=0; MT_SIGNIN_NOTOKENS=0; MT_SIGNIN_SEEN=""; MT_SIGNIN_TREND=""; MT_SIGNIN_RECORD_NOTE=""
-  MT_CONNECT_FAILS=0; MT_CONNECT_ERR=""; MT_CONNECT_UNREACHED=0; MT_CONNECT_DROPPED=0; MT_RETRY_RC=""
-  while :; do
-    MT_SIGNIN_ACCOUNT=""; MT_SIGNIN_KIND=""; MT_CONNECT_PHASE=""
-    "$reader"; rc=$?
-    if [ "$rc" -eq "$MT_CONNECT_RC" ]; then
-      # The network to GitHub failed, so GitHub never answered (claude-config#1675, #1735).
-      MT_CONNECT_FAILS=$((MT_CONNECT_FAILS + 1))
-      if [ "${MT_CONNECT_PHASE:-}" = dropped ]; then MT_CONNECT_DROPPED=$((MT_CONNECT_DROPPED + 1))
-      else MT_CONNECT_UNREACHED=$((MT_CONNECT_UNREACHED + 1)); fi
-    elif [ "$rc" -eq "$MT_SIGNIN_RC" ]; then
-      if [ "$MT_SIGNIN_KIND" = notoken ]; then MT_SIGNIN_NOTOKENS=$((MT_SIGNIN_NOTOKENS + 1))
-      else MT_SIGNIN_REFUSALS=$((MT_SIGNIN_REFUSALS + 1)); fi
-      mt_signin_token_state "${MT_SIGNIN_ACCOUNT:-}"
-      MT_SIGNIN_SEEN="${MT_SIGNIN_SEEN:+$MT_SIGNIN_SEEN, }$MT_SIGNIN_TOKEN"
-      # Counted across runs too (claude-config#1626, mt_signin_record).
-      if [ "$MT_SIGNIN_KIND" = notoken ]; then mt_signin_record notoken "$MT_SIGNIN_TOKEN"; else mt_signin_record refused "$MT_SIGNIN_TOKEN"; fi
-    elif [ "$rc" -ne 2 ]; then
-      MT_RETRY_RC="$rc"; return "$rc"
-    fi
-    MT_RETRY_RC="$rc"
-    [ "$try" -lt "$tries" ] || return "$rc"
-    if [ -n "$deadline" ] && [ $((SECONDS + wait)) -gt "$deadline" ]; then return "$rc"; fi
-    [ -n "$announce" ] && "$announce" "$try" "$rc"
-    "$sleeper" "$wait"
-    try=$((try + 1))
-  done
-}
-
-# How a reader classifies an mt_pr_view envelope ($1): 0 found, 2 a transient failure worth asking
-# again (gh's error names the transport or GitHub's server, and no account answered not found or
-# about another repository), MT_SIGNIN_RC when GitHub refused the sign in on the same terms
-# (claude-config#1615), 1 anything else. Sets MT_VIEW_ERR to gh's error, for the sentence a caller
-# stops with.
-mt_view_class() {  # $1 = the envelope mt_pr_view printed
-  local rc
-  MT_VIEW_ERR=""
-  [ "$(printf '%s' "$1" | jq -r '.found // false' 2>/dev/null)" = "true" ] && return 0
-  MT_VIEW_ERR="$(printf '%s' "$1" | jq -r '.error // ""' 2>/dev/null)"
-  [ "$(printf '%s' "$1" | jq -r '(.notFound // false) or ((.wrongRepo // "") != "")' 2>/dev/null)" != "true" ] || return 1
-  mt_gh_read_class "$MT_VIEW_ERR" "$(printf '%s' "$1" | jq -r '.errorAccount // ""' 2>/dev/null)"; rc=$?
-  return "$rc"
-}
-
-# The workflow runs GitHub has created for a commit and not yet finished (claude-config#1087).
-#
-# A pull request's check rollup lists the checks that have REGISTERED, and a workflow run can exist
-# for minutes before any of its jobs does: Slate's CI waits on a concurrency group, so on 2026-10-12
-# its run for ad9e1d83 was created at 22:24:52 and its jobs only at 22:26:05. In between, the only
-# check on the head was a fast one from another workflow, already green, so "every check that has
-# reported is green" read as "the head's CI is green", and Slate #3645 was merged eleven seconds
-# before its CI started (L98, L179). The run itself is the record that more is coming, and it names
-# no check, so nothing here knows any repository's check names.
-#
-# Sets MT_RUNS_PENDING to the unfinished runs' names, joined with ", " (empty when every run has
-# finished, or when there are none at all, which is what a repository without Actions answers),
-# MT_RUNS_FAILED to the runs that finished as a failure (see below), MT_RUNS_DONE to the names of the
-# runs that finished any other way (claude-config#3254), and MT_RUNS_ERR to what went wrong. Returns 0 when GitHub answered with a list it could read, 2 when
-# the read failed transiently, MT_SIGNIN_RC when GitHub refused the sign in (mt_gh_read_class), and 1
-# for anything else, including an answer that is not that list:
-# not knowing whether CI is still to come is not the same as knowing it is not (L42). Asked as
-# $3, the account that could see the pull request, when one is named.
-mt_unfinished_runs() {  # $1 = owner/name, $2 = commit sha, $3 = account or empty
-  local slug="$1" sha="$2" account="${3:-}" token="" errf out rc
-  MT_RUNS_PENDING=""; MT_RUNS_FAILED=""; MT_RUNS_DONE=""; MT_RUNS_ERR=""
-  if [ -z "$slug" ] || [ -z "$sha" ]; then MT_RUNS_ERR="no repository or commit to ask about"; return 1; fi
-  errf=$(mktemp "${TMPDIR:-/tmp}/mt-runs.XXXXXX" 2>/dev/null) || errf=/dev/null
-  if [ -n "$account" ]; then
-    token=$(gh auth token -u "$account" 2>/dev/null) || token=""
-  fi
-  if [ -n "$token" ]; then
-    out=$(GH_TOKEN="$token" gh api "repos/$slug/actions/runs?head_sha=$sha&per_page=100" --paginate 2>"$errf"); rc=$?
-  else
-    out=$(gh api "repos/$slug/actions/runs?head_sha=$sha&per_page=100" --paginate 2>"$errf"); rc=$?
-  fi
-  MT_RUNS_ERR=$(awk 'NF { print; exit }' "$errf" 2>/dev/null)
-  [ "$errf" != /dev/null ] && rm -f "$errf"
-  if [ "$rc" -ne 0 ]; then
-    MT_RUNS_ERR="${MT_RUNS_ERR:-gh exited $rc}"
-    mt_gh_read_class "$MT_RUNS_ERR" "$account"; return
-  fi
-  # --paginate prints one object per page, so the pages are slurped and every one must carry the list.
-  if [ "$(printf '%s' "$out" | jq -s 'length > 0 and all(.[]; (.workflow_runs | type) == "array")' 2>/dev/null)" != "true" ]; then
-    MT_RUNS_ERR="GitHub's answer was not a list of workflow runs: ${out:0:200}"
-    return 1
-  fi
-  MT_RUNS_PENDING=$(printf '%s' "$out" | jq -rs '[.[].workflow_runs[] | select((.status // "") != "completed") | "\(.name // "a workflow") (\(.status // "status unknown"))"] | unique | join(", ")' 2>/dev/null)
-  # The runs that finished as a failure, one per line as id, attempt and name, tab separated
-  # (claude-config#2537): merge-when-ready.sh reads them for a start that never began. Nothing here
-  # judges them, so block-red-merge.sh, which reads only MT_RUNS_PENDING, is unchanged by it.
-  MT_RUNS_FAILED=$(printf '%s' "$out" | jq -rs '.[].workflow_runs[] | select((.status // "") == "completed" and (.conclusion // "") == "failure" and (.id | type) == "number") | "\(.id)\t\(.run_attempt // 1)\t\(.name // "a workflow")"' 2>/dev/null)
-  # The names of the runs that finished any other way, joined with ", " (claude-config#3254):
-  # merge-when-ready.sh reads them to tell a head whose checks GitHub has not LISTED yet from one
-  # with no run at all. Like MT_RUNS_FAILED it judges nothing, and block-red-merge.sh never reads it.
-  MT_RUNS_DONE=$(printf '%s' "$out" | jq -rs '[.[].workflow_runs[] | select((.status // "") == "completed" and (.conclusion // "") != "failure") | (.name // "a workflow")] | unique | join(", ")' 2>/dev/null)
-  return 0
-}
-
-# Does a repository on GitHub hold this path? A reader in mt_retry_read's terms (claude-config#1096):
-# sets MT_REMOTE_STATE to present, absent or unknown and MT_REMOTE_ERR to the first line gh printed,
-# and returns 0 when GitHub answered (present or absent), 2 when the read failed transiently
-# (mt_gh_transient), MT_SIGNIN_RC when the sign in was refused or gh read no token (mt_api_read,
-# claude-config#1615), and 1 for any other failure. Every failure leaves MT_REMOTE_STATE unknown, which
-# is what a caller judges by (mt_pinned_tool_remote, block-red-merge.sh's workflows read), so a sign in
-# refused is never read as absent. Call it in this shell, never a subshell, so the
-# globals reach the caller.
-#
-# For a merge that names, with --repo, a repository other than the checkout it
-# runs in: the folder's own files say nothing about that repository, so what the
-# gate would read from disk (a merge tool, a workflow) has to be read from GitHub
-# instead (claude-config#463). Asked as the account that could see the pull
-# request. Only gh's own 404 is absent; any other failure is unknown, and a
-# caller must refuse on unknown rather than read it as absent (L42). It used to
-# print only those three words, so a dropped connection was an unknown nobody
-# could tell from a refusal, and the gate refused the merge on the first one
-# with nothing asked again (claude-config#1096).
-mt_remote_path() {  # $1 = owner/name, $2 = a repo relative path, $3 = account or empty for the active one
-  local rc
-  mt_api_read /dev/null "${3:-}" "repos/$1/contents/$2"; rc=$?
-  MT_REMOTE_ERR="$MT_READ_ERR"
-  case "$MT_READ_STATE" in
-    ok) MT_REMOTE_STATE="present" ;;
-    *) MT_REMOTE_STATE="$MT_READ_STATE" ;;
-  esac
-  return "$rc"
-}
-
-# One `gh api` read, as the account that could see the pull request, with what GitHub answered kept
-# in the file $1 (claude-config#1529). A reader in mt_retry_read's terms, and the rule mt_remote_path
-# has used since #1096, which now reads through it so the two cannot drift (L370): sets MT_READ_STATE
-# to ok, absent (gh's own 404) or unknown, and MT_READ_ERR to the first non blank line gh printed,
-# and returns 0 when GitHub answered (ok or absent), 2 when the read failed transiently
-# (mt_gh_transient), MT_SIGNIN_RC when GitHub refused the sign in or gh read no token for the account
-# (claude-config#1615), and 1 for any other failure, which a caller must refuse on rather than read as
-# absent (L42). $3 onward are gh api's own arguments, passed as given. Call it in this shell, never a
-# subshell, so the globals reach the caller.
-mt_api_read() {  # $1 = file for the answer (/dev/null to keep none), $2 = account or empty for the active one, $3.. = gh api arguments
-  local out="$1" account="${2:-}" token="" errf err rc
-  shift 2
-  MT_READ_STATE="unknown"; MT_READ_ERR=""
-  errf=$(mktemp "${TMPDIR:-/tmp}/mt-api-read.XXXXXX" 2>/dev/null) \
-    || { MT_READ_ERR="could not make a temporary file for gh's answer"; return 1; }
-  if [ -n "$account" ]; then
-    token=$(gh auth token -u "$account" 2>/dev/null) || token=""
-    # The account could see the pull request moments ago, so an empty token read here is the keyring
-    # read failing, asked again like a refused sign in, and said as gh having no token: GitHub was
-    # never asked (L11).
-    if [ -z "$token" ]; then
-      rm -f "$errf"; MT_READ_ERR="gh read no token for the account $account from the keyring"
-      MT_SIGNIN_ACCOUNT="$account"; MT_SIGNIN_ERR="$MT_READ_ERR"; MT_SIGNIN_KIND=notoken
-      return "$MT_SIGNIN_RC"
-    fi
-    GH_TOKEN="$token" gh api "$@" >"$out" 2>"$errf"; rc=$?
-  else
-    gh api "$@" >"$out" 2>"$errf"; rc=$?
-  fi
-  # Judged on everything gh printed, reported by its first line.
-  err=$(cat "$errf" 2>/dev/null); rm -f "$errf"
-  if [ "$rc" = 0 ]; then MT_READ_STATE="ok"; return 0; fi
-  MT_READ_ERR=$(printf '%s\n' "$err" | awk 'NF && !got { print; got = 1 }')
-  MT_READ_ERR="${MT_READ_ERR:-gh exited $rc}"
-  case "$err" in
-    *"HTTP 404"*) MT_READ_STATE="absent"; return 0 ;;
-  esac
-  mt_gh_read_class "$err" "$account"
 }
 
 # Where the gh invocation's OWN words are in the command, as "start end" character offsets (#382).

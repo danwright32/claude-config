@@ -997,6 +997,24 @@ ln -s "$holder" "$STATE/remove.lock"
 run --plan "$H/plan"
 check "while another live run holds the lock it exits 75" "$(eq "$RC" 75)"
 check "and removed nothing" "$(there "$H/w/l1")"
+# A holder this shell may not signal keeps its lock: a refused kill -0 does not show that the
+# process has gone (claude-config#3601). Pid 1 is running on every machine and belongs to another
+# account.
+if kill -0 1 2>/dev/null; then
+  echo "SUITE-PART-UNMEASURED a disk-remove lock held by a process this shell may not signal: this account may signal pid 1"
+else
+  rm -f "$STATE/remove.lock"; ln -s 1 "$STATE/remove.lock"
+  run --plan "$H/plan"
+  check "#3601 a lock whose holder may not be signalled is not taken over: it exits 75 and removes nothing" \
+    "$([ "$RC" -eq 75 ] && [ -e "$H/w/l1" ] && [ "$(readlink "$STATE/remove.lock" 2>/dev/null)" = 1 ] && echo ok || echo "exit $RC: $OUT_TEXT")"
+  check "#3601 and says whether that run is still running could not be told, never that it stopped" \
+    "$(has "$OUT_TEXT" "could not be told")"
+  check "#3601 and its step gives the ps that prints the whole command line, and what to look for in it" \
+    "$(has "$OUT_TEXT" "ps -ww -o command= -p 1  which prints the whole command line")"
+  check "#3601 and says an error or an empty answer from ps leaves the lock where it is" \
+    "$(has "$OUT_TEXT" "names no disk-remove, remove that file  since its holder has gone. If it prints an error or nothing, ps could not look")"
+  rm -f "$STATE/remove.lock"; ln -s "$holder" "$STATE/remove.lock"
+fi
 kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
 run --plan "$H/plan"
 check "a lock left by a run that is no longer alive is taken over" "$([ "$RC" -eq 0 ] && [ ! -e "$H/w/l1" ] && echo ok || echo "exit $RC: $OUT_TEXT")"

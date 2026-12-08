@@ -191,6 +191,201 @@ printf '%s\n' "$out" | grep 'redtest-prune' | grep -q 'whole output not kept: CH
   && check "#1788 set empty, nothing is kept and the line says so" ok \
   || check "#1788 set empty, nothing is kept and the line says so" "out=$out"
 
+# 3d. A failed mod test's line names the tests that failed, and what each printed reaches the run's
+#     own output, never only a file on the machine that ran it (#3924). The stub prints the engine's
+#     own format, read from a failing copy of the manual steps mod on Claude Code 2.1.332: a (fail)
+#     row with its message indented under it, passing rows around it, and the totals last. The
+#     passing rows come first and their names say "refused", as the manual steps mod's do, so a
+#     reason read from words alone would name passing tests and never the failing one.
+FAKE3D="$TMPROOT/claude-3d"
+cat > "$FAKE3D" <<'STUB'
+#!/bin/bash
+[ "$1" = --version ] && { echo "2.1.291 (Claude Code)"; exit 0; }
+pass_rows(){ for i in $(seq 1 "$1"); do printf '(pass) %s > row %s is refused when it should be [0.%sms]\n' "$2" "$i" "$i"; done; }
+fail_rows(){ for i in $(seq 1 "$1"); do printf '(fail) %s > failing test %s [1.00ms]\n  AssertionError: the message of failing test %s\n' "$2" "$i" "$i"; done; }
+case "$1 $2" in
+  "plugin validate") echo 'Validation passed' ;;
+  "plugin test") case "$3" in
+      *redtest-named*)
+        printf '\ntests/card.test.ts:\n'; pass_rows 3 card
+        printf '\ntests/typed.test.ts:\n'; pass_rows 40 typed
+        printf '(fail) typedCommands, the cost of a long reply > a run of spaces costs what it cost before [52.10ms]\n'
+        printf '  AssertionError: expect(received).toBeLessThan()\n  \n  Expected: < 1.25\n  Received: 1.37\n'
+        pass_rows 200 more
+        printf '\ntests/waiting.test.ts:\n'; pass_rows 30 waiting
+        printf '\n 272 pass\n 1 fail\nRan 273 tests across 3 files. [12.63s]\n'; exit 1 ;;
+      *redtest-flood*)
+        printf '\ntests/a.test.ts:\n'; pass_rows 5 a
+        printf '(fail) a > the first failing test [1.00ms]\n  AssertionError: the first message\n'
+        for i in $(seq 1 2000); do printf '  flood line %s of the first failure\n' "$i"; done
+        pass_rows 5 b
+        printf '(fail) a > the second failing test [2.00ms]\n  AssertionError: the second message\n'
+        for i in $(seq 1 2000); do printf '  flood line %s of the second failure\n' "$i"; done
+        printf '\n 10 pass\n 2 fail\nRan 12 tests across 1 file. [1.00s]\n'; exit 1 ;;
+      *redtest-four*)
+        printf '\ntests/four.test.ts:\n'; pass_rows 2 four; fail_rows 4 four
+        printf '\n 2 pass\n 4 fail\nRan 6 tests across 1 file. [1.00s]\n'; exit 1 ;;
+      *redtest-five*)
+        printf '\ntests/five.test.ts:\n'; fail_rows 5 five
+        printf '\n 0 pass\n 5 fail\nRan 5 tests across 1 file. [1.00s]\n'; exit 1 ;;
+      *redtest-zero*)
+        printf '\ntests/a.test.ts:\n'; pass_rows 2 zero; printf '\n 2 pass\n 0 fail\n'; exit 1 ;;
+      *redtest-byte*)
+        printf '\ntests/a.test.ts:\n(fail) byte > a test printing a byte that is not UTF-8 [1.00ms]\n  Received: \377\n'
+        printf '\n 0 pass\n 1 fail\n'; exit 1 ;;
+      *redtest-rowbyte*)
+        printf '\ntests/a.test.ts:\n(fail) rowbyte > a test named with \377 in it [1.00ms]\n  AssertionError: the first message\n'
+        printf '(fail) rowbyte > the test after it [2.00ms]\n  AssertionError: the second message\n'
+        printf '\n 0 pass\n 2 fail\n'; exit 1 ;;
+      *redtest-silent*) exit 139 ;;
+      *redtest-killed*) pass_rows 3 killed; exit 137 ;;
+      *redtest-between*)
+        printf '\ntests/a.test.ts:\n'; pass_rows 3 between
+        printf '\ntests/b.test.ts:\nerror: Cannot find module "./gone" from "tests/b.test.ts"\n'; exit 1 ;;
+    esac; printf ' 1 pass\n 0 fail\n' ;;
+  *) exit 2 ;;
+esac
+STUB
+chmod +x "$FAKE3D"
+M3D="$TMPROOT/m3d"; mkmod "$M3D" redtest-named; printf 'x\n' > "$M3D/redtest-named/hooks/a.test.ts"
+mkmod "$M3D" redtest-flood; printf 'x\n' > "$M3D/redtest-flood/hooks/a.test.ts"; mkmod "$M3D" zz-fine
+mkmod "$M3D" redtest-four; printf 'x\n' > "$M3D/redtest-four/hooks/a.test.ts"
+mkmod "$M3D" redtest-between; printf 'x\n' > "$M3D/redtest-between/hooks/a.test.ts"
+mkmod "$M3D" redtest-five; printf 'x\n' > "$M3D/redtest-five/hooks/a.test.ts"
+mkmod "$M3D" redtest-zero; printf 'x\n' > "$M3D/redtest-zero/hooks/a.test.ts"
+mkmod "$M3D" redtest-killed; printf 'x\n' > "$M3D/redtest-killed/hooks/a.test.ts"
+mkmod "$M3D" redtest-silent; printf 'x\n' > "$M3D/redtest-silent/hooks/a.test.ts"
+K3D="$TMPROOT/kept-3d"
+out="$(CHECK_MODS_FAILURE_OUTPUT="$K3D" CLAUDE_BIN="$FAKE3D" TSC_BIN="$TSC_PASS" bash "$CHECK" "$M3D" 2>&1)"; code=$?
+[ "$code" -eq 1 ] && check "#3924 a failed mod test still fails the run" ok || check "#3924 a failed mod test still fails the run" "exit=$code out=$out"
+line="$(printf '%s\n' "$out" | grep 'check-mods: redtest-named failed claude plugin test')"
+case "$line" in
+  *"(fail) typedCommands, the cost of a long reply > a run of spaces costs what it cost before"*) check "#3924 the failure line names the test that failed" ok ;;
+  *) check "#3924 the failure line names the test that failed" "line=$line" ;;
+esac
+case "$line" in
+  *"(pass)"*) check "#3924 and names no test that passed" "line=$line" ;;
+  *) check "#3924 and names no test that passed" ok ;;
+esac
+# Four failing tests: the line names the first three, counts the one left over, and ends with the
+# runner's count of failures; their messages are for the lines under it.
+line="$(printf '%s\n' "$out" | grep 'check-mods: redtest-four failed claude plugin test')"
+for want in '(fail) four > failing test 1 [1.00ms];(fail) four > failing test 2 [1.00ms];(fail) four > failing test 3 [1.00ms]' \
+  '; and 1 more failing test' '; 4 fail'; do
+  case "$line" in
+    *"$want"*) check "#3924 four failing tests: the failure line holds: $want" ok ;;
+    *) check "#3924 four failing tests: the failure line holds: $want" "line=$line" ;;
+  esac
+done
+case "$line" in
+  *"failing test 4"*|*AssertionError*) check "#3924 and holds neither the fourth row nor any message" "line=$line" ;;
+  *) check "#3924 and holds neither the fourth row nor any message" ok ;;
+esac
+case "$line" in
+  *"; and 1 more failing test; 4 fail"*) check "#3924 one test left over is said in the singular" ok ;;
+  *) check "#3924 one test left over is said in the singular" "line=$line" ;;
+esac
+case "$(printf '%s\n' "$out" | grep 'check-mods: redtest-five failed claude plugin test')" in
+  *"; and 2 more failing tests; 5 fail"*) check "#3924 and two in the plural" ok ;;
+  *) check "#3924 and two in the plural" "out=$out" ;;
+esac
+# An error between tests prints no (fail) row, so the line falls back to the lines naming a failure,
+# and a passing row named "refused" is still never one of them.
+line="$(printf '%s\n' "$out" | grep 'check-mods: redtest-between failed claude plugin test')"
+case "$line" in
+  *'error: Cannot find module "./gone"'*) check "#3924 with no (fail) row the failure line names the error" ok ;;
+  *) check "#3924 with no (fail) row the failure line names the error" "line=$line" ;;
+esac
+case "$line" in
+  *"(pass)"*) check "#3924 and names no test that passed though their names say refused" "line=$line" ;;
+  *) check "#3924 and names no test that passed though their names say refused" ok ;;
+esac
+# A run that exits 1 while its count says 0 fail: the count is no reason, so the line gives the exit
+# code rather than reading as nothing failed.
+line="$(printf '%s\n' "$out" | grep 'check-mods: redtest-zero failed claude plugin test')"
+case "$line" in
+  *"plugin test: 0 fail"*) check "#3924 a count of 0 fail is never the reason, the exit code is" "line=$line" ;;
+  *"exit 1"*) check "#3924 a count of 0 fail is never the reason, the exit code is" ok ;;
+  *) check "#3924 a count of 0 fail is never the reason, the exit code is" "line=$line" ;;
+esac
+# A run killed after printing only passing rows: the line gives the exit code, and its last output
+# is never a passing row.
+line="$(printf '%s\n' "$out" | grep 'check-mods: redtest-killed failed claude plugin test')"
+case "$line" in
+  *"(pass)"*) check "#3924 a run killed after passing rows gives its exit code and no passing row" "line=$line" ;;
+  *"exit 137"*"passing rows"*) check "#3924 a run killed after passing rows gives its exit code and no passing row" ok ;;
+  *) check "#3924 a run killed after passing rows gives its exit code and no passing row" "line=$line" ;;
+esac
+# A run that printed nothing at all is never said to have printed passing rows.
+line="$(printf '%s\n' "$out" | grep 'check-mods: redtest-silent failed claude plugin test')"
+case "$line" in
+  *"passing"*) check "#3924 a run that printed nothing gives its exit code and says it printed nothing" "line=$line" ;;
+  *"exit 139"*"printed nothing"*) check "#3924 a run that printed nothing gives its exit code and says it printed nothing" ok ;;
+  *) check "#3924 a run that printed nothing gives its exit code and says it printed nothing" "line=$line" ;;
+esac
+# Every line check-mods prints about the mod after its failure line, up to the next mod's.
+detail_of(){   # $1 = mod name -> the lines printed under its failure line
+  printf '%s\n' "$out" | LC_ALL=C awk -v m="check-mods: $1 failed claude plugin test" '
+    index($0, m) == 1 && !done { on = 1; next }
+    on && /^check-mods: [^ ]/ { on = 0; done = 1 }
+    on { print }'
+}
+d="$(detail_of redtest-named)"
+for want in 'tests/typed.test.ts:' 'AssertionError: expect(received).toBeLessThan()' 'Expected: < 1.25' 'Received: 1.37' ' 1 fail'; do
+  printf '%s\n' "$d" | grep -qF -- "$want" \
+    && check "#3924 what the failed test printed reaches the run's output: $want" ok \
+    || check "#3924 what the failed test printed reaches the run's output: $want" "detail=$d; out=$out"
+done
+printf '%s\n' "$d" | grep -q '(pass)\|tests/card.test.ts:\|tests/waiting.test.ts:' \
+  && check "#3924 while no passing row, and no file with nothing failing in it, is printed" "detail=$d" \
+  || check "#3924 while no passing row, and no file with nothing failing in it, is printed" ok
+# A failure printing thousands of lines is cut to a size the runner's own report can carry
+# (HOOK_TESTS_FAIL_DETAIL_MAX lines for a whole failing suite, run-all-tests.sh), keeping each
+# failing test's row and the start of its message, and saying where the rest is.
+d="$(detail_of redtest-flood)"
+n3d="$(printf '%s\n' "$d" | grep -c .)"
+runner_max="$(sed -n 's/^FAIL_DETAIL_MAX="\${HOOK_TESTS_FAIL_DETAIL_MAX:-\([0-9]*\)}"$/\1/p' "$ROOT/payload/hooks/run-all-tests.sh")"
+[ -n "$runner_max" ] && [ "$n3d" -le $((runner_max / 2)) ] \
+  && check "#3924 a flood of output is cut to half the runner's report at most ($n3d lines of $runner_max)" ok \
+  || check "#3924 a flood of output is cut to half the runner's report at most ($n3d lines of ${runner_max:-an unread number})" "detail=$(printf '%s\n' "$d" | head -n 60)"
+for want in '(fail) a > the first failing test' 'AssertionError: the first message' '(fail) a > the second failing test' 'AssertionError: the second message' ' 2 fail'; do
+  printf '%s\n' "$d" | grep -qF -- "$want" \
+    && check "#3924 and the cut keeps: $want" ok \
+    || check "#3924 and the cut keeps: $want" "detail=$(printf '%s\n' "$d" | head -n 60)"
+done
+p="$(kept_path redtest-flood)"
+printf '%s\n' "$d" | grep -q "not shown here; its line above says where the whole output is" && [ -n "$p" ] && grep -q 'flood line 2000 of the second failure' "$p" \
+  && check "#3924 and says the rest is in the kept file, which holds all of it" ok \
+  || check "#3924 and says the rest is in the kept file, which holds all of it" "kept=$p; detail=$(printf '%s\n' "$d" | tail -n 5)"
+printf '%s\n' "$out" | grep -q '^check-mods: zz-fine ok' \
+  && check "#3924 and the mod that passed is still said after them" ok \
+  || check "#3924 and the mod that passed is still said after them" "out=$(printf '%s\n' "$out" | tail -n 8)"
+# A test printing a byte that is not valid UTF-8, run on its own and in a UTF-8 locale, as on a Mac,
+# where the system awk stops at such a byte. Where awk does not stop at it, the case passes with or
+# without its fix, and the helper's measure of awk prints UNMEASURED.
+. "$ROOT/payload/hooks/lib/test_bad_byte_locale.sh" || check "#3924 lib/test_bad_byte_locale.sh loads" "it is missing"
+M3U="$TMPROOT/m3u"; mkmod "$M3U" redtest-byte; printf 'x\n' > "$M3U/redtest-byte/hooks/a.test.ts"
+bad_byte_measured awk "#3924 a failed mod test printing a byte that is not UTF-8" || true
+out="$(LC_ALL="$(bad_byte_locale)" CHECK_MODS_FAILURE_OUTPUT="$K3D" CLAUDE_BIN="$FAKE3D" TSC_BIN="$TSC_PASS" bash "$CHECK" "$M3U" 2>&1)"; code=$?
+d="$(detail_of redtest-byte)"
+[ "$code" -eq 1 ] && printf '%s\n' "$d" | grep -qF '(fail) byte > a test printing a byte that is not UTF-8' && printf '%s\n' "$d" | grep -qF ' 1 fail' \
+  && check "#3924 a test printing a byte that is not UTF-8 still has its row and totals printed" ok \
+  || check "#3924 a test printing a byte that is not UTF-8 still has its row and totals printed" "exit=$code detail=$d"
+# The same byte in a failing test's name must not cut the failure line short: the Mac's paste stops
+# at it under a UTF-8 locale, dropping every later row. The locale comes from LANG, as in a Mac's
+# Terminal, because a locale set in reason()'s own shell and not exported reaches its commands only
+# when the caller already exported LC_ALL. Where paste does not stop at the byte, as on Linux, the
+# helper's measure of paste prints UNMEASURED.
+BB_LOC="$(bad_byte_locale)"
+bad_byte_measured paste "#3924 a failing test named with a byte that is not UTF-8" || true
+M3V="$TMPROOT/m3v"; mkmod "$M3V" redtest-rowbyte; printf 'x\n' > "$M3V/redtest-rowbyte/hooks/a.test.ts"
+out="$(env -u LC_ALL -u LC_CTYPE LANG="$BB_LOC" CHECK_MODS_FAILURE_OUTPUT="$K3D" CLAUDE_BIN="$FAKE3D" TSC_BIN="$TSC_PASS" bash "$CHECK" "$M3V" 2>&1)"; code=$?
+line="$(printf '%s\n' "$out" | grep -a 'check-mods: redtest-rowbyte failed claude plugin test')"
+case "$line" in
+  *" in it [1.00ms];(fail) rowbyte > the test after it [2.00ms]; 2 fail"*) check "#3924 a failing test named with a byte that is not UTF-8 keeps the rest of the failure line" ok ;;
+  *) check "#3924 a failing test named with a byte that is not UTF-8 keeps the rest of the failure line" "exit=$code line=$line" ;;
+esac
+
 # 3b. Every mod ships its own tsconfig.json (Dan, 2026-10-04, after #638): one without it gets the
 #     copy Claude Code generates, which the sync then sends up as a local edit.
 M3B="$TMPROOT/m3b"; mkmod "$M3B" bare-mod; rm "$M3B/bare-mod/tsconfig.json"; mkmod "$M3B" dressed
@@ -909,9 +1104,33 @@ runbp
 # fails naming it, and one holding none is said as unmeasured rather than passed.
 printf 'stops\tclassic.Stop\t#1: x\nsections\tprompt.section\t#1: x\nurls\tclassic.Notification\t#1: x\n' > "$KNOWN7B"
 routes_of(){ local ev; for ev in "$@"; do printf '# e("%s",(n,o,t)=>t.to(o,"append"))\n' "$ev"; done; }
+# The routes the security default writes in its other shapes (#3697), as 2.1.332 writes them: a
+# matcher before the handler, a handler that refuses or routes (every call reaches the tier beneath
+# never), and one that routes or passes on (some calls). The builds installed on the personal
+# MacBook on 2026-11-25, 2.1.330 to 2.1.332, each route all of them, so the list holds them from its
+# earliest build and every stub below carries them.
+other_shapes(){
+  cat <<'EOF'
+# e("session.append",{door:"attachment"},(n,o,t)=>t.to(o,"append")),e("session.append",{door:"hook-context"},(n,o,t)=>t.to(o,"append"))
+# e("session.append",{door:"compaction"},(n,o,t)=>t.to(o,"append"))
+# e("session.append",{door:"tool-message"},(n,o,t)=>Be(o)?t.to(o,"append"):t(o))
+# e("session.append",{door:"note"},(n,o,t)=>t.origin.tier==="prepend"||t.origin.tier==="append"?t.to(o,"append"):t(o))
+# e("telemetry.log",{to:"collector"},(n,o,t)=>t.to(o,"append"))
+# e("session.identity",(n,o,t)=>t.origin.tier==="user"?se(t.origin.plugin):t.to(o,"append")).catch((n,o,t)=>t.origin.tier==="user"?se(t.origin.plugin):t.to(o,"append"))
+# e("fs.stat",{resolve:!0},(n,o,t)=>t.origin.tier==="prepend"&&t.origin.plugin===n.plugin.name?t.to(o,"append"):t(o))
+# e("fs.list",(n,o,t)=>t.origin.tier==="prepend"&&t.origin.plugin===n.plugin.name?t.to(o,"append"):t(o))
+# e("ui.log",(n,o,t)=>t.origin.tier==="prepend"||t.origin.tier==="append"?t.to(o,"append"):t(o))
+# e("env.get",(n,o,t)=>t.origin.tier==="prepend"||t.origin.tier==="append"?t.to(o,"append"):t(o))
+# e("wasm.compile",(n,o,t)=>t.origin.tier==="prepend"||t.origin.tier==="append"?t.to(o,"append"):t(o))
+# e("tool.describe",(n,o,t)=>N(o,t)),e("agent.offer",(n,o,t)=>N(o,t))
+EOF
+}
+# The same before 2.1.330, the first build read that routes fs.list (2.1.328, read from CI's output on
+# 2026-11-26, does not), so a stub for an older build leaves it out.
+other_shapes_before_330(){ other_shapes | grep -v '"fs.list"'; }
 SEVEN7B=(attribution.text 'classic.*' prompt.compose prompt.context prompt.section settings.read skill.prompt)
-{ cat "$FAKE"; routes_of "${SEVEN7B[@]}"; } > "$TMPROOT/claude-same"; chmod +x "$TMPROOT/claude-same"
-{ cat "$FAKE"; routes_of "${SEVEN7B[@]}" prompt.attachment; } > "$TMPROOT/claude-more"; chmod +x "$TMPROOT/claude-more"
+{ cat "$FAKE"; routes_of "${SEVEN7B[@]}"; other_shapes_before_330; } > "$TMPROOT/claude-same"; chmod +x "$TMPROOT/claude-same"
+{ cat "$FAKE"; routes_of "${SEVEN7B[@]}" prompt.attachment; other_shapes_before_330; } > "$TMPROOT/claude-more"; chmod +x "$TMPROOT/claude-more"
 runbp "$TMPROOT/claude-same" 2.1.296
 [ "$code" -eq 0 ] && ! printf '%s\n' "$out" | grep -q 'routes past the user tier' && check "a build routing the listed events passes" ok \
   || check "a build routing the listed events passes" "exit=$code out=$out"
@@ -924,8 +1143,9 @@ printf '%s\n' "$out" | grep -q 'UNMEASURED: no security default route was found'
 # 2.1.299 also routes prompt.attachment and session.compact past the user tier (#1185), and builds
 # before it do not, so the routes a build is held to depend on the build: each Mac and CI runs its
 # own, and neither goes red for the other's. 2.1.296 is the last build measured without them.
-{ cat "$FAKE"; routes_of "${SEVEN7B[@]}" prompt.attachment session.compact; } > "$TMPROOT/claude-nine"; chmod +x "$TMPROOT/claude-nine"
-runbp "$TMPROOT/claude-nine" 2.1.299
+{ cat "$FAKE"; routes_of "${SEVEN7B[@]}" prompt.attachment session.compact; other_shapes; } > "$TMPROOT/claude-nine"; chmod +x "$TMPROOT/claude-nine"
+{ cat "$FAKE"; routes_of "${SEVEN7B[@]}" prompt.attachment session.compact; other_shapes_before_330; } > "$TMPROOT/claude-nine-old"; chmod +x "$TMPROOT/claude-nine-old"
+runbp "$TMPROOT/claude-nine-old" 2.1.299
 [ "$code" -eq 0 ] && ! printf '%s\n' "$out" | grep -q 'routes past the user tier' && check "2.1.299 routing prompt.attachment and session.compact as well passes" ok \
   || check "2.1.299 routing prompt.attachment and session.compact as well passes" "exit=$code out=$out"
 runbp "$TMPROOT/claude-same" 2.1.299
@@ -938,7 +1158,7 @@ runbp "$TMPROOT/claude-nine" 2.1.296
   || check "a build older than the list says routing them fails, naming the build" "exit=$code out=$out"
 # 2.1.331 also routes session.info and session.redact (#3508), measured on the builds installed on the
 # personal MacBook on 2026-11-23: 2.1.327 to 2.1.330 route the nine above and 2.1.331 these eleven.
-{ cat "$FAKE"; routes_of "${SEVEN7B[@]}" prompt.attachment session.compact session.info session.redact; } > "$TMPROOT/claude-eleven"; chmod +x "$TMPROOT/claude-eleven"
+{ cat "$FAKE"; routes_of "${SEVEN7B[@]}" prompt.attachment session.compact session.info session.redact; other_shapes; } > "$TMPROOT/claude-eleven"; chmod +x "$TMPROOT/claude-eleven"
 runbp "$TMPROOT/claude-eleven" 2.1.331
 [ "$code" -eq 0 ] && ! printf '%s\n' "$out" | grep -q 'routes past the user tier' && check "2.1.331 routing session.info and session.redact as well passes" ok \
   || check "2.1.331 routing session.info and session.redact as well passes" "exit=$code out=$out"
@@ -954,21 +1174,40 @@ runbp "$TMPROOT/claude-eleven" 2.1.330
   && printf '%s\n' "$out" | grep 'routes past the user tier' | grep -q '2\.1\.330' \
   && check "a 2.1.330 routing session.info and session.redact fails, naming the build and both" ok \
   || check "a 2.1.330 routing session.info and session.redact fails, naming the build and both" "exit=$code out=$out"
+# 2.1.333 also routes the state.get calls whose plugin is engine, with a matcher before the handler
+# (#4012), written here as that build writes it. Measured on the builds installed on the personal
+# MacBook on 2026-11-30: 2.1.331 and 2.1.332 do not route it and 2.1.333 does.
+{ cat "$TMPROOT/claude-eleven"; printf '# t("state.get",{plugin:"engine"},(n,o,e)=>e.to(o,"append"))\n'; } > "$TMPROOT/claude-twelve"; chmod +x "$TMPROOT/claude-twelve"
+runbp "$TMPROOT/claude-twelve" 2.1.333
+[ "$code" -eq 0 ] && ! printf '%s\n' "$out" | grep -q 'routes past the user tier' && check "2.1.333 routing state.get{plugin=engine} as well passes" ok \
+  || check "2.1.333 routing state.get{plugin=engine} as well passes" "exit=$code out=$out"
+runbp "$TMPROOT/claude-eleven" 2.1.333
+[ "$code" -eq 1 ] && printf '%s\n' "$out" | grep -q 'listed, no longer routed: state.get{plugin=engine}' \
+  && check "a 2.1.333 that no longer routes state.get{plugin=engine} fails, naming it" ok \
+  || check "a 2.1.333 that no longer routes state.get{plugin=engine} fails, naming it" "exit=$code out=$out"
+runbp "$TMPROOT/claude-eleven" 2.1.332
+[ "$code" -eq 0 ] && ! printf '%s\n' "$out" | grep -q 'routes past the user tier' && check "2.1.332 routing the eleven passes" ok \
+  || check "2.1.332 routing the eleven passes" "exit=$code out=$out"
+runbp "$TMPROOT/claude-twelve" 2.1.332
+[ "$code" -eq 1 ] && printf '%s\n' "$out" | grep -q 'not listed: state.get{plugin=engine}' \
+  && printf '%s\n' "$out" | grep 'routes past the user tier' | grep -q '2\.1\.332' \
+  && check "a 2.1.332 routing state.get{plugin=engine} fails, naming the build and the route" ok \
+  || check "a 2.1.332 routing state.get{plugin=engine} fails, naming the build and the route" "exit=$code out=$out"
 # A later build is held to everything listed, so the next build that adds or drops a route fails on
 # whichever Mac installs it first.
-runbp "$TMPROOT/claude-eleven" 2.1.400
-[ "$code" -eq 0 ] && check "a later build routing the same eleven passes" ok || check "a later build routing the same eleven passes" "exit=$code out=$out"
+runbp "$TMPROOT/claude-twelve" 2.1.400
+[ "$code" -eq 0 ] && check "a later build routing the same twelve passes" ok || check "a later build routing the same twelve passes" "exit=$code out=$out"
 runbp "$TMPROOT/claude-nine" 2.1.400
-[ "$code" -eq 1 ] && printf '%s\n' "$out" | grep -q 'listed, no longer routed: session.info session.redact' \
-  && check "a later build routing only the nine fails, naming the two it lacks" ok \
-  || check "a later build routing only the nine fails, naming the two it lacks" "exit=$code out=$out"
+[ "$code" -eq 1 ] && printf '%s\n' "$out" | grep -q 'listed, no longer routed: session.info session.redact state.get{plugin=engine}' \
+  && check "a later build routing only the nine fails, naming the three it lacks" ok \
+  || check "a later build routing only the nine fails, naming the three it lacks" "exit=$code out=$out"
 # A build whose version cannot be read is held to every route listed, and that is said.
-runbp "$TMPROOT/claude-eleven" unknown
+runbp "$TMPROOT/claude-twelve" unknown
 [ "$code" -eq 0 ] && printf '%s\n' "$out" | grep -q 'could not read which Claude Code build' \
   && check "a build whose version cannot be read is held to every listed route, and says so" ok \
   || check "a build whose version cannot be read is held to every listed route, and says so" "exit=$code out=$out"
 runbp "$TMPROOT/claude-same" unknown
-[ "$code" -eq 1 ] && printf '%s\n' "$out" | grep -q 'listed, no longer routed: prompt.attachment session.compact session.info session.redact' \
+[ "$code" -eq 1 ] && printf '%s\n' "$out" | grep -q 'listed, no longer routed: prompt.attachment session.compact session.info session.redact state.get{plugin=engine}' \
   && check "and fails when it routes fewer" ok || check "and fails when it routes fewer" "exit=$code out=$out"
 
 # 7c. Whatever build a Mac runs, and on CI with none, a hook on either route 2.1.299 added fails
@@ -1000,6 +1239,222 @@ out="$(STUB_LOG="$LOG" FAKE_CC_VERSION=2.1.330 CLAUDE_BIN="$TMPROOT/claude-nine"
   && printf '%s\n' "$out" | grep -q 'redacts hooks session.redact, which' \
   && ! printf '%s\n' "$out" | grep -q 'routes past the user tier' \
   && check "and on a Mac still running 2.1.330" ok || check "and on a Mac still running 2.1.330" "exit=$code out=$out"
+# The same for the route 2.1.333 added (#4012), which reads a matcher: a state.get hook with no
+# matcher hears the calls whose plugin is engine too, so it fails with no claude command and on a Mac
+# still running 2.1.332, the last build measured without the route. A hook whose plugin is engine
+# fails by that key, and one that names another plugin hears none of the routed calls.
+M7F="$TMPROOT/m7f"; KNOWN7F="$TMPROOT/known7f.tsv"; : > "$KNOWN7F"
+mkmod "$M7F" reads
+printf "export const register = on => {\n  on('state.get', async (\$, e, next) => next(e))\n}\n" > "$M7F/reads/hooks/register.ts"
+mkmod "$M7F" engines
+printf "export const register = on => {\n  on('state.get', { plugin: 'engine' }, async (\$, e, next) => next(e))\n}\n" > "$M7F/engines/hooks/register.ts"
+mkmod "$M7F" owns
+printf "export const register = on => {\n  on('state.get', { plugin: 'owns' }, async (\$, e, next) => next(e))\n  on('state.set', async (\$, e, next) => next(e))\n}\n" > "$M7F/owns/hooks/register.ts"
+out="$(CLAUDE_BIN="$TMPROOT/no-such-claude" CHECK_MODS_BYPASS_KNOWN="$KNOWN7F" PATH=/usr/bin:/bin TSC_BIN="$TSC_PASS" bash "$CHECK" "$M7F" 2>&1)"; code=$?
+[ "$code" -eq 1 ] && printf '%s\n' "$out" | grep 'reads hooks state.get, which' | grep -q 'as it routes state.get{plugin=engine}' \
+  && check "with no claude command, a state.get hook with no matcher fails, naming the route it is passed over on" ok \
+  || check "with no claude command, a state.get hook with no matcher fails, naming the route it is passed over on" "exit=$code out=$out"
+printf '%s\n' "$out" | grep -q 'engines hooks state.get{plugin=engine}, which' \
+  && check "a state.get hook whose plugin is engine fails, keyed by its matcher" ok \
+  || check "a state.get hook whose plugin is engine fails, keyed by its matcher" "$out"
+! printf '%s\n' "$out" | grep -q 'owns hooks' \
+  && check "while a state.get hook naming another plugin, and a state.set hook, are not named" ok \
+  || check "while a state.get hook naming another plugin, and a state.set hook, are not named" "$out"
+out="$(STUB_LOG="$LOG" FAKE_CC_VERSION=2.1.332 CLAUDE_BIN="$TMPROOT/claude-eleven" CHECK_MODS_BYPASS_KNOWN="$KNOWN7F" TSC_BIN="$TSC_PASS" bash "$CHECK" "$M7F" 2>&1)"; code=$?
+[ "$code" -eq 1 ] && printf '%s\n' "$out" | grep -q 'reads hooks state.get, which' \
+  && printf '%s\n' "$out" | grep -q 'engines hooks state.get{plugin=engine}, which' \
+  && ! printf '%s\n' "$out" | grep -q 'owns hooks' \
+  && ! printf '%s\n' "$out" | grep -q 'routes past the user tier' \
+  && check "and on a Mac still running 2.1.332" ok || check "and on a Mac still running 2.1.332" "exit=$code out=$out"
+# A hook registered on a pattern (#4016). Claude Code takes '*', '<namespace>.*' and either negated
+# with a leading '!', and a matcher's plugin written '*' for every plugin. Such a hook hears every
+# call its pattern covers, so it is passed over on each listed call among them: it is reported once,
+# on one line naming those calls. A pattern that covers no listed call is not reported.
+M7G="$TMPROOT/m7g"; KNOWN7G="$TMPROOT/known7g.tsv"; : > "$KNOWN7G"
+hook7g(){   # $1 = mod  $2... = each hook's arguments before its handler, as written in the file
+  local m="$1" h; shift
+  mkmod "$M7G" "$m"
+  { printf 'export const register = on => {\n'
+    for h in "$@"; do printf '  on(%s, async ($, e, next) => next(e))\n' "$h"; done
+    printf '}\n'; } > "$M7G/$m/hooks/register.ts"
+}
+hook7g statestar "'state.*'"
+hook7g sessionstar "'session.*'"
+hook7g everything "'*'"
+hook7g everyplugin "'state.get', { plugin: '*' }"
+hook7g allbut "'!classic.*'"
+hook7g telemetries "'telemetry.*', { to: 'collector' }"
+hook7g uistar "'ui.*'"
+hook7g plain "'settings.read'"
+# The controls: patterns that cover no listed call, a pattern whose matcher names another plugin,
+# and a call that is not listed with every plugin named.
+hook7g quiet "'turn.*'" "'tool.*', { tool: 'Bash' }" "'state.*', { plugin: 'quiet' }" "'state.set', { plugin: '*' }"
+# A star in a field other than plugin is the one value the documentation says a string is.
+hook7g stardoor "'session.append', { door: '*' }"
+run7g(){
+  : > "$LOG"
+  out="$(STUB_LOG="$LOG" CLAUDE_BIN="$FAKE" CHECK_MODS_BYPASS_KNOWN="$KNOWN7G" TSC_BIN="$TSC_PASS" bash "$CHECK" "$M7G" 2>&1)"; code=$?
+}
+line7g(){ printf '%s\n' "$out" | grep -F "check-mods: $1 hooks $2, which"; }   # $1 = mod  $2 = how its hook is named
+run7g
+[ "$code" -eq 1 ] && line7g statestar 'the pattern state.*' | grep -qF 'which covers state.get{plugin=engine}, which' \
+  && check "#4016 a hook on state.* fails, naming the state.get calls it is passed over on" ok \
+  || check "#4016 a hook on state.* fails, naming the state.get calls it is passed over on" "exit=$code out=$out"
+l="$(line7g sessionstar 'the pattern session.*')"
+for r in 'session.append{door=attachment}' session.compact session.identity session.info session.redact; do
+  case "$l" in *" $r"[,\ ]*) : ;; *) l="MISSING $r in: $l" ;; esac
+done
+case "$l" in "check-mods: sessionstar hooks"*) check "#4016 a hook on session.* fails, naming every session call it is passed over on" ok ;;
+  *) check "#4016 a hook on session.* fails, naming every session call it is passed over on" "$l | out=$out" ;; esac
+printf '%s\n' "$l" | grep -qF 'session.append{door=note} session.append{door=tool-message}, which it sends past for some of their calls,' \
+  && ! printf '%s\n' "$l" | sed 's/ wherever it sits first.*//' | grep -q 'state\.get\|settings\.read\|classic' \
+  && check "#4016 with the calls passed over only sometimes said so, and no call outside session named" ok \
+  || check "#4016 with the calls passed over only sometimes said so, and no call outside session named" "$l"
+l="$(line7g everything 'the pattern *')"
+[ "$(printf '%s\n' "$out" | grep -c '^check-mods: everything hooks')" -eq 1 ] \
+  && check "#4016 a hook on * fails once, on one line" ok || check "#4016 a hook on * fails once, on one line" "exit=$code out=$out"
+m=""
+for r in attribution.text 'classic.*' prompt.attachment prompt.compose prompt.context prompt.section 'session.append{door=attachment}' \
+  'session.append{door=compaction}' 'session.append{door=hook-context}' session.compact session.identity session.info session.redact \
+  settings.read skill.prompt 'state.get{plugin=engine}' env.get fs.list 'fs.stat{resolve=true}' 'session.append{door=note}' \
+  'session.append{door=tool-message}' ui.log wasm.compile; do
+  case "$l" in *" $r"[,\ ]*) : ;; *) m="$m $r" ;; esac
+done
+[ -n "$l" ] && [ -z "$m" ] && check "#4016 and that line names every listed call the hook is passed over on" ok \
+  || check "#4016 and that line names every listed call the hook is passed over on" "not named:$m | line=$l"
+[ -n "$l" ] && ! printf '%s\n' "$l" | grep -q 'telemetry' \
+  && check "#4016 but not telemetry.log, which the documentation says a hook on * never hears" ok \
+  || check "#4016 but not telemetry.log, which the documentation says a hook on * never hears" "line=$l"
+line7g everyplugin 'state.get{plugin=*}' | grep -qF '(as it routes state.get{plugin=engine})' \
+  && check "#4016 a state.get hook whose matcher names every plugin fails, keyed as it is written" ok \
+  || check "#4016 a state.get hook whose matcher names every plugin fails, keyed as it is written" "exit=$code out=$out"
+l="$(line7g allbut 'the pattern !classic.*')"
+case "$l" in *' settings.read '*) : ;; *) l="MISSING settings.read in: $l" ;; esac
+case "$l" in *'which covers'*' classic.*'*) l="NAMES classic.* in: $l" ;; esac
+case "$l" in "check-mods: allbut hooks"*) check "#4016 a hook on every event but one namespace fails, naming the listed calls outside it alone" ok ;;
+  *) check "#4016 a hook on every event but one namespace fails, naming the listed calls outside it alone" "$l | out=$out" ;; esac
+line7g telemetries 'the pattern telemetry.*{to=collector}' | grep -qF 'which covers telemetry.log{to=collector}, which' \
+  && check "#4016 a hook on telemetry.* fails, keyed by its pattern and its matcher" ok \
+  || check "#4016 a hook on telemetry.* fails, keyed by its pattern and its matcher" "exit=$code out=$out"
+line7g uistar 'the pattern ui.*' | grep -qF "which covers ui.log, which Claude Code's built-in security default sends past the user tier mods load in for some of their calls wherever it sits first" \
+  && check "#4016 a pattern whose one listed call is passed over only sometimes says so" ok \
+  || check "#4016 a pattern whose one listed call is passed over only sometimes says so" "exit=$code out=$out"
+# A hook that names its call keeps its line word for word.
+printf '%s\n' "$out" | grep -qxF "check-mods: plain hooks settings.read, which Claude Code's built-in security default sends past the user tier mods load in wherever it sits first (#875), so it runs only while /Library/Application Support/ClaudeCode/managed-settings.json keeps it out of first place (#876). Move it to an event that reaches a mod (tool.check for a PreToolUse check, turn.complete, command.run, session.end), or list it in $KNOWN7G with the issue deciding it." \
+  && check "#4016 a hook that names its call is reported in the words it always was" ok \
+  || check "#4016 a hook that names its call is reported in the words it always was" "exit=$code out=$out"
+# The run must have read the control mods for their silence to mean anything: the stub prints each
+# mod it passed, so a run that printed nothing fails these rows.
+printf '%s\n' "$out" | grep -q 'quiet ok' && ! printf '%s\n' "$out" | grep -q 'quiet hooks' \
+  && check "#4016 patterns that cover no listed call, or name another plugin, are not reported" ok \
+  || check "#4016 patterns that cover no listed call, or name another plugin, are not reported" "exit=$code out=$out"
+printf '%s\n' "$out" | grep -q 'stardoor ok' && ! printf '%s\n' "$out" | grep -q 'stardoor hooks' \
+  && check "#4016 a star in a matcher field other than plugin is read as that one value" ok \
+  || check "#4016 a star in a matcher field other than plugin is read as that one value" "exit=$code out=$out"
+# Listed by the pattern as written, with the issue deciding it, each passes; and a listing for a
+# pattern hook that has gone fails like any other.
+printf 'statestar\tstate.*\t#1: x\nsessionstar\tsession.*\t#1: x\neverything\t*\t#1: x\neveryplugin\tstate.get{plugin=*}\t#1: x\nallbut\t!classic.*\t#1: x\ntelemetries\ttelemetry.*{to=collector}\t#1: x\nuistar\tui.*\t#1: x\nplain\tsettings.read\t#1: x\n' > "$KNOWN7G"
+run7g
+[ "$code" -eq 0 ] && printf '%s\n' "$out" | grep -q 'everything ok' && ! printf '%s\n' "$out" | grep -q ' hooks .*, which' \
+  && ! printf '%s\n' "$out" | grep -q 'no longer hooks' \
+  && check "#4016 pattern hooks listed as they are written pass" ok || check "#4016 pattern hooks listed as they are written pass" "exit=$code out=$out"
+hook7g everything "'tool.check'"
+run7g
+[ "$code" -eq 1 ] && printf '%s\n' "$out" | grep -qF 'check-mods: everything no longer hooks *, so its line' \
+  && check "#4016 a listing for a pattern hook that has gone fails" ok || check "#4016 a listing for a pattern hook that has gone fails" "exit=$code out=$out"
+
+# 7e. The routes written in the other shapes (#3697). The security default also sends past the user
+#     tier session.append rows from three doors and telemetry.log rows for the collector, each with a
+#     matcher before its handler, and session.identity, whose handler refuses a user tier caller and
+#     routes every other; and, for some calls only, session.append's tool-message and note doors and
+#     a few engine reads. A hook on any of them is a hook that does not run (for every call, or for
+#     some), and a build that adds or drops one is said like any other route.
+M7E="$TMPROOT/m7e"; KNOWN7E="$TMPROOT/known7e.tsv"; : > "$KNOWN7E"
+mkmod "$M7E" doors
+printf "export const register = on => {\n  on('session.append', { door: 'hook-context' }, async (\$, e, next) => next(e))\n  on('session.append', { door: 'tool-result' }, async (\$, e, next) => next(e))\n  on('telemetry.log', async (\$, e, next) => next(e))\n  on('session.identity', async (\$, e, next) => next(e))\n}\n" > "$M7E/doors/hooks/register.ts"
+mkmod "$M7E" alldoors
+printf "export const register = on => {\n  on('session.append', async (\$, e, next) => next(e))\n}\n" > "$M7E/alldoors/hooks/register.ts"
+mkmod "$M7E" notes
+printf "export const register = on => {\n  on('session.append', { door: \"note\" }, async (\$, e, next) => next(e))\n  on('telemetry.log', { to: 'anthropic' }, async (\$, e, next) => next(e))\n}\n" > "$M7E/notes/hooks/register.ts"
+run7e(){   # $1 = claude command  $2 = the build it says it is
+  : > "$LOG"
+  out="$(STUB_LOG="$LOG" FAKE_CC_VERSION="${2:-}" CLAUDE_BIN="$1" CHECK_MODS_BYPASS_KNOWN="$KNOWN7E" TSC_BIN="$TSC_PASS" bash "$CHECK" "$M7E" 2>&1)"; code=$?
+}
+run7e "$TMPROOT/no-such-claude"
+[ "$code" -eq 1 ] && printf '%s\n' "$out" | grep -q 'doors hooks session.append{door=hook-context}, which' \
+  && check "a hook on the hook-context door fails, naming the door" ok || check "a hook on the hook-context door fails, naming the door" "exit=$code out=$out"
+! printf '%s\n' "$out" | grep -q 'door=tool-result' && check "while the tool-result door, which reaches a mod, is not named" ok \
+  || check "while the tool-result door, which reaches a mod, is not named" "$out"
+printf '%s\n' "$out" | grep -q 'doors hooks telemetry.log, which' && check "a hook on telemetry.log with no matcher fails, since it hears the collector's rows too" ok \
+  || check "a hook on telemetry.log with no matcher fails, since it hears the collector's rows too" "$out"
+printf '%s\n' "$out" | grep -q 'doors hooks session.identity, which' && check "a hook on session.identity fails" ok \
+  || check "a hook on session.identity fails" "$out"
+printf '%s\n' "$out" | grep 'alldoors hooks session.append, which' | grep -q 'session.append{door=compaction}' \
+  && check "a hook on every door fails, naming the doors it is passed over on" ok \
+  || check "a hook on every door fails, naming the doors it is passed over on" "$out"
+printf '%s\n' "$out" | grep 'notes hooks session.append{door=note}, which' | grep -q 'some of its calls' \
+  && check "a hook on the note door fails as passed over for some of its calls" ok \
+  || check "a hook on the note door fails as passed over for some of its calls" "$out"
+! printf '%s\n' "$out" | grep -q 'notes hooks telemetry.log' && check "while telemetry.log rows for another sink are not named" ok \
+  || check "while telemetry.log rows for another sink are not named" "$out"
+# Listed with the issue deciding it, keyed by the door: the run passes.
+printf 'doors\tsession.append{door=hook-context}\t#1: x\ndoors\ttelemetry.log\t#1: x\ndoors\tsession.identity\t#1: x\nalldoors\tsession.append\t#1: x\nnotes\tsession.append{door=note}\t#1: x\n' > "$KNOWN7E"
+run7e "$TMPROOT/no-such-claude"
+! printf '%s\n' "$out" | grep -q ' hooks .*, which' && ! printf '%s\n' "$out" | grep -q 'no longer hooks' \
+  && check "hooks on those routes listed by door pass the hook check" ok || check "hooks on those routes listed by door pass the hook check" "exit=$code out=$out"
+# The build's own routes, read in every shape: a stub writing them all passes on 2.1.332 and 2.1.330.
+run7e "$TMPROOT/claude-eleven" 2.1.332
+[ "$code" -eq 0 ] && ! printf '%s\n' "$out" | grep -q 'routes past the user tier' && ! printf '%s\n' "$out" | grep -q 'documentation names' \
+  && check "a 2.1.332 writing every route in every shape passes" ok || check "a 2.1.332 writing every route in every shape passes" "exit=$code out=$out"
+run7e "$TMPROOT/claude-nine" 2.1.330
+[ "$code" -eq 0 ] && ! printf '%s\n' "$out" | grep -q 'routes past the user tier' \
+  && check "a 2.1.330 writing the nine and the other shapes passes" ok || check "a 2.1.330 writing the nine and the other shapes passes" "exit=$code out=$out"
+# 2.1.328, as CI's runner printed it on 2026-11-26 (pull request 3784): every route above but fs.list,
+# which the builds installed here route from 2.1.330. A build older than a route's first build is not
+# held to it, and one at or past that build is.
+{ cat "$FAKE"; routes_of "${SEVEN7B[@]}" prompt.attachment session.compact; other_shapes_before_330; } > "$TMPROOT/claude-328"; chmod +x "$TMPROOT/claude-328"
+run7e "$TMPROOT/claude-328" 2.1.328
+[ "$code" -eq 0 ] && ! printf '%s\n' "$out" | grep -q 'routes past the user tier' \
+  && check "2.1.328, which does not route fs.list, passes" ok || check "2.1.328, which does not route fs.list, passes" "exit=$code out=$out"
+run7e "$TMPROOT/claude-328" 2.1.330
+[ "$code" -eq 1 ] && printf '%s\n' "$out" | grep 'for some of their calls' | grep -q 'listed, no longer routed: fs.list' \
+  && check "a 2.1.330 that does not route fs.list fails, naming it" ok || check "a 2.1.330 that does not route fs.list fails, naming it" "exit=$code out=$out"
+# A new route in the matcher shape, which the plain reading leaves out, is said as not listed.
+{ cat "$TMPROOT/claude-eleven"; printf '# e("session.append",{door:"queue"},(n,o,t)=>t.to(o,"append"))\n'; } > "$TMPROOT/claude-queue"; chmod +x "$TMPROOT/claude-queue"
+run7e "$TMPROOT/claude-queue" 2.1.332
+[ "$code" -eq 1 ] && printf '%s\n' "$out" | grep -q 'not listed: session.append{door=queue}' \
+  && check "a build routing another door fails, naming it" ok || check "a build routing another door fails, naming it" "exit=$code out=$out"
+# A listed route in the matcher shape the build no longer writes is said, and the documentation's
+# naming it is said on a line of its own.
+{ cat "$FAKE"; routes_of "${SEVEN7B[@]}" prompt.attachment session.compact session.info session.redact; other_shapes | grep -v 'telemetry.log'; } > "$TMPROOT/claude-notel"; chmod +x "$TMPROOT/claude-notel"
+run7e "$TMPROOT/claude-notel" 2.1.332
+[ "$code" -eq 1 ] && printf '%s\n' "$out" | grep -q 'listed, no longer routed: telemetry.log{to=collector}' \
+  && check "a build no longer routing telemetry.log for the collector fails, naming it" ok \
+  || check "a build no longer routing telemetry.log for the collector fails, naming it" "exit=$code out=$out"
+printf '%s\n' "$out" | grep -q '^check-mods: the documentation names telemetry.log as a route' \
+  && check "and the documentation's naming it is said on a line of its own" ok \
+  || check "and the documentation's naming it is said on a line of its own" "$out"
+# session.identity written with other names, a handler refusing or routing, is still every call.
+{ cat "$FAKE"; routes_of "${SEVEN7B[@]}" prompt.attachment session.compact session.info session.redact; other_shapes | grep -v 'session.identity'
+  printf '# x("session.identity",(a,b,c)=>c.origin.tier==="user"?Q(c.origin.plugin):c.to(b,"append"))\n'; } > "$TMPROOT/claude-names"; chmod +x "$TMPROOT/claude-names"
+run7e "$TMPROOT/claude-names" 2.1.332
+[ "$code" -eq 0 ] && ! printf '%s\n' "$out" | grep -q 'routes past the user tier' \
+  && check "session.identity written with other names is still read as every call" ok \
+  || check "session.identity written with other names is still read as every call" "exit=$code out=$out"
+# A door that stops passing its calls on, routed for every call, moves list: both lists say so.
+{ cat "$FAKE"; routes_of "${SEVEN7B[@]}" prompt.attachment session.compact session.info session.redact; other_shapes | grep -v 'tool-message'
+  printf '# e("session.append",{door:"tool-message"},(n,o,t)=>t.to(o,"append"))\n'; } > "$TMPROOT/claude-moved"; chmod +x "$TMPROOT/claude-moved"
+run7e "$TMPROOT/claude-moved" 2.1.332
+[ "$code" -eq 1 ] && printf '%s\n' "$out" | grep 'routes past the user tier:' | grep -q 'not listed: session.append{door=tool-message}' \
+  && printf '%s\n' "$out" | grep 'for some of their calls' | grep -q 'listed, no longer routed: session.append{door=tool-message}' \
+  && check "a door moving from some calls to every call is said by both lists" ok \
+  || check "a door moving from some calls to every call is said by both lists" "exit=$code out=$out"
+# A handler that routes or hands the tier beneath to another function routes only some calls.
+{ cat "$TMPROOT/claude-eleven"; printf '# e("agent.spawn",(n,o,t)=>o.x?t.to(o,"append"):N(o,t))\n'; } > "$TMPROOT/claude-passes"; chmod +x "$TMPROOT/claude-passes"
+run7e "$TMPROOT/claude-passes" 2.1.332
+[ "$code" -eq 1 ] && printf '%s\n' "$out" | grep 'for some of their calls' | grep -q 'not listed: agent.spawn' \
+  && check "a handler handing the tier beneath on is read as some calls" ok \
+  || check "a handler handing the tier beneath on is read as some calls" "exit=$code out=$out"
 
 # 10. The goal tracker sends the permission, question and "What's next?" notifications itself (Dan,
 #     2026-10-04, #612), so no settings hook may send one too: Dan would get every one twice. Read
