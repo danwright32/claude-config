@@ -105,6 +105,8 @@ GIT_SPEC = re.compile(r"([0-9a-f]{7,40}):([^:\0\n]+)")
 GIT_PLACES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE",
               "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CEILING_DIRECTORIES", "GIT_CONFIG_GLOBAL",
               "GIT_CONFIG_SYSTEM", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS")
+# The brackets of a function written `name()`, wherever in a text (defined).
+BRACKETS = re.compile(r"\(\s*\)")
 ALIAS = r"(?m)(?<![\w.-])alias\s[^\n]*(?<![\w.-])%s="
 # Each stretch of a text ALIAS can match in, from the word alias to the end of its line.
 ALIAS_LINE = re.compile(r"(?m)(?<![\w.-])alias\s[^\n]*")
@@ -130,6 +132,29 @@ BUILTINS = frozenset({
 
 class Outside(Exception):
     """The program or its input is outside what is emulated exactly."""
+
+
+def defined(text):
+    """The names text writes as functions, `name()`, anywhere in it and not only at the start of a
+    line: after `;`, `&&`, `|`, `{`, `(` or `then`, and inside a string a shell is handed (`bash -c
+    'cat() { ...; }; ...'`), whose commands are judged under the text of the line that holds the
+    string. A text is not parsed for where a command may start, so a name written that way in a
+    comment or in text to print counts too: the answer only ever adds a doubt (exact_shadowed).
+
+    What `(?<![\\w:.-])([A-Za-z_][\\w:.-]*)\\s*\\(\\s*\\)` finds, read back from each pair of
+    brackets: a text holds far fewer `()` pairs than names, so the cost scales with the pairs
+    rather than with every name the pattern would be tried at."""
+    names = set()
+    for pair in BRACKETS.finditer(text):
+        end = pair.start()
+        while end and text[end - 1].isspace():
+            end -= 1
+        start = end
+        while start and (text[start - 1].isalnum() or text[start - 1] in "_:.-"):
+            start -= 1
+        if start < end and (text[start] == "_" or (text[start].isascii() and text[start].isalpha())):
+            names.add(text[start:end])
+    return names
 
 
 def bracket(raw, i):
@@ -679,7 +704,8 @@ def make(unknown_dir, system_bin):
                 fix = f"with no such word in front, {name} is taken for the system's own"
             elif doubt == "shadowed":
                 why = f"this command defines a function or an alias named {name}"
-                fix = f"with that function or alias under another name, {name} is taken for the system's own"
+                fix = (f"{name}() written anywhere in the command counts, inside a string too; with that "
+                       f"function or alias under another name, {name} is taken for the system's own")
             else:
                 why = ("the word PATH appears in this command, and PATH decides where the shell finds "
                        "a bare name")
@@ -721,10 +747,36 @@ def make(unknown_dir, system_bin):
                 # text, not once for each name: since claude-config#3440 this is asked of echo,
                 # printf, cat, cp and the rest too, and tests/test-claude-sync.sh is 1.8 MB (its
                 # cost case read 62.1 and 63.5 units against 57.0 with the search made per name).
-                funcs = self.exact_once(("functions", text), lambda: self.sh_funcs(text))
-                aliases = self.exact_once(("alias lines", text), lambda: "\n".join(ALIAS_LINE.findall(text)))
+                funcs, aliases = self.exact_defined(text), self.exact_alias_lines(text)
                 memo[key] = name in funcs or bool(aliases and re.search(ALIAS % re.escape(name), aliases))
             return memo[key]
+
+        def exact_defined(self, text):
+            """The names text defines as functions, wherever in it (defined), with those the gate's
+            own sh_funcs finds (`function name`, which needs no brackets). Wider than sh_funcs on
+            purpose, and only for a caller a name found makes refuse more (system_doubt, and
+            raw_unchanged in lib/program-writes.py); where one found is a function whose body is
+            read in place of a program, sh_funcs is the one to ask."""
+            return self.exact_once(("functions", text), lambda: frozenset(defined(text) | self.sh_funcs(text)))
+
+        def exact_alias_lines(self, text):
+            """Each stretch of text an alias can be set in (ALIAS_LINE), joined."""
+            return self.exact_once(("alias lines", text), lambda: "\n".join(ALIAS_LINE.findall(text)))
+
+        def exact_context(self):
+            """Everything system_doubt reads of the texts around a command, for script()'s key: for
+            the text being read and each text that runs it, the functions it defines, its alias
+            lines, whether it names PATH and whether it is a script on disk. A script found clean
+            under one text is clean under another only where these are the same, since they
+            decide whether a program it runs by name is the system's own."""
+            around = []
+            ctx = self.shell
+            while ctx is not None:
+                text = ctx["text"]
+                around.append((self.exact_defined(text), self.exact_alias_lines(text),
+                               self.exact_names_path(text), bool(ctx.get("on_disk"))))
+                ctx = ctx.get("parent")
+            return tuple(around)
 
         def exact_once(self, key, work):
             """work()'s answer for key, worked out once: each of the three askings below depends

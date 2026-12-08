@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Suite for lib/session_record.py: which file is the record of the session a hook's call belongs
-# to, reading it as it grows, and the one bounded wait for a call's line (claude-config#4585).
+# to, reading it as it grows, the one bounded wait for a call's line (claude-config#4585), and
+# whether a record that does not hold a call has stopped being written (claude-config#4653).
 #
 # Every wait here is the library's own sleep handed in as a function that records the wait and,
 # where the case needs it, writes the line being waited for, so no case waits for real.
@@ -230,6 +231,63 @@ check("block: a record that does not hold the call answers None", sr.call_block(
 check("block: a call on another session's line answers None", sr.call_block(forged, SID, CALL), None)
 check("block: the id in a line's words alone answers None", sr.call_block(new("words", line(note=CALL)), SID, CALL), None)
 check("block: a record that is not there raises OSError", raised(OSError, lambda: sr.call_block(os.path.join(WORK, "none", "x.jsonl"), SID, CALL)) is not None)
+
+# ---- newest_message() and stopped_since(): a record Claude Code has stopped writing calls to ----
+T0 = 1796000000.0   # the moment the newest line of the conversation was written, in every case here
+
+
+def at(seconds):
+    import datetime
+    return datetime.datetime.fromtimestamp(seconds, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def meta(kind, **more):
+    """A line that is no line of the conversation, as Claude Code writes them between and after."""
+    entry = {"type": kind, "sessionId": SID}
+    entry.update(more)
+    return json.dumps(entry, separators=(",", ":")) + "\n"
+
+
+def told(act):
+    return hasattr(sr, "newest_message") and hasattr(sr, "stopped_since") and act()
+
+
+TAIL = (meta("last-prompt", lastPrompt="open it") + meta("custom-title", customTitle="Sync fix") + meta("cost-state")
+        + meta("attachment", timestamp=at(T0 + 9000), attachment={"type": "hook_success"})
+        + meta("api-request", timestamp=at(T0 + 9001)))
+old = new("stopped", line(timestamp=at(T0 - 500)) + line(type="assistant", timestamp=at(T0), message={"role": "assistant", "content": [
+    {"type": "tool_use", "id": "toolu_last", "name": "Bash", "input": {"command": "ls"}}]}) + TAIL)
+check("newest: the last line of the conversation is the newest, whatever was written after it",
+      told(lambda: sr.newest_message(old)), (at(T0), T0))
+check("newest: a block smaller than a line reads the same", told(lambda: sr.newest_message(old, block=7)), (at(T0), T0))
+nested = new("nested", line(timestamp=at(T0)) + meta("progress", timestamp=at(T0 + 60), data={"message": {"type": "assistant", "timestamp": at(T0 + 60)}})
+             + meta("system", timestamp=at(T0 + 61), content='{"type":"user","timestamp":"%s"}' % at(T0 + 61)))
+check("newest: a line of another type that holds a message inside it is no line of the conversation",
+      told(lambda: sr.newest_message(nested)), (at(T0), T0))
+check("newest: a line with no timestamp, or one that is no time, is passed over for the one before",
+      told(lambda: sr.newest_message(new("unstamped", line(timestamp=at(T0)) + line() + line(timestamp="yesterday") + line(timestamp=7)))), (at(T0), T0))
+check("newest: a last line still being written is passed over",
+      told(lambda: sr.newest_message(new("partial", line(timestamp=at(T0)) + line(timestamp=at(T0 + 5))[:-9]))), (at(T0), T0))
+check("newest: a last line written whole with no line break after it is read",
+      told(lambda: sr.newest_message(new("whole", line(timestamp=at(T0 - 5)) + line(timestamp=at(T0)).rstrip("\n")))), (at(T0), T0))
+check("newest: a record with no line of the conversation answers None", told(lambda: sr.newest_message(new("none-yet", TAIL)) is None))
+check("newest: an empty record answers None", told(lambda: sr.newest_message(new("empty-newest")) is None))
+check("newest: a record that is not there raises OSError",
+      told(lambda: raised(OSError, lambda: sr.newest_message(os.path.join(WORK, "none", "x.jsonl"))) is not None))
+after = getattr(sr, "STALLED_AFTER", None)
+check("stopped: the margin is a number of seconds", isinstance(after, int) and after > 0)
+after = after if isinstance(after, int) else 1
+check("stopped: a newest line older than the margin is a record that has stopped, with the line's time and its age",
+      told(lambda: sr.stopped_since(old, now=T0 + after + 1)), (at(T0), float(after + 1)))
+check("stopped: a newest line just inside the margin is a record that is only behind", told(lambda: sr.stopped_since(old, now=T0 + after - 1) is None))
+check("stopped: at the margin itself it is only behind", told(lambda: sr.stopped_since(old, now=T0 + after) is None))
+check("stopped: a newest line stamped after now is only behind", told(lambda: sr.stopped_since(old, now=T0 - 3600) is None))
+for endless in (float("inf"), float("-inf"), float("nan")):
+    check("stopped: a now of %r is no moment, and says nothing" % endless, told(lambda: sr.stopped_since(old, now=endless) is None))
+check("stopped: a margin handed in is the one used", told(lambda: sr.stopped_since(old, now=T0 + 61, after=60)), (at(T0), 61.0))
+check("stopped: a record with no line of the conversation is never called stopped",
+      told(lambda: sr.stopped_since(new("none-yet-2", TAIL), now=T0 + 10 * after) is None))
+check("stopped: with no now handed in the clock is asked", told(lambda: sr.stopped_since(old) is not None))
 
 # ---- waited(): the wait itself ----
 asked = []

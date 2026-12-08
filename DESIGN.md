@@ -4705,3 +4705,62 @@ Claude Code writes a call to the transcript". The choices:
   tie to the session is one it cannot count builders in, and it lets that through with a notice,
   as it always has a transcript it could not read: it fails open by design (#2027).
 
+## A record that has stopped is told from one that is behind by the age of its newest line (#4653)
+
+One long work MacBook session had `gh pr create` refused every time, the resend included, for two
+branches whose reviews had finished: its transcript (31.6 MB, compacted about five times) had
+stopped taking tool calls, its last lines were ones Claude Code writes about the session, and
+neither refused call's id was in any transcript. That session ran the gate as it was before
+#4634, which refused a call the record did not hold. Since #4634 such a call passes and the
+session is told the record was behind, which for a stopped record is wrong twice over: it says
+the call had not been written yet, and that only a reviewer started in the same message went
+unread, where every call since the stop did. And a reviewer the stopped record holds as running
+or unread is refused for good, each time with a way out (wait, `TaskStop`, end the turn) whose
+doing that record will never show. Built: the first thing the issue asks for, the gate saying so
+in plain words with a new session as the remedy. Its open question, judging the reviews from
+another record, is left open. The choices:
+
+- **The answer does not change, only its words.** What passed still passes and what was refused
+  is still refused, under the same case in the ledger. Not built: holding an opening because its
+  record has stopped, and reading the reviews from another record (the lessons review's state
+  folder holds no review agent). Either changes what the gate decides and is Dan's to pick.
+- **Stopped is the call missing and the newest line of the conversation older than 30
+  minutes.** A line of the conversation is one whose type is `user` or `assistant`; every other
+  type is left out, since those are what a stopped record went on getting. Measured on
+  2026-12-07 on the personal MacBook over 555 transcripts (1.5 GB, the last ten days, load
+  average 30 to 52): over 23,199 tool calls the newest line of an earlier message was at most
+  266 seconds older than the call (99 in 100 within 61 seconds), and over 2,704 Bash calls that
+  followed another call in their message the most it can have been when the later call's hook
+  started was 323 seconds; none of either passed 600. Over all 42,644 assistant lines the most
+  was 809, and a turn that began after 30 minutes with no line of the conversation began with a
+  `user` line 51 times of 51, so a long wait on a review agent leaves a fresh line before the
+  turn's first call. Built from parts, a Bash call at its ten minute limit ahead of the opening
+  in one message, the largest gap before a call and the gate's own 60 seconds come to 926. The
+  margin is 1,800 (`STALLED_AFTER` in `lib/session_record.py`), about twice either. It leans
+  late on purpose: called too early, a session at work is told to give up
+  on itself, and called late, the old words stand for half an hour longer.
+- **What the margin does not cover**, none of it in the sample: a Mac that slept in the middle
+  of a turn, whose newest line is from before the sleep, and a picker that waited on Dan ahead
+  of the opening in the same message. Each would be told once that the record reads as stopped,
+  with the answer as it would have been.
+- **The words say what was read, and keep the reviewer's findings.** The age and the missing
+  call are measured and the cause is not, so the gate says the record reads as stopped, and
+  that a record only behind is behind by minutes at most (809 seconds was the most read, on
+  2026-12-07). A refusal does not tell the session to give a reviewer up: its report reaches the
+  session as a notice whatever the record holds, so the session is told to read one that
+  arrives, fix what it finds and run the opening once more, which a record that slept through a
+  turn then passes or refuses as usual. Only where the same refusal comes back is Dan's new
+  session named.
+- **A subagent's opening is never called stopped.** Its call is looked for in the agent's own
+  record, and the session's stands still for as long as the agent works, so its age says nothing.
+- **Dan is shown a stopped record, where he is not shown one that is behind.** A late line is
+  the usual case and gives him nothing to do; a stopped record is rare and the remedy, a new
+  session, is his to start.
+- **The clock has a seam.** `REVIEW_BEFORE_PR_NOW` hands the reader a moment in place of the
+  Mac's clock, as `REVIEW_BEFORE_PR_RECORD_SLEEP` stands in for its wait, so the suite's rows
+  are stamped for a fixed moment and no load can turn them. It moves only which words are said:
+  a value that is no number, or not a finite one, is not taken and the Mac's clock is asked.
+- **Why the record stopped is not known.** The transcript was on the work MacBook and was not
+  read here, and a stop was not reproduced: the README's readings found a 12.7 MB transcript
+  written like a small one and did not try a conversation that long.
+
