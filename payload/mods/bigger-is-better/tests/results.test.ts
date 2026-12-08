@@ -2513,7 +2513,8 @@ test("#4600: each job of a merge is judged on its own: what judging one throws i
   expect(passedFor(['o1', 'o2', 'o3'], failed)).toEqual(['o1', 'o3'])
   // Where the only job's judging failed, the merge passed for no job, and no passed event is written.
   expect(passedFor(['o2'], failed)).toBeUndefined()
-  expect(passedFor([], [])).toEqual([])
+  // The same where the merge had no job to judge, as with records that do not read and hold nothing.
+  expect(passedFor([], [])).toBeUndefined()
   expect(seen).toEqual(['o1', 'o2', 'o3'])
   expect(holds).toEqual([hold('o1'), hold('o3')])
   expect(w.logs).toEqual([
@@ -2725,12 +2726,25 @@ test("#4600: a record of the jobs claimed under an offer that cannot be read hol
 test('#4600: a record of claimed jobs that cannot be read holds nothing for a branch it names where the stored offer says Dan picked the version he asked for', KIT, async ($, on) => {
   const w = await app($, on)
   await built($, w, HUNDRED, 'o1', 'As asked')
-  await built($, w, HUNDRED, 'o2')
+  await built($, w, HUNDRED, 'o2', 'As asked')
   w.tctl.prs['34'] = pr()
-  expect((await result($, { ...ONE_TEN, offer: 'o2' }, 't2')).deny).toBeUndefined()
+  const first = w.store['claimed:o1'] as object
+  expect(first).toBeDefined()
+  // The branch has no job under a bigger pick, so with that record skipped no job is judged, and
+  // the merge is not recorded as passed for any.
+  w.store['claimed:o1'] = { ...first, jobs: [{ subject: SUBJECT }] }
   expect(await merge($, w)).toEqual(RAN)
-  w.store['claimed:o1'] = { ...(w.store['claimed:o1'] as object), jobs: [{ subject: SUBJECT }] }
+  expect(of(w.events(), 'merge-held')).toHaveLength(0)
+  expect(of(w.events(), 'merge-passed')).toHaveLength(0)
+  w.store['claimed:o1'] = first
+  await built($, w, HUNDRED, 'o3')
+  expect((await result($, { ...ONE_TEN, offer: 'o3' }, 't2')).deny).toBeUndefined()
   expect(await merge($, w)).toEqual(RAN)
+  w.store['claimed:o1'] = { ...first, jobs: [{ subject: SUBJECT }] }
+  expect(await merge($, w)).toEqual(RAN)
+  // The job under the bigger pick was judged, and the passed event names it alone.
+  expect(of(w.events(), 'merge-passed')).toHaveLength(2)
+  expect(of(w.events(), 'merge-passed').at(-1)).toMatchObject({ pr: 34, offers: ['o3'] })
 })
 
 test('#4600: a pass of an issue the pull request closes that cannot be read holds its merge, and naming the issue again under an offer Dan picked writes over it', KIT, async ($, on) => {
@@ -2810,10 +2824,21 @@ test('#4600: a job with no result whose stored offer is gone gets one the same w
   const w = await app($, on)
   await built($, w)
   delete w.store['offer:o1']
-  const r = await result($, ONE_TEN)
+  // One that can only be measured after it ships asks nothing yet, and the answer says so.
+  const later = await result($, { label: 'after-ship', basis: 'the nightly export log, once a week of real runs is in', date: '2026-12-09' })
+  expect(later.deny).toBeUndefined()
+  expect(said(later)).toContain(
+    'The guard can no longer read offer o1 (it is no longer stored as one of two versions), so it cannot judge a result against what the offer promised: nothing is asked now. Once it is measured and recorded again with ',
+  )
+  expect(said(later)).toContain(', Dan is asked whether it met it if the guard still cannot read the offer.')
+  expect(said(later)).not.toContain('promised: Dan is asked whether it met it.')
+  expect(kept(w)[0]).toMatchObject({ label: 'after-ship', verdict: 'pending', promised: { text: UNREAD_PROMISE } })
+  expect(w.kept('owed:')).toEqual([])
+  const r = await result($, ONE_TEN, 't2')
   expect(r.deny).toBeUndefined()
-  expect(said(r)).toContain('The guard can no longer read offer o1 (it is no longer stored), so it cannot judge this result against what the offer promised: Dan is asked whether it met it.')
+  expect(said(r)).toContain('The guard can no longer read offer o1 (it is no longer stored as one of two versions), so it cannot judge this result against what the offer promised: Dan is asked whether it met it.')
   expect(kept(w)[0]).toMatchObject({ verdict: 'unjudged', promised: { text: UNREAD_PROMISE } })
+  expect(w.kept('owed:')).toHaveLength(1)
 })
 
 test("a merge run in another folder than the session's is judged in that folder's checkout", KIT, async ($, on) => {

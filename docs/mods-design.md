@@ -11005,7 +11005,9 @@ that rule, 2026-12-07) makes the exception below.
   that job (`merge-hold-unread`, why `job-failed`, with its offer), which is then not held for
   under the rule of 2026-12-02, and every other job is still judged and held. A merge that then
   passes is recorded as passed (`merge-passed`) for the jobs that were judged only, and with no
-  such event where the judging of every job failed.
+  such event where no job was judged: the judging of every job failed, or the merge was looked
+  up only for records that do not read and hold nothing (a record of claimed jobs whose offer
+  Dan picked no bigger version of).
 - **The way out of each hold.**
   - A record a newer version of the guard wrote (it names a format later than this version
     reads): pull the config and start a new session, whose guard reads it. Nothing here writes
@@ -11034,10 +11036,13 @@ that rule, 2026-12-07) makes the exception below.
     itself is left as it is, since writing over it would drop the other jobs it holds, so the
     line that it does not read is said at each such merge while the record is kept.
   - A job with no result whose offer is gone or reads under no format: the result tool keeps
-    the result as one the guard cannot judge (`unjudged`), under the promise "what offer N
-    promised, which the guard can no longer read", and Dan is asked at the judge step whether
-    it met what was promised. Before this the tool refused or failed, so the hold for want of a
-    result had no end. An offer a newer guard wrote is refused with the route above.
+    the result under the promise "what offer N promised, which the guard can no longer read".
+    One not labeled after-ship is kept as one the guard cannot judge (`unjudged`), and Dan is
+    asked at the judge step whether it met what was promised. One labeled after-ship is kept
+    as `pending` like any other: it asks nothing and holds no merge, and Dan is asked once it
+    is measured and recorded again, if the offer still does not read then. Before this the
+    tool refused or failed, so the hold for want of a result had no end. An offer a newer
+    guard wrote is refused with the route above.
 - **The format stays 1.** A session on the guard as it was before this change throws on a
   result of any other format and passes that merge unheld
   ([what was measured](#what-the-guard-did-with-a-record-it-could-not-read-before-4600)). So a

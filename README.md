@@ -16194,9 +16194,12 @@ picked (the claim tool for a branch, the cover tool for an issue), which sets th
 `errors.jsonl` and writes the new one; and a record of claimed jobs that reads under no format by
 the result of its offer, since the branch it names is judged as a job that still owes it. A job
 with no result whose offer is gone or reads under no format gets one too: the result tool keeps
-it as a result the mod cannot judge, and Dan is asked whether it met what was promised. That is
-Dan's exception, picked on 2026-12-07, to his rule that the mod's own failure passes the merge
-(`docs/mods-design.md`, "A record of a job in the merge that cannot be read"). A held merge draws
+it under words saying the mod cannot read what was promised. One not labeled after-ship is kept
+as a result the mod cannot judge, and Dan is asked whether it met what was promised; one labeled
+after-ship asks nothing and holds no merge, as any after-ship result, until it is measured and
+recorded again. The hold for a record that cannot be read is Dan's exception, picked on
+2026-12-07, to his rule that the mod's own failure passes the merge (`docs/mods-design.md`,
+"A record of a job in the merge that cannot be read"). A held merge draws
 mod-kit's blocked card. Any other merge is passed with no lookup ahead of it, but for one in a
 repository where a pass or a record of claimed jobs does not read, and a lookup that fails, a
 command that cannot be read, a store that cannot be read at all and any other failure of the
