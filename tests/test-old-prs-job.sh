@@ -96,7 +96,8 @@ run(){   # $1 = command, then its arguments
 }
 ago(){ python3 -c 'import datetime,sys; print((datetime.datetime.now(datetime.timezone.utc)-datetime.timedelta(days=float(sys.argv[1]))).strftime("%Y-%m-%dT%H:%M:%SZ"))' "$1"; }
 listing(){ local f="$G/prs-$(printf '%s' "$1" | tr / _).json"; shift; local IFS=,; printf '[%s]\n' "$*" > "$f"; }
-pr(){ printf '{"number":%s,"createdAt":"%s","author":{"login":"%s"}}' "$1" "$(ago "$2")" "${3:-dan-a}"; }
+# pr <n> <days old> [login] [more fields, each written ,"key":value]
+pr(){ printf '{"number":%s,"createdAt":"%s","author":{"login":"%s"}%s}' "$1" "$(ago "$2")" "${3:-dan-a}" "${4:-}"; }
 DIR="$OWN/state/old-prs"
 REC="$DIR/last-run"; LIST="$DIR/list.tsv"; MARK="$DIR/failed"; ALERT="$DIR/alert.txt"
 rec(){ mkdir -p "$DIR"; printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5" "$6" > "$REC"; }
@@ -123,15 +124,15 @@ check "stuck: a Mac with the sync agents but no count agent is told" has "$out" 
 out="$(run install-autosync)"
 
 # ==== 3. old pull requests: counted per repository, alerted once ====
-listing o/one "$(pr 11 5)" "$(pr 12 1)" "$(pr 13 9 teammate)"
+GREEN=',"mergeable":"MERGEABLE","statusCheckRollup":[{"__typename":"CheckRun","name":"tests","status":"COMPLETED","conclusion":"SUCCESS"}]'
+listing o/one "$(pr 11 5 dan-a "$GREEN")" "$(pr 12 1)" "$(pr 13 9 teammate)"
 listing o/two "$(pr 21 3)"
-printf 'diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1 +1,2 @@\n Old line\n+A new line.\n' > "$G/diff-11.patch"
 : > "$NOTES"
 out="$(run old-prs)"; rc=$?
 check "old: exits 0" test "$rc" -eq 0
 kept_row(){ python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(" ".join("%s:%s" % (r["number"], r["bucket"]) for r in d["rows"]))' "$DIR/lists/$1.json" 2>/dev/null; }
 check "old: each repository's sorted list is kept, which is what /next-issue says without reading GitHub again" test "$(kept_row o__one)" = "11:merge"
-check "old: one whose changes could not be read is kept as waiting on Dan, never as safe" test "$(kept_row o__two)" = "21:ask"
+check "old: one no check has reported on is kept as waiting on Dan, never as ready" test "$(kept_row o__two)" = "21:ask"
 check "old: a row per repository on this Mac's list, with its count and oldest age" grep -qxF "o/one${T}1${T}5" "$LIST"
 check "old: an ssh remote is read as its repository" grep -qxF "o/two${T}1${T}3" "$LIST"
 check "old: a project listed for another Mac is not counted" test "$(wc -l < "$LIST" | tr -d ' ')" = 2

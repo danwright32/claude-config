@@ -5,7 +5,7 @@
 # A pull request counts as this session's only when the transcript holds its own `gh pr create`
 # call with a result that is that pull request's link. One it only viewed, merged or was linked to
 # is another session's to settle. What it is told to do with each is the sorter's answer
-# (skills/next-issue/old-pull-requests.py): merge through the check, or ask Dan.
+# (skills/next-issue/old-pull-requests.py): merge through the check, or what keeps it from merging.
 #
 # gh is the next-issue skill's fake (skills/next-issue/tests/fake-gh.py), so nothing reaches
 # GitHub; CLAUDE_HOME and the sleep record are throwaways, so nothing touches the real ~/.claude.
@@ -20,6 +20,7 @@ suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HOOK="$DIR/session-open-prs.sh"
+HELPER="$DIR/../skills/next-issue/old-pull-requests.py"
 FAKE="$DIR/../skills/next-issue/tests/fake-gh.py"
 
 pass=0; fail=0
@@ -52,9 +53,9 @@ print(json.dumps({"type": "user", "message": {"content": [{"type": "tool_result"
 created(){ bash_call "cd /repo && GH_TOKEN=\"\$(gh auth token -u dan-a)\" gh pr create --title 'Change $2' --body-file /tmp/b.md" "Creating pull request for fix/x into main in $1
 
 https://github.com/$1/pull/$2"; link "$1" "$2"; }
-pr(){ printf '{"number":%s,"title":"Change %s","state":"%s","author":{"login":"%s"},"createdAt":"2026-12-08T10:00:00Z","isDraft":false,"body":"","headRefName":"fix/x","changedFiles":1,"files":[{"path":"%s"}],"closingIssuesReferences":[]}' "$1" "$1" "$2" "$3" "${4:-README.md}"; }
+# pr <n> <state> <login> [more fields, each written ,"key":value]: one pull request as gh answers it.
+pr(){ printf '{"number":%s,"title":"Change %s","state":"%s","author":{"login":"%s"},"createdAt":"2026-12-08T10:00:00Z","body":"","headRefName":"fix/x","closingIssuesReferences":[]%s}' "$1" "$1" "$2" "$3" "${4:-}"; }
 listing(){ local f="$G/prs-$(printf '%s' "$1" | tr / _).json"; shift; local IFS=,; printf '[%s]\n' "$*" > "$f"; }
-plain_diff(){ printf 'diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1 +1,2 @@\n Old line\n+A new line.\n' > "$G/diff-$1.patch"; }
 
 # fire [stop_hook_active]: runs the hook as Claude Code does at the end of a turn; sets out and code.
 fire(){
@@ -84,14 +85,21 @@ same "viewed: and GitHub is asked nothing" "" "$(cat "$G/calls")"
 # ==== one it opened that may merge is handed to the sorter's check, once ====
 created o/r 5
 listing o/r "$(pr 2 OPEN dan-a)" "$(pr 3 OPEN dan-a)" "$(pr 4 OPEN dan-a)" "$(pr 5 OPEN dan-a)"
-plain_diff 5
 fire
 same "opened: the hook exits 0" 0 "$code"
 has "opened: it blocks the stop so the session settles it" '"decision": "block"' "$out"
 has "opened: naming the pull request and its title" "o/r#5 (Change 5)" "$out"
 lacks "opened: and none it only looked at" "o/r#3" "$out"
-has "opened: the merge goes through the sorter's check, in one command with the watcher" "old-pull-requests.py check 5 --own && bash ~/.claude/hooks/lib/merge-when-ready.sh 5 --repo o/r" "$out"
+has "opened: the merge goes through the sorter's check, in one command with the watcher" "old-pull-requests.py check 5 --own --repo o/r && bash ~/.claude/hooks/lib/merge-when-ready.sh 5 --repo o/r" "$out"
 same "opened: no merge is told without the check before it" 1 "$(printf '%s' "$out" | grep -o 'merge-when-ready.sh' | wc -l | tr -d ' ')"
+# The command as handed over, run from the folder of another repository whose own #5 has a conflict.
+printf '[%s]\n' "$(pr 5 OPEN dan-a ',"mergeable":"CONFLICTING"')" > "$G/prs.json"
+handed="$(printf '%s' "$out" | grep -o 'check 5 --own[^&]*' | head -1)"
+: > "$G/calls"
+(cd "$S" && OLD_PRS_GH="$S/gh-run" FAKE_GH_DIR="$G" OLD_PRS_LISTS="$S/lists" python3 "$HELPER" $handed > "$S/handed.out" 2>&1)
+same "opened: that check, run from another repository's folder, passes on the named repository's pull request" 0 "$?"
+has "opened: reading the named repository, not the folder's" "pr view 5 --repo o/r" "$(cat "$G/calls")"
+rm -f "$G/prs.json"
 fire
 same "opened: said once, so the next turn end is quiet" "" "$out"
 same "opened: and asks GitHub nothing more about it" "" "$(cat "$G/calls")"
@@ -100,14 +108,14 @@ grep '"tool_use"' "$T" | tail -1 >> "$T"
 fire
 same "opened: a call written twice awaits no second result" "[]" "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["pending"])' "$S/home/state/session-open-prs/s1.json")"
 
-# ==== one that waits on Dan is put to him, never merged ====
+# ==== one that is not ready to merge is said, and is Dan's to answer where the session cannot fix it ====
 created o/r 6
-listing o/r "$(pr 5 OPEN dan-a)" "$(pr 6 OPEN dan-a payload/hooks/thing.sh)"
+listing o/r "$(pr 5 OPEN dan-a)" "$(pr 6 OPEN dan-a ',"mergeable":"CONFLICTING"')"
 fire
-has "ask: says it waits on Dan, with the sorter's reason" "o/r#6 (Change 6) waits on Dan: it changes payload/hooks/thing.sh, code a hook runs" "$out"
-has "ask: tells the session to ask him" "mcp__scope-modes__leave_pr_open" "$out"
-has "ask: and never to merge or close it without his answer" "Never merge or close it without his answer" "$out"
-lacks "ask: no merge command is given for it" "merge-when-ready.sh" "$out"
+has "ask: says it is not ready to merge, with the sorter's reason" "o/r#6 (Change 6) is not ready to merge: it conflicts with its base" "$out"
+has "ask: tells the session to ask Dan when it is not the session's to put right" "mcp__scope-modes__leave_pr_open" "$out"
+has "ask: and never to close it without his answer" "Never close it without his answer" "$out"
+has "ask: its merge still goes through the check, which refuses it until it is ready" "check 6 --own --repo o/r && bash ~/.claude/hooks/lib/merge-when-ready.sh 6 --repo o/r" "$out"
 
 # ==== merged, closed, someone else's, or put to Dan: nothing to say ====
 created o/r 7; created o/r 8; created o/r 9
@@ -127,7 +135,7 @@ has "fail: with GitHub's answer" "HTTP 502" "$out"
 same "fail: in one line" 1 "$(printf '%s\n' "$out" | wc -l | tr -d ' ')"
 fire
 has "fail: said again at the next turn end, never gone quiet while it still cannot read" "could not read o/x#10" "$out"
-rm -f "$G/prs-o_x.json.fail"; listing o/x "$(pr 10 OPEN dan-a)"; plain_diff 10
+rm -f "$G/prs-o_x.json.fail"; listing o/x "$(pr 10 OPEN dan-a)"
 fire
 has "fail: once it can be read, an open one is told" "o/x#10 (Change 10)" "$out"
 
@@ -147,7 +155,7 @@ rm -f "$G/slow"
 
 # ==== the hook stands down ====
 T="$S/t3.jsonl"; : > "$T"; SID=s2
-created o/r 14; listing o/r "$(pr 14 OPEN dan-a)"; plain_diff 14
+created o/r 14; listing o/r "$(pr 14 OPEN dan-a)"
 fire true
 same "stand down: on its own continuation" "" "$out"
 DETACHED=1 fire
@@ -163,6 +171,43 @@ bash_call "ls" "README.md"
 fire
 same "none: no pull request opened says nothing" "" "$out"
 same "none: and runs no gh" "" "$(cat "$G/calls")"
+
+# ==== its own pull request waits for its checks through the watcher, and a failed check is said ====
+T="$S/t5.jsonl"; : > "$T"; SID=s5
+created o/v 41; created o/v 42; created o/v 43
+listing o/v \
+  "$(pr 41 OPEN dan-a ',"mergeable":"UNKNOWN","statusCheckRollup":[{"__typename":"CheckRun","name":"tests","status":"IN_PROGRESS","conclusion":""}]')" \
+  "$(pr 42 OPEN dan-a ',"mergeable":"MERGEABLE","statusCheckRollup":[{"__typename":"CheckRun","name":"tests","status":"COMPLETED","conclusion":"FAILURE"}]')" \
+  "$(pr 43 OPEN dan-a ',"isDraft":true')"
+fire
+has "own: checks still running are the watcher's to wait on" "o/v#41 (Change 41) may merge: it has no conflict and none of its checks has failed" "$out"
+has "own: a failed check is said, by name" "o/v#42 (Change 42) is not ready to merge: 1 check did not pass (tests)" "$out"
+has "own: a draft is said" "o/v#43 (Change 43) is not ready to merge: it is a draft" "$out"
+lacks "own: what a pull request changes is never read" "pr diff" "$(cat "$G/calls")"
+
+# ==== every way a session writes gh pr create counts as its own ====
+T="$S/t4.jsonl"; : > "$T"; SID=s4
+opened(){ bash_call "$1" "https://github.com/o/w/pull/$2"; }
+opened 'GH_TOKEN=$(gh auth token -u dan-a) gh pr create --title T --body B' 31
+opened 'cd /repo && GH_TOKEN=$(gh auth token -u dan-a) GH_PAGER= gh pr create --fill' 32
+opened "git push -u origin fix/x && gh pr create --title 'T' --body-file /tmp/b.md" 33
+opened 'env GH_TOKEN=abc gh pr create --fill' 34
+opened 'rtk gh pr create --fill --draft' 35
+opened 'GH_TOKEN=`gh auth token -u dan-a` /opt/homebrew/bin/gh pr create --fill' 36
+opened "GH_TOKEN='a b' GH_HOST=\"github.com\" gh pr create --fill" 37
+bash_call 'echo "$(gh auth token -u dan-a | wc -c) then gh pr create"; gh pr view 38 --repo o/w --json url --jq .url' "5 then gh pr create
+https://github.com/o/w/pull/38"
+listing o/w "$(pr 31 OPEN dan-a)" "$(pr 32 OPEN dan-a)" "$(pr 33 OPEN dan-a)" "$(pr 34 OPEN dan-a)" "$(pr 35 OPEN dan-a)" \
+  "$(pr 36 OPEN dan-a)" "$(pr 37 OPEN dan-a)" "$(pr 38 OPEN dan-a)"
+fire
+has "create: a token from an unquoted command substitution" "o/w#31 (" "$out"
+has "create: after cd, with a second variable, and --fill" "o/w#32 (" "$out"
+has "create: after a push, with --body-file" "o/w#33 (" "$out"
+has "create: under env" "o/w#34 (" "$out"
+has "create: through rtk" "o/w#35 (" "$out"
+has "create: a token in backticks, and gh by its path" "o/w#36 (" "$out"
+has "create: values in quotes" "o/w#37 (" "$out"
+lacks "create: the words in a string, beside a view, open nothing" "o/w#38" "$out"
 
 # ==== it is wired as a Stop hook ====
 has "wired: registered under Stop" "session-open-prs.sh" "$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(json.dumps(d["hooks"]["Stop"]))' "$DIR/../settings.hooks.json")"

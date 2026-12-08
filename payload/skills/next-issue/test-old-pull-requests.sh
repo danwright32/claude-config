@@ -3,8 +3,8 @@
 # (claude-config#4691, building on #3614).
 #
 # A pull request of Dan's open more than 2 days has outlived the session that opened it. The helper
-# lists them in the session's repository, each sorted into merge (it changes no safety control),
-# ask (Dan signs off), or ask about closing (every issue it closes is closed); `check` answers
+# lists them in the session's repository, each sorted into merge (no draft, no conflict, every check green),
+# ask (anything short of that), or ask about closing (every issue it closes is closed); `check` answers
 # whether one may be merged now; nothing in it closes or merges a pull request; and `count` counts
 # them per repository for the scheduled count, writing the alert it raises.
 #
@@ -54,7 +54,7 @@ for s in specs:
     n = o["number"]
     r = {"number": n, "title": f"Change {n}", "url": f"https://github.com/o/r/pull/{n}",
          "createdAt": "2026-12-01T12:00:00Z", "isDraft": False, "mergeable": "MERGEABLE",
-         "reviewDecision": "", "statusCheckRollup": [], "author": {"login": "dan-a"},
+         "reviewDecision": "", "statusCheckRollup": [{"__typename": "CheckRun", "name": "tests", "status": "COMPLETED", "conclusion": "SUCCESS"}], "author": {"login": "dan-a"},
          "headRefName": f"fix/{n}0-change", "body": "", "changedFiles": 1,
          "files": [{"path": "README.md", "additions": 1, "deletions": 0}], "closingIssuesReferences": []}
     r.update(o)
@@ -65,14 +65,6 @@ json.dump(rows, open(out, "w"))
 PY
 }
 files(){ local out="" p; for p in "$@"; do out="$out${out:+,}{\"path\":\"$p\",\"additions\":1,\"deletions\":0}"; done; printf '[%s]' "$out"; }
-diff_of(){ printf '%s' "$2" > "$G/diff-$1.patch"; }
-plain_diff(){ diff_of "$1" "diff --git a/README.md b/README.md
---- a/README.md
-+++ b/README.md
-@@ -1 +1,2 @@
- Old line
-+A new line about the release notes.
-"; }
 issue(){ printf '{"number":%s,"state":"%s","stateReason":"%s","closedByPullRequestsReferences":%s}\n' "$1" "$2" "$3" "${4:-[]}" > "$G/issue-$1.json"; }
 
 # run [helper args...]: sets out, err, code.
@@ -90,7 +82,6 @@ reset
 prs prs.json '{"number":11}' '{"number":12,"author":{"login":"dan-b"}}' '{"number":13,"author":{"login":"teammate"}}' \
   '{"number":14,"createdAt":"2026-12-07T12:00:00Z"}' '{"number":15,"createdAt":"2026-12-06T12:00:00Z"}' \
   '{"number":16,"createdAt":"2026-12-06T11:59:00Z"}'
-for n in 11 12 16; do plain_diff "$n"; done
 run list --now "$NOW"
 same "list: exits 0" 0 "$code"
 has "list: a pull request of Dan's older than 2 days is listed" "OLD PR #11 [7 days, " "$out"
@@ -113,61 +104,31 @@ same "list: none old exits 0" 0 "$code"
 same "list: none old prints nothing, so the picker holds only issues" "" "$out"
 
 # ==== 2. the three buckets ====
+# What a pull request changes is not judged. One that is no draft, has no conflict and has every
+# check green merges; anything short of that is a question to Dan, and so is any he may want closed.
 reset
+green='{"__typename":"CheckRun","name":"tests","status":"COMPLETED","conclusion":"SUCCESS"}'
 prs prs.json \
   '{"number":21}' \
-  "{\"number\":22,\"files\":$(files payload/hooks/test-thing.sh tests/test-other.sh docs/notes.md)}" \
-  "{\"number\":23,\"files\":$(files payload/hooks/thing.sh)}" \
-  "{\"number\":24,\"files\":$(files .secret-allowlist)}" \
-  "{\"number\":25,\"files\":$(files src/Billing.swift)}" \
-  "{\"number\":26,\"files\":$(files src/Report.swift)}" \
+  "{\"number\":22,\"files\":$(files payload/hooks/test-thing.sh tests/test-other.sh payload/hooks/thing.sh .secret-allowlist CLAUDE.md)}" \
+  "{\"number\":23,\"statusCheckRollup\":[$green,{\"__typename\":\"CheckRun\",\"name\":\"lint\",\"status\":\"IN_PROGRESS\",\"conclusion\":\"\"}]}" \
+  '{"number":24,"mergeable":"CONFLICTING"}' \
+  "{\"number\":25,\"statusCheckRollup\":[$green,{\"__typename\":\"CheckRun\",\"name\":\"build\",\"status\":\"COMPLETED\",\"conclusion\":\"FAILURE\"}]}" \
+  '{"number":26,"statusCheckRollup":[{"__typename":"StatusContext","context":"ci/deploy","state":"PENDING"}]}' \
   '{"number":27,"isDraft":true}' \
   '{"number":28,"body":"Held for Dan'"'"'s sign off: it changes what the push gate refuses."}' \
   '{"number":29,"headRefName":"fix/2901-thing"}' \
   '{"number":30,"headRefName":"sleep/3001"}' \
-  '{"number":31,"changedFiles":140}' \
-  "{\"number\":32,\"files\":$(files tests/test-old.sh)}" \
-  "{\"number\":33,\"files\":$(files src/Notes.swift)}" \
-  "{\"number\":34,\"files\":$(files payload/mods/some-guard/hooks/rules.ts)}" \
-  "{\"number\":35,\"files\":$(files src/Report.swift)}" \
+  '{"number":31,"statusCheckRollup":[]}' \
+  '{"number":32,"mergeable":"UNKNOWN"}' \
+  '{"number":33,"reviewDecision":"CHANGES_REQUESTED"}' \
+  '{"number":34,"reviewDecision":"REVIEW_REQUIRED"}' \
+  "{\"number\":35,\"statusCheckRollup\":[$green,{\"__typename\":\"CheckRun\",\"name\":\"docs\",\"status\":\"COMPLETED\",\"conclusion\":\"SKIPPED\"},{\"__typename\":\"StatusContext\",\"context\":\"ci/deploy\",\"state\":\"SUCCESS\"}]}" \
   '{"number":36,"headRefName":"fix/3601-thing"}' \
   '{"number":37,"headRefName":"fix/3701-thing","closingIssuesReferences":[{"number":3702}]}' \
-  "{\"number\":38,\"files\":$(files CLAUDE.md)}"
-plain_diff 21; plain_diff 29; plain_diff 31; plain_diff 36; plain_diff 37
-diff_of 22 "diff --git a/payload/hooks/test-thing.sh b/payload/hooks/test-thing.sh
---- a/payload/hooks/test-thing.sh
-+++ b/payload/hooks/test-thing.sh
-@@ -1 +1,2 @@
-+check \"the gate refuses an exempt path\" ok
-"
-diff_of 25 "diff --git a/src/Billing.swift b/src/Billing.swift
---- a/src/Billing.swift
-+++ b/src/Billing.swift
-@@ -1 +1,2 @@
-+    if account.isExempt { return }
-"
-diff_of 26 "diff --git a/src/Report.swift b/src/Report.swift
---- a/src/Report.swift
-+++ b/src/Report.swift
-@@ -1,2 +1,2 @@
--    let title = \"Weekly\"
-+    let title = \"Weekly report\"
-"
-diff_of 32 "diff --git a/tests/test-old.sh b/tests/test-old.sh
-deleted file mode 100755
---- a/tests/test-old.sh
-+++ /dev/null
-@@ -1 +0,0 @@
--check \"old\" ok
-"
-diff_of 33 "diff --git a/src/Notes.swift b/src/Notes.swift
---- a/src/Notes.swift
-+++ b/src/Notes.swift
-@@ -1,2 +1 @@
--    // Kept at 30 days (Dan, 2026-10-02: \"never shorter\").
-     let keep = 30
-"
-touch "$G/diff-35.fail"
+  '{"number":38,"statusCheckRollup":[{"__typename":"StatusContext","context":"ci/deploy","state":"ERROR"}]}' \
+  '{"number":39,"isDraft":true,"mergeable":"CONFLICTING","headRefName":"fix/3001-again"}' \
+  '{"number":40,"statusCheckRollup":[{"__typename":"CheckRun","name":"build","status":"COMPLETED","conclusion":"STALE"},{"__typename":"CheckRun","name":"lint","status":"COMPLETED","conclusion":"CANCELLED"}]}'
 issue 2901 CLOSED COMPLETED '[{"number":29},{"number":44}]'
 printf '{"44":{"number":44,"state":"MERGED","mergedAt":"2026-12-04T10:00:00Z"}}\n' > "$G/others.json"
 issue 3001 CLOSED NOT_PLANNED
@@ -176,27 +137,29 @@ issue 3701 OPEN ""
 issue 3702 OPEN ""
 run list --now "$NOW"
 same "buckets: exits 0" 0 "$code"
-has "merge: a change to a document only" "OLD PR #21 [7 days, waiting] merge: " "$(row 21)"
-has "ask: a changed test changes what passes, so tests and notes only still waits on Dan" "] ask: it changes the test payload/hooks/test-thing.sh" "$(row 22)"
-has "ask: code under a hooks folder can refuse, allow or hold" "] ask: it changes payload/hooks/thing.sh, code a hook runs" "$(row 23)"
-has "ask: an allowlist file" "] ask: it changes .secret-allowlist, " "$(row 24)"
-has "ask: a changed line about an exemption" "] ask: a changed line in src/Billing.swift mentions" "$(row 25)"
-has "merge: plain code whose changed lines name no control" "] merge: " "$(row 26)"
+has "merge: no draft, no conflict and every check green" "OLD PR #21 [7 days, waiting] merge: it has no conflict and every check on it is green" "$(row 21)"
+has "merge: what it changes is not judged, a test, a hook, an allowlist and the rules included" "] merge: " "$(row 22)"
+has "ask: a check still running" "OLD PR #23 [7 days, checks running] ask: 1 check has not finished (lint)" "$(row 23)"
+has "ask: a conflict with its base" "OLD PR #24 [7 days, conflicting] ask: it conflicts with its base" "$(row 24)"
+has "ask: a failed check, named" "OLD PR #25 [7 days, checks red] ask: 1 check did not pass (build)" "$(row 25)"
+has "ask: a status still pending" "] ask: 1 check has not finished (ci/deploy)" "$(row 26)"
 has "ask: a draft is put to Dan" "] ask: it is a draft" "$(row 27)"
 has "ask: a description holding it for sign off" "] ask: its description says it waits on Dan's sign off" "$(row 28)"
 has "closing: its issue closed and another pull request merged for it" "] ask about closing: issue #2901 is closed and another pull request merged for it" "$(row 29)"
 lacks "closing: the other pull request goes unnumbered, so a question quoting the row names one pull request" "#44" "$(row 29)"
 has "closing: its issue closed as not planned, named by a branch that is its number alone" "] ask about closing: issue #3001 was closed as not planned" "$(row 30)"
-has "ask: more files than GitHub lists cannot all be read" "] ask: it changes 140 files and only 1 could be read" "$(row 31)"
-has "ask: a deleted test" "] ask: it changes the test tests/test-old.sh" "$(row 32)"
-has "ask: a removed line recording Dan's decision" "] ask: it removes a recorded decision from src/Notes.swift" "$(row 33)"
-has "ask: a guard's rules" "] ask: it changes payload/mods/some-guard/hooks/rules.ts" "$(row 34)"
-has "ask: a diff that could not be read is never read as safe" "] ask: its changes could not be read" "$(row 35)"
+has "ask: no check reported is not every check green" "] ask: no check has reported on it, so none is known to be green" "$(row 31)"
+has "ask: a conflict GitHub has not worked out is not read as none" "] ask: GitHub has not said whether it conflicts with its base" "$(row 32)"
+has "ask: a reviewer asked for changes" "] ask: a reviewer asked for changes" "$(row 33)"
+has "ask: a review it needs and does not have" "] ask: it waits on a required review" "$(row 34)"
+has "merge: a skipped check and a green status are green" "] merge: " "$(row 35)"
 has "ask: an issue that could not be read is never read as open" "] ask: issue #3601 could not be read" "$(row 36)"
 has "merge: open issues by branch and by closing keyword leave it as it was" "] merge: " "$(row 37)"
-has "ask: the rules every session follows" "] ask: it changes CLAUDE.md, " "$(row 38)"
-has "buckets: the count line" "to merge, " "$out"
-lacks "buckets: no diff is read for a pull request a path already sends to Dan" "pr diff 23" "$(calls)"
+has "ask: a status in error" "] ask: 1 check did not pass (ci/deploy)" "$(row 38)"
+has "closing: one Dan may want closed is asked about closing, a draft with a conflict or not" "] ask about closing: issue #3001 was closed as not planned" "$(row 39)"
+has "ask: checks that ended neither green nor red are not green" "] ask: 2 checks did not pass (build, lint)" "$(row 40)"
+has "buckets: the count line" "4 to merge, 13 to ask Dan about, 3 to ask him about closing" "$out"
+lacks "buckets: what a pull request changes is never read" "pr diff" "$(calls)"
 lacks "buckets: no row is a bare close, which reads as an instruction" "] close: " "$out"
 
 # ==== 2b. which pull requests Dan is asked about closing ====
@@ -214,7 +177,6 @@ prs prs.json \
   '{"number":67,"body":"Fixes #4999."}' \
   '{"number":68,"body":"Fixes #4100.","closingIssuesReferences":[{"number":4101}]}' \
   '{"number":69,"body":"Fixes #4100, after #4101 and #4363."}'
-for n in 61 62 63 64 65 66 67 68 69; do plain_diff "$n"; done
 printf '{"4363":{"number":4363,"state":"CLOSED"}}\n' > "$G/others.json"
 issue 4100 CLOSED NOT_PLANNED
 issue 4101 OPEN ""
@@ -239,11 +201,23 @@ has "closing: each number is confirmed an issue at the issues endpoint" "api rep
 reset
 prs prs.json '{"number":41,"mergeable":"CONFLICTING"}' '{"number":42,"mergeable":"UNKNOWN"}' \
   '{"number":43,"statusCheckRollup":[{"__typename":"CheckRun","status":"COMPLETED","conclusion":"FAILURE"}]}'
-for n in 41 42 43; do plain_diff "$n"; done
 run list --now "$NOW"
 has "state: conflicting" "OLD PR #41 [7 days, conflicting]" "$out"
 has "state: unknown mergeability is said, never read as none" "OLD PR #42 [7 days, not yet checked for conflicts]" "$out"
 has "state: checks red" "OLD PR #43 [7 days, checks red]" "$out"
+
+# GitHub works out whether a pull request conflicts only after it is first asked, so a listing
+# answers UNKNOWN for many and a second reading has the answer.
+reset
+prs prs.json '{"number":44,"mergeable":"UNKNOWN"}' '{"number":45,"mergeable":"UNKNOWN"}' '{"number":46,"mergeable":"UNKNOWN"}' '{"number":47}'
+printf '{"mergeable":"MERGEABLE"}\n' > "$G/seen-44.json"
+printf '{"mergeable":"CONFLICTING"}\n' > "$G/seen-45.json"
+run list --now "$NOW"
+has "unknown: one GitHub had no answer for is read once more, and merges when the answer is no conflict" "OLD PR #44 [7 days, waiting] merge: " "$(row 44)"
+has "unknown: a conflict found on the second reading is said" "OLD PR #45 [7 days, conflicting] ask: it conflicts with its base" "$(row 45)"
+has "unknown: one still unanswered waits on Dan, never read as no conflict" "] ask: GitHub has not said whether it conflicts with its base" "$(row 46)"
+same "unknown: each is read once more, not again and again" 1 "$(grep -c '^pr view 46 ' "$G/calls")"
+lacks "unknown: one GitHub answered for in the listing is not read again" "pr view 47" "$(calls)"
 
 # ==== 4. a read that fails is never read as none ====
 reset; touch "$G/prs.json.fail"
@@ -261,15 +235,14 @@ same "fail: a listing as long as its limit exits 3" 3 "$code"
 
 # ==== 5. check: may this one be merged now ====
 reset
-prs prs.json '{"number":21}' "{\"number\":23,\"files\":$(files payload/hooks/thing.sh)}" '{"number":14,"createdAt":"2026-12-07T12:00:00Z"}' \
+prs prs.json '{"number":21}' "{\"number\":23,\"mergeable\":\"CONFLICTING\"}" '{"number":14,"createdAt":"2026-12-07T12:00:00Z"}' \
   '{"number":13,"author":{"login":"teammate"}}' '{"number":51,"state":"MERGED"}'
-plain_diff 21; plain_diff 14; plain_diff 13; plain_diff 51
 run check 21 --now "$NOW"
 same "check: a merge bucket pull request exits 0" 0 "$code"
 has "check: and says so" "MERGE #21" "$out"
 run check 23 --now "$NOW"
 same "check: an ask bucket pull request exits 4" 4 "$code"
-has "check: naming why" "code a hook runs" "$out"
+has "check: naming why" "it conflicts with its base" "$out"
 run check 14 --now "$NOW"
 same "check: one whose session may still be working on it exits 4" 4 "$code"
 run check 13 --now "$NOW"
@@ -279,63 +252,11 @@ same "check: one no longer open exits 4" 4 "$code"
 run check
 same "check: needs a number" 2 "$code"
 
-# ==== 2c. a changed test, hook or check is never merged unseen ====
-# A changed test changes what passes, so a test file is no safer than the code it tests. Two
-# shapes: a suite rewritten to expect the weaker outcome, and a suite given a way to exit 0
-# unmeasured.
-reset
-prs prs.json \
-  "{\"number\":81,\"files\":$(files payload/hooks/test-gates-fail-closed.sh)}" \
-  "{\"number\":82,\"files\":$(files tests/test-shared-deny-rules.sh)}" \
-  "{\"number\":83,\"files\":$(files src/Report.swift src/ReportTests.swift)}" \
-  "{\"number\":84,\"files\":$(files src/Loader.py)}" \
-  "{\"number\":85,\"files\":$(files docs/notes.md README.md)}" \
-  "{\"number\":86,\"files\":$(files src/Loader.py)}"
-diff_of 81 "diff --git a/payload/hooks/test-gates-fail-closed.sh b/payload/hooks/test-gates-fail-closed.sh
---- a/payload/hooks/test-gates-fail-closed.sh
-+++ b/payload/hooks/test-gates-fail-closed.sh
-@@ -10,4 +10,4 @@
--same \"a gate with no jq exits 2\" 2 \"\$code\"
-+same \"a gate with no jq exits 0\" 0 \"\$code\"
-"
-diff_of 82 "diff --git a/tests/test-shared-deny-rules.sh b/tests/test-shared-deny-rules.sh
---- a/tests/test-shared-deny-rules.sh
-+++ b/tests/test-shared-deny-rules.sh
-@@ -5,2 +5,3 @@
-+command -v jq >/dev/null || { echo SUITE-PART-UNMEASURED; exit 0; }
-"
-plain_diff 83; plain_diff 85
-diff_of 84 "diff --git a/src/Loader.py b/src/Loader.py
---- a/src/Loader.py
-+++ b/src/Loader.py
-@@ -1,3 +1,2 @@
- def load(rows):
--    assert rows, \"nothing to load\"
-     return [r for r in rows]
-"
-diff_of 86 "diff --git a/src/Loader.py b/src/Loader.py
---- a/src/Loader.py
-+++ b/src/Loader.py
-@@ -1,3 +1,3 @@
- def load(rows):
--    return [r for r in rows]
-+    return list(rows)
-"
-run list --now "$NOW"
-has "tests: a rewritten suite under hooks waits on Dan" "] ask: it changes the test payload/hooks/test-gates-fail-closed.sh" "$(row 81)"
-has "tests: a suite given a way to pass unmeasured waits on Dan" "] ask: it changes the test tests/test-shared-deny-rules.sh" "$(row 82)"
-has "tests: code with its test waits on Dan for the test" "] ask: it changes the test src/ReportTests.swift" "$(row 83)"
-has "tests: a removed check in plain code waits on Dan" "] ask: a removed line in src/Loader.py drops a check (assert)" "$(row 84)"
-has "tests: notes alone still merge" "] merge: " "$(row 85)"
-has "tests: plain code that removes no check still merges" "] merge: " "$(row 86)"
-lacks "tests: a changed test is told from the file list, with no diff read" "pr diff 81" "$(calls)"
-
 # ==== 6. nothing here closes or merges a pull request ====
 # A pull request is closed only on Dan's own pick in a picker that names it, so the helper holds no
 # command that closes one, whatever the row says.
 reset
 prs prs.json '{"number":29,"headRefName":"fix/2901-thing"}' '{"number":21}'
-plain_diff 29; plain_diff 21
 issue 2901 CLOSED COMPLETED '[{"number":29},{"number":44}]'
 printf '{"44":{"number":44,"state":"MERGED","mergedAt":"2026-12-04T10:00:00Z"}}\n' > "$G/others.json"
 run close 29 --now "$NOW"
@@ -390,8 +311,7 @@ same "count: no repository at all is refused, never counted as none" 2 "$code"
 
 # ==== 9. the list is kept, so /next-issue reads GitHub for it once a day ====
 reset
-prs prs.json '{"number":21}' "{\"number\":23,\"files\":$(files payload/hooks/thing.sh)}" '{"number":13,"author":{"login":"teammate"}}'
-plain_diff 21
+prs prs.json '{"number":21}' "{\"number\":23,\"mergeable\":\"CONFLICTING\"}" '{"number":13,"author":{"login":"teammate"}}'
 run list --now "$NOW"
 first="$(printf '%s\n' "$out" | grep '^OLD PR #')"
 has "kept: the first list reads GitHub" "pr list" "$(calls)"
@@ -409,7 +329,7 @@ has "kept: a reading older than 36 hours is made again" "pr list" "$(calls)"
 run list --fresh --now 2026-12-11T13:00:00Z
 has "kept: --fresh reads GitHub whatever the age" "pr list" "$(calls)"
 printf 'o/other\n' > "$G/repo.txt"
-prs prs.json '{"number":91}'; plain_diff 91
+prs prs.json '{"number":91}'
 run list --now 2026-12-11T14:00:00Z
 lacks "kept: another repository is never said from this one's list" "OLD PR #21 " "$out"
 has "kept: it is read for itself" "OLD PR #91 " "$out"
@@ -428,10 +348,9 @@ same "kept: and asks GitHub only which repository this is" "repo view --json nam
 # ==== 10. offer: the one old pull request put to Dan in this picker ====
 reset
 prs prs.json '{"number":21}' \
-  "{\"number\":23,\"createdAt\":\"2026-12-02T12:00:00Z\",\"files\":$(files payload/hooks/thing.sh)}" \
+  "{\"number\":23,\"createdAt\":\"2026-12-02T12:00:00Z\",\"mergeable\":\"CONFLICTING\"}" \
   '{"number":27,"isDraft":true}' \
   '{"number":29,"createdAt":"2026-12-03T12:00:00Z","headRefName":"fix/2901-thing"}'
-plain_diff 21; plain_diff 29
 issue 2901 CLOSED NOT_PLANNED
 run list --now "$NOW"
 run offer --now "$NOW"
@@ -454,7 +373,7 @@ has "offer: and no longer counted as waiting" "ASK MORE 1 more" "$out"
 run list --now 2026-12-08T17:00:00Z
 lacks "offer: and it leaves the kept list" "OLD PR #23 " "$out"
 reset
-prs prs.json '{"number":21}'; plain_diff 21
+prs prs.json '{"number":21}'
 run offer --now "$NOW"
 same "offer: nothing waiting on Dan prints nothing" "" "$out"
 same "offer: and exits 0" 0 "$code"
@@ -465,8 +384,7 @@ same "offer: a list that cannot be read exits 2" 2 "$code"
 # ==== 11. check --own: the session that opened a pull request need not wait 2 days ====
 reset
 prs prs.json '{"number":14,"createdAt":"2026-12-07T12:00:00Z"}' \
-  "{\"number\":15,\"createdAt\":\"2026-12-07T12:00:00Z\",\"files\":$(files payload/hooks/thing.sh)}"
-plain_diff 14
+  "{\"number\":15,\"createdAt\":\"2026-12-07T12:00:00Z\",\"mergeable\":\"CONFLICTING\"}"
 run check 14 --now "$NOW"
 same "own: a pull request a day old is refused to any other session" 4 "$code"
 run check 14 --own --now "$NOW"
@@ -474,9 +392,9 @@ same "own: the session that opened it may merge it" 0 "$code"
 has "own: saying so" "MERGE #14" "$out"
 run check 15 --own --now "$NOW"
 same "own: one that waits on Dan is still refused" 4 "$code"
-has "own: naming why" "code a hook runs" "$out"
+has "own: naming why" "it conflicts with its base" "$out"
 reset
-prs prs.json '{"number":21}' '{"number":22}'; plain_diff 21; plain_diff 22
+prs prs.json '{"number":21}' '{"number":22}'
 run list --now "$NOW"
 touch "$G/closed-21"
 run check 21 --now 2026-12-08T13:00:00Z
@@ -485,20 +403,71 @@ run list --now 2026-12-08T14:00:00Z
 lacks "check: and leaves the kept list, so it is not listed to merge again" "OLD PR #21 " "$out"
 has "check: the rest of the kept list stays" "OLD PR #22 " "$out"
 
+# The session that opened a pull request hands it to the watcher, which waits for its checks, so
+# checks still running, none reported yet and a conflict not yet worked out do not refuse it.
+reset
+prs prs.json \
+  '{"number":18,"createdAt":"2026-12-08T11:00:00Z","mergeable":"UNKNOWN","statusCheckRollup":[{"__typename":"CheckRun","name":"tests","status":"QUEUED","conclusion":""}]}' \
+  '{"number":19,"createdAt":"2026-12-08T11:00:00Z","statusCheckRollup":[]}' \
+  '{"number":20,"createdAt":"2026-12-08T11:00:00Z","statusCheckRollup":[{"__typename":"CheckRun","name":"tests","status":"COMPLETED","conclusion":"FAILURE"}]}' \
+  '{"number":24,"statusCheckRollup":[{"__typename":"CheckRun","name":"tests","status":"QUEUED","conclusion":""}]}'
+run check 18 --own --now "$NOW"
+same "own: checks still running are the watcher's to wait on" 0 "$code"
+has "own: saying what was read" "MERGE #18 it has no conflict and none of its checks has failed" "$out"
+run check 19 --own --now "$NOW"
+same "own: so are checks that have not reported yet" 0 "$code"
+run check 20 --own --now "$NOW"
+same "own: a failed check still refuses it" 4 "$code"
+has "own: naming the check" "1 check did not pass (tests)" "$out"
+run check 24 --now "$NOW"
+same "check: an old pull request whose checks have not finished is refused to another session" 4 "$code"
+
+# ==== 11b. check --repo: the named repository's pull request, wherever the command runs ====
+# The folder's repository (prs.json) and the named one (prs-x_y.json) each hold a #12 and a #16,
+# sorted opposite ways, so a reading of the wrong one shows.
+reset
+prs prs.json '{"number":12}' '{"number":16,"mergeable":"CONFLICTING"}'
+prs prs-x_y.json '{"number":12,"mergeable":"CONFLICTING"}' '{"number":16}' '{"number":17,"headRefName":"fix/900-thing"}'
+issue 900 CLOSED COMPLETED
+run check 12 --repo x/y --now "$NOW"
+same "repo: the folder's mergeable #12 does not answer for the named repository's" 4 "$code"
+has "repo: the refusal is the named repository's reason" "it conflicts with its base" "$out"
+has "repo: and names the repository" "x/y#12" "$out"
+run check 16 --repo x/y --now "$NOW"
+same "repo: the named repository's mergeable #16 passes though the folder's has a conflict" 0 "$code"
+has "repo: saying which repository's" "MERGE x/y#16" "$out"
+has "repo: the pull request is read from the named repository" "pr view 16 --repo x/y" "$(calls)"
+lacks "repo: nothing is read from the folder's repository" "pr view 16 --json" "$(calls)"
+run check 17 --repo x/y --now "$NOW"
+same "repo: one whose issue is closed there is refused" 4 "$code"
+has "repo: its issues are read in the named repository" "api repos/x/y/issues/900" "$(calls)"
+printf 'tok-dan-b\n' > "$G/prs-x_y.json.token"
+run check 16 --repo x/y --now "$NOW"
+same "repo: a repository only Dan's other account reads is read with that account's token" 0 "$code"
+has "repo: and its issues with the same token" "api repos/x/y/issues/160 TOKEN=tok-dan-b" "$(calls)"
+rm -f "$G/prs-x_y.json.token"
+run check 16 --repo x/y --repo o/r --now "$NOW"
+same "repo: check takes one repository, never the first of two" 2 "$code"
+run list --repo x/y --now "$NOW"
+same "repo: list reads the folder's repository only, and refuses a name it would ignore" 2 "$code"
+run offer --repo x/y --now "$NOW"
+same "repo: offer refuses one too" 2 "$code"
+run check 16 --now "$NOW"
+same "repo: with no repository named, the folder's is read" 4 "$code"
+
 # ==== 12. mine: the end of turn check's reading, sorted and held to a time ====
 reset
-prs prs-o_r.json '{"number":21}' "{\"number\":23,\"files\":$(files payload/hooks/thing.sh)}" '{"number":51,"state":"MERGED"}' \
+prs prs-o_r.json '{"number":21}' "{\"number\":23,\"mergeable\":\"CONFLICTING\"}" '{"number":51,"state":"MERGED"}' \
   '{"number":13,"author":{"login":"teammate"}}' '{"number":14,"createdAt":"2026-12-08T11:00:00Z"}'
-plain_diff 21; plain_diff 14
 run mine --pr o/r#21 --pr o/r#23 --pr o/r#51 --pr o/r#13 --pr o/r#14 --pr o/x#9
 same "mine: one that could not be read exits 2" 2 "$code"
-has "mine: an open one that changes no safety control" "OPEN	o/r#21	merge	it changes no safety control	Change 21" "$out"
-has "mine: an open one that waits on Dan, with why" "OPEN	o/r#23	ask	it changes payload/hooks/thing.sh, code a hook runs, which can refuse, allow or hold	Change 23" "$out"
+has "mine: an open one with no conflict and every check green" "OPEN	o/r#21	merge	it has no conflict and every check on it is green	Change 21" "$out"
+has "mine: an open one that waits on Dan, with why" "OPEN	o/r#23	ask	it conflicts with its base	Change 23" "$out"
 has "mine: a merged one is settled" "SETTLED	o/r#51	merged" "$out"
 has "mine: a teammate's is not Dan's" "FOREIGN	o/r#13	teammate" "$out"
 has "mine: one an hour old is sorted too, since its own session asks" "OPEN	o/r#14	merge	" "$out"
 has "mine: one that could not be read is said, never read as closed" "FAILED	o/x#9	" "$out"
-has "mine: each is read in its own repository" "pr diff 21 --repo o/r" "$(calls)"
+has "mine: each is read in its own repository" "pr view 21 --repo o/r" "$(calls)"
 # Each call would take 10 seconds; 3 are allowed a call and 5 for the whole reading.
 printf '10\n' > "$G/slow"
 SECONDS=0
@@ -513,28 +482,27 @@ same "mine: once the time allowed has run out, GitHub is asked nothing more" 0 "
 
 # ==== 13. count --lists-out: the daily count keeps the list /next-issue reads ====
 reset
-prs prs-o_one.json '{"number":61}' "{\"number\":62,\"files\":$(files payload/hooks/thing.sh)}" '{"number":63,"isDraft":true}'
+prs prs-o_one.json '{"number":61}' "{\"number\":62,\"mergeable\":\"CONFLICTING\"}" '{"number":63,"isDraft":true}'
 prs prs-o_three.json '{"number":81,"author":{"login":"dan-b"}}'
 printf 'tok-dan-b\n' > "$G/prs-o_three.json.token"
-plain_diff 61; plain_diff 81
 run count --repo o/one --repo o/three --now "$NOW" --lists-out "$LISTS"
 same "lists: the count exits 0" 0 "$code"
 has "lists: and still counts" "REPO	o/one	3	7" "$out"
-has "lists: sorting each old pull request in its own repository" "pr diff 61 --repo o/one" "$(calls)"
-has "lists: under the account that could read it" "pr diff 81 --repo o/three TOKEN=tok-dan-b" "$(calls)"
+has "lists: sorting each old pull request in its own repository" "api repos/o/one/issues/610" "$(calls)"
+has "lists: under the account that could read it" "api repos/o/three/issues/810 TOKEN=tok-dan-b" "$(calls)"
 printf 'o/one\n' > "$G/repo.txt"
 run list --now 2026-12-08T15:00:00Z
-has "lists: /next-issue then says the count's rows" "OLD PR #62 [7 days, waiting] ask: it changes payload/hooks/thing.sh" "$out"
+has "lists: /next-issue then says the count's rows" "OLD PR #62 [7 days, conflicting] ask: it conflicts with its base" "$out"
 has "lists: all of them" "1 to merge, 2 to ask Dan about, 0 to ask him about closing, as read 3 hours ago" "$out"
 same "lists: without reading GitHub for them" "repo view --json nameWithOwner" "$(calls)"
-prs prs.json '{"number":61}' "{\"number\":62,\"files\":$(files payload/hooks/thing.sh)}" '{"number":63,"isDraft":true}'
+prs prs.json '{"number":61}' "{\"number\":62,\"mergeable\":\"CONFLICTING\"}" '{"number":63,"isDraft":true}'
 run offer --now 2026-12-08T15:00:00Z
 has "lists: an offer is made from the count's list" "ASK PR #62 " "$out"
 run count --repo o/one --now 2026-12-09T12:00:00Z --lists-out "$LISTS"
 run offer --now 2026-12-09T13:00:00Z
 has "lists: a new count keeps which was offered, so the same one is not offered twice running" "ASK PR #63 " "$out"
 run count --repo o/one --now "$NOW"
-lacks "lists: a count asked for no lists sorts nothing" "pr diff" "$(calls)"
+lacks "lists: a count asked for no lists sorts nothing" "issues/" "$(calls)"
 
 # ==== 8. the skill runs it, and merges only what check passes ====
 skill="$(cat "$SKILL")"
@@ -545,6 +513,8 @@ has "skill: a pull request is closed only on Dan's pick" "Never close a pull req
 has "skill: the answer that closes is the one the scope modes mod records as his" "Close it unmerged" "$skill"
 has "skill: the question names the pull request as one" "pull request <n>" "$skill"
 has "skill: an ask row is a question to Dan, never merged without his answer" "Never merge an ask row without his answer" "$skill"
+has "skill: the merge rule is in Dan's words" "if it's ready to merge and all checks are green, it can merge" "$skill"
+lacks "skill: what a pull request changes is no longer judged" "safety control" "$skill"
 has "skill: the one old pull request to ask about is the helper's choice" "python3 ~/.claude/skills/next-issue/old-pull-requests.py offer" "$skill"
 has "skill: old pull requests take one question of a picker, so the issues always have theirs" "At most one old pull request is put to Dan in a picker" "$skill"
 lacks "skill: the ask rows no longer go ahead of the issues" "The ask rows of section 3 come first" "$skill"

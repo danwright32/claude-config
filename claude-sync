@@ -18202,7 +18202,7 @@ old_prs_stuck_records(){   # $1 = now
   case "$old" in ''|*[!0-9]*) old=0 ;; esac
   if [ "$old" -gt 0 ]; then
     each="$(awk -F'\t' '$2 > 0 { printf "%s%s: %s, the oldest %s day%s", (n++ ? "; " : ""), $1, $2, $3, ($3 == 1 ? "" : "s") }' "$(old_prs_dir)/list.tsv" 2>/dev/null)"
-    printf 'old-prs-found\t%s\t%s\t%s\n' "$old" "$when" "$old of Dan's pull requests are open and older than 2 days, left by sessions that ended: ${each:-the list of them could not be read}. Settle them with /next-issue in each repository, which merges each one that changes no safety control and asks Dan about the rest, one in each picker; this is said until none is left."
+    printf 'old-prs-found\t%s\t%s\t%s\n' "$old" "$when" "$old of Dan's pull requests are open and older than 2 days, left by sessions that ended: ${each:-the list of them could not be read}. Settle them with /next-issue in each repository, which merges each one that has no conflict and every check green and asks Dan about the rest, one in each picker; this is said until none is left."
   fi
   return 0
 }

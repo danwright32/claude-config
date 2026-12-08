@@ -4783,18 +4783,41 @@ lists. How it works is in README, "Pull requests a session left open". The decis
   alive: a long running session working on one past 2 days can find it in another session's list,
   and the merge path still goes through `merge-when-ready.sh`, which waits for green and the
   lessons review.
-- **The buckets lean toward ask.** A pull request is merged without Dan only when no path, changed
-  line, description or unread fact suggests it changes what a control decides. A changed test is
-  one of those: the first build read a test file as a test whatever it changed, and two pull
-  requests that weakened a suite sat in the merge bucket (one rewrote a suite that holds gates
-  closed, one made a suite exit 0 as unmeasured). Measured on this repository on 2026-12-08: 52 old
-  pull requests, 0 merge, 52 ask, 0 to ask about closing. The rules are word and path matches, so
-  they also ask about changes that do not touch a control; that is the harmless direction, and its
-  cost is a question Dan answers in a picker. The cost is real where every change carries a test:
-  there the merge bucket holds only notes and code with no test beside it. The merge itself is
-  `check <n> && merge-when-ready.sh <n>`, so a pull request that moved out of the merge bucket since
-  the list was read is not merged. A wrapper that merged inside Python would hide the merge from the
-  merge gates and the merge quiz, so the watcher is run as its own command.
+- **Ready and green merges, and what it changes is not judged.** The first builds sorted a pull
+  request by what it changed: a path or a changed line that looked like a safety control sent it to
+  Dan. Those word and path rules missed two pull requests that weakened a suite, and with them
+  tightened every one of 52 real pull requests waited on him. Asked on 2026-12-08 whether
+  `/next-issue` should merge an old pull request it judges safe without asking, Dan answered in the
+  picker, in his own words: "I don't think it needs to even judge as safe. if it's ready to merge
+  and all checks are green, it can merge". So the merge bucket is a pull request that is not a
+  draft, has no conflict with its base and has every check green, whichever session opened it, and
+  the helper reads nothing of its changes. Everything short of that is a question to him: a draft,
+  a conflict, a check that did not pass or has not finished, a review asked for or missing. Three
+  readings stay on the ask side because they are not plainly ready. No check reported at all is
+  not every check green, since a repository whose checks stopped reads the same. A conflict GitHub
+  has not worked out is read once more and, still unanswered, is not read as none. And a
+  description that says the pull request waits on Dan's sign off is taken at its word: that is
+  the author saying it is not ready, not the helper judging its changes, and 26 of the 51 real
+  ones say so. Measured on this repository on 2026-12-08 under this rule: 51 old, 7 merge, 44 ask
+  (26 sign off in the description, 9 a check that did not pass, 8 a conflict, 1 draft), 0 to ask
+  about closing. The merge itself is `check <n> && merge-when-ready.sh <n>`, so a pull request
+  that is no longer ready when it is read again is not merged, and the watcher hands the merge to
+  every merge gate, which judge it as they judge any other. A wrapper that merged inside Python
+  would hide the merge from those gates and the merge quiz, so the watcher is run as its own
+  command.
+- **A session's own pull request waits on its checks, not on Dan.** Minutes after `gh pr create`
+  the checks are still running and GitHub has often not said whether it conflicts. For the session
+  that opened it (`check --own`, and the Stop hook's `mine`) those are the watcher's to wait on,
+  so only a draft, a conflict, a check that did not pass, a review, or a description that waits
+  on Dan keeps it from the watcher. One of those is said with what keeps it, for the session to
+  put right or ask Dan about.
+- **The check reads the repository it is told.** `check` read the pull request of whatever
+  repository the command ran in, and the Stop hook's command had no folder, so from another
+  repository's checkout it judged that repository's pull request of the same number and the
+  watcher merged the named one unchecked. `check --repo` now reads the named repository, with
+  whichever of the Mac's accounts can read it, the hook hands the same `--repo` to the check and
+  the watcher, and `list` and `offer`, which read only the folder's repository, refuse a `--repo`
+  rather than ignore it.
 - **Nothing closes without Dan's pick.** The first build closed a pull request when an issue it
   named was closed. That broke his recorded rule (#1767, in the scope modes mod's winddown.ts): he
   would rather merge a pull request than close it, and a closed issue is no proof its work is
@@ -4814,7 +4837,8 @@ lists. How it works is in README, "Pull requests a session left open". The decis
   `offer`'s choice: the one offered longest ago, so a pull request he leaves open comes round only
   after the others, and none can hold the slot.
 - **The list is kept, and nothing acts on a kept row.** Sorting cost 42 to 91 seconds for 52 pull
-  requests, on every `/next-issue` run. The daily count now keeps each repository's sorted list,
+  requests, on every `/next-issue` run, while it read each one's changes; reading only issues and
+  a second reading of the unanswered conflicts it was 59 seconds for 51. The daily count now keeps each repository's sorted list,
   and `list` says it for 36 hours with its age (under a second). The window is the count's 24 hour
   interval and half again, so one late run does not send every session back to GitHub, and a count
   that stopped does within a day and a half. `check` and `offer` read the pull request again
@@ -4826,7 +4850,10 @@ lists. How it works is in README, "Pull requests a session left open". The decis
   first build counted every pr-link record, which is also written on a view, and told a session to
   merge another live session's pull request. Measured on the 400 newest transcripts here: 205
   linked pull requests, 175 opened by the session's own call, none by one of its agents, 30 only
-  touched. A read that fails is said at every turn end it fails, in one line, with each gh call
+  touched. The call is found after any variables set for it and after `env` or `rtk`: a review's
+  scan of 1,072 transcripts found 4 creates missed of 1,404, all written
+  `GH_TOKEN=$(gh auth token -u name) gh pr create`, the form the global rules give for scoping an
+  account, whose value holds spaces. The same scan with the new pattern misses none of 1,408. A read that fails is said at every turn end it fails, in one line, with each gh call
   held to 5 seconds and the reading to 12: the first build waited 40 seconds a turn and said so
   once.
 - **Each Mac counts its own list.** The work MacBook's projects are in its own `projects.local.txt`,

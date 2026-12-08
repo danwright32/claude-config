@@ -650,33 +650,46 @@ of them: `skills/next-issue/old-pull-requests.py`.
 - **Before a session ends.** The Stop hook `hooks/session-open-prs.sh` (its reading in
   `hooks/lib/session-open-prs.py`) reads from the transcript the pull requests the session itself
   opened: a `gh pr create` call of its own whose result is that pull request's link. A pr-link
-  record is no such proof, since one is written when a session only views a pull request. It asks
-  the sorter which are still open and Dan's, and blocks the stop once per pull request with the
-  sorter's answer: one that changes no safety control is merged through `check <n> --own &&
-  merge-when-ready.sh <n>`, and one that waits on Dan is put to him, never merged or closed without
-  his answer. One already put to Dan with `mcp__scope-modes__leave_pr_open` is not told. A turn end
+  record is no such proof, since one is written when a session only views a pull request. The call
+  is found after any variables set for it, `GH_TOKEN=$(gh auth token -u name) gh pr create`
+  included, and after `env` or `rtk`. It asks the sorter which are still open and Dan's, and blocks
+  the stop once per pull request with the sorter's answer. One with no conflict and no failed check
+  is merged through `check <n> --own --repo <owner>/<name> && merge-when-ready.sh <n> --repo
+  <owner>/<name>`: the watcher waits for its checks to be green, and both commands name the
+  repository, so the pull request checked is the one merged whatever folder the session is in. One
+  that is not ready (a draft, a conflict, a check that did not pass) is said with what keeps it,
+  for the session to put right or ask Dan about. One whose issues are all closed is put to Dan.
+  Nothing is closed without his answer. One already put to Dan with
+  `mcp__scope-modes__leave_pr_open` is not told. A turn end
   with nothing left to tell reads the turn's own lines and asks GitHub nothing (0.07 s, three
   readings, on a 138 MB transcript). Otherwise each gh call is held to 5 seconds and the whole
   reading to 12, and a pull request that could not be read is said in one line at every turn end
   until it can.
 - **Picked up later.** `/next-issue` runs `old-pull-requests.py list` before it ranks issues. Each
-  pull request of Dan's older than 2 days is sorted into **merge** (it changes no safety control),
-  **ask** (it is a draft, its description holds it for Dan's sign off, it changes a test, gate,
-  guard, hook, scanner, allowlist, exemption, settings, CI or the rules sessions follow, a changed
-  line names a control word, a removed line drops a check or a recorded decision of Dan's, or
-  something about it could not be read) or **ask about closing** (every issue it closes is closed).
-  The issues are those named by a closing keyword or by the number its branch starts with, each
-  confirmed an issue, since GitHub answers a pull request's number as readily. Nothing in the
-  helper closes or merges. `check <n> && merge-when-ready.sh <n>` merges only a merge bucket one.
-  Every other row is a question to Dan, one pull request in each picker after the issue question,
-  chosen by `old-pull-requests.py offer` as the one offered longest ago, so the issues always have
-  their question and no pull request holds the slot. A pull request is closed only on his pick of
-  `Close it unmerged`. Measured on this repository on 2026-12-08: 52 old, 0 in merge, 52 in ask
-  (26 for a description that waits on his sign off, 15 for code a hook runs, 5 for a changed test),
-  0 to ask about closing.
-- **The list is kept.** Sorting reads each pull request's changes and issues: 42 seconds for those
-  52 in one reading, and 91 in another under heavier load. So each repository's sorted list is kept
-  in `state/old-prs/lists/`, written by the daily count and by any `list` that finds none younger
+  pull request of Dan's older than 2 days is sorted into **merge** (it is not a draft, has no
+  conflict with its base, and every check on it is green), **ask** (anything short of that: a
+  draft, a conflict, a check that did not pass or has not finished, no check reported at all, a
+  review asked for or missing, a description that holds it for Dan's sign off, or something that
+  could not be read) or **ask about closing** (every issue it closes is closed). What a pull
+  request changes is not judged: Dan's rule, 2026-12-08, is "if it's ready to merge and all checks
+  are green, it can merge". The issues are those named by a closing keyword or by the number its
+  branch starts with, each confirmed an issue, since GitHub answers a pull request's number as
+  readily. Nothing in the helper closes or merges. `check <n> && merge-when-ready.sh <n>` merges
+  only a merge bucket one, and the watcher's own merge gates judge that merge as they do any other.
+  `check` reads the folder's repository, or the one `--repo` names; `list` and `offer` refuse a
+  `--repo` rather than answer for the folder under another name. Every other row is a question to
+  Dan, one pull request in each picker after the issue question, chosen by `old-pull-requests.py
+  offer` as the one offered longest ago, so the issues always have their question and no pull
+  request holds the slot. A pull request is closed only on his pick of `Close it unmerged`.
+  Measured on this repository on 2026-12-08: 51 old, 7 in merge, 44 in ask (26 for a description
+  that waits on his sign off, 9 for a check that did not pass, 8 for a conflict, 1 draft), 0 to
+  ask about closing.
+- **The list is kept.** Sorting reads each pull request's issues, and reads once more any pull
+  request GitHub had not yet said conflicts or not (13 of 52 in one listing, none after the second
+  reading): 59 seconds for those 51 in one reading. Under the rule before, which also read each
+  one's changes, it was 42 seconds in one reading and 91 in another. So each repository's sorted
+  list is kept in `state/old-prs/lists/`, written by the daily count and by any `list` that finds
+  none younger
   than 36 hours, and said again with its age (0.3 to 0.5 s, three readings). A kept row can be out
   of date, so `check` and `offer` read the pull request from GitHub again before anything is
   merged or asked, and drop a row that no longer holds.

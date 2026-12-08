@@ -14,8 +14,9 @@ $FAKE_GH_DIR/calls. The files it reads, all optional:
                           in a listing or others.json answers as GitHub does for one: `issue view`
                           with the pull request itself, and the issues endpoint with a
                           pull_request key. Any other number is not found
-  diff-<n>.patch          `gh pr diff <n>`; diff-<n>.fail fails it
   closed-<n>              a pull request that reads CLOSED whatever its listing says
+  seen-<n>.json           fields `gh pr view <n>` answers in place of the listing's, as GitHub does
+                          for mergeable once a listing has asked it
   slow                    seconds every call but `gh auth` waits before it answers
 """
 import json
@@ -88,6 +89,8 @@ def pr_row(n):
     else:
         die(f"GraphQL: Could not resolve to a PullRequest with the number of {n}.")
     row.setdefault("state", "OPEN")
+    if os.path.exists(path(f"seen-{n}.json")):
+        row.update(load(f"seen-{n}.json"))
     if os.path.exists(path(f"closed-{n}")):
         row["state"] = "CLOSED"
     return row
@@ -117,12 +120,6 @@ elif args[:2] == ["pr", "list"]:
     print(json.dumps([pick(r, opt("--json")) for r in rows]))
 elif args[:2] == ["pr", "view"]:
     print(json.dumps(pick(pr_row(int(args[2])), opt("--json"))))
-elif args[:2] == ["pr", "diff"]:
-    n = args[2]
-    if os.path.exists(path(f"diff-{n}.fail")):
-        die("HTTP 502: Bad Gateway")
-    with open(path(f"diff-{n}.patch")) as f:
-        sys.stdout.write(f.read())
 elif args[:2] == ["issue", "view"]:
     n = args[2]
     if os.path.exists(path(f"issue-{n}.fail")):

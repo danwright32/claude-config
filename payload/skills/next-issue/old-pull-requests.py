@@ -24,19 +24,22 @@ BUCKETS. Each old pull request is sorted into one of three, by the first rule th
          confirmed an issue at the issues endpoint, because GitHub answers a pull request's number
          as readily as an issue's; one that is a pull request or nothing is left out. With one
          issue still open, or none named, the pull request is sorted by the rules below.
-  ask    Dan signs off before it merges: it is a draft, its description says it waits on his sign
-         off, an issue it names could not be read, it changes more files than GitHub lists, it
-         changes a test (a changed test changes what passes), a changed path is a safety control
-         (code under a hooks folder, an allowlist, exemption, gate, guard, scanner, permission,
-         secret, policy or rules file, settings, CI workflows, CLAUDE.md or AGENTS.md), a changed
-         line names a control word, a removed line drops a check or records one of Dan's
-         decisions, or its changes could not be read.
-  merge  none of those: it changes no safety control's decision.
-Every rule leans toward ask, because merging a control change unseen costs more than one more
-question to Dan. A project's notes (README, DESIGN, docs/) are read as notes.
+  ask    it is not ready to merge: it is a draft, its description says it waits on Dan's sign
+         off, an issue it names could not be read, a reviewer asked for changes or a required
+         review is missing, it conflicts with its base or GitHub has not said whether it does, a
+         check did not pass or has not finished, or no check has reported on it.
+  merge  none of those: it has no conflict and every check on it is green.
+What a pull request changes is not judged here. Dan's rule: "if it's ready to merge and all checks
+are green, it can merge". The merge itself is merge-when-ready.sh's, whose gates judge it again.
+A reading that is not plainly ready leans toward ask: no check reported is not every check green.
 
-THE KEPT LIST. Sorting reads each pull request's changes and issues, about a second and a half
-each, so a repository's sorted list is kept in state/old-prs/lists/ and said again, with its age,
+ITS OWN SESSION (--own, and `mine`). The session that opened a pull request hands it to the
+watcher, which waits for its checks. So for that session checks still running, none reported yet
+and a conflict GitHub has not worked out are no refusal: only a draft, a conflict, a check that
+did not pass, a review that is asked for or missing, and a description that waits on Dan are.
+
+THE KEPT LIST. Sorting reads each pull request's issues from GitHub, so a repository's sorted
+list is kept in state/old-prs/lists/ and said again, with its age,
 for 36 hours. The daily count writes it for every repository it counts; `list` writes it when it
 has none that young. A kept row can be out of date, so nothing acts on one: `check` and `offer`
 read the pull request from GitHub again first, and drop a row that no longer holds.
@@ -51,9 +54,11 @@ Usage:
       <bucket>: <why> | <title>`, then `ASK MORE` saying how many others wait. It is the one
       offered longest ago, never offered first, so each comes round whatever he answers, and it is
       read from GitHub again before it is printed. Nothing when none waits on him.
-  old-pull-requests.py check <n> [--own] [--now T] [--days 2]
+  old-pull-requests.py check <n> [--own] [--repo <owner/name>] [--now T] [--days 2]
       Exit 0, printing `MERGE #<n>`, only when <n> is open, Dan's, old and in the merge bucket.
-      --own is for the session that opened <n>: it need not be old.
+      --own is for the session that opened <n>: it need not be old, and its checks need not have
+      finished. With --repo it is that repository's <n>, whatever folder the command runs in,
+      read with whichever of the Mac's accounts can read it; without, the folder's repository's.
   old-pull-requests.py count --repo <owner/name>... [--now T] [--days 2] [--limit 200]
                              [--alert-out F] [--lists-out D]
       Per repository, `REPO<TAB><repo><TAB><old count><TAB><oldest age in days, or ->`, or
@@ -88,36 +93,13 @@ DEFAULT_LIMIT = 200
 KEEP_HOURS = 36
 OFFER_READS = 3
 LIST_FIELDS = ("number,title,url,createdAt,isDraft,mergeable,reviewDecision,statusCheckRollup,author,"
-               "headRefName,body,files,changedFiles,closingIssuesReferences")
+               "headRefName,body,closingIssuesReferences")
 VIEW_FIELDS = LIST_FIELDS + ",state"
 COUNT_FIELDS = "number,createdAt,author"
-RED_CONCLUSIONS = {"FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"}
-RED_STATES = {"FAILURE", "ERROR"}
+GREEN_CONCLUSIONS = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 MERGE, ASK, CLOSING = "merge", "ask", "ask about closing"
+NO_ANSWER = "GitHub has not said whether it conflicts with its base"
 REPO = re.compile(r"[\w.-]+/[\w.-]+")
-
-# A path is a test, or a project's notes, by these; anything else is read as code or instructions.
-TEST_PATH = re.compile(r"(^|/)(tests?|Tests|__tests__|spec|fixtures)/|(^|/)test[-_][^/]*$|[-_.](test|spec)\.[A-Za-z]+$|_test\.[A-Za-z]+$|Tests?\.swift$", re.I)
-NOTES_PATH = re.compile(r"(^|/)(README|DESIGN|CHANGELOG|NOTES)[^/]*\.md$|(^|/)docs/", re.I)
-# A changed path that is a safety control, said with what makes it one.
-CONTROL_PATHS = [
-    (re.compile(r"(^|/)(CLAUDE|AGENTS)\.md$"), "the rules every session follows"),
-    (re.compile(r"(^|/)\.github/|(^|/)CODEOWNERS$"), "what CI and review require"),
-    (re.compile(r"(^|/)settings[^/]*\.json$|\.entitlements$"), "a settings or permissions file"),
-    (re.compile(r"(^|/)\.[A-Za-z-]*ignore$"), "a list other tools read as what to leave out"),
-    (re.compile(r"allow-?list|deny-?list|exempt|gate|guard|scan|permission|secret|polic|auth|"
-                r"securi|firewall|sandbox|approval|(^|/|[-_])rules?[-_./]|floor|\.sha256$", re.I),
-     "a file whose name says it decides what is allowed"),
-    (re.compile(r"(^|/)hooks/"), "code a hook runs, which can refuse, allow or hold"),
-]
-# Words on a changed line that mean the line may change what a control decides.
-CONTROL_WORDS = re.compile(r"\b(allow\w*|deny|denied|refus\w*|exempt\w*|bypass\w*|skip\w*|permission\w*|"
-                           r"block\w*|hold|held|gate\w*|guard\w*|override\w*|approv\w*|decision\w*|"
-                           r"no-verify|SKIP_\w+)\b", re.I)
-# Words on a removed line that mean the line was a check.
-CHECK_WORDS = re.compile(r"\b(assert\w*|expect\w*|checks?|checked|checking|verif\w*|validat\w*|ensur\w*|"
-                         r"raise[sd]?|throw\w*|exit [1-9]\d*)\b", re.I)
-DECISION_LINE = re.compile(r"\(Dan,|his words|Dan decided|Dan's decision|Dan chose", re.I)
 SIGN_OFF_BODY = re.compile(r"sign[ -]?off|signs off|revers(e|es|ed|ing|al)\b", re.I)
 # The number a branch starts with, after any folder. A number a second number follows is a date.
 ISSUE_IN_BRANCH = re.compile(r"(?:^|/)(\d+)(?=-[A-Za-z]|$)")
@@ -243,16 +225,29 @@ def repositories(n):
 
 # ---------- state words, as #3614 shows them ----------
 
-def red(checks):
-    for c in checks or []:
+def checks(pr):
+    """(names of the checks that did not pass, names of those not finished, how many are green).
+    Green is only what GitHub says passed or was skipped: any other ending did not pass."""
+    failed, pending, green = [], [], 0
+    rollup = pr.get("statusCheckRollup")
+    for c in rollup if isinstance(rollup, list) else []:
         if not isinstance(c, dict):
+            failed.append("one that could not be read")
             continue
+        name = str(c.get("name") or c.get("context") or "unnamed")
         if c.get("__typename") == "StatusContext":
-            if str(c.get("state") or "").upper() in RED_STATES:
-                return True
-        elif str(c.get("status") or "").upper() == "COMPLETED" and str(c.get("conclusion") or "").upper() in RED_CONCLUSIONS:
-            return True
-    return False
+            state = str(c.get("state") or "").upper()
+            done, passed = state not in ("PENDING", "EXPECTED", ""), state == "SUCCESS"
+        else:
+            done = str(c.get("status") or "").upper() == "COMPLETED"
+            passed = str(c.get("conclusion") or "").upper() in GREEN_CONCLUSIONS
+        if not done:
+            pending.append(name)
+        elif passed:
+            green += 1
+        else:
+            failed.append(name)
+    return failed, pending, green
 
 
 def state_words(pr):
@@ -263,8 +258,11 @@ def state_words(pr):
         says.append("conflicting")
     elif pr.get("mergeable") == "UNKNOWN":
         says.append("not yet checked for conflicts")
-    if red(pr.get("statusCheckRollup")):
+    failed, pending, _ = checks(pr)
+    if failed:
         says.append("checks red")
+    elif pending:
+        says.append("checks running")
     if pr.get("reviewDecision") == "CHANGES_REQUESTED":
         says.append("changes requested")
     if pr.get("reviewDecision") == "APPROVED":
@@ -334,48 +332,14 @@ def closed_issues(pr, where):
     return ("; ".join(said), None) if said else (None, None)
 
 
-def path_reason(path):
-    if NOTES_PATH.search(path):
-        return None
-    if TEST_PATH.search(path):
-        return f"it changes the test {path}, and a changed test changes what passes"
-    for rx, what in CONTROL_PATHS:
-        if rx.search(path):
-            return f"it changes {path}, {what}"
-    return None
+def named(names, verb_one, verb_many):
+    return f"{plural(len(names), 'check')} {verb_one if len(names) == 1 else verb_many} ({', '.join(names[:5])})"
 
 
-def diff_reason(diff):
-    """Why the diff is put to Dan, or None."""
-    current = ""
-    for line in diff.splitlines():
-        if line.startswith("diff --git "):
-            current = line.split(" b/", 1)[-1]
-            why = path_reason(current)
-            if why and TEST_PATH.search(current):
-                return why
-            continue
-        if line.startswith(("+++", "---", "@@", "index ")) or not line.startswith(("+", "-")):
-            continue
-        body = line[1:]
-        if line.startswith("-") and DECISION_LINE.search(body):
-            return f"it removes a recorded decision from {current}"
-        if NOTES_PATH.search(current):
-            continue
-        # isExempt and allow_list are read as the words they join.
-        words = re.sub(r"([a-z])([A-Z])", r"\1 \2", body).replace("_", " ")
-        m = CONTROL_WORDS.search(words)
-        if m:
-            return f"a changed line in {current} mentions {m.group(0).lower()}, so it may change what a control decides"
-        m = CHECK_WORDS.search(words) if line.startswith("-") else None
-        if m:
-            return f"a removed line in {current} drops a check ({m.group(0).lower()})"
-    return None
-
-
-def bucket(pr, where=HERE):
-    """(bucket, why, sure) for one pull request of Dan's. sure is False when it is put to Dan only
-    because something about it could not be read, which a later reading may answer differently."""
+def bucket(pr, where=HERE, own=False):
+    """(bucket, why, sure) for one pull request of Dan's. What it changes is not read. sure is False
+    when it is put to Dan only for something a later reading may answer differently. own is for
+    the session that opened it, whose watcher waits for what has not finished."""
     closed, unread = closed_issues(pr, where)
     if closed:
         return CLOSING, closed, True
@@ -385,22 +349,26 @@ def bucket(pr, where=HERE):
         return ASK, unread, False
     if SIGN_OFF_BODY.search(pr.get("body") or ""):
         return ASK, "its description says it waits on Dan's sign off", True
-    files = [f.get("path") for f in pr.get("files") or [] if isinstance(f, dict) and isinstance(f.get("path"), str)]
-    total = pr.get("changedFiles") if isinstance(pr.get("changedFiles"), int) else len(files)
-    if total > len(files):
-        return ASK, f"it changes {total} files and only {len(files)} could be read", True
-    for p in files:
-        why = path_reason(p)
-        if why:
-            return ASK, why, True
-    try:
-        diff = gh(["pr", "diff", str(pr["number"])] + where.args(), where)
-    except Unread as e:
-        return ASK, f"its changes could not be read ({e})", False
-    why = diff_reason(diff)
-    if why:
-        return ASK, why, True
-    return MERGE, "it changes no safety control", True
+    if pr.get("reviewDecision") == "CHANGES_REQUESTED":
+        return ASK, "a reviewer asked for changes", True
+    if pr.get("reviewDecision") == "REVIEW_REQUIRED":
+        return ASK, "it waits on a required review", True
+    if pr.get("mergeable") == "CONFLICTING":
+        return ASK, "it conflicts with its base", True
+    failed, pending, green = checks(pr)
+    if failed:
+        return ASK, named(failed, "did not pass", "did not pass"), True
+    ready = pr.get("mergeable") == "MERGEABLE" and green and not pending
+    if own and not ready:
+        return MERGE, "it has no conflict and none of its checks has failed", True
+    if pr.get("mergeable") != "MERGEABLE":
+        return ASK, NO_ANSWER, False
+    if pending:
+        return ASK, named(pending, "has not finished", "have not finished"), True
+    if not green:
+        # Nothing to judge is not a pass: a repository whose checks stopped reads the same.
+        return ASK, "no check has reported on it, so none is known to be green", True
+    return MERGE, "it has no conflict and every check on it is green", True
 
 
 # ---------- the kept list ----------
@@ -464,9 +432,20 @@ def write_kept(data, folder=None):
 def keep(repo, old, total, o, where, folder=None):
     """Sorts a repository's old pull requests and keeps the list, with when each row still on it
     was last offered to Dan."""
+    sorted_ = [(r,) + bucket(r, where)[:2] for r in sorted(old, key=lambda r: (r["created"], r["number"]))]
     rows = []
-    for r in sorted(old, key=lambda r: (r["created"], r["number"])):
-        b, why, _ = bucket(r, where)
+    for r, b, why in sorted_:
+        if why == NO_ANSWER:
+            # GitHub works out whether one conflicts only after it is first asked, which the listing
+            # just did, so it is read once more now that the others have been sorted.
+            try:
+                r = read_pr(gh_json(["pr", "view", str(r["number"])] + where.args() + ["--json", VIEW_FIELDS],
+                                    f"pull request #{r['number']}", where))
+                if r.get("state") != "OPEN":
+                    continue
+                b, why = bucket(r, where)[:2]
+            except Unread:
+                pass
         rows.append(row_of(r, b, why))
     before = kept(repo, folder) or {}
     still = {str(r["number"]) for r in rows}
@@ -487,7 +466,23 @@ def forget(pr):
 
 # ---------- the subcommands ----------
 
-def parse(argv, takes_number=False):
+def read_as(repo, mine, read):
+    """(what read(where) returned, where, None), read as the active account and then with each of
+    Dan's other accounts' tokens, the active account never switched; (None, None, why) when none
+    of them could."""
+    why = None
+    for token in [None] + list(mine):
+        try:
+            where = Where(repo, None if token is None else gh(["auth", "token", "-u", token]).strip())
+            return read(where), where, None
+        except Unread as e:
+            why = why or str(e)
+    return None, None, why or "it could not be read"
+
+
+def parse(argv, takes_number=False, repos=0):
+    """repos is how many --repo the command takes, None for any: one it would not read is refused, since a
+    command that ignored one would answer for the folder's repository under the other's name."""
     opts = {"now": None, "days": DAYS, "limit": DEFAULT_LIMIT, "repos": [], "alert": None, "lists": None,
             "number": None, "own": False, "fresh": False}
     i = 0
@@ -527,6 +522,9 @@ def parse(argv, takes_number=False):
         say(2, f"unknown argument {a!r}")
     if takes_number and opts["number"] is None:
         say(2, "name the pull request by its number")
+    if repos is not None and len(opts["repos"]) > repos:
+        say(2, "--repo is not taken here: this reads the repository of the folder it runs in" if repos == 0
+            else f"one --repo at most, got {len(opts['repos'])}")
     opts["now"] = opts["now"] or datetime.now(timezone.utc)
     return opts
 
@@ -604,18 +602,31 @@ def cmd_list(argv):
     return 0
 
 
-def one(n, o, own=False):
+def one(n, o, own=False, repo=None):
     """The named pull request, read from GitHub now, and why it is refused when it is not open,
-    Dan's and old: (pr, refusal). Age is not asked of a pull request the asking session opened."""
-    mine = set(accounts())
-    pr = read_pr(gh_json(["pr", "view", str(n), "--json", VIEW_FIELDS], f"pull request #{n}"))
+    Dan's and old: (pr, refusal, where it was read). Age is not asked of a pull request the asking
+    session opened. With repo it is that repository's, never the folder's."""
+    mine = accounts()
+    name = f"{repo or ''}#{n}"
+
+    def view(where):
+        return gh_json(["pr", "view", str(n)] + where.args() + ["--json", VIEW_FIELDS], f"pull request {name}", where)
+
+    if repo:
+        got, where, why = read_as(repo, mine, view)
+        if where is None:
+            raise Unread(why)
+    else:
+        got, where = view(HERE), HERE
+    pr = read_pr(got)
     if pr.get("state") != "OPEN":
-        return pr, f"#{n} is {str(pr.get('state') or 'not open').lower()}, not open"
+        return pr, f"{name} is {str(pr.get('state') or 'not open').lower()}, not open", where
     if pr["login"] not in mine:
-        return pr, f"#{n} was opened by {pr['login'] or 'nobody this Mac knows'}, not by one of Dan's accounts"
+        return pr, f"{name} was opened by {pr['login'] or 'nobody this Mac knows'}, not by one of Dan's accounts", where
     if not own and pr["created"] >= o["now"] - timedelta(days=o["days"]):
-        return pr, f"#{n} is not older than {o['days']} days, so the session that opened it may still be working on it"
-    return pr, None
+        return pr, (f"{name} is not older than {o['days']} days, so the session that opened it may still be "
+                    "working on it"), where
+    return pr, None, where
 
 
 def cmd_offer(argv):
@@ -636,7 +647,7 @@ def cmd_offer(argv):
         if from_kept:
             reads += 1
             try:
-                pr, refusal = one(pick["number"], o)
+                pr, refusal, _ = one(pick["number"], o)
                 now_row = None if refusal else row_of(pr, *bucket(pr)[:2])
             except Unread as e:
                 say(2, f"UNREAD pull request #{pick['number']} could not be read again before Dan is asked about it: {e}")
@@ -656,22 +667,23 @@ def cmd_offer(argv):
 
 
 def cmd_check(argv):
-    o = parse(argv, takes_number=True)
-    n = o["number"]
+    o = parse(argv, takes_number=True, repos=1)
+    n, repo = o["number"], (o["repos"] or [None])[0]
+    name = f"{repo or ''}#{n}"
     try:
-        pr, refusal = one(n, o, o["own"])
+        pr, refusal, where = one(n, o, o["own"], repo)
     except Unread as e:
-        say(2, f"UNREAD pull request #{n} could not be read: {e}")
+        say(2, f"UNREAD pull request {name} could not be read: {e}")
     if refusal:
         if pr.get("state") != "OPEN":
             forget(pr)
         print(f"NOT MERGED {refusal}")
         return 4
-    b, why, _ = bucket(pr)
+    b, why, _ = bucket(pr, where, o["own"])
     if b != MERGE:
-        print(f"NOT MERGED #{n} is in the {b} bucket: {why}")
+        print(f"NOT MERGED {name} is in the {b} bucket: {why}")
         return 4
-    print(f"MERGE #{n} {why}")
+    print(f"MERGE {name} {why}")
     return 0
 
 
@@ -719,7 +731,7 @@ def alert_text(found, failed, days, cutoff):
 
 
 def cmd_count(argv):
-    o = parse(argv)
+    o = parse(argv, repos=None)
     if not o["repos"]:
         say(2, "count needs at least one --repo; no repository named is never a count of none")
     cutoff = o["now"] - timedelta(days=o["days"])
@@ -729,19 +741,12 @@ def cmd_count(argv):
         say(2, f"UNCOUNTED could not tell which accounts are Dan's: {e}")
     found, failed = [], []
     for repo in dict.fromkeys(o["repos"]):
-        rows, why, where = None, None, None
-        for token in [None] + mine:
-            try:
-                where = Where(repo, None if token is None else gh(["auth", "token", "-u", token]).strip())
-                rows = listed(where, LIST_FIELDS if o["lists"] else COUNT_FIELDS, o["limit"])
-                break
-            except Unread as e:
-                why = why or str(e)
-            except OverflowError as e:
-                why = str(e)
-                break
+        try:
+            rows, where, why = read_as(repo, mine, lambda w: listed(w, LIST_FIELDS if o["lists"] else COUNT_FIELDS, o["limit"]))
+        except OverflowError as e:
+            rows, where, why = None, None, str(e)
         if rows is None:
-            failed.append((repo, why or "it could not be read"))
+            failed.append((repo, why))
             print(f"FAILED\t{repo}\t{why}")
             continue
         old = [r for r in rows if r["login"] in mine and r["created"] < cutoff]
@@ -792,14 +797,8 @@ def cmd_mine(argv):
             # Not a failed reading: nothing was asked about this one, and the next run asks.
             print(f"LATER\t{key}\tthe {ALLOWED:g} seconds allowed ran out before it was read")
             continue
-        got, why, where = None, None, None
-        for token in [None] + mine:
-            try:
-                where = Where(repo, None if token is None else gh(["auth", "token", "-u", token]).strip())
-                got = gh_json(["pr", "view", n] + where.args() + ["--json", VIEW_FIELDS], f"pull request {key}", where)
-                break
-            except Unread as e:
-                why = why or str(e)
+        got, where, why = read_as(repo, mine, lambda w: gh_json(
+            ["pr", "view", n] + w.args() + ["--json", VIEW_FIELDS], f"pull request {key}", w))
         line = None
         author = got.get("author") if isinstance(got, dict) and isinstance(got.get("author"), dict) else {}
         if not isinstance(got, dict):
@@ -810,7 +809,7 @@ def cmd_mine(argv):
             line = f"FOREIGN\t{key}\t{author.get('login') or 'unknown'}"
         else:
             try:
-                b, said, sure = bucket(read_pr(got), where)
+                b, said, sure = bucket(read_pr(got), where, own=True)
             except Unread as e:
                 b, said, sure = ASK, str(e), False
             if sure:

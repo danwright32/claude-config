@@ -3,9 +3,14 @@
 
 Run by session-open-prs.sh at the end of a turn. It tells the session about the pull requests the
 session itself opened that are still open and Dan's, with what the sorter
-(skills/next-issue/old-pull-requests.py) says may happen to each: one that changes no safety
-control is merged through the sorter's check, and one that waits on Dan is put to him. Nothing is
-merged or closed here.
+(skills/next-issue/old-pull-requests.py) says of each: one with no conflict and no failed check
+is merged through the sorter's check and the watcher, which waits for its checks to be green; one
+that is not ready is said with what keeps it, for the session to put right or ask Dan about; and
+one whose issues are all closed is put to Dan. What a pull request changes is not judged. Nothing
+is merged or closed here.
+
+WHERE THE CHECK RUNS. The command handed over names the repository to both the check and the
+watcher, so the pull request checked is the one merged whatever folder the session is in.
 
 WHICH ARE ITS OWN. Only a pull request the transcript proves this session opened: a Bash call of
 its own that runs `gh pr create`, whose result is not an error and holds a line that is only a
@@ -39,8 +44,14 @@ import subprocess
 import sys
 
 LEAVE_TOOL = "mcp__scope-modes__leave_pr_open"
-# gh pr create where a command starts, after any variables set for it: not the words in a string.
-CREATE = re.compile(r'(?:^|[;&|(\n])\s*(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|\S*)\s+)*gh\s+pr\s+create\b')
+# The value of a variable set for a command: quoted, a command substitution, backticks or bare, in
+# any mix. A substitution holds spaces, as in GH_TOKEN=$(gh auth token -u name), so it is read whole.
+_VALUE = r"""(?:"(?:[^"\\]|\\.)*"|'[^']*'|\$\((?:[^()]|\([^()]*\))*\)|`[^`]*`|[^\s;&|()"'`])*"""
+# What may stand between where a command starts and gh: variables set for it, and words that run it.
+_BEFORE = (r"(?:(?:[A-Za-z_][A-Za-z0-9_]*=" + _VALUE
+           + r"|env|rtk(?:\s+proxy)?|command|exec|time|nohup|if|then|else|do|!)\s+)*")
+# gh pr create where a command starts: not the words in a string.
+CREATE = re.compile(r"(?:^|[;&|(\n{])\s*" + _BEFORE + r"(?:[^\s;&|()]*/)?gh\s+pr\s+create\b")
 LINK_LINE = re.compile(r"^\s*https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)\s*$", re.M)
 CHECK = "python3 ~/.claude/skills/next-issue/old-pull-requests.py check"
 WATCHER = "bash ~/.claude/hooks/lib/merge-when-ready.sh"
@@ -140,18 +151,21 @@ def seconds(name, default):
 def told_words(key, bucket, why, title):
     repo, _, n = key.partition("#")
     name = f"{key} ({title})" if title else key
+    # The check names the repository, so it reads this pull request whatever folder it is run from.
+    merge = (f"{CHECK} {n} --own --repo {repo} && {WATCHER} {n} --repo {repo} --squash --delete-branch (the "
+             "repository's usual merge method in place of --squash)")
     if bucket == "merge":
         return (f"{name} may merge: {why}. Merge it once its checks are green, from a checkout of {repo}, with the "
-                f"check and the watcher in one command, so nothing merges that the check refuses: {CHECK} {n} --own "
-                f"&& {WATCHER} {n} --repo {repo} --squash --delete-branch (the repository's usual merge method in "
-                f"place of --squash). If the check refuses it, it waits on Dan: ask him with {LEAVE_TOOL}, giving the "
-                "check's reason, and never merge it without his answer.")
+                f"check and the watcher in one command, so nothing merges that the check refuses: {merge}. If the "
+                f"check refuses it and that is not this session's to put right, ask Dan with {LEAVE_TOOL}, giving the "
+                "check's reason. Never close it without his answer.")
     if bucket == "ask about closing":
         return (f"{name} may no longer be wanted: {why}. Never merge or close it without his answer. Ask Dan now, in a "
                 f"picker that names pull request {n} and no other, with the answers Merge it once green, Close it "
                 "unmerged and Leave it open, and do only what he picks.")
-    return (f"{name} waits on Dan: {why}. Never merge or close it without his answer. Ask him now with {LEAVE_TOOL}, "
-            "giving that reason: his Merge it is his sign off, and his Leave it open is recorded.")
+    return (f"{name} is not ready to merge: {why}. If that is this session's to put right, put it right and merge it "
+            f"the same way as any other, from a checkout of {repo}: {merge}. The check refuses it until it is ready. "
+            f"Otherwise ask Dan now with {LEAVE_TOOL}, giving that reason. Never close it without his answer.")
 
 
 def main():
