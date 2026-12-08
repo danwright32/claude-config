@@ -144,8 +144,12 @@ check "no agent instruction file names a merge step" "$([ -z "$hits" ] && echo o
 # prevent. The refusal is Claude Code's own Write tool (2.1.322): any call from a subagent whose file
 # name matches the pattern below is refused, whatever it holds (measured from a subagent the same
 # day: findings.md and Summary-2.md refused; my-findings.md, findings.txt and evidence.md written).
-# REFUSED_MD is the pattern exactly as the bundle carries it, its one home in this repository.
-REFUSED_MD='/^(REPORT|SUMMARY|FINDINGS|ANALYSIS).*\.md$/i'
+# REFUSED_MD is the pattern's source, its one home in this repository. A bundle up to 2.1.337 holds
+# it as the literal /SOURCE/i; 2.1.339 holds every regex as its bare source with the flags stored
+# apart, so the source is what both carry, and the i flag is not readable there (#4655: measured
+# from a subagent on 2.1.339, report-probe.md, Summary-probe.md, findings.md and analysis-x.md
+# refused; my-findings.md, findings.txt, NOTES-probe.md and evidence-probe.md written).
+REFUSED_MD='^(REPORT|SUMMARY|FINDINGS|ANALYSIS).*\.md$'
 # Rule C, over any file: prints file:line:name for each .md file name, standing after a backtick, a
 # slash, a quote or white space, that the pattern refuses.
 rule_c() {
@@ -224,6 +228,11 @@ check "the bundle check fails on a changed pattern" \
   "$([ "$(check_refusal_pattern "$FIX/changed-bundle.js")" != ok ] && echo ok || echo "passed a bundle whose pattern changed")"
 printf '%s\n' 'if(s.agentId&&/^(REPORT|SUMMARY|FINDINGS|ANALYSIS).*\.md$/i.test(x))l("tengu_subagent_md_report_blocked")' > "$FIX/same-bundle.js"
 check "the bundle check passes the pattern as measured" "$(check_refusal_pattern "$FIX/same-bundle.js")"
+printf '%s\n' 'tengu_subagent_md_report_blocked is a directory' '^(?:--file|-f)$^(REPORT|SUMMARY|FINDINGS|ANALYSIS).*\.md$/__mocks__/' > "$FIX/source-pool-bundle.bin"
+check "the bundle check passes the pattern held as a bare source (2.1.339 layout)" "$(check_refusal_pattern "$FIX/source-pool-bundle.bin")"
+printf '%s\n' 'tengu_subagent_md_report_blocked is a directory' '^(?:--file|-f)$^(REPORT|SUMMARY|FINDINGS|NOTES).*\.md$/__mocks__/' > "$FIX/source-pool-changed.bin"
+check "the bundle check fails on a changed pattern held as a bare source" \
+  "$([ "$(check_refusal_pattern "$FIX/source-pool-changed.bin")" != ok ] && echo ok || echo "passed a bundle whose pattern changed")"
 if [ -n "$cc_bin" ] && [ -f "$cc_bin" ]; then
   check "the installed Claude Code refuses exactly the names the rules give" "$(check_refusal_pattern "$cc_bin")"
 else
