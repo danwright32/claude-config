@@ -1,0 +1,156 @@
+import { expect } from 'claude-code/testing'
+import { test } from './mod-kit/tests/hang-ceiling.ts'
+import { CHANGE_TICKS, RECORD_TICKS, besideOf, morningCall, pageOf, pastedLine, pastedTicks, readBackCall, rowsOf, tickedIn, type Beside, type Offered, type TickRow } from '../hooks/morningbatch.ts'
+import { sameCall } from '../hooks/mod-kit/morningpicker.ts'
+import { askFault } from '../hooks/mod-kit/shown.ts'
+
+// The morning picker (#4561): one call of up to four questions for every row that needs Dan, rows of
+// a kind as tick boxes, the rest on a page read back in a second picker. Pure: the rows the tool
+// takes, the call, the page and what his answers tick.
+
+const MERGE_CHOICES = ['Merge it once green', 'Hold it for me to read']
+const merge = (k: number, recommend = true): TickRow => ({ n: `3.${k}`, kind: 'merge', says: `PR #${4500 + k} changes a gate.`, recommend, pr: 4500 + k, control: 'what the Slack drafts gate decides', workCount: k % 2 === 0, yes: MERGE_CHOICES[0] as string, no: MERGE_CHOICES[1] as string })
+const held = (k: number): TickRow => ({ n: `4.${k}`, kind: 'do', says: `Run the merge helper for pull request ${4600 + k}`, recommend: false })
+const banned = (k: number): TickRow => ({ n: `9.${k}`, kind: 'do', says: `Delete the branch fix/${k}`, recommend: false })
+const BESIDE: Beside = {
+  source: 'bigger-is-better-owed:b1',
+  question: { question: '16 jobs were built as you asked while you were gone.', header: 'On return', multiSelect: false, options: [{ label: 'Keep all 16 as built (Recommended)', description: 'No bigger version is built.' }, { label: 'Choose which myself', description: 'Nothing is recorded yet.' }] },
+  rows: [{ key: 't1', label: 'Making report 1 faster', description: 'You get: a faster report' }],
+}
+const offeredFor = (rows: readonly TickRow[]): Offered => ({ required: new Map(rows.map(r => [r.n, r.n.startsWith('3.') ? MERGE_CHOICES : undefined])) })
+const answersOf = (kept: { questions: { question: string }[] }, given: Record<number, unknown>) => Object.fromEntries(Object.entries(given).map(([i, a]) => [kept.questions[Number(i)]?.question, a]))
+
+test('a morning shaped like 2026-12-06 is one call of four questions: the other guard\'s question, then the eight merges as ticks, and the nine held rows on the page', () => {
+  const rows = [...[1, 2, 3, 4, 5, 6, 7, 8].map(k => merge(k)), ...[1, 2, 3, 4, 5, 6].map(held), ...[1, 2, 3].map(banned)]
+  const kept = morningCall('m1', rows, BESIDE)
+  expect(kept?.questions).toHaveLength(4)
+  expect(kept?.metadata).toEqual({ source: 'scope-modes-morning:m1', parts: ['bigger-is-better-owed:b1', 'scope-modes-morning:m1', 'scope-modes-morning:m1', 'scope-modes-morning:m1'] })
+  expect(kept?.questions[0]).toEqual(BESIDE.question)
+  expect(kept?.asked).toEqual([[], ['3.1', '3.2', '3.3'], ['3.4', '3.5', '3.6'], ['3.7', '3.8']])
+  expect(kept?.page).toEqual(['4.1', '4.2', '4.3', '4.4', '4.5', '4.6', '9.1', '9.2', '9.3'])
+  expect(kept?.questions[1]).toEqual({
+    question: 'Tick each pull request to merge once its checks are green. One left unticked is held for you to read.\n\nRecommended: tick 3.1, 3.2 and 3.3.',
+    header: 'Merge 1/3',
+    multiSelect: true,
+    options: [
+      // A question noted overnight shows the two noted choices word for word, since one of them is what gets recorded.
+      { label: '3.1 Merge #4501 (Recommended)', description: 'Changes what the Slack drafts gate decides. Ticked records "Merge it once green", unticked "Hold it for me to read".' },
+      { label: '3.2 Merge #4502 (Recommended)', description: 'Changes what the Slack drafts gate decides. Also needs the work MacBook count. Ticked records "Merge it once green", unticked "Hold it for me to read".' },
+      { label: '3.3 Merge #4503 (Recommended)', description: 'Changes what the Slack drafts gate decides. Ticked records "Merge it once green", unticked "Hold it for me to read".' },
+      { label: 'None: hold each one', description: 'Nothing is merged.' },
+    ],
+  })
+  expect(askFault({ questions: kept?.questions, metadata: kept?.metadata })).toBeUndefined()
+  expect(sameCall(kept, { tool: 'AskUserQuestion', tool_use_id: 'q1', questions: JSON.parse(JSON.stringify(kept?.questions)), metadata: { ...kept?.metadata } })).toBe(true)
+})
+
+test('rows of each kind are asked three to a question in the order merges, held actions, report rows, the unrecommended answer that ticks none comes first where nothing is recommended, and one row alone takes one answer', () => {
+  const look: TickRow = { n: '7.1', kind: 'look', says: 'Two scheduled runs failed overnight', recommend: false }
+  const kept = morningCall('m1', [held(1), look, merge(1, false)])
+  expect(kept?.questions.map(q => [q.header, q.multiSelect, q.options.map(o => o.label)])).toEqual([
+    ['Merge', false, ['None: hold it (Recommended)', '3.1 Merge #4501']],
+    ['Held', false, ['None: run nothing (Recommended)', '4.1 Run the merge helper for pull request 4601']],
+    ['Look', false, ['None: leave it as reported (Recommended)', '7.1 Two scheduled runs failed overnight']],
+  ])
+  expect(kept?.page).toEqual([])
+  expect(morningCall('m1', [])).toBeUndefined()
+  expect(morningCall('m1', [], BESIDE)?.questions).toEqual([BESIDE.question])
+})
+
+test('a tick is read for its own row, None leaves every row of its question, and a question unanswered, typed into or ticked both ways is still to ask', () => {
+  const kept = morningCall('m1', [merge(1), merge(2), merge(3), held(1), held(2)], BESIDE)
+  if (!kept) throw new Error('no call')
+  const read = (given: Record<number, unknown>) => tickedIn(kept, answersOf(kept, given))
+  expect(read({ 0: 'Keep all 16 as built (Recommended)', 1: ['3.1 Merge #4501 (Recommended)', '3.3 Merge #4503 (Recommended)'], 2: 'None: run none of these (Recommended)' })).toEqual({ ticked: ['3.1', '3.3'], left: ['3.2', '4.1', '4.2'], open: [] })
+  expect(read({ 1: '3.2 Merge #4502 (Recommended)', 2: 'Not yet' })).toEqual({ ticked: ['3.2'], left: ['3.1', '3.3'], open: [{ rows: ['4.1', '4.2'], why: 'typed', words: 'Not yet' }] })
+  expect(read({ 1: ['None: hold each one', '3.1 Merge #4501 (Recommended)'] })).toEqual({ ticked: [], left: [], open: [{ rows: ['3.1', '3.2', '3.3'], why: 'mixed' }, { rows: ['4.1', '4.2'], why: 'unanswered' }] })
+  // The other guard's question is never read here.
+  expect(read({ 0: '3.1 Merge #4501 (Recommended)' }).ticked).toEqual([])
+})
+
+test('the page holds every row past the picker as a tick box with nothing ticked, the other guard\'s rows too, and copies one line that names the ticks', () => {
+  const rows = [...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(k => merge(k)), held(1), { ...held(2), says: 'Run <the> "probe" & more' }]
+  const kept = morningCall('m1', rows, BESIDE)
+  if (!kept) throw new Error('no call')
+  expect(kept.page).toEqual(['3.10', '4.1', '4.2'])
+  const page = pageOf(kept)
+  // The page has room, so a row is said whole and once, never cut short as a picker's answer is.
+  const long = 'Run the test loop that the merge guard read as possibly running the merge helper, in the worktree for issue 4588'
+  const roomy = pageOf(morningCall('m2', [...rows.slice(0, 11), { ...held(2), says: long }], BESIDE) as never)
+  expect(roomy.split(long)).toHaveLength(2)
+  expect(roomy).not.toContain('<span class="does"></span>')
+  // A browser that puts ticks back on a reload has them counted at once, never shown under "Nothing ticked".
+  expect(page).toContain("boxes.forEach(b=>b.addEventListener('change',said));\nsaid();")
+  expect(page.match(/type="checkbox"/g)).toHaveLength(4)
+  expect(page).not.toContain(' checked')
+  for (const text of ['value="3.10"', 'value="4.1"', 'data-set="other" value="t1"', 'Making report 1 faster', '3.10 Merge #4510', 'Run &lt;the&gt; &quot;probe&quot; &amp; more', 'Copy selection', '"m1"']) expect(page).toContain(text)
+  expect(page).not.toContain('value="3.1"')
+  // The morning's own rows come first: the other guard's are for him only where he chose to tick them himself, and say so.
+  expect(page.indexOf('value="4.2"')).toBeLessThan(page.indexOf('data-set="other"'))
+  expect(page).toContain('Only if you chose to pick these yourself in the picker. Tick each bigger version to build. One left unticked is kept as built.')
+  expect(pastedLine('m1', ['3.10', '4.2'], ['t1'])).toBe('Morning ticks m1: 3.10, 4.2 | other: t1')
+  expect(pastedTicks('here you go\nMorning ticks m1: 3.10, 4.2 | other: t1\n')).toEqual({ id: 'm1', rows: ['3.10', '4.2'], other: ['t1'] })
+  expect(pastedTicks(pastedLine('m1', [], []))).toEqual({ id: 'm1', rows: [], other: [] })
+  expect(pastedTicks('3.10 and 4.2 please')).toBeUndefined()
+})
+
+test('what Dan ticked on the page is read back to him, and only his choice to record it ticks anything', () => {
+  const kept = morningCall('m1', [...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(k => merge(k)), held(1), held(2), banned(1)])
+  if (!kept) throw new Error('no call')
+  expect(kept.page).toEqual(['4.1', '4.2', '9.1'])
+  const back = readBackCall('m2', kept, ['4.2', '9.1'])
+  expect(back.metadata).toEqual({ source: 'scope-modes-morning:m2', parts: ['scope-modes-morning:m2'] })
+  expect(back.questions).toEqual([
+    {
+      question: 'From the page, you ticked 2 of its 3 rows:\n4.2 Run the merge helper for pull request 4602\n9.1 Delete the branch fix/1\nLeft unticked: 4.1.',
+      header: 'Page',
+      multiSelect: false,
+      options: [
+        { label: RECORD_TICKS, description: 'What you ticked is done now, and the rest is left.' },
+        { label: CHANGE_TICKS, description: 'Nothing is recorded. Tick again on the page.' },
+      ],
+    },
+  ])
+  expect(tickedIn(back, answersOf(back, { 0: RECORD_TICKS }))).toEqual({ ticked: ['4.2', '9.1'], left: ['4.1'], open: [] })
+  expect(tickedIn(back, answersOf(back, { 0: CHANGE_TICKS }))).toEqual({ ticked: [], left: [], open: [{ rows: ['4.1', '4.2', '9.1'], why: 'change' }] })
+  expect(tickedIn(back, {})).toEqual({ ticked: [], left: [], open: [{ rows: ['4.1', '4.2', '9.1'], why: 'unanswered' }] })
+  const none = readBackCall('m2', kept, [], BESIDE)
+  expect(none.questions[0]).toEqual(BESIDE.question)
+  expect(none.questions[1]?.question).toBe('From the page: you ticked none of its 3 rows, so nothing on it is done.')
+  expect(askFault({ questions: back.questions, metadata: back.metadata })).toBeUndefined()
+})
+
+test('the tool takes rows only where every row that needs Dan is there once, each said in plain words with a recommendation, a merge naming its control and the work MacBook count', () => {
+  const rows = [merge(1), held(1)]
+  const offered = offeredFor(rows)
+  expect(rowsOf({ rows }, offered)).toEqual({ rows, alone: [] })
+  const problem = (input: Record<string, unknown>, of: Offered = offered) => (rowsOf(input, of) as { problem?: string }).problem ?? ''
+  expect(problem({ rows: [merge(1)] })).toContain('every row that needs Dan is asked: 4.1 is missing')
+  expect(problem({ rows: [...rows, held(2)] })).toContain('row 4.2 is no row this morning offered')
+  expect(problem({ rows: [merge(1), merge(1), held(1)] })).toContain('row 3.1 is given twice')
+  expect(problem({ rows: [{ ...merge(1), control: undefined }, held(1)] })).toContain('row 3.1, a merge, needs "pr"')
+  expect(problem({ rows: [{ ...merge(1), workCount: undefined }, held(1)] })).toContain('"workCount"')
+  expect(problem({ rows: [{ ...merge(1), yes: 'Merge it' }, held(1)] })).toContain('word for word from its two (Merge it once green / Hold it for me to read)')
+  expect(problem({ rows: [merge(1), { ...held(1), recommend: undefined }] })).toContain('row 4.1 needs "recommend"')
+  expect(problem({ rows: [merge(1), { ...held(1), says: 'two\nlines' }] })).toContain('row 4.1 needs "says"')
+  expect(problem({ rows: 'x' })).toContain('"rows" must be a list of rows')
+  // A question noted with more or fewer than two choices is asked alone, and one with two is always a row.
+  const three: Offered = { required: new Map<string, readonly string[] | undefined>([['3.1', ['A', 'B', 'C']], ['3.2', MERGE_CHOICES]]) }
+  expect(rowsOf({ rows: [merge(2)], alone: ['3.1'] }, three)).toEqual({ rows: [merge(2)], alone: ['3.1'] })
+  expect(problem({ rows: [merge(1), merge(2)] }, three)).toContain('row 3.1 was noted with 3 choices')
+  expect(problem({ rows: [], alone: ['3.1', '3.2'] }, three)).toContain('row 3.2 has two choices, so it is a row to tick')
+})
+
+test('a question noted with no choices is never a row to tick: a tick would record words the session chose, so it is asked alone', () => {
+  const open: Offered = { required: new Map<string, readonly string[] | undefined>([['3.1', []], ['3.2', MERGE_CHOICES]]) }
+  const problem = (input: Record<string, unknown>) => (rowsOf(input, open) as { problem?: string }).problem ?? ''
+  const made = { n: '3.1', kind: 'look', says: 'Which locale the export uses', recommend: true, yes: 'US English', no: 'Leave it' }
+  expect(problem({ rows: [made, merge(2)] })).toContain('row 3.1 was noted with no choices, so it is no row to tick: name it in "alone" and ask it in its own picker')
+  expect(rowsOf({ rows: [merge(2)], alone: ['3.1'] }, open)).toEqual({ rows: [merge(2)], alone: ['3.1'] })
+})
+
+test('a question another guard worded is carried only where it reads as one under that guard\'s own source', () => {
+  expect(besideOf(JSON.parse(JSON.stringify(BESIDE)))).toEqual(BESIDE)
+  expect(besideOf({ ...BESIDE, rows: undefined })).toEqual({ source: BESIDE.source, question: BESIDE.question })
+  for (const bad of [undefined, 'x', { ...BESIDE, source: 'scope-modes-morning:m9' }, { ...BESIDE, source: 'next issue' }, { ...BESIDE, question: { ...BESIDE.question, preview: 'x' } }, { ...BESIDE, question: 'x' }, { ...BESIDE, rows: [{ key: 't 1' }] }]) expect(besideOf(bad)).toBeUndefined()
+})

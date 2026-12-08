@@ -96,6 +96,20 @@ case "$1 $2" in
       [ -f "$FAKE_LIST" ] || { echo "HTTP 404: Not Found" >&2; exit 1; }
       cat "$FAKE_LIST"; exit 0 ;;
     esac ;;
+  "api graphql")
+    # What a repository's default branch holds at .github/expected-visibility, as GitHub's GraphQL
+    # API hands it over (claude-config#3582): a file saying public for a repository FAKE_DECLARED
+    # lists, one saying nothing this can understand for one FAKE_GARBLED lists, no such file for
+    # any other.
+    o=""; n=""
+    for a in "$@"; do case "$a" in owner=*) o="${a#owner=}" ;; name=*) n="${a#name=}" ;; esac; done
+    object=null
+    if grep -qix "$o/$n" "${FAKE_DECLARED:-/dev/null}" 2>/dev/null; then
+      object='{"__typename":"Blob","text":"public\n","isBinary":false,"isTruncated":false}'
+    elif grep -qix "$o/$n" "${FAKE_GARBLED:-/dev/null}" 2>/dev/null; then
+      object='{"__typename":"Blob","text":"sometimes\n","isBinary":false,"isTruncated":false}'
+    fi
+    printf '{"data":{"repository":{"nameWithOwner":"%s/%s","object":%s}}}\n' "$o" "$n" "$object"; exit 0 ;;
 esac
 for a in "$@"; do
   case "$a" in -|*=@-) cat > "$FAKE_STDIN_SAVE" ;; esac
@@ -125,7 +139,8 @@ fixture_env(){   # the environment every run shares, then the command
   # judges the same names.
   env HOOK_TESTS_RUNNING=1 HOME="$HOMEDIR" FAKE_CALLS="$CALLS" FAKE_LIST="$LIST" FAKE_VIS="$VIS" FAKE_STDIN_SAVE="$STDIN_SAVE" \
     WORK_NAMES_EXTRA_HASHES="$FAKE_HASH" WORK_NAMES_PROJECT_LIST="$PROJECTS" WN_SESSION_ENV_DIR="$ENVDIR" \
-    WN_SCRIPTS_NOTICE_DIR="$NOTICED" FAKE_ALIASES="$ALIAS_SRC" "$@"
+    WN_SCRIPTS_NOTICE_DIR="$NOTICED" FAKE_ALIASES="$ALIAS_SRC" FAKE_DECLARED="$WORK/declared" \
+    FAKE_GARBLED="$WORK/garbled" "$@"
 }
 
 # The aliases, in the form gh alias list prints them (measured on gh 2.89.0 with invented aliases).
@@ -134,7 +149,10 @@ ALIAS_SRC="$ALIASES"
 printf '%s\n' 'cm: issue comment $1 --repo danwright-test/public-notes --body "$2"' 'co: pr checkout' 'lv: pr view' \
   'ml: |-' '    issue comment 5 --repo danwright-test/public-notes --body "line one' '    the zephyr board"' \
   "sx: '!python3 inner.py'" 'vx: notely' 'vz: ext exec notely' \
-  'd1: issue comment 5 --repo danwright-test/public-notes --body "$1"' 'd2: d1' > "$ALIASES"
+  'd1: issue comment 5 --repo danwright-test/public-notes --body "$1"' 'd2: d1' \
+  'pp: api graphql --input -' 'ppq: api graphql --input=-' 'ppf: api graphql -F query=@-' \
+  'ppn: api graphql --input=body.json' 'gq: api graphql' 'gi: api graphql --input=$1' \
+  'gj: api graphql $1-' > "$ALIASES"
 
 # ================================================================ 1. the guard on PATH
 guard(){   # $1 = a python script body run with the guard first on PATH; output in out, code in rc
@@ -210,6 +228,31 @@ guard 'import subprocess, sys
 r = subprocess.run(["gh", "issue", "comment", "5", "--repo", "danwright-test/private-notes", "--body", "acme-widgets"])
 sys.exit(r.returncode)'
 check "a private repository passes: rc=$rc $out" [ "$rc" -eq 0 ]
+check "#3582 after its declaration was looked for on GitHub" grep -q 'api graphql' "$CALLS"
+
+# A private repository that declares itself public is judged by the guard as by the command hook
+# (claude-config#3582): the write a script makes is refused before it runs.
+printf 'danwright-test/meant-public PRIVATE\ndanwright-test/garbled PRIVATE\n' >> "$VIS"
+printf 'danwright-test/meant-public\n' > "$WORK/declared"
+printf 'danwright-test/garbled\n' > "$WORK/garbled"
+guard 'import subprocess, sys
+r = subprocess.run(["gh", "issue", "comment", "5", "--repo", "danwright-test/meant-public", "--body", "seen in acme-widgets"])
+sys.exit(r.returncode)'
+check "#3582 a script's comment naming a work repository, to a private repository that declares itself public, is refused: rc=$rc $out" [ "$rc" -ne 0 ]
+check "#3582 and never posted" not_posted
+check "#3582 it says the repository's own declaration is why: $out" has "$out" "expected-visibility"
+check "#3582 and withholds the name, as the guard does: $out" lacks "$out" "acme-widgets"
+guard 'import subprocess, sys
+r = subprocess.run(["gh", "issue", "comment", "5", "--repo", "danwright-test/meant-public", "--body", "nothing to see"])
+sys.exit(r.returncode)'
+check "#3582 (control) clean text to it is posted: rc=$rc $out" [ "$rc" -eq 0 ]
+check "#3582 (control) by the real gh" grep -q '^POST|' "$CALLS"
+guard 'import subprocess, sys
+r = subprocess.run(["gh", "issue", "comment", "5", "--repo", "danwright-test/garbled", "--body", "nothing to see"])
+sys.exit(r.returncode)'
+check "#3582 a declaration that cannot be understood refuses a script's write, whatever its text: rc=$rc $out" [ "$rc" -ne 0 ]
+check "#3582 and never posted" not_posted
+check "#3582 saying it could not tell: $out" has "$out" "could not tell"
 
 guard 'import subprocess, sys
 r = subprocess.run(["gh", "issue", "comment", "5", "--repo", "danwright-test/nowhere", "--body", "clean"])
@@ -252,6 +295,48 @@ guard 'import subprocess, sys
 r = subprocess.run(["gh", "pr", "view", "5"])
 sys.exit(r.returncode)'
 check "(control) gh's own commands still run when the aliases cannot be read: rc=$rc $out" [ "$rc" -eq 0 ]
+ALIAS_SRC="$ALIASES"
+
+# What an alias runs, as the guard on gh asks it for the merge gates before this judge
+# (claude-config#4360): the same reader's answer, as the command a shell would be typed.
+alias_of(){ (cd "$CO" && fixture_env PATH="$BIN:$PATH" python3 "$HERE/work_names_publish_gate.py" --alias -- "$@" 2>&1); }
+check "#4360 a plain alias is the gh command it runs, with the arguments after it: $(alias_of co 5)" \
+  [ "$(alias_of co 5)" = $'plain\nco\n-\ngh pr checkout 5' ]
+check "#4360 a placeholder takes its argument, as one word: $(alias_of cm 5 'two words')" \
+  [ "$(alias_of cm 5 'two words')" = $'plain\ncm\n-\ngh issue comment 5 --repo danwright-test/public-notes --body \'two words\'' ]
+check "#4360 a shell alias is sh -c with its text, and its arguments stand after --: $(alias_of sx a 'b c')" \
+  [ "$(alias_of sx a 'b c')" = $'shell\nsx\n-\nsh -c \'python3 inner.py\' -- a \'b c\'' ]
+check "#4360 a shell alias given no arguments is sh -c with its text alone: $(alias_of sx)" \
+  [ "$(alias_of sx)" = $'shell\nsx\n-\nsh -c \'python3 inner.py\'' ]
+check "#4360 a plain alias whose own words read standard input says so: $(alias_of pp)" \
+  [ "$(alias_of pp)" = $'plain\npp\nstdin\ngh api graphql --input -' ]
+check "#4360 and so does one that writes the flag and the dash as one word: $(alias_of ppq)" \
+  [ "$(alias_of ppq)" = $'plain\nppq\nstdin\ngh api graphql --input=-' ]
+check "#4360 and one whose field reads it: $(alias_of ppf)" \
+  [ "$(alias_of ppf)" = $'plain\nppf\nstdin\ngh api graphql -F query=@-' ]
+check "#4360 (control) a plain alias whose --input names a file does not: $(alias_of ppn)" \
+  [ "$(alias_of ppn)" = $'plain\nppn\n-\ngh api graphql --input=body.json' ]
+# gh runs an alias with the call's own arguments after it, so standard input spelled there is
+# read by the command the alias runs as much as when the alias spells it.
+check "#4360 a plain alias handed --input - after it reads standard input: $(alias_of gq --input -)" \
+  [ "$(alias_of gq --input -)" = $'plain\ngq\nstdin\ngh api graphql --input -' ]
+check "#4360 and handed --input=-: $(alias_of gq --input=-)" \
+  [ "$(alias_of gq --input=-)" = $'plain\ngq\nstdin\ngh api graphql --input=-' ]
+check "#4360 and handed a field that reads it: $(alias_of gq -F query=@-)" \
+  [ "$(alias_of gq -F query=@-)" = $'plain\ngq\nstdin\ngh api graphql -F query=@-' ]
+check "#4360 and one whose placeholder is filled with the dash: $(alias_of gi -)" \
+  [ "$(alias_of gi -)" = $'plain\ngi\nstdin\ngh api graphql --input=-' ]
+check "#4360 and one whose placeholder makes the spelling with the alias's own text: $(alias_of gj --input=)" \
+  [ "$(alias_of gj --input=)" = $'plain\ngj\nstdin\ngh api graphql --input=-' ]
+check "#4360 (control) the same alias handed a file's name does not: $(alias_of gq --input body.json)" \
+  [ "$(alias_of gq --input body.json)" = $'plain\ngq\n-\ngh api graphql --input body.json' ]
+check "#4360 one of gh's own commands is no alias: $(alias_of pr view 5)" [ "$(alias_of pr view 5)" = $'none\n\n-' ]
+check "#4360 a first word that is no alias is none: $(alias_of notely 5)" [ "$(alias_of notely 5)" = $'none\n\n-' ]
+ALIAS_SRC="$WORK/no-such-aliases"
+out="$(alias_of co 5)"
+check "#4360 a word that could be an alias, when the aliases cannot be read, is answered cannot: $out" [ "${out%%$'\n'*}" = "cannot" ]
+check "#4360 and the answer says the aliases could not be read: $out" has "$out" "aliases could not be read"
+check "#4360 (control) one of gh's own commands is still none when the aliases cannot be read: $(alias_of pr view 5)" [ "$(alias_of pr view 5)" = $'none\n\n-' ]
 ALIAS_SRC="$ALIASES"
 
 # Programs gh starts itself (claude-config#2207). gh runs a shell alias's command, an extension, a
