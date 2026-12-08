@@ -41,9 +41,9 @@ cat > "$SCAN" <<'STUB'
 src="$2"; shift 2; report=""
 while [ $# -gt 0 ]; do case "$1" in --report-path) report="$2"; shift 2 ;; *) shift ;; esac; done
 [ -n "$report" ] || { echo "fake gitleaks: no --report-path" >&2; exit 2; }
-found=$(grep -rl FAKEKEY "$src" 2>/dev/null)
+found=$(grep -rn FAKEKEY "$src" 2>/dev/null)
 if [ -z "$found" ]; then echo '[]' > "$report"; exit 0; fi
-{ printf '['; sep=""; while IFS= read -r f; do printf '%s{"File": "%s", "RuleID": "fake"}' "$sep" "$f"; sep=","; done <<< "$found"; printf ']\n'; } > "$report"
+{ printf '['; sep=""; while IFS= read -r hit; do f="${hit%%:*}"; rest="${hit#*:}"; printf '%s{"File": "%s", "RuleID": "fake", "StartLine": %s, "Secret": "FAKEKEY"}' "$sep" "$f" "${rest%%:*}"; sep=","; done <<< "$found"; printf ']\n'; } > "$report"
 exit 1
 STUB
 chmod +x "$SCAN"
@@ -411,6 +411,111 @@ check "re-point, unreachable: keeps backing up where it did" [ "$(git --git-dir=
 out="$(mb12_env setup "$REMOTE5" 2>&1)"; rc=$?
 check "re-point, a repository holding another backup: refused ($out)" [ "$rc" -ne 0 ]
 check "re-point, a repository holding another backup: keeps backing up where it did" [ "$(git --git-dir="$H12/.claude-memory-backup" remote get-url origin)" = "$REMOTE13" ]
+
+# --- a key gitleaks passes, written with no word it looks for, is held back too ---
+# The value is made when the suite runs, so the file holds nothing key shaped.
+lone(){ python3 -I -c '
+import hashlib, sys
+a = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+s = "".join(a[b % len(a)] for b in hashlib.sha512(sys.argv[1].encode()).digest()[:40])
+print("Q7z" + s[3:])' "$1"; }
+H20="$WORK/home20"; plant_home "$H20"
+REMOTE20="$WORK/remote20.git"; git init -q --bare -b main "$REMOTE20"
+mb20(){ HOME="$H20" CLAUDE_HOME="$H20/.claude" MEMORY_BACKUP_SCANNER="$SCAN" bash "$TOOL" "$@"; }
+mb20 setup "$REMOTE20" >/dev/null 2>&1
+KEY1="$(lone one)"
+printf 'Shared token generated this session: `%s`\n' "$KEY1" > "$H20/.claude/projects/-proj-a/memory/lone.md"
+mb20 backup >/dev/null 2>&1; rc=$?
+check "lone key: the pass holds a note back" [ "$rc" -ne 0 ]
+check "lone key: the note never reaches the repository" lacks "$(git --git-dir="$REMOTE20" ls-tree -r --name-only main)" "lone.md"
+check "lone key: stuck names it as held" has "$(mb20 stuck-records 2>&1)" "-proj-a/memory/lone.md"
+
+# --- the sweep reads every note on disk, never a transcript, and never prints a value ---
+KEY2="$(lone two)"
+printf '{"text": "token %s"}\n' "$KEY2" > "$H20/.claude/projects/-proj-a/session.jsonl"
+out="$(mb20 sweep 2>&1)"; rc=$?
+check "sweep: exits 1 while a note holds a key ($out)" [ "$rc" -eq 1 ]
+check "sweep: names the note, line and label" has "$out" "-proj-a/memory/lone.md:1: token"
+check "sweep: never reads a transcript" lacks "$out" "session.jsonl"
+check "sweep: never prints the value" lacks "$out" "$KEY1"
+check "sweep: without --strip, changes nothing" has "$(cat "$H20/.claude/projects/-proj-a/memory/lone.md")" "$KEY1"
+# A key gitleaks itself flags is held by the pass, so the sweep must find and strip it too, or the
+# held note's remedy would be a command that leaves it held.
+printf 'line one\napi token FAKEKEY here\n' > "$H20/.claude/projects/-proj-b/memory/gl.md"
+printf 'token FAKEKEY in a transcript\n' > "$H20/.claude/projects/-proj-b/talk.jsonl"
+out="$(mb20 sweep 2>&1)"; rc=$?
+check "sweep: names a note gitleaks flags, by line and its rule ($out)" has "$out" "-proj-b/memory/gl.md:2: gitleaks fake"
+check "sweep: still never reads a transcript, gitleaks included" lacks "$out" "talk.jsonl"
+
+# --- the history already pushed holds a key from before this check: rebuild refuses until strip ---
+KEY3="$(lone three)"
+printf 'Hardcoded: `%s`\n' "$KEY3" > "$H20/.claude/projects/-proj-b/memory/old.md"
+git --git-dir="$H20/.claude-memory-backup" --work-tree="$H20/.claude/projects" add -- -proj-b/memory/old.md
+git --git-dir="$H20/.claude-memory-backup" --work-tree="$H20/.claude/projects" commit -q -m "a pass from before the check"
+git --git-dir="$REMOTE20" fetch -q "$H20/.claude-memory-backup" HEAD:refs/heads/main
+git --git-dir="$H20/.claude-memory-backup" update-ref refs/memory-backup/pushed HEAD
+check "rebuild: the fixture's history holds the old key (control)" has "$(git --git-dir="$REMOTE20" log -p main)" "$KEY3"
+before="$(git --git-dir="$REMOTE20" rev-parse main)"
+out="$(mb20 rebuild 2>&1)"; rc=$?
+check "rebuild: refused while a note on disk holds a key ($out)" [ "$rc" -ne 0 ]
+check "rebuild: and says to strip first" has "$out" "memory-secrets-sweep --strip"
+check "rebuild: and leaves the repository as it was" [ "$(git --git-dir="$REMOTE20" rev-parse main)" = "$before" ]
+
+out="$(TZ=UTC MEMORY_BACKUP_NOW=1796770000 mb20 sweep --strip 2>&1)"; rc=$?
+check "strip: exits 0 ($out)" [ "$rc" -eq 0 ]
+check "strip: the value is gone from the note" lacks "$(cat "$H20/.claude/projects/-proj-a/memory/lone.md")" "$KEY1"
+check "strip: a placeholder dated from the clock stands in its place" has "$(cat "$H20/.claude/projects/-proj-a/memory/lone.md")" "<secret removed 2026-12-08>"
+check "strip: the transcript is untouched" has "$(cat "$H20/.claude/projects/-proj-a/session.jsonl")" "$KEY2"
+check "strip: a key gitleaks flags is replaced too" [ "$(cat "$H20/.claude/projects/-proj-b/memory/gl.md")" = "$(printf 'line one\napi token <secret removed 2026-12-08> here')" ]
+check "strip: and listed for rotating under its rule" has "$(cat "$H20/.claude/state/memory-backup/rotate" 2>/dev/null)" "-proj-b/memory/gl.md:2: gitleaks fake"
+check "strip: a transcript gitleaks would flag is untouched" has "$(cat "$H20/.claude/projects/-proj-b/talk.jsonl")" "FAKEKEY"
+check "strip: the keys to rotate are listed by note, line and label" has "$(cat "$H20/.claude/state/memory-backup/rotate" 2>/dev/null)" "-proj-b/memory/old.md:1: hardcoded"
+check "strip: the list holds no value" lacks "$(cat "$H20/.claude/state/memory-backup/rotate" 2>/dev/null)" "$KEY3"
+out="$(mb20 sweep 2>&1)"; rc=$?
+check "strip: a sweep after it finds nothing ($out)" [ "$rc" -eq 0 ]
+
+# --- the history is rebuilt only from where this Mac last pushed ---
+OTHER="$WORK/other20"; git clone -q "$REMOTE20" "$OTHER"
+printf 'another writer\n' > "$OTHER/-proj-a/memory/other.md"
+git -C "$OTHER" add -A && git -C "$OTHER" commit -q -m other && git --git-dir="$REMOTE20" fetch -q "$OTHER" HEAD:refs/heads/main
+moved="$(git --git-dir="$REMOTE20" rev-parse main)"
+out="$(mb20 rebuild 2>&1)"; rc=$?
+check "rebuild: refused when the repository moved past this Mac's last push ($out)" [ "$rc" -ne 0 ]
+check "rebuild: and the repository keeps the other writer's commit" [ "$(git --git-dir="$REMOTE20" rev-parse main)" = "$moved" ]
+git --git-dir="$REMOTE20" update-ref refs/heads/main "$before"
+
+# A note the backup holds that is not on disk would be lost for good by a history it is not in.
+mv "$H20/.claude/projects/-proj-b/memory/sub/deep.md" "$WORK/deep.md.aside"
+out="$(mb20 rebuild 2>&1)"; rc=$?
+check "rebuild: refused while a note the backup holds is missing on disk ($out)" [ "$rc" -ne 0 ]
+check "rebuild: and names it" has "$out" "-proj-b/memory/sub/deep.md"
+check "rebuild: and leaves the repository as it was" [ "$(git --git-dir="$REMOTE20" rev-parse main)" = "$before" ]
+mv "$WORK/deep.md.aside" "$H20/.claude/projects/-proj-b/memory/sub/deep.md"
+
+# A scanner that says it found something and names nothing is a failure, never a clean sweep.
+MUTE="$WORK/mute-scanner"
+printf '#!/bin/bash\nwhile [ $# -gt 0 ]; do [ "$1" = --report-path ] && echo "[]" > "$2"; shift; done\nexit 1\n' > "$MUTE"; chmod +x "$MUTE"
+out="$(HOME="$H20" CLAUDE_HOME="$H20/.claude" MEMORY_BACKUP_SCANNER="$MUTE" bash "$TOOL" sweep 2>&1)"; rc=$?
+check "sweep: a scanner flagging what it does not name exits 2 ($out)" [ "$rc" -eq 2 ]
+
+out="$(mb20 rebuild 2>&1)"; rc=$?
+check "rebuild: exits 0 once the notes are clean ($out)" [ "$rc" -eq 0 ]
+check "rebuild: the repository's main is one commit" [ "$(git --git-dir="$REMOTE20" rev-list --count main)" -eq 1 ]
+check "rebuild: no commit the repository reaches holds the old key" lacks "$(git --git-dir="$REMOTE20" log -p main)" "$KEY3"
+check "rebuild: the note it was in is still backed up, stripped" has "$(git --git-dir="$REMOTE20" show main:-proj-b/memory/old.md)" "<secret removed 2026-12-08>"
+check "rebuild: every note on disk is in it" has "$(git --git-dir="$REMOTE20" ls-tree -r --name-only main)" "-proj-b/memory/sub/deep.md"
+check "rebuild: the local checkout keeps no object holding the old key" lacks "$(git --git-dir="$H20/.claude-memory-backup" cat-file --batch-all-objects --batch 2>/dev/null)" "$KEY3"
+out="$(mb20 stuck-records 2>&1)"
+check "rotate: stuck says keys wait to be rotated ($out)" has "$out" "memory-backup-rotate	3	"
+check "rotate: and where the list is" has "$out" "state/memory-backup/rotate"
+check "rotate: and never prints a value" lacks "$out" "$KEY3"
+rm "$H20/.claude/state/memory-backup/rotate"
+check "rebuild: once the list is cleared, stuck is silent" [ -z "$(mb20 stuck-records 2>&1)" ]
+printf 'after the rebuild\n' > "$H20/.claude/projects/-proj-a/memory/later.md"
+mb20 backup >/dev/null 2>&1; rc=$?
+check "rebuild: the next pass pushes on top of it" [ "$rc" -eq 0 ] && check "rebuild: as a second commit" [ "$(git --git-dir="$REMOTE20" rev-list --count main)" -eq 2 ]
+out="$(mb20 drill 2>&1)"; rc=$?
+check "rebuild: a drill afterwards passes ($out)" [ "$rc" -eq 0 ]
 
 printf 'SUITE-RESULT passed=%d failed=%d\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

@@ -709,6 +709,26 @@ can rely on, and `tests/test-memory-backup.sh` holds it to that.
   work tree is the projects folder itself, so nothing is copied. A note the scanner flags is held
   back and named by `stuck`; the rest still go. With no scanner nothing is committed. The 5 minutes
   is a setting in the code, not measured.
+- **A key gitleaks passes** (#4642): gitleaks wants a word such as key beside a value, so a note
+  reading "Hardcoded: `...`" went through it. `tools/memory_secrets.py` runs beside it on every
+  pass: a long random value (32 or more hex characters, or 24 or more with both cases and a digit)
+  is held when the label nearest before it in its sentence is a secret word (token, key, password,
+  hardcoded, pass, auth), and passes when that label names an id, a hash or a version, when the
+  sentence calls it public, or when nothing labels it. Measured on this Mac's 2,655 notes on
+  2026-12-08, that found the 6 keys a reader picked out and none of the 121 labeled ids; the
+  unlabeled values there were ids too, which is why an unlabeled value passes.
+- **Taking keys out:** `./claude-sync memory-secrets-sweep` lists every key in the notes on disk by
+  note, line and label, never the value: the key check's own and what gitleaks flags, which it
+  reads from a scratch copy of the memory folders alone. With `--strip` it replaces each with
+  `<secret removed YYYY-MM-DD>`, adds it to `~/.claude/state/memory-backup/rotate` before it
+  changes the first note, and `stuck` asks for each one to be rotated until that file is deleted.
+  A key gitleaks found but could not place on one line (spread over lines, or decoded) is listed
+  for a hand edit and the strip exits 1. `./claude-sync memory-backup-rebuild`
+  then replaces the repository's history with one commit of the notes on disk, so no commit it
+  holds reaches a removed key. It refuses while a note on disk still holds one, while a note the
+  backup holds is missing on disk (a rebuild would lose it for good), and when the repository's
+  main is not the commit this Mac last pushed. GitHub can keep an unlinked old commit
+  for a while, which is why the keys are rotated either way.
 - **Every version is kept**, so a note a session deleted or rewrote by mistake comes back with
   `git --git-dir ~/.claude-memory-backup log -- <path>` and `show <commit>:<path>`.
 - **Weekly drill** (`com.claudesync.memory-drill`): once 6 days have passed since a drill last
@@ -725,9 +745,9 @@ can rely on, and `tests/test-memory-backup.sh` holds it to that.
   5 minutes is a setting in the code, not measured.
 - **It speaks only when there is something to look into**, through `stuck` and the prompt notice:
   no backup confirmed in 2 hours on a Mac running for more than 15 minutes since it last woke or
-  started, a held note, 3 failed passes in a row (one failure, such as a push on wake before the
-  network is up, is retried in 5 minutes and not said), a failed drill, or no drill passing in 8
-  days. Each of these limits is a setting in the code, not measured.
+  started, a held note, keys waiting to be rotated, 3 failed passes in a row (one failure, such as
+  a push on wake before the network is up, is retried in 5 minutes and not said), a failed drill,
+  or no drill passing in 8 days. Each of these limits is a setting in the code, not measured.
 
 ### Removing old leftovers by itself (#3235)
 
