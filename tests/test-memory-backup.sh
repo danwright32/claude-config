@@ -517,5 +517,41 @@ check "rebuild: the next pass pushes on top of it" [ "$rc" -eq 0 ] && check "reb
 out="$(mb20 drill 2>&1)"; rc=$?
 check "rebuild: a drill afterwards passes ($out)" [ "$rc" -eq 0 ]
 
+# --- a key a strip removed is remembered, so a note written later holding it is held back ---
+ST20="$H20/.claude/state/memory-backup"
+perms(){ ls -l "$1" 2>/dev/null | cut -c1-10; }
+check "remembered: the strip left a fingerprint file" [ -s "$ST20/removed" ]
+check "remembered: one digest for each of the three values it removed" [ "$(grep -c -E '^[0-9a-f]{64}$' "$ST20/removed" 2>/dev/null)" -eq 3 ]
+check "remembered: the fingerprint file holds no value" [ -z "$(grep -F -e "$KEY1" -e "$KEY3" -e FAKEKEY "$ST20/removed" 2>&1)" ]
+check "remembered: the salt file holds no value" [ -z "$(grep -aF -e "$KEY1" -e "$KEY3" -e FAKEKEY "$ST20/removed.salt" 2>&1)" ]
+check "remembered: the fingerprint file is mode 600 ($(perms "$ST20/removed"))" [ "$(perms "$ST20/removed")" = "-rw-------" ]
+check "remembered: the salt file is mode 600 ($(perms "$ST20/removed.salt"))" [ "$(perms "$ST20/removed.salt")" = "-rw-------" ]
+AGAIN="$WORK/again/-proj-a/memory"; mkdir -p "$AGAIN"
+printf -- '- `%s` (a test user)\n' "$KEY1" | tee "$AGAIN/again.md" > "$H20/.claude/projects/-proj-a/memory/again.md"
+out="$(python3 -I "$HERE/../tools/memory_secrets.py" scan "$WORK/again" 2>&1)"; rc=$?
+check "remembered: nothing in the new note names the value, so the key check alone passes it (control) ($out)" [ "$rc" -eq 0 ]
+mb20 backup >/dev/null 2>&1; rc=$?
+check "remembered: the pass holds the new note back" [ "$rc" -ne 0 ]
+check "remembered: the note never reaches the repository" lacks "$(git --git-dir="$REMOTE20" ls-tree -r --name-only main)" "again.md"
+check "remembered: stuck names it as held" has "$(mb20 stuck-records 2>&1)" "-proj-a/memory/again.md"
+out="$(mb20 sweep 2>&1)"; rc=$?
+check "remembered: the sweep lists it as a copy of a removed key ($out)" has "$out" "-proj-a/memory/again.md:1: copy of a removed key"
+check "remembered: and never prints the value" lacks "$out" "$KEY1"
+# A fingerprint file that cannot be trusted fails the pass, rather than letting the note through.
+cp "$ST20/removed" "$WORK/removed20.good"
+printf 'not a digest\n' >> "$ST20/removed"
+mb20 backup >/dev/null 2>&1; rc=$?
+check "remembered: a malformed fingerprint file fails the pass" [ "$rc" -ne 0 ]
+check "remembered: and the run record says the pass failed" has "$(cat "$ST20/last-run")" "	failed	"
+check "remembered: and names the fingerprint file" has "$(cat "$ST20/last-run")" "$ST20/removed"
+check "remembered: and nothing new reaches the repository" lacks "$(git --git-dir="$REMOTE20" ls-tree -r --name-only main)" "again.md"
+cp "$WORK/removed20.good" "$ST20/removed"
+out="$(TZ=UTC MEMORY_BACKUP_NOW=1796770000 mb20 sweep --strip 2>&1)"; rc=$?
+check "remembered: the strip takes it out again ($out)" [ "$rc" -eq 0 ]
+check "remembered: leaving the placeholder" [ "$(cat "$H20/.claude/projects/-proj-a/memory/again.md")" = '- `<secret removed 2026-12-08>` (a test user)' ]
+check "remembered: without remembering the same value twice" [ "$(grep -c . "$ST20/removed")" -eq 3 ]
+mb20 backup >/dev/null 2>&1; rc=$?
+check "remembered: and the next pass backs the note up" [ "$rc" -eq 0 ] && check "remembered: stripped" has "$(git --git-dir="$REMOTE20" show main:-proj-a/memory/again.md 2>/dev/null)" "<secret removed 2026-12-08>"
+
 printf 'SUITE-RESULT passed=%d failed=%d\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
