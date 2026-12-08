@@ -62,6 +62,14 @@ write_record(){   # name  line
   mkdir -p "$STATE" || return 1
   printf '%s\n' "$2" > "$STATE/$1.$$" && mv -f "$STATE/$1.$$" "$STATE/$1"
 }
+# Every one line record is written through here: a reason is text from git or the scanner, which
+# can hold tabs and line breaks, and either would split the record a reader takes apart by tabs.
+one_line(){ local v="$1"; v="${v//$'\t'/ }"; v="${v//$'\r'/ }"; v="${v//$'\n'/ }"; printf '%s' "$v"; }
+write_fields(){   # name  field...
+  local name="$1" line="" f; shift
+  for f in "$@"; do line="${line:+$line$'\t'}$(one_line "$f")"; done
+  write_record "$name" "$line"
+}
 record_run(){   # passed|held|failed  reason
   local count=0 first="-" pw po pr pc pf
   if [ "$1" = failed ]; then
@@ -74,7 +82,7 @@ record_run(){   # passed|held|failed  reason
     fi
     count=$((count + 1)); [ "$first" = "-" ] && first="$(now)"
   fi
-  write_record last-run "$(now)	$1	${2:--}	$count	$first"
+  write_fields last-run "$(now)" "$1" "${2:--}" "$count" "$first"
 }
 
 take_lock(){
@@ -199,7 +207,7 @@ backup_pass(){
   fi
   if g rev-parse -q --verify HEAD >/dev/null && [ "$(g rev-parse HEAD)" != "$(g rev-parse -q --verify "$PUSHED_REF" 2>/dev/null)" ]; then
     if ! out="$(bounded_push)"; then
-      out="${out//$'\n'/ }"; record_run failed "the push to the private repository failed: ${out:0:300}"; return 1
+      record_run failed "the push to the private repository failed: ${out:0:300}"; return 1
     fi
     g update-ref "$PUSHED_REF" HEAD
   fi
@@ -268,9 +276,10 @@ refuse_foreign_checkout(){
 }
 
 setup_locked(){   # url
-  local url="$1" refs
+  local url="$1" refs="" current=""
   refuse_foreign_checkout || return 1
-  if ! is_set_up; then
+  is_set_up && current="$(git --git-dir="$CHECKOUT" remote get-url origin 2>/dev/null)"
+  if ! is_set_up || [ "$current" != "$url" ]; then
     # Nothing printed means an empty repository only when ls-remote succeeded: a wrong address or a
     # failed sign in prints nothing too, and starting a fresh history then would fork the backup.
     mkdir -p "$STATE" || return 1
@@ -281,7 +290,11 @@ setup_locked(){   # url
     rm -f "$STATE/ls-remote.err"
   fi
   if is_set_up; then
-    if [ "$(git --git-dir="$CHECKOUT" remote get-url origin 2>/dev/null)" != "$url" ]; then
+    if [ "$current" != "$url" ]; then
+      if [ -n "$refs" ]; then
+        echo "$url already holds a backup, so this Mac keeps backing up to ${current:-the repository it had}. Moving would start a second history beside that one. To bring its notes onto a Mac not yet set up: claude-sync memory-restore $url" >&2
+        return 1
+      fi
       git --git-dir="$CHECKOUT" remote set-url origin "$url" 2>/dev/null || git --git-dir="$CHECKOUT" remote add origin "$url"
       # The marker says what the OLD repository holds, so the next pass pushes everything here.
       git --git-dir="$CHECKOUT" update-ref -d "$PUSHED_REF" 2>/dev/null
@@ -337,7 +350,7 @@ do_drill(){
     # A failed drill stays on record until a drill passes, so it is not quieted by a try that
     # could not look.
     reason="could not reach the private repository: $(head -c 200 "$tmp/err" | tr '\n' ' ')"
-    [ "$(cut -f2 "$STATE/drill" 2>/dev/null)" = failed ] || write_record drill "$(now)	unreachable	$reason"
+    [ "$(cut -f2 "$STATE/drill" 2>/dev/null)" = failed ] || write_fields drill "$(now)" unreachable "$reason"
     echo "Drill not run: $reason" >&2
     rm -rf "$tmp"; return 1
   fi
@@ -348,7 +361,7 @@ do_drill(){
           find "$d" -type f ! -name .DS_Store || exit 1
         done < "$tmp/dirs") > "$tmp/list" 2>>"$tmp/err"; then
     reason="could not read every memory folder in $PROJECTS: $(head -c 200 "$tmp/err" | tr '\n' ' ')"
-    write_record drill "$(now)	failed	$reason"
+    write_fields drill "$(now)" failed "$reason"
     echo "Drill failed: $reason" >&2
     rm -rf "$tmp"; return 1
   fi
@@ -374,7 +387,7 @@ do_drill(){
     reason=""
     [ -n "$missing" ] && reason="missing from the repository:$missing"
     [ -n "$changed" ] && reason="${reason:+$reason; }different in the repository:$changed"
-    write_record drill "$(now)	failed	${reason:0:600}"
+    write_fields drill "$(now)" failed "${reason:0:600}"
     echo "Drill failed: $reason" >&2
     return 1
   fi
@@ -382,7 +395,7 @@ do_drill(){
     echo "Drill had nothing to compare: every note changed in the last 15 minutes or is held back. No pass is recorded."
     return 0
   fi
-  write_record drill "$(now)	passed	-"
+  write_fields drill "$(now)" passed -
   write_record drill-ok "$(now)"
   echo "Drill passed: the private repository holds every note on this Mac ($compared compared)."
 }

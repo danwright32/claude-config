@@ -701,7 +701,8 @@ can rely on, and `tests/test-memory-backup.sh` holds it to that.
 
 - **Set up once per Mac:** make an empty private repository on that Mac's GitHub account, then run
   `./claude-sync memory-backup-setup <its clone url>`. Until then `stuck` says the notes are backed
-  up nowhere.
+  up nowhere. Setup refuses a repository it cannot reach, and run again with a new one it moves
+  only to a repository that holds no backup yet, then pushes every note there.
 - **Every 5 minutes** (`com.claudesync.memory-backup`): git stages what changed under
   `*/memory/` only, so the session transcripts beside the notes are never touched, `gitleaks`
   scans the change, and the commit is pushed. The git folder is `~/.claude-memory-backup` and its

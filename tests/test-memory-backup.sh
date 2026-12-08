@@ -394,5 +394,23 @@ out="$(mb14 restore "$REMOTE13" 2>&1)"; rc=$?
 check "accented name: restore exits 0 ($out)" [ "$rc" -eq 0 ]
 check "accented name: the note comes back under its own name" [ "$(cat "$H14/.claude/projects/-proj-a/memory/caf$(printf '\303\251').md" 2>/dev/null)" = "accented" ]
 
+# --- a failure whose reason runs over several lines stays one record line ---
+LOUD="$WORK/loud-scanner"
+printf '#!/bin/bash\nprintf "first line\\tof the fault\\nsecond line\\n" >&2\nexit 2\n' > "$LOUD"; chmod +x "$LOUD"
+printf 'loud\n' > "$H12/.claude/projects/-proj-a/memory/loud.md"
+HOME="$H12" CLAUDE_HOME="$H12/.claude" MEMORY_BACKUP_SCANNER="$LOUD" bash "$TOOL" backup >/dev/null 2>&1
+check "multi line reason: the run record stays one line" [ "$(wc -l < "$H12/.claude/state/memory-backup/last-run")" -eq 1 ]
+check "multi line reason: and keeps its five fields" [ "$(awk -F'\t' '{ print NF }' "$H12/.claude/state/memory-backup/last-run")" -eq 5 ]
+check "multi line reason: and still says what went wrong" grep -q "second line" "$H12/.claude/state/memory-backup/last-run"
+mb12_env backup >/dev/null 2>&1
+
+# --- setup on a Mac already set up, pointed somewhere new ---
+out="$(mb12_env setup "$WORK/no-such-repository.git" 2>&1)"; rc=$?
+check "re-point, unreachable: refused ($out)" [ "$rc" -ne 0 ]
+check "re-point, unreachable: keeps backing up where it did" [ "$(git --git-dir="$H12/.claude-memory-backup" remote get-url origin)" = "$REMOTE13" ]
+out="$(mb12_env setup "$REMOTE5" 2>&1)"; rc=$?
+check "re-point, a repository holding another backup: refused ($out)" [ "$rc" -ne 0 ]
+check "re-point, a repository holding another backup: keeps backing up where it did" [ "$(git --git-dir="$H12/.claude-memory-backup" remote get-url origin)" = "$REMOTE13" ]
+
 printf 'SUITE-RESULT passed=%d failed=%d\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
