@@ -1931,7 +1931,9 @@ export const placed = (c: Command, inSubstitution: boolean): Command => {
 // as one that may run the merge helper: its program was a variable, so no reader could say what
 // ran. Where the loop's words are written out, the variable names each of them in turn and nothing
 // else, so a command whose program is the variable alone is read once for each word, as if typed
-// with that name. The answer is, for each command of the line it holds for, the names it is read by.
+// with that name. The answer is, for each command of the line it holds for, the words of each
+// reading: the command as typed with the loop's word in place of the variable, a shell's own words
+// included.
 //
 // It holds only where nothing the reader cannot see could have given the variable another value
 // between the loop setting it and the command running, so every answer below is no wherever it may:
