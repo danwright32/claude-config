@@ -11,7 +11,9 @@ and a line of it carries that id). The call being judged is NOT required to be i
 Claude Code can write it there after this hook has ended (claude-config#4585). It is waited for,
 a bounded time, only so that a review agent started in the same message is read too, and where it
 does not come the reviews are judged from the record as it stands and a line says so (the word
-behind, below). REVIEW_BEFORE_PR_RECORD_SLEEP names a program run in place of each wait.
+behind, below, or stalled where the record has stopped). REVIEW_BEFORE_PR_RECORD_SLEEP names a
+program run in place of each wait, and REVIEW_BEFORE_PR_NOW a moment, in seconds since 1970, taken
+in place of the clock's when a record's age is judged.
 
 A review agent is an Agent call in the session's own transcript whose brief carries, on a line of
 its own, `REVIEWS BRANCH: <branch>`. Nothing else in an Agent call says which branch it reviews,
@@ -151,8 +153,13 @@ stdout, one line per declared review that is not settled, tab separated:
   unread    <description> <agent id> <finished, ET> <the Agent call's id> <what ends the wait>
   stopped   <description> <agent id> <started, ET> <the Agent call's id> -     (said, never held)
   gone      <description> <agent id> <started, ET> <the Agent call's id> -     (said, never held)
-and, last, where the record did not hold the call being judged when the waits for it ran out:
+and, where the record did not hold the call being judged when the waits for it ran out, one of
   behind    - - - <the id of the call being judged> -                          (said, never held)
+last, or, first, where the shared reader takes the record for one Claude Code has stopped writing
+calls to (the session's own call only, never a subagent's; claude-config#4653):
+  stalled   - - <its newest line of the conversation, ET> <the id of the call being judged> <how long ago that was>
+which holds nothing either. On that record no report, stop or later call will be written, so
+each running, resumed or unread line after it says that nothing this session calls ends the wait.
 A field with nothing to say (an agent with no id yet, a time that was not recorded) holds a dash.
 The last field of a stopped or gone line is the word again where the run that ended was one a send
 had started.
@@ -224,16 +231,38 @@ def unreadable(why):
     sys.exit(UNREADABLE)
 
 
-def eastern(stamp):
-    """A transcript timestamp as a time of day in US Eastern, or nothing when it cannot be read."""
+def eastern(stamp, dated=False):
+    """A transcript timestamp as a time of day in US Eastern, with its day when dated, or nothing
+    when it cannot be read."""
     try:
         from zoneinfo import ZoneInfo
         when = datetime.datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
         if when.tzinfo is None:
             when = when.replace(tzinfo=datetime.timezone.utc)
-        return when.astimezone(ZoneInfo("America/New_York")).strftime("%-I:%M %p ET")
+        return when.astimezone(ZoneInfo("America/New_York")).strftime("%-I:%M %p ET on %b %-d" if dated else "%-I:%M %p ET")
     except Exception:
         return ""
+
+
+def how_long(seconds):
+    """A span of time in words: minutes, then hours and minutes, then days."""
+    def some(count, unit):
+        return "%d %s%s" % (count, unit, "" if count == 1 else "s")
+    hours, minutes = divmod(int(seconds // 60), 60)
+    if hours >= 48:
+        return some(hours // 24, "day")
+    if hours:
+        return some(hours, "hour") + (" " + some(minutes, "minute") if minutes else "")
+    return some(minutes, "minute")
+
+
+def clock():
+    """The moment a record's age is judged against: the one REVIEW_BEFORE_PR_NOW hands in, in
+    seconds, or None for the clock's own where it names none or what it names is no number."""
+    try:
+        return float(os.environ.get("REVIEW_BEFORE_PR_NOW") or "")
+    except ValueError:
+        return None
 
 
 def one_line(text):
@@ -672,7 +701,8 @@ def wait_once(seconds):
 
 def read_reviews(path, branch, session=None, call=None, agent=None):
     """(every Agent call followed for the branch, in the order made: id -> what the transcript
-    holds; whether the record was read up to the call being judged).
+    holds; whether the record was read up to the call being judged; where it was not and the
+    record has stopped, the shared reader's answer on since when, else None).
 
     With session, the record must be that session's, by the shared reader's rule. The call being
     judged (call; for a subagent, agent, in that agent's own record) is waited for and not
@@ -691,8 +721,12 @@ def read_reviews(path, branch, session=None, call=None, agent=None):
     try:
         if session is None:
             record.read(feed)
-            return reader.reviews, True
-        return reader.reviews, lib.read_to_call(record, feed, sleep=wait_once)
+            return reader.reviews, True, None
+        caught = lib.read_to_call(record, feed, sleep=wait_once)
+        # A subagent's call is looked for in the agent's own record, and the session's stands
+        # still for as long as the agent works, so its age says nothing of a subagent's call.
+        stopped = None if caught or agent else lib.stopped_since(path, now=clock())
+        return reader.reviews, caught, stopped
     except lib.NotTied as err:
         unreadable(str(err))
     except OSError as err:
@@ -706,12 +740,23 @@ def read_reviews(path, branch, session=None, call=None, agent=None):
 def judge(path, branch, session=None, call=None, agent=None):
     held = False
     lines = []
-    reviews, caught_up = read_reviews(path, branch, session, call, agent)
+    reviews, caught_up, stalled = read_reviews(path, branch, session, call, agent)
+    if stalled:
+        # The record has stopped taking the session's calls, so what it holds of each review is
+        # all it will ever hold. Said first, so each line after it is read knowing that. A line
+        # from another day carries its day.
+        ago = how_long(stalled[1])
+        lines.append("\t".join(("stalled", "-", "-", eastern(stalled[0], dated=stalled[1] >= 43200) or "-", call, ago)))
     for call_id, review in reviews.items():
         state = state_of(review)
         if state == "settled":
             continue
-        if state == "unread":
+        retry = "Wait for its report, then run this gh pr create again. "
+        if stalled:
+            # Whatever would end the wait is read from the record, which will not hold it.
+            retry = ""
+            way_out = "Nothing this session can call ends this wait: its report and a TaskStop's answer are read from this session's record, which has stopped"
+        elif state == "unread":
             # No stop is named: its report is queued, and a stop would not pass the opening.
             way_out = "Its report is queued for this session and is shown when this turn ends, so end the turn, read the report when it is shown, then run this gh pr create again. If it is never shown (the session was restarted with the report still queued), this session cannot open the pull request: report that to Dan, who can open it from a new session, whose record does not hold the call"
         elif review["agent"]:
@@ -720,18 +765,24 @@ def judge(path, branch, session=None, call=None, agent=None):
         else:
             way_out = ("Nothing this session can call ends this wait: TaskStop takes a task's id, never a call's, and the record holds no agent id for this call (%s). It ends when the call's result or the agent's report is written to this session's record. If neither ever will be (the session was restarted under the call), this session cannot open the pull request: report that to Dan, who can open it from a new session, whose record does not hold the call"
                        % call_id)
+        # A refusal made of one agent's words alone has no line of the gate's after it, so where
+        # the record has stopped those words say for how long and what is left to do.
+        alone = way_out
+        if stalled:
+            alone += (" (Claude Code has written no line of the conversation to it for %s, and this gh pr create is not in it either). This session cannot open the pull request: report that to Dan, who can open it from a new session, whose record is written from its start"
+                      % ago)
         if state != "stopped" and review["chosen"] == "unclear":
             if state == "unread":
                 waits = "its report is queued and has not been shown to this session yet. "
             elif state == "resumed":
-                waits = "it was sent another message after it had finished and has not reported since. Wait for its report, then run this gh pr create again. "
+                waits = "it was sent another message after it had finished and has not reported since. " + retry
             else:
-                waits = "it has not reported. Wait for its report, then run this gh pr create again. "
+                waits = "it has not reported. " + retry
             unreadable("the brief of the agent \"%s\" has a line that begins with the label REVIEWS BRANCH or a near spelling of it, in capitals or with a colon after it, and does not read as REVIEWS BRANCH: <branch>, naming one branch with nothing after it, so whether it reviews %s cannot be told, and %s%s"
-                       % (review["description"], branch, waits, way_out))
+                       % (review["description"], branch, waits, alone))
         if state == "odd":
-            unreadable("the launch of the review agent \"%s\" is recorded in the session's transcript %s in a shape this gate does not know, so whether it is still running cannot be told. Wait for its report, then run this gh pr create again. %s"
-                       % (review["description"], path, way_out))
+            unreadable("the launch of the review agent \"%s\" is recorded in the session's transcript %s in a shape this gate does not know, so whether it is still running cannot be told. %s%s"
+                       % (review["description"], path, retry, alone))
         again = bool(review["runs"])
         if state == "unread":
             # The report waiting to be shown: a resumed run's where one is queued, else the first.
@@ -744,7 +795,7 @@ def judge(path, branch, session=None, call=None, agent=None):
         # A stop's last field says whether the run it ended was one a send had started.
         lines.append("\t".join(field or "-" for field in (word, review["description"], review["agent"], eastern(when), call_id,
                                                           ("again" if again else "") if state == "stopped" else way_out)))
-    if not caught_up:
+    if not caught_up and not stalled:
         # The record did not hold the call being judged when the waits ran out, so a review agent
         # started in the same message was not read. Said, never held for.
         lines.append("\t".join(("behind", "-", "-", "-", call, "-")))

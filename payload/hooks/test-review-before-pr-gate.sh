@@ -248,6 +248,12 @@ elif kind == "bash":      # a Bash call: rest[0] is its command
     line = {"type": "assistant", "timestamp": "2026-12-03T19:20:00.000Z",
             "message": {"role": "assistant", "content": [{"type": "tool_use", "id": rid, "name": "Bash",
                         "input": {"command": rest[0]}}]}}
+elif kind == "tail":      # what Claude Code writes that is no line of the conversation, two of them stamped rest[0]
+    for line in ({"type": "last-prompt", "lastPrompt": "open it"}, {"type": "custom-title", "customTitle": "Sync fix"},
+                 {"type": "attachment", "timestamp": rest[0], "attachment": {"type": "hook_success"}},
+                 {"type": "api-request", "timestamp": rest[0]}, {"type": "cost-state"}):
+        put(line)
+    sys.exit(0)
 elif kind == "raw":       # rest[0] is written as it is
     open(path, "a").write(rest[0] + "\n"); sys.exit(0)
 put(line)
@@ -287,6 +293,10 @@ OUT="$WORKDIR/out"; ERR="$WORKDIR/err"
 # The wait for a call not yet written to the record is a program here, never a real sleep.
 printf '#!/usr/bin/env bash\nexit 0\n' > "$FAKEBIN/no-sleep"; chmod +x "$FAKEBIN/no-sleep"
 export REVIEW_BEFORE_PR_RECORD_SLEEP="$FAKEBIN/no-sleep"
+# The reader's clock is the moment the records here are stamped for, never the Mac's, so no
+# record of a session at work reads as one Claude Code stopped writing days ago.
+epoch_of(){ python3 -c 'import calendar, sys, time; print(calendar.timegm(time.strptime(sys.argv[1], "%Y-%m-%dT%H:%M:%SZ")))' "$1"; }
+export REVIEW_BEFORE_PR_NOW="$(epoch_of 2026-12-03T19:00:00Z)"
 # How long a refusal's ledger write may take before the gate stops it: the hang ceiling here, so a
 # loaded Mac never loses a line a case reads. The one case of a write that never returns sets its own.
 export REVIEW_BEFORE_PR_LEDGER_SECONDS="$HANG_S"
@@ -1833,6 +1843,86 @@ late_fire "$REPO" "$CREATE"
 check_eq "T2 an opening with an unread report is refused, whether or not the record holds the call" "2" "$rc"
 check "T2 as findings unread" "FINDINGS UNREAD: the review agent \"Review of the sync fix\"" "$err"
 check_not "T2 never as a record not read" "RECORD NOT READ" "$err"
+check_not "T2 nor as a record that has stopped, its newest line being a moment old" "record has stopped" "$err"
+check "T2 with the turn's end as what shows the report" "is shown when this turn ends. Read it when it is shown" "$err"
+
+# A record Claude Code has stopped writing calls to is told from one that is only behind by the
+# age of its newest line of the conversation, against the shared reader's margin. Only the words
+# change: what is held is still refused, and what is not still passes (claude-config#4653).
+MARGIN="$(python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import session_record; print(session_record.STALLED_AFTER)' "$DIR/lib" 2>/dev/null)"
+case "$MARGIN" in ''|*[!0-9]*) bad "T6 lib/session_record.py names no margin past which a record has stopped"; MARGIN=1800 ;; esac
+LAST_CALL="$(epoch_of 2026-12-03T19:20:00Z)"   # the moment tx bash stamps a call
+LONG_AFTER=$((LAST_CALL + 7500))
+[ "$MARGIN" -lt 7500 ] || bad "T6 the margin is past the two hours and five minutes these rows stand a record still for"
+# Its last call is old and everything after it is what Claude Code writes that is no line of the
+# conversation, two of those lines stamped hours later.
+stopped_tx(){ new_tx; tx bash "$TX" toolu_old "ls"; tx tail "$TX" - "2026-12-03T23:00:00.000Z"; }
+said_to(){ printf '%s' "$out" | python3 -c 'import json, sys; d = json.load(sys.stdin); print(d.get("systemMessage", "") if sys.argv[1] == "dan" else d.get("hookSpecificOutput", {}).get("additionalContext", ""))' "$1" 2>/dev/null; }
+stopped_tx; refused_before="$(ledger_lines)"
+REVIEW_BEFORE_PR_NOW="$LONG_AFTER" late_fire "$REPO" "$CREATE"
+check_eq "T6 an opening from a record that has stopped passes as it did, with no review of the branch" "0" "$rc"
+handed="$(said_to session)"; shown="$(said_to dan)"
+check "T6 the session is told the record has stopped" "This session's record has stopped" "$handed"
+check "T6 for how long" "for 2 hours 5 minutes" "$handed"
+check "T6 since which line" "the newest is from 2:20 PM ET" "$handed"
+check "T6 that this call is not in it" "this gh pr create is not in it either" "$handed"
+check "T6 what was not read" "one started since is not in it" "$handed"
+check "T6 and a new session as the remedy" "the remedy is a new session" "$handed"
+check_not "T6 never as a call not written yet" "had not written this call" "$handed"
+check "T6 Dan is shown it too, having a session to start" "This session's record has stopped" "$shown"
+check "T6 with the remedy" "the remedy is a new session" "$shown"
+check_eq "T6 and no line goes in the ledger of refusals" "$refused_before" "$(ledger_lines)"
+stopped_tx
+REVIEW_BEFORE_PR_NOW=$((LAST_CALL + MARGIN + 1)) late_fire "$REPO" "$CREATE"
+check "T6 a newest line a second past the margin is a record that has stopped" "This session's record has stopped" "$(said_to session)"
+stopped_tx
+REVIEW_BEFORE_PR_NOW=$((LAST_CALL + MARGIN - 1)) late_fire "$REPO" "$CREATE"
+check_eq "T6 an opening from a record a second inside the margin passes" "0" "$rc"
+check "T6 as a call not written yet" "had not written this call" "$(said_to session)"
+check_not "T6 never as a record that has stopped" "record has stopped" "$out$err"
+check_eq "T6 with nothing shown to Dan" "" "$(said_to dan)"
+# With no clock handed in the Mac's own is asked, and these records are stamped days before it.
+stopped_tx
+REVIEW_BEFORE_PR_NOW="" late_fire "$REPO" "$CREATE"
+check "T6 with no clock handed in, the Mac's own says a record days old has stopped" "This session's record has stopped" "$(said_to session)"
+stopped_tx
+REVIEW_BEFORE_PR_NOW="soon" late_fire "$REPO" "$CREATE"
+check "T6 and so it does where what is handed in is no number" "This session's record has stopped" "$(said_to session)"
+# A record that holds the call is up to date, however old its lines are.
+stopped_tx
+REVIEW_BEFORE_PR_NOW="$LONG_AFTER" fire "$REPO" "$CREATE"
+check_eq "T6 an opening whose call an old record holds passes" "0" "$rc"
+check_eq "T6 in silence" "" "$out$err"
+# A subagent's call is looked for in the agent's own record, so the age of the session's says
+# nothing of it: the session's record stands still for as long as the agent works.
+stopped_tx
+PAYLOAD_AGENT=zz9 REVIEW_BEFORE_PR_NOW="$LONG_AFTER" late_fire "$REPO" "$CREATE"
+check "T6 a subagent's opening is told its call was not written yet" "had not written this call" "$out"
+check_not "T6 never that the session's record has stopped" "record has stopped" "$out$err"
+# What is held stays refused under its own case, and the refusal says that nothing this session
+# does will be read, where it named a wait or a stop that would have been.
+running_review; tx tail "$TX" - "2026-12-03T23:00:00.000Z"
+REVIEW_BEFORE_PR_NOW="$LONG_AFTER" late_fire "$REPO" "$CREATE"
+check_eq "T6 an opening from a record that has stopped is refused while it holds a review agent as running" "2" "$rc"
+check "T6 as still running" "STILL RUNNING: the review agent \"Review of the sync fix\"" "$err"
+check "T6 saying the record has stopped" "This session's record has stopped" "$err"
+check "T6 for how long" "for 2 hours 24 minutes" "$err"
+check "T6 and a new session as the remedy" "The remedy is a new session" "$err"
+check "T6 which is Dan's to open the pull request from" "report that to Dan, who can open the pull request from one" "$err"
+check_not "T6 never the wait for a report this record will not hold" "wait for its report, which arrives in this session" "$err"
+check_not "T6 nor a stop whose answer it will not hold" "stop it with TaskStop naming" "$err"
+check "T6 the agent's own line saying nothing this session calls ends the wait" "Nothing this session can call ends this wait: its report and a TaskStop's answer are read from this session's record, which has stopped" "$err"
+check_not "T6 never as a record not read" "RECORD NOT READ" "$err"
+check_eq "T6 and the ledger holds it under its own case" "STILL RUNNING" "$(tail -1 "$LEDGER" 2>/dev/null | cut -f2)"
+unread_review; tx tail "$TX" - "2026-12-03T23:00:00.000Z"
+REVIEW_BEFORE_PR_NOW="$LONG_AFTER" late_fire "$REPO" "$CREATE"
+check_eq "T6 and is refused while it holds a report as unread" "2" "$rc"
+check "T6 as findings unread" "FINDINGS UNREAD: the review agent \"Review of the sync fix\"" "$err"
+check "T6 saying the record has stopped" "This session's record has stopped" "$err"
+check "T6 and a new session as the remedy" "The remedy is a new session" "$err"
+check_not "T6 never the turn's end as what shows a report this record will not hold" "is shown when this turn ends. Read it when it is shown" "$err"
+check_not "T6 in the agent's own line either" "so end the turn" "$err"
+check_eq "T6 under its own case in the ledger" "FINDINGS UNREAD" "$(tail -1 "$LEDGER" 2>/dev/null | cut -f2)"
 
 # A pull request in a second repository, opened from a session whose own project is another
 # checkout: the session's record sits under its own project's folder, and is read the same.
