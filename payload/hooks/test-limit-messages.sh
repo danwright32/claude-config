@@ -275,7 +275,42 @@ run_failure 'not json' "$BARE/limit-messages.py"
 check "17 no predicate: the failure is printed" "was not JSON" "$FERR"
 if [ "$FRC" -ne 0 ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: 17 no predicate exits non zero (exit $FRC)"; fi
 
-# 18 to 21. Each failure is named by the step that had it (claude-config#3567): a transcript that
+# 18. The wait for a line not yet in the transcript is the shared reader's (lib/session_record.py).
+# With that library missing beside the hook, or of a version with no wait, the wait is lost and
+# the record is not: the message is recorded from the hook's own wording, and the failure says
+# what was not done. A line already in the transcript needs no wait, so no library either.
+LATE_PAYLOAD="$(printf '{"session_id":"sess-a","transcript_path":"%s","hook_event_name":"StopFailure","error":"rate_limit","last_assistant_message":"You have hit your weekly limit"}' "$EMPTY")"
+records_of() { grep -c . "$FH/.claude/state/limit-messages/records.jsonl" 2>/dev/null || true; }
+source_of() { python3 -c 'import json,sys
+print(json.loads(open(sys.argv[1]).readline()).get("source"))' "$FH/.claude/state/limit-messages/records.jsonl" 2>/dev/null; }
+OLDER="$WORK/older"; mkdir -p "$OLDER/lib"; cp "$TOOL" "$OLDER/limit-messages.py"
+printf 'WAITS = (0.1,)\n' > "$OLDER/lib/session_record.py"
+for world in bare older; do
+  case "$world" in bare) copy="$BARE/limit-messages.py" ;; *) copy="$OLDER/limit-messages.py" ;; esac
+  failure_world "no-reader-$world" awake
+  LIMIT_MESSAGES_RETRY_DELAYS="0,0.01" run_failure "$LATE_PAYLOAD" "$copy"
+  same "18 $world: the message is still recorded" "1" "$(records_of)"
+  same "18 $world: from the hook's own wording" "hook message" "$(source_of)"
+  check "18 $world: the failure names the library" "lib/session_record.py" "$FERR"
+  check "18 $world: and says the wait was not made" "without waiting for its line" "$FERR"
+  absent "18 $world: in one line, never a traceback" "Traceback" "$FERR"
+  if [ "$FRC" -ne 0 ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: 18 $world exits non zero (exit $FRC)"; fi
+  check "18 $world: and the failure is kept" "without waiting for its line" "$(failures_of)"
+  failure_world "no-reader-$world-there" awake
+  LIMIT_MESSAGES_RETRY_DELAYS="0,0.01" run_failure "$STOP_PAYLOAD" "$copy"
+  same "18 $world: a line already in the transcript is recorded" "1" "$(records_of)"
+  same "18 $world: in silence, since no wait was needed" "" "$FOUT$FERR"
+  same "18 $world: exit 0" "0" "$FRC"
+done
+# With the library there, the wait is made through it and the hook's own wording stands in after.
+failure_world reader awake
+LIMIT_MESSAGES_RETRY_DELAYS="0,0.01" run_failure "$LATE_PAYLOAD"
+same "18 with the reader: the message is recorded after the wait" "1" "$(records_of)"
+same "18 with the reader: from the hook's own wording" "hook message" "$(source_of)"
+same "18 with the reader: in silence" "" "$FOUT$FERR"
+same "18 with the reader: exit 0" "0" "$FRC"
+
+# 19 to 22. Each failure is named by the step that had it (claude-config#3567): a transcript that
 # cannot be read is said as the transcript, never as the record folder, and a record folder that
 # cannot be written is still said as the folder. All awake, so the line is on stderr.
 nonzero() { if [ "$2" -ne 0 ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1 (exit $2)"; fi; }
@@ -288,25 +323,25 @@ limit_payload() {   # limit_payload <event> <transcript>: a limit stop naming th
 }
 RECDIR_SAID="could not record a usage limit message in"
 if [ "$(id -u)" = 0 ]; then
-  echo "SUITE-PART-UNMEASURED cases 18 and 20, since they take away a permission root ignores"
+  echo "SUITE-PART-UNMEASURED cases 19 and 21, since they take away a permission root ignores"
 else
-  # 18. A transcript unreadable by permission, from a main session's stop and from an agent's.
+  # 19. A transcript unreadable by permission, from a main session's stop and from an agent's.
   for event in StopFailure SubagentStop; do
     failure_world "unreadable-$event" awake
     mkdir -p "$FH/.claude/projects/-proj"
     LT="$FH/.claude/projects/-proj/sess-locked.jsonl"
     cp "$MAIN" "$LT"; chmod 000 "$LT"
     run_failure "$(limit_payload "$event" "$LT")"
-    nonzero "18 $event unreadable transcript exits non zero" "$FRC"
-    same "18 $event: exactly one line on stderr" "1" "$(printf '%s\n' "$FERR" | grep -c .)"
-    check "18 $event: the line names the transcript" "could not read the transcript $LT" "$FERR"
-    absent "18 $event: the line does not blame the record folder" "$RECDIR_SAID" "$FERR"
-    check "18 $event: failures.jsonl names the transcript" "could not read the transcript $LT" "$(failures_of)"
-    absent "18 $event: failures.jsonl does not blame the record folder" "$RECDIR_SAID" "$(failures_of)"
+    nonzero "19 $event unreadable transcript exits non zero" "$FRC"
+    same "19 $event: exactly one line on stderr" "1" "$(printf '%s\n' "$FERR" | grep -c .)"
+    check "19 $event: the line names the transcript" "could not read the transcript $LT" "$FERR"
+    absent "19 $event: the line does not blame the record folder" "$RECDIR_SAID" "$FERR"
+    check "19 $event: failures.jsonl names the transcript" "could not read the transcript $LT" "$(failures_of)"
+    absent "19 $event: failures.jsonl does not blame the record folder" "$RECDIR_SAID" "$(failures_of)"
     chmod 600 "$LT"
   done
 
-  # 20. Both at once: the transcript cannot be read AND the record folder cannot be written. The
+  # 21. Both at once: the transcript cannot be read AND the record folder cannot be written. The
   # transcript is read first and its failure ends the run, so that is the one failure the code can
   # honestly know; the folder is never named, since it was never tried.
   failure_world both awake
@@ -315,24 +350,24 @@ else
   cp "$MAIN" "$LT"; chmod 000 "$LT"
   printf 'a file where the folder goes\n' > "$FH/.claude/state/limit-messages"
   run_failure "$(limit_payload StopFailure "$LT")"
-  nonzero "20 both exits non zero" "$FRC"
-  same "20 both: exactly one line on stderr" "1" "$(printf '%s\n' "$FERR" | grep -c .)"
-  check "20 both: the line names the transcript, the first failure met" "could not read the transcript $LT" "$FERR"
-  absent "20 both: the line does not name the folder it never tried" "$RECDIR_SAID" "$FERR"
+  nonzero "21 both exits non zero" "$FRC"
+  same "21 both: exactly one line on stderr" "1" "$(printf '%s\n' "$FERR" | grep -c .)"
+  check "21 both: the line names the transcript, the first failure met" "could not read the transcript $LT" "$FERR"
+  absent "21 both: the line does not name the folder it never tried" "$RECDIR_SAID" "$FERR"
   chmod 600 "$LT"
 fi
 
-# 19. A record folder that cannot be written, under a transcript that reads fine, still names the
+# 20. A record folder that cannot be written, under a transcript that reads fine, still names the
 # folder and never the transcript.
 failure_world folder-only awake
 mkdir -p "$FH/.claude/state"
 printf 'a file where the folder goes\n' > "$FH/.claude/state/limit-messages"
 run_failure "$(limit_payload StopFailure "$MAIN")"
-nonzero "19 unwritable folder exits non zero" "$FRC"
-check "19 the line names the record folder" "$RECDIR_SAID $FH/.claude/state/limit-messages" "$FERR"
-absent "19 the line does not name the transcript" "could not read the transcript" "$FERR"
+nonzero "20 unwritable folder exits non zero" "$FRC"
+check "20 the line names the record folder" "$RECDIR_SAID $FH/.claude/state/limit-messages" "$FERR"
+absent "20 the line does not name the transcript" "could not read the transcript" "$FERR"
 
-# 21. A transcript removed between the check that it is there and its read, as an agent's
+# 22. A transcript removed between the check that it is there and its read, as an agent's
 # transcript can be at its stop. The removal is stood in for by a check that answers "there" for a
 # path that is gone, so the open meets a missing file; the failure names the transcript.
 GONE_RUN="$WORK/gone-run.py"
@@ -350,19 +385,19 @@ failure_world gone awake
 GONE="$FH/.claude/projects/-proj/sess-gone.jsonl"
 limit_payload SubagentStop "$GONE" | HOME="$FH" CLAUDE_SLEEP_RECORD="$FREC" python3 "$GONE_RUN" "$TOOL" "$GONE" >"$WORK/f.out" 2>"$WORK/f.err"; FRC=$?
 FERR="$(cat "$WORK/f.err")"
-nonzero "21 removed mid read exits non zero" "$FRC"
-check "21 the line names the transcript" "could not read the transcript $GONE" "$FERR"
-absent "21 the line does not blame the record folder" "$RECDIR_SAID" "$FERR"
-check "21 failures.jsonl names the transcript" "could not read the transcript $GONE" "$(failures_of)"
+nonzero "22 removed mid read exits non zero" "$FRC"
+check "22 the line names the transcript" "could not read the transcript $GONE" "$FERR"
+absent "22 the line does not blame the record folder" "$RECDIR_SAID" "$FERR"
+check "22 failures.jsonl names the transcript" "could not read the transcript $GONE" "$(failures_of)"
 
-# 22. A transcript that is not there at all when the hook looks is, as before #3567, not a failure:
+# 23. A transcript that is not there at all when the hook looks is, as before #3567, not a failure:
 # the hook's own wording is recorded in its place. Whether an unreadable transcript should count as a
 # failure is an open question on #3567, so this pins today's behaviour until it is decided.
 failure_world absent awake
 run_failure "$(limit_payload StopFailure "$FH/.claude/projects/-proj/never-written.jsonl")"
-same "22 absent transcript exits 0" "0" "$FRC"
-same "22 absent transcript prints nothing" "" "$FERR"
-check "22 the hook's message is recorded in its place" '"source": "hook message"' "$(cat "$FH/.claude/state/limit-messages/records.jsonl" 2>/dev/null)"
+same "23 absent transcript exits 0" "0" "$FRC"
+same "23 absent transcript prints nothing" "" "$FERR"
+check "23 the hook's message is recorded in its place" '"source": "hook message"' "$(cat "$FH/.claude/state/limit-messages/records.jsonl" 2>/dev/null)"
 
 printf 'SUITE-RESULT passed=%d failed=%d\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

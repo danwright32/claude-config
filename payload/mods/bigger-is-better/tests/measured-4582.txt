@@ -1,0 +1,53 @@
+What process a program a hook runs has for its parent, which hooks/asking.ts takes to be the
+session's own (#4582). Nothing in $.session gives a process number, so the guard names its
+session's process as the parent of the shell it starts through $.process.run, and a record of an
+open dialog holds that process's number and start.
+
+Measured on the work MacBook on 2026-12-07, between 4:26 and 4:29 in the afternoon, US Eastern
+time, on Claude Code 2.1.339, with a one off probe mod and the scripted stand in model
+(tests/sleep-real-engine-model.py), each session in an empty home folder made for it, costing no
+tokens. <scratch> stands for a folder made for the run.
+
+
+1. The probe
+
+   A mod whose tool.call hook on Bash ran, through $.process.run, one /bin/sh -c script that
+   printed its own pid and $PPID, then ps -o pid=,pgid=,ppid=,lstart=,command= for $PPID and for
+   the parent's parent, then ps -o lstart= on $PPID again; then a second $.process.run in the same
+   hook printing $PPID once more. The session was driven by
+   tests/sleep-real-engine-session.py, with --plugin-dir <scratch>/probe.
+
+
+2. What it printed
+
+   kind          at        shell   parent   parent's group   the parent is
+   headless      4:26 PM   36556   36552    36552            claude -p, started by the driver
+   headless      4:27 PM   46229   46148    46148            claude -p, started by the driver
+   interactive   4:29 PM   25037   25010    25010            claude, in a pty of 80 by 24
+
+   In all three, the parent was the session's own claude process: its pid was the pid the
+   driver started claude as (the driver, a python process, was the parent's parent), and it led
+   its own process group. Each session had a different parent. The second $.process.run in the
+   same hook named the same parent (36552, 46148, 25010), and ps -o lstart= on it gave the start
+   the first call gave.
+
+   Separately, in the interactive session that ran the probe (pid 17374, started 2026-12-02), a
+   Bash tool call's $PPID was that claude process. One sample, and it is the Bash tool, not
+   $.process.run.
+
+
+3. ps for a process that is gone
+
+   LC_ALL=C TZ=UTC /bin/ps -o lstart= -p <a pid with no process> exits 1 and prints nothing on
+   either stream. For a running process it exits 0 and prints one line, worded the same from any
+   shell once the locale and the zone are fixed. tests/test-bigger-is-better-asking.sh runs
+   PROCESS_SCRIPT itself against a running and an ended process in every run.
+
+
+4. Not measured
+
+   - A session inside the desktop app, where the process that hosts a session may differ.
+   - Whether one claude process can host two sessions at once anywhere. If it can, a record of
+     one would never refuse the other, since both are the same process.
+   - /clear and --resume keep the process and change the session id, which is why a record is
+     matched on the process and its start, never on the session id.

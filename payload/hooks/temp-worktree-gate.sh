@@ -12,9 +12,10 @@
 #
 # WHAT A TEMP WORKTREE IS is lib/temp-worktree.py's, over lib/shell-words.py, the one reading every
 # gate uses: behind rtk, env, a cd or a `bash -c` string, with git's -C folders composed, absolute or
-# relative. Words that only mention one (an echo, a commit message) are not one, and list, remove and
-# prune pass. A repository that is itself in a temp folder loses nothing more by its worktree being
-# there, so a worktree of one passes.
+# relative. Words that only mention one (an echo, a commit message, the quoted finding of an issue
+# spool note, claude-config#3952) are not one, and list, remove and prune pass. A repository that is
+# itself in a temp folder loses nothing more by its worktree being there, so a worktree of one
+# passes.
 #
 # WHO IS ASKED: everyone. A restart takes the main session's worktree as surely as an agent's.
 #
