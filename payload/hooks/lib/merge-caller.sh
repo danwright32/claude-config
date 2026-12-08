@@ -45,7 +45,8 @@
 #     name or in any other folder is another file, and a path that reaches it through a link is
 #     the same one.
 #   - The program the process is, is an interpreter too (or dash, which is what sh is on Debian
-#     and Ubuntu).
+#     and Ubuntu). This is judged by the NAME of the program's file only, as the first word is
+#     (see below for what that leaves open).
 #   - It holds the file open, when it is a shell: a shell reads its script as it goes and keeps
 #     it open until the end, and has not opened it yet while a start file such as BASH_ENV
 #     runs. Python reads its script whole and closes it before the first line runs, so there is
@@ -58,7 +59,21 @@
 #     the commit is the checkout's file, and that other script's text is never read.
 #   - What the interpreter was told through its environment or its start files, where that
 #     leaves its command line the tool's: a sitecustomize or PYTHONINSPECT for Python, and for
-#     a shell a start file that also opens the tool's file itself.
+#     a shell a start file that also opens the tool's file itself. A shell running the committed
+#     tool, and holding it open, also runs whatever an exported function says (an environment
+#     value named BASH_FUNC_gh%%, which bash runs in place of gh) or SHELLOPTS=xtrace with a PS4
+#     that holds a command substitution, and neither needs a start file.
+#   - What program a process is, beyond its file's name. A program is an interpreter here when
+#     its file is NAMED as one: the last part of its path, in any case, with everything from the
+#     first digit or dot left off, so python3, Python and python.anything all read as Python. A
+#     copy of a program that is no interpreter, saved under such a name, passes this check, and
+#     one named python or python3 also skips the open file check. macOS kills a copy of one of
+#     its own programs in /usr/bin or /bin when it starts, so /usr/bin/find cannot be run that
+#     way there, but a copy of a program from Homebrew can. Telling an interpreter by where its
+#     file is or what it holds was not done: the interpreters a tool is run by include ones
+#     under folders the user owns (Homebrew, a virtualenv, a CI runner's Python), so a check
+#     that trusted only folders the user cannot write would refuse them, and one that trusted
+#     those folders would trust the copy too.
 #   - The other files the tool loads, which are never compared with the commit: a Python tool
 #     finds a module in its own folder before any other, and a shell tool may source a helper.
 #   - Which programs the tool's own words reach. PATH decides what `gh`, `jq` or `git` is when
@@ -257,12 +272,19 @@ MC_WORDS
   return 0
 }
 
-# git, asked about DIR's own repository whatever the caller's environment points git at.
+# git, asked about DIR's own repository whatever the caller's environment points git at or
+# configures it with. Config the repository's own files hold is still read, so a caller who can
+# write them can still set what git does: the comparison below hashes with --no-filters for that.
 mc__git() {  # $1 = DIR, the rest = git's words
-  local dir="$1"; shift
-  env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY \
-      -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_NAMESPACE \
-      git -C "$dir" "$@"
+  local dir="$1" v; shift
+  (
+    unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
+          GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_NAMESPACE \
+          GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM
+    for v in ${!GIT_CONFIG_KEY_*} ${!GIT_CONFIG_VALUE_*}; do unset "$v"; done
+    export GIT_CONFIG_NOSYSTEM=1
+    exec git -C "$dir" "$@"
+  )
 }
 
 mc_tool_caller() {  # $1 = DIR, $2 = PATH
@@ -311,7 +333,9 @@ MC_LIST
     MC_WHY="process $found is running $path, and the commit at HEAD holds no such file, so what ran is nothing the repository committed"
     return 3
   fi
-  have="$(mc__git "$dir" hash-object -- "$path" 2>/dev/null)" || have=""
+  # A clean filter or a line ending setting would hash the file as git would store it, which a
+  # filter can make the committed blob whatever the file holds. The bytes on disk are what ran.
+  have="$(mc__git "$dir" hash-object --no-filters -- "$path" 2>/dev/null)" || have=""
   if [ -z "$have" ]; then
     MC_WHY="process $found is running $path, and git could not read that file to compare it with the commit at HEAD"
     return 2

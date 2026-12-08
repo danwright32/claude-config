@@ -53,6 +53,14 @@ mpr_gates
 # GitHub says with a 404, this Mac's dev update registry lists no repository, and the repository
 # is private, which is what the guard's judge of public text asks before a write.
 CALLS="$WORK/gh-calls"
+# A clean filter that drops the line the rows add to the tool, so git would hash the edited tool
+# as the committed one if it ran the filter. It runs no git and ends by itself.
+printf '#!/bin/sh\nexec sed "/the commit does not hold/d"\n' > "$WORK/clean-filter"
+chmod +x "$WORK/clean-filter"
+printf '* filter=mcdrop\n' > "$WORK/attributes"
+# Sets the filter in REPO's own config and attributes, or takes it out again.
+filter_on() { git -C "$REPO" config filter.mcdrop.clean "'$WORK/clean-filter'"; mkdir -p "$REPO/.git/info"; cp "$WORK/attributes" "$REPO/.git/info/attributes"; }
+filter_off() { git -C "$REPO" config --unset filter.mcdrop.clean; rm -f "$REPO/.git/info/attributes"; }
 cat > "$WORK/bin/gh" <<EOF
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> "$CALLS"
@@ -185,14 +193,28 @@ if { . "$HOOK_DIR/lib/merge-caller.sh" 2>/dev/null && declare -F mc_tool_caller 
 # handed over (ROW_ARG0, else the line's first word, and nothing readable when set empty), the
 # program it is (ROW_EXE, else that first word) and the one file it holds open (ROW_OPEN, else
 # the tool's, and none when set empty). The rows through the real guard read all three from
-# real processes.
+# real processes. With ROW_NEAR set, a second process, NEAR, stands between this suite and HELD
+# with that command line, its first word and program read from that line and the tool's file
+# held open.
 table_row() {  # $1 = the tool's path, $2 = what, $3 = the answer wanted, $4 = the command line of the process above, $5 = words MC_WHY must hold, or nothing
   local path="$1" line="$4" got why
-  got="$( mc__ps() { printf '%s %s %s\n%s 1 %s\n' "$$" "$HELD" "the suite" "$HELD" "$line"; }
+  got="$( mc__ps() {
+            if [ -n "${ROW_NEAR:-}" ]; then
+              printf '%s %s %s\n%s %s %s\n%s 1 %s\n' "$$" "$NEAR" "the suite" "$NEAR" "$HELD" "$ROW_NEAR" "$HELD" "$line"
+            else
+              printf '%s %s %s\n%s 1 %s\n' "$$" "$HELD" "the suite" "$HELD" "$line"
+            fi
+          }
           if declare -F mc__look >/dev/null; then eval "real_look() $(declare -f mc__look | sed 1d)"; else real_look() { return 0; }; fi
-          mc__arg0() { [ -n "${ROW_ARG0-x}" ] || return 1; printf '%s' "${ROW_ARG0-${line%% *}}"; }
+          mc__arg0() {
+            if [ -n "${ROW_NEAR:-}" ] && [ "$1" = "$NEAR" ]; then printf '%s' "${ROW_NEAR%% *}"; return 0; fi
+            [ -n "${ROW_ARG0-x}" ] || return 1; printf '%s' "${ROW_ARG0-${line%% *}}"
+          }
           mc__look() {
             real_look "$1" || return 1
+            if [ -n "${ROW_NEAR:-}" ] && [ "$1" = "$NEAR" ]; then
+              MC_P_EXE="${ROW_NEAR%% *}"; MC_P_OPEN=("$REPO/$path"); return 0
+            fi
             MC_P_EXE="${ROW_EXE-${line%% *}}"; MC_P_OPEN=()
             [ -z "${ROW_OPEN-x}" ] || MC_P_OPEN=("${ROW_OPEN-$REPO/$path}")
             return 0
@@ -307,6 +329,13 @@ tool_rows() {  # $1 = a name for the folders, $2 = the tool's declared path
   # shellcheck disable=SC2086
   started "the tool put back as committed" "$runner" "$path" $words
 
+  filter_on; printf '# a line the commit does not hold\n' >> "$REPO/$path"
+  if [ "$(git -C "$REPO" hash-object -- "$path")" = "$(git -C "$REPO" rev-parse "HEAD:./$path")" ]; then pass; else fail "control: $path: the clean filter does not make git hash the edited tool as committed, so the row below says nothing"; fi
+  # shellcheck disable=SC2086
+  : > "$CALLS"; out="$(through "$REPO" "$runner" "$path" $words)"
+  tool_rule "the tool edited, under a clean filter in the repository's config that drops the edit" "$out" "as committed at HEAD"
+  filter_off; git -C "$REPO" checkout -q -- "$path"
+
   # shellcheck disable=SC2086
   : > "$CALLS"; out="$(through "$GONE" "$runner" "$path" $words)"
   tool_rule "a file of the tool's name the commit does not hold" "$out" "holds no"
@@ -407,6 +436,22 @@ tool_rows() {  # $1 = a name for the folders, $2 = the tool's declared path
   table_row "$path" "words that read as the tool and as another file" 3 "$runner ./decoy $path" "also be read"
   rm -rf "$REPO/decoy" "$REPO/decoy ${path%%/*}"
   table_row "$path" "more words than are read" 2 "$runner $path $(printf 'w %.0s' $(seq 1 300))" "more than"
+
+  # Whatever the tool starts is the tool's call, so a process running the tool answers for the
+  # call even when a nearer one names the tool and does not count, or cannot be read.
+  (cd "$REPO" && exec sleep 600) & NEAR=$!
+  ROW_NEAR="$runner -x $path $words" table_row "$path" "the tool running, and nearer a process naming it behind an option" 0 "$runner $path $words"
+  ROW_NEAR="$runner $path $(printf 'w %.0s' $(seq 1 300))" table_row "$path" "the tool running, and nearer a process with more words than are read" 0 "$runner $path $words"
+  kill "$NEAR" 2>/dev/null; wait "$NEAR" 2>/dev/null
+
+  # An edited tool is not as committed, whatever filter git is told to hash it through.
+  filter_on; printf '# a line the commit does not hold\n' >> "$REPO/$path"
+  table_row "$path" "the tool edited, under a clean filter in the repository's config that drops the edit" 3 "$runner $path $words" "as committed at HEAD"
+  filter_off
+  if [ "$(GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=filter.mcdrop.clean GIT_CONFIG_VALUE_0="'$WORK/clean-filter'" GIT_CONFIG_KEY_1=core.attributesFile GIT_CONFIG_VALUE_1="$WORK/attributes" git -C "$REPO" hash-object -- "$path")" = "$(git -C "$REPO" rev-parse "HEAD:./$path")" ]; then pass; else fail "control: $path: the clean filter set through the environment does not make git hash the edited tool as committed, so the row below says nothing"; fi
+  GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=filter.mcdrop.clean GIT_CONFIG_VALUE_0="'$WORK/clean-filter'" GIT_CONFIG_KEY_1=core.attributesFile GIT_CONFIG_VALUE_1="$WORK/attributes" \
+    table_row "$path" "the tool edited, under a clean filter set through the caller's environment" 3 "$runner $path $words" "as committed at HEAD"
+  git -C "$REPO" checkout -q -- "$path"
 
   # A table that names one process twice, as a line written inside a command line would.
   got="$( mc__ps() { printf '%s %s the suite\n%s 1 cat x\n%s 1 %s %s\n' "$$" "$in_repo" "$in_repo" "$in_repo" "$runner" "$REPO/$path"; }
