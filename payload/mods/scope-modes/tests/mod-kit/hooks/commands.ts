@@ -1953,7 +1953,8 @@ export const placed = (c: Command, inSubstitution: boolean): Command => {
 // - no word holds a pattern character or a brace the shell may act on (`read {sh,x}`, `read s?`,
 //   `arr[sh=5]=x`), each of which makes a name or sets one with no value filled in: every such
 //   character is quoted or after a backslash (PATTERN, quotedWhole);
-// - the line runs no text as commands of this shell (eval, source, `.`, trap, alias) and works out
+// - the line runs no text as commands of this shell (eval, source, `.`, trap, alias, zsh's
+//   emulate, each behind any word a shell takes before a command, such as noglob) and works out
 //   no arithmetic (let, `(( ))`, a whole number comparison, a variable declared with its kind, the
 //   name with an assignment or a step written after or before it in any word, quoted or not, such
 //   as `read 'arr[NAME=5]'`), each of which may set a variable no word names.
@@ -1978,17 +1979,27 @@ export const placed = (c: Command, inSubstitution: boolean): Command => {
 //   text of several words may reach a builtin that takes a name from it;
 // - a heredoc whose marker is quoted, read to its end without doubt, holds nothing the shell fills
 //   in, so the line may hold one; one whose marker is bare still leaves the line as written;
+// - a loop of the line whose variable is a name a shell may keep for itself (ownForm), as PATH
+//   and zsh's path are, which decide where every program is found, leaves every word of a shell
+//   as written;
 // - a command made of more readings than MAX_READINGS keeps its words as written.
 const LOOP_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 const LOOP_VALUE = /^[A-Za-z0-9_./][A-Za-z0-9_./-]*$/
 const QUOTED_VALUE = /^[A-Za-z0-9_./][A-Za-z0-9_./ :=,@%+-]*$/
 const RESERVED = new Set([...LEADS, ...OPENS, ...CLOSES, 'in', 'case', 'function', 'time', 'coproc'])
 const RUNS_TEXT = new Set(['eval', 'source', '.', 'trap', 'alias', 'builtin'])
+// zsh's emulate runs the text after its -c as commands of this shell, as eval does.
+const RUNS_TEXT_TOO = new Set(['emulate'])
+const runsText = (word: string): boolean => RUNS_TEXT.has(word) || RUNS_TEXT_TOO.has(word)
+// Words a shell takes before a command, each leaving a builtin after it the builtin it is.
+const BEFORE_COMMAND = new Set(['builtin', 'command', 'exec', 'noglob', 'nocorrect', '-'])
+// Words of the shell's grammar zsh lets a command follow with nothing between the two.
+const COMMAND_AFTER = new Set([']]', '))', ')', '{'])
 const TESTS = new Set(['test', '[', '[['])
 const SUMS = new Set(['let', 'declare', 'typeset', 'integer', 'float', 'local', ...TESTS])
 const SUM_TEST = /^-(?:eq|ne|lt|le|gt|ge)$/
 const baseOf = (word: string | undefined): string => (word ?? '').split('/').pop() ?? ''
-const plainValue = (v: string): boolean => LOOP_VALUE.test(v) && !RESERVED.has(v) && !RUNS_TEXT.has(baseOf(v)) && !SUMS.has(baseOf(v)) && !RUNNERS.has(baseOf(v))
+const plainValue = (v: string): boolean => LOOP_VALUE.test(v) && !RESERVED.has(v) && !runsText(baseOf(v)) && !SUMS.has(baseOf(v)) && !RUNNERS.has(baseOf(v)) && !BEFORE_COMMAND.has(baseOf(v)) && baseOf(v) !== 'repeat'
 // Each `$NAME` and `${NAME}` in a word, quotes removed, for the names given.
 const usesOf = (names: readonly string[]): RegExp => new RegExp(`\\$(?:\\{(?:${names.join('|')})\\}|(?:${names.join('|')})(?![A-Za-z0-9_]))`, 'g')
 // A word that hands a builtin the name, quotes removed: the name itself or a word starting with it
@@ -2015,8 +2026,26 @@ const NAMES_IFS = /(?<![A-Za-z0-9_])IFS(?![A-Za-z0-9_])/
 // of which may set a variable no word of the line names. One test for both readings of a variable
 // the line itself sets: the loop's below, and the plain assignment's (fixedWords).
 const setsUnnamed = (r: Split, b: Begun): boolean => {
-  const head = baseOf(b.words[pastBuiltin(b.words)])
-  return RUNS_TEXT.has(head) || (SUMS.has(head) && (!TESTS.has(head) || r.words.some(w => SUM_TEST.test(w))))
+  const words = b.words
+  // A word that runs text counts wherever it stands in its command, since zsh has forms that run a
+  // command after other words (`repeat 2 eval x`, `if [[ -n $x ]] eval x`): all but `.`, common as
+  // an argument, and a word that only runs the builtin after it, which count where a command begins.
+  if (words.some(w => runsText(w) && w !== '.' && !BEFORE_COMMAND.has(w))) return true
+  // The word a command begins with from word n on: past zsh's repeat with its count, each word
+  // taken before a command, and what may stand between such a word and the command (its
+  // options, a setting, time).
+  const headFrom = (n: number): string => {
+    let before = false
+    for (; n < words.length; n++) {
+      const w = words[n] as string
+      if (BEFORE_COMMAND.has(w)) before = true
+      else if (w === 'repeat') n++
+      else if (!before || !(/^-./.test(w) || PLAIN_SETTING.test(w) || w === 'time')) break
+    }
+    return baseOf(words[n])
+  }
+  const heads = [headFrom(0), ...words.flatMap((w, n) => (COMMAND_AFTER.has(w) ? [headFrom(n + 1)] : []))]
+  return heads.some(head => runsText(head) || (SUMS.has(head) && (!TESTS.has(head) || r.words.some(w => SUM_TEST.test(w)))))
 }
 // A loop over words written out: its variable, its words, and whether any of them is typed in quotes.
 type Loop = { name: string; values: string[]; quoted: boolean }
@@ -2045,10 +2074,14 @@ const loopPrograms = (text: string, read: readonly Split[], begun: readonly Begu
   // names no word in quotes, the names each later word holds, and each of those names' words.
   const found = new Map<number, { program?: Loop; filled: Map<number, string[]>; values: Map<string, string[]> }>()
   const scope = new Map<string, Loop>()
+  // Whether a loop of the line sets a name a shell may keep for itself (ownForm), as PATH, which
+  // decides where every program is found: no word of a shell is then filled in.
+  let kept = false
   for (let k = 0; k < read.length; k++) {
     const r = read[k] as Split
     const b = begun[k] as Begun
     if (setsUnnamed(r, b)) return none
+    if ((b.words[0] === 'for' || b.words[0] === 'select') && ownForm(b.words[1] ?? '')) kept = true
     if (b.words[0] === 'done') scope.clear()
     const inScope = [...scope.keys()]
     const uses = inScope.length ? usesOf(inScope) : undefined
@@ -2102,7 +2135,7 @@ const loopPrograms = (text: string, read: readonly Split[], begun: readonly Begu
     const words = (begun[k] as Begun).words
     const program = f.program && !written.has(f.program.name) ? f.program : undefined
     const held = [...new Set([...f.filled.values()].flat())]
-    const fill = held.length > 0 && !held.some(name => written.has(name))
+    const fill = !kept && held.length > 0 && !held.some(name => written.has(name))
     const asWritten = (head: string): string[] => [head, ...words.slice(1)]
     const heads = program ? program.values : [words[0] as string]
     // How many readings filling the words in makes, counted before any is made: past the most a
@@ -2147,9 +2180,9 @@ const loopPrograms = (text: string, read: readonly Split[], begun: readonly Begu
 // - no other word of the line names it: by namesIt, each use of it taken out first, and, in a word
 //   holding more than one word of text (a script handed to `sh -c`, a message), standing anywhere
 //   as a whole name;
-// - no command runs text as commands of this shell or works out a sum (setsUnnamed, and zsh's
-//   emulate), none is named by a value, none is one the reader marks unread, no function is
-//   defined, and nothing names IFS;
+// - no command runs text as commands of this shell or works out a sum (setsUnnamed), none is
+//   named by a value, none is one the reader marks unread, no function is defined, and nothing
+//   names IFS;
 // - no word anywhere holds an expansion that can set a variable as the shell fills it in: a sum
 //   (`$((...))`, `$[...]`), a `${...}` with anything after the name, zsh's `$NAME[...]`, or a `$`
 //   read no other way here;
@@ -2176,8 +2209,6 @@ const loopPrograms = (text: string, read: readonly Split[], begun: readonly Begu
 const ownForm = (name: string): boolean => (name.length > 1 ? name === name.toUpperCase() || name === name.toLowerCase() : name === '_')
 const PLAIN_SETTING = /^([A-Za-z_][A-Za-z0-9_]*)=(.+)$/
 const STATEMENT_END = /^[ \t]*[;\n][ \t\n]*$/
-// zsh's emulate runs the text after its -c as commands of this shell, as eval does.
-const RUNS_TEXT_TOO = new Set(['emulate'])
 // Text that may be more than one word once something runs it.
 const SEVERAL_WORDS = /[\s;&|()`]/
 const wholeName = (name: string): RegExp => new RegExp(`(?<![A-Za-z0-9_$])${name}(?![A-Za-z0-9_])`)
@@ -2256,7 +2287,7 @@ const fixedWords = (
     for (let j = 0; j < read.length; j++) {
       const r = read[j] as Split
       const b = begun[j] as Begun
-      if (setsUnnamed(r, b) || RUNS_TEXT_TOO.has(baseOf(b.words[pastBuiltin(b.words)])) || b.unread !== undefined) return undefined
+      if (setsUnnamed(r, b) || b.unread !== undefined) return undefined
       if (r.words.some(w => w === 'function' || w.endsWith('()'))) return undefined
       // A command named by a value may be any builtin.
       if (b.words[0] !== undefined && /[$`]/.test(b.words[0]) && !unexpanded.has(b.starts[0] ?? -1)) return undefined

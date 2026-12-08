@@ -372,8 +372,7 @@ describe('what a command does, by effect', () => {
   })
   // A shell in a loop over words written out is read once for each word (#4329), so the loop is
   // judged by what each word runs and is held only where one of them merges, deploys, pushes or
-  // cannot be read. Each command is shaped from the issue's account of one held overnight, with
-  // made up paths.
+  // cannot be read.
   const unreadMerge = (command: string) => acts(command).some(a => a.kind === 'merge' && a.repo === null && /cannot (?:be read|follow)/.test(a.what))
   const PROBE = "cat > /s/probe.sh <<'EOF'\nprintf '%s\\n' \"${LC_ALL:-unset}\"\nlocale\nEOF\n"
   test('a loop over suites or commands written out, each run by a shell the line names, is no merge (#4329)', () => {
@@ -392,7 +391,7 @@ describe('what a command does, by effect', () => {
     ]
     for (const command of run) expect({ command, acts: acts(command) }).toEqual({ command, acts: [] })
   })
-  test('a command of those nights that is held for anything but a loop over words written out is still held (#4329)', () => {
+  test('a command the reader cannot read for anything but a loop over words written out is still held (#4329)', () => {
     const held = [
       // A program named by a variable the line sets, which is no loop.
       'cd /w/tree && C=./claude-sync; $C lesson L1',
@@ -436,6 +435,16 @@ describe('what a command does, by effect', () => {
       // Any other value the shell fills in on the line, which may name the variable to a builtin.
       'for t in tests/test-alpha.sh tests/test-beta.sh; do bash $t; echo "rc=$?"; done',
       'cd "$W" && for t in tests/test-alpha.sh tests/test-beta.sh; do bash $t; done',
+      // Text the shell of the line runs, behind a word that only runs the builtin after it.
+      `for t in tests/test-alpha.sh; do noglob eval 'eval "$Y"'; bash $t; done`,
+      `for t in tests/test-alpha.sh; do nocorrect eval 'eval "$Y"'; bash $t; done`,
+      `for t in tests/test-alpha.sh; do - eval 'eval "$Y"'; bash $t; done`,
+      `for t in tests/test-alpha.sh; do emulate -L sh -c 'eval "$Y"'; bash $t; done`,
+      `for b in /bin/bash; do noglob eval 'eval "$Y"'; $b tests/test-alpha.sh; done`,
+      `for b in /bin/bash; do emulate sh -c 'eval "$Y"'; $b tests/test-alpha.sh; done`,
+      // A name the shell keeps for itself, which decides where it finds the program.
+      'for PATH in /s/dir; do bash $PATH; done',
+      'for path in tests/test-alpha.sh tests/test-beta.sh; do bash $path; done',
     ]
     for (const command of held) expect({ command, held: unreadMerge(command) }).toEqual({ command, held: true })
   })

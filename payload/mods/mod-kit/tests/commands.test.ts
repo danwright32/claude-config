@@ -1410,9 +1410,9 @@ describe('commands: a shell in a loop over words written out is read once for ea
   })
   test('a program and what it runs, each named by a loop, are read together', () => {
     expect(body('for b in /bin/bash /bin/zsh; do $b -c "echo $b"; done')).toEqual(['echo /bin/bash', 'echo /bin/zsh'])
-    expect(body('for sh in bash zsh; do for t in a.sh b.sh; do $sh $t; done; done')).toEqual(['bash a.sh', 'bash b.sh', 'zsh a.sh', 'zsh b.sh'])
+    expect(body('for s in bash zsh; do for t in a.sh b.sh; do $s $t; done; done')).toEqual(['bash a.sh', 'bash b.sh', 'zsh a.sh', 'zsh b.sh'])
     // A program that is no shell keeps the words after it as written, whoever names it.
-    expect(body('for tool in cat; do for f in a.txt b.txt; do $tool $f; done; done')).toEqual(['cat $f'])
+    expect(body('for p in cat; do for f in a.txt b.txt; do $p $f; done; done')).toEqual(['cat $f'])
     expect(body('for f in a.txt b.py; do cat $f; python3 $f; done')).toEqual(['cat $f', 'python3 $f'])
   })
   test('a heredoc whose marker is quoted holds nothing the shell fills in, so the loop beside it is read', () => {
@@ -1477,6 +1477,87 @@ describe('commands: a shell in a loop over words written out is read once for ea
       'for c in "x t"; do for t in a.sh; do echo "$c"; bash $t; done; done',
     ]
     expect(asWritten.filter(followed)).toEqual([])
+  })
+  test('text the shell of the line may run, behind a word that only runs what follows it, leaves the loop as written', () => {
+    // Controls: the same line where that word runs a program.
+    expect(followed('for t in a.sh; do nocorrect ls; bash $t; done')).toBe(true)
+    expect(followed('for t in a.sh; do noglob ls; - ls; bash $t; done')).toBe(true)
+    expect(followed('for b in /bin/bash; do noglob ls; $b x.sh; done')).toBe(true)
+    const text = `'eval "$Y"'`
+    const asWritten = [
+      // zsh's words that run the builtin after them, alone and one behind another.
+      `for t in a.sh; do noglob eval ${text}; bash $t; done`,
+      `for t in a.sh; do nocorrect eval ${text}; bash $t; done`,
+      `for t in a.sh; do - eval ${text}; bash $t; done`,
+      `for t in a.sh; do builtin eval ${text}; bash $t; done`,
+      `for t in a.sh; do command eval ${text}; bash $t; done`,
+      `for t in a.sh; do noglob builtin eval ${text}; bash $t; done`,
+      `for t in a.sh; do - noglob eval ${text}; bash $t; done`,
+      `for t in a.sh; do nocorrect command -p eval ${text}; bash $t; done`,
+      // emulate runs the text after its -c in this shell.
+      `for t in a.sh; do emulate sh -c ${text}; bash $t; done`,
+      `for t in a.sh; do emulate -L sh -c ${text}; bash $t; done`,
+      `for t in a.sh; do noglob emulate sh -c ${text}; bash $t; done`,
+      // zsh's short forms, which run a command with no word of the shell's grammar before it.
+      `for t in a.sh; do repeat 2 eval ${text}; bash $t; done`,
+      `for t in a.sh; do if [[ -n x ]] eval ${text}; bash $t; done`,
+      // A file run as commands of this shell, and the other builtins that keep text to run.
+      'for t in a.sh; do source ./env.sh; bash $t; done',
+      'for t in a.sh; do . ./env.sh; bash $t; done',
+      'for t in a.sh; do noglob source ./env.sh; bash $t; done',
+      'for t in a.sh; do nocorrect . ./env.sh; bash $t; done',
+      'for t in a.sh; do noglob . ./env.sh; bash $t; done',
+      'for t in a.sh; do - . ./env.sh; bash $t; done',
+      'for t in a.sh; do nocorrect command -p . ./env.sh; bash $t; done',
+      'for t in a.sh; do nocorrect X=1 . ./env.sh; bash $t; done',
+      'for run in repeat; do for b in /bin/bash; do $run 2 . ./env.sh; $b x.sh; done; done',
+      'for t in a.sh; do repeat 2 . ./env.sh; bash $t; done',
+      'for t in a.sh; do if [[ -n x ]] . ./env.sh; bash $t; done',
+      'for t in a.sh; do while [[ -n x ]] { . ./env.sh }; bash $t; done',
+      // The word that runs the text, wherever in its command the reader finds it.
+      `for t in a.sh; do nocorrect exec -a n eval ${text}; bash $t; done`,
+      `for t in a.sh; do coproc eval ${text}; bash $t; done`,
+      `for t in a.sh; do noglob trap 'x=1' DEBUG; bash $t; done`,
+      `for t in a.sh; do noglob alias ls='x=1'; bash $t; done`,
+      // A sum behind such a word.
+      'for t in a.sh; do noglob let x=1; bash $t; done',
+      'for t in a.sh; do nocorrect typeset -i n=x; bash $t; done',
+      // Text run inside a function the body calls.
+      `for t in a.sh; do f() { eval ${text}; }; f; bash $t; done`,
+      `f() { noglob eval ${text}; }; for t in a.sh; do f; bash $t; done`,
+      // The same where the loop names the program, and where a loop names the word itself.
+      `for b in /bin/bash; do noglob eval ${text}; $b x.sh; done`,
+      `for b in /bin/bash; do emulate sh -c ${text}; $b x.sh; done`,
+      'for run in noglob; do for b in /bin/bash; do $run . ./env.sh; $b x.sh; done; done',
+      `for run in emulate; do for b in /bin/bash; do $run sh -c ${text}; $b x.sh; done; done`,
+    ]
+    expect(asWritten.filter(followed)).toEqual([])
+  })
+  test('a loop whose name a shell may keep for itself fills in no word of a shell', () => {
+    // Controls: one letter, or capitals and small letters mixed, is no name a shell keeps.
+    expect(followed('for t in tests/a.sh tests/b.sh; do bash $t; done')).toBe(true)
+    expect(followed('for mySuite in tests/a.sh tests/b.sh; do bash $mySuite; done')).toBe(true)
+    const asWritten = [
+      // The shell finds every program through PATH, which zsh ties to path.
+      'for PATH in /tmp/d; do bash $PATH; done',
+      'for path in tests/a.sh tests/b.sh; do bash $path; done',
+      // A builtin sets these with no word naming them.
+      'for REPLY in a.sh b.sh; do read < list.txt; bash $REPLY; done',
+      'for MAPFILE in a.sh b.sh; do mapfile < list.txt; bash $MAPFILE; done',
+      'for reply in a.sh b.sh; do bash $reply; done',
+      'for _ in a.sh b.sh; do bash "$_"; done',
+      // Any other name of that form, whether a shell keeps it today or not.
+      'for suite in a.sh b.sh; do bash $suite; done',
+      'for c2 in "make test" "npm test"; do sh -c "$c2"; done',
+    ]
+    expect(asWritten.filter(followed)).toEqual([])
+    // The program such a loop names is read as before, with the words after it as written.
+    expect(body('for sh in bash zsh; do $sh run.sh; done')).toEqual(['bash run.sh', 'zsh run.sh'])
+    expect(body('for sh in /bin/bash; do $sh -c "echo $sh"; done')).toEqual(['echo $sh'])
+    // A shell inside a loop of such a name keeps its words as written too, whatever names them.
+    expect(body('for sh in bash zsh; do for t in a.sh b.sh; do $sh $t; done; done')).toEqual(['bash $t', 'zsh $t'])
+    expect(followed('for path in /s/dir; do for t in a.sh b.sh; do bash $t; done; done')).toBe(false)
+    expect(followed('for path; do for t in a.sh b.sh; do bash $t; done; done')).toBe(false)
   })
 })
 
