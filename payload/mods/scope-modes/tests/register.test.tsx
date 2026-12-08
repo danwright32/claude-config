@@ -5926,7 +5926,8 @@ for (const [what, o, plugins] of noWork) {
 // #2897: a worker waiting on a Monitor it started (for CI, for a push) is waiting on its own work,
 // as one waiting on a subagent is. Claude Code lists a Monitor in the stop's background_tasks with the
 // type 'monitor' (the Stop hook's schema in 2.1.325 names 'shell', 'subagent', 'monitor' and
-// 'workflow'), and the job watcher keeps no record of one, so the stop's own list is the reading.
+// 'workflow'). That list also holds a subagent's Monitors, so a Monitor counts only when it is
+// running there and this session's own call recorded its task id.
 const monitorTask = (status: string, id = 'bm1') => ({ id, type: 'monitor', status, description: 'wait for CI on PR 12' })
 const shellTask = { id: 'b9', type: 'shell', status: 'running', description: 'sleep', command: 'sleep 900' }
 // #4580: a Monitor counts only once this session's own call started it, so each test starts its own.
@@ -5951,7 +5952,7 @@ test('a worker whose only live work is a running Monitor rests at each Stop, nev
   expect(w.released).toEqual([['/repo', '7', 's1', 'failed', BREAKER]])
 })
 
-test('a running Monitor counts with no job watcher loaded, since it is read from the stop itself (#2897)', withDeps, async ($, on) => {
+test('a running Monitor this session started counts with no job watcher loaded (#2897)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { files: { [CURRENT]: asleepWorker() }, claims: CLAIM_7 })
   await start($ as never, clock)
   await startMonitor($ as never, 'bm1')
