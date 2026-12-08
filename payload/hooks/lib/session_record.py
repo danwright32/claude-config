@@ -41,8 +41,8 @@ with them, or with None while the record does not hold the call, and never waits
 A RECORD CAN STOP. Claude Code can stop writing a session's calls to its record while the session
 goes on working (claude-config#4653), and from inside one hook that looks like a call not written
 yet. What tells them apart is the age of the newest line of the conversation the record holds: a
-record that is only behind holds one from moments ago, the message or the result that came just
-before the call. stopped_since() answers for a hook whose call's line did not come, and
+record that is only behind is behind by minutes at most, its newest line the message or the result
+that came just before the call. stopped_since() answers for a hook whose call's line did not come, and
 newest_message() is the line it judges by. Lines that are no part of the conversation (titles,
 costs, attachments, requests) are left out, since a stopped record still gets those. The margin,
 STALLED_AFTER, and what it was measured from are in the README, "When a record has stopped".
