@@ -4599,7 +4599,7 @@ test('a final render whose own setup throws is said with the rest, never escapin
 
 const MERGE_Q = { tool: 'AskUserQuestion', questions: [{ question: 'Merge PR #31, the wording change?', options: [{ label: 'Merge' }, { label: 'Close it' }] }], tool_use_id: 'q1' } as never
 
-test('while asleep a question to Dan is refused in every session, noted for the morning report, and Claude told to skip it (#841)', withDeps, async ($, on) => {
+test('while asleep a question to Dan is refused in every session, noted for his morning, and Claude told to skip it (#841)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord() } })
   await start($ as never, clock)
   const r = await call($ as never, MERGE_Q)
@@ -4655,7 +4655,7 @@ test('while asleep no PR is left open by asking Dan: the question waits for his 
 })
 
 // Another mod (the goal tracker, ask before saving) asking the noun whether the Mac is asleep, and
-// noting something for the morning report through it.
+// noting something for the morning through it.
 const asker: { name: string; register: Register } = {
   name: 'goal-tracker',
   register: on => {

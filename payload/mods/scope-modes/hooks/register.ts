@@ -756,7 +756,7 @@ const askOne = async ($: EngineInterface, which: string, question: string, optio
 }
 
 // The question about a repository on neither list. A late answer still goes into this Mac's file;
-// one that cannot be saved is never dropped (L11): it is noted for the morning report as a question
+// one that cannot be saved is never dropped (L11): it is noted for the morning as a question
 // still to answer, and said in the session when even that fails.
 const askRepo = ($: EngineInterface, repo: string, path: string, waitMs: number) =>
   askOne($, 'bedtime repository', repoQuestion(repo), [MERGE_NO_DEPLOY, HOLD_MERGES, MAY_DEPLOY, GO_TO_SLEEP], 'Overnight', waitMs, async a => {

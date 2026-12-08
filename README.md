@@ -14617,7 +14617,7 @@ change anything under `awake/` is refused in every session, judged by where its 
 (`ownMarkFinding` in `hooks/wakehere.ts`).
 While asleep nothing pages Dan (#841) except the power change
 notification above (#1545): a question (AskUserQuestion, or `switch_to_build`) is refused in every
-session and noted for his morning report in the night's notes, Claude told to leave what needs him
+session and noted for his morning in the night's notes, Claude told to leave what needs him
 and carry on; other mods ask through `$.scopeModes.isAsleep()` and note through
 `$.scopeModes.sleepNote({ kind, ... })` (the goal tracker sends no notification, ask before saving
 notes a save rather than asking); the turn end sound (`hooks/turn-end-sound.sh`), the session
@@ -14868,7 +14868,7 @@ choice is hidden (#1792; anything typed is the answer). Each answer is posted on
 decision, dated in ET with the question quoted, and recorded so it is not asked again; every issue a
 question was left on is written to `state/sleep/unanswered/<generation>` before the record, so the
 night's queue leaves it out (a list that cannot be written stops sleep starting), and the question
-is noted again for the morning report. One Dan skipped is noted with when he skipped it
+is noted again for the morning. One Dan skipped is noted with when he skipped it
 (`skippedAt`), and stays quiet until his next `/sleep`, which asks it again: neither that night's
 morning nor a session started later asks it, and the morning names it in one line (10.n) with that
 time (#4377). A morning question carries the choices its note gave, or says it was noted with none,
@@ -16693,7 +16693,7 @@ question leaves skip off when it has answers, since nothing follows it. The ques
 minute wait (a chosen
 limit, not a measurement); anything you leave unanswered gets the strictest choice for the night (no
 goal and so no work, no merge, no deploy, and an issue whose question is unanswered is not worked)
-and is listed again in the morning report. A question you skip is not asked again when you wake,
+and is asked again in the morning. A question you skip is not asked again when you wake,
 only named with when you skipped it; your next `/sleep` asks it again (claude-config#4377). An
 answer you give in a morning picker is posted on its issue and checked off there, as a bedtime
 answer is.
