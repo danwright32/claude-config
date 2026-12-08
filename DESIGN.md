@@ -4824,8 +4824,8 @@ lists. How it works is in README, "Pull requests a session left open". The decis
   unwanted. It also read too much as an issue: `gh issue view` answers a pull request's number with
   the pull request, so "fixes #n" naming a closed pull request read as a closed issue, one closed
   issue of two was enough, and the year of a date in a branch name was read as a number. So the
-  helper holds no command that closes, the numbers read are closing keywords and the number a
-  branch starts with, each is confirmed an issue at the issues endpoint, every one has to be
+  helper holds no command that closes, the numbers read are closing keywords and the ones the
+  branch names (read by mod-kit's one reader of a branch, never a second reading kept here), each is confirmed an issue at the issues endpoint, every one has to be
   closed, and the result is a question: `Close it unmerged` is the answer the scope modes mod
   records as his own decision, in a question that names that pull request and no other.
 - **One old pull request question a picker.** The first build put every ask row ahead of the
@@ -4836,7 +4836,7 @@ lists. How it works is in README, "Pull requests a session left open". The decis
   answer and nothing else, and the backlog is the triage's job, not the loop's. Which one is
   `offer`'s choice: the one offered longest ago, so a pull request he leaves open comes round only
   after the others, and none can hold the slot.
-- **The list is kept, and nothing acts on a kept row.** Sorting cost 42 to 91 seconds for 52 pull
+- **The list is kept, and nothing acts on a kept row.** Measured on 2026-12-08, sorting cost 42 to 91 seconds for 52 pull
   requests, on every `/next-issue` run, while it read each one's changes; reading only issues and
   a second reading of the unanswered conflicts it was 59 seconds for 51. The daily count now keeps each repository's sorted list,
   and `list` says it for 36 hours with its age (under a second). The window is the count's 24 hour
@@ -4848,7 +4848,7 @@ lists. How it works is in README, "Pull requests a session left open". The decis
   past; one left open anyway is caught by the pickup and the count. It counts a pull request as the
   session's only on its own `gh pr create` call with that pull request's link as the result. The
   first build counted every pr-link record, which is also written on a view, and told a session to
-  merge another live session's pull request. Measured on the 400 newest transcripts here: 205
+  merge another live session's pull request. Measured on 2026-12-08 on the 400 newest transcripts here: 205
   linked pull requests, 175 opened by the session's own call, none by one of its agents, 30 only
   touched. The call is found after any variables set for it and after `env` or `rtk`: a review's
   scan of 1,072 transcripts found 4 creates missed of 1,404, all written

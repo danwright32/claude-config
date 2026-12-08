@@ -61,7 +61,7 @@ listing(){ local f="$G/prs-$(printf '%s' "$1" | tr / _).json"; shift; local IFS=
 fire(){
   : > "$G/calls"
   out="$(printf '{"session_id":"%s","transcript_path":"%s","stop_hook_active":%s}' "${SID:-s1}" "$T" "${1:-false}" \
-    | env CLAUDE_HOME="$S/home" CLAUDE_SLEEP_RECORD="$S/no-sleep.json" OLD_PRS_GH="$S/gh-run" FAKE_GH_DIR="$G" \
+    | env CLAUDE_HOME="$S/claude" CLAUDE_SLEEP_RECORD="$S/no-sleep.json" OLD_PRS_GH="$S/gh-run" FAKE_GH_DIR="$G" \
       ${DETACHED:+CLAUDE_DETACHED_RUN=1} ${GH_TIMEOUT:+OLD_PRS_GH_TIMEOUT=$GH_TIMEOUT} ${DEADLINE:+OLD_PRS_DEADLINE=$DEADLINE} \
       bash "$HOOK" 2>"$S/err")"
   code=$?
@@ -94,7 +94,7 @@ has "opened: the merge goes through the sorter's check, in one command with the 
 same "opened: no merge is told without the check before it" 1 "$(printf '%s' "$out" | grep -o 'merge-when-ready.sh' | wc -l | tr -d ' ')"
 # The command as handed over, run from the folder of another repository whose own #5 has a conflict.
 printf '[%s]\n' "$(pr 5 OPEN dan-a ',"mergeable":"CONFLICTING"')" > "$G/prs.json"
-handed="$(printf '%s' "$out" | grep -o 'check 5 --own[^&]*' | head -1)"
+handed=""; [[ "$out" =~ (check\ 5\ --own[^\&]*) ]] && handed="${BASH_REMATCH[1]}"
 : > "$G/calls"
 (cd "$S" && OLD_PRS_GH="$S/gh-run" FAKE_GH_DIR="$G" OLD_PRS_LISTS="$S/lists" python3 "$HELPER" $handed > "$S/handed.out" 2>&1)
 same "opened: that check, run from another repository's folder, passes on the named repository's pull request" 0 "$?"
@@ -106,7 +106,7 @@ same "opened: and asks GitHub nothing more about it" "" "$(cat "$G/calls")"
 # Claude Code can write a call to the transcript a second time, after its result.
 grep '"tool_use"' "$T" | tail -1 >> "$T"
 fire
-same "opened: a call written twice awaits no second result" "[]" "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["pending"])' "$S/home/state/session-open-prs/s1.json")"
+same "opened: a call written twice awaits no second result" "[]" "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["pending"])' "$S/claude/state/session-open-prs/s1.json")"
 
 # ==== one that is not ready to merge is said, and is Dan's to answer where the session cannot fix it ====
 created o/r 6
@@ -210,7 +210,8 @@ has "create: values in quotes" "o/w#37 (" "$out"
 lacks "create: the words in a string, beside a view, open nothing" "o/w#38" "$out"
 
 # ==== it is wired as a Stop hook ====
-has "wired: registered under Stop" "session-open-prs.sh" "$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(json.dumps(d["hooks"]["Stop"]))' "$DIR/../settings.hooks.json")"
+. "$DIR/lib/settings-file.sh"
+has "wired: registered under Stop" "session-open-prs.sh" "$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(json.dumps(d["hooks"]["Stop"]))' "$(hook_settings_file "$DIR/..")")"
 
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

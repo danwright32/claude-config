@@ -662,7 +662,7 @@ of them: `skills/next-issue/old-pull-requests.py`.
   Nothing is closed without his answer. One already put to Dan with
   `mcp__scope-modes__leave_pr_open` is not told. A turn end
   with nothing left to tell reads the turn's own lines and asks GitHub nothing (0.07 s, three
-  readings, on a 138 MB transcript). Otherwise each gh call is held to 5 seconds and the whole
+  readings, on a 138 MB transcript, measured 2026-12-08). Otherwise each gh call is held to 5 seconds and the whole
   reading to 12, and a pull request that could not be read is said in one line at every turn end
   until it can.
 - **Picked up later.** `/next-issue` runs `old-pull-requests.py list` before it ranks issues. Each
@@ -672,8 +672,8 @@ of them: `skills/next-issue/old-pull-requests.py`.
   review asked for or missing, a description that holds it for Dan's sign off, or something that
   could not be read) or **ask about closing** (every issue it closes is closed). What a pull
   request changes is not judged: Dan's rule, 2026-12-08, is "if it's ready to merge and all checks
-  are green, it can merge". The issues are those named by a closing keyword or by the number its
-  branch starts with, each confirmed an issue, since GitHub answers a pull request's number as
+  are green, it can merge". The issues are those named by a closing keyword or by its
+  branch, as the one shared reader of a branch reads them, each confirmed an issue, since GitHub answers a pull request's number as
   readily. Nothing in the helper closes or merges. `check <n> && merge-when-ready.sh <n>` merges
   only a merge bucket one, and the watcher's own merge gates judge that merge as they do any other.
   `check` reads the folder's repository, or the one `--repo` names; `list` and `offer` refuse a
@@ -686,7 +686,7 @@ of them: `skills/next-issue/old-pull-requests.py`.
   ask about closing.
 - **The list is kept.** Sorting reads each pull request's issues, and reads once more any pull
   request GitHub had not yet said conflicts or not (13 of 52 in one listing, none after the second
-  reading): 59 seconds for those 51 in one reading. Under the rule before, which also read each
+  reading): 59 seconds for those 51 in one reading on 2026-12-08. Under the rule before, which also read each
   one's changes, it was 42 seconds in one reading and 91 in another. So each repository's sorted
   list is kept in `state/old-prs/lists/`, written by the daily count and by any `list` that finds
   none younger

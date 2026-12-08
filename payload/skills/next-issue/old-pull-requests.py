@@ -19,8 +19,9 @@ depends on the calendar day. Older than 2 days means more than exactly 2 days.
 BUCKETS. Each old pull request is sorted into one of three, by the first rule that holds:
   ask about closing  every issue it closes is closed, so Dan may want it closed unmerged. The
          issues are the ones GitHub links as closing, the ones its description names with a
-         closing keyword (closes, fixes, resolves #n), and the number its branch starts with
-         (fix/4691-words, 4691-words, sleep/4691; never the year of a date). Each number is
+         closing keyword (closes, fixes, resolves #n), and the ones its branch names, as mod-kit's
+         one reader of a branch reads them (hooks/lib/branch-issues.mjs, run under node; never the
+         year of a date, a version or an agent's random id). Each number is
          confirmed an issue at the issues endpoint, because GitHub answers a pull request's number
          as readily as an issue's; one that is a pull request or nothing is left out. With one
          issue still open, or none named, the pull request is sorted by the rules below.
@@ -73,6 +74,7 @@ Usage:
       `FOREIGN<TAB><pr><TAB><author>` or `FAILED<TAB><pr><TAB><why>`. Age is not asked of these:
       the session that opened them is the one asking. After S seconds nothing more is asked of
       GitHub: the one being read is FAILED, and each not reached is `LATER<TAB><pr><TAB><why>`.
+  OLD_PRS_NODE names the node that runs the reader of a branch.
   OLD_PRS_GH names the gh to run, OLD_PRS_GH_TIMEOUT the seconds one call may take (60), and
   OLD_PRS_LISTS the folder the lists are kept in.
 
@@ -101,8 +103,9 @@ MERGE, ASK, CLOSING = "merge", "ask", "ask about closing"
 NO_ANSWER = "GitHub has not said whether it conflicts with its base"
 REPO = re.compile(r"[\w.-]+/[\w.-]+")
 SIGN_OFF_BODY = re.compile(r"sign[ -]?off|signs off|revers(e|es|ed|ing|al)\b", re.I)
-# The number a branch starts with, after any folder. A number a second number follows is a date.
-ISSUE_IN_BRANCH = re.compile(r"(?:^|/)(\d+)(?=-[A-Za-z]|$)")
+# The door to mod-kit's issuesOfBranch, the one reader of the issues a branch names, which sits in
+# the hooks folder beside the skills folder both in the checkout and once installed.
+HEAD_READER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "hooks", "lib", "branch-issues.mjs")
 CLOSING_IN_BODY = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#(\d+)", re.I)
 PULL_URL = re.compile(r"github\.com/([\w.-]+/[\w.-]+)/pull/\d+")
 
@@ -272,14 +275,50 @@ def state_words(pr):
 
 # ---------- buckets ----------
 
+HEADS = {}
+
+
+def head_issues(names):
+    """Reads the issues each of these branch names names, for those not read yet, in one run of
+    the shared reader. Raises Unread when it cannot run: a branch is never read as naming none."""
+    new = sorted({n for n in names if n and "\n" not in n and n not in HEADS})
+    if not new:
+        return
+    timeout = 30.0
+    if DEADLINE is not None:
+        timeout = min(timeout, DEADLINE - time.monotonic())
+        if timeout <= 0:
+            raise Unread(f"the {ALLOWED:g} seconds allowed for this reading ran out before its branch was read")
+    try:
+        p = subprocess.run([os.environ.get("OLD_PRS_NODE") or "node", "--experimental-strip-types", "--no-warnings",
+                            HEAD_READER], input="\n".join(new) + "\n", capture_output=True, text=True,
+                           timeout=timeout, errors="replace")
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise Unread(f"the reader of a branch's issues could not run ({e})")
+    if p.returncode != 0:
+        said = p.stderr.strip().splitlines()
+        raise Unread(f"the reader of a branch's issues exited {p.returncode}: {said[-1] if said else 'it printed nothing'}")
+    try:
+        read = json.loads(p.stdout)
+    except ValueError:
+        read = None
+    if not isinstance(read, dict) or not all(isinstance(read.get(n), list) for n in new):
+        raise Unread("the reader of a branch's issues did not answer for every branch")
+    for n in new:
+        HEADS[n] = [i for i in read[n] if isinstance(i, int)]
+
+
+def head_of(pr):
+    return str(pr.get("headRefName") or "").strip()
+
+
 def closing_numbers(pr):
     """The numbers the pull request says it closes: never one it only mentions, or its title's."""
     nums = [ref["number"] for ref in pr.get("closingIssuesReferences") or []
             if isinstance(ref, dict) and isinstance(ref.get("number"), int)]
     nums += [int(m.group(1)) for m in CLOSING_IN_BODY.finditer(pr.get("body") or "")]
-    m = ISSUE_IN_BRANCH.search(pr.get("headRefName") or "")
-    if m:
-        nums.append(int(m.group(1)))
+    head_issues([head_of(pr)])
+    nums += HEADS.get(head_of(pr), [])
     return [n for i, n in enumerate(nums) if n != pr["number"] and n not in nums[:i]]
 
 
@@ -319,7 +358,11 @@ def closed_issues(pr, where):
     """(how each was closed, None) when the pull request closes at least one issue and every issue
     it closes is closed; (None, why it is put to Dan) when one could not be read; else (None, None)."""
     said = []
-    for n in closing_numbers(pr):
+    try:
+        numbers = closing_numbers(pr)
+    except Unread as e:
+        return None, f"which issues its branch names could not be read ({e})"
+    for n in numbers:
         try:
             issue = read_issue(n, where)
             if issue is None:
@@ -432,6 +475,11 @@ def write_kept(data, folder=None):
 def keep(repo, old, total, o, where, folder=None):
     """Sorts a repository's old pull requests and keeps the list, with when each row still on it
     was last offered to Dan."""
+    try:
+        # One run of the reader for every branch here; one it could not read is said row by row.
+        head_issues([head_of(r) for r in old])
+    except Unread:
+        pass
     sorted_ = [(r,) + bucket(r, where)[:2] for r in sorted(old, key=lambda r: (r["created"], r["number"]))]
     rows = []
     for r, b, why in sorted_:

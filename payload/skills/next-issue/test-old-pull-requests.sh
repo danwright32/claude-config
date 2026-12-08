@@ -163,7 +163,7 @@ lacks "buckets: what a pull request changes is never read" "pr diff" "$(calls)"
 lacks "buckets: no row is a bare close, which reads as an instruction" "] close: " "$out"
 
 # ==== 2b. which pull requests Dan is asked about closing ====
-# Only a number named by a closing keyword, or the number a branch starts with, is read; each is
+# Only a number named by a closing keyword, or one the shared reader finds in its branch, is read; each is
 # confirmed an issue, since GitHub answers a pull request's number with the pull request; and every
 # issue named has to be closed.
 reset
@@ -176,7 +176,8 @@ prs prs.json \
   '{"number":66,"headRefName":"4100-thing"}' \
   '{"number":67,"body":"Fixes #4999."}' \
   '{"number":68,"body":"Fixes #4100.","closingIssuesReferences":[{"number":4101}]}' \
-  '{"number":69,"body":"Fixes #4100, after #4101 and #4363."}'
+  '{"number":69,"body":"Fixes #4100, after #4101 and #4363."}' \
+  '{"number":70,"headRefName":"redo-4100"}'
 printf '{"4363":{"number":4363,"state":"CLOSED"}}\n' > "$G/others.json"
 issue 4100 CLOSED NOT_PLANNED
 issue 4101 OPEN ""
@@ -194,8 +195,14 @@ has "closing: the number a branch starts with is read" "] ask about closing: iss
 has "closing: a number that is nothing on GitHub is no closed issue" "] merge: " "$(row 67)"
 has "closing: an open issue GitHub itself links keeps it out" "] merge: " "$(row 68)"
 has "closing: numbers named without a closing keyword are not read" "] ask about closing: issue #4100 was closed as not planned" "$(row 69)"
-has "closing: the count line counts them apart" "6 to merge, 0 to ask Dan about, 3 to ask him about closing" "$out"
+has "closing: an issue named later in the branch is read, as the one shared reader of a branch reads it" "] ask about closing: issue #4100 was closed as not planned" "$(row 70)"
+has "closing: the count line counts them apart" "6 to merge, 0 to ask Dan about, 4 to ask him about closing" "$out"
 has "closing: each number is confirmed an issue at the issues endpoint" "api repos/{owner}/{repo}/issues/4363" "$(calls)"
+
+reset
+prs prs.json '{"number":71}'
+OLD_PRS_NODE="$SCRATCH/no-node" run list --now "$NOW"
+has "closing: a branch whose issues could not be read is said and waits on Dan, never read as naming none" "] ask: which issues its branch names could not be read" "$(row 71)"
 
 # ==== 3. the state words ====
 reset
@@ -468,7 +475,7 @@ has "mine: a teammate's is not Dan's" "FOREIGN	o/r#13	teammate" "$out"
 has "mine: one an hour old is sorted too, since its own session asks" "OPEN	o/r#14	merge	" "$out"
 has "mine: one that could not be read is said, never read as closed" "FAILED	o/x#9	" "$out"
 has "mine: each is read in its own repository" "pr view 21 --repo o/r" "$(calls)"
-# Each call would take 10 seconds; 3 are allowed a call and 5 for the whole reading.
+# Set here, not measured: each call would take 10 seconds, 3 are allowed a call and 5 the whole reading.
 printf '10\n' > "$G/slow"
 SECONDS=0
 OLD_PRS_GH_TIMEOUT=3 run mine --pr o/r#21 --pr o/r#23 --pr o/r#14 --deadline 5
