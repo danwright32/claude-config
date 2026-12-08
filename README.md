@@ -14630,7 +14630,8 @@ recorded list of the routes that read it, held both ways, so one that is no long
 longer reads it, fails by name until the list changes in the same pull request (#3411). It then
 runs each shell route asleep and awake, and runs the same way the one exempt settings route
 whose reason is that it prints nothing, the write gate on `PermissionDenied` (#3253). The night's
-report (#835), `~/Downloads/Sleep report <night>.md`, is written from the first minute of `/sleep`
+report (#835), kept in `~/.claude/state/sleep/` and never in Downloads (#4613: each session's in
+`reports/<generation>/`, the whole night's in `notes/<generation>.report.md`), is written from the first minute of `/sleep`
 (start time ET, power, workers), rebuilt after every note, and
 once more at wake or the limit with done read from GitHub and checked against the notes, sessions
 and claims that went quiet flagged, each rate limit wait and paid usage; every note, the noun's and
@@ -14884,9 +14885,16 @@ decisions of 2026-10-07): only `/wake` or "I'm up" ends sleep, in every session;
 Dan between 7 AM and 7 PM ET while asleep has Claude ask once a night, in a plain line, whether he
 is up (`isDaytimeEt` in `hooks/sleep.ts`,
 tested at both edges in each season and on both change days). The one session whose move of the
-record succeeds opens the finished report with BBEdit's helper and `--front-window` (else `open -a
-BBEdit`, never a bare `open`), saying in the same reply that focus moved; away, or woken from the
-phone, it waits in the held card instead, and at the noon limit nothing opens. That session asks
+record succeeds opens nothing and never says the report exists (#4613, Dan's decision of
+2026-12-07: "I literally never need to read this"): its morning turn reads the whole night's report
+with the Read tool and puts to Dan, as pickers after the one picker or as steps card items, only what
+in it needs him and was not already put to him (a session or claim gone quiet, a limit reached, an
+overnight check that failed or did not run, work that stopped partway), and a night where nothing
+more needs him adds nothing. A limit that reached 100% is also its own Needs a look row, so it
+reaches the one picker without any judgment. A morning turn that ends without a successful Read of
+that exact file raises a toast and puts the unread report to Dan with his next message in that
+session (`reportUnreadNote` in `hooks/wake.ts`); a read through Bash is not seen and reads as
+unread, and a mod reload mid turn drops the watch, so that turn goes unchecked. That session asks
 each other worker still open for its own summary (one that closed or could not be told is said), and
 summarises its own night in a turn of its own after `/wake` or in the turn "I'm up" starts, then
 offers what the workers proposed, since nothing is filed and no lesson is added overnight: the
@@ -16699,13 +16707,15 @@ never ends sleep by itself. If you forget, sleep ends on its own at noon ET (or 
 restarts): the next day's noon for a `/sleep` from 9 AM ET on, and that same day's noon for one
 before 9 AM, which still belongs to the night just ending. `/sleep` says which, "until noon ET
 tomorrow (Thu Oct 22)" or "until noon ET today (Wed Oct 21)". Ending by itself sends one
-notification. The session you woke it in opens its own report in
-BBEdit (focus moves there), unless you are away or woke it from your phone, when opening it waits
-for you in the held card; a session with no report of its own says so and opens nothing. That session then summarises its own night and offers what the overnight
+notification. Nothing opens and nothing points you at a report (#4613): the session you woke it in
+reads the whole night's report for you and puts to you only what in it needs you (a session that
+went quiet, a limit reached, a check that failed, work that stopped partway), as pickers after the
+morning's own, saying nothing about the rest. If its turn ends without reading the report, it tells
+you so with your next message there and reads it then. That session then summarises its own night and offers what the overnight
 sessions proposed: new issues in one multi select picker, with the priority, labels and milestone
 each was proposed with so you can correct them, and new lessons one at a time. Nothing is filed and
-no lesson is added until you pick it. Ending sleep is the night's review (#1285), so it never needs
-the report read: every live session, worker or not, puts its own morning to you, the one you woke
+no lesson is added until you pick it. Ending sleep is the night's review (#1285), so you never
+need to read the report: every live session, worker or not, puts its own morning to you, the one you woke
 it in at once and every other at its next minute (the same when sleep ends by itself at noon). Each
 session summarises its night if it worked, delivers what it held, and asks as pickers, one at a
 time, every question it noted overnight and every merge or deploy the night's lists held in it, so
@@ -16807,8 +16817,9 @@ anything else is unclear, the merge is refused and waits for the morning. Any ot
 value makes the whole file unreadable, so the night waits everywhere rather than guessing.
 
 **The reports** are one per session with news (#1287): every worker, and any other session that
-noted something overnight; a session with nothing to say gets none. Each is in your Downloads
-folder, named night first, then the project, then the session: `2026-10-16 Overture Fix the parser
+noted something overnight; a session with nothing to say gets none. Each is kept in that night's
+folder under `~/.claude/state/sleep/reports/`, never in Downloads (#4613), for the waking session to
+read, named night first, then the project, then the session: `2026-10-16 Overture Fix the parser
 sleep report.md`, the session's title where it has one (auto naming's `(project)` prefix dropped),
 else the first 8 characters of its id (`2026-10-16 Overture 3f2a9c1e sleep report.md`), and a
 second sleep the same night adds ` (2)` rather than writing over the first. The night is the evening
@@ -16822,7 +16833,8 @@ and usage, sessions gone quiet) repeated in every one. It exists from the first 
 and is rebuilt after every note, so it is there however the night ends. At wake it is finished: what was
 done is read from GitHub (merged pull requests and closed issues) and checked against what the
 sessions noted, with any disagreement flagged. Above that comes Needs a look (anything outward,
-anything that could not be checked, and any session or claim that went quiet without saying why),
+anything that could not be checked, any session or claim that went quiet without saying why, and
+any limit that reached 100%),
 then Questions for you; below it Parked and failed, Proposed issues, Proposed lessons, Progress
 toward goals, Findings, and Limits and usage (each wait on a limit, the usage readings and paid
 usage). Its header says which sessions had no goal, and so did no work, and each worker's row at the

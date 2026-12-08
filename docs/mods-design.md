@@ -1861,8 +1861,9 @@ What the plan settled is in #840; what the build decided, each open to Dan chang
   the morning (#1665, phase 9 below).
 - Notes are `notes/<generation>.jsonl`, one line per note, appended in one write in append mode,
   so concurrent writers need no lock; the writer adds `v`, `generation` and `at`. The report, the
-  `report` path in the record (`~/Downloads/Sleep report <night>.md`, the name Dan asked for in
-  decision 4, superseded by #1287 below), is derived from the record
+  `report` path in the record (named as Dan asked in decision 4, superseded by #1287 below, and
+  since #4613 placed in `reports/<generation>/`, never in Downloads, whatever folder an older record
+  names), is derived from the record
   and the notes and replaced whole after each note, best effort: a note whose render fails is still
   written, the failure said on stderr, and the call exits 0 so nobody writes it twice. Renders take
   turns under a per night flock (`notes/<generation>.render.lock`, a 15 second deadline, then the
@@ -2459,10 +2460,19 @@ is still asked once at bedtime and closed if unanswered.
 Dan's decisions of 2026-10-07: only `/wake` or "I'm up" ends sleep, in every session, and the
 morning offers what the night proposed, filing nothing he has not picked.
 
-- The one session whose move of the record succeeds opens the finished report with BBEdit's helper
-  and `--front-window` (else `open -a BBEdit`, never a bare `open`), saying in the same reply that
-  focus moved. Away, or woken from the phone, opening it waits in the held card; at the noon limit
-  nothing opens. A report that is not there is said, never opened as an empty window.
+- Nothing opens the report and no sentence tells Dan it exists or where it is (#4613; Dan,
+  2026-12-07: "I literally never need to read this"). Each render also writes the whole night's
+  report to `notes/<generation>.report.md`. The session that offers the night's rows (`offers` in
+  `morningOf`) has its morning prompt read that file with the Read tool before the one picker and put
+  to Dan, in pickers after it or as steps card items, only what needs him and was not already put to
+  him: a session or claim gone quiet, a limit reached, an overnight check that failed or did not run,
+  work that stopped partway. A limit at 100% is also a Needs a look row, so it reaches the one
+  picker deterministically. The mod watches that morning turn: a successful Read tool result on that
+  exact path marks it judged; a turn that completes without one toasts `REPORT_UNREAD_TOAST` and
+  keeps `reportUnread` in state, so the next message carries `reportUnreadNote`, once. A file that
+  was not written is said in one line of the morning instead. A read through Bash is not seen and
+  reads as unread. A mod reload in the middle of the morning turn drops the watch, so that turn is
+  not checked at all.
 - Ending sleep is the night's review in every live session (#1285; Dan, 2026-10-17: "it should
   trigger the session to ask me any questions it's needs clarification on or get permission on
   things. basically I shouldn't have to literally read the review because everything that is

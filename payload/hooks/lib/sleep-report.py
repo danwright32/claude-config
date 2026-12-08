@@ -3,9 +3,8 @@
 
 Sleep mode keeps one record for the whole Mac (~/.claude/state/sleep/current.json, phase 1, #840)
 and one notes file per sleep beside it, notes/<generation>.jsonl: one JSON object per line, only
-ever appended to. The report, the markdown file the record names in `report` (in ~/Downloads), is
-DERIVED from the record and the notes, never edited in place, so any session can render it at any
-moment: the append is lockless, and renders take turns under a short lock with a deadline, so the
+ever appended to. The report, the markdown file the record names in `report`, is DERIVED from the
+record and the notes, never edited in place, so any session can render it at any moment: the append is lockless, and renders take turns under a short lock with a deadline, so the
 last to render read every note before it (#909). It is rendered after every note, best
 effort, and once more at wake, when it also reads GitHub for what was really done.
 
@@ -15,6 +14,13 @@ each session names its own file in reports/<generation>/<session>.path beside th
 render writes each, the session's own notes with the whole Mac's kinds (MAC_WIDE: the start and end,
 the overnight check, limits and usage) and the sessions gone quiet, read from every note. A record
 without it keeps the one report its `report` names.
+
+Every report is written in the night's own folder, reports/<generation>/ beside the notes, under the
+name recorded for it, wherever the recorded path points (#4613: Dan, 2026-12-07, "I literally never
+need to read this", so nothing is written to ~/Downloads, where a night begun before then named its
+reports). Every render also writes the whole night's report, every session's notes in one, to
+notes/<generation>.report.md: the session that ends the night reads it at wake and puts to Dan only
+what in it needs him (hooks/wake.ts, morningPrompt's judge).
 
 Whether the Mac is asleep is never judged here. That is the one predicate in lib/sleep.sh and
 mods/scope-modes/hooks/sleep.ts; this script is handed a record and writes for it. Its callers:
@@ -857,6 +863,28 @@ def morning_said(morning):
         morning["total"], "" if morning["total"] == 1 else "s", morning["sessions"], "" if morning["sessions"] == 1 else "s", morning["most"])
 
 
+LIMIT_NAMES = {"five_hour": "5 hour limit", "seven_day": "Weekly limit", "spend_limit": "Spend limit"}
+
+
+def limit_peaks(notes):
+    """Each limit's highest reading in the notes, {kind: (percent, by, at)}: the first of the highest."""
+    peak = {}
+    for n in notes:
+        u = n.get("usage")
+        if not isinstance(u, dict) or not num(n.get("at")):
+            continue
+        for rl in u.get("rateLimits") or []:
+            if isinstance(rl, dict) and isinstance(rl.get("kind"), str) and num(rl.get("percentUsed")):
+                k = rl["kind"]
+                if k not in peak or rl["percentUsed"] > peak[k][0]:
+                    peak[k] = (rl["percentUsed"], n.get("by"), n["at"])
+    return peak
+
+
+def limit_order(peak):
+    return sorted(peak, key=lambda k: list(LIMIT_NAMES).index(k) if k in LIMIT_NAMES else 99)
+
+
 def build(record, notes, bad, final, now, github, session=None, all_notes=None, needs=None, morning=None):
     """The report. `session`, since #1287, is the one session it covers: `notes` are then its own
     with the whole Mac's kinds, and `all_notes` every note, read for which sessions went quiet.
@@ -961,6 +989,13 @@ def build(record, notes, bad, final, now, github, session=None, all_notes=None, 
     # check that did not run, said as such, never read as a quiet night (L13).
     if final and not any(n["kind"] in CHECK_KINDS for n in notes):
         look.insert(0, "The overnight check left no record that it ran, so what was done on GitHub overnight was not read.")
+    # A limit reached overnight needs Dan (#4613): he no longer reads the report, so it is a row
+    # the morning puts to him, never only a line under Limits and usage.
+    peak = limit_peaks(notes)
+    for k in limit_order(peak):
+        pct, by, at = peak[k]
+        if pct >= 100:
+            look.append("Limit reached overnight: %s at %s%% (%s at %s)." % (LIMIT_NAMES.get(k, k), "%g" % pct, short(by), et_time(at)))
     if bad:
         look.append("%d line%s of the notes could not be read." % (bad, "" if bad == 1 else "s"))
     morning_row, morning_line = morning_said(morning)
@@ -1072,7 +1107,6 @@ def build(record, notes, bad, final, now, github, session=None, all_notes=None, 
                 " (%s)" % n["error"] if n.get("error") else "", short(n.get("by")),
                 ": %s" % text_of(n) if text_of(n) else ""))
     latest = {}
-    peak = {}
     for n in notes:
         u = n.get("usage")
         if not isinstance(u, dict) or not num(n.get("at")):
@@ -1080,11 +1114,6 @@ def build(record, notes, bad, final, now, github, session=None, all_notes=None, 
         # The latest by when it was read, never by file order: concurrent writers land out of order (L751).
         if num(u.get("costUsd")) and (n.get("by") not in latest or n["at"] >= latest[n.get("by")][0]):
             latest[n.get("by")] = (n["at"], u["costUsd"])
-        for rl in u.get("rateLimits") or []:
-            if isinstance(rl, dict) and isinstance(rl.get("kind"), str) and num(rl.get("percentUsed")):
-                k = rl["kind"]
-                if k not in peak or rl["percentUsed"] > peak[k][0]:
-                    peak[k] = (rl["percentUsed"], n.get("by"), n["at"])
     if latest:
         total = sum(c for _, c in latest.values())
         last = max(a for a, _ in latest.values())
@@ -1092,10 +1121,9 @@ def build(record, notes, bad, final, now, github, session=None, all_notes=None, 
             total, len(latest), "" if len(latest) == 1 else "s", et_time(last)))
     else:
         limits.append("Paid usage: not measurable, since no session reported a cost reading.")
-    names = {"five_hour": "5 hour limit", "seven_day": "Weekly limit", "spend_limit": "Spend limit"}
-    for k in sorted(peak, key=lambda k: list(names).index(k) if k in names else 99):
+    for k in limit_order(peak):
         pct, by, at = peak[k]
-        limits.append("%s: %s %s%% (%s at %s)." % (names.get(k, k), "reached" if pct >= 100 else "highest", ("%g" % pct), short(by), et_time(at)))
+        limits.append("%s: %s %s%% (%s at %s)." % (LIMIT_NAMES.get(k, k), "reached" if pct >= 100 else "highest", ("%g" % pct), short(by), et_time(at)))
     section("Limits and usage", limits)
 
     other = ["%s from %s: %s" % (n["kind"], short(n.get("by")), text_of(n) or json.dumps({k: v for k, v in n.items() if k not in ("v", "generation", "kind", "by", "at")}, ensure_ascii=False))
@@ -1485,7 +1513,7 @@ def session_reports(notes_file, record):
     session, never read as a session with no news (L215)."""
     if record.get("reportsPerSession") is not True:
         return None
-    folder = os.path.join(os.path.dirname(os.path.dirname(notes_file)), "reports", re.sub(r"[^\w.-]", "_", record["generation"]))
+    folder = reports_folder(notes_file, record)
     try:
         names = sorted(os.listdir(folder))
     except FileNotFoundError:
@@ -1502,8 +1530,25 @@ def session_reports(notes_file, record):
         except OSError as e:
             raise Refused("where session %s's report goes could not be read (%s)" % (name[:-len(".path")], e))
         if dest:
-            out[name[:-len(".path")]] = dest
+            out[name[:-len(".path")]] = placed(folder, dest)
     return out
+
+
+def reports_folder(notes_file, record):
+    """The night's own folder of reports, reports/<generation>/ beside the notes (#1287, #4613)."""
+    return os.path.join(os.path.dirname(os.path.dirname(notes_file)), "reports", re.sub(r"[^\w.-]", "_", record["generation"]))
+
+
+def placed(folder, dest):
+    """Where a report recorded as `dest` is written: the night's folder, under the name recorded
+    (#4613). A night begun before #4613 recorded its names in ~/Downloads, and a session running a
+    scope modes copy loaded before it may still do so, so the folder is never taken from the path."""
+    return os.path.join(folder, os.path.basename(dest))
+
+
+def night_report_path(notes_file):
+    """The whole night's report, every session's notes in one (#4613), beside the notes."""
+    return notes_file[:-len(".jsonl")] + ".report.md"
 
 
 UNSAFE_NAME = re.compile(r"[/\\:\x00-\x1f\x7f]")
@@ -1522,8 +1567,7 @@ def fallback_reports(notes_file, record, notes, named, final, now):
     session with news. Named as the mod names one, by night, the folder its notes give and the first
     8 characters of its id; a name on the disk already (an earlier sleep the same night) takes (2)
     and on. Recorded by linking the name into place, so whichever is first keeps it."""
-    folder = os.path.join(os.path.dirname(os.path.dirname(notes_file)), "reports", re.sub(r"[^\w.-]", "_", record["generation"]))
-    downloads = os.path.dirname(record["report"])
+    folder = reports_folder(notes_file, record)
     own = [n for n in notes if isinstance(n.get("by"), str) and n["by"] and n["kind"] not in MAC_WIDE]
     if final:
         news = [w for w in record.get("workers") or [] if isinstance(w, str) and w] + [n["by"] for n in own]
@@ -1545,7 +1589,7 @@ def fallback_reports(notes_file, record, notes, named, final, now):
         stem = " ".join(UNSAFE_NAME.sub(" ", "%s %s%s sleep report" % (record.get("night"), "%s " % project if project else "", sid[:8])).split())
         held = set(out.values())
         for k in range(1, 51):
-            dest = os.path.join(downloads, "%s%s.md" % (stem, " (%d)" % k if k > 1 else ""))
+            dest = os.path.join(folder, "%s%s.md" % (stem, " (%d)" % k if k > 1 else ""))
             if dest not in held and not os.path.exists(dest):
                 break
         else:
@@ -1559,7 +1603,7 @@ def fallback_reports(notes_file, record, notes, named, final, now):
         except FileExistsError:
             # The session named its own meanwhile: its name stands.
             with open(os.path.join(folder, sid + ".path"), errors="replace") as fh:
-                dest = fh.read().strip()
+                dest = placed(folder, fh.read().strip())
         except OSError as e:
             raise Refused("session %s's report could not be named (%s)" % (short(sid), e))
         finally:
@@ -1627,17 +1671,20 @@ def _render_once(path, record, final, github):
             mine = [n for n in notes if n.get("by") == sid or n["kind"] in MAC_WIDE]
             repos = {n["repo"] for n in notes if n.get("by") == sid and isinstance(n.get("repo"), str)}
             texts[dest] = build(record, mine, bad, final, now, scoped(github, repos), session=sid, all_notes=notes, morning=morning)
-        # What needs Dan is the whole night's, once, never once per report (#1665).
-        build(record, notes, bad, final, now, github, needs=needs, morning=morning)
+        # What needs Dan is the whole night's, once, never once per report (#1665), from the whole
+        # night's report, which the morning reads (#4613).
+        night = build(record, notes, bad, final, now, github, needs=needs, morning=morning)
         _pause()
         for dest, text in texts.items():
             _write(dest, text)
+        _write(night_report_path(path), night, "the whole night's report")
         _write_needs(path, record, needs, final, now)
         return "\n".join(texts) if texts else "no session has a report for this night yet"
     text = build(record, notes, bad, final, now, github, needs=needs, morning=morning)
     _pause()
-    dest = record["report"]
+    dest = placed(reports_folder(path, record), record["report"])
     _write(dest, text)
+    _write(night_report_path(path), text, "the whole night's report")
     _write_needs(path, record, needs, final, now)
     return dest
 

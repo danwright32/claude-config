@@ -140,9 +140,9 @@ export const ownMarkFinding = (reading: SessionReading, marked: string | null, r
   return { night, text: unexplainedMark(markOf(night)) }
 }
 
-/** The finding as Dan is told it at the session; `unwritten` is why it is not yet in the night's report. */
+/** The finding as Dan is told it at the session; `unwritten` is why it is not yet noted for the morning. */
 export const unexplainedToast = (finding: string, unwritten?: string) =>
-  `Sleep mode: ${finding}. ${unwritten === undefined ? "It is in the night's report." : `It could not be written to the night's report (${unwritten}), and is tried again each minute.`}`
+  `Sleep mode: ${finding}. ${unwritten === undefined ? "It is noted for the morning." : `It could not be noted for the morning (${unwritten}), and is tried again each minute.`}`
 
 // ---- A night worker leaving the queue ----
 

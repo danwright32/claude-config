@@ -506,7 +506,7 @@ test("a mark no /wake-here wrote is reported once in the night's report and left
   await clock.advance(MIN)
   expect(findings(w)).toEqual([expect.objectContaining({ kind: 'finding', by: 's1', text: UNEXPLAINED })])
   expect(w.appended[w.appended.length - 1]?.file).toBe(CURRENT)
-  expect(w.toasts.filter(t => t.includes('holds no record of /wake-here'))).toEqual([`Sleep mode: ${UNEXPLAINED}. It is in the night's report.`])
+  expect(w.toasts.filter(t => t.includes('holds no record of /wake-here'))).toEqual([`Sleep mode: ${UNEXPLAINED}. It is noted for the morning.`])
   // Once a night, never each minute, and never removed: that is Dan's to decide.
   await clock.advance(5 * MIN)
   expect(findings(w).length).toBe(1)
@@ -592,7 +592,7 @@ test('a finding that cannot be written to the night is said to Dan once and trie
   await start($ as never, clock)
   await clock.advance(2 * MIN)
   expect(findings(w)).toEqual([])
-  expect(w.toasts.filter(t => t.includes('holds no record of /wake-here'))).toEqual([`Sleep mode: ${UNEXPLAINED}. It could not be written to the night's report (No space left on device), and is tried again each minute.`])
+  expect(w.toasts.filter(t => t.includes('holds no record of /wake-here'))).toEqual([`Sleep mode: ${UNEXPLAINED}. It could not be noted for the morning (No space left on device), and is tried again each minute.`])
   delete w.o.noteFails
   await clock.advance(MIN)
   expect(findings(w)).toEqual([expect.objectContaining({ text: UNEXPLAINED })])
