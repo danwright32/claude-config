@@ -2039,6 +2039,22 @@ exists to keep from it. So the filter may be wider than the reader and must neve
 definition is asked everywhere it can be loaded, and the suite holds it to the reader's own
 placing of each address.
 
+That filter was asked only beside a file, since a GraphQL document that names no merge in the
+command has to come from one. A merge endpoint needs no file: a PUT to
+`repos/acme/widget/pulls/7/%6Derge`, or to `.../pulls/7/{repo}` in a checkout whose repository
+is named merge, holds none of a merge's words, and the reader, which refuses both, was never
+handed either. So the endpoint has its own filter (`mfw_names_merge_endpoint`), which shares the
+reading of escapes and placeholders and adds the word merge in any capitals. It is asked only of
+a text that names `api`, the one gh command that requests an address. Without that test every
+command holding an escape (a printf format, a date format, an encoded URL) would load the reader
+in every merge gate. The cost of the test is that the word can be split by shell quoting
+(`gh a''pi`), as the word merge always could, and the guard on gh, which reads the words gh was
+handed, is what sees those. An address held in a variable, and one in a script file the command
+runs, are left to the readings that start from a merge's words: widening which variables are
+filled in sends more commands to the refusal for too many combinations, and the script reading
+keeps only the lines that name a merge, so each is a change to that reading and not to this
+filter.
+
 A session that started before the guard was installed has no guard in front, and the command hook
 cannot see its scripts' writes. Two ways were weighed: refuse every script that might make one, or
 keep that session's checks exactly as they were and tell it. Refusing would stop

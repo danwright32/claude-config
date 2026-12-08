@@ -495,7 +495,10 @@ MTEOF
 # enablePullRequestAutoMerge says "Merge", and the merge queue's enqueuePullRequest says neither. The
 # gates filter a payload before they load this library with mfw_may_merge in
 # lib/merge-first-words.sh, which tests the same three words first and then sends on the payloads
-# that name no merge and may still hold one (a push, graphql, a run of a script file).
+# that name no merge and may still hold one (a push, graphql, a merge endpoint in another
+# spelling, a run of a script file). The REST merge endpoint says "merge" only as gh's own form
+# writes it: in other capitals, with an escape or filled in for a placeholder it says none of the
+# three, and mt__gh_read_on below is what reads such a command on.
 mt__might_merge() {  # $1 = command or payload
   case "$1" in *merge*|*Merge*|*enqueuePullRequest*) return 0 ;; esac
   return 1
@@ -526,6 +529,28 @@ mt__gh_may_send_document() {  # $1 = command
     || { . "$_MT_LIB/merge-first-words.sh" 2>/dev/null && declare -F mfw_names_graphql >/dev/null; } \
     || return 0
   mfw_names_graphql "$1"
+}
+
+# A pull request's merge endpoint need not spell merge as written either (claude-config#4599): the
+# reader takes the last segment of a gh api address for the word in any capitals, with an escape
+# in it, or filled in for a placeholder, and a call there by any method but GET is a merge with no
+# file and none of a merge's words. Which text may name one has one definition,
+# mfw_names_merge_endpoint in lib/merge-first-words.sh, loaded here as mfw_names_graphql is above.
+# Nothing is read from a file for it, so it is asked with or without the session's folder. With
+# that file not loadable every command naming gh api is read on.
+mt__gh_may_name_endpoint() {  # $1 = command
+  # shellcheck source=merge-first-words.sh
+  declare -F mfw_names_merge_endpoint >/dev/null \
+    || { . "$_MT_LIB/merge-first-words.sh" 2>/dev/null && declare -F mfw_names_merge_endpoint >/dev/null; } \
+    || { case "$1" in *api*) return 0 ;; esac; return 1; }
+  mfw_names_merge_endpoint "$1"
+}
+
+# Whether a command as written is read for a merge through gh: it holds a merge's words, may send
+# GraphQL a document from a file, or may ask for a merge endpoint in another spelling. Every
+# question about the command as written starts here, so they read the same commands.
+mt__gh_read_on() {  # $1 = command
+  mt__might_merge "$1" || mt__gh_may_send_document "$1" || mt__gh_may_name_endpoint "$1"
 }
 
 # Keeps the session's directory a caller handed, and the hook payload where it handed one. What a
@@ -559,10 +584,12 @@ mt__session_dir() {  # the arguments mt_is_pr_merge or mt_runs_merge was given
 # command start is
 # handed to lib/merge-selector.py (claude-config#1181), so gh pr merge is answered as cheaply as before.
 # A command naming no merge is read the same way when it names graphql and a file gh may read the
-# document from (mt__gh_may_send_document, claude-config#4360), which costs any other command one
-# more glob.
+# document from (mt__gh_may_send_document, claude-config#4360), or when it names gh api and an
+# address that may be a merge endpoint in another spelling (mt__gh_may_name_endpoint,
+# claude-config#4599), which costs any other command a glob or two more (mt__gh_read_on).
 #
-# With the reader missing, a `gh api` call that names a merge cannot be told from a read, so it is
+# With the reader missing, a `gh api` call that names a merge, or whose address may be a merge
+# endpoint in another spelling, cannot be told from a read, so it is
 # answered as a merge and every gate then refuses by naming the missing reader (mt_reader_missing),
 # never lets it through as nothing (L490). With nothing able to read the command at all, the crude
 # cut is asked with ps_runs_gh's crude reading, which can only see more merges than are there.
@@ -583,7 +610,7 @@ mt__session_dir() {  # the arguments mt_is_pr_merge or mt_runs_merge was given
 # one tool call share one reading of the script files the command runs (mt__share_take).
 mt_is_pr_merge() {  # $1 = command, $2 = the session's directory, or nothing, $3 = the hook payload, or nothing
   mt__session_dir "$@"
-  if mt__might_merge "$1" || mt__gh_may_send_document "$1"; then
+  if mt__gh_read_on "$1"; then
     mt__is_pr_merge_read "$1" && return 0
   fi
   mt__unread_route "$1"
@@ -593,7 +620,7 @@ mt_is_pr_merge() {  # $1 = command, $2 = the session's directory, or nothing, $3
 # through gh, and nothing mt__unread_route adds. That function asks this of each command it rebuilds
 # with a variable filled in, so it must never ask mt_is_pr_merge, which would ask it back.
 mt__is_pr_merge_read() {  # $1 = command
-  mt__might_merge "$1" || mt__gh_may_send_document "$1" || return 1
+  mt__gh_read_on "$1" || return 1
   local i end api=0 seg
   if ps__read "$1" || [ "$?" -eq 3 ]; then
     i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
@@ -629,7 +656,7 @@ LOOP_INPUT
 # $2 is the session's directory and $3 the hook payload, as mt_is_pr_merge takes them.
 mt_runs_merge() {  # $1 = command, $2 = the session's directory, or nothing, $3 = the hook payload, or nothing
   mt__session_dir "$@"
-  if mt__might_merge "$1" || mt__gh_may_send_document "$1"; then ps__read "$1" || :; fi
+  if mt__gh_read_on "$1"; then ps__read "$1" || :; fi
   mt_is_pr_merge "$1" && return 0
   mt__might_merge "$1" || return 1
   mt__runs_wrapper "$1"
@@ -4105,7 +4132,7 @@ mt_api_merge_untold() {  # $1 = command
     MT_API_ROUTE=untold; MT_API_WHY="$MT_ROUTE_WHY"
     return 0
   fi
-  mt__might_merge "$1" || mt__gh_may_send_document "$1" || return 1
+  mt__gh_read_on "$1" || return 1
   ps__read "$1" || :
   mt__read_selector "$1"
   MT_API_ROUTE="$MT_SEL_ROUTE"; MT_API_PIN="$MT_SEL_PIN"
@@ -4125,7 +4152,7 @@ mt_api_merge_untold() {  # $1 = command
     many) MT_API_WHY="this command's GraphQL mutation merges more than one pull request, and a merge gate judges one pull request per command, so the merges after the first would land with no gate having read their checks, their lessons review or their changelog record. Run each merge as a command of its own." ;;
     noid) MT_API_WHY="this command merges a pull request through the GitHub API ($MT_SEL_DETAIL), but the pull request id it names cannot be read here: it is neither written in the mutation nor passed with -f. Write the id into the mutation or pass it with -f, or merge with gh pr merge." ;;
     endpoint) MT_API_WHY="this command merges a pull request through the GitHub API, but which repository its endpoint names ($MT_SEL_DETAIL) cannot be read here. Name it as repos/<owner>/<name>/pulls/<number>/merge, or merge with gh pr merge." ;;
-    address) MT_API_WHY="this command sends the GitHub API a call that names a merge of a pull request, to an address nothing here can place: gh would request $MT_SEL_DETAIL, which is neither GitHub's GraphQL address written as gh itself writes it (graphql, /graphql or https://api.github.com/graphql, on github.com) nor a pull request's merge endpoint written plainly (repos/<owner>/<name>/pulls/<number>/merge). What stands at an address in other capitals, with an escape, a backslash, a trailing slash, a dot segment, punctuation after the word or a placeholder in it, or on another host, was never measured, so no gate can say whether this merges a pull request, or which one. Write the address one of those ways, or merge with gh pr merge." ;;
+    address) MT_API_WHY="this command sends the GitHub API a call that may merge a pull request, to an address nothing here can place: gh would request $MT_SEL_DETAIL, which is neither GitHub's GraphQL address written as gh itself writes it (graphql, /graphql or https://api.github.com/graphql, on github.com) nor a pull request's merge endpoint written plainly (repos/<owner>/<name>/pulls/<number>/merge). What stands at an address in other capitals, with an escape, a backslash, a trailing slash, a dot segment, punctuation after the word or a placeholder in it, or on another host, was never measured, so no gate can say whether this merges a pull request, or which one. Write the address one of those ways, or merge with gh pr merge." ;;
     repo) MT_API_WHY="this command names the repository to merge in as \"$MT_SEL_DETAIL\" (with -R or --repo), which is not a repository gh can read: gh takes owner/name, with a host in front for GitHub Enterprise, and refuses to run anything else. So no gate can tell which pull request it merges, and judging this folder's pull request in its place would judge the wrong one. Name the repository as owner/name." ;;
     stopped) MT_API_WHY="this command could not be read: the reader of the merge a command runs ($MT_SELECTOR) stopped before it answered ($MT_SEL_DETAIL), so nothing here can say whether this command merges a pull request, or which one. A reader that stopped is not a command that merges nothing. Run the command again. If the reader stops again, write the merge as gh pr merge <number> --repo <owner>/<name> in a command of its own, or reinstall the hooks with claude-sync pull." ;;
     norepo) MT_API_WHY="this command gives -R or --repo no value, so which repository it merges in cannot be read here, and gh refuses to run it. Name the repository as owner/name after the flag, or leave the flag out to merge in this folder's repository." ;;

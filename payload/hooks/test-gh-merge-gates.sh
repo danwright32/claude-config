@@ -165,6 +165,14 @@ for addr in "'repos/acme/widget/pulls/7/merge?x=1'" repos/acme/widget/pulls/7/./
   repos/acme/widget/pull%73/7/merge; do
   api_row "the REST merge endpoint written [$addr]" "/7/" sh -c "gh api -X PUT $addr"
 done
+# The same endpoint in a call that holds none of a merge's words: the word in other capitals,
+# with an escape in it, or left for the checkout to fill in.
+for addr in repos/acme/widget/pulls/7/MERGE repos/acme/widget/pulls/7/%6Derge "'repos/acme/widget/pulls/7/{repo}'" \
+  repos/acme/widget/pulls/7/:branch; do
+  api_row "a PUT of [$addr], which holds none of a merge's words" "/7/" sh -c "gh api -X PUT $addr"
+done
+out="$(through sh -c 'gh api repos/acme/widget/pulls/7/%6Derge')"
+if holds "$out" "was not sent to GitHub"; then fail "control: a GET of an address that may be a merge endpoint was refused as a merge: $out"; else pass; fi
 : > "$CALLS"
 out="$(through sh -c 'gh api /graphql -f query="query { repository(owner: \"acme\", name: \"widget\") { pullRequest(number: 7) { mergeable } } }"')"
 if holds "$out" "was not sent to GitHub"; then fail "control: a read sent to /graphql was refused as a merge: $out"; else pass; fi
@@ -332,6 +340,10 @@ for a in cmt cmtf; do
   out="$(through sh -c "gh $a < look.json")"
   if holds "$out" "GraphQL" || holds "$out" "this call was not sent to GitHub"; then fail "an alias that sends standard input to a path in the checkout's repository ($a) was refused as one that may send it to GraphQL: $out"; else pass; fi
 done
+# An alias for a PUT that holds none of a merge's words is judged as the call it runs.
+printf '%s\n' 'putesc: api -X PUT repos/acme/widget/pulls/7/%6Derge' 'putfill: api -X PUT repos/acme/widget/pulls/7/{repo}' >> "$ALIAS_FILE"
+doc_row "an alias for a PUT of an address spelled with an escape" "putesc" "the gh alias putesc" gh putesc
+doc_row "an alias for a PUT of an address that ends in a placeholder" "putfill" "the gh alias putfill" gh putfill
 : > "$CALLS"
 out="$(through sh -c 'gh gq -F query=@look.graphql')"
 if holds "$out" "was not sent to GitHub"; then fail "control: an alias handed a document file that only reads was refused: $out"; else pass; fi
@@ -723,7 +735,28 @@ for form in "-F body=@look.json" "--input -"; do
   out="$(copy gh api 'repos/{owner}/{repo}/issues/7/comments' $form < /dev/null)"
   if ! holds "$out" "could not load" && called "api repos/{owner}/{repo}/issues/7/comments"; then pass; else fail "with lib/merge-gates.sh gone a call that sends a path in the checkout's repository a file or standard input ($form) was refused as one that may send it to GraphQL: $out"; fi
 done
+# A pull request's merge endpoint in another spelling holds none of a merge's words and needs no
+# file, so a gh api call whose address may be one is refused too, and a path that goes on runs.
+MERGE_ADDRS=(repos/acme/widget/pulls/7/MERGE repos/acme/widget/pulls/7/%6Derge 'repos/acme/widget/pulls/7/{repo}' repos/acme/widget/pulls/7/:branch)
+for addr in "${MERGE_ADDRS[@]}"; do
+  : > "$CALLS"
+  out="$(copy gh api -X PUT "$addr")"
+  if ! holds "$out" "exit=0" && ! called "api -X PUT" && holds "$out" "could not load"; then pass; else fail "with lib/merge-gates.sh gone a PUT of [$addr], which may be a merge endpoint, was not refused for it: $out"; fi
+done
+: > "$CALLS"
+out="$(copy gh api -X PUT 'repos/{owner}/{repo}/issues/7/labels' -f 'labels[]=bug')"
+if ! holds "$out" "could not load" && called "api -X PUT repos/{owner}/{repo}/issues/7/labels"; then pass; else fail "with lib/merge-gates.sh gone a PUT to a path in the checkout's repository that names no merge was refused as one that may be a merge: $out"; fi
 mv "$T_HOOKS/lib/merge-first-words.sh" "$T_HOOKS/lib/merge-first-words.sh.gone"
+for addr in "${MERGE_ADDRS[@]}"; do
+  : > "$CALLS"
+  out="$(copy gh api -X PUT "$addr")"
+  if ! holds "$out" "exit=0" && ! called "api -X PUT" && holds "$out" "could not load"; then pass; else fail "with lib/merge-gates.sh and lib/merge-first-words.sh gone a PUT of [$addr], which may be a merge endpoint, was not refused as unread: $out"; fi
+done
+: > "$CALLS"
+out="$(copy gh api -X PUT repos/acme/widget/issues/7/labels -f 'labels[]=bug')"
+if ! holds "$out" "could not load" && called "api -X PUT repos/acme/widget/issues/7/labels"; then pass; else fail "control: with lib/merge-gates.sh and lib/merge-first-words.sh gone a PUT that names no merge, no placeholder and no escape was refused: $out"; fi
+out="$(copy gh api graphql -f query='query { viewer { login } }')"
+if holds "$out" "could not load"; then fail "control: with lib/merge-gates.sh and lib/merge-first-words.sh gone a GraphQL document written in the call, naming no merge, was refused: $out"; else pass; fi
 : > "$CALLS"
 out="$(copy gh api 'repos/{owner}/{repo}/issues/7/comments' --input - < /dev/null)"
 if ! holds "$out" "exit=0" && ! called "api repos" && holds "$out" "could not load"; then pass; else fail "with lib/merge-gates.sh and lib/merge-first-words.sh gone, a call naming a placeholder and standard input was not refused as unread: $out"; fi
@@ -748,6 +781,16 @@ out="$(copy gh pr merge 7 --squash)"
 if ! holds "$out" "exit=0" && ! called "pr merge" && holds "$out" "could not load"; then pass; else fail "with a lib/merge-first-words.sh that cannot name a GraphQL address, a merge was not refused for it: $out"; fi
 out="$(copy gh run list)"
 if holds "$out" "exit=0" && called "run list"; then pass; else fail "control: with a lib/merge-first-words.sh that cannot name a GraphQL address, gh run list did not reach gh: $out"; fi
+# The same for a copy that names a GraphQL address and cannot say which addresses may be a
+# merge endpoint.
+printf '%s\n' 'mfw_names_graphql() { case "$1" in *[Gg][Rr][Aa][Pp][Hh][Qq][Ll]*|*%[0-9A-Fa-f][0-9A-Fa-f]*) return 0 ;; esac; return 1; }' >> "$T_HOOKS/lib/merge-first-words.sh"
+for addr in repos/acme/widget/pulls/7/MERGE repos/acme/widget/pulls/7/%6Derge 'repos/acme/widget/pulls/7/{repo}'; do
+  : > "$CALLS"
+  out="$(copy gh api -X PUT "$addr")"
+  if ! holds "$out" "exit=0" && ! called "api -X PUT" && holds "$out" "could not load"; then pass; else fail "with a lib/merge-first-words.sh that cannot name a merge endpoint in another spelling, a PUT of [$addr] was not refused for it: $out"; fi
+done
+out="$(copy gh run list)"
+if holds "$out" "exit=0" && called "run list"; then pass; else fail "control: with a lib/merge-first-words.sh that cannot name a merge endpoint in another spelling, gh run list did not reach gh: $out"; fi
 mv "$T_HOOKS/lib/merge-first-words.sh.kept" "$T_HOOKS/lib/merge-first-words.sh"
 
 # A reader that stops answers nothing, and a call nothing read is put to the gates as a merge,

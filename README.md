@@ -3204,9 +3204,27 @@ place each one (`api_address`), and fails when the filter does not send on an ad
 may place at a GraphQL or a merge endpoint, when it sends on an ordinary path, or when the
 pattern in `bin/gh` leaves a placeholder out. An address still escaped after eight rounds of
 undoing escapes is unplaced too.
+A pull request's merge endpoint in another spelling has a filter of its own beside that one,
+`mfw_names_merge_endpoint` in the same file, because a call to it by any method but GET is a
+merge with no file and none of a merge's words: `gh api -X PUT repos/acme/widget/pulls/7/MERGE`,
+`.../pulls/7/%6Derge`, and `.../pulls/7/{repo}` in a checkout whose repository is named merge.
+It sends on a text that names `api` and holds the word merge in any capitals, an escape, or a
+placeholder that may be the last segment, which is the same reading of escapes and placeholders
+`mfw_names_graphql` makes (`mfw__respelled`, one copy). The gates' first filter asks it with or
+without a file, the reader asks it wherever it decides whether a command as written is read for
+a merge (`mt__gh_read_on` in `lib/merge-target.sh`), and the fallback in `bin/gh` asks it, with
+the same pattern by hand where the file does not load. A text that does not name `api` is not
+asked, so an escape in `printf '%02d'` or `git log --format=%ad` loads no reader. A `gh api`
+read whose address holds an escape or ends in a placeholder is sent on, and the reader answers
+that a GET merges nothing. `test-merge-target.sh` holds this filter to the reader's placing of
+each address as well. With python3 or jq missing the first filter sends on only a payload that
+holds a merge's words, as before. Two readings stay as they were and do not see an address in
+another spelling: one held in a variable (`E=.../%6Derge; gh api -X PUT "$E"`) and one inside a
+script file the command runs, each of which starts from a merge's words.
 `lib/merge-gates.sh` does not load beside a `lib/merge-first-words.sh` that lacks
-`mfw_names_graphql` (an install caught half way), so the guard refuses a merge, and a document
-sent to GraphQL from a file or standard input, as it does when the library is gone.
+`mfw_names_graphql` or `mfw_names_merge_endpoint` (an install caught half way), so the guard
+refuses a merge, a `gh api` call whose address may be a merge endpoint in another spelling, and
+a document sent to GraphQL from a file or standard input, as it does when the library is gone.
 `test-merge-target.sh` holds one list of spellings to the reader and to the real gh, which it asks
 with every connection handed to a proxy on a closed local port, so nothing is sent, and prints
 `SUITE-PART-UNMEASURED` where no real gh is on the path or gh does not stop at that port.
@@ -3234,7 +3252,8 @@ holds an API merge to the same commit pin as `gh pr merge`, as `-f sha=<head>` o
 `block-red-merge.sh` and `require-changelog-tag.sh` are no longer registered behind an `if` of
 `Bash(gh pr merge*)`, which had kept both from ever seeing an API merge, and the changelog gate from
 seeing a repo's own merge tool; each leaves at once on a command that names no merge, no push and
-no graphql and may run no script file, and loads the shared reader for any other (`lib/merge-first-words.sh`,
+no graphql, no `gh api` address that may be a merge endpoint in another spelling, and may run no
+script file, and loads the shared reader for any other (`lib/merge-first-words.sh`,
 the filter every merge gate asks first, claude-config#3772, below). What counts as a
 merge is held to the overnight judge's answer by one table both suites read,
 `payload/mods/scope-modes/tests/api-merge-cases.ts`. Merging one branch into another with no pull
@@ -3312,7 +3331,8 @@ cases, with a row for every merge gate the hooks block registers.
 A merge inside a script file is read too (claude-config#3772). `bash land.sh`, `./land.sh` and
 `source land.sh` hold none of a merge's words, so every gate dropped them before it loaded the
 reader. Each merge gate now asks one shared filter first (`lib/merge-first-words.sh`): a payload
-that names a merge, a push or graphql, or that may run a script file by the test `check-wrapped-commands.sh` already
+that names a merge, a push or graphql, that names `gh api` and an address that may be a merge
+endpoint in another spelling (claude-config#4599), or that may run a script file by the test `check-wrapped-commands.sh` already
 uses (`lib/script-run-words.sh`), goes on to the reader, and the gate hands the reader the session's
 directory. The reader (`mt__script_route`) opens each shell script the command runs, and the scripts
 those run, and asks of their commands what it asks of a typed command. A script that merges, by gh,
