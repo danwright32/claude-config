@@ -484,6 +484,20 @@ check "rebuild: refused when the repository moved past this Mac's last push ($ou
 check "rebuild: and the repository keeps the other writer's commit" [ "$(git --git-dir="$REMOTE20" rev-parse main)" = "$moved" ]
 git --git-dir="$REMOTE20" update-ref refs/heads/main "$before"
 
+# A note the backup holds that is not on disk would be lost for good by a history it is not in.
+mv "$H20/.claude/projects/-proj-b/memory/sub/deep.md" "$WORK/deep.md.aside"
+out="$(mb20 rebuild 2>&1)"; rc=$?
+check "rebuild: refused while a note the backup holds is missing on disk ($out)" [ "$rc" -ne 0 ]
+check "rebuild: and names it" has "$out" "-proj-b/memory/sub/deep.md"
+check "rebuild: and leaves the repository as it was" [ "$(git --git-dir="$REMOTE20" rev-parse main)" = "$before" ]
+mv "$WORK/deep.md.aside" "$H20/.claude/projects/-proj-b/memory/sub/deep.md"
+
+# A scanner that says it found something and names nothing is a failure, never a clean sweep.
+MUTE="$WORK/mute-scanner"
+printf '#!/bin/bash\nwhile [ $# -gt 0 ]; do [ "$1" = --report-path ] && echo "[]" > "$2"; shift; done\nexit 1\n' > "$MUTE"; chmod +x "$MUTE"
+out="$(HOME="$H20" CLAUDE_HOME="$H20/.claude" MEMORY_BACKUP_SCANNER="$MUTE" bash "$TOOL" sweep 2>&1)"; rc=$?
+check "sweep: a scanner flagging what it does not name exits 2 ($out)" [ "$rc" -eq 2 ]
+
 out="$(mb20 rebuild 2>&1)"; rc=$?
 check "rebuild: exits 0 once the notes are clean ($out)" [ "$rc" -eq 0 ]
 check "rebuild: the repository's main is one commit" [ "$(git --git-dir="$REMOTE20" rev-list --count main)" -eq 1 ]

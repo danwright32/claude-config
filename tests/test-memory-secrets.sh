@@ -128,8 +128,8 @@ check "gitleaks: overlapping findings leave no part of either value" [ "$(cat "$
 printf 'one\nplain GLVALUE here\n' | tee "$G/copy/-p/memory/n.md" > "$G/real/-p/memory/n.md"
 glreport "$G/copy/-p/memory/n.md" generic-api-key 1 GLVALUE
 out="$(python3 -I "$TOOL" strip "$G/real" 2026-12-08 --gitleaks "$G/report.json" --gitleaks-root "$G/copy" 2>&1)"; rc=$?
-check "gitleaks: a value not on the line it names exits 2 ($out)" [ "$rc" -eq 2 ]
-check "gitleaks: and strips nothing" [ "$(cat "$G/real/-p/memory/n.md")" = "$(printf 'one\nplain GLVALUE here')" ]
+check "gitleaks: a value not on the line it names is left, and strip exits 1 ($out)" [ "$rc" -eq 1 ]
+check "gitleaks: and that line is not changed" [ "$(cat "$G/real/-p/memory/n.md")" = "$(printf 'one\nplain GLVALUE here')" ]
 glreport "$G/copy/-p/memory/elsewhere.md" generic-api-key 1 GLVALUE
 out="$(python3 -I "$TOOL" report "$G/real" --gitleaks "$G/report.json" --gitleaks-root "$G/copy" 2>&1)"; rc=$?
 check "gitleaks: a finding in a note the module did not read exits 2 ($out)" [ "$rc" -eq 2 ]
@@ -139,6 +139,49 @@ check "gitleaks: a finding outside the copy it scanned exits 2 ($out)" [ "$rc" -
 printf 'not json' > "$G/report.json"
 out="$(python3 -I "$TOOL" report "$G/real" --gitleaks "$G/report.json" --gitleaks-root "$G/copy" 2>&1)"; rc=$?
 check "gitleaks: a report that is not JSON exits 2 ($out)" [ "$rc" -eq 2 ]
+
+# A key ending its sentence is still a key; a value running on into a file name or a path is not one.
+E="$WORK/end"; mkdir -p "$E/-p/memory"
+printf 'The token is %s.\n' "$(mixed 40 u)" > "$E/-p/memory/full-stop.md"
+printf 'The token file is %s.json on disk\n' "$(hex 32 v)" > "$E/-p/memory/file-name.md"
+out="$(python3 -I "$TOOL" scan "$E" 2>&1)"
+check "end: a key followed by a full stop is flagged ($out)" has "$out" "-p/memory/full-stop.md"
+check "end: a value running on into a file name is not" lacks "$out" "-p/memory/file-name.md"
+
+# Every copy of a value gitleaks flags on a line is stripped, not only the first.
+mkdir -p "$G/copy/-p/memory" "$G/real/-p/memory"; rm -f "$G/copy/-p/memory/elsewhere.md"
+printf 'a GLVALUE and GLVALUE again\n' | tee "$G/copy/-p/memory/n.md" > "$G/real/-p/memory/n.md"
+glreport "$G/copy/-p/memory/n.md" generic-api-key 1 GLVALUE
+out="$(python3 -I "$TOOL" strip "$G/real" 2026-12-08 --gitleaks "$G/report.json" --gitleaks-root "$G/copy" 2>&1)"; rc=$?
+check "twice: strip exits 0 ($out)" [ "$rc" -eq 0 ]
+check "twice: both copies are gone" [ "$(cat "$G/real/-p/memory/n.md")" = 'a <secret removed 2026-12-08> and <secret removed 2026-12-08> again' ]
+
+# A finding gitleaks cannot place on its line (a key spread over lines, a value it decoded) is left
+# for a hand edit and named, and never stops the other notes being stripped.
+printf 'token `%s`\n' "$OURS" | tee "$G/copy/-p/memory/m.md" > "$G/real/-p/memory/m.md"
+printf 'one\nplain text\n' | tee "$G/copy/-p/memory/n.md" > "$G/real/-p/memory/n.md"
+glreport "$G/copy/-p/memory/n.md" private-key 2 "NOT-ON-THE-LINE"
+out="$(python3 -I "$TOOL" report "$G/real" --gitleaks "$G/report.json" --gitleaks-root "$G/copy" 2>&1)"; rc=$?
+check "unplaced: report exits 1, never 2 ($out)" [ "$rc" -eq 1 ]
+check "unplaced: report names it for a hand edit" has "$out" "-p/memory/n.md:2: gitleaks private-key (edit by hand)"
+out="$(python3 -I "$TOOL" strip "$G/real" 2026-12-08 --gitleaks "$G/report.json" --gitleaks-root "$G/copy" 2>&1)"; rc=$?
+check "unplaced: strip exits 1, since a key is left ($out)" [ "$rc" -eq 1 ]
+check "unplaced: strip still strips the other note" [ "$(cat "$G/real/-p/memory/m.md")" = 'token `<secret removed 2026-12-08>`' ]
+check "unplaced: and names what is left for a hand edit" has "$out" "-p/memory/n.md:2: gitleaks private-key (edit by hand)"
+
+# The rotate record is written before any note changes, so a strip that stops partway still lists
+# every key it took out.
+R="$WORK/rot"; cp -R "$T" "$R"; rm -f "$WORK/rotate.txt"
+python3 -I "$TOOL" strip "$R" 2026-12-08 --rotate "$WORK/rotate.txt" >/dev/null 2>&1
+check "rotate: the record lists each key removed" has "$(cat "$WORK/rotate.txt" 2>/dev/null)" "-p/memory/shared-token.md:1: token"
+check "rotate: one line per key" [ "$(grep -c . "$WORK/rotate.txt" 2>/dev/null)" -eq 8 ]
+
+# Strip keeps every other byte: Windows line ends, a missing final newline, bytes that are not UTF-8.
+B="$WORK/bytes"; mkdir -p "$B/-p/memory"
+printf 'x\r\ntoken `%s`\r\nend \377' "$OURS" > "$B/-p/memory/crlf.md"
+printf 'x\r\ntoken `<secret removed 2026-12-08>`\r\nend \377' > "$WORK/expected-crlf"
+python3 -I "$TOOL" strip "$B" 2026-12-08 >/dev/null 2>&1
+check "bytes: strip keeps line ends, the missing final newline and odd bytes exactly" cmp -s "$B/-p/memory/crlf.md" "$WORK/expected-crlf"
 
 printf 'SUITE-RESULT passed=%d failed=%d\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

@@ -26,7 +26,9 @@ import re
 import sys
 import tempfile
 
-RUN = re.compile(r"(?<![A-Za-z0-9_\-./+])([A-Za-z0-9_\-]{24,})(?![A-Za-z0-9_\-./+])")
+# A value running on into a path, a file name or a longer encoded string is part of something else;
+# a full stop that ends a sentence does not continue it.
+RUN = re.compile(r"(?<![A-Za-z0-9_\-./+])([A-Za-z0-9_\-]{24,})(?![A-Za-z0-9_\-/+]|\.[A-Za-z0-9])")
 HEX = re.compile(r"[0-9a-f]{32,}")
 WINDOW = 60
 
@@ -158,59 +160,73 @@ def load_gitleaks(report, root):
     return found
 
 
+HAND = " (edit by hand)"
+
+
 def keys_in_note(text, rel, flagged):
-    """Each key in one note, as (line number, label, start, end): this module's own, then each
-    value gitleaks flagged on that line, wherever it is not already inside one of ours."""
+    """The note's lines, each key in it as (line number, label, start, end), and each gitleaks
+    finding that cannot be placed on its line as (line number, label). A key spread over several
+    lines or a value gitleaks decoded is not on the line it names, so it is left for a hand edit."""
     keys = []
+    unplaced = []
     lines = text.split("\n")
     for number, line in enumerate(lines, 1):
         spans = [[start, end, label] for start, end, label in keys_in_line(line)]
         for at, value, label in flagged.get(rel, []):
             if at != number:
                 continue
-            start = line.find(value)
-            if start < 0:
-                raise Unreadable(f"gitleaks flagged line {number} of {rel}, but its value is not on that line")
-            end = start + len(value)
-            # Two findings over one stretch become one, or replacing one would leave part of the other.
-            overlap = [s for s in spans if s[0] < end and start < s[1]]
-            for s in overlap:
-                start, end = min(start, s[0]), max(end, s[1])
-                spans.remove(s)
-            spans.append([start, end, overlap[0][2] if overlap else label])
+            starts = [m.start() for m in re.finditer(re.escape(value), line)]
+            if not starts:
+                unplaced.append((number, label + HAND))
+            for start in starts:
+                end = start + len(value)
+                # Two findings over one stretch become one, or replacing one would leave part of the other.
+                overlap = [s for s in spans if s[0] < end and start < s[1]]
+                for s in overlap:
+                    start, end = min(start, s[0]), max(end, s[1])
+                    spans.remove(s)
+                spans.append([start, end, overlap[0][2] if overlap else label])
         keys.extend((number, label, start, end) for start, end, label in spans)
-    for at, _, _ in flagged.get(rel, []):
-        if at > len(lines):
-            raise Unreadable(f"gitleaks flagged line {at} of {rel}, which has {len(lines)} lines")
-    return lines, keys
+    for at, _, label in flagged.get(rel, []):
+        if not 1 <= at <= len(lines):
+            unplaced.append((at, label + HAND))
+    return lines, keys, unplaced
 
 
 def findings(tree, projects=False, flagged=None):
-    """Each key in the tree, as (relative path, line number, label, start, end)."""
+    """Each key in the tree, as (relative path, line number, label). A gitleaks finding that cannot
+    be placed is one too, its label saying it is left for a hand edit."""
     flagged = flagged or {}
     seen = set()
     for path in notes(tree, projects):
         rel = os.path.relpath(path, tree)
         seen.add(rel)
-        _, keys = keys_in_note(read(path), rel, flagged)
-        for number, label, start, end in keys:
-            yield rel, number, label, start, end
+        _, keys, unplaced = keys_in_note(read(path), rel, flagged)
+        for number, label, _, _ in keys:
+            yield rel, number, label
+        for number, label in unplaced:
+            yield rel, number, label
     missing = sorted(set(flagged) - seen)
     if missing:
         raise Unreadable(f"gitleaks flagged a note this scan did not read: {missing[0]}")
 
 
-def strip(tree, date, projects=False, flagged=None):
-    """Replaces every key with a dated placeholder. Every note is read and every edit worked out
-    before any note is written, so a note that cannot be read leaves all of them as they were."""
+def strip(tree, date, projects=False, flagged=None, rotate=None):
+    """Replaces every key it can place with a dated placeholder, and returns (removed, left), each a
+    list of (relative path, line number, label). Every note is read and every edit worked out before
+    any note is written, so a note that cannot be read leaves all of them as they were; the rotate
+    record gets every removal before the first note is written, so a strip that stops partway still
+    lists each key it took out."""
     flagged = flagged or {}
     edits = []
     removed = []
+    left = []
     seen = set()
     for path in notes(tree, projects):
         rel = os.path.relpath(path, tree)
         seen.add(rel)
-        lines, keys = keys_in_note(read(path), rel, flagged)
+        lines, keys, unplaced = keys_in_note(read(path), rel, flagged)
+        left.extend((rel, number, label) for number, label in unplaced)
         if not keys:
             continue
         for number, label, start, end in sorted(keys, key=lambda k: (k[0], -k[2])):
@@ -221,6 +237,14 @@ def strip(tree, date, projects=False, flagged=None):
     missing = sorted(set(flagged) - seen)
     if missing:
         raise Unreadable(f"gitleaks flagged a note this strip did not read: {missing[0]}")
+    if rotate is not None and removed:
+        try:
+            with open(rotate, "a") as f:
+                f.writelines(f"{rel}:{number}: {label}\n" for rel, number, label in sorted(set(removed)))
+                f.flush()
+                os.fsync(f.fileno())
+        except OSError as e:
+            raise Unreadable(f"could not write the rotate record {rotate}, so no note was changed: {e.strerror}")
     for path, text in edits:
         mode = os.stat(path).st_mode & 0o7777
         fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".strip-")
@@ -233,28 +257,31 @@ def strip(tree, date, projects=False, flagged=None):
             if os.path.exists(tmp):
                 os.unlink(tmp)
             raise
-    return sorted(removed)
+    return sorted(removed), sorted(left)
 
 
 def main(argv):
-    args, projects, report, root = [], False, None, None
+    args, projects, report, root, rotate = [], False, None, None, None
     rest = argv[1:]
     while rest:
         a = rest.pop(0)
         if a == "--projects":
             projects = True
-        elif a in ("--gitleaks", "--gitleaks-root") and rest:
+        elif a in ("--gitleaks", "--gitleaks-root", "--rotate") and rest:
+            value = rest.pop(0)
             if a == "--gitleaks":
-                report = rest.pop(0)
+                report = value
+            elif a == "--gitleaks-root":
+                root = value
             else:
-                root = rest.pop(0)
+                rotate = value
         else:
             args.append(a)
     if (len(args) < 2 or args[0] not in ("scan", "report", "strip") or (args[0] == "strip") != (len(args) == 3)
             or (report is None) != (root is None)):
-        print("usage: memory_secrets.py scan|report <tree>, or strip <tree> <date>; --projects reads only"
-              " <tree>/*/memory; --gitleaks <report.json> --gitleaks-root <the copy it scanned> adds its findings",
-              file=sys.stderr)
+        print("usage: memory_secrets.py scan|report <tree>, or strip <tree> <date> [--rotate <record>];"
+              " --projects reads only <tree>/*/memory; --gitleaks <report.json> --gitleaks-root <the copy it"
+              " scanned> adds its findings", file=sys.stderr)
         return 2
     mode, tree = args[0], args[1]
     try:
@@ -263,9 +290,10 @@ def main(argv):
             if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args[2]):
                 print("strip: the date must be YYYY-MM-DD", file=sys.stderr)
                 return 2
-            for rel, number, label in strip(tree, args[2], projects, flagged):
+            removed, left = strip(tree, args[2], projects, flagged, rotate)
+            for rel, number, label in removed + left:
                 print(f"{rel}:{number}: {label}")
-            return 0
+            return 1 if left else 0
         found = list(findings(tree, projects, flagged))
     except Unreadable as e:
         print(str(e), file=sys.stderr)
@@ -274,7 +302,7 @@ def main(argv):
         for rel in sorted({f[0] for f in found}):
             print(rel)
     else:
-        for rel, number, label, _, _ in found:
+        for rel, number, label in found:
             print(f"{rel}:{number}: {label}")
     return 1 if found else 0
 

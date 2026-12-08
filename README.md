@@ -720,11 +720,14 @@ can rely on, and `tests/test-memory-backup.sh` holds it to that.
 - **Taking keys out:** `./claude-sync memory-secrets-sweep` lists every key in the notes on disk by
   note, line and label, never the value: the key check's own and what gitleaks flags, which it
   reads from a scratch copy of the memory folders alone. With `--strip` it replaces each with
-  `<secret removed YYYY-MM-DD>`, adds it to `~/.claude/state/memory-backup/rotate`, and `stuck`
-  asks for each one to be rotated until that file is deleted. `./claude-sync memory-backup-rebuild`
+  `<secret removed YYYY-MM-DD>`, adds it to `~/.claude/state/memory-backup/rotate` before it
+  changes the first note, and `stuck` asks for each one to be rotated until that file is deleted.
+  A key gitleaks found but could not place on one line (spread over lines, or decoded) is listed
+  for a hand edit and the strip exits 1. `./claude-sync memory-backup-rebuild`
   then replaces the repository's history with one commit of the notes on disk, so no commit it
-  holds reaches a removed key. It refuses while a note on disk still holds one, and when the
-  repository's main is not the commit this Mac last pushed. GitHub can keep an unlinked old commit
+  holds reaches a removed key. It refuses while a note on disk still holds one, while a note the
+  backup holds is missing on disk (a rebuild would lose it for good), and when the repository's
+  main is not the commit this Mac last pushed. GitHub can keep an unlinked old commit
   for a while, which is why the keys are rotated either way.
 - **Every version is kept**, so a note a session deleted or rewrote by mistake comes back with
   `git --git-dir ~/.claude-memory-backup log -- <path>` and `show <commit>:<path>`.

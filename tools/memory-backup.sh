@@ -485,36 +485,52 @@ key_check_with_gitleaks(){   # report | strip <date>
     echo "no secrets scanner: $SCANNER was not found" >&2; return 2
   fi
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/memory-backup-sweep.XXXXXX")" || return 2
-  mkdir -p "$tmp/tree" || { rm -rf "$tmp"; return 2; }
+  # The copy holds every note and the report holds every value gitleaks found, so neither outlives
+  # a sweep that is stopped partway.
+  trap "rm -rf '$tmp'; exit 130" INT TERM HUP
+  mkdir -p "$tmp/tree" || { rm -rf "$tmp"; trap - INT TERM HUP; return 2; }
   for d in "$PROJECTS"/*/memory; do
     [ -d "$d" ] && [ ! -L "$d" ] || continue
     key="${d%/memory}"; key="${key##*/}"
     if ! { mkdir -p "$tmp/tree/$key" && cp -R "$d" "$tmp/tree/$key/"; }; then
-      echo "could not copy $d to scan it" >&2; rm -rf "$tmp"; return 2
+      echo "could not copy $d to scan it" >&2; rm -rf "$tmp"; trap - INT TERM HUP; return 2
     fi
   done
   "$SCANNER" dir "$tmp/tree" --report-format json --report-path "$tmp/report.json" --exit-code 1 --no-banner >/dev/null 2>"$tmp/err"
   rc=$?
   if [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ]; then
-    echo "the secrets scanner failed: $(head -c 300 "$tmp/err")" >&2; rm -rf "$tmp"; return 2
+    echo "the secrets scanner failed: $(head -c 300 "$tmp/err")" >&2; rm -rf "$tmp"; trap - INT TERM HUP; return 2
+  fi
+  if [ "$rc" -eq 1 ] && ! grep -q '"File"' "$tmp/report.json" 2>/dev/null; then
+    echo "the secrets scanner flagged something it did not name" >&2; rm -rf "$tmp"; trap - INT TERM HUP; return 2
   fi
   python3 -I "$SECRETS" "$mode" "$PROJECTS" "$@" --projects --gitleaks "$tmp/report.json" --gitleaks-root "$tmp/tree"
   rc=$?
   rm -rf "$tmp"
+  trap - INT TERM HUP
   return "$rc"
 }
 
 sweep_strip_locked(){
-  local day out rc n
+  local day out rc removed left
   day="$(today)" || { echo "could not read today's date" >&2; return 2; }
   mkdir -p "$STATE" || return 2
-  out="$(key_check_with_gitleaks strip "$day" 2>&1)"; rc=$?
-  if [ "$rc" -ne 0 ]; then echo "the strip failed, so some notes may still hold a key: $out" >&2; return 2; fi
+  # The key check adds each removal to the rotate record before it changes the first note.
+  out="$(key_check_with_gitleaks strip "$day" --rotate "$STATE/rotate" 2>&1)"; rc=$?
+  if [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ]; then echo "the strip failed, so some notes may still hold a key: $out" >&2; return 2; fi
+  if [ -s "$STATE/rotate" ]; then sort -u "$STATE/rotate" > "$STATE/rotate.new" && mv "$STATE/rotate.new" "$STATE/rotate"; fi
   if [ -z "$out" ]; then echo "No memory note on this Mac holds a key."; return 0; fi
-  { cat "$STATE/rotate" 2>/dev/null; printf '%s\n' "$out"; } | sort -u > "$STATE/rotate.new" && mv "$STATE/rotate.new" "$STATE/rotate"
-  n="$(grep -c . <<< "$out")"
-  echo "Removed $n key(s) from memory notes, each now reading <secret removed $day>. They were stored in plain text, so rotate each one; the list, by note, line and label, is in $STATE/rotate:"
-  printf '%s\n' "$out"
+  removed="$(grep -v -F "(edit by hand)" <<< "$out")"
+  left="$(grep -F "(edit by hand)" <<< "$out")"
+  if [ -n "$removed" ]; then
+    echo "Removed $(grep -c . <<< "$removed") key(s) from memory notes, each now reading <secret removed $day>. They were stored in plain text, so rotate each one; the list, by note, line and label, is in $STATE/rotate:"
+    printf '%s\n' "$removed"
+  fi
+  if [ -n "$left" ]; then
+    echo "gitleaks flagged $(grep -c . <<< "$left") key(s) it could not place on one line (a key spread over several lines, or a value it decoded), so take each out of its note by hand:"
+    printf '%s\n' "$left"
+    return 1
+  fi
   echo "If this Mac's backup already holds them, rebuild its history next: claude-sync memory-backup-rebuild"
 }
 
@@ -552,6 +568,18 @@ rebuild_locked(){
   fi
   g read-tree --empty && g add -A -- "$PATHSPEC" "$NOT_DSSTORE" 2>"$STATE/add.err" \
     || { g read-tree HEAD 2>/dev/null; echo "git could not stage the notes, so nothing was rebuilt: $(head -c 200 "$STATE/add.err")" >&2; return 1; }
+  # A note the backup holds that is not on disk would be lost for good by a history it is not in.
+  # git ls-tree refuses this pathspec's glob magic, so the index of the notes on disk is compared
+  # with HEAD instead: a path HEAD has and the index lacks reads as deleted.
+  if ! out="$(g diff --cached --name-only --diff-filter=D HEAD -- "$PATHSPEC" 2>&1)"; then
+    g read-tree HEAD 2>/dev/null
+    echo "git could not compare the notes on disk with the backup, so nothing was rebuilt: $(one_line "${out:0:300}")" >&2; return 1
+  fi
+  if [ -n "$out" ]; then
+    g read-tree HEAD 2>/dev/null
+    echo "the backup holds $(grep -c . <<< "$out") note(s) that are not on disk (first: $(head -n 1 <<< "$out")), and a rebuilt history would lose them. Bring them back with claude-sync memory-restore $url, or let a pass record them as deleted with claude-sync memory-backup, then rebuild" >&2
+    return 1
+  fi
   out="$(scan_staged 2>&1)"; rc=$?
   if [ "$rc" -ne 0 ]; then
     g read-tree HEAD 2>/dev/null
@@ -565,8 +593,12 @@ rebuild_locked(){
   fi
   [ -n "$commit" ] || { g read-tree HEAD 2>/dev/null; echo "git could not make the commit, so nothing was rebuilt" >&2; return 1; }
   if ! out="$(bounded_push --force-with-lease="main:$remote_main" origin "$commit:refs/heads/main")"; then
-    g read-tree HEAD 2>/dev/null
-    echo "the push of the rebuilt history was refused, so the repository is as it was: ${out:0:300}" >&2; return 1
+    # A push stopped at its time limit can still have landed, and this Mac must then follow it.
+    refs="$(GIT_TERMINAL_PROMPT=0 git ls-remote "$url" refs/heads/main 2>/dev/null)"
+    if [ "${refs%%[[:space:]]*}" != "$commit" ]; then
+      g read-tree HEAD 2>/dev/null
+      echo "the push of the rebuilt history failed, and the repository's main is not the rebuilt commit, so it is as it was: ${out:0:300}" >&2; return 1
+    fi
   fi
   g update-ref HEAD "$commit" && g update-ref "$PUSHED_REF" "$commit"
   # The old history's objects stay on disk until nothing names them and they are pruned.
