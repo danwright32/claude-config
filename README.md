@@ -2024,6 +2024,26 @@ bundle budget, which cannot avoid one. The thresholds were measured against the 
 its last 40 real pushes, and each hook's header records the numbers and the cases it deliberately
 does not catch.
 
+A push is judged the same wherever in its repository it is typed (#4050). Every push hook that
+takes the folder the push runs in stands at the top of the repository before it reads a path:
+git reads a pathspec, lists a tree and archives one relative to the folder it runs in, so a
+reading taken in a subfolder judges that folder alone, or nothing, with nothing said. The paths a
+`git add` names
+are still read in the folder the command runs in, which is where they are written from, through
+`ps_pending_files_in`; a hook that cannot enter that folder refuses the push or says it skipped,
+since a reading that did not happen is not a commit that takes nothing. A hook
+whose subject can sit in a subfolder (the source roots of one package of a repository of several,
+or the build output and `public/` of an app kept below the top) reads that folder as well as the
+top, on purpose and under a name of its own, and refuses when either reading would. Each finding
+is said under the folder its paths are written from. Such a hook names that folder from the top
+through `ps_folder_from_top`, and a folder that cannot be named is never taken for the top: the
+hook refuses, or judges the top and says what it did not read. A hook that cannot find the top of
+the repository, or cannot enter it, refuses the push or says it judged nothing, and never passes
+it with nothing said. A build below the top has a bundle record of its own, so two builds in one
+repository are never judged against each other's total. `test-push-hooks-read-from-top.sh` fails
+when a push hook reads a path before it stands at the top, or exits quietly where it asks for the
+top, and its header says what it cannot see.
+
 <table>
 <thead>
 <tr><th>Hook</th><th>What fails a push</th><th>Escape hatch, one command only, explained first</th></tr>
@@ -15027,9 +15047,25 @@ each coming back on its own, and one pressed ahead of an unfinished step comes b
 for the steps before it; when the turn that prompt started ends with no answer, Done comes back with
 a toast, and so it does when that prompt starts no turn at all (dropped from the queue by Esc, or
 refused by a prompt hook) once no main turn has run for two minutes (#734). Unfinished steps are
-kept per project (the repository root, the main checkout's for a worktree) in the mod's store and
-held at the next session start there until Claude re-checks them, a step held under both the root
-and a pre-#708 worktree key listed once; a reload mid session keeps the live card. Each step
+kept in the mod's store under the session whose card holds them (`held:<session id>`, naming its
+project: the repository root, the main checkout's for a worktree), written by that session alone
+(#4593). Once the session registry reads that session as closed (ended, or silent past five
+minutes), its steps are held at the next session start in the project until Claude re-checks them,
+and its record is removed only after the new session's record holds them; a step kept under the
+project's own key from before is carried the same way, less any step a session still open pinned.
+A step belongs to the one open session whose card holds it: the steps tool refuses a step another
+open session's card holds, naming that session, and of two sessions pinning one step at the same
+moment the later is refused once both records are written; the turn end asks for no card for a step
+the reply hands to another session or names by its title at its link (or its link with its value);
+a carried card loses a step another open session has since pinned, while a card only carried and
+not yet checked holds nothing, so the first session to pin a step keeps it. After a /clear or
+a /resume the record moves to the session's new id once the command has run (or at the next
+turn), and a record marked moving at that session end is left to its process for ten minutes. A
+registry that cannot list its folder is read as unread, never as every session closed.
+`$.manualSteps.owners` answers which open session holds
+each step, read through mod-kit's `hooks/stepowner.ts`, which `tools/check-step-owner.py` requires
+of every mod that asks a session to pin a step. A step held under both the root and a pre-#708
+worktree key is listed once; a reload mid session keeps the live card. Each step
 records the session that pinned it (`pinnedBy`, #3770), in the store too: pinned again by a later
 session after its check it keeps the session it had, and one kept before this was recorded is
 marked "an earlier session" by the session that carries it in. Another mod adds
@@ -15042,7 +15078,9 @@ added to a held card stays held with it, and the answer says which hold it is by
 one, `away` for a card this session pinned while Dan was away or asleep, each with a reason in
 words of its own. The card records the second as a mark set by the steps tool's call alone and
 never kept in the store, so the next session starts with the steps unchecked. The kept steps are
-one store entry for the folder, which every session started there writes, so a change writes it
+one store entry per session (`held:<session id>`), written by that session alone, and taken over by
+the next session in the project only once the session that wrote it has closed (#4593); a session
+whose id cannot be read keeps its steps under the project's key instead. A change writes the entry
 only when it alters what is kept (#3817): a step for this session alone added or taken back
 writes nothing, and a pin through the steps tool always writes. Such a step taken back from a
 held card leaves it outright. When
