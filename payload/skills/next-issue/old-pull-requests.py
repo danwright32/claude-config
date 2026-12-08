@@ -443,7 +443,7 @@ def sound_row(r):
 def kept(repo, folder=None):
     """The list kept for a repository, or None when there is none that can be read whole."""
     try:
-        with open(list_path(repo, folder)) as f:
+        with open(list_path(repo, folder), encoding="utf-8", errors="replace") as f:
             d = json.load(f)
     except (OSError, ValueError):
         return None
@@ -464,7 +464,7 @@ def write_kept(data, folder=None):
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         tmp = f"{path}.{os.getpid()}"
-        with open(tmp, "w") as f:
+        with open(tmp, "w", encoding="utf-8", errors="replace") as f:
             json.dump(data, f)
         os.replace(tmp, path)
     except OSError as e:
@@ -812,7 +812,7 @@ def cmd_count(argv):
                 pass
         else:
             tmp = f"{o['alert']}.{os.getpid()}"
-            with open(tmp, "w") as f:
+            with open(tmp, "w", encoding="utf-8", errors="replace") as f:
                 f.write(text)
             os.replace(tmp, o["alert"])
     return 2 if failed else 0

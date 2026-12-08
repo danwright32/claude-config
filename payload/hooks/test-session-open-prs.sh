@@ -197,8 +197,18 @@ opened 'GH_TOKEN=`gh auth token -u dan-a` /opt/homebrew/bin/gh pr create --fill'
 opened "GH_TOKEN='a b' GH_HOST=\"github.com\" gh pr create --fill" 37
 bash_call 'echo "$(gh auth token -u dan-a | wc -c) then gh pr create"; gh pr view 38 --repo o/w --json url --jq .url' "5 then gh pr create
 https://github.com/o/w/pull/38"
+opened "bash -c 'gh pr create --fill'" 51
+opened 'gh -R o/w pr create --fill' 52
+opened 'noglob gh pr create --fill' 53
+bash_call "# gh pr create
+gh pr view 54 --repo o/w --json url --jq .url" "https://github.com/o/w/pull/54"
+bash_call "cat <<'EOF' > /tmp/next.md
+gh pr create
+EOF
+gh pr view 55 --repo o/w --json url --jq .url" "https://github.com/o/w/pull/55"
 listing o/w "$(pr 31 OPEN dan-a)" "$(pr 32 OPEN dan-a)" "$(pr 33 OPEN dan-a)" "$(pr 34 OPEN dan-a)" "$(pr 35 OPEN dan-a)" \
-  "$(pr 36 OPEN dan-a)" "$(pr 37 OPEN dan-a)" "$(pr 38 OPEN dan-a)"
+  "$(pr 36 OPEN dan-a)" "$(pr 37 OPEN dan-a)" "$(pr 38 OPEN dan-a)" "$(pr 51 OPEN dan-a)" "$(pr 52 OPEN dan-a)" \
+  "$(pr 53 OPEN dan-a)" "$(pr 54 OPEN dan-a)" "$(pr 55 OPEN dan-a)"
 fire
 has "create: a token from an unquoted command substitution" "o/w#31 (" "$out"
 has "create: after cd, with a second variable, and --fill" "o/w#32 (" "$out"
@@ -208,6 +218,26 @@ has "create: through rtk" "o/w#35 (" "$out"
 has "create: a token in backticks, and gh by its path" "o/w#36 (" "$out"
 has "create: values in quotes" "o/w#37 (" "$out"
 lacks "create: the words in a string, beside a view, open nothing" "o/w#38" "$out"
+has "create: in a string handed to a shell" "o/w#51 (" "$out"
+has "create: with gh's own flag before the subcommand" "o/w#52 (" "$out"
+has "create: behind a zsh precommand word" "o/w#53 (" "$out"
+lacks "create: the words in a comment, beside a view, open nothing" "o/w#54" "$out"
+lacks "create: the words in a heredoc's body, beside a view, open nothing" "o/w#55" "$out"
+
+# ==== a reader that cannot be loaded is said, and the command is read again once it can be ====
+# lib/session-open-prs.py run from a folder without lib/shell-words.py beside it.
+mkdir -p "$S/alone"; cp "$DIR/lib/session-open-prs.py" "$S/alone/"
+T="$S/t6.jsonl"; : > "$T"
+created o/w 61
+listing o/w "$(pr 61 OPEN dan-a)"
+lone(){ out="$(env OLD_PRS_GH="$S/gh-run" FAKE_GH_DIR="$G" python3 "$1/session-open-prs.py" --transcript "$T" --session s6 \
+  --state-dir "$S/claude/state/session-open-prs" --helper "$HELPER" 2>"$S/err")"; code=$?; }
+lone "$S/alone"
+same "no reader: the check exits 0" 0 "$code"
+has "no reader: it says it could not read whether a command opened a pull request" "could not read whether this session's commands opened a pull request" "$out"
+has "no reader: naming what could not be loaded" "shell-words.py could not be loaded" "$out"
+lone "$DIR/lib"
+has "no reader: once the reader is there, the command left unread is read and told" "o/w#61 (Change 61)" "$out"
 
 # ==== it is wired as a Stop hook ====
 . "$DIR/lib/settings-file.sh"
