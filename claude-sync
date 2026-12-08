@@ -45,6 +45,8 @@
 #   claude-sync memory-backup     # one backup pass; the launch agent runs this every 5 minutes
 #   claude-sync memory-restore <url>       # bring the memory notes back on a new Mac
 #   claude-sync memory-drill      # check the private repository holds every note; a launch agent checks daily and drills once 6 days have passed since one passed
+#   claude-sync memory-secrets-sweep [--strip]  # list the keys in the memory notes by note and line; --strip replaces each and lists it for rotating
+#   claude-sync memory-backup-rebuild  # restart the backup repository's history from the notes on disk, once no note holds a key
 #   claude-sync help
 #
 # Env overrides (mainly for tests): CLAUDE_HOME, SYNC_REPO, SYNC_NO_GIT=1,
@@ -19725,6 +19727,8 @@ case "$cmd" in
   memory-drill-due) memory_backup_tool drill-if-due ;;   # what com.claudesync.memory-drill runs daily
   memory-backup-setup) memory_backup_tool setup "${2:-}" ;;
   memory-restore) memory_backup_tool restore "${2:-}" ;;
+  memory-secrets-sweep) memory_backup_tool sweep "${2:-}" ;;
+  memory-backup-rebuild) memory_backup_tool rebuild ;;
   # Not locked: it removes copies beside the config that nothing else reads or writes, and the one
   # thing it must never do is queue behind a long send while somebody waits to reclaim disk.
   clean-backups) do_clean_backups ;;

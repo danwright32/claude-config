@@ -12,12 +12,19 @@
 #   memory-backup.sh drill-if-due              the drill, when none has passed in 6 days
 #   memory-backup.sh stuck-records             the records `claude-sync stuck` prints
 #   memory-backup.sh status                    one line for `claude-sync status`
+#   memory-backup.sh sweep [--strip]           list the keys in the notes on disk; --strip removes them
+#   memory-backup.sh rebuild                   restart the repository's history from the notes on disk
 #
 # What callers can rely on:
 # - Only files under projects/<key>/memory/ are ever staged. The session transcripts beside them
 #   hold customer data and are outside every pathspec this script uses.
-# - Nothing is committed that the secrets scanner has not passed. A note it flags is held back and
-#   named in a record; the other notes still go. With no scanner, nothing is committed.
+# - Nothing is committed that the secrets scanner and the key check in memory_secrets.py beside
+#   this file have not both passed. A note either flags is held back and named in a record; the
+#   other notes still go. With no scanner, nothing is committed.
+# - No mode prints a key's value: the sweep, the records and every message name a note, a line and
+#   the label beside the key.
+# - rebuild pushes only over the commit this Mac last pushed, and only once no note on disk holds a
+#   key.
 # - No pass commits a tree with every note gone while the repository holds some.
 # - setup and restore never overwrite a note already on disk, and both bring back every note the
 #   repository holds that this Mac lacks. Both refuse a folder at the checkout path that is not a
@@ -30,6 +37,7 @@
 #   last-run   <when> TAB <passed|held|failed> TAB <reason or -> TAB <failed in a row> TAB <first of them or ->
 #   last-ok    <when the repository was last confirmed to hold every staged note>
 #   held       the notes held back for a key, one path per line (absent when none)
+#   rotate     keys a strip removed, as note:line: label, one per line (deleted once rotated)
 #   set-up     <when this Mac was set up>
 #   drill      <when> TAB <passed|failed|unreachable> TAB <reason or ->
 #   drill-ok   <when a drill last passed>
@@ -40,6 +48,7 @@ PROJECTS="$CLAUDE_HOME/projects"
 CHECKOUT="${MEMORY_BACKUP_CHECKOUT:-$HOME/.claude-memory-backup}"
 STATE="${MEMORY_BACKUP_STATE:-$CLAUDE_HOME/state/memory-backup}"
 SCANNER="${MEMORY_BACKUP_SCANNER:-gitleaks}"
+SECRETS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/memory_secrets.py"
 PATHSPEC=':(glob)*/memory/**'
 NOT_DSSTORE=':(exclude,glob)**/.DS_Store'
 PUSHED_REF="refs/memory-backup/pushed"
@@ -114,7 +123,7 @@ with_lock(){
 bounded_push(){
   GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o BatchMode=yes}" \
     perl -e 'alarm shift; exec @ARGV' "$PUSH_LIMIT" \
-    git --git-dir="$CHECKOUT" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 push -q origin HEAD:main 2>&1
+    git --git-dir="$CHECKOUT" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 push -q "$@" 2>&1
 }
 
 # Scans every staged path that still exists, whatever kind of change brought it (a link that became
@@ -148,12 +157,20 @@ for item in json.load(open(sys.argv[1])) or []:
 ' "$report" "$tmp/tree" | sort -u > "$tmp/flagged"; then
     echo "the secrets scanner wrote a report that could not be read" >&2; rm -rf "$tmp"; return 2
   fi
-  cat "$tmp/flagged"
-  if [ "$rc" -eq 1 ]; then
-    [ -s "$tmp/flagged" ] || { echo "the secrets scanner flagged something it did not name" >&2; rm -rf "$tmp"; return 2; }
-    rm -rf "$tmp"; return 1
+  if [ "$rc" -eq 1 ] && [ ! -s "$tmp/flagged" ]; then
+    echo "the secrets scanner flagged something it did not name" >&2; rm -rf "$tmp"; return 2
   fi
-  rm -rf "$tmp"; return 0
+  # gitleaks needs a word such as key beside a value; this catches one labeled any other way.
+  python3 -I "$SECRETS" scan "$tmp/tree" > "$tmp/lone" 2>"$tmp/lone.err"
+  case $? in
+    0) ;;
+    1) rc=1 ;;
+    *) echo "the key check failed: $(head -c 300 "$tmp/lone.err")" >&2; rm -rf "$tmp"; return 2 ;;
+  esac
+  sort -u "$tmp/flagged" "$tmp/lone"
+  rm -rf "$tmp"
+  [ "$rc" -eq 1 ] && return 1
+  return 0
 }
 
 do_backup(){
@@ -207,7 +224,7 @@ backup_pass(){
     fi
   fi
   if g rev-parse -q --verify HEAD >/dev/null && [ "$(g rev-parse HEAD)" != "$(g rev-parse -q --verify "$PUSHED_REF" 2>/dev/null)" ]; then
-    if ! out="$(bounded_push)"; then
+    if ! out="$(bounded_push origin HEAD:main)"; then
       record_run failed "the push to the private repository failed: ${out:0:300}"; return 1
     fi
     g update-ref "$PUSHED_REF" HEAD
@@ -427,7 +444,10 @@ do_stuck_records(){
   fi
   if [ -s "$STATE/held" ]; then
     held="$(tr '\n' ' ' < "$STATE/held" | sed 's/ $//')"
-    printf 'memory-backup-key-held\t%s\t-\t%s\n' "$(grep -c . "$STATE/held")" "the memory backup is holding back note(s) that look like they hold a password or key, so they are not backed up: $held. Take the secret out of each note (it belongs in 1Password), and the next backup within 5 minutes sends it."
+    printf 'memory-backup-key-held\t%s\t-\t%s\n' "$(grep -c . "$STATE/held")" "the memory backup is holding back note(s) that look like they hold a password or key, so they are not backed up: $held. Take the secret out of each note (it belongs in 1Password), or let claude-sync memory-secrets-sweep --strip replace it, and the next backup within 5 minutes sends it."
+  fi
+  if [ -s "$STATE/rotate" ]; then
+    printf 'memory-backup-rotate\t%s\t-\t%s\n' "$(grep -c . "$STATE/rotate")" "key(s) were removed from memory notes where they sat in plain text, so each should be rotated. The list, by note, line and label, is in $STATE/rotate; delete that file once every key on it is rotated."
   fi
   [ -f "$STATE/last-run" ] && IFS=$'\t' read -r when outcome reason count first < "$STATE/last-run" || true
   if [ "${outcome:-}" = failed ] && is_number "${count:-}" && [ "$count" -ge "$FAIL_AFTER" ]; then
@@ -453,6 +473,84 @@ do_stuck_records(){
   return 0
 }
 
+today(){ local t; t="$(now)"; date -d "@$t" +%F 2>/dev/null || date -r "$t" +%F; }
+
+sweep_strip_locked(){
+  local day out rc n
+  day="$(today)" || { echo "could not read today's date" >&2; return 2; }
+  mkdir -p "$STATE" || return 2
+  out="$(python3 -I "$SECRETS" strip "$PROJECTS" "$day" --projects 2>&1)"; rc=$?
+  if [ "$rc" -ne 0 ]; then echo "the strip failed, so some notes may still hold a key: $out" >&2; return 2; fi
+  if [ -z "$out" ]; then echo "No memory note on this Mac holds a key."; return 0; fi
+  { cat "$STATE/rotate" 2>/dev/null; printf '%s\n' "$out"; } | sort -u > "$STATE/rotate.new" && mv "$STATE/rotate.new" "$STATE/rotate"
+  n="$(grep -c . <<< "$out")"
+  echo "Removed $n key(s) from memory notes, each now reading <secret removed $day>. They were stored in plain text, so rotate each one; the list, by note, line and label, is in $STATE/rotate:"
+  printf '%s\n' "$out"
+  echo "If this Mac's backup already holds them, rebuild its history next: claude-sync memory-backup-rebuild"
+}
+
+# Lists, by note, line and label, every key the key check finds in the memory notes on disk; with
+# --strip replaces each with a dated placeholder and adds it to the rotate record. Never prints a
+# value, and never opens a session transcript.
+do_sweep(){   # [--strip]
+  case "${1:-}" in
+    '')      python3 -I "$SECRETS" report "$PROJECTS" --projects ;;
+    --strip) with_lock sweep_strip_locked ;;
+    *) echo "usage: memory-backup.sh sweep [--strip]" >&2; return 2 ;;
+  esac
+}
+
+# Replaces the backup repository's history with one commit of the notes on disk, so no earlier
+# commit it holds still reaches a key. Refuses while a note on disk holds one, and when the
+# repository's main is not the commit this Mac last pushed, since then something else wrote to it.
+rebuild_locked(){
+  local url refs remote_main pushed out rc tree commit n
+  is_set_up || { echo "the memory backup is not set up on this Mac, so there is no history to rebuild" >&2; return 1; }
+  out="$(python3 -I "$SECRETS" report "$PROJECTS" --projects 2>&1)"; rc=$?
+  if [ "$rc" -eq 1 ]; then
+    echo "a memory note on this Mac still holds a key ($(one_line "$out")), so a rebuilt history would hold it again. Run claude-sync memory-secrets-sweep --strip first" >&2; return 1
+  elif [ "$rc" -ne 0 ]; then
+    echo "the key check failed, so nothing was rebuilt: $(one_line "$out")" >&2; return 1
+  fi
+  url="$(git --git-dir="$CHECKOUT" remote get-url origin 2>/dev/null)"
+  if ! refs="$(GIT_TERMINAL_PROMPT=0 git ls-remote "$url" refs/heads/main 2>&1)"; then
+    echo "could not reach $url, so nothing was rebuilt: $(one_line "${refs:0:300}")" >&2; return 1
+  fi
+  remote_main="${refs%%[[:space:]]*}"
+  pushed="$(g rev-parse -q --verify "$PUSHED_REF" 2>/dev/null)"
+  if [ -n "$remote_main" ] && [ "$remote_main" != "$pushed" ]; then
+    echo "the backup repository's main is ${remote_main:0:12}, not ${pushed:0:12}, the commit this Mac last pushed, so something else wrote to it. Nothing was rebuilt; see what is there first" >&2; return 1
+  fi
+  g read-tree --empty && g add -A -- "$PATHSPEC" "$NOT_DSSTORE" 2>"$STATE/add.err" \
+    || { g read-tree HEAD 2>/dev/null; echo "git could not stage the notes, so nothing was rebuilt: $(head -c 200 "$STATE/add.err")" >&2; return 1; }
+  out="$(scan_staged 2>&1)"; rc=$?
+  if [ "$rc" -ne 0 ]; then
+    g read-tree HEAD 2>/dev/null
+    echo "the scan of the notes to rebuild from did not pass, so nothing was rebuilt: $(one_line "${out:0:300}")" >&2; return 1
+  fi
+  tree="$(g write-tree)" || { g read-tree HEAD 2>/dev/null; echo "git could not write the tree, so nothing was rebuilt" >&2; return 1; }
+  if g config user.email >/dev/null 2>&1; then
+    commit="$(g commit-tree "$tree" -m "Back up memory notes, history rebuilt without keys")"
+  else
+    commit="$(g -c user.name="Memory backup" -c user.email="memory-backup@localhost" commit-tree "$tree" -m "Back up memory notes, history rebuilt without keys")"
+  fi
+  [ -n "$commit" ] || { g read-tree HEAD 2>/dev/null; echo "git could not make the commit, so nothing was rebuilt" >&2; return 1; }
+  if ! out="$(bounded_push --force-with-lease="main:$remote_main" origin "$commit:refs/heads/main")"; then
+    g read-tree HEAD 2>/dev/null
+    echo "the push of the rebuilt history was refused, so the repository is as it was: ${out:0:300}" >&2; return 1
+  fi
+  g update-ref HEAD "$commit" && g update-ref "$PUSHED_REF" "$commit"
+  # The old history's objects stay on disk until nothing names them and they are pruned.
+  g for-each-ref --format='%(refname)' refs/remotes refs/original | while IFS= read -r r; do g update-ref -d "$r"; done
+  g reflog expire --expire=now --all && g gc -q --prune=now \
+    || echo "the history was rebuilt, but git could not prune the old one from $CHECKOUT, so its objects are still on this Mac" >&2
+  rm -f "$STATE/held"
+  write_record last-ok "$(now)"
+  record_run passed
+  n="$(g ls-tree -r --name-only HEAD | grep -c .)"
+  echo "Rebuilt the backup at $url as one commit of the $n notes on this Mac, so no commit it holds reaches a removed key. GitHub can keep an old commit for a while where nothing links to it, so rotate the keys listed in $STATE/rotate either way."
+}
+
 do_status(){
   if ! is_set_up; then echo "memory backup: not set up, so this Mac's memory notes are backed up nowhere. Set it up with: claude-sync memory-backup-setup <private repository url>"; return 0; fi
   local when outcome reason ok drill
@@ -470,5 +568,7 @@ case "${1:-}" in
   drill-if-due)  do_drill_if_due ;;
   stuck-records) do_stuck_records ;;
   status)        do_status ;;
-  *) echo "usage: memory-backup.sh setup <url> | backup | restore <url> | drill | drill-if-due | stuck-records | status" >&2; exit 2 ;;
+  sweep)         do_sweep "${2:-}" ;;
+  rebuild)       with_lock rebuild_locked ;;
+  *) echo "usage: memory-backup.sh setup <url> | backup | restore <url> | drill | drill-if-due | stuck-records | status | sweep [--strip] | rebuild" >&2; exit 2 ;;
 esac

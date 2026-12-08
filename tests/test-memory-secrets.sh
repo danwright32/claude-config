@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# tools/memory_secrets.py: the check the memory backup runs beside gitleaks for a key written in a
+# note without a word gitleaks looks for. A long random value is a key when the label nearest
+# before it on its line is a secret word, and passes when that label names an id, a hash or a
+# public value, or when it has no label at all. Every case below is a shape measured in real notes
+# on 2026-12-08. The values are made when the suite runs, so no key shaped text is in the file.
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+TOOL="$HERE/../tools/memory_secrets.py"
+PAY="$HERE/../payload/hooks"
+. "$PAY/lib/suite-deadline.sh" || {
+  echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+suite_deadline_arm || exit $?
+
+pass=0; fail=0
+check(){ local name="$1"; shift; if "$@"; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $name"; fi; }
+has(){ grep -qF -- "$2" <<< "$1"; }
+lacks(){ ! grep -qF -- "$2" <<< "$1"; }
+
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/memory-secrets.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+WORK="$(cd "$WORK" && pwd -P)"
+
+# hex N word: N lowercase hex characters derived from word. mixed N word: N letters and digits in
+# both cases, derived from word.
+hex(){ python3 -I -c 'import hashlib,sys; print((hashlib.sha256(sys.argv[2].encode()).hexdigest()*4)[:int(sys.argv[1])])' "$1" "$2"; }
+mixed(){ python3 -I -c '
+import hashlib, sys
+a = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+d = hashlib.sha512(sys.argv[2].encode()).digest() * 2
+s = "".join(a[b % len(a)] for b in d[:int(sys.argv[1])])
+print("Q7" + s[2:] if not (any(c.isupper() for c in s) and any(c.islower() for c in s) and any(c.isdigit() for c in s)) else s)
+' "$1" "$2"; }
+
+T="$WORK/tree"; mkdir -p "$T/-p/memory"
+note(){ printf '%s\n' "$2" > "$T/-p/memory/$1.md"; }
+
+# Secrets: the nearest label before the value is a secret word.
+note shared-token   "Shared token generated this session: \`$(mixed 40 a)\` (must match in the script)"
+note engine-token   "    - engineToken env vars: user added \`$(mixed 36 b)\` and more"
+note api-key-header "The proxy forwards with \`X-API-Key: $(hex 32 c)\` to the endpoint"
+note hardcoded      "Hardcoded: \`$(hex 32 d)\`"
+note old-token      "The old token value \`$(hex 32 e)\` should be considered compromised"
+note pass-param     "Read it from worker/thing.txt (pass \`$(hex 32 f)\`)."
+note password       "password=$(mixed 28 g)"
+# A word calling something else public earlier on the line does not make this value public.
+note public-elsewhere "Checked: the page is still 200 (public). Creds saved at \`worker/creds.txt\` (pass \`$(hex 32 s)\`). More later"
+# Not secrets: an id label is nearer than any secret word, the value is public, or nothing labels it.
+note zone-id        "My CF API token can see the zone (id $(hex 32 h)) but not the rest"
+note namespace      "wrangler kv key get thing --namespace-id $(hex 32 i) --remote"
+note anon-key       "**Publishable (anon) key:** \`$(mixed 46 j)\` safe to embed in front ends"
+note auth-walled    "Reference sheet. Original (auth-walled): \`$(mixed 44 k)\`."
+note account        "Work account \`$(hex 32 l)\`, where the script lives"
+note folder         "**Folder ID:** \`$(mixed 33 m)\`"
+note run-id         "Pipedream run $(mixed 27 n) failed"
+note commit         "now answers version: \"$(hex 40 o)\" and the drift check"
+note unlabeled      "- \`$(mixed 34 p)\` (a test user)"
+note uuid           "originSessionId: $(python3 -I -c 'import uuid; print(uuid.uuid4())')"
+note words          "a very long word like Supercalifragilisticexpialidocious01 or abcdefghijklmnopqrstuvwxyzabcdef"
+note short          "token \`$(mixed 16 q)\`"
+note md5            "the trial script, md5 \`$(hex 32 r)\`"
+
+out="$(python3 -I "$TOOL" scan "$T" 2>&1)"; rc=$?
+check "scan: exits 1 when a note holds a key ($out)" [ "$rc" -eq 1 ]
+for n in shared-token engine-token api-key-header hardcoded old-token pass-param password public-elsewhere; do
+  check "scan: flags $n" has "$out" "-p/memory/$n.md"
+done
+for n in zone-id namespace anon-key auth-walled account folder run-id commit unlabeled uuid words short md5; do
+  check "scan: passes $n" lacks "$out" "-p/memory/$n.md"
+done
+check "scan: prints each flagged note once, as a path inside the tree" [ "$(grep -c . <<< "$out")" -eq 8 ]
+
+# The report names where and why, never the value.
+out="$(python3 -I "$TOOL" report "$T" 2>&1)"
+check "report: names the line and the label ($out)" has "$out" "-p/memory/shared-token.md:1: token"
+check "report: never prints a value" lacks "$out" "$(mixed 40 a)"
+check "report: never prints a value, hex either" lacks "$out" "$(hex 32 c)"
+
+# A clean tree exits 0 and prints nothing.
+C="$WORK/clean"; mkdir -p "$C/-p/memory"; printf 'nothing here\n' > "$C/-p/memory/a.md"
+out="$(python3 -I "$TOOL" scan "$C" 2>&1)"; rc=$?
+check "scan: a clean tree exits 0" [ "$rc" -eq 0 ]
+check "scan: and prints nothing" [ -z "$out" ]
+
+# A tree that cannot be read is a failure, never a pass.
+out="$(python3 -I "$TOOL" scan "$WORK/no-such-tree" 2>&1)"; rc=$?
+check "scan: a missing tree exits 2 ($out)" [ "$rc" -eq 2 ]
+chmod 000 "$C/-p/memory/a.md"
+out="$(python3 -I "$TOOL" scan "$C" 2>&1)"; rc=$?
+chmod 644 "$C/-p/memory/a.md"
+check "scan: an unreadable note exits 2, never passes ($out)" [ "$rc" -eq 2 ]
+
+# strip replaces only the flagged values, in place, and keeps every other byte.
+S="$WORK/strip"; cp -R "$T" "$S"
+before_zone="$(cat "$S/-p/memory/zone-id.md")"
+out="$(python3 -I "$TOOL" strip "$S" 2026-12-08 2>&1)"; rc=$?
+check "strip: exits 0 ($out)" [ "$rc" -eq 0 ]
+check "strip: the value is gone from the note" lacks "$(cat "$S/-p/memory/shared-token.md")" "$(mixed 40 a)"
+check "strip: a placeholder says what was there and when" [ "$(cat "$S/-p/memory/shared-token.md")" = "Shared token generated this session: \`<secret removed 2026-12-08>\` (must match in the script)" ]
+check "strip: a note it passes is left byte for byte" [ "$(cat "$S/-p/memory/zone-id.md")" = "$before_zone" ]
+check "strip: prints what it removed, by line and label, without the value" has "$out" "-p/memory/api-key-header.md:1: x-api-key"
+check "strip: and never the value" lacks "$out" "$(hex 32 c)"
+out="$(python3 -I "$TOOL" scan "$S" 2>&1)"; rc=$?
+check "strip: the tree it leaves scans clean ($out)" [ "$rc" -eq 0 ]
+
+printf 'SUITE-RESULT passed=%d failed=%d\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]
