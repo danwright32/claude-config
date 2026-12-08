@@ -988,6 +988,9 @@ for reference; L6 was reviewed and deliberately not adopted.
   reports matched "digits and separators", so it turned every 2026-08-11 into [phone] and
   stripped the slot time out of exactly the booking errors it was built to surface)
   SHORT: A filter identifying data by its SHAPE must be tested against what it must PRESERVE, not only what it must catch; an over match reads as it working.
+- **L899. A redaction that finds a secret by the label beside it removes only that copy: once a
+  value is known to be secret, remove it by value everywhere.** (claude-config#4698, 2026-12-08)
+  CHECK: danwright32/claude-config:tests/test-memory-secrets.sh (partial)
 - **L107. A number measured to justify a design decision must be produced by the code's own
   predicate, never by a query written beside it, because an ad-hoc reimplementation is a second
   definition that drifts silently and in the direction that flatters the argument being made.**
