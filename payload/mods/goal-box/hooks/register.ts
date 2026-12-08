@@ -13,7 +13,8 @@ import { HOLD_MAX_MS, whileHeld } from './mod-kit/held.ts'
 import { transcriptPlaces } from './mod-kit/projects.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { BOX_KINDS, INFLIGHT_KINDS, inflightHolds, type InflightFacts, type Reading } from './mod-kit/inflight.ts'
-import { CARRIED_RETRIES, CHECK_CARRIED, CLOSE_HEADING, CLOSE_TITLE, HELD_AWAY, LIST_CUT, NO_BOX, PROCESS_LIST, PROCESS_LOOK, PROCESS_TIMEOUT_MS, QUIET_MS, awayReason, carriedReason, checkUnfinished, closeStep, heldKind, leftBehindBy, leftBehindReason, processHolds, type HeldKind, type ProcessReading } from './close.ts'
+import type { Holder } from './mod-kit/stepowner.ts'
+import { CARRIED_RETRIES, CHECK_CARRIED, CLOSE_HEADING, CLOSE_TITLE, HELD_AWAY, LIST_CUT, NO_BOX, PROCESS_LIST, PROCESS_LOOK, PROCESS_TIMEOUT_MS, QUIET_MS, awayReason, carriedElsewhere, carriedReason, checkUnfinished, closeStep, heldKind, leftBehindBy, leftBehindReason, processHolds, type HeldKind, type ProcessReading } from './close.ts'
 
 // The Goal accomplished box (claude-config#1563). Two ways a session's work ends, one box for both:
 //
@@ -1269,7 +1270,20 @@ const bumpSeq = async ($: EngineInterface): Promise<void> => {
 
 // Manual steps' noun, as its contract has it; the engine needs it called in place each time.
 type NounCall = (input: unknown) => Promise<unknown>
-type WithSteps = { manualSteps: { add: NounCall; withdraw: NounCall } }
+type WithSteps = { manualSteps: { add: NounCall; withdraw: NounCall; owners: NounCall } }
+
+// #4593: the reason to write when every carried step is another open session's (close.ts), or
+// undefined to ask as before. Unread, the record changes nothing, and the debug log says why.
+const carriedTheirs = async ($: EngineInterface): Promise<string | undefined> => {
+  try {
+    const card: unknown = (await $.state.get(stepsCardRef as never)).value
+    const owners = (await ($ as unknown as WithSteps).manualSteps.owners({})) as { holders?: Holder[] } | null
+    return carriedElsewhere(card, Array.isArray(owners?.holders) ? owners.holders : [])
+  } catch (err) {
+    debug($, `which session's card holds each carried step could not be read, so the session is asked about them all (${errorText(err, MOD)})`)
+    return undefined
+  }
+}
 
 /**
  * What was seen and decided nothing, written beside the reasons whether the card went up or not:
@@ -1409,6 +1423,9 @@ const closeCheck = async ($: EngineInterface, seq: number, end: object, tries = 
   // Pinned by this session while Dan was away or asleep: its steps are checked, and the card waits
   // for him.
   if (held === HELD_AWAY) return writeReasons($, false, [awayReason()], seen)
+  // #4593: carried steps another open session's card holds are that session's to pin.
+  const theirs = await carriedTheirs($)
+  if (theirs) return writeReasons($, false, [theirs], seen)
   const asked = await askToCheckCarried($, end, prompts)
   if (typeof asked === 'string') return writeReasons($, false, [asked], seen)
   // The prompt could not be sent. A session that stays idle has no next turn end to try it at, so

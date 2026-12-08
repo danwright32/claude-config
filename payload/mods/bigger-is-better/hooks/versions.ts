@@ -11,7 +11,7 @@
 // them throwing where the store answers in another shape, never reading it as a write that landed.
 
 import type { EngineInterface } from 'claude-code'
-import { isFields } from './offer-format-3.ts'
+import { isFields } from './offer-format-4.ts'
 import { TooOld } from './records.ts'
 
 /** The first Claude Code whose store answers a read with a version and takes a condition on a write. */

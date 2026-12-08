@@ -2066,6 +2066,26 @@ bundle budget, which cannot avoid one. The thresholds were measured against the 
 its last 40 real pushes, and each hook's header records the numbers and the cases it deliberately
 does not catch.
 
+A push is judged the same wherever in its repository it is typed (#4050). Every push hook that
+takes the folder the push runs in stands at the top of the repository before it reads a path:
+git reads a pathspec, lists a tree and archives one relative to the folder it runs in, so a
+reading taken in a subfolder judges that folder alone, or nothing, with nothing said. The paths a
+`git add` names
+are still read in the folder the command runs in, which is where they are written from, through
+`ps_pending_files_in`; a hook that cannot enter that folder refuses the push or says it skipped,
+since a reading that did not happen is not a commit that takes nothing. A hook
+whose subject can sit in a subfolder (the source roots of one package of a repository of several,
+or the build output and `public/` of an app kept below the top) reads that folder as well as the
+top, on purpose and under a name of its own, and refuses when either reading would. Each finding
+is said under the folder its paths are written from. Such a hook names that folder from the top
+through `ps_folder_from_top`, and a folder that cannot be named is never taken for the top: the
+hook refuses, or judges the top and says what it did not read. A hook that cannot find the top of
+the repository, or cannot enter it, refuses the push or says it judged nothing, and never passes
+it with nothing said. A build below the top has a bundle record of its own, so two builds in one
+repository are never judged against each other's total. `test-push-hooks-read-from-top.sh` fails
+when a push hook reads a path before it stands at the top, or exits quietly where it asks for the
+top, and its header says what it cannot see.
+
 <table>
 <thead>
 <tr><th>Hook</th><th>What fails a push</th><th>Escape hatch, one command only, explained first</th></tr>
@@ -4859,10 +4879,10 @@ the shell expands first (`$X --dry-run`), is read as an opening, the reading tha
 What it cannot read it refuses as RECORD NOT READ, never as one of the two cases: a payload naming
 no transcript or carrying no id for the call, an opening whose payload names no folder (an empty
 one or none, which would otherwise be judged in the folder the hook's own process stands in), a
-transcript that cannot be opened, that does not
-hold the call being judged (an empty file, or another session's record; a subagent's call is
-looked for in the agent's own record beside it, and a call not yet written is waited for, about a
-second and a half), or that holds a declared review on a line that will not parse, an agent not
+payload carrying no session id, a transcript that cannot be opened, that is not named for the
+session the payload gives (`<session id>.jsonl`), that holds no line carrying that session's id
+(an empty file, or another session's record under this one's name), or that holds a declared
+review on a line that will not parse, an agent not
 yet reported whose brief has a line that begins with the label and names no one branch (words
 after the branch, a placeholder in angle brackets or the word branch in round or square ones, a
 link, two names joined by a comma behind a bracket, the label in capitals with no colon), a launch
@@ -4878,6 +4898,18 @@ is refused by it too. STILL RUNNING and FINDINGS UNREAD say what to do next in t
 words; RECORD NOT READ says what could not be read, and the next step where there is one. There
 is no override: an agent that will never report, because the session was restarted under it, is
 ended with a `TaskStop` naming its agent id, read from the answer as above.
+
+The record is never refused for not holding the `gh pr create` being judged (#4585, #4584).
+Claude Code can write a call to the record after the call's hooks have ended ("When Claude Code
+writes a call to the transcript", below), so the record is tied to the session by its name and by
+a line carrying the session's id, which are there from the session's first line. The call's own
+line is still waited for, about a second and a half (a subagent's in the agent's own record
+beside the session's), because a review agent started in the same message is written with it.
+Where the line has not come by then the review agents are read from the record as it stands and
+the opening passes. The session is told so, and that a review agent started in that same message
+is not in the record either and was not held for, with what to do if it started one. That is
+handed to the session alone and is no notice to Dan: only the session knows whether its message
+started a review agent, and a late line is the usual case for a call that follows a tool result.
 
 A payload that does not hold gh as a word of its own with pr after it leaves at the first test,
 before any library is loaded, which is nearly every command. One that does hold them (`gh pr
@@ -4909,7 +4941,9 @@ Claude Code's words, or the shared reader's with this guard's next step after th
 only in the second case.
 
 What it does not see: a reviewer dispatched without the line, a reviewer a subagent dispatched
-(its call is in the subagent's transcript), findings that were shown and not fixed, and the
+(its call is in the subagent's transcript), a reviewer started in the same message as the
+opening where Claude Code had not written that message to the record when the wait ran out (the
+session is told each time, as above), findings that were shown and not fixed, and the
 session's own reading of the diff, which has no running state. Nor an opening the shared reader `ps_is_gh_pr_create` does not
 read as one, which no gate that reads an opening sees: gh or one of its words held in a variable
 or made by a command substitution, a backslash inside the word gh, `gh api` or curl writing to the
@@ -5056,6 +5090,70 @@ The lessons review's state at a
 past opening is recorded nowhere and is not counted from records. What the guard itself refused
 once installed is counted from its ledger, by case and for both halves, and a Mac with no ledger
 is said to have none (`--ledger` names another file). Tests: `tools/test-review-before-pr-count.sh`.
+
+#### When Claude Code writes a call to the transcript (#4585)
+
+A hook is handed the session's id (`session_id`), the path of the session's transcript
+(`transcript_path`) and the id of the call it is judging (`tool_use_id`). Claude Code writes that
+call to the transcript on its own time, and no hook can count on finding it there. Measured on
+2026-12-07 on the personal MacBook, Claude Code 2.1.337, with a probe hook added to throwaway
+sessions through `--settings` (23 calls; the probe logged when it started and ended and watched
+the transcript for the call's id every 5 ms):
+
+- When a call's PreToolUse hook started, the transcript held the call in 0 of 23.
+- In the terminal interface (2026-12-07), with a hook holding the call for 2 to 4 seconds (13
+  calls), the line arrived while the hook still ran in 5, between 0.06 and 1.12 seconds after
+  it started, and only once every PreToolUse hook of the call had ended in 8, about 0.12
+  seconds after. All 5 calls that followed a tool result in the same turn were in the second
+  group. So a hook that waits for its own call, however long, does not see it for those.
+- Headless (`claude -p`), the line arrived 0.05 to 0.23 seconds after the hook started, whether
+  or not the hook was still running (4 calls).
+- The size of the transcript file changed nothing: 12.7 MB read the same as 0.5 MB. A session
+  whose live conversation is itself very long was not reproduced.
+- What the response before wrote is there: at the start of a later call's hook, the call before
+  it and its result were in the transcript, 8 of 8. A call made earlier in the same message was
+  not (2 of 2), and arrived with the later call's own line.
+- A subagent's call is handed the session's transcript and the session's id, and is written to
+  the agent's own record (`<transcript minus .jsonl>/subagents/agent-<agent id>.jsonl`).
+- Over the pickers Dan answered in real sessions (1,583 notes over 46 sessions since 2026-11-26,
+  read through `announce-approval.py list`), the transcript held the picker's call when its
+  PostToolUse hook ran in 262 and did not in 1,321.
+- What does tie a transcript to its session: in those 1,583 payloads the file was named
+  `<session id>.jsonl` every time, and in all 46 transcripts (median 8.2 MB, largest 402 MB) a
+  line carried the session's id as its `sessionId`.
+
+`hooks/lib/session_record.py` is the one reader built on that, and the one place that waits for
+Claude Code to write to a transcript. `named()` takes the path and the session from the payload
+and refuses a file not named for the session; `Record` reads the file a whole line at a time and
+says whether a line carries the session's id; `read_to_call()` holds the one bounded wait for a
+call's line (0.1, 0.2, 0.4 and 0.8 seconds, which covers every arrival measured while a hook
+ran) and answers whether the line came, which a hook says and never refuses on; `call_block()`
+answers with a call's own words where the record holds them and never waits; `waited()` is the
+wait itself for a hook whose own line is not a call's. Its users, each with what it asks and
+what it does when its own line is not there:
+
+- `lib/review-agents.py`, for `review-before-pr-gate.sh`: the record tied to the session, read
+  up to the call where it can be. Without the call's line the review agents are read from the
+  record as it stands, and the session is told so.
+- `builder-model-gate.sh`: the record tied to the session, to count earlier builder dispatches.
+  The call is left out of the count where it is there and is never looked for.
+- `lib/announce-approval.py`, for `announce-answer-note.sh`: the picker's own words, on a line
+  of the session. Without them the note is written from the hook's own copy of the picker, as
+  before.
+- `limit-messages.py` (StopFailure): its own waits (0, 1, 2 and 4 seconds, not measured here)
+  for the limit message of its event. Without it the hook's own wording is recorded in its
+  place, as before. The library is asked only when there is a wait to make; where it is
+  missing, the message is recorded without the wait and the failure says so.
+
+A transcript that cannot be tied to the session is refused by the review gate (RECORD NOT READ)
+and let through with a notice by the builder model gate, as each did before for a transcript it
+could not read. Tests: `hooks/test-session-record.sh` for the reader, and each user's own suite
+for what it does with the answer. `tests/test-own-call-wait.sh` fails a hook or mod that holds a
+loop that sleeps
+in code naming the transcript or the call's id, anywhere but the shared reader. It reads every
+source file under `payload/hooks` and `payload/mods` but suites, fixtures and type declarations,
+keeps no list of files let off, and matches the shape of such a wait in text: a wait made
+through a helper named for something else is not seen.
 
 #### Scoring the review itself
 
@@ -9029,6 +9127,20 @@ It costs each run of the suite more cold judgements: reference readings for each
 reference tree), the slowed copy's own readings of the gate that must fail against the gate itself,
 a second count of how often
 `claude-sync` is read, and real judgements of a made script of 4,000 commands.
+
+The gate walks a script's variables once for every directory the script is read from
+(`payload/hooks/lib/walk-once.py`, #4328). It used to walk a text again for each directory: judging
+`bash payload/hooks/test-pr-review.sh` made 77 walks of 40 texts, each repeat coming to the first
+walk's answer. A walk is kept for every directory only where nothing in it turned on the
+directory (what `pwd` prints, a relative path, a relative `cd`), it was not cut short by depth, and
+it met no walk still being made. Given again, it asks each file question the first walk asked and
+makes again each reading of a sourced file, for the new directory, so the gate counts the same
+steps and reads the same files as walking afresh; anything else is walked for each directory, as
+before. The reader likewise cuts a text into commands once for every directory, writing the
+directory in. Setting `SLACK_GATE_WALK_CHECK=1` under a test run makes afresh everything given
+again and stops the judgement where the two differ.
+Suite: `test-slack-drafts-walk-once.sh`, which counts walks and readings by text and judges each
+case as shipped, afresh and checked.
 
 Some CI runners still read a few cost cases over their limits with the gate unchanged (#3170: 4 of
 127 runs from 2026-11-20 to 2026-11-21), and the logs could not say why: they held each case's
@@ -14659,7 +14771,7 @@ change anything under `awake/` is refused in every session, judged by where its 
 (`ownMarkFinding` in `hooks/wakehere.ts`).
 While asleep nothing pages Dan (#841) except the power change
 notification above (#1545): a question (AskUserQuestion, or `switch_to_build`) is refused in every
-session and noted for his morning report in the night's notes, Claude told to leave what needs him
+session and noted for his morning in the night's notes, Claude told to leave what needs him
 and carry on; other mods ask through `$.scopeModes.isAsleep()` and note through
 `$.scopeModes.sleepNote({ kind, ... })` (the goal tracker sends no notification, ask before saving
 notes a save rather than asking); the turn end sound (`hooks/turn-end-sound.sh`), the session
@@ -14672,8 +14784,9 @@ recorded list of the routes that read it, held both ways, so one that is no long
 longer reads it, fails by name until the list changes in the same pull request (#3411). It then
 runs each shell route asleep and awake, and runs the same way the one exempt settings route
 whose reason is that it prints nothing, the write gate on `PermissionDenied` (#3253). The night's
-report (#835), `~/Downloads/Sleep report <night>.md`, is written from the first minute of `/sleep`
-(start time ET, power, workers), rebuilt after every note, and
+report (#835), kept in `~/.claude/state/sleep/` and never in Downloads (#4613: each session's in
+`reports/<generation>/`, the whole night's in `notes/<generation>.report.md`), is written from
+the first minute of `/sleep` (start time ET, power, workers), rebuilt after every note, and
 once more at wake or the limit with done read from GitHub and checked against the notes, sessions
 and claims that went quiet flagged, each rate limit wait and paid usage; every note, the noun's and
 the shell's `sleep_note` in `hooks/lib/sleep.sh` alike, goes through `hooks/lib/sleep-report.py`,
@@ -14909,7 +15022,7 @@ choice is hidden (#1792; anything typed is the answer). Each answer is posted on
 decision, dated in ET with the question quoted, and recorded so it is not asked again; every issue a
 question was left on is written to `state/sleep/unanswered/<generation>` before the record, so the
 night's queue leaves it out (a list that cannot be written stops sleep starting), and the question
-is noted again for the morning report. One Dan skipped is noted with when he skipped it
+is noted again for the morning. One Dan skipped is noted with when he skipped it
 (`skippedAt`), and stays quiet until his next `/sleep`, which asks it again: neither that night's
 morning nor a session started later asks it, and the morning names it in one line (10.n) with that
 time (#4377). A morning question carries the choices its note gave, or says it was noted with none,
@@ -14926,9 +15039,17 @@ decisions of 2026-10-07): only `/wake` or "I'm up" ends sleep, in every session;
 Dan between 7 AM and 7 PM ET while asleep has Claude ask once a night, in a plain line, whether he
 is up (`isDaytimeEt` in `hooks/sleep.ts`,
 tested at both edges in each season and on both change days). The one session whose move of the
-record succeeds opens the finished report with BBEdit's helper and `--front-window` (else `open -a
-BBEdit`, never a bare `open`), saying in the same reply that focus moved; away, or woken from the
-phone, it waits in the held card instead, and at the noon limit nothing opens. That session asks
+record succeeds opens nothing and never says the report exists (#4613, Dan's decision of
+2026-12-07: "I literally never need to read this"): its morning turn reads the whole night's report
+with the Read tool and puts to Dan, as pickers after the one picker or as steps card items, only
+what in it needs him and was not already put to him (a session or claim gone quiet, a limit
+reached, an overnight check that failed or did not run, work that stopped partway), and a night
+where nothing more needs him adds nothing. A limit that reached 100%, and a lasting save held for
+him, are each also a Needs a look row, so they reach the one picker without any judgment. A
+morning turn that ends without a successful Read of that exact file raises a toast and puts the
+unread report to Dan with his next message in that session (`reportUnreadNote` in
+`hooks/wake.ts`); a read through Bash is not seen and reads as unread, and a mod reload mid turn
+drops the watch, so that turn goes unchecked. That session asks
 each other worker still open for its own summary (one that closed or could not be told is said), and
 summarises its own night in a turn of its own after `/wake` or in the turn "I'm up" starts, then
 offers what the workers proposed, since nothing is filed and no lesson is added overnight: the
@@ -14991,9 +15112,25 @@ each coming back on its own, and one pressed ahead of an unfinished step comes b
 for the steps before it; when the turn that prompt started ends with no answer, Done comes back with
 a toast, and so it does when that prompt starts no turn at all (dropped from the queue by Esc, or
 refused by a prompt hook) once no main turn has run for two minutes (#734). Unfinished steps are
-kept per project (the repository root, the main checkout's for a worktree) in the mod's store and
-held at the next session start there until Claude re-checks them, a step held under both the root
-and a pre-#708 worktree key listed once; a reload mid session keeps the live card. Each step
+kept in the mod's store under the session whose card holds them (`held:<session id>`, naming its
+project: the repository root, the main checkout's for a worktree), written by that session alone
+(#4593). Once the session registry reads that session as closed (ended, or silent past five
+minutes), its steps are held at the next session start in the project until Claude re-checks them,
+and its record is removed only after the new session's record holds them; a step kept under the
+project's own key from before is carried the same way, less any step a session still open pinned.
+A step belongs to the one open session whose card holds it: the steps tool refuses a step another
+open session's card holds, naming that session, and of two sessions pinning one step at the same
+moment the later is refused once both records are written; the turn end asks for no card for a step
+the reply hands to another session or names by its title at its link (or its link with its value);
+a carried card loses a step another open session has since pinned, while a card only carried and
+not yet checked holds nothing, so the first session to pin a step keeps it. After a /clear or
+a /resume the record moves to the session's new id once the command has run (or at the next
+turn), and a record marked moving at that session end is left to its process for ten minutes. A
+registry that cannot list its folder is read as unread, never as every session closed.
+`$.manualSteps.owners` answers which open session holds
+each step, read through mod-kit's `hooks/stepowner.ts`, which `tools/check-step-owner.py` requires
+of every mod that asks a session to pin a step. A step held under both the root and a pre-#708
+worktree key is listed once; a reload mid session keeps the live card. Each step
 records the session that pinned it (`pinnedBy`, #3770), in the store too: pinned again by a later
 session after its check it keeps the session it had, and one kept before this was recorded is
 marked "an earlier session" by the session that carries it in. Another mod adds
@@ -15006,7 +15143,9 @@ added to a held card stays held with it, and the answer says which hold it is by
 one, `away` for a card this session pinned while Dan was away or asleep, each with a reason in
 words of its own. The card records the second as a mark set by the steps tool's call alone and
 never kept in the store, so the next session starts with the steps unchecked. The kept steps are
-one store entry for the folder, which every session started there writes, so a change writes it
+one store entry per session (`held:<session id>`), written by that session alone, and taken over by
+the next session in the project only once the session that wrote it has closed (#4593); a session
+whose id cannot be read keeps its steps under the project's key instead. A change writes the entry
 only when it alters what is kept (#3817): a step for this session alone added or taken back
 writes nothing, and a pin through the steps tool always writes. Such a step taken back from a
 held card leaves it outright. When
@@ -16177,12 +16316,30 @@ offer already holds it where it is the same pick. So the offer's picker needs th
 the passes do, and on an older one it is refused before Dan is asked. The offer tool's own store of
 an offer is written the same way, so an offer sent again under an id never writes over an answer of
 his that landed there first: the offer is refused naming his answer. On that older Claude Code the
-offer tool refuses the offer in the one line he is shown and stores nothing. Any other wording under
-that source is refused, and only a label Dan chose in the dialog is recorded. Two or more on return
+offer tool refuses the offer in the one line he is shown and stores nothing. Since #4582 a session
+records on a question or an offer that its dialog is open before Dan is asked, and while that record
+counts, another session is refused a dialog on it, told in which session and folder he is being
+asked, and its turn end is not held for it. A record counts while the process of the session that
+wrote it runs, for at most 2 hours, so a session that ended with its dialog up never blocks asking.
+It is taken off when he answers, when the dialog closes and when its hook is cut. New offers are
+stored under format 4, and a question with a dialog open under format 7 beside the format it rests
+in; earlier formats are read as before. The line written when his answer is refused because another
+is stored names both. Since #4592 an answer of his that lands on an offer between the offer tool's
+write of it and the tool's read back of that write is told to the session as his answer, by its
+label, with the offer refused as one he answered. His answer found there on another offer under the
+id is told as an answer on another offer, with nothing of this send kept. A read back that finds no
+offer is said as a store that did not keep it. One that finds another offer waiting under the id is
+never said as the offer stored: another session's offer written in that moment is said to have
+replaced it, with nothing of this send kept, and an offer that waited there before is said as a
+store that did not keep the write. Any other wording under that source is refused, and only a label
+Dan chose in the dialog is recorded. Two or more on return
 questions due at once are asked together (#4561): `mcp__bigger-is-better__batch` builds one picker
 for them, tick boxes for up to three and one stated answer for more (beside choosing them himself,
 which is read back to him in a second picker before it is recorded), and each is recorded as a
-single pick is. The hold is a `classic.Stop` hook, which runs only while the managed settings file
+single pick is. That picker is a dialog on each of its questions: the record of an open dialog is
+written on every one before he is asked and taken off each as a single dialog's is, and the batch
+tool leaves out a question he is being asked in another session and says where. The hold is a
+`classic.Stop` hook, which runs only while the managed settings file
 keeps Claude Code's security default out of first place; without it the list at each start still
 stands (`docs/mods-design.md`, "Urgent patches and work while Dan is away"). Since #4182
 `mcp__bigger-is-better__result` records what a job built under Dan's pick of a bigger version came
@@ -16726,7 +16883,7 @@ question leaves skip off when it has answers, since nothing follows it. The ques
 minute wait (a chosen
 limit, not a measurement); anything you leave unanswered gets the strictest choice for the night (no
 goal and so no work, no merge, no deploy, and an issue whose question is unanswered is not worked)
-and is listed again in the morning report. A question you skip is not asked again when you wake,
+and is asked again in the morning. A question you skip is not asked again when you wake,
 only named with when you skipped it; your next `/sleep` asks it again (claude-config#4377). An
 answer you give in a morning picker is posted on its issue and checked off there, as a bedtime
 answer is.
@@ -16741,21 +16898,24 @@ never ends sleep by itself. If you forget, sleep ends on its own at noon ET (or 
 restarts): the next day's noon for a `/sleep` from 9 AM ET on, and that same day's noon for one
 before 9 AM, which still belongs to the night just ending. `/sleep` says which, "until noon ET
 tomorrow (Thu Oct 22)" or "until noon ET today (Wed Oct 21)". Ending by itself sends one
-notification. The session you woke it in opens its own report in
-BBEdit (focus moves there), unless you are away or woke it from your phone, when opening it waits
-for you in the held card; a session with no report of its own says so and opens nothing. That session then summarises its own night and offers what the overnight
-sessions proposed: new issues in one multi select picker, with the priority, labels and milestone
-each was proposed with so you can correct them, and new lessons one at a time. Nothing is filed and
-no lesson is added until you pick it. Ending sleep is the night's review (#1285), so it never needs
-the report read: every live session, worker or not, puts its own morning to you, the one you woke
-it in at once and every other at its next minute (the same when sleep ends by itself at noon). Each
-session summarises its night if it worked, delivers what it held, and asks as pickers, one at a
-time, every question it noted overnight and every merge or deploy the night's lists held in it, so
-nothing you have to answer, decide or approve exists only in the report. Each session offers only
-its own repository's proposed issues, and the questions of sessions that have since closed there
-(#1286); the session that ended sleep also offers the lessons and anything that names no repository.
-Each repository's proposals are claimed for the night (`~/.claude/state/sleep/offered/`), so no two
-sessions offer them. A repository with no session open when sleep ends keeps its proposals and those
+notification. Nothing opens and nothing points you at a report (#4613): the session you woke it in
+reads the whole night's report for you and puts to you only what in it needs you (a session that
+went quiet, a limit reached, a check that failed, work that stopped partway), as pickers after the
+morning's own, saying nothing about the rest. If its turn ends without reading the report, it tells
+you so with your next message there and reads it then. That session then summarises its own night
+and offers what the overnight sessions proposed: new issues in one multi select picker, with the
+priority, labels and milestone each was proposed with so you can correct them, and new lessons one
+at a time. Nothing is filed and no lesson is added until you pick it. Ending sleep is the night's
+review (#1285), so you never need to read the report: every live session, worker or not, puts its
+own morning to you, the one you woke it in at once and every other at its next minute (the same
+when sleep ends by itself at noon). Each session summarises its night if it worked, delivers what
+it held, and asks as pickers, one at a time, every question it noted overnight and every merge or
+deploy the night's lists held in it, so nothing you have to answer, decide or approve exists only
+in the report. Each session offers only its own repository's proposed issues, and the questions of
+sessions that have since closed there (#1286); the session that ended sleep also offers the
+lessons and anything that names no repository. Each repository's proposals are claimed for the
+night (`~/.claude/state/sleep/offered/`), so no two sessions offer them.
+A repository with no session open when sleep ends keeps its proposals and those
 questions: apart from any morning, the next session started there finds them (in the last 14 days
 of nights) and offers them once, in a turn of its own. A session with nothing of its own starts no turn. A picker left unanswered is not
 dropped: that session asks it again the next time you write to it. While sleep is on, every live
@@ -16849,8 +17009,9 @@ anything else is unclear, the merge is refused and waits for the morning. Any ot
 value makes the whole file unreadable, so the night waits everywhere rather than guessing.
 
 **The reports** are one per session with news (#1287): every worker, and any other session that
-noted something overnight; a session with nothing to say gets none. Each is in your Downloads
-folder, named night first, then the project, then the session: `2026-10-16 Overture Fix the parser
+noted something overnight; a session with nothing to say gets none. Each is kept in that night's
+folder under `~/.claude/state/sleep/reports/`, never in Downloads (#4613), for the waking session to
+read, named night first, then the project, then the session: `2026-10-16 Overture Fix the parser
 sleep report.md`, the session's title where it has one (auto naming's `(project)` prefix dropped),
 else the first 8 characters of its id (`2026-10-16 Overture 3f2a9c1e sleep report.md`), and a
 second sleep the same night adds ` (2)` rather than writing over the first. The night is the evening
@@ -16864,7 +17025,8 @@ and usage, sessions gone quiet) repeated in every one. It exists from the first 
 and is rebuilt after every note, so it is there however the night ends. At wake it is finished: what was
 done is read from GitHub (merged pull requests and closed issues) and checked against what the
 sessions noted, with any disagreement flagged. Above that comes Needs a look (anything outward,
-anything that could not be checked, and any session or claim that went quiet without saying why),
+anything that could not be checked, any session or claim that went quiet without saying why, any
+limit that reached 100%, and any lasting save held for you),
 then Questions for you; below it Parked and failed, Proposed issues, Proposed lessons, Progress
 toward goals, Findings, and Limits and usage (each wait on a limit, the usage readings and paid
 usage). Its header says which sessions had no goal, and so did no work, and each worker's row at the
