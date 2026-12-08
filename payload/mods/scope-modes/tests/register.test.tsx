@@ -3376,7 +3376,7 @@ test('what the report says needs a look and what failed are put to Dan as picker
   const m = morningOf(w)[0] as string
   expect(m).toContain('7.1 Done overnight, check it: Milestone touched overnight: o/r "Ungrouped"')
   expect(m).toContain('7.2 Done overnight, check it: The installed LESSONS.md changed overnight, at 3:10 AM ET')
-  expect(m).toMatch(/What the night's report lists under Needs a look, numbered 7\.n in the block below with rows of one kind together: put each 7\.n to Dan in its own AskUserQuestion picker/)
+  expect(m).toMatch(/What the night's report lists under Needs a look, numbered 7\.n in the block below with rows of one kind together: each 7\.n is a row of this morning's one picker \(below\)/)
   // Its own failure, and one of a session that has closed in its repository; never one of a session still open.
   expect(m).toContain('8.1 Failed a repo not named: the auto mode classifier refused Bash: it gave no reason')
   expect(m).toContain('8.2 Parked o/r#30 (branch fix-30): two hours with no fix')
@@ -3445,7 +3445,7 @@ test('an action Dan bans while he sleeps, refused overnight, is put to Dan as a 
   await clock.settle()
   expect(morningOf(w).length).toBe(1)
   const m = morningOf(w)[0] as string
-  expect(m).toMatch(/refused because Dan bans it while he sleeps, numbered 9\.n in the block below: ask Dan in its own AskUserQuestion picker, one at a time, whether to do each now/)
+  expect(m).toMatch(/refused because Dan bans it while he sleeps, numbered 9\.n in the block below: each is a row of this morning's one picker \(below\), where a tick does it now, and only what he ticks is done/)
   expect(m).toContain('9.1 delete a branch. The call refused: git push origin --delete replaced-fix')
   expect(m).toContain('9.2 run gh pr close. The call refused: gh pr close 44')
   expect(m).not.toContain('9.3 ')
@@ -3856,7 +3856,7 @@ test("Dan's answer to a question in this session's morning picker is recorded, s
   await clock.settle()
   const m = morningOf(w)[0] as string
   expect(m).toContain('3.1 /repo: Keep the old export flag?')
-  expect(m).toMatch(/Begin each picker's question with its number/)
+  expect(m).toMatch(/put to him in its own AskUserQuestion picker after the one picker, [^\n]*its question beginning with its number/)
   await call($ as never, { tool: 'AskUserQuestion', tool_use_id: 'p1', questions: [{ question: '3.1 Keep the old export flag?', header: 'Flag', multiSelect: false, options: [{ label: 'Keep it', description: 'x' }, { label: 'Drop it', description: 'y' }] }] } as never)
   const kept = w.files[answeredAt('o/r', null, 'Keep the old export flag?')]
   expect(kept).toBeDefined()
@@ -3901,7 +3901,9 @@ test("a morning leaves out this session's own question that was answered or whos
   const m = morningOf(w)[0] as string
   expect(m).toContain('3.1 /repo: Rename the parser?')
   expect(m).not.toContain('Keep the old export flag?')
-  expect(m).not.toContain('Which copy?')
+  // One whose issue closed is said with that fact, never asked (#4561).
+  expect(m).not.toMatch(/\n3\.\d+ [^\n]*Which copy\?/)
+  expect(m).toMatch(/\n11\.1 [^\n]*Which copy\?: not asked, since everything it names is closed or merged/)
 })
 
 test("an earlier night's notes with a line that cannot be read say so with what is offered (#1286 lessons review)", withDeps, async ($, on) => {

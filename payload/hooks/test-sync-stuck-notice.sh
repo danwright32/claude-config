@@ -101,6 +101,10 @@ agent_for() { # agent_for <clone dir>  -> a launch agent plist naming that clone
   # (claude-config#3235); without it `stuck` rightly says it is missing.
   printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>\n<key>Label</key><string>com.claudesync.leftovers</string>\n<key>ProgramArguments</key><array>\n<string>/bin/bash</string>\n<string>%s/claude-sync</string>\n<string>remove-leftovers</string>\n</array>\n</dict></plist>\n' "$1" \
     > "$WORK/agents/com.claudesync.leftovers.plist"
+  # So is the resident process counter (claude-config#4036). Written just now, so it is within its
+  # first ten minutes and `stuck` does not yet expect a heartbeat from it.
+  printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>\n<key>Label</key><string>com.claudesync.processes</string>\n<key>ProgramArguments</key><array>\n<string>/bin/bash</string>\n<string>%s/claude-sync</string>\n<string>count-processes</string>\n</array>\n</dict></plist>\n' "$1" \
+    > "$WORK/agents/com.claudesync.processes.plist"
   # And so is the nightly full run of the hook suite (claude-config#4432), for the same reason.
   printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>\n<key>Label</key><string>com.claudesync.nightly-suite</string>\n<key>ProgramArguments</key><array>\n<string>/bin/bash</string>\n<string>%s/claude-sync</string>\n<string>nightly-suite</string>\n</array>\n</dict></plist>\n' "$1" \
     > "$WORK/agents/com.claudesync.nightly-suite.plist"
@@ -135,6 +139,12 @@ says "a missed run of the daily removal of leftovers is said in the session" "$o
 out="$(prompt leftovers-missed)"
 never_says "and only once in that session" "$out" "daily removal of old leftovers"
 touch "$WORK/agents/com.claudesync.leftovers.plist"
+
+echo "sync stuck notice: a process counter that never polled reaches the session (#4036)"
+python3 -c 'import os,sys; t=float(sys.argv[2]); os.utime(sys.argv[1],(t,t))' "$WORK/agents/com.claudesync.processes.plist" "$(( NOW - 3 * 86400 ))"
+out="$(SYNC_WAKE_TIME="$(( NOW - 4 * 86400 ))" prompt counter-missed)"
+says "a process counter installed three days ago that never polled is said in the session" "$out" "the process counter (#4036) has never polled"
+touch "$WORK/agents/com.claudesync.processes.plist"
 
 echo "sync stuck notice: sending stuck past the threshold is said once, then clears once"
 
