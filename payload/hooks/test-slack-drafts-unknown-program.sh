@@ -578,7 +578,7 @@ $EIGHT echo ok
 zsh forms-many.zsh
 EOF
 
-gate_says allowed "#4663 a harmless command behind each form is left as it was" 3<<EOF
+gate_says allowed "#4663 a harmless command behind each form, and braces and parentheses that are no form, are left as they were" 3<<EOF
 for x (1) echo ok
 for x (1) { echo ok }
 for ((i=0;i<1;i++)) echo ok
