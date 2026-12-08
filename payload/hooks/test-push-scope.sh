@@ -1458,6 +1458,37 @@ got="$( cd "$PF/sub" && ps_pending_files "git add new.txt && git commit -qm x" |
 [ "$got" = "EXACT|sub/new.txt" ] \
   && check "#457 a pending file named from a subdirectory comes back relative to the root" ok \
   || check "#457 a pending file named from a subdirectory comes back relative to the root" "got [$got]"
+# A hook that stands at the top of the repository asks for the list in the folder the command runs
+# in, through ps_pending_files_in (claude-config#4050). It is the same list. A folder that cannot be
+# entered gives no line at all and a failure: ps_pending_files always prints its verdict, so the
+# empty answer cannot be taken for a commit that carries nothing beyond the index.
+got="$( cd "$PF" && ps_pending_files_in "$PF/sub" "git add new.txt && git commit -qm x" 2>&1 | tr '\n' '|' | sed 's/|$//' )"
+[ "$got" = "EXACT|sub/new.txt" ] \
+  && check "#4050 ps_pending_files_in reads the add's paths in the folder it is handed" ok \
+  || check "#4050 ps_pending_files_in reads the add's paths in the folder it is handed" "got [$got]"
+got="$( cd "$PF" && ps_pending_files_in "$PF/no-such-folder" "git add new.txt && git commit -qm x" 2>/dev/null; printf 'rc=%s' "$?" )"
+case "$got" in
+  rc=0|rc=127) check "#4050 ps_pending_files_in fails, printing nothing, for a folder that cannot be entered" "got [$got]" ;;
+  rc=*) check "#4050 ps_pending_files_in fails, printing nothing, for a folder that cannot be entered" ok ;;
+  *) check "#4050 ps_pending_files_in fails, printing nothing, for a folder that cannot be entered" "got [$got]" ;;
+esac
+# The same hook names the folder the command runs in as git names it from the top, through
+# ps_folder_from_top: nothing at the top, a path ending in a slash below it, and a failure for a
+# folder that cannot be entered, since nothing printed is also the answer for the top.
+got="$( cd "$PF" && { out="$(ps_folder_from_top "$PF/sub" 2>&1)"; printf '%s|rc=%s' "$out" "$?"; } )"
+[ "$got" = "sub/|rc=0" ] \
+  && check "#4050 ps_folder_from_top names a folder from the top, ending in a slash" ok \
+  || check "#4050 ps_folder_from_top names a folder from the top, ending in a slash" "got [$got]"
+got="$( cd "$PF/sub" && { out="$(ps_folder_from_top "$PF" 2>&1)"; printf '%s|rc=%s' "$out" "$?"; } )"
+[ "$got" = "|rc=0" ] \
+  && check "#4050 ps_folder_from_top prints nothing for the top and succeeds" ok \
+  || check "#4050 ps_folder_from_top prints nothing for the top and succeeds" "got [$got]"
+got="$( cd "$PF" && { out="$(ps_folder_from_top "$PF/no-such-folder" 2>/dev/null)"; printf '%s|rc=%s' "$out" "$?"; } )"
+case "$got" in
+  "|rc=0"|"|rc=127") check "#4050 ps_folder_from_top fails, printing nothing, for a folder that cannot be entered" "got [$got]" ;;
+  "|rc="*) check "#4050 ps_folder_from_top fails, printing nothing, for a folder that cannot be entered" ok ;;
+  *) check "#4050 ps_folder_from_top fails, printing nothing, for a folder that cannot be entered" "got [$got]" ;;
+esac
 
 # And no hook keeps its own copy of the parser. Derived from the hooks on disk, not from a list of
 # the two that had one, so a third copy is caught the day it is written (L96, L613).
