@@ -1564,6 +1564,10 @@ describe('commands: a shell in a loop over words written out is read once for ea
     expect(followed('for t in a.sh; do ls .; bash $t; done')).toBe(true)
     expect(followed('for t in a.sh; do git add . && bash $t; done')).toBe(true)
     expect(followed('for b in /bin/bash; do ls .; $b x.sh; done')).toBe(true)
+    // Controls: a path whose last part is such a word, since a builtin is never reached through one.
+    expect(followed('for t in a.sh; do ls /usr/local docs/source src/eval; bash $t; done')).toBe(true)
+    expect(followed('for t in a.sh; do cp -r src/. /s/copy; bash $t; done')).toBe(true)
+    expect(followed('for b in /bin/bash; do cat lib/alias a/let; $b x.sh; done')).toBe(true)
     const asWritten = [
       // zsh takes a command straight after the brace that closes a list.
       'for t in a.sh; do if { true } . ./env.sh; bash $t; done',
@@ -1852,6 +1856,36 @@ describe('pipeline: a variable the call itself sets, read as its value (#3398)',
       'W=/other; if true; then git -C "$W" checkout main; fi',
     ]
     expect(still.filter(cmd => folder(cmd) !== '/other')).toEqual([])
+  })
+
+  test('a word that is no command, though it reads like one that runs text or works out a sum, leaves the variable followed', () => {
+    followedAsWritten()
+    // Whether any command of the line has a word read as the folder the line sets.
+    const follows = (cmd: string) => pipeline(cmd, { follow: true }).some(c => c.followed?.includes('/r/x'))
+    const followed = [
+      // A path whose last part is such a word: a builtin is never reached through a path.
+      'W=/r/x; git -C "$W" status; ls /usr/local',
+      'W=/r/x; git -C "$W" checkout -b b; ls docs/source',
+      'W=/r/x; git -C "$W" log -- src/eval',
+      'W=/r/x; git -C "$W" checkout main -- lib/alias',
+      'W=/r/x; git -C "$W" commit -m "keep a/let"',
+      'W=/r/x; git -C "$W" status; brew --prefix /opt/homebrew/opt/declare',
+      'W=/r/x; cp -r src/. "$W"',
+      'W=/r/x; git -C "$W" status; cat ./. x',
+      // Such a word handed to a program, and a `.` that names the folder a program works in.
+      `W=/r/x; cd "$W" && find . -name '*.ts'`,
+      'W=/r/x; git -C "$W" log --oneline; find . -name x',
+      'W=/r/x; git -C "$W" checkout main; grep -rn local .',
+      `W=/r/x; git -C "$W" diff -- . ':!y'`,
+      'W=/r/x; git -C "$W" grep -n let',
+      'W=/r/x; git -C "$W" log --grep declare',
+      'W=/r/x; rg -n typeset "$W"',
+      'W=/r/x; rsync -a . "$W"',
+    ]
+    expect(followed.filter(cmd => !follows(cmd))).toEqual([])
+    // The controls: the same words where a command begins with one.
+    const not = ['W=/r/x; local W; git -C "$W" status', 'W=/r/x; source docs/env.sh; git -C "$W" status', 'W=/r/x; . ./env.sh; git -C "$W" status', 'W=/r/x; let n=1; git -C "$W" status', 'W=/r/x; builtin eval "$x"; git -C "$W" status']
+    expect(not.filter(follows)).toEqual([])
   })
 
   test('a name a shell may keep for itself is not followed: all capitals or all small letters, two or more', () => {

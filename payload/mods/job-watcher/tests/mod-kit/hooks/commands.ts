@@ -2021,19 +2021,26 @@ const APART_AFTER = /^(?:$|[\s/.,)-])/
 const PATTERN = /[*?[\]{}()^#]/
 const GRAMMAR = new Set(['[', '[[', ']', ']]', '{', '}', '(', ')', '((', '))'])
 const NAMES_IFS = /(?<![A-Za-z0-9_])IFS(?![A-Za-z0-9_])/
-// Whether any of these words runs text or works out a sum, each asked wherever it stands: a shell
-// lets a command begin after many of its own words and marks (zsh's `if { true } eval x`, `repeat
-// 2 eval x`, `noglob eval x`), and no list of those places is kept here that could be missing
-// one. `builtin` runs only the builtin after it, which is asked for itself. A `.` that ends its
-// words names a folder (`ls .`), since the builtin takes a file after it and fails with none.
+// Whether a command runs text as commands of this shell or works out a sum (the bullet above), each
+// of which may set a variable no word of the line names, by the word the command begins with.
+// All the plain assignment's reading (fixedWords) asks of a command.
+const setsUnnamed = (r: Split, b: Begun): boolean => {
+  const head = baseOf(b.words[pastBuiltin(b.words)])
+  return runsText(head) || (SUMS.has(head) && (!TESTS.has(head) || r.words.some(w => SUM_TEST.test(w))))
+}
+// Whether any of these words runs text or works out a sum, each asked wherever it stands and as
+// typed: a shell lets a command begin after many of its own words and marks (zsh's `if { true }
+// eval x`, `repeat 2 eval x`, `noglob eval x`), and no list of those places is kept here that
+// could be missing one. A word with a slash in it is a path, which reaches no builtin (`ls
+// /usr/local`). `builtin` runs only the builtin after it, which is asked for itself. A `.` that
+// ends its words names a folder (`ls .`), since the builtin takes a file after it and fails with
+// none.
 const unnamedBy = (words: readonly string[]): boolean => {
   const compares = words.some(w => SUM_TEST.test(w))
-  return words.map(baseOf).some((w, n) => (w === '.' ? n < words.length - 1 : (runsText(w) && w !== 'builtin') || (SUMS.has(w) && (!TESTS.has(w) || compares))))
+  return words.some((w, n) => (w === '.' ? n < words.length - 1 : (runsText(w) && w !== 'builtin') || (SUMS.has(w) && (!TESTS.has(w) || compares))))
 }
-// Whether a command runs text as commands of this shell or works out a sum (the bullet above), each
-// of which may set a variable no word of the line names. One test for both readings of a variable
-// the line itself sets: the loop's below, and the plain assignment's (fixedWords).
-const setsUnnamed = (r: Split, b: Begun): boolean => unnamedBy(r.words) || unnamedBy(b.words)
+// What the loop's reading asks of a command: every word of it, as typed and as begun.
+const anySetsUnnamed = (r: Split, b: Begun): boolean => unnamedBy(r.words) || unnamedBy(b.words)
 // Text that may be more than one word once something runs it.
 const SEVERAL_WORDS = /[\s;&|()`]/
 const wholeName = (name: string): RegExp => new RegExp(`(?<![A-Za-z0-9_$])${name}(?![A-Za-z0-9_])`)
@@ -2097,7 +2104,7 @@ const loopPrograms = (text: string, read: readonly Split[], begun: readonly Begu
   for (let k = 0; k < read.length; k++) {
     const r = read[k] as Split
     const b = begun[k] as Begun
-    if (setsUnnamed(r, b)) return none
+    if (anySetsUnnamed(r, b)) return none
     if ((b.words[0] === 'for' || b.words[0] === 'select') && ownForm(b.words[1] ?? '')) kept = true
     if (b.words[0] === 'done') scope.clear()
     const inScope = [...scope.keys()]

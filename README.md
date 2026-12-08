@@ -12689,7 +12689,9 @@ value: a list from a variable, a substitution, a pattern, braces or a file, a qu
 handed to a builtin or set in a sum, any other value the shell fills in, a pattern character or a
 brace the shell may act on, `eval`, `source`, a trap, an alias, zsh's `emulate` (any of them
 wherever its word stands in a command, since a shell lets a command begin after many of its own
-words, as in zsh's `if { true } . ./env.sh`; a `.` that ends its command names a folder), text of
+words, as in zsh's `if { true } . ./env.sh`; a `.` that ends its command names a folder, and a
+path ending in such a word, `/usr/local`, is no such word, while a variable the line sets plainly
+is still asked only by the word each command begins with), text of
 several words holding the variable's name, which a builtin may keep and run (zsh's `zstyle -e`),
 or a heredoc each leave it unread;
 since #4329 a shell in such a loop's body, typed or named by the loop, is read once for each word
