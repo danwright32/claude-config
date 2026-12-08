@@ -497,6 +497,8 @@ export type Opts = {
   vanishOnSpawn?: string
   /** A tool call naming this text is refused by a guard beneath the mod (#1108). */
   refusedBeneath?: string
+  /** A Monitor call whose result names no task (#4580), by its tool_use_id. */
+  monitorNoTask?: string[]
   /**
    * Each session's /goal as its transcript records it (#1242), by session id: null for none, or a
    * read that fails, every time or (#4381) only the first, the goal `then` read after it; DEFAULT_GOAL
@@ -1216,6 +1218,7 @@ export const world = (on: On, o: Opts = {}) => {
     // can list it in a stop's background_tasks under that id.
     if (e.tool === 'Monitor') {
       const id = String((e as { tool_use_id?: unknown }).tool_use_id)
+      if (o.monitorNoTask?.includes(id)) return { result: {}, text: 'Monitor started' } as never
       return { result: { taskId: id, timeoutMs: 1800000, persistent: false }, text: `Monitor started (task ${id}, expires in 30m unless the source ends first)` } as never
     }
     // A branch started by switch or checkout moves the checkout onto it, unless the test says it fails (#1051).

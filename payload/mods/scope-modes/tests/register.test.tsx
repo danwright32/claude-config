@@ -5993,6 +5993,60 @@ test("a Monitor this session started that has finished wakes nothing, though a M
   expect(w.prompts.filter(p => RESTED.test(p))).toEqual([])
 })
 
+// Recording a Monitor as the session's own can fail. The Monitor runs whatever happens, so the call's
+// result reaches the session as Claude Code gave it; the failure is logged, and a sleeping session then
+// does not rest on that Monitor, so the breaker judges it as it judges an idle one.
+const MONITOR_STARTED_TEXT = 'Monitor started (task bm1, expires in 30m unless the source ends first)'
+const NOT_RECORDED = /^scope-modes: Monitor bm1 could not be recorded as this session's own, so a sleeping session will not rest on it: /
+test("a record of the session's Monitors that cannot be read leaves the Monitor's result as it was, logs it, and counts that Monitor as no work (#4580)", withJobs, async ($, on) => {
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepWorker() }, claims: CLAIM_7 })
+  on('state.get', async ($, e, next) => ((e as { key?: string }).key === 'ownMonitors' ? ({ deny: 'state store unavailable' } as never) : next(e)))
+  await start($ as never, clock)
+  expect(((await startMonitor($ as never, 'bm1')) as { text?: string }).text).toBe(MONITOR_STARTED_TEXT)
+  expect(w.logs.filter(l => NOT_RECORDED.test(l)).length).toBe(1)
+  expect((await stopWith($ as never, [monitorTask('running', 'bm1')])).block).toBeDefined()
+  expect(JSON.parse(w.files[DRIVER] as string)).toMatchObject({ waitingOn: null })
+})
+
+test("a Monitor result that names no task records nothing, logs it, and leaves the result as it was (#4580)", withJobs, async ($, on) => {
+  const s = stateWrites(on)
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepWorker() }, claims: CLAIM_7, monitorNoTask: ['bm1'] })
+  await start($ as never, clock)
+  expect(((await startMonitor($ as never, 'bm1')) as { text?: string }).text).toBe('Monitor started')
+  expect(s.writes.filter(x => x.key === 'ownMonitors')).toEqual([])
+  expect(w.logs.filter(l => l === "scope-modes: a Monitor call's result named no task, so a sleeping session will not rest on it").length).toBe(1)
+})
+
+test("a record of the session's Monitors that cannot be written leaves the Monitor's result as it was, logs it, and counts that Monitor as no work (#4580)", withJobs, async ($, on) => {
+  const s = stateWrites(on)
+  s.refusing = ['ownMonitors']
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepWorker() }, claims: CLAIM_7 })
+  await start($ as never, clock)
+  expect(((await startMonitor($ as never, 'bm1')) as { text?: string }).text).toBe(MONITOR_STARTED_TEXT)
+  expect(w.logs.filter(l => NOT_RECORDED.test(l)).length).toBe(1)
+  expect((await stopWith($ as never, [monitorTask('running', 'bm1')])).block).toBeDefined()
+  expect(JSON.parse(w.files[DRIVER] as string)).toMatchObject({ waitingOn: null })
+})
+
+test('two Monitors started at once are both recorded, the write that lost the race tried again (#4580)', withJobs, async ($, on) => {
+  const s = stateWrites(on)
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepWorker() }, claims: CLAIM_7 })
+  await start($ as never, clock)
+  await Promise.all([startMonitor($ as never, 'bm1'), startMonitor($ as never, 'bm2')])
+  // Three writes reach the store: each start's, and the loser's again on the version it lost to.
+  expect(s.writes.filter(x => x.key === 'ownMonitors').length).toBe(3)
+  expect((await stopWith($ as never, [monitorTask('running', 'bm1'), monitorTask('running', 'bm2')])).block).toBeUndefined()
+  expect(JSON.parse(w.files[DRIVER] as string)).toMatchObject({ waitingOn: '2 Monitors' })
+})
+
+test("the session's own Monitors are read from $.state, so a reload of the mod still rests on one it started (#4580)", withJobs, async ($, on) => {
+  reloadedWith(on, { ownMonitors: ['bm1'] })
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepWorker() }, claims: CLAIM_7 })
+  await start($ as never, clock)
+  expect((await stopWith($ as never, [monitorTask('running', 'bm1')])).block).toBeUndefined()
+  expect(JSON.parse(w.files[DRIVER] as string)).toMatchObject({ waitingOn: '1 Monitor' })
+})
+
 test('a counter that cannot be written still ends the claim in hand, on a Stop and on an API error (#844)', withDeps, async ($, on) => {
   const claims = JSON.stringify({ repo: 'o/r', issue: 7, attempts: 1, entries: [{ kind: 'claim', session: 's1', at: T0 }] })
   const { w, clock } = world(on, { files: { [CURRENT]: asleepWorker() }, claims, driverWriteFails: [1] })
