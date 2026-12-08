@@ -706,7 +706,8 @@ can rely on, and `tests/test-memory-backup.sh` holds it to that.
   `*/memory/` only, so the session transcripts beside the notes are never touched, `gitleaks`
   scans the change, and the commit is pushed. The git folder is `~/.claude-memory-backup` and its
   work tree is the projects folder itself, so nothing is copied. A note the scanner flags is held
-  back and named by `stuck`; the rest still go. With no scanner nothing is committed.
+  back and named by `stuck`; the rest still go. With no scanner nothing is committed. The 5 minutes
+  is a setting in the code, not measured.
 - **Every version is kept**, so a note a session deleted or rewrote by mistake comes back with
   `git --git-dir ~/.claude-memory-backup log -- <path>` and `show <commit>:<path>`.
 - **Weekly drill** (`com.claudesync.memory-drill`): once 6 days have passed since a drill last
@@ -714,15 +715,18 @@ can rely on, and `tests/test-memory-backup.sh` holds it to that.
   every note on disk is there with the same contents, skipping notes changed in the last 15
   minutes. It runs daily and does nothing on the other days, so a drill that could not reach the
   repository is tried again the next morning. `./claude-sync memory-drill` runs one at any time.
+  Its days, hour and 15 minutes are settings in the code, not measured.
 - **Restore:** `./claude-sync memory-restore <clone url>` writes back every note that is missing
   on disk and never overwrites one already there, then leaves the Mac backing up. Setup against a
   repository that already holds notes does the same first, and no pass commits a backup with every
-  note gone while the repository holds some. Setup, restore and the 5 minute pass share one lock.
+  note gone while the repository holds some. Setup, restore and the 5 minute pass share one lock,
+  and both refuse a folder already at `~/.claude-memory-backup` that is not a backup repository. The
+  5 minutes is a setting in the code, not measured.
 - **It speaks only when there is something to look into**, through `stuck` and the prompt notice:
   no backup confirmed in 2 hours on a Mac running for more than 15 minutes since it last woke or
   started, a held note, 3 failed passes in a row (one failure, such as a push on wake before the
   network is up, is retried in 5 minutes and not said), a failed drill, or no drill passing in 8
-  days.
+  days. Each of these limits is a setting in the code, not measured.
 
 ### Removing old leftovers by itself (#3235)
 

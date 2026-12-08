@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The backup of this Mac's Claude memory notes (~/.claude/projects/*/memory) to a private
 # repository of its own. claude-sync runs it: `memory-backup` every 5 minutes from a launch agent,
-# `memory-drill` once a week, and `stuck` reads its records.
+# `memory-drill` once a week, and `stuck` reads its records. Every time written here is a setting,
+# in claude-sync's launch agents or the constants below, not measured.
 #
 #   memory-backup.sh setup <repository url>    start backing up to that repository, then back up
 #   memory-backup.sh backup                    one pass: stage what changed, scan it, commit, push
@@ -18,7 +19,8 @@
 #   named in a record; the other notes still go. With no scanner, nothing is committed.
 # - No pass commits a tree with every note gone while the repository holds some.
 # - setup and restore never overwrite a note already on disk, and both bring back every note the
-#   repository holds that this Mac lacks.
+#   repository holds that this Mac lacks. Both refuse a folder at the checkout path that is not a
+#   repository, rather than clone into it.
 # - setup, restore and a pass hold one lock, so none of them sees another half done.
 # - The repository's git folder is $MEMORY_BACKUP_CHECKOUT and its work tree is the projects folder
 #   itself, so no note is copied anywhere on this Mac.
@@ -64,7 +66,8 @@ record_run(){   # passed|held|failed  reason
   if [ "$1" = failed ]; then
     [ -f "$STATE/last-run" ] && IFS=$'\t' read -r pw po pr pc pf < "$STATE/last-run" || true
     # Passes run every 5 minutes while the Mac is awake, so a gap longer than FAIL_GAP is a sleep,
-    # and a failure after it starts a new stretch rather than finishing one from before.
+    # and a failure after it starts a new stretch rather than finishing one from before. The 5
+    # minutes is the launch agent's setting, not measured.
     if [ "${po:-}" = failed ] && is_number "${pc:-}" && is_number "${pw:-}" && [ $(( $(now) - pw )) -le "$FAIL_GAP" ]; then
       count="$pc"; is_number "${pf:-}" && first="$pf"
     fi
@@ -79,7 +82,7 @@ take_lock(){
   local holder born; holder="$(cat "$STATE/lock/pid" 2>/dev/null)"
   if ! is_number "$holder"; then
     # The holder writes its pid just after making the folder, so a young folder with none is held.
-    born="$(stat -f %m "$STATE/lock" 2>/dev/null || stat -c %Y "$STATE/lock" 2>/dev/null)"
+    born="$(stat -c %Y "$STATE/lock" 2>/dev/null || stat -f %m "$STATE/lock" 2>/dev/null)"
     is_number "$born" && [ $(( $(date +%s) - born )) -lt "$LOCK_BIRTH" ] && return 1
   elif kill -0 "$holder" 2>/dev/null; then
     return 1
@@ -158,8 +161,8 @@ backup_pass(){
   fi
   # Every note gone at once is a moved or misread folder far more often than a choice, and the
   # repository is what would bring them back.
-  if [ -z "${MEMORY_BACKUP_ALLOW_EMPTY:-}" ] && [ -z "$(g ls-files -- "$PATHSPEC" | head -n 1)" ] \
-    && g rev-parse -q --verify HEAD >/dev/null && [ -n "$(g ls-tree -r --name-only HEAD | head -n 1)" ]; then
+  if [ -z "${MEMORY_BACKUP_ALLOW_EMPTY:-}" ] && [ -z "$(g ls-files -- "$PATHSPEC")" ] \
+    && g rev-parse -q --verify HEAD >/dev/null && [ -n "$(g ls-tree -r --name-only HEAD)" ]; then
     g reset -q -- "$PATHSPEC" >/dev/null 2>&1
     record_run failed "this Mac has no memory notes left in $PROJECTS although the backup holds some, so nothing was committed. To bring them back: claude-sync memory-restore $(git --git-dir="$CHECKOUT" remote get-url origin 2>/dev/null). If they were removed on purpose: MEMORY_BACKUP_ALLOW_EMPTY=1 claude-sync memory-backup"
     return 1
@@ -183,12 +186,12 @@ backup_pass(){
   fi
   if ! g diff --cached --quiet; then
     if ! out="$(g commit -q -m "Back up memory notes" 2>&1)"; then
-      record_run failed "git could not commit: $(printf '%s' "$out" | head -c 200)"; return 1
+      record_run failed "git could not commit: ${out:0:200}"; return 1
     fi
   fi
   if g rev-parse -q --verify HEAD >/dev/null && [ "$(g rev-parse HEAD)" != "$(g rev-parse -q --verify "$PUSHED_REF" 2>/dev/null)" ]; then
     if ! out="$(bounded_push)"; then
-      record_run failed "the push to the private repository failed: $(printf '%s' "$out" | tr '\n' ' ' | head -c 300)"; return 1
+      out="${out//$'\n'/ }"; record_run failed "the push to the private repository failed: ${out:0:300}"; return 1
     fi
     g update-ref "$PUSHED_REF" HEAD
   fi
@@ -204,7 +207,8 @@ backup_pass(){
 # not yet written as deleted.
 clone_and_restore(){   # url
   local final="$CHECKOUT" part="$CHECKOUT.partial.$$" rc
-  rm -rf "$part"
+  # This runs under the lock, so any other temporary clone is one a killed run left behind.
+  rm -rf -- "$CHECKOUT".partial.*
   git clone -q --bare "$1" "$part" || { echo "could not clone $1" >&2; rm -rf "$part"; return 1; }
   git --git-dir="$part" config core.bare false
   git --git-dir="$part" update-ref "$PUSHED_REF" HEAD 2>/dev/null
@@ -221,16 +225,20 @@ clone_and_restore(){   # url
 # Writes every note the repository's newest backup holds that is missing on disk, never one that is
 # there, then sets the index to that backup so the next pass sees only real differences.
 restore_missing(){
-  local path kept=0 restored=0 kept_list=""
+  local path kept=0 restored=0 kept_list="" list
   if git --git-dir="$CHECKOUT" rev-parse -q --verify HEAD >/dev/null; then
+    list="$(git --git-dir="$CHECKOUT" ls-tree -r --name-only HEAD)" || { echo "could not list the backup in $CHECKOUT" >&2; return 1; }
     while IFS= read -r path; do
       [ -n "$path" ] || continue
+      case "${path#*/}" in memory/*) ;; *) continue ;; esac
       if [ -e "$PROJECTS/$path" ] || [ -L "$PROJECTS/$path" ]; then
         kept=$((kept + 1)); kept_list="$kept_list  $path"$'\n'; continue
       fi
       mkdir -p "$PROJECTS/$(dirname -- "$path")" && git --git-dir="$CHECKOUT" show "HEAD:$path" > "$PROJECTS/$path" || { echo "could not restore $path" >&2; return 1; }
       restored=$((restored + 1))
-    done < <(git --git-dir="$CHECKOUT" ls-tree -r --name-only HEAD | awk -F/ '$2 == "memory"')
+    done <<LIST
+$list
+LIST
     g reset -q
   fi
   echo "Restored $restored note(s) into $PROJECTS."
@@ -240,8 +248,18 @@ restore_missing(){
   fi
 }
 
+# A folder at the checkout path that is not a repository would have the clone moved inside it, and
+# nothing would back up from there.
+refuse_foreign_checkout(){
+  is_set_up && return 0
+  [ -e "$CHECKOUT" ] || [ -L "$CHECKOUT" ] || return 0
+  echo "$CHECKOUT is already there and is not a backup repository, so nothing was set up or restored. Move it aside, then run this again." >&2
+  return 1
+}
+
 setup_locked(){   # url
   local url="$1"
+  refuse_foreign_checkout || return 1
   if is_set_up; then
     git --git-dir="$CHECKOUT" remote set-url origin "$url" 2>/dev/null || git --git-dir="$CHECKOUT" remote add origin "$url"
   elif [ -n "$(GIT_TERMINAL_PROMPT=0 git ls-remote "$url" 2>/dev/null)" ]; then
@@ -265,6 +283,7 @@ do_setup(){   # url
 
 restore_locked(){   # url
   local url="$1" current
+  refuse_foreign_checkout || return 1
   if is_set_up; then
     current="$(git --git-dir="$CHECKOUT" remote get-url origin 2>/dev/null)"
     if [ "$current" != "$url" ]; then
@@ -298,7 +317,12 @@ do_drill(){
     echo "Drill not run: $reason" >&2
     rm -rf "$tmp"; return 1
   fi
-  if ! (cd "$PROJECTS" && find . -mindepth 3 -path './*/memory/*' -type f ! -name .DS_Store) > "$tmp/list" 2>"$tmp/err"; then
+  # Only the memory folders are read, so a session folder it cannot read is not a failed drill.
+  if ! (cd "$PROJECTS" && find . -mindepth 2 -maxdepth 2 -name memory -type d) > "$tmp/dirs" 2>"$tmp/err" \
+    || ! (cd "$PROJECTS" && while IFS= read -r d; do
+          [ -n "$d" ] || continue
+          find "$d" -type f ! -name .DS_Store || exit 1
+        done < "$tmp/dirs") > "$tmp/list" 2>>"$tmp/err"; then
     reason="could not read every memory folder in $PROJECTS: $(head -c 200 "$tmp/err" | tr '\n' ' ')"
     write_record drill "$(now)	failed	$reason"
     echo "Drill failed: $reason" >&2
@@ -307,14 +331,15 @@ do_drill(){
   cutoff=$(( $(now) - RECENT ))
   while IFS= read -r path; do
     [ -n "$path" ] || continue
+    path="${path#./}"
     notes=$((notes + 1))
     grep -qxF -- "$path" "$STATE/held" 2>/dev/null && continue
-    t="$(stat -f %m "$PROJECTS/$path" 2>/dev/null || stat -c %Y "$PROJECTS/$path" 2>/dev/null)"
+    t="$(stat -c %Y "$PROJECTS/$path" 2>/dev/null || stat -f %m "$PROJECTS/$path" 2>/dev/null)"
     [ -n "$t" ] && [ "$t" -gt "$cutoff" ] && continue
     compared=$((compared + 1))
     if [ ! -f "$tmp/clone/$path" ]; then missing="$missing $path"
     elif ! cmp -s "$PROJECTS/$path" "$tmp/clone/$path"; then changed="$changed $path"; fi
-  done < <(sed 's|^\./||' "$tmp/list" | awk -F/ '$2 == "memory"')
+  done < "$tmp/list"
   held_in_repo="$(git -C "$tmp/clone" ls-files 2>/dev/null | awk -F/ '$2 == "memory"' | grep -c .)"
   rm -rf "$tmp"
   if [ "$notes" -eq 0 ] && [ "${held_in_repo:-0}" -gt 0 ]; then
@@ -325,7 +350,7 @@ do_drill(){
     reason=""
     [ -n "$missing" ] && reason="missing from the repository:$missing"
     [ -n "$changed" ] && reason="${reason:+$reason; }different in the repository:$changed"
-    write_record drill "$(now)	failed	$(printf '%s' "$reason" | head -c 600)"
+    write_record drill "$(now)	failed	${reason:0:600}"
     echo "Drill failed: $reason" >&2
     return 1
   fi

@@ -200,7 +200,7 @@ check "restore: leaves this Mac set up to back up" [ -d "$H3/.claude-memory-back
 
 # --- the weekly drill ---
 # The drill skips notes changed in the last 15 minutes, and every note here was just written, so the
-# drill is run an hour ahead.
+# drill is run an hour ahead. Both times are settings, not measured.
 LATER="$(( $(date +%s) + 3600 ))"
 out="$(MEMORY_BACKUP_NOW="$LATER" mb drill 2>&1)"; rc=$?
 check "drill: compares notes changed long enough ago (control: a skip of every note would pass too)" has "$out" "Drill passed"
@@ -326,6 +326,39 @@ out="$(mb6 drill 2>&1)"; rc=$?
 chmod 755 "$H6/.claude/projects"
 check "drill: a projects folder it cannot read fails the drill ($out)" [ "$rc" -ne 0 ]
 check "drill: and is recorded as failed" [ "$(cut -f2 "$S6/drill")" = "failed" ]
+
+# --- the drill reads the memory folders and nothing else under projects ---
+later=$(( $(date +%s) + 3600 ))
+mkdir -p "$H6/.claude/projects/-proj-a/locked-session"; chmod 000 "$H6/.claude/projects/-proj-a/locked-session"
+out="$(MEMORY_BACKUP_NOW="$later" mb6 drill 2>&1)"; rc=$?
+chmod 755 "$H6/.claude/projects/-proj-a/locked-session"
+check "drill: a folder it cannot read outside every memory folder does not fail it ($out)" [ "$rc" -eq 0 ]
+check "drill: and it compared notes (control: it really looked)" has "$out" "Drill passed"
+chmod 000 "$H6/.claude/projects/-proj-a/memory"
+out="$(MEMORY_BACKUP_NOW="$later" mb6 drill 2>&1)"; rc=$?
+chmod 755 "$H6/.claude/projects/-proj-a/memory"
+check "drill: a memory folder it cannot read fails it ($out)" [ "$rc" -ne 0 ]
+check "drill: and says it could not read the memory folders" has "$out" "could not read every memory folder"
+
+# --- a folder that is not a backup already where the backup goes ---
+H9="$WORK/home9"; mkdir -p "$H9/.claude/projects" "$H9/.claude-memory-backup"
+printf 'not a repository\n' > "$H9/.claude-memory-backup/own-file"
+mb9(){ HOME="$H9" CLAUDE_HOME="$H9/.claude" MEMORY_BACKUP_SCANNER="$SCAN" bash "$TOOL" "$@"; }
+out="$(mb9 restore "$REMOTE5" 2>&1)"; rc=$?
+check "restore over a folder that is not a backup: refused ($out)" [ "$rc" -ne 0 ]
+check "restore over a folder that is not a backup: names the folder in the way" has "$out" "$H9/.claude-memory-backup"
+check "restore over a folder that is not a backup: leaves it as it was" [ "$(ls -A "$H9/.claude-memory-backup")" = "own-file" ]
+check "restore over a folder that is not a backup: writes no notes, since nothing would back them up" [ ! -e "$H9/.claude/projects/-proj-a" ]
+out="$(mb9 setup "$REMOTE8" 2>&1)"; rc=$?
+check "setup over a folder that is not a backup: refused ($out)" [ "$rc" -ne 0 ]
+check "setup over a folder that is not a backup: leaves it as it was" [ "$(ls -A "$H9/.claude-memory-backup")" = "own-file" ]
+
+# --- a restore killed partway leaves its temporary clone, and the next one clears it ---
+H10="$WORK/home10"; mkdir -p "$H10/.claude/projects" "$H10/.claude-memory-backup.partial.99999/objects"
+mb10(){ HOME="$H10" CLAUDE_HOME="$H10/.claude" MEMORY_BACKUP_SCANNER="$SCAN" bash "$TOOL" "$@"; }
+out="$(mb10 restore "$REMOTE5" 2>&1)"; rc=$?
+check "restore after a killed one: exits 0 ($out)" [ "$rc" -eq 0 ]
+check "restore after a killed one: clears the temporary clone it left" [ ! -e "$H10/.claude-memory-backup.partial.99999" ]
 
 printf 'SUITE-RESULT passed=%d failed=%d\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

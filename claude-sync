@@ -18004,7 +18004,9 @@ report_lapsed_claims_job(){   # $1 = the agents folder
 # tools/memory-backup.sh; these are the launch agents' entry points and what stuck and status say.
 MEMORY_BACKUP_LABEL="com.claudesync.memory-backup"
 MEMORY_DRILL_LABEL="com.claudesync.memory-drill"
-memory_backup_tool(){ CLAUDE_HOME="$CLAUDE_HOME" bash "$SYNC_REPO/tools/memory-backup.sh" "$@"; }
+# The helper beside this script, like the leftovers job's, so a run of this copy uses its own.
+memory_backup_helper(){ printf '%s' "${SYNC_SELF_PAYLOAD%/payload}/tools/memory-backup.sh"; }
+memory_backup_tool(){ CLAUDE_HOME="$CLAUDE_HOME" bash "$(memory_backup_helper)" "$@"; }
 
 memory_backup_stuck_records(){   # $1 = now
   local agentdir
@@ -18022,8 +18024,8 @@ memory_backup_stuck_records(){   # $1 = now
     return 0
   fi
   # A broken or missing helper is one record of its own, never a failure of every other record.
-  if [ ! -f "$SYNC_REPO/tools/memory-backup.sh" ]; then
-    printf 'memory-backup-unreadable\t-\t-\t%s\n' "the memory backup's helper, $SYNC_REPO/tools/memory-backup.sh, is missing, so whether this Mac's memory notes are backed up cannot be told. A pull brings it back: git -C $SYNC_REPO pull"
+  if [ ! -f "$(memory_backup_helper)" ]; then
+    printf 'memory-backup-unreadable\t-\t-\t%s\n' "the memory backup's helper, $(memory_backup_helper), is missing, so whether this Mac's memory notes are backed up cannot be told. A pull brings it back: git -C ${SYNC_SELF_PAYLOAD%/payload} pull"
     return 0
   fi
   MEMORY_BACKUP_NOW="$1" memory_backup_tool stuck-records || true
@@ -18034,7 +18036,11 @@ report_memory_backup_job(){   # $1 = the agents folder
     echo "memory backup: not installed, so this Mac's memory notes are backed up nowhere. Install it with: claude-sync install-autosync"
     return 0
   fi
-  memory_backup_tool status
+  if [ ! -f "$(memory_backup_helper)" ]; then
+    echo "memory backup: its helper, $(memory_backup_helper), is missing, so whether this Mac's memory notes are backed up cannot be told. A pull brings it back: git -C ${SYNC_SELF_PAYLOAD%/payload} pull"
+    return 0
+  fi
+  memory_backup_tool status || echo "memory backup: its status could not be read (the helper exited $?)"
 }
 
 # ---------- the daily removal of leftovers (claude-config#3235) ----------
