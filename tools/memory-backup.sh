@@ -62,8 +62,9 @@ write_record(){   # name  line
   mkdir -p "$STATE" || return 1
   printf '%s\n' "$2" > "$STATE/$1.$$" && mv -f "$STATE/$1.$$" "$STATE/$1"
 }
-# Every one line record is written through here: a reason is text from git or the scanner, which
-# can hold tabs and line breaks, and either would split the record a reader takes apart by tabs.
+# Every record holding a reason is written through here: a reason is text from git or the scanner,
+# which can hold tabs and line breaks, and either would split the record a reader takes apart by
+# tabs. Records holding only a time this script writes need no flattening.
 one_line(){ local v="$1"; v="${v//$'\t'/ }"; v="${v//$'\r'/ }"; v="${v//$'\n'/ }"; printf '%s' "$v"; }
 write_fields(){   # name  field...
   local name="$1" line="" f; shift
