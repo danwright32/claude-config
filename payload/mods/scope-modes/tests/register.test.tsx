@@ -5929,9 +5929,14 @@ for (const [what, o, plugins] of noWork) {
 // 'workflow'), and the job watcher keeps no record of one, so the stop's own list is the reading.
 const monitorTask = (status: string, id = 'bm1') => ({ id, type: 'monitor', status, description: 'wait for CI on PR 12' })
 const shellTask = { id: 'b9', type: 'shell', status: 'running', description: 'sleep', command: 'sleep 900' }
+// #4580: a Monitor counts only once this session's own call started it, so each test starts its own.
+const startMonitor = ($: $T, id: string, agentId?: string) =>
+  $.tool.call({ tool: 'Monitor', description: 'wait for CI on PR 12', command: 'gh pr checks 12 --watch', timeout_ms: 1800000, tool_use_id: id, ...(agentId ? { agentId } : {}) } as never)
 test('a worker whose only live work is a running Monitor rests at each Stop, never failed by the breaker; a finished one is no work (#2897)', withJobs, async ($, on) => {
   const { w, clock } = world(on, { files: { [CURRENT]: asleepWorker() }, claims: CLAIM_7 })
   await start($ as never, clock)
+  await startMonitor($ as never, 'bm1')
+  await startMonitor($ as never, 'bm2')
   for (let n = 0; n < 5; n++) expect((await stopWith($ as never, [monitorTask('running')])).block).toBeUndefined()
   expect(w.released).toEqual([])
   expect(JSON.parse(w.files[DRIVER] as string)).toMatchObject({ stopped: null, idleBlocks: 0, waitingOn: '1 Monitor', resumeAt: T0 + 10 * MIN })
@@ -5949,8 +5954,42 @@ test('a worker whose only live work is a running Monitor rests at each Stop, nev
 test('a running Monitor counts with no job watcher loaded, since it is read from the stop itself (#2897)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { files: { [CURRENT]: asleepWorker() }, claims: CLAIM_7 })
   await start($ as never, clock)
+  await startMonitor($ as never, 'bm1')
   expect((await stopWith($ as never, [monitorTask('running')])).block).toBeUndefined()
   expect(JSON.parse(w.files[DRIVER] as string)).toMatchObject({ waitingOn: '1 Monitor' })
+})
+
+// #4580: the stop's background_tasks is the whole session's work in flight, its subagents' Monitors
+// included, so a Monitor counts only once this session's own call started it.
+const RESTED = /rested while its own background work ran/
+test("a Monitor this session started counts while Claude Code lists it as running, and wakes the session to check on it (#4580)", withJobs, async ($, on) => {
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepWorker() }, claims: CLAIM_7 })
+  await start($ as never, clock)
+  await startMonitor($ as never, 'bm1')
+  expect((await stopWith($ as never, [monitorTask('running', 'bm1')])).block).toBeUndefined()
+  expect(JSON.parse(w.files[DRIVER] as string)).toMatchObject({ waitingOn: '1 Monitor', resumeAt: T0 + 10 * MIN })
+  await clock.advance(10 * MIN)
+  expect(w.prompts.filter(p => RESTED.test(p))).toEqual(['Sleep mode: this session rested while its own background work ran (1 Monitor), and nothing has reported back yet. Check on that work before redoing anything, then carry on with the overnight work.'])
+})
+
+test("a subagent's Monitor listed as running is not the session's own work, so the session neither rests on it nor is woken for it (#4580)", withJobs, async ($, on) => {
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepWorker() }, claims: CLAIM_7 })
+  await start($ as never, clock)
+  await startMonitor($ as never, 'bm2', 'a1')
+  expect((await stopWith($ as never, [monitorTask('running', 'bm2')])).block).toBeDefined()
+  expect(JSON.parse(w.files[DRIVER] as string)).toMatchObject({ waitingOn: null, resumeAt: null })
+  await clock.advance(15 * MIN)
+  expect(w.prompts.filter(p => RESTED.test(p))).toEqual([])
+})
+
+test("a Monitor this session started that has finished wakes nothing, though a Monitor it never started is still listed as running (#4580)", withJobs, async ($, on) => {
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepWorker() }, claims: CLAIM_7 })
+  await start($ as never, clock)
+  await startMonitor($ as never, 'bm1')
+  expect((await stopWith($ as never, [monitorTask('completed', 'bm1'), monitorTask('running', 'bx9')])).block).toBeDefined()
+  expect(JSON.parse(w.files[DRIVER] as string)).toMatchObject({ waitingOn: null, resumeAt: null })
+  await clock.advance(15 * MIN)
+  expect(w.prompts.filter(p => RESTED.test(p))).toEqual([])
 })
 
 test('a counter that cannot be written still ends the claim in hand, on a Stop and on an API error (#844)', withDeps, async ($, on) => {

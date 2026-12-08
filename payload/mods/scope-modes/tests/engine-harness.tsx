@@ -1212,6 +1212,12 @@ export const world = (on: On, o: Opts = {}) => {
     // A call a guard beneath refuses (#1108): it never ran, so it wrote nothing.
     if (o.refusedBeneath && String(command ?? (e as { file_path?: string }).file_path).includes(o.refusedBeneath)) return { deny: 'refused beneath' } as never
     w.reached.push(String(command ?? (e as { file_path?: string }).file_path ?? e.tool))
+    // A Monitor's task, named as Claude Code's result names it, here by the call's own id so a test
+    // can list it in a stop's background_tasks under that id.
+    if (e.tool === 'Monitor') {
+      const id = String((e as { tool_use_id?: unknown }).tool_use_id)
+      return { result: { taskId: id, timeoutMs: 1800000, persistent: false }, text: `Monitor started (task ${id}, expires in 30m unless the source ends first)` } as never
+    }
     // A branch started by switch or checkout moves the checkout onto it, unless the test says it fails (#1051).
     const started = /\bgit (?:switch -c|checkout -b) (\S+)/.exec(command ?? '')
     if (started && !o.switchFails) o.branch = started[1]

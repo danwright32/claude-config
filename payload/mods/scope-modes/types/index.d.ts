@@ -206,6 +206,8 @@ declare module 'claude-code' {
       askedUp: string | null
       /** The repositories first met after sleep began that this session noted, as "generation:owner/name": once a night (#843), across a reload (#1703). */
       firstMet: string[]
+      /** The task ids of the Monitors this session's own calls started, newest last (#4580): only these are its own work in flight at a stop. */
+      ownMonitors: string[]
       /** The Chrome tabs this session created, by tab id, with the host each one's page was last seen on (#2064). */
       browserTabs: Record<string, { host: string | null }>
       /**

@@ -14794,8 +14794,8 @@ breaker (3 blocks or 20 active minutes with no new commit, claim or note; a comm
 claim's `sleep/N` branch or in its reserved worktree, whoever made it, #1119), the night's cap, the
 weekly limit at 95% or an hour with no weekly reading lets it stop with a note; a Stop while the
 session's own subagent is still working (running, and not judged quiet by the job watcher), a job
-it kept has not stalled, or a Monitor is listed as running in the stop's own `background_tasks`
-(#2897) is no idle turn: the session rests, unblocked, until that work's report
+it kept has not stalled, or a Monitor the session itself started is listed as running in the stop's
+own `background_tasks` (#2897; a subagent's Monitor in that list is not counted, #4580) is no idle turn: the session rests, unblocked, until that work's report
 starts it or ten minutes pass, each rest counted against the night's cap, and the breaker counts
 afresh from it (#2511, `hooks/busy.ts`); a claim is parked
 after 2 attempts or 2 active hours, each claim the session holds timed from its own start, and a
