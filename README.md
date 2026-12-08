@@ -3255,6 +3255,38 @@ rule on GitHub. Applied with `--bypass admin`, the rule lets that role past it, 
 the bypass box beside the merge button on the pull request's page. That was not measured, because
 the rule has not been applied.
 
+A repository's own merge tool is let through the rule that sends everybody to it
+(claude-config#4610). Where a repository carries a commit pinned merge tool (a `pinned` row of
+`MT_MERGE_TOOLS`), `block-red-merge.sh` refuses any other merge and names the tool. The tool
+merges by calling gh itself, the guard hands the gates that call in the words a typed one has, and
+the rule refused it, so such a repository could not merge at all. The gate now asks
+`mc_tool_caller` in `lib/merge-caller.sh` who made the call. It answers from the processes the
+call came through, read with `ps` by its full path: the call is the tool's own when a process
+above the gate is an interpreter (`MT_INTERPRETERS`) whose first word is a path to the
+repository's own tool file, and that file is the one the commit at HEAD holds. A copy under
+another name or in another folder, the tool edited since the commit, a file of its name the commit
+does not hold, and the tool named behind an option of its interpreter (`bash -c`, `bash -e`) are
+all refused as before, the last three saying which. Nothing the caller says about itself is read,
+neither a word of the command nor a variable, and the command line a process shows is not taken
+at its word: the gate reads the process's first word by itself, the program it is, the folder it
+is in and the files it holds open from the system (`lsof` by its full path, or `/proc`). So a
+first word written to read as the tool's whole command line (bash's `exec -a`), another program
+started under an interpreter's name, words that also read as another file that exists, and a
+shell that does not hold the tool's file open are each refused. Only the rule about the route is
+lifted: the tool's call is still refused for red checks, a branch behind its base, or a commit pin
+that is missing or names another commit, and every other merge gate judges it as it judges a typed
+merge. A typed
+`gh pr merge` in such a repository is refused exactly as before. What the reading cannot see is
+written in the header of `lib/merge-caller.sh`: the folder a process was started in (a relative
+path is read against where the process is now), what an interpreter was told through its
+environment or start files, the other files the tool loads, which `gh` the tool's PATH reaches, a
+process other than a shell that writes over its own command line, a change to the file after
+the process read it, and a copy of another program saved under an interpreter's name (a program
+is an interpreter by its file's name alone). `test-merge-tool-caller.sh` runs
+every merge gate `lib/merge-gates.sh` lists against the call each declared tool makes, in a
+fixture repository carrying that tool, so a gate registered later that refuses it fails the suite,
+and so does a pinned tool added to the declaration with no stand in there.
+
 A merge the call's own words do not name is read too (claude-config#4360). `gh api graphql` takes
 its document from a file (`-F query=@file`, or the whole request with `--input file`) or from
 standard input (`--input -`, `--input=-`, `-F query=@-`), and a gh alias runs whatever it expands
