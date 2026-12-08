@@ -11290,6 +11290,31 @@ twice. Since #4582 the batch's dialog counts as a dialog on each of its rows: a 
 asked in another session is left out of the batch, and each row holds this session's record while the
 dialog is open ("One dialog on a question or an offer at a time", below).
 
+Since #4644 a hook cut after a batch's dialog closed answers row by row (`unfinishedBatch` in
+`hooks/owed.ts`), asked alone or inside the morning picker. Until then the catch read the store
+under the batch's id, found nothing and said his answer was not recorded, whatever rows held one,
+and said nothing at all for a batch in the morning picker. Now it reads each row's own question,
+and a row counts as holding his answer only where that question holds one in the store: nothing is
+recorded from the dialog's result, which is read only to tell a stored answer this dialog gave from
+another, named with both. The session is told which rows hold his answer and which do not, and a
+decisions line a stored answer lacks is written. With no row recorded and the batch still kept it
+asks again with the same call (in the morning picker, which is asked once, with the guard's
+question handed back to ask by itself). Otherwise it hands back the batch tool's input for the rows
+without an answer, and the tool, which reads the store itself, words only questions that still hold
+none. That input carries `bigger` for the rows left. It carries `why` only where those rows still
+hold the batch's whole recommendation: a reason given for building one row bigger would otherwise be
+read beside a recommendation to keep, so the session writes a new one. It never carries `ticked`:
+the tool words every question waiting when it is called, so a read back would record one that came
+due since as kept from ticks that never named it, and Dan chooses for the rows left himself. The
+hook keeps the batch it ended under a second state key (`owedBatchEnded`), so a cut that lands once
+the batch is ended still finds its rows; one another session kept, or kept under another id, is not
+read. The cut hook can end a batch it still kept while the catch replays the dialog's result, so a
+kept batch is read again after the replay, and one that cannot be read again is taken as ended: the
+same call is handed back only for a batch read as kept then. A row whose question could not be read
+because the store read failed is said as not known, apart from a row the store holds no question
+for; it is asked again with the rest, and where it was recommended it stays in `bigger`, since the
+tool refuses a row that no longer waits.
+
 ### One dialog on a question or an offer at a time (#4582), built 2026-12-07
 
 Dan was shown the same guard question in two sessions 4 times between 2026-12-03 and 2026-12-06,
