@@ -8250,7 +8250,8 @@ build a script on disk or a package script runs (`npm run build && node dist/x.j
 same way. Since #2854 a module a script on disk writes with literal text, by a path it cannot work
 out (`printf ... > "$TMPROOT/lib/m.py"`), is read where the same script then imports it from the
 folder named by the same words, provided the write certainly ran first and nothing between the two
-can change those words or that file; anything else about that folder is unknown, as before. A
+can change those words or that file (a function of the script's own run between them can, wherever
+in a line it is defined, claude-config#4623); anything else about that folder is unknown, as before. A
 `python3 -c` program that does not parse is refused, as before, where it is handed a file it could
 act on; the refusal now says what Python reports, so the code gets fixed.
 
@@ -8727,7 +8728,11 @@ What a program writes is believed only where the program the shell would run is 
 system's own (`system_program` there, the gate's one judgement of it, claude-config#3440): by a
 path only in a folder the gate takes for the system's, by a bare name only where the session's
 PATH holds whole paths and no text that runs the command names PATH, never behind a word that
-runs it for the shell, and never where a function or an alias has the name. That holds for sed
+runs it for the shell, and never where a function or an alias has the name. A function has the
+name wherever a text that runs the command writes `name()`: in the middle of a line, and inside a
+string a shell is handed, as much as on a line of its own (`bash -c 'cat() { ...; }; . lib.sh'`).
+A script already found clean is read again under a text that says otherwise of the programs it
+runs, since the record of clean files is kept by these too (claude-config#4623). That holds for sed
 and git, and for what printf, echo and cat print, what tee writes and what cp, mv, ln, install
 and link copy: `./cat calm.sh > run.sh; bash run.sh` is refused as a check that could not be
 made. echo and printf by their bare names are the shell's builtins, which PATH does not move.
