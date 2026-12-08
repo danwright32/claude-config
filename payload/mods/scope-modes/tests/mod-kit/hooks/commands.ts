@@ -2104,18 +2104,22 @@ const loopPrograms = (text: string, read: readonly Split[], begun: readonly Begu
     const held = [...new Set([...f.filled.values()].flat())]
     const fill = held.length > 0 && !held.some(name => written.has(name))
     const asWritten = (head: string): string[] => [head, ...words.slice(1)]
+    const heads = program ? program.values : [words[0] as string]
+    // How many readings filling the words in makes, counted before any is made: past the most a
+    // word is given, the words stay as written, under each program the loop names.
+    const free = held.filter(name => name !== program?.name)
+    const each = free.reduce((count, name) => count * (f.values.get(name)?.length ?? 0), 1)
+    const tooMany = fill && heads.filter(head => kindOf(head) === 'shell').length * each > MAX_READINGS
     // The command once for each word the program may be, and, where that is a shell, for each
     // set of words its own variables may hold together.
-    const readings = (program ? program.values : [words[0] as string]).flatMap(head => {
-      if (!fill || kindOf(head) !== 'shell') return program ? [asWritten(head)] : []
+    const readings = heads.flatMap(head => {
+      if (!fill || tooMany || kindOf(head) !== 'shell') return program ? [asWritten(head)] : []
       let sets: Map<string, string>[] = [new Map(program ? [[program.name, head]] : [])]
-      for (const name of held) if (name !== program?.name) sets = sets.flatMap(s => (f.values.get(name) ?? []).map(v => new Map(s).set(name, v)))
+      for (const name of free) sets = sets.flatMap(s => (f.values.get(name) ?? []).map(v => new Map(s).set(name, v)))
       const uses = usesOf(held)
       return sets.map(s => words.map((w, n) => (n === 0 ? head : f.filled.has(n) ? w.replace(uses, use => s.get(nameRead(use)) ?? use) : w)))
     })
-    if (readings.length > MAX_READINGS) {
-      if (program) out.set(k, program.values.map(asWritten))
-    } else if (readings.length) out.set(k, readings)
+    if (readings.length) out.set(k, readings)
   }
   return out
 }

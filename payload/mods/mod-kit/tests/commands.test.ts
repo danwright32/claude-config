@@ -1427,6 +1427,9 @@ describe('commands: a shell in a loop over words written out is read once for ea
     const eight = '1 2 3 4 5 6 7 8'
     expect(body(`for a in ${eight}; do for b in ${eight}; do bash $a/$b.sh; done; done`).length).toBe(64)
     expect(body(`for a in ${eight} 9; do for b in ${eight}; do bash $a/$b.sh; done; done`)).toEqual(['bash $a/$b.sh'])
+    // Counted before any reading is made: seven loops of ten words would make ten million.
+    const loops = [...'abcdefg'].map(v => `for ${v} in 0 1 2 3 4 5 6 7 8 9; do `).join('')
+    expect(body(`${loops}bash $a/$b/$c/$d/$e/$f/$g.sh; ${'done; '.repeat(6)}done`)).toEqual(['bash $a/$b/$c/$d/$e/$f/$g.sh'])
   })
   test('a value bash and zsh hand on differently, or one the line does not write out, stays as written', () => {
     expect(followed('for t in a.sh b.sh; do bash $t; done')).toBe(true)
