@@ -533,6 +533,10 @@ file the sync cannot carry: `/Library/Application Support/ClaudeCode/managed-set
 holding `{"prependPlugins": []}`. It lives outside `~/.claude`, and writing it needs the Mac's admin
 password, so it is made by hand once per Mac. Both Macs have had it since 2026-10-07 (#876).
 
+A Mac replacing one whose memory notes were backed up gets them back with
+`./claude-sync memory-restore <the private repository's clone url>`, run before the first session
+there; see "Backing up the memory notes" below.
+
 Why it is needed: on a Team or Enterprise account (Dan's is one), or on any Mac with managed
 settings, Claude Code's built-in security default seats itself ahead of every plugin and sends
 every `classic.*`, `prompt.section` and `prompt.context` hook (and, since 2.1.299, every
@@ -686,6 +690,44 @@ being unreadable or the program missing), or its heartbeat unreadable. `claude-s
 
 Not known yet: whether a launch agent that is already running goes on polling once the table is full.
 It starts nothing, so it should; trying it would mean filling the table.
+
+### Backing up the memory notes
+
+The memory notes (`~/.claude/projects/*/memory`) are the one part of the setup the sync never
+carries, so before this job they lived on one disk each with no copy anywhere. Each Mac now backs
+its own notes up to a private repository on that Mac's own GitHub account (Dan's choice, so work
+notes stay on the work login). The work is in `tools/memory-backup.sh`; its header says what callers
+can rely on, and `tests/test-memory-backup.sh` holds it to that.
+
+- **Set up once per Mac:** make an empty private repository on that Mac's GitHub account, then run
+  `./claude-sync memory-backup-setup <its clone url>`. Until then `stuck` says the notes are backed
+  up nowhere. Setup refuses a repository it cannot reach, and run again with a new one it moves
+  only to a repository that holds no backup yet, then pushes every note there.
+- **Every 5 minutes** (`com.claudesync.memory-backup`): git stages what changed under
+  `*/memory/` only, so the session transcripts beside the notes are never touched, `gitleaks`
+  scans the change, and the commit is pushed. The git folder is `~/.claude-memory-backup` and its
+  work tree is the projects folder itself, so nothing is copied. A note the scanner flags is held
+  back and named by `stuck`; the rest still go. With no scanner nothing is committed. The 5 minutes
+  is a setting in the code, not measured.
+- **Every version is kept**, so a note a session deleted or rewrote by mistake comes back with
+  `git --git-dir ~/.claude-memory-backup log -- <path>` and `show <commit>:<path>`.
+- **Weekly drill** (`com.claudesync.memory-drill`): once 6 days have passed since a drill last
+  passed, the 4:15 run backs up, clones the repository fresh into a scratch folder, and checks
+  every note on disk is there with the same contents, skipping notes changed in the last 15
+  minutes. It runs daily and does nothing on the other days, so a drill that could not reach the
+  repository is tried again the next morning. `./claude-sync memory-drill` runs one at any time.
+  Its days, hour and 15 minutes are settings in the code, not measured.
+- **Restore:** `./claude-sync memory-restore <clone url>` writes back every note that is missing
+  on disk and never overwrites one already there, then leaves the Mac backing up. Setup against a
+  repository that already holds notes does the same first, and no pass commits a backup with every
+  note gone while the repository holds some. Setup, restore and the 5 minute pass share one lock,
+  and both refuse a folder already at `~/.claude-memory-backup` that is not a backup repository. The
+  5 minutes is a setting in the code, not measured.
+- **It speaks only when there is something to look into**, through `stuck` and the prompt notice:
+  no backup confirmed in 2 hours on a Mac running for more than 15 minutes since it last woke or
+  started, a held note, 3 failed passes in a row (one failure, such as a push on wake before the
+  network is up, is retried in 5 minutes and not said), a failed drill, or no drill passing in 8
+  days. Each of these limits is a setting in the code, not measured.
 
 ### Removing old leftovers by itself (#3235)
 
@@ -8281,7 +8323,8 @@ build a script on disk or a package script runs (`npm run build && node dist/x.j
 same way. Since #2854 a module a script on disk writes with literal text, by a path it cannot work
 out (`printf ... > "$TMPROOT/lib/m.py"`), is read where the same script then imports it from the
 folder named by the same words, provided the write certainly ran first and nothing between the two
-can change those words or that file; anything else about that folder is unknown, as before. A
+can change those words or that file (a function of the script's own run between them can, wherever
+in a line it is defined, claude-config#4623); anything else about that folder is unknown, as before. A
 `python3 -c` program that does not parse is refused, as before, where it is handed a file it could
 act on; the refusal now says what Python reports, so the code gets fixed.
 
@@ -8758,7 +8801,11 @@ What a program writes is believed only where the program the shell would run is 
 system's own (`system_program` there, the gate's one judgement of it, claude-config#3440): by a
 path only in a folder the gate takes for the system's, by a bare name only where the session's
 PATH holds whole paths and no text that runs the command names PATH, never behind a word that
-runs it for the shell, and never where a function or an alias has the name. That holds for sed
+runs it for the shell, and never where a function or an alias has the name. A function has the
+name wherever a text that runs the command writes `name()`: in the middle of a line, and inside a
+string a shell is handed, as much as on a line of its own (`bash -c 'cat() { ...; }; . lib.sh'`).
+A script already found clean is read again under a text that says otherwise of the programs it
+runs, since the record of clean files is kept by these too (claude-config#4623). That holds for sed
 and git, and for what printf, echo and cat print, what tee writes and what cp, mv, ln, install
 and link copy: `./cat calm.sh > run.sh; bash run.sh` is refused as a check that could not be
 made. echo and printf by their bare names are the shell's builtins, which PATH does not move.
@@ -14867,9 +14914,10 @@ breaker (3 blocks or 20 active minutes with no new commit, claim or note; a comm
 claim's `sleep/N` branch or in its reserved worktree, whoever made it, #1119), the night's cap, the
 weekly limit at 95% or an hour with no weekly reading lets it stop with a note; a Stop while the
 session's own subagent is still working (running, and not judged quiet by the job watcher), a job
-it kept has not stalled, or a Monitor is listed as running in the stop's own `background_tasks`
-(#2897) is no idle turn: the session rests, unblocked, until that work's report
-starts it or ten minutes pass, each rest counted against the night's cap, and the breaker counts
+it kept has not stalled, or a Monitor the session itself started is listed as running in the stop's
+own `background_tasks` (#2897; a subagent's Monitor in that list is not counted, #4580) is no
+idle turn: the session rests, unblocked, until that work's report starts it or ten minutes pass,
+each rest counted against the night's cap, and the breaker counts
 afresh from it (#2511, `hooks/busy.ts`); a claim is parked
 after 2 attempts or 2 active hours, each claim the session holds timed from its own start, and a
 `sleep_note` done note naming an issue ends the writer's own claim on it, so finished work is
@@ -16355,8 +16403,15 @@ wrote it runs, for at most 2 hours, so a session that ended with its dialog up n
 It is taken off when he answers, when the dialog closes and when its hook is cut. New offers are
 stored under format 4, and a question with a dialog open under format 7 beside the format it rests
 in; earlier formats are read as before. The line written when his answer is refused because another
-is stored names both. Any other wording under
-that source is refused, and only a label Dan chose in the dialog is recorded. Two or more on return
+is stored names both. Since #4592 an answer of his that lands on an offer between the offer tool's
+write of it and the tool's read back of that write is told to the session as his answer, by its
+label, with the offer refused as one he answered. His answer found there on another offer under the
+id is told as an answer on another offer, with nothing of this send kept. A read back that finds no
+offer is said as a store that did not keep it. One that finds another offer waiting under the id is
+never said as the offer stored: another session's offer written in that moment is said to have
+replaced it, with nothing of this send kept, and an offer that waited there before is said as a
+store that did not keep the write. Any other wording under that source is refused, and only a label
+Dan chose in the dialog is recorded. Two or more on return
 questions due at once are asked together (#4561): `mcp__bigger-is-better__batch` builds one picker
 for them, tick boxes for up to three and one stated answer for more (beside choosing them himself,
 which is read back to him in a second picker before it is recorded), and each is recorded as a

@@ -63,9 +63,10 @@ and settles its own surfaces in rounds of its own before it is built.
      whose wait was `$.process.run(['/bin/sleep', '11'])` still had 9,998 to 10,000 ms left after it
      and its refusal stood: 3 of 3 on `tool.call`, 3 of 3 on `tool.check`, 3 of 3 in a subagent, and
      6 s plus 6 s across the two hooks 3 of 3. Synchronous code that never yields has a shorter
-     limit than the budget: a busy loop of 4 s and of 5.5 s finished (3 of 3 each), but one of 11 s
-     was stopped at about 6.0 s, every time, with "no answer to a heartbeat within 5000ms: the
-     hooks worker is wedged (a hook spinning without yielding)".
+     limit than the budget. On Claude Code 2.1.337 a busy loop of 4 s and of 5.5 s finished (3 of 3
+     each), but one of 11 s was stopped at about 6.0 s, every time, with "no answer to a heartbeat
+     within 5000ms: the hooks worker is wedged (a hook spinning without yielding)". On 2.1.339 the
+     message states 20000ms, and a 30 s loop was stopped at about 21 s.
    - **A hook cut with no `.catch` lets the call run unjudged.** The debug log says
      "hook failed: probe-nocatch: errorKind=HooksError errorChars=23 (tool.call; skipped; what is
      below it ran in its place)" and "probe-nocatch: tool.call hook skipped: ran past its 10s budget"
@@ -75,8 +76,8 @@ and settles its own surfaces in rounds of its own before it is built.
      the cut asks it (`next.error.kind` `timeout`, or `throw` for the heartbeat) and its refusal
      stands, 9 of 9. A busy loop in a `tool.check` hook that has a `.catch` is not asked ("no .catch
      is asked after the hooks worker ended during tool.check: its caller is gone"), and the call
-     ends as an error, "Error calling tool (Bash): no answer to a heartbeat within 5000ms: ...", and
-     does not run, 3 of 3.
+     ends as an error, "Error calling tool (Bash): no answer to a heartbeat within 5000ms: ..." (the
+     window as 2.1.337 states it; 2.1.339 states 20000ms), and does not run, 3 of 3.
    - **A subagent's call is treated the same** in each case measured for one (3 samples each): a
      refusal at once, 7 s plus 7 s, an 11 s wait on a child process, and an 11 s cut with no
      `.catch` on either hook. The busy loop and the `.catch` cases were measured in the main
@@ -212,8 +213,9 @@ and settles its own surfaces in rounds of its own before it is built.
      runs, as it did before this change; every other call scope modes is cut on is refused. This
      one is read in the test engine with a hook that throws (scope modes' `tests/cut.test.ts`),
      not in a live session.
-   - **A hook that never yields is stopped at about 6 s, and what follows depends on the catch.**
-     The hooks worker misses a heartbeat at 5 s and is replaced. A mod with a catch stays loaded,
+   - **A hook that never yields is stopped just after the heartbeat window, and what follows depends
+     on the catch.** The hooks worker misses a heartbeat at the end of its window (5 s on Claude Code
+     2.1.337, stopped at about 6 s; 20 s on 2.1.339, stopped at about 21 s) and is replaced. A mod with a catch stays loaded,
      its catch refuses the call (3 of 3 on a probe, 3 of 3 on the style check), and it judges the
      next calls of the session as before (3 of 3). A mod with no catch is unloaded and judges
      nothing afterwards: the next call it would have refused ran, and it saw none of the three
@@ -8938,7 +8940,18 @@ milestone.
   both, so picks can be counted per pairing.
 - **The store holds the offer; the picker is worded from it when Dan is asked.** An accepted offer
   is kept as `offer:<id>`, pending, under its own call's id, and read back before the tool
-  answers. The answer hands the session the exact AskUserQuestion input, under `metadata.source`
+  answers. A read back that finds no offer is refused as a store that did not keep it. An offer
+  it finds is compared with the offer just written, by who sent it, when, and its fields, which
+  neither Dan's answer nor a record that another session's dialog is open on the offer changes.
+  Dan's answer on the offer just written, landed after the write, is refused as an offer he
+  answered, naming his answer by its label and saying he is not asked again (#4592): the store
+  took the write and holds his answer, so nothing is said as a failure. His answer on another
+  offer under the id is named the same way and said to be on another offer, with nothing of this
+  send in the store, so the session never takes it for an answer to what it sent. Another offer
+  waiting there is never reported as this one stored: another session's offer dated no earlier
+  replaced it, and nothing of this send was kept, while any other was there before, so the store
+  took the write and did not keep it. An offer that still waits as written is answered
+  with the exact AskUserQuestion input for the session to send, under `metadata.source`
   `bigger-is-better:<id>`. At the ask the hook reads the stored offer again, words the picker from
   it, and refuses a call whose questions are not that picker to the character (another wording,
   a description on an answer, a preview, a second question) or that sends any field beside the

@@ -41,6 +41,10 @@
 #   claude-sync count-processes   # the resident process counter, which its launch agent keeps running (#4036)
 #   claude-sync nightly-suite     # run every installed hook suite now; the launch agent runs this nightly (#4432)
 #   claude-sync lapsed-claims     # list the open issues held only by a lapsed claim; the launch agent runs this nightly (#4598)
+#   claude-sync memory-backup-setup <url>  # back this Mac's memory notes up to that private repository
+#   claude-sync memory-backup     # one backup pass; the launch agent runs this every 5 minutes
+#   claude-sync memory-restore <url>       # bring the memory notes back on a new Mac
+#   claude-sync memory-drill      # check the private repository holds every note; a launch agent checks daily and drills once 6 days have passed since one passed
 #   claude-sync help
 #
 # Env overrides (mainly for tests): CLAUDE_HOME, SYNC_REPO, SYNC_NO_GIT=1,
@@ -15822,6 +15826,7 @@ sync_stuck_records(){
   processes_stuck_records "$now"
   nightly_suite_stuck_records "$now"
   lapsed_claims_stuck_records "$now"
+  memory_backup_stuck_records "$now"
   return 0
 }
 
@@ -16725,12 +16730,12 @@ report_automatic_jobs(){
   # so it is never offered. One left on disk is named with the remedy that does run here, retire
   # again, which removes whatever agents it finds and keeps the first record.
   if this_mac_is_retired; then
-    [ -f "$tp" ] && left="com.claudesync.timer"
-    [ -f "$wp" ] && left="${left:+$left, }com.claudesync.watch"
-    [ -f "$agentdir/$LEFTOVERS_LABEL.plist" ] && left="${left:+$left, }$LEFTOVERS_LABEL"
-    [ -f "$agentdir/$PROCESSES_LABEL.plist" ] && left="${left:+$left, }$PROCESSES_LABEL"
-    [ -f "$agentdir/$NIGHTLY_SUITE_LABEL.plist" ] && left="${left:+$left, }$NIGHTLY_SUITE_LABEL"
-    [ -f "$agentdir/$LAPSED_CLAIMS_LABEL.plist" ] && left="${left:+$left, }$LAPSED_CLAIMS_LABEL"
+    local label
+    while IFS= read -r label; do
+      [ -n "$label" ] && [ -f "$agentdir/$label.plist" ] && left="${left:+$left, }$label"
+    done <<AGENT_LABELS
+$(agent_labels)
+AGENT_LABELS
     if [ -z "$left" ]; then
       echo "automatic sync: off, because this Mac is retired (said at the top): no claude-sync launch agent is installed, which is how retire leaves it."
     else
@@ -16745,6 +16750,7 @@ report_automatic_jobs(){
     report_processes_job "$agentdir"
     report_nightly_suite_job "$agentdir"
     report_lapsed_claims_job "$agentdir"
+    report_memory_backup_job "$agentdir"
     return 0
   fi
 
@@ -16788,6 +16794,7 @@ report_automatic_jobs(){
   report_processes_job "$agentdir"
   report_nightly_suite_job "$agentdir"
   report_lapsed_claims_job "$agentdir"
+  report_memory_backup_job "$agentdir"
   local stale_agents
   stale_agents="$(agents_out_of_date | tr '\n' ' ' | sed 's/ $//')"
   if [ -n "$stale_agents" ]; then
@@ -17989,6 +17996,51 @@ report_lapsed_claims_job(){   # $1 = the agents folder
   case "$when" in ''|*[!0-9]*) echo "nightly list of lapsed claims: installed, but its record at $rec cannot be read."; return 0 ;; esac
   case "$seconds" in ''|*[!0-9]*) seconds=0 ;; esac
   echo "nightly list of lapsed claims: installed, last ran $(age_in_words "$(( $(date +%s) - when ))") over ${repos:-0} repositories in $(duration_in_words "$seconds") and $( [ "$outcome" = passed ] && echo "read them all" || echo "could not read everything: ${reason:-no reason recorded}"). To run it now: claude-sync lapsed-claims"
+}
+
+# ---------- the backup of this Mac's memory notes ----------
+# The memory notes (~/.claude/projects/*/memory) are the one part of the setup the sync never
+# carries, so each Mac backs its own up to a private repository of its own. The work is in
+# tools/memory-backup.sh; these are the launch agents' entry points and what stuck and status say.
+MEMORY_BACKUP_LABEL="com.claudesync.memory-backup"
+MEMORY_DRILL_LABEL="com.claudesync.memory-drill"
+# The helper beside this script, like the leftovers job's, so a run of this copy uses its own.
+memory_backup_helper(){ printf '%s' "${SYNC_SELF_PAYLOAD%/payload}/tools/memory-backup.sh"; }
+memory_backup_tool(){ CLAUDE_HOME="$CLAUDE_HOME" bash "$(memory_backup_helper)" "$@"; }
+
+memory_backup_stuck_records(){   # $1 = now
+  local agentdir
+  agentdir="$(launchagents_for_this_home)"
+  [ -n "$agentdir" ] || return 0
+  this_mac_is_retired && return 0
+  local label missing=""
+  for label in "$MEMORY_BACKUP_LABEL" "$MEMORY_DRILL_LABEL"; do
+    [ -f "$agentdir/$label.plist" ] || missing="$missing $label"
+  done
+  if [ -n "$missing" ]; then
+    if [ -f "$agentdir/com.claudesync.timer.plist" ] || [ -f "$agentdir/com.claudesync.watch.plist" ]; then
+      printf 'memory-backup-not-installed\t-\t-\t%s\n' "the backup of this Mac's memory notes is not fully installed (missing:$missing), so its notes may be backed up nowhere or never checked. Install it with: claude-sync install-autosync"
+    fi
+    return 0
+  fi
+  # A broken or missing helper is one record of its own, never a failure of every other record.
+  if [ ! -f "$(memory_backup_helper)" ]; then
+    printf 'memory-backup-unreadable\t-\t-\t%s\n' "the memory backup's helper, $(memory_backup_helper), is missing, so whether this Mac's memory notes are backed up cannot be told. A pull brings it back: git -C ${SYNC_SELF_PAYLOAD%/payload} pull"
+    return 0
+  fi
+  MEMORY_BACKUP_NOW="$1" memory_backup_tool stuck-records || true
+}
+
+report_memory_backup_job(){   # $1 = the agents folder
+  if [ ! -f "$1/$MEMORY_BACKUP_LABEL.plist" ]; then
+    echo "memory backup: not installed, so this Mac's memory notes are backed up nowhere. Install it with: claude-sync install-autosync"
+    return 0
+  fi
+  if [ ! -f "$(memory_backup_helper)" ]; then
+    echo "memory backup: its helper, $(memory_backup_helper), is missing, so whether this Mac's memory notes are backed up cannot be told. A pull brings it back: git -C ${SYNC_SELF_PAYLOAD%/payload} pull"
+    return 0
+  fi
+  memory_backup_tool status || echo "memory backup: its status could not be read (the helper exited $?)"
 }
 
 # ---------- the daily removal of leftovers (claude-config#3235) ----------
@@ -19271,7 +19323,7 @@ watch_park(){
 # One definition, read by the installer that WRITES them and by the check that asks whether what is
 # installed still matches. Two copies would drift and the check would then be about a definition
 # nobody installs (L41, L70).
-agent_labels(){ printf '%s\n' com.claudesync.timer com.claudesync.watch com.claudesync.leftovers com.claudesync.processes com.claudesync.nightly-suite com.claudesync.lapsed-claims; }
+agent_labels(){ printf '%s\n' com.claudesync.timer com.claudesync.watch com.claudesync.leftovers com.claudesync.processes com.claudesync.nightly-suite com.claudesync.lapsed-claims com.claudesync.memory-backup com.claudesync.memory-drill; }
 # The agents these two replaced: install-autosync removes them wherever it finds them, and so does
 # retire, so one list serves both.
 legacy_agent_labels(){ printf '%s\n' com.claudesync.pull com.claudesync.auto; }
@@ -19298,6 +19350,8 @@ agent_arg(){
     *.processes) printf 'count-processes' ;;
     *.nightly-suite) printf 'nightly-suite' ;;
     *.lapsed-claims) printf 'lapsed-claims' ;;
+    *.memory-backup) printf 'memory-backup' ;;
+    *.memory-drill) printf 'memory-drill-due' ;;
   esac
 }
 agent_extra(){
@@ -19315,6 +19369,12 @@ agent_extra(){
     *.nightly-suite) printf '  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>3</integer><key>Minute</key><integer>30</integer></dict>' ;;
     # At 3:00, so the list is a few hours old when a morning report reads it.
     *.lapsed-claims) printf '  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>3</integer><key>Minute</key><integer>0</integer></dict>' ;;
+    # Every 5 minutes: a pass with nothing changed costs a git status over the memory folders.
+    # At load too, so a Mac just started backs up before the overdue grace runs out.
+    *.memory-backup) printf '  <key>StartInterval</key><integer>300</integer>\n  <key>RunAtLoad</key><true/>' ;;
+    # Daily at 4:15, running the drill only once 6 days have passed since one last passed, so a
+    # drill that could not reach the repository is tried again the next day rather than next week.
+    *.memory-drill) printf '  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>4</integer><key>Minute</key><integer>15</integer></dict>' ;;
   esac
 }
 
@@ -19498,6 +19558,10 @@ do_install_autosync(){
   # The nightly list of issues held only by a lapsed claim (claude-config#4598), on every Mac this installs on.
   writeplist "$LAPSED_CLAIMS_LABEL" "$(agent_arg "$LAPSED_CLAIMS_LABEL")" "$(agent_extra "$LAPSED_CLAIMS_LABEL")"
   echo "Installed the nightly list of lapsed claims: at 3:00 each morning it lists the open issues held only by another session's claim that lapsed in the last 7 days, for the morning report."
+  # The backup of this Mac's memory notes and its restore drill, on every Mac this installs on.
+  writeplist "$MEMORY_BACKUP_LABEL" "$(agent_arg "$MEMORY_BACKUP_LABEL")" "$(agent_extra "$MEMORY_BACKUP_LABEL")"
+  writeplist "$MEMORY_DRILL_LABEL" "$(agent_arg "$MEMORY_DRILL_LABEL")" "$(agent_extra "$MEMORY_DRILL_LABEL")"
+  echo "Installed the memory backup: every 5 minutes it backs this Mac's memory notes up to its private repository once claude-sync memory-backup-setup <url> has named one, and once a week a drill clones that repository and checks every note came back."
   say_not_loaded
   ensure_zsh_alias
   echo "Log: $HOME/.claude-sync.log   (change interval: SYNC_INTERVAL=<seconds> claude-sync install-autosync)"
@@ -19656,6 +19720,11 @@ case "$cmd" in
   count-processes) do_count_processes ;;      # what com.claudesync.processes keeps running (#4036)
   nightly-suite) do_nightly_suite ;;          # what com.claudesync.nightly-suite runs once a night (#4432)
   lapsed-claims) do_lapsed_claims ;;          # what com.claudesync.lapsed-claims runs once a night (#4598)
+  memory-backup) memory_backup_tool backup ;;  # what com.claudesync.memory-backup runs every 5 minutes
+  memory-drill) memory_backup_tool drill ;;
+  memory-drill-due) memory_backup_tool drill-if-due ;;   # what com.claudesync.memory-drill runs daily
+  memory-backup-setup) memory_backup_tool setup "${2:-}" ;;
+  memory-restore) memory_backup_tool restore "${2:-}" ;;
   # Not locked: it removes copies beside the config that nothing else reads or writes, and the one
   # thing it must never do is queue behind a long send while somebody waits to reclaim disk.
   clean-backups) do_clean_backups ;;
