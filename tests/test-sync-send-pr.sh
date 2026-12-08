@@ -17,16 +17,24 @@
 #   5. A second send while the pull request is open adds to it.
 #   6. A pull request whose tests failed is reported, by the run and by stuck and the session notice,
 #      and nothing is lost.
-#   7. Once the tests pass the next run merges it with a merge commit, keeping every commit and its
-#      message, and deletes its branch.
+#   7. Once its required suite check passes (another check passing first is not enough) the next run
+#      merges it with a merge commit, keeping every commit and its message, and deletes its branch;
+#      a run inside a Claude session leaves the merge to the watcher and records nothing as stuck.
 #   8. A pull request still open past two hours is reported by stuck and the session notice.
 #   9. A crash between the push and the pull request: said loudly, and the next run opens exactly
 #      one pull request without pushing again.
 #  10. A gh failure reading or merging the pull request is said, never swallowed.
 #  11. main moving while a pull request is open does not push it again, and it still merges.
-#  12. Two runs at once open one pull request.
+#  12. Two runs at once open one pull request, and a pull request open for the branch that this clone
+#      has no record of is used rather than opened again.
 #  13. While a sync pull request is open, every timer wake of the change watcher ticks, so a run comes
 #      to merge it without an edit on this Mac.
+#  14. A pull request that failed is sent again once this clone has taken main in, so it is retested.
+#  15. A pull request closed without merging is said, and its commits go out in a new one.
+#  16. Two clones on one Mac each send through their own branch; a record that cannot be written is
+#      said.
+#  17. A send over an untested main whose commits the pull request already holds says nothing sent.
+#  18. A pull request that conflicts with main is reported at once.
 #
 # Everything is a fixture: CLAUDE_HOME and SYNC_REPO are throwaways, the shared repo is a bare repo
 # on disk with a pre-receive hook playing main's ruleset, and gh is a stand in that records every
@@ -77,6 +85,8 @@ export SYNC_NO_HOOK_TESTS=1 SYNC_NO_SEND_TESTS=1 SYNC_NO_NOTIFY=1
 export SYNC_REPO_SLUG="acme/widgets"
 # Asked on every run here; the real default spaces the asks out.
 export SYNC_PR_ASK_EVERY=0
+# Every run here is outside a Claude session unless a case says otherwise.
+unset CLAUDECODE
 
 # ---- the shared repo, with main's ruleset played by a pre-receive hook ----
 WB="$WORK/bare.git"; git init -q --bare -b main "$WB"
@@ -123,8 +133,12 @@ case "\$1" in
     esac
     sha=""
     for a in "\$@"; do case "\$a" in repos/*/commits/*/check-runs) sha="\${a#*/commits/}"; sha="\${sha%%/*}" ;; esac; done
-    st="\$(awk -v s="\$sha" '\$1 == s { v = \$2 } END { print v }' "$GSTATES")"
-    printf '%s\n' "\${st:-in_progress}"; exit 0 ;;
+    # One run per check name, the newest state of each; a commit nothing was said of is still running.
+    case " \$* " in
+      *@tsv*) awk -v s="\$sha" '\$1 == s { n = (\$3 == "" ? "suite" : \$3); if (!(n in v)) o[++k] = n; v[n] = \$2 } END { if (!k) print "suite\tin_progress"; for (i = 1; i <= k; i++) print o[i] "\t" v[o[i]] }' "$GSTATES" ;;
+      *) awk -v s="\$sha" '\$1 == s { n = (\$3 == "" ? "suite" : \$3); if (!(n in v)) o[++k] = n; v[n] = \$2 } END { if (!k) print "in_progress"; for (i = 1; i <= k; i++) print v[o[i]] }' "$GSTATES" ;;
+    esac
+    exit 0 ;;
   pr)
     case "\$2" in
       list)
@@ -141,7 +155,14 @@ case "\$1" in
         [ -n "\$line" ] || { echo "GraphQL: Could not resolve to a PullRequest with the number of \$n." >&2; exit 1; }
         h="\$(printf '%s' "\$line" | awk '{print \$2}')"; s="\$(printf '%s' "\$line" | awk '{print \$3}')"
         if [ "\$s" = OPEN ]; then oid="\$(git -C "$WB" rev-parse "refs/heads/\$h")"; else oid="\$(printf '%s' "\$line" | awk '{print \$4}')"; fi
-        printf '%s %s\n' "\$s" "\$oid"; exit 0 ;;
+        case " \$* " in
+          *mergeable*)
+            mg=MERGEABLE
+            if [ "\$s" = OPEN ] && ! git -C "$WB" merge-tree --write-tree refs/heads/main "\$oid" >/dev/null 2>&1; then mg=CONFLICTING; fi
+            printf '%s %s %s\n' "\$s" "\$oid" "\$mg" ;;
+          *) printf '%s %s\n' "\$s" "\$oid" ;;
+        esac
+        exit 0 ;;
       merge)
         n="\$3"; want="\$(arg --match-head-commit "\$@")"
         case " \$* " in *" --merge "*) ;; *) echo "this fixture merges only with --merge" >&2; exit 1 ;; esac
@@ -163,7 +184,7 @@ exit 1
 STUB
 chmod +x "$GBIN/gh"
 export SYNC_GH="$GBIN/gh"
-ci(){ printf '%s %s\n' "$1" "$2" >> "$GSTATES"; }   # $1 = commit  $2 = its check state
+ci(){ printf '%s %s %s\n' "$1" "$2" "${3:-suite}" >> "$GSTATES"; }   # $1 = commit  $2 = its check state  [$3 = the check, suite]
 gh_count(){ grep -c -- "$1" "$GCALLS" 2>/dev/null || true; }   # $1 = text in a call
 pr_count(){ awk 'END { print NR }' "$GPRS"; }
 
@@ -234,31 +255,33 @@ $s2s"
 # ---- 3. the send goes to this Mac's sync branch and one pull request ----
 m3="$(main_tip)"
 o3="$(run A sync SYNC_SEND_ROUTE=pr)"
-check "the waiting commits go up to this Mac's own sync branch" "[ \"\$(branch_tip sync/mac-A)\" = \"\$(git -C '$RA' rev-parse HEAD)\" ]" "$o3"
+BA="$(git -C "$RA" config --get claude-sync.prBranch 2>/dev/null || echo sync/mac-A)"
+check "the waiting commits go up to this Mac's own sync branch" "[ \"\$(branch_tip $BA)\" = \"\$(git -C '$RA' rev-parse HEAD)\" ]" "$o3"
 check "(control) the shared repo's record of pushes counted that push, so a count that stays put below is a push not made" \
-  "[ \"\$(pushes_to sync/mac-A)\" = 1 ]" "$(cat "$PUSHES")"
+  "[ \"\$(pushes_to $BA)\" = 1 ]" "$(cat "$PUSHES")"
 check "one pull request is opened for it, against main" \
-  "[ \"\$(pr_count)\" = 1 ] && [ \"\$(gh_count 'pr create')\" = 1 ] && grep -q -- '--base main' '$GCALLS' && grep -q -- '--head sync/mac-A' '$GCALLS'" "$o3
+  "[ \"\$(pr_count)\" = 1 ] && [ \"\$(gh_count 'pr create')\" = 1 ] && grep -q -- '--base main' '$GCALLS' && grep -q -- '--head $BA' '$GCALLS'" "$o3
 $(cat "$GCALLS")"
 check "main is not pushed to" "[ \"\$(main_tip)\" = '$m3' ]" "$o3"
 check "the run says where the commits went and that the pull request merges itself" \
-  "line_has \"\$o3\" 'pull request #1' 'sync/mac-A' 'merges'" "$o3"
+  "line_has \"\$o3\" 'pull request #1' '$BA' 'merges'" "$o3"
 s3="$(stuck A SYNC_SEND_ROUTE=pr)"
 check "stuck stops naming the rules once a send got through to the pull request" \
   "! printf '%s\n' \"\$s3\" | grep -q \"GitHub's rules\"" "$s3"
 rm -f "$WORK/ruleset-on"
 edit B bnote 'B, whose pushes the rules would let through'
 o3b="$(run B sync SYNC_SEND_ROUTE=pr)"
+BB="$(git -C "$RB" config --get claude-sync.prBranch 2>/dev/null || echo sync/mac-B)"
 check "a Mac the rules would let through sends the same way: its own sync branch and pull request, never main" \
-  "[ -n \"\$(branch_tip sync/mac-B)\" ] && [ \"\$(main_tip)\" = '$m3' ] && [ \"\$(pr_count)\" = 2 ]" "$o3b"
+  "[ -n \"\$(branch_tip $BB)\" ] && [ \"\$(main_tip)\" = '$m3' ] && [ \"\$(pr_count)\" = 2 ]" "$o3b"
 touch "$WORK/ruleset-on"
 
 # ---- 4. run twice: nothing new, nothing pushed, nothing opened ----
-p4="$(pushes_to sync/mac-A)"
+p4="$(pushes_to $BA)"
 o4="$(run A sync SYNC_SEND_ROUTE=pr)"
 check "a second run with nothing new opens no second pull request" \
   "[ \"\$(gh_count 'pr create')\" = 2 ] && [ \"\$(pr_count)\" = 2 ]" "$o4"
-check "and pushes nothing, so the tests already running are not started again" "[ \"\$(pushes_to sync/mac-A)\" = '$p4' ]" "$o4"
+check "and pushes nothing, so the tests already running are not started again" "[ \"\$(pushes_to $BA)\" = '$p4' ]" "$o4"
 check "and says the commits wait in the pull request, rather than that it sent them" \
   "line_has \"\$o4\" 'wait in sync pull request #1' && ! printf '%s\n' \"\$o4\" | grep -q 'Sent through'" "$o4"
 
@@ -266,18 +289,18 @@ check "and says the commits wait in the pull request, rather than that it sent t
 edit A third 'third edit'
 o5="$(run A sync SYNC_SEND_ROUTE=pr)"
 check "a second send adds to the open pull request's branch" \
-  "[ \"\$(branch_tip sync/mac-A)\" = \"\$(git -C '$RA' rev-parse HEAD)\" ]" "$o5"
+  "[ \"\$(branch_tip $BA)\" = \"\$(git -C '$RA' rev-parse HEAD)\" ]" "$o5"
 check "and opens no other" "[ \"\$(gh_count 'pr create')\" = 2 ] && [ \"\$(pr_count)\" = 2 ]" "$o5"
 
 # ---- 6. tests failed: reported, and nothing lost ----
-t6="$(branch_tip sync/mac-A)"; ci "$t6" failure
+t6="$(branch_tip $BA)"; ci "$t6" failure
 o6="$(run A sync SYNC_SEND_ROUTE=pr)"
 check "a run reports the pull request whose tests failed" "line_has \"\$o6\" 'pull request #1' 'failed'" "$o6"
 s6="$(stuck A SYNC_SEND_ROUTE=pr)"
 check "stuck reports it, with the reason and how to look at it" \
   "line_has \"\$s6\" 'sync-pr-failed' '#1' 'failed' 'gh pr checks 1 --repo acme/widgets'" "$s6"
 check "nothing is lost: the commits are in the clone and on the branch, and main has none of them" \
-  "[ \"\$(branch_tip sync/mac-A)\" = '$t6' ] && git -C '$RA' merge-base --is-ancestor '$t6' HEAD && ! git -C '$WB' merge-base --is-ancestor '$t6' main && [ \"\$(gh_count 'pr merge')\" = 0 ]" "$o6"
+  "[ \"\$(branch_tip $BA)\" = '$t6' ] && git -C '$RA' merge-base --is-ancestor '$t6' HEAD && ! git -C '$WB' merge-base --is-ancestor '$t6' main && [ \"\$(gh_count 'pr merge')\" = 0 ]" "$o6"
 
 # ---- the session notice, through the hook every prompt runs ----
 mkdir -p "$WORK/agents" "$WORK/hookstate" "$WORK/wrapA"
@@ -296,16 +319,33 @@ check "a session starting now is told the sync pull request failed its tests" "l
 # ---- 7. tests pass: the next run merges it, keeping every commit, and deletes the branch ----
 edit A fourth 'the fix'
 o7a="$(run A sync SYNC_SEND_ROUTE=pr)"
-t7="$(branch_tip sync/mac-A)"
+t7="$(branch_tip $BA)"
 check "(fixture) the fix went into the same pull request" "[ \"\$t7\" = \"\$(git -C '$RA' rev-parse HEAD)\" ] && [ \"\$(pr_count)\" = 2 ]" "$o7a"
+# Another check passing is not the required one: deal finishes before suite has a verdict.
+ci "$t7" success deal
+o7d="$(run A sync SYNC_SEND_ROUTE=pr)"
+check "a pull request whose other checks passed is not merged before its suite check passes" \
+  "[ \"\$(gh_count 'pr merge')\" = 0 ] && [ \"\$(awk -F '\t' 'NR == 1 { print \$5 }' '$RA/.sync-pr')\" = open ]" "$o7d
+$(cat "$RA/.sync-pr")"
 ci "$t7" success
+# Inside a Claude session gh is the session's guard, whose merge gates may refuse; played here by a
+# merge that fails. The session leaves the merge to the watcher, so nothing is refused or reported.
+printf 'merge-gate: this merge is refused in a session\n' > "$WORK/gh-fail-pr-merge"
+o7s="$(run A sync SYNC_SEND_ROUTE=pr CLAUDECODE=1)"
+rm -f "$WORK/gh-fail-pr-merge"
+check "a run inside a Claude session does not try the merge" "[ \"\$(gh_count 'pr merge')\" = 0 ]" "$o7s"
+check "and says the watcher merges it" "line_has \"\$o7s\" 'pull request #1' 'passed its tests' 'watcher'" "$o7s"
+s7s="$(stuck A SYNC_SEND_ROUTE=pr)"
+check "and nothing is recorded or reported as stuck for it" \
+  "[ \"\$(awk -F '\t' 'NR == 1 { print \$5 }' '$RA/.sync-pr')\" = open ] && ! printf '%s\n' \"\$s7s\" | grep -q 'sync-pr'" "$s7s
+$(cat "$RA/.sync-pr")"
 o7="$(run A sync SYNC_SEND_ROUTE=pr)"
 check "the run after the tests pass merges it, as a merge commit, only at the commit that passed" \
   "grep -q -- \"pr merge 1 --repo acme/widgets --merge --match-head-commit $t7\" '$GCALLS'" "$o7
 $(cat "$GCALLS")"
 check "every commit it carried is on main, under its own message" \
   "git -C '$WB' merge-base --is-ancestor '$t7' main && [ \"\$(git -C '$WB' log --format=%s main | grep -c '^sync from')\" -ge 4 ]" "$(git -C "$WB" log --oneline main)"
-check "its branch is deleted" "[ -z \"\$(branch_tip sync/mac-A)\" ]" "$o7"
+check "its branch is deleted" "[ -z \"\$(branch_tip $BA)\" ]" "$o7"
 check "and the run says it merged" "line_has \"\$o7\" 'pull request #1' 'merged'" "$o7"
 s7="$(stuck A SYNC_SEND_ROUTE=pr)"
 check "stuck has nothing more to say about it" "! printf '%s\n' \"\$s7\" | grep -q -E 'sync-pr|sending'" "$s7"
@@ -327,24 +367,26 @@ check "one open past two hours is, saying how long and why it has not merged" \
   "line_has \"\$s8\" 'sync-pr-waiting' '#3' 'has not merged'" "$s8"
 n8="$(notice s8)"
 check "and a session starting now is told" "line_has \"\$n8\" 'pull request #3' 'has not merged'" "$n8"
-ci "$(branch_tip sync/mac-A)" success
+ci "$(branch_tip $BA)" success
 run A sync SYNC_SEND_ROUTE=pr >/dev/null
 
 # ---- 9. a crash between the push and the pull request ----
 printf 'HTTP 502: Bad Gateway (https://api.github.com/graphql)\n' > "$WORK/gh-fail-pr-create"
 edit A sixth 'crash before the pull request'
 o9="$(run A sync SYNC_SEND_ROUTE=pr)"
-p9="$(pushes_to sync/mac-A)"
+p9="$(pushes_to $BA)"
 check "a pull request that could not be opened is said, with gh's own words" \
   "line_has \"\$o9\" 'pull request' 'could not be opened' 'HTTP 502'" "$o9"
-check "(fixture) the branch went up and no pull request is open" "[ -n \"\$(branch_tip sync/mac-A)\" ] && [ \"\$(pr_count)\" = 3 ]" "$o9"
+check "(fixture) the branch went up and no pull request is open" "[ -n \"\$(branch_tip $BA)\" ] && [ \"\$(pr_count)\" = 3 ]" "$o9"
 s9="$(stuck A SYNC_SEND_ROUTE=pr)"
-check "stuck says the commits are not sent and why" "line_has \"\$s9\" 'sending' 'could not be opened'" "$s9"
+check "stuck says the commits are not sent and why" "line_has \"\$s9\" 'could not be opened'" "$s9"
+n9="$(notice s9)"
+check "and a session starting now is told at once, since waiting does not open it" "line_has \"\$n9\" 'could not be opened'" "$n9"
 rm -f "$WORK/gh-fail-pr-create"
 o9b="$(run A sync SYNC_SEND_ROUTE=pr)"
 check "the next run opens exactly one pull request" "[ \"\$(pr_count)\" = 4 ]" "$o9b
 $(cat "$GPRS")"
-check "without pushing the branch again" "[ \"\$(pushes_to sync/mac-A)\" = '$p9' ]" "$o9b"
+check "without pushing the branch again" "[ \"\$(pushes_to $BA)\" = '$p9' ]" "$o9b"
 
 # ---- 10. a gh failure reading or merging is said ----
 printf 'error connecting to api.github.com\n' > "$WORK/gh-fail-pr-view"
@@ -352,7 +394,7 @@ o10="$(run A sync SYNC_SEND_ROUTE=pr)"
 check "a pull request whose state could not be read is said, with gh's words" \
   "line_has \"\$o10\" 'pull request #4' 'could not be read' 'error connecting'" "$o10"
 rm -f "$WORK/gh-fail-pr-view"
-t10="$(branch_tip sync/mac-A)"; ci "$t10" success
+t10="$(branch_tip $BA)"; ci "$t10" success
 printf 'GraphQL: Pull request is in clean status, but the merge was refused (mergePullRequest)\n' > "$WORK/gh-fail-pr-merge"
 o10b="$(run A sync SYNC_SEND_ROUTE=pr)"
 check "a merge GitHub refused is said, with gh's words" "line_has \"\$o10b\" 'pull request #4' 'refused' 'merge was refused'" "$o10b"
@@ -363,23 +405,23 @@ rm -f "$WORK/gh-fail-pr-merge"
 # ---- 11. main moves while a pull request is open ----
 edit B bfix 'B again'
 o11f1="$(run B sync SYNC_SEND_ROUTE=pr)"
-ci "$(branch_tip sync/mac-B)" success
+ci "$(branch_tip $BB)" success
 o11f2="$(run B sync SYNC_SEND_ROUTE=pr)"
 mainlog11="$(git -C "$WB" log --format=%s main)"
-check "(fixture) B's pull request merged and moved main" "[ -z \"\$(branch_tip sync/mac-B)\" ] && line_has \"\$mainlog11\" 'sync/mac-B'" "$o11f1
+check "(fixture) B's pull request merged and moved main" "[ -z \"\$(branch_tip $BB)\" ] && line_has \"\$mainlog11\" '$BB'" "$o11f1
 ---
 $o11f2"
 ci "$t10" in_progress
-p11="$(pushes_to sync/mac-A)"
+p11="$(pushes_to $BA)"
 o11="$(run A sync SYNC_SEND_ROUTE=pr)"
-check "taking in the moved main does not push the open pull request again" "[ \"\$(pushes_to sync/mac-A)\" = '$p11' ]" "$o11"
+check "taking in the moved main does not push the open pull request again" "[ \"\$(pushes_to $BA)\" = '$p11' ]" "$o11"
 check "(fixture) A took B's change in" "[ -f '$HA/skills/bfix/SKILL.md' ]" "$o11"
 ci "$t10" success
 # Run as the watcher's tick, whose CI gate takes in only tested commits: B's merge has passed, and the
 # merge this run makes of A's pull request is still being tested.
 ci "$(main_tip)" success
 o11b="$(run A sync SYNC_SEND_ROUTE=pr SYNC_IN_WATCH=1)"
-check "and it still merges once its tests pass" "git -C '$WB' merge-base --is-ancestor '$t10' main && [ -z \"\$(branch_tip sync/mac-A)\" ]" "$o11b"
+check "and it still merges once its tests pass" "git -C '$WB' merge-base --is-ancestor '$t10' main && [ -z \"\$(branch_tip $BA)\" ]" "$o11b"
 check "and the copies this clone holds of what just merged are not refused as an overlap with it" \
   "! printf '%s\n' \"\$o11b\" | grep -q 'were not sent, because they touch'" "$o11b"
 
@@ -391,8 +433,20 @@ pid12=$!
 run A sync SYNC_SEND_ROUTE=pr > "$WORK/o12b"
 wait "$pid12"
 check "two runs at once open one pull request between them" \
-  "[ \"\$(gh_count 'pr create')\" = \"\$(( creates12 + 1 ))\" ] && [ \"\$(awk '\$2 == \"sync/mac-A\" && \$3 == \"OPEN\"' '$GPRS' | wc -l | tr -d ' ')\" = 1 ]" \
+  "[ \"\$(gh_count 'pr create')\" = \"\$(( creates12 + 1 ))\" ] && [ \"\$(awk '\$2 == \"$BA\" && \$3 == \"OPEN\"' '$GPRS' | wc -l | tr -d ' ')\" = 1 ]" \
   "$(cat "$WORK/o12a" "$WORK/o12b" "$GPRS")"
+
+# The lock above keeps the two runs apart, so the row that holds the pull request to one is this: a
+# pull request open for the branch that this clone has no record of, as a run that crashed after
+# opening it leaves, is found and used rather than opened again.
+pr12="$(awk -v b="$BA" '$2 == b && $3 == "OPEN" { print $1 }' "$GPRS")"
+rm -f "$RA/.sync-pr"
+edit A eighth 'the record of the pull request was lost'
+creates12b="$(gh_count 'pr create')"
+o12c="$(run A sync SYNC_SEND_ROUTE=pr)"
+check "a pull request open for the branch with no record of it here is used, not opened again" \
+  "[ -n '$pr12' ] && [ \"\$(gh_count 'pr create')\" = '$creates12b' ] && [ \"\$(awk -F '\t' 'NR == 1 { print \$1 }' '$RA/.sync-pr')\" = '$pr12' ]" "$o12c
+$(cat "$GPRS")"
 
 # ---- 13. a sync pull request is open: every timer wake of the watcher ticks, so it can merge ----
 # Nothing but a run of claude-sync merges a sync pull request, and a clone whose commits wait in one
@@ -423,6 +477,84 @@ w13="$(cat "$WORK/w13.out")"
 check "a timer wake with a sync pull request open ticks, and the log says why" \
   "line_has \"\$w13\" 'woke on its timer' 'sync pull request' && [ \"\$(awk -F '\t' 'NR == 1 { print \$2 }' '$RA/.watch-idle')\" = sync-pr ]" "$w13"
 check "and the tick asked GitHub whether it can merge" "[ \"\$(gh_count 'pr view')\" -gt '$views13' ]" "$w13"
+
+# ---- 14. a pull request that failed is tested again once this clone has taken main in ----
+# A pull request's run tests it merged with main as main was then, so one that went red over what
+# main held stays red until it is sent again: content that only moved onto the new main is sent.
+spr_state(){ awk -F '\t' 'NR == 1 { print $5 }' "$1/.sync-pr" 2>/dev/null; }   # $1 = clone
+t14="$(branch_tip "$BA")"; ci "$t14" failure
+run A sync SYNC_SEND_ROUTE=pr >/dev/null
+check "(fixture) A's pull request failed its tests" "[ \"\$(spr_state '$RA')\" = failed ]" "$(cat "$RA/.sync-pr")"
+edit B bnew 'B while A is red'
+run B sync SYNC_SEND_ROUTE=pr >/dev/null
+ci "$(branch_tip "$BB")" success
+run B sync SYNC_SEND_ROUTE=pr >/dev/null
+ci "$(main_tip)" success
+p14="$(pushes_to "$BA")"
+o14="$(run A sync SYNC_SEND_ROUTE=pr)"
+check "(fixture) A took B's change in" "[ -f '$HA/skills/bnew/SKILL.md' ]" "$o14"
+check "a pull request that failed is sent again on top of the new main, so its tests run again" \
+  "[ \"\$(pushes_to '$BA')\" -gt '$p14' ] && [ \"\$(spr_state '$RA')\" = open ] && git -C '$WB' merge-base --is-ancestor main '$BA'" "$o14
+$(cat "$RA/.sync-pr")"
+
+# ---- 15. a pull request closed without merging is said, and its commits go out in a new one ----
+n15="$(awk -F '\t' 'NR == 1 { print $1 }' "$RA/.sync-pr")"
+awk -v n="$n15" '$1 == n { $3 = "CLOSED" } { print }' "$GPRS" > "$GPRS.new" && mv "$GPRS.new" "$GPRS"
+prs15="$(pr_count)"
+o15="$(run A sync SYNC_SEND_ROUTE=pr)"
+check "a sync pull request closed without merging is said" "line_has \"\$o15\" \"#$n15\" 'closed without merging'" "$o15"
+check "and the commits it carried go out in a new one" \
+  "[ \"\$(pr_count)\" = \"\$(( prs15 + 1 ))\" ] && [ \"\$(awk -F '\t' 'NR == 1 { print \$1 }' '$RA/.sync-pr')\" = \"\$(( prs15 + 1 ))\" ]" "$o15
+$(cat "$GPRS")"
+
+# ---- 16. two clones on one Mac each send through their own branch ----
+RC="$WORK/repoC"; git clone -q "$WB" "$RC" 2>/dev/null
+HC="$WORK/homeC"; mkdir -p "$HC/skills"; echo '{"hooks":{}}' > "$HC/settings.json"
+runC(){ env CLAUDE_HOME="$HC" SYNC_REPO="$RC" SYNC_HOSTNAME=mac-A SYNC_SEND_ROUTE=pr "$@" bash "$SCRIPT" sync 2>&1; }
+runC >/dev/null
+mkdir -p "$HC/skills/conly"; printf -- '---\nname: conly\ndescription: conly\n---\nonly in the second clone\n' > "$HC/skills/conly/SKILL.md"
+ta16="$(branch_tip "$BA")"
+o16="$(runC)"
+BC="$(git -C "$RC" config --get claude-sync.prBranch 2>/dev/null || echo sync/mac-A)"
+check "a second clone on the same Mac sends through a branch of its own" "[ '$BC' != '$BA' ] && [ -n \"\$(branch_tip '$BC')\" ]" "$o16"
+check "and leaves the first clone's pull request branch as it was" "[ \"\$(branch_tip '$BA')\" = '$ta16' ]" "$o16
+$(tail -3 "$PUSHES")"
+# A record that cannot be written is said: without it no tick comes for the pull request.
+rm -f "$RC/.sync-pr"; mkdir "$RC/.sync-pr"
+printf -- '---\nname: conly\ndescription: conly\n---\nonly in the second clone, again\n' > "$HC/skills/conly/SKILL.md"
+o16w="$(runC)"
+rmdir "$RC/.sync-pr"
+check "a record of the pull request that cannot be written is said" "line_has \"\$o16w\" 'could not be written'" "$o16w"
+
+# ---- 17. a send over an untested main that finds its commits already in the pull request ----
+edit B bthird 'on main and still being tested'
+run B sync SYNC_SEND_ROUTE=pr >/dev/null
+ci "$(branch_tip "$BB")" success
+run B sync SYNC_SEND_ROUTE=pr >/dev/null
+edit A a17 'sent over an untested main'
+o17a="$(run A sync SYNC_SEND_ROUTE=pr SYNC_IN_WATCH=1)"
+check "(fixture) the watcher's send went over the untested main into the pull request" "line_has \"\$o17a\" 'Sent on top'" "$o17a"
+rm -f "$RA/.sent-over-untested"
+p17="$(pushes_to "$BA")"
+o17="$(run A sync SYNC_SEND_ROUTE=pr SYNC_IN_WATCH=1)"
+check "a send whose commits the pull request already holds pushes nothing and does not say it sent them" \
+  "[ \"\$(pushes_to '$BA')\" = '$p17' ] && ! printf '%s\n' \"\$o17\" | grep -q 'Sent on top'" "$o17"
+
+# ---- 18. a pull request that conflicts with main is reported at once ----
+# GitHub runs no checks on a pull request it cannot merge, so without this it would wait for ever.
+# B adds the same skill another way and merges first; that merge is still being tested, so A's
+# watcher run does not take it in, and A's pull request now conflicts with main.
+edit B a17 'added on the other Mac the other way'
+run B sync SYNC_SEND_ROUTE=pr >/dev/null
+ci "$(branch_tip "$BB")" success
+run B sync SYNC_SEND_ROUTE=pr >/dev/null
+o18="$(run A sync SYNC_SEND_ROUTE=pr SYNC_IN_WATCH=1)"
+check "(fixture) B's version of the skill is on main" "git -C '$WB' show main:payload/skills/a17/SKILL.md 2>/dev/null | grep -q 'other way'" "$o18"
+check "a sync pull request that conflicts with main is reported as stuck, with why" \
+  "[ \"\$(spr_state '$RA')\" = conflict ] && line_has \"\$o18\" 'conflicts'" "$o18
+$(cat "$RA/.sync-pr")"
+s18="$(stuck A SYNC_SEND_ROUTE=pr)"
+check "and stuck says so at once, with what to run" "line_has \"\$s18\" 'sync-pr-failed' 'conflicts' 'claude-sync sync'" "$s18"
 
 # ---- where the writes landed (L322) ----
 check "the records are in the fixture clones, never this checkout" \
