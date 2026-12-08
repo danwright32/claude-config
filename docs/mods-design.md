@@ -11301,8 +11301,14 @@ decisions line a stored answer lacks is written. With no row recorded and the ba
 asks again with the same call (in the morning picker, which is asked once, with the guard's
 question handed back to ask by itself). Otherwise it hands back the batch tool's input for the rows
 without an answer, and the tool, which reads the store itself, words only questions that still hold
-none. The hook keeps the batch it ended under a second state key (`owedBatchEnded`), so a cut that
-lands once the batch is ended still finds its rows.
+none. That input carries `bigger` for the rows left. It carries `why` only where those rows still
+hold the batch's whole recommendation: a reason given for building one row bigger would otherwise be
+read beside a recommendation to keep, so the session writes a new one. It never carries `ticked`:
+the tool words every question waiting when it is called, so a read back would record one that came
+due since as kept from ticks that never named it, and Dan chooses for the rows left himself. The
+hook keeps the batch it ended under a second state key (`owedBatchEnded`), so a cut that lands once
+the batch is ended still finds its rows; one another session kept, or kept under another id, is not
+read.
 
 ### One dialog on a question or an offer at a time (#4582), built 2026-12-07
 

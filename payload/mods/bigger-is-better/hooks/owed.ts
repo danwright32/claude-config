@@ -2694,9 +2694,19 @@ async function unfinishedBatch<R extends Answered>($: EngineInterface, r: R, at:
     // picker is asked once, so the guard's question is handed back to ask under its own source.
     again = [`${NOTHING_ON_IT}, then ${morning ? `ask him the guard's question by itself: AskUserQuestion with ${HANDED} ${JSON.stringify({ questions: [b.question], metadata: { source: `${OWED_SOURCE}:${b.id}` } })}` : 'ask him again with the same call.'}`]
   } else if (rest.length) {
-    const input = { bigger: b.recommended.filter(id => open.includes(id)), why: b.why, ...(b.ticked !== undefined ? { ticked: b.ticked.filter(id => open.includes(id)) } : {}) }
+    const bigger = b.recommended.filter(id => open.includes(id))
+    const dropped = b.recommended.filter(id => !open.includes(id))
+    // The reason was given for the batch's whole recommendation. Beside a recommendation that lost
+    // a row it would be read as the reason for what is left, so the session writes a new one.
+    const input = dropped.length ? { bigger } : { bigger, why: b.why }
+    const call = dropped.length
+      ? `The "why" you gave covered ${listOf(dropped)}, which this input no longer names, so write a new "why" (one line) for the rows left and call it with that beside ${HANDED} ${JSON.stringify(input)}`
+      : `Call it with ${HANDED} ${JSON.stringify(input)}`
+    // His ticks are never handed back: the tool words every question waiting when it is called, so
+    // a read back would record one that came due since as kept, from ticks that never named it.
+    const unticked = b.ticked !== undefined ? ' His ticks in the read back are not handed back, so he chooses for the rows left himself.' : ''
     again = [
-      `Start nothing on the strength of his answer for ${listOf(rest.map(called))}. Tell Dan so in one line, then ask him again for ${rest.length === 1 ? 'that row' : 'those rows'} only: call ${BATCH_TOOL} again and ask with the input it hands back, which leaves out every question that holds an answer of his. Call it with ${HANDED} ${JSON.stringify(input)}`,
+      `Start nothing on the strength of his answer for ${listOf(rest.map(called))}. Tell Dan so in one line, then ask him again for ${rest.length === 1 ? 'that row' : 'those rows'} only: call ${BATCH_TOOL} again and ask with the input it hands back, which leaves out every question that holds an answer of his.${unticked} ${call}`,
     ]
   }
   return { ...r, context: [...(r.context ?? []), [said, ...batchTold(b, holds), ...both, ...again].join(' ')] }
