@@ -357,8 +357,10 @@ tool_rows() {  # $1 = a name for the folders, $2 = the tool's declared path
   esac
   tool_rule "a process whose first word is written to read as the tool's command line" "$out"
 
-  # find ends in failure when a command it ran with + did.
-  : > "$CALLS"; out="$(through "$REPO" bash -c 'exec -a "$1" "$2" "$3" -exec sh -c "$4" sh {} +' forged "$runner" "$(command -v find)" "$path" "$call")"
+  # find ends in failure when a command it ran with + did. The shell find starts replaces itself
+  # with the call: bash as sh does that unasked and dash does not, and a shell that stays is a
+  # nearer process naming the tool's path behind an option, whose reason the refusal would give.
+  : > "$CALLS"; out="$(through "$REPO" bash -c 'exec -a "$1" "$2" "$3" -exec sh -c "exec $4" sh {} +' forged "$runner" "$(command -v find)" "$path" "$call")"
   tool_rule "another program started under the interpreter's name" "$out" "is no interpreter"
 
   # Another script, and beside it a folder named so that the script's name, a space and the
