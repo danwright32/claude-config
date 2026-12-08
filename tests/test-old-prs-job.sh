@@ -205,6 +205,50 @@ out="$(run old-prs)"; rc=$?
 check "the next clean run: exits 0" test "$rc" -eq 0
 check "the next clean run: removes the marker" test ! -e "$MARK"
 
+# ==== 6b. a count that did not finish never speaks with the last run's alert ====
+listing o/one "$(pr 11 5)"; listing o/two
+: > "$NOTES"
+out="$(run old-prs)"
+check "stale: an old pull request is alerted and notified" test "$(grep -c . "$NOTES")" = 1
+first="$(head -1 "$ALERT")"
+touch "$G/accounts.fail"
+out="$(run old-prs)"; rc=$?
+check "stale: a count that could not start exits 1" test "$rc" -eq 1
+check "stale: it leaves no alert from the run before" test ! -e "$ALERT"
+check "stale: and Dan is told the count could not be made, not left with the old alert" grep -qF "could not tell which accounts are Dan's" "$NOTES"
+rm -f "$G/accounts.fail"
+out="$(run old-prs)"
+check "stale: the alert that follows is the same one as before the failure" test "$(head -1 "$ALERT")" = "$first"
+check "stale: and it is notified again, since the failure was the last thing shown" test "$(grep -c . "$NOTES")" = 3
+listing o/one "$(pr 12 1)"
+out="$(run old-prs)"
+
+# ==== 6c. an origin address that carries a credential is never written anywhere ====
+TOKEN="not-a-real-token-4691"
+project four "https://dan:$TOKEN@github.com/o/four.git"
+project five "https://dan:$TOKEN@example.com/o/five.git"
+list_block '- `~/one`
+- `~/four`
+- `~/five`'
+listing o/four "$(pr 41 4)"
+: > "$NOTES"
+out="$(run old-prs)"; rc=$?
+said="$(run stuck)"
+check "origin: exits 1, since one project could not be counted" test "$rc" -eq 1
+check "origin: one that is not a GitHub repository is said" grep -qF "five has an origin that could not be read as a GitHub repository" "$MARK"
+check "origin: a GitHub origin holding a credential is still counted, as its repository" grep -qxF "o/four${T}1${T}4" "$LIST"
+check "origin: the run says the failure" has "$out" "could not be read as a GitHub repository"
+check "origin: the credential is in nothing the run prints" lacks "$out" "$TOKEN"
+check "origin: stuck says the failure in every session" has "$said" "could not be read as a GitHub repository"
+check "origin: and the credential is not in it" lacks "$said" "$TOKEN"
+check "origin: Dan is notified" test -s "$NOTES"
+check "origin: and the credential is not in the notification" lacks "$(cat "$NOTES")" "$TOKEN"
+check "origin: nor in any file the job keeps, its record and marker included" test -z "$(grep -rlF -- "$TOKEN" "$DIR")"
+list_block '- `~/one`
+- `~/two`'
+listing o/four
+out="$(run old-prs)"
+
 # ==== 7. a missed run is noticed ====
 rec "$(( NOW - 3 * 86400 ))" passed 10 2 0 -
 out="$(run stuck)"

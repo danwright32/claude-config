@@ -737,7 +737,7 @@ def cmd_check(argv):
 
 def cmd_close(argv):
     print("NOT CLOSED nothing here closes a pull request. One is closed only on Dan's own pick in a picker that "
-          "names it, which /next-issue asks him (its SKILL.md, section 3).")
+          "names it, which /next-issue asks him (its SKILL.md, section 5).")
     return 4
 
 

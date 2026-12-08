@@ -4864,3 +4864,14 @@ lists. How it works is in README, "Pull requests a session left open". The decis
   gate refuses code that posts, so posting it to Slack is a decision for Dan.
 - **Silence means healthy only with a missed run alert.** A clean day writes nothing Dan sees, so
   `stuck` says a count not finished in two days, or never run since install.
+- **An alert belongs to the run that made it.** The helper writes its alert only after it has
+  counted, so a run that stopped first (no account could be read, or the helper crashed) left the
+  alert of the run before in place. Its first line was the one last shown, so the failure was
+  shown to nobody. The job now has the helper write beside the kept alert and swaps it in only
+  when this run made one; a run that made none removes the kept one, and its failure is what is
+  shown.
+- **An origin address is never written.** A project whose origin is not a GitHub repository is a
+  reason in `failed`, `last-run`, the `stuck` record and the notification, and an origin can
+  carry a credential (`https://name:token@host/...`). So the name and token are dropped before
+  the address is read, which also lets such a GitHub origin be counted as its repository, and
+  the reason says only that the origin could not be read as a GitHub repository.
