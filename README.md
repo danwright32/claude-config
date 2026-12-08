@@ -8685,7 +8685,11 @@ What a program writes is believed only where the program the shell would run is 
 system's own (`system_program` there, the gate's one judgement of it, claude-config#3440): by a
 path only in a folder the gate takes for the system's, by a bare name only where the session's
 PATH holds whole paths and no text that runs the command names PATH, never behind a word that
-runs it for the shell, and never where a function or an alias has the name. That holds for sed
+runs it for the shell, and never where a function or an alias has the name. A function has the
+name wherever a text that runs the command writes `name()`: in the middle of a line, and inside a
+string a shell is handed, as much as on a line of its own (`bash -c 'cat() { ...; }; . lib.sh'`).
+A script already found clean is read again under a text that says otherwise of the programs it
+runs, since the record of clean files is kept by these too (claude-config#4623). That holds for sed
 and git, and for what printf, echo and cat print, what tee writes and what cp, mv, ln, install
 and link copy: `./cat calm.sh > run.sh; bash run.sh` is refused as a check that could not be
 made. echo and printf by their bare names are the shell's builtins, which PATH does not move.
