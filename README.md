@@ -9086,6 +9086,20 @@ reference tree), the slowed copy's own readings of the gate that must fail again
 a second count of how often
 `claude-sync` is read, and real judgements of a made script of 4,000 commands.
 
+The gate walks a script's variables once for every directory the script is read from
+(`payload/hooks/lib/walk-once.py`, #4328). It used to walk a text again for each directory: judging
+`bash payload/hooks/test-pr-review.sh` made 77 walks of 40 texts, each repeat coming to the first
+walk's answer. A walk is kept for every directory only where nothing in it turned on the
+directory (what `pwd` prints, a relative path, a relative `cd`), it was not cut short by depth, and
+it met no walk still being made. Given again, it asks each file question the first walk asked and
+makes again each reading of a sourced file, for the new directory, so the gate counts the same
+steps and reads the same files as walking afresh; anything else is walked for each directory, as
+before. The reader likewise cuts a text into commands once for every directory, writing the
+directory in. Setting `SLACK_GATE_WALK_CHECK=1` under a test run makes afresh everything given
+again and stops the judgement where the two differ.
+Suite: `test-slack-drafts-walk-once.sh`, which counts walks and readings by text and judges each
+case as shipped, afresh and checked.
+
 Some CI runners still read a few cost cases over their limits with the gate unchanged (#3170: 4 of
 127 runs from 2026-11-20 to 2026-11-21), and the logs could not say why: they held each case's
 reading in units, but the yardstick and the seconds only for one case, and only the least yardstick
