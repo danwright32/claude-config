@@ -560,9 +560,11 @@ git -C "$WORK/sleepdemo.git" cat-file -e "refs/heads/sleep/1:hello.txt" 2>/dev/n
 # ---- 5. notes reach the report ----
 # The worker's own report (#1287), named by the worker itself or, when it never ran a minute asleep,
 # by the report script, "<night> <project> <session> sleep report.md" in the night's own reports
-# folder, never in Downloads (#4613).
+# folder, never in Downloads (#4613). The report script writes a path normalized and the mod as HOME
+# gives it, and TMPDIR here can end in a slash, so both sides are compared with "//" made "/".
+slash1() { local v="$1" one=/; while [[ "$v" == *//* ]]; do v="${v//\/\//$one}"; done; printf '%s' "$v"; }
 REPORT="$(cat "$STATE/reports/$GEN/$W1.path" 2>/dev/null)"
-case "$REPORT" in "$STATE/reports/$GEN/$(jget "$REC" night) "*" sleep report.md") check "the worker's report is named night first, in the night's reports folder (#1287, #4613)" ok ;; *) check "the worker's report is named night first, in the night's reports folder (#1287, #4613)" "report=${REPORT:-none named}" ;; esac
+case "$(slash1 "$REPORT")" in "$(slash1 "$STATE")/reports/$GEN/$(jget "$REC" night) "*" sleep report.md") check "the worker's report is named night first, in the night's reports folder (#1287, #4613)" ok ;; *) check "the worker's report is named night first, in the night's reports folder (#1287, #4613)" "report=${REPORT:-none named}" ;; esac
 [ -s "$REPORT" ] && check "the worker's report exists before wake (#835)" ok || check "the worker's report exists before wake (#835)" "nothing at ${REPORT:-a path never named}"
 grep -q 'Add goodbye.txt' "$REPORT" && check "the worker's proposed issue is in the report" ok || check "the worker's proposed issue is in the report" "$(head -c 400 "$REPORT")"
 grep -q '#1' "$REPORT" && check "the report names the claimed issue" ok || check "the report names the claimed issue" "$(head -c 400 "$REPORT")"
@@ -596,7 +598,7 @@ grep -q -i 'report is at\|no report of its own\|BBEdit\|Downloads' <<<"$WAKE_SAI
 # which is news: it never ran a minute to name its report by its title, so the report script names it
 # by its id at the end of the night (#1287).
 S1_REPORT="$(cat "$STATE/reports/$S1_GEN/$S1.path" 2>/dev/null)"
-case "$S1_REPORT" in "$STATE/reports/$S1_GEN/$S1_NIGHT "*" ${S1:0:8} sleep report.md") check "the /sleep session's questions give it a report of its own by the end, named by its id (#1287)" ok ;; *) check "the /sleep session's questions give it a report of its own by the end, named by its id (#1287)" "report=${S1_REPORT:-none named}" ;; esac
+case "$(slash1 "$S1_REPORT")" in "$(slash1 "$STATE")/reports/$S1_GEN/$S1_NIGHT "*" ${S1:0:8} sleep report.md") check "the /sleep session's questions give it a report of its own by the end, named by its id (#1287)" ok ;; *) check "the /sleep session's questions give it a report of its own by the end, named by its id (#1287)" "report=${S1_REPORT:-none named}" ;; esac
 [ -s "$S1_REPORT" ] && check "and that report was written" ok || check "and that report was written" "nothing at ${S1_REPORT:-a path never named}"
 case "$(ps -o comm= -p "${CAF:-0}" 2>/dev/null)" in *caffeinate) check "/wake lets the caffeinate hold go" "pid $CAF still running" ;; *) check "/wake lets the caffeinate hold go" ok ;; esac
 grep -q '"kind": *"woke"' "$NOTES" && check "the end of the night is noted (woke)" ok || check "the end of the night is noted (woke)" "no woke note in $NOTES"

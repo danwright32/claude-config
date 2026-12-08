@@ -2463,12 +2463,14 @@ morning offers what the night proposed, filing nothing he has not picked.
 - Nothing opens the report and no sentence tells Dan it exists or where it is (#4613; Dan,
   2026-12-07: "I literally never need to read this"). Each render also writes the whole night's
   report to `notes/<generation>.report.md`. The session that offers the night's rows (`offers` in
-  `morningOf`) has its morning prompt read that file with the Read tool before the one picker and put
-  to Dan, in pickers after it or as steps card items, only what needs him and was not already put to
-  him: a session or claim gone quiet, a limit reached, an overnight check that failed or did not run,
-  work that stopped partway. A limit at 100% is also a Needs a look row, so it reaches the one
-  picker deterministically. The mod watches that morning turn: a successful Read tool result on that
-  exact path marks it judged; a turn that completes without one toasts `REPORT_UNREAD_TOAST` and
+  `morningOf`) has its morning prompt read that file with the Read tool before the one picker and
+  put to Dan, in pickers after it or as steps card items, only what needs him and was not already
+  put to him: a session or claim gone quiet, a limit reached, an overnight check that failed or did
+  not run, work that stopped partway. A limit at 100% is also a Needs a look row, so it reaches the
+  one picker deterministically. A morning with no pickers of its own counts as asking only once the
+  judgment asks one (`asksOwn`), so an unanswered one is asked again and an empty one says nothing.
+  The mod watches that morning turn: a successful Read tool result on that exact path marks it
+  judged; a turn that completes without one toasts `REPORT_UNREAD_TOAST` and
   keeps `reportUnread` in state, so the next message carries `reportUnreadNote`, once. A file that
   was not written is said in one line of the morning instead. A read through Bash is not seen and
   reads as unread. A mod reload in the middle of the morning turn drops the watch, so that turn is

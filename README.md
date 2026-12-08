@@ -14631,8 +14631,8 @@ longer reads it, fails by name until the list changes in the same pull request (
 runs each shell route asleep and awake, and runs the same way the one exempt settings route
 whose reason is that it prints nothing, the write gate on `PermissionDenied` (#3253). The night's
 report (#835), kept in `~/.claude/state/sleep/` and never in Downloads (#4613: each session's in
-`reports/<generation>/`, the whole night's in `notes/<generation>.report.md`), is written from the first minute of `/sleep`
-(start time ET, power, workers), rebuilt after every note, and
+`reports/<generation>/`, the whole night's in `notes/<generation>.report.md`), is written from
+the first minute of `/sleep` (start time ET, power, workers), rebuilt after every note, and
 once more at wake or the limit with done read from GitHub and checked against the notes, sessions
 and claims that went quiet flagged, each rate limit wait and paid usage; every note, the noun's and
 the shell's `sleep_note` in `hooks/lib/sleep.sh` alike, goes through `hooks/lib/sleep-report.py`,
@@ -14887,14 +14887,15 @@ is up (`isDaytimeEt` in `hooks/sleep.ts`,
 tested at both edges in each season and on both change days). The one session whose move of the
 record succeeds opens nothing and never says the report exists (#4613, Dan's decision of
 2026-12-07: "I literally never need to read this"): its morning turn reads the whole night's report
-with the Read tool and puts to Dan, as pickers after the one picker or as steps card items, only what
-in it needs him and was not already put to him (a session or claim gone quiet, a limit reached, an
-overnight check that failed or did not run, work that stopped partway), and a night where nothing
-more needs him adds nothing. A limit that reached 100% is also its own Needs a look row, so it
-reaches the one picker without any judgment. A morning turn that ends without a successful Read of
-that exact file raises a toast and puts the unread report to Dan with his next message in that
-session (`reportUnreadNote` in `hooks/wake.ts`); a read through Bash is not seen and reads as
-unread, and a mod reload mid turn drops the watch, so that turn goes unchecked. That session asks
+with the Read tool and puts to Dan, as pickers after the one picker or as steps card items, only
+what in it needs him and was not already put to him (a session or claim gone quiet, a limit
+reached, an overnight check that failed or did not run, work that stopped partway), and a night
+where nothing more needs him adds nothing. A limit that reached 100% is also its own Needs a look
+row, so it reaches the one picker without any judgment. A morning turn that ends without a
+successful Read of that exact file raises a toast and puts the unread report to Dan with his next
+message in that session (`reportUnreadNote` in `hooks/wake.ts`); a read through Bash is not seen
+and reads as unread, and a mod reload mid turn drops the watch, so that turn goes unchecked. That
+session asks
 each other worker still open for its own summary (one that closed or could not be told is said), and
 summarises its own night in a turn of its own after `/wake` or in the turn "I'm up" starts, then
 offers what the workers proposed, since nothing is filed and no lesson is added overnight: the
@@ -16711,19 +16712,20 @@ notification. Nothing opens and nothing points you at a report (#4613): the sess
 reads the whole night's report for you and puts to you only what in it needs you (a session that
 went quiet, a limit reached, a check that failed, work that stopped partway), as pickers after the
 morning's own, saying nothing about the rest. If its turn ends without reading the report, it tells
-you so with your next message there and reads it then. That session then summarises its own night and offers what the overnight
-sessions proposed: new issues in one multi select picker, with the priority, labels and milestone
-each was proposed with so you can correct them, and new lessons one at a time. Nothing is filed and
-no lesson is added until you pick it. Ending sleep is the night's review (#1285), so you never
-need to read the report: every live session, worker or not, puts its own morning to you, the one you woke
-it in at once and every other at its next minute (the same when sleep ends by itself at noon). Each
-session summarises its night if it worked, delivers what it held, and asks as pickers, one at a
-time, every question it noted overnight and every merge or deploy the night's lists held in it, so
-nothing you have to answer, decide or approve exists only in the report. Each session offers only
-its own repository's proposed issues, and the questions of sessions that have since closed there
-(#1286); the session that ended sleep also offers the lessons and anything that names no repository.
-Each repository's proposals are claimed for the night (`~/.claude/state/sleep/offered/`), so no two
-sessions offer them. A repository with no session open when sleep ends keeps its proposals and those
+you so with your next message there and reads it then. That session then summarises its own night
+and offers what the overnight sessions proposed: new issues in one multi select picker, with the
+priority, labels and milestone each was proposed with so you can correct them, and new lessons one
+at a time. Nothing is filed and no lesson is added until you pick it. Ending sleep is the night's
+review (#1285), so you never need to read the report: every live session, worker or not, puts its
+own morning to you, the one you woke it in at once and every other at its next minute (the same
+when sleep ends by itself at noon). Each session summarises its night if it worked, delivers what
+it held, and asks as pickers, one at a time, every question it noted overnight and every merge or
+deploy the night's lists held in it, so nothing you have to answer, decide or approve exists only
+in the report. Each session offers only its own repository's proposed issues, and the questions of
+sessions that have since closed there (#1286); the session that ended sleep also offers the
+lessons and anything that names no repository. Each repository's proposals are claimed for the
+night (`~/.claude/state/sleep/offered/`), so no two sessions offer them.
+A repository with no session open when sleep ends keeps its proposals and those
 questions: apart from any morning, the next session started there finds them (in the last 14 days
 of nights) and offers them once, in a turn of its own. A session with nothing of its own starts no turn. A picker left unanswered is not
 dropped: that session asks it again the next time you write to it. While sleep is on, every live
