@@ -113,7 +113,8 @@ bounded_push(){
 # Returns 0 clean, 1 flagged, 2 when the scan itself could not run.
 scan_staged(){
   local tmp files report rc
-  files="$(g diff --cached --no-renames --name-only --diff-filter=d -z | tr '\0' '\n')"
+  files="$(g diff --cached --no-renames --name-only --diff-filter=d -z | tr '\0' '\n')" \
+    || { echo "could not list the staged notes, so none was scanned" >&2; return 2; }
   [ -n "$files" ] || return 0
   if ! command -v "$SCANNER" >/dev/null 2>&1 && [ ! -x "$SCANNER" ]; then
     echo "no secrets scanner: $SCANNER was not found" >&2; return 2
@@ -278,7 +279,11 @@ setup_locked(){   # url
     rm -f "$STATE/ls-remote.err"
   fi
   if is_set_up; then
-    git --git-dir="$CHECKOUT" remote set-url origin "$url" 2>/dev/null || git --git-dir="$CHECKOUT" remote add origin "$url"
+    if [ "$(git --git-dir="$CHECKOUT" remote get-url origin 2>/dev/null)" != "$url" ]; then
+      git --git-dir="$CHECKOUT" remote set-url origin "$url" 2>/dev/null || git --git-dir="$CHECKOUT" remote add origin "$url"
+      # The marker says what the OLD repository holds, so the next pass pushes everything here.
+      git --git-dir="$CHECKOUT" update-ref -d "$PUSHED_REF" 2>/dev/null
+    fi
   elif [ -n "$refs" ]; then
     # A repository that already holds notes: bring them here first, or the first pass would read
     # every note this Mac lacks as deleted and push a backup without them.

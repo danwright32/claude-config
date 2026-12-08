@@ -377,6 +377,13 @@ out="$(env -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL -u GIT_COMMITTER_NAME -u GIT_C
   HOME="$H12" CLAUDE_HOME="$H12/.claude" MEMORY_BACKUP_SCANNER="$SCAN" bash "$TOOL" setup "$REMOTE12" 2>&1)"; rc=$?
 check "no git identity: setup still backs up ($out)" [ "$rc" -eq 0 ]
 check "no git identity: the notes reach the repository" has "$(git --git-dir="$REMOTE12" ls-tree -r --name-only main 2>/dev/null)" "-proj-a/memory/note.md"
+mb12_env(){ HOME="$H12" CLAUDE_HOME="$H12/.claude" MEMORY_BACKUP_SCANNER="$SCAN" bash "$TOOL" "$@"; }
+
+# --- setup run again with a new repository ---
+REMOTE13="$WORK/remote13.git"; git init -q --bare -b main "$REMOTE13"
+out="$(mb12_env setup "$REMOTE13" 2>&1)"; rc=$?
+check "new repository: setup again exits 0 ($out)" [ "$rc" -eq 0 ]
+check "new repository: the notes reach it, not only the old one" has "$(git --git-dir="$REMOTE13" ls-tree -r --name-only main 2>/dev/null)" "-proj-a/memory/note.md"
 
 printf 'SUITE-RESULT passed=%d failed=%d\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

@@ -110,7 +110,7 @@ tree_of(){ (cd "$1" && find . -type f | LC_ALL=C sort | while IFS= read -r f; do
 remote_head(){ git -C "$BARE" rev-parse main 2>/dev/null; }
 loaded(){ LC_ALL=C sort "$LOADED" | paste -sd ' ' -; }
 
-# ==== 1. the controls: install-autosync loads all eight agents, and a push from this Mac does reach the shared repo ====
+# ==== 1. the controls: install-autosync loads every agent, and a push from this Mac does reach the shared repo ====
 plant mac-a
 # A Mac that is not retired reads as it always has (claude-config#2633): no retired notice, and
 # the agents it lacks are offered through install-autosync, which here runs.
