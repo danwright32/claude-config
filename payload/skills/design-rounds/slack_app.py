@@ -98,8 +98,7 @@ def _picture(project, rules_name, app, relative):
         raise Refused('%s records the picture `%s` for the app "%s", and it is over %d KB. Slack shows an '
                       "app's picture at 36 pixels, so record a small copy of it"
                       % (rules_name, relative, app, PICTURE_LIMIT // 1024))
-    # Base64 is ASCII by construction, so a byte outside it is a fault worth raising.
-    return "data:%s;base64,%s" % (kind, base64.b64encode(data).decode("ascii", errors="strict"))
+    return "data:%s;base64,%s" % (kind, base64.b64encode(data).decode("ascii", errors="replace"))
 
 
 def sender(spec, base):
