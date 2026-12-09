@@ -11740,7 +11740,9 @@ limit are one notice. It reads the process table and the slot's queue and nothin
 cannot read spares no run, so every run is judged as before. Anything else it cannot read (the
 table, its limits, its library, its own record) it says once per session for each kind of fault, as
 a message shown to you, rather than on every prompt (claude-config#1906, #1931).
-Measured 2026-09-19 on this Mac: about 58ms per prompt.
+Measured 2026-09-19 on this Mac, before it read the slot's queue: about 58ms per prompt. Measured
+again with the queue read, 2026-12-09 at load 40: about 74ms per prompt, of which the queue read is
+about 6ms (DESIGN.md, beside `SYNC_SUITE_PILE_REARM`).
 
 Every suite in this repo arms `hooks/lib/suite-deadline.sh`, so it bounds its own wall clock however
 it was started, and whatever it started is killed if it is stopped from outside. A child it saw

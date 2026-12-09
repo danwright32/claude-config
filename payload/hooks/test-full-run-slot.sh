@@ -306,8 +306,9 @@ hang_wait 'grep -q "waiting for this Mac" "$T/out7" 2>/dev/null' || check "fixtu
 # the process table shows for it.
 line_now(){ ( . "$DIR/lib/merge-turn.sh" && . "$DIR/lib/full-run-slot.sh" && HOOK_TESTS_SLOT_DIR="$SLOT" full_run_slot_line ) 2>&1; }
 w7="$(line_now)"
-if printf '%s\n' "$w7" | awk -v h="$HK" -v r="$rk" 'NR == 1 && !($1 == "held" && $2 == h && $3 ~ /^[0-9]+$/) { exit 1 }
-    NR == 2 && !($1 == "waits" && $2 == r && $3 ~ /^[0-9]+$/) { exit 1 } END { exit NR != 2 }'; then
+printf '%s\n' "$w7" > "$T/line7"
+if awk -v h="$HK" -v r="$rk" 'NR == 1 && !($1 == "held" && $2 == h && $3 ~ /^[0-9]+$/) { bad = 1 }
+    NR == 2 && !($1 == "waits" && $2 == r && $3 ~ /^[0-9]+$/) { bad = 1 } END { exit bad || NR != 2 }' "$T/line7"; then
   check "#4676 the slot lists the holder as holding and this run as waiting, by the runner's own pid" ok
 else check "#4676 the slot lists the holder as holding and this run as waiting, by the runner's own pid" "listed: '$w7', the runner is $rk, the holder $HK"; fi
 # And the pile check, handed a table where that runner has waited twice the age limit behind the
