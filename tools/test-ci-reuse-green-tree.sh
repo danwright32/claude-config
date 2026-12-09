@@ -138,7 +138,7 @@ jobs_json(){ # jobs_json <conclusion of the reuse step>
 }
 # GitHub's listing of the .github folder at one ref: the workflows folder carries its tree's hash.
 contents_json(){ # contents_json <hash of the workflows folder>
-  printf '[{"name":"claude-code-version","sha":"5555555555555555555555555555555555555555","type":"file"},{"name":"workflows","sha":"%s","type":"dir"}]\n' "$1"
+  printf '[{"name":"CODEOWNERS","sha":"5555555555555555555555555555555555555555","type":"file"},{"name":"workflows","sha":"%s","type":"dir"}]\n' "$1"
 }
 commit_json(){ # commit_json <sha> <tree> <parent>...
   local sha="$1" tree="$2" p parents=""; shift 2
