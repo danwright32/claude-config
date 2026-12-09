@@ -1086,12 +1086,12 @@ export const restructureQuestion = (h: Held): { question: string; options: { lab
   return { question: `Restructure ${heldNames(h)} before this work? ${facts}`, options }
 }
 
-/** Asleep (decision 7): one note per issue shown, which bedtime posts into its Open questions; for growth alone, one for the morning report. */
 // sleep_note refuses a question about an issue that names no recommended answer with a reason
 // (#4734). The session asked only because it judged this work adds to the file's problem.
 const RECOMMENDED: Answer = 'Restructure first'
 const REASON = 'The session asked because it judged this work would add to the structural problem the file already has.'
 
+/** Asleep (decision 7): one note per issue shown, which bedtime posts into its Open questions; for growth alone, one for the morning report. */
 export const sleepNotes = (h: Held): { kind: 'question'; repo: string; issue?: number; text: string; options: string[]; recommended: string; reason: string }[] => {
   const q = restructureQuestion(h)
   const options = q.options.map(o => o.label)

@@ -7,8 +7,9 @@
 //
 // Where the questions come from: the night's notes, and since #1279 the Open questions section of
 // each issue a worker's goal names. An overnight session that meets a decision only Dan can make
-// writes it with sleep_note as a `question` naming its repository, issue, text and options (the overnight
-// rules tell it to), and the morning report lists it. Every issue's body also carries an Open
+// writes it with sleep_note as a `question` naming its repository, issue, text and options, and the
+// answer it recommends with its reason or `preference` for a choice that is Dan's alone (the
+// overnight rules tell it to), and the morning report lists it. Every issue's body also carries an Open
 // questions section (the filing gate refuses one without it, and picker manners adds a question
 // Dan is asked about an issue), whose open items are asked beside the notes, each once, and checked
 // off there when answered (`inSection`). GitHub comments carry no marker a reader could rely on. A
