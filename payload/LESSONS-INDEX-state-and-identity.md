@@ -5,6 +5,7 @@ clause saying what the failure looks like. Read the whole entry before a rule de
 anything: `~/claude-config-sync/claude-sync lesson L174`, or the entry in ~/.claude/LESSONS.md,
 which is NOT loaded into the session.
 
+- L900. Give each app that writes to an external system its own service login, since a shared one makes that system's audit trail name the wrong writer.
 - L893. Deriving an ASCII email, alias or slug from a name: fold accents in every part before stripping, or letters vanish or survive as non-ASCII.
 - L877. A status named for one step must be computed from that step's own outcome, never a later step's output, or it reports the later step under the name.
 - L874. A code sent to a person gets retyped and punctuated: mint it without case or look alike pairs, strip trailing punctuation, count misses.

@@ -61,6 +61,23 @@ missing="$( . "$HOOK_DIR/lib/merge-read.sh" || { echo "lib/merge-read.sh did not
   for n in $names; do declare -F "$n" >/dev/null || printf '%s ' "$n"; done )"
 if [ -z "$missing" ]; then pass
 else fail "the helper or a file it sources calls what lib/merge-read.sh does not define: $missing"; fi
+
+echo "merge-helper-sources: the helper's load check names every merge-read.sh function it calls (#4604)"
+
+# The helper stops at once when lib/merge-read.sh lacks a function it calls, from a hand written
+# list on its `for mr_fn in ... ; do` line. Each name called above that lib/merge-read.sh defines
+# must be in that list, so a call added without it fails here.
+listed="$(awk '/^for mr_fn in /{on=1} on{print} on && /; do/{exit}' "$WORK/lib/merge-when-ready.sh" \
+  | sed -e 's/^for mr_fn in //' -e 's/; do.*//' -e 's/\\$//' | tr -s ' \n' '\n' | grep -E '^mt_' | sort -u)"
+if [ "$(printf '%s\n' "$listed" | grep -c .)" -ge 5 ]; then pass
+else fail "control: the helper's load check list of merge-read.sh functions was not found or names almost nothing: [$listed]"; fi
+unlisted="$( . "$HOOK_DIR/lib/merge-read.sh" || { echo "lib/merge-read.sh did not load"; exit 0; }
+  for n in $names; do
+    declare -F "$n" >/dev/null || continue
+    printf '%s\n' "$listed" | grep -qx -- "$n" || printf '%s ' "$n"
+  done )"
+if [ -z "$unlisted" ]; then pass
+else fail "the helper calls lib/merge-read.sh functions its load check (for mr_fn in ...) does not name, so a stale lib reaches the call before anything says so: $unlisted"; fi
 # The control: the reading of commands is not in that file, so the row above would see a name of it.
 if ( . "$HOOK_DIR/lib/merge-read.sh" && ! declare -F mt_runs_merge >/dev/null ); then pass
 else fail "control: lib/merge-read.sh did not load, or defines mt_runs_merge, the reading of commands"; fi
