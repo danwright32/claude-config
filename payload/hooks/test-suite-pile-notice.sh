@@ -260,6 +260,69 @@ kills="$(printf '%s\n' "$out" | grep -oE 'kill -9( [0-9]+)+' | tr ' ' '\n' | gre
 if [ "$kills" = "520 521 " ]; then check "naming the runner and its wrapper, never the young suite beside them" ok
 else check "naming the runner and its wrapper, never the young suite beside them" "named: '$kills'"; fi
 
+echo "suite pile notice: a full run waiting for this Mac's full suite slot is not stuck (claude-config#4676)"
+# The stalled shape is also how a whole run looks while it waits in line for the slot: the runner
+# polls with a sleep and starts no suite until its turn, however long the run ahead holds it, and
+# the slot bounds that wait itself. The line is written by the slot's own queue, lib/merge-turn.sh:
+# a ticket naming each run's pid and the epoch it joined, and a mark naming the pid holding it. The
+# joined epochs are on the real clock, which is the clock the check compares them with.
+line_ticket() { # line_ticket <slot folder> <pid> <joined> [held]
+  ( . "$DIR/lib/merge-turn.sh" || exit 1
+    TURN_PID="$2"; TURN_PID_START="fixture"
+    MWR_TURN_DIR="$1" turn_open "full-run"
+    turn_join "/x/wt-$2" "$3" || exit 1
+    [ -z "${4:-}" ] || turn_mark "$TURN_TICKET" "$2" "$3" )
+}
+waiting_prompt() { HOOK_TESTS_SLOT_DIR="$1" prompt "$2" "$3"; }
+waiting_status() { HOOK_TESTS_SLOT_DIR="$1" status_of "$2"; }
+# The real claude-sync's status against a table; the agreement section below uses these too.
+status_of() { SYNC_PS_FIXTURE="$1" CLAUDE_HOME="$WORK/home/.claude" SYNC_REPO="$WORK/repo" SYNC_NO_GIT=1 SYNC_NO_NOTIFY=1 bash "$REPO/claude-sync" status 2>&1; }
+pids_of() { printf '%s\n' "$1" | grep -oE 'kill -9( [0-9]+)+' | tr ' ' '\n' | grep -xE '[0-9]+' | sort | tr '\n' ' '; }
+named() { # named <description> <output> <the pids expected, sorted, each followed by a space>
+  if [ "$(pids_of "$2")" = "$3" ]; then check "$1" ok; else check "$1" "named: '$(pids_of "$2")', expected '$3'"; fi
+}
+# The stalled run waiting behind 4242, a full run that holds the slot and is still finishing suites.
+{
+  cat "$WORK/stalled"
+  printf '  4242     1 %s /bin/bash %s/run-all-tests.sh\n' "$OLD" "$WT"
+  printf '  4243  4242 %s bash %s/test-one.sh\n' "$YOUNG" "$WT"
+} > "$WORK/queued"
+# A suite of the waiting run's own, past the limit, which no slot can account for.
+{ cat "$WORK/queued"; printf '  524   521 %s bash %s/test-hung.sh\n' "$OLD" "$WT"; } > "$WORK/queued-suite"
+# Every ticket joins now. A run joins after its process starts, so any epoch from the process's
+# start on is a run's own; written as now, the waiting cases hold however long status takes,
+# rather than only while the clock is within a minute of a start the table puts in the past.
+wall="$(date +%s)"
+line_ticket "$WORK/slot-wait" 4242 "$wall" held || check "fixture: the holder's ticket was written" "turn_join failed"
+line_ticket "$WORK/slot-wait" 521 "$wall" || check "fixture: the waiting run's ticket was written" "turn_join failed"
+out="$(waiting_prompt "$WORK/slot-wait" slot1 "$WORK/queued")"
+silent "a full run waiting past the age limit behind a run holding the slot is not a pile" "$out"
+never_says "and neither it nor its wrapper is named for killing" "$out" "kill -9"
+st="$(waiting_status "$WORK/slot-wait" "$WORK/queued")"
+never_says "and status agrees" "$st" "test suites left running"
+out="$(waiting_prompt "$WORK/slot-wait" slot5 "$WORK/queued-suite")"
+named "a suite under a waiting run is still judged by its own age, and only it is named" "$out" "524 "
+# Controls, each judged as before and named with its wrapper: the same run HOLDING the slot; the
+# same waiting ticket with its holder's process gone; and a waiter alone in line, which only another
+# full run looking at the line would ever mark as holding, so a hung one would otherwise be spared
+# at any age.
+line_ticket "$WORK/slot-held" 521 "$wall" held || check "fixture: the holding run's ticket was written" "turn_join failed"
+out="$(waiting_prompt "$WORK/slot-held" slot2 "$WORK/queued")"
+named "a full run holding the slot with no young suite is still named, with its wrapper" "$out" "520 521 "
+named "and status names the same" "$(waiting_status "$WORK/slot-held" "$WORK/queued")" "520 521 "
+out="$(waiting_prompt "$WORK/slot-wait" slot4 "$WORK/stalled")"
+named "a waiter whose holder's process is gone is named" "$out" "520 521 "
+line_ticket "$WORK/slot-lone" 521 "$wall" || check "fixture: the lone waiter's ticket was written" "turn_join failed"
+out="$(waiting_prompt "$WORK/slot-lone" slot6 "$WORK/queued")"
+named "a waiter past the age limit with no run holding the slot is named" "$out" "520 521 "
+named "and status names the same" "$(waiting_status "$WORK/slot-lone" "$WORK/queued")" "520 521 "
+# A ticket names its run by pid, and pids are reused: a process that started after the ticket was
+# written is not the run that joined the line.
+line_ticket "$WORK/slot-reused" 4242 "$wall" held || check "fixture: the holder's ticket was written" "turn_join failed"
+line_ticket "$WORK/slot-reused" 521 $(( wall - MAXAGE * 3 )) || check "fixture: the stale ticket was written" "turn_join failed"
+out="$(waiting_prompt "$WORK/slot-reused" slot3 "$WORK/queued")"
+named "a ticket written before its pid's process started spares nothing" "$out" "520 521 "
+
 echo "suite pile notice: a kill line too long for a notice is left to status, never cut short"
 # Fifty one old suites under one root. A partial kill line would read as the whole of it.
 printf '  800     1 %s bash %s/test-run-all-tests.sh\n' "$OLD" "$WT" > "$WORK/big"
@@ -361,9 +424,7 @@ never_says "#1885 nor in front of the transcript path" "$out" "neither a session
 
 echo "suite pile notice: status and the notice agree on every fixture"
 # The real claude-sync, against the same tables. Status speaks exactly when the notice does, and
-# names exactly the same pids for killing.
-status_of() { SYNC_PS_FIXTURE="$1" CLAUDE_HOME="$WORK/home/.claude" SYNC_REPO="$WORK/repo" SYNC_NO_GIT=1 SYNC_NO_NOTIFY=1 bash "$REPO/claude-sync" status 2>&1; }
-pids_of() { printf '%s\n' "$1" | grep -oE 'kill -9( [0-9]+)+' | tr ' ' '\n' | grep -xE '[0-9]+' | sort | tr '\n' ' '; }
+# names exactly the same pids for killing (status_of and pids_of are defined above).
 n=0
 for f in healthy old wide edge days empty progressing mixed stalled; do
   st="$(status_of "$WORK/$f")"

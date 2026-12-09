@@ -1123,6 +1123,10 @@ test('a press whose record cannot be written is said, and the row stays for anot
 
 const CHANGED: Gh = { exitCode: 0, stdout: '{"state":"changed","why":"the wording its description holds now is not the wording it merged on"}\n' }
 const NO_CLAIM = "this Mac's record of the announcements Dan approved names no approval that pull request 7 of acme/widget merged on"
+// What the check prints when its listing of the record fails (#4723), as hooks/lib/announce-compare.js
+// printed it with a python3 that exits 1: the card names where his approval is kept.
+const LIST_FAILED =
+  "this Mac's record of the announcements Dan approved could not be listed (announce-approval.py list exited 1); this Mac keeps his approvals, and the name of the file holding the wording he approved, in /private/tmp/someone/.claude/state/announce-approvals/record.jsonl"
 const WAS_CHANGED = 'the wording in its pull request was changed after Dan approved it'
 const claimRuns = (runs: string[][]) => runs.filter(r => r[0] === 'node' && r[2] === 'claimed')
 
@@ -1163,6 +1167,7 @@ test('an approval that cannot be read, or a check that cannot be run, drafts not
   await bash($, 'gh pr merge 7 --squash')
   const answers: [Gh, string][] = [
     [{ exitCode: 0, stdout: JSON.stringify({ state: 'unread', why: NO_CLAIM }) }, NO_CLAIM],
+    [{ exitCode: 0, stdout: JSON.stringify({ state: 'unread', why: LIST_FAILED }) }, LIST_FAILED],
     [{ exitCode: 2, stdout: '', stderr: 'The wording could not be checked: the repository was not given as owner/name. Usage: announce-compare.js claimed' }, 'The wording could not be checked: the repository was not given as owner/name. Usage: announce-compare.js claimed'],
     [{ exitCode: 0, stdout: 'not json' }, 'its answer was not JSON'],
     [{ exitCode: 0, stdout: '{"state":"approved","why":"x"}{' }, 'its answer was not JSON'],

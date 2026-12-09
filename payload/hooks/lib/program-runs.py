@@ -297,6 +297,106 @@ def make(marker, judged_by_name, pkg_dir_opts=(), max_depth=3):
                 return f"{label} {PACKAGE_ACTS}, and is run with {hit.group(0)} in its arguments"
             return self.every_file(words, d, depth, False, actor=(label, PACKAGE_ACTS)) or quiet
 
+        def own_command(self, words, d):
+            """Where a JavaScript runtime is run on the file that is an installed package's own
+            command, (the words up to that file, the package's name and the words after the file,
+            the actor every_file takes for the package); else None (claude-config#4558).
+
+            `node node_modules/vitest/vitest.mjs run x.test.ts` runs what `npx vitest run
+            x.test.ts` runs, so it is judged as the package a launcher runs is (package_run): the
+            package's files are not read, it counts as able to act, and a file it is handed that
+            says it is JavaScript, TypeScript or Python is read as a script, its imports followed.
+
+            Only where the file is certainly what the runtime runs (held_slot) and is a package's
+            command (command_of); anything else is read as a script."""
+            slot = self.held_slot(words, d)
+            name = self.command_of(slot, d, False) if slot else None
+            if not name:
+                return None
+            k = words.index(slot, 1)
+            return words[:k], [name] + words[k + 1:], self.own_actor(name, slot)
+
+        def own_link(self, words, d):
+            """Where the program a command runs by its path is the link a package manager puts in
+            node_modules/.bin for an installed package's command (`./node_modules/.bin/vitest run
+            x.test.ts`), (the package's name and the words after the program, the actor every_file
+            takes for the package); else None. It runs what own_command's spelling runs and is
+            judged the same way. A file there that is no link (a shell script that starts the
+            package) is read as the script it is, as before."""
+            name = self.command_of(words[0], d, True)
+            return ([name] + words[1:], self.own_actor(name, words[0])) if name else None
+
+        @staticmethod
+        def own_actor(name, written):
+            return f"the package {name}, run by its own command {written},", PACKAGE_ACTS
+
+        def command_of(self, written, d, link):
+            """The name of the installed package whose own command the file written as `written`
+            is, or None. link says which spelling is asked about: the package's file itself, or
+            the link to it in node_modules/.bin.
+
+            The file is on disk, and nothing earlier in this call writes or builds it or the file
+            it leads to. Its path passes through a node_modules folder and it lies inside the
+            package folder directly under the last one (node_modules/name or
+            node_modules/@scope/name); a link in .bin is placed by where it leads. By its real
+            path too it lies under a node_modules folder, so a package of the repository's own
+            that a workspace links there is still read. And it is that package's command: its
+            package.json names it as bin (bin_named), or a link in node_modules/.bin leads to it
+            (bin_linked, or the link the command itself names)."""
+            path = os.path.normpath(self.resolve(written, d))
+            if not os.path.isfile(path):
+                return None
+            real = os.path.realpath(path)
+            if any(self.made_from(p) or (self.made_built and self.built_from(p)) for p in (path, real)):
+                return None
+            parts = path.split(os.sep)
+            shelved = parts[-3:-1] == ["node_modules", ".bin"] and os.path.islink(path)
+            if shelved != link:
+                return None
+            if shelved:
+                parts = real.split(os.sep)
+            if "node_modules" not in parts[:-1]:
+                return None
+            at = len(parts) - 2 - parts[-2::-1].index("node_modules")
+            inside = parts[at + 1:]
+            take = 2 if inside[0].startswith("@") else 1
+            if inside[0].startswith(".") or len(inside) <= take:
+                return None
+            modules = os.sep.join(parts[:at + 1])
+            folder = os.path.join(modules, *inside[:take])
+            # A package of the repository's own, linked into node_modules by a workspace, is the
+            # repository's code: its real path passes through no node_modules folder.
+            if "node_modules" not in real.split(os.sep)[:-1]:
+                return None
+            if not (shelved or self.bin_named(folder, real) or self.bin_linked(modules, real)):
+                return None
+            return "/".join(inside[:take])
+
+        def bin_named(self, folder, real):
+            """Whether the package.json of the package in folder names the file at the real path
+            real as a command: its bin, one path or a path for each name."""
+            path = os.path.join(folder, "package.json")
+            if not os.path.isfile(path) or self.made_from(path):
+                return False
+            try:
+                named = json.loads(self.content(path).decode("utf-8", "replace")).get("bin")
+            except (OSError, ValueError, AttributeError):
+                return False
+            named = [named] if isinstance(named, str) else list(named.values()) if isinstance(named, dict) else []
+            return any(isinstance(b, str) and b and os.path.realpath(os.path.join(folder, b)) == real for b in named)
+
+        @staticmethod
+        def bin_linked(modules, real):
+            """Whether a link in the .bin folder of modules, a node_modules folder, leads to the
+            file at the real path real."""
+            shelf = os.path.join(modules, ".bin")
+            try:
+                names = os.listdir(shelf)
+            except OSError:
+                return False
+            return any(os.path.islink(link) and os.path.realpath(link) == real
+                       for link in (os.path.join(shelf, n) for n in names))
+
 
         # ---- Python runners -------------------------------------------------------------------
 

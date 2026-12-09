@@ -499,6 +499,26 @@ turn_line_moved "$seen_head" "$seen_ahead"; rc=$?
 check_eq "turn_line_moved: the turn passing is movement" "0" "$rc"
 check_eq "turn_line_moved fixture: and the turn is now this run's" "1" "$TURN_MINE"
 
+# turn_line: every ticket, held or waiting, for a reader outside the line (claude-config#4676). A
+# ticket holds only while its mark names its own pid; a mark left by an earlier ticket naming
+# another pid does not make it hold, and the reader writes nothing.
+reset
+other_joins acme/widget 1 1000 "$LIVE" "$LIVE_START" >/dev/null
+other_joins acme/widget 2 1001 "$DEAD" "gone" >/dev/null
+other_joins acme/widget 3 1002 "$LIVE" "$LIVE_START" >/dev/null
+check_eq "turn_line: before anyone looks, no ticket holds, and a dead run's ticket is listed too" "waits $LIVE 1000|waits $DEAD 1001|waits $LIVE 1002" \
+  "$( ( turn_open acme/widget; turn_line ) | paste -sd '|' - )"
+observer_looks 1003 >/dev/null
+printf '1000 %s\n' "$DEAD" > "$MWR_TURN_DIR/acme/widget/3.head"
+check_eq "turn_line: the ticket a look marked holds, and a mark naming another pid holds nothing" \
+  "held $LIVE 1000|waits $LIVE 1002" "$( ( turn_open acme/widget; turn_line ) | paste -sd '|' - )"
+check_eq "turn_line fixture: the look passed over the dead run's ticket" "" "$(ls "$MWR_TURN_DIR/acme/widget" | grep -x 2)"
+printf 'pr 4\npid 77\n' > "$MWR_TURN_DIR/acme/widget/4"
+before="$(ls -l "$MWR_TURN_DIR/acme/widget" | sort)"
+check_eq "turn_line: a field left empty is written -, so every line keeps three words" \
+  "held $LIVE 1000|waits $LIVE 1002|waits 77 -" "$( ( turn_open acme/widget; turn_line ) | paste -sd '|' - )"
+check_eq "turn_line: reading the line changes nothing in it" "$before" "$(ls -l "$MWR_TURN_DIR/acme/widget" | sort)"
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
