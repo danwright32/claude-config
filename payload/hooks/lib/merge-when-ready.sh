@@ -43,7 +43,7 @@
 # changelog record gate never saw a merge made here. Slate #3645 merged through it with no
 # changelog/* label (its run is quoted in #1087), one of nine unlabelled Slate merges between
 # 2026-10-07 and 2026-10-12, all after this helper shipped, lost from the manager update until
-# somebody read them by hand. test-merge-when-ready.sh checks the gates named here against every
+# somebody read them by hand. test-merge-when-ready-ci.sh checks the gates named here against every
 # PreToolUse Bash hook in the hooks block that recognises a merge, so a gate added there and not
 # here fails the suite. The changelog gate is also asked once BEFORE the wait: a record does not
 # depend on the head or its checks, so a missing one is known at once, and finding it after a CI
@@ -421,6 +421,8 @@ interval="$POLL"
 . "$MWR_LIB/merge-turn.sh" 2>/dev/null || early "$MWR_LIB/merge-turn.sh is missing, so the repository's turn to merge cannot be taken. Nothing was merged."
 # shellcheck source=stacked-prs.sh
 . "$MWR_LIB/stacked-prs.sh" 2>/dev/null || early "$MWR_LIB/stacked-prs.sh is missing, so the pull requests stacked on a branch cannot be listed. Nothing was merged."
+# shellcheck source=touched-suites.sh
+. "$MWR_LIB/touched-suites.sh" 2>/dev/null || early "$MWR_LIB/touched-suites.sh is missing, so which suites a pull request touches cannot be read. Nothing was merged."
 # A DELIBERATE LOAD WINDOW is named beside every failure (claude-config#1618). On 2026-10-23 this
 # helper stopped five times on GitHub reads at a load average of 342 while a builder's load
 # reproduction ran, and nothing it said named that load. tools/load-window.sh records each window in
@@ -971,20 +973,6 @@ ut_published(){
     && git -C "$1" update-ref "refs/remotes/origin/$base" refs/mwr/base \
     && git -C "$1" symbolic-ref refs/remotes/origin/HEAD "refs/remotes/origin/$base"
 }
-# ut_keys <a tree's paths> <files of that tree> [<mark>]: each file with its key, the shortest end
-# of its path no other path in that tree has, as <file><TAB><key><TAB><mark>. The key is empty when
-# the file's whole path ends another's (see WHICH SUITES THE CHANGE TOUCHES).
-ut_keys(){
-  awk -F/ -v mark="${3:-}" '
-    FILENAME == ARGV[1] { tree[++nt] = $0; next }
-    { ch = $0; n = split(ch, c, "/"); key = ""
-      for (k = 1; k <= n && key == ""; k++) {
-        suf = c[n - k + 1]; for (j = n - k + 2; j <= n; j++) suf = suf "/" c[j]
-        hits = 0; for (i = 1; i <= nt; i++) if (tree[i] == suf || substr(tree[i], length(tree[i]) - length(suf)) == "/" suf) hits++
-        if (hits == 1) key = suf
-      }
-      print ch "\t" key "\t" mark }' "$1" "$2"
-}
 ut_tool_read(){
   local out rc
   ut_tool_there=""
@@ -1081,7 +1069,7 @@ ut_follow_reuse(){
 # reads); every refusal stops here. Sets ut_ran when suites ran, so the caller asks every gate again.
 untested_step(){
   local h7="${head:0:7}" mains n_mains name run msg first count rrc out tip mb runner k rc s n_fail
-  local paths missing chosen_list said_list cannot gone started said t finished still rec slugdir lines
+  local paths missing chosen_list said_list cannot gone started said t finished still rec slugdir lines ut_rc
   ut_ran=""
   [ "$ut_done_for" = "$head" ] && return 0
   if [ -n "${MWR_UNTESTED_SKIP:-}" ]; then
@@ -1202,31 +1190,15 @@ untested_step(){
   # Which of them the change touches (see above): <suite path><TAB><why>, and the files no suite can
   # name alone. A file changed at the head is named against the head's tree, and one deleted
   # against the tree it was deleted from.
-  ut_keys "$ut_dir/tree" "$ut_dir/changed" > "$ut_dir/keys" || ut_refuse "the files #$pr changed could not be named against the tree at $h7, so which suites name them is not known."
-  [ ! -s "$ut_dir/deleted" ] || ut_keys "$ut_dir/tree.base" "$ut_dir/deleted" deleted >> "$ut_dir/keys" \
-    || ut_refuse "the files #$pr deleted could not be named against the tree it left $base at (${mb:0:7}), so which suites name them is not known."
-  cannot="$(awk -F'\t' '$2 == "" { print $1 "\t" $3 }' "$ut_dir/keys")"
-  awk 'FILENAME == ARGV[1] { own[$0] = 1; next } ($0 in own) { print $0 "\tchanged by this pull request" }' "$ut_dir/changed" "$ut_dir/paths" > "$ut_dir/chosen"
-  : > "$ut_dir/scan"
-  while IFS= read -r s; do
-    grep -qxF -- "$s" "$ut_dir/changed" || printf '%s\n' "$ut_dir/wt/$s" >> "$ut_dir/scan"
-  done < "$ut_dir/paths"
-  if [ -s "$ut_dir/scan" ]; then
-    # One awk over every suite still to judge: its first line naming a key, as /<key> followed by no
-    # name character, chooses it, naming the file.
-    tr '\n' '\0' < "$ut_dir/scan" | xargs -0 awk -F'\t' -v root="$ut_dir/wt/" '
-      FILENAME == ARGV[1] { if ($2 != "") { key[++nk] = "/" $2; file[nk] = $1 ($3 == "deleted" ? ", which this pull request deletes" : "") }; next }
-      FNR == 1 { done = 0 }
-      done { next }
-      { for (i = 1; i <= nk && !done; i++) {
-          line = $0
-          while ((at = index(line, key[i])) > 0) {
-            nx = substr(line, at + length(key[i]), 1)
-            if (nx !~ /[A-Za-z0-9_.-]/) { print substr(FILENAME, length(root) + 1) "\tnames " file[i]; done = 1; break }
-            line = substr(line, at + 1)
-          }
-        } }' "$ut_dir/keys" >> "$ut_dir/chosen"
-  fi
+  ut_rc=0
+  touched_suites_pick "$ut_dir" "$ut_dir/wt" "this pull request" || ut_rc=$?
+  case "$ut_rc" in
+    0) ;;
+    2) ut_refuse "the files #$pr changed could not be named against the tree at $h7, so which suites name them is not known." ;;
+    3) ut_refuse "the files #$pr deleted could not be named against the tree it left $base at (${mb:0:7}), so which suites name them is not known." ;;
+    *) ut_refuse "the suites at $h7 could not be read to tell which of them name a file #$pr changed." ;;
+  esac
+  cannot="$(cat "$ut_dir/cannot")"
   while IFS=$'\t' read -r s gone; do
     [ -n "$s" ] || continue
     if [ -n "$gone" ]; then say "Could not tell which suites test $s, which this pull request deletes: another file in the tree it was deleted from has a path ending the same way, so no suite can name it alone."
@@ -1237,7 +1209,6 @@ untested_step(){
     say "None of the $(ut_plural "$(grep -c . "$ut_dir/names")" suite) the checks left a part of untested is changed by this pull request or names a file it changed, so none was run here."
     ut_cleanup; ut_done_for="$head"; return 0
   fi
-  LC_ALL=C sort -o "$ut_dir/chosen" "$ut_dir/chosen"
   chosen_list="$(cut -f1 "$ut_dir/chosen")"
   said_list="$(awk -F'\t' '{ n = split($1, p, "/"); printf "%s%s (%s)", (NR > 1 ? ", " : ""), p[n], $2 }' "$ut_dir/chosen")"
 

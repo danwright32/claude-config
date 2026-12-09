@@ -17,7 +17,7 @@ import * as A from '../hooks/agents.ts'
 import { CLAIM_SCHEMA, EXEMPT_REASONS, KEEP_DAYS, PASS_KINDS, issueSubject } from '../hooks/passes.ts'
 import { NONE, TWO } from './fixtures.ts'
 import { FORMAT_4_JUDGE } from './stored-format-4.ts'
-import { APP, KIT, KIT_SCOPE_LIVE, OLD_RELEASE, answered, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
+import { APP, KIT, KIT_SCOPE_LIVE, OLD_RELEASE, answered, answeredUnread, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
 const CLAIM = 'mcp__bigger-is-better__claim'
 const COVER = 'mcp__bigger-is-better__cover'
@@ -289,6 +289,23 @@ test('a later session dispatches a phase issue an earlier one covered under Danâ
   expect(dispatchesKept(w)[0]).toMatchObject({ issue: 15, offer: 'o1', session: 's2' })
   expect((await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)).deny).toBeUndefined()
   expect(passesKept(w).find(p => p.subject === `${APP}@worktree-agent-a1`)).toMatchObject({ kind: 'claimed', offer: 'o1', session: 's2', agent: 'a1' })
+})
+
+test('a later session dispatches a phase issue under the offer an earlier one covered it under, after another offer covered the same issue, and under no offer that never covered it', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  await answered($, w, 'o2')
+  await answered($, w, 'o3')
+  expect((await tool($, COVER, { offer: 'o1', issues: [15], path: APP })).deny).toBeUndefined()
+  expect((await tool($, COVER, { offer: 'o2', issues: [15], path: APP })).deny).toBeUndefined()
+  expect(passesKept(w).filter(p => p.subject === `issue:${APP}#15`).map(p => p.offer)).toEqual(['o2'])
+  w.tctl.session = 's2'
+  expect((await tool($, DISPATCH, { issue: 15, offer: 'o3', path: APP })).deny).toContain('Offer o3 was answered in another session')
+  expect((await tool($, DISPATCH, { issue: 16, offer: 'o1', path: APP })).deny).toContain('Offer o1 was answered in another session')
+  expect(dispatchesKept(w)).toEqual([])
+  const r = await tool($, DISPATCH, { issue: 15, offer: 'o1', path: APP })
+  expect(r.deny).toBeUndefined()
+  expect(dispatchesKept(w)[0]).toMatchObject({ issue: 15, offer: 'o1', session: 's2' })
 })
 
 test('his answer outranks a tool: an exemption is dispatched over neither a dispatch under his pick nor an issue covered by it', KIT, async ($, on) => {
@@ -844,46 +861,28 @@ test('R8: a dispatch record under an urgent patch that is not tied to its issue,
   expect(lines(w, 'claim-refused').map(l => l.why)).toEqual(['urgent-untied'])
 })
 
-test('R8: an urgent question built from parts is not rewritten under format 5, which would drop its parts: the dispatch is refused, taken back, and the question kept as it was', KIT, async ($, on) => {
+test('R8: an urgent question built from parts takes the tie to its issue under the format that holds both: the dispatch is kept, and the question keeps its parts', KIT, async ($, on) => {
   const w = await app($, on)
   await declared($)
   const built = { ...owedKept(w)[0], v: 4, called: 'the deeper fix for main in app', parts: FORMAT_4_JUDGE.parts }
   expect(readOwed('t1', built)).toMatchObject({ owed: { v: 4, kind: 'urgent' } })
   w.store['owed:t1'] = built
-  const r = await tool($, DISPATCH, { issue: 18, urgent: 't1', path: APP })
-  expect(r.deny).toContain('format 5 would drop called, parts from question t1')
-  expect(r.deny).toContain('nothing was dispatched')
-  expect(owedKept(w)[0]).toEqual(built)
-  expect(dispatchesKept(w)).toEqual([])
-  expect(w.decisions().filter(l => l.kind === 'dispatched')).toEqual([])
-})
-
-const FORMAT_4_URGENT = (w: TW) => ({ ...owedKept(w)[0], v: 4, called: 'the deeper fix for main in app', parts: FORMAT_4_JUDGE.parts })
-const TIED_AT = '2026-12-02T15:00:00.000Z'
-
-test('R8: an urgent question whose format cannot hold the issue refuses the dispatch with a way out that works, never a resend: the patch declared again keeps a new question, which is dispatched', KIT, async ($, on) => {
-  const w = await app($, on)
-  await declared($)
-  const built = FORMAT_4_URGENT(w)
-  w.store['owed:t1'] = built
-  const r = await tool($, DISPATCH, { issue: 18, urgent: 't1', path: APP })
-  expect(r.deny).toContain('nothing was dispatched')
-  expect(r.deny).toContain(`It will not change however often the dispatch is sent again. Declare the patch again with ${URGENT} (load it with ToolSearch first: query "select:${URGENT}"), which keeps a new question beside it, dispatch under the question it names, and tell Dan question t1 cannot hold the issue its patch is dispatched for.`)
-  expect(r.deny).not.toContain('Send the dispatch again')
-  const again = await tool($, URGENT, { broken: BROKEN, path: APP }, { tool_use_id: 't2' })
-  expect(again.deny).toBeUndefined()
-  expect(said(again)).toContain('question t2')
-  expect(owedKept(w).find(o => o.id === 't1')).toEqual(built)
-  expect((await tool($, DISPATCH, { issue: 18, urgent: 't2', path: APP })).deny).toBeUndefined()
+  expect((await tool($, DISPATCH, { issue: 18, urgent: 't1', path: APP })).deny).toBeUndefined()
+  expect(owedKept(w)[0]).toEqual({ ...built, v: 6, dispatched: { issue: 18, subject: issueSubject(APP, 18), at: (owedKept(w)[0]?.dispatched as { at: string }).at } })
   expect(dispatchesKept(w).map(d => d.issue)).toEqual([18])
+  expect(w.decisions().filter(l => l.kind === 'dispatched').map(l => l.issue)).toEqual([18])
 })
+
+// A question the store holds that no longer reads, as a write between the dispatch's two reads leaves it.
+const UNREAD_URGENT = (w: TW) => ({ key: 'owed:t1', value: { ...owedKept(w)[0], v: 5 } })
+const TIED_AT = '2026-12-02T15:00:00.000Z'
 
 test('R8: the dispatch a refused urgent dispatch replaced is written back, not removed, so the agent sent under it is still passed', KIT, async ($, on) => {
   const w = await app($, on)
   expect((await tool($, DISPATCH, { issue: 18, exempt: SMALL, path: APP })).deny).toBeUndefined()
   const before = dispatchesKept(w)
   await declared($)
-  w.store['owed:t1'] = FORMAT_4_URGENT(w)
+  w.tctl.race = UNREAD_URGENT(w)
   expect((await tool($, DISPATCH, { issue: 18, urgent: 't1', path: APP })).deny).toContain('nothing was dispatched')
   expect(dispatchesKept(w)).toEqual(before)
   expect((await tool($, CLAIM, { issue: 18, path: WT_FILE }, BUILDER)).deny).toBeUndefined()
@@ -910,9 +909,9 @@ const TAKE_BACK_FAILS: [string, ($: T$, w: TW) => Promise<void>, string][] = [
     'that record may still stand, and a claim under it is refused, since the urgent patch under question t1 is dispatched for issue #19 of app',
   ],
   [
-    'a question whose format cannot hold the tie',
+    'a question that no longer reads',
     async ($, w) => {
-      w.store['owed:t1'] = FORMAT_4_URGENT(w)
+      w.tctl.race = UNREAD_URGENT(w)
       w.tctl.deleteFails = true
     },
     'that record may still stand, and a claim under it is refused, since question t1 is tied to no issue',
@@ -929,8 +928,9 @@ const TAKE_BACK_FAILS: [string, ($: T$, w: TW) => Promise<void>, string][] = [
     'a dispatch replaced, whose write back fails',
     async ($, w) => {
       expect((await tool($, DISPATCH, { issue: 18, exempt: SMALL, path: APP })).deny).toBeUndefined()
-      w.store['owed:t1'] = FORMAT_4_URGENT(w)
-      w.tctl.writeFailsAt = 2
+      w.tctl.race = UNREAD_URGENT(w)
+      // The dispatch is written, the tie loses to the other write, and the third write is the write back.
+      w.tctl.writeFailsAt = 3
     },
     'that record may still stand, and a claim under it is refused, since question t1 is tied to no issue, and the dispatch it replaced, under an exemption, was not written back;',
   ],
@@ -1204,7 +1204,7 @@ const TOLD_BEFORE = 'The bigger is better guard recorded nothing: this Claude Co
 
 test('R28: on a Claude Code too old for the guard, a first dispatch is refused in the one line Dan is shown, with no advice to send it again, and every dispatch and claim after it in a few words that point back to it', KIT, async ($, on) => {
   const w = await app($, on)
-  await answered($, w, 'o1')
+  await answeredUnread($, w, 'o1')
   w.logs.length = 0
   w.ctl.release = OLD_RELEASE
   expect((await tool($, DISPATCH, { issue: 15, exempt: SMALL, path: APP })).deny).toBe(TOO_OLD)

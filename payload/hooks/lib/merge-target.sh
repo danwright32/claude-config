@@ -50,6 +50,10 @@
 #                      Its header lists them
 #   mt_pinned_tool_remote
 #                    the same question as mt_pinned_tool, asked of GitHub
+#   lib/merge-caller.sh
+#                    not sourced here: whether a merge call was made by the
+#                      repository's own pinned tool (mc_tool_caller), for a gate
+#                      whose rule is about the route a merge takes (#4610)
 #   mt_push_gate_scope
 #                    whether the push gate holds a push for the lessons review of
 #                      the whole branch, the one answer that gate and the
@@ -495,17 +499,102 @@ MTEOF
 # enablePullRequestAutoMerge says "Merge", and the merge queue's enqueuePullRequest says neither. The
 # gates filter a payload before they load this library with mfw_may_merge in
 # lib/merge-first-words.sh, which tests the same three words first and then sends on the payloads
-# that name no merge and may still hold one (a push, graphql, a run of a script file).
+# that name no merge and may still hold one (a push, graphql, a merge endpoint in another
+# spelling, a gh api call that can write, a run of a script file). The REST merge endpoint says
+# "merge" only as gh's own form writes it: in other capitals, with an escape, filled in for a
+# placeholder or cut by a quote it says none of the three, and mt__gh_read_on below is what reads
+# such a command on.
 mt__might_merge() {  # $1 = command or payload
   case "$1" in *merge*|*Merge*|*enqueuePullRequest*) return 0 ;; esac
   return 1
 }
 
-# Keeps the session's directory a caller handed. What a second argument asks for, and why an empty
-# one is the folder the gate runs in, is said above mt_is_pr_merge.
+# A GraphQL document gh api reads from a file (-F query=@file, or the request's whole body with
+# --input file) holds the merge's words where the command holds none (claude-config#4360). So a
+# command naming graphql and either way of naming a file is read on as one naming a merge is, and
+# lib/merge-selector.py reads the file. Asked only with the session's folder, which is where a
+# file's name is read from, as the script files a command runs are. A script's own commands are
+# left as they were (MT__DOC_OFF, set by mt__script_walk): the folder a script runs in is not the
+# one its text is read in, and the guard on gh reads the call where it runs.
+#
+# The address need not spell graphql as written (claude-config#4599): gh requests it in any
+# capitals, with an escape in it, or with the checkout's owner, repository or branch filled in for
+# a placeholder, and what stands at such an address is the reader's to place. So each of those is
+# read on too. Which text may name such an address has one definition, mfw_names_graphql in
+# lib/merge-first-words.sh, which the gates' first filter and the guard on gh ask as well. This
+# file loads without that one, so it is loaded here where no caller has loaded it. With it not
+# loadable nothing says which addresses may be GraphQL's, so every command naming a file is read
+# on, which costs a read and refuses nothing the reader would not.
+MT__DOC_OFF=""
+mt__gh_may_send_document() {  # $1 = command
+  [ -n "$MT_SESSION_DIR" ] && [ -z "$MT__DOC_OFF" ] || return 1
+  case "$1" in *@*|*--input*) ;; *) return 1 ;; esac
+  # shellcheck source=merge-first-words.sh
+  declare -F mfw_names_graphql >/dev/null \
+    || { . "$_MT_LIB/merge-first-words.sh" 2>/dev/null && declare -F mfw_names_graphql >/dev/null; } \
+    || return 0
+  mfw_names_graphql "$1"
+}
+
+# A pull request's merge endpoint need not spell merge as written either (claude-config#4599): the
+# reader takes the last segment of a gh api address for the word in any capitals, with an escape
+# in it, or filled in for a placeholder, and a call there by any method but GET is a merge with no
+# file and none of a merge's words. Which text may name one has one definition,
+# mfw_names_merge_endpoint in lib/merge-first-words.sh, loaded here as mfw_names_graphql is above.
+# Nothing is read from a file for it, so it is asked with or without the session's folder. With
+# that file not loadable every command naming gh api is read on.
+mt__gh_may_name_endpoint() {  # $1 = command
+  # shellcheck source=merge-first-words.sh
+  declare -F mfw_names_merge_endpoint >/dev/null \
+    || { . "$_MT_LIB/merge-first-words.sh" 2>/dev/null && declare -F mfw_names_merge_endpoint >/dev/null; } \
+    || { case "$1" in *api*) return 0 ;; esac; return 1; }
+  mfw_names_merge_endpoint "$1"
+}
+
+# A gh api call that can write is read on whatever its address spells (claude-config#4650): the
+# shell hands gh the word merge from a text that does not hold it, and the reader works out the
+# address gh is handed. Which text may be such a call has one definition, mfw_api_may_write in
+# lib/merge-first-words.sh, loaded here as the two above load it; with that file not loadable
+# every command naming gh api is read on. Two calls are not read on. One that may send GraphQL a
+# document from a file (mfw_names_graphql beside a way of naming a file), asked without the
+# session's folder or of a script's own commands: its document is read only with that folder
+# (mt__gh_may_send_document), so read on it would be refused as a document nothing read. A write
+# that names a file and no GraphQL address has no document to read and is read on. And any call
+# where no reader is installed: read on, it would be answered as a merge nothing can read, and
+# that refusal is for a command that names a merge.
+mt__gh_may_write() {  # $1 = command
+  local known=1
+  case "$1" in *api*) ;; *) return 1 ;; esac
+  mt_reader_missing && return 1
+  # shellcheck source=merge-first-words.sh
+  { declare -F mfw_api_may_write >/dev/null && declare -F mfw_names_graphql >/dev/null; } \
+    || { . "$_MT_LIB/merge-first-words.sh" 2>/dev/null && declare -F mfw_api_may_write >/dev/null \
+      && declare -F mfw_names_graphql >/dev/null; } \
+    || known=0
+  if [ -z "$MT_SESSION_DIR" ] || [ -n "$MT__DOC_OFF" ]; then
+    case "$1" in
+      *@*|*--input*) if [ "$known" -eq 0 ] || mfw_names_graphql "$1"; then return 1; fi ;;
+    esac
+  fi
+  [ "$known" -eq 1 ] || return 0
+  mfw_api_may_write "$1"
+}
+
+# Whether a command as written is read for a merge through gh: it holds a merge's words, may send
+# GraphQL a document from a file, may ask for a merge endpoint in another spelling, or may be a
+# gh api call that can write. Every question about the command as written starts here, so they
+# read the same commands.
+mt__gh_read_on() {  # $1 = command
+  mt__might_merge "$1" || mt__gh_may_send_document "$1" || mt__gh_may_name_endpoint "$1" || mt__gh_may_write "$1"
+}
+
+# Keeps the session's directory a caller handed, and the hook payload where it handed one. What a
+# second argument asks for, and why an empty one is the folder the gate runs in, is said above
+# mt_is_pr_merge; what the payload is for is said above mt__share_take.
 mt__session_dir() {  # the arguments mt_is_pr_merge or mt_runs_merge was given
   [ "$#" -ge 2 ] || return 0
   MT_SESSION_DIR="${2:-$PWD}"
+  MT_CALL_PAYLOAD="${3:-}"
 }
 
 # True when a segment merges a pull request DIRECTLY: the gh merge command itself, or the GitHub API
@@ -529,8 +618,14 @@ mt__session_dir() {  # the arguments mt_is_pr_merge or mt_runs_merge was given
 # after it whatever the command holds (mt__unread_route). Only a command with a `gh api` at a
 # command start is
 # handed to lib/merge-selector.py (claude-config#1181), so gh pr merge is answered as cheaply as before.
+# A command naming no merge is read the same way when it names graphql and a file gh may read the
+# document from (mt__gh_may_send_document, claude-config#4360), or when it names gh api and an
+# address that may be a merge endpoint in another spelling (mt__gh_may_name_endpoint,
+# claude-config#4599), or when it is a gh api call that can write (mt__gh_may_write,
+# claude-config#4650), which costs any other command a glob or two more (mt__gh_read_on).
 #
-# With the reader missing, a `gh api` call that names a merge cannot be told from a read, so it is
+# With the reader missing, a `gh api` call that names a merge, or whose address may be a merge
+# endpoint in another spelling, cannot be told from a read, so it is
 # answered as a merge and every gate then refuses by naming the missing reader (mt_reader_missing),
 # never lets it through as nothing (L490). With nothing able to read the command at all, the crude
 # cut is asked with ps_runs_gh's crude reading, which can only see more merges than are there.
@@ -546,9 +641,12 @@ mt__session_dir() {  # the arguments mt_is_pr_merge or mt_runs_merge was given
 # command as written. One that hands an empty one is a gate whose payload named no folder: it is
 # answered from the folder it runs in, which is where a hook is started, because with an empty name
 # no script or push is read, and a merge in one passes.
-mt_is_pr_merge() {  # $1 = command, $2 = the session's directory, or nothing
+#
+# $3, when given, is the hook payload the command came in. It names the tool call, and the gates of
+# one tool call share one reading of the script files the command runs (mt__share_take).
+mt_is_pr_merge() {  # $1 = command, $2 = the session's directory, or nothing, $3 = the hook payload, or nothing
   mt__session_dir "$@"
-  if mt__might_merge "$1"; then
+  if mt__gh_read_on "$1"; then
     mt__is_pr_merge_read "$1" && return 0
   fi
   mt__unread_route "$1"
@@ -558,7 +656,7 @@ mt_is_pr_merge() {  # $1 = command, $2 = the session's directory, or nothing
 # through gh, and nothing mt__unread_route adds. That function asks this of each command it rebuilds
 # with a variable filled in, so it must never ask mt_is_pr_merge, which would ask it back.
 mt__is_pr_merge_read() {  # $1 = command
-  mt__might_merge "$1" || return 1
+  mt__gh_read_on "$1" || return 1
   local i end api=0 seg
   if ps__read "$1" || [ "$?" -eq 3 ]; then
     i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
@@ -591,10 +689,10 @@ LOOP_INPUT
 # `merge` has to match EXACTLY there: `npm run merge-ready` only reports and
 # merges nothing, so a prefix match would fire on every look at a pull request.
 #
-# $2 is the session's directory, as mt_is_pr_merge takes it.
-mt_runs_merge() {  # $1 = command, $2 = the session's directory, or nothing
+# $2 is the session's directory and $3 the hook payload, as mt_is_pr_merge takes them.
+mt_runs_merge() {  # $1 = command, $2 = the session's directory, or nothing, $3 = the hook payload, or nothing
   mt__session_dir "$@"
-  if mt__might_merge "$1"; then ps__read "$1" || :; fi
+  if mt__gh_read_on "$1"; then ps__read "$1" || :; fi
   mt_is_pr_merge "$1" && return 0
   mt__might_merge "$1" || return 1
   mt__runs_wrapper "$1"
@@ -1623,10 +1721,13 @@ MTEOF
 # command as typed only, which is where the forms were counted and found rare (README):
 # a shell whose commands come down a pipe, from a here document, a here string or a process
 # substitution; commands taken out of a file by a substitution and handed to eval or a shell; a
-# shell on a file that find or xargs names only as it runs. Refused wherever it is: a script file
-# run beneath as many others as are read (the reader's MAX_DEPTH). Not read: a script run by make
-# or npm, one on PATH named with no folder, a file the command writes before it runs it, and the
-# refused forms inside a script file.
+# shell on a file that find or xargs names only as it runs; a file the command writes from
+# another program's output and then runs, sources or feeds a shell (the reader's handed_unread;
+# one it writes with echo, printf or a here document is read, as the reader gives its commands).
+# Refused wherever it is: a script file run beneath as many others as are read (the reader's
+# MAX_DEPTH). Not read: a script run by make or npm, one on PATH named with no folder, a file the
+# command writes with cp, mv or a download before it runs it, and the refused forms inside a
+# script file.
 #
 # With no python3, or a reader that fails, each script is judged by its words: one that names a
 # merge anywhere is refused, which is more scripts than merge wherever the file is found (L42).
@@ -2183,6 +2284,10 @@ def reduced(key):
     return "\n".join(lines)
 def walk(text, d, depth, me):
     every = list(sw.every_command(text, d))
+    # The commands that run a file the text itself writes from a program output. The file as it
+    # is on disk now is not what will run, so such a command is refused unread, in the command
+    # as typed (claude-config#4507).
+    made = set(r.strip() for r, m in sw.handed_unread(text, d) if m) if me == "" else ()
     fields = []
     for rd, t, wrapper, why, _ in every:
         rest, assigns, field = sw.program_field(t)
@@ -2209,6 +2314,9 @@ def walk(text, d, depth, me):
                 unread.append(("found" if name == "{}" else "text", ""))
             continue
         if syntax_only(t, name):
+            continue
+        if f[1] in made:
+            unread.append(("made", ""))
             continue
         got = sw.script_text(name, rd, wrapper)
         founds = [got] if got is not None else []
@@ -2263,8 +2371,146 @@ sys.stdout.write("".join("\x1dunread\x1f" + kind + "\x1f" + clean(what) + "\x1f\
     paths+=("$path"); texts+=("$text"); pdirs+=("$dirs"); ptexts+=("$ptext")
   done <<< "$out"
   # Each script is read only now, as mt__unread_route_walk reads its rebuilt commands last: a
-  # reading made inside the loop above would be of this function's own input.
-  k=0
+  # reading made inside the loop above would be of this function's own input. Where another gate of
+  # this tool call has made that reading already, its answer is taken and nothing is walked.
+  MT__SHARE_KEY=""
+  if [ "${#paths[@]}" -gt 0 ] && mt__share_take "$1"; then return "$MT__SHARE_RC"; fi
+  mt__script_walk "$1"; rc=$?
+  mt__share_give "$rc"
+  return "$rc"
+}
+
+# ONE WALK FOR THE GATES OF ONE TOOL CALL (claude-config#4337).
+#
+# Each merge gate is a process of its own and asks mt__script_route about the same command. Cutting
+# the script files into commands is cheap and every gate still does it for itself; the walk of
+# those commands (mt__script_walk) is what a long script costs. The first gate to reach the walk
+# keeps its answer in a record and a gate that finds the record takes the answer without walking.
+# lib/merge-reading-share.py keeps the records, and its header says what one is filed under and
+# when one is used: a record that is missing, cut short, altered, old, another reading's or in a
+# folder somebody else could write is no record, and the gate walks.
+#
+# A RECORD IS BOUND TO ONE TOOL CALL. A walk reads more than the script files: a push inside one is
+# judged by the checkout as it stands, and a record cannot be filed under what a checkout held. The
+# gates of one tool call all ask at the same moment, so the call's id (tool_use_id in the hook
+# payload) stands for that moment, and a record is never an answer for another call. A caller that
+# hands no payload, or one naming no call, shares nothing and reads as it always did.
+#
+# THE GATES OF ONE CALL START TOGETHER, so the first to ask claims the reading and the others wait
+# for its record: for as long as the claiming process lives and holds its claim, and no longer than
+# the two bounds below. A gate whose wait ends without a record walks for itself, so a claim left
+# by a gate that died costs the others one look.
+#
+# THE WAIT IS CHARGED TO THE WAITING GATE'S OWN CLOCK, which its time for reading GitHub is counted
+# on as well. A wait for a gate that is reading stands in for this gate's own walk of the same
+# script files, which is charged to that clock too and takes at least as long, so it takes from the
+# gate nothing the walk would not have. Only a wait that ends with no record is time the walk would
+# not have cost: one for a claim that was let go ends at once, which leaves a claim whose process
+# lives and is not the reader, and the bounds below are for that.
+MT_CALL_PAYLOAD=""
+MT__SHARE_DIR=""; MT__SHARE_KEY=""; MT__SHARE_MINE=0; MT__SHARE_RC=1; MT__SHARE_SAID=""
+# A gate stops waiting once its pauses come to MT__SHARE_WAIT_TENTHS tenths of a second, or once
+# the gate itself has been running MT__SHARE_WAIT_SECONDS by bash's own clock, which counts what
+# each look costs as well: whichever comes first. test-merge-reading-share.sh holds the second
+# under the shortest time any merge gate is registered with, so a gate whose wait runs out still
+# has time to read an ordinary script for itself. It is no shorter because a long reading is the
+# one worth waiting for: a gate that gives up starts the same walk again from nothing, beside the
+# gate still making it.
+MT__SHARE_WAIT_TENTHS=200
+MT__SHARE_WAIT_SECONDS=20
+# The process a claim names: the gates beside this one wait on it for as long as it lives.
+MT__SHARE_PID="$$"
+mt__share_pause() { sleep "0.$1"; }  # $1 = tenths of a second, 1 to 9
+
+# The record keeper's answer for this reading, into MT__SHARE_SAID: empty when it could not be asked.
+mt__share_ask() {  # $1 = command ; the cut's output is mt__script_route's $out
+  # The whole pipe is quiet, not the keeper alone: a keeper that is gone leaves printf a closed
+  # pipe to complain about.
+  MT__SHARE_SAID="$({ printf '%s\0' "$MT_CALL_PAYLOAD" "$MT_SESSION_DIR" "$1" "$out" \
+    | python3 -B "$_MT_LIB/merge-reading-share.py" take "$MT__SHARE_DIR" "$_MT_LIB" "$MT__SHARE_PID"; } 2>/dev/null)" || MT__SHARE_SAID=""
+}
+
+# True when MT__SHARE_SAID is a record: the route is then set as the walk that wrote it left it,
+# with that walk's answer in MT__SHARE_RC.
+mt__share_hit() {
+  local head="${MT__SHARE_SAID%%$'\n'*}" why
+  case "$MT__SHARE_SAID" in "hit "*$'\n'*x) ;; *) return 1 ;; esac
+  why="${MT__SHARE_SAID#*$'\n'}"; why="${why%x}"
+  case "${head##* }" in
+    0) [ -n "$why" ] || return 1
+       MT_ROUTE_KIND=script; MT_ROUTE_WHY="$why"; MT__SHARE_RC=0 ;;
+    1) [ -z "$why" ] || return 1
+       MT_ROUTE_KIND=""; MT_ROUTE_WHY=""; MT__SHARE_RC=1 ;;
+    *) return 1 ;;
+  esac
+}
+
+# 0 when a record of this reading was taken. 1 when the caller must walk, with MT__SHARE_KEY the
+# name its answer is to be given under, or empty where nothing is shared.
+mt__share_take() {  # $1 = command ; the cut's output is mt__script_route's $out
+  local cmd="$1" head key pid waited=0 tick
+  # Held by name from here: bash 3.2 copies a function's arguments for every function it calls.
+  set --
+  MT__SHARE_KEY=""; MT__SHARE_MINE=0
+  [ -n "$MT_CALL_PAYLOAD" ] || return 1
+  # Under this Mac's own state, never synced. A folder not named from the root would be looked for
+  # in whatever folder the gate runs in, which is a repository's.
+  MT__SHARE_DIR="${HOME:+$HOME/.claude/state/merge-readings}"
+  # Another folder is a suite's own, named only under the hooks' test runner: the environment a
+  # session sets reaches every hook, and a folder it named would be one it had filled.
+  if [ "${HOOK_TESTS_RUNNING:-}" = 1 ] && [ -n "${MT_READING_DIR:-}" ]; then MT__SHARE_DIR="$MT_READING_DIR"; fi
+  case "$MT__SHARE_DIR" in /*) ;; *) return 1 ;; esac
+  mt__share_ask "$cmd"
+  mt__share_hit && return 0
+  head="${MT__SHARE_SAID%%$'\n'*}"
+  key="${head#* }"; pid="${key#* }"; key="${key%% *}"
+  case "$key" in *[!0-9a-f]*) return 1 ;; esac
+  [ "${#key}" -eq 64 ] || return 1
+  case "$head" in
+    "mine "*) MT__SHARE_KEY="$key"; MT__SHARE_MINE=1; return 1 ;;
+    "held "*) ;;
+    *) return 1 ;;
+  esac
+  # A claim that names no process, this process, or one that is gone is nobody reading.
+  pid="$(whole_above_zero "$pid")" || pid=""
+  while [ -n "$pid" ] && [ "$pid" != "$MT__SHARE_PID" ] && kill -0 "$pid" 2>/dev/null && [ "$waited" -lt "$MT__SHARE_WAIT_TENTHS" ] && [ "$SECONDS" -lt "$MT__SHARE_WAIT_SECONDS" ]; do
+    # Looked for often at first, since most readings are done in under a second, then less often:
+    # each look is a process started, and a long reading is waited for by every other gate.
+    if [ "$waited" -lt 10 ]; then tick=1; elif [ "$waited" -lt 50 ]; then tick=3; else tick=9; fi
+    mt__share_pause "$tick"; waited=$((waited + tick))
+    [ ! -f "$MT__SHARE_DIR/$key" ] || break
+    # A claim let go is a reading that ended: its record is there by now, or none is coming.
+    [ -f "$MT__SHARE_DIR/$key.claim" ] || break
+  done
+  # Looked for once more whatever ended the wait: a gate may write its record and be gone between
+  # two looks.
+  if [ -f "$MT__SHARE_DIR/$key" ]; then
+    mt__share_ask "$cmd"
+    mt__share_hit && return 0
+  fi
+  MT__SHARE_KEY="$key"
+  return 1
+}
+
+# Gives the walk's answer to the gates still to ask, where mt__share_take left a name to give it
+# under, and lets go of this gate's claim.
+mt__share_give() {  # $1 = the walk's answer
+  [ -n "$MT__SHARE_KEY" ] || return 0
+  { printf '%s' "$MT_ROUTE_WHY" \
+    | python3 -B "$_MT_LIB/merge-reading-share.py" give "$MT__SHARE_DIR" "$MT__SHARE_KEY" "$1" "$MT__SHARE_PID"; } >/dev/null 2>&1 && return 0
+  # The record keeper lets go of the claim itself; where it could not run, the gates waiting on
+  # this one would wait until it ends.
+  [ "$MT__SHARE_MINE" = 0 ] || rm -f "$MT__SHARE_DIR/$MT__SHARE_KEY.claim"
+  return 0
+}
+
+# The walk of the commands the cut handed back, for mt__script_route: 0 with the route set for the
+# first script that merges, or that pushes to the default branch, 1 with it empty when none does.
+mt__script_walk() {  # $1 = command ; the scripts are the caller's paths, texts, pdirs and ptexts, what nothing can read its ukind and uwhat
+  local k=0 text how
+  # A script's gh api calls are read as written: no document file is read for one (see
+  # mt__gh_may_send_document).
+  local MT__DOC_OFF=1
   while [ "$k" -lt "${#paths[@]}" ]; do
     text="${texts[$k]}"; how=""
     if mt__might_merge "$1" || mt__might_merge "$text" || mt__may_send_document "$text"; then
@@ -2293,16 +2539,18 @@ sys.stdout.write("".join("\x1dunread\x1f" + kind + "\x1f" + clean(what) + "\x1f\
 
 # The refusal for a command that runs a shell's commands from somewhere nothing here can read
 # them: it is refused whatever they are, with the way to write it so they can be read.
-mt__route_script_unread() {  # $1 = input | text | found | deep, $2 = for deep, the file and how deep
-  local what
+mt__route_script_unread() {  # $1 = input | text | found | made | deep, $2 = for deep, the file and how deep
+  local what how="Run the script file by its path, as bash <file> or ./<file>, so its commands are read"
   case "$1" in
     input) what="a shell that takes its commands on its input (a pipe, a here document, a here string or a process substitution)" ;;
     text) what="commands taken out of a file by a substitution, as \$(cat <file>) or <(cat <file>)" ;;
     found) what="a shell on a file that find or xargs names only as it runs ({})" ;;
+    made) what="a script file it writes itself from text that is not written in the command (the output of sed or another program, or a copy of other files)"
+          how="Write the script file in a command of its own, and run it in the next one, so its commands are read from the file" ;;
     *) what="the script file $2, which is deeper than script files are read" ;;
   esac
   MT_ROUTE_KIND=script
-  MT_ROUTE_WHY="this command runs $what, so what it runs cannot be read before it runs, and a merge there would be one no gate reads: nothing would have read the pull request's checks, its lessons review or its changelog record. Run the script file by its path, as bash <file> or ./<file>, so its commands are read, and run a merge as a command of its own, gh pr merge <number> --repo <owner>/<name>, or bash ~/.claude/hooks/lib/merge-when-ready.sh <number> --repo <owner>/<name>."
+  MT_ROUTE_WHY="this command runs $what, so what it runs cannot be read before it runs, and a merge there would be one no gate reads: nothing would have read the pull request's checks, its lessons review or its changelog record. $how, and run a merge as a command of its own, gh pr merge <number> --repo <owner>/<name>, or bash ~/.claude/hooks/lib/merge-when-ready.sh <number> --repo <owner>/<name>."
 }
 
 # rtk in front of a command, with an option of rtk's own the reading does not know.
@@ -3748,13 +3996,62 @@ MTSEOF
   return 0
 }
 
+# The folder the command's gh api calls read a file's name from, into MT__DOC_DIR: the session's,
+# or the one the cds before a call moved its shell to, taken from the session's when it is not
+# written whole. Empty when two calls stand in different folders, when a cd names no folder that
+# is there, or when nothing could read the command: a name not written whole is then one nothing
+# here can place, and the selector refuses the call for it.
+MT__DOC_DIR=""
+mt__doc_dir() {  # $1 = command
+  local i end d one="" seen=0
+  MT__DOC_DIR=""
+  ps__read "$1" || [ "$?" -eq 3 ] || return 0
+  i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
+  while [ "$i" -lt "$end" ]; do
+    ps_runs_at gh "$i" api || :
+    if [ "$PS_RUN_SUB" = api ]; then
+      d="${PS__R_DIR[$i]}"
+      case "$d" in
+        "") d="$MT_SESSION_DIR" ;;
+        "~") d="$HOME" ;;
+        "~/"*) d="$HOME/${d#"~/"}" ;;
+        /*) ;;
+        *) d="$MT_SESSION_DIR/$d" ;;
+      esac
+      [ -d "$d" ] || return 0
+      if [ "$seen" -eq 1 ] && [ "$d" != "$one" ]; then return 0; fi
+      one="$d"; seen=1
+    fi
+    i=$((i + 1))
+  done
+  MT__DOC_DIR="$one"
+}
+
 # The selector's one line, read into MT_SEL_REPO, MT_SEL_PR, MT_SEL_ROUTE, MT_SEL_NODE, MT_SEL_PIN,
 # MT_SEL_WHY and MT_SEL_DETAIL (lib/merge-selector.py's header says what each holds). Split by
 # parameter expansion, never `IFS=$'\t' read`, which collapses the empty fields a tab separates.
+#
+# A selector that finished printed its one line, six tabs in it even when the command runs no
+# merge, and exited 0. One that ended any other way did not read the command, and its silence is
+# not the answer that nothing merges: the route is then untold with the why `stopped`, which this
+# function sets and the selector never prints, and MT_SEL_DETAIL says how the run ended. A reader
+# that is not installed is left as it was, since the gates refuse that by name (mt_reader_missing).
 mt__read_selector() {  # $1 = command
-  local sel k
+  local sel k files="" rc tab=$'\t' tabs
   local -a f=()
-  sel="$(mt__merge_selector "$(mt__selector_input "$1")")"
+  # A document file is read only for a command that names no merge: one that does was refused
+  # before any file was read, and reading its file must let through nothing refused without it.
+  MT__DOC_DIR=""
+  if ! mt__might_merge "$1" && mt__gh_may_send_document "$1"; then files=1; mt__doc_dir "$1"; fi
+  rc=0
+  sel="$(mt__merge_selector "$(mt__selector_input "$1")" "$files" "$MT__DOC_DIR")" || rc=$?
+  tabs="${sel//[!$tab]/}"
+  if { [ "$rc" -ne 0 ] || [ "${#tabs}" -ne 6 ]; } && ! mt_reader_missing; then
+    MT_SEL_REPO=""; MT_SEL_PR=""; MT_SEL_ROUTE=untold; MT_SEL_NODE=""; MT_SEL_PIN=""; MT_SEL_WHY=stopped
+    if [ "$rc" -ne 0 ]; then MT_SEL_DETAIL="exit status $rc"
+    else MT_SEL_DETAIL="it ended with exit status 0 and printed no answer"; fi
+    return 0
+  fi
   for k in 1 2 3 4 5 6; do
     f+=("${sel%%$'\t'*}")
     case "$sel" in *$'\t'*) sel="${sel#*$'\t'}" ;; *) sel="" ;; esac
@@ -3871,7 +4168,7 @@ mt_api_merge_untold() {  # $1 = command
     MT_API_ROUTE=untold; MT_API_WHY="$MT_ROUTE_WHY"
     return 0
   fi
-  mt__might_merge "$1" || return 1
+  mt__gh_read_on "$1" || return 1
   ps__read "$1" || :
   mt__read_selector "$1"
   MT_API_ROUTE="$MT_SEL_ROUTE"; MT_API_PIN="$MT_SEL_PIN"
@@ -3885,11 +4182,15 @@ mt_api_merge_untold() {  # $1 = command
   esac
   case "$MT_SEL_WHY" in
     doc) MT_API_WHY="this command sends GitHub a GraphQL document that is not written in the command (it comes from ${MT_SEL_DETAIL:---input}), so nothing here can read whether it merges a pull request, or which one. Write the query into the command with -f query='...', or merge with gh pr merge." ;;
+    filedoc) MT_API_WHY="this command sends GitHub a GraphQL document that is not written in the command, and what it sends merges a pull request ($MT_SEL_DETAIL). A merge gate judges a merge that is written in the command, so this one is refused whatever state its pull request is in. Write the mutation into the command with -f query='...', or merge with gh pr merge." ;;
+    nofile) MT_API_WHY="this command sends GitHub a GraphQL document that is not written in the command, and where it comes from could not be read here ($MT_SEL_DETAIL), so nothing here can say whether it merges a pull request. Name a file that is there to read, or write the query into the command with -f query='...'." ;;
     spread) MT_API_WHY="this command's GraphQL mutation runs its fields through a fragment, so nothing here can read whether it merges a pull request, or which one. Write the fields into the mutation itself, or merge with gh pr merge." ;;
     many) MT_API_WHY="this command's GraphQL mutation merges more than one pull request, and a merge gate judges one pull request per command, so the merges after the first would land with no gate having read their checks, their lessons review or their changelog record. Run each merge as a command of its own." ;;
     noid) MT_API_WHY="this command merges a pull request through the GitHub API ($MT_SEL_DETAIL), but the pull request id it names cannot be read here: it is neither written in the mutation nor passed with -f. Write the id into the mutation or pass it with -f, or merge with gh pr merge." ;;
     endpoint) MT_API_WHY="this command merges a pull request through the GitHub API, but which repository its endpoint names ($MT_SEL_DETAIL) cannot be read here. Name it as repos/<owner>/<name>/pulls/<number>/merge, or merge with gh pr merge." ;;
+    address) MT_API_WHY="this command sends the GitHub API a call that may merge a pull request, to an address nothing here can place: gh would request $MT_SEL_DETAIL, which is neither GitHub's GraphQL address written as gh itself writes it (graphql, /graphql or https://api.github.com/graphql, on github.com) nor a pull request's merge endpoint written plainly (repos/<owner>/<name>/pulls/<number>/merge). What stands at an address in other capitals, with an escape, a backslash, a trailing slash, a dot segment, punctuation after the word or a placeholder in it, or on another host, was never measured, so no gate can say whether this merges a pull request, or which one. Write the address one of those ways, or merge with gh pr merge." ;;
     repo) MT_API_WHY="this command names the repository to merge in as \"$MT_SEL_DETAIL\" (with -R or --repo), which is not a repository gh can read: gh takes owner/name, with a host in front for GitHub Enterprise, and refuses to run anything else. So no gate can tell which pull request it merges, and judging this folder's pull request in its place would judge the wrong one. Name the repository as owner/name." ;;
+    stopped) MT_API_WHY="this command could not be read: the reader of the merge a command runs ($MT_SELECTOR) stopped before it answered ($MT_SEL_DETAIL), so nothing here can say whether this command merges a pull request, or which one. A reader that stopped is not a command that merges nothing. Run the command again. If the reader stops again, write the merge as gh pr merge <number> --repo <owner>/<name> in a command of its own, or reinstall the hooks with claude-sync pull." ;;
     norepo) MT_API_WHY="this command gives -R or --repo no value, so which repository it merges in cannot be read here, and gh refuses to run it. Name the repository as owner/name after the flag, or leave the flag out to merge in this folder's repository." ;;
     *) MT_API_WHY="this command merges a pull request through the GitHub API in a way nothing here can read. Merge with gh pr merge instead." ;;
   esac
@@ -3927,8 +4228,8 @@ mt_api_merge_untold() {  # $1 = command
 # IT NEEDS python3 and lib/merge-selector.py, and mt_reader_missing below is how a gate says so.
 # See that comment before reaching for a fallback reader.
 MT_SELECTOR="$_MT_LIB/merge-selector.py"
-mt__merge_selector() {  # $1 = command
-  MT_CMD="$1" python3 "$MT_SELECTOR" 2>/dev/null
+mt__merge_selector() {  # $1 = command, $2 = 1 to read a document gh api takes from a file, $3 = the folder its name is read from
+  MT_CMD="$1" MT_DOC_FILES="${2:-}" MT_DOC_DIR="${3:-}" python3 "$MT_SELECTOR" 2>/dev/null
 }
 
 # The repository the merge NAMES, as owner/name; empty when it names none (claude-config#463,

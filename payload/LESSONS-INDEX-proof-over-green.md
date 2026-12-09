@@ -96,6 +96,7 @@ which is NOT loaded into the session.
 - L289. A fast path that falls back to doing the work when it cannot read its own record fails SILENTLY: tests stay green while the saving stops happening.
 - L361. Strip excluded elements from inside a container rather than judging it by how it starts, or mixed content leaks in and wanted content is lost.
 - L104. A filter identifying data by its SHAPE must be tested against what it must PRESERVE, not only what it must catch; an over match reads as it working.
+- L899. A redaction that finds a secret by the label beside it removes only that copy: once a value is known to be secret, remove it by value everywhere.
 - L107. A number justifying a design decision must come from the code's own predicate, never a query beside it, which drifts toward flattering the argument.
 - L156. A success check looking for a substring of the thing being talked to also matches the ERROR about it, so match the shape of the SUCCESS output instead.
 - L183. Under pipefail a short circuiting consumer like grep -q kills the producer, so a correct check reports a failure that never happened.
@@ -214,3 +215,4 @@ which is NOT loaded into the session.
 - L760. Judge completion against the EXPECTED set, never only what has reported: an empty-set guard passes once one fast result arrives first.
 - L790. A maintenance command lacking privilege (ANALYZE) warns and carries on, so prove its effect by reading it back under the role that runs it.
 - L797. A test runner reusing a server on a fixed port tests whatever build it serves; with parallel checkouts give each its own port.
+- L888. A lookback must get data loaded for its whole span: a loader shared with forward-only callers drops the past, so a missing exception reads as normal.

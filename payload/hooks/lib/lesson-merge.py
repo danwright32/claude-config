@@ -34,9 +34,11 @@ WHAT HE MUST HAVE READ. The question he answered must hold, each on a line of it
   - whenever every added or changed entry's rule and SHORT line fit a picker beside it
     (claude-config#3583): each one's rule after its number, white space folded, and its SHORT line
     word for word, since the SHORT line is what every session loads. Whether they fit is the shared
-    picker check's own measure of the question those lines make with CLOSING as its last line
-    (lib/picker-check.mjs, which counts rows as mod-kit does, against mod-kit's limits). No row or
-    column of the dialog is counted here;
+    picker check's own measure of the question those lines make by themselves, the facts line
+    first (lib/picker-check.mjs, which counts rows as mod-kit does, against mod-kit's limits;
+    claude-config#3959). No row or column of the dialog is counted here. The same check says
+    whether CLOSING fits as a last line beside them: where it does not, the session is told to add
+    no line of its own, and the lines and the two answers are the whole question;
   - only when that question is past the dialog's size AND the change is a sweep, the sweep form: a
     line starting CHANGE_LINE, the session's own account of the change. The count and the numbers
     are in the facts line. A sweep is what #3343 counted as one (many): the facts line, rules and
@@ -104,8 +106,9 @@ RULE = re.compile(r"^- \*\*L[0-9]+\.\s*(.*?)\*\*")
 # The numbers of one kind are written out up to this many; past it the facts line gives the count
 # and the first and last. Chosen, not measured: twelve numbers are about seventy characters.
 IDS_SHOWN = 12
-# The last line of the question the rules and SHORT lines are measured in: the one line of its own
-# a session needs to make the lines a question. Not a line the question must hold.
+# The line of its own a session closes the question with, measured beside the rules and SHORT lines
+# to say how much the session may add. Not a line the question must hold, and not counted in
+# whether the lines fit.
 CLOSING = "May this pull request merge with these lesson entries?"
 CHANGE_LINE = "The change: "
 CHANGE_MIN = 20
@@ -225,19 +228,20 @@ def many(lines):
 
 def required(repo, pr, c):
     """(the lines the question must hold, whether it is the sweep form, why Dan would not read the
-    lines as written or None, the shared check's measure of the question they make). Every rule and
-    SHORT line is required whenever the question they make reaches him as written; the sweep form
-    is kept for a sweep whose question is past the dialog's size, and for nothing else
-    (claude-config#3583). A question past that size for fewer lines than a sweep comes back with its
-    fault, so no picker is named for it. Raises when the shared check cannot be run: the form is
-    then unknown."""
+    lines as written or None, the shared check's measure of the question they make by themselves,
+    its measure of that question with CLOSING as its last line or None where CLOSING does not fit
+    beside them). Every rule and SHORT line is required whenever the question they make by
+    themselves reaches him as written (claude-config#3959); the sweep form is kept for a sweep whose
+    question is past the dialog's size, and for nothing else (claude-config#3583). A question past
+    that size for fewer lines than a sweep comes back with its fault, so no picker is named for it.
+    Raises when the shared check cannot be run: the form is then unknown."""
     first = [facts(repo, pr, c)]
     whole = first + shown_lines(c)
     sizes = []
-    fault = _approval().picker_faults([_ask(whole + [CLOSING])], sizes=sizes)[0]
+    fault, closed = _approval().picker_faults([_ask(whole), _ask(whole + [CLOSING])], sizes=sizes)
     if fault is not None and len(whole) > 1 and sizes[0]["large"] and many(whole):
-        return first, True, None, sizes[0]
-    return whole, False, fault, sizes[0]
+        return first, True, None, sizes[0], None
+    return whole, False, fault, sizes[0], sizes[1] if closed is None else None
 
 
 def missing(question, lines, sweep):
@@ -433,7 +437,7 @@ def judge(a):
     if isinstance(form, Exception):
         return {"verdict": "refuse", "reason": head + " The picker for it cannot be put yet: whether Dan could read its lines as "
                 "written could not be checked (%s), and his answer counts only for text he can read. Nothing was merged." % form}
-    lines, sweep, fault, size = form
+    lines, sweep, fault, size, closed = form
     if fault is not None:
         # Past the dialog's size and under a sweep: said, so a count is not put where the text belongs.
         no_count = ""
@@ -451,12 +455,17 @@ def judge(a):
     if sweep:
         how += ("It must also hold a line starting \"%s\" that says in plain words what the pull request does to those entries "
                 "(at least %d characters). " % (CHANGE_LINE, CHANGE_MIN))
+    elif closed is None:
+        how += ("These lines fill the question by themselves: %d rows of the %d a question may take in a window %d columns "
+                "wide, and %d of its %d UTF-16 code units, which leaves no room for a closing line. Add no line of your own: "
+                "the lines and the two options are the whole question, and an answer to a longer question is not taken. "
+                % (size["rows"], size["maxRows"], size["columns"], size["units"], size["maxUnits"]))
     else:
-        # The measure counted CLOSING as the question's last line, one row of the session's own.
-        spare = size["maxRows"] - size["rows"] + 1
+        # This measure counted CLOSING as the question's last line, one row of the session's own.
+        spare = closed["maxRows"] - closed["rows"] + 1
         how += ("With one closing line of your own these lines take %d rows of the %d a question may take in a window %d "
                 "columns wide, so add %s of your own: an answer to a taller question is not taken. "
-                % (size["rows"], size["maxRows"], size["columns"],
+                % (closed["rows"], closed["maxRows"], closed["columns"],
                    "no more than that one line" if spare <= 1 else "at most %d rows" % spare))
     how += ("Then send this merge again, or start the merge helper again: his answer is read from this session and kept for the "
             "helper. It covers exactly these entries as they are now, so a push that changes one of them is asked about again. "

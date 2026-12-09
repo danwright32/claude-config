@@ -68,6 +68,47 @@ check_eq "an opener glued to git, as the crude cut leaves it" "$G|push||" "$(rea
 check_eq "a mention inside echo is no command of gh" "" "$(reading 'echo gh pr create')"
 check_eq "command -v names gh without running a subcommand" "gh|||" "$(reading 'command -v gh')"
 check_eq "another program" "" "$(reading 'ls -la')"
+
+# --- the words a shell reads past to reach the command (claude-config#4526) ----------------------
+# bash runs the command behind `builtin command`, and zsh behind each of its precommand modifiers
+# (builtin, noglob, nocorrect, -), alone or stacked, with their quotes off. Read as the command's
+# name, each hid the command behind it from every gate that asks for a command by its name.
+check_eq "#4526 builtin command in front of git" "$G|push||--force,origin,main" "$(reading "builtin command $G push --force origin main")"
+check_eq "#4526 noglob in front of git" "$G|push||--force,origin,main" "$(reading "noglob $G push --force origin main")"
+check_eq "#4526 nocorrect in front of git" "$G|push||--force" "$(reading "nocorrect $G push --force")"
+check_eq "#4526 zsh's - in front of git" "$G|push||--force" "$(reading "- $G push --force")"
+check_eq "#4526 command -p in front of git" "$G|push||origin" "$(reading "command -p $G push origin")"
+check_eq "#4526 every modifier stacked in front of gh" "gh|pr|merge|7" "$(reading 'nocorrect noglob builtin command gh pr merge 7')"
+check_eq "#4526 a quoted modifier, read with its quotes off" "gh|pr|merge|7" "$(reading '"noglob" gh pr merge 7')"
+check_eq "#4526 an escaped modifier" "gh|pr|merge|7" "$(reading '\noglob gh pr merge 7')"
+check_eq "#4526 a modifier, then a runner with a setting" "$G|commit||-m,x" "$(reading "noglob env A=1 $G commit -m x")"
+check_eq "#4526 a setting, then a modifier" "$G|commit||-m,x" "$(reading "A=1 noglob $G commit -m x")"
+check_eq "#4526 a reserved word, then a modifier" "gh|pr|create|" "$(reading 'then noglob gh pr create')"
+check_eq "#4526 a modifier in front of rtk's own subcommand" "rtk|init||-g" "$(reading 'noglob rtk init -g')"
+check_eq "#4526 a redirection between the modifier and the command" "gh|pr|merge|7" "$(reading 'noglob >/dev/null gh pr merge 7')"
+check_eq "#4526 a lookup behind builtin names gh without running a subcommand, as command -v does alone" "gh|||" "$(reading 'builtin command -v gh')"
+check_eq "#4526 control: a modifier in front of another program runs no gh" "" "$(reading 'noglob ls gh pr create')"
+check_eq "#4526 control: a modifier that is an argument is passed over by nothing" "" "$(reading 'echo noglob gh pr create')"
+check_eq "#4526 control: a modifier with nothing behind it runs neither" "" "$(reading 'noglob')"
+# A cd behind a modifier that leaves it running in the shell itself moves the commands after it;
+# zsh runs a cd behind `command` as a program, which moves nothing.
+where(){ printf '%s' "$1" | python3 -B "$SW" commands | tr '\037\036' '|;'; }
+check_eq "#4526 a cd behind builtin moves the commands after it" "|builtin cd /x ;/x| $G push;" "$(where "builtin cd /x && $G push")"
+check_eq "#4526 a cd behind noglob moves the commands after it" "|noglob cd /x ;/x| $G push;" "$(where "noglob cd /x && $G push")"
+check_eq "#4526 a cd behind an assignment and a modifier moves them too, as zsh runs it" "|A=1 noglob cd /x ;/x| $G push;" "$(where "A=1 noglob cd /x && $G push")"
+check_eq "#4526 and does for a caller that has coproc passed over" "|A=1 noglob cd /x ;/x| $G push;" "$(printf '%s' "A=1 noglob cd /x && $G push" | python3 -B "$SW" --coproc=past commands | tr '\037\036' '|;')"
+check_eq "#4526 control: a cd behind command moves none, as before" "|command cd /x ;| $G push;" "$(where "command cd /x && $G push")"
+check_eq "#4526 control: a modifier in front of another program moves none" "|noglob ls /x ;| $G push;" "$(where "noglob ls /x && $G push")"
+# A caller that judges these words itself asks for them as the command's name, in its own call.
+named(){ printf '%s' "$1" | python3 -B "$SW" --modifiers=name tool | tr '\035\037' '|,'; }
+check_eq "#4526 asked for as names, noglob is the command's name" "" "$(named "noglob $G push --force")"
+check_eq "#4526 asked for as names, builtin is the command's name" "" "$(named 'builtin gh pr merge 7')"
+check_eq "#4526 asked for as names, command is still passed over, as it always was" "$G|push||" "$(named "command $G push")"
+check_eq "#4526 asked for as names, a cd behind builtin moves none" "|builtin cd /x ;| $G push;" "$(printf '%s' "builtin cd /x && $G push" | python3 -B "$SW" --modifiers=name commands | tr '\037\036' '|;')"
+printf 'ls' | python3 -B "$SW" --modifiers=name tool >/dev/null; check_eq "#4526 the asking is taken off the arguments, so the mode still answers with exit 0" "0" "$?"
+# A caller that has coproc passed over has the modifiers passed over whatever else it asks.
+check_eq "#4526 the merge gates' asking still passes a modifier over" "gh|pr|merge|7" "$(printf 'coproc noglob gh pr merge 7' | python3 -B "$SW" --coproc=past tool | tr '\035\037' '|,')"
+check_eq "#4526 and does with both askings given" "gh|pr|merge|7" "$(printf 'coproc noglob gh pr merge 7' | python3 -B "$SW" --coproc=past --modifiers=name tool | tr '\035\037' '|,')"
 # --- rtk's own subcommand, where rtk runs no other program (claude-config#1468) -------------------
 # rtk is read as a runner in front of gh and git (`rtk git push` is git push), so a command whose
 # rtk runs a subcommand of its own, `rtk init`, used to read as a command named init. The reading
@@ -94,6 +135,33 @@ check_eq "git -C names its directory" "/tmp/x" "$(gitdir "$G -C /tmp/x push")"
 check_eq "and does behind env and sudo" "/tmp/x" "$(gitdir "env A=1 sudo $G -C /tmp/x push")"
 check_eq "two -C compose as git composes them" "/tmp/x/y" "$(gitdir "$G -C /tmp/x -C y push")"
 check_eq "a -c value is not a directory" "" "$(gitdir "$G -c core.x=y push")"
+
+# --- the settings a command gives its program come from the same reading (claude-config#3947) ----
+# The payload write gate reads GIT_DIR and GIT_WORK_TREE from the settings written before git.
+# Which words those are is asked of command_settings, the reading that finds the program for every
+# gate: found in the gate by looking for a word named git, a setting whose folder is itself called
+# git was taken for the program.
+settings(){ # settings <command>: the settings of the command's words, as a caller's own split gives them
+  python3 -B -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("sw", sys.argv[1])
+sw = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sw)
+print(",".join(sw.command_settings(sys.argv[2].split())))' "$SW" "$1" 2>&1 | tail -1
+}
+check_eq "#3947 a setting written before the program is the command's" "GIT_DIR=/a/.git" "$(settings "GIT_DIR=/a/.git $G checkout -- payload")"
+check_eq "#3947 a setting whose folder is called git is a setting, never the program" "GIT_WORK_TREE=/srv/repo/git" "$(settings "GIT_WORK_TREE=/srv/repo/git $G checkout -- payload")"
+check_eq "#3947 and so it is before a program named by its path" "GIT_WORK_TREE=/srv/repo/git" "$(settings "GIT_WORK_TREE=/srv/repo/git /usr/bin/$G checkout -- payload")"
+check_eq "#3947 the settings env gives are the command's, after its own options" "GIT_DIR=/a/git,GIT_WORK_TREE=/b" "$(settings "env -u X GIT_DIR=/a/git GIT_WORK_TREE=/b $G checkout -- payload")"
+check_eq "#3947 one written first and one sudo gives, in the order written" "A=1,GIT_WORK_TREE=/b/git" "$(settings "A=1 sudo -u dan GIT_WORK_TREE=/b/git $G restore payload")"
+check_eq "#3947 past a reserved word and a redirection" "GIT_DIR=/a" "$(settings "then GIT_DIR=/a 2>/dev/null rtk $G checkout -- p")"
+check_eq "#3947 an opener glued to the first setting is the crude cut's" "GIT_DIR=/a" "$(settings "(GIT_DIR=/a $G checkout -- p")"
+check_eq "#3947 a value only the shell knows is kept as it was written" 'GIT_WORK_TREE=$D/git' "$(settings "GIT_WORK_TREE=\$D/git $G checkout -- p")"
+check_eq "#3947 a value a caller's split left in its quotes keeps them" 'GIT_WORK_TREE="$D"' "$(settings "GIT_WORK_TREE=\"\$D\" $G checkout -- p")"
+check_eq "#3947 control: a runner's option value that looks like a setting is none" "" "$(settings "sudo -p GIT_DIR=/x $G checkout -- p")"
+check_eq "#3947 control: a word after the program that looks like a setting is none" "" "$(settings "$G checkout -- GIT_DIR=/x")"
+check_eq "#3947 control: a command with no setting has none" "" "$(settings "$G -C /tmp/x checkout -- p")"
+check_eq "#3947 control: no words, no settings" "" "$(settings "")"
 
 # --- ps_runs_gh and ps_runs_git, the bash entry -------------------------------------------------
 asks(){ # asks <predicate words...> -- <command> : prints yes or no
@@ -228,9 +296,11 @@ check_eq "#1478 eval of a variable" "-!eval ; -" "$(records 'eval "$CMD"')"
 check_eq "#1478 eval of a substitution" "- ; -!eval ; - ; -" "$(records 'eval "$(ssh-agent -s)"')"
 check_eq "#1478 eval that changes directory for the commands after it" "-!eval ; - ; $G|push|" "$(records "eval 'cd /tmp' && $G push")"
 check_eq "#1478 a string holding a quote that never closes" "-!bash -c ; $G|push|" "$(records "bash -c \"$G push 'x\"")"
-check_eq "#1478 a shell fed a here string" "-!bash" "$(records "bash <<< '$G push'")"
-check_eq "#1478 a shell fed by a pipe" "- ; -!sh" "$(records "echo '$G push' | sh")"
-check_eq "#1478 a shell fed a heredoc" "-!bash" "$(records "$(printf 'bash <<EOF\n%s push\nEOF' "$G")")"
+# A shell fed its commands runs them, so they are read as its commands, the shell keeping the reason
+# it is not read by its own words (claude-config#4507).
+check_eq "#1478 a shell fed a here string" "-!bash ; $G|push|" "$(records "bash <<< '$G push'")"
+check_eq "#1478 a shell fed by a pipe" "- ; -!sh ; $G|push|" "$(records "echo '$G push' | sh")"
+check_eq "#1478 a shell fed a heredoc" "-!bash ; $G|push|" "$(records "$(printf 'bash <<EOF\n%s push\nEOF' "$G")")"
 check_eq "#1478 wrapped more than five deep" "- ; - ; - ; - ; - ; -!eval" "$(records "eval eval eval eval eval eval $G push")"
 check_eq "#1478 five deep is still read" "- ; - ; - ; - ; - ; $G|push|" "$(records "eval eval eval eval eval $G push")"
 

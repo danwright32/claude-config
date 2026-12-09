@@ -146,7 +146,7 @@ const stepsMod: { name: string; register: Register } = {
         if (r.exitCode !== 0) throw new Error(r.stderr)
         return JSON.parse(r.stdout)
       }
-      const manualSteps = { add: (i: unknown) => call('add', i), finish: (i: unknown) => call('finish', i), withdraw: (i: unknown) => call('withdraw', i) }
+      const manualSteps = { add: (i: unknown) => call('add', i), finish: (i: unknown) => call('finish', i), withdraw: (i: unknown) => call('withdraw', i), owners: (i: unknown) => call('owners', i) }
       return { ...built, manualSteps }
     })
     on('turn.complete', async ($, e, next) => {
@@ -193,6 +193,26 @@ const sleepMod: { name: string; register: Register } = {
     })
   },
 }
+// #4197: scope modes' leave_pr_open, standing in. The real tool keeps Dan's answer in scope modes'
+// own state as it answers the call, so this writes what the world says he answered when it is
+// called, and nothing before. tests/test-goal-box-left-open-record.sh holds the key and the record's
+// shape to scope modes' own code.
+const LEAVE_TOOL = 'mcp__scope-modes__leave_pr_open'
+const leaveMod: { name: string; register: Register } = {
+  name: 'scope-modes',
+  register: on => {
+    on('engine.create', async ($, e, next) => {
+      const built = await next(e)
+      const isAsleep = async () => JSON.parse((await built.process.run(['__sleep'])).stdout) === true
+      return { ...built, scopeModes: { isAsleep } }
+    })
+    // A plugin in a test runs apart from this module, so the tool is named here in full.
+    on('tool.call', { tool: 'mcp__scope-modes__leave_pr_open' }, async $ => {
+      await $.state.set({ plugin: 'scope-modes', key: 'leftOpen' } as never, JSON.parse((await $.process.run(['__left'])).stdout) as never)
+      return { result: 'recorded', text: 'recorded' } as never
+    })
+  },
+}
 type Owed = { key: string; how: 'merged' | 'unproven' | 'waiting'; pr: number; at: number; cwd: string; repo?: string; named?: string; selector?: string }
 
 type Gh = { exitCode: number; stdout: string; stderr?: string }
@@ -221,6 +241,8 @@ type World = {
   links: string[]
   /** What `gh pr list --state open` answers per repository; absent answers an empty list. */
   open: Record<string, Gh>
+  /** #4197: scope modes' record of the pull requests Dan chose to leave as they are, as its tool next writes it. */
+  left?: unknown
   /** null stands for an entry of the list that is not an agent at all, handed over as it is. */
   agents: ({ id: string; status: string; spawnedBy?: string; description?: string } | null)[]
   /** Why `$.agent.list()` throws, or '' when it lists `agents`. */
@@ -234,6 +256,8 @@ type World = {
   view: (q: { pr: string; repo?: string; cwd?: string; token?: string }) => Gh
   /** #3770: the manual steps card in manual steps' state, null when none is pinned. */
   stepsCard: unknown
+  /** #4593: manual steps' answer of which other open session holds each step; a string is why it could not be read. */
+  owners?: { self: string; holders: { session: string; project: string; steps: { title: string; url?: string; location?: string }[] }[] } | string
   /** #3864: manual steps' record that the last open step of a card was recorded; absent is none yet. */
   stepsEmptied?: unknown
   compactQueued: unknown
@@ -406,6 +430,10 @@ const world = (on: On, init: Partial<World> = {}) => {
     }
     if (e.argv[0] === '__steps') {
       const input = JSON.parse(e.argv[2] as string) as { heading: string; step: Record<string, unknown>; title: string }
+      if (e.argv[1] === 'owners') {
+        if (typeof w.owners === 'string') return ok('', 1, w.owners)
+        return ok(JSON.stringify(w.owners ?? { self: 's1', holders: [] }))
+      }
       if (e.argv[1] === 'add') {
         w.pinCalls++
         const a = w.pinAnswer
@@ -429,6 +457,7 @@ const world = (on: On, init: Partial<World> = {}) => {
       return ok(JSON.stringify(w.holds))
     }
     if (e.argv[0] === '__sleep') return ok(JSON.stringify(w.asleep === true))
+    if (e.argv[0] === '__left') return ok(JSON.stringify(w.left ?? []))
     if (e.argv[0] === '__jobs') return w.jobsFail ? ok('', 1, w.jobsFail) : ok(JSON.stringify(w.jobs))
     if (e.argv[0] === 'ps') {
       if (w.psFails === 'throws') return Promise.reject(new Error('ps could not be started')) as never
@@ -824,6 +853,88 @@ test('not while a pull request this session touched is still open: GitHub asked 
   expect((await box($, ASKED, 'b2')).deny).toBeUndefined()
 })
 
+// ---- A pull request Dan chose to leave open (#4197) ----
+// On 2026-12-02 a session's pull request had to wait for another team's deploy. Dan picked "Leave
+// it open" in scope modes' leave_pr_open, and the box, called again with the same arguments, refused
+// in the same words: it never read his answer. The transcript names the repository in lower case
+// and his answer keeps the capitals the tool was given, so both spellings are run, and the rule's
+// own cases are in leftopen.test.ts.
+const HEAD = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678'
+const PUSHED = 'ffeeddccbbaa99887766554433221100ffeeddcc'
+const waitsOpen = (head = HEAD) => ({ links: [link('DanWright32/Overture', 4694)], open: { 'danwright32/overture': { exitCode: 0, stdout: JSON.stringify([{ number: 4694, headRefOid: head }]) } } })
+const withLeave = { plugins: [kit, registry, leaveMod] }
+const leaves = ($: Engine) => $.tool.call({ tool: LEAVE_TOOL, tool_use_id: 'l1', pr: 4694, repo: 'DanWright32/Overture', recommend: 'Leave it open', reason: 'It waits on a deploy.' } as never)
+const STILL_OPEN =
+  'No box yet: danwright32/overture#4694 is still open: merge it, close it if it is not part of this work, or, if it has to stay open after this session, call mcp__scope-modes__leave_pr_open so Dan can choose to leave it open, then call this again.'
+
+for (const spelled of ['DanWright32/Overture', 'danwright32/overture'])
+  test(`an open pull request refuses the box naming leave_pr_open, and the same call shows it once Dan's choice is recorded as ${spelled} (#4197)`, withLeave, async ($, on) => {
+    const { w, runs, cards } = world(on, waitsOpen())
+    await start($)
+    await says($, 'Prepare the change for tomorrow')
+    expect((await box($, ASKED)).deny).toBe(STILL_OPEN)
+    expect(await cards()).toEqual([])
+    // The refusal's own advice, followed: Dan answers, scope modes records it, the same call is made again.
+    w.left = [{ repo: spelled, number: 4694, head: HEAD, why: 'It waits on a deploy.' }]
+    await leaves($)
+    expect((await box($, ASKED, 'b2')).deny).toBeUndefined()
+    expect(await cards()).toHaveLength(1)
+    // GitHub is asked which commit each open pull request is on, in the one list it already asks for.
+    expect(runs().filter(a => a[0] === 'gh' && a[1] === 'pr').map(a => a[a.indexOf('--json') + 1])).toEqual(['number,headRefOid', 'number,headRefOid'])
+  })
+
+test('a pull request pushed to after Dan chose to leave it open holds the box again, saying so, until he chooses at the new commit (#4197)', withLeave, async ($, on) => {
+  const { w, cards } = world(on, { ...waitsOpen(PUSHED), left: [{ repo: 'DanWright32/Overture', number: 4694, head: HEAD, why: 'It waits on a deploy.' }] })
+  await start($)
+  await says($, 'Prepare the change for tomorrow')
+  await leaves($)
+  expect((await box($, ASKED)).deny).toBe(
+    'No box yet: danwright32/overture#4694 is still open, and was pushed to after Dan chose to leave it open at a1b2c3d (it is now at ffeeddc): merge it, or call mcp__scope-modes__leave_pr_open again so he can choose at the new commit, then call this again.',
+  )
+  expect(await cards()).toEqual([])
+  w.left = [{ repo: 'DanWright32/Overture', number: 4694, head: PUSHED, why: 'It waits on a deploy.' }]
+  await leaves($)
+  expect((await box($, ASKED, 'b2')).deny).toBeUndefined()
+})
+
+test("Dan's choice about another pull request, or the same number in another repository, leaves this one holding the box (#4197)", withLeave, async ($, on) => {
+  const { cards } = world(on, {
+    ...waitsOpen(),
+    left: [
+      { repo: 'DanWright32/Overture', number: 4695, head: HEAD, why: 'Another pull request.' },
+      { repo: 'DanWright32/Overture-Docs', number: 4694, head: HEAD, why: 'Another repository.' },
+      { repo: 'DanWright32/Overture', number: 4694, closed: true, why: 'Left closed, and it is open again.' },
+    ],
+  })
+  await start($)
+  await says($, 'Prepare the change for tomorrow')
+  await leaves($)
+  expect((await box($, ASKED)).deny).toBe(STILL_OPEN)
+  expect(await cards()).toEqual([])
+})
+
+// The box alone changed: the close this session card counts an open pull request as it did, and
+// its record says whose choice keeps it open, never advice that could not take the card's reason away.
+test('the close this session card still waits on a pull request Dan chose to leave open, and its record says it is his choice (#4197)', { plugins: [kit, registry, live, stepsMod, statusBar, watcher, leaveMod] }, async ($, on) => {
+  const { w, clock } = world(on, { ...waitsOpen(), left: [{ repo: 'DanWright32/Overture', number: 4694, head: HEAD, why: 'It waits on a deploy.' }] })
+  await start($)
+  await says($, 'Prepare the change for tomorrow')
+  await leaves($)
+  await workedAndQuiet($, clock)
+  expect(w.pinned).toHaveLength(0)
+  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: ['danwright32/overture#4694 is still open: Dan chose to leave it open at a1b2c3d'] })
+})
+
+test('the description says a pull request that has to stay open is settled by leave_pr_open, and is never a reason to hold the box back unasked (#4197)', withKit, async ($, on) => {
+  const { tools } = world(on)
+  await start($)
+  const said = tools[0]?.description ?? ''
+  expect(said).toContain("every pull request merged with the merge confirmed or left open by Dan's own choice, every deploy confirmed live.")
+  expect(said).toContain(
+    "A pull request that has to stay open after this session (it waits on a reviewer, another team's deploy or a date) does not hold the box once Dan has chosen to leave it open: call mcp__scope-modes__leave_pr_open for it, then call this. Never hold the box back for it by your own judgment.",
+  )
+})
+
 test('a pull request GitHub cannot be asked about holds the box, saying it could not be confirmed', withKit, async ($, on) => {
   const { cards } = world(on, { links: [link('danwright32/claude-config', 1700)], open: { 'danwright32/claude-config': { exitCode: 1, stdout: '', stderr: 'error connecting to api.github.com' } } })
   await start($)
@@ -923,7 +1034,8 @@ test('not while an agent this session started is still running; one a plugin sta
 
 // #3770: the box's holds now come from mod-kit's one list of what is in flight (hooks/mod-kit/
 // inflight.ts), asked for the box's three kinds. Written against the box as it was before that
-// change and passing there: the whole refusal, word for word and in order, is what it was.
+// change and passing there: the whole refusal, word for word and in order, is what it was, but for
+// the open pull request's advice, which has named leave_pr_open since #4197.
 test('parity: an agent, a merge and an open pull request refuse in the same words and order as before the shared list (#3770)', withLive, async ($, on) => {
   const { w } = world(on, {
     agents: [{ id: 'a1', status: 'running', description: 'Fix issue 1702' }, { id: 'a2', status: 'idle' }, { id: 'a3', status: 'waiting', spawnedBy: 'auto-session-name' }, { id: 'a4', status: 'pending', description: 'Second' }],
@@ -934,7 +1046,7 @@ test('parity: an agent, a merge and an open pull request refuse in the same word
   await start($)
   await says($, 'Add the goal box')
   expect((await box($, ASKED)).deny).toBe(
-    'No box yet: the agent "Fix issue 1702" is still running; the agent "Second" is still pending; danwright32/claude-config#1699 is still deploying: check it is live and call the is it live card tool again; danwright32/claude-config#1701 is still open: merge it, or close it if it is not part of this work.',
+    'No box yet: the agent "Fix issue 1702" is still running; the agent "Second" is still pending; danwright32/claude-config#1699 is still deploying: check it is live and call the is it live card tool again; danwright32/claude-config#1701 is still open: merge it, close it if it is not part of this work, or, if it has to stay open after this session, call mcp__scope-modes__leave_pr_open so Dan can choose to leave it open, then call this again.',
   )
   w.agentsFail = 'the agent list is gone'
   const r = (await box($, ASKED, 'b2')).deny ?? ''
@@ -1301,6 +1413,24 @@ test('a steps card carried from an earlier session and not yet checked: the sess
   // The reason promises the card only under what the code needs for it: the steps showing, which
   // needs each pinned as it was kept and Dan at home (manual steps holds every card while he is away).
   expect(reasonsOf(w)?.reasons[0]).toMatch(/, and the card can follow at a later quiet turn end once they are showing: each pinned under the title and link or place it had, and Dan at home, since manual steps holds every card while he is away$/)
+})
+
+test('carried steps another open session\'s card holds are that session\'s to pin, so this session is not asked to pin them (#4593)', withAll, async ($, on) => {
+  const holders = [{ session: 's2', project: '/repo', steps: OTHERS.steps.map(({ pinnedBy: _p, ...s }) => s) }]
+  const { w, clock, submitted } = world(on, { stepsCard: OTHERS, pinAnswer: CARRIED, owners: { self: 's1', holders } })
+  await start($)
+  await says($, 'Add the goal box')
+  await workedAndQuiet($, clock)
+  expect(asksToCheck(submitted)).toEqual([])
+  expect(reasonsOf(w)?.reasons[0]).toContain('session s2')
+})
+
+test('with the record of who holds each step unreadable, carried steps are asked about as before, and why is in the log (#4593)', withAll, async ($, on) => {
+  const { clock, submitted } = world(on, { stepsCard: OTHERS, pinAnswer: CARRIED, owners: 'the session registry could not be read' })
+  await start($)
+  await says($, 'Add the goal box')
+  await workedAndQuiet($, clock)
+  expect(asksToCheck(submitted).map(s => s.text)).toEqual([CHECK_CARRIED])
 })
 
 test('the prompt asking for carried steps to be checked says what to do in words the session can act on, and stays short (#3817)', async () => {

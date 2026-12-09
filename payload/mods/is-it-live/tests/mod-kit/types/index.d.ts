@@ -347,10 +347,12 @@ export type ModKit = {
    * Dan typed an answer to a mod's question instead of choosing one (#1145): shows him a toast
    * saying it was not recorded, and returns what Claude is told, his words quoted, `still` (what
    * stays as it was, "nothing was saved") and `again` (how to ask once more, "ask him the same
-   * question again, with the same metadata"). The one wording every guard asking Dan uses, so none
-   * says it itself (tools/check-mod-shared-parts.sh). A part missing throws, naming it.
+   * question again, with the same metadata"). With `kept` true, for a guard that keeps his words
+   * with its question, both say they are kept and count as no choice. The one wording every guard
+   * asking Dan uses, so none says it itself (tools/check-mod-shared-parts.sh). A part missing
+   * throws, naming it.
    */
-  typedAnswer: (input: { guard: string; typed: string; still: string; again: string }) => Promise<string>
+  typedAnswer: (input: { guard: string; typed: string; still: string; again: string; kept?: boolean }) => Promise<string>
   /**
    * Holds back mod-kit's reload of this mod while it waits on work a reload would drop (#2100): a
    * Compact it started, a prompt it sent, a question it asked. mod-kit makes a mod load again when a
@@ -715,6 +717,14 @@ export type ModKitWrites = {
    * given twice, each `unexpanded`: as typed, which dash and ksh hand on, and with each sum worked
    * out, which bash and zsh do. One whose sums are all `$((...))` (#3088), which every shell works
    * out, is given once, worked out.
+   * `found`, on an argument of a run a `find -exec` (or `-execdir`, `-ok`, `-okdir`) starts, marks a
+   * word that is a folder find starts from (#4014): `{}` stood there, alone or as the value of an
+   * option, so the run is handed each thing find finds at or under that folder, one at a time, and
+   * its `path` is that folder, never a file the run was handed by name. Which entries those are only
+   * the disk and find's own tests say; where the disk says the path is a file, it is the one entry.
+   * A word built around `{}` (`{}.bak`) is given as the path it spells, unmarked. The word alone is
+   * compared, so one that command spells exactly as the folder (`find docs -exec x.sh docs \;`) is
+   * marked too, as a write at such a word is read as reaching the tree (#760).
    * `env` is the settings the run is given in front of it (#3093), as `ModKitCommand.env` gives them
    * (`TMPDIR=x bash s.sh`), absent where there are none.
    * `unknown` marks a program on none of the reader's lists (#3323; Dan, 2026-11-21: "Turn it round,
@@ -734,9 +744,8 @@ export type ModKitWrites = {
    * name, give no run at all (writes.ts READ_ONLY; docs/mods-design.md "The programs that only
    * read"). A guard reading a script's own text by this reader leaves such a run out: the rule is
    * for a command as typed.
-   * `tests`, on a test runner's run only (a test runner on writes.ts RUNNERS: vitest or jest run by
-   * npx, bunx or pnpm or typed alone, pytest typed alone or run with python -m, python -m unittest, bun
-   * test, node --test, deno test), is #2823's reading of it: the words its own
+   * `tests`, on a test runner's run only (a test runner on writes.ts RUNNERS), is #2823's reading
+   * of it: the words its own
    * flags say it changes, given as `args` gives them. Without such a flag that is only an output
    * option's value (`--junitxml=r.xml`), so often none; with a flag that updates what it is handed
    * (`vitest -u`), or a word that may become one, every word `args` holds. `args` itself holds every
@@ -745,7 +754,7 @@ export type ModKitWrites = {
    * `--cov-report=xml:cov.xml`) is in both. A guard that keeps #2823's exemption judges `tests` in
    * place of `args`: the area check (Dan, #4332: "Keep #2823's exemption").
    */
-  runs?: { what: string; script: string; path?: string; tool?: true; unknown?: true; why?: string; remedy?: string; args: { word: string; path?: string; folder?: string; quoted?: true; unexpanded?: true }[]; tests?: { word: string; path?: string; folder?: string; quoted?: true; unexpanded?: true }[]; env?: string[] }[]
+  runs?: { what: string; script: string; path?: string; tool?: true; unknown?: true; why?: string; remedy?: string; args: { word: string; path?: string; folder?: string; quoted?: true; unexpanded?: true; found?: true }[]; tests?: { word: string; path?: string; folder?: string; quoted?: true; unexpanded?: true; found?: true }[]; env?: string[] }[]
   /**
    * The files a redirect sends standard output into (#1976), present when there are any: `>`, `>>`,
    * `>|`, `1>`, `&>`, `&>>` and `>& file`, each also in `files`, its `word`, `path` and `folder` as

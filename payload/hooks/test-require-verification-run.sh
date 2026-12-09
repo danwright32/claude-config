@@ -565,6 +565,24 @@ cp -R "$HOME_V" "$WORK/home-bare"
 out="$(payload "ls" "$REPO" "" 2>/dev/null | (cd "$HOOK_DIR" && VERIFICATION_HOME="$WORK/home-bare" bash verification-tally-notice.sh))"
 if [ "$(printf '%s' "$out" | jq -r '.decision // ""' 2>/dev/null)" = block ] && says "$(printf '%s' "$out" | jq -r '.reason // ""' 2>/dev/null)" "Switch to block"; then pass
 else fail "run by its bare name from its own folder, the notice did not ask for the picker: ${out:0:300}"; fi
+# Asleep nobody is there to answer the picker, so the notice stands down. In the session Dan took
+# out of the night with /wake-here (claude-config#4437) it asks again, and in no other session.
+# Each on a copy of the tally, as above.
+boot="$(sysctl -n kern.boottime 2>/dev/null | sed -n -E 's/^\{ sec = ([0-9]+).*/\1/p')"
+mkdir -p "$WORK/night/awake/g-test"
+printf '{"v":1,"generation":"g-test","until":%s000,"bootTime":%s}\n' "$(( $(date +%s) + 3600 ))" "${boot:-0}" > "$WORK/night/current.json"
+notice_at_night() {  # $1 = a name for its copy of the tally, $2 = the session the payload names
+  cp -R "$HOME_V" "$WORK/home-$1"
+  payload "ls" "$REPO" "{\"session_id\": \"$2\"}" 2>/dev/null | CLAUDE_SLEEP_RECORD="$WORK/night/current.json" VERIFICATION_HOME="$WORK/home-$1" bash "$NOTICE"
+}
+out="$(notice_at_night asleep s1)"
+expect_allow "asleep, the notice stands down" "$out"
+printf '{"v":1,"generation":"g-test","session":"s1","at":0}\n' > "$WORK/night/awake/g-test/s1.json"
+out="$(notice_at_night left s1)"
+if [ "$(printf '%s' "$out" | jq -r '.decision // ""' 2>/dev/null)" = block ] && says "$(printf '%s' "$out" | jq -r '.reason // ""' 2>/dev/null)" "Switch to block"; then pass
+else fail "in the session Dan took out of the night, the notice did not ask for the picker: ${out:0:300}"; fi
+out="$(notice_at_night other s2)"
+expect_allow "with only another session out of the night, the notice still stands down" "$out"
 out="$(notice)"
 reason="$(printf '%s' "$out" | jq -r '.reason // ""' 2>/dev/null)"
 if [ "$(printf '%s' "$out" | jq -r '.decision // ""' 2>/dev/null)" = block ] && says "$reason" "AskUserQuestion" \

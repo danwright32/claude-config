@@ -73,10 +73,11 @@ export const neverThrows = async <R>(work: () => R | Promise<R>, fallback: () =>
 //   on('tool.call', { tool: OWN }, ...).catch(($, e, next) => cutOwn(MOD, next))   it answers the mod's own tool
 //   on('tool.call', ...).catch(watchesOnly)   a hook that never refuses: it only watches the call
 //
-// Each of the first three refuses, in words that name the mod, say why (out of time, or that it
-// failed), that the call was refused and that it can be sent again. A guard whose catch does more
-// (judges the call once more, or refuses in its own words) hands that in as `own`, and it is run
-// inside neverThrows here, so a mod's own catch code can still never be the reason a call ran.
+// Each of the first three refuses, in words that name the mod, say why (out of time, the hooks
+// worker restarted, or that it failed), that the call was refused and that it can be sent again. A
+// guard whose catch does more (judges the call once more, or refuses in its own words) hands that in
+// as `own`, and it is run inside neverThrows here, so a mod's own catch code can still never be the
+// reason a call ran.
 // The handler is written out at the registration because Claude Code's validator takes only a
 // function literal there, or the name of a function (read 2026-11-25, 2.1.332).
 //
@@ -135,17 +136,25 @@ export type Own<A> = {
   readonly mine?: () => boolean
 }
 
-// The hooks worker missing a heartbeat reaches a catch as a throw whose words say so (#2727), and
-// a hook that timed out as kind 'timeout'. Either way the guard ran out of time.
-const OUT_OF_TIME = /\bno answer to a heartbeat within \d+ ?ms\b|\btimed out after \d+ ?m?s\b/i
+// A hook cut at its own limit reaches a catch as kind 'timeout', or as a throw saying it timed out:
+// the guard ran out of time. The hooks worker missing a heartbeat reaches it as a throw whose words
+// say so (#2727). Claude Code then restarts the one worker every mod shares and fails every hook in
+// flight, whichever mod's hook held it, so the guard answering did not run out of its own time and
+// is never said to have (#4591).
+const OUT_OF_TIME = /\btimed out after \d+ ?m?s\b/i
+const WORKER_RESTARTED = /\bno answer to a heartbeat within \d+ ?ms\b/i
 
 /**
  * Why the hook could not answer, by the failure's kind only: never throws, and never the error's own
  * words, which can quote the very input the guard could not read, a secret included (lessons review
  * of #1298). The words themselves are in the debug log, where Claude Code puts every failed hook.
  */
-export const cutWhy = (cut: Cut): string =>
-  cut?.kind === 'timeout' || (typeof cut?.message === 'string' && OUT_OF_TIME.test(cut.message)) ? 'it ran out of time' : 'it failed'
+export const cutWhy = (cut: Cut): string => {
+  const said = typeof cut?.message === 'string' ? cut.message : ''
+  if (cut?.kind === 'timeout') return 'it ran out of time'
+  if (WORKER_RESTARTED.test(said)) return 'Claude Code restarted the hooks worker every mod shares, which a slow hook in any mod can cause'
+  return OUT_OF_TIME.test(said) ? 'it ran out of time' : 'it failed'
+}
 
 /** What Claude reads when a guard was cut before it judged a call. `mod` is the guard as it names itself. */
 export const cutRefusal = (mod: string, cut: Cut): string =>

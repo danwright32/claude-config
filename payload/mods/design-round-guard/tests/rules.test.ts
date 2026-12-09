@@ -2738,8 +2738,11 @@ test('#2223: four times as much mod hook code takes under six times as long to r
   const file = (n: number) =>
     "import type { Register } from 'claude-code'\n" + Array.from({ length: n }, (_, i) => chunk(i)).join('') +
     "export const register: Register = on => {\n  on('tool.call', async ($, e) => { await show0($, []) })\n}\n"
+  // A file's reading is kept by its name and text (#4591), so each timing reads a text no earlier
+  // one read: the same text again would time the kept reading, not the reading.
+  let timings = 0
   const timed = (n: number) => {
-    const before = file(n)
+    const before = `// timing ${++timings}\n${file(n)}`
     const after = before.replace('rows.map(r => r.trim())', 'rows.map(r => r.trim() + "")')
     const start = performance.now()
     expect(modHookTsChange([], 'rows.ts', before, after)).toBeUndefined()
@@ -2763,13 +2766,16 @@ test('#2223: four times as much mod hook code takes under six times as long to r
 // guard itself passes on its tool and input alone. The catch now answers those as the hook would, and
 // still refuses every call the guard would have to read to judge.
 const WEDGED = 'no answer to a heartbeat within 5000ms: the hooks worker is wedged (a hook spinning without yielding)'
-// Since #2727 said to have timed out and to be no refusal, so it is told apart from one that repeats.
-const HELD_WEDGED = `Blocked: the design round guard could not check this call because it timed out (${WEDGED}), so it was stopped. This is not a refusal: try the same call again; if it keeps timing out, tell Dan.`
+// Since #2727 said to be no refusal, so it is told apart from one that repeats. Since #4591 it says
+// the hooks worker was restarted, which any mod's hook can cause, and never that this guard timed out.
+const HELD_WEDGED = `Blocked: the design round guard could not check this call because Claude Code restarted the hooks worker every mod shares, which a slow hook in any mod can cause (${WEDGED}), so it was stopped. This is not a refusal: try the same call again; if it keeps happening, tell Dan.`
 // #2727: only a timeout is said to be one; every other failure keeps its words and says nothing of
 // timing out, since the guard measured no such thing (L11).
-test('#2727: a failure that timed out says so and that it is no refusal; any other failure does not', () => {
-  for (const why of [WEDGED, 'the hook timed out after 1000ms'])
-    expect([why, cannotCheck(why).includes('timed out'), cannotCheck(why).includes('This is not a refusal')]).toEqual([why, true, true])
+test('#2727, #4591: a hook that timed out says so, a restarted hooks worker says that and never that the guard timed out, and both say it is no refusal; any other failure does not', () => {
+  const timedOut = 'the hook timed out after 1000ms'
+  expect(cannotCheck(timedOut)).toBe(`Blocked: the design round guard could not check this call because it timed out (${timedOut}), so it was stopped. This is not a refusal: try the same call again; if it keeps timing out, tell Dan.`)
+  expect(cannotCheck(WEDGED)).toBe(HELD_WEDGED)
+  expect(HELD_WEDGED.replace(WEDGED, '')).not.toMatch(/timed out|timing out|out of time/)
   // Nor a failure that only names something holding the word (lessons review of 68267d7).
   for (const why of ['EACCES: /w/locked', 'mod-kit: the branch reader failed', 'unknown failure', 'EACCES: /w/timeout/page.tsx', "the hook 'heartbeat' threw: x is undefined"])
     expect([why, cannotCheck(why)]).toEqual([why, `Blocked: the design round guard could not check this call (${why}), so it was stopped. Try again; if it keeps failing, tell Dan.`])
@@ -2778,10 +2784,15 @@ test('#2727: a failure that timed out says so and that it is no refusal; any oth
 // #2948: mentionedLookFiles found names with one pattern whose run of name characters, tried from
 // every place in a long run holding no dot and letters, went to its end and back each time: about 1.2
 // s for 40,000 such characters, inside the hooks worker's heartbeat, for a large patch or heredoc.
-// Judged by growth between two sizes, the median of seven rounds as #2223's test is (#2790): four
-// times the text took about sixteen times as long; in step with size it is about four. And what it
+// Judged against the same characters read as sixteen texts a sixteenth as long, so both sides do the
+// same work and take about as long as each other, and a busy machine stretches both alike. Each
+// side's fastest of fifteen interleaved rounds is taken, since load only ever adds time (#4494).
+// Measured 2026-12-05 on the personal MacBook, the one long text took 0.44 to 0.96 times as long as
+// the sixteen short ones in 133 runs at load 80 to 141, and with the one pattern put back 16 to 24
+// times; at seven rounds the same load reached 2.8. The work cannot be counted instead: the slow
+// reading happened inside the pattern engine, which reports nothing a test can count. And what it
 // finds is the same as the one pattern found, on text shaped every way it reads.
-test('#2948: mentionedLookFiles reads four times the text in under six times as long, and finds what the one pattern found', () => {
+test('#2948: mentionedLookFiles reads one text in under four times as long as the same characters in sixteen short texts, and finds what the one pattern found', () => {
   const ONE_PATTERN = /[\w./~@+*[\]()-]+\.[A-Za-z]+\b/g
   for (const text of [
     "open('app/page.tsx','w') and src/app/(shop)/[...slug]/page.tsx, x.css2 y.css",
@@ -2794,21 +2805,22 @@ test('#2948: mentionedLookFiles reads four times the text in under six times as 
     for (const m of text.matchAll(ONE_PATTERN)) for (const w of mentionedLookFiles(m[0])) expected.add(w)
     expect([text, mentionedLookFiles(text)]).toEqual([text, [...expected]])
   }
-  const timed = (n: number) => {
+  const timed = (n: number, copies: number) => {
     const text = `${'a/b_c-d'.repeat(n)} app/page.tsx`
     const start = performance.now()
-    expect(mentionedLookFiles(text)).toEqual(['app/page.tsx'])
+    for (let c = 0; c < copies; c++) expect(mentionedLookFiles(text)).toEqual(['app/page.tsx'])
     return performance.now() - start
   }
-  timed(100)
-  const ratios: number[] = []
-  for (let round = 0; round < 7; round++) {
-    const small = timed(1500)
-    const large = timed(6000)
-    ratios.push(large / Math.max(small, 0.05))
+  timed(375, 16)
+  timed(6000, 1)
+  let short = Infinity
+  let long = Infinity
+  for (let round = 0; round < 15; round++) {
+    short = Math.min(short, timed(375, 16))
+    long = Math.min(long, timed(6000, 1))
   }
-  const middle = [...ratios].sort((a, b) => a - b)[3] ?? Infinity
-  expect({ ratio: Math.round(middle * 10) / 10, under: middle < 6 }).toEqual({ ratio: expect.any(Number), under: true })
+  const ratio = long / Math.max(short, 0.05)
+  expect({ ratio: Math.round(ratio * 10) / 10, under: ratio < 4 }).toEqual({ ratio: expect.any(Number), under: true })
 })
 
 // #2948, measured 2026-11-14 on Claude Code 2.1.325: a design round's captured page (capture-chrome.js)
@@ -2817,8 +2829,8 @@ test('#2948: mentionedLookFiles reads four times the text in under six times as 
 // own log named the design round guard. mentionedModHookFiles kept the same shape of pattern, so a
 // program carrying such a run (a heredoc writing a capture) still read it for minutes: 80,000
 // characters took 4 to 5 s. And each reader kept its names in a list it searched once per name, so
-// 40,000 distinct names took 2.9 s. Judged by growth between two sizes, the median of seven rounds,
-// as the test above is: four times the input took about sixteen times as long.
+// 40,000 distinct names took 2.9 s. Judged by growth between two sizes, the median of seven rounds:
+// four times the input took about sixteen times as long.
 const base64Run = (n: number): string => {
   let seed = 2948
   let s = ''

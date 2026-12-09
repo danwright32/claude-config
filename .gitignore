@@ -37,6 +37,7 @@ state/
 .last-received
 .hook-tests
 .hook-tests-rerun*
+.hook-tests-suites/
 .resolved/
 .send-suite-verdicts
 .send-suite-output/
@@ -45,6 +46,8 @@ state/
 .sent-over-untested
 .reconcile-outcome
 .send-refused
+.sync-pr
+.send-push-refused
 .ci-unreadable-since
 .resurrected-reported
 .unloadable-notified*

@@ -479,10 +479,18 @@ const world = (on: On, jobOrJobs: Job | Job[], o: World = {}) => {
     // #1302: the other ways Claude Code moves a foreground call to the background, in its own words
     // (the 2.1.302 build): so a message can reach Claude, by the user, or left running as its turn
     // stopped. structured: what it printed first, then the move, with the task named in the result.
-    const moved = /^(deliver|userbg|aborted|structured) /.exec(String(input.command))?.[1]
+    // capped (#4005): at Claude Code's own limit on an agent's foreground commands.
+    const moved = /^(deliver|userbg|aborted|structured|capped) /.exec(String(input.command))?.[1]
     if (e.tool === 'Bash' && moved) {
       started += 1
       const id = `job${started}`
+      // #4005: a foreground command of an agent run in the background, moved at the limit Claude Code
+      // puts on those. The words and the result's fields are a real result's, read from this Mac's
+      // session records on 2026-12-03 (written by the 2.1.327 to 2.1.335 builds), id and path changed.
+      if (moved === 'capped') {
+        const text = `Command was moved to the background (ID: ${id}) after running for 180s. Output is being written to: ${outOf(id)}. You will be notified when it completes. It is running now: do not start a second copy while it runs. If it is no longer needed, stop it with TaskStop. No output had been read from it when it was moved. A program that buffers its output, or a pipe into one such as tail, can keep the output file empty until the command finishes. To check interim output, use Read on that file path.`
+        return { result: { stdout: '', stderr: '', interrupted: false, isImage: false, noOutputExpected: false, backgroundTaskId: id, timedOutAfterMs: 180000, subagentCapApplied: true }, text } as never
+      }
       const notice =
         moved === 'userbg'
           ? `Command was manually backgrounded by user with ID: ${id}. Output is being written to: ${outOf(id)}.`
@@ -497,7 +505,7 @@ const world = (on: On, jobOrJobs: Job | Job[], o: World = {}) => {
     }
     // A foreground command whose own output quotes both start texts: a cat of a test file.
     if (e.tool === 'Bash' && String(input.command).startsWith('cat ')) {
-      const text = `line 1\n${startedText('job7')}\nCommand did not complete within its 120s timeout and was moved to the background (ID: job8). Output is being written to: ${outOf('job8')}.\n`
+      const text = `line 1\n${startedText('job7')}\nCommand did not complete within its 120s timeout and was moved to the background (ID: job8). Output is being written to: ${outOf('job8')}.\nCommand was moved to the background (ID: job9) after running for 180s. Output is being written to: ${outOf('job9')}.\n`
       return { result: text, text } as never
     }
     // A foreground command still running at its timeout, which Claude Code moves to the background.
@@ -3245,6 +3253,45 @@ test('a subagent whose work has ended or been stopped stops at once (#1326)', wi
   STOP_BENEATH(on)
   await start($)
   await $.tool.call(asAgent({ tool: 'Bash', command: 'gh pr checks 2383 --watch', run_in_background: true }))
+  const r = await subagentStop($, 'a1', [subagentEntry('a1')])
+  expect(r.block).toBeUndefined()
+})
+
+// #4005: Claude Code moves an agent's foreground command to the background at a limit of its own on
+// those, in words the watcher did not read, so the command was no job to it: not on its list, not
+// named on the agent's results, and nothing to hold the agent's stop for.
+const CAPPED_SUITE = 'capped bash tools/check-mods.sh mods'
+test("an agent's foreground command moved to the background at Claude Code's limit on those is recorded as its job (#4005)", withDeps, async ($, on) => {
+  mock.clock(on, { now: 0 })
+  const w = world(on, { tail: '', size: 0 }, { agents: [AGENT] })
+  await start($)
+  await $.tool.call(asAgent({ tool: 'Bash', command: CAPPED_SUITE }))
+  expect(lastRecs(w)).toEqual([{ id: 'job1', command: CAPPED_SUITE, outputPath: OUT, pgid: 501, startedAt: 0, owner: { id: 'a1', name: 'fix CI' } }])
+})
+test('a command moved at that limit is on the list the status bar shows, and named on the results of the agent that ran it (#4005)', withDeps, async ($, on) => {
+  mock.clock(on, { now: 0 })
+  world(on, { tail: '', size: 0 }, { agents: [AGENT] })
+  await start($)
+  await $.tool.call(asAgent({ tool: 'Bash', command: CAPPED_SUITE }))
+  expect((await jobsOf($)).map(j => [j.id, j.state, j.owner])).toEqual([['job1', 'running', 'fix CI']])
+  const next = await $.tool.call(asAgent({ tool: 'Bash', command: 'git status' }))
+  expect(contextOf(next)).toContain(`${REMINDER} background job job1 (${CAPPED_SUITE})`)
+})
+test('an agent that ends its turn while a command moved at that limit still runs is refused, as for any job it started (#4005)', withDeps, async ($, on) => {
+  mock.clock(on, { now: 0 })
+  world(on, { tail: '', size: 0 }, { agents: [AGENT] })
+  STOP_BENEATH(on)
+  await start($)
+  await $.tool.call(asAgent({ tool: 'Bash', command: CAPPED_SUITE }))
+  const r = await subagentStop($, 'a1', [subagentEntry('a1'), shell('job1', CAPPED_SUITE)])
+  expect(r.block).toContain(`${HOLD} job1 (${CAPPED_SUITE})`)
+})
+test('an agent whose command moved at that limit has ended stops at once (#4005)', withDeps, async ($, on) => {
+  mock.clock(on, { now: 0 })
+  world(on, { tail: '', size: 0 }, { agents: [AGENT] })
+  STOP_BENEATH(on)
+  await start($)
+  await $.tool.call(asAgent({ tool: 'Bash', command: CAPPED_SUITE }))
   const r = await subagentStop($, 'a1', [subagentEntry('a1')])
   expect(r.block).toBeUndefined()
 })

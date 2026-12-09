@@ -2,7 +2,7 @@
 # Global Stop hook: periodically ask Claude to review the session for feature
 # ideas / tech debt worth filing as GitHub issues. Repo-agnostic (auto-detects
 # the current repo; falls back to listing ideas if there's no repo/gh).
-# Throttled per-project, and guarded so the re-prompt can't loop on itself.
+# Throttled per session, and guarded so the re-prompt can't loop on itself.
 # Tune COOLDOWN_SECONDS, or remove the hooks.Stop entry in ~/.claude/settings.json
 # to disable everywhere.
 
@@ -119,7 +119,7 @@ _rv_mark guards
 # Its own folder cut from its path in bash, never by dirname (claude-config#2081, #2130).
 case "${BASH_SOURCE[0]}" in */*) SELF_DIR="${BASH_SOURCE[0]%/*}" ;; *) SELF_DIR=. ;; esac
 SELF_DIR="$(cd "${SELF_DIR:-/}" && pwd)"
-if . "$SELF_DIR/lib/sleep.sh" 2>/dev/null && sleep_active; then
+if . "$SELF_DIR/lib/sleep.sh" 2>/dev/null && sleep_active --payload "$input"; then
   exit 0
 fi
 
@@ -182,8 +182,10 @@ render_stamp="$(mktemp "${TMPDIR:-/tmp}/claude-issue-stamp.XXXXXX" 2>/dev/null)"
 # render also reads the SEEN LEDGER that sits beside the stamp (#1011): the marks a clear could not
 # write into the spool, because the spool could not be written from where the clear line ran. The
 # ledger's path comes from the library, from the stamp's, so the clear that writes it and this render
-# that reads it cannot derive two different paths (L70). One stable name per project for the
-# findings, overwritten by every review; one stamp per SESSION (see below).
+# that reads it cannot derive two different paths (L70). The findings, the stamp and the cooldown are
+# each named per SESSION as well as per project: two sessions of one project end turns seconds apart,
+# and a name they shared let the later render overwrite the earlier one's findings and its clear line
+# (claude-config#4690). The session is the transcript's name, as the spool's records name it.
 #
 # ${TMPDIR%/} rather than $TMPDIR, because macOS sets it with a trailing slash and this path is SHOWN
 # to Dan in the reason rather than only used.
@@ -192,8 +194,9 @@ render_stamp="$(mktemp "${TMPDIR:-/tmp}/claude-issue-stamp.XXXXXX" 2>/dev/null)"
 # when shasum was missing the pipe below exited 127 and killed it before it spoke: a spool nobody
 # could read or write and a quiet turn looked the same. So the library is asked for the spool key
 # first, and a refusal is kept, in the library's own words, to go out with the next review that
-# speaks. The hook's own files are then named `no-digest`, shared by every project, which only
-# costs the per project cooldown while the fault lasts. The library is the one place that knows why
+# speaks. The hook's own files are then named `no-digest` in place of the project's hash, still per
+# session, which only costs a session one cooldown shared by every project it reviews in while the
+# fault lasts. The library is the one place that knows why
 # there is no key, so its words are used rather than this hook guessing at them.
 spool_refused=""
 if [ -f "$SPOOL_LIB" ] && ! spool_refused="$(bash "$SPOOL_LIB" key "$proj" "$transcript" 2>&1 >/dev/null)"; then
@@ -212,13 +215,17 @@ fi
 findings_prefix="claude-issue-findings-"
 findings_dir="${TMPDIR:-/tmp}"
 findings_dir="${findings_dir%/}"
-findings_path="${findings_dir}/${findings_prefix}${hash}.txt"
-stamp_file="${findings_path%.txt}.$(basename "$transcript" .jsonl).manifest"
+session_name="$(basename "$transcript" .jsonl)"
+findings_base="${findings_dir}/${findings_prefix}${hash}.${session_name}"
+findings_path="${findings_base}.txt"
+stamp_file="${findings_base}.manifest"
 
 # The cooldown is read here, before the spool, because the area check's part below runs only once it
 # has passed, and it has to run before the spool is read so a note it makes shows in this same review.
+# It is the session's own: a review interrupts only the session it runs in, so another session's
+# review in the same project must not use up this one's window.
 COOLDOWN_SECONDS=1800  # 30 minutes
-stamp="${TMPDIR:-/tmp}/claude-feature-issue-review-${hash}.stamp"
+stamp="${TMPDIR:-/tmp}/claude-feature-issue-review-${hash}.${session_name}.stamp"
 now=$(date +%s)
 last=0
 [ -f "$stamp" ] && last=$(cat "$stamp" 2>/dev/null || echo 0)
@@ -359,7 +366,7 @@ fi
 # report AND silence the next week of them (L98). The findings file is for the
 # findings; anything settled by being shown is shown.
 
-# Throttle: only re-prompt once per cooldown window, tracked per project (read above the spool).
+# Throttle: only re-prompt once per cooldown window, tracked per session (read above the spool).
 if [ "$urgent" != "yes" ] && [ $(( now - last )) -lt "$COOLDOWN_SECONDS" ]; then
   _rv_end=cooldown
   exit 0
@@ -384,8 +391,8 @@ INSTRUCTION="$SELF_DIR/review/issue-review.md"
 
 # The findings go to a file the pointer names, and that file OUTLIVES this hook:
 # Claude opens it after the hook has exited, so it is deliberately not a mktemp that
-# gets removed on the way out. One stable name per project, overwritten by every
-# review, so it reports what is pending now and cannot accumulate.
+# gets removed on the way out. One stable name per session, overwritten by each of its
+# reviews, so it reports what is pending now and cannot accumulate.
 #
 # It also replaces the old ARG_MAX dance. The spool has no natural size limit, and
 # nothing here passes it as an argument any more.
@@ -452,9 +459,9 @@ if [ -n "$pending" ]; then
   # Quoted with shell_word (below), so a path holding a space is still one argument when the line is
   # run verbatim, and a path holding a character outside ASCII is still READABLE (#1020).
   #
-  # AND THE STAMP, as its third argument (claude-config#381). Named per SESSION, not per project like
-  # the findings file: two sessions in one project each have a picker open at times, and one render
-  # overwriting the other's stamp would hand the first clear a record of records it never showed.
+  # AND THE STAMP, as its third argument (claude-config#381). Named per SESSION, like the findings
+  # file: two sessions in one project each have a picker open at times, and one render overwriting the
+  # other's stamp would hand the first clear a record of records it never showed.
   #
   # When the stamp cannot be put in place there is deliberately NO clear line. A line without one is
   # the old command, which files every record under the key including any harvested while the picker

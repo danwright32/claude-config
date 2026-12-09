@@ -1,6 +1,6 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { editedUnder, followedFolders, handedOnly, insideRoot, isScratch, judgedWrites, latestRequest, mayStillRun, namedFolder, othersEditing, othersInRepo, parseVerdict, quoteNames, wantedFiles, watchedGit, whereGit } from '../hooks/collide.ts'
+import { editedUnder, followedFolders, foundOnly, handedOnly, insideRoot, isScratch, judgedWrites, latestRequest, mayStillRun, namedFolder, othersEditing, othersInRepo, parseVerdict, quoteNames, wantedFiles, watchedGit, whereGit } from '../hooks/collide.ts'
 
 const rec = (id: string, over: Partial<{ repoRoot: string | null; edits: string[] }> = {}) => ({
   v: 1 as const,
@@ -220,6 +220,43 @@ describe('the words a run was only handed', () => {
     const w = { files: [{ path: '/repo/a.txt' }], changes: [{ path: '/repo/b.txt', does: 'remove' }] }
     expect(handedOnly(w)).toEqual([])
     expect(judgedWrites({ ...w, runs: [script] })).toEqual([{ path: '/repo/a.txt' }, { path: '/repo/b.txt', removes: true }, { path: '/repo/check' }, { path: '/repo/draft.txt' }])
+  })
+})
+
+// #4014: the paths among those that are only the folder a find starts from, standing where its {}
+// stood. The hook leaves one out of the session's edits when the disk says it is a folder: the run
+// was handed what find found under it, never the folder as a file.
+describe('the folders a find hands a run in place of what it finds', () => {
+  const swept = { script: 'tools/x.sh', what: 'a bash script file', args: [{ word: '.', path: '/repo', found: true as const }] }
+  const byName = { script: 'tools/y.sh', what: 'a bash script file', args: [{ word: '.', path: '/repo' }] }
+  test('the folder find starts from is one, and is still judged before the call as it was', () => {
+    expect(foundOnly({ files: [], changes: [], runs: [swept] })).toEqual(['/repo'])
+    expect(handedOnly({ files: [], changes: [], runs: [swept] })).toEqual(['/repo'])
+    expect(judgedWrites({ files: [], changes: [], runs: [swept] })).toEqual([{ path: '/repo' }])
+  })
+  test('a word the same run is handed by name is not one', () => {
+    const both = { ...swept, args: [{ word: 'out.txt', path: '/repo/out.txt' }, ...swept.args] }
+    expect(foundOnly({ files: [], changes: [], runs: [both] })).toEqual(['/repo'])
+    expect(handedOnly({ files: [], changes: [], runs: [both] })).toEqual(['/repo/out.txt', '/repo'])
+  })
+  test('a folder another run of the call is handed by name is not one, whichever came first', () => {
+    expect(foundOnly({ files: [], changes: [], runs: [swept, byName] })).toEqual([])
+    expect(foundOnly({ files: [], changes: [], runs: [byName, swept] })).toEqual([])
+    expect(handedOnly({ files: [], changes: [], runs: [byName, swept] })).toEqual(['/repo'])
+  })
+  test("a folder a write of the call's own names is not one", () => {
+    expect(foundOnly({ files: [], changes: [{ path: '/repo', does: 'remove', tree: true }], runs: [swept] })).toEqual([])
+    expect(foundOnly({ files: [{ path: '/repo', tree: true }], changes: [], runs: [swept] })).toEqual([])
+  })
+  test('one handed only to a program the reader does not know is not one, since it is never noted; handed to a script through find as well, it is', () => {
+    const prettier = { unknown: true as const, script: 'prettier', what: 'a program the write reader does not know', args: [{ path: '/repo', found: true as const }] }
+    const named = { unknown: true as const, script: 'prettier', what: 'a program the write reader does not know', args: [{ path: '/repo' }] }
+    expect(foundOnly({ files: [], changes: [], runs: [prettier] })).toEqual([])
+    expect(foundOnly({ files: [], changes: [], runs: [named, swept] })).toEqual(['/repo'])
+  })
+  test('a reading with no run through find has none', () => {
+    expect(foundOnly({ files: [{ path: '/repo/a.txt' }], changes: [], runs: [byName] })).toEqual([])
+    expect(foundOnly({ files: [], changes: [] })).toEqual([])
   })
 })
 

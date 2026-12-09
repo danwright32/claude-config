@@ -3,6 +3,7 @@
 import { bareIssuesIn, issueRefsIn } from './mod-kit/openquestions.ts'
 import { guardAsks, guardIgnores } from './mod-kit/designquestions.ts'
 import { biggerOwed } from './mod-kit/biggerisbetter.ts'
+import { MORNING_QUESTIONS } from './mod-kit/morningpicker.ts'
 
 /**
  * The issues a question names, as a log line says them, without asking GitHub or the session's
@@ -16,7 +17,9 @@ export const issuesNamedIn = (question: string): string[] => [...issueRefsIn(que
  * the guard records (#2261), nor a question in the guard's words asked without its source, which
  * is written nowhere (#2253), nor a question the bigger is better guard owes him, which that guard
  * records alone (#4375). The rule the count of past pickers reads
- * (tools/picker-check-count.ts), so that number is this code's own (L107).
+ * (tools/picker-check-count.ts), so that number is this code's own (L107). The hook refuses by
+ * heldToReadable, which also holds an owed question that names an issue, so the count leaves
+ * those out.
  */
 export const writtenOnIssue = (question: string, source: unknown): boolean =>
   question !== '' && !guardAsks(source) && !guardIgnores(question, source) && biggerOwed(source) === undefined && issuesNamedIn(question).length > 0
@@ -67,9 +70,13 @@ export const unreadRefusal = (unread: { what: string; fault: string }, question:
   return `${unread.what} would not reach Dan as written: ${unread.fault}. His answer to a question naming an issue is written onto ${where} as settled by him, and it covers only words he could read whole, so nothing was asked and nothing is recorded. ${how}`
 }
 
-/** Why a question is not asked, or undefined when it is. Read by Claude as the call's refusal. */
-export const refusal = (questions: readonly unknown[], ctx: { quiet: boolean; source: string | undefined }): string | undefined => {
-  if (questions.length !== 1) return 'Ask one question per call: Dan answers pickers one at a time.'
+/**
+ * Why a question is not asked, or undefined when it is. Read by Claude as the call's refusal.
+ * `morning` is whether the call is, to the letter, the morning picker scope modes built (#4561):
+ * the one call that holds more than one question, up to what the dialog takes.
+ */
+export const refusal = (questions: readonly unknown[], ctx: { quiet: boolean; source: string | undefined; morning?: boolean }): string | undefined => {
+  if (questions.length < 1 || questions.length > (ctx.morning === true ? MORNING_QUESTIONS : 1)) return 'Ask one question per call: Dan answers pickers one at a time.'
   if (ctx.quiet && ctx.source === 'next-issue') return 'Dan turned off next issue pickers for this session (/pickers on brings them back). Give the suggestions as a plain list instead.'
   return undefined
 }

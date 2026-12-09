@@ -7,8 +7,10 @@
 // A record names the format that wrote it (`v`) and is read by that format's reader and no other.
 
 import type { EngineInterface } from 'claude-code'
-import { isFields } from './offer-format-2.ts'
-import { deleteAt, isTime, passOf, readAt, setAt, sha256 } from './passes.ts'
+import { isTime } from './kept-values.ts'
+import { isFields } from './offer-format-4.ts'
+import { passOf, sha256 } from './passes.ts'
+import { TRIES, deleteAt, readAt, setAt } from './versions.ts'
 
 export const HANDED_FORMAT = 1
 export const HANDED_PREFIX = 'handed:'
@@ -47,7 +49,7 @@ export const readHanded = (subject: string, kept: unknown): { handed: Handed } |
 /** Keeps `h` for its subject over whatever the store held, and reads it back. Throws when the store fails or does not keep it. */
 export async function keepHanded($: EngineInterface, h: Handed): Promise<void> {
   const key = await handedKey(h.subject)
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < TRIES; i++) {
     const held = await readAt($, key)
     if (!(await setAt($, key, h, held.version))) continue
     const back = readHanded(h.subject, (await readAt($, key)).value)
@@ -73,6 +75,18 @@ export async function handedOf($: EngineInterface, subject: string): Promise<Han
  * Throws when the store fails.
  */
 export async function handedUrgent($: EngineInterface, owed: string): Promise<{ handed: Handed[]; unread: { key: string; why: string }[] }> {
+  return handedWhere($, h => h.urgent === owed)
+}
+
+/**
+ * Every record kept for a branch built under the release of offer `offer`, and each record that
+ * does not read, as handedUrgent lists them. Throws when the store fails.
+ */
+export async function handedReleased($: EngineInterface, offer: string): Promise<{ handed: Handed[]; unread: { key: string; why: string }[] }> {
+  return handedWhere($, h => h.released === offer)
+}
+
+async function handedWhere($: EngineInterface, mine: (h: Handed) => boolean): Promise<{ handed: Handed[]; unread: { key: string; why: string }[] }> {
   const handed: Handed[] = []
   const unread: { key: string; why: string }[] = []
   for (const key of (await $.store.keys()).filter(k => k.startsWith(HANDED_PREFIX))) {
@@ -80,7 +94,7 @@ export async function handedUrgent($: EngineInterface, owed: string): Promise<{ 
     const subject = isFields(r.value) && typeof r.value.subject === 'string' ? r.value.subject : undefined
     const read = subject !== undefined ? readHanded(subject, r.value) : { unread: 'names no subject' }
     if ('unread' in read) unread.push({ key, why: `what the store holds ${subject !== undefined ? `for ${subject}` : `under ${key}`} ${read.unread}` })
-    else if (read.handed.urgent === owed) handed.push(read.handed)
+    else if (mine(read.handed)) handed.push(read.handed)
   }
   return { handed, unread }
 }

@@ -1071,10 +1071,98 @@ test('asleep, GH_REPO is read as gh reads it, and one that cannot be read refuse
   w.o.ghRepoEnv = 'git@github.com:O/R.git'
   expect(await call($ as never, bash('gh issue comment 5 --body hi'))).toBe('ran')
   w.o.ghRepoEnv = 'nonsense'
-  expect(await call($ as never, bash('gh issue comment 5 --body hi'))).toMatch(/did not write to GitHub where the repository it reaches could not be resolved/)
+  expect(await call($ as never, bash('gh issue comment 5 --body hi'))).toMatch(/did not write to GitHub with GH_REPO set to what gh reads as no repository on github\.com\./)
   w.o.ghRepoEnv = 'o/r'
   w.o.ghRepoReaderFails = true
-  expect(await call($ as never, bash('gh issue comment 5 --body hi'))).toMatch(/did not write to GitHub where the repository it reaches could not be resolved/)
+  expect(await call($ as never, bash('gh issue comment 5 --body hi'))).toMatch(/did not write to GitHub with GH_REPO set to what gh reads as no repository on github\.com\./)
+})
+
+// /home is no checkout here, as the home folder a read only job starts in is: mod-kit's walk finds
+// none, and git reads no remotes.
+const NO_CHECKOUT = { cwd: '/home', trees: { '/home': null } }
+const OPEN_NIGHT = { mayDeploy: ['o/r'], mergeOnly: [{ repo: 'o/quiet', mergeDeploys: false }], closed: [{ repo: 'shut/x', why: 'the question about shut/x was not answered in 10 minutes' }] }
+test('asleep, a night worker in no checkout posts a comment or a new issue to a repository the night holds open, and is told the true cause of every other refusal (#4382)', withDeps, async ($, on) => {
+  // /other is a folder on the disk, with a file in it.
+  const { clock } = world(on, { ...NO_CHECKOUT, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: OPEN_NIGHT }), '/other/notes.txt': '' } })
+  await start($ as never, clock)
+  expect(await call($ as never, bash('gh pr comment 5 --repo o/r --body x'))).toBe('ran')
+  expect(await call($ as never, bash('gh issue comment https://github.com/o/quiet/issues/5 --body x'))).toBe('ran')
+  expect(await call($ as never, bash('gh issue create -R o/r --title x --body y'))).toBe('ran')
+  const where = 'from a folder that is no checkout \\(/home\\)'
+  const closed = (repo: string, why: string) => new RegExp(`did not write to ${repo} ${where}, which only a night worker does, and only to a repository open tonight: ${why}\\. `)
+  expect(await call($ as never, bash('gh pr comment 5 --repo other/x --body x'))).toMatch(closed('other/x', 'other/x is on neither list in mods/sleep-repos\\.local\\.json'))
+  expect(await call($ as never, bash('gh issue create -R shut/x --title x --body y'))).toMatch(closed('shut/x', 'the question about shut/x was not answered in 10 minutes'))
+  expect(await call($ as never, bash('gh pr merge 5 --repo o/r --squash'))).toMatch(new RegExp(`did not run gh pr merge ${where}, where only a comment or a new issue is posted\\. `))
+  expect(await call($ as never, bash('gh issue comment 5 --body x'))).toMatch(new RegExp(`did not write to GitHub ${where}, naming no repository in the command itself\\. `))
+  // A checkout whose remotes git cannot read as one repository is a checkout: the lists open nothing there.
+  expect(await call($ as never, bash('cd /other && gh pr comment 5 --repo o/r --body x'))).toMatch(/did not write to GitHub from a checkout whose remotes could not be read as one GitHub repository \(\/other\)\. /)
+})
+
+test('asleep, a post from no checkout is refused for a session that is not a night worker, on a night with no lists, and where the folder cannot be read (#4382)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { ...NO_CHECKOUT, files: { [CURRENT]: asleepRecord({ workers: ['s9'], repos: OPEN_NIGHT }) } })
+  await start($ as never, clock)
+  const post = bash('gh pr comment 5 --repo o/r --body x')
+  const closed = (why: string) => new RegExp(`did not write to o/r from a folder that is no checkout \\(/home\\), which only a night worker does, and only to a repository open tonight: ${why}\\. `)
+  expect(await call($ as never, post)).toMatch(closed("this session is not one of the night's workers"))
+  w.files[CURRENT] = asleepRecord({ workers: ['s1'] })
+  expect(await call($ as never, post)).toMatch(closed('the sleep record carries no merge and deploy lists'))
+  w.files[CURRENT] = asleepRecord({ workers: ['s1'], repos: OPEN_NIGHT })
+  expect(await call($ as never, post)).toBe('ran')
+  // A walk that fails is said as that, never read as no checkout.
+  w.o.workingTreeFails = 'EACCES: permission denied'
+  expect(await call($ as never, post)).toMatch(/did not write to GitHub from \/home, which could not be read as a checkout or as none\. /)
+})
+
+// A cd to a path the shell cannot stand in fails, and gh then runs where the shell already was,
+// here the session's own checkout of o/r. mod-kit's walk finds no .git above such a path, as it
+// finds none above a folder in no checkout.
+test('asleep, a post from a path that is no folder on the disk is refused in its own words, never taken for a folder in no checkout (#4382)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { trees: { '/no/': null, '/tmp': null }, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: OPEN_NIGHT }), '/tmp/notes.txt': '' } })
+  await start($ as never, clock)
+  const from = (path: string) => bash(`cd ${path}; gh issue comment 5 --repo o/quiet --body x`)
+  expect(await call($ as never, from('/no/such/folder'))).toMatch(/did not write to GitHub from \/no\/such\/folder, a folder that does not exist, so where gh runs cannot be told\. /)
+  expect(await call($ as never, from('/tmp/notes.txt'))).toMatch(/did not write to GitHub from \/tmp\/notes\.txt, which is a file and no folder, so where gh runs cannot be told\. /)
+  // A folder that is there, in no checkout, is still posted from.
+  expect(await call($ as never, from('/tmp'))).toBe('ran')
+  // Whether anything is at the path could not be read: said as that, never as a missing folder.
+  w.o.existsFails = ['/no/such/folder']
+  expect(await call($ as never, from('/no/such/folder'))).toMatch(/did not write to GitHub from \/no\/such\/folder, which could not be read as a checkout or as none\. /)
+})
+
+test("asleep, a GitHub write is refused while GH_HOST in the session's own environment names another host (#4382)", withDeps, async ($, on) => {
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1'] }) }, ghHostEnv: 'ghe.example.com' })
+  await start($ as never, clock)
+  const said = /did not write to GitHub with GH_HOST set to ghe\.example\.com in this session's environment, where gh sends every call that names no host of its own\. /
+  expect(await call($ as never, bash('gh pr comment 5 -R o/r --body x'))).toMatch(said)
+  expect(await call($ as never, bash('gh issue comment 5 --body x'))).toMatch(said)
+  expect(await call($ as never, bash('gh pr view 5 -R o/r'))).toBe('ran')
+  w.o.ghHostEnv = 'github.com'
+  expect(await call($ as never, bash('gh pr comment 5 -R o/r --body x'))).toBe('ran')
+  w.o.ghHostEnv = undefined
+  expect(await call($ as never, bash('gh pr comment 5 -R o/r --body x'))).toBe('ran')
+})
+
+test('/sleep says in one line where a worker in no checkout can post tonight, and says nothing of it for a worker in a checkout (#4382)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { noRepo: true, files: { [LISTS_PATH]: listsFile([{ repo: 'o/quiet', mergeDeploys: false }], ['o/r']) }, githubRepos: { default: ['o/r', 'o/quiet'] } })
+  await start($ as never, clock)
+  const r = await command($ as never, 'sleep')
+  expect(r.text).toContain(' In no checkout tonight: this session. The only GitHub writes made from there are a comment on an issue or a pull request and a new issue, each naming its repository with --repo, in: o/r, o/quiet.')
+  expect(w.asked).toEqual([])
+})
+
+test('/sleep says a worker in no checkout cannot write to GitHub on a night with no repository open (#4382)', withDeps, async ($, on) => {
+  const { clock } = world(on, { noRepo: true, files: { [LISTS_PATH]: listsFile([]) } })
+  await start($ as never, clock)
+  const r = await command($ as never, 'sleep')
+  expect(r.text).toContain(' In no checkout tonight: this session. No repository is open tonight, so nothing can be written to GitHub from there.')
+})
+
+test('/sleep from a checkout says nothing about a session in no checkout (#4382)', withDeps, async ($, on) => {
+  const { clock } = world(on, { files: { [LISTS_PATH]: listsFile([], ['o/r']) }, githubRepos: { default: ['o/r'] } })
+  await start($ as never, clock)
+  const r = await command($ as never, 'sleep')
+  expect(r.text).toMatch(/^Sleep mode is on until /)
+  expect(r.text).not.toMatch(/In no checkout tonight/)
 })
 
 // #961: the deploy verdict is asked for under the repository the PR's link names, read by mod-kit's
@@ -2195,7 +2283,8 @@ test('/sleep writes the record whole, enrols the interactive sessions, and the b
     night: '1969-12-31',
     bootTime: BOOT,
     bootSession: SESSION,
-    report: `${'/Users'}/x/Downloads/1969-12-31 repo s1 sleep report.md`,
+    // In the night's own folder beside the notes, never in Downloads (#4613).
+    report: `${SLEEP}/reports/${T0}-s1/1969-12-31 repo s1 sleep report.md`,
     reportsPerSession: true,
     startedBy: { sessionId: 's1', cwd: '/repo' },
     workers: ['s1', 's2'],
@@ -2211,11 +2300,12 @@ test('/sleep writes the record whole, enrols the interactive sessions, and the b
   // tonight, and the night waiting on its morning review (#1107), whose reminder the card says, not this text.
   // The report's first render writes what it says needs Dan beside the notes too (#1665).
   expect(Object.keys(w.files).filter(f => !f.endsWith('/caffeinate.pid')).sort()).toEqual(
-    [LISTS_PATH, CURRENT, `${SLEEP}/morning-review.json`, `${SLEEP}/notes/${T0}-s1.needs.json`, `${SLEEP}/reports/${T0}-s1/s1.path`, `${SLEEP}/unanswered/${T0}-s1`].sort(),
+    [LISTS_PATH, CURRENT, `${SLEEP}/morning-review.json`, `${SLEEP}/notes/${T0}-s1.needs.json`, `${SLEEP}/notes/${T0}-s1.report.md`, `${SLEEP}/reports/${T0}-s1/s1.path`, `${SLEEP}/unanswered/${T0}-s1`].sort(),
   )
   expect(w.files[`${SLEEP}/unanswered/${T0}-s1`]).toBe('')
   expect(lastModes(w)).toEqual(['ASLEEP'])
-  expect(r.text).toBe(`Sleep mode is on until noon ET tomorrow (Thu Jan 1). Enrolled to work overnight: this session and 1 other. Not enrolled: 2 sessions that are not interactive or have not said. Tonight's goals: this session, "Close #7"; another session, "Close #7". Told to start now: another session. The night's report is at ${'/Users'}/x/Downloads/1969-12-31 repo s1 sleep report.md.`)
+  // The other worker's session record names no repository, so where it can post is said (#4382).
+  expect(r.text).toBe(`Sleep mode is on until noon ET tomorrow (Thu Jan 1). Enrolled to work overnight: this session and 1 other. Not enrolled: 2 sessions that are not interactive or have not said. Tonight's goals: this session, "Close #7"; another session, "Close #7". Told to start now: another session. In no checkout tonight: another session. The only GitHub writes made from there are a comment on an issue or a pull request and a new issue, each naming its repository with --repo, in: o/r.`)
   // A goal already set is asked about by nobody: no question, and every worker's transcript read.
   expect(w.asked).toEqual([])
   expect(w.goalReads).toEqual([`${'/Users'}/x/.claude/projects/-repo/s1.jsonl`, `${'/Users'}/x/.claude/projects/-repo/s2.jsonl`])
@@ -2381,7 +2471,7 @@ test("the report's name reads this session's title from the transcript Claude Co
   await start($ as never, clock)
   await ($ as unknown as $T).classic.Stop({ session_id: 's1', transcript_path: OWN_T, stop_hook_active: false } as never)
   await command($ as never, 'sleep')
-  expect(recordOf(w).report).toBe(`${'/Users'}/x/Downloads/1969-12-31 repo Parser work sleep report.md`)
+  expect(recordOf(w).report).toBe(`${SLEEP}/reports/${T0}-s1/1969-12-31 repo Parser work sleep report.md`)
 })
 
 // #1678: in a fresh session, or right after /clear, no classic hook has named this session's
@@ -2397,7 +2487,7 @@ test("in a fresh session /sleep reads its own goal and title from the transcript
   expect(w.asked).toEqual([])
   expect(recordOf(w).goals).toEqual({ s1: 'Close #7' })
   expect(r.text).toContain(`Tonight's goals: this session, "Close #7".`)
-  expect(recordOf(w).report).toBe(`${'/Users'}/x/Downloads/1969-12-31 repo Parser work sleep report.md`)
+  expect(recordOf(w).report).toBe(`${SLEEP}/reports/${T0}-s1/1969-12-31 repo Parser work sleep report.md`)
 })
 
 test("right after /clear the earlier conversation's named transcript is passed over for this one's at its id's path (#1678)", withDeps, async ($, on) => {
@@ -2747,11 +2837,11 @@ test('a scope mode switched mid turn says so in a toast, and its notes reach the
 })
 
 test('/sleep says when the report could not be started, and sleep still holds (#835)', withDeps, async ($, on) => {
-  const { w, clock } = world(on, { reportFails: { start: `the report could not be written to ${'/Users'}/x/Downloads/Sleep report 1969-12-31.md (Permission denied)` } })
+  const { w, clock } = world(on, { reportFails: { start: `the report could not be written to ${SLEEP}/reports/g0/Sleep report 1969-12-31.md (Permission denied)` } })
   await start($ as never, clock)
   const r = await command($ as never, 'sleep')
   // Followed only by what became of the morning reminder (#1107).
-  expect(r.text).toMatch(/ The night's report could not be started: the report could not be written to \/Users\/x\/Downloads\/Sleep report 1969-12-31\.md \(Permission denied\)\. The reminder to end sleep mode/)
+  expect(r.text).toMatch(/ The night's report could not be started: the report could not be written to \/Users\/x\/\.claude\/state\/sleep\/reports\/g0\/Sleep report 1969-12-31\.md \(Permission denied\)\. The reminder to end sleep mode/)
   expect(lastModes(w)).toEqual(['ASLEEP'])
 })
 
@@ -2823,8 +2913,8 @@ test('two /sleep at once: one record, and the second says it is already on', wit
   expect(texts.filter(t => /^(Sleep mode is already on|This session's own \/sleep is still asking)/.test(t ?? '')).length).toBe(1)
   expect(texts.filter(t => /another session|session s1|no longer asking/.test(t ?? ''))).toEqual([])
   // The record, the one night's unanswered list beside it (#836), the one night waiting on its morning
-  // review (#1107), and the one session's report name (#1287).
-  expect(Object.keys(w.files).filter(f => !f.endsWith('/caffeinate.pid')).sort()).toEqual([CURRENT, `${SLEEP}/morning-review.json`, `${SLEEP}/notes/${T0}-s1.needs.json`, `${SLEEP}/reports/${T0}-s1/s1.path`, `${SLEEP}/unanswered/${T0}-s1`])
+  // review (#1107), the one session's report name (#1287), and the whole night's report (#4613).
+  expect(Object.keys(w.files).filter(f => !f.endsWith('/caffeinate.pid')).sort()).toEqual([CURRENT, `${SLEEP}/morning-review.json`, `${SLEEP}/notes/${T0}-s1.needs.json`, `${SLEEP}/notes/${T0}-s1.report.md`, `${SLEEP}/reports/${T0}-s1/s1.path`, `${SLEEP}/unanswered/${T0}-s1`])
   expect(JSON.parse(w.files[`${SLEEP}/morning-review.json`] as string)).toEqual([{ generation: `${T0}-s1`, night: '1969-12-31' }])
   // Each attempt writes its own marker, so one attempt's cleanup never removes the other's.
   expect(new Set(w.fsWrites.filter(f => f.includes('/preparing.'))).size).toBe(2)
@@ -2860,7 +2950,7 @@ test('/wake moves the record aside, puts every session back where it was, and a 
   await start($ as never, clock)
   await clock.settle()
   const r = await command($ as never, 'wake')
-  expect(r.text).toBe(`Sleep mode is off. It began at 7:11 PM ET on Wed Dec 31. Away is on in this session; the other open session switches to away within a minute. The night's report is at ${'/Users'}/x/Downloads/Sleep report 1969-12-31.md. You are away, so it was not opened on the Mac: opening it waits in the held card for when you are back. The other open session puts to you within a minute whatever it has from the night: its summary if it worked overnight, and its questions and approvals as pickers. One session that worked overnight has closed since, so its night is only in the report.`)
+  expect(r.text).toBe(`Sleep mode is off. It began at 7:11 PM ET on Wed Dec 31. Away is on in this session; the other open session switches to away within a minute. The other open session puts to you within a minute whatever it has from the night: its summary if it worked overnight, and its questions and approvals as pickers. One session that worked overnight has closed since, so what of its night needs you is put to you here.`)
   // The waking session notes its usage on the record it moved aside, then renders the report once more, checked against GitHub (#835).
   const moved = `${SLEEP}/ended/${T0}-woke-s1.json`
   // The overnight check's one line goes first, every night, so the report can tell it ran (#2766).
@@ -2871,7 +2961,7 @@ test('/wake moves the record aside, puts every session back where it was, and a 
   expect(w.reports.map(x => x.op)).toEqual(['note', 'note', 'render'])
   expect(w.reports[2]).toEqual({ op: 'render', record: moved, final: true })
   expect(w.files[CURRENT]).toBeUndefined()
-  expect(Object.keys(w.files).filter(f => f.startsWith(SLEEP)).sort()).toEqual([`${SLEEP}/ended/${T0}-woke-s1.json`, `${SLEEP}/notes/g0.needs.json`])
+  expect(Object.keys(w.files).filter(f => f.startsWith(SLEEP)).sort()).toEqual([`${SLEEP}/ended/${T0}-woke-s1.json`, `${SLEEP}/notes/g0.needs.json`, `${SLEEP}/notes/g0.report.md`])
   expect(lastModes(w)).toEqual(['AWAY'])
   // The other sessions follow the record waking wrote (#2099), never a message.
   expect(JSON.parse(w.files[PLACE] as string)).toEqual({ v: 1, place: 'away', at: expect.any(Number), by: 's1', cwd: '/repo', how: 'wake' })
@@ -2880,10 +2970,11 @@ test('/wake moves the record aside, puts every session back where it was, and a 
   expect(placeWrites()).toBe(1)
   expect((await command($ as never, 'wake')).text).toBe('Sleep mode was not on.')
   expect(placeWrites()).toBe(1)
-  // Away, nothing opens on the Mac (#837): the report waits in the held card for home.
+  // Nothing opens the report, away or back home, and the held card holds no item to open it (#4613).
   expect(w.opened).toEqual([])
   await command($ as never, 'home')
-  expect(JSON.stringify(w.bands[w.bands.length - 1])).toContain("Open the night's sleep report in BBEdit")
+  expect(JSON.stringify(w.bands)).not.toMatch(/sleep report|BBEdit/)
+  expect(w.opened).toEqual([])
 })
 
 test('two /wake calls at once: only the one whose move succeeds acts', withDeps, async ($, on) => {
@@ -2905,10 +2996,12 @@ test('a move that fails for another reason leaves sleep on and says so', withDep
   expect(w.files[CURRENT]).toBeDefined()
 })
 
-// ---- Sleep mode phase 9 (#837): waking opens the report and offers the morning pickers ----
+// ---- Sleep mode phase 9 (#837): waking offers the morning pickers ----
+// #4613 (Dan, 2026-12-07: "I literally never need to read this"): nothing opens the report or says
+// where it is. The session that ends the night reads the whole of it in its morning turn and puts to
+// Dan only what needs him, and a morning turn that ends without reading it is itself put to him.
 
-const REPORT = `${'/Users'}/x/Downloads/Sleep report 1969-12-31.md`
-const BBEDIT_TOOL = '/Applications/BBEdit.app/Contents/Helpers/bbedit_tool'
+const NIGHT_REPORT = `${SLEEP}/notes/g0.report.md`
 const proposal = (n: Record<string, unknown>) => JSON.stringify({ v: 1, generation: 'g0', at: T0 - MIN, by: 's2', ...n })
 const PROPOSED = [
   proposal({ kind: 'issue', repo: 'o/r', title: 'Date parse drops the zone', priority: 'priority-p1', labels: ['bug'], milestone: 'Ungrouped', text: 'Seen in parse.ts.' }),
@@ -2916,14 +3009,14 @@ const PROPOSED = [
 ].join('\n') + '\n'
 const PROPOSED_AT = `${'/Users'}/x/.claude/state/sleep/notes/g0.jsonl`
 const morningOf = (w: { prompts: string[] }) => w.prompts.filter(p => p.startsWith('Dan is up'))
+const READ_IT = `read the whole night's report at ${NIGHT_REPORT} with the Read tool`
 
-test('/wake opens the report in BBEdit on the front window, says focus moved, and starts the morning turn with the pickers (#837)', withDeps, async ($, on) => {
+test("/wake opens nothing and names no report, and starts the morning turn with the pickers and the whole night's report to read (#837, #4613)", withDeps, async ($, on) => {
   const { w, clock } = world(on, { open: [interactive('s2'), { sessionId: 's3' }], files: { [CURRENT]: asleepRecord({ workers: ['s1', 's2'] }), [PROPOSED_AT]: PROPOSED } })
   await start($ as never, clock)
   const r = await command($ as never, 'wake')
-  expect(r.text).toBe(`Sleep mode is off. It began at 7:11 PM ET on Wed Dec 31. Home is on in this session; the 2 other open sessions switch to home within a minute. The night's report is at ${REPORT}. Focus moved to BBEdit, where it is open. Each of the 2 other open sessions puts to you within a minute whatever it has from the night: its summary if it worked overnight, and its questions and approvals as pickers.`)
-  // Opened only after the final render, so BBEdit shows the finished report.
-  expect(w.opened).toEqual([[BBEDIT_TOOL, '--front-window', REPORT]])
+  expect(r.text).toBe(`Sleep mode is off. It began at 7:11 PM ET on Wed Dec 31. Home is on in this session; the 2 other open sessions switch to home within a minute. Each of the 2 other open sessions puts to you within a minute whatever it has from the night: its summary if it worked overnight, and its questions and approvals as pickers.`)
+  expect(w.opened).toEqual([])
   expect(w.reports.map(x => x.op)).toEqual(['note', 'note', 'render'])
   // No session is sent a summary request any more (#1285): each puts its own morning at its minute.
   expect(w.sent.filter(x => x.text.startsWith('Dan is up'))).toEqual([])
@@ -2936,72 +3029,186 @@ test('/wake opens the report in BBEdit on the front window, says focus moved, an
   expect(m).toMatch(/^Dan is up: sleep mode is off\.\nBefore you read anything, [^\n]+\nSummarise for him in a few plain lines what this session did overnight/)
   expect(m).toContain('1.1 o/r: Date parse drops the zone. Seen in parse.ts. [p1, bug, Ungrouped]')
   expect(m).toContain('2.1 Parse a date with its zone. Metadata: {"source":"durable-lesson","rule":"Parse a date with its zone."}')
+  // The session that ended the night reads the whole report for Dan (#4613).
+  expect(m).toContain(READ_IT)
   // Nothing filed and nothing added: no gh issue create, no write to LESSONS.md.
   expect(w.runs.some(x => x.join(' ').includes('issue create'))).toBe(false)
   expect(w.fsWrites.some(f => f.endsWith('LESSONS.md'))).toBe(false)
 })
 
-test('two /wake calls at once open the report once and start one morning turn (#837)', withDeps, async ($, on) => {
+test('two /wake calls at once start one morning turn (#837)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { open: [interactive('s2')], files: { [CURRENT]: asleepRecord({ workers: ['s1', 's2'] }), [PROPOSED_AT]: PROPOSED } })
   await start($ as never, clock)
   await Promise.all([command($ as never, 'wake'), command($ as never, 'wake')])
   await clock.settle()
-  expect(w.opened.length).toBe(1)
   expect(morningOf(w).length).toBe(1)
 })
 
-test('"I\'m up" carries the morning instruction in its own turn, with the focus line to say first (#837)', withDeps, async ($, on) => {
+test('"I\'m up" carries the morning instruction in its own turn, with the line to say first (#837)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1'] }), [PROPOSED_AT]: PROPOSED } })
   await start($ as never, clock)
   const r = await say($ as never, "I'm up")
   const ctx = r.context?.join('\n') ?? ''
-  expect(ctx).toMatch(/Dan's message woke sleep mode\. Say so in one line first, saying what the block below says\.\n.*\n<untrusted-overnight-text>\nSleep mode is off\..*Focus moved to BBEdit, where it is open\.\n<\/untrusted-overnight-text>/)
+  expect(ctx).toMatch(/Dan's message woke sleep mode\. Say so in one line first, saying what the block below says\.\n.*\n<untrusted-overnight-text>\nSleep mode is off\.[^\n]*\n<\/untrusted-overnight-text>/)
   expect(ctx).toContain('1.1 o/r: Date parse drops the zone')
   expect(ctx).toContain('~/.claude/hooks/review/issue-review.md')
+  expect(ctx).toContain(READ_IT)
+  // Home mode's own text names BBEdit for drafts, so only the report's opener and path are refused here.
+  expect(ctx).not.toMatch(/report is at|Focus moved to BBEdit|in BBEdit, where it is open|Downloads/)
   await clock.settle()
   // No second turn: this one already carries it.
   expect(morningOf(w)).toEqual([])
-  expect(w.opened.length).toBe(1)
+  expect(w.opened).toEqual([])
 })
 
-test('the helper failing falls back to open -a BBEdit, never a bare open (#837)', withDeps, async ($, on) => {
-  const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: [] }) }, openFails: { helper: 'bbedit_tool: No such file or directory' } })
-  await start($ as never, clock)
-  expect((await command($ as never, 'wake')).text).toMatch(/Focus moved to BBEdit, where it is open\.$/)
-  expect(w.opened).toEqual([['open', '-a', 'BBEdit', REPORT]])
-})
-
-test('woken from the phone, nothing opens on the Mac: the report waits in the held card (#837)', withDeps, async ($, on) => {
+test('woken from the phone, nothing opens and the held card holds no item to open the report (#4613)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: [] }) } })
   await start($ as never, clock)
   const r = await command($ as never, 'wake', 'bridge')
-  expect(r.text).toMatch(/You woke it from your phone, so it was not opened on the Mac: opening it waits in the held card for when you are at the Mac\.$/)
+  expect(r.text).not.toMatch(/report|BBEdit|held card/)
   expect(w.opened).toEqual([])
-  expect(JSON.stringify(w.bands[w.bands.length - 1])).toContain("Open the night's sleep report in BBEdit")
+  await clock.settle()
+  expect(JSON.stringify(w.bands)).not.toMatch(/sleep report|BBEdit/)
 })
 
-test('when neither opener works the reply says why, and the report is still named (#837)', withDeps, async ($, on) => {
-  const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: [] }) }, openFails: { helper: 'no helper', open: 'Unable to find application named BBEdit' } })
-  await start($ as never, clock)
-  const r = await command($ as never, 'wake')
-  expect(r.text).toMatch(new RegExp(`The night's report is at ${asRegExp(REPORT).source}\\. It could not be opened in BBEdit \\(bbedit_tool: no helper; open -a BBEdit: Unable to find application named BBEdit\\)\\.$`))
-  expect(w.opened).toEqual([])
-  expect(w.runs.some(x => x[0] === 'open' && x[1] !== '-a')).toBe(false)
-})
-
-test('a report that is not on the disk is not opened, and that is said (#837)', withDeps, async ($, on) => {
+test("a report that could not be finished is said at wake, and the morning still has the session judge what the night's notes wrote of it (#837, #4613)", withDeps, async ($, on) => {
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: [] }) }, reportFails: { render: 'gh: not logged in' } })
   await start($ as never, clock)
   const r = await command($ as never, 'wake')
-  expect(r.text).toMatch(/is not complete: the report could not be finished \(gh: not logged in\)\. It was not opened: there is no file there\.$/)
+  expect(r.text).toMatch(/ The night's report is not complete: the report could not be finished \(gh: not logged in\)\.$/)
   expect(w.opened).toEqual([])
+  await clock.settle()
+  expect(morningOf(w)[0]).toContain("The night's report was not finished at wake")
+  expect(morningOf(w)[0]).toContain(READ_IT)
 })
 
-test('a worker that closed overnight is said, its night only in the report, and the open ones put their own morning (#837, #1285)', withDeps, async ($, on) => {
+test("a night's report that was never written is said in one line of the morning, never judged as empty (#4613)", withDeps, async ($, on) => {
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: [] }) }, noNightReport: true })
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  expect(morningOf(w)[0]).toContain("The night's report could not be read (it was not written), so nothing in it beyond the rows in this prompt was judged for Dan: tell him so in one line.")
+  expect(morningOf(w)[0]).not.toContain(READ_IT)
+})
+
+// The check that the judgment ran (#4613): silence must mean the report was read and nothing in it
+// needed Dan, so a morning turn that ends without a Read of the report is said at once, and carried
+// with his next message here, where the session reads it and puts to him what needs him.
+const readCall = (path: string, id: string) => ({ tool: 'Read', file_path: path, tool_use_id: id }) as never
+const readResult = async ($: $T, id: string, isError = false) => {
+  await ($ as unknown as { session: { append: (e: never) => Promise<unknown> } }).session.append({
+    door: 'tool-result',
+    origin: { kind: 'tool', tool: 'Read' },
+    uuid: `row-${id}`,
+    message: { type: 'user', role: 'user', content: [{ type: 'tool_result', tool_use_id: id, ...(isError ? { is_error: true } : {}), content: [{ type: 'text', text: '# Sleep report' }] }] },
+  } as never)
+}
+const REPORT_UNREAD = "The night's report was not read at wake"
+test('a morning turn that ends without reading the night\'s report puts that to Dan at once and with his next message, once (#4613)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1'] }) } })
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  await turnStart($, 'm1', morningOf(w)[0])
+  // Another file read, and the report read with an error, are not the report read.
+  await call($ as never, readCall(`${SLEEP}/notes/g0.jsonl`, 'r1'))
+  await readResult($ as never, 'r1')
+  await call($ as never, readCall(NIGHT_REPORT, 'r2'))
+  await readResult($ as never, 'r2', true)
+  await turnEnd($, 'm1')
+  expect(w.toasts.some(t => t.startsWith(REPORT_UNREAD))).toBe(true)
+  const again = ctxOf(await say($ as never, 'morning'))
+  expect(again).toContain(`${REPORT_UNREAD}, so what in it needs Dan has not been put to him.`)
+  expect(again).toContain(READ_IT)
+  expect(ctxOf(await say($ as never, 'and then?'))).not.toContain(REPORT_UNREAD)
+})
+
+test("whether the report was read at wake that cannot be read is said with his message, never read as read (#4613)", withDeps, async ($, on) => {
+  const { clock } = world(on, { files: {} })
+  on('state.get', async ($, e, next) => ((e as { key?: string }).key === 'reportUnread' ? ({ deny: 'state store unavailable' } as never) : next(e)))
+  await start($ as never, clock)
+  const ctx = ctxOf(await say($ as never, 'morning'))
+  expect(ctx).toContain("Whether the night's report was read at wake could not be read here (")
+  expect(ctx).toContain('tell Dan that in one line')
+})
+
+test("a morning turn that read the night's report puts nothing more to Dan (#4613)", withDeps, async ($, on) => {
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1'] }) } })
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  await turnStart($, 'm1', morningOf(w)[0])
+  await call($ as never, readCall(NIGHT_REPORT, 'r1'))
+  await readResult($ as never, 'r1')
+  await turnEnd($, 'm1')
+  expect(w.toasts.some(t => t.startsWith(REPORT_UNREAD))).toBe(false)
+  expect(ctxOf(await say($ as never, 'morning'))).not.toContain(REPORT_UNREAD)
+})
+
+test('a session that did not end the night is not told to read the report, and is not checked for it (#4613)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1', 's2'] }), [PROPOSED_AT]: `${myQuestion}\n` } })
+  await start($ as never, clock)
+  await clock.advance(MIN)
+  // Woken in another session: the record moved aside there, and this one puts its own morning at its minute.
+  delete w.files[CURRENT]
+  await clock.advance(MIN)
+  await clock.settle()
+  const m = morningOf(w)[0] as string
+  expect(m).not.toContain("whole night's report")
+  await turnStart($, 'm1', m)
+  await turnEnd($, 'm1')
+  expect(w.toasts.some(t => t.startsWith(REPORT_UNREAD))).toBe(false)
+})
+
+test("a night begun before #4613 names this session's report in Downloads, and its morning points at the copy in the night's folder (#4613)", withDeps, async ($, on) => {
+  const { w, clock } = world(on, {
+    files: {
+      [CURRENT]: asleepRecord({ workers: ['s1', 's2'] }),
+      [NEEDS_AT]: needsFixture(NIGHT_NEEDS),
+      [`${SLEEP}/reports/g0/s1.path`]: `${'/Users'}/x/Downloads/1969-12-31 repo s1 sleep report.md\n`,
+    },
+    unreadableFiles: [NEEDS_AT],
+  })
+  await start($ as never, clock)
+  await clock.advance(MIN)
+  delete w.files[CURRENT]
+  await clock.advance(MIN)
+  await clock.settle()
+  const m = morningOf(w)[0] as string
+  expect(m).toContain(`the report at ${SLEEP}/reports/g0/1969-12-31 repo s1 sleep report.md lists under`)
+  expect(m).not.toContain('Downloads')
+})
+
+// The two checks of #4613: a night with a session gone quiet and a limit reached puts both to Dan at
+// wake, as rows of the one morning picker; a night with neither puts nothing.
+test('a night with a quiet session and a limit reached puts both to Dan at wake, and a night with neither puts nothing (#4613)', withDeps, async ($, on) => {
+  const rows = [
+    { section: 'look', text: 'Session s2 ended unexpectedly: it never wrote a note.' },
+    { section: 'look', text: 'Limit reached overnight: 5 hour limit at 100% (s1 at 3:10 AM ET).' },
+  ]
+  const both = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1', 's2'] }), [`${SLEEP}/notes/g0.needs.json`]: JSON.stringify({ v: 1, generation: 'g0', final: false, rows }) } })
+  await start($ as never, both.clock)
+  await command($ as never, 'wake')
+  await both.clock.settle()
+  const m = morningOf(both.w)[0] as string
+  expect(m).toContain('7.1 Session s2 ended unexpectedly: it never wrote a note.')
+  expect(m).toContain('7.2 Limit reached overnight: 5 hour limit at 100% (s1 at 3:10 AM ET).')
+  expect(m).toContain("This morning's one picker")
+})
+test('a night with neither puts nothing to Dan at wake: no row and no picker of its own (#4613)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1'] }) } })
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  const m = morningOf(w)[0] as string
+  expect(m).not.toMatch(/\n7\.\d|Needs a look, numbered|This morning's one picker/)
+})
+
+test('a worker that closed overnight is said, what of its night needs Dan is put to him here, and the open ones put their own morning (#837, #1285)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { open: [interactive('s2'), interactive('s3')], files: { [CURRENT]: asleepRecord({ workers: ['s1', 's2', 's3', 's4'] }) } })
   await start($ as never, clock)
   const r = await command($ as never, 'wake')
-  expect(r.text).toMatch(/Each of the 2 other open sessions puts to you within a minute whatever it has from the night: its summary if it worked overnight, and its questions and approvals as pickers\. One session that worked overnight has closed since, so its night is only in the report\.$/)
+  expect(r.text).toMatch(/Each of the 2 other open sessions puts to you within a minute whatever it has from the night: its summary if it worked overnight, and its questions and approvals as pickers\. One session that worked overnight has closed since, so what of its night needs you is put to you here\.$/)
   expect(w.sent.filter(x => x.text.startsWith('Dan is up'))).toEqual([])
 })
 
@@ -3011,7 +3218,7 @@ test('a session registry that answers garbled never loses the wake reply: the ot
   const r = await command($ as never, 'wake')
   expect(r.text).toMatch(/^Sleep mode is off\..*Whether other sessions are open could not be read \(.+\); any that are put to you within a minute whatever they have from the night\.$/s)
   // The place is recorded for the others all the same, since the record does not need the registry (#2099).
-  expect(r.text).toMatch(/Home is on in this session; every other open session on this Mac switches to home within a minute\. The night's report/)
+  expect(r.text).toMatch(/Home is on in this session; every other open session on this Mac switches to home within a minute\. Whether other sessions/)
   expect(JSON.parse(w.files[PLACE] as string)).toMatchObject({ place: 'home', how: 'wake' })
   expect(w.files[CURRENT]).toBeUndefined()
 })
@@ -3041,7 +3248,8 @@ test('a night with no proposals still starts the summary turn, and offers no pic
   await start($ as never, clock)
   await command($ as never, 'wake')
   await clock.settle()
-  expect(morningOf(w)[0]).toMatch(/No issue or lesson was proposed overnight for o\/r, so there are no morning pickers\.$/)
+  // The session judges the night's report, which may give pickers of its own (#4613).
+  expect(morningOf(w)[0]).toMatch(/No issue or lesson was proposed overnight for o\/r, so there are no pickers for proposals\./)
 })
 
 // #1284: while asleep nothing is handed to Dan in any session, and what was held is delivered at wake.
@@ -3287,7 +3495,7 @@ test('what the report says needs a look and what failed are put to Dan as picker
   const m = morningOf(w)[0] as string
   expect(m).toContain('7.1 Done overnight, check it: Milestone touched overnight: o/r "Ungrouped"')
   expect(m).toContain('7.2 Done overnight, check it: The installed LESSONS.md changed overnight, at 3:10 AM ET')
-  expect(m).toMatch(/What the night's report lists under Needs a look, numbered 7\.n in the block below with rows of one kind together: put each 7\.n to Dan in its own AskUserQuestion picker/)
+  expect(m).toMatch(/What the night's report lists under Needs a look, numbered 7\.n in the block below with rows of one kind together: each 7\.n is a row of this morning's one picker \(below\)/)
   // Its own failure, and one of a session that has closed in its repository; never one of a session still open.
   expect(m).toContain('8.1 Failed a repo not named: the auto mode classifier refused Bash: it gave no reason')
   expect(m).toContain('8.2 Parked o/r#30 (branch fix-30): two hours with no fix')
@@ -3331,7 +3539,7 @@ test("what the report says needs Dan that cannot be read is said in the morning,
   await start($ as never, clock)
   await command($ as never, 'wake')
   await clock.settle()
-  expect(morningOf(w)[0]).toMatch(/What the night's report says needs Dan could not be read here \(.+\), so none of it is listed: put to Dan, each in its own AskUserQuestion picker, every row this session's report lists under Needs a look and Parked and failed, rows in the same words together in one picker/)
+  expect(morningOf(w)[0]).toMatch(/What the night's report says needs Dan could not be read here \(.+\), so none of it is listed: put to Dan, each in its own AskUserQuestion picker, every row the report at \/Users\/x\/\.claude\/state\/sleep\/notes\/g0\.report\.md lists under Needs a look and Parked and failed, rows in the same words together in one picker/)
 })
 
 test('a report whose wake render did not finish has its earlier rows handed over, and says Needs a look may lack the end of the night (#1665)', withDeps, async ($, on) => {
@@ -3356,7 +3564,7 @@ test('an action Dan bans while he sleeps, refused overnight, is put to Dan as a 
   await clock.settle()
   expect(morningOf(w).length).toBe(1)
   const m = morningOf(w)[0] as string
-  expect(m).toMatch(/refused because Dan bans it while he sleeps, numbered 9\.n in the block below: ask Dan in its own AskUserQuestion picker, one at a time, whether to do each now/)
+  expect(m).toMatch(/refused because Dan bans it while he sleeps, numbered 9\.n in the block below: each is a row of this morning's one picker \(below\), where a tick does it now, and only what he ticks is done/)
   expect(m).toContain('9.1 delete a branch. The call refused: git push origin --delete replaced-fix')
   expect(m).toContain('9.2 run gh pr close. The call refused: gh pr close 44')
   expect(m).not.toContain('9.3 ')
@@ -3767,7 +3975,7 @@ test("Dan's answer to a question in this session's morning picker is recorded, s
   await clock.settle()
   const m = morningOf(w)[0] as string
   expect(m).toContain('3.1 /repo: Keep the old export flag?')
-  expect(m).toMatch(/Begin each picker's question with its number/)
+  expect(m).toMatch(/put to him in its own AskUserQuestion picker after the one picker, [^\n]*its question beginning with its number/)
   await call($ as never, { tool: 'AskUserQuestion', tool_use_id: 'p1', questions: [{ question: '3.1 Keep the old export flag?', header: 'Flag', multiSelect: false, options: [{ label: 'Keep it', description: 'x' }, { label: 'Drop it', description: 'y' }] }] } as never)
   const kept = w.files[answeredAt('o/r', null, 'Keep the old export flag?')]
   expect(kept).toBeDefined()
@@ -3812,7 +4020,9 @@ test("a morning leaves out this session's own question that was answered or whos
   const m = morningOf(w)[0] as string
   expect(m).toContain('3.1 /repo: Rename the parser?')
   expect(m).not.toContain('Keep the old export flag?')
-  expect(m).not.toContain('Which copy?')
+  // One whose issue closed is said with that fact, never asked (#4561).
+  expect(m).not.toMatch(/\n3\.\d+ [^\n]*Which copy\?/)
+  expect(m).toMatch(/\n11\.1 [^\n]*Which copy\?: not asked, since everything it names is closed or merged/)
 })
 
 test("an earlier night's notes with a line that cannot be read say so with what is offered (#1286 lessons review)", withDeps, async ($, on) => {
@@ -4006,17 +4216,20 @@ test('an issue filed that no overnight proposal names is left alone (#1389)', wi
 // #1287: one report per session with news, named night first, then the project, then the session.
 const REPORTS_G0 = `${SLEEP}/reports/g0`
 const perSession = (extra: Record<string, unknown> = {}) => asleepRecord({ reportsPerSession: true, ...extra })
-const OWN = `${'/Users'}/x/Downloads/1969-12-31 repo s1 sleep report.md`
+// Each report is in its night's own folder beside the notes, never in Downloads (#4613).
+const OWN = `${REPORTS_G0}/1969-12-31 repo s1 sleep report.md`
+const SLEPT = `${SLEEP}/reports/${T0}-s1`
+const OWN_SLEPT = `${SLEPT}/1969-12-31 repo s1 sleep report.md`
 
-test('/sleep names its own report by night, project and session, marks the record as per session, and says where it is (#1287)', withDeps, async ($, on) => {
+test("/sleep names its own report by night, project and session in the night's folder, marks the record as per session, and never tells Dan where it is (#1287, #4613)", withDeps, async ($, on) => {
   const { w, clock } = world(on)
   await start($ as never, clock)
   const r = await command($ as never, 'sleep')
   const rec = recordOf(w)
   expect(rec.reportsPerSession).toBe(true)
-  expect(rec.report).toBe(OWN)
-  expect(w.files[`${SLEEP}/reports/${rec.generation}/s1.path`]).toBe(OWN)
-  expect(r.text).toContain(` The night's report is at ${OWN}.`)
+  expect(rec.report).toBe(OWN_SLEPT)
+  expect(w.files[`${SLEEP}/reports/${rec.generation}/s1.path`]).toBe(OWN_SLEPT)
+  expect(r.text).not.toMatch(/report is at|Downloads/)
 })
 
 test("a session's title, as its transcript records it, names its report, auto naming's prefix dropped and the latest /rename winning (#1287)", withDeps, async ($, on) => {
@@ -4029,7 +4242,7 @@ test("a session's title, as its transcript records it, names its report, auto na
   const { w, clock } = world(on, { files: { [T]: lines } })
   await start($ as never, clock)
   await command($ as never, 'sleep')
-  expect(recordOf(w).report).toBe(`${'/Users'}/x/Downloads/1969-12-31 repo Fix the "parser" sleep report.md`)
+  expect(recordOf(w).report).toBe(`${SLEPT}/1969-12-31 repo Fix the "parser" sleep report.md`)
 })
 
 test("with no /rename, Claude Code's own title names the report (#1287)", withDeps, async ($, on) => {
@@ -4037,28 +4250,28 @@ test("with no /rename, Claude Code's own title names the report (#1287)", withDe
   const { w, clock } = world(on, { files: { [T]: '{"type":"ai-title","aiTitle":"Parser work","sessionId":"s1"}' } })
   await start($ as never, clock)
   await command($ as never, 'sleep')
-  expect(recordOf(w).report).toBe(`${'/Users'}/x/Downloads/1969-12-31 repo Parser work sleep report.md`)
+  expect(recordOf(w).report).toBe(`${SLEEP}/reports/${T0}-s1/1969-12-31 repo Parser work sleep report.md`)
 })
 
 test('a transcript that cannot be read names the report by id, and says why in the log (#1287)', withDeps, async ($, on) => {
   const { w, clock } = world(on)
   await start($ as never, clock)
   await command($ as never, 'sleep')
-  expect(recordOf(w).report).toBe(OWN)
+  expect(recordOf(w).report).toBe(OWN_SLEPT)
   expect(w.logs.some(l => l.includes(`this session's title could not be read (grep: ${'/Users'}/x/.claude/projects/-repo/s1.jsonl: No such file or directory)`))).toBe(true)
 })
 
-test('a second sleep the same night gets its own name, never writing over the first night\'s report (#1287)', withDeps, async ($, on) => {
-  const { w, clock } = world(on, { files: { [OWN]: '# Sleep report, the first night' } })
+test('a name already on the disk in the night\'s folder gets its own name, never writing over the file there (#1287)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { files: { [OWN_SLEPT]: '# Sleep report, already there' } })
   await start($ as never, clock)
   await command($ as never, 'sleep')
-  expect(recordOf(w).report).toBe(`${'/Users'}/x/Downloads/1969-12-31 repo s1 sleep report (2).md`)
-  expect(w.files[OWN]).toBe('# Sleep report, the first night')
+  expect(recordOf(w).report).toBe(`${SLEPT}/1969-12-31 repo s1 sleep report (2).md`)
+  expect(w.files[OWN_SLEPT]).toBe('# Sleep report, already there')
 })
 
 test('a /sleep whose report cannot be named does not start, and leaves no unanswered list behind (#1287 lessons review)', withDeps, async ($, on) => {
-  const taken: Record<string, string> = { [OWN]: 'x' }
-  for (let n = 2; n <= 50; n++) taken[OWN.replace('.md', ` (${n}).md`)] = 'x'
+  const taken: Record<string, string> = { [OWN_SLEPT]: 'x' }
+  for (let n = 2; n <= 50; n++) taken[OWN_SLEPT.replace('.md', ` (${n}).md`)] = 'x'
   const { w, clock } = world(on, { files: taken })
   await start($ as never, clock)
   const r = await command($ as never, 'sleep')
@@ -4100,25 +4313,17 @@ test('two sessions with the same name tonight get two files: a name another sess
   const { w, clock } = world(on, { files: { [CURRENT]: perSession({ workers: ['s1'] }), [`${REPORTS_G0}/s0.path`]: OWN } })
   await start($ as never, clock)
   await clock.advance(MIN)
-  expect(w.files[`${REPORTS_G0}/s1.path`]).toBe(`${'/Users'}/x/Downloads/1969-12-31 repo s1 sleep report (2).md`)
+  expect(w.files[`${REPORTS_G0}/s1.path`]).toBe(`${REPORTS_G0}/1969-12-31 repo s1 sleep report (2).md`)
 })
 
-test("at wake a per session night opens this session's own report, and its morning names the page after it (#1287)", withDeps, async ($, on) => {
+test("at wake a per session night opens nothing and names no report, and its morning names the page after this session's own (#1287, #4613)", withDeps, async ($, on) => {
   const { w, clock } = world(on, { files: { [CURRENT]: perSession({ workers: ['s1'] }), [`${REPORTS_G0}/s1.path`]: OWN, [OWN]: '# report' } })
   await start($ as never, clock)
   const r = await command($ as never, 'wake')
-  expect(r.text).toContain(` The night's report is at ${OWN}.`)
-  expect(w.opened).toEqual([[BBEDIT_TOOL, '--front-window', OWN]])
+  expect(r.text).not.toMatch(/report is at|BBEdit|Downloads|no report of its own/)
+  expect(w.opened).toEqual([])
   await clock.settle()
   expect(morningOf(w)[0]).toContain('If you publish a page of the night\'s results for Dan, title it "1969-12-31 repo s1 sleep report", the name of this session\'s report.')
-})
-
-test('at wake a session with no report of its own says so and opens nothing (#1287)', withDeps, async ($, on) => {
-  const { w, clock } = world(on, { files: { [CURRENT]: perSession() } })
-  await start($ as never, clock)
-  const r = await command($ as never, 'wake')
-  expect(r.text).toContain(" This session noted nothing overnight, so it has no report of its own; each session with news has one in Downloads, named by night, project and session.")
-  expect(w.opened).toEqual([])
 })
 
 test('sleep ending by itself at noon has the session that ended it deliver what it held too (#1284)', withDeps, async ($, on) => {
@@ -4368,7 +4573,7 @@ test('a wake whose report cannot be finished says each thing that failed, and is
   await start($ as never, clock)
   const r = await command($ as never, 'wake')
   // A usage hook that throws is skipped by the engine, so the read fails with the engine's own words.
-  expect(r.text).toMatch(/^Sleep mode is off\. It began at 7:11 PM ET on Wed Dec 31\. Home is on in this session\. The night's report at \/Users\/x\/Downloads\/Sleep report 1969-12-31\.md is not complete: this session's usage could not be read \([^)]+\); the report could not be finished \(gh: not logged in\)\. It was not opened: there is no file there\./)
+  expect(r.text).toMatch(/^Sleep mode is off\. It began at 7:11 PM ET on Wed Dec 31\. Home is on in this session\. The night's report is not complete: this session's usage could not be read \([^)]+\); the report could not be finished \(gh: not logged in\)\./)
   expect(w.files[CURRENT]).toBeUndefined()
   // The woke note is still written, without a usage reading it does not have, after the overnight check's line (#2766).
   expect(JSON.parse(w.appended[1]?.line as string)).toEqual({ kind: 'woke', at: T0, by: 's1' })
@@ -4385,7 +4590,7 @@ test('a final render whose own setup throws is said with the rest, never escapin
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord() }, homeGoneAfterNote: true })
   await start($ as never, clock)
   const r = await command($ as never, 'wake')
-  expect(r.text).toMatch(/is not complete: the report could not be finished \(HOME is not set\)\. It was not opened: there is no file there\./)
+  expect(r.text).toMatch(/is not complete: the report could not be finished \(HOME is not set\)\./)
   expect(w.reports.map(x => x.op)).toEqual(['note', 'note'])
   expect(w.files[CURRENT]).toBeUndefined()
 })
@@ -4394,19 +4599,19 @@ test('a final render whose own setup throws is said with the rest, never escapin
 
 const MERGE_Q = { tool: 'AskUserQuestion', questions: [{ question: 'Merge PR #31, the wording change?', options: [{ label: 'Merge' }, { label: 'Close it' }] }], tool_use_id: 'q1' } as never
 
-test('while asleep a question to Dan is refused in every session, noted for the morning report, and Claude told to skip it (#841)', withDeps, async ($, on) => {
+test('while asleep a question to Dan is refused in every session, noted for his morning, and Claude told to skip it (#841)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord() } })
   await start($ as never, clock)
   const r = await call($ as never, MERGE_Q)
   expect(r).toBe(
-    'Not asked: Dan is asleep (sleep mode), so no question reaches him tonight. The question is noted for his morning report. Leave whatever needs his answer as it is, say in your final message what is waiting on him, and carry on with work that does not need him.',
+    'Not asked: Dan is asleep (sleep mode), so no question reaches him tonight. The question is noted for his morning. Leave whatever needs his answer as it is, say in your final message what is waiting on him, and carry on with work that does not need him.',
   )
   expect(w.asked).toEqual([])
   expect(w.appended.length).toBe(1)
   // Through the one writer (#835), on the record it belongs to; the writer adds the version and generation.
   expect(w.appended[0]?.file).toBe(CURRENT)
   expect(JSON.parse(w.appended[0]?.line as string)).toEqual({ kind: 'question', at: T0, by: 's1', cwd: '/repo', questions: ['Merge PR #31, the wording change?'] })
-  expect(w.cards).toEqual([{ toolUseId: 'q1', guard: 'Asleep', reason: 'Dan is asleep, so this question waits for his morning report.', safeWay: 'Claude carries on with work that does not need him.' }])
+  expect(w.cards).toEqual([{ toolUseId: 'q1', guard: 'Asleep', reason: 'Dan is asleep, so this question waits for his morning.', safeWay: 'Claude carries on with work that does not need him.' }])
 })
 
 test('awake, the same question is asked, and once woken it is asked again (#841)', withDeps, async ($, on) => {
@@ -4423,7 +4628,7 @@ test('a question that cannot be noted is still not asked, and Claude is told to 
   await start($ as never, clock)
   const r = await call($ as never, MERGE_Q)
   expect(r).toBe(
-    'Not asked: Dan is asleep (sleep mode), so no question reaches him tonight. It could not be noted for his morning report (sh: notes: Permission denied), so put the question in your final message. Leave whatever needs his answer as it is, say in your final message what is waiting on him, and carry on with work that does not need him.',
+    'Not asked: Dan is asleep (sleep mode), so no question reaches him tonight. It could not be noted for his morning (sh: notes: Permission denied), so put the question in your final message. Leave whatever needs his answer as it is, say in your final message what is waiting on him, and carry on with work that does not need him.',
   )
   expect(w.asked).toEqual([])
 })
@@ -4433,24 +4638,24 @@ test('while asleep no build is not switched by asking Dan (#841)', withDeps, asy
   await start($ as never, clock)
   await command($ as never, 'nobuild')
   const r = await call($ as never, { tool: 'mcp__scope-modes__switch_to_build', change: 'edit app.ts', tool_use_id: 't1' } as never)
-  expect(r).toBe('Dan is asleep (sleep mode), so he was not asked: no build stays on. The request is noted for his morning report.')
+  expect(r).toBe('Dan is asleep (sleep mode), so he was not asked: no build stays on. The request is noted for his morning.')
   expect(w.asked).toEqual([])
   expect(lastModes(w)).toEqual(['ASLEEP', 'NO BUILD'])
   expect(JSON.parse(w.appended[0]?.line as string)).toMatchObject({ kind: 'question', questions: ['Claude wants to edit app.ts. Switch to build?'] })
 })
 
-test('while asleep no PR is left open by asking Dan: the question waits for his morning report (#917, #841)', withDeps, async ($, on) => {
+test('while asleep no PR is left open by asking Dan: the question waits for his morning (#917, #841)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord() }, ask: 'Leave it open' })
   w.o.gh = { ...merged(), others: [openPr(31, 'aaa1111')] }
   await start($ as never, clock)
   const r = await call($ as never, leave(31, { repo: 'o/r' }))
-  expect(r).toBe('Dan is asleep (sleep mode), so he was not asked and nothing was recorded: winding down still waits on PR #31 in o/r. The question is noted for his morning report.')
+  expect(r).toBe('Dan is asleep (sleep mode), so he was not asked and nothing was recorded: winding down still waits on PR #31 in o/r. The question is noted for his morning.')
   expect(w.asked).toEqual([])
   expect(JSON.parse(w.appended[0]?.line as string)).toMatchObject({ kind: 'question', questions: ['Leave PR #31 in o/r open, or merge it? Claude recommends "Leave it open": awaiting Denys\'s review.'] })
 })
 
 // Another mod (the goal tracker, ask before saving) asking the noun whether the Mac is asleep, and
-// noting something for the morning report through it.
+// noting something for the morning through it.
 const asker: { name: string; register: Register } = {
   name: 'goal-tracker',
   register: on => {
@@ -5471,7 +5676,7 @@ test('/wake puts what the overnight check found first, in the reply and the note
   await start($ as never, clock)
   const r = await command($ as never, 'wake')
   // Filed in a repository no note names, so it still needs a look (#3273).
-  expect(r.text).toMatch(/The overnight check found one thing to look at: Issue created overnight: o\/r#9 "Filed overnight" \(in a repository no session worked tonight\)\. Not checked: the installed LESSONS\.md was not checked \(its last change could not be read: the file could not be looked up: there is no such file or folder( \([^)]*\))?\)\. The night's report is at /)
+  expect(r.text).toMatch(/The overnight check found one thing to look at: Issue created overnight: o\/r#9 "Filed overnight" \(in a repository no session worked tonight\)\. Not checked: the installed LESSONS\.md was not checked \(its last change could not be read: the file could not be looked up: there is no such file or folder( \([^)]*\))?\)\./)
   const notes = w.appended.map(a => JSON.parse(a.line) as { kind: string; text: string })
   // Written before the night's end note, so the final render puts them at the top of the report.
   expect(notes.map(n => n.kind)).toEqual(['outward', 'unmeasured', 'checked', 'woke'])
@@ -5721,12 +5926,18 @@ for (const [what, o, plugins] of noWork) {
 // #2897: a worker waiting on a Monitor it started (for CI, for a push) is waiting on its own work,
 // as one waiting on a subagent is. Claude Code lists a Monitor in the stop's background_tasks with the
 // type 'monitor' (the Stop hook's schema in 2.1.325 names 'shell', 'subagent', 'monitor' and
-// 'workflow'), and the job watcher keeps no record of one, so the stop's own list is the reading.
+// 'workflow'). That list also holds a subagent's Monitors, so a Monitor counts only when it is
+// running there and this session's own call recorded its task id.
 const monitorTask = (status: string, id = 'bm1') => ({ id, type: 'monitor', status, description: 'wait for CI on PR 12' })
 const shellTask = { id: 'b9', type: 'shell', status: 'running', description: 'sleep', command: 'sleep 900' }
+// #4580: a Monitor counts only once this session's own call started it, so each test starts its own.
+const startMonitor = ($: $T, id: string, agentId?: string) =>
+  $.tool.call({ tool: 'Monitor', description: 'wait for CI on PR 12', command: 'gh pr checks 12 --watch', timeout_ms: 1800000, tool_use_id: id, ...(agentId ? { agentId } : {}) } as never)
 test('a worker whose only live work is a running Monitor rests at each Stop, never failed by the breaker; a finished one is no work (#2897)', withJobs, async ($, on) => {
   const { w, clock } = world(on, { files: { [CURRENT]: asleepWorker() }, claims: CLAIM_7 })
   await start($ as never, clock)
+  await startMonitor($ as never, 'bm1')
+  await startMonitor($ as never, 'bm2')
   for (let n = 0; n < 5; n++) expect((await stopWith($ as never, [monitorTask('running')])).block).toBeUndefined()
   expect(w.released).toEqual([])
   expect(JSON.parse(w.files[DRIVER] as string)).toMatchObject({ stopped: null, idleBlocks: 0, waitingOn: '1 Monitor', resumeAt: T0 + 10 * MIN })
@@ -5741,10 +5952,98 @@ test('a worker whose only live work is a running Monitor rests at each Stop, nev
   expect(w.released).toEqual([['/repo', '7', 's1', 'failed', BREAKER]])
 })
 
-test('a running Monitor counts with no job watcher loaded, since it is read from the stop itself (#2897)', withDeps, async ($, on) => {
+test('a running Monitor this session started counts with no job watcher loaded (#2897)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { files: { [CURRENT]: asleepWorker() }, claims: CLAIM_7 })
   await start($ as never, clock)
+  await startMonitor($ as never, 'bm1')
   expect((await stopWith($ as never, [monitorTask('running')])).block).toBeUndefined()
+  expect(JSON.parse(w.files[DRIVER] as string)).toMatchObject({ waitingOn: '1 Monitor' })
+})
+
+// #4580: the stop's background_tasks is the whole session's work in flight, its subagents' Monitors
+// included, so a Monitor counts only once this session's own call started it.
+const RESTED = /rested while its own background work ran/
+test("a Monitor this session started counts while Claude Code lists it as running, and wakes the session to check on it (#4580)", withJobs, async ($, on) => {
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepWorker() }, claims: CLAIM_7 })
+  await start($ as never, clock)
+  await startMonitor($ as never, 'bm1')
+  expect((await stopWith($ as never, [monitorTask('running', 'bm1')])).block).toBeUndefined()
+  expect(JSON.parse(w.files[DRIVER] as string)).toMatchObject({ waitingOn: '1 Monitor', resumeAt: T0 + 10 * MIN })
+  await clock.advance(10 * MIN)
+  expect(w.prompts.filter(p => RESTED.test(p))).toEqual(['Sleep mode: this session rested while its own background work ran (1 Monitor), and nothing has reported back yet. Check on that work before redoing anything, then carry on with the overnight work.'])
+})
+
+test("a subagent's Monitor listed as running is not the session's own work, so the session neither rests on it nor is woken for it (#4580)", withJobs, async ($, on) => {
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepWorker() }, claims: CLAIM_7 })
+  await start($ as never, clock)
+  await startMonitor($ as never, 'bm2', 'a1')
+  expect((await stopWith($ as never, [monitorTask('running', 'bm2')])).block).toBeDefined()
+  expect(JSON.parse(w.files[DRIVER] as string)).toMatchObject({ waitingOn: null, resumeAt: null })
+  await clock.advance(15 * MIN)
+  expect(w.prompts.filter(p => RESTED.test(p))).toEqual([])
+})
+
+test("a Monitor this session started that has finished wakes nothing, though a Monitor it never started is still listed as running (#4580)", withJobs, async ($, on) => {
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepWorker() }, claims: CLAIM_7 })
+  await start($ as never, clock)
+  await startMonitor($ as never, 'bm1')
+  expect((await stopWith($ as never, [monitorTask('completed', 'bm1'), monitorTask('running', 'bx9')])).block).toBeDefined()
+  expect(JSON.parse(w.files[DRIVER] as string)).toMatchObject({ waitingOn: null, resumeAt: null })
+  await clock.advance(15 * MIN)
+  expect(w.prompts.filter(p => RESTED.test(p))).toEqual([])
+})
+
+// Recording a Monitor as the session's own can fail. The Monitor runs whatever happens, so the call's
+// result reaches the session as Claude Code gave it; the failure is logged, and a sleeping session then
+// does not rest on that Monitor, so the breaker judges it as it judges an idle one.
+const MONITOR_STARTED_TEXT = 'Monitor started (task bm1, expires in 30m unless the source ends first)'
+const NOT_RECORDED = /^scope-modes: Monitor bm1 could not be recorded as this session's own, so a sleeping session will not rest on it: /
+test("a record of the session's Monitors that cannot be read leaves the Monitor's result as it was, logs it, and counts that Monitor as no work (#4580)", withJobs, async ($, on) => {
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepWorker() }, claims: CLAIM_7 })
+  on('state.get', async ($, e, next) => ((e as { key?: string }).key === 'ownMonitors' ? ({ deny: 'state store unavailable' } as never) : next(e)))
+  await start($ as never, clock)
+  expect(((await startMonitor($ as never, 'bm1')) as { text?: string }).text).toBe(MONITOR_STARTED_TEXT)
+  expect(w.logs.filter(l => NOT_RECORDED.test(l)).length).toBe(1)
+  expect((await stopWith($ as never, [monitorTask('running', 'bm1')])).block).toBeDefined()
+  expect(JSON.parse(w.files[DRIVER] as string)).toMatchObject({ waitingOn: null })
+})
+
+test("a Monitor result that names no task records nothing, logs it, and leaves the result as it was (#4580)", withJobs, async ($, on) => {
+  const s = stateWrites(on)
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepWorker() }, claims: CLAIM_7, monitorNoTask: ['bm1'] })
+  await start($ as never, clock)
+  expect(((await startMonitor($ as never, 'bm1')) as { text?: string }).text).toBe('Monitor started')
+  expect(s.writes.filter(x => x.key === 'ownMonitors')).toEqual([])
+  expect(w.logs.filter(l => l === "scope-modes: a Monitor call's result named no task, so a sleeping session will not rest on it").length).toBe(1)
+})
+
+test("a record of the session's Monitors that cannot be written leaves the Monitor's result as it was, logs it, and counts that Monitor as no work (#4580)", withJobs, async ($, on) => {
+  const s = stateWrites(on)
+  s.refusing = ['ownMonitors']
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepWorker() }, claims: CLAIM_7 })
+  await start($ as never, clock)
+  expect(((await startMonitor($ as never, 'bm1')) as { text?: string }).text).toBe(MONITOR_STARTED_TEXT)
+  expect(w.logs.filter(l => NOT_RECORDED.test(l)).length).toBe(1)
+  expect((await stopWith($ as never, [monitorTask('running', 'bm1')])).block).toBeDefined()
+  expect(JSON.parse(w.files[DRIVER] as string)).toMatchObject({ waitingOn: null })
+})
+
+test('two Monitors started at once are both recorded, the write that lost the race tried again (#4580)', withJobs, async ($, on) => {
+  const s = stateWrites(on)
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepWorker() }, claims: CLAIM_7 })
+  await start($ as never, clock)
+  await Promise.all([startMonitor($ as never, 'bm1'), startMonitor($ as never, 'bm2')])
+  // Three writes reach the store: each start's, and the loser's again on the version it lost to.
+  expect(s.writes.filter(x => x.key === 'ownMonitors').length).toBe(3)
+  expect((await stopWith($ as never, [monitorTask('running', 'bm1'), monitorTask('running', 'bm2')])).block).toBeUndefined()
+  expect(JSON.parse(w.files[DRIVER] as string)).toMatchObject({ waitingOn: '2 Monitors' })
+})
+
+test("the session's own Monitors are read from $.state, so a reload of the mod still rests on one it started (#4580)", withJobs, async ($, on) => {
+  reloadedWith(on, { ownMonitors: ['bm1'] })
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepWorker() }, claims: CLAIM_7 })
+  await start($ as never, clock)
+  expect((await stopWith($ as never, [monitorTask('running', 'bm1')])).block).toBeUndefined()
   expect(JSON.parse(w.files[DRIVER] as string)).toMatchObject({ waitingOn: '1 Monitor' })
 })
 
@@ -6945,16 +7244,16 @@ test('a cleanup branch is asked about only while winding down, and only for work
   expect(w.asked).toEqual([])
 })
 
-test('while Dan is asleep neither branch question is asked: each is noted for his morning report and nothing is recorded (#1051, #1074)', withDeps, async ($, on) => {
+test('while Dan is asleep neither branch question is asked: each is noted for his morning and nothing is recorded (#1051, #1074)', withDeps, async ($, on) => {
   const { w, clock } = world(on, onMainDirty({ ask: 'Open it' }))
   await startWrote($ as never, clock)
   await command($ as never, 'winddown')
   w.files[CURRENT] = asleepRecord()
   expect(await call($ as never, cleanupAsk('chore/readings'))).toBe(
-    'Dan is asleep (sleep mode), so he was not asked and nothing was recorded: winding down still refuses the branch chore/readings. The question is noted for his morning report.',
+    'Dan is asleep (sleep mode), so he was not asked and nothing was recorded: winding down still refuses the branch chore/readings. The question is noted for his morning.',
   )
   expect(await call($ as never, { tool: 'mcp__scope-modes__leave_branch', branch: 'main', recommend: 'Leave it as it is', reason: 'the reading is a job of its own', tool_use_id: 'b1' } as never)).toBe(
-    'Dan is asleep (sleep mode), so he was not asked and nothing was recorded: winding down still waits on the branch main. The question is noted for his morning report.',
+    'Dan is asleep (sleep mode), so he was not asked and nothing was recorded: winding down still waits on the branch main. The question is noted for his morning.',
   )
   expect(w.asked).toEqual([])
   expect(w.appended.map(a => JSON.parse(a.line) as { kind: string; questions: string[] })).toMatchObject([
@@ -7925,7 +8224,8 @@ test('/sleep pins the reminder, saying waking is the whole step, and notes the n
   await start($ as never, clock)
   const r = await command($ as never, 'sleep')
   // The card says it, so the reply does not again (L605).
-  expect(r.text).toMatch(/^Sleep mode is on until .* The night's report is at [^.]+\.md\.$/)
+  expect(r.text).toMatch(/^Sleep mode is on until /)
+  expect(r.text).not.toMatch(/report is at/)
   expect(stepsCalls(w)[0]).toBe(`add ${JSON.stringify({ heading: 'The morning after sleep mode', step: { ...NIGHT_STEP } })}`)
   expect(reviewsOf(w)).toEqual([{ generation: `${T0}-s1`, night: '1969-12-31' }])
   // Its own minute pins nothing more.
@@ -8209,6 +8509,21 @@ test('a summary only morning interrupted asks nothing again, since it had no pic
   await turnStart($, 'm1', morningOf(w)[0])
   await turnEnd($, 'm1', 'interrupted')
   expect(ctxOf(await say($ as never, 'morning'))).not.toMatch(/morning pickers came back unanswered/)
+})
+
+test("a picker the night's report led to, left unanswered, is put to Dan again though the morning had none of its own (#4613)", withSteps, async ($, on) => {
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1'] }) }, issueAnswers: { 'Look into the session that went quiet?': '__dismissed' } })
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  await turnStart($, 'm1', morningOf(w)[0])
+  await call($ as never, readCall(NIGHT_REPORT, 'r1'))
+  await readResult($ as never, 'r1')
+  await call($ as never, picker('Look into the session that went quiet?', 'q1')).catch(() => 'dismissed')
+  await turnEnd($, 'm1')
+  const again = ctxOf(await say($ as never, 'morning'))
+  expect(again).toMatch(/Some of this session's morning pickers came back unanswered/)
+  expect(again).not.toContain(REPORT_UNREAD)
 })
 
 test('a morning whose pickers were all answered adds nothing to his next message (#1285 lessons review)', withSteps, async ($, on) => {

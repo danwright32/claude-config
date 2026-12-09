@@ -76,6 +76,8 @@ import {
   mentionedModHookFiles,
   namesInPieces,
   pacer,
+  readEach,
+  readWith,
   leavesGitAlone,
   gitMove,
   runsBehind,
@@ -214,7 +216,7 @@ import { toolArgs } from './mod-kit/toolargs.ts'
 import { patchedPaths, readPatch } from './mod-kit/patch.ts'
 import { freshTemp, leadingVariable } from './mod-kit/scriptvars.ts'
 import { guardAsks } from './mod-kit/designquestions.ts'
-import { askFault } from './mod-kit/shown.ts'
+import { askFault, drawnQuestion } from './mod-kit/shown.ts'
 
 // Design round guard (claude-config#978). Dan, 2026-10-08: "claude should never design something
 // without my input. If we can make this something that can't be ignored rather than just a memory,
@@ -512,11 +514,19 @@ const throwaway = (path: string | undefined, at: Where): boolean => path !== und
 
 // #2948: the pause a long reading takes between pieces (rules.ts namesInPieces, pacer): a call to the
 // engine's clock, which crosses to the engine and back, so the hooks worker answers its heartbeat
-// meanwhile. Measured 2026-11-15 on Claude Code 2.1.325: 7 s of reading paced by it missed no
-// heartbeat, and the same 7 s in one stretch lost the worker (tests/test-large-git-apply-engine.sh).
+// meanwhile. A reading paced by it outlasts the heartbeat window (5 s on Claude Code 2.1.337, 20 s on
+// 2.1.339) with no miss, where one stretch past the window loses the worker
+// (tests/test-large-git-apply-engine.sh measures both).
 const pauseTurn = ($: EngineInterface) => async (): Promise<void> => {
   await $.clock.now()
 }
+
+// A mod's files read as the rules read them, a file at a time with that pause after each one read
+// (rules.ts readEach). Asked before every rule that reads a whole mod in one go, so the rule finds
+// each reading kept and no stretch of plain code holds more than one file's reading (#4591): the
+// rules' own reading of 28 hook files, 765 KB, held the hooks worker 3.5 to 4 seconds on a busy
+// Mac and past its heartbeat on a busier one. A pause that fails fails the reading.
+const readAhead = ($: EngineInterface, files: readonly ModFile[]): Promise<void> => readEach(files, pauseTurn($))
 
 // A name a program or a command only mentions, as a guess at a file it writes, placed in `folder`
 // (#1151); only the word where that folder is unknown. Undefined for a design round's working file
@@ -1952,6 +1962,57 @@ const putBackOrOurs = async ($: EngineInterface, path: string, tree: string, fro
   return 'text' in ours ? { text: back.text, ours: ours.text } : back
 }
 
+// The line git opens a conflict with in a file a merge could not settle. A file whose text holds
+// none is never asked about below, so an edit beside no conflict costs no git call, and a file
+// already resolved on disk but not yet staged is read as it stands, never as the side it replaced.
+const CONFLICT_OPENS = /^<{7} /m
+
+// #3920: this branch's side of the files a merge left in conflict in the checkout `tree`, for an
+// Edit, MultiEdit or Write that resolves one, as #2704 reads it for a checkout (putBack ':2', whose
+// being there is what says the file is unmerged). Such a file on disk is the conflict as git wrote
+// it, which no reader follows, so a mod holding one cannot be read whole and every edit in it would
+// be held, a resolution that draws nothing new among them. `of` gives the side of the file at a
+// path, each asked of git once; `beside` gives a mod's hook files (in `dir`) with each one holding
+// a conflict read from that side, and as it stands where the side cannot be read. Nothing is read
+// during a rebase, where git's stage 2 holds the branch rebased onto and this branch's work is the
+// other side, nor where git cannot say whether one is under way. `whys` names every read that
+// failed, for the refusal to say (conflictUnread).
+type OursSide = { of: (path: string) => Promise<string | undefined>; beside: (dir: string, files: readonly ModFile[]) => Promise<ModFile[]>; whys: string[] }
+const oursSide = ($: EngineInterface, tree: string): OursSide => {
+  const whys: string[] = []
+  const read = new Map<string, Promise<string | undefined>>()
+  let rebasing: Promise<string | undefined> | undefined
+  const rebase = async (): Promise<string | undefined> => {
+    const r = await askGit($, tree, ['rev-parse', '--verify', '--quiet', 'REBASE_HEAD^{commit}'])
+    if ('out' in r) return "a rebase is under way, and in a rebase the side git keeps as this branch's is the branch being rebased onto"
+    // rev-parse --verify --quiet says nothing and exits 1 where no rebase has stopped here.
+    return r.code === 1 ? undefined : `whether a rebase is under way could not be read: ${r.why}`
+  }
+  const ask = async (path: string): Promise<string | undefined> => {
+    const stopped = await (rebasing ??= rebase())
+    const side = stopped === undefined ? await putBack($, path, tree, ':2') : { why: stopped }
+    if ('text' in side) return side.text
+    if (!whys.includes(side.why)) whys.push(side.why)
+    return undefined
+  }
+  const of = (path: string): Promise<string | undefined> => {
+    const known = read.get(path) ?? ask(path)
+    read.set(path, known)
+    return known
+  }
+  const beside = async (dir: string, files: readonly ModFile[]): Promise<ModFile[]> => {
+    const out: ModFile[] = []
+    for (const f of files) out.push(CONFLICT_OPENS.test(f.text) ? { name: f.name, text: (await of(`${dir}/${f.name}`)) ?? f.text } : f)
+    return out
+  }
+  return { of, beside, whys }
+}
+
+// What a refusal says of an Edit, MultiEdit or Write of `file` judged with a conflict standing in
+// it or in a hook file beside it, because this branch's side could not be read, and why.
+const conflictUnread = (file: string, whys: readonly string[]): string =>
+  `A merge left conflict markers in or beside ${file}, and the design round guard could not read this branch's side of every such file (${whys.join('; ')}), so it judged the edit against the text as it stands, conflict markers included, rather than against this branch's side.`
+
 // #1933: which of the files at `paths` in the checkout `tree` git has never tracked, by its own index
 // (`git ls-files`, which names a tracked file, a staged one included, and prints nothing for any
 // other). Matched literally, so a name holding a pattern's characters is no pattern, and in any case,
@@ -2114,8 +2175,12 @@ const exactRestore = async ($: EngineInterface, asks: SecondAsk, t: { path: stri
 // answer for the call). Undefined for anything else (a shell write, a new file, a file that cannot be
 // read, a call naming more than one file), which is never judged by its lines and is asked about. A
 // file that is no ordinary file (/dev/stdin, a fifo, a link to a device) is never opened (#1814) and
-// is `unreadable`, with why, for the refusal to say.
-type Change = { before: string; after: string } | { unread: string } | { unreadable: string } | undefined
+// is `unreadable`, with why, for the refusal to say. An Edit, MultiEdit or Write of a file a merge
+// left in conflict is judged from this branch's side of it to the text the call leaves (#3920),
+// so a resolution showing what this branch has not is still asked about: `side` is the reader of
+// that side, and `ours` says the file's own was read, without which it is judged against the
+// conflict as it stands.
+type Change = { before: string; after: string; side?: OursSide; ours?: boolean } | { unread: string } | { unreadable: string } | undefined
 const changeOf = async ($: EngineInterface, t: Target & { path: string }, tree: string, tool: string, input: Record<string, unknown>, notAlone: string | undefined): Promise<Change> => {
   if (!judgedByText(t.path) || (tool === 'Bash' ? t.from === undefined : pathsOf(input).length !== 1)) return undefined
   let before: string
@@ -2129,7 +2194,11 @@ const changeOf = async ($: EngineInterface, t: Target & { path: string }, tree: 
   }
   if (t.from === undefined) {
     const after = editedText(before, tool, input)
-    return after === undefined ? undefined : { before, after }
+    if (after === undefined) return undefined
+    if (!CONFLICT_OPENS.test(before)) return { before, after }
+    const side = oursSide($, tree)
+    const ours = await side.of(t.path)
+    return { before: ours ?? before, after, side, ours: ours !== undefined }
   }
   if (notAlone !== undefined) return { unread: notAlone }
   // A file a merge left unmerged is judged against this branch's side of it (#2704), never the disk.
@@ -2150,13 +2219,15 @@ const changeOf = async ($: EngineInterface, t: Target & { path: string }, tree: 
 // where the guard's own reading finds the change touches only logic (rules.ts logicOnlyChange), and
 // `read.logic` set says that reading is what let it pass, so the caller records the pass and Dan is
 // never asked. A caller handing none (afterShell) is unchanged.
-const nothingShown = async ($: EngineInterface, path: string, tree: string, before: string, after: string, read?: { logic?: boolean }): Promise<boolean> => {
+// A caller handing `side` (an edit of a file a merge left in conflict, judged from this branch's
+// side) has the mod's other hook files in conflict read from that side too.
+const nothingShown = async ($: EngineInterface, path: string, tree: string, before: string, after: string, read?: { logic?: boolean }, side?: OursSide): Promise<boolean> => {
   // Only a real Claude Code mod's folder, whose plugin.json says so; one that cannot be read is asked.
   const modHook = isModHook(relTo(path, tree)) && (await $.fs.exists(modManifestOf(path)).catch(() => false))
   const name = path.slice(path.lastIndexOf('/') + 1)
   let files: ModFile[] | null | undefined
   const modFiles = async (): Promise<ModFile[] | null> => {
-    if (files === undefined) files = await hookFilesBeside($, path)
+    if (files === undefined) files = await hookFilesBeside($, path, side)
     return files
   }
   // The logic reading (#2294) judges only the whole change, never a run at a time: its whole file
@@ -2172,7 +2243,9 @@ const nothingShown = async ($: EngineInterface, path: string, tree: string, befo
     }
     if (modHookLogicOnly(b, a) || commentOnlyChange(b, a, true)) return false
     const others = await modFiles()
-    return !others || !modHookDrawingUntouched(others, name, b, a)
+    if (!others) return true
+    await readAhead($, readWith(others, name, b, a))
+    return !modHookDrawingUntouched(others, name, b, a)
   }
   if (before === after || !(await shows(before, after, true))) return true
   const runs = changedRuns(before, after)
@@ -2182,15 +2255,16 @@ const nothingShown = async ($: EngineInterface, path: string, tree: string, befo
 }
 
 // The mod's other hook files beside the hook file `path`, each by name and text, or null where the
-// folder cannot be listed or one of them read.
-const hookFilesBeside = async ($: EngineInterface, path: string): Promise<ModFile[] | null> => {
+// folder cannot be listed or one of them read. With `side`, each one a merge left in conflict is
+// read from this branch's side of it (oursSide).
+const hookFilesBeside = async ($: EngineInterface, path: string, side?: OursSide): Promise<ModFile[] | null> => {
   const dir = path.slice(0, path.lastIndexOf('/'))
   const name = path.slice(dir.length + 1)
   try {
     const read: ModFile[] = []
     for (const e of await $.fs.list(dir))
       if (e.kind === 'file' && e.name !== name && /\.(ts|tsx|mts|cts|jsx)$/i.test(e.name) && !/\.d\.[mc]?ts$/i.test(e.name)) read.push({ name: e.name, text: String(await $.fs.read(`${dir}/${e.name}`)) })
-    return read
+    return side ? await side.beside(dir, read) : read
   } catch {
     return null
   }
@@ -2200,10 +2274,13 @@ const hookFilesBeside = async ($: EngineInterface, path: string): Promise<ModFil
 // hook file (#2845, rules.ts messageWords), which the automatic pass's record names; empty where the
 // mod's hook files or its messages cannot be read; undefined where no message's words change, or the
 // file is no real mod's hook file.
-const modWords = async ($: EngineInterface, path: string, tree: string, before: string, after: string): Promise<string | undefined> => {
+const modWords = async ($: EngineInterface, path: string, tree: string, before: string, after: string, side?: OursSide): Promise<string | undefined> => {
   if (!isModHook(relTo(path, tree)) || !(await $.fs.exists(modManifestOf(path)).catch(() => false))) return undefined
-  const others = await hookFilesBeside($, path)
-  return others ? messageWords(others, path.slice(path.lastIndexOf('/') + 1), before, after) : ''
+  const others = await hookFilesBeside($, path, side)
+  if (!others) return ''
+  const name = path.slice(path.lastIndexOf('/') + 1)
+  await readAhead($, readWith(others, name, before, after))
+  return messageWords(others, name, before, after)
 }
 
 // Whether a call's change to a mod's plain TypeScript hook file (rules.ts isModHookTs) changes what the
@@ -2219,7 +2296,11 @@ const modWords = async ($: EngineInterface, path: string, tree: string, before: 
 // it runs (an edit that would not apply, a call naming several files) is held where the file draws
 // now and passes where it does not; an Edit or MultiEdit so held that would not
 // apply at all is then told so instead (judged, #1954). A change to its comments alone passes (rules.ts commentOnlyChange,
-// #1341).
+// #1341). An Edit, MultiEdit or Write of a file a merge left in conflict is judged from this branch's
+// side of it to the text the call leaves, beside the mod's other hook files in conflict read from
+// that side too (#3920, oursSide), so a resolution drawing what this branch does not is still held;
+// with the file's own side not to be read it is judged as it stands, and `unmerged` is given every
+// read that failed, for a hold to say.
 const drawingChange = async (
   $: EngineInterface,
   t: Target & { path: string },
@@ -2229,11 +2310,12 @@ const drawingChange = async (
   notAlone: string | undefined,
   watch: Watched[],
   beyondOf: (dir: string) => Promise<ModFile[] | null>,
+  unmerged: string[],
 ): Promise<'held' | 'pass' | { unread: string } | { words: string }> => {
   if (!(await $.fs.exists(modManifestOf(t.path)).catch(() => false))) return 'pass'
   const dir = t.path.slice(0, t.path.lastIndexOf('/'))
   const name = t.path.slice(dir.length + 1)
-  const files: ModFile[] = []
+  let files: ModFile[] = []
   try {
     for (const e of await $.fs.list(dir))
       if (e.kind === 'file' && /\.(ts|tsx|mts|cts|jsx)$/i.test(e.name) && !/\.d\.[mc]?ts$/i.test(e.name)) files.push({ name: e.name, text: String(await $.fs.read(`${dir}/${e.name}`)) })
@@ -2242,6 +2324,7 @@ const drawingChange = async (
   }
   // What modHookTsChange answers, the folders inside the hooks folder read only where it needs them (#3027).
   const changeOf = async (before: string | undefined, after: string | undefined): Promise<HookChange | undefined> => {
+    await readAhead($, readWith(files, name, before, after))
     const first = modHookTsChangeUnread(files, name, before, after)
     return first === BEYOND_UNREAD ? modHookTsChange(files, name, before, after, await beyondOf(dir)) : first
   }
@@ -2255,7 +2338,19 @@ const drawingChange = async (
     // A file a merge left unmerged is judged against this branch's side of it (#2704), never the
     // conflict on disk, which is no TypeScript and draws nothing.
     if (back.ours !== undefined) now = back.ours
-  } else if (tool !== 'Bash' && pathsOf(input).length === 1) after = tool === 'Write' ? editedText('', tool, input) : now === undefined ? undefined : editedText(now, tool, input)
+  } else if (tool !== 'Bash' && pathsOf(input).length === 1) {
+    // The call edits the file as it stands on disk, whatever it is then judged against.
+    after = tool === 'Write' ? editedText('', tool, input) : now === undefined ? undefined : editedText(now, tool, input)
+    if (now !== undefined && CONFLICT_OPENS.test(now)) {
+      const side = oursSide($, tree)
+      const ours = await side.of(t.path)
+      if (ours !== undefined) {
+        now = ours
+        files = await side.beside(dir, files.map(f => (f.name === name ? { name, text: ours } : f)))
+      }
+      unmerged.push(...side.whys)
+    }
+  }
   if (after === undefined) {
     // Held where the file draws now. One that only sends a message passes (#2845), unrecorded: what
     // the call would change in it cannot be read, so no words can be named.
@@ -2266,6 +2361,7 @@ const drawingChange = async (
     // A shell write is judged once it ran, against the folders inside the hooks folder as they stood
     // before it, so they are read now, whatever the judgement after needs.
     const beyond = await beyondOf(dir)
+    await readAhead($, [...files, { name, text: now ?? '' }])
     // A file whose drawing cannot be read now could not be judged after either: held, unless its
     // mod draws nothing (#3017), when what the command leaves is judged as an edit there would be.
     if (drawnParts(files, name) === null && !drawsNothing(files, name, now, now, beyond)) return 'held'
@@ -2284,6 +2380,7 @@ const drawingChange = async (
     const nowOpen = bracketsOpen(now)
     if (!nowOpen) midEdits.delete(t.path)
     if (bracketsOpen(after)) {
+      if (!nowOpen) await readAhead($, files)
       if (!nowOpen && drawnParts(files, name) !== null) {
         if (midEdits.size >= MID_EDITS_MAX) midEdits.delete(midEdits.keys().next().value as string)
         midEdits.set(t.path, now)
@@ -2837,15 +2934,16 @@ const judged = async ($: EngineInterface, asks: SecondAsk, tool: string, input: 
     // it (movedTargets), so its lines are measured as a restore's are, whatever else the line runs.
     const measured = t.moved ? undefined : (notFirst ?? undefined)
     if (modTs) {
-      const drawn = await drawingChange($, { ...t, path: t.path }, tree, tool, input, measured, watch, beyondOf)
+      const unmerged: string[] = []
+      const drawn = await drawingChange($, { ...t, path: t.path }, tree, tool, input, measured, watch, beyondOf, unmerged)
       if (drawn === 'pass') continue
       if (drawn !== 'held' && 'words' in drawn) {
         wordedIn.set(t.path, { tree, words: drawn.words })
         continue
       }
-      if (drawn !== 'held') {
+      if (drawn !== 'held' || unmerged.length) {
         const notes = unreadIn.get(tree) ?? []
-        const said = unreadPutBack(relTo(t.path, tree), drawn.unread)
+        const said = drawn !== 'held' ? unreadPutBack(relTo(t.path, tree), drawn.unread) : conflictUnread(relTo(t.path, tree), unmerged)
         if (!notes.includes(said)) notes.push(said)
         unreadIn.set(tree, notes)
       }
@@ -2871,12 +2969,12 @@ const judged = async ($: EngineInterface, asks: SecondAsk, tool: string, input: 
       const notes = unreadIn.get(tree) ?? []
       if (!notes.includes(said)) notes.push(said)
       unreadIn.set(tree, notes)
-    } else if (change && (await nothingShown($, t.path, tree, change.before, change.after, (read = {})))) {
+    } else if (change && (await nothingShown($, t.path, tree, change.before, change.after, (read = {}), change.ours ? change.side : undefined))) {
       // Let through by the guard's own reading that only logic changed (#2294): held like any other
       // file below, and passed unasked, recorded, only where every file the call waits on is one.
       // A mod's hook file passed with a message's words changed is recorded naming them (#2845).
       if (!read.logic) {
-        const words = await modWords($, t.path, tree, change.before, change.after)
+        const words = await modWords($, t.path, tree, change.before, change.after, change.ours ? change.side : undefined)
         if (words !== undefined) wordedIn.set(t.path, { tree, words })
         continue
       }
@@ -2914,6 +3012,14 @@ const judged = async ($: EngineInterface, asks: SecondAsk, tool: string, input: 
       // A file a script file's own code writes (#2847), said the same way, naming where it was read.
       const notes = unreadIn.get(tree) ?? []
       const said = scriptNamesFile(t.inScript, relTo(t.path, tree))
+      if (!notes.includes(said)) notes.push(said)
+      unreadIn.set(tree, notes)
+    }
+    // An edit of a file in conflict held with a side of the merge unread says so. Never one the
+    // logic reading let through: a note here would hold a call that goes ahead unasked.
+    if (change && 'side' in change && change.side?.whys.length && !logicOnly.has(t.path)) {
+      const notes = unreadIn.get(tree) ?? []
+      const said = conflictUnread(relTo(t.path, tree), change.side.whys)
       if (!notes.includes(said)) notes.push(said)
       unreadIn.set(tree, notes)
     }
@@ -3132,6 +3238,7 @@ const afterShell = async (
     }
     // A TSX or JSX hook file by the rule its Edit is judged by (#1576); one made or taken away is a change.
     if (!w.tsx) {
+      await readAhead($, readWith(w.files, w.name, w.before, after))
       const change = modHookTsChange(w.files, w.name, w.before, after, w.beyond ?? null)
       if (change) changed.push({ w, after, ...('words' in change ? { words: change.words } : {}) })
       continue
@@ -3513,9 +3620,13 @@ export const register: Register = on => {
     // holding what he cannot see, markup a surface hides, or more than the dialog shows whole is
     // refused before he is asked, and nothing is recorded. `yours` says which part of the question
     // the session wrote and can reword.
-    const asked = async (question: string, options: { label: string; description: string }[], yours: string): Promise<{ r: Awaited<ReturnType<typeof next>>; chosen?: string; none?: string }> => {
+    const asked = async (worded: string, options: { label: string; description: string }[], yours: string, names: readonly string[] = []): Promise<{ r: Awaited<ReturnType<typeof next>>; chosen?: string; none?: string }> => {
+      // Asked as labeled lines where a part of it was set in columns (#4512), which is the text
+      // the check below judges and the one his answer comes back under. `names` are the files the
+      // question shows, kept exactly as they are, so a run of spaces in one is never closed up.
+      const question = drawnQuestion(worded, names)
       const sent = { ...e, questions: [{ question, header: HEADER, options, multiSelect: false }] } as typeof e
-      const unread = askFault(sent as unknown as Record<string, unknown>)
+      const unread = askFault(sent as unknown as Record<string, unknown>, names)
       if (unread !== undefined)
         return {
           r: { deny: `${unread.what} would not reach Dan as written: ${unread.fault}. He decides on the words he can read whole, so nothing was asked and nothing is recorded. ${yours} Then ask again, with the same metadata.` } as Awaited<ReturnType<typeof next>>,
@@ -3633,7 +3744,7 @@ export const register: Register = on => {
         }
         const s = listed(open.map(x => x.label))
         const options = skipOptions(open)
-        const { r, chosen, none } = await asked(skipQuestion(onScreen, waiting.files, open), options, SKIP_YOURS)
+        const { r, chosen, none } = await asked(skipQuestion(onScreen, waiting.files, open), options, SKIP_YOURS, waiting.files)
         if (chosen === undefined) return none ? say(r, none) : r
         // The call stays waiting until his Skip them is recorded, so an answer in his own words, a
         // Run /design-rounds he changes his mind on, or a record that failed can be asked about again

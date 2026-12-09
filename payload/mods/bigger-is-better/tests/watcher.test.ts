@@ -1,6 +1,7 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { SMALL_EDIT_TEST_BAR, STORE_VERSIONS_SINCE, tidy } from '../hooks/passes.ts'
+import { SMALL_EDIT_TEST_BAR, tidy } from '../hooks/passes.ts'
+import { STORE_VERSIONS_SINCE } from '../hooks/versions.ts'
 import { MERGE_ASK_AGAIN_MS, behind, pathsOf } from '../hooks/watcher.ts'
 import { TWO } from './fixtures.ts'
 import { APP, KIT, OLD_RELEASE, T0, answered, onBranch, start, treeWorld, type R, type T$, type TW } from './world.ts'

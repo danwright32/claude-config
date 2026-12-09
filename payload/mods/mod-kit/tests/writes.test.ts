@@ -677,6 +677,23 @@ describe('writes: a script run from a file, with the arguments it is handed (#15
     expect(runs('bash ./tools/fix.sh src/app.css').map(r => [r.what, r.args.map(a => a.path)])).toEqual([['a bash script file', [`${CWD}/src/app.css`]]])
     expect(runs('node build.mjs --out=dist/site.css').map(r => r.args)).toEqual([[{ word: 'dist/site.css', path: `${CWD}/dist/site.css` }]])
   })
+  // #3621: the word zsh's --emulate takes (`sh`) was given as a zsh script file the command runs,
+  // handed the -c text as its argument, so a guard worded its hold about a file that did not exist.
+  test("the shell zsh is told to emulate is no script file it runs: the text after -c is what runs", () => {
+    const named = (command: string) => runs(command).map(r => [r.what, r.script])
+    for (const before of ['--emulate sh', '-f --emulate sh']) {
+      expect(named(`zsh ${before} -c 'cat notes.md'`)).toEqual([])
+      expect(named(`zsh ${before} -c 'cat $(ls)'`)).toEqual([])
+      expect(paths(`zsh ${before} -c 'echo x > out.txt'`)).toEqual([`${CWD}/out.txt`])
+      expect(named(`zsh ${before} ./tools/fix.sh src/app.css`)).toEqual([['a zsh script file', './tools/fix.sh']])
+    }
+    // The controls: without the option, and with an option that takes nothing.
+    for (const before of ['', '-f', '--no-rcs']) {
+      expect(named(`zsh ${before} -c 'cat notes.md'`)).toEqual([])
+      expect(paths(`zsh ${before} -c 'echo x > out.txt'`)).toEqual([`${CWD}/out.txt`])
+      expect(named(`zsh ${before} ./tools/fix.sh src/app.css`)).toEqual([['a zsh script file', './tools/fix.sh']])
+    }
+  })
   test('a script file run directly, by a path or a script name, is one too', () => {
     expect(runs('./tools/fix app/page.tsx').map(r => [r.what, r.script, r.args.map(a => a.word)])).toEqual([['a script file run directly', './tools/fix', ['app/page.tsx']]])
     expect(runs('make-settled.py settled.json docs/design/x.html').map(r => r.args.map(a => a.word))).toEqual([['settled.json', 'docs/design/x.html']])
@@ -1788,6 +1805,48 @@ describe('writes: changes that put no content in, carried over from the collisio
   })
 })
 
+// #4014: a run a find -exec starts is handed each thing find finds, which the reader writes as the
+// folder find starts from. That word is marked `found`, so a guard can tell it from a word the run
+// was handed by name: noted as a file a session edited, it would put a whole checkout on that
+// session's record.
+describe('writes: the folder find starts from, handed to a run where {} stood, is marked found (#4014)', () => {
+  const args = (command: string) => (read(command).runs ?? []).map(r => r.args)
+  test('a script file run through find -exec is handed the folder find starts from, marked found', () => {
+    expect(args(`find . -name '*.md' -exec bash tools/x.sh {} \\;`)).toEqual([[{ word: '.', path: CWD, found: true }]])
+    expect(args(`find -name '*.md' -exec bash tools/x.sh {} \\;`)).toEqual([[{ word: '.', path: CWD, found: true }]])
+    expect(args('find docs/ -exec ./tools/x.sh {} +')).toEqual([[{ word: 'docs/', path: `${CWD}/docs`, found: true }]])
+    expect(args(`find . -name '*.md' -execdir bash ${CWD}/tools/x.sh {} \\;`)).toEqual([[{ word: '.', path: CWD, found: true }]])
+    expect(args('cd docs && find . -exec bash ../tools/x.sh {} \\;')).toEqual([[{ word: '.', path: `${CWD}/docs`, found: true }]])
+  })
+  test('each folder find starts from is a run of its own, each marked', () => {
+    expect(args('find docs notes.md -type f -exec bash tools/x.sh {} +')).toEqual([[{ word: 'docs', path: `${CWD}/docs`, found: true }], [{ word: 'notes.md', path: `${CWD}/notes.md`, found: true }]])
+  })
+  test('a module, a tool and a program the reader does not know are handed it the same way', () => {
+    expect(args(`find . -name '*.py' -exec python3 -m black {} +`)).toEqual([[{ word: '.', path: CWD, found: true }]])
+    expect(args(`find . -name '*.md' -exec npx prettier --write {} \\;`)).toEqual([[{ word: '.', path: CWD, found: true }]])
+    expect(args('find src -exec prettier --write {} \\;')).toEqual([[{ word: 'src', path: `${CWD}/src`, found: true }]])
+  })
+  test('where {} is the value of an option, the value is marked', () => {
+    expect(args(`find . -name '*.md' -exec bash tools/x.sh --file={} \\;`)).toEqual([[{ word: '.', path: CWD, found: true }]])
+  })
+  test('a folder find starts from that a variable of the command names is marked too', () => {
+    expect(args('D=docs; find "$D" -exec bash tools/x.sh {} \\;')).toEqual([[{ word: '$D', path: `${CWD}/docs`, found: true }]])
+  })
+  test('a word the command names itself beside {} is not marked', () => {
+    expect(args('find . -exec bash tools/x.sh out.txt {} \\;')).toEqual([[{ word: 'out.txt', path: `${CWD}/out.txt` }, { word: '.', path: CWD, found: true }]])
+  })
+  test('a word built around {} names the path it spells, and is not marked', () => {
+    expect(args('find docs -exec ./tools/x.sh {}.bak \\;')).toEqual([[{ word: 'docs.bak', path: `${CWD}/docs.bak` }]])
+  })
+  test('a word the command spells exactly as the folder find starts from is marked as if {} stood there', () => {
+    expect(args('find docs -exec bash tools/x.sh docs \\;')).toEqual([[{ word: 'docs', path: `${CWD}/docs`, found: true }]])
+  })
+  test('a run handed a folder by name, outside any find or after one, is not marked', () => {
+    expect(args('bash tools/x.sh .')).toEqual([[{ word: '.', path: CWD }]])
+    expect(args('find . -name x -exec echo {} \\; && bash tools/x.sh .')).toEqual([[{ word: '.', path: CWD }]])
+  })
+})
+
 // The collision guard's own reader's cases (its tests/collide.test.ts until #712), each still read.
 describe("writes: the collision guard's cases, carried over (#712)", () => {
   test('every output redirect, and a file named twice once', () => {
@@ -2693,11 +2752,14 @@ describe('writes: three writes the reader did not see (#3323)', () => {
 })
 
 // claude-config#3323, Dan's decisions of 2026-11-21, each from a picker. 1: "Turn it round, with the
-// list (Recommended)". 2: "Add them now". The list is the 32 programs he signed off by name and no
-// other, so a name added here without his sign off is a test that must not be made to pass.
+// list (Recommended)". 2: "Add them now". Then claude-config#3602, his picker answer of 2026-12-06,
+// "Add [[ to the read only list and free disk full; leave the other two held": `[[` alone. The list
+// is the 33 programs he signed off by name and no other, so a name added here without his sign off
+// is a test that must not be made to pass.
 const SIGNED_OFF = [
   'grep', 'cat', 'wc', 'cmp', 'rg', 'diff', 'tail', 'ls', 'head', 'cksum', '[', 'stat', 'echo',
   'cut', 'df', 'du', 'shasum', 'jq', 'pgrep', 'file', 'strings', 'tr', 'comm', 'paste', 'test', 'lsof', 'mdls', 'which', 'readlink', 'mdfind', 'pdfinfo', 'ps',
+  '[[',
 ]
 describe('writes: a program the reader does not know is read as writing what it is handed (#3323)', () => {
   const F = `${CWD}/app/globals.css`
@@ -2731,8 +2793,6 @@ describe('writes: a program the reader does not know is read as writing what it 
     expect((read('NODE_ENV=x prettier --write app/globals.css').runs ?? []).map(r => r.env)).toEqual([['NODE_ENV=x']])
   })
   test('the shell words the reader takes for a program are read the same way, since none is on the list', () => {
-    // `[[` is the shell's own test, as `[` is, but Dan signed off `[` and `test` only.
-    expect(unknown('[[ -f app/globals.css ]] && echo yes')).toEqual([['[[', [F]]])
     expect(unknown('set -euo pipefail')).toEqual([['set', [`${CWD}/pipefail`]]])
     expect(unknown('basename app/globals.css .css')).toEqual([['basename', [F, `${CWD}/.css`]]])
     expect(unknown('exit 1')).toEqual([['exit', [`${CWD}/1`]]])
@@ -2753,19 +2813,34 @@ describe('writes: a program the reader does not know is read as writing what it 
     ])
       expect([command, unknown(command)]).toEqual([command, []])
   })
-  test('each of the 32 programs Dan signed off as only reading writes nothing it is handed', () => {
+  test('each of the 33 programs Dan signed off as only reading writes nothing it is handed', () => {
     for (const name of SIGNED_OFF) {
-      const close = name === '[' ? ' ]' : ''
+      const close = name === '[' ? ' ]' : name === '[[' ? ' ]]' : ''
       expect([name, read(`${name} app/globals.css${close}`)]).toEqual([name, { files: [], changes: [], unnamed: [] }])
       expect([name, read(`/usr/bin/${name} -n app/globals.css app/page.tsx${close}`)]).toEqual([name, { files: [], changes: [], unnamed: [] }])
     }
     // A redirect beside one is still the write it always was.
     expect(paths('grep -n color app/page.tsx > app/globals.css')).toEqual([F])
   })
-  test('the list is exactly the 32 names, each with its reason', () => {
+  test('the list is exactly the 33 names, each with its reason', () => {
     expect(Object.keys(READ_ONLY).sort()).toEqual([...SIGNED_OFF].sort())
-    expect(SIGNED_OFF.length).toBe(32)
+    expect(SIGNED_OFF.length).toBe(33)
     for (const [name, entry] of Object.entries(READ_ONLY)) expect([name, entry.why.trim().length >= 10]).toEqual([name, true])
+  })
+  test('[[ handed a screen file only asks about it, so the line is read as writing nothing (#3602)', () => {
+    expect(read('[[ -f app/page.tsx ]] && echo yes')).toEqual({ files: [], changes: [], unnamed: [] })
+    expect(read('if [[ ! -f app/page.tsx ]]; then echo missing; fi')).toEqual({ files: [], changes: [], unnamed: [] })
+    expect(read('[[ app/page.tsx -nt app/globals.css || -z "$CI" ]]')).toEqual({ files: [], changes: [], unnamed: [] })
+  })
+  test('a line with [[ in it that writes a screen file is still read as that write, and as nothing more (#3602)', () => {
+    const PAGE = `${CWD}/app/page.tsx`
+    // A program the reader does not know, run once the test has answered.
+    expect(unknown('[[ -f app/page.tsx ]] && prettier --write app/page.tsx')).toEqual([['prettier', [PAGE]]])
+    // A redirect after the test, and one inside the branch the test guards.
+    expect([paths('[[ -f app/page.tsx ]] > app/page.tsx'), unknown('[[ -f app/page.tsx ]] > app/page.tsx')]).toEqual([[PAGE], []])
+    expect([paths('if [[ ! -f app/page.tsx ]]; then echo x > app/page.tsx; fi'), unknown('if [[ ! -f app/page.tsx ]]; then echo x > app/page.tsx; fi')]).toEqual([[PAGE], []])
+    // A command the test runs to get one of its words.
+    expect(unknown('[[ -n $(prettier --write app/page.tsx) && -f app/page.tsx ]]')).toEqual([['prettier', [PAGE]]])
   })
   test('the forms of a listed program that write a file or run a program are read as a writer', () => {
     const writer = (command: string) => (read(command).runs ?? []).filter(r => r.unknown).map(r => [r.what, r.args.map(a => a.path)])
@@ -3049,13 +3124,10 @@ describe('writes: an arithmetic test and a [[ ]] comparison redirect nothing (#3
       expect([command, paths(command)]).toEqual([command, [`${CWD}/b`]])
     }
   })
-  test('[[ is still a program the reader does not know, handed each word of its test (#3323)', () => {
-    const handed = (command: string) => (read(command).runs ?? []).filter(r => r.unknown).map(r => [r.script, r.args.map(a => a.word)])
-    expect(handed('[[ a == b ]]')).toEqual([['[[', ['a', '==', 'b']]])
-    expect(handed('[[ a > b ]]')).toEqual([['[[', ['a', '>', 'b']]])
-    expect(handed('[[ a < b ]]')).toEqual([['[[', ['a', '<', 'b']]])
-    expect(handed('[[ a<b ]]')).toEqual([['[[', ['a', '<', 'b']]])
-    expect(handed('[[ app/globals.css > CLAUDE.md ]]')).toEqual([['[[', ['app/globals.css', '>', 'CLAUDE.md']]])
+  test('[[ is on the list of programs that only read (#3602), so a comparison in one is no run and no write', () => {
+    for (const command of ['[[ a == b ]]', '[[ a > b ]]', '[[ a < b ]]', '[[ a<b ]]', '[[ app/globals.css > CLAUDE.md ]]']) {
+      expect([command, read(command)]).toEqual([command, { files: [], changes: [], unnamed: [] }])
+    }
   })
   test('the reader marks what it took for arithmetic and for a comparison', () => {
     // The four parentheses too, which open and close no subshell.
@@ -3067,10 +3139,12 @@ describe('writes: an arithmetic test and a [[ ]] comparison redirect nothing (#3
     expect(pipeline('dash -c "[[ a > b ]]"').map(c => c.compares)).toEqual([undefined])
   })
   // builtin is left off a command's words before its inputs are read, and a comparison is found by
-  // its place among those words, so the place is counted without builtin too.
+  // its place among those words, so the place is counted without builtin too. `[[` is on the list of
+  // programs that only read (#3602) and gives no run to count words in, so a program the reader does
+  // not know stands in for it here, with the marks a `[[` test carries.
   test('a comparison keeps its place when builtin is left off the front of the command', () => {
-    const plain = writes([{ words: ['[[', 'a', '<', 'b', ']]'], compares: [false, false, true, false, false] }], CWD, HOME)
-    const led = writes([{ words: ['builtin', '[[', 'a', '<', 'b', ']]'], compares: [false, false, false, true, false, false] }], CWD, HOME)
+    const plain = writes([{ words: ['mystery', 'a', '<', 'b', ']]'], compares: [false, false, true, false, false] }], CWD, HOME)
+    const led = writes([{ words: ['builtin', 'mystery', 'a', '<', 'b', ']]'], compares: [false, false, false, true, false, false] }], CWD, HOME)
     expect(plain.runs?.map(r => r.args.map(a => a.word))).toEqual([['a', '<', 'b']])
     expect(led).toEqual(plain)
   })
