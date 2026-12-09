@@ -13245,6 +13245,32 @@ flush_pending_report(){
   # nothing.
   hook_rerun_release
   echo "${stem}${verdict}."
+  publish_shared_skill
+  return 0
+}
+
+# The team's copy of the bigger-is-better skill (claude-config#4692) follows main: after every
+# receive, tools/shared-skill/publish.py builds it from main's text and pushes it to the shared
+# plugin repository when it differs from what is published. Here, outside the lock, for the reason
+# the suite above runs here: it reaches the network and must not hold up the next receive. Only the
+# sync clone of the user's own config publishes, never a test's planted one, and never under a
+# suite run, so no test reaches the real shared repository. The publisher says its own one line and
+# keeps a record that payload/hooks/shared-skill-behind-notice.sh reads at session start; its
+# failure is not this sync's. SYNC_SHARED_SKILL_PUBLISHER names another publisher, for tests.
+publish_shared_skill(){
+  local publisher="${SYNC_SHARED_SKILL_PUBLISHER:-}"
+  if [ -z "$publisher" ]; then
+    [ -z "${CLAUDE_SUITE_RUN_ID:-}" ] || return 0
+    claude_home_is_users_own || return 0
+    [ "$SYNC_REPO" -ef "$HOME/claude-config-sync" ] || return 0
+    publisher="$SYNC_REPO/tools/shared-skill/publish.py"
+  fi
+  if [ ! -f "$publisher" ]; then
+    echo "claude-sync: the team's copy of the bigger-is-better skill was not checked, because $publisher is missing."
+    return 0
+  fi
+  SHARED_SKILL_CLAUDE="${SHARED_SKILL_CLAUDE:-$(sync_claude_bin)}" SHARED_SKILL_GH="${SHARED_SKILL_GH:-${SYNC_GH:-}}" \
+    python3 "$publisher" publish --repo "$SYNC_REPO" --state "$CLAUDE_HOME/state/shared-skill" || true
   return 0
 }
 
