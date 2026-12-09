@@ -142,8 +142,7 @@ EOF
 body "$FAKE/body.md"
 run "$REPO" 12
 is "a prompt naming the head and its base: exit 0" 0 "$code" "$out"
-has "the head is named as the head" "$HEAD" "$out"
-has "the head is said to be the head" "the head" "$out"
+has "the head is said to be the head" "$HEAD: the head" "$out"
 has "the base is said to be on the base side" "$BASE: the base side" "$out"
 
 # ---- 2. the prompt names an earlier commit of the branch (the 2026-11-24 case): fails ----
@@ -162,7 +161,7 @@ has "the stale id is named" "$OLD" "$out"
 has "it is called an earlier commit of this branch" "earlier commit of this branch" "$out"
 has "the commits since are counted" "2 commits" "$out"
 has "the files changed since are listed, so a claim like 'no rule changed' can be checked" "payload/mods/x/hooks/rule.ts" "$out"
-has "the head the prompt should name is given" "$HEAD" "$out"
+has "the head the prompt should name is given" "does not name the head, $HEAD" "$out"
 has "a prompt with no head is said to name no head" "does not name the head" "$out"
 
 # ---- 3. the same with an abbreviated id ----
