@@ -3326,6 +3326,9 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge a stored artifact by the rules it was written under: a new requirement fails every older one, and a restore gated on it refuses good data.
 
 ## Honest failure
+- **L908. A failure rate meant to detect a vendor outage counts each subject once, and counts the vendor's answer about a subject as an answer, never a failure.**
+  (bidspoke#4874, 2026-12-09)
+  NO CHECK: the unit an outage rate counts and which vendor replies are answers are design choices no scan can recognize
 - **L905. A failure helper that ends a request by sending an answer must throw, or be returned from at every call site, because code after an awaited call that only responded keeps running and does the work the failure meant to stop.**
   (automations-stopgap#26, 2026-12-09)
   NO CHECK: failure helpers differ per project so no single scan can tell which awaited calls must end their caller
