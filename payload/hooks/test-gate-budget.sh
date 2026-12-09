@@ -258,10 +258,17 @@ D_MODE=held D_SECONDS=125 D_STOP=1000 D_LIMIT=1200 D_BUDGET=900 D_BEAT=1 bash "$
 gate=$!
 hang_wait 'grep -q -E "$BEAT_RE" "$W/err" 2>/dev/null' || bad "#4359 the gate about to be killed said it was alive first"
 beat="$(pgrep -P "$gate" -f 'so far' 2>/dev/null | head -1)"
+timer_left="$(pgrep -P "$gate" -f 'USR1' 2>/dev/null | head -1)"
 kill -KILL "$gate" 2>/dev/null
 wait "$gate" 2>/dev/null
 if [ -n "$beat" ] && hang_wait 'gone "$beat"'; then ok
 else bad "#4359 what says a gate is alive ends by itself once the gate is killed (pid '${beat:-none found}')"; fi
+# The gate's timer sleeps to its stop moment before it looks for its gate, so a gate killed
+# outright leaves it asleep until then. It is ended here by the process id read while the gate
+# was alive, so this case leaves nothing running behind the suite.
+[ -n "$timer_left" ] && kill -KILL "$timer_left" 2>/dev/null
+if [ -n "$timer_left" ] && hang_wait 'gone "$timer_left"'; then ok
+else bad "#4359 the killed gate's timer was found and ended, so the case leaves no process behind (pid '${timer_left:-none found}')"; fi
 child="$(pid_of child)"
 rm -f "$W/hold" "$W/keep"
 [ -n "$child" ] && { hang_wait 'gone "$child"' || kill -KILL "$child" 2>/dev/null; }
