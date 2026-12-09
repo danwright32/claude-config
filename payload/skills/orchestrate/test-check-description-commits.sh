@@ -56,8 +56,7 @@ is() { # is <description> <expected> <actual>
 mkdir -p "$TMP/bin"
 cat >"$TMP/bin/gh" <<'STUB'
 #!/usr/bin/env bash
-# Answers from the fixture folder $FAKE, and records every call in $FAKE/calls.
-printf '%s\n' "$*" >>"$FAKE/calls"
+# Answers from the fixture folder $FAKE.
 case "$1 $2" in
   "pr view")
     [ -e "$FAKE/fail_pr" ] && { echo "gh: HTTP 502 simulated" >&2; exit 1; }
@@ -84,7 +83,6 @@ BASE=b0b0aaaa00000000000000000000000000000001
 OLD=a1d0aaaa00000000000000000000000000000002
 HEAD=feedaaaa00000000000000000000000000000003
 GONE=d1ffaaaa00000000000000000000000000000004
-MAINTIP=c0c0aaaa00000000000000000000000000000005
 
 FAKE=""
 new_case() {
@@ -146,7 +144,7 @@ run "$REPO" 12
 is "a prompt naming the head and its base: exit 0" 0 "$code" "$out"
 has "the head is named as the head" "$HEAD" "$out"
 has "the head is said to be the head" "the head" "$out"
-has "the base is said to be on the base side" "base" "$out"
+has "the base is said to be on the base side" "$BASE: the base side" "$out"
 
 # ---- 2. the prompt names an earlier commit of the branch (the 2026-11-24 case): fails ----
 new_case
