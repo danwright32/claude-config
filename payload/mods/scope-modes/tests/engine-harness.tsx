@@ -12,7 +12,7 @@ import type { On, Register } from 'claude-code'
 import type {} from '../types/index.d.ts'
 import { git, pipeline, type Command } from './mod-kit/hooks/commands.ts'
 import { commandWrites } from './mod-kit/hooks/writes.ts'
-import { GOAL_MARK, goalAt } from './mod-kit/hooks/goal.ts'
+import { GOAL_MARK, goalAt, goalReadEnd } from './mod-kit/hooks/goal.ts'
 import { ghArgs, mergeHelperArgs } from './mod-kit/hooks/gh.ts'
 import { ghRepo, githubRepo, linkRepo, repoName } from './mod-kit/hooks/repo.ts'
 import { branchAt } from './mod-kit/hooks/branch.ts'
@@ -132,7 +132,12 @@ export const deps: { name: string; register: Register } = {
         ...built,
         modkit,
         statusbar: {
-          setModes: async ({ modes }: { modes: string[] }) => built.ui.log('MODES ' + JSON.stringify(modes)),
+          setModes: async ({ modes }: { modes: string[] }) => {
+            // A status bar loaded before it knew a label refuses the whole line, as the real one
+            // refuses a mode it does not list. Named by a plugin in the fold, bar-lacks-awake-here.
+            if (e.plugins.includes('bar-lacks-awake-here') && modes.includes('AWAKE HERE')) throw new Error('"AWAKE HERE" is not a scope mode; the modes are ASLEEP, NO BUILD, WINDING DOWN, AWAY')
+            return built.ui.log('MODES ' + JSON.stringify(modes))
+          },
           setMode: async () => undefined,
         },
         sessions: {
@@ -254,7 +259,7 @@ export const CURRENT = `${SLEEP}/current.json`
 // 17:00 UTC (EST).
 export const UNTIL = Date.UTC(1970, 0, 1, 17)
 export const asleepRecord = (extra: Record<string, unknown> = {}) =>
-  JSON.stringify({ v: 1, generation: 'g0', since: T0 - 5 * MIN, until: UNTIL, night: '1969-12-31', bootTime: BOOT, report: `${'/Users'}/x/Downloads/Sleep report 1969-12-31.md`, startedBy: { sessionId: 's9', cwd: '/other' }, workers: ['s9'], placeBefore: 'home', ...extra })
+  JSON.stringify({ v: 1, generation: 'g0', since: T0 - 5 * MIN, until: UNTIL, night: '1969-12-31', bootTime: BOOT, report: `${'/Users'}/x/.claude/state/sleep/reports/g0/Sleep report 1969-12-31.md`, startedBy: { sessionId: 's9', cwd: '/other' }, workers: ['s9'], placeBefore: 'home', ...extra })
 // A night asleep with these per repository merge and deploy lists (#843).
 export const night = (repos: unknown) => ({ files: { [CURRENT]: asleepRecord({ repos }) } })
 
@@ -348,10 +353,14 @@ export type Opts = {
   markerFails?: string
   /** The report script (#835) failing, by what it was asked to do (start, note, render), with its stderr. */
   reportFails?: Record<string, string>
+  /** The report script writes no whole night's report beside the notes (#4613). */
+  noNightReport?: boolean
   /** HOME stops reading once a note is written, so the final render's own setup throws. */
   homeGoneAfterNote?: boolean
   /** The session's GH_REPO, unset by default (#961). */
   ghRepoEnv?: string
+  /** The session's GH_HOST, unset by default (#4382). */
+  ghHostEnv?: string
   /** What this session's usage reads, or a read that throws. */
   usage?: { cost?: { usd: number }; rateLimits: { kind: string; percentUsed: number; resetsAt?: string }[] } | { throws: string }
   /** /repo is a linked worktree rather than a primary checkout (#834). */
@@ -396,6 +405,8 @@ export type Opts = {
   stash?: string[] | { fails: string }
   /** Files that are there but cannot be read (#1123 lessons review). */
   unreadableFiles?: string[]
+  /** An rm naming a path containing `path` fails with these words, and removes nothing (#4377). */
+  rmFails?: { path: string; error: string }
   /**
    * Paths that are there and are no regular file (a fifo, a link to a device, #1765). A read of one,
    * or of any device, never answers, as the real one does, and resolves the world's readAttempted.
@@ -438,6 +449,8 @@ export type Opts = {
   driverWriteFails?: number[]
   /** Dan's answer to each before bed question about an issue (#836), by the question as the dialog shows it: null never answers, a promise answers when it settles, '__dismissed' throws. */
   issueAnswers?: Record<string, string | null | Promise<string>>
+  /** Dan's answer to each question of a picker of several, by the question's words; one not named is left without an answer (#4561). */
+  pickerAnswers?: Record<string, unknown>
   /** Each issue's labels as gh reads them (#836). */
   issueLabels?: Record<number, string[]>
   /** Each issue's body as gh issue view gives it (#1279: its Open questions section), by number. */
@@ -472,8 +485,6 @@ export type Opts = {
   promptFails?: number
   /** #2132: mod-kit refuses the hold on scope-modes' reload with this, as an older or missing mod-kit would. */
   holdFails?: string
-  /** Opening the report in BBEdit failing (#837): the helper's words, and open -a BBEdit's. */
-  openFails?: { helper?: string; open?: string }
   /** `sleep-queue.sh release` refusing, with what it printed (#922: its answer can quote a worker's why). */
   releaseFails?: string
   /**
@@ -486,8 +497,14 @@ export type Opts = {
   vanishOnSpawn?: string
   /** A tool call naming this text is refused by a guard beneath the mod (#1108). */
   refusedBeneath?: string
-  /** Each session's /goal as its transcript records it (#1242), by session id: null for none, or a read that fails; DEFAULT_GOAL unless said. */
-  goals?: Record<string, string | null | { fails: string }>
+  /** A Monitor call whose result names no task (#4580), by its tool_use_id. */
+  monitorNoTask?: string[]
+  /**
+   * Each session's /goal as its transcript records it (#1242), by session id: null for none, or a
+   * read that fails, every time or (#4381) only the first, the goal `then` read after it; DEFAULT_GOAL
+   * unless said.
+   */
+  goals?: Record<string, string | null | { fails: string; then?: string | null }>
   /** A hook beneath blocks every Stop, as Claude Code's /goal hook does while its condition does not hold (#1242). */
   goalHookBlocks?: boolean
   /** The issues milestone-candidates.sh finds a proposal already is (#1389), by the title asked about: its CLOSE-MATCH. */
@@ -591,7 +608,7 @@ export const world = (on: On, o: Opts = {}) => {
     killed: [] as string[],
     /** How many times pmset was asked what the Mac draws from (#1545). */
     powerReads: 0,
-    /** Every opening of a file in BBEdit that succeeded, as run (#837). */
+    /** Every opening of a file in BBEdit, as run: nothing opens the night's report since #4613. */
     opened: [] as string[][],
     /** Every transcript whose goal was read (#1242). */
     goalReads: [] as string[],
@@ -616,7 +633,7 @@ export const world = (on: On, o: Opts = {}) => {
   // HOME, gone once `homeGoneAfterNote` has seen a note written: the only way left for the final render to throw.
   on('env.get', ($, e) => {
     const name = (e as unknown as { name: string }).name
-    return { value: name === 'HOME' && !w.homeGone ? `${'/Users'}/x` : name === 'GH_REPO' ? w.o.ghRepoEnv : undefined } as never
+    return { value: name === 'HOME' && !w.homeGone ? `${'/Users'}/x` : name === 'GH_REPO' ? w.o.ghRepoEnv : name === 'GH_HOST' ? w.o.ghHostEnv : undefined } as never
   })
   // The Mac's files, in memory, for the sleep record (#840). Every move and link is one step, as
   // rename and link are on the disk, so of two sessions moving one record exactly one succeeds.
@@ -757,6 +774,8 @@ export const world = (on: On, o: Opts = {}) => {
       return ok()
     }
     if (cmd === 'rm') {
+      const rmFails = o.rmFails
+      if (rmFails && ops.some(f => f.includes(rmFails.path))) return fail(1, `rm: ${rmFails.error}`)
       for (const f of ops) for (const k of Object.keys(w.files)) if (k === f || (a.includes('-rf') && k.startsWith(`${f}/`))) delete w.files[k]
       return ok()
     }
@@ -785,30 +804,18 @@ export const world = (on: On, o: Opts = {}) => {
               had = null
             }
             if (!(at in w.files) || had) w.files[at] = JSON.stringify({ v: 1, generation: rec.generation, final: rest.includes('--final'), rows: had?.rows ?? [] })
+            // And the whole night's report beside it, which the morning reads (#4613).
+            if (!o.noNightReport) w.files[at.replace(/\.needs\.json$/, '.report.md')] = '# Sleep report\n'
           }
         } catch {
           // A record that is not JSON names no night.
         }
       }
-      // The final render leaves the report the record names on the disk (#837: wake opens it).
-      if (op === 'render' && rest.includes('--final')) {
-        try {
-          const rec = JSON.parse(w.files[arg('--record')] ?? '') as { report?: unknown }
-          if (typeof rec.report === 'string') w.files[rec.report] = '# Sleep report\n'
-        } catch {
-          // A record that is not JSON names no report.
-        }
-      }
       return ok()
     }
-    // Opening the night's report (#837): the BBEdit helper, then BBEdit by name.
-    if (cmd === '/Applications/BBEdit.app/Contents/Helpers/bbedit_tool') {
-      if (o.openFails?.helper) return fail(1, o.openFails.helper)
-      w.opened.push(argv)
-      return ok()
-    }
-    if (cmd === 'open' && a[0] === '-a' && a[1] === 'BBEdit') {
-      if (o.openFails?.open) return fail(1, o.openFails.open)
+    // Nothing opens the night's report since #4613; an opening of a file in BBEdit is recorded, so a
+    // test can show none happened.
+    if (cmd === '/Applications/BBEdit.app/Contents/Helpers/bbedit_tool' || (cmd === 'open' && a[0] === '-a' && a[1] === 'BBEdit')) {
       w.opened.push(argv)
       return ok()
     }
@@ -856,7 +863,7 @@ export const world = (on: On, o: Opts = {}) => {
         if (under) return ok(JSON.stringify(under[1]))
         return ok(JSON.stringify(o.noRepo && input.path === '/repo' ? null : (input.path ?? null)))
       }
-      // A transcript's /goal (#1252), read by mod-kit's own reader asking this world's shell.
+      // A transcript's /goal (#1252), read by mod-kit's own reader, whose perl read this world answers.
       if (a[0] === 'goal' && o.goalReaderFails) return fail(1, 'mod-kit is not loaded')
       if (a[0] === 'goal') {
         const sh = async (argv: string[]) => ((await answer($, { ...e, argv })) as { value: { exitCode: number; stdout: string; stderr: string } }).value
@@ -900,15 +907,19 @@ export const world = (on: On, o: Opts = {}) => {
         return ok(`released\t${a[3]}\t${a[5]}\n`)
       }
     }
-    // A session's goal records, as the shell finds them in its transcript by their mark (#1242): the
-    // goal a test gives it, none (grep finds nothing and exits 1), or a read that fails.
-    if (cmd === 'bash' && a[0] === '-c' && a[3] === GOAL_MARK) {
-      w.goalReads.push(a[4] as string)
-      const id = String(a[4]).split('/').pop()?.replace(/\.jsonl$/, '') ?? ''
-      const g = o.goals && id in o.goals ? o.goals[id] : DEFAULT_GOAL
-      if (g === null || g === undefined) return fail(1)
+    // A session's goal records, as the reader finds them walking back through its transcript (#1242,
+    // #4381): the goal a test gives it, none (a whole read that found no record), or a read that
+    // fails, every time or only the first.
+    if (cmd === 'perl' && a[3] === '--' && a[4] === GOAL_MARK) {
+      const path = a[5] as string
+      const before = w.goalReads.filter(p => p === path).length
+      w.goalReads.push(path)
+      const id = path.split('/').pop()?.replace(/\.jsonl$/, '') ?? ''
+      const given = o.goals && id in o.goals ? o.goals[id] : DEFAULT_GOAL
+      const g = typeof given === 'object' && given !== null && given.then !== undefined && before > 0 ? given.then : given
+      if (g === null || g === undefined) return ok(`${goalReadEnd(4096, 'start')}\n`)
       if (typeof g === 'object') return fail(2, g.fails)
-      return ok(`${JSON.stringify({ type: 'attachment', attachment: { type: 'goal_status', met: false, sentinel: true, condition: g } })}\n`)
+      return ok(`${JSON.stringify({ type: 'attachment', attachment: { type: 'goal_status', met: false, sentinel: true, condition: g } })}\n${goalReadEnd(4096, 'goal')}\n`)
     }
     if (cmd === 'pmset') {
       w.powerReads++
@@ -1171,6 +1182,11 @@ export const world = (on: On, o: Opts = {}) => {
       }
       w.asked.push(q)
       w.askedOptions.push((first?.options ?? []).map(x => (x && typeof x === 'object' ? String((x as { label?: unknown }).label) : String(x))))
+      if (o.pickerAnswers) {
+        const qs = (e as unknown as { questions: { question: string }[] }).questions
+        const given = o.pickerAnswers
+        return { result: { questions: qs, answers: Object.fromEntries(qs.filter(x => Object.prototype.hasOwnProperty.call(given, x.question)).map(x => [x.question, given[x.question]])) }, text: 'answered' } as never
+      }
       // A before bed question about an issue (#836), answered as the test says.
       if (o.issueAnswers && Object.prototype.hasOwnProperty.call(o.issueAnswers, q)) {
         const given = o.issueAnswers[q]
@@ -1198,6 +1214,13 @@ export const world = (on: On, o: Opts = {}) => {
     // A call a guard beneath refuses (#1108): it never ran, so it wrote nothing.
     if (o.refusedBeneath && String(command ?? (e as { file_path?: string }).file_path).includes(o.refusedBeneath)) return { deny: 'refused beneath' } as never
     w.reached.push(String(command ?? (e as { file_path?: string }).file_path ?? e.tool))
+    // A Monitor's task, named as Claude Code's result names it, here by the call's own id so a test
+    // can list it in a stop's background_tasks under that id.
+    if (e.tool === 'Monitor') {
+      const id = String((e as { tool_use_id?: unknown }).tool_use_id)
+      if (o.monitorNoTask?.includes(id)) return { result: {}, text: 'Monitor started' } as never
+      return { result: { taskId: id, timeoutMs: 1800000, persistent: false }, text: `Monitor started (task ${id}, expires in 30m unless the source ends first)` } as never
+    }
     // A branch started by switch or checkout moves the checkout onto it, unless the test says it fails (#1051).
     const started = /\bgit (?:switch -c|checkout -b) (\S+)/.exec(command ?? '')
     if (started && !o.switchFails) o.branch = started[1]

@@ -461,10 +461,8 @@ refused() { denied "$1" || holds "$1" "exit=2"; }
 # the command merges.
 . "$HOOK_DIR/lib/settings-file.sh"
 SETTINGS_FILE="$(hook_settings_file "$HOOK_DIR/..")"
-merge_gates="$(jq -r '.hooks.PreToolUse[]? | select((.matcher // "") | test("(^|[|])Bash($|[|])")) | .hooks[]? | .command' "$SETTINGS_FILE" 2>/dev/null \
-  | sed 's#.*/##' | sort -u | while IFS= read -r h; do
-      [ -f "$HOOK_DIR/$h" ] && grep -Eq 'mt_runs_merge|mt_is_pr_merge' "$HOOK_DIR/$h" && printf '%s\n' "$h"
-    done)"
+. "$HOOK_DIR/lib/merge-gates.sh"
+merge_gates="$(mg_gate_files "$SETTINGS_FILE" "$HOOK_DIR")"
 # The changelog gate asks for this Mac's dev update registry before it asks which pull request a
 # merge names, and the scratch home holds none, so its refusal of a merge is the registry's. It is
 # a refusal only a merge reaches, as the read of the same address shows on the row after.
@@ -488,6 +486,14 @@ while IFS= read -r h; do
   if refused "$out"; then fail "control: $h refused a GraphQL query written in the command: $out"; else pass; fi
   out="$(gate_at "$h" "U=$EP; curl -s \"\$U\"")"
   if refused "$out"; then fail "control: $h refused a read of an address held in a variable: $out"; else pass; fi
+  # A command that holds api and a flag as a word is sent on by the first filter (#4650), and the
+  # gate lets it run.
+  for w in "rm -f src/api/tmp.log" "curl -X POST https://example.com/api/v1/things -d '{}'" \
+    "grep -iF api notes.txt" "kubectl logs -f deploy/api" "tail -f logs/api.log" \
+    'gh api -X PATCH "repos/$R/pulls/$N" -f base=main' "gh api repos/acme/widget/issues/7/comments -f body=hello"; do
+    out="$(gate_at "$h" "$w")"
+    if refused "$out"; then fail "#4650 $h refused a command that holds api and a flag as a word and merges nothing: $w: $out"; else pass; fi
+  done
 done <<< "$merge_gates"
 case "$merge_gates" in *block-red-merge.sh*) pass ;; *) fail "control: the hooks block lists no block-red-merge.sh as a merge gate: [$merge_gates]" ;; esac
 if [ "$gate_count" -ge 2 ]; then pass; else fail "control: fewer than two merge gates were found to ask, so the rows above are about one gate: [$merge_gates]"; fi

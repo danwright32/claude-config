@@ -63,9 +63,10 @@ and settles its own surfaces in rounds of its own before it is built.
      whose wait was `$.process.run(['/bin/sleep', '11'])` still had 9,998 to 10,000 ms left after it
      and its refusal stood: 3 of 3 on `tool.call`, 3 of 3 on `tool.check`, 3 of 3 in a subagent, and
      6 s plus 6 s across the two hooks 3 of 3. Synchronous code that never yields has a shorter
-     limit than the budget: a busy loop of 4 s and of 5.5 s finished (3 of 3 each), but one of 11 s
-     was stopped at about 6.0 s, every time, with "no answer to a heartbeat within 5000ms: the
-     hooks worker is wedged (a hook spinning without yielding)".
+     limit than the budget. On Claude Code 2.1.337 a busy loop of 4 s and of 5.5 s finished (3 of 3
+     each), but one of 11 s was stopped at about 6.0 s, every time, with "no answer to a heartbeat
+     within 5000ms: the hooks worker is wedged (a hook spinning without yielding)". On 2.1.339 the
+     message states 20000ms, and a 30 s loop was stopped at about 21 s.
    - **A hook cut with no `.catch` lets the call run unjudged.** The debug log says
      "hook failed: probe-nocatch: errorKind=HooksError errorChars=23 (tool.call; skipped; what is
      below it ran in its place)" and "probe-nocatch: tool.call hook skipped: ran past its 10s budget"
@@ -75,8 +76,8 @@ and settles its own surfaces in rounds of its own before it is built.
      the cut asks it (`next.error.kind` `timeout`, or `throw` for the heartbeat) and its refusal
      stands, 9 of 9. A busy loop in a `tool.check` hook that has a `.catch` is not asked ("no .catch
      is asked after the hooks worker ended during tool.check: its caller is gone"), and the call
-     ends as an error, "Error calling tool (Bash): no answer to a heartbeat within 5000ms: ...", and
-     does not run, 3 of 3.
+     ends as an error, "Error calling tool (Bash): no answer to a heartbeat within 5000ms: ..." (the
+     window as 2.1.337 states it; 2.1.339 states 20000ms), and does not run, 3 of 3.
    - **A subagent's call is treated the same** in each case measured for one (3 samples each): a
      refusal at once, 7 s plus 7 s, an 11 s wait on a child process, and an 11 s cut with no
      `.catch` on either hook. The busy loop and the `.catch` cases were measured in the main
@@ -172,7 +173,10 @@ and settles its own surfaces in rounds of its own before it is built.
    the call was refused and did not run. This is not a judgement of what the call does: send the
    same call again. If it keeps happening, tell Dan." It says "(it failed)" for a throw, and never
    quotes the failure's own words, which can hold the input the guard could not read, a secret
-   included (the lessons review of #1298). A guard that does more in its catch (ask before saving
+   included (the lessons review of #1298). For the heartbeat's throw it says "(Claude Code
+   restarted the hooks worker every mod shares, which a slow hook in any mod can cause)" (#4591):
+   the restart fails every hook in flight in every mod, so the guard whose catch answers is not
+   shown to be the one that ran long, and is never said to have run out of time. A guard that does more in its catch (ask before saving
    judges the call once more inside the catch's 1,000 ms, five other mods answer in their own
    words) hands that in as `work`, `held` and `last`, and it runs inside `neverThrows` there, so a mod's
    own catch code can still never be the reason a call ran. The handler is written out at each
@@ -209,8 +213,9 @@ and settles its own surfaces in rounds of its own before it is built.
      runs, as it did before this change; every other call scope modes is cut on is refused. This
      one is read in the test engine with a hook that throws (scope modes' `tests/cut.test.ts`),
      not in a live session.
-   - **A hook that never yields is stopped at about 6 s, and what follows depends on the catch.**
-     The hooks worker misses a heartbeat at 5 s and is replaced. A mod with a catch stays loaded,
+   - **A hook that never yields is stopped just after the heartbeat window, and what follows depends
+     on the catch.** The hooks worker misses a heartbeat at the end of its window (5 s on Claude Code
+     2.1.337, stopped at about 6 s; 20 s on 2.1.339, stopped at about 21 s) and is replaced. A mod with a catch stays loaded,
      its catch refuses the call (3 of 3 on a probe, 3 of 3 on the style check), and it judges the
      next calls of the session as before (3 of 3). A mod with no catch is unloaded and judges
      nothing afterwards: the next call it would have refused ran, and it saw none of the three
@@ -222,26 +227,28 @@ and settles its own surfaces in rounds of its own before it is built.
      flight on the lost worker fails with it (mod-kit's `session.start` was skipped in 3 of the 3
      style check runs).
    - **The same cut reaches hooks this rule does not cover.** A `classic.Stop` hook that blocks,
-     cut at 10 s with no catch, let the turn end unblocked 3 of 3. None of these lets a tool call
-     run unjudged, a refusing catch at a stop can turn one slow hook into a loop of blocked stops,
+     cut at 10 s with no catch, let the turn end unblocked 3 of 3. Apart from one at `classic.PreToolUse`, the classic check
+     before a tool call, none of these lets a tool call run unjudged, a refusing catch at a stop can turn one slow hook into a loop of blocked stops,
      and one at a permission prompt would refuse a prompt Dan would have answered, so each is a
      decision of its own (#3655). `tools/check-mod-guard-catch.sh` holds them: a hook at
-     `classic.Stop`, `classic.SubagentStop`, `classic.PermissionRequest` or
-     `classic.PermissionDenied` whose own lines can refuse (a block, a decision, a retry, as a
-     key) must end in a catch of the mod's own answered through `neverThrows`, or in the declared
+     `classic.PreToolUse`, `classic.UserPromptSubmit`, `classic.Stop`, `classic.SubagentStop`,
+     `classic.PermissionRequest` or `classic.PermissionDenied` whose own lines can refuse (a
+     block, a decision, a retry, as a key, and at `classic.PreToolUse` a deny or an ask, #4043)
+     must end in a catch of the mod's own answered through `neverThrows`, or in the declared
      pass, and fails with neither. A hook there that only watches needs no catch and passes with
-     none; a catch it keeps all the same must still be one of those two or `watchesOnly`. Some
-     hooks are still owed a catch, because pull requests open when the rule was written were
-     rewriting their files. They are listed inside the check (`CATCH_OWED` in
-     `tools/lib/ts_source.py`, each with its mod, event and issue), every run of the check prints
-     the ones it excused, and `python3 -I tools/lib/ts_source.py owed-list` prints them all. The
-     list is an exemption Dan signs off, and it can only shrink: an entry excuses one hook, an
-     entry whose hook ends in a catch, or that names no hook left to excuse, fails the check, and
-     `tests/test-mod-guard-catch.sh` holds the list to the entries it was written with, each
-     naming a mod that is in the mods folder. Nothing there reads a sign off: a new entry fails
-     until its name is added to the suite's own list (`OWED_WRITTEN`), and that added name is the
-     change Dan signs off. An entry taken off leaves that list as it is, and the suite's fixture
-     of the owed hooks loses the same hook in the same change.
+     none; a catch it keeps all the same must still be one of those two or `watchesOnly`. No
+     hook is owed a catch. Four were, listed while pull requests open when the rule was written
+     were rewriting their files: manual steps' and scope modes' hooks at a turn's end, and scope
+     modes' hooks at a permission prompt and at a refused permission. Each now ends in its catch,
+     described below. The list they were on is still inside the check (`CATCH_OWED` in
+     `tools/lib/ts_source.py`, each entry a mod, event and issue) and holds no entry;
+     `python3 -I tools/lib/ts_source.py owed-list` prints it, with a last line counting its
+     entries. An entry there is an exemption Dan signs off, and
+     `tests/test-mod-guard-catch.sh` fails any entry put on it, whichever hook it names. Nothing
+     there reads a sign off: a new entry fails until that suite is changed to allow it, and that
+     change is the one Dan signs off. What an entry would do is as it was, and the suite holds it
+     on a copy of the check with the four planted back: an entry excuses one hook, and an entry
+     whose hook ends in a catch, or that names no hook left to excuse, fails the check.
      What the check cannot see at these events, each of which reads to it as a hook that never
      refuses or as no hook at all: a hook that refuses through a function it calls, a refusal
      under a computed key (`{ ['block']: ... }`), one assigned to a property (`r.block = ...`), a
@@ -268,8 +275,12 @@ and settles its own surfaces in rounds of its own before it is built.
      hook failed is replayed, never refused. Each such block costs the subagent one more model
      turn. That notice carries the watcher's wake mark, as its notice of a background agent gone
      quiet does: the main conversation reads it with its next tool result, and where it is idle
-     the notice starts a turn of its own, since the agent is gone with nobody having checked what
-     it left and a next tool call may never come.
+     the watcher submits it as a prompt (`wakeIfIdle`, at a turn's end or the watcher's next
+     look), since the agent is gone with nobody having checked what it left and a next tool call
+     may never come. **A session that makes no further tool call may still never see it**: in the
+     live runs below, 2 of 3 sessions ended with the notice still queued and unread, and the 1 that
+     read it did so on a tool call made afterwards (#4043). A session that ends before it is idle
+     and woken never reads it, and whether the wake reached any of those runs was not measured.
      **A cut hook's own lines run on, and they must not undo its catch.** Claude Code does not
      stop a hook it cuts, so the lines of the hook at a subagent's end still reach their end,
      after the catch has answered. With a flag for a mark they took the catch's mark off again
@@ -344,6 +355,54 @@ and settles its own surfaces in rounds of its own before it is built.
      (mod-kit's `tests/cutpass.test.ts` and is it live's `tests/cut.test.ts`, with a hook that
      throws). Each mod that declares a pass keeps `cutpass.ts` byte for byte, as it keeps
      `hold.ts`.
+     Manual steps' `classic.Stop` hook passes when it is cut too, declared the same way: it sends
+     a turn end back only for a step, a typed command or a refused call it read in the turn, and
+     sending one back unread would cost a turn on a guess. Its `tests/cut.test.ts` asks the catch
+     on its registration directly, since the hook guards each read of its own and no fault the
+     test engine can plant makes it throw.
+     Scope modes' `classic.Stop` hook has a catch of its own (`stopCut`), built as the job
+     watcher's is. A turn end the hook had not answered is refused once where the session is
+     winding down or is one of the night's workers, or where that could not be read ("Blocked:
+     scope modes could not check whether this turn may end (it ran out of time), so the turn's
+     end was refused, once. This is not a finding that anything is unfinished. ..."). In any
+     other session the catch answers nothing, as the hook holds no turn there. The next turn end
+     is judged as any is where the hook can judge it, and where it cannot judge that one either
+     it goes ahead, said in a line to the conversation ("Scope modes could not check this turn's
+     end (it ran out of time), at two turn ends running, so the second went ahead unchecked. What
+     was left of winding down or of the night's work was not read."), so a check that keeps
+     failing never holds a session for good. Once is a count that only grows, kept in `$.state`
+     (`cutStops`, one number for the session, whose turn ends come one at a time), compared again
+     in the write that changes it, with the catch telling the hook's run directly in the module
+     (`hooks/cutstops.ts`), each for the reason given above for the job watcher. A turn end the
+     hook judges ends the run; one where the hook threw does not. A count that cannot be written
+     lets the turn end go ahead, said the same way. Left as they are: a count left odd when the
+     mode was switched off lets one later cut turn end go ahead unrefused; nothing resets the
+     count, and a new session starts with none; a worker the hook would have let stop for the
+     night spends one more turn when the hook is cut; and the cut hook's own late lines still
+     write what they wrote before (the note that the night's check went unmeasured, the end of
+     winding down), since the count only keeps them from undoing the catch's mark.
+     Scope modes' `classic.PermissionRequest` hook has its catch (`promptCut`). Asleep, in a
+     session that is one of the night's workers, a prompt the hook had not answered is denied
+     ("Refused (scope modes, at the permission prompt): Dan is asleep, and scope modes could not
+     judge this prompt for Bash (it ran out of time), so it was denied unjudged rather than left
+     waiting until morning. This is not a judgment of what the call does: send the same call
+     again, once. ..."), since a prompt left up overnight holds the worker until morning. Awake,
+     in a session that is not a worker, with a sleep record that cannot be read, or where the
+     session's id cannot be read, the catch answers nothing and the prompt is shown as it would
+     have been. A prompt the hook had passed on is passed on again. It never approves: its tests
+     ask it over five kinds of session, five prompts, both ways of failing and both points of
+     failure, and the one decision it gives is the denial (`tests/cutevents.test.ts`). Each
+     denial leaves a line in the debug log and no note for the morning report.
+     Scope modes' `classic.PermissionDenied` hook has its catch (`deniedCut`), which does what
+     the hook does: it asks the hooks beneath and, asleep, takes the retry off their answer, so
+     a call the permission check refused overnight is not run again because the hook was cut.
+     Awake, or with a sleep record that cannot be read (which the hook reads as awake too), their
+     answer is left as it is. Where the hooks beneath cannot be asked it answers with no retry.
+     It asks them inside the catch's own 1,000 ms, so it starts through `withinGrace`: with less
+     than half of that left it asks nothing beneath and answers with no retry, awake or asleep,
+     since a catch cut in its turn would leave the retry standing.
+     None of these four catches has been cut in a live session: each is read in the test engine,
+     or by asking the catch on its registration directly.
 
    `tools/check-mod-guard-catch.sh` fails a mod whose `tool.call` or `tool.check` hook ends in
    anything else: no catch, a catch of its own, the other event's catch, a kit name its file does
@@ -438,10 +497,43 @@ exactly as before, so no real collision is let through. Where neither source ans
 That the first case stops rather than runs with a log line is the answer the build was given to
 the issue's open question ("Refuse and say it could not tell"), chosen by the session that
 dispatched it while Dan was away and not picked by him; the pull request records it for him to
-reverse. Not covered here: the registry still answers null in those two states, so its
-`noteEdit` drops the edit of a call the guard let through, and the other mods that read
-`selfId` are as they were. Making the registry itself never answer null is the bigger version
-of #4383, left as Dan's question.
+reverse. What that left (the registry answering null in those two states, its `noteEdit` dropping
+the edit of a call the guard let through, and the other mods that read `selfId`) is #4476, next.
+
+The registry names the caller in every list (#4476, built 2026-12-05). It is the bigger version of
+#4383; the issue records Dan's pick of it on 2026-12-05 ("Build the bigger one next"). Measured on
+origin/main the day it was built, six mods read `selfId`: three leave themselves out by it
+(collision-guard, job-watcher, scope-modes) and three look themselves up by it (area-check,
+goal-box, goal-tracker). The registry knew the id only from the record its module held, so a
+module holding none answered null. Now:
+
+- A list's `selfId` is typed `string`. A module that holds a record answers that record's id, as
+  before, so the /clear rules of #735 and #739 are unchanged.
+- A module that holds none (freshly loaded with its start still running, or its start failed) asks
+  Claude Code whose call it is, inside the write queue. With the id read it goes on with that
+  session's own record where its file still reads open, by the one rule the start uses (`keptOf`),
+  stamps it as seen and begins the beat. A read never makes a record. A write (`noteEdit`,
+  `setExtra`) makes one where there is none, in the folder Claude Code gives for the caller, which
+  the start replaces with the folder the session started in once it finishes. A record that is
+  there and cannot be read is neither gone on with nor written over.
+- With the id unread, a list refuses by throwing ("session-registry cannot say which session is
+  asking, so it gives no list: ..."), which every reader already treated as a list it could not
+  get. A write is held as one after a /clear is (#739), said once in the debug log, and lands on
+  the record the next call that reads the id goes on with. An empty id is refused the same way.
+- The start settles its record inside the queue, and keeps the one the module already holds when
+  that is this session's and open, so a write made while the start was still clearing out stays.
+
+The collision guard still asks both the registry and Claude Code and checks the registry's value:
+a session reloads each mod alone, so a registry loaded from before this can answer null for as
+long as it stays loaded. `tools/check-mod-registry-caller.sh`, run by
+`tests/test-mod-registry-caller.sh`, fails the contract widened again, a registry line that gives
+`selfId` with something that can be absent, and a reader that types `selfId` as absent for itself
+or reaches `sessions` through a cast; run on origin/main before this change it named all six
+readers. Not measured against the real engine: that a call reaches a freshly loaded registry
+before its start has settled (the harness shows what the registry answers in that state, as
+#4383's investigation noted), and that a beat begun from inside a noun's call goes on after that
+call returns, as one begun from the start hook does. The list's own time limit has been a timer
+set from inside a noun's call since #911, so setting one there is not new.
 
 ### Files changed by shell command (#654), decided 2026-10-04
 
@@ -499,8 +591,9 @@ that compares two strings inside a `[[ ]]` test (`compares`), and the write read
 command as no write, no input and no run, and a marked word as a word of the test like `==`. What
 is kept: a redirect after the test (`(( n > 3 )) > out.txt`, `[[ a > b ]] > out.txt`) is a write; a
 substitution inside either still runs; `((echo a) > f.txt)`, whose two closing parentheses are not
-written together, is two subshells and a write; `[[` stays a program the reader does not know,
-handed each word of its test (#3323); and a name a sum gives a value (`(( F = 2 ))`, `(( F++ ))`) is
+written together, is two subshells and a write; `[[` stayed a program the reader does not know,
+handed each word of its test (#3323), until Dan listed it as one that only reads on 2026-12-06
+(#3602); and a name a sum gives a value (`(( F = 2 ))`, `(( F++ ))`) is
 one whose value the reader no longer knows, so a later `> out$F` is given as written. Only for bash,
 zsh and ksh, measured on this Mac on 2026-11-21 with each case run in an empty folder: dash does
 write the file (to it `((` opens two subshells and `[[` is a program's name), and sh is dash on
@@ -1031,8 +1124,8 @@ Each in a rendered design round unless marked picker.
 | Picker manners (#615) | A question in the band | The chip and the question on one line, then each option on its own line with its description indented on the line under it (over two columns and a flowing line). Picker manners stopped drawing questions in #744, and ask before saving in #777; mod-kit's question builder went in #796 |
 | Ask before saving (#618) | The question | Superseded by #777: Claude asks in Claude Code's own dialog, naming the file and stating the rule in plain words. Was: the rule's exact text and the file it would go to between the question and the three answers, set off by a grey rule |
 | Scope modes (#616), away and home (#621), sleep (#840) | ASLEEP, NO BUILD, WINDING DOWN, AWAY | Leads the amber line in the band above the prompt, in bold, so the status line stays all grey; the band shows for as long as the mode is on, even with nothing else in it. Amber is a deliberate exception to standing rule 1 like the running items, since a mode changes what Claude will do (scope mode round, 2026-10-04, over leading the status line in amber, which an earlier round had picked over the footer's mode labels) |
-| Handoff (#613) | The band at session start | One line: "Handoff saved 3h ago: Continue milestone 18 design rounds", then Use and Dismiss (over the whole handoff, and the first line plus what it names) |
-| Handoff (#613) | Something it names that changed | Its own line under the handoff, one per change: "changed since: #615 closed" (over a list on the same line, and a count), in grey under the amber lead line (handoff colour round, over amber, which made three amber lines) |
+| Handoff (#613) | The band at session start | One line: "Handoff saved 3h ago: Continue milestone 18 design rounds", then Use and Dismiss (over the whole handoff, and the first line plus what it names). Since #4441, with no round: Hide between the two, and every saved handoff listed, three drawn at once (see "Handoff (#613), built 2026-10-04") |
+| Handoff (#613) | Something it names that changed | Its own line under the handoff, one per change: "changed since: #615 closed" (over a list on the same line, and a count), in grey under the amber lead line (handoff colour round, over amber, which made three amber lines). Since #4441 the first two changes of a handoff get their line and one more grey line counts the rest, "+3 more changed" (Dan, 2026-12-05) |
 | Manual steps (#614) | Where | As the issue says: a side pane, the band when the terminal is narrow. A pane opened unasked needs 144 columns, so at laptop width it is the band (no round: settled in the spec) |
 | Manual steps (#614) | One step | Only the next step is open: its title and Done, its link, its clicks, any value with Copy. Later steps show their title alone until they are next (over every step open, and two lines per step) |
 | Manual steps (#614) | A finished step | Keeps its line, dimmed and struck through, then how it finished: "already done" grey, "checked" green, "done, per you" grey (over a word alone, and folding them into one count) |
@@ -1234,7 +1327,11 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   (mod-kit's `hooks/program.ts` since #712): a flag that takes a value takes the rest of its cluster or the next word, so
   ruby's `-rtime` and perl's `-Mfeature` are no `-e`, perl's `-lane` is `-l -a -n -e`, and node's
   `-pe` is `-p -e`; every script given is judged where the language runs every one, and a program
-  in a file (`awk -f`, `sed -f`) cannot be read. The code is then judged per language by what it can
+  in a file (`awk -f`, `sed -f`) cannot be read. A shell's options are that shell's own (#3621,
+  measured on zsh 5.9): zsh's `--emulate` takes the shell to emulate as its next word and its `-O`
+  takes none (bash's does), so `zsh --emulate sh -c '...'` is read as the commands in its text,
+  split into words as the emulated shell splits them, and never as a zsh script file named `sh`.
+  The code is then judged per language by what it can
   do (mod-kit's `hooks/code.ts` since #712), for python, node (and deno, bun), ruby, perl, AppleScript, awk and sed:
   write or update a file (python's `open` in any of w, a, x or +, pathlib, `os` and `shutil`;
   node's `fs` write, stream and remove calls; ruby's `File`, `IO`, `FileUtils`; perl's `open` for
@@ -1354,7 +1451,7 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   closed, since which PR it was about and what the answer meant would be inferred (the one answer
   read from such a picker since, his pick to close a PR unmerged, is the next entry, #3779).
   Nothing is asked about a PR that cannot be
-  read or is not open, and while Dan is asleep the question is noted for his morning report.
+  read or is not open, and while Dan is asleep the question is noted for his morning.
 - A PR Dan himself chose to close unmerged (#3779). On 2026-11-26 Dan picked "Close it unmerged"
   in a session's picker about a pull request, the session closed it, and an hour later winding down
   sent it back to be reopened and finished: `leave_pr_open` found no recorded reason in his exact
@@ -1676,6 +1773,33 @@ What the plan settled is in #840; what the build decided, each open to Dan chang
   held to `tests/sleep-fixtures.ts`, plain JSON after its `=` so the shell suite
   (`hooks/test-sleep-state.sh`) reads the same cases: asleep, none, expired, other-boot, unreadable.
   The version gate is `v >= 1`, so a later writer's added field still reads as asleep.
+- One session can leave the night while the Mac sleeps on (`/wake-here`, #4437). Its mark is a file
+  of its own, `~/.claude/state/sleep/awake/<generation>/<session>.json`, so the record stays the
+  whole Mac's and a new night, having a new generation, starts with nobody out of it. `readingFor`
+  (`hooks/sleep.ts`) turns an asleep reading into `awake-here` for that session, and the shell's
+  `sleep_active --session` and `--payload` answer the same from the same mark, both held to the
+  `AWAKE_FIXTURES` in `tests/sleep-fixtures.ts`. A session that cannot be named, or a mark that
+  cannot be looked for, stays asleep. What belongs to the Mac (the keep awake hold, the night's
+  report, the reminder's current night, ending the night) asks `macReading`, which reads such a
+  session as asleep again.
+- The mark is `/wake-here`'s alone (#4498). The command's own hook writes it (`placeMark`), so no
+  tool call ever needs to, and none may: while the night runs, a call that would change anything
+  under `awake/` is refused, in a sleeping session by the overnight rules and in a session that
+  left the night by the same judge on its own (`awakeMarkRefusal` in `hooks/overnight.ts`). It is
+  judged by where the call's changes land as mod-kit's write reader finds them (the Write and Edit
+  tools by their path), never by a spelling of the write, and a removal counts, since it would put
+  back to sleep a session Dan woke. A call that names the sleep state folder and holds a change no
+  path can be given for, or changes that whole folder at once, is refused in words of its own that
+  say how to write it so that it is read. Only the marks are held: the record, the notes, the
+  queue's claims and every other file there are written by sleep mode's own scripts, which a call
+  runs and does not spell. Awake, nothing is judged, since a mark counts only for the night its
+  folder names and a night's generation cannot be known before `/sleep` makes it.
+- What a script file writes is read by nobody before it runs, so a mark can still get there unseen.
+  The session it marks finds it: `/wake-here` records the night it writes a mark for before writing
+  it (`markedHere` in the session's state), and each minute a session that reads as out of a night
+  that record does not name puts one finding in the night's report and tells Dan, once a night
+  (`ownMarkFinding` in `hooks/wakehere.ts`). The mark is left where it is and still reads as a mark:
+  whether to remove one is left to Dan, and is never done by a session or the mod.
 - Only asleep is asleep. Past `until`, from another boot, or a record that cannot be read (not JSON,
   no version, no end or boot) reads as awake: a mute that cannot say when it ends must not hold
   (L523), and a stray page is better than a silence nobody sees. When this boot's start cannot be
@@ -1743,8 +1867,9 @@ What the plan settled is in #840; what the build decided, each open to Dan chang
   the morning (#1665, phase 9 below).
 - Notes are `notes/<generation>.jsonl`, one line per note, appended in one write in append mode,
   so concurrent writers need no lock; the writer adds `v`, `generation` and `at`. The report, the
-  `report` path in the record (`~/Downloads/Sleep report <night>.md`, the name Dan asked for in
-  decision 4, superseded by #1287 below), is derived from the record
+  `report` path in the record (named as Dan asked in decision 4, superseded by #1287 below, and
+  since #4613 placed in `reports/<generation>/`, never in Downloads, whatever folder an older record
+  names), is derived from the record
   and the notes and replaced whole after each note, best effort: a note whose render fails is still
   written, the failure said on stderr, and the call exits 0 so nobody writes it twice. Renders take
   turns under a per night flock (`notes/<generation>.render.lock`, a 15 second deadline, then the
@@ -2024,11 +2149,35 @@ the ban list knowing that an action it does not name is approved.
   merge`, a POST to an issue or PR comment endpoint) go only to the repository the checkout is,
   resolved from `-R`, a link, the endpoint, `GH_REPO` and the folder after any `cd`; everything
   else, on any repository, is refused (repo delete, release, secret, a workflow run, `pr close`,
-  any other API write, every GraphQL mutation). A write that cannot be resolved is refused (L75):
-  a gh whose operands xargs feeds, text `eval` or `source` runs, gh named with a gh subcommand
-  after it by any other command (a wrapper mod-kit's reader does not read past), any `GH_`
-  variable or GitHub token set, another `--hostname`, a flag before the subcommand or its action
-  that gh does not know, or a folder whose remotes name two repositories. A runner the reader
+  any other API write, every GraphQL mutation). A write whose repository cannot be told is refused
+  (L75): a gh whose operands xargs feeds, text `eval` or `source` runs, gh named with a gh
+  subcommand after it by any other command (a wrapper mod-kit's reader does not read past), any
+  `GH_` variable or GitHub token set, another `--hostname`, a flag before the subcommand or its
+  action that gh does not know, a folder the line does not spell out, or a folder whose remotes
+  name two repositories. Each is refused in the words of its own cause (#4382): until then one
+  sentence, "the repository it reaches could not be resolved", stood for all of them, and for a
+  write that named its repository from a folder that is no checkout, which the rule never read.
+  `GH_HOST` set in the session's own environment is read too (#4382): gh sends every call that
+  names no host of its own there, so while it names any host but github.com every write is
+  refused, where before `-R owner/name` passed as a write to that repository on github.com.
+  From a folder that is no checkout (#4382; the disk shows a folder is there and in no working
+  tree, by mod-kit's walk, and a walk that fails is said as that and refuses; a path with nothing
+  at it, or with a file at it, is refused as that, since the walk finds no `.git` above it either
+  and a `cd` to it fails, leaving gh to run where the shell already was), one thing is allowed: a
+  post, which is
+  an issue or PR comment, a POST to a comment endpoint, or `issue create`, to the repository the
+  command itself names (`-R`, a link or the endpoint; `GH_REPO` alone does not count), where the
+  session is one of the night's workers and the night's lists hold that repository open
+  (`postRefusal` in `hooks/mergedeploy.ts`: `policyOf` answers deploy or merge only). `pr create`,
+  `pr edit`, `pr ready` and `pr merge` stay tied to a checkout, since they act on a branch and
+  their judges read one. The choices recorded on #4382's pull request: the tie to the night is the
+  lists, never the goal's words, and only those two kinds of post. A repository open on the lists
+  is one a worker in a checkout of it may already post to, whatever a merge there does (a
+  `mergeOnly` entry whose merge deploys, or does not say, is open for a post while its merges stay
+  refused), so nothing outside tonight's lists becomes writable; what widens is that a worker in
+  no checkout reaches every open repository, with or without a checkout of it on the Mac. `/sleep`
+  says so in one line when a worker with a goal stands in no checkout, naming the repositories
+  open tonight or saying there are none (`noCheckoutSaid`). A runner the reader
   reads past (`env`, `nohup`, `sudo`, `timeout`, a shell's `-c`) changes nothing about where gh
   goes, so the gh it runs meets the same lists. Every command is read by mod-kit's reader, never a
   quote reader of the mod's own. The lessons file by any write route; every
@@ -2317,10 +2466,22 @@ is still asked once at bedtime and closed if unanswered.
 Dan's decisions of 2026-10-07: only `/wake` or "I'm up" ends sleep, in every session, and the
 morning offers what the night proposed, filing nothing he has not picked.
 
-- The one session whose move of the record succeeds opens the finished report with BBEdit's helper
-  and `--front-window` (else `open -a BBEdit`, never a bare `open`), saying in the same reply that
-  focus moved. Away, or woken from the phone, opening it waits in the held card; at the noon limit
-  nothing opens. A report that is not there is said, never opened as an empty window.
+- Nothing opens the report and no sentence tells Dan it exists or where it is (#4613; Dan,
+  2026-12-07: "I literally never need to read this"). Each render also writes the whole night's
+  report to `notes/<generation>.report.md`. The session that offers the night's rows (`offers` in
+  `morningOf`) has its morning prompt read that file with the Read tool before the one picker and
+  put to Dan, in pickers after it or as steps card items, only what needs him and was not already
+  put to him: a session or claim gone quiet, a limit reached, an overnight check that failed or did
+  not run, work that stopped partway. A limit at 100% and a lasting save held for Dan are each also
+  a Needs a look row, so they reach the one picker deterministically. A morning with no pickers of
+  its own counts as asking only once the judgment asks one (`asksOwn`), so an unanswered one is
+  asked again and an empty one says nothing.
+  The mod watches that morning turn: a successful Read tool result on that exact path marks it
+  judged; a turn that completes without one toasts `REPORT_UNREAD_TOAST` and
+  keeps `reportUnread` in state, so the next message carries `reportUnreadNote`, once. A file that
+  was not written is said in one line of the morning instead. A read through Bash is not seen and
+  reads as unread. A mod reload in the middle of the morning turn drops the watch, so that turn is
+  not checked at all.
 - Ending sleep is the night's review in every live session (#1285; Dan, 2026-10-17: "it should
   trigger the session to ask me any questions it's needs clarification on or get permission on
   things. basically I shouldn't have to literally read the review because everything that is
@@ -2330,7 +2491,8 @@ morning offers what the night proposed, filing nothing he has not picked.
   once the record is gone, submits its own morning (`morningOf`, then `morningPrompt`): its summary
   if it worked, what it held (#1284), each question it noted (`by` itself, read from the notes by
   `proposalsIn`, numbered 3.n) and each merge, deploy or push the night's lists refused in it
-  (kept with its reason, 4.n), each an AskUserQuestion picker, and an unanswered picker kept for the
+  (kept with its reason, 4.n), each asked of him (since #4561 as a row of the one morning picker,
+  below), and an unanswered picker kept for the
   next time Dan writes there. Since #1286 (Dan, 2026-10-17: "I'm in a Slate session getting asked
   about Bidspoke's overnight issues when I turn sleep off") each session offers only its own
   repository's proposed issues and the questions of closed sessions there, keyed by `repoKey` (owner/name
@@ -2363,9 +2525,63 @@ morning offers what the night proposed, filing nothing he has not picked.
   whatever its repository, so a repository with no session open never keeps it from Dan. Each
   action the ban list refuses at the call (#834) is kept in the session's held list as `banned` and
   asked about at its morning (9.n), the refusal telling Claude it is kept; a Bash call with no
-  command keeps nothing. Every row and action is its own picker, in the one data block. A needs file
+  command keeps nothing. Every row and action is in the one data block, and since #4561 each is a row
+  of the one morning picker (below), where until then each was its own picker. A needs file
   that cannot be read, or is not there, is said, sending the session to the report's two sections.
   Every morning also says that anything a session kept for Dan outside the notes is delivered too.
+- One morning picker (#4561; Dan, 2026-12-06: "there are far too many prompts that I have to deal
+  with after sleep mode"). The morning of 2026-12-06 asked 35 pickers: 16 keep or build bigger, 8
+  merge sign offs, 6 held commands, 3 night rows and 2 asked again after a typed reply. Every row
+  that needs Dan (a 3.n question noted with two choices, 4.n, 7.n, 8.n, 9.n) is now a row of ONE
+  AskUserQuestion call, which the `morning_picker` tool builds (`hooks/morningbatch.ts` holds the
+  words and what an answer ticks, `hooks/morningwire.ts` the tool, the record and the checks). The
+  call has up to four questions, each up to three rows of one kind as tick boxes with the
+  recommended rows first, and an answer that ticks none ("None: hold each one"), since an empty
+  multi select cannot be told from a dialog left unanswered. A None beside a tick, typed words and
+  no answer record nothing and are asked again. A merge row says which control it changes and
+  whether it also needs the work MacBook count. A 3.n row shows its two noted choices word for word:
+  a tick records one and no tick the other, each recorded and posted as a single answer is
+  (`questionAnswered`). A 3.n question with more or fewer than two choices, one noted with none included, is refused as
+  a row and is still its own picker (on a night with no other row the tool builds no call and
+  answers with which to ask),
+  as are the proposed issues and lessons (1.n, 2.n) and the paths taken when the notes or the needs
+  file cannot be read. Rows past the four questions go on a page the tool writes at
+  `~/.claude/state/sleep/morning/<id>.html`, opened in Chrome as the bigger is better explain page
+  is: Dan ticks there, the page copies one line ("Morning ticks <id>: ..."), he pastes it, and a
+  second picker reads the ticks back. Only his "Record these ticks" there acts on them. The call is
+  kept to the letter in the mod's own state (`morningPicker`), so picker manners lets it hold up to
+  four questions, a subagent cannot ask it, a changed copy is refused and an answered one is spent.
+  The keep or build bigger questions the bigger is better guard noted (`guard` and `owed` on the
+  note) are not 3.n rows: the morning sends the session to that guard's `batch` tool and carries its
+  question as one of the four, so they are asked once and recorded by that guard alone. One a closed
+  session noted is claimed by key as any other question is: about this repository it is counted
+  with the session's own, since that guard's batch finds it there, and about anywhere else it is
+  told to Dan as waiting in that folder (12.n), where that guard asks it. Before a row
+  is asked it is checked (`heldSettled`, `githubSettles`, `stillOpen`, the report's `settled` mark).
+  Settled are: a held or refused call whose effect could not be told and whose every command ran in
+  one worktree that is gone (`ranOnlyIn`: the folder is where the call itself moved to, by a `cd` or
+  a `pushd`, as `dirsOf` follows it, never a path its text mentions, and a call holding a `gh`
+  command, the merge helper, or a git command that can change what every worktree shares, such as a
+  push or a branch delete, is asked), or whose every named pull request and
+  issue is closed or merged (unless a command of it still acts on a closed one: only `gh pr merge`,
+  `close`, `ready` and `update-branch`, `gh issue close` and a merge helper run are settled that
+  way, so a reopen, a comment or an edit is asked), or, only for a call whose effect could not be told and whose words
+  name no merge, whose pull request is open with every check green; a row saying GitHub could not be
+  read, once the same read answers; a question whose issues have all closed; a fold of refused calls
+  with nothing left undone. Each is told to Dan in one line under 11.n with the fact and never
+  asked, and a check that cannot be made settles nothing. What a call names is read by mod-kit's
+  readers, as the mod's other rules read it: the one number each `gh pr` or `gh issue` command or
+  merge helper run names, in the repository that command names (`mergeRunOf`), and, for a call that
+  ran only in a standing worktree of this repository by the same reading, the issues that worktree's
+  branch names (`$.modkit.branch`). A command whose number
+  or repository cannot be told, or a line that changes folder first, settles nothing. Each
+  morning turn's picker count, and each later ask of the morning picker, is a line in
+  `~/.claude/state/sleep/morning-pickers/<generation>/<session>.jsonl`, one file a session because
+  every session writes in the same minute and a write replaces the whole file. The next night's
+  report sums the files and says the count, as a Needs a look row when one session asked more than
+  two, a file cannot be read, or the record of a night that may be the one before cannot be read
+  (`last_morning` in `hooks/lib/sleep-report.py`). `tests/morningpicker.test.tsx` replays a morning of that shape and
+  counts 2 pickers.
 - Its own morning turn (`morningPrompt` in `hooks/wake.ts`) is a turn of its own after `/wake`,
   started with `$.prompt.submit` once the command is done, or the turn "I'm up" starts: its summary,
   then the proposed issues in the end of turn issue review's multi select picker (each option ending
@@ -2585,7 +2801,13 @@ not settled by either and are waiting on Dan; until he decides, the build does t
 - **The last step.** Once every step is finished the card goes away and nothing is kept (open:
   whether the finished card should stay a while).
 - **Carry over.** Unfinished steps are kept per project (the repository root, else the folder) in
-  the mod's store on this Mac. The root is the main checkout's for a worktree, so steps handed over
+  the mod's store on this Mac. Since #4593 each session keeps its own under its id
+  (`held:<session id>`, naming the project), and a session's steps come to the next session in the
+  project only once the session registry reads it as closed, so a step is only ever shown by, or
+  asked of, the one open session whose card holds it (README.md, the paragraph on the manual steps
+  card's Done and carry over). A /clear keeps the card in the same process under a new id, so the
+  record follows the id there before the registry's closing of the old id can hand it to another
+  session. The root is the main checkout's for a worktree, so steps handed over
   in a worktree session come back in the main checkout and in any other worktree of it (#708); a
   card a worktree session kept under the worktree's own folder before that is found there and moved,
   its unfinished steps folded under its heading into any card already under the root, so both are
@@ -3363,12 +3585,18 @@ Dan's decisions, each a picker answer on #3323:
 - 2026-11-21, 7:44 PM ET: "Leave the area check out for now (Recommended)". The area check does not
   pick the rule up until gh has a reading of its own (#3412, below).
 
-**The list is an exemption list. Dan signed off these 32 programs by name and no others.** Nothing
+And one picker answer on #3602:
+
+- 2026-12-06: "Add [[ to the read only list and free disk full; leave the other two held". `[[`
+  joins the list, and no other name with it (below, "`[[`, added 2026-12-06").
+
+**The list is an exemption list. Dan signed off these 33 programs by name and no others.** Nothing
 is added without his sign off: no name, no wildcard, no path pattern, no rule that reads some other
-program as harmless. `[[` is not on it, so `[[ -f app/page.tsx ]]` is read as a writer while
-`[ -f app/page.tsx ]` and `test -f app/page.tsx` are not. The reason in each row was checked against
-this Mac's own manual page or help text on 2026-11-21: whatever the program sends anywhere goes to
-standard output, and a redirect is read as the write it is.
+program as harmless. Until 2026-12-06 `[[` was not on it, so `[[ -f app/page.tsx ]]` was read as a
+writer while `[ -f app/page.tsx ]` and `test -f app/page.tsx` were not. The reason in each row was
+checked against this Mac's own manual page or help text on 2026-11-21, and the row for `[[` on
+2026-12-06: whatever the program sends anywhere goes to standard output, and a redirect is read as
+the write it is.
 
 | Program | Why it only reads | A form of it that is read as a writer | Signed off |
 | --- | --- | --- | --- |
@@ -3404,12 +3632,36 @@ standard output, and a redirect is read as the write it is.
 | `mdfind` | prints the files Spotlight finds | none | Dan, 2026-11-21, #3323, "Add them now" |
 | `pdfinfo` | prints a PDF's details; it has no output file option | none | Dan, 2026-11-21, #3323, "Add them now" |
 | `ps` | lists processes | none | Dan, 2026-11-21, #3323, "Add them now" |
+| `[[` | the shell's own test written with two brackets: answers with its exit code | none | Dan, 2026-12-06, #3602, "Add [[ to the read only list and free disk full; leave the other two held" |
 
 The list lives in one place, `READ_ONLY` in mod-kit's `hooks/writes.ts`, and
-`tests/test-read-only-programs.sh` holds it to this table both ways: the same 32 names, the same
-reason, the same forms, and a sign off in every row. It also fails when a name the reader compares a
-command against (a table key, a member of one of its sets, a name in one of its branches) is read
-as a program it does not know.
+`tests/test-read-only-programs.sh` holds it to this table both ways: the same 33 names, the same
+reason, the same forms, and a sign off in every row, the one of 2026-12-06 on the row for `[[` and
+on no other. It also fails when a name the reader compares a command against (a table key, a member
+of one of its sets, a name in one of its branches) is read as a program it does not know.
+
+**`[[`, added 2026-12-06 (#3602).** The design round guard held the disk full skill's suite, whose
+helper tests a word with `[[`, and `[ -f app/page.tsx ]` already ran where `[[ -f app/page.tsx ]]`
+was held. The entry takes away that one reason and the suite is still held for a second, which it
+does not touch: the suite's loop words are looked for inside a substitution that holds `||`, read
+as a pattern the guard cannot read. Every guard that asks the reader shares the list, so a `[[` test handed a file by itself
+is also no longer held by scope modes' overnight check of LESSONS.md, nor asked about by ask before
+saving; each of those suites holds a row for it. What is still read as the write it is, each with a
+test: a redirect after the closing `]]`, a command the test runs to get one of its words
+(`[[ -n $(prettier --write app/page.tsx) ]]`), and whatever runs once the test has answered
+(`[[ -f app/page.tsx ]] && prettier --write app/page.tsx`). Two limits, measured on the personal
+MacBook that day and said so they are never claimed (L460):
+
+- In bash a number comparison (`-eq`, `-ne`, `-lt`, `-le`, `-gt`, `-ge`) works each side out as a
+  sum, so a command written as plain text inside one side runs, single quoted or held in a
+  variable: `[[ 'a[$(touch x)]' -eq 0 ]]` made the file in bash 3.2.57 and not in zsh 5.9, and `[`
+  and `test` refuse the same word in both ("integer expression expected"). The reader reads no
+  command inside a single quoted word, for any program, and before the entry it handed that word
+  to no guard either (only a word that spells a path is handed on), so the entry changes nothing
+  for such a line. It is why the row's reason claims only what the test answers with.
+- Where `[[` is no test of the shell (quoted, after a setting such as `X=1 [[ -f a ]]`, or in what
+  dash runs), the shell looks for a program of that name. This Mac has none (bash and dash answer
+  "not found"), and one installed under the name is the limit every listed name has, below.
 
 **The forms that write.** Five forms of a listed program write a file or run a program, and each is
 read as any program not on the list is, the refusal saying which form and that the program without
@@ -3436,8 +3688,8 @@ writer it already read, git, a script file run by an interpreter, a module or a 
 npx, a command it marks unread, a listed program above, and the few names it reads by a rule of
 their own (`READ_BY_RULE`: `printf`, whose `-v` sets a variable, `npx`, and the words that run text,
 `eval`, `source`, `.`, `trap` and `alias`). `printf` and `npx` are known because the reader has a
-branch for each, not because Dan listed them. No shell word is exempt: `[[`, `set`, `exit` and
-`sleep` are programs on no list.
+branch for each, not because Dan listed them. No shell word is exempt for being one: `set`, `exit`
+and `sleep` are programs on no list, and `[[` was one until Dan listed it by name (#3602).
 
 **Which words are handed on.** Only a word that spells a path. Not a word through a variable the
 command never sets, a pattern, a command's output, a file on standard input, or the files xargs
@@ -3510,7 +3762,7 @@ Two things are left as they were. The area check reads a script's text as before
 run marked unknown counts for nothing there), by Dan's fourth decision above, until #3412. And in
 both guards a script that passes what it was handed on to such a program (`mystery "$1"`) is not
 caught. The reader hands on only a word that spells a path, which `$1` never does, and it gives
-`case`, `[[`, `exit`, `shift` and `basename` as programs it does not know exactly as it gives
+`case`, `exit`, `shift` and `basename` as programs it does not know exactly as it gives
 `mystery`. A rule reading each one handed `$1` as a route would hold nearly every script handed a
 file again, which #2924, #2407 and #2565 ended, and telling the shell's own words from a real
 program takes a list, which only Dan adds to. In the records below, 1 past call handed a file the
@@ -3766,6 +4018,89 @@ the work MacBook's records is still owed.
 in without Dan giving it, a new version of a listed program gaining an option that writes, another
 program installed under a listed name, and an option set in a config file rather than on the
 command (`RIPGREP_CONFIG_PATH`).
+
+### Every runner is a run whose writes are not known (#4332), built 2026-12-04
+
+The write reader read several ways of starting code as only reading: a script run with `.` or
+`source`, a python module run with `-m`, an awk or sed program file (`awk -f gen.awk`), deno running
+a file or a task, and a test runner handed its tests (#2823's reading). Nothing such code writes can
+be read before it runs, so each is now read as `./gen.sh` and `python3 gen.py` already were: a run
+handed every word after it that may name a file, and a command whose changes the reader cannot all
+give (so the bigger is better watcher reads the checkout after it, and a move beside it says nowhere
+it went). Dan's choices on #4332, 2026-12-04: "Bigger: every runner (Recommended)", "1.1 Every
+module (Recommended)" (no module is taken to change only what a flag tells it to, pytest and
+unittest included), "1.1 Keep #2823's exemption (Recommended)" and "1.1 Include them now
+(Recommended)" (npx vitest, npx jest, bun test and node --test read as every module is).
+
+**One list.** `RUNNERS` in `mods/mod-kit/hooks/writes.ts` names every program, shell word and wrapper
+the reader knows that starts code: what it starts (a script file, a sourced script file, a module, a
+program file, a tool, a test runner, text, the command after it), an example and a reason. A test
+runner's entry also holds its flags (`flags`): those that make it rewrite what it is handed
+(`vitest -u`) and the options whose value is a file it writes (`--junitxml`). No entry may say what
+a runner writes, since its code is never read; a program that only reads belongs on `READ_ONLY`,
+which only Dan adds to. `tests/test-runners-listed.sh` reads every place the reader names a runner
+(program.ts's shells and interpreters, commands.ts's wrappers and words that run text, writes.ts's
+words that run text, the runners of tools `toolRunOf` names and the names `testRunner` gives a run)
+and fails on one missing from the list, runs each entry's examples, handed a file and handed
+nothing, through the real reader and fails on one read as only reading, or as a program the reader
+does not know, or a test runner's run without `tests`, and holds commands that only read (`ls`,
+`cat | grep`, `git status`, `awk '{print}'`, `sed -n` among them) to reading only. Its controls each
+add a runner in one place and not to the list, and one of them runs a copy of the reader that no
+longer looks past nohup.
+
+**Test runs and the area check.** A test runner's run carries `tests` beside `args`: #2823's
+reading, the words its own flags say it changes (none without such a flag but an output option's
+value; every word with `-u` or a word that may become a flag). The area check judges `tests` in
+place of `args`, so `python3 -m pytest src/` and `npx vitest run src/` still pass it unheld, as they
+did since #2823, while `-u` or an output option naming a held file is still held. Every other guard
+judges `args`: the design round guard and ask before saving now hold or ask about a test runner
+handed a file they guard, the collision guard judges a test runner's operands, and winding down
+lists them among the files a call may have written. `args` holds every word `tests` holds, so those
+guards see each one: a file an output option names inside a word (`cov.xml` in
+`--cov-report=xml:cov.xml`, `out` in `-o cache_dir=out`) is handed on in `args` beside the word that
+held it. The pull request closing #4332 has the table,
+measured with each mod's own world. A module or tool that is no test runner (`python3 -m mytool`,
+`npx tsx gen.ts`) is judged by every word everywhere, the area check included. A script's own text is
+judged the same way (`scriptReach`): a script that runs its tests with no update flag does not reach
+the folder it is handed.
+
+**The other test runs and spellings** (Dan, #4332, 2026-12-04: "1.1 Add them (Recommended)", "1.1
+Keep: they hold or ask (Recommended)"). `deno test`, `pnpm vitest` (and `pnpm exec`, `pnpm dlx`),
+`bunx vitest` and a test runner typed as its own program (`pytest tests/`, `vitest run`) are the
+test runners they run, so the area check keeps the exemption for them; the design round guard and
+ask before saving still hold or ask when one is handed a file they guard. bunx and pnpm's exec and
+dlx run any other tool as npx does; pnpm running anything else is still read as a program the reader
+does not know. Each spelling of a test runner's flag that writes counts as the listed one does:
+jest's `--update-snapshot` and `--output-file`, vitest's `--output-file`, pytest's `--result-log`,
+`--cov-report=<kind>:<file>` and `-o cache_dir=<folder>`. deno's inline code (`deno eval '...'`) is
+a run whose writes are not known, since no judge reads deno's code.
+
+**A runner handed no word** (Dan, 2026-12-04: "1.2 Fix it in #4332"). `./gen.sh`, `. ./gen.sh`,
+`deno fmt`, `python3 -m pytest` and every other runner on the list, with nothing after it, is the same
+run it is when handed a file, with `args` empty: what it starts writes what it likes either way. A
+guard judging a run's words finds none to judge in it; the area check judges a script it runs or
+sources in turn as before. The design round guard reads a run handed no word as handing a script none
+of its words, so a script that sources a file the guard read whole is not held for that (its
+argumentUnreached), as before.
+
+prettier and eslint run as a tool are the one exception, since without an edit flag they only print
+(#1827). With one (`--write`, `-w`, `--fix`, `--init`) and nothing after it, `npx eslint --fix` is a
+run handed none like any other tool's (Dan, 2026-12-04: "1.1 Fix in #4332"), and the list of runners
+carries an example of each such flag, which tests/test-runners-listed.sh requires for every tool on
+that table.
+
+Inline code handed no word (`deno eval "Deno.writeTextFileSync('$1', ...)"`) hands a script's words
+on all the same (Dan, 2026-12-04: "1.1 Fix in #4332"): the code is a word of the script's own text,
+so the shell writes what the script was handed into the code itself. The design round guard reads a
+script holding such a run as one that may write what it is handed, and judges its arguments. The
+area check reads it as a script that reaches the whole folder it is handed.
+
+**What this cannot catch**, said so it is never claimed (L460): a runner the reader handles by a
+rule that names it in no table or comparison the check scans; a program the reader does not know at
+all (read as one it does not know, #3323, which already hands on the words that spell a path); a
+test run started another way the reader does not recognize as a test runner (`yarn vitest`, `npm
+exec vitest`, `pnpm --filter app vitest`, each read as a program the reader does not know); and
+what a test's own code writes, which `tests` leaves out by design.
 
 ### Which guard decides first (#707), built 2026-10-04
 
@@ -5054,7 +5389,8 @@ we have the question presented in plain terms so I actually know what is going t
   before saving both use it, and `tools/check-mod-shared-parts.sh` fails a mod saying it itself.
   Ask before saving now keeps a save waiting after a typed answer, so the same question can be asked
   again, and says so for the lesson's picker too; before, Claude was told to act on what Dan said
-  and he was told nothing.
+  and he was told nothing. A guard that keeps his words with its question passes `kept: true`
+  (#4375), and both the toast and what Claude is told then say they are kept.
 
 ### What #1151 changed, 2026-10-13
 
@@ -5569,6 +5905,54 @@ stopped. In a shared checkout that made four stops in one day.
   times is taken as never written, whatever happened between them. A record that already lists
   such a word keeps stopping other sessions until its session ends.
 
+### What #4014 changed, 2026-12-07
+
+A script run through `find -exec` is handed each thing find finds, one at a time. mod-kit's reader
+writes the command `-exec` runs with the folder find starts from standing where `{}` stood, so
+`find . -name '*.md' -exec bash tools/x.sh {} \;` was read as `bash tools/x.sh .`, and the collision
+guard noted the session's own checkout root as a file it had edited.
+
+- **What changed is only what is noted, never what is judged.** mod-kit's reader marks such a word
+  `found` on the run's argument (`writes.ts` `handedOf`): a word that is a folder find starts from,
+  alone or as the value of an option, in a command its `-exec`, `-execdir`, `-ok` or `-okdir` runs,
+  whether that is a script file, a module, a tool or a program the reader does not know. The guard
+  takes the paths that are only such a word (`collide.ts` `foundOnly`) and, once the call has run,
+  leaves out each one the disk says is a folder (`register.ts` `isFolder`). The path is still put
+  to the judge before the call when another session's record lists it, as it was.
+- **Still noted.** A start that is a file, which is then the one thing find hands on; a word the
+  same script is handed by name beside `{}`; a folder a script is handed by name through no find
+  (`bash x.sh docs`), which no part of this changes; a start the disk cannot answer for; and a
+  start that is gone once the call has run, whose own name is then what changed.
+- **What a folder on a record does, measured.** A recorded path is matched by its own name alone
+  (`collide.ts` `othersEditing`). With another session's record holding the checkout root, an Edit
+  of a file in that checkout and a shell write of one ran without a question, and the same `find
+  -exec` of a script was put to the judge as a write of the root (the row "a folder on another
+  session's record is asked about only by a call that names the folder itself" in the guard's
+  `tests/register.test.ts`). So a root on one session's record never stopped every other session
+  in the checkout: it raised a question only before a call that named the root itself.
+- **What a session is no longer asked about.** After one session runs a script over a folder
+  through find, a second session that does the same, hands that folder to a script by name, or
+  removes it, is no longer asked on account of that run, because the run leaves no record. Which
+  files the script changed cannot be read before or after it runs, so they are on no record
+  either, as they were not before.
+- **Not changed.** A program the reader knows writes (`sed -i`, `rm`, `cp`) run through `find
+  -exec` is read as a write reaching the tree (#760), judged against every file another session
+  edited under the folder, and still noted as the folder. A script through `xargs`, `xargs -I{}`
+  or a `for` loop over a pattern is handed no word the reader can place, so nothing is judged or
+  noted for it, and `parallel` is a program the reader does not know, judged and never noted.
+  A folder already on a record stays there until its session ends.
+- **Known limits.** The reader compares the word alone, so a word the command `-exec` runs spells
+  exactly as the folder find starts from (`find docs -exec bash x.sh docs \;`) is read as where
+  `{}` stood, and that folder is not noted either. find hands on the starting folder itself as its
+  first entry unless a test rules it out (`-name '*.md'`, `-type f`; measured with macOS find), and
+  that is not noted.
+- **A second reader of the record.** While the Mac is asleep, the stale worktree check keeps a
+  worktree an overnight session has worked in, read from that session's working folder and its
+  recorded edits (`check-stale-worktrees.sh` rule 7, `lib/sleep-worker-places.py`). A worktree's
+  root on the record counted as work in it. A session whose only recorded place in a worktree was
+  a script run over it through find is no longer kept by that rule; the rules for uncommitted
+  work, a recent change, an open pull request and a session's working folder are as they were.
+
 ### What #1576 changed, 2026-10-23
 
 Building #1483, an Edit to scope modes' `nobuild.ts` was refused as a look change, and the builder
@@ -5741,8 +6125,54 @@ identical to the branch's own commit.
   readable (a file deleted on this branch and changed on main holds stages 1 and 3 only), the
   file is judged whole as before, and the refusal names both reads and what git said of each.
 - Left as is: a settled design under docs/design keeps `putBack`; an Edit or Write resolving a
-  conflict, and `git checkout HEAD -- <file>` on an unmerged file, are still judged against the
-  disk; and `git merge` itself is not read by mod-kit's git reader.
+  conflict (until #3920, below), and `git checkout HEAD -- <file>` on an unmerged file, are still
+  judged against the disk; and `git merge` itself is not read by mod-kit's git reader.
+
+### What #3920 changed: an edit resolving a conflict, 2026-12-05
+
+On 2026-11-28 the guard held two Edits that resolved merge conflicts in
+`payload/mods/mod-kit/hooks/commands.ts`, the shell command reader the mods share, which draws
+nothing. The guard never classed that file as screen code by its name. A file holding conflict
+markers is text no reader can follow, `drawsChange` answers true whenever any hook file of the mod
+cannot be read, and mod-kit draws (register.tsx, band.ts), so #3017's `drawsNothing` does not let
+it through: while one conflict stood anywhere in mod-kit's hooks folder, every edit of its `.ts`
+hook files was held, the edit taking the markers out included. Measured on the real conflict of
+PR 3796's branch with main (two hunks in commands.ts, read with `git merge-tree`): judged from the
+marker text the resolution is a look change, and judged from the branch's own side it changes no
+look and no words.
+
+- **An Edit, MultiEdit or Write of a file in conflict is judged from this branch's side.**
+  register.ts `oursSide` reads `:2:<path>` with #2704's `putBack`, and `drawingChange` (a mod's
+  `.ts` hook files) and `changeOf` (React screen files) judge from that side to the text the call
+  leaves. The call still edits the file as it stands on disk. A resolution that draws what this
+  branch does not (a styled run, a divider, another slot, a wider padding) is held exactly as that
+  edit would be on a file with no conflict.
+- **The mod's other hook files in conflict are read from that side too** (`oursSide.beside`, in
+  `drawingChange` and through `hookFilesBeside` in `nothingShown` and `modWords`), so one conflict
+  beside the file no longer makes the whole mod unreadable. Only while the edited file itself is
+  in conflict: an edit of a clean file beside a conflict is judged as before.
+- **Which files are asked about.** Only a file whose text holds git's opening marker, a line
+  starting with seven `<` and a space (`CONFLICT_OPENS`), and stage 2 being there is still what
+  says the file is unmerged. So an edit beside no conflict costs no git call, and a file already
+  resolved on disk but not yet staged is read as it stands, which keeps a look Dan passed in one
+  file visible to the edits after it. No TypeScript file under payload/mods holds such a line
+  outside a conflict (measured 2026-12-05).
+- **Never in a rebase.** In a rebase git's stage 2 is the branch being rebased onto and this
+  branch's work is stage 3 (measured with git 2.51.1, both backends). `REBASE_HEAD` names a commit
+  while a rebase has stopped, and `git rev-parse --verify --quiet REBASE_HEAD^{commit}` exits 1
+  with nothing said otherwise, so with a rebase under way, or that question unanswered, no side is
+  read and the edit is judged as before.
+- **What cannot be read is said.** With no stage 2 (a file this branch deleted, markers in a file
+  git holds merged), git failing or a rebase under way, the edit is judged against the text as it
+  stands, and a hold names every read that failed (`conflictUnread`).
+- **One hunk at a time.** An edit that leaves some markers standing gets no rule of its own: it
+  is judged from this branch's side by the rules already there. Where what it leaves has a block
+  open it passes as one edit of several (#1756), where the text still reads as code it is judged
+  as code, and the edit taking the last markers out is judged from this branch's side either way.
+  Both orders pass on PR 3796's two hunks.
+- Left as is: a shell write to a file in conflict, which is held whole where its mod draws; an
+  edit leaving markers in text that neither has a block open nor reads as code, held as before;
+  and which side counts as this branch's during a rebase.
 
 ### What #2845 changed, 2026-11-12
 
@@ -7414,6 +7844,39 @@ first, with the merge command itself an ordinary one, and each was run with real
     2.40; on an older git that question fails, so a checkout holding a merge program is asked
     about every file, and one holding none is not affected.
 
+### What #4591 changed: a mod's hook files read once each, a file at a time, 2026-12-07
+
+Judging one change to a mod's hook file read every hook file of the mod four times over, in one
+stretch of plain code: 112 readings for the 28 hook files (765 KB) of the biggest mod. Inside the
+hooks worker that took 3,486 and 3,994 ms on a busy Mac (load 75 and 113), against 78 ms for a
+comment only edit of the same file, and at load 139 it ran past the worker's 5 second heartbeat:
+the debug log of a headless session named this guard in the heartbeat verdict. Claude Code then
+restarts the one worker every mod shares, so the edit was refused in whichever guard's words
+answered first, most often the area check's.
+
+- **A file's reading is kept** (rules.ts `readMod`), by the file's name and text, which are all a
+  reading depends on, and nothing changes a reading once made. Up to `READS_KEPT_CHARS` (2,000,000
+  characters of names and text) are kept, the readings asked for longest ago let go first, and the
+  newest always stays.
+- **The mod is read ahead of each rule, a file at a time** (register.ts `readAhead`, rules.ts
+  `readEach`), with the pause #2948 built (`pauseTurn`, a call of the engine's clock) after every
+  file actually read. The rule asked next finds each reading kept, so no stretch of plain code holds
+  more than one file's reading. Measured on a copy, in a process of its own: 275 ms to read ahead,
+  the longest file 55 ms, then 135 ms for the rule with no file read.
+- **Nothing the guard decides changed.** The same rules are asked of the same files and texts, in
+  the same order. A pause that fails fails the reading, so the hook fails and its catch refuses the
+  call, as for any failure before the call runs.
+- **Only before a rule, never when the folder is listed**, so an edit the guard passes without
+  reading the mod (a comment only one) costs what it did.
+- **A worker restart is said to be one.** mod-kit's `cutWhy` and this guard's `cannotCheck` told a
+  missed heartbeat as the guard having run out of time or timed out. Both now say Claude Code
+  restarted the hooks worker every mod shares, which a slow hook in any mod can cause, and keep
+  the advice to send the same call again. A hook cut at its own 10 seconds still says it ran out
+  of time.
+- **Not built: a case in `tests/test-large-git-apply-engine.sh`** for an edit in a mod big enough
+  to stall the unfixed guard in the real engine. The mod's tests count files read and pauses taken.
+- **Not changed: the area check's read of a file's growth** (#4595), which is its own time.
+
 ## Picker manners (#615), built 2026-10-04
 
 **Claude Code's own question dialog asks every question, for good** (decided with Dan on
@@ -7438,7 +7901,9 @@ needed an interactive check first); Dan chose to stay with the dialog.
 What picker manners does:
 
 - One question per call (CLAUDE.md) is enforced: a call with more, or with none, is refused, by
-  name, to Claude.
+  name, to Claude. The one exception (#4561) is the morning picker scope modes built: a call that is,
+  to the letter, the one that mod keeps in its own state may hold up to four questions, and each
+  question of it is judged as its own screen (`askFault` in mod-kit's `hooks/shown.ts`).
 - Next issue offers are known by `metadata.source: "next-issue"`, which the `/next-issue` skill
   passes. "no next issue" or "just give me the list", typed at the Mac or sent from Dan's phone
   through Remote Control, turns them off for the session, and says so once in a dim line: "Next
@@ -7490,12 +7955,57 @@ chosen afresh, and open to Dan changing:
   <gh's reason>", rather than passing as unchanged.
 - The band appears only once those reads have answered, so it never shows a handoff as current
   before it is checked. Its age is as of that moment.
-- The title is the line's own words, in the terminal's normal colour; Use and Dismiss are Claude
-  Code's own buttons, on the line under the changes, as the rounds drew them.
+- The title is the line's own words, in the terminal's normal colour; Use and Dismiss, and since
+  #4441 Hide between them, are Claude Code's own buttons, on the line under the changes, as the
+  rounds drew them.
 - Use submits the prompt as Dan's own words. A Use that cannot send puts the handoff back and says
   why in a toast. Use or Dismiss on a handoff another session already took, or one replaced since
   the band was drawn, acts on nothing and says so; a replacement is shown instead.
 - Kept per Mac: a handoff written on one Mac is offered on that Mac only.
+- Since #4330 and #4319: a handoff is filed under the GitHub repository of the session that saved
+  it (`~/.claude/state/handoff/github/<owner>/<name>/line-<session>.json`), and a session in no
+  GitHub repository must name one in the save's `repository` field, which GitHub must know; the
+  repository is never read from the prompt. Its names are checked against that repository by name,
+  never through gh's `{owner}/{repo}`. Each saving session is a line of work with its own file, so a
+  save replaces only that session's earlier handoff. Only a new start offers one: a session id this
+  Mac has not started before (kept 14 days in the mod's store), so a compaction, a resume or a reload
+  offers nothing, while /clear and a fork, which start a new id, do. A handoff that starts with a
+  slash command is run by Use as that command, and the save refuses one the session does not have.
+  One saved before, in the folder's `current.json`, is still read and offered where it was saved.
+- Since #4441, built as its issue describes with no design round (Dan, 2026-12-05, "Skip them"):
+  - The band lists every handoff saved when the session started, newest first, each drawn as
+    before (its lead and title, a grey line for each thing changed, then its buttons), with a third
+    button, Hide, between Use and Dismiss. It draws three at once and counts the rest in one grey
+    line, "+9 more: type /handoff list to see all", so it never holds more than four rows of
+    handoffs. Of one handoff's changed lines it draws two and counts the rest in a grey line of
+    their own, "+3 more changed" (Dan, 2026-12-05, on seeing that they had no cap), so the band is
+    seven terminal lines when nothing named has changed and sixteen at most: three handoffs of a
+    title line, two changed lines, the line counting more and the buttons, then the line counting
+    handoffs. The lead is drawn whole, so a long title is the run that is cut.
+    One waiting behind the three moves up when one of them leaves, and only then is GitHub asked
+    about what it names. A handoff saved after the start is never added. One whose file is there
+    but cannot be read when the band draws it keeps its place with a grey "could not be read:
+    <why>" line and its buttons, and is read again at the next draw: Use on it sends nothing and
+    says why, Dismiss archives it as it is.
+  - Each button's id ends in its handoff's number among those offered at the start (`use:2`,
+    `hide:2`, `dismiss:2`), which never changes in the session, so a press reaches the handoff it
+    was drawn under whatever has left the band since. A band the earlier version drew, with one
+    handoff and no numbers, is still answered as number 1. Where a click cannot land, the three
+    are drawn as one line to type, "type: /press handoff use:2  or hide:2  or dismiss:2" (51
+    columns, 54 with a two digit number), through each button's `instead`. Left to mod-kit's own
+    words each button spells its whole command, which took 87 columns for the three.
+  - Hide ("Hidden in this session only.") takes a handoff off this session's band and touches
+    nothing saved. What a session hid is kept in the mod's `$.store` under the session's id, one
+    key for each handoff (`hidden:<session>:<file>`), so a resume or a compaction, which keep the
+    id, keep it hidden, while a fork, /clear and every other session are offered it. The list
+    offered at the start is in `$.state`, so a resume in a new process, which offers nothing anyway,
+    starts without it. A hidden record is forgotten at the daily sweep once its handoff is no longer
+    saved. Dismiss keeps its meaning: gone for every session.
+  - Bare `/handoff` writes a new handoff, so the list is `/handoff list`: every handoff saved for
+    the repository, newest first, each with where it stands in this session (on the band, behind the
+    three, hidden with the command that puts it back, or not offered here). `/handoff unhide 2` puts
+    the hidden handoff of that number back on the band in its place, and `/handoff unhide` every
+    hidden one. Neither asks Claude for anything or lets the save tool write.
 
 ## Account room (#659), settled 2026-10-04
 
@@ -7953,9 +8463,11 @@ facts and the bar are unchanged.
 - **A subagent's held command says what to hand back (#3856).** A subagent decides its own holds,
   but an orchestrated agent's brief keeps a hold on a command for the main session, and the hold
   said only how to decide, so such an agent stopped with nothing to hand over. The refusal of a
-  subagent's Bash command now ends by saying that an agent whose brief does not let it decide
-  neither decides nor sends the command another way, and hands back the command, the call's id and
-  the reason (`handBack` in `rules.ts`). The decide tool still takes a decision only from the agent
+  subagent's Bash command now ends by saying that an agent whose brief keeps holds on commands for
+  the main session neither decides nor sends the command another way, and hands back the command,
+  the call's id and the reason (`handBack` in `rules.ts`). Since #4339 the shared agent rules make
+  an area check hold on a command the agent's own by default, so the sentence first says the hold is
+  not a refusal and is the agent's to decide unless its brief keeps it. The decide tool still takes a decision only from the agent
   the call was held for, so the main session runs the command itself, deciding the hold on its own
   call, or tells the agent it may decide. The sentence changes nothing about which command is
   held (the same issue's other half, names of mods after the folder of `tools/check-mods.sh`, does,
@@ -8432,7 +8944,18 @@ milestone.
   both, so picks can be counted per pairing.
 - **The store holds the offer; the picker is worded from it when Dan is asked.** An accepted offer
   is kept as `offer:<id>`, pending, under its own call's id, and read back before the tool
-  answers. The answer hands the session the exact AskUserQuestion input, under `metadata.source`
+  answers. A read back that finds no offer is refused as a store that did not keep it. An offer
+  it finds is compared with the offer just written, by who sent it, when, and its fields, which
+  neither Dan's answer nor a record that another session's dialog is open on the offer changes.
+  Dan's answer on the offer just written, landed after the write, is refused as an offer he
+  answered, naming his answer by its label and saying he is not asked again (#4592): the store
+  took the write and holds his answer, so nothing is said as a failure. His answer on another
+  offer under the id is named the same way and said to be on another offer, with nothing of this
+  send in the store, so the session never takes it for an answer to what it sent. Another offer
+  waiting there is never reported as this one stored: another session's offer dated no earlier
+  replaced it, and nothing of this send was kept, while any other was there before, so the store
+  took the write and did not keep it. An offer that still waits as written is answered
+  with the exact AskUserQuestion input for the session to send, under `metadata.source`
   `bigger-is-better:<id>`. At the ask the hook reads the stored offer again, words the picker from
   it, and refuses a call whose questions are not that picker to the character (another wording,
   a description on an answer, a preview, a second question) or that sends any field beside the
@@ -8466,10 +8989,33 @@ milestone.
   unread them fails there. `tests/test-bigger-is-better-format-frozen.sh`, at the repository's
   root, holds the module to the text it shipped with and fails on any edit to it, saying that a
   rule change is a new format. "How a later part is added" below says how one is added.
+- **Format 2 lists the files a version deletes (#4334).** `hooks/offer-format-2.ts` is format 1
+  with one field more on each version: `removesPaths`, the path of each file the version
+  deletes, beside the sentences in `removes`. The tool takes it as optional and a stored offer
+  always holds it, empty where the version deletes no file. An entry is one file's path from the
+  root of the repository, as git names it: a path from outside the repository, one with a `.` or
+  `..` part, a folder, a pattern and a path listed twice are each refused naming the entry,
+  since a listed path is compared whole with a deleted file's and any of these would match no
+  file while reading as if it covered some. The picker words the list on a line of its own,
+  Deletes files, under the Removes line of its version, and only where the version lists any:
+  an offer that deletes no file is worded as it was, a format 1 offer of no bigger version is
+  worded to the character as format 1 worded it (one of two versions is drawn as labeled
+  lines, whatever format stored it), and the row is kept for a fact that says something. The line
+  is counted like any other, so a list that runs the picker past its rows is refused naming
+  `removesPaths`. That line is the picker of one version's; the picker of two versions draws the
+  list as its "Deletes" fact, one of the labeled lines it draws each fact as ("The picker of two
+  versions, format 3 and the page" below). Format 2 was the first to hold the list, and new
+  offers are stored under format 4, which carries it on, as format 3 did before it. An offer
+  stored under format 1 is read by format 1's reader, is never written again under a later
+  format, and has no list of paths. `tests/stored-format-2.ts` holds offers as format 2 wrote
+  them, `tests/stored-format-3.ts` as format 3 did, `tests/stored-offer-format-4.ts` as format 4
+  does, and the frozen suite holds every format module.
 - **Only his choice in the dialog is a pick.** Answers already filled in and a subagent's picker
   are refused before he is asked. A dialog that closed by itself and an empty answer record
   nothing. Words he typed record nothing and are kept in no file of the mod's: mod-kit's
   `typedAnswer` says so to him, the session answers what he said, and asks the same picker again.
+  (A question built from parts keeps his words with the question instead: "The four result
+  pickers, asked from parts" below.)
   An offer already answered is never asked again, and the refusal is worded by how it was
   answered: build what he chose for a pick, and for a declined offer that it is closed with no
   pick, nothing is built on it and a bigger version is offered anew. A pick is `asked`,
@@ -8477,8 +9023,9 @@ milestone.
   of no bigger version the second answer, "Look for a bigger version", is his refusal of the
   claim: the offer is closed as `declined`, a state of its own and never a pick, so no later
   phase can read it as permission to build.
-- **Records.** `~/.claude-bigger-is-better/decisions.jsonl` (`offered`, `picked`, `declined`) is
-  never rotated. `events.jsonl` (`loaded`, `refused`, `picker-refused`, `unanswered`) is renamed
+- **Records.** `~/.claude-bigger-is-better/decisions.jsonl` (`offered`, `picked`, `declined`,
+  `explained`) is never rotated. `events.jsonl` (`loaded`, `refused`, `picker-refused`,
+  `publish-refused`, `unanswered`) is renamed
   whole into `rotated/<time>-<session>.events.jsonl` at a session start once it is over 4 MiB;
   nothing is copied or deleted. `errors.jsonl` is written by a call of its own, so a decisions
   line that cannot be written still leaves its error on record. Every line carries `v`, `kind`,
@@ -8650,15 +9197,26 @@ measured and set by #4186.
   condition in a list those types read as empty, and each answer is taken as unknown and checked,
   so the mod type checks against both and a Claude Code without the calls fails in the guard's
   own words. Refreshing the pinned files is a change for every mod and is left to one of its own.
-  The guard needs Claude Code 2.1.333 or newer for its passes, the release `STORE_VERSIONS_SINCE`
-  holds: on an older one the store gives no version and takes a write sent on a condition as a
-  plain write. So `versioned` asks `$.session.version()` ahead of every read of the store and
-  throws `TooOld` on an older release, before the store is asked. `failed` says that one failure
+  The guard needs Claude Code 2.1.333 or newer for its passes, its offer tool and an offer's own
+  picker, the release `STORE_VERSIONS_SINCE` holds: on an older one the store gives no version
+  and takes a write sent on a condition as a plain write. So `versioned` asks `$.session.version()` ahead of every read that asks the store
+  for a version, which is every read through `readAt`, and throws `TooOld` on an older release,
+  before the store is asked. `readied` in `hooks/offer.ts` calls `versioned` itself, ahead of the
+  offer read, because the read it makes asks for no version. A read that asks for no version,
+  `storedOffer` among them, goes to the store without it. `failed` says that one failure
   once a session: a line through `$.ui.log` saying this Claude Code is too old for the guard to
   judge changes, the release it is and the release the guard needs, with one `errors.jsonl` line
-  and one `too-old` event. A claim, cover or exempt call that meets it first is refused with
-  that whole line. Each such call after the telling is refused in a few words that point back to
-  it, and each watched write still gets its `unjudged` event, shown to nobody. The session told
+  and one `too-old` event. A call of any tool of the guard that meets it first is refused with
+  that whole line, through `unkept`, which leaves off the advice to send the call again that the
+  guard's other failures carry (#4345): a claim, cover or exempt call, a dispatch, a builder
+  agent's claim, an urgent patch, a release, a result, a pairing call (to build under one or to
+  have Dan asked about one), the picker of a question the guard owes, which is then not
+  asked, the offer tool, which stores an offer only over the version it read and is refused with
+  a `refused` event of problem `too-old`, and the offer's own picker, which is refused before Dan
+  is asked and logged as `picker-refused` with why `too-old`. The design tool words no refusal of its own that an old release can cause: it reads the
+  settled file through the design rounds reader and the offer through `storedOffer`, so on an old
+  release it is the claim under it that refuses, in the same line. Each such call
+  after the telling is refused in a few words that point back to it, and each watched write still gets its `unjudged` event, shown to nobody. The session told
   is kept by its id in `$.state` (`tooOldTold`), written at the version read, so a new session
   is told again; where that state cannot be read or written the line is said again. A release
   that cannot be read is let through to the store, and a store that then gives no version is
@@ -8747,8 +9305,9 @@ measured and set by #4186.
 - **What ends a stored offer, so the store cannot fill.** At a session start, when the store
   holds an offer or a pass and no sweep has finished in the last day, `swept` removes a pass
   `KEEP_DAYS` days after it ended, a pass that does not last that many days after its last use,
-  and then an offer last touched longer ago than that which no remaining pass names. The number
-  of days is spelled in `KEEP_DAYS` and nowhere else. The day's marker is written once the store
+  and then an offer last touched longer ago than that which no remaining pass names and under
+  which no subject that still has a pass was claimed, with what is kept of the jobs claimed
+  under it (#4500). The number of days is spelled in `KEEP_DAYS` and nowhere else. The day's marker is written once the store
   has been gone through, so a sweep that fails part way runs again at the next start. Nothing is
   lost with the stored copy: `decisions.jsonl` keeps every offer whole. Each sweep writes a
   `swept` line with what it removed, what it kept, the bytes kept and the days it keeps.
@@ -8761,7 +9320,14 @@ measured and set by #4186.
   lasting pass whose merge the
   mod never saw, with the offer it names, 1.5 to 2.9 KB together: the room left holds about 860
   to 2,190 of them, which at 5 a day is 6 to 14 months (5 a day is a guess; no rate is
-  measured). Once the store holds more than 3 MiB the sweep says so to Dan in a line.
+  measured). Those sizes were measured before the guard kept the jobs claimed under each offer
+  (#4500). Each claim now also stores a job: about 195 bytes with a short path, about 315 with
+  a real one and about 385 once it is marked written over, with 40 bytes more for each offer's
+  record. These four are worked out from the stored shape and were not measured in a run. With
+  one claim an offer they put the level at about 1.1 to 2.1 MB, and a lasting pass left behind
+  at 1.8 to 3.3 KB with its offer and its job, so the room left holds about 630 to 1,720 of
+  them, which at 5 a day is 4 to 11 months. Once the store holds more than 3 MiB the sweep says
+  so to Dan in a line.
   The keep time is Dan's decision. Asked by picker on 2026-12-02 "How long should the bigger is
   better guard keep a stored offer or pass in its working store after its last use?", he chose
   "1.1 14 days (Recommended)", which is the value `KEEP_DAYS` holds.
@@ -8849,7 +9415,8 @@ change on, and #4182 adds the hold on a merge that grew past the version picked.
   subagent's session id is its parent's ("A mod's session id is the one Bash calls carry
   (#1575)" above), so the builder's claim compares the two directly. An offer Dan answered in
   another session is dispatched only where the issue already carries a live cover pass naming
-  that offer, so a milestone's later phases are dispatched under the one pick in any session.
+  that offer, or was covered under it before another offer claimed the issue (#4500), so a
+  milestone's later phases are dispatched under the one pick in any session.
   Every other offer is held to the rule a claim holds it to: answered in this session, with a
   version picked.
 - **His answer outranks a tool here too.** An exemption is never dispatched over a record this
@@ -9048,10 +9615,11 @@ with one answer, and makes the answer reach the branch as a pass.
   Last it writes a `design-settled` line to `decisions.jsonl` naming the offer, the direction and
   the file. A reader that exits any other way, prints more than can be read whole or cannot be
   found is the mod's own failure, kept and said to Dan, and binds nothing.
-- **No format changed.** The pass is format 1's `claimed` pass and the offer is format 1's offer,
-  so `hooks/offer-format-1.ts` is as it was and nothing is added to the frozen suite's list.
-  `hooks/design.ts` takes `OFFER_ID`, `isFields` and the type `StoredPick` from format 1, as
-  `hooks/passes.ts` does, and moves with step 3 of "How a later part is added" below.
+- **No format changed.** The pass is format 1's `claimed` pass and the offer is the stored offer
+  as it is, so no offer format module changed for it and nothing was added to the frozen suite's
+  list. `hooks/design.ts` takes `OFFER_ID`, `isFields` and the type `StoredPick` from the current
+  offer format's module, as `hooks/passes.ts` does, and moves with step 3 of "How a later part
+  is added" below.
 - **The warning.** `make-settled.py` warns on stderr, and still writes, when a spec gives no
   `"howFar"`. It is a warning because the guard refuses nothing yet; #4185 turns the first change
   with no pass into a refusal, and that is what a design with no record then meets.
@@ -9107,9 +9675,9 @@ due, and records only his own choice.
   own pass ended as merged or its own pull request merged ("Every route a builder starts under"
   above). gh is asked at a session start in that repository and, off the
   turn end's own path, no more than once in ten minutes for a question and three questions at a
-  time; a start that asked counts toward the ten minutes. A patch on no branch, or one whose
-  branch never gets a pull request, never comes due by itself: it is listed as waiting at every
-  start, and the session can still ask its question so Dan can settle it.
+  time; a start that asked counts toward the ten minutes. A patch the main session made on no
+  branch never comes due by itself: it is listed as waiting at every start, and the session can
+  still ask its question so Dan can settle it.
 - **A checkout with no GitHub remote is said once.** A failure to ask gh is placed before it is
   said. It is permanent where gh's own first words say the checkout has no remote it can ask
   about ("no git remotes found", or "none of the git remotes configured for this repository
@@ -9178,8 +9746,10 @@ due, and records only his own choice.
   words he typed, an empty answer and a dialog that closed by itself record nothing, and the
   question is still owed. His answer is written on the store's version and read back, then
   logged as `owed-answered` with `chose` one of `patch`, `deeper`, `keep`, `bigger` or
-  `look-again`. "Build the deeper fix" and "Build the bigger one next" are each a new job that
-  gets an offer of its own; neither is counted as a pick of a version.
+  `look-again`, and since #4403 `asked` where nothing was built. "Start the deeper fix" and
+  "Build the bigger version too" (until #4403 "Build the deeper fix" and "Build the bigger one
+  next") are each a new job that gets an offer of its own; neither is counted as a pick of a
+  version.
 - **Volume.** A question is written for each urgent patch and each release, so a handful a week
   is expected; no rate is measured and no cap is built. An unanswered question is kept until
   Dan answers it. `swept`'s count of the store's bytes does not include `owed:` records.
@@ -9200,25 +9770,29 @@ for such a job is held until it has. What ran in real sessions is under
 [what was measured](#what-was-measured-of-results-and-the-merge-hold).
 
 - **`mcp__bigger-is-better__result`** takes `offer`, `path`, `label` (measured, estimated or
-  after-ship), `basis`, and `measured` with an optional `number`, or with after-ship the `date`
-  it can be measured and no measurement. Only the main session calls it, and only for an offer a
-  pass was claimed under as a bigger pick in the repository `path` is in. The promise is read
-  from the stored offer, never from the call. Where the promise and the result both carry a
-  number the mod works out the verdict, `met` or `short`, by the promise's direction; otherwise
-  the verdict is `unjudged`, and with after-ship `pending`. Dan is shown one line for every
+  after-ship), `basis`, and `measured` with a `number` (required where the promise has one) or
+  `parts` (for a promise in words), or with after-ship the `date` it can be measured and no
+  measurement. Only the main session calls it, and only for an offer a
+  job was claimed under as a bigger pick in the repository `path` is in, whatever claimed its
+  branch since ("The jobs claimed under each offer" below). The promise is read
+  from the stored offer, never from the call. Where the promise has a number the mod works out
+  the verdict, `met` or `short`, by the promise's direction, and with after-ship it is
+  `pending`. Since #4552 a result that leaves the number out is refused, and a promise in words
+  is judged from the `parts` the call carries ("A promise in words, judged from its parts"
+  below); before then both were stored `unjudged`. Dan is shown one line for every
   result. The `result` line in `decisions.jsonl` carries the two labels (R11).
 - **A result is stored under `result:<offer>`**, one an offer, as format 1 (`Result`), and read
   back field by field by the reader of the format it names. It holds its own copy of the
   promise, so it reads after the stored offer is swept. A new result for the same offer replaces
   the old one over the version it was read at, and takes back the old one's open question.
 - **A short result and one not judged are questions the guard owes Dan.** They are kept, listed,
-  held for at the turn's end, asked and answered by `hooks/owed.ts`, through `owe`: the feature
-  hands over the lines and the answers, and the question is stored as format 2 of an owed record
-  (`worded`), due from the moment it is made. Format 1's reader takes none of it, so a session
-  still running the earlier code says it cannot read such a record and lists the others. Before
-  the job ships the answers are ship as is, keep going and fall back; once it has shipped they
-  are keep it, keep going and roll it back. A result not judged offers "It met the promise"
-  first. What Dan chose is copied from the question onto the result, which outlasts it.
+  held for at the turn's end, asked and answered by `hooks/owed.ts`, due from the moment they
+  are made. Since #4375 they are built from parts and stored as format 4, a result not judged
+  in two steps, and their answers are worded as "The four result pickers, asked from parts"
+  below gives them; one stored whole under format 2 (`worded`) before then is converted in
+  place. The ids recorded are unchanged: before the job ships `ship`, `keep-going` and
+  `fall-back`, once it has shipped `keep`, `keep-going` and `roll-back`, and `met` for a result
+  Dan judged met. What Dan chose is copied from the question onto the result, which outlasts it.
 - **Rolling back is a new job with an offer of its own.** That is Dan's decision. Asked by
   picker on 2026-12-03 about a result measured after shipping that falls short of what the
   picked version promised, he chose "Roll it back opens its own job (Recommended)", whose
@@ -9227,10 +9801,10 @@ for such a job is held until it has. What ran in real sessions is under
   a risk. One more picker for you when you choose to roll back." So "Roll it back" is recorded
   as `roll-back`, on the question and then on the result, and the session is told the rollback
   is a new job: it works out what rolling back takes, makes the offer and asks him, before the
-  job's first change, and is told that nothing is rolled back on this answer. "Keep going" on
-  a shipped result, "Build the deeper fix" and "Build the bigger one next" say the same in one
-  phrase, `OFFER_FIRST` in `hooks/owed.ts`. The answer writes no pass and is no pick of a
-  version, so a change made for the rollback is judged as any other job's is.
+  job's first change, and is told that nothing is rolled back on this answer. "Close the gap,
+  two versions first" on a shipped result, "Start the deeper fix" and "Build the bigger version
+  too" say the same in one phrase, `OFFER_FIRST` in `hooks/owed.ts`. The answer writes no pass
+  and is no pick of a version, so a change made for the rollback is judged as any other job's is.
 - **Whether a job has shipped** is the guard's own reading: its pass ended as merged, a session
   start wrote it down as merged with no result, an earlier result for it was already marked
   shipped, or it was due after shipping and its day has come.
@@ -9244,23 +9818,37 @@ for such a job is held until it has. What ran in real sessions is under
   together, inside the 10 seconds a hook on a call has. The merge is held where the pull request
   is open, is the work of that job (its branch, an issue it closes, or an issue its branch names
   where this session read that branch), and one of these stands: no result is recorded; the
-  result is short or not judged and Dan has not answered; he chose Keep going and no new result
-  is recorded; the pull request deletes a file the picked version did not name and he has not
-  answered, or chose to keep the files. A result due after shipping, a met one, and one he
-  answered with ship as is, fall back or "It met the promise" hold nothing.
+  result is short or not judged and Dan has not answered, at either of its two steps; the guard
+  could not read or word the question such a result waits on; he chose to keep building and no
+  new result is recorded; the pull request deletes a file whose exact path the picked version
+  did not list among the files it deletes and he has not answered, or chose to put them back;
+  the guard could not keep, read or word the question about such a file (#4402).
+  A result due after shipping, a met one, and one he answered by shipping it as it is, shipping
+  what he asked for or judging it met hold nothing. Since #4500 the same is asked of every
+  bigger pick the branch was claimed under before the one its pass names, except the deleted
+  files ("The jobs claimed under each offer" below).
 - **A held merge** is refused before it runs, with every reason and, where a question waits,
   the exact call that asks it. mod-kit's blocked card is drawn under the held call's id, with
   the first reason in Dan's words.
 - **The removal check.** A deleted file is one gh lists with `changeType` DELETED; a renamed
-  file is not one. It counts as listed where an entry of the picked version's `removes` holds
-  its path or its own file name, in any case. That is loose for a short name: a file named
-  `a.ts` is listed by any entry holding those four characters. Every other deleted file is
-  asked about in one question (allow the deletion, or keep the files), kept on the result with
+  file is not one. It counts as listed only where the picked version's `removesPaths` holds its
+  path, whole and to the character (#4334): a file of the same name in another folder, a path
+  in another case and a sentence under `removes` that names the file each list nothing. A name
+  is not looked for inside a sentence, since an entry reading "drop the old data.ts loader"
+  holds the name of any `a.ts`. An offer stored under format 1 holds no list of paths, and under
+  one every deleted file is asked about, in words that say the version was offered before an
+  offer listed files by path (Dan, by picker on 2026-12-04, recorded on #4334: "Ask about each
+  deleted file"). Every deleted file that is not listed is
+  asked about in one question (delete them, or put them back; worded as "The deleted file and
+  pairing questions, asked from parts" below says since #4402), kept on the result with
   the pull request and the files it asked about. Allowed files are kept on the result and not
   asked about again; a different set of files is a new question. The check runs once a result
-  is on record, since the question is kept on the result. gh lists at most the first 100 files
-  of a pull request, so one with more is said to be read short and nothing is held for the
-  rest. Where the stored offer cannot be read, the deletions are not checked and Dan is told.
+  is on record, since the question is kept on the result. The `removed` line of
+  `decisions.jsonl` carries the paths listed and the offer's format. gh lists at most the first
+  100 files of a pull request, so one with more is said to be read short and nothing is held
+  for the rest. Where the stored offer cannot be read, the deletions are not checked and Dan is
+  told. Not covered: a removal that deletes no file (a setting, a column, a route), which
+  nothing checks.
 - **Size is logged and never held.** Once a merge has returned unrefused, the pull request's
   files and its added plus deleted lines are written to `events.jsonl` (`merge-size`) beside the
   size the picked version stated: the bigger version's for a bigger pick, and the version asked
@@ -9283,9 +9871,11 @@ for such a job is held until it has. What ran in real sessions is under
   each bigger pick whose pull request merged with no result, until a result is recorded. A pick
   is written down as merged with no result (`unrecorded`, event `result-missing`) from a pass
   that ended as merged, or, for a branch whose pass still stands, from gh listing a pull request
-  of the branch as merged since the pass began. That asks gh about at most three branches a
-  start, the ones used last first, and ends no pass. A pass kept only for an issue has no
-  branch to ask about and is found once its pass ends.
+  of the branch as merged since the pick was claimed. That asks gh about at most three branches a
+  start, the ones used last first, and ends no pass. The three are counted in branches, not
+  picks: a branch claimed under several bigger picks is asked once, from its earliest claim, and
+  each of its picks takes the first merge listed since its own claim. A pass kept only for an
+  issue has no branch to ask about and is found once its pass ends.
 - **The results lines come before the list's line on patches with no GitHub remote.** That is
   Dan's decision: asked by picker on 2026-12-03 which comes first at a session start that has
   both, he chose "Results first, no remote last (Recommended)", because the results lines are
@@ -9294,8 +9884,9 @@ for such a job is held until it has. What ran in real sessions is under
   merge, then the results lines, then the line naming the patches whose checkout has no GitHub
   remote, and its `owed-listed` record holds `remoteless` beside the two results counts.
 - **What a result is removed by.** A settled result (met, or answered) is removed at a session
-  start once it is `KEEP_DAYS` old and no stored pass names its offer. One still waiting on a
-  measurement or an answer is never removed, and nothing is removed while a pass cannot be read.
+  start once it is `KEEP_DAYS` old, no stored pass names its offer and no subject claimed under
+  its offer still has a pass. One still waiting on a measurement or an answer is never removed,
+  and nothing is removed while a pass or a record of an offer's claimed jobs cannot be read.
 - **Two lookups a held job's merge.** The hold's read ahead of the merge and the watcher's read
   after it are separate calls: one asks before the merge has run and the other once it has. A
   merge run from inside a script mod-kit reads as running nothing is seen by neither.
@@ -9305,6 +9896,78 @@ for such a job is held until it has. What ran in real sessions is under
   `storeRemove`. The `folder` of a command in mod-kit's `pipeline` and `$.modkit.blocked` are
   typed in mod-kit's own type file, and both ran in
   [what was measured](#what-was-measured-of-results-and-the-merge-hold).
+
+### The jobs claimed under each offer (#4500), built 2026-12-05
+
+`hooks/claimed.ts`, with its store calls in `hooks/passes.ts`. A subject holds one pass, and a
+later claim under Dan's pick is written over an earlier one whatever its offer, so the pass says
+only which offer claimed a branch last. The result tool read the pass, and refused the result of
+any offer a branch had been claimed under before ("No job in claude-config is built under Dan's
+pick of the bigger version"), which a merge could then wait on with nothing able to record it.
+
+- **The record.** `claimed:<offer id>` holds `{ v: 1, offer, jobs }`, one job a subject: the
+  subject, when and by whom it was claimed, the pick, the kind of work and what it is for. A job
+  another pass was written over also holds `over` (when, that pass's kind, and its offer where it
+  was a claim), and `ended` where its own pass had ended by then. It is read by `readClaimed`,
+  whole or not at all, and no pass format changed: a store that holds no such record still reads.
+- **Every new pass is written in `keepPass`, so the record is kept there**, whichever tool made
+  the claim (an agent's claim, the main session's, a cover, a settled design); a pass already
+  kept is changed in place only in its last use, an exemption's count and its end. A claim's job
+  is put
+  under its offer before its pass is written, and a claim whose job cannot be kept is refused
+  with no pass. A claim whose pass is then not kept has its job taken back, and a failed cover
+  takes back the job of each pass it takes back. What is taken back is noted as its write is
+  sent, so a job the store kept and could not read back is taken back too. A claimed pass about
+  to be written over by a pass of another offer or kind is put under its own offer first, marked
+  written over, read from the pass the store holds, which is what covers a claim made before the
+  record existed and one a session still running the older code wrote. Where the pass is then
+  not kept, or a failed cover puts the earlier pass back, the mark is taken off again and the
+  job stays: taking the job out could lose a claim whose pass was written over after all. A
+  claim written over before this shipped is in no record, and its result is still refused.
+- **Who reads it.** The result tool (`jobFor`) looks for a pass that names the offer first, then
+  for a job kept under the offer, the branch of the call's path first and one that has not
+  merged before one that has, then for the job an earlier result was written for. The
+  dispatch tool's check that an offer answered in another session already covers the issue reads
+  the record where the issue's live pass now names another offer. The clearing out keeps an
+  offer while a subject claimed under it still has a pass or its record does not read, and
+  removes the record with the offer (`jobs` in the `swept` line). A claim's and a cover's
+  decisions lines name the offer of each pass they replaced (`replacedOffer`, and `offer` in a
+  cover's `replaced` list) beside its kind.
+- **A refused result says what the guard found**, in the refusal and in its `result-refused`
+  event (`stored`, `picked`, `dispatched`, `claimed`, `here`): whether the offer is stored and
+  which version Dan picked, each dispatch still kept that names it, and each claim under it with
+  the offer or the kind of pass written over it, and whether it is in the repository of the path
+  given.
+- **A merge waits for a result of every bigger pick its branch was claimed under.** That is Dan's
+  decision: asked on 2026-12-05 whether a branch claimed under one bigger pick and then under
+  another offer should hold its merge for both, he chose "1.1 Wait for both (Recommended)". So
+  the merge hold also reads each record (`earlierPicks`): a bigger pick whose subject still
+  holds a live pass that names another offer is judged with the jobs that pass names, and the
+  merge is held while it has no result, or a result that waits on Dan. The hold names the offer
+  that claimed the branch next. Such a pick is not sized at the merge and is not asked about a
+  deleted file, which are judged against the pick the branch is built under now. A pick that
+  shipped with its branch is not held again when the branch is claimed anew for a later pull
+  request: it is listed at each session start until its result is recorded. Both of those are
+  his decisions as well: asked about each on 2026-12-05, he chose "1.1 Keep as built
+  (Recommended)" for each.
+- **The list at a session start reads the same picks.** A bigger pick a branch was claimed under
+  before is written down as merged with no result from the end of the branch's pass, or from gh
+  for a branch whose pass still stands, and its settled result is kept while the branch has a
+  pass, so the merge is not held for it a second time.
+- **A record that does not read** is said in a failure line at each merge command and at each
+  session start, leaves out the picks it holds, and stops no merge by itself. While one does
+  not read, no settled result is removed and its offer is not cleared out.
+- **What the result tool tells the session.** A short result for a job found in a record is held
+  for like any other while its branch holds a live pass. Where the branch holds none, the tool
+  says the guard holds no merge for Dan's answer. It says the same of a job found only through
+  its earlier result, which no pass and no record names: its branch holds no pass, or it is no
+  longer built under the offer.
+- **Not covered.** A claim under a pick of the version asked for is kept in the record too. The
+  result tool and the merge hold read only the bigger picks in it; the refusal, the dispatch
+  tool's check and the clearing out read every job. The test world counts its store faults over
+  one kind of record
+  where a test names it (`faultsOn`), so the cover tests still fail the pass write they were
+  written to fail.
 
 ### What was measured of results and the merge hold
 
@@ -9383,9 +10046,11 @@ with `tests/test-bigger-is-better-review.sh`. What ran in real sessions is under
   not there is refused, and one that is gets a pass of kind `pairing` for the branch, a line to
   Dan naming the pairing, the day and the issue, and a `paired` line in `decisions.jsonl`. A
   branch already under Dan's pick is refused, since an exemption never replaces his answer.
-  With `asking` (`exempt` or `switch back`) it keeps a question for Dan through `owe` in
-  `hooks/owed.ts`, worded by the mod with his picks for the pairing or the jobs it let through,
-  and hands the session the call that asks him. One question a pairing and an ask stands at a
+  With `asking` (`exempt` or `switch back`) it keeps a question for Dan through `oweAsked` in
+  `hooks/owed.ts`, built from parts with his picks for the pairing or the jobs it let through
+  (since #4402; "The deleted file and pairing questions, asked from parts" below), and hands
+  the session the call that gives its recommendation, which hands back the call that asks him.
+  One question a pairing and an ask stands at a
   time, kept by a pointer written over the version it was read at. His answer tells the session
   to open the pull request, or that nothing changes. A list that cannot be read refuses both
   uses and says to make the offer.
@@ -9508,48 +10173,63 @@ edits as little as it can of anybody else's.
   `logged` a line of another file, `readRecords` reads one back, and `failed` keeps and says the
   mod's own failure. A new kind of line needs no change there. A new file or a change to what
   every line carries does, and so does a new format version.
+- **`hooks/step.ts` is the only way a hook says its own failure (#4344).** A step that can fail
+  is run by `step`, which hands back its value or the line it said, and never throws; a failure
+  found without a throw is said by `fault`. Only step.ts and records.ts call `failed`, and
+  `tests/test-bigger-is-better-steps.sh` fails on any other file that does.
+- **`hooks/programs.ts` is the only way to start a program (#4344).** A new git or gh call goes
+  through step.ts's `ran`, never the engine's process call, and
+  `tests/test-bigger-is-better-programs.sh` fails on one that does not.
 - **`hooks/feature.ts`** holds the names the mod is said by and what a feature's function is
   handed. **`types/index.d.ts`** holds the state the mod keeps, one key to a line.
 - **The test helpers take new cases by adding.** `tests/world.ts` gets a new stand in or a new
   switch on `ctl`; `tests/fixtures.ts` gets a new fixture. Neither has an existing one changed.
 - **A rule about what an offer may hold changes by adding a format, never by editing one.** A
-  phase that tightens a rule, adds a field or changes either list of labels leaves
-  `hooks/offer-format-1.ts` as it is and makes every change below, in the change that ships the
-  new format. Once steps 1 and 2 are made, the compiler asks for step 4, for the `Offer` of step 3
-  where the new format's offer differs in type, for the type arguments of step 5 once its entry
-  is there, and for step 6. The frozen suite asks for step 7, and then for the entry of step 5.
-  Nothing asks for the rest of step 3.
-  1. It adds `hooks/offer-format-2.ts`, a module that imports nothing and carries the whole of
-     the new format's rules, its own lists of labels included, with its own `readOffer2`,
-     `readStored2` and `Stored2`, whose `v` is 2.
-  2. It moves `STORED_FORMAT` in `hooks/offer.ts` to 2, and points what a new offer is checked
-     with (`read`) at `readOffer2`.
-  3. It imports from the new module, in place of format 1's, everything in `hooks/offer.ts` that
+  phase that tightens a rule, adds a field or changes either list of labels leaves every
+  `hooks/offer-format-<n>.ts` there is as it is and makes every change below, in the change that
+  ships the new format. Format 2 was added this way (#4334), format 3 after it (#4364, "The
+  picker of two versions, format 3 and the page" below), and format 4 after that (#4582, "One
+  dialog on a question or an offer at a time" below), whose offers are kept in
+  `tests/stored-offer-format-4.ts`. The steps are written as format 3's change made them, and
+  the next format takes them with its own number: `hooks/offer-format-5.ts`, `STORED_FORMAT` 5,
+  a fifth reader. The test "the fixed lists the offer tool offers are the
+  lists of the format a new offer is stored under" in `tests/offer.test.ts` fails when step 3 is
+  left out: it holds the tool's lists to the very lists of the module `STORED_FORMAT` names.
+  Once steps 1 and 2 are made, the compiler asks for step 4, for the `Offer` of
+  step 3 where the new format's offer differs in type, and for step 6. The frozen suite asks for
+  step 7, and then for the entry of step 5. Nothing else asks for the rest of step 3.
+  1. It adds `hooks/offer-format-3.ts`, a module that imports nothing and carries the whole of
+     the new format's rules, its own lists of labels included, with its own `readOffer3`,
+     `readStored3` and `Stored3`, whose `v` is 3.
+  2. It moves `STORED_FORMAT` in `hooks/offer.ts` to 3, and points what a new offer is checked
+     with (`read`) at `readOffer3`.
+  3. It imports from the new module, in place of format 2's, everything in `hooks/offer.ts` that
      describes the format a new offer is taken under: the lists of labels the tool's schema
      offers and the module exports, `ASKED` and `BIGGER`, `OFFER_ID`, `isFields`, and the types
-     `Offer`, `Version`, `Promises`, `Recommended`, `StoredPick` and `Fields`. Only `readStored1`
-     and `Stored1` are still taken from format 1. Where the new format only adds a label, the mod
-     type checks with the lists still taken from format 1, and the tool's schema goes on offering
-     format 1's labels, so nothing but this step moves them. Every other module that imports
-     from `hooks/offer-format-1.ts` moves with this step, each found by a search of `hooks/` for
-     that import.
-  4. It makes `Stored` the union of every format's stored offer (`Stored1 | Stored2`), since
-     `storedOffer` hands back an offer of any format. Pointed at `Stored2` alone, `Stored` fails
-     where `storedOffer` returns format 1's offer, and left at `Stored1`, the new offer's
+     `Offer`, `Promises`, `Recommended`, `StoredPick` and `Fields`. Of an earlier format only its
+     reader and its stored type are still taken (`readStored1` and `Stored1`, `readStored2` and
+     `Stored2`). Where the new format only adds a label, the mod type checks with the lists
+     still taken from the format before, and the tool's schema goes on offering that format's
+     labels, so nothing but this step moves them. Every other module that imports from
+     `hooks/offer-format-2.ts` moves with this step, each found by a search of `hooks/` for that
+     import. `hooks/pairings-format-1.ts` does not: it is a frozen format of its own, and takes
+     the lists of labels from the offer format it was written beside.
+  4. It adds the new format's stored offer to the union `Stored` (`Stored1 | Stored2 | Stored3`),
+     since `storedOffer` hands back an offer of any format. Left as it is, the new offer's
      `v: STORED_FORMAT` fails. `StoredReader` is written against `Stored`, so the union reaches
      the result it allows a reader.
-  5. It adds `[2, readStored2]` to `STORED_READERS`, beside format 1's, and gives that `Map` its
-     type arguments (`new Map<number, StoredReader>`): inferred from format 1's entry alone, the
-     map refuses format 2's reader.
-  6. Where the new format narrows what a field may hold, an offer stored under format 1 is no
-     longer the current `Offer`, and the compiler names each place a stored offer reaches a
-     function taking the current one (`pickerOf`, `pickedBy`, `recommendedOf`). Each is widened
-     to the offer of every format the store can hold.
+  5. It adds `[3, readStored3]` to `STORED_READERS`, beside the others.
+  6. A stored offer of an earlier format is not the current `Offer` wherever the formats differ
+     in type. A function a stored offer reaches (`pickerOf`, `pickedBy`, `recommendedOf`) takes
+     `AnyOffer`, the offer of every format the store can hold, which follows `Stored`. The
+     compiler names each place that reads a field one format lacks, and each decides there what
+     an offer without it means: `deletesLines` words no line for a list a version does not carry,
+     and `listedBy` in `hooks/results.ts` gives a format 1 offer no list of paths.
   7. It adds the new module to the list in `tests/test-bigger-is-better-format-frozen.sh` with
      the digest of its text, with a file of offers as the new format wrote them beside
-     `tests/stored-format-1.ts`. That suite fails when a format module on disk is missing from
-     its list, when one imports anything, and when `hooks/offer.ts` reads a listed format through
-     anything but the module's own reader.
+     `tests/stored-format-1.ts` and `tests/stored-format-2.ts`. That suite fails when a format
+     module on disk is missing from its list, when one imports anything, and when
+     `hooks/offer.ts` reads a listed format through anything but the module's own reader.
 
 Four rules of the engine shaped this, each a load that failed when it was tried on Claude Code
 2.1.334, with the engine naming the rule:
@@ -9681,6 +10361,249 @@ one call carry its session and their times, never the call's own id, so two Arti
 at once in one session are not told apart. The order of the three lines in the file is the order
 the writes finished in; in the tests' engine the permission check runs inside the call's hand on, so
 a call's lines are `tool.call`, `tool.check`, `result` (`tests/artifact-shapes.test.ts`).
+
+### The picker of two versions, format 3 and the page (#4364)
+
+Dan, 2026-12-03, on the picker of two versions: "this isn't super helpful. can we update it to
+directly compare. like instead of one list each it would say as asked does x and bigger does y."
+The settled designs are `docs/design/bigger-is-better-offer.html` (the picker, decisions D1 to D18)
+and `docs/design/bigger-is-better-explainer.html` (the page, P1 to P11). Where this section and a
+bullet above it differ about the picker of two versions, this section is the newer. The picture of
+the two lists, its lines "Ceiling" and "Promises", and the 22 row allowance (a spare row each for
+the ceiling's basis and for the reason) were the picker of two versions, and describe no picker
+the guard asks now. That picker was a table of two columns until #4501, and is now labeled lines:
+the bullets below say what it shows today, and
+[the guard's questions as labeled lines](#the-guards-questions-as-labeled-lines-4501) says what
+changed and why. The picker of no bigger version keeps its
+wording, one list with "Size", "Risk", "Removes", "New recurring cost", "Safety controls" and
+"Already at its ceiling:", and keeps its one spare row, for the second row of that last line, so
+it is 21 rows at most.
+
+- **The picker is laid out by mod-kit's shared layout (`hooks/mod-kit/questionlayout.ts`).**
+  `comparedFact` makes a fact two versions each say, `questionText` sets one blank line between
+  facts and ends on "Recommended: <label>. <why>", and `answerLabels` puts the recommended answer
+  first and marks it. The layout pads nothing and draws no rule. `hooks/asked.ts` takes its
+  recommendation line, its labels and (since #4501) the blank line between its parts from the
+  same module, and words its own about line, facts and answers.
+- **What the picker of two versions shows.** "Takes away", only when either version takes
+  something away, a version's entries on its one line with a semicolon between them and a version
+  taking nothing reading "nothing"; "Deletes", only
+  when either version lists a file it deletes (below); "Risk"; "Recurring cost"; and "You get", labeled "You get (now <figure>)" where the offer has a figure
+  both versions start from, each version's line holding what it gets and, after it in parentheses,
+  the change from that figure. A fact that reads the same in both versions is one line, "Both:".
+  It has no question sentence and no description on an answer. The
+  answers are "As asked", "Bigger" and "Explain in a page", read by their labels and never by
+  their place, since the recommended one is first.
+- **It must fit the window.** `pickerFault` refuses an offer of two versions whose question is
+  over 15 rows: 24 window rows, less the dialog's own 10 and the 3 answers, plus the 4 dialog rows
+  above the question that may be hidden while the question's first line stays in view. The
+  refusal names every field whose line runs past one row, the reason included, each with its own
+  rows. A field whose fact is in the question only because of it (the files one version alone
+  deletes, or what one version alone takes away) is named with all that fact adds, its own line
+  and the line the other version is given beside it, so a session cutting an offer down knows how
+  much the cut gives back.
+- **A version that deletes files shows them before Dan can pick it** (Dan, 2026-12-05, on how
+  the table then showed them: "Row, full list on page"). The "Deletes" fact stands under "Takes
+  away". Each version's line counts its files and names the first two by path ("5 files: a, b and
+  3 more"), and reads "no file" for a version that lists none beside one that does, so a longer
+  list adds no path to the line. The page lists every file. An offer with no page to list them
+  (one of two versions stored under format 2) has every path on the line. The fact is a fact like
+  any other: a picker it runs past its rows is refused naming `removesPaths`. Ruled out: a row a
+  path (the picker has 15 rows) and lines under the facts.
+- **Format 3 (`hooks/offer-format-3.ts`)** is format 2, the list of the files each version
+  deletes included (`removesPaths`, #4334), with what the picker and the page need, on
+  an offer of two versions only: `subject`; `now` (`text`, and `number` where there is one);
+  `asked.gets` (the same two); `change` on each version, where there is a `now` (the tool
+  refuses a new offer that gives a `change` and no `now`, and the reader still takes one stored
+  that way, since the stored shape is frozen); and `plan`,
+  `breaks` and `noticedBy` on each version. What the bigger version gets is
+  `bigger.promises.text`, its one home. `now.number` and `asked.gets.number` come together or not
+  at all, and only beside `bigger.promises.number`. A plan is held to 600 characters, and
+  `subject`, `breaks` and `noticedBy` to 160. `STORED_FORMAT` is 3. It is format 3 and not a
+  change to format 2 because main shipped its own format 2 (#4334) while this was built, and a
+  format a store was written under is never edited. An offer stored under format 1 or format 2
+  is still read by its own reader and never written again under another. One of two versions
+  still waiting under either is asked as the same picker with two answers and no "Explain in a
+  page", since it holds no plan to draw a page from, and its "You get" fact has no line for the
+  version asked for (Dan, 2026-12-05: "Keep, table without Explain").
+- **"Explain in a page" is no pick.** The guard writes the page from the stored offer
+  (`hooks/page.ts` `pageOf`, through `pageFor` in `hooks/offer.ts`) to `pages/<offer id>.html`
+  in the records folder, whole each time, by `writePage` in `hooks/records.ts`. It writes a
+  decisions line `explained` with the offer, `shown: "page"` and the page's path, records no
+  pick, and tells the session to publish that file as it is as a private artifact, to open the
+  published page for him with the Artifact tool's open action (with no Artifact tool, to run
+  `open -a "Google Chrome"` on the file), and then to ask again with the same call. Every
+  `offered` line says `shown: "picker"`. Where the page cannot be written the session is told so,
+  no page is claimed, and the offer still waits. Before the page or its line is written the
+  answer is held to what a pick is held to (`stillAsked` in `hooks/offer.ts`, the one check both
+  make): the dialog answered for the question the guard sent, and the offer still waits in the
+  store as it was asked. Where either does not hold, no page and no line is written, and the
+  session is told which, as the guard's own failure.
+- **The page** is one column: a title "Two versions of <subject>" with the day in Eastern time,
+  the two plans side by side, the three figures as bars measured against the largest (the same
+  three rows as words, with no bars, where the offer has no numbers: Dan, 2026-12-05, "Looks
+  right, keep it"), what could break with each version and who would notice, a part "Files
+  deleted" with every file of each version under its name where either deletes one ("No file"
+  under a version that deletes none), the recommendation,
+  and "The question is waiting in the Claude session that asked it." (it named the terminal
+  until #4501: the page is read on the phone too). It is drawn in grays, light and dark, and every
+  field is escaped. The design drew no dark scheme, no form for a published artifact and no
+  "Files deleted" part; all three were added here.
+- **A changed page is not published (`hooks/published.ts`, #4195's R15).** A hook on each
+  Artifact call that publishes reads the local files it names: the page, a list of files, the
+  files beside the page. One in the pages folder is held to the page `pageFor` draws from the
+  stored offer it is named for. The same text is passed on. A changed one is refused before the
+  tool runs, said in a `publish-refused` events line (`offer`, `why`), and written again from
+  the offer, so the same call then publishes the right page. One that is not there is refused
+  the same way and written from the offer, in words of its own and with a `why` of its own
+  (`missing`, beside `changed`): the read tells a file that is not there from an empty one by
+  its exit, so a file nobody changed is never said to have been. One of more bytes than the page
+  can be is refused the same way too and written again, said by its size and never as changed
+  (`too-large`). The read is handed that most, three bytes for each character of the page the
+  guard draws, which is what UTF-8 can take; it reads no further into the file than one byte
+  past it, and exits by a code of its own where the file reaches that far. So what the read
+  prints is bounded by the guard's own page, whatever stands in the page's place, a file of any
+  size or one with no end, and never reaches the 4,194,304 bytes the engine keeps of a
+  command's output. One named for no
+  offer on record, or for an offer with no plan to explain, is refused and left as it is. A read, a list, an open
+  and a publish naming no file of that folder are passed on with nothing read. Where the check
+  cannot be made, that is the guard's own failure, said, and the publish goes ahead with the
+  session told it was not checked. Not held: a copy of the page kept anywhere else, a page the
+  session words itself, a file changed after the check and before the tool reads it (nothing
+  holds a file between a hook and the tool), and whether a publish that was passed on succeeded.
+  What the check rests on, and what of it nobody has yet seen, is in
+  [what was measured of an Artifact publish](#what-was-measured-of-an-artifact-publish).
+
+### The guard's questions as labeled lines (#4501)
+
+The table of #4364 was built for the terminal: two columns placed by counting spaces, and a rule
+of 76 box drawing characters between facts. The Claude phone app shows the same question in a
+proportional font. Measured from a screenshot of that picker on the phone, 2026-12-05: a row held
+31 to 32 letters and exactly 15 box drawing characters, so each rule wrapped into six rows and no
+column lined up. Dan picked the bigger version of #4501 the same day: one layout in mod-kit for
+every guard's picker, a scan, and renders of the phone.
+
+- **One layout, `hooks/questionlayout.ts` in mod-kit**, copied into each mod that asks like every
+  shared file. A fact two versions each say is its label on a line of its own, then "As asked:
+  ..." and "Bigger: ...", or one line "Both: ..." where they read the same. A fact with one value
+  is "Label: value". One blank line stands between facts, and the recommendation is last. Every
+  line of a fact is flattened (a run of white space is one space, none at either end), so a caller
+  cannot place text by spaces through it. Each surface wraps a long line for itself.
+- **The widths it is designed to** are `NARROW_COLUMNS`, 30 letters a row, and `NARROW_RULE`, 12
+  characters of a rule, each a little under what was measured so a larger text size still fits.
+  The layout draws no rule at all; `NARROW_RULE` is what the scan holds any other code to.
+- **It still has to fit the terminal.** A label on its own line costs a row a fact, and the picker
+  of two versions has 15 (`TWO_VERSION_ROWS`, the number the table was held to, unchanged, as is
+  the test `pickerFault` makes). So `questionText` takes the rows it may use (`fit`) and draws the
+  first of three ways that fits: facts apart, as above; each label joined to its lines ("Risk, as
+  asked: ...", "Risk, bigger: ..."), which gives back the label's row; then the same with no blank
+  line between facts. The picker of two versions passes `fit`; a question that gives none is drawn
+  apart. With each value on one row, three facts fit apart, four are joined, and five are joined
+  and closed up.
+- **What that does to which offers are refused**, measured by drawing every offer of two versions
+  this Mac had on record (67, in `~/.claude-bigger-is-better/decisions.jsonl`, 2026-12-05) both
+  ways: the table took more than 15 rows for 2 of them and the layout for none, no offer that fit
+  the table fails the layout, the mean is 12.3 rows against the table's 12.8, and 61 are drawn
+  apart, 6 joined and none closed up. None of the 67 has five facts; the tests hold that shape.
+- **The scan, `tools/check-mod-question-layout.sh`** (`tools/lib/question_layout.py`,
+  `tests/test-mod-question-layout.sh`), reads every mod's hooks and fails on text padded into
+  columns (`padEnd`, `padStart`, a repeat of spaces) and on a rule wider than `NARROW_RULE`,
+  which it reads from the layout. Code that pads something that is no question (source text
+  blanked for a reader, the steps card, the band) is named in its list, with the reason, and an
+  entry that matches nothing fails. It was seen to fail on the table's own file as #4491 shipped
+  it, kept as a fixture.
+- **The questions built from parts** (`hooks/asked.ts`: a result to judge, what happens to it, a
+  returned pick, any question the guard owes) are drawn through the layout's `partsText`, since
+  their parts come in an order of their own. As #4501 shipped, on the first part of #4375, that
+  order was the about line, the facts, what Dan typed with its reply, the question, the answers
+  and the recommendation, with one blank line between each two, drawn only while the question's
+  first line stays in view in a window 24 rows tall, which is 16 question rows with two answers,
+  15 with three and 14 with four. A question taller than that with every part apart kept a blank
+  line only above the question and under its answers, and one too tall for those two was closed
+  up as it was before. So the blank lines never take a row from the facts and never refuse a
+  question. Drawn by that code before and after
+  over a grid of 2,916 invented questions on 2026-12-05 (three lengths of about line, none to
+  eight facts of three lengths, two to four answers, with and without a recommendation, typed
+  words and a reply), every one was decided the same and read the same but for blank lines:
+  1,406 were drawn with them and 1,510 closed up, and the tallest drawn with them took 16 rows.
+  None of the grid is refused either way, and this Mac held no stored question of this kind to
+  replay. What a record keeps of a question has no blank line. The second part of #4375 changed
+  the order of the parts and kept this rule; what it draws now is under
+  "The four result pickers, asked from parts" below, and the grid was not drawn again for it.
+- **Held when a question is asked, too (#4512).** The scan reads source, so text a mod is handed
+  at run time (a model's words, a stored record) was not seen. Dan decided on 2026-12-05, by
+  picker, "Redraw it, refuse if it can't (Recommended)". So `askFault` in `hooks/shown.ts` judges
+  a question as `relaid` redraws it, and refuses one that cannot be redrawn, with its line and the
+  reason. What a column and a rule are is one function, `laidOut`, in that file: a line with a
+  run of two or more spaces between two characters that are not spaces, or one character that is
+  no letter, digit or space more than `NARROW_RULE` times running (the constant moved there from
+  the layout, which hands it on). The scan no longer keeps a reading of its own: its Python
+  reader hands every text a mod writes out, and every text a repeat draws, to `laidOut` through
+  `tools/lib/question-text.mjs`, the way `hooks/lib/picker-check.mjs` runs `askFault` for the
+  hooks that are not mods, so the two give one verdict on one text and section 8 of
+  `tests/test-mod-question-layout.sh` holds that. Measured before the scan was widened to
+  columns typed out as spaces, 2026-12-06: of the 33,156 texts in the 23 mods' own code none
+  holds such a line and none a rule past the limit, so the list of excused lines did not grow.
+  Counting a run of spaces between two values a template inserts would have named one line, the
+  goals pane's, which draws no question, so the scan still does not see that.
+  - **What is redrawn.** Rows of two texts become "Label: value". Rows of three or more under a
+    first row naming them become the row's first text on a line of its own and a "Name: value"
+    line for each of the others, a blank line between rows, as the layout draws a compared fact.
+    A line set in to where one of a row's texts starts carries that text on. A line of marks
+    alone holding a long rule, or standing between two rows, is taken out. A run of spaces after
+    the end of a sentence or clause, after a list's mark, or in a line no row stands beside
+    becomes one space, so no colon is ever put into prose. Spaces at the start of a line are
+    left: the picker of no bigger version keeps its two space indent (Dan, 2026-12-05, #4364).
+  - **What is refused.** Rows that do not each hold as many texts as the row naming them, a
+    long rule beside words, a line set in under a row where none of its texts starts, and a
+    question past its rows once redrawn. The first row of a table is read as its names: a table
+    of three or more columns with no such row is redrawn with its first row's texts as names.
+  - **Who redraws.** A guard that sends the call on puts the question through `drawnQuestion`
+    first: the area check, the design round guard, and picker manners for a session's own
+    picker whose answer goes onto an issue (never a picker under a guard's source or a mod's own
+    dialog). Ask before saving, sleep mode's morning pickers and the bigger is better guard each
+    hold the question word for word against something Dan approves (a rule and its SHORT line,
+    the numbers offered, the guard's stored picker), so where the redraw goes there is a
+    decision for each and they are not wired: a question that can be redrawn is asked as written
+    there, as before, and one that cannot is refused. A mod's own dialog (`recordedAsk`) is still
+    only recorded, and its record now counts one that cannot be redrawn as refused.
+  - **A name the caller shows is left alone.** `askFault` hands its `files` on, and nothing
+    inside one is read as a column or a rule, so a file whose name holds two spaces can still
+    be asked about.
+- **The settled designs were redrawn to match, on Dan's answer.** Dan chose "1.1 Update the design
+  pages" on 2026-12-05, in the main session's picker "Which of these should I act on?", under the
+  line "the settled design pages for the offer picker (docs/design/bigger-is-better-offer.html and
+  the explainer) get redrawn to the labeled lines #4501 ships, replacing the table" (the line as
+  the picker showed it on 2026-12-05). No design round was run. `docs/design/bigger-is-better-offer.html` now draws its one frame as labeled
+  lines, and D4 to D11, D14 and D17 are reworded, each keeping what it said before in its reason;
+  D17 is proved by mod-kit's tests and the scan. `docs/design/bigger-is-better-explainer.html`
+  changes its closing line and P8, and nothing else. Each page's spec was first rebuilt from the
+  sealed page and written again with `make-settled.py`, which gave the committed page back byte
+  for byte, so the redrawn pages differ from the old ones only where the spec was changed. Each
+  is sealed, and section 7 of `tests/test-mod-question-layout.sh` holds that, the quoted answer
+  and its day, the labeled frame and the closing line.
+  `tests/offer-picker.test.ts` holds the picker to what is built.
+
+### What was measured of an Artifact publish
+
+Measured on Claude Code 2.1.334, on the work MacBook, on 2026-12-05, by one publish of a throwaway
+page from a dispatched agent of a session that began before the guard was installed, and by a read
+of this Mac's session records. The personal MacBook is not measured.
+
+- A mod's `tool.call` hook fires on an Artifact publish: the publish came back carrying the line
+  the job watcher mod's hook adds to every call while a background job runs.
+- Such a hook is handed the published file's path and can read the file: the manual steps mod's
+  hook on Artifact does both, and the refusal it words from a published page is in three
+  sessions' records (2026-11-09, 2026-11-30, 2026-12-03).
+- A hook's refusal stopping a call, and a file swapped between a hook's check and the tool's
+  read, were both seen on Read, on 2026-12-02, and not on Artifact. `tool.check` on Artifact has
+  not been seen at all, so the page check is at `tool.call` alone.
+- The guard's own hooks have not been seen on a real Artifact call. Since the shape log was
+  installed, this Mac's session records hold 4 Artifact calls, every one in a session that began
+  before the guard and so never loaded it. The shape log records the first one that does.
+- The published page opened nowhere: the front app stayed as it was, and Chrome's history holds
+  no visit to it (the same read counts 430 earlier artifact pages). So the session is told to
+  open the page for Dan. A publish by the main session itself was not made.
 
 ### The watcher reads what a command changed (#4206)
 
@@ -9827,12 +10750,11 @@ installed on both Macs. What is live after this part:
   day, the facts, one question, two to four answers each saying what it does, and later a
   recommendation with one line of why, typed entries with their replies, a wording number and
   when it was last asked), never from a finished text. Two functions make text from the parts:
-  the dialog text, and the record text, which holds no typed words, no reply and no why. Rows
-  are capped by part (about 2, a typed entry 2, its reply 2, the question 1, each answer 1, the
-  recommendation 3) and the facts take what is left under 20, cut with a mark; at the longest
-  every other part allows, the facts keep 8 rows on a judge step, 7 on a decide step with three
-  answers and 6 with four (`tests/asked.test.ts`). In a window 24 rows tall what may be hidden
-  is the about line and the facts, never the question, an answer line or the recommendation.
+  the dialog text, and the record text, which holds no typed words, no reply and no why. How
+  the dialog text is laid out, and the rows each part gets, is the second part's ("The four
+  result pickers, asked from parts" below). What a stored question may hold is wider than what
+  the dialog draws (a reply up to 2 rows and a recommendation up to 3), so a question written
+  by either part reads under both.
   It never throws: a question that cannot be worded comes back as a fault that says why.
 - **Format 4 of a stored question is read.** `readOwed4` reads a question of any kind built from
   parts, with what a list calls it, and an answer that names the wording Dan answered at and the
@@ -9843,10 +10765,732 @@ installed on both Macs. What is live after this part:
   either step; `readResultAsked` reads it. The result's own format and the merge hold that reads
   it are unchanged.
 - **A check of who writes a question.** `tests/test-bigger-is-better-asked.sh` lists every
-  caller of `owe(`, every write of an older format and every `header:` in the mod's hooks
-  against a named list (the two version offer, owner #4364; each picker not moved yet with the
-  issue that moves it), and fails on a line not listed, a listed one gone, and any write of
-  format 4 or of the record beside a result.
+  caller of `owe(`, every write of a question under a format number and every `header:` in the
+  mod's hooks against a named list (the two version offer, owner #4364; the parts a feature
+  hands the constructor and the two places that keep what it built; each picker not moved yet
+  with the issue that moves it), and fails on a line not listed and on a listed one gone. While
+  this part was the newest it also failed on any write of format 4 or of the record beside a
+  result; the second part took that rule out when it turned the writers on.
+
+### The four result pickers, asked from parts (#4375 part 2), built 2026-12-05
+
+The second part turns the writers on for the four questions a result asks: a result the guard
+cannot judge (live, and not live yet) and a result short of its promise (live, and not live
+yet). The deleted file and pairing questions moved after it, under #4402 (the section after
+this one), and the deeper fix and on return questions under #4403 (the section after that),
+which left no picker on the check's list of pickers not moved yet. The
+settled design is `docs/design/bigger-is-better-results.html`, with the seven sample questions
+it is drawn from in `docs/design/bigger-is-better-results.fixture.json`. The design was settled
+on 2026-12-04 as the table #4364 made, each fact a padded row with a rule between facts, before
+#4501 merged. What is built draws the same parts in the same order as labeled lines (below),
+and the page and its fixture were redrawn to match on Dan's answer: he chose "Redraw it
+(Recommended)" on 2026-12-06, which #4545 records. No design round was run. Each decision that
+changed (D7, D12 to D15, D19 and D20) keeps what it said before in its reason, and the rest are
+as they were. Its idiom on rows now says what he typed, the reply and the recommendation take
+one row each, as he decided on 2026-12-05, where it gave the plan's older limits: he chose
+"Change it to one row (Recommended)" on 2026-12-06, and the idiom keeps what it said before.
+The mod's copy of the fixture, `tests/bigger-is-better-results.fixture.ts`, is the
+design's byte for byte (`tests/test-mods-fixtures.sh`); `tests/question-layout.test.ts` and
+`tests/asked.test.ts` draw each sample from its parts and compare it to the character; and
+`tests/test-mod-question-layout.sh` holds the page to its seal, to his answer and its day, to
+decisions that name no table and no rule, and to carrying that fixture in its frames. The page's
+builder draws no frame whose question is not the fixture's, so `make-settled.py` writes no page
+whose frames and fixture disagree.
+
+- **What Dan reads, top to bottom.** Where he typed at the last asking, his words and the
+  session's reply, a row each. Then the sentence that asks, which names the job and says where
+  it stands ("The bigger version of <the offer's subject> is not live yet: did it meet what it
+  promised?"), at most two rows; a job whose offer holds no subject, or is gone, is named by its
+  branch and project. Then the facts, each one line: the day he picked the bigger version
+  (the day the result was recorded where the offer no longer says), then "Promised: ..." and
+  "Measured: ..." ("Estimated: ..." for a result recorded as an estimate). Last, nearest the
+  answers, "Recommended: <label>. <why>" on one row. One blank line stands between each two of
+  those parts, each fact a part of its own, drawn by `partsText` of mod-kit's
+  `hooks/questionlayout.ts` (#4501): no column, no rule, and no line wrapped by the guard, so
+  the terminal and the phone each wrap a long line for themselves. A run of white space in
+  anything drawn is one space. The recommended answer is the first option and
+  carries "(Recommended)". Descriptions are sent empty: each label says what the answer does.
+- **Rows** (Dan, 2026-12-05, recorded on #4375: a typed entry, the reply and the recommendation
+  take one row each, cut with a mark; the sentence is cut with a mark past two rows). Nothing of
+  the question may scroll off the top: in a window 24 rows tall the dialog hides its own four
+  rows first, so the question text gets 16 rows with two answers, 15 with three and 14 with
+  four, and `asked()` refuses parts that would take more. A fact is never refused for its
+  length: the facts are cut to the rows the window leaves, and the first cut tried is at the
+  most rows a window can hold, so the work of drawing does not grow with how long a fact is
+  (for one of 200,000 characters the picker is measured about once a row of that window at
+  most, counted in `tests/asked.test.ts`).
+  The blank lines never take a row from a fact and never refuse a question, which is the rule
+  #4501 set for these questions: the facts are cut against the text with no blank line in it,
+  and the blank lines are then drawn the first of three ways that still keeps the first row in
+  the window, the row of a recommendation counted whether it is given yet or not. Those are
+  between every two parts; with the facts closed up, so a blank line stands only under what he
+  typed, under the sentence and over the recommendation; and nowhere. The table took a row for
+  every rule whatever the facts needed, so a fact now gets the rows the rules took.
+  Counted by the code's own `pickerRows` in
+  `tests/asked.test.ts`: the longest judge step, asked again after he typed, takes 16 rows with
+  no blank line and "Promised" and "Measured" at five rows each (both whole, at six rows each,
+  on a first asking), and the longest decide step asked again takes 9 with a blank line between
+  each two parts. Eight facts of a row each always keep their row. This replaces the first
+  part's rule that the about line and the facts could scroll off: the settled design puts the
+  sentence first.
+- **In format 4 as the first part defined it, with no new field.** `about` holds the job and
+  where it stands, `question` only the asking clause ("Did it meet what it promised?", "What
+  now?"), and the drawer joins the two into the sentence. `facts[0]` holds the day. Each answer
+  still carries `does`, which the record text and a session on the first part use, so
+  `<label>: <does>` is held to one row (`tests/results.test.ts`). A session still on the first
+  part draws the same stored question in the first part's layout and can ask and record it.
+- **A recommendation comes first** (R4). A question built from parts is asked only with the
+  session's recommendation on it. `mcp__bigger-is-better__recommend`, for the main session only,
+  takes `question`, `why`, `reply` and `recommend` in that order, keeps the answer recommended
+  with its one line of why at the question's next wording number, and hands back the input that
+  asks him. It loads on demand, so every sentence naming it says to load it with ToolSearch.
+  The hook on AskUserQuestion refuses a question with no recommendation, and one whose newest
+  typed entry has no reply, naming the tool, the answers and the question as it stands. The
+  tool refuses a `why` or a `reply` the dialog would cut, saying how many characters its row
+  leaves. A recommendation is replaced before the question is first asked with it, or after he
+  types at it, and never while it stands asked and unanswered.
+- **The wording number** (R11). Each recommendation raises it. That a question is being asked
+  is written before the dialog opens, and his answer is recorded with the wording he answered
+  and the answer that was recommended. An answer to a wording that was replaced while the dialog
+  was open is recorded nowhere, and the session is handed the question as it now stands.
+- **Typed words** (R6, R7; Dan, 2026-12-04, for these pickers: "These ten pickers only
+  (Recommended)", every other picker keeping #1145's rule). Typing is never a choice. His words
+  are kept with the question in the mod's store, the newest three entries, each cut at 300
+  whole characters with a mark, and the next asking opens with the newest and the reply to it.
+  Once he
+  answers, the entries are copied to the record beside the result, which outlasts the question.
+  They are written to no record file: the decisions line for typing (`owed-typed`) says only
+  which question and which step, the answered line counts the entries, the night note and the
+  decisions line take the record text, and picker manners writes nothing for the owed source.
+  The store is this Mac's own. The copy kept beside a result is shown to him by the guard's own
+  reader at a session start (#4402, "The reader of what he typed" below); the weekly review
+  reads record files and never the store, so it counts the times he typed. The line he
+  is shown when he types comes from mod-kit's `typedAnswer` with `kept` set, the one option
+  added there: it says what he typed is kept with the question and counts as no choice. Every
+  other guard leaves the option out and still says a typed answer was not recorded.
+- **Two steps where the guard cannot judge** (R5). Since #4552 that is only a result an earlier
+  version stored not judged, or one whose promise holds no word to quote ("A promise in words,
+  judged from its parts" below). First only whether it met what it promised:
+  "Yes, it met it" (with ", let it ship" before the job ships) or "Partly or no, ask me what
+  next". Yes settles the result. Partly or no records his judgment and owes the second step at
+  once, "what now?", with the day he judged as its one fact and the three answers a short
+  result has. A result short by its number is the second step alone, with the figures. Before
+  the job ships the three are "Keep building until it meets it", "Ship it as it is" and "Ship
+  what I asked for instead"; after, "Close the gap, two versions first", "Keep it as shipped"
+  and "Roll it back, two versions first". The ids recorded are the ones the hold already read
+  (`keep-going`, `ship`, `fall-back`, `keep`, `roll-back`, `met`), with `not-met` new.
+- **Where the judge step lives.** Its question's id is kept only in the record beside the
+  result (`resultAsked:<offer>`), with his answer to it, and never on the result: the result's
+  own `question` field is read by code that copies any answer of it onto the result as final.
+  Only the decide step's id goes on the result. The record beside a result is removed with it,
+  and when a new result for the same offer replaces it, whatever the new one's verdict: a
+  judgment he gave was of the result replaced, so it is never carried on as one of the new
+  result, whose own judge step writes a record of its own once its question is kept.
+- **A question already waiting is converted in place** (R9). A result question stored whole
+  under format 2 is rewritten as one built from parts, under the same id, by one write over the
+  version it was read at, at a session start, at a merge and before the dialog opens. For a
+  result the guard could not judge the record beside the result names the question first, then
+  the result lets go of it, then the question is rewritten, so a write that stops between two
+  of them is finished by the next call. An older question he already answered settles its
+  result as it did then and is never rewritten. Parts that make no question leave the older one
+  as it is stored, where it can still be asked and answered.
+- **The merge hold fails closed for a result that waits on him** (R10, R13). The hold stands at
+  the judge step and at the decide step, and whatever fails while the guard reads, converts or
+  owes the question of such a result is a hold of its own (`question-unread`, with a
+  `merge-hold-unasked` events line), never a merge let through. A failure before the guard
+  knows a result waits (GitHub not answering, a merge command it cannot read, a store it cannot
+  read at all) still passes the merge with a line to Dan, as before.
+- **A store that fails to hand over the offer is not an offer that is gone.** A question, and
+  the record beside a result, take the branch and project for a name only where the store
+  answered and the offer is gone or no longer reads (`OfferUnread`, which `storedOffer` throws
+  for what does not read). A read the store fails is thrown on, so nothing is worded, rewritten
+  or copied under the branch's name, which a stored question would keep after the offer reads
+  again: a session start says the failure and lists the result as it was, the dialog is refused
+  with the advice to send it again, what follows his answer is said to wait for the next
+  session start or merge, and the merge of a result that waits on him is held as
+  `question-unread`. The offer is read only where a question is owed again or a record beside
+  a result is first made, so a question that still stands is asked whether or not its offer
+  can be read. Each case is in `tests/results.test.ts`.
+- **The result is written before its question.** The result tool keeps the measurement first
+  and owes the question after, so a question that cannot be worded loses no measurement, and
+  the tool says so; the merge hold then owes it again.
+- **Who calls whom.** `hooks/owed.ts` cannot import `hooks/results.ts`, which imports it, and
+  the plugin check does not let `$` go into a function that is not declared at the top of a
+  file or imported, so a registry of callbacks was ruled out. The results feature is registered
+  ahead of the owed one and has its own hook on AskUserQuestion around owed's: it converts an
+  older question before the dialog, and after owed's hook has recorded the answer it carries a
+  judge step on to its decide step.
+- **The weekly review** (R12, R14) counts the answers given to a recommended question and how
+  many he chose as recommended, with the judge step's two answers apart, and the times he
+  typed. A question built from parts is dated from the moment it is kept, like every worded
+  question, so one left a day prints as unanswered for over a day.
+
+### A promise in words, judged from its parts (#4552), built 2026-12-07
+
+`hooks/promise-parts.ts` and `tests/promise-parts.test.ts`, wired in `hooks/results.ts`. Before
+this a result was judged only where the promise and the call both carried a number, and every
+other result was stored `unjudged` and asked of Dan in two steps, with its merge held until he
+answered. On the personal MacBook 7 of 18 stored results went that way between 2026-12-03 and
+2026-12-06, and Dan answered met on all 7: 5 had a promise in words, and 2 had a promise with a
+number and a call that left `number` out.
+
+- **A promise with a number needs the number.** A measured or estimated result that leaves
+  `number` out is refused, and the refusal names the target, its unit and its direction.
+  `parts` sent for such a promise is refused too: the number judges it.
+- **A promise in words is judged from `parts`.** The session that records the result splits
+  the promise into 1 to 12 parts. Each holds `quote`, words of the promise, `mark`, `met` or
+  `short`, and `evidence`, what was measured or read for that part and where. Every part marked
+  `met` is `met`: nothing is asked and the merge is not held for the result. Any part marked
+  `short` is `short`, the one question a short result always asked, and its facts are the
+  promise and the parts marked short, a row each with its evidence, under a row that says the
+  marks are the session's.
+- **What "the parts cover the promise" means.** A word is a run of letters and digits, with an
+  apostrophe, a period, an underscore or a hyphen kept where it sits inside one. Case and the
+  kind of apostrophe are not compared, and punctuation between words is not counted. A quote
+  must be words of the promise in a row, in the promise's order. A word of the promise is
+  covered where a quote stands over it, counted by place and not by spelling, so a clause that
+  repeats words quoted elsewhere is still its own. Every word must be covered but for six that
+  join two parts and claim nothing: a, an, the, and, or, but. "No", "not", "never", "every" and
+  "only" count like any other word, since leaving one out turns the promise round.
+- **What is refused, and never asked of Dan.** No `parts` for a promise in words; a part
+  missing its quote, its mark or its evidence, or with evidence the dialog could not show; a
+  quote that is not words of the promise, or holds only the six words; and parts that leave
+  words of the promise out, which the refusal names as the promise writes them. Nothing is
+  stored on a refusal, so the merge stays held for want of a result and the call is sent again
+  whole.
+- **What the guard does not check.** Whether the evidence is true, and whether the split is a
+  fair one: the session grades itself. So the line Dan is shown says "as the session marked
+  each part" and lists each part with its evidence, the `result` line in `decisions.jsonl`
+  carries the parts, and the skill tells the session to mark a part `short` when it cannot show
+  it was met. This changes when the merge hold lets a job through, from Dan's answer to the
+  session's evidenced marks, so it is a change to what a safety control decides.
+- **The format stays 1.** `parts` is one more field of a stored result, there where the
+  verdict came from them, and a result without it reads as it always did. The reader refuses
+  parts whose marks do not go with the verdict. A new format was built first and taken out: a
+  session still running the guard as it was reads format 1 alone, throws on any other, and a
+  failure while a merge is judged passes that merge unheld. It ignores a field it does not
+  know, so it holds for a result short by a part as for any short result.
+- **What the two step question is still for.** A result an earlier version stored `unjudged`
+  is still asked about and still holds its merge, by the same code as before. The only new
+  result stored `unjudged` is one whose promise in words holds no word a part could quote,
+  which would otherwise be refused for good.
+- **Measured.** The 7 stored results were replayed through `judged` on 2026-12-07, read only.
+  As the calls were sent then, 0 of 7 are judged and 7 of 7 are refused (5 for parts, 2 for the
+  number). Sent again as the refusal asks, with the number the stored sentence states or with
+  the promise split and each part's evidence taken from the result's own stored text, 7 of 7
+  are judged met with no question, the answer Dan gave each time. The splits were written by
+  the builder, so this shows the rules can judge those promises, and says nothing yet about how
+  sessions split in practice.
+- **Not built.** The weekly review counts a result met from parts with every other met result.
+  Counting them apart, so a rise in self graded results is seen, is not part of this change.
+
+### The deleted file and pairing questions, asked from parts (#4402, stage 1), built 2026-12-06
+
+The second change of the plan on #4375, under the version Dan picked there on 2026-12-04,
+"Bigger: every guard picker (Recommended)". Three more questions are built by the one
+constructor in `hooks/asked.ts`, kept in format 4 through `oweAsked`, asked only once the session
+recommends, and answer what he typed at the next asking: the deleted file question
+(`removalParts` in `hooks/results.ts`) and the two pairing questions (`exemptParts` and
+`switchBackParts` in `hooks/pairings.ts`). Everything the section above says of a question built
+from parts holds for them. The reader for the words he typed is the last bullet here.
+
+The settled design is `docs/design/bigger-is-better-questions.html`, with the seven sample
+questions it is drawn from in `docs/design/bigger-is-better-questions.fixture.json`: these three
+and the four #4403 builds (the deeper fix and the three on return questions). It was settled on
+2026-12-04 with rules across each question and a table on one, before #4501 merged, and was
+never copied into the repository. Dan chose "Redraw and add it (Recommended)" on 2026-12-06,
+which #4402 records, and no design round was run: the page draws each question as labeled lines,
+these three as the guard lays them out and #4403's four as settled. Each decision that changed
+(D4, D8, D9, D11 to D13 and D21 to D27) keeps what it said before in its reason, and the rest are
+as they were. The mod's copy of the fixture, `tests/bigger-is-better-questions.fixture.ts`, is
+the design's byte for byte (`tests/test-mods-fixtures.sh`). `tests/pairings.test.ts` and
+`tests/results.test.ts` hold the three samples built here to what the guard draws for them, to
+the character, and `tests/question-layout.test.ts` draws all seven from their parts.
+`tests/test-mod-question-layout.sh` holds the page to its seal, to his answer and its day, to
+decisions that name no table and no rule, and to carrying that fixture in its frames. The page's
+builder draws no frame whose question is not the fixture's, so `make-settled.py` writes no page
+whose frames and fixture disagree.
+
+- **The stored format is unchanged** (Dan, 2026-12-06: "Keep the format (Recommended)"). Each
+  of the three reads "what: question", as a result question does: "Upkeep jobs on config and
+  tooling: stop asking you to pick a version for them?", "The bigger version of <the offer's
+  subject>: let it delete 2 files it never said it would remove?". A session that has not
+  reloaded reads and asks the same stored question.
+- **One fact with a row per file** (Dan, 2026-12-06: "Change the builder (Recommended)").
+  `rowsFact` in `hooks/asked.ts` joins the rows of one fact inside the fact's own text, a line
+  separator and a line break between two rows, so no field is added and code that knows no
+  such fact draws it on one line. The constructor draws each row on a line of its own with no
+  blank line between two rows, cuts a list to the rows the window leaves and ends a cut list
+  "(N more cut)", and the record text keeps every row.
+- **The deleted file question.** It opens as a result's question does, with the offer's
+  subject (the branch and project where the offer holds none) and the day he picked. Its facts
+  are that day and the files, a row each. It asks "Let it delete N files it never said it would
+  remove?", and the answers are "Delete it" or "Delete them" and "Put it back" or "Put them
+  back". Under an offer of format 1, which lists no file by path, it asks "Let it delete N
+  files?" and a fact says the offer listed no file by path and what it said it removes.
+- **The pairing questions.** A pairing is about no job, so each opens with the pairing in words
+  ("New feature jobs on customer screen"). The exempt question says his picks for those jobs up
+  to today, or that he has picked no version for them, and asks "Stop asking you to pick a
+  version for them?" ("Stop asking, build as asked", "Keep asking each time"). The switch back
+  question carries the day he decided and how many of the jobs were built as asked since, and
+  asks "Ask you to pick a version for them again?" ("Ask again each time", "Keep building as
+  asked"). His answer is written to no issue: the guard's own record is enough (Dan,
+  2026-12-04, "1.1 Its own record is enough (Recommended)").
+- **Converted in place** (R9). A deleted file question waiting in format 2 is rewritten under
+  the same id at the next merge and before the dialog opens; a pairing question when the
+  pairing tool finds it waiting and before the dialog opens. Neither is rewritten at a session
+  start. One he already answered in its older words settles as it did then. A pairing question
+  whose pairing no longer stands as it asks is left as it is stored. `pairings` is registered
+  ahead of `owed` so its hook on AskUserQuestion converts before owed's reads the question.
+- **The merge hold fails closed for a deleted file** (R13). `removalJudged` used to run
+  outside `jobJudged`'s handling, so a failure there let the merge through and dropped every
+  other hold of the job. Now whatever fails while the guard keeps, reads, converts or words
+  that question is a hold of its own (`question-unread`, with a `merge-hold-unasked` events
+  line) while the pull request still deletes a file he has not allowed, and the job's other
+  holds stand. A deleted file question that does not read leaves the result's own question
+  asked. A question kept that its result then cannot name is taken back. Where the pull
+  request deletes no such file, the failure is said and nothing is held.
+- **A judge step counts only for the result it was written for.** A judgment given, or a judge
+  question written, before the result that stands was recorded is of the result it replaced
+  (`judgedBefore`). This closes the case where the store refuses both the removal of the record
+  beside a replaced result and the new result's question: the next merge asks the new result's
+  own judge step, never the decide step of a judgment about the old one, and never the old
+  result's unanswered judge question, which is taken back.
+- **A removal the store refuses is said.** `withdrawn` reads a question again when another
+  write changed it between its read and its removal, and throws when writes keep changing it.
+  Every caller runs it through `step`, so a question left standing is said with what that
+  means (its answer changes nothing, or Dan may be asked it a second time).
+- **The check's list.** `tests/test-bigger-is-better-asked.sh` lists the parts of the three
+  as PARTS, fails on a list that relists a picker #4375 or #4402 has already moved, and in
+  every run sees a copy fail that owes the deleted file question or a pairing question through
+  `owe` again. `owe` itself had no caller left in the mod after this stage, and #4403 deleted
+  it.
+- **The reader of what he typed** (R7; Dan, 2026-12-06: "A reader inside the mod
+  (Recommended)"). `typedShown` in `hooks/results.ts` runs last at a session start. With Dan at
+  the prompt (`absence`, the reading the start's list uses: not headless, not away, not asleep)
+  and no showing in the last 7 days, it lists each question of a result that holds words he has
+  not been shown: the job's name and the step's question, then for each entry what he typed and
+  the reply (two rows each at most, cut with the mark), then how he answered. A judge step is
+  said by what it recorded ("You judged it partly or not met on <day>"), since its first label
+  differs before and after the job ships; a decide answer is quoted by its label. The lines go
+  through `$.ui.log` to the session's screen, and the guard writes them to none of its own
+  files: the `typed-shown` events line holds three counts. Claude Code keeps what a session
+  start shows in that session's transcript file, so the opening line claims only what is true
+  (Dan, 2026-12-06: "1.2 Say only what's true (Recommended)"): "The bigger is better guard
+  shows what you typed at N result questions, once a week. Your words stay on this Mac." It
+  said before that they were "kept in its store on this Mac and written to no file". A showing
+  lists at most 6 questions, the ones that waited longest first, and says how many wait for
+  the next.
+  - **Its record.** `typedShown` in the store, under its own format 1: when the last showing
+    was and the entries shown, each named `<offer>:<step>:<the entry's moment>`, with none of
+    his words. It is written over the version read before a line is said, so of two sessions
+    starting together one shows them, and a write the store refuses shows nothing and is said.
+    Names of entries no longer kept beside a result are dropped at the next showing.
+  - **Nothing he typed is removed unshown.** A settled result is removed with the record beside
+    it once it is 14 days old, and a showing can be a week or more away, so the sweep leaves a
+    result whose record still holds an entry he has not been shown. A record of the showings
+    that cannot be read counts there as nothing shown.
+  - **What it does not show**: words at a question he has not answered yet, which stand with
+    the question and open its next asking, and words at the deleted file and pairing questions,
+    which are kept with the question only and go when it is removed.
+
+### The deeper fix and on return questions, asked from parts (#4403), built 2026-12-06
+
+The third and last change of the plan on #4375, under the version Dan picked there on
+2026-12-04, "Bigger: every guard picker (Recommended)". The deeper fix question of an urgent
+patch and the on return questions of a release are built by the one constructor in
+`hooks/asked.ts` (`urgentParts` and `releasedParts` in `hooks/owed.ts`), asked only once the
+session recommends, and answer what he typed at the next asking. `owe`, the writer that kept a
+question in words a feature handed it, is deleted with its `Asking` type, so no question of the
+guard is worded whole any more. Everything the two sections above say of a question built from
+parts holds for these.
+
+- **A job's record holds no words; its question is built from the record.** The urgent tool and
+  the release tool still keep a record of the job in format 1, since nothing can be asked yet.
+  The question is put into words from that record, in place and under the same id (`wordedAs`,
+  through `ownWorded`): in the write that marks an urgent patch due (`markDue`), and for any
+  record without words the first time a turn end is held for it, it is noted for the night, it
+  is asked, a recommendation is taken on it, or a session start lists it. A record that cannot
+  be worded is not asked or held for, and the failure is said. A record waiting in format 1, 3
+  or 5 from before this change is put into words the same way, once, and keeps what its format
+  held (R9).
+- **Format 6** (`TIED_ASKED_FORMAT`) holds format 4's fields and the tie a dispatch writes onto
+  an urgent question, so a question with parts keeps them when a dispatch ties it to an issue
+  and a tied one keeps its tie when it is worded. Formats 1 to 5 are read as before.
+- **The deeper fix question** opens with the patch, by its branch and repository ("The urgent
+  patch for fix-export in app: build the deeper fix, now that it is merged?"). Its facts are
+  the day the patch merged (the merge's own day where the guard read it, else the day it saw
+  the merge), was live by its is it live card, or was declared where it is asked before either,
+  and what broke. Answers: "Start the deeper fix", a new job with an offer of its own, and
+  "Keep the patch" (Dan, 2026-12-06: "Shorten to 'Keep the patch' (Recommended)"; it read "Keep
+  the patch, skip the deeper fix", which left a recommendation of it 26 characters of reason).
+  One asked before the patch was seen to merge is worded again when it is, at a new wording
+  number and without its recommendation.
+- **Whether anything was built under a release is measured** (`builtUnder`): a branch an agent
+  was handed under the release, a commit on the job's branch since the release
+  (`git rev-list -n 1 --since=<the release's time> <branch>`), or a checkout of that branch with
+  a changed file. It answers built, nothing or unknown, unknown where git does not answer or the
+  branch is gone. Until Dan is first shown the question it is measured again each time it is
+  about to be held for, noted, asked, recommended on or listed, and worded again where its
+  words changed, at a new wording number and without its recommendation; a recommendation sent
+  for the older words is refused with the question as it now stands.
+  - **Built, a bigger version kept:** "The bigger version of <job>: build it as well?", with
+    the day it was built, the bigger version's Risk and Recurring cost in the offer's words
+    (`versionsSaid`, a read only export of `hooks/offer.ts`) and what it promises. "Build the
+    bigger version too" is a new job with an offer of its own.
+  - **Built, no bigger version offered:** "<Job>: look for a bigger version of it?", with why
+    none was offered. An offer of no bigger version holds no name for its job, so the job is
+    "the job on <branch> in <repository>" and the day's fact ends with what was asked for.
+  - **Nothing built** (Dan, 2026-12-06: "Ship it, file a follow-up (Recommended)" and "Day as
+    the first fact (Recommended)"): "No version of <job> was built: build which?", in lower
+    case after the colon like every other question (Dan, 2026-12-06:
+    "Lower case, like the rest (Recommended)"), with the day it was offered as its first fact and
+    each of Risk, Recurring cost and You get for both versions, as the two version picker draws
+    them. The version he chooses is his pick of the offer where no version of it takes anything
+    away or deletes a file (#4556, "A pick given on return" below). It is drawn with no blank
+    line between its
+    parts (Dan, 2026-12-06: "Drop blank lines (Recommended)"), 11 rows where it was 16, so the
+    dialog's chip stays in a 24 row window; `closed` on a question's parts says so, the
+    constructor draws such a question closed up, and no other question sets it.
+  - **Unknown** (Dan, 2026-12-06: "Say it couldn't tell (Recommended)"): the question is never
+    worded as built. Its facts say it went ahead as he asked and "The guard could not tell
+    whether it was built.", and either answer tells the session to find that out first.
+- **A pick given on return** (#4556; Dan chose it as a follow up to #4403 on 2026-12-06: "Ship
+  it, file a follow-up (Recommended)"). Until then an answer to the nothing built question was
+  no pick, so the session made the offer again and he picked twice. Now "Build the bigger
+  version" and "Build it as asked" there are written to the offer as his pick, and so is "Build
+  it as asked" where no bigger version was offered (the pick that the one version goes ahead;
+  Dan, 2026-12-06: "Keep it (Recommended)"), each only where no version of the offer takes
+  anything away or deletes a file. "Look for a bigger version" stays no pick. The offer is then
+  refused a second asking, and the session is told to claim it and build that version.
+  - **Only where nothing is removed** (Dan, 2026-12-06: "Pick only if nothing removed
+    (Recommended)"). The question draws Risk, Recurring cost and You get, and neither what a
+    version takes away nor the files it deletes, which the offer's own picker draws. So an
+    answer is the pick only where every version of the offer says it takes nothing away and
+    deletes no file (`removesNothing` in `hooks/offer.ts`, over each version's `removes` and
+    `removesPaths`); an offer stored before offers listed the files they delete does not say,
+    and counts as one that removes something. Anywhere else the question and its labels are
+    the same, his answer is kept on the question, no pick is written, and the session is told
+    to make the offer again, as before #4556: he picks at the picker that shows him what is
+    removed. Three places hold it, each tested alone: the words (`picksOn`, which
+    `releasedParts` and `pickAnswered` both read), the hook that tells the session, and the
+    write itself (`pickedAt`).
+  - **One write.** `pickedAt` in `hooks/offer.ts` writes it with the write the offer's own
+    picker uses (`choiceKept`), in the session he answered in, and writes the `picked` line,
+    which holds the question's id (`owed`) and the label and words he read there in place of
+    the picker's.
+  - **Only from his answer.** The one caller is the hook that read his label out of the
+    dialog's own result, after it has stored his answer on the question. A recommendation,
+    words he typed, a call with other words or with answers filled in, a subagent's call, a
+    dialog that closed by itself or answered for other words, and the same words asked under
+    another source all end before that point. A hook cut after he answered writes no pick:
+    it reads the store and says a pick only where the offer holds one.
+  - **Only on the words he read.** The answer is a pick only where the question he answered
+    is, word for word and in what its record says each answer does, the one the guard words
+    now from the offer as the store holds it, still waiting (`pickAnswered`), and the write
+    refuses an offer that is gone, answered, changed since, or without that version. So a
+    question worded while its offer was gone or answered, and one worded from an offer that
+    has changed since, record his answer on the question and no pick: the session is told to
+    make the offer again, and an `owed-pick-none` line in `events.jsonl` says why (`gone`,
+    `unread`, `declined`, `removes` where a version takes something away or deletes a file,
+    `other-words`, `already-picked`, `answered-otherwise`, or `not-written` after a cut).
+  - **What its record says.** While the offer waits and removes nothing, each of the two
+    answers says "recorded as your pick on its offer" in the question's record text, which the
+    night note holds before he answers; with no offer waiting, or one a version of
+    which removes something, it says "offered to you again first, for your pick", as before.
+    The dialog draws neither, so no question or label Dan reads changed.
+  - **What the record of his answer says.** The question's record text says what an answer
+    does before he gives it, and the pick is written after his answer, by a write that can
+    find the offer gone, answered or changed. So the `owed-answered` line is written once
+    `pickTold` knows what came of the answer, and says that in the line of the answer he chose
+    (`answeredText`): "recorded as your pick on its offer" only where the pick was written
+    from it, "already your pick on its offer" where the offer held that pick already, "no
+    pick, as its offer holds another pick of yours" where it held the other, and "offered to
+    you again first, for your pick" in every case the session is told to make the offer
+    again. An answer he did not choose that the question worded as his pick reads "not
+    chosen". The `picked` line holds the same text. A hook cut before the line was written
+    leaves it to the catch, which reads what came of the answer from the store and writes no
+    pick.
+  - **His answer first, then the pick.** The answer is stored on the question by a write only
+    one dialog can win, and the pick is written after it. A pick the store does not keep is
+    said as the guard's own failure, his answer stands, and the session is told to make the
+    offer again: the failure costs him one more pick and never builds on a pick he did not
+    give. Where the offer was already answered through its own picker, nothing on it is
+    changed: the same version is said as the pick it holds, and another is said to him with
+    both answers.
+  - **Not built:** showing the offer's other facts in the question (what each version takes
+    away or deletes, its size and its safety controls). The question draws Risk, Recurring
+    cost and You get, as #4403 settled it, so a pick given there is given on those three, for
+    versions that remove nothing. Each version's size and the safety controls it touches are
+    shown only at the offer's own picker and do not decide whether an answer is the pick.
+- **An answer the store already holds counts as recorded** (#4553). Two sessions can each have
+  a dialog open on one question, and Dan answers both. Until this change the second dialog's
+  write found an answer there, threw, and told its session that his choice "is not recorded"
+  and to ask him again, whichever answer the store held. On 2026-12-06 it held the same one
+  (Ship as is, written about 10 seconds earlier by the other session's dialog), so the merge was no
+  longer held while the session was told the opposite. The same refusal stood at every write of
+  an answer of his, so all three now tell the two cases apart:
+  - **A question the guard owes him** (`recorded` in `hooks/owed.ts`: a result's steps, the
+    deeper fix, on return, a pairing). The same choice, of the question in the words this
+    dialog drew, is said as "Recorded on <id>", with a sentence that the question already held
+    it. Nothing is written to the question, its first answer keeps its time and session, and
+    no second `owed-answered` line is written. One `owed-answer-stood` line goes to
+    `events.jsonl`.
+  - **The offer's own picker** (`recorded` in `hooks/offer.ts`). The same choice on the same
+    offer, a pick or Look for a bigger version, is said as it would be had this dialog written
+    it, with a sentence that the offer already held it. Nothing is written to the offer and no
+    second decisions line is; one `answer-stood` line goes to `events.jsonl`.
+  - **A pick given on return** (`pickedAt` in `hooks/offer.ts`). #4556 already said a pick the
+    offer held when it was read as "already your pick on its offer". An offer answered between
+    that read and the write is now said the same way.
+  - **Any other answer is never written over.** A different choice, the same choice of a
+    question worded again since, and the same pick on an offer changed since are each refused
+    as before, in the words they were refused in before, and the store keeps the first answer
+    as it was written. `holdsAnswer` and `answerHeld` in `hooks/offer.ts` are the one test of
+    sameness for an offer, which the on return pick shares with the picker.
+  - **Not built:** a line in `decisions.jsonl` for the second dialog's answer. The line belongs
+    to the write that stored the answer; where that write was cut before its line, its own
+    catch writes it.
+- **The list at a session start measures before it names** (Dan, 2026-12-06: "Check at start
+  (Recommended)"). Each release the list is about to name is measured and put into words
+  first, so git runs once for each waiting release at each start where Dan is at the prompt.
+  The list says "what was built as asked ..." only where something was built, and "what was to
+  be built as asked ..." where nothing was, where the guard could not tell, and where the
+  question could not be put into words.
+- **The weekly review counts an on return question from the day it is kept.** A `released`
+  line was never counted as due, so one left unanswered never showed as overdue (R14).
+- **The settled design** is the same page as #4402's, `docs/design/bigger-is-better-questions.html`,
+  redrawn for these four as the guard words them. The decisions that changed (D4, D8, D9, D11,
+  D12, D21 and D28 to D31) keep what they said before in their reasons. The fixture marks the
+  nothing built sample `closed`, and `tests/owed-asked.test.ts` holds the four samples to what
+  the guard draws for them, to the character.
+- **The check's list.** `tests/test-bigger-is-better-asked.sh` lists the parts of these
+  questions and the write that words a record as PARTS, and the writes of a job's own record
+  under a kind of their own, RECORD. No picker is listed as not moved, and a list that relists
+  a picker #4375, #4402 or #4403 has already moved fails. The scan also finds a format chosen
+  between two on one line and a header set as a constant, and in every run sees a copy fail for
+  each.
+
+### A night's keep or build bigger questions, asked together (#4561), built 2026-12-06
+
+The morning of 2026-12-06 asked 16 on return questions one picker each, and Dan chose to keep what
+was built 16 times. `mcp__bigger-is-better__batch` (`hooks/batch.ts`, wired in `hooks/owed.ts`) asks
+every on return question that is due, released and unanswered, with the answers "Build the bigger
+version too" and "Keep what was built", in one picker under `bigger-is-better-owed:<batch id>`. The
+session passes `bigger`, the ids it recommends building bigger, and `why`, one line. Up to three
+questions are tick boxes with an answer that ticks none. More than three are one stated answer
+("Keep all 16 as built", or "Build the bigger version of 1 and 2") beside "Choose which myself",
+after which he ticks them on the morning page where there is one or names them to the session, and
+the tool called again with `ticked` builds the read back ("Record it" or "Change my choice"). Past eight rows the guard also prints every row's name in the transcript
+before the dialog. Each row is recorded exactly as a single pick is (`changedOwed` and the
+`owed-answered` line), with what was recommended, and only from Dan's choice in that dialog: a typed
+reply, a None beside a tick and a closed dialog record nothing. The batch is kept in the guard's own
+state (`owedBatch`), one a session. The turn end hold names the tool where two or more such
+questions are due. Inside sleep mode's morning picker the same question rides as one of its four
+(`parts` in the call's metadata), and the guard records from it only where the call is, to the
+letter, the one scope modes keeps. The note the guard writes for the morning carries `guard` and
+`owed`, so scope modes does not also ask it as a 3.n row, which until then asked each such question
+twice. Since #4582 the batch's dialog counts as a dialog on each of its rows: a question Dan is being
+asked in another session is left out of the batch, and each row holds this session's record while the
+dialog is open ("One dialog on a question or an offer at a time", below).
+
+Since #4644 a hook cut after a batch's dialog closed answers row by row (`unfinishedBatch` in
+`hooks/owed.ts`), asked alone or inside the morning picker. Until then the catch read the store
+under the batch's id, found nothing and said his answer was not recorded, whatever rows held one,
+and said nothing at all for a batch in the morning picker. Now it reads each row's own question,
+and a row counts as holding his answer only where that question holds one in the store: nothing is
+recorded from the dialog's result, which is read only to tell a stored answer this dialog gave from
+another, named with both. The session is told which rows hold his answer and which do not, and a
+decisions line a stored answer lacks is written. With no row recorded and the batch still kept it
+asks again with the same call (in the morning picker, which is asked once, with the guard's
+question handed back to ask by itself). Otherwise it hands back the batch tool's input for the rows
+without an answer, and the tool, which reads the store itself, words only questions that still hold
+none. That input carries `bigger` for the rows left. It carries `why` only where those rows still
+hold the batch's whole recommendation: a reason given for building one row bigger would otherwise be
+read beside a recommendation to keep, so the session writes a new one. It never carries `ticked`:
+the tool words every question waiting when it is called, so a read back would record one that came
+due since as kept from ticks that never named it, and Dan chooses for the rows left himself. The
+hook keeps the batch it ended under a second state key (`owedBatchEnded`), so a cut that lands once
+the batch is ended still finds its rows; one another session kept, or kept under another id, is not
+read. The cut hook can end a batch it still kept while the catch replays the dialog's result, so a
+kept batch is read again after the replay, and one that cannot be read again is taken as ended: the
+same call is handed back only for a batch read as kept then. A row whose question could not be read
+because the store read failed is said as not known, apart from a row the store holds no question
+for; it is asked again with the rest, and where it was recommended it stays in `bigger`, since the
+tool refuses a row that no longer waits.
+
+### One dialog on a question or an offer at a time (#4582), built 2026-12-07
+
+Dan was shown the same guard question in two sessions 4 times between 2026-12-03 and 2026-12-06,
+10 seconds to 39 minutes apart, and answered both. #4553 made the second answer harmless; this
+stops the second dialog opening at all.
+
+- **The record.** Before a session opens a dialog on a question (`hooks/owed.ts`) or an offer
+  (`hooks/offer.ts`), it writes on the question or offer that its dialog is open: `Asking` in
+  `hooks/offer-format-4.ts`, naming the session, its process by number and by when the process
+  started, the folder it works in, and when the dialog opened. The write lands only over the
+  version read (`hooks/versions.ts`), so of two sessions opening at one moment one writes it and
+  the other reads it there and is refused. `hooks/asking.ts` holds what both features share:
+  `dialogOpened`, `dialogClosed`, `standing` and the refusal's words, `elsewhereSaid`.
+- **How long a dialog counts as open** (Dan, 2026-12-07: "While its session lives
+  (Recommended)"). Only while the process of the session that wrote the record runs with the
+  start the record names, and for at most 2 hours (`ASKING_CAP_MS`). A session that ended with
+  its dialog up never blocks asking. The session's process is the parent of the shell a hook
+  starts, measured on headless and interactive sessions
+  ([what was measured of a session's process](#what-was-measured-of-a-sessions-process)), and
+  `PROCESS_SCRIPT` reads it from
+  `ps` in UTC and the C locale, so a process number used again by a later process is not taken
+  for the session that asked. The record is matched on the process, never the session id, since
+  `/clear` and `--resume` keep the process and change the id.
+- **The refusal.** A session refused a dialog is told the session and the folder where Dan is
+  being asked and how many minutes ago it opened, that nothing was asked or recorded here, and
+  to send the same call again only once that dialog is closed. An offer that is no longer
+  pending, or changed, when its dialog would open is refused before he is asked.
+- **The record is taken off** when he answers (the write of his answer takes it in the same
+  write), when the dialog closes with no answer, and when its hook is cut, by the catch, after
+  any replay of the dialog. Only a record of this session's own process is taken off. A record
+  that cannot be taken off is said as the guard's own failure, and it refuses other sessions
+  until this session asks again, its process ends or 2 hours pass.
+- **The turn end hold** (Dan folded it in on 2026-12-07: "1.2 Fold into #4582 (Recommended)").
+  A turn end is not held for a due question whose dialog is open in another session while that
+  record counts, and one `owed-not-held` line with `why: 'asked-elsewhere'` goes to
+  `events.jsonl`. The question is not added to the chain's held list, so the first turn end
+  after the record stops counting holds for it. A record of this session's own process is held
+  for as before, and so is one where `ps` could not say whether the other process runs: that
+  failure is said, and the hold is not loosened on a reading the guard did not get.
+- **A night's questions asked together (#4561).** The batch's dialog is a dialog on each of its
+  rows, so each rule holds for a row as for a question asked alone. `mcp__bigger-is-better__batch`
+  leaves out a question Dan is being asked in another session while that record counts, tells the
+  session which and where, and writes one `owed-not-batched` line to `events.jsonl`; where `ps`
+  could not say, the failure is said and the question stays a row. Before the dialog opens, by
+  itself or as a question of the morning picker, this session's record is written on every row
+  (`openedOnEach` in `hooks/owed.ts`), with `ps` asked once for this session's process. A row
+  another session opened a dialog on since the batch was worded refuses the whole dialog before
+  Dan is asked, naming that session, and the records already written are taken off. A row's
+  answer goes through the write a single answer does, over the version read and with the record
+  taken off in the same write. A row left with no answer written (the dialog closed, words he
+  typed, choosing the rows himself, a refusal beneath the guard, a row that could not be
+  recorded) has its record taken off right after, and the catch of a cut hook takes it off every
+  row of the batch the session still keeps. The `errors.jsonl` line for a row's answer refused
+  because another is stored names both answers, each a label of the question's own.
+- **Formats.** A stored offer is written under format 4 (`STORED_FORMAT` 4, `offer-format-4.ts`),
+  format 3's fields with the record beside them; formats 1 to 3 are read by their own readers,
+  hold no record, and are asked as before, with no look at `ps`. A question rests in the format
+  it was written under; while a dialog is open on it, it is stored under format 7
+  (`ASKING_FORMAT`), which names the format it rests in (`under`) and is read by that format's
+  reader with the record beside it, and the write that ends the dialog puts it back as it was.
+- **The refused answer is named** (Dan folded it in on 2026-12-07). The line in `errors.jsonl`
+  written when an answer is refused because another is already stored names the answer refused
+  as well as the one stored, so a second dialog's same answer can be told apart from a real
+  conflict. Of the four refusals behind this issue, the earlier line named only the stored one.
+  It names the answer refused only where that is a label of the offer's or the question's own
+  picker. A cut hook reads the answer from the dialog's result, where it can be words he typed,
+  and those are kept in no file of the mod's: the line then says that he typed and nothing of
+  what (`refusedOf` in `hooks/offer.ts`), and only the session is told what he said.
+- **Where it fails.** `ps` failing at the dialog's open, or the store refusing the record, is
+  the guard's own failure, said, and the dialog goes ahead with no record of it, as it did
+  before this change. A refusal from the guard never rests on a reading it did not get.
+- **Not covered.** A session on a load of the guard from before this change records nothing,
+  and cannot read a format 4 offer or a question while it lies under format 7, until its mods
+  reload. A catch that is itself cut leaves this process's record standing until this session
+  asks again, its process ends or 2 hours pass. The process a desktop app session runs in, and
+  whether one process can host two sessions, were not measured.
+- **Tests.** `tests/asking.test.ts` holds each rule, the race, a changed offer, a record that
+  cannot be taken off, and the same rules for the rows of a batch; `tests/offer-format-4.test.ts` and `tests/stored-offer-format-4.ts` hold
+  format 4; `tests/test-bigger-is-better-asking.sh` at the repository's root runs
+  `PROCESS_SCRIPT` on a real `ps` against this process, a running one, an ended one and a killed
+  one, and in another zone and locale; and the frozen suite holds `offer-format-4.ts` to its
+  text.
+
+### What was measured of a session's process
+
+Measured on Claude Code 2.1.339, on the work MacBook on 2026-12-07 between 4:26 and 4:29 PM ET,
+with a one off probe mod and the scripted stand in model (`tests/sleep-real-engine-model.py`),
+each session in an empty home folder, costing no tokens. The whole record is
+`payload/mods/bigger-is-better/tests/measured-4582.txt`.
+
+- In two headless sessions and one interactive one, a shell a `tool.call` hook started through
+  `$.process.run` had for its parent the session's own `claude` process: the pid the driver
+  started it as, leading its own process group, a different process for each session. A second
+  `$.process.run` in the same hook named the same parent, and `ps -o lstart=` gave it the same
+  start.
+- `ps -o lstart= -p` on a process that is gone exits 1 and prints nothing; with `LC_ALL=C` and
+  `TZ=UTC` a running process's start is worded the same from any shell.
+- Not measured: a session in the desktop app, and whether one process can host two sessions.
+
+### One step helper and one program runner (#4344, with #4407's deeper fix), built 2026-12-04
+
+Dan picked "Bigger: one shared step (Recommended)" for #4344 and "Bigger, built with #4344
+(Recommended)" for #4407, both on 2026-12-04. Before it, each hook caught its own failures its own
+way: gh that could not be started ended the judging of a Bash call, one checkout whose reading
+failed ended the readings of the others, a turn end that failed said nothing, a merge was sized
+from a reading taken before it ran, and a merge behind a folder mod-kit could not follow was read
+in the session's folder.
+
+- **`hooks/step.ts`.** `step($, doing, so, work)` runs one step and hands back its value, or the
+  line it said for the failure and the failure itself. It never throws, so the step after it
+  runs. `fault` says a failure found without a throw (a reading that came back with a part it
+  could not read, a hook cut short). `so` may be a function, read once the step has failed, for a
+  step whose work undoes part of itself before it throws (a cover, a release, a result): the undo
+  runs first and the line names what it left. Every hook runs its steps through it. step.ts and
+  records.ts are where the shared step lives, so `tests/test-bigger-is-better-steps.sh` scans
+  every file under the mod's `hooks/` and fails on a failure said outside those two.
+- **What the step scan holds, and what it cannot.** It fails on a call or import of `failed`
+  outside step.ts and records.ts, and on a catch that hands its error to `fault`, or to `step` on
+  the same line. It cannot see a catch that says nothing at all: the route a failure is said by is
+  held, not that every failure is said.
+- **`hooks/programs.ts`.** `started` is the one call of the engine's process call. A folder that
+  is gone is never started in: given a folder to fall back to, the program runs there, and
+  step.ts's `ran` logs `folder-gone` once a session for that folder; with none it throws
+  `FolderGone`, said once a session for that folder and kept in `errors.jsonl` each time. The
+  read of a pull request around a merge falls back to the main working tree of the checkout the
+  merge ran in, so a worktree removed by the merge is still sized, but only where the pull
+  request is named: by the merge command's own word for it, or else by the number the reading
+  before the merge found. gh naming no pull request answers for the branch of the folder it runs
+  in, and the main working tree is on another branch, so a merge named by neither whose folder
+  is gone is not sized and that is said at the merge. A second reading that answers for another
+  number than the first is not sized either, and is said. The watcher's own read of a
+  merge it waits on keeps #4415's way: run from `/` with `--repo`. A program the engine cannot start by name is looked for the way the
+  Bash tool finds one, in the PATH of the newest shell snapshot under `~/.claude/shell-snapshots`,
+  and started by that path for the rest of the session (`programsFound` in `$.state`, kept with
+  the session's id, as the folders logged gone are, so a later session looks again). Where that
+  finds none either, the failure names both. Where the kept path cannot be read or written, the
+  program is still looked for and run, and `ran` says the failure to keep it as the guard's own:
+  the path is only a saved lookup, and a reading ended there would leave the guard holding
+  nothing it reads by.
+- **What each fallback gets wrong.** The program found from the snapshot is the real one, never
+  the work names wrapper the Bash tool puts first on its PATH (`hooks/bin/gh`); the guard only
+  reads (`gh pr view`, `gh pr list`, `gh auth token`), which the wrapper does not judge. The pull
+  request read by its name in the main working tree in place of a worktree that is gone answers
+  for the same repository, unless that main working tree's gh default repository was set to
+  another one by hand, which the mod cannot see. A merge naming no pull request, for a job with
+  no bigger pick (so read by nobody before it ran), in a worktree gone when it returns, is left
+  unsized. No git question about a working tree's own files falls back.
+- **Where gh is found.** Every kind of session that could be started on the work MacBook had the
+  real gh on the PATH the engine was started with; a session the desktop app starts could not be
+  ([where gh was found](#what-was-measured-of-where-gh-is-found)).
+- **The merge is sized only once GitHub says it merged.** The pull request is read again after
+  the command has returned, and a state other than `MERGED` is logged as `merge-unsized` and not
+  sized. A merge whose folder mod-kit cannot follow is logged `merge-unread` with why
+  `unfollowed-folder`, never read in the session's folder.
+- **A command in a folder mod-kit cannot follow is read in no checkout.** Where such a command
+  may have changed a file, or is a git command that can change the working tree and names no
+  absolute folder, no folder stands in for its own: the call is logged `unjudged` with why
+  `unfollowed-folder` and the count of such commands, and that is said once a call. A write of
+  the whole call that mod-kit names no folder for is still read in the session's folder, since
+  mod-kit leaves the folder out there both for a write that has none and for one behind a cd it
+  could not follow.
+
+### What was measured of where gh is found
+
+Measured on Claude Code 2.1.337, the version installed on the work MacBook (at 2:35 PM ET on
+2026-12-04) when the processes were read, at about 5:12 PM ET that day. Each session read was
+started under whichever version was current when it began, which was not recorded. Only reads
+were made: each running claude process's own environment (`ps -E`) and the plists of the launchd
+jobs. A session started from a terminal and a background session started from one both had
+`/opt/homebrew/bin`, where gh is, on the PATH the engine was started with, and so did every
+launchd job's plist. The desktop app is not installed on that Mac, so a session it starts was not
+measured; launchd's own PATH for an app is unset, which macOS reads as one with no gh on it.
 
 ## Not design decisions
 

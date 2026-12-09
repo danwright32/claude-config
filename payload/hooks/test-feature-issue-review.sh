@@ -320,6 +320,66 @@ bash "$DIR/lib/issue-spool.sh" has-findings "$FIND_PROJ" "$TRANSCRIPT" >/dev/nul
   || check "the finding is still pending after the review carried it" "the spool no longer holds it"
 
 # ---------------------------------------------------------------------------
+# Two sessions in one project each get a findings file of their own (claude-config#4690).
+# ---------------------------------------------------------------------------
+# Both transcripts sit in one folder, as two sessions of one project do, so both reviews read one
+# spool key. The two reviews run at the same time.
+TS_PROJ="$(mktemp -d "$WORK/twosessions.XXXXXX")"
+TS_DIR="$WORK/twosessions-transcripts"; mkdir -p "$TS_DIR"
+TS_A="$TS_DIR/session-aaaa.jsonl"; TS_B="$TS_DIR/session-bbbb.jsonl"
+cp "$TRANSCRIPT" "$TS_A"; cp "$TRANSCRIPT" "$TS_B"
+bash "$DIR/lib/issue-spool.sh" note "$TS_PROJ" "session a saw the retry loop never backs off" "test-suite" "$TS_A" >/dev/null 2>&1
+bash "$DIR/lib/issue-spool.sh" note "$TS_PROJ" "session b saw the export drops its last row" "test-suite" "$TS_B" >/dev/null 2>&1
+run_review_as() { # run_review_as <project dir> <transcript>
+  printf '%s\n' "$1" >> "$REVIEWED"
+  printf '{"transcript_path":"%s","stop_hook_active":false}' "$2" | CLAUDE_PROJECT_DIR="$1" bash "$HOOK"
+}
+run_review_as "$TS_PROJ" "$TS_A" > "$WORK/ts-a.out" 2>/dev/null &
+ts_pid_a=$!
+run_review_as "$TS_PROJ" "$TS_B" > "$WORK/ts-b.out" 2>/dev/null &
+ts_pid_b=$!
+wait "$ts_pid_a" "$ts_pid_b"
+ts_file_a="$(named_in "$(reason_of "$(cat "$WORK/ts-a.out")")")"
+ts_file_b="$(named_in "$(reason_of "$(cat "$WORK/ts-b.out")")")"
+if named_file_ok "#4690 two sessions rendering at once in one project are each named a findings file" "$ts_file_a" \
+  && named_file_ok "#4690 two sessions rendering at once in one project are each named a findings file" "$ts_file_b"; then
+  [ "$ts_file_a" != "$ts_file_b" ] \
+    && check "#4690 two sessions rendering at once in one project are named different findings files" ok \
+    || check "#4690 two sessions rendering at once in one project are named different findings files" "both were named [$ts_file_a]"
+  ts_clear_a="$(clear_line_of "$ts_file_a")"; ts_clear_b="$(clear_line_of "$ts_file_b")"
+  { holds "$ts_clear_a" "$TS_A" && ! holds "$ts_clear_a" "$TS_B"; } \
+    && check "#4690 the first session's findings file ends with a clear line for its own transcript only" ok \
+    || check "#4690 the first session's findings file ends with a clear line for its own transcript only" "line=[$ts_clear_a]"
+  { holds "$ts_clear_b" "$TS_B" && ! holds "$ts_clear_b" "$TS_A"; } \
+    && check "#4690 the second session's findings file ends with a clear line for its own transcript only" ok \
+    || check "#4690 the second session's findings file ends with a clear line for its own transcript only" "line=[$ts_clear_b]"
+  case "$ts_file_a" in
+    *".session-aaaa.txt") check "#4690 a findings file is named for its session" ok ;;
+    *) check "#4690 a findings file is named for its session" "named [$ts_file_a]" ;;
+  esac
+fi
+
+# The review's cooldown belongs to the session it interrupts: another session's review in
+# the same project must not use it up. Its own transcript folder, so no finding is pending to make a
+# review speak through the cooldown.
+CD_PROJ="$(mktemp -d "$WORK/twocooldowns.XXXXXX")"
+CD_DIR="$WORK/twocooldowns-transcripts"; mkdir -p "$CD_DIR"
+CD_A="$CD_DIR/session-cccc.jsonl"; CD_B="$CD_DIR/session-dddd.jsonl"
+cp "$TRANSCRIPT" "$CD_A"; cp "$TRANSCRIPT" "$CD_B"
+cd_reason_a1="$(reason_of "$(run_review_as "$CD_PROJ" "$CD_A")")"
+cd_reason_b="$(reason_of "$(run_review_as "$CD_PROJ" "$CD_B")")"
+cd_reason_a2="$(reason_of "$(run_review_as "$CD_PROJ" "$CD_A")")"
+holds "$cd_reason_a1" "END OF TURN ISSUE REVIEW" \
+  && check "#4690 a session's first review in a project speaks" ok \
+  || check "#4690 a session's first review in a project speaks" "[$cd_reason_a1]"
+holds "$cd_reason_b" "END OF TURN ISSUE REVIEW" \
+  && check "#4690 a second session's review is not silenced by the first session's cooldown" ok \
+  || check "#4690 a second session's review is not silenced by the first session's cooldown" "[$cd_reason_b]"
+[ "$cd_reason_a2" = "NO PAYLOAD AT ALL" ] \
+  && check "#4690 a session's own cooldown still holds its next review back" ok \
+  || check "#4690 a session's own cooldown still holds its next review back" "[$cd_reason_a2]"
+
+# ---------------------------------------------------------------------------
 # A finding an open issue already covers arrives WITH the issue number (claude-config#256).
 # ---------------------------------------------------------------------------
 # On 2026-09-01 eight read only agents audited every open issue in one repo. The harvest spooled
@@ -593,6 +653,45 @@ holds "$(bash "$DIR/lib/issue-spool.sh" archive "$SQ_PROJ" "$TRANSCRIPT" 2>/dev/
   && check "#1020 a folder with a plain apostrophe still gets a line that runs" ok \
   || check "#1020 a folder with a plain apostrophe still gets a line that runs" "line=$sq_line said=${sq_said:0:300}"
 
+# ---------------------------------------------------------------------------
+# The clear line files only the findings the review showed (#4323).
+# ---------------------------------------------------------------------------
+# A review that can carry only part of the spool used to hand the reader a clear line that filed the
+# rest too, unread. Driven through the hook and its own line, run as it stands, with 150 findings and
+# a budget that shows some of them; one more arrives between the review and the clear.
+CAP_PROJ="$(mktemp -d "$WORK/capped.XXXXXX")"
+CAP_PAD="$(printf 'q%.0s' $(seq 1 120))"
+bash "$DIR/lib/issue-spool.sh" note "$CAP_PROJ" "r4323 capped finding 0, $CAP_PAD" "test-suite" "$TRANSCRIPT" >/dev/null 2>&1
+python3 - "$(bash "$DIR/lib/issue-spool.sh" path "$CAP_PROJ" "$TRANSCRIPT" 2>/dev/null)" "r4323 capped finding %d, $CAP_PAD" <<'PY_CAP'
+import json, sys
+path, tmpl = sys.argv[1], sys.argv[2]
+lines = [ln for ln in open(path) if ln.strip()]
+template = json.loads(lines[-1])
+with open(path, "a") as fh:
+    for i in range(1, 150):
+        rec = dict(template)
+        rec["findings"] = [tmpl % i]
+        fh.write(json.dumps(rec) + "\n")
+PY_CAP
+cap_file="$(named_in "$(reason_of "$(CLAUDE_ISSUE_SPOOL_FINDING_BUDGET=20000 run_review "$CAP_PROJ")")")"
+if named_file_ok "#4323 a capped review writes a findings file" "$cap_file"; then
+  cap_shown="$(grep -c '^FINDING' "$cap_file" || true)"
+  [ "$cap_shown" -gt 0 ] && [ "$cap_shown" -lt 150 ] \
+    && check "#4323 the capped review shows some of the 150 and not all" ok \
+    || check "#4323 the capped review shows some of the 150 and not all" "shown=$cap_shown"
+  bash "$DIR/lib/issue-spool.sh" note "$CAP_PROJ" "r4323 arrived while the picker was open" "test-suite" "$TRANSCRIPT" >/dev/null 2>&1
+  cap_line="$(clear_line_of "$cap_file")"
+  cap_said="$(eval "$cap_line" 2>&1)"
+  cap_raw="$(bash "$DIR/lib/issue-spool.sh" raw "$CAP_PROJ" "$TRANSCRIPT" 2>/dev/null)"
+  cap_left="$(grep -c 'r4323 capped finding' <<< "$cap_raw" || true)"
+  [ "$cap_left" = "$(( 150 - cap_shown ))" ] \
+    && check "#4323 the review's clear line leaves pending the $(( 150 - cap_shown )) it did not show" ok \
+    || check "#4323 the review's clear line leaves pending the $(( 150 - cap_shown )) it did not show" "pending=$cap_left said=${cap_said:0:500}"
+  holds "$cap_raw" "arrived while the picker was open" \
+    && check "#4323 and a finding that arrived while the picker was open survives it" ok \
+    || check "#4323 and a finding that arrived while the picker was open survives it" "said=${cap_said:0:400}"
+fi
+
 # A record written before records carried their project key is attributed by its `cwd`, which the
 # writer stores as JSON, so the curly apostrophe is on disk as a six character JSON escape (backslash,
 # u, then its code point in hex), never as the character itself. Pulled out
@@ -736,15 +835,17 @@ has_line "$(sk_keys)" 5d0000000006 \
 SW="${TMPDIR:-/tmp}"; SW="${SW%/}"
 sw_old_manifest="$SW/claude-issue-findings-aaaaaaaaaaaa.oldsession.manifest"
 sw_old_seen="$SW/claude-issue-findings-aaaaaaaaaaaa.oldsession.seen"
-sw_old_txt="$SW/claude-issue-findings-aaaaaaaaaaaa.txt"
+sw_old_txt="$SW/claude-issue-findings-aaaaaaaaaaaa.oldsession.txt"
+# The findings file was named per project before #4690, and one left from then is swept the same way.
+sw_project_txt="$SW/claude-issue-findings-aaaaaaaaaaaa.txt"
 sw_recent_seen="$SW/claude-issue-findings-bbbbbbbbbbbb.recentsession.seen"
 sw_unrelated="$SW/claude-unrelated-file.manifest"
 sw_dir="$SW/claude-issue-findings-cccccccccccc.adirectory.manifest"
-for f in "$sw_old_manifest" "$sw_old_seen" "$sw_old_txt" "$sw_recent_seen" "$sw_unrelated"; do
+for f in "$sw_old_manifest" "$sw_old_seen" "$sw_old_txt" "$sw_project_txt" "$sw_recent_seen" "$sw_unrelated"; do
   printf 'x\n' > "$f"
 done
 mkdir -p "$sw_dir"
-touch -t 202001010000 "$sw_old_manifest" "$sw_old_seen" "$sw_old_txt" "$sw_unrelated" "$sw_dir"
+touch -t 202001010000 "$sw_old_manifest" "$sw_old_seen" "$sw_old_txt" "$sw_project_txt" "$sw_unrelated" "$sw_dir"
 # One day old: inside the default seven day window, so it must survive (the window is a window, not
 # "anything older than now").
 python3 -c 'import os, sys, time; t = time.time() - 86400; os.utime(sys.argv[1], (t, t))' "$sw_recent_seen"
@@ -753,10 +854,10 @@ bash "$DIR/lib/issue-spool.sh" note "$SW_PROJ" "r1019 a finding whose review swe
 sw_file="$(named_in "$(reason_of "$(run_review "$SW_PROJ")")")"
 named_file_ok "#1019 the review that sweeps writes a findings file" "$sw_file"
 sw_gone=0
-for f in "$sw_old_manifest" "$sw_old_seen" "$sw_old_txt"; do [ -e "$f" ] || sw_gone=$((sw_gone + 1)); done
-[ "$sw_gone" -eq 3 ] \
+for f in "$sw_old_manifest" "$sw_old_seen" "$sw_old_txt" "$sw_project_txt"; do [ -e "$f" ] || sw_gone=$((sw_gone + 1)); done
+[ "$sw_gone" -eq 4 ] \
   && check "#1019 a render removes stamps, ledgers and findings files older than the window" ok \
-  || check "#1019 a render removes stamps, ledgers and findings files older than the window" "$sw_gone of 3 removed"
+  || check "#1019 a render removes stamps, ledgers and findings files older than the window" "$sw_gone of 4 removed"
 [ -e "$sw_recent_seen" ] \
   && check "#1019 and keeps a ledger still inside the window" ok \
   || check "#1019 and keeps a ledger still inside the window" "it was removed"
@@ -770,7 +871,7 @@ sw_stamp="$(clear_line_of "$sw_file" | awk '{print $NF}')"
 [ -n "$sw_stamp" ] && [ -f "$sw_stamp" ] \
   && check "#1019 and keeps the stamp it has just written" ok \
   || check "#1019 and keeps the stamp it has just written" "stamp=[$sw_stamp]"
-grep -q "removed 3 " "$sw_file" 2>/dev/null \
+grep -q "removed 4 " "$sw_file" 2>/dev/null \
   && check "#1019 and says how many it removed" ok \
   || check "#1019 and says how many it removed" "file=$(tail -3 "$sw_file" 2>/dev/null)"
 # Said ABOVE the clear line: review/issue-review.md tells the reader the file ends with it.
@@ -903,8 +1004,8 @@ rm -rf "${TMPDIR%/}/claude-issue-findings-0000000000aa.sess-r.seen" "$CLAUDE_ISS
 # ~/.claude-area-check is never read. A second review of one project needs its cooldown stamp gone.
 AC_T="$(python3 -c 'import datetime; print(int(datetime.datetime(2026, 11, 5, 12, tzinfo=datetime.timezone.utc).timestamp() * 1000))')"
 AC_DAY=86400000
-ac_cooldown_gone() { # ac_cooldown_gone <project dir>
-  rm -f "${TMPDIR%/}/claude-feature-issue-review-$(printf '%s' "$1" | shasum | cut -c1-12).stamp"
+ac_cooldown_gone() { # ac_cooldown_gone <project dir>: the cooldown of the session run_review plays
+  rm -f "${TMPDIR%/}/claude-feature-issue-review-$(printf '%s' "$1" | shasum | cut -c1-12).$(basename "$TRANSCRIPT" .jsonl).stamp"
 }
 ac_log() { # ac_log <area dir>: one session loaded, and one file five sessions proceeded past
   {

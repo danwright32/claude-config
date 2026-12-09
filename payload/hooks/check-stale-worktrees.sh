@@ -72,6 +72,15 @@
 #      HEAD, and its remote copy moved in the last STALE_WT_PUSHED_HOURS (pushed_at below), it is
 #      kept unless a PR of it was closed unmerged. The closed list is one more call, made only when such a
 #      branch is found; one that fails keeps that worktree, saying so.
+#   9. No open Claude Code session has it, or a folder inside it, as its working folder
+#      (claude-config#4516). A session that runs `cd` into a worktree keeps that folder from one Bash
+#      call to the next, yet no process has it as its working directory between commands (rule 4
+#      cannot see it) and the session's registry record names only where it started. Removing it
+#      then fails every command the session runs, Bash and the steps card's buttons alike. Where
+#      each open session is now is read from its transcript (lib/session_registry.py places, the
+#      registry's own rule for open), once per run and only when a worktree gets this far. A
+#      reading that fails (no python3, a registry, a record that may be live, or a transcript that
+#      cannot be read) keeps that worktree and says so, never reading as "no session anywhere".
 #   Rules 6, 7 and 8 are the sweep's: --just-merged (below) asks none, its caller having just merged
 #   the branch's own pull request, and the session it was run from never being the one it removes.
 # Its BRANCH is never deleted, so every commit can be had back with `git worktree add`. What goes
@@ -105,9 +114,10 @@
 # lib/merge-when-ready.sh removes the merged branch's agent worktree the moment the merge lands, so
 # the rules stay here and are never copied there (L370). Recency is the one rule a worktree merged a
 # moment ago can never pass, and what it stands for is covered at that moment by the others: a
-# running Claude agent holds its worktree's lock (rule 5), a process in it is seen (rule 4), and the
-# caller never names the folder it was run from. Every other worktree and every other marker is left
-# to the sweep, and a path that is not an agent worktree git lists is refused with exit 2.
+# running Claude agent holds its worktree's lock (rule 5), a process in it is seen (rule 4), a session
+# standing in it is seen (rule 9), and the caller never names the folder it was run from. Every
+# other worktree and every other marker is left to the sweep, and a path that is not an agent
+# worktree git lists is refused with exit 2.
 #
 # It is not run inside a prompt. The nudge starts it in the background, under no timeout and in a
 # session of its own (lib/stale-worktree-run.py, #1247), because with 46 worktrees inspecting them
@@ -143,6 +153,7 @@
 #   STALE_WT_OPEN_LIMIT      how many open PRs to ask for (default 1000); a list this long is refused
 #   CLAUDE_SLEEP_RECORD      the sleep record (lib/sleep.sh; default ~/.claude/state/sleep/current.json)
 #   CLAUDE_SESSION_REGISTRY_DIR  the session registry (default ~/.claude/state/sessions)
+#   CLAUDE_PROJECTS_DIR      the transcripts, where each open session is now (default ~/.claude/projects)
 #   STALE_WT_BUDGET_SECS     no removal starts later than this from the start (default 300)
 #   STALE_WT_RECENT_MINUTES  a change this recent keeps a worktree (default 360)
 #   STALE_WT_PUSHED_HOURS    a branch pushed this recently with no PR yet keeps its worktree (default 24)
@@ -385,6 +396,35 @@ in_use(){   # $1 = a worktree's resolved path
   printf '%s\n' "$cwds" | awk -v p="$1" '$0 == p || index($0, p "/") == 1 { found = 1 } END { exit !found }'
 }
 
+# Rule 9 (#4516): the working folders of every open Claude Code session, read once and only when a
+# worktree first gets this far, as "<session id><TAB><folder>" lines (lib/session_registry.py
+# places). places_state is unread, read or blind; places_why says why it is blind.
+places=""; places_state=unread; places_why=""
+read_places(){
+  [ "$places_state" = unread ] || return 0
+  if ! command -v python3 >/dev/null 2>&1; then
+    places_state=blind; places_why="python3, which reads where each open Claude Code session is working, is not installed"
+    return 0
+  fi
+  local out
+  if out="$(python3 "$_HD/lib/session_registry.py" places "$(( $(date +%s) * 1000 ))" 2>&1)"; then
+    places="$out"; places_state=read
+  else
+    places_state=blind; places_why="where each open Claude Code session is working could not be read ($(printf '%s' "$out" | tr '\n' ' ' | cut -c1-300))"
+  fi
+}
+# The open session working in a worktree, or nothing: its folder is the worktree or anything under
+# it, by the path git lists or the real one. Prints "?" when that cannot be told. Called in a
+# command substitution, which is a subshell, so read_places is run first by the caller.
+session_in(){   # $1 = the path git lists, $2 = its real path
+  read_places
+  [ "$places_state" = read ] || { echo "?"; return 0; }
+  [ -n "$places" ] || return 0
+  local r="${2:-$1}"
+  awk -F '\t' -v p="$1" -v r="$r" '
+    $2 == p || index($2, p "/") == 1 || $2 == r || index($2, r "/") == 1 { print $1; exit }' <<<"$places"
+}
+
 # The lock git holds on one worktree now, as the whole "locked ..." line, or nothing.
 # Read whole into a variable first: awk stopping at the first match would cut git off mid write,
 # and under pipefail that fails the read.
@@ -450,7 +490,8 @@ for m in "$MARKS"/*; do
     others="$(printf '%s\n' "$st" | grep -v '^ D ' | grep -c . || true)"
   fi
   real="$(cd "$p" 2>/dev/null && pwd -P)" || real="$p"
-  if [ "${others:-0}" -gt 0 ] || { [ -d "$p" ] && in_use "$real"; }; then
+  [ -d "$p" ] && read_places
+  if [ "${others:-0}" -gt 0 ] || { [ -d "$p" ] && { in_use "$real" || [ -n "$(session_in "$p" "$real")" ]; }; }; then
     echo "  keeping $name [${b:-no branch}]: an earlier removal of it was cut off part way, and something in it has changed since or is running in it, so it is left for a person. Its marker is $m"
     continue
   fi
@@ -623,6 +664,15 @@ for i in "${!paths[@]}"; do
     else
       echo "  keeping $name [$bl]: $blind_why, so whether anything is running in it cannot be seen"
     fi
+    continue
+  fi
+  read_places
+  who="$(session_in "$p" "$real")"
+  if [ "$who" = "?" ]; then
+    echo "  keeping $name [$bl]: $places_why, so whether a session is working in it cannot be told"
+    continue
+  elif [ -n "$who" ]; then
+    echo "  keeping $name [$bl]: Claude Code session $who has it as its working folder, so removing it would break every command that session runs"
     continue
   fi
   landed=$((landed + 1))

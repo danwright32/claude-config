@@ -374,12 +374,10 @@ d="$(detail_of redtest-byte)"
 # The same byte in a failing test's name must not cut the failure line short: the Mac's paste stops
 # at it under a UTF-8 locale, dropping every later row. The locale comes from LANG, as in a Mac's
 # Terminal, because a locale set in reason()'s own shell and not exported reaches its commands only
-# when the caller already exported LC_ALL. The helper measures no paste, so this case measures it,
-# and says UNMEASURED where paste does not stop at the byte.
+# when the caller already exported LC_ALL. Where paste does not stop at the byte, as on Linux, the
+# helper's measure of paste prints UNMEASURED.
 BB_LOC="$(bad_byte_locale)"
-case "$(printf 'a\377b\nc\n' | env -u LC_ALL -u LC_CTYPE LANG="$BB_LOC" paste -sd';' -)" in
-  *';c') echo "SUITE-PART-UNMEASURED #3924 a failing test named with a byte that is not UTF-8: paste under $BB_LOC did not stop at such a byte on this machine, so this case could not show the fault" ;;
-esac
+bad_byte_measured paste "#3924 a failing test named with a byte that is not UTF-8" || true
 M3V="$TMPROOT/m3v"; mkmod "$M3V" redtest-rowbyte; printf 'x\n' > "$M3V/redtest-rowbyte/hooks/a.test.ts"
 out="$(env -u LC_ALL -u LC_CTYPE LANG="$BB_LOC" CHECK_MODS_FAILURE_OUTPUT="$K3D" CLAUDE_BIN="$FAKE3D" TSC_BIN="$TSC_PASS" bash "$CHECK" "$M3V" 2>&1)"; code=$?
 line="$(printf '%s\n' "$out" | grep -a 'check-mods: redtest-rowbyte failed claude plugin test')"

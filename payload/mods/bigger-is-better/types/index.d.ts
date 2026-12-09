@@ -46,6 +46,21 @@ export type BiggerIsBetterListed = Record<string, string[]>
  */
 export type BiggerIsBetterTooOldTold = string | null
 /**
+ * Where the Bash tool's shell finds each program the engine could not start by name, by the
+ * program's name, as an absolute path: found once, then used for the rest of the session named.
+ */
+export type BiggerIsBetterProgramsFound = { session: string; found: Record<string, string> }
+/**
+ * The folders a program of the guard was to run in that were gone, told to Dan in the session
+ * named: each is said once a session.
+ */
+export type BiggerIsBetterGoneTold = { session: string; folders: string[] }
+/**
+ * The folders a program of the guard fell back from because they were gone, in the session named:
+ * each is logged once a session as a `folder-gone` events line.
+ */
+export type BiggerIsBetterFoldersGone = { session: string; folders: string[] }
+/**
  * The records beside an agent's pass that do not read, by store key, that `session` has been told
  * of, so each is said once a session. A session with another id is told again.
  */
@@ -62,8 +77,15 @@ declare module 'claude-code' {
       results: BiggerIsBetterResults
       // When this session's start asked GitHub about a question, by the question's id.
       owedStart: Record<string, number>
+      // The keep or build bigger questions worded as one, while that question is asked; null once it is answered.
+      owedBatch: unknown
+      // The batch last ended, whole, which a hook cut once its batch is ended reads each row from.
+      owedBatchEnded: unknown
       listed: BiggerIsBetterListed
       tooOldTold: BiggerIsBetterTooOldTold
+      programsFound: BiggerIsBetterProgramsFound
+      goneTold: BiggerIsBetterGoneTold
+      foldersGone: BiggerIsBetterFoldersGone
       handedUnreadTold: BiggerIsBetterHandedUnreadTold
     }
   }

@@ -2,7 +2,7 @@ import type { EngineInterface, Register } from 'claude-code'
 import { errorCode, errorText } from './mod-kit/skew.ts'
 import { cutCheck, watchesOnly } from './mod-kit/hold.ts'
 import { askedTwice, secondAsk, type SecondAsk } from './mod-kit/reask.ts'
-import { editedUnder, foldWrite, followedFolders, handedOnly, insideRoot, isScratch, judgedWrites, latestRequest, mayStillRun, othersEditing, othersInRepo, parseVerdict, quoteNames, wantedFiles, watchedGit, whereGit, type Rec, type ShellWrite, type Verdict } from './collide.ts'
+import { editedUnder, foldWrite, followedFolders, foundOnly, handedOnly, insideRoot, isScratch, judgedWrites, latestRequest, mayStillRun, othersEditing, othersInRepo, parseVerdict, quoteNames, wantedFiles, watchedGit, whereGit, type Rec, type ShellWrite, type Verdict } from './collide.ts'
 
 // Collision guard (claude-config#605): two sessions in one checkout must not edit the same file or
 // move the tree under each other. Who is open comes from the shared session registry; the verdict
@@ -67,12 +67,13 @@ const asked = async ($: EngineInterface, what: string, argv: string[]): Promise<
 // left unanswered refuses at once, so a call's reads cannot each wait again.
 const twice = <T>(call: SecondAsk, ask: () => Promise<T>): Promise<T> => askedTwice(ask, 'collision-guard', call)
 // The session list, the one read every judgement here starts from, and whose call this is (#4383).
-// The registry names this session by `selfId`, which is null from a registry module that has not
-// finished starting, while this session's own record still reads open. Claude Code itself gives the
-// id of the session a call belongs to, a subagent's call its parent's. So both are asked, and a
-// record under either id (`mine`) is this session's own. Where neither answers, `unplaced` says
-// why: no open record can then be told from this session's own, so none may be named as another
-// session's, put to the judge or sent a message.
+// The registry names the caller's session by `selfId` and refuses the list where it cannot (#4476).
+// A session reloads each mod alone, so a registry loaded from before that can still answer with no
+// id while this session's own record reads open: the value is checked here, never taken as given.
+// Claude Code itself gives the id of the session a call belongs to, a subagent's call its parent's.
+// So both are asked, and a record under either id (`mine`) is this session's own. Where neither
+// answers, `unplaced` says why: no open record can then be told from this session's own, so none
+// may be named as another session's, put to the judge or sent a message.
 type Sessions = Awaited<ReturnType<EngineInterface['sessions']['list']>> & { mine: string[]; unplaced?: string }
 const sessionsNow = async ($: EngineInterface, call: SecondAsk): Promise<Sessions> => {
   const list = await twice(call, () => $.sessions.list())
@@ -269,8 +270,10 @@ const unreadableRefusal =($: EngineInterface, toolUseId: string, names: string[]
 // it was judged against, and the paths. `strict` notes them only when the call ran without error
 // (an Edit that failed wrote nothing); a shell command that failed may have written first. `absent`
 // are the paths among them that are only a word a run was handed and were not on the disk when the
-// call was judged (#3606): each is noted only if it is there once the call has run.
-type ToNote = { list: { open: Rec[]; mine: readonly string[] }; paths: string[]; strict: boolean; absent: string[] }
+// call was judged (#3606): each is noted only if it is there once the call has run. `found` are the
+// paths among them that are only a folder a find starts from, standing for what its -exec handed a
+// run (#4014, collide.ts foundOnly): each is noted only if the disk does not say it is a folder.
+type ToNote = { list: { open: Rec[]; mine: readonly string[] }; paths: string[]; strict: boolean; absent: string[]; found: string[] }
 
 // #3606: whether nothing stands at the path, which only one answer of the disk says: Claude Code's
 // stat rejecting with ENOENT. A link that leads nowhere is answered as a link, and a path in a
@@ -307,6 +310,11 @@ const absentNow = async ($: EngineInterface, input: Record<string, unknown>, com
   }
 }
 
+// #4014: whether a folder stands at the path, which only the disk's own answer says. A file there
+// is the one thing a find starting from it hands on, so it is noted; so is a path the disk cannot
+// answer for, and one that is gone, whose own name is then what changed.
+const isFolder = async ($: EngineInterface, path: string): Promise<boolean> => (await $.fs.stat(path).catch(() => undefined))?.kind === 'dir'
+
 const watches = (tool: string) => WRITERS.has(tool) || tool === 'Bash'
 
 // Judges one call against the other sessions: the refusal, what to note once it runs, or undefined
@@ -326,7 +334,7 @@ const check = async ($: EngineInterface, input: Record<string, unknown>): Promis
       const blocked = await decide($, toolUseId, list, { action: `edit ${path}`, shortName: base(path), messageWhat: quoteNames([relTo(path, root)]), doing: 'edit', root, others })
       if (blocked) return blocked
     }
-    return { list, paths: [path], strict: true, absent: [] }
+    return { list, paths: [path], strict: true, absent: [], found: [] }
   }
 
   const command = String(input.command ?? '')
@@ -493,7 +501,8 @@ const check = async ($: EngineInterface, input: Record<string, unknown>): Promis
   // session's edit (#3323, collide.ts ShellWrite says why).
   const paths = written.filter(w => !w.unknown).map(w => w.path)
   const handed = handedOnly(read)
-  return { list, paths, strict: false, absent: await absentNow($, input, command, paths.filter(p => handed.includes(p))) }
+  const found = foundOnly(read)
+  return { list, paths, strict: false, absent: await absentNow($, input, command, paths.filter(p => handed.includes(p))), found: paths.filter(p => found.includes(p)) }
 }
 
 // Handed from the tool.check hook that let a call through to the tool.call hook around it,
@@ -569,6 +578,9 @@ export const register: Register = on => {
       const settled = plan.absent.length > 0 && !mayStillRun(result)
       for (const path of plan.paths) {
         if (settled && plan.absent.includes(path) && (await gone($, path))) continue
+        // #4014: a folder a find starts from is no file the run was handed, so it is no edit,
+        // whether or not the command has finished.
+        if (plan.found.includes(path) && (await isFolder($, path))) continue
         if (!(await recorded(path))) continue
         try {
           await $.sessions.noteEdit({ path })
