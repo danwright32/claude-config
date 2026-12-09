@@ -419,49 +419,10 @@ number=$(printf '%s' "$rollup" | jq -r '.number // "?"')
 
 # CheckRun entries report .conclusion; older StatusContext entries report .state.
 #
-# ONE VERDICT PER CHECK, taken from its NEWEST run (#382). The rollup is about the head commit, but
-# it lists every run of a check on that commit, a superseded one included: on ovation PR 312 a
-# description check failed, the description was edited, the check passed on the same head, and this
-# gate refused the merge on the old failure, so the only way through was pushing a commit nobody
-# needed (L179).
-#
-# "Newest" is decided by startedAt, never by position in the array. The array is not in run order:
-# on ovation 305, 310 and 311 (read 2026-09-17) it listed the newer run first as often as last.
-# startedAt is what gh reports for both kinds of entry, and it is written as UTC seconds with a
-# trailing Z, a form in which comparing the strings compares the instants. A value in any other form
-# (fractional seconds would sort wrongly as text) is treated as undated rather than compared.
-#
-# A check is one workflow's job of one name, or one status context. Two workflows can each carry a
-# job called `test`, and a pass in one must not answer for a failure in the other.
-#
-# Every way this ordering can be wrong fails CLOSED:
-#   1. A run that has not finished makes the whole check pending, whatever its date. A queued run has
-#      no start time, and gh writes that as the zero time, which would sort OLDEST and let the pass
-#      before it answer for a run nobody has seen finish.
-#   2. A check with more than one run where any run is undated cannot be put in order, so every run
-#      counts, which is what this gate did before.
-#   3. Runs tied on the newest start time all count, so a failure started in the same second as a
-#      pass is not hidden by it.
-verdicts=$(printf '%s' "$rollup" | jq -r '
-  def dated: (. // "") as $t
-    | if ($t | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))
-         and ($t | startswith("0001-") | not)
-      then $t else null end;
-  [.statusCheckRollup[]? | {
-    key: [(.__typename // ""), (.workflowName // ""), (.name // .context // "check")],
-    name: (.name // .context // "check"),
-    result: ((.conclusion // .state // "") | ascii_upcase),
-    started: ((.startedAt // .createdAt) | dated)
-  } | .finished = (.result | IN("", "PENDING", "EXPECTED") | not)]
-  | group_by(.key)
-  | map(
-      if length == 1 then .
-      elif any(.[]; .finished | not) then [first(.[] | select(.finished | not))]
-      elif any(.[]; .started == null) then .
-      else (map(.started) | max) as $newest | map(select(.started == $newest))
-      end)
-  | flatten
-  | map({name, result})')
+# ONE VERDICT PER CHECK, taken from its NEWEST run (#382, L179), by lib/merge-read.sh's
+# mt_check_verdicts, which holds the reasoning and every way the ordering fails closed. The merge
+# helper judges a head by the same function before updating it (claude-config#4604).
+verdicts=$(printf '%s' "$rollup" | mt_check_verdicts)
 
 total=$(printf '%s' "$verdicts" | jq 'length')
 

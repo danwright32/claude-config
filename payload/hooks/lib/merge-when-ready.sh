@@ -845,13 +845,18 @@ UNTESTED_TITLE_PREFIX="Not tested by the checks"
 # decided and the head is read again on the next look.
 ut_read_for=""; ut_found=""; ut_failed=""; ut_paused=""
 # The head's Actions jobs that have already failed, as "<name> (<link>)" joined with ", ", empty when
-# none has (claude-config#4604). An Actions job is a check whose details link names a run and a job,
-# as in ut_rows. Returns 1 when GitHub's answer holds no list of checks, which is not knowing.
+# none has (claude-config#4604). Each check is judged by its newest run, as block-red-merge.sh judges
+# it (mt_check_verdicts): a failure a later run passed, or one a rerun still running supersedes,
+# does not count. An Actions job is a check whose details link names a run and a job, as in ut_rows.
+# CANCELLED is not counted, since an update's own cancel reads the same. Returns 1 when GitHub's
+# answer holds no list of checks, which is not knowing.
 failed_jobs_now(){
-  printf '%s' "$view" | jq -er 'if (.statusCheckRollup | type) != "array" then error("no list of checks") else
-    [.statusCheckRollup[] | select(((.detailsUrl // "") | test("/actions/runs/[0-9]+/job/[0-9]+"))
-      and ((.conclusion // "") | ascii_upcase | IN("FAILURE", "TIMED_OUT", "STARTUP_FAILURE")))
-    | "\(.name // "a job") (\(.detailsUrl))"] | unique | join(", ") end' 2>/dev/null
+  local verdicts
+  [ "$(printf '%s' "$view" | jq -r '.statusCheckRollup | type' 2>/dev/null)" = array ] || return 1
+  verdicts="$(printf '%s' "$view" | mt_check_verdicts 2>/dev/null)" || return 1
+  printf '%s' "$verdicts" | jq -er '[.[] | select((.url | test("/actions/runs/[0-9]+/job/[0-9]+"))
+      and (.result | IN("FAILURE", "TIMED_OUT", "STARTUP_FAILURE")))
+    | "\(.name) (\(.url))"] | unique | join(", ")' 2>/dev/null
 }
 # The head's Actions checks, one per line as <job id><TAB><workflow run><TAB><name>.
 ut_rows(){
@@ -3081,7 +3086,7 @@ EOF_VIEW
       stop 1 "Stopped: head ${head:0:7} of #$pr is $behind behind $base, but GitHub's answer did not list its checks, so whether a job of its run has already failed cannot be read, and it was not updated. Nothing was merged."
     fi
     if [ -n "$failed_jobs" ]; then
-      stop 1 "Stopped: head ${head:0:7} of #$pr is $behind behind $base, and its run already has a failed job: $failed_jobs. It was not updated, since an update cancels that run and spends a new one before the same failure shows again. Fix the failure, then run this again. Nothing was merged."
+      stop 1 "Stopped: head ${head:0:7} of #$pr is $behind behind $base, and its run already has a failed job: $failed_jobs. It was not updated, since an update cancels that run and spends a new one before the same failure shows again. If the failure is this branch's, fix it, then run this again. If it may come from $base instead (a base broken since fixed, or a flaky job), update the branch by hand with: gh pr update-branch $pr --repo $slug , then run this again: $SELF $pr --repo $slug${flags[*]:+ ${flags[*]}}${want_first:+ --first} . Nothing was merged."
     fi
     # MAIN STILL MOVING: wait for it to be still before updating. Each update starts a fresh check
     # run of 15 to 30 minutes (as they ran on 2026-10-16), and a base still taking merges would leave the new head behind again

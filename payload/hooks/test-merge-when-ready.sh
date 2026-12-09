@@ -165,9 +165,9 @@ check "#851 merging the newest head" "--match-head-commit $NEWER" "$(grep 'pr me
 #     GitHub cancel the old head's run, which then reads as cancelled, and the helper spent a whole
 #     CI cycle on the new head before reporting the same red. Jobs still running do not stop it.
 # =================================================================================================
-mwr_job(){ # mwr_job <name> <status> <conclusion> <job id>
-  jq -nc --arg n "$1" --arg s "$2" --arg c "$3" --arg j "$4" \
-    '{__typename:"CheckRun",name:$n,workflowName:"tests",status:$s,conclusion:$c,startedAt:"2026-10-06T10:00:00Z",detailsUrl:"https://github.com/acme/widget/actions/runs/5001/job/\($j)"}'
+mwr_job(){ # mwr_job <name> <status> <conclusion> <job id> [<started at>]
+  jq -nc --arg n "$1" --arg s "$2" --arg c "$3" --arg j "$4" --arg t "${5:-2026-10-06T10:00:00Z}" \
+    '{__typename:"CheckRun",name:$n,workflowName:"tests",status:$s,conclusion:$c,startedAt:$t,detailsUrl:"https://github.com/acme/widget/actions/runs/5001/job/\($j)"}'
 }
 ONE_FAILED="$(jq -sc . <(mwr_job "Test (worker unit 4 of 4)" COMPLETED FAILURE 71) <(mwr_job "Test (fan in)" IN_PROGRESS "" 72))"
 fresh "$OLD" 4 "$ONE_FAILED"
@@ -198,6 +198,29 @@ fresh "$OLD" 4 'null'
 out="$(run 7 --squash)"; rc=$?
 check_eq "#4604 a behind head whose checks cannot be read stops, not updated" "1 0" "$rc $(count gh-calls 'pr update-branch')"
 check "#4604 saying the checks could not be read" "did not list its checks" "$out"
+
+# The stop names the way on when the failure may be the base's: update by hand, then run again.
+fresh "$OLD" 4 "$ONE_FAILED"
+out="$(run 7 --squash)"; rc=$?
+check "#4604 the stop names updating the branch by hand" "update the branch by hand with: gh pr update-branch 7 --repo acme/widget" "$out"
+check "#4604 for a base broken since fixed, or a flaky job" "a base broken since fixed, or a flaky job" "$out"
+
+# Each check is judged by its newest run, as block-red-merge.sh judges it (#382): a failure a later
+# run of the same check passed is superseded, so the head is updated and merged.
+fresh "$OLD" 4 "$(jq -sc . <(mwr_job "Test (worker)" COMPLETED FAILURE 77 2026-10-06T10:00:00Z) <(mwr_job "Test (worker)" COMPLETED SUCCESS 78 2026-10-06T10:20:00Z))"
+printf '%s\n' "$NEW" > "$ST/next-heads"
+printf '%s\n%s\n' ":" "printf '%s' '$GREEN' > \"\$ST/rollup\"" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4604 an old failure a later run passed does not stop the update" "0 1" "$rc $(count gh-calls 'pr update-branch 7')"
+check_not "#4604 and is never named as a failed job" "already has a failed job" "$out"
+
+# A failure whose rerun is still running is pending, not failed: the head is updated.
+fresh "$OLD" 4 "$(jq -sc . <(mwr_job "Test (worker)" COMPLETED FAILURE 79 2026-10-06T10:00:00Z) <(mwr_job "Test (worker)" IN_PROGRESS "" 80 2026-10-06T10:20:00Z))"
+printf '%s\n' "$NEW" > "$ST/next-heads"
+printf '%s\n%s\n' ":" "printf '%s' '$GREEN' > \"\$ST/rollup\"" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4604 an old failure with a rerun still running does not stop the update" "0 1" "$rc $(count gh-calls 'pr update-branch 7')"
+check_not "#4604 and is never named as a failed job" "already has a failed job" "$out"
 
 
 # =================================================================================================

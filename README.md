@@ -4558,8 +4558,14 @@ helper appends what it says to the file itself, beside its own output, and ends 
 exit and what it means. Before any update it reads the head's Actions jobs in GitHub's answer, and
 when one has already failed or timed out it stops, naming each such job with its link, rather than
 update: an update makes GitHub cancel that run, which then reads as cancelled, and a pull request
-once spent a whole new run before the same red showed (claude-config#4604). Jobs still running or
-queued do not stop it, and an answer that lists no checks stops it as unread, never as no failure.
+once spent a whole new run before the same red showed (claude-config#4604). Each check is judged
+by its newest run, by the same function `block-red-merge.sh` judges a merge by (`mt_check_verdicts`
+in `lib/merge-read.sh`, #382), so a failure a later run passed, or one whose rerun is still running,
+does not stop it. Jobs still running or queued do not stop it either, and an answer that lists no
+checks stops it as unread, never as no failure. A red head used to be updated and could go green
+when the failure was its base's, so the stop says what to do when the failure may come from the base
+(a base broken since fixed, or a flaky job): update the branch by hand with `gh pr update-branch`,
+then run the helper again.
 It updates the branch, starts the new head's lessons review alongside its
 checks, waits for both, updates again if the base has moved meanwhile, and
 then hands the exact pinned merge command to `block-red-merge.sh`, `pr-review-gate.sh`,
