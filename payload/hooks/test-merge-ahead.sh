@@ -93,7 +93,7 @@ check_eq "#4769 price: 64 billed minutes over 4 merged is 16.00, with self hoste
 check_eq "#4769 the result is one line" "1" "$(printf '%s\n' "$out" | grep -c .)"
 check "#4769 the second page of runs was read" "page=2" "$(grep 'actions/runs?created' "$FX/gh-calls")"
 check "#4769 and the second page of a run's jobs" "runs/101/jobs?filter=all&per_page=100&page=2" "$(cat "$FX/gh-calls")"
-check "#4769 the jobs of every attempt are asked for" "filter=all" "$(grep '/jobs' "$FX/gh-calls" | head -1)"
+check "#4769 the jobs of every attempt are asked for" "filter=all" "$(grep -m 1 '/jobs' "$FX/gh-calls")"
 check "#4769 merged pull requests are counted into the default branch, in the window" "q=repo:$R is:pr is:merged base:main merged:$S..$U" "$(grep search "$FX/gh-calls")"
 check_eq "#4769 the call count printed is the calls made" "8" "$(calls)"
 
