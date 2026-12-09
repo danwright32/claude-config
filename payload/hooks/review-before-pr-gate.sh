@@ -197,7 +197,10 @@ ledger_bounded() {
   return 0
 }
 
-refuse() { printf '%s\n' "$1" >&2; ledger_bounded 2>/dev/null; exit 2; }
+# A refusal made inside the run the gate times is marked as made before its ledger line is
+# written (lib/gate-budget.sh), so a stop that comes during that write passes the refusal on and
+# adds neither a second refusal nor a second line.
+refuse() { printf '%s\n' "$1" >&2; declare -F gb_refused >/dev/null && gb_refused; ledger_bounded 2>/dev/null; exit 2; }
 WHY="A fix pushed after a pull request opens starts every check again, so every review of a branch finishes before its pull request opens (claude-config#4358)."
 not_read() { led_cases="RECORD NOT READ"; refuse "Refusing to open the pull request: RECORD NOT READ: $1 Whether a review of this branch is still running or has unread findings is therefore not known, and a pull request is not opened unjudged. $WHY"; }
 
@@ -301,7 +304,7 @@ GB_LIMIT=60
 GB_STOP=45
 GB_BUDGET=40
 if ! . "$HOOK_DIR/lib/gate-budget.sh" 2>/dev/null \
-  || ! declare -F gb_supervise gb_test_settings gb_left gb_phase gb_run_printed >/dev/null; then
+  || ! declare -F gb_supervise gb_test_settings gb_left gb_phase gb_run_printed gb_refused >/dev/null; then
   not_read "lib/gate-budget.sh is missing beside review-before-pr-gate.sh, or is not the version this gate reads with, so the gate could not keep its own time inside the ${GB_LIMIT}s Claude Code gives it, and the reviews of the branch were not asked. Reinstall the hooks with claude-sync pull, which this gate does not refuse, then run this gh pr create again."
 fi
 gb_test_settings REVIEW_BEFORE_PR

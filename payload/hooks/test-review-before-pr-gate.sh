@@ -2182,11 +2182,13 @@ check_not "F7 with no error of the write added" "No such file" "$(cat "$ERR")"
 reset_state; clean_review; new_tx
 cat > "$FAKEBIN/held-wait" <<EOS
 #!/usr/bin/env bash
-# Holds once, while the suite's file is there, up to the hang ceiling; says so if it gave up.
+# Holds once, while the suite's file is there, up to twice the hang ceiling, so one that outlived
+# the gate's stop is still there when the suite stops looking; says so if it gave up. Its process
+# id is in the file that says it is holding, whole from the moment the file is there.
 [ -e "$WORKDIR/wait-holding" ] && exit 0
-: > "$WORKDIR/wait-holding"
+echo \$\$ > "$WORKDIR/wait-holding.new"; mv "$WORKDIR/wait-holding.new" "$WORKDIR/wait-holding"
 t0=\$SECONDS
-while [ -e "$WORKDIR/wait-hold" ] && [ \$((SECONDS - t0)) -lt "\${FAKE_HANG_S:-300}" ]; do /bin/sleep 0.1; done
+while [ -e "$WORKDIR/wait-hold" ] && [ \$((SECONDS - t0)) -lt "\$((\${FAKE_HANG_S:-300} * 2))" ]; do /bin/sleep 0.1; done
 [ -e "$WORKDIR/wait-hold" ] && : > "$WORKDIR/wait-gave-up"
 exit 0
 EOS
@@ -2195,6 +2197,11 @@ chmod +x "$FAKEBIN/held-wait"
 led_before="$(ledger_lines)"
 NO_CALL_LINE=1 HOOK_TESTS_RUNNING=1 REVIEW_BEFORE_PR_STOP_WHEN="$WORKDIR/wait-holding" REVIEW_BEFORE_PR_RECORD_SLEEP="$FAKEBIN/held-wait" fire "$REPO" "$CREATE"
 gave_up=no; [ -e "$WORKDIR/wait-gave-up" ] && gave_up=yes
+# Looked for while its file still holds it: the step the stopped run was waiting on is ended with
+# the run, never left behind, one more for each attempt.
+held_step="$(cat "$WORKDIR/wait-holding" 2>/dev/null)"
+if [ -n "$held_step" ] && hang_wait '! kill -0 "$held_step" 2>/dev/null'; then ok
+else bad "B1 the step the stopped run was waiting on is ended with it (pid '${held_step:-none}' is still running)"; fi
 rm -f "$WORKDIR/wait-hold"
 check_eq "B1 a gate whose step does not come back answers by itself, and refuses" "2" "$rc"
 check_eq "B1 while the step was still held, not once it had given up at the hang ceiling" "no" "$gave_up"
@@ -2266,6 +2273,45 @@ GATE="$GATE_WHOLE"
 check_eq "B4 the gate with lib/gate-budget.sh gone refuses an opening" "2" "$rc"
 check "B4 naming the library" "RECORD NOT READ: lib/gate-budget.sh is missing" "$err"
 check_eq "B4 and starts no review it could not judge in time" "0" "$(calls)"
+
+# B5. A run stopped while it writes the ledger line of a refusal it has already made: that refusal
+# is the one answer, and the stop adds neither a second refusal nor a second ledger line. The
+# ledger is a pipe nobody reads, so the write holds, and the stop is asked for the moment the
+# bound on that write starts (the sleep it is timed by, stood in for on this one call's PATH).
+reset_state; new_tx; review_of toolu_R1; tx launched "$TX" toolu_R1
+rm -f "$LEDGER" "$LEDGER.1"; mkdir -p "$AI_REVIEW_STATE_DIR"; mkfifo "$LEDGER"
+calln=$((calln + 1)); CALL="toolu_call$calln"; tx bash "$TX" "$CALL" "$CREATE"
+payload_of "$REPO" "$CREATE" > "$WORKDIR/p.json"
+B5_BIN="$WORKDIR/b5-bin"; mkdir -p "$B5_BIN"; rm -f "$WORKDIR/b5-napping"
+cat > "$B5_BIN/sleep" <<EOS
+#!/usr/bin/env bash
+: > "$WORKDIR/b5-napping"
+exec /bin/sleep "\$@"
+EOS
+chmod +x "$B5_BIN/sleep"
+# Its pid is kept and waited for below, and nothing is printed between its start and that wait.
+PATH="$B5_BIN:$PATH" HOOK_TESTS_RUNNING=1 REVIEW_BEFORE_PR_STOP_WHEN="$WORKDIR/b5-napping" bash "$GATE" < "$WORKDIR/p.json" > "$OUT" 2> "$ERR" &
+b5pid=$!
+hang_wait '! kill -0 "$b5pid" 2>/dev/null'; b5_ended=$?
+[ "$b5_ended" -eq 0 ] || kill -9 "$b5pid" 2>/dev/null
+wait "$b5pid" 2>/dev/null; rc=$?
+# What is still held at the pipe is read out and counted: a reader opens it, and one write of
+# nothing from here closes it again once every writer left has written.
+cat "$LEDGER" > "$WORKDIR/b5-ledger" 2>/dev/null &
+b5cat=$!
+: >> "$LEDGER"
+wait "$b5cat" 2>/dev/null
+rm -f "$LEDGER"
+check_eq "B5 a gate stopped in the ledger write of its own refusal ends at the stop" "0" "$b5_ended"
+check_eq "B5 as the refusal it was" "2" "$rc"
+check_eq "B5 in the run's own words" "Refusing to open the pull request for feat/sync: its review is not done." "$(head -n 1 "$ERR")"
+check_eq "B5 which is the only refusal said" "1" "$(grep -c "Refusing" "$ERR")"
+check_not "B5 with no word of a record not read" "RECORD NOT READ" "$(cat "$ERR")"
+check_not "B5 nor of a stop" "stopped itself" "$(cat "$ERR")"
+check_eq "B5 and nothing after the refusal's last line" "$WHY_LINE" "$(tail -n 1 "$ERR")"
+b5_lines="$(grep -c . "$WORKDIR/b5-ledger")"
+[ "${b5_lines:-0}" -le 1 ] && ok || bad "B5 at most one ledger line for the one opening (the pipe held $b5_lines)"
+tx queued "$TX" toolu_R1; tx shown "$TX" toolu_R1
 
 # ===========================================================================================
 # 5. The reader by itself: its exit code is the answer.

@@ -24,14 +24,16 @@
 # HOW THE STOP WORKS. gb_supervise runs the rest of the gate, handed over as a function, in a
 # shell of its own with its output going to files, and waits for it against a timer. When the run
 # ends first, what it printed and its exit code are passed on unchanged. When the timer comes
-# first, the run's shell is ended and the gate's own function for the stop refuses, from GB_SAID,
-# which names what the run was doing (gb_phase, written as the run goes) and how long the gate
-# had run.
+# first, the run is ended and the gate's own function for the stop refuses, from GB_SAID, which
+# names what the run was doing (gb_phase, written as the run goes) and how long the gate had run.
+# A run that had already refused by then (gb_refused) is passed on as that refusal alone.
 #
-# Only the run's SHELL is ended, never what it started. A review the lessons review's checker
-# starts on purpose stays in the run's process group, so ending the group would end the review the
-# next attempt is meant to find finished. What the run leaves going holds nothing of Claude
-# Code's: the run's output is files, and its input is /dev/null.
+# WHAT IS ENDED AT THE STOP. The run's shell is killed, and everything it started is sent a
+# hangup: the run is a process group of its own, so a step that never comes back does not stay
+# behind, one more for each attempt. What was started under nohup ignores a hangup and goes on,
+# which is how the lessons review's checker starts a review the next attempt is meant to find
+# finished. A hangup, never a kill of the group, is what keeps that review. A process that takes
+# a hangup over, or sits in another group or session, is not reached.
 #
 # The wait and the stop are builtins, so a Mac too busy to start a process still gets the refusal
 # out. Setting the stop up takes mktemp, date and perl, once. Without one of them the run is not
@@ -54,6 +56,9 @@
 #   gb_supervise <run> <at the stop>     see above. <at the stop> reads GB_SAID, GB_PHASE,
 #                                        GB_WAITED and GB_NO_CODE, and refuses
 #   gb_run_printed                       at the stop: what the run had printed, to standard error
+#   gb_refused                           in the run, once it has printed a refusal of its own and
+#                                        before anything it still does (a ledger line): a stop
+#                                        from then on passes that refusal on and adds no second
 
 GB_DIR=""; GB_STOP_WHEN=""; GB_LEFT=0
 GB_SAID=""; GB_PHASE=""; GB_WAITED=""; GB_NO_CODE=""
@@ -88,6 +93,21 @@ gb_run_printed() {
   return 0
 }
 
+gb_refused() {
+  [ -n "$GB_DIR" ] && : > "$GB_DIR/refused" 2>/dev/null
+  return 0
+}
+
+# The run's shell first, so the code the wait gives is the kill's. Until that wait the shell's
+# process id stays its own, so the group signalled is the run's and no other. A process stopped by
+# the terminal takes the hangup only once it is continued.
+gb__end_run() {   # $1 = the run's shell, which leads its group
+  kill -KILL "$1" 2>/dev/null
+  kill -HUP -- "-$1" 2>/dev/null
+  kill -CONT -- "-$1" 2>/dev/null
+  return 0
+}
+
 gb_supervise() {   # $1 = the function that is the rest of the gate  $2 = the function that refuses at the stop
   local run="$1" at_stop="$2" body="" timer="" rc now end
   GB_DIR="$(mktemp -d "${TMPDIR:-/tmp}/gate-budget.XXXXXXXX" 2>/dev/null)" || GB_DIR=""
@@ -104,11 +124,15 @@ gb_supervise() {   # $1 = the function that is the rest of the gate  $2 = the fu
   printf '%s\n' "starting its run" > "$GB_DIR/phase"
   GB__STOPPED=""
   trap 'GB__STOPPED=1' USR1
-  ( "$run" ) </dev/null > "$GB_DIR/out" 2> "$GB_DIR/err" &
+  # Job control for the length of this one start makes the run's shell the leader of a process
+  # group of its own. The run switches it off again, so what it starts stays in that group.
+  set -m
+  ( set +m; "$run" ) </dev/null > "$GB_DIR/out" 2> "$GB_DIR/err" &
   body=$!
-  # A polite stop of this shell ends the run's shell and the timer with it: a timer left going
-  # would later signal a process id that may by then be another process's.
-  trap 'kill -KILL "$body" 2>/dev/null; kill -KILL "$timer" 2>/dev/null; exit 2' TERM HUP INT
+  set +m
+  # A polite stop of this shell ends the run and the timer with it: a timer left going would
+  # later signal a process id that may by then be another process's.
+  trap 'gb__end_run "$body"; kill -KILL "$timer" 2>/dev/null; exit 2' TERM HUP INT
   # The timer is given the moment to stop at, never a length, so started late on a busy Mac it
   # does not stop late. It goes on signalling once a second for as long as this shell is its
   # parent, and ends only when it is killed: a signal bash handles before the wait below has
@@ -129,7 +153,7 @@ gb_supervise() {   # $1 = the function that is the rest of the gate  $2 = the fu
     # its way would end this shell before it had refused.
     trap '' USR1
     kill -KILL "$timer" 2>/dev/null
-    kill -KILL "$body" 2>/dev/null
+    gb__end_run "$body"
     wait "$body" 2>/dev/null; rc=$?
     wait "$timer" 2>/dev/null
   else
@@ -143,6 +167,13 @@ gb_supervise() {   # $1 = the function that is the rest of the gate  $2 = the fu
   # was handed the end of while it left the wait for the signal), which is no answer, and a gate
   # with no answer refuses.
   if [ -n "$GB__STOPPED" ] && { [ "$rc" -lt 0 ] || [ "$rc" -gt 126 ]; }; then
+    # The run had answered, with a refusal, and was stopped in what it does after one. That
+    # refusal is the answer: a second one beside it would say the gate judged nothing.
+    if [ -e "$GB_DIR/refused" ]; then
+      [ -s "$GB_DIR/out" ] && cat "$GB_DIR/out"
+      [ -s "$GB_DIR/err" ] && cat "$GB_DIR/err" >&2
+      exit 2
+    fi
     GB_WAITED="$SECONDS"
     GB_PHASE=""; read -r GB_PHASE < "$GB_DIR/phase" 2>/dev/null
     GB_PHASE="${GB_PHASE:-starting its run}"

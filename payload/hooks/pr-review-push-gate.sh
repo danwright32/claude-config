@@ -81,7 +81,9 @@ case "$payload" in
   *) named_whole || exit 0 ;;
 esac
 
-refuse() { printf '%s\n' "$1" >&2; exit 2; }
+# A refusal made inside the run the gate times is marked as made (lib/gate-budget.sh), so a stop
+# that comes after it passes it on and adds no second one.
+refuse() { printf '%s\n' "$1" >&2; declare -F gb_refused >/dev/null && gb_refused; exit 2; }
 OVERRIDE_HOW="Override for one push, explained to Dan first: SKIP_PR_REVIEW=1 <the push command>."
 
 # The libraries it reads through (merge-target.sh sources merge-read.sh, push-scope.sh and
@@ -128,9 +130,26 @@ GB_NAME=pr-review-push-gate.sh
 GB_LIMIT=150
 GB_STOP=130
 GB_BUDGET=120
+# The override, said to Dan as a systemMessage and to the session as context: a PreToolUse hook's
+# plain stdout on exit 0 goes to the debug log (hooks documentation), so the line printed plain
+# reached neither (#1906).
+said_skipped() {
+  # shellcheck source=lib/hook-notice.sh
+  . "$HOOK_DIR/lib/hook-notice.sh" 2>/dev/null || hook_allow_notice() {  # the library is missing
+    printf '%s\n' "$1" >&2
+    printf '{"systemMessage": "%s (lib/hook-notice.sh is missing beside this hook)"}\n' "${1//[^A-Za-z0-9 .,:;()\/_=+#-]/}"; exit 0; }
+  hook_allow_notice "pr-review-push-gate: SKIP_PR_REVIEW=1 was set, so this push was NOT held for the lessons review. Tell Dan why it was skipped; never skip it silently." PreToolUse
+}
 if ! . "$HOOK_DIR/lib/gate-budget.sh" 2>/dev/null \
-  || ! declare -F gb_supervise gb_test_settings gb_left gb_phase gb_run_printed >/dev/null; then
-  case "$payload" in *SKIP_PR_REVIEW=1*) exit 0 ;; esac
+  || ! declare -F gb_supervise gb_test_settings gb_left gb_phase gb_run_printed gb_refused >/dev/null; then
+  # The command is read by here, so the override is taken as it is with the library there: an
+  # assignment in front of the push. Its words anywhere else in the command pass nothing.
+  raw="$(ps_parse_payload "$payload" raw)" || raw=""
+  mt_push_gate_scope "$command" "${raw%%$'\x1f'*}" "$cwd"
+  case $? in
+    3) said_skipped ;;
+    5) exit 2 ;;
+  esac
   refuse "Refusing to push: lib/gate-budget.sh is missing beside pr-review-push-gate.sh, or is not the version this gate reads with, so the gate could not keep its own time inside the ${GB_LIMIT}s Claude Code gives it, and the lessons review of the branch was not asked. Reinstall the hooks with claude-sync pull. $OVERRIDE_HOW"
 fi
 gb_test_settings PR_REVIEW_PUSH
@@ -151,15 +170,7 @@ raw="${raw%%$'\x1f'*}"
 mt_push_gate_scope "$command" "$raw" "$cwd"
 case $? in
   0) ;;
-  3)
-    # To Dan as a systemMessage and to the session as context: a PreToolUse hook's plain stdout on
-    # exit 0 goes to the debug log (hooks documentation), so the line printed plain reached neither
-    # (#1906).
-    # shellcheck source=lib/hook-notice.sh
-    . "$HOOK_DIR/lib/hook-notice.sh" 2>/dev/null || hook_allow_notice() {  # the library is missing
-      printf '%s\n' "$1" >&2
-      printf '{"systemMessage": "%s (lib/hook-notice.sh is missing beside this hook)"}\n' "${1//[^A-Za-z0-9 .,:;()\/_=+#-]/}"; exit 0; }
-    hook_allow_notice "pr-review-push-gate: SKIP_PR_REVIEW=1 was set, so this push was NOT held for the lessons review. Tell Dan why it was skipped; never skip it silently." PreToolUse ;;
+  3) said_skipped ;;
   4)
     refuse "Refusing to push: this command commits and pushes in one go, so the head it would push does not exist yet and the lessons review cannot read it. Run the commit first, on its own, then the push." ;;
   5) exit 2 ;;

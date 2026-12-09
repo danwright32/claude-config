@@ -5113,11 +5113,30 @@ wait of 100 inside it), so the same load takes it past its limit the same way.
   it. The wait is the shell's own, which a signal interrupts, and a small timer process sends that
   signal at the stop. A pass or a refusal that finishes in time is relayed as it was, with its
   exit code.
-- **Only the run's shell is ended, never its process group.** `lib/pr-review.sh` starts a review
-  with `nohup` in the gate's group, and that review must go on for the next attempt. The scanner
-  gate ends its whole group because everything it starts is its own. So a command the run had
-  started (a `git`, a `gh`, the reader) is left to finish by itself with nobody reading it. That
-  is the cost of keeping the review, and it is why the two mechanisms differ.
+- **The run is a process group of its own, and the group is sent a hangup, never a kill.** The
+  first build ended only the run's shell, so a step that never came back (a `gh` with no timeout,
+  which is the step the stop exists for) stayed behind, one more for each attempt. Now the run's
+  shell is started under job control (`set -m` for that one start, which works in bash 3.2 with
+  no terminal, measured) and so leads a group; the run switches job control off again, so what
+  it starts stays in the group. At the stop the shell is killed and the group is sent HUP, then
+  CONT for anything the terminal had stopped. `lib/pr-review.sh` starts a review with `nohup`,
+  which ignores a hangup, and `ai-review-run.py` leaves an ignored hangup ignored, so the review
+  goes on for the next attempt. A kill of the group, which is what the scanner gate does because
+  everything it starts is its own, would end that review. Two costs, both known: the subshell in
+  `pr-review.sh` that waits on a reviewer to clear its phase record and its input is not under
+  `nohup` and ends with the group, leaving what a killed runner leaves, which readers already
+  disbelieve and the next review sweeps; and a process that handles a hangup itself, or that
+  moved to another group or session, is not reached.
+- **A missing library refuses, and the override is read as it always is.** With
+  `lib/gate-budget.sh` gone the push gate has still read the command, so it asks
+  `mt_push_gate_scope` and passes only `SKIP_PR_REVIEW=1` set in front of the push, with the
+  notice to Dan. The first build passed any payload that held those words anywhere, in silence.
+- **A run that had already refused is not refused twice.** The review before PR gate writes a
+  ledger line after it prints a refusal, bounded at 5 seconds. A stop that came during that write
+  printed the run's refusal and then a second one saying nothing was judged, and wrote a second
+  line. The run now marks a refusal as made (`gb_refused`) between printing it and the ledger
+  write, and a stop after the mark passes on what the run printed and exits 2. The write the
+  run had started ends with the group, so one opening leaves at most one line.
 - **The stop starts only once the command is known to be an opening or a push.** Every Bash call
   reaches these gates, and nearly all leave at the first test. Starting the supervisor before that
   would put a temporary folder and two processes on every call. So the reading of the command
@@ -5133,10 +5152,20 @@ wait of 100 inside it), so the same load takes it past its limit the same way.
   budget and the path of a file whose presence is the stop. A row holds a step open with a stand
   in, writes the file, and asserts the answer, so no row waits on the clock or depends on the load.
   Without the marker both settings are ignored, which a row asserts.
+- **The stop by the clock has rows of its own.** A row that brings the stop with a file never runs
+  the line that works out the moment to stop at, so a library that counted from the wrong start,
+  or never stopped, kept every gate row green. `test-gate-budget.sh` drives the library with a
+  stand in for a gate: once with the shell's clock (`SECONDS`) set past the stop before the run
+  starts, where the stop is due at once, and once across two real seconds, the only case that
+  waits on time and the only one that runs the timer's sleep. Both fail on a copy whose stop is
+  far off, and the first on a copy that counts from the run's start (`GATE_BUDGET_UNDER_TEST`
+  names the copy).
 
 Measured on 2026-12-08 at a load average of 12 to 14, nine runs each way taken in turn, twice: an
 opening that passes took a median of 0.34 s before and 0.35 s after, a push that passes 0.33 to
-0.34 s both before and after.
+0.34 s both before and after. Measured again on 2026-12-09 with the run in a group of its own, at
+a load average near 20, the same way: an opening took 0.36 and 0.39 s before and 0.40 and 0.39 s
+after, a push 0.36 and 0.37 s before and 0.39 and 0.38 s after.
 
 Not done, and not measured. No stop was reproduced under real load: the rows bring it on with a
 held step. Where the 100 seconds of 2026-12-08 went (the gate's own work or a lock another

@@ -440,15 +440,17 @@ check_eq "an rm -d before a push does not exempt it" "2" "$rc"
 reset_state
 cat > "$FAKEBIN/held-sleep" <<EOS
 #!/usr/bin/env bash
-# The injected sleep, which also holds once, while the suite's file is there, up to the hang
-# ceiling, and says so if it gave up.
+# The injected sleep, which also holds once, while the suite's file is there, up to twice the hang
+# ceiling, so one that outlived the gate's stop is still there when the suite stops looking, and
+# says so if it gave up. Its process id is in the file that says it is holding, whole from the
+# moment the file is there.
 printf '%s\n' "\$1" >> "\$FAKE_LOG/sleeps"
 now="\$(cat "\$FAKE_CLOCK_FILE" 2>/dev/null || echo 1000)"
 echo \$((now + \${1%.*})) > "\$FAKE_CLOCK_FILE"
 [ -e "$WORKDIR/sleep-holding" ] && exit 0
-: > "$WORKDIR/sleep-holding"
+echo \$\$ > "$WORKDIR/sleep-holding.new"; mv "$WORKDIR/sleep-holding.new" "$WORKDIR/sleep-holding"
 t0=\$SECONDS
-while [ -e "$WORKDIR/sleep-hold" ] && [ \$((SECONDS - t0)) -lt "\${FAKE_HANG_S:-300}" ]; do /bin/sleep 0.1; done
+while [ -e "$WORKDIR/sleep-hold" ] && [ \$((SECONDS - t0)) -lt "\$((\${FAKE_HANG_S:-300} * 2))" ]; do /bin/sleep 0.1; done
 [ -e "$WORKDIR/sleep-hold" ] && : > "$WORKDIR/sleep-gave-up"
 exit 0
 EOS
@@ -456,6 +458,11 @@ chmod +x "$FAKEBIN/held-sleep"
 : > "$WORKDIR/sleep-hold"; rm -f "$WORKDIR/sleep-holding" "$WORKDIR/sleep-gave-up"
 out="$(HOOK_TESTS_RUNNING=1 PR_REVIEW_PUSH_STOP_WHEN="$WORKDIR/sleep-holding" PR_REVIEW_PUSH_SLEEP="$FAKEBIN/held-sleep" fire_push "git push")"; rc=$?
 gave_up=no; [ -e "$WORKDIR/sleep-gave-up" ] && gave_up=yes
+# Looked for while its file still holds it: the step the stopped run was waiting on is ended with
+# the run, while the review that run started goes on (it is waited for below).
+held_step="$(cat "$WORKDIR/sleep-holding" 2>/dev/null)"
+if [ -n "$held_step" ] && hang_wait '! kill -0 "$held_step" 2>/dev/null'; then ok
+else bad "#4715 the step the stopped run was waiting on is ended with it (pid '${held_step:-none}' is still running)"; fi
 rm -f "$WORKDIR/sleep-hold"
 check_eq "#4715 a push gate whose step does not come back answers by itself, and refuses" "2" "$rc"
 check_eq "#4715 while the step was still held, not once it had given up at the hang ceiling" "no" "$gave_up"
@@ -507,6 +514,17 @@ out="$(pre_payload "$REPO" "git push" | bash "$NO_BUDGET/pr-review-push-gate.sh"
 check_eq "#4715 a push gate with lib/gate-budget.sh gone refuses a push" "2" "$rc"
 check "#4715 naming the library" "lib/gate-budget.sh is missing" "$out"
 check_eq "#4715 and starts no review it could not wait for in time" "0" "$(calls)"
+# There the override is read as everywhere else, as an assignment in front of the push: its words
+# anywhere else in the command do not pass the push, and the override itself passes it with the
+# notice to Dan.
+reset_state
+out="$(pre_payload "$REPO" 'echo "SKIP_PR_REVIEW=1 is the override" && git push' | bash "$NO_BUDGET/pr-review-push-gate.sh" 2>&1)"; rc=$?
+check_eq "#4715 with the library gone, a push that only quotes the override's words is refused" "2" "$rc"
+check "#4715 naming the library" "lib/gate-budget.sh is missing" "$out"
+reset_state
+out="$(pre_payload "$REPO" "SKIP_PR_REVIEW=1 git push" | bash "$NO_BUDGET/pr-review-push-gate.sh" 2>&1)"; rc=$?
+check_eq "#4715 with the library gone, the override in front of the push still passes it" "0" "$rc"
+check "#4715 and says so to Dan" "SKIP_PR_REVIEW=1 was set, so this push was NOT held for the lessons review" "$out"
 
 # ===========================================================================================
 # 5. The commit starts the review, so it has usually finished by the push.

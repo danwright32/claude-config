@@ -5358,10 +5358,16 @@ hour later, at a load average near 110, took 100 seconds against the 60 the regi
 why. So once a command is known to open a pull request, the rest of the gate runs in a shell of
 its own, its output going to files, against a stop the first shell keeps (`lib/gate-budget.sh`).
 The numbers count from the gate's start: its waits end at 40 seconds, the stop comes at 45, and
-the limit is 60. At the stop the run's shell is ended and the gate refuses as RECORD NOT READ,
-naming the step it was in and how long it had run, with a line in the ledger of refusals. Only
-the shell is ended, never what it started: a lessons review the gate began goes on in the
-background. The reader's wait for the call gets what is left of the 40 seconds
+the limit is 60. At the stop the run is ended and the gate refuses as RECORD NOT READ, naming
+the step it was in and how long it had run, with a line in the ledger of refusals. The run is a
+process group of its own: its shell is killed and everything it started is sent a hangup, so a
+step that never comes back (a `gh` with no timeout) is not left behind, one more for each
+attempt. A lessons review the gate began is started under `nohup`, ignores the hangup and goes
+on in the background; the small shell that waits on that review to clear its records does end,
+which leaves them as a killed runner does, for the next review to disbelieve and sweep. A run
+that had already refused when the stop came (it was writing its ledger line) is passed on as
+that one refusal, with no second refusal and no second line. The reader's wait for the call gets
+what is left of the 40 seconds
 (`review-agents.py judge --within`), and a call not in the record when that wait was cut is
 RECORD NOT READ too, never passed as a record that is behind. Time that runs out is always a
 refusal: whether such a gate should let the opening through is Dan's decision and is not made
@@ -5373,9 +5379,13 @@ every Bash call pays and which stays bounded only by Claude Code's limit (the si
 refusal and its ledger line, and for the process to start on a busy Mac. Measured on 2026-12-08
 at a load average of 12 to 14, nine runs each way, taken in turn, twice: an opening that passes
 took a median of 0.34 s before the change and 0.35 s after. A stop under real load was not
-reproduced: rows B1 to B4 of `test-review-before-pr-gate.sh` bring it on with a step held open
-and a file whose presence is the stop, so no row waits on the clock, and where the 100 seconds
-went on 2026-12-08 is not measured.
+reproduced: rows B1 to B5 of `test-review-before-pr-gate.sh` bring it on with a step held open
+and a file whose presence is the stop, so no row there waits on the clock, and where the 100
+seconds went on 2026-12-08 is not measured. The stop by the clock itself is held by
+`test-gate-budget.sh`, which drives the library with a stand in for a gate: once with the shell's
+clock set past the stop before the run starts, and once across two real seconds, the one case
+that waits on time. That suite also holds that nothing the stopped run was waiting on outlives
+it, and that what it started under `nohup` does.
 
 Each refusal leaves one line in `pr-opening-refusals.tsv`, beside `pr-opened.tsv` and
 `pr-reviews.tsv` in the lessons review's state folder: when (seconds), the case or cases

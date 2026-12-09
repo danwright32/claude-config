@@ -16,9 +16,11 @@ program run in place of each wait, and REVIEW_BEFORE_PR_NOW a moment, in seconds
 in place of the clock's when a record's age is judged.
 
 --within is what the gate has left of the time it gives its waits (lib/gate-budget.sh), counted
-from this program's start: the waits for the call are cut to it. A record that did not hold the
-call when a wait was cut is not judged as one that is behind, which passes: it is said as not read
-(exit 4), with how long was waited, because the call was not given the time it is given to arrive.
+from the moment the reading of the record begins: the waits for the call are cut to it. The gate
+works its number out before this program starts, so the time python takes to start is in neither
+count, and the gate's own stop is what bounds that. A record that did not hold the call when a
+wait was cut is not judged as one that is behind, which passes: it is said as not read (exit 4),
+with how long was waited, because the call was not given the time it is given to arrive.
 
 A review agent is an Agent call in the session's own transcript whose brief carries, on a line of
 its own, `REVIEWS BRANCH: <branch>`. Nothing else in an Agent call says which branch it reviews,
