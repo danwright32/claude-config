@@ -1527,25 +1527,58 @@ alone, a rule could not be recognized: on 2026-12-09 the picker offered "Remove 
 saved minutes earlier, neither the session nor Dan could see which rule it was, and his pick removed
 it. The issue asks that each option name "the program and the start of its path, never a secret". So
 the name is the tool, the first word of the command, and the start of the first path among its
-words, on each flagged rule's line and in each one rule option
-(`"Remove rule 4 (Bash cat /tmp/x.log)"`). Four conditions keep the L27 promise from resting on the
-detector, and each has a test that fails without it:
+words, on each offered rule's line and in each one rule option
+(`"Remove rule 4 (Bash cat ~/Apps/repo/tools/check.sh)"`). This reverses the rule above that only
+the first word is printed; Dan approved the reversal on 2026-12-09 ("name by program plus redacted
+path start").
+
+**Nothing reaches a name but a program name or a path already on disk (#4608).** The first build of
+the name showed every plain part of a path whose first folder existed. A review of it found three
+things that are only text in a rule reaching the picker: a folder named for an account's address (a
+cloud drive's folder is named that way), a folder named by a long run of hex, and the organization
+and repository of an API path whose first name happened to be a folder of the project; and a rule
+starting with a URL printed the URL's last part as its program. Dan chose on 2026-12-09 to hide any
+path part holding an `@` or a long random looking run, anywhere in the path, with client folder
+names still showing, and then the bigger version of that: a part is shown only if it exists on
+disk, and the program name passes the same test. The conditions, each with a test that fails
+without it (each was taken out of a copy of the module and the suite run against the copy):
 
 - A rule the redactor would change shows no path at all, wherever its key sits.
-- A word is a path only when the first folder it names exists on this machine: under `/` for a word
-  starting with a slash, under the home folder for `~/`, under the project for anything else. A key
-  in a shape the redactor lacks, written where a path would go, is not the name of a folder that
-  exists (the fixtures are two invented values the redactor leaves alone, one after a slash and one
-  with a slash inside). Only that one first name is looked up, never anything deeper, so a path into
-  a disk that is not answering is never followed.
-- Only the leading names made of plain characters are shown, each at most 32 characters, to 64 in
-  all, then `/...`. A quoted string, a URL, an assignment and a glob are never printed. A path under
-  the home folder is written from `~`, so those 64 characters reach the project's name.
-- The name is handed to the redactor in the same run as the rules and loses its path if the redactor
-  would change it, so naming adds no process.
+- A word holding `=` is never a path (an assignment, an option's value), and neither is a word with
+  no slash.
+- Every part of a shown path exists on this machine: under `/` for a word starting with a slash,
+  under the home folder for `~/`, under the project for anything else. The first part that does not
+  exist, and everything after it, is `...`. A key written where a folder would be is not the name
+  of a folder that exists, and neither is the organization in an API path:
+  `gh api repos/<org>/<repo>/issues` in a project with a `repos` folder is named `Bash gh repos/...`.
+- A part that exists is still `[hidden]` when it holds an `@`, 16 hex digits in a row, or 20 letters
+  and digits in a row with both in them, when it is over 32 characters, or when it is not made of
+  plain characters, wherever it sits in the path. The parts after it that exist still show:
+  `~/Library/CloudStorage/[hidden]/...`, `~/Shared/[hidden]/out.log`. A client's folder name is
+  none of those shapes and shows. The shape test is meant to hide too much (L648): hiding a real
+  folder's name costs a less exact line, showing a key costs the key. A run of 20 letters with no
+  digit is not hidden by shape; a key of that shape is kept out by not being a folder on disk.
+- A path is shown to 64 characters, written from `~` under the home folder, so those characters
+  reach the project's name.
+- The program is the first word that is not an assignment, by its last name, when that is a plain
+  word of none of the hidden shapes. A first word with a slash is a program only where that path
+  exists, so `Bash(https://host/.../<token> ...)` is named `Bash`. The cost is that a rule for a
+  script since deleted is named `Bash` too. A tool name of a hidden shape is not shown either.
+- The label and the name are both handed to the redactor in the same run as the rules, so naming
+  adds no process. A name it would change loses its path, and a label it would change loses its
+  program.
 
-What is still not covered: a key that is itself the name of a folder inside a real path, in a shape
-the redactor lacks, would be shown as part of that path.
+**Looking a path up follows it, so the lookups have a time limit.** The first build looked up one
+name per path so that a path into a disk that is not answering was never followed. Showing only
+parts that exist means looking each part up, which does follow the path. So only a rule that can be
+in an offer is named (a start with nothing to offer looks nothing up, where every start named every
+flagged rule before), each path is asked about once, and the lookups of one sweep share a limit of
+2 seconds inside the hook's 10: an alarm breaks off a lookup still waiting when it passes, nothing
+is looked up after it, the rules are named by what was already known, and the offer says some rules
+are named by their program alone. Past the limit less is shown, never more. The test's stand in for
+a disk that does not answer is a lookup that sleeps; the limit has not been measured against a real
+mount that hangs, and a mount the system will not let a signal interrupt would still hold the hook
+until Claude Code's own timeout ends it.
 
 **One off**, by shape: a `*` anywhere but a trailing prefix wildcard; a path into `dist/` or a temp
 folder (tmp, var/folders, TMPDIR, a scratchpad); and, for an exact Bash rule,
@@ -1574,32 +1607,96 @@ things the change leaves as they were: a worktree that itself sits inside a temp
 by that folder, and an exact command with a worktree path as an argument is still one off as a
 literal argument, like any other path argument.
 
-**Only a new session offers (#4608).** Claude Code runs SessionStart again at every resume, `/clear`
-and compaction, and the hook's input names which in `source` (the field `rule-files-changed.sh`
-already branches on, read from the real engine by `tests/test-rule-files-reload.sh`). The once per
-set record made each of those the moment a rule saved earlier in the same session was first offered,
-which is how a rule minutes old came to be in a picker. A flagged rule not yet said at a start that is
-not `startup` was added after the session started, so nothing is offered there and nothing is recorded
-as said: the next new session offers it. A snapshot of the rules taken at the start was the other way
-to know, and adds nothing, since a new session already says every flagged rule it starts with. When
-the source is missing or is one the check does not know, an older rule cannot be told from one just
-added, so nothing is offered, and that is said at every such start and never recorded: a source that
-stopped arriving would otherwise switch the check off in silence (L506). Not covered: a rule another
-session saved minutes before a new session starts is older than that session, and is offered.
+**`/var/tmp` is a temp folder (#4608).** The temp pattern matched `/tmp` and `/private/tmp` only
+where no name character came before them, which keeps a project's own `tmp` folder out and also kept
+`/var/tmp` and `/private/var/tmp` out. Nothing showed that while any worktree path was temp by
+itself: a rule for a script in `/var/tmp/<x>/.claude/worktrees/` stopped being flagged at all when
+the worktree pattern went. `/var/tmp` is the system's temp folder as much as `/tmp` is, so the
+pattern now takes it, with or without `/private`, and a worktree inside it is temp by that folder
+like one inside `/tmp`. A project's own `var/tmp` further down a path is still not temp. Counted on
+2026-12-09 over the 16 local settings files on the personal MacBook (2714 rules): none holds
+`/var/tmp`, so no rule there changes category (1703 one off and 200 temp or dist, before and after).
+The pattern is therefore proven on invented rules alone.
 
-**Once per set.** The 12 character sha256 prefixes of the flagged rules last said are kept in
-`~/.claude/state/local-allow-sweep/<key>` (hashes only, never rule text). It speaks again only when a
-flagged rule is not in that set, so keeping them, or removing some, is not repeated every session. A
-file that cannot be judged (unreadable, not JSON, allow not a list) is said once per content, in its own
-words, and changes nothing (L11). A redactor that cannot run is said every session and never recorded,
-since that is our install that is broken. A detached headless run says nothing and records nothing.
+**Only a new session offers, and only a rule an earlier one saw (#4608).** Claude Code runs
+SessionStart again at every resume, `/clear` and compaction, and the hook's input names which in
+`source` (the field `rule-files-changed.sh` already branches on, read from the real engine by
+`tests/test-rule-files-reload.sh`). The once per set record made each of those the moment a rule
+saved earlier in the same session was first offered, which is how a rule minutes old came to be in a
+picker. The first fix offered only at `startup`. That left the case the review of it walked: session
+A saves a rule, session B starts minutes later, the rule is older than B, and B offered it. Dan chose
+on 2026-12-09 to hold a rule back until it has been seen at an earlier session start, which reverses
+the 2026-10-23 behavior of saying a flagged rule at the first start that finds it; his approval of
+the reversal is of the same date ("offer only once seen at an earlier start").
+
+So a new session records each flagged rule it has not met as seen and offers none of those, and a
+rule is offered only from the new session after the one that first saw it: saved in A, first seen at
+B's start, offered at a start after B's. A resume, `/clear` or compaction neither offers nor records,
+since a compaction that recorded a rule as seen would let the next new session offer a rule minutes
+old. When the source is missing or is one the check does not know, nothing is offered or recorded,
+and that is said at every such start: a source that stopped arriving would otherwise switch the
+check off in silence (L506). Two new sessions can still start within a minute of each other, so
+"seen at an earlier start" is a count of starts and not an age; a minimum age was not asked for and
+is not built.
+
+An offer leaves out the rules first seen at that start. It lists, names and counts only the rest,
+says how many newer ones there are, and no option holds one. With more than three to offer the picker
+is groups, where one pick removes many rules, so the grouped option is worded
+`Remove all N seen at an earlier start (M newer left out)` and its command names those N alone.
+
+**The record.** One file per settings file, `~/.claude/state/local-allow-sweep/<key>`, holding a 12
+character sha256 prefix of the whole rule to a line and never a rule's text: a bare one for a rule
+already offered, `seen:` before one seen and not yet offered, and `unjudgeable:` before the key of a
+file said to be unjudgeable. The two sets share a file so that they cannot disagree, and so that a
+record written before the seen lines existed reads as it always did: bare fingerprints, rules
+already offered, none held back (the 758 lines of the 5 records on the personal MacBook were all in
+that shape on 2026-12-09). It stays on the Mac that wrote it: claude-sync carries the folders in
+`MIRROR_DIRS` (`hooks agents commands audits mods`), the skills and the top level files `CLAUDE.md`
+imports, `~/.claude/state` is none of those, and neither payload holds a `state` folder.
+
+- *Once per set.* It speaks again only when a rule seen at an earlier start has not been offered, so
+  keeping the rules, or removing some, is not repeated every session.
+- *A rule that is gone leaves it.* At a new session the fingerprint of a rule no longer flagged in
+  the file is dropped, so the same rule saved again is new again: seen first, offered at the start
+  after. Before this the record was rewritten only when the check spoke, so a rule said, removed and
+  saved again was never offered a second time. For that the record is opened when nothing is
+  flagged too. A file never flagged has no record and none is written for it.
+- *A record that cannot be read* is no evidence that any rule was seen before. Nothing is offered,
+  one line says so with its reason (there is none yet, it could not be opened, it holds a line the
+  check did not write), and a new record is written over it, so the next new session offers. The
+  line is said the first time a rule is flagged in a project, where having no record is the normal
+  case, because a record that was lost reads the same. A record that cannot be written is said at
+  every start, since the rules would otherwise be new for ever and never offered.
+
+A file that cannot be judged (unreadable, not JSON, allow not a list) is said once per content, in
+its own words, and changes nothing (L11). A redactor that cannot run is said every session and never
+recorded, since that is our install that is broken. A detached headless run says nothing and records
+nothing.
 
 **Cost.** With no local settings file, one test of a path and no process. With one, python3 reads it
 once and runs the redactor once over every rule together, so three processes whatever the rule count;
-the record is read only when something is flagged. Measured in `test-per-prompt-hook-cost.sh` (0
+the record is one small file, opened once. Measured in `test-per-prompt-hook-cost.sh` (0
 processes with no file; 3 with 2 rules and with 200, clean and flagged) and by wall clock on 2026-10-23,
 15 samples each at load average 85: no file 4 ms median, 40 clean rules 78 ms, 430 clean rules 85 ms,
 430 flagged rules already said 84 ms.
+
+Measured again on 2026-12-09 for the seen record and the lookups (#4608), over the 16 real local
+settings files on the personal MacBook (2714 rules, 1703 flagged, the largest file 731 rules), by
+counts and times only, the module run directly with its own record folder, 9 runs of each arm with
+the arms alternating, at a load average of 10 to 12. Naming every flagged rule at once looks 848
+paths up, gives 817 names a path and 12 of those a hidden part, and never reached the time limit.
+
+| one session start | before, median (min to max) | after, median (min to max) |
+| --- | --- | --- |
+| nothing to offer, all 16 files summed | 1119 ms (989 to 1351) | 1121 ms (997 to 1223) |
+| nothing to offer, the largest file | 98 ms (91 to 104) | 86 ms (82 to 95) |
+| offers every flagged rule, all 16 files summed | 1218 ms (1006 to 1385) | 1097 ms (1050 to 1272) |
+| offers every flagged rule, the largest file | 97 ms (91 to 123) | 106 ms (97 to 246) |
+
+A session pays for one file, about 70 ms on average and about 100 ms for the largest, before and
+after: the differences are inside the spread between runs. The start with nothing to offer, which
+is nearly every start, no longer names any rule; the start that offers is where the lookups land,
+about 8 ms on the largest file.
 
 **Removal (L5, L9, L237).** The picker carries ready commands naming each rule as position and
 fingerprint. The remove refuses, changing nothing, when the rule at a position is not the one

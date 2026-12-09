@@ -12652,23 +12652,40 @@ Every "Yes, don't ask again" saves that exact command as an allow rule in the pr
 SessionStart hook, reads that one file and, when any rule is one off (a `*` inside the command, a path
 into `dist/` or a temp folder, or an exact command with literal arguments) or holds a key or token,
 tells you once and offers a picker to remove them (#1582). It removes nothing on its own. A
-repository's own `.claude/worktrees` is not a temp folder (#4608).
+repository's own `.claude/worktrees` is not a temp folder; `/tmp` and `/var/tmp` are (#4608).
 
-- **What is said.** Each flagged rule by position, name and why, such as
-  `rule 4 (Bash cat /tmp/x.log): one off: a path into dist or a temp folder`, and each option that
-  removes one rule carries the same name (#4608). The name is the tool, the first word of the command
-  and where its first path starts: at most 64 characters of plain folder names, written from `~` under
-  the home folder, and only when the first folder it names exists on this Mac. A rule holding a key or
-  token is named by its program alone, such as `rule 6 (Bash curl): holds a key or token`. No rule's
-  text is ever printed, secret or not. A key is whatever `lib/review-redact.sed` would redact, the
-  same rules the lessons review uses.
-- **Only a new session offers** (#4608). The hook also runs at a resume, a `/clear` and a compaction,
-  where a flagged rule not said before is one saved after the session started, so it is left for the
-  next new session. If the hook's input does not say how the start began, nothing is offered and it
-  says so every time.
-- **Once.** The flagged set it said is kept as hashes in `~/.claude/state/local-allow-sweep/`. It says
-  it again only when a rule is flagged that it has not said before; keeping them, or removing some, is
-  not repeated. Delete that folder to hear everything again.
+- **What is said.** Each offered rule by position, name and why, such as
+  `rule 4 (Bash cat ~/Apps/repo/notes.txt): one off: literal arguments`, and each option that removes
+  one rule carries the same name (#4608). The name is the tool, the program and where the rule's first
+  path starts, to 64 characters, written from `~` under the home folder. Nothing is in a name but a
+  program name or a path already on this Mac:
+  - every part of a shown path exists on disk; the first part that does not, and all after it, is
+    `...`, so `gh api repos/<org>/<repo>` in a project with a `repos` folder reads `Bash gh repos/...`;
+  - a part that exists is `[hidden]` when it holds an `@`, a long run of hex, a long run of mixed
+    letters and digits, or more than 32 characters, as in `~/Library/CloudStorage/[hidden]/...`;
+  - a first word with a slash is named as the program only where that path exists, so a rule that
+    starts with a URL, or runs a script since deleted, reads `Bash`;
+  - a rule holding a key or token is named by its program alone, such as
+    `rule 6 (Bash curl): holds a key or token`.
+
+  No rule's text is ever printed, secret or not. A key is whatever `lib/review-redact.sed` would
+  redact, the same rules the lessons review uses. Paths are looked up only for an offer, inside a
+  limit of 2 seconds for the whole sweep; past it the offer says some rules are named by program alone.
+- **Only a new session offers, and only a rule an earlier one saw** (#4608). A rule you just saved is
+  never in the next picker: a new session records each flagged rule it has not met as seen, and a
+  rule is offered from the new session after that. A resume, a `/clear` and a compaction neither
+  offer nor record. An offer leaves out the rules first seen at that start and says how many; with
+  more than three to offer, the grouped option reads
+  `Remove all N seen at an earlier start (M newer left out)` and removes those N alone. If the hook's
+  input does not say how the start began, nothing is offered and it says so every time.
+- **Once, from a record of hashes.** What was seen and what was offered is kept per settings file in
+  `~/.claude/state/local-allow-sweep/`, as hashes of the rules and never their text, on this Mac only
+  (the sync does not carry `~/.claude/state`). It speaks again only when a rule seen at an earlier
+  start has not been offered; keeping the rules, or removing some, is not repeated. A rule taken out
+  of the file leaves the record, so the same rule saved again counts as new. When the record is
+  missing or cannot be read, nothing is offered at that start, one line says so, and a new record is
+  written; expect that line the first time a project has a flagged rule. Delete the folder to start
+  over: every flagged rule is then seen at the next new session and offered at the one after.
 - **Removing.** The picker's options carry the command, which you can also run by hand:
   `python3 ~/.claude/hooks/lib/local-allow-rules.py remove --project <dir> --rules <pos:fingerprint,...>`.
   It takes a backup first, to `~/.claude-allow-rule-backups/` (never inside `~/.claude`, which syncs to
@@ -12678,8 +12695,9 @@ repository's own `.claude/worktrees` is not a temp folder (#4608).
 - **A file it cannot judge** (unreadable, not JSON, an allow that is not a list) is said once in those
   words and left alone. A detached headless run says nothing.
 - **Cost.** No process at all for a project without the file; otherwise one read of it and three
-  processes whatever the rule count, about 80 ms when measured on 2026-10-23 (DESIGN.md has the
-  measurements).
+  processes whatever the rule count, about 80 ms when measured on 2026-10-23, and 86 ms (nothing to
+  offer) to 106 ms (offering every flagged rule) for a file of 731 rules on 2026-12-09 (DESIGN.md
+  has the measurements).
 - Tests: `hooks/test-local-allow-sweep.sh`, and the process counts in `hooks/test-per-prompt-hook-cost.sh`.
 
 ## The running agent cap is announced at session start

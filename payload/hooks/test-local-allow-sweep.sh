@@ -101,6 +101,7 @@ remove(){ # remove <rules arg> [env...] -> OUT, RC
   RC=$?
 }
 has(){ case "$OUT" in *"$1"*) echo ok ;; *) echo "output lacks '$1': ${OUT:0:600}" ;; esac; }
+has_re(){ if printf '%s\n' "$OUT" | grep -q -E -- "$1"; then echo ok; else echo "output has no line matching '$1': ${OUT:0:600}"; fi; }
 lacks(){ case "$OUT" in *"$1"*) echo "output carries '$2'" ;; *) echo ok ;; esac; }
 same_file(){ cmp -s "$1" "$2" && echo ok || echo "the file changed"; }
 no_secret_under(){ # no_secret_under <dir>: no fake secret is in any file there
@@ -351,6 +352,18 @@ if [ "$(id -u)" != 0 ]; then
     check "#4608 a record that cannot be written, $n start: says it could not be recorded" "$(has 'could not be recorded')"
   done
   chmod 755 "$W/ro"
+
+  # The same fault when the only change is a rule that is gone: the record keeps its hash, so the
+  # rule saved again would read as already offered. Said, in its own words.
+  world recordstale
+  fixture 'Bash(npm run test:*)' 'Bash(kill 48213)'
+  offer
+  drop_rule 'Bash(kill 48213)'
+  chmod 555 "$W/home/.claude/state/local-allow-sweep"
+  sweep
+  chmod 755 "$W/home/.claude/state/local-allow-sweep"
+  check "#4608 a record that cannot be updated when a rule is gone: says so" "$(has 'could not be updated')"
+  check "#4608 a record that cannot be updated when a rule is gone: does not speak of rules first seen" "$(lacks 'first seen' 'the first seen message')"
 else
   echo "SUITE-PART-UNMEASURED the record that cannot be opened or written: running as root, which reads a mode 000 file and writes into a mode 555 folder"
 fi
@@ -424,6 +437,22 @@ check "#4608 an exact rule for a script in .claude/worktrees: not flagged" "$(la
 check "#4608 a Read rule into .claude/worktrees: not flagged" "$(lacks 'rule 3 ' 'rule 3')"
 check "#4608 a path into /tmp is still one off" "$(has 'rule 4 (Bash cat /tmp/...): one off: a path into dist or a temp folder')"
 check "#4608 a worktree inside a temp folder is still one off" "$(has 'rule 5 (Read //tmp/...): one off: a path into dist or a temp folder')"
+
+# /var/tmp is a temp folder like /tmp, with or without /private before it, so a worktree inside it
+# is temp by that folder. The temp pattern never matched it, which nothing showed while a worktree
+# path was temp by itself. Rules 3 and 4 are the controls: a project's own var/tmp further down a
+# path, and a folder whose name only starts with tmp, are not the system's temp folder. The names
+# are matched loosely, since /private exists on macOS alone.
+world vartmp
+fixture 'Bash(/var/tmp/wt-4608/.claude/worktrees/a/x.sh)' \
+  'Read(//private/var/tmp/wt-4608/.claude/worktrees/a/**)' \
+  'Bash(/srv/app/var/tmp/x.sh)' \
+  'Bash(/var/tmpfiles/x.sh)'
+offer
+check "#4608 a worktree inside /var/tmp is one off, as a path into a temp folder" "$(has_re '^  rule 1 \(Bash[^)]*\): one off: a path into dist or a temp folder$')"
+check "#4608 a worktree inside /private/var/tmp is one off, as a path into a temp folder" "$(has_re '^  rule 2 \(Read[^)]*\): one off: a path into dist or a temp folder$')"
+check "#4608 a project's own var/tmp is not the system's temp folder" "$(lacks 'rule 3 ' 'rule 3')"
+check "#4608 a folder whose name only starts with tmp is not a temp folder" "$(lacks 'rule 4 ' 'rule 4')"
 
 # --- each rule is named by its program and where its path starts (claude-config#4608) ---------------
 # A rule named by number and kind alone cannot be recognized, so a pick removes a rule nobody saw. A
@@ -519,10 +548,12 @@ check "#4608 on disk: a client folder that exists still shows" "$(has 'rule 4 (B
 
 # A part holding an @, a long run of hex or a long run of mixed letters and digits is "[hidden]"
 # wherever it sits in the path, and so is a part over 32 characters, while the parts after it that
-# exist still show. Each folder here exists, so only the shape test hides it. Five flagged rules put
-# the picker in groups, where the names are on the rules' lines.
+# exist still show. Each folder here exists, so only the shape test hides it. More than three
+# flagged rules put the picker in groups, where the names are on the rules' lines.
 HEXNAME="0123456789abcdef0123456789abcdef"
 MIXNAME="Qm9ndXNLZXlOb3RSZWFs"
+HEX16="fedcba9876543210"
+HEX15="fedcba987654321"
 MAILNAME="GoogleDrive-ab@examplecorp.com"
 N32="folder-name-exactly-thirty-two-c"
 N33="folder-name-exactly-thirty-threes"
@@ -530,17 +561,22 @@ check "fixture: the 32 character name is 32 characters" "$([ "${#N32}" -eq 32 ] 
 check "fixture: the 33 character name is 33 characters" "$([ "${#N33}" -eq 33 ] && echo ok || echo "${#N33}")"
 world placeholders
 mkdir -p "$W/home/Shared/$HEXNAME" "$W/home/Shared/$MIXNAME" "$W/home/Shared/$N32" "$W/home/Shared/$N33" \
-  "$W/home/Library/CloudStorage/$MAILNAME/My Drive/x" "$P/$HEXNAME"
+  "$W/home/Library/CloudStorage/$MAILNAME/My Drive/x" "$P/$HEXNAME" "$W/home/Shared/$HEX16" "$W/home/Shared/$HEX15"
 : > "$W/home/Shared/$HEXNAME/one.log"; : > "$W/home/Shared/$MIXNAME/two.log"
 : > "$W/home/Shared/$N32/three.log"; : > "$W/home/Shared/$N33/four.log"; : > "$P/$HEXNAME/five.log"
+: > "$W/home/Shared/$HEX16/six.log"; : > "$W/home/Shared/$HEX15/seven.log"
 fixture "Bash(cat ~/Shared/$HEXNAME/one.log)" \
   "Bash(ls ~/Library/CloudStorage/$MAILNAME/My Drive/x)" \
   "Bash(cat ~/Shared/$MIXNAME/two.log)" \
   "Bash(cat ~/Shared/$N32/three.log)" \
   "Bash(cat ~/Shared/$N33/four.log)" \
-  "Bash(cat $HEXNAME/five.log)"
+  "Bash(cat $HEXNAME/five.log)" \
+  "Bash(cat ~/Shared/$HEX16/six.log)" \
+  "Bash(cat ~/Shared/$HEX15/seven.log)"
 offer
-check "#4608 hidden: six flagged rules are offered in groups" "$(has 'Picker, single select')"
+check "#4608 hidden: a folder named by 16 hex digits, too short for the mixed run test" "$(has 'rule 7 (Bash cat ~/Shared/[hidden]/six.log): ')"
+check "#4608 hidden: a folder named by 15 hex digits is short enough to show" "$(has "rule 8 (Bash cat ~/Shared/$HEX15/seven.log): ")"
+check "#4608 hidden: more than three flagged rules are offered in groups" "$(has 'Picker, single select')"
 check "#4608 hidden: in groups each rule's line still names it" "$(has 'rule 4 (Bash cat ~/Shared/folder-name-exactly-thirty-two-c/three.log): ')"
 check "#4608 hidden: a folder named by a long run of hex" "$(has 'rule 1 (Bash cat ~/Shared/[hidden]/one.log): ')"
 check "#4608 hidden: the hex name is not printed" "$(lacks "$HEXNAME" 'the hex name')"
@@ -577,10 +613,11 @@ check "#4608 program: a script inside the project is named" "$(has 'rule 5 (Bash
 check "#4608 program: a tool name of a hidden shape is not printed" "$(lacks 'Qm9ndXNLZXlOb3RSZWFsQm9n' 'the tool name')"
 check "#4608 program: that rule is still listed" "$(has 'rule 6 (rule //tmp/...): ')"
 
-# A word holding = is an assignment or an option's value, never shown as a path. Rule 2 is the
-# control: the same folders, written without =, are shown, so only the = keeps them out.
+# A word holding = is an assignment or an option's value, never shown as a path, even where a
+# folder of that very name exists, as FOO=secret does here. Rule 2 is the control: the folders
+# written without = are shown, so only the = keeps them out.
 world equalswords
-mkdir -p "$P/secret/abc" "$W/home/Zebra/site" "$W/home/Apps"
+mkdir -p "$P/FOO=secret/abc" "$P/secret/abc" "$W/home/Zebra/site" "$W/home/Apps"
 fixture 'Bash(FOO=secret/abc mytool --out=~/Zebra/site ~/Apps/)' 'Bash(mytool secret/abc ~/Zebra/site)'
 offer
 check "#4608 a word holding =: the path after the words holding = is the one shown" "$(has '"Remove rule 1 (Bash mytool ~/Apps)"')"
@@ -614,6 +651,39 @@ print("first=%s second=%s gave_up=%s quick=%s" % (first, second, look.gave_up, t
 PY
 )"
 check "#4608 a lookup that hangs is broken off, and nothing is looked up after it" "$([ "$OUT" = "first=False second=False gave_up=True quick=True" ] && echo ok || echo "got: ${OUT:0:300}")"
+
+# Only a rule that can be in an offer is named, so a start with nothing to offer looks no path up:
+# that is every start but the rare one that offers. The sweep is run in process with the lookup
+# counted. The second run is the control: a start that offers does look paths up.
+count_lookups(){ # -> OUT, how many paths one new session looked up and how much it said
+  OUT="$(env HOME="$W/home" CLAUDE_HOME="$W/home/.claude" python3 - "$LIB" "$F" "$P" <<'PY' 2>&1
+import contextlib, importlib.util, io, os, sys
+spec = importlib.util.spec_from_file_location("lar", sys.argv[1])
+lar = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(lar)
+asked, real = [], os.path.lexists
+def counting(path):
+    asked.append(path)
+    return real(path)
+os.path.lexists = counting
+sys.stdin = io.TextIOWrapper(io.BytesIO(b'{"hook_event_name":"SessionStart","source":"startup"}'))
+said = io.StringIO()
+with contextlib.redirect_stdout(said):
+    lar.sweep(sys.argv[2], sys.argv[3], os.path.join(os.path.dirname(sys.argv[1]), "ai-review-common.sh"))
+print("lookups=%s offered=%s" % ("some" if asked else "none", "yes" if "Remove rule" in said.getvalue() else "no"))
+PY
+)"
+}
+world quietstart
+mkdir -p "$W/home/Apps"
+fixture 'Bash(mytool ~/Apps/)'
+offer
+count_lookups
+check "#4608 a start with nothing to offer looks no path up" "$([ "$OUT" = "lookups=none offered=no" ] && echo ok || echo "got: ${OUT:0:300}")"
+add_rule 'Bash(mytool ~/Apps/ --fast)'
+sweep
+count_lookups
+check "#4608 a start that offers does look paths up" "$([ "$OUT" = "lookups=some offered=yes" ] && echo ok || echo "got: ${OUT:0:300}")"
 
 # A process id is a literal argument: kill 48213 matches one process, once. A plain word is not.
 world pid

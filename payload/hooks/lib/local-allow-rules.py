@@ -22,7 +22,8 @@ WHAT IS FLAGGED, per rule:
                          L655). claude-sync's scan_secrets is not used: it lives outside the payload,
                          so no installed hook can read it, and it has no rule for a bearer header.
   one off                a * inside a Bash command (anything but a trailing prefix wildcard), a path
-                         into dist/ or a temp folder (tmp, var/folders, TMPDIR, a scratchpad), or an
+                         into dist/ or a temp folder (/tmp and /var/tmp, with or without /private
+                         before them, var/folders, TMPDIR, a scratchpad), or an
                          exact Bash rule with literal arguments (a quoted string, a path argument, a
                          number of three or more digits such as a process id, an env assignment, a
                          pipe or chain, or more than four words). A prefix rule (cmd:* or "cmd *") is
@@ -44,10 +45,11 @@ could sit where a path would, so what is shown does not rest on the detector bei
     under the home folder for ~/, under the project for anything else. The first part that does
     not exist, and everything after it, is "...". A key is not the name of a folder that exists,
     and neither is the organization in an API path;
-  a part that exists is still "[hidden]" when it is not made of plain characters, is over 32
-    characters, or is opaque (it holds an @, 16 hex digits in a row, or 20 letters and digits in a
-    row with both in them), wherever it sits in the path: a cloud drive's folder is named for an
-    account's address, and a cache folder for a hash. A word showing no real name is not a path;
+  a part that exists is still "[hidden]" when it is not made of plain characters (letters, digits
+    and . _ + -, so never an @), is over 32 characters, or is opaque (it holds 16 hex digits in a
+    row, or 20 letters and digits in a row with both in them), wherever it sits in the path: a
+    cloud drive's folder is named for an account's address, and a cache folder for a hash. A word
+    showing no real name is not a path;
   a path is shown to 64 characters, written from ~ under the home folder;
   the program is the first word that is not an assignment, by its last name, when that is a plain
     word and not opaque. A first word with a slash is a program only where that path exists, so
@@ -275,7 +277,7 @@ _BASH = re.compile(r"^Bash\((.*)\)$", re.S)
 _TOOL = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)")
 _TEMP = re.compile(
     r"(?<![A-Za-z0-9_.-])dist/"
-    r"|(?<![A-Za-z0-9_.-])(?:/private)?/tmp(?![A-Za-z0-9_.-])"
+    r"|(?<![A-Za-z0-9_.-])(?:/private)?(?:/var)?/tmp(?![A-Za-z0-9_.-])"
     r"|/var/folders/"
     r"|\$\{?TMPDIR"
     r"|/scratchpad(?![A-Za-z0-9_.-])"
@@ -301,11 +303,11 @@ def _prefix_part(cmd):
 
 
 def opaque(name):
-    """Whether a name reads as an address or a key rather than as something somebody named: it holds
-    an @, 16 or more hex digits in a row, or 20 or more letters and digits in a row with both in
-    them. Meant to hide too much: hiding a real folder's name costs a less exact line, and showing a
-    key costs the key."""
-    if "@" in name or _HEX_RUN.search(name):
+    """Whether a name reads as a key rather than as something somebody named: it holds 16 or more
+    hex digits in a row, or 20 or more letters and digits in a row with both in them. Meant to hide
+    too much: hiding a real folder's name costs a less exact line, and showing a key costs the key.
+    An address needs no test here: @ is not one of the plain characters a shown name is made of."""
+    if _HEX_RUN.search(name):
         return True
     return any(re.search(r"[0-9]", run) and re.search(r"[A-Za-z]", run) for run in _LONG_RUN.findall(name))
 
@@ -741,7 +743,7 @@ def sweep(settings_file, project, common):
         failed = write_record(settings_file, said, new, record.unjudgeable)
     if record.fault:
         print("Local allow rules (%s): the record of the rules seen at an earlier session start could not be read "
-              "for %s (%s), so none of its %d flagged allow rules is offered at this start. %s Nothing was changed. "
+              "for %s (%s), so its flagged allow rules (%d) are not offered at this start. %s Nothing was changed. "
               "Tell Dan in one line; nothing is needed from him unless this is said again."
               % (ISSUE, shown, record.fault, len(keys),
                  "They could not be recorded as seen either (%s), so they are not offered until they can be."
@@ -749,10 +751,14 @@ def sweep(settings_file, project, common):
                  "They are recorded as seen now, and a later new session offers them."))
         return 0
     if not offered:
-        if failed:
-            print("Local allow rules (%s): %s holds %d flagged allow rules first seen at this session start, and that "
+        if failed and new:
+            print("Local allow rules (%s): %s holds flagged allow rules first seen at this session start (%d), and that "
                   "could not be recorded (%s), so they are not offered until it can be. Nothing was changed. Tell Dan."
                   % (ISSUE, shown, len(new), failed))
+        elif failed:
+            print("Local allow rules (%s): the record for %s could not be updated (%s), so it still holds rules that "
+                  "are no longer in the file, and one of them saved again would not be offered. Nothing was changed. "
+                  "Tell Dan." % (ISSUE, shown, failed))
         return 0
 
     n_secret = sum(1 for f in offered if SECRET in f[3])
