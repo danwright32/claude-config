@@ -5116,9 +5116,12 @@ finish clean. Anything found is refused as before.
 - **What the longer wait costs.** A foreground push blocks for longer. A scanner that fails beside
   one still running is said when the slow one finishes or the budget ends, which was 140 seconds at
   most and is now ten minutes at most. Ending the wait early on a failure was left out: which exit
-  codes are failures is decided in the read back, after lock refusals are retried.
+  codes are failures is decided in the read back, after lock refusals are retried. And each gate's
+  stop timer sleeps to the stop before it looks for its gate, so a gate killed outright at Claude
+  Code's limit leaves that timer asleep, holding no pipe, for up to 630 and 620 seconds where it
+  was 130 and 160. The timers were left as they are.
 - **Not verified by the builder.** `test-gate-budget.sh` was seen to fail 6 rows before the change
-  and pass all 60 after, on 2026-12-09 at a load average near 160. The new rows of
+  and pass all 61 after, on 2026-12-09 at a load average near 160. The new rows of
   `test-pr-review-push.sh` and `test-scanners-before-push.sh` were not run: two hooks refused a
   builder subagent running either suite, one reading the first suite's fixture Swift files as a
   screen change and one reading the second suite's fixture pushes as pushes it could not place.
