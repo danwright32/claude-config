@@ -9910,20 +9910,27 @@ for such a job is held until it has. What ran in real sessions is under
   the measured one from the `merge-size` lines and turns the hold on. A job with no bigger pick
   is looked up only here, after its merge returned, and a job with no offer on record never.
 - **The guard's own failure passes the merge and says so** (Dan, 2026-12-02, of the guard's own
-  failure: the call goes through with a visible line). A lookup gh fails or does not answer in
-  time, a merge command whose words or folder cannot be read, a store that cannot be read at
-  all, a pass or a record of claimed jobs that does not read and is kept for no branch of the
-  pull request, and any other fault in the judging each write a `merge-hold-unread` event and
-  the failure line, and the merge runs. Where the engine cuts the hook before the call was
-  passed on, the call is refused in mod-kit's own words for a cut hook and asked to be sent
-  again.
-- **The one exception: a record of a known job in the merge that cannot be read holds it**
+  failure: the call goes through with a visible line). A lookup of a pull request the command
+  names that gh fails or does not answer in time, a store that cannot be read at all, a pass
+  or a record of claimed jobs that does not read and is kept for no branch of the pull
+  request, and any other fault in the judging each write a `merge-hold-unread` event and the
+  failure line, and the merge runs. Where the engine cuts the hook before the call was passed
+  on, the call is refused in mod-kit's own words for a cut hook and asked to be sent again.
+- **The first exception: a record of a known job in the merge that cannot be read holds it**
   (Dan, by picker on 2026-12-07, offer `toolu_01D227sEALz9hNuhzjyr3em2` in `decisions.jsonl`,
   for #4600: he chose "Bigger (Recommended)", the version worded "Every record of a known job
   in this merge that cannot be read holds it (result, stored offer, pass or claim), and one bad
-  record no longer drops the other jobs' holds."). The rule above stands for every failure
-  that is not such a record. What holds, what still passes and the way out of each hold are in
-  "A record of a job in the merge that cannot be read" below.
+  record no longer drops the other jobs' holds."). What holds, what still passes and the way
+  out of each hold are in "A record of a job in the merge that cannot be read" below.
+- **The second exception: a merge the guard cannot place is looked for another way, then
+  held** (Dan, by picker in the session that orchestrated #4638, answered on 2026-12-07 at
+  8:12 PM ET. Asked what the guard should do where it "cannot read the merge command, finds no
+  pull request for the branch, or the merge runs from a folder it does not follow", he chose
+  "Find it another way, else hold (Recommended)", the option worded "Look the pull request up
+  another way (gh pr list by branch, the merge helper's own record) and judge it as usual; hold
+  the merge only when it still cannot tell, with a line saying why and what to do."). The rule
+  above stands for every failure that is neither exception. What is looked up, what holds and
+  the step past each hold are in "A merge the guard cannot place" below.
 - **Merges the session does not run are found afterwards.** `resultsWaiting` runs at each
   session start and hands its lines to the start's one list (`listed` in `hooks/owed.ts`), so
   they are said under the same rule as the questions: to Dan at the prompt, home and awake, in
@@ -11187,6 +11194,109 @@ on both; the Claude Code it ran on was not written down.
   holds an answer and no question", and the merge ran with the line "could not judge a merge
   before it ran", a `merge-hold-unread` event whose why is `failed`, and no `merge-passed`
   event. The next session start said it could not read 1 of the results it keeps.
+
+### A merge the guard cannot place (#4638), built 2026-12-09
+
+`hooks/results.ts` (`mergeHeld` and the functions under "A merge the guard cannot place").
+Before this, three things each let a merge through with a `merge-hold-unread` line and no
+hold: a command mod-kit reads as one that may merge but whose words say nothing of which pull
+request (`unreadable-command`), a merge naming no pull request where gh reads none from the
+folder's branch (`gh-failed`), and a merge in a folder the reader could not follow
+(`unfollowed-folder`). The personal MacBook logged 12 of them from 2026-12-04 to 2026-12-07 in
+repositories holding a live bigger pick (7, 4 and 1), against 6 merges held and 29 passed.
+Dan's pick (quoted beside the rule it is an exception to, above) is to look for the pull
+request another way and hold only where it is still not known.
+
+Must always be true:
+
+1. A merge in a repository with a live bigger pick is never let through unjudged because the
+   guard could not tell which pull request it is.
+2. Every such hold names what could not be read and the one step that gets past it.
+3. A merge the guard can resolve by another lookup is judged exactly as if the command had
+   named the pull request.
+
+Every route that finds the pull request ends in `pullJudged`, the judging a named merge
+gets, so a reason to hold added there holds on every route (3). What each case looks up:
+
+- **The command names no pull request and gh reads none from the folder** (`pull-unfound`).
+  The other way is `gh pr list --head <the folder's branch> --state open`. Exactly one
+  listed, read by its number and proved to be from that branch, is judged as a named one. With
+  none, more than one, a list gh fails, or a folder on no branch, what the merge would merge
+  cannot be read, so it is held where the branch may be a job's: a bigger pick kept for the
+  branch or an issue it names, one kept for any issue (the issues a pull request closes are
+  read from the pull request, and there is none to read), and on no branch any. Where none of
+  those is kept, the merge is of no job the guard holds for, and it runs. The step past the
+  hold: name the pull request by its number, once it is open. A merge and the `gh pr create`
+  that opens its pull request in one command is held this way, and is sent as two.
+- **The command cannot be read** (`unreadable-command`): mod-kit's reading of a command that
+  may run a merge (a program or a script named by a variable or a substitution, a shell fed
+  its script, xargs, eval, ssh, an alias), which carries no words, and a merge whose pull
+  request is a word the shell fills in (`gh pr merge "$PR"`). No lookup can say which pull
+  request such a command merges, or whether it merges at all, so the other way asks what it
+  could merge that the guard would hold: `gh pr list --state open` for the repository, each
+  row matched against the jobs under a bigger pick and the records that do not read. Where no
+  open pull request is one of those, nothing it could merge is the guard's to hold, and it
+  runs. Where one is, or the list cannot be read or may be cut short (100 rows), it is held.
+  The step past the hold: send it again with what it runs written out in plain words, and
+  with the pull request's number where it merges one. The written out merge is then judged,
+  and a written out command that merges nothing is not a merge.
+- **The repository the command names cannot be read** (`--repo "$R"`): it is taken as the
+  repository of the folder it runs in, the only one whose jobs are judged there, and the pull
+  request it names is read and judged there as a named one.
+- **The folder cannot be followed** (`unfollowed-folder`). The merge may be in any repository
+  a bigger pick or a record that does not read is kept for, so each of those the command does
+  not rule out by the repository it names is looked in. A pull request the command names is
+  read there and judged as a named one, with a line saying which repository it was read in; one
+  gh says is not in a repository is not that repository's merge; one gh could not read is a
+  hold. A command naming none the guard can read is judged as the unreadable command is, in
+  each repository. The step past the hold: a folder written out in plain words, or the
+  repository and the pull request named in the command.
+
+A hold with no pull request is a `merge-held` event whose `pr` is null, with the case in
+`why`. Each time one of the cases is met writes one `merge-placed` event with the case in
+`why` and how it ended in `outcome` (`judged`, `cleared` or `held`), which is the count the
+`merge-hold-unread` lines of these cases used to give. Every lookup ahead of one merge shares
+one limit, `LOOKUP_MS`.
+
+Decided here, each for a reason:
+
+- **The merge helper has no record to read.** Dan's option names "the merge helper's own
+  record". The helper takes the pull request only as a number in its words and refuses
+  without one, and whatever it writes it writes once it runs, which is after this hook. A
+  helper command the guard can read already names its pull request.
+- **An unreadable command is not judged as the pull requests it might merge.** Judging asks
+  Dan about deleted files and writes `merge-passed`, which would be said of a pull request the
+  command may never touch. So the check is only whether an open pull request is a job's.
+- **A hold for an unreadable command can fall on a command that merges nothing.** The hook
+  judges a command only where the word merge is in it, and holds it only where an open pull
+  request of that repository is a job's or a record's. What such a hold costs is a rewrite of
+  the command in plain words.
+- **Not changed: a pull request the command names that gh fails to read** (HTTP 502, the
+  limit running out) still passes with its line (R13). The guard can tell which pull request
+  that merge is of, so it is outside Dan's pick. A merge of a job under a bigger pick can
+  still run unjudged that way, and where the guard's own judging fails.
+
+Measured on the work MacBook, 2026-12-09:
+
+- `~/.claude-bigger-is-better/events.jsonl` there runs from 2026-12-02 8:27 PM ET to
+  2026-12-09 12:00 PM ET and holds 36 `merge-held`, 172 `merge-passed` and no
+  `merge-hold-unread` line of any reason, so the issue's question of how many of the 12 had
+  no result to judge cannot be answered from it. The 12 are on the personal MacBook.
+- The watcher's own `merge-unread` lines there, which are written for every Bash command and
+  not only one holding the word merge, held 46 of reason `unreadable-command` at 11:21 AM ET.
+  The last command each session sent before each was read from its transcript: none of the 46
+  held the words `pr merge` or `merge-when-ready`, and none held the word merge at all, which
+  is why none reached the merge hold. They were commands whose program is a variable (`bash
+  $f`, `$S`, `for t in ...; do bash "$t"; done`).
+- The two list calls against GitHub, in this repository with 42 open pull requests, took
+  about 1 second each, and one in a repository with 18 took 0.7 seconds. gh 2.88.1.
+- gh's words for a pull request that is not there: `GraphQL: Could not resolve to a
+  PullRequest with the number of 999999. (repository.pullRequest)` for a number, and `no pull
+  requests found for branch "<name>"` for a branch and for a folder whose branch has none.
+- On gh 2.88.1, `gh pr view` with no argument found the pull request of a branch whose
+  upstream is `origin/main` (as `git worktree add -b <branch> origin/main` leaves it), on two
+  such branches, and agreed with `gh pr list --head`. Which of the two the personal
+  MacBook's 4 `gh-failed` lines came from is not known: its gh version was not read.
 
 ### The deleted file and pairing questions, asked from parts (#4402, stage 1), built 2026-12-06
 

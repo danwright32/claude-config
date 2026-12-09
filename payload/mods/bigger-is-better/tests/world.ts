@@ -636,7 +636,8 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     verdicts: Record<string, string>
     // Keys beginning with this take a conditional write and do not keep it.
     lost?: string
-    // What gh lists as the pull requests of a branch, by the branch.
+    // What gh lists as the pull requests of a branch, by the branch, and under '*' what it lists
+    // where no branch is named: the open pull requests of the repository.
     lists: Record<string, Record<string, unknown>[] | string>
     // The exit code gh fails a list of pull requests with, where it is not 1: 4 is gh not signed in.
     listExit?: number
@@ -925,7 +926,8 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     }
     if (argv[0] === 'gh' && argv[1] === 'pr' && argv[2] === 'list') {
       counts.gh.push(argv)
-      const listed = tctl.lists[argv[argv.indexOf('--head') + 1] as string] ?? []
+      const head = argv.indexOf('--head')
+      const listed = tctl.lists[head === -1 ? '*' : (argv[head + 1] as string)] ?? []
       return typeof listed === 'string' ? answer({ exitCode: tctl.listExit ?? 1, stdout: '', stderr: listed }) : answer(ok(JSON.stringify(listed)))
     }
     if (argv[0] === 'gh') {
