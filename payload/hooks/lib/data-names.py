@@ -269,6 +269,81 @@ def js_compared(text, code, quoted, at):
     return k is not None and code[k] == "(" and re.search(r"(?<![\w$.])expect\s*\Z", code[:k]) is not None
 
 
+# A sentence is not an import (claude-config#4558). The gate reads `from "x"` as an import with no
+# import or export in front of it, which in code can only read more. In a string followed because
+# something the walk reaches can run a string as code (#2484) it read prose as one: an error message
+# saying where a function comes from was refused as an import of a module that is not there. So in
+# a string a from counts only where an import or export word stands before it in the text of a
+# string of the same statement, which is as far as the gate can see strings joined: its own string,
+# one added to it, an element of the same array, an argument of the same call. Two strings of two
+# statements, joined through names, are out of its sight, and a statement split so is not followed.
+JS_IMPORT_WORD = re.compile(r"\b(?:import|export)\b")
+# Where a statement begins, read backward from a string: the ; before it, or one of these words.
+JS_STATEMENT_WORDS = frozenset({"const", "let", "var", "return", "throw"})
+# An escape that leaves the letters either side of it apart. A backslash before a line break joins
+# them; any other escape may spell a letter (i, \x69, and \i is i), so a string holding one
+# before its from is read as holding the word.
+JS_APART_ESCAPES = "nrt'\"`\\${"
+# How far back a statement's start is looked for; past it the from is read as an import, as before.
+FROM_LOOK_BACK = 20000
+
+
+def js_from_worded(text, code, quoted, at):
+    """Whether the from at index at of a JavaScript file's text, which lies inside a string, has an
+    import or export word before it in the text of a string of its statement (claude-config#4558).
+    code and quoted are js_scan's.
+
+    The statement is read backward from the from to the nearest ; or JS_STATEMENT_WORDS word that
+    is inside no bracket closed after it. Every misreading is on the side of a longer statement,
+    which can only find the word more often: a } that closes a template's ${...} counts as a closed
+    bracket whose opener is never met, a file with no ; is read to the last such word, and a
+    statement longer than FROM_LOOK_BACK, or an escape that may spell a letter, gives True."""
+    k, depth, floor = at - 1, 0, max(0, at - FROM_LOOK_BACK)
+    start = None
+    while k >= floor:
+        if not quoted[k]:
+            c = code[k]
+            if c in ")]}":
+                depth += 1
+            elif c in "([{":
+                depth -= 1 if depth else 0
+            elif c == ";" and not depth:
+                start = k + 1
+                break
+            elif c.isalnum() or c in "_$":
+                j = k
+                while j and not quoted[j - 1] and (code[j - 1].isalnum() or code[j - 1] in "_$"):
+                    j -= 1
+                if not depth and code[j:k + 1] in JS_STATEMENT_WORDS and code[j - 1:j] != ".":
+                    start = j
+                    break
+                k = j
+        k -= 1
+    if start is None:
+        if floor:
+            return True
+        start = 0
+    held = "".join(text[i] if quoted[i] == 1 else " " for i in range(start, at))
+    if "\\" in held:
+        out, i = [], 0
+        while i < len(held):
+            c = held[i]
+            if c != "\\":
+                out.append(c)
+                i += 1
+                continue
+            after = held[i + 1:i + 3]
+            if after[:1] in ("\n", "\r"):
+                i += 3 if after == "\r\n" else 2
+            elif after[:1] and after[0] in JS_APART_ESCAPES:
+                out.append(" ")
+                i += 2
+            else:
+                return True
+        held = "".join(out)
+    return JS_IMPORT_WORD.search(held) is not None
+
+
 def js_literal(text, quoted, at):
     """The index after the string literal that starts at text[at], and what it holds, where it is one
     whole string written out: quoted (never a template), on one line, with no backslash, so what it
