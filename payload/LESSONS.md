@@ -7727,6 +7727,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Join a time to its AM or PM, and a figure to its unit, with a non-breaking space, or a narrow column wraps the suffix alone.
 
 ## External systems
+- **L906. Before capping a reply to a caller's observed timeout, match late replies against the caller's own record of acting on them: a caller that usually hangs up may still wait for and use some answers, so a cap set from hang-up times discards outcomes no hang-up count shows.**
+  (bidspoke#4857, 2026-12-09)
+  NO CHECK: acceptance records differ per partner integration
+  SHORT: Before capping replies to a caller's timeout, check whether it still used late replies; hang-up times alone hide what a cap throws away.
 - **L903. Never spread a whole byte buffer into one call, such as `String.fromCharCode(...bytes)` before `btoa`: past about 100 KB it overflows the stack, and workerd's stack is smaller than Node's, so encode in fixed size chunks through one shared helper.**
   (bidspoke#4828, 2026-12-09)
   NO CHECK: the scan planned in bidspoke#4828 covers only that repo
