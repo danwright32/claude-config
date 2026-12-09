@@ -13,9 +13,11 @@
 # one, whatever its workflow), estimates when each will give its runner back from how long it has
 # been running, and answers the number of parts, from the floor to the cap, whose run should end
 # soonest: a part past the free runners ends after it waits for one. Every estimate leans toward the
-# cap, the deal as it was before this read, so fewer parts are dealt only where they clearly win:
-# another run's part is taken to end as soon as the quickest part measured, a queued job as soon as
-# it starts, and a job that is not a part at once.
+# cap, the deal as it was before this read, so fewer parts are dealt only where they win even when
+# runners come back late. The cap is judged with every runner coming back soon: another run's part
+# as soon as the quickest part measured, and a job that is not a part at once. Fewer parts are
+# judged with them coming back late: a part at the least rate, and a job that is not a part never,
+# since it may be another workflow's long build. A queued part counts from when it would start.
 #
 # The run reading is never counted, and neither are the older runs of this same workflow and its own
 # concurrency group (same event, same branch), which its start cancels; RUNNERS_BRANCH is empty on
@@ -107,7 +109,7 @@ while IFS=$'\t' read -r id ev br path; do
   jobs="$(jq -r 'def t(x): if (x | type) == "string" then (x | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) else 0 end;
       if (.jobs | type) != "array" then error("not jobs") else
       "TOTAL\t\(.total_count // (.jobs | length))",
-      (.jobs[] | select(.status != "completed" and .status != "waiting")
+      (.jobs[] | select(.status == "in_progress" or .status == "queued")
         | "\(if ((.name // "") | startswith("suites part")) then "part" else "other" end)\t\(.status)\t\(if .status == "in_progress" then t(.started_at) else 0 end)")
       end' <<< "$ans" 2> /dev/null)" \
     || unmeasured "the jobs of run $id are not a list of jobs"
@@ -125,32 +127,38 @@ note=""
 
 # The decision, in one place. For k parts from the floor to the cap: the run ends about W + T/(k R)
 # from now, where W is the wait for the (k - free)th runner another job gives back (none when k parts
-# fit in the free runners), T the deal's measured seconds and R the middle rate. Ties go to fewer
-# parts, which wait for nothing more.
+# fit in the free runners), T the deal's measured seconds and R the middle rate. Each job gives its
+# runner back on two clocks. Soon: another run's part at the quickest rate, any other job at once.
+# Late: a part at the least rate, and a job that is not a part never, since it may be a long build of
+# another workflow. The cap is judged on the soon clock and fewer parts on the late one, so fewer
+# parts are dealt only where they end sooner even then. Ties go to the cap.
 decided="$(awk -F'\t' -v T="$dealt" -v C="$cap" -v N="$RUNNERS_TOTAL" -v L="$RUNNERS_PART_LIMIT" -v S="$RUNNERS_STEP_SECONDS" \
     -v RL="$RUNNERS_RATE_LEAST" -v RM="$RUNNERS_RATE_MIDDLE" -v RQ="$RUNNERS_RATE_QUICKEST" -v now="$now" '
+  function sorted(a, n,   i, j, v) { for (i = 2; i <= n; i++) { v = a[i]; j = i - 1; while (j >= 1 && a[j] > v) { a[j + 1] = a[j]; j-- } a[j + 1] = v } }
+  function wait_for(a, need) { if (need <= 0) return 0; return (need <= busy) ? a[need] : a[busy] }
+  BEGIN { NEVER = 1e12 }
   NF >= 3 {
     busy++; if ($1 == "part") parts++
-    d = T / (C * RQ) + S
-    if ($1 != "part") r = 0
-    else if ($2 == "in_progress" && $3 > 0) { r = d - (now - $3); if (r < 0) r = 0 }
-    else r = d
-    rem[busy] = r
+    ran = ($2 == "in_progress" && $3 > 0) ? now - $3 : 0
+    if ($1 != "part") { soon[busy] = 0; late[busy] = NEVER }
+    else {
+      soon[busy] = T / (C * RQ) + S - ran; if (soon[busy] < 0) soon[busy] = 0
+      late[busy] = T / (C * RL) + S - ran; if (late[busy] < 0) late[busy] = 0
+    }
   }
   END {
-    # Sorted ascending, by hand, so it runs on any awk.
-    for (i = 2; i <= busy; i++) { v = rem[i]; j = i - 1; while (j >= 1 && rem[j] > v) { rem[j + 1] = rem[j]; j-- } rem[j + 1] = v }
+    sorted(soon, busy); sorted(late, busy)
     free = N - busy; if (free < 0) free = 0
     f = T / ((L - S) * RL); floor = int(f); if (floor < f) floor++
     if (floor < 1) floor = 1
     over = 0; if (floor > C) { floor = C; over = 1 }
-    best = C; bestend = -1; capwait = 0; capend = 0
-    for (k = floor; k <= C; k++) {
-      need = k - free; w = 0
-      if (need > 0) { w = (need <= busy) ? rem[need] : rem[busy] }
+    capwait = wait_for(soon, C - free); capend = capwait + T / (C * RM)
+    best = C; bestend = capend; bestwait = capwait
+    for (k = floor; k < C; k++) {
+      w = wait_for(late, k - free)
+      if (w >= NEVER) continue
       e = w + T / (k * RM)
-      if (k == C) { capwait = w; capend = e }
-      if (bestend < 0 || e < bestend - 0.5) { best = k; bestend = e; bestwait = w }
+      if (e < bestend - 0.5) { best = k; bestend = e; bestwait = w }
     }
     printf "%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\n", busy, parts + 0, free, floor, over, best, bestend + 0.5, bestwait + 0.5, capwait + 0.5, capend + 0.5
   }' <<< "$held")" || unmeasured "the estimate could not be worked out"
@@ -167,6 +175,6 @@ if [ "$free" -ge "$cap" ]; then
   answer "$cap" "$said, so this run deals into at most its cap of $cap parts. $SHARED"
 fi
 if [ "$best" -eq "$cap" ]; then
-  answer "$cap" "$said. Its cap of $cap parts should wait about ${capwait}s for runners and end about ${capend}s from now, and no fewer parts, down to the floor, should end sooner ($floor_said), so this run deals into at most its cap of $cap parts. $SHARED"
+  answer "$cap" "$said. Its cap of $cap parts should wait about ${capwait}s for runners and end about ${capend}s from now, and no fewer parts, down to the floor, should end sooner if other runs' jobs give their runners back late ($floor_said), so this run deals into at most its cap of $cap parts. $SHARED"
 fi
-answer "$best" "$said. $best parts should end about ${bestend}s from now (waiting about ${bestwait}s), and its cap of $cap parts about ${capend}s (waiting about ${capwait}s for runners), so this run deals into at most $best parts ($floor_said). $SHARED"
+answer "$best" "$said. $best parts should end about ${bestend}s from now even if other runs' jobs give their runners back late (waiting about ${bestwait}s), and its cap of $cap parts about ${capend}s if they give them back soon (waiting about ${capwait}s for runners), so this run deals into at most $best parts ($floor_said). $SHARED"

@@ -11282,15 +11282,20 @@ fewer, longer parts should end sooner than more parts that queue behind the othe
 made at the cap first; then `tools/ci-free-runners.sh` is handed the measured seconds it dealt and
 counts every job of every other in progress or queued run of the repository that is running or
 queued, whatever its workflow. For each number of parts from a floor to the cap it estimates when
-the run would end: the parts past the free runners wait for the soonest of the other run's jobs to
-give a runner back, and every part takes its share of the dealt seconds at the middle rate below,
-plus its 28 seconds of steps. It answers the number that ends soonest, and the deal is made again
-at that number only when it is fewer than the deal at the cap used. Every estimate leans toward the
-cap, the deal as it was before this read, so fewer parts are dealt only where they clearly win:
-another run's part is taken to end as soon as the quickest part measured, less the time it has
-already run; a queued job as soon as it starts; and a job that is not a part at once. So a run that
-finds the other run's parts near their end, or fewer runners free than the floor, deals the cap,
-whose extra parts wait a short while, rather than fewer parts that each run longer.
+the run would end: the parts past the free runners wait for other jobs to give their runners back,
+and every part takes its share of the dealt seconds at the middle rate below. It answers the number
+that ends soonest, and the deal is made again at that number only when it is fewer than the deal at
+the cap used. Every estimate leans toward the cap, the deal as it was before this read, so fewer
+parts are dealt only where they win even when runners come back late. The cap is judged with every
+runner coming back soon: another run's part as soon as the quickest part measured, less the time it
+has already run, a queued part as soon as it would start and end, and a job that is not a part at
+once. Fewer parts are judged with runners coming back late: another run's part at the least rate
+below, and a job that is not a part never, since it may be another workflow's long build, such as
+the account limits app's macOS job. So fewer parts are dealt only when they end sooner on the late
+clock than the cap does on the soon one, and never by waiting on a runner a job that is not a part
+holds. A run that finds the other run's parts near their end deals the cap, whose extra parts wait
+a short while, and so, nearly always, does a run that finds fewer runners free than the floor: fewer
+parts would wait too, and each would run longer.
 
 The floor is worked out on each run from what that run dealt: the fewest parts that keep the slowest
 part within 1,080 seconds, the 18 minutes #4355 holds a part to, at the least rate below:

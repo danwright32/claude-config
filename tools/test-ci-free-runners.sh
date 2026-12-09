@@ -122,16 +122,16 @@ answers "#4523 with no other run going, a run deals up to its cap, and says the 
 
 # BELOW THE FLOOR. Another run's 16 parts have just started, leaving 4 runners. Nine parts would
 # still queue five of them and each would carry far more; sixteen wait for the same runners and end
-# sooner (about 805 s against 1,201), so the cap is dealt.
+# sooner (about 805 s, against about 1,514 for nine when runners come back late), so the cap is dealt.
 runs busy in_progress 400:pull_request:feat/other; runs busy queued
 jobs_of busy 400 16 0 0 0 deal:completed
-answers "#4523 with fewer runners free than the floor, a run deals its cap: fewer parts would still wait, and end later" 16 "Free runners: 16 job(s) of 1 other run(s) were running or queued (16 of them part jobs), leaving 4 of the 20 runners. Its cap of 16 parts should wait about 296s for runners and end about 805s from now, and no fewer parts, down to the floor, should end sooner (the floor at this run's 12800 measured seconds is 9 part(s), the fewest that keep a part within 1080s), so this run deals into at most its cap of 16 parts.$SHARED" busy
+answers "#4523 with fewer runners free than the floor, a run deals its cap: fewer parts would still wait, and end later" 16 "Free runners: 16 job(s) of 1 other run(s) were running or queued (16 of them part jobs), leaving 4 of the 20 runners. Its cap of 16 parts should wait about 296s for runners and end about 805s from now, and no fewer parts, down to the floor, should end sooner if other runs' jobs give their runners back late (the floor at this run's 12800 measured seconds is 9 part(s), the fewest that keep a part within 1080s), so this run deals into at most its cap of 16 parts.$SHARED" busy
 
 # BETWEEN THE FLOOR AND THE CAP. Six parts just started leave 14 runners: 14 parts end in about 582 s,
 # where 16 wait about 296 s for two runners and end about 805 s.
 runs some in_progress 400:pull_request:feat/other; runs some queued
 jobs_of some 400 6 0 10 0 deal:completed
-answers "#4523 another run's 6 part jobs that just started leave 14 runners, and 14 parts end sooner than 16 that wait" 14 "Free runners: 6 job(s) of 1 other run(s) were running or queued (6 of them part jobs), leaving 14 of the 20 runners. 14 parts should end about 582s from now (waiting about 0s), and its cap of 16 parts about 805s (waiting about 296s for runners), so this run deals into at most 14 parts (the floor at this run's 12800 measured seconds is 9 part(s)*" some
+answers "#4523 another run's 6 part jobs that just started leave 14 runners, and 14 parts end sooner than 16 that wait" 14 "Free runners: 6 job(s) of 1 other run(s) were running or queued (6 of them part jobs), leaving 14 of the 20 runners. 14 parts should end about 582s from now even if other runs' jobs give their runners back late (waiting about 0s), and its cap of 16 parts about 805s if they give them back soon (waiting about 296s for runners), so this run deals into at most 14 parts (the floor at this run's 12800 measured seconds is 9 part(s)*" some
 # The same six parts nearly done: two runners come back in about 16 s, so 16 parts end sooner.
 runs some-late in_progress 400:pull_request:feat/other; runs some-late queued
 jobs_of some-late 400 6 0 10 280
@@ -150,16 +150,31 @@ jobs_of few 400 0 0 14 0 suite:in_progress
 answers "#4523 a run leaving more runners than the cap deals up to the cap, and the fan in of another run is counted" 16 "Free runners: 1 job(s) of 1 other run(s) were running or queued (0 of them part jobs), leaving 19 of the 20 runners, so this run deals into at most its cap of 16 parts.$SHARED" few
 
 # Queued jobs wait for runners as well, and are counted. A queued part gives its runner back no
-# sooner than a part that just started, and a job that is not a part is taken to give it back at
-# once, so here one runner is taken to come back now: 12 parts, one of them waiting for it.
+# sooner than a part that just started, and the queued deal job, not a part, may never give its
+# runner back in time, so 11 parts, all on free runners, are dealt rather than 12 that wait.
 runs queued-too in_progress 400:pull_request:feat/other; runs queued-too queued 401:pull_request:feat/third
 jobs_of queued-too 400 3 5 0 0
 jobs_of queued-too 401 0 0 0 0 deal:queued
-answers "#4523 queued jobs, and jobs of a queued run, are counted with the running ones" 12 "Free runners: 9 job(s) of 2 other run(s) were running or queued (8 of them part jobs), leaving 11 of the 20 runners. 12 parts should end about 679s from now (waiting about 0s)*" queued-too
+answers "#4523 queued jobs, and jobs of a queued run, are counted with the running ones" 11 "Free runners: 9 job(s) of 2 other run(s) were running or queued (8 of them part jobs), leaving 11 of the 20 runners. 11 parts should end about 741s from now even if other runs' jobs give their runners back late (waiting about 0s)*" queued-too
+
+# JOBS THAT ARE NOT PARTS may hold their runner for as long as their own work takes: a macOS app
+# build, a daily job. Fewer parts are dealt only where they end sooner even if those never give
+# their runner back and other runs' parts run at the least rate, against the cap with every job
+# giving its runner back as soon as it can. Another tests run's 8 fresh parts and 2 app builds leave
+# 10 runners; 12 parts would need both builds' runners, so the cap is dealt.
+runs app-builds in_progress 400:pull_request:feat/other 401:pull_request:feat/app:account-limits-app.yml; runs app-builds queued
+jobs_of app-builds 400 8 0 0 0
+jobs_of app-builds 401 0 0 0 0 app:in_progress app-2:in_progress
+answers "#4523 another run's 8 parts and 2 long jobs that are not parts leave 10 runners, and fewer parts that would need those jobs' runners are not dealt" 16 "Free runners: 10 job(s) of 2 other run(s) were running or queued (8 of them part jobs), leaving 10 of the 20 runners. Its cap of 16 parts should*" app-builds
+# 7 parts and 8 jobs that are not parts leave 5 runners, fewer than the floor of 9: the cap is dealt.
+runs app-many in_progress 400:pull_request:feat/other 401:pull_request:feat/app:account-limits-app.yml; runs app-many queued
+jobs_of app-many 400 7 0 0 0
+jobs_of app-many 401 0 0 0 0 a1:in_progress a2:in_progress a3:in_progress a4:in_progress a5:in_progress a6:in_progress a7:in_progress a8:in_progress
+answers "#4523 7 parts and 8 long jobs that are not parts leave 5 runners, under the floor, and the cap is dealt" 16 "Free runners: 15 job(s) of 2 other run(s) were running or queued (7 of them part jobs), leaving 5 of the 20 runners. Its cap of 16 parts should*" app-many
 
 runs idle in_progress 400:pull_request:feat/other; runs idle queued
-jobs_of idle 400 0 0 16 0 deal:completed gate:waiting
-answers "#4523 jobs that completed or wait on an approval hold no runner and are not counted" 16 "Free runners: no job of another run was running or queued, so this run deals into at most its cap of 16 parts.$SHARED" idle
+jobs_of idle 400 0 0 16 0 deal:completed gate:waiting held:pending asked:requested
+answers "#4523 jobs that completed, wait on an approval, or are pending or requested hold no runner and are not counted" 16 "Free runners: no job of another run was running or queued, so this run deals into at most its cap of 16 parts.$SHARED" idle
 
 runs self in_progress 500:pull_request:feat/mine; runs self queued
 jobs_of self 500 0 0 0 0 deal:in_progress

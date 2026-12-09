@@ -364,7 +364,13 @@ jobs:
             case "$said" in "Free runners: NOT MEASURED"*) echo "::warning title=Free runners not measured::$said" ;; esac
             # Made again only where fewer parts were chosen than the deal at the cap used.
             used="$(awk -F'\t' 'NF >= 2 && $1 + 0 > n { n = $1 + 0 } END { print n + 0 }' "$RUNNER_TEMP/deal.tsv")"
-            [ "$used" -le "$room" ] || deal "$room"
+            if [ "$used" -gt "$room" ]; then
+              deal "$room"
+              # The deal's own line names its limit AT THE CAP; here that limit is this choice.
+              chosen="Dealt again at $room parts, fewer than the cap of $cap, because the read of the free runners chose $room: where the deal's line says AT THE CAP, the cap it means is that choice, not a fault."
+              echo "$chosen"
+              said="$said $chosen"
+            fi
           fi
           cat "$RUNNER_TEMP/deal.tsv"
           # The number of part jobs is the deal's own, the highest part it dealt a suite to, never a

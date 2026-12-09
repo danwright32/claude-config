@@ -1144,11 +1144,12 @@ else
     dso="$(cat "$DS/out")"; dss="$(cat "$DS/summary")"; dcap="$(cat "$DS/cap-seen" 2> /dev/null)"; dcap="${dcap% }"
   }
   runners_step 4 "" 2
-  { [ "$dsrc" -eq 0 ] && [ "$dcap" = "4 2" ] && [ "$(cat "$DS/runners-ran" 2> /dev/null)" = 20 ] && grep -qx 'count=2' <<< "$dso" && grep -qF 'Free runners: a stand in said 2.' <<< "$dss"; } \
+  { [ "$dsrc" -eq 0 ] && [ "$dcap" = "4 2" ] && [ "$(cat "$DS/runners-ran" 2> /dev/null)" = 20 ] && grep -qx 'count=2' <<< "$dso" && grep -qF 'Free runners: a stand in said 2.' <<< "$dss" \
+      && grep -qF 'Dealt again at 2 parts, fewer than the cap of 4, because the read of the free runners chose 2: where the deal'"'"'s line says AT THE CAP, the cap it means is that choice, not a fault.' <<< "$dss"; } \
     && check "#4523 the deal at the cap hands its measured seconds to the read, is made again at the parts it answers, and the summary page says what it found" ok \
     || check "#4523 the deal at the cap hands its measured seconds to the read, is made again at the parts it answers, and the summary page says what it found" "rc=$dsrc, caps handed: '$dcap', seconds handed: '$(cat "$DS/runners-ran" 2>&1)', output: $(tr '\n' ' ' <<< "$dso" | cut -c1-200), summary: $dss"
   runners_step 2 "" 3
-  { [ "$dsrc" -eq 0 ] && [ "$dcap" = 4 ] && grep -qx 'count=2' <<< "$dso"; } \
+  { [ "$dsrc" -eq 0 ] && [ "$dcap" = 4 ] && grep -qx 'count=2' <<< "$dso" && ! grep -qF 'Dealt again' <<< "$dss"; } \
     && check "#4523 a deal at the cap that already fits the parts the read answers is not made again" ok \
     || check "#4523 a deal at the cap that already fits the parts the read answers is not made again" "rc=$dsrc, caps handed: '$dcap', output: $(tr '\n' ' ' <<< "$dso" | cut -c1-200)"
   runners_step 3 "" 2 stubborn
