@@ -2190,6 +2190,36 @@ filled in sends more commands to the refusal for too many combinations, and the 
 keeps only the lines that name a merge, so each is a change to that reading and not to this
 filter.
 
+Matching a word of the address could not be finished (#4650). The endpoint filter took capitals,
+escapes and placeholders, and what GitHub serves, measured with requests that write nothing, is
+none of those for the segment itself: `MERGE` and `%6Derge` answer 404. The spellings that do
+merge are the ones the shell makes, `m''erge`, `m\erge`, `m$E`, and a text filter cannot list
+what a shell will join into a word. So the filter stopped asking what the address spells and
+asks whether the call can write: `api` beside a method, a field or a request body, or GraphQL's
+address. Two wider rules were weighed. Sending on every text that holds `api` loads the reader in
+all eight gates for every command with those three letters in a path. Cutting the command into
+words in the filter costs a Python start on the calls the filter exists to keep from one. The
+rule chosen costs a read on a `gh api` write that merges nothing (measured: about a second across
+the eight gates) and on any other command that holds `api` and one of the flags. A flag's dash
+counts only where a word can start, because a dash before f, F or X inside a name (`auto-fix`, a
+worktree folder in the transcript's path) would otherwise send every payload naming `api` to the
+reader. How often real commands hold `api` and a flag as a word was not measured, since the
+session records could not be read for the count, so the cost per call is recorded and the rate
+is not.
+
+The rule leaves what the earlier filters left. A flag or the word `api` cut by a quote is not
+sent on: sending every text that holds `api` on to catch those costs about a second on each, and
+the guard on gh catches them where the call runs. An address built from a variable, a
+substitution or `$'...'` is sent on and then read as written, which names no merge (#4725), and
+a script's line whose address is cut by a quote is not kept by the script reading. The guard on
+gh reads the words gh is handed, so each of those is put to the gates where the call runs.
+`test-gh-merge-gates.sh` runs every row of `lib/merge-spellings.tsv` through the guard with the
+reader that ships and fails when one is not put to the gates. In an install where
+`lib/merge-gates.sh` does not load, the guard's fallback refuses every `gh api` call that can
+write, the merge helper's own retarget and branch delete included. That is the side to be wrong
+on: nothing there can read which write merges. The helper shows a person only the start of a
+refused call's answer, so the refusal says to reinstall the hooks before it says why.
+
 A session that started before the guard was installed has no guard in front, and the command hook
 cannot see its scripts' writes. Two ways were weighed: refuse every script that might make one, or
 keep that session's checks exactly as they were and tell it. Refusing would stop
@@ -5057,3 +5087,89 @@ lists. How it works is in README, "Pull requests a session left open". The decis
   carry a credential (`https://name:token@host/...`). So the name and token are dropped before
   the address is read, which also lets such a GitHub origin be counted as its repository, and
   the reason says only that the origin could not be read as a GitHub repository.
+
+## The two review gates end their own run before Claude Code's limit does (#4715)
+
+On 2026-12-08 `review-before-pr-gate.sh` was ended twice at the 60 seconds its registration allows,
+and Claude Code refused the opening with `timed out; blocking because onFailure is "block"`: a
+refusal with no reason, which the one allowed resend then met again. The same payload took 100
+seconds at a load average near 110 and 1.2 to 3.0 seconds at 55, so the gate's own work is short
+and its run time is the Mac's. `pr-review-push-gate.sh` waits by design (150 seconds allowed, a
+wait of 100 inside it), so the same load takes it past its limit the same way.
+
+- **Out of time is still a refusal, now with a reason.** Each gate keeps three numbers counted from
+  its own start, set in each gate as `GB_BUDGET=40` and `GB_BUDGET=120` for what its waits may use,
+  `GB_STOP=45` and `GB_STOP=130` for the stop, and `GB_LIMIT=60` and `GB_LIMIT=150` for the
+  registered limit, which a suite row reads out of `settings.hooks.json` and holds
+  the gate's number to. At the stop the gate refuses in its own words: the step it was in, how
+  long it had run, and what to do next. Neither gate lets the call through. Whether a gate that
+  ran out of time should pass with a note is the issue's first open question and Dan's decision,
+  so nothing here makes it.
+- **One library, `lib/gate-budget.sh`, read by both.** A gate that cannot load it refuses and names
+  it, as for any other library it reads with.
+- **The run is a function in a subshell, never the gate started again.** `scanners-before-push.sh`
+  (#3357) keeps its stop by running itself a second time, which reads the payload and loads every
+  library twice. Here the first shell has already read the command, so the rest of the gate runs
+  as a function in a background subshell with its output in files, and the first shell waits on
+  it. The wait is the shell's own, which a signal interrupts, and a small timer process sends that
+  signal at the stop. A pass or a refusal that finishes in time is relayed as it was, with its
+  exit code.
+- **The run is a process group of its own, and the group is sent a hangup, never a kill.** The
+  first build ended only the run's shell, so a step that never came back (a `gh` with no timeout,
+  which is the step the stop exists for) stayed behind, one more for each attempt. Now the run's
+  shell is started under job control (`set -m` for that one start, which works in bash 3.2 with
+  no terminal, measured) and so leads a group; the run switches job control off again, so what
+  it starts stays in the group. At the stop the shell is killed and the group is sent HUP, then
+  CONT for anything the terminal had stopped. `lib/pr-review.sh` starts a review with `nohup`,
+  which ignores a hangup, and `ai-review-run.py` leaves an ignored hangup ignored, so the review
+  goes on for the next attempt. A kill of the group, which is what the scanner gate does because
+  everything it starts is its own, would end that review. Two costs, both known: the subshell in
+  `pr-review.sh` that waits on a reviewer to clear its phase record and its input is not under
+  `nohup` and ends with the group, leaving what a killed runner leaves, which readers already
+  disbelieve and the next review sweeps; and a process that handles a hangup itself, or that
+  moved to another group or session, is not reached.
+- **A missing library refuses, and the override is read as it always is.** With
+  `lib/gate-budget.sh` gone the push gate has still read the command, so it asks
+  `mt_push_gate_scope` and passes only `SKIP_PR_REVIEW=1` set in front of the push, with the
+  notice to Dan. The first build passed any payload that held those words anywhere, in silence.
+- **A run that had already refused is not refused twice.** The review before PR gate writes a
+  ledger line after it prints a refusal, under a bound of its own. A stop that came during that write
+  printed the run's refusal and then a second one saying nothing was judged, and wrote a second
+  line. The run now marks a refusal as made (`gb_refused`) between printing it and the ledger
+  write, and a stop after the mark passes on what the run printed and exits 2. The write the
+  run had started ends with the group, so one opening leaves at most one line.
+- **The stop starts only once the command is known to be an opening or a push.** Every Bash call
+  reaches these gates, and nearly all leave at the first test. Starting the supervisor before that
+  would put a temporary folder and two processes on every call. So the reading of the command
+  itself stays bounded only by Claude Code's limit, which the README says with its measured sizes.
+- **A wait that was cut never passes as a record that is behind.** `review-agents.py judge
+  --within <seconds>` gives the wait for the call what is left of the gate's time. A call not in
+  the record after a full wait is the measured case "behind", which passes (#4585, #4653). The
+  same absence after a cut wait says nothing, so it is RECORD NOT READ and the opening is refused.
+- **What the stopped run had printed is passed on.** A run stopped while writing its answer had
+  something to say, so the refusal at the stop comes with whatever the run wrote to its error
+  output.
+- **The suites end time on a condition.** Under `HOOK_TESTS_RUNNING=1` each gate reads a shorter
+  budget and the path of a file whose presence is the stop. A row holds a step open with a stand
+  in, writes the file, and asserts the answer, so no row waits on the clock or depends on the load.
+  Without the marker both settings are ignored, which a row asserts.
+- **The stop by the clock has rows of its own.** A row that brings the stop with a file never runs
+  the line that works out the moment to stop at, so a library that counted from the wrong start,
+  or never stopped, kept every gate row green. `test-gate-budget.sh` drives the library with a
+  stand in for a gate: once with the shell's clock (`SECONDS`) set past the stop before the run
+  starts, where the stop is due at once, and once across two real seconds, the only case that
+  waits on time and the only one that runs the timer's sleep. Both fail on a copy whose stop is
+  far off, and the first on a copy that counts from the run's start (`GATE_BUDGET_UNDER_TEST`
+  names the copy).
+
+Measured on 2026-12-08 at a load average of 12 to 14, nine runs each way taken in turn, twice: an
+opening that passes took a median of 0.34 s before and 0.35 s after, a push that passes 0.33 to
+0.34 s both before and after. Measured again on 2026-12-09 with the run in a group of its own, at
+a load average near 20, the same way: an opening took 0.36 and 0.39 s before and 0.40 and 0.39 s
+after, a push 0.36 and 0.37 s before and 0.39 and 0.38 s after.
+
+Not done, and not measured. No stop was reproduced under real load: the rows bring it on with a
+held step. Where the 100 seconds of 2026-12-08 went (the gate's own work or a lock another
+session's hook held) is the issue's second open question and is still open; the step named in the
+next such refusal is the first reading of it. The scanner gate keeps its own copy of the stop, and
+no other blocking gate has one: moving them onto the library is a wider change that waits on Dan.

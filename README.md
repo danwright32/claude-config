@@ -3482,6 +3482,58 @@ a document sent to GraphQL from a file or standard input, as it does when the li
 with every connection handed to a proxy on a closed local port, so nothing is sent, and prints
 `SUITE-PART-UNMEASURED` where no real gh is on the path or gh does not stop at that port.
 
+A `gh api` call that can write is sent on whatever its address spells (claude-config#4650). The
+shell hands gh the word merge from a text that does not hold it (`m''erge`, `m\erge`, `m$E`), so
+a filter that matches the word drops a merge the reader would refuse. `mfw_api_may_write` in
+`lib/merge-first-words.sh` matches no word of the address. It sends on a text that names `api`
+and a method, a field or a request body in any form gh takes the flag (`-X PUT`, `-XPUT`,
+`-X=PUT`, `--method=PUT`, `-f`, `-F`, `--field`, `--raw-field`, `--input`, a short flag behind
+`-i`), or GraphQL's address in any spelling. The gates' first filter asks it, the reader's own
+filter asks it (`mt__gh_may_write`, through `mt__gh_read_on`), and where the file does not load,
+the fallback in `bin/gh` asks a wider test written by hand: it does not apply the rule that a
+flag's dash counts only where a word can start, so a dash inside a name (`gh api
+repos/acme/widget/contents/a-file.md`) is also refused there. So where `lib/merge-gates.sh` does
+not load, the guard refuses every `gh api` call that can write, and some that only read. A
+`lib/merge-first-words.sh` that lacks the function also stops `lib/merge-gates.sh` loading. The method is not read: `-X GET` is sent on and the reader answers that
+it merges nothing. A flag's dash counts only where a word can start, so a dash inside a name
+(`auto-fix`) sends nothing on, and a command that holds `api` and one of the flags as a word
+(`rm -f src/api/tmp.log`) is sent on and read as no merge. A GraphQL call that names no document
+at all is not passed by the reader, since no document was read for it.
+
+Which spellings GitHub serves was measured on 2026-12-08 with requests that write nothing: a GET
+of the merge endpoint of a merged pull request, which answers 204 where the address is the
+endpoint and 404 where it is not, and GraphQL queries that only read. No merge mutation was sent,
+so that GitHub takes a spelling around a mutation is inferred from the query that used it, and
+the table's header says so. The segment `merge` is served in lower case only and never percent encoded. The owner and the
+repository in any capitals, a percent encoded digit in the number, `repositories/<id>`, a query
+string and a whole address are served. GraphQL's address is served as `graphql` alone, and an
+alias, a fragment, an operation name, JSON escapes in the body (in the mutation's name and in the
+key `query`) and every way gh sends a document (`-f`, `-F`, `-F query=@file`, `--input`,
+standard input) are taken. `lib/merge-spellings.tsv` holds each spelling served, by GitHub, by gh
+(a leading slash, a fragment, placeholders, each form of the method flag) and by the shell
+(quotes, a backslash, `$'...'`, a variable, a substitution), and a filter in front of a merge
+reader passes every row of it. `test-merge-target.sh` asks the gates' first filter and the
+reader's own filter about each row, then runs each with a reader that stops, where a command
+read on is refused as stopped and a dropped one passes. `test-gh-merge-gates.sh` runs each row
+through the guard, which must refuse it in each broken install and put it to the gates in a whole
+one, once with a reader that stops and once with the reader that ships, which has to name each
+row a merge. Both suites also run commands that are no `gh api` call and hold `api` and a flag as
+a word (`rm -f src/api/tmp.log`, `tail -f logs/api.log`) through the reader, and
+`test-merge-routes.sh` runs them through every merge gate: each is sent on and none is refused.
+
+Measured on 2026-12-08, nine samples an arm with the arms turn about and a load average of 12 to
+20: the rule adds nothing to an ordinary command or to a `gh api` read, about 1.0 s across the
+eight merge gates (125 ms a gate) and 117 ms in the guard on gh to a `gh api` write that merges
+nothing, and about 0.58 s across the eight gates to any other command that holds `api` and one
+of the flags. How often real commands are the last kind was not measured. Four kinds of call
+are still not refused at the hook. An address the shell builds from a variable, a substitution
+or `$'...'` when nothing in the text names a merge, and a document from standard input or from
+`$(...)`, start the reader, which answers that they merge nothing. A call whose `api` or flag is
+itself cut by a quote is sent on by no filter. And a line of a script file whose address is cut
+by a quote is not read, whatever else the line holds: the script reading keeps the lines that
+name a merge. The guard on gh, which is handed the words as gh gets them, reads all four where
+the call runs.
+
 A reader that stops is not a command that merges nothing. `lib/merge-selector.py` prints one line
 and exits 0 when it has read a command, whether or not the command merges. When it ends any other
 way (an error, no line, a line cut short), `mt__read_selector` in `lib/merge-target.sh` answers
@@ -3608,7 +3660,8 @@ A merge inside a script file is read too (claude-config#3772). `bash land.sh`, `
 `source land.sh` hold none of a merge's words, so every gate dropped them before it loaded the
 reader. Each merge gate now asks one shared filter first (`lib/merge-first-words.sh`): a payload
 that names a merge, a push or graphql, that names `gh api` and an address that may be a merge
-endpoint in another spelling (claude-config#4599), or that may run a script file by the test `check-wrapped-commands.sh` already
+endpoint in another spelling (claude-config#4599), that names `gh api` and a method, a field or a
+request body (claude-config#4650), or that may run a script file by the test `check-wrapped-commands.sh` already
 uses (`lib/script-run-words.sh`), goes on to the reader, and the gate hands the reader the session's
 directory. The reader (`mt__script_route`) opens each shell script the command runs, and the scripts
 those run, and asks of their commands what it asks of a typed command. A script that merges, by gh,
@@ -4304,7 +4357,13 @@ so it has usually finished by the push, and `pr-review-push-gate.sh` asks `lib/p
 --gate push` before any push of a branch other than the default one. A review still running is
 waited for, polling, for at most 100 seconds (`PR_REVIEW_PUSH_WAIT_SECONDS`, inside the hook's 150
 second timeout so a slow review can never time the hook out into allowing); past that the push is
-refused with how long it waited, and the review goes on for the next attempt. Unread findings
+refused with how long it waited, and the review goes on for the next attempt. The gate also keeps
+its own time, counted from its start (#4715, `lib/gate-budget.sh`, described under the review
+before pull request gate below): the wait is cut to what is left of 120 seconds, and the whole run
+is stopped at 130, inside the 150 its registration declares. So on a busy Mac the push is refused
+in the gate's words, naming what it was doing and how long it had run, where Claude Code's limit
+would refuse it with only `timed out; blocking because onFailure is "block"`, as it refused an
+opening at the other gate twice on 2026-12-08. Unread findings
 refuse the push with their read key, and `PR_REVIEW_READ=<key> <the push command>` goes through; 0
 findings and an empty diff pass; a review that could not run refuses in its own words with the
 restart command and `SKIP_PR_REVIEW=1 <the push command>`, explained to Dan first. A commit and a
@@ -5291,6 +5350,43 @@ shared reading past the first test (removing a suffix there took 36.7 s at 216 K
 libraries' own reading, which the guard does not bound: measured on 2026-12-04, a command of
 1.4 MB written across a line break that opens nothing was answered in 2.3 s, and an opening with
 a body of 1.4 MB in 14.6 s.
+
+**The gate's own time (#4715).** On 2026-12-08 an opening was refused twice with only Claude
+Code's `timed out; blocking because onFailure is "block"`, and a run of the same payload half an
+hour later, at a load average near 110, took 100 seconds against the 60 the registration allows
+(1.2 to 3.0 seconds at a load average of 55). A gate ended at that limit says nothing of
+why. So once a command is known to open a pull request, the rest of the gate runs in a shell of
+its own, its output going to files, against a stop the first shell keeps (`lib/gate-budget.sh`).
+The numbers count from the gate's start: its waits end at 40 seconds, the stop comes at 45, and
+the limit is 60. At the stop the run is ended and the gate refuses as RECORD NOT READ, naming
+the step it was in and how long it had run, with a line in the ledger of refusals. The run is a
+process group of its own: its shell is killed and everything it started is sent a hangup, so a
+step that never comes back (a `gh` with no timeout) is not left behind, one more for each
+attempt. A lessons review the gate began is started under `nohup`, ignores the hangup and goes
+on in the background; the small shell that waits on that review to clear its records does end,
+which leaves them as a killed runner does, for the next review to disbelieve and sweep. A run
+that had already refused when the stop came (it was writing its ledger line) is passed on as
+that one refusal, with no second refusal and no second line. The reader's wait for the call gets
+what is left of the 40 seconds
+(`review-agents.py judge --within`), and a call not in the record when that wait was cut is
+RECORD NOT READ too, never passed as a record that is behind. Time that runs out is always a
+refusal: whether such a gate should let the opening through is Dan's decision and is not made
+here.
+
+What the stop does not cover: reading the command before it is known to be an opening, which
+every Bash call pays and which stays bounded only by Claude Code's limit (the sizes above). The
+15 seconds between the stop and the limit are for the first shell to end the run, write the
+refusal and its ledger line, and for the process to start on a busy Mac. Measured on 2026-12-08
+at a load average of 12 to 14, nine runs each way, taken in turn, twice: an opening that passes
+took a median of 0.34 s before the change and 0.35 s after. A stop under real load was not
+reproduced: rows B1 and B5 of `test-review-before-pr-gate.sh` bring it on with a step held open
+and a file whose presence is the stop (B2 to B4 hold the budget setting, the registered limit and
+the missing library), so no row there waits on the clock, and where the 100
+seconds went on 2026-12-08 is not measured. The stop by the clock itself is held by
+`test-gate-budget.sh`, which drives the library with a stand in for a gate: once with the shell's
+clock set past the stop before the run starts, and once across two real seconds, the one case
+that waits on time. That suite also holds that nothing the stopped run was waiting on outlives
+it, and that what it started under `nohup` does.
 
 Each refusal leaves one line in `pr-opening-refusals.tsv`, beside `pr-opened.tsv` and
 `pr-reviews.tsv` in the lessons review's state folder: when (seconds), the case or cases
@@ -6423,8 +6519,9 @@ not measured: a model call of up to 90 seconds when the push changes source file
 
 </td><td>
 
-not measured: on a branch it waits for the lessons review of the head, at most 100 seconds, and that
-review is usually finished by the push, having started at the commit
+0.34 s on a branch whose lessons review has finished (median of nine, load average 12 to 14,
+2026-12-08, #4715); it waits for a review still running, at most 100 seconds and never past 120
+from its own start, and that review is usually finished by the push, having started at the commit
 
 </td></tr>
 <tr><td>
@@ -17595,7 +17692,12 @@ never sent again unchanged and run, and after which its session did not finish t
 (#3223). That work counts as finished when every issue the session had claimed by then, and not yet
 ended, was noted done afterwards; a session holding no claim finished its work when it later noted
 something done or a step of progress. A real refusal by the check is always
-its own row. At wake, Parked and failed rows in the same words are one row saying how many there
+its own row, and so is each of one or two refusals with no verdict for a reason. Every refusal
+listed on its own names its time in ET, the reason, the call (its command or file) and the issues
+its session had claimed and not yet ended then, and says "not recorded" for each of those the
+night's notes do not hold: a refusal note records no repository or issue of its own, so a session
+that claimed nothing gives none (#3210). The folded line's count and the refusals listed outside it
+add up to every refusal in the notes, a sum the report's suite checks. At wake, Parked and failed rows in the same words are one row saying how many there
 are (#3223). How an issue ended is read from one record, its session's done note (#3276): an end
 the overnight driver wrote (its park after 2 hours, a limit the code sets, not measured; its
 attempts limit; its circuit breaker) is not
