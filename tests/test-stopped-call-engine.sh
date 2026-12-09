@@ -23,7 +23,8 @@
 #
 # It says SUITE-PART-UNMEASURED, never a pass, when it cannot measure: CI (no Claude Code there), no
 # claude or python3, a session that does not finish within its deadline, or a control whose hooks
-# worker was never lost, which is this Mac's state and not a measurement (L411).
+# worker was never lost and whose command simply ran, which is this Mac's state and not a
+# measurement (L411). A control with no line saying the worker was lost in any other shape fails.
 # STOPPED_CALL_CLAUDE names the claude to run (default the one on PATH); STOPPED_CALL_REAL_ENGINE=0 skips.
 set -uo pipefail
 
@@ -112,7 +113,17 @@ for line in open(sys.argv[1], errors='replace'):
             print(t if isinstance(t, str) else json.dumps(t))
 PY
 }
-lost() { grep -c "the hooks worker was lost with stopped-call-probe's tool.call hook in flight" "$WORK/$1.log"; }
+# lost LABEL: ok when the session's debug log says the worker was lost, otherwise why not. A log
+# grep cannot read gives no count, which is a fault and never a pass.
+lost() {
+  local n
+  n="$(grep -c "the hooks worker was lost with stopped-call-probe's tool.call hook in flight" "$WORK/$1.log" 2>/dev/null)"
+  case "$n" in
+    ''|*[!0-9]*) echo "its debug log $WORK/$1.log could not be read, so whether the worker was lost is unknown" ;;
+    0) echo "the engine's log has no such line, so nothing here stopped a call" ;;
+    *) echo ok ;;
+  esac
+}
 # The sentence Claude Code settles a stopped call with while it waits in a settings hook, as the
 # session records of 2026-12-01 to 03 hold it and as hold.ts matches it.
 PERSONS="The user doesn't want to take this action right now."
@@ -122,13 +133,18 @@ echo "Measuring Claude Code $VERSION: two headless sessions whose one Bash call 
 
 if run_session bare; then
   got="$(handed bare)"
+  verdict="$(lost bare)"
   # A worker the engine never lost is this Mac's state, not a fault in what the suite checks, so
-  # neither session measures anything and the kit session is not run (L411).
-  if [ "$(lost bare)" -lt 1 ]; then
-    ran="did not run"; [ -e "$WORK/bare-proj/marker" ] && ran="ran"
-    unmeasured "on Claude Code $VERSION the control never lost the hooks worker (its debug log has no such line), so nothing stopped the call: the command $ran and the model was handed: $(printf '%s' "$got" | tr '\n' ' ' | cut -c1-300)"
-  fi
-  check "bare (control): the hooks worker is lost with the probe's tool.call hook in flight" ok
+  # neither session measures anything and the kit session is not run (L411). That state is known
+  # only by its whole shape: no line, the command ran and its result came back. A missing line with
+  # the call stopped or no result at all is a loss worded another way or a broken session (L540).
+  case "$verdict" in
+    "the engine's log has no such line"*)
+      if [ -e "$WORK/bare-proj/marker" ] && [ -n "$got" ]; then
+        unmeasured "on Claude Code $VERSION the control never lost the hooks worker (its debug log has no such line), so nothing stopped the call: the command ran and the model was handed: $(printf '%s' "$got" | tr '\n' ' ' | cut -c1-300)"
+      fi ;;
+  esac
+  check "bare (control): the hooks worker is lost with the probe's tool.call hook in flight" "$verdict"
   case "$got" in
     *"$PERSONS"*) check "bare (control): with no catch reading it, the model is handed Claude Code's own sentence, a person's choice in its words" ok ;;
     *) check "bare (control): with no catch reading it, the model is handed Claude Code's own sentence, a person's choice in its words" "Claude Code $VERSION handed the model: $(printf '%s' "$got" | tr '\n' ' ' | cut -c1-300). If that is a stopped call in new words, bring STOPPED_AS_DECLINED in payload/mods/mod-kit/hooks/hold.ts up to date" ;;
@@ -138,8 +154,7 @@ if run_session bare; then
 fi
 
 if run_session kit; then
-  if [ "$(lost kit)" -ge 1 ]; then check "kit: the hooks worker is lost with the probe's tool.call hook in flight" ok
-  else check "kit: the hooks worker is lost with the probe's tool.call hook in flight" "the engine's log has no such line, so nothing here stopped a call"; fi
+  check "kit: the hooks worker is lost with the probe's tool.call hook in flight" "$(lost kit)"
   got="$(handed kit)"
   case "$got" in
     *"$OURS"*) check "kit: the model is handed cutCall's refusal, which says the worker was replaced" ok ;;
