@@ -7196,7 +7196,9 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   here. Where nothing else is said, it landed a merge when measured with git 2.51.1 under zsh 5.9
   or bash 3.2:
   - spellings that leave the rest of a command unread, found so far and not a full list, here
-    and on main. mod-kit's reader reads nothing a git command holds after `--config-env` or
+    and on main. (What this point and the two below say of `--config-env` and `--attr-source`
+    written out is the record of what ran before 2026-12-07: "What #4120 changed", below.)
+    mod-kit's reader reads nothing a git command holds after `--config-env` or
     `--attr-source` written with its value as a second word, for the values the points on those
     two options below name as leaving the rest unread (#4120). A value that begins with a dash
     the reader reads past, as one more option (`git --attr-source -x merge x` and
@@ -7702,7 +7704,8 @@ first, with the merge command itself an ordinary one, and each was run with real
   re-read: the reader's words after such an option are not git's, so nothing read from them is
   to be trusted. mod-kit's own list is not changed, so no other mod moves; #4120's first question
   (whether to add the option there) stays open. `--attr-source` with its value as a word of its
-  own is the same fault, is #4338, and is not touched here.
+  own is the same fault, is #4338, and is not touched here. Both were answered on 2026-12-07
+  ("What #4120 changed", below), and the hold stays.
   The hold is for the word as written. Where a shell fills the word in, the command still runs
   (the second review's B2, left open in fix round 4 and listed under "Not closed, and known").
 - **Where it cannot tell, it asks**, as #3279 does: git failing, timing out, or answering any of
@@ -7834,8 +7837,8 @@ first, with the merge command itself an ordinary one, and each was run with real
     is no graft: measured, a merge of the default branch then lands the other commit's file, and
     the shared commit reads the same with and without replacements, so the second question does
     not see it. Recorded for Dan as a route of its own.
-  - `--attr-source` with its value as a word of its own leaves the whole command unread, which
-    the section above already records.
+  - `--attr-source` with its value as a word of its own left the whole command unread, which
+    the section above records, until 2026-12-07 ("What #4120 changed", below).
   - A merge program that leaves the merged file honest and writes some other file as it runs.
     No reading of what a merge brings in sees that, and the program still has to be put into the
     checkout's settings first.
@@ -7843,6 +7846,66 @@ first, with the merge command itself an ordinary one, and each was run with real
     engine), the work MacBook, and a git other than 2.51.1. `git check-attr --source` needs git
     2.40; on an older git that question fails, so a checkout holding a merge program is asked
     about every file, and one holding none is not affected.
+
+### What #4120 changed: mod-kit's reader takes the value of a two word `--config-env` or `--attr-source`, 2026-12-07
+
+- **The change.** mod-kit's list of git options that take the next word for their value
+  (`GIT_GLOBAL_WITH_VALUE` in `hooks/commands.ts`) gains `--config-env` and `--attr-source`, so
+  the reader takes the word after either for the option's value and the word after that for the
+  git command. It is the shared list (#4120's first question), so every mod that reads git's
+  subcommand through `$.modkit.git` reads it there now: this guard, scope-modes, collision-guard,
+  style-check, bigger-is-better, and mod-kit's own reader of what a command writes. The points
+  above that say nothing is read after either option written that way are the record of what ran
+  before this.
+- **What git does, measured with git 2.51.1.** git takes the next word for the value of
+  `--attr-source` whatever that word is, and the word after it for its command:
+  `git --attr-source merge version` and `git --attr-source HEAD version` printed the version,
+  and `git --attr-source -C /private/tmp version`, `git --attr-source -c a.b=c version` and
+  `git --attr-source --namespace ns version` each answered that `/private/tmp`, `a.b=c` or `ns`
+  "is not a git command". The same for `--config-env` is the measurement recorded above
+  (`ZZ=version`); it was not run again here, since the guard as installed holds that form.
+- **Measured in this guard's test engine**, 436 forms read once with the reader as it was and
+  once with the change, in one world (a branch whose merge brings in a look file):
+  - 103 ran before and are held now. A merge, rebase, cherry-pick, revert, pull, switch,
+    `reset --hard`, `stash pop` or a checkout of a look file written after a two word
+    `--attr-source` is judged as the same command without it (`git --attr-source HEAD merge x`),
+    alone, among git's other options, behind `sh -c` and `rtk`. A setting that names a
+    program, and a word that may be an alias, written after a two word `--attr-source` is held as
+    it is without it (`git --attr-source HEAD -c core.fsmonitor='git merge x' status`). A two
+    word `--config-env` behind a two word `--attr-source` holds the command as it does alone.
+  - 23 were held before and run now, each a form where the reader as it was read a command git
+    does not run. Two shapes. The value of `--attr-source` is itself a word for a move, and what
+    stands after it is no move (`git --attr-source merge status`, which git runs as `status`;
+    measured for `merge`, `rebase` and `pull` as the value). Or the value is one of git's
+    options that takes a word (`-C`, `-c`, `--namespace`, `--git-dir`), so the word after it is
+    git's command and no move, where the reader as it was read on to a move behind it
+    (`git --attr-source -C /w/slate merge x`, which git answers "'/w/slate' is not a git
+    command"). Where a move stands at the word git takes for its command, each of these values
+    is held (`git --attr-source merge merge x`, `git --attr-source -C merge x`).
+  - 42 are held both ways for a different reason: the command is judged as the one git runs,
+    and a setting written after a two word `--config-env` that names a program or an address is
+    held for that setting rather than for the spelling.
+  - 206 are held both ways for the same reason, and 62 run both ways (a command that is no move
+    behind either option).
+- **The two word `--config-env` is still held whatever the command is** (the point on it above).
+  The reading under it is built, so the hold rests on that decision and on no misread command.
+  Reading that form as the one word form is read would let through commands held today, and is
+  Dan's to decide.
+- **Counted on the personal MacBook, 2026-12-07, by text and then by the reader itself.** Of
+  about 250,000 recorded Bash calls in the transcripts this Mac kept (2026-03-27 to that day), 43
+  distinct commands (47 calls) written before this work began hold either option as text. In 30
+  of them it stands in a search pattern, a file being written or another program's words. In 7
+  of them (7 calls) a git command is read with a different subcommand, each from a session
+  measuring this guard between 2026-11-24 and 2026-12-04. In 6 it stands on the line itself and
+  now reads `version`, `check-attr`, `rev-parse`, `config` or an alias word, none a move. In 1,
+  text handed to `bash` on 2026-12-01, a merge behind a two word `--attr-source` now reads as
+  the merge it is, so the guard would judge it. None held before runs now. Whether the guard
+  holds a line was judged from the subcommand read, not by running the guard on each recorded
+  line. The work MacBook was not counted.
+- **Not built.** The whole list checked against the options `git --help` gives as taking a
+  value, and a test tied to git's version, both asked for on #4120. Rows on real git in
+  `tests/test-design-round-merge-routes.sh`. An option word a shell fills in
+  (`git $O HEAD merge x`) is read as before.
 
 ### What #4591 changed: a mod's hook files read once each, a file at a time, 2026-12-07
 
