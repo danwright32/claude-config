@@ -36,6 +36,7 @@ import { cutCall, cutOwn, cutRefusal, cutWhy, type Caught } from './mod-kit/hold
 import { answerLabels, comparedFact, joinedLines, questionText, recommendLine, shownLabel, type Value } from './mod-kit/questionlayout.ts'
 import { MAX_QUESTION_ROWS, askFault, rowsAt, shownFault } from './mod-kit/shown.ts'
 import { AT_CEILING_LINE, BIGGER_IS_BETTER_SOURCE, biggerOffer, biggerSpareRows } from './mod-kit/biggerisbetter.ts'
+import { writtenLater } from './kept-values.ts'
 import { errorText } from './mod-kit/skew.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { readStored1, type Stored1 } from './offer-format-1.ts'
@@ -541,9 +542,16 @@ const STORED_READERS: ReadonlyMap<number, StoredReader> = new Map<number, Stored
 
 /**
  * What the store holds as an offer does not read as one, or there is none where one was. The store
- * answered, so reading again gives the same: a read the store failed throws another error.
+ * answered, so reading again gives the same: a read the store failed throws another error. `newer`
+ * is true where the value names a format later than any read here, so a newer guard reads it.
  */
-export class OfferUnread extends Error {}
+export class OfferUnread extends Error {
+  readonly newer: boolean
+  constructor(message: string, newer = false) {
+    super(message)
+    this.newer = newer
+  }
+}
 
 /**
  * An offer as the store holds it, or undefined where nothing is stored under the id. Anything else
@@ -577,7 +585,10 @@ function readAs(id: string, v: unknown): Stored | undefined {
   const reader = typeof format === 'number' ? STORED_READERS.get(format) : undefined
   if (reader === undefined) {
     const named = typeof format === 'number' && Number.isInteger(format) ? `was written under format ${format}` : 'names no format it was written under'
-    throw new OfferUnread(`what the store holds under ${keyOf(id)} ${named}, and this version of the guard reads only format ${[...STORED_READERS.keys()].join(', ')}: nothing of it is read under another format's rules`)
+    throw new OfferUnread(
+      `what the store holds under ${keyOf(id)} ${named}, and this version of the guard reads only format ${[...STORED_READERS.keys()].join(', ')}: nothing of it is read under another format's rules`,
+      writtenLater(v, Math.max(...STORED_READERS.keys())),
+    )
   }
   const read = reader(id, x)
   if ('unread' in read) throw new OfferUnread(`what the store holds under ${keyOf(id)} no longer reads as an offer: ${read.unread}`)
