@@ -81,6 +81,23 @@ check_eq "#4769 the hand updated fixture merges" "0" "$rc"
 check_eq "#4769 and was never updated by the run" "0" "$(count gh-calls 'pr update-branch')"
 check_eq "#4769 its settle wait ends at the look that found the head current" "[[1000030,1000060,\"current\"]]" "$(field '[.settle_waits[] | [.from, .to, .until]]')"
 
+# An update GitHub refused for its rate limit updated nothing, so only the update made once the
+# limit lifted is recorded, at the time it was sent.
+fresh "$OLD" 2 "$GREEN"
+printf '%s' "$GREEN" > "$ST/rollup-after-update"
+printf '%s\n' "$NEW" > "$ST/next-heads"
+: > "$ST/update-limited"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4769 the rate limited fixture merges" "0" "$rc"
+check_eq "#4769 GitHub was asked to update twice" "2" "$(count gh-calls 'pr update-branch')"
+check_eq "#4769 only the update that happened is recorded, at the time it was sent" "$(jq -sc . "$ST/update-times")" "$(field '.updates')"
+# An update GitHub refused outright is not one either.
+fresh "$OLD" 2 "$GREEN"
+: > "$ST/update-fails"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4769 a refused update stops the run" "1" "$rc"
+check_eq "#4769 and records no update" "[]" "$(field '.updates')"
+
 # A second run in the same repository appends a second line, never replacing the first.
 fresh "$OLD" 0 "$GREEN"
 mkdir -p "$MWR_TIMINGS_DIR/acme"; printf '{"v":1,"pr":6}\n' > "$REC"

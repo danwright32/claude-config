@@ -6,11 +6,11 @@
 # test-merge-when-ready.sh held every check of the helper, 1,600 of them, until it ran past
 # run-all-tests.sh's 1,200 second wall limit on GitHub's runners on 2026-11-24 (exit 124), which
 # stopped the config sync between the two Macs: one piece held against a fixed deadline had grown to
-# most of it (L315). Its sections are now seven suites, each dealt to a part by its own measured cost
+# most of it (L315). Its checks are in eight suites, each dealt to a part by its own measured cost
 # (claude-config#3572, #4519): test-merge-when-ready.sh (the documentation checks and sections 1 to
-# 9b), -ci (9c to 10), -heads (11 to 21), -turn (22 to 26b), -line (27 to 30), -untested (31 to 33)
-# and -bypass (the bypass merge and sleep mode, once section 34), with -timings (the timing record each
-# run appends, claude-config#4769) added since. Every suite runs the helper in the same world, so that world is here, once,
+# 9b), -ci (9c to 10), -heads (11 to 21), -turn (22 to 26b), -line (27 to 30), -untested (31 to 33),
+# -bypass (the bypass merge and sleep mode, once section 34) and -timings (the timing record each run
+# appends, claude-config#4769). Every suite runs the helper in the same world, so that world is here, once,
 # and no suite holds a copy of it (L613): a second copy of the fake gh would let them drift apart
 # until a check in one passed against a GitHub the others no longer described.
 #

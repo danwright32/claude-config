@@ -58,6 +58,24 @@ iso(){ jq -rn --argjson t "$(( T + $1 ))" '$t | todateiso8601'; }
 ep(){ printf '%s' "$(( T + $1 ))"; }
 S=2026-11-01T00:00:00Z; U=2026-11-08T00:00:00Z
 pulls_ep(){ printf 'repos/%s/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100&page=%s' "$R" "$1"; }
+runs_ep(){ printf 'repos/%s/actions/runs?head_sha=%s&per_page=100&page=%s' "$R" "$1" "$2"; }
+# A window's green pull request runs and its failed pushes to main, listed by GitHub's created filter,
+# which takes both ends, so a window ends a second before the next begins.
+green_ep(){ printf 'repos/%s/actions/runs?event=pull_request&status=success&created=%s..%s&per_page=100&page=%s' "$R" "$1" "$2" "$3"; }
+red_ep(){ printf 'repos/%s/actions/runs?branch=main&event=push&status=failure&created=%s..%s&per_page=100&page=%s' "$R" "$1" "$2" "$3"; }
+U1=2026-11-07T23:59:59Z
+quiet_window(){ # quiet_window <since> <last second>: no green pull request run and no red main run
+  put "$(green_ep "$1" "$2" 1)" '{"total_count":0,"workflow_runs":[]}'
+  put "$(red_ep "$1" "$2" 1)" '{"total_count":0,"workflow_runs":[]}'
+}
+# jobs <run id> <step conclusion, or none>: one job, carrying the reuse step or not
+jobs(){
+  if [ "$2" = none ]; then
+    put "repos/$R/actions/runs/$1/jobs?filter=latest&per_page=100&page=1" '{"total_count":1,"jobs":[{"name":"lint","steps":[{"name":"Run","conclusion":"success"}]}]}'
+  else
+    put "repos/$R/actions/runs/$1/jobs?filter=latest&per_page=100&page=1" "$(jq -nc --arg c "$2" '{total_count: 1, jobs: [{name: "suite", steps: [{name: "Record when the job started", conclusion: "success"}, {name: "Reused a green run of this exact tree", conclusion: $c}]}]}')"
+  fi
+}
 pr(){ # pr <number> <created offset> <merged offset> <head>
   jq -nc --argjson n "$1" --arg c "$(iso "$2")" --arg m "$(iso "$3")" --arg h "$4" \
     '{number: $n, created_at: $c, merged_at: $m, updated_at: $m, head: {sha: $h}, user: {type: "User"}}'
@@ -72,12 +90,14 @@ world(){
   put "$(pulls_ep 2)" "$(jq -sc . <(pr 0 -900000 -800000 h0))"
   # #2's run: created 25s after its update, its job started 60s later and finished at 880 (fixture
   # times, not measured).
-  put "repos/$R/actions/runs?head_sha=h2&per_page=100" "$(jq -nc --arg c "$(iso 25)" '{total_count: 1, workflow_runs: [{id: 21, created_at: $c}]}')"
+  put "$(runs_ep h2 1)" "$(jq -nc --arg c "$(iso 25)" '{total_count: 1, workflow_runs: [{id: 21, created_at: $c}]}')"
   put "repos/$R/actions/runs/21/jobs?filter=latest&per_page=100&page=1" "$(jq -nc --arg c "$(iso 25)" --arg s "$(iso 85)" --arg e "$(iso 880)" '{total_count: 1, jobs: [{created_at: $c, started_at: $s, completed_at: $e}]}')"
   put "repos/$R/pulls/2/reviews?per_page=100" '[]'
   # #4's run, created before #3 merged: the job waited 100s for a runner and ran to 5300; approved at
   # 5400 (fixture times, not measured).
-  put "repos/$R/actions/runs?head_sha=h4&per_page=100" "$(jq -nc --arg c "$(iso 4000)" --arg l "$(iso 9000)" '{total_count: 2, workflow_runs: [{id: 41, created_at: $c}, {id: 42, created_at: $l}]}')"
+  # They come over two pages.
+  put "$(runs_ep h4 1)" "$(jq -nc --arg c "$(iso 4000)" '{total_count: 2, workflow_runs: [{id: 41, created_at: $c}]}')"
+  put "$(runs_ep h4 2)" "$(jq -nc --arg l "$(iso 9000)" '{total_count: 2, workflow_runs: [{id: 42, created_at: $l}]}')"
   # Its jobs come over two pages, the one that finishes last on the second.
   put "repos/$R/actions/runs/41/jobs?filter=latest&per_page=100&page=1" "$(jq -nc --arg c "$(iso 4000)" --arg s "$(iso 4100)" --arg e "$(iso 4500)" '{total_count: 2, jobs: [{created_at: $c, started_at: $s, completed_at: $e}]}')"
   put "repos/$R/actions/runs/41/jobs?filter=latest&per_page=100&page=2" "$(jq -nc --arg c "$(iso 4050)" --arg s "$(iso 4150)" --arg e "$(iso 5300)" '{total_count: 2, jobs: [{created_at: $c, started_at: $s, completed_at: $e}]}')"
@@ -92,6 +112,21 @@ world(){
       updates: [$u], settle_waits: [], checks_green: [{head: "h1x", at: ($u - 100)}, {head: "h2", at: $g}], review_done: [{head: "h2", at: $r}], merge_sent: [$m]}' >> "$MWR_TIMINGS_DIR/acme/widget.jsonl"
   jq -nc --argjson j "$(ep -4000)" '{v: 1, repo: "acme/widget", pr: 2, outcome: "stopped", exit: 1, head: "h2", started: $j, ended: ($j + 50), turn_joined: [$j], turn_taken: [], updates: [], settle_waits: [], checks_green: [], review_done: [], merge_sent: []}' >> "$MWR_TIMINGS_DIR/acme/widget.jsonl"
   printf '[1,2]\n' >> "$MWR_TIMINGS_DIR/acme/widget.jsonl"
+  # The window's green pull request runs, newest first: two of workflow 7, which carries the reuse
+  # step (501 stood on an earlier run, 502 ran in full), and two of workflow 8, which does not.
+  put "$(green_ep "$S" "$U1" 1)" '{"total_count":4,"workflow_runs":[{"id":501,"workflow_id":7},{"id":503,"workflow_id":8},{"id":502,"workflow_id":7},{"id":504,"workflow_id":8}]}'
+  jobs 501 success; jobs 502 skipped; jobs 503 none
+  # Its failed pushes to main: 601 merged #11, whose last run of the same workflow was green; 602
+  # merged #12, whose last run of it was red; 603 merged no pull request; 604 merged #13, whose last
+  # run of it was canceled, so it neither passed nor failed.
+  put "$(red_ep "$S" "$U1" 1)" '{"total_count":4,"workflow_runs":[{"id":601,"workflow_id":7,"head_sha":"m1"},{"id":602,"workflow_id":7,"head_sha":"m2"},{"id":603,"workflow_id":7,"head_sha":"m3"},{"id":604,"workflow_id":7,"head_sha":"m4"}]}'
+  put "repos/$R/commits/m4/pulls?per_page=100" '[{"number":13,"merge_commit_sha":"m4","head":{"sha":"p4"}}]'
+  put "repos/$R/actions/runs?head_sha=p4&event=pull_request&per_page=100&page=1" '{"total_count":1,"workflow_runs":[{"id":705,"workflow_id":7,"conclusion":"cancelled","created_at":"2026-11-03T01:00:00Z"}]}'
+  put "repos/$R/commits/m1/pulls?per_page=100" '[{"number":11,"merge_commit_sha":"m1","head":{"sha":"p1"}}]'
+  put "repos/$R/commits/m2/pulls?per_page=100" '[{"number":12,"merge_commit_sha":"m2","head":{"sha":"p2"}}]'
+  put "repos/$R/commits/m3/pulls?per_page=100" '[]'
+  put "repos/$R/actions/runs?head_sha=p1&event=pull_request&per_page=100&page=1" '{"total_count":2,"workflow_runs":[{"id":701,"workflow_id":7,"conclusion":"success","created_at":"2026-11-03T01:00:00Z"},{"id":702,"workflow_id":9,"conclusion":"failure","created_at":"2026-11-03T02:00:00Z"}]}'
+  put "repos/$R/actions/runs?head_sha=p2&event=pull_request&per_page=100&page=1" '{"total_count":2,"workflow_runs":[{"id":703,"workflow_id":7,"conclusion":"failure","created_at":"2026-11-03T03:00:00Z"},{"id":704,"workflow_id":7,"conclusion":"success","created_at":"2026-11-03T01:00:00Z"}]}'
 }
 
 # =================================================================================================
@@ -122,7 +157,7 @@ check "#4769 the summary file holds what was printed" "busy_median_gap=600s" "$(
 # =================================================================================================
 # 2. Several windows: each said alone, then the spread across the ones that measured anything.
 # =================================================================================================
-world
+world; quiet_window 2026-10-25T00:00:00Z 2026-10-31T23:59:59Z; quiet_window 2026-10-18T00:00:00Z 2026-10-24T23:59:59Z
 out="$(MERGE_GAP_NOW="$(jq -rn '"2026-11-08T00:00:00Z" | fromdateiso8601')" bash "$TOOL" --repo "$R" --window 7d --windows 3 2>&1)"; rc=$?
 check_eq "#4769 three windows exit 0" "0" "$rc"
 check "#4769 the newest window ends at the clock" "merge-gap: window $S..$U merges=4" "$out"
@@ -136,7 +171,7 @@ world; breaks "$(pulls_ep 1)"
 out="$(bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"; rc=$?
 check_eq "#4769 a list it cannot read exits 1" "1" "$rc"
 check "#4769 and the window is unmeasured, naming what failed" "merge-gap: window $S..$U UNMEASURED: GitHub did not answer for the closed pull requests" "$out"
-world; breaks "repos/$R/actions/runs?head_sha=h4&per_page=100"
+world; breaks "$(runs_ep h4 1)"
 out="$(bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"; rc=$?
 check_eq "#4769 a waiting gap's runs it cannot read exit 1" "1" "$rc"
 check "#4769 naming the pull request" "UNMEASURED: GitHub did not answer for the runs of #4" "$out"
@@ -144,8 +179,70 @@ world; put "repos/$R/actions/runs/41/jobs?filter=latest&per_page=100&page=2" '{"
 out="$(bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"; rc=$?
 check_eq "#4769 a run whose jobs come back short of GitHub's count exits 1" "1" "$rc"
 check "#4769 and is unmeasured, never measured as if whole" "UNMEASURED: the jobs of run 41 of #4 came back 1 of 2" "$out"
+world; put "$(runs_ep h4 2)" '{"total_count":2,"workflow_runs":[]}'
+out="$(bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"; rc=$?
+check_eq "#4769 a head whose runs come back short of GitHub's count exits 1" "1" "$rc"
+check "#4769 and is unmeasured, never measured as if whole" "UNMEASURED: the runs of #4 came back 1 of 2" "$out"
 out="$(bash "$TOOL" --repo "$R" --window nonsense 2>&1)"; rc=$?
 check_eq "#4769 a window it cannot read is refused" "64" "$rc"
+
+# =================================================================================================
+# 4. A part the run measured as none is 0; a part nothing measured is empty.
+# =================================================================================================
+recs="$MWR_TIMINGS_DIR/acme/widget.jsonl"
+world; jq -R -r '(fromjson? | if type == "object" and .outcome == "merged" then (.turn_taken = [] | .review_done = []) else . end | tojson) // .' "$recs" > "$recs.new"; mv "$recs.new" "$recs"
+bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 > /dev/null 2>&1
+pairs="$(cat "$MERGE_GAP_DIR"/acme/widget/*-pairs.tsv 2>/dev/null)"
+check "#4769 a run that never took a turn or was reviewed leaves those parts empty, and a settle wait it never had and an approval nobody gave are 0" \
+  $'1\t2\t1500\tjoined\tyes\t\t0\t65\t815\t\t0\t500\t100\t20\t60\t\t' "$pairs"
+world; jq -R -r '(fromjson? | if type == "object" and .outcome == "merged" then (.checks_green = [] | .review_done = []) else . end | tojson) // .' "$recs" > "$recs.new"; mv "$recs.new" "$recs"
+bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 > /dev/null 2>&1
+pairs="$(cat "$MERGE_GAP_DIR"/acme/widget/*-pairs.tsv 2>/dev/null)"
+check "#4769 with no green seen, the review and approval waits after it are empty, never 0" \
+  $'1\t2\t1500\tjoined\tyes\t10\t0\t65\t\t\t\t\t100\t1325\t60\t\t' "$pairs"
+
+# =================================================================================================
+# 5. The share of green pull request runs that stood on an earlier run of the same tree, counted from
+#    the step tests.yml runs only on a reuse.
+# =================================================================================================
+world
+out="$(bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"; rc=$?
+check "#4769 the runs that carry the reuse step are counted, reused over all of them, and the rest named apart" \
+  "reuse: window $S..$U reused=1/2 green pull request runs carrying the step \"Reused a green run of this exact tree\"; 2 more are of workflows without it, calls=4" "$out"
+check_eq "#4769 a workflow without the step is read once, never run by run" "0" "$(grep -c 'runs/504/jobs' "$FX/gh-calls")"
+world; put "$(green_ep "$S" "$U1" 1)" '{"total_count":2,"workflow_runs":[{"id":503,"workflow_id":8},{"id":504,"workflow_id":8}]}'
+out="$(bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"; rc=$?
+check_eq "#4769 a repository with no reuse step still exits 0" "0" "$rc"
+check "#4769 and its reuse is unmeasured with the reason, never 0" \
+  "reuse: window $S..$U unmeasured: none of the 2 green pull request runs carries the step \"Reused a green run of this exact tree\", so nothing GitHub records tells a reused run from a full one, calls=2" "$out"
+world
+out="$(MERGE_GAP_MAX_RUNS=2 bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"; rc=$?
+check "#4769 more runs to read than the limit is unmeasured, naming the count and the limit" \
+  "reuse: window $S..$U unmeasured: too-many-runs 3 to read, over the limit of 2 (MERGE_GAP_MAX_RUNS), calls=3" "$out"
+check_eq "#4769 and the run past the probe is never read" "0" "$(grep -c 'runs/502/jobs' "$FX/gh-calls")"
+world; breaks "repos/$R/actions/runs/502/jobs?filter=latest&per_page=100&page=1"
+out="$(bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"; rc=$?
+check_eq "#4769 a run's jobs it cannot read for the reuse exit 1" "1" "$rc"
+check "#4769 and the reuse is unmeasured, naming the run" "reuse: window $S..$U UNMEASURED: GitHub did not answer for the jobs of run 502" "$out"
+
+# =================================================================================================
+# 6. Main red though its pull request passed alone: a failed push run on main whose commit merged a
+#    pull request whose last run of the same workflow was green.
+# =================================================================================================
+world
+out="$(bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"; rc=$?
+check "#4769 the red main runs are counted, with the ids of those whose pull request was green, and those that could not be judged" \
+  "main_red: window $S..$U red_after_green_pr=1 (runs 601) of 4 failed push runs on main; 1 whose pull request was red itself; 2 could not be judged, calls=8" "$out"
+world; put "$(red_ep "$S" "$U1" 1)" '{"total_count":0,"workflow_runs":[]}'
+out="$(bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"; rc=$?
+check "#4769 a window whose main never failed says so as a measured 0" "main_red: window $S..$U red_after_green_pr=0 of 0 failed push runs on main" "$out"
+world; breaks "repos/$R/commits/m2/pulls?per_page=100"
+out="$(bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"; rc=$?
+check_eq "#4769 a red main run it cannot look up exits 1" "1" "$rc"
+check "#4769 and main red is unmeasured, naming the run" "main_red: window $S..$U UNMEASURED: GitHub did not answer for the pull request merged as the commit of run 602" "$out"
+world
+out="$(MERGE_GAP_MAX_RUNS=2 bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"; rc=$?
+check "#4769 more red main runs than the limit is unmeasured" "main_red: window $S..$U unmeasured: too-many-runs 4 to judge, over the limit of 2 (MERGE_GAP_MAX_RUNS), calls=1" "$out"
 
 echo
 echo "passed: $pass, failed: $fail"

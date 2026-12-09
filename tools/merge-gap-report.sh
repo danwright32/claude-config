@@ -28,8 +28,12 @@
 #                        with no record, the stretches GitHub cannot split: from the earlier merge
 #                        to the first job, and from green (or approval) to the merge
 #
-# A part with nothing to measure it is left empty, never 0, and is summarized only over the gaps
-# that measured it. The record is the helper's, $MWR_TIMINGS_DIR/<owner>/<repo>.jsonl (by default
+# A part nothing measured is left empty, never 0, and is summarized only over the gaps that measured
+# it: turn_wait for a run that never took a turn, ci with no green seen (or no job started), and
+# lessons_review and approval_wait with no review seen or no green to time them from. A part that was
+# measured and took no time is 0: settle_wait for a run that had none (the helper records every
+# one), lessons_review for a review done before green, approval_wait when nobody approved or it came
+# before the checks were done. The record is the helper's, $MWR_TIMINGS_DIR/<owner>/<repo>.jsonl (by default
 # ~/.claude/state/merge-timings), on this Mac only, so merges made from the other Mac, by a teammate
 # or on GitHub's website have none: they are counted as no_record (L90), never dropped. It first says
 # how many records it read and how many lines of the file it skipped as not a JSON object. Only the
@@ -38,7 +42,22 @@
 #
 # Each window prints one line (merges, gaps, waiting gaps, the share of gaps under 20 minutes, the
 # median waiting gap, merges with no record, calls) and a line per part (median, p75, how many gaps
-# measured it, nearest rank). With more than one window, a spread line gives the min, median and max
+# measured it, nearest rank). Then two lines about the window's runs, each with its own calls:
+#
+#   reuse     of the window's green pull request runs that carry the step tests.yml runs only when a
+#             run stands on an earlier green run of the same tree ("Reused a green run of this exact
+#             tree", tools/ci-reuse-green-tree.sh), how many ran it rather than skipping it. Each
+#             workflow's newest run is read first, and a workflow whose newest run has no such step is
+#             counted apart, never run by run. With no run carrying the step it says unmeasured and
+#             why, never 0.
+#   main_red  of the window's failed push runs on the default branch, those whose commit merged a
+#             pull request whose last pull request run of the same workflow was green: the main
+#             failure the pull request's own run did not show, with their run ids; how many such pull
+#             requests were red themselves, and how many runs could not be judged (no pull request
+#             merged as that commit, or none of its runs of that workflow finished green or red).
+#
+# Each refuses, as unmeasured too-many-runs, more runs to read than MERGE_GAP_MAX_RUNS (default
+# 1000, the most GitHub lists for a filtered query); a refusal is not a failure of the report. With more than one window, a spread line gives the min, median and max
 # of the median waiting gap over the windows that measured one (L395). A window with no merges says
 # so; one GitHub did not answer for says UNMEASURED and what failed, and the exit is then 1.
 #
@@ -47,7 +66,7 @@
 # printed. MERGE_GAP_NOW (epoch seconds) is the clock the windows end at, a test seam; unset, the
 # real clock. gh is reached through PATH. It reads only, and writes nothing but those two files.
 #
-# Exit: 0 every window measured or empty, 1 a window unmeasured, 64 arguments it cannot read. Every
+# Exit: 0 every window measured or empty, 1 GitHub did not answer for something a window needed, 64 arguments it cannot read. Every
 # number in this header is one the code sets or a definition, not measured.
 set -uo pipefail
 
@@ -78,6 +97,7 @@ fi
 first_since=$(( last_until - windows * len ))
 iso(){ jq -rn --argjson t "$1" '$t | todateiso8601'; }
 
+max_runs="${MERGE_GAP_MAX_RUNS:-1000}"; [[ "$max_runs" =~ ^[1-9][0-9]*$ ]] || usage "MERGE_GAP_MAX_RUNS must be a whole number from 1."
 calls=0
 api(){ calls=$((calls + 1)); ans="$(gh api "$@" 2>/dev/null)"; }   # sets ans; never in a substitution
 
@@ -88,6 +108,25 @@ stamp="$(jq -rn --argjson t "$now" '$t | strftime("%Y%m%dT%H%M%SZ")')"
 summary="$work/summary"; : > "$summary"
 say(){ printf '%s\n' "$1"; printf '%s\n' "$1" >> "$summary"; }
 failed=""
+
+# read_pages <endpoint ending in per_page=100> <key> <out file>: every page of a listing answered as
+# {total_count, <key>: [...]}, one item a line into <out file>. 0 read GitHub's whole count, 1 GitHub
+# did not answer, 2 it gave no count, 3 short of its count; got and total say how far it came.
+read_pages(){
+  local base="$1" key="$2" out="$3" page=1 n
+  got=0; total=""; : > "$out"
+  while :; do
+    api "$base&page=$page" && printf '%s' "$ans" | jq -e --arg k "$key" '(.[$k] | type) == "array"' >/dev/null 2>&1 || return 1
+    total="$(printf '%s' "$ans" | jq -r '.total_count // empty')"
+    case "$total" in ''|*[!0-9]*) return 2 ;; esac
+    n="$(printf '%s' "$ans" | jq --arg k "$key" '.[$k] | length')"
+    printf '%s' "$ans" | jq -c --arg k "$key" '.[$k][]' >> "$out"
+    got=$((got + n))
+    { [ "$got" -ge "$total" ] || [ "$n" -eq 0 ]; } && break
+    page=$((page + 1))
+  done
+  [ "$got" -eq "$total" ] || return 3
+}
 
 # The helper's records for this repository: one JSON object a line. Each line is parsed alone, so a
 # line that is not one (cut short by a full disk, say) is skipped and counted, and never takes the
@@ -104,7 +143,7 @@ else
 fi
 
 # Every closed pull request into the default branch updated since the oldest window began, read once.
-list_ok=""
+list_ok=""; def=""
 if api "repos/$repo" && def="$(printf '%s' "$ans" | jq -r '.default_branch // empty' 2>/dev/null)" && [ -n "$def" ]; then
   : > "$work/pulls"; page=1; list_ok=1
   while :; do
@@ -149,31 +188,27 @@ window_report(){   # window_report <since epoch> <until epoch>
   nums="$(jq -r --slurpfile recs "$work/records" "$JQ_DEFS pairs(\$recs[0])[] | select(.busy != \"no\") | \"\(.x.n) \(.x.head) \(.m)\"" "$work/merges")"
   while read -r num head merged; do
     [ -n "$num" ] || continue
-    if ! api "repos/$repo/actions/runs?head_sha=$head&per_page=100" || ! printf '%s' "$ans" | jq -e '(.workflow_runs | type) == "array"' >/dev/null 2>&1; then
-      say "merge-gap: window $label UNMEASURED: GitHub did not answer for the runs of #$num."; failed=1; return
-    fi
-    printf '%s' "$ans" | jq -c --argjson m "$merged" '.workflow_runs[] | select((.created_at | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) <= $m) | .id' > "$work/runs-$num"
+    # The head's runs, every page, and then each run's jobs, every page, of its latest attempt: the
+    # attempt whose result the merge waited on. A read short of GitHub's own count is unmeasured,
+    # never measured as if whole. The jobs rule is merge-ahead.sh's run_jobs, kept here because that
+    # script runs as a child and is never sourced, and because pricing needs every attempt where this
+    # needs the latest.
+    read_pages "repos/$repo/actions/runs?head_sha=$head&per_page=100" workflow_runs "$work/page"
+    case $? in
+      0) ;;
+      3) say "merge-gap: window $label UNMEASURED: the runs of #$num came back $got of $total."; failed=1; return ;;
+      *) say "merge-gap: window $label UNMEASURED: GitHub did not answer for the runs of #$num."; failed=1; return ;;
+    esac
+    jq -c --argjson m "$merged" 'select((.created_at | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) <= $m) | .id' "$work/page" > "$work/runs-$num"
     : > "$work/jobs-$num"
-    # Each run's jobs, every page, of its latest attempt: the attempt whose result the merge waited
-    # on. A read short of GitHub's own count is unmeasured, never measured as if whole. The rule is
-    # merge-ahead.sh's run_jobs, kept here because that script runs as a child and is never sourced,
-    # and because pricing needs every attempt where this needs the latest.
     while read -r id; do
-      local page=1 got=0 total n
-      while :; do
-        if ! api "repos/$repo/actions/runs/$id/jobs?filter=latest&per_page=100&page=$page" || ! printf '%s' "$ans" | jq -e '(.jobs | type) == "array"' >/dev/null 2>&1; then
-          say "merge-gap: window $label UNMEASURED: GitHub did not answer for the jobs of run $id of #$num."; failed=1; return
-        fi
-        total="$(printf '%s' "$ans" | jq -r '.total_count // empty')"; n="$(printf '%s' "$ans" | jq '.jobs | length')"
-        case "$total" in ''|*[!0-9]*) say "merge-gap: window $label UNMEASURED: GitHub gave no count of the jobs of run $id of #$num."; failed=1; return ;; esac
-        printf '%s' "$ans" | jq -c '.jobs[]' >> "$work/jobs-$num"
-        got=$((got + n))
-        { [ "$got" -ge "$total" ] || [ "$n" -eq 0 ]; } && break
-        page=$((page + 1))
-      done
-      if [ "$got" -ne "$total" ]; then
-        say "merge-gap: window $label UNMEASURED: the jobs of run $id of #$num came back $got of $total."; failed=1; return
-      fi
+      read_pages "repos/$repo/actions/runs/$id/jobs?filter=latest&per_page=100" jobs "$work/page"
+      case $? in
+        0) cat "$work/page" >> "$work/jobs-$num" ;;
+        2) say "merge-gap: window $label UNMEASURED: GitHub gave no count of the jobs of run $id of #$num."; failed=1; return ;;
+        3) say "merge-gap: window $label UNMEASURED: the jobs of run $id of #$num came back $got of $total."; failed=1; return ;;
+        *) say "merge-gap: window $label UNMEASURED: GitHub did not answer for the jobs of run $id of #$num."; failed=1; return ;;
+      esac
     done < "$work/runs-$num"
     if ! api "repos/$repo/pulls/$num/reviews?per_page=100" || ! printf '%s' "$ans" | jq -e 'type == "array"' >/dev/null 2>&1; then
       say "merge-gap: window $label UNMEASURED: GitHub did not answer for the reviews of #$num."; failed=1; return
@@ -208,19 +243,19 @@ window_report(){   # window_report <since epoch> <until epoch>
                | (($r.merge_sent // []) | last) as $sent
                | $dd.approved as $ap
                | nmax([$gr, $rv]) as $done
-               | {turn_wait: (if $tk == null then 0 else ov($p; $tk; $p; $m) end),
+               | {turn_wait: ov($p; $tk; $p; $m),
                   settle_wait: ([($r.settle_waits // [])[] | ov(.from; .to; $p; $m)] | add // 0),
                   update_to_first_job: ov($up // $fc; $fs; $p; $m),
                   ci: ov($fs; $gr; $p; $m),
-                  lessons_review: (if $rv != null and $gr != null and $rv > $gr then ov($gr; $rv; $p; $m) else 0 end),
-                  approval_wait: (if $ap != null and $done != null and $ap > $done then ov($done; $ap; $p; $m) else 0 end),
+                  lessons_review: (if $rv == null or $gr == null then null elif $rv > $gr then ov($gr; $rv; $p; $m) else 0 end),
+                  approval_wait: (if $gr == null then null elif $ap != null and $ap > $done then ov($done; $ap; $p; $m) else 0 end),
                   poll_lag: ov(nmax([$gr, $rv, $ap]); $sent; $p; $m),
                   merge: ov($sent; $m; $p; $m)}
                | . + {other: ($gap - ([.turn_wait, .settle_wait, .update_to_first_job, .ci, .lessons_review, .approval_wait, .poll_lag, .merge] | map(. // 0) | add))}
              else
                $g.p as $p | $g.m as $m | $dd.approved as $ap
                | {ci: ov($fs; $lc; $p; $m),
-                  approval_wait: (if $ap != null and $lc != null and $ap > $lc then ov($lc; $ap; $p; $m) else 0 end),
+                  approval_wait: (if $lc == null then null elif $ap != null and $ap > $lc then ov($lc; $ap; $p; $m) else 0 end),
                   unsplit_before_ci: ov($p; $fs; $p; $m),
                   unsplit_after_green: ov(nmax([$lc, $ap]); $m; $p; $m)}
              end)
@@ -241,10 +276,107 @@ window_report(){   # window_report <since epoch> <until epoch>
   grep '^ROW' "$work/out" | cut -f2- >> "$work/pairs"
 }
 
+REUSE_STEP="Reused a green run of this exact tree"
+# reuse_step <run id>: sets st to success when any job of the run ran the reuse step (the run stood
+# on an earlier one), skipped when its jobs carry the step and skipped it (a full run), none when no
+# job carries it. Never called in a substitution, so its calls are counted.
+reuse_step(){
+  read_pages "repos/$repo/actions/runs/$1/jobs?filter=latest&per_page=100" jobs "$work/rjobs" || return 1
+  st="$(jq -rs --arg s "$REUSE_STEP" '[.[].steps[]? | select(.name == $s) | .conclusion] | if length == 0 then "none" elif any(. == "success") then "success" else "skipped" end' "$work/rjobs")"
+}
+
+reuse_report(){   # reuse_report <since epoch> <until epoch>
+  local label="$(iso "$1")..$(iso "$2")" c0="$calls" wf id seen="" probes=0 marked=0 reused=0 unmarked=0 need n st
+  read_pages "repos/$repo/actions/runs?event=pull_request&status=success&created=$(iso "$1")..$(iso $(( $2 - 1 )))&per_page=100" workflow_runs "$work/green"
+  case $? in
+    0) ;;
+    3) say "reuse: window $label UNMEASURED: the green pull request runs came back $got of $total."; failed=1; return ;;
+    *) say "reuse: window $label UNMEASURED: GitHub did not answer for the green pull request runs."; failed=1; return ;;
+  esac
+  n="$(grep -c . "$work/green")"
+  if [ "$n" -eq 0 ]; then say "reuse: window $label unmeasured: no green pull request run in the window, calls=$((calls - c0))"; return; fi
+  # Each workflow's newest run first: it says whether that workflow carries the step at all.
+  jq -r '.workflow_id' "$work/green" | awk '!s[$0]++' > "$work/wfs"
+  probes="$(grep -c . "$work/wfs")"
+  if [ "$probes" -gt "$max_runs" ]; then
+    say "reuse: window $label unmeasured: too-many-runs $probes to read, over the limit of $max_runs (MERGE_GAP_MAX_RUNS), calls=$((calls - c0))"; return
+  fi
+  : > "$work/marked"
+  while read -r wf; do
+    [ -n "$wf" ] || continue
+    id="$(jq -r --arg w "$wf" 'select((.workflow_id | tostring) == $w) | .id' "$work/green" | sed -n 1p)"
+    if ! reuse_step "$id"; then say "reuse: window $label UNMEASURED: GitHub did not answer for the jobs of run $id."; failed=1; return; fi
+    if [ "$st" = none ]; then
+      unmarked=$(( unmarked + $(jq -r --arg w "$wf" 'select((.workflow_id | tostring) == $w) | .id' "$work/green" | grep -c .) ))
+    else
+      printf '%s %s\n' "$wf" "$st" >> "$work/marked"
+    fi
+  done < "$work/wfs"
+  need=$(( probes + n - unmarked - $(grep -c . "$work/marked") ))
+  if [ "$need" -gt "$max_runs" ]; then
+    say "reuse: window $label unmeasured: too-many-runs $need to read, over the limit of $max_runs (MERGE_GAP_MAX_RUNS), calls=$((calls - c0))"; return
+  fi
+  while read -r wf st; do
+    [ -n "$wf" ] || continue
+    marked=$((marked + 1)); [ "$st" = success ] && reused=$((reused + 1))
+    seen="$(jq -r --arg w "$wf" 'select((.workflow_id | tostring) == $w) | .id' "$work/green" | sed 1d)"
+    while read -r id; do
+      [ -n "$id" ] || continue
+      if ! reuse_step "$id"; then say "reuse: window $label UNMEASURED: GitHub did not answer for the jobs of run $id."; failed=1; return; fi
+      marked=$((marked + 1)); [ "$st" = success ] && reused=$((reused + 1))
+    done <<< "$seen"
+  done < "$work/marked"
+  if [ "$marked" -eq 0 ]; then
+    say "reuse: window $label unmeasured: none of the $n green pull request runs carries the step \"$REUSE_STEP\", so nothing GitHub records tells a reused run from a full one, calls=$((calls - c0))"
+  else
+    say "reuse: window $label reused=$reused/$marked green pull request runs carrying the step \"$REUSE_STEP\"; $unmarked more are of workflows without it, calls=$((calls - c0))"
+  fi
+}
+
+main_red_report(){   # main_red_report <since epoch> <until epoch>
+  local label="$(iso "$1")..$(iso "$2")" c0="$calls" n id wf sha head verdict green_ids="" green=0 pr_red=0 unjudged=0
+  if [ -z "$def" ]; then say "main_red: window $label UNMEASURED: GitHub did not answer for the repository's default branch."; failed=1; return; fi
+  read_pages "repos/$repo/actions/runs?branch=$def&event=push&status=failure&created=$(iso "$1")..$(iso $(( $2 - 1 )))&per_page=100" workflow_runs "$work/red"
+  case $? in
+    0) ;;
+    3) say "main_red: window $label UNMEASURED: the failed push runs on $def came back $got of $total."; failed=1; return ;;
+    *) say "main_red: window $label UNMEASURED: GitHub did not answer for the failed push runs on $def."; failed=1; return ;;
+  esac
+  n="$(grep -c . "$work/red")"
+  if [ "$n" -gt "$max_runs" ]; then
+    say "main_red: window $label unmeasured: too-many-runs $n to judge, over the limit of $max_runs (MERGE_GAP_MAX_RUNS), calls=$((calls - c0))"; return
+  fi
+  jq -r '"\(.id) \(.workflow_id) \(.head_sha)"' "$work/red" > "$work/red-list"
+  while read -r id wf sha; do
+    [ -n "$id" ] || continue
+    if ! api "repos/$repo/commits/$sha/pulls?per_page=100" || ! printf '%s' "$ans" | jq -e 'type == "array"' >/dev/null 2>&1; then
+      say "main_red: window $label UNMEASURED: GitHub did not answer for the pull request merged as the commit of run $id."; failed=1; return
+    fi
+    head="$(printf '%s' "$ans" | jq -r --arg s "$sha" '[.[] | select(.merge_commit_sha == $s) | .head.sha] | first // empty')"
+    if [ -z "$head" ]; then unjudged=$((unjudged + 1)); continue; fi
+    read_pages "repos/$repo/actions/runs?head_sha=$head&event=pull_request&per_page=100" workflow_runs "$work/prruns"
+    case $? in
+      0) ;;
+      3) say "main_red: window $label UNMEASURED: the pull request runs behind run $id came back $got of $total."; failed=1; return ;;
+      *) say "main_red: window $label UNMEASURED: GitHub did not answer for the pull request runs behind run $id."; failed=1; return ;;
+    esac
+    # The pull request's last run of the workflow that failed on main.
+    verdict="$(jq -rs --arg w "$wf" '[.[] | select((.workflow_id | tostring) == $w)] | sort_by(.created_at) | last | .conclusion // "none"' "$work/prruns")"
+    case "$verdict" in
+      success) green=$((green + 1)); green_ids="$green_ids${green_ids:+ }$id" ;;
+      failure|timed_out) pr_red=$((pr_red + 1)) ;;
+      *) unjudged=$((unjudged + 1)) ;;
+    esac
+  done < "$work/red-list"
+  say "main_red: window $label red_after_green_pr=$green${green_ids:+ (runs ${green_ids// /, })} of $n failed push runs on main; $pr_red whose pull request was red itself; $unjudged could not be judged, calls=$((calls - c0))"
+}
+
 printf 'prev\tpr\tgap\tbusy\trecord\tturn_wait\tsettle_wait\tupdate_to_first_job\tci\tlessons_review\tapproval_wait\tpoll_lag\tmerge\tother\trunner_queue\tunsplit_before_ci\tunsplit_after_green\n' > "$work/pairs"
 : > "$work/medians"
 for (( i = 0; i < windows; i++ )); do
   window_report $(( last_until - (i + 1) * len )) $(( last_until - i * len ))
+  reuse_report $(( last_until - (i + 1) * len )) $(( last_until - i * len ))
+  main_red_report $(( last_until - (i + 1) * len )) $(( last_until - i * len ))
 done
 if [ "$windows" -gt 1 ]; then
   if [ -s "$work/medians" ]; then

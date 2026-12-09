@@ -4985,7 +4985,11 @@ consecutive merges in a busy stretch into turn wait, settle wait, update to firs
 lessons review, approval wait, poll lag and the merge itself, with what is left over shown rather
 than hidden. It counts the merges this Mac holds no record for (the other Mac's, a teammate's, one
 made on GitHub), gives the spread of the median waiting gap over several windows, and writes its
-files under `~/.claude/state/merge-gap/` (`MERGE_GAP_DIR`), never into a repository.
+files under `~/.claude/state/merge-gap/` (`MERGE_GAP_DIR`), never into a repository. For each window
+it also says how many green pull request runs stood on an earlier green run of the same tree, read
+from the step tests.yml runs only on a reuse (unmeasured, never 0, where no run carries that step),
+and how many failed push runs on main merged a pull request whose own last run of that workflow was
+green, with their run ids and how many could not be judged.
 `hooks/lib/merge-ahead.sh` is the line's own script, run as a child process and never sourced, whose
 every subcommand exits 0 with one parsable answer line and exits non zero only when it crashed.
 `price` gives billed minutes per merged pull request over a window: from the jobs API (every run

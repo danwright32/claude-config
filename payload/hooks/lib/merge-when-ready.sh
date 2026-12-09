@@ -513,10 +513,13 @@ tm_mark(){   # tm_mark <tm_green|tm_review> <head>: the first time that head is 
   case $'\n'"${!1}" in *$'\n'"$2 "*) return 0 ;; esac
   tm_add "$1" "$2 $(now)"
 }
-tm_settle_end(){   # tm_settle_end <what ended it>: closes the open settle wait, if one is
+tm_settle_end(){   # tm_settle_end <what ended it> [<when>]: closes the open settle wait, if one is
   [ -n "$tm_settle_from" ] || return 0
-  tm_add tm_settles "$tm_settle_from $(now) $1"; tm_settle_from=""
+  tm_add tm_settles "$tm_settle_from ${2:-$(now)} $1"; tm_settle_from=""
 }
+# An update is recorded only once it worked, at the time it was sent: one refused for the rate limit,
+# or refused outright, updated nothing.
+tm_updated(){ tm_settle_end update "$1"; tm_add tm_updates "$1"; }   # tm_updated <when it was sent>
 tm_write(){   # tm_write <exit>: one line appended, never a change to the exit
   local rc="$1" dir file outcome line ended
   [ -n "${slug:-}" ] && [ -n "${t0:-}" ] || return 0
@@ -3168,8 +3171,7 @@ EOF_VIEW
       wait_a_look "settle:$base" "Head ${head:0:7}: behind $base, with $base still moving; updating once it has been still for $(mins "$SETTLE")."
       continue
     fi
-    tm_settle_end update
-    tm_add tm_updates "$(now)"
+    upd_sent="$(now)"
     if ! upd="$(gh_as pr update-branch "$pr" --repo "$slug" 2>&1)"; then
       # Refused for the rate limit, which updates nothing: paused, and made at a later look
       # (claude-config#1482). Any other refusal is a conflict or a rule, for a person, unless the
@@ -3178,6 +3180,7 @@ EOF_VIEW
       if ghp_rate_limited "$upd"; then rate_pause "the update of #$pr with $base" "$upd"; continue; fi
       phase_local "merging $base into ${head:0:7} here, after GitHub refused the update"
       if readme_rows_merge; then
+        tm_updated "$upd_sent"
         updates=$((updates + 1))
         updated_from="$head"; updated_at="$(now)"; catching_up=1; tip_ok_for=""
         say "GitHub would not update #$pr with $base (${upd:0:200}), and the only conflict was in rows of README.md's mods table, so this merged $base into it here and pushed ${rr_new:0:7} to $branch (update $updates): $rr_report. Waiting for the new head's checks and lessons review."
@@ -3186,6 +3189,7 @@ EOF_VIEW
       fi
       stop 1 "Stopped: GitHub refused to update #$pr with $base: ${upd:0:500}. $rr_why Nothing was merged; resolve it by hand."
     fi
+    tm_updated "$upd_sent"
     updates=$((updates + 1))
     # The next look confirms the head against the branch again even if GitHub shows the same one,
     # since that is how an update GitHub has not shown looks (claude-config#1500).
