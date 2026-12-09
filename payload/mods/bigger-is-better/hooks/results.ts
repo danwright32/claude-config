@@ -2317,10 +2317,12 @@ async function mainsOf($: EngineInterface, subjects: readonly string[]): Promise
 // job's. A pull request gh says is not in a repository is not that repository's merge.
 //
 // A bigger pick nothing names is kept for no repository, so there is none to look in for it. Where
-// the session holds one and looking in those repositories neither held the merge nor read its pull
-// request, the merge is held for the pick: the pull request may be one under no pass anywhere. Its
-// one step is a folder written out, since naming the repository still leaves no checkout to read
-// the pull request's subjects in.
+// the session holds one and looking in those repositories did not hold the merge, it is held for
+// the pick, whether or not one of them has a pull request of the number named: that says nothing of
+// the repository the merge is in, whose pull request may be one under no pass. The one merge left
+// to run is of a pull request read in the repository the command names, which `pullJudged` judged
+// for the pick too. The hold's one step is a folder written out, since naming a repository the
+// guard keeps nothing for still leaves no checkout to read the pull request's subjects in.
 async function unfollowedHeld($: EngineInterface, callId: unknown, gh: MergeCommand, kept: Kept, after: After[], heldFor: Set<string>, left: Left): Promise<Hold[]> {
   const named = gh.positionals[0]
   const unnamed = kept.unnamed
@@ -2375,16 +2377,18 @@ async function unfollowedHeld($: EngineInterface, callId: unknown, gh: MergeComm
       safe: SAFE_FOLDER,
     })
   }
-  // Read in none of them, it is a pull request of a repository the guard keeps nothing for.
-  const elsewhere = !unread && read === undefined && unnamed.picks.length > 0
-  if (elsewhere)
+  // A pull request of this number read in one of them is the one this merge is of only where the
+  // command names that repository, and it was then judged there for the pick as well.
+  const placed = read !== undefined && typeof gh.named === 'string'
+  const forThePick = !holds.length && !placed && unnamed.picks.length > 0
+  if (forThePick)
     holds.push(
       await forPick(
         `is holding this merge. The guard cannot follow the folder it runs in (a cd to a place only the shell knows), so it cannot tell which repository pull request ${clip(named, 80)} is in or whether it is built under a pass`,
         `This merge is held: the guard cannot follow the folder it runs in, so it cannot tell which repository pull request ${clip(named, 80)} is in`,
       ),
     )
-  await event($, 'merge-placed', { why: 'unfollowed-folder', outcome: unread || elsewhere ? 'unplaced' : read !== undefined ? 'judged' : 'cleared', ...(read !== undefined ? { pr: read } : {}) })
+  await event($, 'merge-placed', { why: 'unfollowed-folder', outcome: unread || forThePick ? 'unplaced' : read !== undefined ? 'judged' : 'cleared', ...(read !== undefined ? { pr: read } : {}) })
   return holds
 }
 

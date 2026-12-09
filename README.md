@@ -17130,7 +17130,8 @@ days on the work MacBook 10 of 144 bigger picks had no claim, cover or dispatch,
 merge for them would have held six merges of jobs built under a second offer, where holding only a
 pull request under no pass fires once, on the failure
 (`payload/mods/bigger-is-better/tests/measured-4700.txt`). The refusal names each such offer by its
-id, its job and how long ago it was picked, newest first, and the two ways out: claim the job under
+id, its job and how long ago it was picked, newest first (the newest five, then a count of the
+rest), and the two ways out: claim the job under
 the pick (the claim tool, or the cover tool with the issue it closes), after which the merge waits
 for its result, or put the pull request's own pass on record. An agent's held merge is told to hand
 back instead, since only the main session claims an offer. A pick of the version asked for, a pick
@@ -17138,8 +17139,10 @@ given in another session, an offer waiting or closed and a pick a dispatch names
 no turn end is held. The hold and the result tool's refusal read "nothing names this offer" through
 one function (`hooks/unclaimed.ts`), so a merge is held exactly where a result would be refused for
 that reason. Each hold of #4638 for a merge the mod cannot place also stands where all that is at
-stake is such a pick; from a folder the mod could not follow, the one step is a folder written out,
-since a pick names no repository to look in. A stored offer that does not read, that nothing names
+stake is such a pick; from a folder the mod could not follow, the merge is held for the pick unless
+a job or a record already held it, or it names the repository a job is kept for and its pull
+request was read and judged there, and the one step is a folder written out, since a pick names no
+repository to look in. A stored offer that does not read, that nothing names
 and that may be this session's, is said as the mod's own failure and holds nothing. Once a merge
 has returned, the
 pull request's size is written to `events.jsonl` (`merge-size`) beside the size the picked version

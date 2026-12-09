@@ -3017,6 +3017,71 @@ test('#4700: a merge in a folder the guard cannot follow is held while this sess
   expect((await merge($, w)).deny).toBe(HELD_UNCLAIMED)
 })
 
+test('#4700: a merge in a folder the guard cannot follow is held for a bigger pick nothing names though a repository a job is kept for has a pull request of its number, merged or open under a pass, and a job that owes a result holds it alone, in its own words', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await answered($, w, 'o2', { ...HUNDRED, subject: 'keeping the export from timing out' })
+  const other = '( cd "$SOMEWHERE" && exec gh pr merge 77 --squash )'
+  w.tctl.pipeline[other] = [{ words: ['gh', 'pr', 'merge', '77', '--squash'], folder: null }]
+  // Open in app on the branch of a job that owes its result: that job's hold stands, and the pick adds none.
+  w.tctl.prs['77'] = pr({ number: 77 })
+  const owed = await merge($, w, other)
+  expect(owed.deny).toContain('(offer o1). No result is recorded for it.')
+  expect(owed.deny).not.toContain('offer o2')
+  await result($, ONE_TEN)
+  const held = `${GUARD_HOLDS} merge. The guard cannot follow the folder it runs in (a cd to a place only the shell knows), so it cannot tell which repository pull request 77 is in or whether it is built under a pass, and this session holds Dan's pick of the bigger version of keeping the export from timing out (offer o2) with no claim and no dispatch under it. ${FOLDER_ONLY}`
+  // Open there under a pass, its result recorded: pull request 77 of another repository may be under none.
+  expect((await merge($, w, other)).deny).toBe(held)
+  // Merged there long ago.
+  w.tctl.prs['77'] = pr({ number: 77, state: 'MERGED', headRefName: 'old-work' })
+  expect((await merge($, w, other)).deny).toBe(held)
+  // No pull request 77 there.
+  delete w.tctl.prs['77']
+  expect((await merge($, w, other)).deny).toBe(held)
+  expect(
+    of(w.events(), 'merge-held')
+      .slice(1)
+      .map(l => [l.pr, l.offers, l.why]),
+  ).toEqual([
+    [null, ['o2'], ['unfollowed-folder']],
+    [null, ['o2'], ['unfollowed-folder']],
+    [null, ['o2'], ['unfollowed-folder']],
+  ])
+  expect(placed(w).slice(1)).toEqual([
+    { why: 'unfollowed-folder', outcome: 'unplaced', pr: 77 },
+    { why: 'unfollowed-folder', outcome: 'unplaced', pr: 77 },
+    { why: 'unfollowed-folder', outcome: 'unplaced' },
+  ])
+  // Naming the repository the job is kept for places the merge: pull request 77 is judged there, for the pick as well.
+  const inApp = '( cd "$SOMEWHERE" && exec gh pr merge 77 --squash --repo sam/app )'
+  w.tctl.pipeline[inApp] = [{ words: ['gh', 'pr', 'merge', '77', '--squash', '--repo', 'sam/app'], folder: null }]
+  w.tctl.prs['77'] = pr({ number: 77, headRefName: 'other-work' })
+  expect((await merge($, w, inApp)).deny).toContain(`${NO_PASS}, and this session holds Dan's pick of the bigger version of keeping the export from timing out (offer o2, picked just now) with no claim and no dispatch under it`)
+  w.tctl.prs['77'] = pr({ number: 77 })
+  expect(await merge($, w, inApp)).toEqual(RAN)
+  expect(placed(w).at(-1)).toEqual({ why: 'unfollowed-folder', outcome: 'judged', pr: 77 })
+  // From the session's own folder, written out, pull request 77 is judged in app, where it is under a pass.
+  expect(await merge($, w, 'gh pr merge 77 --squash')).toEqual(RAN)
+})
+
+test('#4700: six bigger picks nothing names are said as the newest five, each by its job, its offer and how long ago it was picked, then a count of the rest, and the event names all six', KIT, async ($, on) => {
+  const w = await app($, on)
+  for (const id of ['o1', 'o2', 'o3', 'o4', 'o5']) {
+    await answered($, w, id, HUNDRED)
+    await w.clock.advance(HOUR)
+  }
+  await answered($, w, 'o6', { ...HUNDRED, subject: 'keeping the export from timing out' })
+  w.tctl.prs['34'] = pr()
+  const faster = 'of the bigger version of making the report page faster'
+  expect((await merge($, w)).deny).toBe(
+    `The bigger is better guard is holding this merge of pull request #34 (${SHOWN}): ${NO_PASS}, and this session holds Dan's picks of the bigger version of keeping the export from timing out (offer o6, picked just now), and ${faster} (offer o5, picked 1 hour ago), and ${faster} (offer o4, picked 2 hours ago), and ${faster} (offer o3, picked 3 hours ago), and ${faster} (offer o2, picked 4 hours ago), and 1 more, with no claim and no dispatch under any of them, so a result for any of them would be refused. If this pull request is one of those jobs, ${CLAIM_IT('its offer')} Then send the same merge again.`,
+  )
+  expect(w.drawn.at(-1)).toMatchObject({
+    reason: `This merge of pull request #34 is held: nothing on record says which version ${SHOWN} builds, and 6 of your picks of a bigger version have no job claimed under them, the newest of keeping the export from timing out (offer o6).`,
+  })
+  expect(of(w.events(), 'merge-held')).toMatchObject([{ pr: 34, offers: ['o6', 'o5', 'o4', 'o3', 'o2', 'o1'], why: ['unclaimed-pick'] }])
+})
+
 test("#4700: a stored offer that does not read is said as the guard's own failure where it may be this session's, the merge is still held for the pick that reads, and a store that cannot be read passes the merge with a line", KIT, async ($, on) => {
   const w = await app($, on)
   await answered($, w, 'o1', HUNDRED)

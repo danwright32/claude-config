@@ -11413,10 +11413,13 @@ gets, so a reason to hold added there holds on every route (3). What each case l
   unreadable command where an open pull request is under no pass, or the open ones cannot be
   listed; a named pull request gh fails to read. A pick is kept for no repository, so from a
   folder the guard cannot follow there is none to look in for it: where the repositories a job
-  or a record is kept for neither held the merge nor read its pull request, the merge is held
-  for the pick, and its one step is a folder written out in plain words, since a repository
-  named in the command still gives the guard no checkout to read the pull request's branch and
-  issues in ("A bigger pick nothing names" below).
+  or a record is kept for did not hold the merge, it is held for the pick, whether or not one
+  of them has a pull request of the number named, since that pull request is not known to be
+  the one the merge is of. The one such merge that runs names the repository a job or a record
+  is kept for and is of a pull request read there, which is judged there for the pick as a
+  named one is. The hold's one step is a folder written out in plain words, since a repository
+  the guard keeps nothing for, named in the command, still gives it no checkout to read the
+  pull request's branch and issues in ("A bigger pick nothing names" below).
 
 A hold with no pull request read is a `merge-held` event whose `pr` is null, with the case in
 `why`, and for `pull-unread` the word the command named in `named` and gh's reason in `error`.
@@ -11527,7 +11530,8 @@ Must always be true:
 
 1. A merge this session sends for an open pull request whose branch and issues hold no pass
    never runs while this session holds a bigger pick that no claim, cover or dispatch names, and
-   the refusal names each such offer by its id and its job.
+   the refusal names each such offer by its id and its job, the newest five by name and the rest
+   as a count.
 2. Only the guard's own records end the hold: a claim, cover or dispatch naming the offer, or a
    pass on the pull request. The same merge sent again with nothing changed is held again.
 3. A pull request with a pass of its own is never held for such a pick, and no pick of the
