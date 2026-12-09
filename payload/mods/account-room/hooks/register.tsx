@@ -8,7 +8,7 @@ import { readEveryMac, writeMacFile } from './readings-io.ts'
 import type { ReadingsIo } from './readings-io.ts'
 import { accountMoved, expire, holding, loopEnded, noLoops, replyArrived, requestAhead } from './replies.ts'
 import type { Loops } from './replies.ts'
-import { card, fromRateLimits, nameOf, triggered, verdict } from './room.ts'
+import { card, fromRateLimits, nameOf, notShown, notShownLine, triggered, verdict } from './room.ts'
 import type { Account, Offset, Reading, Unavailable, Unsaved, Verdict } from './room.ts'
 import { isShown } from './board.ts'
 import { accountKey, combine, hiddenPath, isWorthWriting, merge, mergeNicknames, moved, nicknameRefusal, nicknamesPath, parseHidden, parseNicknames, serializeNicknames, withAccount, withName, withSighting } from './store.ts'
@@ -733,6 +733,25 @@ const afterStart = async ($: EngineInterface, s: AccountRoomSession) => {
 }
 
 /**
+ * Says once per session, by kind, each limit Claude Code handed over that the card has no place
+ * for. The time zone is read only for a kind not yet said, so a known set costs no process.
+ */
+const sayNotShown = async ($: EngineInterface, windows: Parameters<typeof fromRateLimits>[0], now: number) => {
+  for (const l of notShown(windows)) {
+    const key = `not-shown:${l.kind}`
+    if (noted.has(key)) continue
+    const at = l.resetsAt
+    if (at === null) {
+      once($, key, notShownLine(l, now, null))
+      continue
+    }
+    const offAt = await offsetOf($, at)
+    const offNow = await offsetOf($)
+    once($, key, notShownLine(l, now, x => (x === at ? offAt : offNow)))
+  }
+}
+
+/**
  * One thing heard of a loop (the main conversation, or a subagent by its id), in its turn: a
  * request about to go at a turn's start ('first') or after a tool's result ('next'), a reply row
  * ('row'), or the turn's end ('end'). At each step the limits Claude Code holds are read once:
@@ -761,13 +780,16 @@ const hear = ($: EngineInterface, kind: 'first' | 'next' | 'row' | 'end', agentI
       return
     }
     if (kind !== 'end') loops = holding(loops, loop, tick, fromRateLimits(windows, now) ?? null)
-    if (!step.take) return
-    const reading = fromRateLimits(windows, step.take.at)
-    if (!reading || !moved(step.take.since ?? undefined, reading)) return
-    // Filing it can wait on GitHub, so it leaves the queue the next step is heard on.
-    $.clock.after(0, () => {
-      takeIn($, reading, era).catch(err => once($, 'measure-failed', `Account room: a rate limit reading could not be taken in: ${message(err)}`))
-    })
+    const take = step.take
+    const reading = take ? fromRateLimits(windows, take.at) : undefined
+    if (take && reading && moved(take.since ?? undefined, reading)) {
+      // Filing it can wait on GitHub, so it leaves the queue the next step is heard on.
+      $.clock.after(0, () => {
+        takeIn($, reading, era).catch(err => once($, 'measure-failed', `Account room: a rate limit reading could not be taken in: ${message(err)}`))
+      })
+    }
+    // Last, so the step's figures are held and sent to be filed before any limit is named.
+    await sayNotShown($, windows, now)
   }).catch(err => once($, 'hear-failed', `Account room: a step of a turn could not be heard, so its figures are not recorded: ${message(err)}`))
 }
 

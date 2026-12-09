@@ -608,6 +608,7 @@ check "R2 a program on standard input that names the library is refused, saying 
 # Still possible: the two forms that only read, and every command that names the file without
 # running it.
 for cmd in "python3 ~/.claude/hooks/lib/announce-approval.py list" \
+           "python3 ~/.claude/hooks/lib/announce-approval.py list --repo acme/widget --pr 7" \
            "python3 -B $LIBRARY check --repo acme/widget --hash $H" \
            "sudo -u root python3 -BX utf8 $LIBRARY list" \
            "python3 -Bm py_compile $LIBRARY" \

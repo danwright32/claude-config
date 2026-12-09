@@ -174,7 +174,7 @@ def make(judged_by_name, sh_redirect):
                 got = False
                 if any(self.starts_command(t) for t in BETWEEN.split(word) if t):
                     try:
-                        records = self.sw.every_command(word, d)
+                        records = self.sw.every_command(word, d, feed="builtin")
                     except self.sw.Unreadable:
                         records = ()
                     begun = False

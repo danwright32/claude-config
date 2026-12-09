@@ -384,6 +384,12 @@ test("asleep, one note per issue shown, with the repo, the issue and the questio
   expect(notes[1]).toMatchObject({ kind: 'question', repo: 'dan/app', issue: 57 })
   expect(String(notes[0]?.text)).toContain('src/lib/slack.ts')
   expect(notes[0]?.options).toEqual([...ANSWERS])
+  // Bedtime asks a question about an issue only with the answer recommended and one line of why (#4734).
+  for (const n of notes) {
+    expect(n.options).toContain(n.recommended)
+    expect(n.recommended).toBe('Restructure first')
+    expect(n.reason).toMatch(/^[^\n]+$/)
+  }
   // Held for growth alone there is no issue to post into: one note for the morning report.
   const g = sleepNotes(GROWTH_ONLY)
   expect(g.length).toBe(1)
@@ -630,7 +636,8 @@ test("a held Bash command is named as a command that writes the file, and is sen
 
 // #3856: a brief may keep a hold on a command for the main session, and the decide tool takes a
 // decision only from the agent the call was held for, so the agent is told what to hand over.
-const HAND_BACK = ' If your brief does not let you decide a hold on a command, neither decide this one nor send the command another way: stop and hand back to the main session the command as you sent it, the id of this call (toolu_1) and the reason above. The main session can read what the command runs, then run it itself and decide the hold on its own call, or tell you that this one is yours to decide.'
+// #4339: the hold is the agent's own by default, so it is told so before the exception.
+const HAND_BACK = ' This hold is not a refusal, and it is yours to decide unless your brief keeps holds on commands for the main session. If it does, neither decide this one nor send the command another way: stop and hand back to the main session the command as you sent it, the id of this call (toolu_1) and the reason above. The main session can read what the command runs, then run it itself and decide the hold on its own call, or tell you that this one is yours to decide.'
 
 test("a subagent's held command ends with what to hand back to the main session when it may not decide, naming the call's id (#3856)", () => {
   for (const h of [SHELL, UNREAD, LISTED]) {
@@ -836,6 +843,36 @@ test("a program the write reader does not know, in a script's own text, is no sc
   // Its own writes are still placed, and a script or a tool it runs in turn still reaches the folder.
   expect(scriptReach({ ...NONE, files: [{ word: '$1/gen.ts' }], runs: [unknown('exit', '1')] }, F)).toEqual({ placed: [{ word: '$1/gen.ts', path: '/w/app/src/gen.ts', handed: true }] })
   expect(scriptReach({ ...NONE, runs: [unknown('exit', '1'), { what: 'a tool run through npx', script: 'prettier', tool: true, args: [{ word: '$1' }] }] }, F)).toEqual({ reaches: 'it runs a tool run through npx (prettier), whose writes are not read' })
+})
+
+// #2823 kept in a script's own text (Dan, #4332: "Keep #2823's exemption"): a test runner there is
+// judged by what its own flags say it changes, as typed, so a script running one with no update flag
+// does not reach the folder it is handed; with one, it does. A run handed no word changes nothing a
+// word names, and a script or file it runs or sources in turn is read by runsInTurn, as before.
+test("a script's own text running a test runner reaches its folder only when a flag says it changes what it is handed (#4332)", () => {
+  const F = '/w/app/src'
+  const reach = (text: string) => scriptReach(commandWrites(text, SCRIPT_RUN_FROM, '/h'), F)
+  for (const text of ['cd "$1" && npx vitest run\n', 'python3 -m pytest tests/\n', 'cd "$1" && bun test src\n', 'cd "$1" && node --test src/a.test.js\n', 'cd "$1" && pytest\n', 'cd "$1" && deno test tests/\n', 'cd "$1" && pnpm vitest run\n'])
+    expect({ text, reach: reach(text) }).toEqual({ text, reach: { placed: [] } })
+  expect(reach('npx vitest run -u "$1"\n')).toEqual({ reaches: 'it runs a tool run through npx (vitest), whose writes are not read' })
+  // A word that may hold a flag the reader cannot see may be the update flag (#2823).
+  expect(reach('bun test "$1"\n')).toEqual({ reaches: 'it runs the test runner bun test (bun test), whose writes are not read' })
+  expect(reach('npx jest --update-snapshot "$1"\n')).toEqual({ reaches: 'it runs a tool run through npx (jest), whose writes are not read' })
+  expect(reach('npx prettier --write "$1"\n')).toEqual({ reaches: 'it runs a tool run through npx (prettier), whose writes are not read' })
+  expect(reach('. ./lib.sh\n')).toEqual({ placed: [] })
+})
+
+// Inline code is a word of the script's own text (Dan, #4332: "1.1 Fix in #4332"), so the shell writes
+// what the script is handed into the code itself: it reaches the folder with no word after it too.
+test("a script's own text running inline code reaches its folder, even handed no word (#4332)", () => {
+  const F = '/w/app/src'
+  const reach = (text: string) => scriptReach(commandWrites(text, SCRIPT_RUN_FROM, '/h'), F)
+  const REACHES = { reaches: 'it runs inline code deno runs (deno eval), whose writes are not read' }
+  expect(reach(`deno eval "Deno.writeTextFileSync('$1/big.ts', '')"\n`)).toEqual(REACHES)
+  expect(reach("deno eval 'console.log(1)'\n")).toEqual(REACHES)
+  expect(reach(`deno eval 'console.log(1)' "$1"\n`)).toEqual(REACHES)
+  // A tool handed no word holds none of the script's text, so it still names nothing to judge.
+  expect(reach('deno fmt\n')).toEqual({ placed: [] })
 })
 
 // #3323: in a command as typed the area check leaves such a run out too (Dan, 2026-11-21, "Leave the

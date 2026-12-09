@@ -31,6 +31,7 @@ cat > "$STUB_DIR/claude" <<'STUB'
 #!/usr/bin/env bash
 if [ -n "${STUB_CLAUDE_STDIN:-}" ]; then cat > "$STUB_CLAUDE_STDIN"; else cat >/dev/null; fi
 [ -n "${STUB_CLAUDE_ARGS:-}" ] && printf '%s\n' "$@" > "$STUB_CLAUDE_ARGS"
+[ -n "${STUB_CLAUDE_MDS:-}" ] && printf '%s\n' "${CLAUDE_CODE_DISABLE_CLAUDE_MDS:-unset}" > "$STUB_CLAUDE_MDS"
 [ -n "${STUB_CLAUDE_OUT:-}" ] && printf '%s' "$STUB_CLAUDE_OUT"
 exit "${STUB_CLAUDE_EXIT:-0}"
 STUB
@@ -475,15 +476,21 @@ STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W" "git pus
 note_absent "awk failing in the check of the list"
 want_allowed_notice "a pass with no note because awk failed says so" "SIMPLIFY GATE judged this push with no note on how to read its commit subjects \(the list of paths could not be checked against the code this gate reads"
 
-# --- the judge runs isolated: --setting-sources local keeps the global config out -----------------
+# --- the judge runs isolated: no settings file, and the global config switched off ----------------
 W="$(mk_repo)"; seed_source "$W"
-rm -f "$ARGS_FILE"
-STUB_CLAUDE_ARGS="$ARGS_FILE" STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W" "git push"
+rm -f "$ARGS_FILE" "$ARGS_FILE.mds"
+STUB_CLAUDE_ARGS="$ARGS_FILE" STUB_CLAUDE_MDS="$ARGS_FILE.mds" STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W" "git push"
 if grep -qx -- '--setting-sources' "$ARGS_FILE" 2>/dev/null \
-   && [ "$(grep -A1 -x -- '--setting-sources' "$ARGS_FILE" | tail -1)" = "local" ]; then
+   && [ "$(grep -A1 -x -- '--setting-sources' "$ARGS_FILE" | sed -n 2p)" = "" ] \
+   && [ "$(grep -A1 -x -- '--setting-sources' "$ARGS_FILE" | wc -l | tr -d ' ')" = "2" ]; then
   pass=$((pass+1))
 else
-  fail=$((fail+1)); echo "FAIL: the judge is not launched with --setting-sources local (flags: $(grep -- '^--' "$ARGS_FILE" 2>/dev/null | tr '\n' ' ' || echo 'judge never ran'))"
+  fail=$((fail+1)); echo "FAIL: the judge is not launched with --setting-sources \"\" (flags: $(grep -- '^--' "$ARGS_FILE" 2>/dev/null | tr '\n' ' ' || echo 'judge never ran'))"
+fi
+if [ "$(cat "$ARGS_FILE.mds" 2>/dev/null)" = "1" ]; then
+  pass=$((pass+1))
+else
+  fail=$((fail+1)); echo "FAIL: the judge is not launched with CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 (it saw: $(cat "$ARGS_FILE.mds" 2>/dev/null || echo 'judge never ran'))"
 fi
 
 # --- fail-open paths must SAY SO, never vanish (L98), as a systemMessage on exit 0 (#1912) ------

@@ -65,6 +65,7 @@ import {
   THIS_SESSION,
   addedText,
   askInstruction,
+  askedAbout,
   askedBeforeSave,
   asksBeforeTheSave,
   callShown,
@@ -82,6 +83,7 @@ import {
   lastingFiles,
   lastingMemory,
   madePermanent,
+  memoryNote,
   mentioned,
   mentionsAny,
   patchNames,
@@ -90,8 +92,8 @@ import {
   saveIdOf,
   saveKey,
   savesThis,
-  sendFirstNote,
   stands,
+  viaMain,
   withoutPythonText,
   writesWhat,
   unknownRemedy,
@@ -139,6 +141,13 @@ import {
 // Ask before saving (claude-config#618). Before a standing rule reaches lasting memory, by Write,
 // Edit or Bash, Dan decides: For good, Just this session, or Not at all. Settled with Dan on
 // 2026-10-03 (the spec), 2026-10-04 (the question's shape) and 2026-10-05 (#777, below).
+//
+// Since #4336 that question is switched off for every place but a lessons file (rules.ts
+// `askedAbout`): a save to the memory folder, MEMORY.md, CLAUDE.md or AGENTS.md goes through
+// unasked, and what follows describes what a save naming a lessons file, or a command that names
+// lasting memory where the reader cannot name every file it writes (a program's own code, a patch,
+// xargs, a script file handed the file, a command it could not read), still meets. A subagent's
+// save, a removal and a lesson entry are judged as they were.
 //
 // Claude Code's own question dialog asks (#777, after #744 decided it for every question): the write
 // is refused with an instruction to Claude to ask Dan with AskUserQuestion, naming the file and the
@@ -288,7 +297,14 @@ const isSetIn = async ($: EngineInterface, home: string): Promise<IsSet> => {
 // file handed to a script as its argument (#1592), each of which the refusal says.
 // `writes`, on a Bash call, is what mod-kit's reader said the command changes, kept so the removals
 // among its changes are judged from the same read (#3402).
-type Targets = { files: string[]; guessed: string[]; handed: string[]; unknown: HandedUnknown[]; writes?: Writes }
+// `asked` is whether the main session is asked about the call at all (#4336, rules.ts `askedAbout`):
+// only where it names a lessons file, or names lasting memory where the reader cannot name every
+// file the command writes, since nothing says such a call is a save.
+type Targets = { files: string[]; guessed: string[]; handed: string[]; unknown: HandedUnknown[]; writes?: Writes; asked: boolean }
+// Whether the question is asked about every place again, as it was before #4336: only while Claude
+// Code's environment sets the variable rules.ts names ASK_EVERYWHERE to 1. $.env.get takes a
+// literal name alone, so it is spelled out here, and the mod's tests hold the two to one spelling.
+const asksEverywhere = async ($: EngineInterface): Promise<boolean> => (await $.env.get('ASK_BEFORE_SAVING_EVERYWHERE')) === '1'
 // Whether a call is a run that only hands lasting memory to a script (#3811): asked once here, so
 // the question, the refusals that ask Dan nothing and the result all read the same answer.
 const isRun = (tool: string, targets: Pick<Targets, 'files' | 'handed'>): boolean => tool === 'Bash' && onlyHands(targets.files, targets.handed)
@@ -373,9 +389,11 @@ const diskOf = async ($: EngineInterface, home: string): Promise<Disk> => ({
 })
 const lastingTargets = async ($: EngineInterface, tool: string, input: Record<string, unknown>, { cwd, home }: Where, disk?: Disk): Promise<Targets> => {
   const { inCheckout, isSet, texts } = disk ?? (await diskOf($, home))
+  const everywhere = await asksEverywhere($)
   if (tool !== 'Bash') {
     const abs = resolvePath(String(input.file_path ?? ''), cwd, home)
-    return { files: (await lastingMemory(abs, home, inCheckout)) ? [display(abs, home)] : [], guessed: [], handed: [], unknown: [] }
+    const files = (await lastingMemory(abs, home, inCheckout)) ? [display(abs, home)] : []
+    return { files, guessed: [], handed: [], unknown: [], asked: askedAbout({ files }, everywhere) }
   }
   const command = String(input.command ?? '')
   const w = await $.modkit.writes({ command, cwd, home })
@@ -384,7 +402,13 @@ const lastingTargets = async ($: EngineInterface, tool: string, input: Record<st
   const guessed: string[] = []
   const handed: string[] = []
   const unknown: HandedUnknown[] = []
-  const out = await lastingFiles(w, home, inCheckout, command, isSet, { text, guessed, handed, unknown })
+  const ran: string[] = []
+  const out = await lastingFiles(w, home, inCheckout, command, isSet, { text, guessed, handed, unknown, ran })
+  // Whether the reader could not name every file the command writes to lasting memory (#4336,
+  // rules.ts `askedAbout`): what such a write does to the file cannot be read, a removal included,
+  // so the call is asked about wherever the file is. Set by each write below that names lasting
+  // memory, whether or not a plain write beside it names the same file.
+  let unnamed = ran.length > 0
   for (const u of w.unnamed) {
     // A program whose text names every file it writes is judged by those files, never by every path
     // its text quotes (#830: a heredoc editing a test file quoted a memory path as test data).
@@ -399,11 +423,13 @@ const lastingTargets = async ($: EngineInterface, tool: string, input: Record<st
     if (u.program !== undefined) {
       const own = text.includes(u.program) ? u.program : await withoutText($, u.program)
       const said = [own, ...u.words.filter(x => x !== u.program)].join('\n')
-      for (const m of await mentioned(said, home, inCheckout, isSet, u.folder, command))
+      for (const m of await mentioned(said, home, inCheckout, isSet, u.folder, command)) {
+        unnamed = true
         if (!out.includes(m)) {
           out.push(m)
           guessed.push(m)
         }
+      }
       continue
     }
     // What the command mentions is a guess at the file; what a patch it reads names is what it writes.
@@ -412,13 +438,19 @@ const lastingTargets = async ($: EngineInterface, tool: string, input: Record<st
     // A patch is judged by the lines naming the files it changes (#1883, patchNames), in a patch
     // file and in a heredoc feeding the patch alike; one naming none is read whole, as before.
     const patch = u.what === PATCH
-    for (const m of await mentioned(patch ? await patchHeredocsCut($, command, text, u.words) : text, home, inCheckout, isSet))
+    for (const m of await mentioned(patch ? await patchHeredocsCut($, command, text, u.words) : text, home, inCheckout, isSet)) {
+      unnamed = true
       if (!out.includes(m)) {
         out.push(m)
         guessed.push(m)
       }
+    }
     const read = await texts(u.inputs)
-    for (const t of read) for (const m of await mentioned(patch ? (patchNames(t) ?? t) : t, home, inCheckout, isSet)) if (!out.includes(m)) out.push(m)
+    for (const t of read)
+      for (const m of await mentioned(patch ? (patchNames(t) ?? t) : t, home, inCheckout, isSet)) {
+        unnamed = true
+        if (!out.includes(m)) out.push(m)
+      }
   }
   // #3021: a command mod-kit marks `unread` (eval, a command a value names, an alias, ssh, a trap
   // whose text the shell expands, a word rtk's proxy splits) runs what its words do not say, so its
@@ -426,12 +458,16 @@ const lastingTargets = async ($: EngineInterface, tool: string, input: Record<st
   // as a program the reader read is, from the lasting memory its words name, a bare name placed in
   // the folder mod-kit says it runs in and asked about where that cannot be followed.
   for (const u of w.unread ?? [])
-    for (const m of await mentioned(u.words.join('\n'), home, inCheckout, isSet, u.folder, command))
+    for (const m of await mentioned(u.words.join('\n'), home, inCheckout, isSet, u.folder, command)) {
+      unnamed = true
       if (!out.includes(m)) {
         out.push(m)
         guessed.push(m)
       }
-  return { files: out, guessed, handed, unknown, writes: w }
+    }
+  // A file found only by what the command mentions, beside a target the words cannot name (#743),
+  // is in `guessed` already and counts the same.
+  return { files: out, guessed, handed, unknown, writes: w, asked: askedAbout({ files: out, unnamed: unnamed || guessed.length > 0 }, everywhere) }
 }
 
 // Whether git can bring a file back once it is deleted or emptied (#3402), asked of git itself in the file's
@@ -1098,12 +1134,12 @@ const lapsedNote = (x: AskBeforeSavingApproval) =>
     : `Dan's earlier ${pressed(x)} on this save lapsed after ${MINUTES} minutes unused, so he has to be asked again.`
 
 // What a subagent is told when its write would save lasting memory: refused, never asked (#777).
-const agentRefusal = ({ files, guessed, handed, unknown }: Targets) =>
+const agentRefusal = ({ files, guessed, handed, unknown, asked }: Targets) =>
   (guessed.length || handed.length
-    ? `Not saved: ${writesWhat(files, guessed, handed, unknown)}. ${unknownRemedy(handed, unknown)}Only the main session may write it, after asking Dan; a subagent never asks him. `
-    : `Not saved: this would write lasting memory (${files.join(', ')}), which only the main session may do, after asking Dan; a subagent never asks him. `) +
+    ? `Not saved: ${writesWhat(files, guessed, handed, unknown)}. ${unknownRemedy(handed, unknown)}Only the main session may write it${viaMain(asked).after}. `
+    : `Not saved: this would write lasting memory (${files.join(', ')}), which only the main session may do${viaMain(asked).after}. `) +
   `If this is not a save to memory (a test fixture, or a file whose text only mentions one), make the change with Edit or Write on the file itself. ` +
-  `If it is a standing rule, put the rule and the file in your final report, and the main session will ask him.`
+  `If it is a standing rule, put the rule and the file in your final report, and the main session ${viaMain(asked).will('save it')}.`
 
 type AskInput = { questions?: { question?: unknown; header?: unknown; options?: unknown; multiSelect?: unknown }[]; answers?: unknown; metadata?: { source?: unknown; rule?: unknown; check?: unknown; short?: unknown } }
 type AskResult = { answers?: Record<string, unknown>; questions?: { question?: unknown }[]; response?: unknown; afkTimeoutMs?: unknown }
@@ -1166,11 +1202,11 @@ const saveCall: MatchedHook<'tool.call', { tool: typeof TOOL_NAMES }> = async ($
         await tell(
           $,
           run
-            ? runLoopNote(targets.files, targets.unknown, await savedText($, tool, input, at))
+            ? runLoopNote(targets.files, targets.unknown, await savedText($, tool, input, at), targets.asked)
             : `A background loop of Claude Code's (the memory writer, or another agent no list names) tried to save to ${where} and was refused, so nothing was saved. ` +
-                `What it would have saved: ${await savedText($, tool, input, at)}. If it is worth keeping, save it yourself, and you will be told how to ask Dan first.`,
+                `What it would have saved: ${await savedText($, tool, input, at)}. If it is worth keeping, save it yourself${viaMain(targets.asked).told}.`,
         )
-      return { deny: run ? runAgentRefusal(targets.files, targets.unknown) : agentRefusal(targets) }
+      return { deny: run ? runAgentRefusal(targets.files, targets.unknown, targets.asked) : agentRefusal(targets) }
     }
     // Nor does a subagent remove lasting memory, move it away or empty it (#3402): refused, never asked about.
     if (gone.length) return { deny: agentRemovalRefusal(gone) }
@@ -1208,7 +1244,9 @@ const saveCall: MatchedHook<'tool.call', { tool: typeof TOOL_NAMES }> = async ($
     const sure = read === undefined || 'held' in read || read.late ? undefined : read
     // Nor a shell command that writes or may write the lessons file (#3343): left for the
     // tool.check hook to refuse the same way, with the Edit route named.
-    files = sure === undefined || shellLessons(tool, sure.targets, at.home) ? [] : sure.targets.files
+    // Nor a save nobody is asked about (#4336): there is no question for his words to skip, so the
+    // call goes on as any other and nothing is said of it below.
+    files = sure === undefined || shellLessons(tool, sure.targets, at.home) || !sure.targets.asked ? [] : sure.targets.files
     // Nor a command that removes lasting memory, moves it away or empties it (#3402): his words made a rule
     // permanent, and said nothing of a file going, so it is left for the tool.check hook to ask about.
     if (files.length && sure?.removes.length) files = []
@@ -1413,7 +1451,7 @@ const saveCheck: Hook<'tool.check'> = async ($, e, next) => {
     // One question cannot cover a removal and a save that is not where its move lands, nor files
     // taken away in more than one way (deleted, moved, emptied): refused whole, and no question waits.
     const others = splitBy(removes, files)
-    if (others !== undefined) return { decision: 'deny', reason: splitRefusal(removes, others) }
+    if (others !== undefined) return { decision: 'deny', reason: splitRefusal(removes, others, targets.asked) }
     const night = await removalWhileAsleep($, removes, String(input.command ?? ''))
     if (night !== null) return { decision: 'deny', reason: night }
     const q: AskBeforeSavingQuestion = { id: id || `save-${++saves}`, tool: tool as AskBeforeSavingQuestion['tool'], input, files, key, removes }
@@ -1421,7 +1459,10 @@ const saveCheck: Hook<'tool.check'> = async ($, e, next) => {
     const ask = removalInstruction(q.id, removes)
     return { decision: 'deny', reason: mine.lapsed ? `${lapsedNote(mine.lapsed)} ${ask}` : ask }
   }
-  if (!files.length) return next(e)
+  // The question before a save is switched off (#4336): only a save that names a lessons file, or
+  // a command where the reader cannot name every file it writes, is asked about, and any other goes
+  // on to the checks beneath. Nothing below is reached for it.
+  if (!targets.asked) return next(e)
   // What the call does to the entries of the lessons file. One that adds or changes an entry is
   // covered by Dan's answer in the lesson picker or by nothing (independent review of #3320): a For
   // good is neither taken for it here nor asked for below.
@@ -1678,7 +1719,7 @@ export const register: Register = on => {
       const chosen = out.answers?.[asked] ?? out.answers?.[question]
       const say = (text: string) => ({ ...r, context: [...(r.context ?? []), text] })
       if (out.afkTimeoutMs !== undefined) return say(`Dan did not answer: the dialog closed by itself while he was away, so the lesson is not approved. Ask him again when he is back.`)
-      if (chosen === LESSON_PROJECT) return say(`Dan answered ${LESSON_PROJECT}: do not add it to ${file}. Save it to this project's memory instead; that save is asked about as usual.`)
+      if (chosen === LESSON_PROJECT) return say(`Dan answered ${LESSON_PROJECT}: do not add it to ${file}. Save it to this project's memory instead${(await asksEverywhere($)) ? '; that save is asked about as usual' : ''}.`)
       if (chosen === LESSON_SKIP) return say(`Dan answered ${LESSON_SKIP}: nothing is saved.`)
       if (typeof chosen === 'string' && chosen.trim() && chosen !== LESSON_ADD)
         return say(await typedSaid($, chosen, { still: 'the lesson is not approved', again: 'ask him the same question again, with the same metadata and the rule as it then stands' }))
@@ -1712,8 +1753,9 @@ export const register: Register = on => {
     // A question about no save is Claude Code's alone, its failures included (lessons review of #783:
     // a catch over the whole hook reported them as a save whose answer could not be read). One asked
     // before the save it is about (#3293) is refused before Dan reads it: his answer could approve
-    // nothing, and he would be asked it again. Judged by the question alone, so it needs no read.
-    if (id === undefined) return e.agentId === undefined && asksBeforeTheSave(ask) ? { deny: askedBeforeSave } : next(e)
+    // nothing, and he would be asked it again. Judged by the question alone, so it needs no read
+    // of the disk.
+    if (id === undefined) return e.agentId === undefined && asksBeforeTheSave(ask, await asksEverywhere($)) ? { deny: askedBeforeSave } : next(e)
     // The removal's question (#3402): Claude's sentence names what goes and says why, and the mod
     // adds what it measures as Dan is asked, where a move puts the file or whether git can bring a
     // deleted or emptied one back, with its own header and answers. What goes is read again here,
@@ -1745,7 +1787,7 @@ export const register: Register = on => {
       const others = splitBy(removes, targets.files)
       if (others !== undefined) {
         await waitsNoMore()
-        return { deny: splitAtAnswer(id, removes, others) }
+        return { deny: splitAtAnswer(id, removes, others, targets.asked) }
       }
       const words = removalWords(removes)
       const where = removedNames(removes)
@@ -1945,11 +1987,12 @@ export const register: Register = on => {
 
   // The rules Dan gave for this session only ride the system prompt's memory section, which is
   // assembled afresh for every request, so a compaction of the conversation keeps them. The same
-  // section tells every session, before it asks anything, to send a save first (#3293): the id that
-  // ties Dan's answer to a save is handed out only in that save's refusal.
+  // section says where a lesson entry is approved. Only where the question is asked about every
+  // place (`everywhere`, #4336) does it also tell a session to send a save before asking (#3293).
   on('prompt.section', { name: 'memory' }, async ($, e, next) => {
     const r = await next(e)
-    const base = r.text ? `${r.text}\n\n${sendFirstNote}` : sendFirstNote
+    const note = memoryNote(await asksEverywhere($))
+    const base = r.text ? `${r.text}\n\n${note}` : note
     const rules = (await $.state.get(rulesRef)).value ?? []
     if (!rules.length) return { text: base }
     const section = ['# Rules for this session only', 'Dan gave these for this session only. Follow them until the session ends, and never save them to memory.', ...rules.map(x => `- ${x.replace(/\n/g, '\n  ')}`)].join('\n')

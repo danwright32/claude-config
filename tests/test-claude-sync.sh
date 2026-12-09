@@ -3227,6 +3227,10 @@ export SYNC_CLONE_REGISTRY="$WORK/no-such-directory/clone-registry"
 # the suite about that check.
 export SYNC_ACCOUNT_LIMITS_APP="$WORK/no-such-directory/AccountLimits.app"
 export SYNC_APP_SUPPORT="$WORK/no-such-directory/Application Support"
+# The user scope MCP servers status reads for plugins this Mac defers (claude-config#4410). A path
+# that does not exist, so no run reads the operator's own ~/.claude.json;
+# tests/test-status-deferred-plugin-servers.sh is the suite about that check.
+export SYNC_CLAUDE_JSON="$WORK/no-such-directory/claude.json"
 # No trap here any more. It used to remove WORK and would now REPLACE suite_cleanup, silently
 # leaving the deadline watchdog running after every run, which is the precise defect #21 shipped
 # once already. suite_cleanup removes WORK as well, so this is one handler doing all of it.
@@ -7605,7 +7609,7 @@ ut_send(){   # $1 = the CI state of every commit -> the watcher send's output on
   UT_CI="$1" SYNC_GH="$UTBIN/gh" SYNC_REPO_SLUG="acme/widgets" SYNC_IN_WATCH=1 \
     CLAUDE_HOME="$UTHA" SYNC_REPO="$UTA" SYNC_HOSTNAME=mac-ut-A SYNC_CLONE_REGISTRY="$UTREG" \
     SYNC_NOTIFIER="$UTNOTIFIER" SYNC_NO_NOTIFY=0 SYNC_NO_HOOK_TESTS=1 SYNC_NO_SEND_TESTS=1 \
-    SYNC_RECONCILE_RETRY=0 bash "$SCRIPT" send 2>&1 || true
+    SYNC_RECONCILE_RETRY="${UT_RETRY:-0}" bash "$SCRIPT" send 2>&1 || true
 }
 ut_shared(){ git -C "$UTB" show "main:payload/skills/$1/SKILL.md" 2>/dev/null || true; }
 # Read into a variable and matched with case, never piped into grep -q, which can stop reading
@@ -7668,7 +7672,7 @@ check "#1398 the clone is not reported as holding unsent work it has sent" \
 # rather than reconciled, since a reconcile would write the record straight back.
 mv "$UTA/.sent-over-untested" "$UTA/.sent-over-untested.aside"
 printf '1 %s %s %s unknown\n' "$(date +%s)" "$(date +%s)" "$(date +%s)" > "$UTA/.behind-skips"
-out_ut_ctl="$(SYNC_SEND_STUCK_AFTER=0 SYNC_RECONCILE_RETRY=3600 ut_send in_progress)"
+out_ut_ctl="$(SYNC_SEND_STUCK_AFTER=0 UT_RETRY=3600 ut_send in_progress)"
 mv "$UTA/.sent-over-untested.aside" "$UTA/.sent-over-untested"; rm -f "$UTA/.behind-skips"
 check "#1398 without that record the same clone does report this clone has not sent" \
   "grep -q 'this clone has not sent' <<< \"\$out_ut_ctl\""

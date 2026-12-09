@@ -91,6 +91,19 @@ out2=$(run_hook "$(payload 'gh issue create -t second')" "$T")
 check "first create in window fires" fires "$out1"
 check "second create in window is silent" silent "$out2"
 
+# 7a. The window belongs to the session that filed (claude-config#4690): another session filing in
+# the same project inside it still gets its own check, and the first session's window still holds.
+session_payload() { # session_payload <session id> <command>
+  printf '{"session_id":"%s","tool_input":{"command":%s}}' "$1" "$(printf '%s' "$2" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')"
+}
+T=$(mktemp -d)
+out1=$(run_hook "$(session_payload sess-one 'gh issue create -t first')" "$T")
+out2=$(run_hook "$(session_payload sess-two 'gh issue create -t second')" "$T")
+out3=$(run_hook "$(session_payload sess-one 'gh issue create -t third')" "$T")
+check "#4690 one session's create in a project fires" fires "$out1"
+check "#4690 another session's create in the same project inside that window still fires" fires "$out2"
+check "#4690 the first session's next create inside its own window is silent" silent "$out3"
+
 # 7b. A help invocation creates nothing, so there is no issue to draw a lesson from.
 # This fired twice on 2026-07-29 for `gh issue create --help`.
 T=$(mktemp -d)
