@@ -220,7 +220,8 @@ def cached_issue_list(where):
     if not path:
         return None
     try:
-        with open(path, encoding="utf-8") as fh:
+        # A kept list with a byte that is not UTF-8 raises, and is fetched again below.
+        with open(path, encoding="utf-8", errors="strict") as fh:
             kept = json.load(fh)
         age = time.time() - float(kept["fetched"])
         if kept.get("version") != ISSUE_LIST_VERSION or kept.get("where") != where:
@@ -242,7 +243,7 @@ def keep_issue_list(where, issues):
     tmp = "%s.%d.tmp" % (path, os.getpid())
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(tmp, "w", encoding="utf-8") as fh:
+        with open(tmp, "w", encoding="utf-8", errors="replace") as fh:
             json.dump({"version": ISSUE_LIST_VERSION, "where": where, "fetched": time.time(),
                        "issues": [list(i) for i in issues]}, fh)
         os.replace(tmp, path)

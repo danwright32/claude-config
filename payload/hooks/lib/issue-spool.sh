@@ -852,7 +852,8 @@ def parse(path):
 root, mine, cache_name = sys.argv[1], sys.argv[2], sys.argv[3]
 cache_path = os.path.join(root, cache_name)
 try:
-    with open(cache_path, encoding="utf-8") as fh:
+    # A cache with a byte that is not UTF-8 raises a ValueError here and is rebuilt.
+    with open(cache_path, encoding="utf-8", errors="strict") as fh:
         cache = json.load(fh)
     if not isinstance(cache, dict) or cache.get("version") != VERSION or not isinstance(cache.get("files"), dict):
         cache = {}
@@ -893,7 +894,7 @@ for name in names:
     files[name] = entry
     key = name[: -len(".jsonl")]
     if mine in entry["stamps"]:
-        out.write(("K\t%s\n" % key).encode("utf-8"))
+        out.write(("K\t%s\n" % key).encode("utf-8", "surrogateescape"))
         continue
     for cwd in entry["cwds"]:
         if not isinstance(cwd, str):
@@ -908,7 +909,7 @@ if set(files) != set(old):
 trace = os.environ.get("CLAUDE_ISSUE_SPOOL_KEYS_TRACE")
 if trace:
     try:
-        with open(trace, "a", encoding="utf-8") as fh:
+        with open(trace, "a", encoding="utf-8", errors="replace") as fh:
             fh.write("parsed=%d cached=%d files=%d\n" % (parsed, len(files) - parsed, len(files)))
     except OSError:
         pass
@@ -916,7 +917,7 @@ if trace:
 if changed and not os.environ.get("CLAUDE_SPOOL_CACHE_READONLY"):
     tmp = "%s.%d.tmp" % (cache_path, os.getpid())
     try:
-        with open(tmp, "w", encoding="utf-8") as fh:
+        with open(tmp, "w", encoding="utf-8", errors="replace") as fh:
             json.dump({"version": VERSION, "files": files}, fh)
         os.replace(tmp, cache_path)
     except OSError as exc:

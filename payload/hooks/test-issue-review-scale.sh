@@ -41,7 +41,8 @@ export CLAUDE_ISSUE_REVIEW_LIMIT=600
 TIMING_LOG="$TMPDIR/claude-issue-review-timing.log"
 
 FOLDERS=600
-# Warm reviews took about 1 s at load 15 to 64 and about 2.5 s at load 165 to 197, so 3 s is judged
+# Warm reviews took about 1 s at load 15 to 64 and about 2.5 s at load 165 to 197 (measured on
+# 2026-12-09, 600 folders), so 3 s is judged
 # only up to here, where it holds with room to spare.
 LOAD_CEILING=100
 BUDGET_MS=3000
@@ -95,7 +96,7 @@ TRANSCRIPT="$TDIR/me-session-0000.jsonl"
 } > "$TRANSCRIPT"
 MY_KEY="$(bash "$LIB" key "$PROJ" "$TRANSCRIPT" 2>/dev/null)"
 MY_DIR_KEY="$(bash "$LIB" key "$PROJ" 2>/dev/null)"
-OTHER_FILE="$(ls "$CLAUDE_ISSUE_SPOOL_DIR"/*.jsonl | head -n 1)"
+OTHER_FILE="$(ls "$CLAUDE_ISSUE_SPOOL_DIR"/*.jsonl)"; OTHER_FILE="${OTHER_FILE%%$'\n'*}"
 OTHER_KEY="$(basename "$OTHER_FILE" .jsonl)"
 
 # --- gh: 300 open issues, one call logged per line, a delay like the real call's, and a failure on request ---
@@ -134,7 +135,7 @@ review() { # review: one review of this project, its output on stdout
   printf '{"transcript_path":"%s","stop_hook_active":false,"session_id":"me-session-0000"}' "$TRANSCRIPT" \
     | CLAUDE_PROJECT_DIR="$PROJ" bash "$HOOK" 2>/dev/null
 }
-findings_file() { ls "$TMPDIR"/claude-issue-findings-*.me-session-0000.txt 2>/dev/null | head -n 1; }
+findings_file() { local f; f="$(ls "$TMPDIR"/claude-issue-findings-*.me-session-0000.txt 2>/dev/null)"; printf '%s' "${f%%$'\n'*}"; }
 clear_line() {
   awk 'f { sub(/^  /, ""); print; exit } /^TO FILE THESE/ { f = 1 }' "$(findings_file)" 2>/dev/null
 }
@@ -245,7 +246,7 @@ fi
 
 # A cache that cannot be read is a full read, never an empty answer: with a record of this project's
 # in another project's file, the full answer names that file too.
-KEYS_CACHE="$(ls -a "$CLAUDE_ISSUE_SPOOL_DIR" | grep -i 'cache' | head -n 1)"
+KEYS_CACHE="$(ls -a "$CLAUDE_ISSUE_SPOOL_DIR" | grep -i 'cache')"; KEYS_CACHE="${KEYS_CACHE%%$'\n'*}"
 if [ -n "$KEYS_CACHE" ] && [ -f "$CLAUDE_ISSUE_SPOOL_DIR/$KEYS_CACHE" ]; then
   printf '%s\n' "{\"ts\": \"2026-12-01T00:00:00Z\", \"status\": \"found\", \"cwd\": \"$PROJ\", \"findings\": [\"one of mine kept\"], \"session\": \"me-session-0000\", \"project\": \"$MY_DIR_KEY\"}" >> "$OTHER_FILE"
   full="$(read_keys)"
@@ -305,7 +306,7 @@ if [ -n "$cl" ]; then
     || check "#4478 after a clear, the next review reads the open issues again" "gh calls $(gh_calls)"
   grep -q "already #4999" "$(findings_file)" 2>/dev/null \
     && check "#4478 and a finding the newly filed issue covers is marked with it" ok \
-    || check "#4478 and a finding the newly filed issue covers is marked with it" "$(grep 'exporter' "$(findings_file)" 2>/dev/null | head -n 2)"
+    || check "#4478 and a finding the newly filed issue covers is marked with it" "$(grep -m 2 'exporter' "$(findings_file)" 2>/dev/null)"
 else
   check "#4478 after a clear, the next review reads the open issues again" "the review wrote no clear line"
 fi
