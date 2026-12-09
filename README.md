@@ -8580,6 +8580,48 @@ The gate cannot trace which string reaches the sink (a variable, a function, ano
 any file reached names one, the walk starts again following every string, as before. Measured over
 1514 scripts in the personal MacBook's repositories on 2026-11-09: no verdict changed.
 
+Text that only looks like an import no longer refuses a run (#4558, narrowing signed off by Dan on
+2026-12-08, in the shapes below and no others). Three test runs were refused that day over text
+nothing imports: a helper's error message saying where a function comes from (`Take f() from
+"./support/x" before ...`), a sentence in a script naming a route after the word from, and a test
+runner run as `node node_modules/vitest/vitest.mjs`, whose own files hold an example test in a
+template. What is read now:
+
+- A package's own command run by its file is the package (`own_command`, `own_link` and
+  `command_of` in `lib/program-runs.py`). `node node_modules/<package>/<file>`, and the link a
+  package manager puts in `node_modules/.bin` run by its own path (`./node_modules/.bin/vitest`),
+  are judged as the package a launcher runs is (`npx vitest`): the package's files, the command
+  file among them, are not read, as no installed package's are under `npx`; it counts as able to
+  act; and a file it is handed that says it is JavaScript, TypeScript or Python is read as a
+  script, its imports followed, any other by its own text. Only where the file
+  is the `bin` its package.json names or the target of a link in `node_modules/.bin`, is on disk,
+  lies under a `node_modules` folder by its real path too, is written by nothing earlier in the
+  call (nor is the link), and, under a runtime, is certainly the word the runtime runs. Read as
+  scripts, as before: any other file under `node_modules`, a script of the repository's own
+  whatever its package.json names, a package of the repository's own that a workspace links into
+  `node_modules`, the command file after an option the gate does not know, a runtime run on the
+  link (`node node_modules/.bin/vitest`), and a file in `node_modules/.bin` that is no link (the
+  shell launcher pnpm writes there).
+- Inside a string, `from "x"` is an import only where an `import` or `export` word comes before it
+  in the text of a string of the same statement (`js_from_worded` in `lib/data-names.py`): its own
+  string, one added to it, an element of the same array, an argument of the same call. A sentence is
+  not an import. Code outside strings is read as loosely as before, and `import "x"`, `import("x")`
+  and `require("x")` in a string are read as before. What this gives up: an import statement whose
+  `import` word and `from` clause are strings of two statements, joined through names, is no longer
+  followed. The suite records that case as passing, so it is a decision and not a surprise.
+- A word in a comment no longer switches the walk to following strings: `JS_SINK` is read for that
+  from the code with its comments blanked, as `JS_DYNAMIC` already was. The same word in code or in
+  a string still does, since a name in a string can reach what it names.
+- A refusal over import text found in a string says so: `which imports ./x in a string (line 12 of
+  <file>)`, and one more sentence says why a string was read as an import. Where that text names
+  a module nothing finds, the refusal also names the no network route (the installed wrapper,
+  #3173), as a refusal over an import that reaches a post already did; an import written as code
+  of a module nothing finds names no route, as before. No verdict moves.
+
+A real import statement kept as a fixture in a string, beside code that can run strings, is still
+refused: the gate cannot follow a string from where it is written to where it is used. Suite:
+`test-slack-drafts-import-text.sh`.
+
 A type only import statement of a declaration file that is not there is not followed either (#2526):
 `import type { A } from '../types/index.d.ts'`, `import type A from` and `import type * as ns from`,
 where the path as written ends `.d.ts`. The whole statement is erased before anything runs, so no
