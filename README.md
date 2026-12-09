@@ -4986,15 +4986,18 @@ nothing more; the line is made and written in the exit trap after the turn is gi
 that cannot be made or written is said in the helper's output and changes neither its exit nor any
 wait.
 
-`tools/merge-gap-report.py` reads those lines with GitHub's records: `fetch --cache <folder>` lists
-each repository's merged pull requests (with no `--repo`, every repository this Mac's helper has
-merged in, from its turn queue and timings folders) and prices them, by default only those ending a
-busy gap and with `--price all` every one; `report --cache <folder>` gives, over `--windows` equal
-windows of the last `--days`, the gaps between merges, the busy ones (two or more waiting) split into
+`tools/merge-gap-report.py` reads those lines with GitHub's records, keeping its cache in
+`~/.claude/state/merge-gap-cache` (never synced, since it names every repository priced; `--cache`
+moves it): `fetch` lists each repository's merged pull requests (with no `--repo`, every repository
+this Mac's helper has merged in, from its turn queue and timings folders), adds them to the cache
+with the span read, and prices them, by default only those ending a busy gap and with `--price all`
+every one; a price read while a job still ran is kept apart and priced again by the next fetch, and
+fetch exits 3 when a pricing could not be read. `report` gives, over `--windows` equal windows of
+the last `--days` (a window outside every span fetched says "not fetched"), the gaps between merges, the busy ones (two or more waiting) split into
 before the merged head's run, runner queue, CI and after CI (with any wait for an approval after CI),
 the same gaps from timings lines, how often the squash commit's tree equals the merged head's,
 main runs red after their pull request's head passed, the runner queue, the price per merged pull
-request, and the settle waits after a turn taken back or taken from the line, each with its spread
+request over whole prices (with how many were left out or not priced), and the settle waits after a turn taken back or taken from the line, each with its spread
 over the windows. `--anonymous` names repositories by letter. Its suite is `tools/test-merge-gap-report.sh`.
 The price is `hooks/lib/merge-ahead.sh price <owner/name> <pr>`: GitHub's billing rule, each job's
 minutes rounded up on their own times its runner's multiplier (Linux 1, Windows 2, macOS 10, self

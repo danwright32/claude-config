@@ -4,8 +4,8 @@
 # of the merge line measures the gap between merges from these lines, so a line has to add up to the
 # run it describes, and writing it must never stop or slow a merge.
 #
-# A suite of its own rather than a section in one of the seven others, which are already among the
-# slowest in the repository (#4519): its few runs pay the harness's build once.
+# A suite of its own rather than a section in another helper suite, since those are among the
+# slowest in the repository: its few runs pay the harness's build once.
 #
 # The world it runs in is lib/merge-when-ready-harness.sh, the one every helper suite takes it from.
 # Nothing reaches the network or a real pull request.
@@ -116,6 +116,21 @@ check_eq "#4769 ending when its last job did" "1794337150" "$(tj '.runs[0].done'
 ready="$(tj .ready)"
 check_eq "#4769 the poll is the ready look less the last job's end" "$(( ${ready:-0} - 1794337150 ))" "$(tj .poll)"
 check_eq "#4769 the parts add up to the run" "$(tj .seconds)" "$(parts_sum)"
+pw_poll="$(tj .poll)"
+
+# The poll ends at the first look that found the head ready. A merge GitHub answers Something went
+# wrong goes round again after a 2 minute wait and finds the same head ready again; that second look
+# is gate and retry time, never the poll.
+fresh "$OLD" 0 "$(pw_rollup "$PW_RUN" QUEUED "")"
+cp "$PW_FIX/jobs-$PW_RUN.json" "$ST/jobsjson-$PW_RUN"
+printf '%s\n' "printf '%s' '$(pw_rollup "$PW_RUN" COMPLETED SUCCESS)' > \"\$ST/rollup\"" > "$ST/on-sleep"
+printf '1794337200' > "$ST/clock"
+printf '%s\n' "$WRONG" > "$ST/merge-fails"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4769 a run whose first merge call GitHub fails merges on the next" "0" "$rc"
+check_eq "#4769 after going round once" "2" "$(count gh-calls 'pr merge')"
+check_eq "#4769 its poll is the first ready look's, as without the retry" "${pw_poll:-unset}" "$(tj .poll)"
+check_eq "#4769 the parts still add up to the run" "$(tj .seconds)" "$(parts_sum)"
 
 # A timings write that fails never stops or slows a merge: it is said, and the merge stands.
 : > "$WORKDIR/not-a-folder"

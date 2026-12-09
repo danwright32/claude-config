@@ -510,7 +510,7 @@ ex_cleanup(){ [ -z "$ex_dir" ] || rm -rf "$ex_dir"; ex_dir=""; return 0; }
 TM_PARTS="turn base settle update lag checks review ratelimit gates untested approval merge look other"
 TM_JQ="$(mwr_script "${MWR_TIMINGS_JQ:-}" jq)"
 tm_t0=""; tm_part=""; tm_since=""; tm_merged=false; tm_head_part=checks
-tm_updates=""; tm_settles=""; tm_turns=""; tm_lost=""; tm_runs=""; tm_ready=""; tm_ready_after=""
+tm_updates=""; tm_settles=""; tm_turns=""; tm_lost=""; tm_runs=""; tm_ready=""; tm_ready_after=""; tm_ready_head=""
 tm_ep_at=""; tm_ep_secs=0; tm_upd=""
 tm_settle_close(){
   [ -n "$tm_ep_at" ] || return 0
@@ -560,6 +560,8 @@ tm_write(){   # $1 = the run's exit
     return 0
   fi
   file="$dir/$slug.jsonl"
+  # A ready time belongs to the head it was read on: one for a head since replaced says nothing.
+  [ "$tm_ready_head" = "${head:-}" ] || tm_ready=""
   if ! line="$("$TM_JQ" -nc --arg repo "$slug" --arg head "${head:-}" --argjson pr "$(num_or "${pr:-}" 0)" \
       --argjson started "$tm_t0" --argjson ended "$t" --argjson exit "$(num_or "$1" 0)" --argjson merged "$tm_merged" \
       --argjson looks "$(num_or "${polls:-}" 0)" --argjson parts "{$parts}" --argjson updates "[$tm_updates]" \
@@ -3319,8 +3321,12 @@ EOF_VIEW
     wait_a_look "head:$head" "Head ${head:0:7}: waiting, $waiting." grows
     continue
   fi
-  # The look that found this head ready, and what it last waited on, for the line's poll.
-  tm_ready="$(now)"; tm_ready_after="$tm_head_part"; tm_head_part=checks
+  # The first look that found this head ready, and what it last waited on, for the line's poll. A
+  # later round on the same head (a retried merge, suites run, a gate asked again) is gate time.
+  if [ "$tm_ready_head" != "$head" ]; then
+    tm_ready="$(now)"; tm_ready_after="$tm_head_part"; tm_ready_head="$head"
+  fi
+  tm_head_part=checks
 
   # Ready by every reading here, so confirm again that the head is the branch's tip, since a push can
   # land while the checks run and GitHub can fail to show it (claude-config#1458). The gates decide.

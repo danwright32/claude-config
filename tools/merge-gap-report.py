@@ -3,19 +3,27 @@
 merges in (claude-config#4769, which absorbed #4366). Read only: it reads GitHub and this Mac's
 timings lines, and writes nothing but its own cache.
 
-  merge-gap-report.py fetch  --cache <folder> [--repo owner/name ...] [--days 60] [--now <ISO time>]
-  merge-gap-report.py report --cache <folder> [--timings <folder>] [--days 60] [--windows 4]
+  merge-gap-report.py fetch  [--cache <folder>] [--repo owner/name ...] [--days 60] [--now <ISO time>]
+                             [--price busy|all]
+  merge-gap-report.py report [--cache <folder>] [--timings <folder>] [--days 60] [--windows 4]
                              [--now <ISO time>] [--json] [--anonymous]
 
+The cache defaults to ~/.claude/state/merge-gap-cache, which is never synced: it holds the names of
+every repository priced, work ones included, so it must not sit in a checkout or a synced folder.
+
 fetch lists each repository's merged pull requests in the window (one GraphQL search per stretch of
-at most a week, so no search reaches GitHub's 1,000 result cap) and prices each through
+at most a week, so no search reaches GitHub's 1,000 result cap), adds them to those already in the
+cache, records the span it read in fetched.json, and prices each wanted pull request through
 payload/hooks/lib/merge-ahead.sh price --keep, the one pricing rule the spending brake also uses,
-which leaves that pull request's runs and jobs in the cache. A pull request already in the cache is
-not read again. With no --repo, the repositories are the ones this Mac's merge helper has merged in:
-the folders of its turn queue and of its timings lines.
+which leaves that pull request's runs and jobs in the cache. A whole price is kept and never read
+again. A price read while a job was still running is a floor, so it is kept apart and read again by
+the next fetch. fetch exits 3 when a pricing it wanted could not be read, after saying which. With
+no --repo, the repositories are the ones this Mac's merge helper has merged in: the folders of its
+turn queue and of its timings lines.
 
 report reads only the cache and the timings lines. For each repository and each of --windows equal
-windows of the last --days days it gives:
+windows of the last --days days it gives (a window outside every span fetched says so, and nothing
+else, rather than reading as a window with no merges):
   - the gaps between consecutive merges, the share under 20 minutes and their median;
   - the busy gaps, those starting at a merge when two or more pull requests were waiting. A pull
     request counts as waiting from when it was opened until it merged, so one opened early and
@@ -28,8 +36,11 @@ windows of the last --days days it gives:
   - how often the squash commit's tree equals the merged head's tree (when it does, a tree built
     ahead on that head is the tree main gets);
   - main runs that failed on a merge whose own head passed;
-  - the median runner queue of the merged heads' runs and the median and mean price in minutes;
-and, over every timings line, how many settle waits followed a retaken turn. Medians and their
+  - the median runner queue of the merged heads' runs and the median and mean price in minutes,
+    over whole prices only, with how many were left out as floors and how many wanted a price and
+    have none;
+and, over every timings line, how many settle waits followed a retaken turn, with any line that
+could not be read counted. Medians and their
 spread over the windows are given, since one window's figure cannot be told from noise (L395). A
 window with no figure says so, never zero (L98).
 """
@@ -43,7 +54,9 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-MERGE_AHEAD = os.path.join(HERE, "..", "payload", "hooks", "lib", "merge-ahead.sh")
+# The pricer can be swapped only so the suite can answer with a price read mid run.
+MERGE_AHEAD = os.environ.get("MERGE_GAP_REPORT_PRICER") or os.path.join(HERE, "..", "payload", "hooks", "lib", "merge-ahead.sh")
+DEFAULT_CACHE = os.path.expanduser("~/.claude/state/merge-gap-cache")
 PARTS = ("before", "queue", "ci", "after", "approval")
 
 
@@ -112,16 +125,42 @@ def default_repos():
     return sorted(found)
 
 
+def join_spans(spans):
+    """Spans as [from, to] ISO pairs, sorted, with any that touch or overlap joined."""
+    out = []
+    for lo, hi in sorted((iso(x), iso(y)) for x, y in spans):
+        if out and lo <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], hi)
+        else:
+            out.append([lo, hi])
+    return [[isostr(lo), isostr(hi)] for lo, hi in out]
+
+
+def price_fields(text):
+    return dict(x.split("=", 1) for x in text.split()[1:] if "=" in x)
+
+
+def whole_price(path):
+    """Whether the price kept at path is whole: read with every job finished."""
+    try:
+        with open(path) as f:
+            return int(price_fields(f.read()).get("unpriced", "1")) == 0
+    except (OSError, ValueError):
+        return False
+
+
 def fetch(a):
-    now = iso(a.now) if a.now else dt.datetime.now(dt.timezone.utc).timestamp()
+    now = int(iso(a.now) if a.now else dt.datetime.now(dt.timezone.utc).timestamp())
     start = now - a.days * 86400
     repos = a.repo or default_repos()
     if not repos:
         die("no repository given, and this Mac's merge helper has merged in none")
+    any_failed = False
     for repo in repos:
         d = cache_dir(a.cache, repo)
         os.makedirs(d, exist_ok=True)
-        prs = {}
+        prs = {p["number"]: p for p in load_json(os.path.join(d, "prs.json"), [])}
+        got = set()
         t = start
         while t < now:
             u = min(t + 7 * 86400, now)
@@ -145,34 +184,58 @@ def fetch(a):
                         "mergeTree": (mc.get("tree") or {}).get("oid"),
                         "approvedAt": rv[0]["submittedAt"] if rv else None,
                     }
+                    got.add(n["number"])
                 if not res["pageInfo"]["hasNextPage"]:
                     break
                 after = res["pageInfo"]["endCursor"]
             t = u
-        with open(os.path.join(d, "prs.json"), "w") as f:
-            json.dump(sorted(prs.values(), key=lambda p: p["mergedAt"]), f)
-        priced = failed = 0
         order = sorted(prs.values(), key=lambda p: p["mergedAt"])
+        with open(os.path.join(d, "prs.json"), "w") as f:
+            json.dump(order, f)
+        # The span is recorded only once its pull requests are saved, so a span on record was read.
+        meta = load_json(os.path.join(d, "fetched.json"), {})
+        meta["ranges"] = join_spans(meta.get("ranges", []) + [[isostr(start), isostr(now)]])
+        meta["price"] = a.price
+        with open(os.path.join(d, "fetched.json"), "w") as f:
+            json.dump(meta, f)
+            f.write("\n")
+        priced = failed = partial = 0
         if a.price == "busy":
             # Each pull request costs GitHub several reads, so by default only those ending a busy
             # gap, the ones the split needs, are priced. The spend baseline needs --price all.
-            wanted = {order[i]["number"] for i in range(1, len(order)) if busy_at(order, i)}
+            wanted = {order[i]["number"] for i in range(1, len(order)) if order[i]["number"] in got and busy_at(order, i)}
         else:
-            wanted = set(prs)
+            wanted = set(got)
         for n in sorted(wanted):
             pd = os.path.join(d, "pr-%d" % n)
-            if os.path.exists(os.path.join(pd, "price.txt")):
+            if whole_price(os.path.join(pd, "price.txt")):
                 continue
             p = subprocess.run(["bash", MERGE_AHEAD, "price", repo, str(n), "--keep", pd],
                                capture_output=True, text=True, stdin=subprocess.DEVNULL)
             if p.returncode == 0 and p.stdout.startswith("priced "):
-                with open(os.path.join(pd, "price.txt"), "w") as f:
+                try:
+                    whole = int(price_fields(p.stdout).get("unpriced", "1")) == 0
+                except ValueError:
+                    whole = False
+                # A floor is kept apart, never as the price, so the next fetch reads it again.
+                name, gone = ("price.txt", "price-partial.txt") if whole else ("price-partial.txt", "price.txt")
+                os.makedirs(pd, exist_ok=True)
+                with open(os.path.join(pd, name), "w") as f:
                     f.write(p.stdout)
-                priced += 1
+                if os.path.exists(os.path.join(pd, gone)):
+                    os.remove(os.path.join(pd, gone))
+                if whole:
+                    priced += 1
+                else:
+                    partial += 1
             else:
                 failed += 1
                 print("merge-gap-report: %s#%d not priced: %s" % (repo, n, (p.stdout + p.stderr).strip()[:300]), file=sys.stderr)
-        print("%s: %d merged pull requests, %d to price, %d priced now, %d could not be" % (repo, len(prs), len(wanted), priced, failed))
+        print("%s: %d merged pull requests fetched, %d to price, %d priced now, %d priced while a run was still going (fetch again later to price them whole), not priced %d of %d" % (
+            repo, len(got), len(wanted), priced, partial, failed, len(wanted)))
+        any_failed = any_failed or failed > 0
+    if any_failed:
+        sys.exit(3)
 
 
 # --- report ---------------------------------------------------------------------------------------
@@ -189,8 +252,8 @@ def pr_detail(d, p):
     """The merged head's runs and jobs, main's runs, and the price, from the cache."""
     pd = os.path.join(d, "pr-%d" % p["number"])
     runs = load_json(os.path.join(pd, "runs.json"), [])
-    out = {"head_runs": [], "main_runs": [], "minutes": None, "unsure": 0, "queue": None,
-           "created": None, "done": None, "head_green": False}
+    out = {"head_runs": [], "main_runs": [], "minutes": None, "unsure": 0, "partial": False,
+           "queue": None, "created": None, "done": None, "head_green": False}
     for r in runs:
         if r.get("part") == "main":
             out["main_runs"].append(r)
@@ -211,11 +274,16 @@ def pr_detail(d, p):
     out["done"] = max(dones) if dones else None
     try:
         with open(os.path.join(pd, "price.txt")) as f:
-            fields = dict(x.split("=", 1) for x in f.read().split()[1:] if "=" in x)
-        out["minutes"] = int(fields["minutes"])
-        out["unsure"] = int(fields.get("unsure", 0)) + int(fields.get("unpriced", 0))
+            fields = price_fields(f.read())
+        # A price read with a job still running is a floor (a cache from before fetch kept these
+        # apart can hold one here), so it is counted apart and never in the median or mean.
+        if int(fields.get("unpriced", 0)) > 0:
+            out["partial"] = True
+        else:
+            out["minutes"] = int(fields["minutes"])
+            out["unsure"] = int(fields.get("unsure", 0))
     except (OSError, KeyError, ValueError):
-        pass
+        out["partial"] = os.path.exists(os.path.join(pd, "price-partial.txt"))
     return out
 
 
@@ -237,19 +305,26 @@ def split_gap(prev, t, det, approved):
 
 
 def read_timings(folder, repo):
-    lines = []
+    """The repository's timings lines, and how many could not be read (a line two runs ending
+    together tore, or a full disk cut short)."""
+    lines, bad = [], 0
     if not folder:
-        return lines
+        return lines, bad
     for f in glob.glob(os.path.join(folder, repo.split("/")[0], repo.split("/")[1] + ".jsonl")):
         with open(f) as fh:
             for raw in fh:
+                if not raw.strip():
+                    continue
                 try:
                     o = json.loads(raw)
                 except ValueError:
+                    bad += 1
                     continue
-                if o.get("repo") == repo:
+                if not isinstance(o, dict):
+                    bad += 1
+                elif o.get("repo") == repo:
                     lines.append(o)
-    return lines
+    return lines, bad
 
 
 def settle_after_retake(lines):
@@ -275,14 +350,24 @@ def report_repo(d, repo, timings, now, days, windows):
     start = now - days * 86400
     prs = [p for p in prs if start <= iso(p["mergedAt"]) <= now]
     det = {p["number"]: pr_detail(d, p) for p in prs}
-    tl = read_timings(timings, repo)
-    merged_lines = {o["pr"]: o for o in tl if o.get("merged")}
+    tl, bad = read_timings(timings, repo)
+    merged_lines = {o.get("pr"): o for o in tl if o.get("merged")}
+    meta = load_json(os.path.join(d, "fetched.json"), {})
+    spans = [(iso(x), iso(y)) for x, y in meta.get("ranges", [])]
+    price_all = meta.get("price") == "all"
     width = days * 86400 / windows
     out = []
     for w in range(windows):
         lo, hi = start + w * width, start + (w + 1) * width
+        if not any(x <= lo and hi <= y for x, y in spans):
+            # Never fetched, or only in part: its figures would read as a quiet window (L171).
+            held = "; ".join("%s to %s" % (x, y) for x, y in meta.get("ranges", []))
+            out.append({"from": isostr(lo), "to": isostr(hi), "fetched": False, "merges": None,
+                        "held": held or None})
+            continue
         inw = [i for i, p in enumerate(prs) if lo <= iso(p["mergedAt"]) < hi or (w == windows - 1 and iso(p["mergedAt"]) == hi)]
         gaps, busy, splits, tparts, polls = [], [], [], [], []
+        wanted = set(prs[i]["number"] for i in inw) if price_all else set()
         for i in inw:
             if i == 0:
                 continue
@@ -292,6 +377,7 @@ def report_repo(d, repo, timings, now, days, windows):
                 continue
             busy.append(t - prev)
             p = prs[i]
+            wanted.add(p["number"])
             s = split_gap(prev, t, det[p["number"]], iso(p["approvedAt"]) if p.get("approvedAt") else None)
             if s:
                 splits.append(s)
@@ -305,7 +391,7 @@ def report_repo(d, repo, timings, now, days, windows):
         minutes = [det[prs[i]["number"]]["minutes"] for i in inw if det[prs[i]["number"]]["minutes"] is not None]
         keys = sorted({k for tp in tparts for k in tp})
         out.append({
-            "from": isostr(lo), "to": isostr(hi), "merges": len(inw), "gaps": len(gaps),
+            "from": isostr(lo), "to": isostr(hi), "fetched": True, "merges": len(inw), "gaps": len(gaps),
             "under_20": round(100 * sum(1 for g in gaps if g < 1200) / len(gaps)) if gaps else None,
             "median_gap": median(gaps), "busy_gaps": len(busy), "median_busy_gap": median(busy),
             "split": {k: median([s[k] for s in splits]) for k in PARTS}, "split_n": len(splits),
@@ -318,15 +404,21 @@ def report_repo(d, repo, timings, now, days, windows):
             "minutes_mean": round(statistics.mean(minutes), 1) if minutes else None,
             "priced": len(minutes),
             "priced_unsure": sum(det[prs[i]["number"]]["unsure"] for i in inw),
+            "price_partial": sum(1 for i in inw if det[prs[i]["number"]]["partial"]),
+            "price_wanted": len(wanted),
+            "price_missing": sum(1 for n in wanted if det[n]["minutes"] is None and not det[n]["partial"]),
         })
     spread = {}
+    done = [x for x in out if x["fetched"]]
     for k in ("median_gap", "median_busy_gap", "under_20", "queue_median", "minutes_median"):
-        vals = [x[k] for x in out if x[k] is not None]
+        vals = [x[k] for x in done if x[k] is not None]
         spread[k] = {"min": min(vals), "max": max(vals), "windows": len(vals)} if vals else None
     for k in PARTS:
-        vals = [x["split"][k] for x in out if x["split"][k] is not None]
+        vals = [x["split"][k] for x in done if x["split"][k] is not None]
         spread["split_" + k] = {"min": min(vals), "max": max(vals), "windows": len(vals)} if vals else None
-    return {"repo": repo, "windows": out, "spread": spread, "settle_after_retake": settle_after_retake(tl)}
+    sr = settle_after_retake(tl)
+    sr["unreadable"] = bad
+    return {"repo": repo, "windows": out, "spread": spread, "settle_after_retake": sr}
 
 
 def mins(s):
@@ -336,12 +428,20 @@ def mins(s):
     return "%dm %02ds" % (s // 60, s % 60)
 
 
+def num(x):
+    return "none" if x is None else str(x)
+
+
 def text(res):
     lines = []
     for r in res["repos"]:
         lines.append("%s" % r["repo"])
         for i, w in enumerate(r["windows"]):
             head = "  window %d of %d, %s to %s:" % (i + 1, len(r["windows"]), w["from"][:10], w["to"][:10])
+            if not w["fetched"]:
+                lines.append(head + " not fetched (%s)" % (
+                    "the cache holds " + w["held"] if w["held"] else "the cache records no fetched span: run fetch again"))
+                continue
             if not w["merges"]:
                 lines.append(head + " no merges")
                 continue
@@ -353,16 +453,17 @@ def text(res):
             if w["timings_n"]:
                 lines.append("    from %d timings lines: %s; poll %s" % (
                     w["timings_n"], ", ".join("%s %s" % (k, mins(v)) for k, v in w["timing_parts"].items() if v), mins(w["poll"])))
-            lines.append("    squash tree equals head tree: %d of %d; main red after its head passed: %d; runner queue median %s; price per merged pull request: median %s, mean %s minutes over %d (jobs unpriced or priced on a guess: %d)" % (
+            lines.append("    squash tree equals head tree: %d of %d; main red after its head passed: %d; runner queue median %s; price per merged pull request: median %s, mean %s minutes over %d whole prices (%d left out, priced while a run was still going; jobs priced on a guess: %d); not priced %d of %d wanted" % (
                 w["tree_equal"]["equal"], w["tree_equal"]["of"], w["main_red_after_green"], mins(w["queue_median"]),
-                w["minutes_median"], w["minutes_mean"], w["priced"], w["priced_unsure"]))
+                num(w["minutes_median"]), num(w["minutes_mean"]), w["priced"], w["price_partial"], w["priced_unsure"],
+                w["price_missing"], w["price_wanted"]))
         for k, v in r["spread"].items():
             if v:
                 shown = "%s to %s" % (v["min"], v["max"]) if k in ("under_20", "minutes_median") else "%s to %s" % (mins(v["min"]), mins(v["max"]))
                 lines.append("  spread of %s over %d windows: %s" % (k, v["windows"], shown))
         s = r["settle_after_retake"]
-        lines.append("  timings lines: %d; settle waits %d, %d after a retaken turn (%d runs retook one), %d after a turn taken from the line (%d runs took one)" % (
-            s["lines"], s["settle_waits"], s["after_retake"], s["runs_retook"], s["after_line_wait"], s["runs_waited"]))
+        lines.append("  timings lines: %d (%d unreadable, left out); settle waits %d, %d after a retaken turn (%d runs retook one), %d after a turn taken from the line (%d runs took one)" % (
+            s["lines"], s["unreadable"], s["settle_waits"], s["after_retake"], s["runs_retook"], s["after_line_wait"], s["runs_waited"]))
     return "\n".join(lines)
 
 
@@ -385,13 +486,13 @@ def main():
     ap = argparse.ArgumentParser(description="Where the gap between merges goes (claude-config#4769).")
     sub = ap.add_subparsers(dest="cmd", required=True)
     f = sub.add_parser("fetch")
-    f.add_argument("--cache", required=True)
+    f.add_argument("--cache", default=DEFAULT_CACHE, help="default %(default)s, never synced")
     f.add_argument("--repo", action="append")
     f.add_argument("--days", type=int, default=60)
     f.add_argument("--now")
     f.add_argument("--price", choices=("busy", "all"), default="busy")
     r = sub.add_parser("report")
-    r.add_argument("--cache", required=True)
+    r.add_argument("--cache", default=DEFAULT_CACHE, help="default %(default)s")
     r.add_argument("--timings", default=os.environ.get("MWR_TIMINGS_DIR") or os.path.expanduser("~/.claude/state/merge-timings"))
     r.add_argument("--days", type=int, default=60)
     r.add_argument("--windows", type=int, default=4)

@@ -46,11 +46,12 @@ check_eq "#4769 several answers in a row are priced together" "150" "$(field "$o
 out="$(bash "$MA" price-jobs < "$FIX/jobs-edge.json")"
 # 61 s on Linux is 2; 30 s on macOS is 1 times 10; 90 s on Windows is 2 times 2; self hosted is
 # free; a skipped job is 0; one still running is not priced; 59 s on a runner GitHub does not name
-# as standard is 1, priced as Linux and counted as unsure.
-check_eq "#4769 each rule priced: Linux 2, macOS 10, Windows 4, self hosted 0, skipped 0, larger 1" "17" "$(field "$out" minutes)"
+# as standard is 1, priced as Linux and counted as unsure; a job that ran but whose start and end
+# read the same second is billed GitHub's one minute floor.
+check_eq "#4769 each rule priced: Linux 2, macOS 10, Windows 4, self hosted 0, skipped 0, larger 1, 0 seconds 1" "18" "$(field "$out" minutes)"
 check_eq "#4769 a job still running is not priced" "1" "$(field "$out" unpriced)"
 check_eq "#4769 a runner priced on a guess is counted as unsure" "1" "$(field "$out" unsure)"
-check_eq "#4769 every job is counted" "7" "$(field "$out" jobs)"
+check_eq "#4769 every job is counted" "8" "$(field "$out" jobs)"
 
 out="$(printf 'not json' | bash "$MA" price-jobs)"; rc=$?
 check_eq "#4769 an answer that is not jobs is a fault, never zero minutes" "1" "$rc"

@@ -19,8 +19,9 @@
 #                               jobs-<run id>.json, so a report reads GitHub once.
 #
 # THE PRICE is GitHub's billing rule for hosted runners: each job is billed by the minute, rounded
-# up on its own, times its runner's multiplier (Linux 1, Windows 2, macOS 10). A self hosted runner
-# is free. A skipped job, or one that never started, costs nothing. A job still running has no price
+# up on its own with at least one minute for a job that ran, times its runner's multiplier (Linux
+# 1, Windows 2, macOS 10). A self hosted runner is free. A skipped job, or one that never started,
+# costs nothing. A job still running has no price
 # yet and is counted as unpriced. A runner whose labels are not one of GitHub's standard images
 # (a larger runner is named by its owner) is priced at its system's multiplier, Linux when the name
 # says none, and counted as unsure, since a larger runner's per minute rate is not a multiplier.
@@ -50,7 +51,7 @@ def rate:
 | map(if .status != "completed" then {m: 0, unpriced: 1, unsure: 0}
       elif (.started_at | type) != "string" or (.completed_at | type) != "string" or .conclusion == "skipped" then {m: 0, unpriced: 0, unsure: 0}
       else rate as $r | secs(.started_at; .completed_at) as $s
-        | {m: ((if $s <= 0 then 0 else (($s + 59) / 60 | floor) end) * $r.r), unpriced: 0, unsure: (if $r.sure then 0 else 1 end)} end)
+        | {m: ((if $s <= 0 then 1 else (($s + 59) / 60 | floor) end) * $r.r), unpriced: 0, unsure: (if $r.sure then 0 else 1 end)} end)
 | "priced minutes=\(map(.m) | add // 0) jobs=\(length) unpriced=\(map(.unpriced) | add // 0) unsure=\(map(.unsure) | add // 0)"'
 
 usage(){ printf 'usage: %s\n' "$1"; exit 2; }

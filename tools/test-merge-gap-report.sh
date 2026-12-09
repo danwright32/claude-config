@@ -64,8 +64,12 @@ run 4 401 h4 pr 2026-12-08T11:35:00Z 2026-12-08T11:36:00Z 2026-12-08T11:45:00Z s
 for n in 1 2 3 4; do jq -s . "$C/pr-$n/runs.jsonl" > "$C/pr-$n/runs.json"; rm "$C/pr-$n/runs.jsonl"; done
 # Prices as lib/merge-ahead.sh prints them: 10, 20, 30 and 40 minutes.
 for n in 1 2 3 4; do printf 'priced pr=%s merged=true minutes=%s0 pr_minutes=%s0 main_minutes=0 runs=1 main_runs=0 jobs=1 unpriced=0 unsure=0\n' "$n" "$n" "$n" > "$C/pr-$n/price.txt"; done
-# #4's price has one job still running and one on a runner priced on a guess.
+# #3 has one job on a runner priced on a guess. #4 was priced while one job was still running, so
+# its 40 is a floor, not a price: a cache written before fetch kept such prices out holds this.
+sed -i.bak 's/unpriced=0 unsure=0/unpriced=0 unsure=1/' "$C/pr-3/price.txt"
 sed -i.bak 's/unpriced=0 unsure=0/unpriced=1 unsure=1/' "$C/pr-4/price.txt"
+# The span fetch read, 2026-12-05 12:00 to 2026-12-09 12:00 UTC, the four days the report asks for.
+printf '{"ranges":[["2026-12-05T12:00:00Z","2026-12-09T12:00:00Z"]],"price":"busy"}\n' > "$C/fetched.json"
 
 # Timings lines: #2's run lost its turn at 300s, took it back at 400s and then waited 120s for main
 # to settle; #3's run waited 5s in line, took its turn and settled 60s.
@@ -74,6 +78,8 @@ T="$WORK/timings/acme"; mkdir -p "$T"
   jq -nc '{v:1, repo:"acme/widget", pr:2, head:"h2", exit:0, merged:true, seconds:1800, parts:{turn:400, settle:120, checks:900, review:0, merge:10, look:370}, turns:[{taken:0},{taken:400}], lost:[{at:300}], settles:[{at:420, seconds:120}], updates:[{at:540, behind:1}], runs:[], poll:30}'
   jq -nc '{v:1, repo:"acme/widget", pr:3, head:"h3", exit:0, merged:true, seconds:3600, parts:{turn:5, settle:60, checks:3000, review:0, merge:10, look:525}, turns:[{taken:5}], lost:[], settles:[{at:10, seconds:60}], updates:[], runs:[], poll:null}'
   jq -nc '{v:1, repo:"acme/widget", pr:9, head:"h9", exit:3, merged:false, seconds:100, parts:{turn:100}, turns:[], lost:[], settles:[], updates:[], runs:[], poll:null}'
+  # A line two runs ending together tore, or a full disk cut short: left out, and counted.
+  printf '{"v":1,"repo":"acme/widget","pr":10,"he\n'
 } > "$T/widget.jsonl"
 
 rep(){ python3 -I "$R" report --cache "$WORK/cache" --timings "$WORK/timings" --now 2026-12-09T12:00:00Z --days 4 --windows 2 "$@"; }
@@ -102,13 +108,19 @@ check_eq "#4769 its poll" "30" "$(w .poll)"
 check_eq "#4769 the squash tree equals the head's tree in 3 of 4" "3 4" "$(w '.tree_equal | "\(.equal) \(.of)"')"
 check_eq "#4769 one main run failed after the pull request's own head passed" "1" "$(w .main_red_after_green)"
 check_eq "#4769 the final heads' runner queue median is 60s" "60" "$(w .queue_median)"
-check_eq "#4769 the median price is 25 minutes" "25" "$(w .minutes_median)"
-check_eq "#4769 over four priced pull requests" "4" "$(w .priced)"
-check_eq "#4769 with the jobs unpriced or priced on a guess counted" "2" "$(w .priced_unsure)"
+check_eq "#4769 the median price is 20 minutes, #4's floor left out" "20" "$(w .minutes_median)"
+check_eq "#4769 and the mean" "20" "$(w .minutes_mean)"
+check_eq "#4769 over three whole prices" "3" "$(w .priced)"
+check_eq "#4769 with the one priced while a job still ran counted apart" "1" "$(w .price_partial)"
+check_eq "#4769 and the jobs priced on a guess counted" "1" "$(w .priced_unsure)"
+check_eq "#4769 one pull request was wanted priced, #2 ending the busy gap" "1" "$(w .price_wanted)"
+check_eq "#4769 and none of those went unpriced" "0" "$(w .price_missing)"
+check_eq "#4769 the window was fetched" "true" "$(w .fetched)"
 
 # The settle waits that follow a retaken turn, from the timings lines (merged or not).
 s(){ printf '%s' "$J" | jq -r ".repos[0].settle_after_retake$1"; }
 check_eq "#4769 timings lines read" "3" "$(s .lines)"
+check_eq "#4769 the torn line is counted, not dropped without a word" "1" "$(s .unreadable)"
 check_eq "#4769 settle waits in them" "2" "$(s .settle_waits)"
 check_eq "#4769 of which after a retaken turn" "1" "$(s .after_retake)"
 check_eq "#4769 runs that retook a turn" "1" "$(s .runs_retook)"
@@ -122,6 +134,30 @@ check_eq "#4769 the busy gap's spread over windows with one" "1800 1800 1" "$(pr
 txt="$(rep)"
 check "#4769 the text report names the repository" "acme/widget" "$txt"
 check "#4769 and says a window with no merges plainly" "no merges" "$txt"
+check "#4769 it names the price left out" "1 left out, priced while a run was still going" "$txt"
+check "#4769 and how many wanted a price and have none" "not priced 0 of 1 wanted" "$txt"
+check "#4769 and the torn timings line" "1 unreadable, left out" "$txt"
+
+# A window the cache never fetched is said, never reported as having no merges (L171): 8 days back
+# reaches four days before the fetch began.
+J8="$(rep --json --days 8)"
+check_eq "#4769 a window before the fetched span is not fetched" "false" "$(printf '%s' "$J8" | jq -r '.repos[0].windows[0].fetched')"
+check_eq "#4769 and carries no merge count" "null" "$(printf '%s' "$J8" | jq -r '.repos[0].windows[0].merges')"
+check_eq "#4769 the window inside it still counts its four" "4" "$(printf '%s' "$J8" | jq -r '.repos[0].windows[1].merges')"
+txt8="$(rep --days 8)"
+check "#4769 the text says it was not fetched, with the span the cache holds" "not fetched (the cache holds 2026-12-05T12:00:00Z to 2026-12-09T12:00:00Z)" "$txt8"
+check_not "#4769 and never no merges for it" "no merges" "$txt8"
+# A cache from before the span was recorded holds no span, so every window says not fetched.
+cp -R "$WORK/cache" "$WORK/cache-old"; rm "$WORK/cache-old/acme__widget/fetched.json"
+txt="$(python3 -I "$R" report --cache "$WORK/cache-old" --timings "$WORK/timings" --now 2026-12-09T12:00:00Z --days 4 --windows 2)"
+check "#4769 with no span recorded every window says so" "not fetched (the cache records no fetched span: run fetch again)" "$txt"
+
+# A window with merges but nothing priced says none, never a Python None.
+cp -R "$WORK/cache" "$WORK/cache-np"; rm "$WORK/cache-np/acme__widget"/pr-*/price.txt
+txt="$(python3 -I "$R" report --cache "$WORK/cache-np" --timings "$WORK/timings" --now 2026-12-09T12:00:00Z --days 4 --windows 2)"
+check "#4769 nothing priced reads as none" "median none, mean none minutes over 0" "$txt"
+check_not "#4769 never None" "None" "$txt"
+check "#4769 and the busy gap's pull request is said not priced" "not priced 1 of 1 wanted" "$txt"
 anon="$(rep --anonymous)"
 check_not "#4769 --anonymous names no repository" "acme" "$anon"
 check "#4769 it calls it by a letter" "repository A" "$anon"
@@ -134,7 +170,8 @@ cat > "$BIN/gh" <<EOS
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> "$WORK/gh-calls"
 case "\$*" in
-  "api graphql"*) cat <<'EOJ'
+  "api graphql"*) if [ -f "$WORK/gh-empty" ]; then echo '{"data":{"search":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}'; exit 0; fi
+    cat <<'EOJ'
 {"data":{"search":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[
  {"number":1,"createdAt":"2026-12-08T09:00:00Z","mergedAt":"2026-12-08T10:00:00Z","headRefOid":"h1","commits":{"nodes":[{"commit":{"oid":"h1","tree":{"oid":"t1"}}}]},"mergeCommit":{"oid":"m1","tree":{"oid":"t1"}},"reviews":{"nodes":[]}},
  {"number":2,"createdAt":"2026-12-08T09:10:00Z","mergedAt":"2026-12-08T10:30:00Z","headRefOid":"h2","commits":{"nodes":[{"commit":{"oid":"h2","tree":{"oid":"t2"}}}]},"mergeCommit":{"oid":"m2","tree":{"oid":"tX"}},"reviews":{"nodes":[{"submittedAt":"2026-12-08T10:25:00Z"}]}},
@@ -147,7 +184,9 @@ esac
 EOS
 chmod +x "$BIN/gh"
 out="$(PATH="$BIN:$PATH" python3 -I "$R" fetch --cache "$WORK/fetched" --repo acme/widget --days 1 --now 2026-12-08T12:00:00Z 2>&1)"; rc=$?
-check_eq "#4769 fetch runs" "0" "$rc"
+check_eq "#4769 fetch exits 3 when a pricing it wanted failed" "3" "$rc"
+check "#4769 saying how many of how many were not priced" "not priced 1 of 1" "$out"
+check_eq "#4769 the span fetched is recorded" '[["2026-12-07T12:00:00Z","2026-12-08T12:00:00Z"]]' "$(jq -c .ranges "$WORK/fetched/acme__widget/fetched.json")"
 F="$WORK/fetched/acme__widget/prs.json"
 check_eq "#4769 every merged pull request is listed" "1 2 3" "$(jq -r '[.[].number] | join(" ")' "$F")"
 check_eq "#4769 with the head's tree from its last commit" "t2" "$(jq -r '.[1].headTree' "$F")"
@@ -156,7 +195,42 @@ check_eq "#4769 and the approval" "2026-12-08T10:25:00Z" "$(jq -r '.[1].approved
 check_eq "#4769 only #2 ends a busy gap, so only it is priced" "1" "$(grep -c 'pulls/2$' "$WORK/gh-calls")"
 check_eq "#4769 and not #3" "0" "$(grep -c 'pulls/3$' "$WORK/gh-calls")"
 check "#4769 a pricing that failed is said" "acme/widget#2 not priced" "$out"
-check "#4769 and counted" "1 to price, 0 priced now, 1 could not be" "$out"
+check "#4769 and counted" "1 to price, 0 priced now" "$out"
+
+# A later fetch of another span keeps what the first one read, and records both spans. Here GitHub
+# has no merges in the later day.
+: > "$WORK/gh-empty"
+out="$(PATH="$BIN:$PATH" python3 -I "$R" fetch --cache "$WORK/fetched" --repo acme/widget --days 1 --now 2026-12-10T12:00:00Z 2>&1)"; rc=$?
+check_eq "#4769 a fetch with nothing to price exits 0" "0" "$rc"
+check_eq "#4769 the pull requests fetched before are kept" "1 2 3" "$(jq -r '[.[].number] | join(" ")' "$F")"
+check_eq "#4769 both spans are recorded" '[["2026-12-07T12:00:00Z","2026-12-08T12:00:00Z"],["2026-12-09T12:00:00Z","2026-12-10T12:00:00Z"]]' "$(jq -c .ranges "$WORK/fetched/acme__widget/fetched.json")"
+out="$(python3 -I "$R" report --cache "$WORK/fetched" --timings "$WORK/none" --now 2026-12-10T12:00:00Z --days 3 --windows 3 --json)"
+check_eq "#4769 the day between the two spans is not fetched" "true false true" "$(printf '%s' "$out" | jq -r '[.repos[0].windows[].fetched] | map(tostring) | join(" ")')"
+# A span that touches or overlaps one recorded joins it.
+out="$(PATH="$BIN:$PATH" python3 -I "$R" fetch --cache "$WORK/fetched" --repo acme/widget --days 1 --now 2026-12-09T12:00:00Z 2>&1)"
+check_eq "#4769 a span filling the gap joins all three" '[["2026-12-07T12:00:00Z","2026-12-10T12:00:00Z"]]' "$(jq -c .ranges "$WORK/fetched/acme__widget/fetched.json")"
+rm "$WORK/gh-empty"
+
+# A price read while a run on the pull request or on main is still going is a floor: it is never
+# kept as the price, so the next fetch prices it again, and fetch says so. The pricer here is a
+# stand in that answers with one job still running.
+cat > "$WORK/pricer" <<EOS
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$WORK/pricer-calls"
+printf 'priced pr=%s merged=true minutes=30 pr_minutes=30 main_minutes=0 runs=1 main_runs=1 jobs=2 unpriced=1 unsure=0\n' "\$3"
+EOS
+chmod +x "$WORK/pricer"
+out="$(MERGE_GAP_REPORT_PRICER="$WORK/pricer" PATH="$BIN:$PATH" python3 -I "$R" fetch --cache "$WORK/partial" --repo acme/widget --days 1 --now 2026-12-08T12:00:00Z 2>&1)"; rc=$?
+check_eq "#4769 a partial price is not a failure" "0" "$rc"
+check "#4769 it is said, to be priced again later" "1 priced while a run was still going" "$out"
+check_eq "#4769 no price is kept for it" "no" "$( [ -f "$WORK/partial/acme__widget/pr-2/price.txt" ] && echo yes || echo no)"
+out="$(MERGE_GAP_REPORT_PRICER="$WORK/pricer" PATH="$BIN:$PATH" python3 -I "$R" fetch --cache "$WORK/partial" --repo acme/widget --days 1 --now 2026-12-08T12:00:00Z 2>&1)"
+check_eq "#4769 the next fetch prices it again" "2" "$(grep -c . "$WORK/pricer-calls")"
+
+# With no --cache the cache is this Mac's state folder, never the working folder, since it holds
+# the names of every repository priced.
+out="$(HOME="$WORK/home" python3 -I "$R" report --now 2026-12-09T12:00:00Z 2>&1)"
+check "#4769 the cache defaults to the state folder" "no repository in the cache $WORK/home/.claude/state/merge-gap-cache" "$out"
 
 # A cache with no repository is an error, never an empty report.
 mkdir -p "$WORK/empty"

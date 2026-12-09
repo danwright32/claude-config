@@ -5174,3 +5174,58 @@ held step. Where the 100 seconds of 2026-12-08 went (the gate's own work or a lo
 session's hook held) is the issue's second open question and is still open; the step named in the
 next such refusal is the first reading of it. The scanner gate keeps its own copy of the stop, and
 no other blocking gate has one: moving them onto the library is a wider change that waits on Dan.
+
+## Where the wait between merges goes, measured before the merge line is built (#4769)
+
+Phase 0 of the "Pull request wait time" milestone measures before anything is built to shorten the
+wait. It ships three pieces, all read only toward GitHub and none able to change what a merge does.
+
+- **One timings line per run of `lib/merge-when-ready.sh`.** When the run ends, the exit trap
+  writes one JSON line to `~/.claude/state/merge-timings/<owner>/<name>.jsonl` (or
+  `MWR_TIMINGS_DIR`): the parts the run's time went to (the turn, the base, settle waits, updates
+  from main, checks, the lessons review, the rate limit, the gates, untested suites, approval, the
+  merge call, looks), which tile the run to the second, with each update, settle wait, turn taken
+  and lost, each workflow run waited on (queue, span, end), and the poll: from the last job of the
+  merged head ending to the first look that found that head ready. A later round on the same head
+  (a retried merge, suites run, a gate asked again) is gate time, never poll. The turn is given up
+  before the line is written, so the next run never waits on it, and a write that fails (no
+  folder, unwritable, jq failing) is said and the run's exit is unchanged; the suite checks each,
+  with the sleeps and clock equal to a plain merge.
+- **The state folder is not synced.** `claude-sync` mirrors only `hooks agents commands audits
+  mods`, so the lines stay on the Mac that wrote them. They name every repository the helper merges
+  in, work ones included, which must never reach this public repository. The gap report's cache
+  defaults to `~/.claude/state/merge-gap-cache` for the same reason.
+- **One pricing rule, `lib/merge-ahead.sh price`.** Billed minutes for a merged pull request: its
+  branch's runs whose head is one of its commits, plus main's push runs on its merge commit, every
+  attempt, each job rounded up to the minute with GitHub's one minute floor, times the runner's
+  multiplier (Linux 1, Windows 2, macOS 10, self hosted 0). A job still running is counted as
+  unpriced and a runner GitHub does not name as standard as unsure, so a price is a floor until
+  every job has finished. The spending brake of later phases is to read the same rule.
+- **`tools/merge-gap-report.py`.** `fetch` lists merged pull requests per week of GitHub search,
+  adds them to the cache, records the span read, and prices the wanted ones; a price read with a
+  job still running is kept apart and priced again by the next fetch, and fetch exits 3 when a
+  pricing failed. `report` splits each busy gap (two or more pull requests open when it began)
+  into before the merged head's run, runner queue, CI and after CI, over several windows with the
+  spread. A window outside every span fetched says "not fetched", never "no merges".
+
+Measured on 2026-12-09 over this repository's last 10 days (231 merges, four windows; 225 of 228
+wanted prices read, three refused by GitHub with HTTP 502 on every try):
+
+- The median gap between merges fell from 43m 23s and 55m 14s to 27m 43s and 25m 44s once CI was
+  shortened between the second and third windows. The share under 20 minutes went from 0% to 31%.
+- Split of the busy gaps (medians): before the merged head's run 6m 16s to 19m 34s, runner queue
+  2 to 3 s, CI 9m 08s to 24m 51s, after CI 6m 16s to 7m 06s. No approval wait: none is required.
+- Busy gaps are 228 of 230, so with waiting counted from opening, busy does not tell gaps apart in
+  this repository.
+- The squash commit's tree equals the merged head's tree in 229 of 231 merges, so a tree built
+  ahead on a head is the tree main gets almost always.
+- Of 81 settle waits in this repository's 1,019 kept helper runs, one followed a retaken turn; 26 followed a turn
+  taken from the line, right after the holder ahead merged.
+- Main failed after a head that had passed 0, 0, 8 and 17 times by window. The one read failed the
+  cold cost drift check, not a clash of two changes, so the count is an upper bound.
+- Price per merged pull request as if billed (this repository runs free): median 177 to 329
+  minutes. It is not the baseline for the spend tolerance, which comes from the work MacBook.
+
+Not measured: the work repositories (a prompt for the work MacBook posts their numbers, with no
+names, on #4769), and the floor a merge pays with an ahead tree reused, estimated at about 10
+minutes from runs shaped as reuse runs rather than read from a reuse that happened.
