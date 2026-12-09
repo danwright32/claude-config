@@ -47,9 +47,10 @@ class ModelToolsCheckTests(unittest.TestCase):
                 f.write(digest + "\n")
 
     def check(self):
-        # PATH holds only the stand in folder and the system's /bin (for sh), so a real java
-        # elsewhere on this Mac can never answer for the stand in.
-        env = {"PATH": self.bin + ":/bin", "VERIFICATION_HOME": self.home, "HOME": self.tmp.name}
+        # PATH holds only the stand in folder, so no real java can answer for the stand in or for
+        # its absence: a Linux /bin is /usr/bin, which can hold one. The stand in names /bin/sh
+        # by full path, so it needs no PATH to start.
+        env = {"PATH": self.bin, "VERIFICATION_HOME": self.home, "HOME": self.tmp.name}
         r = subprocess.run([sys.executable, os.path.join(HERE, "model_tools.py"), "check"],
                            capture_output=True, text=True, env=env, timeout=60)
         out = json.loads(r.stdout) if r.stdout.strip() else None

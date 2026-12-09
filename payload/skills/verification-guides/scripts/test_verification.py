@@ -1289,7 +1289,7 @@ class SkillDocTests(unittest.TestCase):
     def test_the_model_check_steps_the_agent_is_held_to(self):
         """Each step #3471 lists, said in the skill where a session doing a model check reads it."""
         sec = self.model_section()
-        for phrase in ("approved by Dan, one sentence at a time, before anything is modelled",
+        for phrase in ("approved by Dan, one sentence at a time, before anything is modeled",
                        "what the rules leave out",
                        "written from the code",
                        "not to pass emptily",
@@ -1304,7 +1304,7 @@ class SkillDocTests(unittest.TestCase):
                        "never picks for him",
                        "guide stale",
                        "Offered",
-                       "MIT licence"):
+                       "MIT license"):
             self.assertIn(phrase, sec)
 
     def test_the_tools_text_says_what_the_recorded_checksum_proves(self):

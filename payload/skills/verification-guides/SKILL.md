@@ -411,9 +411,9 @@ The agent doing a model check is held to each step, and says in its report which
 1. **Rules first.** Write each rule as one sentence in the words a user of the feature would use,
    with its good outcome (what must still be able to happen beside it), and one line on what the
    rules leave out. Take them from the plan's list when there is one. Each rule is approved by Dan,
-   one sentence at a time, before anything is modelled: ask with AskUserQuestion, show him what the
+   one sentence at a time, before anything is modeled: ask with AskUserQuestion, show him what the
    rules leave out in the same question, and wait for his answer. If Dan is asleep or away (sleep
-   mode is on), the session holds the question for his return, writes nothing modelled, and goes
+   mode is on), the session holds the question for his return, writes nothing modeled, and goes
    on with other work: it never picks for him, and silence is never approval. His approval date
    goes on each rule's `Approved by Dan:` line.
 2. **The model is written from the code**, read at the commit being checked, never from an issue,
@@ -423,7 +423,7 @@ The agent doing a model check is held to each step, and says in its report which
    happen in the model (state its opposite as a rule and see the checker break it). A rule that
    holds in a model where nothing happens proves nothing; fix the model.
 4. **A known defect must fail first.** Where a defect is known, the model of today's code must
-   fail the rule it breaks before any fix is modelled. A model of broken code that passes is a
+   fail the rule it breaks before any fix is modeled. A model of broken code that passes is a
    wrong model: fix the model, never the rule.
 5. **Each proposed fix is checked**, one model per fix. Each fix that passes is then broken on
    purpose (take out the part that is meant to matter) and the check must fail; a fix that passes
@@ -438,7 +438,7 @@ The agent doing a model check is held to each step, and says in its report which
 ### Where it came from
 
 The steps above are adapted, in our own words, from the `create-formal-verification-skill` skill in
-the pstack plugin (MIT licence), first tried on 2026-11-22 (#3471). No text of it is copied here.
+the pstack plugin (MIT license), first tried on 2026-11-22 (#3471). No text of it is copied here.
 
 ## The merge check
 

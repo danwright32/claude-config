@@ -625,7 +625,7 @@ def _parse_rules(p, lines):
                       " happens would pass it" % r["id"]))
         if not (r["approved"] and DATE_RE.match(r["approved"])):
             p.append(("guide-rule-not-approved", "%s has no 'Approved by Dan: <YYYY-MM-DD>' line: a rule is"
-                      " modelled only once Dan has approved its sentence" % r["id"]))
+                      " modeled only once Dan has approved its sentence" % r["id"]))
     return rules
 
 
@@ -748,7 +748,7 @@ def guide_stale(areas_path, area_name, repo):
                  " pass the project's checkout as --repo"
                  % (repo, first_line(inside.stderr.decode("utf-8", "replace")) or "git rev-parse said nothing", commit[:7]))
         known = subprocess.run(["git", "-C", repo, "cat-file", "-e", commit + "^{commit}"],
-                               capture_output=True, text=True, timeout=60)
+                               capture_output=True, timeout=60)
         if known.returncode != 0:
             fail("commit-missing", "%s was last checked against %s, which this checkout does not hold: fetch it,"
                  " or run the model check again" % (area["guide"], commit))
