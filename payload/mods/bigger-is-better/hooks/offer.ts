@@ -526,7 +526,9 @@ const clipped = (text: string) => (text.length > CLIPPED_MAX ? `${text.slice(0, 
 export const STORED_FORMAT = 4
 /** An offer as the store holds it, under `offer:<id>`, written by any format this version reads. A new one is stored as a Stored4. */
 export type Stored = Stored1 | Stored2 | Stored3 | Stored4
-const keyOf = (id: string) => `offer:${id}`
+/** What the key of every stored offer begins with. */
+export const OFFER_PREFIX = 'offer:'
+const keyOf = (id: string) => `${OFFER_PREFIX}${id}`
 const recommendedOf = (offer: AnyOffer): Recommended => ('bigger' in offer ? offer.recommended : 'none-bigger')
 
 type StoredReader = (id: string, kept: unknown) => { stored: Stored } | { unread: string }
@@ -568,6 +570,33 @@ export class OfferUnread extends Error {
  */
 export async function storedOffer($: EngineInterface, id: string): Promise<Stored | undefined> {
   return readAs(id, await $.store.get(keyOf(id)))
+}
+
+/** One offer the store holds: read as `storedOffer` reads it, or why it does not read, with the value and the version it is held at. */
+export type KeptOffer = { id: string; key: string; version: number; value: unknown } & ({ stored: Stored } | { unread: string; newer: boolean })
+
+/**
+ * Every offer the store holds among `keys`, each read as `storedOffer` reads it. One that does not
+ * read is handed back with why, never passed over, and a key that holds nothing any more is left
+ * out. Throws when the store fails.
+ */
+export async function offersKept($: EngineInterface, keys: readonly string[]): Promise<KeptOffer[]> {
+  const kept: KeptOffer[] = []
+  for (const key of keys) {
+    if (!key.startsWith(OFFER_PREFIX)) continue
+    const id = key.slice(OFFER_PREFIX.length)
+    const held = await readAt($, key)
+    if (held.value === undefined || held.value === null) continue
+    const at = { id, key, version: held.version, value: held.value }
+    try {
+      const stored = readAs(id, held.value)
+      if (stored !== undefined) kept.push({ ...at, stored })
+    } catch (err) {
+      if (!(err instanceof OfferUnread)) throw err
+      kept.push({ ...at, unread: err.message, newer: err.newer })
+    }
+  }
+  return kept
 }
 
 // An offer as storedOffer reads it, with the version the store holds it at: the read a write of

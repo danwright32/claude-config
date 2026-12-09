@@ -1,0 +1,48 @@
+How often a pick has no claim, cover or dispatch under it, and what a merge hold for such a pick
+would have held (#4700). The counts behind the two conditions hooks/unclaimed.ts states.
+
+Counted on the work MacBook on 2026-12-08, about 11:30 PM to midnight, US Eastern time, from the
+guard's own logs: ~/.claude-bigger-is-better/decisions.jsonl (1,414 lines, 2026-12-03 11:02 AM ET
+to 2026-12-08 11:28 PM ET) and events.jsonl (14,885 lines). The personal MacBook's logs were not
+read. Counts only: no job, branch or offer is named here.
+
+
+1. Picks, by whether any claimed, covered or dispatched line names the offer
+
+   pick                     named   not named
+   bigger                   134     10
+   asked                    31      4
+   none bigger confirmed    10      1
+
+
+2. The 10 bigger picks nothing names, by what followed in the same session
+
+   sessions   picks   what followed
+   1          1       The failure: a pull request merged from a branch under no pass, and the
+                      result tool then refused the result twice (no-bigger-job).
+   2          2       The job was offered again within 3 minutes and built under the second
+                      offer. 6 pull requests merged after, each from a branch with a pass.
+   1          2       4 merge commands the guard could not read, no merge seen.
+   1          2       No change the guard followed, 1 merge left waiting.
+   1          1       2 changes on default branches the guard did not follow, no merge.
+   2          2       Nothing after the pick.
+
+
+3. What each rule would have held in those six days
+
+   A hold on any merge while a bigger pick is unclaimed: 7 merges, of which 6 were of other jobs,
+   in two sessions where the pick could never honestly be claimed.
+
+   A hold on a pull request under no pass while a bigger pick is unclaimed: 1 merge, the failure.
+
+
+4. Dispatched and never claimed
+
+   Of 176 dispatches under a bigger pick (distinct offer and issue), 1 has no agent claim for its
+   issue, and that offer has a claim elsewhere. So a pick a dispatch names is not held for.
+
+
+5. Merges the guard could not place, in the failing session
+
+   8 merge-unread lines later the same day: 6 where the folder was in no checkout, 2 where the
+   folder could not be followed.

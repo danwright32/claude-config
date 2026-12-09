@@ -365,7 +365,10 @@ these, a claim with `issue` in place of `offer`, as "When an agent builds" says.
   he answered in this session, and `path`, the absolute path of a file or folder the job is about
   to change. The guard shows him a line naming the offer and the version he chose. On a branch
   that names an issue the claim lasts until the guard sees that branch's pull request merge. On any
-  other branch, and in a checkout on no branch, it lasts for this session.
+  other branch, and in a checkout on no branch, it lasts for this session. Put every
+  bigger version he picks on record, by this call, a cover or a dispatch: while this session
+  holds a bigger pick that none of them names, the guard holds its merge of any pull request
+  under no pass ("The result", step 4).
 - **One pick covers a milestone's phases.** Load `mcp__bigger-is-better__cover` with ToolSearch
   first, since it is not shown at the session start, then call it with `offer`,
   `issues` (the phase issues, by number) and `path`, the checkout of their repository. A branch
@@ -599,7 +602,16 @@ record beside that promise before it merges, and the guard holds the merge until
    out in plain words what the command runs, or run it from a folder written out. Take that
    step. The same command sent again unchanged is held again. A merge naming a pull request
    that GitHub did not give the guard (an error, a time out) is held too: send the same merge
-   again, and where the same reason comes back, tell Dan what GitHub said.
+   again, and where the same reason comes back, tell Dan what GitHub said. The guard also holds
+   a merge of a pull request under no pass (none on its branch or an issue it closes) while this
+   session holds a bigger pick of Dan's that no claim, cover or dispatch names, since the result
+   tool would refuse a result for that pick. The refusal names each such offer. Where the pull
+   request is that job, claim it under the offer as "Before the first change" says (a claim
+   with a file in the branch's checkout, or, where the checkout is gone, a cover with the issue
+   it closes): the merge is then held for its result. Where it is another job, put that job's
+   own pass on record the same way, under the offer Dan picked for it or as an exemption. Never
+   claim a pick for a pull request that is not its job. A dispatched agent held this way hands
+   back.
 5. A result recorded as `after-ship` is listed to Dan at each session start in that repository once
    its day has passed, and so is a bigger pick whose pull request merged with no result. Measure it
    then and record it with the same tool. A shortfall found after shipping is his to answer too,
