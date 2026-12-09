@@ -5,6 +5,8 @@ clause saying what the failure looks like. Read the whole entry before a rule de
 anything: `~/claude-config-sync/claude-sync lesson L174`, or the entry in ~/.claude/LESSONS.md,
 which is NOT loaded into the session.
 
+- L908. A failure rate meant to detect a vendor outage counts each subject once, and counts the vendor's answer about a subject as an answer, never a failure.
+- L905. A failure helper that only sends an answer does not stop its caller: make it throw, or return it at every call site.
 - L886. An alert deduped by its text must ignore per occurrence ids (request id, trace id, hash), not just digits, or every occurrence posts as new.
 - L885. An alert cleared by one clean check posts afresh each time a fault comes and goes, so clear only after a quiet period longer than the firing window.
 - L882. A check judging a past decision must read the facts stored with that decision, never today's values, or a later legitimate change reads as a defect.
