@@ -29,8 +29,9 @@
 #                        to the first job, and from green (or approval) to the merge
 #
 # A part nothing measured is left empty, never 0, and is summarized only over the gaps that measured
-# it: turn_wait for a run that never took a turn, ci with no green seen (or no job started), and
-# lessons_review and approval_wait with no review seen or no green to time them from. A part that was
+# it: turn_wait for a run that never took a turn, ci with no green seen (or no job started),
+# lessons_review with no review seen or no green to time it from, and approval_wait with no green to
+# time it from. A part that was
 # measured and took no time is 0: settle_wait for a run that had none (the helper records every
 # one), lessons_review for a review done before green, approval_wait when nobody approved or it came
 # before the checks were done. The record is the helper's, $MWR_TIMINGS_DIR/<owner>/<repo>.jsonl (by default

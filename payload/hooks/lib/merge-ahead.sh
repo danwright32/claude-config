@@ -70,7 +70,9 @@
 #   queue                no jobs are queued in the owner's recently pushed repositories, unless the
 #                        caller says the clause could not be applied and why (a personal account
 #                        whose queue the token cannot read), which the answer then names
-# A fact the input lacks is a "no", naming it (missing:<fact>), never a pass.
+# A fact the input lacks is a "no", naming it (missing:<fact>), and so is one of the wrong type, a
+# null included (invalid:<fact>): never a pass. Flags are true or false, names are non empty
+# strings, file lists and patterns are lists of strings, and the queued count is a number.
 #   Input (stdin):  {"repo": "o/r", "default_branch": "main", "approval_required": false,
 #                    "reuse_inputs": [".github/workflows/*", ...],
 #                    "queue": {"applied": true, "queued": 0} or {"applied": false, "why": "<word>"},
@@ -293,21 +295,29 @@ $files
 FILES
   done
   verdict="$(printf '%s' "$facts" | jq -r --arg hit "$hit" '
-    def need($o; $k): if ($o | type) == "object" and ($o | has($k)) then empty else "missing:\($k)" end;
+    def fits($v; $kind): if $kind == "bool" then ($v | type) == "boolean"
+      elif $kind == "str" then ($v | type) == "string" and ($v | length) > 0
+      elif $kind == "strs" then ($v | type) == "array" and all($v[]; type == "string")
+      elif $kind == "num" then ($v | type) == "number" and $v >= 0
+      elif $kind == "obj" then ($v | type) == "object"
+      else false end;
+    def need($o; $k; $kind): if ($o | type) != "object" or ($o | has($k) | not) then "missing:\($k)"
+      elif fits($o[$k]; $kind) then empty else "invalid:\($k)" end;
     def who($c): if $c == [true, true] then "both" elif $c[0] then "1" elif $c[1] then "2" else empty end;
     def clause($name; $c): (who($c)) as $w | "\($name):\($w)";
     . as $f
     | ($f.prs // []) as $p
     | [ (if ($p | length) != 2 then "missing:prs" else empty end),
-        need($f; "repo"), need($f; "default_branch"), need($f; "approval_required"), need($f; "reuse_inputs"),
-        need($f; "queue"),
-        ($p[] | need(.; "head_repo"), need(.; "author_is_bot"), need(.; "base"), need(.; "draft"),
-                need(.; "files"), need(.; "closes_design_issue")),
-        (if ($p | length) == 2 then need($p[1]; "stacked"), need($p[1]; "bypass_applies") else empty end),
+        need($f; "repo"; "str"), need($f; "default_branch"; "str"), need($f; "approval_required"; "bool"),
+        need($f; "reuse_inputs"; "strs"), need($f; "queue"; "obj"),
+        ($p[] | need(.; "head_repo"; "str"), need(.; "author_is_bot"; "bool"), need(.; "base"; "str"),
+                need(.; "draft"; "bool"), need(.; "files"; "strs"), need(.; "closes_design_issue"; "bool")),
+        (if ($p | length) == 2 then need($p[1]; "stacked"; "bool"), need($p[1]; "bypass_applies"; "bool") else empty end),
         (if ($f.queue | type) == "object" then
-           (if $f.queue.applied == true then need($f.queue; "queued")
-            elif $f.queue.applied == false then need($f.queue; "why")
-            else "missing:queue.applied" end)
+           (if ($f.queue | has("applied") | not) then "missing:queue.applied"
+            elif $f.queue.applied == true then need($f.queue; "queued"; "num")
+            elif $f.queue.applied == false then need($f.queue; "why"; "str")
+            else "invalid:queue.applied" end)
          else empty end)
       ] | unique as $missing
     | if ($missing | length) > 0 then "no \($missing[0]) all=\($missing | join(","))"
