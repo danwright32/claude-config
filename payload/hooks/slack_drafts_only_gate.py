@@ -1465,6 +1465,12 @@ def sh_kept_parts(text, order):
     return kept
 
 
+# The longest cut line Judge.sh_binds_outside reads by itself. Where every assignment on a line is
+# quoted that reading finds nothing, and sh_binds over the cut text reads the same assignments again,
+# each costing the line's length up to it, so a longer line is left to that reading alone.
+SH_CUT_LINE_MOST = 500
+
+
 def sh_cut_line(text, kept, at):
     """(where it starts in text, the line) of the line of the cut text (sh_cut_sorted) that holds
     offset at of text, from its pieces kept (sh_kept_parts), without its line breaks; None where the
@@ -1659,29 +1665,6 @@ def sh_assigns_of(s):
 
 # A parenthesis, where the (( )) a name can be bound in (Judge.sh_binds) can reach no further.
 SH_PAREN = re.compile(r"[()]")
-
-
-# The words a binder (SH_BINDERS) starts with, each whole, and what ends the part of a line it reads.
-SH_BINDER_START = re.compile(r"\b(?:read|for|select|local|declare|typeset|export|readonly|unset|getopts|mapfile"
-                             r"|readarray|let|printf)\b")
-SH_BINDER_STOP = re.compile(r"[\n;&|]")
-
-
-def sh_binder_could(name, text, pos, end):
-    """Whether sh_bind_pattern("binders", name).search(text, pos, end) could match, read without
-    compiling it: ${name in the line, or one of the binder words followed by name before the next
-    ; & | or line break (printf with a -v there too). False only where that search finds nothing;
-    a name that is not a run of word characters is left to the pattern. A line can hold a name and
-    one of SH_BINDER_WORDS inside a longer word (format, exported) and bind nothing, and sh_binds then
-    compiles no pattern for the name on its account."""
-    if not SH_WORD_RUN.fullmatch(name) or text.find("${" + name, pos, end) >= 0:
-        return True
-    for m in SH_BINDER_START.finditer(text, pos, end):
-        stop = SH_BINDER_STOP.search(text, m.end(), end)
-        stop = stop.start() if stop else end
-        if text.find(name, m.end(), stop) >= 0 and (m.group(0) != "printf" or text.find("-v", m.end(), stop) >= 0):
-            return True
-    return False
 
 
 @functools.lru_cache(maxsize=None)
@@ -5033,9 +5016,8 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             end = text.find("\n", at)
             end = len(text) if end < 0 else end
             pos = start if not text[start:end].lstrip(" \t").startswith("#") else end
-            if not SH_BINDER_WORDS.search(text, pos, end) or \
-                    (binders is None and not sh_binder_could(name, text, pos, end)):
-                pos = end  # no binder's own word on this line, or none the name follows
+            if not SH_BINDER_WORDS.search(text, pos, end):
+                pos = end  # no binder's own word on this line
             while pos < end:
                 binders = binders or sh_bind_pattern("binders", name)
                 m = binders.search(text, pos, end)
@@ -5095,19 +5077,26 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         the spans in order of start, with the furthest end up to each, that is one bisect a line.
         A line the cut does not keep whole, where an assignment of name starts in a part it keeps, is
         put together as cut has it (sh_cut_line) and its assignments read there as sh_binds reads
-        them, so a local set twice on one line (`rc=0; run || rc=$?`) settles it without the reread."""
+        them, so a local set twice on one line (`rc=0; run || rc=$?`) settles it without the reread.
+        Only a cut line of at most SH_CUT_LINE_MOST characters is read so: where it finds nothing the
+        reread reads the same assignments again, and on a long line that doubles the work of the
+        reread alone."""
         if not SH_WORD_RUN.fullmatch(name) or any(not 0 <= a <= b for a, b in spans):
             return self.sh_binds(name, sh_cut_sorted(s, spans))
         order = reach = kept = None
         read = set()  # the cut lines already read, by where each starts in s
+        found = set()  # the lines of s whose cut line is already found, by the line break before each
         upto = 0  # a scan for name alone steps over a match inside the tail of the one before it
+        hi = -1
         for at, tail in sh_assigns_of(s)[0].get(name, ()):
             if at < upto:
                 continue
             upto = tail
-            lo = max(s.rfind("\n", 0, at), 0)
-            hi = s.find("\n", at)
-            hi = hi if hi >= 0 else len(s) - 1
+            if at > hi:  # each line's ends are found once for all its assignments, which come in order
+                brk = s.rfind("\n", 0, at)
+                lo = max(brk, 0)
+                hi = s.find("\n", at)
+                hi = hi if hi >= 0 else len(s) - 1
             if order is None:
                 order, reach, top = sorted(spans), [], 0
                 for _, b in order:
@@ -5121,14 +5110,20 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             k = bisect.bisect_left(order, (at + 1,))
             if k and reach[k - 1] > at:
                 continue  # the cut takes out where it starts, as it takes out the local's own
+            if brk in found:
+                continue  # one line of s lies on one line of cut
             if kept is None:
                 kept = sh_kept_parts(s, order)
             line = sh_cut_line(s, kept, at)
-            if line is None or line[0] in read:
+            if line is None:
+                continue
+            found.add(brk)
+            if line[0] in read:
                 continue
             read.add(line[0])
-            if any(not sh_comment_at(line[1], x) and not sh_quoted_word_at(line[1], x)
-                   for x in sh_assign_starts(name, line[1])):
+            if len(line[1]) <= SH_CUT_LINE_MOST and \
+                    any(not sh_comment_at(line[1], x) and not sh_quoted_word_at(line[1], x)
+                        for x in sh_assign_starts(name, line[1])):
                 return True
         return self.sh_binds(name, sh_cut_sorted(s, spans))
 
