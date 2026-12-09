@@ -407,6 +407,42 @@ want_rc 2 "push hook: cd-then-push from a non-repo cwd is still judged"
 run_push "$WORK/elsewhere" "git -C $W push"
 want_rc 2 "push hook: git -C push from a non-repo cwd is still judged"
 
+# A push typed from a subfolder is judged on everything it carries (claude-config#4050): the
+# range is read from the top of the repository, not cut to the folder the command runs in.
+W="$(mk_repo p6s)"
+commit_file "$W" src/a.ts $'// TODO wire the retry\n'
+commit_file "$W" notes/plain.txt $'nothing to see\n'
+run_push "$W/notes" "git push"
+want_rc 2 "#4050 push hook: a push typed from a subfolder is judged on files outside that folder"
+want_says "src/a.ts:1:" "#4050 push hook: and the refusal names the file from the top of the repository"
+run_push "$WORK/elsewhere" "git -C $W/notes push"
+want_rc 2 "#4050 push hook: a git -C naming a subfolder is judged the same way"
+# Commit and push typed from a subfolder: the paths the add names are read from the folder the
+# command runs in, so the commit's own file is judged and nothing is widened to the working tree.
+W="$(mk_repo p6t)"
+commit_file "$W" notes/plain.txt $'nothing to see\n'
+( cd "$W" && mkdir -p src && printf '// TODO wire the retry\n' > src/b.ts && printf 'export const c = 1;\n' > src/c.ts )
+run_push "$W/src" "git add b.ts && git commit -qm b && git push"
+want_rc 2 "#4050 push hook: commit and push from a subfolder judges the file its add names"
+want_says "src/b.ts:1:" "#4050 push hook: and names it from the top of the repository"
+case "$MSG" in *"whole working tree"*) check "#4050 push hook: and the add is read, not widened" "said: ${MSG:0:300}" ;;
+               *) check "#4050 push hook: and the add is read, not widened" ok ;; esac
+run_push "$W/notes" "git add ../src/c.ts && git commit -qm c && git push"
+want_rc 0 "#4050 push hook: an untracked deferral the add from a subfolder does not name is not this commit's"
+# The folder the command was typed in cannot be entered when the add's paths are read there. The
+# push is allowed, as it is for everything this hook cannot measure, and the notice says the commit
+# was not read: it is never taken for a commit that carries nothing. The stand in for git takes the
+# folder away once the hook has asked for the top.
+. "$DIR/lib/test_push_hook_git.sh" || check "#4050 lib/test_push_hook_git.sh loads" "it is missing"
+W="$(mk_repo p6g)"
+commit_file "$W" notes/plain.txt $'nothing to see\n'
+( cd "$W" && mkdir -p src && printf '// TODO wire the retry\n' > src/b.ts )
+vanishing_folder_git "$WORK/vanish-git" "$W/src" || check "#4050 the stand in for git is written" "it could not be"
+PATH="$WORK/vanish-git:$PATH" run_push "$W/src" "git add b.ts && git commit -qm b && git push"
+want_rc 0 "#4050 push hook: a typed folder that cannot be entered when the add is read allows the push"
+want_notice 'skipped, what the commit will carry could not be read from .*/src, so nothing was judged' "#4050 push hook: and says the commit was not read"
+if [ -d "$W/src.gone" ]; then check "#4050 push hook: the stand in took the folder away" ok; else check "#4050 push hook: the stand in took the folder away" "it never did, so the rows above measured nothing"; fi
+
 # Only ADDED lines: a pre-existing deferral untouched by this push is not this push's fault.
 W="$(mk_repo p7)"
 commit_file "$W" src/a.ts $'// TODO wire the retry\n'

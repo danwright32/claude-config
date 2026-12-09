@@ -25,11 +25,12 @@ import { cutOwn } from './mod-kit/hold.ts'
 import { shownFault } from './mod-kit/shown.ts'
 import { errorText } from './mod-kit/skew.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
-import { OFFER_ID, isFields, type Fields, type StoredPick } from './offer-format-3.ts'
+import { OFFER_ID, isFields, type Fields, type StoredPick } from './offer-format-4.ts'
 import { KINDS_OF_WORK, OFFER_TOOL, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
 import { pairingStands } from './pairings-file.ts'
 import { DECISIONS, TooOld, event, headlessOf, logged } from './records.ts'
 import { ran, step } from './step.ts'
+import { TRIES, deleteAt, readAt, setAt } from './versions.ts'
 
 // ---- The bars ----
 
@@ -497,65 +498,6 @@ const SWEPT_KEY = 'sweep:last'
 /** The key a subject's pass is kept under: its subject, and its session too where it does not last past one. */
 export const passKey = async (subject: string, lasting: boolean, session: string): Promise<string> => `${PASS_PREFIX}${await sha256(lasting ? subject : `${subject}\n${session}`)}`
 
-/** The first Claude Code whose store answers a read with a version and takes a condition on a write. */
-export const STORE_VERSIONS_SINCE = '2.1.333'
-
-// The store's versioned calls are newer than the type files this repository checks its mods
-// against, so each condition is handed over as a list those files read as empty, and each answer
-// is taken as unknown and checked. A Claude Code older than STORE_VERSIONS_SINCE is turned away by
-// `versioned` before the store is asked. An answer in another shape on any other Claude Code
-// throws here and is said as the guard's own failure.
-const VERSIONED = [{ isVersioned: true }] as unknown as []
-const ifVersion = (version: number) => [{ ifVersion: version }] as unknown as []
-
-type Release = readonly [number, number, number]
-/** A release as the three numbers its text starts with, or null where it starts with no such three. */
-export const releaseOf = (text: unknown): Release | null => {
-  const m = typeof text === 'string' ? /^(\d{1,6})\.(\d{1,6})\.(\d{1,6})(?!\d)/.exec(text) : null
-  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null
-}
-const older = (a: Release, b: Release): boolean => (a[0] !== b[0] ? a[0] < b[0] : a[1] !== b[1] ? a[1] < b[1] : a[2] < b[2])
-
-// The release this load of the mod runs on, once the engine has said it: a loaded mod stays on the
-// Claude Code that loaded it.
-let running: Release | undefined
-
-// Throws `TooOld` on a Claude Code older than STORE_VERSIONS_SINCE, before the store is asked:
-// such a release takes a write sent on a condition as a plain write, so none may reach it. It
-// stands on the read alone, since a write is sent on the version a read gave. A release that
-// cannot be read is let through, and the store's own answer is checked.
-async function versioned($: EngineInterface): Promise<void> {
-  if (running === undefined) {
-    try {
-      const said: unknown = await $.session.version()
-      const read = releaseOf(isFields(said) ? said.version : undefined)
-      if (read === null) return
-      running = read
-    } catch {
-      return
-    }
-  }
-  const needs = releaseOf(STORE_VERSIONS_SINCE)
-  if (needs !== null && older(running, needs)) throw new TooOld(running.join('.'), STORE_VERSIONS_SINCE)
-}
-
-export async function readAt($: EngineInterface, key: string): Promise<{ value: unknown; version: number }> {
-  await versioned($)
-  const r: unknown = await $.store.get(key, ...VERSIONED)
-  if (!isFields(r) || typeof r.version !== 'number') throw new Error('the store gave no version with what it holds')
-  return { value: r.value, version: r.version }
-}
-export async function setAt($: EngineInterface, key: string, value: unknown, version: number): Promise<boolean> {
-  const r: unknown = await $.store.set(key, value, ...ifVersion(version))
-  if (!isFields(r) || typeof r.isSet !== 'boolean') throw new Error('the store did not say whether it kept the write')
-  return r.isSet
-}
-export async function deleteAt($: EngineInterface, key: string, version: number): Promise<boolean> {
-  const r: unknown = await $.store.delete(key, ...ifVersion(version))
-  if (!isFields(r) || typeof r.isDeleted !== 'boolean') throw new Error('the store did not say whether it removed the entry')
-  return r.isDeleted
-}
-
 type Held = { key: string; version: number; pass?: Pass }
 
 export async function heldAt($: EngineInterface, key: string, subject: string): Promise<Held> {
@@ -565,8 +507,6 @@ export async function heldAt($: EngineInterface, key: string, subject: string): 
   if ('unread' in read) throw new Error(`what the store holds as the pass for ${subject} no longer reads as one: ${read.unread}`)
   return { key, version: r.version, pass: read.pass }
 }
-
-export const TRIES = 3
 
 // ---- The jobs claimed under each offer (claimed.ts) ----
 

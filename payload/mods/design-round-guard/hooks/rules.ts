@@ -473,9 +473,10 @@ export const mentionedLookFiles = (text: string): string[] => {
 
 /**
  * How much of a text one reading takes before it pauses (#2948): 256 KB, about 5 ms of either name
- * reader. Measured 2026-11-15 on Claude Code 2.1.325, a hook reading for 7 s in stretches of 50 ms
- * with a `$.clock.now()` between them kept the hooks worker answering its heartbeat, where the same
- * 7 s in one stretch lost the worker (tests/test-large-git-apply-engine.sh holds both).
+ * reader. A hook reading past the heartbeat window (5 s on Claude Code 2.1.337, 20 s on 2.1.339) in
+ * stretches of 50 ms with a `$.clock.now()` between them kept the hooks worker answering its
+ * heartbeat, where one stretch past the window lost the worker (tests/test-large-git-apply-engine.sh
+ * holds both).
  */
 export const PIECE_CHARS = 256 * 1024
 
@@ -3275,8 +3276,72 @@ type ModRead = {
   topsNamed: (x: string) => readonly Statement[]
 }
 
-// One mod hook file as drawsChange reads it, or null for one its reader cannot follow.
+/**
+ * How much text the kept readings of mod files may hold between them (readMod), names included: two
+ * and a half mods of 765 KB of hook files. Past it the readings asked for longest ago are let go.
+ */
+export const READS_KEPT_CHARS = 2_000_000
+// Each reading kept, by its file's name and text, the one asked for longest ago first.
+const readsKept = new Map<string, ModRead | null>()
+let readsKeptChars = 0
+let readsMade = 0
+
+/** How many of a mod's files have been read whole since this module loaded, for a caller counting the files read in one stretch of plain code; a file whose reading is kept is not read again. */
+export const fileReads = (): number => readsMade
+
+// One mod hook file as drawsChange reads it, or null for one its reader cannot follow. The reading
+// depends on the file's name and text alone and nothing changes one once it is made, so it is kept
+// and answers every later question of the same file (#4591): judging one change reads the whole mod
+// several times over, and every file but the changed one is the same each time.
 const readMod = (f: ModFile): ModRead | null => {
+  const key = `${f.name}\n${f.text}`
+  const kept = readsKept.get(key)
+  if (kept !== undefined) {
+    // Asked for again, so the last to be let go.
+    readsKept.delete(key)
+    readsKept.set(key, kept)
+    return kept
+  }
+  const r = readWhole(f)
+  readsMade++
+  readsKept.set(key, r)
+  readsKeptChars += key.length
+  // The newest stays, though it alone holds more text than is kept.
+  for (const oldest of readsKept.keys()) {
+    if (readsKeptChars <= READS_KEPT_CHARS || oldest === key) break
+    readsKept.delete(oldest)
+    readsKeptChars -= oldest.length
+  }
+  return r
+}
+
+/**
+ * The files the rules here read to judge the mod hook file `name` changing between `texts` (each
+ * undefined for a file not there, which messageWords reads as one with no text) beside the mod's
+ * hook files in `files`.
+ */
+export const readWith = (files: readonly ModFile[], name: string, ...texts: (string | undefined)[]): ModFile[] => [
+  ...files.filter(f => f.name !== name),
+  ...texts.map(text => ({ name, text: text ?? '' })),
+]
+
+/**
+ * Reads each of `files` now, as every rule here that reads a mod will, awaiting `pause` after each
+ * one it reads (#4591); a file whose reading is kept costs no pause. The rules read a whole mod in
+ * one go, as plain code, and Claude Code replaces the hooks worker every mod shares when plain code
+ * runs 5 seconds without a wait that reaches the engine. So a caller reads the mod ahead through
+ * this, with a pause that reaches the engine, and the rule it then asks finds every reading kept:
+ * no stretch of plain code holds more than one file's reading. A `pause` that fails fails the reading.
+ */
+export const readEach = async (files: readonly ModFile[], pause: () => Promise<void>): Promise<void> => {
+  for (const f of files) {
+    const made = readsMade
+    readMod(f)
+    if (readsMade !== made) await pause()
+  }
+}
+
+const readWhole = (f: ModFile): ModRead | null => {
   const text = f.text
   const spans = sourceSpans(text, /\.(tsx|jsx)$/i.test(f.name))
   if (!spans) return null
@@ -6089,15 +6154,21 @@ export const stale = (file: string): string =>
 // #2727: the words Claude Code fails a hook in when it heard nothing back in time, a missed heartbeat
 // of its hooks worker above all (#2726), or a hook timing out, each with its time, so a path or a
 // name in the failure that merely holds the word (`/w/timeout/page.tsx`) is no timeout.
-const TIMED_OUT = /\bno answer to a heartbeat within \d+ ?ms\b|\btimed out after \d+ ?m?s\b/i
+const WORKER_RESTARTED = /\bno answer to a heartbeat within \d+ ?ms\b/i
+const TIMED_OUT = /\btimed out after \d+ ?m?s\b/i
 /**
  * Why a call the guard could not check was stopped. A failure that was a timeout says so, and that it
  * is no refusal (#2727): the same call sent again is judged as any is, where a refusal would repeat.
+ * A missed heartbeat is no timeout of this guard's: Claude Code restarts the one hooks worker every
+ * mod shares and fails every hook in flight, whichever mod's hook held it, so the words say that and
+ * never that the guard timed out (#4591).
  */
 export const cannotCheck = (why: string): string =>
-  TIMED_OUT.test(why)
-    ? `Blocked: the design round guard could not check this call because it timed out (${why}), so it was stopped. This is not a refusal: try the same call again; if it keeps timing out, tell Dan.`
-    : `Blocked: the design round guard could not check this call (${why}), so it was stopped. Try again; if it keeps failing, tell Dan.`
+  WORKER_RESTARTED.test(why)
+    ? `Blocked: the design round guard could not check this call because Claude Code restarted the hooks worker every mod shares, which a slow hook in any mod can cause (${why}), so it was stopped. This is not a refusal: try the same call again; if it keeps happening, tell Dan.`
+    : TIMED_OUT.test(why)
+      ? `Blocked: the design round guard could not check this call because it timed out (${why}), so it was stopped. This is not a refusal: try the same call again; if it keeps timing out, tell Dan.`
+      : `Blocked: the design round guard could not check this call (${why}), so it was stopped. Try again; if it keeps failing, tell Dan.`
 
 /**
  * A call the guard passes on its tool and input alone, before reading anything (#2726): not the

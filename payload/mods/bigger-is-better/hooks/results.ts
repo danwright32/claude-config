@@ -49,7 +49,7 @@ import { cutCall, cutOwn } from './mod-kit/hold.ts'
 import { shownFault } from './mod-kit/shown.ts'
 import { errorText } from './mod-kit/skew.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
-import { DIRECTIONS, OFFER_ID, isFields, type Fields, type Promises, type StoredPick } from './offer-format-3.ts'
+import { DIRECTIONS, OFFER_ID, isFields, type Fields, type Promises, type StoredPick } from './offer-format-4.ts'
 import { KINDS_OF_WORK, OfferUnread, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
 import { handedOf } from './handed.ts'
 import { PARTS_SCHEMA, partsFaults, readParts, verdictFrom, type PromisePart } from './promise-parts.ts'
@@ -84,6 +84,7 @@ import {
 import { FolderGone } from './programs.ts'
 import { DECISIONS, event, headlessOf, logged } from './records.ts'
 import { fault, ran, step } from './step.ts'
+import { TRIES } from './versions.ts'
 import { behind, mergeOf, originOf, type MergeCommand } from './watcher.ts'
 
 // ---- The bars and the limits ----
@@ -110,7 +111,6 @@ const FILES_SAID = 5
 const FILES_KEPT = 50
 const ALLOWED_MAX = 200
 const SIZED_MAX = 200
-const TRIES = 3
 
 // ---- A result ----
 

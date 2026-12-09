@@ -26,7 +26,7 @@ import { GUARD, GUARD_SAID, MOD, loadFirst, type OffersTool } from './feature.ts
 import { among, isCount, isTime } from './kept-values.ts'
 import { cutOwn } from './mod-kit/hold.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
-import { OFFER_ID, isFields, type Fields } from './offer-format-3.ts'
+import { OFFER_ID, isFields, type Fields } from './offer-format-4.ts'
 import { KINDS_OF_WORK, OFFER_TOOL, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
 import { QuestionUnread, QuestionUnwritable, RELEASE_TOOL, URGENT_TOOL, absence, questionAt, releasesOf, urgentTied, type Owed } from './owed.ts'
 import { HANDED_FORMAT, HANDED_PREFIX, keepHanded, sweptHanded } from './handed.ts'
@@ -43,13 +43,11 @@ import {
   SMALL_EDIT_TEST_BAR,
   SUBAGENT,
   SWEEP_EVERY_MS,
-  TRIES,
   ago,
   bare,
   base,
   claimLine,
   claimedUnder,
-  deleteAt,
   exemptLine,
   heldAt,
   iso,
@@ -62,11 +60,9 @@ import {
   pathFault,
   pickedHere,
   placed,
-  readAt,
   refusal,
   refused,
   replacedSaid,
-  setAt,
   sha256,
   strangers,
   unkept,
@@ -79,6 +75,7 @@ import {
 } from './passes.ts'
 import { DECISIONS, event, headlessOf, logged } from './records.ts'
 import { step } from './step.ts'
+import { TRIES, deleteAt, readAt, setAt } from './versions.ts'
 
 // ---- A reviewer's branch ----
 

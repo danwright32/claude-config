@@ -142,7 +142,9 @@
 # STOPS, each in its own words and none of them a merge:
 #   0  merged (or found already merged), confirmed by reading the pull request back
 #   1  needs a person: a gate refused, the review has findings to read (they are printed, with how to
-#      come back carrying their key), GitHub refused the update (a conflict, except one confined to
+#      come back carrying their key), a head behind its base whose run already has a failed job, or
+#      whose checks GitHub's answer does not list, which is not updated (claude-config#4604, see
+#      failed_jobs_now), GitHub refused the update (a conflict, except one confined to
 #      rows of README.md's mods table, which is merged here, see readme_rows_merge), the pull request is
 #      closed, its head is still not its branch's tip after the base was set again (or the branch
 #      is gone), an update GitHub has still not shown four minutes after it, a read GitHub
@@ -413,6 +415,13 @@ cd "$top" || usage "could not enter $top."
 
 # shellcheck source=merge-read.sh
 . "$MWR_LIB/merge-read.sh" 2>/dev/null || early "$MWR_LIB/merge-read.sh is missing, so the pull request cannot be read. Nothing was merged."
+# Every merge-read.sh function this helper calls. One older than the helper loads without the newer
+# ones, and an undefined function fails only where it is reached (claude-config#4604).
+# test-merge-helper-sources.sh fails when the helper calls one this list does not name.
+for mr_fn in mt_check_verdicts mt_connect_said mt_gate_read_budget mt_gh_read_class mt_gh_transient mt_gh_went_wrong \
+  mt_pr_view mt_remote_slug mt_retry_read mt_signin_said mt_unfinished_runs mt_view_class; do
+  declare -F "$mr_fn" >/dev/null || early "$MWR_LIB/merge-read.sh has no $mr_fn, which this helper calls, so it is older than the helper. Reinstall the hooks with claude-sync pull. Nothing was merged."
+done
 # shellcheck source=gh-poll.sh
 . "$MWR_LIB/gh-poll.sh" 2>/dev/null || early "$MWR_LIB/gh-poll.sh, the polling policy every look follows, is missing. Nothing was merged."
 POLL_MAX="$(num_or "${MWR_POLL_MAX_SECONDS:-}" "$GHP_MAX_DEFAULT")"; [ "$POLL_MAX" -ge "$POLL" ] || POLL_MAX="$POLL"
@@ -842,6 +851,20 @@ UNTESTED_TITLE_PREFIX="Not tested by the checks"
 # ut_paused is set when GitHub paused this session's reads for its rate limit, so nothing was
 # decided and the head is read again on the next look.
 ut_read_for=""; ut_found=""; ut_failed=""; ut_paused=""
+# The head's Actions jobs that have already failed, as "<name> (<link>)" joined with ", ", empty when
+# none has (claude-config#4604). Each check is judged by its newest run, as block-red-merge.sh judges
+# it (mt_check_verdicts): a failure a later run passed, or one a rerun still running supersedes,
+# does not count. An Actions job is a check whose details link names a run and a job, as in ut_rows.
+# CANCELLED is not counted, since an update's own cancel reads the same. Returns 1 when GitHub's
+# answer holds no list of checks, which is not knowing.
+failed_jobs_now(){
+  local verdicts
+  [ "$(printf '%s' "$view" | jq -r '.statusCheckRollup | type' 2>/dev/null)" = array ] || return 1
+  verdicts="$(printf '%s' "$view" | mt_check_verdicts 2>/dev/null)" || return 1
+  printf '%s' "$verdicts" | jq -er '[.[] | select((.url | test("/actions/runs/[0-9]+/job/[0-9]+"))
+      and (.result | IN("FAILURE", "TIMED_OUT", "STARTUP_FAILURE")))
+    | "\(.name) (\(.url))"] | unique | join(", ")' 2>/dev/null
+}
 # The head's Actions checks, one per line as <job id><TAB><workflow run><TAB><name>.
 ut_rows(){
   printf '%s' "$view" | jq -r '[.statusCheckRollup[]? | select((.detailsUrl // "") | test("/actions/runs/[0-9]+/job/[0-9]+"))
@@ -3060,6 +3083,17 @@ EOF_VIEW
     if [ "$head" = "$updated_from" ]; then
       not_caught_up "GitHub and branch $branch both still show head ${head:0:7}, $behind behind $base"
       continue
+    fi
+    # A JOB ALREADY FAILED (claude-config#4604): an update makes GitHub cancel the head's run, which
+    # then reads as cancelled rather than failed, and the new head's whole run is spent before the
+    # same red shows again. So a head whose Actions jobs already include a failure is stopped on
+    # here, naming each with its link. Jobs still running or queued do not stop it. Checks GitHub's
+    # answer does not list are unknown, never read as no failure.
+    if ! failed_jobs="$(failed_jobs_now)"; then
+      stop 1 "Stopped: head ${head:0:7} of #$pr is $behind behind $base, but GitHub's answer did not list its checks, so whether a job of its run has already failed cannot be read, and it was not updated. Nothing was merged."
+    fi
+    if [ -n "$failed_jobs" ]; then
+      stop 1 "Stopped: head ${head:0:7} of #$pr is $behind behind $base, and its run already has a failed job: $failed_jobs. It was not updated, since an update cancels that run and spends a new one before the same failure shows again. If the failure is this branch's, fix it, then run this again. If it may come from $base instead (a base broken since fixed, or a flaky job), update the branch by hand with: gh pr update-branch $pr --repo $slug , then run this again: $SELF $pr --repo $slug${flags[*]:+ ${flags[*]}}${want_first:+ --first} . Nothing was merged."
     fi
     # MAIN STILL MOVING: wait for it to be still before updating. Each update starts a fresh check
     # run of 15 to 30 minutes (as they ran on 2026-10-16), and a base still taking merges would leave the new head behind again

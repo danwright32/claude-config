@@ -8,8 +8,9 @@
 
 import type { EngineInterface } from 'claude-code'
 import { isTime } from './kept-values.ts'
-import { isFields } from './offer-format-3.ts'
-import { deleteAt, passOf, readAt, setAt, sha256 } from './passes.ts'
+import { isFields } from './offer-format-4.ts'
+import { passOf, sha256 } from './passes.ts'
+import { TRIES, deleteAt, readAt, setAt } from './versions.ts'
 
 export const HANDED_FORMAT = 1
 export const HANDED_PREFIX = 'handed:'
@@ -48,7 +49,7 @@ export const readHanded = (subject: string, kept: unknown): { handed: Handed } |
 /** Keeps `h` for its subject over whatever the store held, and reads it back. Throws when the store fails or does not keep it. */
 export async function keepHanded($: EngineInterface, h: Handed): Promise<void> {
   const key = await handedKey(h.subject)
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < TRIES; i++) {
     const held = await readAt($, key)
     if (!(await setAt($, key, h, held.version))) continue
     const back = readHanded(h.subject, (await readAt($, key)).value)

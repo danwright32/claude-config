@@ -7,7 +7,7 @@ import { OWED_SOURCE, releasedParts, urgentParts, type Owed } from '../hooks/owe
 import { tally } from '../hooks/review.ts'
 import settledQuestions from './bigger-is-better-questions.fixture.ts'
 import { NONE, TWO, TWO_APART } from './fixtures.ts'
-import { APP, KIT, KIT_SCOPE_LIVE, T0, T0_DAY, ask, daysMeasured, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
+import { APP, KIT, KIT_SCOPE_LIVE, T0, T0_DAY, ask, atRest, daysMeasured, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
 daysMeasured()
 
@@ -580,9 +580,9 @@ test('#4553 R1 R3: a nothing built answer the question came to hold while its di
   const before = w.decisions().length
   let after: unknown
   w.ctl.whileOpen = () => {
-    // Another session's dialog stored his answer, and was cut before it wrote the pick.
+    // Another session's dialog stored his answer, which takes the record of an open dialog off with it, and was cut before it wrote the pick.
     const q = kept(w, 't1')
-    after = { ...q, answer: { at: iso(T0), session: 's2', chose: 'bigger', wording: q.parts.wording, recommended: 'bigger' } }
+    after = { ...atRest(q), answer: { at: iso(T0), session: 's2', chose: 'bigger', wording: q.parts.wording, recommended: 'bigger' } }
     w.store['owed:t1'] = after
     w.ctl.whileOpen = undefined
   }
@@ -614,9 +614,37 @@ for (const [held, same] of [['bigger', true], ['asked', false]] as const)
       expect(lines(w, 'owed-pick-none').at(-1)).toMatchObject({ owed: 't1', offer: 'o1', why: 'already-picked' })
       expect(answeredAs(w)).toEqual(['Build the bigger version: already your pick on its offer', 'Build it as asked: not chosen'])
     } else {
-      expect(said(told)).toContain(`${FAILED}record Dan's pick on offer o1 from his answer on t1 (the offer was answered while his answer was being recorded (Offer o1 was already answered: Dan chose As asked.)), so his answer stands on the question and no pick is recorded`)
+      expect(said(told)).toContain(`${FAILED}record Dan's pick on offer o1 from his answer on t1 (the offer was answered while his answer was being recorded (Offer o1 was already answered: Dan chose As asked. The answer refused here is Bigger (Recommended).)), so his answer stands on the question and no pick is recorded`)
       expect(said(told)).toContain('Tell him in one line that his pick was not recorded.')
       expect(said(told)).not.toContain('already holds this pick of his')
+    }
+    noPickSaid(w)
+  })
+
+for (const [held, same] of [['asked', false], ['bigger', true]] as const)
+  test(`#4581 ${same ? 'R3' : 'R1 R2'}: a nothing built answer whose offer the offer's own picker answers ${same ? 'the same' : 'As asked'} between the read of the offer and the write of his pick ${same ? 'is said as the pick the offer already holds, and that first write stands' : 'is refused as a conflict: the first pick stands and no pick is said as recorded'}`, KIT_SCOPE_LIVE, async ($, on) => {
+    const { w, call } = await toPick($, on)
+    const before = w.decisions().length
+    // Another session's pick lands after this hook has read the offer as waiting, right before its own write.
+    const first = { ...(w.store['offer:o1'] as object), state: 'picked', picked: { picked: held, recommended: 'bigger', at: iso(T0), session: 's0' } }
+    w.tctl.race = { key: 'offer:o1', value: first }
+    const logged = w.logs.length
+    const told = await pick($, w, call, 'Build the bigger version (Recommended)')
+    // The pick that landed first is the one the store holds, by the session that wrote it.
+    expect((w.store['offer:o1'] as { picked?: unknown }).picked).toEqual(first.picked)
+    expect(w.store['offer:o1']).toEqual(first)
+    expect(w.tctl.race === undefined).toBe(true)
+    expect(kept(w, 't1')).toMatchObject({ answer: { chose: 'bigger' } })
+    expect(w.decisions().slice(before).map(l => l.kind)).toEqual(['owed-answered'])
+    if (same) {
+      expect(w.logs).toHaveLength(logged)
+      expect(said(told)).toContain('Dan chose Build the bigger version: offer o1 already holds this pick of his, so it is not asked again.')
+      expect(said(told)).not.toMatch(/not recorded|no pick is recorded/)
+      expect(lines(w, 'owed-pick-none').at(-1)).toMatchObject({ owed: 't1', offer: 'o1', why: 'already-picked' })
+    } else {
+      expect(said(told)).toContain(`${FAILED}record Dan's pick on offer o1 from his answer on t1 (the offer was answered while his answer was being recorded (Offer o1 was already answered: Dan chose As asked. The answer refused here is Bigger (Recommended).)), so his answer stands on the question and no pick is recorded`)
+      expect(said(told)).toContain('Tell him in one line that his pick was not recorded.')
+      expect(said(told)).not.toMatch(/already holds this pick of his|it is his pick on offer o1/)
     }
     noPickSaid(w)
   })

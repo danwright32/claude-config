@@ -200,6 +200,26 @@ W="$(mk_style_repo "$BAD")"
 run_style_hook "$E2E" "git -C $W push"
 want_style_code 2 "git -C push from a non-repo cwd must still be checked"
 
+# A push typed from a subfolder is checked on everything it carries (claude-config#4050): the
+# range and the paths a push never scans are both read from the top of the repository, where a
+# pathspec read in the folder the command runs in cut the scan to that folder.
+W="$(mk_style_repo "$BAD")"
+mkdir -p "$W/notes"
+run_style_hook "$W/notes" "git push"
+want_style_code 2 "#4050 a push typed from a subfolder is checked on files outside that folder"
+run_style_hook "$E2E" "cd $W/notes && git push"
+want_style_code 2 "#4050 a cd into a subfolder then a push is checked the same way"
+run_style_hook "$E2E" "git -C $W/notes push"
+want_style_code 2 "#4050 a git -C naming a subfolder is checked the same way"
+# CLAUDE.md is never scanned at the top of a repository. One in a subfolder is scanned, from the
+# top and from that subfolder alike, where the exclusion read from the subfolder used to cover it.
+W="$(mk_style_repo 'const label = "Loading, please wait";')"
+( cd "$W" && mkdir -p pkg && printf '%s\n' "$BAD" > pkg/CLAUDE.md && git add pkg/CLAUDE.md && git commit -qm nested ) >/dev/null 2>&1
+run_style_hook "$W" "git push"
+want_style_code 2 "#4050 control: a CLAUDE.md in a subfolder is scanned from the top"
+run_style_hook "$W/pkg" "git push"
+want_style_code 2 "#4050 and from that subfolder, as it is from the top"
+
 W="$(mk_style_repo 'const label = "Loading, please wait";')"
 run_style_hook "$E2E" "cd $W && git push"
 want_style_code 0 "clean copy pushed the same way is allowed"
@@ -568,6 +588,41 @@ case "${STYLE_MSG%%SKIP_STYLE_CHECK=1*}" in
   *'write it as an escape'*) pass=$((pass+1)) ;;
   *) fail=$((fail+1)); echo "FAIL: #3082: the escape advice must come before the override, said: $STYLE_MSG" ;;
 esac
+
+# 2c. Cases 1 and 2 typed from a subfolder (claude-config#4050): the paths the add names are read
+#     from the folder the command runs in, so the named file is judged and nothing is widened.
+#     These stay below 2b, which reads what case 2's refusal said.
+W="$(mk_pending_repo "$BAD" "$CLEAN" baseline)"
+run_style_hook "$W/app" "git add copy.ts && git commit -qm copy && git push"
+want_style_code 2 "#4050 commit and push typed from a subfolder checks the file its add names"
+want_silent_on "whole working tree" "#4050 and reads the add, so nothing is widened"
+W="$(mk_pending_repo "$CLEAN" "$BAD" baseline)"
+run_style_hook "$W/app" "git add copy.ts && git commit -qm copy && git push"
+want_style_code 0 "#4050 an untracked file the add from a subfolder does not name must not block"
+
+# 2d. The folder the command was typed in cannot be entered when the add's paths are read there, so
+#     what the commit takes was never read. That is refused: read as a commit taking nothing beyond
+#     the index, the push went through unjudged with nothing said. The stand in for git takes the
+#     folder away once the hook has asked for the top.
+. "$DIR/lib/test_push_hook_git.sh" || { fail=$((fail+1)); echo "FAIL: #4050 lib/test_push_hook_git.sh is missing"; }
+W="$(mk_pending_repo "$BAD" "$CLEAN" baseline)"
+vanishing_folder_git "$WORKDIR/vanish-git" "$W/app" || { fail=$((fail+1)); echo "FAIL: #4050 the stand in for git could not be written"; }
+PATH="$WORKDIR/vanish-git:$PATH" run_style_hook "$W/app" "git add copy.ts && git commit -qm copy && git push"
+want_style_code 2 "#4050 a typed folder that cannot be entered when the add is read refuses the push"
+want_says "/app, the folder this command was typed in" "#4050 and the refusal names the folder"
+[ -d "$W/app.gone" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: #4050 the stand in never took the folder away, so the row above measured nothing"; }
+
+# 2e. Git cannot name the top of the work tree the push is in, so nothing can be read from it. That
+#     is refused like every other push this hook cannot judge: it went through with no scan and
+#     nothing said. The fixture is clean, so only the missing top can refuse it.
+topless_git "$WORKDIR/topless-git" || { fail=$((fail+1)); echo "FAIL: #4050 the stand in for git could not be written"; }
+W="$(mk_style_repo "$CLEAN")"
+run_style_hook "$W" "git push"
+want_style_code 0 "#4050 control: the clean fixture passes when git can name the top"
+PATH="$WORKDIR/topless-git:$PATH" run_style_hook "$W" "git push"
+want_style_code 2 "#4050 a work tree whose top git cannot name refuses the push"
+want_says "git could not name the top of the repository" "#4050 and the refusal says why"
+want_says 'SKIP_STYLE_CHECK=1 <your original git push command>' "#4050 and gives the override"
 
 # 3. The same fault on a TRACKED file: modified, not named, so the commit will not take
 #    it. The incident showed only the untracked half; this is the other half (L30).

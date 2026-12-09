@@ -42,8 +42,8 @@ synced. Each message is written once, keyed by its transcript line's uuid (a has
 taken from the hook's wording), under a lock, so a hook that runs twice or races the backfill adds
 nothing.
 
-A FAILURE (a payload that is not a JSON object, a record that cannot be written, anything no handler
-foresaw) is kept in failures.jsonl beside the record where that can be written, for the reader to
+A FAILURE (a payload that is not a JSON object, a transcript that cannot be read, a record that
+cannot be written, anything no handler foresaw) is said as the step that had it and kept in failures.jsonl beside the record where that can be written, for the reader to
 say, and then told according to sleep mode, as Dan chose on 2026-11-24. Awake, it is one plain line
 on stderr and exit 1, never a traceback. Asleep (lib/sleep.sh's sleep_active, the one predicate),
 nothing is printed at all: the failure becomes a note for the morning report through sleep_note,
@@ -57,7 +57,6 @@ import os
 import re
 import subprocess
 import sys
-import time
 from datetime import datetime, timedelta, timezone
 
 try:
@@ -342,6 +341,18 @@ def retry_delays():
         return [0.0]
 
 
+def record_reader():
+    """lib/session_record.py beside this hook, the one place that waits for Claude Code to write
+    to a transcript. Loaded only when there is a wait to make, so a message whose line is already
+    in the transcript is recorded with no library."""
+    sys.dont_write_bytecode = True  # no cache folder is left beside the hooks
+    lib = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    import session_record
+    return session_record
+
+
 # lib/sleep.sh beside this hook: the one sleep predicate (sleep_active) and the one writer of the
 # night's notes (sleep_note), asked through bash since both are shell.
 SLEEP_SH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib", "sleep.sh")
@@ -389,6 +400,15 @@ def cmd_record():
         return failed("could not record: it failed unexpectedly (%s: %s)" % (type(e).__name__, " ".join(str(e).split())))
 
 
+class TranscriptUnread(Exception):
+    """The transcript could not be read, kept apart from OSError so it is never said as the record
+    folder."""
+
+    def __init__(self, err):
+        super().__init__(err)
+        self.err = err
+
+
 def record_payload():
     try:
         # Read as bytes: a byte that is not UTF-8 anywhere in the payload (the wording, a path)
@@ -410,18 +430,38 @@ def record_payload():
         # Every limit line in the transcript not yet recorded is added, so one this hook missed
         # (a crash, a line written late) is picked up by the next run. The message the hook was
         # handed counts as present once its wording is on a limit line in the transcript. The
-        # waits happen outside the lock, so a waiting hook never holds up another writer.
+        # waits happen outside the lock, so a waiting hook never holds up another writer. Reading
+        # the transcript and writing the record each say their own failure: a transcript that
+        # cannot be read is never blamed on the record folder (claude-config#3567).
         wanted = (said or "").strip()
-        for delay in retry_delays() if event != "SubagentStop" else [0.0]:
-            if delay:
-                time.sleep(delay)
+
+        def recorded(last):
             texts = set()
-            recs = lines_in(path, texts) if isinstance(path, str) and os.path.isfile(path) else []
+            try:
+                recs = lines_in(path, texts) if isinstance(path, str) and os.path.isfile(path) else []
+            except OSError as e:
+                raise TranscriptUnread(e)
             with Store() as st:
                 st.add(recs)
-            if event == "SubagentStop" or (wanted and wanted in texts) or (not wanted and recs):
-                break
-        else:
+            return event == "SubagentStop" or bool(wanted and wanted in texts) or bool(not wanted and recs)
+
+        turns = retry_delays() if event != "SubagentStop" else [0.0]
+        found, unwaited = False, None
+        # A look with no wait before it needs no library, so the shared reader is asked only for
+        # the waits that follow a look that found nothing.
+        if turns and not turns[0]:
+            turns = turns[1:]
+            found = recorded(not turns)
+        if not found and turns:
+            try:
+                waited = record_reader().waited
+            except Exception as e:
+                # A library that is missing, or is another version, costs the wait and never the
+                # record: the hook's own wording is recorded below, and the failure is said after.
+                unwaited = "%s: %s" % (type(e).__name__, " ".join(str(e).split()))
+            else:
+                found = waited(recorded, turns)
+        if not found:
             with Store() as st:
                 # Not in the transcript after the waits: the hook's own wording stands in for it,
                 # with no structured block. If its line is written later, a later run records that
@@ -430,8 +470,15 @@ def record_payload():
                 rid = "hook:" + hashlib.sha256(("%s|%s|%s" % (p.get("session_id"), said, now.strftime("%Y-%m-%dT%H:%M"))).encode("utf-8", "surrogatepass")).hexdigest()[:20]
                 who = "agent" if p.get("agent_id") else "session"
                 st.add([build(now, said or "", None, who, p.get("session_id"), rid, "hook message", error)])
+    except TranscriptUnread as u:
+        # Read before any write, so when the folder could not be written either it was never
+        # tried, and only the transcript can honestly be named.
+        return failed("could not read the transcript %s, so any usage limit message in it is not recorded: %s" % (
+            path, u.err.strerror or u.err))
     except OSError as e:
         return failed("could not record a usage limit message in %s: %s" % (record_dir(), e))
+    if unwaited:
+        return failed("recorded the usage limit message from the hook's own wording without waiting for its line in the transcript: lib/session_record.py beside the hook could not be loaded (%s). Reinstall the hooks with claude-sync pull." % unwaited)
     return 0
 
 

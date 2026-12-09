@@ -4,7 +4,7 @@
 # subagents, and the ONE definition of the spool's shape.
 #
 # Why a spool at all. The end of turn issue review is a Stop hook: it fires when
-# the MAIN session stops, on a 30 minute per project cooldown (a window the hook sets, not
+# the MAIN session stops, on a 30 minute cooldown kept per session in each project (a window the hook sets, not
 # measured), reading the main
 # transcript. None of that reaches a subagent. A batch of agents working in
 # parallel therefore produced observations that were never offered to anyone,
@@ -557,7 +557,7 @@ PY
 }
 
 # REMOVE THE REVIEW'S SPENT BOOKKEEPING (#1019). The review hook writes, under its temp directory, a
-# findings file per project, a stamp per session (`<prefix><hash>.<session>.manifest`) and, when a
+# findings file and a stamp per session (`<prefix><hash>.<session>.txt` and `.manifest`) and, when a
 # clear could not rewrite the spool, a seen ledger beside the stamp. Nothing removed any of them. A
 # file of those three kinds untouched for the OWNERSHIP WINDOW is spent: every mark in a ledger is for
 # a record at least that old, which `unclaimed` already treats as anybody's to file, so `seen_here`

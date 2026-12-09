@@ -18,12 +18,18 @@
 # than SYNC_SUITE_MAX_ROOTS. A run of the runner is judged by its newest suite rather than its own
 # age (claude-config#2106): a full run can take more than an hour under load while finishing a suite
 # every few seconds, so a runner (and a wrapper whose command names it) counts as past the limit
-# only when no suite below it is younger than the limit. What to kill is named by pid, and with -9:
+# only when no suite below it is younger than the limit. A runner waiting in line for this Mac's
+# full suite slot (lib/full-run-slot.sh) behind a run that is still going and holds it is not past
+# the limit either, nor a wrapper whose command names it (claude-config#4676): it starts no suite
+# until its turn, however long the run ahead holds the slot, and the slot bounds that wait itself.
+# A waiter with no live holder ahead, the run holding the slot, and every suite are judged as
+# before. What to kill is named by pid, and with -9:
 # a TERM is not enough, which was measured on 2026-09-18, since a suite with an EXIT trap blocked on
 # a child holds a TERM until the child ends, which for a pile is never.
 #
-# Sourced, never executed. It reads nothing itself except through suite_pile_table, so a caller
-# (and every test) decides what process table is judged (L2).
+# Sourced, never executed. It reads nothing itself except through suite_pile_table and
+# suite_pile_line, and the clock (date +%s) when a run is in line, so a caller (and every test)
+# decides what process table and what slot line are judged (L2).
 
 # The limits. Age: no suite may run longer than the slowest one's own ceiling, the sync suite's
 # SUITE_TIMEOUT, so anything older is waiting on something that will not come. Breadth: more
@@ -78,17 +84,45 @@ suite_pile_table(){
   fi
 }
 
+# The runs in line for this Mac's full suite slot, "<held|waits> <pid> <joined epoch>" a line, from
+# the slot's own reader, full_run_slot_line, wherever HOOK_TESTS_SLOT_DIR or CLAUDE_HOME puts the
+# queue. The caller that judges a pile sources lib/merge-turn.sh and lib/full-run-slot.sh beside this
+# file; this file does not, because the Slack drafts gate walks every file a tool sources, and
+# sourcing them here charged that walk to every tool sourcing this library, tools/load-window.sh
+# past its ceiling among them (#4676). In a subshell, since the queue's readers set globals. Prints
+# nothing without the reader, which leaves every run judged as it was before the slot was consulted.
+suite_pile_line(){
+  declare -F full_run_slot_line >/dev/null || return 0
+  ( full_run_slot_line ) 2>/dev/null
+}
+
 # Judges a table on stdin. Prints NOTHING when there is no pile. Otherwise prints
 #   SUMMARY <suite processes> <independent starts> <past the age limit> <oldest etime, or ->
 #   ROOT <pid> <etime> <command, cut to 160>          at most 20 of them
 #   MORE <how many roots were not listed>             only when there were more than 20
 #   KILL <pid> <pid> ...                              only when some are past the age limit
 suite_pile_scan(){   # $1 = max age in seconds  $2 = max independent starts
-  awk -v maxage="$1" -v maxroots="$2" "$SUITE_PILE_AWK_ETIME"'
+  local line now=0
+  line="$(suite_pile_line)" || line=""
+  line="${line//$'\n'/ }"
+  # The clock is read only when a run is in line, so the common case stays one ps and one awk. A
+  # clock that cannot be read spares nobody, since no ticket can then be matched to its process.
+  if [ -n "$line" ]; then
+    now="$(date +%s 2>/dev/null)" || now=""
+    case "$now" in ''|*[!0-9]*) line=""; now=0 ;; esac
+  fi
+  awk -v maxage="$1" -v maxroots="$2" -v line="$line" -v now="$now" "$SUITE_PILE_AWK_ETIME"'
+    # Is process p the run a ticket that joined at epoch j names? A pid is reused, so the process
+    # must have started no later than the run joined: a minute is allowed for the two clock reads.
+    function ticket_proc(p, j,   s) {
+      if (!(p in etime) || j !~ /^[0-9]+$/) return 0
+      s = etime_secs(etime[p])
+      return s >= 0 && now - s <= j + 60
+    }
     {
       p = $1; pp = $2; et = $3; cmd = ""
       for (i = 4; i <= NF; i++) cmd = cmd (i > 4 ? " " : "") $i
-      parent[p] = pp
+      parent[p] = pp; etime[p] = et
       if (cmd ~ /(\/test-[A-Za-z0-9_.-]+\.sh|\/run-all-tests\.sh)( |$)/ \
           && (cmd ~ /claude-config/ || cmd ~ /\/\.claude\/hooks\// || cmd ~ /\/claude-sync-work\./)) {
         suite[p] = 1; age[p] = et; keep[p] = cmd
@@ -101,6 +135,24 @@ suite_pile_scan(){   # $1 = max age in seconds  $2 = max independent starts
       # a parent loop in it cannot hang the scan.
       for (p in suite) {
         if (etime_secs(age[p]) >= maxage) continue
+        a = parent[p]; steps = 0
+        while (a != "" && (a in parent) && steps < 1000) {
+          if (a in runner) fresh[a] = 1
+          a = parent[a]; steps++
+        }
+      }
+      # A runner waiting in line for the slot, and every runner above it, but only while a run that
+      # is still going holds the slot ahead of it. A waiter is told from the holder by the mark only a
+      # run looking at the line writes, so a waiter that hangs with nobody ahead is never marked as
+      # holding and would otherwise be spared at any age. And a holder whose mark could not be written
+      # (a full disk) reads as waiting: it is spared only while another ticket holds with a live
+      # process, its suites are judged by their own age either way, and alone it is judged as before.
+      nl = split(line, w, " "); held = 0
+      for (i = 1; i + 2 <= nl; i += 3) if (w[i] == "held" && ticket_proc(w[i + 1], w[i + 2])) held = 1
+      for (i = 1; held && i + 2 <= nl; i += 3) {
+        p = w[i + 1]
+        if (w[i] != "waits" || !(p in runner) || !ticket_proc(p, w[i + 2])) continue
+        fresh[p] = 1
         a = parent[p]; steps = 0
         while (a != "" && (a in parent) && steps < 1000) {
           if (a in runner) fresh[a] = 1

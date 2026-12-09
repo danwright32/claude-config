@@ -76,6 +76,8 @@ import {
   mentionedModHookFiles,
   namesInPieces,
   pacer,
+  readEach,
+  readWith,
   leavesGitAlone,
   gitMove,
   runsBehind,
@@ -512,11 +514,19 @@ const throwaway = (path: string | undefined, at: Where): boolean => path !== und
 
 // #2948: the pause a long reading takes between pieces (rules.ts namesInPieces, pacer): a call to the
 // engine's clock, which crosses to the engine and back, so the hooks worker answers its heartbeat
-// meanwhile. Measured 2026-11-15 on Claude Code 2.1.325: 7 s of reading paced by it missed no
-// heartbeat, and the same 7 s in one stretch lost the worker (tests/test-large-git-apply-engine.sh).
+// meanwhile. A reading paced by it outlasts the heartbeat window (5 s on Claude Code 2.1.337, 20 s on
+// 2.1.339) with no miss, where one stretch past the window loses the worker
+// (tests/test-large-git-apply-engine.sh measures both).
 const pauseTurn = ($: EngineInterface) => async (): Promise<void> => {
   await $.clock.now()
 }
+
+// A mod's files read as the rules read them, a file at a time with that pause after each one read
+// (rules.ts readEach). Asked before every rule that reads a whole mod in one go, so the rule finds
+// each reading kept and no stretch of plain code holds more than one file's reading (#4591): the
+// rules' own reading of 28 hook files, 765 KB, held the hooks worker 3.5 to 4 seconds on a busy
+// Mac and past its heartbeat on a busier one. A pause that fails fails the reading.
+const readAhead = ($: EngineInterface, files: readonly ModFile[]): Promise<void> => readEach(files, pauseTurn($))
 
 // A name a program or a command only mentions, as a guess at a file it writes, placed in `folder`
 // (#1151); only the word where that folder is unknown. Undefined for a design round's working file
@@ -2233,7 +2243,9 @@ const nothingShown = async ($: EngineInterface, path: string, tree: string, befo
     }
     if (modHookLogicOnly(b, a) || commentOnlyChange(b, a, true)) return false
     const others = await modFiles()
-    return !others || !modHookDrawingUntouched(others, name, b, a)
+    if (!others) return true
+    await readAhead($, readWith(others, name, b, a))
+    return !modHookDrawingUntouched(others, name, b, a)
   }
   if (before === after || !(await shows(before, after, true))) return true
   const runs = changedRuns(before, after)
@@ -2265,7 +2277,10 @@ const hookFilesBeside = async ($: EngineInterface, path: string, side?: OursSide
 const modWords = async ($: EngineInterface, path: string, tree: string, before: string, after: string, side?: OursSide): Promise<string | undefined> => {
   if (!isModHook(relTo(path, tree)) || !(await $.fs.exists(modManifestOf(path)).catch(() => false))) return undefined
   const others = await hookFilesBeside($, path, side)
-  return others ? messageWords(others, path.slice(path.lastIndexOf('/') + 1), before, after) : ''
+  if (!others) return ''
+  const name = path.slice(path.lastIndexOf('/') + 1)
+  await readAhead($, readWith(others, name, before, after))
+  return messageWords(others, name, before, after)
 }
 
 // Whether a call's change to a mod's plain TypeScript hook file (rules.ts isModHookTs) changes what the
@@ -2309,6 +2324,7 @@ const drawingChange = async (
   }
   // What modHookTsChange answers, the folders inside the hooks folder read only where it needs them (#3027).
   const changeOf = async (before: string | undefined, after: string | undefined): Promise<HookChange | undefined> => {
+    await readAhead($, readWith(files, name, before, after))
     const first = modHookTsChangeUnread(files, name, before, after)
     return first === BEYOND_UNREAD ? modHookTsChange(files, name, before, after, await beyondOf(dir)) : first
   }
@@ -2345,6 +2361,7 @@ const drawingChange = async (
     // A shell write is judged once it ran, against the folders inside the hooks folder as they stood
     // before it, so they are read now, whatever the judgement after needs.
     const beyond = await beyondOf(dir)
+    await readAhead($, [...files, { name, text: now ?? '' }])
     // A file whose drawing cannot be read now could not be judged after either: held, unless its
     // mod draws nothing (#3017), when what the command leaves is judged as an edit there would be.
     if (drawnParts(files, name) === null && !drawsNothing(files, name, now, now, beyond)) return 'held'
@@ -2363,6 +2380,7 @@ const drawingChange = async (
     const nowOpen = bracketsOpen(now)
     if (!nowOpen) midEdits.delete(t.path)
     if (bracketsOpen(after)) {
+      if (!nowOpen) await readAhead($, files)
       if (!nowOpen && drawnParts(files, name) !== null) {
         if (midEdits.size >= MID_EDITS_MAX) midEdits.delete(midEdits.keys().next().value as string)
         midEdits.set(t.path, now)
@@ -3220,6 +3238,7 @@ const afterShell = async (
     }
     // A TSX or JSX hook file by the rule its Edit is judged by (#1576); one made or taken away is a change.
     if (!w.tsx) {
+      await readAhead($, readWith(w.files, w.name, w.before, after))
       const change = modHookTsChange(w.files, w.name, w.before, after, w.beyond ?? null)
       if (change) changed.push({ w, after, ...('words' in change ? { words: change.words } : {}) })
       continue

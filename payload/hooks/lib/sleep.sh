@@ -196,8 +196,8 @@ sleep_active() {
 #
 # The argument is one JSON object with a `kind`; the kinds the report knows and the fields each
 # reads are listed in lib/sleep-report.py. It is written only while the Mac is asleep (this file's
-# own predicate, asked first), appended as one line to notes/<generation>.jsonl, and the report in
-# Downloads is rendered again. Exit 0 once the note is written, even when the report could not be
+# own predicate, asked first), appended as one line to notes/<generation>.jsonl, and the night's
+# reports under reports/<generation>/ are rendered again. Exit 0 once the note is written, even when the report could not be
 # rendered after it (said on stderr: the note is the record, and the report is rendered again at
 # wake); 1 when the note was refused or not written, with why on stderr. The record, now, this
 # boot's start and its session may follow, as for sleep_state, for the tests. A done note naming an

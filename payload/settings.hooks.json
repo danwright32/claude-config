@@ -691,6 +691,11 @@
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/ai-review-nudge.sh",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/process-runaway-notice.sh",
+            "timeout": 5
           }
         ]
       }
@@ -762,6 +767,16 @@
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/draft-edit-review-notice.sh",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/process-runaway-notice.sh",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/shared-skill-behind-notice.sh",
+            "timeout": 5
           }
         ]
       }
@@ -809,6 +824,16 @@
             "command": "__CLAUDE_HOME__/hooks/session-reflection.sh",
             "timeout": 15,
             "statusMessage": "Reflecting on uncertainties"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/session-open-prs.sh",
+            "timeout": 30,
+            "statusMessage": "Checking for pull requests this session would leave open"
           }
         ]
       },

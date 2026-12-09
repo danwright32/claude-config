@@ -212,9 +212,12 @@ declare_gate(){ printf '%s\t%s\t%s\n' "$1" "$2" "$3"; }
   declare_gate announce-label-ask.sh       "gh pr edit 5 --add-label changelog/announce" -
   # It judges a file edit, never a shell command: @fresh-worktree is the edit fixture_payload builds.
   declare_gate fresh-worktree-base-gate.sh "@fresh-worktree"                -
-  declare_gate require-tests-before-push.sh  "git push origin feature"      "allow0 #1912"
-  declare_gate simplify-before-push.sh       "git push origin feature"      "allow0 #1912"
-  declare_gate check-public-assets.sh        "git push origin feature"      "allow0 #1912"
+  # These three let a library they could not load through saying so, all but one: with
+  # lib/push-scope.sh missing they cannot tell a push from any other command, so a command naming
+  # one is refused, as it is with that file in place and unusable (#4117).
+  declare_gate require-tests-before-push.sh  "git push origin feature"      "allow0 #1912, refuse push-scope.sh #4117"
+  declare_gate simplify-before-push.sh       "git push origin feature"      "allow0 #1912, refuse push-scope.sh #4117"
+  declare_gate check-public-assets.sh        "git push origin feature"      "allow0 #1912, refuse push-scope.sh #4117"
   declare_gate check-gh-watch-interval.sh    "gh run watch 5"               "allow0 #1912"
   declare_gate check-gh-view-comments.sh     "gh issue view 5 --comments"   "allow0 #1912"
 } > "$WORK/table"
@@ -451,9 +454,13 @@ for g in $(cat "$WORK/needing"); do
     continue
   fi
   IFS=$'\t' read -r _ judged override <<< "$row"
-  want=2
-  case "$override" in allow0*) want=0 ;; esac
   for lib in $libs; do
+    # A gate that lets a missing library through may still name one whose absence it refuses.
+    want=2
+    case "$override" in
+      allow0*"refuse $lib "*) ;;
+      allow0*) want=0 ;;
+    esac
     n=$((n + 1))
     T="$WORK/$n"
     mkdir -p "$T/repo"
@@ -480,10 +487,212 @@ for g in $(cat "$WORK/needing"); do
     [ "$want" -eq 2 ] || continue
     run_gate "$T/$g" "ls -la" "$T/repo"
     if [ "$RC" -eq 0 ]; then ok; else bad "$g with lib/$lib missing: a command it does not judge should pass, exited $RC, said: ${OUT:0:200}"; fi
-    if [ "$override" != "-" ]; then
-      run_gate "$T/$g" "$override=1 $judged" "$T/repo"
-      if [ "$RC" -eq 0 ]; then ok; else bad "$g with lib/$lib missing: its override $override=1 should still pass the command, exited $RC, said: ${OUT:0:200}"; fi
+    # A gate that refuses for one library alone reads no override with it gone, which the rows of
+    # the next section hold.
+    case "$override" in -|allow0*) continue ;; esac
+    run_gate "$T/$g" "$override=1 $judged" "$T/repo"
+    if [ "$RC" -eq 0 ]; then ok; else bad "$g with lib/$lib missing: its override $override=1 should still pass the command, exited $RC, said: ${OUT:0:200}"; fi
+  done
+done
+
+# ---------------------------------------------------------------------------
+echo "a push gate refuses when lib/push-scope.sh is missing, or in place and leaves a function it calls undefined (claude-config#4117)"
+
+# The run above takes a library away, which the gates marked allow0 let through saying so, all but
+# lib/push-scope.sh. A file that is in place and unusable is another state: one holding nothing
+# loads with no error and defines nothing, one cut short inside a function fails to load, and one
+# cut between two functions loads with no error and defines only what stands above the cut. With
+# any of them, as with the file missing, the gate cannot tell a push from any other command. So
+# each allow0 gate that judges a push is run on a copy of the hooks with the library whole, emptied,
+# cut at the line that opens its reader, cut between the reader and the function that says whether
+# a command pushes, cut below every function the gate calls, and taken away. It must refuse the
+# push for all but the first, naming the file and no cause that is not the real one (a file in
+# place is never called missing, and a missing one never called empty or cut short), pass any other
+# command in silence, and read no override, since the raw text cannot say where in the command one
+# stands. With the file missing it must also say where to copy it back from.
+awk -F '\t' '$2 ~ /^git push / && $3 ~ /^allow0/ { print $1 }' "$WORK/table" > "$WORK/unusable-gates"
+for g in require-tests-before-push.sh simplify-before-push.sh check-public-assets.sh; do
+  grep -q -x -F "$g" "$WORK/unusable-gates" && ok \
+    || bad "#4117 $g is not among the allow0 gates this suite's table judges by a push, so nothing runs it with lib/push-scope.sh in place and unusable"
+done
+unusable_override(){ # unusable_override <gate> -> the override the gate reads with its library whole
+  case "$1" in
+    require-tests-before-push.sh) printf 'SKIP_TEST_CHECK' ;;
+    simplify-before-push.sh) printf 'SKIP_SIMPLIFY_CHECK' ;;
+    check-public-assets.sh) printf 'SKIP_ASSET_CHECK' ;;
+    # A gate with no override named here has none to try, and a command starting "=1" would be
+    # refused whatever the gate reads, so the row is failed by name and never run on it.
+    *) return 1 ;;
+  esac
+}
+# The check a gate makes after loading must ask for every function of the library the gate reaches:
+# one cut cleanly between two functions loads with no error and defines the ones above the cut, so a
+# check that asks for one of those passes it, and the first call to one below the cut is a command
+# not found the gate carries on past. Each gate hands a list of names to declare -F on the line
+# that loads the library: its own PS_NEEDS, or PC_PS_NEEDS in lib/push-changes.sh for the two gates
+# that judge through that library, which must not each keep a copy of it. A gate also calls the
+# library through the other libraries it loads, which run in the gate's shell with whatever the
+# load left defined, so their calls count as the gate's.
+# needs_list_name <gate file> -> the array the gate's load of lib/push-scope.sh hands to declare -F
+needs_list_name(){
+  sed -n -E 's/^\{ \. "\$HOOK_DIR\/lib\/push-scope\.sh" 2>\/dev\/null && declare -F "\$\{([A-Z_]+)\[@\]\}" >\/dev\/null; \} \|\| \{$/\1/p' "$1"
+}
+# needs_list <list name> <file>... -> the names the list holds, read from the one line that sets it
+needs_list(){
+  local name="$1"
+  shift
+  cat "$@" | grep -E "^$name=\\(" | tr -cs 'a-z0-9_' '\n' | grep '^ps_' | sort -u
+}
+# unchecked_ps_calls <list name> <library> <gate file> [<another library the gate loads>...] -> each
+# function the library defines that the gate's code, or one of those libraries, names outside the
+# line setting the list and the list does not hold
+unchecked_ps_calls(){
+  local defined needs called f name="$1" lib="$2"
+  shift 2
+  defined="$(grep -o -E '^ps_[a-z][a-z0-9_]*\(\)' "$lib" | sed 's/()$//' | sort -u)"
+  needs="$(needs_list "$name" "$@")"
+  called="$(cat "$@" | grep -v -E '^[[:space:]]*#' | grep -v -E "^$name=\\(" | grep -o -E '(^|[^A-Za-z0-9_])ps_[a-z][a-z0-9_]*' | sed 's/^[^p]//' | sort -u)"
+  for f in $called; do
+    case $'\n'"$defined"$'\n' in *$'\n'"$f"$'\n'*) ;; *) continue ;; esac
+    case $'\n'"$needs"$'\n' in *$'\n'"$f"$'\n'*) ;; *) printf '%s\n' "$f" ;; esac
+  done
+}
+# The last function the library defines, of any name. A list that holds it refuses every cut above
+# it, which covers the helpers the listed functions call further down the file.
+last_defined="$(grep -o -E '^[a-z_][a-z0-9_]*\(\)' "$DIR/lib/push-scope.sh" | tail -n 1 | sed 's/()$//')"
+for g in $(cat "$WORK/unusable-gates"); do
+  list="$(needs_list_name "$DIR/$g")"
+  if [ -n "$list" ]; then ok
+  else bad "#4117 $g does not load lib/push-scope.sh on a line that hands declare -F a list of names, so nothing holds that the library defined what the gate calls"; continue; fi
+  also=()
+  for l in $(grep -E "$SRC_RE" "$DIR/$g" | grep -o -E 'lib/[a-z-]+\.sh' | sort -u); do
+    [ "$l" = lib/push-scope.sh ] || [ ! -f "$DIR/$l" ] || also+=("$DIR/$l")
+  done
+  held="$(needs_list "$list" "$DIR/$g" ${also[@]+"${also[@]}"} | tr '\n' ' ')"
+  if [ -n "$held" ]; then ok
+  else bad "#4117 $g asks declare -F for the names in $list, and no line in the gate or a library it loads sets that list, so the check asks for nothing"; fi
+  unchecked="$(unchecked_ps_calls "$list" "$DIR/lib/push-scope.sh" "$DIR/$g" ${also[@]+"${also[@]}"} | tr '\n' ' ')"
+  if [ -z "$unchecked" ]; then ok
+  else bad "#4117 $g calls a function of lib/push-scope.sh, itself or through a library it loads, that $list does not hold, so a library cut above that function passes the gate's check: $unchecked"; fi
+  case " $held" in
+    *" $last_defined "*) ok ;;
+    *) bad "#4117 $list, which $g asks for, does not hold $last_defined, the last function lib/push-scope.sh defines, so a cut below the listed functions and above a helper they call passes the gate's check" ;;
+  esac
+done
+# The two gates that judge through lib/push-changes.sh ask for its one list, never a copy each.
+for g in require-tests-before-push.sh simplify-before-push.sh; do
+  [ "$(needs_list_name "$DIR/$g")" = PC_PS_NEEDS ] && ok \
+    || bad "#4117 $g should ask for PC_PS_NEEDS, the list lib/push-changes.sh holds for both gates that judge through it, and asks for: $(needs_list_name "$DIR/$g")"
+done
+# A copy of lib/push-changes.sh that holds no list would leave declare -F asked with no names, which
+# answers yes whatever the other library defines. The two gates say the list is not there and let the
+# call through, as they do with that file missing, and never go on to a check that asks for nothing.
+for g in require-tests-before-push.sh simplify-before-push.sh; do
+  n=$((n + 1))
+  T="$WORK/$n"
+  mkdir -p "$T/repo"
+  cp "$DIR/$g" "$T/$g"
+  cp -R "$DIR/lib" "$T/lib"
+  : > "$T/lib/push-changes.sh"
+  run_gate "$T/$g" "git push origin feature" "$T/repo"
+  case "$RC:$OUT" in
+    0:*push-changes*"holds no list"*) ok ;;
+    *) bad "#4117 $g with lib/push-changes.sh emptied should let the push through saying that library holds no list of the functions to ask for, exited $RC, said: ${OUT:0:300}" ;;
+  esac
+done
+# The scan is seen to fire on a call the list lacks, and to stay quiet on a comment, on a function
+# another library defines and on a call the list holds.
+printf '%s\n' 'ps_alpha() { :; }' 'ps_beta() { :; }' 'ps_gamma() { :; }' > "$WORK/probe-needs-lib"
+printf '%s\n' 'PS_NEEDS=(ps_alpha)' '# ps_gamma is named in a comment' 'x="$(ps_alpha)"' 'ps_beta "$x" || exit 0' 'ps_elsewhere "$x"' \
+  '{ . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null && declare -F "${PS_NEEDS[@]}" >/dev/null; } || {' '}' > "$WORK/probe-needs-gate"
+[ "$(needs_list_name "$WORK/probe-needs-gate")" = PS_NEEDS ] && ok \
+  || bad "#4117 the probe gate's load line should be read as asking for PS_NEEDS, read: $(needs_list_name "$WORK/probe-needs-gate")"
+[ "$(unchecked_ps_calls PS_NEEDS "$WORK/probe-needs-lib" "$WORK/probe-needs-gate" | tr '\n' ' ')" = "ps_beta " ] && ok \
+  || bad "#4117 the scan for a library function a gate calls and does not check should report ps_beta alone for the probe, reported: $(unchecked_ps_calls PS_NEEDS "$WORK/probe-needs-lib" "$WORK/probe-needs-gate" | tr '\n' ' ')"
+# And on a call made through another library the gate loads.
+printf '%s\n' 'helper() { ps_gamma "$1"; }' > "$WORK/probe-needs-also"
+[ "$(unchecked_ps_calls PS_NEEDS "$WORK/probe-needs-lib" "$WORK/probe-needs-gate" "$WORK/probe-needs-also" | tr '\n' ' ')" = "ps_beta ps_gamma " ] && ok \
+  || bad "#4117 the scan should also report ps_gamma, which the probe gate calls through another library it loads, reported: $(unchecked_ps_calls PS_NEEDS "$WORK/probe-needs-lib" "$WORK/probe-needs-gate" "$WORK/probe-needs-also" | tr '\n' ' ')"
+# The fixtures are read to be what the rows below say they are (L48), without loading any: the
+# emptied file holds no bytes, the cut one is the library as far as the line that opens its reader
+# and no further, so it ends inside a function that nothing closes, and the one cut between
+# functions is the library as far as the line before ps_is_git_push is defined, so it holds the
+# whole reader and no ps_is_git_push.
+U="$WORK/unusable"
+mkdir -p "$U"
+: > "$U/empty.sh"
+awk '{ print } /^ps_parse_payload\(\) \{/ { exit }' "$DIR/lib/push-scope.sh" > "$U/cut.sh"
+awk '/^ps_is_git_push\(\) \{/ { exit } { print }' "$DIR/lib/push-scope.sh" > "$U/between.sh"
+if grep -q -E '^ps_parse_payload\(\) \{' "$U/between.sh" && ! grep -q -E '^ps_is_git_push\(\)' "$U/between.sh" \
+  && [ "$(wc -l < "$U/between.sh" | tr -d ' ')" -lt "$(wc -l < "$DIR/lib/push-scope.sh" | tr -d ' ')" ]; then ok
+else bad "#4117 the library fixture cut between functions should hold the line opening ps_parse_payload, no definition of ps_is_git_push, and fewer lines than lib/push-scope.sh ($(wc -l < "$U/between.sh" | tr -d ' ') of $(wc -l < "$DIR/lib/push-scope.sh" | tr -d ' '))"; fi
+# The last stands for a cut below every function a gate calls: the whole library, then the line
+# that opens one more function and nothing to close it, so every name is defined and the load fails.
+{ cat "$DIR/lib/push-scope.sh"; printf '%s\n' 'ps__cut_below_here() {'; } > "$U/late.sh"
+if [ "$(tail -n 1 "$U/late.sh")" = 'ps__cut_below_here() {' ] \
+  && [ "$(wc -l < "$U/late.sh" | tr -d ' ')" -gt "$(wc -l < "$DIR/lib/push-scope.sh" | tr -d ' ')" ]; then ok
+else bad "#4117 the library fixture cut below every function should be lib/push-scope.sh whole with one unclosed function opened after it"; fi
+if [ -f "$U/empty.sh" ] && [ ! -s "$U/empty.sh" ]; then ok
+else bad "#4117 the emptied library fixture should be a file of no bytes"; fi
+cut_last="$(tail -n 1 "$U/cut.sh")"
+cut_lines="$(wc -l < "$U/cut.sh" | tr -d ' ')"
+case "$cut_last" in
+  "ps_parse_payload() {"*) [ "$cut_lines" -lt "$(wc -l < "$DIR/lib/push-scope.sh" | tr -d ' ')" ] && ok \
+    || bad "#4117 the cut library fixture is as long as lib/push-scope.sh, so it is not cut short" ;;
+  *) bad "#4117 the cut library fixture should end at the line opening ps_parse_payload, so that it ends inside a function nothing closes; its last line of $cut_lines is: ${cut_last:0:120}" ;;
+esac
+for g in $(cat "$WORK/unusable-gates"); do
+  gate_override="$(unusable_override "$g")" || gate_override=""
+  if [ -n "$gate_override" ]; then ok
+  else bad "#4117 $g is an allow0 gate judged by a push and unusable_override names no override for it, so nothing tries its override with lib/push-scope.sh in place and unusable; name the override it reads with the library whole"; fi
+  for state in whole empty cut between late missing; do
+    n=$((n + 1))
+    T="$WORK/$n"
+    mkdir -p "$T/repo"
+    cp "$DIR/$g" "$T/$g"
+    cp -R "$DIR/lib" "$T/lib"
+    what="in place and unusable ($state)"
+    case "$state" in
+      whole) ;;
+      missing) rm -f "$T/lib/push-scope.sh"; what="missing" ;;
+      *) cp "$U/$state.sh" "$T/lib/push-scope.sh" ;;
+    esac
+    run_gate "$T/$g" "git push origin feature" "$T/repo"
+    if [ "$state" = whole ]; then
+      # With the library whole the same call in the same folder is not refused, so a refusal below is
+      # about the file and never about the call or the folder (L1).
+      if [ "$RC" -ne 2 ]; then ok; else bad "#4117 $g with lib/push-scope.sh whole refused the push the rows below judge, so a refusal with the file unusable would prove nothing: ${OUT:0:200}"; fi
+      continue
     fi
+    if [ "$RC" -eq 2 ]; then ok; else bad "#4117 $g with lib/push-scope.sh $what: a push should exit 2, exited $RC, said: ${OUT:0:200}"; fi
+    # The gate names its own folder as the shell resolves it, which a throwaway folder's path with a
+    # doubled slash does not spell the same way.
+    named_file="$(cd "$T" && pwd)/lib/push-scope.sh"
+    case "$OUT" in *"$named_file"*) ok ;; *) bad "#4117 $g with lib/push-scope.sh $what: the refusal should name the file, $named_file, said: ${OUT:0:200}" ;; esac
+    case "$state:$OUT" in
+      missing:*"did not parse"*|missing:*"cut short"*|missing:*"did not define"*|missing:*"ended in an error"*)
+        bad "#4117 $g with lib/push-scope.sh $what names a cause that is not the real one, a payload that did not parse or a file in place that is empty, cut short or failed to load: ${OUT:0:300}" ;;
+      missing:*) ok ;;
+      *"did not parse"*|*"library missing"*|*"is missing"*) bad "#4117 $g with lib/push-scope.sh $what names a cause that is not the real one, a payload that did not parse or a file that is missing: ${OUT:0:200}" ;;
+      *) ok ;;
+    esac
+    # The refusal says what the load left the gate without: the functions it calls that the file does
+    # not define, or, with every one defined, that the load ended in an error.
+    case "$state" in
+      between) case "$OUT" in *"did not define"*ps_is_git_push*) ok ;; *) bad "#4117 $g with lib/push-scope.sh cut between functions: the refusal should say the file did not define ps_is_git_push, said: ${OUT:0:300}" ;; esac ;;
+      late) case "$OUT" in *"ended in an error"*) ok ;; *) bad "#4117 $g with lib/push-scope.sh cut below every function the gate calls: the refusal should say that loading the file ended in an error, said: ${OUT:0:300}" ;; esac ;;
+      # A missing file is said to be missing, and the way back is a copy from the clone the sync
+      # runs from, made in a terminal: a command naming the file is itself refused while it is gone.
+      missing)
+        case "$OUT" in *"is missing"*) ok ;; *) bad "#4117 $g with lib/push-scope.sh missing: the refusal should say the file is missing, said: ${OUT:0:300}" ;; esac
+        case "$OUT" in *"claude-config-sync"*"terminal"*) ok ;; *) bad "#4117 $g with lib/push-scope.sh missing: the refusal should say to copy the file back from the clone claude-sync runs from, in a terminal, said: ${OUT:0:600}" ;; esac ;;
+    esac
+    run_gate "$T/$g" "ls -la" "$T/repo"
+    if [ "$RC" -eq 0 ] && [ -z "$OUT" ]; then ok; else bad "#4117 $g with lib/push-scope.sh $what: a command it does not judge should pass in silence, exited $RC, said: ${OUT:0:200}"; fi
+    # A gate with no override named was failed above, once, and has none to try here.
+    [ -n "$gate_override" ] || continue
+    run_gate "$T/$g" "$gate_override=1 git push origin feature" "$T/repo"
+    if [ "$RC" -eq 2 ]; then ok; else bad "#4117 $g with lib/push-scope.sh $what: its override should not pass a push the gate could not read, exited $RC, said: ${OUT:0:200}"; fi
   done
 done
 
@@ -873,6 +1082,9 @@ export SYNC_WATCH_PID_FILE="$WORK/watch.pid" SYNC_HOLD_FILE="$WORK/no-hold"
 # anything. The gate is the one beside this suite unless a copy of the hooks is named.
 run_judged(){
   local R="$1" said decision
+  # A HOME of its own every time, so a run done again after one ended part way (#3656) starts from
+  # nothing the first left behind.
+  rm -rf "$R/home"
   mkdir -p "$R/home" "$R/repo"
   ( cd "$R/repo" && git init -q . 2>/dev/null )
   bounded_run 60 env HOME="$R/home" PATH="$WORK/bin:$PATH" CLAUDE_DETACHED_RUN= \
@@ -898,11 +1110,95 @@ decided_as(){
   esac
   return 1
 }
+# A group of runs in the background ends by writing its done file, so a group ended from outside
+# before it finished leaves none, and its decisions are never read as
+# the gate deciding: on 2026-11-25 the same loss in tests/test-hang-wait-suites-gate.sh, at a load
+# of 263, read as a missing line, and here it read as the gate deciding two ways, both blank (#3656).
+# gfc_wait_all <pids> <done files>: each group waited for by its own pid, never with a bare wait,
+# which would wait on the watcher above too, its exit status kept beside its done file. The two
+# arrays are named, not passed, so they line up.
+gfc_wait_all(){
+  local j=0
+  while [ "$j" -lt "${#pids[@]}" ]; do
+    wait "${pids[$j]}" 2>/dev/null; printf '%s' "$?" > "${dones[$j]}.st"
+    j=$((j + 1))
+  done
+  pids=(); dones=()
+}
+# gfc_ended <status>: how a group that left no done file ended, from its own exit status.
+gfc_ended(){
+  case "$1" in
+    ''|*[!0-9]*) printf 'left no exit status' ;;
+    *) if [ "$1" -gt 128 ] && [ "$1" -ne 255 ]; then printf 'was ended by signal %s' "$(( $1 - 128 ))"; else printf 'exited %s' "$1"; fi ;;
+  esac
+}
+# gfc_finished <done file> <what> <command...>: true once the group behind the done file finished.
+# One that did not is run once more, in the background and waited for by its pid, so every gate is
+# still judged. One that still did not finish was ended from outside on both tries, and the gate
+# was never asked, so it is reported as a part unmeasured (L411), never read, and the caller skips
+# its checks. A group that exited by itself (any status that is not a signal) without its done
+# file is a fault of this suite and fails.
+gfc_finished(){
+  local done="$1" what="$2" st
+  shift 2
+  [ -e "$done" ] && return 0
+  st="$(cat "$done.st" 2>/dev/null)"
+  echo "NOTE: $what were run again: the first try $(gfc_ended "$st") before finishing"
+  "$@" &
+  wait "$!" 2>/dev/null; st="$?"
+  [ -e "$done" ] && return 0
+  # Only a signal is something ending them from outside; any exit status of their own is this
+  # suite's fault, since run_judged bounds and records every gate rather than passing its exit on.
+  case "$st" in
+    ''|*[!0-9]*) ;;
+    *) if [ "$st" -gt 128 ] && [ "$st" -ne 255 ]; then
+         echo "SUITE-PART-UNMEASURED $what did not finish on both tries (the second $(gfc_ended "$st")), so the gate was never asked and what it decides was not measured"
+         return 1
+       fi ;;
+  esac
+  bad "$what did not finish on both tries, and the second $(gfc_ended "$st"), which is a fault of this suite rather than something ending them from outside"
+  return 1
+}
+# The control for gfc_finished (#3656, L1): a stand in group ended by SIGKILL before it finishes,
+# the first time only, every time, or exiting 0 without its done file. Each run in a subshell whose
+# stderr is set aside, so the shell's own "Killed: 9" is not printed among the results, and whose
+# counts are its own, so the control's expected FAIL does not count against this suite.
+gfc_standin(){ # gfc_standin <dir> <once|always|clean>
+  case "$2" in
+    once) [ -e "$1/once" ] || { : > "$1/once"; sh -c 'kill -KILL "$PPID"'; } ;;
+    always) sh -c 'kill -KILL "$PPID"' ;;
+    clean) return 0 ;;
+  esac
+  : > "$1/done"
+}
+for mode in once always clean; do
+  mkdir -p "$WORK/gfc-ctl-$mode"
+  ( pids=(); dones=()
+    gfc_standin "$WORK/gfc-ctl-$mode" "$mode" &
+    pids+=("$!"); dones+=("$WORK/gfc-ctl-$mode/done")
+    gfc_wait_all
+    gfc_finished "$WORK/gfc-ctl-$mode/done" "the control's runs" gfc_standin "$WORK/gfc-ctl-$mode" "$mode"
+    echo "rc=$?" ) > "$WORK/gfc-ctl-$mode/said" 2>/dev/null
+done
+said="$(tr '\n' ' ' < "$WORK/gfc-ctl-once/said")"
+case "$said" in "NOTE: the control's runs were run again: the first try was ended by signal 9 before finishing rc=0 ") ok ;;
+  *) bad "#3656 the control: a group ended before it finished should be run again and then read; gfc_finished said: $said" ;; esac
+said="$(tr '\n' ' ' < "$WORK/gfc-ctl-always/said")"
+case "$said" in *"SUITE-PART-UNMEASURED the control's runs did not finish on both tries (the second was ended by signal 9)"*"rc=1 ") ok ;;
+  *) bad "#3656 the control: a group ended before it finished on both tries should be named as unmeasured and not read; gfc_finished said: $said" ;; esac
+said="$(tr '\n' ' ' < "$WORK/gfc-ctl-clean/said")"
+case "$said" in *"FAIL: the control's runs did not finish on both tries, and the second exited 0"*"rc=1 ") ok ;;
+  *) bad "#3656 the control: a group that exits 0 without finishing should fail, named; gfc_finished said: $said" ;; esac
+# judged_runs <run dir> <gate>: one gate's runs of the section above, then its done file.
+judged_runs(){
+  local c
+  for c in esc plain cut other listfield tistring toplist empty olist; do run_judged "$1/$c" "$2" "$1/$c.json"; done
+  : > "$1/done"
+}
 # Each gate's runs go in the background, GFC_WIDTH at a time (the suite's share, read at the top),
 # since each waits on its own git and python.
-# Waited on by pid, never with a bare wait, which would wait on the watcher above too.
 k=0
-pids=()
+pids=(); dones=()
 while IFS=$'\t' read -r g tool inp extra unread; do
   k=$((k + 1))
   R="$WORK/j$k"
@@ -915,16 +1211,18 @@ while IFS=$'\t' read -r g tool inp extra unread; do
     mkdir -p "$R/$c"; judged_payload "$tool" "$inp" "$extra" 'Q' "$R/$c/repo" "$c" > "$R/$c.json"
   done
   mkdir -p "$R/olist"; judged_payload Bash '{"command": "ls -la"}' '{}' '' "$R/olist/repo" listfield > "$R/olist.json"
-  ( for c in esc plain cut other listfield tistring toplist empty olist; do run_judged "$R/$c" "$g" "$R/$c.json"; done ) &
-  pids+=("$!")
+  rm -f "$R/done"
+  judged_runs "$R" "$g" &
+  pids+=("$!"); dones+=("$R/done")
   live="$(live_now "${pids[@]}")"; [ "$live" -le "$GFC_MOST" ] || GFC_MOST="$live"
-  if [ "${#pids[@]}" -ge "$GFC_WIDTH" ]; then wait "${pids[@]}"; pids=(); fi
+  if [ "${#pids[@]}" -ge "$GFC_WIDTH" ]; then gfc_wait_all; fi
 done < "$WORK/judged"
-[ "${#pids[@]}" -eq 0 ] || wait "${pids[@]}"
+gfc_wait_all
 k=0
 while IFS=$'\t' read -r g tool inp extra unread; do
   k=$((k + 1))
   R="$WORK/j$k"
+  gfc_finished "$R/done" "$g's runs on the calls it judges" judged_runs "$R" "$g" < /dev/null || continue
   esc="$(cat "$R/esc/decision" 2>/dev/null)"; plain="$(cat "$R/plain/decision" 2>/dev/null)"
   if [ -n "$esc" ] && [ "$esc" = "$plain" ]; then ok
   else bad "$g decides differently on a call holding a lone surrogate escape ($esc) than on the same call with a letter in its place ($plain); it said: $(head -c 300 "$R/esc/said" 2>/dev/null)"; fi
@@ -983,6 +1281,8 @@ copy_hooks(){ # copy_hooks <dest>: the hooks as they are installed
 standin_runs(){
   local S="$1" c
   mkdir -p "$S"
+  # Records from a first try that was ended part way are not counted with the second's (#3656).
+  rm -rf "$S/with/ledger" "$S/whole/ledger" "$S/cut/ledger" "$S/other/ledger"
   judged_payload "$3" "$4" "$5" 'Q' "$S/with/repo" whole > "$S/with.json"
   judged_payload "$3" "$4" "$5" 'Q' "$S/whole/repo" whole > "$S/whole.json"
   judged_payload "$3" "$4" "$5" '' "$S/cut/repo" cut > "$S/cut.json"
@@ -993,6 +1293,7 @@ standin_runs(){
   for c in whole cut other; do
     WRAPPED_REFUSAL_LEDGER_DIR="$S/$c/ledger" PUSH_GATE_LEDGER_DIR="$S/$c/ledger" run_judged "$S/$c" "$2" "$S/$c.json" "$7"
   done
+  : > "$S/done"
 }
 # The Mac each line of a run's records names: the second field of both records a gate keeps.
 macs_recorded(){ # macs_recorded <run folder>
@@ -1069,32 +1370,43 @@ canary canary-open.sh this-mac.sh \
   '. "$HOOK_DIR/lib/this-mac.sh" 2>/dev/null || this_mac_name() { exit 0; }'
 PUSH_CALL="$(bash_call 'git push origin feature')"
 
-# A few pairs at a time, as above, and waited on by pid.
-pids=()
+# A few pairs at a time, as above, each waited on by its own pid.
+pids=(); dones=()
 while IFS=$'\t' read -r i g lib tool inp extra unread; do
-  ( standin_runs "$WORK/st$i" "$g" "$tool" "$inp" "$extra" "$WORK/hooks/whole" "$WORK/hooks/without-$lib" ) &
-  pids+=("$!")
+  rm -f "$WORK/st$i/done"
+  standin_runs "$WORK/st$i" "$g" "$tool" "$inp" "$extra" "$WORK/hooks/whole" "$WORK/hooks/without-$lib" &
+  pids+=("$!"); dones+=("$WORK/st$i/done")
   live="$(live_now "${pids[@]}")"; [ "$live" -le "$GFC_MOST" ] || GFC_MOST="$live"
-  if [ "${#pids[@]}" -ge "$GFC_WIDTH" ]; then wait "${pids[@]}"; pids=(); fi
+  if [ "${#pids[@]}" -ge "$GFC_WIDTH" ]; then gfc_wait_all; fi
 done < "$WORK/standin-pairs"
+# The three canaries in one group, so one of the share; each still writes its own done file.
+rm -f "$WORK/st-said/done" "$WORK/st-quiet/done" "$WORK/st-open/done"
 ( standin_runs "$WORK/st-said" canary-said.sh Bash "$PUSH_CALL" '{}' "$WORK/hooks/whole" "$WORK/hooks/without-hook-notice.sh"
   standin_runs "$WORK/st-quiet" canary-quiet.sh Bash "$PUSH_CALL" '{}' "$WORK/hooks/whole" "$WORK/hooks/without-hook-notice.sh"
   standin_runs "$WORK/st-open" canary-open.sh Bash "$PUSH_CALL" '{}' "$WORK/hooks/whole" "$WORK/hooks/without-this-mac.sh" ) &
-pids+=("$!")
+pids+=("$!"); dones+=("$WORK/st-said/done")
 live="$(live_now "${pids[@]}")"; [ "$live" -le "$GFC_MOST" ] || GFC_MOST="$live"
-wait "${pids[@]}"
+gfc_wait_all
+cp "$WORK/st-said/done.st" "$WORK/st-quiet/done.st" 2>/dev/null; cp "$WORK/st-said/done.st" "$WORK/st-open/done.st" 2>/dev/null
 [ "$GFC_MOST" -le "$GFC_WIDTH" ] && ok \
   || bad "#3170 this suite had $GFC_MOST of its gate runs going at once, more than its share of $GFC_WIDTH (HOOK_TESTS_SLOTS='${HOOK_TESTS_SLOTS:-}', 6 when unset), so it took processors run-all-tests.sh gave to the suites beside it"
 
-why="$(standin_verdict "$WORK/st-said" "notice canary")"
-[ -z "$why" ] && ok || bad "#2634 canary: a gate whose stand in says the notice as the library's header gives fails the check: $why"
-why="$(standin_verdict "$WORK/st-quiet" "notice canary")"
-case "$why" in *"cut short"*) ok ;; *) bad "#2634 canary: a gate whose stand in lets a call it cannot parse through in silence passes the check, so the check cannot see a stand in that allows quietly (it said: ${why:-nothing})" ;; esac
-why="$(standin_verdict "$WORK/st-open" refuse)"
-case "$why" in *"decides its judged call differently"*) ok ;; *) bad "#2634 canary: a gate whose stand in ends it before it refuses passes the check, so the check cannot see a stand in that lets the judged call through (it said: ${why:-nothing})" ;; esac
+if gfc_finished "$WORK/st-said/done" "the canary-said.sh runs" standin_runs "$WORK/st-said" canary-said.sh Bash "$PUSH_CALL" '{}' "$WORK/hooks/whole" "$WORK/hooks/without-hook-notice.sh"; then
+  why="$(standin_verdict "$WORK/st-said" "notice canary")"
+  [ -z "$why" ] && ok || bad "#2634 canary: a gate whose stand in says the notice as the library's header gives fails the check: $why"
+fi
+if gfc_finished "$WORK/st-quiet/done" "the canary-quiet.sh runs" standin_runs "$WORK/st-quiet" canary-quiet.sh Bash "$PUSH_CALL" '{}' "$WORK/hooks/whole" "$WORK/hooks/without-hook-notice.sh"; then
+  why="$(standin_verdict "$WORK/st-quiet" "notice canary")"
+  case "$why" in *"cut short"*) ok ;; *) bad "#2634 canary: a gate whose stand in lets a call it cannot parse through in silence passes the check, so the check cannot see a stand in that allows quietly (it said: ${why:-nothing})" ;; esac
+fi
+if gfc_finished "$WORK/st-open/done" "the canary-open.sh runs" standin_runs "$WORK/st-open" canary-open.sh Bash "$PUSH_CALL" '{}' "$WORK/hooks/whole" "$WORK/hooks/without-this-mac.sh"; then
+  why="$(standin_verdict "$WORK/st-open" refuse)"
+  case "$why" in *"decides its judged call differently"*) ok ;; *) bad "#2634 canary: a gate whose stand in ends it before it refuses passes the check, so the check cannot see a stand in that lets the judged call through (it said: ${why:-nothing})" ;; esac
+fi
 
 reached=0
 while IFS=$'\t' read -r i g lib tool inp extra unread; do
+  gfc_finished "$WORK/st$i/done" "$g's runs with lib/$lib gone" standin_runs "$WORK/st$i" "$g" "$tool" "$inp" "$extra" "$WORK/hooks/whole" "$WORK/hooks/without-$lib" < /dev/null || continue
   why="$(standin_verdict "$WORK/st$i" "$unread")"
   [ -z "$why" ] && ok || bad "#2634 $g with lib/$lib gone, which it loads with a stand in: $why"
   # Deciding alike proves little about a stand in the call never reached. Where the judged call

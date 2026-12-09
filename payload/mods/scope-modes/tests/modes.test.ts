@@ -15,6 +15,11 @@ describe('the acknowledgement of a mode switch (#1055)', () => {
     expect([...MODES].sort()).toEqual(['NO BUILD', 'WINDING DOWN', 'away', 'home', 'sleep', 'wake', 'wake-here'])
   })
 
+  // #4613: Dan never reads the night's report, so no mode tells him of one.
+  test('no mode says anything is kept for a report Dan opens', () => {
+    for (const mode of MODES) expect(`${MODE_DEF[mode].will} ${MODE_DEF[mode].willNot}`).not.toMatch(/report/i)
+  })
+
   // #4437: one session out of the night is no end of sleep mode, so its acknowledgement never says
   // sleep mode is off, and says how the night still ends.
   test('one session waking alone opens with that session being out, never with sleep mode being off', () => {

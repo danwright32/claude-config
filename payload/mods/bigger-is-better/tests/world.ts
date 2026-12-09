@@ -2,6 +2,7 @@ import { mock } from 'claude-code/testing'
 import type { On, Register } from 'claude-code'
 import type {} from '../types/index.d.ts'
 import type { ModKit } from '../.claude-plugin/types/mod-kit/index.d.ts'
+import { PROCESS_SCRIPT } from '../hooks/asking.ts'
 import { APPEND_SCRIPT, PAGE_ABSENT, PAGE_OVER, PAGE_READ_SCRIPT, PAGE_SCRIPT, READ_SCRIPT, ROTATE_SCRIPT } from '../hooks/records.ts'
 import { HOW_FAR_SCRIPT } from '../hooks/design.ts'
 import { FIND_SCRIPT } from '../hooks/programs.ts'
@@ -71,6 +72,11 @@ export const scope: { name: string; register: Register } = {
       const scopeModes = { isAway: async () => ask('isAway'), isAsleep: async () => ask('isAsleep'), sleepNote: async (note: unknown) => ask('sleepNote', note) }
       return { ...built, scopeModes } as typeof built
     })
+    // The morning picker scope modes keeps in its own state, which only it can write.
+    on('command.run', { command: 'keep-morning' }, async ($, e) => {
+      await $.state.set({ plugin: 'scope-modes', key: 'morningPicker' } as never, JSON.parse(e.args) as never)
+      return { text: 'kept' }
+    })
   },
 }
 export const live: { name: string; register: Register } = {
@@ -125,6 +131,30 @@ export const OLD_RELEASE = '2.1.328'
 export const HANDED = 'exactly this input: '
 
 export type Run = { exitCode: number; stdout: string; stderr: string }
+/** The process a world's session runs in unless a test names another, as ps words one: its number and when it started. */
+export const OWN_PROCESS = { pid: 4100, started: 'Wed Dec 2 14:00:00 2026' }
+/**
+ * ps failing, with these words on stderr: at every look, or only at the look at process `pid`, so
+ * a test can fail the look at another session's process while the look at its own is answered.
+ */
+export type PsFails = string | { pid: number; says: string }
+/**
+ * What ps answers the guard's look at one process (hooks/asking.ts): the process, or exit 1 with
+ * no start for one that is not running. `own` is the session's process, which is always running;
+ * `running` are the others, by number, with when each started.
+ */
+const processLook = (argv: string[], own: { pid: number; started: string }, running: Record<number, string>, fails?: PsFails): Run => {
+  const pid = argv[4] === undefined ? own.pid : Number(argv[4])
+  if (fails !== undefined && (typeof fails === 'string' || fails.pid === pid)) return { exitCode: 2, stdout: `${pid}\n`, stderr: typeof fails === 'string' ? fails : fails.says }
+  const started = pid === own.pid ? own.started : running[pid]
+  // ps pads the start it prints, as the real one does.
+  return started === undefined ? { exitCode: 1, stdout: `${pid}\n`, stderr: '' } : { exitCode: 0, stdout: `${pid}\n${started.replace(/ (\d) /, '  $1 ')}    \n`, stderr: '' }
+}
+/** A stored question or offer as the write that answers it leaves it: with no record of a dialog open on it, under the format it rests in. */
+export const atRest = <T,>(kept: T): T => {
+  const { asking: _asking, under, ...rest } = kept as Record<string, unknown>
+  return (typeof under === 'number' ? { ...rest, v: under } : rest) as T
+}
 /** The bytes the engine keeps of what one process prints; a longer print comes back cut and marked. */
 export const ENGINE_KEEPS = 4_194_304
 /** `dir` is what CLAUDE_BIGGER_IS_BETTER_DIR names for the run; unset, the files are kept under HOME. */
@@ -143,6 +173,8 @@ export type Ahead = {
   storeSet?: (e: StoreAsk) => unknown
   storeDelete?: (e: StoreAsk) => unknown
   run?: (argv: string[], cwd?: string) => unknown
+  // The table this world keeps each key's version in, where the world built on it reads it too.
+  versions?: Record<string, number>
 }
 
 export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) => {
@@ -162,12 +194,24 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
   const ctl: {
     // Dan's answer in the dialog: a label, words he typed, the dialog closing by itself, or nothing.
     answer?: string | 'afk'
+    // Dan's answer to each question of a call of several, by the question's words; in place of `answer`.
+    answers?: Record<string, unknown>
     // The dialog refused beneath this mod, as another guard or Dan's Esc refuses it.
     askDenied?: string
     // The dialog answering for other words than it was sent, as a hook beneath that reworded the question would make it.
     drawnAs?: string
     // What another session does while the dialog is open, before Dan answers it.
     whileOpen?: () => void
+    // The same, for what another session does through calls of its own, which take time.
+    whileOpenAsync?: () => Promise<void>
+    // The session the calls come from and the folder it works in, where they are not the world's own.
+    session?: string
+    cwd?: string
+    // The process the session runs in, where it is not OWN_PROCESS; the other processes running,
+    // by number, with when each started; and ps failing at every look or at one process's.
+    process?: { pid: number; started: string }
+    running: Record<number, string>
+    psFails?: PsFails
     // The store failing: every read, or every write from now on.
     getFails?: boolean
     setFails?: boolean
@@ -208,22 +252,42 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     // The Claude Code this world says it is: left unset, one whose store answers with versions;
     // null, one that cannot say which it is.
     release?: string | null
-  } = { appendFails: [], rotated: {} }
+  } = { appendFails: [], rotated: {}, running: {} }
+  // Every process the guard asked ps about, by number.
+  const looked: number[] = []
   const clock = mock.clock(on, { now: T0 })
   on('env.get', ($, e) => ({ value: e.name === 'HOME' ? home || undefined : e.name === 'CLAUDE_BIGGER_IS_BETTER_DIR' ? init.dir : undefined }) as never)
-  on('session.id', () => ({ value: ahead.session?.() ?? 's1' }) as never)
-  on('session.cwd', () => ({ value: '/w/app' }) as never)
+  on('session.id', () => ({ value: ahead.session?.() ?? ctl.session ?? 's1' }) as never)
+  on('session.cwd', () => ({ value: ctl.cwd ?? '/w/app' }) as never)
   on('session.version', () => (ctl.release === null ? { deny: 'the release could not be read' } : { value: { version: ctl.release ?? RELEASE } }) as never)
+  // The version each key is held at, as the engine's store counts it: 0 for a key that holds
+  // nothing, 1 once it holds something, and one more with each write after.
+  const versions = ahead.versions ?? {}
+  const ver = (key: string) => (store[key] === undefined ? 0 : (versions[key] ??= 1))
+  const copy = (v: unknown) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)))
+  /** Another writer's value landing under `key`: kept, and the key's version moved as any write moves it. */
+  const land = (key: string, value: unknown) => {
+    const before = ver(key)
+    store[key] = copy(value)
+    versions[key] = before + 1
+  }
   on('store.get', ($, e) => {
     if (ctl.getFails) return { deny: 'the store could not be read' } as never
-    return (ahead.storeGet?.(e) ?? { value: store[e.key] === undefined ? undefined : JSON.parse(JSON.stringify(store[e.key])) }) as never
+    const asked = e as StoreAsk
+    return (ahead.storeGet?.(asked) ?? (asked.isVersioned ? { value: copy(store[e.key]), version: ver(e.key) } : { value: copy(store[e.key]) })) as never
   })
   on('store.set', ($, e) => {
     if (ctl.setFails) return { deny: 'the store could not be written' } as never
     const first = ahead.storeSet?.(e)
     if (first !== undefined) return first as never
-    if (!ctl.setLost) store[e.key] = JSON.parse(JSON.stringify(e.value))
-    return { value: undefined } as never
+    const before = ver(e.key)
+    const at = (e as StoreAsk).ifVersion
+    // A write sent on a version lands only over that version, and answers whether it did.
+    if (at !== undefined && at !== before) return { value: { isSet: false, version: before } } as never
+    if (!ctl.setLost) store[e.key] = copy(e.value)
+    // A write with no condition still moves the version a conditional writer read.
+    if (at !== undefined || before !== 0) versions[e.key] = before + 1
+    return { value: at === undefined ? undefined : { isSet: true, version: before + 1 } } as never
   })
   on('store.keys', () => ({ value: Object.keys(store) }) as never)
   on('store.delete', ($, e) => {
@@ -281,9 +345,11 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     sentWhole.push(JSON.parse(JSON.stringify(e)) as Record<string, unknown>)
     if (ctl.askDenied !== undefined) return { deny: ctl.askDenied } as never
     ctl.whileOpen?.()
+    await ctl.whileOpenAsync?.()
     const first = (sent.questions ?? [])[0]
     const q = first && ctl.drawnAs !== undefined ? { ...first, question: ctl.drawnAs } : first
     if (ctl.answer === 'afk') return { result: { questions: [q], answers: {}, afkTimeoutMs: 60_000 } } as never
+    if (ctl.answers !== undefined) return { result: { questions: sent.questions, answers: ctl.answers } } as never
     return { result: { questions: [q], answers: q && ctl.answer !== undefined ? { [q.question]: ctl.answer } : {} } } as never
   })
   const ok = (stdout: string): Run => ({ exitCode: 0, stdout, stderr: '' })
@@ -302,6 +368,11 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
         const recorded = input.kept === true ? 'no answer was recorded' : 'it was not recorded'
         return answer(ok(JSON.stringify(`Dan typed "${String(input.typed)}" instead of choosing an answer, so ${recorded}, and ${String(input.still)}. Then ${String(input.again)}.`)))
       }
+    }
+    if (argv[0] === '/bin/sh' && argv[2] === PROCESS_SCRIPT) {
+      const own = ctl.process ?? OWN_PROCESS
+      looked.push(argv[4] === undefined ? own.pid : Number(argv[4]))
+      return answer(processLook(argv, own, ctl.running, ctl.psFails))
     }
     ran.push(argv)
     if (argv[0] === '/bin/sh' && argv[2] === APPEND_SCRIPT) {
@@ -366,7 +437,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
   const seedEvents = (bytes: number) => {
     appended[`${dir}/events.jsonl`] = (JSON.stringify({ v: 1, kind: 'loaded' }) + '\n').repeat(Math.ceil(bytes / 24) + 1)
   }
-  return { clock, ctl, store, logs, debug, appended, pages, ran, asked, sentWhole, tools, typed, decisions, events, errors, written, seedEvents, dir }
+  return { clock, ctl, store, versions, land, logs, debug, appended, pages, ran, looked, asked, sentWhole, tools, typed, decisions, events, errors, written, seedEvents, dir }
 }
 
 export type W = ReturnType<typeof world>
@@ -395,6 +466,23 @@ export const answered = async ($: T$, w: W, id: string, input: object = TWO, ans
   const r = await ask($, handed(await offer($, input, id)))
   if (r.deny !== undefined) throw new Error(`the picker for offer ${id} was refused: ${r.deny}`)
 }
+// A load of the mod keeps the first release it reads, and an offer and a pick are each written over
+// a version of what the store holds. So a test that puts its world on another release afterwards
+// has them made while the release cannot be read: the load has then read none, and reads the one
+// the test sets.
+const unread = async <T>(w: W, made: () => Promise<T>): Promise<T> => {
+  const release = w.ctl.release
+  w.ctl.release = null
+  try {
+    return await made()
+  } finally {
+    w.ctl.release = release
+  }
+}
+/** An offer as Claude sends it, made while the mod could not read which Claude Code it runs on. */
+export const offeredUnread = async ($: T$, w: W, input: object, id = 'o1', extra: object = {}) => unread(w, () => offer($, input, id, extra))
+/** An offer Dan answered while the mod could not read which Claude Code it runs on. */
+export const answeredUnread = async ($: T$, w: W, id: string, input: object = TWO, answer = 'Bigger (Recommended)') => unread(w, () => answered($, w, id, input, answer))
 /** Everything a call's answer says to Claude. */
 export const said = (r: R) => [...(r.context ?? []), typeof r.result === 'string' ? r.result : '', r.deny ?? '', r.text ?? ''].join(' ')
 
@@ -404,23 +492,34 @@ export const said = (r: R) => [...(r.context ?? []), typeof r.result === 'string
  * catch works on this: the store, the three record files, the clock and what Dan is shown, each
  * held here and able to fail on request.
  */
-export const engine = (store: Record<string, unknown> = {}) => {
+export const engine = (store: Record<string, unknown> = {}, state: Record<string, unknown> = {}) => {
   const logs: string[] = []
   const files: Record<string, string> = {}
-  const ctl: { readFails?: boolean; appendFails: string[]; getFails?: boolean } = { appendFails: [] }
+  const ctl: { readFails?: boolean; appendFails: string[]; getFails?: boolean; process?: { pid: number; started: string }; running: Record<number, string>; psFails?: PsFails } = { appendFails: [], running: {} }
   const run = (r: Partial<Run>) => ({ exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false, ...r })
+  // The version each key is held at, counted as the world's store counts it.
+  const versions: Record<string, number> = {}
+  const ver = (key: string) => (store[key] === undefined ? 0 : (versions[key] ??= 1))
   const $ = {
     env: { get: async (name: string) => (name === 'HOME' ? HOME : undefined) },
     clock: { now: async () => T0 },
     session: { id: async () => 's1' },
-    state: { get: async () => ({ value: false }) },
+    state: { get: async (ref?: { key?: string }) => ({ value: state[ref?.key ?? ''] ?? false }) },
     ui: { log: async (text: string, to?: { to?: string }) => void (to?.to === 'debug' || logs.push(text)) },
     store: {
-      get: async (key: string) => {
+      get: async (key: string, asked?: { isVersioned?: true }) => {
         if (ctl.getFails) throw new Error('the store could not be read')
-        return store[key] === undefined ? undefined : JSON.parse(JSON.stringify(store[key]))
+        const value: unknown = store[key] === undefined ? undefined : JSON.parse(JSON.stringify(store[key]))
+        return asked?.isVersioned ? { value, version: ver(key) } : value
       },
-      set: async (key: string, value: unknown) => void (store[key] = JSON.parse(JSON.stringify(value))),
+      // A write sent on a version lands only over that version, and answers whether it did.
+      set: async (key: string, value: unknown, asked?: { ifVersion?: number }) => {
+        const before = ver(key)
+        if (asked?.ifVersion !== undefined && asked.ifVersion !== before) return { isSet: false, version: before }
+        store[key] = JSON.parse(JSON.stringify(value))
+        versions[key] = before + 1
+        return asked?.ifVersion === undefined ? undefined : { isSet: true, version: before + 1 }
+      },
     },
     process: {
       run: async (argv: string[], init?: { stdin?: string }) => {
@@ -431,6 +530,7 @@ export const engine = (store: Record<string, unknown> = {}) => {
           return run({})
         }
         if (argv[0] === '/bin/sh' && argv[2] === READ_SCRIPT) return ctl.readFails ? run({ exitCode: 1, stderr: 'Permission denied' }) : run({ stdout: files[argv[4] as string] ?? '' })
+        if (argv[0] === '/bin/sh' && argv[2] === PROCESS_SCRIPT) return run(processLook(argv, ctl.process ?? OWN_PROCESS, ctl.running, ctl.psFails))
         throw new Error(`unexpected run: ${argv.join(' ')}`)
       },
     },
@@ -654,11 +754,8 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     return tctl.noVersions ? { value: copy(store[e.key]) } : { value: copy(store[e.key]), version: ver(e.key) }
   }
   const storeSet = (e: { key: string; value?: unknown; ifVersion?: number }) => {
-    if (e.ifVersion === undefined) {
-      // A write with no condition still moves the version a conditional writer read.
-      if (store[e.key] !== undefined) versions[e.key] = ver(e.key) + 1
-      return undefined
-    }
+    // A write with no condition is the world's beneath, which moves the key's version itself.
+    if (e.ifVersion === undefined) return undefined
     counts.atVersion += 1
     if (tctl.writeFailsAt !== undefined && faulted(e.key)) {
       tctl.writeFailsAt -= 1
@@ -857,6 +954,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     storeSet,
     storeDelete,
     run,
+    versions,
   })
   store = w.store
   ctl = w.ctl
@@ -871,3 +969,37 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   return { ...w, trees, tctl, counts, reads, versions, call, kept, drawn, reached, pairingReads }
 }
 export type TW = ReturnType<typeof treeWorld>
+
+// ---- A night's keep or build bigger questions ----
+
+/** A turn's end, with whatever the watcher does once it has returned settled. */
+export const end = async ($: T$, w: TW) => {
+  const r = (await ($ as unknown as { classic: { Stop: (e: never) => Promise<unknown> } }).classic.Stop({ hook_event_name: 'Stop', stop_hook_active: false } as never)) as { block?: string }
+  await w.clock.settle()
+  return r
+}
+
+/** A call of the batch tool, which words the keep or build bigger questions waiting as one. */
+export const batched = async ($: T$, input: object, id = 'b1', extra: object = {}) => (await $.tool.call({ tool: 'mcp__bigger-is-better__batch', tool_use_id: id, ...input, ...extra } as never)) as R
+
+/** A night that built `n` jobs as asked, each with a bigger version kept: one released through the tools, the rest kept as that one was. */
+export const night = async ($: T$, on: On, n: number) => {
+  const w = treeWorld($, on)
+  w.trees[APP] = onBranch('12-faster-report', [12])
+  await start($, w)
+  w.tctl.place = 'away'
+  const offered = await offer($, TWO, 'o1')
+  if (offered.deny !== undefined) throw new Error(`the night's offer was refused: ${offered.deny}`)
+  const released = (await $.tool.call({ tool: 'mcp__bigger-is-better__release', tool_use_id: 't1', offer: 'o1', path: `${APP}/src/report.ts` } as never)) as R
+  if (released.deny !== undefined) throw new Error(`the night's release was refused: ${released.deny}`)
+  w.trees[APP] = onBranch('12-faster-report', [12], { commits: [new Date(T0).toISOString()] })
+  w.tctl.place = undefined
+  await end($, w)
+  const first = w.store['owed:t1'] as { parts: { about: { what: string } } }
+  const made = w.store['offer:o1'] as { offer: Record<string, unknown> }
+  for (let k = 2; k <= n; k++) {
+    w.store[`offer:o${k}`] = { ...made, id: `o${k}`, offer: { ...made.offer, subject: `making report ${k} faster` } }
+    w.store[`owed:t${k}`] = { ...first, id: `t${k}`, offer: `o${k}`, parts: { ...first.parts, about: { ...first.parts.about, what: `The bigger version of making report ${k} faster` } } }
+  }
+  return w
+}
