@@ -42,8 +42,8 @@ synced. Each message is written once, keyed by its transcript line's uuid (a has
 taken from the hook's wording), under a lock, so a hook that runs twice or races the backfill adds
 nothing.
 
-A FAILURE (a payload that is not a JSON object, a record that cannot be written, anything no handler
-foresaw) is kept in failures.jsonl beside the record where that can be written, for the reader to
+A FAILURE (a payload that is not a JSON object, a transcript that cannot be read, a record that
+cannot be written, anything no handler foresaw) is said as the step that had it and kept in failures.jsonl beside the record where that can be written, for the reader to
 say, and then told according to sleep mode, as Dan chose on 2026-11-24. Awake, it is one plain line
 on stderr and exit 1, never a traceback. Asleep (lib/sleep.sh's sleep_active, the one predicate),
 nothing is printed at all: the failure becomes a note for the morning report through sleep_note,
@@ -400,6 +400,15 @@ def cmd_record():
         return failed("could not record: it failed unexpectedly (%s: %s)" % (type(e).__name__, " ".join(str(e).split())))
 
 
+class TranscriptUnread(Exception):
+    """The transcript could not be read, kept apart from OSError so it is never said as the record
+    folder."""
+
+    def __init__(self, err):
+        super().__init__(err)
+        self.err = err
+
+
 def record_payload():
     try:
         # Read as bytes: a byte that is not UTF-8 anywhere in the payload (the wording, a path)
@@ -421,12 +430,17 @@ def record_payload():
         # Every limit line in the transcript not yet recorded is added, so one this hook missed
         # (a crash, a line written late) is picked up by the next run. The message the hook was
         # handed counts as present once its wording is on a limit line in the transcript. The
-        # waits happen outside the lock, so a waiting hook never holds up another writer.
+        # waits happen outside the lock, so a waiting hook never holds up another writer. Reading
+        # the transcript and writing the record each say their own failure: a transcript that
+        # cannot be read is never blamed on the record folder (claude-config#3567).
         wanted = (said or "").strip()
 
         def recorded(last):
             texts = set()
-            recs = lines_in(path, texts) if isinstance(path, str) and os.path.isfile(path) else []
+            try:
+                recs = lines_in(path, texts) if isinstance(path, str) and os.path.isfile(path) else []
+            except OSError as e:
+                raise TranscriptUnread(e)
             with Store() as st:
                 st.add(recs)
             return event == "SubagentStop" or bool(wanted and wanted in texts) or bool(not wanted and recs)
@@ -456,6 +470,11 @@ def record_payload():
                 rid = "hook:" + hashlib.sha256(("%s|%s|%s" % (p.get("session_id"), said, now.strftime("%Y-%m-%dT%H:%M"))).encode("utf-8", "surrogatepass")).hexdigest()[:20]
                 who = "agent" if p.get("agent_id") else "session"
                 st.add([build(now, said or "", None, who, p.get("session_id"), rid, "hook message", error)])
+    except TranscriptUnread as u:
+        # Read before any write, so when the folder could not be written either it was never
+        # tried, and only the transcript can honestly be named.
+        return failed("could not read the transcript %s, so any usage limit message in it is not recorded: %s" % (
+            path, u.err.strerror or u.err))
     except OSError as e:
         return failed("could not record a usage limit message in %s: %s" % (record_dir(), e))
     if unwaited:
