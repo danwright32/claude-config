@@ -711,9 +711,8 @@ test('a claim that replaces a live claim under another offer and sets aside a pa
   const w = await app($, on)
   await answered($, w, 'o1')
   await tool($, CLAIM, { offer: 'o1', path: FILE })
-  const [good] = passesKept(w)
-  const elsewhere = await passKey(good.subject, false, 's9')
-  w.store[elsewhere] = { ...good, kind: 'mislaid' }
+  const elsewhere = await passKey(`${APP}@12-faster-report`, false, 's9')
+  w.store[elsewhere] = { ...passesKept(w)[0], kind: 'mislaid' }
   await answered($, w, 'o2')
   const r = await tool($, CLAIM, { offer: 'o2', path: FILE })
   expect(r.deny).toBeUndefined()
