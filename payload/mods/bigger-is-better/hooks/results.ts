@@ -1972,9 +1972,10 @@ async function pullJudged($: EngineInterface, callId: unknown, at: Repo, gh: Mer
 
 /**
  * Which of the three kept the guard from placing a merge, as its events and holds name it. A
- * `merge-placed` event ends as judged, cleared or unplaced. The last is a held merge, and is not
- * written as the review's own word for a hold line, a kind of line the review reports as written
- * by no module.
+ * `merge-placed` event ends as judged, cleared, unplaced or unnamed. Unplaced is a held merge, and
+ * is not written as the review's own word for a hold line, a kind of line the review reports as
+ * written by no module. Unnamed is a command that cannot be read and names no merge, which is
+ * not held.
  */
 type Unplaced = 'unreadable-command' | 'pull-unfound' | 'unfollowed-folder'
 /** How a hold for a merge that may be of any pull request is worded: what could not be read, and the step that gets it read. */
@@ -1995,6 +1996,22 @@ const PLAIN_FOLDER = `Send it again from a folder written out in plain words, or
 const SAFE_PLAIN = "The session sends it again with what it runs and the pull request's number written out."
 const SAFE_FOLDER = 'The session sends it again from a folder written out, or naming the repository and the pull request.'
 const filledIn = (word: string): string => `the pull request it names, ${clip(word, 80)}, is filled in by the shell`
+
+// mod-kit gives one reading to every command whose program or script the shell fills in, so a
+// command reaches the hook as one that may merge for the word merge anywhere in it, a file's name
+// included. It could merge a pull request only where its own words name a merge: the merge
+// helper's file, or merge as a word of its own beside gh or pr as one. A word is what lies between
+// spaces, quotes, = and the shell's marks, without a flag's dashes or a backslash.
+const HELPER_FILE = 'merge-when-ready.sh'
+const namesMerge = (command: string): boolean => {
+  const words = command
+    .replace(/\\/g, '')
+    .toLowerCase()
+    .split(/[\s;|&()<>'"`=${},]+/)
+    .map(w => w.replace(/^-+/, ''))
+  if (words.some(w => w.split('/').pop() === HELPER_FILE)) return true
+  return words.includes('merge') && (words.includes('pr') || words.some(w => w === 'gh' || w.endsWith('/gh')))
+}
 
 /** An open pull request a merge the guard cannot place may be of, with the offer of the job it is the work of where it is a job's, and not only a record's that does not read. */
 type Could = { number: number; shown: string; offer?: string }
@@ -2294,6 +2311,11 @@ async function mergeJudged($: EngineInterface, callId: unknown, command: string)
     for (const c of await $.modkit.pipeline({ command, cwd, home })) {
       const gh = await mergeOf($, c)
       if (gh === undefined) continue
+      // One that cannot be read and names no merge is no merge of this command: nothing is looked up or said for it.
+      if (gh.unreadable && !namesMerge(command)) {
+        if (jobs.length || broken.length) await event($, 'merge-placed', { why: 'unreadable-command', outcome: 'unnamed' })
+        continue
+      }
       merges += 1
       if (jobs.length || broken.length) holds.push(...(await mergeHeld($, callId, gh, c.folder === undefined ? cwd : c.folder, { jobs, passes, broken }, after, heldFor)))
     }

@@ -9932,11 +9932,23 @@ for such a job is held until it has. What ran in real sessions is under
   looked up, what holds and the step past each hold are in "A merge the guard cannot place"
   below.
 - **The third exception: a pull request the command names that gh fails to read holds the
-  merge** (Dan, 2026-12-09, as the session that orchestrated #4638 passed his decision to the
-  build: a merge that names its pull request where gh fails to read it, an HTTP error such as
-  502 or a time out, is held and not passed with a line, and the hold says to send the same
-  merge again). It is in the same section below. The rule above stands for every failure that
-  is none of the three.
+  merge** (Dan, by picker in the session that orchestrated #4638, answered on 2026-12-09 at
+  12:05 PM ET. Asked "when a merge names its pull request but GitHub fails to answer when the
+  guard reads it (a 502 error or a timeout), the guard currently lets the merge through with
+  only a log line. Should it hold instead?", he chose "Hold and say resend (Recommended)", the
+  option worded "The merge is held with "GitHub didn't answer, send the same merge again". This
+  matches the rest of #4638: nothing merges unjudged. The cost is one resend when GitHub is
+  having a bad moment."). It is in the same section below. The rule above stands for every
+  failure that is none of the three.
+- **The second exception holds a command that cannot be read only where it names a merge**
+  (Dan, by picker in the same session, answered on 2026-12-09 at 12:55 PM ET. Told that the
+  guard, when it cannot read a command containing the word merge, "for example a test loop
+  that runs files like test-merge-target.sh, it currently holds that command while a bigger
+  job's pull request is open, even though the loop merges nothing", he chose "1.3 Narrow to
+  real merges (Recommended)", the option worded "Hold an unreadable command only where what it
+  runs could actually merge (a gh pr merge or the merge helper). A command that merely has
+  "merge" in a file name passes. Real merges stay covered, with less disruption for
+  sessions."). Which words name a merge is in the same section below.
 - **Merges the session does not run are found afterwards.** `resultsWaiting` runs at each
   session start and hands its lines to the start's one list (`listed` in `hooks/owed.ts`), so
   they are said under the same rule as the questions: to Dan at the prompt, home and awake, in
@@ -11222,6 +11234,8 @@ Must always be true:
    named the pull request.
 4. A merge that names its pull request, in a repository with a live bigger pick, is never let
    through unjudged because gh failed to read that pull request.
+5. A command that cannot be read and could not merge is never held: one whose words name no
+   merge it could run.
 
 Every route that finds the pull request ends in `pullJudged`, the judging a named merge
 gets, so a reason to hold added there holds on every route (3). What each case looks up:
@@ -11239,9 +11253,19 @@ gets, so a reason to hold added there holds on every route (3). What each case l
 - **The command cannot be read** (`unreadable-command`): mod-kit's reading of a command that
   may run a merge (a program or a script named by a variable or a substitution, a shell fed
   its script, xargs, eval, ssh, an alias), which carries no words, and a merge whose pull
-  request is a word the shell fills in (`gh pr merge "$PR"`). No lookup can say which pull
-  request such a command merges, or whether it merges at all, so the other way asks what it
-  could merge that the guard would hold: `gh pr list --state open` for the repository, each
+  request is a word the shell fills in (`gh pr merge "$PR"`). mod-kit gives the first reading
+  to any command whose program or script the shell fills in, so one that reaches the hook for
+  a file named `test-merge-target.sh` reads the same as one that runs `$G pr merge 34`. The
+  guard tells them apart by the command's own words (`namesMerge`), and holds only one that
+  names a merge it could run (5): the merge helper's file, `merge-when-ready.sh` as the last
+  part of a word, or `merge` standing as a word of its own beside `gh` or `pr` standing as
+  one. A word is what lies between spaces, quotes, `=` and the shell's own marks, a flag's
+  dashes left off, so `--merge` counts and `tests/test-merge-target.sh` does not. A command
+  that names none is passed as any other command is, with no lookup, and where the guard
+  keeps a job or a record that does not read it writes a `merge-placed` event of outcome
+  `unnamed`. For one that names a merge, no lookup can say which pull request it merges, or
+  whether it merges at all, so the other way asks what it could merge that the guard would
+  hold: `gh pr list --state open` for the repository, each
   row matched against the jobs under a bigger pick and the records that do not read. Where no
   open pull request is one of those, nothing it could merge is the guard's to hold, and it
   runs. Where one is, or the list cannot be read or may be cut short (100 rows), it is held.
@@ -11274,8 +11298,9 @@ gets, so a reason to hold added there holds on every route (3). What each case l
 A hold with no pull request read is a `merge-held` event whose `pr` is null, with the case in
 `why`, and for `pull-unread` the word the command named in `named` and gh's reason in `error`.
 Each time one of the first three cases is met writes one `merge-placed` event with the case in
-`why` and how it ended in `outcome` (`judged`, `cleared` or `unplaced`, the last being a held
-merge), which is the count the `merge-hold-unread` lines of these cases used to give. The
+`why` and how it ended in `outcome` (`judged`, `cleared`, `unplaced`, which is a held merge, or
+`unnamed`, which is a command that cannot be read and names no merge), which is the count the
+`merge-hold-unread` lines of these cases used to give. The
 outcome is not spelled as the review's own word for a hold line (`HOLD_KIND` in
 `hooks/review.ts`), which `tests/test-bigger-is-better-review.sh` finds by the quoted word in
 any hook file and takes as that line now being written. Every lookup ahead of one merge shares
@@ -11290,10 +11315,24 @@ Decided here, each for a reason:
 - **An unreadable command is not judged as the pull requests it might merge.** Judging asks
   Dan about deleted files and writes `merge-passed`, which would be said of a pull request the
   command may never touch. So the check is only whether an open pull request is a job's.
-- **A hold for an unreadable command can fall on a command that merges nothing.** The hook
-  judges a command only where the word merge is in it, and holds it only where an open pull
-  request of that repository is a job's or a record's. What such a hold costs is a rewrite of
-  the command in plain words.
+- **A hold for an unreadable command falls only on one that names a merge** (Dan's pick of
+  2026-12-09, quoted beside the rule above). As first built it fell on any unreadable command
+  holding the word merge, a test loop over `tests/test-merge-target.sh` among them. A hold can
+  still fall on a command that names a merge and runs none (`echo "gh pr merge 34"` beside a
+  script named by a variable), and costs a rewrite of the command in plain words. Three things
+  are passed that were held as first built, each as it was before #4638: a command whose word
+  merge the shell fills in from outside the command, one whose only merge is git's own, and
+  one that asks GitHub's API to merge through a program the shell fills in. The guard reads
+  no merge through `gh api` in a command it can read either (`mergeOf`).
+- **The words that name a merge are the guard's own, not the merge gates'.** The gates' shared
+  readers (`payload/hooks/lib/merge-target.sh` and `merge-selector.py`) are bash and python
+  that a hook sources, with no way to be asked this question by a mod: run by itself,
+  `merge-target.sh` answers only where a checkout is. Their first test of a command is the
+  same wide word merge this hold is narrowed from (`mt__might_merge`), and the selector reads
+  only a merge the command runs directly: asked about `$G pr merge 12 --squash`, `G=gh; $G pr
+  merge 12 --squash` and `gh pr $ACT 12`, it answered for each that the command runs no
+  merge, which would pass the unreadable merges this hold is for
+  ([What the logs and gh said of a merge the guard cannot place](#what-the-logs-and-gh-said-of-a-merge-the-guard-cannot-place)).
 - **A pull request the command names that gh fails to read was first left passing** with its
   line (R13), as outside Dan's pick of 2026-12-07: the guard can tell which pull request that
   merge is of. A merge of a job under a bigger pick could still run unjudged that way, so it
@@ -11328,6 +11367,13 @@ that Mac's own logs and against GitHub with gh 2.88.1. It is the record for #463
   upstream is `origin/main` (as `git worktree add -b <branch> origin/main` leaves it), on two
   such branches, and agreed with `gh pr list --head`. Which of the two the personal
   MacBook's 4 `gh-failed` lines came from is not known: its gh version was not read.
+- `payload/hooks/lib/merge-selector.py`, run by itself on eight commands with each in `MT_CMD`,
+  gave the route `pr` and the number 12 for `gh pr merge 12 --squash`, and no route, which is
+  its answer for a command that runs no merge, for each of the other seven: `$G pr merge 12
+  --squash`, `G=gh; $G pr merge 12 --squash`, `gh pr $ACT 12`, `bash "$H/merge-when-ready.sh"
+  12`, `bash $S 12`, `cat docs/merge-notes.md | xargs $TOOL` and a test loop over
+  `tests/test-merge-target.sh`. What `mt_runs_merge` in `merge-target.sh` says of the same
+  eight was not measured: the command asking it was refused by the payload write gate.
 
 ### The deleted file and pairing questions, asked from parts (#4402, stage 1), built 2026-12-06
 

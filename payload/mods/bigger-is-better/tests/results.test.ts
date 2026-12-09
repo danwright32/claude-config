@@ -2512,6 +2512,71 @@ test("#4638: a command that may run a merge and cannot be read runs where no ope
   expect((await merge($, w, BY_VARIABLE)).deny).toContain("Pull request #35 (issue 13 in app, built under Dan's pick of the bigger version) is open, and its merge is judged before it runs.")
 })
 
+/** Commands mod-kit cannot read whose only word merge is inside a file's name, or is git's own merge: nothing in them names a merge of a pull request. */
+const NAMING_NO_MERGE = [
+  'for t in tests/test-merge-target.sh tests/test-merge-read.sh; do bash "$t"; done',
+  'for t in tests/test-merge-when-ready*.sh; do bash "$t"; done',
+  'bash "$S" docs/merge-notes.md',
+  'cat tests/merge/cases.txt | xargs $TOOL',
+  'git merge-base main HEAD; bash "$S"',
+  'git merge origin/main && bash "$S"',
+]
+/** Commands mod-kit cannot read whose words name a merge they could run: gh with pr merge, pr merge behind a program the shell fills in, or the merge helper's file. */
+const NAMING_A_MERGE = [
+  'G=gh; $G pr merge 34 --squash',
+  '$TOOL pr merge 34 --squash',
+  'ssh build "gh pr merge 34 --squash"',
+  'ACT=merge; gh pr $ACT 34',
+  'gh $SUB merge 34',
+  '/opt/homebrew/bin/gh pr $ACT 34 --merge',
+  'S=merge-when-ready.sh; bash ~/.claude/hooks/lib/$S 34',
+  BY_VARIABLE,
+]
+
+test("#4638: a command that cannot be read and names no merge it could run, the word being only in a file's name or git's own, is never held: not with a pull request of a job under a bigger pick open, not where the open ones cannot be listed, and not from a folder the guard cannot follow", KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  w.tctl.prs['34'] = pr()
+  w.tctl.lists['*'] = [OPEN_OTHER, OPEN_34]
+  for (const command of NAMING_NO_MERGE) {
+    w.tctl.helper[command] = UNSURE
+    expect([command, await merge($, w, command)]).toEqual([command, RAN])
+  }
+  w.tctl.lists['*'] = 'HTTP 502: bad gateway'
+  const loop = NAMING_NO_MERGE[0] ?? ''
+  expect(await merge($, w, loop)).toEqual(RAN)
+  const elsewhere = `cd "$SOMEWHERE" && ${loop}`
+  w.tctl.pipeline[elsewhere] = [{ words: loop.split(' '), folder: null }]
+  expect(await merge($, w, elsewhere)).toEqual(RAN)
+  // Nothing was held, drawn or looked up for any of them, and each is counted as a command naming no merge.
+  expect(of(w.events(), 'merge-held')).toEqual([])
+  expect(w.drawn).toEqual([])
+  expect(lists(w)).toEqual([])
+  expect(placed(w)).toEqual(Array.from({ length: NAMING_NO_MERGE.length + 2 }, () => ({ why: 'unreadable-command', outcome: 'unnamed' })))
+  expect(letThrough(w)).toEqual([])
+  // The job's own merge, written out, is still judged: no result is recorded for it.
+  expect((await merge($, w)).deny).toContain('No result is recorded for it.')
+})
+
+test('#4638: a command that cannot be read is still held where its words name a merge it could run: gh with pr or merge beside it, pr merge behind a program the shell fills in, or the merge helper by its file', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  w.tctl.prs['34'] = pr()
+  w.tctl.lists['*'] = [OPEN_OTHER, OPEN_34]
+  const said = `${GUARD_HOLDS} command. It may run a merge, and the guard cannot read which pull request it would merge: what it runs is not in its words (a program or a script named by a variable or a substitution, a shell fed its script, xargs, eval, ssh or an alias). ${OPEN_FOR_JOB} ${PLAIN_WORDS}`
+  for (const command of NAMING_A_MERGE) {
+    w.tctl.helper[command] = UNSURE
+    expect([command, (await merge($, w, command)).deny]).toEqual([command, said])
+  }
+  expect(placed(w)).toEqual(NAMING_A_MERGE.map(() => ({ why: 'unreadable-command', outcome: 'unplaced' })))
+  // From a folder the guard cannot follow, one that names a merge is held as before.
+  const named = NAMING_A_MERGE[0] ?? ''
+  const elsewhere = `cd "$SOMEWHERE" && ${named}`
+  w.tctl.pipeline[elsewhere] = [{ words: named.split(' '), folder: null }]
+  expect((await merge($, w, elsewhere)).deny).toContain('It may run a merge, and the guard cannot read which pull request it would merge')
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: null, why: ['unfollowed-folder'], pulls: [34] })
+})
+
 test('#4638: a merge whose pull request is a word the shell fills in is held as one the guard cannot read, and runs where no open pull request is a job\'s', KIT, async ($, on) => {
   const w = await app($, on)
   await built($, w)
