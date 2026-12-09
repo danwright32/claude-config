@@ -281,17 +281,17 @@ if (typeof claimed === 'function') {
       return text.length >= size ? line : Object.assign({}, line, { padding: 'x'.repeat(size - text.length - 13) });
     };
     const big = [
-      Object.assign(approvedLine(HASH), { file: '/Users/someone/scratch/announce-7.md', answered: '2026-11-25T10:00:00Z' }),
+      Object.assign(approvedLine(HASH), { file: '/private/tmp/someone/scratch/announce-7.md', answered: '2026-11-25T10:00:00Z' }),
       claimLine(HASH, 7),
       { kind: 'used', repo: 'acme/widget', hash: HASH, pr: 7, closes: [{ issue: 12, milestone: null }], unread: null, at: '2026-11-25T10:06:00Z' },
     ];
     for (let n = 0; n < 10; n++) {
       const other = 'example-org/tool-' + n;
       const h = String(n).repeat(64).slice(0, 64);
-      big.push(n % 2 === 0 ? { kind: 'approved', repo: other, hash: h, at: '2026-11-26T10:00:00Z', session: 's' + n, picker: 'toolu_a' + n, file: '/Users/someone/scratch/a' + n + '.md' } : claimLine(h, 7, other));
+      big.push(n % 2 === 0 ? { kind: 'approved', repo: other, hash: h, at: '2026-11-26T10:00:00Z', session: 's' + n, picker: 'toolu_a' + n, file: '/private/tmp/someone/scratch/a' + n + '.md' } : claimLine(h, 7, other));
     }
     for (let n = 0; big.length < 10000; n++) {
-      big.push({ kind: n % 2 === 0 ? 'answered' : 'settled', session: 'session-' + n, transcript: '/Users/someone/.claude/projects/invented/session-' + n + '.jsonl', picker: 'toolu_' + n, held: true, at: '2026-12-01T10:00:00Z' });
+      big.push({ kind: n % 2 === 0 ? 'answered' : 'settled', session: 'session-' + n, transcript: '/private/tmp/someone/.claude/projects/invented/session-' + n + '.jsonl', picker: 'toolu_' + n, held: true, at: '2026-12-01T10:00:00Z' });
     }
     // The approvals spread through the notes, as they are in a record written over weeks.
     const announced = big.slice(0, 13);

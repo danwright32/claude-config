@@ -1126,7 +1126,7 @@ const NO_CLAIM = "this Mac's record of the announcements Dan approved names no a
 // What the check prints when its listing of the record fails (#4723), as hooks/lib/announce-compare.js
 // printed it with a python3 that exits 1: the card names where his approval is kept.
 const LIST_FAILED =
-  "this Mac's record of the announcements Dan approved could not be listed (announce-approval.py list exited 1); his approval, and the name of the file holding the wording he approved, are kept in /Users/someone/.claude/state/announce-approvals/record.jsonl"
+  "this Mac's record of the announcements Dan approved could not be listed (announce-approval.py list exited 1); this Mac keeps his approvals, and the name of the file holding the wording he approved, in /private/tmp/someone/.claude/state/announce-approvals/record.jsonl"
 const WAS_CHANGED = 'the wording in its pull request was changed after Dan approved it'
 const claimRuns = (runs: string[][]) => runs.filter(r => r[0] === 'node' && r[2] === 'claimed')
 
