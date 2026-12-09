@@ -416,6 +416,19 @@ describe('git', () => {
     expect(git(['git', '-C', '/repo', 'merge', 'y'], ['GIT_AUTHOR_NAME=x', 'TMPDIR=/t'])).toEqual({ sub: 'merge', args: ['y'], dir: '/repo' })
     expect(git(['git', '--namespace', 'ns', 'merge', 'y'])).toEqual({ sub: 'merge', args: ['y'], dir: undefined })
   })
+  test('the value of --config-env or --attr-source written as a word of its own is no subcommand (#4120)', () => {
+    const merge = { sub: 'merge', args: ['y'], dir: undefined }
+    expect(git(['git', '--config-env', 'x.y=Z', 'merge', 'y'])).toEqual(merge)
+    expect(git(['git', '--attr-source', 'HEAD', 'merge', 'y'])).toEqual(merge)
+    expect(git(['git', '--attr-source', 'HEAD', '--config-env', 'x.y=Z', 'rebase', 'y'])).toEqual({ sub: 'rebase', args: ['y'], dir: undefined })
+    expect(git(['git', '--config-env', 'x.y=Z', '-C', '/repo', '--config-env', 'core.fsmonitor=F', 'status'])).toEqual({ sub: 'status', args: [], dir: '/repo' })
+    // Written in one word each is read as it was.
+    expect(git(['git', '--config-env=x.y=Z', 'merge', 'y'])).toEqual(merge)
+    expect(git(['git', '--attr-source=HEAD', 'merge', 'y'])).toEqual(merge)
+    // With no value after it there is no subcommand, and after the subcommand the word is its own.
+    expect(git(['git', '--config-env'])).toEqual({ sub: undefined, args: [], dir: undefined })
+    expect(git(['git', 'merge', '--attr-source', 'y'])).toEqual({ sub: 'merge', args: ['--attr-source', 'y'], dir: undefined })
+  })
   test('the settings the command reader gives a git command carry the two variables to it (#3337)', () => {
     const read = (command: string) => pipeline(command).map(c => git(c.words, c.env))
     expect(read('GIT_DIR=/other/.git git merge y')).toEqual([{ sub: 'merge', args: ['y'], dir: undefined, gitDir: '/other/.git' }])
