@@ -218,7 +218,23 @@ prs prs.json \
   $'{"number":56,"body":"It changes what guards decide, so it waits for the count on both Macs and for Dan\'s sign off."}' \
   $'{"number":57,"body":"## For Dan to sign off\\n\\nThese change what a safety control decides."}' \
   $'{"number":58,"body":"**Waiting for Dan\\u2019s sign-off before merge:** this changes what two guards decide."}' \
-  $'{"number":59,"body":"That is outside what he approved, so it needs his sign off before it merges."}'
+  $'{"number":59,"body":"That is outside what he approved, so it needs his sign off before it merges."}' \
+  $'{"number":60,"body":"Awaiting Dan\'s sign off before merge."}' \
+  $'{"number":61,"body":"This awaits Dan\'s sign off."}' \
+  $'{"number":62,"body":"Do not merge without Dan\'s sign off."}' \
+  $'{"number":63,"body":"Do not merge until Dan signs off."}' \
+  $'{"number":64,"body":"Requires Dan\'s sign off."}' \
+  $'{"number":65,"body":"Pending Dan\'s sign off."}' \
+  $'{"number":66,"body":"Merge is blocked on Dan\'s sign off."}' \
+  $'{"number":67,"body":"Dan\'s sign off is needed before merge."}' \
+  $'{"number":68,"body":"Dan\'s sign off is required."}' \
+  $'{"number":69,"body":"Needs sign off from Dan."}' \
+  $'{"number":70,"body":"It waits for the count. See README.md. Then Dan\'s sign off."}' \
+  $'{"number":71,"body":"Dan approved the plan on 2026-12-03. This changes a safety control, so it waits for Dan\'s sign off before merging."}' \
+  $'{"number":72,"body":"## Sign off\\n\\nDan chose Redraw it in a picker."}' \
+  $'{"number":73,"body":"He signed off this one name on 2026-12-06 in a picker. Nothing joins the list without Dan\'s sign off."}' \
+  $'{"number":74,"body":"Dan\'s request and his approval of the plan on 2026-12-03 are the sign off."}' \
+  $'{"number":75,"body":"## The sign off\\n\\nHe approved it on 2026-12-06."}'
 run list --now "$NOW"
 same "sign off: exits 0" 0 "$code"
 has "sign off: a description that only mentions a reversal is not held" "OLD PR #52 [7 days, waiting] merge: " "$(row 52)"
@@ -230,7 +246,24 @@ has "sign off: waits for a count and for Dan's sign off holds it" "] ask: its de
 has "sign off: a For Dan to sign off heading holds it" "] ask: its description says it waits on Dan's sign off" "$(row 57)"
 has "sign off: a curly apostrophe holds it as a straight one does" "] ask: its description says it waits on Dan's sign off" "$(row 58)"
 has "sign off: needs his sign off holds it" "] ask: its description says it waits on Dan's sign off" "$(row 59)"
-has "sign off: the count line" "4 to merge, 5 to ask Dan about, 0 to ask him about closing" "$out"
+held="] ask: its description says it waits on Dan's sign off"
+has "sign off: awaiting Dan's sign off holds it" "$held" "$(row 60)"
+has "sign off: awaits Dan's sign off holds it" "$held" "$(row 61)"
+has "sign off: do not merge without Dan's sign off holds it" "$held" "$(row 62)"
+has "sign off: until Dan signs off holds it" "$held" "$(row 63)"
+has "sign off: requires Dan's sign off holds it" "$held" "$(row 64)"
+has "sign off: pending Dan's sign off holds it" "$held" "$(row 65)"
+has "sign off: blocked on Dan's sign off holds it" "$held" "$(row 66)"
+has "sign off: Dan's sign off is needed holds it" "$held" "$(row 67)"
+has "sign off: Dan's sign off is required holds it" "$held" "$(row 68)"
+has "sign off: needs sign off from Dan holds it" "$held" "$(row 69)"
+has "sign off: a wait in one sentence and the sign off in a later one holds it" "$held" "$(row 70)"
+has "sign off: a wait for it holds it though an earlier approval is named" "$held" "$(row 71)"
+has "sign off: a heading over Dan chose is not held" "OLD PR #72 [7 days, waiting] merge: " "$(row 72)"
+has "sign off: he signed off, beside a rule that names sign off, is not held" "OLD PR #73 [7 days, waiting] merge: " "$(row 73)"
+has "sign off: are the sign off is not held" "OLD PR #74 [7 days, waiting] merge: " "$(row 74)"
+has "sign off: a heading over he approved is not held" "OLD PR #75 [7 days, waiting] merge: " "$(row 75)"
+has "sign off: the count line" "8 to merge, 17 to ask Dan about, 0 to ask him about closing" "$out"
 
 # ==== 3. the state words ====
 reset

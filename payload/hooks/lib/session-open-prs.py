@@ -31,7 +31,8 @@ Dan with leave_pr_open is not told.
 State, one JSON file per session in --state-dir: the transcript offset read up to, the ids of
 `gh pr create` calls whose results are not in yet and of the last ones whose results are, the pull
 requests opened, those told, those found merged, closed or not Dan's (never asked again), and
-those put to Dan.
+those put to Dan. A fault that stops the check is said once a session, recorded in
+session-open-prs-faults/<session>.txt in the temporary folder.
 
 Usage: session-open-prs.py --transcript <path> --session <id> --state-dir <dir> --helper <path>
 Prints the block's JSON, or nothing. Always exits 0: a check that cannot run says so in its block.
@@ -43,6 +44,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 
 # No bytecode cache beside the hooks, from this file or the reader it loads.
 sys.dont_write_bytecode = True
@@ -54,6 +56,8 @@ _SW = []
 LINK_LINE = re.compile(r"^\s*https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)\s*$", re.M)
 CHECK = "python3 ~/.claude/skills/next-issue/old-pull-requests.py check"
 WATCHER = "bash ~/.claude/hooks/lib/merge-when-ready.sh"
+# The most of an exception's words a "could not run" block quotes (not measured).
+WHY_CHARS = 200
 
 
 class NoReader(Exception):
@@ -214,23 +218,46 @@ def main():
     """The check, and its block. An error it did not expect is said in the block rather than left
     to a traceback on stderr, which nobody reads at a turn end, and the hook still exits 0."""
     sys.stdout.reconfigure(errors="replace")
-    try:
-        return check()
-    except Exception as e:  # noqa: BLE001  every failure is said, whatever raised it
-        why = " ".join(f"{type(e).__name__}: {e}".split())
-        print(json.dumps({"decision": "block", "reason": (
-            f"OPEN PULL REQUESTS: this check could not run ({why}), so whether a pull request this "
-            "session opened is still open and waiting to be settled is unknown. It runs again at the next turn end.")}))
-        return 0
-
-
-def check():
     ap = argparse.ArgumentParser()
     for a in ("--transcript", "--session", "--state-dir", "--helper"):
         ap.add_argument(a, required=True)
     o = ap.parse_args()
     if not re.fullmatch(r"[\w.-]+", o.session):
         return 0
+    try:
+        return check(o)
+    except Exception as e:  # noqa: BLE001  every failure is said, whatever raised it
+        why = " ".join(f"{type(e).__name__}: {e}".split())
+        why = why if len(why) <= WHY_CHARS else why[:WHY_CHARS - 3] + "..."
+        if not fault_said_before(o.session, why):
+            print(json.dumps({"decision": "block", "reason": (
+                f"OPEN PULL REQUESTS: this check could not run ({why}), so whether a pull request this "
+                "session opened is still open and waiting to be settled is unknown. It runs again at the next "
+                "turn end, and says this fault once a session.")}))
+        return 0
+
+
+def fault_said_before(session, why):
+    """Whether this session was already told of this fault, recorded in the temporary folder since
+    the state folder may be the fault. A record that cannot be read or written says it again: a
+    fault said twice costs a turn, one never said hides every pull request the session left open."""
+    path = os.path.join(tempfile.gettempdir(), "session-open-prs-faults", f"{session}.txt")
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            if why in f.read().splitlines():
+                return True
+    except OSError:
+        pass
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a", encoding="utf-8", errors="replace") as f:
+            f.write(why + "\n")
+    except OSError:
+        pass
+    return False
+
+
+def check(o):
     os.makedirs(o.state_dir, exist_ok=True)
     path = os.path.join(o.state_dir, f"{o.session}.json")
     st = load_state(path)
