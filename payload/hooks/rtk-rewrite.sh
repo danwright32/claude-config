@@ -584,6 +584,15 @@ if [ "$CMD" = "$REWRITTEN" ]; then
   exit 0
 fi
 
+# A subagent's call is left as typed. A rewritten call can be refused by auto mode's check with no
+# verdict, and those refusals fall almost only on subagents (claude-config#3548). Who is calling is
+# read as the subagent gates read it: agent_id is in the payload only inside a subagent, and its
+# presence is the signal, so an empty one still counts. This sits after every refusal and warning
+# above, so a subagent's caller is still warned; only the rewrite itself is withheld.
+if echo "$INPUT" | jq -e 'has("agent_id")' >/dev/null 2>&1; then
+  exit 0
+fi
+
 ORIGINAL_INPUT=$(echo "$INPUT" | jq -c '.tool_input')
 UPDATED_INPUT=$(echo "$ORIGINAL_INPUT" | jq --arg cmd "$REWRITTEN" '.command = $cmd')
 
