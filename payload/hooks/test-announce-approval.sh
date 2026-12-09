@@ -659,6 +659,27 @@ check "a pull request whose issues stay unread is marked unread once" "$([ "$(gr
 used --repo acme/widget --hash "$H" --pr 8 --closes '[{"issue": 14, "milestone": null}]' >/dev/null
 used --repo acme/widget --hash "$H" --pr 8 --unread 'gh gave no answer a third time' >/dev/null
 check "and once they can be read, the line naming them is added, and nothing after it" "$([ "$(grep -c '"pr": 8' "$STORE_USED/record.jsonl")" = 2 ] && grep '"pr": 8' "$STORE_USED/record.jsonl" | tail -n 1 | grep -q '"issue": 14' && echo ok || grep '"pr": 8' "$STORE_USED/record.jsonl")"
+
+echo "the listing is scoped to one repository's pull request when asked (claude-config#4723)"
+used --repo other/thing --hash "$H" --pr 7 --closes '[]' >/dev/null
+printf '%s\n' '{"kind": "answered", "session": "s9", "transcript": "/x.jsonl", "picker": "toolu_9", "held": true, "at": "2026-12-01T10:00:00Z"}' >> "$STORE_USED/record.jsonl"
+# listed_pairs <listing>: each entry's repo#pr, one a line, then the record and the scope it names.
+listed_pairs() { printf '%s' "$1" | python3 -c 'import json, sys
+o = json.load(sys.stdin)
+print(" ".join(sorted(str(e.get("repo")) + "#" + str(e.get("pr")) for e in o["entries"])) + "|" + str(o.get("record")) + "|" + str(o.get("repo")) + "#" + str(o.get("pr")))'; }
+r="$(listed_pairs "$(ANNOUNCE_APPROVALS_DIR="$STORE_USED" python3 -B "$LIB" list --repo ACME/Widget --pr 7)")"
+check "a scoped listing holds only that repository's lines for that pull request, the repository in any case" "$([[ "$r" == "acme/widget#7|$STORE_USED/record.jsonl|acme/widget#7" ]] && echo ok || echo "$r")"
+r="$(listed_pairs "$(ANNOUNCE_APPROVALS_DIR="$STORE_USED" python3 -B "$LIB" list --pr 8 --repo acme/widget)")"
+check "a scoped listing holds every line of that pull request, in either order of its flags" "$([[ "$r" == "acme/widget#8 acme/widget#8|"* ]] && echo ok || echo "$r")"
+r="$(listed_pairs "$(ANNOUNCE_APPROVALS_DIR="$STORE_USED" python3 -B "$LIB" list --repo acme/widget --pr 99)")"
+check "a pull request the record names nowhere lists no lines, not the whole record" "$([[ "$r" == "|"* ]] && echo ok || echo "$r")"
+r="$(listed_pairs "$(ANNOUNCE_APPROVALS_DIR="$STORE_USED" python3 -B "$LIB" list)")"
+check "the listing asked for no scope is still the whole record" "$([[ "$r" == "None#None acme/widget#7 acme/widget#8 acme/widget#8 other/thing#7|"*"|None#None" ]] && echo ok || echo "$r")"
+for half in "--repo acme/widget" "--pr 7" "--repo acme/widget --pr seven" "--repo widget --pr 7" "--repo acme/widget --pr 7 --claim" "--repo acme/widget --pr"; do
+  # shellcheck disable=SC2086
+  out="$(ANNOUNCE_APPROVALS_DIR="$STORE_USED" python3 -B "$LIB" list $half 2>&1)"; rc=$?
+  check "a listing scoped by half a pull request, or by one it cannot read, is refused with exit 2, never the whole record ($half)" "$([ "$rc" = 2 ] && [[ "$out" == *"Usage"* ]] && [[ "$out" != *'"entries"'* ]] && echo ok || echo "rc=$rc $out")"
+done
 # A used line grants nothing: wording marked used and never approved is still not approved.
 T="$WORK/usedonly.jsonl"; new_talk "$T"
 r="$(asked "$T" acme/widget "$H")"
