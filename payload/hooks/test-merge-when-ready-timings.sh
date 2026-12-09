@@ -95,7 +95,7 @@ check_eq "#4769 saying it did not merge" "false" "$(tj .merged)"
 check_eq "#4769 its parts add up to the run" "$(tj .seconds)" "$(parts_sum)"
 
 # A run whose job waited for a runner: the run's queue and span come from the jobs the helper read
-# anyway (section 31's recorded answers), and the poll is the time from the run's last job ending to
+# anyway (section 31's answers, recorded from GitHub on 2026-11-10), and the poll is the time from the run's last job ending to
 # the look that found the head ready. The clock starts 50 seconds after that last job ended.
 PW_FIX="$DIR/merge-when-ready-fixtures/pool-wait-2026-11-10"
 PW_RUN=42877567710
@@ -119,7 +119,7 @@ check_eq "#4769 the parts add up to the run" "$(tj .seconds)" "$(parts_sum)"
 pw_poll="$(tj .poll)"
 
 # The poll ends at the first look that found the head ready. A merge GitHub answers Something went
-# wrong goes round again after a 2 minute wait and finds the same head ready again; that second look
+# wrong goes round again after a 2 minute wait (a setting, not measured) and finds the same head ready again; that second look
 # is gate and retry time, never the poll.
 fresh "$OLD" 0 "$(pw_rollup "$PW_RUN" QUEUED "")"
 cp "$PW_FIX/jobs-$PW_RUN.json" "$ST/jobsjson-$PW_RUN"

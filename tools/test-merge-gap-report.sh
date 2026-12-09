@@ -62,7 +62,7 @@ run 3 301 h3 pr 2026-12-08T10:40:00Z 2026-12-08T10:41:00Z 2026-12-08T11:10:00Z s
 run 3 302 m3 main 2026-12-08T11:31:00Z 2026-12-08T11:32:00Z 2026-12-08T11:40:00Z failure
 run 4 401 h4 pr 2026-12-08T11:35:00Z 2026-12-08T11:36:00Z 2026-12-08T11:45:00Z success
 for n in 1 2 3 4; do jq -s . "$C/pr-$n/runs.jsonl" > "$C/pr-$n/runs.json"; rm "$C/pr-$n/runs.jsonl"; done
-# Prices as lib/merge-ahead.sh prints them: 10, 20, 30 and 40 minutes.
+# Prices as lib/merge-ahead.sh prints them: 10, 20, 30 and 40 minutes (made up for the example, not measured).
 for n in 1 2 3 4; do printf 'priced pr=%s merged=true minutes=%s0 pr_minutes=%s0 main_minutes=0 runs=1 main_runs=0 jobs=1 unpriced=0 unsure=0\n' "$n" "$n" "$n" > "$C/pr-$n/price.txt"; done
 # #3 has one job on a runner priced on a guess. #4 was priced while one job was still running, so
 # its 40 is a floor, not a price: a cache written before fetch kept such prices out holds this.
@@ -71,7 +71,7 @@ sed -i.bak 's/unpriced=0 unsure=0/unpriced=1 unsure=1/' "$C/pr-4/price.txt"
 # The span fetch read, 2026-12-05 12:00 to 2026-12-09 12:00 UTC, the four days the report asks for.
 printf '{"ranges":[["2026-12-05T12:00:00Z","2026-12-09T12:00:00Z"]],"price":"busy"}\n' > "$C/fetched.json"
 
-# Timings lines: #2's run lost its turn at 300s, took it back at 400s and then waited 120s for main
+# Timings lines, made up for the example, not measured: #2's run lost its turn at 300s, took it back at 400s and then waited 120s for main
 # to settle; #3's run waited 5s in line, took its turn and settled 60s.
 T="$WORK/timings/acme"; mkdir -p "$T"
 {

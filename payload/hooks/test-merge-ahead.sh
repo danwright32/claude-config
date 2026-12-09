@@ -44,7 +44,7 @@ out="$(cat "$PRF/jobs-48359850282.json" "$PRF/jobs-48357365624.json" | bash "$MA
 check_eq "#4769 several answers in a row are priced together" "150" "$(field "$out" minutes)"
 
 out="$(bash "$MA" price-jobs < "$FIX/jobs-edge.json")"
-# 61 s on Linux is 2; 30 s on macOS is 1 times 10; 90 s on Windows is 2 times 2; self hosted is
+# Made up for the example, not measured: 61 s on Linux is 2; 30 s on macOS is 1 times 10; 90 s on Windows is 2 times 2; self hosted is
 # free; a skipped job is 0; one still running is not priced; 59 s on a runner GitHub does not name
 # as standard is 1, priced as Linux and counted as unsure; a job that ran but whose start and end
 # read the same second is billed GitHub's one minute floor.

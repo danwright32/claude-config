@@ -5211,9 +5211,9 @@ wait. It ships three pieces, all read only toward GitHub and none able to change
 Measured on 2026-12-09 over this repository's last 10 days (231 merges, four windows; 225 of 228
 wanted prices read, three refused by GitHub with HTTP 502 on every try):
 
-- The median gap between merges fell from 43m 23s and 55m 14s to 27m 43s and 25m 44s once CI was
+- (measured on 2026-12-09) The median gap between merges fell from 43m 23s and 55m 14s to 27m 43s and 25m 44s once CI was
   shortened between the second and third windows. The share under 20 minutes went from 0% to 31%.
-- Split of the busy gaps (medians): before the merged head's run 6m 16s to 19m 34s, runner queue
+- Split of the busy gaps (medians, measured on 2026-12-09): before the merged head's run 6m 16s to 19m 34s, runner queue
   2 to 3 s, CI 9m 08s to 24m 51s, after CI 6m 16s to 7m 06s. No approval wait: none is required.
 - Busy gaps are 228 of 230, so with waiting counted from opening, busy does not tell gaps apart in
   this repository.
@@ -5223,9 +5223,9 @@ wanted prices read, three refused by GitHub with HTTP 502 on every try):
   taken from the line, right after the holder ahead merged.
 - Main failed after a head that had passed 0, 0, 8 and 17 times by window. The one read failed the
   cold cost drift check, not a clash of two changes, so the count is an upper bound.
-- Price per merged pull request as if billed (this repository runs free): median 177 to 329
+- Price per merged pull request as if billed (this repository runs free; measured on 2026-12-09): median 177 to 329
   minutes. It is not the baseline for the spend tolerance, which comes from the work MacBook.
 
 Not measured: the work repositories (a prompt for the work MacBook posts their numbers, with no
-names, on #4769), and the floor a merge pays with an ahead tree reused, estimated at about 10
-minutes from runs shaped as reuse runs rather than read from a reuse that happened.
+names, on #4769), and the floor a merge pays with an ahead tree reused, estimated on 2026-12-09
+at about 10 minutes from runs shaped as reuse runs rather than read from a reuse that happened.
