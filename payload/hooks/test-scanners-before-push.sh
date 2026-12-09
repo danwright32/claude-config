@@ -69,6 +69,9 @@ printf '## Projects\n\nOn Dans-MacBook-Pro:\n- `~/Apps/Quillfeather`\n' > "$TMPR
 # The scanner reads a list named here only under the test marker (claude-config#2231), which the
 # runner exports; it is set here too, so this suite run on its own reads the same list.
 export HOOK_TESTS_RUNNING=1 WORK_NAMES_PROJECT_LIST="$TMPROOT/wn-projects.md"
+# The line a waiting gate writes to say it is alive (claude-config#4359) is off for every call but
+# the case about it, so a call slowed by a busy Mac prints nothing a check here did not expect.
+export SCANNERS_BEAT_SECONDS=0
 
 # --- THE PARTS OF THIS SUITE THAT READ THE CHECKOUT IT SITS IN, not a fixture (claude-config#2232).
 #     A copy of this suite run from a folder that is no checkout, as a builder ran one for #2206,
@@ -233,6 +236,16 @@ checkout_parts(){
       check "#3357 the hard stop sits above the budget and at least 15 seconds below the declared timeout" ok
     else
       check "#3357 the hard stop sits above the budget and at least 15 seconds below the declared timeout" "budget=${_default:-unread} stop=${_cap:-unread} timeout=${_declared:-unread}"
+    fi
+    # The budget is the ten minutes a push waits for its scanners (claude-config#4359, Dan on
+    # 2026-12-09), and the hard stop still leaves the 20 seconds before the declared timeout that
+    # the gate's own comment gives the time before its clock starts.
+    [ "$_default" = 600 ] && check "#4359 the default budget is the ten minutes a push waits for its scanners" ok \
+      || check "#4359 the default budget is the ten minutes a push waits for its scanners" "budget=${_default:-unread}"
+    if [ -n "$_declared" ] && [ -n "$_cap" ] && [ $(( _cap + 20 )) -le "$_declared" ]; then
+      check "#4359 the hard stop is 20 seconds or more before the declared timeout" ok
+    else
+      check "#4359 the hard stop is 20 seconds or more before the declared timeout" "stop=${_cap:-unread} timeout=${_declared:-unread}"
     fi
     [ "$_onfail" = "block" ] && check "#1881 the registration blocks the push if the gate is killed anyway" ok \
       || check "#1881 the registration blocks the push if the gate is killed anyway" "onFailure=${_onfail:-absent}"
@@ -784,6 +797,11 @@ o9="$(fire "$R7" "git push")"; c9=$?
 [ "$c9" -eq 2 ] && grep -q 'epsilon' <<< "$o9" \
   && check "a scanner not yet committed is run like any other" ok \
   || check "a scanner not yet committed is run like any other" "exit=$c9 out=$o9"
+# A failing scanner is refused as a finding, in a finding's words, with nothing about time and no
+# line saying the gate is still going (claude-config#4359).
+grep -q 'a scanner that reads the WHOLE repository fails' <<< "$o9" && ! grep -q -i -e 'out of time' -e 'so far\. It is' <<< "$o9" \
+  && check "#4359 a failing scanner is still refused as a finding, with nothing about time" ok \
+  || check "#4359 a failing scanner is still refused as a finding, with nothing about time" "out=$o9"
 
 # --- a scanner that lists the repository through lib/repo-files.sh, the one way scanners here do
 #     it now, is recognised as a scanner. Keyed only on the git command, the gate would stop seeing
@@ -1500,6 +1518,41 @@ grep -q 'test-sibc.sh: running for' <<< "$o3541c" \
 held_gone latec && held_gone sibc && check "#3541 and both held scanners end once released" ok \
   || check "#3541 and both held scanners end once released" "pids $(cat "$TMPROOT/latec.pid" "$TMPROOT/sibc.pid" 2>/dev/null | tr '\n' ' ')"
 
+# --- A PUSH WAITS FOR ITS SCANNERS AND GOES THROUGH ONCE THEY FINISH CLEAN, AND SAYS IT IS ALIVE
+#     WHILE IT WAITS (claude-config#4359). With the budget the gate ships with, a scanner still
+#     running is waited for, where a push was refused at 140 seconds and sent again. The scanner is
+#     held on a file. The gate runs behind this suite, its standard error in a file, and the suite
+#     lets the scanner go only once the gate has said, there, how long it has run and which
+#     scanners it is waiting on. Nothing waits a length of time (L290): the line's interval is one
+#     second, set under the test marker, and the call's own deadline of 120 seconds is a setting
+#     only a hang reaches, since the held scanner lets go by itself at 60.
+R4359="$(mkrepo waitspass)"; HOLD4359="$TMPROOT/hold-4359"; : > "$HOLD4359"
+add_scanner "$R4359" alpha 0; add_held_scanner "$R4359" kappa "$HOLD4359" 0 alpha; commit_all "$R4359"
+printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$R4359" > "$TMPROOT/4359.payload"
+rm -f "$TMPROOT/4359.rc" "$TMPROOT/4359.out" "$TMPROOT/4359.err"
+( HOOK_TESTS_RUNNING=1 SCANNERS_BEAT_SECONDS=1 SCANNERS_STATE_DIR="$TMPROOT/waitspass-state" \
+    bounded_run 120 bash -c 'bash "$1" < "$2" > "$3" 2> "$4"' _ "$H" "$TMPROOT/4359.payload" "$TMPROOT/4359.out" "$TMPROOT/4359.err"
+  echo "$BOUNDED_RC" > "$TMPROOT/4359.rc.new"; mv "$TMPROOT/4359.rc.new" "$TMPROOT/4359.rc" ) &
+_bg4359=$!
+BEAT4359='^scanners-before-push\.sh: [0-9]+[ms0-9 ]* so far\. It is waiting on these scanners: .*test-kappa\.sh.*\. It answers no later than 10m 20s after it started\.$'
+hang_wait '[ -s "$TMPROOT/4359.rc" ] || grep -q -E "$BEAT4359" "$TMPROOT/4359.err" 2>/dev/null' \
+  || check "#4359 a push waiting on its scanners said it was alive, or answered" "neither came inside the hang ceiling"
+if grep -q -E "$BEAT4359" "$TMPROOT/4359.err" 2>/dev/null && [ ! -e "$TMPROOT/4359.rc" ] && [ -e "$HOLD4359" ]; then
+  check "#4359 a push waiting on its scanners says how long it has run and what it waits on, while it waits" ok
+else
+  check "#4359 a push waiting on its scanners says how long it has run and what it waits on, while it waits" "exit=$(cat "$TMPROOT/4359.rc" 2>/dev/null) said=$(head -c 600 "$TMPROOT/4359.err" 2>/dev/null)"
+fi
+note_held kappa; rm -f "$HOLD4359"
+wait "$_bg4359" 2>/dev/null
+[ "$(cat "$TMPROOT/4359.rc" 2>/dev/null)" = 0 ] \
+  && check "#4359 and goes through once they finish clean, with no second push" ok \
+  || check "#4359 and goes through once they finish clean, with no second push" "exit=$(cat "$TMPROOT/4359.rc" 2>/dev/null) out=$(cat "$TMPROOT/4359.out" "$TMPROOT/4359.err" 2>/dev/null | head -c 1200)"
+grep -q 'whole tree scan(s) passed before this push' "$TMPROOT/4359.out" 2>/dev/null \
+  && check "#4359 saying what it scanned" ok \
+  || check "#4359 saying what it scanned" "out=$(head -c 600 "$TMPROOT/4359.out" 2>/dev/null)"
+[ "$(held_runs kappa)" = "1" ] && check "#4359 after one run of the scanner it waited for" ok \
+  || check "#4359 after one run of the scanner it waited for" "kappa runs=$(held_runs kappa)"
+
 R1881="$(mkrepo outoftime)"; HOLD1881="$TMPROOT/hold-1881"; : > "$HOLD1881"
 add_scanner "$R1881" alpha 0; add_held_scanner "$R1881" omega "$HOLD1881" 0 alpha; commit_all "$R1881"
 _t0="$(date +%s)"
@@ -1513,6 +1566,9 @@ note_held omega
 grep -q -E 'did not finish in ([2-9]|1[0-9]) seconds' <<< "$o1881" \
   && check "#1881 and says the scanners ran out of time, with the budget" ok \
   || check "#1881 and says the scanners ran out of time, with the budget" "out=$o1881"
+grep -q '^PUSH BLOCKED: out of time, and not a finding\.' <<< "$o1881" \
+  && check "#4359 and opens in the words for time that ran out, apart from a finding's" ok \
+  || check "#4359 and opens in the words for time that ran out, apart from a finding's" "out=$o1881"
 grep -q 'test-omega.sh' <<< "$o1881" && ! grep -q 'payload/hooks/test-alpha.sh' <<< "$o1881" \
   && check "#1881 and names the scanner that did not finish, not the one that passed" ok \
   || check "#1881 and names the scanner that did not finish, not the one that passed" "out=$o1881"

@@ -63,6 +63,12 @@ for a in "$@"; do
 done
 printf 'called\n' >> "$FAKE_LOG/calls"
 cat > "$FAKE_LOG/stdin"
+# A review that is still running for as long as a case needs it to be: held while the named file
+# is there, up to twice the hang ceiling, so no case rests on how long a review takes (L290).
+if [ -n "${FAKE_CLAUDE_HOLD:-}" ]; then
+  t0=$SECONDS
+  while [ -e "$FAKE_CLAUDE_HOLD" ] && [ $((SECONDS - t0)) -lt "$((${FAKE_HANG_S:-300} * 2))" ]; do /bin/sleep 0.1; done
+fi
 sleep "${FAKE_CLAUDE_SLEEP:-0}"
 if [ -n "${FAKE_CLAUDE_OUT:-}" ]; then printf '%s\n' "$FAKE_CLAUDE_OUT"; exit 0; fi
 printf 'App/Sync.swift:3: deleteEvent still swallows the error createEvent now reports (L215). Should be: report it the same way. [severity: major]\n'
@@ -318,12 +324,61 @@ out="$(FAKE_CLAUDE_SLEEP=3 fire_push "git push")"; rc=$?
 check_eq "a push whose review is still running when its wait ends is refused" "2" "$rc"
 check "saying the review is still running" "still running" "$out"
 check "and how long this push waited for it" "waited 9s" "$out"
+check "#4359 in words of its own for time that ran out, apart from a finding's" "Out of time, and not a finding: this push waited 9s for the lessons review" "$out"
+check "#4359 saying nothing was found" "so nothing has been found" "$out"
+check_not "#4359 and it carries no finding" "deleteEvent still swallows" "$out"
 check_eq "it slept on the injected sleep, no further than its wait" "3" "$(sleeps)"
 check_eq "and the clock it read moved by exactly that" "1009" "$(cat "$FAKE_CLOCK_FILE")"
 wait_final "$HEAD_SHA" || bad "the slow review finished afterwards"
 out="$(fire_push "git push")"; rc=$?
 check_eq "the push after it finishes meets the findings" "2" "$rc"
 check "carrying them" "deleteEvent still swallows" "$out"
+check_eq "#4359 at once: a finished review's findings are refused with no wait" "3" "$(sleeps)"
+check_not "#4359 and in a finding's words, with nothing about time" "Out of time" "$out"
+check_not "#4359 and no line saying the gate is still going" "so far. It is" "$out"
+
+# 4b2. the longest a push waits is 10 minutes when nothing sets it (claude-config#4359, Dan on
+#      2026-12-09), counted on the injected clock: the review is held on a file, the sleep between
+#      two looks moves the clock a minute, and the push is refused once ten have gone, as out of
+#      time. The review it was waiting for goes on, and the next push reads its answer.
+reset_state
+: > "$WORKDIR/review-hold"
+out="$(unset PR_REVIEW_PUSH_WAIT_SECONDS
+  PR_REVIEW_PUSH_POLL_SECONDS=60 PR_REVIEW_DEADLINE_SECONDS=$((HANG_S * 2)) FAKE_CLAUDE_HOLD="$WORKDIR/review-hold" FAKE_CLAUDE_OUT='No issues found.' fire_push "git push")"; rc=$?
+check_eq "#4359 a push whose review is still running ten minutes on is refused" "2" "$rc"
+check "#4359 as out of time, after the ten minutes a push waits" "Out of time, and not a finding: this push waited 600s for the lessons review" "$out"
+check "#4359 naming the setting and its value" "PR_REVIEW_PUSH_WAIT_SECONDS=600" "$out"
+check_eq "#4359 having looked once a minute for ten" "10" "$(sleeps)"
+check_eq "#4359 on the injected clock, which moved by exactly that" "1600" "$(cat "$FAKE_CLOCK_FILE")"
+rm -f "$WORKDIR/review-hold"
+wait_final "$HEAD_SHA" || bad "#4359 the review that push waited for finished once let go"
+out="$(fire_push "git push")"; rc=$?
+check_eq "#4359 and the push after it reads the answer and goes through" "0" "$rc"
+check "#4359 which found nothing" "0 findings" "$out"
+
+# 4b3. a push waits for a review still running and goes through once it finishes clean, and says
+#      it is alive while it waits (claude-config#4359). The review is held on a file; the gate
+#      runs behind this suite with its standard error in a file, and the suite lets the review go
+#      only once the gate has said, there, how long it has run and what it is waiting for. Nothing
+#      waits a length of time: the line's interval is one second, set under the test marker.
+reset_state
+: > "$WORKDIR/review-hold"; rm -f "$WORKDIR/beat.rc" "$WORKDIR/beat.out" "$WORKDIR/beat.err"
+pre_payload "$REPO" "git push" > "$WORKDIR/beat.payload"
+( unset PR_REVIEW_PUSH_WAIT_SECONDS
+  HOOK_TESTS_RUNNING=1 PR_REVIEW_PUSH_BEAT_SECONDS=1 PR_REVIEW_DEADLINE_SECONDS=$((HANG_S * 2)) FAKE_CLAUDE_HOLD="$WORKDIR/review-hold" \
+    FAKE_CLAUDE_OUT='No issues found.' FAKE_SLEEP_WAITS=1 bash "$PUSH_GATE" < "$WORKDIR/beat.payload" > "$WORKDIR/beat.out" 2> "$WORKDIR/beat.err"
+  echo $? > "$WORKDIR/beat.rc.new"; mv "$WORKDIR/beat.rc.new" "$WORKDIR/beat.rc" ) &
+beat_gate=$!
+BEAT_LINE='^pr-review-push-gate\.sh: [0-9]+[ms0-9 ]* so far\. It is waiting for the lessons review of feat/sync at [0-9a-f]{7} to finish \(lib/pr-review\.sh check\)\. It answers no later than 10m 30s after it started\.$'
+if hang_wait '[ -s "$WORKDIR/beat.rc" ] || grep -q -E "$BEAT_LINE" "$WORKDIR/beat.err" 2>/dev/null'; then ok
+else bad "#4359 neither a line saying the gate is alive nor an answer came from a push waiting on its review"; fi
+if grep -q -E "$BEAT_LINE" "$WORKDIR/beat.err" 2>/dev/null && [ ! -e "$WORKDIR/beat.rc" ] && [ -e "$WORKDIR/review-hold" ]; then ok
+else bad "#4359 a push waiting on its review says how long it has run and what it waits for, while it waits (exit '$(cat "$WORKDIR/beat.rc" 2>/dev/null)', said: $(head -c 600 "$WORKDIR/beat.err" 2>/dev/null))"; fi
+rm -f "$WORKDIR/review-hold"
+wait "$beat_gate" 2>/dev/null
+check_eq "#4359 and goes through once the review finishes clean, with no second push" "0" "$(cat "$WORKDIR/beat.rc" 2>/dev/null)"
+check "#4359 saying the review found nothing" "0 findings" "$(cat "$WORKDIR/beat.out" "$WORKDIR/beat.err" 2>/dev/null)"
+check_eq "#4359 after one review" "1" "$(calls)"
 
 # 4c. a review that cannot run: refused, in its own words, never as findings and never allowed (L42).
 reset_state
@@ -469,7 +524,7 @@ check_eq "#4715 while the step was still held, not once it had given up at the h
 check "#4715 in its own words" "Refusing to push: pr-review-push-gate.sh stopped itself" "$out"
 check "#4715 naming what it was doing" "while it was waiting for the lessons review of" "$out"
 [[ "$out" =~ stopped\ itself\ [0-9]+s\ after\ it\ started ]] && ok || bad "#4715 and how long it had waited: ${out:0:600}"
-check "#4715 and the limit it stays inside" "the 150s Claude Code gives it" "$out"
+check "#4715 and the limit it stays inside" "the 650s Claude Code gives it" "$out"
 check "#4715 saying the review goes on" "goes on in the background, so push again in a while" "$out"
 check "#4715 with the override" "SKIP_PR_REVIEW=1" "$out"
 wait_final "$HEAD_SHA" || bad "#4715 the review that push started finished afterwards"
@@ -480,8 +535,9 @@ reset_state
 out="$(HOOK_TESTS_RUNNING=1 PR_REVIEW_PUSH_BUDGET_SECONDS=0 fire_push "git push")"; rc=$?
 check_eq "#4715 with its time for waits gone, a push whose review is still running is refused" "2" "$rc"
 check "#4715 saying the review it started has not finished" "started in the background" "$out"
-check "#4715 and that the gate's own time for waits ended the wait" "This push waited 0s for it and stopped there: pr-review-push-gate.sh gives its waits" "$out"
-check "#4715 and the limit that sets it" "the 150s Claude Code gives it" "$out"
+check "#4715 and that the gate's own time for waits ended the wait" "this push waited 0s for the lessons review and stopped there, because pr-review-push-gate.sh gives its waits" "$out"
+check "#4359 in the words for time that ran out" "Out of time, and not a finding:" "$out"
+check "#4715 and the limit that sets it" "the 650s Claude Code gives it" "$out"
 check_eq "#4715 having slept on nothing" "0" "$(sleeps)"
 wait_final "$HEAD_SHA" || bad "#4715 the review that push started finished afterwards"
 # Outside the hooks' tests the setting is not read.
@@ -505,6 +561,16 @@ case "$B_LIMIT:$B_STOP:$B_BUDGET" in
   *[!0-9:]*|:*|*::*|*:) bad "#4715 the push gate states its limit, its stop and the time it gives its waits as whole seconds (got '$B_LIMIT', '$B_STOP', '$B_BUDGET')" ;;
   *) [ "$B_BUDGET" -lt "$B_STOP" ] && [ "$B_STOP" -lt "$B_LIMIT" ] && ok \
        || bad "#4715 the time for waits ($B_BUDGET) ends before the stop ($B_STOP), and the stop before the registered limit ($B_LIMIT)" ;;
+esac
+# The ten minutes a push waits (claude-config#4359) fit inside the time the gate gives its waits,
+# and the stop leaves the 20 seconds before the registered limit that the gate's header gives the
+# time before its own clock starts, so Claude Code never ends the gate in the middle of a wait.
+B_WAIT="$(sed -n 's/^WAIT="\${PR_REVIEW_PUSH_WAIT_SECONDS:-\([0-9][0-9]*\)}"$/\1/p' "$PUSH_GATE")"
+check_eq "#4359 the longest a push waits for its review, when nothing sets it, is ten minutes" "600" "$B_WAIT"
+case "$B_WAIT:$B_LIMIT:$B_STOP:$B_BUDGET" in
+  *[!0-9:]*|:*|*::*|*:) bad "#4359 the push gate's wait and its three numbers are whole seconds (got '$B_WAIT', '$B_LIMIT', '$B_STOP', '$B_BUDGET')" ;;
+  *) [ "$B_WAIT" -le "$B_BUDGET" ] && [ $(( B_STOP + 20 )) -le "$B_LIMIT" ] && ok \
+       || bad "#4359 the wait ($B_WAIT) fits the time for waits ($B_BUDGET), and the stop ($B_STOP) is 20 seconds or more before the registered limit ($B_LIMIT)" ;;
 esac
 # The library that keeps the time, gone: a push is refused naming it, never run unbounded.
 NO_BUDGET="$WORKDIR/no-budget"; mkdir -p "$NO_BUDGET"

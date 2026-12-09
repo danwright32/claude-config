@@ -23,10 +23,19 @@
 #
 # THE WAIT. A review usually starts at COMMIT time (ai-review-on-pr.sh), so it is often done by the
 # push. When it is still running, or this gate had to start it, the push waits for it, polling,
-# for at most PR_REVIEW_PUSH_WAIT_SECONDS (100 by default, inside the hook's 150 s timeout so the
-# hook is never killed into allowing; L110, L743). Past that the push is refused with how long it
+# for at most PR_REVIEW_PUSH_WAIT_SECONDS (600 by default, inside the hook's 650 s timeout so the
+# hook is never killed into allowing; L110, L743), and goes through once it finishes clean. Past
+# that the push is refused as out of time, in words apart from a finding's, with how long it
 # waited and how long the review has run against its own deadline, and the review goes on in the
 # background for the next attempt. Never an unbounded wait.
+#
+# WHY TEN MINUTES (claude-config#4359). At 100 seconds a push that arrived before its own review
+# had finished was refused with nothing found and sent again through every gate: 39 such refusals
+# in one Mac's session records for the 7 days to 2026-12-03. Ten minutes is the ceiling Dan chose
+# on 2026-12-09, and it is the review's own deadline (PR_REVIEW_DEADLINE_SECONDS, 600), so a
+# review is nearly always finished or stopped by the time the wait ends. While the gate runs it
+# writes a line to its standard error every GB_BEAT_EVERY seconds saying how long it has run and
+# what it is waiting for (lib/gate-budget.sh).
 #
 # ITS OWN TIME (claude-config#4715). The wait above is counted from when it begins, and Claude
 # Code's limit from before this hook's shell exists, so what comes before the wait can carry the
@@ -42,7 +51,8 @@
 #   findings not yet read                                 refused with the findings and their read
 #                                                         key, until a push presents it as
 #                                                         PR_REVIEW_READ=<key> <the push command>
-#   still running when the wait ends                      refused, with the time waited
+#   still running when the wait ends                      refused as out of time and not a finding,
+#                                                         with the time waited
 #   could not run, failed, timed out, too large, ...      refused (L42), naming the restart command
 #                                                         and the one command override
 #   the gate's own time ran out                           refused, naming what it was doing, how
@@ -62,9 +72,10 @@
 #
 # Seams for the suite (L524): PR_REVIEW_PUSH_SLEEP (a command, default sleep),
 # PR_REVIEW_PUSH_CLOCK (a command printing epoch seconds, default date +%s),
-# PR_REVIEW_PUSH_POLL_SECONDS (3), PR_REVIEW_PUSH_WAIT_SECONDS (100). And two read only under the
+# PR_REVIEW_PUSH_POLL_SECONDS (3), PR_REVIEW_PUSH_WAIT_SECONDS (600). And three read only under the
 # hooks' test marker (lib/gate-budget.sh): PR_REVIEW_PUSH_BUDGET_SECONDS, a shorter time for
-# waits, and PR_REVIEW_PUSH_STOP_WHEN, a file whose presence brings the stop.
+# waits, PR_REVIEW_PUSH_STOP_WHEN, a file whose presence brings the stop, and
+# PR_REVIEW_PUSH_BEAT_SECONDS, the interval of the line that says the gate is alive.
 
 set -uo pipefail
 # Its own folder cut from its path in bash, never by dirname (claude-config#2081, #2130).
@@ -109,7 +120,7 @@ fi
 payload="$(ps_clean_payload "$payload")"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's
 # registered time limit, which is the number here (claude-config#3739).
-ps_both_readings "$payload" 150
+ps_both_readings "$payload" 650
 parsed="$(ps_parse_payload "$payload" segmented)" \
   || ps_unparsed_refuse "$payload" pr-review-push-gate.sh SKIP_PR_REVIEW "a push" '*push*'
 command="${parsed%%$'\x1f'*}"
@@ -125,11 +136,15 @@ ps_is_git_push "$command" || exit 0
 # The numbers, in seconds from this shell's start. The limit is the registration's, and the suite
 # holds the two equal. The stop leaves 20 of it for what runs before this shell's clock (Claude
 # Code's starts first) and for the stop itself. The waits end 10 before the stop, so the wait for
-# a review, cut there, has time to refuse in its own words.
+# a review, cut there, has time to refuse in its own words. The time for waits is the ten minutes
+# a push waits for its review and 20 more for what the gate does before that wait begins, so the
+# wait itself is what ends at ten minutes on a Mac that is not starved (claude-config#4359).
 GB_NAME=pr-review-push-gate.sh
-GB_LIMIT=150
-GB_STOP=130
-GB_BUDGET=120
+GB_LIMIT=650
+GB_STOP=630
+GB_BUDGET=620
+# How often the gate says, on its standard error, that it is still going (lib/gate-budget.sh).
+GB_BEAT_EVERY=30
 # The override, said to Dan as a systemMessage and to the session as context: a PreToolUse hook's
 # plain stdout on exit 0 goes to the debug log (hooks documentation), so the line printed plain
 # reached neither (#1906).
@@ -141,7 +156,7 @@ said_skipped() {
   hook_allow_notice "pr-review-push-gate: SKIP_PR_REVIEW=1 was set, so this push was NOT held for the lessons review. Tell Dan why it was skipped; never skip it silently." PreToolUse
 }
 if ! . "$HOOK_DIR/lib/gate-budget.sh" 2>/dev/null \
-  || ! declare -F gb_supervise gb_test_settings gb_left gb_phase gb_run_printed gb_refused >/dev/null; then
+  || ! declare -F gb_supervise gb_test_settings gb_left gb_phase gb_run_printed gb_refused gb_beat_start gb_beat_stop >/dev/null; then
   # The command is read by here, so the override is taken as it is with the library there: an
   # assignment in front of the push. Its words anywhere else in the command pass nothing.
   raw="$(ps_parse_payload "$payload" raw)" || raw=""
@@ -186,8 +201,8 @@ branch="$MT_PUSH_GATE_BRANCH"
 # The read key, only as an assignment in front of the PUSH itself (the merge gate's own reader).
 read_key="$(mt_presented_read_key "$raw" ps_is_git_push)"
 
-WAIT="${PR_REVIEW_PUSH_WAIT_SECONDS:-100}"
-case "$WAIT" in ''|*[!0-9]*) WAIT=100 ;; esac
+WAIT="${PR_REVIEW_PUSH_WAIT_SECONDS:-600}"
+case "$WAIT" in ''|*[!0-9]*) WAIT=600 ;; esac
 POLL="${PR_REVIEW_PUSH_POLL_SECONDS:-3}"
 # Zero however written is the default (lib/whole-number.sh, loaded by merge-target.sh, #1948).
 POLL="$(whole_above_zero "$POLL")" || POLL=3
@@ -236,14 +251,16 @@ while :; do
     3)
       now="$(now_s)"
       waited=$((now - t0))
+      # Time that ran out is said first and apart from a finding (claude-config#4359): a reader
+      # who takes this for findings goes looking for something to fix where nothing was read.
       if [ $((waited + POLL)) -gt "$WAIT" ]; then
-        refuse "$out This push waited ${waited}s for it, the longest a push waits (PR_REVIEW_PUSH_WAIT_SECONDS=$WAIT); the review goes on in the background, so push again in a while."
+        refuse "Out of time, and not a finding: this push waited ${waited}s for the lessons review, the longest a push waits for one (PR_REVIEW_PUSH_WAIT_SECONDS=$WAIT), and the review has not answered yet, so nothing has been found and nothing has been read. What the review said when last asked: $out The review goes on in the background, so push again in a while."
       fi
       # The wait is spent out of the time this gate gives its waits, counted on the shell's own
       # clock from its start: what came before the wait is part of what Claude Code's limit counts.
       gb_left
       if [ "$GB_LEFT" -lt "$POLL" ]; then
-        refuse "$out This push waited ${waited}s for it and stopped there: pr-review-push-gate.sh gives its waits ${GB_BUDGET}s from its own start, ${SECONDS}s of which have gone, and it answers inside the ${GB_LIMIT}s Claude Code gives it; the review goes on in the background, so push again in a while."
+        refuse "Out of time, and not a finding: this push waited ${waited}s for the lessons review and stopped there, because pr-review-push-gate.sh gives its waits ${GB_BUDGET}s from its own start, ${SECONDS}s of which have gone, and it answers inside the ${GB_LIMIT}s Claude Code gives it. The review has not answered yet, so nothing has been found and nothing has been read. What the review said when last asked: $out The review goes on in the background, so push again in a while."
       fi
       "$SLEEP" "$POLL"
       ;;

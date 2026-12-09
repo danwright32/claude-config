@@ -4388,12 +4388,18 @@ after the fact catch in one booking app session was this review, at about 5 minu
 `ai-review-on-pr.sh` starts the review of a branch's new head when a `git commit` succeeds there,
 so it has usually finished by the push, and `pr-review-push-gate.sh` asks `lib/pr-review.sh check
 --gate push` before any push of a branch other than the default one. A review still running is
-waited for, polling, for at most 100 seconds (`PR_REVIEW_PUSH_WAIT_SECONDS`, inside the hook's 150
-second timeout so a slow review can never time the hook out into allowing); past that the push is
-refused with how long it waited, and the review goes on for the next attempt. The gate also keeps
+waited for, polling, for at most 600 seconds (`PR_REVIEW_PUSH_WAIT_SECONDS`, inside the hook's 650
+second timeout so a slow review can never time the hook out into allowing), and the push goes
+through once the review finishes clean (#4359; ten minutes is the ceiling Dan chose on 2026-12-09,
+where the wait was 100 seconds and the push was refused and sent again). Past that the push is
+refused as out of time, in words that open "Out of time, and not a finding", with how long it
+waited, and the review goes on for the next attempt. While it runs the gate writes a line to its
+standard error every 30 seconds with the time gone and what it is waiting for; whether Claude
+Code's terminal shows a running hook's standard error as it is written has not been measured, so
+the registration's status message also names the ten minutes. The gate also keeps
 its own time, counted from its start (#4715, `lib/gate-budget.sh`, described under the review
-before pull request gate below): the wait is cut to what is left of 120 seconds, and the whole run
-is stopped at 130, inside the 150 its registration declares. So on a busy Mac the push is refused
+before pull request gate below): the wait is cut to what is left of 620 seconds, and the whole run
+is stopped at 630, inside the 650 its registration declares. So on a busy Mac the push is refused
 in the gate's words, naming what it was doing and how long it had run, where Claude Code's limit
 would refuse it with only `timed out; blocking because onFailure is "block"`, as it refused an
 opening at the other gate twice on 2026-12-08. Unread findings
@@ -6547,7 +6553,12 @@ cut to 7 to 14 seconds alone (6 to 8 of processor time, four readings at load av
 by classifying each file's names in one perl pass. The largest left is
 `test-slack-drafts-only-gate-runners.sh`, 85 to 89 seconds of processor time alone (three
 readings), run only when a push changes a suite, and the only scanner unfinished at the budget in
-a gate run at load average 99 to 265 the same evening
+a gate run at load average 99 to 265 the same evening. Since #4359 the budget is 600 seconds, the
+hard stop 620 and the registered limit 640 (Dan, 2026-12-09, who lifted #3662's rule that no
+budget or limit of this gate is raised, for this wait): a push whose scanners are still running
+waits for them and goes through once they finish clean, where it was refused at 140 seconds and
+sent again. At the budget it is refused in words that open "out of time, and not a finding". No
+run of the gate at the new budget has been timed
 
 </td></tr>
 <tr><td>
@@ -6566,8 +6577,9 @@ not measured: a model call of up to 90 seconds when the push changes source file
 </td><td>
 
 0.34 s on a branch whose lessons review has finished (median of nine, load average 12 to 14,
-2026-12-08, #4715); it waits for a review still running, at most 100 seconds and never past 120
-from its own start, and that review is usually finished by the push, having started at the commit
+2026-12-08, #4715); it waits for a review still running, at most 600 seconds and never past 620
+from its own start (#4359), and that review is usually finished by the push, having started at the
+commit
 
 </td></tr>
 <tr><td>

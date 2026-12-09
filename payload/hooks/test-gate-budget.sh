@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Suite for lib/gate-budget.sh (claude-config#4715): a run that answers is passed on as it
 # answered, a run still going at the stop is ended with everything it started and refused in the
-# gate's words, and the stop comes at the moment counted from the shell's own start.
+# gate's words, and the stop comes at the moment counted from the shell's own start. And a gate
+# that asks to says it is alive while its run goes on (claude-config#4359).
 #
 # The library is driven by a stand in for a gate, written below, whose run holds a child process
 # open on a file. Two cases reach the stop by the clock the library itself reads: one sets the
@@ -59,6 +60,7 @@ GB_NAME=stand-in-gate.sh
 GB_LIMIT="${D_LIMIT:-60}"
 GB_STOP="${D_STOP:-45}"
 GB_BUDGET="${D_BUDGET:-40}"
+GB_BEAT_EVERY="${D_BEAT:-0}"
 . "${BASH_SOURCE[0]%/*}/gate-budget.sh" || exit 9
 gb_test_settings STAND_IN
 hold() {
@@ -86,7 +88,7 @@ run() {
       gb_refused
       hold
       exit 2 ;;
-    numbers) gb_left; echo "budget=$GB_BUDGET left=$GB_LEFT when=$GB_STOP_WHEN"; exit 0 ;;
+    numbers) gb_left; echo "budget=$GB_BUDGET left=$GB_LEFT beat=$GB_BEAT_EVERY when=$GB_STOP_WHEN"; exit 0 ;;
   esac
   exit 7
 }
@@ -108,7 +110,7 @@ fresh(){ W="$WORK/w$1"; rm -rf "$W"; mkdir -p "$W"; : > "$W/hold"; : > "$W/keep"
 pid_of(){ cat "$W/$1.pid" 2>/dev/null; }
 gone(){ ! kill -0 "$1" 2>/dev/null; }
 left_behind(){ ls "$TMPDIR" 2>/dev/null | grep -c . ; }
-unset HOOK_TESTS_RUNNING STAND_IN_BUDGET_SECONDS STAND_IN_STOP_WHEN D_SECONDS D_STOP D_LIMIT D_BUDGET 2>/dev/null || true
+unset HOOK_TESTS_RUNNING STAND_IN_BUDGET_SECONDS STAND_IN_STOP_WHEN STAND_IN_BEAT_SECONDS D_SECONDS D_STOP D_LIMIT D_BUDGET D_BEAT 2>/dev/null || true
 
 # 1. A run that answers in time is passed on as it answered.
 fresh 1
@@ -222,6 +224,62 @@ check "the file included" "when=" "$out"
 check_not "the file included (its path)" "never" "$out"
 out="$(D_SECONDS=1000 D_MODE=numbers D_STOP=2000 D_LIMIT=3000 bash "$WORK/drive.sh" 2>&1)"
 check "a time for waits already gone leaves 0, never less" "left=0 " "$out"
+
+# 8. A gate that asks for it says it is alive while its run goes on (claude-config#4359): a line
+#    on the gate's own standard error, as the run goes and not when it ends, with the time gone
+#    since the shell started, what the run is doing and when the gate answers at the latest. The
+#    shell's clock is set 125 seconds on, so the time said is in minutes without a minute passing,
+#    and the suite waits on the line being there, never on a length of time (L290).
+BEAT_RE='^stand-in-gate\.sh: [0-9]+m( [0-9]+s)? so far\. It is holding a step that does not come back\. It answers no later than 16m 40s after it started\.$'
+fresh 9
+D_MODE=held D_SECONDS=125 D_STOP=1000 D_LIMIT=1200 D_BUDGET=900 D_BEAT=1 bash "$WORK/drive.sh" > "$W/out" 2> "$W/err" &
+gate=$!
+if hang_wait 'grep -q -E "$BEAT_RE" "$W/err" 2>/dev/null'; then ok
+else bad "#4359 a gate whose run is still going says so, with the time gone, the step and its latest answer (said: $(head -c 600 "$W/err" 2>/dev/null))"; fi
+if kill -0 "$gate" 2>/dev/null && [ -e "$W/hold" ]; then ok
+else bad "#4359 and says it while the run is still held, not once it has ended"; fi
+said_min="$(sed -n -E 's/^stand-in-gate\.sh: ([0-9]+)m.*/\1/p' "$W/err" 2>/dev/null | head -1)"
+if [ -n "$said_min" ] && [ "$said_min" -ge 2 ]; then ok
+else bad "#4359 the time said is counted from the shell's own start (said '${said_min:-nothing}' minutes, the shell's clock began at 125s)"; fi
+rm -f "$W/hold" "$W/keep"
+wait "$gate" 2>/dev/null; rc=$?
+check_eq "#4359 and the run's own answer is passed on once it comes" "0" "$rc"
+check "#4359 with what the run printed" "a line the run had printed" "$(cat "$W/err")"
+check_eq "#4359 and the folder its output went through is removed" "0" "$(left_behind)"
+# Read through a pipe, which returns only once nothing holds it: what says the gate is alive does
+# not outlive the gate (L235). The interval is one no quick run reaches, so nothing is added.
+fresh 10
+out="$(D_MODE=refuse D_BEAT=300 bash "$WORK/drive.sh" 2>&1)"; rc=$?
+check_eq "#4359 a gate that would say it is alive still passes a refusal on" "2" "$rc"
+check_eq "#4359 with nothing added to a run that answered before the first interval" "Refusing: the run's own refusal" "$out"
+# A gate killed outright cannot stop what it started, so the line's writer ends by itself.
+fresh 11
+D_MODE=held D_SECONDS=125 D_STOP=1000 D_LIMIT=1200 D_BUDGET=900 D_BEAT=1 bash "$WORK/drive.sh" > "$W/out" 2> "$W/err" &
+gate=$!
+hang_wait 'grep -q -E "$BEAT_RE" "$W/err" 2>/dev/null' || bad "#4359 the gate about to be killed said it was alive first"
+beat="$(pgrep -P "$gate" -f 'so far' 2>/dev/null | head -1)"
+kill -KILL "$gate" 2>/dev/null
+wait "$gate" 2>/dev/null
+if [ -n "$beat" ] && hang_wait 'gone "$beat"'; then ok
+else bad "#4359 what says a gate is alive ends by itself once the gate is killed (pid '${beat:-none found}')"; fi
+child="$(pid_of child)"
+rm -f "$W/hold" "$W/keep"
+[ -n "$child" ] && { hang_wait 'gone "$child"' || kill -KILL "$child" 2>/dev/null; }
+rm -rf "$TMPDIR"/gate-budget.* 2>/dev/null
+# The interval a suite may ask for is read only under the hooks' test marker. There it may be any
+# length, or 0 for no line at all, since the line decides nothing about a push; and it never makes
+# a gate speak that did not ask to.
+fresh 12
+out="$(HOOK_TESTS_RUNNING=1 STAND_IN_BEAT_SECONDS=1 D_BEAT=30 D_MODE=numbers bash "$WORK/drive.sh" 2>&1)"
+check "#4359 under the test marker a suite's interval is taken" " beat=1 " "$out"
+out="$(HOOK_TESTS_RUNNING=1 STAND_IN_BEAT_SECONDS=0 D_BEAT=30 D_MODE=numbers bash "$WORK/drive.sh" 2>&1)"
+check "#4359 and 0 there turns the line off" " beat=0 " "$out"
+out="$(HOOK_TESTS_RUNNING=1 STAND_IN_BEAT_SECONDS=soon D_BEAT=30 D_MODE=numbers bash "$WORK/drive.sh" 2>&1)"
+check "#4359 one that is no whole number is not taken" " beat=30 " "$out"
+out="$(STAND_IN_BEAT_SECONDS=1 D_BEAT=30 D_MODE=numbers bash "$WORK/drive.sh" 2>&1)"
+check "#4359 without the marker it is not read" " beat=30 " "$out"
+out="$(HOOK_TESTS_RUNNING=1 STAND_IN_BEAT_SECONDS=1 D_MODE=numbers bash "$WORK/drive.sh" 2>&1)"
+check "#4359 and a gate that set no interval is given none" " beat=0 " "$out"
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

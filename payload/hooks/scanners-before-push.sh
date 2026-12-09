@@ -165,7 +165,7 @@ HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 payload="$(ps_read_payload)"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's
 # registered time limit, which is the number here (claude-config#3739).
-ps_both_readings "$payload" 180
+ps_both_readings "$payload" 640
 parsed="$(ps_parse_payload "$payload" segmented)" \
   || ps_unparsed_refuse "$payload" scanners-before-push.sh SKIP_SCANNERS_CHECK "a push" '*push*'
 cmd="${parsed%%$'\x1f'*}"
@@ -175,9 +175,23 @@ cwd="${parsed#*$'\x1f'}"
 ps_is_git_push "$cmd" || exit 0
 ps_has_override "$cmd" SKIP_SCANNERS_CHECK && exit 0
 
-# THE GATE'S OWN BUDGET for the wait on its scanners (claude-config#1881); why it is what it is is
+# THE GATE'S OWN BUDGET for the wait on its scanners (claude-config#1881); why there is one is
 # written where the wait is, further down.
-_sc_budget_default=140
+#
+# TEN MINUTES (claude-config#4359). At 140 seconds a push whose scanners were still running was
+# refused with nothing found and sent again through every gate: 56 such refusals in one Mac's
+# session records for the 7 days to 2026-12-03, each after a median 2.5 minutes. So the push
+# waits, and goes through once they finish clean. Ten minutes is the ceiling Dan chose on
+# 2026-12-09, when he also lifted, for this wait, the rule of claude-config#3662 that no budget or
+# limit of this gate is raised; the registration's timeout rose with it, and the suite holds the
+# two apart. The wait is still a signal and never a poll, so a push whose scanners finish in two
+# seconds still waits two. While the gate runs it writes a line to its standard error every
+# GB_BEAT_EVERY seconds saying how long it has run and what it is waiting on (lib/gate-budget.sh,
+# started beside the hard stop below).
+#
+# WHAT THE LONGER WAIT COSTS. A scanner that fails beside one still running is said when the slow
+# one finishes or the budget ends, which was 140 seconds at most and is now ten minutes at most.
+_sc_budget_default=600
 _sc_budget="${SCANNERS_BUDGET_SECONDS:-$_sc_budget_default}"
 if _wn_got="$(whole_above_zero "$_sc_budget")"; then _sc_budget="$_wn_got"; else
   # Unreadable is the default, never zero (which would refuse every push) and never no budget
@@ -206,18 +220,19 @@ fi
 # process refuses in its own words, saying what the run was doing, and exits 2. The stop itself is
 # builtins only, so a machine too busy to start a process still gets the refusal out.
 #
-# WHERE IT STOPS. Claude Code's limit is 180 seconds (the registration), and its clock starts
+# WHERE IT STOPS. Claude Code's limit is 640 seconds (the registration; 180 until the budget became
+# ten minutes, claude-config#4359), and its clock starts
 # before it has even started this hook's shell (2.1.330: the timeout signal is made before the hook
 # input is prepared and the shell spawned), while this gate's clock starts at its first line. So
 # the stop is at the budget plus 20 seconds for the run to write its own refusal, and never past
-# 160: the 20 seconds left of Claude Code's 180 are for whatever happened before the clock started,
+# 620: the 20 seconds left of Claude Code's 640 are for whatever happened before the clock started,
 # which the stop measures and says (its clock started N seconds after its process did), and for the
 # stop itself: on 2026-11-20, at a load average of about 70, the suite's case for this returned in 4
 # seconds against a stop at 4, and in 7 with its start held 3, so the stop costs under a second. The
 # suite fails if the cap ever reaches the declared timeout.
 #
 # A push it could not finish scanning stays refused: the stop exits 2, and passes nothing on.
-_sc_stop_cap=160
+_sc_stop_cap=620
 _sc_stop_grace=20
 # A test may shorten the grace, never lengthen it, and only under the hooks' test marker
 # (claude-config#2231): ending sooner can only refuse a push that would have been scanned.
@@ -351,6 +366,12 @@ _sc_sup_says(){
   return 0
 }
 
+# Ends the line that says the gate is alive. Nothing to end where its library did not load.
+_sc_beat_stop(){
+  declare -F gb_beat_stop >/dev/null && gb_beat_stop
+  return 0
+}
+
 _sc_supervise(){
   local body timer rc self no_code=""
   _sc_sup_dir="$(mktemp -d "${TMPDIR:-/tmp}/scanners-gate.XXXXXXXX" 2>/dev/null)" || _sc_sup_dir=""
@@ -380,7 +401,7 @@ _sc_supervise(){
   trap '_sc_stopped=1' USR1
   # A polite stop of this process stops the run with it, and the timer, so nothing it started
   # outlives the hook (a timer left going would later signal a pid that may be another process).
-  trap '_sc_kill_run "$body"; kill -9 "$timer" 2>/dev/null; _sc_stop_keyless_runs; exit 2' TERM HUP INT
+  trap '_sc_kill_run "$body"; kill -9 "$timer" 2>/dev/null; _sc_beat_stop; _sc_stop_keyless_runs; exit 2' TERM HUP INT
   # The marker against a nested push is cleared for the run alone: this supervisor set it, and the
   # run must pass that check as the first and only gate, then set it again for what it starts.
   SCANNERS_GATE_RUNNING= _SC_SUPERVISED=1 _SC_T0="$_sc_t0" _SC_PHASE_FILE="$_sc_sup_dir/phase" _SC_WORK_PARENT="$_sc_sup_dir" \
@@ -421,6 +442,10 @@ _sc_supervise(){
     while (getppid() == $pid && kill("USR1", $pid)) { sleep 1 }' \
     "$(( _sc_t0 + _sc_stop_at ))" "$$" </dev/null >/dev/null 2>&1 &
   timer=$!
+  # Says the gate is alive while its run goes on, from the phase the run writes (claude-config#4359).
+  # It is no child either wait below names, so it holds neither, and it is ended once the stop's
+  # signal is ignored, further down.
+  declare -F gb_beat_start >/dev/null && gb_beat_start scanners-before-push.sh "$_sc_t0" "${GB_BEAT_EVERY:-0}" "$_sc_stop_at" "$_sc_sup_dir/phase"
   _sc_sup_says "waiting for its run to finish"
   # Standard error closed on each wait, because bash reports a job it reaps after a kill ("Killed:
   # 9", with this line's source) on its own standard error, which is this hook's refusal (#1881).
@@ -457,6 +482,7 @@ _sc_supervise(){
     kill -9 "$timer" 2>/dev/null; wait "$timer" 2>/dev/null
     trap '' USR1
   fi
+  _sc_beat_stop
   trap - TERM HUP INT
   # Stopped by the timer, and not merely finished at the same moment: refused in this gate's words.
   if [ -n "$_sc_stopped" ] && [ "$rc" -eq 137 ]; then
@@ -517,6 +543,18 @@ cd "$repo_dir" 2>/dev/null || hook_allow_notice "scanners-before-push: skipped. 
 # starts again from the top, reads the same payload, and comes back to this point as the run.
 _sc_phase_file=""
 if [ -z "${_SC_SUPERVISED:-}" ]; then
+  # The line that says a waiting gate is alive (claude-config#4359), every this many seconds. It
+  # decides nothing about a push, so without its library the push is scanned exactly the same and
+  # only the line is lost, which is said. SCANNERS_BEAT_SECONDS, read only under the hooks' test
+  # marker, is a suite's own interval.
+  GB_BEAT_EVERY=30
+  # shellcheck source=lib/gate-budget.sh
+  if . "$HOOK_DIR/lib/gate-budget.sh" 2>/dev/null && declare -F gb_beat_setting gb_beat_start gb_beat_stop >/dev/null; then
+    gb_beat_setting SCANNERS
+  else
+    GB_BEAT_EVERY=0
+    echo "scanners-before-push: $HOOK_DIR/lib/gate-budget.sh could not be loaded, so this gate will not say it is alive while it waits (claude-config#4359). The scan itself is unchanged." >&2
+  fi
   _sc_supervise
 else
   # The run under the supervisor: its clock is the supervisor's, so the time spent starting this
@@ -1571,8 +1609,8 @@ _sc_relaunch(){   # $1 = run index   $2 = the runs in flight at once
 #
 # So the gate stops ITSELF first, at a budget below the declared timeout, stops waiting, and refuses
 # the push saying its scanners have not finished. Those still running are left running in the
-# background (above, where runs are started) and counted by the next push of the same input. 140
-# seconds by default (150 until claude-config#3357); the suite fails if this default ever reaches
+# background (above, where runs are started) and counted by the next push of the same input. 600
+# seconds by default (see _sc_budget_default); the suite fails if this default ever reaches
 # the declared timeout. The registration also carries onFailure "block", so a gate that overruns
 # even its own budget is a blocked push, never a passed one; but Claude Code then says only "timed
 # out", which on 2026-11-20 is all four refused pushes said. So this budget bounds the WAIT, and the
@@ -1716,7 +1754,7 @@ _sc_wait_bounded 2>/dev/null
 #
 # The deadline is counted in ATTEMPTS, so an injected sleep (SCANNERS_SLEEP, for the tests) cannot
 # turn it into a spin (L524, L704). 90 seconds by default, a setting: the bound that matters is the
-# gate's own budget, 140 seconds (150 until #3357, see _sc_budget_default) (#1881), which the wait is spent out of and stops at, and a run
+# gate's own budget, 600 seconds (see _sc_budget_default) (#1881), which the wait is spent out of and stops at, and a run
 # of every scanner was measured at 15 to 18 seconds on 2026-09-21, so a wait of 90 plus a rerun fits
 # inside it on a quiet machine. On a busy one the budget, not this wait, decides, and a rerun it
 # cuts short is refused as out of time.
@@ -2152,7 +2190,10 @@ fi
 # success branch below, which would otherwise count the stopped runs among those that "passed".
 if [ -z "$failed" ] && [ -n "$unfinished" ]; then
   {
-    echo "PUSH BLOCKED: the whole tree scanners did not finish in ${_sc_budget} seconds, so this push was not scanned."
+    # Time that ran out is said first and apart from a finding (claude-config#4359): a reader who
+    # takes this for a failing scanner goes looking for something to fix where nothing failed.
+    echo "PUSH BLOCKED: out of time, and not a finding. The whole tree scanners did not finish in ${_sc_budget} seconds,"
+    echo "the longest this push waits for them, so this push was not scanned."
     echo ""
     _sc_unfinished_note
     echo ""

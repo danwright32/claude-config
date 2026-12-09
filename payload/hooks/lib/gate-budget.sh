@@ -43,14 +43,32 @@
 # returns. A gate with a trap of its own on one of those sets it inside the function it hands over.
 #
 # FOR A SUITE (L524), read only under the hooks' test marker, HOOK_TESTS_RUNNING=1, which no
-# session's call carries. Each can only end the gate's time sooner, which can only refuse:
+# session's call carries. The first two can only end the gate's time sooner, which can only
+# refuse, and the third changes nothing the gate decides:
 #   <PREFIX>_BUDGET_SECONDS   a shorter GB_BUDGET, 0 included, so a case about a wait cut short
 #                             does not wait a real budget out
 #   <PREFIX>_STOP_WHEN        a file: the stop comes as soon as it exists, so a case about a step
 #                             that does not come back stops on that step holding, not on this
 #                             Mac's speed (L290)
 #
-#   gb_test_settings <PREFIX>            reads the two settings above
+#   <PREFIX>_BEAT_SECONDS     the interval of the line below, any whole number, 0 for no line
+#
+# A GATE THAT WAITS SAYS IT IS ALIVE (claude-config#4359). A gate that may wait minutes sets
+# GB_BEAT_EVERY, a whole count of seconds, before it calls gb_supervise, and from then on a line
+# goes to the gate's own standard error every that many seconds for as long as its run goes on:
+# the time gone since the gate started, what the run is doing (the words of gb_phase) and the
+# latest the gate answers. It is written as the run goes, never kept for the end, by one process
+# beside the timer that holds nothing but the gate's standard error and ends by itself within a
+# second of the gate going, so it cannot hold that open after the gate (L235). It decides nothing:
+# a gate that sets no interval, or a Mac with no perl, gets no line and judges exactly the same.
+# gb_beat_start and gb_beat_stop are the same line for a gate that keeps its own stop.
+#
+#   gb_test_settings <PREFIX>            reads the three settings above
+#   gb_beat_setting <PREFIX>             reads the last of them alone, for a gate with a stop of its own
+#   gb_beat_start <name> <started> <every> <by> <phase file>
+#                                        starts the line: <started> in epoch seconds, <by> the
+#                                        latest the gate answers, in seconds from its start
+#   gb_beat_stop                         ends it
 #   gb_left                              sets GB_LEFT: seconds of GB_BUDGET not yet gone, 0 at least
 #   gb_phase <what the run is doing>     words that complete "while it was"; a builtin write
 #   gb_supervise <run> <at the stop>     see above. <at the stop> reads GB_SAID, GB_PHASE,
@@ -62,10 +80,61 @@
 
 GB_DIR=""; GB_STOP_WHEN=""; GB_LEFT=0
 GB_SAID=""; GB_PHASE=""; GB_WAITED=""; GB_NO_CODE=""
+GB_BEAT_EVERY="${GB_BEAT_EVERY:-0}"; GB_BEAT_PID=""
+
+# Only a gate that set an interval of its own is given a suite's: the setting never makes a gate
+# speak that did not ask to.
+gb_beat_setting() {   # $1 = the gate's prefix for its settings
+  local name="${1}_BEAT_SECONDS" value
+  case "${GB_BEAT_EVERY:-}" in ''|*[!0-9]*) GB_BEAT_EVERY=0 ;; esac
+  GB_BEAT_EVERY="$((10#$GB_BEAT_EVERY))"
+  [ "${HOOK_TESTS_RUNNING:-}" = 1 ] && [ "$GB_BEAT_EVERY" -gt 0 ] || return 0
+  value="${!name:-}"
+  case "$value" in ''|*[!0-9]*) ;; *) GB_BEAT_EVERY="$((10#$value))" ;; esac
+  return 0
+}
+
+# The parent it watches is the shell that calls this, which is the one whose standard error it
+# writes to. It looks four times a second, so it is gone within that of its gate going, and it
+# reads the clock each time, so a line is never late by more than that on a Mac that is busy.
+gb_beat_start() {   # $1 = the gate's name  $2 = when the gate started, epoch seconds  $3 = seconds between lines  $4 = the latest it answers, seconds from its start  $5 = the file its run writes what it is doing to
+  GB_BEAT_PID=""
+  case "${2:-}:${3:-}:${4:-}" in *[!0-9:]*|:*|*::*|*:) return 0 ;; esac
+  [ "$((10#$3))" -gt 0 ] || return 0
+  command -v perl >/dev/null 2>&1 || return 0
+  perl -e 'my ($pid, $t0, $every, $by, $phase, $name) = @ARGV;
+    sub dur { my $s = shift; $s = 0 if $s < 0; return $s . "s" if $s < 60;
+      my ($m, $r) = (int($s / 60), $s % 60); return $r ? $m . "m " . $r . "s" : $m . "m"; }
+    my $next = $t0 + $every;
+    while (getppid() == $pid) {
+      my $now = time;
+      if ($now >= $next) {
+        my $what = "";
+        if (open(my $f, "<", $phase)) { my $l = <$f>; close $f; if (defined $l) { chomp $l; $what = $l; } }
+        $what = "running" if $what eq "";
+        print STDERR $name . ": " . dur($now - $t0) . " so far. It is " . $what . ". It answers no later than " . dur($by) . " after it started.\n";
+        $next += $every while $next <= $now;
+      }
+      select(undef, undef, undef, 0.25);
+    }' "$$" "$((10#$2))" "$((10#$3))" "$((10#$4))" "${5:-}" "${1:-this gate}" </dev/null >/dev/null &
+  GB_BEAT_PID=$!
+  return 0
+}
+
+# KILL, which cannot be caught, and then waited for with standard error closed, since bash reports
+# a job it reaps after a kill on its own standard error, which is where a gate's refusal goes.
+gb_beat_stop() {
+  [ -n "$GB_BEAT_PID" ] || return 0
+  kill -KILL "$GB_BEAT_PID" 2>/dev/null
+  wait "$GB_BEAT_PID" 2>/dev/null
+  GB_BEAT_PID=""
+  return 0
+}
 
 gb_test_settings() {   # $1 = the gate's prefix for its settings
   local name value
   GB_STOP_WHEN=""
+  gb_beat_setting "$1"
   [ "${HOOK_TESTS_RUNNING:-}" = 1 ] || return 0
   name="${1}_BUDGET_SECONDS"; value="${!name:-}"
   case "$value" in
@@ -132,7 +201,7 @@ gb_supervise() {   # $1 = the function that is the rest of the gate  $2 = the fu
   set +m
   # A polite stop of this shell ends the run and the timer with it: a timer left going would
   # later signal a process id that may by then be another process's.
-  trap 'gb__end_run "$body"; kill -KILL "$timer" 2>/dev/null; exit 2' TERM HUP INT
+  trap 'gb__end_run "$body"; kill -KILL "$timer" 2>/dev/null; gb_beat_stop; exit 2' TERM HUP INT
   # The timer is given the moment to stop at, never a length, so started late on a busy Mac it
   # does not stop late. It goes on signalling once a second for as long as this shell is its
   # parent, and ends only when it is killed: a signal bash handles before the wait below has
@@ -145,6 +214,7 @@ gb_supervise() {   # $1 = the function that is the rest of the gate  $2 = the fu
     while (getppid() == $pid && kill("USR1", $pid)) { sleep 1 }' \
     "$end" "$$" "$GB_STOP_WHEN" </dev/null >/dev/null 2>&1 &
   timer=$!
+  gb_beat_start "$GB_NAME" "$(( end - GB_STOP ))" "$GB_BEAT_EVERY" "$GB_STOP" "$GB_DIR/phase"
   # Standard error is closed on each wait: bash reports a job it reaps after a kill on its own
   # standard error, which is where this gate's refusal goes.
   wait "$body" 2>/dev/null; rc=$?
@@ -160,6 +230,10 @@ gb_supervise() {   # $1 = the function that is the rest of the gate  $2 = the fu
     kill -KILL "$timer" 2>/dev/null; wait "$timer" 2>/dev/null
     trap '' USR1
   fi
+  # Ended only here, with the timer's signal ignored on both branches: a wait of its own between
+  # the run's end and the test above would be one more moment for that signal to arrive in, after
+  # the run's exit code had been read and before the branch was chosen.
+  gb_beat_stop
   trap - TERM HUP INT
   # At the stop, the run's own answer stands only where bash hands over an exit code that can be
   # one: 0 to 126, from a run that ended by itself in the same moment. 137 is the kill above.
