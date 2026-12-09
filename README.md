@@ -17070,9 +17070,13 @@ not read, or where the list of open pull requests cannot be read or may be cut s
 is to send it again with what it runs written out in plain words, and the pull request's number
 where it merges one. Such a command is held only where its words name a merge it could run
 (Dan, by picker on 2026-12-09: "1.3 Narrow to real merges (Recommended)"): the merge helper's
-file `merge-when-ready.sh`, or the word `merge` standing alone beside `gh` or `pr` standing
-alone. One whose only merge is inside a file's name (`for t in tests/test-merge-target.sh ...;
-do bash "$t"; done`) is not held and no list is asked for. A merge from a folder the mod could
+file, which mod-kit's `mergeHelper` is asked to name, or the word `merge` standing alone beside
+`gh` or `pr` standing alone. Its words are its own, the settings it is run with and the values
+the line itself sets (`H=<the helper>; bash "$H" 34` is held), never those of another command of
+the line: in `gh pr merge 34 && bash "$S"` the merge of pull request 34 is judged and the script
+is not held (#4784). One whose only merge is inside a file's name (`for t in
+tests/test-merge-target.sh ...; do bash "$t"; done`) is not held and no list is asked for. A
+merge from a folder the mod could
 not follow is looked for in each
 repository a bigger pick or an unread record is kept for: a pull request the command names is
 read and judged there, with a line saying which repository it was read in, and a command naming

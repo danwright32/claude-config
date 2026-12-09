@@ -570,7 +570,15 @@ export const onBranch = (branch: string, issues: number[] = [], over: Partial<Tr
   ...over,
 })
 
-type Asked = { command?: string; path?: string; words?: string[]; root?: string | null; remote?: string | null; link?: string }
+type Asked = { command?: string; path?: string; words?: string[]; root?: string | null; remote?: string | null; link?: string; assignments?: boolean }
+
+// mod-kit's own readings the world gives where a test sets none. The line a guard asks about before
+// taking the reader's word that a command sets no value, the merge helper's file, read as a run of
+// it wherever it is the program, and a command made only of assignments.
+const KNOWN_SETS = 'A=1; B=2 env true'
+const HELPER_RUN = /(?:^|\/)merge-when-ready\.sh$/
+const RUNS_HELPER = { sub: 'pr', act: 'merge', flags: [], positionals: [], unreadable: false }
+const setsOnly = (words: readonly string[]): boolean => words.length > 0 && words.every(w => /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(w))
 
 export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   const trees: Record<string, Tree> = {}
@@ -584,8 +592,13 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     unreadable: string[]
     // What mod-kit reads a command as writing, and as running, by the command's text.
     writes: Record<string, unknown>
+    // What mod-kit reads a command as running, by the command's text. A command that only sets a
+    // value is given only to a caller asking for them, as mod-kit gives it.
     pipeline: Record<string, unknown>
-    // What the merge helper reads a command as merging, by the command's words joined.
+    // A copy of mod-kit loaded before a caller could ask for the commands that only set a value: it gives none, and says nothing.
+    setsLeftOut?: boolean
+    // What the merge helper reads a command as merging, by the command's words joined. A word that
+    // is the helper's file, asked about alone, is read as a run of it where a test sets nothing.
     helper: Record<string, unknown>
     // A pull request as gh answers for it, by what it was asked for ('' for the current branch); a string is gh's failure.
     prs: Record<string, Record<string, unknown> | string>
@@ -847,7 +860,12 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
       }
       if (what === 'writes' && (input.command ?? '').startsWith(`${ASKS} `) && tctl.writes[input.command ?? ''] === undefined) return answer(ok(JSON.stringify(askedAnswer(input.command ?? ''))))
       if (what === 'writes') return answer(ok(JSON.stringify(tctl.writes[input.command ?? ''] ?? { files: [], changes: [], unnamed: [] })))
-      if (what === 'pipeline') return answer(ok(JSON.stringify(tctl.pipeline[input.command ?? ''] ?? [{ words: (input.command ?? '').split(' ') }])))
+      if (what === 'pipeline') {
+        const command = input.command ?? ''
+        const sets = input.assignments === true && tctl.setsLeftOut !== true
+        const read = (tctl.pipeline[command] ?? (command === KNOWN_SETS ? [{ words: ['A=1'] }, { words: ['true'], env: ['B=2'], behind: ['env'] }] : [{ words: command.split(' ') }])) as { words?: string[] }[]
+        return answer(ok(JSON.stringify(sets ? read : read.filter(c => !setsOnly(c.words ?? [])))))
+      }
       if (what === 'git') {
         if (words[0] !== 'git') return answer(ok('null'))
         const at = words[1] === '-C' ? 3 : 1
@@ -863,7 +881,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
         drawn.push(input as Record<string, unknown>)
         return answer(ok('null'))
       }
-      if (what === 'mergeHelper') return answer(ok(JSON.stringify(tctl.helper[((input as { words?: string[] }).words ?? []).join(' ')] ?? null)))
+      if (what === 'mergeHelper') return answer(ok(JSON.stringify(tctl.helper[words.join(' ')] ?? (words.length === 1 && HELPER_RUN.test(words[0] as string) ? RUNS_HELPER : null))))
       if (what === 'repo') return answer(ok(JSON.stringify({ github: /github\.com[:/](.+?)(\.git)?$/.exec(input.remote ?? '')?.[1] ?? null, name: 'app' })))
       if (what === 'linkRepo') {
         const [scheme, , host, owner, name] = (input.link ?? '').split('/')

@@ -11352,11 +11352,25 @@ gets, so a reason to hold added there holds on every route (3). What each case l
   request is a word the shell fills in (`gh pr merge "$PR"`). mod-kit gives the first reading
   to any command whose program or script the shell fills in, so one that reaches the hook for
   a file named `test-merge-target.sh` reads the same as one that runs `$G pr merge 34`. The
-  guard tells them apart by the command's own words (`namesMerge`), and holds only one that
-  names a merge it could run (5): the merge helper's file, `merge-when-ready.sh` as the last
-  part of a word, or `merge` standing as a word of its own beside `gh` or `pr` standing as
-  one. A word is what lies between spaces, quotes, `=` and the shell's own marks, a flag's
-  dashes left off, so `--merge` counts and `tests/test-merge-target.sh` does not. A command
+  guard tells them apart by words (`namesMerge`), and holds only one that names a merge it
+  could run (5): the merge helper's file, or `merge` standing as a word of its own beside `gh`
+  or `pr` standing as one. Which file is the helper's is mod-kit's to say and never the
+  guard's: each word is asked of `$.modkit.mergeHelper` alone, and a word it reads as a run of
+  the helper is that file (`tools/check-mod-shared-parts.sh` fails a mod that names the helper
+  itself). A word is what lies between spaces, quotes, `=` and the shell's own marks, a flag's
+  dashes left off, so `--merge` counts and `tests/test-merge-target.sh` does not. The words
+  read are those of the one command that cannot be read, as mod-kit's `pipeline` gives it,
+  and of what the shell may fill it in from: the settings it is run with (its `env`) and the
+  values the line itself sets, which are a command that only sets values (`H=<the helper>;
+  bash "$H" 34`, given by `pipeline` where `assignments` is asked for), one that declares
+  them (`export`, `declare`, `typeset`, `local`, `readonly`) and the list of a `for` loop.
+  Another command of the line lends it nothing (#4784): in `gh pr merge 34 && bash "$S"` the
+  merge is judged as the merge of pull request 34 and the script beside it names none. A
+  command that only sets values is never read as a merge itself, though mod-kit reads a value
+  ending in the helper's file as a run of it. A copy of mod-kit loaded before a caller could
+  ask for those commands leaves them out and says nothing, so the guard first asks about a
+  line whose reading it knows (`A=1; B=2 env true`), and with such a copy reads the whole
+  line's words, as it did before #4784. A command
   that names none is passed as any other command is, with no lookup, and where the guard
   keeps a job or a record that does not read it writes a `merge-placed` event of outcome
   `unnamed`. For one that names a merge, no lookup can say which pull request it merges, or
@@ -11418,13 +11432,18 @@ Decided here, each for a reason:
 - **A hold for an unreadable command falls only on one that names a merge** (Dan's pick of
   2026-12-09, quoted beside the rule above). As first built it fell on any unreadable command
   holding the word merge, a test loop over `tests/test-merge-target.sh` among them. A hold can
-  still fall on a command that names a merge and runs none (`echo "gh pr merge 34"` beside a
-  script named by a variable), and costs a rewrite of the command in plain words. Three things
+  still fall on a command that names a merge and runs none (`bash "$S" pr merge`, a script
+  named by a variable and handed those words, or `NOTE="gh pr merge"; bash "$S"`), and costs
+  a rewrite of the command in plain words. A value handed to the command that cannot be read
+  by anything but a setting, a declaration or a `for` list of the same line (`read H`, a
+  variable from the session's environment, a file it sources) is not seen, so such a line
+  passes. Three things
   are passed that were held as first built, each as it was before #4638: a command whose word
   merge the shell fills in from outside the command, one whose only merge is git's own, and
   one that asks GitHub's API to merge through a program the shell fills in. The guard reads
   no merge through `gh api` in a command it can read either (`mergeOf`).
-- **The words that name a merge are the guard's own, not the merge gates'.** The gates' shared
+- **The words that name a merge are the guard's own, not the merge gates'**, but for the
+  helper's file, which mod-kit names (above). The gates' shared
   readers (`payload/hooks/lib/merge-target.sh` and `merge-selector.py`) are bash and python
   that a hook sources, with no way to be asked this question by a mod: run by itself,
   `merge-target.sh` answers only where a checkout is. Their first test of a command is the
