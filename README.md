@@ -15566,7 +15566,9 @@ on the queue's issues (#836): each `question` a worker noted overnight with its 
 and text, still unanswered and its issue still open, one at a time in Claude Code's own dialog, a
 question more issues wait on first, then the issue with fewest questions left, then the more urgent
 issue, each with its answers to pick (#1771: the `options` the worker noted, which the overnight
-rules show and `sleep_note` refuses fewer than two of; the ones an Open questions item names at its
+rules show and `sleep_note` refuses fewer than two of, its recommended answer first and labeled
+"(Recommended)" with its reason, a noted question with no answers or no question left for the
+morning saying what it lacks rather than asked (#4734); the ones an Open questions item names at its
 end as `(choices: A / B)`, read by mod-kit's shared reader, which checks the item off by its words
 alone; or Yes and No for a yes or no question), then "Skip this one" and "Go to sleep, no more
 questions", the last question leaving skip off when it has answers, and a question with three
@@ -17494,9 +17496,16 @@ it starts it may ask you a few questions, one at a time:
   first. Each answer is posted on its issue as your dated decision.
 
 An issue's question offers its answers to pick from (claude-config#1771): the ones the overnight
-session gave (`sleep_note` refuses a question with fewer than two), the ones an Open questions item
-names at its end as `(choices: Keep it / Drop it)`, or Yes and No for a yes or no question; with
-none of those you type the answer. Every question also has "Go to sleep, no more questions", which
+session gave, the ones an Open questions item names at its end as `(choices: Keep it / Drop it)`,
+or Yes and No for a yes or no question. An overnight session's question must ask you to choose,
+with a question mark ending it or one of its sentences, and give at least two answers that each say
+what picking it does, one of them recommended with a one line reason, or say the choice is only
+your preference; `sleep_note` refuses one that does not (claude-config#4734). The recommended
+answer is listed first, labeled "(Recommended)", with its reason under the question; a question
+with none says why in a "No recommendation:" line. An Open questions item is asked as it is
+written, its "(Recommended)" choice first where it marks one, and with no choices you type the
+answer. A question noted on an earlier night with no answers or no question is not asked; it is
+left for the morning saying what it lacks. Every question also has "Go to sleep, no more questions", which
 asks nothing more, and an issue's question has "Skip this one", which goes on to the next; the last
 question leaves skip off when it has answers, since nothing follows it. The questions share one 10
 minute wait (a chosen

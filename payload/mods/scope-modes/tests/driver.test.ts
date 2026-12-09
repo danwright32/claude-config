@@ -5,6 +5,7 @@ import {
   type ClaimReading, type DriverReading, type DriverRecord, type StopInput,
 } from '../hooks/driver.ts'
 import { parkedWith, parkedWithUnsaved } from '../hooks/driver.ts'
+import { questionFaults } from '../hooks/bedtime.ts'
 
 // The overnight driver's decisions (#844), on recorded state only. Every limit is read from LIMITS,
 // never written here as a literal at its edge (L401), so moving one moves its tests with it.
@@ -68,14 +69,27 @@ describe('the block', () => {
     expect(RULES).toMatch(/never from what you say/)
   })
   test('a question for Dan is noted with its repository, issue and text, the fields the before bed questions read (#836)', () => {
-    expect(RULES).toContain('a question about an issue (kind question, with repo as owner/name, issue as its number, text, and options')
+    expect(RULES).toContain('a question about an issue (kind question, with repo as owner/name, issue as its number, text as the question itself')
     expect(RULES).toMatch(/asked before bed next time/)
   })
   test('a question is noted with the answer choices Dan picks from, shown by an example that carries them (#1771)', () => {
-    expect(RULES).toContain('options as two or three answers Dan can pick, likeliest first (Yes and No for a yes or no question)')
+    expect(RULES).toContain('options as two or three answers Dan can pick that each say what picking it does')
     const example = /sleep_note '(\{"kind":"question"[^']*\})'/.exec(RULES)?.[1] ?? ''
     const note = JSON.parse(example.replace('<its number>', '12')) as { options?: unknown }
     expect(Array.isArray(note.options) && note.options.length).toBe(2)
+  })
+  test('a question is noted with the answer recommended and why, or as his preference, and its example filled in is one the picker asks (#4734)', () => {
+    expect(RULES).toContain('recommended as the one you think best, word for word, and reason as one line of why')
+    expect(RULES).toContain("where the choice is only Dan's preference, preference as true in place of recommended and reason")
+    expect(RULES).toContain('information that asks nothing is a finding, never a question')
+    const example = /sleep_note '(\{"kind":"question"[^']*\})'/.exec(RULES)?.[1] ?? ''
+    const filled = example
+      .replace('<its number>', '12')
+      .replace('<the question>', 'Which copy goes on the card?')
+      .replaceAll('<the answer you recommend>', 'Keep the short copy')
+      .replace('<another answer>', 'Use the long copy')
+      .replace('<why, in one line>', 'It fits on one line.')
+    expect(questionFaults(JSON.parse(filled) as Record<string, unknown>)).toEqual([])
   })
   test('a proposed issue and lesson are noted with the fields the morning pickers read (#837)', () => {
     expect(RULES).toContain('a proposed issue (kind issue, with repo as owner/name, title, priority as p0 to p4, labels as a list, milestone, and text)')
