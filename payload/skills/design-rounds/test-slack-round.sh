@@ -212,6 +212,13 @@ out="$(run "$TMP/unasked/spec.json" "$TMP/unasked/postcard.html")"; rc=$?
 check_eq "an unknown kind is still refused" "2" "$rc"
 check "and the refusal now lists slack among the kinds" "email, document, new-product, slack" "$out"
 
+# A copy of the tool whose Slack drawing is missing refuses a Slack round and names the file.
+cp -R "$DIR" "$TMP/nodrawing"
+rm -f "$TMP/nodrawing/screens/slack.css"
+out="$(python3 "$TMP/nodrawing/make-switcher.py" "$R/spec.json" "$TMP/nodrawing-out.html" 2>&1)"; rc=$?
+check_eq "a Slack round whose drawing is missing is refused" "2" "$rc"
+check "and the refusal names the drawing's files" "screens/slack.css" "$out"
+
 # --- 4. the committed example is what the tool produces today ---
 
 EX="$DIR/example-slack"

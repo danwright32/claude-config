@@ -35,11 +35,11 @@ mode) names each page in "chromes", with a "name", and each frame names the one 
 the same way (claude-config#1536), and several_chromes and chrome_names refuse both alike.
 
 A screen that has no product page around it (claude-config#1393) is drawn by no_page(<kind>) instead:
-an email, a document or a new product, the three kinds Dan allowed by name on 2026-10-20, each frame
-then the round's drawing alone at its own size, with no margin around it. Any other kind is refused.
-A message code posts to Slack is the fourth (claude-config#3971), and the one kind that ships its own
-drawing: screens/slack.js and slack.css go ahead of the round's builder in each frame, as a shared
-screen's do, and slack_sender tells the drawing who the project's own CLAUDE.md says posts.
+an email, a document, a new product or a message code posts to Slack, each frame then the round's
+drawing alone at its own size, with no margin around it. Any other kind is refused. The Slack message
+(claude-config#3971) is the one kind that ships its own drawing: screens/slack.js and slack.css go
+ahead of the round's builder in each frame, as a shared screen's do, a round is refused when either
+is missing, and slack_sender tells the drawing who the project's own CLAUDE.md says posts.
 
 A Claude Code mod's design is drawn in the shared terminal of screens/, which is itself the mod's chrome
 (claude-config#1413): shared_screen(<name>) gives it, and each frame is the terminal window alone, the
@@ -69,7 +69,7 @@ sys.path.insert(0, os.path.join(HERE, "score"))
 import headless_chrome  # noqa: E402
 import pngio  # noqa: E402
 import slack_app  # noqa: E402
-from design_file import NO_PAGE_KINDS, SCREEN_KINDS, no_page_kinds  # noqa: E402
+from design_file import DRAWN_KINDS, NO_PAGE_KINDS, SCREEN_KINDS, no_page_kinds  # noqa: E402
 
 ID = re.compile(r"^#([A-Za-z][\w-]*)$")
 
@@ -189,7 +189,13 @@ def load_screen(asked, builder, builder_name):
 
     # A kind with no product page around it has no shared screen, except one that ships its own
     # drawing (the Slack message, claude-config#3971), which is read like any other.
-    if not asked or (asked in NO_PAGE_KINDS and asked not in screens):
+    if not asked:
+        return "", ""
+    if asked in NO_PAGE_KINDS and asked not in screens:
+        if asked in DRAWN_KINDS:
+            raise ChromeError("the %s kind is drawn by screens/%s.js and screens/%s.css beside this script, "
+                              "and they are not both there, so the round cannot be drawn. Run claude-sync "
+                              "pull to put the design-rounds skill back whole." % (asked, asked, asked))
         return "", ""
     script = _read_screen_file(os.path.join(SCREENS_DIR, asked + ".js"), "screen script")
     styles = _read_screen_file(os.path.join(SCREENS_DIR, asked + ".css"), "screen stylesheet")

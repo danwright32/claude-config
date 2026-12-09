@@ -33,6 +33,9 @@ NO_PAGE_KINDS = {
     "slack": "A Slack message, with no product page around it",
 }
 
+# The no page kinds drawn by a screen of their own in screens/, which must be there to draw them.
+DRAWN_KINDS = ("slack",)
+
 
 def no_page_kinds():
     """The allowed kinds as one readable list, for every refusal to name."""
