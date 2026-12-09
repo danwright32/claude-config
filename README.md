@@ -7493,6 +7493,21 @@ call is now told the rest is read separately and to judge only what it was shown
 be told not to call untested anything whose test might be past the cut, which invited a pass over
 tests nobody read.
 
+Every reading is shown the code again, and until #4555 that code was cut at half a reading
+(30,000 bytes, a setting) whenever the test changes were large too. A change past the cut was in
+front of no reading at all, so no reading held it beside its test, in whichever part the test
+sat, and it was refused as untested with a refusal saying every byte of the tests had been read.
+Now code of up to three quarters of a reading (45,000 bytes, a setting, not measured) is shown
+whole in the first reading and in every further one, and the test changes are given what is left,
+a quarter of a reading or more, so their parts are smaller and there can be up to twice as many.
+Code larger than that is cut as before, at half a reading when the tests are large too, because
+showing more of it would leave too little of each reading for tests to stay inside the cap of 40.
+A refusal of such a push names the source files cut partway or not shown at all (the first 12,
+then a count) and says that for a change in one of them it is not a finding that the test is
+missing, since no reading held that change beside a test. It is still a refusal. Reading the code
+in parts too, each beside every part of the tests, was not built: it multiplies the readings a
+large push needs past the cap.
+
 The first call keeps to the same 110 (#2249). It used to be given its full 90 seconds however long
 reading the push had taken, and on a push carrying a 1.6 MB generated line the failure handling scan
 alone took 99 seconds (measured 2026-11-04), so the call ran past 120, the hook was killed, and the push was refused with
@@ -7720,6 +7735,35 @@ no merge base, or git failing to list or show those tests), the push is judged o
 before, and a refusal says the earlier tests were not counted and why. Because earlier tests are
 read with every push of the branch, a could not judge refusal that holds them says a smaller push
 will not make them fit.
+
+The test gate does not judge again a commit it passed on an earlier push of the same branch
+(#4555). A push is read from where the checked out commit leaves its upstream, and a branch cut
+with `git worktree add -b <name> origin/main` has origin/main as its upstream, so every push of it
+judged the whole branch again: in the ledger on 2026-12-09 one branch was passed ten times running,
+250 to 360 KB sent to the judge in 4 to 6 readings each time, and on 2026-12-06 a comment only commit
+that had gone through the gate on two earlier pushes was called untested on a third. The ledger
+below holds no branch and no start of a judged range, so the gate keeps a second record for this,
+`~/.claude/state/push-gates/passed-pushes.tsv`, this Mac's own and never synced. Its first lines say
+what it holds: one line for each push the gate passed by its own verdict (`pass`, `nosource` or
+`docsonly`; never an override, a fail open or an empty push), with the branch, the tree and
+parents of the commit the push ended at, and where the judged range started. A later push of the
+same branch that still holds that commit is judged from it on, and a head already passed, sent
+again, is let through as `empty` with no judge call. The ledger line of such a push says where its
+range started, and so does a refusal.
+
+A pass is of a push's commits together, since one commit's test can be in another, so it is
+recorded for the commit the push ended at and never for each commit apart: a branch rewritten to
+drop the commit that carried the tests no longer holds the recorded commit and is judged whole.
+The key is the commit's tree and parents, which is what was judged, so an amended or rebased
+commit is judged afresh, and the branch name alone matches nothing. A command that commits
+before it pushes is recorded by the tree its commit will make and the commit it stands on. A line
+is believed for 30 days (a setting, not measured) and dropped at the next write after that.
+Everything else judges again, as before: no record, a file or a line that cannot be read, another
+branch, a detached HEAD, a pass made on the other Mac, a recorded range that started after where
+this one starts, or a range of more than 500 commits. A record that could not be written is said
+in one line on the push it follows, which is still allowed. Deleting the file costs only the
+judging it saved. A commit let through by an override is not recorded, so the next push of the
+branch judges it again.
 
 Every push either gate reaches is recorded, overrides included (#1075), one line each in
 `~/.claude/state/push-gates/push-gates.tsv`: never synced, never swept, so it outlives temp

@@ -22,7 +22,10 @@
 #      step 3 or here.
 #      Test changes too large for one call are read in further calls, PARTS_AT_ONCE at a time and
 #      at most 1 + TEST_PARTS_MAX (41) in all, so no refusal rests on a test the model was not
-#      shown (#1998, #2153, step 6 below).
+#      shown (#1998, #2153, step 6 below). Every call is shown the code whole when it is no larger
+#      than CODE_WHOLE_MAX, and a refusal over larger code names the files that were cut (#4555).
+#      A commit this gate passed on an earlier push of the same branch is not judged again: the
+#      range starts after it, from the record lib/push-changes.sh keeps (#4555, step 3 below).
 #
 # Override: SKIP_TEST_CHECK=1 git push ...   (docs/config/copy-only, or a
 # refactor already covered by existing tests; state why).
@@ -50,6 +53,12 @@
 JUDGE_MODEL="sonnet"
 JUDGE_TIMEOUT=90       # seconds for the model call
 DIFF_BUDGET=60000      # max bytes of diff sent to the model in one call
+# Code of up to this many bytes is shown whole in every call, the tests taking what is left of the
+# budget (claude-config#4555). Three quarters of the budget is a setting, not measured: past it
+# the tests' parts would be under a quarter of a call each and a large push would need more
+# readings than TEST_PARTS_MAX allows.
+CODE_WHOLE_MAX=$(( DIFF_BUDGET * 3 / 4 ))
+CODE_CUT_SHOWN=12      # source files a refusal names as cut before it counts the rest (a setting, not measured)
 # Test changes past the first call's cut go to further calls (claude-config#1998), each within
 # DIFF_BUDGET. At most this many, so a push's judge cost is bounded at 1 + TEST_PARTS_MAX calls.
 # It was 3 until claude-config#2153, when a 436 KB batch needed 15 and its tested changes were
@@ -120,10 +129,19 @@ fail_open() {   # $1 = why  $2 = judged, when a judge was called
 # A pass by a judge that read the commit subjects with no note (PC_NOTE_OFF, set where the judge's
 # input is built) speaks when the missing note is a fault. A list too long to show is a property of
 # the push, and is on the record's line only (pc_record).
+#
+# A push the gate passed by its own verdict is also written to the record of passed pushes, which
+# the next push of the branch starts after (claude-config#4555); the library decides which outcomes
+# those are. A line that could not be written costs only a second judging, so it is said and the
+# push still runs. A library beside this gate that is older than it has no such record to write.
 allow() {   # $1 = outcome  $2 = detail  $3 = judged
+  local passed_written=1
+  if declare -F pc_passed_record >/dev/null 2>&1; then pc_passed_record "$1" || passed_written=0; fi
   if pc_record "$1" "${2:-}" "${3:-}"; then
     [ "$1" = pass ] && [ -n "${PC_NOTE_OFF:-}" ] && [ "${PC_NOTE_FAULT:-0}" -eq 1 ] \
       && hook_allow_notice "TEST GATE judged this push with no note on how to read its commit subjects ($PC_NOTE_OFF). The judge passed it, so the push is allowed."
+    [ "$passed_written" -eq 1 ] \
+      || hook_allow_notice "TEST GATE allowed this push ($1), but could not write its record of passed pushes to $(pc_passed_path), so the next push of this branch is judged in full."
     exit 0
   fi
   hook_allow_notice "TEST GATE allowed this push ($1), but its record could not be written to $(pc_ledger_path)."
@@ -269,7 +287,11 @@ cd "$repo_dir" 2>/dev/null || exit 0
 # "stacked": a branch cut from another open branch is judged from that branch's head, when that is
 # established and this gate judged the base's own push (lib/push-changes.sh, pc__stacked_start;
 # claude-config#3444). Otherwise the range starts where it always did.
-pc_resolve "$cmd" stacked
+# "passed": the range starts after the last commit of it this gate passed on an earlier push of
+# the same branch, from the gate's record of passed pushes (lib/push-changes.sh, pc__passed_start;
+# claude-config#4555). A head already passed, sent again, then carries nothing and is let through
+# as empty. Every doubt about the record leaves the range where it was.
+pc_resolve "$cmd" stacked passed
 resolved=$?
 # An override is recorded with the tree it lets through, read after the resolve because a command
 # that commits first delivers a tree no commit holds yet, so it can be matched to a refusal of it.
@@ -316,6 +338,15 @@ stacked_note() {
   [ -n "${PC_STACKED:-}" ] || return 0
   echo "Note: this branch is stacked on $PC_STACKED, so the gate judged only what it"
   echo "adds to that branch's head; that branch's own changes were judged at its own push."
+  echo ""
+}
+
+# When the range starts after a commit this gate passed on an earlier push of the branch
+# (claude-config#4555), a refusal says so: the changes it names are all in the commits after it.
+passed_note() {
+  [ -n "${PC_PASSED:-}" ] || return 0
+  echo "Note: the commits of this branch up to ${PC_PASSED:0:9} were passed on an earlier push of it,"
+  echo "so the gate judged only the commits after that one."
   echo ""
 }
 
@@ -648,7 +679,7 @@ PUSH BLOCKED: this push changes source code but adds or modifies no tests.
 Source files in this push:
 ${source_list}$( [ -n "$BRANCH_BASE" ] && printf '%s\n' "No earlier push of this branch changed a test either, since it left $BRANCH_DEF.")
 Add a test for each distinct change, then push again.
-$(widened_note; merge_note; stacked_note; branch_note; modkit_note; docs_note)
+$(widened_note; merge_note; stacked_note; passed_note; branch_note; modkit_note; docs_note)
 OVERRIDE: if a test genuinely does not apply (docs / config / copy only,
 or a refactor already covered by existing tests), or the gate missed a
 test that IS in this push (false positive), re-run with:
@@ -695,33 +726,66 @@ diff_code="$(pc_diff . "${TEST_EXCLUDES[@]}" ${MODKIT_EXCLUDES[@]+"${MODKIT_EXCL
 
 # THE BUDGET, test changes first (claude-config#723). They are what this gate judges, so they get
 # what they need, and the rest of the diff gets what is left, down to half the budget: when both
-# are larger than it, each gets half. They used to be cut at half the budget whatever their size,
+# are larger than it and the code is past CODE_WHOLE_MAX, each gets half (the paragraph under this
+# one says what code up to that size gets). They used to be cut at half the budget whatever their size,
 # and then labelled as shown "in full", so a test past the cut was invisible to a reviewer told it
 # was looking at all of them, which called its change untested and refused the push (L11).
 # ${#var} is bytes under the C locale these hooks run in.
+#
+# Since the test changes past their share are read in further calls (#1998), the code is what a
+# cut hides: every further call is shown the code the first call saw and no more, so a change past
+# the code's cut was in front of no reading, its test was never read beside it, and it was refused
+# as untested (claude-config#4555). So the tests keep half the budget only when the code could not
+# be shown whole anyway: code of up to CODE_WHOLE_MAX is shown whole in every call, and the tests
+# get what is left, a quarter of the budget or more, in more and smaller parts. Larger code is cut
+# as before, and a refusal then names the source files no reading was shown in full (code_cut).
 t_len=${#diff_tests}; c_len=${#diff_code}
 if [ $(( t_len + c_len )) -le "$DIFF_BUDGET" ]; then
   t_budget=$t_len
 else
   t_budget=$(( DIFF_BUDGET - c_len ))
-  [ "$t_budget" -lt $(( DIFF_BUDGET / 2 )) ] && t_budget=$(( DIFF_BUDGET / 2 ))
+  [ "$c_len" -gt "$CODE_WHOLE_MAX" ] && [ "$t_budget" -lt $(( DIFF_BUDGET / 2 )) ] && t_budget=$(( DIFF_BUDGET / 2 ))
   [ "$t_budget" -gt "$t_len" ] && t_budget=$t_len
 fi
 c_budget=$(( DIFF_BUDGET - t_budget ))
 test_diff="$(printf '%s' "$diff_tests" | head -c "$t_budget")"
 code_diff="$(printf '%s' "$diff_code" | head -c "$c_budget")"
 
-# Which test files the cut reaches: the one it lands in and every one after it, read from the
-# `diff --git` headers by byte offset, so a cut is reported by NAME (L11).
-tests_cut=""
-if [ "$t_len" -gt "$t_budget" ]; then
-  tests_cut="$(printf '%s' "$diff_tests" | LC_ALL=C awk -v cut="$t_budget" '
+# Which files a cut reaches: the one it lands in and every one after it, read from the
+# `diff --git` headers by byte offset, so a cut is reported by NAME (L11). One a line.
+files_past_cut() {   # $1 = the cut's byte offset; the diff on stdin
+  LC_ALL=C awk -v cut="$1" '
     /^diff --git / { if (name != "" && end > cut) print name; name = $NF; sub(/^b\//, "", name) }
     { end += length($0) + 1 }
-    END { if (name != "" && end > cut) print name }' | sort -u | tr '\n' ' ')"
+    END { if (name != "" && end > cut) print name }' | sort -u
+}
+tests_cut=""
+if [ "$t_len" -gt "$t_budget" ]; then
+  tests_cut="$(printf '%s' "$diff_tests" | files_past_cut "$t_budget" | tr '\n' ' ')"
   tests_cut="${tests_cut% }"
   [ -n "$tests_cut" ] || tests_cut="(a test file past the cut)"
 fi
+# The source files the code's cut reaches, for a refusal to name: the first CODE_CUT_SHOWN of them
+# and a count of the rest, since a large push can cut a hundred files.
+code_cut=""
+if [ "$c_len" -gt "$c_budget" ]; then
+  code_cut="$(printf '%s' "$diff_code" | files_past_cut "$c_budget" | awk -v max="$CODE_CUT_SHOWN" '
+    NR <= max { out = out (NR > 1 ? " " : "") $0 }
+    END { if (NR > max) out = out " and " (NR - max) " more"; print out }')"
+  [ -n "$code_cut" ] || code_cut="(a source file past the cut)"
+fi
+# Said in a refusal for a missing test when part of the code was in front of no reading: for a
+# change in that part the refusal is not a finding, and the person refused has to be able to tell
+# which files that is (L11). It stays a refusal: code nobody read beside a test is not passed.
+code_cut_note() {
+  [ -n "$code_cut" ] || return 0
+  echo "Note: the code this push changes is $c_len bytes, more than a reading holds beside the"
+  echo "tests, so every reading was shown its first $c_budget bytes and the rest was shown to no reading."
+  echo "Cut partway or not shown at all: $code_cut."
+  echo "For a change in one of those files this is not a finding that its test is missing:"
+  echo "no reading held that change beside a test."
+  echo ""
+}
 if [ -z "$tests_cut" ]; then
   t_label="TEST FILE CHANGES (new OR modified existing tests in this push, every one of them shown whole):"
 else
@@ -1134,7 +1198,9 @@ first_t=$JUDGE_TIMEOUT; [ "$first_left" -lt "$first_t" ] && first_t=$first_left
 # leaves its base up to that commit, whatever commits the push command names, and a branch whose in
 # between commits are red cannot be pushed one at a time past the whole repository scanners anyway.
 range_note() {
-  printf 'The gate reads every commit the checked out commit adds to %s, whichever commits\nthe push command names, so pushing one commit at a time does not make it read less.\n' "${PC_BASE:-its base}"
+  local after=""
+  [ -n "${PC_PASSED:-}" ] && after=" after those it passed on an earlier push"
+  printf 'The gate reads every commit the checked out commit adds to %s%s, whichever commits\nthe push command names, so pushing one commit at a time does not make it read less.\n' "${PC_BASE:-its base}" "$after"
 }
 first_cut() {   # $1 = why the reading was not made or not finished
   refuse cantjudge "$1" "${2:-}" <<REFUSAL
@@ -1145,7 +1211,7 @@ not approve it. Nothing in the push needs to change for this: how long the gate 
 depends on how busy the Mac is, so send the same push again, when fewer test suites are
 running if you can.
 $(range_note)
-$(widened_note; merge_note; stacked_note; branch_note; modkit_note)
+$(widened_note; merge_note; stacked_note; passed_note; branch_note; modkit_note)
 OVERRIDE: if you have checked that every change in this push IS tested, re-run with:
     SKIP_TEST_CHECK=1 <your original git push command>
 BEFORE overriding you MUST explain to the user, in plain non-technical
@@ -1272,7 +1338,7 @@ A test in one of them reads to the reviewer exactly like no test, so this is not
 finding that tests are missing.
 $rt_advice
 $(range_note)
-${earlier_fit}$(widened_note; merge_note; stacked_note; branch_note; modkit_note)
+${earlier_fit}$(widened_note; merge_note; stacked_note; passed_note; branch_note; modkit_note; code_cut_note)
 OVERRIDE: if you have checked that each change named above IS tested, re-run with:
     SKIP_TEST_CHECK=1 <your original git push command>
 BEFORE overriding you MUST explain to the user, in plain non-technical
@@ -1289,7 +1355,7 @@ Distinct changes still needing a test:
 $missing_shown
 
 ${parts_note}Add a test for each, then push again.
-$(widened_note; merge_note; stacked_note; branch_note; modkit_note)
+$(widened_note; merge_note; stacked_note; passed_note; branch_note; modkit_note; code_cut_note)
 OVERRIDE: if the gate is wrong (the change is genuinely test-exempt,
 or an existing test already covers it), re-run with:
     SKIP_TEST_CHECK=1 <your original git push command>

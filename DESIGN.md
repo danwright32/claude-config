@@ -3372,6 +3372,18 @@ base's commits. Every doubt falls to the default branch, the range both gates re
 are not waived by where they point: matching a finding against the base's own review would be an
 exemption list keyed on a model's wording, and was left for a decision rather than built.
 
+Since claude-config#4555 the test gate also starts after the last commit of the range it passed on
+an earlier push of the same branch, from a record of its own (`pc__passed_start` and
+`pc_passed_record` in `lib/push-changes.sh`). Three choices in it were weighed. The record is for
+the commit a passed push ENDED at, not one entry for each commit: the gate judges a push's commits
+together, a source commit's test is often in a later commit, and a per commit record would let a
+branch rewritten to drop the test commit through on the source commit's old pass. The key is the
+commit's tree and parents and not its diff: a diff hash survives a rebase, and a rebased commit
+sits on other code than the gate read it beside. And the ledger was not reused, though it already
+holds HEAD and tree for every push: it has no branch and no start of the judged range, and it is
+kept for ever where this record must expire. Like the stacked start, the
+move is only forward and every doubt judges again.
+
 Since claude-config#3901 the two judge gates print a note under the commit subjects saying how to
 read them, and still list every subject they listed before. The fault was a judge naming a change from the subject of
 a commit the default branch already held under another id (a base branch main had squash merged),
