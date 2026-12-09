@@ -1327,7 +1327,11 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   (mod-kit's `hooks/program.ts` since #712): a flag that takes a value takes the rest of its cluster or the next word, so
   ruby's `-rtime` and perl's `-Mfeature` are no `-e`, perl's `-lane` is `-l -a -n -e`, and node's
   `-pe` is `-p -e`; every script given is judged where the language runs every one, and a program
-  in a file (`awk -f`, `sed -f`) cannot be read. The code is then judged per language by what it can
+  in a file (`awk -f`, `sed -f`) cannot be read. A shell's options are that shell's own (#3621,
+  measured on zsh 5.9): zsh's `--emulate` takes the shell to emulate as its next word and its `-O`
+  takes none (bash's does), so `zsh --emulate sh -c '...'` is read as the commands in its text,
+  split into words as the emulated shell splits them, and never as a zsh script file named `sh`.
+  The code is then judged per language by what it can
   do (mod-kit's `hooks/code.ts` since #712), for python, node (and deno, bun), ruby, perl, AppleScript, awk and sed:
   write or update a file (python's `open` in any of w, a, x or +, pathlib, `os` and `shutil`;
   node's `fs` write, stream and remove calls; ruby's `File`, `IO`, `FileUtils`; perl's `open` for
@@ -8390,9 +8394,13 @@ observing half, so it has no surface of its own: no card, no question, nothing d
   not loading, never no firings, L90), `judged` per file (decision, why, the issues shown and left
   out, every match with how it matched and its priority, the issue read's state and age, the growth
   line, the branch, merge base and origin head, `ms`), and `unjudged` with why for a checkout with no
-  GitHub remote or a branch git cannot read. The mod's own failures go to `errors.jsonl` beside it,
+  GitHub remote or a detached head, and for a call let through on a decision after the check failed
+  on it twice (#4469: the decision, its reason and the count). A branch git failed to read for any
+  other reason is no longer logged here: it holds the call. The mod's own failures go to
+  `errors.jsonl` beside it,
   by a separate write (L561), and the first each session is one dim line naming the file and saying
-  nothing was held. The log is rotated, never cut (#2143): see "The read and the rotation" below.
+  the edit was held (#4469). The log is rotated, never cut (#2143): see "The read and the rotation"
+  below.
 - **The folder for one run (#2906).** `CLAUDE_AREA_CHECK_DIR`, when it names an absolute path, is
   the folder in place of `~/.claude-area-check` for every write, read and rotation, and every
   sentence naming the log or the error file names it there; the weekly line's runner already read
@@ -8492,8 +8500,8 @@ facts and the bar are unchanged.
   on), since nothing there could hold it. Removals, `touch`, `mkdir`, mode changes and a folder
   handed to a script add no lines and are not judged. Measured blind spot: a program that builds
   its own file names (`node gen.js`, `python3 gen.py` with no arguments) reads as writing nothing
-  and is not held. A failure of the reader lets the command through, kept in `errors.jsonl` and
-  said once, as for an edit.
+  and is not held. A failure of the reader holds the command as not judged (#4469), kept in
+  `errors.jsonl` and said once, as for an edit: see "When the mod fails" below.
 - **What a hold shows.** mod-kit's grey card (`$.modkit.blocked`, guard `Area check`): the file,
   each issue shown with its priority and labels, or that it is among the fastest growing large
   files, and growth as one `Rough:` line. The refusal Claude reads (`holdRefusal`) carries the same
@@ -8523,9 +8531,55 @@ facts and the bar are unchanged.
   by a standing answer carries `applied`; `decided` records name the call, the decision, its reason
   or issue, and `by: "dan"` when it came from the dialog. `loaded` and `unjudged` stay version 1.
   Session start sweeps issue lists no edit has read for a week and answers past their week.
-- **When the mod fails.** The edit goes ahead, the error goes to `errors.jsonl`, and the first each
-  session is one dim line saying the edit went ahead unchecked. A log write that fails says so in a
-  line of its own, since what was decided still stands (L11).
+- **When the mod fails.** The call is held as not judged (#4469, 2026-12-05), the error goes to
+  `errors.jsonl`, and the first each session is one dim line saying the edit was held. This reverses
+  the phase 1 rule of 2026-10-22 (#1508), which read "The edit goes ahead, the error goes to
+  `errors.jsonl`, and the first each session is one dim line saying the edit went ahead unchecked",
+  as #2148 reversed it for a command the reader could not name. The rule was written while the check
+  only observed; it now decides, and on this Mac 80 of the 89 errors recorded from 2026-11-07 to
+  2026-12-04 were a mod-kit noun unanswered inside its 10 seconds, each one an edit let through
+  with nothing judged. What the hold does, in `hooks/unjudged.ts`:
+  - A first failure for a call (one file, or one command, for one agent) is refused with the words
+    that the check could not judge it, that nothing was decided, and to send it again unchanged. The
+    resend is judged like any first edit.
+  - A second failure in a row for the same call inside ten minutes is still refused, and offers two
+    ways on: wait a minute and send it again, or call `decide` with `proceed` and a reason under the
+    held call's id. A decided call is let through once, and only if the check fails yet again; the
+    log then holds an `unjudged` record with the decision, the reason and how many times the check
+    failed. If the check answers on the resend, the call is judged and the decision is dropped
+    unused. `fold` and `restructure` are refused for such a hold, since there are no issues to act
+    on.
+  - A count the store cannot keep (the mod's own `$.state` failing) is kept by the module itself
+    for as long as it is loaded, so the second failure still offers the decision and a decided call
+    still goes through once, on record (decided on #4492: a call must never stay held with no
+    decision to take). A store that is down never turns into a pass by itself: the two failures and the
+    reason are still needed. What the module kept moves into the store with the next failure the
+    store can count, and is dropped when the call is judged.
+  - What still passes by rule and is no failure: a file in no checkout, a file that is neither
+    source nor test, a new file, a checkout with no GitHub origin and a detached head (both logged
+    `unjudged` with why). A branch git failed to read for any other reason is a failure and holds:
+    `$.modkit.branch` marks the detached case with `isDetached` so the two are told apart.
+  - Not covered here: a hook Claude Code cuts at its own 10 seconds refuses through mod-kit's
+    `cutCall` and `cutCheck` (#3655) with their own words and no decision to make, as before.
+  A log write that fails says so in a line of its own, since what was decided still stands (L11),
+  and so does a failure in work done between edits (the weekly sweep, the rotation), which holds
+  and passes nothing.
+- **Why the nouns went unanswered (#4469, measured).** The lookup's own work is small: 4 to 7 ms
+  for a path in no checkout and 20 to 28 ms in a worktree on a quiet session. Every `$` call a noun
+  makes is a turn on the session's one hooks worker, and the walk up to the checkout asked about one
+  folder per turn, so each turn waited behind whatever other mods were doing. With another mod kept
+  busy in 200 ms slices, the lookup for a path in no checkout (16 folders, no git process at all)
+  took a median 1,214 ms, all of it the walk, and 52 of the 80 recorded timeouts were for such
+  paths. So `workingTree` now asks about every ancestor folder at once (one wait in place of one
+  per folder), and `$.modkit.branch` keeps its answer per checkout, checked against the files that
+  invalidate it (`HEAD`, the ref `origin/HEAD` names, and the `.git` pointer of a worktree) by
+  reading them, so a repeat ask starts no process. Only a readable branch is kept, never a detached
+  head or one git cannot name files for, and at most 64 checkouts. The same busy session then took
+  201 ms for the path in no checkout and a median 404 ms in a worktree (was 704): one turn for the
+  walk and one for the reads, which is why a failure holds the call rather than this being called
+  the cure. `$.modkit.writes` timed out twice in the same record for the same reason: it read two
+  environment variables in turn before parsing. It now asks for both at once, one turn in place of
+  two; the parse itself asks Claude Code nothing.
 
 ### The pull request line, built 2026-11-03 (#1510)
 
@@ -9865,9 +9919,10 @@ for such a job is held until it has. What ran in real sessions is under
   is on record, since the question is kept on the result. The `removed` line of
   `decisions.jsonl` carries the paths listed and the offer's format. gh lists at most the first
   100 files of a pull request, so one with more is said to be read short and nothing is held
-  for the rest. Where the stored offer cannot be read, the deletions are not checked and Dan is
-  told. Not covered: a removal that deletes no file (a setting, a column, a route), which
-  nothing checks.
+  for the rest. Where the stored offer cannot be read, every deleted file Dan has not already
+  allowed holds the merge and nothing is asked, since the question is worded from the list
+  (#4600, "A record of a job in the merge that cannot be read" below). Not covered: a removal
+  that deletes no file (a setting, a column, a route), which nothing checks.
 - **Size is logged and never held.** Once a merge has returned unrefused, the pull request's
   files and its added plus deleted lines are written to `events.jsonl` (`merge-size`) beside the
   size the picked version stated: the bigger version's for a bigger pick, and the version asked
@@ -9879,10 +9934,19 @@ for such a job is held until it has. What ran in real sessions is under
   is looked up only here, after its merge returned, and a job with no offer on record never.
 - **The guard's own failure passes the merge and says so** (Dan, 2026-12-02, of the guard's own
   failure: the call goes through with a visible line). A lookup gh fails or does not answer in
-  time, a merge command whose words or folder cannot be read, a pass or a store that does not
-  read, and any other fault in the judging each write a `merge-hold-unread` event and the
-  failure line, and the merge runs. Where the engine cuts the hook before the call was passed
-  on, the call is refused in mod-kit's own words for a cut hook and asked to be sent again.
+  time, a merge command whose words or folder cannot be read, a store that cannot be read at
+  all, a pass or a record of claimed jobs that does not read and is kept for no branch of the
+  pull request, and any other fault in the judging each write a `merge-hold-unread` event and
+  the failure line, and the merge runs. Where the engine cuts the hook before the call was
+  passed on, the call is refused in mod-kit's own words for a cut hook and asked to be sent
+  again.
+- **The one exception: a record of a known job in the merge that cannot be read holds it**
+  (Dan, by picker on 2026-12-07, offer `toolu_01D227sEALz9hNuhzjyr3em2` in `decisions.jsonl`,
+  for #4600: he chose "Bigger (Recommended)", the version worded "Every record of a known job
+  in this merge that cannot be read holds it (result, stored offer, pass or claim), and one bad
+  record no longer drops the other jobs' holds."). The rule above stands for every failure
+  that is not such a record. What holds, what still passes and the way out of each hold are in
+  "A record of a job in the merge that cannot be read" below.
 - **Merges the session does not run are found afterwards.** `resultsWaiting` runs at each
   session start and hands its lines to the start's one list (`listed` in `hooks/owed.ts`), so
   they are said under the same rule as the questions: to Dan at the prompt, home and awake, in
@@ -9974,8 +10038,10 @@ pick of the bigger version"), which a merge could then wait on with nothing able
   for a branch whose pass still stands, and its settled result is kept while the branch has a
   pass, so the merge is not held for it a second time.
 - **A record that does not read** is said in a failure line at each merge command and at each
-  session start, leaves out the picks it holds, and stops no merge by itself. While one does
-  not read, no settled result is removed and its offer is not cleared out.
+  session start, and leaves out the picks it holds. Since #4600 it holds the merge of a branch
+  it still names whose live pass names another offer, where it may hold a bigger pick the
+  branch was claimed under before, and stops no other merge. While one does not read, no
+  settled result is removed and its offer is not cleared out.
 - **What the result tool tells the session.** A short result for a job found in a record is held
   for like any other while its branch holds a live pass. Where the branch holds none, the tool
   says the guard holds no merge for Dan's answer. It says the same of a job found only through
@@ -10918,7 +10984,8 @@ whose frames and fixture disagree.
   owes the question of such a result is a hold of its own (`question-unread`, with a
   `merge-hold-unasked` events line), never a merge let through. A failure before the guard
   knows a result waits (GitHub not answering, a merge command it cannot read, a store it cannot
-  read at all) still passes the merge with a line to Dan, as before.
+  read at all) still passes the merge with a line to Dan, as before. Since #4600 a result that
+  cannot itself be read is a hold too ("A record of a job in the merge that cannot be read").
 - **A store that fails to hand over the offer is not an offer that is gone.** A question, and
   the record beside a result, take the branch and project for a name only where the store
   answered and the offer is gone or no longer reads (`OfferUnread`, which `storedOffer` throws
@@ -11002,6 +11069,147 @@ number and a call that left `number` out.
   sessions split in practice.
 - **Not built.** The weekly review counts a result met from parts with every other met result.
   Counting them apart, so a rise in self graded results is seen, is not part of this change.
+
+### A record of a job in the merge that cannot be read (#4600), built 2026-12-07
+
+`hooks/results.ts`, with the readers' parts in `hooks/passes.ts`, `hooks/offer.ts`,
+`hooks/kept-values.ts` and `hooks/records.ts`. Before this a stored result that did not read
+threw inside the judging of its job, the throw left the loop over the merge's jobs, and the
+step around the whole judging said one line and let the merge run: one bad record passed its
+own job and dropped every other job's hold with it. Dan's rule that the guard's own failure
+passes the merge was written for a failure that names no job. His pick on #4600 (quoted beside
+that rule, 2026-12-07) makes the exception below.
+
+- **What holds a merge now.** Each is a hold of its own, with the failure line in
+  `errors.jsonl`, the key the record is kept under and why it does not read in what the
+  session is told, and its reason in the `merge-held` event's `why`:
+  - `result-unread`: the result of a job of the pull request does not read, or the store fails
+    the read of it.
+  - `offer-unread`: the stored offer of such a job does not read, is gone, or the store fails
+    the read of it, and the pull request deletes a file that is not in the result's `allowed`
+    list. With no file deleted, or only files Dan already allowed, nothing is held and nothing
+    is said.
+  - `record-unread`: a pass that does not read and is kept for a subject of the pull request
+    (its branch, an issue it closes, an issue its branch names), found by the key a pass of one
+    of those subjects is kept under or, for the branch, by the subject its value still names,
+    since a branch's pass can be kept under the key of another session and an issue's is kept
+    under one key only. And a record of the jobs claimed under an offer that a newer guard
+    wrote and that still names such a subject, where that subject's live pass names another
+    offer. These are held under no offer, and the `merge-held` event lists their keys in
+    `records`.
+  - A record of claimed jobs of this guard's own format that does not read, and still names
+    such a subject whose live pass names another offer, is taken at its most: the subject is
+    judged as a job that still owes the result of the record's offer, as a branch claimed twice
+    is, under that offer in the event. Where the stored offer says Dan picked no bigger version
+    of it, nothing is owed and nothing is held. Where the pass names the record's own offer the
+    record says nothing the pass does not, and it holds nothing.
+- **GitHub is asked where such a record may be of the repository.** The lookup ahead of a merge
+  was made only for a job under a bigger pick. It is now also made where a pass or a record of
+  claimed jobs does not read and names a subject of the repository the merge runs in, or names
+  no subject at all, since the pull request's branch is what says whether the record is its.
+- **What still passes with a line, as before.** A store that cannot be read at all, since no
+  job is known then and holding would stop every merge. A pass or a record of claimed jobs that
+  does not read and is kept for no subject of the pull request, or names none the guard can
+  place: the line that was always said is said for those, and counts only the records no merge
+  of the command was held for. A lookup gh fails, a command or a folder that cannot be read, and
+  the record of what an agent branch is built under, whose job is released and never held.
+- **Each job is judged on its own** (`judgedApart`). What judging one job throws is said for
+  that job (`merge-hold-unread`, why `job-failed`, with its offer), which is then not held for
+  under the rule of 2026-12-02, and every other job is still judged and held. A merge that then
+  passes is recorded as passed (`merge-passed`) for the jobs that were judged only, and with no
+  such event where no job was judged: the judging of every job failed, or the merge was looked
+  up only for records that do not read and hold nothing (a record of claimed jobs whose offer
+  Dan picked no bigger version of).
+- **The way out of each hold.**
+  - A record a newer version of the guard wrote (it names a format later than this version
+    reads): pull the config and start a new session, whose guard reads it. Nothing here writes
+    over it. The result tool refuses a result for it in those words (`result-refused`, why
+    `newer-format`).
+  - A result that reads under no format: the result tool records a new one over it. What the
+    store held goes to `errors.jsonl` first, whole, in the `replaced` field of an error line,
+    and where that line is not written nothing is written over it. Before this the tool failed
+    on such a result, so a hold for it would have had no end.
+  - A read the store failed: the same merge is sent again.
+  - An offer that reads under no format, or is gone: the files are put back, or a new offer is
+    made for the work and, once Dan has picked a version, the branch is claimed under it. The
+    deleted files are then asked about under that pick, as for any branch claimed twice.
+  - A pass that reads under no format: the work is claimed again under an offer Dan picked,
+    with the claim tool for a branch or the cover tool for an issue. `keepPass` writes the
+    claim over such a pass at its own key, its value whole in `errors.jsonl` first, and only
+    once the claim stands removes any other pass of that branch that does not read, each kept
+    the same way. A claim that fails has therefore taken nothing away, and the merge stays
+    held. Dan is shown a line, and the claim tool's answer says why each did not read. Where
+    the error line is not written nothing is written over or removed.
+    Only a claim under his pick does this: a pass a tool writes of its own accord (an
+    exemption, a pairing, a release) still fails on such a pass, which may be one from his
+    answer.
+  - A record of claimed jobs that reads under no format: the result of its offer, recorded with
+    the result tool, which takes each subject the record still names as a job. The record
+    itself is left as it is, since writing over it would drop the other jobs it holds, so the
+    line that it does not read is said at each such merge while the record is kept.
+  - A job with no result whose offer is gone or reads under no format: the result tool keeps
+    the result under the promise "what offer N promised, which the guard can no longer read".
+    One not labeled after-ship is kept as one the guard cannot judge (`unjudged`), and Dan is
+    asked at the judge step whether it met what was promised. One labeled after-ship is kept
+    as `pending` like any other: it asks nothing and holds no merge, and Dan is asked once it
+    is measured and recorded again, if the offer still does not read then. Before this the
+    tool refused or failed, so the hold for want of a result had no end. An offer a newer
+    guard wrote is refused with the route above.
+- **The format stays 1.** A session on the guard as it was before this change throws on a
+  result of any other format and passes that merge unheld
+  ([what was measured](#what-the-guard-did-with-a-record-it-could-not-read-before-4600)). So a
+  raised format would be a pass in every session that had not pulled, the opposite of a hold. Those sessions already
+  hold for a short result stored with `parts`, which they ignore, reading the stored verdict.
+- **A result Dan judged at its judge step now reads.** The judge step's question is kept beside
+  the result and never on it, so his answer there is on a result with no `question`, which the
+  reader took as no result ("it holds an answer and no question"). After he chose "Yes, it met
+  it, let it ship" the merge ran only because the judging failed, with a failure line at that
+  merge and at each session start
+  ([what was measured](#what-the-guard-did-with-a-record-it-could-not-read-before-4600)). Under
+  the holds above that failure would have held the merge he had just let through, so the
+  reader now takes an answer with no question on a result stored `unjudged`, and on no other.
+  Such a result is judged by his answer: met and ship pass, keep building holds.
+- **What a result written over one that did not read loses.** Nothing is carried from a value
+  no reader took. So the files Dan let the pull request delete (`allowed`) and his answer on a
+  deletion (`removal`) are gone and the deleted files are asked about again at the next merge,
+  and his answer to a short or unjudged result is gone and is asked again where the new result
+  is short or unjudged. What stays in the store: the question the old result had asked
+  (`owed:`) until it is answered or swept. The record beside the old result (`resultAsked:`) is
+  removed as any new result removes it, and is not kept in `errors.jsonl`. The old result itself
+  is whole in `errors.jsonl`.
+- **A job known only by a record of claimed jobs that does not read, whose offer cannot be read
+  either.** A result needs the kind of work and what it is for. They are taken from the record's
+  own entry for the branch where that still says them in values of the lists, then from the live
+  pass the branch holds, so the result is kept as one the guard cannot judge and Dan is asked.
+  The result tool refuses only where neither says them, and says then that the merge is Dan's
+  to run.
+- **Not covered.** The subjects of a pull request are its branch, the issues it closes and the
+  issues this session read its branch as naming; where that reading failed, a record kept only
+  for such an issue is not found. The clear out never removes a pass that does not read, and
+  such a pass is matched by the branch its value names, so one left by a session long gone
+  holds every merge of a branch of that name until the branch is claimed again; for work built
+  under an exemption that means an offer, a pick and a claim. A record a newer guard wrote under
+  the same format number (a new allowed value and no raised format) reads here as one of no
+  format, so it is held for and its way out writes over or removes it, its value kept in
+  `errors.jsonl`: a change this guard cannot read has to raise the format.
+
+### What the guard did with a record it could not read, before #4600
+
+Measured on Claude Code 2.1.339, on the personal MacBook, on 2026-12-07, with `claude plugin
+test` against a copy of the mod as it was at 41c3f2cf4 and one probe test added to its results
+suite. The rows on a stored result of another shape are from the investigation of #4600 the same
+day, whose probe ran against that code and against the code before #4552 with the same outcome
+on both; the Claude Code it ran on was not written down.
+
+- A stored result under format 2, one with a label no result has, and one that is a string in
+  place of a record: each merge ran, with a `merge-hold-unread` event whose why is `failed`.
+- A short result as recorded, and the same with `parts` added: each merge was held on both
+  codes, since the code before #4552 reads the stored verdict and ignores `parts`.
+- A result the guard could not judge, after Dan chose "Yes, it met it, let it ship" at its judge
+  step: the store held it as `unjudged` with his answer and no `question`, the reader said "it
+  holds an answer and no question", and the merge ran with the line "could not judge a merge
+  before it ran", a `merge-hold-unread` event whose why is `failed`, and no `merge-passed`
+  event. The next session start said it could not read 1 of the results it keeps.
 
 ### The deleted file and pairing questions, asked from parts (#4402, stage 1), built 2026-12-06
 

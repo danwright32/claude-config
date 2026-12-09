@@ -1927,6 +1927,15 @@ changing anything, naming the run that still holds the lock. While it waits it h
 the front in `.sync-lock.next`, so a watcher send starting in between does not take the lock ahead
 of it. Every other command keeps the shorter `SYNC_LOCK_WAIT` (90 seconds) and waits silently.
 
+A run takes the lock by making the `.sync-lock` folder and writes its process into it just after, so
+a run meeting a folder with no process in it yet waits as it would for a live holder (#4728). Read
+as a dead holder, that folder was removed under the run that had just made it, and two runs then
+worked in one clone at once. Only a run that died in that gap leaves such a folder for good, so it
+is broken once the folder is older than `SYNC_LOCK_ID_MAX_AGE` (30 seconds, a setting and not a
+measurement, and never less than 5), well inside the 90 a waiting run waits. A typed pull waits on such a folder as on a live holder, saying so and holding
+its place. A lock whose recorded process has ended is still broken at once, and so is a folder with
+no process whose date cannot be read or lies well ahead of now, since its age cannot be judged.
+
 ## Receiving config checks what it just installed
 
 A run that lands anything under `hooks/` runs `~/.claude/hooks/run-all-tests.sh` before it reports,
@@ -2637,6 +2646,25 @@ with no review gets one started by the gate. A repo whose own script merges insi
 checker, `lib/pr-review.sh check`, before merging: Overture's `merge_pr` does. `check` exits 0 to
 allow, 1 to refuse on a verdict, and 3 to refuse because the review has not finished yet.
 
+Beside the lessons, the review reads the repository's own review rules, a `REVIEW.md` at its top,
+from the BASE commit of the change and never from the change itself (claude-config#3558), so a pull
+request cannot rewrite the rules it is judged by. The base is the one `lib/pr-review.sh` settles and
+records as `base=`, the merge base with the pull request's target, or with the branch under it for
+a stacked push; `review_rules` in `lib/ai-review-run.py` reads the file there by object id and puts
+its text in the per change message, never in the cached system prompt with the lessons. A branch
+that edits or deletes the file is reviewed under the base's text, a branch that adds one is reviewed
+under none, and a base whose copy cannot be used (the commit or the object unreadable, a symbolic
+link, a folder, not text, over 16,384 bytes) applies none: never the branch's copy as a fallback,
+and, like a missing lessons index, none of these stops the review. Each is said on a line of the
+review beginning `Review rules: `, which `check` prints in parentheses whatever the outcome, since
+rules that silently did not apply would read as applied; a file the change leaves alone adds no
+line, and every review given a base records `review_rules=` in its header (applied, none, empty,
+new-not-applied, unreadable, symlink, not-a-file, not-text, too-large). The change to `REVIEW.md`
+is still in the diff the reviewer reads, and the reviewer is told its new text is not in force. A
+review is no longer carried to a later head (claude-config#1280) across an update from the base
+that changed `REVIEW.md`. The advisory review of one push is given no base and reads no
+`REVIEW.md`. No project instruction file (`CLAUDE.md`, `AGENTS.md`) is read by either review.
+
 The merge helper, `lib/merge-when-ready.sh`, merges inside itself and takes the key from its
 environment, so the key has to reach it TYPED (claude-config#1673). Before it, a Bash call that ran
 the helper, grepped the key out of its refusal and ran it again with `PR_REVIEW_READ="$key"` merged
@@ -3091,7 +3119,8 @@ input named and wrote what it found, so a made up transcript left a line saying 
 wording he never saw. Three things now hold that:
 
 - **The command line a session can run only reads the record.** `python3
-  ~/.claude/hooks/lib/announce-approval.py list` prints it, and `... check --repo <owner/name>
+  ~/.claude/hooks/lib/announce-approval.py list` prints it (with `--repo <owner/name> --pr
+  <number>`, only the lines naming that pull request), and `... check --repo <owner/name>
   --hash <sha256> [--pr <number>]` says whether that wording is approved on it. Neither reads
   standard input, a transcript or a picker, and neither writes.
 - **An approval is written only when a hook asks.** The merge gate asks through `check ... --claim`
@@ -3150,9 +3179,13 @@ settled:
 - Only the wording the pull request merged on is drafted, counted or copied, since a description
   can be edited after the merge by a command no hook judges. The same library's `claimed` check
   holds the wording's hash to the hash of that pull request's latest claim line in the record of
-  approvals, read through `announce-approval.py list`, which writes nothing. The mod asks it before
-  a card asks for a draft, before a draft is counted and before Copy hands the wording over. Wording
-  that fails it is kept as an entry that cannot be drafted, with the reason. A pull request that
+  approvals, read through `announce-approval.py list --repo <owner/name> --pr <number>`, which
+  writes nothing and prints only that pull request's lines (#4723: the whole record passed 3 MB
+  within weeks, past the 1 MB a child's output gets by default, and every listing failed). The mod
+  asks it before a card asks for a draft, before a draft is counted and before Copy hands the
+  wording over. Wording that fails it is kept as an entry that cannot be drafted, with the reason;
+  a listing that fails says so, and names the record, which holds his approval and the name of the
+  file holding the wording he approved. A pull request that
   went back to wording it claimed earlier reads as changed, which refuses a draft: the harmless side.
 - While one is owed it is said in four places. A row pinned in the band, "Announcement for agents"
   in violet, one line saying where the draft stands, then Copy, Mark sent and Not announcing; the
@@ -4357,7 +4390,13 @@ so it has usually finished by the push, and `pr-review-push-gate.sh` asks `lib/p
 --gate push` before any push of a branch other than the default one. A review still running is
 waited for, polling, for at most 100 seconds (`PR_REVIEW_PUSH_WAIT_SECONDS`, inside the hook's 150
 second timeout so a slow review can never time the hook out into allowing); past that the push is
-refused with how long it waited, and the review goes on for the next attempt. Unread findings
+refused with how long it waited, and the review goes on for the next attempt. The gate also keeps
+its own time, counted from its start (#4715, `lib/gate-budget.sh`, described under the review
+before pull request gate below): the wait is cut to what is left of 120 seconds, and the whole run
+is stopped at 130, inside the 150 its registration declares. So on a busy Mac the push is refused
+in the gate's words, naming what it was doing and how long it had run, where Claude Code's limit
+would refuse it with only `timed out; blocking because onFailure is "block"`, as it refused an
+opening at the other gate twice on 2026-12-08. Unread findings
 refuse the push with their read key, and `PR_REVIEW_READ=<key> <the push command>` goes through; 0
 findings and an empty diff pass; a review that could not run refuses in its own words with the
 restart command and `SKIP_PR_REVIEW=1 <the push command>`, explained to Dan first. A commit and a
@@ -4525,7 +4564,20 @@ background command reports its pipeline's last exit, so `... 2>&1 | tee <log>` r
 however the helper ended, and on 2026-11-05 ten helpers stopped by a network outage were each
 reported "completed (exit code 0)", the same as a merge (claude-config#2304). With `--log` the
 helper appends what it says to the file itself, beside its own output, and ends the file with its
-exit and what it means. It updates the branch, starts the new head's lessons review alongside its
+exit and what it means. Before any update it reads the head's Actions jobs in GitHub's answer, and
+when one has already failed or timed out it stops, naming each such job with its link, rather than
+update: an update makes GitHub cancel that run, which then reads as cancelled, and a pull request
+once spent a whole new run before the same red showed (claude-config#4604). Each check is judged
+by its newest run, by the same function `block-red-merge.sh` judges a merge by (`mt_check_verdicts`
+in `lib/merge-read.sh`, #382), so a failure a later run passed, or one whose rerun is still running,
+does not stop it. Jobs still running or queued do not stop it either. An answer with no list of
+checks at all (no `statusCheckRollup` array) stops it as unread, never as no failure, while an
+empty list, as for a head just pushed, holds no failed job, so the helper updates and waits. A red
+head used to be updated and could go green
+when the failure was its base's, so the stop says what to do when the failure may come from the base
+(a base broken since fixed, or a flaky job): update the branch by hand with `gh pr update-branch`,
+then run the helper again.
+It updates the branch, starts the new head's lessons review alongside its
 checks, waits for both, updates again if the base has moved meanwhile, and
 then hands the exact pinned merge command to `block-red-merge.sh`, `pr-review-gate.sh`,
 `require-changelog-tag.sh`, `check-closing-merge.sh`, `check-work-names-merge.sh` (#1995),
@@ -5344,6 +5396,43 @@ shared reading past the first test (removing a suffix there took 36.7 s at 216 K
 libraries' own reading, which the guard does not bound: measured on 2026-12-04, a command of
 1.4 MB written across a line break that opens nothing was answered in 2.3 s, and an opening with
 a body of 1.4 MB in 14.6 s.
+
+**The gate's own time (#4715).** On 2026-12-08 an opening was refused twice with only Claude
+Code's `timed out; blocking because onFailure is "block"`, and a run of the same payload half an
+hour later, at a load average near 110, took 100 seconds against the 60 the registration allows
+(1.2 to 3.0 seconds at a load average of 55). A gate ended at that limit says nothing of
+why. So once a command is known to open a pull request, the rest of the gate runs in a shell of
+its own, its output going to files, against a stop the first shell keeps (`lib/gate-budget.sh`).
+The numbers count from the gate's start: its waits end at 40 seconds, the stop comes at 45, and
+the limit is 60. At the stop the run is ended and the gate refuses as RECORD NOT READ, naming
+the step it was in and how long it had run, with a line in the ledger of refusals. The run is a
+process group of its own: its shell is killed and everything it started is sent a hangup, so a
+step that never comes back (a `gh` with no timeout) is not left behind, one more for each
+attempt. A lessons review the gate began is started under `nohup`, ignores the hangup and goes
+on in the background; the small shell that waits on that review to clear its records does end,
+which leaves them as a killed runner does, for the next review to disbelieve and sweep. A run
+that had already refused when the stop came (it was writing its ledger line) is passed on as
+that one refusal, with no second refusal and no second line. The reader's wait for the call gets
+what is left of the 40 seconds
+(`review-agents.py judge --within`), and a call not in the record when that wait was cut is
+RECORD NOT READ too, never passed as a record that is behind. Time that runs out is always a
+refusal: whether such a gate should let the opening through is Dan's decision and is not made
+here.
+
+What the stop does not cover: reading the command before it is known to be an opening, which
+every Bash call pays and which stays bounded only by Claude Code's limit (the sizes above). The
+15 seconds between the stop and the limit are for the first shell to end the run, write the
+refusal and its ledger line, and for the process to start on a busy Mac. Measured on 2026-12-08
+at a load average of 12 to 14, nine runs each way, taken in turn, twice: an opening that passes
+took a median of 0.34 s before the change and 0.35 s after. A stop under real load was not
+reproduced: rows B1 and B5 of `test-review-before-pr-gate.sh` bring it on with a step held open
+and a file whose presence is the stop (B2 to B4 hold the budget setting, the registered limit and
+the missing library), so no row there waits on the clock, and where the 100
+seconds went on 2026-12-08 is not measured. The stop by the clock itself is held by
+`test-gate-budget.sh`, which drives the library with a stand in for a gate: once with the shell's
+clock set past the stop before the run starts, and once across two real seconds, the one case
+that waits on time. That suite also holds that nothing the stopped run was waiting on outlives
+it, and that what it started under `nohup` does.
 
 Each refusal leaves one line in `pr-opening-refusals.tsv`, beside `pr-opened.tsv` and
 `pr-reviews.tsv` in the lessons review's state folder: when (seconds), the case or cases
@@ -6476,8 +6565,9 @@ not measured: a model call of up to 90 seconds when the push changes source file
 
 </td><td>
 
-not measured: on a branch it waits for the lessons review of the head, at most 100 seconds, and that
-review is usually finished by the push, having started at the commit
+0.34 s on a branch whose lessons review has finished (median of nine, load average 12 to 14,
+2026-12-08, #4715); it waits for a review still running, at most 100 seconds and never past 120
+from its own start, and that review is usually finished by the push, having started at the commit
 
 </td></tr>
 <tr><td>
@@ -8511,6 +8601,48 @@ evaluate, Deno, Bun, the global object by a computed name, or a computed `requir
 The gate cannot trace which string reaches the sink (a variable, a function, another module), so once
 any file reached names one, the walk starts again following every string, as before. Measured over
 1514 scripts in the personal MacBook's repositories on 2026-11-09: no verdict changed.
+
+Text that only looks like an import no longer refuses a run (#4558, narrowing signed off by Dan on
+2026-12-08, in the shapes below and no others). Three test runs were refused that day over text
+nothing imports: a helper's error message saying where a function comes from (`Take f() from
+"./support/x" before ...`), a sentence in a script naming a route after the word from, and a test
+runner run as `node node_modules/vitest/vitest.mjs`, whose own files hold an example test in a
+template. What is read now:
+
+- A package's own command run by its file is the package (`own_command`, `own_link` and
+  `command_of` in `lib/program-runs.py`). `node node_modules/<package>/<file>`, and the link a
+  package manager puts in `node_modules/.bin` run by its own path (`./node_modules/.bin/vitest`),
+  are judged as the package a launcher runs is (`npx vitest`): the package's files, the command
+  file among them, are not read, as no installed package's are under `npx`; it counts as able to
+  act; and a file it is handed that says it is JavaScript, TypeScript or Python is read as a
+  script, its imports followed, any other by its own text. Only where the file
+  is the `bin` its package.json names or the target of a link in `node_modules/.bin`, is on disk,
+  lies under a `node_modules` folder by its real path too, is written by nothing earlier in the
+  call (nor is the link), and, under a runtime, is certainly the word the runtime runs. Read as
+  scripts, as before: any other file under `node_modules`, a script of the repository's own
+  whatever its package.json names, a package of the repository's own that a workspace links into
+  `node_modules`, the command file after an option the gate does not know, a runtime run on the
+  link (`node node_modules/.bin/vitest`), and a file in `node_modules/.bin` that is no link (the
+  shell launcher pnpm writes there).
+- Inside a string, `from "x"` is an import only where an `import` or `export` word comes before it
+  in the text of a string of the same statement (`js_from_worded` in `lib/data-names.py`): its own
+  string, one added to it, an element of the same array, an argument of the same call. A sentence is
+  not an import. Code outside strings is read as loosely as before, and `import "x"`, `import("x")`
+  and `require("x")` in a string are read as before. What this gives up: an import statement whose
+  `import` word and `from` clause are strings of two statements, joined through names, is no longer
+  followed. The suite records that case as passing, so it is a decision and not a surprise.
+- A word in a comment no longer switches the walk to following strings: `JS_SINK` is read for that
+  from the code with its comments blanked, as `JS_DYNAMIC` already was. The same word in code or in
+  a string still does, since a name in a string can reach what it names.
+- A refusal over import text found in a string says so: `which imports ./x in a string (line 12 of
+  <file>)`, and one more sentence says why a string was read as an import. Where that text names
+  a module nothing finds, the refusal also names the no network route (the installed wrapper,
+  #3173), as a refusal over an import that reaches a post already did; an import written as code
+  of a module nothing finds names no route, as before. No verdict moves.
+
+A real import statement kept as a fixture in a string, beside code that can run strings, is still
+refused: the gate cannot follow a string from where it is written to where it is used. Suite:
+`test-slack-drafts-import-text.sh`.
 
 A type only import statement of a declaration file that is not there is not followed either (#2526):
 `import type { A } from '../types/index.d.ts'`, `import type A from` and `import type * as ns from`,
@@ -11614,15 +11746,25 @@ may run) and then names every such process in one `kill -9` line, or when more t
 `SYNC_SUITE_MAX_ROOTS` (default `8`) were started independently, since a whole run of the runner
 counts as one. A run of the runner is judged by its newest suite, not its own age: a full run that
 has gone past the hour under load but is still finishing suites is never named, and one is named only
-when no suite under it is younger than the limit (claude-config#2106). Nobody runs status while a
+when no suite under it is younger than the limit (claude-config#2106). A full run waiting in
+line for this Mac's full suite slot is not named either, nor the wrapper that started it, while a
+run that is still going holds the slot ahead of it: it runs no suite until its turn, however long
+that run holds the slot, and the slot bounds that wait itself. It is known by its ticket in the
+slot's queue, which names its pid and the moment it joined, and a process that started after its
+ticket was written is not the run the ticket names. A waiter with no live run holding the slot ahead
+of it (one that hung alone in line, say), the run holding the slot, and any suite under a waiting
+run are judged as before (claude-config#4676). Nobody runs status while a
 pile is slowing them down, so `hooks/suite-pile-notice.sh` says the same thing on a prompt
 (claude-config#466): both call `hooks/lib/suite-pile.sh`, so they cannot disagree, and the notice names the same `kill -9` line (or sends you to status when it is
 longer than fifty pids). It is said once per stretch in each session, and a stretch ends only after
 `SYNC_SUITE_PILE_REARM` (default `600`) seconds of no pile, so suites flickering across the breadth
-limit are one notice. It reads the process table and nothing else. Anything it cannot read (the
+limit are one notice. It reads the process table and the slot's queue and nothing else; a queue it
+cannot read spares no run, so every run is judged as before. Anything else it cannot read (the
 table, its limits, its library, its own record) it says once per session for each kind of fault, as
 a message shown to you, rather than on every prompt (claude-config#1906, #1931).
-Measured 2026-09-19 on this Mac: about 58ms per prompt.
+Measured 2026-09-19 on this Mac, before it read the slot's queue: about 58ms per prompt. Measured
+again with the queue read, 2026-12-09 at load 40: about 74ms per prompt, of which the queue read is
+about 6ms (DESIGN.md, beside `SYNC_SUITE_PILE_REARM`).
 
 Every suite in this repo arms `hooks/lib/suite-deadline.sh`, so it bounds its own wall clock however
 it was started, and whatever it started is killed if it is stopped from outside. A child it saw
@@ -15517,7 +15659,9 @@ on the queue's issues (#836): each `question` a worker noted overnight with its 
 and text, still unanswered and its issue still open, one at a time in Claude Code's own dialog, a
 question more issues wait on first, then the issue with fewest questions left, then the more urgent
 issue, each with its answers to pick (#1771: the `options` the worker noted, which the overnight
-rules show and `sleep_note` refuses fewer than two of; the ones an Open questions item names at its
+rules show and `sleep_note` refuses fewer than two of, its recommended answer first and labeled
+"(Recommended)" with its reason, a noted question with no answers or no question left for the
+morning saying what it lacks rather than asked (#4734); the ones an Open questions item names at its
 end as `(choices: A / B)`, read by mod-kit's shared reader, which checks the item off by its words
 alone; or Yes and No for a yes or no question), then "Skip this one" and "Go to sleep, no more
 questions", the last question leaving skip off when it has answers, and a question with three
@@ -16277,8 +16421,10 @@ fails leaves the log where it was, keeps the error, and says so in one dim line.
 unfiltered once per repository and kept an hour (a failure ten minutes), warmed at session start, as
 each account gh is logged in to, all under one 7 second deadline, and an edit with nothing to hold
 whose issues or growth could not be read passes without settling the file, so the next edit to it
-tries again. When the mod itself fails the edit goes ahead, the error goes to `errors.jsonl` beside
-the log, and the first each session is one dim line saying the edit went ahead unchecked. `node
+tries again. When the mod itself fails the call is held as not judged (#4469): the refusal says the
+check could not judge it and to send it again unchanged, a second failure in a row also offers
+`decide` with `proceed` and a reason (let through once, and logged as not judged), the error goes
+to `errors.jsonl` beside the log, and the first each session is one dim line saying so. `node
 tools/area-check-replay.ts <checkout> --repo <owner/name>` replays a repository's last 30 days
 through the same rules. Every pull request then carries an area check line for each file decided on
 its branch, `Area check: <file>: <decision>, <reason>` (a fold line also names `Refs #N`): `gh pr
@@ -16889,9 +17035,30 @@ mod cannot keep, read or word that question the merge stays held and the refusal
 the same name in another folder is another file, and a sentence of what the version removes lists
 none. An offer is stored under format 2, which carries that list; one stored under format 1 holds
 none and still reads, so every file deleted under it is asked about (Dan, by picker on 2026-12-04,
-recorded on #4334: "Ask about each deleted file"). A held merge draws mod-kit's blocked card. Any
-other merge is passed with no lookup ahead of it, and a lookup that fails, a command that cannot be
-read and the mod's own failure pass the merge with a line to Dan. Once a merge has returned, the
+recorded on #4334: "Ask about each deleted file"). Since #4600 a record of a job in the merge that
+the mod cannot read holds the merge too, and the refusal names the key the record is kept under and
+why it does not read: the job's result, its stored offer where the pull request deletes a file Dan
+has not allowed, a pass kept for the pull request's branch or for an issue it closes, and a
+record of an offer's claimed jobs that names that branch while its pass names another offer. One
+job's failure no longer drops another job's hold. A record a newer version of the mod wrote is
+cleared by pulling the config and starting a new session; a result that reads under no format by
+recording the result again, which writes over it once the old value is kept in `errors.jsonl`;
+an offer that reads under no format by putting the files back or by a new offer Dan picks a
+version of; a pass that reads under no format by claiming the work again under an offer Dan
+picked (the claim tool for a branch, the cover tool for an issue), which sets that pass aside in
+`errors.jsonl` and writes the new one; and a record of claimed jobs that reads under no format by
+the result of its offer, since the branch it names is judged as a job that still owes it. A job
+with no result whose offer is gone or reads under no format gets one too: the result tool keeps
+it under words saying the mod cannot read what was promised. One not labeled after-ship is kept
+as a result the mod cannot judge, and Dan is asked whether it met what was promised; one labeled
+after-ship asks nothing and holds no merge, as any after-ship result, until it is measured and
+recorded again. The hold for a record that cannot be read is Dan's exception, picked on
+2026-12-07, to his rule that the mod's own failure passes the merge (`docs/mods-design.md`,
+"A record of a job in the merge that cannot be read"). A held merge draws
+mod-kit's blocked card. Any other merge is passed with no lookup ahead of it, but for one in a
+repository where a pass or a record of claimed jobs does not read, and a lookup that fails, a
+command that cannot be read, a store that cannot be read at all and any other failure of the
+mod's own pass the merge with a line to Dan. Once a merge has returned, the
 pull request's size is written to `events.jsonl` (`merge-size`) beside the size the picked version
 stated, for a released job and one picked as asked too. One past `GREW_TEST_BAR` (three times its
 lines or its files) is a `grew` line in `decisions.jsonl`, and nothing is held for size until #4186
@@ -17449,9 +17616,16 @@ it starts it may ask you a few questions, one at a time:
   first. Each answer is posted on its issue as your dated decision.
 
 An issue's question offers its answers to pick from (claude-config#1771): the ones the overnight
-session gave (`sleep_note` refuses a question with fewer than two), the ones an Open questions item
-names at its end as `(choices: Keep it / Drop it)`, or Yes and No for a yes or no question; with
-none of those you type the answer. Every question also has "Go to sleep, no more questions", which
+session gave, the ones an Open questions item names at its end as `(choices: Keep it / Drop it)`,
+or Yes and No for a yes or no question. An overnight session's question must ask you to choose,
+with a question mark ending it or one of its sentences, and give at least two answers that each say
+what picking it does, one of them recommended with a one line reason, or say the choice is only
+your preference; `sleep_note` refuses one that does not (claude-config#4734). The recommended
+answer is listed first, labeled "(Recommended)", with its reason under the question; a question
+with none says why in a "No recommendation:" line. An Open questions item is asked as it is
+written, its "(Recommended)" choice first where it marks one, and with no choices you type the
+answer. A question noted on an earlier night with no answers or no question is not asked; it is
+left for the morning saying what it lacks. Every question also has "Go to sleep, no more questions", which
 asks nothing more, and an issue's question has "Skip this one", which goes on to the next; the last
 question leaves skip off when it has answers, since nothing follows it. The questions share one 10
 minute wait (a chosen
@@ -18456,7 +18630,9 @@ every mutating run
 </td><td>
 
 a lock from THIS Mac whose process is alive is respected whatever its age; one from another Mac, or
-with no Mac recorded, is broken once older than an hour
+with no Mac recorded, is broken once older than an hour; one with no process recorded yet is a run
+that has just taken it, held until the folder is older than `SYNC_LOCK_ID_MAX_AGE` (30 seconds,
+a setting, not a measurement)
 
 </td></tr>
 <tr><td>

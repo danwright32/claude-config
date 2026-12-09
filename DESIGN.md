@@ -1084,6 +1084,7 @@ that is added both fail until this table is updated.
 | Number | Set by | What it is | Measured against | Date |
 | --- | --- | --- | --- | --- |
 | 1 hour | `SYNC_LOCK_MAX_AGE=3600` | A lock is broken as stale | Re-checked 2026-08-21: the payload is 4.9MB, a fresh clone from origin takes 1 second and a whole-payload copy under 1, so the original 6 second figure is conservative and this is at least 600x the slowest real run, proved by #29 | 2026-08-21 |
+| 30 seconds | `SYNC_LOCK_ID_MAX_AGE=30` | A sync lock folder holding no process yet is held until it is this old, then broken as left by a run that died between making the lock and writing its pid | A setting, not a measurement: the gap it covers is one write just after the lock is made, so any run still going fills it long before, and thirty seconds sits well inside the 90 a waiting run waits (`SYNC_LOCK_WAIT`), so the rare lock left by a run that died there is recovered within one ordinary wait. A value under 5 falls back to 30, since at 0 a live run's folder would be broken just after its mkdir. The age is wall clock, so a Mac that sleeps inside that gap wakes with a live run's folder reading as older than this; the gap is one write, so that is left as a known edge rather than guarded. A folder dated more than this far ahead of now (the clock went back) or whose date cannot be read is not judged by age and is broken as a lock with no live owner was before, proved by #4728 | 2026-12-09 |
 | 12 minutes | `SYNC_PULL_LOCK_WAIT=720` | A typed `pull` that has waited this long for a run already holding the sync lock on this Mac stops, naming that run and how long it waited; every other command keeps `SYNC_LOCK_WAIT=90` | The longest part of a send that holds the lock is the suites covering the hooks it publishes, bounded by `SYNC_SEND_TESTS_TIMEOUT` at ten minutes, and two minutes more cover the rest of that send. The run that prompted it held the lock for about six minutes on 2026-10-06. While it waits it says so every `SYNC_LOCK_WAIT_REPORT` seconds (30) and holds the place at the front in `.sync-lock.next`, proved by #850 | 2026-10-06 |
 | 60 days | `SYNC_MAC_RETIRE_AFTER=5184000` | A Mac counts as retired | Re-derived 2026-08-21 by `tools/measure-sync-gaps.sh`: the worst gap either Mac showed in the window is 6.79 days, so 8.8x the longest real absence, and a holiday cannot trip it, proved by #26 | 2026-08-21 |
 | 1 hour on a Mac, 30 minutes on CI | `SUITE_TIMEOUT=3600`, set to 1800 in `.github/workflows/tests.yml` | A suite run is killed after this much wall clock however well it is going | No longer the thing that catches a hang, which is why it is generous: SUITE_STALL_TIMEOUT does that. A full single process run measured 348 seconds idle and 1943 at load 160 to 188 on 2026-08-22, so the old 900 would have killed a healthy run on a busy Mac, proved by #152. It is now bounded from below as well, at twice the stall bound, or the stall can never be reached and every real hang is reported as a ceiling overrun instead, which #112 checks. The RUNNER sets its own, and it was raised from 960 to 1800 on 2026-09-19: the run also fails when its wall clock is more than half the ceiling and its own processor time is what filled it, so 960 put that refusal at 480 seconds, and the sync suite measured 470 on main that day and 485 on a branch adding one section. Main was about ten seconds from red with nothing having changed, and the workflow's own comment still recorded the run as "roughly 200 seconds" from 2026-08-30 (L210, L244). 1800 is roughly 3.7x the measured 485, which puts the refusal back at 900, about 1.9x the real run, and leaves 840 seconds over the 480 second stall bound where 960 sat exactly on its floor. The raise did not hide that growth: #492 tracked the runtime and closed on 2026-09-19 by adding a section time budget that scales with the ceiling (#501), so the section times are now totalled undivided and held to a fraction of whatever ceiling a machine was given, which speaks long before this wall clock number does. The suite itself is not faster, and the budget is what watches it, proved by #167 | 2026-09-19 |
@@ -1104,9 +1105,9 @@ that is added both fail until this table is updated.
 | 30 seconds | `SYNC_SCRATCH_DU_TIMEOUT=30` | A `du` sizing abandoned scratch is stopped and the size is reported as not known | Measured 2026-09-18 on this Mac: one `du` over 792 flat scratch items holding 950 MB in 12,124 entries took 0.2 seconds, so this is 150x that, and the 1,139 items and 1.4 GB the pile left would be under a second at the same rate. A `du` still going at 30 seconds is reading a tree something is writing, and the four found that day had run 23 to 51 minutes, proved by #444 | 2026-09-18 |
 | 1 minute | `SYNC_WATCH_ASK_TIMEOUT=60` | The watcher's timer wake stops its one `git ls-remote` of the shared repo and records the repo as unreachable for that wake | A chosen number, not a measurement. One ask took 0.22 to 0.33 seconds over five samples on this Mac on 2026-11-22 at a load average of 7.5, so this is about 180x the slowest. The ask runs in the watcher's only loop, so the cost of waiting too long is every later send behind a stalled connection, while a stopped ask costs one wake, since the next wake asks again, proved by #3396 | 2026-11-22 |
 | 1 minute | `SYNC_PR_TIMEOUT=60` | One call to GitHub on the sync pull request route (listing, opening, reading or merging the pull request, deleting its branch, reading the branch, reading its checks) is stopped, said as GitHub not answering, and recorded as unreadable | A chosen number, not a measurement, the same as `SYNC_WATCH_ASK_TIMEOUT`. Every one of these calls runs under the sync lock, so the cost of waiting too long is every other sync and watcher tick behind a stalled connection, while a stopped call costs one run: the next run asks again, and a list or merge that did not answer is never read as an answer. The bound itself is run_bounded, proved by #3396 for a call that never answers; this route's reading of a stopped call is row 21 of tests/test-sync-send-pr.sh (#4675) | 2026-12-08 |
-| 1 hour | `SYNC_SUITE_MAX_AGE=3600` | `status` and the per prompt notice report a suite process of this repo as left running, and name it for `kill -9`; a run of the runner is judged by its newest suite instead, and named only when none under it is younger (#2106, where full runs passed the hour at load 80 to 176 while still finishing suites) | Equal to `SUITE_TIMEOUT`, the ceiling of the slowest suite there is, which is the longest any suite is allowed to run at all. The slowest real run on record is that suite's 1943 seconds at load 160 to 188 on 2026-08-22, so a healthy run never reaches it. The pile of 2026-09-18 had 354 processes past 40 minutes and one at seven hours, proved by #444 | 2026-09-18 |
+| 1 hour | `SYNC_SUITE_MAX_AGE=3600` | `status` and the per prompt notice report a suite process of this repo as left running, and name it for `kill -9`; a run of the runner is judged by its newest suite instead, and named only when none under it is younger (#2106, where full runs passed the hour at load 80 to 176 while still finishing suites); a full run waiting in line for the full suite slot behind a live run holding it is not named, since the slot bounds that wait itself, while a waiter with no live holder ahead and the run holding the slot are judged as before (#4676) | Equal to `SUITE_TIMEOUT`, the ceiling of the slowest suite there is, which is the longest any suite is allowed to run at all. The slowest real run on record is that suite's 1943 seconds at load 160 to 188 on 2026-08-22, so a healthy run never reaches it. The pile of 2026-09-18 had 354 processes past 40 minutes and one at seven hours, proved by #444 | 2026-09-18 |
 | 8 runs | `SYNC_SUITE_MAX_ROOTS=8` | `status` and the per prompt notice report this repo's suites as a pile when more than this many were started independently | Set equal to the runner's old ceiling on what one whole run has in flight, `HOOK_TESTS_BUDGET`, then the cores capped at 8. Since #2548 (2026-11-09) that budget is the cores up to 8, then two thirds of them (12 on 18 cores), so the two numbers no longer match on a bigger Mac. The count is kept at 8 because it counts independent STARTS, not processes, and the budget changes neither how many starts a whole run makes nor how many agents start suites; it was not re-measured on the 18 core Mac. A whole run of the runner is ONE independent start, since everything under it is nested. Measured 2026-09-18: three suites started directly at once read as three, so this leaves room for a few agents each running a suite or two, proved by #444 | 2026-09-18 |
-| 10 minutes | `SYNC_SUITE_PILE_REARM=600` | The per prompt notice that this repo's suites have piled up treats a pile as a new stretch, and says it again in a session, only after this long without one | A chosen number, not a measurement: long enough that suites starting and finishing around the breadth limit read as one stretch, short enough that a pile killed and rebuilt the same afternoon is said again. The notice runs on every prompt in every project, so its cost was measured with it, 2026-09-19 on this Mac at 944 processes and load 5: 58ms median, 60ms p90 and 162ms max over 200 prompts with no pile, of which `ps` alone is 37ms median; with a 559 process pile added to that table as a fixture, 32ms median and 43ms max over 100 (no `ps`). Both are far inside the hook's 5 second timeout, proved by #466 | 2026-09-19 |
+| 10 minutes | `SYNC_SUITE_PILE_REARM=600` | The per prompt notice that this repo's suites have piled up treats a pile as a new stretch, and says it again in a session, only after this long without one | A chosen number, not a measurement: long enough that suites starting and finishing around the breadth limit read as one stretch, short enough that a pile killed and rebuilt the same afternoon is said again. The notice runs on every prompt in every project, so its cost was measured with it, 2026-09-19 on this Mac at 944 processes and load 5: 58ms median, 60ms p90 and 162ms max over 200 prompts with no pile, of which `ps` alone is 37ms median; with a 559 process pile added to that table as a fixture, 32ms median and 43ms max over 100 (no `ps`). Those figures predate the read of the full suite slot's queue (#4676). Measured again with it, 2026-12-09 on this Mac at 831 processes and load 40 on 12 cores, with the queue empty: 74ms median, 80ms p90 and 215ms max over 100 prompts with no pile, of which the queue read is about 6ms median (9ms sourcing the library and reading the queue against 3ms sourcing it alone, 100 of each). All are far inside the hook's 5 second timeout, proved by #466 | 2026-09-19 |
 | 1 root | not a setting | One healthy watcher | Judged by roots alone since #604. A healthy watcher is a launcher with one child at rest (pid 13658 with 13702, observed 2026-08-17, #33), and every send it makes adds nested command substitutions carrying the same command line, so one watcher mid send read 3 or 4 deep on 2026-10-03. Depth therefore says nothing; a second watcher, including the reparented loop of a killed one, is always a second root, proved by #604 | 2026-10-05 |
 
 The two suite figures above were 123 seconds and "roughly 7x" for eleven days, written down
@@ -5087,3 +5088,89 @@ lists. How it works is in README, "Pull requests a session left open". The decis
   carry a credential (`https://name:token@host/...`). So the name and token are dropped before
   the address is read, which also lets such a GitHub origin be counted as its repository, and
   the reason says only that the origin could not be read as a GitHub repository.
+
+## The two review gates end their own run before Claude Code's limit does (#4715)
+
+On 2026-12-08 `review-before-pr-gate.sh` was ended twice at the 60 seconds its registration allows,
+and Claude Code refused the opening with `timed out; blocking because onFailure is "block"`: a
+refusal with no reason, which the one allowed resend then met again. The same payload took 100
+seconds at a load average near 110 and 1.2 to 3.0 seconds at 55, so the gate's own work is short
+and its run time is the Mac's. `pr-review-push-gate.sh` waits by design (150 seconds allowed, a
+wait of 100 inside it), so the same load takes it past its limit the same way.
+
+- **Out of time is still a refusal, now with a reason.** Each gate keeps three numbers counted from
+  its own start, set in each gate as `GB_BUDGET=40` and `GB_BUDGET=120` for what its waits may use,
+  `GB_STOP=45` and `GB_STOP=130` for the stop, and `GB_LIMIT=60` and `GB_LIMIT=150` for the
+  registered limit, which a suite row reads out of `settings.hooks.json` and holds
+  the gate's number to. At the stop the gate refuses in its own words: the step it was in, how
+  long it had run, and what to do next. Neither gate lets the call through. Whether a gate that
+  ran out of time should pass with a note is the issue's first open question and Dan's decision,
+  so nothing here makes it.
+- **One library, `lib/gate-budget.sh`, read by both.** A gate that cannot load it refuses and names
+  it, as for any other library it reads with.
+- **The run is a function in a subshell, never the gate started again.** `scanners-before-push.sh`
+  (#3357) keeps its stop by running itself a second time, which reads the payload and loads every
+  library twice. Here the first shell has already read the command, so the rest of the gate runs
+  as a function in a background subshell with its output in files, and the first shell waits on
+  it. The wait is the shell's own, which a signal interrupts, and a small timer process sends that
+  signal at the stop. A pass or a refusal that finishes in time is relayed as it was, with its
+  exit code.
+- **The run is a process group of its own, and the group is sent a hangup, never a kill.** The
+  first build ended only the run's shell, so a step that never came back (a `gh` with no timeout,
+  which is the step the stop exists for) stayed behind, one more for each attempt. Now the run's
+  shell is started under job control (`set -m` for that one start, which works in bash 3.2 with
+  no terminal, measured) and so leads a group; the run switches job control off again, so what
+  it starts stays in the group. At the stop the shell is killed and the group is sent HUP, then
+  CONT for anything the terminal had stopped. `lib/pr-review.sh` starts a review with `nohup`,
+  which ignores a hangup, and `ai-review-run.py` leaves an ignored hangup ignored, so the review
+  goes on for the next attempt. A kill of the group, which is what the scanner gate does because
+  everything it starts is its own, would end that review. Two costs, both known: the subshell in
+  `pr-review.sh` that waits on a reviewer to clear its phase record and its input is not under
+  `nohup` and ends with the group, leaving what a killed runner leaves, which readers already
+  disbelieve and the next review sweeps; and a process that handles a hangup itself, or that
+  moved to another group or session, is not reached.
+- **A missing library refuses, and the override is read as it always is.** With
+  `lib/gate-budget.sh` gone the push gate has still read the command, so it asks
+  `mt_push_gate_scope` and passes only `SKIP_PR_REVIEW=1` set in front of the push, with the
+  notice to Dan. The first build passed any payload that held those words anywhere, in silence.
+- **A run that had already refused is not refused twice.** The review before PR gate writes a
+  ledger line after it prints a refusal, under a bound of its own. A stop that came during that write
+  printed the run's refusal and then a second one saying nothing was judged, and wrote a second
+  line. The run now marks a refusal as made (`gb_refused`) between printing it and the ledger
+  write, and a stop after the mark passes on what the run printed and exits 2. The write the
+  run had started ends with the group, so one opening leaves at most one line.
+- **The stop starts only once the command is known to be an opening or a push.** Every Bash call
+  reaches these gates, and nearly all leave at the first test. Starting the supervisor before that
+  would put a temporary folder and two processes on every call. So the reading of the command
+  itself stays bounded only by Claude Code's limit, which the README says with its measured sizes.
+- **A wait that was cut never passes as a record that is behind.** `review-agents.py judge
+  --within <seconds>` gives the wait for the call what is left of the gate's time. A call not in
+  the record after a full wait is the measured case "behind", which passes (#4585, #4653). The
+  same absence after a cut wait says nothing, so it is RECORD NOT READ and the opening is refused.
+- **What the stopped run had printed is passed on.** A run stopped while writing its answer had
+  something to say, so the refusal at the stop comes with whatever the run wrote to its error
+  output.
+- **The suites end time on a condition.** Under `HOOK_TESTS_RUNNING=1` each gate reads a shorter
+  budget and the path of a file whose presence is the stop. A row holds a step open with a stand
+  in, writes the file, and asserts the answer, so no row waits on the clock or depends on the load.
+  Without the marker both settings are ignored, which a row asserts.
+- **The stop by the clock has rows of its own.** A row that brings the stop with a file never runs
+  the line that works out the moment to stop at, so a library that counted from the wrong start,
+  or never stopped, kept every gate row green. `test-gate-budget.sh` drives the library with a
+  stand in for a gate: once with the shell's clock (`SECONDS`) set past the stop before the run
+  starts, where the stop is due at once, and once across two real seconds, the only case that
+  waits on time and the only one that runs the timer's sleep. Both fail on a copy whose stop is
+  far off, and the first on a copy that counts from the run's start (`GATE_BUDGET_UNDER_TEST`
+  names the copy).
+
+Measured on 2026-12-08 at a load average of 12 to 14, nine runs each way taken in turn, twice: an
+opening that passes took a median of 0.34 s before and 0.35 s after, a push that passes 0.33 to
+0.34 s both before and after. Measured again on 2026-12-09 with the run in a group of its own, at
+a load average near 20, the same way: an opening took 0.36 and 0.39 s before and 0.40 and 0.39 s
+after, a push 0.36 and 0.37 s before and 0.39 and 0.38 s after.
+
+Not done, and not measured. No stop was reproduced under real load: the rows bring it on with a
+held step. Where the 100 seconds of 2026-12-08 went (the gate's own work or a lock another
+session's hook held) is the issue's second open question and is still open; the step named in the
+next such refusal is the first reading of it. The scanner gate keeps its own copy of the stop, and
+no other blocking gate has one: moving them onto the library is a wider change that waits on Dan.

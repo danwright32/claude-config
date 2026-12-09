@@ -389,8 +389,9 @@ pair = (k.sh_binds_outside("N", "N=1\necho\n", []), k.sh_binds_outside("N", "ech
         k.sh_binds_outside("N", "N=1\necho\n", []))
 if pair != (True, False, True):
     wrong.append("one name asked of two texts in turn answered %r, not (True, False, True)" % (pair,))
-# sh_binds_any asks sh_binds of each name that is one of the text's words or no run of word
-# characters, whichever names were asked of other texts before.
+# sh_binds_any answers as sh_binds does for each name that is one of the text's words or no run of
+# word characters, though it asks sh_binds only of the names sh_could_bind lists and those that are no
+# run of word characters, whichever names were asked of other texts before.
 every = ["X", "Y", "XY", "a.b", "a-b", "Z", "v", "vX"]
 for i in range(4000):
     t = "".join(rnd.choice(pieces + ["a.b=1", "a-b", "printf -vX "]) for _ in range(rnd.randint(0, 30)))
@@ -405,6 +406,114 @@ print("; ".join(wrong) or "ok")
 PY
 bindsoutside="$(python3 -B "$T/bindsoutside.py" "$DIR/slack_drafts_only_gate.py" 2>&1)"
 check "whether the rest of a script binds a local's name is answered as sh_binds over the cut text answers it, and each text keeps its own answer (#4328)" "$bindsoutside"
+
+# The shortcuts that let the gate skip work without changing an answer (#4427), each held to what it
+# stands in for over random texts, and each seen to take its shortcut: sh_assigns_of's names are
+# sh_walk's findall of every assignment; a name sh_could_bind leaves out is one sh_binds finds
+# unbound; and sh_binds_outside answers from a line the cut joins (sh_cut_line) as sh_binds over the
+# cut does.
+cat > "$T/shortcuts.py" <<'PY'
+import importlib.util, random, re, sys
+spec = importlib.util.spec_from_file_location("gate", sys.argv[1])
+gate = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gate)
+wrong = []
+rnd = random.Random(4427)
+pieces = ["X", "X=1", "X+=", "X[2]=", "X[a=1]=", "aX=", "$X", "1X=", " ", "\n", "\n", "#", "'", '"', "\\", "=",
+          "[", "]", ";", "|", "&", "(", ")", "local ", "read ", "for ", "let ", "format ", "readonly ", "((",
+          "$((", "))", "printf -v ", "printf ", "-v", "${X:=", "${X", "Y=", "XY=", "vX", "echo ", "éX="]
+texts = ["".join(rnd.choice(pieces) for _ in range(rnd.randint(0, 40))) for _ in range(6000)]
+allnames = re.compile(r"(?<![\w$])([A-Za-z_]\w*)(?:\[[^\]\n]*\])?\+?=")
+for t in texts:
+    if gate.sh_assigns_of(t)[1] != frozenset(allnames.findall(t)):
+        wrong.append("sh_assigns_of(%r) named %r, not %r" % (t, sorted(gate.sh_assigns_of(t)[1]), sorted(set(allnames.findall(t)))))
+        break
+left_out = 0
+for t in texts:
+    could = gate.sh_could_bind(t)
+    for n in ("X", "Y", "XY", "vX", "a"):
+        if n not in could:
+            left_out += 1
+            if gate.Judge.sh_binds(n, t):
+                wrong.append("sh_could_bind(%r) left out %r, which sh_binds finds bound there" % (t, n))
+                break
+    if wrong:
+        break
+joined = [0]
+real_line = gate.sh_cut_line
+def counted_line(*a):
+    got = real_line(*a)
+    joined[0] += got is not None
+    return got
+gate.sh_cut_line = counted_line
+def cut_of(s, spans):
+    out, upto = [], 0
+    for a, b in sorted(spans):
+        if a > upto:
+            out.append(s[upto:a])
+        upto = max(upto, b)
+    return "".join(out) + s[upto:]
+j = gate.Judge(gate.load_reader())
+for t in texts:
+    for _ in range(3):
+        spans = [(a, rnd.randint(a, len(t) + 1)) for a in (rnd.randint(0, len(t)) for _ in range(rnd.randint(0, 3)))]
+        want = gate.Judge.sh_binds("X", cut_of(t, spans))
+        if j.sh_binds_outside("X", t, spans) != want:
+            wrong.append("sh_binds_outside(X, %r, %r) gave %r, sh_binds over the cut text %r" % (t, spans, not want, want))
+            break
+    if wrong:
+        break
+if not wrong and (left_out < 1000 or joined[0] < 300):
+    wrong.append("the shortcuts were hardly taken: %d names left out, %d lines joined" % (left_out, joined[0]))
+print("; ".join(wrong) or "ok")
+PY
+shortcuts="$(python3 -B "$T/shortcuts.py" "$DIR/slack_drafts_only_gate.py" 2>&1)"
+check "the gate's shortcuts give the answers of what each stands in for, and are taken (#4427)" "$shortcuts"
+
+# A shortcut must cost no line more than the reading it stands in for, or the gate's time limit turns
+# the extra into a different verdict on a long line. Two long lines, each timed against what the gate
+# did there before the shortcuts: a local's cut line holding many quoted assignments of it, against
+# sh_binds over the cut text; and a line of binder words with the name only at its end, against the
+# binders pattern's search of it. The best of three interleaved readings of each, by processor time.
+cat > "$T/longlines.py" <<'PY'
+import importlib.util, sys, time
+spec = importlib.util.spec_from_file_location("gate", sys.argv[1])
+gate = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gate)
+# The gate caches its readings of a text, so every reading starts with the caches empty: otherwise
+# only the first of three pays for the pass over the line, and the best of three is a cache hit.
+caches = [f for f in vars(gate).values() if callable(getattr(f, "cache_clear", None))]
+def best(calls):
+    took = [[] for _ in calls]
+    for _ in range(3):
+        for i, call in enumerate(calls):
+            for f in caches:
+                f.cache_clear()
+            t0 = time.process_time()
+            got = call()
+            took[i].append(time.process_time() - t0)
+    return [min(t) for t in took], got
+wrong = []
+s = 'fz() { local Yq=quiet.sh; echo "' + "Yq=1 " * 1500 + '"; bash "$DIR/$Yq"; }\nfz\n'
+at = s.index("local")
+spans = [(at, s.index(";", at))]
+j = gate.Judge(gate.load_reader())
+(cut, outside), got = best([lambda: gate.Judge.sh_binds("Yq", gate.sh_cut_sorted(s, spans)),
+                            lambda: j.sh_binds_outside("Yq", s, spans)])
+if got is not False or outside > cut * 1.25 + 0.01:
+    wrong.append("sh_binds_outside answered %r in %.3f s where sh_binds over the cut text took %.3f s" % (got, outside, cut))
+line = "echo " + "for format reads export " * 700 + "; read Yz\n"
+pattern = gate.sh_bind_pattern("binders", "Yz")
+(search, binds), got = best([lambda: pattern.search(line), lambda: gate.Judge.sh_binds("Yz", line)])
+if got is not True or binds > search * 1.07 + 0.01:
+    wrong.append("sh_binds answered %r in %.3f s where the binders search took %.3f s" % (got, binds, search))
+print("; ".join(wrong) or "ok")
+print("long lines (#4427): sh_binds_outside %.3f s against %.3f s cutting and asking; sh_binds %.3f s against %.3f s"
+      " searching" % (outside, cut, binds, search), file=sys.stderr)
+PY
+longlines="$(python3 -B "$T/longlines.py" "$DIR/slack_drafts_only_gate.py" 2>"$T/longlines.err")"
+check "a shortcut costs a long line no more than the reading it stands in for (#4427)" "$longlines"
+printf 'SUITE-NOTE %s\n' "$(cat "$T/longlines.err")"
 
 # A judgement run as the gate's own process judges with the cycle collector off (#4328): the gate is
 # run as __main__ on one plain command, and the collector is read once its judgement is given.

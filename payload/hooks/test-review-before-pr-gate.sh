@@ -2173,6 +2173,147 @@ check "F7 in its own words" "RECORD NOT READ: this command opens 2 pull requests
 check_not "F7 with no error of the write added" "No such file" "$(cat "$ERR")"
 
 # ===========================================================================================
+# 4d. B. The gate's own time (claude-config#4715). It ends its own run before the limit its
+# registration gives it and says what it was reading, where Claude Code's limit says nothing of
+# why. A step that does not come back is stood in for by the wait for the call, held until this
+# suite lets it go, and the stop is asked for the moment that wait is holding
+# (REVIEW_BEFORE_PR_STOP_WHEN), so no case here rests on how fast this Mac is (L290).
+# ===========================================================================================
+reset_state; clean_review; new_tx
+cat > "$FAKEBIN/held-wait" <<EOS
+#!/usr/bin/env bash
+# Holds once, while the suite's file is there, up to twice the hang ceiling, so one that outlived
+# the gate's stop is still there when the suite stops looking; says so if it gave up. Its process
+# id is in the file that says it is holding, whole from the moment the file is there.
+[ -e "$WORKDIR/wait-holding" ] && exit 0
+echo \$\$ > "$WORKDIR/wait-holding.new"; mv "$WORKDIR/wait-holding.new" "$WORKDIR/wait-holding"
+t0=\$SECONDS
+while [ -e "$WORKDIR/wait-hold" ] && [ \$((SECONDS - t0)) -lt "\$((\${FAKE_HANG_S:-300} * 2))" ]; do /bin/sleep 0.1; done
+[ -e "$WORKDIR/wait-hold" ] && : > "$WORKDIR/wait-gave-up"
+exit 0
+EOS
+chmod +x "$FAKEBIN/held-wait"
+: > "$WORKDIR/wait-hold"; rm -f "$WORKDIR/wait-holding" "$WORKDIR/wait-gave-up"
+led_before="$(ledger_lines)"
+NO_CALL_LINE=1 HOOK_TESTS_RUNNING=1 REVIEW_BEFORE_PR_STOP_WHEN="$WORKDIR/wait-holding" REVIEW_BEFORE_PR_RECORD_SLEEP="$FAKEBIN/held-wait" fire "$REPO" "$CREATE"
+gave_up=no; [ -e "$WORKDIR/wait-gave-up" ] && gave_up=yes
+# Looked for while its file still holds it: the step the stopped run was waiting on is ended with
+# the run, never left behind, one more for each attempt.
+held_step="$(cat "$WORKDIR/wait-holding" 2>/dev/null)"
+if [ -n "$held_step" ] && hang_wait '! kill -0 "$held_step" 2>/dev/null'; then ok
+else bad "B1 the step the stopped run was waiting on is ended with it (pid '${held_step:-none}' is still running)"; fi
+rm -f "$WORKDIR/wait-hold"
+check_eq "B1 a gate whose step does not come back answers by itself, and refuses" "2" "$rc"
+check_eq "B1 while the step was still held, not once it had given up at the hang ceiling" "no" "$gave_up"
+check "B1 as a record it could not read, in its own words" "RECORD NOT READ: review-before-pr-gate.sh stopped itself" "$err"
+check "B1 naming what it was reading" "while it was reading the review agents this session declared for feat/sync" "$err"
+[[ "$err" =~ stopped\ itself\ [0-9]+s\ after\ it\ started ]] && ok || bad "B1 and how long it had waited: ${err:0:600}"
+check "B1 and the limit it stays inside" "the 60s Claude Code gives it" "$err"
+check "B1 with the next step" "What to do next: run this gh pr create again as it is" "$err"
+check_not "B1 never as a pull request held for a review" "its review is not done" "$err"
+check_eq "B1 with nothing on standard output" "" "$out"
+check_eq "B1 and one line more in the ledger of refusals" "$((led_before + 1))" "$(ledger_lines)"
+l_when=""; l_case=""; l_repo=""; l_branch=""; l_head=""; l_more=""
+[ -f "$LEDGER" ] && { IFS=$'\t' read -r l_when l_case l_repo l_branch l_head l_more <<< "$(tail -n 1 "$LEDGER")" || true; }
+check_eq "B1 under the case of a record not read" "RECORD NOT READ" "$l_case"
+check_eq "B1 with the repository the run had resolved" "acme/widget" "$l_repo"
+check_eq "B1 and the branch" "feat/sync" "$l_branch"
+check_eq "B1 and the head" "$HEAD_SHA" "$l_head"
+
+# The reader's wait for the call gets only what is left of the time the gate gives its waits. With
+# none left it is not waited for at all, and an opening the record does not hold is refused, saying
+# what was not read and how long was waited. The time is ended by a setting read only under the
+# hooks' test marker, so the case does not wait a real budget out.
+reset_state; clean_review; new_tx
+: > "$WORKDIR/waits-counted"
+NO_CALL_LINE=1 HOOK_TESTS_RUNNING=1 REVIEW_BEFORE_PR_BUDGET_SECONDS=0 REVIEW_BEFORE_PR_RECORD_SLEEP="$FAKEBIN/count-waits" fire "$REPO" "$CREATE"
+check_eq "B2 with its time for waits gone, an opening whose call the record does not hold is refused" "2" "$rc"
+check "B2 naming what it could not read" "RECORD NOT READ: Claude Code had not written this call to the session's record" "$err"
+check "B2 and how long it waited for it" "after 0.0s of the 1.5s" "$err"
+check "B2 with the next step" "Run this gh pr create again as it is" "$err"
+check_eq "B2 after no wait" "" "$(cat "$WORKDIR/waits-counted")"
+: > "$WORKDIR/waits-counted"
+HOOK_TESTS_RUNNING=1 REVIEW_BEFORE_PR_BUDGET_SECONDS=0 REVIEW_BEFORE_PR_RECORD_SLEEP="$FAKEBIN/count-waits" fire "$REPO" "$CREATE"
+check_eq "B2 an opening whose call the record holds passes all the same: only a wait is cut" "0" "$rc"
+check_eq "B2 in silence" "" "$out$err"
+# Outside the hooks' tests the setting is not read, so nothing in a session's environment ends the
+# gate's time early.
+: > "$WORKDIR/waits-counted"
+NO_CALL_LINE=1 HOOK_TESTS_RUNNING="" REVIEW_BEFORE_PR_BUDGET_SECONDS=0 REVIEW_BEFORE_PR_RECORD_SLEEP="$FAKEBIN/count-waits" fire "$REPO" "$CREATE"
+tx bash "$TX" "$CALL" "$CREATE"
+check_eq "B2 without the test marker the setting is not read, and the call is waited for in full" "wwww" "$(cat "$WORKDIR/waits-counted")"
+check_eq "B2 and the opening passes as one behind its record" "0" "$rc"
+
+# The numbers: what the gate gives its waits, its stop and the limit it says, held against the
+# limit its registration gives it, so none can drift past the one Claude Code enforces.
+gate_number(){ sed -n "s/^$1=\([0-9][0-9]*\)\$/\1/p" "$GATE"; }
+B_LIMIT="$(gate_number GB_LIMIT)"; B_STOP="$(gate_number GB_STOP)"; B_BUDGET="$(gate_number GB_BUDGET)"
+B_REG=""
+# shellcheck source=/dev/null
+. "$DIR/lib/settings-file.sh" 2>/dev/null && B_REG="$(hook_settings_file "$DIR/..")"
+if command -v jq >/dev/null 2>&1 && [ -n "$B_REG" ]; then
+  b_declared="$(jq -r '[.hooks[][].hooks[]? | select((.command // "") | endswith("/review-before-pr-gate.sh")) | (.timeout // "none") | tostring] | unique | join(" ")' "$B_REG" 2>/dev/null)"
+  check_eq "B3 the limit the gate says is the one its registration gives it" "$b_declared" "$B_LIMIT"
+else
+  echo "SUITE-PART-UNMEASURED the gate's limit against its registration: jq is not on PATH, or no settings.hooks.json or settings.json is in $DIR/.. to read"
+fi
+case "$B_LIMIT:$B_STOP:$B_BUDGET" in
+  *[!0-9:]*|:*|*::*|*:) bad "B3 the gate states its limit, its stop and the time it gives its waits as whole seconds (got '$B_LIMIT', '$B_STOP', '$B_BUDGET')" ;;
+  *) [ "$B_BUDGET" -lt "$B_STOP" ] && [ "$B_STOP" -lt "$B_LIMIT" ] && ok \
+       || bad "B3 the time for waits ($B_BUDGET) ends before the stop ($B_STOP), and the stop before the registered limit ($B_LIMIT)" ;;
+esac
+
+# The library that keeps the time, gone: an opening is refused naming it, never run unbounded.
+NO_BUDGET="$WORKDIR/hooks-no-budget"; mkdir -p "$NO_BUDGET"
+cp "$GATE" "$NO_BUDGET/"; cp -R "$DIR/lib" "$NO_BUDGET/lib"; rm -f "$NO_BUDGET/lib/gate-budget.sh"
+reset_state; new_tx
+GATE_WHOLE="$GATE"; GATE="$NO_BUDGET/review-before-pr-gate.sh"
+fire "$REPO" "$CREATE"
+GATE="$GATE_WHOLE"
+check_eq "B4 the gate with lib/gate-budget.sh gone refuses an opening" "2" "$rc"
+check "B4 naming the library" "RECORD NOT READ: lib/gate-budget.sh is missing" "$err"
+check_eq "B4 and starts no review it could not judge in time" "0" "$(calls)"
+
+# B5. A run stopped while it writes the ledger line of a refusal it has already made: that refusal
+# is the one answer, and the stop adds neither a second refusal nor a second ledger line. The
+# ledger is a pipe nobody reads, so the write holds, and the stop is asked for the moment the
+# bound on that write starts (the sleep it is timed by, stood in for on this one call's PATH).
+reset_state; new_tx; review_of toolu_R1; tx launched "$TX" toolu_R1
+rm -f "$LEDGER" "$LEDGER.1"; mkdir -p "$AI_REVIEW_STATE_DIR"; mkfifo "$LEDGER"
+calln=$((calln + 1)); CALL="toolu_call$calln"; tx bash "$TX" "$CALL" "$CREATE"
+payload_of "$REPO" "$CREATE" > "$WORKDIR/p.json"
+B5_BIN="$WORKDIR/b5-bin"; mkdir -p "$B5_BIN"; rm -f "$WORKDIR/b5-napping"
+cat > "$B5_BIN/sleep" <<EOS
+#!/usr/bin/env bash
+: > "$WORKDIR/b5-napping"
+exec /bin/sleep "\$@"
+EOS
+chmod +x "$B5_BIN/sleep"
+# Its pid is kept and waited for below, and nothing is printed between its start and that wait.
+PATH="$B5_BIN:$PATH" HOOK_TESTS_RUNNING=1 REVIEW_BEFORE_PR_STOP_WHEN="$WORKDIR/b5-napping" bash "$GATE" < "$WORKDIR/p.json" > "$OUT" 2> "$ERR" &
+b5pid=$!
+hang_wait '! kill -0 "$b5pid" 2>/dev/null'; b5_ended=$?
+[ "$b5_ended" -eq 0 ] || kill -9 "$b5pid" 2>/dev/null
+wait "$b5pid" 2>/dev/null; rc=$?
+# What is still held at the pipe is read out and counted: a reader opens it, and one write of
+# nothing from here closes it again once every writer left has written.
+cat "$LEDGER" > "$WORKDIR/b5-ledger" 2>/dev/null &
+b5cat=$!
+: >> "$LEDGER"
+wait "$b5cat" 2>/dev/null
+rm -f "$LEDGER"
+check_eq "B5 a gate stopped in the ledger write of its own refusal ends at the stop" "0" "$b5_ended"
+check_eq "B5 as the refusal it was" "2" "$rc"
+check_eq "B5 in the run's own words" "Refusing to open the pull request for feat/sync: its review is not done." "$(head -n 1 "$ERR")"
+check_eq "B5 which is the only refusal said" "1" "$(grep -c "Refusing" "$ERR")"
+check_not "B5 with no word of a record not read" "RECORD NOT READ" "$(cat "$ERR")"
+check_not "B5 nor of a stop" "stopped itself" "$(cat "$ERR")"
+check_eq "B5 and nothing after the refusal's last line" "$WHY_LINE" "$(tail -n 1 "$ERR")"
+b5_lines="$(grep -c . "$WORKDIR/b5-ledger")"
+[ "${b5_lines:-0}" -le 1 ] && ok || bad "B5 at most one ledger line for the one opening (the pipe held $b5_lines)"
+tx queued "$TX" toolu_R1; tx shown "$TX" toolu_R1
+
+# ===========================================================================================
 # 5. The reader by itself: its exit code is the answer.
 # ===========================================================================================
 new_tx; review_of toolu_R1; tx launched "$TX" toolu_R1
@@ -2183,6 +2324,21 @@ judged="$(python3 "$AGENTS" judge --transcript "$TX" --branch fix/other)"; jrc=$
 check_eq "the reader exits 0 with nothing held" "0" "$jrc"
 python3 "$AGENTS" judge --transcript "$WORKDIR/nope.jsonl" --branch feat/sync >/dev/null 2>&1; jrc=$?
 check_eq "the reader exits 4 on a transcript it cannot open" "4" "$jrc"
+# --within is what the gate has left for waits (claude-config#4715). With none, a call the record
+# does not hold is not waited for and is said as not read; with plenty, every wait is taken.
+new_tx; : > "$WORKDIR/waits-counted"
+judged="$(payload_of "$REPO" "$CREATE" "$TX" toolu_never | REVIEW_BEFORE_PR_RECORD_SLEEP="$FAKEBIN/count-waits" python3 "$AGENTS" judge --branch feat/sync --within 0)"; jrc=$?
+check_eq "the reader exits 4 where its waits were cut and the record does not hold the call" "4" "$jrc"
+check "saying the wait was cut and at what" "the wait for it was ended after 0.0s of the 1.5s" "$judged"
+check_eq "and takes no wait" "" "$(cat "$WORKDIR/waits-counted")"
+: > "$WORKDIR/waits-counted"
+judged="$(payload_of "$REPO" "$CREATE" "$TX" toolu_never | REVIEW_BEFORE_PR_RECORD_SLEEP="$FAKEBIN/count-waits" python3 "$AGENTS" judge --branch feat/sync --within 600)"; jrc=$?
+check_eq "the reader with time left waits for the call and answers as one behind its record" "0" "$jrc"
+check "in the word for it" "behind	" "$judged"
+check_eq "after every wait" "wwww" "$(cat "$WORKDIR/waits-counted")"
+tx bash "$TX" toolu_held "$CREATE"
+judged="$(payload_of "$REPO" "$CREATE" "$TX" toolu_held | python3 "$AGENTS" judge --branch feat/sync --within 0)"; jrc=$?
+check_eq "the reader with no time left still answers where the record holds the call" "0:" "$jrc:$judged"
 
 # ===========================================================================================
 # 6. R7. The order the skill and the rule files set: review, then the first push, then the opening.
@@ -2315,7 +2471,7 @@ for line in open(path).read().replace("\\\n", " ").splitlines():
     if not line.lstrip().startswith("#"):
         code.append(line)
 text = "\n".join(code)
-name = r"(?<![A-Za-z0-9_${])((?:ps|mt|po|hook)_[a-z_]+)"
+name = r"(?<![A-Za-z0-9_${])((?:ps|mt|po|hook|gb)_[a-z_]+)"
 defined = set(re.findall(r"([a-z_]+)\(\)", text))
 called = set(re.findall(name, text))
 if needs_var:

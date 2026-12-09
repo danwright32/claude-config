@@ -5,6 +5,7 @@ clause saying what the failure looks like. Read the whole entry before a rule de
 anything: `~/claude-config-sync/claude-sync lesson L174`, or the entry in ~/.claude/LESSONS.md,
 which is NOT loaded into the session.
 
+- L901. Pin a total several branches change as a list of its members, never one number, or two additions merge cleanly to a total one short.
 - L876. A guard walking the repository tree counts a nested worktree as a second copy, so exclude nested checkouts or every uniqueness count doubles.
 - L873. Hold a dependency back on purpose and tell the update bot in the same change, or every grouped update carrying it fails and blocks the other bumps.
 - L854. A branch treating a family as its one member mishandles every later one; switch on the member and refuse unknowns.
