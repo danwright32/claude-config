@@ -56,3 +56,4 @@ which is NOT loaded into the session.
 - L867. Page a table that is written during the read by key position, never OFFSET: a row landing between pages repeats or skips one even under a unique order.
 - L753. In a Next.js error boundary wire Try again to retry, never reset: reset re-renders the payload the browser holds, so the button looks dead.
 - L866. Never export or pass as an argument a value of unbounded size (commit message, diff, API body): pipe it or use a file, or every later exec fails.
+- L902. A Worker fetching another Worker on its own Cloudflare zone needs a service binding or global_fetch_strictly_public; probe through the caller.
