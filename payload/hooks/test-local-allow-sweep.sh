@@ -40,6 +40,7 @@ FAKE_ASSIGN="RGsbDJuyuFSMCiK4gnZm"
 FAKE_FLAG="TARKU4xHlfoL8Ld3pIAvjkaeiElo8X5Y6hvV"
 FAKE_CF="Mu2Q7bFErl22VHXrRzdRySqGZ7eUhA6SpanQFtu0"
 TOKEN_NAME="CLOUDFLARE_API_TOKEN"
+CR="$(printf '\r')"
 
 # A bare first word is shown as a rule's program only when a folder on the PATH holds a file of that
 # name, so the programs the fixtures run are files in a folder of this suite's own, whatever this
@@ -389,6 +390,8 @@ check "#4608 a rule offered and kept: not offered again while the record reads" 
 printf 'this is not a line the check writes\n' > "$(record_file)"
 sweep
 check "#4608 a rule offered and kept, record unreadable: says so and offers nothing" "$(has 'could not be read')"
+check "#4608 a rule offered and kept, record unreadable: says the next offer holds the kept rules too" "$(has 'including any Dan was already offered and kept')"
+check "#4608 a rule offered and kept, record unreadable: still one line" "$([ "$(printf '%s\n' "$OUT" | grep -c .)" -eq 1 ] && echo ok || echo "$(printf '%s\n' "$OUT" | grep -c .) lines")"
 sweep
 check "#4608 a rule offered and kept, record unreadable: offered once more at the start after" "$(has 'Remove rule 1')"
 sweep
@@ -440,6 +443,26 @@ sweep
 check "#4608 one new rule saved three times: the flagged and the offered are counted" "$(has '8 are flagged, and the 5 seen at an earlier session start are offered')"
 check "#4608 one new rule saved three times: the newer count is of entries too" "$(has '3 newer flagged rules were first seen')"
 check "#4608 one new rule saved three times: the grouped option counts the same" "$(has '"Remove all 5 seen at an earlier start (3 newer left out)"')"
+
+# The lines that are not an offer count entries of the file too, so a rule saved three times is three
+# there as it is in the offer that follows.
+world countcopies
+fixture 'Bash(kill 48213)' 'Bash(kill 48213)' 'Bash(kill 48213)' 'Bash(kill 48214)'
+sweep_as none
+check "#4608 counted in entries: the line at a start that does not say how it began" "$(has 'holds flagged allow rules not said before (4)')"
+sweep
+check "#4608 counted in entries: the line at a record that could not be read" "$(has 'its flagged allow rules (4) are not offered at this start')"
+sweep
+check "#4608 counted in entries: the offer after it counts the same four" "$(has 'has 4 allow rules; 4 are flagged:')"
+if [ "$(id -u)" != 0 ]; then
+  add_rule 'Bash(kill 48215)'; add_rule 'Bash(kill 48215)'
+  chmod 555 "$W/home/.claude/state/local-allow-sweep"
+  sweep
+  chmod 755 "$W/home/.claude/state/local-allow-sweep"
+  check "#4608 counted in entries: the line at rules first seen that could not be recorded" "$(has 'first seen at this session start (2)')"
+else
+  echo "SUITE-PART-UNMEASURED the count of rules first seen that could not be recorded: running as root, which writes into a mode 555 folder"
+fi
 
 # With no newer rule the grouped option is worded as before.
 world groupold
@@ -690,6 +713,36 @@ check "#4608 quoted value: a quote left open before the program hides it" "$(has
 check "#4608 quoted value: a word inside an escaped value is not the program" "$(has 'rule 8 (Bash): ')"
 check "#4608 quoted value: a first word starting with a dash is not a program, even one on the PATH" "$(has 'rule 9 (Bash): ')"
 
+# A value holding $, a backtick, an opening bracket or a brace can run past the next space as a
+# shell reads it, so the word after such an assignment may still be inside the value and is not the
+# program. A value holding a separator names a second program inside the word, so the word after it
+# is that program's argument. Each such word here is mytool, a program on the PATH, so only the
+# reading keeps it out. A carriage return splits no word in a shell, so the value it sits in is one
+# word and the program after it is the true one. Rules 6 and 7 are the controls.
+world substitution
+fixture 'Bash(NOTE=$( mytool list ) kill 48213)' \
+  'Bash(NOTE=`echo mytool list` kill 48213)' \
+  'Bash(NOTE=${NOTE:- mytool list } kill 48213)' \
+  'Bash(NOTE=( mytool list ) kill 48213)' \
+  'Bash(NOTE=$[ mytool + 1 ] kill 48213)' \
+  "Bash(NOTE=correct${CR}mytool kill 48213)" \
+  'Bash(MODE=fast mytool --port 12345)' \
+  'Bash(NOTE=x;echo mytool 48213)' \
+  'Bash(NOTE=x|echo mytool 48213)' \
+  'Bash(NOTE=x&&echo mytool 48213)' \
+  'Bash(NOTE=x>echo mytool 48213)'
+offer
+for n in 8 9 10 11; do
+  check "#4608 substitution: rule $n, a value holding a separator ends the command, so the word after it is not named" "$(has "rule $n (Bash): ")"
+done
+check "#4608 substitution: a word inside an unquoted \$( ) is not the program" "$(has 'rule 1 (Bash): ')"
+check "#4608 substitution: a word inside backticks is not the program" "$(has 'rule 2 (Bash): ')"
+check "#4608 substitution: a word inside \${X:- } is not the program" "$(has 'rule 3 (Bash): ')"
+check "#4608 substitution: a word inside an array is not the program" "$(has 'rule 4 (Bash): ')"
+check "#4608 substitution: a word inside \$[ ] is not the program" "$(has 'rule 5 (Bash): ')"
+check "#4608 substitution: a carriage return splits no word, so the program after the value is named" "$(has 'rule 6 (Bash kill): ')"
+check "#4608 substitution: the program after a plain assignment is named" "$(has 'rule 7 (Bash mytool): ')"
+
 # A bare first word is shown only when a folder on the PATH holds a file of that name, so a token
 # run as a command is not printed; a shell builtin, an alias or a function shows as the tool alone.
 # A name that is on the PATH still passes the tests a path part does. A PATH entry that is not a
@@ -723,23 +776,50 @@ check "#4608 on the PATH: a program of 33 characters is not" "$(has 'rule 7 (Bas
 check "#4608 on the PATH: an empty PATH entry is not looked in" "$(has 'rule 8 (Bash): ')"
 check "#4608 on the PATH: a PATH entry that is not a full path is not looked in" "$(has 'rule 9 (Bash): ')"
 
-# A tool name is held to the limits of a path part: plain characters, 32 of them at most, and no
-# hidden shape. Rules 2 and 4 are the controls.
-TOOL32="tool_name_exactly_thirty_two_chr"
-TOOL33="tool_name_exactly_thirty_three_ch"
-check "fixture: the 32 character tool name is 32 characters" "$([ "${#TOOL32}" -eq 32 ] && echo ok || echo "${#TOOL32}")"
-check "fixture: the 33 character tool name is 33 characters" "$([ "${#TOOL33}" -eq 33 ] && echo ok || echo "${#TOOL33}")"
+# The name before the bracket of a rule that is not a Bash rule is never shown as typed: one of
+# Claude Code's own tools shows as that tool, a name starting mcp__ as "an MCP tool", and anything
+# else as "rule". The name is the whole text before the bracket, or the whole rule where there is
+# no bracket, so no piece cut out of a longer word is shown either. Rules 9 to 13 are the controls.
 world toolname
-fixture 'invented_tool_ab12cd34_ef56gh78_ij90(/tmp/no-such-folder-4608/x)' \
-  "$TOOL32(/tmp/no-such-folder-4608/x)" \
-  "$TOOL33(/tmp/no-such-folder-4608/x)" \
-  'Read(/tmp/no-such-folder-4608/x)'
+fixture 'JBSWY3DPEHPK3PXP(/tmp/no-such-folder-4608/x)' \
+  'ab12cd34_ef56gh78_ij90kl12(/tmp/no-such-folder-4608/x)' \
+  'hunter2secret(/tmp/no-such-folder-4608/x)' \
+  'inventedpassphraseword /tmp/no-such-folder-4608/x' \
+  'abcd1234-ef56gh78-secretpart(/tmp/no-such-folder-4608/x)' \
+  'mcp__inventedserver__tool(/tmp/no-such-folder-4608/x)' \
+  'mcp__invented-server__hunter2secret /tmp/no-such-folder-4608/x' \
+  'read(/tmp/no-such-folder-4608/x)' \
+  'Read(/tmp/no-such-folder-4608/x)' \
+  'Edit(/tmp/no-such-folder-4608/x)' \
+  'Write(/tmp/no-such-folder-4608/x)' \
+  'WebFetch(/tmp/no-such-folder-4608/x)' \
+  'NotebookEdit(/tmp/no-such-folder-4608/x)' \
+  'Read /tmp/no-such-folder-4608/x' \
+  'Readhunter2secret(/tmp/no-such-folder-4608/x)'
 offer
-check "#4608 tool name: one of short runs between underscores, over 32 characters, is not printed" "$(lacks 'invented_tool' 'the tool name of rule 1')"
-check "#4608 tool name: that rule is still listed" "$(has 'rule 1 (rule /tmp/...): ')"
-check "#4608 tool name: one of 32 characters is shown" "$(has "rule 2 ($TOOL32 /tmp/...): ")"
-check "#4608 tool name: one of 33 characters is not" "$(has 'rule 3 (rule /tmp/...): ')"
-check "#4608 tool name: a tool Claude Code names is shown" "$(has 'rule 4 (Read /tmp/...): ')"
+check "#4608 tool name: a typed name in the shape of a one time code seed is not printed" "$(lacks 'JBSWY3DPEHPK3PXP' 'the typed name of rule 1')"
+check "#4608 tool name: that rule is still listed, as a rule" "$(has 'rule 1 (rule /tmp/...): ')"
+check "#4608 tool name: a typed name of short runs between underscores is not printed" "$(lacks 'ab12cd34_ef56gh78_ij90kl12' 'the typed name of rule 2')"
+check "#4608 tool name: that rule is listed as a rule" "$(has 'rule 2 (rule /tmp/...): ')"
+check "#4608 tool name: a typed name that is a plain short word is not printed" "$(lacks 'hunter2secret' 'the typed name of rule 3, 7 or 15')"
+check "#4608 tool name: that rule is listed as a rule" "$(has 'rule 3 (rule /tmp/...): ')"
+check "#4608 tool name: a bare word with no bracket is not printed" "$(lacks 'inventedpassphraseword' 'the bare word of rule 4')"
+check "#4608 tool name: a rule with no bracket is listed as a rule" "$(has 'rule 4 (rule): ')"
+check "#4608 tool name: no piece of a typed name holding dashes is printed" "$(lacks 'abcd1234' 'a piece of the typed name of rule 5')"
+check "#4608 tool name: that rule is listed as a rule" "$(has 'rule 5 (rule): ')"
+check "#4608 tool name: a name starting mcp__ shows as an MCP tool" "$(has 'rule 6 (an MCP tool /tmp/...): ')"
+check "#4608 tool name: the server of an MCP rule is not printed" "$(lacks 'inventedserver' 'the server of rule 6')"
+check "#4608 tool name: a name starting mcp__ with a dash and no bracket shows as an MCP tool" "$(has 'rule 7 (an MCP tool): ')"
+check "#4608 tool name: nothing typed after mcp__ is printed" "$(lacks 'mcp__' 'a typed MCP name')"
+check "#4608 tool name: a tool's name in another case is not on the list" "$(has 'rule 8 (rule /tmp/...): ')"
+check "#4608 tool name: Read is shown" "$(has 'rule 9 (Read /tmp/...): ')"
+check "#4608 tool name: Edit is shown" "$(has 'rule 10 (Edit /tmp/...): ')"
+check "#4608 tool name: Write is shown" "$(has 'rule 11 (Write /tmp/...): ')"
+check "#4608 tool name: WebFetch is shown" "$(has 'rule 12 (WebFetch /tmp/...): ')"
+check "#4608 tool name: another of Claude Code's own tools is shown" "$(has 'rule 13 (NotebookEdit /tmp/...): ')"
+check "#4608 tool name: a tool's name before a space is not the whole name" "$(has 'rule 14 (rule): ')"
+check "#4608 tool name: a typed name that only starts with a tool's name is a rule" "$(has 'rule 15 (rule /tmp/...): ')"
+check "#4608 tool name: every rule of the fixture is offered" "$(has '15 are flagged:')"
 
 # Looking names up has a time limit, so a disk that does not answer cannot hold the session start.
 # Past it nothing more is looked up, the rules are named by what is already known, and that is said.

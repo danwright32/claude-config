@@ -1532,7 +1532,8 @@ words, on each offered rule's line and in each one rule option
 the first word is printed; Dan approved the reversal on 2026-12-09 ("name by program plus redacted
 path start").
 
-**Nothing reaches a name but a program name or a path already on disk (#4608).** The first build of
+**Nothing reaches a name but a tool Claude Code names, a program name or a path already on disk
+(#4608).** The first build of
 the name showed every plain part of a path whose first folder existed. A review of it found three
 things that are only text in a rule reaching the picker: a folder named for an account's address (a
 cloud drive's folder is named that way), a folder named by a long run of hex, and the organization
@@ -1584,10 +1585,33 @@ without it (each was taken out of a copy of the module and the suite run against
   that is no assignment (a URL with a query) is the program word itself, not skipped. A quote
   left open after the program hides nothing, so a prefix rule cut inside a quoted argument keeps
   its program. 3 of the 1690 rules above lost their program to this reading.
-- A tool name passes the tests of a path part too, so one of short runs between underscores, which
-  the shape test passes, is not shown past 32 characters. It is checked against no list of tools
-  (a connected server names its own), so a plain name of 32 characters or fewer before the bracket
-  is shown as written; all 13 flagged rules of other tools on that Mac keep their tool's name.
+- A third review found five values a shell reads as one word and this reading split, so a word
+  inside one was named as the program when it was itself a program on the PATH (`yes`, `open`):
+  an unquoted `$( ... )`, backticks, `${NAME:- ... }`, an array and a brace list. No token could
+  show that way, only the wrong program. So no program is shown after an assignment whose value
+  holds `$`, a backtick, an opening bracket or brace, or one of `| & ; < >` (a separator ends the
+  command inside the word, so the word after it is an argument of a program named there). The
+  words are split on a space, a tab and a new line only, as a shell splits them: a carriage
+  return or any other blank character stays inside its word, so `NAME=<word><CR><word> prog`
+  names `prog`. Counted on 2026-12-09 over the same 16 files: none of the 1636 Bash rules named
+  with a program lost it, gained one or changed it.
+- The name before the bracket of a rule that is not a Bash rule is never shown as typed (Dan,
+  2026-12-09). Until then a tool name passed the tests of a path part and was checked against no
+  list, so a plain name of 32 characters or fewer was shown as written, and the third review
+  showed what that let through: a one time code seed, a word of short runs between underscores
+  and a plain short word before the bracket, a bare word in a rule with no bracket at all, and a
+  piece cut out of a name at its first dash (`mcp__claude-in-chrome__navigate` read
+  `mcp__claude`). Now one of Claude Code's own tools shows as that tool, a name starting `mcp__`
+  shows as `an MCP tool`, and anything else shows as `rule`. The name is the whole text before
+  the bracket, or the whole rule where there is no bracket, compared with one list in the module
+  (`CLAUDE_CODE_TOOLS`): the tools reference in Claude Code's documentation, the tools declared
+  in `tools/typescript/claude-code-types/claude-code-tools/`, and the names earlier versions
+  used. The installed hook cannot read that types folder, which is outside the payload, so the
+  list is written out and nothing checks it against a later build. The costs: a rule for a
+  connected server's tool is no longer told apart by its server, and a tool Claude Code adds
+  later reads `rule` until the list has it, which hides the tool and shows nothing typed. Counted
+  the same day over the same 16 files: all 13 flagged rules of other tools are named by a tool on
+  the list, as they were before, none reads `an MCP tool` and none reads `rule`.
 - The label and the name are both handed to the redactor in the same run as the rules, so naming
   adds no process. A name it would change loses its path, and a label it would change loses its
   program.
@@ -1672,7 +1696,10 @@ says how many newer ones there are, and no option holds one. With more than thre
 is groups, where one pick removes many rules, so the grouped option is worded
 `Remove all N seen at an earlier start (M newer left out)` and its command names those N alone.
 The flagged, the offered and the newer are all counted in entries of the file, so the first is the
-sum of the other two when one rule is saved more than once.
+sum of the other two when one rule is saved more than once. The lines said when nothing is offered
+(the start did not say how it began, the record could not be read, the rules first seen could not
+be recorded) count entries too, where they counted distinct rules and so gave a smaller number than
+the offer after them.
 
 **The record.** One file per settings file, `~/.claude/state/local-allow-sweep/<key>`, holding a 12
 character sha256 prefix of the whole rule to a line and never a rule's text: a bare one for a rule
@@ -1697,7 +1724,9 @@ imports, `~/.claude/state` is none of those, and neither payload holds a `state`
   line is said the first time a rule is flagged in a project, where having no record is the normal
   case, because a record that was lost reads the same. The record was the only copy of which rules
   were already offered and kept, so the offer after an unreadable one holds those too, once, and
-  the start after that is quiet again. Not repeating them would take a second copy of the record
+  the start after that is quiet again. The one line says so ("including any Dan was already
+  offered and kept"), at a first start as well, since a record that was lost reads the same as
+  one never written. Not repeating them would take a second copy of the record
   and a rule for when the two disagree, which is not built: the record is written by a rename over
   the old file, so it is damaged only by something outside the check. A record that cannot be
   written is said at every start, since the rules would otherwise be new for ever and never

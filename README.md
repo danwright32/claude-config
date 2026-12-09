@@ -12657,8 +12657,8 @@ repository's own `.claude/worktrees` is not a temp folder; `/tmp` and `/var/tmp`
 - **What is said.** Each offered rule by position, name and why, such as
   `rule 4 (Bash cat ~/Apps/repo/notes.txt): one off: literal arguments`, and each option that removes
   one rule carries the same name (#4608). The name is the tool, the program and where the rule's first
-  path starts, to 64 characters, written from `~` under the home folder. Nothing is in a name but a
-  program name or a path already on this Mac:
+  path starts, to 64 characters, written from `~` under the home folder. Nothing is in a name but
+  one of Claude Code's own tool names, a program name or a path already on this Mac:
   - every part of a shown path exists on disk; the first part that does not, and all after it, is
     `...`, so `gh api repos/<org>/<repo>` in a project with a `repos` folder reads `Bash gh repos/...`;
   - a part that exists is `[hidden]` when it holds an `@`, a long run of hex, a long run of mixed
@@ -12670,9 +12670,17 @@ repository's own `.claude/worktrees` is not a temp folder; `/tmp` and `/var/tmp`
     `Bash` for the same reason, and so does a program the hook's PATH lacks;
   - the command is read with quotes honored, and no program is named after a quoted or escaped
     value, after an assignment with nothing behind its `=`, or for a first word starting with a
-    dash: a word inside `NAME="several words"` is never taken for the program;
-  - a program's name and a tool's name pass the same tests as a path part (plain characters, 32 at
-    most, no long run of hex or of mixed letters and digits); one that fails reads `Bash` or `rule`;
+    dash: a word inside `NAME="several words"` is never taken for the program. Neither is a word
+    after a value holding `$`, a backtick, an opening bracket or brace, or one of `| & ; < >`, so
+    one inside `NAME=$( ... )`, backticks, `${NAME:- ... }` or an array is not named;
+  - a program's name passes the same tests as a path part (plain characters, 32 at most, no long
+    run of hex or of mixed letters and digits); one that fails reads `Bash`;
+  - for a rule that is not a Bash rule, the name before the bracket is never shown as typed
+    (Dan, 2026-12-09). One of Claude Code's own tools shows as that tool (`Read`, `Edit`, `Write`,
+    `WebFetch` and the rest, from the one list `CLAUDE_CODE_TOOLS` in `lib/local-allow-rules.py`),
+    a name starting `mcp__` shows as `an MCP tool`, and anything else shows as `rule`. So a rule
+    for a connected server's tool is not told apart by its server, and a tool Claude Code adds
+    later reads `rule` until it is added to that list;
   - a rule holding a key or token is named by its program alone, such as
     `rule 6 (Bash curl): holds a key or token`.
 
@@ -12686,8 +12694,9 @@ repository's own `.claude/worktrees` is not a temp folder; `/tmp` and `/var/tmp`
   offer nor record. An offer leaves out the rules first seen at that start and says how many; with
   more than three to offer, the grouped option reads
   `Remove all N seen at an earlier start (M newer left out)` and removes those N alone. The counts
-  are of entries in the file, so a rule saved three times counts three times in each. If the hook's
-  input does not say how the start began, nothing is offered and it says so every time.
+  are of entries in the file, so a rule saved three times counts three times in each, and in the
+  lines said when nothing is offered. If the hook's input does not say how the start began, nothing
+  is offered and it says so every time.
 - **Once, from a record of hashes.** What was seen and what was offered is kept per settings file in
   `~/.claude/state/local-allow-sweep/`, as hashes of the rules and never their text, on this Mac only
   (the sync does not carry `~/.claude/state`). It speaks again only when a rule seen at an earlier
@@ -12696,8 +12705,9 @@ repository's own `.claude/worktrees` is not a temp folder; `/tmp` and `/var/tmp`
   missing or cannot be read, nothing is offered at that start, one line says so, and a new record is
   written; expect that line the first time a project has a flagged rule. A record that could not be
   read was the only copy of which rules you had already been offered and kept, so the next offer
-  holds those once more. Delete the folder to start
-  over: every flagged rule is then seen at the next new session and offered at the one after.
+  holds those once more, and that line says so ("including any Dan was already offered and kept").
+  Delete the folder to start over: every flagged rule is then seen at the next new session and
+  offered at the one after.
 - **Removing.** The picker's options carry the command, which you can also run by hand:
   `python3 ~/.claude/hooks/lib/local-allow-rules.py remove --project <dir> --rules <pos:fingerprint,...>`.
   It takes a backup first, to `~/.claude-allow-rule-backups/` (never inside `~/.claude`, which syncs to

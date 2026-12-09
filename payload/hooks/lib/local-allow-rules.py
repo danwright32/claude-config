@@ -35,10 +35,11 @@ WHAT IS FLAGGED, per rule:
 
 WHAT IS PRINTED OF A RULE: its position, its kinds and its name, never its text. The name is its tool,
 its program, and where the first path among its words starts (claude-config#4608: named by number
-and kind alone, nobody could see which rule a pick would remove). Nothing reaches the name but a
-program name or a path already on this machine. The redactor has shapes for a token after a flag
-named for one and for a bare Cloudflare token (claude-config#1585), but a key in a shape it lacks
-could sit where a path would, so what is shown does not rest on the detector being complete (L27):
+and kind alone, nobody could see which rule a pick would remove). Nothing reaches the name but one
+of Claude Code's own tool names, a program name or a path already on this machine. The redactor has
+shapes for a token after a flag named for one and for a bare Cloudflare token (claude-config#1585),
+but a key in a shape it lacks could sit where a path would, so what is shown does not rest on the
+detector being complete (L27):
   a rule the redactor would change shows no path at all, wherever its key sits;
   a word holding = is never a path, and neither is a word with no slash;
   every part of a shown path exists on this machine: under / for a word starting with a slash,
@@ -57,12 +58,18 @@ could sit where a path would, so what is shown does not rest on the detector bei
     of a URL is never one, and a bare first word only where a folder on the PATH holds a file of
     that name, so a token run as a command is not shown. A shell builtin, an alias or a function
     is on no PATH folder, so its rule is named by the tool alone;
-  the command's words are read as a shell reads them, quotes honored, and only as far as the
-    program. No program is shown after a word holding a quote or an escape (a word inside a quoted
-    value is not the program), after an assignment with nothing behind its =, when a quote before
-    the program never closes, or for a first word starting with a dash;
-  a tool name passes the tests of a path part too. It is checked against no list of tools, so a
-    plain name of 32 characters or fewer before the bracket is shown as written;
+  the command's words are read as a shell reads them, quotes honored, split on a space, a tab
+    and a new line only, and only as far as the program. No program is shown after a word holding
+    a quote or an escape (a word inside a quoted value is not the program), after an assignment
+    with nothing behind its =, after an assignment whose value holds $, a backtick, an opening
+    bracket or brace, or one of | & ; < > (a substitution, an array or a brace can run past the
+    next space, so the word after it may still be inside the value, and a separator ends the
+    command inside the word), when a quote before the program never closes, or for a first word
+    starting with a dash;
+  the name before the bracket of a rule that is not a Bash rule is never shown as typed. One of
+    Claude Code's own tools (CLAUDE_CODE_TOOLS below) shows as that tool, a name starting mcp__
+    shows as "an MCP tool", and anything else shows as "rule". The name is the whole text before
+    the bracket, or the whole rule where there is no bracket;
   the label and the name are handed to the redactor in the same run as the rules. A name it would
     change loses its path, and a label it would change loses its program.
 Only a rule that can be in an offer is named, so a start with nothing to offer looks nothing up.
@@ -98,7 +105,7 @@ carries, so the record stays on this Mac.
     one line says so with the reason (there is none yet, it could not be opened, or it holds a line
     this check did not write), and a new record is written over it, so the next new session offers.
     The record was the only copy of which rules were already offered and kept, so that offer holds
-    those too, once.
+    those too, once, and the one line says so.
     A record that cannot be written is said at every start, since the rules would otherwise be new
     for ever and never offered.
 
@@ -288,7 +295,24 @@ def allow_rules(doc):
 # ---- judging a rule ------------------------------------------------------------------------------
 
 _BASH = re.compile(r"^Bash\((.*)\)$", re.S)
-_TOOL = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)")
+# The names Claude Code gives its own tools: its tools reference, the tools its type definitions
+# declare, and the names earlier versions used, which a rule saved then still holds. The one list a
+# name before a bracket is shown from, so a name missing here reads "rule", which hides the tool
+# and shows nothing typed.
+CLAUDE_CODE_TOOLS = frozenset("""
+Agent AppifactRepl Artifact ArtifactCheck ArtifactComments ArtifactData AskUserQuestion Bash
+BashOutput ClaudeDesign CronCreate CronDelete CronList DesignSync Edit EndConversation
+EnterPlanMode EnterWorktree ExitPlanMode ExitWorktree FetchInboxMessage GetTask Glob Grep
+KillShell LS LSP ListAgents ListConnectors ListMcpResourcesTool ListPlugins ListSkills Monitor
+MultiEdit NotebookEdit NotebookRead OfferChromeSetup Poll PowerShell Projects ProposeGoal
+PublishPlugin PushNotification REPL Read ReadMcpResourceDirTool ReadMcpResourceTool
+ReadNotifications RemoteTrigger ReportFindings ScheduleWakeup SearchMcpRegistry SearchPlugins
+SearchSkills SendFeedback SendFile SendMessage SendUserFile SendUserMessage ShareOnboardingGuide
+ShowOnboardingRolePicker Skill SlashCommand SubagentHandback SuggestConnectors
+SuggestPluginInstall SuggestSkills Task TaskCreate TaskGet TaskList TaskOutput TaskStop
+TaskUpdate TodoWrite ToolSearch WaitForMcpServers WebFetch WebSearch Workflow Write
+""".split())
+MCP_TOOL = "an MCP tool"
 _TEMP = re.compile(
     r"(?<![A-Za-z0-9_.-])dist/"
     r"|(?<![A-Za-z0-9_.-])(?:/private)?(?:/var)?/tmp(?![A-Za-z0-9_.-])"
@@ -305,6 +329,13 @@ HIDDEN = "[hidden]"
 LOOKUP_SECONDS = 2.0
 _CHAIN = re.compile(r"[|;<>`]|&&|\$\(")
 _ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=(.*)$", re.S)
+# What a shell splits a command's words on. A carriage return is not one of them.
+_WORD_BREAK = " \t\n"
+_WORDS = re.compile("[^%s]+" % _WORD_BREAK)
+# What makes an assignment's value more than one plain word to a shell. $( ), $[ ], ${ }, backticks,
+# an array's brackets and a brace list can run past the next space, and a separator ends the
+# command inside the word, so the program is no longer the word after it.
+_NOT_ONE_WORD = re.compile(r"[$`({|&;<>]")
 _NUMBER_ARG = re.compile(r"^[0-9]{3,}$")
 
 
@@ -328,7 +359,7 @@ def opaque(name):
 
 def plain_name(name):
     """Whether a name may be shown as it is written: plain characters, 32 at most, and not opaque.
-    The one test for a part of a path, a program and a tool."""
+    The one test for a part of a path and a program."""
     return bool(_PATH_NAME.match(name)) and not opaque(name)
 
 
@@ -428,10 +459,11 @@ def _program(cmd, project, look):
     token run as a command is not shown, and neither is a shell builtin, an alias or a function.
 
     The words are read as a shell reads them, quotes honored, and no program is shown where that
-    reading is not sure: a word inside a quoted value is not the program."""
+    reading is not sure: a word inside a quoted value is not the program, and neither is one inside
+    a substitution, an array or a brace."""
     lex = shlex.shlex(cmd, posix=True)
-    lex.whitespace_split, lex.commenters = True, ""
-    as_written = cmd.split()
+    lex.whitespace_split, lex.commenters, lex.whitespace = True, "", _WORD_BREAK
+    as_written = _WORDS.findall(cmd)
     try:
         for k, word in enumerate(lex):
             # A word the shell reads differently from how it is written holds a quote or an escape.
@@ -440,8 +472,10 @@ def _program(cmd, project, look):
                 return None
             m = _ASSIGNMENT.match(word)
             if m:
-                # With nothing behind the =, the next word may be the value somebody meant.
-                if not m.group(1):
+                # With nothing behind the =, the next word may be the value somebody meant, and
+                # after a value that is not one plain word, the next word may still be inside it,
+                # or be an argument of a program named inside it.
+                if not m.group(1) or _NOT_ONE_WORD.search(m.group(1)):
                     return None
                 continue
             base = word.rsplit("/", 1)[-1]
@@ -462,15 +496,22 @@ def bare_label(rule):
     return "Bash" if _BASH.match(rule) else "rule"
 
 
+def tool_label(rule):
+    """What stands for the tool of a rule: the name before its bracket when that is one of Claude
+    Code's own tools, and otherwise words of this check's, so nothing typed there is shown."""
+    name = rule.split("(", 1)[0]
+    if name in CLAUDE_CODE_TOOLS:
+        return name
+    return MCP_TOOL if name.startswith("mcp__") else "rule"
+
+
 def label(rule, project, look):
-    """The tool and the command's program: never anything from its arguments. A tool's name is held
-    to the limits of a path part, so one in the shape of a key is not shown."""
+    """The tool and the command's program: never anything from its arguments."""
     m = _BASH.match(rule)
     if m:
         word = _program(_prefix_part(m.group(1))[0], project, look)
         return "Bash %s" % word if word else "Bash"
-    t = _TOOL.match(rule)
-    return t.group(1) if t and plain_name(t.group(1)) else "rule"
+    return tool_label(rule)
 
 
 def path_start(word, project, look):
@@ -779,13 +820,16 @@ def sweep(settings_file, project, common):
     source = source.get()
     if source in LATER_STARTS:
         return 0
+    # Counted in entries of the file, as an offer counts, so a rule saved more than once is the same
+    # number in every line.
+    entries = lambda fps: sum(1 for f in flagged if fingerprint(f[1]) in fps)
     if source != "startup":
         if new or waiting:
             print("Local allow rules (%s): %s holds flagged allow rules not said before (%d), but this session start "
                   "did not say how it began (the hook's input named %s, and this check knows startup, resume, clear "
                   "and compact), so a rule added after the session started could not be told from an older one and "
                   "none was offered. Nothing was changed. Tell Dan."
-                  % (ISSUE, shown, len(new | waiting), "no source" if source is None else "a source it does not know"))
+                  % (ISSUE, shown, entries(new | waiting), "no source" if source is None else "a source it does not know"))
         return 0
     # A rule is offered only from the start after the one that first saw it, so nothing is offered
     # while no rule is waiting, and an offer leaves out the rules first seen now. The rules said
@@ -800,16 +844,17 @@ def sweep(settings_file, project, common):
         print("Local allow rules (%s): the record of the rules seen at an earlier session start could not be read "
               "for %s (%s), so its flagged allow rules (%d) are not offered at this start. %s Nothing was changed. "
               "Tell Dan in one line; nothing is needed from him unless this is said again."
-              % (ISSUE, shown, record.fault, len(keys),
+              % (ISSUE, shown, record.fault, len(flagged),
                  "They could not be recorded as seen either (%s), so they are not offered until they can be."
                  % failed if failed else
-                 "They are recorded as seen now, and a later new session offers them."))
+                 "They are recorded as seen now, and a later new session offers them, including any Dan was "
+                 "already offered and kept."))
         return 0
     if not offered:
         if failed and new:
             print("Local allow rules (%s): %s holds flagged allow rules first seen at this session start (%d), and that "
                   "could not be recorded (%s), so they are not offered until it can be. Nothing was changed. Tell Dan."
-                  % (ISSUE, shown, len(new), failed))
+                  % (ISSUE, shown, entries(new), failed))
         elif failed:
             print("Local allow rules (%s): the record for %s could not be updated (%s), so it still holds rules that "
                   "are no longer in the file, and one of them saved again would not be offered. Nothing was changed. "
