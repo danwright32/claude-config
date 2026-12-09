@@ -9194,6 +9194,11 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A plan shipped with its own audit unresolved is read as THE plan, so file the correction as a gating issue alongside the phase issues.
 
 ## Cross-system reliability
+- **L907. A count kept by reading a value and writing it back plus one on an eventually consistent
+  store, such as Workers KV, loses increments when a writer reads a stale copy, so keep any count an
+  alert depends on where writes are ordered (a Durable Object or a database row).** (bidspoke#4868, 2026-12-09)
+  NO CHECK: the read and the write of one count often sit in different functions, so no scan can pair them reliably
+  SHORT: A count read then written back on eventually consistent storage like Workers KV loses increments; keep alert counts where writes are ordered.
 - **L897. Work a Worker must finish even if its caller hangs up goes in ctx.waitUntil, since a
   disconnect cancels every pending await and strands it half done.** (bidspoke#4699, 2026-12-08)
   NO CHECK: which awaited work must outlive a disconnect is a judgment no static scan can make
