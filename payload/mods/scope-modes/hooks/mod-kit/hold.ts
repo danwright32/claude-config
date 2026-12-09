@@ -229,7 +229,7 @@ const handsOn = <A>(own: Omit<Own<A>, 'after'>): boolean => {
 // it gives one, and the rejection goes on otherwise, as the bare replay's would.
 const replayed = async <E, N extends ((e: E) => unknown) & Caught, A>(mod: string, e: E, next: N, after: ((next: N) => A | Promise<A>) | undefined): Promise<A | Deny | Awaited<ReturnType<N>>> => {
   let read: Promise<Awaited<ReturnType<N>>> | undefined
-  const replay = (): Promise<Awaited<ReturnType<N>>> => (read ??= (async () => (await next(e)) as Awaited<ReturnType<N>>)())
+  const replay = (): Promise<Awaited<ReturnType<N>>> => (read ??= Promise.resolve().then(() => next(e)) as Promise<Awaited<ReturnType<N>>>)
   const once = Object.assign((_e: E) => replay(), { called: next.called, error: next.error }) as unknown as N
   let own: { answer: A } | undefined
   if (after) {
