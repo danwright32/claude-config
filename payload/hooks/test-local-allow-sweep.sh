@@ -893,6 +893,22 @@ PY
 OUT="$(python3 -B -c "$prog" "$LIB" </dev/null 2>&1)"
 check "#4608 a lookup that hangs is broken off, and nothing is looked up after it" "$([ "$OUT" = "first=False second=False gave_up=True quick=True" ] && echo ok || echo "got: ${OUT:0:300}")"
 
+# The record is written whatever it holds: an entry UTF-8 cannot encode is written replaced, never
+# raised, so a start cannot end on its own record.
+mkdir -p "$W/record-bytes"
+IFS= read -r -d '' prog <<'PY' || true
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("lar", sys.argv[1])
+lar = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(lar)
+os.environ["LOCAL_ALLOW_STATE_DIR"] = sys.argv[2]
+why = lar.write_record("/nowhere/settings.local.json", {"ab12\udcff"}, set(), set())
+_, path = lar.state_path("/nowhere/settings.local.json")
+print("why=%s written=%s" % (why, os.path.isfile(path)))
+PY
+OUT="$(python3 -B -c "$prog" "$LIB" "$W/record-bytes" </dev/null 2>&1)"
+check "#4608 a record entry UTF-8 cannot encode is written, not raised" "$([ "$OUT" = "why=None written=True" ] && echo ok || echo "got: ${OUT:0:300}")"
+
 # Only a rule that can be in an offer is named, so a start with nothing to offer looks no path up:
 # that is every start but the rare one that offers. The sweep is run in process with the lookup
 # counted. The second run is the control: a start that offers does look paths up.
