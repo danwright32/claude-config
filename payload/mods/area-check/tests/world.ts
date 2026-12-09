@@ -123,7 +123,12 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
     away?: boolean
     issues: Issue[]
     gh: (env?: Record<string, string>) => Run | 'slow'
-    branchThrows?: boolean
+    // mod-kit's branch reader failing: for every ask, or with a number for that many asks and no
+    // more, in `branchError`'s words where set (#4469). `branchSays` is what it answers where a
+    // test needs a checkout it could not read.
+    branchThrows?: boolean | number
+    branchError?: string
+    branchSays?: unknown
     logFails?: boolean
     pathsFails?: boolean
     refuse?: boolean
@@ -307,7 +312,11 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
         return answer(ok(JSON.stringify(ctl.oldReader && w.runs ? { ...w, runs: w.runs.map(({ env: _env, ...r }) => r) } : w)))
       }
       if (argv[1] === 'branch') {
-        if (ctl.branchThrows) return answer({ exitCode: 1, stdout: '', stderr: 'git could not be asked' })
+        if (ctl.branchThrows) {
+          if (typeof ctl.branchThrows === 'number') ctl.branchThrows -= 1
+          return answer({ exitCode: 1, stdout: '', stderr: ctl.branchError ?? 'git could not be asked' })
+        }
+        if (ctl.branchSays !== undefined) return answer(ok(JSON.stringify(ctl.branchSays)))
         if (input.path !== APP && !String(input.path).startsWith(APP + '/')) return answer(ok('null'))
         const branch = init.branch ?? '12-feature'
         const issues = [...branch.matchAll(/(?:^|[/_.-])(\d+)(?=$|[/_.-])/g)].map(m => Number(m[1]))
