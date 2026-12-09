@@ -277,6 +277,21 @@ run "$REPO" 12
 is "a compare that errors (not a 404): exit 2" 2 "$code" "$out"
 has "it says it could not check" "Could not check" "$out"
 
+# ---- 9b. a compare reply holding a byte that is not UTF-8, under the C locale: read, never a crash ----
+new_case
+usual
+printf '{"status":"ahead","ahead_by":5,"behind_by":0,"merge_base_commit":{"sha":"x"},"files":[{"filename":"payload/caf\xff.ts"}]}\n' >"$FAKE/cmp/$BASE@$HEAD"
+cat >"$FAKE/body.md" <<EOF
+$FENCE
+Read code only from two commits: the base $BASE and the change $HEAD.
+$FENCE
+EOF
+body "$FAKE/body.md"
+out="$(PATH="$TMP/bin:$PATH" FAKE="$FAKE" LC_ALL=C bash "$SCRIPT" "$REPO" 12 2>&1)"
+code=$?
+is "a compare reply with a byte that is not UTF-8: exit 0" 0 "$code" "$out"
+lacks "a byte that is not UTF-8 raises nothing" "Traceback" "$out"
+
 # ---- 10. bad arguments ----
 new_case
 run "$REPO"

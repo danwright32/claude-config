@@ -51,6 +51,9 @@ pr_json="$(gh pr view "$2" --repo "$1" --json body,headRefOid,baseRefName 2>&1)"
 PR_JSON="$pr_json" exec python3 - "$1" "$2" <<'PY'
 import json, os, re, subprocess, sys
 
+# A file name in a compare reply can hold a byte that is not UTF-8; it is printed as a replacement.
+sys.stdout.reconfigure(errors="replace")
+
 repo, number = sys.argv[1], sys.argv[2]
 
 def couldnot(msg):
@@ -68,7 +71,7 @@ except Exception as e:  # a reply of the wrong shape is a failed read, never an 
 def compare(left, right):
     """GitHub's compare of left...right: the parsed body, or None for a 404. Any other failure stops."""
     p = subprocess.run(["gh", "api", "repos/%s/compare/%s...%s" % (repo, left, right)],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, errors="replace")
     if p.returncode == 0:
         try:
             return json.loads(p.stdout)
