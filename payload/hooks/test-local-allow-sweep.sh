@@ -75,6 +75,19 @@ sweep_as(){
   RC=$?
 }
 sweep(){ sweep_as startup "$@"; } # a new session, the one start at which rules are offered
+# offer [env...]: two new sessions. A rule is offered only from the start after the one that first
+# saw it, so the first start records the rules as seen (FIRST is what it said) and OUT is what the
+# second says.
+offer(){ sweep "$@"; FIRST="$OUT"; sweep "$@"; }
+record_file(){ find "$W/home/.claude/state/local-allow-sweep" -type f 2>/dev/null | head -n 1; }
+# in_record <text>: how many lines of this world's record hold it.
+in_record(){ local r; r="$(record_file)"; if [ -n "$r" ]; then grep -c -F -- "$1" "$r"; else echo "no record"; fi; }
+drop_rule(){ # drop_rule <rule>: take one allow rule out of the fixture
+  python3 -c '
+import json, sys
+d = json.load(open(sys.argv[1])); d["permissions"]["allow"].remove(sys.argv[2])
+json.dump(d, open(sys.argv[1], "w"), indent=2)' "$F" "$1"
+}
 add_rule(){ # add_rule <rule>: append one allow rule to the fixture
   python3 -c '
 import json, sys
@@ -128,7 +141,7 @@ import json, sys
 json.dump({"permissions": {"allow": ["Bash(grep -rn foo * --include=x\ud800)", "Bash(git status)"], "deny": []}},
           open(sys.argv[1], "w"), indent=2)
 ' "$F"
-sweep
+offer
 check "#1944 a rule with a lone surrogate escape: exit 0" "$([ "$RC" -eq 0 ] && echo ok || echo "rc $RC")"
 check "#1944 a rule with a lone surrogate escape: no traceback" "$(lacks Traceback "a traceback")"
 check "#1944 a rule with a lone surrogate escape: it is still flagged" "$(has 'rule 1 (Bash grep)')"
@@ -146,7 +159,7 @@ json.dump({"permissions": {"allow": ["Bash(git status\ud800)",
                                      "Bash(git status)"], "deny": []}},
           open(sys.argv[1], "w"), indent=2)
 ' "$F" "$FAKE_FLAG"
-sweep
+offer
 check "#1952 lone surrogate: exit 0" "$([ "$RC" -eq 0 ] && echo ok || echo "rc $RC")"
 check "#1952 lone surrogate: no traceback" "$(lacks Traceback "a traceback")"
 check "#1952 a clean rule holding the escape is not said to hold a key or token" "$(lacks 'rule 1 (Bash git)' 'rule 1 flagged')"
@@ -165,7 +178,7 @@ fixture 'Bash(npm run test:*)' \
   "Bash($TOKEN_NAME=$FAKE_ASSIGN wrangler deploy)" \
   'Bash(git status)'
 cp "$F" "$W/orig"
-sweep
+offer
 check "flagged: exit 0" "$([ "$RC" -eq 0 ] && echo ok || echo "rc $RC")"
 check "flagged: says how many are flagged" "$(has '8 allow rules; 6 are flagged')"
 check "flagged: a * inside the command" "$(has 'rule 2 (Bash grep): one off: a * inside the command')"
@@ -197,7 +210,9 @@ sweep
 check "a smaller set (some removed): says nothing" "$([ -z "$OUT" ] && echo ok || echo "said: ${OUT:0:300}")"
 add_rule 'Bash(cat /tmp/x.log)'
 sweep
-check "a new flagged rule: says again" "$(has 'rule 4 (Bash cat /tmp/x.log): one off')"
+check "a new flagged rule: the start that first sees it says nothing" "$([ -z "$OUT" ] && echo ok || echo "said: ${OUT:0:300}")"
+sweep
+check "a new flagged rule: the start after that says again" "$(has 'rule 4 (Bash cat /tmp/x.log): one off')"
 check "a new flagged rule: three or fewer are offered one by one" "$(has 'Remove rule 4')"
 
 # --- a rule added after the session started is not offered (claude-config#4608) --------------------
@@ -206,8 +221,8 @@ check "a new flagged rule: three or fewer are offered one by one" "$(has 'Remove
 # held back is not recorded as said, so the next new session offers it.
 world midsession
 fixture 'Bash(npm run test:*)' 'Bash(cat /tmp/x.log)'
-sweep
-check "#4608 a new session offers the rule that was there when it started" "$(has 'Remove rule 2')"
+offer
+check "#4608 a new session offers a rule an earlier one saw" "$(has 'Remove rule 2')"
 add_rule 'Bash(kill 48213)'
 cp "$F" "$W/orig"
 for src in compact resume clear; do
@@ -216,7 +231,9 @@ for src in compact resume clear; do
 done
 check "#4608 a rule added after the session started: the file is not changed" "$(same_file "$F" "$W/orig")"
 sweep
-check "#4608 the next new session offers the rule held back" "$(has 'Remove rule 3')"
+check "#4608 a later start did not record the rule as seen: the next new session does not offer it" "$([ -z "$OUT" ] && echo ok || echo "said: ${OUT:0:300}")"
+sweep
+check "#4608 the new session after that offers the rule held back" "$(has 'Remove rule 3')"
 
 # How the start began cannot be read: nothing is offered, that is said every time, and nothing is
 # recorded as said, so a start that can be read still offers the rule.
@@ -230,7 +247,167 @@ for src in none garbled fork; do
   check "#4608 a start whose source is $src: says none was offered, and why" "$(has 'did not say how it began')"
 done
 sweep
-check "#4608 unreadable starts recorded nothing: a new session still offers the rule" "$(has 'Remove rule 1')"
+check "#4608 unreadable starts recorded nothing: the next new session is the first to see the rule" "$(lacks 'Remove' 'a removal option')"
+sweep
+check "#4608 unreadable starts recorded nothing: the new session after that offers it" "$(has 'Remove rule 1')"
+
+# --- a rule is offered only from the start after the one that first saw it (claude-config#4608) -----
+# A rule another session saved minutes ago is older than the next new session, so that session would
+# offer it. The record of rules seen at a new session is what holds it back: session A saves a rule,
+# session B's start is the first to see it and offers nothing, and a start after B's offers it.
+world seenrecord
+fixture 'Bash(npm run test:*)' 'Bash(kill 48213)'
+cp "$F" "$W/orig"
+sweep
+check "#4608 first start: exit 0" "$([ "$RC" -eq 0 ] && echo ok || echo "rc $RC")"
+check "#4608 first start: no rule is offered" "$(lacks 'Remove' 'a removal option')"
+check "#4608 first start: no picker" "$(lacks 'AskUserQuestion' 'a picker')"
+check "#4608 first start: says the record could not be read" "$(has 'could not be read')"
+check "#4608 first start: says why, that there is no record yet" "$(has 'there is none yet')"
+check "#4608 first start: says it in one line" "$([ "$(printf '%s\n' "$OUT" | grep -c .)" -eq 1 ] && echo ok || echo "$(printf '%s\n' "$OUT" | grep -c .) lines")"
+check "#4608 first start: the rule is recorded as seen, by its hash" "$([ "$(in_record "seen:$(fp 'Bash(kill 48213)')")" = 1 ] && echo ok || echo "record: $(in_record "seen:$(fp 'Bash(kill 48213)')")")"
+check "#4608 first start: the record holds no rule text" "$(grep -r -q -e 48213 -e kill "$W/home/.claude/state" && echo "rule text is in the record" || echo ok)"
+check "#4608 first start: the file is not changed" "$(same_file "$F" "$W/orig")"
+sweep
+check "#4608 second start: the rule seen at the first is offered" "$(has '"Remove rule 2 (Bash kill)"')"
+check "#4608 second start: says nothing about the record" "$(lacks 'could not be read' 'the record line')"
+sweep
+check "#4608 third start: the same set is not said again" "$([ -z "$OUT" ] && echo ok || echo "said: ${OUT:0:300}")"
+
+# The two session case: this rule is saved by one session, first seen by the next new one, and
+# offered by the one after, together with the rule offered before and kept.
+add_rule 'Bash(kill 48214)'
+sweep
+check "#4608 two sessions: the start that first sees a rule another session saved offers nothing" "$([ -z "$OUT" ] && echo ok || echo "said: ${OUT:0:300}")"
+sweep
+check "#4608 two sessions: a later start offers it" "$(has '"Remove rule 3 (Bash kill)"')"
+check "#4608 two sessions: with the rule offered before and kept" "$(has '"Remove rule 2 (Bash kill)"')"
+
+# The record drops the hash of a rule no longer in the settings, so the same rule added again is new
+# again. Rule 48214 is the control: it stays in the file and in the record.
+drop_rule 'Bash(kill 48213)'
+sweep
+check "#4608 a rule taken out: says nothing" "$([ -z "$OUT" ] && echo ok || echo "said: ${OUT:0:300}")"
+check "#4608 a rule taken out: its hash leaves the record" "$([ "$(in_record "$(fp 'Bash(kill 48213)')")" = 0 ] && echo ok || echo "record: $(in_record "$(fp 'Bash(kill 48213)')")")"
+check "#4608 a rule taken out: the rule beside it stays in the record" "$([ "$(in_record "$(fp 'Bash(kill 48214)')")" = 1 ] && echo ok || echo "record: $(in_record "$(fp 'Bash(kill 48214)')")")"
+add_rule 'Bash(kill 48213)'
+sweep
+check "#4608 the same rule added again is new again: first seen, not offered" "$([ -z "$OUT" ] && echo ok || echo "said: ${OUT:0:300}")"
+sweep
+check "#4608 the same rule added again: offered at the start after" "$(has '"Remove rule 3 (Bash kill)"')"
+# Every flagged rule gone: the record holds no hash, where before this it was not even opened.
+fixture 'Bash(npm run test:*)'
+sweep
+check "#4608 every flagged rule taken out: says nothing" "$([ -z "$OUT" ] && echo ok || echo "said: ${OUT:0:300}")"
+check "#4608 every flagged rule taken out: the record holds no hash" "$([ "$(grep -c . "$(record_file)")" = 0 ] && echo ok || echo "$(grep -c . "$(record_file)") lines left")"
+
+# A record written before this change holds the hashes of the rules said, one to a line. Those rules
+# were seen at an earlier start, so they are not held back, and the record is not called unreadable.
+world legacyrecord
+fixture 'Bash(kill 48213)' 'Bash(kill 48214)'
+sweep
+REC="$(record_file)"
+printf '%s\n' "$(fp 'Bash(kill 48213)')" > "$REC"
+sweep
+check "#4608 a record from before: a rule not in it is first seen, and nothing is said" "$([ -z "$OUT" ] && echo ok || echo "said: ${OUT:0:300}")"
+sweep
+check "#4608 a record from before: the rule not in it is offered at the start after" "$(has '"Remove rule 2 (Bash kill)"')"
+check "#4608 a record from before: the rule in it is offered with it" "$(has '"Remove rule 1 (Bash kill)"')"
+
+# A record that cannot be read: nothing is offered, one line says so with its own reason, and a new
+# record is written, so the start after that offers.
+world badrecord
+fixture 'Bash(kill 48213)'
+offer
+check "#4608 a readable record: the rule is offered" "$(has 'Remove rule 1')"
+REC="$(record_file)"
+printf 'this is not a line the check writes\n' > "$REC"
+add_rule 'Bash(kill 48214)'
+sweep
+check "#4608 a record holding something else: no rule is offered" "$(lacks 'Remove' 'a removal option')"
+check "#4608 a record holding something else: says the record could not be read" "$(has 'could not be read')"
+check "#4608 a record holding something else: says why" "$(has 'holds a line this check did not write')"
+check "#4608 a record holding something else: does not call it missing" "$(lacks 'there is none yet' 'the missing record reason')"
+check "#4608 a record holding something else: says it in one line" "$([ "$(printf '%s\n' "$OUT" | grep -c .)" -eq 1 ] && echo ok || echo "$(printf '%s\n' "$OUT" | grep -c .) lines")"
+sweep
+check "#4608 a record holding something else: a new one was written, so the start after offers" "$(has 'Remove rule 2')"
+if [ "$(id -u)" != 0 ]; then
+  add_rule 'Bash(kill 48215)'
+  chmod 000 "$REC"
+  sweep
+  check "#4608 a record that cannot be opened: no rule is offered" "$(lacks 'Remove' 'a removal option')"
+  check "#4608 a record that cannot be opened: says so, with the system's reason" "$(has '(it could not be opened: ')"
+  sweep
+  check "#4608 a record that cannot be opened: replaced, so the start after offers" "$(has 'Remove rule 3')"
+
+  # A record that cannot be written: the rules are seen again as new at every start, so they would
+  # never be offered. That is said at every start rather than passed in silence.
+  world recordfails
+  fixture 'Bash(kill 48213)'
+  mkdir -p "$W/ro"; chmod 555 "$W/ro"
+  for n in first second; do
+    sweep LOCAL_ALLOW_STATE_DIR="$W/ro/state"
+    check "#4608 a record that cannot be written, $n start: no rule is offered" "$(lacks 'Remove' 'a removal option')"
+    check "#4608 a record that cannot be written, $n start: says it could not be recorded" "$(has 'could not be recorded')"
+  done
+  chmod 755 "$W/ro"
+else
+  echo "SUITE-PART-UNMEASURED the record that cannot be opened or written: running as root, which reads a mode 000 file and writes into a mode 555 folder"
+fi
+
+# A rule seen at an earlier new session is still offered only by a new session: a resume, /clear or
+# compaction says nothing, and a start that does not say how it began says so and changes nothing.
+world seenlater
+fixture 'Bash(kill 48213)'
+sweep
+for src in compact resume clear; do
+  sweep_as "$src"
+  check "#4608 a rule seen at an earlier start is not offered at a $src" "$([ -z "$OUT" ] && echo ok || echo "said: ${OUT:0:300}")"
+done
+sweep_as none
+check "#4608 a rule seen at an earlier start, source unreadable: no rule is offered" "$(lacks 'Remove' 'a removal option')"
+check "#4608 a rule seen at an earlier start, source unreadable: says none was offered" "$(has 'did not say how it began')"
+sweep
+check "#4608 a rule seen at an earlier start: the next new session offers it" "$(has 'Remove rule 1')"
+
+# --- an offer leaves out the rules first seen at this start (claude-config#4608) ---------------------
+# With more than three to offer the picker is groups, so one pick removes many rules. A grouped
+# option removes only rules seen at an earlier start, and says how many newer ones it left out.
+world groupnew
+fixture 'Bash(npm run test:*)' 'Bash(kill 48211)' 'Bash(kill 48212)' 'Bash(kill 48213)' 'Bash(kill 48214)'
+sweep
+add_rule 'Bash(kill 48215)'
+sweep
+NEWER="$(fp 'Bash(kill 48215)')"
+check "#4608 group mode: the grouped option counts only the rules seen at an earlier start" "$(has '"Remove all 4 seen at an earlier start (1 newer left out)"')"
+check "#4608 group mode: says how many newer rules are not offered" "$(has '1 newer flagged rule ')"
+check "#4608 group mode: the newer rule is in no command" "$(lacks "$NEWER" 'the hash of the newer rule')"
+check "#4608 group mode: the newer rule is not listed" "$(lacks 'rule 6 ' 'rule 6')"
+check "#4608 group mode: a rule seen earlier is in the command" "$(has "2:$(fp 'Bash(kill 48211)')")"
+# The grouped option's own command is run, and the newer rule must still be in the file after it.
+ARG="$(printf '%s\n' "$OUT" | sed -n 's/^  "Remove all 4 seen at an earlier start (1 newer left out)": .* --rules \([0-9a-f:,]*\)$/\1/p')"
+remove "$ARG"
+check "#4608 group mode: the grouped option's command runs" "$([ "$RC" -eq 0 ] && echo ok || echo "rc $RC with rules '$ARG': ${OUT:0:300}")"
+check "#4608 group mode: the newer rule is still in the file" "$(grep -q -F 'kill 48215' "$F" && echo ok || echo "it was removed")"
+check "#4608 group mode: the four seen earlier are gone" "$(grep -q -e 48211 -e 48212 -e 48213 -e 48214 "$F" && echo "one is still there" || echo ok)"
+
+# With no newer rule the grouped option is worded as before.
+world groupold
+fixture 'Bash(kill 48211)' 'Bash(kill 48212)' 'Bash(kill 48213)' 'Bash(kill 48214)'
+offer
+check "#4608 group mode, nothing newer: the option covers every flagged rule" "$(has '"Remove all 4 flagged"')"
+check "#4608 group mode, nothing newer: does not mention newer rules" "$(lacks 'newer' 'a newer rules line')"
+
+# One option per rule, when three or fewer are offered: the newer rule has no option.
+world onenew
+fixture 'Bash(kill 48211)'
+sweep
+add_rule 'Bash(kill 48212)'
+sweep
+check "#4608 one option per rule: the rule seen earlier is offered" "$(has '"Remove rule 1 (Bash kill)"')"
+check "#4608 one option per rule: the newer rule has no option" "$(lacks 'Remove rule 2' 'an option for the newer rule')"
+check "#4608 one option per rule: the newer rule is in no command" "$(lacks "$(fp 'Bash(kill 48212)')" 'the hash of the newer rule')"
+check "#4608 one option per rule: says how many newer rules are not offered" "$(has '1 newer flagged rule ')"
 
 # --- a repository's own .claude/worktrees is not a temp folder (claude-config#4608) -----------------
 # A script kept in a worktree is used for as long as the branch lives. Rule 4 is the control: a path
@@ -241,7 +418,7 @@ fixture 'Bash(/srv/repo/.claude/worktrees/fix-1/tools/check.sh:*)' \
   'Read(//srv/repo/.claude/worktrees/fix-1/**)' \
   'Bash(cat /tmp/x.log)' \
   'Read(//tmp/claude-501/.claude/worktrees/agent-1/**)'
-sweep
+offer
 check "#4608 a prefix rule for a script in .claude/worktrees: not flagged" "$(lacks 'rule 1 ' 'rule 1')"
 check "#4608 an exact rule for a script in .claude/worktrees: not flagged" "$(lacks 'rule 2 ' 'rule 2')"
 check "#4608 a Read rule into .claude/worktrees: not flagged" "$(lacks 'rule 3 ' 'rule 3')"
@@ -258,7 +435,7 @@ fixture 'Bash(git status)' \
   'Bash(bash ~/Apps/repo/.claude/worktrees/fix-1/tools/check.sh --fast)' \
   'Bash(grep -n "handleSubmit" src/app/page.tsx)' \
   'Bash(cat /tmp/aaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbb/cccccccccccccccccccc/dddddddddddddddddddd/e.log)'
-sweep
+offer
 check "#4608 named: the list names the program and the path" "$(has 'rule 2 (Bash bash ~/Apps/repo/.claude/worktrees/fix-1/tools/check.sh): one off: literal arguments')"
 check "#4608 named: the option names the program and the path" "$(has '"Remove rule 2 (Bash bash ~/Apps/repo/.claude/worktrees/fix-1/tools/check.sh)"')"
 check "#4608 named: a path inside the project" "$(has '"Remove rule 3 (Bash grep src/app/page.tsx)"')"
@@ -271,7 +448,7 @@ check "#4608 named: the session is told to name the rules" "$(has 'as it is name
 world namedhome
 mkdir -p "$W/home/Apps"
 fixture "Bash(bash $W/home/Apps/repo/tools/check.sh --fast)"
-sweep
+offer
 check "#4608 named: a path under the home folder is shown from ~" "$(has '"Remove rule 1 (Bash bash ~/Apps/repo/tools/check.sh)"')"
 
 # A rule holding a key or token shows its program and nothing else, wherever the key sits.
@@ -279,7 +456,7 @@ world namedsecret
 mkdir -p "$W/home/Zebra"
 fixture "Bash(curl -s -H \"Authorization: Bearer $FAKE_BEARER\" -o ~/Zebra/out.json https://api.example.test/v1/zones)" \
   "Bash(deploy ~/Zebra/site --token $FAKE_FLAG)"
-sweep
+offer
 check "#4608 a rule holding a token: its option names the program only" "$(has '"Remove rule 1 (Bash curl)" (holds a key or token)')"
 check "#4608 a rule holding a token: no path of it is printed" "$(lacks 'Zebra' 'a path from a rule holding a key')"
 check "#4608 a rule holding a token: the bearer token is not printed" "$(lacks "$FAKE_BEARER" 'the bearer token')"
@@ -292,7 +469,7 @@ FAKE_SLASHED="/Qm9ndXNLZXlOb3RSZWFs/c2VjcmV0VmFsdWU"
 FAKE_RELATIVE="Qm9ndXNLZXk/c2VjcmV0VmFsdWU"
 world namedunknown
 fixture "Bash(mytool put $FAKE_SLASHED)" "Bash(mytool put $FAKE_RELATIVE)"
-sweep
+offer
 check "#4608 an unknown shape: the redactor has no rule for it, so the path rule alone is tested" "$(lacks 'holds a key or token' 'a key or token flag')"
 check "#4608 an unknown shape after a slash: flagged, named by its program only" "$(has '"Remove rule 1 (Bash mytool)"')"
 check "#4608 an unknown shape with a slash inside: named by its program only" "$(has '"Remove rule 2 (Bash mytool)"')"
@@ -307,7 +484,7 @@ cat > "$W/redactor.sh" <<'EOF'
 ar_redact(){ sed 's#^Bash cat /tmp/x.log$#[REDACTED]#'; }
 EOF
 fixture 'Bash(cat /tmp/x.log)' 'Bash(cat /tmp/y.log)'
-sweep LOCAL_ALLOW_REVIEW_COMMON="$W/redactor.sh"
+offer LOCAL_ALLOW_REVIEW_COMMON="$W/redactor.sh"
 check "#4608 a name the redactor would change loses its path" "$(has '"Remove rule 1 (Bash cat)" (one off')"
 check "#4608 a name the redactor would change: the path is not printed" "$(lacks 'x.log' 'the path')"
 check "#4608 a name the redactor leaves alone keeps its path" "$(has '"Remove rule 2 (Bash cat /tmp/y.log)"')"
@@ -315,7 +492,7 @@ check "#4608 a name the redactor leaves alone keeps its path" "$(has '"Remove ru
 # A process id is a literal argument: kill 48213 matches one process, once. A plain word is not.
 world pid
 fixture 'Bash(kill 48213)' 'Bash(git status)'
-sweep
+offer
 check "a process id: flagged as literal arguments" "$(has 'rule 1 (Bash kill): one off: literal arguments')"
 check "a process id: the plain command beside it is not" "$(lacks 'rule 2 ' 'rule 2')"
 
@@ -324,8 +501,10 @@ world detached
 fixture 'Bash(grep -n "x" a/b.ts)'
 sweep CLAUDE_DETACHED_RUN=1
 check "detached: says nothing" "$([ -z "$OUT" ] && echo ok || echo "said: $OUT")"
-sweep
-check "detached: the next real session says it" "$(has 'rule 1 (Bash grep): one off: literal arguments')"
+check "detached: records nothing" "$([ -z "$(record_file)" ] && echo ok || echo "a record was written")"
+offer
+check "detached: the next real session is the first to see the rule" "$(OUT="$FIRST" lacks 'Remove' 'a removal option')"
+check "detached: the real session after that says it" "$(has 'rule 1 (Bash grep): one off: literal arguments')"
 
 # --- a file that cannot be judged says so, distinctly, and once -------------------------------------
 world malformed
@@ -342,7 +521,7 @@ check "malformed: says it once" "$([ -z "$OUT" ] && echo ok || echo "said: $OUT"
 world mended
 fixture 'Bash(grep -n "x" a/b.ts)'
 cp "$F" "$W/good"
-sweep
+offer
 check "mended: the flagged rule is said first" "$(has 'rule 1 (Bash grep)')"
 printf '{ "permissions": ' > "$F"
 sweep
@@ -376,7 +555,7 @@ fixture "Bash(npx wrangler whoami --api-key $FAKE_FLAG)" \
   "Bash(printf %s $FAKE_CF | npx wrangler secret put CF_KEY)" \
   'Bash(git show 4dbee97a1c2e3f4a5b6c7d8e9f00112233445566:*)' \
   'Bash(npm run run_every_hook_against_its_own_suite_now:*)'
-sweep
+offer
 check "a token after --api-key: flagged" "$(has 'rule 1 (Bash npx): holds a key or token')"
 check "a bare Cloudflare shaped token: flagged" "$(has 'rule 2 (Bash printf): holds a key or token')"
 check "a commit id: not flagged" "$(lacks 'rule 3 ' 'rule 3')"

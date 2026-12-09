@@ -48,19 +48,34 @@ the detector being complete (L27):
   the name is handed to the redactor in the same run as the rules, and loses its path if the
     redactor would change it.
 
-ONLY A NEW SESSION OFFERS (claude-config#4608). Claude Code runs the hook again at every resume, /clear
-and compaction, and names which in the hook input's "source". A flagged rule not yet said at one of
-those was added after the session started, most often by the "Yes, don't ask again" this session just
-answered, so it is not offered and not recorded as said: the next new session offers it. When the
-source cannot be read, or is one this check does not know, an older rule cannot be told from one just
-added, so nothing is offered, and that is said at every such start rather than recorded, because a
-source that is never readable would otherwise switch the check off in silence.
+ONLY A NEW SESSION OFFERS, AND ONLY A RULE AN EARLIER ONE SAW (claude-config#4608). Claude Code runs the
+hook again at every resume, /clear and compaction, and names which in the hook input's "source". A
+flagged rule not in the record at one of those was added after the session started, most often by the
+"Yes, don't ask again" this session just answered, so it is not offered and not recorded. A new
+session is not enough either: a rule another session saved a minute ago is older than the session
+starting now. So a new session records each flagged rule it has not met as seen and offers none of
+those, and a rule is offered only from the new session after the one that first saw it. An offer
+leaves out the rules first seen at that start and says how many, and no option of it, grouped or not,
+removes one of them. When the source cannot be read, or is one this check does not know, nothing is
+offered or recorded, and that is said at every such start, because a source that is never readable
+would otherwise switch the check off in silence.
 
-ONCE PER SET. The fingerprints (a 12 character sha256 prefix of each flagged rule) last said are kept
-in ~/.claude/state/local-allow-sweep/<key>, which holds hashes only. It speaks again only when a rule
-is flagged that was not in the set last said, so a removal of some of them, or Dan keeping them, is
-not said again on every session. When nothing is flagged the record is not even read: the one file
-read is the settings file.
+THE RECORD, ~/.claude/state/local-allow-sweep/<key>, one per settings file. It holds a fingerprint (a
+12 character sha256 prefix of the whole rule) to a line and never a rule's text: a bare one for a
+rule already offered, "seen:" before one seen and not yet offered, and "unjudgeable:" before the key
+of a file said to be unjudgeable. A record written before the seen lines existed holds bare
+fingerprints only and reads as it always did. ~/.claude/state is not one of the folders claude-sync
+carries, so the record stays on this Mac.
+  ONCE PER SET. It speaks again only when a rule seen at an earlier start has not been offered, so a
+    removal of some rules, or Dan keeping them, is not said again on every session.
+  A RULE THAT IS GONE LEAVES IT. At a new session the fingerprint of a rule no longer flagged in the
+    file is dropped, so the same rule saved again is new again. For that the record is opened when
+    nothing is flagged too; a file never flagged has none, and none is written for it.
+  A RECORD THAT CANNOT BE READ is no evidence that any rule was seen before, so nothing is offered,
+    one line says so with the reason (there is none yet, it could not be opened, or it holds a line
+    this check did not write), and a new record is written over it, so the next new session offers.
+    A record that cannot be written is said at every start, since the rules would otherwise be new
+    for ever and never offered.
 
 REMOVAL (L5, L9). In order, and each step refuses before the next: parse the file; find every picked
 rule by its fingerprint at its position (a file changed since the sweep refuses, never guesses, L237);
@@ -71,7 +86,7 @@ document minus exactly those rules; write it to a temporary file beside the orig
 over, so a failed write leaves the original as it was.
 
 Environment (seams for tests):
-  LOCAL_ALLOW_STATE_DIR      where the said sets are kept (default ~/.claude/state/local-allow-sweep)
+  LOCAL_ALLOW_STATE_DIR      where the records are kept (default ~/.claude/state/local-allow-sweep)
   LOCAL_ALLOW_BACKUP_DIR     where backups go (default ~/.claude-allow-rule-backups)
   LOCAL_ALLOW_REVIEW_COMMON  the ai-review-common.sh whose ar_redact is the detector
 """
@@ -452,7 +467,21 @@ def session_source():
     return source if isinstance(source, str) and source else None
 
 
-# ---- the once per set record -------------------------------------------------------------------
+# ---- the record of rules seen and said -------------------------------------------------------
+
+MISSING = "there is none yet, as at the first start to flag a rule in this file"
+_RECORD_LINE = re.compile(r"^(seen:|unjudgeable:)?[0-9a-f]{%d}$" % FP_LEN)
+
+
+class Record:
+    """What the record of one settings file holds: the fingerprints of the flagged rules already
+    offered (said), of those seen at a new session and not yet offered (seen), and what was said
+    about the file being unjudgeable. fault is why it could not be read, or None when it was read;
+    a record with a fault reads as empty."""
+
+    def __init__(self, fault=None):
+        self.said, self.seen, self.unjudgeable, self.fault = set(), set(), set(), fault
+
 
 def state_path(settings_file):
     d = os.environ.get("LOCAL_ALLOW_STATE_DIR") or os.path.join(claude_home(), "state", "local-allow-sweep")
@@ -460,27 +489,56 @@ def state_path(settings_file):
     return d, os.path.join(d, key)
 
 
-def read_said(settings_file):
+def read_record(settings_file):
     _, p = state_path(settings_file)
     try:
-        with open(p, errors="replace") as f:
-            return set(line.strip() for line in f if line.strip())
-    except OSError:
-        return set()
+        with open(p, encoding="utf-8", errors="replace") as f:
+            lines = [line.strip() for line in f]
+    except FileNotFoundError:
+        return Record(MISSING)
+    except OSError as e:
+        return Record("it could not be opened: %s" % (e.strerror or e.__class__.__name__))
+    rec = Record()
+    for line in lines:
+        if not line:
+            continue
+        # Read strictly: a line in any other shape means the file is not this check's record, and
+        # reading the rest of it as one would call rules seen that never were.
+        if not _RECORD_LINE.match(line):
+            return Record("it holds a line this check did not write")
+        if line.startswith("seen:"):
+            rec.seen.add(line[len("seen:"):])
+        elif line.startswith("unjudgeable:"):
+            rec.unjudgeable.add(line)
+        else:
+            rec.said.add(line)
+    return rec
 
 
-def write_said(settings_file, keys):
-    """Written before anything is said, so a failed write is said rather than repeated silently."""
+def write_record(settings_file, said, seen, unjudgeable):
+    """-> None, or why it could not be written. Written before anything is said, so a failed write is
+    said rather than repeated silently. Renamed over the old record, which replaces one that could
+    not be read."""
     d, p = state_path(settings_file)
+    tmp = None
     try:
         os.makedirs(d, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=d, prefix=".said.")
-        with os.fdopen(fd, "w", errors="replace") as f:
-            f.write("".join(k + "\n" for k in sorted(keys)))
+        fd, tmp = tempfile.mkstemp(dir=d, prefix=".record.")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write("".join(k + "\n" for k in sorted(said))
+                    + "".join("seen:" + k + "\n" for k in sorted(seen - said))
+                    + "".join(k + "\n" for k in sorted(unjudgeable)))
         os.replace(tmp, p)
+        tmp = None
         return None
     except OSError as e:
-        return "(This could not be recorded as said, %s, so it may be said again next session.)" % (e.strerror or e)
+        return e.strerror or e.__class__.__name__
+    finally:
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
 
 
 # ---- sweep ---------------------------------------------------------------------------------------
@@ -508,61 +566,99 @@ def sweep(settings_file, project, common):
         # (which may break it differently) is said again. Added to what was said, never replacing
         # it, so a file broken for a moment and mended does not make its flagged rules new again.
         raw_key = "unjudgeable:" + hashlib.sha256((reason + "\0").encode("utf-8", "surrogatepass") + raw).hexdigest()[:FP_LEN]
-        said = read_said(settings_file)
-        if raw_key in said:
+        record = read_record(settings_file)
+        if raw_key in record.unjudgeable:
             return 0
-        note = write_said(settings_file, said | {raw_key})
+        failed = write_record(settings_file, record.said, record.seen, record.unjudgeable | {raw_key})
         print("Local allow rules (%s): %s %s, so its allow rules were not checked, and nothing was changed. "
               "Claude Code may be ignoring that file too. Tell Dan once, in plain words.%s"
-              % (ISSUE, shown, reason, (" " + note) if note else ""))
-        return 0
-    if not flagged:
+              % (ISSUE, shown, reason,
+                 " (This could not be recorded as said, %s, so it may be said again next session.)" % failed if failed else ""))
         return 0
     keys = set(fingerprint(r) for _, r, _, _ in flagged)
-    said = read_said(settings_file)
-    if keys <= said:
+    record = read_record(settings_file)
+    if record.fault and not keys:
         return 0
-    # Only a new session offers: at any later start a rule not yet said was added after the session
-    # began. Nothing is recorded here, so the next new session says it.
+    earlier = record.said | record.seen
+    new = keys - earlier           # flagged, and in the record of no earlier start
+    waiting = keys & record.seen   # seen at an earlier new session, not yet offered
+    gone = earlier - keys          # recorded, and no longer a flagged rule of this file
+    if not record.fault and not (new or waiting or gone):
+        return 0
+    # Only a new session offers, and only a new session records a rule as seen: at any later start a
+    # rule not in the record was added after the session began, and a compaction that recorded it
+    # would let the next new session offer a rule minutes old.
     source = session_source()
     if source in LATER_STARTS:
         return 0
     if source != "startup":
-        print("Local allow rules (%s): %s holds flagged allow rules not said before (%d), but this session start "
-              "did not say how it began (the hook's input named %s, and this check knows startup, resume, clear "
-              "and compact), so a rule added after the session started could not be told from an older one and "
-              "none was offered. Nothing was changed. Tell Dan."
-              % (ISSUE, shown, len(keys - said), "no source" if source is None else "a source it does not know"))
+        if new or waiting:
+            print("Local allow rules (%s): %s holds flagged allow rules not said before (%d), but this session start "
+                  "did not say how it began (the hook's input named %s, and this check knows startup, resume, clear "
+                  "and compact), so a rule added after the session started could not be told from an older one and "
+                  "none was offered. Nothing was changed. Tell Dan."
+                  % (ISSUE, shown, len(new | waiting), "no source" if source is None else "a source it does not know"))
         return 0
-    # The rules said become exactly the set said now (a rule removed and later re-added is new
-    # again); what was said about the file being unjudgeable is kept.
-    note = write_said(settings_file, keys | set(k for k in said if k.startswith("unjudgeable:")))
+    # A rule is offered only from the start after the one that first saw it, so nothing is offered
+    # while no rule is waiting, and an offer leaves out the rules first seen now. The rules said
+    # become exactly those offered now, and a rule no longer in the file leaves the record, so the
+    # same rule added again is new again; what was said about the file being unjudgeable is kept.
+    offered = [f for f in flagged if fingerprint(f[1]) in earlier] if waiting else []
+    said = (keys & earlier) if offered else (record.said & keys)
+    failed = None
+    if record.fault or (said, new) != (record.said, record.seen):
+        failed = write_record(settings_file, said, new, record.unjudgeable)
+    if record.fault:
+        print("Local allow rules (%s): the record of the rules seen at an earlier session start could not be read "
+              "for %s (%s), so none of its %d flagged allow rules is offered at this start. %s Nothing was changed. "
+              "Tell Dan in one line; nothing is needed from him unless this is said again."
+              % (ISSUE, shown, record.fault, len(keys),
+                 "They could not be recorded as seen either (%s), so they are not offered until they can be."
+                 % failed if failed else
+                 "They are recorded as seen now, and a later new session offers them."))
+        return 0
+    if not offered:
+        if failed:
+            print("Local allow rules (%s): %s holds %d flagged allow rules first seen at this session start, and that "
+                  "could not be recorded (%s), so they are not offered until it can be. Nothing was changed. Tell Dan."
+                  % (ISSUE, shown, len(new), failed))
+        return 0
 
-    n_secret = sum(1 for f in flagged if SECRET in f[3])
+    n_secret = sum(1 for f in offered if SECRET in f[3])
     lines = [
         "Local allow rules to tidy (%s). Tell Dan once, in plain words, what is below, naming each rule as it is "
         "named below (its tool, its program and where its first path starts), then ask him with ONE "
         "AskUserQuestion picker using exactly these options. Remove nothing he does not pick; run the command "
         "for his answer and tell him what it printed. Never open the file to print or read out a rule's text." % ISSUE,
         "",
-        "%s has %d allow rules; %d are flagged:" % (shown, len(rules), len(flagged)),
     ]
-    for pos, rule, lab, kinds in flagged:
+    if new:
+        lines.append("%s has %d allow rules; %d are flagged, and the %d seen at an earlier session start are offered:"
+                     % (shown, len(rules), len(flagged), len(offered)))
+    else:
+        lines.append("%s has %d allow rules; %d are flagged:" % (shown, len(rules), len(flagged)))
+    for pos, rule, lab, kinds in offered:
         lines.append("  rule %d (%s): %s" % (pos, lab, "; ".join(kinds)))
+    if new:
+        lines.append("%d newer flagged rule%s first seen at this session start. Not offered, and in no option below; "
+                     "a later new session offers %s."
+                     % (len(new), " was" if len(new) == 1 else "s were", "it" if len(new) == 1 else "them"))
     lines.append("")
     arg = lambda group: ",".join("%d:%s" % (p, fingerprint(r)) for p, r, _, _ in group)
-    if len(flagged) <= 3:
+    if len(offered) <= 3:
         lines.append("Picker, multiSelect, one option per rule plus a keep option. For the rules he picks, run one "
                      "command with all their --rules values joined by commas:")
-        for pos, rule, lab, kinds in flagged:
+        for pos, rule, lab, kinds in offered:
             lines.append('  "Remove rule %d (%s)" (%s): --rules %s' % (pos, lab, kinds[0], arg([(pos, rule, lab, kinds)])))
         lines.append('  "Keep them all": run nothing.')
         lines.append("  Command: %s" % lib_command(project, "<the picked values>"))
     else:
-        secret_group = [f for f in flagged if SECRET in f[3]]
-        other_group = [f for f in flagged if SECRET not in f[3]]
+        secret_group = [f for f in offered if SECRET in f[3]]
+        other_group = [f for f in offered if SECRET not in f[3]]
         lines.append("Picker, single select:")
-        lines.append('  "Remove all %d flagged": %s' % (len(flagged), lib_command(project, arg(flagged))))
+        every = ("Remove all %d seen at an earlier start (%d newer left out)" % (len(offered), len(new)) if new
+                 else "Remove all %d flagged" % len(offered))
+        lines.append('  "%s": %s' % (every, lib_command(project, arg(offered))))
         if secret_group and other_group:
             lines.append('  "Remove the %d holding a key or token": %s' % (len(secret_group), lib_command(project, arg(secret_group))))
             lines.append('  "Remove the %d one off ones": %s' % (len(other_group), lib_command(project, arg(other_group))))
@@ -571,8 +667,8 @@ def sweep(settings_file, project, common):
     lines.append("A removal first takes a backup outside ~/.claude and says where it is.")
     if n_secret:
         lines.append("A key or token has been sitting in plain text in that file; taking the rule out does not revoke it.")
-    if note:
-        lines.append(note)
+    if failed:
+        lines.append("(This could not be recorded as said, %s, so it may be said again next session.)" % failed)
     print("\n".join(lines))
     return 0
 
