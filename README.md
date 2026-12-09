@@ -3489,10 +3489,11 @@ a filter that matches the word drops a merge the reader would refuse. `mfw_api_m
 and a method, a field or a request body in any form gh takes the flag (`-X PUT`, `-XPUT`,
 `-X=PUT`, `--method=PUT`, `-f`, `-F`, `--field`, `--raw-field`, `--input`, a short flag behind
 `-i`), or GraphQL's address in any spelling. The gates' first filter asks it, the reader's own
-filter asks it (`mt__gh_may_write`, through `mt__gh_read_on`), and the fallback in `bin/gh` asks
-it, with the same test written by hand where the file does not load. So where
-`lib/merge-gates.sh` does not load, the guard refuses every `gh api` call that can write and runs
-one that only reads, and `lib/merge-gates.sh` does not load beside a `lib/merge-first-words.sh`
+filter asks it (`mt__gh_may_write`, through `mt__gh_read_on`), and where the file does not load,
+the fallback in `bin/gh` asks a wider test written by hand: it does not apply the rule that a
+flag's dash counts only where a word can start, so a dash inside a name (`gh api
+repos/acme/widget/contents/a-file.md`) is also refused there. So where `lib/merge-gates.sh` does
+not load, the guard refuses every `gh api` call that can write, and some that only read, and `lib/merge-gates.sh` does not load beside a `lib/merge-first-words.sh`
 that lacks the function. The method is not read: `-X GET` is sent on and the reader answers that
 it merges nothing. A flag's dash counts only where a word can start, so a dash inside a name
 (`auto-fix`) sends nothing on, and a command that holds `api` and one of the flags as a word
