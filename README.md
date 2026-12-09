@@ -12697,7 +12697,9 @@ repository's own `.claude/worktrees` is not a temp folder; `/tmp` and `/var/tmp`
   `Remove all N seen at an earlier start (M newer left out)` and removes those N alone. The counts
   are of entries in the file, so a rule saved three times counts three times in each, and in the
   lines said when nothing is offered. If the hook's input does not say how the start began, nothing
-  is offered and it says so every time.
+  is offered. It says so only at such a start where a flagged rule is not in the record or is seen
+  and not yet offered, and at each one while that holds; with every flagged rule already offered,
+  such a start says nothing.
 - **Once, from a record of hashes.** What was seen and what was offered is kept per settings file in
   `~/.claude/state/local-allow-sweep/`, as hashes of the rules and never their text, on this Mac only
   (the sync does not carry `~/.claude/state`). It speaks again only when a rule seen at an earlier

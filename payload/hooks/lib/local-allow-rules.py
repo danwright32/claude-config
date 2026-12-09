@@ -34,12 +34,12 @@ WHAT IS FLAGGED, per rule:
                          shape are in DESIGN.md.
 
 WHAT IS PRINTED OF A RULE: its position, its kinds and its name, never its text. The name is its tool,
-its program, and where the first path among its words starts (claude-config#4608: named by number
-and kind alone, nobody could see which rule a pick would remove). Nothing reaches the name but one
-of Claude Code's own tool names, a program name or a path already on this machine. The redactor has
-shapes for a token after a flag named for one and for a bare Cloudflare token (claude-config#1585),
-but a key in a shape it lacks could sit where a path would, so what is shown does not rest on the
-detector being complete (L27):
+its program, and where the first path among its words starts, because a pick removes a rule and
+its number and kinds alone do not say which rule that is (claude-config#4608). Nothing reaches the
+name but one of Claude Code's own tool names, a program name or a path already on this machine.
+The redactor has shapes for a token after a flag named for one and for a bare Cloudflare token
+(claude-config#1585), but a key in a shape it lacks could sit where a path would, so what is shown
+does not rest on the detector being complete (L27):
   a rule the redactor would change shows no path at all, wherever its key sits;
   a word holding = is never a path, and neither is a word with no slash;
   every part of a shown path exists on this machine: under / for a word starting with a slash,
@@ -87,8 +87,10 @@ starting now. So a new session records each flagged rule it has not met as seen 
 those, and a rule is offered only from the new session after the one that first saw it. An offer
 leaves out the rules first seen at that start and says how many, and no option of it, grouped or not,
 removes one of them. When the source cannot be read, or is one this check does not know, nothing is
-offered or recorded, and that is said at every such start, because a source that is never readable
-would otherwise switch the check off in silence.
+offered or recorded. That is said only at such a start where a flagged rule is not in the record or
+is seen and not yet offered, and at each one while that holds, because a source that is never
+readable would otherwise switch the check off in silence. With every flagged rule already offered,
+such a start says nothing.
 
 THE RECORD, ~/.claude/state/local-allow-sweep/<key>, one per settings file. It holds a fingerprint (a
 12 character sha256 prefix of the whole rule) to a line and never a rule's text: a bare one for a

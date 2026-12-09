@@ -411,6 +411,10 @@ check "#4608 a rule seen at an earlier start, source unreadable: no rule is offe
 check "#4608 a rule seen at an earlier start, source unreadable: says none was offered" "$(has 'did not say how it began')"
 sweep
 check "#4608 a rule seen at an earlier start: the next new session offers it" "$(has 'Remove rule 1')"
+# With the rule offered, nothing is new or waiting, so a start that does not say how it began has
+# nothing to hold back and says nothing.
+sweep_as none
+check "#4608 every flagged rule already offered, source unreadable: says nothing" "$([ -z "$OUT" ] && echo ok || echo "said: ${OUT:0:300}")"
 
 # --- an offer leaves out the rules first seen at this start (claude-config#4608) ---------------------
 # With more than three to offer the picker is groups, so one pick removes many rules. A grouped

@@ -1691,9 +1691,11 @@ So a new session records each flagged rule it has not met as seen and offers non
 rule is offered only from the new session after the one that first saw it: saved in A, first seen at
 B's start, offered at a start after B's. A resume, `/clear` or compaction neither offers nor records,
 since a compaction that recorded a rule as seen would let the next new session offer a rule minutes
-old. When the source is missing or is one the check does not know, nothing is offered or recorded,
-and that is said at every such start: a source that stopped arriving would otherwise switch the
-check off in silence (L506). Two new sessions can still start within a minute of each other, so
+old. When the source is missing or is one the check does not know, nothing is offered or recorded.
+That is said only at such a start where a flagged rule is not in the record or is seen and not yet
+offered, and at each one while that holds: a source that stopped arriving would otherwise switch
+the check off in silence (L506). With every flagged rule already offered, such a start says
+nothing. Two new sessions can still start within a minute of each other, so
 "seen at an earlier start" is a count of starts and not an age; a minimum age was not asked for and
 is not built.
 
