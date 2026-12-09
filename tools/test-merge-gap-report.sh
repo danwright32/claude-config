@@ -80,6 +80,8 @@ T="$WORK/timings/acme"; mkdir -p "$T"
   jq -nc '{v:1, repo:"acme/widget", pr:9, head:"h9", exit:3, merged:false, seconds:100, parts:{turn:100}, turns:[], lost:[], settles:[], updates:[], runs:[], poll:null}'
   # A line two runs ending together tore, or a full disk cut short: left out, and counted.
   printf '{"v":1,"repo":"acme/widget","pr":10,"he\n'
+  # A line holding a byte that is not UTF-8 is unreadable too, never a crash of the whole report.
+  printf '{"v":1,"repo":"acme/widget","pr":11,"head":"\377"}\n'
 } > "$T/widget.jsonl"
 
 rep(){ python3 -I "$R" report --cache "$WORK/cache" --timings "$WORK/timings" --now 2026-12-09T12:00:00Z --days 4 --windows 2 "$@"; }
@@ -120,7 +122,11 @@ check_eq "#4769 the window was fetched" "true" "$(w .fetched)"
 # The settle waits that follow a retaken turn, from the timings lines (merged or not).
 s(){ printf '%s' "$J" | jq -r ".repos[0].settle_after_retake$1"; }
 check_eq "#4769 timings lines read" "3" "$(s .lines)"
-check_eq "#4769 the torn line is counted, not dropped without a word" "1" "$(s .unreadable)"
+check_eq "#4769 the torn line and the one that is not UTF-8 are counted, not dropped without a word" "2" "$(s .unreadable)"
+
+# The report records the span it covers, so two reports can be compared: --days 4 back from now.
+check_eq "#4769 the JSON records where the report starts" "2026-12-05T12:00:00Z" "$(printf '%s' "$J" | jq -r '.covered.from')"
+check_eq "#4769 and where it ends" "2026-12-09T12:00:00Z" "$(printf '%s' "$J" | jq -r '.covered.to')"
 check_eq "#4769 settle waits in them" "2" "$(s .settle_waits)"
 check_eq "#4769 of which after a retaken turn" "1" "$(s .after_retake)"
 check_eq "#4769 runs that retook a turn" "1" "$(s .runs_retook)"
@@ -136,7 +142,8 @@ check "#4769 the text report names the repository" "acme/widget" "$txt"
 check "#4769 and says a window with no merges plainly" "no merges" "$txt"
 check "#4769 it names the price left out" "1 left out, priced while a run was still going" "$txt"
 check "#4769 and how many wanted a price and have none" "not priced 0 of 1 wanted" "$txt"
-check "#4769 and the torn timings line" "1 unreadable, left out" "$txt"
+check "#4769 and the unreadable timings lines" "2 unreadable, left out" "$txt"
+check "#4769 the text names the span it covers in Eastern time" "covering 2026-12-05 07:00 ET to 2026-12-09 07:00 ET" "$txt"
 
 # A window the cache never fetched is said, never reported as having no merges (L171): 8 days back
 # reaches four days before the fetch began.

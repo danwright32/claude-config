@@ -52,6 +52,7 @@ import os
 import statistics
 import subprocess
 import sys
+from zoneinfo import ZoneInfo
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # The pricer can be swapped only so the suite can answer with a price read mid run.
@@ -107,7 +108,8 @@ QUERY = """query($q: String!, $after: String) {
 
 
 def gh_json(args):
-    p = subprocess.run(["gh"] + args, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    p = subprocess.run(["gh"] + args, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       stdin=subprocess.DEVNULL)
     if p.returncode != 0:
         die("gh %s failed: %s" % (" ".join(args[:3]), (p.stderr or p.stdout).strip()[:300]))
     return json.loads(p.stdout)
@@ -143,7 +145,7 @@ def price_fields(text):
 def whole_price(path):
     """Whether the price kept at path is whole: read with every job finished."""
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8", errors="replace") as f:
             return int(price_fields(f.read()).get("unpriced", "1")) == 0
     except (OSError, ValueError):
         return False
@@ -190,13 +192,13 @@ def fetch(a):
                 after = res["pageInfo"]["endCursor"]
             t = u
         order = sorted(prs.values(), key=lambda p: p["mergedAt"])
-        with open(os.path.join(d, "prs.json"), "w") as f:
+        with open(os.path.join(d, "prs.json"), "w", encoding="utf-8", errors="strict") as f:
             json.dump(order, f)
         # The span is recorded only once its pull requests are saved, so a span on record was read.
         meta = load_json(os.path.join(d, "fetched.json"), {})
         meta["ranges"] = join_spans(meta.get("ranges", []) + [[isostr(start), isostr(now)]])
         meta["price"] = a.price
-        with open(os.path.join(d, "fetched.json"), "w") as f:
+        with open(os.path.join(d, "fetched.json"), "w", encoding="utf-8", errors="strict") as f:
             json.dump(meta, f)
             f.write("\n")
         priced = failed = partial = 0
@@ -211,7 +213,8 @@ def fetch(a):
             if whole_price(os.path.join(pd, "price.txt")):
                 continue
             p = subprocess.run(["bash", MERGE_AHEAD, "price", repo, str(n), "--keep", pd],
-                               capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                               capture_output=True, text=True, encoding="utf-8", errors="replace",
+                               stdin=subprocess.DEVNULL)
             if p.returncode == 0 and p.stdout.startswith("priced "):
                 try:
                     whole = int(price_fields(p.stdout).get("unpriced", "1")) == 0
@@ -220,7 +223,7 @@ def fetch(a):
                 # A floor is kept apart, never as the price, so the next fetch reads it again.
                 name, gone = ("price.txt", "price-partial.txt") if whole else ("price-partial.txt", "price.txt")
                 os.makedirs(pd, exist_ok=True)
-                with open(os.path.join(pd, name), "w") as f:
+                with open(os.path.join(pd, name), "w", encoding="utf-8", errors="strict") as f:
                     f.write(p.stdout)
                 if os.path.exists(os.path.join(pd, gone)):
                     os.remove(os.path.join(pd, gone))
@@ -242,7 +245,7 @@ def fetch(a):
 
 def load_json(path, default):
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8", errors="replace") as f:
             return json.load(f)
     except (OSError, ValueError):
         return default
@@ -273,7 +276,7 @@ def pr_detail(d, p):
     out["queue"] = max(waits) if waits else None
     out["done"] = max(dones) if dones else None
     try:
-        with open(os.path.join(pd, "price.txt")) as f:
+        with open(os.path.join(pd, "price.txt"), encoding="utf-8", errors="replace") as f:
             fields = price_fields(f.read())
         # A price read with a job still running is a floor (a cache from before fetch kept these
         # apart can hold one here), so it is counted apart and never in the median or mean.
@@ -311,13 +314,14 @@ def read_timings(folder, repo):
     if not folder:
         return lines, bad
     for f in glob.glob(os.path.join(folder, repo.split("/")[0], repo.split("/")[1] + ".jsonl")):
-        with open(f) as fh:
+        with open(f, "rb") as fh:
             for raw in fh:
                 if not raw.strip():
                     continue
                 try:
-                    o = json.loads(raw)
-                except ValueError:
+                    # A byte that is not UTF-8 makes the line unreadable, never the report.
+                    o = json.loads(raw.decode("utf-8", errors="strict"))
+                except ValueError:  # UnicodeDecodeError is a ValueError
                     bad += 1
                     continue
                 if not isinstance(o, dict):
@@ -432,8 +436,16 @@ def num(x):
     return "none" if x is None else str(x)
 
 
+def et(s):
+    """An ISO UTC time as Dan reads it, in US Eastern time."""
+    t = dt.datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc)
+    return t.astimezone(ZoneInfo("America/New_York")).strftime("%Y-%m-%d %H:%M ET")
+
+
 def text(res):
-    lines = []
+    c = res["covered"]
+    lines = ["merge gap report covering %s to %s, in %d windows (window dates below are UTC)" % (
+        et(c["from"]), et(c["to"]), res["windows"])]
     for r in res["repos"]:
         lines.append("%s" % r["repo"])
         for i, w in enumerate(r["windows"]):
@@ -472,7 +484,8 @@ def report(a):
     dirs = sorted(x for x in glob.glob(os.path.join(a.cache, "*")) if os.path.isfile(os.path.join(x, "prs.json")))
     if not dirs:
         die("no repository in the cache %s: run fetch first" % a.cache)
-    res = {"now": isostr(now), "days": a.days, "windows": a.windows, "repos": []}
+    res = {"now": isostr(now), "days": a.days, "windows": a.windows,
+           "covered": {"from": isostr(now - a.days * 86400), "to": isostr(now)}, "repos": []}
     for i, d in enumerate(dirs):
         repo = os.path.basename(d).replace("__", "/", 1)
         r = report_repo(d, repo, a.timings, now, a.days, a.windows)
