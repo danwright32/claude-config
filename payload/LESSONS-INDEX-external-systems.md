@@ -5,6 +5,8 @@ clause saying what the failure looks like. Read the whole entry before a rule de
 anything: `~/claude-config-sync/claude-sync lesson L174`, or the entry in ~/.claude/LESSONS.md,
 which is NOT loaded into the session.
 
+- L906. Before capping replies to a caller's timeout, check whether it still used late replies; hang-up times alone hide what a cap throws away.
+- L903. Never spread a whole byte buffer into one call (String.fromCharCode(...bytes)): past 100 KB it overflows the stack, so encode in chunks.
 - L871. A quota that refuses everything at its cap warns of nothing, so read each such meter on a schedule and alert at a share of the cap.
 - L870. A launchd service with no ProcessType is throttled as a background daemon, so set it on any service whose speed matters and read the spawn type back.
 - L846. npm 11 skips install scripts missing from allowScripts and only warns; commit the list and prove a clean install by building, not tests.
@@ -57,3 +59,4 @@ which is NOT loaded into the session.
 - L753. In a Next.js error boundary wire Try again to retry, never reset: reset re-renders the payload the browser holds, so the button looks dead.
 - L866. Never export or pass as an argument a value of unbounded size (commit message, diff, API body): pipe it or use a file, or every later exec fails.
 - L902. A Worker fetching another Worker on its own Cloudflare zone needs a service binding or global_fetch_strictly_public; probe through the caller.
+- L904. Count a vendor's answer as success only once its body's own verdict says so: many answer 200 with a failure inside.
