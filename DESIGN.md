@@ -2190,6 +2190,32 @@ filled in sends more commands to the refusal for too many combinations, and the 
 keeps only the lines that name a merge, so each is a change to that reading and not to this
 filter.
 
+Matching a word of the address could not be finished (#4650). The endpoint filter took capitals,
+escapes and placeholders, and what GitHub serves, measured with requests that write nothing, is
+none of those for the segment itself: `MERGE` and `%6Derge` answer 404. The spellings that do
+merge are the ones the shell makes, `m''erge`, `m\erge`, `m$E`, and a text filter cannot list
+what a shell will join into a word. So the filter stopped asking what the address spells and
+asks whether the call can write: `api` beside a method, a field or a request body, or GraphQL's
+address. Two wider rules were weighed. Sending on every text that holds `api` loads the reader in
+all eight gates for every command with those three letters in a path. Cutting the command into
+words in the filter costs a Python start on the calls the filter exists to keep from one. The
+rule chosen costs a read on a `gh api` write that merges nothing (measured: about a second across
+the eight gates) and on any other command that holds `api` and one of the flags. A flag's dash
+counts only where a word can start, because a dash before f, F or X inside a name (`auto-fix`, a
+worktree folder in the transcript's path) would otherwise send every payload naming `api` to the
+reader. How often real commands hold `api` and a flag as a word was not measured, since the
+session records could not be read for the count, so the cost per call is recorded and the rate
+is not.
+
+The rule leaves what the earlier filters left. A flag or the word `api` cut by a quote is not
+sent on, and an address built from a variable, a substitution or `$'...'` is sent on and then
+read as written, which names no merge. The guard on gh reads the words gh is handed, so each of
+those is put to the gates where the call runs, and `test-gh-merge-gates.sh` holds every row of
+`lib/merge-spellings.tsv` to that. In an install where `lib/merge-gates.sh` does not load, the
+guard's fallback now refuses every `gh api` call that can write, the merge helper's own retarget
+and branch delete included. That is the side to be wrong on: nothing there can read which write
+merges, and the refusal names the reinstall that ends it.
+
 A session that started before the guard was installed has no guard in front, and the command hook
 cannot see its scripts' writes. Two ways were weighed: refuse every script that might make one, or
 keep that session's checks exactly as they were and tell it. Refusing would stop

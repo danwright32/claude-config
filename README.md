@@ -3482,6 +3482,51 @@ a document sent to GraphQL from a file or standard input, as it does when the li
 with every connection handed to a proxy on a closed local port, so nothing is sent, and prints
 `SUITE-PART-UNMEASURED` where no real gh is on the path or gh does not stop at that port.
 
+A `gh api` call that can write is sent on whatever its address spells (claude-config#4650). The
+shell hands gh the word merge from a text that does not hold it (`m''erge`, `m\erge`, `m$E`), so
+a filter that matches the word drops a merge the reader would refuse. `mfw_api_may_write` in
+`lib/merge-first-words.sh` matches no word of the address. It sends on a text that names `api`
+and a method, a field or a request body in any form gh takes the flag (`-X PUT`, `-XPUT`,
+`-X=PUT`, `--method=PUT`, `-f`, `-F`, `--field`, `--raw-field`, `--input`, a short flag behind
+`-i`), or GraphQL's address in any spelling. The gates' first filter asks it, the reader's own
+filter asks it (`mt__gh_may_write`, through `mt__gh_read_on`), and the fallback in `bin/gh` asks
+it, with the same test written by hand where the file does not load. So where
+`lib/merge-gates.sh` does not load, the guard refuses every `gh api` call that can write and runs
+one that only reads, and `lib/merge-gates.sh` does not load beside a `lib/merge-first-words.sh`
+that lacks the function. The method is not read: `-X GET` is sent on and the reader answers that
+it merges nothing. A flag's dash counts only where a word can start, so a dash inside a name
+(`auto-fix`) sends nothing on, and a command that holds `api` and one of the flags as a word
+(`rm -f src/api/tmp.log`) is sent on and read as no merge. A GraphQL call that names no document
+at all is not passed by the reader, since no document was read for it.
+
+Which spellings GitHub serves was measured on 2026-12-08 with requests that write nothing: a GET
+of the merge endpoint of a merged pull request, which answers 204 where the address is the
+endpoint and 404 where it is not, and GraphQL queries that only read. No merge mutation was sent.
+The segment `merge` is served in lower case only and never percent encoded. The owner and the
+repository in any capitals, a percent encoded digit in the number, `repositories/<id>`, a query
+string and a whole address are served. GraphQL's address is served as `graphql` alone, and an
+alias, a fragment, an operation name, JSON escapes in the body (in the mutation's name and in the
+key `query`) and every way gh sends a document (`-f`, `-F`, `-F query=@file`, `--input`,
+standard input) are taken. `lib/merge-spellings.tsv` holds each spelling served, by GitHub, by gh
+(a leading slash, a fragment, placeholders, each form of the method flag) and by the shell
+(quotes, a backslash, `$'...'`, a variable, a substitution), and a filter in front of a merge
+reader passes every row of it. `test-merge-target.sh` asks the gates' first filter and the
+reader's own filter about each row, then runs each with a reader that stops, where a command
+read on is refused as stopped and a dropped one passes. `test-gh-merge-gates.sh` runs each row
+through the guard, which must refuse it in each broken install and put it to the gates in a whole
+one.
+
+Measured on 2026-12-08, nine samples an arm with the arms turn about and a load average of 12 to
+20: the rule adds nothing to an ordinary command or to a `gh api` read, about 1.0 s across the
+eight merge gates (125 ms a gate) and 117 ms in the guard on gh to a `gh api` write that merges
+nothing, and about 0.58 s across the eight gates to any other command that holds `api` and one
+of the flags. How often real commands are the last kind was not measured. Three kinds of call
+are still not refused at the hook. An address the shell builds from a variable, a substitution
+or `$'...'` when nothing in the text names a merge, and a document from standard input or from
+`$(...)`, start the reader, which answers that they merge nothing. A call whose `api` or flag is
+itself cut by a quote is sent on by no filter. The guard on gh, which is handed the words as gh
+gets them, reads all three where the call runs.
+
 A reader that stops is not a command that merges nothing. `lib/merge-selector.py` prints one line
 and exits 0 when it has read a command, whether or not the command merges. When it ends any other
 way (an error, no line, a line cut short), `mt__read_selector` in `lib/merge-target.sh` answers
@@ -3608,7 +3653,8 @@ A merge inside a script file is read too (claude-config#3772). `bash land.sh`, `
 `source land.sh` hold none of a merge's words, so every gate dropped them before it loaded the
 reader. Each merge gate now asks one shared filter first (`lib/merge-first-words.sh`): a payload
 that names a merge, a push or graphql, that names `gh api` and an address that may be a merge
-endpoint in another spelling (claude-config#4599), or that may run a script file by the test `check-wrapped-commands.sh` already
+endpoint in another spelling (claude-config#4599), that names `gh api` and a method, a field or a
+request body (claude-config#4650), or that may run a script file by the test `check-wrapped-commands.sh` already
 uses (`lib/script-run-words.sh`), goes on to the reader, and the gate hands the reader the session's
 directory. The reader (`mt__script_route`) opens each shell script the command runs, and the scripts
 those run, and asks of their commands what it asks of a typed command. A script that merges, by gh,

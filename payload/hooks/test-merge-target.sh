@@ -2451,8 +2451,13 @@ if MT_CMD="" python3 -B "$DOCS/addresses.py" "$HOOK_DIR/lib/merge-selector.py" "
       merge\|-)
         fail "#4599 control: the reader places [$address], a merge endpoint in another spelling, at no merge endpoint, so it is no row of one" ;;
       ordinary\|*)
-        if mfw_may_merge "gh api -X PUT '$address'"; then fail "#4599 the first filter sends on a PUT of [$address], an ordinary path the reader places at no merge endpoint"; else pass; fi
-        if mt__gh_read_on "gh api -X PUT '$address'" 2>/dev/null; then fail "#4599 the reader reads on a PUT of [$address], an ordinary path it places at no merge endpoint"; else pass; fi ;;
+        # The question of a merge endpoint in another spelling is still answered no for it. The
+        # call can write, so it is sent on all the same, and the reader places it at no merge.
+        if mfw_names_merge_endpoint "gh api -X PUT '$address'"; then fail "#4599 mfw_names_merge_endpoint says a PUT of [$address], an ordinary path the reader places at no merge endpoint, may name one"; else pass; fi
+        if mt__gh_may_name_endpoint "gh api -X PUT '$address'" 2>/dev/null; then fail "#4599 mt__gh_may_name_endpoint says a PUT of [$address], an ordinary path the reader places at no merge endpoint, may name one"; else pass; fi
+        if mfw_may_merge "gh api -X PUT '$address'"; then pass; else fail "#4650 the first filter drops a PUT of [$address], a gh api call that can write"; fi
+        if mt__gh_read_on "gh api -X PUT '$address'" 2>/dev/null; then pass; else fail "#4650 the reader's own filter drops a PUT of [$address], a gh api call that can write"; fi
+        if mt_runs_merge "gh api -X PUT '$address'" "$DOCS" </dev/null; then fail "#4650 a PUT of [$address], an ordinary path, is read as a merge once the reader has it"; else pass; fi ;;
       *\|-) ;;
       *)
         n_merge=$((n_merge + 1))
@@ -2474,14 +2479,112 @@ MT_SESSION_DIR=""
 for c in "gh api -X PUT repos/acme/widget/pulls/7/{repo}" "gh api -X PUT repos/acme/widget/pulls/7/%6Derge" "gh api -X PUT repos/acme/widget/pulls/7/MERGE" "gh api --method PUT repos/acme/widget/pulls/7/:branch" "gh api repos/acme/widget/pulls/{branch} -f sha=a1b2c3" "gh api -X PUT repos/acme/widget/pulls/7/MERGE --input body.json"; do
   if mfw_may_merge "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"$c\"}}"; then pass; else fail "#4599 the first filter does not send on [$c], which holds none of a merge's words and may be sent to a merge endpoint"; fi
 done
-for c in "gh api -X PUT repos/{owner}/{repo}/issues/7/labels" "gh api -X PUT repos/acme/widget/issues/7/labels" "printf '%02d' 7" "git log --format=%ad -1" "git rebase MERGE_HEAD" "ls {repo}"; do
+for c in "printf '%02d' 7" "git log --format=%ad -1" "git rebase MERGE_HEAD" "ls {repo}"; do
   if mfw_may_merge "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"$c\"}}"; then fail "#4599 the first filter sends on [$c], which runs no gh api call that may reach a merge endpoint"; else pass; fi
 done
-# The gates' first filter reads the whole payload, and answers the same of both.
-if mfw_may_merge '{"tool_name":"Bash","tool_input":{"command":"gh api repos/{owner}/{repo}/issues/7/comments --input -"}}'; then fail "#4599 the first filter sends on a request body for a comment on the checkout's repository, which names no merge and no GraphQL address"; else pass; fi
+# A gh api call that can write is sent on whatever its address spells (#4650), a path in the
+# checkout's repository included.
+for c in "gh api -X PUT repos/{owner}/{repo}/issues/7/labels" "gh api -X PUT repos/acme/widget/issues/7/labels" "gh api repos/{owner}/{repo}/issues/7/comments --input -"; do
+  if mfw_may_merge "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"$c\"}}"; then pass; else fail "#4650 the first filter drops [$c], a gh api call that can write"; fi
+done
 if mfw_may_merge '{"tool_name":"Bash","tool_input":{"command":"gh api {repo} --input -"}}'; then pass; else fail "#4599 the first filter does not send on a request body for an address that is the placeholder {repo}"; fi
 if mfw_may_merge '{"tool_name":"Bash","tool_input":{"command":"gh api orgs/{owner} -F query=@land.gql"}}'; then pass; else fail "#4599 the first filter does not send on a file for an address that ends in the placeholder {owner}"; fi
 doc_passes "gh api repos/acme/widget/issues/7/comments -F body=@land.graphql" "#4599 control: a file that names the mutation, sent where no GraphQL endpoint stands"
+
+echo "merge-target: every spelling of a merge GitHub serves reaches the reader (claude-config#4650)"
+
+# THE SHARED TABLE of spellings (lib/merge-spellings.tsv), which test-gh-merge-gates.sh holds the
+# guard on gh to as well. A row reaches the reader past the gates' first filter when the filter
+# sends its payload on. It reaches the reader past the reader's own filter when a stand in reader
+# that stops is what answers: a command read on is then refused as one the reader stopped on,
+# where one the filter dropped is passed with the reader never started.
+SPELLINGS="$HOOK_DIR/lib/merge-spellings.tsv"
+SP="$(mktemp -d)"
+spelled_payload() {  # $1 = command ; the hook payload a gate is handed for it
+  local c="${1//\\/\\\\}"
+  printf '{"tool_name":"Bash","tool_input":{"command":"%s"}}' "${c//\"/\\\"}"
+}
+n_spelled=0; n_files=0; spelled_kinds=" "
+while IFS=$'\t' read -r api by what c; do
+  case "$api" in
+    file) printf '%s' "$what" > "$SP/$by"; n_files=$((n_files + 1)); continue ;;
+    rest|graphql) ;;
+    *) continue ;;
+  esac
+  n_spelled=$((n_spelled + 1))
+  case "$spelled_kinds" in *" $api/$by "*) ;; *) spelled_kinds+="$api/$by " ;; esac
+  if mfw_may_merge "$(spelled_payload "$c")"; then pass; else fail "#4650 the gates' first filter drops a spelling GitHub serves ($api, $what): $c"; fi
+  MT_SESSION_DIR="$SP"
+  if mt__gh_read_on "$c"; then pass; else fail "#4650 the reader's own filter drops a spelling GitHub serves ($api, $what): $c"; fi
+  MT_SELECTOR="$DOCS/stops.py"
+  if mt_runs_merge "$c" "$SP" </dev/null && mt_api_merge_untold "$c" </dev/null; then
+    case "$MT_API_WHY" in *stopped*) pass ;; *) fail "#4650 a spelling GitHub serves ($api, $what) was refused in other words than the reader stopping, so nothing shows the reader was started for it: $c: $MT_API_WHY" ;; esac
+  else fail "#4650 a spelling GitHub serves ($api, $what) passed with a reader that stops, so the reader was never started for it: $c"; fi
+  MT_SELECTOR="$real_selector"
+done < "$SPELLINGS"
+MT_SESSION_DIR=""
+# The control: a table that read as few rows, or of one kind, would hold the filters to little.
+if [ "$n_spelled" -ge 40 ] && [ "$n_files" -ge 3 ]; then pass
+else fail "#4650 control: the shared table read as $n_spelled rows and $n_files files from $SPELLINGS"; fi
+for kind in rest/github rest/gh rest/shell graphql/github graphql/gh graphql/shell; do
+  case "$spelled_kinds" in *" $kind "*) pass ;; *) fail "#4650 control: the shared table holds no row of the kind $kind: [$spelled_kinds]" ;; esac
+done
+# The JSON escapes are in the files as written, or the rows naming them ask about plain bodies.
+if grep -q -F 'm\'"u0065rgePullRequest" "$SP/escaped.json" && ! grep -q -F 'mergePullRequest' "$SP/escaped.json" \
+  && grep -q -F 'qu\'"u0065ry" "$SP/escaped-key.json" && ! grep -q -F '"query"' "$SP/escaped-key.json"; then pass
+else fail "#4650 control: the bodies with a JSON escape were not written as the table holds them"; fi
+# The control for the stand in reader: with it in place a command the filter drops still passes.
+MT_SELECTOR="$DOCS/stops.py"
+if mt_runs_merge "gh api repos/acme/widget/pulls/7" "$SP" </dev/null; then fail "#4650 control: a read through gh api, which no filter sends on, was refused with a reader that stops, so the rows above show nothing about the filters"; else pass; fi
+MT_SELECTOR="$real_selector"
+rm -rf "$SP"
+
+# Which calls can write is said once, by mfw_api_may_write: gh api with a method, a field, a
+# request body or GraphQL's address, in each form gh takes the flag. The method is not read here,
+# so a GET named by its flag is sent on for the reader to place.
+for c in "gh api -X PUT repos/acme/widget/issues/7/labels" "gh api -XDELETE repos/acme/widget/git/refs/heads/topic" \
+  "gh api -X=PATCH repos/acme/widget/pulls/7" "gh api --method POST repos/acme/widget/issues" \
+  "gh api --method=PUT repos/acme/widget/issues/7/lock" "gh api -iX PUT repos/acme/widget/issues/7/lock" \
+  "gh api -iXPUT repos/acme/widget/issues/7/lock" "gh api repos/acme/widget/issues/7/comments -f body=hello" \
+  "gh api repos/acme/widget/issues/7/comments -fbody=hello" "gh api repos/acme/widget/issues/7/comments -F body=@note.md" \
+  "gh api repos/acme/widget/issues/7/comments --raw-field body=hello" "gh api repos/acme/widget/issues/7/comments --field body=hello" \
+  "gh api -if body=hello repos/acme/widget/issues/7/comments" "gh api -iF body=hello repos/acme/widget/issues/7/comments" \
+  "gh api repos/acme/widget/issues/7/comments --input note.json" "gh api repos/acme/widget/issues/7/comments --input=note.json" \
+  "gh api graphql -f query='{ viewer { login } }'" "gh api -X GET repos/acme/widget/pulls -f state=open"; do
+  if mfw_api_may_write "$c"; then pass; else fail "#4650 mfw_api_may_write says a gh api call that can write cannot: $c"; fi
+  if mfw_may_merge "$(spelled_payload "$c")"; then pass; else fail "#4650 the gates' first filter drops a gh api call that can write: $c"; fi
+  MT_SESSION_DIR="$DOCS"
+  if mt__gh_read_on "$c"; then pass; else fail "#4650 the reader's own filter drops a gh api call that can write: $c"; fi
+  if mt_runs_merge "$c" "$DOCS" </dev/null; then fail "#4650 control: a gh api call that writes and merges nothing is read as a merge once the reader has it: $c"; else pass; fi
+done
+# A GraphQL call that names no document sends one nothing here read, so the reader does not pass it.
+MT_SESSION_DIR="$DOCS"
+if mt_runs_merge "gh api graphql" "$DOCS" </dev/null && mt_api_merge_untold "gh api graphql" </dev/null; then pass
+else fail "#4650 a GraphQL call that names no document is passed as one that merges nothing, and no document was read"; fi
+for c in "gh api repos/acme/widget/pulls/7" "gh api repos/acme/widget/pulls/7 --jq .title" \
+  "gh api --paginate repos/acme/widget/pulls" "gh api -H 'Accept: application/vnd.github+json' repos/acme/widget/pulls/7" \
+  "git status" "ls -la src/api" "rm -f notes.txt" "git log -X theirs" "ls src/api/x-files" \
+  "git diff -- src/api/auto-fix.ts" "cat docs/api/pre-Flight.md" "ls api/re--input api/a--method"; do
+  if mfw_api_may_write "$c"; then fail "#4650 mfw_api_may_write says a command that is no gh api call that can write may be one: $c"; else pass; fi
+  if mfw_may_merge "$(spelled_payload "$c")"; then fail "#4650 the gates' first filter sends on a command that is no gh api call that can write: $c"; else pass; fi
+  if mt__gh_read_on "$c"; then fail "#4650 the reader's own filter reads on a command that is no gh api call that can write: $c"; else pass; fi
+done
+# A flag on a line of its own follows a newline or a tab, which a payload's JSON writes as a
+# backslash and a letter, and the command's own text as the character.
+for c in '{"tool_name":"Bash","tool_input":{"command":"gh api repos/acme/widget/issues/7/labels \\\n-X PUT"}}' \
+  '{"tool_name":"Bash","tool_input":{"command":"gh api repos/acme/widget/issues/7/labels\t-f name=bug"}}' \
+  '{"tool_name":"Bash","tool_input":{"command":"gh api \"-XPUT\" repos/acme/widget/issues/7/lock"}}' \
+  '{"tool_name":"Bash","tool_input":{"command":"-F body=@note.md gh api repos/acme/widget/issues/7/comments"}}'; do
+  if mfw_may_merge "$c"; then pass; else fail "#4650 the gates' first filter drops a gh api call whose flag follows a newline, a tab or a quote: $c"; fi
+done
+if mfw_api_may_write "-X PUT api repos/acme/widget/issues/7/lock"; then pass; else fail "#4650 mfw_api_may_write misses a flag that is the first of a call's words"; fi
+if mt__gh_read_on $'gh api repos/acme/widget/issues/7/labels \\\n-X PUT'; then pass; else fail "#4650 the reader's own filter drops a gh api call whose flag starts a line"; fi
+# A document in a file is read only with the session's folder, so a call that names a file and is
+# asked with the command alone is left as it was, and so is any call where no reader is installed.
+MT_SESSION_DIR=""
+if mt__gh_read_on "gh api gra''phql --input body.json"; then fail "#4650 asked with no session folder, a call naming a file and no merge is read on, and the file it names is one nothing reads"; else pass; fi
+if mt__gh_read_on "gh api gra''phql -f query='{viewer{login}}'"; then pass; else fail "#4650 asked with no session folder, a call that can write and names no file is not read on"; fi
+if (MT_SELECTOR="$DOCS/no-such-reader.py"; mt__gh_read_on "gh api -X PUT repos/acme/widget/issues/7/labels"); then fail "#4650 with no reader installed, a gh api call that can write and names no merge is read on, and nothing can read it"; else pass; fi
 rm -rf "$DOCS" "$OTHER"
 
 echo "  $passed passed, $failed failed"
