@@ -78,6 +78,8 @@
 #                                   (said); 75 when refused at either bound (said); 1 when the injected
 #                                   clock printed no number (said)
 #   full_run_slot_release           gives the slot back; safe to call twice
+#   full_run_slot_waiting           prints "<pid> <joined epoch>" for each run waiting in line, never
+#                                   the one holding the slot; read only (claude-config#4676)
 
 FULL_RUN_SLOT_HELD=""
 FULL_RUN_SLOT_ERR=""
@@ -252,4 +254,12 @@ full_run_slot_release(){
   turn_leave
   FULL_RUN_SLOT_HELD=""
   return 0
+}
+
+# The pid a ticket names is the runner's own ($$ of run-all-tests.sh), which is the process the suite
+# pile check sees. Sets TURN_REPO_DIR, so a caller that holds a place of its own reads this from a
+# subshell.
+full_run_slot_waiting(){
+  MWR_TURN_DIR="$(full_run_slot_dir)" turn_open "full-run"
+  turn_waiting
 }

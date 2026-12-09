@@ -13,8 +13,9 @@
 # hooks/lib/suite-pile.sh, which `claude-sync status` calls too, so the two cannot disagree about
 # the same machine (L41, L370). It names the same `kill -9` line status names.
 #
-# CHEAP, because it runs on every prompt in every project: one `ps` and one `awk`, no claude-sync,
-# no network, no lock. Measured on this Mac, recorded in DESIGN.md beside SYNC_SUITE_PILE_REARM.
+# CHEAP, because it runs on every prompt in every project: one `ps`, one `awk` and a read of the
+# full suite slot's queue (about 7ms with the queue empty, measured 2026-12-09), no claude-sync, no
+# network, no lock. Measured on this Mac, recorded in DESIGN.md beside SYNC_SUITE_PILE_REARM.
 #
 # ONCE PER STRETCH, PER SESSION. A stretch starts when a pile is first seen and ends only once no
 # pile has been seen for SYNC_SUITE_PILE_REARM seconds of healthy samples in a row, so a pile that

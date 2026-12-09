@@ -11724,12 +11724,18 @@ may run) and then names every such process in one `kill -9` line, or when more t
 `SYNC_SUITE_MAX_ROOTS` (default `8`) were started independently, since a whole run of the runner
 counts as one. A run of the runner is judged by its newest suite, not its own age: a full run that
 has gone past the hour under load but is still finishing suites is never named, and one is named only
-when no suite under it is younger than the limit (claude-config#2106). Nobody runs status while a
+when no suite under it is younger than the limit (claude-config#2106). A full run still waiting in
+line for this Mac's full suite slot is never named either, nor the wrapper that started it: it runs
+no suite until its turn, however long the run ahead holds the slot, and the slot bounds that wait
+itself. It is known by its ticket in the slot's queue, which names its pid and the moment it joined,
+and a process that started after its ticket was written is not the run the ticket names. The run
+holding the slot is judged as any other (claude-config#4676). Nobody runs status while a
 pile is slowing them down, so `hooks/suite-pile-notice.sh` says the same thing on a prompt
 (claude-config#466): both call `hooks/lib/suite-pile.sh`, so they cannot disagree, and the notice names the same `kill -9` line (or sends you to status when it is
 longer than fifty pids). It is said once per stretch in each session, and a stretch ends only after
 `SYNC_SUITE_PILE_REARM` (default `600`) seconds of no pile, so suites flickering across the breadth
-limit are one notice. It reads the process table and nothing else. Anything it cannot read (the
+limit are one notice. It reads the process table and the slot's queue and nothing else; a queue it
+cannot read spares no run, so every run is judged as before. Anything else it cannot read (the
 table, its limits, its library, its own record) it says once per session for each kind of fault, as
 a message shown to you, rather than on every prompt (claude-config#1906, #1931).
 Measured 2026-09-19 on this Mac: about 58ms per prompt.

@@ -18,12 +18,17 @@
 # than SYNC_SUITE_MAX_ROOTS. A run of the runner is judged by its newest suite rather than its own
 # age (claude-config#2106): a full run can take more than an hour under load while finishing a suite
 # every few seconds, so a runner (and a wrapper whose command names it) counts as past the limit
-# only when no suite below it is younger than the limit. What to kill is named by pid, and with -9:
+# only when no suite below it is younger than the limit. A runner still waiting in line for this
+# Mac's full suite slot (lib/full-run-slot.sh) is never past the limit either, nor a wrapper whose
+# command names it (claude-config#4676): it starts no suite until its turn, however long the run
+# ahead holds the slot, and the slot bounds that wait itself. The run holding the slot is judged as
+# any other. What to kill is named by pid, and with -9:
 # a TERM is not enough, which was measured on 2026-09-18, since a suite with an EXIT trap blocked on
 # a child holds a TERM until the child ends, which for a pile is never.
 #
-# Sourced, never executed. It reads nothing itself except through suite_pile_table, so a caller
-# (and every test) decides what process table is judged (L2).
+# Sourced, never executed. It reads nothing itself except through suite_pile_table and
+# suite_pile_waiting, so a caller (and every test) decides what process table and what slot line are
+# judged (L2).
 
 # The limits. Age: no suite may run longer than the slowest one's own ceiling, the sync suite's
 # SUITE_TIMEOUT, so anything older is waiting on something that will not come. Breadth: more
@@ -78,13 +83,31 @@ suite_pile_table(){
   fi
 }
 
+# The runs waiting in line for this Mac's full suite slot, "<pid> <joined epoch>" a line, read from
+# the slot's own queue beside this file, wherever HOOK_TESTS_SLOT_DIR or CLAUDE_HOME puts it. In a
+# subshell, since the queue's readers set globals. Prints nothing when the queue's libraries cannot
+# be read, which leaves every run judged as it was before the slot was consulted.
+case "${BASH_SOURCE[0]}" in */*) SUITE_PILE_LIB_DIR="${BASH_SOURCE[0]%/*}" ;; *) SUITE_PILE_LIB_DIR=. ;; esac
+suite_pile_waiting(){
+  ( . "$SUITE_PILE_LIB_DIR/merge-turn.sh" && . "$SUITE_PILE_LIB_DIR/full-run-slot.sh" && full_run_slot_waiting ) 2>/dev/null
+}
+
 # Judges a table on stdin. Prints NOTHING when there is no pile. Otherwise prints
 #   SUMMARY <suite processes> <independent starts> <past the age limit> <oldest etime, or ->
 #   ROOT <pid> <etime> <command, cut to 160>          at most 20 of them
 #   MORE <how many roots were not listed>             only when there were more than 20
 #   KILL <pid> <pid> ...                              only when some are past the age limit
 suite_pile_scan(){   # $1 = max age in seconds  $2 = max independent starts
-  awk -v maxage="$1" -v maxroots="$2" "$SUITE_PILE_AWK_ETIME"'
+  local waiting now=0
+  waiting="$(suite_pile_waiting)" || waiting=""
+  waiting="${waiting//$'\n'/ }"
+  # The clock is read only when a run is waiting, so the common case stays one ps and one awk. A
+  # clock that cannot be read spares nobody, since no ticket can then be matched to its process.
+  if [ -n "$waiting" ]; then
+    now="$(date +%s 2>/dev/null)" || now=""
+    case "$now" in ''|*[!0-9]*) waiting=""; now=0 ;; esac
+  fi
+  awk -v maxage="$1" -v maxroots="$2" -v waiting="$waiting" -v now="$now" "$SUITE_PILE_AWK_ETIME"'
     {
       p = $1; pp = $2; et = $3; cmd = ""
       for (i = 4; i <= NF; i++) cmd = cmd (i > 4 ? " " : "") $i
@@ -101,6 +124,22 @@ suite_pile_scan(){   # $1 = max age in seconds  $2 = max independent starts
       # a parent loop in it cannot hang the scan.
       for (p in suite) {
         if (etime_secs(age[p]) >= maxage) continue
+        a = parent[p]; steps = 0
+        while (a != "" && (a in parent) && steps < 1000) {
+          if (a in runner) fresh[a] = 1
+          a = parent[a]; steps++
+        }
+      }
+      # A runner waiting in line for the slot, and every runner above it. A ticket names its run by
+      # pid, and a pid is reused, so the process must have started no later than its ticket says the
+      # run joined: a minute is allowed for the two clock reads either side.
+      nw = split(waiting, w, " ")
+      for (i = 1; i + 1 <= nw; i += 2) {
+        p = w[i]
+        if (!(p in runner) || w[i + 1] !~ /^[0-9]+$/) continue
+        s = etime_secs(age[p])
+        if (s < 0 || now - s > w[i + 1] + 60) continue
+        fresh[p] = 1
         a = parent[p]; steps = 0
         while (a != "" && (a in parent) && steps < 1000) {
           if (a in runner) fresh[a] = 1

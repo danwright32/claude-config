@@ -260,6 +260,50 @@ kills="$(printf '%s\n' "$out" | grep -oE 'kill -9( [0-9]+)+' | tr ' ' '\n' | gre
 if [ "$kills" = "520 521 " ]; then check "naming the runner and its wrapper, never the young suite beside them" ok
 else check "naming the runner and its wrapper, never the young suite beside them" "named: '$kills'"; fi
 
+echo "suite pile notice: a full run waiting for this Mac's full suite slot is not stuck (claude-config#4676)"
+# The stalled shape is also how a whole run looks while it waits in line for the slot: the runner
+# polls with a sleep and starts no suite until its turn, however long the run ahead holds it, and
+# the slot bounds that wait itself. The line is written by the slot's own queue, lib/merge-turn.sh:
+# a ticket naming each run's pid and the epoch it joined, and a mark naming the pid holding it. The
+# joined epochs are on the real clock, which is the clock the check compares them with.
+line_ticket() { # line_ticket <slot folder> <pid> <joined> [held]
+  ( . "$DIR/lib/merge-turn.sh" || exit 1
+    TURN_PID="$2"; TURN_PID_START="fixture"
+    MWR_TURN_DIR="$1" turn_open "full-run"
+    turn_join "/x/wt-$2" "$3" || exit 1
+    [ -z "${4:-}" ] || turn_mark "$TURN_TICKET" "$2" "$3" )
+}
+waiting_prompt() { HOOK_TESTS_SLOT_DIR="$1" prompt "$2" "$3"; }
+waiting_status() { HOOK_TESTS_SLOT_DIR="$1" status_of "$2"; }
+# The real claude-sync's status against a table; the agreement section below uses these too.
+status_of() { SYNC_PS_FIXTURE="$1" CLAUDE_HOME="$WORK/home/.claude" SYNC_REPO="$WORK/repo" SYNC_NO_GIT=1 SYNC_NO_NOTIFY=1 bash "$REPO/claude-sync" status 2>&1; }
+pids_of() { printf '%s\n' "$1" | grep -oE 'kill -9( [0-9]+)+' | tr ' ' '\n' | grep -xE '[0-9]+' | sort | tr '\n' ' '; }
+wall="$(date +%s)"
+# Joined a minute after the runner started, twice the age limit ago; another run holds the slot.
+joined=$(( wall - MAXAGE * 2 + 60 ))
+line_ticket "$WORK/slot-wait" 4242 "$joined" held || check "fixture: the holder's ticket was written" "turn_join failed"
+line_ticket "$WORK/slot-wait" 521 "$joined" || check "fixture: the waiting run's ticket was written" "turn_join failed"
+out="$(waiting_prompt "$WORK/slot-wait" slot1 "$WORK/stalled")"
+silent "a full run waiting past the age limit for the run holding the slot is not a pile" "$out"
+never_says "and neither it nor its wrapper is named for killing" "$out" "kill -9"
+st="$(waiting_status "$WORK/slot-wait" "$WORK/stalled")"
+never_says "and status agrees" "$st" "test suites left running"
+# Control: the same run HOLDING the slot is judged as before, and named with its wrapper.
+line_ticket "$WORK/slot-held" 521 "$joined" held || check "fixture: the holding run's ticket was written" "turn_join failed"
+out="$(waiting_prompt "$WORK/slot-held" slot2 "$WORK/stalled")"
+if [ "$(pids_of "$out")" = "520 521 " ]; then check "a full run holding the slot with no young suite is still named, with its wrapper" ok
+else check "a full run holding the slot with no young suite is still named, with its wrapper" "named: '$(pids_of "$out")'"; fi
+st="$(waiting_status "$WORK/slot-held" "$WORK/stalled")"
+if [ "$(pids_of "$st")" = "520 521 " ]; then check "and status names the same" ok
+else check "and status names the same" "named: '$(pids_of "$st")'"; fi
+# A ticket names its run by pid, and pids are reused: a process that started after the ticket was
+# written is not the run that joined the line, and is judged as before.
+line_ticket "$WORK/slot-reused" 4242 "$joined" held || check "fixture: the holder's ticket was written" "turn_join failed"
+line_ticket "$WORK/slot-reused" 521 $(( wall - MAXAGE * 3 )) || check "fixture: the stale ticket was written" "turn_join failed"
+out="$(waiting_prompt "$WORK/slot-reused" slot3 "$WORK/stalled")"
+if [ "$(pids_of "$out")" = "520 521 " ]; then check "a ticket written before its pid's process started spares nothing" ok
+else check "a ticket written before its pid's process started spares nothing" "named: '$(pids_of "$out")'"; fi
+
 echo "suite pile notice: a kill line too long for a notice is left to status, never cut short"
 # Fifty one old suites under one root. A partial kill line would read as the whole of it.
 printf '  800     1 %s bash %s/test-run-all-tests.sh\n' "$OLD" "$WT" > "$WORK/big"
@@ -361,9 +405,7 @@ never_says "#1885 nor in front of the transcript path" "$out" "neither a session
 
 echo "suite pile notice: status and the notice agree on every fixture"
 # The real claude-sync, against the same tables. Status speaks exactly when the notice does, and
-# names exactly the same pids for killing.
-status_of() { SYNC_PS_FIXTURE="$1" CLAUDE_HOME="$WORK/home/.claude" SYNC_REPO="$WORK/repo" SYNC_NO_GIT=1 SYNC_NO_NOTIFY=1 bash "$REPO/claude-sync" status 2>&1; }
-pids_of() { printf '%s\n' "$1" | grep -oE 'kill -9( [0-9]+)+' | tr ' ' '\n' | grep -xE '[0-9]+' | sort | tr '\n' ' '; }
+# names exactly the same pids for killing (status_of and pids_of are defined above).
 n=0
 for f in healthy old wide edge days empty progressing mixed stalled; do
   st="$(status_of "$WORK/$f")"
