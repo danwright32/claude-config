@@ -281,7 +281,7 @@ JS_IMPORT_WORD = re.compile(r"\b(?:import|export)\b")
 # Where a statement begins, read backward from a string: the ; before it, or one of these words.
 JS_STATEMENT_WORDS = frozenset({"const", "let", "var", "return", "throw"})
 # An escape that leaves the letters either side of it apart. A backslash before a line break joins
-# them; any other escape may spell a letter (i, \x69, and \i is i), so a string holding one
+# them; any other escape may spell a letter (\u0069, \x69, and \i is i), so a string holding one
 # before its from is read as holding the word.
 JS_APART_ESCAPES = "nrt'\"`\\${"
 # How far back a statement's start is looked for; past it the from is read as an import, as before.
@@ -297,51 +297,137 @@ def js_from_worded(text, code, quoted, at):
     is inside no bracket closed after it. Every misreading is on the side of a longer statement,
     which can only find the word more often: a } that closes a template's ${...} counts as a closed
     bracket whose opener is never met, a file with no ; is read to the last such word, and a
-    statement longer than FROM_LOOK_BACK, or an escape that may spell a letter, gives True."""
-    k, depth, floor = at - 1, 0, max(0, at - FROM_LOOK_BACK)
-    start = None
-    while k >= floor:
-        if not quoted[k]:
-            c = code[k]
-            if c in ")]}":
-                depth += 1
-            elif c in "([{":
-                depth -= 1 if depth else 0
-            elif c == ";" and not depth:
-                start = k + 1
-                break
-            elif c.isalnum() or c in "_$":
-                j = k
-                while j and not quoted[j - 1] and (code[j - 1].isalnum() or code[j - 1] in "_$"):
-                    j -= 1
-                if not depth and code[j:k + 1] in JS_STATEMENT_WORDS and code[j - 1:j] != ".":
-                    start = j
+    statement longer than FROM_LOOK_BACK, or an escape that may spell a letter, gives True.
+
+    The gate asks about each from of a file in turn, with the one code and quoted js_scan gave for
+    it, so what was read for one from is kept for the next (_FromWorded): a statement holding
+    hundreds of froms is read once, not once for each. The objects of a new scan start afresh, and
+    quoted must not change while it is asked about."""
+    global _from_worded
+    kept = _from_worded
+    if kept is None or kept.quoted is not quoted or kept.code is not code or kept.text is not text:
+        kept = _from_worded = _FromWorded(text, code, quoted)
+    return kept.ask(at)
+
+
+_from_worded = None  # the _FromWorded of the file last asked about
+
+
+class _FromWorded:
+    """js_from_worded's reading of one file, kept between its froms, which answers as reading each
+    from's statement afresh would. starts holds, for an index the backward walk stood on outside
+    every bracket it had met closed, what the walk went on to find from there, which is the same for
+    every walk that stands there so: (the statement's start, the index that decided it), (0, -1)
+    for a walk that reached the start of the text, or (None, floor) for one that found nothing down
+    to floor. helds holds, for each statement start, how far the string text after it has been read
+    and what was found in it."""
+
+    def __init__(self, text, code, quoted):
+        self.text, self.code, self.quoted = text, code, quoted
+        self.starts, self.helds = {}, {}
+
+    def ask(self, at):
+        start = self.start(at)
+        return True if start is None else self.worded(start, at)
+
+    def start(self, at):
+        """The index the statement of the from at starts at, or None where finding it would read past
+        FROM_LOOK_BACK."""
+        code, quoted, starts = self.code, self.quoted, self.starts
+        k, depth, floor = at - 1, 0, max(0, at - FROM_LOOK_BACK)
+        found, stood = None, []
+        while k >= floor:
+            q = quoted[k]
+            if not depth:
+                known = starts.get(k)
+                if known is not None and (known[0] is not None or known[1] <= floor):
+                    found = known
                     break
-                k = j
-        k -= 1
-    if start is None:
-        if floor:
+                # A later walk through a string meets the first index of the walk that read it, or
+                # the code after the string, so only those are kept.
+                if not q or k == at - 1:
+                    stood.append(k)
+            if not q:
+                c = code[k]
+                if c in ")]}":
+                    depth += 1
+                elif c in "([{":
+                    depth -= 1 if depth else 0
+                elif c == ";" and not depth:
+                    found = (k + 1, k)
+                    break
+                elif c.isalnum() or c in "_$":
+                    j = k
+                    while j and not quoted[j - 1] and (code[j - 1].isalnum() or code[j - 1] in "_$"):
+                        j -= 1
+                    if not depth and code[j:k + 1] in JS_STATEMENT_WORDS and code[j - 1:j] != ".":
+                        found = (j, k)
+                        break
+                    k = j
+            k -= 1
+        if found is None:
+            found = (None, floor) if floor else (0, -1)
+        for k in stood:
+            starts[k] = found
+        start, decided = found
+        if start is not None and decided >= floor:
+            return start
+        return None if floor else 0
+
+    def worded(self, start, at):
+        """Whether the string text of text[start:at] holds an import or export word, or an escape that
+        may spell a letter. The string text after start is read once: what was read before is kept
+        with the last 7 letters it ended on, one more than a word, so a word across the join is
+        seen whole and with the letter before it."""
+        held = self.helds.get(start)
+        if held is None:
+            held = self.helds[start] = [start, "", 0, False]
+        elif held[0] > at:
+            held = [start, "", 0, False]  # asked out of order: read afresh, keeping nothing
+        read, last, length, found = held
+        if not found:
+            read, more, found = self.read(read, at, True)
+            if found:
+                read = at  # that escape and both letters after it lie before at, and before any later from
+            elif more:
+                seen = last + more
+                # A word is kept as found only once a letter after it is read too.
+                found = found or any(m.end() < len(seen)
+                                     for m in JS_IMPORT_WORD.finditer(seen, 1 if length > len(last) else 0))
+                last, length = seen[-7:], length + len(more)
+            held[:] = read, last, length, found
+        if found:
             return True
-        start = 0
-    held = "".join(text[i] if quoted[i] == 1 else " " for i in range(start, at))
-    if "\\" in held:
-        out, i = [], 0
-        while i < len(held):
-            c = held[i]
-            if c != "\\":
-                out.append(c)
-                i += 1
-                continue
-            after = held[i + 1:i + 3]
+        _, more, spelled = self.read(read, at, False)
+        if spelled:
+            return True
+        return JS_IMPORT_WORD.search(last + more, 1 if length > len(last) else 0) is not None
+
+    def read(self, i, end, short):
+        """(the index read to, the string text of text[i:end] with each escape read, whether an escape
+        that may spell a letter was met), each index outside a string read as a blank. With short,
+        a backslash whose two letters after it do not both lie before end is left unread, since
+        how it reads can turn on letters a later from has before it."""
+        text, quoted = self.text, self.quoted
+        out = []
+        while i < end:
+            b = text.find("\\", i, end)
+            while b >= 0 and quoted[b] != 1:
+                b = text.find("\\", b + 1, end)
+            stop = end if b < 0 else b
+            out.append("".join(text[p] if quoted[p] == 1 else " " for p in range(i, stop)))
+            i = stop
+            if b < 0 or (short and b + 2 >= end):
+                break
+            after = "".join(text[p] if quoted[p] == 1 else " " for p in range(b + 1, min(b + 3, end)))
             if after[:1] in ("\n", "\r"):
-                i += 3 if after == "\r\n" else 2
+                i = b + (3 if after == "\r\n" else 2)
             elif after[:1] and after[0] in JS_APART_ESCAPES:
                 out.append(" ")
-                i += 2
+                i = b + 2
             else:
-                return True
-        held = "".join(out)
-    return JS_IMPORT_WORD.search(held) is not None
+                return i, "".join(out), True
+        return i, "".join(out), False
 
 
 def js_literal(text, quoted, at):

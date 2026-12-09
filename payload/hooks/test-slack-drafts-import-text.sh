@@ -462,6 +462,193 @@ refused "rule 4 the control: an import written as code is refused"
 lacks "rule 4 and nothing says it was found in a string" "in a string"
 lacks "rule 4 nor explains strings" "is text inside a string"
 
+echo "slack drafts only: the reading of rule 2 costs work in proportion to the file, however many froms one statement holds (#4558)"
+
+# Every from inside a string asks whether an import or export word comes before it in its statement.
+# A statement holding hundreds of them (a template of import lines kept as a fixture, an array of
+# sentences) must not be read again from its start for each one: on a gate run before every Bash
+# call that is a cost growing with the square of the froms. The work is counted, never timed: the
+# reads of the file's quoted marks while js_from_worded is asked about each from in turn, as the
+# gate's loop asks, against the length of the file, at two sizes of each shape. And the answers
+# are checked against the reading as first written (kept below as it was), over invented texts at
+# every index of a string, in order and out of it, so the cheaper reading decides nothing
+# differently. Only lib/data-names.py is loaded: the files here are marked by hand, as js_scan
+# marks them, so nothing the gate reads as reaching Slack is handed to this python.
+python3 - "$DIR/lib/data-names.py" <<'PY' > "$T/cost.txt" 2>&1
+import importlib.util, random, re, sys
+
+sys.dont_write_bytecode = True  # the library is loaded by its path: leave no cache beside it
+spec = importlib.util.spec_from_file_location("data_names", sys.argv[1])
+dn = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(dn)
+
+
+def old_from_worded(text, code, quoted, at):
+    """js_from_worded as first written for #4558, which read the statement again for each from."""
+    k, depth, floor = at - 1, 0, max(0, at - dn.FROM_LOOK_BACK)
+    start = None
+    while k >= floor:
+        if not quoted[k]:
+            c = code[k]
+            if c in ")]}":
+                depth += 1
+            elif c in "([{":
+                depth -= 1 if depth else 0
+            elif c == ";" and not depth:
+                start = k + 1
+                break
+            elif c.isalnum() or c in "_$":
+                j = k
+                while j and not quoted[j - 1] and (code[j - 1].isalnum() or code[j - 1] in "_$"):
+                    j -= 1
+                if not depth and code[j:k + 1] in dn.JS_STATEMENT_WORDS and code[j - 1:j] != ".":
+                    start = j
+                    break
+                k = j
+        k -= 1
+    if start is None:
+        if floor:
+            return True
+        start = 0
+    held = "".join(text[i] if quoted[i] == 1 else " " for i in range(start, at))
+    if "\\" in held:
+        out, i = [], 0
+        while i < len(held):
+            c = held[i]
+            if c != "\\":
+                out.append(c)
+                i += 1
+                continue
+            after = held[i + 1:i + 3]
+            if after[:1] in ("\n", "\r"):
+                i += 3 if after == "\r\n" else 2
+            elif after[:1] and after[0] in dn.JS_APART_ESCAPES:
+                out.append(" ")
+                i += 2
+            else:
+                return True
+        held = "".join(out)
+    return dn.JS_IMPORT_WORD.search(held) is not None
+
+
+class Counted(bytearray):
+    """Quoted marks that count how often one is read."""
+    reads = 0
+
+    def __getitem__(self, i):
+        Counted.reads += 1
+        return bytearray.__getitem__(self, i)
+
+
+def marked(text):
+    """(code, quoted) for a text of code and strings only, no comment, regex or escape: each
+    string, its quotes included, marked 1, as js_scan marks it."""
+    quoted, q = Counted(len(text)), None
+    for i, c in enumerate(text):
+        if q is None and c in "'\"`":
+            q = c
+            quoted[i] = 1
+        elif q is not None:
+            quoted[i] = 1
+            q = None if c == q else q
+    return text, quoted
+
+
+def shaped(shape, n):
+    head = 'import { execFileSync } from "node:child_process";\n'
+    if shape == "template":
+        body = "\n".join(f'import x{i} from "node:fs";' for i in range(n))
+        return head + "const src = `\n" + body + "\n`;\nexecFileSync(\"node\", [\"-e\", src]);\n"
+    body = ",\n".join(f"  \"Take helper {i} from 'node:fs' first.\"" for i in range(n))
+    return head + "const HINTS = [\n" + body + "\n];\nexecFileSync(\"node\", [\"--version\"]);\n"
+
+
+FROM = re.compile(r"""\bfrom\s*(['"`])([^'"`\n]+)\1""")
+
+
+def asked(text):
+    """(the reads of the quoted marks, the answers) of asking about each from inside a string in turn,
+    as the gate's loop over a file's imports asks, with the one code and quoted of the file."""
+    code, quoted = marked(text)
+    froms = [m.start() for m in FROM.finditer(code) if bytearray.__getitem__(quoted, m.start()) == 1]
+    Counted.reads = 0
+    got = [dn.js_from_worded(text, code, quoted, at) for at in froms]
+    return Counted.reads, got, [old_from_worded(text, code, bytearray(quoted), at) for at in froms]
+
+
+named = {"template": "a template", "array": "an array"}
+
+
+def say(label, ok, why=""):
+    print(label + "\t" + ("ok" if ok else why))
+
+
+for shape in ("template", "array"):
+    small, big = shaped(shape, 150), shaped(shape, 300)
+    # Both stay under FROM_LOOK_BACK, past which the first reading stopped looking and its cost
+    # stopped growing with the square: the cost measured here is the statement's own.
+    say(f"cost the {shape} of 300 froms is shorter than the look back, so its whole statement is read",
+        len(big) < dn.FROM_LOOK_BACK, f"{len(big)} characters")
+    a, got_a, want_a = asked(small)
+    b, got_b, want_b = asked(big)
+    say(f"cost {named[shape]} of 300 froms in one statement is read in work at most 4 times its length",
+        b <= 4 * len(big), f"{b} reads of the quoted marks for a file of {len(big)} characters")
+    say(f"cost doubling the froms of {named[shape]} at most doubles the work, with room",
+        b <= 2.5 * a, f"150 froms took {a} reads and 300 took {b}")
+    say(f"same {named[shape]} of 150 and of 300 froms is answered as first written at each from",
+        len(got_b) == 300 and got_a == want_a and got_b == want_b,
+        f"{len(got_b)} froms, {sum(x != y for x, y in zip(got_b, want_b))} answered differently")
+
+# Invented texts: runs of code, string, regex and comment, each marked as js_scan marks it (a
+# comment blanked in code, a regex 2), read at every index of a string, in order and shuffled, with
+# the look back as written and cut short so that a statement longer than it is met often.
+TOKENS = ["import", "export", "from", "imports", " ", " ", "\n", ";", "(", ")", "[", "]", "{", "}",
+          "const", "let", "return", "throw", "x", "$a", ".", ".const", ",", "+", "'", '"', "`", "${",
+          "\\", "\\n", "\\\n", "\\\r\n", "\r", "\\x69", "\\i", "im", "port"]
+KINDS = (0, 0, 0, 1, 1, 1, 2, 3)  # code, string, regex, comment
+rng = random.Random(4558)
+looks = dn.FROM_LOOK_BACK
+compared, answers, diff = 0, {True: 0, False: 0}, []
+try:
+    for look in (looks, 24):
+        dn.FROM_LOOK_BACK = look
+        for _ in range(1500):
+            text, code, marks = [], [], []
+            for _ in range(rng.randrange(2, 24)):
+                kind = rng.choice(KINDS)
+                run = "".join(rng.choice(TOKENS) for _ in range(rng.randrange(1, 5)))
+                text.append(run)
+                code.append(re.sub(r"[^\n]", " ", run) if kind == 3 else run)
+                marks += [kind if kind < 3 else 0] * len(run)
+            text, code = "".join(text), "".join(code)
+            ats = [i for i in range(len(text)) if marks[i] == 1]
+            mixed = ats[:]
+            rng.shuffle(mixed)
+            for order in (ats, mixed):
+                # A fresh copy of the marks for each order: the reading keeps what it found for the
+                # marks it was handed, and a new scan of a file hands new ones.
+                quoted = bytearray(marks)
+                for at in order:
+                    want = old_from_worded(text, code, quoted, at)
+                    got = dn.js_from_worded(text, code, quoted, at)
+                    compared += 1
+                    answers[want] += 1
+                    if got != want and len(diff) < 3:
+                        diff.append((look, text, at, want, got))
+finally:
+    dn.FROM_LOOK_BACK = looks
+say("same invented texts are answered as first written at every index of a string",
+    not diff and compared > 50000 and min(answers.values()) > 5000,
+    f"{compared} compared ({answers}), differing at {diff!r}")
+PY
+cost_rc=$?
+if [ "$cost_rc" -ne 0 ]; then
+  check "cost the counting of the reading of rule 2 ran to its end" "it ended $cost_rc: $(tail -c 900 "$T/cost.txt")"
+fi
+while IFS=$'\t' read -r label verdict; do
+  [ -n "$label" ] && check "$label" "$verdict"
+done < <(grep $'\t' "$T/cost.txt")
+
 echo
 echo "passed: $pass, failed: $fail"
 
