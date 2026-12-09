@@ -74,6 +74,14 @@ mfw_may_merge "$payload" || exit 0
   echo "Refusing to merge: block-red-merge.sh could not load $HOOK_DIR/lib/merge-target.sh${MT_UNLOADED:+ (it stopped at lib/$MT_UNLOADED, which it loads)}, which reads whether this command merges a pull request and which one, so whether this pull request's checks are green could not be checked. A library this gate cannot load is not a merge with nothing to check. Reinstall the hooks with claude-sync pull. Deliberate override: ALLOW_RED_MERGE=1 <the same command>." >&2
   exit 2
 }
+# A lib/merge-read.sh older than this gate loads without the function the checks are judged by
+# (claude-config#4604): the sync can write the gate before the lib, and without -e an undefined
+# function reads as no checks at all.
+declare -F mt_check_verdicts >/dev/null || {
+  case "$payload" in *ALLOW_RED_MERGE=1*) exit 0 ;; esac
+  echo "Refusing to merge: block-red-merge.sh loaded $HOOK_DIR/lib/merge-read.sh, but it has no mt_check_verdicts, the function this gate judges each check by, so it is older than this gate and whether this pull request's checks are green could not be checked. Reinstall the hooks with claude-sync pull. Deliberate override: ALLOW_RED_MERGE=1 <the same command>." >&2
+  exit 2
+}
 
 # What this gate REFUSES with when a tool it reads through is not installed. On stderr with exit 2
 # rather than through deny() below, because deny() builds its JSON with jq and jq is one of the
@@ -425,6 +433,11 @@ number=$(printf '%s' "$rollup" | jq -r '.number // "?"')
 verdicts=$(printf '%s' "$rollup" | mt_check_verdicts)
 
 total=$(printf '%s' "$verdicts" | jq 'length')
+# A verdict read that failed leaves no count, and this gate runs without -e, so anything but a whole
+# number is not knowing the checks, never a pull request with none (claude-config#4604).
+case "$total" in
+  ''|*[!0-9]*) deny "Refusing to merge PR #$number: could not read its checks into one verdict each (the read gave '${total:0:80}'), so whether they are green is unknown. Ask again in a moment; if it repeats, reinstall the hooks with claude-sync pull. Deliberate override: ALLOW_RED_MERGE=1 <the same command>." ;;
+esac
 
 # NO checks at all has two very different causes and they must not share an answer
 # (claude-config#131, L11).

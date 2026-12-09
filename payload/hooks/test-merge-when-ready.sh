@@ -222,6 +222,30 @@ out="$(run 7 --squash)"; rc=$?
 check_eq "#4604 an old failure with a rerun still running does not stop the update" "0 1" "$rc $(count gh-calls 'pr update-branch 7')"
 check_not "#4604 and is never named as a failed job" "already has a failed job" "$out"
 
+# The order the rollup lists runs in decides nothing: the newer passing run listed FIRST still
+# supersedes the older failure.
+fresh "$OLD" 4 "$(jq -sc . <(mwr_job "Test (worker)" COMPLETED SUCCESS 82 2026-10-06T10:20:00Z) <(mwr_job "Test (worker)" COMPLETED FAILURE 81 2026-10-06T10:00:00Z))"
+printf '%s\n' "$NEW" > "$ST/next-heads"
+printf '%s\n%s\n' ":" "printf '%s' '$GREEN' > \"\$ST/rollup\"" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4604 a newer pass listed before the older failure does not stop the update" "0 1" "$rc $(count gh-calls 'pr update-branch 7')"
+
+# A lib/merge-read.sh older than the helper, without mt_check_verdicts, stops it before anything is
+# read or updated, naming the function, rather than reaching the update with a read that cannot run.
+stale="$WORKDIR/stale-merge-read"; rm -rf "$stale"; mkdir -p "$stale"
+cp -R "$DIR/lib" "$stale/lib"
+python3 - "$stale/lib/merge-read.sh" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+assert s.count("mt_check_verdicts() {") == 1
+open(p, "w").write(s.replace("mt_check_verdicts() {", "mt_check_verdicts_not_yet_written() {"))
+PY
+fresh "$OLD" 4 "$ONE_FAILED"
+out="$(cd "$REPO" && bash "$stale/lib/merge-when-ready.sh" 7 --squash 2>&1)"; rc=$?
+check_eq "#4604 a stale lib/merge-read.sh stops the helper, with no update" "1 0" "$rc $(count gh-calls 'pr update-branch')"
+check "#4604 naming the missing function" "mt_check_verdicts" "$out"
+rm -rf "$stale"
+
 
 # =================================================================================================
 # 5. Every way it stops without merging, each in its own words.
