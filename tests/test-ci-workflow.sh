@@ -993,6 +993,14 @@ else
   ! grep -q '^reused-run=' <<< "$ro" && grep -q "^tree=$want_tree$" <<< "$ro" \
     && check "#2690 a reuse helper that fails is a full run, whatever it printed" ok \
     || check "#2690 a reuse helper that fails is a full run, whatever it printed" "output: $(tr '\n' ' ' <<< "$ro")"
+  # #4771: the helper is told the Node this run has, read from the runner at the moment of asking.
+  mkdir -p "$RT/bin"
+  printf '#!/usr/bin/env bash\necho v99.1.2\n' > "$RT/bin/node"; chmod +x "$RT/bin/node"
+  printf '#!/usr/bin/env bash\nprintf "%%s" "${REUSE_NODE-not passed}" > "$SEEN"\n' > "$RT/tools/ci-reuse-green-tree.sh"
+  (cd "$RT" && PATH="$RT/bin:$PATH" SEEN="$RT/node-seen" GITHUB_OUTPUT="$RT/out" RUNNER_TEMP="$RT/tmp" bash -e -o pipefail -c "$rbody" > /dev/null 2>&1)
+  [ "$(cat "$RT/node-seen" 2>/dev/null)" = v99.1.2 ] \
+    && check "#4771 the deal's reuse step tells the helper which Node this run has" ok \
+    || check "#4771 the deal's reuse step tells the helper which Node this run has" "the helper saw: '$(cat "$RT/node-seen" 2>/dev/null)'"
 fi
 
 # The deal step, RUN with a runner that deals three parts: the matrix is the deal's own parts, the
@@ -1387,6 +1395,8 @@ else
     chmod +x "$CS/bin/cp"
   fi
   rm -rf "$CS/rt/p"
+  # The step names the Node it ran on (#4771), so a machine with none still runs it here.
+  command -v node > /dev/null 2>&1 || { printf '#!/usr/bin/env bash\necho v0.0.0\n' > "$CS/bin/node"; chmod +x "$CS/bin/node"; }
   touch -t 202001010000 "$CS/rt/before-suites"
   printf 'tests/test-mods.sh\t715\n' > "$CS/home/.cache/claude-config/suite-timings/runner.tsv"
   printf 'the whole output of a failing mod\n' > "$CS/home/.cache/claude-config/$kept_rel/some-mod.log"
@@ -1399,6 +1409,136 @@ else
   grep -q "^$kept_rel/" <<< "$handed" \
     && check "#3325 a failing mod's kept output is not handed on to the timings store" "handed on: $(grep "^$kept_rel/" <<< "$handed" | tr '\n' ' ')" \
     || check "#3325 a failing mod's kept output is not handed on to the timings store" ok
+fi
+
+# ---------------------------------------------------------------------------
+# #4771: a run started ahead of the merge line says so, in its title and in its record.
+# ---------------------------------------------------------------------------
+# A run by hand takes an `ahead` input. A run object carries no inputs, so the run's name carries
+# the word and the branch, and the record a full green run leaves carries ahead=, the ref and who
+# started it, beside the Node its parts ran the suites on. No second trigger and no new job: the
+# input rides on the one workflow_dispatch the file already had.
+ahead_input(){ # ahead_input <workflow> -> ok, or each thing wrong
+  local on keys input out=""
+  on="$(code_of "$1" | awk '/^on:[[:space:]]*$/ { s = 1; next } s && /^[^[:space:]]/ { s = 0 } s')"
+  keys="$(awk '/^  [A-Za-z_]+:/ { k = $1; sub(/:.*$/, "", k); printf "%s ", k }' <<< "$on")"
+  [ "$keys" = "push pull_request workflow_dispatch " ] || out="$out the triggers are '$keys', not push, pull_request and one workflow_dispatch;"
+  input="$(awk '/^  workflow_dispatch:/ { s = 1; next } s && /^  [^[:space:]]/ { s = 0 } s' <<< "$on" \
+    | awk '/^    inputs:[[:space:]]*$/ { i = 1; next } i && /^    [^[:space:]]/ { i = 0 } i' \
+    | awk '/^      ahead:[[:space:]]*$/ { a = 1; next } a && /^      [^[:space:]]/ { a = 0 } a')"
+  grep -qE '^        type:[[:space:]]*boolean[[:space:]]*$' <<< "$input" || out="$out workflow_dispatch has no boolean input named ahead;"
+  grep -qE '^        default:[[:space:]]*false[[:space:]]*$' <<< "$input" || out="$out the ahead input does not default to false;"
+  echo "${out:-ok}"
+}
+# The name is held to the letter, because an expression cannot be evaluated here: empty for every
+# run but one started ahead, so a push and a pull request keep the title GitHub gives them, and
+# "ahead <branch>" for that one, the words a reader of the run compares with its branch.
+AHEAD_RUN_NAME="\${{ format('{0}', inputs.ahead) == 'true' && format('ahead {0}', github.ref_name) || '' }}"
+ahead_run_name(){ # ahead_run_name <workflow> -> ok, or why not
+  local names n
+  names="$(code_of "$1" | sed -n 's/^run-name:[[:space:]]*//p')"
+  n="$(grep -c . <<< "$names")"
+  [ "$n" -eq 1 ] || { echo "the file has $n top level run-name lines, not one"; return 0; }
+  [ "$names" = "$AHEAD_RUN_NAME" ] && echo ok || echo "run-name is: $names"
+}
+r="$(ahead_input "$REAL")"
+check "#4771 a run by hand takes a boolean ahead input, false unless given, on the one workflow_dispatch" "$r"
+awk '{ print } /^  pull_request:[[:space:]]*$/ { print "  workflow_call:" }' "$REAL" > "$TMPROOT/ahead-second-trigger.yml"
+sed 's/^        type: boolean$/        type: string/' "$REAL" > "$TMPROOT/ahead-not-boolean.yml"
+sed 's/^        default: false$/        default: true/' "$REAL" > "$TMPROOT/ahead-default-true.yml"
+for fx in "ahead-second-trigger.yml|the triggers are" "ahead-not-boolean.yml|no boolean input" "ahead-default-true.yml|does not default to false"; do
+  r="$(ahead_input "$TMPROOT/${fx%|*}")"
+  case "$r" in
+    *"${fx#*|}"*) check "#4771 ${fx%|*} is refused" ok ;;
+    *) check "#4771 ${fx%|*} is refused" "got: $r" ;;
+  esac
+done
+r="$(ahead_run_name "$REAL")"
+check "#4771 the run's name is 'ahead <branch>' for a run started ahead and GitHub's own for every other" "$r"
+grep -v '^run-name:' "$REAL" > "$TMPROOT/ahead-no-run-name.yml"
+sed "s/^run-name:.*$/run-name: ahead \${{ github.ref_name }}/" "$REAL" > "$TMPROOT/ahead-always-named.yml"
+for fx in "ahead-no-run-name.yml|0 top level run-name" "ahead-always-named.yml|run-name is:"; do
+  r="$(ahead_run_name "$TMPROOT/${fx%|*}")"
+  case "$r" in
+    *"${fx#*|}"*) check "#4771 ${fx%|*} is refused" ok ;;
+    *) check "#4771 ${fx%|*} is refused" "got: $r" ;;
+  esac
+done
+
+# Each part says which Node ran its suites, in the step that collects what it measured, and hands
+# that on beside its timings, so no part uploads one artifact more.
+if [ -n "$collect_body" ]; then
+  NS="$TMPROOT/node-step"; mkdir -p "$NS/rt" "$NS/bin" "$NS/home/.cache/claude-config/suite-timings"
+  [ -x "${CS:-$NS/none}/bin/cp" ] && cp "$CS/bin/cp" "$NS/bin/cp"
+  printf '#!/usr/bin/env bash\necho v99.1.2\n' > "$NS/bin/node"; chmod +x "$NS/bin/node"
+  touch -t 202001010000 "$NS/rt/before-suites"
+  printf 'tests/test-mods.sh\t715\n' > "$NS/home/.cache/claude-config/suite-timings/runner.tsv"
+  (cd "$DIR/.." && PATH="$NS/bin:$PATH" RUNNER_TEMP="$NS/rt" HOME="$NS/home" bash -e -o pipefail -c "$collect_body" > "$NS/stdout" 2>&1); ns_rc=$?
+  [ "$ns_rc" -eq 0 ] && [ "$(cat "$NS/rt/node-version.txt" 2>/dev/null)" = v99.1.2 ] \
+    && check "#4771 each part writes down the Node its suites ran on" ok \
+    || check "#4771 each part writes down the Node its suites ran on" "exit $ns_rc, wrote: '$(cat "$NS/rt/node-version.txt" 2>/dev/null)', out: $(tail -2 "$NS/stdout" | tr '\n' ' ')"
+else
+  check "#4771 each part writes down the Node its suites ran on" "no run body under '$COLLECT_STEP'"
+fi
+hand="$(step_lines "$REAL" parts "Hand what this part measured to the suite job")"
+grep -qF '${{ runner.temp }}/measured.tar' <<< "$hand" && grep -qF '${{ runner.temp }}/node-version.txt' <<< "$hand" \
+  && check "#4771 a part hands its Node to the fan in beside what it measured" ok \
+  || check "#4771 a part hands its Node to the fan in beside what it measured" "the step is: $(tr '\n' ' ' <<< "$hand")"
+
+# The record step, RUN: what a later run reads back is written from this run's own facts.
+RECORD_STEP="Write down the tree this run proved"
+rec_body="$(step_run_body "$REAL" suite "$RECORD_STEP")"
+rec_lines="$(step_lines "$REAL" suite "$RECORD_STEP")"
+miss=""
+for want in "AHEAD: \${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.ahead) == 'true' }}" \
+  'REF: ${{ github.ref }}' 'ACTOR: ${{ github.actor }}' 'COUNT: ${{ needs.deal.outputs.count }}'; do
+  grep -qF "$want" <<< "$rec_lines" || miss="$miss no $want;"
+done
+[ -z "$miss" ] \
+  && check "#4771 the record step is handed whether the run was started ahead, its ref, who started it and how many parts ran" ok \
+  || check "#4771 the record step is handed whether the run was started ahead, its ref, who started it and how many parts ran" "${miss# }"
+REC_TREE="1111111111111111111111111111111111111111"; REC_SHA="aaaa000000000000000000000000000000000001"
+rec_n=0
+record_run(){ # record_run <AHEAD> <part 1's Node> <part 2's Node, or - for a part that handed none> -> the record in rec, the log in rec_out, exit in rec_rc
+  rec_n=$((rec_n + 1))
+  local d="$TMPROOT/record-step/$rec_n"
+  mkdir -p "$d/parts/part-timings-1" "$d/parts/part-timings-2"
+  printf '%s\n' "$2" > "$d/parts/part-timings-1/node-version.txt"
+  [ "$3" = - ] || printf '%s\n' "$3" > "$d/parts/part-timings-2/node-version.txt"
+  (cd "$d" && RUNNER_TEMP="$d" GITHUB_RUN_ID=4242 TREE="$REC_TREE" SHA="$REC_SHA" AHEAD="$1" REF=refs/heads/merge-line/x ACTOR=someone COUNT=2 \
+    bash -e -o pipefail -c "$rec_body" > "$d/out" 2>&1); rec_rc=$?
+  rec="$(cat "$d/green-tree/tested.txt" 2>/dev/null)"; rec_out="$(cat "$d/out")"
+}
+record_is(){ # record_is <ahead> <node> -> the record expected, line for line
+  printf 'sha=%s\ntree=%s\nrun=4242\nahead=%s\nref=refs/heads/merge-line/x\nactor=someone\nnode=%s' "$REC_SHA" "$REC_TREE" "$1" "$2"
+}
+if [ -z "$rec_body" ]; then
+  check "#4771 the record step was found to run" "no run body under '$RECORD_STEP'"
+else
+  record_run true v24.1.0 v24.1.0
+  [ "$rec_rc" -eq 0 ] && [ "$rec" = "$(record_is true v24.1.0)" ] \
+    && check "#4771 a run started ahead records ahead=true, its ref, who started it and its parts' Node" ok \
+    || check "#4771 a run started ahead records ahead=true, its ref, who started it and its parts' Node" "exit $rec_rc, record: $(tr '\n' ' ' <<< "$rec")"
+  record_run false v24.1.0 v24.1.0
+  [ "$rec_rc" -eq 0 ] && [ "$rec" = "$(record_is false v24.1.0)" ] \
+    && check "#4771 every other run records ahead=false" ok \
+    || check "#4771 every other run records ahead=false" "exit $rec_rc, record: $(tr '\n' ' ' <<< "$rec")"
+  record_run "" v24.1.0 v24.1.0
+  [ "$rec_rc" -eq 0 ] && [ "$rec" = "$(record_is false v24.1.0)" ] \
+    && check "#4771 an ahead value that is not the word true is recorded as false" ok \
+    || check "#4771 an ahead value that is not the word true is recorded as false" "exit $rec_rc, record: $(tr '\n' ' ' <<< "$rec")"
+  record_run true v24.1.0 v26.0.0
+  [ "$rec_rc" -eq 0 ] && [ "$rec" = "$(record_is true "")" ] && grep -q 'Node' <<< "$rec_out" \
+    && check "#4771 parts that ran on two Nodes record none, and the log says so" ok \
+    || check "#4771 parts that ran on two Nodes record none, and the log says so" "exit $rec_rc, record: $(tr '\n' ' ' <<< "$rec"), log: $(tail -2 <<< "$rec_out" | tr '\n' ' ')"
+  record_run true v24.1.0 -
+  [ "$rec_rc" -eq 0 ] && [ "$rec" = "$(record_is true "")" ] && grep -q 'Node' <<< "$rec_out" \
+    && check "#4771 a part that handed back no Node leaves the record naming none" ok \
+    || check "#4771 a part that handed back no Node leaves the record naming none" "exit $rec_rc, record: $(tr '\n' ' ' <<< "$rec"), log: $(tail -2 <<< "$rec_out" | tr '\n' ' ')"
+  record_run true "not a version" "not a version"
+  [ "$rec_rc" -eq 0 ] && [ "$rec" = "$(record_is true "")" ] \
+    && check "#4771 a Node that is not a version is not recorded" ok \
+    || check "#4771 a Node that is not a version is not recorded" "exit $rec_rc, record: $(tr '\n' ' ' <<< "$rec")"
 fi
 
 # ---------------------------------------------------------------------------

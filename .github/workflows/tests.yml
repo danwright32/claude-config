@@ -1,5 +1,10 @@
 name: tests
 
+# A run object carries no inputs, so a run started with the ahead input says so in its name, with
+# its branch: "ahead <branch>". Empty for every other run, which leaves a push and a pull request
+# the title GitHub gives them. tests/test-ci-workflow.sh holds the expression to the letter.
+run-name: ${{ format('{0}', inputs.ahead) == 'true' && format('ahead {0}', github.ref_name) || '' }}
+
 # Runs on EVERY push and pull request, with no path filter, and that is deliberate. The suite reads
 # claude-sync and its own file, but it also reads README.md and DESIGN.md (the checks that the
 # documented state files and the measured thresholds still match the code), and it runs git ls-files
@@ -17,11 +22,20 @@ name: tests
 # By hand too (claude-config#2463): `gh workflow run tests.yml --ref <branch>` runs a branch with
 # no pull request open, which is how a change to this workflow can be measured before anyone is
 # asked to review it. Nothing starts it on its own, so it adds no run to any push.
+#
+# The `ahead` input marks a run the merge line starts on a merge-line/ branch to test a tree before
+# its pull request reaches it (claude-config#4771). The run's name above and the record its fan in
+# leaves both say so, which is how such a run is told from any other run by hand.
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      ahead:
+        description: Started by the merge line, ahead of the pull request that will hold this tree
+        type: boolean
+        default: false
 
 # On a pull request branch a newer push really does supersede the old one, so the older run is
 # cancelled: it tells you nothing you will act on.
@@ -136,7 +150,10 @@ jobs:
           echo "tree=$tree" >> "$GITHUB_OUTPUT"
           echo "tested-sha=$sha" >> "$GITHUB_OUTPUT"
           set +e
-          REUSE_TREE="$tree" bash tools/ci-reuse-green-tree.sh > "$RUNNER_TEMP/reuse.out"
+          # The helper is handed this run's Node beside its tree, as an earlier run's record names
+          # the Node its parts ran on. No Node here hands over an empty value, never a failed step.
+          node="$(node --version 2> /dev/null)"
+          REUSE_TREE="$tree" REUSE_NODE="$node" bash tools/ci-reuse-green-tree.sh > "$RUNNER_TEMP/reuse.out"
           rc=$?
           set -e
           if [ "$rc" -ne 0 ]; then
@@ -795,13 +812,19 @@ jobs:
           # One archive, because an artifact refuses a file name holding a colon and the sync suite
           # names each section's record after its heading (first CI run of the parts, 2026-11-09).
           tar -C "$RUNNER_TEMP/measured" -cf "$RUNNER_TEMP/measured.tar" .
+          # The Node this part's suites ran on, for the record the fan in leaves of this tree. The
+          # image supplies Node and can change it between two runs of one tree (claude-config#4771).
+          node --version > "$RUNNER_TEMP/node-version.txt"
 
+      # Both files ride in the one artifact, so a part uploads no more artifacts than it did.
       - name: Hand what this part measured to the suite job
         if: needs.deal.outputs.reused-run == ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: part-timings-${{ matrix.part }}
-          path: ${{ runner.temp }}/measured.tar
+          path: |
+            ${{ runner.temp }}/measured.tar
+            ${{ runner.temp }}/node-version.txt
           retention-days: 1
           if-no-files-found: error
 
@@ -1034,15 +1057,33 @@ jobs:
       # merge commit GitHub made), which the helper reads back from GitHub by its sha before trusting
       # it. The name is the tree, the one key a later run can look up. Kept a week: the merge line
       # it serves is hours long, and a missing record only means a full run.
+      #
+      # The record also says whether the run was started with the ahead input, on which ref and by
+      # whom (claude-config#4771), and the one Node every part ran its suites on. Parts that
+      # disagree, or a part that named none, leave node= empty: the run stays green and its record
+      # names no Node, since a record naming the wrong one would be worse than one naming none.
       - name: Write down the tree this run proved
         if: needs.deal.outputs.reused-run == ''
         env:
           TREE: ${{ needs.deal.outputs.tree }}
           SHA: ${{ needs.deal.outputs.tested-sha }}
+          AHEAD: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.ahead) == 'true' }}
+          REF: ${{ github.ref }}
+          ACTOR: ${{ github.actor }}
+          COUNT: ${{ needs.deal.outputs.count }}
         run: |
           [[ "$TREE" =~ ^[0-9a-f]{40}$ ]] && [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "The deal handed over tree '$TREE' and commit '$SHA', so there is nothing true to record." >&2; exit 1; }
+          [ "$AHEAD" = true ] || AHEAD=false
+          named="$(find "$RUNNER_TEMP/parts" -name node-version.txt -type f 2> /dev/null | wc -l)" || true
+          nodes="$(find "$RUNNER_TEMP/parts" -name node-version.txt -type f -exec cat {} + 2> /dev/null | sort -u)" || true
+          node=""
+          if [ "$named" -eq "$COUNT" ] && [[ "$nodes" =~ ^v[0-9]+(\.[0-9]+)*$ ]]; then
+            node="$nodes"
+          else
+            echo "The record names no Node: $named of $COUNT part(s) named theirs, and between them they named: $(tr '\n' ' ' <<< "$nodes")"
+          fi
           mkdir -p "$RUNNER_TEMP/green-tree"
-          printf 'sha=%s\ntree=%s\nrun=%s\n' "$SHA" "$TREE" "$GITHUB_RUN_ID" > "$RUNNER_TEMP/green-tree/tested.txt"
+          printf 'sha=%s\ntree=%s\nrun=%s\nahead=%s\nref=%s\nactor=%s\nnode=%s\n' "$SHA" "$TREE" "$GITHUB_RUN_ID" "$AHEAD" "$REF" "$ACTOR" "$node" > "$RUNNER_TEMP/green-tree/tested.txt"
           cat "$RUNNER_TEMP/green-tree/tested.txt"
 
       - name: Record that this tree passed
