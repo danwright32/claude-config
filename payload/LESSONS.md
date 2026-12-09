@@ -3326,6 +3326,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge a stored artifact by the rules it was written under: a new requirement fails every older one, and a restore gated on it refuses good data.
 
 ## Honest failure
+- **L905. A failure helper that ends a request by sending an answer must throw, or be returned from at every call site, because code after an awaited call that only responded keeps running and does the work the failure meant to stop.**
+  (automations-stopgap#26, 2026-12-09)
+  NO CHECK: failure helpers differ per project so no single scan can tell which awaited calls must end their caller
+  SHORT: A failure helper that only sends an answer does not stop its caller: make it throw, or return it at every call site.
 - **L886. An alert that decides whether a post is new by comparing its text must ignore every per occurrence id (a request id, trace id or hash), not only digits, or each occurrence reads as new and the repeat limit never holds.**
   (slate#5648, 2026-12-04)
   NO CHECK: each project's alert sender differs, so the Slate test is filed in #5648
@@ -7723,6 +7727,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Join a time to its AM or PM, and a figure to its unit, with a non-breaking space, or a narrow column wraps the suffix alone.
 
 ## External systems
+- **L906. Before capping a reply to a caller's observed timeout, match late replies against the caller's own record of acting on them: a caller that usually hangs up may still wait for and use some answers, so a cap set from hang-up times discards outcomes no hang-up count shows.**
+  (bidspoke#4857, 2026-12-09)
+  NO CHECK: acceptance records differ per partner integration
+  SHORT: Before capping replies to a caller's timeout, check whether it still used late replies; hang-up times alone hide what a cap throws away.
 - **L903. Never spread a whole byte buffer into one call, such as `String.fromCharCode(...bytes)` before `btoa`: past about 100 KB it overflows the stack, and workerd's stack is smaller than Node's, so encode in fixed size chunks through one shared helper.**
   (bidspoke#4828, 2026-12-09)
   NO CHECK: the scan planned in bidspoke#4828 covers only that repo
