@@ -12687,7 +12687,7 @@ repository's own `.claude/worktrees` is not a temp folder; `/tmp` and `/var/tmp`
 
   No rule's text is ever printed, secret or not. A key is whatever `lib/review-redact.sed` would
   redact, the same rules the lessons review uses. Paths and programs are looked up only for an
-  offer, inside a limit of 2 seconds for the whole sweep; past it the offer says some rules are
+  offer, inside a limit of 2 seconds for the whole sweep (a setting, not a measurement); past it the offer says some rules are
   named by their tool alone or without their path.
 - **Only a new session offers, and only a rule an earlier one saw** (#4608). A rule you just saved is
   never in the next picker: a new session records each flagged rule it has not met as seen, and a

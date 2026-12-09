@@ -1627,7 +1627,7 @@ name per path so that a path into a disk that is not answering was never followe
 parts that exist means looking each part up, which does follow the path. So only a rule that can be
 in an offer is named (a start with nothing to offer looks nothing up, where every start named every
 flagged rule before), each path is asked about once, and the lookups of one sweep share a limit of
-2 seconds inside the hook's 10: an alarm breaks off a lookup still waiting when it passes, nothing
+2 seconds inside the hook's 10 (both settings, not a measurement): an alarm breaks off a lookup still waiting when it passes, nothing
 is looked up after it, the rules are named by what was already known, and the offer says some rules
 are named by their tool alone or without their path. Past the limit less is shown, never more. A
 program on the PATH is looked up the same way, in each PATH folder until one holds it, so a start
@@ -1760,30 +1760,30 @@ paths up, gives 817 names a path and 12 of those a hidden part, and never reache
 
 | one session start | before, median (min to max) | after, median (min to max) |
 | --- | --- | --- |
-| nothing to offer, all 16 files summed | 1119 ms (989 to 1351) | 1121 ms (997 to 1223) |
-| nothing to offer, the largest file | 98 ms (91 to 104) | 86 ms (82 to 95) |
-| offers every flagged rule, all 16 files summed | 1218 ms (1006 to 1385) | 1097 ms (1050 to 1272) |
-| offers every flagged rule, the largest file | 97 ms (91 to 123) | 106 ms (97 to 246) |
+| nothing to offer, all 16 files summed, 2026-12-09 | 1119 ms (989 to 1351) | 1121 ms (997 to 1223) |
+| nothing to offer, the largest file, 2026-12-09 | 98 ms (91 to 104) | 86 ms (82 to 95) |
+| offers every flagged rule, all 16 files summed, 2026-12-09 | 1218 ms (1006 to 1385) | 1097 ms (1050 to 1272) |
+| offers every flagged rule, the largest file, 2026-12-09 | 97 ms (91 to 123) | 106 ms (97 to 246) |
 
-A session pays for one file, about 70 ms on average and about 100 ms for the largest, before and
+On 2026-12-09 a session paid for one file, about 70 ms on average and about 100 ms for the largest, before and
 after: the differences are inside the spread between runs. The start with nothing to offer, which
 is nearly every start, no longer names any rule; the start that offers is where the lookups land,
 about 8 ms on the largest file.
 
-Measured a third time the same day for the programs looked up on the PATH, the module before that
+Measured a third time on 2026-12-09 for the programs looked up on the PATH, the module before that
 change against the one after, both arms starting from a record of rules seen, the same 16 files and
 9 alternating runs, at a load average of 28 to 39. Naming every rule at once now asks about 4335
 paths where it asked about 848, with 20 folders on the PATH, and no sweep reached the time limit.
 
 | one session start | before, median (min to max) | after, median (min to max) |
 | --- | --- | --- |
-| nothing to offer, all 16 files summed | 1288 ms (1164 to 2040) | 1284 ms (1167 to 1495) |
-| nothing to offer, the largest file | 99 ms (94 to 111) | 107 ms (94 to 177) |
-| offers every flagged rule, all 16 files summed | 1311 ms (1200 to 1616) | 1293 ms (1199 to 1776) |
-| offers every flagged rule, the largest file | 117 ms (112 to 137) | 125 ms (112 to 149) |
+| nothing to offer, all 16 files summed, 2026-12-09 | 1288 ms (1164 to 2040) | 1284 ms (1167 to 1495) |
+| nothing to offer, the largest file, 2026-12-09 | 99 ms (94 to 111) | 107 ms (94 to 177) |
+| offers every flagged rule, all 16 files summed, 2026-12-09 | 1311 ms (1200 to 1616) | 1293 ms (1199 to 1776) |
+| offers every flagged rule, the largest file, 2026-12-09 | 117 ms (112 to 137) | 125 ms (112 to 149) |
 
 The start with nothing to offer runs the same code as before. On the start that offers, the largest
-file's median is 8 ms higher and its fastest run is the same, so the PATH lookups cost at most a few
+file's median is 8 ms higher (2026-12-09) and its fastest run is the same, so the PATH lookups cost at most a few
 milliseconds there, inside the spread between runs.
 
 **Removal (L5, L9, L237).** The picker carries ready commands naming each rule as position and

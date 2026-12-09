@@ -60,7 +60,7 @@ mode_of(){ python3 -c 'import os, sys; print(format(os.stat(sys.argv[1]).st_mode
 # world <name>: a fresh HOME, CLAUDE_HOME, project and backup folder.
 world(){
   W="$T/$1"
-  mkdir -p "$W/home/.claude" "$W/proj/.claude"
+  mkdir -p "$W/hm/.claude" "$W/proj/.claude"
   P="$W/proj"; F="$P/.claude/settings.local.json"
 }
 # fixture <rules...>: a settings file holding these allow rules, written as JSON by python so the
@@ -82,7 +82,7 @@ sweep_as(){
     garbled) printf 'not json at all\n' > "$W/hook-input" ;;
     *) printf '{"session_id":"s1","hook_event_name":"SessionStart","source":"%s"}\n' "$src" > "$W/hook-input" ;;
   esac
-  OUT="$(cd "$P" && env HOME="$W/home" CLAUDE_HOME="$W/home/.claude" CLAUDE_PROJECT_DIR="$P" \
+  OUT="$(cd "$P" && env HOME="$W/hm" CLAUDE_HOME="$W/hm/.claude" CLAUDE_PROJECT_DIR="$P" \
     LOCAL_ALLOW_BACKUP_DIR="$W/backups" PATH="$PATH:$BIN" "$@" bash "$HOOK" < "$W/hook-input" 2>&1)"
   RC=$?
 }
@@ -91,7 +91,7 @@ sweep(){ sweep_as startup "$@"; } # a new session, the one start at which rules 
 # saw it, so the first start records the rules as seen (FIRST is what it said) and OUT is what the
 # second says.
 offer(){ sweep "$@"; FIRST="$OUT"; sweep "$@"; }
-record_file(){ find "$W/home/.claude/state/local-allow-sweep" -type f 2>/dev/null | head -n 1; }
+record_file(){ find "$W/hm/.claude/state/local-allow-sweep" -type f 2>/dev/null | head -n 1; }
 # in_record <text>: how many lines of this world's record hold it.
 in_record(){ local r; r="$(record_file)"; if [ -n "$r" ]; then grep -c -F -- "$1" "$r"; else echo "no record"; fi; }
 drop_rule(){ # drop_rule <rule>: take one allow rule out of the fixture
@@ -108,7 +108,7 @@ json.dump(d, open(sys.argv[1], "w"), indent=2)' "$F" "$1"
 }
 remove(){ # remove <rules arg> [env...] -> OUT, RC
   local r="$1"; shift
-  OUT="$(env HOME="$W/home" CLAUDE_HOME="$W/home/.claude" LOCAL_ALLOW_BACKUP_DIR="$W/backups" "$@" \
+  OUT="$(env HOME="$W/hm" CLAUDE_HOME="$W/hm/.claude" LOCAL_ALLOW_BACKUP_DIR="$W/backups" "$@" \
     python3 "$LIB" remove --project "$P" --rules "$r" 2>&1)"
   RC=$?
 }
@@ -143,7 +143,7 @@ sweep
 check "a clean file: exit 0" "$([ "$RC" -eq 0 ] && echo ok || echo "rc $RC")"
 check "a clean file: says nothing" "$([ -z "$OUT" ] && echo ok || echo "said: $OUT")"
 check "a clean file: is not changed" "$(same_file "$F" "$W/orig")"
-check "a clean file: no record written" "$([ ! -e "$W/home/.claude/state/local-allow-sweep" ] && echo ok || echo "a state folder was made")"
+check "a clean file: no record written" "$([ ! -e "$W/hm/.claude/state/local-allow-sweep" ] && echo ok || echo "a state folder was made")"
 
 # --- a rule holding a lone surrogate escape (claude-config#1944) --------------------------------
 # The file is UTF-8 and valid JSON, and its decoder hands back a lone surrogate for the escape, which
@@ -210,7 +210,7 @@ check "flagged: more than three flagged offers removal by kind" "$(has "Remove t
 check "flagged: the removal command names rules by position and fingerprint" \
   "$(has "6:$(fp "Bash(curl -s -H \"Authorization: Bearer $FAKE_BEARER\" https://api.example.test/v1/zones)")")"
 check "flagged: the file is not changed by the sweep" "$(same_file "$F" "$W/orig")"
-check "flagged: the record holds no secret" "$(no_secret_under "$W/home")"
+check "flagged: the record holds no secret" "$(no_secret_under "$W/hm")"
 
 # --- once per set ---------------------------------------------------------------------------------
 sweep
@@ -279,7 +279,7 @@ check "#4608 first start: says the record could not be read" "$(has 'could not b
 check "#4608 first start: says why, that there is no record yet" "$(has 'there is none yet')"
 check "#4608 first start: says it in one line" "$([ "$(printf '%s\n' "$OUT" | grep -c .)" -eq 1 ] && echo ok || echo "$(printf '%s\n' "$OUT" | grep -c .) lines")"
 check "#4608 first start: the rule is recorded as seen, by its hash" "$([ "$(in_record "seen:$(fp 'Bash(kill 48213)')")" = 1 ] && echo ok || echo "record: $(in_record "seen:$(fp 'Bash(kill 48213)')")")"
-check "#4608 first start: the record holds no rule text" "$(grep -r -q -e 48213 -e kill "$W/home/.claude/state" && echo "rule text is in the record" || echo ok)"
+check "#4608 first start: the record holds no rule text" "$(grep -r -q -e 48213 -e kill "$W/hm/.claude/state" && echo "rule text is in the record" || echo ok)"
 check "#4608 first start: the file is not changed" "$(same_file "$F" "$W/orig")"
 sweep
 check "#4608 second start: the rule seen at the first is offered" "$(has '"Remove rule 2 (Bash kill)"')"
@@ -371,9 +371,9 @@ if [ "$(id -u)" != 0 ]; then
   fixture 'Bash(npm run test:*)' 'Bash(kill 48213)'
   offer
   drop_rule 'Bash(kill 48213)'
-  chmod 555 "$W/home/.claude/state/local-allow-sweep"
+  chmod 555 "$W/hm/.claude/state/local-allow-sweep"
   sweep
-  chmod 755 "$W/home/.claude/state/local-allow-sweep"
+  chmod 755 "$W/hm/.claude/state/local-allow-sweep"
   check "#4608 a record that cannot be updated when a rule is gone: says so" "$(has 'could not be updated')"
   check "#4608 a record that cannot be updated when a rule is gone: does not speak of rules first seen" "$(lacks 'first seen' 'the first seen message')"
 else
@@ -460,9 +460,9 @@ sweep
 check "#4608 counted in entries: the offer after it counts the same four" "$(has 'has 4 allow rules; 4 are flagged:')"
 if [ "$(id -u)" != 0 ]; then
   add_rule 'Bash(kill 48215)'; add_rule 'Bash(kill 48215)'
-  chmod 555 "$W/home/.claude/state/local-allow-sweep"
+  chmod 555 "$W/hm/.claude/state/local-allow-sweep"
   sweep
-  chmod 755 "$W/home/.claude/state/local-allow-sweep"
+  chmod 755 "$W/hm/.claude/state/local-allow-sweep"
   check "#4608 counted in entries: the line at rules first seen that could not be recorded" "$(has 'first seen at this session start (2)')"
 else
   echo "SUITE-PART-UNMEASURED the count of rules first seen that could not be recorded: running as root, which writes into a mode 555 folder"
@@ -523,10 +523,10 @@ check "#4608 a folder whose name only starts with tmp is not a temp folder" "$(l
 # does not, and only as far as plain folder names go.
 world named
 LONG="long-folder-name-one/long-folder-name-two/long-folder-name-three/long-folder-name-four"
-mkdir -p "$W/home/Apps/repo/.claude/worktrees/fix-1/tools" "$P/src/app" "$W/home/$LONG"
-: > "$W/home/Apps/repo/.claude/worktrees/fix-1/tools/check.sh"
+mkdir -p "$W/hm/Apps/repo/.claude/worktrees/fix-1/tools" "$P/src/app" "$W/hm/$LONG"
+: > "$W/hm/Apps/repo/.claude/worktrees/fix-1/tools/check.sh"
 : > "$P/src/app/page.tsx"
-: > "$W/home/$LONG/e.log"
+: > "$W/hm/$LONG/e.log"
 fixture 'Bash(git status)' \
   'Bash(bash ~/Apps/repo/.claude/worktrees/fix-1/tools/check.sh --fast)' \
   'Bash(grep -n "handleSubmit" src/app/page.tsx)' \
@@ -542,15 +542,15 @@ check "#4608 named: the session is told to name the rules" "$(has 'as it is name
 
 # A path under the home folder is written from ~, so its start says which project it is in.
 world namedhome
-mkdir -p "$W/home/Apps/repo/tools"
-: > "$W/home/Apps/repo/tools/check.sh"
-fixture "Bash(bash $W/home/Apps/repo/tools/check.sh --fast)"
+mkdir -p "$W/hm/Apps/repo/tools"
+: > "$W/hm/Apps/repo/tools/check.sh"
+fixture "Bash(bash $W/hm/Apps/repo/tools/check.sh --fast)"
 offer
 check "#4608 named: a path under the home folder is shown from ~" "$(has '"Remove rule 1 (Bash bash ~/Apps/repo/tools/check.sh)"')"
 
 # A rule holding a key or token shows its program and nothing else, wherever the key sits.
 world namedsecret
-mkdir -p "$W/home/Zebra"
+mkdir -p "$W/hm/Zebra"
 fixture "Bash(curl -s -H \"Authorization: Bearer $FAKE_BEARER\" -o ~/Zebra/out.json https://api.example.test/v1/zones)" \
   "Bash(deploy ~/Zebra/site --token $FAKE_FLAG)"
 offer
@@ -558,7 +558,7 @@ check "#4608 a rule holding a token: its option names the program only" "$(has '
 check "#4608 a rule holding a token: no path of it is printed" "$(lacks 'Zebra' 'a path from a rule holding a key')"
 check "#4608 a rule holding a token: the bearer token is not printed" "$(lacks "$FAKE_BEARER" 'the bearer token')"
 check "#4608 a rule holding a token: the flag token is not printed" "$(lacks "$FAKE_FLAG" 'the flag token')"
-check "#4608 a rule holding a token: the record holds no secret" "$(no_secret_under "$W/home")"
+check "#4608 a rule holding a token: the record holds no secret" "$(no_secret_under "$W/hm")"
 
 # A value in a shape the redactor has no rule for, written where a path would go, is not a path: no
 # folder of that name exists, so it is not printed. Both values are invented.
@@ -577,8 +577,8 @@ check "#4608 an unknown shape with a slash inside: not printed" "$(lacks 'Qm9ndX
 # leaves the rule alone, so the path must go and the rule is not said to hold a key. Rule 2 is the
 # control: the same stand in leaves its name alone.
 world nameredacted
-mkdir -p "$W/home/logs" "$W/home/bin"
-: > "$W/home/logs/x.log"; : > "$W/home/logs/y.log"; : > "$W/home/bin/zed"
+mkdir -p "$W/hm/logs" "$W/hm/bin"
+: > "$W/hm/logs/x.log"; : > "$W/hm/logs/y.log"; : > "$W/hm/bin/zed"
 cat > "$W/redactor.sh" <<'EOF'
 ar_redact(){ sed -e 's#^Bash cat ~/logs/x.log$#[REDACTED]#' -e 's#^Bash zed.*$#[REDACTED]#'; }
 EOF
@@ -594,8 +594,8 @@ check "#4608 a program name the redactor would change is not shown either" "$(ha
 # is "...", so a name that is only text in a rule (a repository in an API path, a key where a folder
 # would be) is never printed. Rule 1 is the control: the same shape, on disk, is shown whole.
 world ondisk
-mkdir -p "$W/home/Shared/made" "$W/home/Clients/AcmeHoldings" "$P/repos"
-: > "$W/home/Shared/made/out.log"; : > "$W/home/Clients/AcmeHoldings/contract-terms.pdf"
+mkdir -p "$W/hm/Shared/made" "$W/hm/Clients/AcmeHoldings" "$P/repos"
+: > "$W/hm/Shared/made/out.log"; : > "$W/hm/Clients/AcmeHoldings/contract-terms.pdf"
 fixture 'Bash(cat ~/Shared/made/out.log)' \
   'Bash(cat ~/Shared/never-made-4608/second.log)' \
   'Bash(gh api repos/ExampleOrg/private-repo-name/issues)' \
@@ -623,11 +623,11 @@ N33="folder-name-exactly-thirty-threes"
 check "fixture: the 32 character name is 32 characters" "$([ "${#N32}" -eq 32 ] && echo ok || echo "${#N32}")"
 check "fixture: the 33 character name is 33 characters" "$([ "${#N33}" -eq 33 ] && echo ok || echo "${#N33}")"
 world placeholders
-mkdir -p "$W/home/Shared/$HEXNAME" "$W/home/Shared/$MIXNAME" "$W/home/Shared/$N32" "$W/home/Shared/$N33" \
-  "$W/home/Library/CloudStorage/$MAILNAME/My Drive/x" "$P/$HEXNAME" "$W/home/Shared/$HEX16" "$W/home/Shared/$HEX15"
-: > "$W/home/Shared/$HEXNAME/one.log"; : > "$W/home/Shared/$MIXNAME/two.log"
-: > "$W/home/Shared/$N32/three.log"; : > "$W/home/Shared/$N33/four.log"; : > "$P/$HEXNAME/five.log"
-: > "$W/home/Shared/$HEX16/six.log"; : > "$W/home/Shared/$HEX15/seven.log"
+mkdir -p "$W/hm/Shared/$HEXNAME" "$W/hm/Shared/$MIXNAME" "$W/hm/Shared/$N32" "$W/hm/Shared/$N33" \
+  "$W/hm/Library/CloudStorage/$MAILNAME/My Drive/x" "$P/$HEXNAME" "$W/hm/Shared/$HEX16" "$W/hm/Shared/$HEX15"
+: > "$W/hm/Shared/$HEXNAME/one.log"; : > "$W/hm/Shared/$MIXNAME/two.log"
+: > "$W/hm/Shared/$N32/three.log"; : > "$W/hm/Shared/$N33/four.log"; : > "$P/$HEXNAME/five.log"
+: > "$W/hm/Shared/$HEX16/six.log"; : > "$W/hm/Shared/$HEX15/seven.log"
 fixture "Bash(cat ~/Shared/$HEXNAME/one.log)" \
   "Bash(ls ~/Library/CloudStorage/$MAILNAME/My Drive/x)" \
   "Bash(cat ~/Shared/$MIXNAME/two.log)" \
@@ -656,8 +656,8 @@ check "#4608 hidden: the session is told what the placeholder stands for" "$(has
 # path exists, so the last part of a URL is never printed as one, and a name of the hidden shapes is
 # not shown. Rules 2 and 5 are the controls: a program that exists is named.
 world program
-mkdir -p "$W/home/bin" "$P/scripts"
-: > "$W/home/bin/mytool"; : > "$P/scripts/check.sh"
+mkdir -p "$W/hm/bin" "$P/scripts"
+: > "$W/hm/bin/mytool"; : > "$P/scripts/check.sh"
 fixture 'Bash(https://hooks.example.test/services/T0/B0/inventedhooktokenvalue --data 12345)' \
   'Bash(~/bin/mytool --port 12345)' \
   'Bash(/no-such-folder-4608/place/tool.sh --port 12345)' \
@@ -680,7 +680,7 @@ check "#4608 program: that rule is still listed" "$(has 'rule 6 (rule //tmp/...)
 # folder of that very name exists, as FOO=secret does here. Rule 2 is the control: the folders
 # written without = are shown, so only the = keeps them out.
 world equalswords
-mkdir -p "$P/FOO=secret/abc" "$P/secret/abc" "$W/home/Zebra/site" "$W/home/Apps"
+mkdir -p "$P/FOO=secret/abc" "$P/secret/abc" "$W/hm/Zebra/site" "$W/hm/Apps"
 fixture 'Bash(FOO=secret/abc mytool --out=~/Zebra/site ~/Apps/)' 'Bash(mytool secret/abc ~/Zebra/site)'
 offer
 check "#4608 a word holding =: the path after the words holding = is the one shown" "$(has '"Remove rule 1 (Bash mytool ~/Apps)"')"
@@ -694,7 +694,7 @@ check "#4608 a word holding =: an option's value is not printed" "$(lacks 'Zebra
 # one. Each word that must not show here is mytool, a program on the PATH, so only the reading
 # keeps it out. Rules 5 and 6 are the controls: mytool as the program is named.
 world quotedvalue
-mkdir -p "$W/home/Apps"
+mkdir -p "$W/hm/Apps"
 fixture 'Bash(NOTE="run mytool again later" kill 48213)' \
   'Bash(PASSPHRASE="correct horse battery staple" gpg --decrypt ~/Apps/)' \
   'Bash(TOKEN= mytool kill 48213)' \
@@ -832,8 +832,9 @@ check "#4608 tool name: every rule of the fixture is offered" "$(has '15 are fla
 # cannot read the repository's own record of Claude Code's tools. In a checkout that record is
 # there, so every tool it declares must be on the list, or a tool a later build adds reads "rule"
 # with nothing to say so.
-TYPES="$DIR/../../tools/typescript/claude-code-types/claude-code-tools/index.d.ts"
-if [ -f "$TYPES" ]; then
+REPO="$(bash "$DIR/lib/checkout-root.sh" "$DIR/.." 2>/dev/null || true)"
+TYPES="$REPO/tools/typescript/claude-code-types/claude-code-tools/index.d.ts"
+if [ -n "$REPO" ] && [ -f "$TYPES" ]; then
   OUT="$(python3 -c '
 import importlib.util, re, sys
 sys.dont_write_bytecode = True
@@ -856,10 +857,10 @@ fi
 
 # Looking names up has a time limit, so a disk that does not answer cannot hold the session start.
 # Past it nothing more is looked up, the rules are named by what is already known, and that is said.
-# Rule 1 in the equalswords world is the control: with the default limit the program and the path
-# are shown.
+# The loop below is the control: a limit the timer cannot take falls back to the default, and the
+# same rule is then named whole.
 world lookuplimit
-mkdir -p "$W/home/Apps"
+mkdir -p "$W/hm/Apps"
 fixture 'Bash(mytool ~/Apps/)'
 offer LOCAL_ALLOW_LOOKUP_SECONDS=0
 check "#4608 no time to look up: the rule is named by its tool alone" "$(has '"Remove rule 1 (Bash)"')"
@@ -867,14 +868,14 @@ check "#4608 no time to look up: says names were not looked up" "$(has 'were not
 # A limit that is not a number the timer takes is not used, and the sweep does not end on it.
 for limit in nan inf -inf 1e300; do
   world "limit$limit"
-  mkdir -p "$W/home/Apps"
+  mkdir -p "$W/hm/Apps"
   fixture 'Bash(mytool ~/Apps/)'
   offer LOCAL_ALLOW_LOOKUP_SECONDS="$limit"
   check "#4608 a lookup limit of $limit: the rule is still named whole" "$(has '"Remove rule 1 (Bash mytool ~/Apps)"')"
   check "#4608 a lookup limit of $limit: nothing is said about lookups cut short" "$(lacks 'were not looked up' 'the cut short line')"
 done
 # A lookup that hangs is broken off at the limit. The stand in sleeps where a dead disk would block.
-OUT="$(python3 - "$LIB" <<'PY' 2>&1
+IFS= read -r -d '' prog <<'PY' || true
 import importlib.util, os, sys, time
 spec = importlib.util.spec_from_file_location("lar", sys.argv[1])
 lar = importlib.util.module_from_spec(spec)
@@ -889,14 +890,14 @@ with lar.Lookups(0.2) as look:
 took = time.monotonic() - began
 print("first=%s second=%s gave_up=%s quick=%s" % (first, second, look.gave_up, took < 4))
 PY
-)"
+OUT="$(python3 -B -c "$prog" "$LIB" </dev/null 2>&1)"
 check "#4608 a lookup that hangs is broken off, and nothing is looked up after it" "$([ "$OUT" = "first=False second=False gave_up=True quick=True" ] && echo ok || echo "got: ${OUT:0:300}")"
 
 # Only a rule that can be in an offer is named, so a start with nothing to offer looks no path up:
 # that is every start but the rare one that offers. The sweep is run in process with the lookup
 # counted. The second run is the control: a start that offers does look paths up.
 count_lookups(){ # -> OUT, how many paths one new session looked up and how much it said
-  OUT="$(env HOME="$W/home" CLAUDE_HOME="$W/home/.claude" PATH="$PATH:$BIN" python3 - "$LIB" "$F" "$P" <<'PY' 2>&1
+  IFS= read -r -d '' prog <<'PY' || true
 import contextlib, importlib.util, io, os, sys
 spec = importlib.util.spec_from_file_location("lar", sys.argv[1])
 lar = importlib.util.module_from_spec(spec)
@@ -912,10 +913,10 @@ with contextlib.redirect_stdout(said):
     lar.sweep(sys.argv[2], sys.argv[3], os.path.join(os.path.dirname(sys.argv[1]), "ai-review-common.sh"))
 print("lookups=%s offered=%s" % ("some" if asked else "none", "yes" if "Remove rule" in said.getvalue() else "no"))
 PY
-)"
+  OUT="$(env HOME="$W/hm" CLAUDE_HOME="$W/hm/.claude" PATH="$PATH:$BIN" python3 -B -c "$prog" "$LIB" "$F" "$P" </dev/null 2>&1)"
 }
 world quietstart
-mkdir -p "$W/home/Apps"
+mkdir -p "$W/hm/Apps"
 fixture 'Bash(mytool ~/Apps/)'
 offer
 count_lookups
@@ -998,7 +999,7 @@ check "a commit id: not flagged" "$(lacks 'rule 3 ' 'rule 3')"
 check "a long plain name: not flagged" "$(lacks 'rule 4 ' 'rule 4')"
 check "the flag token is not printed" "$(lacks "$FAKE_FLAG" 'the flag token')"
 check "the Cloudflare shaped token is not printed" "$(lacks "$FAKE_CF" 'the Cloudflare token')"
-check "flag tokens: the record holds no secret" "$(no_secret_under "$W/home")"
+check "flag tokens: the record holds no secret" "$(no_secret_under "$W/hm")"
 # Two bare tokens one character apart are both redacted: the first one's match takes the separator,
 # so a single pass would leave the second without the character it needs before it.
 FAKE_CF2="SUHMuveiIpLdxVyy7bPBz6QJY7JWXZEBI4HMVTqY"
@@ -1097,15 +1098,15 @@ check "symlink: the target lost the rule" "$(grep -q 'grep -n' "$W/shared/settin
 # The default backup folder is outside ~/.claude (the sync only keeps out names ending in .local.json).
 world defaultbackup
 fixture 'Bash(npm run test:*)' 'Bash(grep -n "x" a/b.ts)'
-OUT="$(env -u LOCAL_ALLOW_BACKUP_DIR HOME="$W/home" CLAUDE_HOME="$W/home/.claude" \
+OUT="$(env -u LOCAL_ALLOW_BACKUP_DIR HOME="$W/hm" CLAUDE_HOME="$W/hm/.claude" \
   python3 "$LIB" remove --project "$P" --rules "2:$(fp 'Bash(grep -n "x" a/b.ts)')" 2>&1)"; RC=$?
 check "default backup: exit 0" "$([ "$RC" -eq 0 ] && echo ok || echo "rc $RC: $OUT")"
-check "default backup: lands in ~/.claude-allow-rule-backups" "$([ -n "$(find "$W/home/.claude-allow-rule-backups" -type f 2>/dev/null)" ] && echo ok || echo "none there")"
-check "default backup: nothing written under ~/.claude" "$([ -z "$(find "$W/home/.claude" -type f 2>/dev/null)" ] && echo ok || echo "found $(find "$W/home/.claude" -type f)")"
+check "default backup: lands in ~/.claude-allow-rule-backups" "$([ -n "$(find "$W/hm/.claude-allow-rule-backups" -type f 2>/dev/null)" ] && echo ok || echo "none there")"
+check "default backup: nothing written under ~/.claude" "$([ -z "$(find "$W/hm/.claude" -type f 2>/dev/null)" ] && echo ok || echo "found $(find "$W/hm/.claude" -type f)")"
 
 world backupinside
 fixture 'Bash(grep -n "x" a/b.ts)'; cp "$F" "$W/orig"
-remove "1:$(fp 'Bash(grep -n "x" a/b.ts)')" LOCAL_ALLOW_BACKUP_DIR="$W/home/.claude/backups"
+remove "1:$(fp 'Bash(grep -n "x" a/b.ts)')" LOCAL_ALLOW_BACKUP_DIR="$W/hm/.claude/backups"
 check "a backup folder inside ~/.claude: refused" "$([ "$RC" -ne 0 ] && echo ok || echo "it removed")"
 check "a backup folder inside ~/.claude: says why" "$(has 'inside')"
 check "a backup folder inside ~/.claude: file unchanged" "$(same_file "$F" "$W/orig")"
