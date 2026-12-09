@@ -49,7 +49,7 @@ The spec, with paths resolved against the spec's own folder:
                                          shared drawing of screens/, with "project", the checkout
                                          whose CLAUDE.md records the app that posts, and "app" where
                                          it records more than one (claude-config#3971)
-                | "terminal",           for a Claude Code mod's design: each frame is the shared
+                | "terminal",            for a Claude Code mod's design: each frame is the shared
                                          terminal alone, drawn as the switcher draws it, at the size
                                          its builder gives the window (claude-config#1413), which is
                                          measured in Chrome and must be the frame's own "width"

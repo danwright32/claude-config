@@ -93,8 +93,8 @@ NO_CHROME = ('this round names no captured chrome. Dan, 2026-10-19: "No stand in
 
 
 def no_page(kind):
-    """A design drawn with no product page around it (claude-config#1393): an email, a document or a new
-    product, the kinds Dan allowed by name. Each frame is then the round's drawing alone, at its own
+    """A design drawn with no product page around it (claude-config#1393): an email, a document, a new
+    product or a Slack message, the kinds Dan allowed by name. Each frame is then the round's drawing alone, at its own
     size. Any other kind is refused, naming the allowed ones."""
     if kind not in NO_PAGE_KINDS:
         raise ChromeError('the spec names the kind "%s", and a screen drawn with no product page around it is '

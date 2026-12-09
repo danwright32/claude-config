@@ -115,10 +115,13 @@ check "the tool reports one tab per wording" "options=3 keys=1,2,3" "$out"
 check_eq "the picker file holds one option per wording, labeled as its tab is" \
   "Names the step|Names the fix|With a button" \
   "$(python3 -c 'import json,sys; print("|".join(o["label"] for o in json.load(open(sys.argv[1]))["options"]))' "$R/out.picker.json" 2>&1)"
-check "the shared drawing is on the page, not a copy in the round" "var SlackMock = " "$page"
+check_eq "the shared drawing is on the page whole, not a copy in the round" "whole" \
+  "$(python3 -c 'import json, sys; print("whole" if json.dumps(open(sys.argv[1]).read())[1:-1].replace("</", "<\\/") in open(sys.argv[2]).read() else "missing")' "$DIR/screens/slack.js" "$R/out.html" 2>&1)"
 check "and its stylesheet" ".slack-pane" "$page"
 check "the recorded picture is carried in the page, needing nothing from the network" "data:image/svg+xml;base64," "$page"
-check_not "the page fetches nothing" "https://fonts" "$page"
+check_not "the page fetches no font" "https://fonts" "$page"
+check_not "the page loads no script or picture from the network" 'src="http' "$page"
+check_not "the page imports no stylesheet from the network" "@import" "$page"
 
 # --- 2. the sender: read from the project's own CLAUDE.md, a stand in said as one where it is not there ---
 
