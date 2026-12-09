@@ -1760,7 +1760,13 @@ issue_spool_clear() { # clear <dir> [session-transcript] [stamp] -> file the pen
   issue_spool_forget_issue_lists "$stamp" || true
   # Read before the loop, so a key that could not be made stops the clear with its own words rather
   # than reading as no keys, which said "nothing was pending" (claude-config#2639).
-  read_keys="$(issue_spool_read_keys "${1:-$PWD}" "${2:-}")" || return
+  read_keys="$(issue_spool_read_keys "${1:-$PWD}" "${2:-}")" || {
+    rc=$?
+    # A key that could not be made has already said why; any other failure here said nothing.
+    [ "$rc" -eq "$ISSUE_SPOOL_NO_KEY_RC" ] \
+      || echo "issue-spool: could not work out which spool files hold this project's records, so NOTHING was filed. The findings stay pending and come back at the next review." >&2
+    return "$rc"
+  }
   if [ -n "$stamp" ]; then
     if [ ! -r "$stamp" ] || [ "$(head -n 1 "$stamp" 2>/dev/null)" != "$ISSUE_SPOOL_STAMP_HEADER" ]; then
       echo "issue-spool: could not read $stamp, the record of which spool records the review that wrote this command had read, so NOTHING was filed. Filing without it would also file anything harvested after that review, unread (claude-config#381). The findings stay pending and come back at the next review, which writes a fresh record." >&2
