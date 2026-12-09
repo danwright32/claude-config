@@ -126,7 +126,9 @@ export type Own<A, N = unknown> = {
    * For a tool.call hook that judges the call's RESULT: what it answers when it was cut after the
    * call ran, in place of the bare replay (the result with a note that it went unjudged, say). Where
    * this fails too, the replay stands. It reads the result through the `next` it is handed, never
-   * the catch's own: that one answers every read with the single replay the catch makes.
+   * the catch's own: that one answers every read with the single replay the catch makes, and carries
+   * every other field of the engine's. A call Claude Code stopped with its hooks worker is refused
+   * in words that say so (stoppedRefusal) ahead of both this answer and the replay.
    */
   readonly after?: (next: N) => A | Promise<A>
   /**
@@ -230,7 +232,9 @@ const handsOn = <A>(own: Omit<Own<A>, 'after'>): boolean => {
 const replayed = async <E, N extends ((e: E) => unknown) & Caught, A>(mod: string, e: E, next: N, after: ((next: N) => A | Promise<A>) | undefined): Promise<A | Deny | Awaited<ReturnType<N>>> => {
   let read: Promise<Awaited<ReturnType<N>>> | undefined
   const replay = (): Promise<Awaited<ReturnType<N>>> => (read ??= Promise.resolve().then(() => next(e)) as Promise<Awaited<ReturnType<N>>>)
-  const once = Object.assign((_e: E) => replay(), { called: next.called, error: next.error }) as unknown as N
+  // Only the call is replaced: every field reads through to the engine's own next, its budget, a
+  // getter it serves live and any field it adds later included, so `after` reads what the hook would.
+  const once = new Proxy(next, { apply: () => replay(), get: (target, key) => Reflect.get(target, key) })
   let own: { answer: A } | undefined
   if (after) {
     try {

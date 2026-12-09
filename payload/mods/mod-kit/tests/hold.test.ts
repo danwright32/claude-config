@@ -159,6 +159,22 @@ test("#4044: a cut call's replay is read once, after the hook's own answer has b
   expect({ before, asked: asked() }).toEqual({ before: [0], asked: 1 })
 })
 
+test("#4044: the next a result judging hook is handed carries every field of the engine's, so only the call itself is replaced", async () => {
+  const { next, asked } = caught<Call>({ result: 'ran' }, true, { kind: 'timeout' })
+  // The engine's budget, a field it may add later, and one it serves as a getter, read when asked.
+  let clock = 700
+  const engine = Object.assign(next, { budget: { remainingMs: 640 }, future: 'kept' })
+  Object.defineProperty(engine, 'now', { get: () => clock, enumerable: false })
+  type Full = typeof engine & { readonly now: number }
+  const after = async (replay: Full): Promise<Call> => {
+    clock = 650
+    const ran = await replay(BASH)
+    return { result: `${JSON.stringify(ran)} budget=${replay.budget.remainingMs} future=${replay.future} now=${replay.now} called=${replay.called}` }
+  }
+  expect(await cutCall<In, Full, Call>('the probe guard', BASH, engine as Full, { after })).toEqual({ result: '{"result":"ran"} budget=640 future=kept now=650 called=true' })
+  expect(asked()).toBe(1)
+})
+
 test("#3655: a hook cut before the call ran refuses as any guard does, whatever it would say of the result", async () => {
   const noted = (n: Next<Call>) => cutCall<In, Next<Call>, Call>('the probe guard', BASH, n, { after: async replay => ({ result: `${JSON.stringify(await replay(BASH))} unjudged` }) })
   expect(await noted(caught<Call>({ result: 'ran' }, false, { kind: 'timeout' }).next)).toEqual({ deny: TIMED_OUT })
