@@ -17029,9 +17029,30 @@ mod cannot keep, read or word that question the merge stays held and the refusal
 the same name in another folder is another file, and a sentence of what the version removes lists
 none. An offer is stored under format 2, which carries that list; one stored under format 1 holds
 none and still reads, so every file deleted under it is asked about (Dan, by picker on 2026-12-04,
-recorded on #4334: "Ask about each deleted file"). A held merge draws mod-kit's blocked card. Any
-other merge is passed with no lookup ahead of it, and a lookup that fails, a command that cannot be
-read and the mod's own failure pass the merge with a line to Dan. Once a merge has returned, the
+recorded on #4334: "Ask about each deleted file"). Since #4600 a record of a job in the merge that
+the mod cannot read holds the merge too, and the refusal names the key the record is kept under and
+why it does not read: the job's result, its stored offer where the pull request deletes a file Dan
+has not allowed, a pass kept for the pull request's branch or for an issue it closes, and a
+record of an offer's claimed jobs that names that branch while its pass names another offer. One
+job's failure no longer drops another job's hold. A record a newer version of the mod wrote is
+cleared by pulling the config and starting a new session; a result that reads under no format by
+recording the result again, which writes over it once the old value is kept in `errors.jsonl`;
+an offer that reads under no format by putting the files back or by a new offer Dan picks a
+version of; a pass that reads under no format by claiming the work again under an offer Dan
+picked (the claim tool for a branch, the cover tool for an issue), which sets that pass aside in
+`errors.jsonl` and writes the new one; and a record of claimed jobs that reads under no format by
+the result of its offer, since the branch it names is judged as a job that still owes it. A job
+with no result whose offer is gone or reads under no format gets one too: the result tool keeps
+it under words saying the mod cannot read what was promised. One not labeled after-ship is kept
+as a result the mod cannot judge, and Dan is asked whether it met what was promised; one labeled
+after-ship asks nothing and holds no merge, as any after-ship result, until it is measured and
+recorded again. The hold for a record that cannot be read is Dan's exception, picked on
+2026-12-07, to his rule that the mod's own failure passes the merge (`docs/mods-design.md`,
+"A record of a job in the merge that cannot be read"). A held merge draws
+mod-kit's blocked card. Any other merge is passed with no lookup ahead of it, but for one in a
+repository where a pass or a record of claimed jobs does not read, and a lookup that fails, a
+command that cannot be read, a store that cannot be read at all and any other failure of the
+mod's own pass the merge with a line to Dan. Once a merge has returned, the
 pull request's size is written to `events.jsonl` (`merge-size`) beside the size the picked version
 stated, for a released job and one picked as asked too. One past `GREW_TEST_BAR` (three times its
 lines or its files) is a `grew` line in `decisions.jsonl`, and nothing is held for size until #4186
