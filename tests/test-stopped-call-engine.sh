@@ -136,9 +136,11 @@ if run_session bare; then
   verdict="$(lost bare)"
   # A worker the engine never lost is this Mac's state, not a fault in what the suite checks, so
   # neither session measures anything and the kit session is not run (L411). That state is known
-  # only by its whole shape: no line, the command ran and its result came back. A missing line with
-  # the call stopped or no result at all is a loss worded another way or a broken session (L540).
-  case "$verdict" in
+  # only by its whole shape: no line, the command ran and its result came back with none of the
+  # words a stopped call settles as. A missing line with the call stopped, no result, or those words
+  # is a loss worded another way or a broken session (L540).
+  case "$verdict:$got" in
+    *"$PERSONS"*|*"Permission for this tool use was denied"*|*"$OURS"*) ;;
     "the engine's log has no such line"*)
       if [ -e "$WORK/bare-proj/marker" ] && [ -n "$got" ]; then
         unmeasured "on Claude Code $VERSION the control never lost the hooks worker (its debug log has no such line), so nothing stopped the call: the command ran and the model was handed: $(printf '%s' "$got" | tr '\n' ' ' | cut -c1-300)"

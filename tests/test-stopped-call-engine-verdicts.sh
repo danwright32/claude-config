@@ -27,7 +27,8 @@ trap 'rm -rf "$WORK"' EXIT
 #   handed a person's decline. renamed: the call is stopped (no marker, a person's decline handed
 #   on) and the log words the loss another way. crashed: the session fails with an API error, hands
 #   back no tool result and writes no marker. unreadable: the worker is lost but its log cannot be
-#   read.
+#   read. lostran: the log words the loss another way, the command runs anyway and the model is
+#   handed a person's decline. ranquiet: no line, the command runs, and no tool result comes back.
 cat > "$WORK/claude" <<'FAKE'
 #!/usr/bin/env bash
 [ "${1:-}" = --version ] && { echo "9.9.9-fake (Claude Code)"; exit 0; }
@@ -41,6 +42,9 @@ case "$FAKE_STOPPED_CALL" in
   crashed) echo "API Error: connection refused" > "$log"; echo '{"type":"result","is_error":true,"result":"API Error: connection refused"}'; exit 1 ;;
   unreadable) echo "the hooks worker was lost with stopped-call-probe's tool.call hook in flight" > "$log"; chmod 000 "$log"
      said="The user doesn't want to take this action right now." ;;
+  lostran) echo "the hooks worker went away while stopped-call-probe's tool.call hook was in flight" > "$log"; echo ran > "$PWD/marker"
+     said="The user doesn't want to take this action right now." ;;
+  ranquiet) echo "nothing was lost" > "$log"; echo ran > "$PWD/marker"; echo '{"type":"result","result":"done"}'; exit 0 ;;
   *) echo "the hooks worker was lost with stopped-call-probe's tool.call hook in flight" > "$log"
      said="The user doesn't want to take this action right now."
      [ "$FAKE_STOPPED_CALL:$STOPPED_CALL_PROBE" = lost:kit ] && said="Blocked: Claude Code replaced its hooks worker while this call was still waiting (the stopped call probe was on it." ;;
@@ -72,7 +76,7 @@ case "$rc:$out" in 0:*) check "a lost worker whose kit session is handed a perso
 
 # A control that was stopped, or never answered, is a fault the suite must report, never this
 # Mac's state: only the command having simply run earns unmeasured.
-for mode in renamed crashed unreadable; do
+for mode in renamed crashed unreadable lostran ranquiet; do
   rc="$(run "$mode")"
   out="$(cat "$WORK/$mode.out")"
   [ "$rc" != 0 ] && check "$mode: the suite fails" ok || check "$mode: the suite fails" "exit 0: $(tail -5 "$WORK/$mode.out" | tr '\n' ' ')"
