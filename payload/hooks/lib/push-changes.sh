@@ -342,7 +342,7 @@ pc__passed_start() {
   # record's never does, so both are compared with that space taken off.
   hits="$(printf '%s\n' "$commits" | LC_ALL=C awk -F '\t' -v gate="${PC_GATE:-}" -v repo="$PC__PASSED_REPO" \
       -v branch="$PC__PASSED_BRANCH" -v cutoff="$cutoff" -v outcomes=" $PC_PASSED_OUTCOMES " '
-    FNR == NR { if (NF == 2) { n++; sha[n] = $1; k = $2; sub(/ +$/, "", k); key[n] = k } next }
+    FILENAME == ARGV[1] { if (NF == 2) { n++; sha[n] = $1; k = $2; sub(/ +$/, "", k); key[n] = k } next }
     /^#/ || NF != 7 { next }
     $1 !~ /^[0-9]+$/ || $1 + 0 < cutoff + 0 { next }
     $2 != gate || $3 != repo || $4 != branch { next }
@@ -382,24 +382,30 @@ PASSED_HITS
 # or git fails a reading), which judges again. PC__PASSED_TEST_WHY then says which, in words that
 # finish a sentence of a refusal, naming the first such file.
 pc__passed_tests_changed() {   # $1 = the passed commit
-  local added removed path hit=""
+  local added removed path hit="" numstat worktree
   PC__PASSED_TEST_WHY=""
   declare -F is_test >/dev/null 2>&1 \
     || { PC__PASSED_TEST_WHY="it could not tell whether what comes after changes a test (its list of test files is not loaded)"; return 0; }
-  # The loop below reads git through a pipe, where a failed reading and an empty one look alike,
-  # so each reading is first run for its exit status alone.
-  git diff --no-renames --numstat "$1" HEAD >/dev/null 2>&1 \
+  # Each reading goes into a variable, so its exit status is its own and no child outlives the
+  # loop. git quotes a path holding a tab, a newline, a quote or a backslash, which no test name
+  # matches as written, so such a path counts as a test: unread, it judges again.
+  numstat="$(git -c core.quotePath=false diff --no-renames --numstat "$1" HEAD 2>/dev/null)" \
     || { PC__PASSED_TEST_WHY="it could not tell whether what comes after changes a test (git could not read those commits)"; return 0; }
   if [ "${PC_COMMIT_IN_CHAIN:-0}" = 1 ]; then
-    git diff --no-renames --numstat HEAD >/dev/null 2>&1 \
+    worktree="$(git -c core.quotePath=false diff --no-renames --numstat HEAD 2>/dev/null)" \
       || { PC__PASSED_TEST_WHY="it could not tell whether the commit this command makes changes a test (git could not read the working tree)"; return 0; }
+    numstat="$numstat
+$worktree"
   fi
-  while IFS=$'\t' read -r -d '' added removed path; do
+  while IFS=$'\t' read -r added removed path; do
+    [ -n "$path" ] || continue
     [ "$removed" = 0 ] && continue
     [ -n "$hit" ] && continue
+    case "$path" in \"*) hit="$path"; continue ;; esac
     is_test "$path" && hit="$path"
-  done < <(git diff --no-renames --numstat -z "$1" HEAD 2>/dev/null
-           [ "${PC_COMMIT_IN_CHAIN:-0}" = 1 ] && git diff --no-renames --numstat -z HEAD 2>/dev/null)
+  done <<PASSED_NUMSTAT
+$numstat
+PASSED_NUMSTAT
   [ -n "$hit" ] || return 1
   PC__PASSED_TEST_WHY="what comes after changes or removes lines of a test ($hit)"
   return 0

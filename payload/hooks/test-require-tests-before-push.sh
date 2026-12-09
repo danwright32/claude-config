@@ -2732,6 +2732,27 @@ STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_OUT="$PASS_4555" run_hook "$W" "git pus
 call="$(first_call "$JUDGE_LOG")"
 case "$call" in *lib/other.js*) pass=$((pass+1)) ;; *) fail=$((fail+1)); echo "FAIL: #4555 a commit adding test lines was not judged at all" ;; esac
 case "$call" in *lib/calc.js*) fail=$((fail+1)); echo "FAIL: #4555 a commit that only adds test lines made the gate judge the passed commit again" ;; *) pass=$((pass+1)) ;; esac
+# A test file whose name git quotes (it holds a quote mark) is still seen to lose lines.
+JUDGE_LOG="$TMPROOT/judge-log-4555k"; mkdir -p "$JUDGE_LOG"
+rm -f "$PASSED_REC"
+W="$(mk_repo)"; mk_tracking_branch "$W"
+STUB_CLAUDE_OUT="$PASS_4555" run_hook "$W" "git push"
+(
+  cd "$W" || exit 1
+  printf 'export function sub(a, b) { return a - b; }\n' > lib/other.js
+  printf 'test("sub", () => { expect(sub(3,2)).toBe(1); });\ntest("sub0", () => { expect(sub(0,0)).toBe(0); });\n' > 'tests/odd"name.test.js'
+  git add lib/other.js 'tests/odd"name.test.js'; git commit -qm "add other"
+) >/dev/null 2>&1
+STUB_CLAUDE_OUT="$PASS_4555" run_hook "$W" "git push"
+(
+  cd "$W" || exit 1
+  printf 'test("sub", () => {});\n' > 'tests/odd"name.test.js'
+  git add 'tests/odd"name.test.js'; git commit -qm "loosen the odd test"
+) >/dev/null 2>&1
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_OUT="$BLOCK_ONE" run_hook "$W" "git push"
+want_code 2 "#4555 a later commit that changes lines of a test whose name git quotes is judged"
+call="$(first_call "$JUDGE_LOG")"
+case "$call" in *lib/other.js*) pass=$((pass+1)) ;; *) fail=$((fail+1)); echo "FAIL: #4555 a commit changing a quoted name test was not judged with the source commit before it" ;; esac
 PASSED_KEEP=0
 
 echo
