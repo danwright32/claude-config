@@ -3110,7 +3110,8 @@ input named and wrote what it found, so a made up transcript left a line saying 
 wording he never saw. Three things now hold that:
 
 - **The command line a session can run only reads the record.** `python3
-  ~/.claude/hooks/lib/announce-approval.py list` prints it, and `... check --repo <owner/name>
+  ~/.claude/hooks/lib/announce-approval.py list` prints it (with `--repo <owner/name> --pr
+  <number>`, only the lines naming that pull request), and `... check --repo <owner/name>
   --hash <sha256> [--pr <number>]` says whether that wording is approved on it. Neither reads
   standard input, a transcript or a picker, and neither writes.
 - **An approval is written only when a hook asks.** The merge gate asks through `check ... --claim`
@@ -3169,9 +3170,13 @@ settled:
 - Only the wording the pull request merged on is drafted, counted or copied, since a description
   can be edited after the merge by a command no hook judges. The same library's `claimed` check
   holds the wording's hash to the hash of that pull request's latest claim line in the record of
-  approvals, read through `announce-approval.py list`, which writes nothing. The mod asks it before
-  a card asks for a draft, before a draft is counted and before Copy hands the wording over. Wording
-  that fails it is kept as an entry that cannot be drafted, with the reason. A pull request that
+  approvals, read through `announce-approval.py list --repo <owner/name> --pr <number>`, which
+  writes nothing and prints only that pull request's lines (#4723: the whole record passed 3 MB
+  within weeks, past the 1 MB a child's output gets by default, and every listing failed). The mod
+  asks it before a card asks for a draft, before a draft is counted and before Copy hands the
+  wording over. Wording that fails it is kept as an entry that cannot be drafted, with the reason;
+  a listing that fails says so, and names the record, which holds his approval and the name of the
+  file holding the wording he approved. A pull request that
   went back to wording it claimed earlier reads as changed, which refuses a draft: the harmless side.
 - While one is owed it is said in four places. A row pinned in the band, "Announcement for agents"
   in violet, one line saying where the draft stands, then Copy, Mark sent and Not announcing; the
@@ -4376,7 +4381,13 @@ so it has usually finished by the push, and `pr-review-push-gate.sh` asks `lib/p
 --gate push` before any push of a branch other than the default one. A review still running is
 waited for, polling, for at most 100 seconds (`PR_REVIEW_PUSH_WAIT_SECONDS`, inside the hook's 150
 second timeout so a slow review can never time the hook out into allowing); past that the push is
-refused with how long it waited, and the review goes on for the next attempt. Unread findings
+refused with how long it waited, and the review goes on for the next attempt. The gate also keeps
+its own time, counted from its start (#4715, `lib/gate-budget.sh`, described under the review
+before pull request gate below): the wait is cut to what is left of 120 seconds, and the whole run
+is stopped at 130, inside the 150 its registration declares. So on a busy Mac the push is refused
+in the gate's words, naming what it was doing and how long it had run, where Claude Code's limit
+would refuse it with only `timed out; blocking because onFailure is "block"`, as it refused an
+opening at the other gate twice on 2026-12-08. Unread findings
 refuse the push with their read key, and `PR_REVIEW_READ=<key> <the push command>` goes through; 0
 findings and an empty diff pass; a review that could not run refuses in its own words with the
 restart command and `SKIP_PR_REVIEW=1 <the push command>`, explained to Dan first. A commit and a
@@ -5363,6 +5374,43 @@ shared reading past the first test (removing a suffix there took 36.7 s at 216 K
 libraries' own reading, which the guard does not bound: measured on 2026-12-04, a command of
 1.4 MB written across a line break that opens nothing was answered in 2.3 s, and an opening with
 a body of 1.4 MB in 14.6 s.
+
+**The gate's own time (#4715).** On 2026-12-08 an opening was refused twice with only Claude
+Code's `timed out; blocking because onFailure is "block"`, and a run of the same payload half an
+hour later, at a load average near 110, took 100 seconds against the 60 the registration allows
+(1.2 to 3.0 seconds at a load average of 55). A gate ended at that limit says nothing of
+why. So once a command is known to open a pull request, the rest of the gate runs in a shell of
+its own, its output going to files, against a stop the first shell keeps (`lib/gate-budget.sh`).
+The numbers count from the gate's start: its waits end at 40 seconds, the stop comes at 45, and
+the limit is 60. At the stop the run is ended and the gate refuses as RECORD NOT READ, naming
+the step it was in and how long it had run, with a line in the ledger of refusals. The run is a
+process group of its own: its shell is killed and everything it started is sent a hangup, so a
+step that never comes back (a `gh` with no timeout) is not left behind, one more for each
+attempt. A lessons review the gate began is started under `nohup`, ignores the hangup and goes
+on in the background; the small shell that waits on that review to clear its records does end,
+which leaves them as a killed runner does, for the next review to disbelieve and sweep. A run
+that had already refused when the stop came (it was writing its ledger line) is passed on as
+that one refusal, with no second refusal and no second line. The reader's wait for the call gets
+what is left of the 40 seconds
+(`review-agents.py judge --within`), and a call not in the record when that wait was cut is
+RECORD NOT READ too, never passed as a record that is behind. Time that runs out is always a
+refusal: whether such a gate should let the opening through is Dan's decision and is not made
+here.
+
+What the stop does not cover: reading the command before it is known to be an opening, which
+every Bash call pays and which stays bounded only by Claude Code's limit (the sizes above). The
+15 seconds between the stop and the limit are for the first shell to end the run, write the
+refusal and its ledger line, and for the process to start on a busy Mac. Measured on 2026-12-08
+at a load average of 12 to 14, nine runs each way, taken in turn, twice: an opening that passes
+took a median of 0.34 s before the change and 0.35 s after. A stop under real load was not
+reproduced: rows B1 and B5 of `test-review-before-pr-gate.sh` bring it on with a step held open
+and a file whose presence is the stop (B2 to B4 hold the budget setting, the registered limit and
+the missing library), so no row there waits on the clock, and where the 100
+seconds went on 2026-12-08 is not measured. The stop by the clock itself is held by
+`test-gate-budget.sh`, which drives the library with a stand in for a gate: once with the shell's
+clock set past the stop before the run starts, and once across two real seconds, the one case
+that waits on time. That suite also holds that nothing the stopped run was waiting on outlives
+it, and that what it started under `nohup` does.
 
 Each refusal leaves one line in `pr-opening-refusals.tsv`, beside `pr-opened.tsv` and
 `pr-reviews.tsv` in the lessons review's state folder: when (seconds), the case or cases
@@ -6495,8 +6543,9 @@ not measured: a model call of up to 90 seconds when the push changes source file
 
 </td><td>
 
-not measured: on a branch it waits for the lessons review of the head, at most 100 seconds, and that
-review is usually finished by the push, having started at the commit
+0.34 s on a branch whose lessons review has finished (median of nine, load average 12 to 14,
+2026-12-08, #4715); it waits for a review still running, at most 100 seconds and never past 120
+from its own start, and that review is usually finished by the push, having started at the commit
 
 </td></tr>
 <tr><td>
@@ -15536,7 +15585,9 @@ on the queue's issues (#836): each `question` a worker noted overnight with its 
 and text, still unanswered and its issue still open, one at a time in Claude Code's own dialog, a
 question more issues wait on first, then the issue with fewest questions left, then the more urgent
 issue, each with its answers to pick (#1771: the `options` the worker noted, which the overnight
-rules show and `sleep_note` refuses fewer than two of; the ones an Open questions item names at its
+rules show and `sleep_note` refuses fewer than two of, its recommended answer first and labeled
+"(Recommended)" with its reason, a noted question with no answers or no question left for the
+morning saying what it lacks rather than asked (#4734); the ones an Open questions item names at its
 end as `(choices: A / B)`, read by mod-kit's shared reader, which checks the item off by its words
 alone; or Yes and No for a yes or no question), then "Skip this one" and "Go to sleep, no more
 questions", the last question leaving skip off when it has answers, and a question with three
@@ -16296,8 +16347,10 @@ fails leaves the log where it was, keeps the error, and says so in one dim line.
 unfiltered once per repository and kept an hour (a failure ten minutes), warmed at session start, as
 each account gh is logged in to, all under one 7 second deadline, and an edit with nothing to hold
 whose issues or growth could not be read passes without settling the file, so the next edit to it
-tries again. When the mod itself fails the edit goes ahead, the error goes to `errors.jsonl` beside
-the log, and the first each session is one dim line saying the edit went ahead unchecked. `node
+tries again. When the mod itself fails the call is held as not judged (#4469): the refusal says the
+check could not judge it and to send it again unchanged, a second failure in a row also offers
+`decide` with `proceed` and a reason (let through once, and logged as not judged), the error goes
+to `errors.jsonl` beside the log, and the first each session is one dim line saying so. `node
 tools/area-check-replay.ts <checkout> --repo <owner/name>` replays a repository's last 30 days
 through the same rules. Every pull request then carries an area check line for each file decided on
 its branch, `Area check: <file>: <decision>, <reason>` (a fold line also names `Refs #N`): `gh pr
@@ -17462,9 +17515,16 @@ it starts it may ask you a few questions, one at a time:
   first. Each answer is posted on its issue as your dated decision.
 
 An issue's question offers its answers to pick from (claude-config#1771): the ones the overnight
-session gave (`sleep_note` refuses a question with fewer than two), the ones an Open questions item
-names at its end as `(choices: Keep it / Drop it)`, or Yes and No for a yes or no question; with
-none of those you type the answer. Every question also has "Go to sleep, no more questions", which
+session gave, the ones an Open questions item names at its end as `(choices: Keep it / Drop it)`,
+or Yes and No for a yes or no question. An overnight session's question must ask you to choose,
+with a question mark ending it or one of its sentences, and give at least two answers that each say
+what picking it does, one of them recommended with a one line reason, or say the choice is only
+your preference; `sleep_note` refuses one that does not (claude-config#4734). The recommended
+answer is listed first, labeled "(Recommended)", with its reason under the question; a question
+with none says why in a "No recommendation:" line. An Open questions item is asked as it is
+written, its "(Recommended)" choice first where it marks one, and with no choices you type the
+answer. A question noted on an earlier night with no answers or no question is not asked; it is
+left for the morning saying what it lacks. Every question also has "Go to sleep, no more questions", which
 asks nothing more, and an issue's question has "Skip this one", which goes on to the next; the last
 question leaves skip off when it has answers, since nothing follows it. The questions share one 10
 minute wait (a chosen

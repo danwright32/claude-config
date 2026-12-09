@@ -2,7 +2,8 @@ import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { ANSWER_MS, DEADLINE_MS, DECIDE_TOOL, ISSUE_LIMIT, ISSUES_TTL_MS, SWEEP_MS, UNREAD_TTL_MS } from '../hooks/rules.ts'
 import { commandWrites } from './mod-kit/hooks/writes.ts'
-import { APP, ERRORS, HOME, ISSUES, KIT, OLD_QKEY, QKEY, REASON, SHA, SLACK, T0, TRACKED, askDan, bash, decide, edit, ghLists, refusal, said, world, type Issue, type R } from './world.ts'
+import { RETRY_WINDOW_MS } from '../hooks/unjudged.ts'
+import { APP, ERRORS, HOME, ISSUES, KIT, LOG, OLD_QKEY, QKEY, REASON, SHA, SLACK, T0, TRACKED, askDan, bash, decide, edit, ghLists, refusal, said, world, type Issue, type R } from './world.ts'
 
 // What mod-kit's reader of a shell command ($.modkit.writes) answered for each command these tests
 // send, measured from the real reader with cwd /w/app (#2142). The world answers $.modkit.writes
@@ -449,6 +450,18 @@ test('asleep, restructure notes the question for the morning, one note per issue
   expect(w.store[QKEY]).toMatchObject({ state: 'pending' })
 })
 
+test('asleep, a note the writer refuses loses no question: it is said, and Dan is asked the way he is when no note was written (#4734)', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.asleep = true
+  w.ctl.noteFails = true
+  await edit($ as never, w, SLACK)
+  const d = await decide($ as never, { call: 'c1', decision: 'restructure' })
+  expect(said(d)).toContain('Ask Dan now')
+  expect(w.logs.join('\n')).toContain('could not note the question whether to restructure src/lib/slack.ts first')
+  expect(w.logs.join('\n')).toContain('sleep_note: not written')
+  expect(w.store[QKEY]).toMatchObject({ state: 'pending' })
+})
+
 test('away, restructure is held by scope modes for when Dan is back', KIT, async ($, on) => {
   const w = world($, on)
   w.ctl.away = true
@@ -629,18 +642,224 @@ test("a later edit sharing an issue read that ran out of the first edit's time r
   expect(y).toMatchObject({ path: 'src/lib/slack.ts', decision: 'held', issues: { state: 'read' } })
 })
 
-test('its own failure lets the edit through, is kept in a separate error file, and is said once a session in a dim line', KIT, async ($, on) => {
+// An edit the check could not judge is held, never let through (#4469). One such failure is
+// a mod-kit reader left unanswered on a busy session, in Claude Code's words for that silence:
+const SILENT = '$.modkit.branch: mod-kit did not answer within 10000ms'
+const unjudgedIn = (w: ReturnType<typeof world>) => w.records(LOG).filter(r => r.kind === 'unjudged')
+
+test('its own failure holds the edit, kept in a separate error file and said once a session; sent again once the check answers, it is judged as any edit is', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.branchThrows = 1
+  w.ctl.branchError = SILENT
+  expect(refusal(await edit($ as never, w, SLACK))).toBe(`The area check could not judge this Edit to src/lib/slack.ts (${SILENT}), so it is held: nothing was decided about it. Send it again, unchanged, and the check judges it then.`)
+  expect(w.passed).toEqual([])
+  expect(w.records(ERRORS)).toEqual([expect.objectContaining({ kind: 'error', session: 's1', path: SLACK, error: SILENT })])
+  expect(w.logs.filter(l => l.includes('area check'))).toEqual([`The area check could not judge src/lib/slack.ts (${SILENT}), so it held the edit; the error is kept in ~/.claude-area-check/errors.jsonl.`])
+  expect(w.cards).toEqual([expect.objectContaining({ toolUseId: 'c1', guard: 'Area check', reason: `The area check could not judge this Edit to src/lib/slack.ts (${SILENT}). Nothing was decided about it.` })])
+  // The check answers now: the same edit is judged, and held for what the area's facts say.
+  expect(refusal(await edit($ as never, w, SLACK, {}, 'c2'))).toContain('The area check held this Edit')
+  expect(w.judged()[0]).toMatchObject({ path: 'src/lib/slack.ts', decision: 'held' })
+  expect(w.passed).toEqual([])
+})
+
+test('a second failure in a row offers the decision as well as the wait; decided, the edit goes through once, on record, and the failure after it is held again', KIT, async ($, on) => {
   const w = world($, on)
   w.ctl.branchThrows = true
-  const r = await edit($ as never, w, SLACK)
-  await edit($ as never, w, `${APP}/src/big.ts`, {}, 'c2')
-  expect(r.result).toBe('done')
-  expect(w.passed.length).toBe(2)
-  expect(w.records(ERRORS).length).toBe(2)
-  expect(w.records(ERRORS)[0]).toMatchObject({ kind: 'error', session: 's1', path: SLACK, error: 'git could not be asked' })
-  expect(w.logs.filter(l => l.includes('area check')).length).toBe(1)
-  expect(w.logs[0]).toBe('The area check could not look at src/lib/slack.ts (git could not be asked), so the edit went ahead unchecked; the error is kept in ~/.claude-area-check/errors.jsonl.')
+  w.ctl.branchError = SILENT
+  await edit($ as never, w, SLACK)
+  // One failure offers no decision, and one sent anyway is refused.
+  expect(refusal(await decide($ as never, { call: 'c1', decision: 'proceed', reason: REASON }))).toContain('No edit of yours is held under c1')
+  const second = refusal(await edit($ as never, w, SLACK, {}, 'c2'))
+  expect(second).toContain('The area check could not judge this Edit to src/lib/slack.ts a second time')
+  expect(second).toContain('mcp__area-check__decide with {"call": "c2", "decision": "proceed", "reason": "<why this change adds no structural problem to the file>"}')
+  expect(w.passed).toEqual([])
+  // Only proceed, with a real reason, and only by whoever was held.
+  expect(refusal(await decide($ as never, { call: 'c2', decision: 'fold', issue: 41 }))).toBe('This Edit to src/lib/slack.ts could not be judged, so there is nothing to fold a fix into or restructure: decide proceed with a reason, or wait a minute and send it again, unchanged.')
+  expect(refusal(await decide($ as never, { call: 'c2', decision: 'proceed', reason: 'n/a' }))).toContain('is a placeholder')
+  expect(refusal(await decide($ as never, { call: 'c2', decision: 'proceed', reason: REASON }, { agentId: 'a1' }))).toContain('No edit of yours is held under c2')
+  expect(w.passed).toEqual([])
+  expect((await decide($ as never, { call: 'c2', decision: 'proceed', reason: REASON })).result).toBe('Recorded: this Edit to src/lib/slack.ts goes ahead once without being judged. Send it again, unchanged.')
+  expect((await edit($ as never, w, SLACK, {}, 'c3')).result).toBe('done')
+  expect(w.passed).toEqual([`Edit ${SLACK}`])
+  expect(unjudgedIn(w)).toEqual([expect.objectContaining({ v: 1, kind: 'unjudged', session: 's1', agent: null, path: SLACK, why: SILENT, decision: 'proceed', reason: REASON, times: 2 })])
+  // The pass is spent: the next failure is held as a first one.
+  expect(refusal(await edit($ as never, w, SLACK, {}, 'c4'))).toContain('so it is held: nothing was decided about it')
+  expect(w.passed).toEqual([`Edit ${SLACK}`])
 })
+
+test('a decision taken while the check was failing is dropped once the check answers, so the edit is judged', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.branchThrows = 2
+  await edit($ as never, w, SLACK)
+  await edit($ as never, w, SLACK, {}, 'c2')
+  await decide($ as never, { call: 'c2', decision: 'proceed', reason: REASON })
+  expect(refusal(await edit($ as never, w, SLACK, {}, 'c3'))).toContain('The area check held this Edit')
+  // The check fails again later: the earlier decision does not let that edit through.
+  w.ctl.branchThrows = true
+  expect(refusal(await edit($ as never, w, SLACK, {}, 'c4'))).toContain('so it is held: nothing was decided about it')
+  expect(w.passed).toEqual([])
+  expect(unjudgedIn(w)).toEqual([])
+})
+
+test('a subagent\'s edit that could not be judged is held for it, counted for it and decided by it alone', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.branchThrows = true
+  await edit($ as never, w, SLACK, { agentId: 'a1' })
+  // The main session's failure on the same file is its own first one.
+  expect(refusal(await edit($ as never, w, SLACK, {}, 'm1'))).toContain('so it is held: nothing was decided about it')
+  expect(refusal(await edit($ as never, w, SLACK, { agentId: 'a1' }, 'c2'))).toContain('a second time')
+  expect(refusal(await decide($ as never, { call: 'c2', decision: 'proceed', reason: REASON }))).toContain('No edit of yours is held under c2')
+  await decide($ as never, { call: 'c2', decision: 'proceed', reason: REASON }, { agentId: 'a1' })
+  expect((await edit($ as never, w, SLACK, { agentId: 'a1' }, 'c3')).result).toBe('done')
+  expect(unjudgedIn(w)).toEqual([expect.objectContaining({ agent: 'a1', path: SLACK, decision: 'proceed' })])
+  expect(w.passed.length).toBe(1)
+})
+
+test('a failure long after the last one is a first failure again', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.branchThrows = true
+  await edit($ as never, w, SLACK)
+  await w.clock.advance(RETRY_WINDOW_MS)
+  expect(refusal(await edit($ as never, w, SLACK, {}, 'c2'))).toContain('so it is held: nothing was decided about it')
+})
+
+test('a checkout whose branch git failed to read holds the edit', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.branchSays = { root: APP, main: APP, unreadable: 'git could not read the branch: aborted: still running after 3000ms' }
+  expect(refusal(await edit($ as never, w, SLACK))).toContain('The area check could not judge this Edit to src/lib/slack.ts (git could not read the branch: aborted: still running after 3000ms), so it is held')
+  expect(refusal(await bash($ as never, w, 'echo hi > "$OUT/big.ts"'))).toContain('The area check could not judge this Bash command (git could not read the branch: aborted: still running after 3000ms), so it is held')
+  expect(w.passed).toEqual([])
+})
+
+test('a command held because the file it writes could not be judged is said as that, and never as the shell reader failing', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.branchThrows = true
+  w.ctl.branchError = SILENT
+  expect(refusal(await bash($ as never, w, "sed -i '' 's/a/b/' src/lib/slack.ts"))).toContain(`The area check could not judge this Bash command (${SILENT}), so it is held`)
+  expect(w.logs.filter(l => l.includes('area check'))).toEqual([`The area check could not judge a shell command (${SILENT}), so it held the command; the error is kept in ~/.claude-area-check/errors.jsonl.`])
+})
+
+const FIND_SED = "find src -name '*.ts' -exec sed -i '' 's/a/b/' {} +"
+
+test('a command reaching a folder whose files could not be listed twice in a row is offered the decision, and decided, goes through once', KIT, async ($, on) => {
+  const w = world($, on)
+  // The folder itself passes by rule (it is no source file); listing what is under it is what fails.
+  w.ctl.branchSays = { root: APP, main: null, unreadable: 'git could not list its worktrees: aborted' }
+  expect(refusal(await bash($ as never, w, FIND_SED))).toContain('so it is held: nothing was decided about it')
+  expect(refusal(await bash($ as never, w, FIND_SED, {}, 'f2'))).toContain('The area check could not judge this Bash command a second time')
+  expect((await decide($ as never, { call: 'f2', decision: 'proceed', reason: REASON })).result).toBe('Recorded: this Bash command goes ahead once without being judged. Send it again, unchanged.')
+  expect((await bash($ as never, w, FIND_SED, {}, 'f3')).result).toBe('done')
+  expect(w.passed).toEqual([`Bash ${FIND_SED}`])
+  expect(unjudgedIn(w)).toEqual([expect.objectContaining({ kind: 'unjudged', decision: 'proceed', reason: REASON, times: 2 })])
+})
+
+test('a file under a folder that is judged after all drops the decision taken while it could not be', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.existsFails.push(`${APP}/src/big.ts`, SLACK, `${APP}/src/pay/stripe.ts`)
+  await bash($ as never, w, SRC_SCRIPT)
+  expect(refusal(await bash($ as never, w, SRC_SCRIPT, {}, 'g2'))).toContain('a second time')
+  await decide($ as never, { call: 'g2', decision: 'proceed', reason: REASON })
+  // The looks answer now: the folder's files are judged, and held for what the facts say.
+  w.ctl.existsFails.splice(0)
+  expect(refusal(await bash($ as never, w, SRC_SCRIPT, {}, 'g3'))).toContain('The area check held')
+  // The looks fail again: the decision taken earlier lets nothing through.
+  w.ctl.existsFails.push(`${APP}/src/big.ts`, SLACK, `${APP}/src/pay/stripe.ts`)
+  expect(refusal(await bash($ as never, w, SRC_SCRIPT, {}, 'g4'))).toContain('could not judge')
+  expect(w.passed).toEqual([])
+  expect(unjudgedIn(w)).toEqual([])
+})
+
+test('in a checkout whose branch git failed to read, a file that is neither source nor test passes by rule, as it does anywhere', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.branchSays = { root: APP, main: APP, unreadable: 'git could not read the branch: aborted: still running after 3000ms' }
+  expect((await edit($ as never, w, `${APP}/docs/x.md`)).result).toBe('done')
+  expect(w.records(ERRORS)).toEqual([])
+  expect(unjudgedIn(w)).toEqual([])
+})
+
+test('a detached head is a state of the checkout, not a failure: the edit passes, said in the log', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.branchSays = { root: APP, main: APP, unreadable: 'a detached head names no branch', isDetached: true }
+  expect((await edit($ as never, w, SLACK)).result).toBe('done')
+  expect(unjudgedIn(w)).toEqual([expect.objectContaining({ path: 'src/lib/slack.ts', why: 'a detached head names no branch' })])
+  expect(w.records(ERRORS)).toEqual([])
+})
+
+// The mod's own store refusing its reads and writes while `down()` says so: every key of it, or the
+// list of calls not judged alone.
+const storeDown = (on: Parameters<typeof world>[1], down: () => boolean, key?: string) => {
+  const refused = (e: unknown) => down() && (e as { plugin?: string }).plugin === 'area-check' && (key === undefined || (e as { key?: string }).key === key)
+  on('state.get', async ($, e, next) => (refused(e) ? ({ deny: 'state store unavailable' } as never) : next(e)))
+  on('state.set', async ($, e, next) => (refused(e) ? ({ deny: 'state store unavailable' } as never) : next(e)))
+}
+
+test('with its store down, a call the check could not judge still reaches the decision: held, held again with the decision offered, then let through once on a reason, on record', KIT, async ($, on) => {
+  const w = world($, on)
+  storeDown(on, () => true)
+  expect(refusal(await edit($ as never, w, SLACK))).toContain('so it is held: nothing was decided about it. Send it again, unchanged')
+  const second = refusal(await edit($ as never, w, SLACK, {}, 'c2'))
+  expect(second).toContain('The area check could not judge this Edit to src/lib/slack.ts a second time')
+  expect(second).toContain('mcp__area-check__decide with {"call": "c2", "decision": "proceed", "reason": "<why this change adds no structural problem to the file>"}')
+  expect(w.passed).toEqual([])
+  expect(refusal(await decide($ as never, { call: 'c2', decision: 'proceed', reason: 'n/a' }))).toContain('is a placeholder')
+  expect((await decide($ as never, { call: 'c2', decision: 'proceed', reason: REASON })).result).toBe('Recorded: this Edit to src/lib/slack.ts goes ahead once without being judged. Send it again, unchanged.')
+  expect((await edit($ as never, w, SLACK, {}, 'c3')).result).toBe('done')
+  expect(w.passed).toEqual([`Edit ${SLACK}`])
+  expect(unjudgedIn(w)).toEqual([expect.objectContaining({ kind: 'unjudged', path: SLACK, decision: 'proceed', reason: REASON, times: 2 })])
+  // The pass is spent: the next failure is held as a first one.
+  expect(refusal(await edit($ as never, w, SLACK, {}, 'c4'))).toContain('so it is held: nothing was decided about it')
+  expect(w.passed).toEqual([`Edit ${SLACK}`])
+})
+
+test('a count kept while the store was down carries over once the store answers again', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.branchThrows = true
+  let down = true
+  storeDown(on, () => down)
+  expect(refusal(await edit($ as never, w, SLACK))).toContain('so it is held: nothing was decided about it')
+  down = false
+  expect(refusal(await edit($ as never, w, SLACK, {}, 'c2'))).toContain('a second time')
+  expect(w.passed).toEqual([])
+})
+
+test('a decision taken while the list could not be kept is dropped once the check answers, as one in the store is', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.branchThrows = 2
+  storeDown(on, () => true, 'unjudged')
+  await edit($ as never, w, SLACK)
+  expect(refusal(await edit($ as never, w, SLACK, {}, 'c2'))).toContain('a second time')
+  await decide($ as never, { call: 'c2', decision: 'proceed', reason: REASON })
+  expect(refusal(await edit($ as never, w, SLACK, {}, 'c3'))).toContain('The area check held this Edit')
+  w.ctl.branchThrows = true
+  expect(refusal(await edit($ as never, w, SLACK, {}, 'c4'))).toContain('so it is held: nothing was decided about it')
+  expect(w.passed).toEqual([])
+  expect(unjudgedIn(w)).toEqual([])
+})
+
+// The count behind "no edit passes unjudged" (#4469): the ways this world can make the check fail
+// while it judges, each sent as the call it fails. A way added to the world is added here.
+const SRC_SCRIPT = 'python3 rewrite.py src/'
+const FAULTS: [string, (w: ReturnType<typeof world>) => void, 'edit' | string][] = [
+  ['mod-kit\'s branch reader left unanswered, for an edit', w => { w.ctl.branchThrows = true; w.ctl.branchError = SILENT }, 'edit'],
+  ['mod-kit\'s branch reader left unanswered, for a command naming the file', w => { w.ctl.branchThrows = true; w.ctl.branchError = SILENT }, "sed -i '' 's/a/b/' src/lib/slack.ts"],
+  ['mod-kit\'s branch reader left unanswered, for a command whose file cannot be named', w => { w.ctl.branchThrows = true; w.ctl.branchError = SILENT }, 'echo hi > "$OUT/big.ts"'],
+  ['mod-kit\'s branch reader left unanswered, for a command reaching a folder', w => { w.ctl.branchThrows = true; w.ctl.branchError = SILENT }, "find src -name '*.ts' -exec sed -i '' 's/a/b/' {} +"],
+  ['mod-kit\'s shell reader left unanswered', w => { w.ctl.writesThrows = true }, "sed -i '' 's/a/b/' src/lib/slack.ts"],
+  ['a branch git failed to read, for an edit', w => { w.ctl.branchSays = { root: APP, main: APP, unreadable: 'git could not list its worktrees: aborted' } }, 'edit'],
+  ['a branch git failed to read, for a command reaching a folder', w => { w.ctl.branchSays = { root: APP, main: null, unreadable: 'git could not list its worktrees: aborted' } }, "find src -name '*.ts' -exec sed -i '' 's/a/b/' {} +"],
+  ['the look for the edited file refused', w => { w.ctl.existsFails.push(SLACK) }, 'edit'],
+  ['the look for every file under a folder refused', w => { w.ctl.existsFails.push(`${APP}/src/big.ts`, SLACK) }, SRC_SCRIPT],
+  ['the session\'s folder unreadable', w => { w.ctl.cwdThrows = true }, "sed -i '' 's/a/b/' src/lib/slack.ts"],
+]
+for (const [name, plant, send] of FAULTS) {
+  test(`a check that fails holds the call: ${name}`, KIT, async ($, on) => {
+    const w = world($, on)
+    plant(w)
+    const r = send === 'edit' ? await edit($ as never, w, SLACK) : await bash($ as never, w, send)
+    expect(w.passed).toEqual([])
+    expect(refusal(r)).toContain('could not')
+  })
+}
 
 test('a log that cannot be written is an error of its own, kept in the error file, and the hold still stands', KIT, async ($, on) => {
   const w = world($, on)
@@ -793,8 +1012,8 @@ test('a program the write reader does not know, or one that only reads, costs no
   for (const [i, c] of commands.entries()) expect({ c, result: (await bash($ as never, w, c, {}, `w${i}`)).result }).toEqual({ c, result: 'done' })
   expect(w.judged().length).toBe(0)
   expect(w.records(ERRORS)).toEqual([])
-  // Control: a write of the same file is still looked up, so the failed look is said.
-  expect((await bash($ as never, w, 'truncate -s 0 src/big.ts', {}, 'w99')).result).toBe('done')
+  // Control: a write of the same file is still looked up, so the failed look is said and holds it (#4469).
+  expect(refusal(await bash($ as never, w, 'truncate -s 0 src/big.ts', {}, 'w99'))).toContain('The area check could not judge this Bash command (git could not be asked)')
   expect(w.records(ERRORS).length).toBe(1)
 })
 
@@ -1119,7 +1338,7 @@ test('a script handed a folder holding held files is held once, naming each, and
   ])
 })
 
-test('a file under a folder whose judging throws is passed and kept in the error file, and the rest are still held once (#2920)', KIT, async ($, on) => {
+test('a file under a folder whose judging throws is kept in the error file, the rest are still held once (#2920), and the command is then held for the file not judged (#4469)', KIT, async ($, on) => {
   const w = world($, on)
   w.ctl.existsFails.push(`${APP}/src/big.ts`)
   const why = refusal(await bash($ as never, w, SCRIPT_SRC))
@@ -1127,13 +1346,19 @@ test('a file under a folder whose judging throws is passed and kept in the error
   expect(why).not.toContain('also holds')
   expect(w.records(ERRORS)[0]).toMatchObject({ kind: 'error', session: 's1', path: `${APP}/src/big.ts` })
   await decide($ as never, { call: 'b1', decision: 'proceed', reason: REASON })
-  expect((await bash($ as never, w, SCRIPT_SRC, {}, 'b2')).result).toBe('done')
+  // The held file is decided; the one whose judging throws still is not judged, so the command waits.
+  expect(refusal(await bash($ as never, w, SCRIPT_SRC, {}, 'b2'))).toContain('The area check could not judge this Bash command (')
+  expect(refusal(await bash($ as never, w, SCRIPT_SRC, {}, 'b3'))).toContain('a second time')
+  await decide($ as never, { call: 'b3', decision: 'proceed', reason: REASON })
+  expect((await bash($ as never, w, SCRIPT_SRC, {}, 'b4')).result).toBe('done')
+  expect(w.passed.length).toBe(1)
 })
 
-test('a folder every one of whose files throws while judged holds nothing, each kept in the error file (#2920)', KIT, async ($, on) => {
+test('a folder every one of whose files throws while judged holds the command, each kept in the error file (#2920, #4469)', KIT, async ($, on) => {
   const w = world($, on)
   w.ctl.existsFails.push(`${APP}/src/big.ts`, `${APP}/src/lib/slack.ts`)
-  expect((await bash($ as never, w, SCRIPT_SRC)).result).toBe('done')
+  expect(refusal(await bash($ as never, w, SCRIPT_SRC))).toContain('The area check could not judge this Bash command (')
+  expect(w.passed).toEqual([])
   expect(w.records(ERRORS).map(x => x.path)).toEqual([`${APP}/src/big.ts`, `${APP}/src/lib/slack.ts`])
 })
 
@@ -1625,12 +1850,21 @@ test("a subagent's shell write is held for itself, where its loop is known", KIT
   expect(w.judged()[0]).toMatchObject({ agent: 'a1', decision: 'held', path: 'src/lib/slack.ts' })
 })
 
-test('a reader that fails lets the command through, kept in the error file and said once', KIT, async ($, on) => {
+test('a reader that fails holds the command, kept in the error file and said once; failing again, the command can be decided, and another command counts for itself (#4469)', KIT, async ($, on) => {
   const w = world($, on)
   w.ctl.writesThrows = true
-  expect((await bash($ as never, w, SED)).result).toBe('done')
+  expect(refusal(await bash($ as never, w, SED))).toBe('The area check could not judge this Bash command (the command could not be read), so it is held: nothing was decided about it. Send it again, unchanged, and the check judges it then.')
+  expect(w.passed).toEqual([])
   expect(w.records(ERRORS)[0]).toMatchObject({ kind: 'error', session: 's1', error: 'the command could not be read' })
-  expect(w.logs.filter(l => l.includes('area check'))).toEqual(["The area check could not read what a shell command writes (the command could not be read), so it went ahead unchecked; the error is kept in ~/.claude-area-check/errors.jsonl."])
+  expect(w.logs.filter(l => l.includes('area check'))).toEqual(["The area check could not read what a shell command writes (the command could not be read), so it held the command; the error is kept in ~/.claude-area-check/errors.jsonl."])
+  expect(refusal(await bash($ as never, w, 'npm test', {}, 'n1'))).toContain('so it is held: nothing was decided about it')
+  expect(refusal(await bash($ as never, w, SED, {}, 'b2'))).toContain('The area check could not judge this Bash command a second time')
+  expect((await decide($ as never, { call: 'b2', decision: 'proceed', reason: REASON })).result).toBe('Recorded: this Bash command goes ahead once without being judged. Send it again, unchanged.')
+  expect((await bash($ as never, w, SED, {}, 'b3')).result).toBe('done')
+  expect(w.passed).toEqual([`Bash ${SED}`])
+  // The command is on record by its hash, never its words, which can carry a secret.
+  expect(unjudgedIn(w)).toEqual([expect.objectContaining({ kind: 'unjudged', path: '/w/app', why: 'the command could not be read', decision: 'proceed', reason: REASON, commandKey: expect.stringMatching(/^shell:[0-9a-f]{64}$/) })])
+  expect(JSON.stringify(unjudgedIn(w))).not.toContain(SED)
 })
 
 // #2636: the end of turn review's clear line names the project folder only as the project whose spool
