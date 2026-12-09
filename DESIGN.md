@@ -929,6 +929,18 @@ enforces. Choices made, each reversible:
   list of the numbers that existed on 2026-11-19 (`hooks/lib/lessons-before-check-lines.txt`),
   not from a date or a number threshold: the two Macs mint from separate bands, so a higher number
   is not a newer lesson, and an entry's dates are its evidence, not when it was written.
+  Reversed in part by #3744, which Dan accepted on 2026-11-26: the most cited older entries are
+  asked as well. On 2026-11-26 none of the 20 lessons the PR review cites most carried a line, and
+  10 of 905 entries carried either, so the lessons sessions lean on hardest were the ones nobody had
+  asked about. The monthly re-rank now lists the five lessons PR reviews cite most whose entry
+  carries neither line, each with its review count, read from the same counts its rank reads, and
+  says the next step: ask whether a lint or a test can catch it, and bring the answer to Dan in the
+  lesson picker. The frozen list still exempts every other older entry from the warning, and is
+  unchanged. Five, not 10 or 20, was the smaller answer to the issue's open question, so the month
+  adds one short picker; `--uncovered` changes it. Whether an entry carries a line is claude-sync's
+  own reading (`lesson_check_records`), run from its text by the re-rank, never a second copy of the
+  pattern. A malformed line is named on its own and counted neither way, and a list that cannot be
+  made (a lessons file or a review ledger that could not be read) says so, while the moves stand.
 - A named check missing on disk is a warning, not a publish fault. A hook deleted in one pull
   request would otherwise hold the whole lessons file back from both Macs over a line nobody in
   that change touched.
@@ -2068,6 +2080,55 @@ straight to main, which is how `claude-sync` published (46 of the 348 commits on
 weeks to 2026-12-05), so who is on its bypass list decides what it stops, and applying it is
 Dan's decision. Once it was applied, with only the admin role on the list, `claude-sync` sends
 through a sync pull request instead ("Sending through a self merging pull request", #4675).
+
+Who made a merge call (#4610). Asking the gates from the guard put the call a repository's own
+merge tool makes in front of `block-red-merge.sh`'s rule that such a repository merges only
+through that tool, in the same words as a typed merge, so the rule refused the tool it names and
+the repository could not merge. Measured on 2026-12-07 in a fixture repository carrying each
+declared tool, with every gate the guard asks, that rule was the only refusal: each other gate
+allowed the tool's call, as `test-merge-tool-caller.sh` now holds every gate to. The rule needs to
+know who is calling, and there were two ways to tell it. A marker
+(the tool exporting a word, or the guard setting one for the gates) is something any program or
+session can set, which is the reason the guard already hands the gates no override word. So the
+gate reads the processes the call came through: `ps -A -ww -o pid=,ppid=,command=`, once, by its
+full path, walked up from the gate itself. `-ww` is what keeps a long command line whole, where
+`ps` would otherwise cut it at the width of the screen. The guard is not asked to do the reading and pass the answer
+on, because the answer would then be a word in the gate's environment again; each gate that needs
+it asks `mc_tool_caller` from its own process, under the guard or as a hook.
+
+A command line is not taken at its word either, because it is only what a process was handed.
+The first version read the table's line alone, and its review found one typed command that wears
+the tool's line with no file written: bash's `exec -a` sets a first word that is itself
+`bash .github/scripts/merge-pr.sh`, over a process running anything. Measured on 2026-12-07 on
+macOS, through the real guard, that call, `find` started under the name `bash`, another script
+beside a folder named so its words reach the tool through a link, and a `BASH_ENV` file that makes
+the call before the tool is read were all let through. So a process counts as the tool only when
+four things hold, the last three read from the system (`lsof` by its full path, or `/proc`) and
+not from the process. Its first word, read by itself (`ps -o comm=`, which on macOS is that word
+with its spaces), names an interpreter and no option follows it, since some options make the
+file a mere word of another command (`bash -c`). Every way of reading the words after it as a
+path that exists is the repository's own tool file, the same file and not one of the same name:
+the table writes words with nothing around them, so where two readings exist the process does
+not count. The program the process is, is an interpreter. And a shell holds the file open: bash,
+sh, zsh and dash were each measured holding their script open through its last line and inside a
+function called there, and bash has not opened it while `BASH_ENV` runs. Python reads its script
+whole and closes it before the first line runs, so nothing of that kind exists to read for a
+Python tool. Then the file must be the blob the commit at HEAD holds. HEAD, not the default
+branch, so a pull request that changes the tool can be merged by the tool it carries, as
+committed.
+
+What is left is written in the header of `lib/merge-caller.sh`, and none of it could be closed
+from outside the process: a relative path is read against where the process is now, not where it
+started; an interpreter's environment and start files can run other commands under the tool's
+real command line (for a shell the start file must now open the tool's file as well); the other
+files a tool loads are not compared with the commit, and a Python tool finds a module in its own
+folder first; PATH decides which `gh` the tool's own words reach; a process other than a shell
+can write over the memory its command line is listed from; the file is compared when the gate
+runs, not when the process read it; and a program is an interpreter by its file's name alone, so a
+copy of another program saved as `python3` passes that check and skips the open file check that
+follows it. The rule it lifts chooses the route and nothing else, so what
+such a construction gains is a merge that is still green, level with its base and pinned to the
+commit that was judged, made without the tool's own waiting and its check afterwards.
 
 A merge the call's words do not name (#4360). The issue's own routes (a Makefile, a Python file, a
 package script) were closed by the guard, wherever gh is found by name. What was left through gh

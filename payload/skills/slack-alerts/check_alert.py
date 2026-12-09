@@ -21,8 +21,8 @@ its length, and that there is one closed block, are. What no script can
 judge (whether the first line is true, whether the link opens the failed thing) stays with the
 skill and with whoever reviews the wording.
 
-A message may carry several links, each on a closing line of its own or on the list line of the
-thing it opens. Of several links the checker checks only that their targets differ: whether each
+A message may carry one link or several, each on a closing line of its own or on the list line of
+the thing it opens; a listed thing with no page of its own stays unlinked. Of several links the checker checks only that their targets differ: whether each
 is a page the reader must visit to act, and not a reference, is the writer's to judge.
 """
 import argparse
@@ -282,6 +282,7 @@ def check(text, kind, urgent=False, apps=(), *, record=None, alert=None):
 
     every_link = ANY_LINK.findall(outside)
     every_line = [line.strip() for line in text.split("\n") if line.strip()]
+    listed = [line for line in items if ANY_LINK.search(line)]
 
     def closing_links(closing, not_last):
         """The links on lines of their own end the message, and each is labelled with a verb and the
@@ -296,17 +297,17 @@ def check(text, kind, urgent=False, apps=(), *, record=None, alert=None):
                 return
 
     if len(every_link) <= 1:
-        # One link is judged exactly as it was before several were allowed.
-        if kind in LINK_REQUIRED and not links:
-            fail("link-missing", f"a {kind} ends with one labelled link to the thing itself")
-        if every_link and not links:
-            fail("link-count", "a link inside a sentence; one link stands alone on the last line")
+        # One link stands alone on the last line, or on the list line of the thing it opens, as
+        # each of several links may.
+        if kind in LINK_REQUIRED and not links and not listed:
+            fail("link-missing", f"a {kind} ends with one labelled link to the thing itself, or links a listed thing to its own page")
+        if every_link and not links and not listed:
+            fail("link-count", "a link inside a sentence; one link stands alone on the last line or on the list line of the thing it opens")
         closing_links(links[-1:], "the link is not the last line")
     else:
         # Dan, 18 Nov 2026 (#3226): "Multiple links are fine if they genuinely link to different
         # pages and I have to go to each of them to fix the problem." Only the first half can be
         # measured: each target differs. The second half is the writer's.
-        listed = [line for line in items if ANY_LINK.search(line)]
         placed = len(links) + len(listed)
         if kind in LINK_REQUIRED and not placed:
             fail("link-missing", f"a {kind} ends with a labelled link to the thing itself, or links each listed thing to its own page")
