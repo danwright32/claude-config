@@ -604,7 +604,7 @@ lists the security default in it. Set `SYNC_MANAGED_SETTINGS` to check another p
 
 ## Automatic sync
 
-`install-autosync` sets up six launchd agents (and retires older ones), and installs
+`install-autosync` sets up nine launchd agents (and retires older ones), and installs
 the `claudesync` shell alias:
 
 - **`com.claudesync.watch`** — an fswatch process that runs a two-way `sync` on
@@ -636,6 +636,78 @@ the `claudesync` shell alias:
   a `failed` file beside it only when a read failed, and a `last-run` record that `stuck` reads for a
   failed or missed run. The morning sleep report reads those files and asks GitHub nothing. One run
   over 16 repositories took 67 s on 2026-12-07, with the Mac's load average near 70.
+- **`com.claudesync.old-prs`**, at 9:00 each day, runs `claude-sync old-prs`: the count of open pull
+  requests left by sessions that ended (claude-config#4691), described under "Pull requests a
+  session left open" below.
+
+### Pull requests a session left open (#4691)
+
+A pull request is looked after only while the session that opened it is alive. On 2026-12-08 this
+repository had 53 of Dan's open pull requests more than 2 days old, Overture 5 and Intonation 1,
+because nothing looked at one once its session ended. Three parts close that, one reader under all
+of them: `skills/next-issue/old-pull-requests.py`.
+
+- **Before a session ends.** The Stop hook `hooks/session-open-prs.sh` (its reading in
+  `hooks/lib/session-open-prs.py`) reads from the transcript the pull requests the session itself
+  opened: a `gh pr create` call of its own whose result is that pull request's link. A pr-link
+  record is no such proof, since one is written when a session only views a pull request. The call
+  is found after any variables set for it, `GH_TOKEN=$(gh auth token -u name) gh pr create`
+  included, and after `env` or `rtk`. It asks the sorter which are still open and Dan's, and blocks
+  the stop once per pull request with the sorter's answer. One with no conflict and no failed check
+  is merged through `check <n> --own --repo <owner>/<name> && merge-when-ready.sh <n> --repo
+  <owner>/<name>`: the watcher waits for its checks to be green, and both commands name the
+  repository, so the pull request checked is the one merged whatever folder the session is in. One
+  that is not ready (a draft, a conflict, a check that did not pass) is said with what keeps it,
+  for the session to put right or ask Dan about. One whose issues are all closed is put to Dan.
+  Nothing is closed without his answer. One already put to Dan with
+  `mcp__scope-modes__leave_pr_open` is not told. A turn end
+  with nothing left to tell reads the turn's own lines and asks GitHub nothing (0.07 s, three
+  readings, on a 138 MB transcript, measured 2026-12-08). Otherwise each gh call is held to 5 seconds and the whole
+  reading to 12, and a pull request that could not be read is said in one line at every turn end
+  until it can.
+- **Picked up later.** `/next-issue` runs `old-pull-requests.py list` before it ranks issues. Each
+  pull request of Dan's older than 2 days is sorted into **merge** (it is not a draft, has no
+  conflict with its base, and every check on it is green), **ask** (anything short of that: a
+  draft, a conflict, a check that did not pass or has not finished, no check reported at all, a
+  review asked for or missing, a description that holds it for Dan's sign off, or something that
+  could not be read) or **ask about closing** (every issue it closes is closed). What a pull
+  request changes is not judged: Dan's rule, 2026-12-08, is "if it's ready to merge and all checks
+  are green, it can merge". The issues are those named by a closing keyword or by its
+  branch, as the one shared reader of a branch reads them, each confirmed an issue, since GitHub answers a pull request's number as
+  readily. Nothing in the helper closes or merges. `check <n> && merge-when-ready.sh <n>` merges
+  only a merge bucket one, and the watcher's own merge gates judge that merge as they do any other.
+  `check` reads the folder's repository, or the one `--repo` names; `list` and `offer` refuse a
+  `--repo` rather than answer for the folder under another name. Every other row is a question to
+  Dan, one pull request in each picker after the issue question, chosen by `old-pull-requests.py
+  offer` as the one offered longest ago, so the issues always have their question and no pull
+  request holds the slot. A pull request is closed only on his pick of `Close it unmerged`.
+  Measured on this repository on 2026-12-08: 51 old, 7 in merge, 44 in ask (26 for a description
+  that waits on his sign off, 9 for a check that did not pass, 8 for a conflict, 1 draft), 0 to
+  ask about closing.
+- **The list is kept.** Sorting reads each pull request's issues, and reads once more any pull
+  request GitHub had not yet said conflicts or not (13 of 52 in one listing, none after the second
+  reading): 59 seconds for those 51 in one reading on 2026-12-08. Under the rule before, which also read each
+  one's changes, it was 42 seconds in one reading and 91 in another. So each repository's sorted
+  list is kept in `state/old-prs/lists/`, written by the daily count and by any `list` that finds
+  none younger
+  than 36 hours, and said again with its age (0.3 to 0.5 s, three readings). A kept row can be out
+  of date, so `check` and `offer` read the pull request from GitHub again before anything is
+  merged or asked, and drop a row that no longer holds.
+- **Counted every day.** `claude-sync old-prs` reads this Mac's own project list (its block of the
+  Projects section, or its `projects.local.txt` where the block keeps them there, so the work
+  MacBook counts its work repositories and nothing about them reaches this public repository), takes
+  each project's GitHub repository from its origin, and runs `old-pull-requests.py count`, which
+  reads a repository the active account cannot see with each other signed in account's token. It
+  writes `state/old-prs/list.tsv`, a `failed` file only when something could not be read, a
+  `last-run` record, and `alert.txt`, in the Slack alert standard, only when a pull request is old
+  or a repository could not be read. A clean day says nothing. Otherwise a desktop notification
+  shows the alert's first line when it changes, and `stuck` says each repository with any in every
+  session on this Mac until none is left. A run missed for two days, or never run since install, is
+  said by `stuck` as `old-prs-overdue`.
+
+Not done here: the alert is not posted to Slack. This repository has no Slack route of its own and
+the drafts only gate refuses code that posts, so the alert reaches Dan the way every other
+claude-sync job's does.
 
 ### The process counter (#4036)
 
@@ -1662,6 +1734,22 @@ only when it ranks more than 5 places below the seats (`--band`), so two lessons
 same counts do not trade places every month. The page gives the core's size after the moves against
 the cap `core-set` enforces (`SYNC_CORE_CAP`, 20,000), and the exact command to apply it, with
 `SYNC_CORE_OVER_CAP=1` in it when the result is over, which is Dan's call as before.
+
+**The most cited lessons no check holds** (claude-config#3744). Below the moves, the page lists the
+five lessons PR reviews cite most whose entry carries neither a `CHECK:` nor a `NO CHECK:` line,
+each with its review count (both Macs' review column, over the counts' window), and the output
+carries the same as `UNCOVERED Lnnn` lines and a `NEXT:` line. For each one, the session Dan tells
+asks whether a lint or a test can catch it and brings the answer to him in the lesson picker: a
+`CHECK:` line with an issue in the project that needs the lint, or `NO CHECK:` with the reason. An
+entry changes only through that picker; the re-rank writes nothing into `LESSONS.md`. Whether an
+entry carries a line is claude-sync's own reading (`lesson_check_records` and the
+`lesson_entries_render` it calls), which the re-rank takes from claude-sync's text by each
+function's exact definition line and runs, so a renamed or re-signed function stops the list with
+a message rather than being run on a guess. A malformed line is named as `CHECK LINE MALFORMED` and
+counted neither way. When the list cannot be made (the lessons file unreadable, claude-sync without
+the reading, a Mac whose counts say its review ledger was absent or unreadable) the output says
+`UNCOVERED NOT LISTED` with why, the page says the same, and the moves still stand. `--uncovered N`
+changes the length; the job passes `--lessons payload/LESSONS.md`.
 
 **How the counts travel.** Each Mac counts its own transcripts (`tools/lesson-citations.py`, whose
 header now carries `AT`, the UTC instant counted) and records them with
@@ -17198,6 +17286,70 @@ is still inside the check (`CATCH_OWED` in `tools/lib/ts_source.py`) and holds n
 on it, so a new exemption is a change to that suite for Dan to sign off. The whole
 rule, with what a hook that never yields does to its mod and to the mods beside it, is standing
 rule 7 in `docs/mods-design.md`.
+
+## The team's copy of the bigger-is-better skill (#4692)
+
+A trimmed copy of `skills/bigger-is-better/SKILL.md` is shared with teammates as the
+`bigger-is-better` plugin of the shared plugin repository, a private repository of the team's
+plugins. It holds the skill's thinking (classify the job, when the picker cannot come first, find
+the ceiling, write the two versions, a better idea found mid-build) and none of the guard, which
+stays on Dan's Macs. Dan picked the version that publishes itself (claude-config#4692).
+
+- **One source.** The skill marks the parts it shares between `<!-- shared:begin -->` and
+  `<!-- shared:end -->` lines. Those parts call Dan "the user" (a line under the first one says the
+  user is Dan), and every guard step sits under a `### With the guard` heading outside them. A
+  `<!-- shared:insert NAME -->` line puts `tools/shared-skill/bigger-is-better/NAME` in the copy at
+  that point: the plain picker section and its worked example, which only the copy carries, live
+  there rather than in the skill, so Dan's sessions never read an instruction to write the picker
+  themselves.
+- **The build refuses** a copy that names a tool, step or offer field of the guard, a part of Dan's
+  own setup (`feature-discovery`, `/plan-lite`, `/plan-council`, a milestone), an issue number, a
+  project from the personal MacBook's list in `CLAUDE.md`, or Dan (or he, him, his) anywhere but the
+  quote under the title. `python3 tools/shared-skill/publish.py build --from-tree --out <folder>`
+  writes the copy from this checkout to look at.
+- **The version** is `1.N.0`, N the number of commits on main's first parent line that touched the
+  skill, `tools/shared-skill/bigger-is-better/` or the publisher, so both Macs compute the same
+  number for the same text. Teammates are offered a change only when the version goes up.
+- **Where it publishes.** This repository is public and the shared one is not, so nothing here names
+  it. The Mac that publishes keeps its owner/name as the one line of a `target` file beside the
+  record below, which the sync never carries. A Mac without that file
+  records a skip, says so once, and asks GitHub nothing.
+- **Publishing.** claude-sync runs `tools/shared-skill/publish.py publish` after every receive, outside
+  the lock, on the sync clone only (`~/claude-config-sync` with the user's own `~/.claude`, never
+  under a test suite run). It builds from `origin/main`, and when the inputs or the target changed
+  since its last run it asks GitHub whether this Mac's account can push, fetches its own working
+  copy of the shared repository (`~/.claude/state/shared-skill/shared-repo`), writes the skill and
+  the version into `plugin.json` and `marketplace.json`, runs `claude plugin validate` on the
+  marketplace and on the plugin, and commits and pushes. The commit carries the user's own git
+  identity, `user.name` and `user.email` as the config repository resolves them; with either unset
+  the run fails and its reason says which to set. It pushes nothing that validate refuses, nothing
+  over a newer published version, no other text under the version already published, and nothing
+  while its own file differs from main's copy. A push that lost a race is tried once more from a
+  fresh fetch. One publish runs at a time: two receives can start it together, so it holds a lock
+  on `publish.lock` beside the record. A run that finds the lock held waits its turn, then reads
+  main and the record afresh, so a newer main the holder never saw is still published. Past the
+  publisher's `LOCK_SECONDS` (`SHARED_SKILL_LOCK_SECONDS` overrides it) it gives up and records a failed run, "another publish held
+  the lock for N seconds", which the session start line shows and the next receive retries.
+- **A Mac with the file but no access** records a skip naming the account and says so once per
+  text in the sync's output. The question is `gh api repos/<owner/name> -q .permissions.push`. For
+  an account that is not a collaborator GitHub never answers `false`: the repository is private, so
+  it answers HTTP 404 ("Not Found") and gh exits 1. The publisher reads that 404 as the skip; any
+  other failure of the call is a failed run.
+- **The record** is `~/.claude/state/shared-skill/status`, `key<TAB>value` lines: the outcome (ok,
+  skipped, failed), the reason, the target, the inputs and their blob ids on main, the version and
+  when it last ran. A failed run is tried again on the next receive.
+- **The session start line.** `hooks/shared-skill-behind-notice.sh` reads that record and says when
+  a publish failed, with the reason and since when, or when the inputs changed on main more than an
+  hour ago (one sync cycle, with room) and no publish has run on them since. It is silent on a Mac
+  that skips, since only the publishing Mac can tell whether the copy is behind. A publishing Mac
+  that stops syncing altogether is therefore said nowhere by this line; `claude-sync status`
+  reports a sync that has stopped.
+- **Tests.** `tests/test-shared-skill-publish.sh` (every push goes to a throwaway bare repository
+  under invented names; the publisher refuses under a suite run unless a test remote is set) and
+  `tests/test-bigger-is-better-skill-kept.sh`, which holds that Dan's skill keeps every instruction
+  it had before the split: each unit of the frozen copy in `tests/fixtures/` stands word for word or
+  is listed, with the text that now carries it, in `tests/fixtures/bigger-is-better-skill-reworded.txt`.
+  Rewording a shared part therefore means adding its entry there.
 
 ## Sleep mode
 
