@@ -151,5 +151,5 @@ export const artifactShapes = (on: On, _tool: OffersTool) => {
     const r = await next(e)
     later($, { event: 'result', tool: ARTIFACT, action, ...resultOf(r) })
     return r
-  }).catch(($, e, next) => cutCall(GUARD, e, next, { mine: () => next.called || cutSaid($, 'tool.call', next.error), after: () => (cutSaid($, 'tool.call', next.error), next(e)) }))
+  }).catch(($, e, next) => cutCall(GUARD, e, next, { mine: () => next.called || cutSaid($, 'tool.call', next.error), after: replay => (cutSaid($, 'tool.call', next.error), replay(e)) }))
 }

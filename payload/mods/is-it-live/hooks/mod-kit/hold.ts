@@ -115,7 +115,7 @@ export type Cut = { readonly kind?: string; readonly message?: string } | undefi
 export type Caught = { readonly called: boolean; readonly error?: Cut }
 
 /** What a guard's catch does of its own, each part optional, none of it able to make the catch throw. */
-export type Own<A> = {
+export type Own<A, N = unknown> = {
   /** Tried first: the guard's own judgement of the failed call (a rerun starts through withinGrace). */
   readonly work?: () => A | Promise<A>
   /** The guard's own refusal, in its own words, where `work` is absent or failed. */
@@ -125,9 +125,10 @@ export type Own<A> = {
   /**
    * For a tool.call hook that judges the call's RESULT: what it answers when it was cut after the
    * call ran, in place of the bare replay (the result with a note that it went unjudged, say). Where
-   * this fails too, the replay stands.
+   * this fails too, the replay stands. It reads the result through the `next` it is handed, never
+   * the catch's own: that one answers every read with the single replay the catch makes.
    */
-  readonly after?: () => A | Promise<A>
+  readonly after?: (next: N) => A | Promise<A>
   /**
    * Whether the failed call is one this hook judges, for a hook that passes the rest straight on.
    * Where it is not, this catch answers nothing and the mod's next catch is asked. Where this throws,
@@ -202,14 +203,14 @@ type Deny = { deny: string }
 type Denied = { decision: 'deny'; reason: string }
 
 // One body for the three: `work`, then the refusal, then `last`, never a throw.
-const answer = <A, B>(own: Own<A>, refusal: () => B, last: A | B): Promise<A | B> => {
+const answer = <A, B>(own: Omit<Own<A>, 'after'>, refusal: () => B, last: A | B): Promise<A | B> => {
   const held = (): A | B | Promise<A | B> => (own.held ? own.held() : refusal())
   return neverThrows<A | B>(() => (own.work ? own.work() : held()), held, last)
 }
 
 // Whether the catch leaves the failed call to the mod's next catch: only where `mine` says, without
 // throwing, that the call is not this hook's.
-const handsOn = <A>(own: Own<A>): boolean => {
+const handsOn = <A>(own: Omit<Own<A>, 'after'>): boolean => {
   if (!own.mine) return false
   try {
     return own.mine() === false
@@ -220,27 +221,33 @@ const handsOn = <A>(own: Own<A>): boolean => {
 
 // A hook cut after it passed the call on: the refusal of a call Claude Code stopped with its worker,
 // else a result judging hook's own answer about the result, else the replay.
+//
+// The replay is read once. A second read repeats the work behind it and can settle differently, so
+// `after` is handed a `next` that answers every read with that one read. `after` runs first, since
+// it may read state that settling the replay changes, and the stopped check reads the same result.
 // A replay that rejects says nothing of how the call settled, so the hook's own answer stands where
 // it gives one, and the rejection goes on otherwise, as the bare replay's would.
-const replayed = async <E, N extends (e: E) => unknown, A>(mod: string, e: E, next: N & Caught, after: (() => A | Promise<A>) | undefined): Promise<A | Deny | Awaited<ReturnType<N>>> => {
-  let settled: Awaited<ReturnType<N>>
-  try {
-    settled = (await next(e)) as Awaited<ReturnType<N>>
-  } catch (lost) {
-    if (!after) throw lost
+const replayed = async <E, N extends ((e: E) => unknown) & Caught, A>(mod: string, e: E, next: N, after: ((next: N) => A | Promise<A>) | undefined): Promise<A | Deny | Awaited<ReturnType<N>>> => {
+  let read: Promise<Awaited<ReturnType<N>>> | undefined
+  const replay = (): Promise<Awaited<ReturnType<N>>> => (read ??= (async () => (await next(e)) as Awaited<ReturnType<N>>)())
+  const once = Object.assign((_e: E) => replay(), { called: next.called, error: next.error }) as unknown as N
+  let own: { answer: A } | undefined
+  if (after) {
     try {
-      return await after()
+      own = { answer: await after(once) }
     } catch {
-      throw lost
+      own = undefined
     }
   }
-  if (stoppedWithWorker(next.error, settled)) return { deny: stoppedRefusal(mod, next.error) }
-  if (!after) return settled
+  let settled: Awaited<ReturnType<N>>
   try {
-    return await after()
-  } catch {
-    return settled
+    settled = await replay()
+  } catch (lost) {
+    if (own) return own.answer
+    throw lost
   }
+  if (stoppedWithWorker(next.error, settled)) return { deny: stoppedRefusal(mod, next.error) }
+  return own ? own.answer : settled
 }
 
 /**
@@ -249,7 +256,7 @@ const replayed = async <E, N extends (e: E) => unknown, A>(mod: string, e: E, ne
  * false), but for a call Claude Code stopped with its hooks worker, which did not run and is refused
  * in words that say so (stoppedRefusal); one cut before it passed the call on refuses.
  */
-export const cutCall = <E, N extends ((e: E) => unknown) & Caught, A = Deny>(mod: string, e: E, next: N, own: Own<A> = {}): Promise<A | Deny | Awaited<ReturnType<N>>> | undefined =>
+export const cutCall = <E, N extends ((e: E) => unknown) & Caught, A = Deny>(mod: string, e: E, next: N, own: Own<A, N> = {}): Promise<A | Deny | Awaited<ReturnType<N>>> | undefined =>
   handsOn(own)
     ? undefined
     : next.called

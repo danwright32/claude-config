@@ -141,13 +141,26 @@ test("#3655: a guard's own judgement in its catch is tried first, then its own r
 
 test("#3655: a hook that judges the call's result says so when cut after the call ran, and the bare replay stands where that fails", async () => {
   const { next, asked } = caught<Call>({ result: 'ran' }, true, { kind: 'timeout' })
-  const noted = (n: Next<Call>) => cutCall<In, Next<Call>, Call>('the probe guard', BASH, n, { after: async () => ({ result: `${JSON.stringify(await n(BASH))} unjudged` }) })
+  const noted = (n: Next<Call>) => cutCall<In, Next<Call>, Call>('the probe guard', BASH, n, { after: async replay => ({ result: `${JSON.stringify(await replay(BASH))} unjudged` }) })
   expect(await noted(next)).toEqual({ result: '{"result":"ran"} unjudged' })
   expect(await cutCall<In, Next<Call>, Call>('the probe guard', BASH, next, { after: boom })).toEqual({ result: 'ran' })
-  // Each catch reads the replay once itself, for a call Claude Code stopped (#4044): the first before
-  // its `after` read it again, the second with nothing more to ask once its `after` failed.
-  expect(asked()).toBe(3)
-  // Cut before the call ran, the same hook refuses as any guard does.
+  expect(asked()).toBe(2)
+})
+
+test("#4044: a cut call's replay is read once, after the hook's own answer has begun, however often that answer reads it", async () => {
+  const { next, asked } = caught<Call>({ result: 'ran' }, true, { kind: 'timeout' })
+  const before: number[] = []
+  const after = async (replay: Next<Call>): Promise<Call> => {
+    before.push(asked())
+    const [a, b] = [await replay(BASH), await replay(BASH)]
+    return { result: `${JSON.stringify(a)} ${JSON.stringify(b)}` }
+  }
+  expect(await cutCall<In, Next<Call>, Call>('the probe guard', BASH, next, { after })).toEqual({ result: '{"result":"ran"} {"result":"ran"}' })
+  expect({ before, asked: asked() }).toEqual({ before: [0], asked: 1 })
+})
+
+test("#3655: a hook cut before the call ran refuses as any guard does, whatever it would say of the result", async () => {
+  const noted = (n: Next<Call>) => cutCall<In, Next<Call>, Call>('the probe guard', BASH, n, { after: async replay => ({ result: `${JSON.stringify(await replay(BASH))} unjudged` }) })
   expect(await noted(caught<Call>({ result: 'ran' }, false, { kind: 'timeout' }).next)).toEqual({ deny: TIMED_OUT })
 })
 
