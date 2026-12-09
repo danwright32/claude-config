@@ -14,7 +14,7 @@ every repository priced, work ones included, so it must not sit in a checkout or
 fetch lists each repository's merged pull requests in the window (one GraphQL search per stretch of
 at most a week, so no search reaches GitHub's 1,000 result cap), adds them to those already in the
 cache, records the span it read in fetched.json, and prices each wanted pull request through
-payload/hooks/lib/merge-ahead.sh price --keep, the one pricing rule the spending brake also uses,
+payload/hooks/lib/merge-ahead.sh price --keep, the one pricing rule the spending brake is to use,
 which leaves that pull request's runs and jobs in the cache. A whole price is kept and never read
 again. A price read while a job was still running is a floor, so it is kept apart and read again by
 the next fetch. fetch exits 3 when a pricing it wanted could not be read, after saying which. With
@@ -35,7 +35,8 @@ else, rather than reading as a window with no merges):
   - the same busy gaps from the helper's timings lines where one exists for that merge;
   - how often the squash commit's tree equals the merged head's tree (when it does, a tree built
     ahead on that head is the tree main gets);
-  - main runs that failed on a merge whose own head passed;
+  - main runs that failed on a merge whose own head passed, out of the pull requests whose runs
+    were read (only priced ones are);
   - the median runner queue of the merged heads' runs and the median and mean price in minutes,
     over whole prices only, with how many were left out as floors and how many wanted a price and
     have none;
@@ -280,9 +281,12 @@ def write_json(path, obj):
 def pr_detail(d, p):
     """The merged head's runs and jobs, main's runs, and the price, from the cache."""
     pd = os.path.join(d, "pr-%d" % p["number"])
-    runs = load_json(os.path.join(pd, "runs.json"), [])
-    out = {"head_runs": [], "main_runs": [], "minutes": None, "unsure": 0, "partial": False,
-           "queue": None, "created": None, "done": None, "head_green": False}
+    runs = load_json(os.path.join(pd, "runs.json"), None)
+    # Most pull requests are never priced, so their runs were never read: unknown, not empty.
+    runs_read = isinstance(runs, list)
+    runs = runs if runs_read else []
+    out = {"runs_read": runs_read, "head_runs": [], "main_runs": [], "minutes": None, "unsure": 0,
+           "partial": False, "queue": None, "created": None, "done": None, "head_green": False}
     for r in runs:
         if r.get("part") == "main":
             out["main_runs"].append(r)
@@ -399,11 +403,16 @@ def report_repo(d, repo, timings, now, days, windows):
             continue
         inw = [i for i, p in enumerate(prs) if lo <= iso(p["mergedAt"]) < hi or (w == windows - 1 and iso(p["mergedAt"]) == hi)]
         gaps, busy, splits, tparts, polls = [], [], [], [], []
+        unmeasured = 0
         wanted = set(prs[i]["number"] for i in inw) if price_all else set()
         for i in inw:
             if i == 0:
                 continue
             prev, t = iso(prs[i - 1]["mergedAt"]), iso(prs[i]["mergedAt"])
+            # With a hole never fetched between the two, the merge before this one is unknown.
+            if not any(x <= prev and t <= y for x, y in spans):
+                unmeasured += 1
+                continue
             gaps.append(t - prev)
             if not busy_at(prs, i):
                 continue
@@ -418,19 +427,20 @@ def report_repo(d, repo, timings, now, days, windows):
                 tparts.append(line.get("parts", {}))
                 polls.append(line.get("poll"))
         tree_known = [p for p in (prs[i] for i in inw) if p.get("headTree") and p.get("mergeTree")]
-        mains_red = sum(1 for i in inw if det[prs[i]["number"]]["head_green"]
-                        and any(r.get("conclusion") == "failure" for r in det[prs[i]["number"]]["main_runs"]))
+        read = [det[prs[i]["number"]] for i in inw if det[prs[i]["number"]]["runs_read"]]
+        mains_red = sum(1 for x in read if x["head_green"]
+                        and any(r.get("conclusion") == "failure" for r in x["main_runs"])) if read else None
         minutes = [det[prs[i]["number"]]["minutes"] for i in inw if det[prs[i]["number"]]["minutes"] is not None]
         keys = sorted({k for tp in tparts for k in tp})
         out.append({
-            "from": isostr(lo), "to": isostr(hi), "fetched": True, "merges": len(inw), "gaps": len(gaps),
+            "from": isostr(lo), "to": isostr(hi), "fetched": True, "merges": len(inw), "gaps": len(gaps), "gaps_unmeasured": unmeasured,
             "under_20": round(100 * sum(1 for g in gaps if g < 1200) / len(gaps)) if gaps else None,
             "median_gap": median(gaps), "busy_gaps": len(busy), "median_busy_gap": median(busy),
             "split": {k: median([s[k] for s in splits]) for k in PARTS}, "split_n": len(splits),
             "timings_n": len(tparts), "timing_parts": {k: median([tp.get(k) for tp in tparts]) for k in keys},
             "poll": median(polls),
             "tree_equal": {"equal": sum(1 for p in tree_known if p["headTree"] == p["mergeTree"]), "of": len(tree_known)},
-            "main_red_after_green": mains_red,
+            "main_red_after_green": mains_red, "main_red_read": len(read),
             "queue_median": median([det[prs[i]["number"]]["queue"] for i in inw]),
             "minutes_median": median(minutes),
             "minutes_mean": round(statistics.mean(minutes), 1) if minutes else None,
@@ -486,16 +496,20 @@ def text(res):
             if not w["merges"]:
                 lines.append(head + " no merges")
                 continue
-            lines.append(head + " %d merges, %d gaps, %s%% under 20 min, median gap %s" % (
-                w["merges"], w["gaps"], "none" if w["under_20"] is None else w["under_20"], mins(w["median_gap"])))
+            lines.append(head + " %d merges, %d gaps%s, %s%% under 20 min, median gap %s" % (
+                w["merges"], w["gaps"],
+                " (%d gap%s not measured, previous merge not fetched)" % (w["gaps_unmeasured"], "" if w["gaps_unmeasured"] == 1 else "s") if w["gaps_unmeasured"] else "",
+                "none" if w["under_20"] is None else w["under_20"], mins(w["median_gap"])))
             lines.append("    busy gaps (2+ waiting): %d, median %s; split (median, %d split): before run %s, queue %s, CI %s, after CI %s (approval %s)" % (
                 w["busy_gaps"], mins(w["median_busy_gap"]), w["split_n"], mins(w["split"]["before"]), mins(w["split"]["queue"]),
                 mins(w["split"]["ci"]), mins(w["split"]["after"]), mins(w["split"]["approval"])))
             if w["timings_n"]:
                 lines.append("    from %d timings lines: %s; poll %s" % (
                     w["timings_n"], ", ".join("%s %s" % (k, mins(v)) for k, v in w["timing_parts"].items() if v), mins(w["poll"])))
-            lines.append("    squash tree equals head tree: %d of %d; main red after its head passed: %d; runner queue median %s; price per merged pull request: median %s, mean %s minutes over %d whole prices (%d left out, priced while a run was still going; jobs priced on a guess: %d); not priced %d of %d wanted" % (
-                w["tree_equal"]["equal"], w["tree_equal"]["of"], w["main_red_after_green"], mins(w["queue_median"]),
+            lines.append("    squash tree equals head tree: %d of %d; main red after its head passed: %s; runner queue median %s; price per merged pull request: median %s, mean %s minutes over %d whole prices (%d left out, priced while a run was still going; jobs priced on a guess: %d); not priced %d of %d wanted" % (
+                w["tree_equal"]["equal"], w["tree_equal"]["of"],
+                "not measured" if w["main_red_after_green"] is None else "%d of %d read" % (w["main_red_after_green"], w["main_red_read"]),
+                mins(w["queue_median"]),
                 num(w["minutes_median"]), num(w["minutes_mean"]), w["priced"], w["price_partial"], w["priced_unsure"],
                 w["price_missing"], w["price_wanted"]))
         for k, v in r["spread"].items():

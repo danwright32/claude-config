@@ -25,7 +25,8 @@
 # yet and is counted as unpriced. A runner whose labels are not one of GitHub's standard images
 # (a larger runner is named by its owner) is priced at its system's multiplier, Linux when the name
 # says none, and counted as unsure, since a larger runner's per minute rate is not a multiplier.
-# The phase 0 baseline and the spending brake (#4772) both price through this one rule (L107).
+# The phase 0 baseline prices through this one rule, and the spending brake (#4772), not yet
+# built, is to use it too once it lands (L107).
 #
 # WHICH RUNS ARE A PULL REQUEST'S. A branch name can be used again by a later pull request (the sync
 # branches are), so a run on the branch counts only when its head is one of this pull request's

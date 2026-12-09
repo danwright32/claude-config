@@ -5004,7 +5004,8 @@ The price is `hooks/lib/merge-ahead.sh price <owner/name> <pr>`: GitHub's billin
 minutes rounded up on their own times its runner's multiplier (Linux 1, Windows 2, macOS 10, self
 hosted free), over every run on the pull request's branch whose head is one of its commits, every
 attempt, and main's push runs on its merge commit. It is run as a child process, never sourced, and
-answers in one line; the merge line's spending brake prices through the same rule (`hooks/test-merge-ahead.sh`).
+answers in one line; the merge line's spending brake (#4772, not yet built) is to price through the
+same rule once it lands (`hooks/test-merge-ahead.sh`).
 
 Checks that have reported being green is not the head's CI being green (claude-config#1087). A
 workflow run can exist for minutes before any of its jobs registers a check (the booking app's CI waits on a

@@ -31,8 +31,9 @@ check_not(){ case "$3" in *"$2"*) fail=$((fail + 1)); printf 'FAIL: %s\n  must n
 #   2   09:12      10:30   10:05, 10:07, 10:20                               10:25     no
 #   3   09:22      11:30   10:40, 10:41, 11:10                               none      yes
 #   4   11:35      11:50   11:35, 11:36, 11:45                               none      yes
-# Gaps: 10:00 to 10:30 (30m, busy: #2 and #3 both had a run by 10:00 and merged after it), 10:30 to
-# 11:30 (60m, #3 alone waiting), 11:30 to 11:50 (20m, #4's first run came after 11:30).
+# Opened (createdAt, which is what busy counts from): #1 09:00, #2 09:10, #3 09:20, #4 11:00.
+# Gaps: 10:00 to 10:30 (30m, busy: #2 and #3 were both open at 10:00), 10:30 to 11:30 (60m, #3
+# alone open at 10:30), 11:30 to 11:50 (20m, #4 the only one open at 11:30).
 # The busy gap, #2's: before its final head's run 5m (300s), its runner queue 2m (120s), CI to 10:20
 # 13m (780s), then 10m (600s) to the merge, 5m (300s) of it waiting on the approval after CI.
 C="$WORK/cache/acme__widget"
@@ -109,6 +110,7 @@ check_eq "#4769 its settle part" "120" "$(w .timing_parts.settle)"
 check_eq "#4769 its poll" "30" "$(w .poll)"
 check_eq "#4769 the squash tree equals the head's tree in 3 of 4" "3 4" "$(w '.tree_equal | "\(.equal) \(.of)"')"
 check_eq "#4769 one main run failed after the pull request's own head passed" "1" "$(w .main_red_after_green)"
+check_eq "#4769 out of the four whose runs were read" "4" "$(w .main_red_read)"
 check_eq "#4769 the final heads' runner queue median is 60s" "60" "$(w .queue_median)"
 check_eq "#4769 the median price is 20 minutes, #4's floor left out" "20" "$(w .minutes_median)"
 check_eq "#4769 and the mean" "20" "$(w .minutes_mean)"
@@ -167,6 +169,54 @@ check "#4769 the text says so" "ending where the latest fetch ended" "$(python3 
 # by default wants only those ending a busy gap, whatever the cache's last fetch used.
 cp -R "$WORK/cache" "$WORK/cache-all"
 printf '{"ranges":[["2026-12-05T12:00:00Z","2026-12-09T12:00:00Z"]],"priced_all":[["2026-12-07T12:00:00Z","2026-12-09T12:00:00Z"]],"price":"busy"}\n' > "$WORK/cache-all/acme__widget/fetched.json"
+rp(){ python3 -I "$R" report --cache "$1" --timings "$WORK/timings" --now 2026-12-09T12:00:00Z --days 4 --windows 2 "${@:2}"; }
+
+# Main red after green counts only pull requests whose runs were read: #3's were never read, so the
+# one red main run is unknown, not absent.
+cp -R "$WORK/cache" "$WORK/cache-unread"; rm "$WORK/cache-unread/acme__widget/pr-3/runs.json"
+check_eq "#4769 with #3's runs unread no red main run is seen" "0" "$(rp "$WORK/cache-unread" --json | jq -r '.repos[0].windows[1].main_red_after_green')"
+check_eq "#4769 out of three read, not four" "3" "$(rp "$WORK/cache-unread" --json | jq -r '.repos[0].windows[1].main_red_read')"
+check "#4769 the text says how many were read" "main red after its head passed: 0 of 3 read" "$(rp "$WORK/cache-unread")"
+rm "$WORK/cache-unread/acme__widget"/pr-*/runs.json
+check_eq "#4769 with none read it is not measured" "null" "$(rp "$WORK/cache-unread" --json | jq -r '.repos[0].windows[1].main_red_after_green')"
+check "#4769 and says so" "main red after its head passed: not measured" "$(rp "$WORK/cache-unread")"
+
+# A merge whose previous merge lies in another fetched span, across a hole never fetched, has no
+# gap: #0 merged at 05:00 on 2026-12-07, inside the first span, and the hole runs 06:00 to 12:00.
+cp -R "$WORK/cache" "$WORK/cache-hole"
+jq '[{number: 0, createdAt: "2026-12-07T04:00:00Z", mergedAt: "2026-12-07T05:00:00Z", headRefOid: "h0", headTree: "t0", mergeTree: "t0", approvedAt: null}] + .' "$WORK/cache/acme__widget/prs.json" > "$WORK/cache-hole/acme__widget/prs.json"
+printf '{"ranges":[["2026-12-05T12:00:00Z","2026-12-07T06:00:00Z"],["2026-12-07T12:00:00Z","2026-12-09T12:00:00Z"]],"priced_all":[]}\n' > "$WORK/cache-hole/acme__widget/fetched.json"
+JH="$(rp "$WORK/cache-hole" --json)"
+check_eq "#4769 #1's gap back across the hole is left out" "3" "$(printf '%s' "$JH" | jq -r '.repos[0].windows[1].gaps')"
+check_eq "#4769 and counted as not measured" "1" "$(printf '%s' "$JH" | jq -r '.repos[0].windows[1].gaps_unmeasured')"
+check_eq "#4769 the median gap is still 30 minutes" "1800" "$(printf '%s' "$JH" | jq -r '.repos[0].windows[1].median_gap')"
+check "#4769 the text says why" "1 gap not measured, previous merge not fetched" "$(rp "$WORK/cache-hole")"
+
+# A write cut short leaves the file it was replacing whole and no part file beside it. The object
+# raises part way through being written, after some of it has gone to the part file.
+cat > "$WORK/cut.py" <<'EOPY'
+import importlib.util, json, os, sys
+spec = importlib.util.spec_from_file_location("mgr", sys.argv[1])
+mgr = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mgr)
+path = os.path.join(sys.argv[2], "prs.json")
+with open(path, "w", encoding="utf-8", errors="strict") as f:
+    f.write("[1]\n")
+class Cut:
+    pass
+try:
+    mgr.write_json(path, [{"number": n} for n in range(500)] + [Cut()])
+except TypeError:
+    pass
+with open(path, encoding="utf-8", errors="strict") as f:
+    print("kept" if f.read() == "[1]\n" else "replaced")
+print(" ".join(sorted(x for x in os.listdir(sys.argv[2]) if x.endswith(".part"))) or "no part files")
+EOPY
+mkdir -p "$WORK/cut"
+out="$(python3 -I "$WORK/cut.py" "$R" "$WORK/cut")"
+check "#4769 a write cut short keeps the file it was replacing" "kept" "$out"
+check "#4769 and leaves no part file beside it" "no part files" "$out"
+
 check_eq "#4769 a window fetched with --price all wants all four" "4" "$(python3 -I "$R" report --cache "$WORK/cache-all" --timings "$WORK/timings" --now 2026-12-09T12:00:00Z --days 4 --windows 2 --json | jq -r '.repos[0].windows[1].price_wanted')"
 check_not "#4769 and never no merges for it" "no merges" "$txt8"
 # A cache from before the span was recorded holds no span, so every window says not fetched.
@@ -249,7 +299,6 @@ printf '{"ranges": [[' > "$WORK/torn/acme__widget/fetched.json"
 out="$(PATH="$BIN:$PATH" python3 -I "$R" fetch --cache "$WORK/torn" --repo acme/widget --days 1 --now 2026-12-08T12:00:00Z 2>&1)"; rc=$?
 check_eq "#4769 a torn fetched.json stops fetch" "1" "$rc"
 check "#4769 naming it" "$WORK/torn/acme__widget/fetched.json could not be read" "$out"
-check_eq "#4769 the writes leave no temporary file behind" "" "$(ls -a "$WORK/fetched/acme__widget" | grep -i tmp)"
 
 # A price read while a run on the pull request or on main is still going is a floor: it is never
 # kept as the price, so the next fetch prices it again, and fetch says so. The pricer here is a

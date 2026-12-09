@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests for lib/merge-ahead.sh's pricing (claude-config#4769): the billed minutes of a merged pull
 # request, from GitHub's jobs answers, each job rounded up to the minute. The merge line's spending
-# brake (#4772) calls the same function, so the baseline and the brake count alike.
+# brake (#4772), not yet built, is to call the same function once it lands, so the two count alike.
 #
 # The pull request case runs on GitHub's own answers for claude-config #4766, recorded on 2026-12-09
 # and kept to the fields read (merge-ahead-fixtures/pr-4766-2026-12-09). Its expected minutes were
