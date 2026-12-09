@@ -1927,6 +1927,15 @@ changing anything, naming the run that still holds the lock. While it waits it h
 the front in `.sync-lock.next`, so a watcher send starting in between does not take the lock ahead
 of it. Every other command keeps the shorter `SYNC_LOCK_WAIT` (90 seconds) and waits silently.
 
+A run takes the lock by making the `.sync-lock` folder and writes its process into it just after, so
+a run meeting a folder with no process in it yet waits as it would for a live holder (#4728). Read
+as a dead holder, that folder was removed under the run that had just made it, and two runs then
+worked in one clone at once. Only a run that died in that gap leaves such a folder for good, so it
+is broken once the folder is older than `SYNC_LOCK_ID_MAX_AGE` (30 seconds, a setting and not a
+measurement, and never less than 5), well inside the 90 a waiting run waits. A typed pull waits on such a folder as on a live holder, saying so and holding
+its place. A lock whose recorded process has ended is still broken at once, and so is a folder with
+no process whose date cannot be read or lies well ahead of now, since its age cannot be judged.
+
 ## Receiving config checks what it just installed
 
 A run that lands anything under `hooks/` runs `~/.claude/hooks/run-all-tests.sh` before it reports,
@@ -4555,7 +4564,20 @@ background command reports its pipeline's last exit, so `... 2>&1 | tee <log>` r
 however the helper ended, and on 2026-11-05 ten helpers stopped by a network outage were each
 reported "completed (exit code 0)", the same as a merge (claude-config#2304). With `--log` the
 helper appends what it says to the file itself, beside its own output, and ends the file with its
-exit and what it means. It updates the branch, starts the new head's lessons review alongside its
+exit and what it means. Before any update it reads the head's Actions jobs in GitHub's answer, and
+when one has already failed or timed out it stops, naming each such job with its link, rather than
+update: an update makes GitHub cancel that run, which then reads as cancelled, and a pull request
+once spent a whole new run before the same red showed (claude-config#4604). Each check is judged
+by its newest run, by the same function `block-red-merge.sh` judges a merge by (`mt_check_verdicts`
+in `lib/merge-read.sh`, #382), so a failure a later run passed, or one whose rerun is still running,
+does not stop it. Jobs still running or queued do not stop it either. An answer with no list of
+checks at all (no `statusCheckRollup` array) stops it as unread, never as no failure, while an
+empty list, as for a head just pushed, holds no failed job, so the helper updates and waits. A red
+head used to be updated and could go green
+when the failure was its base's, so the stop says what to do when the failure may come from the base
+(a base broken since fixed, or a flaky job): update the branch by hand with `gh pr update-branch`,
+then run the helper again.
+It updates the branch, starts the new head's lessons review alongside its
 checks, waits for both, updates again if the base has moved meanwhile, and
 then hands the exact pinned merge command to `block-red-merge.sh`, `pr-review-gate.sh`,
 `require-changelog-tag.sh`, `check-closing-merge.sh`, `check-work-names-merge.sh` (#1995),
@@ -11724,15 +11746,25 @@ may run) and then names every such process in one `kill -9` line, or when more t
 `SYNC_SUITE_MAX_ROOTS` (default `8`) were started independently, since a whole run of the runner
 counts as one. A run of the runner is judged by its newest suite, not its own age: a full run that
 has gone past the hour under load but is still finishing suites is never named, and one is named only
-when no suite under it is younger than the limit (claude-config#2106). Nobody runs status while a
+when no suite under it is younger than the limit (claude-config#2106). A full run waiting in
+line for this Mac's full suite slot is not named either, nor the wrapper that started it, while a
+run that is still going holds the slot ahead of it: it runs no suite until its turn, however long
+that run holds the slot, and the slot bounds that wait itself. It is known by its ticket in the
+slot's queue, which names its pid and the moment it joined, and a process that started after its
+ticket was written is not the run the ticket names. A waiter with no live run holding the slot ahead
+of it (one that hung alone in line, say), the run holding the slot, and any suite under a waiting
+run are judged as before (claude-config#4676). Nobody runs status while a
 pile is slowing them down, so `hooks/suite-pile-notice.sh` says the same thing on a prompt
 (claude-config#466): both call `hooks/lib/suite-pile.sh`, so they cannot disagree, and the notice names the same `kill -9` line (or sends you to status when it is
 longer than fifty pids). It is said once per stretch in each session, and a stretch ends only after
 `SYNC_SUITE_PILE_REARM` (default `600`) seconds of no pile, so suites flickering across the breadth
-limit are one notice. It reads the process table and nothing else. Anything it cannot read (the
+limit are one notice. It reads the process table and the slot's queue and nothing else; a queue it
+cannot read spares no run, so every run is judged as before. Anything else it cannot read (the
 table, its limits, its library, its own record) it says once per session for each kind of fault, as
 a message shown to you, rather than on every prompt (claude-config#1906, #1931).
-Measured 2026-09-19 on this Mac: about 58ms per prompt.
+Measured 2026-09-19 on this Mac, before it read the slot's queue: about 58ms per prompt. Measured
+again with the queue read, 2026-12-09 at load 40: about 74ms per prompt, of which the queue read is
+about 6ms (DESIGN.md, beside `SYNC_SUITE_PILE_REARM`).
 
 Every suite in this repo arms `hooks/lib/suite-deadline.sh`, so it bounds its own wall clock however
 it was started, and whatever it started is killed if it is stopped from outside. A child it saw
@@ -18571,7 +18603,9 @@ every mutating run
 </td><td>
 
 a lock from THIS Mac whose process is alive is respected whatever its age; one from another Mac, or
-with no Mac recorded, is broken once older than an hour
+with no Mac recorded, is broken once older than an hour; one with no process recorded yet is a run
+that has just taken it, held until the folder is older than `SYNC_LOCK_ID_MAX_AGE` (30 seconds,
+a setting, not a measurement)
 
 </td></tr>
 <tr><td>
