@@ -32,6 +32,7 @@ You are one of several agents, each working one item while the orchestrator sess
 - Never use the lessons review's read key (`PR_REVIEW_READ=`). Fix a finding the orchestrator sends back with a new commit. Write up a finding you judge not real in your report and hand it back, and the push waits (claude-config#3542).
 - No dashes as punctuation and no emoji in new lines. Never use `SKIP_TEST_CHECK`, `SKIP_STYLE_CHECK` or any other override; if a hook blocks you, fix the cause.
 - Do not push your branch, and do not open or merge a pull request. Commit your work and hand back: the orchestrator reviews the branch as it stands in your worktree, sends back what the review finds for you to fix with new commits, and pushes only once that review is done. A fix pushed after a pull request opened starts every check again, so every review comes before the first push (Dan, 2026-12-03, claude-config#4358: "Review first for every change"). Write the PR description to `pr-body.md` in your working folder, ending with the session link line from your brief.
+- A fix round (problems the orchestrator sends back after review) ends with `pr-body.md` read again in full, not only the section you add for the round: every commit, count and claim the description states is checked against the new head, and the description's count prompt names the new head. A count or review made on an earlier commit says which commit it was, and a sentence such as "later commits change no rule" is checked against the files changed since (claude-config#3579).
 
 ## Git settings that name a program
 
