@@ -508,9 +508,29 @@ ex_cleanup(){ [ -z "$ex_dir" ] || rm -rf "$ex_dir"; ex_dir=""; return 0; }
 # the gates are asked does not move it.
 tm_joined=""; tm_taken=""; tm_updates=""; tm_settles=""; tm_settle_from=""; tm_green=""; tm_review=""
 tm_sent=""; tm_merged=""
-tm_add(){ printf -v "$1" '%s%s\n' "${!1}" "$2"; }   # tm_add <list> <entry>
+# Every list is assigned by its literal name: the Slack drafts gate stops following this script's
+# variables at the first call of a function that binds a name through a variable, and then cannot
+# work out the path this script sources.
+tm_add(){   # tm_add <list> <entry>
+  case "$1" in
+    tm_joined) tm_joined="$tm_joined$2"$'\n' ;;
+    tm_taken) tm_taken="$tm_taken$2"$'\n' ;;
+    tm_updates) tm_updates="$tm_updates$2"$'\n' ;;
+    tm_settles) tm_settles="$tm_settles$2"$'\n' ;;
+    tm_green) tm_green="$tm_green$2"$'\n' ;;
+    tm_review) tm_review="$tm_review$2"$'\n' ;;
+    tm_sent) tm_sent="$tm_sent$2"$'\n' ;;
+    *) echo "merge-when-ready: no timing list named $1" >&2 ;;
+  esac
+}
 tm_mark(){   # tm_mark <tm_green|tm_review> <head>: the first time that head is seen so
-  case $'\n'"${!1}" in *$'\n'"$2 "*) return 0 ;; esac
+  local seen
+  case "$1" in
+    tm_green) seen="$tm_green" ;;
+    tm_review) seen="$tm_review" ;;
+    *) echo "merge-when-ready: no timing list named $1" >&2; return 0 ;;
+  esac
+  case $'\n'"$seen" in *$'\n'"$2 "*) return 0 ;; esac
   tm_add "$1" "$2 $(now)"
 }
 tm_settle_end(){   # tm_settle_end <what ended it> [<when>]: closes the open settle wait, if one is
