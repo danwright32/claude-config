@@ -239,6 +239,16 @@ has "no reader: naming what could not be loaded" "shell-words.py could not be lo
 lone "$DIR/lib"
 has "no reader: once the reader is there, the command left unread is read and told" "o/w#61 (Change 61)" "$out"
 
+# ==== a sorter's answer holding a byte that is not UTF-8 is read, never a crash ====
+printf '#!/usr/bin/env python3\nimport sys\nsys.stdout.buffer.write(b"OPEN\\to/w#71\\tmerge\\tready to merge\\tChange 71 \\xff\\n")\n' > "$S/bad-helper.py"
+T="$S/t7.jsonl"; : > "$T"
+created o/w 71
+out="$(LC_ALL=C python3 "$DIR/lib/session-open-prs.py" --transcript "$T" --session s7 \
+  --state-dir "$S/claude/state/session-open-prs" --helper "$S/bad-helper.py" 2>"$S/err")"; code=$?
+same "bad byte from the sorter: the check exits 0" 0 "$code"
+has "bad byte from the sorter: the pull request is still told" "o/w#71 (Change 71" "$out"
+lacks "bad byte from the sorter: and nothing raised" "Traceback" "$(cat "$S/err")"
+
 # ==== it is wired as a Stop hook ====
 . "$DIR/lib/settings-file.sh"
 has "wired: registered under Stop" "session-open-prs.sh" "$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(json.dumps(d["hooks"]["Stop"]))' "$(hook_settings_file "$DIR/..")")"
