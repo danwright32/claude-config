@@ -331,7 +331,7 @@ has "kept: and how to read GitHub now" "list --fresh" "$out"
 run list --now 2026-12-09T18:00:00Z
 has "kept: a row's age is counted to now, not to the reading" "OLD PR #21 [8 days, " "$out"
 same "kept: a reading 30 hours old is still said" "repo view --json nameWithOwner" "$(calls)"
-kept_file="$(find "$LISTS" -type f -name '*.json' | head -1)"
+kept_file="$(find "$LISTS" -type f -name '*.json' -print -quit)"
 python3 -I -c 'import sys; p = sys.argv[1]; b = open(p, "rb").read(); open(p, "wb").write(b.replace(b"Change 21", b"Change 21 \xff", 1))' "$kept_file"
 LC_ALL=C run list --now 2026-12-09T19:00:00Z
 same "kept: a list holding a byte that is not UTF-8 is still read, not taken for none" "repo view --json nameWithOwner" "$(calls)"
