@@ -384,6 +384,12 @@ test("asleep, one note per issue shown, with the repo, the issue and the questio
   expect(notes[1]).toMatchObject({ kind: 'question', repo: 'dan/app', issue: 57 })
   expect(String(notes[0]?.text)).toContain('src/lib/slack.ts')
   expect(notes[0]?.options).toEqual([...ANSWERS])
+  // Bedtime asks a question about an issue only with the answer recommended and one line of why (#4734).
+  for (const n of notes) {
+    expect(n.options).toContain(n.recommended)
+    expect(n.recommended).toBe('Restructure first')
+    expect(n.reason).toMatch(/^[^\n]+$/)
+  }
   // Held for growth alone there is no issue to post into: one note for the morning report.
   const g = sleepNotes(GROWTH_ONLY)
   expect(g.length).toBe(1)
