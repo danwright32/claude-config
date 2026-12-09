@@ -125,6 +125,13 @@ if [ -f "$SUITE_PILE_LIB" ]; then
   # shellcheck source=payload/hooks/lib/suite-pile.sh
   . "$SUITE_PILE_LIB"
 fi
+# The full suite slot's queue reader, which the pile check asks so that a run waiting its turn
+# behind a live holder is not called stuck (#4676). Resolved the same way; read only by status's
+# pile report, in a subshell there. Missing, no run is spared and every run is judged as before.
+SUITE_TURN_LIB="$SYNC_SELF_PAYLOAD/hooks/lib/merge-turn.sh"
+[ -f "$SUITE_TURN_LIB" ] || SUITE_TURN_LIB="$CLAUDE_HOME/hooks/lib/merge-turn.sh"
+SUITE_SLOT_LIB="$SYNC_SELF_PAYLOAD/hooks/lib/full-run-slot.sh"
+[ -f "$SUITE_SLOT_LIB" ] || SUITE_SLOT_LIB="$CLAUDE_HOME/hooks/lib/full-run-slot.sh"
 # The ONE reading of the watcher hold record, shared with the hooks that refuse a payload write
 # without the writing session's own hold (claude-config#1886, L370). Resolved the same way as the
 # three above. It defines functions only and sets no variable, so it cannot move SYNC_HOLD_FILE,
@@ -19292,7 +19299,8 @@ report_suite_pile(){
     echo "  Could not be checked: hooks/lib/suite-pile.sh is in neither $SYNC_SELF_PAYLOAD/hooks/lib nor $CLAUDE_HOME/hooks/lib, so nothing here can say whether this repo's suites have piled up. Reinstall claude-sync from its repo."
     return 0
   fi
-  out="$(sync_process_list | suite_pile_scan "$SYNC_SUITE_MAX_AGE" "$SYNC_SUITE_MAX_ROOTS")"
+  out="$( { . "$SUITE_TURN_LIB" && . "$SUITE_SLOT_LIB"; } 2>/dev/null || true
+    sync_process_list | suite_pile_scan "$SYNC_SUITE_MAX_AGE" "$SYNC_SUITE_MAX_ROOTS")"
   [ -n "$out" ] || return 0
   echo "--- test suites left running ---"
   while IFS= read -r root; do

@@ -1874,6 +1874,42 @@ if asked_about "pr view"; then fail "#1186 a merge naming an unreadable reposito
 rm -rf "$dir"
 unset FIXTURE GH_CALL_LOG
 
+# claude-config#4604: the verdicts are read through lib/merge-read.sh's mt_check_verdicts, and this
+# gate runs without -e, so a verdict read that yields nothing must refuse rather than read as green.
+# Each case below holds one failed check, which the gate refuses when it can read it.
+echo "block-red-merge: a verdict read that yields nothing refuses, never passes as green (#4604)"
+ONE_FAILED_TEST=$(rollup_of "$(run_json tests test COMPLETED FAILURE "$T1")")
+dir=$(make_repo without-tool "$ONE_FAILED_TEST")
+out=$(run_hook "$dir" "gh pr merge 7 --squash --match-head-commit $HEAD_SHA")
+if refused_red "$out"; then pass; else fail "#4604 control: one failed check was not refused as red: $out"; fi
+
+# A lib/merge-read.sh from before mt_check_verdicts existed, beside this gate: the sync can write
+# the gate before the lib. The copy keeps every other function, so only the missing one differs.
+stale="$(mktemp -d)"
+cp "$HOOK" "$stale/block-red-merge.sh"; cp -R "${HOOK%/*}/lib" "$stale/lib"
+python3 - "$stale/lib/merge-read.sh" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+assert s.count("mt_check_verdicts() {") == 1
+open(p, "w").write(s.replace("mt_check_verdicts() {", "mt_check_verdicts_not_yet_written() {"))
+PY
+out="$(printf '{"tool_input":{"command":"gh pr merge 7 --squash --match-head-commit %s"},"cwd":"%s"}' "$HEAD_SHA" "$dir/repo" \
+  | (cd "$dir/repo" && PATH="$dir/bin:$PATH" bash "$stale/block-red-merge.sh" 2>&1))"; rc=$?
+if [ "$rc" -eq 2 ] && holds "$out" "mt_check_verdicts"; then pass; else
+  fail "#4604 the gate beside a lib/merge-read.sh without mt_check_verdicts did not refuse naming it (exit $rc): $out"; fi
+rm -rf "$stale"
+
+# jq failing on the verdicts read alone: a jq that refuses the program reading them and runs every
+# other program as the real one does.
+jqfail="$dir/jq-fails-verdicts"; mkdir -p "$jqfail"
+printf '#!/usr/bin/env bash\ncase "$*" in *"def dated"*) echo "jq: error: simulated" >&2; exit 5 ;; esac\nexec %s "$@"\n' "$(command -v jq)" > "$jqfail/jq"
+chmod +x "$jqfail/jq"
+out="$(printf '{"tool_input":{"command":"gh pr merge 7 --squash --match-head-commit %s"},"cwd":"%s"}' "$HEAD_SHA" "$dir/repo" \
+  | (cd "$dir/repo" && PATH="$jqfail:$dir/bin:$PATH" bash "$HOOK" 2>/dev/null))"
+if denied "$out" && says "$out" "could not read"; then pass; else
+  fail "#4604 the gate did not refuse when its verdict read failed: $out"; fi
+rm -rf "$dir"
+
 echo "  $passed passed, $failed failed"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$passed" "$failed"
 [ "$failed" -eq 0 ]

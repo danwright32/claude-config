@@ -150,6 +150,8 @@ test('#3990: a merge of the default branch whose command gives git merge setting
     'XDG_CONFIG_HOME=/tmp/xdg git merge origin/main',
     'GIT_ATTR_SOURCE=origin/feat git merge origin/main',
     'git --attr-source=origin/feat merge origin/main',
+    'git --attr-source origin/feat merge origin/main',
+    'git --attr-source origin/feat rebase origin/main',
   ]) {
     const why = refusalOf(await call($, { tool: 'Bash', command }))
     if (!why.includes(HELD) || !why.includes('merge program')) wrong.push(`${command}: ${why.slice(0, 300)}`)
@@ -190,6 +192,7 @@ test('#3990: a merge of the default branch whose command tells git where to read
     ['git -c include.path=/tmp/settings merge origin/main', '-c include.path'],
     ['GIT_ATTR_SOURCE=origin/feat git merge origin/main', 'GIT_ATTR_SOURCE'],
     ['git --attr-source=origin/feat merge origin/main', '--attr-source'],
+    ['git --attr-source origin/feat merge origin/main', '--attr-source'],
   ] as const) {
     const why = await merge(command)
     if (!why.includes(HELD) || !why.includes('merge program') || !why.includes(named)) wrong.push(`${command}: ${why.slice(0, 300)}`)
@@ -578,7 +581,7 @@ test("#3990: a file a line writes is one of git's where git says so: inside the 
 })
 
 // git takes `--config-env <name>=<variable>` with the setting as a word of its own (git 2.51.1),
-// and mod-kit's git reader takes that word for the git command, so the command read as no merge.
+// and the guard holds that form whatever the command is.
 test('#3990: a git command that gives a setting through --config-env with the setting as a word of its own is held whatever it is, and the one word form is read as it was', withKit, async ($, on) => {
   const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
   lineWrites(w)
@@ -634,6 +637,59 @@ test('#3990: a git command that gives a setting through --config-env with the se
   const after = await said('git merge --config-env user.name=X origin/feat')
   expect([after !== '', after.includes(APART)]).toEqual([true, false])
   expect(await said('git log --grep --config-env -1')).toBe('')
+})
+
+// git takes the value of `--attr-source` or `--config-env` as a word of its own (git 2.51.1), so
+// the git command is the word after that value.
+test('#4120: a merge or a rebase written after --attr-source or --config-env with its value as a word of its own is held as it is behind the one word form, and a command that is no move runs', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  lineWrites(w)
+  knows(w, 'origin/feat', C1)
+  w.gitSays[`/w/slate merge-base ${C1} ${TIP}`] = `${C2}\n`
+  w.gitSays[`/w/slate ${DIFF} ${C2} ${C1}`] = CSS
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = CSS
+  const said = async (command: string) => refusalOf(await call($, { tool: 'Bash', command }))
+  const APART = 'gives git a setting through --config-env with the setting as a word of its own'
+  const ran: string[] = []
+  for (const command of [
+    'git --attr-source HEAD merge origin/feat',
+    'git --attr-source HEAD rebase origin/feat',
+    'git -C /w/slate --attr-source HEAD merge origin/feat',
+    'git --attr-source HEAD -C /w/slate merge origin/feat',
+    'git --attr-source HEAD --no-pager merge origin/feat',
+    'X=1 git --attr-source HEAD --config-env=user.name=X merge origin/feat',
+    "sh -c 'git --attr-source HEAD merge origin/feat'",
+    // git takes the next word for the value whatever it is, a move's own word or an option.
+    'git --attr-source merge merge origin/feat',
+    'git --attr-source -C merge origin/feat',
+    // The same written in one word each, held as it was.
+    'git --attr-source=HEAD merge origin/feat',
+    'git --attr-source=HEAD rebase origin/feat',
+    'X=1 git --config-env=user.name=X merge origin/feat',
+    'X=1 git --config-env=user.name=X rebase origin/feat',
+  ]) {
+    const why = await said(command)
+    if (!why.includes(HELD) || why.includes(APART)) ran.push(`${command}: ${why.slice(0, 300)}`)
+  }
+  // A two word --config-env is held whatever stands before it, a two word --attr-source included.
+  for (const command of [
+    'X=1 git --config-env user.name=X merge origin/feat',
+    'X=1 git --config-env user.name=X rebase origin/feat',
+    'X=1 git --attr-source HEAD --config-env user.name=X merge origin/feat',
+    'X=1 git --attr-source HEAD --config-env user.name=X status',
+    'X=1 git --config-env=user.email=X --attr-source HEAD --config-env user.name=X status',
+  ]) {
+    const why = await said(command)
+    if (!why.includes(APART)) ran.push(`${command}: ${why.slice(0, 300)}`)
+  }
+  expect(ran).toEqual([])
+  expect(w.ran).toEqual([])
+  // One step short: behind a two word --attr-source a command that is no move runs.
+  expect(await said('git --attr-source HEAD status')).toBe('')
+  expect(await said('git --attr-source HEAD log -1')).toBe('')
+  // So does one whose value is a move's own word, which git runs as the command after it.
+  expect(await said('git --attr-source merge status')).toBe('')
+  expect(w.ran.length).toBe(3)
 })
 
 // A shell takes a redirect anywhere in a command, and mod-kit's git reader takes the first word

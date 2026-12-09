@@ -291,6 +291,22 @@ async function keepError($: EngineInterface, doing: string, error: string): Prom
 }
 
 /**
+ * One line of the errors file that keeps, beside a failure to read a stored value, the value itself
+ * in `replaced`, for a caller about to write over it. It answers the words saying where it went.
+ * Throws where the line is not written, and says nothing itself: the caller then writes nothing
+ * over the value.
+ */
+export async function errorKept($: EngineInterface, doing: string, error: string, replaced: unknown): Promise<string> {
+  await append($, ERRORS, await lineFor($, 'error', { doing, error, replaced }))
+  return `it is kept in ${await errorsShown($)}`
+}
+
+/** The errors file as Dan reads its path. */
+export async function errorsShown($: EngineInterface): Promise<string> {
+  return `${await shownOf($)}/${ERRORS}`
+}
+
+/**
  * What a feature throws where this Claude Code is older than the first release that does what the
  * feature asked of it. `running` is the release this session is on and `needs` the first that does.
  */
