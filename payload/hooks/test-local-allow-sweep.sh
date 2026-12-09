@@ -314,7 +314,7 @@ sweep
 check "#4608 every flagged rule taken out: says nothing" "$([ -z "$OUT" ] && echo ok || echo "said: ${OUT:0:300}")"
 check "#4608 every flagged rule taken out: the record holds no hash" "$([ "$(grep -c . "$(record_file)")" = 0 ] && echo ok || echo "$(grep -c . "$(record_file)") lines left")"
 
-# A record written before this change holds the hashes of the rules said, one to a line. Those rules
+# A record in the older format holds the hashes of the rules said, one to a line. Those rules
 # were seen at an earlier start, so they are not held back, and the record is not called unreadable.
 world legacyrecord
 fixture 'Bash(kill 48213)' 'Bash(kill 48214)'
@@ -503,8 +503,7 @@ check "#4608 a path into /tmp is still one off" "$(has 'rule 4 (Bash cat /tmp/..
 check "#4608 a worktree inside a temp folder is still one off" "$(has 'rule 5 (Read //tmp/...): one off: a path into dist or a temp folder')"
 
 # /var/tmp is a temp folder like /tmp, with or without /private before it, so a worktree inside it
-# is temp by that folder. The temp pattern never matched it, which nothing showed while a worktree
-# path was temp by itself. Rules 3 and 4 are the controls: a project's own var/tmp further down a
+# is temp by that folder. Rules 3 and 4 are the controls: a project's own var/tmp further down a
 # path, and a folder whose name only starts with tmp, are not the system's temp folder. The names
 # are matched loosely, since /private exists on macOS alone.
 world vartmp
