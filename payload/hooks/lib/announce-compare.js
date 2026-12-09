@@ -226,9 +226,9 @@ function claimedWording(input) {
 }
 
 // One pull request's lines of the record, as lib/announce-approval.py's `list --repo --pr` prints
-// them: the one command line of that library that only reads, whatever it finds. The whole record
-// grows with every picker answered and passed 3 MB within weeks (#4723), so only that pull
-// request's lines are asked for. A listing that could not be made is handed on as one that could
+// them, whatever it finds. The whole record grows with every picker answered and has no bound, so
+// its listing can pass what a child's output is read into; only that pull request's lines are
+// asked for. A listing that could not be made is handed on as one that could
 // not be read, with why and with where the record is, so claimedWording answers unread and the
 // caller can say where Dan's approval is kept though nothing was drafted. The listing gets LIST_MS
 // to answer, or the shorter time a caller says it has: a caller that is itself cut off sooner (a
@@ -236,9 +236,8 @@ function claimedWording(input) {
 // one, with its reason, in place of a command that was killed part way (L842).
 const LIST_MS = 15000;
 const LIST_MS_LEAST = 100;
-// One pull request's listing measured under 1 KB on a record of 3.5 MB, and one invented far past
-// any real pull request (400 lines, each closing 50 issues) 0.8 MB, near the 1 MB default. This
-// holds ten times that, and an answer past it is said as too large rather than read in part.
+// Well past what one pull request's lines can come to, so the 1 MB a child's output gets by default
+// is never the limit; an answer past it is said as too large rather than read in part.
 const LIST_MAX_BYTES = 8 * 1024 * 1024;
 // Where lib/announce-approval.py keeps the record (record_path there): its tests' folder when
 // named, else the state folder of this Claude home. Only named in what is said, never opened here.

@@ -653,7 +653,7 @@ def read_record():
 def lines_of_pr(entries, repo, pr):
     """The lines of entries that name repo (any case) and pull request pr, oldest first. A caller
     asking about one pull request reads these, not the whole record, which grows with every picker
-    answered and passed 3 MB within weeks (claude-config#4723)."""
+    answered and has no bound."""
     key = repo_key(repo)
     return [e for e in entries if repo_key(e.get("repo")) == key and type(e.get("pr")) is int and e.get("pr") == pr]
 
