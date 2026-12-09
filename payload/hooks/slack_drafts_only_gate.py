@@ -2206,7 +2206,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         self.exported = None
         # The session's own PYTHONPATH, read once here, as record() uses it for every command.
         self.session_pythonpath = os.environ.get("PYTHONPATH", "")
-        self.py_cmd = {"path": self.py_path(os.environ.get("PYTHONPATH", ""), os.getcwd()),
+        self.py_cmd = {"path": self.py_path(self.session_pythonpath, os.getcwd()),
                        "cwd": os.getcwd(), "interp": None}
         # The shell variables of the text line() is reading (claude-config#2449), and the script file
         # it is, as its BASH_SOURCE names it, which script() hands to the line() it calls.
@@ -5492,9 +5492,9 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         rows, blocks = struct
         sealed = None
         shopt = []  # whether s runs shopt, read once for all its locals: one search of claude-sync is 10 ms
-        # Every function body's span and words (sh_words_in), found once, and the bodies that can bind
-        # each name: a body that does not hold the name as a word cannot bind it, and for each of
-        # claude-sync's 449 locals every body was cut and asked afresh (claude-config#2918).
+        # Every function body's span and the names it could bind (sh_could_bind), found once, and the
+        # bodies that can bind each name: a body that does not list the name cannot bind it, and for
+        # each of claude-sync's locals every body was cut and asked afresh (claude-config#2918).
         bodies, binders = [], {}
 
         def func_bodies():
@@ -5873,15 +5873,15 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         # with mostly the same names: lib/ai-review-common.sh was read whole 8 times judging the
         # merge helper. Whether a text binds a name depends on nothing else, so each answer is kept
         # for the run, by the text itself (claude-config#2576).
-        # A name that is not one of the text's words it cannot bind (sh_binds_any), and most names a
+        # A name sh_could_bind does not list the text cannot bind (sh_binds_any), and most names a
         # file is asked about are not in it (claude-config#2918).
         told = self.binds_memo.setdefault(text, {})
-        words = None
+        could = None
         for n in names:
             if n not in told:
-                if words is None:
-                    words = sh_words_in(text)
-                told[n] = (n in words or not SH_WORD_RUN.fullmatch(n)) and self.sh_binds(n, text)
+                if could is None:
+                    could = sh_could_bind(text)
+                told[n] = (n in could or not SH_WORD_RUN.fullmatch(n)) and self.sh_binds(n, text)
         bound = {n for n in names if told[n]}
         try:
             cmds, parts = self.parsed(text, cwd)

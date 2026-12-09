@@ -389,8 +389,9 @@ pair = (k.sh_binds_outside("N", "N=1\necho\n", []), k.sh_binds_outside("N", "ech
         k.sh_binds_outside("N", "N=1\necho\n", []))
 if pair != (True, False, True):
     wrong.append("one name asked of two texts in turn answered %r, not (True, False, True)" % (pair,))
-# sh_binds_any asks sh_binds of each name that is one of the text's words or no run of word
-# characters, whichever names were asked of other texts before.
+# sh_binds_any answers as sh_binds does for each name that is one of the text's words or no run of
+# word characters, though it asks sh_binds only of the names sh_could_bind lists and those that are no
+# run of word characters, whichever names were asked of other texts before.
 every = ["X", "Y", "XY", "a.b", "a-b", "Z", "v", "vX"]
 for i in range(4000):
     t = "".join(rnd.choice(pieces + ["a.b=1", "a-b", "printf -vX "]) for _ in range(rnd.randint(0, 30)))
