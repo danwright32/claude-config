@@ -306,6 +306,18 @@ has "sign off: an approval in another sentence does not clear a sign off mention
 has "sign off: signed off on the plan with a second sign off outstanding holds it" "$held" "$(row 90)"
 has "sign off: a sign off request for Dan holds it" "$held" "$(row 91)"
 has "sign off: a record line is not held" "OLD PR #92 [7 days, waiting] merge: " "$(row 92)"
+# The orchestrate skill tells a session the record line to write once Dan signs off: its example
+# must be one this check clears, or every pull request it was written on is still asked about.
+example="$(grep -o -m1 "\`Dan's sign off: given on [0-9-]*\`" "$DIR/../orchestrate/SKILL.md" | tr -d '\`')"
+cleared="$(python3 -I - "$HELPER" "$example" <<'PYCHECK' 2>&1
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("opr", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+print("cleared" if sys.argv[2] and not mod.waits_on_sign_off(sys.argv[2]) else "held")
+PYCHECK
+)"
+same "sign off: the record line the orchestrate skill tells sessions to write is one this check clears [$example]" "cleared" "$cleared"
 has "sign off: a record line clears only itself, so a second sign off outstanding holds it" "$held" "$(row 93)"
 has "sign off: a record line with words after the date holds it" "$held" "$(row 94)"
 has "sign off: sign off not given holds it" "$held" "$(row 95)"
