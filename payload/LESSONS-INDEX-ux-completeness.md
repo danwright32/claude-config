@@ -5,6 +5,7 @@ clause saying what the failure looks like. Read the whole entry before a rule de
 anything: `~/claude-config-sync/claude-sync lesson L174`, or the entry in ~/.claude/LESSONS.md,
 which is NOT loaded into the session.
 
+- L909. A ticking elapsed count must sit outside any alert or live region, or a screen reader reads the whole message again on every tick.
 - L898. An error boundary over code split bundles reloads once by itself on a failed chunk download, guarded against a loop, instead of asking for a refresh.
 - L839. Anything outsiders see, link paths and query values included, is copy: use their words or an opaque code, never an internal term.
 - L803. A name search must fold accents on both query and stored text, or a plain spelling never finds an accented name and reads as no such person.
