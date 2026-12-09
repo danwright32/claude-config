@@ -205,9 +205,10 @@ OLD_PRS_NODE="$SCRATCH/no-node" run list --now "$NOW"
 has "closing: a branch whose issues could not be read is said and waits on Dan, never read as naming none" "] ask: which issues its branch names could not be read" "$(row 71)"
 
 # ==== 2c. which descriptions hold it for Dan's sign off ====
-# Only a description saying the pull request still waits on Dan's sign off holds it. One that only
-# mentions a reversal, or says he has already signed off, does not (#4718). Each body is worded as
-# descriptions in this repository word it.
+# Any mention of a sign off holds it, unless the same sentence (or the paragraph under a sign off
+# heading) says one was already given; a description that says it still waits holds it whatever
+# else it says. One that only mentions a reversal, or only says Dan signed off, is not held
+# (#4718). Each body is worded as descriptions in this repository word it.
 reset
 prs prs.json \
   $'{"number":52,"body":"Reversing this is a one line change if you prefer the old behavior."}' \
@@ -232,12 +233,16 @@ prs prs.json \
   $'{"number":70,"body":"It waits for the count. See README.md. Then Dan\'s sign off."}' \
   $'{"number":71,"body":"Dan approved the plan on 2026-12-03. This changes a safety control, so it waits for Dan\'s sign off before merging."}' \
   $'{"number":72,"body":"## Sign off\\n\\nDan chose Redraw it in a picker."}' \
-  $'{"number":73,"body":"He signed off this one name on 2026-12-06 in a picker. Nothing joins the list without Dan\'s sign off."}' \
+  $'{"number":73,"body":"## The sign off\\n\\nNothing joins the list without Dan\'s sign off. He signed off this one name on 2026-12-06 in a picker."}' \
+  $'{"number":82,"body":"He signed off this one name on 2026-12-06 in a picker. Nothing joins the list without Dan\'s sign off."}' \
   $'{"number":74,"body":"Dan\'s request and his approval of the plan on 2026-12-03 are the sign off."}' \
   $'{"number":75,"body":"## The sign off\\n\\nHe approved it on 2026-12-06."}' \
   $'{"number":76,"body":"Dan chose option A. This still needs sign off before merge."}' \
   $'{"number":77,"body":"Dan chose option A. Awaiting sign-off on the gate change."}' \
-  $'{"number":78,"body":"Dan chose option A. Pending sign off."}'
+  $'{"number":78,"body":"Dan chose option A. Pending sign off."}' \
+  $'{"number":79,"body":"Dan approved the design in #12. This changes a gate, so sign off is needed before merge."}' \
+  $'{"number":80,"body":"Dan chose option A. Dan approved the design in #12. This changes a gate, so sign off is needed before merge."}' \
+  $'{"number":81,"body":"Dan approved the design in #12. The gate change goes to Dan for sign off."}'
 run list --now "$NOW"
 same "sign off: exits 0" 0 "$code"
 has "sign off: a description that only mentions a reversal is not held" "OLD PR #52 [7 days, waiting] merge: " "$(row 52)"
@@ -263,13 +268,17 @@ has "sign off: needs sign off from Dan holds it" "$held" "$(row 69)"
 has "sign off: a wait in one sentence and the sign off in a later one holds it" "$held" "$(row 70)"
 has "sign off: a wait for it holds it though an earlier approval is named" "$held" "$(row 71)"
 has "sign off: a heading over Dan chose is not held" "OLD PR #72 [7 days, waiting] merge: " "$(row 72)"
-has "sign off: he signed off, beside a rule that names sign off, is not held" "OLD PR #73 [7 days, waiting] merge: " "$(row 73)"
+has "sign off: he signed off, in the paragraph under a sign off heading, is not held" "OLD PR #73 [7 days, waiting] merge: " "$(row 73)"
+has "sign off: a sign off he gave in another sentence clears no mention, so it is asked" "$held" "$(row 82)"
 has "sign off: are the sign off is not held" "OLD PR #74 [7 days, waiting] merge: " "$(row 74)"
 has "sign off: a heading over he approved is not held" "OLD PR #75 [7 days, waiting] merge: " "$(row 75)"
 has "sign off: still needs sign off, beside an earlier choice, holds it" "$held" "$(row 76)"
 has "sign off: awaiting sign-off, beside an earlier choice, holds it" "$held" "$(row 77)"
 has "sign off: pending sign off, beside an earlier choice, holds it" "$held" "$(row 78)"
-has "sign off: the count line" "8 to merge, 20 to ask Dan about, 0 to ask him about closing" "$out"
+has "sign off: sign off is needed, after an approval of something else, holds it" "$held" "$(row 79)"
+has "sign off: and the same after a choice and an approval" "$held" "$(row 80)"
+has "sign off: an approval in another sentence does not clear a sign off mention" "$held" "$(row 81)"
+has "sign off: the count line" "8 to merge, 24 to ask Dan about, 0 to ask him about closing" "$out"
 
 # ==== 3. the state words ====
 reset

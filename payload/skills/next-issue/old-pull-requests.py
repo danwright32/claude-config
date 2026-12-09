@@ -103,14 +103,19 @@ MERGE, ASK, CLOSING = "merge", "ask", "ask about closing"
 NO_ANSWER = "GitHub has not said whether it conflicts with its base"
 REPO = re.compile(r"[\w.-]+/[\w.-]+")
 # Whether a description holds the pull request for Dan's sign off. A miss merges it, so any mention
-# of a sign off holds it unless the description also says one was already given ("Dan signed off",
-# "he approved", "Dan chose", "sign off was given", "are the sign off"). A description that says it
-# still waits holds it even beside such words: a wait, a hold, a need or a block, then Dan's or his
-# sign off later in the same sentence (a period with no space after it, as in a file name, does not
-# end one), or "Dan's sign off is needed", or a wait word a few words before a sign off that names
-# nobody ("still needs sign off"), kept short so a heading over a recorded approval stays apart.
-# "Dan signed off" and a mention of a reversal are no mention. The 250 character reach spans a held merge that names its other wait first: the longest
-# such match in the repository's last 200 pull request descriptions ran 179 characters on 2026-12-09.
+# of a sign off holds it unless its own sentence, or the paragraph under a sign off heading it sits
+# in, says one was already given ("he approved", "Dan chose", "sign off was given", "are the sign
+# off"); an approval of something else elsewhere in the description clears nothing. A description
+# that says it still waits holds it whatever else it says: a wait, a hold, a need or a block, then
+# Dan's or his sign off later in the same sentence (a period with no space after it, as in a file
+# name, does not end one); a wait word a few words before a sign off that names nobody ("still
+# needs sign off"), kept short so a heading over a recorded approval stays apart; or a sign off
+# then a need ("sign off is needed", "sign off before merge"). "Dan signed off" and a mention of a
+# reversal are no mention.
+# The 250 character reach spans a held merge that names its other wait first: the longest such
+# match in the repository's last 200 pull request descriptions ran 179 characters on 2026-12-09.
+# To measure it again, read the bodies with `gh pr list --repo danwright32/claude-config --state all
+# --limit 200 --json number,body` and take the longest SIGN_OFF_WAITS.search(body) match.
 _DAN_S = r"(?:Dan[\u2019']s|his)"
 SIGN_OFF_MENTION = re.compile(r"\bsign[ -]?offs?\b|\bsigns\s+off\b|\bsignoffs?\b", re.I)
 SIGN_OFF_GIVEN = re.compile(
@@ -120,15 +125,49 @@ SIGN_OFF_WAITS = re.compile(
     r"\b(?:a?wait(?:s|ed|ing)?|held|holding|need(?:s|ed)?|requir(?:e|es|ed|ing)|pending|blocked|until"
     r"|merg\w*\s+(?:\w+\s+){0,3}?without)\b(?:[^.\n]|\.(?=\S)){0,250}?"
     r"(?:\b" + _DAN_S + r"\s+sign[ -]?off\b|\bDan\s+signs?\s+off\b|\bsign[ -]?off\s+from\s+Dan\b)"
-    r"|\b" + _DAN_S + r"\s+sign[ -]?off\s+(?:is|are)\s+(?:still\s+)?(?:needed|required|pending)\b"
+    r"|\bsign[ -]?off\s+(?:is\s+|are\s+)?(?:still\s+)?(?:needed|required|pending|outstanding)\b"
+    r"|\bsign[ -]?offs?\s+before\s+merg(?:e|ing)\b"
     r"|\bfor\s+Dan\s+to\s+sign[ -]?off\b|\bDan[\u2019']s\s+to\s+sign[ -]?off\b"
     r"|\b(?:a?wait\w*|need\w*|pending|requir\w*|blocked\s+on|until)\s+(?:\w+\s+){0,3}?sign[ -]?off\b", re.I)
+SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\n")
+
+
+def sign_off_contexts(body):
+    """The spans a sign off mention is judged in: every sentence, and each heading that mentions a
+    sign off together with the paragraph under it."""
+    spans, prev = [], 0
+    for m in SENTENCE_END.finditer(body):
+        spans.append((prev, m.start()))
+        prev = m.end()
+    spans.append((prev, len(body)))
+    lines, at = body.split("\n"), 0
+    starts = []
+    for line in lines:
+        starts.append(at)
+        at += len(line) + 1
+    for i, line in enumerate(lines):
+        if not (line.lstrip().startswith("#") and SIGN_OFF_MENTION.search(line)):
+            continue
+        j = i + 1
+        while j < len(lines) and not lines[j].strip():
+            j += 1
+        while j < len(lines) and lines[j].strip() and not lines[j].lstrip().startswith("#"):
+            j += 1
+        spans.append((starts[i], starts[j - 1] + len(lines[j - 1])))
+    return spans
 
 
 def waits_on_sign_off(body):
     if SIGN_OFF_WAITS.search(body):
         return True
-    return bool(SIGN_OFF_MENTION.search(body)) and not SIGN_OFF_GIVEN.search(body)
+    spans = None
+    for m in SIGN_OFF_MENTION.finditer(body):
+        spans = spans if spans is not None else sign_off_contexts(body)
+        if not any(SIGN_OFF_GIVEN.search(body[s:e]) for s, e in spans if s <= m.start() < e):
+            return True
+    return False
+
+
 # The door to mod-kit's issuesOfBranch, the one reader of the issues a branch names, which sits in
 # the hooks folder beside the skills folder both in the checkout and once installed.
 HEAD_READER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "hooks", "lib", "branch-issues.mjs")
