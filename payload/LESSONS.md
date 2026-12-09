@@ -3326,6 +3326,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge a stored artifact by the rules it was written under: a new requirement fails every older one, and a restore gated on it refuses good data.
 
 ## Honest failure
+- **L905. A failure helper that ends a request by sending an answer must throw, or be returned from at every call site, because code after an awaited call that only responded keeps running and does the work the failure meant to stop.**
+  (automations-stopgap#26, 2026-12-09)
+  NO CHECK: failure helpers differ per project so no single scan can tell which awaited calls must end their caller
+  SHORT: A failure helper that only sends an answer does not stop its caller: make it throw, or return it at every call site.
 - **L886. An alert that decides whether a post is new by comparing its text must ignore every per occurrence id (a request id, trace id or hash), not only digits, or each occurrence reads as new and the repeat limit never holds.**
   (slate#5648, 2026-12-04)
   NO CHECK: each project's alert sender differs, so the Slate test is filed in #5648
