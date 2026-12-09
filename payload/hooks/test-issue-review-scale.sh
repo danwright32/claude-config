@@ -77,9 +77,9 @@ for i in range(n):
     with open(os.path.join(spool, sha12(os.path.realpath(folder)) + ".jsonl"), "w") as fh:
         for j in range(5):
             fh.write(json.dumps({"ts": ts, "status": "found", "agent": "builder %d" % j,
-                                 "cwd": "/Users/someone/project-%03d" % i,
+                                 "cwd": "/nonexistent/project-%03d" % i,
                                  "findings": ["project %d finding %d about lib/thing%d.py" % (i, j, j)],
-                                 "session": sess, "project": sha12("/Users/someone/project-%03d" % i)}) + "\n")
+                                 "session": sess, "project": sha12("/nonexistent/project-%03d" % i)}) + "\n")
 PY
 
 # This project: a git checkout, and a session transcript in a folder of its own under the root.
@@ -476,9 +476,14 @@ mkdir -p "$UL_SPOOL"
 : > "$UL_SPOOL/other.jsonl"
 chmod 000 "$UL_SPOOL"
 ul_rc=0
+ul_listable=no
+ls "$UL_SPOOL" > /dev/null 2>&1 && ul_listable=yes
 CLAUDE_ISSUE_SPOOL_DIR="$UL_SPOOL" bash "$LIB" read-keys "$PROJ" "$TRANSCRIPT" > "$WORK/ul.out" 2> "$WORK/ul.err" || ul_rc=$?
 chmod 755 "$UL_SPOOL"
-if [ "$ul_rc" -ne 0 ]; then
+if [ "$ul_listable" = yes ]; then
+  # Run as root, or on a filesystem that ignores the mode, the folder can still be listed.
+  printf 'SUITE-PART-UNMEASURED %s\n' "#4478 read-keys on a spool that cannot be listed: chmod 000 did not stop this user listing it"
+elif [ "$ul_rc" -ne 0 ]; then
   check "#4478 read-keys fails when the spool folder cannot be listed" ok
 else
   check "#4478 read-keys fails when the spool folder cannot be listed" "exit 0, said: $(cat "$WORK/ul.err" 2>/dev/null)"
