@@ -4783,6 +4783,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A job killed by its own time limit reports as cancelled, so an alert gated on not cancelled silences timeouts; tell the two apart another way.
 ## State and identity
 
+- **L900. Give each app that writes to an external system its own service login, since a shared one makes that system's audit trail name the wrong writer.**
+  (automations-stopgap#19, 2026-12-09)
+  NO CHECK: which login an app uses is set outside the repo, so no scan of one repo sees two apps sharing it
+
 - **L893. When deriving an ASCII identifier (an email, alias, username or slug) from a person's
   name, fold accents in every part of the name before stripping, because a strip-only rule
   silently drops letters and a part left unnormalized keeps characters the identifier cannot
@@ -8444,6 +8448,13 @@ for reference; L6 was reviewed and deliberately not adopted.
   STARTED. An issue filed weeks earlier had predicted this exact defect, down to the mutation check.)
 
 ## Codebase hygiene
+
+- **L901. A total several branches may change, pinned in a test or a baseline, is stored as the
+  list of its members, never as one number: two branches that each add one write the same new
+  total, and git merges that cleanly one short.**
+  (bidspoke#4791, 2026-12-09)
+  NO CHECK: a scan cannot tell a pinned total from any other number a test holds; Bidspoke #4791 converts the one known case
+  SHORT: Pin a total several branches change as a list of its members, never one number, or two additions merge cleanly to a total one short.
 
 - **L876. A guard that enumerates repository files by walking the tree counts a worktree inside
   the repository as a second full copy, so exclude nested checkouts or every declared in exactly
