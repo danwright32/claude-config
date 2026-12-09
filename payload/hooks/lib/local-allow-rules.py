@@ -33,20 +33,31 @@ WHAT IS FLAGGED, per rule:
                          shape are in DESIGN.md.
 
 WHAT IS PRINTED OF A RULE: its position, its kinds and its name, never its text. The name is its tool,
-the first word of its command, and where the first path among its words starts (claude-config#4608:
-named by number and kind alone, nobody could see which rule a pick would remove). The redactor has
-shapes for a token after a flag named for one and for a bare Cloudflare token (claude-config#1585),
-but a key in a shape it lacks could sit where a path would, so what counts as a path does not rest on
-the detector being complete (L27):
+its program, and where the first path among its words starts (claude-config#4608: named by number
+and kind alone, nobody could see which rule a pick would remove). Nothing reaches the name but a
+program name or a path already on this machine. The redactor has shapes for a token after a flag
+named for one and for a bare Cloudflare token (claude-config#1585), but a key in a shape it lacks
+could sit where a path would, so what is shown does not rest on the detector being complete (L27):
   a rule the redactor would change shows no path at all, wherever its key sits;
-  a word is a path only when the first folder it names exists on this machine: under / for a word
-    starting with a slash, under the home folder for ~/, under the project for anything else. A key
-    is not the name of a folder that exists. Only that one first name is looked up, so a path into a
-    disk that is not answering is never followed;
-  only its leading names of plain characters are shown, each at most 32 characters, to 64 in all,
-    so a quoted string, a URL, an assignment and a glob are never printed;
-  the name is handed to the redactor in the same run as the rules, and loses its path if the
-    redactor would change it.
+  a word holding = is never a path, and neither is a word with no slash;
+  every part of a shown path exists on this machine: under / for a word starting with a slash,
+    under the home folder for ~/, under the project for anything else. The first part that does
+    not exist, and everything after it, is "...". A key is not the name of a folder that exists,
+    and neither is the organization in an API path;
+  a part that exists is still "[hidden]" when it is not made of plain characters, is over 32
+    characters, or is opaque (it holds an @, 16 hex digits in a row, or 20 letters and digits in a
+    row with both in them), wherever it sits in the path: a cloud drive's folder is named for an
+    account's address, and a cache folder for a hash. A word showing no real name is not a path;
+  a path is shown to 64 characters, written from ~ under the home folder;
+  the program is the first word that is not an assignment, by its last name, when that is a plain
+    word and not opaque. A first word with a slash is a program only where that path exists, so
+    the last part of a URL is never one. A tool name that is opaque is not shown either;
+  the label and the name are handed to the redactor in the same run as the rules. A name it would
+    change loses its path, and a label it would change loses its program.
+Only a rule that can be in an offer is named, so a start with nothing to offer looks nothing up.
+The lookups share one time limit (LOCAL_ALLOW_LOOKUP_SECONDS, 2 by default): a lookup still waiting
+when it passes is broken off by an alarm, nothing is looked up after it, the rules are named by
+what was already known, and the offer says so. Past the limit less is shown, never more.
 
 ONLY A NEW SESSION OFFERS, AND ONLY A RULE AN EARLIER ONE SAW (claude-config#4608). Claude Code runs the
 hook again at every resume, /clear and compaction, and names which in the hook input's "source". A
@@ -89,6 +100,7 @@ Environment (seams for tests):
   LOCAL_ALLOW_STATE_DIR      where the records are kept (default ~/.claude/state/local-allow-sweep)
   LOCAL_ALLOW_BACKUP_DIR     where backups go (default ~/.claude-allow-rule-backups)
   LOCAL_ALLOW_REVIEW_COMMON  the ai-review-common.sh whose ar_redact is the detector
+  LOCAL_ALLOW_LOOKUP_SECONDS how long the path lookups of one sweep may take in all (default 2)
 """
 
 import hashlib
@@ -96,6 +108,7 @@ import json
 import os
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
@@ -268,8 +281,12 @@ _TEMP = re.compile(
     r"|/scratchpad(?![A-Za-z0-9_.-])"
 )
 _ANY_TOOL = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\((.*)\)$", re.S)
-_PATH_NAME = re.compile(r"^[A-Za-z0-9._+@-]{1,32}$")
+_PATH_NAME = re.compile(r"^[A-Za-z0-9._+-]{1,32}$")
+_HEX_RUN = re.compile(r"[0-9A-Fa-f]{16,}")
+_LONG_RUN = re.compile(r"[A-Za-z0-9]{20,}")
 PATH_SHOWN = 64
+HIDDEN = "[hidden]"
+LOOKUP_SECONDS = 2.0
 _CHAIN = re.compile(r"[|;<>`]|&&|\$\(")
 _PLAIN_WORD = re.compile(r"^[A-Za-z0-9._+-]{1,30}$")
 _NUMBER_ARG = re.compile(r"^[0-9]{3,}$")
@@ -283,40 +300,79 @@ def _prefix_part(cmd):
     return cmd, False
 
 
-def _command_word(cmd):
-    """The first word that is not an env assignment, if it is a plain word; else None."""
-    for w in cmd.split():
-        if "=" in w:
-            continue
-        base = w.rsplit("/", 1)[-1]
-        return base if _PLAIN_WORD.match(base) else None
-    return None
+def opaque(name):
+    """Whether a name reads as an address or a key rather than as something somebody named: it holds
+    an @, 16 or more hex digits in a row, or 20 or more letters and digits in a row with both in
+    them. Meant to hide too much: hiding a real folder's name costs a less exact line, and showing a
+    key costs the key."""
+    if "@" in name or _HEX_RUN.search(name):
+        return True
+    return any(re.search(r"[0-9]", run) and re.search(r"[A-Za-z]", run) for run in _LONG_RUN.findall(name))
 
 
-def label(rule):
-    """The tool and the command's first word: never anything from its arguments."""
-    m = _BASH.match(rule)
-    if m:
-        word = _command_word(_prefix_part(m.group(1))[0])
-        return "Bash %s" % word if word else "Bash"
-    t = _TOOL.match(rule)
-    return t.group(1) if t else "rule"
+class _TooSlow(Exception):
+    """Raised by the alarm inside a lookup that is still waiting when the time limit passes."""
 
 
-def _exists(path, seen):
-    if path not in seen:
+class Lookups:
+    """Whether a path exists on this machine, asked once per path and only inside a time limit, so a
+    disk that does not answer cannot hold the session start. Past the limit every path not already
+    known reads as not there, which shows less, never more. Used as a context manager, which is what
+    starts the clock; a limit of zero or less looks nothing up at all."""
+
+    def __init__(self, seconds):
+        self.known, self.seconds, self.gave_up = {}, seconds, seconds <= 0
+        self._asking, self._before = False, None
+
+    def _late(self, signum, frame):
+        self.gave_up = True
+        # Raised only while a lookup is waiting: that is the one place a raise is caught, and the
+        # raise is what breaks the wait off.
+        if self._asking:
+            raise _TooSlow()
+
+    def __enter__(self):
+        if not self.gave_up:
+            self._before = signal.signal(signal.SIGALRM, self._late)
+            signal.setitimer(signal.ITIMER_REAL, self.seconds)
+        return self
+
+    def __exit__(self, *exc):
+        if self._before is not None:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, self._before)
+            self._before = None
+        return False
+
+    def __call__(self, path):
+        if path in self.known:
+            return self.known[path]
+        if self.gave_up:
+            return False
         try:
-            seen[path] = os.path.lexists(path)
+            self._asking = True
+            try:
+                hit = os.path.lexists(path)
+            finally:
+                self._asking = False
+        except _TooSlow:
+            return False
         except (OSError, ValueError):
-            seen[path] = False
-    return seen[path]
+            hit = False
+        self.known[path] = hit
+        return hit
 
 
-def path_start(word, project, seen):
-    """Where the path this word names starts, as far as it may be shown, or None when the word is not
-    shown as a path (the header says why each condition is there)."""
-    if "/" not in word:
-        return None
+def lookup_seconds():
+    try:
+        return float(os.environ["LOCAL_ALLOW_LOOKUP_SECONDS"])
+    except (KeyError, ValueError):
+        return LOOKUP_SECONDS
+
+
+def _where(word, project):
+    """-> (how the word's path is written up to its first name, the folder that name is looked up
+    in, its names)."""
     if word.startswith("~/"):
         lead, base, rest = "~/", home(), word[2:]
     elif word.startswith("/"):
@@ -324,32 +380,73 @@ def path_start(word, project, seen):
         lead, base = word[: len(word) - len(rest)], os.sep
     else:
         lead, base, rest = "", project, word
-    names = rest.rstrip("/").split("/")
-    while names and names[0] in (".", ".."):
-        if names[0] == "..":
-            base = os.path.dirname(base.rstrip(os.sep)) or os.sep
-        lead += names.pop(0) + "/"
-    if not names or not _PATH_NAME.match(names[0]) or not _exists(os.path.join(base, names[0]), seen):
+    return lead, base, [n for n in rest.split("/") if n]
+
+
+def _program(cmd, project, look):
+    """The program a command runs, as it may be shown: the first word that is not an env assignment,
+    by its last name, when that is a plain word and not opaque. A first word with a slash names a
+    program only where that path exists, so the last part of a URL is never shown as one."""
+    for w in cmd.split():
+        if "=" in w:
+            continue
+        base = w.rsplit("/", 1)[-1]
+        if not _PLAIN_WORD.match(base) or opaque(base):
+            return None
+        if "/" in w:
+            _, folder, names = _where(w, project)
+            if not look(os.path.join(folder, *names)):
+                return None
+        return base
+    return None
+
+
+def bare_label(rule):
+    """What names a rule when nothing of it may be shown."""
+    return "Bash" if _BASH.match(rule) else "rule"
+
+
+def label(rule, project, look):
+    """The tool and the command's program: never anything from its arguments."""
+    m = _BASH.match(rule)
+    if m:
+        word = _program(_prefix_part(m.group(1))[0], project, look)
+        return "Bash %s" % word if word else "Bash"
+    t = _TOOL.match(rule)
+    return t.group(1) if t and not opaque(t.group(1)) else "rule"
+
+
+def path_start(word, project, look):
+    """Where the path this word names starts, as far as it may be shown, or None when the word is not
+    shown as a path (the header says why each condition is there)."""
+    if "/" not in word:
         return None
+    lead, at, names = _where(word, project)
     # Written from ~ so the 64 characters reach the project's name rather than stopping in the
     # home folder's.
     under_home = home().strip("/").split("/")
-    if base == os.sep and under_home != [""] and names[: len(under_home)] == under_home and len(names) > len(under_home):
-        lead, names = "~/", names[len(under_home):]
-    shown, kept = lead, 0
+    if at == os.sep and under_home != [""] and names[: len(under_home)] == under_home and len(names) > len(under_home):
+        lead, at, names = "~/", home(), names[len(under_home):]
+    shown, parts, real, more = lead, 0, 0, False
     for n in names:
-        if not _PATH_NAME.match(n) or len(shown) + len(n) + (1 if kept else 0) > PATH_SHOWN:
+        at = os.path.join(at, n)
+        if not look(at):
+            more = True
             break
-        shown += ("/" if kept else "") + n
-        kept += 1
-    if not kept:
+        part = n if _PATH_NAME.match(n) and not opaque(n) else HIDDEN
+        if len(shown) + len(part) + (1 if parts else 0) > PATH_SHOWN:
+            more = True
+            break
+        shown += ("/" if parts else "") + part
+        parts += 1
+        real += part is n and n not in (".", "..")
+    if not real:
         return None
-    return shown if kept == len(names) else shown + "/..."
+    return shown + "/..." if more else shown
 
 
-def rule_name(rule, project, seen):
+def rule_name(rule, lab, project, look):
     """The label, and where the first path among the command's words starts when there is one."""
-    lab = label(rule)
     m = _BASH.match(rule)
     if m:
         body = _prefix_part(m.group(1))[0]
@@ -361,7 +458,7 @@ def rule_name(rule, project, seen):
     for word in body.split():
         if "=" in word:
             continue
-        start = path_start(word, project, seen)
+        start = path_start(word, project, look)
         if start:
             return "%s %s" % (lab, start)
     return lab
@@ -427,16 +524,25 @@ def secret_flags(rules, common):
     return [out[k] != lines[k] for k in range(len(lines))]
 
 
-def judge(rules, common, project):
-    """-> list of (position, rule, name, kinds) for every flagged rule, position counted from 1."""
+def judge(rules, common, project, to_name, look):
+    """-> list of (position, rule, name, kinds) for every flagged rule, position counted from 1.
+    Only the rules at the indexes in to_name are named; every other name is the bare label."""
     reasons = [one_off_reasons(rule) for rule in rules]
-    # A rule flagged only for a key shows no path, so only a one off rule is given a name to check.
-    seen = {}
-    named = [(k, rule_name(rule, project, seen)) for k, rule in enumerate(rules) if reasons[k]]
-    # One run of the redactor over the rules and then the names, so naming adds no process.
-    changed = secret_flags(rules + [name for _, name in named], common)
+    labels, full = {}, {}
+    with look:
+        for k in sorted(to_name):
+            labels[k] = label(rules[k], project, look)
+            # A rule flagged only for a key shows no path, so only a one off rule is given one.
+            if reasons[k]:
+                full[k] = rule_name(rules[k], labels[k], project, look)
+    # One run of the redactor over the rules, then the labels, then the names, so naming adds no
+    # process.
+    order = sorted(labels)
+    with_path = sorted(full)
+    changed = secret_flags(rules + [labels[k] for k in order] + [full[k] for k in with_path], common)
     secrets = changed[: len(rules)]
-    names = dict((k, name) for (k, name), hit in zip(named, changed[len(rules):]) if not hit)
+    label_hit = dict(zip(order, changed[len(rules):]))
+    full_hit = dict(zip(with_path, changed[len(rules) + len(order):]))
     flagged = []
     for k, rule in enumerate(rules):
         kinds = []
@@ -444,8 +550,14 @@ def judge(rules, common, project):
             kinds.append(SECRET)
         if reasons[k]:
             kinds.append("one off: " + ", ".join(reasons[k]))
-        if kinds:
-            flagged.append((k + 1, rule, label(rule) if secrets[k] else names.get(k, label(rule)), kinds))
+        if not kinds:
+            continue
+        name = bare_label(rule)
+        if k in labels and not label_hit[k]:
+            name = labels[k]
+            if k in full and not secrets[k] and not full_hit[k]:
+                name = full[k]
+        flagged.append((k + 1, rule, name, kinds))
     return flagged
 
 
@@ -454,9 +566,7 @@ def judge(rules, common, project):
 LATER_STARTS = ("resume", "clear", "compact")
 
 
-def session_source():
-    """How Claude Code says this session start began, from the hook's input on stdin; None when
-    that cannot be read."""
+def _read_source():
     try:
         if sys.stdin is None or sys.stdin.isatty():
             return None
@@ -465,6 +575,20 @@ def session_source():
         return None
     source = d.get("source") if isinstance(d, dict) else None
     return source if isinstance(source, str) and source else None
+
+
+class Source:
+    """How Claude Code says this session start began, from the hook's input on stdin; None when
+    that cannot be read. Read at the first ask and only then, so a start with nothing to offer or
+    record never reads the input, and kept, since the input can be read once."""
+
+    def __init__(self):
+        self._read, self._value = False, None
+
+    def get(self):
+        if not self._read:
+            self._read, self._value = True, _read_source()
+        return self._value
 
 
 # ---- the record of rules seen and said -------------------------------------------------------
@@ -551,11 +675,21 @@ def lib_command(project, rules_arg):
 def sweep(settings_file, project, common):
     shown = settings_file
     raw = b""
+    source = Source()
+    look = Lookups(lookup_seconds())
+    record = read_record(settings_file)
+    earlier = record.said | record.seen
     try:
         raw = read_bytes(settings_file)
         _, doc, _ = parse(raw)
         rules = allow_rules(doc)
-        flagged = judge(rules, common, project)
+        # A name is printed only in an offer, and an offer needs a new session and a rule waiting
+        # from an earlier one, so at every other start no rule is named and no path is looked up.
+        # The rules an offer can hold are the ones already in the record.
+        to_name = set()
+        if record.seen and source.get() == "startup":
+            to_name = set(k for k, rule in enumerate(rules) if fingerprint(rule) in earlier)
+        flagged = judge(rules, common, project, to_name, look)
     except Unjudgeable as e:
         reason = str(e)
         if isinstance(e, DetectorBroken):
@@ -566,7 +700,6 @@ def sweep(settings_file, project, common):
         # (which may break it differently) is said again. Added to what was said, never replacing
         # it, so a file broken for a moment and mended does not make its flagged rules new again.
         raw_key = "unjudgeable:" + hashlib.sha256((reason + "\0").encode("utf-8", "surrogatepass") + raw).hexdigest()[:FP_LEN]
-        record = read_record(settings_file)
         if raw_key in record.unjudgeable:
             return 0
         failed = write_record(settings_file, record.said, record.seen, record.unjudgeable | {raw_key})
@@ -576,11 +709,9 @@ def sweep(settings_file, project, common):
                  " (This could not be recorded as said, %s, so it may be said again next session.)" % failed if failed else ""))
         return 0
     keys = set(fingerprint(r) for _, r, _, _ in flagged)
-    record = read_record(settings_file)
     if record.fault and not keys:
         return 0
-    earlier = record.said | record.seen
-    new = keys - earlier           # flagged, and in the record of no earlier start
+    new = keys - earlier          # flagged, and in the record of no earlier start
     waiting = keys & record.seen   # seen at an earlier new session, not yet offered
     gone = earlier - keys          # recorded, and no longer a flagged rule of this file
     if not record.fault and not (new or waiting or gone):
@@ -588,7 +719,7 @@ def sweep(settings_file, project, common):
     # Only a new session offers, and only a new session records a rule as seen: at any later start a
     # rule not in the record was added after the session began, and a compaction that recorded it
     # would let the next new session offer a rule minutes old.
-    source = session_source()
+    source = source.get()
     if source in LATER_STARTS:
         return 0
     if source != "startup":
@@ -632,6 +763,12 @@ def sweep(settings_file, project, common):
         "for his answer and tell him what it printed. Never open the file to print or read out a rule's text." % ISSUE,
         "",
     ]
+    if any(HIDDEN in f[2] for f in offered):
+        lines[0] += (" In a name, %s stands for a folder whose name is not shown because it reads as an address "
+                     "or a key, and ... for the rest of a path." % HIDDEN)
+    if look.gave_up:
+        lines[0] += (" Some paths were not looked up within %g seconds, so some rules are named by their program "
+                     "alone." % look.seconds)
     if new:
         lines.append("%s has %d allow rules; %d are flagged, and the %d seen at an earlier session start are offered:"
                      % (shown, len(rules), len(flagged), len(offered)))
@@ -640,9 +777,10 @@ def sweep(settings_file, project, common):
     for pos, rule, lab, kinds in offered:
         lines.append("  rule %d (%s): %s" % (pos, lab, "; ".join(kinds)))
     if new:
-        lines.append("%d newer flagged rule%s first seen at this session start. Not offered, and in no option below; "
+        one = len(new) == 1
+        lines.append("%d newer flagged rule%s first seen at this session start. %s not offered and in no option below; "
                      "a later new session offers %s."
-                     % (len(new), " was" if len(new) == 1 else "s were", "it" if len(new) == 1 else "them"))
+                     % (len(new), " was" if one else "s were", "It is" if one else "They are", "it" if one else "them"))
     lines.append("")
     arg = lambda group: ",".join("%d:%s" % (p, fingerprint(r)) for p, r, _, _ in group)
     if len(offered) <= 3:

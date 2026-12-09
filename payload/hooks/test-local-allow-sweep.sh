@@ -173,7 +173,7 @@ fixture 'Bash(npm run test:*)' \
   'Bash(grep -rn foo * --include=x)' \
   'Bash(grep -n "handleSubmit" src/app/page.tsx)' \
   'Bash(node dist/cli.js:*)' \
-  'Read(//tmp/claude-501/scratch/**)' \
+  'Read(//tmp/no-such-folder-4608/scratch/**)' \
   "Bash(curl -s -H \"Authorization: Bearer $FAKE_BEARER\" https://api.example.test/v1/zones)" \
   "Bash($TOKEN_NAME=$FAKE_ASSIGN wrangler deploy)" \
   'Bash(git status)'
@@ -184,7 +184,7 @@ check "flagged: says how many are flagged" "$(has '8 allow rules; 6 are flagged'
 check "flagged: a * inside the command" "$(has 'rule 2 (Bash grep): one off: a * inside the command')"
 check "flagged: literal arguments" "$(has 'rule 3 (Bash grep): one off: literal arguments')"
 check "flagged: a path into dist" "$(has 'rule 4 (Bash node): one off: a path into dist or a temp folder')"
-check "flagged: a path into a temp folder, named by where the path starts" "$(has 'rule 5 (Read //tmp/claude-501/scratch/...): one off: a path into dist or a temp folder')"
+check "flagged: a path into a temp folder, named by where the path starts" "$(has 'rule 5 (Read //tmp/...): one off: a path into dist or a temp folder')"
 check "flagged: a bearer header" "$(has 'rule 6 (Bash curl): holds a key or token')"
 check "flagged: a token assignment, named by the command after it" "$(has 'rule 7 (Bash wrangler): holds a key or token')"
 check "flagged: rule 1, a prefix rule, is not named" "$(lacks 'rule 1 ' 'rule 1')"
@@ -208,11 +208,11 @@ d = json.load(open(sys.argv[1])); d["permissions"]["allow"] = d["permissions"]["
 json.dump(d, open(sys.argv[1], "w"), indent=2)' "$F"
 sweep
 check "a smaller set (some removed): says nothing" "$([ -z "$OUT" ] && echo ok || echo "said: ${OUT:0:300}")"
-add_rule 'Bash(cat /tmp/x.log)'
+add_rule 'Bash(cat /tmp/no-such-folder-4608/x.log)'
 sweep
 check "a new flagged rule: the start that first sees it says nothing" "$([ -z "$OUT" ] && echo ok || echo "said: ${OUT:0:300}")"
 sweep
-check "a new flagged rule: the start after that says again" "$(has 'rule 4 (Bash cat /tmp/x.log): one off')"
+check "a new flagged rule: the start after that says again" "$(has 'rule 4 (Bash cat /tmp/...): one off')"
 check "a new flagged rule: three or fewer are offered one by one" "$(has 'Remove rule 4')"
 
 # --- a rule added after the session started is not offered (claude-config#4608) --------------------
@@ -416,37 +416,42 @@ world worktree
 fixture 'Bash(/srv/repo/.claude/worktrees/fix-1/tools/check.sh:*)' \
   'Bash(/srv/repo/.claude/worktrees/fix-1/tools/check.sh)' \
   'Read(//srv/repo/.claude/worktrees/fix-1/**)' \
-  'Bash(cat /tmp/x.log)' \
-  'Read(//tmp/claude-501/.claude/worktrees/agent-1/**)'
+  'Bash(cat /tmp/no-such-folder-4608/x.log)' \
+  'Read(//tmp/no-such-folder-4608/.claude/worktrees/agent-1/**)'
 offer
 check "#4608 a prefix rule for a script in .claude/worktrees: not flagged" "$(lacks 'rule 1 ' 'rule 1')"
 check "#4608 an exact rule for a script in .claude/worktrees: not flagged" "$(lacks 'rule 2 ' 'rule 2')"
 check "#4608 a Read rule into .claude/worktrees: not flagged" "$(lacks 'rule 3 ' 'rule 3')"
-check "#4608 a path into /tmp is still one off" "$(has 'rule 4 (Bash cat /tmp/x.log): one off: a path into dist or a temp folder')"
-check "#4608 a worktree inside a temp folder is still one off" "$(has 'rule 5 (Read //tmp/claude-501/.claude/worktrees/agent-1/...): one off: a path into dist or a temp folder')"
+check "#4608 a path into /tmp is still one off" "$(has 'rule 4 (Bash cat /tmp/...): one off: a path into dist or a temp folder')"
+check "#4608 a worktree inside a temp folder is still one off" "$(has 'rule 5 (Read //tmp/...): one off: a path into dist or a temp folder')"
 
 # --- each rule is named by its program and where its path starts (claude-config#4608) ---------------
 # A rule named by number and kind alone cannot be recognized, so a pick removes a rule nobody saw. A
-# path is shown only where its first folder exists on this machine, which a key written where a path
-# would go does not, and only as far as plain folder names go.
+# path is shown only as far as it exists on this machine, which a key written where a path would go
+# does not, and only as far as plain folder names go.
 world named
-mkdir -p "$W/home/Apps" "$P/src"
+LONG="long-folder-name-one/long-folder-name-two/long-folder-name-three/long-folder-name-four"
+mkdir -p "$W/home/Apps/repo/.claude/worktrees/fix-1/tools" "$P/src/app" "$W/home/$LONG"
+: > "$W/home/Apps/repo/.claude/worktrees/fix-1/tools/check.sh"
+: > "$P/src/app/page.tsx"
+: > "$W/home/$LONG/e.log"
 fixture 'Bash(git status)' \
   'Bash(bash ~/Apps/repo/.claude/worktrees/fix-1/tools/check.sh --fast)' \
   'Bash(grep -n "handleSubmit" src/app/page.tsx)' \
-  'Bash(cat /tmp/aaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbb/cccccccccccccccccccc/dddddddddddddddddddd/e.log)'
+  "Bash(cat ~/$LONG/e.log)"
 offer
 check "#4608 named: the list names the program and the path" "$(has 'rule 2 (Bash bash ~/Apps/repo/.claude/worktrees/fix-1/tools/check.sh): one off: literal arguments')"
 check "#4608 named: the option names the program and the path" "$(has '"Remove rule 2 (Bash bash ~/Apps/repo/.claude/worktrees/fix-1/tools/check.sh)"')"
 check "#4608 named: a path inside the project" "$(has '"Remove rule 3 (Bash grep src/app/page.tsx)"')"
 check "#4608 named: a quoted argument is still never printed" "$(lacks 'handleSubmit' 'the quoted text of rule 3')"
-check "#4608 named: a long path is cut to its start" "$(has '"Remove rule 4 (Bash cat /tmp/aaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbb/...)"')"
-check "#4608 named: the cut path's later folders are not printed" "$(lacks 'cccccccc' 'the third folder')"
+check "#4608 named: a long path is cut to its start" "$(has '"Remove rule 4 (Bash cat ~/long-folder-name-one/long-folder-name-two/...)"')"
+check "#4608 named: the cut path's later folders are not printed" "$(lacks 'name-three' 'the third folder')"
 check "#4608 named: the session is told to name the rules" "$(has 'as it is named below')"
 
 # A path under the home folder is written from ~, so its start says which project it is in.
 world namedhome
-mkdir -p "$W/home/Apps"
+mkdir -p "$W/home/Apps/repo/tools"
+: > "$W/home/Apps/repo/tools/check.sh"
 fixture "Bash(bash $W/home/Apps/repo/tools/check.sh --fast)"
 offer
 check "#4608 named: a path under the home folder is shown from ~" "$(has '"Remove rule 1 (Bash bash ~/Apps/repo/tools/check.sh)"')"
@@ -480,14 +485,135 @@ check "#4608 an unknown shape with a slash inside: not printed" "$(lacks 'Qm9ndX
 # leaves the rule alone, so the path must go and the rule is not said to hold a key. Rule 2 is the
 # control: the same stand in leaves its name alone.
 world nameredacted
+mkdir -p "$W/home/logs" "$W/home/bin"
+: > "$W/home/logs/x.log"; : > "$W/home/logs/y.log"; : > "$W/home/bin/zed"
 cat > "$W/redactor.sh" <<'EOF'
-ar_redact(){ sed 's#^Bash cat /tmp/x.log$#[REDACTED]#'; }
+ar_redact(){ sed -e 's#^Bash cat ~/logs/x.log$#[REDACTED]#' -e 's#^Bash zed.*$#[REDACTED]#'; }
 EOF
-fixture 'Bash(cat /tmp/x.log)' 'Bash(cat /tmp/y.log)'
+fixture 'Bash(cat ~/logs/x.log)' 'Bash(cat ~/logs/y.log)' 'Bash(~/bin/zed --port 12345)'
 offer LOCAL_ALLOW_REVIEW_COMMON="$W/redactor.sh"
 check "#4608 a name the redactor would change loses its path" "$(has '"Remove rule 1 (Bash cat)" (one off')"
 check "#4608 a name the redactor would change: the path is not printed" "$(lacks 'x.log' 'the path')"
-check "#4608 a name the redactor leaves alone keeps its path" "$(has '"Remove rule 2 (Bash cat /tmp/y.log)"')"
+check "#4608 a name the redactor leaves alone keeps its path" "$(has '"Remove rule 2 (Bash cat ~/logs/y.log)"')"
+check "#4608 a program name the redactor would change is not shown either" "$(has '"Remove rule 3 (Bash)" (one off')"
+
+# --- nothing is shown but a program name or a path already on disk (claude-config#4608) --------------
+# Every part of a shown path exists on this machine. A part that does not, and everything after it,
+# is "...", so a name that is only text in a rule (a repository in an API path, a key where a folder
+# would be) is never printed. Rule 1 is the control: the same shape, on disk, is shown whole.
+world ondisk
+mkdir -p "$W/home/Shared/made" "$W/home/Clients/AcmeHoldings" "$P/repos"
+: > "$W/home/Shared/made/out.log"; : > "$W/home/Clients/AcmeHoldings/contract-terms.pdf"
+fixture 'Bash(cat ~/Shared/made/out.log)' \
+  'Bash(cat ~/Shared/never-made-4608/second.log)' \
+  'Bash(gh api repos/ExampleOrg/private-repo-name/issues)' \
+  'Bash(cat ~/Clients/AcmeHoldings/contract-terms.pdf)'
+offer
+check "#4608 on disk: a path that exists is shown whole" "$(has 'rule 1 (Bash cat ~/Shared/made/out.log): ')"
+check "#4608 on disk: a later part that does not exist is not shown" "$(has 'rule 2 (Bash cat ~/Shared/...): ')"
+check "#4608 on disk: nor is anything after it" "$(lacks 'second.log' 'a name after the missing part')"
+check "#4608 on disk: an API path whose first name is a folder of the project shows that folder only" "$(has 'rule 3 (Bash gh repos/...): ')"
+check "#4608 on disk: the organization in the API path is not printed" "$(lacks 'ExampleOrg' 'the organization')"
+check "#4608 on disk: the repository in the API path is not printed" "$(lacks 'private-repo-name' 'the repository')"
+check "#4608 on disk: a client folder that exists still shows" "$(has 'rule 4 (Bash cat ~/Clients/AcmeHoldings/contract-terms.pdf): ')"
+
+# A part holding an @, a long run of hex or a long run of mixed letters and digits is "[hidden]"
+# wherever it sits in the path, and so is a part over 32 characters, while the parts after it that
+# exist still show. Each folder here exists, so only the shape test hides it. Five flagged rules put
+# the picker in groups, where the names are on the rules' lines.
+HEXNAME="0123456789abcdef0123456789abcdef"
+MIXNAME="Qm9ndXNLZXlOb3RSZWFs"
+MAILNAME="GoogleDrive-ab@examplecorp.com"
+N32="folder-name-exactly-thirty-two-c"
+N33="folder-name-exactly-thirty-threes"
+check "fixture: the 32 character name is 32 characters" "$([ "${#N32}" -eq 32 ] && echo ok || echo "${#N32}")"
+check "fixture: the 33 character name is 33 characters" "$([ "${#N33}" -eq 33 ] && echo ok || echo "${#N33}")"
+world placeholders
+mkdir -p "$W/home/Shared/$HEXNAME" "$W/home/Shared/$MIXNAME" "$W/home/Shared/$N32" "$W/home/Shared/$N33" \
+  "$W/home/Library/CloudStorage/$MAILNAME/My Drive/x" "$P/$HEXNAME"
+: > "$W/home/Shared/$HEXNAME/one.log"; : > "$W/home/Shared/$MIXNAME/two.log"
+: > "$W/home/Shared/$N32/three.log"; : > "$W/home/Shared/$N33/four.log"; : > "$P/$HEXNAME/five.log"
+fixture "Bash(cat ~/Shared/$HEXNAME/one.log)" \
+  "Bash(ls ~/Library/CloudStorage/$MAILNAME/My Drive/x)" \
+  "Bash(cat ~/Shared/$MIXNAME/two.log)" \
+  "Bash(cat ~/Shared/$N32/three.log)" \
+  "Bash(cat ~/Shared/$N33/four.log)" \
+  "Bash(cat $HEXNAME/five.log)"
+offer
+check "#4608 hidden: six flagged rules are offered in groups" "$(has 'Picker, single select')"
+check "#4608 hidden: in groups each rule's line still names it" "$(has 'rule 4 (Bash cat ~/Shared/folder-name-exactly-thirty-two-c/three.log): ')"
+check "#4608 hidden: a folder named by a long run of hex" "$(has 'rule 1 (Bash cat ~/Shared/[hidden]/one.log): ')"
+check "#4608 hidden: the hex name is not printed" "$(lacks "$HEXNAME" 'the hex name')"
+check "#4608 hidden: a folder named for an address, and the part after it that is not on disk" "$(has 'rule 2 (Bash ls ~/Library/CloudStorage/[hidden]/...): ')"
+check "#4608 hidden: the address is not printed" "$(lacks 'examplecorp' 'the address')"
+check "#4608 hidden: a folder named by a long run of mixed letters and digits" "$(has 'rule 3 (Bash cat ~/Shared/[hidden]/two.log): ')"
+check "#4608 hidden: the mixed name is not printed" "$(lacks "$MIXNAME" 'the mixed name')"
+check "#4608 hidden: a 33 character name" "$(has 'rule 5 (Bash cat ~/Shared/[hidden]/four.log): ')"
+check "#4608 hidden: the 33 character name is not printed" "$(lacks "$N33" 'the 33 character name')"
+check "#4608 hidden: the first part of a path too" "$(has 'rule 6 (Bash cat [hidden]/five.log): ')"
+check "#4608 hidden: the session is told what the placeholder stands for" "$(has '[hidden] stands for')"
+
+# The program name passes the same tests: a first word with a slash is a program only where that
+# path exists, so the last part of a URL is never printed as one, and a name of the hidden shapes is
+# not shown. Rules 2 and 5 are the controls: a program that exists is named.
+world program
+mkdir -p "$W/home/bin" "$P/scripts"
+: > "$W/home/bin/mytool"; : > "$P/scripts/check.sh"
+fixture 'Bash(https://hooks.example.test/services/T0/B0/inventedhooktokenvalue --data 12345)' \
+  'Bash(~/bin/mytool --port 12345)' \
+  'Bash(/no-such-folder-4608/place/tool.sh --port 12345)' \
+  'Bash(0123456789abcdef0123 --port 12345)' \
+  'Bash(./scripts/check.sh --port 12345)' \
+  'Qm9ndXNLZXlOb3RSZWFsQm9n(//tmp/no-such-folder-4608/x)'
+offer
+check "#4608 program: a rule starting with a URL is named by its tool alone" "$(has 'rule 1 (Bash): ')"
+check "#4608 program: the last part of the URL is not printed" "$(lacks 'inventedhooktokenvalue' 'the last part of the URL')"
+check "#4608 program: a program at a path that exists is named" "$(has 'rule 2 (Bash mytool ~/bin/mytool): ')"
+check "#4608 program: a program at a path that does not exist is not named" "$(has 'rule 3 (Bash): ')"
+check "#4608 program: its file name is not printed" "$(lacks 'tool.sh' 'the file name')"
+check "#4608 program: a first word of a hidden shape is not named" "$(has 'rule 4 (Bash): ')"
+check "#4608 program: the first word of a hidden shape is not printed" "$(lacks '0123456789abcdef0123' 'the first word')"
+check "#4608 program: a script inside the project is named" "$(has 'rule 5 (Bash check.sh ./scripts/check.sh): ')"
+check "#4608 program: a tool name of a hidden shape is not printed" "$(lacks 'Qm9ndXNLZXlOb3RSZWFsQm9n' 'the tool name')"
+check "#4608 program: that rule is still listed" "$(has 'rule 6 (rule //tmp/...): ')"
+
+# A word holding = is an assignment or an option's value, never shown as a path. Rule 2 is the
+# control: the same folders, written without =, are shown, so only the = keeps them out.
+world equalswords
+mkdir -p "$P/secret/abc" "$W/home/Zebra/site" "$W/home/Apps"
+fixture 'Bash(FOO=secret/abc mytool --out=~/Zebra/site ~/Apps/)' 'Bash(mytool secret/abc ~/Zebra/site)'
+offer
+check "#4608 a word holding =: the path after the words holding = is the one shown" "$(has '"Remove rule 1 (Bash mytool ~/Apps)"')"
+check "#4608 a word holding =: the same folder without = is shown" "$(has '"Remove rule 2 (Bash mytool secret/abc)"')"
+check "#4608 a word holding =: an option's value is not printed" "$(lacks 'Zebra' 'the value of the option')"
+
+# Looking paths up has a time limit, so a disk that does not answer cannot hold the session start.
+# Past it nothing more is looked up, the rules are named by what is already known, and that is said.
+# Rule 1 in the world before this one is the control: with the default limit the path is shown.
+world lookuplimit
+mkdir -p "$W/home/Apps"
+fixture 'Bash(mytool ~/Apps/)'
+offer LOCAL_ALLOW_LOOKUP_SECONDS=0
+check "#4608 no time to look up: the rule is named by its program alone" "$(has '"Remove rule 1 (Bash mytool)"')"
+check "#4608 no time to look up: says paths were not looked up" "$(has 'were not looked up')"
+# A lookup that hangs is broken off at the limit. The stand in sleeps where a dead disk would block.
+OUT="$(python3 - "$LIB" <<'PY' 2>&1
+import importlib.util, os, sys, time
+spec = importlib.util.spec_from_file_location("lar", sys.argv[1])
+lar = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(lar)
+def stuck(path):
+    time.sleep(8)
+    return True
+os.path.lexists = stuck
+began = time.monotonic()
+with lar.Lookups(0.2) as look:
+    first, second = look("/a"), look("/b")
+took = time.monotonic() - began
+print("first=%s second=%s gave_up=%s quick=%s" % (first, second, look.gave_up, took < 4))
+PY
+)"
+check "#4608 a lookup that hangs is broken off, and nothing is looked up after it" "$([ "$OUT" = "first=False second=False gave_up=True quick=True" ] && echo ok || echo "got: ${OUT:0:300}")"
 
 # A process id is a literal argument: kill 48213 matches one process, once. A plain word is not.
 world pid
