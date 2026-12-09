@@ -22,7 +22,8 @@
 #     Code's sentence, and the command did not run, which the refusal says.
 #
 # It says SUITE-PART-UNMEASURED, never a pass, when it cannot measure: CI (no Claude Code there), no
-# claude or python3, or a session that does not finish within its deadline.
+# claude or python3, a session that does not finish within its deadline, or a control whose hooks
+# worker was never lost, which is this Mac's state and not a measurement (L411).
 # STOPPED_CALL_CLAUDE names the claude to run (default the one on PATH); STOPPED_CALL_REAL_ENGINE=0 skips.
 set -uo pipefail
 
@@ -120,9 +121,14 @@ OURS="Claude Code replaced its hooks worker while this call was still waiting (t
 echo "Measuring Claude Code $VERSION: two headless sessions whose one Bash call is stopped with the hooks worker, a stand in model and a ${HANG_S}s deadline each."
 
 if run_session bare; then
-  if [ "$(lost bare)" -ge 1 ]; then check "bare (control): the hooks worker is lost with the probe's tool.call hook in flight" ok
-  else check "bare (control): the hooks worker is lost with the probe's tool.call hook in flight" "the engine's log has no such line, so nothing here stopped a call"; fi
   got="$(handed bare)"
+  # A worker the engine never lost is this Mac's state, not a fault in what the suite checks, so
+  # neither session measures anything and the kit session is not run (L411).
+  if [ "$(lost bare)" -lt 1 ]; then
+    ran="did not run"; [ -e "$WORK/bare-proj/marker" ] && ran="ran"
+    unmeasured "on Claude Code $VERSION the control never lost the hooks worker (its debug log has no such line), so nothing stopped the call: the command $ran and the model was handed: $(printf '%s' "$got" | tr '\n' ' ' | cut -c1-300)"
+  fi
+  check "bare (control): the hooks worker is lost with the probe's tool.call hook in flight" ok
   case "$got" in
     *"$PERSONS"*) check "bare (control): with no catch reading it, the model is handed Claude Code's own sentence, a person's choice in its words" ok ;;
     *) check "bare (control): with no catch reading it, the model is handed Claude Code's own sentence, a person's choice in its words" "Claude Code $VERSION handed the model: $(printf '%s' "$got" | tr '\n' ' ' | cut -c1-300). If that is a stopped call in new words, bring STOPPED_AS_DECLINED in payload/mods/mod-kit/hooks/hold.ts up to date" ;;

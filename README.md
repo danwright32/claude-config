@@ -17499,7 +17499,11 @@ day). A hook cut for its own time has a worker that is alive, so the same senten
 person's and is handed on unchanged. `tests/test-stopped-call-engine.sh` runs both on the real
 Claude Code: with no catch reading it the model is handed Claude Code's sentence, and with
 `cutCall` it is handed the refusal and the command has not run. The first half is also the check
-that fails when Claude Code words a stopped call another way. Not covered: the command killed
+that fails when Claude Code words a stopped call another way. Where the first session never loses
+the hooks worker (twice on Claude Code 2.1.340, at loads 64 and 18, the command simply ran), the
+suite says SUITE-PART-UNMEASURED with the version and what that session saw, and does not fail
+(Dan, 2026-12-09); `tests/test-stopped-call-engine-verdicts.sh` checks that with a stand in for
+Claude Code, and that a wrong answer once the worker is lost still fails. Not covered: the command killed
 while running, which still settles as a bare "Exit code 137", and a session with no mod hook on the
 call, which has no catch to speak.
 
