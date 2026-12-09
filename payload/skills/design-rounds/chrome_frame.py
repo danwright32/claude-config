@@ -156,10 +156,11 @@ def load_screen(asked, builder, builder_name):
     """The shared screen's script and stylesheet, or two empty strings for a round with none.
 
     The one reader of screens/ for the switcher and the settled design (claude-config#1413), so a round
-    and its settled design are drawn in the same terminal. Three refusals, each one a page that would
-    otherwise throw at load, where the page can say only that the builder threw: a screen that does
-    not exist, a builder declaring the screen's own name (which replaces it for the whole page), and a
-    builder calling a screen its spec never asked for."""
+    and its settled design are drawn in the same terminal. It refuses each page that would otherwise
+    throw at load or draw nothing, where the page could say only that the builder threw: a screen that
+    does not exist, a builder declaring the screen's own name (which replaces it for the whole page),
+    a builder calling a screen its spec never asked for, and a kind in DRAWN_KINDS whose screen files
+    are missing."""
     if asked is not None and not isinstance(asked, str):
         raise ChromeError('"screen" names one shared screen, as text, and this spec gives %s'
                           % json.dumps(asked))
