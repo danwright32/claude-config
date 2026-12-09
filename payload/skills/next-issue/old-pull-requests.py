@@ -102,7 +102,16 @@ GREEN_CONCLUSIONS = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 MERGE, ASK, CLOSING = "merge", "ask", "ask about closing"
 NO_ANSWER = "GitHub has not said whether it conflicts with its base"
 REPO = re.compile(r"[\w.-]+/[\w.-]+")
-SIGN_OFF_BODY = re.compile(r"sign[ -]?off|signs off|revers(e|es|ed|ing|al)\b", re.I)
+# A description saying it still waits on Dan's sign off: a wait, a hold or a need, then Dan's or his
+# sign off later in the same sentence (a period with no space after it, as in a file name, does
+# not end one), or a "For Dan to sign off" or "Dan's to sign off". A sign off already given ("Dan
+# signed off", a "Dan's sign-off" heading over his approval) and a mention of a reversal hold nothing.
+# The 250 character reach spans a held merge that names its other wait first: the longest such
+# match in the repository's last 200 pull request descriptions ran 179 characters on 2026-12-09.
+SIGN_OFF_BODY = re.compile(
+    r"\b(?:wait(?:s|ed|ing)?|held|holding|need(?:s|ed)?)\b(?:[^.\n]|\.(?=\S)){0,250}?"
+    r"\b(?:Dan[\u2019']s|his)\s+sign[ -]?off\b"
+    r"|\bfor\s+Dan\s+to\s+sign[ -]?off\b|\bDan[\u2019']s\s+to\s+sign[ -]?off\b", re.I)
 # The door to mod-kit's issuesOfBranch, the one reader of the issues a branch names, which sits in
 # the hooks folder beside the skills folder both in the checkout and once installed.
 HEAD_READER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "hooks", "lib", "branch-issues.mjs")

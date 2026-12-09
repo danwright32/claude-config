@@ -249,6 +249,22 @@ same "bad byte from the sorter: the check exits 0" 0 "$code"
 has "bad byte from the sorter: the pull request is still told" "o/w#71 (Change 71" "$out"
 lacks "bad byte from the sorter: and nothing raised" "Traceback" "$(cat "$S/err")"
 
+# ==== a check that fails unexpectedly says so in its block, and still lets the turn go on ====
+# Its state folder cannot be made, because a file stands where the folder would go (#4718).
+T="$S/t8.jsonl"; : > "$T"
+created o/w 81
+listing o/w "$(pr 81 OPEN dan-a)"
+printf 'not a folder\n' > "$S/home-file"
+out="$(printf '{"session_id":"s8","transcript_path":"%s","stop_hook_active":false}' "$T" \
+  | env CLAUDE_HOME="$S/home-file" CLAUDE_SLEEP_RECORD="$S/no-sleep.json" OLD_PRS_GH="$S/gh-run" FAKE_GH_DIR="$G" \
+    bash "$HOOK" 2>"$S/err")"; code=$?
+same "crash: the hook still exits 0, so the turn is not stopped by an error" 0 "$code"
+same "crash: what it prints is the block's JSON" "block" "$(printf '%s' "$out" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("decision"))' 2>&1)"
+has "crash: the block says the open pull request check could not run" "OPEN PULL REQUESTS: this check could not run" "$out"
+has "crash: naming the exception's type" "NotADirectoryError" "$out"
+has "crash: and its message" "home-file/state" "$out"
+lacks "crash: never the traceback" "Traceback" "$out"
+
 # ==== it is wired as a Stop hook ====
 . "$DIR/lib/settings-file.sh"
 has "wired: registered under Stop" "session-open-prs.sh" "$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(json.dumps(d["hooks"]["Stop"]))' "$(hook_settings_file "$DIR/..")")"

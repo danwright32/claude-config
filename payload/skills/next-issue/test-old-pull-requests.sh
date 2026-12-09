@@ -204,6 +204,34 @@ prs prs.json '{"number":71}'
 OLD_PRS_NODE="$SCRATCH/no-node" run list --now "$NOW"
 has "closing: a branch whose issues could not be read is said and waits on Dan, never read as naming none" "] ask: which issues its branch names could not be read" "$(row 71)"
 
+# ==== 2c. which descriptions hold it for Dan's sign off ====
+# Only a description saying the pull request still waits on Dan's sign off holds it. One that only
+# mentions a reversal, or says he has already signed off, does not (#4718). Each body is worded as
+# descriptions in this repository word it.
+reset
+prs prs.json \
+  $'{"number":52,"body":"Reversing this is a one line change if you prefer the old behavior."}' \
+  $'{"number":53,"body":"Dan signed off this merge on 2026-12-07, after both MacBooks\' counts: it reverses the #3772 scope decision."}' \
+  $'{"number":54,"body":"## Dan\'s sign-off\\n\\nThis reverses two decisions recorded in DESIGN.md. Dan approved both on 2026-12-09."}' \
+  $'{"number":50,"body":"The merge waits for CI. Dan\'s sign off was given in the picker."}' \
+  $'{"number":55,"body":"This changes what a safety control decides, so it waits for Dan\'s sign off before merging."}' \
+  $'{"number":56,"body":"It changes what guards decide, so it waits for the count on both Macs and for Dan\'s sign off."}' \
+  $'{"number":57,"body":"## For Dan to sign off\\n\\nThese change what a safety control decides."}' \
+  $'{"number":58,"body":"**Waiting for Dan\\u2019s sign-off before merge:** this changes what two guards decide."}' \
+  $'{"number":59,"body":"That is outside what he approved, so it needs his sign off before it merges."}'
+run list --now "$NOW"
+same "sign off: exits 0" 0 "$code"
+has "sign off: a description that only mentions a reversal is not held" "OLD PR #52 [7 days, waiting] merge: " "$(row 52)"
+has "sign off: one Dan has already signed off is not held" "OLD PR #53 [7 days, waiting] merge: " "$(row 53)"
+has "sign off: a heading over a sign off already given is not held" "OLD PR #54 [7 days, waiting] merge: " "$(row 54)"
+has "sign off: a wait in one sentence and a sign off given in the next is not held" "OLD PR #50 [7 days, waiting] merge: " "$(row 50)"
+has "sign off: waits for Dan's sign off holds it" "] ask: its description says it waits on Dan's sign off" "$(row 55)"
+has "sign off: waits for a count and for Dan's sign off holds it" "] ask: its description says it waits on Dan's sign off" "$(row 56)"
+has "sign off: a For Dan to sign off heading holds it" "] ask: its description says it waits on Dan's sign off" "$(row 57)"
+has "sign off: a curly apostrophe holds it as a straight one does" "] ask: its description says it waits on Dan's sign off" "$(row 58)"
+has "sign off: needs his sign off holds it" "] ask: its description says it waits on Dan's sign off" "$(row 59)"
+has "sign off: the count line" "4 to merge, 5 to ask Dan about, 0 to ask him about closing" "$out"
+
 # ==== 3. the state words ====
 reset
 prs prs.json '{"number":41,"mergeable":"CONFLICTING"}' '{"number":42,"mergeable":"UNKNOWN"}' \

@@ -211,7 +211,20 @@ def told_words(key, bucket, why, title):
 
 
 def main():
+    """The check, and its block. An error it did not expect is said in the block rather than left
+    to a traceback on stderr, which nobody reads at a turn end, and the hook still exits 0."""
     sys.stdout.reconfigure(errors="replace")
+    try:
+        return check()
+    except Exception as e:  # noqa: BLE001  every failure is said, whatever raised it
+        why = " ".join(f"{type(e).__name__}: {e}".split())
+        print(json.dumps({"decision": "block", "reason": (
+            f"OPEN PULL REQUESTS: this check could not run ({why}), so whether a pull request this "
+            "session opened is still open and waiting to be settled is unknown. It runs again at the next turn end.")}))
+        return 0
+
+
+def check():
     ap = argparse.ArgumentParser()
     for a in ("--transcript", "--session", "--state-dir", "--helper"):
         ap.add_argument(a, required=True)
