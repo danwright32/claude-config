@@ -53,11 +53,16 @@ const modKit: { name: string; register: Register } = {
         git: async () => { throw new Error("mod-kit's git is not stood in by these tests") },
         pipeline: async () => { throw new Error("mod-kit's pipeline is not stood in by these tests") },
         workingTree: async () => { throw new Error("mod-kit's workingTree is not stood in by these tests") },
-        repo: async () => { throw new Error("mod-kit's repo is not stood in by these tests") },
         gh: async () => { throw new Error("mod-kit's gh is not stood in by these tests") },
         mergeHelper: async () => { throw new Error("mod-kit's mergeHelper is not stood in by these tests") },
         goal: async () => { throw new Error("mod-kit's goal is not stood in by these tests") },
-        ghRepo: async () => { throw new Error("mod-kit's ghRepo is not stood in by these tests") },
+        // The one reading of a repository every mod uses, standing in for github.com remotes and
+        // owner/name spellings only; mod-kit's own tests prove the real readers.
+        ghRepo: async ({ spelling }: { spelling: string }) => (/^[\w.-]+\/[\w.-]+$/.test(spelling.trim()) ? spelling.trim().toLowerCase() : null),
+        repo: async ({ remote }: { root?: string | null; remote: string | null }) => {
+          const m = /github\.com[:/]([\w.-]+)\/([\w.-]+?)(?:\.git)?$/.exec(remote ?? '')
+          return { github: m ? `${m[1]}/${m[2]}` : null, name: m?.[2] ?? null }
+        },
         linkRepo: async () => { throw new Error("mod-kit's linkRepo is not stood in by these tests") },
         branch: async () => { throw new Error("mod-kit's branch is not stood in by these tests") },
         pane: async () => { throw new Error("mod-kit's pane is not stood in by these tests") },
@@ -71,6 +76,13 @@ const modKit: { name: string; register: Register } = {
         if (lacks) delete (modkit as Record<string, unknown>)[lacks]
       }
       return { ...built, modkit }
+    })
+    // mod-kit's /press (#939): what Dan types where a click cannot land, raised as the same press.
+    // The real one refuses a button the band is not showing; this one raises any, as a press does
+    // that was typed just before the band was drawn again without its button.
+    on('command.run', { command: 'press' }, async ($, e) => {
+      await $.modkit.press({ element: e.args.trim().replace(' ', ':'), surface: 'terminal', how: 'typed' })
+      return { text: '' }
     })
     on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
       const rows = ((await $.state.get({ plugin: 'mod-kit', key: 'band' })) as { value?: Row[] }).value ?? []
@@ -105,23 +117,51 @@ const withOldKit = { plugins: [modKit, { name: 'kit-lacks-clear-band-row', regis
 const MIN = 60_000
 const HOUR = 60 * MIN
 const T0 = 1_000 * HOUR
+// The folder a handoff saved before #4330 sits in, keyed on the session's folder, and the one every
+// handoff is saved in since, keyed on the GitHub repository; each line of work has its own file.
 const DIR = `${'/Users'}/x/.claude/state/handoff/repo`
 const CURRENT = `${DIR}/current.json`
+const GDIR = `${'/Users'}/x/.claude/state/handoff/github/x/repo`
+const lineOf = (session: string, dir = GDIR) => `${dir}/line-${session}.json`
+const LINE_A = lineOf('sess-a')
+const LINE_B = lineOf('sess-b')
 const PROMPT = 'Continue milestone 18 in claude-config. Read #615 and its latest comment first. Do not build anything without asking.'
 
 type Gh = Record<string, { exitCode: number; stdout?: string; stderr?: string }>
 const issue = (state: string, updated: string, extra: object = {}) => ({ exitCode: 0, stdout: JSON.stringify({ state, updated_at: updated, ...extra }) })
 
 // This Mac beneath the handoff: files in memory, mv and mkdir acting on them, gh answering per
-// path as each test sets it, the clock, the session's repository, and Claude Code's own band.
-const world = (on: On, init: { files?: Record<string, string>; gh?: Gh; root?: string; submit?: () => void; mvFailsTo?: string; noHome?: boolean; holdFails?: string; releaseFails?: string } = {}) => {
+// path as each test sets it, the clock, the session's id and repository, the slash commands it has,
+// and Claude Code's own band.
+const world = (
+  on: On,
+  init: { files?: Record<string, string>; stored?: Record<string, unknown>; storeFails?: string; gh?: Gh; root?: string; submit?: () => void; mvFailsTo?: string; noHome?: boolean; noRepo?: boolean; session?: string; slash?: string[]; holdFails?: string; releaseFails?: string } = {},
+) => {
+  // The mod's $.store, which outlives the process on this Mac.
+  const stored: Record<string, unknown> = { ...init.stored }
+  on('store.get', ($, e) => {
+    if (init.storeFails) throw new Error(init.storeFails)
+    return { value: stored[e.key] } as never
+  })
+  on('store.set', ($, e) => {
+    stored[e.key] = e.value
+    return { value: undefined } as never
+  })
+  on('store.delete', ($, e) => {
+    delete stored[e.key]
+    return { value: undefined } as never
+  })
+  on('store.keys', () => ({ value: Object.keys(stored) }) as never)
+  const session = { id: init.session ?? 'sess-a' }
   // #2132: each hold, letting go and prompt sent, in the order they happened.
   const order: string[] = []
   const files: Record<string, string> = { ...init.files }
   const gh: Gh = { ...init.gh }
+  const ghCalls: string[] = []
   const toasts: string[] = []
   const logs: string[] = []
   const submitted: { text: string; asUser?: boolean }[] = []
+  const ran: { command: string; args: string }[] = []
   const commands: string[] = []
   const tools: string[] = []
   mock.env(on, init.noHome ? {} : { HOME: `${'/Users'}/x` })
@@ -134,7 +174,13 @@ const world = (on: On, init: { files?: Record<string, string>; gh?: Gh; root?: s
     if (!(e.path in files)) throw new Error(`ENOENT: ${e.path}`)
     return { value: files[e.path] as string }
   })
-  on('fs.exists', ($, e) => ({ value: e.path in files }) as never)
+  on('fs.exists', ($, e) => ({ value: e.path in files || Object.keys(files).some(k => k.startsWith(`${e.path}/`)) }) as never)
+  on('fs.list', ($, e) => {
+    const under = Object.keys(files).filter(k => k.startsWith(`${e.path}/`))
+    if (!under.length) throw new Error(`ENOENT: ${e.path}`)
+    const names = [...new Set(under.map(k => k.slice(e.path.length + 1).split('/')[0] as string))]
+    return { value: names.map(name => ({ name, kind: `${e.path}/${name}` in files ? 'file' : 'dir', size: 0 })) } as never
+  })
   on('process.run', ($, e) => {
     const [cmd, ...rest] = e.argv
     const r = (exitCode: number, stdout = '', stderr = '') => ({ value: { exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false } })
@@ -155,14 +201,28 @@ const world = (on: On, init: { files?: Record<string, string>; gh?: Gh; root?: s
       return r(0)
     }
     if (cmd === 'gh' && rest[0] === 'api') {
+      ghCalls.push(rest[1] as string)
+      // Real gh fills {owner}/{repo} from the folder's git remote, which a folder that is no
+      // repository has none of (#4319).
+      if ((rest[1] as string).includes('{owner}') && init.noRepo) return r(1, '', 'unable to expand placeholder in path: failed to run git: fatal: not a git repository (or any of the parent directories): .git')
       const a = gh[rest[1] as string] ?? { exitCode: 1, stderr: `gh: Not Found (HTTP 404)` }
       return r(a.exitCode, a.stdout ?? '', a.stderr ?? '')
     }
     return r(1, '', 'unexpected')
   })
-  on('session.repo', () => ({ value: { root: init.root ?? '/repo', remote: 'git@github.com:x/repo.git', internal: false, name: null } }) as never)
-  on('session.root', () => ({ value: '/repo' }) as never)
+  on('session.repo', () => (init.noRepo ? { value: null } : { value: { root: init.root ?? '/repo', remote: 'git@github.com:x/repo.git', internal: false, name: null } }) as never)
+  on('session.root', () => ({ value: init.noRepo ? `${'/Users'}/x` : '/repo' }) as never)
+  on('session.id', () => ({ value: session.id }) as never)
   on('session.start', ($, e) => ({ cwd: e.cwd }))
+  on('command.list', () => ({ value: ['handoff', 'compact', ...(init.slash ?? ['orchestrate'])].map(name => ({ name, description: '', source: 'user' })) }) as never)
+  // Another command the handoff runs (Use on a handoff that starts with one), as Claude Code runs it.
+  on('command.run', ($, e, next) => {
+    if (e.command === 'handoff') return next(e)
+    order.push('run')
+    init.submit?.()
+    ran.push({ command: e.command, args: e.args })
+    return { text: '' }
+  })
   on('command.register', ($, e) => {
     commands.push(e.name)
     return { value: { command: e.name } } as never
@@ -189,7 +249,7 @@ const world = (on: On, init: { files?: Record<string, string>; gh?: Gh; root?: s
     const { Text } = $.ui.resolve(e)
     return <Text>engine band</Text>
   })
-  return { files, gh, toasts, logs, submitted, commands, tools, clock, order }
+  return { files, stored, session, gh, ghCalls, toasts, logs, submitted, ran, commands, tools, clock, order }
 }
 
 const start = async ($: { session: { start: (e: never) => Promise<unknown> } }, clock: { settle: () => Promise<void> }, isInteractive = true) => {
@@ -200,9 +260,12 @@ const BASELINE = [
   { kind: 'milestone', number: 18, state: 'open', updatedAt: 'm' },
   { kind: 'issue', number: 615, state: 'open', updatedAt: 'a' },
 ]
+// A handoff as saved before #4330, one per folder, still read and offered where it was saved.
 const saved = (over: object = {}) => JSON.stringify({ v: 1, repo: '/repo', savedAt: T0 - 3 * HOUR, title: 'Continue milestone 18 design rounds', prompt: PROMPT, baseline: BASELINE, ...over })
+// A handoff as saved since: filed under its GitHub repository, in the file of the session that saved it.
+const line = (session: string, over: object = {}) => JSON.stringify({ v: 2, repo: 'x/repo', session, savedAt: T0 - 3 * HOUR, title: 'Continue milestone 18 design rounds', prompt: PROMPT, baseline: BASELINE, ...over })
 // GitHub as it stood when the handoff was saved: milestone 18 and #615 both open, unchanged.
-const M18 = { 'repos/{owner}/{repo}/milestones/18': issue('open', 'm') }
+const M18 = { 'repos/x/repo/milestones/18': issue('open', 'm') }
 
 const band = { plugin: 'mod-kit', surface: 'terminal', component: 'AbovePrompt', props: { hasSurvey: false, isWorking: false, maxRows: 20, bodyColumns: 120, scroll: { offset: 0, bodyRows: 20 }, view: {} } } as never
 type El = { type: string; key?: string; props: Record<string, unknown>; children: (El | string)[] }
@@ -216,8 +279,20 @@ const lines = async (ui: Ui) => {
 }
 const mount = async ($: { ui: { mount: (t: never) => Promise<unknown> } }) => (await $.ui.mount(band)) as unknown as Ui
 
+// #4441: several lines of work, each saved by its own session an hour before the last, so number 1
+// is the newest. None names an issue, so drawing them asks GitHub nothing.
+const many = (count: number): Record<string, string> =>
+  Object.fromEntries(Array.from({ length: count }, (_, i) => [lineOf(`s${i + 1}`), line(`s${i + 1}`, { savedAt: T0 - (i + 1) * HOUR, title: `Line of work ${i + 1}`, prompt: `Pick up line ${i + 1}.`, baseline: [] })]))
+const BUTTONS = '[Use]  [Hide]  [Dismiss]'
+// The band's rows as Dan counts them: one for each handoff drawn, and one for the line counting the rest.
+const rows = (drawn: string[]) => drawn.filter(l => l.startsWith('Handoff saved ') || l.startsWith('+')).length
+// Where the mod's store keeps that session sess-a hid the handoff of line s2.
+const HIDDEN_S2 = 'hidden:sess-a:Users_x_.claude_state_handoff_github_x_repo_line-s2.json'
+// A press typed as /press, through the stand-in above.
+const typed = async ($: { command: { run: (e: never) => Promise<unknown> } }, element: string) => $.command.run({ command: 'press', args: element.replace(':', ' ') } as never)
+
 test('/handoff asks Claude to write it, and the save stores it with what it names as GitHub has them now', withKit, async ($, on) => {
-  const w = world(on, { gh: { ...M18, 'repos/{owner}/{repo}/issues/615': issue('open', 'a') } })
+  const w = world(on, { gh: { ...M18, 'repos/x/repo/issues/615': issue('open', 'a') } })
   await start($, w.clock)
   expect(w.commands).toEqual(['handoff'])
   expect(w.tools).toEqual(['save'])
@@ -230,9 +305,11 @@ test('/handoff asks Claude to write it, and the save stores it with what it name
   const r = (await $.tool.call({ tool: 'mcp__handoff__save', title: 'Continue milestone 18 design rounds', prompt: PROMPT } as never)) as { result?: string; deny?: string }
   expect(r.deny).toBeUndefined()
   expect(r.result).toContain(PROMPT)
-  expect(JSON.parse(w.files[CURRENT] as string)).toEqual({
-    v: 1,
-    repo: '/repo',
+  expect(r.result).toContain('The next session started in x/repo offers it above the prompt.')
+  expect(JSON.parse(w.files[LINE_A] as string)).toEqual({
+    v: 2,
+    repo: 'x/repo',
+    session: 'sess-a',
     savedAt: T0,
     title: 'Continue milestone 18 design rounds',
     prompt: PROMPT,
@@ -245,7 +322,7 @@ test('Claude cannot write a handoff on its own: the save is refused until Dan ru
   await start($, w.clock)
   const r = (await $.tool.call({ tool: 'mcp__handoff__save', title: 'T', prompt: 'P' } as never)) as { deny?: string; isError?: boolean; text?: string }
   expect(r.deny ?? r.text).toBe('A handoff is written only when Dan runs /handoff.')
-  expect(CURRENT in w.files).toBe(false)
+  expect(Object.keys(w.files)).toEqual([])
 })
 
 // #707: this mod answers its save tool itself, so the secret guard beneath it never sees the call;
@@ -266,39 +343,560 @@ test('a save with no title or no prompt is refused, naming what is missing', wit
   await $.command.run({ command: 'handoff', args: '' } as never)
   const r = (await $.tool.call({ tool: 'mcp__handoff__save', title: ' ', prompt: PROMPT } as never)) as { deny?: string; text?: string }
   expect(r.deny ?? r.text).toBe('The handoff needs a title of a few words and the whole opening prompt.')
-  expect(CURRENT in w.files).toBe(false)
+  expect(Object.keys(w.files)).toEqual([])
 })
 
-test('a new /handoff replaces the saved one, and the old one is archived, never deleted', withKit, async ($, on) => {
-  const w = world(on, { files: { [CURRENT]: saved() }, gh: { ...M18, 'repos/{owner}/{repo}/issues/615': issue('open', 'a') } })
+test('a new /handoff in the same session replaces its own saved one, and the old one is archived, never deleted', withKit, async ($, on) => {
+  const w = world(on, { files: { [LINE_A]: line('sess-a') }, gh: { ...M18, 'repos/x/repo/issues/615': issue('open', 'a') } })
   await start($, w.clock)
   await $.command.run({ command: 'handoff', args: '' } as never)
   await $.tool.call({ tool: 'mcp__handoff__save', title: 'New work', prompt: 'Pick up #615.' } as never)
-  expect(JSON.parse(w.files[CURRENT] as string).title).toBe('New work')
-  expect(JSON.parse(w.files[`${DIR}/archive/${T0}-replaced.json`] as string).title).toBe('Continue milestone 18 design rounds')
+  expect(JSON.parse(w.files[LINE_A] as string).title).toBe('New work')
+  expect(JSON.parse(w.files[`${GDIR}/archive/${T0}-replaced-sess-a.json`] as string).title).toBe('Continue milestone 18 design rounds')
 })
 
-test('the next session start shows the handoff with its age, amber lead, then Use and Dismiss', withKit, async ($, on) => {
-  const w = world(on, { files: { [CURRENT]: saved() }, gh: { ...M18, 'repos/{owner}/{repo}/issues/615': issue('open', 'a') } })
+// #4330: two lines of work in one repository, told apart by the session that saved each.
+test('a save by a second line of work never replaces the first line handoff', withKit, async ($, on) => {
+  const w = world(on, { files: { [LINE_B]: line('sess-b', { title: 'Continue milestone 30' }), [CURRENT]: saved({ title: 'Older work' }) }, gh: { ...M18, 'repos/x/repo/issues/615': issue('open', 'a') } })
+  await start($, w.clock)
+  await $.command.run({ command: 'handoff', args: '' } as never)
+  await w.clock.settle()
+  const r = (await $.tool.call({ tool: 'mcp__handoff__save', title: 'Finish #615 and continue milestone 29', prompt: 'Continue milestone 29.' } as never)) as { deny?: string }
+  expect(r.deny).toBeUndefined()
+  expect(JSON.parse(w.files[LINE_B] as string).title).toBe('Continue milestone 30')
+  expect(JSON.parse(w.files[CURRENT] as string).title).toBe('Older work')
+  expect(JSON.parse(w.files[LINE_A] as string).title).toBe('Finish #615 and continue milestone 29')
+  expect(Object.keys(w.files).filter(k => k.includes('/archive/'))).toEqual([])
+})
+
+// #4319: a handoff starting with a slash command is sent by Use as that command, so the save refuses
+// one this session has no such command for, rather than Use failing on it later.
+test('a save starting with a command this session does not have is refused, naming it', withKit, async ($, on) => {
+  const w = world(on, { slash: [] })
+  await start($, w.clock)
+  await $.command.run({ command: 'handoff', args: '' } as never)
+  await w.clock.settle()
+  const r = (await $.tool.call({ tool: 'mcp__handoff__save', title: 'Continue milestone 30', prompt: '/orchestrate Continue milestone 30.' } as never)) as { deny?: string; text?: string }
+  expect(r.deny ?? r.text).toBe('The handoff starts with /orchestrate, a command this session does not have, so Use could not run it. Start the prompt with words, or with a command this session has.')
+  expect(Object.keys(w.files)).toEqual([])
+})
+
+// #4319: outside a repository the repository comes from the save, never from the prompt's words.
+test('a save from a folder that is no repository needs the repository, and its checks ask GitHub for that one', withKit, async ($, on) => {
+  const w = world(on, {
+    noRepo: true,
+    gh: { 'repos/danwright32/claude-config': { exitCode: 0, stdout: '{}' }, 'repos/danwright32/claude-config/milestones/30': issue('open', 'm'), 'repos/danwright32/claude-config/issues/615': issue('open', 'a') },
+  })
+  await start($, w.clock)
+  await $.command.run({ command: 'handoff', args: '' } as never)
+  await w.clock.settle()
+  expect(w.submitted[0]?.text).toContain('`repository`')
+  const missing = (await $.tool.call({ tool: 'mcp__handoff__save', title: 'Continue milestone 30', prompt: 'Work in danwright32/claude-config. Read #615.' } as never)) as { deny?: string; text?: string }
+  expect(missing.deny ?? missing.text).toBe('This session is in no GitHub repository, so the save needs `repository`: the owner/name of the repository this work belongs to.')
+  expect(Object.keys(w.files)).toEqual([])
+  const r = (await $.tool.call({ tool: 'mcp__handoff__save', title: 'Continue milestone 30', prompt: 'Work in danwright32/claude-config. Read #615.', repository: 'danwright32/claude-config' } as never)) as { deny?: string; result?: string }
+  expect(r.deny).toBeUndefined()
+  const rec = JSON.parse(w.files[lineOf('sess-a', `${'/Users'}/x/.claude/state/handoff/github/danwright32/claude-config`)] as string)
+  expect(rec.repo).toBe('danwright32/claude-config')
+  expect(rec.baseline).toEqual([
+    { kind: 'milestone', number: 30, state: 'open', updatedAt: 'm' },
+    { kind: 'issue', number: 615, state: 'open', updatedAt: 'a' },
+  ])
+  expect(w.ghCalls.filter(p => p.includes('{owner}'))).toEqual([])
+})
+
+test('a save naming a repository GitHub does not have is refused with its reason, and nothing is written', withKit, async ($, on) => {
+  const w = world(on, { noRepo: true })
+  await start($, w.clock)
+  await $.command.run({ command: 'handoff', args: '' } as never)
+  await w.clock.settle()
+  const r = (await $.tool.call({ tool: 'mcp__handoff__save', title: 'T', prompt: 'P', repository: 'danwright32/nope' } as never)) as { deny?: string; text?: string }
+  expect(r.deny ?? r.text).toBe('The handoff could not be saved: GitHub could not find danwright32/nope (gh: Not Found (HTTP 404)).')
+  expect(Object.keys(w.files)).toEqual([])
+})
+
+test('a save naming another repository than the one the session is in is refused', withKit, async ($, on) => {
+  const w = world(on)
+  await start($, w.clock)
+  await $.command.run({ command: 'handoff', args: '' } as never)
+  await w.clock.settle()
+  expect(w.submitted[0]?.text).not.toContain('`repository`')
+  const r = (await $.tool.call({ tool: 'mcp__handoff__save', title: 'T', prompt: 'P', repository: 'someone/else' } as never)) as { deny?: string; text?: string }
+  expect(r.deny ?? r.text).toBe('This session is in x/repo, and a handoff is saved for the repository its session is in: leave `repository` out.')
+  expect(Object.keys(w.files)).toEqual([])
+})
+
+test('the next session start shows the handoff with its age, amber lead, then Use, Hide and Dismiss', withKit, async ($, on) => {
+  const w = world(on, { files: { [LINE_B]: line('sess-b') }, gh: { ...M18, 'repos/x/repo/issues/615': issue('open', 'a') } })
   await start($, w.clock)
   const ui = await mount($)
-  expect(await lines(ui)).toEqual(['Handoff saved 3h ago: Continue milestone 18 design rounds', '[Use]  [Dismiss]'])
+  expect(await lines(ui)).toEqual(['Handoff saved 3h ago: Continue milestone 18 design rounds', BUTTONS])
   expect((await ui.find({ type: 'Text', text: 'Handoff saved 3h ago: ' }))?.props).toMatchObject({ color: 'warning', bold: true })
   await ui.unmount()
 })
 
-test('something it names that changed since gets its own grey line under it (an injected issue state change)', withKit, async ($, on) => {
-  const w = world(on, { files: { [CURRENT]: saved() }, gh: { ...M18, 'repos/{owner}/{repo}/issues/615': issue('closed', 'b') } })
+// A handoff saved before #4330, in its folder's one current.json, is read and offered as it was.
+test('a handoff saved in the old one per folder file is still offered, used and checked against the session repository', withKit, async ($, on) => {
+  const w = world(on, { files: { [CURRENT]: saved() }, gh: { ...M18, 'repos/x/repo/issues/615': issue('closed', 'b') } })
   await start($, w.clock)
   const ui = await mount($)
-  expect(await lines(ui)).toEqual(['Handoff saved 3h ago: Continue milestone 18 design rounds', '   changed since: #615 closed', '[Use]  [Dismiss]'])
+  expect(await lines(ui)).toEqual(['Handoff saved 3h ago: Continue milestone 18 design rounds', '   changed since: #615 closed', BUTTONS])
+  await ui.press({ key: 'handoff:use:1' })
+  await w.clock.settle()
+  expect(w.submitted).toEqual([{ text: PROMPT, asUser: true }])
+  expect(JSON.parse(w.files[`${DIR}/archive/${T0}-used.json`] as string).prompt).toBe(PROMPT)
+  await ui.unmount()
+})
+
+// #4319: one saved before in a folder that is no repository has no repository to be checked
+// against, and says so rather than asking gh to guess one from the folder.
+test('an old handoff saved outside a repository says its names have no repository to be checked against', withKit, async ($, on) => {
+  const HOME_DIR = `${'/Users'}/x/.claude/state/handoff/Users_x`
+  const w = world(on, { noRepo: true, files: { [`${HOME_DIR}/current.json`]: saved({ repo: `${'/Users'}/x`, baseline: [] }) } })
+  await start($, w.clock)
+  const ui = await mount($)
+  expect(await lines(ui)).toEqual([
+    'Handoff saved 3h ago: Continue milestone 18 design rounds',
+    '   milestone 18 could not be checked: it was saved outside a GitHub repository, so there is none to ask',
+    '   #615 could not be checked: it was saved outside a GitHub repository, so there is none to ask',
+    BUTTONS,
+  ])
+  expect(w.ghCalls).toEqual([])
+  await ui.unmount()
+})
+
+// #4330: a compaction, a resume or a reload of the mod is no new start, so nothing is offered then,
+// whatever another session saved meanwhile.
+test('a compact offers no handoff another session saved', withKit, async ($, on) => {
+  const w = world(on, { gh: { ...M18, 'repos/x/repo/issues/615': issue('open', 'a') } })
+  await start($, w.clock)
+  const ui = await mount($)
+  expect(await lines(ui)).toEqual(['engine band'])
+  w.files[LINE_B] = line('sess-b', { title: 'Continue milestone 30' })
+  w.files[CURRENT] = saved()
+  await start($, w.clock)
+  expect(await lines(ui)).toEqual(['engine band'])
+  await ui.unmount()
+})
+
+// A resume in a new process keeps the session's id, which this Mac has already seen start.
+test('a resume offers nothing, even in a new process', withKit, async ($, on) => {
+  const w = world(on, { files: { [LINE_B]: line('sess-b') }, stored: { 'started:sess-a': T0 - HOUR }, gh: { ...M18, 'repos/x/repo/issues/615': issue('open', 'a') } })
+  await start($, w.clock)
+  const ui = await mount($)
+  expect(await lines(ui)).toEqual(['engine band'])
+  await ui.unmount()
+})
+
+// /clear starts a conversation with a new id: a new start, which offers what is saved.
+test('a start under a new session id offers what is saved', withKit, async ($, on) => {
+  const w = world(on, { gh: { ...M18, 'repos/x/repo/issues/615': issue('open', 'a') } })
+  await start($, w.clock)
+  w.files[LINE_B] = line('sess-b')
+  w.session.id = 'sess-c'
+  await start($, w.clock)
+  const ui = await mount($)
+  expect((await lines(ui))[0]).toBe('Handoff saved 3h ago: Continue milestone 18 design rounds')
+  await ui.unmount()
+})
+
+test('a start that cannot be told new offers nothing, says why, and the session still starts', withKit, async ($, on) => {
+  const w = world(on, { files: { [LINE_B]: line('sess-b') }, storeFails: 'the store is locked', gh: { ...M18, 'repos/x/repo/issues/615': issue('open', 'a') } })
+  const r = await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true } as never)
+  await w.clock.settle()
+  expect(r).toEqual({ cwd: '/repo' })
+  expect(w.commands).toEqual(['handoff'])
+  const ui = await mount($)
+  expect(await lines(ui)).toEqual(['engine band'])
+  expect(w.logs).toHaveLength(1)
+  expect(w.logs[0]).toMatch(/^A saved handoff was not offered: whether this session is newly started could not be read \(\S.*\)\.$/)
+  await ui.unmount()
+})
+
+test('session starts older than two weeks are forgotten, at most once a day', withKit, async ($, on) => {
+  const w = world(on, { stored: { 'started:old': T0 - 15 * 24 * HOUR, 'started:recent': T0 - 13 * 24 * HOUR, 'started:junk': 'x', other: 1 } })
+  await start($, w.clock)
+  expect(w.stored).toEqual({ 'started:recent': T0 - 13 * 24 * HOUR, other: 1, 'started:sess-a': T0, 'started-swept': T0 })
+  w.stored['started:old'] = T0 - 20 * 24 * HOUR
+  w.session.id = 'sess-c'
+  await start($, w.clock)
+  expect(w.stored['started:old']).toBe(T0 - 20 * 24 * HOUR)
+})
+
+// #4441: every handoff saved is listed on the band, newest first, each with its own buttons.
+test('with more than one saved, each is listed newest first, and Use on one leaves the others saved and on the band', withKit, async ($, on) => {
+  const w = world(on, {
+    files: { [CURRENT]: saved({ title: 'Older work' }), [LINE_B]: line('sess-b', { savedAt: T0 - HOUR, title: 'Continue milestone 30', prompt: 'Continue milestone 30.', baseline: [] }) },
+    gh: { ...M18, 'repos/x/repo/milestones/30': issue('open', 'm'), 'repos/x/repo/issues/615': issue('closed', 'b') },
+  })
+  await start($, w.clock)
+  const ui = await mount($)
+  expect(await lines(ui)).toEqual(['Handoff saved 1h ago: Continue milestone 30', BUTTONS, 'Handoff saved 3h ago: Older work', '   changed since: #615 closed', BUTTONS])
+  await ui.press({ key: 'handoff:use:1' })
+  await w.clock.settle()
+  expect(w.submitted).toEqual([{ text: 'Continue milestone 30.', asUser: true }])
+  expect(LINE_B in w.files).toBe(false)
+  expect(JSON.parse(w.files[CURRENT] as string).title).toBe('Older work')
+  expect(await lines(ui)).toEqual(['Handoff saved 3h ago: Older work', '   changed since: #615 closed', BUTTONS])
+  await ui.unmount()
+})
+
+// #4441: the band draws the newest three and counts the rest in one line, so it never holds more
+// than four rows of handoffs however many lines of work are saved.
+for (const [count, more] of [[1, 0], [3, 0], [4, 1], [12, 9]] as const) {
+  test(`${count} saved: the band lists the newest ${Math.min(count, 3)} in at most 4 rows${more ? `, and counts the other ${more} in one line` : ''}`, withKit, async ($, on) => {
+    const w = world(on, { files: many(count) })
+    await start($, w.clock)
+    const ui = await mount($)
+    const band = await lines(ui)
+    expect(band).toEqual([
+      ...Array.from({ length: Math.min(count, 3) }, (_, i) => [`Handoff saved ${i + 1}h ago: Line of work ${i + 1}`, BUTTONS]).flat(),
+      ...(more ? [`+${more} more: type /handoff list to see all`] : []),
+    ])
+    expect(rows(band)).toBe(Math.min(count, 3) + (more ? 1 : 0))
+    expect(rows(band)).toBeLessThanOrEqual(4)
+    await ui.unmount()
+  })
+}
+
+test('GitHub is asked only about the handoffs the band draws, and about one waiting behind the three when it moves up', withKit, async ($, on) => {
+  // Five lines of work, each naming an issue of its own; the fourth's has closed since it was saved.
+  const files = Object.fromEntries(
+    Array.from({ length: 5 }, (_, i) => [
+      lineOf(`s${i + 1}`),
+      line(`s${i + 1}`, { savedAt: T0 - (i + 1) * HOUR, title: `Line of work ${i + 1}`, prompt: `Pick up #70${i + 1}.`, baseline: [{ kind: 'issue', number: 701 + i, state: 'open', updatedAt: 'a' }] }),
+    ]),
+  )
+  const gh = Object.fromEntries(Array.from({ length: 5 }, (_, i) => [`repos/x/repo/issues/70${i + 1}`, i === 3 ? issue('closed', 'b') : issue('open', 'a')]))
+  const w = world(on, { files, gh })
+  await start($, w.clock)
+  const ui = await mount($)
+  const asked = (numbers: number[]) => numbers.map(n => `repos/x/repo/issues/${n}`)
+  expect([...w.ghCalls].sort()).toEqual(asked([701, 702, 703]))
+  await ui.press({ key: 'handoff:hide:1' })
+  await w.clock.settle()
+  expect([...w.ghCalls].sort()).toEqual(asked([701, 702, 703, 704]))
+  expect((await lines(ui)).slice(-4)).toEqual(['Handoff saved 4h ago: Line of work 4', '   changed since: #704 closed', BUTTONS, '+1 more: type /handoff list to see all'])
+  await ui.unmount()
+})
+
+// A read fault at the moment handoffs are offered again leaves the file out of the list, which is
+// not the handoff being gone: what the session hid of it is kept.
+test('a hidden handoff whose file cannot be read when handoffs are offered again stays hidden once it reads', withKit, async ($, on) => {
+  const w = world(on, { files: many(2) })
+  await start($, w.clock)
+  const ui = await mount($)
+  await ui.press({ key: 'handoff:hide:2' })
+  await w.clock.settle()
+  const whole = w.files[lineOf('s2')] as string
+  w.files[lineOf('s2')] = '{"v":2,'
+  delete w.stored['started:sess-a']
+  await start($, w.clock)
+  expect(HIDDEN_S2 in w.stored).toBe(true)
+  w.files[lineOf('s2')] = whole
+  delete w.stored['started:sess-a']
+  await start($, w.clock)
+  expect(await lines(ui)).toEqual(['Handoff saved 1h ago: Line of work 1', BUTTONS])
+  await ui.unmount()
+})
+
+// A handoff offered at the start whose file is there but cannot be read when the band comes to draw
+// it is not gone: it keeps its place, says so, and is read again the next time the band is drawn.
+test('a handoff whose file cannot be read when it moves up is drawn as unread, never dropped, and reads again once the file does', withKit, async ($, on) => {
+  const w = world(on, { files: many(5) })
+  await start($, w.clock)
+  const ui = await mount($)
+  const whole = w.files[lineOf('s4')] as string
+  w.files[lineOf('s4')] = '{"v":2,'
+  await ui.press({ key: 'handoff:hide:1' })
+  await w.clock.settle()
+  const band = await lines(ui)
+  expect(band.filter(l => l.startsWith('Handoff saved '))).toEqual(['Handoff saved 2h ago: Line of work 2', 'Handoff saved 3h ago: Line of work 3', 'Handoff saved 4h ago: Line of work 4'])
+  expect(band.slice(-3)).toEqual([expect.stringMatching(/^ {3}could not be read: not JSON \(\S.*\)$/), BUTTONS, '+1 more: type /handoff list to see all'])
+  // Use on it sends nothing, leaves it saved where it was, and says why.
+  await ui.press({ key: 'handoff:use:4' })
+  await w.clock.settle()
+  expect(w.submitted).toEqual([])
+  expect(w.files[lineOf('s4')]).toBe('{"v":2,')
+  expect(Object.keys(w.files).filter(f => f.includes('/archive/'))).toEqual([])
+  expect(w.toasts.slice(1)).toEqual([expect.stringMatching(/^This handoff could not be read \(not JSON \(\S.*\)\), so it was not sent\. It is still saved\.$/)])
+  expect((await lines(ui)).filter(l => l.startsWith('Handoff saved '))).toHaveLength(3)
+  // The file reads again: the next time the band is drawn, so does the handoff.
+  w.files[lineOf('s4')] = whole
+  await ui.press({ key: 'handoff:hide:2' })
+  await w.clock.settle()
+  expect(await lines(ui)).toEqual(['Handoff saved 3h ago: Line of work 3', BUTTONS, 'Handoff saved 4h ago: Line of work 4', BUTTONS, 'Handoff saved 5h ago: Line of work 5', BUTTONS])
+  await ui.press({ key: 'handoff:use:4' })
+  await w.clock.settle()
+  expect(w.submitted).toEqual([{ text: 'Pick up line 4.', asUser: true }])
+  await ui.unmount()
+})
+
+test('Dismiss on a handoff that cannot be read still takes it away, into the archive', withKit, async ($, on) => {
+  const w = world(on, { files: many(4) })
+  await start($, w.clock)
+  const ui = await mount($)
+  w.files[lineOf('s4')] = '{"v":2,'
+  await ui.press({ key: 'handoff:hide:1' })
+  await w.clock.settle()
+  expect((await lines(ui)).slice(-3)).toEqual(['Handoff saved 4h ago: Line of work 4', expect.stringMatching(/^ {3}could not be read: /), BUTTONS])
+  await ui.press({ key: 'handoff:dismiss:4' })
+  await w.clock.settle()
+  expect(lineOf('s4') in w.files).toBe(false)
+  expect(w.files[`${GDIR}/archive/${T0}-dismissed-s4.json`]).toBe('{"v":2,')
+  expect(await lines(ui)).toEqual(['Handoff saved 2h ago: Line of work 2', BUTTONS, 'Handoff saved 3h ago: Line of work 3', BUTTONS])
+  expect(w.toasts).toEqual(['Hidden in this session only.'])
+  await ui.unmount()
+})
+
+test('Hide takes a handoff off this session band only: it stays saved, a compaction keeps it hidden, and another session is still offered it', withKit, async ($, on) => {
+  const w = world(on, { files: many(2) })
+  await start($, w.clock)
+  const ui = await mount($)
+  await ui.press({ key: 'handoff:hide:1' })
+  await w.clock.settle()
+  expect(await lines(ui)).toEqual(['Handoff saved 2h ago: Line of work 2', BUTTONS])
+  expect(w.toasts).toEqual(['Hidden in this session only.'])
+  expect(w.submitted).toEqual([])
+  // Still saved where it was, and nothing archived.
+  expect(Object.keys(w.files).sort()).toEqual([lineOf('s1'), lineOf('s2')])
+  // A compaction or a reload starts the same session again.
+  await start($, w.clock)
+  expect(await lines(ui)).toEqual(['Handoff saved 2h ago: Line of work 2', BUTTONS])
+  w.session.id = 'sess-c'
+  await start($, w.clock)
+  expect(await lines(ui)).toEqual(['Handoff saved 1h ago: Line of work 1', BUTTONS, 'Handoff saved 2h ago: Line of work 2', BUTTONS])
+  await ui.unmount()
+})
+
+// Hidden is kept in the mod's store under the session's id, so it outlives the process: a session
+// whose start this Mac has forgotten is offered handoffs again, without the one it hid.
+test('a session offered handoffs again still does not see the one it hid', withKit, async ($, on) => {
+  const w = world(on, { files: many(3) })
+  await start($, w.clock)
+  const ui = await mount($)
+  await ui.press({ key: 'handoff:hide:2' })
+  await w.clock.settle()
+  expect(w.stored[HIDDEN_S2]).toEqual({ n: 2, file: lineOf('s2'), savedAt: T0 - 2 * HOUR, title: 'Line of work 2', at: T0 })
+  delete w.stored['started:sess-a']
+  await start($, w.clock)
+  expect(await lines(ui)).toEqual(['Handoff saved 1h ago: Line of work 1', BUTTONS, 'Handoff saved 3h ago: Line of work 3', BUTTONS])
+  await ui.unmount()
+})
+
+test('Dismiss removes one handoff for every session and leaves the others listed', withKit, async ($, on) => {
+  const w = world(on, { files: many(3) })
+  await start($, w.clock)
+  const ui = await mount($)
+  await ui.press({ key: 'handoff:dismiss:2' })
+  await w.clock.settle()
+  const left = ['Handoff saved 1h ago: Line of work 1', BUTTONS, 'Handoff saved 3h ago: Line of work 3', BUTTONS]
+  expect(await lines(ui)).toEqual(left)
+  expect(lineOf('s2') in w.files).toBe(false)
+  expect(JSON.parse(w.files[`${GDIR}/archive/${T0}-dismissed-s2.json`] as string).title).toBe('Line of work 2')
+  expect(w.submitted).toEqual([])
+  w.session.id = 'sess-c'
+  await start($, w.clock)
+  expect(await lines(ui)).toEqual(left)
+  await ui.unmount()
+})
+
+test('each button acts on its own handoff after others were pressed, and one waiting behind the three moves up', withKit, async ($, on) => {
+  const w = world(on, { files: many(5) })
+  await start($, w.clock)
+  const ui = await mount($)
+  const drawn = async () => (await lines(ui)).filter(l => l !== BUTTONS)
+  await ui.press({ key: 'handoff:hide:1' })
+  await w.clock.settle()
+  expect(await drawn()).toEqual(['Handoff saved 2h ago: Line of work 2', 'Handoff saved 3h ago: Line of work 3', 'Handoff saved 4h ago: Line of work 4', '+1 more: type /handoff list to see all'])
+  await ui.press({ key: 'handoff:use:3' })
+  await w.clock.settle()
+  expect(w.submitted).toEqual([{ text: 'Pick up line 3.', asUser: true }])
+  expect(await drawn()).toEqual(['Handoff saved 2h ago: Line of work 2', 'Handoff saved 4h ago: Line of work 4', 'Handoff saved 5h ago: Line of work 5'])
+  await ui.press({ key: 'handoff:dismiss:4' })
+  await w.clock.settle()
+  expect(`${GDIR}/archive/${T0}-dismissed-s4.json` in w.files).toBe(true)
+  await ui.press({ key: 'handoff:use:2' })
+  await w.clock.settle()
+  expect(w.submitted.map(s => s.text)).toEqual(['Pick up line 3.', 'Pick up line 2.'])
+  expect(await lines(ui)).toEqual(['Handoff saved 5h ago: Line of work 5', BUTTONS])
+  // The hidden one and the one never pressed are the two still saved.
+  expect(Object.keys(w.files).filter(f => !f.includes('/archive/')).sort()).toEqual([lineOf('s1'), lineOf('s5')])
+  await ui.unmount()
+})
+
+test('a handoff saved after the session started is never added to its band', withKit, async ($, on) => {
+  const w = world(on, { files: many(2) })
+  await start($, w.clock)
+  const ui = await mount($)
+  w.files[lineOf('s9')] = line('s9', { savedAt: T0 + MIN, title: 'Saved later', prompt: 'Pick up the later one.', baseline: [] })
+  await ui.press({ key: 'handoff:dismiss:1' })
+  await w.clock.settle()
+  expect(await lines(ui)).toEqual(['Handoff saved 2h ago: Line of work 2', BUTTONS])
+  await start($, w.clock)
+  expect(await lines(ui)).toEqual(['Handoff saved 2h ago: Line of work 2', BUTTONS])
+  await ui.unmount()
+})
+
+// A press can land after the band was drawn again without its button: one whose handoff the band no
+// longer draws acts on nothing.
+test('a press for a handoff that is hidden, waiting behind the three, or not there acts on nothing and says so', withKit, async ($, on) => {
+  const w = world(on, { files: many(5) })
+  await start($, w.clock)
+  const ui = await mount($)
+  await ui.press({ key: 'handoff:hide:1' })
+  await w.clock.settle()
+  for (const element of ['handoff:use:1', 'handoff:dismiss:5', 'handoff:hide:9']) {
+    await typed($, element)
+    await w.clock.settle()
+  }
+  expect(w.toasts).toEqual(['Hidden in this session only.', ...Array.from({ length: 3 }, () => 'That handoff is not on the band. Type /handoff list to see every saved one.')])
+  expect(w.submitted).toEqual([])
+  expect(Object.keys(w.files).sort()).toEqual(Object.keys(many(5)).sort())
+  await ui.unmount()
+})
+
+test('/handoff list names every saved handoff and where it stands, hidden ones included, and asks Claude for nothing', withKit, async ($, on) => {
+  const w = world(on, { files: many(5) })
+  await start($, w.clock)
+  const ui = await mount($)
+  await ui.press({ key: 'handoff:hide:2' })
+  await w.clock.settle()
+  w.files[lineOf('s9')] = line('s9', { savedAt: T0 - 30 * MIN, title: 'Saved later', prompt: 'Pick up the later one.', baseline: [] })
+  const r = (await $.command.run({ command: 'handoff', args: ' list ' } as never)) as { text?: string }
+  await w.clock.settle()
+  expect(r.text).toBe(
+    [
+      'Saved handoffs for x/repo, newest first:',
+      '  Saved later (saved 30m ago). Not offered in this session: a new session offers it.',
+      '  Line of work 1 (saved 1h ago). On the band above the prompt.',
+      '  Line of work 2 (saved 2h ago). Hidden in this session: /handoff unhide 2 offers it here again.',
+      '  Line of work 3 (saved 3h ago). On the band above the prompt.',
+      '  Line of work 4 (saved 4h ago). On the band above the prompt.',
+      '  Line of work 5 (saved 5h ago). Offered in this session, behind the 3 on the band.',
+    ].join('\n'),
+  )
+  expect(w.submitted).toEqual([])
+  // Listing is not asking for a handoff: the save stays refused.
+  const s = (await $.tool.call({ tool: 'mcp__handoff__save', title: 'T', prompt: 'P' } as never)) as { deny?: string; text?: string }
+  expect(s.deny ?? s.text).toBe('A handoff is written only when Dan runs /handoff.')
+  await ui.unmount()
+})
+
+test('/handoff list with nothing saved says so', withKit, async ($, on) => {
+  const w = world(on)
+  await start($, w.clock)
+  const r = (await $.command.run({ command: 'handoff', args: 'list' } as never)) as { text?: string }
+  expect(r.text).toBe('No handoff is saved for x/repo.')
+  expect(w.submitted).toEqual([])
+})
+
+test('/handoff unhide puts a hidden handoff back on the band in its own place, and it is hidden no longer', withKit, async ($, on) => {
+  const w = world(on, { files: many(4) })
+  await start($, w.clock)
+  const ui = await mount($)
+  await ui.press({ key: 'handoff:hide:1' })
+  await w.clock.settle()
+  expect((await lines(ui))[0]).toBe('Handoff saved 2h ago: Line of work 2')
+  const r = (await $.command.run({ command: 'handoff', args: 'unhide 1' } as never)) as { text?: string }
+  await w.clock.settle()
+  expect(r.text).toBe('Offered on the band again: Line of work 1.')
+  expect((await lines(ui)).filter(l => l !== BUTTONS)).toEqual(['Handoff saved 1h ago: Line of work 1', 'Handoff saved 2h ago: Line of work 2', 'Handoff saved 3h ago: Line of work 3', '+1 more: type /handoff list to see all'])
+  expect(Object.keys(w.stored).filter(k => k.startsWith('hidden:'))).toEqual([])
+  expect(w.submitted).toEqual([])
+  // Its buttons act on it again.
+  await ui.press({ key: 'handoff:use:1' })
+  await w.clock.settle()
+  expect(w.submitted).toEqual([{ text: 'Pick up line 1.', asUser: true }])
+  await ui.unmount()
+})
+
+test('/handoff unhide with no number puts back every handoff hidden in this session', withKit, async ($, on) => {
+  const w = world(on, { files: many(3) })
+  await start($, w.clock)
+  const ui = await mount($)
+  await ui.press({ key: 'handoff:hide:1' })
+  await w.clock.settle()
+  await ui.press({ key: 'handoff:hide:3' })
+  await w.clock.settle()
+  expect(await lines(ui)).toEqual(['Handoff saved 2h ago: Line of work 2', BUTTONS])
+  const r = (await $.command.run({ command: 'handoff', args: 'unhide' } as never)) as { text?: string }
+  await w.clock.settle()
+  expect(r.text).toBe('Offered on the band again: Line of work 1.\nOffered on the band again: Line of work 3.')
+  expect((await lines(ui)).filter(l => l !== BUTTONS)).toEqual(['Handoff saved 1h ago: Line of work 1', 'Handoff saved 2h ago: Line of work 2', 'Handoff saved 3h ago: Line of work 3'])
+  await ui.unmount()
+})
+
+test('/handoff unhide says so when nothing is hidden, when the number names none, and when the handoff is no longer saved', withKit, async ($, on) => {
+  const w = world(on, { files: many(2) })
+  await start($, w.clock)
+  const ui = await mount($)
+  const unhide = async (args: string) => ((await $.command.run({ command: 'handoff', args } as never)) as { text?: string }).text
+  expect(await unhide('unhide')).toBe('No handoff is hidden in this session.')
+  await ui.press({ key: 'handoff:hide:2' })
+  await w.clock.settle()
+  expect(await unhide('unhide 7')).toBe('No handoff numbered 7 is hidden in this session. /handoff list shows each hidden one with its number.')
+  expect(await unhide('unhide two')).toBe('No handoff numbered two is hidden in this session. /handoff list shows each hidden one with its number.')
+  // Another session used it while it was hidden here.
+  delete w.files[lineOf('s2')]
+  expect(await unhide('unhide 2')).toBe('Line of work 2 is no longer saved: it was used, dismissed or replaced since it was hidden.')
+  await w.clock.settle()
+  expect(Object.keys(w.stored).filter(k => k.startsWith('hidden:'))).toEqual([])
+  expect(await lines(ui)).toEqual(['Handoff saved 1h ago: Line of work 1', BUTTONS])
+  expect(w.submitted).toEqual([])
+  await ui.unmount()
+})
+
+// A resume in a new process has lost the band, which lives in the session's state, but not what the
+// session hid, which lives in the store: /handoff still lists it and can put it back.
+test('after a resume in a new process a hidden handoff is still listed as hidden, and unhide draws it', withKit, async ($, on) => {
+  const w = world(on, {
+    files: many(2),
+    stored: { 'started:sess-a': T0 - HOUR, [HIDDEN_S2]: { n: 2, file: lineOf('s2'), savedAt: T0 - 2 * HOUR, title: 'Line of work 2', at: T0 - HOUR } },
+  })
+  await start($, w.clock)
+  const ui = await mount($)
+  expect(await lines(ui)).toEqual(['engine band'])
+  const list = (await $.command.run({ command: 'handoff', args: 'list' } as never)) as { text?: string }
+  expect(list.text).toBe(
+    [
+      'Saved handoffs for x/repo, newest first:',
+      '  Line of work 1 (saved 1h ago). Not offered in this session: a new session offers it.',
+      '  Line of work 2 (saved 2h ago). Hidden in this session: /handoff unhide 2 offers it here again.',
+    ].join('\n'),
+  )
+  const r = (await $.command.run({ command: 'handoff', args: 'unhide 2' } as never)) as { text?: string }
+  await w.clock.settle()
+  expect(r.text).toBe('Offered on the band again: Line of work 2.')
+  expect(await lines(ui)).toEqual(['Handoff saved 2h ago: Line of work 2', BUTTONS])
+  await ui.press({ key: 'handoff:use:2' })
+  await w.clock.settle()
+  expect(w.submitted).toEqual([{ text: 'Pick up line 2.', asUser: true }])
+  await ui.unmount()
+})
+
+test('what a session hid is forgotten once that handoff is no longer saved, at the daily sweep', withKit, async ($, on) => {
+  const gone = { n: 1, file: lineOf('s7'), savedAt: T0 - 9 * HOUR, title: 'Used since', at: T0 - 8 * HOUR }
+  const replaced = { n: 1, file: lineOf('s1'), savedAt: T0 - 9 * HOUR, title: 'Replaced since', at: T0 - 8 * HOUR }
+  const kept = { n: 2, file: lineOf('s2'), savedAt: T0 - 2 * HOUR, title: 'Line of work 2', at: T0 - HOUR }
+  const w = world(on, { files: many(2), stored: { 'hidden:sess-x:a': gone, 'hidden:sess-y:b': replaced, 'hidden:sess-z:c': kept, 'hidden:sess-z:junk': 'x' } })
+  await start($, w.clock)
+  expect(Object.keys(w.stored).filter(k => k.startsWith('hidden:'))).toEqual(['hidden:sess-z:c'])
+  expect(w.stored['hidden:sess-z:c']).toEqual(kept)
+})
+
+test('something it names that changed since gets its own grey line under it (an injected issue state change)', withKit, async ($, on) => {
+  const w = world(on, { files: { [CURRENT]: saved() }, gh: { ...M18, 'repos/x/repo/issues/615': issue('closed', 'b') } })
+  await start($, w.clock)
+  const ui = await mount($)
+  expect(await lines(ui)).toEqual(['Handoff saved 3h ago: Continue milestone 18 design rounds', '   changed since: #615 closed', BUTTONS])
   expect((await ui.find({ type: 'Text', text: '   changed since: #615 closed' }))?.props).toMatchObject({ dimColor: true })
   expect((await ui.find({ type: 'Text', text: '   changed since: #615 closed' }))?.props.color).toBeUndefined()
   await ui.unmount()
 })
 
 test('a name GitHub cannot be asked about is said so on the band, never shown as current (L61)', withKit, async ($, on) => {
-  const w = world(on, { files: { [CURRENT]: saved() }, gh: { ...M18, 'repos/{owner}/{repo}/issues/615': { exitCode: 1, stderr: 'error connecting to api.github.com\nmore' } } })
+  const w = world(on, { files: { [CURRENT]: saved() }, gh: { ...M18, 'repos/x/repo/issues/615': { exitCode: 1, stderr: 'error connecting to api.github.com\nmore' } } })
   await start($, w.clock)
   const ui = await mount($)
   expect((await lines(ui))[1]).toBe('   #615 could not be checked: error connecting to api.github.com')
@@ -306,7 +904,7 @@ test('a name GitHub cannot be asked about is said so on the band, never shown as
 })
 
 test('a worktree of the repository sees the repository handoff: keyed on the repository, not the folder', withKit, async ($, on) => {
-  const w = world(on, { files: { [CURRENT]: saved() }, gh: { ...M18, 'repos/{owner}/{repo}/issues/615': issue('open', 'a') } })
+  const w = world(on, { files: { [CURRENT]: saved() }, gh: { ...M18, 'repos/x/repo/issues/615': issue('open', 'a') } })
   await $.session.start({ cwd: '/repo/.claude/worktrees/wt', surface: 'terminal', isInteractive: true } as never)
   await w.clock.settle()
   const ui = await mount($)
@@ -315,24 +913,42 @@ test('a worktree of the repository sees the repository handoff: keyed on the rep
 })
 
 test('Use submits the handoff as Dan, archives it as used, and it is never offered again', withKit, async ($, on) => {
-  const w = world(on, { files: { [CURRENT]: saved() }, gh: { ...M18, 'repos/{owner}/{repo}/issues/615': issue('open', 'a') } })
+  const w = world(on, { files: { [LINE_B]: line('sess-b') }, gh: { ...M18, 'repos/x/repo/issues/615': issue('open', 'a') } })
   await start($, w.clock)
   const ui = await mount($)
-  await ui.press({ key: 'handoff:use' })
+  await ui.press({ key: 'handoff:use:1' })
   await w.clock.settle()
   expect(w.submitted).toEqual([{ text: PROMPT, asUser: true }])
-  expect(CURRENT in w.files).toBe(false)
-  expect(JSON.parse(w.files[`${DIR}/archive/${T0}-used.json`] as string).prompt).toBe(PROMPT)
+  expect(LINE_B in w.files).toBe(false)
+  expect(JSON.parse(w.files[`${GDIR}/archive/${T0}-used-sess-b.json`] as string).prompt).toBe(PROMPT)
+  expect(await lines(ui)).toEqual(['engine band'])
+  await ui.unmount()
+})
+
+// #4319: Claude Code refuses a submitted prompt that starts with a slash, so such a handoff is run as
+// the command it starts with, through the same hold on a reload.
+test('Use on a handoff starting with a slash command runs that command with the rest as its arguments', withKit, async ($, on) => {
+  const SLASH = '/orchestrate Continue milestone 18 in claude-config.\nRead #615 first.'
+  const w = world(on, { files: { [LINE_B]: line('sess-b', { prompt: SLASH }) }, gh: { ...M18, 'repos/x/repo/issues/615': issue('open', 'a') } })
+  await start($, w.clock)
+  const ui = await mount($)
+  await ui.press({ key: 'handoff:use:1' })
+  await w.clock.settle()
+  expect(w.toasts).toEqual([])
+  expect(w.submitted).toEqual([])
+  expect(w.ran).toEqual([{ command: 'orchestrate', args: 'Continue milestone 18 in claude-config.\nRead #615 first.' }])
+  expect(w.order).toEqual([held('use', 'the handoff Use sent'), 'run', letGo('use')])
+  expect(LINE_B in w.files).toBe(false)
   expect(await lines(ui)).toEqual(['engine band'])
   await ui.unmount()
 })
 
 test('Use after another session already took it submits nothing and says so', withKit, async ($, on) => {
-  const w = world(on, { files: { [CURRENT]: saved() }, gh: { ...M18, 'repos/{owner}/{repo}/issues/615': issue('open', 'a') } })
+  const w = world(on, { files: { [CURRENT]: saved() }, gh: { ...M18, 'repos/x/repo/issues/615': issue('open', 'a') } })
   await start($, w.clock)
   const ui = await mount($)
   delete w.files[CURRENT]
-  await ui.press({ key: 'handoff:use' })
+  await ui.press({ key: 'handoff:use:1' })
   await w.clock.settle()
   expect(w.submitted).toEqual([])
   expect(w.toasts).toEqual(['This handoff was already used or dismissed in another session.'])
@@ -343,14 +959,14 @@ test('Use after another session already took it submits nothing and says so', wi
 test('a Use that cannot send puts the handoff back and says why', withKit, async ($, on) => {
   const w = world(on, {
     files: { [CURRENT]: saved() },
-    gh: { ...M18, 'repos/{owner}/{repo}/issues/615': issue('open', 'a') },
+    gh: { ...M18, 'repos/x/repo/issues/615': issue('open', 'a') },
     submit: () => {
       throw new Error('the session is closing')
     },
   })
   await start($, w.clock)
   const ui = await mount($)
-  await ui.press({ key: 'handoff:use' })
+  await ui.press({ key: 'handoff:use:1' })
   await w.clock.settle()
   expect(JSON.parse(w.files[CURRENT] as string).prompt).toBe(PROMPT)
   expect(w.toasts).toHaveLength(1)
@@ -361,10 +977,10 @@ test('a Use that cannot send puts the handoff back and says why', withKit, async
 
 // #1299: a mod-kit older than handoff, with no clearBandRow, is said as the two mods out of step.
 test('a mod-kit with no clearBandRow is said as out of step when Dismiss cannot take the band down, never as a TypeError (#1299)', withOldKit, async ($, on) => {
-  const w = world(on, { files: { [CURRENT]: saved() }, gh: { ...M18, 'repos/{owner}/{repo}/issues/615': issue('open', 'a') } })
+  const w = world(on, { files: { [CURRENT]: saved() }, gh: { ...M18, 'repos/x/repo/issues/615': issue('open', 'a') } })
   await start($, w.clock)
   const ui = await mount($)
-  await ui.press({ key: 'handoff:dismiss' })
+  await ui.press({ key: 'handoff:dismiss:1' })
   await w.clock.settle()
   expect(w.toasts).toHaveLength(1)
   expect(w.toasts[0]).toContain('The handoff button did not finish: handoff and mod-kit are out of step in this session: the mod-kit loaded here has no clearBandRow')
@@ -373,10 +989,10 @@ test('a mod-kit with no clearBandRow is said as out of step when Dismiss cannot 
 })
 
 test('Dismiss archives it without sending anything', withKit, async ($, on) => {
-  const w = world(on, { files: { [CURRENT]: saved() }, gh: { ...M18, 'repos/{owner}/{repo}/issues/615': issue('open', 'a') } })
+  const w = world(on, { files: { [CURRENT]: saved() }, gh: { ...M18, 'repos/x/repo/issues/615': issue('open', 'a') } })
   await start($, w.clock)
   const ui = await mount($)
-  await ui.press({ key: 'handoff:dismiss' })
+  await ui.press({ key: 'handoff:dismiss:1' })
   // The press is taken at once and its work done on a timer (#939), as Use's is.
   await w.clock.settle()
   expect(w.submitted).toEqual([])
@@ -414,29 +1030,92 @@ test('a session with no one at the prompt shows nothing and reads nothing', with
 
 for (const button of ['use', 'dismiss'] as const) {
   test(`${button === 'use' ? 'Use' : 'Dismiss'} on a handoff replaced since the band showed it acts on nothing, and the band shows the new one`, withKit, async ($, on) => {
-    const w = world(on, { files: { [CURRENT]: saved() }, gh: { ...M18, 'repos/{owner}/{repo}/issues/615': issue('open', 'a') } })
+    const w = world(on, { files: { [LINE_B]: line('sess-b') }, gh: { ...M18, 'repos/x/repo/issues/615': issue('open', 'a') } })
     await start($, w.clock)
     const ui = await mount($)
-    // Another session saved a new handoff for this repository after this band was drawn.
-    w.files[CURRENT] = saved({ savedAt: T0 - MIN, title: 'Newer work', prompt: 'Pick up the next one.', baseline: [] })
-    await ui.press({ key: `handoff:${button}` })
+    // The session of that line saved a new handoff after this band was drawn.
+    w.files[LINE_B] = line('sess-b', { savedAt: T0 - MIN, title: 'Newer work', prompt: 'Pick up the next one.', baseline: [] })
+    await ui.press({ key: `handoff:${button}:1` })
     await w.clock.settle()
     expect(w.submitted).toEqual([])
-    expect(JSON.parse(w.files[CURRENT] as string).title).toBe('Newer work')
+    expect(JSON.parse(w.files[LINE_B] as string).title).toBe('Newer work')
     expect(w.toasts).toEqual(['The handoff was replaced since this session started; the band now shows the new one.'])
-    expect(await lines(ui)).toEqual(['Handoff saved 1m ago: Newer work', '[Use]  [Dismiss]'])
+    expect(await lines(ui)).toEqual(['Handoff saved 1m ago: Newer work', BUTTONS])
     await ui.unmount()
   })
 }
 
+// A band drawn by the mod as it was before #4441 stays on screen across the reload that brings this
+// one: the session's state holds the one handoff it showed, under `shown`, and its buttons are Use
+// and Dismiss with no number. Stood in by answering `shown` with that record until the mod writes it;
+// one drawn before #4330 named no file, having shown the one per folder handoff.
+// A plugin here runs apart from this module and sees none of its names, so each of the two is whole.
+const drawnBefore4330: { name: string; register: Register } = {
+  name: 'drawn-before-4330',
+  register: on => {
+    let isLeft = true
+    on('state.set', ($, e, next) => {
+      const w = e as unknown as { plugin: string; key: string }
+      if (w.plugin === 'handoff' && w.key === 'shown') isLeft = false
+      return next(e)
+    })
+    on('state.get', ($, e, next) => {
+      const w = e as unknown as { plugin: string; key: string }
+      if (!isLeft || w.plugin !== 'handoff' || w.key !== 'shown') return next(e)
+      return { value: { value: { key: 'repo', savedAt: 997 * 60 * 60_000 }, version: 1 } } as never
+    })
+  },
+}
+const drawnBefore4441: { name: string; register: Register } = {
+  name: 'drawn-before-4441',
+  register: on => {
+    let isLeft = true
+    on('state.set', ($, e, next) => {
+      const w = e as unknown as { plugin: string; key: string }
+      if (w.plugin === 'handoff' && w.key === 'shown') isLeft = false
+      return next(e)
+    })
+    on('state.get', ($, e, next) => {
+      const w = e as unknown as { plugin: string; key: string }
+      if (!isLeft || w.plugin !== 'handoff' || w.key !== 'shown') return next(e)
+      return { value: { value: { key: 'repo', savedAt: 997 * 60 * 60_000, file: `${'/Users'}/x/.claude/state/handoff/github/x/repo/line-sess-b.json` }, version: 1 } } as never
+    })
+  },
+}
+// The reload is no new start, so nothing is offered afresh: the press finds only what was left.
+const RELOADED = { 'started:sess-a': T0 - HOUR }
+test('Dismiss on a band drawn before handoffs had a file each acts on the one per folder handoff', { plugins: [modKit, drawnBefore4330] }, async ($, on) => {
+  const w = world(on, { files: { [CURRENT]: saved(), [LINE_B]: line('sess-b', { savedAt: T0 - 4 * HOUR }) }, stored: RELOADED, gh: { ...M18, 'repos/x/repo/issues/615': issue('open', 'a') } })
+  await start($, w.clock)
+  await typed($, 'handoff:dismiss')
+  await w.clock.settle()
+  expect(w.toasts).toEqual([])
+  expect(CURRENT in w.files).toBe(false)
+  expect(`${DIR}/archive/${T0}-dismissed.json` in w.files).toBe(true)
+  expect(JSON.parse(w.files[LINE_B] as string).savedAt).toBe(T0 - 4 * HOUR)
+})
+test('Use on a band drawn before handoffs were listed sends the handoff it showed', { plugins: [modKit, drawnBefore4441] }, async ($, on) => {
+  const w = world(on, { files: { [CURRENT]: saved({ title: 'Older work', savedAt: T0 - 4 * HOUR }), [LINE_B]: line('sess-b') }, stored: RELOADED, gh: { ...M18, 'repos/x/repo/issues/615': issue('open', 'a') } })
+  await start($, w.clock)
+  await typed($, 'handoff:use')
+  await w.clock.settle()
+  expect(w.toasts).toEqual([])
+  expect(w.submitted).toEqual([{ text: PROMPT, asUser: true }])
+  expect(LINE_B in w.files).toBe(false)
+  expect(JSON.parse(w.files[CURRENT] as string).title).toBe('Older work')
+  const ui = await mount($)
+  expect(await lines(ui)).toEqual(['engine band'])
+  await ui.unmount()
+})
+
 test('a save that cannot be moved into place is refused with the reason, not reported as saved', withKit, async ($, on) => {
-  const w = world(on, { gh: { ...M18, 'repos/{owner}/{repo}/issues/615': issue('open', 'a') }, mvFailsTo: CURRENT })
+  const w = world(on, { gh: { ...M18, 'repos/x/repo/issues/615': issue('open', 'a') }, mvFailsTo: LINE_A })
   await start($, w.clock)
   await $.command.run({ command: 'handoff', args: '' } as never)
   const r = (await $.tool.call({ tool: 'mcp__handoff__save', title: 'T', prompt: PROMPT } as never)) as { deny?: string; text?: string; result?: string }
   expect(r.result).toBeUndefined()
-  expect(r.deny ?? r.text).toBe(`The handoff could not be saved: mv: rename ${DIR}/.current.json.tmp to ${CURRENT}: Permission denied`)
-  expect(CURRENT in w.files).toBe(false)
+  expect(r.deny ?? r.text).toBe(`The handoff could not be saved: mv: rename ${GDIR}/.line-sess-a.json.tmp to ${LINE_A}: Permission denied`)
+  expect(LINE_A in w.files).toBe(false)
 })
 
 test('/handoff whose prompt cannot be submitted says so in a toast', withKit, async ($, on) => {
@@ -463,7 +1142,7 @@ test('a Use that cannot send never puts its handoff back over a newer one saved 
   const box: { w?: ReturnType<typeof world> } = {}
   box.w = world(on, {
     files: { [CURRENT]: saved() },
-    gh: { ...M18, 'repos/{owner}/{repo}/issues/615': issue('open', 'a') },
+    gh: { ...M18, 'repos/x/repo/issues/615': issue('open', 'a') },
     submit: () => {
       ;(box.w as ReturnType<typeof world>).files[CURRENT] = newer
       throw new Error('the session is closing')
@@ -472,7 +1151,7 @@ test('a Use that cannot send never puts its handoff back over a newer one saved 
   const w = box.w
   await start($, w.clock)
   const ui = await mount($)
-  await ui.press({ key: 'handoff:use' })
+  await ui.press({ key: 'handoff:use:1' })
   await w.clock.settle()
   expect(JSON.parse(w.files[CURRENT] as string).title).toBe('Newer work')
   expect(JSON.parse(w.files[`${DIR}/archive/${T0}-used.json`] as string).title).toBe('Continue milestone 18 design rounds')
@@ -483,13 +1162,13 @@ test('a Use that cannot send never puts its handoff back over a newer one saved 
 })
 
 test('a save whose old handoff cannot be archived is refused, and the old one is kept', withKit, async ($, on) => {
-  const w = world(on, { files: { [CURRENT]: saved() }, gh: { ...M18, 'repos/{owner}/{repo}/issues/615': issue('open', 'a') }, mvFailsTo: `${DIR}/archive/${T0}-replaced.json` })
+  const w = world(on, { files: { [LINE_A]: line('sess-a') }, gh: { ...M18, 'repos/x/repo/issues/615': issue('open', 'a') }, mvFailsTo: `${GDIR}/archive/${T0}-replaced-sess-a.json` })
   await start($, w.clock)
   await $.command.run({ command: 'handoff', args: '' } as never)
   const r = (await $.tool.call({ tool: 'mcp__handoff__save', title: 'New work', prompt: 'Pick up #615.' } as never)) as { deny?: string; text?: string; result?: string }
   expect(r.result).toBeUndefined()
-  expect(r.deny ?? r.text).toBe(`The handoff could not be saved: the one it replaces could not be archived (mv: rename ${CURRENT} to ${DIR}/archive/${T0}-replaced.json: Permission denied)`)
-  expect(JSON.parse(w.files[CURRENT] as string).title).toBe('Continue milestone 18 design rounds')
+  expect(r.deny ?? r.text).toBe(`The handoff could not be saved: the one it replaces could not be archived (mv: rename ${LINE_A} to ${GDIR}/archive/${T0}-replaced-sess-a.json: Permission denied)`)
+  expect(JSON.parse(w.files[LINE_A] as string).title).toBe('Continue milestone 18 design rounds')
 })
 
 // #2132: a prompt handoff sends waits until the session is idle, and a reload of handoff in that
@@ -498,13 +1177,13 @@ const HOUR_MS = 60 * 60_000
 const held = (id: string, what: string) => `hold ${JSON.stringify({ mod: 'handoff', id, what, ms: HOUR_MS })}`
 const letGo = (id: string) => `release ${JSON.stringify({ mod: 'handoff', id })}`
 test('/handoff and Use each hold back a reload of handoff while their prompt waits to be sent, and let go once it is (#2132)', withKit, async ($, on) => {
-  const w = world(on, { files: { [CURRENT]: saved() }, gh: { ...M18, 'repos/{owner}/{repo}/issues/615': issue('open', 'a') } })
+  const w = world(on, { files: { [CURRENT]: saved() }, gh: { ...M18, 'repos/x/repo/issues/615': issue('open', 'a') } })
   await start($, w.clock)
   await $.command.run({ command: 'handoff', args: '' } as never)
   await w.clock.settle()
   expect(w.order).toEqual([held('write', 'the prompt asking for the handoff'), 'submit', letGo('write')])
   const ui = await mount($)
-  await ui.press({ key: 'handoff:use' })
+  await ui.press({ key: 'handoff:use:1' })
   await w.clock.settle()
   expect(w.order.slice(3)).toEqual([held('use', 'the handoff Use sent'), 'submit', letGo('use')])
   await ui.unmount()
@@ -513,7 +1192,7 @@ test('/handoff and Use each hold back a reload of handoff while their prompt wai
 test('a prompt that cannot be sent still lets go of its hold, and says why as before (#2132)', withKit, async ($, on) => {
   const w = world(on, {
     files: { [CURRENT]: saved() },
-    gh: { ...M18, 'repos/{owner}/{repo}/issues/615': issue('open', 'a') },
+    gh: { ...M18, 'repos/x/repo/issues/615': issue('open', 'a') },
     submit: () => {
       throw new Error('the session is closing')
     },
@@ -522,7 +1201,7 @@ test('a prompt that cannot be sent still lets go of its hold, and says why as be
   await $.command.run({ command: 'handoff', args: '' } as never)
   await w.clock.settle()
   const ui = await mount($)
-  await ui.press({ key: 'handoff:use' })
+  await ui.press({ key: 'handoff:use:1' })
   await w.clock.settle()
   expect(w.order).toEqual([held('write', 'the prompt asking for the handoff'), 'submit', letGo('write'), held('use', 'the handoff Use sent'), 'submit', letGo('use')])
   expect(w.toasts).toHaveLength(2)

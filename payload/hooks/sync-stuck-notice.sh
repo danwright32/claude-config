@@ -19,8 +19,9 @@
 #
 # CHEAP, because it runs on every prompt in every project. No network and no CI query: `stuck` reads
 # the small records the sync already keeps (.behind-skips, .ci-red-since, .watch-stale, since
-# #2530 .send-refused, and since #3396 the hook suite record .hook-tests) and takes no lock,
-# so it never waits on a watcher that is busy (L110). Measured 2026-09-17 on this Mac over 20 prompts
+# #2530 .send-refused, since #3396 the hook suite record .hook-tests, and since #4675 .sync-pr and
+# .send-push-refused), and since #4675 the clone's own range of commits not yet sent, read through
+# git. It takes no lock, so it never waits on a watcher that is busy (L110). Measured 2026-09-17 on this Mac over 20 prompts
 # each: 70ms per prompt with one clone to ask (75ms while a stuck stretch is on record), and 16ms on
 # a Mac with no automatic sync installed, which never starts claude-sync at all. Most of the 70 is
 # bash reading claude-sync itself. A fast path that skipped the tool when neither record file exists
@@ -55,7 +56,9 @@
 #
 # IT ALSO CARRIES what issue-spool-session-end.sh could not say as a session ended: a marker that
 # hook leaves (lib/spool-end-marker.sh) is said here once, at the next prompt, and removed
-# (claude-config#1949). See the comment where it is taken.
+# (claude-config#1949). See the comment where it is taken. Likewise an end of turn issue review that
+# ran out of time leaves a file (lib/review-timeout-marker.sh), said once at that session's next
+# prompt, because Claude Code shows nothing when it stops waiting for the review.
 #
 # Env:
 #   SYNC_STUCK_NOTICE_AFTER     seconds a stretch must have lasted before it is said (default 3600)
@@ -148,6 +151,19 @@ case "$after" in
 esac
 now="${CLAUDE_SYNC_STUCK_NOW:-}"
 case "$now" in ''|*[!0-9]*) now="$(date +%s)" ;; esac
+
+# AN END OF TURN ISSUE REVIEW THAT RAN OUT OF TIME in this session (#4357). Claude Code stops waiting
+# for feature-issue-review.sh at its limit and shows nothing, so a turn end that started no review
+# looks like one with nothing to file. That hook keeps a file while it runs and removes it when it
+# ends in time (lib/review-timeout-marker.sh); one left behind is said here once and removed. With no
+# file this starts no process. Without the library nothing is checked, and nothing is said about it,
+# since the hook writing the file needs the same library and writes nothing without it.
+if . "$SSN_DIR/lib/review-timeout-marker.sh" 2>/dev/null; then
+  rtm_take "$session" "$now"
+  [ -n "$RTM_SAID" ] && SSN_NOTE="${SSN_NOTE:+$SSN_NOTE
+
+}$RTM_SAID"
+fi
 
 # The clones the automatic jobs run, from the plists that name them. The launch agents are the Mac's,
 # so they are read by claude-sync's own rule (claude-config#1470): SYNC_LAUNCHAGENTS when named, the
@@ -270,6 +286,15 @@ while IFS= read -r clone; do
         if in_list "$told" "$entry"; then remember "$entry"; continue; fi
         say "claude-sync: in the automatic sync at $clone, ${sentence} This is said once in this session, and again here when a send gets through."
         remember "$entry" ;;
+      send-blocked|sync-pr-failed|sync-pr-waiting)
+        # A push GitHub's rules refused, a sync pull request that could not be opened or read, or one
+        # that failed or has waited past its bound (claude-config#4675). Said at once: stuck emits them
+        # only when they are due, and
+        # keyed on when the stretch began, so a later failure of a new head is said again.
+        case "$first" in ''|*[!0-9]*) entry="$clone$T$kind$T?" ;; *) entry="$clone$T$kind$T$first" ;; esac
+        if in_list "$told" "$entry"; then remember "$entry"; continue; fi
+        say "claude-sync: in the automatic sync at $clone, ${sentence} This is said once in this session, and again here when it clears."
+        remember "$entry" ;;
       unverified)
         # A receive whose hook suite was stopped at its limit, or never got the suite slot, so the
         # hooks it installed are live and unchecked (claude-config#3396). Said AT ONCE: the session
@@ -292,8 +317,9 @@ while IFS= read -r clone; do
   done <<< "$recs"
 
   # Every stretch this session was told about that the clone no longer reports has ENDED. Only the
-  # two stuck directions, a stuck watcher, a refused send and unverified config (#3396) have an end
-  # worth saying; an unreadable record that
+  # two stuck directions, a stuck watcher, a refused send, unverified config (#3396), a blocked send,
+  # and a sync pull request that failed or waited too long (send-blocked, sync-pr-failed and
+  # sync-pr-waiting, #4675) have an end worth saying; an unreadable record that
   # became readable is followed by whatever it now says, which is its own notice if anything is wrong.
   while IFS= read -r t; do
     case "$t" in "$clone$T"*) ;; *) continue ;; esac
@@ -305,6 +331,12 @@ while IFS= read -r clone; do
       watcher-stale) say "claude-sync: the change watcher in the automatic sync at $clone is no longer stuck on an older claude-sync. The stretch reported earlier in this session has ended." ;;
       watcher-looping) say "claude-sync: the change watcher in the automatic sync at $clone is no longer stopped for ending as soon as it started. The stretch reported earlier in this session has ended." ;;
       send-refused) say "claude-sync: sending from this Mac is no longer refused. A send from the automatic sync at $clone got past the scans that refused it earlier in this session." ;;
+      send-blocked) say "claude-sync: sending from this Mac is no longer refused. A send from the automatic sync at $clone got through since it was reported earlier in this session." ;;
+      sync-pr-failed|sync-pr-waiting)
+        case "
+$keep" in *"
+$clone${T}sync-pr-"*) continue ;; esac
+        say "claude-sync: the sync pull request reported earlier in this session, from the automatic sync at $clone, has merged, been closed, or had new commits sent to it since, so it is no longer reported as stuck." ;;
       # Only when nothing unverified is reported at all: a new chain (a later hook whose own run was
       # stopped too) replaces the old record without any run having completed in between.
       unverified)

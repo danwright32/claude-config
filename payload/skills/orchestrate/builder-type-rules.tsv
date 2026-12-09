@@ -35,12 +35,16 @@ carry	Testing & Data	Governs every query and every piece of test data.
 carry	Claude Code Automation (all projects)	Test first, the subagent rules, the worktree rules, hand back, the one resend after no verdict, the agent cap, the model rule and plain language all bind a builder.
 drop	Claude Code Automation (all projects)	End of turn:	It describes the reflection and issue review that run at the end of a session's turn, not a builder's.
 drop	Claude Code Automation (all projects)	Stale rule files are announced	It describes a notice about rule files a session loaded. This type loads none: its rules are in its prompt from the start.
+drop	Claude Code Automation (all projects)	Building work runs on the Mac	It tells the orchestrating session where to run building work. A builder is always dispatched from a session on the Mac, and the CI check in tools/ci-commit-credit.sh fails a commit crediting Claude wherever it was made.
 carry	Memory	Where a learned fact belongs, which the bug fix rule above points at.
-carry	Workflow	Cheapest approach that does the job, right over fast, saying the git state, pushing without asking, the readiness check and keeping docs in step all bind a builder.
+carry	Workflow	Cheapest approach that does the job, right over fast, saying the git state, the readiness check and keeping docs in step all bind a builder.
 drop	Workflow	Escalate planning by feature size	Offering a planning council is a session's conversation with Dan.
 drop	Workflow	Track big features as milestones	Milestones are made by the planning skills, which a session runs.
 drop	Workflow	Every issue gets a milestone	A builder files no issue: it records a finding in the issue spool and the session files it.
+drop	Workflow	Offer the bigger version	It says to show Dan two versions as a picker before building. A builder cannot show a picker: it builds the version its brief names, which the session settled with Dan before dispatch.
 drop	Workflow	Keep the issue loop moving	It says to merge the pull request and offer the next issues. A builder never merges its own work, and carrying this would contradict that rule.
+drop	Workflow	Never ask permission to push	It gives standing authority to push. A builder commits and hands back without pushing, which its agent rules say, and the session pushes once every review of the branch is done; carrying this would contradict that rule.
+drop	Workflow	Review before the first push	A builder commits and hands back without pushing and opens no pull request, which its agent rules say; the session that pushes and opens holds the order, and the gate refuses an opening for it.
 carry	Git & Authorship	Governs every commit, branch and push.
 leave	Projects	A list of where each project is checked out. A brief names the repository it sends a builder to.
 keep	Projects	Name the Macs as Dan does	A writing rule for anything a builder writes that names a Mac.

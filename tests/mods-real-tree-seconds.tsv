@@ -3,6 +3,8 @@
 # tests/mods-harness.sh to deal the mods to the real tree's parts (#3622). account-room's figure
 # leaves out the 13 s security route search the run paid before it, which every part pays once.
 # A mod not named here is dealt as 5 s. A line for a mod that is gone fails tests/test-mods-fixtures.sh.
+# bigger-is-better's figure is not from that run: it is the median of four timings of check-mods.sh on
+# it alone, each less a timing on addon-notes alone taken right after, plus addon-notes' figure here.
 # mod	seconds
 scope-modes	56.9
 design-round-guard	20.6
@@ -14,6 +16,7 @@ is-it-live	4.4
 mod-kit	4.3
 manual-steps	4.2
 collision-guard	3.7
+bigger-is-better	10.2
 goal-tracker	3.1
 session-registry	2.8
 account-room	2.6

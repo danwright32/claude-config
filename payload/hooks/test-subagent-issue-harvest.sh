@@ -1048,7 +1048,7 @@ out_err="$(printf '%s' "$review_payload" | bash "$REVIEW" 2>/dev/null)"
 
 # ...but a failure still gets REPORTED once the cooldown lets the review speak,
 # or a broken harvest becomes invisible instead of merely quiet.
-rm -f "${TMPDIR:-/tmp}/claude-feature-issue-review-$(printf '%s' "$REPO" | shasum | cut -c1-12).stamp"
+rm -f "${TMPDIR:-/tmp}/claude-feature-issue-review-$(printf '%s' "$REPO" | shasum | cut -c1-12).$(basename "$REVIEW_TRANSCRIPT" .jsonl).stamp"
 out_err_cold="$(printf '%s' "$review_payload" | bash "$REVIEW" 2>/dev/null)"
 contains "HARVEST FAILED" "$(carried "$out_err_cold")" \
   && check "a failure is still reported at the next ordinary review" ok \
@@ -1065,7 +1065,7 @@ out_quiet="$(printf '%s' "$review_payload" | bash "$REVIEW" 2>/dev/null)"
 # cooldown has expired. Silence is the correct answer to a warm cooldown and a
 # fatal error looks exactly the same from outside, so this asserts the ordinary
 # path the spool lookup sits in front of still works at all.
-rm -f "${TMPDIR:-/tmp}/claude-feature-issue-review-$(printf '%s' "$REPO" | shasum | cut -c1-12).stamp"
+rm -f "${TMPDIR:-/tmp}/claude-feature-issue-review-$(printf '%s' "$REPO" | shasum | cut -c1-12).$(basename "$REVIEW_TRANSCRIPT" .jsonl).stamp"
 out_cold="$(printf '%s' "$review_payload" | bash "$REVIEW" 2>/dev/null)"
 grep -q '"decision"' <<< "$out_cold" \
   && check "an empty spool does not stop the ordinary review" ok \
@@ -1084,7 +1084,7 @@ grep -q '"decision"' <<< "$out_cold" \
 # action a person can take on one, so it is filed as soon as it has been
 # delivered. A real finding keeps the old rule and waits for the picker.
 # ---------------------------------------------------------------------------
-REVIEW_STAMP="${TMPDIR:-/tmp}/claude-feature-issue-review-$(printf '%s' "$REPO" | shasum | cut -c1-12).stamp"
+REVIEW_STAMP="${TMPDIR:-/tmp}/claude-feature-issue-review-$(printf '%s' "$REPO" | shasum | cut -c1-12).$(basename "$REVIEW_TRANSCRIPT" .jsonl).stamp"
 reset_spool
 stub 'exit 9'
 payload "$REPO" | bash "$HARVEST" >/dev/null 2>&1
@@ -1349,7 +1349,7 @@ fi
 reset_spool
 stub 'echo "FINDING: injector failure case."'
 payload "$REPO" | bash "$HARVEST" >/dev/null 2>&1
-rm -f "${TMPDIR:-/tmp}/claude-feature-issue-review-$(printf '%s' "$REPO" | shasum | cut -c1-12).stamp"
+rm -f "${TMPDIR:-/tmp}/claude-feature-issue-review-$(printf '%s' "$REPO" | shasum | cut -c1-12).$(basename "$REVIEW_TRANSCRIPT" .jsonl).stamp"
 out_inj="$(printf '%s' "$review_payload" | CLAUDE_REVIEW_REASON_FORCE_FAIL=1 bash "$REVIEW" 2>/dev/null)"
 grep -q '"decision"' <<< "$out_inj" \
   && check "a broken injector does not cancel the review" ok \
@@ -1366,7 +1366,7 @@ with open(p, 'w') as fh:
     for i in range(4000):
         fh.write(json.dumps({'ts':'t','status':'found','findings':['finding number %d %s' % (i, 'y'*200)]}) + '\n')
 " "$(bash "$SPOOL_LIB" path "$REPO" "$PARENT_TRANSCRIPT")"
-rm -f "${TMPDIR:-/tmp}/claude-feature-issue-review-$(printf '%s' "$REPO" | shasum | cut -c1-12).stamp"
+rm -f "${TMPDIR:-/tmp}/claude-feature-issue-review-$(printf '%s' "$REPO" | shasum | cut -c1-12).$(basename "$REVIEW_TRANSCRIPT" .jsonl).stamp"
 out_big="$(printf '%s' "$review_payload" | bash "$REVIEW" 2>/dev/null)"
 grep -q '"decision"' <<< "$out_big" \
   && check "a very large pending list does not break the review" ok \
@@ -1896,8 +1896,9 @@ PENDING_AFTER="$(grep -l . "$CLAUDE_ISSUE_SPOOL_DIR"/*.jsonl 2>/dev/null | grep 
 # A spool a review cannot drain (claude-config#241).
 # ---------------------------------------------------------------------------
 # One spool was measured holding 219 pending findings, of which the review carried four and a line
-# saying "and 215 more findings not shown here". The clear that follows the picker files ALL of
-# them, so everything past the first few was archived unread, silently. The 8,000 character cap
+# saying "and 215 more findings not shown here". The clear that followed the picker then filed ALL
+# of them, so everything past the first few was archived unread (since #4323 it files only what was
+# shown, and the rest stay pending). The 8,000 character cap
 # came from when the list went into the MESSAGE; since claude-config#243 it goes to a file the
 # reader opens, so the reason for the small number went away and the number stayed.
 reset_spool
@@ -1917,11 +1918,12 @@ _capped="$(grep -c '^FINDING' <<< "$out_capped" || true)"
 [ "${_capped:-0}" -lt 40 ] \
   && check "#241 and the old cap would have cut the same list short" ok \
   || check "#241 and the old cap would have cut the same list short" "it showed $_capped of 40 even at 8000"
-# When something IS cut, the notice says what happens to the remainder, because the clear files
-# them and a line saying they "stay in the spool until filed" reads as the opposite (L11).
+# When something IS cut, the notice says what happens to the remainder. Since #4323 a clear files
+# only what was shown, so the remainder stays pending, and the notice must say that rather than the
+# filed away unread it said while the clear took everything (L11).
 case "$out_capped" in
-  *"went unread"*) check "#241 and a truncated list says the rest are filed away unread" ok ;;
-  *) check "#241 and a truncated list says the rest are filed away unread" "out=${out_capped: -300}" ;;
+  *"stay pending"*) check "#4323 and a truncated list says the rest stay pending" ok ;;
+  *) check "#4323 and a truncated list says the rest stay pending" "out=${out_capped: -300}" ;;
 esac
 
 # ---------------------------------------------------------------------------
@@ -2051,9 +2053,10 @@ case "$pend_marked" in
   *)
     check "#222 a finding from another session is marked as one" "pending=${pend_marked:0:300}" ;;
 esac
-# And the reader's OWN finding is not, or the mark says nothing (L159).
-case "$pend_marked" in
-  *"session B has not seen yet"*"from another session"*)
+# And the reader's OWN finding is not, or the mark says nothing (L159). Judged on its own line, because
+# since #4323 the reader's own finding is shown first and the other session's line follows it.
+case "$(grep 'session B has not seen yet' <<< "$pend_marked")" in
+  *"from another session"*)
     check "#222 and its own finding is not marked" "B's own finding was marked as somebody else's" ;;
   *)
     check "#222 and its own finding is not marked" ok ;;
@@ -2857,6 +2860,121 @@ bash "$SPOOL_LIB" pending "$REPO" "$R381_A" "$R381_M" >/dev/null 2>&1
   && check "#381 an empty render writes no stamp" "found $R381_M" \
   || check "#381 an empty render writes no stamp" ok
 
+# ---------------------------------------------------------------------------
+# A session's own agents' findings come first, and a clear files only what was shown (#4323).
+# ---------------------------------------------------------------------------
+# One project's spool held about 5,800 findings; a review showed the oldest 100, from ended sessions,
+# while the reviewing session's own 277 sat behind them, and the clear then filed every record it had
+# read, shown or not. Now the reader's own session leads, and a record whose findings were not shown
+# stays pending, unmarked, for the next review.
+R4323_R="$TMPROOT/r4323-reader.jsonl"; : > "$R4323_R"   # the session doing the review
+R4323_O="$TMPROOT/r4323-other.jsonl"; : > "$R4323_O"    # another session, same project key
+R4323_M="$TMPROOT/r4323.manifest"
+R4323_PAD="$(printf 'p%.0s' $(seq 1 120))"
+r4323_count() { grep -c "$1" <<< "$2" || true; }
+
+# --- own findings lead, ahead of 100 older ones from another session ------------------------------
+reset_spool
+mkdir -p "$CLAUDE_ISSUE_SPOOL_DIR"
+bash "$SPOOL_LIB" note "$REPO" "r4323 older finding 0 from another session" tester "$R4323_O" >/dev/null 2>&1
+bulk_vary "$(pending_file "$REPO" "$R4323_O")" 99 "r4323 older finding %d from another session"
+bash "$SPOOL_LIB" note "$REPO" "r4323 the reviewing session's own finding" tester "$R4323_R" >/dev/null 2>&1
+r4323_all="$(bash "$SPOOL_LIB" pending "$REPO" "$R4323_R" 2>/dev/null)"
+[ "$(r4323_count '^FINDING.*r4323 older finding' "$r4323_all")" = 100 ] \
+  && check "#4323 the fixture really holds 100 older findings from another session" ok \
+  || check "#4323 the fixture really holds 100 older findings from another session" "shown=$(r4323_count '^FINDING.*r4323 older finding' "$r4323_all")"
+case "$(grep -m1 '^FINDING' <<< "$r4323_all")" in
+  *"reviewing session's own finding"*) check "#4323 the reviewing session's own finding is shown first" ok ;;
+  *) check "#4323 the reviewing session's own finding is shown first" "first=$(grep -m1 '^FINDING' <<< "$r4323_all" | cut -c1-200)" ;;
+esac
+r4323_cut="$(CLAUDE_ISSUE_SPOOL_FINDING_BUDGET=2000 bash "$SPOOL_LIB" pending "$REPO" "$R4323_R" 2>/dev/null)"
+contains "reviewing session's own finding" "$r4323_cut" \
+  && check "#4323 and a review that can carry only a few still carries it" ok \
+  || check "#4323 and a review that can carry only a few still carries it" "out=${r4323_cut:0:400}"
+
+# --- a review that showed some of 150: the clear files those and leaves the rest ------------------
+reset_spool
+mkdir -p "$CLAUDE_ISSUE_SPOOL_DIR"
+bash "$SPOOL_LIB" note "$REPO" "r4323 own finding number 0, $R4323_PAD" tester "$R4323_R" >/dev/null 2>&1
+bulk_vary "$(pending_file "$REPO" "$R4323_R")" 149 "r4323 own finding number %d, $R4323_PAD"
+r4323_page="$(CLAUDE_ISSUE_SPOOL_FINDING_BUDGET=20000 bash "$SPOOL_LIB" pending "$REPO" "$R4323_R" "$R4323_M" 2>/dev/null)"
+r4323_shown="$(r4323_count '^FINDING' "$r4323_page")"
+r4323_left=$(( 150 - r4323_shown ))
+[ "$r4323_shown" -gt 0 ] && [ "$r4323_shown" -lt 150 ] \
+  && check "#4323 the fixture's review shows some of the 150 and not all" ok \
+  || check "#4323 the fixture's review shows some of the 150 and not all" "shown=$r4323_shown"
+r4323_more="$(grep '^\.\.\.and ' <<< "$r4323_page")"
+contains "...and $r4323_left more findings" "$r4323_more" && contains "oldest" "$r4323_more" \
+  && check "#4323 the line about the rest says how many wait and how old the oldest is" ok \
+  || check "#4323 the line about the rest says how many wait and how old the oldest is" "line=$r4323_more"
+contains "STILL FILED AWAY" "$r4323_more" \
+  && check "#4323 and no longer says they are filed away" "line=$r4323_more" \
+  || check "#4323 and no longer says they are filed away" ok
+# A record appended between the render and the clear: not read, so neither filed nor counted as unshown.
+bash "$SPOOL_LIB" note "$REPO" "r4323 arrived between the render and the clear" tester "$R4323_R" >/dev/null 2>&1
+r4323_said="$(bash "$SPOOL_LIB" clear "$REPO" "$R4323_R" "$R4323_M" 2>&1)"
+r4323_raw="$(bash "$SPOOL_LIB" raw "$REPO" "$R4323_R" 2>/dev/null)"
+r4323_arch="$(bash "$SPOOL_LIB" archive "$REPO" "$R4323_R" 2>/dev/null)"
+[ "$(r4323_count 'r4323 own finding number' "$r4323_raw")" = "$r4323_left" ] \
+  && check "#4323 a clear after a review that showed $r4323_shown of 150 leaves $r4323_left pending" ok \
+  || check "#4323 a clear after a review that showed $r4323_shown of 150 leaves $r4323_left pending" "pending=$(r4323_count 'r4323 own finding number' "$r4323_raw") said=${r4323_said:0:500}"
+[ "$(r4323_count 'r4323 own finding number' "$r4323_arch")" = "$r4323_shown" ] \
+  && check "#4323 and files exactly the $r4323_shown it showed" ok \
+  || check "#4323 and files exactly the $r4323_shown it showed" "archived=$(r4323_count 'r4323 own finding number' "$r4323_arch")"
+contains "own finding number 0," "$r4323_arch" && contains "own finding number 149," "$r4323_raw" \
+  && check "#4323 and the ones filed are the ones that were shown" ok \
+  || check "#4323 and the ones filed are the ones that were shown" "archive has 0: $(contains 'own finding number 0,' "$r4323_arch" && echo yes || echo no), pending has 149: $(contains 'own finding number 149,' "$r4323_raw" && echo yes || echo no)"
+contains "arrived between the render and the clear" "$r4323_raw" \
+  && check "#4323 a record appended between the render and the clear survives it" ok \
+  || check "#4323 a record appended between the render and the clear survives it" "said=${r4323_said:0:400}"
+contains "left $r4323_left record(s)" "$r4323_said" && contains "did not show" "$r4323_said" \
+  && check "#4323 the clear says how many it left unshown, apart from the late arrival" ok \
+  || check "#4323 the clear says how many it left unshown, apart from the late arrival" "said=${r4323_said:0:600}"
+contains "left 1 record(s) that were harvested after" "$r4323_said" \
+  && check "#4323 and counts the late arrival as one, not with the unshown" ok \
+  || check "#4323 and counts the late arrival as one, not with the unshown" "said=${r4323_said:0:600}"
+# The next review takes up where this one stopped: the first finding it shows is one not shown before.
+r4323_next="$(CLAUDE_ISSUE_SPOOL_FINDING_BUDGET=20000 bash "$SPOOL_LIB" pending "$REPO" "$R4323_R" 2>/dev/null)"
+contains "own finding number $r4323_shown," "$r4323_next" \
+  && check "#4323 the next review shows the findings this one did not" ok \
+  || check "#4323 the next review shows the findings this one did not" "next=$(grep -m1 '^FINDING' <<< "$r4323_next" | cut -c1-200)"
+
+# --- one record whose second finding did not fit stays pending whole ------------------------------
+reset_spool
+mkdir -p "$CLAUDE_ISSUE_SPOOL_DIR"
+bash "$SPOOL_LIB" note "$REPO" "r4323 first half of a two finding record, $R4323_PAD" tester "$R4323_R" >/dev/null 2>&1
+python3 - "$(pending_file "$REPO" "$R4323_R")" "r4323 second half of a two finding record, $R4323_PAD" <<'PY_TWO'
+import json, sys
+path, extra = sys.argv[1], sys.argv[2]
+lines = [ln for ln in open(path) if ln.strip()]
+rec = json.loads(lines[-1])
+rec["findings"] = rec["findings"] + [extra]
+open(path, "w").write("".join(lines[:-1]) + json.dumps(rec) + "\n")
+PY_TWO
+r4323_half="$(CLAUDE_ISSUE_SPOOL_FINDING_BUDGET=100 bash "$SPOOL_LIB" pending "$REPO" "$R4323_R" "$R4323_M" 2>/dev/null)"
+contains "first half" "$r4323_half" && ! contains "second half of a two finding record, p" "$r4323_half" \
+  && check "#4323 the fixture shows one finding of a two finding record" ok \
+  || check "#4323 the fixture shows one finding of a two finding record" "out=${r4323_half:0:400}"
+bash "$SPOOL_LIB" clear "$REPO" "$R4323_R" "$R4323_M" >/dev/null 2>&1
+contains "second half" "$(bash "$SPOOL_LIB" raw "$REPO" "$R4323_R" 2>/dev/null)" \
+  && check "#4323 a record only partly shown is not filed" ok \
+  || check "#4323 a record only partly shown is not filed" "it was archived"
+
+# --- the control: a review that showed everything files everything, as before ---------------------
+reset_spool
+mkdir -p "$CLAUDE_ISSUE_SPOOL_DIR"
+bash "$SPOOL_LIB" note "$REPO" "r4323 small finding 0" tester "$R4323_R" >/dev/null 2>&1
+bulk_vary "$(pending_file "$REPO" "$R4323_R")" 4 "r4323 small finding %d"
+r4323_small="$(bash "$SPOOL_LIB" pending "$REPO" "$R4323_R" "$R4323_M" 2>/dev/null)"
+r4323_small_said="$(bash "$SPOOL_LIB" clear "$REPO" "$R4323_R" "$R4323_M" 2>&1)"
+[ "$(r4323_count 'r4323 small finding' "$(bash "$SPOOL_LIB" archive "$REPO" "$R4323_R" 2>/dev/null)")" = 5 ] \
+  && [ -z "$(bash "$SPOOL_LIB" raw "$REPO" "$R4323_R" 2>/dev/null)" ] \
+  && check "#4323 a review that showed everything files everything" ok \
+  || check "#4323 a review that showed everything files everything" "shown=$(r4323_count '^FINDING' "$r4323_small") said=${r4323_small_said:0:400}"
+contains "did not show" "$r4323_small_said" \
+  && check "#4323 and its clear says nothing about records left unshown" "said=${r4323_small_said:0:400}" \
+  || check "#4323 and its clear says nothing about records left unshown" ok
+
 # --- the hook cannot put its stamp in place: it writes no clear line --------------------------------
 # A clear line without a stamp would be the old command that files everything, so the hook says the
 # findings cannot be filed from this review instead, and they come back at the next one. Forced by
@@ -2893,7 +3011,7 @@ contains "cannot be filed from this review" "$(cat "$r381_nofile" 2>/dev/null)" 
 # render and the line it writes are the two halves that must agree (L70).
 R1011_B="$TMPROOT/r1011-b.jsonl"; : > "$R1011_B"     # another session, in the same project
 r1011_hash="$(printf '%s' "$CLEARK/proj" | shasum | cut -c1-12)"
-r1011_cool="${TMPDIR%/}/claude-feature-issue-review-${r1011_hash}.stamp"
+r1011_cool="${TMPDIR%/}/claude-feature-issue-review-${r1011_hash}.$(basename "$CLEAR_TRANSCRIPT" .jsonl).stamp"
 r1011_review() { rm -f "$r1011_cool"; r381_render; }   # past the cooldown, so only content decides
 r1011_shown() { [ -n "$1" ] && cat "$1" 2>/dev/null; }
 
