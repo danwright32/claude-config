@@ -359,7 +359,7 @@ if named_file_ok "#4690 two sessions rendering at once in one project are each n
   esac
 fi
 
-# The review's 30 minute cooldown belongs to the session it interrupts: another session's review in
+# The review's cooldown belongs to the session it interrupts: another session's review in
 # the same project must not use it up. Its own transcript folder, so no finding is pending to make a
 # review speak through the cooldown.
 CD_PROJ="$(mktemp -d "$WORK/twocooldowns.XXXXXX")"

@@ -194,8 +194,9 @@ render_stamp="$(mktemp "${TMPDIR:-/tmp}/claude-issue-stamp.XXXXXX" 2>/dev/null)"
 # when shasum was missing the pipe below exited 127 and killed it before it spoke: a spool nobody
 # could read or write and a quiet turn looked the same. So the library is asked for the spool key
 # first, and a refusal is kept, in the library's own words, to go out with the next review that
-# speaks. The hook's own files are then named `no-digest`, shared by every project, which only
-# costs the per project cooldown while the fault lasts. The library is the one place that knows why
+# speaks. The hook's own files are then named `no-digest` in place of the project's hash, still per
+# session, which only costs a session one cooldown shared by every project it reviews in while the
+# fault lasts. The library is the one place that knows why
 # there is no key, so its words are used rather than this hook guessing at them.
 spool_refused=""
 if [ -f "$SPOOL_LIB" ] && ! spool_refused="$(bash "$SPOOL_LIB" key "$proj" "$transcript" 2>&1 >/dev/null)"; then

@@ -4,8 +4,8 @@
 # seconds of each other, so a file named from the project's hash alone is shared by both: the later
 # write overwrites the earlier session's, or one session's stamp silences the other's check.
 #
-# The Stop hooks are read from settings.hooks.json, so a hook registered there is scanned on the day
-# it lands. Each hook script is scanned with every library it sources by a literal lib/ path. A
+# The Stop hooks are read from the settings file lib/settings-file.sh names, so a hook registered
+# there is scanned on the day it lands. Each hook script is scanned with every library it sources by a literal lib/ path. A
 # program it runs as a child process is not scanned.
 #
 # What counts, per file, by following its shell assignments to a fixed point:
@@ -116,9 +116,10 @@ def stop_hooks(settings, payload):
         for hook in entry.get("hooks", []) or []:
             cmd = hook.get("command") or ""
             found = None
+            # The repository's copy names __CLAUDE_HOME__/hooks/<script>, an installed one a full path.
             for word in cmd.split():
-                if word.startswith("__CLAUDE_HOME__/"):
-                    candidate = os.path.join(payload, word[len("__CLAUDE_HOME__/"):])
+                if "/hooks/" in word:
+                    candidate = os.path.join(payload, "hooks", word.rsplit("/hooks/", 1)[1])
                     if os.path.isfile(candidate):
                         found = candidate
                     break
@@ -207,18 +208,21 @@ fx_bad="$(scan_file "$FX/unique.sh")"
   || check "the scanner passes a TMPDIR path made unique by mktemp" "it reported [$fx_bad]"
 
 # --- the Stop hooks registered in this payload ---
-hooks_json="$(python3 -c "$SCAN_PY" hooks "$PAYLOAD/settings.hooks.json" "$PAYLOAD" 2>&1)" || hooks_json=""
+. "$DIR/lib/settings-file.sh"
+SETTINGS="$(hook_settings_file "$PAYLOAD")" || SETTINGS=""
+hooks_json="$(python3 -c "$SCAN_PY" hooks "$SETTINGS" "$PAYLOAD" 2>&1)" || hooks_json=""
 n_scripts="$(printf '%s' "$hooks_json" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["scripts"]))' 2>/dev/null)" || n_scripts=""
 unresolved="$(printf '%s' "$hooks_json" | python3 -c 'import json,sys; print("; ".join(json.load(sys.stdin)["unresolved"]))' 2>/dev/null)" || unresolved="(could not read the hook list)"
 case "$n_scripts" in
-  ''|0) check "the Stop hooks are read from settings.hooks.json" "found none in [$hooks_json]" ;;
-  *) check "the Stop hooks are read from settings.hooks.json" ok ;;
+  ''|0) check "the Stop hooks are read from the settings file" "found none in [${SETTINGS:-no settings file}]: $hooks_json" ;;
+  *) check "the Stop hooks are read from the settings file" ok ;;
 esac
 [ -z "$unresolved" ] \
   && check "every Stop hook command names a script in the payload" ok \
   || check "every Stop hook command names a script in the payload" "no script found for: $unresolved"
 echo "scanned $n_scripts Stop hook script(s), with the libraries they source:"
 scanned=0
+hook_files="$(printf '%s' "$hooks_json" | python3 -c 'import json,sys; print("\n".join(json.load(sys.stdin)["files"]))' 2>/dev/null)" || hook_files=""
 while IFS= read -r f; do
   [ -n "$f" ] || continue
   scanned=$((scanned + 1))
@@ -227,7 +231,9 @@ while IFS= read -r f; do
   [ -z "$bad" ] \
     && check "${f#"$PAYLOAD"/} names no TMPDIR state file from the project hash alone" ok \
     || check "${f#"$PAYLOAD"/} names no TMPDIR state file from the project hash alone" "$bad"
-done < <(printf '%s' "$hooks_json" | python3 -c 'import json,sys; print("\n".join(json.load(sys.stdin)["files"]))' 2>/dev/null)
+done <<HOOK_FILES
+$hook_files
+HOOK_FILES
 [ "$scanned" -gt 0 ] \
   && check "at least one Stop hook file was scanned" ok \
   || check "at least one Stop hook file was scanned" "none was"
