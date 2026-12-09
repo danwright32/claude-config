@@ -724,17 +724,90 @@ for addr in /graphql GRAPHQL Graphql %67raphql '{branch}' :branch '{repo}' :repo
     if ! holds "$out" "exit=0" && ! called "api $addr" && holds "$out" "could not load"; then pass; else fail "with lib/merge-gates.sh gone a document from a file or standard input ($form) sent to [$addr] was not refused for it: $out"; fi
   done
 done
-out="$(copy gh api graphql -f query='query { viewer { login } }')"
-if holds "$out" "exit=0"; then pass; else fail "control: with lib/merge-gates.sh gone a GraphQL document written in the call, naming no merge, did not run: $out"; fi
-# Which addresses may be GraphQL's is still asked of lib/merge-first-words.sh, which loads without
-# the file that is gone, so a path in the checkout's repository runs. With that file gone as well
-# nothing says, and every placeholder may be the word.
-for form in "-F body=@look.json" "--input -"; do
-  : > "$CALLS"
-  # shellcheck disable=SC2086 # the form is two words by design
-  out="$(copy gh api 'repos/{owner}/{repo}/issues/7/comments' $form < /dev/null)"
-  if ! holds "$out" "could not load" && called "api repos/{owner}/{repo}/issues/7/comments"; then pass; else fail "with lib/merge-gates.sh gone a call that sends a path in the checkout's repository a file or standard input ($form) was refused as one that may send it to GraphQL: $out"; fi
+# Which addresses may be GraphQL's or a merge endpoint's is still asked of lib/merge-first-words.sh,
+# which loads without the file that is gone, so a read of a path in the checkout's repository runs.
+# With that file gone as well nothing says, and every placeholder may be the word.
+: > "$CALLS"
+out="$(copy gh api 'repos/{owner}/{repo}/issues/7/comments' < /dev/null)"
+if ! holds "$out" "could not load" && called "api repos/{owner}/{repo}/issues/7/comments"; then pass; else fail "with lib/merge-gates.sh gone a read of a path in the checkout's repository was refused as one that may be a merge: $out"; fi
+# A gh api call that can write is refused whatever its address spells (#4650): with nothing to
+# read it, a method, a field, a request body or GraphQL's address is all the call shows. Each
+# form is one mfw_api_may_write answers for, which is what the guard asks while that file loads.
+WRITE_FORMS=("-X PUT repos/acme/widget/issues/7/labels" "-XDELETE repos/acme/widget/git/refs/heads/topic"
+  "-X=PATCH repos/acme/widget/pulls/7" "--method POST repos/acme/widget/issues" "--method=PUT repos/acme/widget/issues/7/lock"
+  "-iX PUT repos/acme/widget/issues/7/lock" "-iXPUT repos/acme/widget/issues/7/lock"
+  "repos/acme/widget/issues/7/comments -f body=hello" "repos/acme/widget/issues/7/comments -fbody=hello"
+  "repos/acme/widget/issues/7/comments -F body=hello" "repos/acme/widget/issues/7/comments --raw-field body=hello"
+  "repos/acme/widget/issues/7/comments --field body=hello" "-if body=hello repos/acme/widget/issues/7/comments"
+  "-iF body=hello repos/acme/widget/issues/7/comments" "repos/acme/widget/issues/7/comments --input look.json"
+  "repos/acme/widget/issues/7/comments --input=look.json" "repos/{owner}/{repo}/issues/7/comments --input -"
+  "repos/{owner}/{repo}/issues/7/comments -F body=@look.json" "graphql -f query={viewer{login}}")
+READ_FORMS=("repos/acme/widget/pulls/7" "repos/acme/widget/pulls/7 --jq .title" "--paginate repos/acme/widget/pulls")
+# The merge helper shows a person only the start of a refused call's answer, so the remedy has to
+# stand inside that start. How much it shows is read from the helper, the shortest cut it makes of
+# a call's answer.
+HELPER_SHOWS="$(sed -n -e 's/.*\${out:0:\([0-9][0-9]*\)}.*/\1/p' -e 's/.*\${del:0:\([0-9][0-9]*\)}.*/\1/p' "$HOOK_DIR/lib/merge-when-ready.sh" | sort -n | head -n 1)"
+case "$HELPER_SHOWS" in
+  ''|*[!0-9]*) fail "control: lib/merge-when-ready.sh no longer cuts a refused call's answer to a length this suite can read, so nothing shows the remedy is inside what it shows: [$HELPER_SHOWS]"; HELPER_SHOWS=0 ;;
+  *) pass ;;
+esac
+writes_refused() {  # $1 = the state the guard is in, in words
+  local form out
+  for form in "-X PATCH repos/acme/widget/pulls/7 -f base=main" "-X DELETE repos/acme/widget/git/refs/heads/topic"; do
+    # shellcheck disable=SC2086 # the form is the call's words by design
+    out="$(copy gh api $form < /dev/null)"
+    if holds "${out:0:$HELPER_SHOWS}" "Reinstall the hooks"; then pass
+    else fail "#4650 $1 the merge helper's own write ($form) is refused in words whose first $HELPER_SHOWS characters, all the helper shows, do not say to reinstall the hooks: ${out:0:$HELPER_SHOWS}"; fi
+  done
+  for form in "${WRITE_FORMS[@]}"; do
+    : > "$CALLS"
+    # shellcheck disable=SC2086 # the form is the call's words by design
+    out="$(copy gh api $form < /dev/null)"
+    if ! holds "$out" "exit=0" && [ ! -s "$CALLS" ] && holds "$out" "could not load" && holds "$out" "can write"; then pass
+    else fail "#4650 $1 a gh api call that can write and names no merge ($form) was not refused as one nothing read: $out [$(cat "$CALLS")]"; fi
+  done
+  for form in "${READ_FORMS[@]}"; do
+    : > "$CALLS"
+    # shellcheck disable=SC2086 # the form is the call's words by design
+    out="$(copy gh api $form < /dev/null)"
+    if ! holds "$out" "could not load" && called "api $form"; then pass
+    else fail "#4650 control: $1 a gh api call that only reads ($form) was refused, or did not reach gh: $out"; fi
+  done
+}
+. "$HOOK_DIR/lib/merge-first-words.sh"
+for form in "${WRITE_FORMS[@]}"; do
+  if mfw_api_may_write "gh api $form"; then pass; else fail "#4650 control: mfw_api_may_write does not say [gh api $form] can write, so the guard's last resort is held to a form the filter itself drops"; fi
 done
+writes_refused "with lib/merge-gates.sh gone"
+# The shared table of spellings (lib/merge-spellings.tsv), which test-merge-target.sh holds the
+# gates' first filter and the reader's own to as well. Each row is run as a session types it, by
+# a shell in a folder holding the files the table names, through the copy of the guard.
+SPELLED="$WORK/spelled"; mkdir -p "$SPELLED"
+SPELLED_ROWS=(); SPELLED_WHAT=()
+while IFS=$'\t' read -r api by what c; do
+  case "$api" in
+    file) printf '%s' "$what" > "$SPELLED/$by" ;;
+    rest|graphql) SPELLED_ROWS+=("$c"); SPELLED_WHAT+=("$api, $what") ;;
+  esac
+done < "$HOOK_DIR/lib/merge-spellings.tsv"
+if [ "${#SPELLED_ROWS[@]}" -ge 40 ] && [ -s "$SPELLED/body.json" ] && [ -s "$SPELLED/land.graphql" ]; then pass
+else fail "#4650 control: the shared table read as ${#SPELLED_ROWS[@]} rows from $HOOK_DIR/lib/merge-spellings.tsv, or its files were not written"; fi
+spelled() {  # $1 = a row's command ; prints its output, then exit=<code>
+  local out rc
+  out="$(cd "$SPELLED" && HOME="$WORK/home" PATH="$T_GUARDED" bash -c "$1" 2>&1 < /dev/null)"; rc=$?
+  printf '%s\nexit=%s\n' "$out" "$rc"
+}
+spelled_refused() {  # $1 = the state the guard is in, in words
+  local k=0 out
+  while [ "$k" -lt "${#SPELLED_ROWS[@]}" ]; do
+    : > "$CALLS"
+    out="$(spelled "${SPELLED_ROWS[$k]}")"
+    if ! holds "$out" "exit=0" && [ ! -s "$CALLS" ] && holds "$out" "could not load"; then pass
+    else fail "#4650 $1 a spelling GitHub serves (${SPELLED_WHAT[$k]}) was not refused as one nothing read: ${SPELLED_ROWS[$k]}: $out [$(cat "$CALLS")]"; fi
+    k=$((k + 1))
+  done
+}
+spelled_refused "with lib/merge-gates.sh gone"
 # A pull request's merge endpoint in another spelling holds none of a merge's words and needs no
 # file, so a gh api call whose address may be one is refused too, and a path that goes on runs.
 MERGE_ADDRS=(repos/acme/widget/pulls/7/MERGE repos/acme/widget/pulls/7/%6Derge 'repos/acme/widget/pulls/7/{repo}' repos/acme/widget/pulls/7/:branch)
@@ -743,28 +816,20 @@ for addr in "${MERGE_ADDRS[@]}"; do
   out="$(copy gh api -X PUT "$addr")"
   if ! holds "$out" "exit=0" && ! called "api -X PUT" && holds "$out" "could not load"; then pass; else fail "with lib/merge-gates.sh gone a PUT of [$addr], which may be a merge endpoint, was not refused for it: $out"; fi
 done
-: > "$CALLS"
-out="$(copy gh api -X PUT 'repos/{owner}/{repo}/issues/7/labels' -f 'labels[]=bug')"
-if ! holds "$out" "could not load" && called "api -X PUT repos/{owner}/{repo}/issues/7/labels"; then pass; else fail "with lib/merge-gates.sh gone a PUT to a path in the checkout's repository that names no merge was refused as one that may be a merge: $out"; fi
 mv "$T_HOOKS/lib/merge-first-words.sh" "$T_HOOKS/lib/merge-first-words.sh.gone"
 for addr in "${MERGE_ADDRS[@]}"; do
   : > "$CALLS"
   out="$(copy gh api -X PUT "$addr")"
   if ! holds "$out" "exit=0" && ! called "api -X PUT" && holds "$out" "could not load"; then pass; else fail "with lib/merge-gates.sh and lib/merge-first-words.sh gone a PUT of [$addr], which may be a merge endpoint, was not refused as unread: $out"; fi
 done
-: > "$CALLS"
-out="$(copy gh api -X PUT repos/acme/widget/issues/7/labels -f 'labels[]=bug')"
-if ! holds "$out" "could not load" && called "api -X PUT repos/acme/widget/issues/7/labels"; then pass; else fail "control: with lib/merge-gates.sh and lib/merge-first-words.sh gone a PUT that names no merge, no placeholder and no escape was refused: $out"; fi
-out="$(copy gh api graphql -f query='query { viewer { login } }')"
-if holds "$out" "could not load"; then fail "control: with lib/merge-gates.sh and lib/merge-first-words.sh gone a GraphQL document written in the call, naming no merge, was refused: $out"; else pass; fi
+writes_refused "with lib/merge-gates.sh and lib/merge-first-words.sh gone"
+spelled_refused "with lib/merge-gates.sh and lib/merge-first-words.sh gone"
 : > "$CALLS"
 out="$(copy gh api 'repos/{owner}/{repo}/issues/7/comments' --input - < /dev/null)"
 if ! holds "$out" "exit=0" && ! called "api repos" && holds "$out" "could not load"; then pass; else fail "with lib/merge-gates.sh and lib/merge-first-words.sh gone, a call naming a placeholder and standard input was not refused as unread: $out"; fi
 : > "$CALLS"
 out="$(copy gh api '{repo}' --input - < /dev/null)"
 if ! holds "$out" "exit=0" && ! called "api {repo}" && holds "$out" "could not load"; then pass; else fail "with lib/merge-gates.sh and lib/merge-first-words.sh gone, standard input sent to an address that is a placeholder was not refused as unread: $out"; fi
-out="$(copy gh api repos/acme/widget/issues/7/comments --input - < /dev/null)"
-if holds "$out" "could not load"; then fail "control: with lib/merge-gates.sh and lib/merge-first-words.sh gone, a call naming no merge, no placeholder and no GraphQL address was refused: $out"; else pass; fi
 mv "$T_HOOKS/lib/merge-first-words.sh.gone" "$T_HOOKS/lib/merge-first-words.sh"
 mv "$T_HOOKS/lib/merge-gates.sh.gone" "$T_HOOKS/lib/merge-gates.sh"
 # An install caught half way holds this guard beside a lib/merge-first-words.sh that cannot say
@@ -791,6 +856,9 @@ for addr in repos/acme/widget/pulls/7/MERGE repos/acme/widget/pulls/7/%6Derge 'r
 done
 out="$(copy gh run list)"
 if holds "$out" "exit=0" && called "run list"; then pass; else fail "control: with a lib/merge-first-words.sh that cannot name a merge endpoint in another spelling, gh run list did not reach gh: $out"; fi
+# The same for a copy that names both addresses and cannot say which calls can write (#4650).
+printf '%s\n' 'mfw_names_merge_endpoint() { case "$1" in *api*[Mm][Ee][Rr][Gg][Ee]*) return 0 ;; esac; return 1; }' >> "$T_HOOKS/lib/merge-first-words.sh"
+writes_refused "with a lib/merge-first-words.sh that cannot say which calls can write,"
 mv "$T_HOOKS/lib/merge-first-words.sh.kept" "$T_HOOKS/lib/merge-first-words.sh"
 
 # A reader that stops answers nothing, and a call nothing read is put to the gates as a merge,
@@ -805,11 +873,39 @@ tree_gates denies.sh
 : > "$CALLS"
 out="$(copy gh api repos/acme/widget/pulls/7 --jq .mergeable)"
 if ! holds "$out" "exit=0" && asked denies.sh; then pass; else fail "with a reader that stops, a gh api call that names the word merge was run unread: $out"; fi
+# Each spelling in the shared table reaches the reader through the guard (#4650): with a reader
+# that stops, a call the guard read on is put to the gates, where one its filter dropped runs.
+k=0
+while [ "$k" -lt "${#SPELLED_ROWS[@]}" ]; do
+  tree_gates denies.sh
+  out="$(spelled "${SPELLED_ROWS[$k]}")"
+  if ! holds "$out" "exit=0" && [ ! -s "$CALLS" ] && asked denies.sh; then pass
+  else fail "#4650 with a reader that stops, a spelling GitHub serves (${SPELLED_WHAT[$k]}) was not put to the gates, or reached gh: ${SPELLED_ROWS[$k]}: $out [$(cat "$CALLS")]"; fi
+  k=$((k + 1))
+done
+tree_gates denies.sh
+out="$(spelled 'gh api repos/acme/widget/pulls/7')"
+if holds "$out" "exit=0" && ! asked denies.sh && called "api repos/acme/widget/pulls/7"; then pass
+else fail "#4650 control: with a reader that stops, a read through gh api, which no filter sends on, was put to a gate or did not reach gh, so the rows above show nothing about the filter: $out"; fi
 mv "$T_HOOKS/lib/merge-selector.py.kept" "$T_HOOKS/lib/merge-selector.py"
 tree_gates exits-two.sh
 : > "$CALLS"
 out="$(copy gh api repos/acme/widget/pulls/7 --jq .mergeable)"
 if holds "$out" "exit=0" && ! asked exits-two.sh; then pass; else fail "control: with the reader back, a gh api call that names the word merge and merges nothing did not run, or was put to a gate: $out"; fi
+# The same rows with the reader that ships: it is handed the words the shell made, so each row is
+# a merge to it, is put to the gates and never reaches gh.
+k=0
+while [ "$k" -lt "${#SPELLED_ROWS[@]}" ]; do
+  tree_gates denies.sh
+  out="$(spelled "${SPELLED_ROWS[$k]}")"
+  if ! holds "$out" "exit=0" && [ ! -s "$CALLS" ] && asked denies.sh; then pass
+  else fail "#4650 with the reader that ships, a spelling GitHub serves (${SPELLED_WHAT[$k]}) was not put to the gates as a merge, or reached gh: ${SPELLED_ROWS[$k]}: $out [$(cat "$CALLS")]"; fi
+  k=$((k + 1))
+done
+tree_gates denies.sh
+out="$(spelled 'gh api -X DELETE repos/acme/widget/git/refs/heads/topic')"
+if holds "$out" "exit=0" && ! asked denies.sh && called "api -X DELETE repos/acme/widget/git/refs/heads/topic"; then pass
+else fail "#4650 control: with the reader that ships, a gh api write that merges nothing was put to a gate or did not reach gh, so the rows above show nothing about what the reader names a merge: $out"; fi
 
 # gh's own commands, as the guard lists them to skip the alias reader (#4360): each must be one
 # the alias reader itself holds as gh's own, or a word gh lets an alias take would never be asked
