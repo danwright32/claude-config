@@ -152,7 +152,22 @@ check_eq "#4769 a window before the fetched span is not fetched" "false" "$(prin
 check_eq "#4769 and carries no merge count" "null" "$(printf '%s' "$J8" | jq -r '.repos[0].windows[0].merges')"
 check_eq "#4769 the window inside it still counts its four" "4" "$(printf '%s' "$J8" | jq -r '.repos[0].windows[1].merges')"
 txt8="$(rep --days 8)"
-check "#4769 the text says it was not fetched, with the span the cache holds" "not fetched (the cache holds 2026-12-05T12:00:00Z to 2026-12-09T12:00:00Z)" "$txt8"
+check "#4769 the text says it was not fetched, with the span the cache holds in Eastern time" "not fetched (the cache holds 2026-12-05 07:00 ET to 2026-12-09 07:00 ET)" "$txt8"
+check "#4769 window times are in Eastern time too" "window 1 of 2, 2026-12-01 07:00 ET to 2026-12-05 07:00 ET" "$txt8"
+
+# A report run later than the fetch, with no --now, ends at the fetch's end rather than labeling the
+# newest window not fetched, and says so. This Mac's clock is past the fixture's 2026-12-09 12:00.
+JL="$(python3 -I "$R" report --cache "$WORK/cache" --timings "$WORK/timings" --days 4 --windows 2 --json)"
+check_eq "#4769 a later report ends where the fetch ended" "2026-12-09T12:00:00Z" "$(printf '%s' "$JL" | jq -r '.covered.to')"
+check_eq "#4769 so its newest window still counts its four merges" "4" "$(printf '%s' "$JL" | jq -r '.repos[0].windows[1].merges')"
+check_eq "#4769 and the JSON says the end was held to the fetch" "true" "$(printf '%s' "$JL" | jq -r '.now_capped')"
+check "#4769 the text says so" "ending where the latest fetch ended" "$(python3 -I "$R" report --cache "$WORK/cache" --timings "$WORK/timings" --days 4 --windows 2)"
+
+# A window inside a span fetched with --price all wants every merge in it priced, while one fetched
+# by default wants only those ending a busy gap, whatever the cache's last fetch used.
+cp -R "$WORK/cache" "$WORK/cache-all"
+printf '{"ranges":[["2026-12-05T12:00:00Z","2026-12-09T12:00:00Z"]],"priced_all":[["2026-12-07T12:00:00Z","2026-12-09T12:00:00Z"]],"price":"busy"}\n' > "$WORK/cache-all/acme__widget/fetched.json"
+check_eq "#4769 a window fetched with --price all wants all four" "4" "$(python3 -I "$R" report --cache "$WORK/cache-all" --timings "$WORK/timings" --now 2026-12-09T12:00:00Z --days 4 --windows 2 --json | jq -r '.repos[0].windows[1].price_wanted')"
 check_not "#4769 and never no merges for it" "no merges" "$txt8"
 # A cache from before the span was recorded holds no span, so every window says not fetched.
 cp -R "$WORK/cache" "$WORK/cache-old"; rm "$WORK/cache-old/acme__widget/fetched.json"
@@ -217,6 +232,24 @@ check_eq "#4769 the day between the two spans is not fetched" "true false true" 
 out="$(PATH="$BIN:$PATH" python3 -I "$R" fetch --cache "$WORK/fetched" --repo acme/widget --days 1 --now 2026-12-09T12:00:00Z 2>&1)"
 check_eq "#4769 a span filling the gap joins all three" '[["2026-12-07T12:00:00Z","2026-12-10T12:00:00Z"]]' "$(jq -c .ranges "$WORK/fetched/acme__widget/fetched.json")"
 rm "$WORK/gh-empty"
+check_eq "#4769 the span priced in full is recorded apart, and none was" "[]" "$(jq -c .priced_all "$WORK/fetched/acme__widget/fetched.json")"
+
+# A cache file cut short never reads as empty: fetch and report stop naming it, and the file is
+# left as it was for a person to look at.
+cp -R "$WORK/fetched" "$WORK/torn"
+printf '[{"number": 1, "createdAt"' > "$WORK/torn/acme__widget/prs.json"
+out="$(PATH="$BIN:$PATH" python3 -I "$R" fetch --cache "$WORK/torn" --repo acme/widget --days 1 --now 2026-12-08T12:00:00Z 2>&1)"; rc=$?
+check_eq "#4769 a torn prs.json stops fetch" "1" "$rc"
+check "#4769 naming the file" "$WORK/torn/acme__widget/prs.json could not be read" "$out"
+check_eq "#4769 and leaves it as it was" '[{"number": 1, "createdAt"' "$(cat "$WORK/torn/acme__widget/prs.json")"
+out="$(python3 -I "$R" report --cache "$WORK/torn" --now 2026-12-10T12:00:00Z --days 3 --windows 3 2>&1)"; rc=$?
+check_eq "#4769 and stops the report" "1" "$rc"
+cp "$WORK/fetched/acme__widget/prs.json" "$WORK/torn/acme__widget/prs.json"
+printf '{"ranges": [[' > "$WORK/torn/acme__widget/fetched.json"
+out="$(PATH="$BIN:$PATH" python3 -I "$R" fetch --cache "$WORK/torn" --repo acme/widget --days 1 --now 2026-12-08T12:00:00Z 2>&1)"; rc=$?
+check_eq "#4769 a torn fetched.json stops fetch" "1" "$rc"
+check "#4769 naming it" "$WORK/torn/acme__widget/fetched.json could not be read" "$out"
+check_eq "#4769 the writes leave no temporary file behind" "" "$(ls -a "$WORK/fetched/acme__widget" | grep -i tmp)"
 
 # A price read while a run on the pull request or on main is still going is a floor: it is never
 # kept as the price, so the next fetch prices it again, and fetch says so. The pricer here is a

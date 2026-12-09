@@ -4993,7 +4993,8 @@ this Mac's helper has merged in, from its turn queue and timings folders), adds 
 with the span read, and prices them, by default only those ending a busy gap and with `--price all`
 every one; a price read while a job still ran is kept apart and priced again by the next fetch, and
 fetch exits 3 when a pricing could not be read. `report` gives, over `--windows` equal windows of
-the last `--days` (a window outside every span fetched says "not fetched"), the gaps between merges, the busy ones (two or more waiting) split into
+the last `--days` (with no `--now`, ending where the latest fetch ended; a window outside every span
+fetched says "not fetched"), the gaps between merges, the busy ones (two or more waiting) split into
 before the merged head's run, runner queue, CI and after CI (with any wait for an approval after CI),
 the same gaps from timings lines, how often the squash commit's tree equals the merged head's,
 main runs red after their pull request's head passed, the runner queue, the price per merged pull

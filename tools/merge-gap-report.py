@@ -52,6 +52,7 @@ import os
 import statistics
 import subprocess
 import sys
+import tempfile
 from zoneinfo import ZoneInfo
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -161,7 +162,8 @@ def fetch(a):
     for repo in repos:
         d = cache_dir(a.cache, repo)
         os.makedirs(d, exist_ok=True)
-        prs = {p["number"]: p for p in load_json(os.path.join(d, "prs.json"), [])}
+        prs = {p["number"]: p for p in load_cache_json(os.path.join(d, "prs.json"), [])}
+        meta = load_cache_json(os.path.join(d, "fetched.json"), {})
         got = set()
         t = start
         while t < now:
@@ -192,15 +194,13 @@ def fetch(a):
                 after = res["pageInfo"]["endCursor"]
             t = u
         order = sorted(prs.values(), key=lambda p: p["mergedAt"])
-        with open(os.path.join(d, "prs.json"), "w", encoding="utf-8", errors="strict") as f:
-            json.dump(order, f)
+        write_json(os.path.join(d, "prs.json"), order)
         # The span is recorded only once its pull requests are saved, so a span on record was read.
-        meta = load_json(os.path.join(d, "fetched.json"), {})
-        meta["ranges"] = join_spans(meta.get("ranges", []) + [[isostr(start), isostr(now)]])
-        meta["price"] = a.price
-        with open(os.path.join(d, "fetched.json"), "w", encoding="utf-8", errors="strict") as f:
-            json.dump(meta, f)
-            f.write("\n")
+        span = [[isostr(start), isostr(now)]]
+        meta["ranges"] = join_spans(meta.get("ranges", []) + span)
+        meta["priced_all"] = join_spans(meta.get("priced_all", []) + (span if a.price == "all" else []))
+        meta.pop("price", None)
+        write_json(os.path.join(d, "fetched.json"), meta)
         priced = failed = partial = 0
         if a.price == "busy":
             # Each pull request costs GitHub several reads, so by default only those ending a busy
@@ -249,6 +249,32 @@ def load_json(path, default):
             return json.load(f)
     except (OSError, ValueError):
         return default
+
+
+def load_cache_json(path, default):
+    """prs.json or fetched.json. Missing is the default; present but unreadable stops the run, since
+    read as empty it would make every span on record look fetched with no merges."""
+    if not os.path.exists(path):
+        return default
+    try:
+        with open(path, encoding="utf-8", errors="strict") as f:
+            return json.load(f)
+    except (OSError, ValueError) as e:
+        die("%s could not be read (%s). It is left as it is: move it aside and fetch again." % (path, str(e)[:200]))
+
+
+def write_json(path, obj):
+    """Written whole or not at all: to a file beside it, then renamed over it."""
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix="." + os.path.basename(path) + ".", suffix=".part")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", errors="strict") as f:
+            json.dump(obj, f)
+            f.write("\n")
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise
 
 
 def pr_detail(d, p):
@@ -350,22 +376,24 @@ def settle_after_retake(lines):
 
 
 def report_repo(d, repo, timings, now, days, windows):
-    prs = sorted(load_json(os.path.join(d, "prs.json"), []), key=lambda p: p["mergedAt"])
+    prs = sorted(load_cache_json(os.path.join(d, "prs.json"), []), key=lambda p: p["mergedAt"])
     start = now - days * 86400
     prs = [p for p in prs if start <= iso(p["mergedAt"]) <= now]
     det = {p["number"]: pr_detail(d, p) for p in prs}
     tl, bad = read_timings(timings, repo)
     merged_lines = {o.get("pr"): o for o in tl if o.get("merged")}
-    meta = load_json(os.path.join(d, "fetched.json"), {})
+    meta = load_cache_json(os.path.join(d, "fetched.json"), {})
     spans = [(iso(x), iso(y)) for x, y in meta.get("ranges", [])]
-    price_all = meta.get("price") == "all"
+    # A cache from before the mode was kept per span held one mode for every span.
+    all_spans = [(iso(x), iso(y)) for x, y in meta.get("priced_all", meta.get("ranges", []) if meta.get("price") == "all" else [])]
     width = days * 86400 / windows
     out = []
     for w in range(windows):
         lo, hi = start + w * width, start + (w + 1) * width
+        price_all = any(x <= lo and hi <= y for x, y in all_spans)
         if not any(x <= lo and hi <= y for x, y in spans):
             # Never fetched, or only in part: its figures would read as a quiet window (L171).
-            held = "; ".join("%s to %s" % (x, y) for x, y in meta.get("ranges", []))
+            held = "; ".join("%s to %s" % (et(x), et(y)) for x, y in meta.get("ranges", []))
             out.append({"from": isostr(lo), "to": isostr(hi), "fetched": False, "merges": None,
                         "held": held or None})
             continue
@@ -444,12 +472,13 @@ def et(s):
 
 def text(res):
     c = res["covered"]
-    lines = ["merge gap report covering %s to %s, in %d windows (window dates below are UTC)" % (
-        et(c["from"]), et(c["to"]), res["windows"])]
+    lines = ["merge gap report covering %s to %s, in %d windows%s" % (
+        et(c["from"]), et(c["to"]), res["windows"],
+        " (ending where the latest fetch ended, not now: run fetch for anything newer)" if res["now_capped"] else "")]
     for r in res["repos"]:
         lines.append("%s" % r["repo"])
         for i, w in enumerate(r["windows"]):
-            head = "  window %d of %d, %s to %s:" % (i + 1, len(r["windows"]), w["from"][:10], w["to"][:10])
+            head = "  window %d of %d, %s to %s:" % (i + 1, len(r["windows"]), et(w["from"]), et(w["to"]))
             if not w["fetched"]:
                 lines.append(head + " not fetched (%s)" % (
                     "the cache holds " + w["held"] if w["held"] else "the cache records no fetched span: run fetch again"))
@@ -480,11 +509,20 @@ def text(res):
 
 
 def report(a):
-    now = iso(a.now) if a.now else dt.datetime.now(dt.timezone.utc).timestamp()
     dirs = sorted(x for x in glob.glob(os.path.join(a.cache, "*")) if os.path.isfile(os.path.join(x, "prs.json")))
     if not dirs:
         die("no repository in the cache %s: run fetch first" % a.cache)
-    res = {"now": isostr(now), "days": a.days, "windows": a.windows,
+    capped = False
+    if a.now:
+        now = iso(a.now)
+    else:
+        # Run after a fetch, the clock is past every span fetched, which would leave the newest
+        # window not fetched; it ends at the latest fetch instead, and says so.
+        now = int(dt.datetime.now(dt.timezone.utc).timestamp())
+        ends = [iso(s[1]) for d in dirs for s in load_cache_json(os.path.join(d, "fetched.json"), {}).get("ranges", [])]
+        if ends and max(ends) < now:
+            now, capped = max(ends), True
+    res = {"now": isostr(now), "now_capped": capped, "days": a.days, "windows": a.windows,
            "covered": {"from": isostr(now - a.days * 86400), "to": isostr(now)}, "repos": []}
     for i, d in enumerate(dirs):
         repo = os.path.basename(d).replace("__", "/", 1)
