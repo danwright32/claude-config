@@ -2138,7 +2138,14 @@ the ban list knowing that an action it does not name is approved.
   `toolUseId`, `what` it was and `read` when it only reads (`hooks/refusals.ts`), and the same call
   (tool and input, rtk in front of a command aside) run later without an error writes a `redone`
   line naming those refusals, so the morning report folds the refusals with no verdict into one
-  counted line and lists on its own each one it cannot show was done.
+  counted line and lists on its own each one it cannot show was done. `read` decides nothing but
+  that: no guard reads it, and the call was already refused. Its list of programs that only read
+  widens only from rows a real night listed on their own (#3192): measured 2026-11-26 on the
+  personal MacBook over the seven nights with refusals of that kind (17 to 25 Nov, 379 refusals),
+  the report listed two, `gh pr view` with `--json` and `--repo`, and `git -C <folder> config
+  --get`. Each is a read only in that form: `gh pr view` with `--json` and nothing but `--repo` or
+  `-R` beside it, and `git config` with `--get` as its only option and one or two words after it.
+  `gh issue view`, `sed -n` and `awk` stay off: no night listed one.
 - The ban list (`hooks/overnight.ts`), judged by effect through mod-kit's readers and by the
   repository a call reaches, and refused at `tool.call` in every session while asleep: issue,
   label and milestone writes by gh or gh api. Every other gh call is judged by two short lists,
@@ -3722,9 +3729,12 @@ known. A member renamed on the way out is not read.
   rule that running programs is allowed, so such a program handed a file still runs there; it does
   refuse an unpack that lands outside the notes. The morning report's judgement of whether a refused
   call only read keeps its own list of programs (`READ_PROGRAMS` in `refusals.ts`). Neither list
-  holds all of the other: that one has `basename`, `dirname`, `pwd`, `nl`, `md5` and others the
-  reader does not list, and the reader's has `cksum`, `ps`, `lsof`, `mdls` and others that one
-  lacks. So a program on that list which the reader does not know still only reads there, and a
+  holds all of the other: that one has `basename`, `dirname`, `realpath`, `pwd`, `printf`, `nl`,
+  `egrep`, `fgrep`, `md5`, `column`, `find`, `sort`, `cd`, `true`, `false` and, since #3192, one
+  form of `gh` (`gh pr view` with `--json`), none of which is on the reader's list of 32, and that has
+  `cksum`, `pgrep`, `strings`, `paste`, `lsof`, `mdls`, `mdfind`, `pdfinfo` and `ps`, which that one
+  lacks. Whether the report should read the reader's list instead is Dan's question (#3192); the
+  reader's list is his alone to add to. So a program on that list which the reader does not know still only reads there, and a
   program only the reader lists is no read there, because the judgement checks every command
   against its own list alone. A form of a listed program that the reader says writes a file or runs
   a program (`file -C`, `rg --hostname-bin`) is no read.
@@ -7196,7 +7206,9 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   here. Where nothing else is said, it landed a merge when measured with git 2.51.1 under zsh 5.9
   or bash 3.2:
   - spellings that leave the rest of a command unread, found so far and not a full list, here
-    and on main. mod-kit's reader reads nothing a git command holds after `--config-env` or
+    and on main. (What this point and the two below say of `--config-env` and `--attr-source`
+    written out is the record of what ran before 2026-12-07: "What #4120 changed", below.)
+    mod-kit's reader reads nothing a git command holds after `--config-env` or
     `--attr-source` written with its value as a second word, for the values the points on those
     two options below name as leaving the rest unread (#4120). A value that begins with a dash
     the reader reads past, as one more option (`git --attr-source -x merge x` and
@@ -7702,7 +7714,8 @@ first, with the merge command itself an ordinary one, and each was run with real
   re-read: the reader's words after such an option are not git's, so nothing read from them is
   to be trusted. mod-kit's own list is not changed, so no other mod moves; #4120's first question
   (whether to add the option there) stays open. `--attr-source` with its value as a word of its
-  own is the same fault, is #4338, and is not touched here.
+  own is the same fault, is #4338, and is not touched here. Both were answered on 2026-12-07
+  ("What #4120 changed", below), and the hold stays.
   The hold is for the word as written. Where a shell fills the word in, the command still runs
   (the second review's B2, left open in fix round 4 and listed under "Not closed, and known").
 - **Where it cannot tell, it asks**, as #3279 does: git failing, timing out, or answering any of
@@ -7834,8 +7847,8 @@ first, with the merge command itself an ordinary one, and each was run with real
     is no graft: measured, a merge of the default branch then lands the other commit's file, and
     the shared commit reads the same with and without replacements, so the second question does
     not see it. Recorded for Dan as a route of its own.
-  - `--attr-source` with its value as a word of its own leaves the whole command unread, which
-    the section above already records.
+  - `--attr-source` with its value as a word of its own left the whole command unread, which
+    the section above records, until 2026-12-07 ("What #4120 changed", below).
   - A merge program that leaves the merged file honest and writes some other file as it runs.
     No reading of what a merge brings in sees that, and the program still has to be put into the
     checkout's settings first.
@@ -7843,6 +7856,66 @@ first, with the merge command itself an ordinary one, and each was run with real
     engine), the work MacBook, and a git other than 2.51.1. `git check-attr --source` needs git
     2.40; on an older git that question fails, so a checkout holding a merge program is asked
     about every file, and one holding none is not affected.
+
+### What #4120 changed: mod-kit's reader takes the value of a two word `--config-env` or `--attr-source`, 2026-12-07
+
+- **The change.** mod-kit's list of git options that take the next word for their value
+  (`GIT_GLOBAL_WITH_VALUE` in `hooks/commands.ts`) gains `--config-env` and `--attr-source`, so
+  the reader takes the word after either for the option's value and the word after that for the
+  git command. It is the shared list (#4120's first question), so every mod that reads git's
+  subcommand through `$.modkit.git` reads it there now: this guard, scope-modes, collision-guard,
+  style-check, bigger-is-better, and mod-kit's own reader of what a command writes. The points
+  above that say nothing is read after either option written that way are the record of what ran
+  before this.
+- **What git does, measured with git 2.51.1.** git takes the next word for the value of
+  `--attr-source` whatever that word is, and the word after it for its command:
+  `git --attr-source merge version` and `git --attr-source HEAD version` printed the version,
+  and `git --attr-source -C /private/tmp version`, `git --attr-source -c a.b=c version` and
+  `git --attr-source --namespace ns version` each answered that `/private/tmp`, `a.b=c` or `ns`
+  "is not a git command". The same for `--config-env` is the measurement recorded above
+  (`ZZ=version`); it was not run again here, since the guard as installed holds that form.
+- **Measured in this guard's test engine**, 436 forms read once with the reader as it was and
+  once with the change, in one world (a branch whose merge brings in a look file):
+  - 103 ran before and are held now. A merge, rebase, cherry-pick, revert, pull, switch,
+    `reset --hard`, `stash pop` or a checkout of a look file written after a two word
+    `--attr-source` is judged as the same command without it (`git --attr-source HEAD merge x`),
+    alone, among git's other options, behind `sh -c` and `rtk`. A setting that names a
+    program, and a word that may be an alias, written after a two word `--attr-source` is held as
+    it is without it (`git --attr-source HEAD -c core.fsmonitor='git merge x' status`). A two
+    word `--config-env` behind a two word `--attr-source` holds the command as it does alone.
+  - 23 were held before and run now, each a form where the reader as it was read a command git
+    does not run. Two shapes. The value of `--attr-source` is itself a word for a move, and what
+    stands after it is no move (`git --attr-source merge status`, which git runs as `status`;
+    measured for `merge`, `rebase` and `pull` as the value). Or the value is one of git's
+    options that takes a word (`-C`, `-c`, `--namespace`, `--git-dir`), so the word after it is
+    git's command and no move, where the reader as it was read on to a move behind it
+    (`git --attr-source -C /w/slate merge x`, which git answers "'/w/slate' is not a git
+    command"). Where a move stands at the word git takes for its command, each of these values
+    is held (`git --attr-source merge merge x`, `git --attr-source -C merge x`).
+  - 42 are held both ways for a different reason: the command is judged as the one git runs,
+    and a setting written after a two word `--config-env` that names a program or an address is
+    held for that setting rather than for the spelling.
+  - 206 are held both ways for the same reason, and 62 run both ways (a command that is no move
+    behind either option).
+- **The two word `--config-env` is still held whatever the command is** (the point on it above).
+  The reading under it is built, so the hold rests on that decision and on no misread command.
+  Reading that form as the one word form is read would let through commands held today, and is
+  Dan's to decide.
+- **Counted on the personal MacBook, 2026-12-07, by text and then by the reader itself.** Of
+  about 250,000 recorded Bash calls in the transcripts this Mac kept (2026-03-27 to that day), 43
+  distinct commands (47 calls) written before this work began hold either option as text. In 30
+  of them it stands in a search pattern, a file being written or another program's words. In 7
+  of them (7 calls) a git command is read with a different subcommand, each from a session
+  measuring this guard between 2026-11-24 and 2026-12-04. In 6 it stands on the line itself and
+  now reads `version`, `check-attr`, `rev-parse`, `config` or an alias word, none a move. In 1,
+  text handed to `bash` on 2026-12-01, a merge behind a two word `--attr-source` now reads as
+  the merge it is, so the guard would judge it. None held before runs now. Whether the guard
+  holds a line was judged from the subcommand read, not by running the guard on each recorded
+  line. The work MacBook was not counted.
+- **Not built.** The whole list checked against the options `git --help` gives as taking a
+  value, and a test tied to git's version, both asked for on #4120. Rows on real git in
+  `tests/test-design-round-merge-routes.sh`. An option word a shell fills in
+  (`git $O HEAD merge x`) is read as before.
 
 ### What #4591 changed: a mod's hook files read once each, a file at a time, 2026-12-07
 
@@ -9449,15 +9522,38 @@ change on, and #4182 adds the hold on a merge that grew past the version picked.
   read back by that format's reader, field by field. The mod draws the line Dan sees and writes
   a `dispatched` line to `decisions.jsonl`.
 - **The builder's claim.** A builder's worktree is on a branch that names no issue, so nothing on
-  the branch says what it is built under. Its first call is the claim tool with `issue` in place
-  of `offer`. Where a dispatch for that issue is on record from the builder's own main session,
+  the branch says what it is built under. Once its worktree is made, and before its first change,
+  it calls the claim tool with `issue` in place of `offer` and the worktree's folder as the path.
+  Where a dispatch for that issue is on record from the builder's own main session,
   the claim writes the pass the dispatch allows for the branch the path is on: one from Dan's
   answer under an offer, with the offer read again from the store at the claim, or an exemption
   with its counts. The pass names the agent. With no record, a record another session wrote, or
   an offer the store no longer holds an answer for, the claim is refused with the words
   `HAND_BACK` holds, and a `claim-refused` line says which. The orchestrate skill's
-  `agent-rules.md` tells a builder to make the claim before its first change and to build
-  nothing when it is refused.
+  `agent-rules.md` tells a builder to make the claim once its worktree is made and before its
+  first change, and to build nothing when it is refused for any reason but the one below.
+- **A path that is not on disk keeps no pass (#4722).** A path's checkout is the nearest folder
+  above it that is one, so the folder of a worktree that is not made yet reads as the main
+  checkout. Eight builders in five repositories claimed that way between 2026-12-04 and
+  2026-12-08, 4 to 13 seconds before `git worktree add`, because the dispatch's answer told them to
+  make the claim their first call. Each claim was kept for the main checkout and covered no
+  change on the builder's branch, and where the main checkout was on no branch two builders of one
+  session shared one key, so the second claim was written over the first. Every tool that keeps a
+  pass for the checkout its path is in (the two claims, the exemption, the pairing, the urgent
+  patch and the release) now asks whether the path is on disk, through one helper
+  (`notOnDisk` in `hooks/passes.ts`), and refuses one that is not with a `path-not-there` line in
+  `events.jsonl`, keeping nothing: the caller makes the worktree and sends the same call again. A
+  disk that cannot answer is the guard's own failure, never "not there". The dispatch and the
+  cover read only which repository the path is in, so they take a path that is not made yet, and
+  `subjectAt` does not ask, since the watcher places a file about to be written through it. The
+  key stays by branch, with no worktree path in it: a merge is matched to a branch from the pull
+  request's head, a worktree's folder is reused for another branch, and it is removed before the
+  result is recorded.
+- **A claim written over a live claim under another offer says so (#4722).** Writing a claim over
+  a claim is ordinary, mostly one branch claimed again under a newer offer for the same issue, so
+  it is never refused and Dan's line stays as it is. The answer to the caller ends with one more
+  sentence, naming the offer replaced, and a claim over the same offer or over any other kind of
+  pass says nothing more.
 - **A subagent makes a pass no other way.** A subagent's dispatch, its claim of an offer, its
   cover and its exemption are each refused. The claim with `issue` is the one call of a subagent
   that writes a pass, and it writes only what the main session's record allows.
@@ -10812,7 +10908,7 @@ other tool of the mod deferred, so a feature never sets this itself.
 - **Shown up front: `offer`, `claim` and `result`.** Each is named mid turn by the guard itself,
   where a session has no reason to search first: `offer` by the refusals of claim, release and the
   design tool and by its own picker refusals; `claim` by the dispatch tool's answer, which makes it
-  a dispatched agent's mandatory first call, and by the release refusal; `result` by the merge
+  the call a dispatched agent must make before its first change, and by the release refusal; `result` by the merge
   hold. Outside this mod, goal-box's `goal_accomplished` (#1708) and area-check's `decide` (named
   by the first edit hold) stay up front for the same reason.
 - **Loaded on demand: `cover`, `dispatch`, `design`, `urgent`, `release`, `pairing` and
@@ -11259,11 +11355,25 @@ gets, so a reason to hold added there holds on every route (3). What each case l
   request is a word the shell fills in (`gh pr merge "$PR"`). mod-kit gives the first reading
   to any command whose program or script the shell fills in, so one that reaches the hook for
   a file named `test-merge-target.sh` reads the same as one that runs `$G pr merge 34`. The
-  guard tells them apart by the command's own words (`namesMerge`), and holds only one that
-  names a merge it could run (5): the merge helper's file, `merge-when-ready.sh` as the last
-  part of a word, or `merge` standing as a word of its own beside `gh` or `pr` standing as
-  one. A word is what lies between spaces, quotes, `=` and the shell's own marks, a flag's
-  dashes left off, so `--merge` counts and `tests/test-merge-target.sh` does not. A command
+  guard tells them apart by words (`namesMerge`), and holds only one that names a merge it
+  could run (5): the merge helper's file, or `merge` standing as a word of its own beside `gh`
+  or `pr` standing as one. Which file is the helper's is mod-kit's to say and never the
+  guard's: each word is asked of `$.modkit.mergeHelper` alone, and a word it reads as a run of
+  the helper is that file (`tools/check-mod-shared-parts.sh` fails a mod that names the helper
+  itself). A word is what lies between spaces, quotes, `=` and the shell's own marks, a flag's
+  dashes left off, so `--merge` counts and `tests/test-merge-target.sh` does not. The words
+  read are those of the one command that cannot be read, as mod-kit's `pipeline` gives it,
+  and of what the shell may fill it in from: the settings it is run with (its `env`) and the
+  values the line itself sets, which are a command that only sets values (`H=<the helper>;
+  bash "$H" 34`, given by `pipeline` where `assignments` is asked for), one that declares
+  them (`export`, `declare`, `typeset`, `local`, `readonly`) and the list of a `for` loop.
+  Another command of the line lends it nothing (#4784): in `gh pr merge 34 && bash "$S"` the
+  merge is judged as the merge of pull request 34 and the script beside it names none. A
+  command that only sets values is never read as a merge itself, though mod-kit reads a value
+  ending in the helper's file as a run of it. A copy of mod-kit loaded before a caller could
+  ask for those commands leaves them out and says nothing, so the guard first asks about a
+  line whose reading it knows (`A=1; B=2 env true`), and with such a copy reads the whole
+  line's words, as it did before #4784. A command
   that names none is passed as any other command is, with no lookup, and where the guard
   keeps a job or a record that does not read it writes a `merge-placed` event of outcome
   `unnamed`. For one that names a merge, no lookup can say which pull request it merges, or
@@ -11337,13 +11447,18 @@ Decided here, each for a reason:
 - **A hold for an unreadable command falls only on one that names a merge** (Dan's pick of
   2026-12-09, quoted beside the rule above). As first built it fell on any unreadable command
   holding the word merge, a test loop over `tests/test-merge-target.sh` among them. A hold can
-  still fall on a command that names a merge and runs none (`echo "gh pr merge 34"` beside a
-  script named by a variable), and costs a rewrite of the command in plain words. Three things
+  still fall on a command that names a merge and runs none (`bash "$S" pr merge`, a script
+  named by a variable and handed those words, or `NOTE="gh pr merge"; bash "$S"`), and costs
+  a rewrite of the command in plain words. A value handed to the command that cannot be read
+  by anything but a setting, a declaration or a `for` list of the same line (`read H`, a
+  variable from the session's environment, a file it sources) is not seen, so such a line
+  passes. Three things
   are passed that were held as first built, each as it was before #4638: a command whose word
   merge the shell fills in from outside the command, one whose only merge is git's own, and
   one that asks GitHub's API to merge through a program the shell fills in. The guard reads
   no merge through `gh api` in a command it can read either (`mergeOf`).
-- **The words that name a merge are the guard's own, not the merge gates'.** The gates' shared
+- **The words that name a merge are the guard's own, not the merge gates'**, but for the
+  helper's file, which mod-kit names (above). The gates' shared
   readers (`payload/hooks/lib/merge-target.sh` and `merge-selector.py`) are bash and python
   that a hook sources, with no way to be asked this question by a mod: run by itself,
   `merge-target.sh` answers only where a checkout is. Their first test of a command is the

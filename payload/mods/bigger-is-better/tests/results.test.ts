@@ -2734,6 +2734,104 @@ test('#4638: a command that cannot be read is still held where its words name a 
   expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: null, why: ['unfollowed-folder'], pulls: [34] })
 })
 
+/**
+ * A line as mod-kit's pipeline gives it where the commands that only set a value are asked for: one
+ * command for each the line runs, each value it sets a command of its own. `unread` is the command
+ * of the line mod-kit cannot read.
+ */
+type Line = { command: string; reads: { words: string[]; env?: string[]; behind?: string[] }[]; unread: string }
+const SCRIPT = ['bash', '$S']
+/** Lines whose command that cannot be read names no merge itself: another command of the line names one, or the value the line sets names none. */
+const BESIDE_A_MERGE: Line[] = [
+  { command: 'gh pr merge 34 && bash "$S"', reads: [{ words: ['gh', 'pr', 'merge', '34'] }, { words: SCRIPT }], unread: 'bash $S' },
+  { command: 'cat ~/.claude/hooks/lib/merge-when-ready.sh; bash "$S"', reads: [{ words: ['cat', '~/.claude/hooks/lib/merge-when-ready.sh'] }, { words: SCRIPT }], unread: 'bash $S' },
+  { command: 'gh pr list; git merge origin/main && bash "$S"', reads: [{ words: ['gh', 'pr', 'list'] }, { words: ['git', 'merge', 'origin/main'] }, { words: SCRIPT }], unread: 'bash $S' },
+  { command: 'T=tests/test-merge-target.sh; bash "$T"', reads: [{ words: ['T=tests/test-merge-target.sh'] }, { words: ['bash', '$T'] }], unread: 'bash $T' },
+  {
+    command: 'for t in tests/test-merge-target.sh tests/test-merge-read.sh; do bash "$t"; done',
+    reads: [{ words: ['for', 't', 'in', 'tests/test-merge-target.sh', 'tests/test-merge-read.sh'] }, { words: ['bash', '$t'] }, { words: ['done'] }],
+    unread: 'bash $t',
+  },
+]
+/** Lines whose command that cannot be read is filled in from a value the line itself sets (by a setting, a declaration or a loop's list), or a setting it is run with, that names a merge it could run. */
+const SET_BY_THE_LINE: Line[] = [
+  { command: BY_VARIABLE, reads: [{ words: ['H=~/.claude/hooks/lib/merge-when-ready.sh'] }, { words: ['bash', '$H', '34', '--squash'] }], unread: 'bash $H 34 --squash' },
+  { command: 'S=merge-when-ready.sh; bash ~/.claude/hooks/lib/$S 34', reads: [{ words: ['S=merge-when-ready.sh'] }, { words: ['bash', '~/.claude/hooks/lib/$S', '34'] }], unread: 'bash ~/.claude/hooks/lib/$S 34' },
+  { command: 'G=gh; $G pr merge 34 --squash', reads: [{ words: ['G=gh'] }, { words: ['$G', 'pr', 'merge', '34', '--squash'] }], unread: '$G pr merge 34 --squash' },
+  { command: 'ACT=merge; $TOOL pr $ACT 34', reads: [{ words: ['ACT=merge'] }, { words: ['$TOOL', 'pr', '$ACT', '34'] }], unread: '$TOOL pr $ACT 34' },
+  {
+    command: `H=~/.claude/hooks/lib/merge-when-ready.sh bash -c 'bash "$H" 34'`,
+    reads: [{ words: ['bash', '$H', '34'], env: ['H=~/.claude/hooks/lib/merge-when-ready.sh'], behind: ['bash'] }],
+    unread: 'bash $H 34',
+  },
+  { command: 'export H=~/.claude/hooks/lib/merge-when-ready.sh; bash "$H" 34', reads: [{ words: ['export', 'H=~/.claude/hooks/lib/merge-when-ready.sh'] }, { words: ['bash', '$H', '34'] }], unread: 'bash $H 34' },
+  { command: 'for c in "gh pr merge 34" "gh pr merge 35"; do $c; done', reads: [{ words: ['for', 'c', 'in', 'gh pr merge 34', 'gh pr merge 35'] }, { words: ['$c'] }, { words: ['done'] }], unread: '$c' },
+]
+const lineRead = (w: TW, line: Line) => {
+  w.tctl.pipeline[line.command] = line.reads
+  w.tctl.helper[line.unread] = UNSURE
+}
+
+test('#4784: a command that cannot be read is judged by its own words, never by those of another command of the line: beside a merge the guard reads, a command reading the merge helper, or git\'s own merge, it is not held, and the merge beside it is judged', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await result($, ONE_TEN)
+  w.tctl.prs['34'] = pr()
+  w.tctl.lists['*'] = [OPEN_OTHER, OPEN_34]
+  for (const line of BESIDE_A_MERGE) {
+    lineRead(w, line)
+    expect([line.command, await merge($, w, line.command)]).toEqual([line.command, RAN])
+  }
+  expect(of(w.events(), 'merge-held')).toEqual([])
+  expect(w.drawn).toEqual([])
+  expect(lists(w)).toEqual([])
+  expect(placed(w)).toEqual(BESIDE_A_MERGE.map(() => ({ why: 'unreadable-command', outcome: 'unnamed' })))
+  expect(letThrough(w)).toEqual([])
+})
+
+test('#4784: the merge beside a command that cannot be read is still judged: with no result on record it is held as the merge of its pull request, and nothing is said of the command beside it', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  w.tctl.prs['34'] = pr()
+  w.tctl.lists['*'] = [OPEN_OTHER, OPEN_34]
+  const [beside] = BESIDE_A_MERGE as [Line]
+  lineRead(w, beside)
+  const held = await merge($, w, beside.command)
+  expect(held.deny).toBe((await merge($, w)).deny)
+  expect(held.deny).toContain('No result is recorded for it.')
+  expect(placed(w)).toEqual([{ why: 'unreadable-command', outcome: 'unnamed' }])
+})
+
+test('#4784: a command that cannot be read is still held where a value the line itself sets, or a setting it is run with, names the merge it could run, and a command that only sets a value is read as no merge of its own', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await result($, ONE_TEN)
+  w.tctl.prs['34'] = pr()
+  w.tctl.lists['*'] = [OPEN_OTHER, OPEN_34]
+  const said = `${GUARD_HOLDS} command. It may run a merge, and the guard cannot read which pull request it would merge: what it runs is not in its words (a program or a script named by a variable or a substitution, a shell fed its script, xargs, eval, ssh or an alias). ${OPEN_FOR_JOB} ${PLAIN_WORDS}`
+  for (const line of SET_BY_THE_LINE) {
+    lineRead(w, line)
+    expect([line.command, (await merge($, w, line.command)).deny]).toEqual([line.command, said])
+  }
+  expect(placed(w)).toEqual(SET_BY_THE_LINE.map(() => ({ why: 'unreadable-command', outcome: 'unplaced' })))
+})
+
+test('#4784: with a copy of mod-kit that leaves out the commands that only set a value and says nothing, a command that cannot be read is judged by the whole line as before, so it errs toward holding', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await result($, ONE_TEN)
+  w.tctl.prs['34'] = pr()
+  w.tctl.lists['*'] = [OPEN_OTHER, OPEN_34]
+  w.tctl.setsLeftOut = true
+  const [byVariable] = SET_BY_THE_LINE as [Line]
+  const [beside] = BESIDE_A_MERGE as [Line]
+  for (const line of [byVariable, beside]) {
+    lineRead(w, line)
+    expect([line.command, (await merge($, w, line.command)).deny]).toEqual([line.command, expect.stringContaining('It may run a merge, and the guard cannot read which pull request it would merge')])
+  }
+  expect(placed(w)).toEqual([byVariable, beside].map(() => ({ why: 'unreadable-command', outcome: 'unplaced' })))
+})
+
 test('#4638: a merge whose pull request is a word the shell fills in is held as one the guard cannot read, and runs where no open pull request is a job\'s', KIT, async ($, on) => {
   const w = await app($, on)
   await built($, w)

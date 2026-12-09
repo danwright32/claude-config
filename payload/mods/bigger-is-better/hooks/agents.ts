@@ -60,9 +60,11 @@ import {
   pathFault,
   pickedHere,
   placed,
+  placedThere,
   refusal,
   refused,
   replacedSaid,
+  replacedTold,
   sha256,
   strangers,
   unkept,
@@ -279,7 +281,7 @@ export const DISPATCH_SCHEMA = {
 export const DISPATCH_TOOL = `mcp__${MOD}__dispatch`
 export const DISPATCH_DESCRIPTION =
   'Record what an agent you are about to send to build something builds under, before you send it, by exactly one route: the offer Dan picked a version of, an offer released while he is away, an urgent patch, an exempt pairing, or an exemption with its reason. ' +
-  `The agent makes ${CLAIM_TOOL} its first call, naming the issue, and is passed only where this record is there. ` +
+  `The agent calls ${CLAIM_TOOL} once its worktree is made and before its first change, naming the issue and the folder of its worktree, and is passed only where this record is there. ` +
   'The guard shows Dan a line for each dispatch. Only the main session dispatches, and the record is for agents this session sends. ' +
   'An offer he answered in another session is taken only for an issue the cover tool already put under it.'
 
@@ -479,7 +481,7 @@ async function takeDispatch($: EngineInterface, input: Record<string, unknown>, 
     return refused($, 'dispatch', 'claimed', `${of} is already built under ${under}, and ${NOT_HIS[route]} never replaces his answer. Dispatch it under that offer.`, { subject: name })
   }
   const common = { v: DISPATCH_FORMAT, subject: name, issue, at: iso(now), session, headless: await headlessOf($) } as const
-  const first = `Tell the agent to make ${CLAIM_TOOL} its first call, with issue ${issue} and a path inside its worktree. The record is for agents this session sends.`
+  const first = `Tell the agent to call ${CLAIM_TOOL} once its worktree is made and before its first change, with issue ${issue} and the worktree's folder as the path. The record is for agents this session sends.`
   // What each route records, the line Dan is shown, the fields of its decisions line, and what the session is told.
   let to: { next: Dispatch; line: string; record: Record<string, unknown>; result: string }
   // The urgent question this dispatch ties to its issue once it is kept.
@@ -669,7 +671,7 @@ async function agentClaim($: EngineInterface, input: Record<string, unknown>, ag
   const problem = agentClaimProblem(input)
   if (problem !== undefined) return refused($, 'claim', 'input', problem, { agent })
   const issue = input.issue as number
-  const at = await placed($, input.path as string, 'claim')
+  const at = await placedThere($, input.path as string, 'claim', 'claim', { builder: true, rest: { agent, issue } })
   if (!('subject' in at)) return at
   const { subject } = at
   if (isReviewerBranch(subject.branch)) return { result: `${subject.shown} is a reviewer's throwaway branch, which the guard does not judge, so there is nothing to claim. Carry on with the review.` }
@@ -718,7 +720,7 @@ async function agentClaim($: EngineInterface, input: Record<string, unknown>, ag
       `write the decisions line for the claim of offer ${id}`,
       `the claim stands in the guard's store and is missing from ${DECISIONS}`,
     )
-    return { result: `Changes to ${subject.shown} are now built under offer ${id}, ${asked(stored)}: ${bare(versionOf(stored).what)}. Build that version and no other. ${more}` }
+    return { result: `Changes to ${subject.shown} are now built under offer ${id}, ${asked(stored)}: ${bare(versionOf(stored).what)}. Build that version and no other. ${more}${replacedTold(kept.replaced, id, subject.shown)}` }
   }
   const underHis = (standing: Pass, whose: string) =>
     `${subject.shown} is already being built under ${standing.offer !== undefined ? `Dan's pick (offer ${standing.offer})` : "a pass from Dan's own answer"}, and ${whose} never replaces his answer. Carry on under that pass.`

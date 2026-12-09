@@ -2095,19 +2095,42 @@ const SAFE_FOLDER_ONLY = 'The session sends it again from a folder written out, 
 const filledIn = (word: string): string => `the pull request it names, ${clip(word, 80)}, is filled in by the shell`
 
 // mod-kit gives one reading to every command whose program or script the shell fills in, so a
-// command reaches the hook as one that may merge for the word merge anywhere in it, a file's name
-// included. It could merge a pull request only where its own words name a merge: the merge
-// helper's file, or merge as a word of its own beside gh or pr as one. A word is what lies between
-// spaces, quotes, = and the shell's marks, without a flag's dashes or a backslash.
-const HELPER_FILE = 'merge-when-ready.sh'
-const namesMerge = (command: string): boolean => {
-  const words = command
-    .replace(/\\/g, '')
-    .toLowerCase()
-    .split(/[\s;|&()<>'"`=${},]+/)
-    .map(w => w.replace(/^-+/, ''))
-  if (words.some(w => w.split('/').pop() === HELPER_FILE)) return true
-  return words.includes('merge') && (words.includes('pr') || words.some(w => w === 'gh' || w.endsWith('/gh')))
+// command reaches the hook as one that may merge for the word merge anywhere in the line, a file's
+// name included. It could merge a pull request only where it names a merge: the merge helper's
+// file, or merge as a word of its own beside gh or pr as one. What names it is the command's own
+// words, the settings it is run with and the values the line itself sets, which are what the shell
+// may fill it in from, and never another command of the line. A word is what lies between spaces,
+// quotes, = and the shell's marks, without a flag's dashes or a backslash.
+const wordsOf = (texts: readonly string[]): string[] =>
+  once(
+    texts
+      .join(' ')
+      .replace(/\\/g, '')
+      .toLowerCase()
+      .split(/[\s;|&()<>'"`=${},]+/)
+      .map(w => w.replace(/^-+/, ''))
+      .filter(w => w !== ''),
+  )
+// Which file is the helper's is mod-kit's to say: a word it reads, alone, as a run of the helper.
+async function namesMerge($: EngineInterface, texts: readonly string[]): Promise<boolean> {
+  const words = wordsOf(texts)
+  if (words.includes('merge') && (words.includes('pr') || words.some(w => w === 'gh' || w.endsWith('/gh')))) return true
+  for (const word of words) if ((await $.modkit.mergeHelper({ words: [word] }))?.unreadable === false) return true
+  return false
+}
+// A command made only of settings, as mod-kit gives one that sets values and runs nothing, and the
+// commands that hand a value to a variable in their own words.
+const SETTING = /^[A-Za-z_][A-Za-z0-9_]*\+?=/
+const setsOnly = (c: { words: readonly string[] }): boolean => c.words.length > 0 && c.words.every(w => SETTING.test(w))
+const HANDS_VALUES = new Set(['export', 'declare', 'typeset', 'local', 'readonly', 'for'])
+const setsValues = (c: { words: readonly string[] }): boolean => setsOnly(c) || HANDS_VALUES.has(c.words[0] ?? '')
+// A copy of mod-kit loaded before a caller could ask for the commands that only set a value leaves
+// them out and says nothing, so the reader is asked about a line whose reading is known before its
+// silence is taken as nothing set.
+const KNOWN_SETS = 'A=1; B=2 env true'
+async function givesSets($: EngineInterface): Promise<boolean> {
+  const [alone, ran, ...more] = await $.modkit.pipeline({ command: KNOWN_SETS, assignments: true })
+  return more.length === 0 && alone?.words.join(' ') === 'A=1' && ran?.words.join(' ') === 'true'
 }
 
 /**
@@ -2486,7 +2509,12 @@ async function mergeJudged($: EngineInterface, callId: unknown, command: string,
     // The stored offers are read once, and only for a command that reads as a merge.
     let unnamed: Unnamed | undefined
     let offersUnread: Unread = { count: 0, why: '' }
-    for (const c of await $.modkit.pipeline({ command, cwd, home })) {
+    const line = await $.modkit.pipeline({ command, cwd, home, assignments: true })
+    const set = line.filter(setsValues).flatMap(c => c.words)
+    let sets: boolean | undefined
+    for (const c of line) {
+      // It runs nothing, and mod-kit reads a value ending in the helper's file as a run of the helper.
+      if (setsOnly(c)) continue
       const gh = await mergeOf($, c)
       if (gh === undefined) continue
       if (unnamed === undefined) {
@@ -2495,10 +2523,14 @@ async function mergeJudged($: EngineInterface, callId: unknown, command: string,
         offersUnread = read.unread
       }
       const staked = jobs.length > 0 || broken.length > 0 || unnamed.picks.length > 0
-      // One that cannot be read and names no merge is no merge of this command: nothing is looked up or said for it.
-      if (gh.unreadable && !namesMerge(command)) {
-        if (staked) await event($, 'merge-placed', { why: 'unreadable-command', outcome: 'unnamed' })
-        continue
+      if (gh.unreadable) {
+        sets ??= await givesSets($)
+        // One that cannot be read and names no merge is no merge of this command: nothing is looked
+        // up or said for it. With a reader that gives no value the line sets, the whole line is read.
+        if (!(await namesMerge($, sets ? [...c.words, ...(c.env ?? []), ...set] : [command]))) {
+          if (staked) await event($, 'merge-placed', { why: 'unreadable-command', outcome: 'unnamed' })
+          continue
+        }
       }
       merges += 1
       if (staked) holds.push(...(await mergeHeld($, callId, gh, c.folder === undefined ? cwd : c.folder, { jobs, passes, broken, unnamed }, after, heldFor)))

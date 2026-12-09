@@ -1220,8 +1220,8 @@ const movedTargets = async ($: EngineInterface, command: string, at: Where): Pro
       targets.push({ word: said, unread: `the command ${program.why}`, move: { said, remedy: program.address ? ADDRESS_SETTING_REMEDY : PROGRAM_SETTING_REMEDY } })
       continue
     }
-    // So does `--config-env` with its setting as a word of its own, which mod-kit's reader takes
-    // for the git command: whatever `g` says of such a command is not what git runs.
+    // So does `--config-env` with its setting as a word of its own, whatever the command is
+    // (rules.ts settingApart).
     const settingRead = g ? settingApart(c.words, leadOf(c, g)) : undefined
     if (settingRead !== undefined) {
       const said = wordsSaid(c.words)

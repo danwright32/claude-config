@@ -325,8 +325,19 @@ check "#4180 the skill says what nobody at the prompt means, in the bigger is be
 check "#4180 with nobody at the prompt the item is dispatched once" "$(holds "$twice" 'is dispatched once, to build the version asked for' 'nobody at the prompt is not said to mean one dispatch')"
 check "#4180 the skill names the rule an agent works under, in the bigger is better skill's words" "$(holds "$twice" '"Agents propose, you pick"' 'the agents case is not named')"
 check "#4180 a brief has a named part for the picked version" "$(holds "$briefs" '8. For a `build` item only: the picked version, under the heading `PICKED VERSION`' 'section 3 has no part for the picked version')"
-check "#4180 the picked version part names the claim as the builder's first call" "$(holds "$briefs" 'mcp__bigger-is-better__claim' 'the picked version part does not name the claim')"
-check "#4180 agent rules: a builder claims before its first change" "$(has "$RULES" 'Before your first change, call `mcp__bigger-is-better__claim`')"
+check "#4180 the picked version part names the claim the builder makes" "$(holds "$briefs" 'mcp__bigger-is-better__claim' 'the picked version part does not name the claim')"
+check "#4180 agent rules: a builder claims before its first change" "$(has "$RULES" 'before your first change, call `mcp__bigger-is-better__claim`')"
+# claude-config#4722: the guard places a claim by the checkout its path is in, so a claim made
+# before the worktree's folder is on disk was kept for the main checkout. The builder claims once
+# the worktree is made, names its folder, and sends the claim again after the one refusal that
+# says the path is not on disk yet.
+check "#4722 agent rules: a builder claims once its worktree is made" "$(has "$RULES" 'Once your worktree is made, and before your first change, call `mcp__bigger-is-better__claim`')"
+check "#4722 agent rules: the claim's path is the worktree's folder" "$(has "$RULES" 'and `path`, your worktree'"'"'s folder')"
+check "#4722 agent rules: a claim refused for a path not on disk is sent again once the worktree is made" "$(has "$RULES" 'A refusal that says the path is not on disk yet is not a refusal of the job: make the worktree, then send the claim again with its folder as the path')"
+check "#4722 agent rules: any other refused claim still means hand back" "$(has "$RULES" 'If the claim is refused for any other reason, build nothing and hand back both versions')"
+check "#4722 the skill says the builder claims once its worktree is made" "$(holds "$twice" 'the builder claims under that record once its worktree is made' 'the two step dispatch does not say the claim follows the worktree')"
+check "#4722 the skill no longer calls the claim the builder's first call" "$(grep -q -F 'first call' <<< "$twice$briefs" && echo 'the skill still says first call' || echo ok)"
+check "#4722 the picked version part hands the builder the claim in that order" "$(holds "$briefs" 'Once your worktree is made, and before your first change, call `mcp__bigger-is-better__claim` with issue <number> and your worktree'"'"'s folder as the path.' 'the picked version part does not put the worktree before the claim')"
 check "#4180 agent rules: a refused claim means build nothing and hand back both versions" "$(has "$RULES" 'build nothing and hand back both versions')"
 check "#4180 agent rules: a builder builds the picked version and no other" "$(has "$RULES" 'Build that version and no other')"
 # The reviewer branch's shape has one home, the guard's own constant. The brief spells the same.

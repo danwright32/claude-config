@@ -11325,6 +11325,31 @@ a merge no longer runs the suites twice on the same files (claude-config#2717, D
 run for: a sync push from a Mac, or any commit whose tree no pull request passed, runs in full, and
 so does a push to another branch or a run by hand.
 
+A run by hand takes an `ahead` input, false unless given (claude-config#4771). The merge line sets
+it on a run it starts on a `merge-line/` branch, to test a tree before the pull request that will
+hold it reaches the front. A run object carries no inputs, so such a run is named `ahead <branch>`,
+and every other run keeps the title GitHub gives it. The record a full green run leaves
+(`tested.txt` in its `green-tree-<tree>` artifact) holds the commit, the tree and the run, then
+`ahead=`, which is true only for a run started by hand with the input, `ref=` and `actor=`, the ref
+it ran on and who started it, and `node=`, the Node every part ran its suites on. Each part hands
+its Node to the fan in beside its timings, and the fan in leaves `node=` empty when the parts
+disagree or one named none, so the record never names a Node some part did not run on. Suite: the
+#4771 section of `tests/test-ci-workflow.sh`.
+
+Only two kinds of run are ever stood on (claude-config#4771): a pull request run, and a run started
+by hand with the `ahead` input on a `merge-line/` branch. A run started ahead needs both marks of
+the input, the name `ahead <branch>` and a record saying `ahead=true` with that branch as its
+`ref=`, and only a pull request stands on one: a push to main still stands only on a pull request
+run. A push run, a scheduled run and any other run by hand are never stood on, so a pull request no
+longer stands on a push run of its tree. Whatever its kind, the run must have passed on its first
+attempt, and must have run the suites itself, so reuse never chains: the helper reads the run's
+jobs, where a run that stood on an earlier one runs the step `Reused a green run of this exact
+tree` and a full run skips it. Its record must name the Node this run has, since Node comes with
+the runner's image and can differ between two runs of one tree. And the workflow files of the
+commit it tested must be main's as main stands now, so a pull request that changes a workflow file
+runs in full every time until it merges. A record written before records named a Node is not stood
+on for the week it lives. Suite: the #4771 section of `tools/test-ci-reuse-green-tree.sh`.
+
 A pull request whose commits credit Claude as an author is red, wherever the commits were made
 (claude-config#4173). On the Macs the `attribution` setting in `settings.json` is the only thing
 that keeps that credit off commits and pull requests, and no hook checks it; a cloud thread loads
@@ -14692,13 +14717,13 @@ runs alone and beside a transport that runs no address (`protocol.file.allow`, s
 one set to `never`
 (`git -c remote.origin.url=https://github.com/o/r.git fetch`); a form held here can run, as on
 main, behind spellings found so far that leave the rest of a command unread, each named in
-docs/mods-design.md by the forms measured, and nothing beyond those forms was measured: anything
-a git command holds after `--attr-source` written with its value as a second
-word, for the values the design record names (#4338; a value that begins with a dash is read
-past; the same spelling of `--config-env` holds the git command whatever it is since #3990 part
-2, told to write the setting in one word, #4120, for the word as written: one a shell fills in,
-such as `--config-env$E` with `E` empty, `$O` holding `--config-env` or `$(echo --config-env)`,
-still runs, docs/mods-design.md "Not closed, and known");
+docs/mods-design.md by the forms measured, and nothing beyond those forms was measured: a
+`--config-env` whose own word a shell fills in, such as `--config-env$E` with `E` empty, `$O`
+holding `--config-env` or `$(echo --config-env)` (docs/mods-design.md "Not closed, and known";
+written out with its setting as a second word it holds the git command whatever it is since
+#3990 part 2, told to write the setting in one word; and since #4120 mod-kit's reader takes the
+word after a written out `--config-env` or `--attr-source` for that option's value, as git does,
+so what a git command holds after either is read, docs/mods-design.md "What #4120 changed");
 the whole command behind a word in front of it that zsh takes as a setting and mod-kit's
 reader takes for the command (`FOO+=x git merge x`, #4149; `é=1 git merge x`;
 `1=x git merge x`; in the plain command and in text eval or rtk runs), and behind
@@ -16894,8 +16919,14 @@ nothing is dispatched or built once he is back or has answered its question, and
 nothing once its entry is gone. A dispatch is stored as format 2, and one written under format 1
 still reads. Each kind of pass has a route or is named as needing none (`predates-guard`), and a
 test fails on a kind with neither. The builder, whose worktree branch names no issue, makes one call
-first: the claim tool with the issue's number, which gives its branch a pass only under a dispatch
-its own main session recorded. With none it is told to stop and hand back both versions to the main
+once its worktree is made and before its first change: the claim tool with the issue's number and
+the worktree's folder, which gives its branch a pass only under a dispatch its own main session
+recorded. A tool that keeps a pass for the checkout its path is in (the claim, the exemption, the
+pairing, the urgent patch and the release) refuses a path that is not on disk, logged
+`path-not-there`, and keeps nothing, since a worktree's folder before the worktree is made reads as
+the main checkout: the caller makes the worktree and sends the call again (#4722). A dispatch and a
+cover still take such a path. A claim written over a live claim under another offer says so in its
+answer. With no dispatch it is told to stop and hand back both versions to the main
 session, with each route and when it fits, and a subagent can put a pass on record no other way. A
 claim under a release or an urgent patch keeps a record beside its pass (`hooks/handed.ts`), so the
 agent's branch is judged at its merge as the main session's own: the deeper fix comes due when that
@@ -17068,9 +17099,13 @@ not read, or where the list of open pull requests cannot be read or may be cut s
 is to send it again with what it runs written out in plain words, and the pull request's number
 where it merges one. Such a command is held only where its words name a merge it could run
 (Dan, by picker on 2026-12-09: "1.3 Narrow to real merges (Recommended)"): the merge helper's
-file `merge-when-ready.sh`, or the word `merge` standing alone beside `gh` or `pr` standing
-alone. One whose only merge is inside a file's name (`for t in tests/test-merge-target.sh ...;
-do bash "$t"; done`) is not held and no list is asked for. A merge from a folder the mod could
+file, which mod-kit's `mergeHelper` is asked to name, or the word `merge` standing alone beside
+`gh` or `pr` standing alone. Its words are its own, the settings it is run with and the values
+the line itself sets (`H=<the helper>; bash "$H" 34` is held), never those of another command of
+the line: in `gh pr merge 34 && bash "$S"` the merge of pull request 34 is judged and the script
+is not held (#4784). One whose only merge is inside a file's name (`for t in
+tests/test-merge-target.sh ...; do bash "$t"; done`) is not held and no list is asked for. A
+merge from a folder the mod could
 not follow is looked for in each
 repository a bigger pick or an unread record is kept for: a pull request the command names is
 read and judged there, with a line saying which repository it was read in, and a command naming
@@ -17829,7 +17864,10 @@ usage). Its header says which sessions had no goal, and so did no work, and each
 end gives its goal. Three or more calls auto mode's check refused with no verdict for one reason
 (the check unavailable, a call not reviewed) are one line in Parked and failed, with the count, the
 time window in ET, the issues being worked while they fell and the kinds of call (#3158, #3223).
-Listed after it on its own is each of them that stopped work: one that did more than read, was
+Listed after it on its own is each of them that stopped work: one that did more than read (judged
+by the mod's own short list of programs and forms that only read, widened only from rows a real
+night listed, #3192: since then a `gh pr view` with `--json` and a `git config --get` count as
+reads, and `gh issue view`, `sed -n` and `awk` still do not), was
 never sent again unchanged and run, and after which its session did not finish the work it held
 (#3223). That work counts as finished when every issue the session had claimed by then, and not yet
 ended, was noted done afterwards; a session holding no claim finished its work when it later noted

@@ -211,6 +211,22 @@ test("a branch already built under Dan's pick gets no urgent pass, and nothing i
   expect(owedKept(w)).toEqual([])
 })
 
+// A worktree's folder before the worktree is made: inside the main checkout, and not on disk.
+const UNMADE = `${APP}/.claude/worktrees/hotfix-signin`
+const NOT_THERE = `${UNMADE} is not on disk yet, so the guard cannot tell which checkout and branch this job is built in. Nothing was recorded.`
+
+test("an urgent patch refuses a path that is not on disk, and is not judged by the pass of the checkout above it", KIT, async ($, on) => {
+  const w = await app($, on, '12-faster-report', [12])
+  await answered($, w, 'o1')
+  await tool($, 'mcp__bigger-is-better__claim', { offer: 'o1', path: FILE })
+  w.tctl.gone = [UNMADE]
+  const r = await tool($, URGENT, { broken: BROKEN, path: UNMADE })
+  expect(r.deny).toBe(`${NOT_THERE} Make the worktree, then send the urgent patch again with its folder as the path.`)
+  expect(passesKept(w).map(p => p.kind)).toEqual(['claimed'])
+  expect(owedKept(w)).toEqual([])
+  expect(w.events().filter(e => e.kind === 'urgent-refused').map(e => e.why)).toEqual(['path-not-there'])
+})
+
 test('an urgent patch declared again for the same branch keeps one owed record, with the newer words', KIT, async ($, on) => {
   const w = await app($, on)
   await tool($, URGENT, PATCH)
@@ -1069,6 +1085,16 @@ test('a release with no stored offer is refused, and nothing is written', KIT_SC
   expect(owedKept(w)).toEqual([])
   expect(w.events().filter(e => e.kind === 'release-refused').map(e => e.why)).toEqual(['unknown-offer'])
   expect(kinds(w.decisions())).toEqual([])
+})
+
+test('a release refuses a path that is not on disk, and nothing is written', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await awayWith($, on)
+  w.tctl.gone = [UNMADE]
+  const r = await tool($, RELEASE, { offer: 'o1', path: UNMADE })
+  expect(r.deny).toBe(`${NOT_THERE} Make the worktree, then send the release again with its folder as the path.`)
+  expect(passesKept(w)).toEqual([])
+  expect(owedKept(w)).toEqual([])
+  expect(w.events().filter(e => e.kind === 'release-refused').map(e => e.why)).toEqual(['path-not-there'])
 })
 
 test('R9: away, a stored offer is released as asked: its own kind of pass and record, never a pick, with the bigger version kept as a question', KIT_SCOPE_LIVE, async ($, on) => {

@@ -14,8 +14,8 @@ import {
 import { KINDS_OF_WORK, WHAT_IT_IS_FOR } from '../hooks/offer.ts'
 import { readOwed } from '../hooks/owed.ts'
 import * as A from '../hooks/agents.ts'
-import { CLAIM_SCHEMA, EXEMPT_REASONS, KEEP_DAYS, PASS_KINDS, issueSubject } from '../hooks/passes.ts'
-import { NONE, TWO } from './fixtures.ts'
+import { CLAIM_DESCRIPTION, CLAIM_SCHEMA, EXEMPT_REASONS, KEEP_DAYS, PASS_KINDS, issueSubject } from '../hooks/passes.ts'
+import { HUNDRED, NONE, TWO } from './fixtures.ts'
 import { FORMAT_4_JUDGE } from './stored-format-4.ts'
 import { APP, KIT, KIT_SCOPE_LIVE, OLD_RELEASE, answered, answeredUnread, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
@@ -23,6 +23,7 @@ const CLAIM = 'mcp__bigger-is-better__claim'
 const COVER = 'mcp__bigger-is-better__cover'
 const EXEMPT = 'mcp__bigger-is-better__exempt'
 const DISPATCH = 'mcp__bigger-is-better__dispatch'
+const RESULT = 'mcp__bigger-is-better__result'
 const DAY = 24 * 60 * 60 * 1000
 const FAILED = 'The bigger is better guard could not '
 // A builder's worktree as Claude Code makes one: a linked worktree on a branch that names no issue.
@@ -100,6 +101,124 @@ test('R7: a builder in a fresh worktree whose branch names no issue claims under
   await edit(w, $)
   await w.call($, 'Write', { file_path: `${WT}/src/new.ts`, content: 'a\n' }, BUILDER)
   expect(held(w)).toEqual([])
+})
+
+// A commit, as a checkout on no branch holds one in its HEAD.
+const NO_BRANCH = '4f2a9c1d0e\n'
+/** A world whose main checkout is as given, with the builder's worktree not made yet, and a session started. */
+const unmade = async ($: T$, on: Parameters<typeof treeWorld>[1], main = onBranch('x', [], { head: NO_BRANCH })) => {
+  const w = treeWorld($, on)
+  w.trees[APP] = main
+  w.tctl.gone = [WT]
+  await start($, w)
+  return w
+}
+/** The builder's worktree is made: its folder is on disk, on a branch of its own. */
+const made = (w: TW, wt = WT, name = 'agent-a1') => {
+  w.tctl.gone = (w.tctl.gone ?? []).filter(g => g !== wt)
+  w.trees[wt] = onBranch(`worktree-${name}`, [], { gitdir: `${APP}/.git/worktrees/${name}` })
+}
+
+test('a builder that claims before its worktree is made is refused, and nothing is kept for the main checkout', KIT, async ($, on) => {
+  const w = await unmade($, on)
+  await dispatched($, w)
+  w.logs.length = 0
+  const r = await tool($, CLAIM, { issue: 15, path: WT }, BUILDER)
+  expect(r.deny).toContain(`${WT} is not on disk yet`)
+  expect(r.deny).toContain('Nothing was claimed, and this is no refusal of the job.')
+  expect(r.deny).not.toContain(HAND_BACK)
+  expect(r.deny).toContain('Make the worktree, then send the claim again with its folder as the path.')
+  expect(passesKept(w)).toEqual([])
+  expect(w.logs).toEqual([])
+  expect(w.decisions().filter(l => l.kind === 'claimed')).toEqual([])
+  expect(lines(w, 'claim-refused')).toHaveLength(1)
+  expect(lines(w, 'claim-refused')[0]).toMatchObject({ why: 'path-not-there', agent: 'a1', issue: 15 })
+})
+
+test('two builders of one session that each claim before their worktree is made, and again once it is, keep a pass each on their own branch, and a result is recorded for each offer', KIT, async ($, on) => {
+  const w = await unmade($, on)
+  const WT2 = `${APP}/.claude/worktrees/agent-a2`
+  w.tctl.gone = [WT, WT2]
+  for (const [id, issue] of [['o1', 15], ['o2', 16]] as const) {
+    await answered($, w, id, HUNDRED)
+    expect((await tool($, DISPATCH, { issue, offer: id, path: APP })).deny).toBeUndefined()
+  }
+  const first = { issue: 15, path: WT }
+  const second = { issue: 16, path: WT2 }
+  expect((await tool($, CLAIM, first, BUILDER)).deny).toContain('is not on disk yet')
+  expect((await tool($, CLAIM, second, { agentId: 'a2' })).deny).toContain('is not on disk yet')
+  expect(passesKept(w)).toEqual([])
+  made(w)
+  made(w, WT2, 'agent-a2')
+  expect((await tool($, CLAIM, first, BUILDER)).deny).toBeUndefined()
+  expect((await tool($, CLAIM, second, { agentId: 'a2' })).deny).toBeUndefined()
+  expect(passesKept(w).map(p => [p.subject, p.offer, p.agent])).toEqual([
+    [`${APP}@worktree-agent-a1`, 'o1', 'a1'],
+    [`${APP}@worktree-agent-a2`, 'o2', 'a2'],
+  ])
+  const claimed = w.decisions().filter(l => l.kind === 'claimed')
+  expect(claimed).toHaveLength(2)
+  expect(claimed.map(l => l.replaced)).toEqual([undefined, undefined])
+  const measured = { label: 'measured', measured: 'the export wrote 110 rows a second', number: 110, basis: 'timed over 20 runs of the export on the test file' }
+  expect((await tool($, RESULT, { offer: 'o1', path: WT, ...measured }, { tool_use_id: 'r1' })).deny).toBeUndefined()
+  expect((await tool($, RESULT, { offer: 'o2', path: WT2, ...measured }, { tool_use_id: 'r2' })).deny).toBeUndefined()
+  expect(w.kept('result:').map(r => r.offer)).toEqual(['o1', 'o2'])
+})
+
+test('a claim refused because its worktree is not made is taken on the branch of the worktree once it is, sent again unchanged', KIT, async ($, on) => {
+  const w = await unmade($, on)
+  await dispatched($, w)
+  const claim = { issue: 15, path: WT }
+  expect((await tool($, CLAIM, claim, BUILDER)).deny).toContain('is not on disk yet')
+  made(w)
+  const r = await tool($, CLAIM, claim, BUILDER)
+  expect(r.deny).toBeUndefined()
+  expect(passesKept(w).map(p => p.subject)).toEqual([`${APP}@worktree-agent-a1`])
+  expect(lines(w, 'claim-refused').map(l => l.why)).toEqual(['path-not-there'])
+  await edit(w, $)
+  expect(held(w)).toEqual([])
+})
+
+test('a builder that claims before its worktree is made is refused the same where the main checkout is on its default branch', KIT, async ($, on) => {
+  const w = await unmade($, on, onBranch('main', []))
+  await dispatched($, w)
+  const r = await tool($, CLAIM, { issue: 15, path: WT }, BUILDER)
+  expect(r.deny).toContain(`${WT} is not on disk yet`)
+  expect(passesKept(w)).toEqual([])
+  expect(lines(w, 'claim-refused').map(l => l.why)).toEqual(['path-not-there'])
+})
+
+test('a dispatch takes a path that is not on disk yet, since it reads only which repository the path is in', KIT, async ($, on) => {
+  const w = await unmade($, on, onBranch('main', []))
+  await answered($, w, 'o1')
+  const r = await tool($, DISPATCH, { issue: 15, offer: 'o1', path: WT })
+  expect(r.deny).toBeUndefined()
+  expect(dispatchesKept(w).map(d => d.subject)).toEqual([issueSubject(APP, 15)])
+  expect(lines(w, 'dispatch-refused')).toEqual([])
+})
+
+test('a dispatch tells the main session that the agent claims once its worktree is made, with the folder of the worktree as the path', KIT, async ($, on) => {
+  const w = await app($, on)
+  const r = await dispatched($, w)
+  expect(said(r)).toContain(`Tell the agent to call ${CLAIM} once its worktree is made and before its first change, with issue 15 and the worktree's folder as the path.`)
+  expect(said(r)).not.toContain('first call')
+  expect(A.DISPATCH_DESCRIPTION).toContain('once its worktree is made')
+  expect(A.DISPATCH_DESCRIPTION).not.toContain('first call')
+  expect(CLAIM_DESCRIPTION).toContain('once its worktree is made')
+  expect(CLAIM_DESCRIPTION).not.toContain('first call')
+})
+
+test("a builder's claim written over a live claim under another offer says so in its answer, and one over the same offer does not", KIT, async ($, on) => {
+  const w = await app($, on)
+  await dispatched($, w)
+  const claim = { issue: 15, path: WT_FILE }
+  expect(said(await tool($, CLAIM, claim, BUILDER))).not.toContain('It replaces')
+  expect(said(await tool($, CLAIM, claim, BUILDER))).not.toContain('It replaces')
+  await dispatched($, w, 'o2')
+  const r = await tool($, CLAIM, claim, BUILDER)
+  expect(r.deny).toBeUndefined()
+  expect(said(r)).toContain('It replaces the claim under offer o1 that worktree-agent-a1 in app was built under.')
+  expect(passesKept(w).map(p => p.offer)).toEqual(['o2'])
 })
 
 test('R7: the same builder with no dispatch record is told to stop and hand back both versions, and nothing is kept', KIT, async ($, on) => {

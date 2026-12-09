@@ -503,8 +503,10 @@ j = gate.Judge(gate.load_reader())
 if got is not False or outside > cut * 1.25 + 0.01:
     wrong.append("sh_binds_outside answered %r in %.3f s where sh_binds over the cut text took %.3f s" % (got, outside, cut))
 line = "echo " + "for format reads export " * 700 + "; read Yz\n"
-pattern = gate.sh_bind_pattern("binders", "Yz")
-(search, binds), got = best([lambda: pattern.search(line), lambda: gate.Judge.sh_binds("Yz", line)])
+# The pattern is built inside the reading, as sh_binds builds it once its cache is cleared, so both
+# sides pay the same compile.
+(search, binds), got = best([lambda: gate.sh_bind_pattern("binders", "Yz").search(line),
+                             lambda: gate.Judge.sh_binds("Yz", line)])
 if got is not True or binds > search * 1.07 + 0.01:
     wrong.append("sh_binds answered %r in %.3f s where the binders search took %.3f s" % (got, binds, search))
 print("; ".join(wrong) or "ok")

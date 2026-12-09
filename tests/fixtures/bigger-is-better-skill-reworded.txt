@@ -83,3 +83,8 @@ NEW The new job's two versions are an offer: make it with `mcp__bigger-is-better
 
 OLD 4. Where the idea would replace what is being built, stop and ask before going further, so nothing is finished that he may not want.
 NEW 4. Where the idea would replace what is being built, stop and ask before going further, so nothing is finished that they may not want.
+
+# claude-config#4722: a claim made before the builder's worktree was on disk was kept for the main
+# checkout, so the builder claims once its worktree is made and names the worktree's own folder.
+OLD - **The builder claims first.** A builder's worktree is often on a branch that names no issue. So before its first change it calls `mcp__bigger-is-better__claim` with `issue`, the number its brief names, and `path`, a path inside its worktree, and leaves `offer` out. Under a dispatch the guard gives that branch the pass the dispatch allows and shows Dan a line. The builder builds that version and no other.
+NEW - **The builder claims once its worktree is made.** A builder's worktree is often on a branch that names no issue. So once the worktree is made, and before its first change, it calls `mcp__bigger-is-better__claim` with `issue`, the number its brief names, and `path`, the worktree's folder, and leaves `offer` out. Under a dispatch the guard gives that branch the pass the dispatch allows and shows Dan a line. The builder builds that version and no other.

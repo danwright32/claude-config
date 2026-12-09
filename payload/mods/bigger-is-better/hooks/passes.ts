@@ -14,7 +14,9 @@
 // A caller can rely on: subjectAt reading git once for a checkout and its HEAD; readPass giving a
 // pass whole or the reason it is none, by the reader of the format that wrote it; passFor giving
 // the live pass a change is made under, or saying whether one ended; a pass written from Dan's
-// answer never being replaced by one a tool wrote; and swept never throwing.
+// answer never being replaced by one a tool wrote; placedThere and notOnDisk refusing a path that
+// is not on disk, so no pass is kept for the checkout above a worktree that is not made yet; and
+// swept never throwing.
 
 import type { EngineInterface, On } from 'claude-code'
 import type { BiggerIsBetterSubjects } from '../types/index.d.ts'
@@ -282,7 +284,9 @@ export const exemptLine = (reason: ExemptReason, why: string, where: string, las
 // ---- What the tools take ----
 
 const text = (description: string) => ({ type: 'string', description })
-const PATH = text('The absolute path of a file or folder this job is about to change. It says which checkout and branch the pass is for.')
+/** The path of a tool that keeps a pass for the checkout the path is in, which `notOnDisk` refuses where it is not there. */
+export const PATH_THERE = "The absolute path of a file or folder this job is about to change, one that is on disk already: for a job in a worktree, the worktree's folder once it is made. It says which checkout and branch the pass is for."
+const PATH = text(PATH_THERE)
 
 export const CLAIM_SCHEMA = {
   type: 'object',
@@ -296,7 +300,7 @@ export const CLAIM_SCHEMA = {
 export const CLAIM_DESCRIPTION =
   'Bind an offer Dan answered in this session to the branch you are about to change, before the first change. ' +
   'The guard shows Dan a line naming the offer and the version he chose. The main session claims with "offer", and only an offer he picked a version on. ' +
-  'An agent the main session dispatched makes this its first call, with "issue" in place of "offer": it is taken only where the main session recorded a dispatch for that issue, and it answers with the version to build. ' +
+  'An agent the main session dispatched calls this once its worktree is made and before its first change, with "issue" in place of "offer" and the folder of its worktree as the path: it is taken only where the main session recorded a dispatch for that issue, and it answers with the version to build. ' +
   'On a branch that names an issue the claim lasts until its pull request merges; anywhere else it lasts for this session.'
 
 export const COVER_SCHEMA = {
@@ -1073,11 +1077,60 @@ export async function placed($: EngineInterface, path: string, tool: string, cal
   return { subject }
 }
 
+/**
+ * The answer that refuses a tool about to keep a pass for the checkout its path is in, where that
+ * path is not on disk: `placed` finds the checkout of a path by the nearest folder above it that
+ * is one, so a worktree not made yet is placed in the main checkout, which is another job's
+ * (#4722). Undefined where the path is there. A tool that reads only which repository a path is in
+ * (dispatch, cover) does not ask. `called` is the word Dan reads for what the tool records, and
+ * `builder` is for a dispatched agent, which is told to hand back at any other refusal.
+ */
+export async function notOnDisk(
+  $: EngineInterface,
+  path: string,
+  tool: string,
+  called: string = tool,
+  told: { builder?: boolean; rest?: Record<string, unknown> } = {},
+): Promise<Answer | undefined> {
+  const done = tool === 'claim' ? 'claimed' : 'recorded'
+  const look = await step($, `look whether the path of this ${called} is on disk`, `nothing was ${done}`, () => $.fs.exists(tidy(path)))
+  if ('said' in look) return unkept(look, 'Send it again, and if it fails again tell Dan.')
+  if (look.value) return undefined
+  return refused(
+    $,
+    tool,
+    'path-not-there',
+    `${clip(path)} is not on disk yet, so the guard cannot tell which checkout and branch this job is built in. Nothing was ${done}${told.builder ? ', and this is no refusal of the job' : ''}. Make the worktree, then send the ${called} again with its folder as the path.`,
+    told.rest ?? {},
+  )
+}
+
+/** `placed`, for a tool that keeps a pass for the checkout its path is in: the path is on disk, or the answer refuses it. */
+export async function placedThere(
+  $: EngineInterface,
+  path: string,
+  tool: string,
+  called: string = tool,
+  told: Parameters<typeof notOnDisk>[4] = {},
+): Promise<{ subject: Subject } | Answer> {
+  const at = await placed($, path, tool, called)
+  if (!('subject' in at)) return at
+  return (await notOnDisk($, path, tool, called, told)) ?? at
+}
+
 export const SUBAGENT = 'Stop, and hand what you have back to the main session in your report.'
 
 /** What a claim's decisions line says of the live pass it was written over: its kind, and its offer where it was a claim. */
 export const replacedSaid = (replaced: Pass | undefined): { replaced?: PassKind; replacedOffer?: string } =>
   replaced === undefined ? {} : { replaced: replaced.kind, ...(replaced.offer !== undefined ? { replacedOffer: replaced.offer } : {}) }
+
+/**
+ * The sentence a claim's answer ends with where the live pass it was written over was a claim
+ * under another offer, and nothing for any other pass: a claim sent again under its own offer, or
+ * one over an exemption, is the ordinary case. `shown` is the subject as Dan reads it.
+ */
+export const replacedTold = (replaced: Pass | undefined, offer: string, shown: string): string =>
+  replaced !== undefined && replaced.kind === 'claimed' && replaced.offer !== undefined && replaced.offer !== offer ? ` It replaces the claim under offer ${replaced.offer} that ${shown} was built under.` : ''
 
 async function takeClaim($: EngineInterface, input: Record<string, unknown>, agent: string | null): Promise<Answer> {
   if (agent !== null) return refused($, 'claim', 'subagent', `Only the main session claims an offer for a job. ${SUBAGENT}`, { agent })
@@ -1086,7 +1139,7 @@ async function takeClaim($: EngineInterface, input: Record<string, unknown>, age
   const id = input.offer as string
   const offer = await pickedHere($, id, 'claim')
   if (!('stored' in offer)) return offer
-  const at = await placed($, input.path as string, 'claim')
+  const at = await placedThere($, input.path as string, 'claim')
   if (!('subject' in at)) return at
   const { stored } = offer
   const { subject } = at
@@ -1122,12 +1175,13 @@ async function takeClaim($: EngineInterface, input: Record<string, unknown>, age
     `write the decisions line for the claim of offer ${id}`,
     `the claim stands in the guard's store and is missing from ${DECISIONS}`,
   )
+  const instead = replacedTold(kept.replaced, id, subject.shown)
   const lasts = subject.lasting ? "It lasts until the guard sees this branch's pull request merge." : 'It lasts for this session only, since this checkout is on no branch that names an issue.'
   const aside = kept.aside ?? []
   const over = aside.length
     ? ` The guard kept ${passesSaid(aside.length)} for it that did not read as one (${aside.join('; ')}), and this claim replaces ${aside.length === 1 ? 'it: it is' : 'them: each is'} kept in ${await errorsShown($)}.`
     : ''
-  return { result: `Changes to ${subject.shown} are now built under offer ${id}, ${versionOf(stored).name.replace('you asked', 'Dan asked')}, and Dan was shown a line saying so. ${lasts}${over}` }
+  return { result: `Changes to ${subject.shown} are now built under offer ${id}, ${versionOf(stored).name.replace('you asked', 'Dan asked')}, and Dan was shown a line saying so. ${lasts}${instead}${over}` }
 }
 
 async function takeCover($: EngineInterface, input: Record<string, unknown>, agent: string | null): Promise<Answer> {
@@ -1236,7 +1290,7 @@ async function takeExempt($: EngineInterface, input: Record<string, unknown>, ag
   if (problem !== undefined) return refused($, 'exempt', 'input', problem)
   const reason = input.reason as ExemptReason
   const why = (input.why as string).trim()
-  const at = await placed($, input.path as string, 'exempt', 'exemption')
+  const at = await placedThere($, input.path as string, 'exempt', 'exemption')
   if (!('subject' in at)) return at
   const { subject } = at
   const now = await $.clock.now()

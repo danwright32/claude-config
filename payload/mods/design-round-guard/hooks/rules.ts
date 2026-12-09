@@ -5730,8 +5730,9 @@ export const givesGitSettings = (lead: readonly string[], env: readonly string[]
 
 /**
  * Why a git command is held for `--config-env` written with its setting as a word of its own
- * (#3990, #4120): git takes the next word for the setting, and mod-kit's git reader takes that
- * word for the git command, so the command the guard would judge is not the one git runs.
+ * (#3990): the guard holds that form whatever the command is and tells the session to write the
+ * setting in one word. mod-kit's git reader takes the setting as the option's value, so the hold
+ * rests on that decision and on no gap in the reading.
  * `lead` is how many of the command's words come before the word that reader took for the git
  * command, or all of them where it took none. Undefined where no such word stands among them;
  * the one word form (`--config-env=<name>=<variable>`) is read as written.
