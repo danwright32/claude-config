@@ -12517,6 +12517,23 @@ refuses (fail closed), and there is no override. Not seen by it: a close in GitH
 closing keyword in a commit pushed straight to the default branch. `test-design-score-gate.sh`
 holds it, against a fake gh.
 
+**A score is carried across an update that leaves the design untouched** (claude-config#4474).
+`merge-when-ready.sh` brings a branch up to date before merging, which makes a new tree even when
+nothing the design is drawn from changed. Where no score was measured on the tree being closed on,
+the gate carries the newest score posted, and only that one, when it recorded the files its preview
+reads and each of them is the same entry in the tree it was measured on and in the tree being closed
+on, as GitHub's recursive listing of the two gives them. The list is the score's `reads`: the web
+adapter is handed it with `--reads <list.json>`, written by the app's own tooling (which files a
+route imports differs with each bundler), refuses a path git does not track, and records it with its
+own inputs. A score with no list, a list that cannot be used, a file that differs or is gone, or a
+listing GitHub cut short carries nothing, and the refusal says which. The two commits are compared
+by content, never by descent, since the squash merge an issue is closed on descends from neither. A
+carried score is held to everything else a score is, the design file's hash at the code being closed
+on included, and an allowed close says in the hook's `additionalContext` that the score was carried
+and from which commit, which `merge-when-ready.sh` writes to its log. The daily reopen check uses
+the same judge, so a close made on a carried score stands. `design_score.py post` leaves the list out
+of a comment it would make longer than GitHub takes, saying so, and that score is then not carried.
+
 A Match issue is one whose body carries the mark itself, the HTML comment `create-milestone.sh`
 writes, outside code (#1394): an issue that documents the mark by quoting it in inline code, a fenced
 block or an indented block is not one, because GitHub shows a quoted mark as text. The one reader is

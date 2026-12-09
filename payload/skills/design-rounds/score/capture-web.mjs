@@ -4,7 +4,7 @@
 //   node capture-web.mjs --design <settled.html> --build <fixture route URL> --out <capture folder>
 //        [--fixture <fixture.json>] [--checks <checks.js>] [--storage <state.json>]
 //        [--channel chrome|bundled] [--repo <app checkout>] [--perturb <css>] [--ready <selector>]
-//        [--design-only]
+//        [--reads <list.json>] [--design-only]
 //
 // Draws every frame the settled design declares twice, in one browser at the frame's own width:
 // the design's own frame (the whole document the settled file gives for it from
@@ -38,6 +38,16 @@
 // reads only what both sides share (text, roles, data attributes, computed colours), never a styling
 // class, since the build draws with its own stylesheet.
 //
+// WHAT THE PREVIEW READS (claude-config#4474). --reads names a JSON list of every file the built page's
+// fixture route pulls in: its components, styles and tokens, and whatever else decides what it draws
+// (the bundler's and the styling's settings, and the lockfile in place of the installed packages).
+// Which files those are differs with each app's bundler, so the app's own tooling writes the list and
+// nothing here guesses it. Each path is written from the root of the repository, as git names it, and
+// must be a file git tracks there, since the close gate carries a score to other code only where none
+// of these files differs, and a file git does not track is one whose change it could never see. The
+// capture records them with its own inputs (the settled design, the checks file, the fixture). With
+// no --reads it records none, and the score then counts only on the code it was measured on.
+//
 // PLAYWRIGHT, in this order (claude-config#1385), and which one drew is recorded in the capture:
 //   1. the app's own, resolved from the app checkout (--repo, default the current folder), as Slate has;
 //   2. DESIGN_SCORE_PLAYWRIGHT, a path to a playwright package; one naming nothing is refused, never
@@ -48,9 +58,9 @@
 // an unmeasured score never reads as matched. Nothing is installed here.
 import { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync, existsSync, realpathSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, existsSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, resolve, join } from "node:path";
+import { dirname, isAbsolute, relative, resolve, join, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -111,7 +121,8 @@ export function launchChrome(pw, channel, args) {
 
 export function parseArgs(argv) {
   const want = { "--design": "design", "--build": "build", "--out": "out", "--fixture": "fixture",
-    "--checks": "checks", "--storage": "storage", "--channel": "channel", "--repo": "repo", "--perturb": "perturb", "--ready": "ready" };
+    "--checks": "checks", "--storage": "storage", "--channel": "channel", "--repo": "repo", "--perturb": "perturb", "--ready": "ready",
+    "--reads": "reads" };
   const o = { channel: "chrome", designOnly: false };
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
@@ -122,7 +133,7 @@ export function parseArgs(argv) {
     o[want[a]] = v; i++;
   }
   if (!o.design || !o.out || (!o.build && !o.designOnly)) {
-    throw new Error("usage: capture-web.mjs --design <settled.html> --build <fixture route URL> --out <capture folder> [--fixture <json>] [--checks <checks.js>] [--storage <state.json>] [--channel chrome|bundled] [--repo <checkout>] [--perturb <css>] [--ready <selector>] [--design-only]");
+    throw new Error("usage: capture-web.mjs --design <settled.html> --build <fixture route URL> --out <capture folder> [--fixture <json>] [--checks <checks.js>] [--storage <state.json>] [--channel chrome|bundled] [--repo <checkout>] [--perturb <css>] [--ready <selector>] [--reads <list.json>] [--design-only]");
   }
   if (o.channel !== "chrome" && o.channel !== "bundled") throw new Error("--channel is chrome or bundled");
   return o;
@@ -217,7 +228,44 @@ export async function openDesign(o, browser) {
     await source.close();
     throw new Error(`the settled design ${design} gives no designFrameDocument(id), so its frames cannot be drawn on their own; make it with the design rounds skill's make-settled.py`);
   }
-  return { design, out, checksSrc, fixture, notes, source };
+  return { design, out, checksSrc, checksPath: checksSrc === null ? null : checksPath, fixture, notes, source };
+}
+
+/**
+ * The files a capture reads, each as git names it from the root of the app's checkout, sorted and
+ * once each (claude-config#4474): the JSON list `readsFile` holds, which the app's own tooling wrote,
+ * and `own`, the adapter's own inputs as [path, what it is]. Throws, naming the file, on a list that
+ * is not one, a path that is no file in the checkout, and a file git does not track: the close gate
+ * compares these files between two commits, so one git does not hold could change unseen.
+ */
+export function captureReads({ repo, readsFile, own = [] }, run = spawnSync) {
+  const top = run("git", ["-C", repo, "rev-parse", "--show-toplevel"], { encoding: "utf8" });
+  if (top.status !== 0) throw new Error(`--reads needs the app's checkout, and ${repo} is not inside a git repository, so the files the preview reads cannot be written as git names them; pass --repo`);
+  const root = realOrSame(top.stdout.trim());
+  let listed;
+  try { listed = JSON.parse(readFileSync(readsFile, "utf8")); } catch (e) {
+    throw new Error(`--reads ${readsFile} could not be read as JSON (${String(e.message || e).split("\n")[0]})`);
+  }
+  if (!Array.isArray(listed) || listed.some((p) => typeof p !== "string" || p === "")) throw new Error(`--reads ${readsFile} is not a JSON list of paths`);
+  if (listed.length === 0) throw new Error(`--reads ${readsFile} names no file, and a preview reads at least the page it draws`);
+  // The whole index in one call, matched by name: a path may hold characters git reads as a pattern
+  // (a Next.js folder is named [team]), and a long list as arguments could pass the shell's limit.
+  const ls = run("git", ["-C", root, "ls-files", "-z"], { encoding: "utf8", maxBuffer: 1 << 28 });
+  if (ls.status !== 0) throw new Error(`the files git tracks in ${root} could not be listed (${(ls.stderr || "").trim().split("\n")[0] || `git ended with ${ls.status}`}), so --reads could not be checked`);
+  const tracked = new Set(ls.stdout.split("\0"));
+  const names = new Set();
+  const add = (path, what) => {
+    const abs = isAbsolute(path) ? path : join(root, path);
+    if (!existsSync(abs) || !statSync(abs).isFile()) throw new Error(`--reads names ${path}, which is not a file in the checkout ${root}; write each path from the root of the repository, as git names it`);
+    const rel = relative(root, realOrSame(abs));
+    if (rel.startsWith("..") || isAbsolute(rel)) throw new Error(`${what} ${path} is outside the checkout ${root}, so git cannot say whether it changed there`);
+    const name = rel.split(sep).join("/");
+    if (!tracked.has(name)) throw new Error(`${what} ${name} is not a file git tracks in ${root}, so a change to it could never be seen; name the tracked file it is made from in its place (for an installed package, the lockfile)`);
+    names.add(name);
+  };
+  for (const [path, what] of own) add(path, what);
+  for (const path of listed) add(path, "the listed file");
+  return [...names].sort();
 }
 
 /**
@@ -276,6 +324,20 @@ export async function drawDesignFrame(d, browser, f) {
 export async function capture(o, browser, frames, deps = {}) {
   const d = await openDesign(o, browser);
   const { design, out, checksSrc, fixture, notes, source } = d;
+  // Before a frame is drawn: a list that cannot be recorded is known now, and drawing first would
+  // spend the whole capture to find it out.
+  let reads = null;
+  if (o.reads) {
+    const own = [[design, "the settled design"]];
+    if (d.checksPath) own.push([d.checksPath, "the checks file"]);
+    if (o.fixture) own.push([resolve(o.fixture), "the fixture"]);
+    try {
+      reads = (deps.captureReads || captureReads)({ repo: resolve(o.repo || process.cwd()), readsFile: resolve(o.reads), own });
+    } catch (e) {
+      await source.close();
+      throw e;
+    }
+  }
   const ctxBuilt = o.storage && !o.designOnly ? await browser.newContext({ storageState: resolve(o.storage) }) : null;
   const rows = [];
   for (const f of frames) {
@@ -318,6 +380,7 @@ export async function capture(o, browser, frames, deps = {}) {
     build: o.designOnly ? null : o.build, commit: git.commit, dirty: git.dirty, playwright: o.playwright || null,
     capturedAt: new Date().toISOString().replace(/\.\d+Z$/, "Z"), frames: rows, notes,
   };
+  if (reads) cap.reads = reads;
   writeFileSync(join(out, "capture.json"), JSON.stringify(cap, null, 1));
   return cap;
 }

@@ -248,6 +248,84 @@ test("design only draws the design's side and leaves the build to the platform's
   rmSync(dir, { recursive: true, force: true });
 });
 
+// What the build's preview reads (claude-config#4474): --reads names the app's own list of the files its
+// preview route pulls in, and the capture records them with its own inputs, as git names them, so the
+// close gate can carry the score across a branch update that touches none of them. A real checkout
+// here, since which files git tracks is git's to say.
+function checkout() {
+  const dir = setup();
+  mkdirSync(join(dir, "src", "[team]"), { recursive: true });
+  writeFileSync(join(dir, "src", "tokens.css"), ":root{}");
+  writeFileSync(join(dir, "src", "[team]", "page.tsx"), "export default 1;");
+  writeFileSync(join(dir, "generated.css"), "/* built, never committed */");
+  const git = (...args) => assert.equal(spawnSync("git", ["-C", dir, ...args], { encoding: "utf8" }).status, 0, `git ${args.join(" ")}`);
+  git("init", "-q");
+  git("add", "settled.html", "settled.checks.js", "fixture.json", "src");
+  return dir;
+}
+const withReads = (dir, list, more = {}) => {
+  writeFileSync(join(dir, "reads.json"), typeof list === "string" ? list : JSON.stringify(list));
+  return { design: join(dir, "settled.html"), build: "http://127.0.0.1:3000/p", out: join(dir, "cap"), repo: dir, reads: join(dir, "reads.json"), ...more };
+};
+
+test("arguments: --reads names the list of files the preview reads", () => {
+  assert.equal(parseArgs(["node", "x", "--design", "d.html", "--build", "http://x/", "--out", "o", "--reads", "r.json"]).reads, "r.json");
+});
+
+test("the capture records what the preview reads, with the adapter's own inputs, as git names them", async () => {
+  const dir = checkout();
+  // A path with pattern characters, a path given twice and an absolute one: each is the one file.
+  const o = withReads(dir, ["src/tokens.css", "src/[team]/page.tsx", "src/tokens.css", join(dir, "src", "[team]", "page.tsx")], { fixture: join(dir, "fixture.json") });
+  const cap = await capture(o, fakeBrowser(), FRAMES, { gitState: GIT });
+  const want = ["fixture.json", "settled.checks.js", "settled.html", "src/[team]/page.tsx", "src/tokens.css"];
+  assert.deepEqual(cap.reads, want);
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, "cap", "capture.json"), "utf8")).reads, want);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("a capture given no list records none, so its score is never carried", async () => {
+  const dir = checkout();
+  const cap = await capture({ design: join(dir, "settled.html"), build: "http://127.0.0.1:3000/p", out: join(dir, "cap"), repo: dir }, fakeBrowser(), FRAMES, { gitState: GIT });
+  assert.ok(!("reads" in cap));
+  assert.ok(!("reads" in JSON.parse(readFileSync(join(dir, "cap", "capture.json"), "utf8"))));
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("a list naming a file git does not track is refused before anything is drawn", async () => {
+  const dir = checkout();
+  const b = fakeBrowser();
+  await assert.rejects(capture(withReads(dir, ["src/tokens.css", "generated.css"]), b, FRAMES, { gitState: GIT }),
+    /generated\.css is not a file git tracks.*could never be seen/s);
+  assert.equal(drawn(b).length, 0, "no frame was drawn");
+  assert.ok(b.log.every((p) => p.closed), "the settled file's page is closed");
+  assert.ok(!existsSync(join(dir, "cap", "capture.json")), "no capture is written");
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("a list that cannot be read as paths inside the checkout is refused, each by its own name", async () => {
+  const dir = checkout();
+  const outside = mkdtempSync(join(tmpdir(), "capture-web-outside."));
+  writeFileSync(join(outside, "other.css"), "");
+  const refused = (list, said) => assert.rejects(capture(withReads(dir, list), fakeBrowser(), FRAMES, { gitState: GIT }), said);
+  await refused(["src/missing.tsx"], /src\/missing\.tsx, which is not a file/);
+  await refused(["src"], /src, which is not a file/);
+  await refused([join(outside, "other.css")], /outside the checkout/);
+  await refused("{not json", /could not be read as JSON/);
+  await refused({ files: ["src/tokens.css"] }, /not a JSON list of paths/);
+  await refused(["src/tokens.css", 7], /not a JSON list of paths/);
+  await refused([], /names no file/);
+  rmSync(dir, { recursive: true, force: true });
+  rmSync(outside, { recursive: true, force: true });
+});
+
+test("the adapter's own inputs are held to the same rule: a checks file git does not track is refused", async () => {
+  const dir = checkout();
+  writeFileSync(join(dir, "other.checks.js"), "window.DESIGN_CHECKS = [];");
+  await assert.rejects(capture(withReads(dir, ["src/tokens.css"], { checks: join(dir, "other.checks.js") }), fakeBrowser(), FRAMES, { gitState: GIT }),
+    /the checks file other\.checks\.js is not a file git tracks/);
+  rmSync(dir, { recursive: true, force: true });
+});
+
 test("a checks file that cannot be run is one result that threw, never an empty pass", async () => {
   const page = { evaluate: async () => { throw new Error("SyntaxError: Unexpected token"); } };
   const r = await runChecks(page, "window.DESIGN_CHECKS = [", "f1", null);

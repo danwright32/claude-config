@@ -27,6 +27,9 @@ ISSUE_MARK = "design-score-issue"
 MILESTONE_MARK = "design-score-milestone"
 SCORE_MARK = "<!-- design-score v1 -->"
 MATCH_TITLE = "Match the settled design"
+# The longest comment GitHub takes is 65536 characters. Counted here in bytes, which are never fewer
+# than the characters, so a comment this allows is one GitHub takes.
+COMMENT_MAX_BYTES = 65536
 _MARK = re.compile(r"<!--\s*(design-score-issue|design-score-milestone)\s+(\{.*?\})\s*-->", re.S)
 _SCORE_JSON = re.compile(r"<summary>Score file</summary>\s*```json\n(.*?)\n```", re.S)
 

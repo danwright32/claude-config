@@ -734,6 +734,26 @@ rc, out, data = score(make("terminal-not-terminal", terminal_on_page))
 check("a terminal adapter's capture of a design not drawn in the terminal is no score, saying so",
       rc == 2 and "is not drawn in the shared terminal" in out, out)
 
+# 14. What the build's preview reads (claude-config#4474): the capture's list of files is kept on the
+# score, where the close gate reads it to carry the score across a branch update that touches none of
+# them. A score with no list counts only on the code it was measured on, and says so.
+PREVIEW_READS = ["docs/design/team-capacity.html", "src/app/team-capacity/page.tsx", "src/styles/tokens.css"]
+rc, out, data = score(make("reads", lambda s: s["capture"].__setitem__("reads", list(PREVIEW_READS))))
+check("a capture's list of what its preview reads is kept on the score", rc == 0 and data and data.get("reads") == PREVIEW_READS,
+      out + str(data and data.get("reads")))
+check("and the score says how many files, and that it carries across an update that leaves them untouched",
+      "reads      3 files" in out and "carries" in out, out)
+rc, out, data = score(make("no-reads"))
+check("a capture with no list still scores, with none on the score", rc == 0 and data and data.get("reads") is None, out)
+check("and the score says it counts only on the code it was measured on",
+      "reads      no list" in out and "only on the code it was measured on" in out, out)
+for label, bad in [("empty", []), ("not a list", "src/app/page.tsx"), ("holding something that is not text", ["src/a.tsx", 7]),
+                   ("holding an absolute path", ["/etc/passwd"]), ("holding a path that climbs out", ["src/../../x.css"]),
+                   ("holding an empty path", [""])]:
+    rc, out, data = score(make("reads-" + label.replace(" ", "-"), lambda s, bad=bad: s["capture"].__setitem__("reads", bad)))
+    check("a capture whose list of what its preview reads is %s is no score, saying so" % label,
+          rc == 2 and "\"reads\"" in out and data and data.get("reads") is None, out)
+
 shutil.rmtree(T, ignore_errors=True)
 print()
 print("passed: %d, failed: %d" % (passed, failed))

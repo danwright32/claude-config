@@ -688,7 +688,7 @@ on the local machine, never in a deployment), or for a mod, the mod's own band f
 
 - **Web**: `node ~/.claude/skills/design-rounds/score/capture-web.mjs --design <settled.html> --build
   <the page's local URL> --out <capture folder> [--fixture <fixture.json>] [--storage <signed in
-  state.json>]`, run from the app's checkout. It asks the settled file
+  state.json>] [--reads <list.json>]`, run from the app's checkout. It asks the settled file
   for each frame's whole document (`designFrameDocument(<id>)`, which the settled file gives) and
   draws it as a page of its own, and opens the app's page with `?frame=<id>`, each at the frame's
   width, screenshots both in one Chrome with deterministic rasterization, runs the
@@ -699,6 +699,13 @@ on the local machine, never in a deployment), or for a mod, the mod's own band f
   purpose, the negative control. `--ready '<selector>'` waits for the built page to show its content
   before the picture (at most 30 seconds, then the frame is no score): a streamed page can fire load
   while its loading placeholder is still on screen, which CI once pictured (slate#3947).
+  `--reads <list.json>` names a JSON list of every file the page's preview pulls in, each written
+  from the root of the repository: its components, styles and tokens, and whatever else decides what
+  it draws (the bundler's and the styling's settings, and the lockfile in place of the installed
+  packages). The app's own tooling writes that list, since which files a route imports differs with
+  each bundler, and the adapter refuses a path that is no file git tracks. With the list recorded,
+  an update from main that touches none of those files does not need a new score (below); without
+  it the score counts only on the code it was measured on, and says so.
 - **SwiftUI**: `node capture-web.mjs --design <settled.html> --out <folder> --design-only` draws the
   design's side; then a snapshot test in the app's UI test target, using
   `score/swiftui/DesignScoreTests/DesignScoreCapture.swift` (copied into that target), renders the
@@ -802,6 +809,18 @@ the issue or the milestone, `gh pr merge` and `merge-when-ready.sh`; a GraphQL `
 refused, since `gh issue close` does the same readably. Anything it cannot read refuses, saying
 what. There is no override: a difference Dan means to keep is a new round or an exception in his
 words.
+
+**A branch update that leaves the design untouched keeps its score** (claude-config#4474).
+Bringing a branch up to date with main makes new code even when nothing the design is drawn from
+changed. Where no score was measured on that code, the gate carries the newest score posted to it
+when that score recorded what its preview reads (`--reads`, above) and every one of those files is
+the same, byte for byte, in the code it was measured on and the code being closed on. It then says
+the score was carried, and from which commit. It refuses as before, saying which, when the newest
+score recorded no list, when a listed file differs or is gone (the first few are named), or when
+GitHub's listing of either commit's files was cut short; and an older score is never carried past a
+newer one. A carried score is still held to the design file as committed on the code being closed
+on. The list is the app's to get right: a file left off it can change the build with the old score
+still carried, so when in doubt leave `--reads` out and score again.
 
 The Match issue is the one whose body carries the mark itself, outside code; an issue quoting the
 mark in backticks or a code block to document it is not one (claude-config#1394). A design Dan

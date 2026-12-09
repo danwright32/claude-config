@@ -121,6 +121,33 @@ rc, out, _ = run(w)
 check("a Match issue closed at 100% is left alone", rc == 0 and w.repo(REPO).issues[9]["state"] == "closed"
       and w.writes() == [], out + json.dumps(w.writes()))
 
+# 1b. Closed by the squash merge of a branch that was brought up to date after it was scored
+# (claude-config#4474): the commit it was closed on has a new tree, and the score is carried to it when
+# none of the files its preview reads differs there, so the close stands. One that differs is reopened.
+SQUASH, SQUASH_TREE = "6" * 40, "f" * 40
+READS = [DESIGN, "src/app/capacity/page.tsx", "src/styles/tokens.css"]
+AT_SCORED = dict({p: "%040x" % (n + 1) for n, p in enumerate(READS)}, **{"README.md": "9" * 40})
+
+
+def squashed(at_squash):
+    w = world(comments=[score_comment(dict(MATCHED, reads=READS))], commit_id=SQUASH)
+    r = w.repo(REPO)
+    r.commits[SQUASH] = SQUASH_TREE
+    r.files[(DESIGN, SQUASH)] = design_bytes
+    r.trees = {TREE: AT_SCORED, SQUASH_TREE: at_squash}
+    return w
+
+
+w = squashed(dict(AT_SCORED, **{"README.md": "8" * 40}))
+rc, out, _ = run(w)
+check("a Match issue closed on an updated branch's squash, its preview's files untouched, is left closed",
+      rc == 0 and w.repo(REPO).issues[9]["state"] == "closed" and w.writes() == [], out + json.dumps(w.writes()))
+w = squashed(dict(AT_SCORED, **{"src/styles/tokens.css": "8" * 40}))
+rc, out, _ = run(w)
+body = (posted(w) or [""])[0]
+check("one closed on a squash that changed a file its preview reads is reopened, naming the file",
+      w.repo(REPO).issues[9]["state"] == "open" and "src/styles/tokens.css" in body and "not carried" in body, out + body)
+
 # 2. Closed below 100%: reopened, with a comment carrying the score read and the way to 100%.
 w = world(comments=[score_comment(BELOW)])
 rc, out, _ = run(w)

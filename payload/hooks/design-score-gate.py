@@ -45,6 +45,19 @@ score posted on the pull request still counts once it has merged. That score mus
 checkout with nothing uncommitted, and carry the hash of the design file GitHub holds at that
 commit, so a design edited after the score is not scored by the old one.
 
+CARRIED (claude-config#4474). Bringing a branch up to date makes a new tree though nothing the design
+is drawn from changed. So where no score was measured on that tree, the NEWEST score posted, and only
+that one, is carried to it when it recorded the files its preview reads (the score's "reads", which
+the capture is handed) and every one of them is the same file, byte for byte, in the tree it was
+measured on and in the tree being closed on, as GitHub lists the two. A score with no such list, a
+list that cannot be used, a file that differs or is gone, or a listing GitHub cut short carries
+nothing, and the close is refused as it was, saying which. An older score is never carried past a
+newer one, whatever the newer one says. The two commits are compared by content, never by descent: a
+squash merge of the updated branch descends from neither, and it is what the issue is closed on. A
+carried score is then held to everything a score measured there is, the design file's hash included,
+and an allowed close says that the score was carried, and from which commit, in the hook's
+additionalContext.
+
 Every reading that fails refuses, saying what could not be read: unmeasured is never 100%, and a
 close that waits loses nothing (fail closed). There is no override. A deliberate difference is
 settled by a new design round, or by an exception Dan approves, recorded in the design file in his
@@ -52,7 +65,7 @@ words, which the score then skips.
 
 Run by design-score-gate.sh with the hook payload on stdin, and with `--merge <pr> <repo> <dir>`
 (each possibly empty) when lib/merge-target.sh found a merge in the command. Prints the deny decision,
-or nothing to allow. Exit 0 either way; anything else is the judge failing, which the wrapper refuses on.
+or to allow, nothing, or what an allowed close on a carried score says. Exit 0 either way; anything else is the judge failing, which the wrapper refuses on.
 """
 import hashlib
 import importlib.util
@@ -279,6 +292,9 @@ class Gate:
     def __init__(self, github):
         self.gh = github
         self.trees = {}
+        self.listings = {}
+        # What each allowed close on a carried score says, for whoever runs the judge to pass on.
+        self.said = []
 
     def _repo(self, repo, how):
         if not repo or not SLUG.match(repo):
@@ -295,6 +311,49 @@ class Gate:
             except (KeyError, TypeError):
                 raise sg.GitHubError("repos/%s/commits/%s answered with no commit tree" % (repo, ref))
         return self.trees[key]
+
+    def listing(self, repo, tree):
+        """Every entry GitHub lists under `tree`, as {path: (mode, type, sha)}, or None when it cut
+        the listing short: a file missing from a listing that is not whole is not a file that is gone."""
+        key = (repo, tree)
+        if key not in self.listings:
+            data = self.gh.api("repos/%s/git/trees/%s?recursive=1" % (repo, tree), repo)
+            if not isinstance(data, dict) or not isinstance(data.get("tree"), list):
+                raise sg.GitHubError("repos/%s/git/trees/%s answered with no listing of its files" % (repo, tree))
+            whole = data.get("truncated") is False
+            self.listings[key] = {e.get("path"): (e.get("mode"), e.get("type"), e.get("sha"))
+                                  for e in data["tree"] if isinstance(e, dict)} if whole else None
+        return self.listings[key]
+
+    def carry(self, repo, score, tree):
+        """(how many files were compared, None) when `score` may be carried to `tree`, else
+        (0, why it may not). Carried only where every file its preview reads is the same entry in
+        the tree it was measured on and in `tree`."""
+        commit = score.get("commit")
+        if not isinstance(commit, str) or not commit:
+            return 0, "it names no commit"
+        try:
+            _, scored = self.tree(repo, commit)
+        except sg.GitHubError:
+            return 0, "GitHub could not read the commit it was measured on"
+        reads = score.get("reads")
+        if reads is None:
+            return 0, "it records no list of the files its preview reads (a capture is given one with --reads)"
+        problem = design_score.reads_problem(reads)
+        if problem:
+            return 0, "its list of the files its preview reads cannot be used (%s)" % problem
+        was, now = self.listing(repo, scored), self.listing(repo, tree)
+        if was is None or now is None:
+            return 0, ("GitHub's listing of the files in %s was cut short, so whether the files its preview reads "
+                       "differ there could not be told"
+                       % ("the commit it was measured on" if was is None else "the code being closed on"))
+        paths = sorted(set(reads))
+        differ = [p for p in paths if was.get(p) is None or was.get(p) != now.get(p)]
+        if differ:
+            named = ", ".join(differ[:3]) + (" and %d more" % (len(differ) - 3) if len(differ) > 3 else "")
+            return 0, "%d of the %d files its preview reads differ%s there (%s)" % (
+                len(differ), len(paths), "s" if len(differ) == 1 else "", named)
+        return len(paths), None
 
     def default_head(self, repo):
         data = self.gh.api("repos/%s" % repo, repo)
@@ -342,10 +401,30 @@ class Gate:
             if t == tree:
                 chosen = (url, s)
                 break
+        carried = ""
         if chosen is None:
-            newest = scores[0][2].get("commit") or "no commit"
-            raise Refuse("%s: no score posted on it was measured on the code being closed on (%s %s); the newest "
-                         "is for %s. Score that code and post it. %s" % (label, why, sha[:7], newest[:7], HOW))
+            # Only the newest: an older score carried past it would let a build its newer score
+            # found wanting close on the older one.
+            _, newest_url, newest = scores[0]
+            compared, why_not = self.carry(repo, newest, tree)
+            if why_not:
+                raise Refuse("%s: no score posted on it was measured on the code being closed on (%s %s); the newest "
+                             "is for %s, and it was not carried to this code: %s. Score that code and post it. %s"
+                             % (label, why, sha[:7], (newest.get("commit") or "no commit")[:7], why_not, HOW))
+            chosen = (newest_url, newest)
+            carried = ("measured at %s and carried to %s (%s), where none of the %d file%s its preview reads differs"
+                       % (newest["commit"][:7], sha[:7], why, compared, "" if compared == 1 else "s"))
+        try:
+            self.hold(repo, label, design, chosen, sha, why)
+        except Refuse as r:
+            # A refusal of a carried score says so, since the commit it names is not the one scored.
+            raise Refuse("%s The score read was %s." % (r, carried)) if carried else r
+        if carried:
+            self.said.append("%s: its design match score was %s. The score: %s" % (label, carried, chosen[0]))
+
+    def hold(self, repo, label, design, chosen, sha, why):
+        """Refuses unless the chosen score holds together, is for `design`, was drawn clean, reads
+        matched, and was measured against the design file as GitHub holds it at `sha`."""
         url, s = chosen
         verdict, problems = design_score.verify_score(s)
         if problems:
@@ -465,6 +544,11 @@ def main(argv, stdin_text, github=None):
     except sg.GitHubError as err:
         deny("GitHub could not be read to check the design match score (%s), and an unread score is never "
              "100%%. Nothing was closed; try again." % err)
+    else:
+        if gate.said:
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                                     "additionalContext": "Design score gate, allowing this. "
+                                                                          + " ".join(gate.said)}}))
     return 0
 
 
