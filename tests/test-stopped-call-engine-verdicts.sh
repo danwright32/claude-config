@@ -59,7 +59,7 @@ rc="$(run kept)"
 out="$(cat "$WORK/kept.out")"
 [ "$rc" = 0 ] && check "a control that never loses the worker does not fail the suite" ok || check "a control that never loses the worker does not fail the suite" "exit $rc: $(tail -5 "$WORK/kept.out" | tr '\n' ' ')"
 case "$out" in *SUITE-PART-UNMEASURED*"9.9.9-fake"*"never lost the hooks worker"*"the command ran"*) check "it says unmeasured, naming the version and what the control saw" ok ;; *) check "it says unmeasured, naming the version and what the control saw" "$(printf '%s' "$out" | tr '\n' ' ' | cut -c1-400)" ;; esac
-case "$out" in *"kit:"*) check "the kit session is not run once the control measured nothing" "$(printf '%s' "$out" | grep 'kit:' | head -2 | tr '\n' ' ')" ;; *) check "the kit session is not run once the control measured nothing" ok ;; esac
+case "$out" in *"kit:"*) check "the kit session is not run once the control measured nothing" "$(printf '%s' "$out" | awk '/kit:/ && n++ < 2' | tr '\n' ' ')" ;; *) check "the kit session is not run once the control measured nothing" ok ;; esac
 
 rc="$(run lost)"
 out="$(cat "$WORK/lost.out")"
@@ -67,7 +67,7 @@ case "$rc:$out" in 0:*"SUITE-RESULT passed="*" failed=0"*) check "a lost worker 
 for want in "ok: bare (control): the hooks worker is lost" "ok: bare (control): with no catch reading it, the model is handed Claude Code's own sentence" "ok: bare (control): the stopped command did not run" "ok: kit: the hooks worker is lost" "ok: kit: the model is handed cutCall's refusal" "ok: kit: the model is handed none of Claude Code's words for a person declining" "ok: kit: the command did not run"; do
   case "$out" in *"$want"*) check "a lost worker with the right answers says: $want" ok ;; *) check "a lost worker with the right answers says: $want" "no such line" ;; esac
 done
-case "$out" in *"FAIL:"*) check "a lost worker with the right answers fails nothing" "$(grep 'FAIL:' "$WORK/lost.out" | head -3 | tr '\n' ' ')" ;; *) check "a lost worker with the right answers fails nothing" ok ;; esac
+case "$out" in *"FAIL:"*) check "a lost worker with the right answers fails nothing" "$(grep -m 3 'FAIL:' "$WORK/lost.out" | tr '\n' ' ')" ;; *) check "a lost worker with the right answers fails nothing" ok ;; esac
 case "$out" in *SUITE-PART-UNMEASURED*) check "a lost worker is measured, not unmeasured" "$(grep UNMEASURED "$WORK/lost.out")" ;; *) check "a lost worker is measured, not unmeasured" ok ;; esac
 
 rc="$(run lost-declined)"
