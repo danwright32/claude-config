@@ -3,7 +3,8 @@
 # push-changes.sh: what a push carries, for the two model judged push gates (claude-config#1076),
 # and the record of what each gate did with it (claude-config#1075).
 #
-# Sourced, never executed, after lib/push-scope.sh, whose readers it uses and never repeats.
+# Sourced, never executed. Its functions call lib/push-scope.sh's readers and never repeat them, so
+# a gate loads that library too, before it calls anything here, and asks it for PC_PS_NEEDS below.
 # require-tests-before-push.sh and simplify-before-push.sh each resolved the pushed range, folded in
 # the pending commit, built a diff under their own copy of one exclude list and launched their own
 # copy of one judge call. The copies had already drifted, and both drifts were silent:
@@ -22,6 +23,10 @@
 #   pc_diff <pathspec>..  the diff of what the push carries, limited to the pathspecs; nonzero, named
 #                         by pc_diff_failure, when git failed reading it
 #   pc_messages           the subjects of the commits it carries
+#   pc_subjects_note      the note on how a judge reads those subjects, with the list of every path
+#                         changed in the range the gate judges (pc_paths) that the note rests on;
+#                         nonzero, worded by pc_paths_failure, when that list could not be built
+#                         whole
 #   pc_judge ...          one isolated model call, its envelope read, its failures named
 #   pc_record ...         one line in the ledger of what the gate did
 #
@@ -34,6 +39,18 @@
 # name itself, so that case is this folder.
 _PC_LIB="${BASH_SOURCE[0]%/*}"; [ "$_PC_LIB" != "${BASH_SOURCE[0]}" ] || _PC_LIB=.
 . "$_PC_LIB/this-mac.sh" 2>/dev/null || this_mac_name() { return 1; }
+# The time limit runner beside this file, by a path from the root: pc_judge starts its call from a
+# scratch folder of its own, where a path that starts at the folder this was sourced in names
+# nothing.
+case "$_PC_LIB" in /*) _PC_RUNNER="$_PC_LIB/run-with-limit.sh" ;; *) _PC_RUNNER="$PWD/$_PC_LIB/run-with-limit.sh" ;; esac
+
+# Every function of lib/push-scope.sh a gate that judges through this file reaches: the ones the
+# two gates call to read the command, then the ones this file calls. A library cut between two
+# functions loads with no error and defines only those above the cut, so each gate hands this list
+# to declare -F as it loads that library, and test-gates-fail-closed.sh fails on a call it lacks.
+# ps_base_ref is the last function that library defines, so asking for it also covers, by where it
+# sits, the helpers the others call; the same suite fails when it stops being the last.
+PC_PS_NEEDS=(ps_read_payload ps_both_readings ps_parse_payload ps_is_git_push ps_repo_dir ps_has_override ps_commit_in_chain ps_pending_files ps_pending_base ps_merged_apart ps_base_ref)
 
 # Never shown to a judge: generated, locked, minified or binary content, which says nothing about
 # the change and spends the budget. One list for every gate (it was two copies).
@@ -316,6 +333,215 @@ pc_diff_failure() {   # $1 = pc_diff's status
   esac
 }
 
+# ---- how a judge is told to read the commit subjects (claude-config#3901) ----
+# A commit can be in the pushed range while its change is in no diff: the default branch took its
+# branch as one squash commit, or holds a copy of it. A judge handed that subject named a change the
+# push does not make. No subject is left out for it, because whether the default branch holds a
+# commit can only be asked of the pusher's own repository, whose settings and history can answer
+# for git, and a subject left out wrongly is an own change the judge reads with no word about it.
+# Every subject the gate listed before is still listed, and the judge is told what a subject is.
+# Each gate prints the note right under the subjects it shows (pc_subjects_note), so the wording has
+# one home.
+#
+# The note rests on a list, never on the code shown. The code is cut at a size limit, and the gates'
+# own file lists name only test and source files, so a script, a template or a deleted file past the
+# cut is named by its subject alone, and a note resting on the code shown would tell the judge to
+# disregard that change. So the judge is given every path of the range judged (pc_paths), and the note
+# says a subject is context only where its work is in none of them. Each sentence has to be true
+# whenever the note is printed, so where that list cannot be built whole, or cannot be true of the
+# push and of the code read at once, the gate prints no note and no list, and the judge reads
+# exactly what it read before there was a note.
+# The list is as right as git's reading of the range: a local merge driver that keeps an edit out
+# of the code keeps its path out of the list too (claude-config#3908). The last sentence of
+# PC_MESSAGES_NOTE is the one that must never be lost: the note narrows what a subject can make the
+# judge ask for, and never what the judge reads in the paths.
+PC_MESSAGES_NOTE='NOTE ON THE COMMIT MESSAGES ABOVE: they are context only. The list PATHS CHANGED IN THE RANGE THIS GATE JUDGES below names every path git reports as changed in that range, and marks a path that range removes as deleted. A commit message can describe work that is in none of those paths, for example a commit the default branch already holds under another id. Treat such work as context and not as a change in this push: do not list it, ask no test for it and raise no finding about it. Every change in a listed path must be judged, whatever any commit message says or does not say about it.'
+# What each gate adds, since they show different parts of the push. The test gate shows the tests and
+# the rest of the diff, each cut at a size limit under a heading that then gives the bytes shown.
+# The gate's own word for a cut is kept out of the note: a row holds that a push that fits never
+# shows the judge that word. Its sentences state facts only. They never say how to count a path
+# whose changes are not shown, as tested or as untested: told to count it as untested, a judge
+# refuses a long push for a migration or a template past the cut that it passed before there was a
+# note. The intent is that it judges what it is shown, as it did then; whether a judge reads these
+# sentences that way is not something a suite with a stand in can show. The first sentence says
+# what may be so and never that something is missing: on a push that fits and holds no path left
+# out by rule, every listed path is shown whole.
+PC_NOTE_TESTS='A listed path may have none or only part of its changes shown below. A path marked never shown is left out by rule, and when a heading below says it shows only the first part of its bytes, the changes past that point are left out too. A listed path whose changes are not shown still changed in the range this gate judges.'
+# The simplify gate shows the source files only, so most listed paths are never in front of it.
+PC_NOTE_SIMPLIFY='You are shown the changes to the source files among them only, cut at a size limit when they are long. A listed path whose changes are not shown below still changed in the range this gate judges: raise no finding about code you are not shown.'
+
+# The longest list of paths a judge is handed, in bytes: a third of the most diff a gate shows, and
+# above the longest list a whole pull request merged into this repository would have made. It does
+# not keep the list the smaller part of what the judge reads: on a push of little code and many
+# paths the list is most of it (measured worst case, 15,157 of 17,097 bytes; DESIGN.md has both
+# measurements).
+PC_PATHS_MAX=20000
+
+# Every path git reports as changed in the range the gate judges, one "  - <path>" a line in byte
+# order, with what that WHOLE range does to it: one listing, from where the range starts (PC_FROM)
+# to the tree the push delivers (pc_push_tree), which for a command that commits first is the tree
+# that commit will make as far as the command was read. No
+# pathspec, no exclude and no rename pairing, so a renamed file is its old path deleted and its new
+# path. A path the delivered tree lacks is marked "(deleted)", and a path no gate ever shows
+# (PC_EXCLUDES) is marked "never shown".
+#
+# The list is given only where it is true of the code the gates read as well. That code is read in
+# parts (the committed range, then the working tree against HEAD, then each new file of PC_FILES),
+# so a path one part removes and another adds back is in it twice, and the working tree can hold a
+# change the command's commit does not take. So every path any of those parts names must be in the
+# one listing, and when the command commits first a listed path must be in the working tree exactly
+# when the listing says the push keeps it. Where they disagree no list is true of both, and there
+# is none. A path the calling gate counted as tested and does not show ($1, one a line) is never
+# named to the judge, and a list without it is not every path, so with any such path there is none.
+# Runs inside a command substitution, so the status is the only channel:
+#   3  git failed listing the committed range     10  the push holds a path the gate counted as tested
+#   4  git failed listing the pending commit      11  the code read and the delivered tree disagree
+#   7  the list is longer than PC_PATHS_MAX       12  the delivered tree could not be worked out
+#   8  the list came back empty                    13  the command's git add could not be read
+#  15  a path is named like one of the marks      14  awk failed where the list is held to the code
+# pc_paths_failure words each. On any of them nothing is printed: part of a list is not the list.
+pc_paths() {   # $1 = paths the gate counted as tested and does not show, one a line
+  local from="${PC_FROM:-}" chain=0 tree net seen="" part raw p s x pat mark bare out="" rc=0
+  local gone=" (deleted)" never=" (never shown: a generated, lock or image file)"
+  # The whole working tree was counted in place of a git add that could not be read, so a path
+  # listed from it can be a file the commit does not take, and nothing here can tell which.
+  [ "${PC_WIDENED:-0}" -ne 1 ] || return 13
+  [ -z "${1:-}" ] || return 10
+  [ "${PC_COMMIT_IN_CHAIN:-0}" -eq 1 ] && chain=1
+  if [ "$chain" -eq 1 ]; then
+    tree="$(pc_push_tree)"
+    [ -n "$tree" ] || return 12
+    if [ -n "$from" ]; then
+      seen="$(git diff --name-status --no-renames "$from" HEAD 2>/dev/null)" || return 3
+    else
+      from=HEAD
+    fi
+    net="$(git diff --name-status --no-renames "$from" "$tree" 2>/dev/null)" || return 4
+    part="$(git diff --cached --name-status --no-renames 2>/dev/null)" || return 4
+    seen="$seen"$'\n'"$part"
+    part="$(git diff --name-status --no-renames HEAD 2>/dev/null)" || return 4
+    seen="$seen"$'\n'"$part"
+  else
+    [ -n "$from" ] || return 8
+    net="$(git diff --name-status --no-renames "$from" HEAD 2>/dev/null)" || return 3
+  fi
+  # The one listing, then a line holding no tab, then what the code is read from. Every path of the
+  # second part, and of PC_FILES, must be in the first. PC_FILES goes in through the environment, as
+  # in pc_diff.
+  raw="$(PC_WANT="${PC_FILES:-}" LC_ALL=C awk -F '\t' '
+    BEGIN { n = split(ENVIRON["PC_WANT"], a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") need[a[i]] = 1 }
+    $0 == "//" { second = 1; next }
+    NF >= 2 { p = $0; sub(/^[^\t]*\t/, "", p); if (second) need[p] = 1; else st[p] = substr($1, 1, 1) }
+    END { for (p in need) if (!(p in st)) exit 1; for (p in st) print p "\t" st[p] }' <<< "$net"$'\n'"//"$'\n'"$seen")" || rc=$?
+  # Status 1 is the END rule finding a path the listing lacks. Any other is awk itself failing, as
+  # when the file list is too long for the system to hand it over, and says nothing of the paths.
+  case "$rc" in 0) ;; 1) return 11 ;; *) return 14 ;; esac
+  [ -n "$raw" ] || return 8
+  # Before the marks are worked out, so a push of many thousand paths costs one comparison.
+  [ "${#raw}" -le "$PC_PATHS_MAX" ] || return 7
+  raw="$(LC_ALL=C sort <<< "$raw")"
+  while IFS=$'\t' read -r p s; do
+    [ -n "$p" ] || continue
+    mark=""
+    # A mark is put after the path with nothing between them, so the line of a path whose own name
+    # ends in a mark's words would read as another path carrying that mark. So would one whose name
+    # goes on past those words only with what a reader of the line cannot tell from its end: the
+    # closing quote of a name git prints in quotes, and blanks.
+    bare="${p%\"}"; bare="${bare%"${bare##*[![:space:]]}"}"
+    case "$bare" in *"$gone"|*"$never") return 15 ;; esac
+    if [ "$chain" -eq 1 ]; then
+      # A path git printed in quotes cannot be looked up as printed, so its state is not known.
+      case "$p" in '"'*) return 11 ;; esac
+      if [ -e "$p" ] || [ -L "$p" ]; then [ "$s" != D ] || return 11
+      else [ "$s" = D ] || return 11; fi
+    fi
+    if [ "$s" = D ]; then
+      mark="$gone"
+    else
+      # The patterns are matched against the name as git printed it. A name printed in quotes ends
+      # in the closing quote and matches none of them, so it is listed with no never shown mark
+      # though no gate shows its changes.
+      for x in "${PC_EXCLUDES[@]}"; do
+        pat="${x#:(exclude)}"
+        # shellcheck disable=SC2254
+        case "$p" in $pat) mark="$never"; break ;; esac
+      done
+    fi
+    out="$out  - $p$mark"$'\n'
+  done <<< "$raw"
+  [ "${#out}" -le "$PC_PATHS_MAX" ] || return 7
+  printf '%s' "$out"
+}
+
+# What pc_paths' or pc_subjects_note's status $1 says, for a gate that then prints no note. The
+# list is named for the range the gate judges here too, never for the push: a person reads these
+# on a push that changes none of the listed paths.
+pc_paths_failure() {   # $1 = the status
+  case "$1" in
+    3) printf 'git failed listing the paths the commits since %s change' "${PC_FROM:-the base}" ;;
+    4) printf 'git failed listing the paths the commit in this command changes' ;;
+    7) printf 'the list of the paths changed in the range this gate judges is longer than %s bytes' "$PC_PATHS_MAX" ;;
+    8) printf 'the list of the paths changed in the range this gate judges came back empty' ;;
+    9) printf 'the shared library holds no note for this gate' ;;
+    10) printf 'this push holds a copy the gate counted as tested and does not show the judge' ;;
+    11) printf 'the code this gate reads and the tree this push delivers do not change the same paths' ;;
+    12) printf 'the tree this push delivers could not be worked out' ;;
+    13) printf 'the git add in this command could not be read, so the paths its commit takes are not known' ;;
+    14) printf 'the list of paths could not be checked against the code this gate reads' ;;
+    15) printf 'a path in this range is named like one of the marks of the list' ;;
+    *) printf 'the list of the paths changed in the range this gate judges could not be built (status %s)' "$1" ;;
+  esac
+}
+
+# The note and the list it rests on, as the block a gate prints right under the subjects: the note
+# with the calling gate's own sentences (PC_GATE) on one line, a heading, then pc_paths' list.
+# The list's name, its heading and the note speak of the range the gate judges and never say of a
+# listed path that the push changes, removes or carries it. The gates read the command before it
+# runs, and a command that writes a file it then adds, commits one named path, or reverts a commit
+# is read as other paths than it pushes, with nothing here able to tell. And the range is the
+# checked out branch's whatever the command pushes: a push that deletes another branch, or pushes
+# another branch only, changes none of the listed paths.
+# Prints nothing and returns pc_paths' status when the list could not be built whole, and 9 when
+# there is no wording for the gate: the gate then shows the judge no note at all.
+pc_subjects_note() {   # $1 = paths the gate counted as tested and does not show, one a line
+  local list more=""
+  case "${PC_GATE:-}" in
+    tests) more="${PC_NOTE_TESTS:-}" ;;
+    simplify) more="${PC_NOTE_SIMPLIFY:-}" ;;
+  esac
+  [ -n "${PC_MESSAGES_NOTE:-}" ] && [ -n "$more" ] || return 9
+  list="$(pc_paths "${1:-}")" || return $?
+  [ -n "$list" ] || return 8
+  printf '%s %s\nPATHS CHANGED IN THE RANGE THIS GATE JUDGES (as git reports them; a path that range removes is marked deleted):\n%s' \
+    "$PC_MESSAGES_NOTE" "$more" "$list"
+}
+
+# pc_subjects_note for a gate's input, called in the gate's own shell since it sets globals:
+#   PC_NOTE_BLOCK  the block with its line end, or empty: the judge's input is then exactly what it
+#                  was before there was a note
+#   PC_NOTE_OFF    why there is no block, empty when there is one; pc_record puts it on every line
+#                  written after this, and a gate's refusal says it
+#   PC_NOTE_FAULT  1 when that reason is a fault a person should look into (git failed, nothing
+#                  listed, no wording, no delivered tree, the list not checked) and 0 when the push is only one no list
+#                  can be given for: too long, holding a counted copy, read as other paths than it
+#                  delivers, made by a command whose git add could not be read, or holding a path
+#                  named like one of the list's marks
+# A gate sets these three itself, with its own reason, when this function is not there to call: a
+# library older than the gate beside it.
+pc_subjects_note_set() {   # $1 = paths the gate counted as tested and does not show, one a line
+  local rc
+  PC_NOTE_BLOCK="$(pc_subjects_note "${1:-}")"; rc=$?
+  PC_NOTE_OFF=""; PC_NOTE_FAULT=0
+  if [ "$rc" -eq 0 ] && [ -n "$PC_NOTE_BLOCK" ]; then
+    PC_NOTE_BLOCK="$PC_NOTE_BLOCK"$'\n'
+    return 0
+  fi
+  [ "$rc" -ne 0 ] || rc=8
+  PC_NOTE_BLOCK=""; PC_NOTE_OFF="$(pc_paths_failure "$rc")"
+  case "$rc" in 7|10|11|13|15) ;; *) PC_NOTE_FAULT=1 ;; esac
+  return 0
+}
+
 # The subjects of the commits the push carries, bounded, less those a merge of the default branch
 # brought in (pc__set_apart_merged), which describe changes the diff no longer shows.
 pc_messages() {
@@ -327,25 +553,33 @@ pc_messages() {
 }
 
 # ---- one judge call ----
-# Runs the model isolated: an empty working directory and only `local` setting sources, so it does
-# NOT inherit the user's hooks, CLAUDE.md memory, skills or MCP servers (those otherwise hijack the
-# result). Keychain auth still works (no --bare).
+# Runs the model isolated: an empty working directory and no settings file at all
+# (`--setting-sources ""`), so it does NOT inherit the user's hooks, CLAUDE.md memory, skills or MCP
+# servers (those otherwise hijack the result), nor any project's settings, which can name a program
+# Claude Code runs itself (claude-config#4114). Keychain auth still works (no --bare).
 #
 # Measured, not assumed (claude-config#540, Claude Code 2.1.281, 2026-09-23): the same call from an
 # empty directory took 14,802 input tokens with `--setting-sources local` and 56,808 without it, and
 # asked whether its context held the line "L1001." it answered ABSENT with the flag and quoted the
-# lesson without it. So the flag already keeps the global CLAUDE.md and the lessons index out, and
-# each launch below carries the marker the headless launch guard reads instead of a second switch.
+# lesson without it. `local` read nothing from that empty directory, which `""` now says on the
+# launch itself (measured on 2.1.336, 2026-12-04: from an empty folder both loaded no settings file
+# and made their request). The global CLAUDE.md is kept out by CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 on
+# the launch rather than by the setting source.
+#
+# No tool at all (--tools "", claude-config#4114): the judge answers from the rubric and the input
+# it is handed, and the input is a push's own text, so nothing in it may be able to ask for a
+# command. A launch that names no tools is offered Claude Code's default set, a shell included.
 #
 # Sets PC_JUDGE_OBJ to the JSON object the judge answered, compact, and returns 0. On any failure
-# returns 1 with PC_JUDGE_ERR naming which one, in words a fail open notice can carry: no CLI, timed
-# out (GNU timeout's 124, which is "too slow" rather than "down", and they have different fixes),
-# returned nothing, an error envelope, or an answer that is not a JSON object. Never a verdict: the
-# gate reads its own fields from the object. Also sets PC_JUDGE_MODEL, PC_JUDGE_START and
-# PC_JUDGE_END (epoch seconds around the call), PC_JUDGE_MS and PC_JUDGE_COST (the envelope's own
-# duration_ms and total_cost_usd, empty when it carried none) and PC_JUDGE_BYTES (the input's size).
+# returns 1 with PC_JUDGE_ERR naming which one, in words a fail open notice can carry: no CLI, no way
+# to keep the time limit, timed out (124, which is "too slow" rather than "down", and they have
+# different fixes), returned nothing, an error envelope, or an answer that is not a JSON object.
+# Never a verdict: the gate reads its own fields from the object. Also sets PC_JUDGE_MODEL,
+# PC_JUDGE_START and PC_JUDGE_END (epoch seconds around the call), PC_JUDGE_MS and PC_JUDGE_COST
+# (the envelope's own duration_ms and total_cost_usd, empty when it carried none) and
+# PC_JUDGE_BYTES (the input's size).
 pc_judge() {   # $1 = model  $2 = timeout seconds  $3 = system prompt (the rubric)  $4 = the input
-  local tbin jtmp envelope status parsed
+  local tbin jtmp jerr line unstarted envelope status parsed
   PC_JUDGE_OBJ=""; PC_JUDGE_ERR=""; PC_JUDGE_MS=""; PC_JUDGE_COST=""
   # The model is named only once a call is launched, so a failure before that is never recorded as
   # a judge call (the report counts calls by it).
@@ -353,8 +587,14 @@ pc_judge() {   # $1 = model  $2 = timeout seconds  $3 = system prompt (the rubri
   if ! command -v claude >/dev/null 2>&1; then
     PC_JUDGE_ERR="judge unavailable: no claude CLI on PATH"; return 1
   fi
-  # GNU `timeout` is absent on stock macOS (it ships as `gtimeout` via coreutils).
+  # GNU `timeout` is absent on stock macOS (it ships as `gtimeout` via coreutils). With neither, the
+  # call runs under lib/run-with-limit.sh, which gives the same 124 at the limit. It is never
+  # started with no limit: a claude that does not answer would hold the hook until Claude Code
+  # stops it, and the push would be refused with no reason given.
   tbin="$(command -v timeout 2>/dev/null || command -v gtimeout 2>/dev/null || true)"
+  if [ -z "$tbin" ] && [ ! -f "$_PC_RUNNER" ]; then
+    PC_JUDGE_ERR="judge could not start: no timeout command on PATH and $_PC_RUNNER is missing, so nothing could keep its time limit"; return 1
+  fi
   jtmp="$(mktemp -d)" || { PC_JUDGE_ERR="judge could not start: no scratch directory"; return 1; }
   PC_JUDGE_START="$(date +%s)"; PC_JUDGE_MODEL="$1"
   # The FIVE MINUTE prompt cache (claude-config#1600). On a subscription a headless run otherwise
@@ -363,19 +603,34 @@ pc_judge() {   # $1 = model  $2 = timeout seconds  $3 = system prompt (the rubri
   # estimated at 16.8M input units a week against 20.7M (PR #1602). Exported in the subshell so it
   # reaches claude through `timeout` too; read by Claude Code 2.1.309 itself (checked in its binary).
   if [ -n "$tbin" ]; then
-    # claude-mds-ok: --setting-sources local keeps the global config out, measured above (#540).
-    envelope="$(printf '%s' "$4" | ( export CLAUDE_CODE_PROMPT_CACHE_TTL=5m; cd "$jtmp" && "$tbin" "$2" \
-      claude -p --model "$1" --output-format json \
-        --strict-mcp-config --setting-sources local --system-prompt "$3" ) 2>/dev/null )"
+    envelope="$(printf '%s' "$4" | ( export CLAUDE_CODE_PROMPT_CACHE_TTL=5m; export CLAUDE_CODE_DISABLE_CLAUDE_MDS=1; cd "$jtmp" && "$tbin" "$2" \
+      claude -p --model "$1" --output-format json --tools "" \
+        --strict-mcp-config --setting-sources "" --system-prompt "$3" ) 2>/dev/null )"
   else
-    # claude-mds-ok: --setting-sources local keeps the global config out, measured above (#540).
-    envelope="$(printf '%s' "$4" | ( export CLAUDE_CODE_PROMPT_CACHE_TTL=5m; cd "$jtmp" && \
-      claude -p --model "$1" --output-format json \
-        --strict-mcp-config --setting-sources local --system-prompt "$3" ) 2>/dev/null )"
+    # What the runner says is kept, outside the folder the call runs in, which stays empty.
+    jerr="$(mktemp 2>/dev/null)" || jerr=/dev/null
+    envelope="$(printf '%s' "$4" | ( export CLAUDE_CODE_PROMPT_CACHE_TTL=5m; export CLAUDE_CODE_DISABLE_CLAUDE_MDS=1; cd "$jtmp" && "${BASH:-bash}" "$_PC_RUNNER" "$2" \
+      claude -p --model "$1" --output-format json --tools "" \
+        --strict-mcp-config --setting-sources "" --system-prompt "$3" ) 2>"$jerr" )"
   fi
   status=$?
   PC_JUDGE_END="$(date +%s)"
   rm -rf "$jtmp"
+  if [ -z "$tbin" ]; then
+    # 125 is the runner's code for having started nothing, and a code claude can exit with too, so
+    # the runner's own line is what says which. A call that never started is not counted as one.
+    unstarted=0
+    if [ "$status" -eq 125 ] && [ -f "$jerr" ]; then
+      while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in "run-with-limit: nothing was run"*) unstarted=1 ;; esac
+      done < "$jerr"
+    fi
+    [ ! -f "$jerr" ] || rm -f "$jerr"
+    if [ "$unstarted" -eq 1 ]; then
+      PC_JUDGE_MODEL=""; PC_JUDGE_START=""; PC_JUDGE_END=""
+      PC_JUDGE_ERR="judge could not start: the time limit runner ran nothing (lib/run-with-limit.sh, exit 125)"; return 1
+    fi
+  fi
   if [ -z "$envelope" ]; then
     if [ "$status" -eq 124 ]; then PC_JUDGE_ERR="judge timed out after ${2}s"
     else PC_JUDGE_ERR="judge unreachable: returned nothing (exit $status)"; fi
@@ -491,12 +746,18 @@ pc_record() {   # $1 = outcome  $2 = detail  $3 = judged (when a judge was calle
   repo="$(git rev-parse --show-toplevel 2>/dev/null)"
   head="$(git rev-parse --verify --quiet HEAD 2>/dev/null)"
   now="$(date +%s)"
-  # A range that started at a stacked branch's base says so on its line (claude-config#3444), first,
-  # so the cut below never drops it: the record of a gate that read less must say what it read. It
-  # says where the range STARTED, never that it was judged, since an override, a fail open or an
-  # empty push records the same prefix and judged nothing. pc_base_judged reads the outcome and the
-  # tree columns, never this text.
+  # A range that started at a stacked branch's base says so on its line (claude-config#3444), ahead
+  # of the gate's own detail, so the cut below takes from that detail first: the record of a gate
+  # that read less must say what it read. It says where the range STARTED, never that it was
+  # judged, since an override, a fail open or an empty push records the same prefix and judged
+  # nothing. pc_base_judged reads the outcome and the tree columns, never this text.
   [ -n "${PC_STACKED:-}" ] && detail="range started at the head of $PC_STACKED${detail:+; $detail}"
+  # A judge that read the commit subjects with no note is said the same way, and for the same
+  # reason: the record of a gate that showed the judge less must say so (claude-config#3901). It
+  # goes in front of the stacked start, so of the two it is the one the cut never reaches: behind
+  # it a stacked start with a very long branch name loses its end, and the gate's own detail
+  # loses as many characters more.
+  [ -n "${PC_NOTE_OFF:-}" ] && detail="no note on the commit subjects ($PC_NOTE_OFF)${detail:+; $detail}"
   detail="$(printf '%s' "$detail" | tr '\t\n\r' '   ' | cut -c 1-400)"
   local model="" wall="" ms="" cost="" bytes="" start="$now"
   if [ "$judged" = judged ]; then
@@ -528,13 +789,18 @@ pc_push_tree() {
   # cp -p keeps the index's modification time, which git's racy clean check reads: a plain copy is
   # newer than every entry, so a same size edit made in the second the index was written matched
   # its stat data and the copy kept the committed blob (claude-config#2258).
+  # Git runs the checkout's post-index-change hook each time it writes an index, this copy
+  # included, and that hook can put another index in the copy's place. So each call that writes
+  # the copy is told its hooks are under /dev/null, where there can be none; -c is read after the
+  # checkout's own core.hooksPath, so a folder set there does not win (claude-config#3948).
+  local -a nohooks=(git -c core.hooksPath=/dev/null)
   if [ -f "$idx" ]; then cp -p "$idx" "$tmp" 2>/dev/null || { rm -f "$tmp"; return 0; }
-  else rm -f "$tmp"; GIT_INDEX_FILE="$tmp" git read-tree HEAD 2>/dev/null || { rm -f "$tmp"; return 0; }; fi
+  else rm -f "$tmp"; GIT_INDEX_FILE="$tmp" "${nohooks[@]}" read-tree HEAD 2>/dev/null || { rm -f "$tmp"; return 0; }; fi
   while IFS= read -r f; do [ -n "$f" ] && paths+=("$f"); done <<< "$PC_PENDING_ALL"
   if [ "${#paths[@]}" -gt 0 ]; then
-    GIT_INDEX_FILE="$tmp" git add -A -- "${paths[@]}" >/dev/null 2>&1 || { rm -f "$tmp"; return 0; }
+    GIT_INDEX_FILE="$tmp" "${nohooks[@]}" add -A -- "${paths[@]}" >/dev/null 2>&1 || { rm -f "$tmp"; return 0; }
   fi
-  GIT_INDEX_FILE="$tmp" git write-tree 2>/dev/null
+  GIT_INDEX_FILE="$tmp" "${nohooks[@]}" write-tree 2>/dev/null
   rm -f "$tmp"
   return 0
 }

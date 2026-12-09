@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './hang-ceiling.ts'
-import { branchAt, isDefaultBranch, issuesOfBranch, mainOf, readBranch, type Run } from '../hooks/branch.ts'
+import { KEPT_MAX, branchAt, branchCache, isDefaultBranch, issuesOfBranch, mainOf, readBranch, type Run } from '../hooks/branch.ts'
 
 // Where a checkout stands (#978), read once by the kit for every mod: its main working tree, branch,
 // default branch and the issues the branch names. Each git read is the test's.
@@ -148,7 +148,7 @@ test('the default branch with origin/HEAD unset, or unreadable, falls back to ma
 
 test('a branch git cannot read, a detached head, or no main working tree is unreadable, saying which', async () => {
   expect(await readBranch('/r', gitSays({ branch: failed('fatal: not a git repository') }).run)).toEqual({ root: '/r', main: `${'/Users'}/x/Apps/slate`, unreadable: 'git could not read the branch: fatal: not a git repository' })
-  expect(await readBranch('/r', gitSays({ branch: ok('\n') }).run)).toEqual({ root: '/r', main: `${'/Users'}/x/Apps/slate`, unreadable: 'a detached head names no branch' })
+  expect(await readBranch('/r', gitSays({ branch: ok('\n') }).run)).toEqual({ root: '/r', main: `${'/Users'}/x/Apps/slate`, unreadable: 'a detached head names no branch', isDetached: true })
   expect(await readBranch('/r', gitSays({ worktrees: failed('fatal: bad config') }).run)).toEqual({ root: '/r', main: null, unreadable: 'git could not list its worktrees: fatal: bad config' })
   expect(await readBranch('/r', gitSays({ worktrees: ok('') }).run)).toEqual({ root: '/r', main: null, unreadable: 'git named no main working tree' })
   // A git that cannot be started at all is unreadable too, never an empty branch.
@@ -180,4 +180,182 @@ test('a rebase in progress in a worktree reads as its branch, from notes named b
 test('a detached head with no rebase in progress, or notes naming no branch, is still unreadable', async () => {
   expect(await readBranch('/r', gitSays({ branch: ok('\n') }).run)).toMatchObject({ unreadable: 'a detached head names no branch' })
   expect(await readBranch('/r', gitSays({ branch: ok('\n'), rebasing: { kind: 'rebase-merge', headName: 'detached HEAD' } }).run)).toMatchObject({ unreadable: 'a detached head names no branch' })
+})
+
+// The area check passes an edit in a checkout with a detached head, said in its log, and holds one
+// whose branch git failed to read, so the two must not be told apart by their words (#4469).
+test('a detached head is marked as one, and a read git failed is not', async () => {
+  expect(await readBranch('/r', gitSays({ branch: ok('\n') }).run)).toMatchObject({ isDetached: true })
+  expect(await readBranch('/r', gitSays({ branch: failed('fatal: not a git repository') }).run)).not.toHaveProperty('isDetached')
+  expect(await readBranch('/r', gitSays({ worktrees: failed('fatal: bad config') }).run)).not.toHaveProperty('isDetached')
+})
+
+// #4469: the answer for a checkout is kept, and stands for as long as the files it was read from say
+// what they said. On a busy Mac every git start and every look at the disk waits its turn behind the
+// session's other work, and a lookup of several of them, one after another, ran past the 10 seconds a
+// call to the kit is given. A repeat ask starts no process: it reads the kept files, all at once.
+const MAIN = `${'/Users'}/x/Apps/slate`
+const TREE = `${MAIN}/.claude/worktrees/a1`
+const HEAD = `${MAIN}/.git/worktrees/a1/HEAD`
+const ORIGIN = `${MAIN}/.git/refs/remotes/origin/HEAD`
+const keptWorld = (init: { files?: Record<string, string>; branch?: string; names?: 'fails' } = {}) => {
+  const files: Record<string, string> = {
+    [`${TREE}/.git`]: `gitdir: ${MAIN}/.git/worktrees/a1\n`,
+    [HEAD]: 'ref: refs/heads/978-design-round-guard\n',
+    [ORIGIN]: 'ref: refs/remotes/origin/main\n',
+    ...init.files,
+  }
+  const dirs = new Set([`${MAIN}/.git`])
+  const state = { branch: init.branch ?? '978-design-round-guard', failing: false }
+  const asked: string[] = []
+  const reads: string[] = []
+  const run: Run = async argv => {
+    const sub = argv.slice(3).join(' ')
+    asked.push(sub)
+    if (sub === 'branch --show-current') return ok(`${state.branch}\n`)
+    if (sub === 'worktree list --porcelain') return ok(`worktree ${MAIN}\nHEAD abc\nbranch refs/heads/main\n`)
+    if (sub === 'symbolic-ref --short refs/remotes/origin/HEAD') {
+      const text = files[ORIGIN]
+      return text === undefined ? failed('fatal: ref refs/remotes/origin/HEAD is not a symbolic ref') : ok(`${text.trim().replace('ref: refs/remotes/', '')}\n`)
+    }
+    if (sub === 'rev-parse --path-format=absolute --git-path HEAD --git-path refs/remotes/origin/HEAD') {
+      if (init.names === 'fails') return failed('fatal: unknown option --path-format=absolute')
+      return ok(`${argv[2] === MAIN ? `${MAIN}/.git/HEAD` : HEAD}\n${ORIGIN}\n`)
+    }
+    if (sub.startsWith('rev-parse --git-path rebase-merge')) return ok('.git/rebase-merge/head-name\n.git/rebase-apply/head-name\n')
+    return failed(`unexpected: ${argv.join(' ')}`)
+  }
+  const disk = {
+    read: async (path: string) => {
+      reads.push(path)
+      if (state.failing) throw new Error(`EIO: ${path}`)
+      const text = files[path]
+      if (text === undefined) throw new Error(`ENOENT: ${path}`)
+      return text
+    },
+    exists: async (path: string) => {
+      reads.push(path)
+      if (state.failing) throw new Error(`EIO: ${path}`)
+      return files[path] !== undefined || dirs.has(path)
+    },
+    kind: async (path: string) => {
+      if (state.failing) throw new Error(`EIO: ${path}`)
+      return dirs.has(path) ? 'dir' : files[path] !== undefined ? 'file' : 'none'
+    },
+  }
+  const kept = { disk, cache: branchCache() }
+  const at = (root = TREE) => branchAt(`${root}/src/page.tsx`, async () => root, run, kept)
+  return { files, state, asked, reads, kept, at }
+}
+const ANSWER = { root: TREE, main: MAIN, branch: '978-design-round-guard', defaultBranch: 'main', isDefault: false, issues: [978] }
+
+test('a checkout asked about again is answered from what was kept, and git is asked nothing', async () => {
+  const w = keptWorld()
+  expect(await w.at()).toEqual(ANSWER)
+  expect(w.asked.length).toBe(4)
+  w.asked.length = 0
+  w.reads.length = 0
+  expect(await w.at()).toEqual(ANSWER)
+  expect(await w.at()).toEqual(ANSWER)
+  expect(w.asked).toEqual([])
+  // Each repeat ask reads the three files the answer stands on, and nothing else.
+  expect(w.reads.sort()).toEqual([`${TREE}/.git`, `${TREE}/.git`, HEAD, HEAD, ORIGIN, ORIGIN].sort())
+})
+
+test('a kept answer handed out is a copy, so a caller changing it changes no later answer', async () => {
+  const w = keptWorld()
+  await w.at()
+  const first = await w.at()
+  if (first && 'issues' in first) first.issues.push(1)
+  expect(await w.at()).toEqual(ANSWER)
+})
+
+test('a branch switched since, HEAD naming another ref, is asked of git again and the new answer kept', async () => {
+  const w = keptWorld()
+  await w.at()
+  w.files[HEAD] = 'ref: refs/heads/fix/1205-login\n'
+  w.state.branch = 'fix/1205-login'
+  w.asked.length = 0
+  expect(await w.at()).toMatchObject({ branch: 'fix/1205-login', issues: [1205] })
+  expect(w.asked.length).toBe(4)
+  w.asked.length = 0
+  expect(await w.at()).toMatchObject({ branch: 'fix/1205-login' })
+  expect(w.asked).toEqual([])
+})
+
+test('a default branch named since, or renamed, is asked of git again', async () => {
+  const w = keptWorld()
+  delete w.files[ORIGIN]
+  expect(await w.at()).toMatchObject({ defaultBranch: null })
+  w.asked.length = 0
+  expect(await w.at()).toMatchObject({ defaultBranch: null })
+  expect(w.asked).toEqual([])
+  w.files[ORIGIN] = 'ref: refs/remotes/origin/trunk\n'
+  expect(await w.at()).toMatchObject({ defaultBranch: 'trunk' })
+  expect(w.asked.length).toBe(4)
+  w.files[ORIGIN] = 'ref: refs/remotes/origin/main\n'
+  expect(await w.at()).toMatchObject({ defaultBranch: 'main' })
+})
+
+test('a worktree folder pointed at another git folder since is asked of git again', async () => {
+  const w = keptWorld()
+  await w.at()
+  w.files[`${TREE}/.git`] = `gitdir: /elsewhere/.git/worktrees/a1\n`
+  w.asked.length = 0
+  await w.at()
+  expect(w.asked.length).toBe(4)
+})
+
+test('a main checkout, whose .git is a folder, is kept on HEAD and origin/HEAD alone', async () => {
+  const w = keptWorld({ files: { [`${MAIN}/.git/HEAD`]: 'ref: refs/heads/main\n' }, branch: 'main' })
+  expect(await w.at(MAIN)).toMatchObject({ root: MAIN, branch: 'main', isDefault: true })
+  w.asked.length = 0
+  w.reads.length = 0
+  expect(await w.at(MAIN)).toMatchObject({ root: MAIN, branch: 'main' })
+  expect(w.asked).toEqual([])
+  expect(w.reads.sort()).toEqual([`${MAIN}/.git/HEAD`, ORIGIN].sort())
+})
+
+test('an answer the files do not bear out is never kept: a detached head, a rebase, a checkout whose HEAD file is a stand-in', async () => {
+  // A rebase leaves a commit in HEAD while git names the branch being rebased.
+  const rebase = keptWorld({ files: { [HEAD]: 'abc123\n' } })
+  await rebase.at()
+  rebase.asked.length = 0
+  await rebase.at()
+  expect(rebase.asked.length).toBe(4)
+  // A reftable checkout keeps a fixed stand-in in its HEAD file, which never changes with the branch.
+  const reftable = keptWorld({ files: { [HEAD]: 'ref: refs/heads/.invalid\n' } })
+  await reftable.at()
+  reftable.asked.length = 0
+  await reftable.at()
+  expect(reftable.asked.length).toBe(4)
+  const detached = keptWorld({ branch: '' })
+  expect(await detached.at()).toMatchObject({ unreadable: 'a detached head names no branch' })
+  expect(detached.kept.cache.size).toBe(0)
+})
+
+test('a git that cannot name the files keeps nothing, and answers as before', async () => {
+  const w = keptWorld({ names: 'fails' })
+  expect(await w.at()).toEqual(ANSWER)
+  expect(await w.at()).toEqual(ANSWER)
+  expect(w.asked.length).toBe(8)
+  expect(w.kept.cache.size).toBe(0)
+})
+
+test('a disk that cannot be read is never an answer from memory: git is asked', async () => {
+  const w = keptWorld()
+  await w.at()
+  w.state.failing = true
+  w.asked.length = 0
+  expect(await w.at()).toEqual(ANSWER)
+  expect(w.asked.length).toBe(4)
+})
+
+test('no more checkouts are kept than the bound, the oldest dropped first', async () => {
+  const w = keptWorld()
+  for (let i = 0; i < KEPT_MAX + 5; i++) w.kept.cache.set(`/old/${i}`, { answer: { ...ANSWER, root: `/old/${i}` }, files: [] })
+  await w.at()
+  expect(w.kept.cache.size).toBe(KEPT_MAX)
+  expect(w.kept.cache.has('/old/0')).toBe(false)
+  expect(w.kept.cache.has(TREE)).toBe(true)
 })

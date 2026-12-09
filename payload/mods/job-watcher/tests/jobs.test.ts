@@ -1,6 +1,7 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { assess, harnessFinished, holdRefusal, holdsOutputBack, inFlight, listedStatuses, isErrorLine, isPollLoop, leftoverLine, logClause, notifiedTasks, parseVerdict, runFor, shortCommand, shortLine, startedJob, startedTask } from '../hooks/jobs.ts'
+import { FINISHED_TASK_STATUSES, tasksIn } from '../hooks/mod-kit/inflight.ts'
 
 const MIN = 60_000
 
@@ -73,6 +74,34 @@ describe('a background job, from what starting it said', () => {
       outputPath: '/private/tmp/x/tasks/bm9z2c7d.output',
     })
     expect(startedJob(`warning: something\n${MESSAGE_TEXT}`, { inBackground: false, taskId: 'other1' })).toBeUndefined()
+  })
+  // #4005: a fifth way, for an agent run in the background. Claude Code moves its foreground command
+  // at a limit of its own, shorter than the one the call asked for, and says so in other words. The
+  // text is a real result's, read from this Mac's session records on 2026-12-03 (written by the
+  // 2.1.327 to 2.1.335 builds, each naming its task too), with the id and the path changed.
+  const CAPPED_TEXT =
+    'Command was moved to the background (ID: bcap4005x) after running for 180s. Output is being written to: /private/tmp/x/tasks/bcap4005x.output. You will be notified when it completes. It is running now: do not start a second copy while it runs. If it is no longer needed, stop it with TaskStop. No output had been read from it when it was moved. A program that buffers its output, or a pipe into one such as tail, can keep the output file empty until the command finishes. To check interim output, use Read on that file path.'
+  const CAPPED = { id: 'bcap4005x', outputPath: '/private/tmp/x/tasks/bcap4005x.output' }
+  test("an agent's command moved to the background at the limit on its foreground commands is a job", () => {
+    expect(startedJob(CAPPED_TEXT, { inBackground: false, taskId: 'bcap4005x' })).toEqual(CAPPED)
+    expect(startedJob(CAPPED_TEXT, { inBackground: false })).toEqual(CAPPED)
+  })
+  test('one moved at that limit after it printed something is read by the task its result names', () => {
+    expect(startedJob(`compiling\n${CAPPED_TEXT}`, { inBackground: false, taskId: 'bcap4005x' })).toEqual(CAPPED)
+  })
+  test('a move at that limit is read whatever its number of seconds', () => {
+    expect(startedJob(CAPPED_TEXT.replace('180s', '45s'), { inBackground: false, taskId: 'bcap4005x' })).toEqual(CAPPED)
+    expect(startedJob(CAPPED_TEXT.replace('180s', '600s'), { inBackground: false })).toEqual(CAPPED)
+  })
+  test("that notice quoted by a foreground command's own output still started nothing", () => {
+    expect(startedJob(`line 1\n${CAPPED_TEXT}\n`, { inBackground: false })).toBeUndefined()
+    expect(startedJob(`line 1\n${CAPPED_TEXT}\n`, { inBackground: false, taskId: 'other1' })).toBeUndefined()
+  })
+  test('the same words naming no task started nothing', () => {
+    const unnamed = CAPPED_TEXT.replace(' (ID: bcap4005x)', '')
+    expect(unnamed).not.toBe(CAPPED_TEXT)
+    expect(startedJob(unnamed, { inBackground: false })).toBeUndefined()
+    expect(startedJob(unnamed, { inBackground: false, taskId: 'bcap4005x' })).toBeUndefined()
   })
   // Lessons review of #1302: a background call's start read by the looser pattern it always was
   // read by stays a job when its result also names the task, and only as that task.
@@ -375,6 +404,23 @@ describe('the background work sent with a stop', () => {
   test('a task Claude Code has finished is one it lists as ended or no longer lists; any other status is not (#1517)', () => {
     for (const s of ['completed', 'failed', 'killed', 'stopped', 'unlisted']) expect(harnessFinished(s)).toBe(true)
     for (const s of ['running', 'pending', '', 'paused']) expect(harnessFinished(s)).toBe(false)
+  })
+  // #3770: the watcher reads the list and its ended statuses through mod-kit's one list, which the
+  // close this session card reads too, so the two can never disagree about what is still in flight.
+  test("the list and its ended statuses are read through mod-kit's one list, as the close card reads them (#3770)", () => {
+    const lists: unknown[] = [
+      undefined,
+      { b1: 'running' },
+      [],
+      [null, 'b1', { type: 'shell' }, { id: '' }, { id: 'b2' }],
+      [{ id: 'b5', type: 'shell', status: 'running', command: 'sleep 200' }, { id: 'a4', type: 'subagent', status: 'completed', description: 'probe2' }],
+      // A command longer than the watcher shows, cut the same way on both readings.
+      [{ id: 'b6', type: 'shell', status: 'running', command: 'gh run watch 19876543210 --repo danwright32/claude-config --exit-status' }],
+    ]
+    expect(inFlight(lists[5])?.[0]?.what.length).toBeLessThanOrEqual(41)
+    for (const raw of lists) expect({ raw, read: inFlight(raw) }).toEqual({ raw, read: tasksIn(raw, shortCommand)?.map(({ id, what }) => ({ id, what })) })
+    for (const s of [...FINISHED_TASK_STATUSES, 'running', 'pending', 'waiting', '', 'paused', 'cancelled']) expect({ s, ended: harnessFinished(s) }).toEqual({ s, ended: FINISHED_TASK_STATUSES.has(s) })
+    expect(harnessFinished('unlisted')).toBe(true)
   })
   test('the refusal names each piece of work and the ways out', () => {
     const said = holdRefusal([{ id: 'b1', what: 'gh pr checks 9 --watch' }, { id: 'mon1', what: 'gh run watch 99' }])

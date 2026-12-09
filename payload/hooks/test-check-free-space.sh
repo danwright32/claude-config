@@ -58,6 +58,9 @@ export XCODE_DERIVED_DATA_ROOT="$TMPROOT/no-derived-data-here"
 # The automatic sweep the warning starts keeps its lock and its record in a folder of the suite's
 # own, never ~/.claude/state, and asks a process list of the suite's own (L2).
 export DERIVED_DATA_SWEEP_STATE_DIR="$TMPROOT/no-sweep-state-here"
+# The measure of Claude Code's own files the warning starts (claude-config#3235) would walk this Mac's
+# home folder, so by default it is a script that is not there, and the cases about it name a stub.
+export FREE_SPACE_CLAUDE_SHARE="$TMPROOT/no-claude-share-here"
 QUIET_PS="$TMPROOT/quiet-ps"
 printf '#!/bin/sh\necho "  77 /usr/bin/login -f someone"\n' > "$QUIET_PS"; chmod +x "$QUIET_PS"
 export DERIVED_DATA_PS="$QUIET_PS"
@@ -73,6 +76,12 @@ TOP_SILENT="$TMPROOT/top-silent"
 printf '#!/bin/sh\n: >> "%s"\n' "$TOP_CALLED" > "$TOP_SILENT"; chmod +x "$TOP_SILENT"
 export FREE_SPACE_TOP_CMD="$TOP_SILENT"
 export FREE_SPACE_DISK_BYTES=$((926 * 1024 * 1024 * 1024))
+# The process table a low or falling warning reads for a process left running with no parent
+# (claude-config#3561) is the machine's by default, so every run hands the check a table of the
+# suite's own holding only launchd; the cases about such processes hand it tables of their own (L2).
+PS_QUIET="$TMPROOT/ps-quiet"
+printf '#!/bin/sh\necho "    1     0     1 1-05:48:00   625:26.22 /sbin/launchd"\n' > "$PS_QUIET"; chmod +x "$PS_QUIET"
+export FREE_SPACE_PS_CMD="$PS_QUIET"
 # The disk-clean scan record a low or falling warning reads (claude-config#1809) is per Mac, under
 # ~/.claude/state, so every run points the check at one of the suite's own that does not exist,
 # unless a case writes one and names it (L2).
@@ -141,7 +150,7 @@ check "and says it could not measure, rather than reporting a number it does not
 # room" on a disk with 1 GB left: silently landing on the permissive side is exactly the failure
 # L50 describes, and nothing anywhere would have said so.
 for bad_setting in FREE_SPACE_FLOOR_GB FREE_SPACE_HORIZON_HOURS FREE_SPACE_MIN_SPAN_MIN FREE_SPACE_WINDOW_HOURS FREE_SPACE_RECOVERY_GB \
-                   FREE_SPACE_PERSIST_MIN FREE_SPACE_SWAP_SHARE_PCT FREE_SPACE_TOP_SECONDS; do
+                   FREE_SPACE_PERSIST_MIN FREE_SPACE_STOPPED_MIN FREE_SPACE_GIVEBACK_MIN FREE_SPACE_SWAP_SHARE_PCT FREE_SPACE_TOP_SECONDS; do
   S_BAD="$TMPROOT/state-bad-$bad_setting"; mkdir -p "$S_BAD"
   bad_msg="$(env "$bad_setting=abc" FREE_SPACE_BYTES="$((1 * GB))" FREE_SPACE_NOW="$T0" \
     FREE_SPACE_STATE_DIR="$S_BAD" FREE_SPACE_PATH=/fixture bash "$CHECK" 2>&1)"; bad_rc=$?
@@ -359,6 +368,204 @@ done
 check "a fall that lasts after that same spike still fires" \
   "$([ "$PROBE_RC" -eq 4 ] && grep -qi 'per hour' <<< "$PROBE_MSG" && echo ok || echo "exit $PROBE_RC, said: $PROBE_MSG")"
 
+# ---- A DROP THAT HAS STOPPED IS STOOD DOWN ON RECENT READINGS (claude-config#3608) ----
+# check-free-space-fixtures/2026-11-25-drop-then-flat.readings holds the real readings this check
+# kept on Daniels-MacBook-Pro-2 on 2026-11-25 (epoch seconds, free bytes), copied unchanged, 97 of
+# them from 9:26 AM to 12:06 PM ET. Free space fell from 155.1 GB to 67.2 GB between 9:41 and
+# 10:12 AM ET, Dan's own work, and then held within 1.7 GB until 10:48. The rate ran from the oldest
+# reading, which stayed at the level before the drop, so the check said "zero in under an hour" and
+# exited 4 at every reading from 10:19 to 10:57, the 36 minutes the level held included, and would have gone
+# on until that reading aged out of the six hour window (L695). A session reads exit 4 as "start
+# nothing". Times below are the real ones, in ET.
+DROP_DAY="$DIR/check-free-space-fixtures/2026-11-25-drop-then-flat.readings"
+replay_rcs(){ # replay_rcs <readings file> <state dir> [VAR=value...]: "<epoch>:<exit>" per reading
+  local file="$1" state="$2" t b _r rc out=""; shift 2
+  mkdir -p "$state"
+  while read -r t b _r; do
+    case "$t$b" in ''|*[!0-9]*) continue ;; esac
+    env "$@" FREE_SPACE_BYTES="$b" FREE_SPACE_NOW="$t" FREE_SPACE_STATE_DIR="$state" \
+      FREE_SPACE_PATH=/fixture bash "$CHECK" > /dev/null 2>&1
+    rc=$?
+    out="$out $t:$rc"
+  done < "$file"
+  printf '%s' "${out# }"
+}
+fours(){ # fours <"epoch:exit" list>: the epochs that exited 4, oldest first
+  local p o=""
+  for p in $1; do [ "${p#*:}" = 4 ] && o="$o ${p%%:*}"; done
+  printf '%s' "${o# }"
+}
+check "the fixture of 2026-11-25 is there with its 97 readings" \
+  "$([ -f "$DROP_DAY" ] && [ "$(grep -c '^[0-9]' "$DROP_DAY")" = 97 ] && echo ok || echo "missing or short: $DROP_DAY")"
+drop_rcs="$(replay_rcs "$DROP_DAY" "$TMPROOT/state-drop-3608")"
+check "the real readings of 2026-11-25: at 10:45 AM ET, 65.8 GB after 33 minutes within 1.6 GB, the check no longer exits 4" \
+  "$(grep -q ' 1795621525:0' <<< " $drop_rcs" && echo ok || echo "replayed: $drop_rcs")"
+# Which readings of 2026-11-25 (measured that day, 97 readings) still warn, and why each one should.
+# 10:19 to 10:41: the drop ended at 10:12 and
+# has not yet held for 30 minutes, so the last 30 minutes still contain it. 10:57, 60.4 GB: the
+# slower fall that followed, 6.7 GB in the 32 minutes since 10:25, which reaches zero in under five
+# hours. Every other reading of the day, the 22 minutes before 10:19 and the flat stretch included,
+# exits 0, and after 10:58 the recovery rule (#436) already said 0 before this change.
+# These two lists were measured before #3636, which makes the fall after 10:58 warn (its own cases
+# below). So both are replayed with that rule off (FREE_SPACE_GIVEBACK_MIN=0), which is the rule they
+# were measured against, and the lists stay exactly as measured; the cases below show that with it
+# on, nothing before 10:58 changes.
+drop_rcs_436="$(replay_rcs "$DROP_DAY" "$TMPROOT/state-drop-3608-436" FREE_SPACE_GIVEBACK_MIN=0)"
+DROP_FOURS_NEW="1795619980 1795619981 1795620079 1795620145 1795620252 1795620340 1795621139 1795621171 1795621285 1795621318 1795622268"
+check "and the readings of that day that still exit 4 are the drop not yet 30 minutes over, and the slower fall at 10:57" \
+  "$([ "$(fours "$drop_rcs_436")" = "$DROP_FOURS_NEW" ] && echo ok || echo "exit 4 at: $(fours "$drop_rcs_436")")"
+# THE CONTROL (L1001): the stand down set to 0 is the rule as it was, and replays that day to the
+# exact readings it warned at before this change, measured by running it then (10:19 to 10:57).
+DROP_FOURS_OLD="1795619980 1795619981 1795620079 1795620145 1795620252 1795620340 1795621139 1795621171 1795621285 1795621318 1795621495 1795621525 1795621567 1795621693 1795621694 1795621710 1795621906 1795621942 1795621989 1795622007 1795622076 1795622168 1795622253 1795622268"
+drop_rcs0="$(replay_rcs "$DROP_DAY" "$TMPROOT/state-drop-3608-off" FREE_SPACE_STOPPED_MIN=0 FREE_SPACE_GIVEBACK_MIN=0)"
+check "with FREE_SPACE_STOPPED_MIN=0 the same day warns at every reading it warned at before, so the stand down is what quiets it" \
+  "$([ "$(fours "$drop_rcs0")" = "$DROP_FOURS_OLD" ] && echo ok || echo "exit 4 at: $(fours "$drop_rcs0")")"
+# What --report says at 10:45: that the fall stopped, how much went and between which times (ET).
+S_DROP_R="$TMPROOT/state-drop-3608-report"; mkdir -p "$S_DROP_R"
+while read -r _t _b _r; do
+  case "$_t$_b" in ''|*[!0-9]*) continue ;; esac
+  [ "$_t" -lt 1795621525 ] || break
+  probe "$_b" "$_t" "$S_DROP_R"
+done < "$DROP_DAY"
+rprobe "$(awk '$1 == 1795621525 { print $2 }' "$DROP_DAY")" 1795621525 "$S_DROP_R"
+check "--report at 10:45 says when the fall stopped, how much went and between which times, in ET" \
+  "$([ "$PROBE_RC" -eq 0 ] && grep -qF '65.8 GB free on /fixture, above the 21.5 GB floor. That fall stopped at 10:12 AM ET: 87.9 GB went between 9:41 AM and 10:12 AM' <<< "$PROBE_MSG" && echo ok || echo "exit $PROBE_RC, said: $PROBE_MSG")"
+check "and says how little it has moved since and over how long, rather than a rate per hour" \
+  "$(grep -qF 'and in the 33 minute(s) since free space has moved by no more than 1.6 GB. At its pace over the last 32 minute(s) it would not reach zero within 6 hour(s).' <<< "$PROBE_MSG" && ! grep -qi 'per hour' <<< "$PROBE_MSG" && echo ok || echo "said: $PROBE_MSG")"
+check "and the stand down line carries no dash used as punctuation" \
+  "$(grep -q ' - \|'$'\xe2\x80\x94' <<< "$PROBE_MSG" && echo "said: $PROBE_MSG" || echo ok)"
+
+# ---- A FALL BROKEN BY SMALL GIVE BACKS IS STILL A FALL (claude-config#3636) ----
+# The same real day. After the drop stood down, free space fell again, from 67.1 GB at 10:25 AM ET
+# to 55.7 GB at 11:10, about 15 GB an hour, which reaches zero in under four hours. Three times on
+# the way it went back up by 1 to 3 GB and fell again within minutes: 60.4 to 63.2 GB at 10:58,
+# 58.3 to 59.5 GB at 11:05, and 55.7 to 58.0 GB at 11:15, after which it held at 57 to 61 GB until
+# the fixture ends at 12:06. Every rise of more than FREE_SPACE_RECOVERY_GB was read as a recovery
+# (#436) and restarted the trend, so no stretch lasted long enough to be judged and the check exited
+# 0 at every reading from 10:58 on. Times are the real ones, in ET.
+SLOW_FROM=1795622291   # 10:58:11 AM ET, 63.2 GB, the first give back
+SLOW_TO=1795623035     # 11:10:35 AM ET, 55.7 GB, the bottom of the fall
+SLOW_HELD=1795623612   # 11:20:12 AM ET, 59.5 GB, the level after 11:15 has held for its first minutes
+slow_fours=""; held_loud=""; before_fours=""
+for _p in $drop_rcs; do
+  _e="${_p%%:*}"; _x="${_p#*:}"
+  [ "$_e" -ge "$SLOW_FROM" ] && [ "$_e" -le "$SLOW_TO" ] && [ "$_x" = 4 ] && slow_fours="$slow_fours $_e"
+  [ "$_e" -ge "$SLOW_HELD" ] && [ "$_x" != 0 ] && held_loud="$held_loud $_p"
+  [ "$_e" -lt "$SLOW_FROM" ] && [ "$_x" = 4 ] && before_fours="$before_fours $_e"
+done
+check "the real readings of 2026-11-25: the fall from 10:58 to 11:10 AM ET, 15 GB an hour with give backs of 1 to 3 GB, warns" \
+  "$([ -n "$slow_fours" ] && echo ok || echo "no exit 4 from 10:58 to 11:10; replayed: $drop_rcs")"
+check "and at 11:10 AM ET, 55.7 GB, the bottom of that fall, it exits 4" \
+  "$(grep -q " $SLOW_TO:4" <<< " $drop_rcs" && echo ok || echo "replayed: $drop_rcs")"
+# Silent where nothing was wrong: from 11:20 the level held at 57 to 61 GB and rose, so the warning
+# says nothing there, as before.
+check "and from 11:20 AM ET, once the level after the last give back has held, it says nothing" \
+  "$([ -z "$held_loud" ] && echo ok || echo "not 0 at:$held_loud")"
+# Before 10:58 this changes nothing: the readings that exit 4 are exactly those #3608 left.
+check "and before 10:58 the readings that exit 4 are exactly the ones they were" \
+  "$([ "${before_fours# }" = "$DROP_FOURS_NEW" ] && echo ok || echo "exit 4 at:$before_fours")"
+# Which readings of the fall warn, and why, measured 2026-11-26 by replaying the fixture of 2026-11-25.
+# A rise counts as a recovery until free space falls back to the level it rose from, so the 10:58
+# give back (from 60.4 GB) is taken back at 11:01:51, 60.2 GB, and from there the last 30 minutes
+# reach zero in about five hours. The 11:05 give back (from 58.3 GB) holds as a recovery for four
+# readings, until 57.9 GB at 11:06:52. The 11:15 one (from 55.7 GB) is never taken back, so the
+# warning stops there.
+SLOW_FOURS="1795622511 1795622690 1795622812 1795623012 1795623035"
+check "and the readings of that fall that exit 4 are 11:01, 11:04, 11:06 and both at 11:10, once each give back was taken back" \
+  "$([ "${slow_fours# }" = "$SLOW_FOURS" ] && echo ok || echo "exit 4 at:$slow_fours")"
+# THE CONTROL (L1001): with the rule off, every give back restarts the trend as before, and the fall
+# is silent again, so the rule is what makes it warn.
+drop_rcs_gb0="$(replay_rcs "$DROP_DAY" "$TMPROOT/state-drop-3636-off" FREE_SPACE_GIVEBACK_MIN=0)"
+gb0_loud=""
+for _p in $drop_rcs_gb0; do
+  [ "${_p%%:*}" -ge "$SLOW_FROM" ] && [ "${_p#*:}" != 0 ] && gb0_loud="$gb0_loud $_p"
+done
+check "with FREE_SPACE_GIVEBACK_MIN=0 the fall after 10:58 is silent again, so the new rule is what warns" \
+  "$([ -z "$gb0_loud" ] && echo ok || echo "not 0 at:$gb0_loud")"
+
+# A STEADY FALL IS REPORTED AT THE SAME READING AS BEFORE (L93). The stand down only turns an exit 4
+# into 0, and only where the last 30 minutes, judged on their own with every dip counted as lost,
+# would not reach zero within the horizon. A fall still going at a steady pace fills those 30
+# minutes, so it can never stand down. Shown here, not argued: the 19 GB an hour of 2026-09-10,
+# from 120 GB after half an hour flat, sampled every 5, 11 and 17 minutes, and once with readings
+# that jitter by 0.3 GB, gives the same exit at every reading with the stand down on and off. The
+# readings are the fixture's, generated here, not measured.
+steady_file(){ # steady_file <file> <interval s> <jitter tenths of a GB>: 30 min flat, then 3 hours at 19 GB/h
+  local f="$1" iv="$2" jt="$3" t=$((T0 - 12600)) b i=0
+  : > "$f"
+  while [ "$t" -le "$T0" ]; do
+    b=$((120 * GB))
+    [ "$t" -gt $((T0 - 10800)) ] && b=$((b - 19 * GB * (t - (T0 - 10800)) / 3600))
+    [ $((i % 2)) -eq 1 ] && b=$((b + jt * GB / 10))
+    printf '%s %s\n' "$t" "$b" >> "$f"
+    t=$((t + iv)); i=$((i + 1))
+  done
+}
+steady_bad=""
+for _case in 300:0 660:0 1020:0 300:3; do
+  _f="$TMPROOT/steady-${_case%%:*}-${_case#*:}.readings"
+  steady_file "$_f" "${_case%%:*}" "${_case#*:}"
+  _on="$(replay_rcs "$_f" "$TMPROOT/state-steady-on-${_case%%:*}-${_case#*:}")"
+  _off="$(replay_rcs "$_f" "$TMPROOT/state-steady-off-${_case%%:*}-${_case#*:}" FREE_SPACE_STOPPED_MIN=0)"
+  if [ "$_on" != "$_off" ] || [ -z "$(fours "$_on")" ]; then
+    steady_bad="$steady_bad [every ${_case%%:*}s, jitter ${_case#*:}: on: $(fours "$_on"); off: $(fours "$_off")]"
+  fi
+done
+check "a steady 19 GB an hour fall warns at exactly the readings it warned at before, however it is sampled" \
+  "$([ -z "$steady_bad" ] && echo ok || echo "$steady_bad")"
+
+# WHAT THE STAND DOWN COSTS (L93): a fall that STOPS for 30 minutes or more and then starts again.
+# Before this change the warning never went quiet in the pause, so it was already speaking when the
+# fall resumed. Now it stands down in the pause, and speaks again once the last 30 minutes reach
+# zero within the horizon: never more than 30 minutes (FREE_SPACE_STOPPED_MIN) after the fall
+# resumes, since by then the whole window is the fall, about 9.5 GB at the 19 GB an hour measured on
+# 2026-09-10. The fixture's numbers below are set here, not measured: 100 GB, two hours at 19 GB an
+# hour, an hour flat at about 62 GB, then 19 GB an hour again, read every 5 minutes. The rule as it
+# was warns from the first fall through the pause and on (the control below), so the first warning
+# after the pause is the whole of the delay.
+S_PAUSE_F="$TMPROOT/pause.readings"; : > "$S_PAUSE_F"
+_t=$((T0 - 18000)); _i=0; PAUSE_END=$((T0 - 5400))
+while [ "$_t" -le "$T0" ]; do
+  if [ "$_t" -le $((T0 - 16200)) ]; then _b=$((100 * GB))
+  elif [ "$_t" -le $((T0 - 9000)) ]; then _b=$((100 * GB - 19 * GB * (_t - (T0 - 16200)) / 3600))
+  elif [ "$_t" -le "$PAUSE_END" ]; then _b=$((62 * GB + (_i % 2) * GB / 5))
+  else _b=$((62 * GB - 19 * GB * (_t - PAUSE_END) / 3600))
+  fi
+  printf '%s %s\n' "$_t" "$_b" >> "$S_PAUSE_F"
+  _t=$((_t + 300)); _i=$((_i + 1))
+done
+pause_on="$(replay_rcs "$S_PAUSE_F" "$TMPROOT/state-pause-on")"
+pause_off="$(replay_rcs "$S_PAUSE_F" "$TMPROOT/state-pause-off" FREE_SPACE_STOPPED_MIN=0)"
+first_four_after(){ # first_four_after <epoch> <list>: the first epoch at or after it that exited 4
+  local p; for p in $2; do [ "${p%%:*}" -ge "$1" ] && [ "${p#*:}" = 4 ] && { printf '%s' "${p%%:*}"; return; }; done
+}
+pause_new="$(first_four_after "$PAUSE_END" "$pause_on")"
+pause_old="$(first_four_after "$PAUSE_END" "$pause_off")"
+check "the rule as it was (FREE_SPACE_STOPPED_MIN=0) is still warning when the pause ends, so this fixture measures the delay" \
+  "$([ "${pause_old:-x}" = "$PAUSE_END" ] && echo ok || echo "its first exit 4 from the end of the pause: ${pause_old:-never}")"
+check "a fall that pauses for an hour stands down in the pause" \
+  "$(grep -q " $PAUSE_END:0" <<< " $pause_on" && echo ok || echo "replayed: $pause_on")"
+check "and warns again within 30 minutes of starting again" \
+  "$([ -n "$pause_new" ] && [ -n "$pause_old" ] && [ $((pause_new - PAUSE_END)) -le 1800 ] && echo ok || echo "first exit 4 after the pause: now ${pause_new:-never}, before ${pause_old:-never}")"
+echo "test-check-free-space: a fall resuming after a pause warned $(( (${pause_new:-$PAUSE_END} - PAUSE_END) / 60 )) minute(s) after it resumed, against $(( (${pause_old:-$PAUSE_END} - PAUSE_END) / 60 )) before this change (fixture readings every 5 minutes)."
+
+# THE FLOOR DOES NOT WAIT: a drop that stops UNDER the floor is exit 3 at every reading under it,
+# the stand down included. 60 GB, then 15 GB within ten minutes, then an hour flat. Fixture readings.
+S_FLOOR_F="$TMPROOT/floor-drop.readings"; : > "$S_FLOOR_F"
+_t=$((T0 - 6000)); _i=0
+while [ "$_t" -le "$T0" ]; do
+  if [ "$_t" -lt $((T0 - 4200)) ]; then _b=$((60 * GB)); else _b=$((15 * GB + (_i % 2) * GB / 5)); fi
+  printf '%s %s\n' "$_t" "$_b" >> "$S_FLOOR_F"
+  _t=$((_t + 300)); _i=$((_i + 1))
+done
+floor_rcs="$(replay_rcs "$S_FLOOR_F" "$TMPROOT/state-floor-drop")"
+floor_bad=""
+for _p in $floor_rcs; do
+  [ "${_p%%:*}" -ge $((T0 - 4200)) ] && [ "${_p#*:}" != 3 ] && floor_bad="$floor_bad ${_p}"
+done
+check "a drop that stops under the floor is exit 3 at every reading under it, stood down or not" \
+  "$([ -z "$floor_bad" ] && echo ok || echo "not 3 at:$floor_bad")"
+
 # ---- A WARNING'S READINGS ARE KEPT PAST THE SIX HOUR WINDOW (claude-config#3157) ----
 # The readings file holds only FREE_SPACE_WINDOW_HOURS of history, so by the morning after a warning
 # the readings behind it are gone; the 2026-11-16 night replayed above survived only because a
@@ -496,6 +703,12 @@ $rep_lines
 EOF
 check "the copy's readings replayed through the check give the same exit 4" \
   "$([ "$rep_rc" = 4 ] && echo ok || echo "replayed to exit '${rep_rc:-<no readings>}' from $(sed -n 1,5p "$rep_file" 2>&1)")"
+# Every setting that decides between 4 and 0 is in the copy's settings line, the stand down's
+# included (#3608), or a copy made with it set otherwise replays to a different verdict.
+check "the copy's settings line names the stand down window it was judged by" \
+  "$(grep -q '^# settings: .*FREE_SPACE_PERSIST_MIN=30 FREE_SPACE_STOPPED_MIN=30$' "$rep_file" && echo ok || echo "settings: $(grep '^# settings' "$rep_file" 2>&1)")"
+check "and the give back window it was judged by (#3636)" \
+  "$(grep -q '^# settings: .* FREE_SPACE_GIVEBACK_MIN=30 ' "$rep_file" && echo ok || echo "settings: $(grep '^# settings' "$rep_file" 2>&1)")"
 rep_size="$(wc -c < "$rep_file" 2>/dev/null | tr -d ' ')"
 check "a copy of a busy night's readings stays small (under 8 KB)" \
   "$([ -n "$rep_size" ] && [ "$rep_size" -lt 8192 ] && echo ok || echo "size: ${rep_size:-unread} bytes")"
@@ -1368,6 +1581,191 @@ scan_probe "$TMPROOT/no-scan-here/last-scan.json" "$((500 * 1024 * 1024))"
 check "under a GB the free space is worded in MB by the same rule, never as 0 GB" \
   "$([ "$PROBE_RC" -eq 3 ] && grep -qF "only $(dcu_human $((500 * 1024))) free on /fixture" <<< "$PROBE_MSG" && echo ok || echo "exit $PROBE_RC, said: $PROBE_MSG")"
 
+# ---- a process left running with no parent, named on a low or falling verdict (#3561) ----
+# On 2026-11-24 19 shells a builder agent's commands had started ran on with no parent for about 90
+# minutes and filled the disk at up to 24 GB an hour, and no folder size showed them. No process
+# table from that day survives, so these tables are NOT copies of it. Each row is shaped from a
+# reading of this Mac's own table on 2026-11-26 (the personal MacBook, load average 34 to 385):
+#   - the long runner from two self ending stand in shells started the way the 11-24 harness was
+#     (bash -c from a Bash tool shell that then ended): parent 1, the group of the shell that had
+#     gone, 28% of one processor for one that wrote its here string files itself and 0.43% for one
+#     that ran cat for each, both read 37 seconds after they started;
+#   - the idle one from that table's four processes whose group leader had gone, every one a
+#     crashpad handler at 0 seconds of processor time after about 30 hours;
+#   - the daemon from launchd's jobs, which lead their own group (fseventsd at 35%);
+#   - the service from Backblaze's bztransmit, parent 1 but its group's leader bzserv alive (38%).
+# The columns are the ones the check asks ps for: pid, ppid, pgid, etime, time, ucomm (L48). The
+# names are what ps -o ucomm= printed for those programs on this Mac on 2026-11-29 (chrome_crashpad_
+# is the crashpad handler's name cut at 16 characters).
+ps_table(){   # ps_table <name> <rows...> -> prints the path of an executable printing those rows
+  local f="$TMPROOT/ps-table-$1" exe="$TMPROOT/ps-cmd-$1"
+  shift
+  printf '%s\n' "    1     0     1 1-05:48:00   625:26.22 launchd" "$@" > "$f"
+  printf '#!/bin/sh\n: >> "%s.called"\ncat "%s"\n' "$exe" "$f" > "$exe"; chmod +x "$exe"
+  printf '%s' "$exe"
+}
+ps_probe(){   # ps_probe <ps command> <free bytes> [VAR=value...] -> sets PROBE_RC and PROBE_MSG
+  local cmd="$1" free="$2" out="$TMPROOT/ps-probe-out" state="$TMPROOT/state-ps-$RANDOM"
+  shift 2; mkdir -p "$state"
+  env FREE_SPACE_BYTES="$free" FREE_SPACE_NOW="$T0" FREE_SPACE_STATE_DIR="$state" FREE_SPACE_PATH=/fixture \
+    FREE_SPACE_PS_CMD="$cmd" "$@" bash "$CHECK" > "$out" 2>&1
+  PROBE_RC=$?
+  PROBE_MSG="$(cat "$out" 2>/dev/null || true)"
+}
+ROW_RUNNER=" 7001     1  6990    01:30:00    25:12.00 bash"
+ROW_RUNNER_CHILDREN=" 7002     1  6990    01:30:00     0:23.22 zsh"
+ROW_IDLE=" 5001     1  4990 1-05:47:55     0:00.00 chrome_crashpad_"
+ROW_DAEMON="  401     1   401 1-05:48:45   625:30.11 fseventsd"
+ROW_SERVICE_LEAD=" 3001     1  3001    01:05:00    10:00.00 bzserv"
+ROW_SERVICE=" 3002     1  3001    01:04:46    24:40.00 bztransmit"
+ROW_PARENT=" 8000     1  8000    02:00:00     0:01.00 zsh"
+ROW_PARENTED=" 8001  8000  8000    01:30:00    25:12.00 bash"
+ROW_YOUNG=" 9001     1  8990       05:00     1:30.00 bash"
+ORPHAN_HEAD='no parent'
+
+PS_RUNNER="$(ps_table runner "$ROW_RUNNER")"
+ps_probe "$PS_RUNNER" "$((1 * GB))"; runner_msg="$PROBE_MSG"
+check "a low disk with a parentless long runner still exits 3" "$([ "$PROBE_RC" -eq 3 ] && echo ok || echo "exit $PROBE_RC, said: $runner_msg")"
+check "and the warning names it, by program and process id" \
+  "$(grep -qF 'bash (pid 7001)' <<< "$runner_msg" && grep -qF "$ORPHAN_HEAD" <<< "$runner_msg" && echo ok || echo "said: $runner_msg")"
+check "and says how long it has run, with its units, and its share of one processor" \
+  "$(grep -qxF '  bash (pid 7001): running 1h 30m, 28.0% of one processor on average' <<< "$runner_msg" && echo ok || echo "said: $runner_msg")"
+check "and hands over a command that only reads, naming the process ids it found" \
+  "$(grep -qxF 'ps -o pid,ppid,etime,time,ucomm -p 7001' <<< "$runner_msg" && echo ok || echo "said: $runner_msg")"
+# A session that runs the handed command copies what it prints into its transcript, so it asks for
+# the short name, never the command line whose arguments can hold a secret.
+handed_ps="$(grep -E '^ps -o ' <<< "$runner_msg")"
+handed_fields="${handed_ps#ps -o }"; handed_fields="${handed_fields%% *}"
+check "and the handed command asks ps for the short name, never the command line with its arguments" \
+  "$([ "$handed_ps" = 'ps -o pid,ppid,etime,time,ucomm -p 7001' ] && [ "$handed_fields" = pid,ppid,etime,time,ucomm ] && echo ok || echo "handed: '$handed_ps', fields: '$handed_fields'")"
+# The warning names; whether to stop a process is Dan's decision, so no stopping command is handed
+# over and no sentence tells anybody to stop one (#3561's second open question).
+check "and hands over no command that stops or signals a process" \
+  "$(! grep -qE '(^|[^a-z])(kill|pkill|killall)([^a-z]|$)' <<< "$runner_msg" && echo ok || echo "said: $runner_msg")"
+check "and calls it a suspect, never a measured cause" \
+  "$(grep -qF 'suspect' <<< "$runner_msg" && echo ok || echo "said: $runner_msg")"
+
+PS_IDLE="$(ps_table idle "$ROW_IDLE")"
+ps_probe "$PS_IDLE" "$((1 * GB))"
+check "a parentless process idle at zero processor is not named (control)" \
+  "$([ "$PROBE_RC" -eq 3 ] && ! grep -qF "$ORPHAN_HEAD" <<< "$PROBE_MSG" && ! grep -qF '5001' <<< "$PROBE_MSG" && echo ok || echo "exit $PROBE_RC, said: $PROBE_MSG")"
+
+PS_PARENTED="$(ps_table parented "$ROW_PARENT" "$ROW_PARENTED")"
+ps_probe "$PS_PARENTED" "$((1 * GB))"
+check "a long runner whose parent is alive is not named (control)" \
+  "$([ "$PROBE_RC" -eq 3 ] && ! grep -qF "$ORPHAN_HEAD" <<< "$PROBE_MSG" && ! grep -qF '8001' <<< "$PROBE_MSG" && echo ok || echo "exit $PROBE_RC, said: $PROBE_MSG")"
+# The case the parent term alone decides: a busy child of the parentless runner is in the same gone
+# group, but its parent is alive (the runner), so only the runner is named. Without the parent
+# term, the gone group alone would name the child too.
+ROW_ORPHAN_CHILD=" 7003  7001  6990    01:30:00    25:12.00 python3"
+PS_ORPHAN_CHILD="$(ps_table orphan-child "$ROW_RUNNER" "$ROW_ORPHAN_CHILD")"
+ps_probe "$PS_ORPHAN_CHILD" "$((1 * GB))"
+check "a long runner whose parent is alive is not named even when its group's leader is gone (control)" \
+  "$([ "$PROBE_RC" -eq 3 ] && grep -qF 'bash (pid 7001)' <<< "$PROBE_MSG" && ! grep -qF '7003' <<< "$PROBE_MSG" && ! grep -qF 'python3' <<< "$PROBE_MSG" && echo ok || echo "exit $PROBE_RC, said: $PROBE_MSG")"
+
+PS_DAEMONS="$(ps_table daemons "$ROW_DAEMON" "$ROW_SERVICE_LEAD" "$ROW_SERVICE")"
+ps_probe "$PS_DAEMONS" "$((1 * GB))"
+check "busy launchd jobs and a service whose group leader lives are not named (control)" \
+  "$([ "$PROBE_RC" -eq 3 ] && ! grep -qF "$ORPHAN_HEAD" <<< "$PROBE_MSG" && echo ok || echo "exit $PROBE_RC, said: $PROBE_MSG")"
+
+PS_YOUNG="$(ps_table young "$ROW_YOUNG")"
+ps_probe "$PS_YOUNG" "$((1 * GB))"
+check "a busy parentless process younger than the shortest span a fall is judged over is not named (control)" \
+  "$([ "$PROBE_RC" -eq 3 ] && ! grep -qF "$ORPHAN_HEAD" <<< "$PROBE_MSG" && echo ok || echo "exit $PROBE_RC, said: $PROBE_MSG")"
+
+PS_MIXED="$(ps_table mixed "$ROW_DAEMON" "$ROW_SERVICE_LEAD" "$ROW_SERVICE" "$ROW_IDLE" "$ROW_RUNNER" "$ROW_RUNNER_CHILDREN" "$ROW_PARENT" "$ROW_PARENTED" "$ROW_YOUNG")"
+ps_probe "$PS_MIXED" "$((1 * GB))"; mixed_msg="$PROBE_MSG"
+check "in a whole table only the two parentless long runners are named, the slow one at its own share" \
+  "$([ "$(grep -cE '^  [^ ].* \(pid [0-9]+\): ' <<< "$mixed_msg")" -eq 2 ] && grep -qxF '  zsh (pid 7002): running 1h 30m, 0.4% of one processor on average' <<< "$mixed_msg" && echo ok || echo "said: $mixed_msg")"
+# The printed name is the only text of a process the warning shows, and the warning goes into the
+# session's transcript, so no argument may ever reach it. ps's comm on macOS is argv[0] as the
+# process left it, and a process that sets its own title (node under npm exec, so an MCP server a
+# dead session left behind) has its whole command line there. These name fields are made up; the
+# secrets in them are plain made up text.
+name_of(){   # name_of <message> <pid> -> the name printed before "(pid <pid>)"
+  local line
+  line="$(grep -F "(pid $2)" <<< "$1")"
+  line="${line%%$'\n'*}"; line="${line#  }"
+  printf '%s' "${line% (pid $2)*}"
+}
+ESC="$(printf '\033')"; BEL="$(printf '\007')"
+ROW_TITLE=" 7005     1  6990    01:30:00    25:12.00 npm exec made-up-server --api-key=MADEUPSECRET123"
+ROW_TITLE_PATH=" 7006     1  6990    01:30:00    25:12.00 /usr/local/bin/node /opt/made-up/server.js --token=MADEUP/SECRET456"
+ROW_ESCAPES=" 7007     1  6990    01:30:00    25:12.00 ba${ESC}[31msh${BEL}"
+ROW_LONG=" 7008     1  6990    01:30:00    25:12.00 made-up-program-name-that-runs-on"
+ROW_UNPRINTABLE=" 7009     1  6990    01:30:00    25:12.00 ${ESC}${BEL}"
+PS_TITLES="$(ps_table titles "$ROW_TITLE" "$ROW_TITLE_PATH" "$ROW_ESCAPES" "$ROW_LONG" "$ROW_UNPRINTABLE")"
+ps_probe "$PS_TITLES" "$((1 * GB))"; titles_msg="$PROBE_MSG"
+check "a process whose name field holds its command line is named by its program alone, never an argument" \
+  "$([ "$PROBE_RC" -eq 3 ] && [ "$(name_of "$titles_msg" 7005)" = npm ] && ! grep -qF 'MADEUPSECRET123' <<< "$titles_msg" && ! grep -qF 'made-up-server' <<< "$titles_msg" && echo ok || echo "exit $PROBE_RC, said: $titles_msg")"
+check "and a command line whose argument holds a slash is named by its program, never the piece after that slash" \
+  "$([ "$(name_of "$titles_msg" 7006)" = node ] && ! grep -qF 'SECRET456' <<< "$titles_msg" && ! grep -qF 'server.js' <<< "$titles_msg" && echo ok || echo "said: $titles_msg")"
+check "and a name holding an escape sequence or a control character is printed without them" \
+  "$([ "$(name_of "$titles_msg" 7007)" = ba31msh ] && ! grep -qF "$ESC" <<< "$titles_msg" && ! grep -qF "$BEL" <<< "$titles_msg" && echo ok || echo "said: $titles_msg")"
+check "and a name longer than ps's own 16 characters is cut at 16" \
+  "$([ "$(name_of "$titles_msg" 7008)" = made-up-program- ] && echo ok || echo "said: $titles_msg")"
+check "and a name with nothing printable in it is said as unprintable, never left blank" \
+  "$([ "$(name_of "$titles_msg" 7009)" = 'unprintable name' ] && echo ok || echo "said: $titles_msg")"
+# ps's ucomm can hold a space (it printed "Slack Helper (Re" here on 2026-11-29), and a space is
+# where an argument would start, so only the first word is printed.
+PS_SPACED="$(ps_table spaced " 7004     1  6990    01:30:00    25:12.00 Slack Helper (Re")"
+ps_probe "$PS_SPACED" "$((1 * GB))"
+check "a parentless runner whose program name holds a space is named by its first word, never what follows" \
+  "$(grep -qF '  Slack (pid 7004): running 1h 30m' <<< "$PROBE_MSG" && ! grep -qF 'Helper' <<< "$PROBE_MSG" && echo ok || echo "said: $PROBE_MSG")"
+
+# The 11-24 night had 19 shells, so the cap is the path it would take: 10 named, the rest counted,
+# every one of them in the command that reads them.
+cap_rows=(); cap_pids=""
+for cap_i in $(seq 7101 7119); do
+  cap_rows+=(" $cap_i     1  6990    01:30:00    25:12.00 bash")
+  cap_pids="${cap_pids:+$cap_pids,}$cap_i"
+done
+PS_CAP="$(ps_table cap "${cap_rows[@]}")"
+ps_probe "$PS_CAP" "$((1 * GB))"; cap_msg="$PROBE_MSG"
+cap_named="$(grep -E '^  [^ ].* \(pid [0-9]+\): ' <<< "$cap_msg" | sed -E 's/.*\(pid ([0-9]+)\).*/\1/' | paste -sd, -)"
+check "19 parentless runners name the first 10 and say how many more there are" \
+  "$([ "$PROBE_RC" -eq 3 ] && [ "$cap_named" = "$(seq 7101 7110 | paste -sd, -)" ] && grep -qxF '  and 9 more, listed by the command below.' <<< "$cap_msg" && echo ok || echo "exit $PROBE_RC, named: $cap_named, said: $cap_msg")"
+check "and the command that reads them names all 19" \
+  "$(grep -qxF "ps -o pid,ppid,etime,time,ucomm -p $cap_pids" <<< "$cap_msg" && echo ok || echo "said: $cap_msg")"
+
+# A falling verdict names it too: that is the warning the 11-24 disk would have raised first.
+S_PS_FALL="$TMPROOT/state-ps-fall"; mkdir -p "$S_PS_FALL"
+FREE_SPACE_PS_CMD="$PS_RUNNER" probe "$((300 * GB))" "$((T0 - 10800))" "$S_PS_FALL"
+FREE_SPACE_PS_CMD="$PS_RUNNER" probe "$((60 * GB))" "$T0" "$S_PS_FALL"
+check "a falling verdict names a parentless long runner as well" \
+  "$([ "$PROBE_RC" -eq 4 ] && grep -qF 'bash (pid 7001)' <<< "$PROBE_MSG" && echo ok || echo "exit $PROBE_RC, said: $PROBE_MSG")"
+
+# A disk with room says nothing and does not even read the table, so an ordinary prompt pays nothing.
+rm -f "$PS_RUNNER.called"
+ps_probe "$PS_RUNNER" "$((200 * GB))"
+check "a disk with room says nothing about it and never reads the process table" \
+  "$([ "$PROBE_RC" -eq 0 ] && [ -z "$PROBE_MSG" ] && [ ! -e "$PS_RUNNER.called" ] && echo ok || echo "exit $PROBE_RC, read: $([ -e "$PS_RUNNER.called" ] && echo yes || echo no), said: $PROBE_MSG")"
+
+# A table that cannot be read is said as not looked, never as nothing found (L11, L98).
+PS_FAIL="$TMPROOT/ps-fail"
+printf '#!/bin/sh\necho "ps: not permitted" >&2\nexit 1\n' > "$PS_FAIL"; chmod +x "$PS_FAIL"
+ps_probe "$PS_FAIL" "$((1 * GB))"
+check "a process table that cannot be read is said, with what ps said, and the verdict still stands" \
+  "$([ "$PROBE_RC" -eq 3 ] && grep -qF 'Could not read the process table' <<< "$PROBE_MSG" && ! grep -qF 'bash (pid' <<< "$PROBE_MSG" && grep -qF 'not permitted' <<< "$PROBE_MSG" && echo ok || echo "exit $PROBE_RC, said: $PROBE_MSG")"
+PS_JUNK="$TMPROOT/ps-junk"
+printf '#!/bin/sh\necho "nothing like a table"\n' > "$PS_JUNK"; chmod +x "$PS_JUNK"
+ps_probe "$PS_JUNK" "$((1 * GB))"
+check "a table with no row that can be read is said as not read, never as nothing found" \
+  "$([ "$PROBE_RC" -eq 3 ] && grep -qF 'Could not read the process table (ps printed no row' <<< "$PROBE_MSG" && echo ok || echo "exit $PROBE_RC, said: $PROBE_MSG")"
+PS_HANG="$TMPROOT/ps-hang"
+printf '#!/bin/sh\nsleep 5\n' > "$PS_HANG"; chmod +x "$PS_HANG"
+# The words come only from bounded_run's 124, the bound running out, so no wall clock is judged here
+# (a loaded Mac reaches any few seconds ceiling with nothing broken, L290).
+ps_probe "$PS_HANG" "$((1 * GB))" FREE_SPACE_PS_SECONDS=1
+check "a process table that does not answer is given up on at its bound and said" \
+  "$([ "$PROBE_RC" -eq 3 ] && grep -qF 'did not answer within 1s' <<< "$PROBE_MSG" && echo ok || echo "exit $PROBE_RC, said: $PROBE_MSG")"
+ps_probe "$PS_RUNNER" "$((1 * GB))" FREE_SPACE_PS_SECONDS=soon
+check "a bound that is not a whole number is said, and the table is not read unbounded" \
+  "$([ "$PROBE_RC" -eq 3 ] && grep -qF 'FREE_SPACE_PS_SECONDS' <<< "$PROBE_MSG" && ! grep -qF 'bash (pid 7001)' <<< "$PROBE_MSG" && echo ok || echo "exit $PROBE_RC, said: $PROBE_MSG")"
+ps_probe "$PS_RUNNER" "$((1 * GB))" FREE_SPACE_PS_SECONDS=0
+check "a bound of 0 turns the reading off and says so" \
+  "$([ "$PROBE_RC" -eq 3 ] && grep -qF 'FREE_SPACE_PS_SECONDS=0' <<< "$PROBE_MSG" && ! grep -qF 'bash (pid 7001)' <<< "$PROBE_MSG" && echo ok || echo "exit $PROBE_RC, said: $PROBE_MSG")"
+
 # ================== the nudge: WHEN the answer is spoken ==================
 # The check answers the question; the nudge decides when to say it. Same split as
 # project-list-nudge.sh, so there is one implementation of the question (L107).
@@ -1684,6 +2082,43 @@ check "a check that could not measure is reported rather than passed over" \
   "$(grep -qi 'could not' <<< "$n_blind" && echo ok || echo "said: $n_blind")"
 check "and still does not block the prompt" "$([ "$n_blind_rc" -eq 0 ] && echo ok || echo "exit $n_blind_rc")"
 
+# ================== Claude Code's share of the disk (claude-config#3235) ==================
+# When the warning speaks it asks claude-share.sh --warn, which says the last figure and starts the
+# next measure in the background. The stub records what it was asked and answers as the real one
+# would; a stub that hangs until released stands in for one that does not answer.
+SHARE_STUB="$TMPROOT/share-stub"
+cat > "$SHARE_STUB" <<'EOF'
+#!/bin/bash
+printf '%s\n' "$*" >> "$SHARE_CALLS"
+[ -n "${SHARE_HANG:-}" ] && until [ -e "$SHARE_HANG" ]; do sleep 0.05; done
+echo "Claude Code's own files took 20.5 GB, 25% of the 81.9 GB in use, when measured 2 hour(s) ago."
+EOF
+chmod +x "$SHARE_STUB"
+share_nudge(){   # share_nudge <session> <free bytes> [VAR=value...] -> prints all output
+  local sess="$1" free="$2"; shift 2
+  mkdir -p "$TMPROOT/ns-$sess"
+  payload "$sess" | env FREE_SPACE_BYTES="$free" FREE_SPACE_NOW="$T0" FREE_SPACE_STATE_DIR="$TMPROOT/ns-$sess" \
+    FREE_SPACE_PATH=/fixture FREE_SPACE_NUDGE_STATE_DIR="$NSTATE" FREE_SPACE_CLAUDE_SHARE="$SHARE_STUB" \
+    SHARE_CALLS="$TMPROOT/share-calls-$sess" "$@" bash "$NUDGE" 2>&1
+}
+n_share="$(share_nudge sess-share "$((7 * GB))")"
+check "a low disk warning says Claude Code's share, from claude-share.sh" \
+  "$(grep -qF "Claude Code's own files took 20.5 GB" <<< "$n_share" && echo ok || echo "said: $n_share")"
+check "asking it for the warning's words, which also starts the next measure" \
+  "$([ "$(cat "$TMPROOT/share-calls-sess-share" 2>/dev/null)" = --warn ] && echo ok || echo "calls: $(cat "$TMPROOT/share-calls-sess-share" 2>/dev/null)")"
+n_share_ok="$(share_nudge sess-share-ok "$((200 * GB))")"
+check "a disk with room starts no measure and says nothing about it" \
+  "$([ -z "$n_share_ok" ] && [ ! -e "$TMPROOT/share-calls-sess-share-ok" ] && echo ok || echo "said: $n_share_ok")"
+n_share_hang="$(share_nudge sess-share-hang "$((7 * GB))" SHARE_HANG="$TMPROOT/share-release" FREE_SPACE_CLAUDE_SHARE_SECONDS=1)"
+: > "$TMPROOT/share-release"
+check "a claude-share.sh that does not answer is stopped at its bound, and the warning still arrives" \
+  "$(grep -q 'GB free on' <<< "$n_share_hang" && echo ok || echo "said: $n_share_hang")"
+check "and says Claude Code's share is not known here, rather than saying nothing" \
+  "$(grep -qF "did not answer within 1s, so Claude Code's share of the disk is not known here" <<< "$n_share_hang" && echo ok || echo "said: $n_share_hang")"
+n_share_none="$(share_nudge sess-share-none "$((7 * GB))" FREE_SPACE_CLAUDE_SHARE="$TMPROOT/no-claude-share-here")"
+check "without claude-share.sh the warning still arrives, naming no figure" \
+  "$(grep -q 'GB free on' <<< "$n_share_none" && ! grep -qF "Claude Code's own files" <<< "$n_share_none" && echo ok || echo "said: $n_share_none")"
+
 # The hook is wired, not merely written: built is not wired (L3).
 #
 # WHERE the hooks block lives depends on which copy of the tree this is running from. In the repo
@@ -1720,6 +2155,12 @@ check "and its clearing command is the very one the warning prints" \
 swap_top="$(grep -F 'top -l 1 ' <<< "$swap_big")"
 check "and the skill's swap step runs the very top command the warning prints" \
   "$([ -n "$swap_top" ] && grep -qxF "$swap_top" "$SKILL" 2>/dev/null && echo ok || echo "warning prints '$swap_top', not found as a line in $SKILL")"
+
+# And the skill names a process left running with no parent, with the same read only ps the warning
+# hands over, read from the warning's own output with its process ids taken off (claude-config#3561).
+orphan_ps="$(grep -F 'ps -o pid,ppid,etime,time,ucomm -p ' <<< "$runner_msg" | sed 's/ -p .*/ -p/')"
+check "and the skill's step for a process with no parent reads it with the very ps the warning prints" \
+  "$([ -n "$orphan_ps" ] && grep -qF "$orphan_ps" "$SKILL" 2>/dev/null && echo ok || echo "warning prints '$orphan_ps', not found in $SKILL")"
 
 echo ""
 echo "passed: $pass, failed: $fail"
