@@ -553,7 +553,13 @@ tm_write(){   # $1 = the run's exit
   [ -n "$tm_t0" ] && [ -n "${slug:-}" ] || return 0
   t="$(now)"; tm_at "" "$t"; tm_settle_close
   for p in $TM_PARTS; do v="tm_s_$p"; parts="$parts${parts:+,}\"$p\":${!v:-0}"; done
-  dir="${MWR_TIMINGS_DIR:-$HOME/.claude/state/merge-timings}"; file="$dir/$slug.jsonl"
+  # Under set -u an unset HOME read bare would end the exit trap here, before the rest of it.
+  dir="${MWR_TIMINGS_DIR:-${HOME:+$HOME/.claude/state/merge-timings}}"
+  if [ -z "$dir" ]; then
+    say "Could not write its timings line: neither MWR_TIMINGS_DIR nor HOME is set, so there is no folder for it. This run is missing from the merge gap measurements (claude-config#4769); nothing else is changed by it."
+    return 0
+  fi
+  file="$dir/$slug.jsonl"
   if ! line="$("$TM_JQ" -nc --arg repo "$slug" --arg head "${head:-}" --argjson pr "$(num_or "${pr:-}" 0)" \
       --argjson started "$tm_t0" --argjson ended "$t" --argjson exit "$(num_or "$1" 0)" --argjson merged "$tm_merged" \
       --argjson looks "$(num_or "${polls:-}" 0)" --argjson parts "{$parts}" --argjson updates "[$tm_updates]" \

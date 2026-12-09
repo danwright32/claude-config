@@ -135,5 +135,13 @@ out="$(MWR_TIMINGS_JQ=/nonexistent/jq run 7 --squash)"; rc=$?
 check_eq "#4769 with the line unmakeable the merge still exits 0" "0" "$rc"
 check "#4769 and that is said" "Could not write its timings line" "$out"
 
+# With no folder to name at all (no MWR_TIMINGS_DIR and no HOME) it says so, and the rest of the exit
+# trap still runs: the log ends with the run's exit. (The helper stops for want of HOME elsewhere; this
+# case is about the trap, so it asks only that the run's own end is still recorded.)
+fresh "$OLD" 0 "$GREEN"
+out="$(cd "$REPO" && env -u MWR_TIMINGS_DIR -u HOME bash "$HELPER" 7 --squash --log="$WORKDIR/nohome.log" 2>&1)"
+check "#4769 with no HOME the missing folder is said" "neither MWR_TIMINGS_DIR nor HOME is set" "$out"
+check "#4769 and the log still ends with the run's exit" "merge-when-ready: exit " "$(tail -1 "$WORKDIR/nohome.log" 2>/dev/null)"
+
 echo
 mwr_harness_result
