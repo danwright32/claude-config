@@ -325,7 +325,7 @@ check "#4180 the skill says what nobody at the prompt means, in the bigger is be
 check "#4180 with nobody at the prompt the item is dispatched once" "$(holds "$twice" 'is dispatched once, to build the version asked for' 'nobody at the prompt is not said to mean one dispatch')"
 check "#4180 the skill names the rule an agent works under, in the bigger is better skill's words" "$(holds "$twice" '"Agents propose, you pick"' 'the agents case is not named')"
 check "#4180 a brief has a named part for the picked version" "$(holds "$briefs" '8. For a `build` item only: the picked version, under the heading `PICKED VERSION`' 'section 3 has no part for the picked version')"
-check "#4180 the picked version part names the claim as the builder's first call" "$(holds "$briefs" 'mcp__bigger-is-better__claim' 'the picked version part does not name the claim')"
+check "#4180 the picked version part names the claim the builder makes" "$(holds "$briefs" 'mcp__bigger-is-better__claim' 'the picked version part does not name the claim')"
 check "#4180 agent rules: a builder claims before its first change" "$(has "$RULES" 'before your first change, call `mcp__bigger-is-better__claim`')"
 # claude-config#4722: the guard places a claim by the checkout its path is in, so a claim made
 # before the worktree's folder is on disk was kept for the main checkout. The builder claims once
