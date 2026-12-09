@@ -224,6 +224,15 @@ world; breaks "repos/$R/actions/runs/502/jobs?filter=latest&per_page=100&page=1"
 out="$(bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"; rc=$?
 check_eq "#4769 a run's jobs it cannot read for the reuse exit 1" "1" "$rc"
 check "#4769 and the reuse is unmeasured, naming the run" "reuse: window $S..$U UNMEASURED: GitHub did not answer for the jobs of run 502" "$out"
+world
+put "repos/$R/actions/runs/502/jobs?filter=latest&per_page=100&page=1" '{"total_count":2,"jobs":[{"name":"suite","steps":[{"name":"Reused a green run of this exact tree","conclusion":"skipped"}]}]}'
+put "repos/$R/actions/runs/502/jobs?filter=latest&per_page=100&page=2" '{"total_count":2,"jobs":[]}'
+out="$(bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"; rc=$?
+check_eq "#4769 a run's jobs for the reuse that come back short of GitHub's count exit 1" "1" "$rc"
+check "#4769 and say they came back short, not that GitHub did not answer" "reuse: window $S..$U UNMEASURED: the jobs of run 502 came back 1 of 2" "$out"
+world; put "repos/$R/actions/runs/502/jobs?filter=latest&per_page=100&page=1" '{"jobs":[]}'
+out="$(bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"; rc=$?
+check "#4769 and jobs for the reuse answered with no count say so" "reuse: window $S..$U UNMEASURED: GitHub gave no count of the jobs of run 502" "$out"
 
 # =================================================================================================
 # 6. Main red though its pull request passed alone: a failed push run on main whose commit merged a

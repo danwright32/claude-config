@@ -37,8 +37,9 @@
 # ~/.claude/state/merge-timings), on this Mac only, so merges made from the other Mac, by a teammate
 # or on GitHub's website have none: they are counted as no_record (L90), never dropped. It first says
 # how many records it read and how many lines of the file it skipped as not a JSON object. Only the
-# waiting gaps' runs, jobs (each run's latest attempt, every page) and reviews are read, so a window costs about three calls per waiting gap
-# plus the listing; the calls made are printed.
+# waiting gaps' runs, jobs (each run's latest attempt, every page) and reviews are read, so a window
+# costs a page of runs, a page of jobs for each of those runs and one of reviews per waiting gap, plus
+# the listing and what the reuse and main_red lines read; the calls made are printed.
 #
 # Each window prints one line (merges, gaps, waiting gaps, the share of gaps under 20 minutes, the
 # median waiting gap, merges with no record, calls) and a line per part (median, p75, how many gaps
@@ -281,8 +282,18 @@ REUSE_STEP="Reused a green run of this exact tree"
 # on an earlier one), skipped when its jobs carry the step and skipped it (a full run), none when no
 # job carries it. Never called in a substitution, so its calls are counted.
 reuse_step(){
-  read_pages "repos/$repo/actions/runs/$1/jobs?filter=latest&per_page=100" jobs "$work/rjobs" || return 1
+  read_pages "repos/$repo/actions/runs/$1/jobs?filter=latest&per_page=100" jobs "$work/rjobs" || return $?
   st="$(jq -rs --arg s "$REUSE_STEP" '[.[].steps[]? | select(.name == $s) | .conclusion] | if length == 0 then "none" elif any(. == "success") then "success" else "skipped" end' "$work/rjobs")"
+}
+# reuse_unread <read_pages result> <run id> <window label>: says why a run's jobs could not be read
+# for the reuse, each cause in its own words, and marks the report failed.
+reuse_unread(){
+  case "$1" in
+    2) say "reuse: window $3 UNMEASURED: GitHub gave no count of the jobs of run $2." ;;
+    3) say "reuse: window $3 UNMEASURED: the jobs of run $2 came back $got of $total." ;;
+    *) say "reuse: window $3 UNMEASURED: GitHub did not answer for the jobs of run $2." ;;
+  esac
+  failed=1
 }
 
 reuse_report(){   # reuse_report <since epoch> <until epoch>
@@ -305,7 +316,7 @@ reuse_report(){   # reuse_report <since epoch> <until epoch>
   while read -r wf; do
     [ -n "$wf" ] || continue
     id="$(jq -r --arg w "$wf" 'select((.workflow_id | tostring) == $w) | .id' "$work/green" | sed -n 1p)"
-    if ! reuse_step "$id"; then say "reuse: window $label UNMEASURED: GitHub did not answer for the jobs of run $id."; failed=1; return; fi
+    reuse_step "$id" || { reuse_unread $? "$id" "$label"; return; }
     if [ "$st" = none ]; then
       unmarked=$(( unmarked + $(jq -r --arg w "$wf" 'select((.workflow_id | tostring) == $w) | .id' "$work/green" | grep -c .) ))
     else
@@ -322,7 +333,7 @@ reuse_report(){   # reuse_report <since epoch> <until epoch>
     seen="$(jq -r --arg w "$wf" 'select((.workflow_id | tostring) == $w) | .id' "$work/green" | sed 1d)"
     while read -r id; do
       [ -n "$id" ] || continue
-      if ! reuse_step "$id"; then say "reuse: window $label UNMEASURED: GitHub did not answer for the jobs of run $id."; failed=1; return; fi
+      reuse_step "$id" || { reuse_unread $? "$id" "$label"; return; }
       marked=$((marked + 1)); [ "$st" = success ] && reused=$((reused + 1))
     done <<< "$seen"
   done < "$work/marked"
