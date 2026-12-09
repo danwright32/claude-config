@@ -25,10 +25,11 @@ BUCKETS. Each old pull request is sorted into one of three, by the first rule th
          confirmed an issue at the issues endpoint, because GitHub answers a pull request's number
          as readily as an issue's; one that is a pull request or nothing is left out. With one
          issue still open, or none named, the pull request is sorted by the rules below.
-  ask    it is not ready to merge: it is a draft, its description says it waits on Dan's sign
-         off, an issue it names could not be read, a reviewer asked for changes or a required
-         review is missing, it conflicts with its base or GitHub has not said whether it does, a
-         check did not pass or has not finished, or no check has reported on it.
+  ask    it is not ready to merge: it is a draft, its description mentions Dan's sign off on
+         any line but one recording it as given ("Dan's sign off: given on 2026-12-09"), an
+         issue it names could not be read, a reviewer asked for changes or a required review is
+         missing, it conflicts with its base or GitHub has not said whether it does, a check did
+         not pass or has not finished, or no check has reported on it.
   merge  none of those: it has no conflict and every check on it is green.
 What a pull request changes is not judged here. Dan's rule: "if it's ready to merge and all checks
 are green, it can merge". The merge itself is merge-when-ready.sh's, whose gates judge it again.
@@ -102,77 +103,38 @@ GREEN_CONCLUSIONS = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 MERGE, ASK, CLOSING = "merge", "ask", "ask about closing"
 NO_ANSWER = "GitHub has not said whether it conflicts with its base"
 REPO = re.compile(r"[\w.-]+/[\w.-]+")
-# Whether a description holds the pull request for Dan's sign off. A miss merges it, so every
-# mention of a sign off (sign off, sign-off, signoff, signs off, signed off, signing off) holds it
-# unless it is cleared: by a sentence saying the sign off itself happened ("Dan signed off", "sign
-# off was given", "Dan's sign off: approved") with no negation in it ("not", "n't", "never", "no",
-# "yet", "still to", "awaiting", "pending", "until", "before"). Only the mention's own sentence
-# clears it, or, for a sign off heading, a sentence of the paragraph under it. An approval or a
-# choice clears nothing: both are said of other things too often. A description that says it still
-# waits holds it whatever else it says: a wait, a hold, a need or a block, then Dan's or his sign off
-# later in the same sentence (a period with no space after it, as in a file name, does not end one);
-# a wait word a few words before a sign off that names nobody ("still needs sign off"); a sign off
-# then a need ("sign off is needed", "sign off before merge"); or a sign off still to come or not
-# given yet.
-# The 250 character reach spans a held merge that names its other wait first: the longest such
-# match in the repository's last 200 pull request descriptions ran 179 characters on 2026-12-09. No
-# match can run past the cap, so to measure it again read the bodies with `gh pr list --repo
-# danwright32/claude-config --state all --limit 200 --json number,body`, search them with the cap
-# raised to 5000, and report any match longer than 250.
-_DAN_S = r"(?:Dan[\u2019']s|his)"
-SIGN_OFF_MENTION = re.compile(r"\bsign(?:s|ed|ing)?[ -]?offs?\b|\bsignoffs?\b", re.I)
-SIGN_OFF_GIVEN = re.compile(
-    r"\b(?:Dan|he)\s+(?:has\s+|had\s+)?signed\s+off\b|\bsign[ -]?off\s+(?:was|has\s+been)\s+given\b"
-    r"|\bsign[ -]?off\s*:\s*\**\s*(?:approved|given|yes)\b", re.I)
-SIGN_OFF_NEGATED = re.compile(
-    r"\b(?:not|never|no|yet|awaiting|pending|until|before)\b|n[\u2019']t\b|\bstill\s+to\b", re.I)
-SIGN_OFF_WAITS = re.compile(
-    r"\b(?:a?wait(?:s|ed|ing)?|held|holding|need(?:s|ed)?|requir(?:e|es|ed|ing)|pending|blocked|until"
-    r"|merg\w*\s+(?:\w+\s+){0,3}?without)\b(?:[^.\n]|\.(?=\S)){0,250}?"
-    r"(?:\b" + _DAN_S + r"\s+sign[ -]?off\b|\bDan\s+signs?\s+off\b|\bsign[ -]?off\s+from\s+Dan\b)"
-    r"|\bsign[ -]?off\s+(?:is\s+|are\s+)?(?:still\s+)?(?:needed|required|pending|outstanding)\b"
-    r"|\bsign[ -]?offs?\s+before\s+merg(?:e|ing)\b"
-    r"|\bfor\s+Dan\s+to\s+sign[ -]?off\b|\bDan[\u2019']s\s+to\s+sign[ -]?off\b"
-    r"|\b(?:a?wait\w*|need\w*|pending|requir\w*|blocked\s+on|until)\s+(?:\w+\s+){0,3}?sign[ -]?off\b"
-    r"|\bsign[ -]?off\b[^.\n]{0,80}?\b(?:to\s+come|yet)\b", re.I)
-SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\n")
+# Whether a description holds the pull request for Dan's sign off. A miss merges it, and no reading
+# of prose tells a sign off given from one still to come every time, so every mention of a sign off
+# (sign off, sign-off, signoff, signs off, signed off, signing off, broken across a line or not)
+# holds it. The one exception is a record line: a line that is exactly the record, "Dan's sign off:
+# given on 2026-12-09", where only a list marker, bold around the label, a missing "on" and a final
+# period may differ, and the date must be a real one. A record line clears its own mention, never
+# another.
+SIGN_OFF_MENTION = re.compile(r"\bsign(?:s|ed|ing)?(?:[ \t]*\r?\n[ \t]*|[ -])?offs?\b", re.I)
+_RECORD_LABEL = r"Dan[\u2019']s sign[ -]?off"
+SIGN_OFF_RECORD = re.compile(
+    r"(?:[-*] )?(?:\*\*" + _RECORD_LABEL + r"(?::\*\*|\*\*:)|" + _RECORD_LABEL + r":)"
+    r" given (?:on )?(\d{4}-\d{2}-\d{2})\.?[ \t]*\r?", re.I)
 
 
-def sentences(body):
-    """(start, end) of each sentence: a period, question or exclamation mark before a space ends
-    one, and so does every line end."""
-    spans, prev = [], 0
-    for m in SENTENCE_END.finditer(body):
-        spans.append((prev, m.start()))
-        prev = m.end()
-    spans.append((prev, len(body)))
-    return spans
-
-
-def under_heading(body, at):
-    """The sentence spans of the paragraph under the heading line holding position at, or [] when
-    that line is no heading."""
-    start = body.rfind("\n", 0, at) + 1
-    end = body.find("\n", at)
-    end = len(body) if end < 0 else end
-    if not body[start:end].lstrip().startswith("#"):
-        return []
-    rest = body[end:]
-    para = re.match(r"\s*\n((?:[ \t]*[^#\s][^\n]*(?:\n|$))+)", rest)
-    if not para:
-        return []
-    first = end + para.start(1)
-    return [(s, e) for s, e in sentences(body) if first <= s < end + para.end(1)]
+def is_sign_off_record(line):
+    """Whether line is a record line whose date is a real date."""
+    m = SIGN_OFF_RECORD.fullmatch(line)
+    if not m:
+        return False
+    try:
+        datetime.strptime(m.group(1), "%Y-%m-%d")
+    except ValueError:
+        return False
+    return True
 
 
 def waits_on_sign_off(body):
-    if SIGN_OFF_WAITS.search(body):
-        return True
-    spans = None
     for m in SIGN_OFF_MENTION.finditer(body):
-        spans = spans if spans is not None else sentences(body)
-        judged = [(s, e) for s, e in spans if s <= m.start() < e] + under_heading(body, m.start())
-        if not any(SIGN_OFF_GIVEN.search(body[s:e]) and not SIGN_OFF_NEGATED.search(body[s:e]) for s, e in judged):
+        start = body.rfind("\n", 0, m.start()) + 1
+        end = body.find("\n", m.end())
+        line = body[start:] if end < 0 else body[start:end]
+        if "\n" in m.group(0) or not is_sign_off_record(line):
             return True
     return False
 
@@ -465,7 +427,7 @@ def bucket(pr, where=HERE, own=False):
     if unread:
         return ASK, unread, False
     if waits_on_sign_off(pr.get("body") or ""):
-        return ASK, "its description says it waits on Dan's sign off", True
+        return ASK, "its description mentions Dan's sign off and has no line recording it as given", True
     if pr.get("reviewDecision") == "CHANGES_REQUESTED":
         return ASK, "a reviewer asked for changes", True
     if pr.get("reviewDecision") == "REVIEW_REQUIRED":

@@ -5009,9 +5009,11 @@ lists. How it works is in README, "Pull requests a session left open". The decis
   readings stay on the ask side because they are not plainly ready. No check reported at all is
   not every check green, since a repository whose checks stopped reads the same. A conflict GitHub
   has not worked out is read once more and, still unanswered, is not read as none. And a
-  description that says the pull request waits on Dan's sign off is taken at its word: that is
-  the author saying it is not ready, not the helper judging its changes, and 26 of the 51 real
-  ones say so. Measured on this repository on 2026-12-08 under this rule: 51 old, 7 merge, 44 ask
+  description that mentions Dan's sign off holds the pull request for him: that is the author
+  saying it is not ready, not the helper judging its changes, and 26 of the 51 real ones say so.
+  Prose cannot be read reliably as a sign off given rather than one still to come, so only a line
+  of its own that records it, `Dan's sign off: given on 2026-12-09`, clears a mention, and only
+  its own (#4718). Measured on this repository on 2026-12-08 under this rule: 51 old, 7 merge, 44 ask
   (26 sign off in the description, 9 a check that did not pass, 8 a conflict, 1 draft), 0 to ask
   about closing. The merge itself is `check <n> && merge-when-ready.sh <n>`, so a pull request
   that is no longer ready when it is read again is not merged, and the watcher hands the merge to
