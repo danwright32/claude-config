@@ -5098,8 +5098,9 @@ and its run time is the Mac's. `pr-review-push-gate.sh` waits by design (150 sec
 wait of 100 inside it), so the same load takes it past its limit the same way.
 
 - **Out of time is still a refusal, now with a reason.** Each gate keeps three numbers counted from
-  its own start: what its waits may use (40 and 120 seconds), a stop (45 and 130), and the
-  registered limit (60 and 150), which a suite row reads out of `settings.hooks.json` and holds
+  its own start, set in each gate as `GB_BUDGET=40` and `GB_BUDGET=120` for what its waits may use,
+  `GB_STOP=45` and `GB_STOP=130` for the stop, and `GB_LIMIT=60` and `GB_LIMIT=150` for the
+  registered limit, which a suite row reads out of `settings.hooks.json` and holds
   the gate's number to. At the stop the gate refuses in its own words: the step it was in, how
   long it had run, and what to do next. Neither gate lets the call through. Whether a gate that
   ran out of time should pass with a note is the issue's first open question and Dan's decision,
@@ -5132,7 +5133,7 @@ wait of 100 inside it), so the same load takes it past its limit the same way.
   `mt_push_gate_scope` and passes only `SKIP_PR_REVIEW=1` set in front of the push, with the
   notice to Dan. The first build passed any payload that held those words anywhere, in silence.
 - **A run that had already refused is not refused twice.** The review before PR gate writes a
-  ledger line after it prints a refusal, bounded at 5 seconds. A stop that came during that write
+  ledger line after it prints a refusal, under a bound of its own. A stop that came during that write
   printed the run's refusal and then a second one saying nothing was judged, and wrote a second
   line. The run now marks a refusal as made (`gb_refused`) between printing it and the ledger
   write, and a stop after the mark passes on what the run printed and exits 2. The write the
