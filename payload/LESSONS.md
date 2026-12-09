@@ -4783,6 +4783,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A job killed by its own time limit reports as cancelled, so an alert gated on not cancelled silences timeouts; tell the two apart another way.
 ## State and identity
 
+- **L900. Give each app that writes to an external system its own service login, since a shared one makes that system's audit trail name the wrong writer.**
+  (automations-stopgap#19, 2026-12-09)
+  NO CHECK: which login an app uses is set outside the repo, so no scan of one repo sees two apps sharing it
+
 - **L893. When deriving an ASCII identifier (an email, alias, username or slug) from a person's
   name, fold accents in every part of the name before stripping, because a strip-only rule
   silently drops letters and a part left unnormalized keeps characters the identifier cannot
