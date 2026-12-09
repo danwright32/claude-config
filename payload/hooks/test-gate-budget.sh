@@ -226,7 +226,8 @@ check "a time for waits already gone leaves 0, never less" "left=0 " "$out"
 
 # 8. A gate killed outright cannot end its run, so its timer does. The timer looks for its gate as
 #    it waits, and once the gate has gone it ends the run as the stop would, and then itself. What
-#    the run started under nohup goes on, as at the stop. The stop is 1000 seconds off, so nothing
+#    the run started under nohup goes on, as at the stop. The stop is set 1000 seconds off
+#    (not measured), so nothing
 #    here ends by the clock, and the suite waits on each process going, never on a length of time.
 fresh 9
 D_MODE=held D_STOP=1000 D_LIMIT=1200 D_BUDGET=900 bash "$WORK/drive.sh" > "$W/out" 2>&1 &
@@ -235,7 +236,7 @@ hang_wait '[ -s "$W/child.pid" ] && [ -s "$W/kept.pid" ]' || bad "the stand in's
 child="$(pid_of child)"; kept="$(pid_of kept)"
 # The run's shell leads the group its held step is in.
 run_shell="$(ps -o pgid= -p "${child:-0}" 2>/dev/null | tr -d ' ')"
-timer="$(pgrep -P "$gate" -f 'USR1' 2>/dev/null | head -1)"
+timer="$(pgrep -P "$gate" -f 'USR1' 2>/dev/null)"; timer="${timer%%$'\n'*}"
 kill -KILL "$gate" 2>/dev/null
 wait "$gate" 2>/dev/null
 left=""

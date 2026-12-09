@@ -5100,7 +5100,7 @@ finish clean. Anything found is refused as before.
 - **The ceiling is ten minutes, and one limit rule was lifted for it.** Both are Dan's answers of
   2026-12-09 to the issue's open questions: 10 minutes over 5, and #3662's rule that no budget or
   limit of the scanners gate is raised is lifted for this wait.
-- **Each gate's numbers, in seconds, with the margins it had before.** `pr-review-push-gate.sh`:
+- **Each gate's numbers, in seconds, with the margins it had before (settings, not measured).** `pr-review-push-gate.sh`:
   the wait 600 (was 100), the time for waits 620, the stop 630, the registered limit 650 (was 150).
   `scanners-before-push.sh`: the budget 600 (was 140), the hard stop 620, the registered limit 640
   (was 180). The stop stays 20 seconds inside the limit in both, for the time before the gate's
@@ -5123,7 +5123,7 @@ finish clean. Anything found is refused as before.
   has no screen. What a person sees while a gate waits is therefore the registration's status
   message, which names the ten minutes. No count of the time gone is shown: the one route a hook
   has for it, its standard error, is the route that ends up in front of the refusal.
-- **A gate killed outright does not leave its run going.** Each gate's stop timer slept to the stop
+- **A gate killed outright does not leave its run going (the numbers are settings, not measured).** Each gate's stop timer slept to the stop
   before it looked for its gate, so a gate killed with a signal it cannot act on left its run to
   poll on to the end of its waits, in the scanners gate holding this Mac's turn at the scan for up
   to 600 seconds. Now the timer looks for its gate four times a second, and once the gate has gone
@@ -5132,7 +5132,7 @@ finish clean. Anything found is refused as before.
   gate it is the run's group killed, and a scanner in a session of its own goes on. One gap is
   left: scanners such a gate had started without a key are stopped by the gate at its stop, and
   are not stopped by the timer.
-- **What the longer wait costs.** A foreground push blocks for longer. A scanner that fails beside
+- **What the longer wait costs (the limits are settings, not measured).** A foreground push blocks for longer. A scanner that fails beside
   one still running is said when the slow one finishes or the budget ends, which was 140 seconds at
   most and is now ten minutes at most. Ending the wait early on a failure was left out: which exit
   codes are failures is decided in the read back, after lock refusals are retried.

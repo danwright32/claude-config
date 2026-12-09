@@ -336,7 +336,8 @@ check "carrying them" "deleteEvent still swallows" "$out"
 check_eq "#4359 at once: a finished review's findings are refused with no wait" "3" "$(sleeps)"
 check_not "#4359 and in a finding's words, with nothing about time" "Out of time" "$out"
 
-# 4b2. the longest a push waits is 10 minutes when nothing sets it (claude-config#4359), counted
+# 4b2. the longest a push waits is 10 minutes when nothing sets it (claude-config#4359; a setting,
+#      not measured), counted
 #      on the injected clock: the review is held on a file, the sleep between two looks moves the
 #      clock a minute, and the push is refused once ten have gone, as out of time. The review it
 #      was waiting for goes on, and the next push reads its answer.
@@ -560,7 +561,8 @@ case "$B_LIMIT:$B_STOP:$B_BUDGET" in
   *) [ "$B_BUDGET" -lt "$B_STOP" ] && [ "$B_STOP" -lt "$B_LIMIT" ] && ok \
        || bad "#4715 the time for waits ($B_BUDGET) ends before the stop ($B_STOP), and the stop before the registered limit ($B_LIMIT)" ;;
 esac
-# The ten minutes a push waits (claude-config#4359) fit inside the time the gate gives its waits,
+# The ten minutes a push waits (claude-config#4359; settings, not measured) fit inside the time
+# the gate gives its waits,
 # and the stop leaves the 20 seconds before the registered limit that the gate's header gives the
 # time before its own clock starts, so Claude Code never ends the gate in the middle of a wait.
 B_WAIT="$(sed -n 's/^WAIT="\${PR_REVIEW_PUSH_WAIT_SECONDS:-\([0-9][0-9]*\)}"$/\1/p' "$PUSH_GATE")"

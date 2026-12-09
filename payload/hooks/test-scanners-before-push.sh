@@ -234,7 +234,8 @@ checkout_parts(){
     else
       check "#3357 the hard stop sits above the budget and at least 15 seconds below the declared timeout" "budget=${_default:-unread} stop=${_cap:-unread} timeout=${_declared:-unread}"
     fi
-    # The budget is the ten minutes a push waits for its scanners (claude-config#4359), and the
+    # The budget is the ten minutes a push waits for its scanners (claude-config#4359; settings,
+    # not measured), and the
     # hard stop still leaves the 20 seconds before the declared timeout that the gate's own
     # comment gives the time before its clock starts.
     [ "$_default" = 600 ] && check "#4359 the default budget is the ten minutes a push waits for its scanners" ok \
@@ -1520,7 +1521,7 @@ held_gone latec && held_gone sibc && check "#3541 and both held scanners end onc
 #     held on a file and says, in a file of its own, once it is holding. The gate runs behind this
 #     suite, and the suite lets the scanner go only once it holds and the gate has not answered.
 #     Nothing waits a length of time (L290): the call's own deadline of 120 seconds is a setting
-#     only a hang reaches, since the held scanner lets go by itself at 60.
+#     only a hang reaches, since the held scanner lets go by itself at 60 (both not measured).
 R4359="$(mkrepo waitspass)"; HOLD4359="$TMPROOT/hold-4359"; : > "$HOLD4359"
 add_scanner "$R4359" alpha 0; add_held_scanner "$R4359" kappa "$HOLD4359" 0 alpha; commit_all "$R4359"
 READY4359="$(budget_ready "$R4359")"
@@ -1541,7 +1542,7 @@ note_held kappa; rm -f "$HOLD4359"
 wait "$_bg4359" 2>/dev/null
 [ "$(cat "$TMPROOT/4359.rc" 2>/dev/null)" = 0 ] \
   && check "#4359 and goes through once they finish clean, with no second push" ok \
-  || check "#4359 and goes through once they finish clean, with no second push" "exit=$(cat "$TMPROOT/4359.rc" 2>/dev/null) out=$(cat "$TMPROOT/4359.out" "$TMPROOT/4359.err" 2>/dev/null | head -c 1200)"
+  || check "#4359 and goes through once they finish clean, with no second push" "exit=$(cat "$TMPROOT/4359.rc" 2>/dev/null) out=$(_o4359="$(cat "$TMPROOT/4359.out" "$TMPROOT/4359.err" 2>/dev/null)"; printf '%s' "${_o4359:0:1200}")"
 grep -q 'whole tree scan(s) passed before this push' "$TMPROOT/4359.out" 2>/dev/null \
   && check "#4359 saying what it scanned" ok \
   || check "#4359 saying what it scanned" "out=$(head -c 600 "$TMPROOT/4359.out" 2>/dev/null)"
@@ -3088,7 +3089,8 @@ if hang_wait '[ -e "$READYTK" ]'; then
   done
   [ -n "$_gk_run" ] && _gk_gate="$(ps -o ppid= -p "$_gk_run" 2>/dev/null | tr -d ' ')"
 fi
-case "$_gk_gate" in ''|*[!0-9]*|0|1) _gk_gate="" ;; esac
+# Pid 1 is launchd, which a gate whose parent has gone is handed to, so it is never the gate.
+if _wn_got="$(whole_above_zero "$_gk_gate")" && [ "$_wn_got" != 1 ]; then _gk_gate="$_wn_got"; else _gk_gate=""; fi
 if [ -n "$_gk_run" ] && [ -n "$_gk_gate" ] && kill -0 "$_gk_run" 2>/dev/null; then
   kill -KILL "$_gk_gate" 2>/dev/null
   if hang_wait '! kill -0 "$_gk_run" 2>/dev/null' && [ -e "$READYTK" ] && [ -e "$HOLDTK" ]; then
