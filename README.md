@@ -5379,8 +5379,9 @@ every Bash call pays and which stays bounded only by Claude Code's limit (the si
 refusal and its ledger line, and for the process to start on a busy Mac. Measured on 2026-12-08
 at a load average of 12 to 14, nine runs each way, taken in turn, twice: an opening that passes
 took a median of 0.34 s before the change and 0.35 s after. A stop under real load was not
-reproduced: rows B1 to B5 of `test-review-before-pr-gate.sh` bring it on with a step held open
-and a file whose presence is the stop, so no row there waits on the clock, and where the 100
+reproduced: rows B1 and B5 of `test-review-before-pr-gate.sh` bring it on with a step held open
+and a file whose presence is the stop (B2 to B4 hold the budget setting, the registered limit and
+the missing library), so no row there waits on the clock, and where the 100
 seconds went on 2026-12-08 is not measured. The stop by the clock itself is held by
 `test-gate-budget.sh`, which drives the library with a stand in for a gate: once with the shell's
 clock set past the stop before the run starts, and once across two real seconds, the one case
