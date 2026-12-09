@@ -6,8 +6,9 @@
 # whenever the jobs could not be read, saying so.
 #
 # Driven against a fake gh that serves made up answers of the runs and jobs APIs, at a set time.
-# Every figure is made up. With the 12800 measured seconds most cases deal, the floor is 9 parts,
-# another run's part is taken to last about 296 s, and k parts end about 12800 / (k x 1.57) s after
+# Every figure is made up, not measured. With the 12800 dealt seconds most cases deal, the floor is 9
+# parts, another run's part is taken to last about 296 s when runners come back soon and about 608 s
+# when they come back late, and k parts end about 12800 / (k x 1.57) s after
 # they start: 510 s for 16, 582 for 14, 679 for 12, 815 for 10 and 906 for 9.
 set -uo pipefail
 
@@ -48,9 +49,10 @@ got_settings="$(setting RUNNERS_TOTAL)/$(setting RUNNERS_PART_LIMIT)/$(setting R
   || check "#4523 the tool holds its settings: 20 runners, a part limit of 1080 s, 28 s of steps, and the rates 1.38, 1.57 and 2.99" "read $got_settings from $TOOL"
 comment_above(){ awk -v k="$1" '/^#/ { c = c $0 "\n"; next } index($0, k "=") == 1 { print c; exit } !/^[A-Z_]+=/ { c = "" }' "$TOOL"; }
 miss=""
-for k in RUNNERS_TOTAL RUNNERS_PART_LIMIT; do comment_above "$k" | grep -q 'not a measurement' || miss="$miss $k;"; done
+for k in RUNNERS_TOTAL RUNNERS_PART_LIMIT; do c="$(comment_above "$k")"; case "$c" in *'not a measurement'*) ;; *) miss="$miss $k;" ;; esac; done
 for k in RUNNERS_STEP_SECONDS RUNNERS_RATE_LEAST RUNNERS_RATE_MIDDLE RUNNERS_RATE_QUICKEST; do
-  comment_above "$k" | grep -q 'README "CI runs the suites as several jobs"' || miss="$miss $k names no README section;"
+  c="$(comment_above "$k")"
+  case "$c" in *'README "CI runs the suites as several jobs"'*) ;; *) miss="$miss $k names no README section;" ;; esac
 done
 [ -z "$miss" ] && check "#4523 the settings say they are not measurements, and the measured figures say where they were measured" ok \
   || check "#4523 the settings say they are not measurements, and the measured figures say where they were measured" "${miss# }"
@@ -122,23 +124,24 @@ answers "#4523 with no other run going, a run deals up to its cap, and says the 
 
 # BELOW THE FLOOR. Another run's 16 parts have just started, leaving 4 runners. Nine parts would
 # still queue five of them and each would carry far more; sixteen wait for the same runners and end
-# sooner (about 805 s, against about 1,514 for nine when runners come back late), so the cap is dealt.
+# sooner (about 805 s, against about 1,514 for nine when runners come back late), so the cap is dealt. Made up, not measured.
 runs busy in_progress 400:pull_request:feat/other; runs busy queued
 jobs_of busy 400 16 0 0 0 deal:completed
 answers "#4523 with fewer runners free than the floor, a run deals its cap: fewer parts would still wait, and end later" 16 "Free runners: 16 job(s) of 1 other run(s) were running or queued (16 of them part jobs), leaving 4 of the 20 runners. Its cap of 16 parts should wait about 296s for runners and end about 805s from now, and no fewer parts, down to the floor, should end sooner if other runs' jobs give their runners back late (the floor at this run's 12800 measured seconds is 9 part(s), the fewest that keep a part within 1080s), so this run deals into at most its cap of 16 parts.$SHARED" busy
 
 # BETWEEN THE FLOOR AND THE CAP. Six parts just started leave 14 runners: 14 parts end in about 582 s,
-# where 16 wait about 296 s for two runners and end about 805 s.
+# where 16 wait about 296 s for two runners and end about 805 s. Made up, not measured.
 runs some in_progress 400:pull_request:feat/other; runs some queued
 jobs_of some 400 6 0 10 0 deal:completed
 answers "#4523 another run's 6 part jobs that just started leave 14 runners, and 14 parts end sooner than 16 that wait" 14 "Free runners: 6 job(s) of 1 other run(s) were running or queued (6 of them part jobs), leaving 14 of the 20 runners. 14 parts should end about 582s from now even if other runs' jobs give their runners back late (waiting about 0s), and its cap of 16 parts about 805s if they give them back soon (waiting about 296s for runners), so this run deals into at most 14 parts (the floor at this run's 12800 measured seconds is 9 part(s)*" some
-# The same six parts nearly done: two runners come back in about 16 s, so 16 parts end sooner.
+# The same six parts nearly done: two runners come back in about 16 s, so 16 parts end sooner (made
+# up, not measured).
 runs some-late in_progress 400:pull_request:feat/other; runs some-late queued
 jobs_of some-late 400 6 0 10 280
 answers "#4523 the same six parts nearly done give their runners back soon, so the cap ends sooner and is dealt" 16 "*Its cap of 16 parts should wait about 16s for runners and end about 525s from now*" some-late
 
 # THE FLOOR comes from what the run dealt: 12 runners free, 12 parts beat 16 at 12800 seconds, but at
-# 20000 seconds the floor is 14 parts and 16 end sooner than 14.
+# 20000 seconds the floor is 14 parts and 16 end sooner than 14. Made up, not measured.
 runs twelve in_progress 400:pull_request:feat/other; runs twelve queued
 jobs_of twelve 400 8 0 0 0
 answers "#4523 at 12800 measured seconds, 8 busy runners and a floor of 9, a run deals 12 parts" 12 "*12 parts should end about 679s from now*" twelve

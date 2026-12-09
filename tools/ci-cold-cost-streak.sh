@@ -53,12 +53,14 @@
 #
 #   STREAK_RECORD=<file> bash tools/ci-cold-cost-streak.sh settle <the walk's stdout, in a file> <the walk's exit status>
 #
-# which prints the walk's four lines again with one change: where the second answer is unmeasured
+# which prints the walk's six lines again with two changes: where the second answer is unmeasured
 # it counts the pushes to main in a row that had no green or red second answer, from the count the
 # push before left in STREAK_RECORD, and at DRIFT_UNANSWERED of them the second answer is red,
 # saying the count, what this push found and what to read. A green or red answer puts the count
 # back to nothing. A walk that exited non zero, was stopped by its clock or left no answer is
-# unmeasured for both questions and is counted. The first question is never counted.
+# unmeasured for all three questions, and only the second is counted toward red. The first question
+# is never counted. An unmeasured runner wait, the third, says how many pushes in a row it has been
+# unmeasured, kept in the same record, and never turns main red.
 #
 # Output: six lines on stdout for GITHUB_OUTPUT, cold-streak=<answer> and cold-streak-why=<one
 # line naming the commits and runs it read>, then cold-drift=<answer> and cold-drift-why=<the
@@ -180,8 +182,8 @@ neither(){ # neither <why>: main's history could not be read, so no question has
 # settle <the walk's answers> <the walk's exit status>: count the pushes on which the second check
 # gave no green or red answer, and at DRIFT_UNANSWERED of them in a row answer red in its place.
 # The walk's own answers pass through as they were given. A walk that exited non zero, was stopped
-# by its clock, or left no answer is unmeasured for both questions, in words of its own, and is
-# counted like any other unanswered push. It asks GitHub nothing, so nothing it does can be stopped
+# by its clock, or left no answer is unmeasured for all three questions, in words of its own, and the
+# second is counted like any other unanswered push. It asks GitHub nothing, so nothing it does can be stopped
 # by the clock that stops the walk.
 settle(){
   local walk="$1" rc="$2" record="${STREAK_RECORD:-}" gone="" kept="" before=0 now=0 n="" started=""
@@ -201,11 +203,20 @@ settle(){
     drift=unmeasured; drift_why="$gone, so they were not read. $READ_LOG"
     rwait=unmeasured; rwait_why="$gone, so they were not read. $READ_LOG"
   fi
-  # The runner wait is never counted, so a walk that left only it unanswered leaves the others as given.
+  # A walk that left only the runner wait unanswered leaves the others as given. An unmeasured runner
+  # wait turns nothing red, so a reader of its record that broke would only ever warn; the warning
+  # therefore says how many pushes in a row it has gone unmeasured.
   case "$rwait" in green|slow|unmeasured) ;; *) rwait=unmeasured; rwait_why="the walk over main's recent runs exited 0 and left no runner wait answer this tool can read, so it was not read. $READ_LOG" ;; esac
+  local wn="" wbefore=0 wnow=0
   if [ -n "$record" ] && [ -e "$record" ]; then
     [ ! -f "$record" ] || n="$(sed -n 's/^unanswered-in-a-row=//p' "$record" 2> /dev/null | sed -n 1p)"
     if [[ "$n" =~ ^[0-9]{1,6}$ ]]; then before=$((10#$n)); kept=yes; else kept=unreadable; fi
+    [ ! -f "$record" ] || wn="$(sed -n 's/^wait-unmeasured-in-a-row=//p' "$record" 2> /dev/null | sed -n 1p)"
+    [[ "$wn" =~ ^[0-9]{1,6}$ ]] && wbefore=$((10#$wn))
+  fi
+  if [ "$rwait" = unmeasured ]; then
+    wnow=$((wbefore + 1))
+    rwait_why="$rwait_why That is $wnow push(es) to main in a row with no green or slow runner wait answer."
   fi
   if [ "$drift" = unmeasured ]; then
     now=$((before + 1))
@@ -217,7 +228,7 @@ settle(){
   # The count is kept before the answer is worded, so an answer can say when it was not kept.
   if [ -z "$record" ]; then
     [ "$now" -eq 0 ] || started="$started This count could not be kept for the next push (the workflow named no record to keep it in), so the next push starts it again."
-  elif [ -d "$record" ] || ! { printf 'unanswered-in-a-row=%s\nanswer=%s\n' "$now" "$drift" > "$record.new" && mv -f "$record.new" "$record"; } 2> /dev/null; then
+  elif [ -d "$record" ] || ! { printf 'unanswered-in-a-row=%s\nanswer=%s\nwait-unmeasured-in-a-row=%s\n' "$now" "$drift" "$wnow" > "$record.new" && mv -f "$record.new" "$record"; } 2> /dev/null; then
     echo "The count of unanswered pushes ($now) could not be written to $record." >&2
     [ "$now" -eq 0 ] || started="$started This count could not be kept for the next push ($record could not be written), so the next push starts it again."
   fi
@@ -273,7 +284,8 @@ cold_share(){
 }
 
 # The streak reads the newest LOOKBACK commits and stops at its answer; the walk goes on, as far as
-# DRIFT_LOOKBACK, until the second question has its runs. read_n and skipped are the streak's own.
+# the larger of DRIFT_LOOKBACK and WAIT_LOOKBACK, until the second and third questions have their runs (wait_open says the third
+# still needs more). read_n and skipped are the streak's own.
 read_n=0; skipped=0; seen=""; trees=" "; idx=0
 n_ran_out=0; n_untouched=0; n_other=0
 shares=""; share_n=0; share_names=""; bare=0; bare_names=""; unread=0

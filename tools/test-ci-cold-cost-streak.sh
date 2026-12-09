@@ -406,7 +406,7 @@ grep -qF "sed -n 's/^SUITE-PART-UNMEASURED //p'" "$RUNNER" \
 
 # THE RUNNER WAIT (#4523). Each full run keeps its slowest job's wait for a runner (the runner-wait
 # artifact, from the fan in), and over main's newest nine trees that kept one the middle wait is
-# held to 60 seconds. Every figure below is made up for the case it serves.
+# held to 60 seconds, a setting, not measured. Every figure below is made up for the case it serves.
 WAIT_RUNS="$(sed -n 's/^WAIT_RUNS=\([0-9][0-9]*\)$/\1/p' "$TOOL")"
 WAIT_LIMIT="$(sed -n 's/^WAIT_LIMIT=\([0-9][0-9]*\)$/\1/p' "$TOOL")"
 [ "$WAIT_RUNS/$WAIT_LIMIT" = "9/60" ] \
@@ -491,7 +491,7 @@ UNANSWERED="$(sed -n 's/^DRIFT_UNANSWERED=\([0-9][0-9]*\)$/\1/p' "$TOOL")"
 # Prints the walk's exit status.
 walk_kept(){ FAKE="$TMPROOT/$1" STREAK_GH="$TMPROOT/bin/gh" STREAK_REPO=owner/repo RUNNER_TEMP="$TMPROOT" bash "$TOOL" > "$2" 2> "$TMPROOT/$1.err"; echo $?; }
 # settled <walk file> <the walk's exit status> <record>: one push, settled against what the push
-# before kept in <record>, which it then replaces. The four lines, then "exit <code>".
+# before kept in <record>, which it then replaces. The six lines, then "exit <code>".
 settled(){
   local out rc
   out="$(STREAK_RECORD="$3" bash "$TOOL" settle "$1" "$2" 2> "$TMPROOT/settle.err")"; rc=$?
@@ -710,6 +710,19 @@ case "$got" in
   "runner-wait=unmeasured"$'\n'"runner-wait-why=the walk over main's recent runs exited 0 and left no runner wait answer this tool can read"*$'\n'"exit 0") check "#4523 a walk that left no runner wait answer is unmeasured for it, saying so" ok ;;
   *) check "#4523 a walk that left no runner wait answer is unmeasured for it, saying so" "answered: $(tr '\n' '|' <<< "$got" | cut -c1-500)" ;;
 esac
+# An unmeasured runner wait turns nothing red, so its warning says how many pushes in a row it has
+# been unmeasured, and an answer puts the count back to nothing.
+rm -f "$TMPROOT/kept-wait-run.txt"
+settled "$TMPROOT/walk-no-wait.out" 0 "$TMPROOT/kept-wait-run.txt" > /dev/null
+got="$(settled "$TMPROOT/walk-no-wait.out" 0 "$TMPROOT/kept-wait-run.txt" | wait_of)"
+bad=""
+case "$got" in *"runner-wait-why="*"That is 2 push(es) to main in a row with no green or slow runner wait answer"*) ;; *) bad="$bad the second unmeasured push said: $(tr '\n' '|' <<< "$got" | cut -c1-400);" ;; esac
+settled "$WWAIT" "$WWAIT_RC" "$TMPROOT/kept-wait-run.txt" > /dev/null
+[ "$(sed -n 's/^wait-unmeasured-in-a-row=//p' "$TMPROOT/kept-wait-run.txt" 2> /dev/null)" = 0 ] \
+  || bad="$bad an answered runner wait left the record holding: $(tr '\n' '|' < "$TMPROOT/kept-wait-run.txt" 2>&1);"
+[ -z "$bad" ] \
+  && check "#4523 an unmeasured runner wait says how many pushes in a row it has been unmeasured, and an answer resets the count" ok \
+  || check "#4523 an unmeasured runner wait says how many pushes in a row it has been unmeasured, and an answer resets the count" "${bad# }"
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

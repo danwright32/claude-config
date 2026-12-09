@@ -11299,8 +11299,9 @@ parts would wait too, and each would run longer.
 
 The floor is worked out on each run from what that run dealt: the fewest parts that keep the slowest
 part within 1,080 seconds, the 18 minutes #4355 holds a part to, at the least rate below:
-its dealt seconds divided by 1,052 (1,080 less the 28 seconds of steps) times 1.38, rounded up. At
-the 12,755 seconds a run dealt on 2026-12-09 that is 9 parts. 20 and 1,080 are settings in the tool,
+its dealt seconds divided by the product of 1,052 (1,080 less the 28 seconds of steps) and 1.38,
+that is by 1,451.76, rounded up. At the 12,755 seconds a run dealt on 2026-12-09 that is 8.79,
+so 9 parts. 20 and 1,080 are settings in the tool,
 not measurements: 20 is the number of jobs
 GitHub's documentation gives a Free account, which is not verified (below). The runners are shared
 by every repository of the account and the read sees only this one, so the runners it finds free are
@@ -11325,7 +11326,7 @@ its `created_at` in GitHub's jobs API, as the `runner-wait` artifact, kept the s
 green record is. On a push to main the walk over main's last runs (`tools/ci-cold-cost-streak.sh`,
 which reads each run's cold cost reading the same way) reads it back from the run that proved each
 of main's newest trees. When the middle wait of the newest nine that kept one is over 60 seconds
-(`WAIT_LIMIT`, a setting: the limit #4355 set) the fan in warns, on the run and on its summary page,
+(`WAIT_LIMIT`, a setting, not measured: the limit #4355 set) the fan in warns, on the run and on its summary page,
 and never turns main red, since the wait is set by other runs on the account's shared runners, which
 no commit can fix. The answer is unmeasured, also a warning, while fewer than nine kept one.
 

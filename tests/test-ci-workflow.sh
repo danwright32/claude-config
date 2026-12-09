@@ -1136,7 +1136,8 @@ else
       fail) printf '#!/usr/bin/env bash\necho "$RUNNERS_DEALT_SECONDS" > runners-ran\necho "went wrong" >&2\nexit 3\n' > "$DS/tools/ci-free-runners.sh" ;;
       *) printf '#!/usr/bin/env bash\necho "$RUNNERS_DEALT_SECONDS" > runners-ran\nprintf "max-parts=%%s\\nrunners-said=Free runners: a stand in said %%s.\\n" %s %s\n' "$3" "$3" > "$DS/tools/ci-free-runners.sh" ;;
     esac
-    # Deals min(n, cap) parts of one 5 second suite each, or n whatever the cap with stubborn.
+    # Deals min(n, cap) parts of one made up 5 second suite each (not measured), or n whatever the cap
+    # with stubborn.
     printf '#!/usr/bin/env bash\nprintf "%%s " "$HOOK_TESTS_DEAL_MAX_PARTS" >> cap-seen\nn=%s\n[ "%s" = stubborn ] || [ "$n" -le "$HOOK_TESTS_DEAL_MAX_PARTS" ] || n="$HOOK_TESTS_DEAL_MAX_PARTS"\ni=0; while [ "$i" -lt "$n" ]; do i=$((i + 1)); printf "%%s\\tt/test-%%s.sh\\t5\\tmeasured\\n" "$i" "$i"; done\necho "run-all-tests: dealt $n suite(s) into $n part(s), as a stand in" >&2\n' "$1" "${4:-}" > "$DS/payload/hooks/run-all-tests.sh"
     : > "$DS/out"; : > "$DS/summary"
     (cd "$DS" && PATH="$DS/bin:$PATH" GITHUB_OUTPUT="$DS/out" GITHUB_STEP_SUMMARY="$DS/summary" RUNNER_TEMP="$DS/tmp" HOOK_TESTS_DEAL=auto \
