@@ -14,6 +14,7 @@ import {
   SWEEP_EVERY_MS,
   changedLines,
   isDocs,
+  issueSubject,
   passKey,
   readPass,
   uncovered,
@@ -652,6 +653,73 @@ test('every refusal of the exempt tool is logged under one kind, a path in no ch
   expect(r.deny).toContain('is in no git checkout')
   await tool($, EXEMPT, { ...SMALL, reason: 'urgent patch' })
   expect(w.events().map(l => l.kind).filter(k => String(k).endsWith('-refused'))).toEqual(['exempt-refused', 'exempt-refused'])
+})
+
+// A worktree's folder before the worktree is made: inside the main checkout, and not on disk.
+const UNMADE = `${APP}/.claude/worktrees/5835-alert`
+const NOT_THERE = `${UNMADE} is not on disk yet, so the guard cannot tell which checkout and branch this job is built in.`
+
+test('a claim and an exemption refuse a path that is not on disk, with nothing kept for the checkout above it, and a cover still takes one', KIT, async ($, on) => {
+  const w = await app($, on)
+  w.tctl.gone = [UNMADE]
+  await answered($, w, 'o1')
+  w.logs.length = 0
+  const claim = await tool($, CLAIM, { offer: 'o1', path: UNMADE })
+  expect(claim.deny).toBe(`${NOT_THERE} Nothing was claimed. Make the worktree, then send the claim again with its folder as the path.`)
+  const exempt = await tool($, EXEMPT, { ...SMALL, path: UNMADE })
+  expect(exempt.deny).toBe(`${NOT_THERE} Nothing was recorded. Make the worktree, then send the exemption again with its folder as the path.`)
+  expect(passesKept(w)).toEqual([])
+  expect(w.logs).toEqual([])
+  expect(w.decisions().filter(l => l.kind === 'claimed' || l.kind === 'exempt')).toEqual([])
+  expect(w.events().filter(l => String(l.kind).endsWith('-refused')).map(l => [l.kind, l.why])).toEqual([
+    ['claim-refused', 'path-not-there'],
+    ['exempt-refused', 'path-not-there'],
+  ])
+  const cover = await tool($, COVER, { offer: 'o1', issues: [21], path: UNMADE })
+  expect(cover.deny).toBeUndefined()
+  expect(passesKept(w).map(p => p.subject)).toEqual([issueSubject(APP, 21)])
+})
+
+test("R13: a disk that cannot say whether a claim's path is there is the guard's own failure, never a path that is not there, and nothing is claimed", KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  w.tctl.existsFails = [FILE]
+  const r = await tool($, CLAIM, { offer: 'o1', path: FILE })
+  expect(r.deny).toContain(`${FAILED}look whether the path of this claim is on disk`)
+  expect(r.deny).not.toContain('is not on disk yet')
+  expect(passesKept(w)).toEqual([])
+  expect(w.events().filter(l => l.kind === 'claim-refused')).toEqual([])
+  expect(w.errors()).toHaveLength(1)
+  w.tctl.existsFails = []
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toBeUndefined()
+})
+
+test('a claim written over a live claim under another offer says so in its answer, and one over the same offer or over an exemption does not', KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, EXEMPT, SMALL)
+  await answered($, w, 'o1')
+  expect(said(await tool($, CLAIM, { offer: 'o1', path: FILE }))).not.toContain('It replaces')
+  expect(said(await tool($, CLAIM, { offer: 'o1', path: FILE }))).not.toContain('It replaces')
+  await answered($, w, 'o2')
+  const r = await tool($, CLAIM, { offer: 'o2', path: FILE })
+  expect(r.deny).toBeUndefined()
+  expect(said(r)).toContain('It replaces the claim under offer o1 that 12-faster-report in app was built under.')
+  expect(passesKept(w).map(p => p.offer)).toEqual(['o2'])
+})
+
+test('a claim that replaces a live claim under another offer and sets aside a pass that does not read says both, the claim it replaced first', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  await tool($, CLAIM, { offer: 'o1', path: FILE })
+  const elsewhere = await passKey(`${APP}@12-faster-report`, false, 's9')
+  w.store[elsewhere] = { ...passesKept(w)[0], kind: 'mislaid' }
+  await answered($, w, 'o2')
+  const r = await tool($, CLAIM, { offer: 'o2', path: FILE })
+  expect(r.deny).toBeUndefined()
+  expect(said(r)).toContain(
+    " It lasts until the guard sees this branch's pull request merge. It replaces the claim under offer o1 that 12-faster-report in app was built under. The guard kept 1 pass for it that did not read as one (its kind is none a pass has), and this claim replaces it: it is kept in ~/.claude-bigger-is-better/errors.jsonl.",
+  )
+  expect(w.store[elsewhere]).toBeUndefined()
 })
 
 // ---- A Claude Code older than the store's versions ----
