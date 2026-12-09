@@ -7146,6 +7146,52 @@ git -C "$LKGR" remote set-url origin "$LKB"
 out_lka="$(CLAUDE_HOME="$LKGH" SYNC_REPO="$LKGR" SYNC_LOCK="$LOCK" SYNC_NO_NOTIFY=1 SYNC_LOCK_WAIT=1 bash "$SCRIPT" sync 2>&1)"; rc_lka=$?
 check "#21 the next run after a failure is not blocked" "[ $rc_lka -eq 0 ]"
 
+section "== a lock taken a moment before its owner is written in is held, not broken (#4728) =="
+# A run takes the lock with mkdir and writes its pid into it just after, so a run meeting the lock in
+# between finds no owner. Read as a dead owner, the lock was removed and two runs worked in one clone
+# at once. A stand in mkdir holds that gap open here until the test lets it go, so the second run
+# meets it every time rather than on a busy runner now and then.
+IGH="$WORK/idgap-home"; IGR="$WORK/idgap-repo"; IGLOCK="$WORK/idgap-lock"; IGBIN="$WORK/idgap-bin"
+mkdir -p "$IGH/skills/g" "$IGR/payload" "$IGBIN"
+echo '{"hooks":{}}' > "$IGH/settings.json"; mkskill "$IGH/skills/g/SKILL.md" 'G'
+igenv(){ echo "CLAUDE_HOME=$IGH SYNC_REPO=$IGR SYNC_LOCK=$IGLOCK SYNC_NO_GIT=1 SYNC_NO_NOTIFY=1 SYNC_LOCK_WAIT=1"; }
+cat > "$IGBIN/mkdir" <<MK
+#!/usr/bin/env bash
+/bin/mkdir "\$@" || exit \$?
+if [ "\${!#}" = "$IGLOCK" ]; then
+  n=0
+  while [ ! -f "$WORK/idgap-go" ] && [ "\$n" -lt $((HANG_S * 10)) ]; do sleep 0.1; n=\$((n + 1)); done
+fi
+exit 0
+MK
+chmod +x "$IGBIN/mkdir"
+rm -rf "$IGLOCK" "$WORK/idgap-go"
+env $(igenv) PATH="$IGBIN:$PATH" bash "$SCRIPT" push > "$WORK/idgap-first.out" 2>&1 & IG_FIRST=$!
+hang_wait '[ -d "$IGLOCK" ]' || true
+check "(fixture) the first run has made the lock and not yet written its pid" "[ -d '$IGLOCK' ] && [ ! -s '$IGLOCK/pid' ]"
+out_ig="$(env $(igenv) bash "$SCRIPT" push 2>&1)"; rc_ig=$?
+check "#4728 a run meeting a lock whose owner is not yet written declines" \
+  "[ $rc_ig -ne 0 ] && grep -q 'already running' <<< \"\$out_ig\"" "$out_ig"
+check "#4728 and leaves that lock where it is, for the run that took it" "[ -d '$IGLOCK' ]"
+touch "$WORK/idgap-go"
+wait "$IG_FIRST"; rc_ig1=$?
+check "#4728 the run that took it finishes, and releases it" "[ $rc_ig1 -eq 0 ] && [ ! -d '$IGLOCK' ]" "$(cat "$WORK/idgap-first.out")"
+
+# A run that dies in that gap leaves a lock with no owner for good, so the folder's own age decides:
+# older than SYNC_LOCK_ID_MAX_AGE, it is broken as a dead owner's is.
+rm -rf "$IGLOCK" "$IGR/payload/skills"; /bin/mkdir -p "$IGLOCK"
+touch -t "$(date_minus_days_stamp 1)" "$IGLOCK"
+out_igd="$(env $(igenv) bash "$SCRIPT" push 2>&1)"; rc_igd=$?
+check "#4728 a lock that never got an owner and is older than SYNC_LOCK_ID_MAX_AGE is taken over" \
+  "[ $rc_igd -eq 0 ] && [ -f '$IGR/payload/skills/g/SKILL.md' ]" "$out_igd"
+check "#4728 and the run says it broke it, and why" "line_has \"\$out_igd\" 'recorded no process' 'SYNC_LOCK_ID_MAX_AGE'" "$out_igd"
+# A young one is waited out rather than refused: a run patient enough to outlast the setting takes it
+# over once the folder reaches that age.
+rm -rf "$IGLOCK" "$IGR/payload/skills"; /bin/mkdir -p "$IGLOCK"
+out_igy="$(env $(igenv) SYNC_LOCK_ID_MAX_AGE=1 SYNC_LOCK_WAIT=60 bash "$SCRIPT" push 2>&1)"; rc_igy=$?
+check "#4728 a young lock with no owner is taken over once it is older than SYNC_LOCK_ID_MAX_AGE" \
+  "[ $rc_igy -eq 0 ] && [ -f '$IGR/payload/skills/g/SKILL.md' ] && line_has \"\$out_igy\" 'recorded no process' 'SYNC_LOCK_ID_MAX_AGE=1s'" "$out_igy"
+
 section "== a brief outage is logged, a sustained one alerts (#22) =="
 # An unreachable remote is now correctly told apart from a two-Mac conflict (#22's parent),
 # but it still raised a desktop alert on the FIRST occurrence. A laptop changing networks

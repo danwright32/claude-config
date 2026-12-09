@@ -1927,6 +1927,13 @@ changing anything, naming the run that still holds the lock. While it waits it h
 the front in `.sync-lock.next`, so a watcher send starting in between does not take the lock ahead
 of it. Every other command keeps the shorter `SYNC_LOCK_WAIT` (90 seconds) and waits silently.
 
+A run takes the lock by making the `.sync-lock` folder and writes its process into it just after, so
+a run meeting a folder with no process in it yet waits as it would for a live holder (#4728). Read
+as a dead holder, that folder was removed under the run that had just made it, and two runs then
+worked in one clone at once. Only a run that died in that gap leaves such a folder for good, so it
+is broken once the folder is older than `SYNC_LOCK_ID_MAX_AGE` (30 seconds), well inside the 90
+a waiting run waits. A lock whose recorded process has ended is still broken at once.
+
 ## Receiving config checks what it just installed
 
 A run that lands anything under `hooks/` runs `~/.claude/hooks/run-all-tests.sh` before it reports,
@@ -18571,7 +18578,8 @@ every mutating run
 </td><td>
 
 a lock from THIS Mac whose process is alive is respected whatever its age; one from another Mac, or
-with no Mac recorded, is broken once older than an hour
+with no Mac recorded, is broken once older than an hour; one with no process recorded yet is a run
+that has just taken it, held until the folder is older than `SYNC_LOCK_ID_MAX_AGE` (30 seconds)
 
 </td></tr>
 <tr><td>

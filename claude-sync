@@ -1099,6 +1099,25 @@ lock_age_seconds(){
   printf '%s' "$((now - m))"
 }
 
+# A lock folder with no pid in it is a run between its mkdir and writing its pid, or one that died in
+# that gap. Only the second outlives SYNC_LOCK_ID_MAX_AGE: the gap is one write, so thirty seconds is
+# far past any run that is still going, and well inside the ninety a waiting run waits. Prints the
+# folder's age and succeeds once it is older than that and still has no pid; fails while it is young,
+# when its age cannot be read, or once a pid has appeared.
+lock_id_max_age(){
+  case "${SYNC_LOCK_ID_MAX_AGE:-30}" in ''|*[!0-9]*) printf '30' ;; *) printf '%s' "${SYNC_LOCK_ID_MAX_AGE:-30}" ;; esac
+}
+lock_idless_expired(){
+  local m now age
+  [ -z "$(cat "$SYNC_LOCK/pid" 2>/dev/null || true)" ] || return 1
+  m="$(file_mtime "$SYNC_LOCK")"
+  case "$m" in ''|*[!0-9]*) return 1 ;; esac
+  now="$(date +%s)"
+  age=$(( now - m ))
+  [ "$age" -gt "$(lock_id_max_age)" ] || return 1
+  printf '%s' "$age"
+}
+
 acquire_lock(){
   # `max` is SECONDS, measured against the clock. It used to be counted in turns of this loop, one
   # `sleep 1` each, which is a timer built by adding up its own sleeps: it measured iterations, and
@@ -1114,7 +1133,7 @@ acquire_lock(){
   # refuses at that named deadline in its own words (L110). And it takes the place at the front
   # while it waits: a mkdir lock has no queue, so a run that only retried would lose the free lock to
   # every watcher tick that happened to start in between, for as long as edits kept coming (L1012).
-  local broke=0 max="${SYNC_LOCK_WAIT:-90}" pid lock_host="" lock_t0 ahead owner=0 unread_pid=""
+  local broke=0 max="${SYNC_LOCK_WAIT:-90}" pid lock_host="" lock_t0 ahead owner=0 unread_pid="" lock_idless_age
   local patient="${LOCK_PATIENT:-0}" said_wait=0 last_report report_every="${SYNC_LOCK_WAIT_REPORT:-30}"
   LOCK_REFUSAL=""
   if [ "$patient" = 1 ]; then
@@ -1180,6 +1199,23 @@ acquire_lock(){
     # the full timeout for itself and then dies, which is how every self-update test in
     # the suite failed the first time this lock was added.
     [ -n "$pid" ] && [ "$pid" = "$$" ] && return 0
+    # No owner recorded: a run that has made the lock and not yet written its pid, the next step
+    # after its mkdir above. Read as a dead owner, it was removed under that run and two runs worked
+    # in one clone at once (claude-config#4728). So it is held until the folder itself is older than
+    # SYNC_LOCK_ID_MAX_AGE, which only a run that died in that gap leaves behind. The age is read
+    # again right before the removal, so a lock another waiter has just broken and made afresh is
+    # young and is left alone.
+    if [ -z "$pid" ]; then
+      if lock_idless_age="$(lock_idless_expired)"; then
+        echo "claude-sync: broke a lock in $SYNC_LOCK that recorded no process for $(wait_in_words "$lock_idless_age") (older than SYNC_LOCK_ID_MAX_AGE=$(lock_id_max_age)s), so the run that took it ended before it could write its pid." >&2
+        rm -rf "$SYNC_LOCK" 2>/dev/null || true
+        broke=$((broke+1))
+        [ "$broke" -le 5 ] && continue
+      fi
+      lock_wait_expired && { lock_give_up; return 1; }
+      sleep "$SYNC_POLL_INTERVAL"
+      continue
+    fi
     # A lock older than any plausible run is broken REGARDLESS of whether its recorded pid
     # looks alive. Liveness alone is not enough for a folder copied or restored from a
     # backup: the pid in it belongs to a process on a DIFFERENT machine, and if some
