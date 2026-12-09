@@ -874,10 +874,106 @@ check "#3669 and says the line that stands" "ANNOUNCE-LINE $NO_LINE" "$out"
 # Written is not kept: the line is read back before any issue is filed.
 # These three refusals run with a temporary folder of their own (LEFT), so what the helper leaves
 # behind on a refusal can be counted: the file holding what GitHub said must not outlive it.
+# Those counts see a file only where mktemp, called bare as the helper calls it, makes it in the
+# folder TMPDIR names. macOS's mktemp does not: it takes the per user folder that
+# confstr(_CS_DARWIN_USER_TEMP_DIR) gives, and reads TMPDIR only when that gives nothing
+# (claude-config#3992). getconf DARWIN_USER_TEMP_DIR asks confstr the same question apart from
+# mktemp, so a file in the folder it names is that, and anything else is a broken probe. confstr
+# also passes over a TMPDIR that is missing or not writable and answers /var/tmp/, so such a folder
+# is a broken probe before mktemp is asked anything.
+tmpdir_probe() { # tmpdir_probe <folder> -> HONORED, UNHONORED <the per user folder>, or BROKEN <what happened>
+  local want="$1" probe="" user=""
+  if [ ! -d "$want" ] || [ ! -w "$want" ]; then echo "BROKEN the folder TMPDIR names, $want, is not a writable folder"; return 0; fi
+  probe="$(TMPDIR="$want" mktemp 2>/dev/null)" || probe=""
+  if [ -n "$probe" ]; then rm -f "$probe"; fi
+  if [ -n "$probe" ] && [ "$(dirname "$probe")" = "$want" ]; then echo "HONORED"; return 0; fi
+  user="$(TMPDIR="$want" getconf DARWIN_USER_TEMP_DIR 2>/dev/null)" || user=""
+  user="${user%/}"
+  if [ -n "$probe" ] && [ -n "$user" ] && [ "$(dirname "$probe")" = "$user" ]; then
+    echo "UNHONORED $user"
+    return 0
+  fi
+  echo "BROKEN mktemp made '$probe' and getconf named '$user' as the per user folder, for TMPDIR $want"
+}
+tmpdir_control() { # tmpdir_control <folder>: a check where mktemp can honor TMPDIR, the agreed unmeasured line where it cannot
+  local state
+  state="$(tmpdir_probe "$1")"
+  case "$state" in
+    "UNHONORED "*)
+      printf 'SUITE-PART-UNMEASURED %s\n' "#3669 (the control for the count below) mktemp makes its file in the folder TMPDIR names: this mktemp makes it in the per user folder ${state#UNHONORED } whatever TMPDIR says (macOS, claude-config#3992), so the counts of temporary files a refused plan leaves behind could not see one here" ;;
+    *) check_eq "#3669 (the control for the count below) mktemp makes its file in the folder TMPDIR names" "HONORED" "$state" ;;
+  esac
+}
 LEFT="$ANN/left"; mkdir -p "$LEFT"
-probe="$(TMPDIR="$LEFT" mktemp)"
-check_eq "#3669 (the control for the count below) mktemp makes its file in the folder TMPDIR names" "$LEFT" "$(dirname "$probe")"
-rm -f "$probe"
+# The control itself, driven by a planted mktemp and getconf, so each of its three outcomes is seen
+# on every machine (claude-config#3992).
+PLANT="$TMP/plant-3992"; mkdir -p "$PLANT/bin" "$PLANT/want" "$PLANT/user" "$PLANT/other"
+cat >"$PLANT/bin/mktemp" <<'STUB'
+#!/bin/sh
+# A mktemp that makes its file in PLANT_LAND whatever TMPDIR says, in TMPDIR when PLANT_LAND is
+# the word TMPDIR, and no file at all when PLANT_LAND is empty.
+case "${PLANT_LAND:-}" in
+  "") exit 1 ;;
+  TMPDIR) dir="$TMPDIR" ;;
+  *) dir="$PLANT_LAND" ;;
+esac
+f="$dir/tmp.planted$$"
+: >"$f" && printf '%s\n' "$f"
+STUB
+cat >"$PLANT/bin/getconf" <<'STUB'
+#!/bin/sh
+# getconf naming PLANT_USER as the per user temporary folder, or knowing no such variable (Linux).
+if [ "${1:-}" = DARWIN_USER_TEMP_DIR ] && [ -n "${PLANT_USER:-}" ]; then printf '%s/\n' "$PLANT_USER"; exit 0; fi
+echo "getconf: Unrecognized variable" >&2
+exit 1
+STUB
+chmod +x "$PLANT/bin/mktemp" "$PLANT/bin/getconf"
+control_with() { # control_with <where mktemp lands> <the per user folder getconf names>: the control's output, then COUNTS <passes> <failures>
+  ( pass=0; fail=0
+    PLANT_LAND="$1" PLANT_USER="$2" PATH="$PLANT/bin:$PATH"; export PLANT_LAND PLANT_USER PATH
+    tmpdir_control "$PLANT/want"
+    echo "COUNTS $pass $fail" )
+}
+o="$(control_with "$PLANT/user" "$PLANT/user")"
+check_eq "#3992 a mktemp that puts its file in the per user folder getconf names is reported on the agreed unmeasured line" "1" "$(printf '%s\n' "$o" | grep -c '^SUITE-PART-UNMEASURED #3669 (the control for the count below) ')"
+check_eq "#3992 and is counted as neither a pass nor a failure" "COUNTS 0 0" "$(printf '%s\n' "$o" | tail -n 1)"
+check_eq "#3992 and the probe's own file does not outlive it" "0" "$(ls -A "$PLANT/user" | wc -l | tr -d ' ')"
+o="$(control_with "$PLANT/want" "$PLANT/user")"
+check_eq "#3992 a mktemp that honors TMPDIR is a pass of the control" "COUNTS 1 0" "$(printf '%s\n' "$o" | tail -n 1)"
+check_eq "#3992 and is not reported as unmeasured" "0" "$(printf '%s\n' "$o" | grep -c 'UNMEASURED')"
+o="$(control_with "$PLANT/user" "")"
+check_eq "#3992 where getconf names no per user folder, a mktemp ignoring TMPDIR fails the control" "COUNTS 0 1" "$(printf '%s\n' "$o" | tail -n 1)"
+check "#3992 naming the control" "FAIL: #3669 (the control for the count below)" "$o"
+check_eq "#3992 and is not reported as unmeasured" "0" "$(printf '%s\n' "$o" | grep -c 'UNMEASURED')"
+o="$(control_with "$PLANT/other" "$PLANT/user")"
+check_eq "#3992 a mktemp landing in a folder that is neither TMPDIR's nor the per user one fails the control" "COUNTS 0 1" "$(printf '%s\n' "$o" | tail -n 1)"
+o="$(control_with "" "$PLANT/user")"
+check_eq "#3992 a mktemp that makes no file fails the control, though getconf names a folder" "COUNTS 0 1" "$(printf '%s\n' "$o" | tail -n 1)"
+o="$(control_with "" "")"
+check_eq "#3992 and so does one that makes no file where getconf names none" "COUNTS 0 1" "$(printf '%s\n' "$o" | tail -n 1)"
+o="$(control_with "TMPDIR" "$PLANT/user")"
+check_eq "#3992 a mktemp that honors TMPDIR is a pass even where getconf names a per user folder" "COUNTS 1 0" "$(printf '%s\n' "$o" | tail -n 1)"
+o="$( ( pass=0; fail=0
+  PLANT_LAND="$PLANT/user" PLANT_USER="$PLANT/user" PATH="$PLANT/bin:$PATH"; export PLANT_LAND PLANT_USER PATH
+  tmpdir_control "$PLANT/not-there"
+  echo "COUNTS $pass $fail" ) )"
+check_eq "#3992 a folder for TMPDIR that is not there fails the control, though mktemp went where getconf says" "COUNTS 0 1" "$(printf '%s\n' "$o" | tail -n 1)"
+check_eq "#3992 and is not reported as unmeasured" "0" "$(printf '%s\n' "$o" | grep -c 'UNMEASURED')"
+# The real mktemp on a Mac honors TMPDIR only where confstr cannot reach the system services that
+# name the per user folder: a sandbox denying every mach lookup is such a place.
+if [ "$(uname -s)" = Darwin ]; then
+  if [ -x /usr/bin/sandbox-exec ] && /usr/bin/sandbox-exec -p '(version 1)(allow default)' /usr/bin/true 2>/dev/null; then
+    REAL="$TMP/real-3992"; mkdir -p "$REAL"
+    sealed_probe() { # sealed_probe <folder>: tmpdir_probe run with the real mktemp and getconf, every mach lookup denied
+      /usr/bin/sandbox-exec -p '(version 1)(allow default)(deny mach-lookup)' /bin/bash -c "$(declare -f tmpdir_probe); tmpdir_probe \"\$1\"" _ "$1"
+    }
+    check_eq "#3992 the real mktemp, kept from the per user folder, honors TMPDIR and the control measures it" "HONORED" "$(sealed_probe "$REAL")"
+    check "#3992 and there the control fails when the folder TMPDIR names is not there" "BROKEN" "$(sealed_probe "$REAL/not-there")"
+  else
+    printf 'SUITE-PART-UNMEASURED %s\n' "#3992 the control against the real mktemp kept from the per user folder: sandbox-exec is missing here, or cannot start a sandbox from inside the one this runs in"
+  fi
+fi
+tmpdir_control "$LEFT"
 out="$(TMPDIR="$LEFT" STORE="$ANN/yes" WAS="Old words." GH_DROP_DESC=1 arun "$TMP/existing.json" "$ANN/yes.json")"; rc=$?
 check_eq "#3669 a line GitHub did not keep stops the plan before any issue is filed" "12 0" "$rc $(issues_filed)"
 check "#3669 saying so" "ANNOUNCE-LINE-UNWRITTEN" "$out"

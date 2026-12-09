@@ -5,6 +5,9 @@ clause saying what the failure looks like. Read the whole entry before a rule de
 anything: `~/claude-config-sync/claude-sync lesson L174`, or the entry in ~/.claude/LESSONS.md,
 which is NOT loaded into the session.
 
+- L893. Deriving an ASCII email, alias or slug from a name: fold accents in every part before stripping, or letters vanish or survive as non-ASCII.
+- L877. A status named for one step must be computed from that step's own outcome, never a later step's output, or it reports the later step under the name.
+- L874. A code sent to a person gets retyped and punctuated: mint it without case or look alike pairs, strip trailing punctuation, count misses.
 - L872. A field recording who ORIGINATED a record (IP, device, ad ID) is written once at creation, never on page load, or any later visitor replaces it.
 - L1032. A file identity check must not rest on device and inode alone, which a replacement can reuse; pair it with birth time or ctime and size.
 - L812. Profile fields written from per-record events come only from the person's current record; test a replaced record's event arriving last.
@@ -31,7 +34,7 @@ which is NOT loaded into the session.
 - L275. An image drawn small must be DECODED small: the renderer decodes the whole source file, and the platform drops that texture on leaving the foreground.
 - L131. A map keyed by a value the real data repeats keeps the LAST writer and discards the rest, invisibly, on the very screen meant to report them.
 - L162. A completion flag written only by actions INSIDE your product is permanently wrong for anyone doing the work in the tool it really lives in.
-- L163. When the model has no field for a fact, never express it by NEGATING a neighbouring one, which is still read as its own fact everywhere else.
+- L163. When the model has no field for a fact, never express it by NEGATING a neighboring one, which is still read as its own fact everywhere else.
 - L166. An action carrying out a decision must be addressed by every attribute the decision was made over, or it silently acts on records that were excluded.
 - L169. A variable recording that a step ALREADY HAPPENED is inherited by every process it starts, which reads it as true of itself and skips work it never did.
 - L454. A local copy of something that lives elsewhere is named after what it mirrors, so state what a report was read against and check it against the source.
@@ -50,7 +53,7 @@ which is NOT loaded into the session.
 - L317. A type whose two halves of a round trip are maintained differently, one generated and one hand written, silently drops every field added afterwards.
 - L521. A lookup that requires exactly one match must treat MANY matches as its own refusal, never as absence
 - L326. A chain of fallback matchers gives no redundancy when every arm reads a field from the SAME upstream payload
-- L261. Several behaviours a design treats as ONE condition, this run is not real or this tenant is internal, must all read ONE predicate.
+- L261. Several behaviors a design treats as ONE condition, this run is not real or this tenant is internal, must all read ONE predicate.
 - L327. When a record's identifier is minted from whichever route it carries, any sort breaking ties on it orders by which KIND of route the record has.
 - L332. A repair wired to STARTUP is blind to everything the running system writes after it, so the state a person actually works in is the unrepaired one.
 - L1038. A dedupe keyed on fewer fields than tell its rows apart keeps one copy's other fields, so compare them before deleting.

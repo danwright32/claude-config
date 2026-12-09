@@ -194,6 +194,31 @@ for n in ast.walk(ast.parse(open(sys.argv[1]).read())):
     elif isinstance(n, ast.Call) and getattr(n.func, "id", "") == "__import__":
         names.add("__import__")
 print(" ".join(sorted(names)))' "$TOOL" 2>&1)"
+# verdicts (#4054): a case held to a reference gate prints, beside its limit, what the limit in units
+# it had before would have said of the same reading, and this counts the two over saved runs.
+REFB="; ceiling by the reference gate, 16.5 percent over its least of 2 readings, 2.500 and 2.520 s; by the unit limit alone"
+printf 'cost measured (#2918): one-lesson nfig/claude-sync lesson L174: 30.7 (%s)\n' "${BODY/ceiling 36.0/ceiling 35.0}$REFB, 30.0, past" > "$WORK/v1.txt"
+printf 'cost measured (#2918): one-lesson nfig/claude-sync lesson L174: 30.7 (%s)\ncost measured (#2918): %s\n' "${BODY/ceiling 36.0/ceiling 30.1}$REFB, 36.0, inside" "${GOOD/one-lesson/own-suite}" > "$WORK/v2.txt"
+out="$(python3 -B "$TOOL" verdicts "$WORK/v1.txt" "$WORK/v2.txt" 2>&1)"; rc=$?
+check "verdicts exits 0 on runs holding a case held to a reference gate" "$([ "$rc" = 0 ] && echo ok || echo "exit $rc: $out")"
+has "verdicts counts, for each such case, the runs past the reference gate's limit and the runs past the unit limit alone" "$(printf 'one-lesson\t2\t1\t1')" "$out"
+check "verdicts leaves out a case no reference gate held" "$(if [[ "$out" == *own-suite* ]]; then echo "it listed own-suite: $out"; else echo ok; fi)"
+out="$(python3 -B "$TOOL" verdicts "$WORK/local.txt" 2>&1)"; rc=$?
+check "verdicts on runs with no case held to a reference gate exits 1, never an empty table" "$([ "$rc" = 1 ] && echo ok || echo "exit $rc: $out")"
+# A log cut short, or the wrong file, beside good ones: its run is missing from every count, so it
+# is named and the answer is not a clean one.
+printf 'noise only, the run was cut off before its cost lines\n' > "$WORK/cut.txt"
+out="$(python3 -B "$TOOL" verdicts "$WORK/v1.txt" "$WORK/cut.txt" 2>&1)"; rc=$?
+check "verdicts exits 1 when a file named holds no cost record, even beside a file that does" "$([ "$rc" = 1 ] && echo ok || echo "exit $rc: $out")"
+has "verdicts names the file that held no cost record" "cut.txt holds no cost record, so its run is in no count" "$out"
+# A record that says what the unit limit alone would have said, but prints no ceiling to judge the
+# reference gate's limit by, is left out of the counts and said to be.
+printf 'cost measured (#2918): one-lesson nfig/claude-sync lesson L174: 30.7 (%s)\n' "${BODY/ceiling 36.0, /}$REFB, 30.0, past" > "$WORK/v3.txt"
+out="$(python3 -B "$TOOL" verdicts "$WORK/v1.txt" "$WORK/v3.txt" 2>&1)"; rc=$?
+check "verdicts exits 1 when it skips a record that prints no ceiling, as that run is short in the counts" "$([ "$rc" = 1 ] && echo ok || echo "exit $rc: $out")"
+has "verdicts names a record it skipped for printing no ceiling" "v3.txt: the one-lesson record prints no ceiling, so it was skipped and is in no count" "$out"
+has "verdicts counts only the records it could judge" "$(printf 'one-lesson\t1\t')" "$out"
+
 check "the tool imports only os, re, statistics and sys" "$([ "$imports" = "os re statistics sys" ] && echo ok || echo "it imports: $imports")"
 
 echo "passed: $pass, failed: $fail"

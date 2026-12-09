@@ -3,7 +3,7 @@ import { cutCall, cutOwn, watchesOnly } from './mod-kit/hold.ts'
 import { pickerCame } from './request.ts'
 import type { ModKitGoal } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import type { GoalBoxShown } from '../types/index.d.ts'
-import { DESCRIPTION, MOD, NAME, SCHEMA, TOOL, askDoneText, askText, boxText, cardOf, cardedSince, decide, linkedIn, mergeFactsOf, mergeHolds, readInput, waitKey, type Confirmed, type Holds, type Linked } from './box.ts'
+import { DESCRIPTION, MOD, NAME, SCHEMA, TOOL, askCardText, askDoneText, askText, boxText, cardOf, cardedSince, decide, emptiedOf, leftAsIsOf, linkedIn, mergeFactsOf, mergeHolds, openPrSays, openPrsOf, openStepsOf, readInput, waitKey, type Confirmed, type Emptied, type Holds, type LeftAsIs, type Linked, type OpenPr } from './box.ts'
 import { WORK_TEST_MS, alreadyShownText, answered, workRead, workTestArgv, type WorkRead } from './request.ts'
 import { REVIEWS_OFF_SUFFIX, REVIEW_STATE_MS, answeredCommand, answersMainReview, askAgainText, askOwedText, canBeTurnWork, namesRecordFile, notMainReviewText, promptedUnreadText, reviewRead, reviewStateArgv, reviewWait, shownUnreadText, waitingText, type ReviewRead, type ReviewWait } from './review.ts'
 import { askAnyAccount, type GhRun } from './mod-kit/ghaccounts.ts'
@@ -13,7 +13,8 @@ import { HOLD_MAX_MS, whileHeld } from './mod-kit/held.ts'
 import { transcriptPlaces } from './mod-kit/projects.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { BOX_KINDS, INFLIGHT_KINDS, inflightHolds, type InflightFacts, type Reading } from './mod-kit/inflight.ts'
-import { CLOSE_HEADING, CLOSE_TITLE, LIST_CUT, NO_BOX, PROCESS_LIST, PROCESS_LOOK, PROCESS_TIMEOUT_MS, QUIET_MS, checkUnfinished, closeStep, leftBehindBy, leftBehindReason, processHolds, type ProcessReading } from './close.ts'
+import type { Holder } from './mod-kit/stepowner.ts'
+import { CARRIED_RETRIES, CHECK_CARRIED, CLOSE_HEADING, CLOSE_TITLE, HELD_AWAY, LIST_CUT, NO_BOX, PROCESS_LIST, PROCESS_LOOK, PROCESS_TIMEOUT_MS, QUIET_MS, awayReason, carriedElsewhere, carriedReason, checkUnfinished, closeStep, heldKind, leftBehindBy, leftBehindReason, processHolds, type HeldKind, type ProcessReading } from './close.ts'
 
 // The Goal accomplished box (claude-config#1563). Two ways a session's work ends, one box for both:
 //
@@ -30,7 +31,8 @@ import { CLOSE_HEADING, CLOSE_TITLE, LIST_CUT, NO_BOX, PROCESS_LIST, PROCESS_LOO
 //    the tool enforces what can be read: no box while an agent the session started is running, a
 //    merge or a deploy is not confirmed (is it live's own record, with a background merge it still
 //    calls waiting asked of GitHub again here, #1818), or a pull request the session
-//    touched is still open (GitHub, asked as each account), and at most one box per request (a
+//    touched is still open (GitHub, asked as each account) unless Dan chose to leave it open on
+//    the commit it is on (scope modes' record, #4197), and at most one box per request (a
 //    second needs a new request from Dan: a message he types, mod-kit's one reader of his own words,
 //    or since #3843 an answer he gives in a picker that the session then does work after, as
 //    request.ts tells it). What reminds the
@@ -51,6 +53,10 @@ import { CLOSE_HEADING, CLOSE_TITLE, LIST_CUT, NO_BOX, PROCESS_LIST, PROCESS_LOO
 //    has begun another request the held box is asked for once at a later turn's end (askOwed).
 //    A met /goal's box still to be asked for is kept in the mod's own list (keepMet), since
 //    Claude Code's record forgets a met goal once a new /goal is set.
+//    What is left for Dan alone is not work still open (#3864): the tool's description says what
+//    does not hold the box and asks for one line when the session holds it back (box.ts NOT_HELD,
+//    HELD_SAY), and a turn end after the session recorded the last open step of a steps card asks
+//    it once more whether the work is finished (askAfterCard, from manual steps' record).
 //
 // The box is what the tool returns, drawn as mod-kit's card, its heading in the success colour, and
 // as text led by the goal wherever the card is not drawn (#2512).
@@ -80,9 +86,17 @@ const closeSeqRef = { plugin: 'goal-box', key: 'closeSeq' } as const
 const closeStopRef = { plugin: 'goal-box', key: 'closeStop' } as const
 const closeAnswerRef = { plugin: 'goal-box', key: 'closeAnswer' } as const
 const closedRef = { plugin: 'goal-box', key: 'closed' } as const
+// #3817, a steps card carried from an earlier session and still held.
+const askedCarriedRef = { plugin: 'goal-box', key: 'askedCarried' } as const
+const closeStrayRef = { plugin: 'goal-box', key: 'closeStray' } as const
 const leftBehindRef = { plugin: 'goal-box', key: 'leftBehind' } as const
 // What the card reads of the mods beside it; each may not be loaded.
 const stepsCardRef = { plugin: 'manual-steps', key: 'card' } as const
+// #3864: manual steps' record of a card worked through, and the newest one this mod has dealt with.
+// Read as unknown, so the type check cannot see a key or a field renamed on manual steps' side:
+// tests/test-goal-box-card-prompt-records.sh runs its writers into this mod's readers.
+const stepsEmptiedRef = { plugin: 'manual-steps', key: 'emptied' } as const
+const cardAskedRef = { plugin: 'goal-box', key: 'cardAsked' } as const
 const compactQueuedRef = { plugin: 'status-bar', key: 'compactQueued' } as const
 const compactFollowUpRef = { plugin: 'status-bar', key: 'compactFollowUp' } as const
 const modkitHoldsRef = { plugin: 'mod-kit', key: 'holds' } as const
@@ -91,6 +105,9 @@ const modkitHoldsRef = { plugin: 'mod-kit', key: 'holds' } as const
 // mod (#1703), so a reload sets it again.
 let startCwd: string | null = null
 // is it live's own record of this session's merges, read here; it may not be loaded at all.
+// #4197: scope modes' record of the pull requests Dan chose to leave as they are; it may not be
+// loaded. tests/test-goal-box-left-open-record.sh holds this key and its reading to scope modes' own.
+const leftOpenRef = { plugin: 'scope-modes', key: 'leftOpen' } as const
 const owedRef = { plugin: 'is-it-live', key: 'owed' } as const
 const verdictsRef = { plugin: 'is-it-live', key: 'verdicts' } as const
 
@@ -145,7 +162,6 @@ const atIdsPath = async ($: EngineInterface): Promise<{ path: string } | { misse
 const inRegistry = async ($: EngineInterface): Promise<{ path: string } | { why: string }> => {
   try {
     const list = await $.sessions.list()
-    if (!list.selfId) return { why: 'the session registry has no record of this session' }
     const me = list.open.find(r => r.sessionId === list.selfId)
     const ended = list.closed.find(r => r.sessionId === list.selfId)
     const named = me?.transcriptPath ?? ended?.transcriptPath
@@ -206,35 +222,59 @@ const linkedNow = async ($: EngineInterface): Promise<Linked[] | { why: string }
 const ghLine = (r: GhRun) => r.stderr.trim().split('\n')[0] || `gh exited ${r.exitCode}`
 const notFound = (r: GhRun) => /Could not resolve to a Repository/i.test(r.stderr)
 
-/** The pull requests this session touched that GitHub says are still open, or why it could not say. */
-const openHolds = async ($: EngineInterface): Promise<Holds> => {
+/**
+ * The pull requests Dan chose to leave as they are, from scope modes' own record (#4197). Another
+ * mod's state, read as unknown and held to its shape by leftAsIsOf; scope modes not loaded, or a
+ * read that fails, is no choice on record, which settles nothing.
+ */
+const leftNow = async ($: EngineInterface): Promise<LeftAsIs[]> => {
+  try {
+    return leftAsIsOf((await $.state.get(leftOpenRef as never)).value)
+  } catch (err) {
+    debug($, `scope modes' record of the pull requests Dan left open could not be read (${errorText(err, MOD)}), so none counts as left open`)
+    return []
+  }
+}
+
+/**
+ * The pull requests this session touched that GitHub says are still open: `holds`, those that hold
+ * the box, or why GitHub could not say; and `left`, those Dan chose to leave open on the commit they
+ * are on now, which hold the box no longer (#4197).
+ */
+const openPrsNow = async ($: EngineInterface): Promise<{ holds: Holds; left: string[] }> => {
   const linked = await linkedNow($)
-  if (!Array.isArray(linked)) return [`the pull requests this session touched could not be read (${linked.why}), so whether one is still open is not known`]
+  if (!Array.isArray(linked)) return { holds: [`the pull requests this session touched could not be read (${linked.why}), so whether one is still open is not known`], left: [] }
   const byRepo = new Map<string, number[]>()
   for (const l of linked) byRepo.set(l.repo, [...(byRepo.get(l.repo) ?? []), l.pr])
   const gh = (argv: string[], env?: Record<string, string>, stdin?: string) =>
     $.process.run(argv, { timeoutMs: 20_000, ...(env ? { env } : {}), ...(stdin !== undefined ? { stdin } : {}) })
-  const out: Holds = []
+  const holds: Holds = []
+  const left: string[] = []
+  const choices = await leftNow($)
   for (const [repo, prs] of byRepo) {
     const named = prs.map(n => `#${n}`).join(', ')
-    let open: number[]
+    let open: OpenPr[]
     try {
       // As each account gh is logged in to: Dan's work repositories are visible only to his work account.
-      const r = await askAnyAccount(gh, ['pr', 'list', '--repo', repo, '--state', 'open', '--json', 'number', '--limit', '1000'], notFound)
+      const r = await askAnyAccount(gh, ['pr', 'list', '--repo', repo, '--state', 'open', '--json', 'number,headRefOid', '--limit', '1000'], notFound)
       if (!('stdout' in r)) {
-        out.push(`could not ask GitHub whether ${repo}'s pull requests ${named} are still open (${ghLine(r.failures.find(f => !notFound(f)) ?? (r.failures[0] as GhRun))})`)
+        holds.push(`could not ask GitHub whether ${repo}'s pull requests ${named} are still open (${ghLine(r.failures.find(f => !notFound(f)) ?? (r.failures[0] as GhRun))})`)
         continue
       }
-      const list = JSON.parse(r.stdout) as unknown
-      if (!Array.isArray(list)) throw new Error('gh answered something that is not a list')
-      open = list.map(x => (x as { number?: unknown }).number).filter((n): n is number => typeof n === 'number')
+      open = openPrsOf(JSON.parse(r.stdout) as unknown)
     } catch (err) {
-      out.push(`could not ask GitHub whether ${repo}'s pull requests ${named} are still open (${msg(err)})`)
+      holds.push(`could not ask GitHub whether ${repo}'s pull requests ${named} are still open (${msg(err)})`)
       continue
     }
-    for (const n of prs) if (open.includes(n)) out.push(`${repo}#${n} is still open: merge it, or close it if it is not part of this work`)
+    for (const n of prs) {
+      const pr = open.find(o => o.number === n)
+      if (!pr) continue
+      const says = openPrSays(repo, pr, choices)
+      if ('left' in says) left.push(says.left)
+      else holds.push(says.hold)
+    }
   }
-  return out
+  return { holds, left }
 }
 
 /** The session's agents as Claude Code lists them, or why they could not be listed. */
@@ -252,7 +292,7 @@ const agentsNow = async ($: EngineInterface): Promise<Reading<unknown>> => {
  * counts: the session's own still working, never one a plugin started.
  */
 const boxHolds = async ($: EngineInterface): Promise<Holds> =>
-  inflightHolds({ agents: await agentsNow($), merges: { value: await mergeHoldsNow($) }, prs: { value: await openHolds($) } }, BOX_KINDS).map(h => h.text)
+  inflightHolds({ agents: await agentsNow($), merges: { value: await mergeHoldsNow($) }, prs: { value: (await openPrsNow($)).holds } }, BOX_KINDS).map(h => h.text)
 
 /**
  * A background merge, asked of GitHub by the box itself (#1818): is it live asks again only at a turn
@@ -331,14 +371,19 @@ const unmarkAsked = async ($: EngineInterface, id: string): Promise<void> => {
 // ---- The one way out (#3843) ----
 // A prompt of this mod that asks for the box starts a turn whose call would show it, and the box
 // itself is a call's result. Both go out through `leave` and nowhere else, so whether an end of
-// turn review is handed over and not answered is weighed in one place for all of them.
+// turn review is handed over and not answered is weighed in one place for all of them. The prompt
+// asking for carried steps to be checked (#3817) asks for no box and leaves here all the same:
+// the mod has one send, so that prompt too waits while a review stands unanswered.
 // tests/test-goal-box-one-way-out.sh scans the mod for the spellings of a send and of a showing
 // it lists, and fails on one outside this function. A spelling it does not list passes it, and
 // what a site inside this function does is held by the mod's own tests, never by that scan.
 
-/** A prompt that asks for the box, due at the end of a turn of the main conversation. */
+/**
+ * A prompt that asks for the box, due at the end of a turn of the main conversation; or the one
+ * that asks for carried steps to be checked, due a quiet period after that end.
+ */
 type BoxPrompt = {
-  /** The turn.complete event it is due at, which the record is read once for (readAtEnd). */
+  /** The turn.complete event it is due at or after, which the record is read once for (readAtEnd). */
   end: object
   /** Whether this turn's end can send anything: not where the turn did not end with an answer. */
   sends: boolean
@@ -351,6 +396,12 @@ type BoxPrompt = {
   ready?: () => Promise<boolean>
   /** Claims the send, so two turn ends at once send one. */
   claim: () => Promise<boolean>
+  /**
+   * What the prompt asks about, set only by one that asks for no box. Dan is then not told the box
+   * is waiting when a review holds it, since the caller says what waits, and a prompt sent over a
+   * record that could not be read is said to be about this.
+   */
+  about?: string
 }
 /** A call for the box that every other rule would show. */
 type BoxCall = { entry: GoalBoxShown; shown: GoalBoxShown[]; toolUseId: string; goal: string; shipped: string[] }
@@ -428,6 +479,8 @@ async function leave($: EngineInterface, q: BoxPrompt | BoxCall): Promise<Prompt
   const open = (await $.state.get(reviewOpenRef)).value
   if (open?.now === true || open?.earlier === true) {
     await q.held?.(open?.now === true ? UNANSWERED : UNANSWERED_EARLIER)
+    // The line Dan is told says the box is waiting, which is not so for a prompt that asks for none.
+    if (q.about !== undefined) return 'held'
     await tellWaiting($)
     return 'held'
   }
@@ -454,11 +507,18 @@ async function leave($: EngineInterface, q: BoxPrompt | BoxCall): Promise<Prompt
   // Said once for a reading that failed: the next prompt sent would only repeat it.
   const unsure = (await $.state.get(reviewUnsureRef)).value
   if (unsure) {
-    $.ui.log(promptedUnreadText(unsure))
+    $.ui.log(promptedUnreadText(unsure, q.about))
     await $.state.set(reviewUnsureRef, null)
   }
   return 'sent'
 }
+
+/**
+ * What one of a turn end's prompts about the box came to: it entered, it was tried and did not
+ * enter, or there was nothing to send. One that did not enter is tried again at the next turn end,
+ * so the prompt about a steps card is not sent behind it: that would be two prompts for one call.
+ */
+type AskOutcome = 'sent' | 'failed' | 'none'
 
 /**
  * #2523: with no /goal, asks the session once per request of Dan's (a message he typed, or since
@@ -474,20 +534,20 @@ async function leave($: EngineInterface, q: BoxPrompt | BoxCall): Promise<Prompt
  * `sends` is false at a turn's end that sends nothing: the question is still weighed against the
  * review there, and nothing goes out.
  */
-const askIfDone = async ($: EngineInterface, end: object, sends: boolean): Promise<void> => {
+const askIfDone = async ($: EngineInterface, end: object, sends: boolean): Promise<AskOutcome> => {
   const since = (await $.state.get(requestAtRef)).value
-  if (since === undefined) return
+  if (since === undefined) return 'none'
   const prompts = (await $.state.get(promptsRef)).value ?? 0
   const asked = await $.state.get(askedDoneRef)
-  if (asked.value !== undefined && asked.value >= prompts) return
+  if (asked.value !== undefined && asked.value >= prompts) return 'none'
   const facts = mergeFactsOf((await $.state.get(owedRef)).value as unknown, (await $.state.get(verdictsRef)).value as unknown)
   if ('why' in facts) {
     debug($, `is it live's record could not be read (${facts.why}), so whether work shipped since Dan's last message is not known and the session was not asked about the box`)
-    return
+    return 'none'
   }
   const shown = (await $.state.get(shownRef)).value ?? []
-  if (shown.some(s => s.prompts >= prompts)) return
-  if (!cardedSince(facts.verdicts, since, Math.max(-Infinity, ...shown.map(s => s.at)))) return
+  if (shown.some(s => s.prompts >= prompts)) return 'none'
+  if (!cardedSince(facts.verdicts, since, Math.max(-Infinity, ...shown.map(s => s.at)))) return 'none'
   const claimed = async () => (await $.state.set(askedDoneRef, prompts, { ifVersion: asked.version })).isSet
   const left = await leave($, {
     end,
@@ -503,13 +563,129 @@ const askIfDone = async ($: EngineInterface, end: object, sends: boolean): Promi
     ready: async () => !(await boxHolds($)).length,
     claim: claimed,
   })
-  if (typeof left === 'string') return
+  if (left === 'sent') return 'sent'
+  if (typeof left === 'string') return 'none'
   for (let i = 0; i < 10; i++) {
     const held = await $.state.get(askedDoneRef)
     if (held.value !== prompts) break
     if ((await $.state.set(askedDoneRef, asked.value ?? -1, { ifVersion: held.version })).isSet) break
   }
   $.ui.log(`Work shipped since Dan's last message, but the session could not be asked whether the work is finished (${left.failed}); it is asked again at the next turn end.`)
+  return 'failed'
+}
+
+// ---- The steps card worked through (#3864) ----
+
+/** Manual steps' record of a card worked through, read and held to its shape; null where there is none to act on, said in the debug log where it cannot be read. */
+const emptiedNow = async ($: EngineInterface): Promise<Emptied | null> => {
+  const emptied = emptiedOf((await $.state.get(stepsEmptiedRef as never)).value as unknown)
+  if (emptied !== null && 'why' in emptied) {
+    debug($, `manual steps' record that the steps card emptied could not be read (${emptied.why}), so the session is not asked about the Goal accomplished box for it`)
+    return null
+  }
+  return emptied
+}
+
+/**
+ * Marks manual steps' newest record of a card worked through as dealt with, so no later turn end
+ * asks about it. False when it already was, or another turn end marked it first.
+ */
+const spendCard = async ($: EngineInterface, emptied: Emptied): Promise<boolean> => {
+  const asked = await $.state.get(cardAskedRef)
+  if (asked.value !== undefined && asked.value >= emptied.at) return false
+  return (await $.state.set(cardAskedRef, emptied.at, { ifVersion: asked.version })).isSet
+}
+
+/** The same, where another prompt about the box was sent at this turn end and stands in for the card's. */
+const spendCardNow = async ($: EngineInterface): Promise<void> => {
+  const emptied = await emptiedNow($)
+  if (emptied) await spendCard($, emptied)
+}
+
+/**
+ * #3864: with no /goal, asks the session once whether the work is finished when it has recorded the
+ * last open step of a steps card. The end of turn review asks while the card's steps are still
+ * open, and nothing asked again once Dan had done them. Once for each record manual steps keeps.
+ *
+ * Passed over for good, with nothing sent: a card none of whose steps was done in this session (all
+ * taken off undone, or all another session's), since nothing was finished by it; one that emptied
+ * before Dan asked this session for anything; one whose request already has its box; and one that
+ * emptied before his latest message or before the newest box shown, so a record that waited is
+ * never asked about under a later request.
+ * Left for a later turn end: a card that emptied while a met /goal's box is still to be shown,
+ * since the call this prompt asks for would show that goal's box (metOwed); one followed by a card
+ * that has a step open now or cannot be read; and one that emptied while something the box refuses
+ * for is in flight. All three are weighed before the review, so a record waiting on one of them
+ * is not spent by a review found unanswered and nothing is said of it.
+ * It leaves like every prompt for the box (leave): a review found unanswered since Dan last typed
+ * spends the record unsent and leaves the request's box owing, as it does for the question about
+ * shipped work, and he is told in the one line. A review of this turn that was handed over after
+ * the card emptied, and is not left unanswered, also spends the record unsent: it asked for the
+ * box with the card gone, and asking again at the same turn's end gets its one line said twice.
+ * Claimed before it is sent, so two turn ends at once ask once, and released when the prompt did
+ * not enter, so a passing failure is asked again at the next turn end (L368).
+ * `sends` is false at a turn's end that sends nothing: the record is still weighed against the
+ * review there, and nothing goes out.
+ */
+const askAfterCard = async ($: EngineInterface, end: object, sends: boolean, goal: ModKitGoal): Promise<void> => {
+  const emptied = await emptiedNow($)
+  if (!emptied) return
+  const asked = await $.state.get(cardAskedRef)
+  if (asked.value !== undefined && asked.value >= emptied.at) return
+  const prompts = (await $.state.get(promptsRef)).value ?? 0
+  const shown = (await $.state.get(shownRef)).value ?? []
+  const since = (await $.state.get(requestAtRef)).value
+  // The last two tie a record that waited to the request it emptied under: his message since is a
+  // new request, and a box shown since covered the card, whatever he has picked in a picker after.
+  const passed = emptied.done < 1
+    ? 'no step on the steps card that emptied was done in this session'
+    : prompts < 1
+      ? 'the steps card emptied before Dan asked this session for anything'
+      : shown.some(s => s.prompts >= prompts)
+        ? "the Goal accomplished box was already shown for Dan's latest request when the steps card emptied"
+        : since !== undefined && emptied.at < since
+          ? "the steps card emptied before Dan's latest message"
+          : shown.some(s => s.at >= emptied.at)
+            ? 'a Goal accomplished box was shown after the steps card emptied'
+            : undefined
+  if (passed !== undefined) {
+    if (await spendCard($, emptied)) debug($, `${passed}, so the session is not asked about the Goal accomplished box`)
+    return
+  }
+  if (await metOwed($, goal)) return
+  // The prompt says every step on the card has been recorded, so the card is read as it is now.
+  // Before what is in flight, which asks GitHub: a record waiting on an open step costs one read.
+  const open = openStepsOf((await $.state.get(stepsCardRef as never)).value as unknown)
+  if (typeof open !== 'number') return debug($, `the manual steps card could not be read (${open.why}), so whether a step on it is still open is not known and the session is not asked about the Goal accomplished box`)
+  if (open > 0) return
+  if ((await boxHolds($)).length) return
+  const claimed = async () => (await $.state.set(cardAskedRef, emptied.at, { ifVersion: asked.version })).isSet
+  const left = await leave($, {
+    end,
+    sends,
+    id: 'ask-after-card',
+    what: 'the prompt asking about the Goal accomplished box now the steps card has emptied',
+    text: askCardText(),
+    held: async why => {
+      if (!(await claimed())) return
+      debug($, `${why}, so the session is not asked about the Goal accomplished box now the steps card has emptied`)
+      await noteOwing($, prompts)
+    },
+    claim: async () => {
+      if (!(await claimed())) return false
+      const read = await readAtEnd($, end)
+      if (!('state' in read) || read.handedAt === undefined || read.handedAt <= emptied.at) return true
+      debug($, 'an end of turn review handed over after the steps card emptied has asked about the Goal accomplished box already, so the session is not asked again')
+      return false
+    },
+  })
+  if (typeof left === 'string') return
+  for (let i = 0; i < 10; i++) {
+    const held = await $.state.get(cardAskedRef)
+    if (held.value !== emptied.at) break
+    if ((await $.state.set(cardAskedRef, asked.value ?? -1, { ifVersion: held.version })).isSet) break
+  }
+  $.ui.log(`The last step on the steps card was recorded, but the session could not be asked about the Goal accomplished box (${left.failed}); it is asked again at the next turn end.`)
 }
 
 // ---- A picker answer followed by work (#3843) ----
@@ -744,16 +920,24 @@ const reviewNow = async ($: EngineInterface, prompts: number): Promise<ReviewWai
  *
  * A reading that comes back after a message he typed is dropped: his message ends what a turn
  * before it left, and the reading is of such a turn.
+ *
+ * The reading itself is handed back, for the one prompt that asks when this turn's review was
+ * handed over (askAfterCard, #3864). Nothing else may judge by it: what holds a prompt is what is
+ * kept, which leave reads.
  */
-const ENDS = new WeakMap<object, Promise<void>>()
-const readAtEnd = ($: EngineInterface, end: object): Promise<void> => {
+const ENDS = new WeakMap<object, Promise<ReviewRead>>()
+const readAtEnd = ($: EngineInterface, end: object): Promise<ReviewRead> => {
   let read = ENDS.get(end)
   if (!read) ENDS.set(end, (read = keepEnd($)))
   return read
 }
-const keepEnd = async ($: EngineInterface): Promise<void> => {
+const keepEnd = async ($: EngineInterface): Promise<ReviewRead> => {
   const typed = (await $.state.get(requestAtRef)).value
   const read: ReviewRead = (await recordNow($))?.read ?? { state: 'none' }
+  await keepRead($, typed, read)
+  return read
+}
+const keepRead = async ($: EngineInterface, typed: number | undefined, read: ReviewRead): Promise<void> => {
   for (let i = 0; i < 10; i++) {
     const held = await $.state.get(reviewOpenRef)
     if ((await $.state.get(requestAtRef)).value !== typed) return
@@ -864,6 +1048,29 @@ const metWaiting = async ($: EngineInterface, goal: ModKitGoal): Promise<{ id: s
 }
 
 /**
+ * The met goals of this mod's own list that a call for the box shows before the one Claude Code's
+ * record names: the one whose prompt is out (askMet) or whose call was refused for the review
+ * (noteDue), then those not yet asked for, oldest first (keepMet). The box's own hook hands these
+ * to `decide`, and the prompt about a steps card waits by the same list (metOwed).
+ */
+const metAhead = async ($: EngineInterface): Promise<{ id: string; condition: string }[]> => {
+  const due = (await $.state.get(metDueRef)).value
+  const askedFor = (await $.state.get(askedRef)).value ?? []
+  return [...(due ? [due] : []), ...((await $.state.get(metKeptRef)).value ?? []).filter(k => !askedFor.includes(k.id))]
+}
+
+/**
+ * Whether a call for the box made now would show a met /goal's box: one of this mod's own list
+ * (metAhead), or the one Claude Code's record names, whose box has not been shown. While it would,
+ * a prompt that asks for a request's box (askAfterCard) would get the goal's box in its place.
+ */
+const metOwed = async ($: EngineInterface, goal: ModKitGoal): Promise<boolean> => {
+  const shown = (await $.state.get(shownRef)).value ?? []
+  const named = goal.state === 'none' && goal.met ? [goal.met] : []
+  return [...(await metAhead($)), ...named].some(m => !shown.some(s => s.key === `goal:${m.id}`))
+}
+
+/**
  * Tells Dan, once per request, that a prompt about the box was held back over an unanswered review.
  * In the goal's words wherever a met /goal's own prompt is still to come, whichever prompt was
  * held: that box can be asked for twice after his next message, the later ask and then the goal's
@@ -892,15 +1099,15 @@ const tellWaiting = async ($: EngineInterface): Promise<void> => {
  * there, and nothing goes out.
  *
  * Once: claimed before it is sent, so two turn ends at once send one, and put back when it did not
- * enter, so a passing failure is asked again at the next turn's end (L368). True when sent.
+ * enter, so a passing failure is asked again at the next turn's end (L368).
  */
-const askOwed = async ($: EngineInterface, end: object, sends: boolean): Promise<boolean> => {
+const askOwed = async ($: EngineInterface, end: object, sends: boolean): Promise<AskOutcome> => {
   const owed = await $.state.get(reviewOwedRef)
-  if (!owed.value) return false
+  if (!owed.value) return 'none'
   const request = owed.value.request
   if (((await $.state.get(shownRef)).value ?? []).some(s => s.prompts >= request)) {
     await $.state.set(reviewOwedRef, null, { ifVersion: owed.version })
-    return false
+    return 'none'
   }
   const left = await leave($, {
     end,
@@ -915,9 +1122,9 @@ const askOwed = async ($: EngineInterface, end: object, sends: boolean): Promise
     const now = await $.state.get(reviewOwedRef)
     if (!now.value) await $.state.set(reviewOwedRef, owed.value, { ifVersion: now.version })
     $.ui.log(`The session could not be asked for the Goal accomplished box of an earlier request (${left.failed}); it is asked again at the next turn end.`)
-    return false
+    return 'failed'
   }
-  if (left !== 'sent') return false
+  if (left !== 'sent') return 'none'
   const prompts = (await $.state.get(promptsRef)).value ?? 0
   for (let i = 0; i < 10; i++) {
     const done = await $.state.get(reviewAskedRef)
@@ -930,7 +1137,7 @@ const askOwed = async ($: EngineInterface, end: object, sends: boolean): Promise
     if ((await $.state.set(askedDoneRef, prompts, { ifVersion: done.version })).isSet) break
   }
   await noteOwing($, null)
-  return true
+  return 'sent'
 }
 
 /**
@@ -939,7 +1146,7 @@ const askOwed = async ($: EngineInterface, end: object, sends: boolean): Promise
  * session is asked once to call again (Dan's yes to this message is his answer of 2026-11-27 on the
  * issue). Once per request: claimed before it is sent, so two turn ends at once send one, and
  * released when it did not enter, so a passing failure is asked again at the next turn end (L368).
- * It asks what the turn end's other question asks, so that one is marked asked too. True when sent.
+ * It asks what the turn end's other question asks, so that one is marked asked too.
  *
  * A review found unanswered sends nothing, and the request's one message is spent there without
  * being sent (leave), so no later turn end of the same request sends it either: his own next
@@ -955,16 +1162,16 @@ const askOwed = async ($: EngineInterface, end: object, sends: boolean): Promise
  * `sends` is false at a turn's end that sends nothing: the message is still weighed against the
  * review there, and nothing goes out.
  */
-const askAfterReview = async ($: EngineInterface, end: object, sends: boolean): Promise<boolean> => {
+const askAfterReview = async ($: EngineInterface, end: object, sends: boolean): Promise<AskOutcome> => {
   const held = (await $.state.get(reviewHeldRef)).value
-  if (typeof held !== 'number') return false
-  if (((await $.state.get(shownRef)).value ?? []).some(s => s.prompts >= held)) return false
+  if (typeof held !== 'number') return 'none'
+  if (((await $.state.get(shownRef)).value ?? []).some(s => s.prompts >= held)) return 'none'
   const asked = await $.state.get(reviewAskedRef)
   if (asked.value !== undefined && asked.value >= held) {
-    if (typeof (await $.state.get(reviewOwingRef)).value !== 'number') return false
+    if (typeof (await $.state.get(reviewOwingRef)).value !== 'number') return 'none'
     await readAtEnd($, end)
     if ((await $.state.get(reviewOpenRef)).value?.now === true) await tellWaiting($)
-    return false
+    return 'none'
   }
   const prompts = (await $.state.get(promptsRef)).value ?? 0
   const claimed = async () => (await $.state.set(reviewAskedRef, prompts, { ifVersion: asked.version })).isSet
@@ -987,16 +1194,16 @@ const askAfterReview = async ($: EngineInterface, end: object, sends: boolean): 
       if (done.value !== undefined && done.value >= prompts) break
       if ((await $.state.set(askedDoneRef, prompts, { ifVersion: done.version })).isSet) break
     }
-    return true
+    return 'sent'
   }
-  if (typeof left === 'string') return false
+  if (typeof left === 'string') return 'none'
   for (let i = 0; i < 10; i++) {
     const now = await $.state.get(reviewAskedRef)
     if (now.value !== prompts) break
     if ((await $.state.set(reviewAskedRef, asked.value ?? -1, { ifVersion: now.version })).isSet) break
   }
   $.ui.log(`The session could not be asked to call the Goal accomplished box again (${left.failed}); it is asked again at the next turn end.`)
-  return false
+  return 'failed'
 }
 
 /**
@@ -1063,7 +1270,20 @@ const bumpSeq = async ($: EngineInterface): Promise<void> => {
 
 // Manual steps' noun, as its contract has it; the engine needs it called in place each time.
 type NounCall = (input: unknown) => Promise<unknown>
-type WithSteps = { manualSteps: { add: NounCall; withdraw: NounCall } }
+type WithSteps = { manualSteps: { add: NounCall; withdraw: NounCall; owners: NounCall } }
+
+// #4593: the reason to write when every carried step is another open session's (close.ts), or
+// undefined to ask as before. Unread, the record changes nothing, and the debug log says why.
+const carriedTheirs = async ($: EngineInterface): Promise<string | undefined> => {
+  try {
+    const card: unknown = (await $.state.get(stepsCardRef as never)).value
+    const owners = (await ($ as unknown as WithSteps).manualSteps.owners({})) as { holders?: Holder[] } | null
+    return carriedElsewhere(card, Array.isArray(owners?.holders) ? owners.holders : [])
+  } catch (err) {
+    debug($, `which session's card holds each carried step could not be read, so the session is asked about them all (${errorText(err, MOD)})`)
+    return undefined
+  }
+}
 
 /**
  * What was seen and decided nothing, written beside the reasons whether the card went up or not:
@@ -1140,7 +1360,8 @@ const closeReasons = async ($: EngineInterface, seq: number): Promise<{ reasons:
     crons: stop?.seq === seq ? { value: stop.crons } : { unread: noStop },
     jobs: await readingOf(() => ($ as unknown as { jobs: { list: () => Promise<unknown> } }).jobs.list()),
     merges: { value: await mergeHoldsNow($) },
-    prs: { value: await openHolds($) },
+    // The card counts every pull request still open, one Dan chose to leave open included (#4197).
+    prs: { value: await openPrsNow($).then(p => [...p.holds, ...p.left]) },
     goal: { value: await goalNow($) },
     // Another mod's state, read as unknown (L50: the shared list holds each to its shape). Only a
     // step this session pinned holds the card (#3770), so the list is handed this session's id; one
@@ -1159,8 +1380,13 @@ const closeReasons = async ($: EngineInterface, seq: number): Promise<{ reasons:
   return { reasons: [...inflightHolds(facts, INFLIGHT_KINDS).map(h => h.text), ...(left ? [leftBehindReason(left)] : []), ...processes.holds], seen: { notes, attached: processes.attached } }
 }
 
-/** At the end of a quiet period armed under `seq`: pins the card when nothing holds it, or says why not. */
-const closeCheck = async ($: EngineInterface, seq: number): Promise<void> => {
+/**
+ * At the end of a quiet period armed under `seq`: pins the card when nothing holds it, or says why
+ * not. `end` is the turn.complete event the quiet period began at. `tries` is how many times in
+ * this idle stretch the prompt asking for carried steps to be checked could not be sent (#3817):
+ * only the check itself arms a quiet period with one.
+ */
+const closeCheck = async ($: EngineInterface, seq: number, end: object, tries = 0): Promise<void> => {
   if ((await $.state.get(closeSeqRef)).value !== seq) return
   const read = await closeReasons($, seq)
   if (read === 'already') return
@@ -1171,6 +1397,7 @@ const closeCheck = async ($: EngineInterface, seq: number): Promise<void> => {
   const prompts = (await $.state.get(promptsRef)).value ?? 0
   const folder = (startCwd ?? (await $.session.cwd().catch(() => ''))).split('/').filter(Boolean).pop() ?? ''
   let why: string
+  let held: HeldKind | undefined
   try {
     const r = (await ($ as unknown as WithSteps).manualSteps.add({ heading: CLOSE_HEADING, step: closeStep(folder) })) as { isShown?: unknown; reason?: unknown } | null | undefined
     if (r?.isShown === true) {
@@ -1179,11 +1406,104 @@ const closeCheck = async ($: EngineInterface, seq: number): Promise<void> => {
       if ((await $.state.get(closeSeqRef)).value !== seq) await withdrawClose($)
       return
     }
+    // #3817: the steps card is held, and manual steps' answer says which hold it is by a value.
+    held = heldKind(r)
     why = `the card could not be shown (${typeof r?.reason === 'string' && r.reason ? r.reason : 'its answer did not say it was shown'})`
   } catch (err) {
     why = `the card could not be pinned (${errorText(err, MOD)})`
+    // A call that threw may still have put the step on the steps card (one cut for time does), so
+    // the next turn start takes it back. Not when manual steps is not there to have taken it.
+    if (missingOf(err) === null) await $.state.set(closeStrayRef, true)
   }
-  await writeReasons($, false, [why], seen)
+  if (held === undefined) return writeReasons($, false, [why], seen)
+  // Manual steps kept the step on the held card, so it is taken back whatever follows.
+  await takeBackClose($)
+  // A turn that began while the pin was out: the session is working again, so it is not asked.
+  if ((await $.state.get(closeSeqRef)).value !== seq) return
+  // Pinned by this session while Dan was away or asleep: its steps are checked, and the card waits
+  // for him.
+  if (held === HELD_AWAY) return writeReasons($, false, [awayReason()], seen)
+  // #4593: carried steps another open session's card holds are that session's to pin.
+  const theirs = await carriedTheirs($)
+  if (theirs) return writeReasons($, false, [theirs], seen)
+  const asked = await askToCheckCarried($, end, prompts)
+  if (typeof asked === 'string') return writeReasons($, false, [asked], seen)
+  // The prompt could not be sent. A session that stays idle has no next turn end to try it at, so
+  // the quiet period is armed again here under the same count, and any turn or message since ends
+  // it unread as it does the first. A bounded number of times: a send that can never enter is not
+  // tried every few minutes for good, and the reason says which of the two it is.
+  const isTriedAgain = tries < CARRIED_RETRIES
+  const unsent = carriedReason({ failed: asked.failed, isTriedAgain })
+  await writeReasons($, false, [unsent], seen)
+  // Said in the log too: a send that fails in every session leaves a reasons file nobody opens.
+  $.ui.log(`Close this session: ${unsent}.`)
+  // Armed as the turn end arms the first, on the engine's clock, with a failure there logged alike.
+  if (isTriedAgain) $.clock.after(QUIET_MS, () => void closeCheck($, seq, end, tries + 1).catch(err => debug($, `the close this session card could not be judged (${errorText(err, MOD)})`)))
+}
+
+/**
+ * #3817: takes back the close step manual steps added to a held card. Left there it is listed to
+ * the session as a step carried from an earlier session, and comes along onto the card Dan sees
+ * when the session pins those steps, while it is still working. One that could not be taken back
+ * is marked, and the next turn start tries again (withdrawClose): before the session can pin when
+ * it was quiet, as it is whenever it is asked. Only when a turn had already begun while the pin was
+ * out is the try a turn late, and a step the session pinned onto the card in that turn comes off
+ * at the start of the next.
+ */
+const takeBackClose = async ($: EngineInterface): Promise<void> => {
+  try {
+    await ($ as unknown as WithSteps).manualSteps.withdraw({ title: CLOSE_TITLE })
+  } catch (err) {
+    debug($, `the close step added to the held steps card could not be taken back (${errorText(err, MOD)}); it is tried again at the next turn`)
+    await $.state.set(closeStrayRef, true)
+    return
+  }
+  // Taken back. A try that failed earlier in the same idle stretch (the check runs again with no
+  // turn between when its prompt could not be sent) left its mark and the one close step on the
+  // held card; that step is off now, so the mark goes and the next turn start takes nothing back.
+  if ((await $.state.get(closeStrayRef)).value === true) await $.state.set(closeStrayRef, false)
+}
+
+/**
+ * #3817 (Dan, 2026-11-27: "Ask the session to check first"): sends the session one prompt of its
+ * own, once per request of Dan's, asking it to check the steps carried from an earlier session and
+ * pin them again, and answers with the one reason to write, or with why it could not be sent. The
+ * close card can follow at a later quiet turn end once the steps are showing (pinned as they were
+ * kept, and Dan at home); a session that does not pin them gets no card for that request. Claimed
+ * before it is sent, so two checks at once ask once, and released when it did not enter, so a
+ * passing failure is asked again: by the caller while the session stays idle, and at the next
+ * quiet turn end after a turn (L368).
+ */
+const askToCheckCarried = async ($: EngineInterface, end: object, prompts: number): Promise<string | { failed: string }> => {
+  const asked = await $.state.get(askedCarriedRef)
+  if (asked.value !== undefined && asked.value >= prompts) return carriedReason('asked before')
+  // Every prompt of the mod leaves through `leave`, this one too though it asks for no box: a
+  // review found unanswered holds it unsent and unclaimed, so it is still to be asked once Dan
+  // has typed. `end` is the turn end the quiet period was armed at, whose reading is the one kept.
+  // Which review holds it decides the reason: one of a turn that has passed cannot be answered.
+  let isEarlier = false
+  const left = await leave($, {
+    end,
+    sends: true,
+    id: 'check-carried',
+    what: 'the prompt asking for the carried steps to be checked',
+    text: CHECK_CARRIED,
+    held: async why => {
+      isEarlier = why === UNANSWERED_EARLIER
+    },
+    claim: async () => (await $.state.set(askedCarriedRef, prompts, { ifVersion: asked.version })).isSet,
+    about: 'steps carried from an earlier session',
+  })
+  if (left === 'sent') return carriedReason('asked')
+  if (left === 'held') return carriedReason(isEarlier ? 'review earlier' : 'review')
+  // Nothing else must hold before it is sent, so what is left is a claim another check took.
+  if (typeof left === 'string') return carriedReason('asked before')
+  for (let i = 0; i < 10; i++) {
+    const held = await $.state.get(askedCarriedRef)
+    if (held.value !== prompts) break
+    if ((await $.state.set(askedCarriedRef, asked.value ?? -1, { ifVersion: held.version })).isSet) break
+  }
+  return { failed: left.failed }
 }
 
 /**
@@ -1206,17 +1526,20 @@ const cardShown = async ($: EngineInterface, prompts: number, seen: Seen): Promi
 /**
  * Takes the card down at a new turn, as withdrawn: a session working again is not one to close. Marked
  * down only once the withdraw has answered, so a withdraw that failed is tried again at the next turn.
+ * The same for a close step that could not be taken back from a held steps card (#3817).
  */
 const withdrawClose = async ($: EngineInterface): Promise<void> => {
   const held = await $.state.get(closedRef)
-  if (!held.value?.pinned) return
+  const isStray = (await $.state.get(closeStrayRef)).value === true
+  if (!held.value?.pinned && !isStray) return
   try {
     await ($ as unknown as WithSteps).manualSteps.withdraw({ title: CLOSE_TITLE })
   } catch (err) {
     debug($, `the close this session card could not be taken down (${errorText(err, MOD)}); it is tried again at the next turn`)
     return
   }
-  await $.state.set(closedRef, { ...held.value, pinned: false }, { ifVersion: held.version })
+  if (isStray) await $.state.set(closeStrayRef, false)
+  if (held.value?.pinned) await $.state.set(closedRef, { ...held.value, pinned: false }, { ifVersion: held.version })
 }
 
 /** Reading B: a main conversation Bash call, not run in the background, that may leave a process behind. */
@@ -1295,13 +1618,8 @@ export const register: Register = on => {
     const holds = await boxHolds($)
     const shown = (await $.state.get(shownRef)).value ?? []
     const prompts = (await $.state.get(promptsRef)).value ?? 0
-    // #3843: the met goals of this mod's own list go before the one Claude Code's record names:
-    // the one whose prompt is out (askMet) or whose call was refused for the review (noteDue),
-    // then those not yet asked for, oldest first (keepMet).
-    const due = (await $.state.get(metDueRef)).value
-    const askedFor = (await $.state.get(askedRef)).value ?? []
-    const kept = [...(due ? [due] : []), ...((await $.state.get(metKeptRef)).value ?? []).filter(k => !askedFor.includes(k.id))]
-    const d = decide({ goal, input, shown, prompts, holds, kept })
+    // #3843: the met goals of this mod's own list go before the one Claude Code's record names.
+    const d = decide({ goal, input, shown, prompts, holds, kept: await metAhead($) })
     if ('refuse' in d) return { deny: `No box yet: ${d.refuse.join('; ')}.` }
     const entry: GoalBoxShown = { key: d.show.key, kind: d.show.kind, at: await $.clock.now(), prompts }
     // #3843: a box that would show waits for the turn's end of turn review (review.ts).
@@ -1418,8 +1736,10 @@ export const register: Register = on => {
     return r
   }).catch(watchesOnly)
 
-  // The met record lands after the Stop hooks, so once the turn has ended the session is sent one
-  // prompt of its own to show the box. The main loop's own end only, never an interrupt.
+  // The met record lands after the Stop hooks, so the prompts that ask for the box are weighed
+  // once the turn has ended. Every end of the main conversation's turn is read here, since a
+  // review can be found only at the end of its own turn; one that did not end with an answer (an
+  // interrupt, a refusal, an error) sends nothing, and at most one prompt goes out at any end.
   on('turn.complete', async ($, e, next) => {
     const r = await next(e)
     // #3843: an answer of Dan's that nothing followed waits only until the turn it was given in ends.
@@ -1433,24 +1753,49 @@ export const register: Register = on => {
       // #3770: the quiet period before the close card, armed under this turn's count.
       const seq = (await $.state.get(closeSeqRef)).value ?? 0
       await $.state.set(closeAnswerRef, { seq, text: e.answer })
-      $.clock.after(QUIET_MS, () => void closeCheck($, seq).catch(err => debug($, `the close this session card could not be judged (${errorText(err, MOD)})`)))
+      $.clock.after(QUIET_MS, () => void closeCheck($, seq, e).catch(err => debug($, `the close this session card could not be judged (${errorText(err, MOD)})`)))
     }
     // #3843: read here whatever is waiting, so a prompt that falls due in a later turn is held too.
     await readAtEnd($, e)
     // #3843: an earlier request's held box, once Dan has typed since. One prompt a turn end, so this
     // one stands in for every other below, which ask for the same call.
-    if (await askOwed($, e, sends)) return r
+    // #3864: the prompt about a steps card worked through is one of those, so wherever another
+    // prompt for the box is sent the card's record is spent with it.
+    const askedOwed = await askOwed($, e, sends)
+    if (askedOwed === 'sent') {
+      await spendCardNow($)
+      return r
+    }
     // #3843: a call refused until the review was answered, and no box since. It stands in for the
     // prompts below in the same way.
-    if (await askAfterReview($, e, sends)) return r
+    const askedAgain = await askAfterReview($, e, sends)
+    if (askedAgain === 'sent') {
+      await spendCardNow($)
+      return r
+    }
+    // One that was tried and did not enter is tried again at the next turn end, and the card's
+    // record waits for that one: a second prompt for the same call is not sent behind it.
+    const cardWaits = askedOwed === 'failed' || askedAgain === 'failed'
     const goal = await goalNow($)
+    // #3864: a card worked through under a /goal still set asks nothing, then or once the goal is
+    // cleared: the goal's own check is what asks. One that could not be read leaves the card's
+    // prompt for a turn end where it can.
+    if (goal.state === 'set') await spendCardNow($)
     // With a /goal set or unreadable the box is the goal's, so no prompt for a request's box waits.
     if (goal.state !== 'none') return r
     // #3843: kept here before anything is weighed, so a met goal whose prompt does not go out at
     // this turn's end is still asked for after a new /goal has replaced it in Claude Code's record.
     await keepMet($, goal)
-    if (goal.met || (await metWaiting($, goal))) await askMet($, e, sends, goal)
-    else await askIfDone($, e, sends)
+    if (goal.met || (await metWaiting($, goal))) {
+      await askMet($, e, sends, goal)
+      // #3864: once no met goal's box is still to be shown, a steps card worked through is asked
+      // about as it is with no goal at all. Until then its record waits (askAfterCard, metOwed).
+      if (!cardWaits) await askAfterCard($, e, sends, goal)
+      return r
+    }
+    const askedDone = await askIfDone($, e, sends)
+    if (askedDone === 'sent') await spendCardNow($)
+    else if (askedDone === 'none' && !cardWaits) await askAfterCard($, e, sends, goal)
     return r
   })
 }

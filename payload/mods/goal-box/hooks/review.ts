@@ -1,4 +1,4 @@
-import { TOOL } from './box.ts'
+import { HELD_SAY, TOOL, YOURS_DONE, heldTail } from './box.ts'
 
 // The box waits for the end of turn review (claude-config#3843, second half). Pure, so every rule
 // is tested without a session.
@@ -60,8 +60,13 @@ const quoted = (word: string): string => `'${word.replace(/'/g, `'\\''`)}'`
  */
 export const answeredCommand = (transcript: string): string => `python3 ~/.claude/hooks/lib/review-record.py answered --transcript ${quoted(transcript)}`
 
-/** What the record says of this turn's review, or why it could not be read. */
-export type ReviewRead = { state: 'none' | 'handed' | 'answered' } | { unread: string }
+/**
+ * What the record says of this turn's review, or why it could not be read. `handedAt` is when the
+ * review was handed over, in milliseconds, where the record gives a time: the prompt about a steps
+ * card worked through is not sent when a review handed over after the card emptied has asked for
+ * the box already (#3864). A record with no usable time has none, and decides nothing there.
+ */
+export type ReviewRead = { state: 'none' | 'handed' | 'answered'; handedAt?: number } | { unread: string }
 
 const STATES = ['none', 'handed', 'answered'] as const
 
@@ -69,13 +74,18 @@ const STATES = ['none', 'handed', 'answered'] as const
 export const reviewRead = (r: { exitCode: number; stdout: string; stderr: string }): ReviewRead => {
   if (r.exitCode !== 0) return { unread: r.stderr.trim().split('\n').pop() || `the read of the review's record exited ${r.exitCode}` }
   let said: unknown
+  let at: unknown
   try {
-    said = (JSON.parse(r.stdout) as { state?: unknown } | null)?.state
+    const record = JSON.parse(r.stdout) as { state?: unknown; handed_at?: unknown } | null
+    said = record?.state
+    at = record?.handed_at
   } catch {
     said = undefined
   }
   const state = STATES.find(s => s === said)
-  return state ? { state } : { unread: `the read of the review's record answered ${JSON.stringify(r.stdout.trim().slice(0, 80))}, which names no state` }
+  if (!state) return { unread: `the read of the review's record answered ${JSON.stringify(r.stdout.trim().slice(0, 80))}, which names no state` }
+  // The record keeps seconds; every time of the mod's own is in milliseconds.
+  return typeof at === 'number' && Number.isFinite(at) ? { state, handedAt: Math.round(at * 1000) } : { state }
 }
 
 /**
@@ -247,10 +257,11 @@ export const shownUnreadText = (why: string): string => `The Goal accomplished b
 /**
  * What Dan is told when the mod sent the session a prompt about the box at a turn's end over a
  * record that could not be read: a review he has not answered would have stopped the prompt, and
- * whether there is one is not known.
+ * whether there is one is not known. `about` is what the prompt asked about, for the one prompt
+ * of the mod that asks for no box.
  */
-export const promptedUnreadText = (why: string): string =>
-  `The session was sent a prompt about the Goal accomplished box without knowing whether an end of turn review is waiting for Dan: the end of turn review's record could not be read (${why}).`
+export const promptedUnreadText = (why: string, about = 'the Goal accomplished box'): string =>
+  `The session was sent a prompt about ${about} without knowing whether an end of turn review is waiting for Dan: the end of turn review's record could not be read (${why}).`
 
 /**
  * What Dan is told, in a line he sees, once per request, when a prompt of this mod about the box
@@ -273,14 +284,16 @@ export const waitingText = (kind: 'request' | 'goal'): string =>
 /**
  * What the session is told, once, at a turn's end after a message Dan typed, when the box of an
  * earlier request of his was held for the review and never shown. Worded for a request that has
- * passed: he has asked for something since, so it never says "this request".
+ * passed: he has asked for something since, so it never says "this request". It counts every
+ * part of that request, not only the session's own, and where the box is held it asks for the
+ * one line every prompt about the box asks for, never for silence (#3864).
  */
 export const askOwedText = (): string =>
-  `GOAL ACCOMPLISHED BOX FROM AN EARLIER REQUEST. For an earlier request of Dan's in this session the Goal accomplished box was held back for the end of turn review, and no box has been shown since. He has sent a message since then. If every part of what he asked for is finished, call ${TOOL} now, with goal set to what he asked for and shipped listing what shipped, one short line each. Call it before anything else in this turn: a command or an edit first makes this a turn with a review of its own to come, and the call waits again. If part of it is still to do, or his message since has changed what he wants, do not call it and say nothing of the box.`
+  `GOAL ACCOMPLISHED BOX FROM AN EARLIER REQUEST. For an earlier request of Dan's in this session the Goal accomplished box was held back for the end of turn review, and no box has been shown since. He has sent a message since then. If every part of what he asked for is finished, call ${TOOL} now, with goal set to what he asked for and shipped listing what shipped, one short line each. Call it before anything else in this turn: a command or an edit first makes this a turn with a review of its own to come, and the call waits again. If part of it is still to do, or his message since has changed what he wants, do not call it, and ${HELD_SAY}.`
 
 /**
  * What the session is told, once per request, when a box was refused until the review had been
  * answered and the turn then ended with no box shown.
  */
 export const askAgainText = (): string =>
-  `GOAL ACCOMPLISHED BOX WAITING. Earlier in this request a call to ${TOOL} was refused until the end of turn review had run and Dan had answered it. That turn has ended and no box was shown since. If every part of what Dan asked for is finished, call ${TOOL} again now, with goal set to what he asked for and shipped listing what shipped, one short line each. Call it before anything else in this turn: a command or an edit first, the review's last step included, makes this a turn with a review of its own to come, and the call waits again. If part of it is still to do, do not call it and say nothing of the box.`
+  `GOAL ACCOMPLISHED BOX WAITING. Earlier in this request a call to ${TOOL} was refused until the end of turn review had run and Dan had answered it. That turn has ended and no box was shown since. If ${YOURS_DONE}, call ${TOOL} again now, with goal set to what he asked for and shipped listing what shipped, one short line each. Call it before anything else in this turn: a command or an edit first, the review's last step included, makes this a turn with a review of its own to come, and the call waits again. ${heldTail()}`

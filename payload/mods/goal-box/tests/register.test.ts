@@ -1,6 +1,7 @@
 import { expect, mock } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { pipeline } from './mod-kit/hooks/commands.ts'
+import { CARRIED_RETRIES, CHECK_CARRIED, HELD_AWAY, HELD_UNCHECKED, awayReason, carriedReason, heldKind } from '../hooks/close.ts'
 import * as request from '../hooks/request.ts'
 import type { On, Register } from 'claude-code'
 import DESIGN_FIXTURE from './1563-goal-box.fixture.ts'
@@ -145,11 +146,13 @@ const stepsMod: { name: string; register: Register } = {
         if (r.exitCode !== 0) throw new Error(r.stderr)
         return JSON.parse(r.stdout)
       }
-      const manualSteps = { add: (i: unknown) => call('add', i), finish: (i: unknown) => call('finish', i), withdraw: (i: unknown) => call('withdraw', i) }
+      const manualSteps = { add: (i: unknown) => call('add', i), finish: (i: unknown) => call('finish', i), withdraw: (i: unknown) => call('withdraw', i), owners: (i: unknown) => call('owners', i) }
       return { ...built, manualSteps }
     })
     on('turn.complete', async ($, e, next) => {
       await $.state.set({ plugin: 'manual-steps', key: 'card' } as never, JSON.parse((await $.process.run(['__others', 'card'])).stdout) as never)
+      // #3864: its record that the session recorded the last open step of a card.
+      await $.state.set({ plugin: 'manual-steps', key: 'emptied' } as never, JSON.parse((await $.process.run(['__others', 'emptied'])).stdout) as never)
       return next(e)
     })
   },
@@ -190,6 +193,26 @@ const sleepMod: { name: string; register: Register } = {
     })
   },
 }
+// #4197: scope modes' leave_pr_open, standing in. The real tool keeps Dan's answer in scope modes'
+// own state as it answers the call, so this writes what the world says he answered when it is
+// called, and nothing before. tests/test-goal-box-left-open-record.sh holds the key and the record's
+// shape to scope modes' own code.
+const LEAVE_TOOL = 'mcp__scope-modes__leave_pr_open'
+const leaveMod: { name: string; register: Register } = {
+  name: 'scope-modes',
+  register: on => {
+    on('engine.create', async ($, e, next) => {
+      const built = await next(e)
+      const isAsleep = async () => JSON.parse((await built.process.run(['__sleep'])).stdout) === true
+      return { ...built, scopeModes: { isAsleep } }
+    })
+    // A plugin in a test runs apart from this module, so the tool is named here in full.
+    on('tool.call', { tool: 'mcp__scope-modes__leave_pr_open' }, async $ => {
+      await $.state.set({ plugin: 'scope-modes', key: 'leftOpen' } as never, JSON.parse((await $.process.run(['__left'])).stdout) as never)
+      return { result: 'recorded', text: 'recorded' } as never
+    })
+  },
+}
 type Owed = { key: string; how: 'merged' | 'unproven' | 'waiting'; pr: number; at: number; cwd: string; repo?: string; named?: string; selector?: string }
 
 type Gh = { exitCode: number; stdout: string; stderr?: string }
@@ -206,7 +229,8 @@ type World = {
   /**
    * How the session registry holds this session (#2898): open, as a live session's record is; closed,
    * as the real registry lists a live session whose record a session end it outlived closed (no
-   * transcript looked up for it); or absent, with no id of its own (selfId null).
+   * transcript looked up for it); or absent, named as the caller with no record under its id (the
+   * registry always names the caller, #4476).
    */
   registry: 'open' | 'closed' | 'closed naming it' | 'absent'
   /** Where a transcript is on disk, by path; a string is the error checking that path gives. */
@@ -217,6 +241,8 @@ type World = {
   links: string[]
   /** What `gh pr list --state open` answers per repository; absent answers an empty list. */
   open: Record<string, Gh>
+  /** #4197: scope modes' record of the pull requests Dan chose to leave as they are, as its tool next writes it. */
+  left?: unknown
   /** null stands for an entry of the list that is not an agent at all, handed over as it is. */
   agents: ({ id: string; status: string; spawnedBy?: string; description?: string } | null)[]
   /** Why `$.agent.list()` throws, or '' when it lists `agents`. */
@@ -230,6 +256,10 @@ type World = {
   view: (q: { pr: string; repo?: string; cwd?: string; token?: string }) => Gh
   /** #3770: the manual steps card in manual steps' state, null when none is pinned. */
   stepsCard: unknown
+  /** #4593: manual steps' answer of which other open session holds each step; a string is why it could not be read. */
+  owners?: { self: string; holders: { session: string; project: string; steps: { title: string; url?: string; location?: string }[] }[] } | string
+  /** #3864: manual steps' record that the last open step of a card was recorded; absent is none yet. */
+  stepsEmptied?: unknown
   compactQueued: unknown
   compactFollowUp: unknown
   /** mod-kit's holds in its state (null leaves them unset). */
@@ -251,13 +281,15 @@ type World = {
   pinned: { heading: string; step: Record<string, unknown> }[]
   /**
    * How manual steps' noun answers a pin, one of everything its add can do (manual-steps
-   * hooks/register.tsx addStep and its noun): shown; not shown, with one of its four reasons;
+   * hooks/register.tsx addStep and its noun): shown; not shown, with one of its reasons;
    * refused (its deny); threw (its own method, when its hook did not answer); an answer that says
    * nothing; or no answer yet, until `releasePin` is called.
    */
   pinAnswer: PinAnswer
   pinCalls: number
   releasePin: () => void
+  /** #3817: what a pin with no answer yet answers once released, in place of shown. */
+  lateAnswer?: keyof typeof NOT_SHOWN
   /** Scope modes' sleep predicate: true while Dan is asleep (sleep mode). */
   asleep?: boolean
   /** Why manual steps' noun throws on a withdraw, or '' when it withdraws. */
@@ -298,13 +330,28 @@ type World = {
   /** #3843: a message typed with exactly this text is dropped by a hook beneath, so it never enters the session. */
   dropsTyped?: string
 }
-// manual steps' four reasons for not showing a step it was handed (addStep, word for word).
+// The answers for a step that was not shown: manual steps' own reasons (addStep, word for word),
+// then answers it never gives, which the goal box must read as it reads any other (#3817).
 const NOT_SHOWN = {
   'not shown: nobody at the prompt': 'this session has nobody at its prompt',
   'not shown: carried steps held': 'the steps carried from an earlier session are held until Claude checks them again',
+  'not shown: held while Dan is away': 'the steps this session pinned while Dan was away or asleep are held until they are pinned again once he is home and awake',
   'not shown: taken away': 'the card was taken away as it was added',
   'not shown: not drawn': 'the card could not be shown (no pane)',
+  'not shown: held in a third way': 'the steps card is held for a reason of a third kind',
+  'not shown: the unchecked words with no value': 'the steps carried from an earlier session are held until Claude checks them again',
+  'not shown: the unchecked words under the away value': 'the steps carried from an earlier session are held until Claude checks them again',
+  'not shown: the away words under the unchecked value': 'the steps this session pinned while Dan was away or asleep are held until they are pinned again once he is home and awake',
 } as const
+// #3817: the value manual steps gives beside its reason for a held card, which says why it is held.
+const HELD_AS: Partial<Record<keyof typeof NOT_SHOWN, string>> = {
+  'not shown: carried steps held': 'unchecked',
+  'not shown: held while Dan is away': 'away',
+  'not shown: held in a third way': 'a third kind',
+  'not shown: the unchecked words under the away value': 'away',
+  'not shown: the away words under the unchecked value': 'unchecked',
+}
+const notShown = (a: keyof typeof NOT_SHOWN) => ({ isShown: false, reason: NOT_SHOWN[a], ...(HELD_AS[a] ? { held: HELD_AS[a] } : {}) })
 type PinAnswer = 'shown' | keyof typeof NOT_SHOWN | 'refused' | 'threw' | 'says nothing' | 'null' | 'no answer yet'
 const link = (repo: string, pr: number, at = '2026-10-24T18:00:00.000Z') =>
   JSON.stringify({ type: 'pr-link', sessionId: 's1', prNumber: pr, prUrl: `https://github.com/${repo}/pull/${pr}`, prRepository: repo, timestamp: at })
@@ -383,6 +430,10 @@ const world = (on: On, init: Partial<World> = {}) => {
     }
     if (e.argv[0] === '__steps') {
       const input = JSON.parse(e.argv[2] as string) as { heading: string; step: Record<string, unknown>; title: string }
+      if (e.argv[1] === 'owners') {
+        if (typeof w.owners === 'string') return ok('', 1, w.owners)
+        return ok(JSON.stringify(w.owners ?? { self: 's1', holders: [] }))
+      }
       if (e.argv[1] === 'add') {
         w.pinCalls++
         const a = w.pinAnswer
@@ -390,8 +441,8 @@ const world = (on: On, init: Partial<World> = {}) => {
         if (a === 'threw') return ok('', 1, "the manual steps mod's own hook did not answer")
         if (a === 'says nothing') return ok('{}')
         if (a === 'null') return ok('null')
-        if (a === 'no answer yet') return new Promise(res => (w.releasePin = () => res(ok(JSON.stringify({ isShown: true }))))) as never
-        if (a !== 'shown') return ok(JSON.stringify({ isShown: false, reason: NOT_SHOWN[a] }))
+        if (a === 'no answer yet') return new Promise(res => (w.releasePin = () => res(ok(JSON.stringify(w.lateAnswer ? notShown(w.lateAnswer) : { isShown: true }))))) as never
+        if (a !== 'shown') return ok(JSON.stringify(notShown(a)))
         w.pinned.push({ heading: input.heading, step: input.step })
         return ok(JSON.stringify({ isShown: true }))
       }
@@ -401,10 +452,12 @@ const world = (on: On, init: Partial<World> = {}) => {
     }
     if (e.argv[0] === '__others') {
       if (e.argv[1] === 'card') return ok(JSON.stringify(w.stepsCard))
+      if (e.argv[1] === 'emptied') return ok(JSON.stringify(w.stepsEmptied ?? null))
       if (e.argv[1] === 'compact') return ok(JSON.stringify({ queued: w.compactQueued, followUp: w.compactFollowUp }))
       return ok(JSON.stringify(w.holds))
     }
     if (e.argv[0] === '__sleep') return ok(JSON.stringify(w.asleep === true))
+    if (e.argv[0] === '__left') return ok(JSON.stringify(w.left ?? []))
     if (e.argv[0] === '__jobs') return w.jobsFail ? ok('', 1, w.jobsFail) : ok(JSON.stringify(w.jobs))
     if (e.argv[0] === 'ps') {
       if (w.psFails === 'throws') return Promise.reject(new Error('ps could not be started')) as never
@@ -425,7 +478,7 @@ const world = (on: On, init: Partial<World> = {}) => {
       const me = { sessionId: 's1', transcriptPath: w.transcript || null, ...(w.transcript ? {} : { transcriptUnread: 'the transcript search was cut off' }) }
       if (w.registry === 'closed') return ok(JSON.stringify({ open: [], closed: [{ sessionId: 's1', transcriptPath: null }], unreadable: [], selfId: 's1' }))
       if (w.registry === 'closed naming it') return ok(JSON.stringify({ open: [], closed: [{ sessionId: 's1', transcriptPath: w.transcript }], unreadable: [], selfId: 's1' }))
-      if (w.registry === 'absent') return ok(JSON.stringify({ open: [], closed: [], unreadable: [], selfId: null }))
+      if (w.registry === 'absent') return ok(JSON.stringify({ open: [], closed: [], unreadable: [], selfId: 's1' }))
       return ok(JSON.stringify({ open: [me], closed: [], unreadable: [], selfId: 's1' }))
     }
     if (e.argv[0] === '__live') return ok(JSON.stringify({ owed: w.owed, verdicts: w.verdicts }))
@@ -800,6 +853,88 @@ test('not while a pull request this session touched is still open: GitHub asked 
   expect((await box($, ASKED, 'b2')).deny).toBeUndefined()
 })
 
+// ---- A pull request Dan chose to leave open (#4197) ----
+// On 2026-12-02 a session's pull request had to wait for another team's deploy. Dan picked "Leave
+// it open" in scope modes' leave_pr_open, and the box, called again with the same arguments, refused
+// in the same words: it never read his answer. The transcript names the repository in lower case
+// and his answer keeps the capitals the tool was given, so both spellings are run, and the rule's
+// own cases are in leftopen.test.ts.
+const HEAD = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678'
+const PUSHED = 'ffeeddccbbaa99887766554433221100ffeeddcc'
+const waitsOpen = (head = HEAD) => ({ links: [link('DanWright32/Overture', 4694)], open: { 'danwright32/overture': { exitCode: 0, stdout: JSON.stringify([{ number: 4694, headRefOid: head }]) } } })
+const withLeave = { plugins: [kit, registry, leaveMod] }
+const leaves = ($: Engine) => $.tool.call({ tool: LEAVE_TOOL, tool_use_id: 'l1', pr: 4694, repo: 'DanWright32/Overture', recommend: 'Leave it open', reason: 'It waits on a deploy.' } as never)
+const STILL_OPEN =
+  'No box yet: danwright32/overture#4694 is still open: merge it, close it if it is not part of this work, or, if it has to stay open after this session, call mcp__scope-modes__leave_pr_open so Dan can choose to leave it open, then call this again.'
+
+for (const spelled of ['DanWright32/Overture', 'danwright32/overture'])
+  test(`an open pull request refuses the box naming leave_pr_open, and the same call shows it once Dan's choice is recorded as ${spelled} (#4197)`, withLeave, async ($, on) => {
+    const { w, runs, cards } = world(on, waitsOpen())
+    await start($)
+    await says($, 'Prepare the change for tomorrow')
+    expect((await box($, ASKED)).deny).toBe(STILL_OPEN)
+    expect(await cards()).toEqual([])
+    // The refusal's own advice, followed: Dan answers, scope modes records it, the same call is made again.
+    w.left = [{ repo: spelled, number: 4694, head: HEAD, why: 'It waits on a deploy.' }]
+    await leaves($)
+    expect((await box($, ASKED, 'b2')).deny).toBeUndefined()
+    expect(await cards()).toHaveLength(1)
+    // GitHub is asked which commit each open pull request is on, in the one list it already asks for.
+    expect(runs().filter(a => a[0] === 'gh' && a[1] === 'pr').map(a => a[a.indexOf('--json') + 1])).toEqual(['number,headRefOid', 'number,headRefOid'])
+  })
+
+test('a pull request pushed to after Dan chose to leave it open holds the box again, saying so, until he chooses at the new commit (#4197)', withLeave, async ($, on) => {
+  const { w, cards } = world(on, { ...waitsOpen(PUSHED), left: [{ repo: 'DanWright32/Overture', number: 4694, head: HEAD, why: 'It waits on a deploy.' }] })
+  await start($)
+  await says($, 'Prepare the change for tomorrow')
+  await leaves($)
+  expect((await box($, ASKED)).deny).toBe(
+    'No box yet: danwright32/overture#4694 is still open, and was pushed to after Dan chose to leave it open at a1b2c3d (it is now at ffeeddc): merge it, or call mcp__scope-modes__leave_pr_open again so he can choose at the new commit, then call this again.',
+  )
+  expect(await cards()).toEqual([])
+  w.left = [{ repo: 'DanWright32/Overture', number: 4694, head: PUSHED, why: 'It waits on a deploy.' }]
+  await leaves($)
+  expect((await box($, ASKED, 'b2')).deny).toBeUndefined()
+})
+
+test("Dan's choice about another pull request, or the same number in another repository, leaves this one holding the box (#4197)", withLeave, async ($, on) => {
+  const { cards } = world(on, {
+    ...waitsOpen(),
+    left: [
+      { repo: 'DanWright32/Overture', number: 4695, head: HEAD, why: 'Another pull request.' },
+      { repo: 'DanWright32/Overture-Docs', number: 4694, head: HEAD, why: 'Another repository.' },
+      { repo: 'DanWright32/Overture', number: 4694, closed: true, why: 'Left closed, and it is open again.' },
+    ],
+  })
+  await start($)
+  await says($, 'Prepare the change for tomorrow')
+  await leaves($)
+  expect((await box($, ASKED)).deny).toBe(STILL_OPEN)
+  expect(await cards()).toEqual([])
+})
+
+// The box alone changed: the close this session card counts an open pull request as it did, and
+// its record says whose choice keeps it open, never advice that could not take the card's reason away.
+test('the close this session card still waits on a pull request Dan chose to leave open, and its record says it is his choice (#4197)', { plugins: [kit, registry, live, stepsMod, statusBar, watcher, leaveMod] }, async ($, on) => {
+  const { w, clock } = world(on, { ...waitsOpen(), left: [{ repo: 'DanWright32/Overture', number: 4694, head: HEAD, why: 'It waits on a deploy.' }] })
+  await start($)
+  await says($, 'Prepare the change for tomorrow')
+  await leaves($)
+  await workedAndQuiet($, clock)
+  expect(w.pinned).toHaveLength(0)
+  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: ['danwright32/overture#4694 is still open: Dan chose to leave it open at a1b2c3d'] })
+})
+
+test('the description says a pull request that has to stay open is settled by leave_pr_open, and is never a reason to hold the box back unasked (#4197)', withKit, async ($, on) => {
+  const { tools } = world(on)
+  await start($)
+  const said = tools[0]?.description ?? ''
+  expect(said).toContain("every pull request merged with the merge confirmed or left open by Dan's own choice, every deploy confirmed live.")
+  expect(said).toContain(
+    "A pull request that has to stay open after this session (it waits on a reviewer, another team's deploy or a date) does not hold the box once Dan has chosen to leave it open: call mcp__scope-modes__leave_pr_open for it, then call this. Never hold the box back for it by your own judgment.",
+  )
+})
+
 test('a pull request GitHub cannot be asked about holds the box, saying it could not be confirmed', withKit, async ($, on) => {
   const { cards } = world(on, { links: [link('danwright32/claude-config', 1700)], open: { 'danwright32/claude-config': { exitCode: 1, stdout: '', stderr: 'error connecting to api.github.com' } } })
   await start($)
@@ -899,7 +1034,8 @@ test('not while an agent this session started is still running; one a plugin sta
 
 // #3770: the box's holds now come from mod-kit's one list of what is in flight (hooks/mod-kit/
 // inflight.ts), asked for the box's three kinds. Written against the box as it was before that
-// change and passing there: the whole refusal, word for word and in order, is what it was.
+// change and passing there: the whole refusal, word for word and in order, is what it was, but for
+// the open pull request's advice, which has named leave_pr_open since #4197.
 test('parity: an agent, a merge and an open pull request refuse in the same words and order as before the shared list (#3770)', withLive, async ($, on) => {
   const { w } = world(on, {
     agents: [{ id: 'a1', status: 'running', description: 'Fix issue 1702' }, { id: 'a2', status: 'idle' }, { id: 'a3', status: 'waiting', spawnedBy: 'auto-session-name' }, { id: 'a4', status: 'pending', description: 'Second' }],
@@ -910,7 +1046,7 @@ test('parity: an agent, a merge and an open pull request refuse in the same word
   await start($)
   await says($, 'Add the goal box')
   expect((await box($, ASKED)).deny).toBe(
-    'No box yet: the agent "Fix issue 1702" is still running; the agent "Second" is still pending; danwright32/claude-config#1699 is still deploying: check it is live and call the is it live card tool again; danwright32/claude-config#1701 is still open: merge it, or close it if it is not part of this work.',
+    'No box yet: the agent "Fix issue 1702" is still running; the agent "Second" is still pending; danwright32/claude-config#1699 is still deploying: check it is live and call the is it live card tool again; danwright32/claude-config#1701 is still open: merge it, close it if it is not part of this work, or, if it has to stay open after this session, call mcp__scope-modes__leave_pr_open so Dan can choose to leave it open, then call this again.',
   )
   w.agentsFail = 'the agent list is gone'
   const r = (await box($, ASKED, 'b2')).deny ?? ''
@@ -1243,6 +1379,618 @@ test("undone steps that sessions working in other projects left under this folde
   await workedAndQuiet($, clock)
   expect(reasonsOf(w)).toMatchObject({ pinned: true, reasons: [] })
   expect(w.pinned).toHaveLength(1)
+})
+
+// #3817. Manual steps holds a card of steps kept from earlier sessions, and any step added to it,
+// until the session has checked the steps and pinned them again. Only a standing note asks for
+// that, so the close card cannot show there until the session does it unasked. So the session is
+// sent one prompt of its own per request of Dan's, the close step just added to the held card is
+// taken back, and the card can follow at a later quiet turn end once the steps are showing.
+// `OTHERS` is such a card: steps other sessions pinned, which hold nothing by themselves, and none
+// of this session's own. The stand in for manual
+// steps here only answers held or shown: that a step pinned under another title or link becomes
+// this session's own is manual steps' rule, held by its own tests and by
+// tests/test-close-card-carried-reason.sh.
+const OTHERS = { heading: 'Carried', steps: [{ title: 'Renew the certificate', url: 'https://certs.example', pinnedBy: 'an earlier session' }, { title: 'Rotate the signing key', location: 'The keys page', pinnedBy: 's3' }] }
+const CARRIED = 'not shown: carried steps held' as const
+const asksToCheck = (submitted: { text: string }[]) => submitted.filter(s => s.text.startsWith('CARRIED STEPS.'))
+const quietEnd = async ($: Engine$, clock: { advance: (ms: number) => Promise<void> }) => {
+  await stopped($)
+  await turnEnds($)
+  await clock.advance(QUIET_MS)
+}
+
+test('a steps card carried from an earlier session and not yet checked: the session is sent one prompt asking it to check and pin those steps, and the reasons file names the carried card as the one reason (#3817)', withAll, async ($, on) => {
+  const { w, clock, submitted } = world(on, { stepsCard: OTHERS, pinAnswer: CARRIED })
+  await start($)
+  await says($, 'Add the goal box')
+  await workedAndQuiet($, clock)
+  expect(w.pinned).toEqual([])
+  expect(asksToCheck(submitted).map(s => s.text)).toEqual([CHECK_CARRIED])
+  expect(submitted[submitted.length - 1]?.origin).toMatchObject({ kind: 'plugin' })
+  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [carriedReason('asked')] })
+  expect(reasonsOf(w)?.reasons[0]).toMatch(/^the card could not be shown \(the steps carried from an earlier session are held until Claude checks them again\); the session was asked to check them and pin them again/)
+  // The reason promises the card only under what the code needs for it: the steps showing, which
+  // needs each pinned as it was kept and Dan at home (manual steps holds every card while he is away).
+  expect(reasonsOf(w)?.reasons[0]).toMatch(/, and the card can follow at a later quiet turn end once they are showing: each pinned under the title and link or place it had, and Dan at home, since manual steps holds every card while he is away$/)
+})
+
+test('carried steps another open session\'s card holds are that session\'s to pin, so this session is not asked to pin them (#4593)', withAll, async ($, on) => {
+  const holders = [{ session: 's2', project: '/repo', steps: OTHERS.steps.map(({ pinnedBy: _p, ...s }) => s) }]
+  const { w, clock, submitted } = world(on, { stepsCard: OTHERS, pinAnswer: CARRIED, owners: { self: 's1', holders } })
+  await start($)
+  await says($, 'Add the goal box')
+  await workedAndQuiet($, clock)
+  expect(asksToCheck(submitted)).toEqual([])
+  expect(reasonsOf(w)?.reasons[0]).toContain('session s2')
+})
+
+test('with the record of who holds each step unreadable, carried steps are asked about as before, and why is in the log (#4593)', withAll, async ($, on) => {
+  const { clock, submitted } = world(on, { stepsCard: OTHERS, pinAnswer: CARRIED, owners: 'the session registry could not be read' })
+  await start($)
+  await says($, 'Add the goal box')
+  await workedAndQuiet($, clock)
+  expect(asksToCheck(submitted).map(s => s.text)).toEqual([CHECK_CARRIED])
+})
+
+test('the prompt asking for carried steps to be checked says what to do in words the session can act on, and stays short (#3817)', async () => {
+  expect(CHECK_CARRIED).toMatch(/^CARRIED STEPS\. /)
+  expect(CHECK_CARRIED).toContain('carried over from an earlier session')
+  expect(CHECK_CARRIED).toContain('pin them again with the manual steps tool')
+  // What the card following rests on: manual steps knows a pinned step as the kept one by its
+  // title and its link or place, and one it does not know becomes this session's own step, which
+  // holds the close card until Dan has done it.
+  expect(CHECK_CARRIED).toContain('Keep each title and link or place as it is, or the close card stays back.')
+  // Its last sentence asks for a reply that is not a question: an answer ending on one keeps the card back.
+  expect(CHECK_CARRIED).toMatch(/ Say in one line what you found, with no question\.$/)
+  // Dan reads it too: no name from inside the mods that he would have to read past.
+  for (const inside of ['manual-steps steps tool', 'already-done', 'manual steps note']) expect(CHECK_CARRIED).not.toContain(inside)
+  // It is sent while Dan is away too, where the steps the session then pins stay held until he is
+  // home: so it promises no card. Its wording is held as it was, without the two phrases below.
+  for (const untrue of ['have not been checked', 'follows by itself']) expect(CHECK_CARRIED).not.toContain(untrue)
+  // Each time it is sent he reads it: ceilings in words and in characters, so it cannot grow unnoticed.
+  expect(CHECK_CARRIED.split(/\s+/).length).toBeLessThan(81)
+  expect(CHECK_CARRIED.length).toBeLessThan(453)
+  // His writing rules: none of the three marks used as a break between words, each named by its code.
+  for (const mark of [String.fromCharCode(0x2014), String.fromCharCode(0x2013), ` ${String.fromCharCode(0x2d)} `]) expect(CHECK_CARRIED.includes(mark)).toBe(false)
+})
+
+test('the close step just added to the held card is taken back, so it never comes along onto the card when the session pins its carried steps (#3817)', withAll, async ($, on) => {
+  const { w, clock } = world(on, { stepsCard: OTHERS, pinAnswer: CARRIED })
+  await start($)
+  await says($, 'Add the goal box')
+  await workedAndQuiet($, clock)
+  expect(w.pinCalls).toBe(1)
+  expect(w.withdrawn).toEqual([CLOSE_TITLE])
+})
+
+test('asked once per request: a second quiet turn end with the steps still held sends no other prompt, takes the step back again, and the reason says the session was already asked (#3817)', withAll, async ($, on) => {
+  const { w, clock, submitted } = world(on, { stepsCard: OTHERS, pinAnswer: CARRIED })
+  await start($)
+  await says($, 'Add the goal box')
+  await workedAndQuiet($, clock)
+  expect(asksToCheck(submitted)).toHaveLength(1)
+  // The session answered the prompt without pinning: its turn starts and ends, and it is quiet again.
+  await turnStarts($)
+  await quietEnd($, clock)
+  await quietEnd($, clock)
+  expect(asksToCheck(submitted)).toHaveLength(1)
+  expect(w.pinCalls).toBe(3)
+  expect(w.withdrawn).toEqual([CLOSE_TITLE, CLOSE_TITLE, CLOSE_TITLE])
+  expect(w.pinned).toEqual([])
+  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [carriedReason('asked before')] })
+  expect(reasonsOf(w)?.reasons[0]).toMatch(/already asked once for this request .* and they are still held$/)
+})
+
+test('once the session has pinned its carried steps, the next quiet turn end shows the close card (#3817)', withAll, async ($, on) => {
+  const { w, clock, submitted } = world(on, { stepsCard: OTHERS, pinAnswer: CARRIED })
+  await start($)
+  await says($, 'Add the goal box')
+  await workedAndQuiet($, clock)
+  expect(w.pinned).toEqual([])
+  // The prompt's own turn: the session checks the steps and pins them again, so the card is no
+  // longer held, and they stay the earlier sessions' steps, which hold nothing.
+  await turnStarts($)
+  w.pinAnswer = 'shown'
+  await quietEnd($, clock)
+  expect(w.pinned).toHaveLength(1)
+  expect(w.pinned[0]?.heading).toBe(CLOSE_HEADING)
+  expect(reasonsOf(w)).toMatchObject({ pinned: true, reasons: [] })
+  expect(asksToCheck(submitted)).toHaveLength(1)
+  // Nothing was left to take down but the step taken back while the card was held.
+  expect(w.withdrawn).toEqual([CLOSE_TITLE])
+})
+
+test("a new request of Dan's, with its own box and the steps still held, asks once more (#3817)", withAll, async ($, on) => {
+  const { clock, submitted } = world(on, { stepsCard: OTHERS, pinAnswer: CARRIED })
+  await start($)
+  await says($, 'Add the goal box')
+  await workedAndQuiet($, clock)
+  expect(asksToCheck(submitted)).toHaveLength(1)
+  await says($, 'Now make the status bar quieter')
+  await workedAndQuiet($, clock, { box: false })
+  // No box for the new request yet, so the card is not due and nothing is asked.
+  expect(asksToCheck(submitted)).toHaveLength(1)
+  await workedAndQuiet($, clock, { id: 'b2' })
+  expect(asksToCheck(submitted)).toHaveLength(2)
+  await quietEnd($, clock)
+  expect(asksToCheck(submitted)).toHaveLength(2)
+})
+
+// No prompt of the goal box is sent while an end of turn review found handed over stands
+// unanswered (#3843), and this one leaves the same way. Here the review is handed over at the end
+// of the turn the box was shown in, so the close card is due with the review still open.
+test('carried steps not yet checked while an end of turn review stands unanswered: the session is not asked, the close step is taken back, the reason says why, and the session is asked once the review is answered (#3817, #3843)', withAll, async ($, on) => {
+  const { w, clock, submitted } = world(on, { stepsCard: OTHERS, pinAnswer: CARRIED })
+  await start($)
+  await says($, 'Add the goal box')
+  expect((await box($, ASKED)).deny).toBeUndefined()
+  w.review = reviewSays('handed')
+  await quietEnd($, clock)
+  expect(asksToCheck(submitted)).toEqual([])
+  expect(w.pinned).toEqual([])
+  expect(w.withdrawn).toEqual([CLOSE_TITLE])
+  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [carriedReason('review')] })
+  expect(reasonsOf(w)?.reasons[0]).toMatch(/^the card could not be shown \(the steps carried from an earlier session are held until Claude checks them again\); the session was not asked to check them, since an end of turn review handed over this turn is not on record as answered/)
+  // While its turn is still the current one the review can be answered on record, and his message ends it too.
+  expect(reasonsOf(w)?.reasons[0]).toMatch(/, so it can be asked once that review is on record as answered before another turn begins, or after Dan's next message once that request has its own Goal accomplished box$/)
+  // Held, not spent: a later end of the same turn finds the review answered, and the session is asked.
+  w.review = reviewSays('answered')
+  await quietEnd($, clock)
+  expect(asksToCheck(submitted).map(s => s.text)).toEqual([CHECK_CARRIED])
+  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [carriedReason('asked')] })
+})
+
+// The line Dan sees for a held prompt says the box is waiting and was not asked for. Here the box
+// has been shown, so that line would be false: the reasons file says what waits.
+test('the prompt asking for carried steps to be checked, held over an unanswered review, tells Dan nothing about the Goal accomplished box, which has been shown (#3817, #3843)', withAll, async ($, on) => {
+  const { w, clock, submitted, seen } = world(on, { stepsCard: OTHERS, pinAnswer: CARRIED })
+  await start($)
+  await says($, 'Add the goal box')
+  expect((await box($, ASKED)).deny).toBeUndefined()
+  w.review = reviewSays('handed')
+  await quietEnd($, clock)
+  expect(asksToCheck(submitted)).toEqual([])
+  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [carriedReason('review')] })
+  expect(seen).toEqual([])
+})
+
+test("the prompt asking for carried steps to be checked, held over a review that is never answered, is sent once Dan's next message has its own box (#3817, #3843)", withAll, async ($, on) => {
+  const { w, clock, submitted } = world(on, { stepsCard: OTHERS, pinAnswer: CARRIED })
+  await start($)
+  await says($, 'Add the goal box')
+  expect((await box($, ASKED)).deny).toBeUndefined()
+  w.review = reviewSays('handed')
+  await quietEnd($, clock)
+  expect(asksToCheck(submitted)).toEqual([])
+  // His message ends what the turn before it left, and the record reads none for the new turn.
+  w.review = reviewSays('none')
+  await says($, 'Now make the status bar quieter')
+  await workedAndQuiet($, clock, { id: 'b2' })
+  expect(asksToCheck(submitted).map(s => s.text)).toEqual([CHECK_CARRIED])
+  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [carriedReason('asked')] })
+})
+
+// Once another turn has begun, the unanswered review is one of an earlier turn: nothing on record
+// can answer it, and it holds every prompt until Dan types. The rows above all judge before that.
+test("carried steps not yet checked while a review left unanswered in an earlier turn stands: at the quiet end of a turn Dan did not start the session is not asked, the close step is taken back and the reason written, and his next message with its own box asks once (#3817, #3843)", withAll, async ($, on) => {
+  const { w, clock, submitted, seen } = world(on, { stepsCard: OTHERS, pinAnswer: CARRIED })
+  await start($)
+  await says($, 'Add the goal box')
+  expect((await box($, ASKED)).deny).toBeUndefined()
+  w.review = reviewSays('handed')
+  await quietEnd($, clock)
+  expect(asksToCheck(submitted)).toEqual([])
+  // A turn he did not start, whose own record reads none.
+  w.review = reviewSays('none')
+  await turnStarts($)
+  await quietEnd($, clock)
+  expect(asksToCheck(submitted)).toEqual([])
+  expect(w.pinned).toEqual([])
+  expect(w.withdrawn).toEqual([CLOSE_TITLE, CLOSE_TITLE])
+  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [carriedReason('review earlier')] })
+  // Only his message ends this hold, so the reason offers no answer on record as a way out.
+  expect(reasonsOf(w)?.reasons[0]).toMatch(/^the card could not be shown \(the steps carried from an earlier session are held until Claude checks them again\); the session was not asked to check them, since an end of turn review handed over in an earlier turn was left unanswered/)
+  expect(reasonsOf(w)?.reasons[0]).toMatch(/, so it can be asked only after Dan's next message, once that request has its own Goal accomplished box$/)
+  expect(reasonsOf(w)?.reasons[0]).not.toContain('once that review is')
+  expect(seen).toEqual([])
+  await says($, 'Now make the status bar quieter')
+  await workedAndQuiet($, clock, { id: 'b2' })
+  expect(asksToCheck(submitted).map(s => s.text)).toEqual([CHECK_CARRIED])
+  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [carriedReason('asked')] })
+})
+
+// The prompt's own turn calls the steps tool, so it can end with a review of its own. The close
+// card is a step on the steps card, not a prompt, and no review holds it.
+test("the turn the carried steps prompt starts ends with a review handed over and not answered: with the steps pinned, the close card still shows at that turn's quiet end, and nothing more is asked (#3817, #3843)", withAll, async ($, on) => {
+  const { w, clock, submitted } = world(on, { stepsCard: OTHERS, pinAnswer: CARRIED })
+  await start($)
+  await says($, 'Add the goal box')
+  await workedAndQuiet($, clock)
+  expect(asksToCheck(submitted)).toHaveLength(1)
+  await turnStarts($)
+  w.pinAnswer = 'shown'
+  w.review = reviewSays('handed')
+  await quietEnd($, clock)
+  expect(w.pinned).toHaveLength(1)
+  expect(w.pinned[0]?.heading).toBe(CLOSE_HEADING)
+  expect(reasonsOf(w)).toMatchObject({ pinned: true, reasons: [] })
+  expect(asksToCheck(submitted)).toHaveLength(1)
+})
+
+test("the prompt asking for carried steps to be checked, sent when the review's record could not be read, is said to Dan as a prompt about carried steps, never about the box (#3817, #3843)", withAll, async ($, on) => {
+  const { w, clock, submitted, seen } = world(on, { stepsCard: OTHERS, pinAnswer: CARRIED })
+  await start($)
+  await says($, 'Add the goal box')
+  expect((await box($, ASKED)).deny).toBeUndefined()
+  w.review = { exitCode: 3, stdout: '', stderr: 'review-record: the transcript could not be read (timed out)' }
+  await quietEnd($, clock)
+  expect(asksToCheck(submitted).map(s => s.text)).toEqual([CHECK_CARRIED])
+  expect(seen).toHaveLength(1)
+  expect(seen[0]).toMatch(/^The session was sent a prompt about steps carried from an earlier session without knowing whether an end of turn review is waiting for Dan: the end of turn review's record could not be read \(.*timed out.*\)\.$/)
+})
+
+// A send that failed leaves a session that may stay idle, and an idle session has no next turn
+// end: so the quiet period is armed again by the check itself, a bounded number of times, and only
+// the clock moves in these tests.
+const sendTries = (w: World) => w.held.filter(h => h === 'submit').length
+
+test('a prompt asking for carried steps to be checked that could not be sent is said in the reason and sent again once the session has been quiet for as long again, with no turn between (#3817)', withAll, async ($, on) => {
+  const { w, clock, submitted } = world(on, { stepsCard: OTHERS, pinAnswer: CARRIED, submitFails: ['throw', 'drop'] })
+  await start($)
+  await says($, 'Add the goal box')
+  await workedAndQuiet($, clock)
+  expect(asksToCheck(submitted)).toEqual([])
+  // A hook that throws beneath is skipped by the engine, which answers in words of its own.
+  expect(reasonsOf(w)?.pinned).toBe(false)
+  expect(reasonsOf(w)?.reasons).toHaveLength(1)
+  expect(reasonsOf(w)?.reasons[0]).toMatch(/^the card could not be shown \(the steps carried from an earlier session are held until Claude checks them again\); the session could not be asked to check them \(.+\), so it is asked again once the session has been quiet for as long again$/)
+  await clock.advance(QUIET_MS)
+  expect(sendTries(w)).toBe(2)
+  expect(asksToCheck(submitted)).toEqual([])
+  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [carriedReason({ failed: 'held by a guard beneath', isTriedAgain: true })] })
+  await clock.advance(QUIET_MS)
+  expect(asksToCheck(submitted)).toHaveLength(1)
+  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [carriedReason('asked')] })
+  // Sent, so nothing is armed again: the close step was added and taken back once for each try.
+  await clock.advance(QUIET_MS * 3)
+  expect(sendTries(w)).toBe(3)
+  expect(w.pinCalls).toBe(3)
+  expect(w.withdrawn).toEqual([CLOSE_TITLE, CLOSE_TITLE, CLOSE_TITLE])
+})
+
+test('a prompt asking for carried steps to be checked that keeps failing is tried a bounded number of times in an idle session, says so, and is tried afresh after the next turn (#3817)', withAll, async ($, on) => {
+  const { w, clock, submitted } = world(on, { stepsCard: OTHERS, pinAnswer: CARRIED, submitFails: Array.from({ length: CARRIED_RETRIES + 2 }, () => 'drop' as const) })
+  await start($)
+  await says($, 'Add the goal box')
+  await workedAndQuiet($, clock)
+  expect(sendTries(w)).toBe(1)
+  for (let i = 0; i < CARRIED_RETRIES; i++) await clock.advance(QUIET_MS)
+  expect(sendTries(w)).toBe(CARRIED_RETRIES + 1)
+  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [carriedReason({ failed: 'held by a guard beneath', isTriedAgain: false })] })
+  expect(reasonsOf(w)?.reasons[0]).toMatch(/the session could not be asked to check them \(held by a guard beneath\) at 4 tries in a row, so it is asked again only at a quiet turn end after the session's next turn$/)
+  // The limit: however long the session stays idle, nothing more is tried.
+  await clock.advance(QUIET_MS * 5)
+  expect(sendTries(w)).toBe(CARRIED_RETRIES + 1)
+  // The next turn's quiet end starts afresh: one more failure, then it is sent.
+  await turnStarts($)
+  await quietEnd($, clock)
+  expect(sendTries(w)).toBe(CARRIED_RETRIES + 2)
+  expect(asksToCheck(submitted)).toEqual([])
+  await clock.advance(QUIET_MS)
+  expect(asksToCheck(submitted)).toHaveLength(1)
+})
+
+test('a prompt asking for carried steps to be checked that could not be sent is not tried again once the session is working again (#3817)', withAll, async ($, on) => {
+  const { w, clock, submitted } = world(on, { stepsCard: OTHERS, pinAnswer: CARRIED, submitFails: ['drop'] })
+  await start($)
+  await says($, 'Add the goal box')
+  await workedAndQuiet($, clock)
+  expect(sendTries(w)).toBe(1)
+  await turnStarts($)
+  await clock.advance(QUIET_MS * 2)
+  expect(sendTries(w)).toBe(1)
+  expect(asksToCheck(submitted)).toEqual([])
+  expect(w.pinCalls).toBe(1)
+})
+
+test('the prompt asking for carried steps to be checked holds back a reload of goal-box while it waits (#3817, #2132)', withAll, async ($, on) => {
+  const { w, clock } = world(on, { stepsCard: OTHERS, pinAnswer: CARRIED })
+  await start($)
+  await says($, 'Add the goal box')
+  await workedAndQuiet($, clock)
+  expect(w.held).toEqual([
+    `hold ${JSON.stringify({ mod: 'goal-box', id: 'check-carried', what: 'the prompt asking for the carried steps to be checked', ms: 60 * 60_000 })}`,
+    'submit',
+    `release ${JSON.stringify({ mod: 'goal-box', id: 'check-carried' })}`,
+  ])
+})
+
+test('a close step that could not be taken back from the held card is taken back at the next turn start, before the session can pin it onto the card (#3817)', withAll, async ($, on) => {
+  const { w, clock, logs, submitted } = world(on, { stepsCard: OTHERS, pinAnswer: CARRIED, withdrawFails: "the manual steps mod's own hook did not answer" })
+  await start($)
+  await says($, 'Add the goal box')
+  await workedAndQuiet($, clock)
+  expect(w.withdrawn).toEqual([])
+  // The session is asked all the same: the steps are still held, and the turn the prompt starts
+  // is where the step is taken back.
+  expect(asksToCheck(submitted)).toHaveLength(1)
+  expect(logs.join('\n')).toMatch(/goal-box: the close step added to the held steps card could not be taken back \(.*did not answer.*\); it is tried again at the next turn/)
+  w.withdrawFails = ''
+  await turnStarts($)
+  expect(w.withdrawn).toEqual([CLOSE_TITLE])
+  // Taken back, so the turn after has nothing to take back.
+  await turnStarts($, 't3')
+  expect(w.withdrawn).toEqual([CLOSE_TITLE])
+})
+
+test('a close step that could not be taken back, then is at a later try in the same idle stretch, leaves nothing for the next turn start to take back (#3817)', withAll, async ($, on) => {
+  const { w, clock, submitted } = world(on, { stepsCard: OTHERS, pinAnswer: CARRIED, submitFails: ['drop'], withdrawFails: "the manual steps mod's own hook did not answer" })
+  await start($)
+  await says($, 'Add the goal box')
+  await workedAndQuiet($, clock)
+  expect(w.withdrawn).toEqual([])
+  expect(asksToCheck(submitted)).toEqual([])
+  // The prompt could not be sent, so the check runs again with no turn between, and this time
+  // manual steps answers the take back: the one close step on the held card is off it.
+  w.withdrawFails = ''
+  await clock.advance(QUIET_MS)
+  expect(w.withdrawn).toEqual([CLOSE_TITLE])
+  expect(asksToCheck(submitted)).toHaveLength(1)
+  await turnStarts($)
+  expect(w.withdrawn).toEqual([CLOSE_TITLE])
+})
+
+test('a pin still out when a new turn starts that comes back held: the step is taken back, and a session working again is not asked to check anything (#3817)', withAll, async ($, on) => {
+  const { w, clock, submitted } = world(on, { stepsCard: OTHERS, pinAnswer: 'no answer yet', lateAnswer: CARRIED })
+  await start($)
+  await says($, 'Add the goal box')
+  await workedAndQuiet($, clock)
+  await turnStarts($)
+  w.releasePin()
+  await clock.settle()
+  expect(w.withdrawn).toEqual([CLOSE_TITLE])
+  expect(asksToCheck(submitted)).toEqual([])
+  expect(reasonsOf(w)).toBeNull()
+  // Not claimed, so the next quiet turn end with the steps still held asks.
+  w.pinAnswer = CARRIED
+  await quietEnd($, clock)
+  expect(asksToCheck(submitted)).toHaveLength(1)
+})
+
+test('a pin that comes back held after a turn began, whose step could not be taken back: the turn after takes it back (#3817)', withAll, async ($, on) => {
+  const { w, clock, submitted } = world(on, { stepsCard: OTHERS, pinAnswer: 'no answer yet', lateAnswer: CARRIED, withdrawFails: "the manual steps mod's own hook did not answer" })
+  await start($)
+  await says($, 'Add the goal box')
+  await workedAndQuiet($, clock)
+  await turnStarts($)
+  w.releasePin()
+  await clock.settle()
+  expect(w.withdrawn).toEqual([])
+  expect(asksToCheck(submitted)).toEqual([])
+  w.withdrawFails = ''
+  await turnStarts($, 't3')
+  expect(w.withdrawn).toEqual([CLOSE_TITLE])
+})
+
+// What must not change. A step this session pinned for Dan still keeps the close card back, as it
+// did: nothing is pinned, nothing is asked and nothing is taken back. And manual steps' other
+// reasons for not showing a step are not the carried card, so none of them asks the session.
+test('a card with a step Dan still has to do keeps the close card back as before: no pin is tried and the session is not asked to check anything (#3817)', withAll, async ($, on) => {
+  const { w, clock, submitted } = world(on, { stepsCard: { heading: 'h', steps: [...OTHERS.steps, { title: 'Add the key', url: 'https://a.example', pinnedBy: 's1' }] }, pinAnswer: CARRIED })
+  await start($)
+  await says($, 'Add the goal box')
+  await workedAndQuiet($, clock)
+  expect(w.pinCalls).toBe(0)
+  expect(asksToCheck(submitted)).toEqual([])
+  expect(w.withdrawn).toEqual([])
+  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: ['the manual step "Add the key" is not done'] })
+})
+
+for (const answer of ['not shown: nobody at the prompt', 'not shown: taken away', 'not shown: not drawn', 'says nothing', 'refused', 'threw'] as const) {
+  test(`a pin that comes back ${answer} is not a carried card: the session is not asked to check steps, and nothing is taken back (#3817)`, withAll, async ($, on) => {
+    const { w, clock, submitted } = world(on, { pinAnswer: answer })
+    await start($)
+    await says($, 'Add the goal box')
+    await workedAndQuiet($, clock)
+    expect(w.pinCalls).toBe(1)
+    expect(asksToCheck(submitted)).toEqual([])
+    expect(w.withdrawn).toEqual([])
+    expect(reasonsOf(w)?.reasons.join(' ')).not.toMatch(/the session was asked/)
+  })
+}
+
+// #3817, Dan away (his answer by picker on 2026-11-27: "Ask only if unchecked"). While he is away
+// manual steps holds every steps card the session pins, so a card whose carried steps this session
+// has already checked and pinned is held too. Manual steps says which of the two it is by a value,
+// `held`, beside its reason, and the goal box asks the session to check only for the unchecked one.
+// For the away one it takes its close step back, asks nothing and writes that the card waits for
+// him to be home.
+const AWAY = 'not shown: held while Dan is away' as const
+
+test('Dan away and the carried steps already checked and pinned by this session: the session is sent no prompt, the close step is taken back, and the reason says the card waits until he is home (#3817)', withAll, async ($, on) => {
+  const { w, clock, submitted } = world(on, { stepsCard: OTHERS, pinAnswer: AWAY })
+  await start($)
+  await says($, 'Add the goal box')
+  await workedAndQuiet($, clock)
+  expect(w.pinCalls).toBe(1)
+  expect(w.pinned).toEqual([])
+  expect(asksToCheck(submitted)).toEqual([])
+  expect(w.withdrawn).toEqual([CLOSE_TITLE])
+  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [awayReason()] })
+  expect(reasonsOf(w)?.reasons[0]).toMatch(/^the card could not be shown \(the steps this session pinned while Dan was away or asleep are held until they are pinned again once he is home and awake\); the session has pinned them already, so it was not asked to check them/)
+  expect(reasonsOf(w)?.reasons[0]).not.toMatch(/the session was asked|until Claude checks them again/)
+  // His next request from away, with a box of its own: still nothing is asked.
+  await says($, 'Now make the status bar quieter')
+  await workedAndQuiet($, clock, { id: 'b2' })
+  expect(w.pinCalls).toBe(2)
+  expect(asksToCheck(submitted)).toEqual([])
+  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [awayReason()] })
+})
+
+test('a pin still out when a new turn starts that comes back held while Dan is away: the step is taken back, and no reason is written over a session that is working again (#3817)', withAll, async ($, on) => {
+  const { w, clock, submitted } = world(on, { stepsCard: OTHERS, pinAnswer: 'no answer yet', lateAnswer: AWAY })
+  await start($)
+  await says($, 'Add the goal box')
+  await workedAndQuiet($, clock)
+  await turnStarts($)
+  w.releasePin()
+  await clock.settle()
+  expect(w.withdrawn).toEqual([CLOSE_TITLE])
+  expect(asksToCheck(submitted)).toEqual([])
+  expect(reasonsOf(w)).toBeNull()
+})
+
+test('Dan away and the close step could not be taken back from the held card: the reason still says the card waits for him, nothing is asked, and the next turn start takes the step back (#3817)', withAll, async ($, on) => {
+  const { w, clock, logs, submitted } = world(on, { stepsCard: OTHERS, pinAnswer: AWAY, withdrawFails: "the manual steps mod's own hook did not answer" })
+  await start($)
+  await says($, 'Add the goal box')
+  await workedAndQuiet($, clock)
+  expect(w.withdrawn).toEqual([])
+  expect(asksToCheck(submitted)).toEqual([])
+  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [awayReason()] })
+  expect(logs.join('\n')).toMatch(/goal-box: the close step added to the held steps card could not be taken back \(.*did not answer.*\); it is tried again at the next turn/)
+  w.withdrawFails = ''
+  await turnStarts($)
+  expect(w.withdrawn).toEqual([CLOSE_TITLE])
+  await turnStarts($, 't3')
+  expect(w.withdrawn).toEqual([CLOSE_TITLE])
+})
+
+test('a pin that threw may have left its step on the steps card, so the next turn start takes it back, once (#3817)', withAll, async ($, on) => {
+  const { w, clock } = world(on, { stepsCard: OTHERS, pinAnswer: 'threw' })
+  await start($)
+  await says($, 'Add the goal box')
+  await workedAndQuiet($, clock)
+  expect(w.withdrawn).toEqual([])
+  expect(reasonsOf(w)?.reasons[0]).toMatch(/^the card could not be pinned \(/)
+  await turnStarts($)
+  expect(w.withdrawn).toEqual([CLOSE_TITLE])
+  await turnStarts($, 't3')
+  expect(w.withdrawn).toEqual([CLOSE_TITLE])
+})
+
+test('a pin that threw because manual steps is not loaded left no step anywhere, so no turn start tries to take one back (#3817)', { plugins: [kit, registry, live, statusBar, watcher, sleepMod] }, async ($, on) => {
+  const { w, clock, logs } = world(on)
+  await start($)
+  await says($, 'Add the goal box')
+  await workedAndQuiet($, clock)
+  expect(reasonsOf(w)?.reasons[0]).toMatch(/^the card could not be pinned \(/)
+  await turnStarts($)
+  await turnStarts($, 't3')
+  expect(logs.join('\n')).not.toMatch(/could not be taken down|could not be taken back/)
+})
+
+test('a prompt asking for carried steps to be checked that could not be sent is said in the log as well as in the reasons file, once for each try that failed (#3817)', withAll, async ($, on) => {
+  const { w, clock, logs, submitted } = world(on, { stepsCard: OTHERS, pinAnswer: CARRIED, submitFails: ['drop', 'drop'] })
+  const said = () => logs.filter(l => l.startsWith('Close this session: '))
+  await start($)
+  await says($, 'Add the goal box')
+  await workedAndQuiet($, clock)
+  expect(said()).toEqual([`Close this session: ${carriedReason({ failed: 'held by a guard beneath', isTriedAgain: true })}.`])
+  await clock.advance(QUIET_MS)
+  expect(said()).toHaveLength(2)
+  // Sent at the third try: nothing more is said, since the reasons file holds the rest.
+  await clock.advance(QUIET_MS)
+  expect(asksToCheck(submitted)).toHaveLength(1)
+  expect(said()).toHaveLength(2)
+  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [carriedReason('asked')] })
+})
+
+test('Dan away and the carried steps not checked: the session is asked once, and after it has checked and pinned them neither the next quiet turn end nor his next request asks again (#3817)', withAll, async ($, on) => {
+  const { w, clock, submitted } = world(on, { stepsCard: OTHERS, pinAnswer: CARRIED })
+  await start($)
+  await says($, 'Add the goal box')
+  await workedAndQuiet($, clock)
+  expect(asksToCheck(submitted).map(s => s.text)).toEqual([CHECK_CARRIED])
+  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [carriedReason('asked')] })
+  // The prompt's own turn: the session checks the steps and pins them. Dan is away, so manual
+  // steps holds the card for him, and says so.
+  await turnStarts($)
+  w.pinAnswer = AWAY
+  await quietEnd($, clock)
+  expect(asksToCheck(submitted)).toHaveLength(1)
+  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [awayReason()] })
+  await says($, 'Now make the status bar quieter')
+  await workedAndQuiet($, clock, { id: 'b2' })
+  await quietEnd($, clock)
+  expect(asksToCheck(submitted)).toHaveLength(1)
+  expect(w.pinned).toEqual([])
+  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [awayReason()] })
+})
+
+test('home again: once the held steps are pinned with Dan at home, the next quiet turn end shows the close card, with nothing asked on the way (#3817)', withAll, async ($, on) => {
+  const { w, clock, submitted } = world(on, { stepsCard: OTHERS, pinAnswer: AWAY })
+  await start($)
+  await says($, 'Add the goal box')
+  await workedAndQuiet($, clock)
+  expect(w.pinned).toEqual([])
+  // He presses the held row at home: its turn pins the steps again, and the card is shown.
+  await turnStarts($)
+  w.pinAnswer = 'shown'
+  await quietEnd($, clock)
+  expect(w.pinned).toHaveLength(1)
+  expect(w.pinned[0]?.heading).toBe(CLOSE_HEADING)
+  expect(reasonsOf(w)).toMatchObject({ pinned: true, reasons: [] })
+  expect(asksToCheck(submitted)).toEqual([])
+  expect(w.withdrawn).toEqual([CLOSE_TITLE])
+})
+
+for (const answer of [CARRIED, AWAY] as const) {
+  test(`while Dan is asleep nothing is pinned, asked or taken back, whatever manual steps would answer (${answer}) (#3817)`, withAll, async ($, on) => {
+    const { w, clock, submitted } = world(on, { stepsCard: OTHERS, pinAnswer: answer, asleep: true })
+    await start($)
+    await says($, 'Add the goal box')
+    await workedAndQuiet($, clock)
+    expect(w.pinCalls).toBe(0)
+    expect(asksToCheck(submitted)).toEqual([])
+    expect(w.withdrawn).toEqual([])
+  })
+}
+
+// The two answers are told apart by the value alone. An answer with a value the goal box does not
+// know, or with a held card's words and no value, is neither: it is written as any other answer
+// that was not shown, with nothing asked and nothing taken back.
+for (const answer of ['not shown: held in a third way', 'not shown: the unchecked words with no value'] as const) {
+  test(`a pin that comes back ${answer} is read as neither held answer: nothing is asked, nothing is taken back, and the reason is manual steps' own (#3817)`, withAll, async ($, on) => {
+    const { w, clock, submitted } = world(on, { stepsCard: OTHERS, pinAnswer: answer })
+    await start($)
+    await says($, 'Add the goal box')
+    await workedAndQuiet($, clock)
+    expect(w.pinCalls).toBe(1)
+    expect(asksToCheck(submitted)).toEqual([])
+    expect(w.withdrawn).toEqual([])
+    expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [`the card could not be shown (${NOT_SHOWN[answer]})`] })
+  })
+}
+
+test("the value decides, never the words: the unchecked words under the away value ask nothing, and the away words under the unchecked value ask (#3817)", withAll, async ($, on) => {
+  const { w, clock, submitted } = world(on, { stepsCard: OTHERS, pinAnswer: 'not shown: the unchecked words under the away value' })
+  await start($)
+  await says($, 'Add the goal box')
+  await workedAndQuiet($, clock)
+  expect(asksToCheck(submitted)).toEqual([])
+  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [awayReason()] })
+  w.pinAnswer = 'not shown: the away words under the unchecked value'
+  await says($, 'Now make the status bar quieter')
+  await workedAndQuiet($, clock, { id: 'b2' })
+  expect(asksToCheck(submitted).map(s => s.text)).toEqual([CHECK_CARRIED])
+  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [carriedReason('asked')] })
+})
+
+test('the goal box knows two held answers, by two values and two reasons, and reads anything else as neither (#3817)', async () => {
+  expect(HELD_UNCHECKED).toBe('unchecked')
+  expect(HELD_AWAY).toBe('away')
+  expect(HELD_UNCHECKED).not.toBe(HELD_AWAY)
+  expect(heldKind({ isShown: false, held: 'unchecked' })).toBe(HELD_UNCHECKED)
+  expect(heldKind({ isShown: false, held: 'away' })).toBe(HELD_AWAY)
+  // Shown is never held, whatever else the answer carries; and no other value is either kind.
+  for (const other of [{ isShown: true, held: 'away' }, { isShown: true, held: 'unchecked' }, { isShown: false }, { isShown: false, held: 'a third kind' }, { isShown: false, held: '' }, { isShown: false, held: true }, { isShown: false, held: ['away'] }, { held: 'away' }, null, undefined, 'away'])
+    expect(heldKind(other)).toBeUndefined()
+  const reasons = [awayReason(), carriedReason('asked'), carriedReason('asked before')]
+  expect(new Set(reasons).size).toBe(3)
+  // His writing rules, as for the prompt: none of the three marks as a break between words.
+  for (const mark of [String.fromCharCode(0x2014), String.fromCharCode(0x2013), ` ${String.fromCharCode(0x2d)} `]) expect(awayReason().includes(mark)).toBe(false)
 })
 
 test("this session's own undone step still withholds the close card, and is the only step named, beside another session's (#3770)", withAll, async ($, on) => {
@@ -2425,7 +3173,10 @@ test("no review at the turn's end: the session is asked once to call again, and 
   expect(asked()[0]?.origin).toMatchObject({ kind: 'plugin' })
   expect(asked()[0]?.text).toMatch(/was refused until the end of turn review had run and Dan had answered it\. That turn has ended and no box was shown since\./)
   expect(asked()[0]?.text).toContain(`call ${TOOL} again now`)
-  expect(asked()[0]?.text).toMatch(/If part of it is still to do, do not call it and say nothing of the box\.$/)
+  // #3864: a box held back must be said in one line, so Dan can tell it from one forgotten, and
+  // only the session's own part of the request has to be finished.
+  expect(asked()[0]?.text.endsWith(HELD_TAIL)).toBe(true)
+  expect(asked()[0]?.text).toContain(`If ${YOURS_DONE}, call ${TOOL} again now`)
   // Sent as the mod's other prompts are: mod-kit's reload held back until it has gone (#2132).
   expect(w.held.filter(h => h === 'submit' || h.includes('ask-after-review'))).toHaveLength(3)
   // The message starts a turn that has changed nothing, so the call it asks for is not held.
@@ -4821,4 +5572,701 @@ test('the record is read once at every turn end of the main conversation, whatev
   await turnStarts($, 't2')
   await turnEnds($)
   expect(reviewAsks.length).toBe(asks + 2)
+})
+
+// ---- What does not hold the box, and what a session says when it holds it (#3864) ----
+// What only Dan can do holds no box: a draft he sends, a check /check-later has scheduled and work
+// he declined in a picker are not the session's unfinished work, and the description says so. A
+// session that holds the box for work of its own is asked for one line, because silence there
+// reads to Dan the same as a box forgotten.
+const HELD_TAIL = 'If part of it is still yours to do, do not call it, and say in one line what the box is waiting on, unless you have said so already and it has not changed.'
+const YOURS_DONE = 'every part of what Dan asked for that is yours to do is finished'
+
+test("the description says what does not hold the box: a step that is Dan's alone, a check /check-later scheduled, work he declined in a picker (#3864)", withKit, async ($, on) => {
+  const { tools } = world(on)
+  await start($)
+  const said = tools[0]?.description ?? ''
+  expect(said).toMatch(/These do not hold the box, since none is work of yours: a step only Dan can take \(a draft he sends, a command he types, a setting he changes\), a check \/check-later has put on the To Do list, and work he declined in a picker\./)
+  // His step holds the box only with work behind it.
+  expect(said).toMatch(/A step of his on the steps card holds the box only while work of your own waits behind it\./)
+  // The opening sentence asks for the session's own part, so it does not contradict the list above.
+  expect(said).toMatch(/is finished: every part of his request that is yours to do done, every pull request merged/)
+  expect(said).not.toMatch(/every part of his request done/)
+  // What the tool itself refuses for is said as before.
+  expect(said).toMatch(/It refuses while anything is still in flight \(an agent still running, a merge or deploy not confirmed, a pull request this session touched still open\)/)
+})
+
+// Whose a step is, and whether a To Do row is a check that has to wait, is the session's reading
+// alone, so the description closes the way round it: parking its own work does not finish it.
+test('the description says work the session could do itself still holds the box when it is pinned as a step or put on the To Do list (#3864)', withKit, async ($, on) => {
+  const { tools } = world(on)
+  await start($)
+  const said = tools[0]?.description ?? ''
+  expect(said).toMatch(/holds the box only while work of your own waits behind it\. Work you could do yourself now is still yours, and holds the box, when you have pinned it as a step or put it on the To Do list\. If you hold the box back/)
+})
+
+test('the description says a box held back is said in one line, once, and never asks for silence (#3864)', withKit, async ($, on) => {
+  const { tools } = world(on)
+  await start($)
+  const said = tools[0]?.description ?? ''
+  expect(said).toMatch(/If you hold the box back because part of the request is still yours to do, say in one line what the box is waiting on, unless you have said so already and it has not changed\./)
+  expect(said).not.toMatch(/say nothing/)
+})
+
+test('the question about shipped work asks for one line where the box is held, in place of silence (#3864, #2523)', withLive, async ($, on) => {
+  const { submitted } = world(on, { verdicts: CARDED })
+  await start($)
+  await says($, 'Merge PR 1700')
+  await turnEnds($)
+  const asked = submitted.filter(s => s.text.startsWith(ASKS_DONE))
+  expect(asked).toHaveLength(1)
+  expect(asked[0]?.text.endsWith(HELD_TAIL)).toBe(true)
+  expect(asked[0]?.text).not.toMatch(/say nothing/)
+  // Only the session's own part has to be finished: what is left for Dan alone holds no box.
+  expect(asked[0]?.text).toContain(`If ${YOURS_DONE}, call ${TOOL} now`)
+})
+
+test("the later ask for an earlier request's box asks for one line where the box is held, in place of silence, and still counts every part of that request (#3864, #3843)", withKit, async ($, on) => {
+  const { w, submitted } = world(on)
+  await start($)
+  await heldAndUnanswered(w, $)
+  await says($, 'thanks')
+  await turnEnds($)
+  const asked = submitted.filter(s => s.text.startsWith(ASKS_OWED))
+  expect(asked).toHaveLength(1)
+  expect(asked[0]?.text.endsWith('If part of it is still to do, or his message since has changed what he wants, do not call it, and say in one line what the box is waiting on, unless you have said so already and it has not changed.')).toBe(true)
+  expect(asked[0]?.text).not.toMatch(/say nothing/)
+  expect(asked[0]?.text).toContain(`If every part of what he asked for is finished, call ${TOOL} now`)
+})
+
+// ---- The prompt once the last step on the steps card is recorded (#3864) ----
+// The end of turn review asks for the box while a card's steps are still open, and nothing asked
+// again once Dan had done them. Manual steps keeps a record of the session recording a card's last
+// open step (when, and how many of the session's own steps were done), and at the turn's end this
+// mod asks the session once for each such record, with no /goal set.
+const ASKS_CARD = 'GOAL ACCOMPLISHED? Every step on the manual steps card has now been recorded'
+const EMPTIED = { at: NOW + 60_000, done: 2 }
+const cardAsks = <S extends { text: string }>(submitted: S[]): S[] => submitted.filter(s => s.text.startsWith(ASKS_CARD))
+
+test('no /goal: the last step on the steps card recorded, and no box for the request, and the session is asked once (#3864)', withAll, async ($, on) => {
+  const { w, submitted, cards } = world(on)
+  await start($)
+  await says($, 'Run the one off test and tell the team')
+  await turnEnds($)
+  expect(cardAsks(submitted)).toEqual([])
+  w.stepsEmptied = EMPTIED
+  await turnEnds($)
+  expect(cardAsks(submitted)).toHaveLength(1)
+  const asked = cardAsks(submitted)[0]
+  expect(asked?.origin).toMatchObject({ kind: 'plugin' })
+  expect(asked?.text).toBe(
+    `${ASKS_CARD}, and no Goal accomplished box was shown for what Dan last asked for. If ${YOURS_DONE}, call ${TOOL} now, before anything else in this turn, with goal set to what he asked for and shipped listing what shipped, one short line each. ${HELD_TAIL}`,
+  )
+  // Sent as the mod's other prompts are: mod-kit's reload held back until it has gone (#2132).
+  expect(w.held.filter(h => h === 'submit' || h.includes('ask-after-card'))).toHaveLength(3)
+  // Not twice for one record, however many turns end.
+  await turnStarts($, 't2')
+  await turnEnds($)
+  await turnEnds($)
+  expect(cardAsks(submitted)).toHaveLength(1)
+  // The turn the prompt starts has changed nothing, so the call it asks for shows the box.
+  expect((await box($, ASKED)).deny).toBeUndefined()
+  expect(await cards()).toHaveLength(1)
+})
+
+test('no /goal: a second card worked through later in the same request is asked about once more (#3864)', withAll, async ($, on) => {
+  const { w, submitted } = world(on, { stepsEmptied: EMPTIED })
+  await start($)
+  await says($, 'Run the one off test and tell the team')
+  await turnEnds($)
+  expect(cardAsks(submitted)).toHaveLength(1)
+  w.stepsEmptied = { at: EMPTIED.at + 1, done: 1 }
+  await turnEnds($)
+  await turnEnds($)
+  expect(cardAsks(submitted)).toHaveLength(2)
+})
+
+test('a /goal still set: the steps card emptying asks nothing, then or once the goal is cleared (#3864)', withAll, async ($, on) => {
+  const { w, submitted } = world(on, { stepsEmptied: EMPTIED, goal: { state: 'set', condition: 'complete milestone 80' } })
+  await start($)
+  await says($, 'Run the one off test and tell the team')
+  await turnEnds($)
+  expect(cardAsks(submitted)).toEqual([])
+  w.goal = { state: 'none' }
+  await turnEnds($)
+  expect(cardAsks(submitted)).toEqual([])
+})
+
+test('a /goal that could not be read: nothing is asked yet, and it is asked once the goal reads as none (#3864)', withAll, async ($, on) => {
+  const { w, submitted } = world(on, { stepsEmptied: EMPTIED, goal: { state: 'unreadable', why: 'the transcript could not be read' } })
+  await start($)
+  await says($, 'Run the one off test and tell the team')
+  await turnEnds($)
+  expect(cardAsks(submitted)).toEqual([])
+  w.goal = { state: 'none' }
+  await turnEnds($)
+  expect(cardAsks(submitted)).toHaveLength(1)
+})
+
+test('a met /goal whose box is still owed is asked for by its own prompt alone; with that box shown, a card worked through for a later request is asked about (#3864)', withAll, async ($, on) => {
+  const { w, submitted } = world(on, { stepsEmptied: EMPTIED, goal: MET })
+  await start($)
+  await says($, 'Finish issue 1563')
+  await turnEnds($)
+  expect(submitted.filter(s => s.text.startsWith(GOAL_PROMPT))).toHaveLength(1)
+  expect(cardAsks(submitted)).toEqual([])
+  expect((await box($, ASKED)).deny).toBeUndefined()
+  // The box for the goal covers that request, so the card that emptied under it asks nothing.
+  await turnEnds($)
+  expect(cardAsks(submitted)).toEqual([])
+  await says($, 'Now run the one off test')
+  w.stepsEmptied = { at: EMPTIED.at + 5, done: 1 }
+  await turnEnds($)
+  expect(cardAsks(submitted)).toHaveLength(1)
+})
+
+test("a subagent's turn end and an interrupted turn ask nothing about the card, and the main conversation's next turn end still asks (#3864)", withAll, async ($, on) => {
+  const { submitted } = world(on, { stepsEmptied: EMPTIED })
+  await start($)
+  await says($, 'Run the one off test and tell the team')
+  await turnEnds($, { agentId: 'a1' })
+  await turnEnds($, { isAborted: true, reason: 'aborted' })
+  expect(cardAsks(submitted)).toEqual([])
+  await turnEnds($)
+  expect(cardAsks(submitted)).toHaveLength(1)
+})
+
+test('a headless session is never asked about the card (#3864)', withAll, async ($, on) => {
+  const { submitted } = world(on, { stepsEmptied: EMPTIED })
+  await start($, false)
+  await says($, 'Run the one off test and tell the team')
+  await turnEnds($)
+  expect(cardAsks(submitted)).toEqual([])
+})
+
+test('a card whose steps were all taken off undone asks nothing, then or later (#3864)', withAll, async ($, on) => {
+  const { submitted, logs } = world(on, { stepsEmptied: { at: EMPTIED.at, done: 0 } })
+  await start($)
+  await says($, 'Run the one off test and tell the team')
+  await turnEnds($)
+  await turnEnds($)
+  expect(cardAsks(submitted)).toEqual([])
+  expect(logs.filter(l => /no step on the steps card that emptied was done in this session, so the session is not asked about the Goal accomplished box/.test(l))).toHaveLength(1)
+})
+
+test('a box already shown for the request: the card emptying asks nothing, and nothing once Dan asks for something new (#3864)', withAll, async ($, on) => {
+  const { w, submitted } = world(on)
+  await start($)
+  await says($, 'Run the one off test and tell the team')
+  expect((await box($, ASKED)).deny).toBeUndefined()
+  w.stepsEmptied = EMPTIED
+  await turnEnds($)
+  expect(cardAsks(submitted)).toEqual([])
+  await says($, 'Now make the status bar quieter')
+  await turnEnds($)
+  expect(cardAsks(submitted)).toEqual([])
+})
+
+test('a card that emptied before Dan asked this session for anything asks nothing, then or after his first message (#3864)', withAll, async ($, on) => {
+  const { submitted } = world(on, { stepsEmptied: EMPTIED })
+  await start($)
+  await turnEnds($)
+  expect(cardAsks(submitted)).toEqual([])
+  await says($, 'Run the one off test and tell the team')
+  await turnEnds($)
+  expect(cardAsks(submitted)).toEqual([])
+})
+
+test('an agent still running, or a pull request still open: the card emptying asks nothing until it is settled, then asks once (#3864)', withAll, async ($, on) => {
+  const { w, submitted } = world(on, { stepsEmptied: EMPTIED, agents: [{ id: 'a1', status: 'running', description: 'Fix issue 1702' }], links: [link('danwright32/claude-config', 1700)], open: { 'danwright32/claude-config': { exitCode: 0, stdout: '[{"number":1700}]' } } })
+  await start($)
+  await says($, 'Run the one off test and tell the team')
+  await turnEnds($)
+  expect(cardAsks(submitted)).toEqual([])
+  w.agents = [{ id: 'a1', status: 'completed' }]
+  await turnEnds($)
+  expect(cardAsks(submitted)).toEqual([])
+  w.open = {}
+  await turnEnds($)
+  await turnEnds($)
+  expect(cardAsks(submitted)).toHaveLength(1)
+})
+
+test("an unanswered review at the turn's end stops the prompt about the card, for that record for good (#3864, #3843)", withAll, async ($, on) => {
+  const { w, submitted, logs } = world(on, { stepsEmptied: EMPTIED, review: reviewSays('handed') })
+  await start($)
+  await says($, 'Run the one off test and tell the team')
+  await turnEnds($)
+  expect(cardAsks(submitted)).toEqual([])
+  expect(logs.filter(l => /handed over this turn and Dan has not answered it, so the session is not asked about the Goal accomplished box now the steps card has emptied/.test(l))).toHaveLength(1)
+  w.review = reviewSays('none')
+  await turnStarts($, 't2')
+  await turnEnds($)
+  expect(cardAsks(submitted)).toEqual([])
+  // Spent at the first turn end: a record still waiting is weighed against the review again at
+  // this one, held again and said again, and one passed over later for another reason says that.
+  const notAsked = () => logs.filter(l => /so the session is not asked about the Goal accomplished box/.test(l))
+  expect(notAsked()).toHaveLength(1)
+  // For good: his next message and the turn ends after it find nothing left of the record to weigh.
+  await says($, 'thanks')
+  await turnEnds($)
+  await turnStarts($, 't3')
+  await turnEnds($)
+  expect(cardAsks(submitted)).toEqual([])
+  expect(notAsked()).toHaveLength(1)
+})
+
+test("the review's record cannot be read at the turn's end: the prompt about the card is still sent, and Dan is told it was sent without knowing (#3864, #3843)", withAll, async ($, on) => {
+  const { submitted, logs } = world(on, { stepsEmptied: EMPTIED, review: UNREAD_AT_END })
+  await start($)
+  await says($, 'Run the one off test and tell the team')
+  await turnEnds($)
+  expect(cardAsks(submitted)).toHaveLength(1)
+  expect(logs.filter(l => PROMPTED_UNREAD.test(l))).toHaveLength(1)
+})
+
+test('a prompt about the card that could not be sent is said and sent again at the next turn end (#3864)', withAll, async ($, on) => {
+  const { submitted, logs } = world(on, { stepsEmptied: EMPTIED, submitFails: ['drop'] })
+  await start($)
+  await says($, 'Run the one off test and tell the team')
+  await turnEnds($)
+  expect(cardAsks(submitted)).toEqual([])
+  expect(logs.join('\n')).toMatch(/The last step on the steps card was recorded, but the session could not be asked about the Goal accomplished box \(held by a guard beneath\); it is asked again at the next turn end\./)
+  await turnEnds($)
+  await turnEnds($)
+  expect(cardAsks(submitted)).toHaveLength(1)
+})
+
+test("one prompt a turn end: where work shipped too, only that question is sent, and the card's is not sent after it (#3864, #2523)", withAll, async ($, on) => {
+  const { submitted } = world(on, { stepsEmptied: EMPTIED, verdicts: CARDED })
+  await start($)
+  await says($, 'Merge PR 1700')
+  await turnEnds($)
+  expect(submitted.filter(s => s.text.startsWith(ASKS_DONE))).toHaveLength(1)
+  expect(cardAsks(submitted)).toEqual([])
+  await turnStarts($, 't2')
+  await turnEnds($)
+  expect(cardAsks(submitted)).toEqual([])
+})
+
+test("one prompt a turn end: a question about shipped work that could not be sent is not followed by the card's prompt, and stands in for it once it is sent (#3864, #2523)", withAll, async ($, on) => {
+  const { submitted, logs } = world(on, { stepsEmptied: EMPTIED, verdicts: CARDED, submitFails: ['drop'] })
+  await start($)
+  await says($, 'Merge PR 1700')
+  await turnEnds($)
+  expect(submitted.filter(s => s.text.startsWith(ASKS_DONE))).toEqual([])
+  expect(cardAsks(submitted)).toEqual([])
+  expect(logs.filter(l => /could not be asked/.test(l))).toHaveLength(1)
+  await turnEnds($)
+  expect(submitted.filter(s => s.text.startsWith(ASKS_DONE))).toHaveLength(1)
+  expect(cardAsks(submitted)).toEqual([])
+  await turnStarts($, 't2')
+  await turnEnds($)
+  expect(cardAsks(submitted)).toEqual([])
+})
+
+test("one prompt a turn end: the message after a refused call stands in for the card's prompt too (#3864, #3843)", withAll, async ($, on) => {
+  const { w, submitted } = world(on)
+  await start($)
+  await says($, 'Run the one off test and tell the team')
+  await edits(w, $)
+  expect((await box($, ASKED)).deny).toMatch(/its end of turn review is still to come/)
+  w.stepsEmptied = EMPTIED
+  await turnEnds($)
+  expect(submitted.filter(s => s.text.startsWith(ASKS_AGAIN))).toHaveLength(1)
+  expect(cardAsks(submitted)).toEqual([])
+  await turnStarts($, 't2')
+  await turnEnds($)
+  expect(cardAsks(submitted)).toEqual([])
+})
+
+test("manual steps' record in a shape this mod does not read asks nothing and is said in the debug log, never taken for a card worked through (#3864)", withAll, async ($, on) => {
+  const { w, submitted, logs } = world(on, { stepsEmptied: { at: 'yesterday', done: 2 } })
+  await start($)
+  await says($, 'Run the one off test and tell the team')
+  await turnEnds($)
+  w.stepsEmptied = { at: EMPTIED.at }
+  await turnEnds($)
+  w.stepsEmptied = 'emptied'
+  await turnEnds($)
+  expect(cardAsks(submitted)).toEqual([])
+  expect(logs.filter(l => /manual steps' record that the steps card emptied could not be read \(/.test(l))).toHaveLength(3)
+})
+
+test('with manual steps not loaded there is no record, and nothing is asked about a card (#3864)', withLive, async ($, on) => {
+  const { submitted, logs } = world(on, { stepsEmptied: EMPTIED })
+  await start($)
+  await says($, 'Run the one off test and tell the team')
+  await turnEnds($)
+  expect(cardAsks(submitted)).toEqual([])
+  expect(logs.filter(l => /steps card emptied/.test(l))).toEqual([])
+})
+
+test("the box's own refusals stand after the card empties: an agent running, a merge not confirmed and an unanswered review each still refuse the call (#3864)", withAll, async ($, on) => {
+  const { w, cards } = world(on, { stepsEmptied: EMPTIED, agents: [{ id: 'a1', status: 'running', description: 'Fix issue 1702' }] })
+  await start($)
+  await says($, 'Run the one off test and tell the team')
+  await turnEnds($)
+  expect((await box($, ASKED)).deny).toMatch(/^No box yet: .*Fix issue 1702/)
+  w.agents = []
+  w.verdicts = { 'danwright32/claude-config#1700': { state: 'deploying', at: NOW } }
+  await turnEnds($)
+  expect((await box($, ASKED)).deny).toMatch(/still deploying/)
+  w.verdicts = {}
+  await turnEnds($)
+  w.review = reviewSays('handed')
+  expect((await box($, ASKED)).deny).toMatch(/the end of turn review was handed to you this turn and is not on record as answered/)
+  expect(await cards()).toEqual([])
+})
+
+// The prompt says every step on the card has been recorded, so the card is read when it is sent.
+const OPEN_CARD = { heading: 'Next', steps: [{ title: 'Paste the token', url: 'https://a.example' }] }
+
+test('a card with an open step pinned since the last one emptied: nothing is asked while a step is open, and it is asked once none is (#3864)', withAll, async ($, on) => {
+  const { w, submitted, runs } = world(on, { stepsEmptied: EMPTIED, stepsCard: OPEN_CARD, links: [link('danwright32/claude-config', 1700)] })
+  await start($)
+  await says($, 'Run the one off test and tell the team')
+  await turnEnds($)
+  await turnEnds($)
+  expect(cardAsks(submitted)).toEqual([])
+  // An open step is read before what is in flight, so a record that waits on one asks GitHub nothing.
+  expect(runs().filter(a => a[0] === 'gh')).toEqual([])
+  // A step finished and others still open is still a card with an open step.
+  w.stepsCard = { heading: 'Next', steps: [{ title: 'Add the key', url: 'https://b.example', finished: 'checked' }, ...OPEN_CARD.steps] }
+  await turnEnds($)
+  expect(cardAsks(submitted)).toEqual([])
+  w.stepsCard = { heading: 'Next', steps: [{ title: 'Add the key', url: 'https://b.example', finished: 'checked' }, { ...OPEN_CARD.steps[0], finished: 'withdrawn' }] }
+  await turnEnds($)
+  await turnEnds($)
+  expect(cardAsks(submitted)).toHaveLength(1)
+})
+
+test('a steps card that cannot be read: nothing is asked and the debug log says why, and it is asked once the card reads as gone (#3864)', withAll, async ($, on) => {
+  const { w, submitted, logs } = world(on, { stepsEmptied: EMPTIED, stepsCard: { steps: 'x' } })
+  await start($)
+  await says($, 'Run the one off test and tell the team')
+  await turnEnds($)
+  w.stepsCard = 'a card'
+  await turnEnds($)
+  expect(cardAsks(submitted)).toEqual([])
+  expect(logs.filter(l => /the manual steps card could not be read \(it is not a card\), so whether a step on it is still open is not known and the session is not asked about the Goal accomplished box/.test(l))).toHaveLength(2)
+  w.stepsCard = null
+  await turnEnds($)
+  expect(cardAsks(submitted)).toHaveLength(1)
+})
+
+test("one prompt a turn end: the message after a refused call that could not be sent is not followed by the card's prompt, and stands in for it once it is sent (#3864, #3843)", withAll, async ($, on) => {
+  const { w, submitted, logs } = world(on, { submitFails: ['drop'] })
+  await start($)
+  await says($, 'Run the one off test and tell the team')
+  await edits(w, $)
+  expect((await box($, ASKED)).deny).toMatch(/its end of turn review is still to come/)
+  w.stepsEmptied = EMPTIED
+  await turnEnds($)
+  expect(submitted.filter(s => s.text.startsWith(ASKS_AGAIN))).toEqual([])
+  expect(cardAsks(submitted)).toEqual([])
+  expect(logs.filter(l => /could not be asked to call the Goal accomplished box again/.test(l))).toHaveLength(1)
+  await turnStarts($, 't2')
+  await turnEnds($)
+  expect(submitted.filter(s => s.text.startsWith(ASKS_AGAIN))).toHaveLength(1)
+  expect(cardAsks(submitted)).toEqual([])
+  await turnStarts($, 't3')
+  await turnEnds($)
+  expect(cardAsks(submitted)).toEqual([])
+})
+
+test("the same once a met /goal's box has been shown: the message that could not be sent is not followed by the card's prompt (#3864, #3843)", withAll, async ($, on) => {
+  const { w, submitted } = world(on, { goal: MET })
+  await start($)
+  await says($, 'Finish issue 1563')
+  expect((await box($, ASKED)).deny).toBeUndefined()
+  await says($, 'Now run the one off test')
+  await edits(w, $)
+  expect((await box($, ASKED, 'b2')).deny).toMatch(/its end of turn review is still to come/)
+  w.stepsEmptied = EMPTIED
+  w.submitFails = ['drop']
+  await turnEnds($)
+  expect(submitted.filter(s => s.text.startsWith(ASKS_AGAIN))).toEqual([])
+  expect(cardAsks(submitted)).toEqual([])
+  await turnStarts($, 't2')
+  await turnEnds($)
+  expect(submitted.filter(s => s.text.startsWith(ASKS_AGAIN))).toHaveLength(1)
+  expect(cardAsks(submitted)).toEqual([])
+})
+
+// An end of turn review handed over after the card emptied asks for the box with the card gone, so
+// the card's prompt would ask the same again at that turn's end. The record gives the hand over's
+// time in seconds, as hooks/lib/review-record.py prints it.
+const reviewAt = (state: 'handed' | 'answered', handedAt: unknown): Gh => ({ exitCode: 0, stdout: `${JSON.stringify({ state, turn: 'p1', handed_at: handedAt, label: 'SESSION REFLECTION' })}\n` })
+const ASKED_BY_REVIEW = /an end of turn review handed over after the steps card emptied has asked about the Goal accomplished box already, so the session is not asked again/
+
+test("a review handed over after the card emptied, and answered, has asked about the box already: the card's prompt is not sent, then or later (#3864)", withAll, async ($, on) => {
+  const { w, submitted, logs } = world(on, { stepsEmptied: EMPTIED, review: reviewAt('answered', (EMPTIED.at + 1) / 1000) })
+  await start($)
+  await says($, 'Run the one off test and tell the team')
+  await turnEnds($)
+  expect(cardAsks(submitted)).toEqual([])
+  expect(logs.filter(l => ASKED_BY_REVIEW.test(l))).toHaveLength(1)
+  w.review = reviewSays('none')
+  await turnStarts($, 't2')
+  await turnEnds($)
+  expect(cardAsks(submitted)).toEqual([])
+})
+
+const NOT_ASKED_BY_REVIEW: [string, unknown][] = [
+  ['handed over before the card emptied', (EMPTIED.at - 1) / 1000],
+  ['handed over in the very millisecond the card emptied', EMPTIED.at / 1000],
+  ['whose record gives no time for the hand over', undefined],
+  ['whose record gives a time that is not a number', 'a minute ago'],
+]
+for (const [what, handedAt] of NOT_ASKED_BY_REVIEW)
+  test(`a review ${what}, and answered, asked while a step was open or cannot be placed: the card's prompt is sent (#3864)`, withAll, async ($, on) => {
+    const { submitted, logs } = world(on, { stepsEmptied: EMPTIED, review: reviewAt('answered', handedAt) })
+    await start($)
+    await says($, 'Run the one off test and tell the team')
+    await turnEnds($)
+    expect(cardAsks(submitted)).toHaveLength(1)
+    expect(logs.filter(l => ASKED_BY_REVIEW.test(l))).toEqual([])
+  })
+
+test("the reader of the review's record keeps when the review was handed over, in milliseconds, and only a time that is a number (#3864)", async () => {
+  expect(reviewRead({ exitCode: 0, stdout: '{"state": "answered", "turn": "p1", "handed_at": 1800000000.25, "label": ""}\n', stderr: '' })).toEqual({ state: 'answered', handedAt: 1_800_000_000_250 })
+  expect(reviewRead({ exitCode: 0, stdout: '{"state": "handed", "turn": "p1", "handed_at": 1800000000}\n', stderr: '' })).toEqual({ state: 'handed', handedAt: 1_800_000_000_000 })
+  for (const at of ['"1800000000"', 'null', 'true', '[1800000000]']) expect(reviewRead({ exitCode: 0, stdout: `{"state": "answered", "handed_at": ${at}}`, stderr: '' })).toEqual({ state: 'answered' })
+})
+
+// A record that waits is asked about only under the request it emptied under.
+const PR_OPEN = { links: [link('danwright32/claude-config', 1700)], open: { 'danwright32/claude-config': { exitCode: 0, stdout: '[{"number":1700}]' } } }
+
+test("a record that waited behind an open pull request is not asked about under Dan's next message, then or later (#3864)", withAll, async ($, on) => {
+  const { w, submitted, logs, clock } = world(on, { stepsEmptied: EMPTIED, ...PR_OPEN })
+  await start($)
+  await says($, 'Run the one off test and tell the team')
+  await turnEnds($)
+  expect(cardAsks(submitted)).toEqual([])
+  await clock.advance(EMPTIED.at - NOW + 1)
+  await says($, 'Now make the status bar quieter')
+  w.open = {}
+  await turnEnds($)
+  await turnEnds($)
+  expect(cardAsks(submitted)).toEqual([])
+  expect(logs.filter(l => /the steps card emptied before Dan's latest message, so the session is not asked about the Goal accomplished box/.test(l))).toHaveLength(1)
+})
+
+test('a card that emptied in the very millisecond of his message is asked about (#3864)', withAll, async ($, on) => {
+  const { submitted } = world(on, { stepsEmptied: { at: NOW, done: 1 } })
+  await start($)
+  await says($, 'Run the one off test and tell the team')
+  await turnEnds($)
+  expect(cardAsks(submitted)).toHaveLength(1)
+})
+
+for (const [when, at] of [['before', NOW + 1_000], ['in the very millisecond of', NOW + 5_000]] as const)
+  test(`a card that emptied ${when} the last box shown is not asked about under work Dan then picks in a picker (#3864, #3843)`, withAll, async ($, on) => {
+    const { w, submitted, logs, clock } = reviewed(on, { stepsEmptied: { at, done: 2 } })
+    await start($)
+    await says($, 'Run the one off test and tell the team')
+    await clock.advance(5_000)
+    expect((await box($, ASKED, 'b1')).deny).toBeUndefined()
+    await picks(w, $, 'q1')
+    await does(w, $, 'Edit', 'e1', { file_path: '/repo/a.ts' })
+    await turnEnds($)
+    await turnEnds($)
+    expect(cardAsks(submitted)).toEqual([])
+    expect(logs.filter(l => /a Goal accomplished box was shown after the steps card emptied, so the session is not asked about the Goal accomplished box/.test(l))).toHaveLength(1)
+  })
+
+test('a card that emptied after the last box shown is asked about under work Dan picked in a picker (#3864, #3843)', withAll, async ($, on) => {
+  const { w, submitted, clock } = reviewed(on)
+  await start($)
+  await says($, 'Run the one off test and tell the team')
+  await clock.advance(5_000)
+  expect((await box($, ASKED, 'b1')).deny).toBeUndefined()
+  await picks(w, $, 'q1')
+  await does(w, $, 'Edit', 'e1', { file_path: '/repo/a.ts' })
+  w.stepsEmptied = { at: NOW + 5_001, done: 1 }
+  await turnEnds($)
+  expect(cardAsks(submitted)).toHaveLength(1)
+})
+
+// ---- The card's prompt and the box it asks for wait on the review like every other (#3864, #3843) ----
+// A steps card worked through leaves only what is Dan's, which holds no box. The end of turn review
+// and a met /goal's box still hold it: the card's prompt leaves through the one way out, and the
+// call it asks for is judged as any call is.
+
+test("a review still to come holds the box after the card's prompt: a call in the turn the prompt starts, made after that turn changed something, is refused until its review is answered (#3864, #3843)", withAll, async ($, on) => {
+  const { w, submitted, cards } = world(on, { stepsEmptied: EMPTIED })
+  await start($)
+  await says($, 'Run the one off test and tell the team')
+  await turnEnds($)
+  expect(cardAsks(submitted)).toHaveLength(1)
+  await turnStarts($, 't2')
+  await edits(w, $)
+  w.review = reviewSays('none')
+  expect((await box($, ASKED, 'early')).deny).toMatch(/its end of turn review is still to come/)
+  expect(await cards()).toEqual([])
+  w.review = reviewSays('answered')
+  expect((await box($, ASKED, 'late')).deny).toBeUndefined()
+  expect((await cards()).map(c => c.toolUseId)).toEqual(['late'])
+})
+
+test("a review handed over this turn and not answered holds the card's prompt: nothing is sent, Dan is told in the one line, and the box is asked for once after his next message by the later ask, never by the card's prompt (#3864, #3843)", withAll, async ($, on) => {
+  const { w, submitted, seen, cards } = world(on, { stepsEmptied: EMPTIED })
+  await start($)
+  await says($, 'Run the one off test and tell the team')
+  await edits(w, $)
+  // No call for the box is made, so the card's held prompt alone is what leaves the box owed.
+  w.review = reviewSays('handed')
+  await turnEnds($)
+  expect(fromMod(submitted)).toEqual([])
+  expect(seen).toEqual([WAITING_LINE])
+  // A turn somebody else starts sends nothing either, and says nothing more.
+  w.review = reviewSays('none')
+  await says($, 'A notice', NOTICE)
+  await turnStarts($, 't2')
+  await turnEnds($)
+  expect(fromMod(submitted)).toEqual([])
+  expect(seen).toEqual([WAITING_LINE])
+  expect(await cards()).toEqual([])
+  // His typed message: the line's promise is kept by the later ask, once.
+  await says($, 'thanks')
+  await turnEnds($)
+  await turnStarts($, 't3')
+  await turnEnds($)
+  expect(sentKinds(submitted)).toEqual(['OWED'])
+  expect(cardAsks(submitted)).toEqual([])
+})
+
+test("a review left unanswered in an earlier turn holds the card's prompt until Dan types: a card worked through in a turn somebody else starts is not asked about there, a call there is refused, Dan is told, and the box is asked for once after his next message (#3864, #3843)", withAll, async ($, on) => {
+  const { w, submitted, seen, cards } = world(on)
+  await start($)
+  await says($, 'Run the one off test and tell the team')
+  await edits(w, $)
+  w.review = reviewSays('handed')
+  await turnEnds($)
+  // No prompt was due there, so no line promises one.
+  expect(seen).toEqual([])
+  w.review = reviewSays('none')
+  await says($, 'A notice', NOTICE)
+  await turnStarts($, 't2')
+  w.stepsEmptied = EMPTIED
+  await turnEnds($)
+  expect(fromMod(submitted)).toEqual([])
+  expect(seen).toEqual([WAITING_LINE])
+  // A call nobody asked for, in another turn he did not start, with nothing left but his own steps.
+  await turnStarts($, 't3')
+  expect((await box($, ASKED, 'early')).deny).toMatch(UNTIL_TYPED)
+  expect(await cards()).toEqual([])
+  await turnEnds($)
+  expect(fromMod(submitted)).toEqual([])
+  expect(seen).toEqual([WAITING_LINE])
+  await says($, 'thanks')
+  await turnEnds($)
+  await turnStarts($, 't4')
+  await turnEnds($)
+  expect(sentKinds(submitted)).toEqual(['OWED'])
+  expect(cardAsks(submitted)).toEqual([])
+  expect((await box($, ASKED, 'asked')).deny).toBeUndefined()
+})
+
+// The same with no call for the box made while the prompt is held. A refused call leaves the box
+// owed by itself, so in the test above the ask after his message follows from the call; here
+// only the card's held prompt can have left it owed.
+test("a review left unanswered in an earlier turn holds the card's prompt, with no call made while it is held: Dan is told in the one line, and the box is asked for once after his next message, owed by the held prompt alone (#3864, #3843)", withAll, async ($, on) => {
+  const { w, submitted, seen, cards } = world(on)
+  await start($)
+  await says($, 'Run the one off test and tell the team')
+  await edits(w, $)
+  w.review = reviewSays('handed')
+  await turnEnds($)
+  expect(seen).toEqual([])
+  w.review = reviewSays('none')
+  await says($, 'A notice', NOTICE)
+  await turnStarts($, 't2')
+  w.stepsEmptied = EMPTIED
+  await turnEnds($)
+  expect(fromMod(submitted)).toEqual([])
+  expect(seen).toEqual([WAITING_LINE])
+  // Another turn he did not start, and no call in it: nothing more is sent or said.
+  await turnStarts($, 't3')
+  await turnEnds($)
+  expect(fromMod(submitted)).toEqual([])
+  expect(seen).toEqual([WAITING_LINE])
+  expect(await cards()).toEqual([])
+  await says($, 'thanks')
+  await turnEnds($)
+  await turnStarts($, 't4')
+  await turnEnds($)
+  expect(sentKinds(submitted)).toEqual(['OWED'])
+  expect(cardAsks(submitted)).toEqual([])
+  expect((await box($, ASKED, 'asked')).deny).toBeUndefined()
+})
+
+test("a met /goal's box still owed holds the card's prompt: with a kept goal's box to come past a /goal set and cleared, the turn end sends the goal's prompt alone, the card's record waits while that box is not shown, and the call shows the goal's box (#3864, #3843)", withAll, async ($, on) => {
+  const { w, submitted, cards } = world(on, { goal: MET })
+  await start($)
+  await says($, 'Finish issue 1563')
+  await edits(w, $)
+  w.review = reviewSays('handed')
+  await turnEnds($)
+  w.review = reviewSays('none')
+  w.goal = SET_2
+  await says($, '/goal complete issue 1600')
+  await turnEnds($)
+  // Cleared unmet: no /goal is set and Claude Code's record names no met one, so only this mod's
+  // list holds the goal whose box is owed.
+  w.goal = { state: 'none' }
+  await says($, '/goal clear')
+  w.stepsEmptied = EMPTIED
+  await turnEnds($)
+  expect(sentKinds(submitted)).toEqual(['MET'])
+  // Asked for and not yet shown: the card's record still waits, however many turns end.
+  await turnStarts($, 't2')
+  await turnEnds($)
+  await turnStarts($, 't3')
+  await turnEnds($)
+  expect(sentKinds(submitted)).toEqual(['MET'])
+  expect(cardAsks(submitted)).toEqual([])
+  const first = await box($, ASKED, 'first')
+  expect(first.deny).toBeUndefined()
+  expect(heading(first)).toBe('GOAL ACCOMPLISHED: complete issue 1563')
+  expect((await cards()).map(c => c.toolUseId)).toEqual(['first'])
+  // That box covers his latest request, so the card that emptied under it asks nothing after.
+  await turnEnds($)
+  await turnStarts($, 't4')
+  await turnEnds($)
+  expect(sentKinds(submitted)).toEqual(['MET'])
+})
+
+test("one prompt a turn end: the later ask for an earlier request's box stands in for the card's prompt, which is not sent after it (#3864, #3843)", withAll, async ($, on) => {
+  const { w, submitted } = world(on)
+  await start($)
+  await heldAndUnanswered(w, $)
+  await says($, 'thanks')
+  w.stepsEmptied = EMPTIED
+  await turnEnds($)
+  expect(sentKinds(submitted)).toEqual(['OWED'])
+  await turnStarts($, 't2')
+  await turnEnds($)
+  await turnStarts($, 't3')
+  await turnEnds($)
+  expect(sentKinds(submitted)).toEqual(['OWED'])
+})
+
+test("one prompt a turn end: a later ask that could not be sent is not followed by the card's prompt, and stands in for it once it is sent (#3864, #3843)", withAll, async ($, on) => {
+  const { w, submitted, seen } = world(on)
+  await start($)
+  await heldAndUnanswered(w, $)
+  await says($, 'thanks')
+  w.stepsEmptied = EMPTIED
+  w.submitFails = ['drop']
+  await turnEnds($)
+  expect(fromMod(submitted)).toEqual([])
+  expect(seen.filter(l => /could not be asked for the Goal accomplished box of an earlier request/.test(l))).toHaveLength(1)
+  await turnStarts($, 't2')
+  await turnEnds($)
+  expect(sentKinds(submitted)).toEqual(['OWED'])
+  await turnStarts($, 't3')
+  await turnEnds($)
+  expect(sentKinds(submitted)).toEqual(['OWED'])
 })

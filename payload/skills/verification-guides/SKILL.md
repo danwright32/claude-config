@@ -133,7 +133,7 @@ end them itself, which the file `recover-by-receipt` beside the receipt says for
 there. Once the supervisor has removed that file, `stop` signals nothing, because those numbers may
 by then be another program's: `stop_detail` names the groups it did not signal, and anything left
 of the run under them may still be running. Where one of those groups was serve's, `stop` exits 8
-with `serve-unconfirmed`, as it does for a run that was cut off with serve's group not signalled
+with `serve-unconfirmed`, as it does for a run that was cut off with serve's group not signaled
 or not read, and for an ordinary stop whose `ps` failed or could not be started, which kills
 serve's group without listing it and records `egress` as `unmeasured` where the monitor would have
 said clean: nothing has checked that the app is gone or its port free, so look before the next run.
@@ -178,14 +178,30 @@ that exited non zero, or that had to be killed makes the run `unmeasured` with t
 (`egress.jsonl` records every ending as `beat-ended`). A connection that was seen outside the
 allowed hosts still reads `not-clean`, with the gap said beside it.
 
+Test connections are also made where the heartbeat alone leaves a stretch open: one right before
+serve is started and one right after, and one right before each drive call's helper starts and one
+right after it ends. The kernel's limit on reports is one for the whole Mac, so every monitor also
+writes each test connection and canary it makes, and each report of one, to a ledger every run on
+the Mac shares (`~/.claude-verification/egress-ledger`, one file a run, removed a day after its
+last line; `VERIFICATION_HOME` does not move it). A run reads `unmeasured` when a test connection
+around one of its drive calls was never reported or could not be made, when a drive call has none
+after it (its helper was still running when the run ended, `drive` was killed, or `drives.jsonl`
+logs more calls than the ledger closes), when another
+run's test connection made while this run measured was never reported, or when the ledger could
+not be written or read. The receipt records it as `egress.ledger`: `drive_beats` (`fired`,
+`reported`, `unmade`, `unclosed`, `failure`), `other_runs` (`runs`, `unreported`, the receipt ids
+they came `from`, `failure`) and `failure`.
+
 So on a Mac that withholds reports this check cannot be relied on for a clean reading, and in
 `block` mode a pull request that needs an area's run cannot merge on a receipt from that Mac,
 until the monitor refuses every host the project has not allowed instead of watching for them
-(#3576, not built). A Mac that reports everything reads as before. Two things are not covered,
+(#3576, not built). A Mac that reports everything reads as before. Three things are not covered,
 stated: a run on a withholding Mac that starts and ends after a window's withheld reports are
 spent (a second run within the minute) can still read `clean`, with every one of its test
-connections reported; and a window whose withheld reports all fall on connections by serve or the
-drive helper, between two test connections a second apart, leaves no test connection unreported.
+connections reported; a window whose withheld reports all fall on connections by serve or the
+drive helper, between two test connections, leaves no test connection unreported; and a report
+withheld from a program that is no verification run's, or from a run whose monitor predates the
+ledger, is seen by nobody.
 Whether the work MacBook or another macOS version withholds reports is not established.
 
 ## CREATE
@@ -434,7 +450,9 @@ cannot change what judges it: a new file needs an owner merged first, and a guid
 edits counts only once it has merged. A merge passes when every changed file lands in exactly one
 bucket and each touched area's newest record at the head (or at an earlier commit since which the
 pull request's own patch leaves the area alone; a file the base branch alone changed, merged into
-the branch since, does not count, claude-config#3574) passes every check and done when
+the branch since, does not count, claude-config#3574, and a file the pull request changed at the
+run and no longer changes makes the record stale whichever area owns it, claude-config#3838)
+passes every check and done when
 item, with its receipt on the merging machine showing serve stopped, a clean egress verdict, a
 build stamp equal to the record's commit, and a successful drive call for the area, and the record
 exactly as `record render` wrote it from that receipt (its fingerprint in `rendered.jsonl`). The
@@ -448,7 +466,10 @@ the repository to `block`. The override is `ALLOW_UNVERIFIED_MERGE=1 <the same c
 The same check judges the pictures (claude-config#2516), under `screenshots.mode` rather than
 `mode`. For a UI pull request it names, by area, screen, side, width and theme, every picture the
 body's `## Screenshots` block lacks, and refuses a block that is missing, malformed, edited after
-render, stale (taken before a later change to a pictured area), linking a file the branch does not
+render, stale (taken before a later change of the pull request's own to a pictured area, taking
+back a change the pictures show included; whose change a file of a pictured area was is told by
+the rules a run record is held to, so a merge of the base branch alone does not make them stale,
+claude-config#3838), linking a file the branch does not
 hold, or showing pictures of a seed not declared synthetic in a public repository. In `warn` the
 merge is allowed and the verdict reaches the session even when the run records pass in `block`;
 the screenshot kinds are added to the warn tally. The block switch is present and off: a project

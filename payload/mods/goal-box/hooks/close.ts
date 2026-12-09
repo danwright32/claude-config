@@ -9,6 +9,8 @@
 // waiting (3.70.1); and for a process a command left behind, "Narrow it, say what is left" (3.76.1):
 // two readings that can only withhold the card, and the heading says what this session can see.
 
+import { holderOf, type Holder } from './mod-kit/stepowner.ts'
+
 /** The card's heading, said once here: every place that shows or checks it reads this. */
 export const CLOSE_HEADING = 'Nothing this session can see is running or waiting'
 /** The card's one step. */
@@ -258,6 +260,115 @@ export const processHolds = (r: { exitCode: number; stdout: string }): ProcessRe
     ],
     attached: typeof answer.attached === 'number' && Number.isInteger(answer.attached) && answer.attached >= 0 ? answer.attached : null,
   }
+}
+
+// ---- A steps card carried from an earlier session and not yet checked (#3817) ----
+// Manual steps holds such a card, and any step added to it, until the session has checked the steps
+// and pinned them again. Only a standing note asks a session for that, so in a folder with kept
+// undone steps the close card cannot show until the session does it unasked. The goal box asks for
+// the check itself, once per request.
+//
+// Manual steps holds a card for a second reason: this session pinned it while Dan was away or
+// asleep, and it stays held until it is pinned again once he is home and awake. That session has
+// checked its steps already, so it is not asked. Manual steps says which hold it is by a value,
+// `held`, beside its reason, and only the value decides here.
+
+/**
+ * The two values of `held` in manual steps' answer for a step added to a held card (HELD_UNCHECKED
+ * and HELD_AWAY in payload/mods/manual-steps/hooks/register.tsx): steps carried from an earlier
+ * session that nobody has checked, and a card this session pinned while Dan was away or asleep.
+ * A mod cannot read another mod's files, so they are said again here, and
+ * tests/test-close-card-carried-reason.sh fails when the two mods drift or the two values become
+ * one.
+ */
+export const HELD_UNCHECKED = 'unchecked'
+export const HELD_AWAY = 'away'
+export type HeldKind = typeof HELD_UNCHECKED | typeof HELD_AWAY
+
+/**
+ * Which hold manual steps' answer names, or undefined for an answer that is not one of the two: a
+ * card that was shown, no value, or a value not known here. An answer read as neither is written
+ * as any other that was not shown, so a third kind of hold is never acted on as one of these.
+ */
+export const heldKind = (answer: unknown): HeldKind | undefined => {
+  if (typeof answer !== 'object' || answer === null) return undefined
+  const a = answer as { isShown?: unknown; held?: unknown }
+  if (a.isShown !== false) return undefined
+  return a.held === HELD_UNCHECKED ? HELD_UNCHECKED : a.held === HELD_AWAY ? HELD_AWAY : undefined
+}
+
+/**
+ * Manual steps' reason for each hold, word for word (`CARRIED_HELD` and `AWAY_HELD` in
+ * payload/mods/manual-steps/hooks/register.tsx), said again here for the reasons file alone and
+ * held to manual steps' words by the same suite. Nothing is decided from either.
+ */
+export const CARRIED_HELD = 'the steps carried from an earlier session are held until Claude checks them again'
+export const AWAY_HELD = 'the steps this session pinned while Dan was away or asleep are held until they are pinned again once he is home and awake'
+
+/**
+ * What the session is told, once per request of Dan's, when the close card is due and the steps
+ * card holds carried steps nobody has checked. Dan reads it too, so it is short and names nothing
+ * from inside the mods. It says to keep each title and link or place because that is how manual
+ * steps knows a pinned step as the kept one (`pinnedBy`, held to this by
+ * tests/test-close-card-carried-reason.sh): one it does not know becomes this session's own step,
+ * which holds the close card until Dan has done it. It ends by asking for a reply that is not a
+ * question, since an answer ending on one keeps the close card back. It promises no card: sent
+ * while Dan is away, the steps the session then pins stay held until he is home.
+ */
+export const CHECK_CARRIED =
+  'CARRIED STEPS. This session is finished, but the card telling Dan he can close it waits behind steps carried over from an earlier session, which he cannot see yet. Check each against the current state, then pin them again with the manual steps tool, marking any you find done. Keep each title and link or place as it is, or the close card stays back. Say in one line what you found, with no question.'
+
+/**
+ * How many more times a prompt that could not be sent is tried while the session stays idle, one
+ * quiet period apart. An idle session has no next turn end to try it at, and a bound keeps a send
+ * that can never enter from being tried every few minutes for good.
+ */
+export const CARRIED_RETRIES = 3
+
+/**
+ * The one reason written when the steps card is held because this session pinned it while Dan was
+ * away or asleep: manual steps' own words, then that nothing was asked and what the card waits for.
+ */
+export const awayReason = (): string =>
+  `the card could not be shown (${AWAY_HELD}); the session has pinned them already, so it was not asked to check them, and the card can follow at a later quiet turn end once they are showing`
+
+/**
+ * The one reason written when the steps card holds carried steps nobody has checked: it names the
+ * carried card in manual steps' own words, then says what was done about it. `asked`: the prompt
+ * above entered now. `asked before`: it entered earlier under this request and the answer is still
+ * held. `failed`: it could not be sent, and why, with whether it is tried again while the session
+ * stays idle (`isTriedAgain`) or the tries allowed there are used up. `review` and `review
+ * earlier`: it was not sent, because an end of turn review found handed over and not answered
+ * holds every prompt of the mod. The first is a review of the turn still current, which can yet be
+ * answered on record; the second is one of a turn that has passed, which only a message Dan types
+ * ends, so its reason offers no answer on record as a way out. Either way the next request needs
+ * its own box before the card is due. The asked reason promises the card only under what the code
+ * needs for it: each step pinned as it was kept, and Dan at home.
+ */
+export const carriedReason = (how: 'asked' | 'asked before' | 'review' | 'review earlier' | { failed: string; isTriedAgain: boolean }): string => {
+  const held = `the card could not be shown (${CARRIED_HELD})`
+  if (how === 'review') return `${held}; the session was not asked to check them, since an end of turn review handed over this turn is not on record as answered and the goal box sends no prompt while one is, so it can be asked once that review is on record as answered before another turn begins, or after Dan's next message once that request has its own Goal accomplished box`
+  if (how === 'review earlier') return `${held}; the session was not asked to check them, since an end of turn review handed over in an earlier turn was left unanswered and the goal box sends no prompt until Dan has sent a message, so it can be asked only after Dan's next message, once that request has its own Goal accomplished box`
+  if (how === 'asked') return `${held}; the session was asked to check them and pin them again, and the card can follow at a later quiet turn end once they are showing: each pinned under the title and link or place it had, and Dan at home, since manual steps holds every card while he is away`
+  if (how === 'asked before') return `${held}; the session was already asked once for this request to check them and pin them again, and they are still held`
+  if (how.isTriedAgain) return `${held}; the session could not be asked to check them (${how.failed}), so it is asked again once the session has been quiet for as long again`
+  return `${held}; the session could not be asked to check them (${how.failed}) at ${CARRIED_RETRIES + 1} tries in a row, so it is asked again only at a quiet turn end after the session's next turn`
+}
+
+/**
+ * #4593: the reason written in place of asking the session to pin the carried steps of `card`,
+ * when every one of them is held by another open session's card (`holders`, manual steps' owners):
+ * those are that session's to check and pin, so this one is not asked. Undefined when any carried
+ * step is held by no other session, or the card holds none, and the session is asked as before.
+ * The close step itself is this session's alone and is never counted.
+ */
+export const carriedElsewhere = (card: unknown, holders: readonly Holder[]): string | undefined => {
+  const steps = card && typeof card === 'object' && Array.isArray((card as { steps?: unknown }).steps) ? ((card as { steps: unknown[] }).steps as { title?: unknown; url?: unknown; location?: unknown; value?: unknown; finished?: unknown }[]) : []
+  const open = steps.filter(s => s && typeof s.title === 'string' && !s.finished && s.title !== CLOSE_TITLE)
+  if (!open.length) return undefined
+  const by = open.map(s => holderOf(holders, { title: s.title as string, ...(typeof s.url === 'string' ? { url: s.url } : {}), ...(typeof s.location === 'string' ? { location: s.location } : {}), ...(typeof s.value === 'string' ? { value: s.value } : {}) })?.session)
+  if (by.some(s => s === undefined)) return undefined
+  return `the card could not be shown (${CARRIED_HELD}); the session was not asked to check them, since every one is on the steps card of another open session (${[...new Set(by)].map(s => `session ${s}`).join(', ')}), which checks and pins it`
 }
 
 /** The step as the manual steps noun takes it: this session alone, with no Done. */
