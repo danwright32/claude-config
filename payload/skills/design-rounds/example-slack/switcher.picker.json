@@ -1,0 +1,18 @@
+{
+  "round": "Which wording says what to do",
+  "question": "Which wording says what to do?",
+  "options": [
+    {
+      "label": "Leads with what failed",
+      "description": "What failed first, then what was lost, the error as it came back, and the command to run."
+    },
+    {
+      "label": "Leads with what to do",
+      "description": "The command first, for whoever is on call, then why it is needed and what it puts right."
+    },
+    {
+      "label": "One line",
+      "description": "The shortest wording that still says what failed and where to look."
+    }
+  ]
+}
