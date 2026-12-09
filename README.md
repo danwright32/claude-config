@@ -11277,6 +11277,43 @@ runner (`tools/ci-queue-wait.sh`), and warns by name of any job that waited more
 reports and never fails the run. A run whose tree already passed starts one part job, which says
 which run it stood on.
 
+A run that starts while other runs hold runners deals into fewer parts (claude-config#4523), so its
+parts do not queue behind the other run's. Before dealing, `tools/ci-free-runners.sh` counts every job
+of every other in progress or queued run of the repository that is running or queued, whatever its
+workflow, and the deal's cap becomes the runners those jobs leave of 20, never more than
+`HOOK_TESTS_DEAL_MAX_PARTS` and never fewer than a floor of 9 parts. Both 20 and 9 are settings in the
+tool, not measurements: 20 is the number of jobs GitHub's documentation gives a Free account, which
+is not verified (above). It never counts the run reading, and leaves out the older runs of the
+run's own concurrency group, which its start cancels; on main nothing is canceled, so nothing is
+left out. The deal's summary page says what the read found. A read that fails, runs past its 60
+seconds or answers outside 1 to the cap deals up to the cap, as before, and says NOT MEASURED in the
+deal's log and on the summary page. Two runs whose deals read at the same moment each see the
+other's parts as not yet started, so together they can still ask for more than 20.
+
+The floor of 9 rests on the deal's own figures, read on 2026-12-09 from the deal lines of eight
+green pull request runs: each dealt 544 suites into 16 parts, at the cap, at 753 to 805 dealt
+seconds a part, so at most about 12,900 dealt seconds in all. The slowest part of each run in the
+figures above carried at least 1.38 dealt seconds per second of its suites step, so 9 parts is
+about 12,900 / 9 / 1.38 = 1,039 seconds, near 17 minutes, within the 18 minutes #4355 holds the
+slowest part to, and 8 parts is about 1,168 seconds, past it. As the suites grow it is measured
+again from the deal lines, with the read only commands above.
+
+Each full run's fan in also keeps its slowest job's wait for a runner, the job's `started_at` less
+its `created_at` in GitHub's jobs API, as the `runner-wait` artifact, kept the seven days the tree's
+green record is. On a push to main the walk over main's last runs (`tools/ci-cold-cost-streak.sh`,
+which reads each run's cold cost reading the same way) reads it back from the run that proved each
+of main's newest trees: main turns red when the middle wait of the newest nine that kept one is over
+60 seconds (`WAIT_LIMIT`, a setting: the limit #4355 set), and the answer is unmeasured, a warning,
+while fewer than nine kept one.
+
+A newer push to a pull request's branch cancels the older run, and main is never canceled (#594).
+Canceling is safe here because a run writes nothing outside itself that a cancel could leave half
+done (L671): its artifacts are its own, a cache entry is kept only once its save completes and is
+never overwritten, and every reader of either takes a run only when it ended green. The fan in
+still starts on a canceled run, and its first step fails there before anything is written.
+`tests/test-ci-workflow.sh` refuses a canceling workflow that gains a write permission, a secret,
+a push, or a write through gh or an API, so the decision is made again when that changes.
+
 Both settings rest on figures read from GitHub's records of green full runs, and are re-measured from
 them rather than edited to fit one run. Read only, for one run:
 

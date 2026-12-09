@@ -113,6 +113,46 @@ r="$(group_per_commit_on_main "$REAL")"
   && check "#594 on main each commit has its own group, so no pending run is displaced" ok \
   || check "#594 on main each commit has its own group, so no pending run is displaced" "$r"
 
+# #4523 (L671): a superseded run is canceled only while nothing it does writes outside the run. What
+# a run of this workflow writes is artifacts of its own and cache entries, which GitHub keeps only
+# once a save completes and never overwrites, and the readers of both take a run only when it ended
+# green; a run canceled part way leaves nothing anyone reads. Anything that writes elsewhere (a
+# permission to write, a secret, a push, a write to GitHub's API) would be left half done by a
+# cancel, so a workflow that cancels may hold none of them, and adding one means deciding again.
+cancel_writes_nothing(){ # cancel_writes_nothing <workflow> -> ok, or what it could leave half done
+  local code v out=""
+  code="$(code_of "$1")"
+  v="$(sed -n 's/^[[:space:]]*cancel-in-progress:[[:space:]]*//p' <<< "$code")"
+  case "$v" in ''|false) echo ok; return ;; esac
+  grep -qE '^[[:space:]]*(permissions:[[:space:]]*write-all|[a-z-]+:[[:space:]]*write)[[:space:]]*$' <<< "$code" && out="$out a job may write through its token;"
+  grep -qE 'secrets\.' <<< "$code" && out="$out it reads a secret, which can write somewhere else;"
+  grep -qE 'git[[:space:]]+push' <<< "$code" && out="$out a step pushes;"
+  grep -qE 'gh[[:space:]]+(pr|issue|release|run|workflow|secret|variable|label|repo|cache)[[:space:]]+(create|edit|close|comment|merge|delete|rerun|cancel|run|set|review|reopen|upload)' <<< "$code" && out="$out a step changes something through gh;"
+  grep -qE '(-X|--method)[[:space:]]*(POST|PUT|PATCH|DELETE)|curl[^|]*(-d|--data)' <<< "$code" && out="$out a step writes to an API;"
+  [ -z "$out" ] && echo ok || echo "${out# }"
+}
+r="$(cancel_writes_nothing "$REAL")"
+[ "$r" = ok ] \
+  && check "#4523 the workflow that cancels a superseded run writes nothing outside the run a cancel could leave half done" ok \
+  || check "#4523 the workflow that cancels a superseded run writes nothing outside the run a cancel could leave half done" "$r"
+bad=""
+sed 's/^\([[:space:]]*\)contents: read[[:space:]]*$/\1contents: write/' "$REAL" > "$TMPROOT/cancel-write.yml"
+grep -q 'contents: write' "$TMPROOT/cancel-write.yml" || bad="$bad the control could not make a write permission;"
+[ "$(cancel_writes_nothing "$TMPROOT/cancel-write.yml")" != ok ] || bad="$bad a write permission passed;"
+printf 'concurrency:\n  group: g\n  cancel-in-progress: true\njobs:\n  a:\n    steps:\n      - run: git push origin HEAD\n' > "$TMPROOT/cancel-push.yml"
+[ "$(cancel_writes_nothing "$TMPROOT/cancel-push.yml")" != ok ] || bad="$bad a push passed;"
+printf 'concurrency:\n  group: g\n  cancel-in-progress: true\njobs:\n  a:\n    steps:\n      - run: echo "${{ secrets.TOKEN }}"\n' > "$TMPROOT/cancel-secret.yml"
+[ "$(cancel_writes_nothing "$TMPROOT/cancel-secret.yml")" != ok ] || bad="$bad a secret passed;"
+printf 'concurrency:\n  group: g\n  cancel-in-progress: true\njobs:\n  a:\n    steps:\n      - run: gh api -X POST repos/o/r/issues\n' > "$TMPROOT/cancel-api.yml"
+[ "$(cancel_writes_nothing "$TMPROOT/cancel-api.yml")" != ok ] || bad="$bad a write to the API passed;"
+printf 'concurrency:\n  group: g\n  cancel-in-progress: true\njobs:\n  a:\n    steps:\n      - run: gh pr comment 1 --body x\n' > "$TMPROOT/cancel-gh.yml"
+[ "$(cancel_writes_nothing "$TMPROOT/cancel-gh.yml")" != ok ] || bad="$bad a comment through gh passed;"
+printf 'concurrency:\n  group: g\n  cancel-in-progress: false\npermissions:\n  contents: write\n' > "$TMPROOT/no-cancel-write.yml"
+[ "$(cancel_writes_nothing "$TMPROOT/no-cancel-write.yml")" = ok ] || bad="$bad a workflow that never cancels was refused for writing;"
+[ -z "$bad" ] \
+  && check "#4523 a canceling workflow that may write through its token, a secret, a push or gh is refused, and one that never cancels is not" ok \
+  || check "#4523 a canceling workflow that may write through its token, a secret, a push or gh is refused, and one that never cancels is not" "${bad# }"
+
 # ---------------------------------------------------------------------------
 # #597: every action is pinned to a commit, on a supported runtime.
 # ---------------------------------------------------------------------------
@@ -779,7 +819,30 @@ else
   [ -z "$bad" ] \
     && check "#3863 the fan in is red when the cold cost case ran slow over main's last runs, and only then" ok \
     || check "#3863 the fan in is red when the cold cost case ran slow over main's last runs, and only then" "${bad# }"
+  # The runner wait over main's last runs (#4523): red turns the fan in red, unmeasured is a warning
+  # saying why, and beside a red cold cost answer both are said.
+  bad=""
+  RUNNER_WAIT=red RUNNER_WAIT_WHY=why DEAL=success PARTS=success bash -c "$verdict" > /dev/null 2>&1 && bad="$bad 'red' passed;"
+  for cs in green unmeasured ""; do
+    RUNNER_WAIT="$cs" RUNNER_WAIT_WHY=why DEAL=success PARTS=success bash -c "$verdict" > /dev/null 2>&1 || bad="$bad '$cs' failed;"
+  done
+  both="$(COLD_DRIFT=red COLD_DRIFT_WHY=the-drift-why RUNNER_WAIT=red RUNNER_WAIT_WHY=the-wait-why DEAL=success PARTS=success bash -c "$verdict" 2>&1)" && bad="$bad both red passed;"
+  case "$both" in *the-drift-why*the-wait-why*) ;; *) bad="$bad with both red it said only: $(tr '\n' '|' <<< "$both" | cut -c1-300);" ;; esac
+  said="$(RUNNER_WAIT=unmeasured RUNNER_WAIT_WHY=the-wait-why DEAL=success PARTS=success bash -c "$verdict" 2>&1)"
+  case "$said" in *"::warning"*the-wait-why*) ;; *) bad="$bad an unmeasured runner wait is not a warning naming why;" ;; esac
+  [ -z "$bad" ] \
+    && check "#4523 the fan in is red when runs waited too long for a runner over main's last runs, and only then" ok \
+    || check "#4523 the fan in is red when runs waited too long for a runner over main's last runs, and only then" "${bad# }"
 fi
+miss=""
+for want in 'RUNNER_WAIT:[[:space:]]*\$\{\{ needs\.deal\.outputs\.runner-wait \}\}' 'RUNNER_WAIT_WHY:[[:space:]]*\$\{\{ needs\.deal\.outputs\.runner-wait-why \}\}'; do
+  grep -qE "$want" <<< "$venv" || miss="$miss the verdict has no $want;"
+done
+for want in 'runner-wait:[[:space:]]*\$\{\{ steps\.cold-streak\.outputs\.runner-wait \}\}' 'runner-wait-why:[[:space:]]*\$\{\{ steps\.cold-streak\.outputs\.runner-wait-why \}\}'; do
+  grep -qE "$want" <<< "$(wf_job_block "$REAL" deal)" || miss="$miss the deal job has no $want;"
+done
+[ -z "$miss" ] && check "#4523 the deal job hands the runner wait answer from the walk to the fan in's verdict" ok \
+  || check "#4523 the deal job hands the runner wait answer from the walk to the fan in's verdict" "${miss# }"
 deal_code="$(wf_job_block "$REAL" deal)"
 miss=""
 for want in 'COLD_STREAK:[[:space:]]*\$\{\{ needs\.deal\.outputs\.cold-streak \}\}' 'COLD_STREAK_WHY:[[:space:]]*\$\{\{ needs\.deal\.outputs\.cold-streak-why \}\}'; do
@@ -843,9 +906,9 @@ wf_cap_n="$(whole_above_zero "$wf_cap")" || wf_cap_n=""
   && check "#4355 the deal job deals into parts worked out from the target ($wf_target s) up to the cap ($wf_cap)" ok \
   || check "#4355 the deal job deals into parts worked out from the target up to the cap" "HOOK_TESTS_DEAL '$(deal_setting HOOK_TESTS_DEAL)', target '$wf_target', cap '$wf_cap'"
 # The cap is held under the one page of 100 the helpers read a run's jobs and artifacts in: a green
-# run uploads up to three artifacts per part (part-unmeasured, part-timings, part-cold-cost) and its
-# green-tree record, and merge-when-ready.sh looks for that record, and ci-cold-cost-streak.sh counts
-# part-unmeasured records against part jobs, in that one page. Each page size is read from the file.
+# run uploads up to three artifacts per part (part-unmeasured, part-timings, part-cold-cost), its
+# runner-wait record and its green-tree record, and merge-when-ready.sh looks for that record, and
+# ci-cold-cost-streak.sh counts part-unmeasured records against part jobs, in that one page. Each page size is read from the file.
 # The reads are the helper's of the run a reuse stood on ($from, in ut_follow_reuse) and the walk's of
 # each run that proved a tree ($run_id); a read of none is a page of 0, which fails.
 pages=""
@@ -858,7 +921,7 @@ for fv in "$DIR/../payload/hooks/lib/merge-when-ready.sh|from" "$DIR/../tools/ci
 done
 least_page="$(tr ' ' '\n' <<< "$pages" | grep . | sort -n)"
 least_page="${least_page%%$'\n'*}"
-{ [ -n "$wf_cap_n" ] && [ "${least_page:-0}" -gt 0 ] && [ $(( wf_cap_n * 3 + 1 )) -le "$least_page" ]; } \
+{ [ -n "$wf_cap_n" ] && [ "${least_page:-0}" -gt 0 ] && [ $(( wf_cap_n * 3 + 2 )) -le "$least_page" ]; } \
   && check "#4355 the cap's jobs and artifacts fit the one page the merge helper and the cold cost walk read ($wf_cap parts, page $least_page)" ok \
   || check "#4355 the cap's jobs and artifacts fit the one page the merge helper and the cold cost walk read" "cap '$wf_cap', pages read:$pages"
 
@@ -1030,7 +1093,62 @@ else
   { [ "$dsrc" -eq 0 ] && grep -qx 'count=1' <<< "$dso" && grep -qx 'parts=\[1\]' <<< "$dso" && grep -q 'run 41' "$DS/log"; } \
     && check "#4355 a run whose tree already passed starts one part job, and says which run it stands on" ok \
     || check "#4355 a run whose tree already passed starts one part job, and says which run it stands on" "rc=$dsrc, output: $(tr '\n' ' ' <<< "$dso" | cut -c1-200)"
+
+  # #4523: the deal reads the runners other runs hold (tools/ci-free-runners.sh, tested on its own in
+  # tools/test-ci-free-runners.sh) and deals into no more parts than it answers. Run here with a
+  # stand in for that tool, a `timeout` that runs what it is given, and a runner that records the
+  # cap it was handed. Every read that fails deals up to the cap, as before, and says so.
+  mkdir -p "$DS/bin" "$DS/tools"
+  printf '#!/usr/bin/env bash\nshift\nexec "$@"\n' > "$DS/bin/timeout"; chmod +x "$DS/bin/timeout"
+  runners_step(){ # runners_step <parts the stub deals> <reused run, or empty> <the stand in: absent, fail, or a number it answers>
+    rm -f "$DS/cap-seen" "$DS/runners-ran" "$DS/tools/ci-free-runners.sh"
+    case "$3" in
+      absent) ;;
+      fail) printf '#!/usr/bin/env bash\n: > runners-ran\necho "went wrong" >&2\nexit 3\n' > "$DS/tools/ci-free-runners.sh" ;;
+      *) printf '#!/usr/bin/env bash\n: > runners-ran\nprintf "max-parts=%%s\\nrunners-said=Free runners: a stand in said %%s.\\n" %s %s\n' "$3" "$3" > "$DS/tools/ci-free-runners.sh" ;;
+    esac
+    printf '#!/usr/bin/env bash\necho "$HOOK_TESTS_DEAL_MAX_PARTS" > cap-seen\nfor i in $(seq 1 %s); do printf "%%s\\tt/test-%%s.sh\\t5\\tmeasured\\n" "$i" "$i"; done\necho "run-all-tests: dealt %s suite(s) into %s part(s), as a stand in" >&2\n' "$1" "$1" "$1" > "$DS/payload/hooks/run-all-tests.sh"
+    : > "$DS/out"; : > "$DS/summary"
+    (cd "$DS" && PATH="$DS/bin:$PATH" GITHUB_OUTPUT="$DS/out" GITHUB_STEP_SUMMARY="$DS/summary" RUNNER_TEMP="$DS/tmp" HOOK_TESTS_DEAL=auto \
+      HOOK_TESTS_DEAL_PART_SECONDS=100 HOOK_TESTS_DEAL_MAX_PARTS=4 REUSED_RUN="$2" bash -e -o pipefail -c "$dbody" > "$DS/log" 2>&1); dsrc=$?
+    dso="$(cat "$DS/out")"; dss="$(cat "$DS/summary")"; dcap="$(cat "$DS/cap-seen" 2> /dev/null)"
+  }
+  runners_step 2 "" 2
+  { [ "$dsrc" -eq 0 ] && [ "$dcap" = 2 ] && grep -qx 'count=2' <<< "$dso" && grep -qF 'Free runners: a stand in said 2.' <<< "$dss"; } \
+    && check "#4523 the deal is handed the parts the free runners allow as its cap, and the summary page says what the read found" ok \
+    || check "#4523 the deal is handed the parts the free runners allow as its cap, and the summary page says what the read found" "rc=$dsrc, cap handed: '$dcap', output: $(tr '\n' ' ' <<< "$dso" | cut -c1-200), summary: $dss"
+  runners_step 3 "" 2
+  { [ "$dsrc" -ne 0 ] && ! grep -q '^parts=' <<< "$dso"; } \
+    && check "#4523 a deal into more parts than the free runners allow starts no part job" ok \
+    || check "#4523 a deal into more parts than the free runners allow starts no part job" "rc=$dsrc, output: $(tr '\n' ' ' <<< "$dso" | cut -c1-200)"
+  bad=""
+  for how in fail absent 9 0 x; do
+    runners_step 3 "" "$how"
+    { [ "$dsrc" -eq 0 ] && [ "$dcap" = 4 ] && grep -qx 'count=3' <<< "$dso" && grep -qF 'Free runners: NOT MEASURED' <<< "$dss" && grep -qF 'Free runners: NOT MEASURED' "$DS/log"; } \
+      || bad="$bad a read that answered '$how' gave rc=$dsrc, cap '$dcap', summary: $(tr '\n' ' ' <<< "$dss" | cut -c1-300);"
+  done
+  [ -z "$bad" ] \
+    && check "#4523 a read of the free runners that fails, is missing or answers outside 1 to the cap deals up to the cap and says NOT MEASURED in the log and on the summary page" ok \
+    || check "#4523 a read of the free runners that fails, is missing or answers outside 1 to the cap deals up to the cap and says NOT MEASURED in the log and on the summary page" "${bad# }"
+  runners_step 3 41 2
+  { [ "$dsrc" -eq 0 ] && [ ! -e "$DS/runners-ran" ] && grep -qx 'count=1' <<< "$dso"; } \
+    && check "#4523 a run whose tree already passed does not read the free runners" ok \
+    || check "#4523 a run whose tree already passed does not read the free runners" "rc=$dsrc, read ran: $([ -e "$DS/runners-ran" ] && echo yes || echo no)"
 fi
+# The read is handed what it needs: the token this job's actions: read allows, the run it must not
+# count, and the branch whose older runs this run's concurrency group cancels, which is none on main.
+dlines="$(wf_job_block "$REAL" deal)"
+miss=""
+for want in 'GH_TOKEN:[[:space:]]*\$\{\{ github\.token \}\}' 'RUNNERS_REPO:[[:space:]]*\$\{\{ github\.repository \}\}' \
+  'RUNNERS_RUN_ID:[[:space:]]*\$\{\{ github\.run_id \}\}' 'RUNNERS_EVENT:[[:space:]]*\$\{\{ github\.event_name \}\}' \
+  "RUNNERS_BRANCH:[[:space:]]*\\$\\{\\{ github\\.ref != 'refs/heads/main' && \\(github\\.head_ref \\|\\| github\\.ref_name\\) \\|\\| '' \\}\\}" \
+  'timeout [0-9]+ bash tools/ci-free-runners\.sh'; do
+  grep -qE "$want" <<< "$dlines$(printf '\n')$dbody" || miss="$miss no $want;"
+done
+grep -qE 'actions:[[:space:]]*read' <<< "$(wf_job_block "$REAL" deal)" || miss="$miss the deal job may not read the Actions API;"
+[ -z "$miss" ] \
+  && check "#4523 the deal step hands the free runners read its token, this run, its event and the branch it cancels, with main never named" ok \
+  || check "#4523 the deal step hands the free runners read its token, this run, its event and the branch it cancels, with main never named" "${miss# }"
 
 # A FULL green run records the tree it proved, last in the fan in so only a run whose every step
 # passed can upload it, and never from a run that itself reused (no chains of reuse).
@@ -1088,6 +1206,42 @@ grep -qE 'actions:[[:space:]]*read' <<< "$fanin_perms" || miss="$miss the fan in
 [ -z "$miss" ] \
   && check "#4355 the fan in says on the summary page how long each job of a full run waited for a runner, and can never fail for it" ok \
   || check "#4355 the fan in says on the summary page how long each job of a full run waited for a runner, and can never fail for it" "${miss# }"
+
+# #4523: the same step keeps the slowest job's wait, and the step after it hands that record on as
+# the runner-wait artifact tools/ci-cold-cost-streak.sh downloads. The step's own script is run with
+# a stand in gh answering made up jobs and the real tool, and the record must land at the path the
+# upload names.
+WAIT_UP_STEP="Hand this run's slowest runner wait to the check over main's last runs"
+wup="$(step_lines "$REAL" suite "$WAIT_UP_STEP")"
+miss=""
+if [ -z "$wup" ]; then miss=" the fan in has no step '$WAIT_UP_STEP';"
+else
+  grep -qE "if:.*!cancelled\(\).*$REUSED == ''" <<< "$wup" || miss="$miss the upload does not run on a full run whatever the parts did;"
+  grep -qE 'continue-on-error:[[:space:]]*true' <<< "$wup" || miss="$miss the upload can fail the run;"
+  grep -qE 'uses:[[:space:]]*actions/upload-artifact@' <<< "$wup" || miss="$miss it is not an upload;"
+  grep -qE 'name:[[:space:]]*runner-wait[[:space:]]*$' <<< "$wup" || miss="$miss it is not named runner-wait;"
+  grep -qE 'path:[[:space:]]*\$\{\{ runner\.temp \}\}/runner-wait/runner-wait\.txt[[:space:]]*$' <<< "$wup" || miss="$miss it does not upload runner-wait/runner-wait.txt;"
+  grep -qE 'retention-days:[[:space:]]*7[[:space:]]*$' <<< "$wup" || miss="$miss it is not kept the 7 days the tree's green record is;"
+  grep -qE 'if-no-files-found:[[:space:]]*ignore' <<< "$wup" || miss="$miss a run that kept no wait does not pass over the upload quietly;"
+fi
+order="$(wf_job_block "$REAL" suite | sed -n 's/^      - name:[[:space:]]*//p' | grep -xF -A 1 -e "How long each job waited for a runner" | tr '\n' '|')"
+[ "$order" = "How long each job waited for a runner|$WAIT_UP_STEP|" ] || miss="$miss the upload is not the step straight after the wait is read (from there: $order);"
+QW="$TMPROOT/queue-wait-step"; mkdir -p "$QW/checkout/tools" "$QW/bin" "$QW/rt"
+cp "$DIR/../tools/ci-queue-wait.sh" "$QW/checkout/tools/"
+cat > "$QW/bin/gh" <<'GH'
+#!/usr/bin/env bash
+printf '{"jobs":[{"name":"deal","created_at":"2026-12-03T12:00:00Z","started_at":"2026-12-03T12:00:02Z","completed_at":"2026-12-03T12:00:20Z"},{"name":"suites part 1","created_at":"2026-12-03T12:00:21Z","started_at":"2026-12-03T12:01:44Z","completed_at":"2026-12-03T12:09:00Z"}]}\n'
+GH
+chmod +x "$QW/bin/gh"
+: > "$QW/summary"
+( cd "$QW/checkout" && PATH="$QW/bin:$PATH" RUNNER_TEMP="$QW/rt" GITHUB_STEP_SUMMARY="$QW/summary" REPO=o/r RUN_ID=1 RUN_ATTEMPT=1 bash -e -c "$qbody" > /dev/null 2>&1 ) \
+  || miss="$miss the step's script failed with a stand in gh;"
+[ "$(sed -n 's/^slowest-wait=//p' "$QW/rt/runner-wait/runner-wait.txt" 2> /dev/null)" = 83 ] \
+  || miss="$miss the step left no record of the slowest wait (83 s) at the path the upload names (it holds: $(tr '\n' '|' < "$QW/rt/runner-wait/runner-wait.txt" 2>&1 | cut -c1-200));"
+grep -qF 'is kept for the check over main' "$QW/summary" || miss="$miss the summary page does not say the wait was kept;"
+[ -z "$miss" ] \
+  && check "#4523 the fan in keeps the slowest job's wait where its next step hands it on as runner-wait, reporting only" ok \
+  || check "#4523 the fan in keeps the slowest job's wait where its next step hands it on as runner-wait, reporting only" "${miss# }"
 
 UPLOAD_STEP="Hand what this part did not test to the suite job"
 FETCH_STEP="Fetch what each part did not test"
@@ -1321,6 +1475,15 @@ else
     "cold-streak=unmeasured"$'\n'"cold-streak-why=the count of main's unanswered pushes itself exited 3 after a walk that exited 0"*$'\n'"cold-drift=red"$'\n'"cold-drift-why=the count of main's unanswered pushes itself exited 3 after a walk that exited 0, so this push was not counted"*$'\n'"exit 0")
       check "#3863 a count that itself exits non zero is a red second answer at once, naming both exits, and the step still passes" ok ;;
     *) check "#3863 a count that itself exits non zero is a red second answer at once, naming both exits, and the step still passes" "$(tr '\n' '|' <<< "$got" | cut -c1-500)" ;;
+  esac
+  case "$got" in
+    *$'\n'"runner-wait=unmeasured"$'\n'"runner-wait-why=the count of main's unanswered pushes itself exited 3 after a walk that exited 0"*) check "#4523 and the runner wait is unmeasured beside it, naming both exits" ok ;;
+    *) check "#4523 and the runner wait is unmeasured beside it, naming both exits" "$(tr '\n' '|' <<< "$got" | cut -c1-700)" ;;
+  esac
+  got="$(cold_push runs "$CP/home-runs" "$CP/runs")"
+  case "$got" in
+    *$'\n'"runner-wait=unmeasured"$'\n'"runner-wait-why=no repository was named"*) check "#4523 a walk that ran hands the fan in its runner wait answer through the same step" ok ;;
+    *) check "#4523 a walk that ran hands the fan in its runner wait answer through the same step" "$(tr '\n' '|' <<< "$got" | cut -c1-700)" ;;
   esac
 fi
 r="$(untested_wiring "$REAL")"
