@@ -480,10 +480,15 @@ import importlib.util, sys, time
 spec = importlib.util.spec_from_file_location("gate", sys.argv[1])
 gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
+# The gate caches its readings of a text, so every reading starts with the caches empty: otherwise
+# only the first of three pays for the pass over the line, and the best of three is a cache hit.
+caches = [f for f in vars(gate).values() if callable(getattr(f, "cache_clear", None))]
 def best(calls):
     took = [[] for _ in calls]
     for _ in range(3):
         for i, call in enumerate(calls):
+            for f in caches:
+                f.cache_clear()
             t0 = time.process_time()
             got = call()
             took[i].append(time.process_time() - t0)
