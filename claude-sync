@@ -1101,21 +1101,22 @@ lock_age_seconds(){
 
 # A lock folder with no pid in it is a run between its mkdir and writing its pid, or one that died in
 # that gap. Only the second outlives SYNC_LOCK_ID_MAX_AGE: the gap is one write, so thirty seconds is
-# far past any run that is still going, and well inside the ninety a waiting run waits. Prints the
-# folder's age and succeeds once it is older than that and still has no pid; fails while it is young,
-# when its age cannot be read, or once a pid has appeared.
+# far past any run that is still going, and well inside the ninety a waiting run waits.
 lock_id_max_age(){
   case "${SYNC_LOCK_ID_MAX_AGE:-30}" in ''|*[!0-9]*) printf '30' ;; *) printf '%s' "${SYNC_LOCK_ID_MAX_AGE:-30}" ;; esac
 }
-lock_idless_expired(){
-  local m now age
-  [ -z "$(cat "$SYNC_LOCK/pid" 2>/dev/null || true)" ] || return 1
+# The lock folder's mtime, and success, when its age can be judged: readable, and not dated further
+# ahead of now than SYNC_LOCK_ID_MAX_AGE. A folder a live run has just made is dated now, so one
+# dated well ahead was made before the clock went back, and could only be waited on until the clock
+# caught up with it; one whose date cannot be read could never be judged. Both fail here, and the
+# caller treats them as before claude-config#4728, by the rules below for a lock with no live owner.
+lock_idless_mtime(){   # $1 = SYNC_LOCK_ID_MAX_AGE in seconds
+  local m now
   m="$(file_mtime "$SYNC_LOCK")"
   case "$m" in ''|*[!0-9]*) return 1 ;; esac
   now="$(date +%s)"
-  age=$(( now - m ))
-  [ "$age" -gt "$(lock_id_max_age)" ] || return 1
-  printf '%s' "$age"
+  [ "$(( m - now ))" -le "$1" ] || return 1
+  printf '%s' "$m"
 }
 
 acquire_lock(){
@@ -1133,7 +1134,8 @@ acquire_lock(){
   # refuses at that named deadline in its own words (L110). And it takes the place at the front
   # while it waits: a mkdir lock has no queue, so a run that only retried would lose the free lock to
   # every watcher tick that happened to start in between, for as long as edits kept coming (L1012).
-  local broke=0 max="${SYNC_LOCK_WAIT:-90}" pid lock_host="" lock_t0 ahead owner=0 unread_pid="" lock_idless_age
+  local broke=0 max="${SYNC_LOCK_WAIT:-90}" pid lock_host="" lock_t0 ahead owner=0 unread_pid="" lock_idless_age lock_idless_m
+  local idless_max; idless_max="$(lock_id_max_age)"
   local patient="${LOCK_PATIENT:-0}" said_wait=0 last_report report_every="${SYNC_LOCK_WAIT_REPORT:-30}"
   LOCK_REFUSAL=""
   if [ "$patient" = 1 ]; then
@@ -1170,6 +1172,20 @@ acquire_lock(){
     # status inside the braces would end the whole script under set -e before with_lock could speak.
     return 0
   }
+  # A patient run waiting on a holder takes the place at the front and says whose lock it waits on,
+  # then that it still waits every report_every seconds. The same for a holder whose pid is not yet
+  # written, which lock_holder_words names as just starting.
+  lock_wait_in_turn(){   # $1 = the pid recorded in the lock, or nothing
+    [ "$(cat "$SYNC_LOCK.next" 2>/dev/null || true)" = "$$" ] || take_lock_place
+    if [ "$said_wait" = 0 ]; then
+      echo "claude-sync: waiting for $(lock_holder_words "$1") to finish before this ${cmd:-run} goes ahead. It holds the next turn and waits up to $(wait_in_words "$max") (SYNC_PULL_LOCK_WAIT)." >&2
+      said_wait=1; last_report="$(date +%s)"
+    elif [ "$(( $(date +%s) - last_report ))" -ge "$report_every" ]; then
+      echo "claude-sync: still waiting for $(lock_holder_words "$1"): $(wait_in_words "$(( $(date +%s) - lock_t0 ))") so far, of $(wait_in_words "$max")." >&2
+      last_report="$(date +%s)"
+    fi
+    return 0
+  }
   while :; do
     unread_pid=""
     # A place at the front held by ANOTHER live waiter is honoured even when the lock is free: the
@@ -1183,16 +1199,7 @@ acquire_lock(){
     LOCK_REFUSAL=""
     mkdir "$SYNC_LOCK" 2>/dev/null && break
     pid="$(cat "$SYNC_LOCK/pid" 2>/dev/null || true)"
-    if [ "$patient" = 1 ] && [ -n "$pid" ] && [ "$pid" != "$$" ]; then
-      [ "$(cat "$SYNC_LOCK.next" 2>/dev/null || true)" = "$$" ] || take_lock_place
-      if [ "$said_wait" = 0 ]; then
-        echo "claude-sync: waiting for $(lock_holder_words "$pid") to finish before this ${cmd:-run} goes ahead. It holds the next turn and waits up to $(wait_in_words "$max") (SYNC_PULL_LOCK_WAIT)." >&2
-        said_wait=1; last_report="$(date +%s)"
-      elif [ "$(( $(date +%s) - last_report ))" -ge "$report_every" ]; then
-        echo "claude-sync: still waiting for $(lock_holder_words "$pid"): $(wait_in_words "$(( $(date +%s) - lock_t0 ))") so far, of $(wait_in_words "$max")." >&2
-        last_report="$(date +%s)"
-      fi
-    fi
+    [ "$patient" = 1 ] && [ -n "$pid" ] && [ "$pid" != "$$" ] && lock_wait_in_turn "$pid"
     # Our OWN lock, met again. reexec_after_self_update runs the updated script with
     # `exec`, which replaces the process image and keeps the SAME pid, so the resumed run
     # arrives back here holding a lock it took before the update. Without this it waits
@@ -1202,16 +1209,20 @@ acquire_lock(){
     # No owner recorded: a run that has made the lock and not yet written its pid, the next step
     # after its mkdir above. Read as a dead owner, it was removed under that run and two runs worked
     # in one clone at once (claude-config#4728). So it is held until the folder itself is older than
-    # SYNC_LOCK_ID_MAX_AGE, which only a run that died in that gap leaves behind. The age is read
-    # again right before the removal, so a lock another waiter has just broken and made afresh is
-    # young and is left alone.
-    if [ -z "$pid" ]; then
-      if lock_idless_age="$(lock_idless_expired)"; then
-        echo "claude-sync: broke a lock in $SYNC_LOCK that recorded no process for $(wait_in_words "$lock_idless_age") (older than SYNC_LOCK_ID_MAX_AGE=$(lock_id_max_age)s), so the run that took it ended before it could write its pid." >&2
-        rm -rf "$SYNC_LOCK" 2>/dev/null || true
+    # SYNC_LOCK_ID_MAX_AGE, which only a run that died in that gap leaves behind. A folder whose age
+    # cannot be judged goes on to the rules below, as every lock with no pid did before.
+    if [ -z "$pid" ] && lock_idless_m="$(lock_idless_mtime "$idless_max")"; then
+      lock_idless_age=$(( $(date +%s) - lock_idless_m ))
+      # The removal is the last part of the same list as the final check, with nothing run between
+      # them but starting rm: the folder still carries the date judged above, so it is not one another
+      # waiter has just broken and made afresh, and it still holds no pid. Said once it is done.
+      if [ "$lock_idless_age" -gt "$idless_max" ] && [ "$(file_mtime "$SYNC_LOCK")" = "$lock_idless_m" ] \
+        && [ ! -s "$SYNC_LOCK/pid" ] && rm -rf "$SYNC_LOCK" 2>/dev/null; then
+        echo "claude-sync: broke a lock in $SYNC_LOCK that recorded no process for $(wait_in_words "$lock_idless_age") (older than SYNC_LOCK_ID_MAX_AGE=${idless_max}s), so the run that took it ended before it could write its pid." >&2
         broke=$((broke+1))
         [ "$broke" -le 5 ] && continue
       fi
+      [ "$patient" = 1 ] && lock_wait_in_turn ""
       lock_wait_expired && { lock_give_up; return 1; }
       sleep "$SYNC_POLL_INTERVAL"
       continue

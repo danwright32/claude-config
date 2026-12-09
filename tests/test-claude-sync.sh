@@ -7186,11 +7186,36 @@ check "#4728 a lock that never got an owner and is older than SYNC_LOCK_ID_MAX_A
   "[ $rc_igd -eq 0 ] && [ -f '$IGR/payload/skills/g/SKILL.md' ]" "$out_igd"
 check "#4728 and the run says it broke it, and why" "line_has \"\$out_igd\" 'recorded no process' 'SYNC_LOCK_ID_MAX_AGE'" "$out_igd"
 # A young one is waited out rather than refused: a run patient enough to outlast the setting takes it
-# over once the folder reaches that age.
+# over once the folder reaches that age, and not before. Whole seconds on both clocks: older than 2
+# is reached no sooner than 3 seconds after the second the folder is dated.
 rm -rf "$IGLOCK" "$IGR/payload/skills"; /bin/mkdir -p "$IGLOCK"
-out_igy="$(env $(igenv) SYNC_LOCK_ID_MAX_AGE=1 SYNC_LOCK_WAIT=60 bash "$SCRIPT" push 2>&1)"; rc_igy=$?
+ig_m0="$(stat -c %Y "$IGLOCK" 2>/dev/null || stat -f %m "$IGLOCK")"
+out_igy="$(env $(igenv) SYNC_LOCK_ID_MAX_AGE=2 SYNC_LOCK_WAIT=60 bash "$SCRIPT" push 2>&1)"; rc_igy=$?
+ig_took=$(( $(date +%s) - ig_m0 ))
 check "#4728 a young lock with no owner is taken over once it is older than SYNC_LOCK_ID_MAX_AGE" \
-  "[ $rc_igy -eq 0 ] && [ -f '$IGR/payload/skills/g/SKILL.md' ] && line_has \"\$out_igy\" 'recorded no process' 'SYNC_LOCK_ID_MAX_AGE=1s'" "$out_igy"
+  "[ $rc_igy -eq 0 ] && [ -f '$IGR/payload/skills/g/SKILL.md' ] && line_has \"\$out_igy\" 'recorded no process' 'SYNC_LOCK_ID_MAX_AGE=2s'" "$out_igy"
+check "#4728 and the run waited for that age before taking it (${ig_took}s after the folder was made)" "[ $ig_took -ge 3 ]" "$out_igy"
+
+# A folder dated ahead of now was made before the clock went back, so its age cannot be judged and
+# it is treated as before: no live owner, broken at once rather than waited on until the clock
+# catches up.
+rm -rf "$IGLOCK" "$IGR/payload/skills"; /bin/mkdir -p "$IGLOCK"
+touch -t "$(date -v+1d '+%Y%m%d%H%M' 2>/dev/null || date -d '1 day' '+%Y%m%d%H%M')" "$IGLOCK"
+out_igf="$(env $(igenv) bash "$SCRIPT" push 2>&1)"; rc_igf=$?
+check "#4728 a lock with no owner dated a day ahead is taken over at once, not waited on" \
+  "[ $rc_igf -eq 0 ] && [ -f '$IGR/payload/skills/g/SKILL.md' ]" "$out_igf"
+
+# A typed pull meeting a lock whose owner is not yet written waits in turn as it does for a live
+# holder: it says so, naming the holder as just starting, and holds the place at the front.
+rm -rf "$IGLOCK" "$IGLOCK.next"; /bin/mkdir -p "$IGLOCK"
+env $(igenv) SYNC_LOCK_ID_MAX_AGE=600 SYNC_PULL_LOCK_WAIT=600 bash "$SCRIPT" pull > "$WORK/idgap-pull.out" 2>&1 & IG_PULL=$!
+hang_wait '[ "$(cat "$IGLOCK.next" 2>/dev/null)" = "$IG_PULL" ] && grep -q "waiting for" "$WORK/idgap-pull.out"' || true
+check "#4728 a typed pull holds the place at the front behind a lock whose owner is not yet written" \
+  "[ \"\$(cat '$IGLOCK.next' 2>/dev/null)\" = '$IG_PULL' ]" "$(cat "$WORK/idgap-pull.out")"
+check "#4728 and says it waits, naming the holder as just starting" \
+  "line_has \"\$(cat '$WORK/idgap-pull.out')\" 'waiting for' 'just starting' 'holds the next turn'" "$(cat "$WORK/idgap-pull.out")"
+kill "$IG_PULL" 2>/dev/null; wait "$IG_PULL" 2>/dev/null
+rm -rf "$IGLOCK" "$IGLOCK.next"
 
 section "== a brief outage is logged, a sustained one alerts (#22) =="
 # An unreachable remote is now correctly told apart from a two-Mac conflict (#22's parent),

@@ -1932,7 +1932,9 @@ a run meeting a folder with no process in it yet waits as it would for a live ho
 as a dead holder, that folder was removed under the run that had just made it, and two runs then
 worked in one clone at once. Only a run that died in that gap leaves such a folder for good, so it
 is broken once the folder is older than `SYNC_LOCK_ID_MAX_AGE` (30 seconds), well inside the 90
-a waiting run waits. A lock whose recorded process has ended is still broken at once.
+a waiting run waits. A typed pull waits on such a folder as on a live holder, saying so and holding
+its place. A lock whose recorded process has ended is still broken at once, and so is a folder with
+no process whose date cannot be read or lies well ahead of now, since its age cannot be judged.
 
 ## Receiving config checks what it just installed
 
