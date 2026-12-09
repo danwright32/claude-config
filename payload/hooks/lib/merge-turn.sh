@@ -80,8 +80,8 @@
 #                               removed it, keeping when it first joined; returns 1 with TURN_ERR
 #                               when that place is taken or the run never had one
 #   turn_leave                  gives up this run's place
-#   turn_waiting                prints "<pid> <joined>" for each ticket not holding the turn, read
-#                               only, for a reader outside the line (claude-config#4676)
+#   turn_line                   prints "<held|waits> <pid> <joined>" for each ticket, read only,
+#                               for a reader outside the line (claude-config#4676)
 #
 # TURN_PID and TURN_PID_START name the run (this shell and its start time by default).
 
@@ -309,20 +309,22 @@ turn__holds(){
   [ -n "$TURN__TEXT" ] && [ -n "$2" ] && [ "${TURN__TEXT#* }" = "$2" ]
 }
 
-# The tickets in line that do not hold the turn, one "<pid> <joined>" a line, lowest number first.
-# Read only, and liveness is not judged: a ticket whose run has died is listed too, and is left for a
-# run in line to pass over. For a reader outside the line that must tell a run only waiting its turn
-# from one holding it (the suite pile check, claude-config#4676).
-turn_waiting(){
-  local n f pid joined
+# Every ticket in line, one "<held|waits> <pid> <joined>" a line, lowest number first. Read only, and
+# liveness is not judged: a ticket whose run has died is listed too, and is left for a run in line to
+# pass over. For a reader outside the line that must tell a run only waiting its turn from one holding
+# it (the suite pile check, claude-config#4676). Only a run that looks at the line writes the mark
+# that says a ticket holds, so a holder whose mark could not be written (a full disk) is listed as
+# waiting.
+turn_line(){
+  local n f pid joined state
   for n in $(turn_tickets); do
     f="$TURN_REPO_DIR/$n"
     [ -s "$f" ] || continue
     pid="$(turn_field "$f" pid)"
-    turn__holds "$f" "$pid" && continue
+    if turn__holds "$f" "$pid"; then state=held; else state=waits; fi
     joined="$(turn_field "$f" joined)"
-    # A field left empty is written "-", so every line keeps two words.
-    printf '%s %s\n' "${pid:--}" "${joined:--}"
+    # A field left empty is written "-", so every line keeps three words.
+    printf '%s %s %s\n' "$state" "${pid:--}" "${joined:--}"
   done
   return 0
 }

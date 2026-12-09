@@ -11724,12 +11724,14 @@ may run) and then names every such process in one `kill -9` line, or when more t
 `SYNC_SUITE_MAX_ROOTS` (default `8`) were started independently, since a whole run of the runner
 counts as one. A run of the runner is judged by its newest suite, not its own age: a full run that
 has gone past the hour under load but is still finishing suites is never named, and one is named only
-when no suite under it is younger than the limit (claude-config#2106). A full run still waiting in
-line for this Mac's full suite slot is never named either, nor the wrapper that started it: it runs
-no suite until its turn, however long the run ahead holds the slot, and the slot bounds that wait
-itself. It is known by its ticket in the slot's queue, which names its pid and the moment it joined,
-and a process that started after its ticket was written is not the run the ticket names. The run
-holding the slot is judged as any other (claude-config#4676). Nobody runs status while a
+when no suite under it is younger than the limit (claude-config#2106). A full run waiting in
+line for this Mac's full suite slot is not named either, nor the wrapper that started it, while a
+run that is still going holds the slot ahead of it: it runs no suite until its turn, however long
+that run holds the slot, and the slot bounds that wait itself. It is known by its ticket in the
+slot's queue, which names its pid and the moment it joined, and a process that started after its
+ticket was written is not the run the ticket names. A waiter with no live run holding the slot ahead
+of it (one that hung alone in line, say), the run holding the slot, and any suite under a waiting
+run are judged as before (claude-config#4676). Nobody runs status while a
 pile is slowing them down, so `hooks/suite-pile-notice.sh` says the same thing on a prompt
 (claude-config#466): both call `hooks/lib/suite-pile.sh`, so they cannot disagree, and the notice names the same `kill -9` line (or sends you to status when it is
 longer than fifty pids). It is said once per stretch in each session, and a stretch ends only after

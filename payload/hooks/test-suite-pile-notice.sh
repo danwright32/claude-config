@@ -278,31 +278,50 @@ waiting_status() { HOOK_TESTS_SLOT_DIR="$1" status_of "$2"; }
 # The real claude-sync's status against a table; the agreement section below uses these too.
 status_of() { SYNC_PS_FIXTURE="$1" CLAUDE_HOME="$WORK/home/.claude" SYNC_REPO="$WORK/repo" SYNC_NO_GIT=1 SYNC_NO_NOTIFY=1 bash "$REPO/claude-sync" status 2>&1; }
 pids_of() { printf '%s\n' "$1" | grep -oE 'kill -9( [0-9]+)+' | tr ' ' '\n' | grep -xE '[0-9]+' | sort | tr '\n' ' '; }
+named() { # named <description> <output> <the pids expected, sorted, each followed by a space>
+  if [ "$(pids_of "$2")" = "$3" ]; then check "$1" ok; else check "$1" "named: '$(pids_of "$2")', expected '$3'"; fi
+}
+# The stalled run waiting behind 4242, a full run that holds the slot and is still finishing suites.
+{
+  cat "$WORK/stalled"
+  printf '  4242     1 %s /bin/bash %s/run-all-tests.sh\n' "$OLD" "$WT"
+  printf '  4243  4242 %s bash %s/test-one.sh\n' "$YOUNG" "$WT"
+} > "$WORK/queued"
+# A suite of the waiting run's own, past the limit, which no slot can account for.
+{ cat "$WORK/queued"; printf '  524   521 %s bash %s/test-hung.sh\n' "$OLD" "$WT"; } > "$WORK/queued-suite"
+# Every ticket joins now. A run joins after its process starts, so any epoch from the process's
+# start on is a run's own; written as now, the waiting cases hold however long status takes,
+# rather than only while the clock is within a minute of a start the table puts in the past.
 wall="$(date +%s)"
-# Joined a minute after the runner started, twice the age limit ago; another run holds the slot.
-joined=$(( wall - MAXAGE * 2 + 60 ))
-line_ticket "$WORK/slot-wait" 4242 "$joined" held || check "fixture: the holder's ticket was written" "turn_join failed"
-line_ticket "$WORK/slot-wait" 521 "$joined" || check "fixture: the waiting run's ticket was written" "turn_join failed"
-out="$(waiting_prompt "$WORK/slot-wait" slot1 "$WORK/stalled")"
-silent "a full run waiting past the age limit for the run holding the slot is not a pile" "$out"
+line_ticket "$WORK/slot-wait" 4242 "$wall" held || check "fixture: the holder's ticket was written" "turn_join failed"
+line_ticket "$WORK/slot-wait" 521 "$wall" || check "fixture: the waiting run's ticket was written" "turn_join failed"
+out="$(waiting_prompt "$WORK/slot-wait" slot1 "$WORK/queued")"
+silent "a full run waiting past the age limit behind a run holding the slot is not a pile" "$out"
 never_says "and neither it nor its wrapper is named for killing" "$out" "kill -9"
-st="$(waiting_status "$WORK/slot-wait" "$WORK/stalled")"
+st="$(waiting_status "$WORK/slot-wait" "$WORK/queued")"
 never_says "and status agrees" "$st" "test suites left running"
-# Control: the same run HOLDING the slot is judged as before, and named with its wrapper.
-line_ticket "$WORK/slot-held" 521 "$joined" held || check "fixture: the holding run's ticket was written" "turn_join failed"
-out="$(waiting_prompt "$WORK/slot-held" slot2 "$WORK/stalled")"
-if [ "$(pids_of "$out")" = "520 521 " ]; then check "a full run holding the slot with no young suite is still named, with its wrapper" ok
-else check "a full run holding the slot with no young suite is still named, with its wrapper" "named: '$(pids_of "$out")'"; fi
-st="$(waiting_status "$WORK/slot-held" "$WORK/stalled")"
-if [ "$(pids_of "$st")" = "520 521 " ]; then check "and status names the same" ok
-else check "and status names the same" "named: '$(pids_of "$st")'"; fi
+out="$(waiting_prompt "$WORK/slot-wait" slot5 "$WORK/queued-suite")"
+named "a suite under a waiting run is still judged by its own age, and only it is named" "$out" "524 "
+# Controls, each judged as before and named with its wrapper: the same run HOLDING the slot; the
+# same waiting ticket with its holder's process gone; and a waiter alone in line, which only another
+# full run looking at the line would ever mark as holding, so a hung one would otherwise be spared
+# at any age.
+line_ticket "$WORK/slot-held" 521 "$wall" held || check "fixture: the holding run's ticket was written" "turn_join failed"
+out="$(waiting_prompt "$WORK/slot-held" slot2 "$WORK/queued")"
+named "a full run holding the slot with no young suite is still named, with its wrapper" "$out" "520 521 "
+named "and status names the same" "$(waiting_status "$WORK/slot-held" "$WORK/queued")" "520 521 "
+out="$(waiting_prompt "$WORK/slot-wait" slot4 "$WORK/stalled")"
+named "a waiter whose holder's process is gone is named" "$out" "520 521 "
+line_ticket "$WORK/slot-lone" 521 "$wall" || check "fixture: the lone waiter's ticket was written" "turn_join failed"
+out="$(waiting_prompt "$WORK/slot-lone" slot6 "$WORK/queued")"
+named "a waiter past the age limit with no run holding the slot is named" "$out" "520 521 "
+named "and status names the same" "$(waiting_status "$WORK/slot-lone" "$WORK/queued")" "520 521 "
 # A ticket names its run by pid, and pids are reused: a process that started after the ticket was
-# written is not the run that joined the line, and is judged as before.
-line_ticket "$WORK/slot-reused" 4242 "$joined" held || check "fixture: the holder's ticket was written" "turn_join failed"
+# written is not the run that joined the line.
+line_ticket "$WORK/slot-reused" 4242 "$wall" held || check "fixture: the holder's ticket was written" "turn_join failed"
 line_ticket "$WORK/slot-reused" 521 $(( wall - MAXAGE * 3 )) || check "fixture: the stale ticket was written" "turn_join failed"
-out="$(waiting_prompt "$WORK/slot-reused" slot3 "$WORK/stalled")"
-if [ "$(pids_of "$out")" = "520 521 " ]; then check "a ticket written before its pid's process started spares nothing" ok
-else check "a ticket written before its pid's process started spares nothing" "named: '$(pids_of "$out")'"; fi
+out="$(waiting_prompt "$WORK/slot-reused" slot3 "$WORK/queued")"
+named "a ticket written before its pid's process started spares nothing" "$out" "520 521 "
 
 echo "suite pile notice: a kill line too long for a notice is left to status, never cut short"
 # Fifty one old suites under one root. A partial kill line would read as the whole of it.

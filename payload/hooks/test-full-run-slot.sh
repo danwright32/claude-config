@@ -302,16 +302,17 @@ hang_wait 'grep -q "waiting for this Mac" "$T/out7" 2>/dev/null' || check "fixtu
 [ "$(tickets | wc -l | tr -d ' ')" = 2 ] && check "#2012 a waiting run holds a place in the queue" ok \
   || check "#2012 a waiting run holds a place in the queue" "tickets: $(tickets | tr '\n' ' ')"
 # The suite pile check asks the slot which runs are only waiting, so it never names one for killing
-# (claude-config#4676): exactly this run, by the pid the process table shows for it, never the holder.
-waiting_now(){ ( . "$DIR/lib/merge-turn.sh" && . "$DIR/lib/full-run-slot.sh" && HOOK_TESTS_SLOT_DIR="$SLOT" full_run_slot_waiting ) 2>&1; }
-w7="$(waiting_now)"
-case "$w7" in
-  "$rk "[0-9]*) [ "$(printf '%s\n' "$w7" | wc -l | tr -d ' ')" = 1 ] && check "#4676 the slot lists the waiting run, by the runner's own pid, and nothing else" ok \
-                  || check "#4676 the slot lists the waiting run, by the runner's own pid, and nothing else" "listed: $w7" ;;
-  *) check "#4676 the slot lists the waiting run, by the runner's own pid, and nothing else" "listed: '$w7', the runner is $rk, the holder $HK" ;;
-esac
-# And the pile check, handed a table where that runner has waited twice the age limit, spares it.
-printf '%s     1 02:00:00 /bin/bash %s\n' "$rk" "$FXR" > "$T/table7"
+# while a run holds the slot ahead of it (claude-config#4676): the holder, then this run, by the pid
+# the process table shows for it.
+line_now(){ ( . "$DIR/lib/merge-turn.sh" && . "$DIR/lib/full-run-slot.sh" && HOOK_TESTS_SLOT_DIR="$SLOT" full_run_slot_line ) 2>&1; }
+w7="$(line_now)"
+if printf '%s\n' "$w7" | awk -v h="$HK" -v r="$rk" 'NR == 1 && !($1 == "held" && $2 == h && $3 ~ /^[0-9]+$/) { exit 1 }
+    NR == 2 && !($1 == "waits" && $2 == r && $3 ~ /^[0-9]+$/) { exit 1 } END { exit NR != 2 }'; then
+  check "#4676 the slot lists the holder as holding and this run as waiting, by the runner's own pid" ok
+else check "#4676 the slot lists the holder as holding and this run as waiting, by the runner's own pid" "listed: '$w7', the runner is $rk, the holder $HK"; fi
+# And the pile check, handed a table where that runner has waited twice the age limit behind the
+# holder, spares it.
+printf '%s     1 00:10:00 sleep 900\n%s     1 02:00:00 /bin/bash %s\n' "$HK" "$rk" "$FXR" > "$T/table7"
 pile7(){ ( . "$DIR/lib/suite-pile.sh" && export HOOK_TESTS_SLOT_DIR="$SLOT" SYNC_PS_FIXTURE="$T/table7" \
   && suite_pile_table | suite_pile_scan 3600 8 | suite_pile_kill_pids ) 2>&1; }
 k7="$(pile7)"
