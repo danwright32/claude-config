@@ -40,7 +40,21 @@ If there is an open PR for the work just finished:
 
 Check the project's CLAUDE.md and memory for a deploy step that does not happen automatically (for example PET requires a manually triggered build after merge). Run it and confirm it took effect. If the project has no such step, skip silently.
 
-## 3. Pick the next issues
+## 3. Settle the pull requests sessions left open
+
+A pull request is looked after only while the session that opened it is alive. One of Dan's open more than 2 days has outlived that session, and nothing else looks at it (claude-config#4691). So before any issue is ranked, list them, from the repo's checkout:
+
+    python3 ~/.claude/skills/next-issue/old-pull-requests.py list
+
+It reads only the repository it runs in. Each row is `OLD PR #<n> [<age>, <state>] <bucket>: <why> | <title>`, oldest first, then an `OLD PRS` count line; nothing printed means there are none, and the picker holds only issues, as before. Sorting reads every pull request's issues from GitHub, so the list is kept for 36 hours and written again by the daily count (`claude-sync old-prs`); the count line says how old the reading is, and `list --fresh` reads GitHub now. A kept row can be out of date, so nothing below acts on a row without the pull request being read from GitHub again. The state is what GitHub says: `draft`, `conflicting`, `not yet checked for conflicts` (GitHub works this out lazily, so it is never read as no conflict), `checks red`, `checks running`, `changes requested`, `approved`, or `waiting`. Exit 2 means the pull requests could not be listed: say so in one line, with its message, never as having none, and go on to rank the issues. Exit 3 means the list reached its limit: run it again with a higher `--limit`.
+
+The bucket is the helper's, never a judgment made here, and what a pull request changes is not judged at all (Dan, 2026-12-08: "I don't think it needs to even judge as safe. if it's ready to merge and all checks are green, it can merge"). Nothing in this section closes a pull request, and nothing merges one that is not ready: for those he picks, in a picker that names it, in that moment.
+
+1. **merge** (it is not a draft, has no conflict with its base, and every check on it is green): merge it with the check and the watcher in one command, so the watcher runs only when the check passes: `python3 ~/.claude/skills/next-issue/old-pull-requests.py check <n> && bash ~/.claude/hooks/lib/merge-when-ready.sh <n> --squash --delete-branch` (the repo's usual merge method in place of `--squash`). The check reads the pull request from GitHub again, and the watcher's own merge gates still judge the merge. A check that exits 4 means it is settled already or no longer ready: leave it for the question of section 5. Both commands read the repository of the folder they run in. `--repo <owner>/<name>` on both names another, so the one checked is the one merged, and the watcher still has to run from a checkout of it.
+2. **ask about closing** (every issue it closes is closed, so Dan may want it closed unmerged): a question for Dan, section 5. Never close a pull request without his pick, whatever the row says about its issues. A closed issue is no proof the work is unwanted, and he would rather merge a pull request than close it (claude-config#1767).
+3. **ask** (it is not ready to merge: it is a draft, it conflicts with its base, a check did not pass or has not finished, no check has reported on it, a review is asked for or missing, its description holds it for his sign off, or something about it could not be read): a question for Dan, section 5. Never merge an ask row without his answer, and never decide one yourself.
+
+## 4. Pick the next issues
 
 The ranking is a script, not a judgment: run it and offer exactly the picks it prints, in its order (claude-config#1505). It used to be prose, and nothing in the prose ever brought structural work forward.
 
@@ -55,11 +69,25 @@ The ranking is a script, not a judgment: run it and offer exactly the picks it p
 4. Show each pick's level in the picker so Dan can see he is being offered the right tier, and say which are `user-facing`. A `LOW` line means every pick is `p3` or below: say so plainly, because that is worth knowing.
 5. An `UNLABELLED` line names issues with no priority label, which predate the rule and are ranked at the `p2` default meanwhile. Label each as you go, `gh issue edit <n> --add-label priority-pN`, choosing the level yourself (these are not Dan's to arbitrate, he has not read them; the scale is in `~/.claude/skills/milestone/NAMING.md`), then run step 1 again.
 
-## 4. Present the picker and continue
+## 5. Present the picker and continue
 
-Present the script's picks, all of them and in its order, with AskUserQuestion (label = issue number + short title, description = one plain-language line on what it is and why it is next; for the structural slot, that it is the structural work brought forward), passing `metadata: { source: "next-issue" }` so the picker manners mod knows it is a next issue offer. If that call is refused because Dan turned next issue pickers off for the session, give the same 3 as a plain numbered list instead. On selection, start immediately: read the issue, plan if non-trivial, then implement test-first per the global rules.
+Present the script's picks, all of them and in its order, with AskUserQuestion (label = issue number + short title, description = one plain-language line on what it is and why it is next; for the structural slot, that it is the structural work brought forward), passing `metadata: { source: "next-issue" }` so the picker manners mod knows it is a next issue offer. If that call is refused because Dan turned next issue pickers off for the session, give the same 3 as a plain numbered list instead, with one line naming the old pull request that waits on him, if one does. On selection, start immediately: read the issue, plan if non-trivial, then implement test-first per the global rules.
 
-## 5. Loop
+**The old pull request question.** At most one old pull request is put to Dan in a picker, as a second question after the issue question in the same AskUserQuestion call. The issues always have their question that way, however many pull requests wait: with every ask row ahead of the issues, 50 rows left the issues no question for a dozen runs (claude-config#4691). Which pull request it is is the helper's choice, never yours. From the repo's checkout:
+
+    python3 ~/.claude/skills/next-issue/old-pull-requests.py offer
+
+It prints `ASK PR #<n> [<age>, <state>] <bucket>: <why> | <title>` for the pull request offered longest ago, one never offered first, after reading it from GitHub again, then `ASK MORE` with how many others wait. Nothing printed means none waits on him, and the picker holds only the issue question. Each run offers the next one, so one he leaves open comes round again only after the others have had their turn. Exit 2 means it could not be read: say so in one line and ask only the issue question.
+
+Word the question so that his pick is on record as his own. Name it `pull request <n>`, with its title, its age and the row's why, say how many more wait, and name no other pull request anywhere in the question or its answers. Offer exactly these three answers:
+
+- `Merge it once green`: bring it up to date with its base, make its checks green, and merge it with `bash ~/.claude/hooks/lib/merge-when-ready.sh <n> --squash --delete-branch`, confirmed as in section 1.
+- `Close it unmerged`: these words are the ones the scope modes mod records as his decision to close. Then `gh pr close <n> --comment "<that Dan chose to close it unmerged, and the row's why>"`, and confirm that `gh pr view <n> --json state --jq .state` reads `CLOSED`.
+- `Leave it open`: do nothing to it.
+
+Recommend `Close it unmerged` only for an `ask about closing` row. Do only what he picked: an answer in his own words is none of the three, so answer what he wrote and leave the pull request as it is, and a picker refused or left unanswered changes nothing.
+
+## 6. Loop
 
 When that issue is finished, run this skill again from step 1 without being asked. Never end a working session by saying "we're done" while open issues remain; the session ends when Dan ends it or the picker goes unanswered.
 

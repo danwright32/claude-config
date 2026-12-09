@@ -988,6 +988,9 @@ for reference; L6 was reviewed and deliberately not adopted.
   reports matched "digits and separators", so it turned every 2026-08-11 into [phone] and
   stripped the slot time out of exactly the booking errors it was built to surface)
   SHORT: A filter identifying data by its SHAPE must be tested against what it must PRESERVE, not only what it must catch; an over match reads as it working.
+- **L899. A redaction that finds a secret by the label beside it removes only that copy: once a
+  value is known to be secret, remove it by value everywhere.** (claude-config#4698, 2026-12-08)
+  CHECK: danwright32/claude-config:tests/test-memory-secrets.sh (partial)
 - **L107. A number measured to justify a design decision must be produced by the code's own
   predicate, never by a query written beside it, because an ad-hoc reimplementation is a second
   definition that drifts silently and in the direction that flatters the argument being made.**
@@ -4780,6 +4783,13 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A job killed by its own time limit reports as cancelled, so an alert gated on not cancelled silences timeouts; tell the two apart another way.
 ## State and identity
 
+- **L893. When deriving an ASCII identifier (an email, alias, username or slug) from a person's
+  name, fold accents in every part of the name before stripping, because a strip-only rule
+  silently drops letters and a part left unnormalized keeps characters the identifier cannot
+  hold.** (new-agent-onboarding#987, 2026-12-07)
+  NO CHECK: each project derives identifiers in its own code, so only a test written there can hold it
+  SHORT: Deriving an ASCII email, alias or slug from a name: fold accents in every part before stripping, or letters vanish or survive as non-ASCII.
+
 - **L877. A status field named for one step must be computed from that step's own outcome, never
   from a later step's output, or it silently reports the later step while every reader trusts the
   name.**
@@ -5838,6 +5848,17 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge whether another writer moved a field by that field's own prior value, never the record's last modified time, which any write to any field moves.
 
 ## Security and privacy
+- **L896. A server page that hands a whole record to a component running in the browser sends
+  every field of it to every visitor, used or not, so pass only the fields that component reads.**
+  (trypennie#765, 2026-12-08)
+  NO CHECK: no scan can tell which fields of a passed record a browser component needs; React taint marks could hold it per project
+  SHORT: A record passed whole to a browser component ships every field to every visitor, so pass only the fields it reads.
+- **L895. A signature must also cover every field its verifier reads to decide how to verify, such
+  as the key id or the hash format, because a writer who can change that field turns an altered
+  record into one that merely cannot be checked.**
+  (new-agent-onboarding#1030, 2026-12-08)
+  NO CHECK: which fields steer verification differs per design, so only a reviewer reading the verifier can see it
+  SHORT: A signature must cover every field the verifier reads to pick how to verify (key id, format), or a relabel turns altered into cannot be checked.
 - **L889. Error text from a database, CRM or partner API can repeat the value it refused, so any
   alert, log or chat post that quotes it must treat it as personal data and post the error kind
   and record id, never the raw text.**
@@ -6369,6 +6390,9 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A platform's log store keeps the request's address beside your lines, so read one stored record on the real account before deciding what logs keep.
 
 ## UX completeness
+- **L898. An error boundary over code split bundles reloads once by itself on a failed chunk download, guarded against a loop, instead of asking for a refresh.**
+  (skylink#60, 2026-12-08)
+  NO CHECK: each project owns its own error screen and its test, which no shared check in this config can reach.
 - **L839. Anything a customer or outside party can see is copy, including a link's path and query
   values, a file name, a calendar event title and an email subject, so name it in their vocabulary
   or make it opaque, never with an internal term. A marker added for our own routing lands in texts
@@ -9135,6 +9159,26 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A plan shipped with its own audit unresolved is read as THE plan, so file the correction as a gating issue alongside the phase issues.
 
 ## Cross-system reliability
+- **L897. Work a Worker must finish even if its caller hangs up goes in ctx.waitUntil, since a
+  disconnect cancels every pending await and strands it half done.** (bidspoke#4699, 2026-12-08)
+  NO CHECK: which awaited work must outlive a disconnect is a judgment no static scan can make
+- **L894. A pre-push hook must judge the refs git passes it on standard input, never HEAD, because
+  a push can name a branch other than the one checked out and the hook then passes or blocks the
+  wrong commits.** (new-agent-onboarding#1001, 2026-12-07)
+  NO CHECK: each repository writes its own hook, and reading the pushed ranges correctly is a judgment a scan cannot make
+  SHORT: A pre-push hook must check the refs git gives it on standard input, never HEAD: a push can name a branch that is not checked out.
+- **L892. A scheduler that reports or catches up missed slots must take its floor from the moment
+  the job was last switched on, never from when it was created, or every switch-on reports and
+  replays slots that were never owed.**
+  (bidspoke#4576, 2026-12-07)
+  NO CHECK: each scheduler stores its on and off state differently, so no shared static shape exists to scan for.
+  SHORT: A scheduler judging missed slots floors them at the job's last switch-on, not its creation, or each switch-on reports and replays slots never owed.
+- **L891. A person's next step must never wait on a side report (a click report, analytics, a notify call): send it beside the step and log its failure.**
+  (trypennie#760, 2026-12-06)
+  NO CHECK: whether a call is the hand off itself or only a report about it is a judgment no scan can make; a failure path test per flow, with the report failing, shows it.
+- **L890. A job reading a capped batch in a fixed order each run must move past items it cannot settle, or they fill every batch and starve the rest.**
+  (bidspoke#4544, 2026-12-06)
+  NO CHECK: starvation shows only once stuck items reach the cap, which no static scan can see; it needs a test planting more stuck items than the cap
 - **L881. Code is proven only on the kind of machine it was verified on, so before moving a suite
   or a build to a different runner, run it there several times first, because the old machine's
   speed, memory and tool versions were hiding faults.**
