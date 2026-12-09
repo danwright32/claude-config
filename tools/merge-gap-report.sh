@@ -1,0 +1,235 @@
+#!/usr/bin/env bash
+# merge-gap-report.sh: where the time between merges goes, for any repository the merge helper merges
+# in (claude-config#4769, which took in #4366).
+#
+#   bash tools/merge-gap-report.sh --repo <owner/name> [--window 7d | --window <since>..<until>] [--windows 3]
+#
+# For each window it lists the pull requests merged into the default branch (merged at or after
+# since, before until), in merge order, and for each consecutive pair measures the gap between the two
+# merges. A gap is WAITING (a busy stretch) when the later pull request was already waiting as the
+# earlier one merged: its helper had joined the line by then, from the helper's timing record
+# (busy=joined), or, with no record, it had been opened by then (busy=opened, the nearest GitHub
+# shows). Each waiting gap is split, clipped to the gap, into:
+#
+#   turn_wait            from the earlier merge until the later run took the turn      (record)
+#   settle_wait          waiting for the base to be still before an update             (record)
+#   update_to_first_job  from the last update (or the head's first run, with none) to its first job
+#                        starting, which holds the runner queue                       (record)
+#   ci                   from the first job starting to the checks seen green (record) or the last
+#                        job finishing (GitHub)
+#   lessons_review       the review finishing after the checks were green              (record)
+#   approval_wait        an approval given after the checks (and review) were done     (GitHub)
+#   poll_lag             from the last of those to the merge being sent                (record)
+#   merge                from the merge sent to GitHub's merged time                   (record)
+#   other                the gap less every part above, so the parts always add up      (record)
+#   runner_queue         the longest any of the head's jobs waited between created and started,
+#                        reported beside the split rather than in it
+#   unsplit_before_ci, unsplit_after_green
+#                        with no record, the stretches GitHub cannot split: from the earlier merge
+#                        to the first job, and from green (or approval) to the merge
+#
+# A part with nothing to measure it is left empty, never 0, and is summarized only over the gaps
+# that measured it. The record is the helper's, $MWR_TIMINGS_DIR/<owner>/<repo>.jsonl (by default
+# ~/.claude/state/merge-timings), on this Mac only, so merges made from the other Mac, by a teammate
+# or on GitHub's website have none: they are counted as no_record (L90), never dropped. Only the
+# waiting gaps' runs, jobs and reviews are read, so a window costs about three calls per waiting gap
+# plus the listing; the calls made are printed.
+#
+# Each window prints one line (merges, gaps, waiting gaps, the share of gaps under 20 minutes, the
+# median waiting gap, merges with no record, calls) and a line per part (median, p75, how many gaps
+# measured it, nearest rank). With more than one window, a spread line gives the min, median and max
+# of the median waiting gap over the windows that measured one (L395). A window with no merges says
+# so; one GitHub did not answer for says UNMEASURED and what failed, and the exit is then 1.
+#
+# Output goes to $MERGE_GAP_DIR/<owner>/<repo>/ (by default ~/.claude/state/merge-gap, never
+# committed): <stamp>-pairs.tsv, one row per gap of every window, and <stamp>-summary.txt, what was
+# printed. MERGE_GAP_NOW (epoch seconds) is the clock the windows end at, a test seam; unset, the
+# real clock. gh is reached through PATH. It reads only, and writes nothing but those two files.
+#
+# Exit: 0 every window measured or empty, 1 a window unmeasured, 64 arguments it cannot read.
+set -uo pipefail
+
+usage(){ echo "merge-gap-report: $1" >&2; echo "usage: bash tools/merge-gap-report.sh --repo <owner/name> [--window 7d | --window <since>..<until>] [--windows N]" >&2; exit 64; }
+repo=""; window="7d"; windows=3
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --repo) repo="${2:-}"; shift 2 ;;
+    --window) window="${2:-}"; shift 2 ;;
+    --windows) windows="${2:-}"; shift 2 ;;
+    *) usage "$1 is not an argument it takes." ;;
+  esac
+done
+[[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || usage "--repo must be owner/name."
+[[ "$windows" =~ ^[1-9][0-9]*$ ]] || usage "--windows must be a whole number from 1."
+for t in gh jq; do command -v "$t" >/dev/null 2>&1 || usage "$t is not on PATH."; done
+
+now="${MERGE_GAP_NOW:-}"; case "$now" in ''|*[!0-9]*) now="$(date +%s)" ;; esac
+iso_re='[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z'
+if [[ "$window" =~ ^([1-9][0-9]*)d$ ]]; then
+  len=$(( BASH_REMATCH[1] * 86400 )); last_until="$now"
+elif [[ "$window" =~ ^($iso_re)\.\.($iso_re)$ ]]; then
+  s="$(jq -rn --arg t "${BASH_REMATCH[1]}" '$t | fromdateiso8601')"; last_until="$(jq -rn --arg t "${BASH_REMATCH[2]}" '$t | fromdateiso8601')"
+  len=$(( last_until - s )); [ "$len" -gt 0 ] || usage "--window must start before it ends."
+else
+  usage "--window is <N>d or <since>..<until> in UTC, like 2026-12-01T00:00:00Z..2026-12-08T00:00:00Z."
+fi
+first_since=$(( last_until - windows * len ))
+iso(){ jq -rn --argjson t "$1" '$t | todateiso8601'; }
+
+calls=0
+api(){ calls=$((calls + 1)); ans="$(gh api "$@" 2>/dev/null)"; }   # sets ans; never in a substitution
+
+work="$(mktemp -d)" || usage "could not make a temporary folder."
+trap 'rm -rf "$work"' EXIT
+out_dir="${MERGE_GAP_DIR:-$HOME/.claude/state/merge-gap}/$repo"
+stamp="$(jq -rn --argjson t "$now" '$t | strftime("%Y%m%dT%H%M%SZ")')"
+summary="$work/summary"; : > "$summary"
+say(){ printf '%s\n' "$1"; printf '%s\n' "$1" >> "$summary"; }
+failed=""
+
+# The helper's records for this repository: one JSON object a line, any line that is not one skipped.
+rec_file="${MWR_TIMINGS_DIR:-$HOME/.claude/state/merge-timings}/$repo.jsonl"
+if [ -f "$rec_file" ]; then jq -c 'select(type == "object")' "$rec_file" 2>/dev/null | jq -sc . > "$work/records"; else echo '[]' > "$work/records"; fi
+
+# Every closed pull request into the default branch updated since the oldest window began, read once.
+list_ok=""
+if api "repos/$repo" && def="$(printf '%s' "$ans" | jq -r '.default_branch // empty' 2>/dev/null)" && [ -n "$def" ]; then
+  : > "$work/pulls"; page=1; list_ok=1
+  while :; do
+    if ! api "repos/$repo/pulls?state=closed&base=$def&sort=updated&direction=desc&per_page=100&page=$page" \
+      || ! printf '%s' "$ans" | jq -e 'type == "array"' >/dev/null 2>&1; then
+      list_ok=""; break
+    fi
+    printf '%s' "$ans" | jq -c '.[]' >> "$work/pulls"
+    n="$(printf '%s' "$ans" | jq 'length')"
+    oldest="$(printf '%s' "$ans" | jq -r '[.[].updated_at | fromdateiso8601] | min // 0')"
+    # A short page is the last one, and a page reaching back past the oldest window is far enough.
+    [ "$n" -lt 100 ] && break
+    [ "$oldest" -lt "$first_since" ] && break
+    page=$((page + 1))
+  done
+fi
+
+# The shared rule, read by both passes: the merges of a window, each with its record and whether it
+# was waiting when the merge before it landed.
+JQ_DEFS='
+def t: if . == null then null else sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601 end;
+def merges($s; $u): [.[] | select(.merged_at != null) | {n: .number, created: (.created_at | t), merged: (.merged_at | t), head: .head.sha}
+  | select(.merged >= $s and .merged < $u)] | unique_by(.n) | sort_by(.merged);
+def record($recs; $m): [$recs[] | select(.pr == $m.n and .outcome == "merged" and ((.merge_sent // [])[-1] // 0) <= $m.merged + 600)] | sort_by(.ended) | last;
+def pairs($recs): . as $ms | [range(1; $ms | length) | . as $i | $ms[$i - 1].merged as $p | $ms[$i] as $x
+  | record($recs; $x) as $r
+  | {prev: $ms[$i - 1].n, x: $x, p: $p, m: $x.merged, r: $r,
+     busy: (if $r != null then (if ((($r.turn_joined // []) | min) // $r.started) <= $p then "joined" else "no" end)
+            elif $x.created <= $p then "opened" else "no" end)}];
+'
+
+window_report(){   # window_report <since epoch> <until epoch>
+  local ws="$1" wu="$2" label n nums id
+  label="$(iso "$ws")..$(iso "$wu")"
+  if [ -z "$list_ok" ]; then say "merge-gap: window $label UNMEASURED: GitHub did not answer for the closed pull requests into the default branch."; failed=1; return; fi
+  jq -s --argjson s "$ws" --argjson u "$wu" "$JQ_DEFS merges(\$s; \$u)" "$work/pulls" > "$work/merges"
+  n="$(jq length "$work/merges")"
+  if [ "$n" -eq 0 ]; then say "merge-gap: window $label merges=0: no gaps to measure."; return; fi
+  # The details of the waiting gaps' later pull requests: runs created before the merge, their jobs,
+  # and the approvals.
+  : > "$work/details"
+  nums="$(jq -r --slurpfile recs "$work/records" "$JQ_DEFS pairs(\$recs[0])[] | select(.busy != \"no\") | \"\(.x.n) \(.x.head) \(.m)\"" "$work/merges")"
+  while read -r num head merged; do
+    [ -n "$num" ] || continue
+    if ! api "repos/$repo/actions/runs?head_sha=$head&per_page=100" || ! printf '%s' "$ans" | jq -e '(.workflow_runs | type) == "array"' >/dev/null 2>&1; then
+      say "merge-gap: window $label UNMEASURED: GitHub did not answer for the runs of #$num."; failed=1; return
+    fi
+    printf '%s' "$ans" | jq -c --argjson m "$merged" '.workflow_runs[] | select((.created_at | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) <= $m) | .id' > "$work/runs-$num"
+    : > "$work/jobs-$num"
+    while read -r id; do
+      if ! api "repos/$repo/actions/runs/$id/jobs?per_page=100" || ! printf '%s' "$ans" | jq -e '(.jobs | type) == "array"' >/dev/null 2>&1; then
+        say "merge-gap: window $label UNMEASURED: GitHub did not answer for the jobs of run $id of #$num."; failed=1; return
+      fi
+      printf '%s' "$ans" | jq -c '.jobs[]' >> "$work/jobs-$num"
+    done < "$work/runs-$num"
+    if ! api "repos/$repo/pulls/$num/reviews?per_page=100" || ! printf '%s' "$ans" | jq -e 'type == "array"' >/dev/null 2>&1; then
+      say "merge-gap: window $label UNMEASURED: GitHub did not answer for the reviews of #$num."; failed=1; return
+    fi
+    printf '%s' "$ans" > "$work/reviews-$num"
+    jq -nc --argjson n "$num" --slurpfile jobs "$work/jobs-$num" --slurpfile rv "$work/reviews-$num" --argjson m "$merged" "$JQ_DEFS"'
+      {n: $n, jobs: [$jobs[] | {created: (.created_at | t), started: (.started_at | t), completed: (.completed_at | t)}],
+       approved: ([$rv[0][] | select(.state == "APPROVED") | .submitted_at | t | select(. <= $m)] | max)}' >> "$work/details"
+  done <<< "$nums"
+  jq -r --slurpfile recs "$work/records" --slurpfile det <(jq -s . "$work/details") --arg label "$label" --arg calls "$calls" "$JQ_DEFS"'
+    def ov($a; $b; $p; $m): if $a == null or $b == null then null else ([([$b, $m] | min) - ([$a, $p] | max), 0] | max) end;
+    def nmax($xs): [$xs[] | select(. != null)] | max;
+    def cell: if . == null then "" else tostring end;
+    def rank($xs; $q): ($xs | sort) as $s | if ($s | length) == 0 then null else $s[(([($q * ($s | length)) | ceil, 1] | max) - 1)] end;
+    . as $ms
+    | ($det[0] | map({key: (.n | tostring), value: .}) | from_entries) as $d
+    | [pairs($recs[0])[] | . as $g | ($g.m - $g.p) as $gap | $d[$g.x.n | tostring] as $dd
+       | {prev: $g.prev, pr: $g.x.n, gap: $gap, busy: $g.busy, record: (if $g.r then "yes" else "no" end)}
+       + (if $g.busy == "no" or $dd == null then {} else
+           ($dd.jobs) as $j
+           | ([$j[].started | select(. != null)] | min) as $fs
+           | ([$j[].completed | select(. != null)] | max) as $lc
+           | ([$j[].created | select(. != null)] | min) as $fc
+           | {runner_queue: ([$j[] | select(.started != null and .created != null) | .started - .created] | max)}
+           + (if $g.r then
+               $g.r as $r | $g.p as $p | $g.m as $m
+               | ([($r.turn_taken // [])[] | select(. <= $m)] | max) as $tk
+               | ([($r.updates // [])[] | select(. <= $m)] | max) as $up
+               | ((([($r.checks_green // [])[] | select(.head == $g.x.head)] | last) // (($r.checks_green // []) | last)) | .at?) as $gr
+               | ((([($r.review_done // [])[] | select(.head == $g.x.head)] | last) // (($r.review_done // []) | last)) | .at?) as $rv
+               | (($r.merge_sent // []) | last) as $sent
+               | $dd.approved as $ap
+               | nmax([$gr, $rv]) as $done
+               | {turn_wait: (if $tk == null then 0 else ov($p; $tk; $p; $m) end),
+                  settle_wait: ([($r.settle_waits // [])[] | ov(.from; .to; $p; $m)] | add // 0),
+                  update_to_first_job: ov($up // $fc; $fs; $p; $m),
+                  ci: ov($fs; $gr; $p; $m),
+                  lessons_review: (if $rv != null and $gr != null and $rv > $gr then ov($gr; $rv; $p; $m) else 0 end),
+                  approval_wait: (if $ap != null and $done != null and $ap > $done then ov($done; $ap; $p; $m) else 0 end),
+                  poll_lag: ov(nmax([$gr, $rv, $ap]); $sent; $p; $m),
+                  merge: ov($sent; $m; $p; $m)}
+               | . + {other: ($gap - ([.turn_wait, .settle_wait, .update_to_first_job, .ci, .lessons_review, .approval_wait, .poll_lag, .merge] | map(. // 0) | add))}
+             else
+               $g.p as $p | $g.m as $m | $dd.approved as $ap
+               | {ci: ov($fs; $lc; $p; $m),
+                  approval_wait: (if $ap != null and $lc != null and $ap > $lc then ov($lc; $ap; $p; $m) else 0 end),
+                  unsplit_before_ci: ov($p; $fs; $p; $m),
+                  unsplit_after_green: ov(nmax([$lc, $ap]); $m; $p; $m)}
+             end)
+         end)] as $rows
+    | ["turn_wait","settle_wait","update_to_first_job","ci","lessons_review","approval_wait","poll_lag","merge","other","runner_queue","unsplit_before_ci","unsplit_after_green"] as $parts
+    | ($rows | map(select(.busy != "no"))) as $busy
+    | ([$ms[] | . as $m | select((record($recs[0]; $m)) == null)] | length) as $norec
+    | "SUMMARY\tmerge-gap: window \($label) merges=\($ms | length) pairs=\($rows | length) busy=\($busy | length) under_20m=\([$rows[] | select(.gap < 1200)] | length)/\($rows | length) busy_median_gap=\(rank([$busy[].gap]; 0.5) | if . == null then "unmeasured" else "\(.)s" end) no_record=\($norec) calls=\($calls)",
+      ($parts[] as $k | [$busy[] | .[$k] | select(. != null)] as $v | select(($v | length) > 0)
+        | "SUMMARY\t  part \($k): median=\(rank($v; 0.5))s p75=\(rank($v; 0.75))s n=\($v | length)"),
+      "MEDIAN\t\(rank([$busy[].gap]; 0.5) // "")",
+      ($rows[] | . as $row | "ROW\t" + ([$row.prev, $row.pr, $row.gap, $row.busy, $row.record] + [$parts[] | $row[.]] | map(cell) | join("\t")))
+  ' "$work/merges" > "$work/out" || { say "merge-gap: window $label UNMEASURED: the gaps could not be worked out from what GitHub answered."; failed=1; return; }
+  while IFS=$'\t' read -r kind rest; do
+    case "$kind" in SUMMARY) say "$rest" ;; esac
+  done < "$work/out"
+  grep '^MEDIAN' "$work/out" | cut -f2 | grep . >> "$work/medians"
+  grep '^ROW' "$work/out" | cut -f2- >> "$work/pairs"
+}
+
+printf 'prev\tpr\tgap\tbusy\trecord\tturn_wait\tsettle_wait\tupdate_to_first_job\tci\tlessons_review\tapproval_wait\tpoll_lag\tmerge\tother\trunner_queue\tunsplit_before_ci\tunsplit_after_green\n' > "$work/pairs"
+: > "$work/medians"
+for (( i = 0; i < windows; i++ )); do
+  window_report $(( last_until - (i + 1) * len )) $(( last_until - i * len ))
+done
+if [ "$windows" -gt 1 ]; then
+  if [ -s "$work/medians" ]; then
+    say "$(sort -n "$work/medians" | jq -sr --arg w "$windows" 'sort as $s | ($s | length) as $n | "spread busy_median_gap: min=\($s[0])s median=\($s[(($n + 1) / 2 | floor) - 1])s max=\($s[-1])s over \($n) of \($w) windows"')"
+  else
+    say "spread busy_median_gap: unmeasured, no window had a waiting gap."
+  fi
+fi
+if mkdir -p "$out_dir" 2>/dev/null && cp "$work/pairs" "$out_dir/$stamp-pairs.tsv" 2>/dev/null && cp "$summary" "$out_dir/$stamp-summary.txt" 2>/dev/null; then
+  echo "Files: $out_dir/$stamp-pairs.tsv and $out_dir/$stamp-summary.txt"
+else
+  echo "merge-gap-report: could not write the report files under $out_dir; what is printed above is all there is." >&2
+  failed=1
+fi
+[ -z "$failed" ] || exit 1
+exit 0
