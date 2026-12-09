@@ -3493,8 +3493,8 @@ filter asks it (`mt__gh_may_write`, through `mt__gh_read_on`), and where the fil
 the fallback in `bin/gh` asks a wider test written by hand: it does not apply the rule that a
 flag's dash counts only where a word can start, so a dash inside a name (`gh api
 repos/acme/widget/contents/a-file.md`) is also refused there. So where `lib/merge-gates.sh` does
-not load, the guard refuses every `gh api` call that can write, and some that only read, and `lib/merge-gates.sh` does not load beside a `lib/merge-first-words.sh`
-that lacks the function. The method is not read: `-X GET` is sent on and the reader answers that
+not load, the guard refuses every `gh api` call that can write, and some that only read. A
+`lib/merge-first-words.sh` that lacks the function also stops `lib/merge-gates.sh` loading. The method is not read: `-X GET` is sent on and the reader answers that
 it merges nothing. A flag's dash counts only where a word can start, so a dash inside a name
 (`auto-fix`) sends nothing on, and a command that holds `api` and one of the flags as a word
 (`rm -f src/api/tmp.log`) is sent on and read as no merge. A GraphQL call that names no document

@@ -44,7 +44,9 @@ fi
 # document from a file or from standard input, which names no merge and may hold one, a gh api
 # call whose address may be a pull request's merge endpoint in a spelling that holds none of
 # those words, and any gh api call that can write, since which of those merge is the reader's to
-# say and nothing here read it (claude-config#4650). A gh api call that only reads runs. The library
+# say and nothing here read it (claude-config#4650). A gh api call that only reads runs, unless the
+# library is missing: the test written by hand below also refuses a read whose address holds a dash
+# inside a name, since it cannot tell where a word starts. The library
 # is named from this file's own folder as written, set plainly, which is the form a reader that
 # follows this file's sources without running it can work out. It is asked in this shell, never in
 # a substitution: it reads the standard input of a call that sends GraphQL a document on it, and
