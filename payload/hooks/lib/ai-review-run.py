@@ -212,7 +212,7 @@ def _rules_entry(repo_dir, commit):
     if not _COMMIT_ID.match(commit or ""):
         raise OSError(f'"{commit}" is not a commit id')
     try:
-        full = _git_out(repo_dir, "rev-parse", "--verify", "-q", commit + "^{commit}").decode().strip()
+        full = _git_out(repo_dir, "rev-parse", "--verify", "-q", commit + "^{commit}").decode("utf-8", errors="replace").strip()
     except OSError as e:
         raise OSError(f"{commit[:7]} is not a commit this checkout holds") from e
     # --full-tree: the name is read from the repository's top wherever repo_dir is inside it. Without
@@ -248,7 +248,7 @@ def review_rules(repo_dir, base, head):
             record, unusable = "not-a-file", f"at the base commit {short} it is not a file"
         else:
             try:
-                size = int(_git_out(repo_dir, "cat-file", "-s", oid).decode().strip())
+                size = int(_git_out(repo_dir, "cat-file", "-s", oid).decode("utf-8", errors="replace").strip())
                 raw = b"" if size > RULES_MAX_BYTES else _git_out(repo_dir, "cat-file", "blob", oid)
             except (OSError, ValueError) as e:
                 return not_applied("unreadable", f"its text at the base commit {short} could not be read ("
