@@ -470,7 +470,10 @@ issue_spool_seen_ledger() { # seen-ledger <stamp> -> the ledger path beside it
 issue_spool_issue_list_dir() { # issue-list-dir [stamp] -> the folder of kept open issue lists
   local d
   if [ -n "${1:-}" ]; then d="$(dirname "$1")"; else d="${TMPDIR:-/tmp}"; d="${d%/}"; fi
-  printf '%s/claude-issue-lists' "$d"
+  issue_spool_issue_list_dir_in "$d"
+}
+issue_spool_issue_list_dir_in() { # <folder the stamps are in> -> the folder of kept open issue lists
+  printf '%s/claude-issue-lists' "${1%/}"
 }
 
 # Remove every kept open issue list, every project's, so the review after a filing reads gh. Says why
@@ -592,7 +595,8 @@ PY
 # no longer reads it; and a stamp or findings file that old belongs to a render long superseded. The
 # window is CLAIM_AFTER from ISSUE_SPOOL_SEEN_PY, the same definition those readers use, so the sweep
 # cannot outrun them (L70). Only plain files whose name starts with <prefix> and ends in one of the
-# three suffixes are touched, and the kept ledgers under `<spool root>/seen/` the same way. Says how
+# three suffixes are touched, and the kept ledgers under `<spool root>/seen/` the same way; so are the
+# kept open issue lists and any half written cache copy, by their own names (#4478). Says how
 # many it removed, nothing when there were none, and names each file it could not remove and why,
 # exiting 1 (L98, L11).
 issue_spool_sweep_stamps() { # sweep-stamps <dir> <prefix>
@@ -600,17 +604,23 @@ issue_spool_sweep_stamps() { # sweep-stamps <dir> <prefix>
     echo "issue-spool: sweep-stamps needs the review's temp directory and its file name prefix" >&2
     return 2
   fi
-  CLAUDE_SPOOL_SEEN_PY="$ISSUE_SPOOL_SEEN_PY" python3 - "$1" "$2" "$(issue_spool_root)/seen" <<'PY'
+  CLAUDE_SPOOL_SEEN_PY="$ISSUE_SPOOL_SEEN_PY" python3 - "$1" "$2" "$(issue_spool_root)/seen" \
+    "$(issue_spool_issue_list_dir_in "$1")" "$(issue_spool_root)" "$ISSUE_SPOOL_KEYS_CACHE_NAME" <<'PY'
 import os, stat, sys, time
 exec(os.environ["CLAUDE_SPOOL_SEEN_PY"])
 
-directory, prefix, kept_dir = sys.argv[1], sys.argv[2], sys.argv[3]
+directory, prefix, kept_dir, lists_dir, spool_root, keys_cache = sys.argv[1:7]
 now = time.time()
 removed, failed, places, unlisted = 0, [], [], []
 # The temp directory holds all three kinds; the kept ledgers beside the spool (#1019 follow-up) are
-# judged by the same window, since a kept ledger is rewritten only when it gains a mark.
-for where, suffixes, required in ((directory, (".manifest", ".seen", ".txt"), True),
-                                  (kept_dir, (".seen",), False)):
+# judged by the same window, since a kept ledger is rewritten only when it gains a mark. So are the
+# open issue lists the review keeps (#4478), each read for minutes and then never again unless its
+# checkout is reviewed, and the half written copies of a list or of the keys cache that a review
+# stopped between writing and renaming leaves behind.
+for where, start, suffixes, required in ((directory, prefix, (".manifest", ".seen", ".txt"), True),
+                                         (kept_dir, prefix, (".seen",), False),
+                                         (lists_dir, "issues-", (".json", ".tmp"), False),
+                                         (spool_root, keys_cache + ".", (".tmp",), False)):
     # A directory that cannot be listed is a failure named below with the rest, never an exit here:
     # what the other directory's pass removed has to be reported either way.
     try:
@@ -624,7 +634,7 @@ for where, suffixes, required in ((directory, (".manifest", ".seen", ".txt"), Tr
         continue
     here = 0
     for name in sorted(names):
-        if not name.startswith(prefix) or not name.endswith(suffixes):
+        if not name.startswith(start) or not name.endswith(suffixes):
             continue
         path = os.path.join(where, name)
         try:
@@ -651,8 +661,8 @@ if CLAIM_AFTER % 86400 == 0:
 else:
     window = "%d second" % CLAIM_AFTER
 if removed:
-    print("Housekeeping, nothing to act on: removed %d of the review's own stamp, seen ledger and "
-          "findings files from %s, each untouched for longer than the %s ownership window and so spent."
+    print("Housekeeping, nothing to act on: removed %d of the review's own stamp, seen ledger, "
+          "findings, kept issue list and unfinished cache files from %s, each untouched for longer than the %s ownership window and so spent."
           % (removed, " and ".join(places), window))
 if unlisted:
     print("issue-spool: could not look in %s for the review's spent files, so none there were removed."
@@ -768,16 +778,15 @@ KEYS_FROM_CWDS
 # file "C<TAB><key><TAB><cwd>" for each distinct `cwd` named by its records that carry no project
 # stamp, decoded as JSON.
 #
-# A stamp is any `"project": "<twelve lowercase hex digits>"` in a line's text, the same text the grep
-# this replaced matched, so a damaged line still counts. A record whose `project` is a key is left out
+# A stamp is any `"project": "<twelve lowercase hex digits>"` in a line's raw text, so a damaged line
+# still counts. A record whose `project` is a key is left out
 # of the cwds; a stamp of any other shape counts as none, so it can never hide a record. A line that
 # does not parse is still asked for its cwd by pattern, and that string decoded as a JSON string where
 # it can be, because a damaged line still names the directory it came from. A cwd holding a tab or a
 # newline cannot be carried on one line, so it is left out.
 #
-# CACHED PER FILE, beside the spool (#4478). With 600 projects pending, one grep a file took about
-# 4 s of a review's 15 s limit at load 120, and nearly every file is unchanged since the last review.
-# What changes the answer is a file's CONTENT: a record of this project's can be appended to any
+# CACHED PER FILE, beside the spool (#4478), because reading every pending file at every review grows
+# with the spool while nearly every file is unchanged since the last one. What changes the answer is a file's CONTENT: a record of this project's can be appended to any
 # project's file, which changes neither the folder's listing, its modification time nor its entry
 # count. So each file's entry is keyed on its own inode, size, modification time and change time,
 # taken before it is read, so a write during the read leaves a key that no longer matches and the file

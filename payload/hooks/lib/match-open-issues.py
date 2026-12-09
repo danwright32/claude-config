@@ -189,8 +189,8 @@ def gh_list(argv, cwd, timeout):
     return rows, 0, "", ""
 
 
-# THE REVIEW'S OPEN ISSUE LIST IS KEPT FOR A FEW MINUTES (#4478). gh takes 1.5 to 2.2 s for it here,
-# most of what a review with warm spool keys costs, and reviews come in runs. CLAUDE_ISSUE_LIST_CACHE_DIR
+# THE REVIEW'S OPEN ISSUE LIST IS KEPT FOR A FEW MINUTES (#4478), because the gh call is most of what
+# a review with warm spool keys costs, and reviews come in runs. CLAUDE_ISSUE_LIST_CACHE_DIR
 # is set only by the review hook, so item mode and every other caller always ask gh. A list is used
 # only while it is younger than CLAUDE_ISSUE_LIST_CACHE_SECONDS and was read for the same checkout; one
 # that cannot be read, is of another version, or is dated in the future is a full lookup. Only a list

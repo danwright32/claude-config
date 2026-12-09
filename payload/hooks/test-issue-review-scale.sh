@@ -5,7 +5,8 @@
 #
 # The cases on the caches assert counts (files parsed, gh calls), which do not depend on how busy
 # the Mac is. The one timing case judges the review against 3 seconds only where the one minute load
-# is at most LOAD_CEILING; a slower review on a busier Mac is reported as not measured (L411).
+# is at most LOAD_CEILING; on a busier Mac the time is reported as not measured, never as a failure
+# (L411).
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
@@ -34,10 +35,15 @@ export CLAUDE_AREA_CHECK_DIR="$WORK/area"
 mkdir -p "$TMPDIR" "$CLAUDE_ISSUE_SPOOL_DIR" "$CLAUDE_TRANSCRIPT_ROOT" "$CLAUDE_AREA_CHECK_DIR" "$WORK/bin"
 printf '%s' "$(( $(date +%s) * 1000 ))" > "$CLAUDE_AREA_CHECK_DIR/weekly-line.stamp"
 export CLAUDE_ISSUE_REVIEW_TIMING=1
+# These cases judge which list and which keys a review reads, not whether it fits its limit, so the
+# open issue lookup is not cut short by the limit's deadline on a busy Mac.
+export CLAUDE_ISSUE_REVIEW_LIMIT=600
 TIMING_LOG="$TMPDIR/claude-issue-review-timing.log"
 
 FOLDERS=600
-LOAD_CEILING=220
+# Warm reviews took about 1 s at load 15 to 64 and about 2.5 s at load 165 to 197, so 3 s is judged
+# only up to here, where it holds with room to spare.
+LOAD_CEILING=100
 BUDGET_MS=3000
 
 pass=0
@@ -107,7 +113,8 @@ cat > "$WORK/bin/gh" <<'STUB'
 printf '%s\n' "$*" >> "$GH_CALLS"
 [ -f "$GH_FAIL" ] && { echo "gh: could not reach github.com" >&2; exit 1; }
 sleep "${GH_DELAY:-0}"
-cat "$GH_ISSUES"
+# A checkout holding its own list answers with it, as gh answers for the repository it runs in.
+if [ -f "$PWD/.gh-issues.json" ]; then cat "$PWD/.gh-issues.json"; else cat "$GH_ISSUES"; fi
 STUB
 chmod +x "$WORK/bin/gh"
 export PATH="$WORK/bin:$PATH"
@@ -197,6 +204,44 @@ case " $unstamped" in
   *) check "#4478 an unstamped record of this project's is still read" "keys [$unstamped]" ;;
 esac
 grep -v "an old unstamped one" "$OTHER_FILE" > "$OTHER_FILE.new" && mv -f "$OTHER_FILE.new" "$OTHER_FILE"
+
+# A file changed in place at the same length, as a tool rewriting one record's stamp would: its inode
+# and size stay as they were and only its times move, and the change is still seen.
+inplace() { # inplace <from key> <to key>: swap the first stamp naming <from> for <to>, in place
+  python3 - "$OTHER_FILE" "$1" "$2" <<'PY'
+import os, sys
+path, old, new = sys.argv[1], sys.argv[2].encode(), sys.argv[3].encode()
+with open(path, "r+b") as fh:
+    data = fh.read()
+    at = data.find(b'"project": "' + old + b'"')
+    if at < 0 or len(old) != len(new):
+        sys.exit(1)
+    fh.seek(at + len(b'"project": "'))
+    fh.write(new)
+PY
+}
+OTHER_PROJ_KEY="$(python3 -c 'import json, sys; print(json.loads(open(sys.argv[1]).readline())["project"])' "$OTHER_FILE")"
+read_keys >/dev/null
+ip_before="$(ls -i "$OTHER_FILE" | awk '{ print $1 }') $(wc -c < "$OTHER_FILE" | tr -d ' ')"
+if inplace "$OTHER_PROJ_KEY" "$MY_DIR_KEY"; then
+  ip_after="$(ls -i "$OTHER_FILE" | awk '{ print $1 }') $(wc -c < "$OTHER_FILE" | tr -d ' ')"
+  inplace_keys="$(read_keys)"
+  if [ "$ip_before" != "$ip_after" ]; then
+    check "#4478 a stamp changed in place at the same length is read at once" "the fixture moved the file's inode or size ($ip_before then $ip_after), so this is not the case under test"
+  else
+    case " $inplace_keys" in
+      *" $OTHER_KEY "*) check "#4478 a stamp changed in place at the same length is read at once" ok ;;
+      *) check "#4478 a stamp changed in place at the same length is read at once" "keys [$inplace_keys] lack $OTHER_KEY" ;;
+    esac
+  fi
+  inplace "$MY_DIR_KEY" "$OTHER_PROJ_KEY"
+  case " $(read_keys)" in
+    *" $OTHER_KEY "*) check "#4478 and changed back in place, it is no longer read" "still read" ;;
+    *) check "#4478 and changed back in place, it is no longer read" ok ;;
+  esac
+else
+  check "#4478 a stamp changed in place at the same length is read at once" "the fixture could not rewrite $OTHER_FILE in place"
+fi
 
 # A cache that cannot be read is a full read, never an empty answer: with a record of this project's
 # in another project's file, the full answer names that file too.
@@ -317,14 +362,80 @@ review > "$WORK/r8.out"
   && check "#4478 a failed lookup is not cached, so the next review reads gh" ok \
   || check "#4478 a failed lookup is not cached, so the next review reads gh" "gh calls $(gh_calls)"
 
+# Two checkouts whose repositories hold different issues on the same subject: each review is marked
+# from its own checkout's list, and a list kept for one is never served to the other.
+TWO_LISTS="$WORK/two-lists"
+CA="$WORK/checkout-a"; CB="$WORK/checkout-b"
+mkdir -p "$CA" "$CB" "$TWO_LISTS"
+git -C "$CA" init -q 2>/dev/null
+git -C "$CB" init -q 2>/dev/null
+printf '%s' '[{"number": 7001, "title": "lib/alpha.py loses the alpha cache entry on rename", "body": "lib/alpha.py"}]' > "$CA/.gh-issues.json"
+printf '%s' '[{"number": 7002, "title": "lib/alpha.py loses the alpha cache entry on rename", "body": "lib/alpha.py"}]' > "$CB/.gh-issues.json"
+two_finding="FINDING (scale-suite): lib/alpha.py loses the alpha cache entry on rename"
+match_in() { # match_in <checkout>: the finding as the review's matcher marks it there
+  printf '%s\n' "$two_finding" | CLAUDE_ISSUE_LIST_CACHE_DIR="$TWO_LISTS" GH_DELAY=0 \
+    python3 "$DIR/lib/match-open-issues.py" "$1" 2>/dev/null
+}
+: > "$GH_CALLS"
+two_a1="$(match_in "$CA")"
+two_b="$(match_in "$CB")"
+two_a2="$(match_in "$CA")"
+case "$two_a1|$two_b|$two_a2" in
+  *"#7001"*"|"*"#7002"*"|"*"#7001"*) check "#4478 each checkout's findings are marked from its own kept issue list" ok ;;
+  *) check "#4478 each checkout's findings are marked from its own kept issue list" "a [$two_a1] b [$two_b] a again [$two_a2]" ;;
+esac
+case "$two_b" in
+  *"#7001"*) check "#4478 one checkout's kept list is never served to another" "b was marked [$two_b]" ;;
+  *) check "#4478 one checkout's kept list is never served to another" ok ;;
+esac
+[ "$(gh_calls)" = 2 ] \
+  && check "#4478 and the first checkout's second look is served from its own kept list" ok \
+  || check "#4478 and the first checkout's second look is served from its own kept list" "gh calls $(gh_calls)"
+
+# The review's sweep removes kept issue lists and half written cache copies once they are older than
+# the ownership window, and leaves fresh ones, the keys cache itself and anything not its own.
+SW="$WORK/sweep"; SW_SPOOL="$WORK/sweep-spool"
+mkdir -p "$SW/claude-issue-lists" "$SW_SPOOL"
+for f in "$SW/claude-issue-lists/issues-0123456789abcdef.json" "$SW/claude-issue-lists/issues-0123456789abcdef.json.77.tmp" \
+  "$SW/claude-issue-lists/issues-fedcba9876543210.json" "$SW/claude-issue-lists/notes.json" \
+  "$SW_SPOOL/read-keys-cache.json.88.tmp" "$SW_SPOOL/read-keys-cache.json"; do
+  printf '{}' > "$f"
+done
+python3 - "$SW" "$SW_SPOOL" <<'PY'
+import os, sys, time
+old = time.time() - 8 * 86400
+for p in ("claude-issue-lists/issues-0123456789abcdef.json", "claude-issue-lists/issues-0123456789abcdef.json.77.tmp",
+          "claude-issue-lists/notes.json"):
+    os.utime(os.path.join(sys.argv[1], p), (old, old))
+for p in ("read-keys-cache.json.88.tmp", "read-keys-cache.json"):
+    os.utime(os.path.join(sys.argv[2], p), (old, old))
+PY
+sw_said="$(CLAUDE_ISSUE_SPOOL_DIR="$SW_SPOOL" bash "$LIB" sweep-stamps "$SW" "claude-issue-findings-" 2>&1)"
+sw_left="$(ls "$SW/claude-issue-lists" "$SW_SPOOL" | tr '\n' ' ')"
+{ [ ! -e "$SW/claude-issue-lists/issues-0123456789abcdef.json" ] && [ ! -e "$SW/claude-issue-lists/issues-0123456789abcdef.json.77.tmp" ] \
+    && [ ! -e "$SW_SPOOL/read-keys-cache.json.88.tmp" ]; } \
+  && check "#4478 the sweep removes old kept issue lists and half written cache copies" ok \
+  || check "#4478 the sweep removes old kept issue lists and half written cache copies" "left [$sw_left] said [$sw_said]"
+{ [ -f "$SW/claude-issue-lists/issues-fedcba9876543210.json" ] && [ -f "$SW/claude-issue-lists/notes.json" ] \
+    && [ -f "$SW_SPOOL/read-keys-cache.json" ]; } \
+  && check "#4478 and leaves a fresh list, the keys cache and files not its own" ok \
+  || check "#4478 and leaves a fresh list, the keys cache and files not its own" "left [$sw_left]"
+case "$sw_said" in
+  *"removed 3 "*) check "#4478 and says how many it removed" ok ;;
+  *) check "#4478 and says how many it removed" "said [$sw_said]" ;;
+esac
+
 # ---------------------------------------------------------------------------
-# The time: both caches warm, 600 other projects, gh as slow as the real call (1.5 to 2.2 s measured
-# on 2026-12-09).
+# The time: both caches warm, 600 other projects, and a gh stand in about as slow as the real call.
+# The hard checks are the counts: no spool file parsed and no gh call while nothing changed.
 # ---------------------------------------------------------------------------
 . "$DIR/lib/load-average.sh" 2>/dev/null
 now_ms() { perl -MTime::HiRes=time -e 'printf "%d", time * 1000'; }
 export GH_DELAY=1.5
 review >/dev/null
+load_before="$(load_average_one_minute 2>/dev/null)"
+: > "$GH_CALLS"
+: > "$KEYS_TRACE"
 times=""
 for r in 1 2 3; do
   t0="$(now_ms)"
@@ -333,15 +444,29 @@ for r in 1 2 3; do
   times="$times $(( t1 - t0 ))"
   echo "timing: $(tail -n 1 "$TIMING_LOG")"
 done
+load_after="$(load_average_one_minute 2>/dev/null)"
+[ "$(gh_calls)" = 0 ] \
+  && check "#4478 three warm reviews with 600 other projects make no gh call" ok \
+  || check "#4478 three warm reviews with 600 other projects make no gh call" "gh calls $(gh_calls)"
+# Each review rewrites this project's own file as it settles (file-errors), so the next review parses
+# that one file again; none of the 600 others is parsed.
+warm_most="$(awk '{ sub(/^parsed=/, "", $1); if ($1 + 0 > n) n = $1 + 0 } END { print n + 0 }' "$KEYS_TRACE" 2>/dev/null)"
+warm_reads="$(grep -c . "$KEYS_TRACE" 2>/dev/null || true)"
+[ "${warm_reads:-0}" -ge 3 ] && [ "$warm_most" -le 1 ] \
+  && check "#4478 three warm reviews with 600 other projects parse none of the other projects' files" ok \
+  || check "#4478 three warm reviews with 600 other projects parse none of the other projects' files" "key reads ${warm_reads:-0}, most files parsed by one read $warm_most: $(tr '\n' ';' < "$KEYS_TRACE")"
 median="$(printf '%s\n' $times | sort -n | sed -n 2p)"
-load="$(load_average_one_minute 2>/dev/null)"
-echo "timing: three warm reviews took$times ms, median $median ms, one minute load ${load:-unread}"
-if [ "$median" -lt "$BUDGET_MS" ]; then
-  check "#4478 a review with 600 other projects and warm caches ends in under 3 s" ok
-elif [ -n "$load" ] && awk -v l="$load" -v c="$LOAD_CEILING" 'BEGIN { exit !(l > c) }'; then
+# The busier of the two readings decides whether the time can be judged here.
+load="$(printf '%s\n%s\n' "$load_before" "$load_after" | sort -n | tail -n 1)"
+echo "timing: three warm reviews took$times ms, median $median ms, one minute load ${load_before:-unread} then ${load_after:-unread}"
+if [ -z "$load_before" ] || [ -z "$load_after" ]; then
+  printf 'SUITE-PART-UNMEASURED %s\n' "#4478 the 3 s review budget: the load average could not be read, so the median of $median ms cannot be judged"
+elif awk -v l="$load" -v c="$LOAD_CEILING" 'BEGIN { exit !(l > c) }'; then
   printf 'SUITE-PART-UNMEASURED %s\n' "#4478 the 3 s review budget: the median review took $median ms at a one minute load of $load, above the $LOAD_CEILING this budget is judged at"
+elif [ "$median" -lt "$BUDGET_MS" ]; then
+  check "#4478 a review with 600 other projects and warm caches ends in under 3 s" ok
 else
-  check "#4478 a review with 600 other projects and warm caches ends in under 3 s" "median $median ms at load ${load:-unread}"
+  check "#4478 a review with 600 other projects and warm caches ends in under 3 s" "median $median ms at load $load"
 fi
 
 echo
