@@ -4,8 +4,10 @@
 # instead of running the suites again (claude-config#2690). It may only say
 # yes on proof (L312): an index artifact named for the tree, a completed green run of this
 # repository's own tests.yml that is not a fork's, and the commit that run tested, read by its own
-# sha from GitHub, holding exactly this tree and belonging to that run. Every other answer, an API
-# that fails included, is the full suite.
+# sha from GitHub, holding exactly this tree and belonging to that run. The run must be a pull
+# request's, or one started by hand with the ahead input on a merge-line/ branch, on its first
+# attempt, never one that itself reused, on this run's Node, and its workflow files main's
+# (claude-config#4771). Every other answer, an API that fails included, is the full suite.
 #
 # Driven against a fake gh that serves fixtures, so every refusal is reached on purpose. Each case
 # asserts the helper's exit code and its stdout, which the workflow appends to GITHUB_OUTPUT: a
@@ -49,6 +51,10 @@ BASE="cccc000000000000000000000000000000000003"
 RUN=900
 ME=901
 ART=77
+NODE="v24.11.1"                                   # the Node of this run and of the earlier run's parts
+W="3333333333333333333333333333333333333333"     # the workflows folder, in the tested commit and on main
+OTHER_W="4444444444444444444444444444444444444444"
+STEP="Reused a green run of this exact tree"      # the step a run that stood on another one runs
 
 # The fake gh. Every response is a file in the case's directory, and a missing file is the API
 # failing, as gh does: a message on stderr and a non zero exit. Each call is logged.
@@ -59,7 +65,12 @@ printf '%s\n' "$*" >> "$FAKE/calls"
 serve(){ if [ -f "$FAKE/$1" ]; then cat "$FAKE/$1"; else echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi; }
 case "$1 $2" in
   "api repos/owner/repo/actions/artifacts?name="*) serve artifacts.json ;;
+  # Before the run route, which would otherwise answer a jobs read as a run.
+  "api repos/owner/repo/actions/runs/"*"/attempts/1/jobs?per_page=100")
+    id="${2#repos/owner/repo/actions/runs/}"; serve "jobs-${id%%/*}.json" ;;
   "api repos/owner/repo/actions/runs/"*) serve "run-${2##*/}.json" ;;
+  # One listing of .github per ref, filed under the ref's last part: a commit's sha, or main.
+  "api repos/owner/repo/contents/.github?ref="*) serve "contents-${2##*[=/]}.json" ;;
   "api repos/owner/repo/git/commits/"*) serve "commit-${2##*/}.json" ;;
   "run download")
     id="$3"; shift 3; dir=""
@@ -73,18 +84,61 @@ chmod +x "$TMPROOT/bin/gh"
 
 # One case directory, holding the green, matching proof; each case then breaks one part of it.
 n=0
-fresh(){ # fresh -> sets C to a new case directory holding a valid proof for a push run
+fresh(){ # fresh -> sets C to a new case directory holding a valid proof: a pull request run, which
+  # tested GitHub's merge commit, a commit whose parents include that run's head
   n=$((n + 1)); C="$TMPROOT/case$n"; mkdir -p "$C"
   cat > "$C/artifacts.json" <<JSON
-{"total_count":1,"artifacts":[{"id":$ART,"name":"green-tree-$T","expired":false,"created_at":"2026-11-10T20:00:00Z","workflow_run":{"id":$RUN,"repository_id":5,"head_repository_id":5,"head_branch":"x","head_sha":"$S"}}]}
+{"total_count":1,"artifacts":[{"id":$ART,"name":"green-tree-$T","expired":false,"created_at":"2026-11-10T20:00:00Z","workflow_run":{"id":$RUN,"repository_id":5,"head_repository_id":5,"head_branch":"x","head_sha":"$HEAD"}}]}
 JSON
+  run_json pull_request "$HEAD" success completed "$REPO" ".github/workflows/tests.yml" > "$C/run-$RUN.json"
+  commit_json "$S" "$T" "$BASE" "$HEAD" > "$C/commit-$S.json"
+  # The record, line for line as tests.yml's "Write down the tree this run proved" step writes it.
+  printf 'sha=%s\ntree=%s\nrun=%s\nahead=false\nref=refs/pull/7/merge\nactor=someone\nnode=%s\n' "$S" "$T" "$RUN" "$NODE" > "$C/artifact-$RUN.txt"
+  jobs_json skipped > "$C/jobs-$RUN.json"
+  contents_json "$W" > "$C/contents-$S.json"
+  contents_json "$W" > "$C/contents-main.json"
+}
+push_proof(){ # push_proof -> case $C's proof becomes a push run's, which tested its own head
   run_json push "$S" success completed "$REPO" ".github/workflows/tests.yml" > "$C/run-$RUN.json"
+  sed -i.bak "s/\"head_sha\":\"$HEAD\"/\"head_sha\":\"$S\"/" "$C/artifacts.json"
   commit_json "$S" "$T" "$BASE" > "$C/commit-$S.json"
-  printf 'sha=%s\ntree=%s\nrun=%s\n' "$S" "$T" "$RUN" > "$C/artifact-$RUN.txt"
+  record_set ref refs/heads/main
+}
+ahead_proof(){ # ahead_proof [branch] -> case $C's proof becomes a run started by hand with the ahead
+  # input on that branch (merge-line/x unless given), which tested its own head
+  local b="${1:-merge-line/x}"
+  mutate "run-$RUN.json" --arg b "$b" --arg s "$S" \
+    '.event = "workflow_dispatch" | .head_sha = $s | .head_branch = $b | .display_title = "ahead " + $b | .actor.login = "line-runner"'
+  mutate artifacts.json --arg s "$S" '.artifacts[0].workflow_run.head_sha = $s'
+  commit_json "$S" "$T" "$BASE" > "$C/commit-$S.json"
+  record_set ahead true; record_set ref "refs/heads/$b"; record_set actor line-runner
+}
+mutate(){ # mutate <file in the case> <jq arguments>... -> rewrites that answer through jq
+  local f="$C/$1"; shift
+  jq -c "$@" "$f" > "$f.new" && mv "$f.new" "$f"
+}
+record_set(){ # record_set <key> <value> -> that line of the record now holds the value
+  sed -i.bak "s|^$1=.*|$1=$2|" "$C/artifact-$RUN.txt"
+}
+record_drop(){ # record_drop <key> -> the record has no such line
+  sed -i.bak "/^$1=/d" "$C/artifact-$RUN.txt"
 }
 run_json(){ # run_json <event> <head sha> <conclusion> <status> <head repo> <path>
-  printf '{"id":%s,"event":"%s","head_sha":"%s","conclusion":"%s","status":"%s","path":"%s","html_url":"https://github.com/%s/actions/runs/%s","repository":{"full_name":"%s"},"head_repository":{"full_name":"%s"}}\n' \
+  printf '{"id":%s,"event":"%s","head_sha":"%s","conclusion":"%s","status":"%s","path":"%s","html_url":"https://github.com/%s/actions/runs/%s","repository":{"full_name":"%s"},"head_repository":{"full_name":"%s"},"run_attempt":1,"head_branch":"fix/a-change","display_title":"A change (#7)","actor":{"login":"someone"}}\n' \
     "$RUN" "$1" "$2" "$3" "$4" "$6" "$REPO" "$RUN" "$REPO" "$5"
+}
+# The jobs of a run in the two shapes measured on real runs: a full run has the reuse step skipped
+# in every part and in the fan in, and a run that reused has it concluded success.
+jobs_json(){ # jobs_json <conclusion of the reuse step>
+  local c="$1" job jobs=""
+  for job in "suites part 1" "suites part 2" suite; do
+    jobs="$jobs${jobs:+,}{\"name\":\"$job\",\"conclusion\":\"success\",\"steps\":[{\"name\":\"Record when the job started\",\"conclusion\":\"success\"},{\"name\":\"$STEP\",\"conclusion\":\"$c\"}]}"
+  done
+  printf '{"total_count":4,"jobs":[{"name":"deal","conclusion":"success","steps":[{"name":"A green run of this exact tree","conclusion":"success"}]},%s]}\n' "$jobs"
+}
+# GitHub's listing of the .github folder at one ref: the workflows folder carries its tree's hash.
+contents_json(){ # contents_json <hash of the workflows folder>
+  printf '[{"name":"CODEOWNERS","sha":"5555555555555555555555555555555555555555","type":"file"},{"name":"workflows","sha":"%s","type":"dir"}]\n' "$1"
 }
 commit_json(){ # commit_json <sha> <tree> <parent>...
   local sha="$1" tree="$2" p parents=""; shift 2
@@ -94,7 +148,7 @@ commit_json(){ # commit_json <sha> <tree> <parent>...
 decide(){ # decide [event] [tree] -> sets out, err, rc for the helper run against case $C
   : > "$C/calls"
   out="$(FAKE="$C" REUSE_GH="$TMPROOT/bin/gh" REUSE_REPO="$REPO" REUSE_TREE="${2:-$T}" REUSE_EVENT="${1:-pull_request}" REUSE_RUN_ID="$ME" \
-    REUSE_REF="${DECIDE_REF-refs/pull/7/merge}" bash "$HELPER" 2> "$C/err")"; rc=$?
+    REUSE_REF="${DECIDE_REF-refs/pull/7/merge}" REUSE_NODE="${DECIDE_NODE-$NODE}" bash "$HELPER" 2> "$C/err")"; rc=$?
   err="$(cat "$C/err")"
 }
 # A full suite: exit 0, no reuse line, and a log line saying the full suite runs and why.
@@ -106,38 +160,29 @@ full_because(){ # full_because <label> <word the reason must hold>
   else check "$1" ok; fi
 }
 
-# 1. The proof holds: the run is named in the output, and the log says which run and commit.
+# 1. The proof holds: the run is named in the output, and the log says which run and commit. The
+# run is a pull request's, so the commit it recorded is GitHub's merge commit, tied to the run by
+# holding the run's head among its parents.
 fresh; decide
 if [ "$rc" -eq 0 ] && grep -qx "reused-run=$RUN" <<< "$out" && grep -qx "reused-sha=$S" <<< "$out" \
   && grep -qx "reused-url=https://github.com/$REPO/actions/runs/$RUN" <<< "$out" \
   && grep -q "$RUN" <<< "$err" && grep -q "$S" <<< "$err"; then
-  check "#2690 a green run of this exact tree is reused, and the run and commit it reused are named" ok
+  check "#2690 a green pull request run whose merge commit holds this exact tree is reused, and the run and commit it reused are named" ok
 else
-  check "#2690 a green run of this exact tree is reused, and the run and commit it reused are named" "rc=$rc out=[$(tr '\n' ' ' <<< "$out")] err=[$(tr '\n' ' ' <<< "$err")]"
+  check "#2690 a green pull request run whose merge commit holds this exact tree is reused, and the run and commit it reused are named" "rc=$rc out=[$(tr '\n' ' ' <<< "$out")] err=[$(tr '\n' ' ' <<< "$err")]"
 fi
 
-# 2. The earlier run was a pull request's, which tests GitHub's merge commit: the commit it recorded
-# is a merge whose parents include that run's head, so it is tied to the run.
-fresh
-run_json pull_request "$HEAD" success completed "$REPO" ".github/workflows/tests.yml" > "$C/run-$RUN.json"
-sed -i.bak "s/\"head_sha\":\"$S\"/\"head_sha\":\"$HEAD\"/" "$C/artifacts.json"
-commit_json "$S" "$T" "$BASE" "$HEAD" > "$C/commit-$S.json"
-decide
-grep -qx "reused-run=$RUN" <<< "$out" && [ "$rc" -eq 0 ] \
-  && check "#2690 a pull request run's merge commit with this exact tree is reused" ok \
-  || check "#2690 a pull request run's merge commit with this exact tree is reused" "rc=$rc out=[$out] err=[$err]"
-
 # 3. A different tree.
-fresh; commit_json "$S" "$OTHER_T" "$BASE" > "$C/commit-$S.json"; decide
+fresh; commit_json "$S" "$OTHER_T" "$BASE" "$HEAD" > "$C/commit-$S.json"; decide
 full_because "#2690 a run whose commit holds a different tree runs the full suite" "tree"
 
 # 4. A red run, and one still running.
-fresh; run_json push "$S" failure completed "$REPO" ".github/workflows/tests.yml" > "$C/run-$RUN.json"; decide
+fresh; run_json pull_request "$HEAD" failure completed "$REPO" ".github/workflows/tests.yml" > "$C/run-$RUN.json"; decide
 full_because "#2690 a red run runs the full suite" "failure"
-fresh; run_json push "$S" "" in_progress "$REPO" ".github/workflows/tests.yml" > "$C/run-$RUN.json"; decide
+fresh; run_json pull_request "$HEAD" "" in_progress "$REPO" ".github/workflows/tests.yml" > "$C/run-$RUN.json"; decide
 full_because "#2690 a run not yet finished runs the full suite" "in_progress"
 # An empty field must stay in its own place, so the log names the real reason (no conclusion).
-fresh; run_json push "$S" "" completed "$REPO" ".github/workflows/tests.yml" > "$C/run-$RUN.json"; decide
+fresh; run_json pull_request "$HEAD" "" completed "$REPO" ".github/workflows/tests.yml" > "$C/run-$RUN.json"; decide
 full_because "#2690 a completed run with no conclusion runs the full suite, and says so" "no conclusion"
 
 # 5. No earlier run of this tree at all, and only an expired one.
@@ -159,18 +204,16 @@ fresh; printf 'not json at all\n' > "$C/artifacts.json"; decide
 full_because "#2690 an answer that is not JSON runs the full suite" "could not"
 
 # 7. A run that is not this repository's own tests.yml.
-fresh; run_json push "$S" success completed "someone/fork" ".github/workflows/tests.yml" > "$C/run-$RUN.json"; decide
+fresh; run_json pull_request "$HEAD" success completed "someone/fork" ".github/workflows/tests.yml" > "$C/run-$RUN.json"; decide
 full_because "#2690 a fork's run runs the full suite" "fork"
-fresh; run_json push "$S" success completed "$REPO" ".github/workflows/other.yml" > "$C/run-$RUN.json"; decide
+fresh; run_json pull_request "$HEAD" success completed "$REPO" ".github/workflows/other.yml" > "$C/run-$RUN.json"; decide
 full_because "#2690 a run of another workflow runs the full suite" "workflow"
 
 # 8. The recorded commit not belonging to the run.
-fresh; run_json push "$HEAD" success completed "$REPO" ".github/workflows/tests.yml" > "$C/run-$RUN.json"
-sed -i.bak "s/\"head_sha\":\"$S\"/\"head_sha\":\"$HEAD\"/" "$C/artifacts.json"; decide
-full_because "#2690 a push run whose recorded commit is not its own runs the full suite" "belong"
-fresh; run_json pull_request "$HEAD" success completed "$REPO" ".github/workflows/tests.yml" > "$C/run-$RUN.json"
-sed -i.bak "s/\"head_sha\":\"$S\"/\"head_sha\":\"$HEAD\"/" "$C/artifacts.json"
-commit_json "$S" "$T" "$BASE" "$OTHER_T" > "$C/commit-$S.json"; decide
+fresh; ahead_proof; mutate "run-$RUN.json" --arg h "$HEAD" '.head_sha = $h'
+mutate artifacts.json --arg h "$HEAD" '.artifacts[0].workflow_run.head_sha = $h'; decide
+full_because "#2690 a run by hand whose recorded commit is not its own runs the full suite" "belong"
+fresh; commit_json "$S" "$T" "$BASE" "$OTHER_T" > "$C/commit-$S.json"; decide
 full_because "#2690 a pull request run whose recorded merge commit has another head runs the full suite" "belong"
 fresh; printf 'sha=%s\ntree=%s\nrun=%s\n' "$S" "$T" 12345 > "$C/artifact-$RUN.txt"; decide
 full_because "#2690 a record naming a different run runs the full suite" "run"
@@ -186,25 +229,20 @@ full_because "#2690 a run never stands on its own record" "this run"
 # 10. A push to main may stand on a pull request run that passed on exactly this tree, the run the
 # merge just followed (Dan, 2026-11-10, claude-config#2717). Nothing else reuses: a run by hand, a
 # push anywhere but main, and a push to main whose only proof is another push run all run in full.
-pr_proof(){ # pr_proof -> case $C's proof becomes a pull request run's merge commit with this tree
-  run_json pull_request "$HEAD" success completed "$REPO" ".github/workflows/tests.yml" > "$C/run-$RUN.json"
-  sed -i.bak "s/\"head_sha\":\"$S\"/\"head_sha\":\"$HEAD\"/" "$C/artifacts.json"
-  commit_json "$S" "$T" "$BASE" "$HEAD" > "$C/commit-$S.json"
-}
-fresh; pr_proof; DECIDE_REF=refs/heads/main decide push
+fresh; DECIDE_REF=refs/heads/main decide push
 grep -qx "reused-run=$RUN" <<< "$out" && [ "$rc" -eq 0 ] \
   && check "#2717 a push to main whose exact tree passed in a pull request run reuses that run" ok \
   || check "#2717 a push to main whose exact tree passed in a pull request run reuses that run" "rc=$rc out=[$out] err=[$err]"
-fresh; DECIDE_REF=refs/heads/main decide push
+fresh; push_proof; DECIDE_REF=refs/heads/main decide push
 full_because "#2717 a push to main whose only proof is another push run runs the full suite" "pull request"
-fresh; pr_proof; DECIDE_REF=refs/heads/other decide push
+fresh; DECIDE_REF=refs/heads/other decide push
 full_because "#2717 a push anywhere but main runs the full suite" "main"
-fresh; pr_proof; DECIDE_REF= decide push
+fresh; DECIDE_REF= decide push
 full_because "#2717 a push that names no ref runs the full suite" "main"
-fresh; pr_proof; DECIDE_REF=refs/heads/main decide push "$OTHER_T"
+fresh; DECIDE_REF=refs/heads/main decide push "$OTHER_T"
 full_because "#2717 a push to main whose tree differs from the pull request run's runs the full suite" "tree"
 for ev in workflow_dispatch schedule; do
-  fresh; pr_proof; DECIDE_REF=refs/heads/main decide "$ev"
+  fresh; DECIDE_REF=refs/heads/main decide "$ev"
   full_because "#2690 a $ev run runs the full suite" "pull request"
   [ ! -s "$C/calls" ] \
     && check "#2690 and a $ev run makes no API call" ok \
@@ -216,9 +254,114 @@ fresh; decide pull_request "abc"; full_because "#2690 a tree that is not a full 
 
 # 12. gh itself missing is the API failing, not a crash.
 fresh; : > "$C/calls"
-out="$(FAKE="$C" REUSE_GH="$TMPROOT/bin/no-such-gh" REUSE_REPO="$REPO" REUSE_TREE="$T" REUSE_EVENT=pull_request REUSE_RUN_ID="$ME" bash "$HELPER" 2> "$C/err")"; rc=$?
+out="$(FAKE="$C" REUSE_GH="$TMPROOT/bin/no-such-gh" REUSE_REPO="$REPO" REUSE_TREE="$T" REUSE_EVENT=pull_request REUSE_RUN_ID="$ME" REUSE_NODE="$NODE" bash "$HELPER" 2> "$C/err")"; rc=$?
 err="$(cat "$C/err")"
 full_because "#2690 no gh on the runner runs the full suite" "could not"
+
+# 13. Which runs may be stood on (claude-config#4771). A pull request run, or a run started by hand
+# with the ahead input on a merge-line/ branch, and no other kind.
+reused_ok(){ # reused_ok <label> [words the log must hold]...
+  local label="$1" w; shift
+  if [ "$rc" -ne 0 ] || ! grep -qx "reused-run=$RUN" <<< "$out"; then check "$label" "rc=$rc out=[$out] err=[$err]"; return; fi
+  for w in "$@"; do
+    grep -qF -- "$w" <<< "$err" || { check "$label" "the log does not name '$w': $err"; return; }
+  done
+  check "$label" ok
+}
+fresh; ahead_proof; decide
+reused_ok "#4771 a run started ahead on a merge-line/ branch, named so and recorded so, is reused, and the log names its ref and who started it" \
+  "refs/heads/merge-line/x" "line-runner"
+fresh; push_proof; decide
+full_because "#4771 a pull request never stands on a push run of its tree" "push run"
+fresh; ahead_proof; DECIDE_REF=refs/heads/main decide push
+full_because "#4771 a push to main never stands on a run started ahead" "pull request"
+
+# The ahead input leaves two marks, the run's name and a line of its record, and both are needed.
+# A run by hand without the input, or with it false, has neither: GitHub's own title and ahead=false.
+fresh; ahead_proof; mutate "run-$RUN.json" '.display_title = "tests"'; record_set ahead false; decide
+full_because "#4771 a run by hand started without the ahead input, or with it false, is never stood on" "without the ahead input"
+fresh; ahead_proof; record_set ahead false; decide
+full_because "#4771 a run named as started ahead whose record says ahead=false is never stood on" "its record says ahead='false'"
+fresh; ahead_proof; record_drop ahead; decide
+full_because "#4771 a run named as started ahead whose record has no ahead line is never stood on" "its record says ahead=''"
+fresh; ahead_proof; mutate "run-$RUN.json" '.display_title = "tests"'; decide
+full_because "#4771 a run recorded as started ahead whose name does not say so is never stood on" "its name is 'tests'"
+fresh; ahead_proof; mutate "run-$RUN.json" '.display_title = "ahead merge-line/y"'; decide
+full_because "#4771 a run named as started ahead on another branch than its own is never stood on" "its name is 'ahead merge-line/y'"
+
+# Only on a merge-line/ branch, and the record's ref must be that branch.
+fresh; ahead_proof "fix/a-change"; decide
+full_because "#4771 a run started ahead on a branch outside merge-line/ is never stood on" "started by hand on 'fix/a-change'"
+fresh; ahead_proof "x/merge-line/y"; decide
+full_because "#4771 a run started ahead on a branch that only holds merge-line/ inside its name is never stood on" "started by hand on 'x/merge-line/y'"
+fresh; ahead_proof; record_set ref refs/heads/merge-line/other; decide
+full_because "#4771 a run started ahead whose record names another branch is never stood on" "names ref 'refs/heads/merge-line/other'"
+fresh; ahead_proof; record_set ref refs/tags/merge-line/x; decide
+full_because "#4771 a run started ahead on a tag named like a merge-line/ branch is never stood on" "names ref 'refs/tags/merge-line/x'"
+
+# R9: a run that itself stood on an earlier run is never stood on, so reuse never chains.
+fresh; jobs_json success > "$C/jobs-$RUN.json"; decide
+full_because "#4771 a run that itself reused an earlier run is never stood on" "itself reused"
+fresh; mutate "jobs-$RUN.json" --arg s "$STEP" 'del(.jobs[].steps[] | select(.name == $s))'; decide
+full_because "#4771 a run none of whose jobs has the reuse step is never stood on" "has the step"
+fresh; mutate "jobs-$RUN.json" --arg s "$STEP" '(.jobs[1].steps[] | select(.name == $s) | .conclusion) = "success"'; decide
+full_because "#4771 a run one of whose jobs reused is never stood on" "itself reused"
+fresh; mutate "jobs-$RUN.json" '.total_count = 101'; decide
+full_because "#4771 a run whose jobs do not all fit the one page read is never stood on" "do not fit the one page"
+fresh; rm "$C/jobs-$RUN.json"; decide
+full_because "#4771 the jobs read failing runs the full suite" "could not read the jobs of run"
+fresh; printf 'not json at all\n' > "$C/jobs-$RUN.json"; decide
+full_because "#4771 a jobs answer that is not JSON runs the full suite" "could not read the answer for the jobs"
+
+# Only a run that passed on its first attempt.
+fresh; mutate "run-$RUN.json" '.run_attempt = 2'; decide
+full_because "#4771 a run that passed on a second attempt is never stood on" "passed on attempt 2"
+fresh; mutate "run-$RUN.json" 'del(.run_attempt)'; decide
+full_because "#4771 a run that names no attempt is never stood on" "passed on attempt null"
+
+# The workflow files of the tested commit must be main's.
+fresh; contents_json "$OTHER_W" > "$C/contents-$S.json"; decide
+full_because "#4771 a pull request run whose tree holds other workflow files than main's is never stood on" "main's"
+fresh; ahead_proof; contents_json "$OTHER_W" > "$C/contents-$S.json"; decide
+full_because "#4771 a run started ahead whose tree holds other workflow files than main's is never stood on" "main's"
+fresh; contents_json "$OTHER_W" > "$C/contents-main.json"; decide
+full_because "#4771 a run whose workflow files main has since moved on from is never stood on" "main's"
+fresh; rm "$C/contents-$S.json"; decide
+full_because "#4771 the read of the tested commit's workflow files failing runs the full suite" "could not read the workflow files of commit"
+fresh; rm "$C/contents-main.json"; decide
+full_because "#4771 the read of main's workflow files failing runs the full suite" "could not read the workflow files of main"
+fresh; printf 'not json at all\n' > "$C/contents-main.json"; decide
+full_because "#4771 a workflow files answer that is not JSON runs the full suite" "could not read the workflow files of main"
+fresh; printf '[{"name":"workflows","sha":"%s","type":"file"}]\n' "$W" > "$C/contents-$S.json"; decide
+full_because "#4771 a listing with no workflows folder runs the full suite" "could not read the workflow files of commit"
+
+# The Node the earlier run's suites ran on must be this run's.
+fresh; record_set node v22.21.0; decide
+full_because "#4771 a run whose suites ran on another Node is never stood on" "on Node v22.21.0, and this run has Node $NODE"
+fresh; record_set node ""; decide
+full_because "#4771 a record that names no Node is never stood on" "names no Node"
+fresh; printf 'sha=%s\ntree=%s\nrun=%s\n' "$S" "$T" "$RUN" > "$C/artifact-$RUN.txt"; decide
+full_because "#4771 a record written before records named a Node is never stood on" "names no Node"
+for node in "" "24.11.1" "v24.11.1 extra"; do
+  fresh; DECIDE_NODE="$node" decide
+  full_because "#4771 a run handed '$node' as its own Node runs the full suite" "this run named '$node' as its Node"
+  [ ! -s "$C/calls" ] \
+    && check "#4771 and a run handed '$node' as its own Node makes no API call" ok \
+    || check "#4771 and a run handed '$node' as its own Node makes no API call" "called: $(tr '\n' ' ' < "$C/calls")"
+done
+
+# The step name the helper looks for in an earlier run's jobs is the workflow's own, or every run
+# would read as one whose jobs have no such step, and nothing would ever be reused.
+helper_step="$(sed -n 's/^reuse_step="\(.*\)"$/\1/p' "$HELPER")"
+if [ -z "$helper_step" ]; then
+  check "#4771 the reuse step the helper looks for is a step of tests.yml" "the helper names no reuse_step"
+elif [ "$helper_step" != "$STEP" ]; then
+  check "#4771 the reuse step the helper looks for is a step of tests.yml" "the helper looks for '$helper_step' and this suite's jobs hold '$STEP'"
+elif ! grep -qxF -- "      - name: $helper_step" "$DIR/../.github/workflows/tests.yml"; then
+  check "#4771 the reuse step the helper looks for is a step of tests.yml" "tests.yml has no step named '$helper_step'"
+else
+  check "#4771 the reuse step the helper looks for is a step of tests.yml" ok
+fi
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
