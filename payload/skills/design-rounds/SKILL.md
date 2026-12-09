@@ -247,7 +247,7 @@ we just keep a standing one so you don't have to build it each time)". The round
 in a saved copy of the real channel: 85 MB, six hidden screenshots to find the message in it, and
 other people's names and a customer's details on the page. So the drawing of a Slack message ships
 with the tool, as the terminal does, and a message code posts to Slack is a kind of round of its own
-(claude-config#3971, #4343). The `slack-alerts` skill says when one is run: before a change that adds
+(claude-config#3971). The `slack-alerts` skill says when one is run: before a change that adds
 or rewords such a message merges.
 
 ```json
@@ -270,16 +270,16 @@ so two rounds cannot differ in it. The picker file is written as for any round.
 | The payload holds | The drawing shows |
 | --- | --- |
 | `text` | Slack's markup as Slack reads it: `*bold*`, `_italic_`, `~struck~`, `` `code` ``, a fenced code block, `<https://address\|label>`, a bare address, a line starting `>`, `<!here>`, `<@U123>`, `<#C123\|name>`, the three escapes `&amp;` `&lt;` `&gt;`, and list lines as the lines they were sent as. With `"mrkdwn": false`, the text as typed |
-| `blocks` | In place of the text, as Slack does: `header`, `section` (text, and fields in two columns), `context`, `actions` with buttons (plain, `primary`, `danger`, and one that opens a link), `divider`, `rich_text` (sections, bulleted and numbered lists, code blocks, quotes) and `table`. These are the types counted in use across both MacBooks' projects on 2026-12-03 |
-| Anything else | Left out, and named in a strip under the message, once for the option: an `image` or `input` block, a section's accessory, a select or other element of an actions block, a button's confirmation dialog, attachments, a message's own `username` or icon, a reply in a thread (drawn in the channel), an emoji code outside the short list the drawing holds (shown as typed), and a person or channel given only by id |
+| `blocks` | Not drawn yet (Dan, 2026-12-03: "Text first, blocks next"; claude-config#4343 adds them). Slack shows blocks in place of the text, so a message sent with them carries a dashed line in the drawing's own colors, counting the blocks and naming their types ("3 blocks are not drawn yet: header, section, actions."), under the message's text where it has one, and the strip says which of the two is on the page |
+| Anything else | Left out, and named in a strip under the message, once for the option: attachments, a message's own `username` or icon, a reply in a thread (drawn in the channel), an emoji code outside the short list the drawing holds (shown as typed), and a person or channel given only by id |
 
 `SlackMock.channel` takes `channel` (its name), `messages` (a list, each drawn whole, oldest first)
 and `time` (shown on each, "9:41 AM" when left out, so a round never depends on the clock). Every
 option is drawn on Slack's light theme and its dark theme, light above dark, with no control to
-switch them. A button is drawn as it rests. A long message is drawn whole; the fold Slack puts on a
-very long one is not drawn. A modal or an app's home tab is not a message, and has no drawing here.
-A mistake in the payload (no text and no blocks, a block with no type, a button style Slack does not
-have) throws, and the switcher shows the builder's words on the page.
+switch them. A long message is drawn whole; the fold Slack puts on a very long one is not drawn. A
+modal or an app's home tab is not a message, and has no drawing here. A mistake in the payload (no
+text and no blocks, blocks that are no list, a block with no type) throws, and the switcher shows
+the builder's words on the page.
 
 **The sender is the app that really posts** (Dan, 2026-12-03: "The real app's"). The spec names the
 project's checkout in `"project"`, and the tool reads the app's name and picture from that project's
@@ -301,7 +301,7 @@ project, a folder that is not there or holds neither file, several apps with non
 is not recorded, and a picture that is missing, outside the project, not a picture or too large.
 
 The tool also refuses a builder declaring `SlackMock` itself, and one calling it from a spec that
-did not ask for `"screen": "slack"`. `example-slack/` is a working round, of three invented messages.
+did not ask for `"screen": "slack"`. `example-slack/` is a working round, of three invented wordings of one alert.
 A Slack round ends like any other, with "Is this design settled?" (below). The design round guard
 does not yet hold an edit to a file that words a Slack message; that is the fourth part of
 claude-config#3971.

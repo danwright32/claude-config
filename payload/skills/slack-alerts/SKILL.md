@@ -140,6 +140,9 @@ hands the drawing the payload the code sends.
   the message (or its test) with the longest values it can produce, and put the payload it returns
   in the round, text or blocks as it sends them. A retyped message is a second copy, and the copy
   is what gets approved.
+- **Blocks are not drawn yet** (claude-config#4343). A message sent with blocks shows its text and
+  a line counting its blocks, so tell Dan, when the page opens, that the round does not show that
+  message as Slack will.
 - **Every message the change can post gets a tab**: each kind, each state (the alert, its reminder,
   its recovery), and an empty or longest case where the wording changes with it.
 - **Run the checker first.** A message that fails `check_alert.py` is fixed before it is drawn.

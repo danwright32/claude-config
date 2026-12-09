@@ -77,109 +77,51 @@
   });
 
   var BLOCKS = [
-    { type: "header", text: { type: "plain_text", text: "Nightly export failed" } },
-    { type: "section", text: { type: "mrkdwn", text: "*3 files* were not written to <https://example.com/bucket|the bucket>." } },
-    { type: "section", fields: [
-      { type: "mrkdwn", text: "*Run*\n41" }, { type: "mrkdwn", text: "*Started*\n2:10 AM ET" },
-      { type: "mrkdwn", text: "*Step*\ncopy" }, { type: "plain_text", text: "Exit *2*" }] },
-    { type: "divider" },
-    { type: "rich_text", elements: [
-      { type: "rich_text_section", elements: [
-        { type: "text", text: "What to do, " }, { type: "text", text: "in order", style: { bold: true } },
-        { type: "text", text: ": " }, { type: "link", url: "https://example.com/runbook", text: "the runbook" }] },
-      { type: "rich_text_list", style: "bullet", elements: [
-        { type: "rich_text_section", elements: [{ type: "text", text: "Free space on the volume" }] },
-        { type: "rich_text_section", elements: [{ type: "text", text: "Run " }, { type: "text", text: "retry.sh", style: { code: true } }] }] },
-      { type: "rich_text_list", style: "ordered", elements: [
-        { type: "rich_text_section", elements: [{ type: "text", text: "Confirm the count" }] }] },
-      { type: "rich_text_preformatted", elements: [{ type: "text", text: "df -h /data" }] },
-      { type: "rich_text_quote", elements: [{ type: "text", text: "No space left on device" }] }] },
-    { type: "table", column_settings: [{}, {}, { align: "right" }], rows: [
-      [{ type: "raw_text", text: "File" }, { type: "raw_text", text: "State" }, { type: "raw_text", text: "Rows" }],
-      [{ type: "raw_text", text: "orders.csv" }, { type: "raw_text", text: "missing" }, { type: "raw_text", text: "18,204" }],
-      [{ type: "raw_text", text: "refunds.csv" }, { type: "rich_text", elements: [{ type: "rich_text_section", elements: [{ type: "text", text: "partial", style: { bold: true } }] }] }, { type: "raw_text", text: "311" }]] },
+    { type: "header", text: { type: "plain_text", text: "Header words" } },
+    { type: "section", text: { type: "mrkdwn", text: "*Section words* in a block." } },
+    { type: "section", fields: [{ type: "mrkdwn", text: "*Run*\n41" }, { type: "mrkdwn", text: "*Step*\ncopy" }] },
     { type: "actions", elements: [
-      { type: "button", text: { type: "plain_text", text: "Retry the export" }, style: "primary", action_id: "retry" },
-      { type: "button", text: { type: "plain_text", text: "Pause the queue" }, style: "danger", action_id: "pause" },
-      { type: "button", text: { type: "plain_text", text: "Snooze" }, action_id: "snooze" },
-      { type: "button", text: { type: "plain_text", text: "Open the run" }, url: "https://example.com/runs/41" }] },
-    { type: "context", elements: [
-      { type: "mrkdwn", text: "Posted by the *export watcher*" }, { type: "plain_text", text: "Checked every 5 minutes" }] }
+      { type: "button", text: { type: "plain_text", text: "Retry the export" }, style: "primary", action_id: "retry" }] }
   ];
+  function own(node) { return css(node, "color") + " on " + css(node, "backgroundColor"); }
 
   attempt("blocks", function () {
-    var holder = draw({ messages: [{ text: "fallback only", blocks: BLOCKS }] });
+    var holder = draw({ messages: [{ text: "*Nightly export failed* at the copy step.", blocks: BLOCKS }] });
     var light = holder.querySelector(".slack-light");
     var dark = holder.querySelector(".slack-dark");
     var body = light.querySelector(".slack-body");
-    put("blocks.fallback.drawn", text(body).indexOf("fallback only") >= 0);
-    put("blocks.header", text(light.querySelector(".slack-header")));
-    var sectionText = light.querySelector(".slack-section .slack-section-text");
-    put("blocks.section.bold", text(sectionText && sectionText.querySelector("b")));
-    put("blocks.section.link", text(sectionText && sectionText.querySelector("a.slack-link")));
-    put("blocks.header.larger", px(light.querySelector(".slack-header"), "fontSize") > px(sectionText, "fontSize"));
-    put("blocks.header.weight", css(light.querySelector(".slack-header"), "fontWeight"));
-    var fields = all(light, ".slack-fields .slack-field");
-    put("blocks.fields", fields.length);
-    if (fields.length === 4) {
-      var box = fields.map(function (f) { return f.getBoundingClientRect(); });
-      put("blocks.fields.twocolumns", Math.abs(box[0].top - box[1].top) < 1 && box[0].left < box[1].left &&
-        box[2].top > box[0].top && Math.abs(box[2].left - box[0].left) < 1);
-    }
-    put("blocks.fields.plain", text(fields[3]) + "/" + (fields[3] ? fields[3].querySelectorAll("b").length : -1));
-    put("blocks.divider", all(light, "hr.slack-divider").length);
-    put("blocks.rich.bold", text(light.querySelector(".slack-rich b")));
-    put("blocks.rich.link", text(light.querySelector(".slack-rich a.slack-link")));
-    put("blocks.rich.bullets", all(light, ".slack-rich ul.slack-list > li").map(text).join("|"));
-    put("blocks.rich.ordered", all(light, ".slack-rich ol.slack-list > li").map(text).join("|"));
-    put("blocks.rich.code", text(light.querySelector(".slack-rich li code.slack-code")));
-    put("blocks.rich.pre", text(light.querySelector(".slack-rich pre.slack-codeblock")));
-    put("blocks.rich.quote", text(light.querySelector(".slack-rich blockquote.slack-quote")));
-    var rows = all(light, "table.slack-table tr");
-    put("blocks.table", rows.length + " rows, " + (rows[0] ? rows[0].children.length : 0) + " columns");
-    put("blocks.table.head", rows[0] ? rows[0].children[0].tagName + ":" + css(rows[0].children[0], "fontWeight") : "NONE");
-    put("blocks.table.align", rows[1] ? css(rows[1].children[2], "textAlign") : "NONE");
-    put("blocks.table.rich", rows[2] ? text(rows[2].children[1].querySelector("b")) : "NONE");
-    var buttons = all(light, ".slack-actions button.slack-button");
-    put("blocks.buttons", buttons.map(text).join("|"));
-    put("blocks.button.primary", css(buttons[0], "backgroundColor") + " " + css(buttons[0], "color"));
-    put("blocks.button.danger", css(buttons[1], "color"));
-    put("blocks.button.plain", css(buttons[2], "backgroundColor") + " " + css(buttons[2], "borderTopStyle"));
-    put("blocks.button.dark", css(dark.querySelector(".slack-actions button.slack-button:nth-child(3)"), "backgroundColor"));
-    put("blocks.button.native", css(buttons[2], "appearance") + " " + px(buttons[2], "borderTopLeftRadius") + " " + css(buttons[2], "fontWeight"));
-    put("blocks.button.inert", buttons.every(function (b) { return b.getAttribute("type") === "button"; }));
-    var context = light.querySelector(".slack-context");
-    put("blocks.context", all(light, ".slack-context .slack-context-item").map(text).join("|"));
-    put("blocks.context.smaller", px(context, "fontSize") < px(sectionText, "fontSize"));
-    put("blocks.context.bold", text(context && context.querySelector("b")));
-    put("blocks.order", all(body, ".slack-block").map(function (b) {
-      return b.className.replace(/\bslack-block\b/, "").replace(/slack-/g, "").trim();
-    }).join(","));
-    put("blocks.notes", all(holder, ".slack-notes").length);
+    put("blocks.drawn", all(holder, "button, table, hr, .slack-block").length + "/" +
+      (text(body).indexOf("Header words") >= 0 || text(body).indexOf("Section words") >= 0 || text(body).indexOf("Retry the export") >= 0));
+    put("blocks.text", text(body.querySelector("b")));
+    var line = light.querySelector(".slack-body .slack-undrawn");
+    put("blocks.line", all(holder, ".slack-undrawn").map(text).join("|"));
+    put("blocks.line.under.text", !!line && line.getBoundingClientRect().top >= body.querySelector("b").getBoundingClientRect().bottom - 1);
+    put("blocks.line.own", !!line && own(line) === own(dark.querySelector(".slack-undrawn")) && css(line, "backgroundColor") !== css(light, "backgroundColor") &&
+      css(line, "backgroundColor") !== css(dark, "backgroundColor"));
+    put("blocks.line.dashed", css(line, "borderTopStyle"));
+    put("blocks.notes", all(holder, ".slack-notes li").map(text).join("|"));
+  });
+
+  attempt("blocksonly", function () {
+    var holder = draw({ messages: [{ text: "one" }, { blocks: [{ type: "section", text: { type: "mrkdwn", text: "Section words" } }] }] });
+    var bodies = all(holder.querySelector(".slack-light"), ".slack-body");
+    put("blocksonly.first", all(bodies[0], ".slack-undrawn").length + "/" + text(bodies[0]));
+    put("blocksonly.line", text(bodies[1]));
+    put("blocksonly.notes", all(holder, ".slack-notes li").map(text).join("|"));
   });
 
   attempt("notdrawn", function () {
     var holder = draw({ messages: [{
-      text: "fallback", username: "Other name", icon_emoji: ":ghost:", thread_ts: "1700000000.000100",
-      attachments: [{ color: "#36a64f", text: "old style" }],
-      blocks: [
-        { type: "image", image_url: "https://example.com/chart.png", alt_text: "a chart" },
-        { type: "section", text: { type: "mrkdwn", text: "Pick one" }, accessory: { type: "overflow", options: [] } },
-        { type: "actions", elements: [
-          { type: "static_select", options: [] },
-          { type: "button", text: { type: "plain_text", text: "Delete the export" }, confirm: { title: { type: "plain_text", text: "Sure?" } } }] },
-        { type: "input", label: { type: "plain_text", text: "Why" }, element: { type: "plain_text_input" } },
-        { type: "context", elements: [{ type: "image", image_url: "https://example.com/dot.png", alt_text: "dot" }, { type: "mrkdwn", text: "kept" }] }
-      ] }] });
+      text: "kept", username: "Other name", icon_emoji: ":ghost:", thread_ts: "1700000000.000100",
+      attachments: [{ color: "#36a64f", text: "old style" }] }] });
     var notes = all(holder, ".slack-notes li").map(text);
     put("notdrawn.strips", all(holder, ".slack-notes").length);
     put("notdrawn.count", notes.length);
-    ["image block", "accessory", "static_select", "confirmation", "input block", "attachments", "username", "icon_emoji", "thread", "image in a context"].forEach(function (word) {
-      put("notdrawn.names." + word.replace(/ /g, "_"), notes.some(function (n) { return n.indexOf(word) >= 0; }));
+    ["attachments", "username", "icon_emoji", "thread"].forEach(function (word) {
+      put("notdrawn.names." + word, notes.some(function (n) { return n.indexOf(word) >= 0; }));
     });
     var light = holder.querySelector(".slack-light");
-    put("notdrawn.rest.drawn", text(light.querySelector(".slack-section-text")) + "|" + all(light, "button.slack-button").map(text).join("|") +
-      "|" + all(light, ".slack-context-item").map(text).join("|"));
+    put("notdrawn.rest.drawn", text(light.querySelector(".slack-body")));
     put("notdrawn.sender", text(light.querySelector(".slack-sender")));
   });
 
@@ -221,8 +163,7 @@
    ["an unknown option", { messages: [{ text: "x" }], theme: "dark" }, "theme"],
    ["an empty message", { messages: [{}] }, "text"],
    ["blocks that are no list", { messages: [{ blocks: { type: "section" } }] }, "blocks"],
-   ["a block with no type", { messages: [{ blocks: [{ text: "x" }] }] }, "type"],
-   ["a section with nothing in it", { messages: [{ blocks: [{ type: "section" }] }] }, "section"]
+   ["a block with no type", { messages: [{ blocks: [{ text: "x" }] }] }, "type"]
   ].forEach(function (c) {
     var said = "accepted";
     try { draw(c[1]); } catch (err) { said = String(err && err.message ? err.message : err); }

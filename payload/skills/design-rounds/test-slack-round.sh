@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for the Slack kind of design round (claude-config#3971, #4343): screens/slack.js and
+# Tests for the Slack kind of design round (claude-config#3971): screens/slack.js and
 # slack.css, the one drawing of a Slack message every project's round uses, the "slack" kind
 # make-switcher.py and make-settled.py know, and the sender read from the project's own CLAUDE.md.
 #
@@ -289,48 +289,28 @@ else
     is "a named time is shown" app.time "4:05 PM|4:05 PM"
     is "every message of the option is drawn" app.messages "2"
 
-    # Blocks, each type the two counts show in use.
-    is "blocks are drawn in place of the fallback text" blocks.fallback.drawn "false"
-    is "a header block" blocks.header "Nightly export failed"
-    is "is larger than a section's text" blocks.header.larger "true"
-    is "and heavy" blocks.header.weight "900"
-    is "a section's text is read as Slack's markup: bold" blocks.section.bold "3 files"
-    is "and links" blocks.section.link "the bucket"
-    is "a section's fields are all drawn" blocks.fields "4"
-    is "in two columns, filled across then down" blocks.fields.twocolumns "true"
-    is "a plain text field is not read as markup" blocks.fields.plain "Exit *2*/0"
-    is "a divider" blocks.divider "1"
-    is "rich text: bold" blocks.rich.bold "in order"
-    is "rich text: a link" blocks.rich.link "the runbook"
-    is "rich text: a bulleted list" blocks.rich.bullets "Free space on the volume|Run retry.sh"
-    is "rich text: a numbered list" blocks.rich.ordered "Confirm the count"
-    is "rich text: code inside a list line" blocks.rich.code "retry.sh"
-    is "rich text: a code block" blocks.rich.pre "df -h /data"
-    is "rich text: a quote" blocks.rich.quote "No space left on device"
-    is "a table, every row and column" blocks.table "3 rows, 3 columns"
-    is "its first row is the heading row" blocks.table.head "TH:700"
-    is "a column set to the right is drawn to the right" blocks.table.align "right"
-    is "a rich text cell is drawn as rich text" blocks.table.rich "partial"
-    is "every button of an actions block, in order" blocks.buttons "Retry the export|Pause the queue|Snooze|Open the run"
-    is "a primary button is Slack's green with white text" blocks.button.primary "rgb(0, 122, 90) rgb(255, 255, 255)"
-    is "a danger button's text is Slack's red" blocks.button.danger "rgb(224, 30, 90)"
-    is "a plain button is outlined on the pane's own background" blocks.button.plain "rgb(255, 255, 255) solid"
-    is "and on the dark theme's" blocks.button.dark "rgb(26, 29, 33)"
-    is "a button is the drawing's own, never the browser's default" blocks.button.native "none 4 700"
-    is "and submits nothing" blocks.button.inert "true"
-    is "a context line draws each of its pieces" blocks.context "Posted by the export watcher|Checked every 5 minutes"
-    is "smaller than a section's text" blocks.context.smaller "true"
-    is "with its markup read" blocks.context.bold "export watcher"
-    is "blocks are drawn in the order they were sent" blocks.order "header,section,section,divider,rich,table,actions,context"
-    is "a message whose blocks are all drawn carries no not drawn strip" blocks.notes "0"
+    # A message sent with blocks: none is drawn yet, and the message says so where they would be.
+    is "no block is drawn, and none of a block's words" blocks.drawn "0/false"
+    is "the message's text is drawn, read as Slack's markup" blocks.text "Nightly export failed"
+    is "a line in the message, on both themes, counts the blocks and names their types once each" blocks.line \
+      "4 blocks are not drawn yet: header, section, actions.|4 blocks are not drawn yet: header, section, actions."
+    is "the line sits under the text" blocks.line.under.text "true"
+    is "the line is the drawing's own on both themes, never either theme of Slack" blocks.line.own "true"
+    is "and is outlined with dashes, as nothing in Slack is" blocks.line.dashed "dashed"
+    is "the strip says Slack shows the blocks in place of the text drawn" blocks.notes \
+      "Message 1 is sent with blocks, which Slack shows in place of its text. Blocks are not drawn yet, so the text drawn is the one Slack shows in a notification."
+    is "a message beside it that has no blocks carries no such line" blocksonly.first "0/one"
+    is "a message of blocks with no text draws the line alone" blocksonly.line "1 block is not drawn yet: section."
+    is "and the strip says none of its words are drawn" blocksonly.notes \
+      "Message 2 is sent with blocks and no text. Blocks are not drawn yet, so none of its words are drawn."
 
-    # What is not drawn is said, once per option, and the rest is still drawn.
+    # What else is not drawn is said, once per option, and the rest is still drawn.
     is "what is not drawn is said in one strip, not one per theme" notdrawn.strips "1"
-    is "one line for each thing left out" notdrawn.count "10"
-    for word in image_block accessory static_select confirmation input_block attachments username icon_emoji thread image_in_a_context; do
-      is "the strip names: ${word//_/ }" "notdrawn.names.$word" "true"
+    is "one line for each thing left out" notdrawn.count "4"
+    for word in attachments username icon_emoji thread; do
+      is "the strip names: $word" "notdrawn.names.$word" "true"
     done
-    is "everything beside it is still drawn" notdrawn.rest.drawn "Pick one|Delete the export|kept"
+    is "the text beside it is still drawn" notdrawn.rest.drawn "kept"
     is "and the sender stays the app" notdrawn.sender "Slack app"
 
     # Mentions, emoji and bare links inside text.
@@ -353,7 +333,7 @@ else
     is "and is never cut off at the bottom" long.unclipped "true"
 
     # A builder's mistake is a sentence, never a blank pane.
-    for c in no_messages no_channel an_unknown_option an_empty_message blocks_that_are_no_list a_block_with_no_type a_section_with_nothing_in_it; do
+    for c in no_messages no_channel an_unknown_option an_empty_message blocks_that_are_no_list a_block_with_no_type; do
       is "the drawing refuses ${c//_/ }, naming it" "refused.$c" "refused"
     done
     is "the drawing puts one name on the page" globals "SlackMock"
@@ -374,7 +354,7 @@ setTimeout(function () {
     var picture = d && d.querySelector(".slack-light img.slack-avatar");
     return (f.hidden ? "hidden:" : "shown:") + parseInt(f.style.width, 10) + ":" + (d ? d.querySelectorAll(".slack-pane").length : -1) +
       ":" + (sender ? sender.textContent : "none") + ":" + (picture ? picture.getAttribute("src").slice(0, 14) : "none") +
-      ":" + (d ? d.querySelectorAll(".slack-light button.slack-button").length : -1);
+      ":" + (d ? d.querySelectorAll(".slack-light .slack-undrawn").length : -1);
   });
   frames[0].contentDocument.dispatchEvent(new KeyboardEvent("keydown", {key: "3", bubbles: true}));
   setTimeout(function () {
