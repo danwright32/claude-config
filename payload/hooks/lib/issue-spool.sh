@@ -557,7 +557,7 @@ PY
 }
 
 # REMOVE THE REVIEW'S SPENT BOOKKEEPING (#1019). The review hook writes, under its temp directory, a
-# findings file per project, a stamp per session (`<prefix><hash>.<session>.manifest`) and, when a
+# findings file and a stamp per session (`<prefix><hash>.<session>.txt` and `.manifest`) and, when a
 # clear could not rewrite the spool, a seen ledger beside the stamp. Nothing removed any of them. A
 # file of those three kinds untouched for the OWNERSHIP WINDOW is spent: every mark in a ledger is for
 # a record at least that old, which `unclaimed` already treats as anybody's to file, so `seen_here`
