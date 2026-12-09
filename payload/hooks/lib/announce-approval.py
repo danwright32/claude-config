@@ -361,7 +361,7 @@ his option's words and the date.
   is_record_path(path)                          whether a path is the record or under it.
   transcripts_dir()                             the folder a transcript must be under, or None.
 
-Command lines, each printing JSON and exiting 0 when it could answer. The first two only read, and
+Command lines, each printing JSON and exiting 0 when it could answer. The first three only read, and
 are a session's to run; the others write, and are the merge gate's and, the last, the hook's that
 notes his answer:
   announce-approval.py list                                          the record, as it reads

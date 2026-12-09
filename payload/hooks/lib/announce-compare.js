@@ -251,7 +251,7 @@ function listApprovals(repo, pr, withinMs) {
   const within = withinMs === undefined ? LIST_MS : withinMs;
   const r = require('child_process').spawnSync('python3', ['-B', require('path').join(__dirname, 'announce-approval.py'), 'list', '--repo', repo, '--pr', String(pr)], { encoding: 'utf8', timeout: within, maxBuffer: LIST_MAX_BYTES });
   const failed = function (why) {
-    return { entries: null, why: 'this Mac\'s record of the announcements Dan approved could not be listed (' + why + '); his approval, and the name of the file holding the wording he approved, are kept in ' + recordPath() };
+    return { entries: null, why: 'this Mac\'s record of the announcements Dan approved could not be listed (' + why + '); this Mac keeps his approvals, and the name of the file holding the wording he approved, in ' + recordPath() };
   };
   if (r.error && r.error.code === 'ETIMEDOUT') return failed('announce-approval.py list did not answer within ' + within + ' ms');
   if (r.error && r.error.code === 'ENOBUFS') return failed('its answer was larger than ' + LIST_MAX_BYTES.toLocaleString('en-US') + ' bytes, more than is read');
