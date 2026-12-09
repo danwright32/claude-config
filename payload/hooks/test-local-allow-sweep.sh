@@ -91,7 +91,7 @@ sweep(){ sweep_as startup "$@"; } # a new session, the one start at which rules 
 # saw it, so the first start records the rules as seen (FIRST is what it said) and OUT is what the
 # second says.
 offer(){ sweep "$@"; FIRST="$OUT"; sweep "$@"; }
-record_file(){ find "$W/hm/.claude/state/local-allow-sweep" -type f 2>/dev/null | head -n 1; }
+record_file(){ find "$W/hm/.claude/state/local-allow-sweep" -type f -print -quit 2>/dev/null; }
 # in_record <text>: how many lines of this world's record hold it.
 in_record(){ local r; r="$(record_file)"; if [ -n "$r" ]; then grep -c -F -- "$1" "$r"; else echo "no record"; fi; }
 drop_rule(){ # drop_rule <rule>: take one allow rule out of the fixture
@@ -113,7 +113,7 @@ remove(){ # remove <rules arg> [env...] -> OUT, RC
   RC=$?
 }
 has(){ case "$OUT" in *"$1"*) echo ok ;; *) echo "output lacks '$1': ${OUT:0:600}" ;; esac; }
-has_re(){ if printf '%s\n' "$OUT" | grep -q -E -- "$1"; then echo ok; else echo "output has no line matching '$1': ${OUT:0:600}"; fi; }
+has_re(){ printf '%s\n' "$OUT" > "$W/has-re.out"; if grep -q -E -- "$1" "$W/has-re.out"; then echo ok; else echo "output has no line matching '$1': ${OUT:0:600}"; fi; }
 lacks(){ case "$OUT" in *"$1"*) echo "output carries '$2'" ;; *) echo ok ;; esac; }
 same_file(){ cmp -s "$1" "$2" && echo ok || echo "the file changed"; }
 no_secret_under(){ # no_secret_under <dir>: no fake secret is in any file there
