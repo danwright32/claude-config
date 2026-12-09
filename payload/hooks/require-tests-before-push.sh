@@ -134,10 +134,19 @@ fail_open() {   # $1 = why  $2 = judged, when a judge was called
 # the next push of the branch starts after (claude-config#4555); the library decides which outcomes
 # those are. A line that could not be written costs only a second judging, so it is said and the
 # push still runs. A library beside this gate that is older than it has no such record to write.
+#
+# A judge's pass over code that was cut (code_cut, step 5) is the one pass left out of that record.
+# No reading was shown the code past the cut, so the judge passed what it saw; the push runs, as it
+# always has, but a recorded pass would stop every later push going back to that code. Its line in
+# the ledger says so.
 allow() {   # $1 = outcome  $2 = detail  $3 = judged
-  local passed_written=1
-  if declare -F pc_passed_record >/dev/null 2>&1; then pc_passed_record "$1" || passed_written=0; fi
-  if pc_record "$1" "${2:-}" "${3:-}"; then
+  local passed_written=1 detail="${2:-}"
+  if [ "$1" = pass ] && [ -n "${code_cut:-}" ]; then
+    detail="${detail:+$detail; }code past the first $c_budget of $c_len bytes was shown to no reading, so this pass is not recorded as passed for later pushes"
+  elif declare -F pc_passed_record >/dev/null 2>&1; then
+    pc_passed_record "$1" || passed_written=0
+  fi
+  if pc_record "$1" "$detail" "${3:-}"; then
     [ "$1" = pass ] && [ -n "${PC_NOTE_OFF:-}" ] && [ "${PC_NOTE_FAULT:-0}" -eq 1 ] \
       && hook_allow_notice "TEST GATE judged this push with no note on how to read its commit subjects ($PC_NOTE_OFF). The judge passed it, so the push is allowed."
     [ "$passed_written" -eq 1 ] \
@@ -343,11 +352,22 @@ stacked_note() {
 
 # When the range starts after a commit this gate passed on an earlier push of the branch
 # (claude-config#4555), a refusal says so: the changes it names are all in the commits after it.
+#
+# When it passed such a commit and judged the whole range anyway, because what comes after changes
+# or removes lines of a test, a refusal says that instead: the changes it names can be ones an
+# earlier push was let through with, and the person refused has to be able to tell why they are back.
 passed_note() {
-  [ -n "${PC_PASSED:-}" ] || return 0
-  echo "Note: the commits of this branch up to ${PC_PASSED:0:9} were passed on an earlier push of it,"
-  echo "so the gate judged only the commits after that one."
-  echo ""
+  if [ -n "${PC_PASSED:-}" ]; then
+    echo "Note: the commits of this branch up to ${PC_PASSED:0:9} were passed on an earlier push of it,"
+    echo "so the gate judged only the commits after that one."
+    echo ""
+  elif [ -n "${PC_PASSED_WHY:-}" ]; then
+    echo "Note: the gate judged every commit of this branch again, because"
+    echo "$PC_PASSED_WHY."
+    echo "A pass rests on the tests as they stood then, so the gate relies on it only while it"
+    echo "can see that no line of them was changed or removed since."
+    echo ""
+  fi
 }
 
 # ---------------------------------------------------------------------------
@@ -776,7 +796,10 @@ if [ "$c_len" -gt "$c_budget" ]; then
 fi
 # Said in a refusal for a missing test when part of the code was in front of no reading: for a
 # change in that part the refusal is not a finding, and the person refused has to be able to tell
-# which files that is (L11). It stays a refusal: code nobody read beside a test is not passed.
+# which files that is (L11). The verdict itself is the judge's, on the part it was shown: a judge
+# that finds that part untested refuses the push with this note, and one that passes it lets the
+# push through, code past the cut included, with no reading having seen that code. Such a pass is
+# kept out of the record of passed pushes (allow), so a later push is judged over this range again.
 code_cut_note() {
   [ -n "$code_cut" ] || return 0
   echo "Note: the code this push changes is $c_len bytes, more than a reading holds beside the"

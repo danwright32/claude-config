@@ -2479,12 +2479,14 @@ want_code 2 "#4555 a change no part of the tests covers is still refused"
 want_stderr "have no test covering them" "#4555 as missing a test"
 want_stderr "the stand in reading the new field" "#4555 naming the change that lacks one"
 case "$ERR" in *'shown to no reading'*) fail=$((fail+1)); echo "FAIL: #4555 code every reading was shown whole was called unseen" ;; *) pass=$((pass+1)) ;; esac
-# Code too large for any reading to hold whole (twice the fixture above, not measured): still
-# refused, never passed, and the refusal says which source file no reading was shown in full and
-# that a change in it was not judged beside a test.
+# Code too large for any reading to hold whole (twice the fixture above, not measured), with a
+# judge that calls the change untested: the refusal stands, and it says which source file no
+# reading was shown in full and that a change in it was not judged beside a test. This judge
+# answers untested whatever it is shown; what a judge that PASSES over cut code gets is the case
+# under the record of passed pushes below.
 W="$(mk_repo)"; seed_late_source "$W" 80 90
 STUB_CLAUDE_BOTH="$BOTH" STUB_CLAUDE_RULES="$RULES" STUB_CLAUDE_OUT="$BLOCK_ONE" run_hook "$W" "git push"
-want_code 2 "#4555 a change in code no reading can hold whole is refused, never passed"
+want_code 2 "#4555 a change in cut code that the judge calls untested is still refused"
 want_stderr "the stand in reading the new field" "#4555 the refusal still names the change"
 want_stderr "shown to no reading" "#4555 and says part of the code was shown to no reading"
 want_stderr "lib/stand-in.js" "#4555 naming the source file cut"
@@ -2653,6 +2655,83 @@ W="$(mk_repo)"; mk_tracking_branch "$W"
 STUB_CLAUDE_OUT="$PASS_4555" run_hook "$W" "git push"
 want_allowed_notice "#4555 a passed push whose record could not be written" "could not write its record of passed pushes"
 rmdir "$PASSED_REC" 2>/dev/null
+# A pass over code no reading was shown whole is allowed, as it was before there was a record: no
+# reading saw the code past the cut, so none could object to it. It is not written to the record,
+# so the next push of the branch judges that range again and never starts after code nobody read.
+feat_tracking_default() {   # $1 = repo  ->  branch feat, its upstream the default branch
+  (
+    cd "$1" || exit 1
+    def="$(git symbolic-ref --short HEAD)"
+    git checkout -qb feat
+    git branch -q --set-upstream-to="origin/$def"
+  ) >/dev/null 2>&1
+}
+JUDGE_LOG="$TMPROOT/judge-log-4555g"; mkdir -p "$JUDGE_LOG"
+rm -f "$PASSED_REC"
+W="$(mk_repo)"; feat_tracking_default "$W"; seed_late_source "$W" 80 90
+STUB_CLAUDE_OUT="$PASS_4555" run_hook "$W" "git push"
+want_code 0 "#4555 a push the judge passes over cut code is allowed, as before"
+rec="$(cat "$PASSED_REC" 2>/dev/null)"
+case "$rec" in *$'\tfeat\t'*) fail=$((fail+1)); echo "FAIL: #4555 a pass over code no reading was shown whole was written to the record of passed pushes" ;; *) pass=$((pass+1)) ;; esac
+case "$(ledger_last 14)" in *'not recorded as passed'*) pass=$((pass+1)) ;; *) fail=$((fail+1)); echo "FAIL: #4555 the ledger does not say a pass over cut code was left out of the record: [$(ledger_last 14)]" ;; esac
+add_other_change "$W"
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_OUT="$PASS_4555" run_hook "$W" "git push"
+call="$(first_call "$JUDGE_LOG")"
+case "$call" in *lib/stand-in.js*) pass=$((pass+1)) ;; *) fail=$((fail+1)); echo "FAIL: #4555 after a pass over cut code the next push did not judge that range again" ;; esac
+# A recorded pass rests on the tests as they stood. A later commit that changes or removes lines of
+# a test file is judged with the commits before it, as it was before there was a record: alone it
+# is a push with no source, which the gate lets through without a judge.
+JUDGE_LOG="$TMPROOT/judge-log-4555h"; mkdir -p "$JUDGE_LOG"
+rm -f "$PASSED_REC"
+W="$(mk_repo)"; mk_tracking_branch "$W"
+STUB_CLAUDE_OUT="$PASS_4555" run_hook "$W" "git push"
+(
+  cd "$W" || exit 1
+  printf 'test("add", () => {});\n' > tests/calc.test.js
+  git add tests/calc.test.js; git commit -qm "loosen the calc test"
+) >/dev/null 2>&1
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_OUT="$BLOCK_ONE" run_hook "$W" "git push"
+want_code 2 "#4555 a later commit that changes test lines is judged, and refused on the judge's word"
+call="$(first_call "$JUDGE_LOG")"
+case "$call" in *lib/calc.js*) pass=$((pass+1)) ;; *) fail=$((fail+1)); echo "FAIL: #4555 a commit changing test lines was not judged with the source commit before it" ;; esac
+want_stderr "changes or removes lines of a test" "#4555 the refusal says why the earlier pass was not relied on"
+want_stderr "tests/calc.test.js" "#4555 naming the test file"
+# The same for a later commit that deletes the test file: the source is left with no test at all.
+rm -f "$PASSED_REC"
+W="$(mk_repo)"; mk_tracking_branch "$W"
+STUB_CLAUDE_OUT="$PASS_4555" run_hook "$W" "git push"
+(
+  cd "$W" || exit 1
+  git rm -q tests/calc.test.js; git commit -qm "drop the calc test"
+) >/dev/null 2>&1
+STUB_CLAUDE_OUT="$PASS_4555" run_hook "$W" "git push"
+want_code 2 "#4555 a later commit that deletes the test file leaves the source refused as untested"
+want_stderr "adds or modifies no tests" "#4555 at the zero test floor"
+# And for a command that commits such a change before it pushes.
+JUDGE_LOG="$TMPROOT/judge-log-4555i"; mkdir -p "$JUDGE_LOG"
+rm -f "$PASSED_REC"
+W="$(mk_repo)"; mk_tracking_branch "$W"
+STUB_CLAUDE_OUT="$PASS_4555" run_hook "$W" "git push"
+printf 'test("add", () => {});\n' > "$W/tests/calc.test.js"
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_OUT="$BLOCK_ONE" run_hook "$W" "git add tests/calc.test.js && git commit -m 'loosen the calc test' && git push"
+want_code 2 "#4555 a command committing a change to test lines is judged with the commits before it"
+call="$(first_call "$JUDGE_LOG")"
+case "$call" in *lib/calc.js*) pass=$((pass+1)) ;; *) fail=$((fail+1)); echo "FAIL: #4555 a command committing a change to test lines was not judged with the source commit before it" ;; esac
+# The control: a later commit that only ADDS lines to that test file still starts after the pass.
+JUDGE_LOG="$TMPROOT/judge-log-4555j"; mkdir -p "$JUDGE_LOG"
+rm -f "$PASSED_REC"
+W="$(mk_repo)"; mk_tracking_branch "$W"
+STUB_CLAUDE_OUT="$PASS_4555" run_hook "$W" "git push"
+(
+  cd "$W" || exit 1
+  printf 'export function sub(a, b) { return a - b; }\n' > lib/other.js
+  printf 'test("sub", () => { expect(sub(3,2)).toBe(1); });\n' >> tests/calc.test.js
+  git add lib/other.js tests/calc.test.js; git commit -qm "add other"
+) >/dev/null 2>&1
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_OUT="$PASS_4555" run_hook "$W" "git push"
+call="$(first_call "$JUDGE_LOG")"
+case "$call" in *lib/other.js*) pass=$((pass+1)) ;; *) fail=$((fail+1)); echo "FAIL: #4555 a commit adding test lines was not judged at all" ;; esac
+case "$call" in *lib/calc.js*) fail=$((fail+1)); echo "FAIL: #4555 a commit that only adds test lines made the gate judge the passed commit again" ;; *) pass=$((pass+1)) ;; esac
 PASSED_KEEP=0
 
 echo

@@ -7504,9 +7504,14 @@ Code larger than that is cut as before, at half a reading when the tests are lar
 showing more of it would leave too little of each reading for tests to stay inside the cap of 40.
 A refusal of such a push names the source files cut partway or not shown at all (the first 12,
 then a count) and says that for a change in one of them it is not a finding that the test is
-missing, since no reading held that change beside a test. It is still a refusal. Reading the code
-in parts too, each beside every part of the tests, was not built: it multiplies the readings a
-large push needs past the cap.
+missing, since no reading held that change beside a test. The verdict stays the judge's, on the
+part it was shown, exactly as before #4555: a judge that calls that part untested refuses the
+push, and a judge that passes it lets the whole push through, the code past the cut included,
+though no reading saw that code. That gap is older than #4555 and is not closed by it. What #4555
+does is keep such a pass out of the record of passed pushes described below, with a ledger line
+saying it was not recorded as passed, so the next push of the branch judges that range again.
+Reading the code in parts too, each beside every part of the tests, would close the gap and was
+not built: it multiplies the readings a large push needs past the cap.
 
 The first call keeps to the same 110 (#2249). It used to be given its full 90 seconds however long
 reading the push had taken, and on a push carrying a 1.6 MB generated line the failure handling scan
@@ -7764,6 +7769,18 @@ this one starts, or a range of more than 500 commits. A record that could not be
 in one line on the push it follows, which is still allowed. Deleting the file costs only the
 judging it saved. A commit let through by an override is not recorded, so the next push of the
 branch judges it again.
+
+Two things keep a recorded pass from letting more through than the gate did before it. A pass
+over code that was cut (above) is not recorded at all. And a pass rests on the tests as they
+stood, so it is not relied on once anything after the passed commit changes or removes a line of
+a test file, or deletes one: a commit that only loosens a test is, alone, a push with no source,
+which the gate lets through without a judge, and with the earlier commits skipped nothing would
+read the source beside its weaker tests. Such a push is judged over the whole branch, as it was
+before the record existed, and a refusal says why and names the test file. This is read from the
+commits after the passed one and, for a command that commits before it pushes, from the changes
+in the working tree. Lines only added to a test file, and new test files, take nothing from what
+the pass rested on, so they leave the range where the record put it. When the gate cannot tell
+(git fails the reading) it judges the whole branch.
 
 Every push either gate reaches is recorded, overrides included (#1075), one line each in
 `~/.claude/state/push-gates/push-gates.tsv`: never synced, never swept, so it outlives temp

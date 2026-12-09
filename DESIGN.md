@@ -3384,6 +3384,14 @@ holds HEAD and tree for every push: it has no branch and no start of the judged 
 kept for ever where this record must expire. Like the stacked start, the
 move is only forward and every doubt judges again.
 
+A review of the first build found two ways the record let through what the gate refused or would
+have judged before, and both were closed by not relying on the record rather than by a new check.
+A judge's pass over code larger than a reading holds covers only the part it was shown, so it is
+not recorded (`allow` in the gate). And a later commit that changes or removes test lines undoes
+the reliance on every pass before it (`pc__passed_tests_changed`): judging that commit alone was
+weighed and set aside, because the gate has no verdict for a push with no source and would need
+one that reads old source beside new tests, which is the whole range judged again by another name.
+
 Since claude-config#3901 the two judge gates print a note under the commit subjects saying how to
 read them, and still list every subject they listed before. The fault was a judge naming a change from the subject of
 a commit the default branch already held under another id (a base branch main had squash merged),

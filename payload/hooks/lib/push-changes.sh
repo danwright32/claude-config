@@ -86,6 +86,9 @@ pc_files_since() {   # $1 = commit or tree
 #   PC_PASSED          the commit the range was moved to start after, because the gate passed it on
 #                      an earlier push of this branch (pc__passed_start, claude-config#4555); empty
 #                      when the range starts where it otherwise would
+#   PC_PASSED_WHY      when the gate passed a commit of the range earlier and the range was NOT
+#                      moved, because what comes after it changes or removes lines of a test, why;
+#                      a refusal says so, since the commits it passed are in what it judged again
 #   PC_PASSED_FROM     where the range started before that move, which a pass of this push is
 #                      recorded with, so the next push can rely on the whole of it
 #   PC_COMMIT_IN_CHAIN 1 when the command commits before it pushes
@@ -124,7 +127,7 @@ pc_resolve() {   # $1 = command  $2 = stacked, for a gate that judges a stacked 
   [ "$base_is_head" -eq 1 ] || PC_MB="$(ps_pending_base "$PC_BASE")"
   PC_STACKED=""; PC_STACKED_WHY=""
   if [ "${2:-}" = stacked ] && [ -n "$PC_MB" ]; then pc__stacked_start; fi
-  PC_PASSED=""; PC_PASSED_FROM="$PC_MB"
+  PC_PASSED=""; PC_PASSED_WHY=""; PC_PASSED_FROM="$PC_MB"
   if [ "${3:-}" = passed ] && [ -n "$PC_MB" ]; then pc__passed_start; fi
   PC_FROM="$PC_MB"; PC_MERGED=""; PC_MERGE_UNSPLIT=""
   [ -n "$PC_MB" ] && pc__set_apart_merged
@@ -300,7 +303,9 @@ pc_base_judged() {   # $1 = the base's head  $2 = where the base's own range sta
 # started at or before where this one starts, so every commit skipped was inside a range the gate
 # passed. Anything else judges again: no record, a file or a line that cannot be read, a line older
 # than PC_PASSED_DAYS, another branch, a detached HEAD, a range of more than PC_BASE_JUDGED_MAX
-# commits, or git failing any of the readings.
+# commits, git failing any of the readings, or anything after the passed commit changing or
+# removing lines of a test file (pc__passed_tests_changed). And a gate records no pass it knows to
+# be partial: the test gate leaves out one made over code no reading was shown whole.
 PC_PASSED_NAME="passed-pushes.tsv"
 # Days a line is believed. A setting, not measured: longer than a branch is usually under review,
 # short enough that the file stays small and a pass is not relied on for ever.
@@ -349,12 +354,54 @@ pc__passed_start() {
     sha="${line%% *}"
     for s in ${line#* }; do
       if git merge-base --is-ancestor "$s" "$PC_MB" 2>/dev/null; then
+        # The pass rested on the tests as they stood at that commit, so it is not relied on once
+        # anything after it changes or removes lines of a test file: the range stays whole.
+        if pc__passed_tests_changed "$sha"; then
+          PC_PASSED_WHY="it passed this branch up to ${sha:0:9} on an earlier push, and $PC__PASSED_TEST_WHY"
+          return 0
+        fi
         PC_PASSED="$sha"; PC_MB="$sha"; return 0
       fi
     done
   done <<PASSED_HITS
 $hits
 PASSED_HITS
+  return 0
+}
+
+# Does anything after commit $1 change or remove lines of a test file? Read from what the commits
+# after it do and, for a command that commits before it pushes, from every change to a tracked
+# file in the working tree, which is at least what that commit takes. A commit that only loosens
+# or deletes a test is, alone, a push with no source, which the test gate lets through without a
+# judge, so with a pass recorded before it nothing would ever read the source beside its weaker
+# tests. Lines only ADDED to a test file, and new test files, do not count: they take nothing
+# from what the pass rested on. Renames are read as a removal and an addition, and a file git
+# counts no lines for (a binary one) counts as changed.
+#
+# Returns 0 for yes, and also when it cannot tell (the gate's test file classifier is not loaded,
+# or git fails a reading), which judges again. PC__PASSED_TEST_WHY then says which, in words that
+# finish a sentence of a refusal, naming the first such file.
+pc__passed_tests_changed() {   # $1 = the passed commit
+  local added removed path hit=""
+  PC__PASSED_TEST_WHY=""
+  declare -F is_test >/dev/null 2>&1 \
+    || { PC__PASSED_TEST_WHY="it could not tell whether what comes after changes a test (its list of test files is not loaded)"; return 0; }
+  # The loop below reads git through a pipe, where a failed reading and an empty one look alike,
+  # so each reading is first run for its exit status alone.
+  git diff --no-renames --numstat "$1" HEAD >/dev/null 2>&1 \
+    || { PC__PASSED_TEST_WHY="it could not tell whether what comes after changes a test (git could not read those commits)"; return 0; }
+  if [ "${PC_COMMIT_IN_CHAIN:-0}" = 1 ]; then
+    git diff --no-renames --numstat HEAD >/dev/null 2>&1 \
+      || { PC__PASSED_TEST_WHY="it could not tell whether the commit this command makes changes a test (git could not read the working tree)"; return 0; }
+  fi
+  while IFS=$'\t' read -r -d '' added removed path; do
+    [ "$removed" = 0 ] && continue
+    [ -n "$hit" ] && continue
+    is_test "$path" && hit="$path"
+  done < <(git diff --no-renames --numstat -z "$1" HEAD 2>/dev/null
+           [ "${PC_COMMIT_IN_CHAIN:-0}" = 1 ] && git diff --no-renames --numstat -z HEAD 2>/dev/null)
+  [ -n "$hit" ] || return 1
+  PC__PASSED_TEST_WHY="what comes after changes or removes lines of a test ($hit)"
   return 0
 }
 
