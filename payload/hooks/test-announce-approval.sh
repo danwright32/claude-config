@@ -675,7 +675,7 @@ r="$(listed_pairs "$(ANNOUNCE_APPROVALS_DIR="$STORE_USED" python3 -B "$LIB" list
 check "a pull request the record names nowhere lists no lines, not the whole record" "$([[ "$r" == "|"* ]] && echo ok || echo "$r")"
 r="$(listed_pairs "$(ANNOUNCE_APPROVALS_DIR="$STORE_USED" python3 -B "$LIB" list)")"
 check "the listing asked for no scope is still the whole record" "$([[ "$r" == "None#None acme/widget#7 acme/widget#8 acme/widget#8 other/thing#7|"*"|None#None" ]] && echo ok || echo "$r")"
-for half in "--repo acme/widget" "--pr 7" "--repo acme/widget --pr seven" "--repo widget --pr 7" "--repo acme/widget --pr 7 --claim" "--repo acme/widget --pr"; do
+for half in "--repo acme/widget" "--pr 7" "--repo acme/widget --pr seven" "--repo acme/widget --pr ²" "--repo widget --pr 7" "--repo acme/widget --pr 7 --claim" "--repo acme/widget --pr"; do
   # shellcheck disable=SC2086
   out="$(ANNOUNCE_APPROVALS_DIR="$STORE_USED" python3 -B "$LIB" list $half 2>&1)"; rc=$?
   check "a listing scoped by half a pull request, or by one it cannot read, is refused with exit 2, never the whole record ($half)" "$([ "$rc" = 2 ] && [[ "$out" == *"Usage"* ]] && [[ "$out" != *'"entries"'* ]] && echo ok || echo "rc=$rc $out")"

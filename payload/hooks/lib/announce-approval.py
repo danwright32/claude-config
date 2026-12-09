@@ -667,7 +667,7 @@ def _scope_of(args):
     if len(args) != 4 or sorted(args[0::2]) != ["--pr", "--repo"]:
         return None
     repo, pr = repo_key(_flag(args, "--repo")), _flag(args, "--pr")
-    if repo is None or not (pr or "").isdigit() or int(pr) <= 0:
+    if repo is None or not ((pr or "").isascii() and (pr or "").isdigit()) or int(pr) <= 0:
         return None
     return repo, int(pr)
 
