@@ -359,7 +359,8 @@ REAL_CLAUDE="$(command -v claude 2>/dev/null || true)"
 [ -n "$REAL_CLAUDE" ] || { [ -x "$HOME/.local/bin/claude" ] && REAL_CLAUDE="$HOME/.local/bin/claude"; }
 if [ -n "$REAL_CLAUDE" ] && "$REAL_CLAUDE" plugin validate --help >/dev/null 2>&1; then
   cfg_r="$(make_config mac-r)"; shared_r="$(make_shared shared-r)"; seed_r="$WORK/shared-r-seed"
-  sed -i '' 's/"name": "acme-plugins"/"name": "acme plugins"/' "$seed_r/.claude-plugin/marketplace.json"
+  sed -i.bak 's/"name": "acme-plugins"/"name": "acme plugins"/' "$seed_r/.claude-plugin/marketplace.json" \
+    && rm "$seed_r/.claude-plugin/marketplace.json.bak"   # GNU and BSD sed both take -i.bak
   git -C "$seed_r" commit -q -am "a name validate refuses" && reseed shared-r
   headr="$(shared_head "$shared_r")"
   out="$(CLAUDE_CONFIG_DIR="$WORK/claude-config-dir" CLAUDE_BIN="$REAL_CLAUDE" publish "$cfg_r" "$WORK/state-r" "$shared_r")"; rc=$?

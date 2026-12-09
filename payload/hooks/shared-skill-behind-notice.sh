@@ -40,7 +40,13 @@ now="${CLAUDE_SHARED_SKILL_NOW:-}"
 case "$now" in ''|*[!0-9]*) now="$(date +%s)" ;; esac
 
 field(){ awk -F'\t' -v k="$1" '$1 == k { sub(/^[^\t]*\t/, ""); print; exit }' "$STATUS" 2>/dev/null; }
-et(){ case "${1:-}" in ''|*[!0-9]*) printf 'an unknown time' ;; *) TZ=America/New_York date -r "$1" '+%-I:%M %p ET on %b %-d' 2>/dev/null || printf 'an unknown time' ;; esac; }
+# GNU date (Linux) takes the time as -d @N and reads -r as a file; BSD date (macOS) has no -d.
+et(){
+  case "${1:-}" in ''|*[!0-9]*) printf 'an unknown time'; return ;; esac
+  TZ=America/New_York date -d "@$1" '+%-I:%M %p ET on %b %-d' 2>/dev/null \
+    || TZ=America/New_York date -r "$1" '+%-I:%M %p ET on %b %-d' 2>/dev/null \
+    || printf 'an unknown time'
+}
 RETRY="To try now, run: python3 $REPO/tools/shared-skill/publish.py publish"
 
 outcome="$(field outcome)"

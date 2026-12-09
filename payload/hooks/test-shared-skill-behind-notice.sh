@@ -84,7 +84,8 @@ if [ "$RC" -eq 0 ] && [[ "$OUT" == *"remote  said no"* ]] && [[ "$OUT" != *"a la
 else
   check "failed: the reason said is the first line that holds it, and only that one" "exit $RC, stdout [${OUT:0:400}]"
 fi
-says "failed: and since when, in ET" "ET on"
+# behind_since 1700000000 is 5:13 PM ET on Nov 14 (2023), with GNU date on Linux and BSD date on macOS alike.
+says "failed: and since when, in ET" "5:13 PM ET on Nov 14"
 
 record "$WORK/current" "outcome${T}ok" "ref${T}main" "inputs${T}skill.md" "source_blobs${T}skill.md=$blob1" "attempted_at${T}1700000000"
 run_hook "$WORK/current" 1700090000
