@@ -72,10 +72,12 @@ import {
   groupQuestions,
   heldGuardsSaid,
   type HeldIssueState,
+  markedOf,
   sameText as oneSpaced,
   orderQuestions,
   priorityRank,
   questionsIn,
+  RECOMMENDED,
   refusedWhy,
   SKIP_QUESTION,
   unansweredText,
@@ -1110,7 +1112,8 @@ const openQuestions = async ($: EngineInterface, dir: string, repos: string[], g
     // without them are the question, as an answer is recorded and checked off by.
     for (const item of section.open) {
       const { words, choices } = itemChoices(item)
-      found.push({ repo: g.repo, issue: g.issue, text: oneSpaced(words), options: answerChoices(words, choices), at: 0, inSection: [g.issue] })
+      const marked = markedOf(choices)
+      found.push({ repo: g.repo, issue: g.issue, text: oneSpaced(words), options: answerChoices(words, choices), at: 0, inSection: [g.issue], ...(marked ? { marked } : {}) })
     }
   }
   const open: IssueQuestion[] = []
@@ -1201,7 +1204,9 @@ const askIssues = async ($: EngineInterface, dir: string, repos: string[], round
   // way they went.
   const leftSaid: string[] = []
   const leave = (q: OpenQuestion, why: string, issues = q.issues, skippedAt?: number) => {
-    left.push(...issues.map(issue => ({ repo: q.repo, issue, text: q.text, options: q.options, why, ...(skippedAt !== undefined ? { skippedAt } : {}), ...(q.advice ? { advice: q.advice } : {}) })))
+    // An old note's own "(Recommended)" label goes back with it, so the morning still sees it.
+    const options = q.advice || !q.marked ? q.options : q.options.map(o => (o === q.marked ? `${o}${RECOMMENDED}` : o))
+    left.push(...issues.map(issue => ({ repo: q.repo, issue, text: q.text, options, why, ...(skippedAt !== undefined ? { skippedAt } : {}), ...(q.advice ? { advice: q.advice } : {}) })))
     leftSaid.push(`${issues.map(issue => `${q.repo}#${issue}`).join(' and ')}, "${q.text}" (${why})`)
   }
   // One with no answers, no question or a broken recommendation is never put to Dan (#4734); it is

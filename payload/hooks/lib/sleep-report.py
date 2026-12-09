@@ -71,9 +71,10 @@ report knows, and the fields each reads (every other field is kept, and shown no
   redone     tool, redoes, text             a call refused with no verdict was sent again unchanged
                                             and ran: redoes lists the toolUseIds it made good (#3158)
   question   repo, issue, text, options,    something only Dan can answer, asked before bed in a
-             recommended, reason,           dialog, so text ends in a question mark, options are
-             preference?                    at least two answers that each say what picking it
-                                            does (#1771), and recommended names the best of them
+             recommended, reason,           dialog, so a question mark ends text or one of its
+             preference?                    sentences, options are at least two answers that
+                                            each say what picking it does (#1771), and
+                                            recommended names the best of them
                                             with reason as one line of why, or preference is true
                                             when the choice is only his (#4734); all required
                                             unless the note says why the before bed round left
@@ -312,15 +313,17 @@ def read_notes(path):
 
 
 # ---- what a bedtime question needs (#4734) ----
-# Dan, 2026-12-08: a question asked before bed is a question he can answer, ending in a question
-# mark, with at least two answers that each say what picking it does, and the answer the session
-# thinks best named as recommended with one line of why; or, where the choice is only his
-# preference, preference true in its place. The before bed picker refuses to ask one that is not
-# (questionFaults in mods/scope-modes/hooks/bedtime.ts); the two are held to one set of cases,
-# BEDTIME_QUESTION_FIXTURES in mods/scope-modes/tests/night-question-fixtures.ts, run by
+# A question asked before bed must be one Dan can answer there: a question mark ends it or one of
+# its sentences, at least two answers each say what picking it does, and the answer the session
+# thinks best is named as recommended with one line of why; or, where the choice is only his
+# preference, preference is true in its place. The before bed picker refuses to ask a noted one
+# that is not (questionFaults in mods/scope-modes/hooks/bedtime.ts); the two are held to one set of
+# cases, BEDTIME_QUESTION_FIXTURES in mods/scope-modes/tests/night-question-fixtures.ts, run by
 # test-sleep-report.sh and the mod's own suite, so change both or neither.
 
-QUESTION_END = re.compile("\\?[\"'\u201d\u2019)\\]]*$")
+# A question mark ending a sentence: past any quote, bracket, bold or code mark closing around it,
+# then a space or the end. One inside a web address ends nothing.
+QUESTION_END = re.compile("\\?[\"'\u201d\u2019)\\]*`]*(?:\\s|$)")
 
 
 def plain_answer(o):
@@ -372,7 +375,7 @@ def bedtime_question_faults(note):
 def fault_said(fault, note):
     """A fault as the writing session reads it, naming the field to fix."""
     if fault == "not-a-question":
-        return "its text must be the question itself, ending in a question mark and asking Dan to choose (information that asks nothing is kind finding)"
+        return "its text must ask Dan to choose, with a question mark ending it or one of its sentences (information that asks nothing is kind finding)"
     if fault == "too-few-answers":
         return "options must hold at least two answers Dan can pick, got %s" % json.dumps(note.get("options"))
     if fault == "answer-says-nothing":

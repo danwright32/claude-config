@@ -353,9 +353,9 @@ out="$(note '{"kind":"question","repo":"o/r","issue":12,"text":"Which copy?","op
 check_eq "#1771 one answer, a blank and the same answer again is refused" 1 "$rc"
 out="$(note '{"kind":"question","repo":"o/r","issue":12,"text":"Which copy?","options":"Short or Long"}' 2>&1)"; rc=$?
 check_eq "#1771 options that are not a list are refused" 1 "$rc"
-# #4734, Dan 2026-12-08: a bedtime question is a question he can answer, with answers that each say
-# what picking it does, and the one the session thinks best marked with why. Each refusal names
-# every field to fix, so the session can write it again in one go.
+# #4734: a bedtime question is a question Dan can answer, with answers that each say what picking it
+# does, and the one the session thinks best marked with why. Each refusal names every field to fix,
+# so the session can write it again in one go.
 GOOD4734='"options":["Keep the short copy","Use the long copy"],"recommended":"Keep the short copy","reason":"It fits on one line."'
 out="$(note '{"kind":"question","repo":"o/r","issue":12,"text":"Which copy?","options":["Keep the short copy","Use the long copy"]}' 2>&1)"; rc=$?
 check_eq "#4734 a question with answers and no recommendation is refused" 1 "$rc"
@@ -363,7 +363,7 @@ has "#4734 naming the recommended answer and its reason as what it needs" "recom
 has "#4734 and the preference it may give in place of one" "preference as true" "$out"
 out="$(note '{"kind":"question","repo":"o/r","issue":12,"text":"The copy is ready for your sign off.",'"$GOOD4734"'}' 2>&1)"; rc=$?
 check_eq "#4734 a status line noted as a question is refused" 1 "$rc"
-has "#4734 saying it must be a question ending in a question mark" "ending in a question mark" "$out"
+has "#4734 saying a question mark must end it or one of its sentences" "with a question mark ending it or one of its sentences" "$out"
 has "#4734 and where information for Dan goes instead" "kind finding" "$out"
 out="$(note '{"kind":"question","repo":"o/r","issue":12,"text":"How many agents may run?","options":["5","4"],"recommended":"4","reason":"It is the rule."}' 2>&1)"; rc=$?
 check_eq "#4734 bare answers that say nothing of what happens are refused" 1 "$rc"
@@ -389,6 +389,8 @@ check_eq "#4734 the note keeps its recommended answer and reason for the picker"
   "$(notes_of g5 | tail -1 | python3 -c 'import json,sys; j=json.load(sys.stdin); print("%s|%s" % (j["recommended"], j["reason"]))')"
 note '{"kind":"question","repo":"o/r","issue":12,"text":"Which color should the band be?","options":["A deep blue band","A dark gray band"],"preference":true}' >/dev/null 2>&1; rc=$?
 check_eq "#4734 a choice that is only Dan's preference, saying so in place of a recommendation, is written" 0 "$rc"
+note '{"kind":"question","repo":"o/r","issue":12,"text":"Key by folder, by branch, or by both? A branch can move between folders.",'"$GOOD4734"'}' >/dev/null 2>&1; rc=$?
+check_eq "#4734 a question with its context after the question mark is written" 0 "$rc"
 before="$(notes_of g5 | wc -l | tr -d ' ')"
 out="$(HOME="$WORK/hm" sleep_note '{"kind":"finding","text":"late"}' "$CUR" "$((SINCE + 86400000))" 1759800000 2>&1)"; rc=$?
 check_eq "a note when the Mac is not asleep is refused" 1 "$rc"

@@ -15,6 +15,7 @@ import {
   NO_GOAL,
   groupQuestions,
   heldGuardsSaid,
+  markedOf,
   OLD_SHAPE_LINE,
   orderQuestions,
   answerPicked,
@@ -201,9 +202,6 @@ describe('the dialog', () => {
   })
 })
 
-// #4734, Dan 2026-12-08: "when I enter sleep mode and it asks me questions it should recommend the
-// answer you think is best", and "sometimes sleep mode questions don't provide potential answers or
-// they're not even really a question".
 describe('a bedtime question carries its recommended answer, and one that is no question is not asked (#4734)', () => {
   const advised: OpenQuestion = {
     repo: 'o/r',
@@ -243,32 +241,48 @@ describe('a bedtime question carries its recommended answer, and one that is no 
   })
 
   test('a question noted before recommendations is still asked, with a line saying it carries none', () => {
-    const old: OpenQuestion = { repo: 'o/r', text: 'How many agents may a session run at once?', issues: [3], options: ['5', '4'], at: 1 }
+    const old: OpenQuestion = { repo: 'o/r', text: 'How many builds may run at the same time?', issues: [3], options: ['5', '4'], at: 1 }
     expect(refusedWhy(old)).toBeNull()
     expect(askOptions(old)).toEqual(['5', '4', SKIP_QUESTION, GO_TO_SLEEP])
-    expect(askText(old)).toBe(`o/r#3: How many agents may a session run at once?\n${OLD_SHAPE_LINE}`)
+    expect(askText(old)).toBe(`o/r#3: How many builds may run at the same time?\n${OLD_SHAPE_LINE}`)
     expect(OLD_SHAPE_LINE).toBe('No recommendation: it was written before bedtime questions carried one.')
-    // An answer an older picker labeled is shown as the answer alone, since nothing says why it was recommended.
-    expect(askOptions({ ...old, options: answerChoices(old.text, ['Five at once (Recommended)', 'Four at once']) })).toEqual(['Five at once', 'Four at once', SKIP_QUESTION, GO_TO_SLEEP])
   })
 
-  test('a question with no answers is not asked, saying what is missing', () => {
+  test('an answer an older note or an Open questions line already marks (Recommended) stays recommended, saying no reason was given', () => {
+    const marked: OpenQuestion = { repo: 'o/r', text: 'How many builds may run at the same time?', issues: [3], options: ['Four at once', 'Five at once'], at: 1, marked: 'Five at once' }
+    expect(refusedWhy(marked)).toBeNull()
+    expect(askOptions(marked)).toEqual(['Five at once (Recommended)', 'Four at once', SKIP_QUESTION, GO_TO_SLEEP])
+    expect(askText(marked)).toBe('o/r#3: How many builds may run at the same time?\nRecommended: Five at once. No reason was written with it.')
+    expect(answerPicked(marked, 'Five at once (Recommended)')).toBe('Five at once')
+    expect(markedOf(['Four at once', 'Five at once (Recommended)'])).toBe('Five at once')
+    expect(markedOf(['Four at once', 'Five at once (recommended: it is faster)'])).toBeNull()
+  })
+
+  test('a noted question with no answers is not asked, saying what it lacks', () => {
     const none: OpenQuestion = { repo: 'o/r', text: 'Which mechanism measures it?', issues: [7], options: [], at: 1 }
-    expect(refusedWhy(none)).toBe('not asked, since it has fewer than two answers to pick from; it needs noting again with sleep_note before it can be asked')
-    expect(refusedWhy({ ...none, inSection: [7] })).toBe("not asked, since it has fewer than two answers to pick from; its line in the issue's Open questions needs fixing before it can be asked")
+    expect(refusedWhy(none)).toBe('not asked before bed, since it has fewer than two answers to pick from')
   })
 
-  test('a status line noted as a question is not asked, however old', () => {
+  test("an issue's Open questions line is asked as it is, never refused, so its issue is never kept out of the night for it", () => {
+    const line: OpenQuestion = { repo: 'o/r', text: 'Should the proof be the path, or the record? The record is stronger.', issues: [7], options: [], at: 0, inSection: [7] }
+    expect(refusedWhy(line)).toBeNull()
+    expect(refusedWhy({ ...line, text: 'The proof is the record.' })).toBeNull()
+    expect(askOptions(line)).toEqual([SKIP_QUESTION, GO_TO_SLEEP])
+    expect(askText(line)).toBe(`o/r#7: Should the proof be the path, or the record? The record is stronger.\n${OLD_SHAPE_LINE}`)
+  })
+
+  test('a status line noted as a question is not asked, however old; a question with context after it is', () => {
     const status: OpenQuestion = { repo: 'o/r', text: 'Pull request 101 is ready for your sign off: reviewed twice, green.', issues: [101], options: ['Sign off as built and merge it', 'Leave it open for now'], at: 1 }
-    expect(refusedWhy(status)).toBe('not asked, since it is not worded as a question ending in a question mark; it needs noting again with sleep_note before it can be asked')
-    expect(refusedWhy({ ...status, advice: advised.advice })).toMatch(/^not asked, since it is not worded as a question ending in a question mark and recommends an answer that is not one of its answers;/)
+    expect(refusedWhy(status)).toBe('not asked before bed, since no sentence of it ends in a question mark')
+    expect(refusedWhy({ ...status, advice: advised.advice })).toBe('not asked before bed, since no sentence of it ends in a question mark and it recommends an answer that is not one of its answers')
+    expect(refusedWhy({ ...status, text: 'Merge pull request 101 tonight? It was reviewed twice.' })).toBeNull()
   })
 
   test('a question carrying a recommendation that is missing or broken is not asked, naming each fault', () => {
     expect(refusedWhy(advised)).toBeNull()
-    expect(refusedWhy({ ...advised, advice: { recommended: null, reason: null, preference: false } })).toBe('not asked, since it names no recommended answer; it needs noting again with sleep_note before it can be asked')
-    expect(refusedWhy({ ...advised, advice: { recommended: 'Keep it, so old reports still open', reason: null, preference: false } })).toBe('not asked, since it gives no reason for its recommended answer; it needs noting again with sleep_note before it can be asked')
-    expect(refusedWhy({ ...advised, options: ['Yes', 'No'], advice: { recommended: 'Yes', reason: 'It is green.', preference: false } })).toBe('not asked, since it has an answer that does not say what picking it does; it needs noting again with sleep_note before it can be asked')
+    expect(refusedWhy({ ...advised, advice: { recommended: null, reason: null, preference: false } })).toBe('not asked before bed, since it names no recommended answer')
+    expect(refusedWhy({ ...advised, advice: { recommended: 'Keep it, so old reports still open', reason: null, preference: false } })).toBe('not asked before bed, since it gives no reason for its recommended answer')
+    expect(refusedWhy({ ...advised, options: ['Yes', 'No'], advice: { recommended: 'Yes', reason: 'It is green.', preference: false } })).toBe('not asked before bed, since it has an answer that does not say what picking it does')
   })
 
   test('questionsIn reads a note recommendation as it was written, and an older note as having none', () => {
@@ -279,6 +293,8 @@ describe('a bedtime question carries its recommended answer, and one that is no 
         line({ kind: 'question', repo: 'o/r', issue: 14, text: 'Which copy?', options: ['The short copy', 'The long copy'] }),
         // The before bed round's own record of one it left keeps the fields as they were, broken or not.
         line({ kind: 'question', repo: 'o/r', issue: 15, text: 'Which copy?', options: ['The short copy', 'The long copy'], recommended: 7, why: 'you skipped it' }),
+        // An older note whose writer labeled the answer it recommended keeps that answer marked.
+        line({ kind: 'question', repo: 'o/r', issue: 16, text: 'Which copy?', options: ['The short copy (Recommended)', 'The long copy'] }),
       ].join('\n'),
     )
     expect(r.questions.map(q => q.advice)).toEqual([
@@ -286,7 +302,10 @@ describe('a bedtime question carries its recommended answer, and one that is no 
       { recommended: null, reason: null, preference: true },
       undefined,
       { recommended: null, reason: null, preference: false },
+      undefined,
     ])
+    expect(r.questions.map(q => q.marked)).toEqual([undefined, undefined, undefined, undefined, 'The short copy'])
+    expect(r.questions[4]?.options).toEqual(['The short copy', 'The long copy'])
   })
 
   test('one question noted twice keeps the recommendation and the answers it came with', () => {

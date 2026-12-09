@@ -1087,13 +1087,19 @@ export const restructureQuestion = (h: Held): { question: string; options: { lab
 }
 
 /** Asleep (decision 7): one note per issue shown, which bedtime posts into its Open questions; for growth alone, one for the morning report. */
-export const sleepNotes = (h: Held): { kind: 'question'; repo: string; issue?: number; text: string; options: string[] }[] => {
+// sleep_note refuses a question about an issue that names no recommended answer with a reason
+// (#4734). The session asked only because it judged this work adds to the file's problem.
+const RECOMMENDED: Answer = 'Restructure first'
+const REASON = 'The session asked because it judged this work would add to the structural problem the file already has.'
+
+export const sleepNotes = (h: Held): { kind: 'question'; repo: string; issue?: number; text: string; options: string[]; recommended: string; reason: string }[] => {
   const q = restructureQuestion(h)
   const options = q.options.map(o => o.label)
+  const advice = { recommended: RECOMMENDED, reason: REASON }
   // A folder held once (#2920) is one question about every issue any of its files showed.
   const shown = [...new Set(heldFiles(h).flatMap(f => f.shown.map(m => m.n)))]
-  if (!shown.length) return [{ kind: 'question', repo: h.repo, text: q.question, options }]
-  return shown.map(n => ({ kind: 'question', repo: h.repo, issue: n, text: q.question, options }))
+  if (!shown.length) return [{ kind: 'question', repo: h.repo, text: q.question, options, ...advice }]
+  return shown.map(n => ({ kind: 'question', repo: h.repo, issue: n, text: q.question, options, ...advice }))
 }
 
 const sameSet = (a: readonly number[], b: readonly number[]) => a.length === b.length && a.every(x => b.includes(x))

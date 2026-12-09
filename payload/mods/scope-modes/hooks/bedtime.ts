@@ -59,16 +59,23 @@ export const answerChoices = (text: string, given: readonly string[]): string[] 
 }
 
 // ---- What a bedtime question needs (#4734) ----
-// Dan, 2026-12-08: a question asked before bed carries the answer the session thinks best, listed
-// first, labeled (Recommended), with one line of why; and it must be a real question with answers.
-// sleep_note's writer refuses a note without these (bedtime_question_faults in sleep-report.py),
-// and this picker refuses to ask one: the two are held to one set of cases,
-// BEDTIME_QUESTION_FIXTURES in tests/night-question-fixtures.ts, so change both or neither.
+// A question asked before bed carries the answer the session thinks best, listed first, labeled
+// (Recommended), with one line of why, and it must be a real question with answers, so Dan can
+// answer it without working it out. sleep_note's writer refuses a note without these
+// (bedtime_question_faults in sleep-report.py), and this picker refuses to ask a noted one: the two
+// are held to one set of cases, BEDTIME_QUESTION_FIXTURES in tests/night-question-fixtures.ts, so
+// change both or neither. An issue's Open questions line is never refused: it is asked as it is.
 
 /** The label the dialog gives the recommended answer. */
 export const RECOMMENDED = ' (Recommended)'
+const LABELED = /\s*\(recommended\)$/i
 /** An answer's own words: spacing collapsed and any (Recommended) label a writer gave it taken off. */
-export const plainAnswer = (o: string) => sameText(o).replace(/\s*\(recommended\)$/i, '')
+export const plainAnswer = (o: string) => sameText(o).replace(LABELED, '')
+/** The answer an older note or an Open questions line labeled (Recommended) itself, or null. */
+export const markedOf = (given: readonly unknown[]): string | null => {
+  const marked = given.find((o): o is string => typeof o === 'string' && LABELED.test(sameText(o)))
+  return marked !== undefined && plainAnswer(marked) ? plainAnswer(marked) : null
+}
 
 /**
  * What a question says of its recommendation. Present only on a note written with any of its
@@ -90,8 +97,9 @@ export type QuestionFault =
   | 'no-reason'
   | 'reason-not-one-line'
 
-// A question ends in its question mark, past any quote or bracket that closes around it.
-const QUESTION_END = /\?["'”’)\]]*$/
+// A question mark ending a sentence: past any quote, bracket, bold or code mark closing around it,
+// then a space or the end. One inside a web address ends nothing.
+const QUESTION_END = /\?["'”’)\]*`]*(?:\s|$)/
 
 /** Every fault a question has, by the fields a note writes, in the order the shared cases list them. */
 export const questionFaults = (n: { text?: unknown; options?: unknown; recommended?: unknown; reason?: unknown; preference?: unknown }): QuestionFault[] => {
@@ -116,33 +124,34 @@ export const questionFaults = (n: { text?: unknown; options?: unknown; recommend
 
 // Each fault as Dan reads it in the morning, when the question was not asked.
 const FAULT_SAID: Record<QuestionFault, string> = {
-  'not-a-question': 'is not worded as a question ending in a question mark',
-  'too-few-answers': 'has fewer than two answers to pick from',
-  'answer-says-nothing': 'has an answer that does not say what picking it does',
-  'recommendation-and-preference': 'both recommends an answer and calls the choice your preference',
-  'no-recommendation': 'names no recommended answer',
-  'recommended-not-an-answer': 'recommends an answer that is not one of its answers',
-  'no-reason': 'gives no reason for its recommended answer',
-  'reason-not-one-line': 'gives its reason on more than one line',
+  'not-a-question': 'no sentence of it ends in a question mark',
+  'too-few-answers': 'it has fewer than two answers to pick from',
+  'answer-says-nothing': 'it has an answer that does not say what picking it does',
+  'recommendation-and-preference': 'it both recommends an answer and calls the choice your preference',
+  'no-recommendation': 'it names no recommended answer',
+  'recommended-not-an-answer': 'it recommends an answer that is not one of its answers',
+  'no-reason': 'it gives no reason for its recommended answer',
+  'reason-not-one-line': 'it gives its reason on more than one line',
 }
 
 const faultsOf = (q: OpenQuestion): QuestionFault[] => {
+  // An issue's Open questions line is asked as it is: refusing it would keep its issue out of the
+  // night until somebody rewrote the line.
+  if (q.inSection?.length) return []
   const all = questionFaults({ text: q.text, options: q.options, ...(q.advice ?? {}) })
-  // A question written before questions carried a recommendation is asked as it is, saying it has
-  // none (OLD_SHAPE_LINE): nothing asked its writer for one, nor for answers saying what each does.
+  // A note written before questions carried a recommendation is asked as it is, saying it has none
+  // (OLD_SHAPE_LINE): nothing asked its writer for one, nor for answers saying what each does.
   return q.advice ? all : all.filter(f => f !== 'no-recommendation' && f !== 'answer-says-nothing')
 }
 
 /**
- * Why a question is not asked before bed, naming every fault, or null when it may be asked. One
- * that is not asked is left for the morning with this as its reason, like any question left.
+ * Why a noted question is not asked before bed, naming every fault, or null when it may be asked.
+ * One not asked is left for the morning with this as its reason, like any question left.
  */
 export const refusedWhy = (q: OpenQuestion): string | null => {
   const faults = faultsOf(q).map(f => FAULT_SAID[f])
   if (!faults.length) return null
-  const said = faults.length === 1 ? faults[0] : `${faults.slice(0, -1).join(', ')} and ${faults[faults.length - 1]}`
-  const fix = q.inSection?.length ? "its line in the issue's Open questions needs fixing" : 'it needs noting again with sleep_note'
-  return `not asked, since it ${said}; ${fix} before it can be asked`
+  return `not asked before bed, since ${faults.length === 1 ? faults[0] : `${faults.slice(0, -1).join(', ')} and ${faults[faults.length - 1]}`}`
 }
 
 /** The line under a question whose choice is only Dan's preference. */
@@ -150,19 +159,22 @@ export const PREFERENCE_LINE = `${NO_RECOMMENDATION_LEAD}the choice is your pref
 /** The line under a question written before questions carried a recommendation. */
 export const OLD_SHAPE_LINE = `${NO_RECOMMENDATION_LEAD}it was written before bedtime questions carried one.`
 
-// The recommended answer as one of the question's own, or null when it names none.
+// The recommended answer as one of the question's own: the one its note names, else the one an
+// older note or an Open questions line labeled itself; null when it names none.
 const recommendedOf = (q: OpenQuestion): string | null => {
   const r = q.advice?.recommended
-  return typeof r === 'string' && plainAnswer(r) ? plainAnswer(r) : null
+  if (typeof r === 'string' && plainAnswer(r)) return plainAnswer(r)
+  return q.advice ? null : (q.marked ?? null)
 }
 
 /**
  * A question one note asked about one issue, or one open item in the issue's Open questions section
- * (#1279), which `inSection` marks, so its answer is checked off there too.
+ * (#1279), which `inSection` marks, so its answer is checked off there too. `marked` is the answer
+ * one without `advice` labeled (Recommended) itself.
  */
-export type IssueQuestion = { repo: string; issue: number; text: string; options: string[]; at: number; inSection?: number[]; advice?: Advice }
+export type IssueQuestion = { repo: string; issue: number; text: string; options: string[]; at: number; inSection?: number[]; advice?: Advice; marked?: string }
 /** One question as Dan is asked it: every issue that is waiting on the same words, and those whose section holds it. */
-export type OpenQuestion = { repo: string; text: string; issues: number[]; options: string[]; at: number; inSection?: number[]; advice?: Advice }
+export type OpenQuestion = { repo: string; text: string; issues: number[]; options: string[]; at: number; inSection?: number[]; advice?: Advice; marked?: string }
 
 /**
  * The issues a goal names (#1279), so their Open questions are asked before the night: `#N` in the
@@ -221,7 +233,8 @@ export const questionsIn = (text: string): { questions: IssueQuestion[]; bad: nu
     if (issue === null || !words) continue
     const given = Array.isArray(n.options) ? n.options.filter((o): o is string => typeof o === 'string' && !!o.trim()) : []
     const advice = adviceOf(n)
-    questions.push({ repo: n.repo, issue, text: words, options: answerChoices(words, given), at: typeof n.at === 'number' && Number.isFinite(n.at) ? n.at : 0, ...(advice ? { advice } : {}) })
+    const marked = advice ? null : markedOf(given)
+    questions.push({ repo: n.repo, issue, text: words, options: answerChoices(words, given), at: typeof n.at === 'number' && Number.isFinite(n.at) ? n.at : 0, ...(advice ? { advice } : {}), ...(marked ? { marked } : {}) })
   }
   return { questions, bad }
 }
@@ -234,7 +247,7 @@ export const groupQuestions = (qs: IssueQuestion[]): OpenQuestion[] => {
     const k = `${q.repo.toLowerCase()}\n${sameText(q.text)}`
     const had = out.get(k)
     if (!had) {
-      out.set(k, { repo: q.repo, text: sameText(q.text), issues: [q.issue], options: [...q.options], at: q.at, ...(q.inSection ? { inSection: [...q.inSection] } : {}), ...(q.advice ? { advice: { ...q.advice } } : {}) })
+      out.set(k, { repo: q.repo, text: sameText(q.text), issues: [q.issue], options: [...q.options], at: q.at, ...(q.inSection ? { inSection: [...q.inSection] } : {}), ...(q.advice ? { advice: { ...q.advice } } : {}), ...(q.marked ? { marked: q.marked } : {}) })
       continue
     }
     if (!had.issues.includes(q.issue)) had.issues.push(q.issue)
@@ -244,6 +257,7 @@ export const groupQuestions = (qs: IssueQuestion[]): OpenQuestion[] => {
       had.advice = { ...q.advice }
       had.options = [...q.options]
     }
+    if (!had.marked && q.marked) had.marked = q.marked
     if (!had.options.length && q.options.length) had.options = [...q.options]
   }
   for (const q of out.values()) q.issues.sort((a, b) => a - b)
@@ -291,7 +305,9 @@ const ANSWERS_SHOWN = DIALOG_MAX - 1
 // or that it was written before questions carried a recommendation.
 const recommendationLine = (q: OpenQuestion) => {
   const recommended = recommendedOf(q)
-  if (recommended) return `${RECOMMENDED_LEAD}${recommended.replace(/[.!]+$/, '')}. Why: ${(q.advice?.reason ?? '').trim()}`
+  const named = recommended?.replace(/[.!]+$/, '')
+  if (recommended && q.advice) return `${RECOMMENDED_LEAD}${named}. Why: ${(q.advice.reason ?? '').trim()}`
+  if (recommended) return `${RECOMMENDED_LEAD}${named}. No reason was written with it.`
   return q.advice?.preference ? PREFERENCE_LINE : OLD_SHAPE_LINE
 }
 

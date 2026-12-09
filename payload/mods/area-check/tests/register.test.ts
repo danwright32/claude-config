@@ -450,6 +450,18 @@ test('asleep, restructure notes the question for the morning, one note per issue
   expect(w.store[QKEY]).toMatchObject({ state: 'pending' })
 })
 
+test('asleep, a note the writer refuses loses no question: it is said, and Dan is asked the way he is when no note was written (#4734)', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.asleep = true
+  w.ctl.noteFails = true
+  await edit($ as never, w, SLACK)
+  const d = await decide($ as never, { call: 'c1', decision: 'restructure' })
+  expect(said(d)).toContain('Ask Dan now')
+  expect(w.logs.join('\n')).toContain('could not note the question whether to restructure src/lib/slack.ts first')
+  expect(w.logs.join('\n')).toContain('sleep_note: not written')
+  expect(w.store[QKEY]).toMatchObject({ state: 'pending' })
+})
+
 test('away, restructure is held by scope modes for when Dan is back', KIT, async ($, on) => {
   const w = world($, on)
   w.ctl.away = true

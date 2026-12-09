@@ -6825,15 +6825,16 @@ test('a question from each real source reaches the dialog with its answer choice
     files: { [LISTS_PATH]: LISTED(), [NOTES_OLD]: noted(fromWorker) },
     githubRepos: { default: ['o/r'] },
     issueBodies: { 7: body },
-    issueAnswers: { 'o/r#12: Which copy?': 'Keep the short copy (Recommended)', 'o/r#7: Keep the old flag?': 'Drop it', 'o/r#7: Is the cache safe to clear?': 'Yes' },
+    issueAnswers: { 'o/r#12: Which copy?': 'Keep the short copy (Recommended)', 'o/r#7: Which mechanism measures it?': SKIP_QUESTION, 'o/r#7: Keep the old flag?': 'Drop it', 'o/r#7: Is the cache safe to clear?': 'Yes' },
   })
   await start($ as never, clock)
   await command($ as never, 'sleep')
-  // An item giving no answers that is not yes or no is not asked (#4734).
-  expect(w.asked).toEqual(['o/r#12: Which copy?', 'o/r#7: Keep the old flag?', 'o/r#7: Is the cache safe to clear?'])
+  expect(w.asked).toEqual(['o/r#12: Which copy?', 'o/r#7: Which mechanism measures it?', 'o/r#7: Keep the old flag?', 'o/r#7: Is the cache safe to clear?'])
   expect(w.askedOptions).toEqual([
     // The worker's own choices, the one it recommends first (#4734).
     ['Keep the short copy (Recommended)', 'Use the long copy', SKIP_QUESTION, GO_TO_SLEEP],
+    // An item giving none that is not yes or no: only skip and go to sleep, which say what each does.
+    [SKIP_QUESTION, GO_TO_SLEEP],
     // The choices the item names.
     ['Keep it', 'Drop it', SKIP_QUESTION, GO_TO_SLEEP],
     // A yes or no item, asked last, so without skip, which there would do what going to sleep does.
@@ -6846,10 +6847,8 @@ test('a question from each real source reaches the dialog with its answer choice
       .replace('- [ ] Keep the old flag? (choices: Keep it / Drop it)', '- [x] Keep the old flag? (answered 1969-12-31 ET: Drop it)')
       .replace('- [ ] Is the cache safe to clear?', '- [x] Is the cache safe to clear? (answered 1969-12-31 ET: Yes)'),
   ])
-  // The one not asked is noted for the morning as itself, saying what it lacks.
-  expect(morningQuestions(w).map(n => [n.issue, n.text, n.options, n.why])).toEqual([
-    [7, 'Which mechanism measures it?', [], "not asked, since it has fewer than two answers to pick from; its line in the issue's Open questions needs fixing before it can be asked"],
-  ])
+  // The one skipped is noted for the morning as itself, so it is asked again.
+  expect(morningQuestions(w).map(n => [n.issue, n.text, n.options])).toEqual([[7, 'Which mechanism measures it?', []]])
 })
 
 test('a question left before bed is noted with its choices, so it is offered them again the next night (#1771)', withDeps, async ($, on) => {

@@ -4,10 +4,9 @@ import { GO_TO_SLEEP, OLD_SHAPE_LINE, SKIP_QUESTION } from '../hooks/bedtime.ts'
 // The engine test harness (#3446). This file ends with closingChecks(), its last line.
 import { closingChecks, command, MIN, SLEEP, start, T0, withDeps, world } from './engine-harness.tsx'
 
-// #4734, Dan 2026-12-08: "when I enter sleep mode and it asks me questions it should recommend the
-// answer you think is best", and "sometimes sleep mode questions don't provide potential answers or
-// they're not even really a question". /sleep's before bed round, driven as Dan meets it: the notes
-// of an earlier night on disk, and the dialog the mod raises.
+// /sleep's before bed questions carry a recommended answer, and a noted one that is no question is
+// not asked (#4734), driven as Dan meets them: the notes of an earlier night and a goal issue's
+// Open questions on disk, and the dialog the mod raises.
 const LISTS_PATH = `${'/Users'}/x/.claude/mods/sleep-repos.local.json`
 const LISTED = JSON.stringify({ v: 1, mergeOnly: [{ repo: 'o/r', mergeDeploys: false }], mayDeploy: [] }, null, 2) + '\n'
 const NOTES_OLD = `${SLEEP}/notes/g-old.jsonl`
@@ -49,11 +48,53 @@ test('a question with no answers, or worded as a statement, is not asked: it is 
   expect(w.askedFull).toEqual([`o/r#20: Rename the parser?\n${OLD_SHAPE_LINE}`])
   expect(w.askedOptions).toEqual([['Yes', 'No', GO_TO_SLEEP]])
   expect(morningQuestions(w).map(n => [n.issue, n.why])).toEqual([
-    [7, 'not asked, since it has fewer than two answers to pick from; it needs noting again with sleep_note before it can be asked'],
-    [9, 'not asked, since it is not worded as a question ending in a question mark; it needs noting again with sleep_note before it can be asked'],
+    [7, 'not asked before bed, since it has fewer than two answers to pick from'],
+    [9, 'not asked before bed, since no sentence of it ends in a question mark'],
   ])
   expect(w.files[UNANSWERED]).toBe('o/r#7\no/r#9\n')
-  expect((r as { text: string }).text).toContain('Left for the morning, so tonight the queue skips them: o/r#7, "Which mechanism measures egress?" (not asked, since it has fewer than two answers to pick from;')
+  expect((r as { text: string }).text).toContain('Left for the morning, so tonight the queue skips them: o/r#7, "Which mechanism measures egress?" (not asked before bed, since it has fewer than two answers to pick from)')
+})
+
+test("a goal issue's Open questions lines are asked as they are, never refused: one with no answers too, and its issue is left out only when he skips it", withDeps, async ($, on) => {
+  const body = [
+    'The bug.',
+    '',
+    '## Open questions',
+    '',
+    '- [ ] Key by folder, by branch, or by both? A branch can move between folders.',
+    '- [ ] Keep the old flag? (choices: Keep it as it is (Recommended) / Drop it tonight)',
+    '',
+  ].join('\n')
+  const { w, clock } = world(on, {
+    files: { [LISTS_PATH]: LISTED },
+    githubRepos: { default: ['o/r'] },
+    issueBodies: { 7: body },
+    issueAnswers: { 'o/r#7: Key by folder, by branch, or by both? A branch can move between folders.': 'By both', 'o/r#7: Keep the old flag?': 'Keep it as it is (Recommended)' },
+  })
+  await start($ as never, clock)
+  await command($ as never, 'sleep')
+  expect(w.askedFull).toEqual([
+    `o/r#7: Key by folder, by branch, or by both? A branch can move between folders.\n${OLD_SHAPE_LINE}`,
+    'o/r#7: Keep the old flag?\nRecommended: Keep it as it is. No reason was written with it.',
+  ])
+  expect(w.askedOptions).toEqual([
+    [SKIP_QUESTION, GO_TO_SLEEP],
+    ['Keep it as it is (Recommended)', 'Drop it tonight', GO_TO_SLEEP],
+  ])
+  expect(w.comments.map(c => c.body.split('\n').pop())).toEqual(['Answer: By both', 'Answer: Keep it as it is'])
+  expect(w.files[UNANSWERED] ?? '').toBe('')
+})
+
+test('an older note that marked its recommended answer is noted back with the mark when left', withDeps, async ($, on) => {
+  const { w, clock } = world(on, {
+    files: { [LISTS_PATH]: LISTED, [NOTES_OLD]: noted({ kind: 'question', repo: 'o/r', issue: 12, text: 'Which copy goes on the card?', options: ['Use the long copy', 'Keep the short copy (Recommended)'] }) },
+    githubRepos: { default: ['o/r'] },
+    issueAnswers: { 'o/r#12: Which copy goes on the card?': GO_TO_SLEEP },
+  })
+  await start($ as never, clock)
+  await command($ as never, 'sleep')
+  expect(w.askedOptions).toEqual([['Keep the short copy (Recommended)', 'Use the long copy', GO_TO_SLEEP]])
+  expect(morningQuestions(w).map(n => [n.issue, n.options, n.recommended])).toEqual([[12, ['Use the long copy', 'Keep the short copy (Recommended)'], undefined]])
 })
 
 test('a question left before bed is noted with its recommendation, so the next night asks it the same way', withDeps, async ($, on) => {
