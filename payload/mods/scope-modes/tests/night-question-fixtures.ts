@@ -99,3 +99,37 @@ export const DISTINCT_FIXTURES = [
     ]
   }
 ]
+
+// What a question about an issue needs before Dan is asked it at bedtime (#4734), as both of its
+// checks read it: sleep_note's writer (bedtime_question_faults in payload/hooks/lib/sleep-report.py,
+// held to these in payload/hooks/test-sleep-report.sh) and the before bed picker (questionFaults in
+// hooks/bedtime.ts, held to these in tests/bedtime.test.ts). Each case is a note's fields and every
+// fault it has, in this order: not-a-question (its words do not end in a question mark),
+// too-few-answers (fewer than two different answers), answer-says-nothing (an answer of one word,
+// which cannot say what picking it does), recommendation-and-preference, no-recommendation,
+// recommended-not-an-answer, no-reason, reason-not-one-line. An answer's own "(Recommended)" label
+// is not its words. The shapes of the incident cases are those of real notes from past nights on
+// this Mac, with their words invented.
+export const BEDTIME_QUESTION_FIXTURES = [
+  { "name": "a whole question: a choice, two answers saying what each does, and the one recommended with why", "note": { "text": "Keep the old export flag?", "options": ["Keep it, so old reports still open", "Drop it and convert old reports"], "recommended": "Keep it, so old reports still open", "reason": "Nothing reads the new format yet." }, "faults": [] },
+  { "name": "the incident: a status line given answers, which asks nothing", "note": { "text": "Pull request 101 is ready for your sign off: reviewed twice, green at abc123.", "options": ["Sign off as built and merge it", "Leave it open for now"], "recommended": "Sign off as built and merge it", "reason": "Both reviews came back clean." }, "faults": ["not-a-question"] },
+  { "name": "the incident: a question with no answers, and none recommended", "note": { "text": "Combine the two push judges into one model call?", "options": [] }, "faults": ["too-few-answers", "no-recommendation"] },
+  { "name": "the incident: the question first and its context after the question mark", "note": { "text": "Where should the week warning show? The status line is the one surface every session draws.", "options": ["On the status line only", "On the status line and the card"], "recommended": "On the status line only", "reason": "The card is never filled." }, "faults": ["not-a-question"] },
+  { "name": "the incident: bare numbers say nothing of what picking them does", "note": { "text": "How many agents may a session run at once?", "options": ["5", "4"], "recommended": "4", "reason": "It is the standing rule." }, "faults": ["answer-says-nothing"] },
+  { "name": "the incident: a recommendation written into an answer's own words is none", "note": { "text": "Merge pull request 3 as it is?", "options": ["Merge it as it is (recommended: a nine line change)", "Close it and keep refusing"] }, "faults": ["no-recommendation"] },
+  { "name": "bare Yes and No say nothing of what happens", "note": { "text": "Merge pull request 3 tonight?", "options": ["Yes", "No"], "recommended": "Yes", "reason": "It is green." }, "faults": ["answer-says-nothing"] },
+  { "name": "an answer labeled (Recommended) by its writer is the same answer", "note": { "text": "Keep the old export flag?", "options": ["Keep it as built (Recommended)", "Drop the flag tonight"], "recommended": "Keep it as built", "reason": "Nothing reads the new format yet." }, "faults": [] },
+  { "name": "spacing aside, the recommended answer is one of the answers", "note": { "text": "Keep the  old export flag?", "options": ["Keep it  as built", "Drop the flag tonight"], "recommended": " Keep it as built ", "reason": "Nothing reads it yet." }, "faults": [] },
+  { "name": "a question closed by a quote or a bracket still ends in its question mark", "note": { "text": "Should the label read \"Hold the merge?\"", "options": ["Use that label", "Keep the label it has"], "recommended": "Use that label", "reason": "It says what the button does." }, "faults": [] },
+  { "name": "the same answer twice is one answer", "note": { "text": "Which copy goes on the card?", "options": ["The short copy", "The  short copy", " "], "recommended": "The short copy", "reason": "It fits on one line." }, "faults": ["too-few-answers"] },
+  { "name": "options that are not a list are no answers", "note": { "text": "Which copy goes on the card?", "options": "The short copy or the long one", "preference": true }, "faults": ["too-few-answers"] },
+  { "name": "a recommended answer that is not one of the answers", "note": { "text": "Which copy goes on the card?", "options": ["The short copy", "The long copy"], "recommended": "The medium copy", "reason": "It reads best." }, "faults": ["recommended-not-an-answer"] },
+  { "name": "a recommended answer with no reason", "note": { "text": "Which copy goes on the card?", "options": ["The short copy", "The long copy"], "recommended": "The short copy" }, "faults": ["no-reason"] },
+  { "name": "a blank reason is no reason", "note": { "text": "Which copy goes on the card?", "options": ["The short copy", "The long copy"], "recommended": "The short copy", "reason": "  " }, "faults": ["no-reason"] },
+  { "name": "a reason on two lines", "note": { "text": "Which copy goes on the card?", "options": ["The short copy", "The long copy"], "recommended": "The short copy", "reason": "It fits.\nAnd it reads well." }, "faults": ["reason-not-one-line"] },
+  { "name": "a choice that is only Dan's preference says so in place of a recommendation", "note": { "text": "Which color should the night band be?", "options": ["A deep blue band", "A dark gray band"], "preference": true }, "faults": [] },
+  { "name": "a preference and a recommendation both", "note": { "text": "Which color should the night band be?", "options": ["A deep blue band", "A dark gray band"], "recommended": "A deep blue band", "reason": "It matches.", "preference": true }, "faults": ["recommendation-and-preference"] },
+  { "name": "preference set to anything but true is no preference", "note": { "text": "Which color should the night band be?", "options": ["A deep blue band", "A dark gray band"], "preference": "yes" }, "faults": ["no-recommendation"] },
+  { "name": "a recommended answer that is not text is none", "note": { "text": "Which color should the night band be?", "options": ["A deep blue band", "A dark gray band"], "recommended": 1, "reason": "The first is best." }, "faults": ["no-recommendation"] },
+  { "name": "every fault at once", "note": { "text": "", "options": ["Fine"], "recommended": "Other", "reason": "a\nb", "preference": false }, "faults": ["not-a-question", "too-few-answers", "answer-says-nothing", "recommended-not-an-answer", "reason-not-one-line"] }
+]
