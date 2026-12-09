@@ -58,8 +58,8 @@ one of the kinds below.
 A SCREEN WITH NO PRODUCT PAGE AROUND IT (Dan, 2026-10-20, claude-config#1393: "allow named kinds"): an
 email, a document (a PDF, an invoice export) or a new product whose page does not exist yet names its
 kind in "screen" and the width it is drawn at in "width". Each option is then its own document holding
-the round's drawing alone, at that width, and the page says the kind in one plain line. Those three and
-no other: an unknown kind is refused naming the allowed ones, and a kind named beside a captured chrome
+the round's drawing alone, at that width, and the page says the kind in one plain line. The kinds no_page_kinds()
+lists and no other: an unknown kind is refused naming the allowed ones, and a kind named beside a captured chrome
 is refused rather than either winning, since each says the other is wrong.
 
 A MESSAGE CODE POSTS TO SLACK is the fourth kind (Dan, 2026-12-03, claude-config#3971), "screen":

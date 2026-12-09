@@ -12633,7 +12633,7 @@ not exist yet sets `"screen"` to `email`, `document` or `new-product`, where a m
 `"width"` and says the kind in one plain line; `make-settled.py` draws each frame alone at its own
 width and records `"kind"` in the `design-frames` block; the score reads it, records it in the score
 file and says it in its report, and scores the frames like any others, so the close gate needs nothing
-new. The three kinds live in one list, `NO_PAGE_KINDS` in `design_file.py`, which all three read. Any
+new. The kinds live in one list, `NO_PAGE_KINDS` in `design_file.py`, which all three read. Any
 other kind is refused naming the allowed ones, and a kind beside a captured chrome is refused rather than
 either winning. `test-make-switcher.sh`, `test-make-settled.sh`, `test-design-score.sh` and
 `test-score-adapters.sh` (an email scored end to end in Chrome, at 100% and then with its heading
@@ -12667,7 +12667,7 @@ design: `make-settled.py` takes the same `"screen"`, draws each frame as the swi
 terminal (the terminal's script and stylesheet ahead of the round's, through one reader of `screens/`
 in `chrome_frame.py` that both tools call), the terminal window alone at the size its builder gives it,
 and records `"kind": "terminal"` in the `design-frames` block. The kinds a frames block may name are
-`FRAME_KINDS` in `design_file.py`: the three no page kinds and the shared screens in `SCREEN_KINDS`.
+`FRAME_KINDS` in `design_file.py`: the kinds in `NO_PAGE_KINDS` and the shared screens in `SCREEN_KINDS`.
 The score scores a terminal design's decision half as it does any other, and measures its pictures
 only from a capture the terminal adapter made (#1414, below); from any other capture its picture half
 is unmeasured, said in its report, and no score (exit 2), which the close gate refuses, as it refuses

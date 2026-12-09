@@ -160,7 +160,7 @@ var SlackMock = (function () {
     return out;
   }
 
-  /* Text sent with Slack's markup off, or a plain_text object: shown as typed, emoji codes aside. */
+  /* Text sent with Slack's markup off: shown as typed, emoji codes aside. */
   function plainText(text, notes) {
     var out = document.createDocumentFragment();
     var last = 0;
