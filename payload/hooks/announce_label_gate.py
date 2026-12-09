@@ -600,12 +600,13 @@ def judge_library(command, cwd):
 RECORD_IS = "the record of the announcement wording Dan approved (state/" + approval.RECORD_NAME + ")"
 LIBRARY_RULE = ("It is not a session's to run that way: only a hook writes his approval there, when it reads his "
                 "answer in this session's own picker, as the label goes on or at the merge. A session may read the "
-                "record with `python3 ~/.claude/hooks/lib/" + LIBRARY_FILE + " list`, or ask whether a wording is on "
+                "record for one pull request with `python3 ~/.claude/hooks/lib/" + LIBRARY_FILE + " list --repo "
+                "<owner/name> --pr <number>`, or ask whether a wording is on "
                 "it with `python3 ~/.claude/hooks/lib/" + LIBRARY_FILE + " check --repo <owner/name> --hash <sha256>`, "
                 "without --claim and with each value written out. " + approval.HOW_TO_ASK)
 RECORD_RULE = ("It is not a session's to write: only his own answer in the picker adds to it, when a hook reads that "
-               "answer and writes his approval there. Read it with `python3 ~/.claude/hooks/lib/announce-approval.py "
-               "list`. " + approval.HOW_TO_ASK)
+               "answer and writes his approval there. Read it for one pull request with `python3 "
+               "~/.claude/hooks/lib/announce-approval.py list --repo <owner/name> --pr <number>`. " + approval.HOW_TO_ASK)
 
 
 def deny(reason):

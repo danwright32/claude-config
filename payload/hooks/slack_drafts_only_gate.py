@@ -1124,8 +1124,9 @@ JS_DYNAMIC = re.compile(r"""\b(require|getBuiltinModule)\b(?!\s*\(\s*['"`])|\bim
 # unnamed), plus a require or import() of a computed name (JS_DYNAMIC), which loads a data: URL as
 # readily as a file. A string reaches a sink through a variable, a function or another module the gate
 # cannot trace, so when any file the walk reaches names one, every string in the walk is followed
-# (Judge.modules). Read from the text, comments included, which can only follow more. setTimeout and
-# setInterval are not here: node, deno and bun each refuse a string callback (measured 2026-11-09).
+# (Judge.modules). For that the walk reads it from the code with its comments blanked (js_code), as
+# JS_DYNAMIC is read, since a comment runs nothing (claude-config#4558). In a string it still counts,
+# since a name in a string can reach what it names. setTimeout and setInterval are not here: node, deno and bun each refuse a string callback (measured 2026-11-09).
 JS_SINK = re.compile(r"\b(eval|Function|Worker|SharedWorker|importScripts|ShadowRealm|vm|SourceTextModule|"
                      r"SyntheticModule|runInContext|runInNewContext|runInThisContext|compileFunction|_compile|"
                      r"Module|Miniflare|miniflare|child_process|execSync|execFile|execFileSync|spawn|spawnSync|"
@@ -1136,6 +1137,17 @@ JS_SINK = re.compile(r"\b(eval|Function|Worker|SharedWorker|importScripts|Shadow
                      r"\b(globalThis|global|self|window)\s*(\?\.\s*)?\[|\b(data|blob):(?:[A-Za-z]+/|['\"`,;])|"
                      r"\$\s*`")
 SINK = object()  # what Judge.walk gives on reaching a file that names a JS_SINK
+
+
+class InString(str):
+    """An import's name as Judge.import_targets gives it, where the import was found as text inside
+    a string: the name, with the line of its file the text is on, for a refusal to say so
+    (Judge.in_string, claude-config#4558). It reads as the name everywhere else."""
+
+    def __new__(cls, spec, line):
+        self = super().__new__(cls, spec)
+        self.line = line
+        return self
 # The hand list this replaced, still read from the code. Until 2026-11-12 a package's name (got, ky,
 # axios) refused a script however it was used (measured 2026-11-07: 13 of 268 real scripts were refused
 # only by one of these words); mod-kit's writes.ts names a variable got, which refused every script
@@ -2072,6 +2084,8 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         self.no_network = self.installed_wrapper()  # no-network-run.sh beside this file (#3173)
         self.acting = set()  # the real path of each script acts() is judging, so a cycle ends
         self.unfollowed = []  # each thing the walk could not follow or read (unfollow)
+        self.from_strings = []  # the words said of each import found as text inside a string (in_string)
+        self.string_missing = []  # each refusal over such an import that names a module nothing finds
         self.named_only = []  # each refusal for a file that only names an endpoint (name_only, #3410)
         self.py_ran = 0  # commands judged so far whose program is a python (py_seen_started)
         self.unseen = []  # each refusal for code the gate could not tell the command runs (unseen_run, #3600)
@@ -3443,6 +3457,34 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         finally:
             self.past = None  # late() has already said how far the reading got, where it ran out
 
+    @staticmethod
+    def runs_strings(text):
+        """Whether a JavaScript or TypeScript file's code names something that can run a string as
+        code (JS_SINK, JS_DYNAMIC), read with its comments blanked: a word in a comment runs
+        nothing (claude-config#4558)."""
+        code = js_code(text)
+        return bool(JS_SINK.search(code) or JS_DYNAMIC.search(code))
+
+    def in_string(self, spec, path):
+        """The words a refusal gains where the import it names was found as text inside a string
+        (InString), with the line and the file it is in, path, None for code given inline
+        (claude-config#4558); "" for an import written as code. Each is kept for string_note."""
+        if not isinstance(spec, InString):
+            return ""
+        words = f" in a string (line {spec.line} of {path or 'that code'})"
+        self.from_strings.append(words)
+        return words
+
+    def string_note(self, reason):
+        """The sentence a refusal gains where an import it names was found in a string, saying why
+        the gate read it as one. It is asked only once a call is refused and adds words to that
+        refusal, so it moves no verdict."""
+        if not any(words in reason for words in self.from_strings):
+            return ""
+        return (" An import said above to be in a string is text inside a string, not an import statement of "
+                "that file: the gate follows it because something the command reaches can run a string as code, "
+                "and it cannot see which strings that code is handed (claude-config#2484).")
+
     def walk_modules(self, start, origin, root, body, kind, strings, held=None):
         """walk()'s reading. Each module reached is kept with how it was reached (seen), so that past
         IMPORT_MAX_FILES the one found outside the repository can be named (beyond)."""
@@ -3462,14 +3504,14 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             top = False
             if kind == "py":
                 self.py_inserts(text, cur, inserts)
-            elif not strings and (JS_SINK.search(text) or JS_DYNAMIC.search(js_code(text))):
+            elif not strings and self.runs_strings(text):
                 yield SINK
                 return
             elif held is not None and not held["changed"] and _data_names.JS_MATCHER_CHANGED.search(text):
                 held["changed"] = True
             for spec, targets in self.import_targets(text, kind, cur_dir, root, inserts, strings, cur is not None,
                                                              path=cur, held=held):
-                via = f"{chain}, which imports {spec}"
+                via = f"{chain}, which imports {spec}{self.in_string(spec, cur)}"
                 lead, first = first, None  # only the first import given can be that statement's
                 if targets == "path":
                     yield self.unfollow(f"{via}, a path PHP works out only when it runs, so the gate cannot see "
@@ -3480,8 +3522,11 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 if targets is False:
                     where = ("" if kind != "py" or spec.startswith(".") else
                              " beside the script, on its PYTHONPATH or sys.path, in the standard library or installed")
-                    yield self.unfollow(f"{via}, a module the gate cannot find{where}, so it cannot see what that "
-                                        "runs"), None, None, None
+                    why = self.unfollow(f"{via}, a module the gate cannot find{where}, so it cannot see what that "
+                                        "runs")
+                    if isinstance(spec, InString):
+                        self.string_missing.append(why)
+                    yield why, None, None, None
                     return
                 for target in targets:
                     written = self.raw_modules.get(target)  # a module the script wrote (#2854)
@@ -3610,7 +3655,9 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         argument of a matcher that only compares, on an expect() the file does not bind itself
         (lib/data-names.py js_compared and js_expect_own, claude-config#3146), and sets
         held["skipped"] so modules() can follow it after all where a file names a way to change what a
-        matcher does."""
+        matcher does. A from inside a string with no import or export word before it in a string of
+        its statement is a sentence and is left out by every walk (lib/data-names.py js_from_worded,
+        claude-config#4558), and an import found inside a string is given as an InString."""
         if kind == "php":
             yield from self.php_includes(text, cur_dir, root, tagged)
             return
@@ -3624,8 +3671,12 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 if getattr(self, "mock_runner", False) else set()
             own_expect = None  # js_expect_own, asked once the file holds a string a matcher may compare
             for m in IMPORT_SPEC.finditer(code):
-                if not strings and quoted[m.start()] == 1:
+                in_string = quoted[m.start()] == 1
+                if not strings and in_string:
                     continue
+                if in_string and m.group(0).startswith("from") and \
+                        not _data_names.js_from_worded(text, code, quoted, m.start()):
+                    continue  # a sentence: no import or export word comes before its from (#4558)
                 if held is not None and _data_names.js_compared(text, code, quoted, m.start()):
                     own_expect = _data_names.js_expect_own(code, quoted) if own_expect is None else own_expect
                     if own_expect:
@@ -3640,6 +3691,8 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 if target and target in mocked and not quoted[m.start()]:
                     continue  # the runner hands it the mock's object, never loading the file (#2359)
                 if target is not None:
+                    if in_string:
+                        spec = InString(spec, text.count("\n", 0, m.start()) + 1)
                     yield spec, ([target] if target else False)
             return
         for level, module, names in self.py_imports(text):
@@ -6782,7 +6835,17 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 if reason:
                     return reason
             else:
-                reason = self.every_file(words, d, depth, False, lang)
+                # An installed package's own command, run by its file, is the package: judged as
+                # the package a launcher runs is, the files it is handed read and its own not
+                # (own_command in lib/program-runs.py, claude-config#4558). The words before the
+                # file are the runtime's, read as before.
+                own = self.own_command(words, d) if lang == "js" else None
+                if own:
+                    before, handed, actor = own
+                    reason = self.every_file(before, d, depth, False, lang) or \
+                        self.every_file(handed, d, depth, False, actor=actor)
+                else:
+                    reason = self.every_file(words, d, depth, False, lang)
                 if reason:
                     return reason
             if operand and operand != "-":
@@ -6861,6 +6924,13 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 # Nothing there, or no script: a path it cannot work out is refused with the switch on.
                 return self.script(words[0], d, depth, False) or self.unworked_path(text, 0, d, "runs")
             lang = "js" if JS_BANG.match(first) else "py" if PY_BANG.match(first) else self.php_lang(first)
+            # The link a package manager puts in node_modules/.bin, run by its own path, is the
+            # package's command, and is judged as node run on the package's own file is (own_link,
+            # claude-config#4558). The path is the one whose first line was just read, so it is no
+            # less certain than the script it was read as.
+            own = self.own_link(words, d) if lang == "js" else None
+            if own:
+                return self.every_file(own[0], d, depth, False, actor=own[1]) or self.unworked_path(text, 0, d, "runs")
             # Run by its path, a Python script is started by the python its #! names, so what it runs
             # is judged as that python typed in the command is: its imports are placed in that
             # python's environment too (placed(), claude-config#3144: a tool Homebrew installs in a
@@ -8702,8 +8772,12 @@ def main():
             advice += judge.mod_tests_note(reason)  # claude plugin test, for bun test in a mod's folder (#3356)
         else:
             advice = draft_advice("with the same channel and thread")
-        if not unfollowed:
-            advice += judge.route_note(reason)  # the no network wrapper, for a file's imports (#3173)
+        advice += judge.string_note(reason)  # an import the reason says was found in a string (#4558)
+        # The no network wrapper, for a file's imports (#3173). A refusal over something the gate
+        # could not follow names no route, but for one: text in a string that reads as an import
+        # of a module nothing finds, which may be no import at all (claude-config#4558).
+        if not unfollowed or any(why in reason for why in judge.string_missing):
+            advice += judge.route_note(reason)
         print("refuse\n" + lead + reason + ". " + advice)
         if kept:
             _cache.trace("not stored: refused")
