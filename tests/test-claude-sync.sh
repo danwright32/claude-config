@@ -7186,15 +7186,22 @@ check "#4728 a lock that never got an owner and is older than SYNC_LOCK_ID_MAX_A
   "[ $rc_igd -eq 0 ] && [ -f '$IGR/payload/skills/g/SKILL.md' ]" "$out_igd"
 check "#4728 and the run says it broke it, and why" "line_has \"\$out_igd\" 'recorded no process' 'SYNC_LOCK_ID_MAX_AGE'" "$out_igd"
 # A young one is waited out rather than refused: a run patient enough to outlast the setting takes it
-# over once the folder reaches that age, and not before. Whole seconds on both clocks: older than 2
-# is reached no sooner than 3 seconds after the second the folder is dated.
+# over once the folder reaches that age, and not before. Whole seconds on both clocks, and the age
+# is set here, not measured: older than the floor of 5 is reached no sooner than 6 after the second
+# the folder is dated.
 rm -rf "$IGLOCK" "$IGR/payload/skills"; /bin/mkdir -p "$IGLOCK"
 ig_m0="$(stat -c %Y "$IGLOCK" 2>/dev/null || stat -f %m "$IGLOCK")"
-out_igy="$(env $(igenv) SYNC_LOCK_ID_MAX_AGE=2 SYNC_LOCK_WAIT=60 bash "$SCRIPT" push 2>&1)"; rc_igy=$?
+out_igy="$(env $(igenv) SYNC_LOCK_ID_MAX_AGE=5 SYNC_LOCK_WAIT=60 bash "$SCRIPT" push 2>&1)"; rc_igy=$?
 ig_took=$(( $(date +%s) - ig_m0 ))
 check "#4728 a young lock with no owner is taken over once it is older than SYNC_LOCK_ID_MAX_AGE" \
-  "[ $rc_igy -eq 0 ] && [ -f '$IGR/payload/skills/g/SKILL.md' ] && line_has \"\$out_igy\" 'recorded no process' 'SYNC_LOCK_ID_MAX_AGE=2s'" "$out_igy"
-check "#4728 and the run waited for that age before taking it (${ig_took}s after the folder was made)" "[ $ig_took -ge 3 ]" "$out_igy"
+  "[ $rc_igy -eq 0 ] && [ -f '$IGR/payload/skills/g/SKILL.md' ] && line_has \"\$out_igy\" 'recorded no process' 'SYNC_LOCK_ID_MAX_AGE=5s'" "$out_igy"
+check "#4728 and the run waited for that age before taking it (${ig_took}s after the folder was made)" "[ $ig_took -ge 6 ]" "$out_igy"
+# Below that floor the setting is refused for the default, since at 0 a live run's folder would be
+# broken a second after its mkdir: a young ownerless lock is still held through a short wait.
+rm -rf "$IGLOCK" "$IGR/payload/skills"; /bin/mkdir -p "$IGLOCK"
+out_ig0="$(env $(igenv) SYNC_LOCK_ID_MAX_AGE=0 SYNC_LOCK_WAIT=3 bash "$SCRIPT" push 2>&1)"; rc_ig0=$?
+check "#4728 SYNC_LOCK_ID_MAX_AGE=0 does not let a young lock with no owner be broken" \
+  "[ $rc_ig0 -ne 0 ] && [ -d '$IGLOCK' ] && [ ! -f '$IGR/payload/skills/g/SKILL.md' ]" "$out_ig0"
 
 # A folder dated ahead of now was made before the clock went back, so its age cannot be judged and
 # it is treated as before: no live owner, broken at once rather than waited on until the clock

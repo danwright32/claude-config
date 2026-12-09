@@ -1931,8 +1931,8 @@ A run takes the lock by making the `.sync-lock` folder and writes its process in
 a run meeting a folder with no process in it yet waits as it would for a live holder (#4728). Read
 as a dead holder, that folder was removed under the run that had just made it, and two runs then
 worked in one clone at once. Only a run that died in that gap leaves such a folder for good, so it
-is broken once the folder is older than `SYNC_LOCK_ID_MAX_AGE` (30 seconds), well inside the 90
-a waiting run waits. A typed pull waits on such a folder as on a live holder, saying so and holding
+is broken once the folder is older than `SYNC_LOCK_ID_MAX_AGE` (30 seconds, a setting and not a
+measurement, and never less than 5), well inside the 90 a waiting run waits. A typed pull waits on such a folder as on a live holder, saying so and holding
 its place. A lock whose recorded process has ended is still broken at once, and so is a folder with
 no process whose date cannot be read or lies well ahead of now, since its age cannot be judged.
 
@@ -18581,7 +18581,8 @@ every mutating run
 
 a lock from THIS Mac whose process is alive is respected whatever its age; one from another Mac, or
 with no Mac recorded, is broken once older than an hour; one with no process recorded yet is a run
-that has just taken it, held until the folder is older than `SYNC_LOCK_ID_MAX_AGE` (30 seconds)
+that has just taken it, held until the folder is older than `SYNC_LOCK_ID_MAX_AGE` (30 seconds,
+a setting, not a measurement)
 
 </td></tr>
 <tr><td>

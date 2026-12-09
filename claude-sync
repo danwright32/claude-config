@@ -1102,8 +1102,12 @@ lock_age_seconds(){
 # A lock folder with no pid in it is a run between its mkdir and writing its pid, or one that died in
 # that gap. Only the second outlives SYNC_LOCK_ID_MAX_AGE: the gap is one write, so thirty seconds is
 # far past any run that is still going, and well inside the ninety a waiting run waits.
+# A value under five seconds is refused for the default: at zero a live run's folder would be broken
+# within a second of its mkdir, which is the very collision this age exists to stop.
 lock_id_max_age(){
-  case "${SYNC_LOCK_ID_MAX_AGE:-30}" in ''|*[!0-9]*) printf '30' ;; *) printf '%s' "${SYNC_LOCK_ID_MAX_AGE:-30}" ;; esac
+  local v="${SYNC_LOCK_ID_MAX_AGE:-30}"
+  case "$v" in ''|*[!0-9]*) printf '30'; return 0 ;; esac
+  if [ "$((10#$v))" -lt 5 ]; then printf '30'; else printf '%s' "$((10#$v))"; fi
 }
 # The lock folder's mtime, and success, when its age can be judged: readable, and not dated further
 # ahead of now than SYNC_LOCK_ID_MAX_AGE. A folder a live run has just made is dated now, so one
