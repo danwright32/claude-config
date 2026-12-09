@@ -520,6 +520,15 @@ export const engine = (store: Record<string, unknown> = {}, state: Record<string
         versions[key] = before + 1
         return asked?.ifVersion === undefined ? undefined : { isSet: true, version: before + 1 }
       },
+      keys: async () => Object.keys(store),
+      // A removal sent on a version lands only over that version, and answers whether it did.
+      delete: async (key: string, asked?: { ifVersion?: number }) => {
+        const before = ver(key)
+        if (asked?.ifVersion !== undefined && asked.ifVersion !== before) return { isDeleted: false, version: before }
+        delete store[key]
+        delete versions[key]
+        return asked?.ifVersion === undefined ? undefined : { isDeleted: true, version: 0 }
+      },
     },
     process: {
       run: async (argv: string[], init?: { stdin?: string }) => {

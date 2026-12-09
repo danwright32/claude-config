@@ -756,8 +756,15 @@ export async function keepPass(
         )
         if (!('said' in others)) aside.push(...others.value)
       }
+      // The claim stands by now, so a line that cannot be shown is a step of its own: thrown here it
+      // would take back the job of a claim that was kept.
       if (aside.length)
-        await $.ui.log(`${GUARD_SAID} replaced ${passesSaid(aside.length)} it kept that did not read as one (${aside.join('; ')}) with a claim under Dan's pick; ${aside.length === 1 ? 'it is' : 'each is'} kept in ${await errorsShown($)}.`)
+        await step(
+          $,
+          `say that a claim under Dan's pick replaced ${passesSaid(aside.length)} it kept for ${first.subject} that did not read as one`,
+          `the claim stands, and ${aside.length === 1 ? 'the pass' : 'each pass'} it replaced is kept in the errors file`,
+          async () => $.ui.log(`${GUARD_SAID} replaced ${passesSaid(aside.length)} it kept that did not read as one (${aside.join('; ')}) with a claim under Dan's pick; ${aside.length === 1 ? 'it is' : 'each is'} kept in ${await errorsShown($)}.`),
+        )
       return {
         kept: pass,
         version: back.version,

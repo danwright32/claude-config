@@ -2,7 +2,7 @@ import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { OWED_SOURCE, callFor, readOwed } from '../hooks/owed.ts'
 import { handedKey } from '../hooks/handed.ts'
-import { KEEP_DAYS, passKey } from '../hooks/passes.ts'
+import { KEEP_DAYS, keepPass, passKey, type Pass } from '../hooks/passes.ts'
 import { asked } from '../hooks/asked.ts'
 import { QUESTION_COLUMNS, askFault, columnsIn } from '../hooks/mod-kit/shown.ts'
 import { ROWS_ABOVE_QUESTION, pickerRows } from '../hooks/offer.ts'
@@ -2663,6 +2663,33 @@ test('#4600: a pass that cannot be read holds the merge of the branch it is kept
   expect(w.logs.filter(l => l.startsWith(FAILED))).toEqual([
     `${FAILED}read 1 of the passes it keeps before a merge (a stored pass no longer reads as one), so a merge for a job built under one of them was not held; the error is kept in ${ERRORS_FILE}.`,
   ])
+})
+
+// The world built on mod-kit cannot make this failure: its engine drops a line it could not show
+// and answers the mod as if it had, so the notice is refused on an engine asked directly.
+test("#4600: a claim under Dan's pick whose notice of the passes it replaced cannot be shown still stands, with its job kept and each pass that did not read removed, and the failure to show it is said as the guard's own", async () => {
+  const pass: Pass = { v: 1, subject: SUBJECT, kind: 'claimed', from: 'dan', at: iso(T0), session: 's1', headless: false, agent: null, lasting: true, used: iso(T0), kindOfWork: 'upkeep', whatItIsFor: 'config and tooling', offer: 'o1', picked: 'bigger' }
+  const key = await passKey(SUBJECT, true, 's1')
+  const elsewhere = await passKey(SUBJECT, false, 's9')
+  const w = engine({ [key]: 'not a pass', [elsewhere]: { ...pass, kind: 'mislaid' } })
+  const NOTICE = 'The bigger is better guard replaced '
+  const refused: string[] = []
+  const shown = w.$.ui.log
+  ;(w.$.ui as { log: unknown }).log = async (text: string, to?: { to?: string }) => {
+    if (!text.startsWith(NOTICE)) return shown(text, to)
+    refused.push(text)
+    throw new Error('the line could not be shown')
+  }
+  const kept = await keepPass(w.$ as never, key, () => pass).catch((err: unknown) => ({ threw: String(err) }))
+  expect(refused).toEqual([`${NOTICE}2 passes it kept that did not read as one (it names no subject; its kind is none a pass has) with a claim under Dan's pick; each is kept in ${ERRORS_FILE}.`])
+  expect(w.store[key]).toEqual(pass)
+  expect(w.store[elsewhere]).toBeUndefined()
+  expect(w.store['claimed:o1']).toMatchObject({ offer: 'o1', jobs: [{ subject: SUBJECT, at: pass.at }] })
+  expect(kept).toMatchObject({ kept: pass, aside: ['it names no subject', 'its kind is none a pass has'] })
+  expect(w.errors().filter(e => 'replaced' in e).map(e => e.replaced)).toEqual(['not a pass', { ...pass, kind: 'mislaid' }])
+  const doing = `say that a claim under Dan's pick replaced 2 passes it kept for ${SUBJECT} that did not read as one`
+  expect(w.logs).toEqual([`${FAILED}${doing} (the line could not be shown), so the claim stands, and each pass it replaced is kept in the errors file; the error is kept in ${ERRORS_FILE}.`])
+  expect(w.errors().at(-1)).toMatchObject({ doing, error: 'the line could not be shown' })
 })
 
 test('#4600: a pass that cannot be read is looked up and held for where no other job in the repository reads, with one read of the pull request', KIT, async ($, on) => {
