@@ -220,8 +220,20 @@ const handsOn = <A>(own: Own<A>): boolean => {
 
 // A hook cut after it passed the call on: the refusal of a call Claude Code stopped with its worker,
 // else a result judging hook's own answer about the result, else the replay.
+// A replay that rejects says nothing of how the call settled, so the hook's own answer stands where
+// it gives one, and the rejection goes on otherwise, as the bare replay's would.
 const replayed = async <E, N extends (e: E) => unknown, A>(mod: string, e: E, next: N & Caught, after: (() => A | Promise<A>) | undefined): Promise<A | Deny | Awaited<ReturnType<N>>> => {
-  const settled = (await next(e)) as Awaited<ReturnType<N>>
+  let settled: Awaited<ReturnType<N>>
+  try {
+    settled = (await next(e)) as Awaited<ReturnType<N>>
+  } catch (lost) {
+    if (!after) throw lost
+    try {
+      return await after()
+    } catch {
+      throw lost
+    }
+  }
   if (stoppedWithWorker(next.error, settled)) return { deny: stoppedRefusal(mod, next.error) }
   if (!after) return settled
   try {
