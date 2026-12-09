@@ -12639,7 +12639,7 @@ either winning. `test-make-switcher.sh`, `test-make-settled.sh`, `test-design-sc
 `test-score-adapters.sh` (an email scored end to end in Chrome, at 100% and then with its heading
 changed) hold it.
 
-**A message code posts to Slack is the fourth kind, and the one that ships its own drawing** (#3971;
+**A message code posts to Slack is the kind that ships its own drawing** (#3971;
 Dan, 2026-12-03: "Both"). A round sets `"screen"` to `slack`, with a `"width"` like the other
 kinds, and each option's document carries `screens/slack.js` and `screens/slack.css` ahead of the
 round's builder, as the terminal is carried, so two rounds cannot differ in how Slack is drawn. The

@@ -62,7 +62,7 @@ the round's drawing alone, at that width, and the page says the kind in one plai
 lists and no other: an unknown kind is refused naming the allowed ones, and a kind named beside a captured chrome
 is refused rather than either winning, since each says the other is wrong.
 
-A MESSAGE CODE POSTS TO SLACK is the fourth kind (Dan, 2026-12-03, claude-config#3971), "screen":
+A MESSAGE CODE POSTS TO SLACK is a named kind (claude-config#3971), "screen":
 "slack", and the one kind that ships its own drawing: screens/slack.js and slack.css go in each
 option's document ahead of the round's builder, which hands SlackMock.channel the payload the code
 sends and states nothing about how Slack looks. One tab per message or per wording. The sender is the

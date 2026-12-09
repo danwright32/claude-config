@@ -102,7 +102,7 @@ PY
 }
 run() { python3 "$SWITCHER" "$@" 2>&1; }
 
-# --- 1. a Slack round builds: the fourth named kind, one tab per wording, its picker file ---
+# --- 1. a Slack round builds: a named kind, one tab per wording, its picker file ---
 
 round "$R/spec.json"
 out="$(run "$R/spec.json" "$R/out.html")"; rc=$?

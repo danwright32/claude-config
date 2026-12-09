@@ -24,7 +24,7 @@ from html.parser import HTMLParser
 # kinds", an email, a document (a PDF, an invoice export) or a new product whose page does not exist
 # yet; every other round is drawn inside the product's captured page. The switcher, make-settled.py
 # and the score all read this one list, so a kind is a decision of Dan's recorded here, never a
-# spelling one tool accepts and another refuses. The fourth, a message code posts to Slack, is also
+# spelling one tool accepts and another refuses. A message code posts to Slack is also
 # the one kind that ships its own drawing, in screens/, so every project's round draws Slack alike.
 NO_PAGE_KINDS = {
     "email": "An email, with no product page around it",

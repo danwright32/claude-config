@@ -572,7 +572,7 @@ try:
 except chrome_frame.ChromeError as err:
     check("an unknown kind is refused by the drawing too, naming the allowed ones", "email, document, new-product" in str(err), str(err))
 
-# --- a design of a Slack message: the fourth kind, drawn by the shared drawing (claude-config#3971) ---
+# --- a design of a Slack message: a named kind, drawn by the shared drawing (claude-config#3971) ---
 # Its rounds name "screen": "slack" and the project whose CLAUDE.md records the app that posts, so its
 # settled design does too, and every frame carries the one drawing the rounds were drawn with.
 os.makedirs(os.path.join(T, "harbor"))
