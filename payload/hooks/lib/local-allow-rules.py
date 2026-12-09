@@ -670,7 +670,7 @@ LATER_STARTS = ("resume", "clear", "compact")
 
 def _read_source():
     try:
-        if sys.stdin is None or sys.stdin.isatty():
+        if sys.stdin.isatty():
             return None
         d = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
     except (OSError, ValueError, AttributeError):
@@ -750,7 +750,7 @@ def write_record(settings_file, said, seen, unjudgeable):
     try:
         os.makedirs(d, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=d, prefix=".record.")
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
+        with os.fdopen(fd, "w", encoding="utf-8", errors="replace") as f:
             f.write("".join(k + "\n" for k in sorted(said))
                     + "".join("seen:" + k + "\n" for k in sorted(seen - said))
                     + "".join(k + "\n" for k in sorted(unjudgeable)))
