@@ -11297,10 +11297,13 @@ gets, so a reason to hold added there holds on every route (3). What each case l
 
 A hold with no pull request read is a `merge-held` event whose `pr` is null, with the case in
 `why`, and for `pull-unread` the word the command named in `named` and gh's reason in `error`.
-Each time one of the first three cases is met writes one `merge-placed` event with the case in
-`why` and how it ended in `outcome` (`judged`, `cleared`, `unplaced`, which is a held merge, or
-`unnamed`, which is a command that cannot be read and names no merge), which is the count the
-`merge-hold-unread` lines of these cases used to give. The
+The first three cases write `merge-placed` events with the case in `why` and how it ended in
+`outcome` (`judged`, `cleared`, `unplaced`, which is a held merge, or `unnamed`, which is a
+command that cannot be read and names no merge). A merge naming no pull request writes one. A
+command that cannot be read and a folder the guard cannot follow write one for each repository
+they were checked in, and none where no repository keeps a job or a record that does not read;
+an `unnamed` event is written once for the command.
+So these events count checks, not merges, as the `merge-hold-unread` lines did not. The
 outcome is not spelled as the review's own word for a hold line (`HOLD_KIND` in
 `hooks/review.ts`), which `tests/test-bigger-is-better-review.sh` finds by the quoted word in
 any hook file and takes as that line now being written. Every lookup ahead of one merge shares
