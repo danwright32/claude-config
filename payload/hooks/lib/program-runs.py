@@ -303,15 +303,12 @@ def make(marker, judged_by_name, pkg_dir_opts=(), max_depth=3):
             the actor every_file takes for the package); else None (claude-config#4558).
 
             `node node_modules/vitest/vitest.mjs run x.test.ts` runs what `npx vitest run
-            x.test.ts` runs. It was read as a script of the repository's own, so the package's
-            files were walked and the run refused over what stands in them (an example test the
-            package holds in a string). It is now judged as the package a launcher runs is
-            (package_run): the package's files are not read, it counts as able to act, and a file
-            it is handed that says it is JavaScript, TypeScript or Python is read as a script, its
-            imports followed.
+            x.test.ts` runs, so it is judged as the package a launcher runs is (package_run): the
+            package's files are not read, it counts as able to act, and a file it is handed that
+            says it is JavaScript, TypeScript or Python is read as a script, its imports followed.
 
             Only where the file is certainly what the runtime runs (held_slot) and is a package's
-            command (command_of); anything else is read as a script, as before."""
+            command (command_of); anything else is read as a script."""
             slot = self.held_slot(words, d)
             name = self.command_of(slot, d, False) if slot else None
             if not name:

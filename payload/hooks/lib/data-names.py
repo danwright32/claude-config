@@ -272,12 +272,11 @@ def js_compared(text, code, quoted, at):
     return k is not None and code[k] == "(" and re.search(r"(?<![\w$.])expect\s*\Z", code[:k]) is not None
 
 
-# A sentence is not an import (claude-config#4558). The gate reads `from "x"` as an import with no
-# import or export in front of it, which in code can only read more. In a string followed because
-# something the walk reaches can run a string as code (#2484) it read prose as one: an error message
-# saying where a function comes from was refused as an import of a module that is not there. So in
-# a string a from counts only where an import or export word stands before it in the text of a
-# string of the same statement, which is as far as the gate can see strings joined: its own string,
+# A sentence is not an import (claude-config#4558). In code, `from "x"` is read as an import with
+# no import or export word in front of it, which can only read more. In a string, the same words
+# are as often prose saying where something comes from, so there a from counts only where an
+# import or export word stands before it in the text of a string of the same statement, which is
+# as far as the gate can see strings joined: its own string,
 # one added to it, an element of the same array, an argument of the same call. Two strings of two
 # statements, joined through names, are out of its sight, and a statement split so is not followed.
 JS_IMPORT_WORD = re.compile(r"\b(?:import|export)\b")
