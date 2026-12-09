@@ -492,7 +492,88 @@ ut_hold_clear(){ [ -z "$ut_hold" ] || mp_suites_clear "$ut_hold"; ut_hold=""; re
 # The folder expected_runs hands its reader (claude-config#4317), removed however the run ends.
 ex_dir=""
 ex_cleanup(){ [ -z "$ex_dir" ] || rm -rf "$ex_dir"; ex_dir=""; return 0; }
-trap 'mwr_rc=$?; turn_leave; mp_clear; rr_cleanup; ut_cleanup; ex_cleanup; log_result "$mwr_rc"' EXIT
+# THE TIMINGS LINE (claude-config#4769). The merge line's phase 0 measures where the gap between two
+# merges goes, so every run that read its repository, merged or not, ends by appending one JSON line
+# to $MWR_TIMINGS_DIR/<owner>/<name>.jsonl (by default ~/.claude/state/merge-timings, this Mac's own
+# state, never synced). The line cuts the run's whole time into parts, each second in exactly one:
+#   turn (waiting in line), base (waiting for a stacked base to merge), settle (main still moving),
+#   update (the update call and its first wait), lag (GitHub not yet showing a head), checks (a
+#   head's checks still running), review (only its lessons review still running), ratelimit (this
+#   session's looks used up, or a rate limit pause), gates (the merge gates at the end), untested
+#   (the suites the checks left untested), approval (deciding a bypass of a missing review), merge
+#   (the merge call and reading it back), look (the reads and judging between waits) and other.
+# tm_at names the part the time from then on belongs to. The updates, the settle waits, the turns
+# taken and lost, and the runs whose jobs pool_note read for its runner note are kept as they happen,
+# in shell variables, from figures the run already has: recording asks GitHub nothing. The line is
+# made and written once, in the exit trap, after the turn is given up, so the next run in line never
+# waits on it; a failure to make or write it is said, and changes neither the exit nor any wait.
+TM_PARTS="turn base settle update lag checks review ratelimit gates untested approval merge look other"
+TM_JQ="$(mwr_script "${MWR_TIMINGS_JQ:-}" jq)"
+tm_t0=""; tm_part=""; tm_since=""; tm_merged=false; tm_head_part=checks
+tm_updates=""; tm_settles=""; tm_turns=""; tm_lost=""; tm_runs=""; tm_ready=""; tm_ready_after=""
+tm_ep_at=""; tm_ep_secs=0; tm_upd=""
+tm_settle_close(){
+  [ -n "$tm_ep_at" ] || return 0
+  tm_settles="$tm_settles${tm_settles:+,}{\"at\":$tm_ep_at,\"seconds\":$tm_ep_secs}"; tm_ep_at=""; tm_ep_secs=0
+}
+tm_at(){   # $1 = the part from now on, $2 = now, when the caller has it
+  local t="${2:-}" v d
+  [ -n "$tm_t0" ] || return 0
+  [ -n "$t" ] || t="$(now)"
+  if [ -n "$tm_part" ]; then
+    d=$(( t - tm_since )); [ "$d" -ge 0 ] || d=0
+    v="tm_s_$tm_part"; printf -v "$v" '%s' $(( ${!v:-0} + d ))
+    [ "$tm_part" != settle ] || tm_ep_secs=$(( tm_ep_secs + d ))
+  fi
+  # A settle wait is one stretch of main moving: the reads between its looks do not end it, and any
+  # other part does.
+  case "$1" in
+    settle) [ -n "$tm_ep_at" ] || tm_ep_at=$(( t - tm_t0 )) ;;
+    look|ratelimit|"") ;;
+    *) tm_settle_close ;;
+  esac
+  tm_part="$1"; tm_since="$t"
+  return 0
+}
+# The part a wait belongs to, from the key wait_a_look is given.
+tm_wait_part(){
+  case "$1" in
+    turn:*) printf turn ;; settle:*) printf settle ;; head:*) printf '%s' "$tm_head_part" ;;
+    stacked:*|stacked-merged:*) printf base ;; caught-up:*|lag:*|ut-pull-ref) printf lag ;;
+    *) printf other ;;
+  esac
+}
+tm_event(){   # $1 = updates, turns or lost, $2 = the JSON object to add
+  local v="tm_$1"
+  [ -n "$tm_t0" ] || return 0
+  printf -v "$v" '%s' "${!v}${!v:+,}$2"
+}
+tm_write(){   # $1 = the run's exit
+  local t dir file line err p v parts=""
+  [ -n "$tm_t0" ] && [ -n "${slug:-}" ] || return 0
+  t="$(now)"; tm_at "" "$t"; tm_settle_close
+  for p in $TM_PARTS; do v="tm_s_$p"; parts="$parts${parts:+,}\"$p\":${!v:-0}"; done
+  dir="${MWR_TIMINGS_DIR:-$HOME/.claude/state/merge-timings}"; file="$dir/$slug.jsonl"
+  if ! line="$("$TM_JQ" -nc --arg repo "$slug" --arg head "${head:-}" --argjson pr "$(num_or "${pr:-}" 0)" \
+      --argjson started "$tm_t0" --argjson ended "$t" --argjson exit "$(num_or "$1" 0)" --argjson merged "$tm_merged" \
+      --argjson looks "$(num_or "${polls:-}" 0)" --argjson parts "{$parts}" --argjson updates "[$tm_updates]" \
+      --argjson settles "[$tm_settles]" --argjson turns "[$tm_turns]" --argjson lost "[$tm_lost]" \
+      --argjson runs "[$tm_runs]" --argjson ready "${tm_ready:-null}" --arg after "$tm_ready_after" \
+      '{v: 1, repo: $repo, pr: $pr, head: $head, started: $started, ended: $ended, seconds: ($ended - $started),
+        exit: $exit, merged: $merged, looks: $looks, parts: $parts, updates: $updates, settles: $settles,
+        turns: $turns, lost: $lost, runs: $runs, ready: $ready,
+        poll: (if $ready == null or $after != "checks" then null
+               else ([$runs[] | select(.head == $head) | .done] | max) as $d
+                 | if $d == null or $ready < $d then null else $ready - $d end end)}' 2>&1)"; then
+    say "Could not write its timings line to $file: it could not be made (${line:0:200}). This run is missing from the merge gap measurements (claude-config#4769); nothing else is changed by it."
+    return 0
+  fi
+  if ! err="$( { mkdir -p "${file%/*}" && printf '%s\n' "$line" >> "$file"; } 2>&1)"; then
+    say "Could not write its timings line to $file (${err:0:200}). This run is missing from the merge gap measurements (claude-config#4769); nothing else is changed by it."
+  fi
+  return 0
+}
+trap 'mwr_rc=$?; turn_leave; tm_write "$mwr_rc"; mp_clear; rr_cleanup; ut_cleanup; ex_cleanup; log_result "$mwr_rc"' EXIT
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 for t in gh jq git; do
   command -v "$t" >/dev/null 2>&1 || early "$t is not on PATH. Nothing was merged."
@@ -518,6 +599,8 @@ now(){
   date +%s
 }
 t0="$(now)"
+# The timings line's clock starts with the run's, in the part every look is in.
+tm_t0="$t0"; tm_part=look; tm_since="$t0"
 # This run, as lib/merge-target.sh's record of refused sign ins names it (claude-config#1626), handed
 # to every gate it asks, so the run and its gates count as one run there, not several.
 export MT_SIGNIN_RUN="mwr-$$-$t0"
@@ -1490,6 +1573,20 @@ pool_jobs(){
   [ "${2:-}" = 1 ] && pool_cache="$pool_cache"$'\n'"$1"$'\t'"$jobs"
   pool_got="$jobs"
 }
+# The timings line's record of one finished run of this head, from the jobs pool_note has just read
+# (claude-config#4769): its longest wait for a runner (queue), its first job's creation to its last
+# job's end (span), and that end (done). A job lacking any of the three times is left out.
+TM_RUN_JQ='[.[] | select((.created_at | type) == "string" and (.started_at | type) == "string" and (.completed_at | type) == "string")]
+  | if length == 0 then empty else
+    {run: ($id | tonumber), head: $head,
+     queue: (map((.started_at | fromdateiso8601) - (.created_at | fromdateiso8601)) | max),
+     span: ((map(.completed_at | fromdateiso8601) | max) - (map(.created_at | fromdateiso8601) | min)),
+     done: (map(.completed_at | fromdateiso8601) | max)} end'
+tm_run_note(){   # $1 = the run's id; pool_got holds its jobs
+  local r
+  r="$(printf '%s' "$pool_got" | jq -c --arg id "$1" --arg head "$head" "$TM_RUN_JQ" 2>/dev/null)" && [ -n "$r" ] && tm_event runs "$r"
+  return 0
+}
 POOL_WAITED_JQ='[.[] | select((.created_at | type) == "string" and (.started_at | type) == "string")
   | {name, at: (.created_at | fromdateiso8601), d: ((.started_at | fromdateiso8601) - (.created_at | fromdateiso8601))}
   | select(.d > $w)]'
@@ -1508,6 +1605,7 @@ pool_note(){
       say "Could not read the jobs of workflow run $id ($pool_err), so whether any of them waited for a runner is not known."
       continue
     fi
+    tm_run_note "$id"
     waited="$(printf '%s' "$pool_got" | jq -c --argjson w "$POOL_WAIT" "$POOL_WAITED_JQ" 2>/dev/null)"
     case "$waited" in ''|'[]') continue ;; esac
     # Each run is judged on its own counts: nothing carries over from the run before (#2714).
@@ -2051,6 +2149,7 @@ merge_settle(){
     return 0
   fi
   if [ "$(printf '%s' "$after" | jq -r '.state // ""')" = "MERGED" ]; then
+    tm_merged=true
     note=""; [ "$merge_rc" -ne 0 ] && note=" (gh exited $merge_rc after merging: ${merge_out:0:200})"
     finish_branch "Merged #$pr in $slug at ${head:0:7}${by_as:+ $by_as}$note"
   fi
@@ -2407,6 +2506,7 @@ polls_said(){
 # its new wait in line starts the still budget afresh, from the moment it joined the line again.
 turn_lost(){   # $1 = now
   [ -n "$dl_from" ] || return 0
+  tm_event lost "{\"at\":$(( $1 - t0 ))}"
   dl_used=$(( dl_used + $1 - dl_from )); dl_from=""
   line_from="$1"; line_moved_at=""; line_seen_ticket=""; line_seen_ahead=0; line_polls_from="$polls"
 }
@@ -2517,6 +2617,7 @@ wait_a_look(){   # $1 = what is being waited on, $2 = the status line, $3 = grow
     ''|*[!0-9]*) ;;
     *) pause="$3" ;;
   esac
+  tm_at "$(tm_wait_part "$1")" "$t"
   nap "$pause" "$2 Still waiting" "${5:-}"
 }
 # Sleep the wait it is given through the injected sleep, in one call when it is no longer than the heartbeat,
@@ -2584,10 +2685,11 @@ take_a_look(){
     if [ "$key" != "$wait_key" ]; then
       wait_key="$key"; wait_since="$(now)"; say "$line"; last_said="$(now)"; last_status=""
     fi
+    tm_at ratelimit
     nap "$GHP_WAIT" "$still"
   done
   # A pause or a full minute over is a wait ended: the next one is said afresh.
-  case "$wait_key" in pause|cap) wait_key="" ;; esac
+  case "$wait_key" in pause|cap) wait_key=""; tm_at look ;; esac
 }
 mins(){ if [ "$1" -ge 60 ] && [ $(( $1 % 60 )) -eq 0 ]; then printf '%dm' "$(( $1 / 60 ))"; else printf '%ds' "$1"; fi; }
 # A setting said as a person reads it: in minutes when it is a whole number of them, and in minutes
@@ -2804,6 +2906,7 @@ turn_check(){
       fi
       # The line reached it: its looks in line are spared from MWR_MAX_POLLS (claude-config#2351).
       line_spare
+      tm_event turns "{\"taken\":$(( t - t0 ))}"
       turn_state=held; turn_waited_from=""; dl_from="$t"
       [ -n "$taken_at" ] || taken_at="$t"
     fi
@@ -2937,6 +3040,7 @@ readme_rows_merge(){
 }
 
 while :; do
+  tm_at look
   polls=$((polls + 1))
   [ "$(polls_counted)" -le "$MAX_POLLS" ] || stop 3 "Out of time: $((polls - 1)) look(s) at #$pr without reaching a merge (MWR_MAX_POLLS). Nothing was merged; run the same command again to resume."
   take_a_look
@@ -3103,6 +3207,7 @@ EOF_VIEW
       wait_a_look "settle:$base" "Head ${head:0:7}: behind $base, with $base still moving; updating once it has been still for $(mins "$SETTLE")."
       continue
     fi
+    tm_at update; tm_upd="{\"at\":$(( tm_since - t0 )),\"behind\":$(num_or "$behind" 0)}"
     if ! upd="$(gh_as pr update-branch "$pr" --repo "$slug" 2>&1)"; then
       # Refused for the rate limit, which updates nothing: paused, and made at a later look
       # (claude-config#1482). Any other refusal is a conflict or a rule, for a person, unless the
@@ -3111,7 +3216,7 @@ EOF_VIEW
       if ghp_rate_limited "$upd"; then rate_pause "the update of #$pr with $base" "$upd"; continue; fi
       phase_local "merging $base into ${head:0:7} here, after GitHub refused the update"
       if readme_rows_merge; then
-        updates=$((updates + 1))
+        updates=$((updates + 1)); tm_event updates "$tm_upd"
         updated_from="$head"; updated_at="$(now)"; catching_up=1; tip_ok_for=""
         say "GitHub would not update #$pr with $base (${upd:0:200}), and the only conflict was in rows of README.md's mods table, so this merged $base into it here and pushed ${rr_new:0:7} to $branch (update $updates): $rr_report. Waiting for the new head's checks and lessons review."
         review_busy=""
@@ -3119,7 +3224,7 @@ EOF_VIEW
       fi
       stop 1 "Stopped: GitHub refused to update #$pr with $base: ${upd:0:500}. $rr_why Nothing was merged; resolve it by hand."
     fi
-    updates=$((updates + 1))
+    updates=$((updates + 1)); tm_event updates "$tm_upd"
     # The next look confirms the head against the branch again even if GitHub shows the same one,
     # since that is how an update GitHub has not shown looks (claude-config#1500).
     updated_from="$head"; updated_at="$(now)"; catching_up=1; tip_ok_for=""
@@ -3203,9 +3308,13 @@ EOF_VIEW
 
   if [ -n "$waiting" ]; then
     out_of_time "still has $waiting"
+    # Only the lessons review left is the review's time; anything else still open is the checks'.
+    if [ "$waiting" = "lessons review still running" ]; then tm_head_part=review; else tm_head_part=checks; fi
     wait_a_look "head:$head" "Head ${head:0:7}: waiting, $waiting." grows
     continue
   fi
+  # The look that found this head ready, and what it last waited on, for the line's poll.
+  tm_ready="$(now)"; tm_ready_after="$tm_head_part"; tm_head_part=checks
 
   # Ready by every reading here, so confirm again that the head is the branch's tip, since a push can
   # land while the checks run and GitHub can fail to show it (claude-config#1458). The gates decide.
@@ -3213,6 +3322,7 @@ EOF_VIEW
   # Still this run's turn, asked again at the last moment, since the look that took it may have been
   # a minute and a review ago: a run that has lost it never merges under the one that has it.
   turn_check || continue
+  tm_at gates
   cmd="$(merge_text "$head")"
   if ! why="$(ask_gate "$RED_GATE" "$cmd")"; then
     stop 1 "Stopped: block-red-merge.sh refused the merge of #$pr at ${head:0:7}: $why"
@@ -3252,17 +3362,20 @@ EOF_VIEW
   # What the checks left untested, run here where this change touches it, once the gates allow the
   # merge (claude-config#3312, see untested_step). After suites have run, round again, so every gate
   # and the head are judged afresh after what can be a long wait; the step is then done for this head.
+  tm_at untested
   untested_step || continue
   [ -z "$ut_ran" ] || continue
   say_untested
   say "Head ${head:0:7} is green, up to date with $base and reviewed, and every merge gate allows it. Merging, pinned to that head."
   by_as=""
+  tm_at merge
   merge_out="$(gh_as "${merge_argv[@]}" --match-head-commit "$head" 2>&1)"; merge_rc=$?
   merge_settle && continue
   # Still open at this head, and refused by gh for the base branch policy: the one merge this sends
   # with --admin, and only when GitHub's own answers, read now, say the review is all a bypass would
   # skip and that this account may bypass it (claude-config#3534, see bypass_judge).
   if policy_refused "$merge_out"; then
+    tm_at approval
     bypass_judge; brc=$?
     [ "$brc" -eq 5 ] && continue
     if [ "$brc" -eq 0 ]; then
@@ -3281,6 +3394,7 @@ EOF_VIEW
       # (claude-config#3571). bypass_judge returns 0 only with that token in hand: bypass_author
       # stops when gh gives none.
       say "Sending the same merge $by_as, pinned to that head."
+      tm_at merge
       merge_out="$(GH_TOKEN="$by_tok" gh "${merge_argv[@]}" --admin --match-head-commit "$head" 2>&1)"; merge_rc=$?
       merge_settle && continue
       stop 1 "Stopped: GitHub did not merge #$pr at ${head:0:7} $by_as: ${merge_out:0:500} Nothing was merged."

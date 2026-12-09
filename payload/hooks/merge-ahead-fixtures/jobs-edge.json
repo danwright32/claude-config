@@ -1,0 +1,12 @@
+{
+  "total_count": 7,
+  "jobs": [
+    {"id": 1, "run_id": 900, "run_attempt": 1, "name": "linux, 61 seconds", "status": "completed", "conclusion": "success", "created_at": "2026-12-09T17:00:00Z", "started_at": "2026-12-09T17:00:10Z", "completed_at": "2026-12-09T17:01:11Z", "labels": ["ubuntu-latest"]},
+    {"id": 2, "run_id": 900, "run_attempt": 1, "name": "macOS, 30 seconds", "status": "completed", "conclusion": "success", "created_at": "2026-12-09T17:00:00Z", "started_at": "2026-12-09T17:00:10Z", "completed_at": "2026-12-09T17:00:40Z", "labels": ["macos-14"]},
+    {"id": 3, "run_id": 900, "run_attempt": 1, "name": "Windows, 90 seconds", "status": "completed", "conclusion": "failure", "created_at": "2026-12-09T17:00:00Z", "started_at": "2026-12-09T17:00:10Z", "completed_at": "2026-12-09T17:01:40Z", "labels": ["windows-latest"]},
+    {"id": 4, "run_id": 900, "run_attempt": 1, "name": "self hosted, 300 seconds", "status": "completed", "conclusion": "success", "created_at": "2026-12-09T17:00:00Z", "started_at": "2026-12-09T17:00:10Z", "completed_at": "2026-12-09T17:05:10Z", "labels": ["self-hosted", "linux"]},
+    {"id": 5, "run_id": 900, "run_attempt": 1, "name": "skipped", "status": "completed", "conclusion": "skipped", "created_at": "2026-12-09T17:00:00Z", "started_at": "2026-12-09T17:00:00Z", "completed_at": "2026-12-09T17:00:00Z", "labels": ["ubuntu-latest"]},
+    {"id": 6, "run_id": 900, "run_attempt": 1, "name": "still running", "status": "in_progress", "conclusion": null, "created_at": "2026-12-09T17:00:00Z", "started_at": "2026-12-09T17:00:10Z", "completed_at": null, "labels": ["ubuntu-latest"]},
+    {"id": 7, "run_id": 900, "run_attempt": 2, "name": "a larger runner, 59 seconds", "status": "completed", "conclusion": "success", "created_at": "2026-12-09T17:00:00Z", "started_at": "2026-12-09T17:00:10Z", "completed_at": "2026-12-09T17:01:09Z", "labels": ["big-runner-16-cores"]}
+  ]
+}

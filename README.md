@@ -4970,6 +4970,37 @@ to 9b), `-ci` (9c to 10), `-heads` (11 to 21), `-turn` (22 to 26b), `-line` (27 
 `-untested` (31 to 33) and `-bypass`, each dealt to a part by its own measured cost. Sections 9c to
 10 left the first suite for `-ci` on 2026-12-06 (claude-config#4519), when it was still the longest
 a receive could pick. All seven run the helper in one shared world, `hooks/lib/merge-when-ready-harness.sh`.
+So does `-timings` (section 35), a suite of its own so the slow ones above do not grow.
+
+Every run of the helper that read its repository ends by appending one JSON line, its timings line,
+to `$MWR_TIMINGS_DIR/<owner>/<name>.jsonl` (by default `~/.claude/state/merge-timings`, this Mac's
+own state, never synced), merged or not (claude-config#4769, phase 0 of the merge line). The line
+cuts the run's whole time into parts that add up to it: the wait in line for the turn, a stacked
+base, main settling, the update, GitHub lagging behind a head, the checks, the lessons review alone,
+this session's looks being used up, the merge gates, the untested suites, deciding a bypass of a
+missing approval, the merge call, and the reads between waits. It also lists each update (when, and
+how far behind), each settle wait, each turn taken and lost, each run of the head whose jobs the
+runner note read (its longest wait for a runner, its span and its end), and the poll: from the last
+job of the merged head's runs ending to the look that found the head ready. Recording asks GitHub
+nothing more; the line is made and written in the exit trap after the turn is given up, and a line
+that cannot be made or written is said in the helper's output and changes neither its exit nor any
+wait.
+
+`tools/merge-gap-report.py` reads those lines with GitHub's records: `fetch --cache <folder>` lists
+each repository's merged pull requests (with no `--repo`, every repository this Mac's helper has
+merged in, from its turn queue and timings folders) and prices them, by default only those ending a
+busy gap and with `--price all` every one; `report --cache <folder>` gives, over `--windows` equal
+windows of the last `--days`, the gaps between merges, the busy ones (two or more waiting) split into
+before the merged head's run, runner queue, CI and after CI (with any wait for an approval after CI),
+the same gaps from timings lines, how often the squash commit's tree equals the merged head's,
+main runs red after their pull request's head passed, the runner queue, the price per merged pull
+request, and the settle waits after a turn taken back or taken from the line, each with its spread
+over the windows. `--anonymous` names repositories by letter. Its suite is `tools/test-merge-gap-report.sh`.
+The price is `hooks/lib/merge-ahead.sh price <owner/name> <pr>`: GitHub's billing rule, each job's
+minutes rounded up on their own times its runner's multiplier (Linux 1, Windows 2, macOS 10, self
+hosted free), over every run on the pull request's branch whose head is one of its commits, every
+attempt, and main's push runs on its merge commit. It is run as a child process, never sourced, and
+answers in one line; the merge line's spending brake prices through the same rule (`hooks/test-merge-ahead.sh`).
 
 Checks that have reported being green is not the head's CI being green (claude-config#1087). A
 workflow run can exist for minutes before any of its jobs registers a check (the booking app's CI waits on a

@@ -1,0 +1,1 @@
+{"total_count":1,"workflow_runs":[{"conclusion":"success","created_at":"2026-12-09T17:47:39Z","event":"push","head_branch":"main","head_sha":"926542ec7a9589df397a7372571b349edf00667a","id":48365964640,"name":"tests","run_attempt":1,"run_started_at":"2026-12-09T17:47:39Z","status":"completed","updated_at":"2026-12-09T17:49:38Z"}]}

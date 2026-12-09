@@ -1,0 +1,1 @@
+{"base":{"ref":"main"},"created_at":"2026-12-09T17:05:54Z","head":{"ref":"fix/4722-claim-by-worktree","sha":"dd919b105451feff918d2b309e84d61d81fabb17"},"merge_commit_sha":"926542ec7a9589df397a7372571b349edf00667a","merged_at":"2026-12-09T17:47:36Z","number":4766,"state":"closed"}
