@@ -136,6 +136,16 @@ case "$command" in
   *ALLOW_RED_MERGE=1*) exit 0 ;;
 esac
 
+# Who made a merge call (claude-config#4610), which the rule that a repository carrying its own
+# merge tool merges through it asks below. Loaded for every merge, never only where a tool is
+# carried, so a gate without it says so on the first merge it judges. On stderr with exit 2, as
+# the other libraries are refused, because deny() needs jq and jq is not yet known to be here.
+# shellcheck source=lib/merge-caller.sh
+{ . "$HOOK_DIR/lib/merge-caller.sh" 2>/dev/null && declare -F mc_tool_caller >/dev/null; } || {
+  echo "Refusing to merge: block-red-merge.sh could not load $HOOK_DIR/lib/merge-caller.sh, which reads whether a merge call was made by the repository's own merge tool, so this gate is not whole and whether this merge takes the route its repository requires could not be checked. A library this gate cannot load is not a merge with nothing to check. Reinstall the hooks with claude-sync pull. Deliberate override: ALLOW_RED_MERGE=1 <the same command>." >&2
+  exit 2
+}
+
 # THIS GATE'S OWN READS ARE ASKED AGAIN when GitHub did not answer (claude-config#1081). Since #1061
 # merge-when-ready.sh retries its reads, but it hands the final pinned merge to this gate, whose one
 # shot reads turned a single TLS timeout or reset into a refusal that stopped the merge after the whole
@@ -288,11 +298,27 @@ pinned_how=""
 # bypassing this repo's script silently also lost the pin, landing on the weakest merge available
 # and the one they were least likely to have asked for: a second rule put behind an existing
 # override widens every use of that override, and nothing at the point of use says so (L448).
+#
+# THE TOOL'S OWN CALL IS NOT REFUSED BY THIS RULE (claude-config#4610). The tool merges by calling
+# gh itself, and the guard on gh hands this gate that call in the words a typed one has
+# (lib/merge-gates.sh), so refusing it would leave a repository carrying a tool with no way to
+# merge at all. The two are told apart by who is calling, read from the processes the call came
+# through and never from anything the caller says (mc_tool_caller in lib/merge-caller.sh, whose
+# header says what counts as the tool and what it cannot see). Only this rule is lifted: the
+# checks, the base and the commit pin below judge the tool's call as they judge any other. With
+# the processes not readable the call is refused as before, saying so.
 if [ -n "$pinned_tool" ]; then
   case "$command" in
     *SKIP_MERGE_TOOL=1*) ;;
     *)
-      deny "This repo merges through its own commit pinned tool ($pinned_tool), not through $merge_route. Run: $pinned_how . It judges the checks against the commit at the head and hands GitHub that commit, so a push landing in the seconds between the two cannot be merged unjudged, and it confirms afterwards that the commit landed on the base its checks were run against. A plain merge skips all of that and looks identical afterwards. Deliberate override: SKIP_MERGE_TOOL=1 <the same command>, which skips this rule only: the merge must still pin its commit."
+      tool_rule="This repo merges through its own commit pinned tool ($pinned_tool), not through $merge_route. Run: $pinned_how . It judges the checks against the commit at the head and hands GitHub that commit, so a push landing in the seconds between the two cannot be merged unjudged, and it confirms afterwards that the commit landed on the base its checks were run against. A plain merge skips all of that and looks identical afterwards. Deliberate override: SKIP_MERGE_TOOL=1 <the same command>, which skips this rule only: the merge must still pin its commit."
+      mc_tool_caller "$PWD" "$pinned_tool"; caller_rc=$?
+      case "$caller_rc" in
+        0) ;;
+        2) deny "$tool_rule If this call is that tool's own, that could not be told, because $MC_WHY." ;;
+        3) deny "$tool_rule This call was not taken as that tool's own, because $MC_WHY. Run the tool as written above, from the file as the commit at HEAD holds it." ;;
+        *) deny "$tool_rule" ;;
+      esac
       ;;
   esac
 fi
