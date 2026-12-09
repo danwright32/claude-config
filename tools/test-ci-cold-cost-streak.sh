@@ -432,7 +432,7 @@ waited_answer(){ # waited_answer <check name> <answer> <a pattern the why must m
 
 make_case wait-slow "$(rep M 9)"
 waits wait-slow 75 140 62 61 377 10 4 3 2
-waited_answer "#4523 nine runs whose middle slowest wait is 61 seconds are red" red "the middle one of main's last 9 trees with a runner wait waited 61s, over 60s*c000000001 (run 1001) 75s*c000000009 (run 1009) 2s*" wait-slow
+waited_answer "#4523 nine runs whose middle slowest wait is 61 seconds are slow" slow "the middle one of main's last 9 trees with a runner wait waited 61s, over 60s*c000000001 (run 1001) 75s*c000000009 (run 1009) 2s*" wait-slow
 
 make_case wait-spell "$(rep M 9)"
 waits wait-spell 377 95 88 70 5 4 3 2 2
@@ -440,10 +440,10 @@ waited_answer "#4523 four runs that waited long among nine are green: one spell 
 
 make_case wait-at-limit "$(rep M 9)"
 waits wait-at-limit 60 60 60 60 60 60 60 60 60
-waited_answer "#4523 a middle wait of exactly 60 seconds is green: red is over the limit, not at it" green "*waited 60s, at or under 60s*" wait-at-limit
+waited_answer "#4523 a middle wait of exactly 60 seconds is green: slow is over the limit, not at it" green "*waited 60s, at or under 60s*" wait-at-limit
 make_case wait-just-over "$(rep M 9)"
 waits wait-just-over 61 61 61 61 61 61 61 61 61
-waited_answer "#4523 and 61 is red" red "*waited 61s, over 60s*" wait-just-over
+waited_answer "#4523 and 61 is slow" slow "*waited 61s, over 60s*" wait-just-over
 
 make_case wait-eight "$(rep M 9)"
 waits wait-eight 300 300 300 300 300 300 300 300
@@ -460,7 +460,7 @@ waits wait-newest-short 5 5 5 5 5 5 5 5 5 300 300 300
 waited_answer "#4523 nine short waits are green however many long ones lie behind them" green "*waited 5s, at or under 60s*" wait-newest-short
 make_case wait-newest-long "$(rep M 12)"
 waits wait-newest-long 300 300 300 300 300 300 300 300 300 5 5 5
-waited_answer "#4523 and nine long waits are red however many short ones lie behind them" red "*waited 300s, over 60s*" wait-newest-long
+waited_answer "#4523 and nine long waits are slow however many short ones lie behind them" slow "*waited 300s, over 60s*" wait-newest-long
 
 # A record that does not hold a whole number of seconds is no reading: passed over and named.
 make_case wait-unreadable "$(rep M 10)"
@@ -694,7 +694,7 @@ WWAIT="$TMPROOT/walk-wait-slow.out"; WWAIT_RC="$(walk_kept wait-slow "$WWAIT")"
 got="$(settled "$WWAIT" "$WWAIT_RC" "$TMPROOT/kept-wait.txt" | wait_of)"
 # shellcheck disable=SC2254
 case "$got" in
-  "runner-wait=red"$'\n'"runner-wait-why=the middle one of main's last 9 trees with a runner wait waited 61s, over 60s"*$'\n'"exit 0") check "#4523 settle passes the walk's runner wait answer through as it was given" ok ;;
+  "runner-wait=slow"$'\n'"runner-wait-why=the middle one of main's last 9 trees with a runner wait waited 61s, over 60s"*$'\n'"exit 0") check "#4523 settle passes the walk's runner wait answer through as it was given" ok ;;
   *) check "#4523 settle passes the walk's runner wait answer through as it was given" "answered: $(tr '\n' '|' <<< "$got" | cut -c1-500)" ;;
 esac
 got="$(settled "$TMPROOT/walk-cut.out" 124 "$TMPROOT/kept-wait-cut.txt" | wait_of)"

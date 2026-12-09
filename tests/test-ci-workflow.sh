@@ -119,22 +119,32 @@ r="$(group_per_commit_on_main "$REAL")"
 # green; a run canceled part way leaves nothing anyone reads. Anything that writes elsewhere (a
 # permission to write, a secret, a push, a write to GitHub's API) would be left half done by a
 # cancel, so a workflow that cancels may hold none of them, and adding one means deciding again.
+# Every workflow file is judged, since any of them may cancel. It reads the workflow file only: a
+# script a step runs is judged by whoever reviews that script.
 cancel_writes_nothing(){ # cancel_writes_nothing <workflow> -> ok, or what it could leave half done
   local code v out=""
   code="$(code_of "$1")"
   v="$(sed -n 's/^[[:space:]]*cancel-in-progress:[[:space:]]*//p' <<< "$code")"
   case "$v" in ''|false) echo ok; return ;; esac
-  grep -qE '^[[:space:]]*(permissions:[[:space:]]*write-all|[a-z-]+:[[:space:]]*write)[[:space:]]*$' <<< "$code" && out="$out a job may write through its token;"
+  grep -qE '^[[:space:]]*(permissions:[[:space:]]*write-all|[a-z-]+:[[:space:]]*write)[[:space:]]*$|[{,][[:space:]]*[a-z-]+:[[:space:]]*write[[:space:]]*[,}]|permissions:[[:space:]]*write-all' <<< "$code" && out="$out a job may write through its token;"
   grep -qE 'secrets\.' <<< "$code" && out="$out it reads a secret, which can write somewhere else;"
   grep -qE 'git[[:space:]]+push' <<< "$code" && out="$out a step pushes;"
   grep -qE 'gh[[:space:]]+(pr|issue|release|run|workflow|secret|variable|label|repo|cache)[[:space:]]+(create|edit|close|comment|merge|delete|rerun|cancel|run|set|review|reopen|upload)' <<< "$code" && out="$out a step changes something through gh;"
-  grep -qE '(-X|--method)[[:space:]]*(POST|PUT|PATCH|DELETE)|curl[^|]*(-d|--data)' <<< "$code" && out="$out a step writes to an API;"
+  # gh api sends a POST whenever it is handed a field or a body, with no -X said.
+  grep -qE '(-X|--method)[[:space:]]*(POST|PUT|PATCH|DELETE)|curl[^|]*(-d|--data)|gh[[:space:]]+api([[:space:]]|$).*[[:space:]](-f|-F|--field|--raw-field|--input)([[:space:]=]|$)' <<< "$code" && out="$out a step writes to an API;"
   [ -z "$out" ] && echo ok || echo "${out# }"
 }
-r="$(cancel_writes_nothing "$REAL")"
-[ "$r" = ok ] \
-  && check "#4523 the workflow that cancels a superseded run writes nothing outside the run a cancel could leave half done" ok \
-  || check "#4523 the workflow that cancels a superseded run writes nothing outside the run a cancel could leave half done" "$r"
+bad=""; seen=0
+for wf in "$WORKFLOWS"/*.yml "$WORKFLOWS"/*.yaml; do
+  [ -f "$wf" ] || continue
+  seen=$((seen + 1))
+  r="$(cancel_writes_nothing "$wf")"
+  [ "$r" = ok ] || bad="$bad ${wf##*/}: $r"
+done
+[ "$seen" -ge 2 ] || bad="$bad only $seen workflow file(s) were found in $WORKFLOWS, so the sweep judged nearly nothing;"
+[ -z "$bad" ] \
+  && check "#4523 no workflow that cancels a superseded run writes anything outside the run a cancel could leave half done" ok \
+  || check "#4523 no workflow that cancels a superseded run writes anything outside the run a cancel could leave half done" "${bad# }"
 bad=""
 sed 's/^\([[:space:]]*\)contents: read[[:space:]]*$/\1contents: write/' "$REAL" > "$TMPROOT/cancel-write.yml"
 grep -q 'contents: write' "$TMPROOT/cancel-write.yml" || bad="$bad the control could not make a write permission;"
@@ -147,6 +157,19 @@ printf 'concurrency:\n  group: g\n  cancel-in-progress: true\njobs:\n  a:\n    s
 [ "$(cancel_writes_nothing "$TMPROOT/cancel-api.yml")" != ok ] || bad="$bad a write to the API passed;"
 printf 'concurrency:\n  group: g\n  cancel-in-progress: true\njobs:\n  a:\n    steps:\n      - run: gh pr comment 1 --body x\n' > "$TMPROOT/cancel-gh.yml"
 [ "$(cancel_writes_nothing "$TMPROOT/cancel-gh.yml")" != ok ] || bad="$bad a comment through gh passed;"
+for how in '-f title=x' '-F n=1' '--field title=x' '--raw-field title=x' '--input body.json'; do
+  printf 'concurrency:\n  group: g\n  cancel-in-progress: true\njobs:\n  a:\n    steps:\n      - run: gh api repos/o/r/issues %s\n' "$how" > "$TMPROOT/cancel-api-field.yml"
+  [ "$(cancel_writes_nothing "$TMPROOT/cancel-api-field.yml")" != ok ] || bad="$bad gh api with $how and no -X passed;"
+done
+printf 'concurrency:\n  group: g\n  cancel-in-progress: true\njobs:\n  a:\n    steps:\n      - run: gh api "repos/o/r/actions/runs?per_page=100" --jq .total_count\n' > "$TMPROOT/cancel-api-read.yml"
+[ "$(cancel_writes_nothing "$TMPROOT/cancel-api-read.yml")" = ok ] || bad="$bad a read through gh api was refused;"
+printf 'concurrency:\n  group: g\n  cancel-in-progress: true\npermissions: { contents: write }\n' > "$TMPROOT/cancel-flow.yml"
+[ "$(cancel_writes_nothing "$TMPROOT/cancel-flow.yml")" != ok ] || bad="$bad a write permission written on one line passed;"
+printf 'concurrency:\n  group: g\n  cancel-in-progress: true\npermissions: { contents: read }\n' > "$TMPROOT/cancel-flow-read.yml"
+[ "$(cancel_writes_nothing "$TMPROOT/cancel-flow-read.yml")" = ok ] || bad="$bad a read permission written on one line was refused;"
+sed 's/^\([[:space:]]*\)contents: read[[:space:]]*$/\1contents: write/' "$WORKFLOWS/account-limits-app.yml" > "$TMPROOT/cancel-app-write.yml"
+grep -q 'contents: write' "$TMPROOT/cancel-app-write.yml" || bad="$bad the control could not make a write permission in account-limits-app.yml;"
+[ "$(cancel_writes_nothing "$TMPROOT/cancel-app-write.yml")" != ok ] || bad="$bad account-limits-app.yml with a write permission passed;"
 printf 'concurrency:\n  group: g\n  cancel-in-progress: false\npermissions:\n  contents: write\n' > "$TMPROOT/no-cancel-write.yml"
 [ "$(cancel_writes_nothing "$TMPROOT/no-cancel-write.yml")" = ok ] || bad="$bad a workflow that never cancels was refused for writing;"
 [ -z "$bad" ] \
@@ -819,20 +842,24 @@ else
   [ -z "$bad" ] \
     && check "#3863 the fan in is red when the cold cost case ran slow over main's last runs, and only then" ok \
     || check "#3863 the fan in is red when the cold cost case ran slow over main's last runs, and only then" "${bad# }"
-  # The runner wait over main's last runs (#4523): red turns the fan in red, unmeasured is a warning
-  # saying why, and beside a red cold cost answer both are said.
+  # The runner wait over main's last runs (#4523): slow is a warning in the log and a line on the
+  # summary page and never turns the fan in red, unmeasured is a warning saying why, and beside a
+  # red cold cost answer both are said.
   bad=""
-  RUNNER_WAIT=red RUNNER_WAIT_WHY=why DEAL=success PARTS=success bash -c "$verdict" > /dev/null 2>&1 && bad="$bad 'red' passed;"
-  for cs in green unmeasured ""; do
+  for cs in slow green unmeasured ""; do
     RUNNER_WAIT="$cs" RUNNER_WAIT_WHY=why DEAL=success PARTS=success bash -c "$verdict" > /dev/null 2>&1 || bad="$bad '$cs' failed;"
   done
-  both="$(COLD_DRIFT=red COLD_DRIFT_WHY=the-drift-why RUNNER_WAIT=red RUNNER_WAIT_WHY=the-wait-why DEAL=success PARTS=success bash -c "$verdict" 2>&1)" && bad="$bad both red passed;"
-  case "$both" in *the-drift-why*the-wait-why*) ;; *) bad="$bad with both red it said only: $(tr '\n' '|' <<< "$both" | cut -c1-300);" ;; esac
+  : > "$TMPROOT/wait-summary"
+  said="$(GITHUB_STEP_SUMMARY="$TMPROOT/wait-summary" RUNNER_WAIT=slow RUNNER_WAIT_WHY=the-wait-why DEAL=success PARTS=success bash -c "$verdict" 2>&1)"
+  case "$said" in *"::warning title=Runs waited too long for a runner"*the-wait-why*) ;; *) bad="$bad a slow runner wait is not a warning naming why: $(tr '\n' '|' <<< "$said" | cut -c1-300);" ;; esac
+  grep -qF 'the-wait-why' "$TMPROOT/wait-summary" || bad="$bad a slow runner wait left no line on the summary page;"
+  both="$(COLD_DRIFT=red COLD_DRIFT_WHY=the-drift-why RUNNER_WAIT=slow RUNNER_WAIT_WHY=the-wait-why DEAL=success PARTS=success bash -c "$verdict" 2>&1)" && bad="$bad a red cold cost answer beside a slow wait passed;"
+  case "$both" in *the-drift-why*the-wait-why*) ;; *) bad="$bad beside a red cold cost answer it said only: $(tr '\n' '|' <<< "$both" | cut -c1-300);" ;; esac
   said="$(RUNNER_WAIT=unmeasured RUNNER_WAIT_WHY=the-wait-why DEAL=success PARTS=success bash -c "$verdict" 2>&1)"
   case "$said" in *"::warning"*the-wait-why*) ;; *) bad="$bad an unmeasured runner wait is not a warning naming why;" ;; esac
   [ -z "$bad" ] \
-    && check "#4523 the fan in is red when runs waited too long for a runner over main's last runs, and only then" ok \
-    || check "#4523 the fan in is red when runs waited too long for a runner over main's last runs, and only then" "${bad# }"
+    && check "#4523 runs that waited too long for a runner over main's last runs warn in the log and on the summary page and never turn the fan in red" ok \
+    || check "#4523 runs that waited too long for a runner over main's last runs warn in the log and on the summary page and never turn the fan in red" "${bad# }"
 fi
 miss=""
 for want in 'RUNNER_WAIT:[[:space:]]*\$\{\{ needs\.deal\.outputs\.runner-wait \}\}' 'RUNNER_WAIT_WHY:[[:space:]]*\$\{\{ needs\.deal\.outputs\.runner-wait-why \}\}'; do
@@ -1094,42 +1121,50 @@ else
     && check "#4355 a run whose tree already passed starts one part job, and says which run it stands on" ok \
     || check "#4355 a run whose tree already passed starts one part job, and says which run it stands on" "rc=$dsrc, output: $(tr '\n' ' ' <<< "$dso" | cut -c1-200)"
 
-  # #4523: the deal reads the runners other runs hold (tools/ci-free-runners.sh, tested on its own in
-  # tools/test-ci-free-runners.sh) and deals into no more parts than it answers. Run here with a
-  # stand in for that tool, a `timeout` that runs what it is given, and a runner that records the
-  # cap it was handed. Every read that fails deals up to the cap, as before, and says so.
+  # #4523: the deal is made at the cap, the read of the runners other runs hold
+  # (tools/ci-free-runners.sh, tested on its own in tools/test-ci-free-runners.sh) is handed the
+  # measured seconds it dealt, and the deal is made again only where the read answers fewer parts
+  # than it used. Run here with a stand in for that tool, a `timeout` that runs what it is given, and
+  # a runner that deals up to the cap it is handed and records each cap. Every read that fails deals
+  # the cap, as before, and says so in the log, on the summary page and as a warning.
   mkdir -p "$DS/bin" "$DS/tools"
   printf '#!/usr/bin/env bash\nshift\nexec "$@"\n' > "$DS/bin/timeout"; chmod +x "$DS/bin/timeout"
-  runners_step(){ # runners_step <parts the stub deals> <reused run, or empty> <the stand in: absent, fail, or a number it answers>
+  runners_step(){ # runners_step <the most parts the stub deals> <reused run, or empty> <the stand in: absent, fail, or a number it answers> [stubborn]
     rm -f "$DS/cap-seen" "$DS/runners-ran" "$DS/tools/ci-free-runners.sh"
     case "$3" in
       absent) ;;
-      fail) printf '#!/usr/bin/env bash\n: > runners-ran\necho "went wrong" >&2\nexit 3\n' > "$DS/tools/ci-free-runners.sh" ;;
-      *) printf '#!/usr/bin/env bash\n: > runners-ran\nprintf "max-parts=%%s\\nrunners-said=Free runners: a stand in said %%s.\\n" %s %s\n' "$3" "$3" > "$DS/tools/ci-free-runners.sh" ;;
+      fail) printf '#!/usr/bin/env bash\necho "$RUNNERS_DEALT_SECONDS" > runners-ran\necho "went wrong" >&2\nexit 3\n' > "$DS/tools/ci-free-runners.sh" ;;
+      *) printf '#!/usr/bin/env bash\necho "$RUNNERS_DEALT_SECONDS" > runners-ran\nprintf "max-parts=%%s\\nrunners-said=Free runners: a stand in said %%s.\\n" %s %s\n' "$3" "$3" > "$DS/tools/ci-free-runners.sh" ;;
     esac
-    printf '#!/usr/bin/env bash\necho "$HOOK_TESTS_DEAL_MAX_PARTS" > cap-seen\nfor i in $(seq 1 %s); do printf "%%s\\tt/test-%%s.sh\\t5\\tmeasured\\n" "$i" "$i"; done\necho "run-all-tests: dealt %s suite(s) into %s part(s), as a stand in" >&2\n' "$1" "$1" "$1" > "$DS/payload/hooks/run-all-tests.sh"
+    # Deals min(n, cap) parts of one 5 second suite each, or n whatever the cap with stubborn.
+    printf '#!/usr/bin/env bash\nprintf "%%s " "$HOOK_TESTS_DEAL_MAX_PARTS" >> cap-seen\nn=%s\n[ "%s" = stubborn ] || [ "$n" -le "$HOOK_TESTS_DEAL_MAX_PARTS" ] || n="$HOOK_TESTS_DEAL_MAX_PARTS"\ni=0; while [ "$i" -lt "$n" ]; do i=$((i + 1)); printf "%%s\\tt/test-%%s.sh\\t5\\tmeasured\\n" "$i" "$i"; done\necho "run-all-tests: dealt $n suite(s) into $n part(s), as a stand in" >&2\n' "$1" "${4:-}" > "$DS/payload/hooks/run-all-tests.sh"
     : > "$DS/out"; : > "$DS/summary"
     (cd "$DS" && PATH="$DS/bin:$PATH" GITHUB_OUTPUT="$DS/out" GITHUB_STEP_SUMMARY="$DS/summary" RUNNER_TEMP="$DS/tmp" HOOK_TESTS_DEAL=auto \
       HOOK_TESTS_DEAL_PART_SECONDS=100 HOOK_TESTS_DEAL_MAX_PARTS=4 REUSED_RUN="$2" bash -e -o pipefail -c "$dbody" > "$DS/log" 2>&1); dsrc=$?
-    dso="$(cat "$DS/out")"; dss="$(cat "$DS/summary")"; dcap="$(cat "$DS/cap-seen" 2> /dev/null)"
+    dso="$(cat "$DS/out")"; dss="$(cat "$DS/summary")"; dcap="$(cat "$DS/cap-seen" 2> /dev/null)"; dcap="${dcap% }"
   }
-  runners_step 2 "" 2
-  { [ "$dsrc" -eq 0 ] && [ "$dcap" = 2 ] && grep -qx 'count=2' <<< "$dso" && grep -qF 'Free runners: a stand in said 2.' <<< "$dss"; } \
-    && check "#4523 the deal is handed the parts the free runners allow as its cap, and the summary page says what the read found" ok \
-    || check "#4523 the deal is handed the parts the free runners allow as its cap, and the summary page says what the read found" "rc=$dsrc, cap handed: '$dcap', output: $(tr '\n' ' ' <<< "$dso" | cut -c1-200), summary: $dss"
-  runners_step 3 "" 2
+  runners_step 4 "" 2
+  { [ "$dsrc" -eq 0 ] && [ "$dcap" = "4 2" ] && [ "$(cat "$DS/runners-ran" 2> /dev/null)" = 20 ] && grep -qx 'count=2' <<< "$dso" && grep -qF 'Free runners: a stand in said 2.' <<< "$dss"; } \
+    && check "#4523 the deal at the cap hands its measured seconds to the read, is made again at the parts it answers, and the summary page says what it found" ok \
+    || check "#4523 the deal at the cap hands its measured seconds to the read, is made again at the parts it answers, and the summary page says what it found" "rc=$dsrc, caps handed: '$dcap', seconds handed: '$(cat "$DS/runners-ran" 2>&1)', output: $(tr '\n' ' ' <<< "$dso" | cut -c1-200), summary: $dss"
+  runners_step 2 "" 3
+  { [ "$dsrc" -eq 0 ] && [ "$dcap" = 4 ] && grep -qx 'count=2' <<< "$dso"; } \
+    && check "#4523 a deal at the cap that already fits the parts the read answers is not made again" ok \
+    || check "#4523 a deal at the cap that already fits the parts the read answers is not made again" "rc=$dsrc, caps handed: '$dcap', output: $(tr '\n' ' ' <<< "$dso" | cut -c1-200)"
+  runners_step 3 "" 2 stubborn
   { [ "$dsrc" -ne 0 ] && ! grep -q '^parts=' <<< "$dso"; } \
     && check "#4523 a deal into more parts than the free runners allow starts no part job" ok \
     || check "#4523 a deal into more parts than the free runners allow starts no part job" "rc=$dsrc, output: $(tr '\n' ' ' <<< "$dso" | cut -c1-200)"
   bad=""
   for how in fail absent 9 0 x; do
     runners_step 3 "" "$how"
-    { [ "$dsrc" -eq 0 ] && [ "$dcap" = 4 ] && grep -qx 'count=3' <<< "$dso" && grep -qF 'Free runners: NOT MEASURED' <<< "$dss" && grep -qF 'Free runners: NOT MEASURED' "$DS/log"; } \
-      || bad="$bad a read that answered '$how' gave rc=$dsrc, cap '$dcap', summary: $(tr '\n' ' ' <<< "$dss" | cut -c1-300);"
+    { [ "$dsrc" -eq 0 ] && [ "$dcap" = 4 ] && grep -qx 'count=3' <<< "$dso" && grep -qF 'Free runners: NOT MEASURED' <<< "$dss" \
+        && grep -qF 'Free runners: NOT MEASURED' "$DS/log" && grep -qF '::warning title=Free runners not measured::Free runners: NOT MEASURED' "$DS/log"; } \
+      || bad="$bad a read that answered '$how' gave rc=$dsrc, caps '$dcap', summary: $(tr '\n' ' ' <<< "$dss" | cut -c1-300);"
   done
   [ -z "$bad" ] \
-    && check "#4523 a read of the free runners that fails, is missing or answers outside 1 to the cap deals up to the cap and says NOT MEASURED in the log and on the summary page" ok \
-    || check "#4523 a read of the free runners that fails, is missing or answers outside 1 to the cap deals up to the cap and says NOT MEASURED in the log and on the summary page" "${bad# }"
+    && check "#4523 a read of the free runners that fails, is missing or answers outside 1 to the cap deals the cap and says NOT MEASURED in the log, on the summary page and as a warning" ok \
+    || check "#4523 a read of the free runners that fails, is missing or answers outside 1 to the cap deals the cap and says NOT MEASURED in the log, on the summary page and as a warning" "${bad# }"
   runners_step 3 41 2
   { [ "$dsrc" -eq 0 ] && [ ! -e "$DS/runners-ran" ] && grep -qx 'count=1' <<< "$dso"; } \
     && check "#4523 a run whose tree already passed does not read the free runners" ok \

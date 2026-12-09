@@ -41,7 +41,7 @@
 # created_at in GitHub's jobs API (the runner-wait artifact, written by tools/ci-queue-wait.sh). This
 # holds the middle one of main's newest WAIT_RUNS trees that kept one to WAIT_LIMIT seconds:
 #
-#   red         the middle wait is over WAIT_LIMIT
+#   slow        the middle wait is over WAIT_LIMIT; the fan in warns, and never turns main red for it
 #   green       it is at or under it
 #   unmeasured  fewer than WAIT_RUNS trees in the newest WAIT_LOOKBACK commits kept a wait; a tree
 #               with none, or with one that is not a whole number of seconds, is passed over and
@@ -133,7 +133,7 @@ DRIFT_UNANSWERED=20
 # THE THIRD CHECK'S SETTINGS (#4523). WAIT_LIMIT is a setting, not a measurement: the 60 seconds a
 # job may wait that #4355 set as its limit, the same figure tools/ci-queue-wait.sh warns at. It is
 # held by the middle of WAIT_RUNS runs, nine for the reason DRIFT_RUNS is: five runs that waited
-# move it and four cannot, so one short spell of runs overlapping another is not red on its own.
+# move it and four cannot, so one short spell of runs overlapping another is not slow on its own.
 # WAIT_BARE_MAX bounds the trees without a wait it downloads, as
 # DRIFT_BARE_MAX does for the cold reading, so the walk does not grow while few runs have kept one.
 WAIT_RUNS=9
@@ -202,7 +202,7 @@ settle(){
     rwait=unmeasured; rwait_why="$gone, so they were not read. $READ_LOG"
   fi
   # The runner wait is never counted, so a walk that left only it unanswered leaves the others as given.
-  case "$rwait" in green|red|unmeasured) ;; *) rwait=unmeasured; rwait_why="the walk over main's recent runs exited 0 and left no runner wait answer this tool can read, so it was not read. $READ_LOG" ;; esac
+  case "$rwait" in green|slow|unmeasured) ;; *) rwait=unmeasured; rwait_why="the walk over main's recent runs exited 0 and left no runner wait answer this tool can read, so it was not read. $READ_LOG" ;; esac
   if [ -n "$record" ] && [ -e "$record" ]; then
     [ ! -f "$record" ] || n="$(sed -n 's/^unanswered-in-a-row=//p' "$record" 2> /dev/null | sed -n 1p)"
     if [[ "$n" =~ ^[0-9]{1,6}$ ]]; then before=$((10#$n)); kept=yes; else kept=unreadable; fi
@@ -422,7 +422,7 @@ if [ "$wait_n" -ge "$WAIT_RUNS" ]; then
   wmid="$(sort -n <<< "$waits" | awk -v want="$(( (WAIT_RUNS + 1) / 2 ))" 'NF { n++; if (n == want) print }')"
   wpassed="${wbare_names:+ Passed over, having kept no wait: ${wbare_names#, }.}$wbad_passed"
   if [ "$wmid" -gt "$WAIT_LIMIT" ]; then
-    rwait=red
+    rwait=slow
     rwait_why="the middle one of main's last $WAIT_RUNS trees with a runner wait waited ${wmid}s, over ${WAIT_LIMIT}s. Each run's slowest job's wait for a runner, newest first: ${wait_names#, }.$wpassed Runs that overlap another run ask for more runners than the account runs at once, and their parts queue; read each run's summary for which jobs waited (#4523)."
   else
     rwait=green

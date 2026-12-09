@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # tools/ci-free-runners.sh says how many part jobs a run of the tests workflow may start, from the
-# jobs other runs of the repository hold or wait for when its deal is made (claude-config#4523): no
-# more than the runners those jobs leave, never fewer than its floor, never more than the deal's cap,
-# and the cap whenever the jobs could not be read, saying so.
+# jobs other runs of the repository hold or wait for when its deal is made (claude-config#4523): the
+# number of parts, from a floor worked out from what the run dealt up to the deal's cap, whose run
+# should end soonest, a part past the free runners ending after it waits for one; and the cap
+# whenever the jobs could not be read, saying so.
 #
-# Driven against a fake gh that serves made up answers of the runs and jobs APIs.
+# Driven against a fake gh that serves made up answers of the runs and jobs APIs, at a set time.
+# Every figure is made up. With the 12800 measured seconds most cases deal, the floor is 9 parts,
+# another run's part is taken to last about 296 s, and k parts end about 12800 / (k x 1.57) s after
+# they start: 510 s for 16, 582 for 14, 679 for 12, 815 for 10 and 906 for 9.
 set -uo pipefail
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).
@@ -35,19 +39,21 @@ case "${TMPROOT%/}" in
 esac
 trap 'rm -rf "$TMPROOT"' EXIT
 
-# The settings, read from the tool, each marked in its comment as a setting rather than a reading.
-TOTAL="$(sed -n 's/^RUNNERS_TOTAL=\([0-9][0-9]*\)$/\1/p' "$TOOL")"
-FLOOR="$(sed -n 's/^RUNNERS_FLOOR=\([0-9][0-9]*\)$/\1/p' "$TOOL")"
-[ "$TOTAL/$FLOOR" = "20/9" ] \
-  && check "#4523 the tool holds its two settings, 20 runners and a floor of 9 parts" ok \
-  || check "#4523 the tool holds its two settings, 20 runners and a floor of 9 parts" "read '$TOTAL' and '$FLOOR' from $TOOL"
+# The settings, read from the tool: the two that are not measurements say so in their comments, and
+# the measured ones point at where they were measured.
+setting(){ sed -n "s/^$1=\\([0-9.][0-9.]*\\)$/\\1/p" "$TOOL"; }
+got_settings="$(setting RUNNERS_TOTAL)/$(setting RUNNERS_PART_LIMIT)/$(setting RUNNERS_STEP_SECONDS)/$(setting RUNNERS_RATE_LEAST)/$(setting RUNNERS_RATE_MIDDLE)/$(setting RUNNERS_RATE_QUICKEST)"
+[ "$got_settings" = "20/1080/28/1.38/1.57/2.99" ] \
+  && check "#4523 the tool holds its settings: 20 runners, a part limit of 1080 s, 28 s of steps, and the rates 1.38, 1.57 and 2.99" ok \
+  || check "#4523 the tool holds its settings: 20 runners, a part limit of 1080 s, 28 s of steps, and the rates 1.38, 1.57 and 2.99" "read $got_settings from $TOOL"
+comment_above(){ awk -v k="$1" '/^#/ { c = c $0 "\n"; next } index($0, k "=") == 1 { print c; exit } !/^[A-Z_]+=/ { c = "" }' "$TOOL"; }
 miss=""
-for k in RUNNERS_TOTAL RUNNERS_FLOOR; do
-  awk -v k="$k" '/^#/ { c = c $0 "\n"; next } index($0, k "=") == 1 { print c; exit } { c = "" }' "$TOOL" | grep -q 'not a measurement' \
-    || miss="$miss $k;"
+for k in RUNNERS_TOTAL RUNNERS_PART_LIMIT; do comment_above "$k" | grep -q 'not a measurement' || miss="$miss $k;"; done
+for k in RUNNERS_STEP_SECONDS RUNNERS_RATE_LEAST RUNNERS_RATE_MIDDLE RUNNERS_RATE_QUICKEST; do
+  comment_above "$k" | grep -q 'README "CI runs the suites as several jobs"' || miss="$miss $k names no README section;"
 done
-[ -z "$miss" ] && check "#4523 each setting's comment says it is a setting, not a measurement" ok \
-  || check "#4523 each setting's comment says it is a setting, not a measurement" "no such words above:$miss"
+[ -z "$miss" ] && check "#4523 the settings say they are not measurements, and the measured figures say where they were measured" ok \
+  || check "#4523 the settings say they are not measurements, and the measured figures say where they were measured" "${miss# }"
 
 # The fake gh. Every answer is a file in the case's folder, and a missing file is the API failing.
 mkdir -p "$TMPROOT/bin"
@@ -64,92 +70,120 @@ esac
 GH
 chmod +x "$TMPROOT/bin/gh"
 
-# runs <case> <status> <id:event:branch>...: the runs API's answer for that status.
+NOW=1796299200
+# runs <case> <status> <id:event:branch[:workflow file]>...: the runs API's answer for that status.
 runs(){
-  local c="$TMPROOT/$1" st="$2" r
+  local c="$TMPROOT/$1" st="$2" r id ev br wf
   shift 2
   mkdir -p "$c"
   for r in "$@"; do
-    IFS=: read -r id ev br <<< "$r"
-    jq -nc --argjson id "$id" --arg ev "$ev" --arg br "$br" '{id: $id, event: $ev, head_branch: $br, path: ".github/workflows/tests.yml"}'
+    IFS=: read -r id ev br wf <<< "$r"
+    jq -nc --argjson id "$id" --arg ev "$ev" --arg br "$br" --arg p ".github/workflows/${wf:-tests.yml}" '{id: $id, event: $ev, head_branch: $br, path: $p}'
   done | jq -s '{total_count: length, workflow_runs: .}' > "$c/runs-$st.json"
 }
-# jobs <case> <run> <in progress parts> <queued parts> <completed parts> [<other job>:<status>]...
+# jobs_of <case> <run> <in progress parts> <queued parts> <completed parts> <seconds the running parts have run> [<other job>:<status>]...
 jobs_of(){
-  local c="$TMPROOT/$1" run="$2" ip="$3" q="$4" done_n="$5" n=0 extra st want
-  shift 5
+  local c="$TMPROOT/$1" run="$2" ip="$3" q="$4" done_n="$5" ran="$6" n=0 extra st want
+  shift 6
   mkdir -p "$c"
   # A counted loop, never seq, which on BSD counts down from 1 to 0 when asked for none.
   {
     for st in in_progress queued completed; do
       case "$st" in in_progress) want="$ip" ;; queued) want=$((ip + q)) ;; *) want=$((ip + q + done_n)) ;; esac
-      while [ "$n" -lt "$want" ]; do n=$((n + 1)); jq -nc --arg n "suites part $n" --arg s "$st" '{name: $n, status: $s}'; done
+      while [ "$n" -lt "$want" ]; do
+        n=$((n + 1))
+        jq -nc --arg n "suites part $n" --arg s "$st" --argjson at "$((NOW - ran))" \
+          '{name: $n, status: $s, started_at: (if $s == "queued" then null else ($at | todate) end)}'
+      done
     done
-    for extra in "$@"; do jq -nc --arg n "${extra%%:*}" --arg s "${extra#*:}" '{name: $n, status: $s}'; done
+    for extra in "$@"; do jq -nc --arg n "${extra%%:*}" --arg s "${extra#*:}" --argjson at "$NOW" '{name: $n, status: $s, started_at: ($at | todate)}'; done
   } | jq -s '{total_count: length, jobs: .}' > "$c/jobs-$run.json"
 }
-# free <case> [branch] [event]: the tool's stdout, then "exit <code>", for run 500 with a cap of 16.
+# free <case> [branch] [event] [cap] [dealt seconds]: the tool's stdout, then "exit <code>", for run 500.
 free(){
   local out rc
   out="$(FAKE="$TMPROOT/$1" RUNNERS_GH="$TMPROOT/bin/gh" RUNNERS_REPO=owner/repo RUNNERS_RUN_ID=500 RUNNERS_CAP="${4-16}" \
-    RUNNERS_BRANCH="${2-feat/mine}" RUNNERS_EVENT="${3-pull_request}" bash "$TOOL" 2> "$TMPROOT/$1.err")"; rc=$?
+    RUNNERS_DEALT_SECONDS="${5-12800}" RUNNERS_NOW="$NOW" RUNNERS_BRANCH="${2-feat/mine}" RUNNERS_EVENT="${3-pull_request}" bash "$TOOL" 2> "$TMPROOT/$1.err")"; rc=$?
   printf '%s\nexit %s\n' "$out" "$rc"
 }
-answers(){ # answers <check name> <max parts> <a pattern the said line must match> <case> [branch] [event] [cap]
+answers(){ # answers <check name> <max parts> <a pattern the said line must match> <case> [branch] [event] [cap] [dealt]
   local got
-  got="$(free "$4" "${5-feat/mine}" "${6-pull_request}" "${7-16}")"
+  got="$(free "$4" "${5-feat/mine}" "${6-pull_request}" "${7-16}" "${8-12800}")"
   # shellcheck disable=SC2254
   case "$got" in
     "max-parts=$2"$'\n'"runners-said="$3$'\n'"exit 0") check "$1" ok ;;
-    *) check "$1" "answered: $(tr '\n' '|' <<< "$got" | cut -c1-700) stderr: $(tr '\n' '|' < "$TMPROOT/$4.err" | cut -c1-300)" ;;
+    *) check "$1" "answered: $(tr '\n' '|' <<< "$got" | cut -c1-800) stderr: $(tr '\n' '|' < "$TMPROOT/$4.err" | cut -c1-300)" ;;
   esac
 }
+SHARED="*The 20 runners are shared by every repository of the account, and this read sees only this one."
 
 runs none in_progress; runs none queued
-answers "#4523 with no other run going, a run deals up to its cap" 16 "Free runners: no job of another run was running or queued, so this run deals into at most its cap of 16 parts." none
+answers "#4523 with no other run going, a run deals up to its cap, and says the runners are shared with repositories it cannot see" 16 "Free runners: no job of another run was running or queued, so this run deals into at most its cap of 16 parts.$SHARED" none
 
-# Another run holds 16 part jobs: 4 runners are left, under the floor, so the floor holds.
+# BELOW THE FLOOR. Another run's 16 parts have just started, leaving 4 runners. Nine parts would
+# still queue five of them and each would carry far more; sixteen wait for the same runners and end
+# sooner (about 805 s against 1,201), so the cap is dealt.
 runs busy in_progress 400:pull_request:feat/other; runs busy queued
-jobs_of busy 400 16 0 0 deal:completed
-answers "#4523 another run's 16 part jobs leave 4 runners, under the floor, so the run deals into the floor's 9" 9 "Free runners: 16 job(s) of 1 other run(s) were running or queued (16 of them part jobs), leaving 4 of the 20 runners, fewer than the floor of 9 parts, so this run deals into at most 9 parts and those past 4 wait for a runner*" busy
+jobs_of busy 400 16 0 0 0 deal:completed
+answers "#4523 with fewer runners free than the floor, a run deals its cap: fewer parts would still wait, and end later" 16 "Free runners: 16 job(s) of 1 other run(s) were running or queued (16 of them part jobs), leaving 4 of the 20 runners. Its cap of 16 parts should wait about 296s for runners and end about 805s from now, and no fewer parts, down to the floor, should end sooner (the floor at this run's 12800 measured seconds is 9 part(s), the fewest that keep a part within 1080s), so this run deals into at most its cap of 16 parts.$SHARED" busy
 
+# BETWEEN THE FLOOR AND THE CAP. Six parts just started leave 14 runners: 14 parts end in about 582 s,
+# where 16 wait about 296 s for two runners and end about 805 s.
 runs some in_progress 400:pull_request:feat/other; runs some queued
-jobs_of some 400 6 0 10 deal:completed
-answers "#4523 another run's 6 part jobs leave 14 runners, and the run deals into at most 14" 14 "Free runners: 6 job(s) of 1 other run(s) were running or queued (6 of them part jobs), leaving 14 of the 20 runners, so this run deals into at most 14 parts, fewer than its cap of 16, so none of them waits for another run's*" some
+jobs_of some 400 6 0 10 0 deal:completed
+answers "#4523 another run's 6 part jobs that just started leave 14 runners, and 14 parts end sooner than 16 that wait" 14 "Free runners: 6 job(s) of 1 other run(s) were running or queued (6 of them part jobs), leaving 14 of the 20 runners. 14 parts should end about 582s from now (waiting about 0s), and its cap of 16 parts about 805s (waiting about 296s for runners), so this run deals into at most 14 parts (the floor at this run's 12800 measured seconds is 9 part(s)*" some
+# The same six parts nearly done: two runners come back in about 16 s, so 16 parts end sooner.
+runs some-late in_progress 400:pull_request:feat/other; runs some-late queued
+jobs_of some-late 400 6 0 10 280
+answers "#4523 the same six parts nearly done give their runners back soon, so the cap ends sooner and is dealt" 16 "*Its cap of 16 parts should wait about 16s for runners and end about 525s from now*" some-late
+
+# THE FLOOR comes from what the run dealt: 12 runners free, 12 parts beat 16 at 12800 seconds, but at
+# 20000 seconds the floor is 14 parts and 16 end sooner than 14.
+runs twelve in_progress 400:pull_request:feat/other; runs twelve queued
+jobs_of twelve 400 8 0 0 0
+answers "#4523 at 12800 measured seconds, 8 busy runners and a floor of 9, a run deals 12 parts" 12 "*12 parts should end about 679s from now*" twelve
+answers "#4523 at 20000 measured seconds the floor is 14 parts, worked out from what the run dealt, so it deals the cap" 16 "*the floor at this run's 20000 measured seconds is 14 part(s)*" twelve feat/mine pull_request 16 20000
+answers "#4523 where even the cap may not keep a part within the limit, it says so and deals the cap" 16 "*at this run's 40000 measured seconds even the cap of 16 parts may not keep a part within 1080s*" twelve feat/mine pull_request 16 40000
 
 runs few in_progress 400:pull_request:feat/other; runs few queued
-jobs_of few 400 0 0 14 suite:in_progress
-answers "#4523 a run leaving more runners than the cap deals up to the cap, and the fan in of another run is counted" 16 "Free runners: 1 job(s) of 1 other run(s) were running or queued (0 of them part jobs), leaving 19 of the 20 runners, so this run deals into at most its cap of 16 parts." few
+jobs_of few 400 0 0 14 0 suite:in_progress
+answers "#4523 a run leaving more runners than the cap deals up to the cap, and the fan in of another run is counted" 16 "Free runners: 1 job(s) of 1 other run(s) were running or queued (0 of them part jobs), leaving 19 of the 20 runners, so this run deals into at most its cap of 16 parts.$SHARED" few
 
-# Queued jobs are waiting for runners as well: they are counted with the running ones.
+# Queued jobs wait for runners as well, and are counted. A queued part gives its runner back no
+# sooner than a part that just started, and a job that is not a part is taken to give it back at
+# once, so here one runner is taken to come back now: 12 parts, one of them waiting for it.
 runs queued-too in_progress 400:pull_request:feat/other; runs queued-too queued 401:pull_request:feat/third
-jobs_of queued-too 400 3 5 0
-jobs_of queued-too 401 0 0 0 deal:queued
-answers "#4523 queued jobs, and jobs of a queued run, are counted with the running ones" 11 "Free runners: 9 job(s) of 2 other run(s) were running or queued (8 of them part jobs), leaving 11 of the 20 runners*" queued-too
+jobs_of queued-too 400 3 5 0 0
+jobs_of queued-too 401 0 0 0 0 deal:queued
+answers "#4523 queued jobs, and jobs of a queued run, are counted with the running ones" 12 "Free runners: 9 job(s) of 2 other run(s) were running or queued (8 of them part jobs), leaving 11 of the 20 runners. 12 parts should end about 679s from now (waiting about 0s)*" queued-too
 
-# Jobs that are done, or waiting on an approval, hold no runner.
 runs idle in_progress 400:pull_request:feat/other; runs idle queued
-jobs_of idle 400 0 0 16 deal:completed gate:waiting
-answers "#4523 jobs that completed or wait on an approval hold no runner and are not counted" 16 "Free runners: no job of another run was running or queued, so this run deals into at most its cap of 16 parts." idle
+jobs_of idle 400 0 0 16 0 deal:completed gate:waiting
+answers "#4523 jobs that completed or wait on an approval hold no runner and are not counted" 16 "Free runners: no job of another run was running or queued, so this run deals into at most its cap of 16 parts.$SHARED" idle
 
-# This run's own deal is in progress while it reads: never counted against itself.
 runs self in_progress 500:pull_request:feat/mine; runs self queued
-jobs_of self 500 0 0 0 deal:in_progress
+jobs_of self 500 0 0 0 0 deal:in_progress
 answers "#4523 the run reading is never counted against itself" 16 "Free runners: no job of another run was running or queued*" self
 
-# An older run of the same branch and event is the one this run's concurrency group cancels: its
-# jobs are going, not holding runners against this run.
+# Only an OLDER run of THIS workflow with the same event and branch is the one this run's concurrency
+# group cancels; every other run holds its runners against this one.
 runs superseded in_progress 450:pull_request:feat/mine; runs superseded queued
-jobs_of superseded 450 16 0 0
-answers "#4523 an older run of the same branch and event, which this run cancels, is not counted" 16 "Free runners: no job of another run was running or queued (1 run of feat/mine, which this run cancels, left out)*" superseded
-answers "#4523 but on main, where nothing is canceled, the same run is counted" 9 "Free runners: 16 job(s) of 1 other run(s)*" superseded "" push
-answers "#4523 and a run of the same branch from another event, in another concurrency group, is counted" 9 "Free runners: 16 job(s) of 1 other run(s)*" superseded feat/mine workflow_dispatch
+jobs_of superseded 450 6 0 0 0
+answers "#4523 an older run of this workflow, same branch and event, which this run cancels, is not counted" 16 "Free runners: no job of another run was running or queued (1 older run(s) of feat/mine, which this run cancels, left out)*" superseded
+answers "#4523 but on main, where nothing is canceled, the same run is counted" 14 "Free runners: 6 job(s) of 1 other run(s)*" superseded "" push
+answers "#4523 and a run of the same branch from another event, in another concurrency group, is counted" 14 "Free runners: 6 job(s) of 1 other run(s)*" superseded feat/mine workflow_dispatch
+runs other-workflow in_progress 450:pull_request:feat/mine:account-limits-app.yml; runs other-workflow queued
+jobs_of other-workflow 450 0 0 0 0 build:in_progress build-2:in_progress build-3:in_progress build-4:in_progress build-5:in_progress
+answers "#4523 a run of another workflow on the same branch and event, which this run never cancels, is counted" 16 "Free runners: 5 job(s) of 1 other run(s) were running or queued (0 of them part jobs)*" other-workflow
+runs newer in_progress 600:pull_request:feat/mine; runs newer queued
+jobs_of newer 600 6 0 0 0
+answers "#4523 a newer run of the same branch, which this run does not cancel, is counted" 14 "Free runners: 6 job(s) of 1 other run(s)*" newer
 
-# Several runs add up.
+# Several runs add up: ten busy runners, and sixteen parts that wait end just sooner than ten.
 runs two in_progress 400:pull_request:feat/a 401:push:main; runs two queued
-jobs_of two 400 4 0 0
-jobs_of two 401 5 1 0
-answers "#4523 the jobs of several other runs add up" 10 "Free runners: 10 job(s) of 2 other run(s) were running or queued (10 of them part jobs), leaving 10 of the 20 runners*" two
+jobs_of two 400 4 0 0 0
+jobs_of two 401 5 1 0 0
+answers "#4523 the jobs of several other runs add up" 16 "Free runners: 10 job(s) of 2 other run(s) were running or queued (10 of them part jobs), leaving 10 of the 20 runners*" two
 
 # EVERY READING IT CANNOT MAKE deals up to the cap as before, and says so.
 runs no-list in_progress
@@ -159,20 +193,21 @@ answers "#4523 jobs of another run that cannot be read deal up to the cap and sa
 mkdir -p "$TMPROOT/garbled"; printf 'gh: Server Error (HTTP 502)\n' > "$TMPROOT/garbled/runs-in_progress.json"; runs garbled queued
 answers "#4523 an answer that is not a list of runs deals up to the cap and says so" 16 "Free runners: NOT MEASURED, the list of in_progress runs is not a list of runs*" garbled
 runs many in_progress 400:pull_request:feat/other; runs many queued
-jobs_of many 400 1 0 0
+jobs_of many 400 1 0 0 0
 jq '.total_count = 140' "$TMPROOT/many/runs-in_progress.json" > "$TMPROOT/many/x" && mv "$TMPROOT/many/x" "$TMPROOT/many/runs-in_progress.json"
 answers "#4523 more runs than one page holds deals up to the cap and says so, never a count of some of them" 16 "Free runners: NOT MEASURED, 140 in_progress runs are more than the 100 one page holds*" many
-jobs_of jobs-many 400 1 0 0
 runs jobs-many in_progress 400:pull_request:feat/other; runs jobs-many queued
+jobs_of jobs-many 400 1 0 0 0
 jq '.total_count = 130' "$TMPROOT/jobs-many/jobs-400.json" > "$TMPROOT/jobs-many/x" && mv "$TMPROOT/jobs-many/x" "$TMPROOT/jobs-many/jobs-400.json"
 answers "#4523 a run with more jobs than one page holds deals up to the cap and says so" 16 "Free runners: NOT MEASURED, run 400 has 130 jobs, more than the 100 one page holds*" jobs-many
+answers "#4523 with no measured seconds from the deal it cannot work out the floor, so it deals the cap and says so" 16 "Free runners: NOT MEASURED, the deal's measured seconds were not given*" busy feat/mine pull_request 16 ""
 got="$(free none feat/mine pull_request "")"
 case "$got" in
   "max-parts="$'\n'"runners-said=Free runners: NOT MEASURED, no cap was given"*$'\n'"exit 0") check "#4523 with no cap given it names no number of parts and says why" ok ;;
   *) check "#4523 with no cap given it names no number of parts and says why" "answered: $(tr '\n' '|' <<< "$got")" ;;
 esac
 # A cap under the floor is the cap: the floor never raises a run above what the deal allows.
-answers "#4523 a cap under the floor is never raised to the floor" 4 "*leaving 4 of the 20 runners*4 parts*" busy feat/mine pull_request 4
+answers "#4523 a cap under the floor is never raised to the floor" 4 "*leaving 4 of the 20 runners*cap of 4 parts*" busy feat/mine pull_request 4
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
