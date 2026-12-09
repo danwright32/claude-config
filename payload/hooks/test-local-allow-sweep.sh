@@ -41,6 +41,17 @@ FAKE_FLAG="TARKU4xHlfoL8Ld3pIAvjkaeiElo8X5Y6hvV"
 FAKE_CF="Mu2Q7bFErl22VHXrRzdRySqGZ7eUhA6SpanQFtu0"
 TOKEN_NAME="CLOUDFLARE_API_TOKEN"
 
+# A bare first word is shown as a rule's program only when a folder on the PATH holds a file of that
+# name, so the programs the fixtures run are files in a folder of this suite's own, whatever this
+# machine has installed. It goes last on the PATH and no file in it can be run, so it shadows nothing.
+PROG32="program-name-exactly-thirty-two-"
+PROG33="program-name-exactly-thirty-three"
+BIN="$T/bin"; mkdir -p "$BIN"
+for prog in bash cat curl deploy gh git grep kill ls mytool node npm npx printf wrangler \
+  -dashprog fedcba9876543210 "$PROG32" "$PROG33"; do
+  : > "$BIN/$prog"
+done
+
 fp(){ printf '%s' "$1" | shasum -a 256 | cut -c1-12; }
 # Permission bits as octal digits, read the same way on macOS and Linux (stat's flags differ).
 mode_of(){ python3 -c 'import os, sys; print(format(os.stat(sys.argv[1]).st_mode & 0o777, "o"))' "$1"; }
@@ -71,7 +82,7 @@ sweep_as(){
     *) printf '{"session_id":"s1","hook_event_name":"SessionStart","source":"%s"}\n' "$src" > "$W/hook-input" ;;
   esac
   OUT="$(cd "$P" && env HOME="$W/home" CLAUDE_HOME="$W/home/.claude" CLAUDE_PROJECT_DIR="$P" \
-    LOCAL_ALLOW_BACKUP_DIR="$W/backups" "$@" bash "$HOOK" < "$W/hook-input" 2>&1)"
+    LOCAL_ALLOW_BACKUP_DIR="$W/backups" PATH="$PATH:$BIN" "$@" bash "$HOOK" < "$W/hook-input" 2>&1)"
   RC=$?
 }
 sweep(){ sweep_as startup "$@"; } # a new session, the one start at which rules are offered
@@ -368,6 +379,21 @@ else
   echo "SUITE-PART-UNMEASURED the record that cannot be opened or written: running as root, which reads a mode 000 file and writes into a mode 555 folder"
 fi
 
+# What an unreadable record costs: it was the only copy of which rules were already offered and
+# kept, so those are offered once more at the new session after it, and then no more.
+world recordcost
+fixture 'Bash(kill 48213)'
+offer
+sweep
+check "#4608 a rule offered and kept: not offered again while the record reads" "$([ -z "$OUT" ] && echo ok || echo "said: ${OUT:0:300}")"
+printf 'this is not a line the check writes\n' > "$(record_file)"
+sweep
+check "#4608 a rule offered and kept, record unreadable: says so and offers nothing" "$(has 'could not be read')"
+sweep
+check "#4608 a rule offered and kept, record unreadable: offered once more at the start after" "$(has 'Remove rule 1')"
+sweep
+check "#4608 a rule offered and kept, record unreadable: and not again after that" "$([ -z "$OUT" ] && echo ok || echo "said: ${OUT:0:300}")"
+
 # A rule seen at an earlier new session is still offered only by a new session: a resume, /clear or
 # compaction says nothing, and a start that does not say how it began says so and changes nothing.
 world seenlater
@@ -403,6 +429,17 @@ remove "$ARG"
 check "#4608 group mode: the grouped option's command runs" "$([ "$RC" -eq 0 ] && echo ok || echo "rc $RC with rules '$ARG': ${OUT:0:300}")"
 check "#4608 group mode: the newer rule is still in the file" "$(grep -q -F 'kill 48215' "$F" && echo ok || echo "it was removed")"
 check "#4608 group mode: the four seen earlier are gone" "$(grep -q -e 48211 -e 48212 -e 48213 -e 48214 "$F" && echo "one is still there" || echo ok)"
+
+# The counts are all of entries in the file, so they add up when one rule is saved more than once:
+# the flagged are the offered plus the newer.
+world groupcopies
+fixture 'Bash(kill 48211)' 'Bash(kill 48212)' 'Bash(kill 48213)' 'Bash(kill 48214)' 'Bash(kill 48215)'
+sweep
+add_rule 'Bash(kill 48216)'; add_rule 'Bash(kill 48216)'; add_rule 'Bash(kill 48216)'
+sweep
+check "#4608 one new rule saved three times: the flagged and the offered are counted" "$(has '8 are flagged, and the 5 seen at an earlier session start are offered')"
+check "#4608 one new rule saved three times: the newer count is of entries too" "$(has '3 newer flagged rules were first seen')"
+check "#4608 one new rule saved three times: the grouped option counts the same" "$(has '"Remove all 5 seen at an earlier start (3 newer left out)"')"
 
 # With no newer rule the grouped option is worded as before.
 world groupold
@@ -624,15 +661,105 @@ check "#4608 a word holding =: the path after the words holding = is the one sho
 check "#4608 a word holding =: the same folder without = is shown" "$(has '"Remove rule 2 (Bash mytool secret/abc)"')"
 check "#4608 a word holding =: an option's value is not printed" "$(lacks 'Zebra' 'the value of the option')"
 
-# Looking paths up has a time limit, so a disk that does not answer cannot hold the session start.
+# The program is read with quotes honored, and shown only where that reading is sure. A word inside
+# a quoted value is not the program, so none is shown after an assignment holding a quote or an
+# escape, after one with nothing behind its =, or when a quote before the program never closes. A
+# first word holding = that is no assignment (a URL) is the program word itself, and not a plain
+# one. Each word that must not show here is mytool, a program on the PATH, so only the reading
+# keeps it out. Rules 5 and 6 are the controls: mytool as the program is named.
+world quotedvalue
+mkdir -p "$W/home/Apps"
+fixture 'Bash(NOTE="run mytool again later" kill 48213)' \
+  'Bash(PASSPHRASE="correct horse battery staple" gpg --decrypt ~/Apps/)' \
+  'Bash(TOKEN= mytool kill 48213)' \
+  'Bash(https://hooks.example.test/x?key=abc mytool 12345)' \
+  'Bash(MODE=fast mytool --port 12345)' \
+  'Bash(mytool --name "never closed 12345)' \
+  "Bash(NOTE='never closed mytool 12345)" \
+  'Bash(NOTE=two\ mytool kill 48213)' \
+  'Bash(-dashprog --port 12345)'
+offer
+check "#4608 quoted value: a word inside a quoted assignment is not the program" "$(has 'rule 1 (Bash): ')"
+check "#4608 quoted value: the review's passphrase rule shows its path and no word of the value" "$(has 'rule 2 (Bash ~/Apps): ')"
+check "#4608 quoted value: no word of the passphrase is printed" "$(lacks 'horse' 'a word of the quoted value')"
+check "#4608 quoted value: no program after an assignment with nothing behind its =" "$(has 'rule 3 (Bash): ')"
+check "#4608 quoted value: a URL holding = is the program word, so the word after it is not" "$(has 'rule 4 (Bash): ')"
+check "#4608 quoted value: the program after a plain assignment is named" "$(has 'rule 5 (Bash mytool): ')"
+check "#4608 quoted value: a quote left open after the program does not hide it" "$(has 'rule 6 (Bash mytool): ')"
+check "#4608 quoted value: a quote left open before the program hides it" "$(has 'rule 7 (Bash): ')"
+check "#4608 quoted value: a word inside an escaped value is not the program" "$(has 'rule 8 (Bash): ')"
+check "#4608 quoted value: a first word starting with a dash is not a program, even one on the PATH" "$(has 'rule 9 (Bash): ')"
+
+# A bare first word is shown only when a folder on the PATH holds a file of that name, so a token
+# run as a command is not printed; a shell builtin, an alias or a function shows as the tool alone.
+# A name that is on the PATH still passes the tests a path part does. A PATH entry that is not a
+# full path (an empty one stands for the folder the hook runs in) is not looked in. Rules 4 and 6
+# are the controls.
+check "fixture: the 32 character program name is 32 characters" "$([ "${#PROG32}" -eq 32 ] && echo ok || echo "${#PROG32}")"
+check "fixture: the 33 character program name is 33 characters" "$([ "${#PROG33}" -eq 33 ] && echo ok || echo "${#PROG33}")"
+world onpath
+mkdir -p "$P/herebin"
+: > "$P/herebin/hereprog"; : > "$P/cwdprog"
+fixture 'Bash(JBSWY3DPEHPK3PXP 123456)' \
+  'Bash(ab12cd34-ef56gh78-ij90kl12 --data 12345)' \
+  'Bash(inventedpassphraseword and more words here 12345)' \
+  'Bash(mytool --port 12345)' \
+  'Bash(fedcba9876543210 --port 12345)' \
+  "Bash($PROG32 --port 12345)" \
+  "Bash($PROG33 --port 12345)" \
+  'Bash(cwdprog --port 12345)' \
+  'Bash(hereprog --port 12345)' \
+  'Bash(. setup.sh 12345)'
+offer PATH="$PATH:$BIN::herebin"
+check "#4608 on the PATH: a lone dot is not a program, though every folder holds that name" "$(has 'rule 10 (Bash): ')"
+check "#4608 on the PATH: a first word in the shape of a one time code seed is not printed" "$(lacks 'JBSWY3DPEHPK3PXP' 'the first word of rule 1')"
+check "#4608 on the PATH: that rule is named by its tool alone" "$(has 'rule 1 (Bash): ')"
+check "#4608 on the PATH: a first word of short runs between dashes is not printed" "$(lacks 'ab12cd34-ef56gh78-ij90kl12' 'the first word of rule 2')"
+check "#4608 on the PATH: a first word that is one long plain word is not printed" "$(lacks 'inventedpassphraseword' 'the first word of rule 3')"
+check "#4608 on the PATH: a program on the PATH is named" "$(has 'rule 4 (Bash mytool): ')"
+check "#4608 on the PATH: a file on the PATH named in a hidden shape is not shown" "$(has 'rule 5 (Bash): ')"
+check "#4608 on the PATH: a program of 32 characters is named" "$(has "rule 6 (Bash $PROG32): ")"
+check "#4608 on the PATH: a program of 33 characters is not" "$(has 'rule 7 (Bash): ')"
+check "#4608 on the PATH: an empty PATH entry is not looked in" "$(has 'rule 8 (Bash): ')"
+check "#4608 on the PATH: a PATH entry that is not a full path is not looked in" "$(has 'rule 9 (Bash): ')"
+
+# A tool name is held to the limits of a path part: plain characters, 32 of them at most, and no
+# hidden shape. Rules 2 and 4 are the controls.
+TOOL32="tool_name_exactly_thirty_two_chr"
+TOOL33="tool_name_exactly_thirty_three_ch"
+check "fixture: the 32 character tool name is 32 characters" "$([ "${#TOOL32}" -eq 32 ] && echo ok || echo "${#TOOL32}")"
+check "fixture: the 33 character tool name is 33 characters" "$([ "${#TOOL33}" -eq 33 ] && echo ok || echo "${#TOOL33}")"
+world toolname
+fixture 'invented_tool_ab12cd34_ef56gh78_ij90(/tmp/no-such-folder-4608/x)' \
+  "$TOOL32(/tmp/no-such-folder-4608/x)" \
+  "$TOOL33(/tmp/no-such-folder-4608/x)" \
+  'Read(/tmp/no-such-folder-4608/x)'
+offer
+check "#4608 tool name: one of short runs between underscores, over 32 characters, is not printed" "$(lacks 'invented_tool' 'the tool name of rule 1')"
+check "#4608 tool name: that rule is still listed" "$(has 'rule 1 (rule /tmp/...): ')"
+check "#4608 tool name: one of 32 characters is shown" "$(has "rule 2 ($TOOL32 /tmp/...): ")"
+check "#4608 tool name: one of 33 characters is not" "$(has 'rule 3 (rule /tmp/...): ')"
+check "#4608 tool name: a tool Claude Code names is shown" "$(has 'rule 4 (Read /tmp/...): ')"
+
+# Looking names up has a time limit, so a disk that does not answer cannot hold the session start.
 # Past it nothing more is looked up, the rules are named by what is already known, and that is said.
-# Rule 1 in the world before this one is the control: with the default limit the path is shown.
+# Rule 1 in the equalswords world is the control: with the default limit the program and the path
+# are shown.
 world lookuplimit
 mkdir -p "$W/home/Apps"
 fixture 'Bash(mytool ~/Apps/)'
 offer LOCAL_ALLOW_LOOKUP_SECONDS=0
-check "#4608 no time to look up: the rule is named by its program alone" "$(has '"Remove rule 1 (Bash mytool)"')"
-check "#4608 no time to look up: says paths were not looked up" "$(has 'were not looked up')"
+check "#4608 no time to look up: the rule is named by its tool alone" "$(has '"Remove rule 1 (Bash)"')"
+check "#4608 no time to look up: says names were not looked up" "$(has 'were not looked up')"
+# A limit that is not a number the timer takes is not used, and the sweep does not end on it.
+for limit in nan inf -inf 1e300; do
+  world "limit$limit"
+  mkdir -p "$W/home/Apps"
+  fixture 'Bash(mytool ~/Apps/)'
+  offer LOCAL_ALLOW_LOOKUP_SECONDS="$limit"
+  check "#4608 a lookup limit of $limit: the rule is still named whole" "$(has '"Remove rule 1 (Bash mytool ~/Apps)"')"
+  check "#4608 a lookup limit of $limit: nothing is said about lookups cut short" "$(lacks 'were not looked up' 'the cut short line')"
+done
 # A lookup that hangs is broken off at the limit. The stand in sleeps where a dead disk would block.
 OUT="$(python3 - "$LIB" <<'PY' 2>&1
 import importlib.util, os, sys, time
@@ -656,7 +783,7 @@ check "#4608 a lookup that hangs is broken off, and nothing is looked up after i
 # that is every start but the rare one that offers. The sweep is run in process with the lookup
 # counted. The second run is the control: a start that offers does look paths up.
 count_lookups(){ # -> OUT, how many paths one new session looked up and how much it said
-  OUT="$(env HOME="$W/home" CLAUDE_HOME="$W/home/.claude" python3 - "$LIB" "$F" "$P" <<'PY' 2>&1
+  OUT="$(env HOME="$W/home" CLAUDE_HOME="$W/home/.claude" PATH="$PATH:$BIN" python3 - "$LIB" "$F" "$P" <<'PY' 2>&1
 import contextlib, importlib.util, io, os, sys
 spec = importlib.util.spec_from_file_location("lar", sys.argv[1])
 lar = importlib.util.module_from_spec(spec)

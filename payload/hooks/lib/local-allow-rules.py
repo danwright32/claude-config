@@ -51,15 +51,25 @@ could sit where a path would, so what is shown does not rest on the detector bei
     cloud drive's folder is named for an account's address, and a cache folder for a hash. A word
     showing no real name is not a path;
   a path is shown to 64 characters, written from ~ under the home folder;
-  the program is the first word that is not an assignment, by its last name, when that is a plain
-    word and not opaque. A first word with a slash is a program only where that path exists, so
-    the last part of a URL is never one. A tool name that is opaque is not shown either;
+  the program is the first word that is not an assignment (NAME=value), by its last name, when
+    that passes the tests of a path part (plain, 32 characters at most, not opaque) and is on this
+    machine: a first word with a slash is a program only where that path exists, so the last part
+    of a URL is never one, and a bare first word only where a folder on the PATH holds a file of
+    that name, so a token run as a command is not shown. A shell builtin, an alias or a function
+    is on no PATH folder, so its rule is named by the tool alone;
+  the command's words are read as a shell reads them, quotes honored, and only as far as the
+    program. No program is shown after a word holding a quote or an escape (a word inside a quoted
+    value is not the program), after an assignment with nothing behind its =, when a quote before
+    the program never closes, or for a first word starting with a dash;
+  a tool name passes the tests of a path part too. It is checked against no list of tools, so a
+    plain name of 32 characters or fewer before the bracket is shown as written;
   the label and the name are handed to the redactor in the same run as the rules. A name it would
     change loses its path, and a label it would change loses its program.
 Only a rule that can be in an offer is named, so a start with nothing to offer looks nothing up.
-The lookups share one time limit (LOCAL_ALLOW_LOOKUP_SECONDS, 2 by default): a lookup still waiting
-when it passes is broken off by an alarm, nothing is looked up after it, the rules are named by
-what was already known, and the offer says so. Past the limit less is shown, never more.
+The lookups, of paths and of programs on the PATH, share one time limit (LOCAL_ALLOW_LOOKUP_SECONDS,
+2 by default): a lookup still waiting when it passes is broken off by an alarm, nothing is looked
+up after it, the rules are named by what was already known, and the offer says so. Past the limit
+less is shown, never more.
 
 ONLY A NEW SESSION OFFERS, AND ONLY A RULE AN EARLIER ONE SAW (claude-config#4608). Claude Code runs the
 hook again at every resume, /clear and compaction, and names which in the hook input's "source". A
@@ -87,6 +97,8 @@ carries, so the record stays on this Mac.
   A RECORD THAT CANNOT BE READ is no evidence that any rule was seen before, so nothing is offered,
     one line says so with the reason (there is none yet, it could not be opened, or it holds a line
     this check did not write), and a new record is written over it, so the next new session offers.
+    The record was the only copy of which rules were already offered and kept, so that offer holds
+    those too, once.
     A record that cannot be written is said at every start, since the rules would otherwise be new
     for ever and never offered.
 
@@ -102,11 +114,13 @@ Environment (seams for tests):
   LOCAL_ALLOW_STATE_DIR      where the records are kept (default ~/.claude/state/local-allow-sweep)
   LOCAL_ALLOW_BACKUP_DIR     where backups go (default ~/.claude-allow-rule-backups)
   LOCAL_ALLOW_REVIEW_COMMON  the ai-review-common.sh whose ar_redact is the detector
-  LOCAL_ALLOW_LOOKUP_SECONDS how long the path lookups of one sweep may take in all (default 2)
+  LOCAL_ALLOW_LOOKUP_SECONDS how long the lookups of one sweep may take in all (default 2, which
+                             also stands in for a value that is not a length of time)
 """
 
 import hashlib
 import json
+import math
 import os
 import re
 import shlex
@@ -290,7 +304,7 @@ PATH_SHOWN = 64
 HIDDEN = "[hidden]"
 LOOKUP_SECONDS = 2.0
 _CHAIN = re.compile(r"[|;<>`]|&&|\$\(")
-_PLAIN_WORD = re.compile(r"^[A-Za-z0-9._+-]{1,30}$")
+_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=(.*)$", re.S)
 _NUMBER_ARG = re.compile(r"^[0-9]{3,}$")
 
 
@@ -312,6 +326,12 @@ def opaque(name):
     return any(re.search(r"[0-9]", run) and re.search(r"[A-Za-z]", run) for run in _LONG_RUN.findall(name))
 
 
+def plain_name(name):
+    """Whether a name may be shown as it is written: plain characters, 32 at most, and not opaque.
+    The one test for a part of a path, a program and a tool."""
+    return bool(_PATH_NAME.match(name)) and not opaque(name)
+
+
 class _TooSlow(Exception):
     """Raised by the alarm inside a lookup that is still waiting when the time limit passes."""
 
@@ -325,6 +345,9 @@ class Lookups:
     def __init__(self, seconds):
         self.known, self.seconds, self.gave_up = {}, seconds, seconds <= 0
         self._asking, self._before = False, None
+        # Only an entry that is a full path: an empty one stands for whichever folder the hook runs
+        # in, and a file there says nothing about a program.
+        self.path_folders = [d for d in os.environ.get("PATH", "").split(os.pathsep) if d.startswith(os.sep)]
 
     def _late(self, signum, frame):
         self.gave_up = True
@@ -336,7 +359,12 @@ class Lookups:
     def __enter__(self):
         if not self.gave_up:
             self._before = signal.signal(signal.SIGALRM, self._late)
-            signal.setitimer(signal.ITIMER_REAL, self.seconds)
+            try:
+                signal.setitimer(signal.ITIMER_REAL, self.seconds)
+            except (ValueError, OverflowError, OSError):
+                # Longer than the timer takes, so the default stands in for it.
+                self.seconds = LOOKUP_SECONDS
+                signal.setitimer(signal.ITIMER_REAL, self.seconds)
         return self
 
     def __exit__(self, *exc):
@@ -364,12 +392,19 @@ class Lookups:
         self.known[path] = hit
         return hit
 
+    def on_path(self, word):
+        """Whether a folder on the PATH holds a file of this name."""
+        return any(self(os.path.join(folder, word)) for folder in self.path_folders)
+
 
 def lookup_seconds():
+    """The limit the environment gives, or the default where it gives none or one that is not a
+    length of time (not a number, nan, an infinity)."""
     try:
-        return float(os.environ["LOCAL_ALLOW_LOOKUP_SECONDS"])
+        seconds = float(os.environ["LOCAL_ALLOW_LOOKUP_SECONDS"])
     except (KeyError, ValueError):
         return LOOKUP_SECONDS
+    return seconds if math.isfinite(seconds) else LOOKUP_SECONDS
 
 
 def _where(word, project):
@@ -386,20 +421,39 @@ def _where(word, project):
 
 
 def _program(cmd, project, look):
-    """The program a command runs, as it may be shown: the first word that is not an env assignment,
-    by its last name, when that is a plain word and not opaque. A first word with a slash names a
-    program only where that path exists, so the last part of a URL is never shown as one."""
-    for w in cmd.split():
-        if "=" in w:
-            continue
-        base = w.rsplit("/", 1)[-1]
-        if not _PLAIN_WORD.match(base) or opaque(base):
-            return None
-        if "/" in w:
-            _, folder, names = _where(w, project)
-            if not look(os.path.join(folder, *names)):
+    """The program a command runs, as it may be shown, or None: the first word that is not an env
+    assignment, by its last name, when that is a plain name on this machine. A first word with a
+    slash names a program only where that path exists, so the last part of a URL is never shown as
+    one. A bare first word names one only where a folder on the PATH holds a file of that name, so a
+    token run as a command is not shown, and neither is a shell builtin, an alias or a function.
+
+    The words are read as a shell reads them, quotes honored, and no program is shown where that
+    reading is not sure: a word inside a quoted value is not the program."""
+    lex = shlex.shlex(cmd, posix=True)
+    lex.whitespace_split, lex.commenters = True, ""
+    as_written = cmd.split()
+    try:
+        for k, word in enumerate(lex):
+            # A word the shell reads differently from how it is written holds a quote or an escape.
+            # It is not shown as the program, and neither is anything after it.
+            if k >= len(as_written) or word != as_written[k]:
                 return None
-        return base
+            m = _ASSIGNMENT.match(word)
+            if m:
+                # With nothing behind the =, the next word may be the value somebody meant.
+                if not m.group(1):
+                    return None
+                continue
+            base = word.rsplit("/", 1)[-1]
+            if base.startswith("-") or not base.strip(".") or not plain_name(base):
+                return None
+            if "/" in word:
+                _, folder, names = _where(word, project)
+                return base if look(os.path.join(folder, *names)) else None
+            return base if look.on_path(base) else None
+    except ValueError:
+        # A quote that never closes before the program is reached.
+        return None
     return None
 
 
@@ -409,13 +463,14 @@ def bare_label(rule):
 
 
 def label(rule, project, look):
-    """The tool and the command's program: never anything from its arguments."""
+    """The tool and the command's program: never anything from its arguments. A tool's name is held
+    to the limits of a path part, so one in the shape of a key is not shown."""
     m = _BASH.match(rule)
     if m:
         word = _program(_prefix_part(m.group(1))[0], project, look)
         return "Bash %s" % word if word else "Bash"
     t = _TOOL.match(rule)
-    return t.group(1) if t and not opaque(t.group(1)) else "rule"
+    return t.group(1) if t and plain_name(t.group(1)) else "rule"
 
 
 def path_start(word, project, look):
@@ -435,7 +490,7 @@ def path_start(word, project, look):
         if not look(at):
             more = True
             break
-        part = n if _PATH_NAME.match(n) and not opaque(n) else HIDDEN
+        part = n if plain_name(n) else HIDDEN
         if len(shown) + len(part) + (1 if parts else 0) > PATH_SHOWN:
             more = True
             break
@@ -773,20 +828,23 @@ def sweep(settings_file, project, common):
         lines[0] += (" In a name, %s stands for a folder whose name is not shown because it reads as an address "
                      "or a key, and ... for the rest of a path." % HIDDEN)
     if look.gave_up:
-        lines[0] += (" Some paths were not looked up within %g seconds, so some rules are named by their program "
-                     "alone." % look.seconds)
-    if new:
+        lines[0] += (" Some names were not looked up within %g seconds, so some rules are named by their tool "
+                     "alone, or without their path." % look.seconds)
+    # Counted in entries of the file, as the flagged and the offered are, so the three add up when
+    # one rule is saved more than once.
+    newer = len(flagged) - len(offered)
+    if newer:
         lines.append("%s has %d allow rules; %d are flagged, and the %d seen at an earlier session start are offered:"
                      % (shown, len(rules), len(flagged), len(offered)))
     else:
         lines.append("%s has %d allow rules; %d are flagged:" % (shown, len(rules), len(flagged)))
     for pos, rule, lab, kinds in offered:
         lines.append("  rule %d (%s): %s" % (pos, lab, "; ".join(kinds)))
-    if new:
-        one = len(new) == 1
+    if newer:
+        one = newer == 1
         lines.append("%d newer flagged rule%s first seen at this session start. %s not offered and in no option below; "
                      "a later new session offers %s."
-                     % (len(new), " was" if one else "s were", "It is" if one else "They are", "it" if one else "them"))
+                     % (newer," was" if one else "s were", "It is" if one else "They are", "it" if one else "them"))
     lines.append("")
     arg = lambda group: ",".join("%d:%s" % (p, fingerprint(r)) for p, r, _, _ in group)
     if len(offered) <= 3:
@@ -800,7 +858,7 @@ def sweep(settings_file, project, common):
         secret_group = [f for f in offered if SECRET in f[3]]
         other_group = [f for f in offered if SECRET not in f[3]]
         lines.append("Picker, single select:")
-        every = ("Remove all %d seen at an earlier start (%d newer left out)" % (len(offered), len(new)) if new
+        every = ("Remove all %d seen at an earlier start (%d newer left out)" % (len(offered), newer) if newer
                  else "Remove all %d flagged" % len(offered))
         lines.append('  "%s": %s' % (every, lib_command(project, arg(offered))))
         if secret_group and other_group:

@@ -1560,10 +1560,34 @@ without it (each was taken out of a copy of the module and the suite run against
   digit is not hidden by shape; a key of that shape is kept out by not being a folder on disk.
 - A path is shown to 64 characters, written from `~` under the home folder, so those characters
   reach the project's name.
-- The program is the first word that is not an assignment, by its last name, when that is a plain
-  word of none of the hidden shapes. A first word with a slash is a program only where that path
-  exists, so `Bash(https://host/.../<token> ...)` is named `Bash`. The cost is that a rule for a
-  script since deleted is named `Bash` too. A tool name of a hidden shape is not shown either.
+- The program is the first word that is not an assignment (`NAME=value`), by its last name, when
+  that passes the tests of a path part (plain, 32 characters at most, none of the hidden shapes)
+  and is on this machine. A first word with a slash is a program only where that path exists, so
+  `Bash(https://host/.../<token> ...)` is named `Bash`. The cost is that a rule for a script since
+  deleted is named `Bash` too.
+- A bare first word is a program only where a folder on the PATH holds a file of that name. A
+  second review found the bare word shown unchecked, so a token run as a command was printed:
+  `Bash(<a one time code seed> 123456)` showed the seed, and so did a first word of short runs
+  between dashes, which the shape test passes. The file is asked for with the same lookup a path
+  part gets, inside the same time limit, and only in PATH entries that are full paths. The cost,
+  which the review put to Dan as his choice and the round was told to take: a shell builtin, an
+  alias or a function is on no PATH folder, so its rule is named `Bash` alone, and so is a program
+  the hook's PATH lacks. Counted on 2026-12-09 over the 16 local settings files on the personal
+  MacBook: of 1690 flagged Bash rules, 1670 were named with a program before and 1636 are now; 31
+  lost it to this test (8 distinct first words) and 76 distinct programs are still named.
+- The command's words are read as a shell reads them, quotes honored, and only as far as the
+  program. Split on spaces alone, the second word of a quoted value was taken for the program:
+  `Bash(PASSPHRASE="<four words>" gpg --decrypt <path>)` printed the second of the four, and
+  `Bash(TOKEN= <word> curl ...)` printed the word. So no program is shown after a word holding a
+  quote or an escape, after an assignment with nothing behind its `=`, when a quote before the
+  program never closes, or for a first word starting with a dash; and a first word holding `=`
+  that is no assignment (a URL with a query) is the program word itself, not skipped. A quote
+  left open after the program hides nothing, so a prefix rule cut inside a quoted argument keeps
+  its program. 3 of the 1690 rules above lost their program to this reading.
+- A tool name passes the tests of a path part too, so one of short runs between underscores, which
+  the shape test passes, is not shown past 32 characters. It is checked against no list of tools
+  (a connected server names its own), so a plain name of 32 characters or fewer before the bracket
+  is shown as written; all 13 flagged rules of other tools on that Mac keep their tool's name.
 - The label and the name are both handed to the redactor in the same run as the rules, so naming
   adds no process. A name it would change loses its path, and a label it would change loses its
   program.
@@ -1575,7 +1599,11 @@ in an offer is named (a start with nothing to offer looks nothing up, where ever
 flagged rule before), each path is asked about once, and the lookups of one sweep share a limit of
 2 seconds inside the hook's 10: an alarm breaks off a lookup still waiting when it passes, nothing
 is looked up after it, the rules are named by what was already known, and the offer says some rules
-are named by their program alone. Past the limit less is shown, never more. The test's stand in for
+are named by their tool alone or without their path. Past the limit less is shown, never more. A
+program on the PATH is looked up the same way, in each PATH folder until one holds it, so a start
+that offers asks about more paths than before (the times are under Cost below). A limit that
+is not a length of time (not a number, nan, an infinity) or is longer than the timer takes is
+replaced by the 2 seconds, where the sweep used to end on it. The test's stand in for
 a disk that does not answer is a lookup that sleeps; the limit has not been measured against a real
 mount that hangs, and a mount the system will not let a signal interrupt would still hold the hook
 until Claude Code's own timeout ends it.
@@ -1643,6 +1671,8 @@ An offer leaves out the rules first seen at that start. It lists, names and coun
 says how many newer ones there are, and no option holds one. With more than three to offer the picker
 is groups, where one pick removes many rules, so the grouped option is worded
 `Remove all N seen at an earlier start (M newer left out)` and its command names those N alone.
+The flagged, the offered and the newer are all counted in entries of the file, so the first is the
+sum of the other two when one rule is saved more than once.
 
 **The record.** One file per settings file, `~/.claude/state/local-allow-sweep/<key>`, holding a 12
 character sha256 prefix of the whole rule to a line and never a rule's text: a bare one for a rule
@@ -1665,8 +1695,13 @@ imports, `~/.claude/state` is none of those, and neither payload holds a `state`
   one line says so with its reason (there is none yet, it could not be opened, it holds a line the
   check did not write), and a new record is written over it, so the next new session offers. The
   line is said the first time a rule is flagged in a project, where having no record is the normal
-  case, because a record that was lost reads the same. A record that cannot be written is said at
-  every start, since the rules would otherwise be new for ever and never offered.
+  case, because a record that was lost reads the same. The record was the only copy of which rules
+  were already offered and kept, so the offer after an unreadable one holds those too, once, and
+  the start after that is quiet again. Not repeating them would take a second copy of the record
+  and a rule for when the two disagree, which is not built: the record is written by a rename over
+  the old file, so it is damaged only by something outside the check. A record that cannot be
+  written is said at every start, since the rules would otherwise be new for ever and never
+  offered.
 
 A file that cannot be judged (unreadable, not JSON, allow not a list) is said once per content, in
 its own words, and changes nothing (L11). A redactor that cannot run is said every session and never
@@ -1697,6 +1732,22 @@ A session pays for one file, about 70 ms on average and about 100 ms for the lar
 after: the differences are inside the spread between runs. The start with nothing to offer, which
 is nearly every start, no longer names any rule; the start that offers is where the lookups land,
 about 8 ms on the largest file.
+
+Measured a third time the same day for the programs looked up on the PATH, the module before that
+change against the one after, both arms starting from a record of rules seen, the same 16 files and
+9 alternating runs, at a load average of 28 to 39. Naming every rule at once now asks about 4335
+paths where it asked about 848, with 20 folders on the PATH, and no sweep reached the time limit.
+
+| one session start | before, median (min to max) | after, median (min to max) |
+| --- | --- | --- |
+| nothing to offer, all 16 files summed | 1288 ms (1164 to 2040) | 1284 ms (1167 to 1495) |
+| nothing to offer, the largest file | 99 ms (94 to 111) | 107 ms (94 to 177) |
+| offers every flagged rule, all 16 files summed | 1311 ms (1200 to 1616) | 1293 ms (1199 to 1776) |
+| offers every flagged rule, the largest file | 117 ms (112 to 137) | 125 ms (112 to 149) |
+
+The start with nothing to offer runs the same code as before. On the start that offers, the largest
+file's median is 8 ms higher and its fastest run is the same, so the PATH lookups cost at most a few
+milliseconds there, inside the spread between runs.
 
 **Removal (L5, L9, L237).** The picker carries ready commands naming each rule as position and
 fingerprint. The remove refuses, changing nothing, when the rule at a position is not the one
