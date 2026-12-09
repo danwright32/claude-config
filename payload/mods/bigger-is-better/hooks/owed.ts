@@ -55,7 +55,7 @@ import { LEFT_OPEN, dialogClosed, dialogOpened, elsewhereSaid, ownProcess, stand
 import { OFFER_ID, isFields, readAsking, type Asking, type Fields, type StoredPick } from './offer-format-4.ts'
 import { OFFER_TOOL, OfferUnread, answeredSaid, holdsAnswer, pickedAt, refusedOf, removesNothing, samePicker, storedOffer, versionBuilt, versionsSaid, type Picker, type Stored } from './offer.ts'
 import { statusFiles, statusRun } from './unseen.ts'
-import { CLAIM_TOOL, KEEP_DAYS, PASS_FORMAT, URGENT_REASON, ago, passFor, passKept, passOf, storeRead, storeRemove, storeWrite, subjectAt, unkept, type Pass, type Subject } from './passes.ts'
+import { CLAIM_TOOL, KEEP_DAYS, PASS_FORMAT, PATH_THERE, URGENT_REASON, ago, notOnDisk, passFor, passKept, passOf, storeRead, storeRemove, storeWrite, subjectAt, unkept, type Pass, type Subject } from './passes.ts'
 import { DECISIONS, event, headlessOf, logged, readRecords } from './records.ts'
 import { fault, ran, step } from './step.ts'
 import { TRIES } from './versions.ts'
@@ -693,7 +693,7 @@ const tells = (o: Owed, chose: string): string => {
 // ---- What the tools take ----
 
 const text = (description: string) => ({ type: 'string', description })
-const PATH = text('The absolute path of a file or folder this job is about to change. It says which checkout and branch the pass is for.')
+const PATH = text(PATH_THERE)
 
 export const URGENT_SCHEMA = {
   type: 'object',
@@ -1678,6 +1678,9 @@ async function placed($: EngineInterface, path: string, tool: 'urgent' | 'releas
   if ('said' in read) return unkept(read, AGAIN)
   const { subject, standing } = read.value
   if (subject === null) return refused($, tool, 'no-checkout', `${clip(path)} is in no git checkout. The guard judges only changes inside one, so there is nothing to record ${tool === 'urgent' ? 'an urgent patch' : 'a release'} for.`)
+  // Asked before the standing pass is judged: a path not on disk was placed in the checkout above it, whose pass is another job's.
+  const gone = await notOnDisk($, path, tool, called)
+  if (gone !== undefined) return gone
   if (standing !== undefined) return refused($, tool, 'claimed', under(subject, standing, tool), { subject: subject.key })
   return { subject }
 }

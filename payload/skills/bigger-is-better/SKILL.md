@@ -365,7 +365,10 @@ these, a claim with `issue` in place of `offer`, as "When an agent builds" says.
   he answered in this session, and `path`, the absolute path of a file or folder the job is about
   to change. The guard shows him a line naming the offer and the version he chose. On a branch
   that names an issue the claim lasts until the guard sees that branch's pull request merge. On any
-  other branch, and in a checkout on no branch, it lasts for this session.
+  other branch, and in a checkout on no branch, it lasts for this session. The path is one that
+  is on disk already: for a job in a worktree, the worktree's folder once it is made. A claim
+  written over a live claim under another offer says so in its answer, naming the offer it
+  replaced.
 - **One pick covers a milestone's phases.** Load `mcp__bigger-is-better__cover` with ToolSearch
   first, since it is not shown at the session start, then call it with `offer`,
   `issues` (the phase issues, by number) and `path`, the checkout of their repository. A branch
@@ -414,11 +417,17 @@ on (#4185) it only records here too: a change an agent makes with no pass is wri
     replaces a dispatch or a pass under his pick.
 
   The record is for the agents this session sends. A subagent cannot make one.
-- **The builder claims first.** A builder's worktree is often on a branch that names no issue. So
-  before its first change it calls `mcp__bigger-is-better__claim` with `issue`, the number its
-  brief names, and `path`, a path inside its worktree, and leaves `offer` out. Under a dispatch
-  the guard gives that branch the pass the dispatch allows and shows Dan a line. The builder
-  builds that version and no other.
+- **The builder claims once its worktree is made.** A builder's worktree is often on a branch
+  that names no issue. So once the worktree is made, and before its first change, it calls
+  `mcp__bigger-is-better__claim` with `issue`, the number its brief names, and `path`, the
+  worktree's folder, and leaves `offer` out. Under a dispatch the guard gives that branch the pass
+  the dispatch allows and shows Dan a line. The builder builds that version and no other.
+- **A path that is not on disk claims nothing.** The guard keeps a pass for the checkout and
+  branch its path is in, so the claim, the exemption, the pairing, the urgent patch and the
+  release each refuse a path that is not there yet and keep nothing: a worktree's folder before
+  the worktree is made would be read as the main checkout, which is another job's. Make the
+  worktree, then send the same call again with its folder as the path. A dispatch and a cover
+  read only which repository the path is in, and take one that is not made yet.
 - **No dispatch, no pass.** Where its own main session recorded no dispatch for that issue, the
   claim is refused, and the agent is told to stop, change no file, and hand back both versions to
   the main session: the one asked for and the deeper one, each with its size, its risk and its
@@ -586,7 +595,11 @@ record beside that promise before it merges, and the guard holds the merge until
    lists none. So when you make an offer, list every file its bigger version deletes, by its path
    from the root of the repository, under `removesPaths`. An offer Dan answered before offers
    carried that list has none, so every file its pull request deletes is asked about. A held merge
-   is no failure: do what the refusal says, then send the same merge again.
+   is no failure: do what the refusal says, then send the same merge again. The guard
+   also holds a merge where it cannot read a record it keeps of the job: its result, its offer
+   where the pull request deletes a file, the pass of its branch, or the jobs claimed under an
+   offer. The refusal names the record and what clears it: recording the result again, claiming
+   the work again under an offer Dan picked, or pulling the config and starting a new session.
 5. A result recorded as `after-ship` is listed to Dan at each session start in that repository once
    its day has passed, and so is a bigger pick whose pull request merged with no result. Measure it
    then and record it with the same tool. A shortfall found after shipping is his to answer too,

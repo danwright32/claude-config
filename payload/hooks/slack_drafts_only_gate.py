@@ -1452,6 +1452,56 @@ def sh_cut_sorted(text, spans):
     return "".join(pieces) + text[upto:]
 
 
+def sh_kept_parts(text, order):
+    """The parts [p0, p1) of text that sh_cut_sorted(text, spans) keeps, in order, for spans already
+    sorted (order): the pieces it joins."""
+    kept, upto = [], 0
+    for a, b in order:
+        if a > upto:
+            kept.append((upto, min(a, len(text))))
+        upto = max(upto, b)
+    if upto < len(text):
+        kept.append((upto, len(text)))
+    return kept
+
+
+# The longest cut line Judge.sh_binds_outside reads by itself. Where every assignment on a line is
+# quoted that reading finds nothing, and sh_binds over the cut text reads the same assignments again,
+# each costing the line's length up to it, so a longer line is left to that reading alone.
+SH_CUT_LINE_MOST = 500
+
+
+def sh_cut_line(text, kept, at):
+    """(where it starts in text, the line) of the line of the cut text (sh_cut_sorted) that holds
+    offset at of text, from its pieces kept (sh_kept_parts), without its line breaks; None where the
+    cut leaves at out."""
+    i = bisect.bisect_right(kept, (at, len(text) + 1)) - 1
+    if i < 0 or at >= kept[i][1]:
+        return None
+    back, j, b = [], i, at
+    begin = kept[0][0]
+    while j >= 0:
+        r = text.rfind("\n", kept[j][0], b)
+        if r >= 0:
+            back.append(text[r + 1:b])
+            begin = r + 1
+            break
+        back.append(text[kept[j][0]:b])
+        begin = kept[j][0]
+        j -= 1
+        b = kept[j][1] if j >= 0 else b
+    ahead, j, a = [], i, at
+    while j < len(kept):
+        r = text.find("\n", a, kept[j][1])
+        if r >= 0:
+            ahead.append(text[a:r])
+            break
+        ahead.append(text[a:kept[j][1]])
+        j += 1
+        a = kept[j][0] if j < len(kept) else a
+    return begin, "".join(reversed(back)) + "".join(ahead)
+
+
 def sh_words_in(text):
     """Every name sh_binds could find text binding: each run of word characters, and each one that
     follows a v, for printf -vNAME, the one form whose name has a word character before it."""
@@ -1584,6 +1634,60 @@ def sh_assign_starts(name, text, start=0, end=None):
             at = text.find(name, tail.end(), end)
         else:
             at = text.find(name, at + 1, end)
+
+
+# Each place a run of word characters is assigned (NAME=, NAME+=, NAME[i]=) as sh_assign_starts reads
+# one: the run whole, with no [\w$] before it, and the tail after it. \b with a lookahead and a
+# backreference take the run, so re neither tries a lookbehind at every character nor gives the run
+# back a character at a time where no tail follows.
+SH_ASSIGN_RUN = re.compile(r"\b(?<!\$)(?=(\w+))\1(?=((?:\[[^\]\n]*\])?\+?=))")
+# The first character of a name sh_walk counts among a text's assigned names.
+SH_NAME_START = re.compile(r"[A-Za-z_]")
+
+
+@functools.lru_cache(maxsize=None)
+def sh_assigns_of(s):
+    """(by name, names) for s, from one pass over it. by name: {run: ((where it starts, where its tail
+    ends), ...)}, every place sh_assign_starts(run, s) could yield, in order, including one inside
+    the brackets of another, which a scan for that run alone steps over (Judge.sh_binds_outside
+    steps over them as it does). names: those of the runs that start with a letter or _, taken
+    left to right with none inside the tail of the one before, as re.findall of one pattern for
+    every assignment gives them, for sh_walk's allnames."""
+    by_name, names, upto = {}, set(), 0
+    for m in SH_ASSIGN_RUN.finditer(s):
+        n, at, tail = m.group(1), m.start(), m.end(2)
+        by_name.setdefault(n, []).append((at, tail))
+        if at >= upto and SH_NAME_START.match(n):
+            names.add(n)
+            upto = tail
+    return {n: tuple(v) for n, v in by_name.items()}, frozenset(names)
+
+
+# A parenthesis, where the (( )) a name can be bound in (Judge.sh_binds) can reach no further.
+SH_PAREN = re.compile(r"[()]")
+
+
+@functools.lru_cache(maxsize=None)
+def sh_could_bind(text):
+    """The runs of word characters Judge.sh_binds could find text binding, and more besides: each
+    one assigned (sh_assigns_of), each between a (( and the next parenthesis after it, and each word
+    (sh_words_in) of a line holding one of SH_BINDER_WORDS. Every form sh_binds counts has its name
+    in one of those places, so a run that is in none of them it finds unbound, and need not be asked."""
+    could = set(sh_assigns_of(text)[0])
+    at = text.find("((")
+    while at >= 0:
+        m = SH_PAREN.search(text, at + 2)
+        could.update(SH_WORD_RUN.findall(text, at + 2, m.start() if m else len(text)))
+        at = text.find("((", at + 1)
+    end = -1
+    for m in SH_BINDER_WORDS.finditer(text):
+        if m.start() < end:
+            continue  # a line already read
+        start = text.rfind("\n", 0, m.start()) + 1
+        end = text.find("\n", m.start())
+        end = len(text) if end < 0 else end
+        could |= sh_words_in(text[start:end])
+    return frozenset(could)
 
 
 @functools.lru_cache(maxsize=None)
@@ -2100,7 +2204,9 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         # the line, or the session's), its directory, and the interpreter it names. record() sets it
         # for each command and puts the previous one back after.
         self.exported = None
-        self.py_cmd = {"path": self.py_path(os.environ.get("PYTHONPATH", ""), os.getcwd()),
+        # The session's own PYTHONPATH, read once here, as record() uses it for every command.
+        self.session_pythonpath = os.environ.get("PYTHONPATH", "")
+        self.py_cmd = {"path": self.py_path(self.session_pythonpath, os.getcwd()),
                        "cwd": os.getcwd(), "interp": None}
         # The shell variables of the text line() is reading (claude-config#2449), and the script file
         # it is, as its BASH_SOURCE names it, which script() hands to the line() it calls.
@@ -4406,7 +4512,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             frame["shape"] = ([t for _, t in cmds], parts)
         struct = self.sh_struct_of(s, cwd, items)
         rows, blocks = struct if struct else (None, None)
-        allnames = set(re.findall(r"(?<![\w$])([A-Za-z_]\w*)(?:\[[^\]\n]*\])?\+?=", s))
+        allnames = set(sh_assigns_of(s)[1])
         funcs = self.sh_funcs(s)
         shopt = sh_runs_shopt(s)
         env, since, regions, spans, tainted, handled = {}, {}, {}, {}, set(), set()
@@ -4941,10 +5047,11 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         name that is one of text's words (sh_words_in). Every form sh_binds matches has the name with no
         word character either side, except printf -vNAME, so any other name it cannot bind; asked of
         each of claude-sync's 1,100 names for each compound command and function body, the asking
-        alone was a sixth of judging one claude-sync line (claude-config#2918)."""
+        alone was a sixth of judging one claude-sync line (claude-config#2918). Of the names that are
+        words, only those sh_could_bind finds a place for are asked."""
         words = sh_words_in(text)
         names = set(names)
-        asked = names & words
+        asked = names & sh_could_bind(text)
         # Which names are a run of word characters is asked once for each name, not again for every
         # text: each compound command asks it of every name of its script (#4328).
         for n in names - words - SH_WORD_RUNS:
@@ -4962,26 +5069,62 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         breaks around it included, is on the same line of cut and settles it. Those are looked for
         in s, in the parts the cut keeps alone: a local's cut leaves out every other function body,
         and cutting s and reading it again for each of claude-sync's locals was most of judging its
-        suite's locals (#4328). Where none is found, s is cut and asked as before."""
+        suite's locals (#4328). Where none is found, s is cut and asked as before.
+        The assignments of name in s come from sh_assigns_of, found once for every name of s. A line
+        from lo (the line break before it, or 0) to hi (the one after it, or the last character) lies
+        whole in a part the cut keeps exactly when no span [a, b) has a <= hi and b > lo: a span with
+        b > a covers a character of the line, and an empty one ends a part inside it. Read through
+        the spans in order of start, with the furthest end up to each, that is one bisect a line.
+        A line the cut does not keep whole, where an assignment of name starts in a part it keeps, is
+        put together as cut has it (sh_cut_line) and its assignments read there as sh_binds reads
+        them, so a local set twice on one line (`rc=0; run || rc=$?`) settles it without the reread.
+        Only a cut line of at most SH_CUT_LINE_MOST characters is read so: where it finds nothing the
+        reread reads the same assignments again, and on a long line that doubles the work of the
+        reread alone."""
         if not SH_WORD_RUN.fullmatch(name) or any(not 0 <= a <= b for a, b in spans):
             return self.sh_binds(name, sh_cut_sorted(s, spans))
-        kept, upto = [], 0  # the parts of s the cut keeps, in order
-        for a, b in sorted(spans):
-            if a > upto:
-                kept.append((upto, min(a, len(s))))
-            upto = max(upto, b)
-        if upto < len(s):
-            kept.append((upto, len(s)))
-        for p0, p1 in kept:
-            first = s.find(name, p0, p1)
-            if first < 0:
-                continue  # most parts a local keeps lie between functions and do not hold its name
-            for at in sh_assign_starts(name, s, first, p1):
-                lo = max(s.rfind("\n", 0, at), 0)
+        order = reach = kept = None
+        read = set()  # the cut lines already read, by where each starts in s
+        found = set()  # the lines of s whose cut line is already found, by the line break before each
+        upto = 0  # a scan for name alone steps over a match inside the tail of the one before it
+        hi = -1
+        for at, tail in sh_assigns_of(s)[0].get(name, ()):
+            if at < upto:
+                continue
+            upto = tail
+            if at > hi:  # each line's ends are found once for all its assignments, which come in order
+                brk = s.rfind("\n", 0, at)
+                lo = max(brk, 0)
                 hi = s.find("\n", at)
-                if lo >= p0 and (hi if hi >= 0 else len(s) - 1) < p1 and \
-                        not sh_comment_at(s, at) and not sh_quoted_word_at(s, at):
+                hi = hi if hi >= 0 else len(s) - 1
+            if order is None:
+                order, reach, top = sorted(spans), [], 0
+                for _, b in order:
+                    top = b if b > top else top
+                    reach.append(top)
+            k = bisect.bisect_left(order, (hi + 1,))  # the spans that start at or before hi
+            if not (k and reach[k - 1] > lo):
+                if not sh_comment_at(s, at) and not sh_quoted_word_at(s, at):
                     return True
+                continue
+            k = bisect.bisect_left(order, (at + 1,))
+            if k and reach[k - 1] > at:
+                continue  # the cut takes out where it starts, as it takes out the local's own
+            if brk in found:
+                continue  # one line of s lies on one line of cut
+            if kept is None:
+                kept = sh_kept_parts(s, order)
+            line = sh_cut_line(s, kept, at)
+            if line is None:
+                continue
+            found.add(brk)
+            if line[0] in read:
+                continue
+            read.add(line[0])
+            if len(line[1]) <= SH_CUT_LINE_MOST and \
+                    any(not sh_comment_at(line[1], x) and not sh_quoted_word_at(line[1], x)
+                        for x in sh_assign_starts(name, line[1])):
+                return True
         return self.sh_binds(name, sh_cut_sorted(s, spans))
 
     def sh_indirect(self, text):
@@ -5349,9 +5492,9 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         rows, blocks = struct
         sealed = None
         shopt = []  # whether s runs shopt, read once for all its locals: one search of claude-sync is 10 ms
-        # Every function body's span and words (sh_words_in), found once, and the bodies that can bind
-        # each name: a body that does not hold the name as a word cannot bind it, and for each of
-        # claude-sync's 449 locals every body was cut and asked afresh (claude-config#2918).
+        # Every function body's span and the names it could bind (sh_could_bind), found once, and the
+        # bodies that can bind each name: a body that does not list the name cannot bind it, and for
+        # each of claude-sync's locals every body was cut and asked afresh (claude-config#2918).
         bodies, binders = [], {}
 
         def func_bodies():
@@ -5359,7 +5502,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 for x in blocks:
                     if x["kind"] == "func":
                         a0, b0 = items[x["open"]][1]["start"], items[x["close"]][1]["end"]
-                        bodies.append((a0, b0, sh_words_in(s[a0:b0])))
+                        bodies.append((a0, b0, sh_could_bind(s[a0:b0])))
                 bodies.append(None)
             return bodies[:-1]
 
@@ -5730,15 +5873,15 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         # with mostly the same names: lib/ai-review-common.sh was read whole 8 times judging the
         # merge helper. Whether a text binds a name depends on nothing else, so each answer is kept
         # for the run, by the text itself (claude-config#2576).
-        # A name that is not one of the text's words it cannot bind (sh_binds_any), and most names a
+        # A name sh_could_bind does not list the text cannot bind (sh_binds_any), and most names a
         # file is asked about are not in it (claude-config#2918).
         told = self.binds_memo.setdefault(text, {})
-        words = None
+        could = None
         for n in names:
             if n not in told:
-                if words is None:
-                    words = sh_words_in(text)
-                told[n] = (n in words or not SH_WORD_RUN.fullmatch(n)) and self.sh_binds(n, text)
+                if could is None:
+                    could = sh_could_bind(text)
+                told[n] = (n in could or not SH_WORD_RUN.fullmatch(n)) and self.sh_binds(n, text)
         bound = {n for n in names if told[n]}
         try:
             cmds, parts = self.parsed(text, cwd)
@@ -6403,7 +6546,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 held = also if also is not None else self.sh_var("PYTHONPATH") if value is None else value
                 if held is not None:
                     also = self.sh_pythonpath(held + w[len("PYTHONPATH+="):], text, d)
-                value = self.sh_pythonpath(os.environ.get("PYTHONPATH", "") + w[len("PYTHONPATH+="):], text, d)
+                value = self.sh_pythonpath(self.session_pythonpath + w[len("PYTHONPATH+="):], text, d)
         if words and words[0] == "export":
             for w in words[1:]:
                 if w.startswith("PYTHONPATH="):
@@ -6416,12 +6559,13 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         elif self.exported is not None:
             path, raw = self.exported, self.sh_var("PYTHONPATH")
         else:
-            raw = os.environ.get("PYTHONPATH", "")
+            raw = self.session_pythonpath
             path = self.py_path(raw, d)
         # An empty entry in PYTHONPATH is the folder the command runs in, which py_path leaves out
         # (py_only_beside in lib/py-file-runs.py, claude-config#3600).
         empty = bool(raw) and "" in raw.split(os.pathsep)
-        interp = next((w for w in words[:3] if PY_RUNTIME.match(os.path.basename(w))), None)
+        # The word past its last slash, as os.path.basename gives it, without a call for each word.
+        interp = next((w for w in words[:3] if PY_RUNTIME.match(w[w.rfind("/") + 1:])), None)
         self.py_ran += bool(interp)
         # plain: the interpreter is the command itself (run by name, or by its path, which the shell
         # words call a "direct" wrapper), as written, past only reserved words and assignments: not

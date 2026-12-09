@@ -2,11 +2,11 @@ import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { OWED_SOURCE, callFor, readOwed } from '../hooks/owed.ts'
 import { handedKey } from '../hooks/handed.ts'
-import { KEEP_DAYS, passKey } from '../hooks/passes.ts'
+import { KEEP_DAYS, keepPass, passKey, type Pass } from '../hooks/passes.ts'
 import { asked } from '../hooks/asked.ts'
 import { QUESTION_COLUMNS, askFault, columnsIn } from '../hooks/mod-kit/shown.ts'
 import { ROWS_ABOVE_QUESTION, pickerRows } from '../hooks/offer.ts'
-import { GREW_TEST_BAR, RESULT_FORMAT, RESULT_SCHEMA, readResult, resultParts, results as resultsFeature, type Result } from '../hooks/results.ts'
+import { GREW_TEST_BAR, RESULT_FORMAT, RESULT_SCHEMA, judgedApart, passedFor, readResult, resultParts, results as resultsFeature, type Hold, type Result } from '../hooks/results.ts'
 import { tally } from '../hooks/review.ts'
 import settledQuestions from './bigger-is-better-questions.fixture.ts'
 import { HUNDRED, TWO, WORDS_ONLY, withPath } from './fixtures.ts'
@@ -862,7 +862,57 @@ test('R5: a result an earlier guard could not judge asks first only whether it m
   expect(w.kept('resultAsked:')[0]).toMatchObject({ judge: { question: 't1', answer: { chose: 'met', session: 's1', wording: 1, recommended: 'met' } } })
   expect(w.kept('owed:')).toHaveLength(1)
   w.tctl.prs['34'] = pr()
+  w.logs.length = 0
   expect(await merge($, w)).toEqual(RAN)
+  // The result reads with his answer on it, so the merge is passed as judged and never as a failure of the guard's.
+  expect(readResult('o1', w.store['result:o1'])).toMatchObject({ result: { verdict: 'unjudged', answer: { chose: 'met' } } })
+  expect(of(w.events(), 'merge-passed').at(-1)).toMatchObject({ pr: 34, offers: ['o1'] })
+  expect(of(w.events(), 'merge-hold-unread')).toEqual([])
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toEqual([])
+  await again($, w, 's2')
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toEqual([])
+})
+
+test('#4600: a result Dan judged at its judge step reads with his answer and no question on it, since that question is kept beside the result, and an answer on any other result still needs its question', KIT, async () => {
+  const judged = {
+    v: 1,
+    offer: 'o1',
+    subject: SUBJECT,
+    main: APP,
+    shown: SHOWN,
+    at: iso(T0),
+    session: 's1',
+    headless: false,
+    kindOfWork: 'number goal',
+    whatItIsFor: 'internal tool screen',
+    promised: WORDS_ONLY.bigger.promises,
+    label: 'measured',
+    verdict: 'unjudged',
+    shipped: false,
+    basis: 'one run by eye',
+    measured: { text: 'the report is plainly quicker' },
+    answer: { at: iso(T0 + HOUR), chose: 'met' },
+  }
+  expect(readResult('o1', judged)).toEqual({ result: judged })
+  expect(readResult('o1', { ...judged, answer: { at: iso(T0 + HOUR), chose: 7 } })).toEqual({ unread: 'it holds an answer and its record of that does not read' })
+  expect(readResult('o1', { ...judged, verdict: 'short' })).toEqual({ unread: 'it holds an answer and no question' })
+  expect(readResult('o1', { ...judged, verdict: 'met' })).toEqual({ unread: 'it holds an answer and no question' })
+})
+
+test('#4600: a result the guard could not judge that holds an answer of his and no question is judged by that answer: keep building holds its merge, and ship it as it is lets it through', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w, WORDS_ONLY)
+  earlier(w)
+  w.tctl.prs['34'] = pr()
+  const stored = w.store['result:o1'] as Record<string, unknown>
+  w.store['result:o1'] = { ...stored, answer: { at: iso(T0 + HOUR), chose: 'keep-going' } }
+  const held = await merge($, w)
+  expect(held.deny).toContain('Dan chose Keep building until it meets it on its result, so it is held until a new result is recorded')
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: 34, offers: ['o1'], why: ['keep-going'] })
+  w.store['result:o1'] = { ...stored, answer: { at: iso(T0 + HOUR), chose: 'ship' } }
+  expect(await merge($, w)).toEqual(RAN)
+  expect(of(w.events(), 'merge-passed').at(-1)).toMatchObject({ pr: 34, offers: ['o1'] })
+  expect(of(w.events(), 'merge-hold-unread')).toEqual([])
 })
 
 test('R5, R10: Partly or no records his judgment, owes the decide step at once with the day he judged, and the merge is held until he answers that', KIT, async ($, on) => {
@@ -2337,16 +2387,493 @@ test('R13: a lookup that fails, a merge command that cannot be read and a store 
   expect((await merge($, w)).deny).toContain('No result is recorded for it.')
 })
 
-test('R13: where the stored offer no longer reads, a deletion is not checked against the files it lists as deleted, and the merge passes with a visible line', KIT, async ($, on) => {
+// ---- A record of a job in the merge that cannot be read (#4600) ----
+
+const ERRORS_FILE = '~/.claude-bigger-is-better/errors.jsonl'
+// What a hold says where a newer guard wrote the record, and what the card says the safe way is.
+const PULL_FIRST = "A newer version of the guard wrote it, which this session's guard cannot read. Pull the config (claude-sync pull) and start a new session: its guard reads it."
+const PULL_SAFE = 'A new session, started once the config is pulled, sends the same merge.'
+const CLAIM_SAFE = 'The session claims the work again under your pick, then sends the same merge again.'
+const HELD_JOB = `The bigger is better guard is holding this merge of pull request #34 (${SHOWN}), a job built under Dan's pick of the bigger version (offer o1). `
+const HELD_RECORD = `The bigger is better guard is holding this merge of pull request #34 (${SHOWN}): `
+const unreadResult = (why: string) => `${FAILED}read the result of offer o1, kept in its store as result:o1 (${why}), so its merge is held; the error is kept in ${ERRORS_FILE}. `
+/** The key the store keeps the pass of `subject` under. */
+const passKeyOf = (w: TW, subject: string): string => {
+  const key = Object.keys(w.store).find(k => k.startsWith('pass:') && (w.store[k] as Record<string, unknown>).subject === subject)
+  if (key === undefined) throw new Error(`no pass is kept for ${subject}`)
+  return key
+}
+
+test('#4600: a result of a job in the merge that no longer reads holds the merge, naming the stored record and why, and a new result is recorded over it once what the store held is kept in the errors file', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  w.tctl.prs['34'] = pr()
+  expect((await result($, ONE_TEN)).deny).toBeUndefined()
+  expect(await merge($, w)).toEqual(RAN)
+  const broken = { ...(w.store['result:o1'] as object), label: 'garbage' }
+  w.store['result:o1'] = broken
+  const held = await merge($, w)
+  expect(held.deny).toContain(
+    `${HELD_JOB}${unreadResult('its label is none a result has')}Record the result again with ${RESULT}: it is written over what the store holds, which is kept in the errors file first. Then send the same merge again.`,
+  )
+  expect(w.reached.filter(t => t === 'Bash')).toHaveLength(1)
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: 34, offers: ['o1'], why: ['result-unread'] })
+  expect(of(w.events(), 'merge-hold-unread')).toEqual([])
+  expect(w.drawn.at(-1)).toMatchObject({
+    toolUseId: 'c1',
+    reason: `This merge of pull request #34 is held: the guard cannot read the result it keeps for ${SHOWN}.`,
+    safeWay: 'The session records the result again, then sends the same merge again.',
+  })
+  // Where the errors file does not take what the store held, nothing is written over it.
+  w.ctl.appendFails = ['errors.jsonl']
+  expect((await result($, ONE_TEN, 't2')).deny).toContain(`${FAILED}keep what the store held as the result of offer o1 before a new result is written over it (`)
+  expect(w.store['result:o1']).toEqual(broken)
+  expect((await merge($, w)).deny).toContain('kept in its store as result:o1')
+  w.ctl.appendFails = []
+  const again = await result($, ONE_TEN, 't3')
+  expect(again.deny).toBeUndefined()
+  expect(said(again)).toContain(`What the store held as its result before did not read as one (its label is none a result has) and was written over: it is kept in ${ERRORS_FILE}.`)
+  expect(w.errors().filter(l => l.replaced !== undefined)).toMatchObject([{ kind: 'error', doing: 'read what the store held as the result of offer o1, kept here before a new result is written over it', error: 'its label is none a result has', replaced: broken }])
+  expect(w.store['result:o1']).toMatchObject({ v: 1, offer: 'o1', label: 'measured', verdict: 'met' })
+  expect(await merge($, w)).toEqual(RAN)
+})
+
+test('#4600: a result stored under a newer format holds the merge and says to pull the config and start a new session, the result tool leaves it as it is, and a result is still stored under format 1', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  w.tctl.prs['34'] = pr()
+  expect((await result($, ONE_TEN)).deny).toBeUndefined()
+  expect(RESULT_FORMAT).toBe(1)
+  expect(w.store['result:o1']).toMatchObject({ v: 1 })
+  const newer = { ...(w.store['result:o1'] as object), v: 2 }
+  w.store['result:o1'] = newer
+  const held = await merge($, w)
+  expect(held.deny).toContain(`${HELD_JOB}${unreadResult('it was written under format 2, and this version of the guard reads only format 1')}${PULL_FIRST} Then send the same merge again.`)
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: 34, offers: ['o1'], why: ['result-unread'] })
+  expect(w.drawn.at(-1)).toMatchObject({ reason: `This merge of pull request #34 is held: the guard cannot read the result it keeps for ${SHOWN}.`, safeWay: PULL_SAFE })
+  const refused = await result($, ONE_TEN, 't2')
+  expect(refused.deny).toBe(
+    `What the store holds as the result of offer o1 is not written over: it was written under format 2, and this version of the guard reads only format 1. Nothing was recorded. ${PULL_FIRST} Record the result there.`,
+  )
+  expect(of(w.events(), 'result-refused').at(-1)).toMatchObject({ why: 'newer-format', offer: 'o1' })
+  expect(w.store['result:o1']).toEqual(newer)
+  expect(w.errors().filter(l => l.replaced !== undefined)).toEqual([])
+})
+
+test("#4600: a store that fails the read of one job's result holds that merge and asks for it again, and a store that cannot be read at all still passes the merge with a line", KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  w.tctl.prs['34'] = pr()
+  expect((await result($, ONE_TEN)).deny).toBeUndefined()
+  w.tctl.faultsOn = 'result:'
+  w.tctl.readsLeft = 0
+  const held = await merge($, w)
+  expect(held.deny).toContain(`${HELD_JOB}${unreadResult('the store could not be read')}If the same merge is held for this again, tell Dan so in one line. Then send the same merge again.`)
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: 34, offers: ['o1'], why: ['result-unread'] })
+  expect(w.drawn.at(-1)).toMatchObject({ safeWay: 'The session sends the same merge again.' })
+  w.tctl.readsLeft = undefined
+  w.tctl.faultsOn = undefined
+  expect(await merge($, w)).toEqual(RAN)
+  // The store as a whole: no job is known, so nothing is held.
+  w.ctl.getFails = true
+  w.logs.length = 0
+  expect(await merge($, w)).toEqual(RAN)
+  w.ctl.getFails = false
+  expect(w.logs.some(l => l.startsWith(`${FAILED}judge a merge before it ran (the store could not be read), so the merge was not held`))).toBe(true)
+  expect(of(w.events(), 'merge-hold-unread').at(-1)).toMatchObject({ why: 'failed' })
+})
+
+test('#4600: one job whose result cannot be read no longer takes the hold of another job of the same merge with it', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await built($, w, HUNDRED, 'o2')
+  w.tctl.prs['34'] = pr()
+  expect((await result($, ONE_TEN, 't2')).deny).toBeUndefined()
+  w.store['result:o1'] = { ...(w.store['result:o1'] as object), verdict: 'fine' }
+  const held = await merge($, w)
+  expect(held.deny).toContain(`(offer o2). No result is recorded for it.`)
+  expect(held.deny).toContain(`${EARLIER('o1', 'o2')}${unreadResult('its verdict is none a result has')}`)
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: 34, offers: ['o2', 'o1'], why: ['no-result', 'result-unread'] })
+  expect(of(w.events(), 'merge-hold-unread')).toEqual([])
+  expect(w.reached.filter(t => t === 'Bash')).toEqual([])
+})
+
+test("#4600: each job of a merge is judged on its own: what judging one throws is said as the guard's own failure for that job alone, and the hold of every other job stands", KIT, async () => {
+  const w = engine()
+  const hold = (offer: string): Hold => ({ offer, pr: 34, shown: SHOWN, why: 'no-result', said: 'No result is recorded for it.', card: 'no result is recorded.', safe: 'The session records the result.' })
+  const seen: string[] = []
+  const failed: string[] = []
+  const judge = async (job: { offer: string }) => {
+    seen.push(job.offer)
+    if (job.offer === 'o2') throw new Error('a fault nobody planned for')
+    return [hold(job.offer)]
+  }
+  const holds = await judgedApart(w.$ as never, 34, [{ offer: 'o1' }, { offer: 'o2' }, { offer: 'o3' }], judge, failed)
+  // The offer of the job that failed is handed back, so a merge that then passes is not recorded as passed for it.
+  expect(failed).toEqual(['o2'])
+  expect(passedFor(['o1', 'o2', 'o3'], failed)).toEqual(['o1', 'o3'])
+  // Where the only job's judging failed, the merge passed for no job, and no passed event is written.
+  expect(passedFor(['o2'], failed)).toBeUndefined()
+  // The same where the merge had no job to judge, as with records that do not read and hold nothing.
+  expect(passedFor([], [])).toBeUndefined()
+  expect(seen).toEqual(['o1', 'o2', 'o3'])
+  expect(holds).toEqual([hold('o1'), hold('o3')])
+  expect(w.logs).toEqual([
+    `${FAILED}judge the job under offer o2 before the merge of pull request 34 (a fault nobody planned for), so the merge was not held for that job, and every other job of the merge was still judged; the error is kept in ${ERRORS_FILE}.`,
+  ])
+  expect(of(w.events(), 'merge-hold-unread')).toMatchObject([{ why: 'job-failed', pr: '34', offer: 'o2', error: 'a fault nobody planned for' }])
+})
+
+test('#4600: where the stored offer cannot be read, a pull request deleting a file Dan has not allowed is held, naming the stored record and why, and one deleting no file is not', KIT, async ($, on) => {
   const w = await app($, on)
   await built($, w)
   await result($, ONE_TEN)
   w.tctl.prs['34'] = DELETES
-  ;(w.store['offer:o1'] as Record<string, unknown>).v = 9
-  expect(await merge($, w)).toEqual(RAN)
-  expect(w.logs.some(l => l.startsWith(`${FAILED}read the files offer o1 lists among those it deletes (`) && l.includes('so the files pull request 34 deletes were not checked against it'))).toBe(true)
+  const good = w.store['offer:o1'] as Record<string, unknown>
+  // A newer format.
+  w.store['offer:o1'] = { ...good, v: 9 }
+  const newer = await merge($, w)
+  expect(newer.deny).toContain(
+    `${HELD_JOB}${FAILED}read the files offer o1 lists among those it deletes (what the store holds under offer:o1 was written under format 9, and this version of the guard reads only format 1, 2, 3, 4: nothing of it is read under another format's rules), so its merge is held for the 1 file pull request 34 deletes (src/legacy/query.ts); the error is kept in ${ERRORS_FILE}. ${PULL_FIRST} Then send the same merge again.`,
+  )
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: 34, offers: ['o1'], why: ['offer-unread'] })
+  expect(w.drawn.at(-1)).toMatchObject({ reason: `This merge of pull request #34 is held: it deletes 1 file for ${SHOWN}, and the guard cannot read the offer that says which files the bigger version deletes.`, safeWay: PULL_SAFE })
+  expect(w.reached.filter(t => t === 'Bash')).toEqual([])
+  // Its own format, and no offer any more.
+  w.store['offer:o1'] = { ...good, state: 'mislaid' }
+  const broken = await merge($, w)
+  expect(broken.deny).toContain(`${HELD_JOB}${FAILED}read the files offer o1 lists among those it deletes (what the store holds under offer:o1 no longer reads as an offer: `)
+  expect(broken.deny).toContain(
+    'Tell Dan so in one line. To go on without that offer, put it back on the branch, or make a new offer for this work with mcp__bigger-is-better__offer and, once Dan has picked a version, claim the branch under it: the files it deletes are then checked against that pick. Then send the same merge again.',
+  )
+  expect(w.drawn.at(-1)).toMatchObject({ safeWay: 'The session tells you what failed, then sends the same merge again.' })
+  delete w.store['offer:o1']
+  expect((await merge($, w)).deny).toContain(`${FAILED}read the files offer o1 lists among those it deletes (the offer is no longer stored as one of two versions), so its merge is held for the 1 file pull request 34 deletes`)
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ why: ['offer-unread'] })
+  expect(of(w.events(), 'merge-hold-unread')).toEqual([])
   expect(of(w.decisions(), 'removed')).toEqual([])
   expect(w.kept('owed:')).toEqual([])
+  // With no file deleted there is nothing to check against it.
+  w.tctl.prs['34'] = pr()
+  w.logs.length = 0
+  expect(await merge($, w)).toEqual(RAN)
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toEqual([])
+})
+
+test('#4600: a file Dan already let the pull request delete is not held for once the stored offer cannot be read, and a file he has not is', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await result($, ONE_TEN)
+  w.tctl.prs['34'] = DELETES
+  await chose($, w, await recommended($, (await merge($, w)).deny, 'delete', 'Nothing imports it.'), 'Delete it (Recommended)')
+  expect(await merge($, w)).toEqual(RAN)
+  ;(w.store['offer:o1'] as Record<string, unknown>).v = 9
+  w.logs.length = 0
+  expect(await merge($, w)).toEqual(RAN)
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toEqual([])
+  w.tctl.prs['34'] = pr({ files: [...DELETES.files, { path: 'src/legacy/range.ts', additions: 0, deletions: 30, changeType: 'DELETED' }] })
+  expect((await merge($, w)).deny).toContain('so its merge is held for the 1 file pull request 34 deletes (src/legacy/range.ts)')
+})
+
+test('#4600: a merge held for a stored offer that cannot be read is judged against a new offer once Dan has picked a version of it and the branch is claimed under it', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await result($, ONE_TEN)
+  w.tctl.prs['34'] = DELETES
+  w.store['offer:o1'] = { ...(w.store['offer:o1'] as object), state: 'mislaid' }
+  expect(of(w.events(), 'merge-held')).toEqual([])
+  expect((await merge($, w)).deny).toContain('To go on without that offer')
+  await built($, w, HUNDRED, 'o2')
+  expect((await result($, { ...ONE_TEN, offer: 'o2' }, 't2')).deny).toBeUndefined()
+  const asked = await merge($, w)
+  expect(asked.deny).toContain('(offer o2). It deletes 1 file the picked version did not list among the files it deletes (src/legacy/query.ts), and Dan has not answered.')
+  expect(asked.deny).not.toContain('(offer o1)')
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ offers: ['o2'], why: ['removal-unanswered'] })
+})
+
+test('#4600: a pass that cannot be read holds the merge of the branch it is kept for, found by the subject it still names or by its key, and one kept for another branch holds nothing and is said as before', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await result($, ONE_TEN)
+  w.tctl.prs['34'] = pr()
+  const key = passKeyOf(w, SUBJECT)
+  const good = w.store[key] as Record<string, unknown>
+  // A newer format, which still names its subject.
+  w.store[key] = { ...good, v: 9 }
+  w.logs.length = 0
+  const newer = await merge($, w)
+  expect(newer.deny).toBe(
+    `${HELD_RECORD}${FAILED}read the pass it keeps for ${SHOWN}, in its store as ${key} (it was written under format 9, and this version of the guard reads only format 1), so this merge is held; the error is kept in ${ERRORS_FILE}. With no pass to read, the guard cannot tell which version the job is built under or whether a result is owed for it. ${PULL_FIRST} Then send the same merge again.`,
+  )
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: 34, offers: [], records: [key], why: ['record-unread'] })
+  expect(w.drawn.at(-1)).toMatchObject({ toolUseId: 'c1', reason: `This merge of pull request #34 is held: the guard cannot read the pass it keeps for ${SHOWN}.`, safeWay: PULL_SAFE })
+  expect(w.reached.filter(t => t === 'Bash')).toEqual([])
+  // Said once, as the hold: the line for a pass no merge is held for is not said beside it.
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toHaveLength(1)
+  // A value that names nothing, found by the key a pass of this branch is kept under.
+  w.store[key] = 'not a pass'
+  const lost = await merge($, w)
+  expect(lost.deny).toContain(`${HELD_RECORD}${FAILED}read the pass it keeps for ${SHOWN}, in its store as ${key} (it names no subject), so this merge is held`)
+  expect(lost.deny).toContain(`Claim it again with ${CLAIM} under an offer Dan picked: the new pass is written over this one, which is kept in the errors file first. Then send the same merge again.`)
+  expect(w.drawn.at(-1)).toMatchObject({ safeWay: CLAIM_SAFE })
+  // A pass of a newer format is never written over, by a claim either.
+  w.store[key] = { ...good, v: 9 }
+  const refused = await tool($, CLAIM, { offer: 'o1', path: FILE })
+  expect(refused.deny).toContain('it was written under format 9, and this version of the guard reads only format 1')
+  expect(refused.deny).toContain(PULL_FIRST)
+  expect(w.store[key]).toEqual({ ...good, v: 9 })
+  // The way out the hold names, taken: the claim is written over the pass, which is kept in the errors file first.
+  w.store[key] = 'not a pass'
+  const elsewhere = await passKey(SUBJECT, false, 's9')
+  w.store[elsewhere] = { ...good, kind: 'mislaid' }
+  expect((await merge($, w)).deny).toContain(`read the pass it keeps for ${SHOWN}, in its store as ${elsewhere} (its kind is none a pass has), so this merge is held`)
+  const claimed = await tool($, CLAIM, { offer: 'o1', path: FILE })
+  expect(claimed.deny).toBeUndefined()
+  expect(said(claimed)).toContain(`The guard kept 2 passes for it that did not read as one (it names no subject; its kind is none a pass has), and this claim replaces them: each is kept in ${ERRORS_FILE}.`)
+  expect(w.errors().filter(e => 'replaced' in e).map(e => e.replaced)).toEqual(['not a pass', { ...good, kind: 'mislaid' }])
+  expect(w.store[key]).toMatchObject({ kind: 'claimed', offer: 'o1' })
+  expect(w.store[elsewhere]).toBeUndefined()
+  expect(await merge($, w)).toEqual(RAN)
+  // Where the old value cannot be kept in the errors file, nothing is written over it.
+  w.store[key] = 'not a pass'
+  w.ctl.appendFails = ['errors.jsonl']
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toContain('so nothing was claimed')
+  w.ctl.appendFails = []
+  expect(w.store[key]).toBe('not a pass')
+  // A claim whose own write fails leaves each unreadable pass where it was, so the merge stays held.
+  w.store[elsewhere] = { ...good, kind: 'mislaid' }
+  w.tctl.faultsOn = 'pass:'
+  w.tctl.writeFailsAt = 1
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toContain('so nothing was claimed')
+  w.tctl.faultsOn = undefined
+  w.tctl.writeFailsAt = undefined
+  expect(w.store[key]).toBe('not a pass')
+  expect(w.store[elsewhere]).toEqual({ ...good, kind: 'mislaid' })
+  expect((await merge($, w)).deny).toContain('so this merge is held')
+  delete w.store[elsewhere]
+  // A pass a tool writes of its own accord is not written over one that does not read, which may be one from Dan's answer.
+  expect((await tool($, EXEMPT, { reason: 'small mechanical edit', why: 'renaming one helper in two files', kindOfWork: 'upkeep', whatItIsFor: 'config and tooling', path: FILE })).deny).toContain('no longer reads as one')
+  expect(w.store[key]).toBe('not a pass')
+  // A pass of another branch: this merge is no job of its, and the line is said as before.
+  w.store[key] = good
+  const other = `${APP}@13-other-work`
+  w.store[await passKey(other, true, 's1')] = { ...good, subject: other, v: 9 }
+  w.logs.length = 0
+  expect(await merge($, w)).toEqual(RAN)
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toEqual([
+    `${FAILED}read 1 of the passes it keeps before a merge (a stored pass no longer reads as one), so a merge for a job built under one of them was not held; the error is kept in ${ERRORS_FILE}.`,
+  ])
+})
+
+// The world built on mod-kit cannot make this failure: its engine drops a line it could not show
+// and answers the mod as if it had, so the notice is refused on an engine asked directly.
+test("#4600: a claim under Dan's pick whose notice of the passes it replaced cannot be shown still stands, with its job kept and each pass that did not read removed, and the failure to show it is said as the guard's own", async () => {
+  const pass: Pass = { v: 1, subject: SUBJECT, kind: 'claimed', from: 'dan', at: iso(T0), session: 's1', headless: false, agent: null, lasting: true, used: iso(T0), kindOfWork: 'upkeep', whatItIsFor: 'config and tooling', offer: 'o1', picked: 'bigger' }
+  const key = await passKey(SUBJECT, true, 's1')
+  const elsewhere = await passKey(SUBJECT, false, 's9')
+  const w = engine({ [key]: 'not a pass', [elsewhere]: { ...pass, kind: 'mislaid' } })
+  const NOTICE = 'The bigger is better guard replaced '
+  const refused: string[] = []
+  const shown = w.$.ui.log
+  ;(w.$.ui as { log: unknown }).log = async (text: string, to?: { to?: string }) => {
+    if (!text.startsWith(NOTICE)) return shown(text, to)
+    refused.push(text)
+    throw new Error('the line could not be shown')
+  }
+  const kept = await keepPass(w.$ as never, key, () => pass).catch((err: unknown) => ({ threw: String(err) }))
+  expect(refused).toEqual([`${NOTICE}2 passes it kept that did not read as one (it names no subject; its kind is none a pass has) with a claim under Dan's pick; each is kept in ${ERRORS_FILE}.`])
+  expect(w.store[key]).toEqual(pass)
+  expect(w.store[elsewhere]).toBeUndefined()
+  expect(w.store['claimed:o1']).toMatchObject({ offer: 'o1', jobs: [{ subject: SUBJECT, at: pass.at }] })
+  expect(kept).toMatchObject({ kept: pass, aside: ['it names no subject', 'its kind is none a pass has'] })
+  expect(w.errors().filter(e => 'replaced' in e).map(e => e.replaced)).toEqual(['not a pass', { ...pass, kind: 'mislaid' }])
+  const doing = `say that a claim under Dan's pick replaced 2 passes it kept for ${SUBJECT} that did not read as one`
+  expect(w.logs).toEqual([`${FAILED}${doing} (the line could not be shown), so the claim stands, and each pass it replaced is kept in the errors file; the error is kept in ${ERRORS_FILE}.`])
+  expect(w.errors().at(-1)).toMatchObject({ doing, error: 'the line could not be shown' })
+})
+
+test('#4600: a pass that cannot be read is looked up and held for where no other job in the repository reads, with one read of the pull request', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w, HUNDRED, 'o1', 'As asked')
+  w.tctl.prs['34'] = pr()
+  expect(await merge($, w)).toEqual(RAN)
+  const before = lookups(w).length
+  const key = passKeyOf(w, SUBJECT)
+  w.store[key] = { ...(w.store[key] as object), kind: 'mislaid' }
+  const held = await merge($, w)
+  expect(held.deny).toContain(`${HELD_RECORD}${FAILED}read the pass it keeps for ${SHOWN}, in its store as ${key} (its kind is none a pass has), so this merge is held`)
+  expect(lookups(w)).toHaveLength(before + 1)
+})
+
+test("#4600: a record of the jobs claimed under an offer that cannot be read holds the merge of a branch it names whose pass names another offer, and holds nothing for a branch whose pass names its own offer", KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await built($, w, HUNDRED, 'o2')
+  w.tctl.prs['34'] = pr()
+  expect((await result($, { ...ONE_TEN, offer: 'o2' }, 't2')).deny).toBeUndefined()
+  expect((await merge($, w)).deny).toContain(`${EARLIER('o1', 'o2')}No result is recorded for it.`)
+  // The record that says this branch was claimed under o1 before: with it unread, that pick is not known.
+  const first = w.store['claimed:o1'] as Record<string, unknown>
+  w.store['claimed:o1'] = { ...first, v: 9 }
+  w.logs.length = 0
+  const held = await merge($, w)
+  expect(held.deny).toBe(
+    `${HELD_RECORD}${FAILED}read the jobs claimed under offer o1, in its store as claimed:o1 (it was written under format 9, and this version of the guard reads only format 1), so this merge is held; the error is kept in ${ERRORS_FILE}. That record names ${SHOWN}, so a result may be owed for a bigger pick it was claimed under before. ${PULL_FIRST} Then send the same merge again.`,
+  )
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: 34, offers: [], records: ['claimed:o1'], why: ['record-unread'] })
+  expect(w.drawn.at(-1)).toMatchObject({ reason: `This merge of pull request #34 is held: the guard cannot read the jobs it keeps as claimed under offer o1, which name ${SHOWN}.`, safeWay: PULL_SAFE })
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toHaveLength(1)
+  // A result of that offer is refused with the same way out, since sending it again reads the same record.
+  const refused = await result($, ONE_TEN, 't2b')
+  expect(refused.deny).toBe(
+    `What the store holds as the jobs claimed under offer o1 is not read by this session's guard: it was written under format 9, and this version of the guard reads only format 1. Nothing was recorded. ${PULL_FIRST} Record the result there.`,
+  )
+  expect(of(w.events(), 'result-refused').at(-1)).toMatchObject({ why: 'newer-format', offer: 'o1' })
+  expect(w.store['result:o1']).toBeUndefined()
+  // A record of its own format that does not read: the branch it names is judged as a job that
+  // still owes the result of that offer, Dan having picked its bigger version, so the way out is that result.
+  w.store['claimed:o1'] = { ...first, jobs: [{ subject: SUBJECT }] }
+  w.logs.length = 0
+  const owed = await merge($, w)
+  const judged = `${FAILED}read the jobs claimed under offer o1, in its store as claimed:o1 (`
+  const judgedSo = `), so ${SHOWN}, which it names, is judged as a job that still owes the result of that offer; the error is kept in ${ERRORS_FILE}.`
+  expect(owed.deny).toContain(judged)
+  expect(owed.deny).toContain(`${judgedSo} No result is recorded for it.`)
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: 34, offers: ['o1'], why: ['no-result'] })
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toHaveLength(1)
+  expect((await result($, ONE_TEN, 't3')).deny).toBeUndefined()
+  w.logs.length = 0
+  expect(await merge($, w)).toEqual(RAN)
+  expect(of(w.events(), 'merge-passed').at(-1)).toMatchObject({ pr: 34 })
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toHaveLength(1)
+  expect(w.logs.find(l => l.startsWith(FAILED))).toContain(judgedSo)
+  // The record of the offer the branch's pass names says nothing the pass does not.
+  w.store['claimed:o1'] = first
+  expect((await result($, ONE_TEN, 't4')).deny).toBeUndefined()
+  w.store['claimed:o2'] = { ...(w.store['claimed:o2'] as object), v: 9 }
+  w.logs.length = 0
+  expect(await merge($, w)).toEqual(RAN)
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toEqual([
+    `${FAILED}read 1 of the records it keeps of the jobs claimed under an offer before a merge (it was written under format 9, and this version of the guard reads only format 1), so a merge for a job claimed under one of them was not held; the error is kept in ${ERRORS_FILE}.`,
+  ])
+})
+
+test('#4600: a record of claimed jobs that cannot be read holds nothing for a branch it names where the stored offer says Dan picked the version he asked for', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w, HUNDRED, 'o1', 'As asked')
+  await built($, w, HUNDRED, 'o2', 'As asked')
+  w.tctl.prs['34'] = pr()
+  const first = w.store['claimed:o1'] as object
+  expect(first).toBeDefined()
+  // The branch has no job under a bigger pick, so with that record skipped no job is judged, and
+  // the merge is not recorded as passed for any.
+  w.store['claimed:o1'] = { ...first, jobs: [{ subject: SUBJECT }] }
+  expect(await merge($, w)).toEqual(RAN)
+  expect(of(w.events(), 'merge-held')).toHaveLength(0)
+  expect(of(w.events(), 'merge-passed')).toHaveLength(0)
+  w.store['claimed:o1'] = first
+  await built($, w, HUNDRED, 'o3')
+  expect((await result($, { ...ONE_TEN, offer: 'o3' }, 't2')).deny).toBeUndefined()
+  expect(await merge($, w)).toEqual(RAN)
+  w.store['claimed:o1'] = { ...first, jobs: [{ subject: SUBJECT }] }
+  expect(await merge($, w)).toEqual(RAN)
+  // The job under the bigger pick was judged, and the passed event names it alone.
+  expect(of(w.events(), 'merge-passed')).toHaveLength(2)
+  expect(of(w.events(), 'merge-passed').at(-1)).toMatchObject({ pr: 34, offers: ['o3'] })
+})
+
+test('#4600: a pass of an issue the pull request closes that cannot be read holds its merge, and naming the issue again under an offer Dan picked writes over it', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await result($, ONE_TEN)
+  expect((await tool($, COVER, { offer: 'o1', issues: [12], path: FILE })).deny).toBeUndefined()
+  w.tctl.prs['34'] = pr({ closingIssuesReferences: [{ number: 12 }] })
+  expect(await merge($, w)).toEqual(RAN)
+  const key = await passKey(`issue:${APP}#12`, true, 's1')
+  const good = w.store[key]
+  expect(good).toMatchObject({ kind: 'claimed', offer: 'o1' })
+  w.store[key] = { ...(good as object), kind: 'mislaid' }
+  const held = await merge($, w)
+  expect(held.deny).toContain(`, in its store as ${key} (its kind is none a pass has), so this merge is held`)
+  expect(held.deny).toContain(`Name the issue again with ${COVER} under an offer Dan picked: the new pass is written over this one, which is kept in the errors file first. Then send the same merge again.`)
+  expect((await tool($, COVER, { offer: 'o1', issues: [12], path: FILE })).deny).toBeUndefined()
+  expect(w.errors().filter(e => 'replaced' in e).map(e => e.replaced)).toEqual([{ ...(good as object), kind: 'mislaid' }])
+  expect(w.store[key]).toMatchObject({ kind: 'claimed', offer: 'o1' })
+  expect(await merge($, w)).toEqual(RAN)
+})
+
+const UNREAD_PROMISE = 'what offer o1 promised, which the guard can no longer read'
+
+test('#4600: a job with no result whose stored offer cannot be read still gets one, kept as a result the guard cannot judge, and Dan is asked whether it met what was promised', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  w.tctl.prs['34'] = pr()
+  const good = w.store['offer:o1'] as Record<string, unknown>
+  // An offer a newer guard wrote is read by a session on that guard, so nothing is recorded here.
+  w.store['offer:o1'] = { ...good, v: 9 }
+  const newer = await result($, ONE_TEN)
+  expect(newer.deny).toContain('Nothing was recorded.')
+  expect(newer.deny).toContain(PULL_FIRST)
+  expect(w.store['result:o1']).toBeUndefined()
+  // An offer of its own format that does not read.
+  w.store['offer:o1'] = { ...good, state: 'mislaid' }
+  expect((await merge($, w)).deny).toContain('No result is recorded for it.')
+  const r = await result($, ONE_TEN, 't2')
+  expect(r.deny).toBeUndefined()
+  expect(said(r)).toContain('The guard can no longer read offer o1 (')
+  expect(said(r)).toContain('), so it cannot judge this result against what the offer promised: Dan is asked whether it met it.')
+  expect(kept(w)[0]).toMatchObject({ v: RESULT_FORMAT, offer: 'o1', verdict: 'unjudged', promised: { text: UNREAD_PROMISE }, measured: { text: ONE_TEN.measured, number: 110 } })
+  expect(readResult('o1', w.store['result:o1'])).toMatchObject({ result: { verdict: 'unjudged' } })
+  const held = await w.call($, 'Bash', { command: MERGE }, { tool_use_id: 't3' })
+  expect(held.deny).toContain(`The guard could not judge its result against what was promised, and Dan has not answered. ${NEEDS}`)
+  const call = await recommended($, held.deny, 'met', 'Each run came to 110.')
+  expect(textOf(call)).toContain(`Promised: ${UNREAD_PROMISE}`)
+  await chose($, w, call, 'Yes, it met it, let it ship (Recommended)')
+  expect(await merge($, w)).toEqual(RAN)
+})
+
+test('#4600: a branch known only by a record of claimed jobs that cannot be read, whose offer cannot be read either, still gets a result: the kind of work is taken from what the record still says of it, or from the pass the branch holds', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await built($, w, HUNDRED, 'o2')
+  w.tctl.prs['34'] = pr()
+  expect((await result($, { ...ONE_TEN, offer: 'o2' }, 't2')).deny).toBeUndefined()
+  const first = w.store['claimed:o1'] as { jobs: Record<string, unknown>[] }
+  const job = first.jobs[0] as Record<string, unknown>
+  w.store['offer:o1'] = { ...(w.store['offer:o1'] as object), state: 'mislaid' }
+  // The record names the branch and nothing else of it: the branch's live pass says what kind of work it is.
+  w.store['claimed:o1'] = { ...first, jobs: [{ subject: SUBJECT }] }
+  expect((await merge($, w)).deny).toContain('No result is recorded for it.')
+  const fromPass = await result($, ONE_TEN, 't3')
+  expect(fromPass.deny).toBeUndefined()
+  expect(kept(w).find(r => r.offer === 'o1')).toMatchObject({ verdict: 'unjudged', kindOfWork: HUNDRED.kindOfWork, whatItIsFor: HUNDRED.whatItIsFor, promised: { text: UNREAD_PROMISE } })
+  // The record still says the kind of work in its own entry for the branch, which is read for that alone.
+  delete w.store['result:o1']
+  w.store['claimed:o1'] = { ...first, jobs: [{ ...job, kindOfWork: 'bug fix', whatItIsFor: 'background job', at: 7 }] }
+  const fromRecord = await result($, ONE_TEN, 't4')
+  expect(fromRecord.deny).toBeUndefined()
+  expect(kept(w).find(r => r.offer === 'o1')).toMatchObject({ verdict: 'unjudged', kindOfWork: 'bug fix', whatItIsFor: 'background job' })
+})
+
+test('#4600: a job with no result whose stored offer is gone gets one the same way, where its pass still says what kind of work it is', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  delete w.store['offer:o1']
+  // One that can only be measured after it ships asks nothing yet, and the answer says so.
+  const later = await result($, { label: 'after-ship', basis: 'the nightly export log, once a week of real runs is in', date: '2026-12-09' })
+  expect(later.deny).toBeUndefined()
+  expect(said(later)).toContain(
+    'The guard can no longer read offer o1 (it is no longer stored as one of two versions), so it cannot judge a result against what the offer promised: nothing is asked now. Once it is measured and recorded again with ',
+  )
+  expect(said(later)).toContain(', Dan is asked whether it met it if the guard still cannot read the offer.')
+  expect(said(later)).not.toContain('promised: Dan is asked whether it met it.')
+  expect(kept(w)[0]).toMatchObject({ label: 'after-ship', verdict: 'pending', promised: { text: UNREAD_PROMISE } })
+  expect(w.kept('owed:')).toEqual([])
+  const r = await result($, ONE_TEN, 't2')
+  expect(r.deny).toBeUndefined()
+  expect(said(r)).toContain('The guard can no longer read offer o1 (it is no longer stored as one of two versions), so it cannot judge this result against what the offer promised: Dan is asked whether it met it.')
+  expect(kept(w)[0]).toMatchObject({ verdict: 'unjudged', promised: { text: UNREAD_PROMISE } })
+  expect(w.kept('owed:')).toHaveLength(1)
 })
 
 test("a merge run in another folder than the session's is judged in that folder's checkout", KIT, async ($, on) => {

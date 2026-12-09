@@ -130,6 +130,20 @@ test('a job of an exempt pairing gets its pass, a line Dan reads with the day he
   expect(lines(w, 'would-have-held')).toEqual([])
 })
 
+test('a job of an exempt pairing whose path is not on disk is refused, with no pass, no line and no record', KIT, async ($, on) => {
+  const w = await app($, on, ENTRY)
+  const unmade = `${APP}/.claude/worktrees/4300-tidy`
+  w.tctl.gone = [unmade]
+  const r = await tool($, { ...UPKEEP, path: unmade })
+  expect(r.deny).toBe(
+    `${unmade} is not on disk yet, so the guard cannot tell which checkout and branch this job is built in. Nothing was recorded. Make the worktree, then send the exempt pairing again with its folder as the path.`,
+  )
+  expect(w.logs).toEqual([])
+  expect(w.decisions()).toEqual([])
+  expect(passesKept(w)).toEqual([])
+  expect(lines(w, 'pairing-refused').map(l => l.why)).toEqual(['path-not-there'])
+})
+
 test('R12: a job of a pairing that is not in the file is refused, with no pass, no line and no record', KIT, async ($, on) => {
   const w = await app($, on, ENTRY)
   const r = await tool($, { ...FEATURE, path: FILE })

@@ -80,6 +80,8 @@
 #                               removed it, keeping when it first joined; returns 1 with TURN_ERR
 #                               when that place is taken or the run never had one
 #   turn_leave                  gives up this run's place
+#   turn_line                   prints "<held|waits> <pid> <joined>" for each ticket, read only,
+#                               for a reader outside the line (claude-config#4676)
 #
 # TURN_PID and TURN_PID_START name the run (this shell and its start time by default).
 
@@ -301,6 +303,32 @@ turn_mark(){   # $1 = ticket, $2 = its pid, $3 = now
   case "$turn_since" in ''|*[!0-9]*) turn_since="$3" ;; esac
 }
 
+# turn__holds <ticket file> <its pid>: 0 when the ticket holds the turn, its mark naming its own pid.
+turn__holds(){
+  turn__slurp "$1.head"
+  [ -n "$TURN__TEXT" ] && [ -n "$2" ] && [ "${TURN__TEXT#* }" = "$2" ]
+}
+
+# Every ticket in line, one "<held|waits> <pid> <joined>" a line, lowest number first. Read only, and
+# liveness is not judged: a ticket whose run has died is listed too, and is left for a run in line to
+# pass over. For a reader outside the line that must tell a run only waiting its turn from one holding
+# it (the suite pile check, claude-config#4676). Only a run that looks at the line writes the mark
+# that says a ticket holds, so a holder whose mark could not be written (a full disk) is listed as
+# waiting.
+turn_line(){
+  local n f pid joined state
+  for n in $(turn_tickets); do
+    f="$TURN_REPO_DIR/$n"
+    [ -s "$f" ] || continue
+    pid="$(turn_field "$f" pid)"
+    if turn__holds "$f" "$pid"; then state=held; else state=waits; fi
+    joined="$(turn_field "$f" joined)"
+    # A field left empty is written "-", so every line keeps three words.
+    printf '%s %s %s\n' "$state" "${pid:--}" "${joined:--}"
+  done
+  return 0
+}
+
 # The order of the line (claude-config#2474): the ticket holding the turn (its mark names its own
 # pid), then the tickets that joined at the front, then the rest, each group by number. A ticket at
 # the front therefore goes ahead of every run still waiting and never ahead of the one holding the
@@ -312,12 +340,12 @@ turn_mark(){   # $1 = ticket, $2 = its pid, $3 = now
 turn_order(){
   # placed: the tickets not holding the turn, in order, each marked F (at the front), O (an older
   # helper's) or N (the rest). Plain words, not an array, so bash 3.2 under set -u reads it empty.
-  local n f pid mark tok before after held="" placed=""
+  local n f pid tok before after held="" placed=""
   for n in $(turn_tickets); do
     f="$TURN_REPO_DIR/$n"
     [ -s "$f" ] || continue
-    pid="$(turn_field "$f" pid)"; turn__slurp "$f.head"; mark="$TURN__TEXT"
-    if [ -n "$mark" ] && [ -n "$pid" ] && [ "${mark#* }" = "$pid" ]; then held="$held $n"; continue; fi
+    pid="$(turn_field "$f" pid)"
+    if turn__holds "$f" "$pid"; then held="$held $n"; continue; fi
     if [ "$(turn_field "$f" first)" = 1 ]; then
       before=""; after=""
       for tok in $placed; do

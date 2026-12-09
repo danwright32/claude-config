@@ -19,7 +19,7 @@ import { OFFER_TOOL } from './offer.ts'
 import { QuestionUnworded, askSaid, converted, dayOf, oweAsked, questionAt, withdrawn, type Owed } from './owed.ts'
 import { exemptPairings } from './pairings-file.ts'
 import { PAIRINGS_FILE, pairingName, samePairing, type KindOfWork, type Pairing, type WhatItIsFor } from './pairings-format-1.ts'
-import { PASS_FORMAT, SUBAGENT, clip, iso, keepPass, oneOf, passKey, pathFault, placed, refusal, refused, storeRead, storeWrite, strangers, subjectAt, unkept, type Answer } from './passes.ts'
+import { PASS_FORMAT, SUBAGENT, clip, iso, keepPass, oneOf, passKey, pathFault, placedThere, refusal, refused, storeRead, storeWrite, strangers, subjectAt, unkept, type Answer } from './passes.ts'
 import { DECISIONS, event, headlessOf, logged, readRecords } from './records.ts'
 import { PAIRING_TOOL, tally } from './review.ts'
 import { fault, step } from './step.ts'
@@ -38,7 +38,7 @@ export const PAIRING_SCHEMA = {
   properties: {
     kindOfWork: { type: 'string', enum: [...KINDS_OF_WORK], description: 'The kind of work.' },
     whatItIsFor: { type: 'string', enum: [...WHAT_IT_IS_FOR], description: 'What the work is for.' },
-    path: text('To build a job of the pairing: the absolute path of a file or folder the job is about to change. It says which checkout and branch the pass is for. Leave it out when asking.'),
+    path: text('To build a job of the pairing: the absolute path of a file or folder the job is about to change, one that is on disk already: for a job in a worktree, the folder of the worktree once it is made. It says which checkout and branch the pass is for. Leave it out when asking.'),
     asking: { type: 'string', enum: [...ASKS], description: 'To have Dan asked about the pairing instead: "exempt" for whether to stop offering two versions for it, "switch back" for whether to offer them again. Leave it out when building.' },
   },
   required: ['kindOfWork', 'whatItIsFor'],
@@ -264,7 +264,7 @@ async function takeBuild($: EngineInterface, p: { kindOfWork: KindOfWork; whatIt
   const name = pairingName(p)
   const entry = list.find(e => samePairing(e, p))
   if (entry === undefined) return refused($, 'pairing', 'not-exempt', notExemptSaid(p), p)
-  const at = await placed($, path, 'pairing', 'exempt pairing')
+  const at = await placedThere($, path, 'pairing', 'exempt pairing')
   if (!('subject' in at)) return at
   const { subject } = at
   const now = await $.clock.now()
