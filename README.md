@@ -3501,8 +3501,9 @@ at all is not passed by the reader, since no document was read for it.
 
 Which spellings GitHub serves was measured on 2026-12-08 with requests that write nothing: a GET
 of the merge endpoint of a merged pull request, which answers 204 where the address is the
-endpoint and 404 where it is not, and GraphQL queries that only read. No merge mutation was sent.
-The segment `merge` is served in lower case only and never percent encoded. The owner and the
+endpoint and 404 where it is not, and GraphQL queries that only read. No merge mutation was sent,
+so that GitHub takes a spelling around a mutation is inferred from the query that used it, and
+the table's header says so. The segment `merge` is served in lower case only and never percent encoded. The owner and the
 repository in any capitals, a percent encoded digit in the number, `repositories/<id>`, a query
 string and a whole address are served. GraphQL's address is served as `graphql` alone, and an
 alias, a fragment, an operation name, JSON escapes in the body (in the mutation's name and in the
@@ -3514,18 +3515,23 @@ reader passes every row of it. `test-merge-target.sh` asks the gates' first filt
 reader's own filter about each row, then runs each with a reader that stops, where a command
 read on is refused as stopped and a dropped one passes. `test-gh-merge-gates.sh` runs each row
 through the guard, which must refuse it in each broken install and put it to the gates in a whole
-one.
+one, once with a reader that stops and once with the reader that ships, which has to name each
+row a merge. Both suites also run commands that are no `gh api` call and hold `api` and a flag as
+a word (`rm -f src/api/tmp.log`, `tail -f logs/api.log`) through the reader, and
+`test-merge-routes.sh` runs them through every merge gate: each is sent on and none is refused.
 
 Measured on 2026-12-08, nine samples an arm with the arms turn about and a load average of 12 to
 20: the rule adds nothing to an ordinary command or to a `gh api` read, about 1.0 s across the
 eight merge gates (125 ms a gate) and 117 ms in the guard on gh to a `gh api` write that merges
 nothing, and about 0.58 s across the eight gates to any other command that holds `api` and one
-of the flags. How often real commands are the last kind was not measured. Three kinds of call
+of the flags. How often real commands are the last kind was not measured. Four kinds of call
 are still not refused at the hook. An address the shell builds from a variable, a substitution
 or `$'...'` when nothing in the text names a merge, and a document from standard input or from
 `$(...)`, start the reader, which answers that they merge nothing. A call whose `api` or flag is
-itself cut by a quote is sent on by no filter. The guard on gh, which is handed the words as gh
-gets them, reads all three where the call runs.
+itself cut by a quote is sent on by no filter. And a line of a script file whose address is cut
+by a quote is not read, whatever else the line holds: the script reading keeps the lines that
+name a merge. The guard on gh, which is handed the words as gh gets them, reads all four where
+the call runs.
 
 A reader that stops is not a command that merges nothing. `lib/merge-selector.py` prints one line
 and exits 0 when it has read a command, whether or not the command merges. When it ends any other

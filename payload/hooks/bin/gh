@@ -89,7 +89,8 @@ else
       fi ;;
   esac
   if [ "$mg_unread" -eq 1 ]; then
-    echo "gh: this call was not sent to GitHub. The guard on gh ($here/gh) could not load $here/../lib/merge-gates.sh, or lib/merge-first-words.sh beneath it, which says whether a call merges a pull request and asks the merge gates about one that does, so this call, which names a merge, may ask for a pull request's merge endpoint in another spelling of its address, may send GraphQL a document from a file or from standard input, or is a gh api call that can write, was judged by nothing. Reinstall the hooks with claude-sync pull." >&2
+    # The remedy stands first: a caller that shows only the start of this still shows it.
+    echo "gh: this call was not sent to GitHub. Reinstall the hooks with claude-sync pull, then run it again. The guard on gh ($here/gh) could not load $here/../lib/merge-gates.sh, or lib/merge-first-words.sh beneath it, which says whether a call merges a pull request and asks the merge gates about one that does, so this call, which names a merge, may ask for a pull request's merge endpoint in another spelling of its address, may send GraphQL a document from a file or from standard input, or is a gh api call that can write, was judged by nothing." >&2
     exit 1
   fi
 fi

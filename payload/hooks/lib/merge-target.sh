@@ -555,21 +555,28 @@ mt__gh_may_name_endpoint() {  # $1 = command
 # shell hands gh the word merge from a text that does not hold it, and the reader works out the
 # address gh is handed. Which text may be such a call has one definition, mfw_api_may_write in
 # lib/merge-first-words.sh, loaded here as the two above load it; with that file not loadable
-# every command naming gh api is read on. Two calls are left as they were. One that names a file,
-# asked without the session's folder or of a script's own commands: its document is read only
-# with that folder (mt__gh_may_send_document), and read on without it the call would be refused
-# as a document nothing read. And any call where no reader is installed: read on, it would be
-# answered as a merge nothing can read, and that refusal is for a command that names a merge.
+# every command naming gh api is read on. Two calls are not read on. One that may send GraphQL a
+# document from a file (mfw_names_graphql beside a way of naming a file), asked without the
+# session's folder or of a script's own commands: its document is read only with that folder
+# (mt__gh_may_send_document), so read on it would be refused as a document nothing read. A write
+# that names a file and no GraphQL address has no document to read and is read on. And any call
+# where no reader is installed: read on, it would be answered as a merge nothing can read, and
+# that refusal is for a command that names a merge.
 mt__gh_may_write() {  # $1 = command
+  local known=1
   case "$1" in *api*) ;; *) return 1 ;; esac
-  if [ -z "$MT_SESSION_DIR" ] || [ -n "$MT__DOC_OFF" ]; then
-    case "$1" in *@*|*--input*) return 1 ;; esac
-  fi
   mt_reader_missing && return 1
   # shellcheck source=merge-first-words.sh
-  declare -F mfw_api_may_write >/dev/null \
-    || { . "$_MT_LIB/merge-first-words.sh" 2>/dev/null && declare -F mfw_api_may_write >/dev/null; } \
-    || return 0
+  { declare -F mfw_api_may_write >/dev/null && declare -F mfw_names_graphql >/dev/null; } \
+    || { . "$_MT_LIB/merge-first-words.sh" 2>/dev/null && declare -F mfw_api_may_write >/dev/null \
+      && declare -F mfw_names_graphql >/dev/null; } \
+    || known=0
+  if [ -z "$MT_SESSION_DIR" ] || [ -n "$MT__DOC_OFF" ]; then
+    case "$1" in
+      *@*|*--input*) if [ "$known" -eq 0 ] || mfw_names_graphql "$1"; then return 1; fi ;;
+    esac
+  fi
+  [ "$known" -eq 1 ] || return 0
   mfw_api_may_write "$1"
 }
 

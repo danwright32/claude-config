@@ -743,8 +743,22 @@ WRITE_FORMS=("-X PUT repos/acme/widget/issues/7/labels" "-XDELETE repos/acme/wid
   "repos/acme/widget/issues/7/comments --input=look.json" "repos/{owner}/{repo}/issues/7/comments --input -"
   "repos/{owner}/{repo}/issues/7/comments -F body=@look.json" "graphql -f query={viewer{login}}")
 READ_FORMS=("repos/acme/widget/pulls/7" "repos/acme/widget/pulls/7 --jq .title" "--paginate repos/acme/widget/pulls")
+# The merge helper shows a person only the start of a refused call's answer, so the remedy has to
+# stand inside that start. How much it shows is read from the helper, the shortest cut it makes of
+# a call's answer.
+HELPER_SHOWS="$(sed -n -e 's/.*\${out:0:\([0-9][0-9]*\)}.*/\1/p' -e 's/.*\${del:0:\([0-9][0-9]*\)}.*/\1/p' "$HOOK_DIR/lib/merge-when-ready.sh" | sort -n | head -n 1)"
+case "$HELPER_SHOWS" in
+  ''|*[!0-9]*) fail "control: lib/merge-when-ready.sh no longer cuts a refused call's answer to a length this suite can read, so nothing shows the remedy is inside what it shows: [$HELPER_SHOWS]"; HELPER_SHOWS=0 ;;
+  *) pass ;;
+esac
 writes_refused() {  # $1 = the state the guard is in, in words
   local form out
+  for form in "-X PATCH repos/acme/widget/pulls/7 -f base=main" "-X DELETE repos/acme/widget/git/refs/heads/topic"; do
+    # shellcheck disable=SC2086 # the form is the call's words by design
+    out="$(copy gh api $form < /dev/null)"
+    if holds "${out:0:$HELPER_SHOWS}" "Reinstall the hooks"; then pass
+    else fail "#4650 $1 the merge helper's own write ($form) is refused in words whose first $HELPER_SHOWS characters, all the helper shows, do not say to reinstall the hooks: ${out:0:$HELPER_SHOWS}"; fi
+  done
   for form in "${WRITE_FORMS[@]}"; do
     : > "$CALLS"
     # shellcheck disable=SC2086 # the form is the call's words by design
@@ -878,6 +892,20 @@ tree_gates exits-two.sh
 : > "$CALLS"
 out="$(copy gh api repos/acme/widget/pulls/7 --jq .mergeable)"
 if holds "$out" "exit=0" && ! asked exits-two.sh; then pass; else fail "control: with the reader back, a gh api call that names the word merge and merges nothing did not run, or was put to a gate: $out"; fi
+# The same rows with the reader that ships: it is handed the words the shell made, so each row is
+# a merge to it, is put to the gates and never reaches gh.
+k=0
+while [ "$k" -lt "${#SPELLED_ROWS[@]}" ]; do
+  tree_gates denies.sh
+  out="$(spelled "${SPELLED_ROWS[$k]}")"
+  if ! holds "$out" "exit=0" && [ ! -s "$CALLS" ] && asked denies.sh; then pass
+  else fail "#4650 with the reader that ships, a spelling GitHub serves (${SPELLED_WHAT[$k]}) was not put to the gates as a merge, or reached gh: ${SPELLED_ROWS[$k]}: $out [$(cat "$CALLS")]"; fi
+  k=$((k + 1))
+done
+tree_gates denies.sh
+out="$(spelled 'gh api -X DELETE repos/acme/widget/git/refs/heads/topic')"
+if holds "$out" "exit=0" && ! asked denies.sh && called "api -X DELETE repos/acme/widget/git/refs/heads/topic"; then pass
+else fail "#4650 control: with the reader that ships, a gh api write that merges nothing was put to a gate or did not reach gh, so the rows above show nothing about what the reader names a merge: $out"; fi
 
 # gh's own commands, as the guard lists them to skip the alias reader (#4360): each must be one
 # the alias reader itself holds as gh's own, or a word gh lets an alias take would never be asked

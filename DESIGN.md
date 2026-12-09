@@ -2208,13 +2208,17 @@ session records could not be read for the count, so the cost per call is recorde
 is not.
 
 The rule leaves what the earlier filters left. A flag or the word `api` cut by a quote is not
-sent on, and an address built from a variable, a substitution or `$'...'` is sent on and then
-read as written, which names no merge. The guard on gh reads the words gh is handed, so each of
-those is put to the gates where the call runs, and `test-gh-merge-gates.sh` holds every row of
-`lib/merge-spellings.tsv` to that. In an install where `lib/merge-gates.sh` does not load, the
-guard's fallback now refuses every `gh api` call that can write, the merge helper's own retarget
-and branch delete included. That is the side to be wrong on: nothing there can read which write
-merges, and the refusal names the reinstall that ends it.
+sent on: sending every text that holds `api` on to catch those costs about a second on each, and
+the guard on gh catches them where the call runs. An address built from a variable, a
+substitution or `$'...'` is sent on and then read as written, which names no merge (#4725), and
+a script's line whose address is cut by a quote is not kept by the script reading. The guard on
+gh reads the words gh is handed, so each of those is put to the gates where the call runs.
+`test-gh-merge-gates.sh` runs every row of `lib/merge-spellings.tsv` through the guard with the
+reader that ships and fails when one is not put to the gates. In an install where
+`lib/merge-gates.sh` does not load, the guard's fallback refuses every `gh api` call that can
+write, the merge helper's own retarget and branch delete included. That is the side to be wrong
+on: nothing there can read which write merges. The helper shows a person only the start of a
+refused call's answer, so the refusal says to reinstall the hooks before it says why.
 
 A session that started before the guard was installed has no guard in front, and the command hook
 cannot see its scripts' writes. Two ways were weighed: refuse every script that might make one, or

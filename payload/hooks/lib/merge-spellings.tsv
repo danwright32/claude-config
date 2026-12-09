@@ -1,8 +1,14 @@
-# merge-spellings.tsv: every spelling of a merge through gh api that GitHub was measured to serve,
-# one a line. The suites of the three first filters read every row (mfw_may_merge in
+# merge-spellings.tsv: every spelling of a merge through gh api that GitHub serves, one a line.
+# The suites of the three first filters read every row (mfw_may_merge in
 # lib/merge-first-words.sh, mt__gh_read_on in lib/merge-target.sh, and the fallback in bin/gh), and
 # each row must reach the reader past each filter. A filter is held to the rows this file holds, so
 # a spelling GitHub starts to serve is added here once it has been measured.
+#
+# What is measured and what is inferred. A rest row's address was measured: a GET of it answers as
+# the merge endpoint does, and the PUT the row writes was never sent. A graphql row's spelling was
+# measured with a document that only reads (an alias, a fragment, an operation name, an escape, a
+# file, standard input), and that GitHub takes the same spelling around a merge mutation is
+# inferred from it: no mutation was sent.
 #
 # A row is four fields with a tab between them:
 #   rest or graphql   which API the merge is asked of
