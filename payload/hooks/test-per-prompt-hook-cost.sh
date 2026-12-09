@@ -241,6 +241,23 @@ with open(sys.argv[1], "w") as f:
         : > "$F/home/.claude-quiz-verdicts/held/other-session-$i.releasing.$i"
         i=$((i + 1))
       done ;;
+    session-open-prs.sh)
+      # The session's transcript, in each of N turns opening a pull request with its own
+      # gh pr create, and this session's record of having told each one already, so a turn end
+      # asks GitHub nothing. The record keeps the offset read up to, so a turn end reads only the
+      # turn's own lines.
+      mkdir -p "$F/home/.claude/state/session-open-prs"
+      python3 -c '
+import json, sys
+n = int(sys.argv[2])
+with open(sys.argv[1], "w") as f:
+    for i in range(n):
+        f.write(json.dumps({"type": "user", "message": {"content": "turn %d" % i}}) + "\n")
+        f.write(json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "toolu_%d" % i, "name": "Bash", "input": {"command": "gh pr create --title t --body b"}}]}}) + "\n")
+        f.write(json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_%d" % i, "content": "https://github.com/o/r/pull/%d" % (i + 1)}]}}) + "\n")
+told = ["o/r#%d" % (i + 1) for i in range(n)]
+json.dump({"offset": 0, "pending": [], "done": [], "created": told, "told": told, "settled": [], "handed": []}, open(sys.argv[3], "w"))
+' "$F/t.jsonl" "$n" "$F/home/.claude/state/session-open-prs/cost-session.json" ;;
     *)
       REASON="UNKNOWN"; return 2 ;;
   esac

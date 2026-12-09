@@ -112,6 +112,9 @@ agent_for() { # agent_for <clone dir>  -> a launch agent plist naming that clone
   # And the nightly list of lapsed claims (claude-config#4598).
   printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>\n<key>Label</key><string>com.claudesync.lapsed-claims</string>\n<key>ProgramArguments</key><array>\n<string>/bin/bash</string>\n<string>%s/claude-sync</string>\n<string>lapsed-claims</string>\n</array>\n</dict></plist>\n' "$1" \
     > "$WORK/agents/com.claudesync.lapsed-claims.plist"
+  # And the daily count of old open pull requests (claude-config#4691).
+  printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>\n<key>Label</key><string>com.claudesync.old-prs</string>\n<key>ProgramArguments</key><array>\n<string>/bin/bash</string>\n<string>%s/claude-sync</string>\n<string>old-prs</string>\n</array>\n</dict></plist>\n' "$1" \
+    > "$WORK/agents/com.claudesync.old-prs.plist"
   # And the backup of the memory notes, set up and confirmed just now.
   printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>\n<key>Label</key><string>com.claudesync.memory-backup</string>\n<key>ProgramArguments</key><array>\n<string>/bin/bash</string>\n<string>%s/claude-sync</string>\n<string>memory-backup</string>\n</array>\n</dict></plist>\n' "$1" \
     > "$WORK/agents/com.claudesync.memory-backup.plist"
