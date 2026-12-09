@@ -8240,6 +8240,12 @@ for reference; L6 was reviewed and deliberately not adopted.
   (slate#5261, 2026-11-22)
   NO CHECK: unbounded sources have no fixed spelling a scan could list
   SHORT: Never export or pass as an argument a value of unbounded size (commit message, diff, API body): pipe it or use a file, or every later exec fails.
+- **L902. A Worker that fetches another Worker on its own Cloudflare zone needs a service binding or
+  the global_fetch_strictly_public flag, or Cloudflare refuses the call (error 1042, seen as a 403)
+  while the same request from outside works, so probe it through the calling Worker.**
+  (bidspoke#4808, 2026-12-09)
+  NO CHECK: the target hostname is a runtime value, so only a probe sent through the calling Worker shows the refusal
+  SHORT: A Worker fetching another Worker on its own Cloudflare zone needs a service binding or global_fetch_strictly_public; probe through the caller.
 
 ## Building with AI
 - **L884. A change to what a proof, judge or guard decides gets an independent read before it merges, however small it looks, and the automatic push review does not count as that read. A quick patch made to answer a review finding is new unreviewed code of its own: it can replace one wrong assumption with another that the finding never tested. (Slate PR 5619, 2026-12-03: a push review found that the let through record took the last stored booking fence as the newest; the orchestrating session patched it in three lines to sort by the booking's commit time, the automatic review of that patch found nothing, and it merged within the hour. An independent read then showed a retried booking keeps its old commit time, so the patch could make a paid load run count an unproven time as explained.)**
