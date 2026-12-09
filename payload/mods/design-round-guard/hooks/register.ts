@@ -3562,8 +3562,8 @@ export const register: Register = on => {
     // the input the look could not read (the lessons review of this change).
   }).catch(($, e, next) => cutCall('the design round guard', e, next, {
     mine: () => e.tool === 'Bash',
-    after: async () => {
-      const r = await next(e)
+    after: async replay => {
+      const r = await replay(e)
       return r.deny !== undefined ? r : { ...r, context: [...(r.context ?? []), shellUnchecked(cutWhy(next.error))] }
     },
   }))
