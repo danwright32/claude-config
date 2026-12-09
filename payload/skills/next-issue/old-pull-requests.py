@@ -107,8 +107,9 @@ REPO = re.compile(r"[\w.-]+/[\w.-]+")
 # "he approved", "Dan chose", "sign off was given", "are the sign off"). A description that says it
 # still waits holds it even beside such words: a wait, a hold, a need or a block, then Dan's or his
 # sign off later in the same sentence (a period with no space after it, as in a file name, does not
-# end one), or "Dan's sign off is needed". "Dan signed off" and a mention of a reversal are no
-# mention. The 250 character reach spans a held merge that names its other wait first: the longest
+# end one), or "Dan's sign off is needed", or a wait word a few words before a sign off that names
+# nobody ("still needs sign off"), kept short so a heading over a recorded approval stays apart.
+# "Dan signed off" and a mention of a reversal are no mention. The 250 character reach spans a held merge that names its other wait first: the longest
 # such match in the repository's last 200 pull request descriptions ran 179 characters on 2026-12-09.
 _DAN_S = r"(?:Dan[\u2019']s|his)"
 SIGN_OFF_MENTION = re.compile(r"\bsign[ -]?offs?\b|\bsigns\s+off\b|\bsignoffs?\b", re.I)
@@ -120,7 +121,8 @@ SIGN_OFF_WAITS = re.compile(
     r"|merg\w*\s+(?:\w+\s+){0,3}?without)\b(?:[^.\n]|\.(?=\S)){0,250}?"
     r"(?:\b" + _DAN_S + r"\s+sign[ -]?off\b|\bDan\s+signs?\s+off\b|\bsign[ -]?off\s+from\s+Dan\b)"
     r"|\b" + _DAN_S + r"\s+sign[ -]?off\s+(?:is|are)\s+(?:still\s+)?(?:needed|required|pending)\b"
-    r"|\bfor\s+Dan\s+to\s+sign[ -]?off\b|\bDan[\u2019']s\s+to\s+sign[ -]?off\b", re.I)
+    r"|\bfor\s+Dan\s+to\s+sign[ -]?off\b|\bDan[\u2019']s\s+to\s+sign[ -]?off\b"
+    r"|\b(?:a?wait\w*|need\w*|pending|requir\w*|blocked\s+on|until)\s+(?:\w+\s+){0,3}?sign[ -]?off\b", re.I)
 
 
 def waits_on_sign_off(body):

@@ -234,7 +234,10 @@ prs prs.json \
   $'{"number":72,"body":"## Sign off\\n\\nDan chose Redraw it in a picker."}' \
   $'{"number":73,"body":"He signed off this one name on 2026-12-06 in a picker. Nothing joins the list without Dan\'s sign off."}' \
   $'{"number":74,"body":"Dan\'s request and his approval of the plan on 2026-12-03 are the sign off."}' \
-  $'{"number":75,"body":"## The sign off\\n\\nHe approved it on 2026-12-06."}'
+  $'{"number":75,"body":"## The sign off\\n\\nHe approved it on 2026-12-06."}' \
+  $'{"number":76,"body":"Dan chose option A. This still needs sign off before merge."}' \
+  $'{"number":77,"body":"Dan chose option A. Awaiting sign-off on the gate change."}' \
+  $'{"number":78,"body":"Dan chose option A. Pending sign off."}'
 run list --now "$NOW"
 same "sign off: exits 0" 0 "$code"
 has "sign off: a description that only mentions a reversal is not held" "OLD PR #52 [7 days, waiting] merge: " "$(row 52)"
@@ -263,7 +266,10 @@ has "sign off: a heading over Dan chose is not held" "OLD PR #72 [7 days, waitin
 has "sign off: he signed off, beside a rule that names sign off, is not held" "OLD PR #73 [7 days, waiting] merge: " "$(row 73)"
 has "sign off: are the sign off is not held" "OLD PR #74 [7 days, waiting] merge: " "$(row 74)"
 has "sign off: a heading over he approved is not held" "OLD PR #75 [7 days, waiting] merge: " "$(row 75)"
-has "sign off: the count line" "8 to merge, 17 to ask Dan about, 0 to ask him about closing" "$out"
+has "sign off: still needs sign off, beside an earlier choice, holds it" "$held" "$(row 76)"
+has "sign off: awaiting sign-off, beside an earlier choice, holds it" "$held" "$(row 77)"
+has "sign off: pending sign off, beside an earlier choice, holds it" "$held" "$(row 78)"
+has "sign off: the count line" "8 to merge, 20 to ask Dan about, 0 to ask him about closing" "$out"
 
 # ==== 3. the state words ====
 reset
