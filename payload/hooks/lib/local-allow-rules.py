@@ -8,8 +8,9 @@ pile up: on 2026-10-21 to 23 Slate, Bidspoke and PET each opened every session w
 held a live Cloudflare and Supabase token in plain text. Dan chose "Sweep and report" on 2026-10-23:
 flag, say once, and remove only what he picks.
 
-  sweep   --file F --project P     run by local-allow-sweep.sh at session start. Prints what to tell
-                                   Dan and the picker to offer, or nothing. Never changes the file.
+  sweep   --file F --project P     run by local-allow-sweep.sh at session start, with the hook's
+                                   input on stdin. Prints what to tell Dan and the picker to offer,
+                                   or nothing. Never changes the file.
   remove  --project P --rules R    run on Dan's picker answer. R is "pos:fingerprint,..." exactly as
                                    the sweep printed it.
 
@@ -21,21 +22,39 @@ WHAT IS FLAGGED, per rule:
                          L655). claude-sync's scan_secrets is not used: it lives outside the payload,
                          so no installed hook can read it, and it has no rule for a bearer header.
   one off                a * inside a Bash command (anything but a trailing prefix wildcard), a path
-                         into dist/ or a temp folder (tmp, var/folders, TMPDIR, a scratchpad, an agent
-                         worktree), or an exact Bash rule with literal arguments (a quoted string, a
-                         path argument, a number of three or more digits such as a process id, an env
-                         assignment, a pipe or chain, or more than four words). A prefix rule
-                         (cmd:* or "cmd *") is one off only when its prefix holds a quoted string.
-                         Calibrated 2026-10-23 against the four local settings files on the personal
-                         MacBook, by counts only (1011 rules): the numbers are in DESIGN.md.
+                         into dist/ or a temp folder (tmp, var/folders, TMPDIR, a scratchpad), or an
+                         exact Bash rule with literal arguments (a quoted string, a path argument, a
+                         number of three or more digits such as a process id, an env assignment, a
+                         pipe or chain, or more than four words). A prefix rule (cmd:* or "cmd *") is
+                         one off only when its prefix holds a quoted string. A repository's own
+                         .claude/worktrees is not a temp folder (claude-config#4608): a script kept in
+                         a worktree is used for as long as its branch lives. A worktree that itself
+                         sits in a temp folder is still caught by that folder. The counts behind each
+                         shape are in DESIGN.md.
 
-WHAT IS NEVER PRINTED: the text of any rule. A rule is named by its position, its tool and the first
-word of its command, and its kinds. Not only the secret ones: since claude-config#1585 the redactor
-also has a shape for a token after a flag named for one (--token, --api-key, --auth, a secret or a
-password, then a space) and for a bare Cloudflare token, but a key in a shape it still lacks (after a
-flag named otherwise, or in a format it has never seen) would otherwise be printed beside a rule
-flagged only as one off, so the rule that nothing is printed is structural rather than resting on
-the detector being complete (L27).
+WHAT IS PRINTED OF A RULE: its position, its kinds and its name, never its text. The name is its tool,
+the first word of its command, and where the first path among its words starts (claude-config#4608:
+named by number and kind alone, nobody could see which rule a pick would remove). The redactor has
+shapes for a token after a flag named for one and for a bare Cloudflare token (claude-config#1585),
+but a key in a shape it lacks could sit where a path would, so what counts as a path does not rest on
+the detector being complete (L27):
+  a rule the redactor would change shows no path at all, wherever its key sits;
+  a word is a path only when the first folder it names exists on this machine: under / for a word
+    starting with a slash, under the home folder for ~/, under the project for anything else. A key
+    is not the name of a folder that exists. Only that one first name is looked up, so a path into a
+    disk that is not answering is never followed;
+  only its leading names of plain characters are shown, each at most 32 characters, to 64 in all,
+    so a quoted string, a URL, an assignment and a glob are never printed;
+  the name is handed to the redactor in the same run as the rules, and loses its path if the
+    redactor would change it.
+
+ONLY A NEW SESSION OFFERS (claude-config#4608). Claude Code runs the hook again at every resume, /clear
+and compaction, and names which in the hook input's "source". A flagged rule not yet said at one of
+those was added after the session started, most often by the "Yes, don't ask again" this session just
+answered, so it is not offered and not recorded as said: the next new session offers it. When the
+source cannot be read, or is one this check does not know, an older rule cannot be told from one just
+added, so nothing is offered, and that is said at every such start rather than recorded, because a
+source that is never readable would otherwise switch the check off in silence.
 
 ONCE PER SET. The fingerprints (a 12 character sha256 prefix of each flagged rule) last said are kept
 in ~/.claude/state/local-allow-sweep/<key>, which holds hashes only. It speaks again only when a rule
@@ -232,8 +251,10 @@ _TEMP = re.compile(
     r"|/var/folders/"
     r"|\$\{?TMPDIR"
     r"|/scratchpad(?![A-Za-z0-9_.-])"
-    r"|/\.claude/worktrees/"
 )
+_ANY_TOOL = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\((.*)\)$", re.S)
+_PATH_NAME = re.compile(r"^[A-Za-z0-9._+@-]{1,32}$")
+PATH_SHOWN = 64
 _CHAIN = re.compile(r"[|;<>`]|&&|\$\(")
 _PLAIN_WORD = re.compile(r"^[A-Za-z0-9._+-]{1,30}$")
 _NUMBER_ARG = re.compile(r"^[0-9]{3,}$")
@@ -261,10 +282,74 @@ def label(rule):
     """The tool and the command's first word: never anything from its arguments."""
     m = _BASH.match(rule)
     if m:
-        word = _command_word(m.group(1))
+        word = _command_word(_prefix_part(m.group(1))[0])
         return "Bash %s" % word if word else "Bash"
     t = _TOOL.match(rule)
     return t.group(1) if t else "rule"
+
+
+def _exists(path, seen):
+    if path not in seen:
+        try:
+            seen[path] = os.path.lexists(path)
+        except (OSError, ValueError):
+            seen[path] = False
+    return seen[path]
+
+
+def path_start(word, project, seen):
+    """Where the path this word names starts, as far as it may be shown, or None when the word is not
+    shown as a path (the header says why each condition is there)."""
+    if "/" not in word:
+        return None
+    if word.startswith("~/"):
+        lead, base, rest = "~/", home(), word[2:]
+    elif word.startswith("/"):
+        rest = word.lstrip("/")
+        lead, base = word[: len(word) - len(rest)], os.sep
+    else:
+        lead, base, rest = "", project, word
+    names = rest.rstrip("/").split("/")
+    while names and names[0] in (".", ".."):
+        if names[0] == "..":
+            base = os.path.dirname(base.rstrip(os.sep)) or os.sep
+        lead += names.pop(0) + "/"
+    if not names or not _PATH_NAME.match(names[0]) or not _exists(os.path.join(base, names[0]), seen):
+        return None
+    # Written from ~ so the 64 characters reach the project's name rather than stopping in the
+    # home folder's.
+    under_home = home().strip("/").split("/")
+    if base == os.sep and under_home != [""] and names[: len(under_home)] == under_home and len(names) > len(under_home):
+        lead, names = "~/", names[len(under_home):]
+    shown, kept = lead, 0
+    for n in names:
+        if not _PATH_NAME.match(n) or len(shown) + len(n) + (1 if kept else 0) > PATH_SHOWN:
+            break
+        shown += ("/" if kept else "") + n
+        kept += 1
+    if not kept:
+        return None
+    return shown if kept == len(names) else shown + "/..."
+
+
+def rule_name(rule, project, seen):
+    """The label, and where the first path among the command's words starts when there is one."""
+    lab = label(rule)
+    m = _BASH.match(rule)
+    if m:
+        body = _prefix_part(m.group(1))[0]
+    else:
+        m = _ANY_TOOL.match(rule)
+        if not m:
+            return lab
+        body = m.group(1)
+    for word in body.split():
+        if "=" in word:
+            continue
+        start = path_start(word, project, seen)
+        if start:
+            return "%s %s" % (lab, start)
+    return lab
 
 
 def one_off_reasons(rule):
@@ -327,20 +412,44 @@ def secret_flags(rules, common):
     return [out[k] != lines[k] for k in range(len(lines))]
 
 
-def judge(rules, common):
-    """-> list of (position, rule, label, kinds) for every flagged rule, position counted from 1."""
-    secrets = secret_flags(rules, common)
+def judge(rules, common, project):
+    """-> list of (position, rule, name, kinds) for every flagged rule, position counted from 1."""
+    reasons = [one_off_reasons(rule) for rule in rules]
+    # A rule flagged only for a key shows no path, so only a one off rule is given a name to check.
+    seen = {}
+    named = [(k, rule_name(rule, project, seen)) for k, rule in enumerate(rules) if reasons[k]]
+    # One run of the redactor over the rules and then the names, so naming adds no process.
+    changed = secret_flags(rules + [name for _, name in named], common)
+    secrets = changed[: len(rules)]
+    names = dict((k, name) for (k, name), hit in zip(named, changed[len(rules):]) if not hit)
     flagged = []
     for k, rule in enumerate(rules):
         kinds = []
         if secrets[k]:
             kinds.append(SECRET)
-        reasons = one_off_reasons(rule)
-        if reasons:
-            kinds.append("one off: " + ", ".join(reasons))
+        if reasons[k]:
+            kinds.append("one off: " + ", ".join(reasons[k]))
         if kinds:
-            flagged.append((k + 1, rule, label(rule), kinds))
+            flagged.append((k + 1, rule, label(rule) if secrets[k] else names.get(k, label(rule)), kinds))
     return flagged
+
+
+# ---- which session start this is -------------------------------------------------------------
+
+LATER_STARTS = ("resume", "clear", "compact")
+
+
+def session_source():
+    """How Claude Code says this session start began, from the hook's input on stdin; None when
+    that cannot be read."""
+    try:
+        if sys.stdin is None or sys.stdin.isatty():
+            return None
+        d = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
+    except (OSError, ValueError, AttributeError):
+        return None
+    source = d.get("source") if isinstance(d, dict) else None
+    return source if isinstance(source, str) and source else None
 
 
 # ---- the once per set record -------------------------------------------------------------------
@@ -388,7 +497,7 @@ def sweep(settings_file, project, common):
         raw = read_bytes(settings_file)
         _, doc, _ = parse(raw)
         rules = allow_rules(doc)
-        flagged = judge(rules, common)
+        flagged = judge(rules, common, project)
     except Unjudgeable as e:
         reason = str(e)
         if isinstance(e, DetectorBroken):
@@ -413,15 +522,28 @@ def sweep(settings_file, project, common):
     said = read_said(settings_file)
     if keys <= said:
         return 0
+    # Only a new session offers: at any later start a rule not yet said was added after the session
+    # began. Nothing is recorded here, so the next new session says it.
+    source = session_source()
+    if source in LATER_STARTS:
+        return 0
+    if source != "startup":
+        print("Local allow rules (%s): %s holds flagged allow rules not said before (%d), but this session start "
+              "did not say how it began (the hook's input named %s, and this check knows startup, resume, clear "
+              "and compact), so a rule added after the session started could not be told from an older one and "
+              "none was offered. Nothing was changed. Tell Dan."
+              % (ISSUE, shown, len(keys - said), "no source" if source is None else "a source it does not know"))
+        return 0
     # The rules said become exactly the set said now (a rule removed and later re-added is new
     # again); what was said about the file being unjudgeable is kept.
     note = write_said(settings_file, keys | set(k for k in said if k.startswith("unjudgeable:")))
 
     n_secret = sum(1 for f in flagged if SECRET in f[3])
     lines = [
-        "Local allow rules to tidy (%s). Tell Dan once, in plain words, what is below, then ask him with ONE "
+        "Local allow rules to tidy (%s). Tell Dan once, in plain words, what is below, naming each rule as it is "
+        "named below (its tool, its program and where its first path starts), then ask him with ONE "
         "AskUserQuestion picker using exactly these options. Remove nothing he does not pick; run the command "
-        "for his answer and tell him what it printed. Never print or read out a rule's text." % ISSUE,
+        "for his answer and tell him what it printed. Never open the file to print or read out a rule's text." % ISSUE,
         "",
         "%s has %d allow rules; %d are flagged:" % (shown, len(rules), len(flagged)),
     ]
@@ -433,7 +555,7 @@ def sweep(settings_file, project, common):
         lines.append("Picker, multiSelect, one option per rule plus a keep option. For the rules he picks, run one "
                      "command with all their --rules values joined by commas:")
         for pos, rule, lab, kinds in flagged:
-            lines.append('  "Remove rule %d" (%s): --rules %s' % (pos, kinds[0], arg([(pos, rule, lab, kinds)])))
+            lines.append('  "Remove rule %d (%s)" (%s): --rules %s' % (pos, lab, kinds[0], arg([(pos, rule, lab, kinds)])))
         lines.append('  "Keep them all": run nothing.')
         lines.append("  Command: %s" % lib_command(project, "<the picked values>"))
     else:

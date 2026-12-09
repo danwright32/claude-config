@@ -1517,13 +1517,38 @@ is base64 and is left alone. Measured on 2026-10-23 over the repository's 1044 t
 base64 exclusion took out the one other line (a package lock integrity hash); and they flagged no
 additional rule in the 1011 real ones counted above.
 
-**No rule's text is ever printed, flagged as a secret or not.** A rule is named by position, tool and
-the first word of its command (`rule 6 (Bash curl)`), and its kinds. Printing the text of the rules
-flagged only as one off would rest the promise "a secret is never printed" on the detector being
-complete, which the gap above shows it is not (L27).
+**No rule's text is ever printed, flagged as a secret or not.** Printing the text of the rules flagged
+only as one off would rest the promise "a secret is never printed" on the detector being complete,
+which the gap above shows it is not (L27). Until #4608 a rule was therefore named by position, tool
+and the first word of its command alone (`rule 6 (Bash curl)`).
+
+**A rule is named by its program and where its first path starts (#4608).** Named by number and kind
+alone, a rule could not be recognized: on 2026-12-09 the picker offered "Remove rule N" for a rule
+saved minutes earlier, neither the session nor Dan could see which rule it was, and his pick removed
+it. The issue asks that each option name "the program and the start of its path, never a secret". So
+the name is the tool, the first word of the command, and the start of the first path among its
+words, on each flagged rule's line and in each one rule option
+(`"Remove rule 4 (Bash cat /tmp/x.log)"`). Four conditions keep the L27 promise from resting on the
+detector, and each has a test that fails without it:
+
+- A rule the redactor would change shows no path at all, wherever its key sits.
+- A word is a path only when the first folder it names exists on this machine: under `/` for a word
+  starting with a slash, under the home folder for `~/`, under the project for anything else. A key
+  in a shape the redactor lacks, written where a path would go, is not the name of a folder that
+  exists (the fixtures are two invented values the redactor leaves alone, one after a slash and one
+  with a slash inside). Only that one first name is looked up, never anything deeper, so a path into
+  a disk that is not answering is never followed.
+- Only the leading names made of plain characters are shown, each at most 32 characters, to 64 in
+  all, then `/...`. A quoted string, a URL, an assignment and a glob are never printed. A path under
+  the home folder is written from `~`, so those 64 characters reach the project's name.
+- The name is handed to the redactor in the same run as the rules and loses its path if the redactor
+  would change it, so naming adds no process.
+
+What is still not covered: a key that is itself the name of a folder inside a real path, in a shape
+the redactor lacks, would be shown as part of that path.
 
 **One off**, by shape: a `*` anywhere but a trailing prefix wildcard; a path into `dist/` or a temp
-folder (tmp, var/folders, TMPDIR, a scratchpad, an agent worktree); and, for an exact Bash rule,
+folder (tmp, var/folders, TMPDIR, a scratchpad); and, for an exact Bash rule,
 literal arguments (a quote, a path argument, a number of three or more digits such as a process id, an
 env assignment, a pipe or chain, or more than four words). A prefix rule is one off only when its
 prefix carries a quoted string. Measured by counts only on 2026-10-23 against the four local settings
@@ -1533,7 +1558,34 @@ holding a key (a rule can carry several). Of the literal ones, 28 fired on the w
 on a process id alone (the process id rule was added after the first count showed 14 exact `kill
 <pid>` rules passing as clean); the rest carried a quote, a path or a chain. The largest single group is exact `xcodebuild` commands (104),
 which may be a repeated build line rather than a one off, which is why the picker offers removal by
-kind and never removes on its own.
+kind and never removes on its own. That count was taken with a fifth temp folder in the list, an
+agent worktree (any path through `/.claude/worktrees/`).
+
+**A repository's own `.claude/worktrees` is not a temp folder (#4608, reversing the 2026-10-23 choice
+above).** The rule removed on 2026-12-09 allowed one script inside a repository's `.claude/worktrees/`
+and was flagged as "a path into dist or a temp folder". A worktree lives as long as its branch, and a
+script kept in one is run again and again over that time, which is the opposite of a one off. The
+issue asks for it in these words: "never treat a repository's `.claude/worktrees` as temp". Recounted
+by counts only on 2026-12-09 over the 16 local settings files on the personal MacBook (2714 rules,
+1703 one off): one rule holds a path through `/.claude/worktrees/`. It stops being temp (201 temp or
+dist before, 200 after) and stays one off for its literal arguments, so no rule on that Mac stops
+being flagged. The four files of the first count hold 939 rules today, none with such a path. Two
+things the change leaves as they were: a worktree that itself sits inside a temp folder is still temp
+by that folder, and an exact command with a worktree path as an argument is still one off as a
+literal argument, like any other path argument.
+
+**Only a new session offers (#4608).** Claude Code runs SessionStart again at every resume, `/clear`
+and compaction, and the hook's input names which in `source` (the field `rule-files-changed.sh`
+already branches on, read from the real engine by `tests/test-rule-files-reload.sh`). The once per
+set record made each of those the moment a rule saved earlier in the same session was first offered,
+which is how a rule minutes old came to be in a picker. A flagged rule not yet said at a start that is
+not `startup` was added after the session started, so nothing is offered there and nothing is recorded
+as said: the next new session offers it. A snapshot of the rules taken at the start was the other way
+to know, and adds nothing, since a new session already says every flagged rule it starts with. When
+the source is missing or is one the check does not know, an older rule cannot be told from one just
+added, so nothing is offered, and that is said at every such start and never recorded: a source that
+stopped arriving would otherwise switch the check off in silence (L506). Not covered: a rule another
+session saved minutes before a new session starts is older than that session, and is offered.
 
 **Once per set.** The 12 character sha256 prefixes of the flagged rules last said are kept in
 `~/.claude/state/local-allow-sweep/<key>` (hashes only, never rule text). It speaks again only when a

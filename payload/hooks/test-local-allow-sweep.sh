@@ -60,10 +60,26 @@ json.dump({"permissions": {"allow": sys.argv[2:], "deny": []}, "enableAllProject
           open(sys.argv[1], "w"), indent=2)
 ' "$F" "$@"
 }
-sweep(){ # sweep [env...] -> stdout and stderr of one session start, in OUT
+# sweep_as <source> [env...] -> stdout and stderr of one session start, in OUT. The source is how
+# Claude Code says the session start began (startup, resume, clear, compact); "none" hands the hook
+# no input at all, and "garbled" input that is not JSON.
+sweep_as(){
+  local src="$1"; shift
+  case "$src" in
+    none) : > "$W/hook-input" ;;
+    garbled) printf 'not json at all\n' > "$W/hook-input" ;;
+    *) printf '{"session_id":"s1","hook_event_name":"SessionStart","source":"%s"}\n' "$src" > "$W/hook-input" ;;
+  esac
   OUT="$(cd "$P" && env HOME="$W/home" CLAUDE_HOME="$W/home/.claude" CLAUDE_PROJECT_DIR="$P" \
-    LOCAL_ALLOW_BACKUP_DIR="$W/backups" "$@" bash "$HOOK" </dev/null 2>&1)"
+    LOCAL_ALLOW_BACKUP_DIR="$W/backups" "$@" bash "$HOOK" < "$W/hook-input" 2>&1)"
   RC=$?
+}
+sweep(){ sweep_as startup "$@"; } # a new session, the one start at which rules are offered
+add_rule(){ # add_rule <rule>: append one allow rule to the fixture
+  python3 -c '
+import json, sys
+d = json.load(open(sys.argv[1])); d["permissions"]["allow"].append(sys.argv[2])
+json.dump(d, open(sys.argv[1], "w"), indent=2)' "$F" "$1"
 }
 remove(){ # remove <rules arg> [env...] -> OUT, RC
   local r="$1"; shift
@@ -144,7 +160,7 @@ fixture 'Bash(npm run test:*)' \
   'Bash(grep -rn foo * --include=x)' \
   'Bash(grep -n "handleSubmit" src/app/page.tsx)' \
   'Bash(node dist/cli.js:*)' \
-  'Read(//private/tmp/claude-501/scratch/**)' \
+  'Read(//tmp/claude-501/scratch/**)' \
   "Bash(curl -s -H \"Authorization: Bearer $FAKE_BEARER\" https://api.example.test/v1/zones)" \
   "Bash($TOKEN_NAME=$FAKE_ASSIGN wrangler deploy)" \
   'Bash(git status)'
@@ -155,7 +171,7 @@ check "flagged: says how many are flagged" "$(has '8 allow rules; 6 are flagged'
 check "flagged: a * inside the command" "$(has 'rule 2 (Bash grep): one off: a * inside the command')"
 check "flagged: literal arguments" "$(has 'rule 3 (Bash grep): one off: literal arguments')"
 check "flagged: a path into dist" "$(has 'rule 4 (Bash node): one off: a path into dist or a temp folder')"
-check "flagged: a path into a temp folder" "$(has 'rule 5 (Read): one off: a path into dist or a temp folder')"
+check "flagged: a path into a temp folder, named by where the path starts" "$(has 'rule 5 (Read //tmp/claude-501/scratch/...): one off: a path into dist or a temp folder')"
 check "flagged: a bearer header" "$(has 'rule 6 (Bash curl): holds a key or token')"
 check "flagged: a token assignment, named by the command after it" "$(has 'rule 7 (Bash wrangler): holds a key or token')"
 check "flagged: rule 1, a prefix rule, is not named" "$(lacks 'rule 1 ' 'rule 1')"
@@ -179,13 +195,122 @@ d = json.load(open(sys.argv[1])); d["permissions"]["allow"] = d["permissions"]["
 json.dump(d, open(sys.argv[1], "w"), indent=2)' "$F"
 sweep
 check "a smaller set (some removed): says nothing" "$([ -z "$OUT" ] && echo ok || echo "said: ${OUT:0:300}")"
-python3 -c '
-import json, sys
-d = json.load(open(sys.argv[1])); d["permissions"]["allow"].append("Bash(cat /tmp/x.log)")
-json.dump(d, open(sys.argv[1], "w"), indent=2)' "$F"
+add_rule 'Bash(cat /tmp/x.log)'
 sweep
-check "a new flagged rule: says again" "$(has 'rule 4 (Bash cat): one off')"
+check "a new flagged rule: says again" "$(has 'rule 4 (Bash cat /tmp/x.log): one off')"
 check "a new flagged rule: three or fewer are offered one by one" "$(has 'Remove rule 4')"
+
+# --- a rule added after the session started is not offered (claude-config#4608) --------------------
+# The hook runs again at every compaction, resume and /clear, where a flagged rule not yet said is
+# one a "Yes, don't ask again" saved after the session began. Only a new session offers, and a rule
+# held back is not recorded as said, so the next new session offers it.
+world midsession
+fixture 'Bash(npm run test:*)' 'Bash(cat /tmp/x.log)'
+sweep
+check "#4608 a new session offers the rule that was there when it started" "$(has 'Remove rule 2')"
+add_rule 'Bash(kill 48213)'
+cp "$F" "$W/orig"
+for src in compact resume clear; do
+  sweep_as "$src"
+  check "#4608 a rule added after the session started is not offered at a $src" "$([ -z "$OUT" ] && echo ok || echo "said: ${OUT:0:300}")"
+done
+check "#4608 a rule added after the session started: the file is not changed" "$(same_file "$F" "$W/orig")"
+sweep
+check "#4608 the next new session offers the rule held back" "$(has 'Remove rule 3')"
+
+# How the start began cannot be read: nothing is offered, that is said every time, and nothing is
+# recorded as said, so a start that can be read still offers the rule.
+world nosource
+fixture 'Bash(kill 48213)'
+for src in none garbled fork; do
+  sweep_as "$src"
+  check "#4608 a start whose source is $src: exit 0" "$([ "$RC" -eq 0 ] && echo ok || echo "rc $RC")"
+  check "#4608 a start whose source is $src: no rule is offered" "$(lacks 'Remove' 'a removal option')"
+  check "#4608 a start whose source is $src: no picker" "$(lacks 'AskUserQuestion' 'a picker')"
+  check "#4608 a start whose source is $src: says none was offered, and why" "$(has 'did not say how it began')"
+done
+sweep
+check "#4608 unreadable starts recorded nothing: a new session still offers the rule" "$(has 'Remove rule 1')"
+
+# --- a repository's own .claude/worktrees is not a temp folder (claude-config#4608) -----------------
+# A script kept in a worktree is used for as long as the branch lives. Rule 4 is the control: a path
+# into /tmp is still one off, and so is a worktree that itself sits inside a temp folder.
+world worktree
+fixture 'Bash(/srv/repo/.claude/worktrees/fix-1/tools/check.sh:*)' \
+  'Bash(/srv/repo/.claude/worktrees/fix-1/tools/check.sh)' \
+  'Read(//srv/repo/.claude/worktrees/fix-1/**)' \
+  'Bash(cat /tmp/x.log)' \
+  'Read(//tmp/claude-501/.claude/worktrees/agent-1/**)'
+sweep
+check "#4608 a prefix rule for a script in .claude/worktrees: not flagged" "$(lacks 'rule 1 ' 'rule 1')"
+check "#4608 an exact rule for a script in .claude/worktrees: not flagged" "$(lacks 'rule 2 ' 'rule 2')"
+check "#4608 a Read rule into .claude/worktrees: not flagged" "$(lacks 'rule 3 ' 'rule 3')"
+check "#4608 a path into /tmp is still one off" "$(has 'rule 4 (Bash cat /tmp/x.log): one off: a path into dist or a temp folder')"
+check "#4608 a worktree inside a temp folder is still one off" "$(has 'rule 5 (Read //tmp/claude-501/.claude/worktrees/agent-1/...): one off: a path into dist or a temp folder')"
+
+# --- each rule is named by its program and where its path starts (claude-config#4608) ---------------
+# A rule named by number and kind alone cannot be recognized, so a pick removes a rule nobody saw. A
+# path is shown only where its first folder exists on this machine, which a key written where a path
+# would go does not, and only as far as plain folder names go.
+world named
+mkdir -p "$W/home/Apps" "$P/src"
+fixture 'Bash(git status)' \
+  'Bash(bash ~/Apps/repo/.claude/worktrees/fix-1/tools/check.sh --fast)' \
+  'Bash(grep -n "handleSubmit" src/app/page.tsx)' \
+  'Bash(cat /tmp/aaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbb/cccccccccccccccccccc/dddddddddddddddddddd/e.log)'
+sweep
+check "#4608 named: the list names the program and the path" "$(has 'rule 2 (Bash bash ~/Apps/repo/.claude/worktrees/fix-1/tools/check.sh): one off: literal arguments')"
+check "#4608 named: the option names the program and the path" "$(has '"Remove rule 2 (Bash bash ~/Apps/repo/.claude/worktrees/fix-1/tools/check.sh)"')"
+check "#4608 named: a path inside the project" "$(has '"Remove rule 3 (Bash grep src/app/page.tsx)"')"
+check "#4608 named: a quoted argument is still never printed" "$(lacks 'handleSubmit' 'the quoted text of rule 3')"
+check "#4608 named: a long path is cut to its start" "$(has '"Remove rule 4 (Bash cat /tmp/aaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbb/...)"')"
+check "#4608 named: the cut path's later folders are not printed" "$(lacks 'cccccccc' 'the third folder')"
+check "#4608 named: the session is told to name the rules" "$(has 'as it is named below')"
+
+# A path under the home folder is written from ~, so its start says which project it is in.
+world namedhome
+mkdir -p "$W/home/Apps"
+fixture "Bash(bash $W/home/Apps/repo/tools/check.sh --fast)"
+sweep
+check "#4608 named: a path under the home folder is shown from ~" "$(has '"Remove rule 1 (Bash bash ~/Apps/repo/tools/check.sh)"')"
+
+# A rule holding a key or token shows its program and nothing else, wherever the key sits.
+world namedsecret
+mkdir -p "$W/home/Zebra"
+fixture "Bash(curl -s -H \"Authorization: Bearer $FAKE_BEARER\" -o ~/Zebra/out.json https://api.example.test/v1/zones)" \
+  "Bash(deploy ~/Zebra/site --token $FAKE_FLAG)"
+sweep
+check "#4608 a rule holding a token: its option names the program only" "$(has '"Remove rule 1 (Bash curl)" (holds a key or token)')"
+check "#4608 a rule holding a token: no path of it is printed" "$(lacks 'Zebra' 'a path from a rule holding a key')"
+check "#4608 a rule holding a token: the bearer token is not printed" "$(lacks "$FAKE_BEARER" 'the bearer token')"
+check "#4608 a rule holding a token: the flag token is not printed" "$(lacks "$FAKE_FLAG" 'the flag token')"
+check "#4608 a rule holding a token: the record holds no secret" "$(no_secret_under "$W/home")"
+
+# A value in a shape the redactor has no rule for, written where a path would go, is not a path: no
+# folder of that name exists, so it is not printed. Both values are invented.
+FAKE_SLASHED="/Qm9ndXNLZXlOb3RSZWFs/c2VjcmV0VmFsdWU"
+FAKE_RELATIVE="Qm9ndXNLZXk/c2VjcmV0VmFsdWU"
+world namedunknown
+fixture "Bash(mytool put $FAKE_SLASHED)" "Bash(mytool put $FAKE_RELATIVE)"
+sweep
+check "#4608 an unknown shape: the redactor has no rule for it, so the path rule alone is tested" "$(lacks 'holds a key or token' 'a key or token flag')"
+check "#4608 an unknown shape after a slash: flagged, named by its program only" "$(has '"Remove rule 1 (Bash mytool)"')"
+check "#4608 an unknown shape with a slash inside: named by its program only" "$(has '"Remove rule 2 (Bash mytool)"')"
+check "#4608 an unknown shape after a slash: not printed" "$(lacks 'Qm9ndXNLZXlOb3RSZWFs' 'the invented value')"
+check "#4608 an unknown shape with a slash inside: not printed" "$(lacks 'Qm9ndXNLZXk' 'the invented value')"
+
+# The name itself goes through the one redactor too. This stand in changes the name of rule 1 and
+# leaves the rule alone, so the path must go and the rule is not said to hold a key. Rule 2 is the
+# control: the same stand in leaves its name alone.
+world nameredacted
+cat > "$W/redactor.sh" <<'EOF'
+ar_redact(){ sed 's#^Bash cat /tmp/x.log$#[REDACTED]#'; }
+EOF
+fixture 'Bash(cat /tmp/x.log)' 'Bash(cat /tmp/y.log)'
+sweep LOCAL_ALLOW_REVIEW_COMMON="$W/redactor.sh"
+check "#4608 a name the redactor would change loses its path" "$(has '"Remove rule 1 (Bash cat)" (one off')"
+check "#4608 a name the redactor would change: the path is not printed" "$(lacks 'x.log' 'the path')"
+check "#4608 a name the redactor leaves alone keeps its path" "$(has '"Remove rule 2 (Bash cat /tmp/y.log)"')"
 
 # A process id is a literal argument: kill 48213 matches one process, once. A plain word is not.
 world pid

@@ -12651,11 +12651,21 @@ Every "Yes, don't ask again" saves that exact command as an allow rule in the pr
 `.claude/settings.local.json`, which is out of git and never syncs. `hooks/local-allow-sweep.sh`, a
 SessionStart hook, reads that one file and, when any rule is one off (a `*` inside the command, a path
 into `dist/` or a temp folder, or an exact command with literal arguments) or holds a key or token,
-tells you once and offers a picker to remove them (#1582). It removes nothing on its own.
+tells you once and offers a picker to remove them (#1582). It removes nothing on its own. A
+repository's own `.claude/worktrees` is not a temp folder (#4608).
 
-- **What is said.** Each flagged rule by position, tool, the first word of its command and why, such as
-  `rule 6 (Bash curl): holds a key or token`. No rule's text is ever printed, secret or not. A key is
-  whatever `lib/review-redact.sed` would redact, the same rules the lessons review uses.
+- **What is said.** Each flagged rule by position, name and why, such as
+  `rule 4 (Bash cat /tmp/x.log): one off: a path into dist or a temp folder`, and each option that
+  removes one rule carries the same name (#4608). The name is the tool, the first word of the command
+  and where its first path starts: at most 64 characters of plain folder names, written from `~` under
+  the home folder, and only when the first folder it names exists on this Mac. A rule holding a key or
+  token is named by its program alone, such as `rule 6 (Bash curl): holds a key or token`. No rule's
+  text is ever printed, secret or not. A key is whatever `lib/review-redact.sed` would redact, the
+  same rules the lessons review uses.
+- **Only a new session offers** (#4608). The hook also runs at a resume, a `/clear` and a compaction,
+  where a flagged rule not said before is one saved after the session started, so it is left for the
+  next new session. If the hook's input does not say how the start began, nothing is offered and it
+  says so every time.
 - **Once.** The flagged set it said is kept as hashes in `~/.claude/state/local-allow-sweep/`. It says
   it again only when a rule is flagged that it has not said before; keeping them, or removing some, is
   not repeated. Delete that folder to hear everything again.
