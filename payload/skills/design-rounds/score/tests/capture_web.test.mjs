@@ -17,16 +17,19 @@ const PNG = Buffer.from("89504e470d0a1a0a", "hex");
 /** A stand in browser: records every page's viewport, what it drew and its screenshot options. */
 // reports: {frame id: the DR_FRAME report its design document leaves}, none when left out, as a
 // document made by hand has; reader: the settled file's designFrameTrouble, none when left out, as a
-// file made by hand or before claude-config#1539 has.
-function fakeBrowser({ failBuilt = null, checks = null, noFrames = false, neverReady = false, reports = null, reader = null } = {}) {
+// file made by hand or before claude-config#1539 has. requests: the URLs a built page asks for as it
+// loads, handed to whoever listens for its requests, as Playwright hands them.
+function fakeBrowser({ failBuilt = null, checks = null, noFrames = false, neverReady = false, reports = null, reader = null, requests = [] } = {}) {
   const log = [];
   const page = (viewport) => {
-    const me = { viewport, url: null, content: null, shots: [], scripts: [], waited: [], steps: [] };
+    const me = { viewport, url: null, content: null, shots: [], scripts: [], waited: [], steps: [], heard: [] };
     log.push(me);
     return {
+      on: (event, fn) => { me.heard.push([event, fn]); },
       goto: async (url) => {
         me.url = url;
         if (failBuilt && !url.startsWith("file:")) throw new Error(failBuilt);
+        if (!url.startsWith("file:")) for (const [event, fn] of me.heard) if (event === "request") for (const u of [url, ...requests]) fn({ url: () => u });
       },
       setContent: async (doc) => { me.content = doc; },
       mouse: { move: async () => {} },
@@ -248,46 +251,87 @@ test("design only draws the design's side and leaves the build to the platform's
   rmSync(dir, { recursive: true, force: true });
 });
 
-// What the build's preview reads (claude-config#4474): --reads names the app's own list of the files its
-// preview route pulls in, and the capture records them with its own inputs, as git names them, so the
-// close gate can carry the score across a branch update that touches none of them. A real checkout
-// here, since which files git tracks is git's to say.
-function checkout() {
+// What the build's preview reads (claude-config#4474): --reads-from names the app's own command that
+// lists the files its preview route pulls in. The capture runs it in the checkout it draws, so the
+// list and the pictures come from one commit, and records the files with its own inputs, as git names
+// them, so the close gate can carry the score across a branch update that touches none of them. A
+// real checkout here, since which files git tracks is git's to say.
+function checkout(more = {}) {
   const dir = setup();
-  mkdirSync(join(dir, "src", "[team]"), { recursive: true });
-  writeFileSync(join(dir, "src", "tokens.css"), ":root{}");
-  writeFileSync(join(dir, "src", "[team]", "page.tsx"), "export default 1;");
+  const files = { "src/tokens.css": ":root{}", "src/[team]/page.tsx": "export default 1;", ...more };
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, name)), { recursive: true });
+    writeFileSync(join(dir, name), text);
+  }
   writeFileSync(join(dir, "generated.css"), "/* built, never committed */");
   const git = (...args) => assert.equal(spawnSync("git", ["-C", dir, ...args], { encoding: "utf8" }).status, 0, `git ${args.join(" ")}`);
   git("init", "-q");
-  git("add", "settled.html", "settled.checks.js", "fixture.json", "src");
+  git("add", "settled.html", "settled.checks.js", "fixture.json", ...Object.keys(files));
   return dir;
 }
+// The app's lister is `cat reads.json`, run in the checkout: a relative name that only resolves there.
 const withReads = (dir, list, more = {}) => {
   writeFileSync(join(dir, "reads.json"), typeof list === "string" ? list : JSON.stringify(list));
-  return { design: join(dir, "settled.html"), build: "http://127.0.0.1:3000/p", out: join(dir, "cap"), repo: dir, reads: join(dir, "reads.json"), ...more };
+  return { design: join(dir, "settled.html"), build: "http://127.0.0.1:3000/p", out: join(dir, "cap"), repo: dir, readsFrom: "cat reads.json", ...more };
 };
+const BASE_READS = ["settled.checks.js", "settled.html", "src/[team]/page.tsx", "src/tokens.css"];
 
-test("arguments: --reads names the list of files the preview reads", () => {
-  assert.equal(parseArgs(["node", "x", "--design", "d.html", "--build", "http://x/", "--out", "o", "--reads", "r.json"]).reads, "r.json");
+test("arguments: --reads-from names the command that lists the files the preview reads, and a list in a file is not taken", () => {
+  assert.equal(parseArgs(["node", "x", "--design", "d.html", "--build", "http://x/", "--out", "o", "--reads-from", "node tools/reads.mjs"]).readsFrom, "node tools/reads.mjs");
+  assert.throws(() => parseArgs(["node", "x", "--design", "d.html", "--build", "http://x/", "--out", "o", "--reads", "r.json"]), /unknown argument --reads/);
 });
 
-test("the capture records what the preview reads, with the adapter's own inputs, as git names them", async () => {
+test("the capture runs the lister in the checkout and records what it lists, with the adapter's own inputs, as git names them", async () => {
   const dir = checkout();
   // A path with pattern characters, a path given twice and an absolute one: each is the one file.
   const o = withReads(dir, ["src/tokens.css", "src/[team]/page.tsx", "src/tokens.css", join(dir, "src", "[team]", "page.tsx")], { fixture: join(dir, "fixture.json") });
   const cap = await capture(o, fakeBrowser(), FRAMES, { gitState: GIT });
-  const want = ["fixture.json", "settled.checks.js", "settled.html", "src/[team]/page.tsx", "src/tokens.css"];
+  const want = ["fixture.json", ...BASE_READS];
   assert.deepEqual(cap.reads, want);
   assert.deepEqual(JSON.parse(readFileSync(join(dir, "cap", "capture.json"), "utf8")).reads, want);
   rmSync(dir, { recursive: true, force: true });
 });
 
-test("a capture given no list records none, so its score is never carried", async () => {
+test("a capture given no lister records no list, so its score is never carried", async () => {
   const dir = checkout();
   const cap = await capture({ design: join(dir, "settled.html"), build: "http://127.0.0.1:3000/p", out: join(dir, "cap"), repo: dir }, fakeBrowser(), FRAMES, { gitState: GIT });
   assert.ok(!("reads" in cap));
   assert.ok(!("reads" in JSON.parse(readFileSync(join(dir, "cap", "capture.json"), "utf8"))));
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("a checkout with uncommitted changes records no list and says why, since the list would describe no commit", async () => {
+  const dir = checkout();
+  let ran = 0;
+  const cap = await capture(withReads(dir, ["src/tokens.css"]), fakeBrowser(), FRAMES,
+    { gitState: () => ({ commit: "a".repeat(40), dirty: true }), runLister: () => { ran++; return "[]"; } });
+  assert.ok(!("reads" in cap));
+  assert.equal(ran, 0, "the lister is not run");
+  assert.match(cap.notes.join("\n"), /uncommitted changes.*not listed/s);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("a checkout that moved to another commit while the capture ran records no list and says why", async () => {
+  const dir = checkout();
+  const heads = ["a".repeat(40), "b".repeat(40)];
+  const cap = await capture(withReads(dir, ["src/tokens.css"]), fakeBrowser(), FRAMES, { gitState: () => ({ commit: heads.shift(), dirty: false }) });
+  assert.ok(!("reads" in cap));
+  assert.match(cap.notes.join("\n"), /changed while the capture ran/);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("a lister that fails, or prints something that is no list, is refused before anything is drawn", async () => {
+  const dir = checkout();
+  const b = fakeBrowser();
+  await assert.rejects(capture(withReads(dir, [], { readsFrom: "echo broken >&2; exit 3" }), b, FRAMES, { gitState: GIT }), /ended with 3.*broken/s);
+  assert.equal(drawn(b).length, 0, "no frame was drawn");
+  assert.ok(b.log.every((p) => p.closed), "the settled file's page is closed");
+  assert.ok(!existsSync(join(dir, "cap", "capture.json")), "no capture is written");
+  const refused = (list, said) => assert.rejects(capture(withReads(dir, list), fakeBrowser(), FRAMES, { gitState: GIT }), said);
+  await refused("{not json", /did not print JSON/);
+  await refused({ files: ["src/tokens.css"] }, /not a JSON list of paths/);
+  await refused(["src/tokens.css", 7], /not a JSON list of paths/);
+  await refused([], /lists no file/);
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -297,12 +341,11 @@ test("a list naming a file git does not track is refused before anything is draw
   await assert.rejects(capture(withReads(dir, ["src/tokens.css", "generated.css"]), b, FRAMES, { gitState: GIT }),
     /generated\.css is not a file git tracks.*could never be seen/s);
   assert.equal(drawn(b).length, 0, "no frame was drawn");
-  assert.ok(b.log.every((p) => p.closed), "the settled file's page is closed");
   assert.ok(!existsSync(join(dir, "cap", "capture.json")), "no capture is written");
   rmSync(dir, { recursive: true, force: true });
 });
 
-test("a list that cannot be read as paths inside the checkout is refused, each by its own name", async () => {
+test("a list naming what is no file inside the checkout is refused, each by its own name", async () => {
   const dir = checkout();
   const outside = mkdtempSync(join(tmpdir(), "capture-web-outside."));
   writeFileSync(join(outside, "other.css"), "");
@@ -310,10 +353,6 @@ test("a list that cannot be read as paths inside the checkout is refused, each b
   await refused(["src/missing.tsx"], /src\/missing\.tsx, which is not a file/);
   await refused(["src"], /src, which is not a file/);
   await refused([join(outside, "other.css")], /outside the checkout/);
-  await refused("{not json", /could not be read as JSON/);
-  await refused({ files: ["src/tokens.css"] }, /not a JSON list of paths/);
-  await refused(["src/tokens.css", 7], /not a JSON list of paths/);
-  await refused([], /names no file/);
   rmSync(dir, { recursive: true, force: true });
   rmSync(outside, { recursive: true, force: true });
 });
@@ -323,6 +362,59 @@ test("the adapter's own inputs are held to the same rule: a checks file git does
   writeFileSync(join(dir, "other.checks.js"), "window.DESIGN_CHECKS = [];");
   await assert.rejects(capture(withReads(dir, ["src/tokens.css"], { checks: join(dir, "other.checks.js") }), fakeBrowser(), FRAMES, { gitState: GIT }),
     /the checks file other\.checks\.js is not a file git tracks/);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("the package file, the lockfiles and the bundler's and styling's settings are listed without being asked for, where git tracks them", async () => {
+  const dir = checkout({ "package.json": "{}", "package-lock.json": "{}", "vite.config.ts": "", "tailwind.config.js": "", "postcss.config.mjs": "", "tsconfig.json": "{}", "src/vite.config.ts": "" });
+  writeFileSync(join(dir, "next.config.js"), "// never committed");
+  const cap = await capture(withReads(dir, ["src/tokens.css", "src/[team]/page.tsx"]), fakeBrowser(), FRAMES, { gitState: GIT });
+  assert.deepEqual(cap.reads, ["package-lock.json", "package.json", "postcss.config.mjs", "settled.checks.js", "settled.html",
+    "src/[team]/page.tsx", "src/tokens.css", "tailwind.config.js", "tsconfig.json", "vite.config.ts"]);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("an app in a folder of its repository lists its own settings and the lockfile at the root above it", async () => {
+  const dir = checkout({ "pnpm-lock.yaml": "", "web/package.json": "{}", "web/next.config.mjs": "", "web/src/page.tsx": "", "other/package.json": "{}" });
+  const cap = await capture(withReads(dir, ["web/src/page.tsx"], { repo: join(dir, "web"), readsFrom: "cat ../reads.json" }), fakeBrowser(), FRAMES, { gitState: GIT });
+  assert.deepEqual(cap.reads, ["pnpm-lock.yaml", "settled.checks.js", "settled.html", "web/next.config.mjs", "web/package.json", "web/src/page.tsx"]);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+// The lister is the app's own, so the capture checks it against what it saw: every file the built
+// page asked its own server for that git tracks must be on the list.
+test("a file the built page asked for that the list leaves off is refused, named, and no capture is written", async () => {
+  const dir = checkout({ "public/fonts/Inter.woff2": "", "src/extra.ts": "", "src/deep/more.ts": "" });
+  const asks = (requests) => capture(withReads(dir, ["src/tokens.css", "src/[team]/page.tsx"]), fakeBrowser({ requests }), FRAMES, { gitState: GIT });
+  await assert.rejects(asks(["http://127.0.0.1:3000/fonts/Inter.woff2"]), /public\/fonts\/Inter\.woff2.*not on the list/s);
+  assert.ok(!existsSync(join(dir, "cap", "capture.json")), "no capture is written");
+  await assert.rejects(asks(["http://127.0.0.1:3000/src/extra.ts?t=1733760000"]), /src\/extra\.ts/);
+  await assert.rejects(asks([`http://127.0.0.1:3000/@fs${realpathSync(dir)}/src/deep/more.ts`]), /src\/deep\/more\.ts/);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("requests for listed files, for files git does not track and to other sites refuse nothing", async () => {
+  const dir = checkout({ "public/fonts/Inter.woff2": "", "src/extra.ts": "" });
+  const requests = ["http://127.0.0.1:3000/src/tokens.css?import", "http://127.0.0.1:3000/src/%5Bteam%5D/page.tsx", "http://127.0.0.1:3000/fonts/Inter.woff2",
+    "http://127.0.0.1:3000/_next/static/chunks/app.js", "http://127.0.0.1:3000/generated.css", "https://cdn.example.com/src/extra.ts", "http://127.0.0.1:3000/%E0%A4%A", "data:text/plain,x"];
+  const cap = await capture(withReads(dir, ["src/tokens.css", "src/[team]/page.tsx", "public/fonts/Inter.woff2"]), fakeBrowser({ requests }), FRAMES, { gitState: GIT });
+  assert.deepEqual(cap.reads, ["public/fonts/Inter.woff2", ...BASE_READS]);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("an app in a folder of its repository has its page's requests read against that folder", async () => {
+  const dir = checkout({ "web/public/logo.svg": "", "web/src/page.tsx": "", "public/logo.svg": "" });
+  await assert.rejects(capture(withReads(dir, ["web/src/page.tsx"], { repo: join(dir, "web"), readsFrom: "cat ../reads.json" }),
+    fakeBrowser({ requests: ["http://127.0.0.1:3000/logo.svg"] }), FRAMES, { gitState: GIT }), /web\/public\/logo\.svg.*not on the list/s);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("a tracked link is listed by its own path and by the file it points at, so pointing it elsewhere is seen", async () => {
+  const dir = checkout();
+  symlinkSync("tokens.css", join(dir, "src", "theme.css"));
+  assert.equal(spawnSync("git", ["-C", dir, "add", "src/theme.css"]).status, 0);
+  const cap = await capture(withReads(dir, ["src/theme.css", "src/[team]/page.tsx"]), fakeBrowser(), FRAMES, { gitState: GIT });
+  assert.deepEqual(cap.reads, ["settled.checks.js", "settled.html", "src/[team]/page.tsx", "src/theme.css", "src/tokens.css"]);
   rmSync(dir, { recursive: true, force: true });
 });
 

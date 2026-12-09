@@ -38,7 +38,7 @@ counting here are the same for all of them:
      "build": "what was drawn: a URL, a test name",
      "commit": "<the build's git commit>", "dirty": false,      (uncommitted changes when drawn)
      "capturedAt": "<ISO time>",
-     "reads": ["src/app/capacity/page.tsx", "src/styles/tokens.css"],   (only when the adapter was given it)
+     "reads": ["src/app/capacity/page.tsx", "src/styles/tokens.css"],   (only when the adapter made it)
      "frames": [{"id": "f1",
                  "designImage": "f1-design.png", "builtImage": "f1-built.png",
                  "builtError": "<why the build could not be drawn>",      (only when it could not)
@@ -52,8 +52,11 @@ counting here are the same for all of them:
 else decides what it draws) with the capture's own inputs, each a path from the root of the
 repository as git names it (claude-config#4474). It is kept on the score, and the close gate carries
 the score to other code only where none of those files differs. So it is worked out by the app's own
-tooling and handed to the adapter, never guessed: a capture with none makes a score that counts only
-on the code it was measured on, and one whose "reads" is not such a list is no score.
+tooling, never guessed, and by a command the adapter itself runs on the commit it draws, never read
+from a file made earlier: a capture with none makes a score that counts only on the code it was
+measured on, and one whose "reads" is not such a list is no score. "capturedAt", whole seconds in
+UTC as the adapters write it, is what the gate orders scores by, and a score without it is never
+carried.
 
 "designChecks" is the positive control: a check the design itself fails is wrong, so the score
 refuses to read it as the build's fault. An adapter that cannot run its checks on the design (a

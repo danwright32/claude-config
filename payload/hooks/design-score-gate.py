@@ -39,7 +39,9 @@ duplicate, which is then not judged, so the milestone closes.
 
 THE SCORE is the newest score comment on the Match issue (`design_score.py post` writes them) whose
 commit has the same tree as the commit being closed on: the default branch's head, or the pull
-request's head. A squash merge of an up to date branch makes a new commit with the same tree, so a
+request's head. Newest is the one measured last, by the score's own "capturedAt", since two runs can
+post out of order; the time posted breaks a tie, then the comment's id, and a score with no time
+measured is placed by the time it was posted. A squash merge of an up to date branch makes a new commit with the same tree, so a
 score posted on the pull request still counts once it has merged. That score must hold together
 (design_score.verify_score), read matched, be for the design the issue names, be drawn from a
 checkout with nothing uncommitted, and carry the hash of the design file GitHub holds at that
@@ -48,10 +50,10 @@ commit, so a design edited after the score is not scored by the old one.
 CARRIED (claude-config#4474). Bringing a branch up to date makes a new tree though nothing the design
 is drawn from changed. So where no score was measured on that tree, the NEWEST score posted, and only
 that one, is carried to it when it recorded the files its preview reads (the score's "reads", which
-the capture is handed) and every one of them is the same file, byte for byte, in the tree it was
-measured on and in the tree being closed on, as GitHub lists the two. A score with no such list, a
-list that cannot be used, a file that differs or is gone, or a listing GitHub cut short carries
-nothing, and the close is refused as it was, saying which. An older score is never carried past a
+the capture makes on the commit it draws) and every one of them is the same file, byte for byte, in
+the tree it was measured on and in the tree being closed on, as GitHub lists the two. A score with no
+such list, a list that cannot be used, no readable time measured, a file that differs or is gone, or
+a listing GitHub cut short carries nothing, and the close is refused as it was, saying which. An older score is never carried past a
 newer one, whatever the newer one says. The two commits are compared by content, never by descent: a
 squash merge of the updated branch descends from neither, and it is what the issue is closed on. A
 carried score is then held to everything a score measured there is, the design file's hash included,
@@ -288,6 +290,16 @@ def targets(command, cwd):
     return found
 
 
+MEASURED = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\Z")
+
+
+def measured_at(score):
+    """The time `score` says it was measured, or None where it gives none in the one form the
+    capture adapters write, whole seconds in UTC, which is the form that sorts as text."""
+    at = score.get("capturedAt")
+    return at if isinstance(at, str) and MEASURED.match(at) else None
+
+
 class Gate:
     def __init__(self, github):
         self.gh = github
@@ -295,6 +307,9 @@ class Gate:
         self.listings = {}
         # What each allowed close on a carried score says, for whoever runs the judge to pass on.
         self.said = []
+        # Each carry allowed, with the two commits and the list it stood on, for a check that must
+        # not ask the question carry() asks (design-score-reopen.py).
+        self.carries = []
 
     def _repo(self, repo, how):
         if not repo or not SLUG.match(repo):
@@ -338,10 +353,14 @@ class Gate:
             return 0, "GitHub could not read the commit it was measured on"
         reads = score.get("reads")
         if reads is None:
-            return 0, "it records no list of the files its preview reads (a capture is given one with --reads)"
+            return 0, ("it records no list of the files its preview reads (a capture makes one from the command "
+                       "it is given with --reads-from)")
         problem = design_score.reads_problem(reads)
         if problem:
             return 0, "its list of the files its preview reads cannot be used (%s)" % problem
+        if measured_at(score) is None:
+            return 0, ("it records no time it was measured that can be read, so whether it is the last one "
+                       "measured cannot be told")
         was, now = self.listing(repo, scored), self.listing(repo, tree)
         if was is None or now is None:
             return 0, ("GitHub's listing of the files in %s was cut short, so whether the files its preview reads "
@@ -384,7 +403,12 @@ class Gate:
             except sg.GitHubError as err:
                 raise Refuse("%s: %s (%s)" % (label, err, c.get("html_url", "")))
             if s is not None:
-                scores.append((c.get("created_at") or "", c.get("html_url", ""), s))
+                posted = c.get("created_at") if isinstance(c.get("created_at"), str) else ""
+                serial = c.get("id") if type(c.get("id")) is int else 0
+                # Newest is measured last. Two runs can post out of order, so the time posted only
+                # breaks a tie, and the comment's id, which GitHub counts upward, breaks the next. A
+                # score with no time measured is placed by the time posted, which is never earlier.
+                scores.append(((measured_at(s) or posted, posted, serial), c.get("html_url", ""), s))
         scores.sort(key=lambda x: x[0], reverse=True)
         if not scores:
             raise Refuse("%s has no design match score posted on it, so the build is unmeasured, and "
@@ -421,6 +445,9 @@ class Gate:
             raise Refuse("%s The score read was %s." % (r, carried)) if carried else r
         if carried:
             self.said.append("%s: its design match score was %s. The score: %s" % (label, carried, chosen[0]))
+            self.carries.append({"repo": repo, "issue": number, "label": label, "scored": newest["commit"],
+                                 "scoredTree": self.tree(repo, newest["commit"])[1], "closed": sha,
+                                 "closedTree": tree, "reads": sorted(set(newest["reads"])), "score": chosen[0]})
 
     def hold(self, repo, label, design, chosen, sha, why):
         """Refuses unless the chosen score holds together, is for `design`, was drawn clean, reads

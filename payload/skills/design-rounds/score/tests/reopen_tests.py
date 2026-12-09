@@ -130,7 +130,7 @@ AT_SCORED = dict({p: "%040x" % (n + 1) for n, p in enumerate(READS)}, **{"README
 
 
 def squashed(at_squash):
-    w = world(comments=[score_comment(dict(MATCHED, reads=READS))], commit_id=SQUASH)
+    w = world(comments=[score_comment(dict(MATCHED, reads=READS, capturedAt="2026-10-19T19:30:00Z"))], commit_id=SQUASH)
     r = w.repo(REPO)
     r.commits[SQUASH] = SQUASH_TREE
     r.files[(DESIGN, SQUASH)] = design_bytes
@@ -147,6 +147,44 @@ rc, out, _ = run(w)
 body = (posted(w) or [""])[0]
 check("one closed on a squash that changed a file its preview reads is reopened, naming the file",
       w.repo(REPO).issues[9]["state"] == "open" and "src/styles/tokens.css" in body and "not carried" in body, out + body)
+
+# 1c. A carried close is only as right as the list it was carried on, and the judge that carried it
+# cannot see a file the list left off. So this check takes its own reading of a close that stood on a
+# carried score: every file that differs between the two commits, is not on the list, and sits in a
+# top folder of the listed files with an ending one of them has. It names them on the issue, once,
+# and leaves the issue closed, since a changed file the preview does not read is no fault.
+
+
+def carried_notes(w, n=9):
+    return [c["body"] for c in w.repo(REPO).comments.get(n, []) if "<!-- design-score-carried {" in c["body"]]
+
+
+w = squashed(dict(AT_SCORED, **{"README.md": "8" * 40, "src/other/New.tsx": "7" * 40, "src/notes.md": "6" * 40,
+                               "tools/build.tsx": "5" * 40}))
+rc, out, _ = run(w)
+note = (carried_notes(w) or [""])[0]
+check("a carried close that a file off the list could have changed is left closed, with one comment on the issue",
+      rc == 0 and w.repo(REPO).issues[9]["state"] == "closed" and len(carried_notes(w)) == 1 and posted(w) == [],
+      out + json.dumps(w.writes()))
+check("naming the file, the commit the score was measured on and the commit it was closed on",
+      "src/other/New.tsx" in note and HEAD[:7] in note and SQUASH[:7] in note, note)
+check("and no file outside the listed files' top folders, or with an ending none of them has",
+      "README.md" not in note and "src/notes.md" not in note and "tools/build.tsx" not in note, note)
+check("and saying what to do: score the code it was closed on again if the preview reads one of them",
+      "design_score.py" in note, note)
+check("and the run says so too", "src/other/New.tsx" in out and "carried" in out, out)
+rc, out, _ = run(w)
+check("a second run does not comment again", len(carried_notes(w)) == 1 and w.repo(REPO).issues[9]["state"] == "closed", out)
+w = squashed(dict(AT_SCORED, **{"src/other/New.tsx": "7" * 40}))
+rc, out, _ = run(w, "--dry-run")
+check("a dry run says what it would note and writes nothing",
+      "src/other/New.tsx" in out and w.writes() == [], out + json.dumps(w.writes()))
+many_changed = dict(AT_SCORED, **{"src/other/File%02d.tsx" % n: "7" * 40 for n in range(14)})
+w = squashed(many_changed)
+rc, out, _ = run(w)
+note = (carried_notes(w) or [""])[0]
+check("many such files are counted, and only the first ten named",
+      "14 files" in note and "src/other/File09.tsx" in note and "src/other/File10.tsx" not in note and "4 more" in note, note)
 
 # 2. Closed below 100%: reopened, with a comment carrying the score read and the way to 100%.
 w = world(comments=[score_comment(BELOW)])

@@ -12522,16 +12522,30 @@ holds it, against a fake gh.
 nothing the design is drawn from changed. Where no score was measured on the tree being closed on,
 the gate carries the newest score posted, and only that one, when it recorded the files its preview
 reads and each of them is the same entry in the tree it was measured on and in the tree being closed
-on, as GitHub's recursive listing of the two gives them. The list is the score's `reads`: the web
-adapter is handed it with `--reads <list.json>`, written by the app's own tooling (which files a
-route imports differs with each bundler), refuses a path git does not track, and records it with its
-own inputs. A score with no list, a list that cannot be used, a file that differs or is gone, or a
-listing GitHub cut short carries nothing, and the refusal says which. The two commits are compared
+on, as GitHub's recursive listing of the two gives them. Newest is the score measured last, by the
+time its capture recorded, never the one posted last (two runs can post out of order); the time
+posted and then the comment's id break a tie. The list is the score's `reads`, and it is held to the
+commit drawn: the web adapter makes it by running the app's own lister (`--reads-from "<command>"`,
+since which files a route imports differs with each bundler) in the checkout it draws, never by
+reading a file written earlier, lists nothing from a checkout with uncommitted changes, and leaves
+the list out when the checkout changed while it drew. It refuses a path git does not track, records
+a tracked link beside the file it leads to, adds its own inputs and the tracked package file,
+lockfiles and bundler and styling settings, and stops, naming the file, when the built page asked
+its own server for a tracked file the list leaves off (a file under `public/`, a source file a dev
+server serves by path). That last check catches a short list and cannot prove a whole one, since a
+built bundle maps to no file. A score with no list, a list that cannot be used, no readable time
+measured, a file that differs or is gone, or a listing GitHub cut short carries nothing, and the
+refusal says which. The two commits are compared
 by content, never by descent, since the squash merge an issue is closed on descends from neither. A
 carried score is held to everything else a score is, the design file's hash at the code being closed
 on included, and an allowed close says in the hook's `additionalContext` that the score was carried
 and from which commit, which `merge-when-ready.sh` writes to its log. The daily reopen check uses
-the same judge, so a close made on a carried score stands. `design_score.py post` leaves the list out
+the same judge, so a close made on a carried score stands, and that judge cannot see a file the
+list left off. So for each such close the check takes a reading of its own: every file that differs
+between the two commits, is not on the list, and sits under a top folder of the listed files with an
+ending one of them has is named in one comment on the Match issue (marked, so it is written once)
+and in what the check tells Dan. The issue stays closed, since a changed file the preview does not
+read is no fault. `design_score.py post` leaves the list out
 of a comment it would make longer than GitHub takes, saying so, and that score is then not carried.
 
 A Match issue is one whose body carries the mark itself, the HTML comment `create-milestone.sh`

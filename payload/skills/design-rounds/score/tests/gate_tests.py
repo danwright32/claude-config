@@ -74,7 +74,7 @@ NOT_MATCHED["pictures"]["score"] = 0.9
 
 
 def comment(score, at="2026-10-19T20:00:00Z", n=1):
-    return {"body": sg.score_comment(score, ["design-score: test"]), "created_at": at,
+    return {"id": n, "body": sg.score_comment(score, ["design-score: test"]), "created_at": at,
             "html_url": "https://github.com/%s/issues/9#issuecomment-%d" % (REPO, n)}
 
 
@@ -653,13 +653,13 @@ READS = [DESIGN, "src/app/capacity/page.tsx", "src/components/Bar.tsx", "src/sty
 AT_SCORED = dict({p: "%040x" % (n + 1) for n, p in enumerate(READS)}, **{"README.md": "9" * 40})
 # What the update brought: a file the preview does not read changed, and one it does not read arrived.
 AT_UPDATED = dict(AT_SCORED, **{"README.md": "8" * 40, "src/other/New.tsx": "7" * 40})
-WITH_READS = variant(commit=SCORED, reads=READS)
+WITH_READS = variant(commit=SCORED, reads=READS, capturedAt="2026-10-19T19:30:00Z")
 
 
 def tree_listing(tree, blobs, truncated=False):
-    """GitHub's recursive listing of a tree, in the shape measured on 2026-12-09 from
-    `gh api "repos/danwright32/claude-config/git/trees/<sha>?recursive=1"`: each entry is
-    {path, mode, type, sha, size, url}, a folder as its own entry of type tree, beside "truncated"."""
+    """GitHub's recursive listing of a tree, in the shape `repos/<repo>/git/trees/<sha>?recursive=1`
+    answers with: each entry is {path, mode, type, sha, size, url}, a folder as its own entry of type
+    tree, beside "truncated"."""
     entries = [{"path": "src", "mode": "040000", "type": "tree", "sha": "c" * 40,
                 "url": "https://api.github.com/repos/%s/git/trees/%s" % (REPO, "c" * 40)}]
     for path, sha in sorted(blobs.items()):
@@ -764,12 +764,39 @@ reason, said, gh = judged(CarryGh([older, comment(variant(commit=NEWER), "2026-1
 check("a score older than the newest is never carried past a newer one",
       "no score posted on it was measured on the code" in reason and said == [], reason + str(said))
 check("the refusal being about the newest, which recorded no list", NEWER[:7] in reason and "records no list" in reason, reason)
-below = dict(NOT_MATCHED, commit=NEWER, reads=READS)
+below = dict(NOT_MATCHED, commit=NEWER, reads=READS, capturedAt="2026-10-19T20:30:00Z")
 reason, said, gh = judged(CarryGh([older, comment(below, "2026-10-19T21:00:00Z", 2)]))
 check("the newest score carried is the one that decides, never an older matched one",
       "below 100%" in reason and said == [], reason + str(said))
 check("and the refusal says the score was carried, and from which commit",
       "carried" in reason and NEWER[:7] in reason, reason)
+
+# Newest means measured last, never posted last: two runs can finish out of order, and the older
+# commit's score is then the later comment.
+measured_first = comment(dict(WITH_READS, capturedAt="2026-10-19T10:00:00Z"), "2026-10-19T21:00:00Z", 1)
+measured_last = comment(dict(below, capturedAt="2026-10-19T11:00:00Z"), "2026-10-19T20:00:00Z", 2)
+reason, said, gh = judged(CarryGh([measured_last, measured_first]))
+check("a score measured earlier and posted later is never carried past the one measured after it",
+      "below 100%" in reason and NEWER[:7] in reason and said == [], reason + str(said))
+same_second = dict(below, capturedAt=WITH_READS["capturedAt"])
+for label, order in [("first", [comment(WITH_READS, n=1), comment(same_second, n=2)]),
+                     ("last", [comment(same_second, n=2), comment(WITH_READS, n=1)])]:
+    reason, said, gh = judged(CarryGh(order))
+    check("of two scores measured and posted in the same second the later comment is the newest, listed %s or not"
+          % label, "below 100%" in reason and said == [], reason + str(said))
+at_scored_below = dict(NOT_MATCHED, commit=SCORED, capturedAt="2026-10-19T12:00:00Z")
+at_scored_matched = variant(commit=SCORED, capturedAt="2026-10-19T11:00:00Z")
+reason, said, gh = judged(CarryGh([comment(at_scored_below, "2026-10-19T19:00:00Z", 1),
+                                   comment(at_scored_matched, "2026-10-19T21:00:00Z", 2)]), ref=SCORED)
+check("of two scores for the very code being closed on, the one measured last decides, whenever it was posted",
+      "below 100%" in reason, reason)
+reason, said, gh = judged(CarryGh([comment(variant(commit=SCORED, reads=READS))]))
+check("a score that records no time it was measured is never carried, since where it falls among the others cannot be told",
+      "no score posted on it was measured on the code" in reason and "records no time" in reason and said == [], reason)
+for label, bad in [("not text", 7), ("not a time", "yesterday"), ("a time in another form", "2026-10-19 19:30:00")]:
+    reason, said, gh = judged(CarryGh([comment(variant(commit=SCORED, reads=READS, capturedAt=bad))]))
+    check("a score whose time measured is %s is never carried" % label,
+          "records no time" in reason and said == [], reason)
 
 reason, said, gh = judged(CarryGh([comment(WITH_READS)], truncated=[UPDATED_TREE]))
 check("a listing GitHub cut short carries nothing, and says that is why",
