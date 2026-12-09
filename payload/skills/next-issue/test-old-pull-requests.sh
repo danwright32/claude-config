@@ -309,7 +309,7 @@ has "sign off: a record line is not held" "OLD PR #92 [7 days, waiting] merge: "
 # The orchestrate skill tells a session the record line to write once Dan signs off: its example
 # must be one this check clears, or every pull request it was written on is still asked about.
 example="$(grep -o -m1 "\`Dan's sign off: given on [0-9-]*\`" "$DIR/../orchestrate/SKILL.md" | tr -d '\`')"
-cleared="$(python3 -I - "$HELPER" "$example" <<'PYCHECK' 2>&1
+cleared="$(python3 -I -B - "$HELPER" "$example" <<'PYCHECK' 2>&1
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("opr", sys.argv[1])
 mod = importlib.util.module_from_spec(spec)
