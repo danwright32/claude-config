@@ -7723,6 +7723,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Join a time to its AM or PM, and a figure to its unit, with a non-breaking space, or a narrow column wraps the suffix alone.
 
 ## External systems
+- **L903. Never spread a whole byte buffer into one call, such as `String.fromCharCode(...bytes)` before `btoa`: past about 100 KB it overflows the stack, and workerd's stack is smaller than Node's, so encode in fixed size chunks through one shared helper.**
+  (bidspoke#4828, 2026-12-09)
+  NO CHECK: the scan planned in bidspoke#4828 covers only that repo
+  SHORT: Never spread a whole byte buffer into one call (String.fromCharCode(...bytes)): past 100 KB it overflows the stack, so encode in chunks.
 - **L871. A quota that refuses everything once it is reached (a spending cap, a plan limit, a storage allowance) warns of nothing and names no failed step, so read every such meter on a schedule and alert at a share of its cap.**
   (bidspoke#4087, 2026-11-26)
   NO CHECK: each platform meter needs its own scheduled reader, and bidspoke#4087 builds the one for GitHub Actions
