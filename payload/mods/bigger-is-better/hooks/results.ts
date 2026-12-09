@@ -22,9 +22,13 @@
 // unjudged result Dan has not answered, his choice of Keep building until it meets it, and a file
 // the pull request deletes whose exact path the picked version did not list each hold the merge. A
 // result that waits on Dan holds it too where its question cannot be read or worded, and so does
-// such a deleted file where the question about it cannot be kept, read or worded. A lookup that
-// fails and a command that cannot be read pass the merge and say so to Dan, and so does a failure
-// of the guard's own anywhere else.
+// such a deleted file where the question about it cannot be kept, read or worded. A named pull
+// request that GitHub does not give holds the merge, unless GitHub says the repository has no such
+// pull request, which passes it with a line to Dan. A merge naming none holds where no pull request
+// is found for its branch and the branch may be a job's, and passes otherwise. A command that
+// cannot be read and names a merge is looked up another way and held where the guard cannot place
+// it; one that names no merge is not judged. A failure of the guard's own passes the merge and
+// says so to Dan.
 //
 // Once a merge has returned unrefused, the size of its pull request is written to the events file
 // beside the size the picked version stated, for every job with an offer on record, a released one
