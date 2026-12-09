@@ -645,9 +645,12 @@ cost_rc=$?
 if [ "$cost_rc" -ne 0 ]; then
   check "cost the counting of the reading of rule 2 ran to its end" "it ended $cost_rc: $(tail -c 900 "$T/cost.txt")"
 fi
+cost_lines="$(grep $'\t' "$T/cost.txt")"
 while IFS=$'\t' read -r label verdict; do
   [ -n "$label" ] && check "$label" "$verdict"
-done < <(grep $'\t' "$T/cost.txt")
+done <<EOF_COST
+$cost_lines
+EOF_COST
 
 echo
 echo "passed: $pass, failed: $fail"
