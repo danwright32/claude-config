@@ -28,8 +28,8 @@
 # a child holds a TERM until the child ends, which for a pile is never.
 #
 # Sourced, never executed. It reads nothing itself except through suite_pile_table and
-# suite_pile_line, so a caller (and every test) decides what process table and what slot line are
-# judged (L2).
+# suite_pile_line, and the clock (date +%s) when a run is in line, so a caller (and every test)
+# decides what process table and what slot line are judged (L2).
 
 # The limits. Age: no suite may run longer than the slowest one's own ceiling, the sync suite's
 # SUITE_TIMEOUT, so anything older is waiting on something that will not come. Breadth: more
@@ -142,7 +142,8 @@ suite_pile_scan(){   # $1 = max age in seconds  $2 = max independent starts
       # is still going holds the slot ahead of it. A waiter is told from the holder by the mark only a
       # run looking at the line writes, so a waiter that hangs with nobody ahead is never marked as
       # holding and would otherwise be spared at any age. And a holder whose mark could not be written
-      # (a full disk) reads as waiting, so it is spared while its suites are still judged.
+      # (a full disk) reads as waiting: it is spared only while another ticket holds with a live
+      # process, its suites are judged by their own age either way, and alone it is judged as before.
       nl = split(line, w, " "); held = 0
       for (i = 1; i + 2 <= nl; i += 3) if (w[i] == "held" && ticket_proc(w[i + 1], w[i + 2])) held = 1
       for (i = 1; held && i + 2 <= nl; i += 3) {
