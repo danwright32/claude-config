@@ -16321,8 +16321,10 @@ fails leaves the log where it was, keeps the error, and says so in one dim line.
 unfiltered once per repository and kept an hour (a failure ten minutes), warmed at session start, as
 each account gh is logged in to, all under one 7 second deadline, and an edit with nothing to hold
 whose issues or growth could not be read passes without settling the file, so the next edit to it
-tries again. When the mod itself fails the edit goes ahead, the error goes to `errors.jsonl` beside
-the log, and the first each session is one dim line saying the edit went ahead unchecked. `node
+tries again. When the mod itself fails the call is held as not judged (#4469): the refusal says the
+check could not judge it and to send it again unchanged, a second failure in a row also offers
+`decide` with `proceed` and a reason (let through once, and logged as not judged), the error goes
+to `errors.jsonl` beside the log, and the first each session is one dim line saying so. `node
 tools/area-check-replay.ts <checkout> --repo <owner/name>` replays a repository's last 30 days
 through the same rules. Every pull request then carries an area check line for each file decided on
 its branch, `Area check: <file>: <decision>, <reason>` (a fold line also names `Refs #N`): `gh pr
