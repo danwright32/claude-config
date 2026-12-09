@@ -1125,10 +1125,8 @@ JS_DYNAMIC = re.compile(r"""\b(require|getBuiltinModule)\b(?!\s*\(\s*['"`])|\bim
 # readily as a file. A string reaches a sink through a variable, a function or another module the gate
 # cannot trace, so when any file the walk reaches names one, every string in the walk is followed
 # (Judge.modules). For that the walk reads it from the code with its comments blanked (js_code), as
-# JS_DYNAMIC is read: a comment runs nothing, and a word in one switched every string of the walk to
-# followed (claude-config#4558). In a string it still counts, since a name in a string can reach what
-# it names. The other readers of this pattern read the whole text. setTimeout and
-# setInterval are not here: node, deno and bun each refuse a string callback (measured 2026-11-09).
+# JS_DYNAMIC is read, since a comment runs nothing (claude-config#4558). In a string it still counts,
+# since a name in a string can reach what it names. setTimeout and setInterval are not here: node, deno and bun each refuse a string callback (measured 2026-11-09).
 JS_SINK = re.compile(r"\b(eval|Function|Worker|SharedWorker|importScripts|ShadowRealm|vm|SourceTextModule|"
                      r"SyntheticModule|runInContext|runInNewContext|runInThisContext|compileFunction|_compile|"
                      r"Module|Miniflare|miniflare|child_process|execSync|execFile|execFileSync|spawn|spawnSync|"
