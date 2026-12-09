@@ -9910,8 +9910,8 @@ for such a job is held until it has. What ran in real sessions is under
   the measured one from the `merge-size` lines and turns the hold on. A job with no bigger pick
   is looked up only here, after its merge returned, and a job with no offer on record never.
 - **The guard's own failure passes the merge and says so** (Dan, 2026-12-02, of the guard's own
-  failure: the call goes through with a visible line). A lookup of a pull request the command
-  names that gh fails or does not answer in time, a store that cannot be read at all, a pass
+  failure: the call goes through with a visible line). A pull request the command names that
+  gh says is not in the repository, a store that cannot be read at all, a pass
   or a record of claimed jobs that does not read and is kept for no branch of the pull
   request, and any other fault in the judging each write a `merge-hold-unread` event and the
   failure line, and the merge runs. Where the engine cuts the hook before the call was passed
@@ -9928,9 +9928,15 @@ for such a job is held until it has. What ran in real sessions is under
   pull request for the branch, or the merge runs from a folder it does not follow", he chose
   "Find it another way, else hold (Recommended)", the option worded "Look the pull request up
   another way (gh pr list by branch, the merge helper's own record) and judge it as usual; hold
-  the merge only when it still cannot tell, with a line saying why and what to do."). The rule
-  above stands for every failure that is neither exception. What is looked up, what holds and
-  the step past each hold are in "A merge the guard cannot place" below.
+  the merge only when it still cannot tell, with a line saying why and what to do."). What is
+  looked up, what holds and the step past each hold are in "A merge the guard cannot place"
+  below.
+- **The third exception: a pull request the command names that gh fails to read holds the
+  merge** (Dan, 2026-12-09, as the session that orchestrated #4638 passed his decision to the
+  build: a merge that names its pull request where gh fails to read it, an HTTP error such as
+  502 or a time out, is held and not passed with a line, and the hold says to send the same
+  merge again). It is in the same section below. The rule above stands for every failure that
+  is none of the three.
 - **Merges the session does not run are found afterwards.** `resultsWaiting` runs at each
   session start and hands its lines to the start's one list (`listed` in `hooks/owed.ts`), so
   they are said under the same rule as the questions: to Dan at the prompt, home and awake, in
@@ -11214,6 +11220,8 @@ Must always be true:
 2. Every such hold names what could not be read and the one step that gets past it.
 3. A merge the guard can resolve by another lookup is judged exactly as if the command had
    named the pull request.
+4. A merge that names its pull request, in a repository with a live bigger pick, is never let
+   through unjudged because gh failed to read that pull request.
 
 Every route that finds the pull request ends in `pullJudged`, the judging a named merge
 gets, so a reason to hold added there holds on every route (3). What each case looks up:
@@ -11251,11 +11259,26 @@ gets, so a reason to hold added there holds on every route (3). What each case l
   hold. A command naming none the guard can read is judged as the unreadable command is, in
   each repository. The step past the hold: a folder written out in plain words, or the
   repository and the pull request named in the command.
+- **The command names its pull request and gh fails to read it** (`pull-unread`, `namedUnread`):
+  an HTTP error, a sign in gh has lost, the lookup's time running out. The guard knows which
+  pull request the merge is of and not whether it is a job's, and no other lookup says more
+  than the one that failed, so the merge is held wherever the repository holds a job under a
+  bigger pick or a record that does not read. The hold quotes gh's reason and names the job or
+  the record. The step past it: send the same merge again, which is read and judged once gh
+  answers. Where the same reason comes back the hold says to tell Dan what GitHub said, since a
+  failure that does not pass (gh signed out, a gh that cannot give the fields asked for) holds
+  every named merge in that repository until it is mended, and `gh pr merge` needs the same
+  GitHub. A word gh says is no pull request of the repository is an answer and not a failure:
+  that merge is of nothing there, and it runs with the line it had.
 
-A hold with no pull request is a `merge-held` event whose `pr` is null, with the case in
-`why`. Each time one of the cases is met writes one `merge-placed` event with the case in
-`why` and how it ended in `outcome` (`judged`, `cleared` or `held`), which is the count the
-`merge-hold-unread` lines of these cases used to give. Every lookup ahead of one merge shares
+A hold with no pull request read is a `merge-held` event whose `pr` is null, with the case in
+`why`, and for `pull-unread` the word the command named in `named` and gh's reason in `error`.
+Each time one of the first three cases is met writes one `merge-placed` event with the case in
+`why` and how it ended in `outcome` (`judged`, `cleared` or `unplaced`, the last being a held
+merge), which is the count the `merge-hold-unread` lines of these cases used to give. The
+outcome is not spelled as the review's own word for a hold line (`HOLD_KIND` in
+`hooks/review.ts`), which `tests/test-bigger-is-better-review.sh` finds by the quoted word in
+any hook file and takes as that line now being written. Every lookup ahead of one merge shares
 one limit, `LOOKUP_MS`.
 
 Decided here, each for a reason:
@@ -11271,12 +11294,20 @@ Decided here, each for a reason:
   judges a command only where the word merge is in it, and holds it only where an open pull
   request of that repository is a job's or a record's. What such a hold costs is a rewrite of
   the command in plain words.
-- **Not changed: a pull request the command names that gh fails to read** (HTTP 502, the
-  limit running out) still passes with its line (R13). The guard can tell which pull request
-  that merge is of, so it is outside Dan's pick. A merge of a job under a bigger pick can
-  still run unjudged that way, and where the guard's own judging fails.
+- **A pull request the command names that gh fails to read was first left passing** with its
+  line (R13), as outside Dan's pick of 2026-12-07: the guard can tell which pull request that
+  merge is of. A merge of a job under a bigger pick could still run unjudged that way, so it
+  was put to him, and it is the third exception above. A merge can still run unjudged where
+  the guard's own judging fails (a store that cannot be read, gh answering what does not read
+  as a pull request).
 
-Measured on the work MacBook, 2026-12-09:
+What these decisions were read from is the record
+[What the logs and gh said of a merge the guard cannot place](#what-the-logs-and-gh-said-of-a-merge-the-guard-cannot-place).
+
+### What the logs and gh said of a merge the guard cannot place
+
+Measured on Claude Code 2.1.340, the version installed on the work MacBook, on 2026-12-09, from
+that Mac's own logs and against GitHub with gh 2.88.1. It is the record for #4638.
 
 - `~/.claude-bigger-is-better/events.jsonl` there runs from 2026-12-02 8:27 PM ET to
   2026-12-09 12:00 PM ET and holds 36 `merge-held`, 172 `merge-passed` and no

@@ -2366,13 +2366,9 @@ test('a pull request of more files than gh lists is said to be read short, and i
   expect(w.logs.at(-1)).toBe(`${FAILED}read every file of pull request 34 before its merge (gh listed 1 of its 140 files), so a deletion among the rest was not checked against the files the picked version lists as deleted; the error is kept in ~/.claude-bigger-is-better/errors.jsonl.`)
 })
 
-test('R13: a lookup of a named pull request that fails and a store that cannot be read each pass the merge with a visible line', KIT, async ($, on) => {
+test('R13: a store that cannot be read passes the merge with a visible line', KIT, async ($, on) => {
   const w = await app($, on)
   await built($, w)
-  w.tctl.prs['34'] = 'HTTP 502: bad gateway'
-  expect(await merge($, w)).toEqual(RAN)
-  expect(w.logs.some(l => l.startsWith(`${FAILED}read pull request 34 before its merge (HTTP 502: bad gateway), so the merge was not held for a result or a deleted file`))).toBe(true)
-  expect(of(w.events(), 'merge-hold-unread').at(-1)).toMatchObject({ why: 'gh-failed', pr: '34' })
   w.tctl.prs['34'] = pr()
   w.ctl.getFails = true
   expect(await merge($, w)).toEqual(RAN)
@@ -2430,7 +2426,7 @@ test('#4638: a merge naming no pull request is held where gh finds none for the 
     safeWay: 'The session sends the merge again naming the pull request by its number.',
   })
   expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: null, offers: ['o1'], why: ['pull-unfound'] })
-  expect(placed(w)).toEqual([{ why: 'pull-unfound', outcome: 'held' }])
+  expect(placed(w)).toEqual([{ why: 'pull-unfound', outcome: 'unplaced' }])
   expect(letThrough(w)).toEqual([])
   // The step the hold names gets past it: the result is on record, so the merge naming it runs.
   expect(await merge($, w)).toEqual(RAN)
@@ -2451,7 +2447,7 @@ test('#4638: the pull request gh lists for a branch is judged only once it is re
   expect((await merge($, w, NAMING_NONE)).deny).toContain("(no pull requests found; listing the branch's open pull requests: gh lists 2 open pull requests for the branch).")
   w.tctl.lists[BRANCH] = 'HTTP 502: bad gateway'
   expect((await merge($, w, NAMING_NONE)).deny).toContain("(no pull requests found; listing the branch's open pull requests: HTTP 502: bad gateway).")
-  expect(placed(w)).toEqual(Array.from({ length: 3 }, () => ({ why: 'pull-unfound', outcome: 'held' })))
+  expect(placed(w)).toEqual(Array.from({ length: 3 }, () => ({ why: 'pull-unfound', outcome: 'unplaced' })))
   w.tctl.lists[BRANCH] = [{ number: 34, headRefName: BRANCH }]
   expect(await merge($, w, NAMING_NONE)).toEqual(RAN)
 })
@@ -2489,7 +2485,7 @@ test('#4638: a command that may run a merge and cannot be read is held where an 
     safeWay: "The session sends it again with what it runs and the pull request's number written out.",
   })
   expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: null, offers: ['o1'], why: ['unreadable-command'], pulls: [34] })
-  expect(placed(w)).toEqual([{ why: 'unreadable-command', outcome: 'held' }])
+  expect(placed(w)).toEqual([{ why: 'unreadable-command', outcome: 'unplaced' }])
   expect(lists(w).at(-1)).toEqual(['gh', 'pr', 'list', '--state', 'open', '--json', 'number,headRefName,closingIssuesReferences', '--limit', '100'])
   expect(letThrough(w)).toEqual([])
   // Written out, the same merge is read and judged: its result is on record, so it runs.
@@ -2568,6 +2564,43 @@ test("#4638: a merge in a folder the guard cannot follow is held where it names 
   )
   // From the session's own folder, written out, the job's merge is read and judged.
   expect(await merge($, w)).toEqual(RAN)
+})
+
+test('#4638: a merge naming a pull request GitHub does not give the guard is held, never let through with a line, the hold says what gh said and to send the same merge again, and the same merge is judged once GitHub answers', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  w.tctl.prs['34'] = 'HTTP 502: bad gateway'
+  const held = await merge($, w)
+  expect(held.deny).toBe(
+    `${GUARD_HOLDS} merge. It names pull request 34, and GitHub did not give the guard that pull request (HTTP 502: bad gateway), so the guard cannot judge the merge before it runs. ${SHOWN} is a job built under Dan's pick of the bigger version (offer o1) in the same repository. Send the same merge again: the guard reads the pull request again and judges it. Where the same reason comes back, tell Dan what GitHub said.`,
+  )
+  expect(w.drawn.at(-1)).toMatchObject({
+    reason: `This merge is held: GitHub did not give the guard pull request 34 (HTTP 502: bad gateway), while ${SHOWN} is built under your pick of the bigger version in the same repository.`,
+    safeWay: 'The session sends the same merge again.',
+  })
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: null, named: '34', offers: ['o1'], why: ['pull-unread'], error: 'HTTP 502: bad gateway' })
+  expect(of(w.events(), 'merge-hold-unread')).toEqual([])
+  expect(letThrough(w)).toEqual([])
+  // The step the hold names gets past it: once GitHub answers, the same merge is judged as any named one.
+  w.tctl.prs['34'] = pr()
+  expect((await merge($, w)).deny).toContain('No result is recorded for it.')
+  await result($, ONE_TEN)
+  expect(await merge($, w)).toEqual(RAN)
+  expect(of(w.events(), 'merge-passed').at(-1)).toMatchObject({ pr: 34, offers: ['o1'] })
+  // A number GitHub says is no pull request of the repository is an answer, and merges nothing there.
+  w.tctl.prs['99'] = 'GraphQL: Could not resolve to a PullRequest with the number of 99. (repository.pullRequest)'
+  expect(await merge($, w, 'gh pr merge 99 --squash')).toEqual(RAN)
+  expect(of(w.events(), 'merge-hold-unread').at(-1)).toMatchObject({ why: 'gh-failed', pr: '99' })
+  // Where all the guard keeps for the repository is a record it cannot read, the hold says that, and no line says a merge was let through.
+  const key = passKeyOf(w, SUBJECT)
+  w.store[key] = { ...(w.store[key] as Record<string, unknown>), v: 9 }
+  w.tctl.prs['34'] = 'HTTP 502: bad gateway'
+  w.logs.length = 0
+  expect((await merge($, w)).deny).toBe(
+    `${GUARD_HOLDS} merge. It names pull request 34, and GitHub did not give the guard that pull request (HTTP 502: bad gateway), so the guard cannot judge the merge before it runs. The guard keeps a record it cannot read in the same repository. Send the same merge again: the guard reads the pull request again and judges it. Where the same reason comes back, tell Dan what GitHub said.`,
+  )
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: null, named: '34', offers: [], why: ['pull-unread'] })
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toEqual([])
 })
 
 // ---- A record of a job in the merge that cannot be read (#4600) ----

@@ -1527,7 +1527,7 @@ const jobsAmong = (mine: readonly Standing[], subjects: ReadonlySet<string>): St
  * is there for a pick the branch was claimed under before the one it is built under now: the offer
  * that claimed it next, or null where the record does not say. `offer` is empty for a hold that is
  * for no job the guard could read: a pass or a record of claimed jobs that does not read. `pr` is
- * null for a merge the guard could not tell the pull request of: `said` and `card` are then whole
+ * null for a merge whose pull request the guard could not tell or could not read: `said` and `card` are then whole
  * sentences that name what could not be read and the step that gets it read. `note` is said once,
  * after every hold.
  */
@@ -1970,7 +1970,12 @@ async function pullJudged($: EngineInterface, callId: unknown, at: Repo, gh: Mer
 // is a job's, the merge runs; and where it is still not known, the merge is held, the hold naming
 // what could not be read and the step that gets it read.
 
-/** Which of the three kept the guard from placing a merge, as its events and holds name it. */
+/**
+ * Which of the three kept the guard from placing a merge, as its events and holds name it. A
+ * `merge-placed` event ends as judged, cleared or unplaced. The last is a held merge, and is not
+ * written as the review's own word for a hold line, a kind of line the review reports as written
+ * by no module.
+ */
 type Unplaced = 'unreadable-command' | 'pull-unfound' | 'unfollowed-folder'
 /** How a hold for a merge that may be of any pull request is worded: what could not be read, and the step that gets it read. */
 type UnreadWords = { lead: string; cardLead: string; what: string; way: string; safe: string }
@@ -2021,7 +2026,7 @@ async function anyHeld($: EngineInterface, at: Repo, passes: readonly Pass[], wh
   if (!jobs.length && !at.lost.length) return []
   const where = base(at.main)
   const held = async (offers: string[], found: string, card: string, logged: Record<string, unknown>): Promise<Hold[]> => {
-    await event($, 'merge-placed', { why, outcome: 'held', ...logged })
+    await event($, 'merge-placed', { why, outcome: 'unplaced', ...logged })
     await event($, 'merge-held', { pr: null, offers, why: [why], ...logged })
     return [{ offer: offers[0] ?? '', pr: null, shown: '', why, said: `${GUARD_SAID} ${words.lead}: ${words.what}. ${found} ${words.way}`, card: `${words.cardLead}, and ${card}.`, safe: words.safe }]
   }
@@ -2098,7 +2103,7 @@ async function unnamedHeld(
       ? `${shown} is a job built under Dan's pick of the bigger version (offer ${stake.offer})${branch === null || known.has(stake.subject) ? '' : ', which its pull request may close'}`
       : `The guard keeps a record it cannot read that may be for it (in its store as ${record?.key})`
   for (const r of records) heldFor.add(r.record.key)
-  await event($, 'merge-placed', { why: 'pull-unfound', outcome: 'held', error: why })
+  await event($, 'merge-placed', { why: 'pull-unfound', outcome: 'unplaced', error: why })
   await event($, 'merge-held', { pr: null, offers: once(stakes.map(j => j.offer)), ...(records.length ? { records: records.map(r => r.record.key) } : {}), why: ['pull-unfound'] })
   return [
     {
@@ -2179,7 +2184,7 @@ async function unfollowedHeld($: EngineInterface, callId: unknown, gh: MergeComm
       safe: SAFE_FOLDER,
     })
   }
-  await event($, 'merge-placed', { why: 'unfollowed-folder', outcome: unread ? 'held' : read !== undefined ? 'judged' : 'cleared', ...(read !== undefined ? { pr: read } : {}) })
+  await event($, 'merge-placed', { why: 'unfollowed-folder', outcome: unread ? 'unplaced' : read !== undefined ? 'judged' : 'cleared', ...(read !== undefined ? { pr: read } : {}) })
   return holds
 }
 
@@ -2214,12 +2219,39 @@ async function mergeHeld($: EngineInterface, callId: unknown, gh: MergeCommand, 
   const read = await pullRead($, root, main, gh, await left())
   if ('pull' in read) return pullJudged($, callId, at, gh, read.pull, kept.passes, after, heldFor)
   if (named === undefined) return unnamedHeld($, callId, at, on, gh, read.unread, kept.passes, after, heldFor, left, sizedAfter)
-  // A pull request the command names and gh did not read is the guard's own failure, which passes
-  // the merge and says so.
-  await event($, 'merge-hold-unread', { why: 'gh-failed', pr, error: read.unread })
-  await fault($, `read pull request ${pr} before its merge`, 'the merge was not held for a result or a deleted file', new Error(read.unread))
-  sizedAfter()
-  return []
+  // gh saying the word it names is no pull request of this repository is an answer: the merge is of
+  // nothing here, so it runs, and the line says none was read.
+  if (NOT_THERE.test(read.unread)) {
+    await event($, 'merge-hold-unread', { why: 'gh-failed', pr, error: read.unread })
+    await fault($, `read pull request ${pr} before its merge`, 'the merge was not held for a result or a deleted file', new Error(read.unread))
+    sizedAfter()
+    return []
+  }
+  return namedUnread($, at, named, read.unread, heldFor)
+}
+
+// A merge whose pull request the command names and gh did not read for any other reason (an HTTP
+// error, the lookup's time running out). Whether it is the work of a job under a bigger pick is
+// then not known, so it is held, and the same merge sent again is read and judged.
+async function namedUnread($: EngineInterface, at: Repo, named: string, error: string, heldFor: Set<string>): Promise<Hold[]> {
+  const jobs = bigger(at.mine)
+  const job = jobs[0]
+  const offers = once(jobs.map(j => j.offer))
+  const shown = job !== undefined ? shownIn(job.subject, at.main) : ''
+  const pull = `pull request ${clip(named, 80)}`
+  for (const record of at.lost) heldFor.add(record.key)
+  await event($, 'merge-held', { pr: null, named, offers, why: ['pull-unread'], error })
+  return [
+    {
+      offer: offers[0] ?? '',
+      pr: null,
+      shown,
+      why: 'pull-unread',
+      said: `${GUARD_SAID} is holding this merge. It names ${pull}, and GitHub did not give the guard that pull request (${error}), so the guard cannot judge the merge before it runs. ${job !== undefined ? `${shown} is a job built under Dan's pick of the bigger version (offer ${job.offer})` : 'The guard keeps a record it cannot read'} in the same repository. Send the same merge again: the guard reads the pull request again and judges it. Where the same reason comes back, tell Dan what GitHub said.`,
+      card: `This merge is held: GitHub did not give the guard ${pull} (${error}), while ${job !== undefined ? `${shown} is built under your pick of the bigger version` : 'the guard keeps a record it cannot read'} in the same repository.`,
+      safe: 'The session sends the same merge again.',
+    },
+  ]
 }
 
 const CARD_GUARD = 'Bigger is better guard'
@@ -2227,7 +2259,7 @@ const CARD_GUARD = 'Bigger is better guard'
 // What the session is told for a held merge: each job once, with every reason it is held for.
 const heldSaid = (holds: readonly Hold[]): string => {
   const blocks: string[] = []
-  // A merge the guard could not place is sent again in other words, so its hold says its own step.
+  // A hold with no pull request read is not cleared by the step the others share, so it says its own.
   const unplaced = holds.flatMap(h => (h.pr === null ? [h.said] : []))
   for (const h of holds) {
     if (h.pr === null) continue
