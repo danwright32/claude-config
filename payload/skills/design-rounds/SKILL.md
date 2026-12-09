@@ -130,7 +130,7 @@ The spec names the round, the builder, the options, and the product's captured `
 (below, "No stand ins"), with the round's `fixture` when it has one. Run the script with no
 arguments for the exact shape, and see `example/` for a working one. A spec naming no
 captured chrome is refused, writing nothing, unless it asks for the shared terminal screen or
-names one of the four kinds of screen with no product page around it (below, "No stand ins").
+names a kind of screen with no product page around it, one `NO_PAGE_KINDS` lists (below, "No stand ins").
 Each option is then the captured page with the round drawn into its slot, in an iframe of
 its own at the width it was captured at, every option kept in the stage so switching never
 reloads one, and a key pressed inside an option still switches.
@@ -504,8 +504,8 @@ design's `"chromes"`, with the same refusals, and a round with one `"chrome"` wr
 it always did.
 
 **A screen with no product page around it names its kind instead** (Dan, 2026-10-20, on #1393:
-"allow named kinds"). Four kinds, and only these: an email, a document (a PDF, an invoice export),
-a new product whose page does not exist yet, and a message code posts to Slack, which also ships its
+"allow named kinds"). The kinds are the ones `NO_PAGE_KINDS` in `design_file.py` lists, each with the line the
+switcher shows for it, and no others. A message code posts to Slack is the one that also ships its
 own drawing (above, "Rounds about a Slack message"). The round names the kind in `"screen"`, where the
 terminal is named, and the width it is drawn at:
 
@@ -609,7 +609,7 @@ instead of his own (claude-config#2191), and `headless-dom.sh` refuses it outrig
 `design-frames` block carries `"kind": "terminal"`. The score scores its decisions like any others,
 and measures its pictures only from the terminal adapter's capture (below, claude-config#1414); from
 any other capture it says the picture half is unmeasured, so it is no score. It refuses, writing nothing, a chrome
-that was not captured, a kind that is not one of the four or the terminal, or one named beside a chrome, a Slack design whose sender cannot be read, a frame with no width or variant, a terminal design with no Chrome to measure it in or whose measurement fails, a terminal frame whose window draws at another width, that draws no `Terminal.screen` window, or whose builder or its `screenShown` throws, a checked decision with no check sentence or no frame, a
+that was not captured, a kind that is not in `NO_PAGE_KINDS` or the terminal, or one named beside a chrome, a Slack design whose sender cannot be read, a frame with no width or variant, a terminal design with no Chrome to measure it in or whose measurement fails, a terminal frame whose window draws at another width, that draws no `Terminal.screen` window, or whose builder or its `screenShown` throws, a checked decision with no check sentence or no frame, a
 decision on a frame the design does not hold, a decision with no owner, an intro that is not text, a
 requirements list that is empty or out of shape, a decision naming a requirement the list does not
 hold, an exception without Dan's words, a date and where he said them, and, for a design frozen from a

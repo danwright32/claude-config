@@ -98,7 +98,7 @@ The spec, with paths resolved against the spec's own folder:
     }
 
 It writes NOTHING when it refuses, and refuses: a chrome that is not a captured one (no stand ins), a
-"screen" that is not one of the four kinds or the terminal, or one named beside a captured chrome, a
+"screen" that is not in NO_PAGE_KINDS or the terminal, or one named beside a captured chrome, a
 Slack design naming no project or whose sender cannot be read (slack_app.py),
 "chromes" beside "chrome" or a "screen", a "chromes" that is empty, a chrome in it with no name, two
 sharing a name, or one no frame is drawn in, a frame naming a chrome the design does not hold, naming
