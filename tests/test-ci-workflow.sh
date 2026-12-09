@@ -529,6 +529,102 @@ part_run "$FX/twice.tsv" 2 2
   || check "#2463 a suite dealt to two parts makes the part refuse, naming it, and run nothing" "rc=$part_rc, dup '$dup': $(tail -2 <<< "$part_out" | tr '\n' ' ')"
 
 # ---------------------------------------------------------------------------
+# #4355: the number of parts is worked out on each run from what the suites measured.
+# ---------------------------------------------------------------------------
+# A fixed number of parts lets each part grow with the suites (L315), so HOOK_TESTS_DEAL=auto deals
+# into as many parts as keep each under a target of measured seconds (HOOK_TESTS_DEAL_PART_SECONDS),
+# never more than a cap (HOOK_TESTS_DEAL_MAX_PARTS). The line it prints says every part is within
+# the target, or names each limit that held: a suite that alone takes longer than the target, which
+# no number of parts can bring under it, and the cap.
+auto_deal(){ # auto_deal <store> <target> <cap> [tree] -> the deal in auto_out, what it said in auto_said, exit in auto_rc
+  auto_out="$(HOOK_TESTS_ROOT="${4:-$FX}" HOOK_TESTS_TIMINGS="$1" HOOK_TESTS_DEAL=auto HOOK_TESTS_DEAL_PART_SECONDS="$2" \
+    HOOK_TESTS_DEAL_MAX_PARTS="$3" bash "$RUNNER" 2> "$TMPROOT/auto.said")"; auto_rc=$?
+  auto_said="$(cat "$TMPROOT/auto.said")"
+}
+# The parts used, the largest part's measured seconds, and how many lines and distinct suites, from
+# the deal itself, so no figure here is taken from the line the runner prints about it.
+auto_shape(){ # auto_shape -> "parts=<1 2 ..> max=<s> lines=<n> suites=<n>"
+  printf '%s\n' "$auto_out" | awk -F'\t' 'NF >= 4 { load[$1] += $3; lines++; if (!($2 in s)) { s[$2] = 1; u++ } }
+    END { m = 0; p = ""; for (i = 1; i in load; i++) { p = p (p == "" ? "" : " ") i; if (load[i] > m) m = load[i] }
+      for (k in load) n++; if (n != i - 1) p = p " and parts out of order"
+      printf "parts=%s max=%d lines=%d suites=%d", p, m, lines, u }'
+}
+# The fixture's costs, set above and not measured: a=100 b=60 c=50 d=10, 220 in all. Under a target
+# of 120 two parts carry 110 each.
+auto_deal "$FX/store" 120 8
+[ "$auto_rc" -eq 0 ] && [ "$(auto_shape)" = "parts=1 2 max=110 lines=4 suites=4" ] && grep -q 'within the 120s target' <<< "$auto_said" \
+  && check "#4355 the parts are as many as keep each within the target of measured seconds, and every suite is in one" ok \
+  || check "#4355 the parts are as many as keep each within the target of measured seconds, and every suite is in one" "rc=$auto_rc, $(auto_shape): $auto_said"
+# Four suites of 6 under a target of 9: the total says three parts, which deal 12, 6, 6, so the deal
+# takes a fourth rather than hand one part more than the target.
+mkdir -p "$FX/even"
+for s in a b c d; do printf '6\n' > "$FX/even/t%2Ftest-$s.sh"; done
+auto_deal "$FX/even" 9 8
+[ "$auto_rc" -eq 0 ] && [ "$(auto_shape)" = "parts=1 2 3 4 max=6 lines=4 suites=4" ] \
+  && check "#4355 a deal whose largest part is over the target takes one more part, until none is" ok \
+  || check "#4355 a deal whose largest part is over the target takes one more part, until none is" "rc=$auto_rc, $(auto_shape): $auto_said"
+# Under 70 the total asks for four parts, the cap allows two: two parts of 110, and the line says so.
+auto_deal "$FX/store" 70 2
+[ "$auto_rc" -eq 0 ] && [ "$(auto_shape)" = "parts=1 2 max=110 lines=4 suites=4" ] && grep -q 'AT THE CAP of 2 parts' <<< "$auto_said" \
+  && check "#4355 a deal never uses more parts than the cap, and says when the cap held it over the target" ok \
+  || check "#4355 a deal never uses more parts than the cap, and says when the cap held it over the target" "rc=$auto_rc, $(auto_shape): $auto_said"
+# Under 70 with room for eight: a's 100, set in the fixture, is a part of its own, and over the target however
+# many parts there are, so the deal stops at four and names it as the floor.
+auto_deal "$FX/store" 70 8
+[ "$auto_rc" -eq 0 ] && [ "$(auto_shape)" = "parts=1 2 3 4 max=100 lines=4 suites=4" ] && grep -q 't/test-a.sh alone takes 100s' <<< "$auto_said" \
+  && check "#4355 a suite that alone takes longer than the target is named as the floor, and gets no extra parts" ok \
+  || check "#4355 a suite that alone takes longer than the target is named as the floor, and gets no extra parts" "rc=$auto_rc, $(auto_shape): $auto_said"
+# A floor must not stop the deal while another part is still over the target. The fixture's costs,
+# set here and not measured: one suite of 2000 and ten of 400, under a target of 745. The total asks
+# for nine parts, which leaves the 2000 alone and two parts of 800; the deal goes on to eleven, every
+# 400 alone, and names only the floor. With a cap of ten one part of 800 is left, and the line says
+# both: the floor, and the cap holding a part of several suites over the target.
+FB="$TMPROOT/floor-tree"
+mkdir -p "$FB/t" "$FB/store"
+printf '#!/usr/bin/env bash\necho "SUITE-RESULT passed=1 failed=0"\n' > "$FB/t/test-big.sh"; printf '2000\n' > "$FB/store/t%2Ftest-big.sh"
+for s in 01 02 03 04 05 06 07 08 09 10; do
+  printf '#!/usr/bin/env bash\necho "SUITE-RESULT passed=1 failed=0"\n' > "$FB/t/test-s$s.sh"; printf '400\n' > "$FB/store/t%2Ftest-s$s.sh"
+done
+git -C "$FB" init -q && git -C "$FB" add t
+auto_deal "$FB/store" 745 16 "$FB"
+{ [ "$auto_rc" -eq 0 ] && [ "$(auto_shape)" = "parts=1 2 3 4 5 6 7 8 9 10 11 max=2000 lines=11 suites=11" ] \
+    && grep -q 't/test-big.sh alone takes 2000s' <<< "$auto_said" && ! grep -q 'AT THE CAP' <<< "$auto_said"; } \
+  && check "#4355 a suite alone over the target does not stop the deal while a part of several suites is still over it" ok \
+  || check "#4355 a suite alone over the target does not stop the deal while a part of several suites is still over it" "rc=$auto_rc, $(auto_shape): $auto_said"
+auto_deal "$FB/store" 745 10 "$FB"
+{ [ "$auto_rc" -eq 0 ] && [ "$(auto_shape)" = "parts=1 2 3 4 5 6 7 8 9 10 max=2000 lines=11 suites=11" ] \
+    && grep -q 't/test-big.sh alone takes 2000s' <<< "$auto_said" && grep -q 'AT THE CAP of 10 parts' <<< "$auto_said" && grep -q '800s' <<< "$auto_said"; } \
+  && check "#4355 at the cap with a floor too, the line names both the floor and the part of several suites still over the target" ok \
+  || check "#4355 at the cap with a floor too, the line names both the floor and the part of several suites still over the target" "rc=$auto_rc, $(auto_shape): $auto_said"
+
+# Nothing measured: each suite costs the one second stand in, so one part holds all four.
+auto_deal "" 120 8
+[ "$auto_rc" -eq 0 ] && [ "$(auto_shape)" = "parts=1 max=4 lines=4 suites=4" ] \
+  && check "#4355 a deal with nothing measured is one part holding every suite" ok \
+  || check "#4355 a deal with nothing measured is one part holding every suite" "rc=$auto_rc, $(auto_shape): $auto_said"
+# A target or a cap that is missing, zero or not a whole number deals nothing and says which.
+bad=""
+for args in "|8" "0|8" "12s|8" "120|" "120|0" "120|two"; do
+  auto_deal "$FX/store" "${args%%|*}" "${args#*|}"
+  { [ "$auto_rc" -ne 0 ] && [ -z "$auto_out" ] && grep -q 'HOOK_TESTS_DEAL_' <<< "$auto_said"; } || bad="$bad [$args: rc=$auto_rc]"
+done
+[ -z "$bad" ] \
+  && check "#4355 a missing, zero or broken target or cap is refused by name, and nothing is dealt" ok \
+  || check "#4355 a missing, zero or broken target or cap is refused by name, and nothing is dealt" "dealt anyway:$bad"
+# An auto deal is run like any other: each part it made runs exactly its own suites.
+auto_deal "$FX/store" 120 8
+printf '%s\n' "$auto_out" > "$FX/auto.tsv"
+ran_all=""
+for p in 1 2; do
+  part_run "$FX/auto.tsv" "$p" 2
+  [ "$part_rc" -eq 0 ] || ran_all="$ran_all part $p rc=$part_rc;"
+  ran_all="$ran_all$(grep -oE 'ok +test-[a-d]\.sh' <<< "$part_out" | awk '{ print $2 }' | tr '\n' ' ')"
+done
+[ "$(tr ' ' '\n' <<< "$ran_all" | grep . | sort | tr '\n' ' ')" = "test-a.sh test-b.sh test-c.sh test-d.sh " ] \
+  && check "#4355 the parts of an auto deal between them run every suite once" ok \
+  || check "#4355 the parts of an auto deal between them run every suite once" "ran: $ran_all"
+
+# ---------------------------------------------------------------------------
 # #3575: a part fails when a suite it ran cost more than half the wall limit every suite is stopped at.
 # ---------------------------------------------------------------------------
 # Two suites each took most of the 1,200 second limit on 2026-11-24 and were stopped there on a slow
@@ -734,6 +830,38 @@ grep -qE 'HOOK_TESTS_DEAL:' <<< "$deal_job" \
   && check "#2463 the deal job deals with the runner itself" ok \
   || check "#2463 the deal job deals with the runner itself" "no HOOK_TESTS_DEAL in it"
 
+# #4355: the deal job deals by measured cost into as many parts as the target asks, up to the cap,
+# and the number of part jobs is read from the deal it made, never from a second setting.
+deal_setting(){ # deal_setting <name> -> its value in the deal job, comments stripped
+  awk -v k="$1" '{ l = $0; sub(/^[[:space:]]+/, "", l) } index(l, k ":") == 1 { v = substr(l, length(k) + 2); gsub(/[[:space:]]/, "", v); print v; exit }' <<< "$deal_job"
+}
+wf_target="$(deal_setting HOOK_TESTS_DEAL_PART_SECONDS)"; wf_cap="$(deal_setting HOOK_TESTS_DEAL_MAX_PARTS)"
+# Each read through the helper into a temporary, so a value that fails is still the one quoted.
+wf_target_n="$(whole_above_zero "$wf_target")" || wf_target_n=""
+wf_cap_n="$(whole_above_zero "$wf_cap")" || wf_cap_n=""
+{ [ "$(deal_setting HOOK_TESTS_DEAL)" = auto ] && [ -n "$wf_target_n" ] && [ -n "$wf_cap_n" ]; } \
+  && check "#4355 the deal job deals into parts worked out from the target ($wf_target s) up to the cap ($wf_cap)" ok \
+  || check "#4355 the deal job deals into parts worked out from the target up to the cap" "HOOK_TESTS_DEAL '$(deal_setting HOOK_TESTS_DEAL)', target '$wf_target', cap '$wf_cap'"
+# The cap is held under the one page of 100 the helpers read a run's jobs and artifacts in: a green
+# run uploads up to three artifacts per part (part-unmeasured, part-timings, part-cold-cost) and its
+# green-tree record, and merge-when-ready.sh looks for that record, and ci-cold-cost-streak.sh counts
+# part-unmeasured records against part jobs, in that one page. Each page size is read from the file.
+# The reads are the helper's of the run a reuse stood on ($from, in ut_follow_reuse) and the walk's of
+# each run that proved a tree ($run_id); a read of none is a page of 0, which fails.
+pages=""
+for fv in "$DIR/../payload/hooks/lib/merge-when-ready.sh|from" "$DIR/../tools/ci-cold-cost-streak.sh|run_id"; do
+  for what in jobs artifacts; do
+    pp="$(grep -oE "actions/runs/\\\$${fv#*|}/$what\\?per_page=[0-9]+" "${fv%|*}" | grep -oE '[0-9]+$' | sort -n)"
+    pp="${pp%%$'\n'*}"
+    pages="$pages ${pp:-0}"
+  done
+done
+least_page="$(tr ' ' '\n' <<< "$pages" | grep . | sort -n)"
+least_page="${least_page%%$'\n'*}"
+{ [ -n "$wf_cap_n" ] && [ "${least_page:-0}" -gt 0 ] && [ $(( wf_cap_n * 3 + 1 )) -le "$least_page" ]; } \
+  && check "#4355 the cap's jobs and artifacts fit the one page the merge helper and the cold cost walk read ($wf_cap parts, page $least_page)" ok \
+  || check "#4355 the cap's jobs and artifacts fit the one page the merge helper and the cold cost walk read" "cap '$wf_cap', pages read:$pages"
+
 # ---------------------------------------------------------------------------
 # #2690: a pull request run whose exact tree already passed reuses that run instead of running again,
 # and #2717: a push to main may stand on a pull request run of its exact tree (the deal passes the ref).
@@ -867,6 +995,35 @@ else
     || check "#2690 a reuse helper that fails is a full run, whatever it printed" "output: $(tr '\n' ' ' <<< "$ro")"
 fi
 
+# The deal step, RUN with a runner that deals three parts: the matrix is the deal's own parts, the
+# summary page carries what the deal said, a deal past the cap is refused, and a run whose tree
+# already passed starts one part job, which says so.
+dbody="$(deal_step_body "$REAL" "Deal the suites into parts by what they measured")"
+if [ -z "$dbody" ]; then
+  check "#4355 the deal step was found to run" "no run body under 'Deal the suites into parts by what they measured'"
+else
+  DS="$TMPROOT/deal-step"; mkdir -p "$DS/payload/hooks" "$DS/tmp"
+  deal_step(){ # deal_step <parts the stub deals> <reused run, or empty> -> output in dso, summary in dss, exit in dsrc
+    printf '#!/usr/bin/env bash\nfor i in $(seq 1 %s); do printf "%%s\\tt/test-%%s.sh\\t5\\tmeasured\\n" "$i" "$i"; done\necho "run-all-tests: dealt %s suite(s) into %s part(s), as a stand in" >&2\n' "$1" "$1" "$1" > "$DS/payload/hooks/run-all-tests.sh"
+    : > "$DS/out"; : > "$DS/summary"
+    (cd "$DS" && GITHUB_OUTPUT="$DS/out" GITHUB_STEP_SUMMARY="$DS/summary" RUNNER_TEMP="$DS/tmp" HOOK_TESTS_DEAL=auto \
+      HOOK_TESTS_DEAL_PART_SECONDS=100 HOOK_TESTS_DEAL_MAX_PARTS=4 REUSED_RUN="$2" bash -e -o pipefail -c "$dbody" > "$DS/log" 2>&1); dsrc=$?
+    dso="$(cat "$DS/out")"; dss="$(cat "$DS/summary")"
+  }
+  deal_step 3 ""
+  { [ "$dsrc" -eq 0 ] && grep -qx 'count=3' <<< "$dso" && grep -qx 'parts=\[1,2,3\]' <<< "$dso" && grep -q 'dealt 3 suite(s) into 3 part(s)' <<< "$dss"; } \
+    && check "#4355 the deal step starts one part job per part the deal made, and puts what it said on the summary page" ok \
+    || check "#4355 the deal step starts one part job per part the deal made, and puts what it said on the summary page" "rc=$dsrc, output: $(tr '\n' ' ' <<< "$dso" | cut -c1-200), summary: $dss"
+  deal_step 5 ""
+  { [ "$dsrc" -ne 0 ] && ! grep -q '^parts=' <<< "$dso"; } \
+    && check "#4355 a deal into more parts than the cap starts no part job" ok \
+    || check "#4355 a deal into more parts than the cap starts no part job" "rc=$dsrc, output: $(tr '\n' ' ' <<< "$dso" | cut -c1-200)"
+  deal_step 3 41
+  { [ "$dsrc" -eq 0 ] && grep -qx 'count=1' <<< "$dso" && grep -qx 'parts=\[1\]' <<< "$dso" && grep -q 'run 41' "$DS/log"; } \
+    && check "#4355 a run whose tree already passed starts one part job, and says which run it stands on" ok \
+    || check "#4355 a run whose tree already passed starts one part job, and says which run it stands on" "rc=$dsrc, output: $(tr '\n' ' ' <<< "$dso" | cut -c1-200)"
+fi
+
 # A FULL green run records the tree it proved, last in the fan in so only a run whose every step
 # passed can upload it, and never from a run that itself reused (no chains of reuse).
 suite_steps="$(steps_of "$REAL" suite)"
@@ -905,6 +1062,25 @@ step_run_body(){ # step_run_body <workflow> <job> <step name> -> its run: body, 
     s && inrun { match($0, /^[[:space:]]*/); if ($0 !~ /^[[:space:]]*$/ && RLENGTH <= ind) { s = 0; inrun = 0; next } print substr($0, ind + 3) }
   ' <<< "$job"
 }
+# #4355: how long each job of a full run waited for a runner is said on the run's summary page, by
+# tools/ci-queue-wait.sh (tested in tools/test-ci-queue-wait.sh), from this attempt's jobs. It reads
+# the Actions API, so the fan in alone is granted actions: read, and it reports only: it continues on
+# an error, so GitHub's queue can never turn a run red.
+qw="$(step_lines "$REAL" suite "How long each job waited for a runner")"
+qbody="$(step_run_body "$REAL" suite "How long each job waited for a runner")"
+fanin_perms="$(wf_job_block "$REAL" suite | awk '/^    permissions:/ { s = 1; next } s && /^    [a-z-]+:/ { s = 0 } s')"
+miss=""
+grep -qE "if:.*$REUSED == ''" <<< "$qw" || miss="$miss it runs on a reuse too;"
+grep -qE 'continue-on-error:[[:space:]]*true' <<< "$qw" || miss="$miss it can fail the run;"
+grep -qE 'GH_TOKEN:[[:space:]]*\$\{\{ github\.token \}\}' <<< "$qw" || miss="$miss no token;"
+grep -qE 'actions/runs/\$RUN_ID/attempts/\$RUN_ATTEMPT/jobs\?per_page=100' <<< "$qbody" || miss="$miss it does not read this attempt's jobs;"
+grep -qE 'bash tools/ci-queue-wait\.sh' <<< "$qbody" || miss="$miss it does not run the tool;"
+grep -qE 'GITHUB_STEP_SUMMARY' <<< "$qbody" || miss="$miss nothing reaches the summary page;"
+grep -qE 'actions:[[:space:]]*read' <<< "$fanin_perms" || miss="$miss the fan in may not read the Actions API;"
+[ -z "$miss" ] \
+  && check "#4355 the fan in says on the summary page how long each job of a full run waited for a runner, and can never fail for it" ok \
+  || check "#4355 the fan in says on the summary page how long each job of a full run waited for a runner, and can never fail for it" "${miss# }"
+
 UPLOAD_STEP="Hand what this part did not test to the suite job"
 FETCH_STEP="Fetch what each part did not test"
 RESTORE_STEP="Restore what main's last run did not test"
@@ -992,6 +1168,38 @@ r="$(cold_kept "$REAL")"
 [ "$r" = ok ] \
   && check "#3863 the part that ran the drafts gate's suite keeps its cold reading and hands it on, and a part with none hands on nothing" ok \
   || check "#3863 the part that ran the drafts gate's suite keeps its cold reading and hands it on, and a part with none hands on nothing" "$r"
+
+# THE PARTS JOB CHECKS OUT THE WHOLE HISTORY (#4054). The drafts gate's four cold cost cases are
+# held to a share over the gate of one pinned commit, unpacked from the checkout, and the list of
+# what a change touches is made against the commit it left main at. A shallow checkout holds
+# neither commit: the cases then fall back to their limits in units, which read up to 30 percent
+# apart by the runner's processor, and say so only in an unmeasured line under a passing suite.
+whole_history(){ # whole_history <workflow> -> ok, or why not
+  wf_job_block "$1" parts | awk '
+    function close_step() { if (co && !deep) bad = 1; co = 0; deep = 0 }
+    /^[[:space:]]*- / { close_step() }
+    /uses:[[:space:]]*actions\/checkout@/ { co = 1; seen = 1 }
+    co && /^[[:space:]]*fetch-depth:[[:space:]]*0[[:space:]]*$/ { deep = 1 }
+    END {
+      close_step()
+      if (!seen) print "the parts job has no actions/checkout step to read the depth of"
+      else if (bad) print "a checkout step of the parts job is not fetch-depth: 0, so the suites run without the pinned reference commit and without the commit a change left main at"
+      else print "ok"
+    }'
+}
+r="$(whole_history "$REAL")"
+check "#4054 the parts job checks out the whole history, which the drafts gate's cost cases take their reference gate and their list of changes from" "$r"
+grep -v '^[[:space:]]*fetch-depth:' "$REAL" > "$TMPROOT/shallow.yml"
+case "$(whole_history "$TMPROOT/shallow.yml")" in
+  *"is not fetch-depth: 0"*) check "#4054 a parts job whose checkout names no depth is refused" ok ;;
+  *) check "#4054 a parts job whose checkout names no depth is refused" "it answered: $(whole_history "$TMPROOT/shallow.yml")" ;;
+esac
+sed 's/^\([[:space:]]*fetch-depth:\)[[:space:]]*0[[:space:]]*$/\1 50/' "$REAL" > "$TMPROOT/depth-50.yml"
+case "$(grep -c 'fetch-depth: 50' "$TMPROOT/depth-50.yml")/$(whole_history "$TMPROOT/depth-50.yml")" in
+  0/*) check "#4054 a parts job whose checkout takes 50 commits is refused" "the real workflow has no fetch-depth: 0 line to turn into 50" ;;
+  */*"is not fetch-depth: 0"*) check "#4054 a parts job whose checkout takes 50 commits is refused" ok ;;
+  *) check "#4054 a parts job whose checkout takes 50 commits is refused" "it answered: $(whole_history "$TMPROOT/depth-50.yml")" ;;
+esac
 
 # THE SECOND CHECK, UNANSWERED TOO LONG (#3863). An unmeasured second answer leaves main green, so
 # the deal job counts the pushes to main in a row that had one, in a file the cache carries from
@@ -1380,6 +1588,110 @@ grep -qF 'bash tests/test-account-limits-app-scan.sh' <<< "$app_job" \
 grep -qE '^[[:space:]]+DEVELOPER_DIR:[[:space:]]*/Applications/Xcode_[0-9][0-9.]*\.app/Contents/Developer[[:space:]]*$' <<< "$app_job" \
   && check "#3981 the job names its Xcode by version, never the image's default" ok \
   || check "#3981 the job names its Xcode by version, never the image's default" "no DEVELOPER_DIR naming /Applications/Xcode_<version>.app in the app job"
+
+# ---------------------------------------------------------------------------
+# #4173: a pull request whose commits credit Claude as an author is red, wherever they were made.
+# ---------------------------------------------------------------------------
+# One step of the deal job, the one job that runs in full on every pull request run: the parts and
+# the fan in skip their work when the tree already passed, and a tree says nothing about what its
+# commits' messages hold. So the step's only condition is the event, and it can fail the job.
+CREDIT_STEP="No commit of this pull request credits Claude as an author"
+credit_wiring(){ # credit_wiring <workflow> -> ok, or each thing wrong
+  local out="" s
+  s="$(step_lines "$1" deal "$CREDIT_STEP")"
+  [ -n "$s" ] || { echo "no deal step named '$CREDIT_STEP';"; return; }
+  { [ "$(grep -cE '^[[:space:]]*if:' <<< "$s")" -eq 1 ] && grep -qE "^[[:space:]]*if:[[:space:]]*github\.event_name == 'pull_request'[[:space:]]*$" <<< "$s"; } \
+    || out="$out the step's condition is not the pull request event alone, so some pull request run would go unread;"
+  grep -qE '^[[:space:]]*continue-on-error:' <<< "$s" && out="$out the step can fail without failing its job;"
+  grep -qE '^[[:space:]]*bash tools/ci-commit-credit\.sh ' <<< "$s" || out="$out the step does not run tools/ci-commit-credit.sh;"
+  [ -z "$out" ] && echo ok || echo "${out# }"
+}
+r="$(credit_wiring "$REAL")"
+[ "$r" = ok ] \
+  && check "#4173 the deal job reads every pull request run's commits for credit to Claude, a run standing on an earlier green tree included" ok \
+  || check "#4173 the deal job reads every pull request run's commits for credit to Claude, a run standing on an earlier green tree included" "$r"
+# The controls: the step gone, the step skipped on a reuse, and the step unable to fail its job.
+awk -v drop="$CREDIT_STEP" '/^      - / { s = 0 } /^      - name:/ { l = $0; sub(/^      - name:[[:space:]]*/, "", l); s = (l == drop) } !s' "$REAL" > "$TMPROOT/no-credit-step.yml"
+r="$(credit_wiring "$TMPROOT/no-credit-step.yml")"
+case "$r" in
+  "no deal step named"*) check "#4173 a workflow without the credit step is refused, naming it" ok ;;
+  *) check "#4173 a workflow without the credit step is refused, naming it" "got: $r" ;;
+esac
+awk -v at="$CREDIT_STEP" '
+  /^      - name:/ { l = $0; sub(/^      - name:[[:space:]]*/, "", l); s = (l == at) }
+  s && /^        if:/ { sub(/[[:space:]]*$/, ""); $0 = $0 " && steps.reuse.outputs.reused-run == \047\047" }
+  { print }' "$REAL" > "$TMPROOT/credit-skipped-on-reuse.yml"
+r="$(credit_wiring "$TMPROOT/credit-skipped-on-reuse.yml")"
+case "$r" in
+  *"not the pull request event alone"*) check "#4173 a credit step skipped on a reused tree is refused" ok ;;
+  *) check "#4173 a credit step skipped on a reused tree is refused" "got: $r" ;;
+esac
+awk -v at="$CREDIT_STEP" '
+  { print }
+  /^      - name:/ { l = $0; sub(/^      - name:[[:space:]]*/, "", l); if (l == at) print "        continue-on-error: true" }' "$REAL" > "$TMPROOT/credit-cannot-fail.yml"
+r="$(credit_wiring "$TMPROOT/credit-cannot-fail.yml")"
+case "$r" in
+  *"can fail without failing its job"*) check "#4173 a credit step that cannot fail its job is refused" ok ;;
+  *) check "#4173 a credit step that cannot fail its job is refused" "got: $r" ;;
+esac
+
+# The step's own script, as a pull request run runs it: in a checkout one commit deep of GitHub's
+# merge of the pull request into its base, fetched from a repository standing for GitHub, with the
+# real tool. The base holds an old credited commit, which is main's and never the pull request's.
+credit_body="$(step_run_body "$REAL" deal "$CREDIT_STEP")"
+CREDIT_TOOL="$DIR/../tools/ci-commit-credit.sh"
+CW="Clau""de"; CT="Co-authored""-by"
+cr_git(){ GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=Dan GIT_AUTHOR_EMAIL=dan@example.invalid GIT_COMMITTER_NAME=Dan GIT_COMMITTER_EMAIL=dan@example.invalid git "$@"; }
+CO="$TMPROOT/credit-origin"; mkdir -p "$CO"
+cr_git -C "$CO" init -q -b main
+cr_git -C "$CO" config uploadpack.allowFilter true
+cr_git -C "$CO" config uploadpack.allowAnySHA1InWant true
+cr_git -C "$CO" commit -q --allow-empty -m "Start"
+cr_git -C "$CO" commit -q --allow-empty -m "Old, on main before the rule"$'\n\n'"$CT: $CW <old@example.invalid>"
+credit_old="$(cr_git -C "$CO" rev-parse HEAD)"
+cr_git -C "$CO" branch clean; cr_git -C "$CO" branch credited; cr_git -C "$CO" branch lone
+cr_git -C "$CO" commit -q --allow-empty -m "Main moves on"
+# credit_pull <branch> <number> <message of its second commit>: two commits on the branch, then the
+# merge GitHub would make of it into main, under the ref GitHub keeps it at.
+credit_pull(){
+  cr_git -C "$CO" checkout -q "$1"
+  cr_git -C "$CO" commit -q --allow-empty -m "First of $1"$'\n\n'"$CW-Session: https://example.invalid/code/session_1"
+  cr_git -C "$CO" commit -q --allow-empty -m "$3"
+  cr_git -C "$CO" checkout -q --detach main
+  cr_git -C "$CO" merge -q --no-ff -m "Merge $1 into main" "$1"
+  cr_git -C "$CO" update-ref "refs/pull/$2/merge" HEAD
+}
+credit_pull clean 1 "Second of clean"
+credit_pull credited 2 "Second of credited"$'\n\n'"$CT: $CW <new@example.invalid>"
+credit_new="$(cr_git -C "$CO" rev-parse credited)"
+# credit_run <name> <ref to check out, one commit deep>: sets credit_out and credit_rc.
+credit_run(){
+  local c="$TMPROOT/credit-$1"
+  mkdir -p "$c/tools" && cp "$CREDIT_TOOL" "$c/tools/" 2>/dev/null
+  cr_git -C "$c" init -q
+  cr_git -C "$c" remote add origin "file://$CO"
+  cr_git -C "$c" fetch -q --no-tags --depth=1 origin "$2" && cr_git -C "$c" checkout -q --detach FETCH_HEAD
+  credit_out="$(cd "$c" && GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GITHUB_ACTIONS="" bash -e -c "$credit_body" 2>&1)"; credit_rc=$?
+}
+if [ -z "$credit_body" ]; then
+  check "#4173 the credit step was found to run" "no run body under '$CREDIT_STEP'"
+else
+  credit_run clean refs/pull/1/merge
+  [ "$credit_rc" -eq 0 ] && grep -q '2 commit(s)' <<< "$credit_out" \
+    && check "#4173 from a checkout one commit deep the step reads the pull request's two commits, and a session line passes" ok \
+    || check "#4173 from a checkout one commit deep the step reads the pull request's two commits, and a session line passes" "exit $credit_rc: $credit_out"
+  credit_run credited refs/pull/2/merge
+  if [ "$credit_rc" -ne 0 ] && grep -qF "commit ${credit_new:0:12} " <<< "$credit_out" && grep -qF "$CT: $CW <new@example.invalid>" <<< "$credit_out" && ! grep -qF "${credit_old:0:12}" <<< "$credit_out"; then
+    check "#4173 a pull request with a credited commit fails the step, naming that commit and line and not main's old one" ok
+  else
+    check "#4173 a pull request with a credited commit fails the step, naming that commit and line and not main's old one" "exit $credit_rc: $credit_out"
+  fi
+  # A checkout that is no merge of two parents names no pull request's commits, and is never a pass.
+  credit_run lone refs/heads/lone
+  [ "$credit_rc" -ne 0 ] && grep -qi 'nothing was checked' <<< "$credit_out" \
+    && check "#4173 a checkout that is not a pull request's merge fails the step, saying nothing was checked" ok \
+    || check "#4173 a checkout that is not a pull request's merge fails the step, saying nothing was checked" "exit $credit_rc: $credit_out"
+fi
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

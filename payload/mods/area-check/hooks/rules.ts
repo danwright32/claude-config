@@ -313,7 +313,13 @@ export const scriptReach = (w: ModKitWrites, folder: string, home?: string, scri
   // so counting them would have every script reach the whole folder it is handed, which #2407 and
   // #2565 ended. So a script that hands its folder to a program nobody has listed is not caught
   // here. This holds whenever the area check joins the rule for a command as typed.
-  const run = judgedRuns(w)[0]
+  // A run is judged by the words a command as typed is judged by (shellTargets): a test runner's by
+  // what its own flags say it changes (#2823, `tests`; Dan, #4332: "Keep #2823's exemption"), so a
+  // script running its tests with no update flag does not reach its folder. A run handed no word
+  // (#4332) names nothing to judge here: a script or file it runs or sources in turn is runsInTurn's.
+  // Inline code is the exception: it is a word of the script's own text, so the shell writes what
+  // the script is handed into the code itself, with no word after it.
+  const run = judgedRuns(w).find(r => (r.tests ?? r.args).length > 0 || r.what.startsWith('inline code'))
   if (run) return { reaches: `it runs ${run.what} (${run.script}), whose writes are not read` }
   const placed: ScriptPlaced[] = []
   const nowhere = (p: string) => p === SCRIPT_ROOT || p.startsWith(`${SCRIPT_ROOT}/`)
@@ -494,7 +500,9 @@ export const shellTargets = (w: ModKitWrites, home?: string): ShellTarget[] => {
     if (spoolNote(r, home)) continue
     const run: ShellRun = { what: r.what, ...(r.path ? { path: r.path } : {}), ...(r.tool ? { tool: true as const } : {}) }
     const keyOnly = spoolKeyOnly(r, home)
-    for (const [i, a] of r.args.entries()) {
+    // A test runner's run is judged by what its own flags say it changes (`tests`, #2823), never by
+    // every word it is handed, which mod-kit gives since #4332 (Dan, #4332: "Keep #2823's exemption").
+    for (const [i, a] of (r.tests ?? r.args).entries()) {
       if (keyOnly && i === 1) continue
       const literal = a.path ? undefined : quotedName(r, a)
       if (a.path) add({ word: a.word, path: a.path, runs: [run] })
@@ -1054,12 +1062,14 @@ const howToDecide = (h: Held): string => {
  * (decision 8), but a brief may keep a hold on a command for the main session, and the decide tool
  * takes a decision only from the agent the call was held for. So the main session can only run the
  * command itself, where the hold is its own, or say the agent may decide: it needs the command to
- * run it, and this call's id to say which hold the agent may decide. An edit's hold is always the agent's to decide, so it
- * gets no such sentence, nor does the main session's own command.
+ * run it, and this call's id to say which hold the agent may decide. An agent that reads the hold as
+ * a refusal stops with the work unfinished (#4339), so the sentence says first that the hold is its own.
+ * An edit's hold is always the agent's to decide, so it gets no such sentence, nor does the main
+ * session's own command.
  */
 export const handBack = (h: Held): string =>
   h.tool === 'Bash' && h.agent !== null
-    ? ` If your brief does not let you decide a hold on a command, neither decide this one nor send the command another way: stop and hand back to the main session the command as you sent it, the id of this call (${h.id}) and the reason above. The main session can read what the command runs, then run it itself and decide the hold on its own call, or tell you that this one is yours to decide.`
+    ? ` This hold is not a refusal, and it is yours to decide unless your brief keeps holds on commands for the main session. If it does, neither decide this one nor send the command another way: stop and hand back to the main session the command as you sent it, the id of this call (${h.id}) and the reason above. The main session can read what the command runs, then run it itself and decide the hold on its own call, or tell you that this one is yours to decide.`
     : ''
 
 /** What the held session reads: the facts, how to decide under this call's id, and what a subagent that may not decide a held command hands back. */

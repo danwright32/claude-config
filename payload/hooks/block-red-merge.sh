@@ -47,16 +47,31 @@ payload=$(cat)
 
 # It runs before EVERY Bash command (claude-config#1181): it used to be registered behind an `if` of
 # `Bash(gh pr merge*)`, so Claude Code never ran it for a merge through the GitHub API whatever the
-# recogniser said. So the commonest case leaves here, before anything is loaded, by the words every
-# merge route names (mt__might_merge in lib/merge-target.sh), as pr-review-gate.sh always has.
-case "$payload" in *merge*|*Merge*|*enqueuePullRequest*) ;; *) exit 0 ;; esac
+# recogniser said. So the commonest case leaves here, before anything is loaded: a payload in which
+# the first filter finds no route to a merge (lib/merge-first-words.sh, the one filter every merge
+# gate asks, says which payloads it sends on, claude-config#3772).
+# shellcheck source=lib/merge-first-words.sh
+{ . "$HOOK_DIR/lib/merge-first-words.sh" 2>/dev/null && declare -F mfw_may_merge >/dev/null; } || {
+  # Without the filter nothing says which commands the reader is worth loading for. A payload
+  # naming a merge is refused, naming the file; every other payload goes on to the reader, and
+  # leaves here only where the filter itself would have had it leave, with python3 or jq missing.
+  case "$payload" in
+    *ALLOW_RED_MERGE=1*) ;;
+    *merge*|*Merge*|*enqueuePullRequest*)
+      echo "Refusing to merge: block-red-merge.sh could not load $HOOK_DIR/lib/merge-first-words.sh, or lib/script-run-words.sh beneath it, which says whether a command could merge a pull request at all, so this gate is not whole and whether this pull request's checks are green was not checked. A library this gate cannot load is not a merge with nothing to check. Reinstall the hooks with claude-sync pull. Deliberate override: ALLOW_RED_MERGE=1 <the same command>." >&2
+      exit 2 ;;
+  esac
+  mfw_may_merge() { command -v python3 >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; }
+}
+mfw_may_merge "$payload" || exit 0
 
 # shellcheck source=lib/merge-target.sh
 { . "$HOOK_DIR/lib/merge-target.sh" 2>/dev/null && declare -F mt_runs_merge >/dev/null; } || {
   # A library this gate cannot load is not a merge with nothing to check (claude-config#1900,
-  # L10). Past the words above this may be a merge, so it is refused, naming the file.
+  # L10). The first filter sent this payload on, so it may be a merge by any route (a merge's
+  # words, a push, graphql, a script file it may run), and it is refused, naming the file.
   case "$payload" in *ALLOW_RED_MERGE=1*) exit 0 ;; esac
-  echo "Refusing to merge: block-red-merge.sh could not load $HOOK_DIR/lib/merge-target.sh, or lib/push-scope.sh beneath it, which reads whether this command merges a pull request and which one, so whether this pull request's checks are green could not be checked. A library this gate cannot load is not a merge with nothing to check. Reinstall the hooks with claude-sync pull. Deliberate override: ALLOW_RED_MERGE=1 <the same command>." >&2
+  echo "Refusing to merge: block-red-merge.sh could not load $HOOK_DIR/lib/merge-target.sh${MT_UNLOADED:+ (it stopped at lib/$MT_UNLOADED, which it loads)}, which reads whether this command merges a pull request and which one, so whether this pull request's checks are green could not be checked. A library this gate cannot load is not a merge with nothing to check. Reinstall the hooks with claude-sync pull. Deliberate override: ALLOW_RED_MERGE=1 <the same command>." >&2
   exit 2
 }
 
@@ -98,12 +113,12 @@ fi
 # through (claude-config#1944). A payload still unreadable is judged by its words (#1922).
 payload="$(ps_clean_payload "$payload")"
 parsed=$(ps_parse_payload "$payload" raw) \
-  || ps_unparsed_refuse "$payload" block-red-merge.sh ALLOW_RED_MERGE "a merge of a pull request" '*merge*' '*Merge*' '*enqueuePullRequest*'
+  || mt_unparsed_refuse "$payload" block-red-merge.sh ALLOW_RED_MERGE "a merge of a pull request" '*merge*' '*Merge*' '*enqueuePullRequest*'
 command="${parsed%%$'\x1f'*}"
 cwd="${parsed#*$'\x1f'}"
 
 # Not a merge: stay out of the way.
-mt_is_pr_merge "$command" || exit 0
+mt_is_pr_merge "$command" "$cwd" "$payload" || exit 0
 
 deny() {
   jq -nc --arg reason "$1" '{
@@ -120,6 +135,16 @@ deny() {
 case "$command" in
   *ALLOW_RED_MERGE=1*) exit 0 ;;
 esac
+
+# Who made a merge call (claude-config#4610), which the rule that a repository carrying its own
+# merge tool merges through it asks below. Loaded for every merge, never only where a tool is
+# carried, so a gate without it says so on the first merge it judges. On stderr with exit 2, as
+# the other libraries are refused, because deny() needs jq and jq is not yet known to be here.
+# shellcheck source=lib/merge-caller.sh
+{ . "$HOOK_DIR/lib/merge-caller.sh" 2>/dev/null && declare -F mc_tool_caller >/dev/null; } || {
+  echo "Refusing to merge: block-red-merge.sh could not load $HOOK_DIR/lib/merge-caller.sh, which reads whether a merge call was made by the repository's own merge tool, so this gate is not whole and whether this merge takes the route its repository requires could not be checked. A library this gate cannot load is not a merge with nothing to check. Reinstall the hooks with claude-sync pull. Deliberate override: ALLOW_RED_MERGE=1 <the same command>." >&2
+  exit 2
+}
 
 # THIS GATE'S OWN READS ARE ASKED AGAIN when GitHub did not answer (claude-config#1081). Since #1061
 # merge-when-ready.sh retries its reads, but it hands the final pinned merge to this gate, whose one
@@ -273,11 +298,27 @@ pinned_how=""
 # bypassing this repo's script silently also lost the pin, landing on the weakest merge available
 # and the one they were least likely to have asked for: a second rule put behind an existing
 # override widens every use of that override, and nothing at the point of use says so (L448).
+#
+# THE TOOL'S OWN CALL IS NOT REFUSED BY THIS RULE (claude-config#4610). The tool merges by calling
+# gh itself, and the guard on gh hands this gate that call in the words a typed one has
+# (lib/merge-gates.sh), so refusing it would leave a repository carrying a tool with no way to
+# merge at all. The two are told apart by who is calling, read from the processes the call came
+# through and never from anything the caller says (mc_tool_caller in lib/merge-caller.sh, whose
+# header says what counts as the tool and what it cannot see). Only this rule is lifted: the
+# checks, the base and the commit pin below judge the tool's call as they judge any other. With
+# the processes not readable the call is refused as before, saying so.
 if [ -n "$pinned_tool" ]; then
   case "$command" in
     *SKIP_MERGE_TOOL=1*) ;;
     *)
-      deny "This repo merges through its own commit pinned tool ($pinned_tool), not through $merge_route. Run: $pinned_how . It judges the checks against the commit at the head and hands GitHub that commit, so a push landing in the seconds between the two cannot be merged unjudged, and it confirms afterwards that the commit landed on the base its checks were run against. A plain merge skips all of that and looks identical afterwards. Deliberate override: SKIP_MERGE_TOOL=1 <the same command>, which skips this rule only: the merge must still pin its commit."
+      tool_rule="This repo merges through its own commit pinned tool ($pinned_tool), not through $merge_route. Run: $pinned_how . It judges the checks against the commit at the head and hands GitHub that commit, so a push landing in the seconds between the two cannot be merged unjudged, and it confirms afterwards that the commit landed on the base its checks were run against. A plain merge skips all of that and looks identical afterwards. Deliberate override: SKIP_MERGE_TOOL=1 <the same command>, which skips this rule only: the merge must still pin its commit."
+      mc_tool_caller "$PWD" "$pinned_tool"; caller_rc=$?
+      case "$caller_rc" in
+        0) ;;
+        2) deny "$tool_rule If this call is that tool's own, that could not be told, because $MC_WHY." ;;
+        3) deny "$tool_rule This call was not taken as that tool's own, because $MC_WHY. Run the tool as written above, from the file as the commit at HEAD holds it." ;;
+        *) deny "$tool_rule" ;;
+      esac
       ;;
   esac
 fi

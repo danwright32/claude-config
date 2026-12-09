@@ -342,6 +342,46 @@ if [ -n "$sig_dir" ] && [ "$sig_ww" = 1 ]; then ok
 else bad "a watchdog signalled while its suite runs leaves the suite's folder (got '$sig_dir', window_wait ended $sig_ww where 1, ran out, was wanted)"; fi
 touch "$W/sig-go"; wait "$sig_pid"
 
+# A suite the shell may not signal-test keeps its folder while it runs (claude-config#4163). kill -0
+# exits 1 for a process the shell may not signal, under a sandbox that refuses signals, as for one
+# that has gone, and a waiter or watchdog that read the refusal as gone took a live suite's records.
+# BASH_ENV hands the suite and the waiter or watchdog it starts a kill that refuses kill -0 of the
+# suite's own pid while it lives, in bash's words, and passes the rest to the real kill, so a suite
+# that has really gone still reads as gone.
+cat > "$W/refusing-kill.sh" <<'SH'
+kill(){ if [ "${1:-}" = -0 ] && [ "$#" -eq 2 ] && [ "$2" = "$(cat "$REFUSE_PID_FILE" 2>/dev/null)" ] && builtin kill -0 "$2" 2>/dev/null; then echo "bash: kill: ($2) - Operation not permitted" >&2; return 1; fi; builtin kill "$@"; }
+SH
+iso_refused(){ # iso_refused <temp folder> <deadline seconds, 0 for none> <name> <body>
+  mkdir -p "$1"
+  env "${unsets[@]}" HOME="$W/home1" TMPDIR="$1" SUITE_WALL_TIMEOUT="$2" SUITE_WALL_POLL=0.2 \
+    BASH_ENV="$W/refusing-kill.sh" REFUSE_PID_FILE="$W/refuse-$3" bash -c '
+    echo "$$" > "$REFUSE_PID_FILE"
+    . "$1/lib/suite-deadline.sh" || exit 9
+    suite_deadline_arm || exit 8
+    '"$4" _ "$HOOKS" "$W"
+}
+iso_refused "$W/tmp-rlive" 0 rlive 'ls -d "$TMPDIR"/claude-sync-suite-work.isolated.* > "$2/rlive-iso"; until [ -e "$2/rlive-go" ]; do sleep 0.2; done' &
+rlive_pid=$!
+hang_wait '[ -s "$W/rlive-iso" ]' 0.2 || bad "#4163 the refused running suite never said which folder it made"
+rlive_dir="$(cat "$W/rlive-iso" 2>/dev/null)"
+window_wait 1 "[ ! -d '$rlive_dir' ]" 0.2; rlive_ww=$?
+if [ -n "$rlive_dir" ] && [ "$rlive_ww" = 1 ]; then ok
+else bad "#4163 the waiter keeps the folder of a running suite whose kill -0 is refused (got '$rlive_dir', window_wait ended $rlive_ww where 1, ran out, was wanted)"; fi
+touch "$W/rlive-go"; wait "$rlive_pid"
+gone "$W/tmp-rlive" && ok || bad "#4163 control: and removes it once that suite has really gone ($(isos "$W/tmp-rlive"))"
+SUITE_WALL_PIDFILE="$W/rsig.wd" iso_refused "$W/tmp-rsig" 60 rsig 'ls -d "$TMPDIR"/claude-sync-suite-work.isolated.* > "$2/rsig-iso"; until [ -e "$2/rsig-go" ]; do sleep 0.2; done' &
+rsig_pid=$!
+hang_wait '[ -s "$W/rsig-iso" ] && [ -s "$W/rsig.wd" ]' 0.2 || bad "#4163 the refused watchdog case never started (no folder or watchdog pid)"
+rsig_dir="$(cat "$W/rsig-iso" 2>/dev/null)"; rsig_wd="$(head -1 "$W/rsig.wd" 2>/dev/null)"
+case "$rsig_wd" in ''|*[!0-9]*) bad "#4163 the watchdog wrote no pid ('$rsig_wd')" ;; *) kill -TERM "$rsig_wd" 2>/dev/null ;; esac
+hang_wait "! kill -0 '$rsig_wd' 2>/dev/null" 0.2 || bad "#4163 the signalled watchdog did not end"
+window_wait 1 "[ ! -d '$rsig_dir' ]" 0.2; rsig_ww=$?
+if [ -n "$rsig_dir" ] && [ "$rsig_ww" = 1 ]; then ok
+else bad "#4163 a watchdog that ends while a suite whose kill -0 is refused still runs leaves its folder (got '$rsig_dir', window_wait ended $rsig_ww where 1, ran out, was wanted)"; fi
+touch "$W/rsig-go"; wait "$rsig_pid"
+iso_refused "$W/tmp-rdone" 60 rdone "set -- \"\$1\" \"\$2\" rdone; $rec; exit 0"
+ended "#4163 control: a suite whose kill -0 is refused while it lives, armed with a deadline, leaves no folder once it has gone" rdone
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

@@ -1,6 +1,6 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { asksQuiet, issuesNamedIn, ownRepoIssues, refusal, unreadRefusal, writtenOnIssue } from '../hooks/pickers.ts'
+import { asksQuiet, heldToReadable, issuesNamedIn, owedLeftOff, ownRepoIssues, refusal, unreadRefusal, writtenOnIssue } from '../hooks/pickers.ts'
 
 const RETENTION = {
   question: "How long should the registry keep a closed session's record?",
@@ -16,6 +16,13 @@ describe('refusal', () => {
     expect(refusal([], ok)).toBe('Ask one question per call: Dan answers pickers one at a time.')
     expect(refusal([RETENTION], ok)).toBeUndefined()
   })
+  test('the morning picker scope modes built is the one call that may hold up to four questions, and any other call of more than one is refused as before (#4561)', () => {
+    const morning = { ...ok, morning: true }
+    for (const n of [1, 2, 3, 4]) expect(refusal(Array.from({ length: n }, () => RETENTION), morning)).toBeUndefined()
+    expect(refusal(Array.from({ length: 5 }, () => RETENTION), morning)).toBe('Ask one question per call: Dan answers pickers one at a time.')
+    expect(refusal([], morning)).toBe('Ask one question per call: Dan answers pickers one at a time.')
+    expect(refusal([RETENTION, RETENTION], { ...ok, morning: false })).toBe('Ask one question per call: Dan answers pickers one at a time.')
+  })
   test('a next issue offer while Dan has turned them off is refused, naming how they come back', () => {
     expect(refusal([RETENTION], { quiet: true, source: 'next-issue' })).toBe(
       'Dan turned off next issue pickers for this session (/pickers on brings them back). Give the suggestions as a plain list instead.',
@@ -25,8 +32,9 @@ describe('refusal', () => {
   })
 })
 
-// #3321: the one rule of which pickers this mod writes onto an issue, read by the hook and by the
-// count of past pickers (tools/picker-check-count.ts), so the number is the code's own (L107).
+// #3321: the one rule of which pickers this mod writes onto an issue, read by the count of past
+// pickers (tools/picker-check-count.ts), so the number is the code's own (L107). The hook refuses
+// by heldToReadable, which adds an owed question that names an issue.
 describe('writtenOnIssue', () => {
   test('a question naming an issue is written onto it, by either spelling', () => {
     expect(writtenOnIssue('Keep the old flag for issue #12?', undefined)).toBe(true)
@@ -60,6 +68,44 @@ describe('unreadRefusal', () => {
       expect(said).toContain('Ask it again shorter')
       expect(said).not.toContain('without what is at fault')
     }
+  })
+})
+
+// #4375: a question the bigger is better guard owes Dan is recorded by the guard alone, so it is
+// written onto no issue, and is still held to words he could read whole where it names one.
+describe('a question the bigger is better guard owes', () => {
+  const OWED = 'bigger-is-better-owed:q1'
+  test('is written onto no issue, whatever it names', () => {
+    expect(writtenOnIssue('Switch it back for issue #12?', OWED)).toBe(false)
+    expect(writtenOnIssue('Switch it back for o/r#7?', OWED)).toBe(false)
+    // The same words under a source that only looks like it are any other picker.
+    expect(writtenOnIssue('Switch it back for issue #12?', 'bigger-is-better-owed')).toBe(true)
+    expect(writtenOnIssue('Switch it back for issue #12?', 'xbigger-is-better-owed:q1')).toBe(true)
+  })
+  test('is held to words Dan could read whole where it names an issue, as every picker written onto one is', () => {
+    expect(heldToReadable('Switch it back for issue #12?', OWED)).toBe(true)
+    expect(heldToReadable('Switch it back?', OWED)).toBe(false)
+    expect(heldToReadable('', OWED)).toBe(false)
+    expect(heldToReadable('Keep the old flag for issue #12?', undefined)).toBe(true)
+    expect(heldToReadable('Keep the old flag?', undefined)).toBe(false)
+    expect(heldToReadable('Settled for issue #12?', 'design-round-guard:abc')).toBe(false)
+    expect(heldToReadable('Skip design rounds for issue #12?', undefined)).toBe(false)
+  })
+  test('is said to be left off each issue it names, in one line for Dan and the session', () => {
+    expect(owedLeftOff(['o/r#7', 'issue #12'])).toBe(
+      "Picker manners did not add this question to o/r#7's, issue #12's Open questions: a question the bigger is better guard asks is recorded by the guard alone, and nothing of it is written onto an issue.",
+    )
+  })
+  test('is refused, where he could not read it whole, in words that claim no write onto an issue', () => {
+    const tall = 'it takes 30 rows in a window 76 columns wide, and text is asked only up to 20 rows'
+    const said = unreadRefusal({ what: 'The question', fault: tall }, 'Switch it back for issue #12?', OWED)
+    expect(said.startsWith(`The question would not reach Dan as written: ${tall}.`)).toBe(true)
+    expect(said).not.toContain('is written onto')
+    expect(said).toContain('so nothing was asked and nothing is recorded')
+    expect(said).toContain("only the guard's own wording is asked")
+    // Any other picker is told what was told before.
+    expect(unreadRefusal({ what: 'The question', fault: tall }, 'Keep the flag for issue #12?', 'next-issue')).toBe(unreadRefusal({ what: 'The question', fault: tall }, 'Keep the flag for issue #12?'))
+    expect(unreadRefusal({ what: 'The question', fault: tall }, 'Keep the flag for issue #12?')).toContain("is written onto issue #12's Open questions as settled by him")
   })
 })
 
