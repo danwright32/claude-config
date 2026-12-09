@@ -142,7 +142,9 @@
 # STOPS, each in its own words and none of them a merge:
 #   0  merged (or found already merged), confirmed by reading the pull request back
 #   1  needs a person: a gate refused, the review has findings to read (they are printed, with how to
-#      come back carrying their key), GitHub refused the update (a conflict, except one confined to
+#      come back carrying their key), a head behind its base whose run already has a failed job, or
+#      whose checks GitHub's answer does not list, which is not updated (claude-config#4604, see
+#      failed_jobs_now), GitHub refused the update (a conflict, except one confined to
 #      rows of README.md's mods table, which is merged here, see readme_rows_merge), the pull request is
 #      closed, its head is still not its branch's tip after the base was set again (or the branch
 #      is gone), an update GitHub has still not shown four minutes after it, a read GitHub
@@ -842,6 +844,15 @@ UNTESTED_TITLE_PREFIX="Not tested by the checks"
 # ut_paused is set when GitHub paused this session's reads for its rate limit, so nothing was
 # decided and the head is read again on the next look.
 ut_read_for=""; ut_found=""; ut_failed=""; ut_paused=""
+# The head's Actions jobs that have already failed, as "<name> (<link>)" joined with ", ", empty when
+# none has (claude-config#4604). An Actions job is a check whose details link names a run and a job,
+# as in ut_rows. Returns 1 when GitHub's answer holds no list of checks, which is not knowing.
+failed_jobs_now(){
+  printf '%s' "$view" | jq -er 'if (.statusCheckRollup | type) != "array" then error("no list of checks") else
+    [.statusCheckRollup[] | select(((.detailsUrl // "") | test("/actions/runs/[0-9]+/job/[0-9]+"))
+      and ((.conclusion // "") | ascii_upcase | IN("FAILURE", "TIMED_OUT", "STARTUP_FAILURE")))
+    | "\(.name // "a job") (\(.detailsUrl))"] | unique | join(", ") end' 2>/dev/null
+}
 # The head's Actions checks, one per line as <job id><TAB><workflow run><TAB><name>.
 ut_rows(){
   printf '%s' "$view" | jq -r '[.statusCheckRollup[]? | select((.detailsUrl // "") | test("/actions/runs/[0-9]+/job/[0-9]+"))
@@ -3060,6 +3071,17 @@ EOF_VIEW
     if [ "$head" = "$updated_from" ]; then
       not_caught_up "GitHub and branch $branch both still show head ${head:0:7}, $behind behind $base"
       continue
+    fi
+    # A JOB ALREADY FAILED (claude-config#4604): an update makes GitHub cancel the head's run, which
+    # then reads as cancelled rather than failed, and the new head's whole run is spent before the
+    # same red shows again. So a head whose Actions jobs already include a failure is stopped on
+    # here, naming each with its link. Jobs still running or queued do not stop it. Checks GitHub's
+    # answer does not list are unknown, never read as no failure.
+    if ! failed_jobs="$(failed_jobs_now)"; then
+      stop 1 "Stopped: head ${head:0:7} of #$pr is $behind behind $base, but GitHub's answer did not list its checks, so whether a job of its run has already failed cannot be read, and it was not updated. Nothing was merged."
+    fi
+    if [ -n "$failed_jobs" ]; then
+      stop 1 "Stopped: head ${head:0:7} of #$pr is $behind behind $base, and its run already has a failed job: $failed_jobs. It was not updated, since an update cancels that run and spends a new one before the same failure shows again. Fix the failure, then run this again. Nothing was merged."
     fi
     # MAIN STILL MOVING: wait for it to be still before updating. Each update starts a fresh check
     # run of 15 to 30 minutes (as they ran on 2026-10-16), and a base still taking merges would leave the new head behind again

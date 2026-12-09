@@ -4555,7 +4555,12 @@ background command reports its pipeline's last exit, so `... 2>&1 | tee <log>` r
 however the helper ended, and on 2026-11-05 ten helpers stopped by a network outage were each
 reported "completed (exit code 0)", the same as a merge (claude-config#2304). With `--log` the
 helper appends what it says to the file itself, beside its own output, and ends the file with its
-exit and what it means. It updates the branch, starts the new head's lessons review alongside its
+exit and what it means. Before any update it reads the head's Actions jobs in GitHub's answer, and
+when one has already failed or timed out it stops, naming each such job with its link, rather than
+update: an update makes GitHub cancel that run, which then reads as cancelled, and a pull request
+once spent a whole new run before the same red showed (claude-config#4604). Jobs still running or
+queued do not stop it, and an answer that lists no checks stops it as unread, never as no failure.
+It updates the branch, starts the new head's lessons review alongside its
 checks, waits for both, updates again if the base has moved meanwhile, and
 then hands the exact pinned merge command to `block-red-merge.sh`, `pr-review-gate.sh`,
 `require-changelog-tag.sh`, `check-closing-merge.sh`, `check-work-names-merge.sh` (#1995),

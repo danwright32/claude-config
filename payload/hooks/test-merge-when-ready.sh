@@ -160,6 +160,45 @@ check_eq "#851 main moving again means a second update, then the merge" "0" "$rc
 check_eq "#851 two updates" "2" "$(count gh-calls 'pr update-branch 7')"
 check "#851 merging the newest head" "--match-head-commit $NEWER" "$(grep 'pr merge' "$ST/gh-calls")"
 
+# =================================================================================================
+# 4b. A head whose run already has a failed job is not updated (claude-config#4604). Updating makes
+#     GitHub cancel the old head's run, which then reads as cancelled, and the helper spent a whole
+#     CI cycle on the new head before reporting the same red. Jobs still running do not stop it.
+# =================================================================================================
+mwr_job(){ # mwr_job <name> <status> <conclusion> <job id>
+  jq -nc --arg n "$1" --arg s "$2" --arg c "$3" --arg j "$4" \
+    '{__typename:"CheckRun",name:$n,workflowName:"tests",status:$s,conclusion:$c,startedAt:"2026-10-06T10:00:00Z",detailsUrl:"https://github.com/acme/widget/actions/runs/5001/job/\($j)"}'
+}
+ONE_FAILED="$(jq -sc . <(mwr_job "Test (worker unit 4 of 4)" COMPLETED FAILURE 71) <(mwr_job "Test (fan in)" IN_PROGRESS "" 72))"
+fresh "$OLD" 4 "$ONE_FAILED"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4604 a behind head with a failed job stops" "1" "$rc"
+check_eq "#4604 and is not updated" "0" "$(count gh-calls 'pr update-branch')"
+check "#4604 naming the failed job and its link" "Test (worker unit 4 of 4) (https://github.com/acme/widget/actions/runs/5001/job/71)" "$out"
+check_not "#4604 never naming a job still running as failed" "Test (fan in) (" "$out"
+check_eq "#4604 nothing was merged" "0" "$(count gh-calls 'pr merge')"
+
+# A job that timed out has failed as surely as one that failed.
+fresh "$OLD" 4 "$(jq -sc . <(mwr_job "Test (worker)" COMPLETED TIMED_OUT 73))"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4604 a behind head with a timed out job stops, not updated" "1 0" "$rc $(count gh-calls 'pr update-branch')"
+check "#4604 naming the timed out job" "Test (worker) (https://github.com/acme/widget/actions/runs/5001/job/73)" "$out"
+
+# Control: every job passed, running or queued, so the head is updated and merged as in section 3.
+fresh "$OLD" 4 "$(jq -sc . <(mwr_job "Test (worker unit 1 of 4)" COMPLETED SUCCESS 74) <(mwr_job "Test (worker unit 2 of 4)" IN_PROGRESS "" 75) <(mwr_job "Test (fan in)" QUEUED "" 76))"
+printf '%s\n' "$NEW" > "$ST/next-heads"
+printf '%s\n%s\n' ":" "printf '%s' '$GREEN' > \"\$ST/rollup\"" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4604 a behind head with no failed job is updated and merged" "0" "$rc"
+check_eq "#4604 updated once" "1" "$(count gh-calls 'pr update-branch 7')"
+check "#4604 merging the updated head" "--match-head-commit $NEW" "$(grep 'pr merge' "$ST/gh-calls")"
+
+# Checks GitHub's answer does not list are unknown, never no failed job: said, and not updated.
+fresh "$OLD" 4 'null'
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4604 a behind head whose checks cannot be read stops, not updated" "1 0" "$rc $(count gh-calls 'pr update-branch')"
+check "#4604 saying the checks could not be read" "did not list its checks" "$out"
+
 
 # =================================================================================================
 # 5. Every way it stops without merging, each in its own words.
