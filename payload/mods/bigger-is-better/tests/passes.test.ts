@@ -707,6 +707,22 @@ test('a claim written over a live claim under another offer says so in its answe
   expect(passesKept(w).map(p => p.offer)).toEqual(['o2'])
 })
 
+test('a claim that replaces a live claim under another offer and sets aside a pass that does not read says both, the claim it replaced first', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  await tool($, CLAIM, { offer: 'o1', path: FILE })
+  const [good] = passesKept(w)
+  const elsewhere = await passKey(good.subject, false, 's9')
+  w.store[elsewhere] = { ...good, kind: 'mislaid' }
+  await answered($, w, 'o2')
+  const r = await tool($, CLAIM, { offer: 'o2', path: FILE })
+  expect(r.deny).toBeUndefined()
+  expect(said(r)).toContain(
+    " It lasts until the guard sees this branch's pull request merge. It replaces the claim under offer o1 that 12-faster-report in app was built under. The guard kept 1 pass for it that did not read as one (its kind is none a pass has), and this claim replaces it: it is kept in ~/.claude-bigger-is-better/errors.jsonl.",
+  )
+  expect(w.store[elsewhere]).toBeUndefined()
+})
+
 // ---- A Claude Code older than the store's versions ----
 
 const TOO_OLD =
