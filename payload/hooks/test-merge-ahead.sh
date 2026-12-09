@@ -69,12 +69,14 @@ world(){ # a window of three runs over two pages, six jobs, four merged pull req
   put "$(runs_ep 2)" '{"total_count":3,"workflow_runs":[{"id":103}]}'
   put "repos/$R" '{"default_branch":"main"}'
   put "search/issues" '{"total_count":4,"items":[]}'
-  # Run 101's jobs over two pages: 61s (2 min), 60s (1 min), and a self hosted job of 125s (3 min).
+  # Run 101's jobs over two pages: 61s (2 min), 60s (1 min), and a self hosted job of 125s (3 min). Fixture
+  # times this test sets, not measured.
   put "$(jobs_ep 101 1)" "$(jobs_page 3 "$(job $T0 2026-11-02T10:01:01Z)" "$(job $T0 2026-11-02T10:01:00Z)")"
   put "$(jobs_ep 101 2)" "$(jobs_page 3 "$(job $T0 2026-11-02T10:02:05Z '["self-hosted","linux"]' Default box-1)")"
-  # Run 102: a skipped job (0s, 0 min), and a 59s job on a runner in a group of its own (1 min, self hosted).
+  # Run 102: a skipped job (0s, 0 min), and a 59s job on a runner in a group of its own (1 min, self
+  # hosted). Fixture times, not measured.
   put "$(jobs_ep 102 1)" "$(jobs_page 2 "$(job $T0 $T0)" "$(job $T0 2026-11-02T10:00:59Z '["build"]' "Our runners" build-box-1)")"
-  # Run 103: an hour and a second (61 min).
+  # Run 103: an hour and a second (61 min), a fixture time, not measured.
   put "$(jobs_ep 103 1)" "$(jobs_page 1 "$(job $T0 2026-11-02T11:00:01.000Z)")"
 }
 price(){ bash "$MA" price --repo "$R" --since "$S" --until "$U" 2>"$WORKDIR/stderr"; }
@@ -95,7 +97,8 @@ check "#4769 the jobs of every attempt are asked for" "filter=all" "$(grep '/job
 check "#4769 merged pull requests are counted into the default branch, in the window" "q=repo:$R is:pr is:merged base:main merged:$S..$U" "$(grep search "$FX/gh-calls")"
 check_eq "#4769 the call count printed is the calls made" "8" "$(calls)"
 
-# Rounding, alone, through price-runs: 1s is 1 minute, 60s is 1, 61s is 2, 0s is 0.
+# Rounding, alone, through price-runs: 1s is 1 minute, 60s is 1, 61s is 2, 0s is 0 (fixture times,
+# not measured).
 reset
 put "$(jobs_ep 7 1)" "$(jobs_page 4 "$(job $T0 2026-11-02T10:00:01Z)" "$(job $T0 2026-11-02T10:01:00Z)" "$(job $T0 2026-11-02T10:01:01Z)" "$(job $T0 $T0)")"
 out="$(bash "$MA" price-runs --repo "$R" --runs 7)"; rc=$?

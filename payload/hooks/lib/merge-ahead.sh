@@ -268,20 +268,29 @@ cmd_price_runs(){
 
 # THE ELIGIBILITY PREDICATE. Pure: reads the facts on stdin and calls nothing.
 cmd_eligible(){
-  local facts verdict f pat i hit
+  local facts verdict f pat i hit pats files
   facts="$(cat)"
   printf '%s' "$facts" | jq -e 'type == "object"' >/dev/null 2>&1 || { printf 'eligible: no missing:facts all=missing:facts\n'; return 0; }
   # Which pull request touches a reuse input is matched here as a shell pattern, the one place a
-  # pattern is read, and handed to the rest of the rule as a fact.
+  # pattern is read, and handed to the rest of the rule as a fact. Each list is read into a variable
+  # first, so no child is left unwaited, and the empty line a here document of an empty list gives is
+  # skipped.
   hit=""
+  pats="$(printf '%s' "$facts" | jq -r '(.reuse_inputs // [])[]' 2>/dev/null)"
   for i in 0 1; do
+    files="$(printf '%s' "$facts" | jq -r --argjson i "$i" '(.prs[$i].files // [])[]' 2>/dev/null)"
     while IFS= read -r f; do
+      [ -n "$f" ] || continue
       while IFS= read -r pat; do
         [ -n "$pat" ] || continue
         # shellcheck disable=SC2053
         if [[ "$f" == $pat ]]; then hit="$hit$((i + 1)) "; break 2; fi
-      done < <(printf '%s' "$facts" | jq -r '(.reuse_inputs // [])[]' 2>/dev/null)
-    done < <(printf '%s' "$facts" | jq -r --argjson i "$i" '(.prs[$i].files // [])[]' 2>/dev/null)
+      done <<PATS
+$pats
+PATS
+    done <<FILES
+$files
+FILES
   done
   verdict="$(printf '%s' "$facts" | jq -r --arg hit "$hit" '
     def need($o; $k): if ($o | type) == "object" and ($o | has($k)) then empty else "missing:\($k)" end;

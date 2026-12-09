@@ -262,7 +262,7 @@
 # A TIMING RECORD OF EVERY RUN (claude-config#4769). At its end, however it ends, it appends one JSON
 # line to $MWR_TIMINGS_DIR/<owner>/<repo>.jsonl (by default ~/.claude/state/merge-timings, never
 # synced): when it joined the line and took the turn, each update from its base, each wait for the
-# base to settle, when the checks of each head were seen green and its lessons review done, each
+# base to settle (ended by an update, a look finding the head current, or the run's end), when the checks of each head were seen green and its lessons review done, each
 # merge sent, the head it ended on, its exit and the outcome (merged, already-merged, stopped,
 # out-of-time, refused, signal or other). Times are epoch seconds from this run's clock. The writer
 # is best effort and never changes the exit (L95): a record it cannot write is said on stderr and in
@@ -3195,6 +3195,9 @@ EOF_VIEW
     review_busy=""
     rest "$POLL"; continue
   fi
+  # Not behind: a settle wait still open ended without this run's update (the branch was brought up
+  # to date some other way), so it ends at this look rather than at the run's end.
+  tm_settle_end current
 
   # The review of THIS head runs alongside its checks: started the first time the head is seen. A
   # server side update fires no local push hook, so nothing else would start it.

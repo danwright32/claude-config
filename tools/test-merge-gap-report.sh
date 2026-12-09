@@ -70,20 +70,28 @@ world(){
   # request that never merged, and one merged before the window, are on the list too.
   put "$(pulls_ep 1)" "$(jq -sc . <(pr 4 3000 5600 h4) <(pr 3 1600 5000 h3) <(pr 9 0 0 h9 | jq -c '.merged_at = null') <(pr 2 -900 1500 h2) <(pr 1 -5000 0 h1))"
   put "$(pulls_ep 2)" "$(jq -sc . <(pr 0 -900000 -800000 h0))"
-  # #2's run: created 25s after its update, its job started 60s later and finished at 880.
+  # #2's run: created 25s after its update, its job started 60s later and finished at 880 (fixture
+  # times, not measured).
   put "repos/$R/actions/runs?head_sha=h2&per_page=100" "$(jq -nc --arg c "$(iso 25)" '{total_count: 1, workflow_runs: [{id: 21, created_at: $c}]}')"
-  put "repos/$R/actions/runs/21/jobs?per_page=100" "$(jq -nc --arg c "$(iso 25)" --arg s "$(iso 85)" --arg e "$(iso 880)" '{total_count: 1, jobs: [{created_at: $c, started_at: $s, completed_at: $e}]}')"
+  put "repos/$R/actions/runs/21/jobs?filter=latest&per_page=100&page=1" "$(jq -nc --arg c "$(iso 25)" --arg s "$(iso 85)" --arg e "$(iso 880)" '{total_count: 1, jobs: [{created_at: $c, started_at: $s, completed_at: $e}]}')"
   put "repos/$R/pulls/2/reviews?per_page=100" '[]'
-  # #4's run, created before #3 merged: the job waited 100s for a runner and ran to 5300; approved at 5400.
+  # #4's run, created before #3 merged: the job waited 100s for a runner and ran to 5300; approved at
+  # 5400 (fixture times, not measured).
   put "repos/$R/actions/runs?head_sha=h4&per_page=100" "$(jq -nc --arg c "$(iso 4000)" --arg l "$(iso 9000)" '{total_count: 2, workflow_runs: [{id: 41, created_at: $c}, {id: 42, created_at: $l}]}')"
-  put "repos/$R/actions/runs/41/jobs?per_page=100" "$(jq -nc --arg c "$(iso 4000)" --arg s "$(iso 4100)" --arg e "$(iso 5300)" '{total_count: 1, jobs: [{created_at: $c, started_at: $s, completed_at: $e}]}')"
+  # Its jobs come over two pages, the one that finishes last on the second.
+  put "repos/$R/actions/runs/41/jobs?filter=latest&per_page=100&page=1" "$(jq -nc --arg c "$(iso 4000)" --arg s "$(iso 4100)" --arg e "$(iso 4500)" '{total_count: 2, jobs: [{created_at: $c, started_at: $s, completed_at: $e}]}')"
+  put "repos/$R/actions/runs/41/jobs?filter=latest&per_page=100&page=2" "$(jq -nc --arg c "$(iso 4050)" --arg s "$(iso 4150)" --arg e "$(iso 5300)" '{total_count: 2, jobs: [{created_at: $c, started_at: $s, completed_at: $e}]}')"
   put "repos/$R/pulls/4/reviews?per_page=100" "$(jq -nc --arg a "$(iso 5400)" --arg x "$(iso 5500)" '[{state: "APPROVED", submitted_at: $a}, {state: "COMMENTED", submitted_at: $x}]')"
   # #2's timing record: joined the line 600s before #1 merged, took the turn 10s after, updated at 20,
-  # checks green at 900, review done at 960, merge sent at 1400. An older stopped run of #2 is there too.
+  # checks green at 900, review done at 960, merge sent at 1400 (fixture times, not measured). An older
+  # stopped run of #2 is there too, and two lines that are not records: a line cut short, before them,
+  # and a JSON value that is not an object, after.
+  printf '{"v":1,"pr":\n' > "$MWR_TIMINGS_DIR/acme/widget.jsonl"
   jq -nc --argjson j "$(ep -600)" --argjson t "$(ep 10)" --argjson u "$(ep 20)" --argjson g "$(ep 900)" --argjson r "$(ep 960)" --argjson m "$(ep 1400)" \
     '{v: 1, repo: "acme/widget", pr: 2, outcome: "merged", exit: 0, head: "h2", started: $j, ended: ($m + 5), turn_joined: [$j], turn_taken: [$t],
-      updates: [$u], settle_waits: [], checks_green: [{head: "h1x", at: ($u - 100)}, {head: "h2", at: $g}], review_done: [{head: "h2", at: $r}], merge_sent: [$m]}' > "$MWR_TIMINGS_DIR/acme/widget.jsonl"
+      updates: [$u], settle_waits: [], checks_green: [{head: "h1x", at: ($u - 100)}, {head: "h2", at: $g}], review_done: [{head: "h2", at: $r}], merge_sent: [$m]}' >> "$MWR_TIMINGS_DIR/acme/widget.jsonl"
   jq -nc --argjson j "$(ep -4000)" '{v: 1, repo: "acme/widget", pr: 2, outcome: "stopped", exit: 1, head: "h2", started: $j, ended: ($j + 50), turn_joined: [$j], turn_taken: [], updates: [], settle_waits: [], checks_green: [], review_done: [], merge_sent: []}' >> "$MWR_TIMINGS_DIR/acme/widget.jsonl"
+  printf '[1,2]\n' >> "$MWR_TIMINGS_DIR/acme/widget.jsonl"
 }
 
 # =================================================================================================
@@ -93,6 +101,7 @@ world(){
 world
 out="$(bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"; rc=$?
 check_eq "#4769 the report exits 0" "0" "$rc"
+check "#4769 a line of the record that is not a JSON object is skipped and counted, never the records after it" "timing records: 2 read, 2 lines skipped that are not a JSON object" "$out"
 check "#4769 the window's merges, gaps, waiting gaps, records and calls" "merge-gap: window $S..$U merges=4 pairs=3 busy=2 under_20m=1/3 busy_median_gap=600s no_record=3 calls=" "$out"
 pairs="$(cat "$MERGE_GAP_DIR"/acme/widget/*-pairs.tsv 2>/dev/null)"
 check "#4769 the pairs file has a header naming every part" $'prev\tpr\tgap\tbusy\trecord\tturn_wait\tsettle_wait\tupdate_to_first_job\tci\tlessons_review\tapproval_wait\tpoll_lag\tmerge\tother\trunner_queue\tunsplit_before_ci\tunsplit_after_green' "$pairs"
@@ -131,6 +140,10 @@ world; breaks "repos/$R/actions/runs?head_sha=h4&per_page=100"
 out="$(bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"; rc=$?
 check_eq "#4769 a waiting gap's runs it cannot read exit 1" "1" "$rc"
 check "#4769 naming the pull request" "UNMEASURED: GitHub did not answer for the runs of #4" "$out"
+world; put "repos/$R/actions/runs/41/jobs?filter=latest&per_page=100&page=2" '{"total_count":2,"jobs":[]}'
+out="$(bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"; rc=$?
+check_eq "#4769 a run whose jobs come back short of GitHub's count exits 1" "1" "$rc"
+check "#4769 and is unmeasured, never measured as if whole" "UNMEASURED: the jobs of run 41 of #4 came back 1 of 2" "$out"
 out="$(bash "$TOOL" --repo "$R" --window nonsense 2>&1)"; rc=$?
 check_eq "#4769 a window it cannot read is refused" "64" "$rc"
 

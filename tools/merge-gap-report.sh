@@ -31,8 +31,9 @@
 # A part with nothing to measure it is left empty, never 0, and is summarized only over the gaps
 # that measured it. The record is the helper's, $MWR_TIMINGS_DIR/<owner>/<repo>.jsonl (by default
 # ~/.claude/state/merge-timings), on this Mac only, so merges made from the other Mac, by a teammate
-# or on GitHub's website have none: they are counted as no_record (L90), never dropped. Only the
-# waiting gaps' runs, jobs and reviews are read, so a window costs about three calls per waiting gap
+# or on GitHub's website have none: they are counted as no_record (L90), never dropped. It first says
+# how many records it read and how many lines of the file it skipped as not a JSON object. Only the
+# waiting gaps' runs, jobs (each run's latest attempt, every page) and reviews are read, so a window costs about three calls per waiting gap
 # plus the listing; the calls made are printed.
 #
 # Each window prints one line (merges, gaps, waiting gaps, the share of gaps under 20 minutes, the
@@ -46,7 +47,8 @@
 # printed. MERGE_GAP_NOW (epoch seconds) is the clock the windows end at, a test seam; unset, the
 # real clock. gh is reached through PATH. It reads only, and writes nothing but those two files.
 #
-# Exit: 0 every window measured or empty, 1 a window unmeasured, 64 arguments it cannot read.
+# Exit: 0 every window measured or empty, 1 a window unmeasured, 64 arguments it cannot read. Every
+# number in this header is one the code sets or a definition, not measured.
 set -uo pipefail
 
 usage(){ echo "merge-gap-report: $1" >&2; echo "usage: bash tools/merge-gap-report.sh --repo <owner/name> [--window 7d | --window <since>..<until>] [--windows N]" >&2; exit 64; }
@@ -87,9 +89,19 @@ summary="$work/summary"; : > "$summary"
 say(){ printf '%s\n' "$1"; printf '%s\n' "$1" >> "$summary"; }
 failed=""
 
-# The helper's records for this repository: one JSON object a line, any line that is not one skipped.
+# The helper's records for this repository: one JSON object a line. Each line is parsed alone, so a
+# line that is not one (cut short by a full disk, say) is skipped and counted, and never takes the
+# records after it with it.
 rec_file="${MWR_TIMINGS_DIR:-$HOME/.claude/state/merge-timings}/$repo.jsonl"
-if [ -f "$rec_file" ]; then jq -c 'select(type == "object")' "$rec_file" 2>/dev/null | jq -sc . > "$work/records"; else echo '[]' > "$work/records"; fi
+if [ -f "$rec_file" ]; then
+  jq -R -c 'fromjson? | select(type == "object")' "$rec_file" 2>/dev/null | jq -sc . > "$work/records"
+  rec_read="$(jq length "$work/records")"
+  rec_lines="$(grep -c '[^[:space:]]' "$rec_file")"
+  say "timing records: $rec_read read, $(( rec_lines - rec_read )) lines skipped that are not a JSON object, from $rec_file"
+else
+  echo '[]' > "$work/records"
+  say "timing records: none, as $rec_file does not exist"
+fi
 
 # Every closed pull request into the default branch updated since the oldest window began, read once.
 list_ok=""
@@ -142,11 +154,26 @@ window_report(){   # window_report <since epoch> <until epoch>
     fi
     printf '%s' "$ans" | jq -c --argjson m "$merged" '.workflow_runs[] | select((.created_at | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) <= $m) | .id' > "$work/runs-$num"
     : > "$work/jobs-$num"
+    # Each run's jobs, every page, of its latest attempt: the attempt whose result the merge waited
+    # on. A read short of GitHub's own count is unmeasured, never measured as if whole. The rule is
+    # merge-ahead.sh's run_jobs, kept here because that script runs as a child and is never sourced,
+    # and because pricing needs every attempt where this needs the latest.
     while read -r id; do
-      if ! api "repos/$repo/actions/runs/$id/jobs?per_page=100" || ! printf '%s' "$ans" | jq -e '(.jobs | type) == "array"' >/dev/null 2>&1; then
-        say "merge-gap: window $label UNMEASURED: GitHub did not answer for the jobs of run $id of #$num."; failed=1; return
+      local page=1 got=0 total n
+      while :; do
+        if ! api "repos/$repo/actions/runs/$id/jobs?filter=latest&per_page=100&page=$page" || ! printf '%s' "$ans" | jq -e '(.jobs | type) == "array"' >/dev/null 2>&1; then
+          say "merge-gap: window $label UNMEASURED: GitHub did not answer for the jobs of run $id of #$num."; failed=1; return
+        fi
+        total="$(printf '%s' "$ans" | jq -r '.total_count // empty')"; n="$(printf '%s' "$ans" | jq '.jobs | length')"
+        case "$total" in ''|*[!0-9]*) say "merge-gap: window $label UNMEASURED: GitHub gave no count of the jobs of run $id of #$num."; failed=1; return ;; esac
+        printf '%s' "$ans" | jq -c '.jobs[]' >> "$work/jobs-$num"
+        got=$((got + n))
+        { [ "$got" -ge "$total" ] || [ "$n" -eq 0 ]; } && break
+        page=$((page + 1))
+      done
+      if [ "$got" -ne "$total" ]; then
+        say "merge-gap: window $label UNMEASURED: the jobs of run $id of #$num came back $got of $total."; failed=1; return
       fi
-      printf '%s' "$ans" | jq -c '.jobs[]' >> "$work/jobs-$num"
     done < "$work/runs-$num"
     if ! api "repos/$repo/pulls/$num/reviews?per_page=100" || ! printf '%s' "$ans" | jq -e 'type == "array"' >/dev/null 2>&1; then
       say "merge-gap: window $label UNMEASURED: GitHub did not answer for the reviews of #$num."; failed=1; return
@@ -156,7 +183,8 @@ window_report(){   # window_report <since epoch> <until epoch>
       {n: $n, jobs: [$jobs[] | {created: (.created_at | t), started: (.started_at | t), completed: (.completed_at | t)}],
        approved: ([$rv[0][] | select(.state == "APPROVED") | .submitted_at | t | select(. <= $m)] | max)}' >> "$work/details"
   done <<< "$nums"
-  jq -r --slurpfile recs "$work/records" --slurpfile det <(jq -s . "$work/details") --arg label "$label" --arg calls "$calls" "$JQ_DEFS"'
+  jq -s . "$work/details" > "$work/details.json"
+  jq -r --slurpfile recs "$work/records" --slurpfile det "$work/details.json" --arg label "$label" --arg calls "$calls" "$JQ_DEFS"'
     def ov($a; $b; $p; $m): if $a == null or $b == null then null else ([([$b, $m] | min) - ([$a, $p] | max), 0] | max) end;
     def nmax($xs): [$xs[] | select(. != null)] | max;
     def cell: if . == null then "" else tostring end;

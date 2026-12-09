@@ -32,7 +32,8 @@ field(){ jq -c "$1" "$REC" 2>/dev/null | tail -1; }
 # =================================================================================================
 # 1. A merge after two updates, with a settle wait between them: every part of the run is in the
 #    record, at the times the injected clock gave. The fixture is section 11's first (#1271): main
-#    moves three times while the first updated head is checked, so the second update waits 90s.
+#    moves three times while the first updated head is checked, so the second update waits 90s. Every
+#    time here is the injected clock's, set by the fixture, not measured.
 # =================================================================================================
 fresh "$OLD" 2 "$GREEN"
 printf '%s' "$GREEN" > "$ST/rollup-after-update"
@@ -52,7 +53,8 @@ check_eq "#4769 it took the turn once, at its start" "[1000000]" "$(field '.turn
 check_eq "#4769 and joined the line then" "[1000000]" "$(field '.turn_joined')"
 check_eq "#4769 each update from main is recorded at the time GitHub was asked" "$(jq -sc . "$ST/update-times")" "$(field '.updates')"
 # Main first moves during the first 30s sleep, so the look at 1000030 is the first to find it moving and
-# behind; it last moves at 1000090, and 90s of quiet later, at 1000180, the update is made.
+# behind; it last moves at 1000090, and 90s of quiet later, at 1000180, the update is made. Injected
+# clock times, not measured.
 check_eq "#4769 the settle wait is one span, from the look that found main moving to the update it waited for" "[[1000030,1000180,\"update\"]]" "$(field '[.settle_waits[] | [.from, .to, .until]]')"
 check_eq "#4769 the checks were seen green for the merged head" "[\"$NEWER\"]" "$(field '[.checks_green[] | .head]')"
 check_eq "#4769 the lessons review was done for the merged head" "[\"$NEWER\"]" "$(field '[.review_done[] | .head]')"
@@ -62,6 +64,22 @@ check_eq "#4769 the run ended after it sent the merge" "true" "$(field '.ended >
 check_eq "#4769 the checks green and review done times sit between the last update and the merge" "true" \
   "$(field '(.checks_green[-1].at >= .updates[-1]) and (.review_done[-1].at >= .checks_green[-1].at) and (.merge_sent[-1] >= .review_done[-1].at)')"
 check_not "#4769 a written record is not said to have failed" "timing record" "$out"
+
+# A settle wait the run did not end with an update: the branch was brought up to date by hand while
+# it waited, so the next look finds the head current, and the wait ends there, not at the run's end.
+# Main moves during the first 30s sleep; the look at 1000030 finds it moving and the head behind; a
+# push during the next sleep makes the head current, which the look at 1000060 finds. The lessons
+# review is still running then, so the run goes on to 1000090 and a wait left open would run to there.
+# Injected clock times, not measured.
+fresh "$OLD" 0 "$PENDING"
+printf '3\n3\n0\n' > "$ST/review-answers"
+printf '%s\n%s\n' \
+  "printf 1 > \"\$ST/behind\"; printf m1 > \"\$ST/main-tip\"" \
+  "printf '%s' '$NEW' > \"\$ST/head\"; printf 0 > \"\$ST/behind\"; printf '%s' '$GREEN' > \"\$ST/rollup\"" > "$ST/on-sleep"
+out="$(MWR_SETTLE_SECONDS=600 run 7 --squash)"; rc=$?
+check_eq "#4769 the hand updated fixture merges" "0" "$rc"
+check_eq "#4769 and was never updated by the run" "0" "$(count gh-calls 'pr update-branch')"
+check_eq "#4769 its settle wait ends at the look that found the head current" "[[1000030,1000060,\"current\"]]" "$(field '[.settle_waits[] | [.from, .to, .until]]')"
 
 # A second run in the same repository appends a second line, never replacing the first.
 fresh "$OLD" 0 "$GREEN"
