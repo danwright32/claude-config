@@ -101,6 +101,10 @@ if [ ! -f "$LIB" ]; then
 fi
 # shellcheck source=lib/suite-pile.sh
 . "$LIB" 2>/dev/null || fault_once lib-unreadable "suite-pile-notice: $LIB could not be read, so nothing was checked."
+# The full suite slot's queue reader, so a run waiting its turn behind a live holder is not called
+# stuck (#4676). Without it no run is spared, and every run is judged as before.
+# shellcheck source=lib/merge-turn.sh
+. "$_HD/lib/merge-turn.sh" 2>/dev/null && . "$_HD/lib/full-run-slot.sh" 2>/dev/null
 
 # TEN MINUTES, and a chosen number rather than a measurement. It has to be long enough that suites
 # starting and finishing around the breadth limit read as one stretch, and short enough that a pile

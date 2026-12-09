@@ -84,13 +84,16 @@ suite_pile_table(){
   fi
 }
 
-# The runs in line for this Mac's full suite slot, "<held|waits> <pid> <joined epoch>" a line, read
-# from the slot's own queue beside this file, wherever HOOK_TESTS_SLOT_DIR or CLAUDE_HOME puts it. In
-# a subshell, since the queue's readers set globals. Prints nothing when the queue's libraries cannot
-# be read, which leaves every run judged as it was before the slot was consulted.
-case "${BASH_SOURCE[0]}" in */*) SUITE_PILE_LIB_DIR="${BASH_SOURCE[0]%/*}" ;; *) SUITE_PILE_LIB_DIR=. ;; esac
+# The runs in line for this Mac's full suite slot, "<held|waits> <pid> <joined epoch>" a line, from
+# the slot's own reader, full_run_slot_line, wherever HOOK_TESTS_SLOT_DIR or CLAUDE_HOME puts the
+# queue. The caller that judges a pile sources lib/merge-turn.sh and lib/full-run-slot.sh beside this
+# file; this file does not, because the Slack drafts gate walks every file a tool sources, and
+# sourcing them here charged that walk to every tool sourcing this library, tools/load-window.sh
+# past its ceiling among them (#4676). In a subshell, since the queue's readers set globals. Prints
+# nothing without the reader, which leaves every run judged as it was before the slot was consulted.
 suite_pile_line(){
-  ( . "$SUITE_PILE_LIB_DIR/merge-turn.sh" && . "$SUITE_PILE_LIB_DIR/full-run-slot.sh" && full_run_slot_line ) 2>/dev/null
+  declare -F full_run_slot_line >/dev/null || return 0
+  ( full_run_slot_line ) 2>/dev/null
 }
 
 # Judges a table on stdin. Prints NOTHING when there is no pile. Otherwise prints

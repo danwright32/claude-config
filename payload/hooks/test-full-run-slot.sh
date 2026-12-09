@@ -314,7 +314,7 @@ else check "#4676 the slot lists the holder as holding and this run as waiting, 
 # And the pile check, handed a table where that runner has waited twice the age limit behind the
 # holder, spares it.
 printf '%s     1 00:10:00 sleep 900\n%s     1 02:00:00 /bin/bash %s\n' "$HK" "$rk" "$FXR" > "$T/table7"
-pile7(){ ( . "$DIR/lib/suite-pile.sh" && export HOOK_TESTS_SLOT_DIR="$SLOT" SYNC_PS_FIXTURE="$T/table7" \
+pile7(){ ( . "$DIR/lib/suite-pile.sh" && . "$DIR/lib/merge-turn.sh" && . "$DIR/lib/full-run-slot.sh" && export HOOK_TESTS_SLOT_DIR="$SLOT" SYNC_PS_FIXTURE="$T/table7" \
   && suite_pile_table | suite_pile_scan 3600 8 | suite_pile_kill_pids ) 2>&1; }
 k7="$(pile7)"
 [ -z "$k7" ] && check "#4676 the pile check does not name a run waiting for the slot" ok \
