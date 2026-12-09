@@ -9522,15 +9522,38 @@ change on, and #4182 adds the hold on a merge that grew past the version picked.
   read back by that format's reader, field by field. The mod draws the line Dan sees and writes
   a `dispatched` line to `decisions.jsonl`.
 - **The builder's claim.** A builder's worktree is on a branch that names no issue, so nothing on
-  the branch says what it is built under. Its first call is the claim tool with `issue` in place
-  of `offer`. Where a dispatch for that issue is on record from the builder's own main session,
+  the branch says what it is built under. Once its worktree is made, and before its first change,
+  it calls the claim tool with `issue` in place of `offer` and the worktree's folder as the path.
+  Where a dispatch for that issue is on record from the builder's own main session,
   the claim writes the pass the dispatch allows for the branch the path is on: one from Dan's
   answer under an offer, with the offer read again from the store at the claim, or an exemption
   with its counts. The pass names the agent. With no record, a record another session wrote, or
   an offer the store no longer holds an answer for, the claim is refused with the words
   `HAND_BACK` holds, and a `claim-refused` line says which. The orchestrate skill's
-  `agent-rules.md` tells a builder to make the claim before its first change and to build
-  nothing when it is refused.
+  `agent-rules.md` tells a builder to make the claim once its worktree is made and before its
+  first change, and to build nothing when it is refused for any reason but the one below.
+- **A path that is not on disk keeps no pass (#4722).** A path's checkout is the nearest folder
+  above it that is one, so the folder of a worktree that is not made yet reads as the main
+  checkout. Eight builders in five repositories claimed that way between 2026-12-04 and
+  2026-12-08, 4 to 13 seconds before `git worktree add`, because the dispatch's answer told them to
+  make the claim their first call. Each claim was kept for the main checkout and covered no
+  change on the builder's branch, and where the main checkout was on no branch two builders of one
+  session shared one key, so the second claim was written over the first. Every tool that keeps a
+  pass for the checkout its path is in (the two claims, the exemption, the pairing, the urgent
+  patch and the release) now asks whether the path is on disk, through one helper
+  (`notOnDisk` in `hooks/passes.ts`), and refuses one that is not with a `path-not-there` line in
+  `events.jsonl`, keeping nothing: the caller makes the worktree and sends the same call again. A
+  disk that cannot answer is the guard's own failure, never "not there". The dispatch and the
+  cover read only which repository the path is in, so they take a path that is not made yet, and
+  `subjectAt` does not ask, since the watcher places a file about to be written through it. The
+  key stays by branch, with no worktree path in it: a merge is matched to a branch from the pull
+  request's head, a worktree's folder is reused for another branch, and it is removed before the
+  result is recorded.
+- **A claim written over a live claim under another offer says so (#4722).** Writing a claim over
+  a claim is ordinary, mostly one branch claimed again under a newer offer for the same issue, so
+  it is never refused and Dan's line stays as it is. The answer to the caller ends with one more
+  sentence, naming the offer replaced, and a claim over the same offer or over any other kind of
+  pass says nothing more.
 - **A subagent makes a pass no other way.** A subagent's dispatch, its claim of an offer, its
   cover and its exemption are each refused. The claim with `issue` is the one call of a subagent
   that writes a pass, and it writes only what the main session's record allows.
@@ -10857,7 +10880,7 @@ other tool of the mod deferred, so a feature never sets this itself.
 - **Shown up front: `offer`, `claim` and `result`.** Each is named mid turn by the guard itself,
   where a session has no reason to search first: `offer` by the refusals of claim, release and the
   design tool and by its own picker refusals; `claim` by the dispatch tool's answer, which makes it
-  a dispatched agent's mandatory first call, and by the release refusal; `result` by the merge
+  the call a dispatched agent must make before its first change, and by the release refusal; `result` by the merge
   hold. Outside this mod, goal-box's `goal_accomplished` (#1708) and area-check's `decide` (named
   by the first edit hold) stay up front for the same reason.
 - **Loaded on demand: `cover`, `dispatch`, `design`, `urgent`, `release`, `pairing` and
