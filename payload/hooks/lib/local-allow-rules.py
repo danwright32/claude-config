@@ -62,10 +62,10 @@ detector being complete (L27):
     and a new line only, and only as far as the program. No program is shown after a word holding
     a quote or an escape (a word inside a quoted value is not the program), after an assignment
     with nothing behind its =, after an assignment whose value holds $, a backtick, an opening
-    bracket or brace, or one of | & ; < > (a substitution, an array or a brace can run past the
-    next space, so the word after it may still be inside the value, and a separator ends the
-    command inside the word), when a quote before the program never closes, or for a first word
-    starting with a dash;
+    bracket, or one of | & ; < > (a substitution or an array can run past the next space, so the
+    word after it may still be inside the value, and a separator ends the command inside the
+    word), when a quote before the program never closes, or for a first word starting with a
+    dash. An opening brace with no $ before it ends at the space, so the word after it is named;
   the name before the bracket of a rule that is not a Bash rule is never shown as typed. One of
     Claude Code's own tools (CLAUDE_CODE_TOOLS below) shows as that tool, a name starting mcp__
     shows as "an MCP tool", and anything else shows as "rule". The name is the whole text before
@@ -311,6 +311,7 @@ SearchSkills SendFeedback SendFile SendMessage SendUserFile SendUserMessage Shar
 ShowOnboardingRolePicker Skill SlashCommand SubagentHandback SuggestConnectors
 SuggestPluginInstall SuggestSkills Task TaskCreate TaskGet TaskList TaskOutput TaskStop
 TaskUpdate TodoWrite ToolSearch WaitForMcpServers WebFetch WebSearch Workflow Write
+memory_list memory_read memory_write propose_skills request_computer
 """.split())
 MCP_TOOL = "an MCP tool"
 _TEMP = re.compile(
@@ -332,10 +333,11 @@ _ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=(.*)$", re.S)
 # What a shell splits a command's words on. A carriage return is not one of them.
 _WORD_BREAK = " \t\n"
 _WORDS = re.compile("[^%s]+" % _WORD_BREAK)
-# What makes an assignment's value more than one plain word to a shell. $( ), $[ ], ${ }, backticks,
-# an array's brackets and a brace list can run past the next space, and a separator ends the
-# command inside the word, so the program is no longer the word after it.
-_NOT_ONE_WORD = re.compile(r"[$`({|&;<>]")
+# What makes an assignment's value more than one plain word to a shell. $( ), $[ ], ${ }, backticks
+# and an array's brackets can run past the next space, and a separator ends the command inside the
+# word, so the program is no longer the word after it. A brace with no $ before it is not here: a
+# shell ends that word at the space and runs the word after it.
+_NOT_ONE_WORD = re.compile(r"[$`(|&;<>]")
 _NUMBER_ARG = re.compile(r"^[0-9]{3,}$")
 
 
@@ -460,7 +462,7 @@ def _program(cmd, project, look):
 
     The words are read as a shell reads them, quotes honored, and no program is shown where that
     reading is not sure: a word inside a quoted value is not the program, and neither is one inside
-    a substitution, an array or a brace."""
+    a substitution or an array."""
     lex = shlex.shlex(cmd, posix=True)
     lex.whitespace_split, lex.commenters, lex.whitespace = True, "", _WORD_BREAK
     as_written = _WORDS.findall(cmd)
@@ -822,7 +824,9 @@ def sweep(settings_file, project, common):
         return 0
     # Counted in entries of the file, as an offer counts, so a rule saved more than once is the same
     # number in every line.
-    entries = lambda fps: sum(1 for f in flagged if fingerprint(f[1]) in fps)
+    def entries(fps):
+        return sum(1 for f in flagged if fingerprint(f[1]) in fps)
+
     if source != "startup":
         if new or waiting:
             print("Local allow rules (%s): %s holds flagged allow rules not said before (%d), but this session start "

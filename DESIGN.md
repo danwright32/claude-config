@@ -1585,16 +1585,19 @@ without it (each was taken out of a copy of the module and the suite run against
   that is no assignment (a URL with a query) is the program word itself, not skipped. A quote
   left open after the program hides nothing, so a prefix rule cut inside a quoted argument keeps
   its program. 3 of the 1690 rules above lost their program to this reading.
-- A third review found five values a shell reads as one word and this reading split, so a word
-  inside one was named as the program when it was itself a program on the PATH (`yes`, `open`):
-  an unquoted `$( ... )`, backticks, `${NAME:- ... }`, an array and a brace list. No token could
-  show that way, only the wrong program. So no program is shown after an assignment whose value
-  holds `$`, a backtick, an opening bracket or brace, or one of `| & ; < >` (a separator ends the
-  command inside the word, so the word after it is an argument of a program named there). The
-  words are split on a space, a tab and a new line only, as a shell splits them: a carriage
-  return or any other blank character stays inside its word, so `NAME=<word><CR><word> prog`
-  names `prog`. Counted on 2026-12-09 over the same 16 files: none of the 1636 Bash rules named
-  with a program lost it, gained one or changed it.
+- A third review found values a shell reads as one word and this reading split, so a word inside
+  one was named as the program when it was itself a program on the PATH (`yes`, `open`): an
+  unquoted `$( ... )`, backticks, `${NAME:- ... }` and an array. No token could show that way,
+  only the wrong program. So no program is shown after an assignment whose value holds `$`, a
+  backtick, an opening bracket, or one of `| & ; < >` (a separator ends the command inside the
+  word, so the word after it is an argument of a program named there). The words are split on a
+  space, a tab and a new line only, as a shell splits them: a carriage return or any other blank
+  character stays inside its word, so `NAME=<word><CR><word> prog` names `prog`. That review
+  listed a brace list (`NAME=a{ word , word }b prog`) with them, and the first build of this hid
+  the program after an opening brace too. Measured on 2026-12-09 in bash and in zsh, a brace with
+  no `$` before it ends at the space and the word after it is what runs, so that word is the
+  program and is named; `${ ... }` is covered by its `$`. Counted on 2026-12-09 over the same 16
+  files: none of the 1636 Bash rules named with a program lost it, gained one or changed it.
 - The name before the bracket of a rule that is not a Bash rule is never shown as typed (Dan,
   2026-12-09). Until then a tool name passed the tests of a path part and was checked against no
   list, so a plain name of 32 characters or fewer was shown as written, and the third review
@@ -1607,7 +1610,10 @@ without it (each was taken out of a copy of the module and the suite run against
   (`CLAUDE_CODE_TOOLS`): the tools reference in Claude Code's documentation, the tools declared
   in `tools/typescript/claude-code-types/claude-code-tools/`, and the names earlier versions
   used. The installed hook cannot read that types folder, which is outside the payload, so the
-  list is written out and nothing checks it against a later build. The costs: a rule for a
+  list is written out. The suite, which runs in a checkout where the folder is, fails when the
+  list lacks a tool that folder declares (it lacked five with lower case names when the check was
+  written), and says the check is unmeasured where the folder is absent. Nothing checks the list
+  against a build newer than that folder. The costs: a rule for a
   connected server's tool is no longer told apart by its server, and a tool Claude Code adds
   later reads `rule` until the list has it, which hides the tool and shows nothing typed. Counted
   the same day over the same 16 files: all 13 flagged rules of other tools are named by a tool on

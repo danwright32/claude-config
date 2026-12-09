@@ -713,12 +713,14 @@ check "#4608 quoted value: a quote left open before the program hides it" "$(has
 check "#4608 quoted value: a word inside an escaped value is not the program" "$(has 'rule 8 (Bash): ')"
 check "#4608 quoted value: a first word starting with a dash is not a program, even one on the PATH" "$(has 'rule 9 (Bash): ')"
 
-# A value holding $, a backtick, an opening bracket or a brace can run past the next space as a
-# shell reads it, so the word after such an assignment may still be inside the value and is not the
-# program. A value holding a separator names a second program inside the word, so the word after it
-# is that program's argument. Each such word here is mytool, a program on the PATH, so only the
-# reading keeps it out. A carriage return splits no word in a shell, so the value it sits in is one
-# word and the program after it is the true one. Rules 6 and 7 are the controls.
+# A value holding $, a backtick or an opening bracket can run past the next space as a shell reads
+# it, so the word after such an assignment may still be inside the value and is not the program. A
+# value holding a separator names a second program inside the word, so the word after it is that
+# program's argument. Each such word here is mytool, a program on the PATH, so only the reading
+# keeps it out. A carriage return splits no word in a shell, so the value it sits in is one word
+# and the program after it is the true one. An opening brace with no $ before it ends at the space
+# like any other character (bash and zsh both run the word after NOTE=a{), so the word after it is
+# the program and is named. Rules 6, 7 and 12 are the controls.
 world substitution
 fixture 'Bash(NOTE=$( mytool list ) kill 48213)' \
   'Bash(NOTE=`echo mytool list` kill 48213)' \
@@ -730,8 +732,10 @@ fixture 'Bash(NOTE=$( mytool list ) kill 48213)' \
   'Bash(NOTE=x;echo mytool 48213)' \
   'Bash(NOTE=x|echo mytool 48213)' \
   'Bash(NOTE=x&&echo mytool 48213)' \
-  'Bash(NOTE=x>echo mytool 48213)'
+  'Bash(NOTE=x>echo mytool 48213)' \
+  'Bash(NOTE=a{ mytool list }b kill 48213)'
 offer
+check "#4608 substitution: an opening brace alone ends at the space, so the program after it is named" "$(has 'rule 12 (Bash mytool): ')"
 for n in 8 9 10 11; do
   check "#4608 substitution: rule $n, a value holding a separator ends the command, so the word after it is not named" "$(has "rule $n (Bash): ")"
 done
@@ -820,6 +824,32 @@ check "#4608 tool name: another of Claude Code's own tools is shown" "$(has 'rul
 check "#4608 tool name: a tool's name before a space is not the whole name" "$(has 'rule 14 (rule): ')"
 check "#4608 tool name: a typed name that only starts with a tool's name is a rule" "$(has 'rule 15 (rule /tmp/...): ')"
 check "#4608 tool name: every rule of the fixture is offered" "$(has '15 are flagged:')"
+
+# The list a tool's name is shown from is written out in the module, because the installed hook
+# cannot read the repository's own record of Claude Code's tools. In a checkout that record is
+# there, so every tool it declares must be on the list, or a tool a later build adds reads "rule"
+# with nothing to say so.
+TYPES="$DIR/../../tools/typescript/claude-code-types/claude-code-tools/index.d.ts"
+if [ -f "$TYPES" ]; then
+  OUT="$(python3 -c '
+import importlib.util, re, sys
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("lar", sys.argv[1])
+lar = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(lar)
+declared = set(re.findall(r"^    ([A-Za-z_][A-Za-z0-9_]*)\??: ", open(sys.argv[2], encoding="utf-8").read(), re.M))
+missing = sorted(declared - lar.CLAUDE_CODE_TOOLS)
+if not {"Read", "Bash", "WebFetch"} <= declared:
+    print("the types file was not read as a list of tools: %d names found" % len(declared))
+elif missing:
+    print("declared and not listed: " + " ".join(missing))
+else:
+    print("ok")
+' "$LIB" "$TYPES" 2>&1)"
+  check "#4608 tool list: every tool the repository's types file declares is in CLAUDE_CODE_TOOLS" "$OUT"
+else
+  echo "SUITE-PART-UNMEASURED the tool list against the types file: $TYPES is not there, as in an installed copy"
+fi
 
 # Looking names up has a time limit, so a disk that does not answer cannot hold the session start.
 # Past it nothing more is looked up, the rules are named by what is already known, and that is said.

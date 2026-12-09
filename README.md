@@ -12671,8 +12671,8 @@ repository's own `.claude/worktrees` is not a temp folder; `/tmp` and `/var/tmp`
   - the command is read with quotes honored, and no program is named after a quoted or escaped
     value, after an assignment with nothing behind its `=`, or for a first word starting with a
     dash: a word inside `NAME="several words"` is never taken for the program. Neither is a word
-    after a value holding `$`, a backtick, an opening bracket or brace, or one of `| & ; < >`, so
-    one inside `NAME=$( ... )`, backticks, `${NAME:- ... }` or an array is not named;
+    after a value holding `$`, a backtick, an opening bracket, or one of `| & ; < >`, so one
+    inside `NAME=$( ... )`, backticks, `${NAME:- ... }` or an array is not named;
   - a program's name passes the same tests as a path part (plain characters, 32 at most, no long
     run of hex or of mixed letters and digits); one that fails reads `Bash`;
   - for a rule that is not a Bash rule, the name before the bracket is never shown as typed
@@ -12680,7 +12680,8 @@ repository's own `.claude/worktrees` is not a temp folder; `/tmp` and `/var/tmp`
     `WebFetch` and the rest, from the one list `CLAUDE_CODE_TOOLS` in `lib/local-allow-rules.py`),
     a name starting `mcp__` shows as `an MCP tool`, and anything else shows as `rule`. So a rule
     for a connected server's tool is not told apart by its server, and a tool Claude Code adds
-    later reads `rule` until it is added to that list;
+    later reads `rule` until it is added to that list. The suite fails in a checkout when the
+    list lacks a tool that `tools/typescript/claude-code-types/claude-code-tools/` declares;
   - a rule holding a key or token is named by its program alone, such as
     `rule 6 (Bash curl): holds a key or token`.
 
