@@ -4946,3 +4946,114 @@ another record, is left open. The choices:
   read here, and a stop was not reproduced: the README's readings found a 12.7 MB transcript
   written like a small one and did not try a conversation that long.
 
+
+## Pull requests a session left open are picked up, and counted every day (#4691)
+
+A pull request is watched only by the session that opened it, so one left open when that session
+ends is watched by nothing. Dan chose the bigger version on 2026-12-08: the check at a session's
+end, the pickup in `/next-issue`, and a daily count for every repository on both Macs' project
+lists. How it works is in README, "Pull requests a session left open". The decisions:
+
+- **One reader.** `skills/next-issue/old-pull-requests.py` decides whose a pull request is, how old
+  it is and which bucket it is in, for the skill, the Stop hook (`mine`) and the daily count
+  (`count`). The project list is read through `hooks/lib/project-list.sh`, the one reader of it.
+- **Whose.** A pull request is Dan's when its author is one of the accounts `gh auth status` names
+  on the Mac. `--author @me` names only the active account, and his pull requests are opened under
+  more than one. A teammate's pull request in a work repository is never counted or touched.
+- **Orphaned means older than 2 days.** A session's own work is usually merged within the hour, so
+  a pull request 2 days old has outlived its session. Nothing reads whether the session is still
+  alive: a long running session working on one past 2 days can find it in another session's list,
+  and the merge path still goes through `merge-when-ready.sh`, which waits for green and the
+  lessons review.
+- **Ready and green merges, and what it changes is not judged.** The first builds sorted a pull
+  request by what it changed: a path or a changed line that looked like a safety control sent it to
+  Dan. Those word and path rules missed two pull requests that weakened a suite, and with them
+  tightened every one of 52 real pull requests waited on him. Asked on 2026-12-08 whether
+  `/next-issue` should merge an old pull request it judges safe without asking, Dan answered in the
+  picker, in his own words: "I don't think it needs to even judge as safe. if it's ready to merge
+  and all checks are green, it can merge". So the merge bucket is a pull request that is not a
+  draft, has no conflict with its base and has every check green, whichever session opened it, and
+  the helper reads nothing of its changes. Everything short of that is a question to him: a draft,
+  a conflict, a check that did not pass or has not finished, a review asked for or missing. Three
+  readings stay on the ask side because they are not plainly ready. No check reported at all is
+  not every check green, since a repository whose checks stopped reads the same. A conflict GitHub
+  has not worked out is read once more and, still unanswered, is not read as none. And a
+  description that says the pull request waits on Dan's sign off is taken at its word: that is
+  the author saying it is not ready, not the helper judging its changes, and 26 of the 51 real
+  ones say so. Measured on this repository on 2026-12-08 under this rule: 51 old, 7 merge, 44 ask
+  (26 sign off in the description, 9 a check that did not pass, 8 a conflict, 1 draft), 0 to ask
+  about closing. The merge itself is `check <n> && merge-when-ready.sh <n>`, so a pull request
+  that is no longer ready when it is read again is not merged, and the watcher hands the merge to
+  every merge gate, which judge it as they judge any other. A wrapper that merged inside Python
+  would hide the merge from those gates and the merge quiz, so the watcher is run as its own
+  command.
+- **A session's own pull request waits on its checks, not on Dan.** Minutes after `gh pr create`
+  the checks are still running and GitHub has often not said whether it conflicts. For the session
+  that opened it (`check --own`, and the Stop hook's `mine`) those are the watcher's to wait on,
+  so only a draft, a conflict, a check that did not pass, a review, or a description that waits
+  on Dan keeps it from the watcher. One of those is said with what keeps it, for the session to
+  put right or ask Dan about.
+- **The check reads the repository it is told.** `check` read the pull request of whatever
+  repository the command ran in, and the Stop hook's command had no folder, so from another
+  repository's checkout it judged that repository's pull request of the same number and the
+  watcher merged the named one unchecked. `check --repo` now reads the named repository, with
+  whichever of the Mac's accounts can read it, the hook hands the same `--repo` to the check and
+  the watcher, and `list` and `offer`, which read only the folder's repository, refuse a `--repo`
+  rather than ignore it.
+- **Nothing closes without Dan's pick.** The first build closed a pull request when an issue it
+  named was closed. That broke his recorded rule (#1767, in the scope modes mod's winddown.ts): he
+  would rather merge a pull request than close it, and a closed issue is no proof its work is
+  unwanted. It also read too much as an issue: `gh issue view` answers a pull request's number with
+  the pull request, so "fixes #n" naming a closed pull request read as a closed issue, one closed
+  issue of two was enough, and the year of a date in a branch name was read as a number. So the
+  helper holds no command that closes, the numbers read are closing keywords and the ones the
+  branch names (read by mod-kit's one reader of a branch, never a second reading kept here), each is confirmed an issue at the issues endpoint, every one has to be
+  closed, and the result is a question: `Close it unmerged` is the answer the scope modes mod
+  records as his own decision, in a question that names that pull request and no other.
+- **One old pull request question a picker.** The first build put every ask row ahead of the
+  issues, four questions a picker, so 50 rows left the issues no question for a dozen runs. Now the
+  issue question always comes first and at most one pull request follows it. The other choice was
+  a picker of their own after the issue is picked, which drains four a run but puts a second
+  dialog between Dan's pick and the work starting on every run. One a run costs him one more
+  answer and nothing else, and the backlog is the triage's job, not the loop's. Which one is
+  `offer`'s choice: the one offered longest ago, so a pull request he leaves open comes round only
+  after the others, and none can hold the slot.
+- **The list is kept, and nothing acts on a kept row.** Measured on 2026-12-08, sorting cost 42 to 91 seconds for 52 pull
+  requests, on every `/next-issue` run, while it read each one's changes; reading only issues and
+  a second reading of the unanswered conflicts it was 59 seconds for 51. The daily count now keeps each repository's sorted list,
+  and `list` says it for 36 hours with its age (under a second). The window is the count's 24 hour
+  interval and half again, so one late run does not send every session back to GitHub, and a count
+  that stopped does within a day and a half. `check` and `offer` read the pull request again
+  before a merge or a question, so a stale row costs one read and is dropped.
+- **Told once per pull request, and only its own.** The Stop hook says each open pull request once
+  per session. Said at every turn end while a session sees one through to merge, it would be read
+  past; one left open anyway is caught by the pickup and the count. It counts a pull request as the
+  session's only on its own `gh pr create` call with that pull request's link as the result. The
+  first build counted every pr-link record, which is also written on a view, and told a session to
+  merge another live session's pull request. Measured on 2026-12-08 on the 400 newest transcripts here: 205
+  linked pull requests, 175 opened by the session's own call, none by one of its agents, 30 only
+  touched. The call is found after any variables set for it and after `env` or `rtk`: a review's
+  scan of 1,072 transcripts found 4 creates missed of 1,404, all written
+  `GH_TOKEN=$(gh auth token -u name) gh pr create`, the form the global rules give for scoping an
+  account, whose value holds spaces. The call is now found by the shared reader, lib/shell-words.py, the way the push gates read a gh subcommand, which also finds it in a string handed to a shell, behind gh's own flags and behind a zsh precommand word. A read that fails is said at every turn end it fails, in one line, with each gh call
+  held to 5 seconds and the reading to 12: the first build waited 40 seconds a turn and said so
+  once.
+- **Each Mac counts its own list.** The work MacBook's projects are in its own `projects.local.txt`,
+  which the sync never carries, so its count reads and keeps its work repositories only there.
+- **Where the alert goes.** The alert text follows the Slack alert standard and passes
+  `check_alert.py`, but it is shown as a desktop notification when it changes and as a `stuck`
+  record in every session while it lasts. This repository has no Slack route, and the drafts only
+  gate refuses code that posts, so posting it to Slack is a decision for Dan.
+- **Silence means healthy only with a missed run alert.** A clean day writes nothing Dan sees, so
+  `stuck` says a count not finished in two days, or never run since install.
+- **An alert belongs to the run that made it.** The helper writes its alert only after it has
+  counted, so a run that stopped first (no account could be read, or the helper crashed) left the
+  alert of the run before in place. Its first line was the one last shown, so the failure was
+  shown to nobody. The job now has the helper write beside the kept alert and swaps it in only
+  when this run made one; a run that made none removes the kept one, and its failure is what is
+  shown.
+- **An origin address is never written.** A project whose origin is not a GitHub repository is a
+  reason in `failed`, `last-run`, the `stuck` record and the notification, and an origin can
+  carry a credential (`https://name:token@host/...`). So the name and token are dropped before
+  the address is read, which also lets such a GitHub origin be counted as its repository, and
+  the reason says only that the origin could not be read as a GitHub repository.
