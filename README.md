@@ -3091,7 +3091,8 @@ input named and wrote what it found, so a made up transcript left a line saying 
 wording he never saw. Three things now hold that:
 
 - **The command line a session can run only reads the record.** `python3
-  ~/.claude/hooks/lib/announce-approval.py list` prints it, and `... check --repo <owner/name>
+  ~/.claude/hooks/lib/announce-approval.py list` prints it (with `--repo <owner/name> --pr
+  <number>`, only the lines naming that pull request), and `... check --repo <owner/name>
   --hash <sha256> [--pr <number>]` says whether that wording is approved on it. Neither reads
   standard input, a transcript or a picker, and neither writes.
 - **An approval is written only when a hook asks.** The merge gate asks through `check ... --claim`
@@ -3150,9 +3151,13 @@ settled:
 - Only the wording the pull request merged on is drafted, counted or copied, since a description
   can be edited after the merge by a command no hook judges. The same library's `claimed` check
   holds the wording's hash to the hash of that pull request's latest claim line in the record of
-  approvals, read through `announce-approval.py list`, which writes nothing. The mod asks it before
-  a card asks for a draft, before a draft is counted and before Copy hands the wording over. Wording
-  that fails it is kept as an entry that cannot be drafted, with the reason. A pull request that
+  approvals, read through `announce-approval.py list --repo <owner/name> --pr <number>`, which
+  writes nothing and prints only that pull request's lines (#4723: the whole record passed 3 MB
+  within weeks, past the 1 MB a child's output gets by default, and every listing failed). The mod
+  asks it before a card asks for a draft, before a draft is counted and before Copy hands the
+  wording over. Wording that fails it is kept as an entry that cannot be drafted, with the reason;
+  a listing that fails says so, and names the record, which holds his approval and the name of the
+  file holding the wording he approved. A pull request that
   went back to wording it claimed earlier reads as changed, which refuses a draft: the harmless side.
 - While one is owed it is said in four places. A row pinned in the band, "Announcement for agents"
   in violet, one line saying where the draft stands, then Copy, Mark sent and Not announcing; the
