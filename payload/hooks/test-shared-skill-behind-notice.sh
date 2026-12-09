@@ -19,11 +19,30 @@ H="$DIR/shared-skill-behind-notice.sh"
 pass=0
 fail=0
 check() { if [[ "$2" == "ok" ]]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1 ($2)"; fi; }
-says() { case "$2" in *"$3"*) check "$1" ok ;; *) check "$1" "wanted [$3] in: ${2:0:400}" ;; esac; }
-silent() { [ -z "$2" ] && check "$1" ok || check "$1" "it said: ${2:0:400}"; }
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/test-shared-skill-behind-notice.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
+printf '{"session_id":"s1","hook_event_name":"SessionStart"}' > "$WORK/input"
+
+# Every run keeps the hook's stdout, stderr and exit code apart, so a hook that is missing, crashes
+# or prints an error is never read as one that chose to say nothing. Each silent case is followed
+# by its control, the same fixture with one field changed so that the hook must speak: a harness
+# that cannot run the hook fails the pair.
+OUT=""; ERR=""; RC=0
+run_hook() {   # $1 = state dir, $2 = now -> OUT, ERR, RC
+  CLAUDE_SHARED_SKILL_REPO="$REPO" CLAUDE_SHARED_SKILL_STATE="$1" CLAUDE_SHARED_SKILL_NOW="$2" \
+    bash "$H" < "$WORK/input" > "$WORK/stdout" 2> "$WORK/stderr"
+  RC=$?
+  OUT="$(cat "$WORK/stdout")"; ERR="$(cat "$WORK/stderr")"
+}
+silent() {   # $1 = case: the last run exited 0 with nothing on stdout or stderr
+  if [ "$RC" -eq 0 ] && [ -z "$OUT" ] && [ -z "$ERR" ]; then check "$1" ok
+  else check "$1" "exit $RC, stdout [${OUT:0:200}], stderr [${ERR:0:200}]"; fi
+}
+says() {   # $1 = case, $2 = words: the last run exited 0 and its stdout, which Claude Code reads, holds them
+  if [ "$RC" -ne 0 ]; then check "$1" "exit $RC, stderr [${ERR:0:300}]"
+  else case "$OUT" in *"$2"*) check "$1" ok ;; *) check "$1" "wanted [$2] in stdout: ${OUT:0:400}" ;; esac; fi
+}
 
 # Git runs with no system config and a global config holding only an identity, so no setting of
 # this Mac's names a program git would start.
@@ -37,48 +56,62 @@ git -C "$REPO" add skill.md
 GIT_COMMITTER_DATE="@1700000000 +0000" GIT_AUTHOR_DATE="@1700000000 +0000" git -C "$REPO" commit -q -m first
 blob1="$(git -C "$REPO" rev-parse main:skill.md)"
 
-notice() {   # $1 = state dir, $2 = now -> what the hook prints on stdout; its exit code is $?
-  printf '{"session_id":"s1","hook_event_name":"SessionStart"}' \
-    | CLAUDE_SHARED_SKILL_REPO="$REPO" CLAUDE_SHARED_SKILL_STATE="$1" CLAUDE_SHARED_SKILL_NOW="$2" bash "$H" 2>/dev/null
-}
 record() {   # $1 = state dir, then key<TAB>value lines as they are written
   mkdir -p "$1"; local d="$1"; shift
   printf '%s\n' "$@" > "$d/status"
 }
 T=$'\t'
 
-out="$(notice "$WORK/none" 1700000000)"; rc=$?
-silent "no record: silence" "$out"
-[ "$rc" -eq 0 ] && check "no record: exits 0" ok || check "no record: exits 0" "exit $rc"
+run_hook "$WORK/none" 1700000000
+silent "no record: exit 0 and silence on both streams"
+record "$WORK/none-control" "outcome${T}failed" "reason${T}the push was refused"
+run_hook "$WORK/none-control" 1700000000
+says "no record, control: the same folder holding a failed record speaks" "could not be published"
 
 record "$WORK/skipped" "outcome${T}skipped" "reason${T}no shared repository is set on this Mac"
-silent "skipped: silence, since only the publishing Mac can tell whether the copy is behind" "$(notice "$WORK/skipped" 1700000000)"
+run_hook "$WORK/skipped" 1700000000
+silent "skipped: exit 0 and silence, since only the publishing Mac can tell whether the copy is behind"
+record "$WORK/skipped-control" "outcome${T}failed" "reason${T}no shared repository is set on this Mac"
+run_hook "$WORK/skipped-control" 1700000000
+says "skipped, control: the same record with outcome failed speaks" "could not be published"
 
 record "$WORK/failed" "outcome${T}failed" "reason${T}the push was refused:${T}remote  said no" "reason${T}a later line" "behind_since${T}1700000000"
-out="$(notice "$WORK/failed" 1700003600)"
-says "failed: says the copy could not be published" "$out" "could not be published"
-says "failed: with the recorded reason, whole, tab and spaces included" "$out" "remote  said no"
-case "$out" in *"a later line"*) check "failed: the reason is the first line that holds it" "it said the later one" ;; *) check "failed: the reason is the first line that holds it" ok ;; esac
-says "failed: and since when, in ET" "$out" "ET on"
+run_hook "$WORK/failed" 1700003600
+says "failed: says the copy could not be published" "could not be published"
+says "failed: with the recorded reason, whole, tab and spaces included" "remote  said no"
+if [ "$RC" -eq 0 ] && [[ "$OUT" == *"remote  said no"* ]] && [[ "$OUT" != *"a later line"* ]]; then
+  check "failed: the reason said is the first line that holds it, and only that one" ok
+else
+  check "failed: the reason said is the first line that holds it, and only that one" "exit $RC, stdout [${OUT:0:400}]"
+fi
+says "failed: and since when, in ET" "ET on"
 
 record "$WORK/current" "outcome${T}ok" "ref${T}main" "inputs${T}skill.md" "source_blobs${T}skill.md=$blob1" "attempted_at${T}1700000000"
-silent "ok and main unchanged: silence" "$(notice "$WORK/current" 1700090000)"
+run_hook "$WORK/current" 1700090000
+silent "ok and main unchanged: exit 0 and silence on both streams"
+record "$WORK/current-control" "outcome${T}ok" "ref${T}main" "inputs${T}skill.md" "source_blobs${T}skill.md=0000000000000000000000000000000000000000" "attempted_at${T}1700000000"
+run_hook "$WORK/current-control" 1700090000
+says "ok and main unchanged, control: the same record naming another published text speaks" "may be behind"
 
 printf 'two\n' > "$REPO/skill.md"
 GIT_COMMITTER_DATE="@1700100000 +0000" GIT_AUTHOR_DATE="@1700100000 +0000" git -C "$REPO" commit -q -am second
-silent "ok, main changed ten minutes ago: not yet behind" "$(notice "$WORK/current" 1700100600)"
-out="$(notice "$WORK/current" 1700107200)"
-says "ok, main changed two hours ago with no publish since: says it may be behind" "$out" "may be behind"
-says "and that no publish has run since" "$out" "no publish has run on this Mac since"
+run_hook "$WORK/current" 1700100600
+silent "ok, main changed ten minutes ago: exit 0 and silence, not yet behind"
+run_hook "$WORK/current" 1700107200
+says "ok, main changed two hours ago with no publish since (the control of ten minutes): says it may be behind" "may be behind"
+says "and that no publish has run since" "no publish has run on this Mac since"
 
 record "$WORK/badref" "outcome${T}ok" "ref${T}no-such-ref" "inputs${T}skill.md" "source_blobs${T}skill.md=$blob1"
-says "ok, but the ref cannot be read: says it could not be checked" "$(notice "$WORK/badref" 1700107200)" "could not be checked"
+run_hook "$WORK/badref" 1700107200
+says "ok, but the ref cannot be read: says it could not be checked" "could not be checked"
 
 record "$WORK/noinputs" "outcome${T}ok"
-says "ok, but the record names no ref or inputs: says so" "$(notice "$WORK/noinputs" 1700107200)" "names no ref or inputs"
+run_hook "$WORK/noinputs" 1700107200
+says "ok, but the record names no ref or inputs: says so" "names no ref or inputs"
 
 record "$WORK/garbled" "something${T}else"
-says "a record with no outcome: said as a fault" "$(notice "$WORK/garbled" 1700107200)" "could not be read"
+run_hook "$WORK/garbled" 1700107200
+says "a record with no outcome: said as a fault" "could not be read"
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

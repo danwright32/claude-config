@@ -189,9 +189,33 @@ publish(){   # $1 = config clone, $2 = state dir, $3 = shared bare repo
     python3 "$1/tools/shared-skill/publish.py" publish --repo "$1" --state "$2" 2>&1
 }
 status_of(){ sed -n "s/^$2	//p" "$1/status" 2>/dev/null; }
-notice(){   # $1 = config clone, $2 = state dir, $3 = now (epoch) -> what the session start hook says
-  printf '{"session_id":"s1","hook_event_name":"SessionStart"}' \
-    | CLAUDE_SHARED_SKILL_REPO="$1" CLAUDE_SHARED_SKILL_STATE="$2" CLAUDE_SHARED_SKILL_NOW="${3:-}" bash "$NOTICE" 2>/dev/null
+# The session start hook's stdout, stderr and exit code are kept apart, so a hook that is missing
+# or crashes is never read as one that chose to say nothing.
+printf '{"session_id":"s1","hook_event_name":"SessionStart"}' > "$WORK/notice-input"
+N_OUT=""; N_ERR=""; N_RC=0
+notice(){   # $1 = config clone, $2 = state dir, $3 = now (epoch) -> N_OUT, N_ERR, N_RC
+  CLAUDE_SHARED_SKILL_REPO="$1" CLAUDE_SHARED_SKILL_STATE="$2" CLAUDE_SHARED_SKILL_NOW="${3:-}" \
+    bash "$NOTICE" < "$WORK/notice-input" > "$WORK/notice-out" 2> "$WORK/notice-err"
+  N_RC=$?; N_OUT="$(cat "$WORK/notice-out")"; N_ERR="$(cat "$WORK/notice-err")"
+}
+notice_silent(){ test "$N_RC" -eq 0 -a -z "$N_OUT" -a -z "$N_ERR"; }
+notice_says(){ test "$N_RC" -eq 0 && has "$N_OUT" "$1"; }   # stdout is what Claude Code reads
+say_notice(){ printf '    exit %s, stdout [%s], stderr [%s]\n' "$N_RC" "${N_OUT:0:300}" "${N_ERR:0:300}"; }
+# A silent case and its control: the same record with its outcome made failed, which the hook must
+# say, so a harness that cannot run the hook fails the pair. No record gets a failed one.
+quiet_pair(){   # $1 = case, $2 = config clone, $3 = state dir, $4 = now
+  notice "$2" "$3" "$4"
+  check "$1: exit 0, nothing on stdout or stderr" notice_silent
+  notice_silent || say_notice
+  mkdir -p "$3-control"
+  if [ -e "$3/status" ]; then
+    awk -F'\t' '$1 == "outcome" { $0 = "outcome\tfailed" } { print }' "$3/status" > "$3-control/status"
+  else
+    printf 'outcome\tfailed\n' > "$3-control/status"
+  fi
+  notice "$2" "$3-control" "$4"
+  check "$1, control: the same record with outcome failed speaks" notice_says "could not be published"
+  notice_says "could not be published" || say_notice
 }
 
 [ -f "$PUBLISH" ] || check "the publisher exists at tools/shared-skill/publish.py" false
@@ -255,7 +279,8 @@ out="$(python3 "$PUBLISH" build --repo "$cfg" --from-tree --out "$WORK/r1-ok" 2>
 check "R1: the same fixture with a clean shared block builds" \
   test "$rc" -eq 0 -a -n "$(grep -F 'Name the kind of work.' "$WORK/r1-ok/SKILL.md" 2>/dev/null)"
 [ "$rc" -eq 0 ] || say_out "$out"
-check "R1: the guard step outside the shared blocks is not in the copy" test -z "$(grep -F 'mcp__' "$WORK/r1-ok/SKILL.md" 2>/dev/null)"
+check "R1: the guard step outside the shared blocks is not in the copy, which was built" \
+  test -s "$WORK/r1-ok/SKILL.md" -a -z "$(grep -F 'mcp__' "$WORK/r1-ok/SKILL.md" 2>/dev/null)"
 printf -- '---\nname: x\n---\n\n<!-- shared:begin -->\n# X\n\ntext\n' > "$cfg/$SKILL_PATH"
 out="$(python3 "$PUBLISH" build --repo "$cfg" --from-tree --out "$WORK/r1-open" 2>&1)"; rc=$?
 check "R1: refuses a shared block that is never closed" test "$rc" -ne 0 -a -n "$(grep -F 'never closed' <<< "$out")"
@@ -290,7 +315,8 @@ check "publish: the sync log line names the version" has "$out" "$v2"
 head1="$(shared_head "$shared")"
 out="$(publish "$cfg_a" "$st_a" "$shared")"; rc=$?
 check "publish: a second run with nothing new pushes nothing" test "$rc" -eq 0 -a "$(shared_head "$shared")" = "$head1"
-check "publish: and says nothing" test -z "$out"
+check "publish: and exits 0 saying nothing, its record still ok (the first run, above, said its line)" \
+  test "$rc" -eq 0 -a -z "$out" -a "$(status_of "$st_a" outcome)" = ok
 
 # ==== R4: a Mac whose main is older never publishes its text over a newer one ====
 st_b="$WORK/state-b"
@@ -388,7 +414,8 @@ check "no target file: the reason says no shared repository is set on this Mac" 
 check "no target file: the sync log says so once" has "$out" "no shared repository is set on this Mac"
 check "no target file: GitHub is asked nothing" test ! -s "$WORK/gh-t.log"
 out="$(publish_target "$cfg_t" "$st_t")"; rc=$?
-check "no target file: a second run is quiet and asks GitHub nothing" test "$rc" -eq 0 -a -z "$out" -a ! -s "$WORK/gh-t.log"
+check "no target file: a second run exits 0, is quiet, stays skipped and asks GitHub nothing" \
+  test "$rc" -eq 0 -a -z "$out" -a ! -s "$WORK/gh-t.log" -a "$(status_of "$st_t" outcome)" = skipped
 shared_t="$(make_shared remotes/acme/team-plugins)"; headt="$(shared_head "$shared_t")"
 printf 'acme/team-plugins\n' > "$st_t/target"
 out="$(publish_target "$cfg_t" "$st_t")"; rc=$?
@@ -450,8 +477,9 @@ check "cannot push: nothing is pushed and the run is not a failure" test "$rc" -
 check "cannot push: recorded as skipped" test "$(status_of "$st_n" outcome)" = skipped
 check "cannot push: the reason names the account and the repository" has "$(status_of "$st_n" reason)" "stub-login cannot push to test-owner/test-plugins"
 check "cannot push: the sync log says so" has "$out" "cannot push"
-out="$(GH_STUB_PUSH=false publish "$cfg_n" "$st_n" "$shared_n")"
-check "cannot push: said once per text, not on every sync" test -z "$out"
+out="$(GH_STUB_PUSH=false publish "$cfg_n" "$st_n" "$shared_n")"; rc=$?
+check "cannot push: said once per text, not on every sync (exit 0, quiet, still skipped)" \
+  test "$rc" -eq 0 -a -z "$out" -a "$(status_of "$st_n" outcome)" = skipped
 out="$(GH_STUB_RC=1 publish "$cfg_n" "$WORK/state-n2" "$shared_n")"; rc=$?
 check "an unreadable permission is a failure, never a skip" test "$rc" -ne 0 -a "$(status_of "$WORK/state-n2" outcome)" = failed
 # A private repository the account is not a collaborator on answers 404, never "false".
@@ -461,7 +489,8 @@ check "cannot see the repository (404): recorded as skipped" test "$(status_of "
 check "cannot see the repository (404): the reason names the account and the repository" has "$(status_of "$WORK/state-n3" reason)" "stub-login cannot see test-owner/test-plugins"
 check "cannot see the repository (404): the sync log says so once" has "$out" "cannot see"
 out="$(GH_STUB_404=1 publish "$cfg_n" "$WORK/state-n3" "$shared_n")"; rc=$?
-check "cannot see the repository (404): a second receive with main unchanged prints nothing" test "$rc" -eq 0 -a -z "$out"
+check "cannot see the repository (404): a second receive with main unchanged exits 0, prints nothing, stays skipped" \
+  test "$rc" -eq 0 -a -z "$out" -a "$(status_of "$WORK/state-n3" outcome)" = skipped
 
 # ==== the publisher commits as the user, from the config repository's own git identity ====
 # The rest of this suite exports an identity, which would hide a commit made with none.
@@ -485,36 +514,33 @@ check "identity: and how to set it" has "$(status_of "$WORK/state-j" reason)" "g
 
 # ==== R2: what the session start line says ====
 now="$(date +%s)"
-said="$(notice "$cfg_v" "$WORK/no-state" "$now")"
-check "R2: no record, no line" test -z "$said"
-said="$(notice "$cfg_p" "$st_p" "$now")"
-check "R2: a failed push gives the behind line" has "$said" "could not be published"
-check "R2: with the reason" has "$said" "push"
+quiet_pair "R2: no record, no line" "$cfg_v" "$WORK/no-state" "$now"
+notice "$cfg_p" "$st_p" "$now"
+check "R2: a failed push gives the behind line" notice_says "could not be published"
+check "R2: with the reason" notice_says "push"
 VALIDATE_RC=1 publish "$cfg_v" "$WORK/state-v2" "$(make_shared shared-v2)" >/dev/null
-said="$(notice "$cfg_v" "$WORK/state-v2" "$now")"
-check "R2: a failed validate gives the behind line" has "$said" "could not be published"
-said="$(notice "$cfg_a" "$st_a" "$now")"
-check "R2: published and current, no line" test -z "$said"
-said="$(notice "$cfg_n" "$st_n" "$now")"
-check "R2: a Mac that cannot push says nothing at session start" test -z "$said"
-said="$(notice "$cfg_n" "$WORK/state-n3" "$now")"
-check "R2: a Mac whose account cannot see the repository says nothing at session start" test -z "$said"
+notice "$cfg_v" "$WORK/state-v2" "$now"
+check "R2: a failed validate gives the behind line" notice_says "could not be published"
+quiet_pair "R2: published and current, no line" "$cfg_a" "$st_a" "$now"
+quiet_pair "R2: a Mac that cannot push says nothing at session start" "$cfg_n" "$st_n" "$now"
+quiet_pair "R2: a Mac whose account cannot see the repository says nothing at session start" "$cfg_n" "$WORK/state-n3" "$now"
 mkdir -p "$WORK/state-hand"
 printf 'outcome\tfailed\nreason\tthe push was refused:\tremote  said no\nreason\ta later line\nbehind_since\t1\n' > "$WORK/state-hand/status"
-said="$(notice "$cfg_v" "$WORK/state-hand" "$now")"
-check "R2: a recorded reason with a tab and spaces is said whole" has "$said" "remote  said no"
-check "R2: and from the first line that holds it" lacks "$said" "a later line"
+notice "$cfg_v" "$WORK/state-hand" "$now"
+check "R2: a recorded reason with a tab and spaces is said whole" notice_says "remote  said no"
+first_reason_only(){ notice_says "remote  said no" && lacks "$N_OUT" "a later line"; }
+check "R2: and only from the first line that holds it" first_reason_only
 # A change that landed on main and was never published: no line within the cycle, a line after it.
 commit_skill "$cfg_a" "Name the kind of work, and say it."
 landed="$(git -C "$cfg_a" log -1 --format=%ct origin/main)"
-said="$(notice "$cfg_a" "$st_a" "$(( landed + 600 ))")"
-check "R2: a change on main ten minutes old is not yet behind" test -z "$said"
-said="$(notice "$cfg_a" "$st_a" "$(( landed + 7200 ))")"
-check "R2: a change on main unpublished past one sync cycle gives the line" has "$said" "behind"
-check "R2: and says no publish has run since it landed" has "$said" "no publish has run"
+notice "$cfg_a" "$st_a" "$(( landed + 600 ))"
+check "R2: a change on main ten minutes old is not yet behind (exit 0, nothing on stdout or stderr)" notice_silent
+notice_silent || say_notice
+notice "$cfg_a" "$st_a" "$(( landed + 7200 ))"
+check "R2: the same change two hours old, unpublished past one sync cycle, gives the line" notice_says "behind"
+check "R2: and says no publish has run since it landed" notice_says "no publish has run"
 publish "$cfg_a" "$st_a" "$shared" >/dev/null
-said="$(notice "$cfg_a" "$st_a" "$(( landed + 7200 ))")"
-check "R2: once published, the line is gone" test -z "$said"
+quiet_pair "R2: once published, the line is gone" "$cfg_a" "$st_a" "$(( landed + 7200 ))"
 
 # ==== R4: a publisher whose working copy differs from main's publishes nothing ====
 commit_skill "$cfg_a" "Name the kind of work, and say it twice."
@@ -547,8 +573,10 @@ check "claude-sync: the publisher's line is in the pull's output" has "$out" "st
 [ "$rc" -eq 0 ] || say_out "$out"
 out="$(sync_pull SYNC_SHARED_SKILL_PUBLISHER="$WORK/publisher-stub.py" STUB_RC=1)"; rc=$?
 check "claude-sync: a failed publish does not fail the pull" test "$rc" -eq 0
-out="$(sync_pull)"
-check "claude-sync: a pull of a fixture home under a suite run says nothing of the skill" lacks "$out" "bigger-is-better"
+out="$(sync_pull)"; rc=$?
+check "claude-sync: a pull of a fixture home under a suite run exits 0 and says nothing of the skill" \
+  test "$rc" -eq 0 -a -z "$(grep -F 'bigger-is-better' <<< "$out")"
+[ "$rc" -eq 0 ] || say_out "$out"
 
 # The guards in front of the real publisher, run on their own. A whole pull cannot reach them with
 # this user's own config under a suite run (the pull refuses before the payload lands), and each
@@ -559,6 +587,8 @@ GHOME="$WORK/guard-home"
 mkdir -p "$GHOME/claude-config-sync/tools/shared-skill" "$R/tools/shared-skill"
 cp "$WORK/publisher-stub.py" "$GHOME/claude-config-sync/tools/shared-skill/publish.py"
 cp "$WORK/publisher-stub.py" "$R/tools/shared-skill/publish.py"
+# What the guard printed and its exit code are kept beside what a publisher that ran logged, so a
+# guard that is missing or fails is never read as one that declined.
 guard_run(){   # $1 = suite run id, $2 = CLAUDE_HOME, $3 = SYNC_REPO -> what a publisher that ran logged
   : > "$WORK/guard.log"
   ( unset SYNC_SHARED_SKILL_PUBLISHER
@@ -566,17 +596,21 @@ guard_run(){   # $1 = suite run id, $2 = CLAUDE_HOME, $3 = SYNC_REPO -> what a p
     export STUB_LOG="$WORK/guard.log"
     sync_claude_bin(){ printf 'no-claude-here'; }
     eval "$own_fn"; eval "$guard_fn"
-    publish_shared_skill >/dev/null 2>&1 )
+    publish_shared_skill > "$WORK/guard.out" 2>&1; echo "$?" > "$WORK/guard.rc" )
   cat "$WORK/guard.log"
+}
+guard_declined(){   # $1..$3 as guard_run: the guard ran, exited 0, printed nothing, and no publisher ran
+  local logged; logged="$(guard_run "$@")"
+  test -z "$logged" -a "$(cat "$WORK/guard.rc" 2>/dev/null)" = 0 -a ! -s "$WORK/guard.out"
 }
 check "claude-sync guard control: the user's own home and sync clone, outside a suite run, runs the publisher" \
   has "$(guard_run "" "$GHOME/.claude" "$GHOME/claude-config-sync")" "publish --repo $GHOME/claude-config-sync"
 check "claude-sync guard: under a suite run, the real publisher never runs" \
-  test -z "$(guard_run "suite" "$GHOME/.claude" "$GHOME/claude-config-sync")"
+  guard_declined "suite" "$GHOME/.claude" "$GHOME/claude-config-sync"
 check "claude-sync guard: a config that is not the user's own ~/.claude never runs it" \
-  test -z "$(guard_run "" "$C" "$GHOME/claude-config-sync")"
+  guard_declined "" "$C" "$GHOME/claude-config-sync"
 check "claude-sync guard: a repository other than ~/claude-config-sync never runs it" \
-  test -z "$(guard_run "" "$GHOME/.claude" "$R")"
+  guard_declined "" "$GHOME/.claude" "$R"
 
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
