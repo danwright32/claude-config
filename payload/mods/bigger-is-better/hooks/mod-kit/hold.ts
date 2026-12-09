@@ -188,8 +188,8 @@ const stoppedWithWorker = (cut: Cut, settled: unknown): boolean => {
   try {
     if (typeof cut?.message !== 'string' || !WORKER_LOST.test(cut.message)) return false
     if (typeof settled !== 'object' || settled === null) return false
-    const { isError, text, result } = settled as { isError?: unknown; text?: unknown; result?: unknown }
-    return isError === true && [text, result].some(s => typeof s === 'string' && STOPPED_AS_DECLINED.test(s))
+    const call = settled as { isError?: unknown; text?: unknown; result?: unknown }
+    return call.isError === true && [call.text, call.result].some(s => typeof s === 'string' && STOPPED_AS_DECLINED.test(s))
   } catch {
     return false
   }
