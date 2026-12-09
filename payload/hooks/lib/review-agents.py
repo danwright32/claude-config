@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The review agents a session declared for a branch, and whether each has reported.
 
-    review-agents.py judge --branch <branch> [--transcript <path>]
+    review-agents.py judge --branch <branch> [--transcript <path>] [--within <seconds>]
     review-agents.py nudge --repo <owner/name>     (review-after-pr-nudge.sh; see nudge())
 
 review-before-pr-gate.sh asks this before a pull request opens. With no --transcript the hook
@@ -14,6 +14,11 @@ does not come the reviews are judged from the record as it stands and a line say
 behind, below, or stalled where the record has stopped). REVIEW_BEFORE_PR_RECORD_SLEEP names a
 program run in place of each wait, and REVIEW_BEFORE_PR_NOW a moment, in seconds since 1970, taken
 in place of the clock's when a record's age is judged.
+
+--within is what the gate has left of the time it gives its waits (lib/gate-budget.sh), counted
+from this program's start: the waits for the call are cut to it. A record that did not hold the
+call when a wait was cut is not judged as one that is behind, which passes: it is said as not read
+(exit 4), with how long was waited, because the call was not given the time it is given to arrive.
 
 A review agent is an Agent call in the session's own transcript whose brief carries, on a line of
 its own, `REVIEWS BRANCH: <branch>`. Nothing else in an Agent call says which branch it reviews,
@@ -703,7 +708,28 @@ def wait_once(seconds):
         time.sleep(seconds)
 
 
-def read_reviews(path, branch, session=None, call=None, agent=None):
+class Waits:
+    """The waits for the call, each cut to what is left of within seconds counted from now, or
+    taken whole where within is None. cut says whether any was shortened or left out, and taken
+    how long was asked of wait_once in all."""
+
+    def __init__(self, within=None):
+        self.ends = None if within is None else time.monotonic() + max(within, 0.0)
+        self.taken = 0.0
+        self.cut = False
+
+    def once(self, seconds):
+        if self.ends is not None:
+            left = self.ends - time.monotonic()
+            if left < seconds:
+                self.cut = True
+                seconds = max(left, 0.0)
+        if seconds > 0:
+            wait_once(seconds)
+            self.taken += seconds
+
+
+def read_reviews(path, branch, session=None, call=None, agent=None, within=None):
     """(every Agent call followed for the branch, in the order made: id -> what the transcript
     holds; whether the record was read up to the call being judged; where it was not and the
     record has stopped, the shared reader's answer on since when, else None).
@@ -711,7 +737,8 @@ def read_reviews(path, branch, session=None, call=None, agent=None):
     With session, the record must be that session's, by the shared reader's rule. The call being
     judged (call; for a subagent, agent, in that agent's own record) is waited for and not
     required: lines written while it is waited for are read like the rest, since an Agent call
-    made just before it is written just before it.
+    made just before it is written just before it. The waits are cut to within seconds where that
+    is given, and a call not seen when one was cut is unreadable, never behind.
     """
     reader = Reader(lambda prompt, description: follows(prompt, branch), declares, path)
 
@@ -726,7 +753,12 @@ def read_reviews(path, branch, session=None, call=None, agent=None):
         if session is None:
             record.read(feed)
             return reader.reviews, True, None
-        caught = lib.read_to_call(record, feed, sleep=wait_once)
+        waits = Waits(within)
+        caught = lib.read_to_call(record, feed, sleep=waits.once)
+        if not caught and waits.cut:
+            where = "the record of the agent making it" if agent else "the session's record %s" % path
+            unreadable("Claude Code had not written this call to %s, and the wait for it was ended after %.1fs of the %.1fs it may take, because the gate had used the time it gives its waits, so a review agent started in the same message as this call was not read. Run this gh pr create again as it is"
+                       % (where, waits.taken, sum(lib.WAITS)))
         # A subagent's call is looked for in the agent's own record, and the session's stands
         # still for as long as the agent works, so its age says nothing of a subagent's call.
         stopped = None if caught or agent else lib.stopped_since(path, now=clock())
@@ -741,10 +773,10 @@ def read_reviews(path, branch, session=None, call=None, agent=None):
                    % (err.filename, why))
 
 
-def judge(path, branch, session=None, call=None, agent=None):
+def judge(path, branch, session=None, call=None, agent=None, within=None):
     held = False
     lines = []
-    reviews, caught_up, stalled = read_reviews(path, branch, session, call, agent)
+    reviews, caught_up, stalled = read_reviews(path, branch, session, call, agent, within)
     if stalled:
         # The record reads as one that has stopped taking the session's calls, so what it holds
         # of each review may be all it will ever hold. Said first, so each line after it is read
@@ -884,6 +916,7 @@ def main():
     j = sub.add_parser("judge")
     j.add_argument("--branch", required=True)
     j.add_argument("--transcript")
+    j.add_argument("--within", type=float)
     n = sub.add_parser("nudge")
     n.add_argument("--repo", required=True)
     args = parser.parse_args()
@@ -910,7 +943,7 @@ def main():
         # It becomes part of a path, so it must be a plain name.
         if not isinstance(agent, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", agent):
             unreadable("the hook payload's agent_id is not a plain name, so the record of the agent making this call could not be found")
-    judge(path, args.branch, session, call, agent)
+    judge(path, args.branch, session, call, agent, args.within)
 
 
 if __name__ == "__main__":

@@ -349,7 +349,7 @@ HOOKCOPY="$WORKDIR/hookcopy"; mkdir -p "$HOOKCOPY/lib"
 cp "$PUSH_GATE" "$HOOKCOPY/"
 # Everything but the checker itself. merge-target.sh arrives with every helper it sources (#1948),
 # so one it starts sourcing is in the copy on the day it does.
-said="$(python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$HOOKCOPY/lib" merge-target.sh ai-review-common.sh shell-words.py 2>&1)"; rc=$?
+said="$(python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$HOOKCOPY/lib" merge-target.sh ai-review-common.sh shell-words.py gate-budget.sh 2>&1)"; rc=$?
 check_eq "the push gate's libraries install into the copy, the checker left out" "0 absent" \
   "$rc $([ -e "$HOOKCOPY/lib/pr-review.sh" ] && echo present || echo absent)${said:+ said: $said}"
 out="$(pre_payload "$REPO" "git push" | bash "$HOOKCOPY/pr-review-push-gate.sh" 2>&1)"; rc=$?
@@ -431,6 +431,82 @@ check_eq "a delete beside a real push does not exempt the real push" "2" "$rc"
 check "the real push meets the findings" "deleteEvent still swallows" "$out"
 out="$(fire_push "rm -d /tmp/nothing-here && git push origin feat/sync")"; rc=$?
 check_eq "an rm -d before a push does not exempt it" "2" "$rc"
+
+# 4i. the gate's own time (claude-config#4715). It ends its own run before the limit its
+#     registration gives it and says what it was doing, where Claude Code's limit says nothing of
+#     why. A step that does not come back is stood in for by the sleep between two looks at the
+#     review, held until this suite lets it go, and the stop is asked for the moment that sleep is
+#     holding (PR_REVIEW_PUSH_STOP_WHEN), so the case does not rest on how fast this Mac is (L290).
+reset_state
+cat > "$FAKEBIN/held-sleep" <<EOS
+#!/usr/bin/env bash
+# The injected sleep, which also holds once, while the suite's file is there, up to the hang
+# ceiling, and says so if it gave up.
+printf '%s\n' "\$1" >> "\$FAKE_LOG/sleeps"
+now="\$(cat "\$FAKE_CLOCK_FILE" 2>/dev/null || echo 1000)"
+echo \$((now + \${1%.*})) > "\$FAKE_CLOCK_FILE"
+[ -e "$WORKDIR/sleep-holding" ] && exit 0
+: > "$WORKDIR/sleep-holding"
+t0=\$SECONDS
+while [ -e "$WORKDIR/sleep-hold" ] && [ \$((SECONDS - t0)) -lt "\${FAKE_HANG_S:-300}" ]; do /bin/sleep 0.1; done
+[ -e "$WORKDIR/sleep-hold" ] && : > "$WORKDIR/sleep-gave-up"
+exit 0
+EOS
+chmod +x "$FAKEBIN/held-sleep"
+: > "$WORKDIR/sleep-hold"; rm -f "$WORKDIR/sleep-holding" "$WORKDIR/sleep-gave-up"
+out="$(HOOK_TESTS_RUNNING=1 PR_REVIEW_PUSH_STOP_WHEN="$WORKDIR/sleep-holding" PR_REVIEW_PUSH_SLEEP="$FAKEBIN/held-sleep" fire_push "git push")"; rc=$?
+gave_up=no; [ -e "$WORKDIR/sleep-gave-up" ] && gave_up=yes
+rm -f "$WORKDIR/sleep-hold"
+check_eq "#4715 a push gate whose step does not come back answers by itself, and refuses" "2" "$rc"
+check_eq "#4715 while the step was still held, not once it had given up at the hang ceiling" "no" "$gave_up"
+check "#4715 in its own words" "Refusing to push: pr-review-push-gate.sh stopped itself" "$out"
+check "#4715 naming what it was doing" "while it was waiting for the lessons review of" "$out"
+[[ "$out" =~ stopped\ itself\ [0-9]+s\ after\ it\ started ]] && ok || bad "#4715 and how long it had waited: ${out:0:600}"
+check "#4715 and the limit it stays inside" "the 150s Claude Code gives it" "$out"
+check "#4715 saying the review goes on" "goes on in the background, so push again in a while" "$out"
+check "#4715 with the override" "SKIP_PR_REVIEW=1" "$out"
+wait_final "$HEAD_SHA" || bad "#4715 the review that push started finished afterwards"
+# The wait for a review still running gets only what is left of the time the gate gives its
+# waits. With none left the push is refused at the first look, having slept on nothing. The time
+# is ended by a setting read only under the hooks' test marker.
+reset_state
+out="$(HOOK_TESTS_RUNNING=1 PR_REVIEW_PUSH_BUDGET_SECONDS=0 fire_push "git push")"; rc=$?
+check_eq "#4715 with its time for waits gone, a push whose review is still running is refused" "2" "$rc"
+check "#4715 saying the review it started has not finished" "started in the background" "$out"
+check "#4715 and that the gate's own time for waits ended the wait" "This push waited 0s for it and stopped there: pr-review-push-gate.sh gives its waits" "$out"
+check "#4715 and the limit that sets it" "the 150s Claude Code gives it" "$out"
+check_eq "#4715 having slept on nothing" "0" "$(sleeps)"
+wait_final "$HEAD_SHA" || bad "#4715 the review that push started finished afterwards"
+# Outside the hooks' tests the setting is not read.
+reset_state
+out="$(HOOK_TESTS_RUNNING="" PR_REVIEW_PUSH_BUDGET_SECONDS=0 FAKE_CLAUDE_OUT='No issues found.' FAKE_SLEEP_WAITS=1 fire_push "git push")"; rc=$?
+check_eq "#4715 without the test marker the setting is not read, and the push waits for its review" "0" "$rc"
+check "#4715 which found nothing" "0 findings" "$out"
+# The numbers, held against the limit the registration gives the gate.
+gate_number(){ sed -n "s/^$1=\([0-9][0-9]*\)\$/\1/p" "$PUSH_GATE"; }
+B_LIMIT="$(gate_number GB_LIMIT)"; B_STOP="$(gate_number GB_STOP)"; B_BUDGET="$(gate_number GB_BUDGET)"
+B_REG=""
+# shellcheck source=/dev/null
+. "$DIR/lib/settings-file.sh" 2>/dev/null && B_REG="$(hook_settings_file "$DIR/..")"
+if command -v jq >/dev/null 2>&1 && [ -n "$B_REG" ]; then
+  b_declared="$(jq -r '[.hooks[][].hooks[]? | select((.command // "") | endswith("/pr-review-push-gate.sh")) | (.timeout // "none") | tostring] | unique | join(" ")' "$B_REG" 2>/dev/null)"
+  check_eq "#4715 the limit the push gate says is the one its registration gives it" "$b_declared" "$B_LIMIT"
+else
+  echo "SUITE-PART-UNMEASURED the push gate's limit against its registration: jq is not on PATH, or no settings.hooks.json or settings.json is in $DIR/.. to read"
+fi
+case "$B_LIMIT:$B_STOP:$B_BUDGET" in
+  *[!0-9:]*|:*|*::*|*:) bad "#4715 the push gate states its limit, its stop and the time it gives its waits as whole seconds (got '$B_LIMIT', '$B_STOP', '$B_BUDGET')" ;;
+  *) [ "$B_BUDGET" -lt "$B_STOP" ] && [ "$B_STOP" -lt "$B_LIMIT" ] && ok \
+       || bad "#4715 the time for waits ($B_BUDGET) ends before the stop ($B_STOP), and the stop before the registered limit ($B_LIMIT)" ;;
+esac
+# The library that keeps the time, gone: a push is refused naming it, never run unbounded.
+NO_BUDGET="$WORKDIR/no-budget"; mkdir -p "$NO_BUDGET"
+cp "$PUSH_GATE" "$NO_BUDGET/"; cp -R "$DIR/lib" "$NO_BUDGET/lib"; rm -f "$NO_BUDGET/lib/gate-budget.sh"
+reset_state
+out="$(pre_payload "$REPO" "git push" | bash "$NO_BUDGET/pr-review-push-gate.sh" 2>&1)"; rc=$?
+check_eq "#4715 a push gate with lib/gate-budget.sh gone refuses a push" "2" "$rc"
+check "#4715 naming the library" "lib/gate-budget.sh is missing" "$out"
+check_eq "#4715 and starts no review it could not wait for in time" "0" "$(calls)"
 
 # ===========================================================================================
 # 5. The commit starts the review, so it has usually finished by the push.

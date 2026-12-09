@@ -5087,3 +5087,59 @@ lists. How it works is in README, "Pull requests a session left open". The decis
   carry a credential (`https://name:token@host/...`). So the name and token are dropped before
   the address is read, which also lets such a GitHub origin be counted as its repository, and
   the reason says only that the origin could not be read as a GitHub repository.
+
+## The two review gates end their own run before Claude Code's limit does (#4715)
+
+On 2026-12-08 `review-before-pr-gate.sh` was ended twice at the 60 seconds its registration allows,
+and Claude Code refused the opening with `timed out; blocking because onFailure is "block"`: a
+refusal with no reason, which the one allowed resend then met again. The same payload took 100
+seconds at a load average near 110 and 1.2 to 3.0 seconds at 55, so the gate's own work is short
+and its run time is the Mac's. `pr-review-push-gate.sh` waits by design (150 seconds allowed, a
+wait of 100 inside it), so the same load takes it past its limit the same way.
+
+- **Out of time is still a refusal, now with a reason.** Each gate keeps three numbers counted from
+  its own start: what its waits may use (40 and 120 seconds), a stop (45 and 130), and the
+  registered limit (60 and 150), which a suite row reads out of `settings.hooks.json` and holds
+  the gate's number to. At the stop the gate refuses in its own words: the step it was in, how
+  long it had run, and what to do next. Neither gate lets the call through. Whether a gate that
+  ran out of time should pass with a note is the issue's first open question and Dan's decision,
+  so nothing here makes it.
+- **One library, `lib/gate-budget.sh`, read by both.** A gate that cannot load it refuses and names
+  it, as for any other library it reads with.
+- **The run is a function in a subshell, never the gate started again.** `scanners-before-push.sh`
+  (#3357) keeps its stop by running itself a second time, which reads the payload and loads every
+  library twice. Here the first shell has already read the command, so the rest of the gate runs
+  as a function in a background subshell with its output in files, and the first shell waits on
+  it. The wait is the shell's own, which a signal interrupts, and a small timer process sends that
+  signal at the stop. A pass or a refusal that finishes in time is relayed as it was, with its
+  exit code.
+- **Only the run's shell is ended, never its process group.** `lib/pr-review.sh` starts a review
+  with `nohup` in the gate's group, and that review must go on for the next attempt. The scanner
+  gate ends its whole group because everything it starts is its own. So a command the run had
+  started (a `git`, a `gh`, the reader) is left to finish by itself with nobody reading it. That
+  is the cost of keeping the review, and it is why the two mechanisms differ.
+- **The stop starts only once the command is known to be an opening or a push.** Every Bash call
+  reaches these gates, and nearly all leave at the first test. Starting the supervisor before that
+  would put a temporary folder and two processes on every call. So the reading of the command
+  itself stays bounded only by Claude Code's limit, which the README says with its measured sizes.
+- **A wait that was cut never passes as a record that is behind.** `review-agents.py judge
+  --within <seconds>` gives the wait for the call what is left of the gate's time. A call not in
+  the record after a full wait is the measured case "behind", which passes (#4585, #4653). The
+  same absence after a cut wait says nothing, so it is RECORD NOT READ and the opening is refused.
+- **What the stopped run had printed is passed on.** A run stopped while writing its answer had
+  something to say, so the refusal at the stop comes with whatever the run wrote to its error
+  output.
+- **The suites end time on a condition.** Under `HOOK_TESTS_RUNNING=1` each gate reads a shorter
+  budget and the path of a file whose presence is the stop. A row holds a step open with a stand
+  in, writes the file, and asserts the answer, so no row waits on the clock or depends on the load.
+  Without the marker both settings are ignored, which a row asserts.
+
+Measured on 2026-12-08 at a load average of 12 to 14, nine runs each way taken in turn, twice: an
+opening that passes took a median of 0.34 s before and 0.35 s after, a push that passes 0.33 to
+0.34 s both before and after.
+
+Not done, and not measured. No stop was reproduced under real load: the rows bring it on with a
+held step. Where the 100 seconds of 2026-12-08 went (the gate's own work or a lock another
+session's hook held) is the issue's second open question and is still open; the step named in the
+next such refusal is the first reading of it. The scanner gate keeps its own copy of the stop, and
+no other blocking gate has one: moving them onto the library is a wider change that waits on Dan.
