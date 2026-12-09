@@ -505,20 +505,96 @@ const KIT = new Map<string, unknown>([
   ["commands {\"command\":\"cd \\\"$D\\\" && eval \\\"$BUILD_STEP\\\"\"}",[["cd","$D"],["eval","$BUILD_STEP"]]],
   ["git {\"words\":[\"cd\",\"$D\"]}",null],
   ["writes {\"command\":\"cd \\\"$D\\\" && eval \\\"$BUILD_STEP\\\"\",\"cwd\":\"/repo\",\"home\":\"\"}",{"files":[],"changes":[],"unnamed":[],"unread":[{"words":["eval","$BUILD_STEP"],"why":"run as text by eval, so what it runs cannot be read"}]}],
+  // #3606: a script, and a module, handed words that may be no file, measured from mod-kit's readers on 2026-11-30. The pipeline is asked with no `follow`, for whether the call leaves a command running in the background.
+  ["commands {\"command\":\"bash tools/signs-copy.sh check\"}",[["bash","tools/signs-copy.sh","check"]]],
+  ["git {\"words\":[\"bash\",\"tools/signs-copy.sh\",\"check\"]}",null],
+  ["writes {\"command\":\"bash tools/signs-copy.sh check\",\"cwd\":\"/repo\",\"home\":\"\"}",{"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a bash script file","script":"tools/signs-copy.sh","path":"/repo/tools/signs-copy.sh","args":[{"word":"check","path":"/repo/check"}]}]}],
+  ["pipeline {\"command\":\"bash tools/signs-copy.sh check\",\"cwd\":\"/repo\",\"home\":\"\"}",[{"words":["bash","tools/signs-copy.sh","check"],"script":{"files":["tools/signs-copy.sh"]},"folder":"/repo"}]],
+  ["commands {\"command\":\"bash tools/signs-copy.sh save draft.txt\"}",[["bash","tools/signs-copy.sh","save","draft.txt"]]],
+  ["git {\"words\":[\"bash\",\"tools/signs-copy.sh\",\"save\",\"draft.txt\"]}",null],
+  ["writes {\"command\":\"bash tools/signs-copy.sh save draft.txt\",\"cwd\":\"/repo\",\"home\":\"\"}",{"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a bash script file","script":"tools/signs-copy.sh","path":"/repo/tools/signs-copy.sh","args":[{"word":"save","path":"/repo/save"},{"word":"draft.txt","path":"/repo/draft.txt"}]}]}],
+  ["pipeline {\"command\":\"bash tools/signs-copy.sh save draft.txt\",\"cwd\":\"/repo\",\"home\":\"\"}",[{"words":["bash","tools/signs-copy.sh","save","draft.txt"],"script":{"files":["tools/signs-copy.sh"]},"folder":"/repo"}]],
+  ["pipeline {\"command\":\"./tidy.sh notes.txt\",\"cwd\":\"/repo\",\"home\":\"\"}",[{"words":["./tidy.sh","notes.txt"],"folder":"/repo"}]],
+  ["commands {\"command\":\"./tidy.sh notes.txt >> notes.txt\"}",[["./tidy.sh","notes.txt",">>","notes.txt"]]],
+  ["git {\"words\":[\"./tidy.sh\",\"notes.txt\",\">>\",\"notes.txt\"]}",null],
+  ["writes {\"command\":\"./tidy.sh notes.txt >> notes.txt\",\"cwd\":\"/repo\",\"home\":\"\"}",{"files":[{"word":"notes.txt","path":"/repo/notes.txt"}],"changes":[],"unnamed":[],"runs":[{"what":"a script file run directly","script":"./tidy.sh","path":"/repo/tidy.sh","args":[{"word":"notes.txt","path":"/repo/notes.txt"}]}],"stdout":[{"word":"notes.txt","path":"/repo/notes.txt"}]}],
+  ["pipeline {\"command\":\"./tidy.sh notes.txt >> notes.txt\",\"cwd\":\"/repo\",\"home\":\"\"}",[{"words":["./tidy.sh","notes.txt",">>","notes.txt"],"folder":"/repo"}]],
+  ["commands {\"command\":\"python3 tools/gen.py --out=result.txt\"}",[["python3","tools/gen.py","--out=result.txt"]]],
+  ["git {\"words\":[\"python3\",\"tools/gen.py\",\"--out=result.txt\"]}",null],
+  ["writes {\"command\":\"python3 tools/gen.py --out=result.txt\",\"cwd\":\"/repo\",\"home\":\"\"}",{"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a python3 script file","script":"tools/gen.py","path":"/repo/tools/gen.py","args":[{"word":"result.txt","path":"/repo/result.txt"}]}]}],
+  ["pipeline {\"command\":\"python3 tools/gen.py --out=result.txt\",\"cwd\":\"/repo\",\"home\":\"\"}",[{"words":["python3","tools/gen.py","--out=result.txt"],"language":"python","script":{"files":["tools/gen.py"]},"folder":"/repo"}]],
+  ["commands {\"command\":\"bash tools/signs-copy.sh check &\"}",[["bash","tools/signs-copy.sh","check"]]],
+  ["writes {\"command\":\"bash tools/signs-copy.sh check &\",\"cwd\":\"/repo\",\"home\":\"\"}",{"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a bash script file","script":"tools/signs-copy.sh","path":"/repo/tools/signs-copy.sh","args":[{"word":"check","path":"/repo/check"}]}]}],
+  ["pipeline {\"command\":\"bash tools/signs-copy.sh check &\",\"cwd\":\"/repo\",\"home\":\"\"}",[{"words":["bash","tools/signs-copy.sh","check"],"script":{"files":["tools/signs-copy.sh"]},"background":true,"folder":"/repo"}]],
+  ["commands {\"command\":\"python3 -m tools.gen report\"}",[["python3","-m","tools.gen","report"]]],
+  ["git {\"words\":[\"python3\",\"-m\",\"tools.gen\",\"report\"]}",null],
+  ["writes {\"command\":\"python3 -m tools.gen report\",\"cwd\":\"/repo\",\"home\":\"\"}",{"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a python3 module run with -m","script":"tools.gen","tool":true,"args":[{"word":"report","path":"/repo/report"}]}]}],
+  ["pipeline {\"command\":\"python3 -m tools.gen report\",\"cwd\":\"/repo\",\"home\":\"\"}",[{"words":["python3","-m","tools.gen","report"],"folder":"/repo"}]],
+  ["commands {\"command\":\"bash tools/signs-copy.sh check; rm notes.txt\"}",[["bash","tools/signs-copy.sh","check"],["rm","notes.txt"]]],
+  ["writes {\"command\":\"bash tools/signs-copy.sh check; rm notes.txt\",\"cwd\":\"/repo\",\"home\":\"\"}",{"files":[],"changes":[{"word":"notes.txt","path":"/repo/notes.txt","does":"remove"}],"unnamed":[],"runs":[{"what":"a bash script file","script":"tools/signs-copy.sh","path":"/repo/tools/signs-copy.sh","args":[{"word":"check","path":"/repo/check"}]}]}],
+  ["pipeline {\"command\":\"bash tools/signs-copy.sh check; rm notes.txt\",\"cwd\":\"/repo\",\"home\":\"\"}",[{"words":["bash","tools/signs-copy.sh","check"],"script":{"files":["tools/signs-copy.sh"]},"folder":"/repo"},{"words":["rm","notes.txt"],"folder":"/repo"}]],
+  ["commands {\"command\":\"bash tools/signs-copy.sh vault/check\"}",[["bash","tools/signs-copy.sh","vault/check"]]],
+  ["git {\"words\":[\"bash\",\"tools/signs-copy.sh\",\"vault/check\"]}",null],
+  ["writes {\"command\":\"bash tools/signs-copy.sh vault/check\",\"cwd\":\"/repo\",\"home\":\"\"}",{"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a bash script file","script":"tools/signs-copy.sh","path":"/repo/tools/signs-copy.sh","args":[{"word":"vault/check","path":"/repo/vault/check"}]}]}],
+  ["pipeline {\"command\":\"bash tools/signs-copy.sh vault/check\",\"cwd\":\"/repo\",\"home\":\"\"}",[{"words":["bash","tools/signs-copy.sh","vault/check"],"script":{"files":["tools/signs-copy.sh"]},"folder":"/repo"}]],
+  ["commands {\"command\":\"bash serve.sh 8080 & echo started\"}",[["bash","serve.sh","8080"],["echo","started"]]],
+  ["git {\"words\":[\"bash\",\"serve.sh\",\"8080\"]}",null],
+  ["git {\"words\":[\"echo\",\"started\"]}",null],
+  ["writes {\"command\":\"bash serve.sh 8080 & echo started\",\"cwd\":\"/repo\",\"home\":\"\"}",{"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a bash script file","script":"serve.sh","path":"/repo/serve.sh","args":[{"word":"8080","path":"/repo/8080"}]}]}],
+  ["pipeline {\"command\":\"bash serve.sh 8080 & echo started\",\"cwd\":\"/repo\",\"home\":\"\"}",[{"words":["bash","serve.sh","8080"],"script":{"files":["serve.sh"]},"background":true,"folder":"/repo"},{"words":["echo","started"],"folder":"/repo"}]],
+  // #4014: a script run through find -exec, and one handed a folder by name, measured from mod-kit's readers on 2026-12-07.
+  ["commands {\"command\":\"find . -name '*.md' -exec bash tools/x.sh {} \\\\;\"}",[["find",".","-name","*.md","-exec","bash","tools/x.sh","{}",";"],["bash","tools/x.sh","."]]],
+  ["git {\"words\":[\"find\",\".\",\"-name\",\"*.md\",\"-exec\",\"bash\",\"tools/x.sh\",\"{}\",\";\"]}",null],
+  ["git {\"words\":[\"bash\",\"tools/x.sh\",\".\"]}",null],
+  ["writes {\"command\":\"find . -name '*.md' -exec bash tools/x.sh {} \\\\;\",\"cwd\":\"/repo\",\"home\":\"\"}",{"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a bash script file","script":"tools/x.sh","path":"/repo/tools/x.sh","args":[{"word":".","path":"/repo","found":true}]}]}],
+  ["commands {\"command\":\"find notes.txt -exec bash tools/x.sh {} \\\\;\"}",[["find","notes.txt","-exec","bash","tools/x.sh","{}",";"],["bash","tools/x.sh","notes.txt"]]],
+  ["git {\"words\":[\"find\",\"notes.txt\",\"-exec\",\"bash\",\"tools/x.sh\",\"{}\",\";\"]}",null],
+  ["git {\"words\":[\"bash\",\"tools/x.sh\",\"notes.txt\"]}",null],
+  ["writes {\"command\":\"find notes.txt -exec bash tools/x.sh {} \\\\;\",\"cwd\":\"/repo\",\"home\":\"\"}",{"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a bash script file","script":"tools/x.sh","path":"/repo/tools/x.sh","args":[{"word":"notes.txt","path":"/repo/notes.txt","found":true}]}]}],
+  ["commands {\"command\":\"find . -exec bash tools/x.sh out.txt {} \\\\;\"}",[["find",".","-exec","bash","tools/x.sh","out.txt","{}",";"],["bash","tools/x.sh","out.txt","."]]],
+  ["git {\"words\":[\"find\",\".\",\"-exec\",\"bash\",\"tools/x.sh\",\"out.txt\",\"{}\",\";\"]}",null],
+  ["git {\"words\":[\"bash\",\"tools/x.sh\",\"out.txt\",\".\"]}",null],
+  ["writes {\"command\":\"find . -exec bash tools/x.sh out.txt {} \\\\;\",\"cwd\":\"/repo\",\"home\":\"\"}",{"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a bash script file","script":"tools/x.sh","path":"/repo/tools/x.sh","args":[{"word":"out.txt","path":"/repo/out.txt"},{"word":".","path":"/repo","found":true}]}]}],
+  ["pipeline {\"command\":\"find . -exec bash tools/x.sh out.txt {} \\\\;\",\"cwd\":\"/repo\",\"home\":\"\"}",[{"words":["find",".","-exec","bash","tools/x.sh","out.txt","{}",";"],"folder":"/repo"},{"words":["bash","tools/x.sh","out.txt","."],"found":["."],"behind":["find"],"script":{"files":["tools/x.sh"]},"folder":"/repo"}]],
+  ["commands {\"command\":\"find build -exec bash tools/x.sh {} \\\\;\"}",[["find","build","-exec","bash","tools/x.sh","{}",";"],["bash","tools/x.sh","build"]]],
+  ["git {\"words\":[\"find\",\"build\",\"-exec\",\"bash\",\"tools/x.sh\",\"{}\",\";\"]}",null],
+  ["git {\"words\":[\"bash\",\"tools/x.sh\",\"build\"]}",null],
+  ["writes {\"command\":\"find build -exec bash tools/x.sh {} \\\\;\",\"cwd\":\"/repo\",\"home\":\"\"}",{"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a bash script file","script":"tools/x.sh","path":"/repo/tools/x.sh","args":[{"word":"build","path":"/repo/build","found":true}]}]}],
+  ["pipeline {\"command\":\"find build -exec bash tools/x.sh {} \\\\;\",\"cwd\":\"/repo\",\"home\":\"\"}",[{"words":["find","build","-exec","bash","tools/x.sh","{}",";"],"folder":"/repo"},{"words":["bash","tools/x.sh","build"],"found":["build"],"behind":["find"],"script":{"files":["tools/x.sh"]},"folder":"/repo"}]],
+  ["commands {\"command\":\"find . -name '*.md' -exec sed -i '' s/a/b/ {} \\\\;\"}",[["find",".","-name","*.md","-exec","sed","-i","","s/a/b/","{}",";"],["sed","-i","","s/a/b/","."]]],
+  ["git {\"words\":[\"find\",\".\",\"-name\",\"*.md\",\"-exec\",\"sed\",\"-i\",\"\",\"s/a/b/\",\"{}\",\";\"]}",null],
+  ["git {\"words\":[\"sed\",\"-i\",\"\",\"s/a/b/\",\".\"]}",null],
+  ["writes {\"command\":\"find . -name '*.md' -exec sed -i '' s/a/b/ {} \\\\;\",\"cwd\":\"/repo\",\"home\":\"\"}",{"files":[{"word":".","path":"/repo","edits":true,"tree":true}],"changes":[],"unnamed":[]}],
+  ["commands {\"command\":\"bash tools/x.sh .\"}",[["bash","tools/x.sh","."]]],
+  ["writes {\"command\":\"bash tools/x.sh .\",\"cwd\":\"/repo\",\"home\":\"\"}",{"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a bash script file","script":"tools/x.sh","path":"/repo/tools/x.sh","args":[{"word":".","path":"/repo"}]}]}],
 ])
 
 type Judge = string | 'no-answer'
 // Each send's outcome in turn: delivered, refused with this reason, or a throw.
 type Send = true | { refused: string } | 'throws'
-// How the call fares beneath the guard: it runs (the default), it runs and fails, or a later guard
-// refuses it.
-type Ran = 'ok' | 'error' | { deny: string }
+// How the call fares beneath the guard: it runs (the default), it runs and fails, a later guard
+// refuses it, or Claude Code moves it to the background while it runs (#3606), answering in the
+// words given and naming the task it started.
+type Ran = 'ok' | 'error' | { deny: string } | { moved: string; taskId: string }
+// #3606: the files on the disk, for a test that says: `has` before the call runs, then `makes` added
+// and `removes` taken away once it has run. `links` are links that lead nowhere, there until the
+// call removes them, `linksMade` such links the call makes, `closed` folders Claude Code may
+// not look into, and `guarded` folders macOS privacy protection refuses. With `blindAfter` the disk
+// cannot be asked once the call has run, and with `blindBefore` not until it has. `folders` (#4014)
+// are folders there before the call, answered as a folder until the call removes one. A test that
+// names no disk leaves the disk's nouns with nothing to answer them, so the guard cannot tell what
+// is on the disk.
+type Disk = { has?: string[]; makes?: string[]; removes?: string[]; folders?: string[]; links?: string[]; linksMade?: string[]; closed?: string[]; guarded?: string[]; blindAfter?: true; blindBefore?: true }
 // `unanswered` (#3673): how many of the first asks of a read get no answer in time, by the read: the
 // session list ('list'), or one of mod-kit's readers by its name ('git', 'writes'). Each such ask
 // fails in Claude Code's own words for a noun it cut at 10 seconds, copied from the 12 refusals in
 // the personal MacBook's session records (read 2026-10-26 to 2026-11-26; the 12 fall on 2026-11-20
 // to 2026-11-25): 11 named the list, 1 mod-kit's git reader.
-type Opts = { self?: Record<string, unknown>; open?: unknown[]; unreadable?: string[]; judge?: Judge; repo?: string; branch?: string | { fails: string }; branchReaderFails?: string; sends?: Send[]; tail?: 'fails' | 'no-request'; ran?: Ran; gits?: Record<string, 'dir' | 'file'>; locked?: string; tmpdir?: string; listBreaks?: boolean; tops?: Record<string, string | null | { says: string }>; unanswered?: Record<string, number>; readFails?: Record<string, string> }
+// `selfId` (#4383) is the id the session registry names this session by, 'me' unless a test says:
+// null is what a registry module answers until its own start has finished, with this session's
+// record ('me') still listed open. `engineId` is the id Claude Code itself gives for the session a
+// call belongs to, 'me' unless a test says, or the words it fails in.
+type Opts = { self?: Record<string, unknown>; open?: unknown[]; unreadable?: string[]; judge?: Judge; repo?: string; branch?: string | { fails: string }; branchReaderFails?: string; sends?: Send[]; tail?: 'fails' | 'no-request'; ran?: Ran; gits?: Record<string, 'dir' | 'file'>; locked?: string; tmpdir?: string; listBreaks?: boolean; tops?: Record<string, string | null | { says: string }>; unanswered?: Record<string, number>; readFails?: Record<string, string>; disk?: Disk; selfId?: string | null; engineId?: string | { fails: string } }
 
 const ok = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
 const cutNoun = (noun: string, mod: string) => ({ value: { exitCode: 1, stdout: '', stderr: `$.${noun}: ${mod} did not answer within 10000ms`, isStdoutTruncated: false, isStderrTruncated: false } })
@@ -526,7 +602,27 @@ const cutNoun = (noun: string, mod: string) => ({ value: { exitCode: 1, stdout: 
 // The Mac and the model beneath the guard. Everything that gets past it, every question put to the
 // judge, every message sent and every card and toast is recorded.
 const world = (engine: Engine, on: On, o: Opts = {}) => {
-  const w = { o, reached: [] as string[], prompts: [] as { model: string; prompt: string }[], sent: [] as { to: unknown; text: string }[], toasts: [] as string[], cards: [] as Record<string, unknown>[], edits: [] as string[], runs: [] as string[], asks: [] as string[] }
+  // The requests the reader table had no answer for. The guard catches some of a reader's failures
+  // itself and then notes as if the reader had not answered, so the throw that names such a request
+  // can pass unseen. Reading what was noted names it again, and no row passes on a reader that
+  // failed only because the table is short.
+  const tableMisses: string[] = []
+  const noAnswer = (keys: string[]) => new Error(`the reader table has no answer for ${keys.join(', nor for ')}: measure it from mod-kit's reader and add it`)
+  const noted: string[] = []
+  const w = {
+    o,
+    reached: [] as string[],
+    prompts: [] as { model: string; prompt: string }[],
+    sent: [] as { to: unknown; text: string }[],
+    toasts: [] as string[],
+    cards: [] as Record<string, unknown>[],
+    get edits(): string[] {
+      if (tableMisses.length) throw noAnswer(tableMisses)
+      return noted
+    },
+    runs: [] as string[],
+    asks: [] as string[],
+  }
   // Asks of each read that are still to go unanswered (#3673), counted down as they are made.
   const silent = new Map(Object.entries(o.unanswered ?? {}))
   // A reader is named alone ('git'), or with its exact request as the table above keys it, for
@@ -559,13 +655,16 @@ const world = (engine: Engine, on: On, o: Opts = {}) => {
     }
     if (cmd === '__modkit') {
       const key = `${args[0]} ${args[1]}`
-      if (!KIT.has(key)) throw new Error(`the reader table has no answer for ${key}: measure it from mod-kit's reader and add it`)
+      if (!KIT.has(key)) {
+        tableMisses.push(key)
+        throw noAnswer([key])
+      }
       const out = KIT.get(key)
       return ok(out === null ? '' : JSON.stringify(out))
     }
     w.runs.push(e.argv.join(' '))
     if (cmd === '__sessions' && o.listBreaks) return ok('not json')
-    if (cmd === '__sessions') return ok(JSON.stringify({ open: [rec('me', o.self), ...(o.open ?? [])], closed: [], unreadable: o.unreadable ?? [], selfId: 'me' }))
+    if (cmd === '__sessions') return ok(JSON.stringify({ open: [rec('me', o.self), ...(o.open ?? [])], closed: [], unreadable: o.unreadable ?? [], selfId: o.selfId === undefined ? 'me' : o.selfId }))
     if (cmd === 'tail' && o.tail === 'fails') return { value: { exitCode: 1, stdout: '', stderr: 'Permission denied', isStdoutTruncated: false, isStderrTruncated: false } }
     if (cmd === 'tail' && o.tail === 'no-request') return ok(JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: 'hi' } }) + '\n')
     if (cmd === 'tail') {
@@ -607,16 +706,49 @@ const world = (engine: Engine, on: On, o: Opts = {}) => {
     return { isDelivered: false, reason: outcome.refused } as never
   })
   on('session.cwd', () => ({ value: '/repo' }) as never)
+  on('session.id', () => {
+    const id = o.engineId ?? 'me'
+    if (typeof id === 'object') return { deny: id.fails } as never
+    return { value: id } as never
+  })
   // The .git entries on the disk, a folder or a linked worktree's file; anything else is no entry,
   // and a folder under `locked` is one the disk cannot read (a hook that throws is skipped by the
   // engine, so the world says so as a kind of its own, which the stand-in walk refuses on).
   const gits = o.gits
   const locked = o.locked
-  if (gits || locked) {
+  const disk = o.disk ? new Set(o.disk.has ?? []) : undefined
+  const links = new Set(o.disk?.links ?? [])
+  const folders = new Set(o.disk?.folders ?? [])
+  const isClosed = (path: string) => (o.disk?.closed ?? []).some(dir => path.startsWith(`${dir}/`))
+  const isGuarded = (path: string) => (o.disk?.guarded ?? []).some(dir => path.startsWith(`${dir}/`))
+  let diskBlind = o.disk?.blindBefore === true
+  // A disk a test describes answers both nouns as Claude Code 2.1.333's own code reads. Its stat
+  // tells three things apart: a path that is not there rejects naming ENOENT, one in a folder it
+  // may not look into rejects naming EACCES (EPERM where macOS privacy protection refuses it), and
+  // a link that leads nowhere is answered as a link. Its exists says false for all of them. A deny
+  // is how a test rejects a call naming a code; a hook that throws is skipped, and the call then
+  // fails with no code at all.
+  if (gits || locked || disk) {
     on('fs.stat', ($, e) => {
       const path = (e as unknown as { path: string }).path
+      if (disk) {
+        if (diskBlind) throw new Error('the disk cannot be read')
+        if (isClosed(path)) return { deny: 'EACCES' } as never
+        if (isGuarded(path)) return { deny: 'EPERM' } as never
+        if (links.has(path)) return { value: { kind: 'other', size: 0, mtimeMs: 0, isLink: true } } as never
+        if (folders.has(path)) return { value: { kind: 'dir', size: 0, mtimeMs: 0, isLink: false } } as never
+        if (disk.has(path)) return { value: { kind: 'file', size: 0, mtimeMs: 0, isLink: false } } as never
+        if (!gits?.[path] && !(locked && path.startsWith(locked))) return { deny: 'ENOENT' } as never
+      }
       const kind = locked && path.startsWith(locked) ? 'unreadable' : (gits?.[path] ?? 'other')
       return { value: { kind, size: 0, mtimeMs: 0, isLink: false } } as never
+    })
+  }
+  if (disk) {
+    on('fs.exists', ($, e) => {
+      if (diskBlind) throw new Error('the disk cannot be read')
+      const path = (e as unknown as { path: string }).path
+      return { value: disk.has(path) && !isClosed(path) } as never
     })
   }
   const tmpdir = o.tmpdir
@@ -627,7 +759,7 @@ const world = (engine: Engine, on: On, o: Opts = {}) => {
   })
   on('ui.log', ($, e) => {
     if (e.text.startsWith('CARD ')) w.cards.push(JSON.parse(e.text.slice(5)))
-    if (e.text.startsWith('EDIT ')) w.edits.push(e.text.slice(5))
+    if (e.text.startsWith('EDIT ')) noted.push(e.text.slice(5))
     return { value: undefined }
   })
   on('clock.after', () => ({ value: undefined }) as never)
@@ -637,8 +769,17 @@ const world = (engine: Engine, on: On, o: Opts = {}) => {
   on('tool.call', async ($, e) => {
     const c = await core(e)
     if ('refused' in c) return c.refused as never
-    if (typeof o.ran === 'object') return { deny: o.ran.deny } as never
+    if (typeof o.ran === 'object' && 'deny' in o.ran) return { deny: o.ran.deny } as never
     w.reached.push(e.tool)
+    for (const p of o.disk?.makes ?? []) disk?.add(p)
+    for (const p of o.disk?.removes ?? []) {
+      disk?.delete(p)
+      links.delete(p)
+      folders.delete(p)
+    }
+    for (const p of o.disk?.linksMade ?? []) links.add(p)
+    diskBlind = o.disk?.blindAfter === true
+    if (typeof o.ran === 'object') return { result: { backgroundTaskId: o.ran.taskId }, text: o.ran.moved } as never
     if (o.ran === 'error') return { result: 'exit status 1', text: 'exit status 1', isError: true } as never
     return { result: 'ran', text: 'ran' } as never
   })
@@ -1398,6 +1539,323 @@ test('a script file handed that file, judged Proceed, runs once with the toast a
   expect(w.edits).toEqual(['/repo/notes.txt', '/repo/other.txt'])
 })
 
+// #3606: a word a script, a module or a tool is handed, which no judged write of the call's own
+// names, is noted as the session's edit unless the disk says it was not there when the call was
+// judged and is still not there once the call has run: nothing wrote such a word, and noted it
+// would stop every other session whose call spells the same path. What is judged before the call
+// does not turn on any of this.
+const SIGNS = 'bash tools/signs-copy.sh check'
+
+test("a word handed to a script that names no file, before the call or after it, is not noted as this session's edit (#3606)", withDeps, async ($, on) => {
+  const w = world($, on, { disk: {} })
+  await $.tool.call(bash(SIGNS))
+  expect(w.reached).toEqual(['Bash'])
+  expect(w.prompts.length).toBe(0)
+  expect(w.edits).toEqual([])
+})
+
+test('the same from a session outside any repository, whose root is its own folder (#3606)', withDeps, async ($, on) => {
+  const w = world($, on, { self: { repoRoot: null, cwd: '/repo' }, disk: {} })
+  await $.tool.call(bash(SIGNS))
+  expect(w.reached).toEqual(['Bash'])
+  expect(w.edits).toEqual([])
+})
+
+test('a script that fails, handed a word that names no file, does not note it either (#3606)', withDeps, async ($, on) => {
+  const w = world($, on, { disk: {}, ran: 'error' })
+  await $.tool.call(bash(SIGNS))
+  expect(w.reached).toEqual(['Bash'])
+  expect(w.edits).toEqual([])
+})
+
+test('a script that makes its file and then fails has the file noted (#3606)', withDeps, async ($, on) => {
+  const w = world($, on, { disk: { makes: ['/repo/draft.txt'] }, ran: 'error' })
+  await $.tool.call(bash('bash tools/signs-copy.sh save draft.txt'))
+  expect(w.reached).toEqual(['Bash'])
+  expect(w.edits).toEqual(['/repo/draft.txt'])
+})
+
+test('two words handed to a script, neither a file it makes, note nothing (#3606)', withDeps, async ($, on) => {
+  const w = world($, on, { disk: {} })
+  await $.tool.call(bash('bash tools/signs-copy.sh save draft.txt'))
+  expect(w.reached).toEqual(['Bash'])
+  expect(w.edits).toEqual([])
+})
+
+test('a word handed to a module python runs with -m that names no file is not noted either (#3606)', withDeps, async ($, on) => {
+  const w = world($, on, { disk: {} })
+  await $.tool.call(bash('python3 -m tools.gen report'))
+  expect(w.reached).toEqual(['Bash'])
+  expect(w.edits).toEqual([])
+})
+
+test('a file the script makes is noted, and the word beside it that names no file is not (#3606)', withDeps, async ($, on) => {
+  const w = world($, on, { disk: { makes: ['/repo/draft.txt'] } })
+  await $.tool.call(bash('bash tools/signs-copy.sh save draft.txt'))
+  expect(w.edits).toEqual(['/repo/draft.txt'])
+})
+
+test('a file named by an option written --out=, which the script makes, is noted (#3606)', withDeps, async ($, on) => {
+  const w = world($, on, { disk: { makes: ['/repo/result.txt'] } })
+  await $.tool.call(bash('python3 tools/gen.py --out=result.txt'))
+  expect(w.edits).toEqual(['/repo/result.txt'])
+})
+
+test('a file on the disk before the call and still there after it is noted (#3606)', withDeps, async ($, on) => {
+  const w = world($, on, { disk: { has: ['/repo/notes.txt'] } })
+  await $.tool.call(bash('./tidy.sh notes.txt', 'k1'))
+  expect(w.edits).toEqual(['/repo/notes.txt'])
+})
+
+test('a file on the disk before the call that the script removes is noted (#3606)', withDeps, async ($, on) => {
+  const w = world($, on, { disk: { has: ['/repo/notes.txt'], removes: ['/repo/notes.txt'] } })
+  await $.tool.call(bash('./tidy.sh notes.txt', 'k2'))
+  expect(w.edits).toEqual(['/repo/notes.txt'])
+})
+
+test("a file a redirect of the call's own also names is noted whatever the disk says (#3606)", withDeps, async ($, on) => {
+  const w = world($, on, { disk: {} })
+  await $.tool.call(bash('./tidy.sh notes.txt >> notes.txt'))
+  expect(w.edits).toEqual(['/repo/notes.txt'])
+  // Noted because the redirect names it, never because a reader failed: the pipeline is not asked.
+  expect(w.asks).not.toContain('pipeline')
+})
+
+test("a file a removal of the call's own takes away is noted, and the word beside it that names no file is not (#3606)", withDeps, async ($, on) => {
+  const w = world($, on, { disk: { has: ['/repo/notes.txt'], removes: ['/repo/notes.txt'] } })
+  await $.tool.call(bash(`${SIGNS}; rm notes.txt`))
+  expect(w.reached).toEqual(['Bash'])
+  expect(w.edits).toEqual(['/repo/notes.txt'])
+})
+
+// A script left running may write the file after the guard has looked, so its words stay noted.
+test('a script the call asks to run in the background has its words noted as before (#3606)', withDeps, async ($, on) => {
+  const w = world($, on, { disk: {} })
+  await $.tool.call({ tool: 'Bash', command: SIGNS, run_in_background: true, tool_use_id: 'b1' } as never)
+  expect(w.reached).toEqual(['Bash'])
+  expect(w.edits).toEqual(['/repo/check'])
+})
+
+test('a script the command itself puts in the background with & has its words noted as before (#3606)', withDeps, async ($, on) => {
+  const w = world($, on, { disk: {} })
+  await $.tool.call(bash(`${SIGNS} &`))
+  expect(w.edits).toEqual(['/repo/check'])
+})
+
+test('a script put in the background beside another command that finishes has its words noted as before (#3606)', withDeps, async ($, on) => {
+  const w = world($, on, { disk: {} })
+  await $.tool.call(bash('bash serve.sh 8080 & echo started'))
+  expect(w.reached).toEqual(['Bash'])
+  expect(w.edits).toEqual(['/repo/8080'])
+})
+
+// The answer Claude Code gives for a call it moved to the background at its timeout, copied from
+// one such answer with the output file's folder shortened. A call so answered may still be
+// writing, so its words stay noted.
+const MOVED = 'Command did not complete within its 180s timeout and was moved to the background (ID: bx5l6dujx). Output is being written to: /tmp/tasks/bx5l6dujx.output. You will be notified when it completes.'
+
+test('a script Claude Code moved to the background while it ran has its words noted as before (#3606)', withDeps, async ($, on) => {
+  const w = world($, on, { disk: {}, ran: { moved: MOVED, taskId: 'bx5l6dujx' } })
+  await $.tool.call(bash(SIGNS))
+  expect(w.reached).toEqual(['Bash'])
+  expect(w.edits).toEqual(['/repo/check'])
+})
+
+// Where the guard cannot make either reading, the word stays noted: it fails toward recording.
+test('a disk that cannot be asked once the call has run leaves the word noted (#3606)', withDeps, async ($, on) => {
+  const w = world($, on, { disk: { blindAfter: true } })
+  await $.tool.call(bash(SIGNS))
+  expect(w.edits).toEqual(['/repo/check'])
+})
+
+test('a disk that cannot be asked before the call leaves the word noted, though it is not there after: it may have been removed (#3606)', withDeps, async ($, on) => {
+  const w = world($, on, { disk: { blindBefore: true } })
+  await $.tool.call(bash(SIGNS))
+  expect(w.reached).toEqual(['Bash'])
+  expect(w.edits).toEqual(['/repo/check'])
+})
+
+test('a disk that cannot be asked at all leaves the word noted, as every call was before (#3606)', withDeps, async ($, on) => {
+  const w = world($, on)
+  await $.tool.call(bash(SIGNS))
+  expect(w.edits).toEqual(['/repo/check'])
+})
+
+test('a reader that cannot say whether the call leaves anything running leaves the word noted, and refuses nothing (#3606)', withDeps, async ($, on) => {
+  const w = world($, on, { disk: {}, readFails: { pipeline: 'the pipeline reader failed' } })
+  const r = await $.tool.call(bash(SIGNS))
+  expect((r as { deny?: string }).deny).toBeUndefined()
+  expect(w.reached).toEqual(['Bash'])
+  expect(w.edits).toEqual(['/repo/check'])
+})
+
+// Only a path the disk says is not there counts as absent. A link that leads nowhere stands at the
+// path, and what is in a folder Claude Code may not look into cannot be told, so each stays noted.
+test('a word that is a link leading nowhere, before the call and after it, is noted (#3606)', withDeps, async ($, on) => {
+  const w = world($, on, { disk: { links: ['/repo/check'] } })
+  await $.tool.call(bash(SIGNS))
+  expect(w.reached).toEqual(['Bash'])
+  expect(w.edits).toEqual(['/repo/check'])
+})
+
+test('a link leading nowhere that the script removes is noted (#3606)', withDeps, async ($, on) => {
+  const w = world($, on, { disk: { links: ['/repo/check'], removes: ['/repo/check'] } })
+  await $.tool.call(bash(SIGNS))
+  expect(w.edits).toEqual(['/repo/check'])
+})
+
+test('a word the script makes a link leading nowhere is noted (#3606)', withDeps, async ($, on) => {
+  const w = world($, on, { disk: { linksMade: ['/repo/check'] } })
+  await $.tool.call(bash(SIGNS))
+  expect(w.edits).toEqual(['/repo/check'])
+})
+
+test('a word in a folder Claude Code may not look into is noted, since what is in it cannot be told (#3606)', withDeps, async ($, on) => {
+  const w = world($, on, { disk: { closed: ['/repo/vault'] } })
+  const r = await $.tool.call(bash('bash tools/signs-copy.sh vault/check'))
+  expect((r as { deny?: string }).deny).toBeUndefined()
+  expect(w.reached).toEqual(['Bash'])
+  expect(w.edits).toEqual(['/repo/vault/check'])
+})
+
+test('a word in a folder macOS privacy protection refuses is noted, since what is in it cannot be told (#3606)', withDeps, async ($, on) => {
+  const w = world($, on, { disk: { guarded: ['/repo/vault'] } })
+  const r = await $.tool.call(bash('bash tools/signs-copy.sh vault/check'))
+  expect((r as { deny?: string }).deny).toBeUndefined()
+  expect(w.reached).toEqual(['Bash'])
+  expect(w.edits).toEqual(['/repo/vault/check'])
+})
+
+test('a word in a folder that can be looked into, and is not there, is still not noted (#3606)', withDeps, async ($, on) => {
+  const w = world($, on, { disk: {} })
+  await $.tool.call(bash('bash tools/signs-copy.sh vault/check'))
+  expect(w.reached).toEqual(['Bash'])
+  expect(w.edits).toEqual([])
+})
+
+test('a call refused after it was judged notes nothing, as before (#3606)', withDeps, async ($, on) => {
+  const w = world($, on, { disk: { has: ['/repo/notes.txt'] }, ran: { deny: 'Permission to use Bash was denied.' } })
+  const r = await $.tool.call(bash('./tidy.sh notes.txt', 'k3'))
+  expect(refusal(r)).toBe('Permission to use Bash was denied.')
+  expect(w.edits).toEqual([])
+})
+
+// What is held before the call is as it was: a word another session's record lists is still put to
+// the judge, on the disk or not.
+test("a word handed to a script that another session's record lists is still judged before the call, and a Stop still blocks it (#3606)", withDeps, async ($, on) => {
+  const w = world($, on, { disk: {}, open: [rec('them', { edits: ['/repo/check'] })], judge: '{"verdict":"Stop","reason":"They are working on it."}' })
+  const r = await $.tool.call(bash(SIGNS, 'h1'))
+  expect(w.reached).not.toContain('Bash')
+  expect(w.prompts.length).toBe(1)
+  expect(w.prompts[0]?.prompt).toContain(`write /repo/check with the shell command: ${SIGNS}`)
+  expect(refusal(r)).toBe('Blocked: Another session is working on check. They are working on it. Leave it to the other session, or ask Dan.')
+  expect(w.edits).toEqual([])
+})
+
+test('judged Proceed, it runs with the toast, and the word that names no file is still not noted (#3606)', withDeps, async ($, on) => {
+  const w = world($, on, { disk: {}, open: [rec('them', { edits: ['/repo/check'] })] })
+  await $.tool.call(bash(SIGNS, 'h2'))
+  expect(w.reached).toEqual(['Bash'])
+  expect(w.toasts).toContain('Checked with the other session: safe to edit check.')
+  expect(w.edits).toEqual([])
+})
+
+// #4014: where a find -exec's {} stood, a run is handed each thing find finds, which mod-kit's
+// reader writes as the folder find starts from, marked `found`. Noted as a file the session edited,
+// it would put a whole checkout on the session's record, so such a word is left out when the disk
+// says it is a folder once the call has run. What is judged before the call does not turn on any
+// of this.
+const SWEEP = `find . -name '*.md' -exec bash tools/x.sh {} \\;`
+
+test("a script run through find -exec does not have the folder find starts from noted as this session's edit (#4014)", withDeps, async ($, on) => {
+  const w = world($, on, { disk: { folders: ['/repo'] } })
+  await $.tool.call(bash(SWEEP))
+  expect(w.reached).toEqual(['Bash'])
+  expect(w.prompts.length).toBe(0)
+  expect(w.edits).toEqual([])
+})
+
+test('nor where the call is asked to run in the background: a folder is one whether or not the command has finished (#4014)', withDeps, async ($, on) => {
+  const w = world($, on, { disk: { folders: ['/repo'] } })
+  await $.tool.call({ tool: 'Bash', command: SWEEP, run_in_background: true, tool_use_id: 'f1' } as never)
+  expect(w.reached).toEqual(['Bash'])
+  expect(w.edits).toEqual([])
+})
+
+test('a file the same script is handed by name is noted, and the folder beside it is not (#4014)', withDeps, async ($, on) => {
+  const w = world($, on, { disk: { folders: ['/repo'], makes: ['/repo/out.txt'] } })
+  await $.tool.call(bash('find . -exec bash tools/x.sh out.txt {} \\;'))
+  expect(w.reached).toEqual(['Bash'])
+  expect(w.edits).toEqual(['/repo/out.txt'])
+})
+
+test('where find starts from a file, the script is handed that file, and it is noted (#4014)', withDeps, async ($, on) => {
+  const w = world($, on, { disk: { has: ['/repo/notes.txt'] } })
+  await $.tool.call(bash('find notes.txt -exec bash tools/x.sh {} \\;'))
+  expect(w.edits).toEqual(['/repo/notes.txt'])
+})
+
+test('a folder find starts from that is gone once the call has run is noted: its own name is what changed (#4014)', withDeps, async ($, on) => {
+  const w = world($, on, { disk: { folders: ['/repo/build'], removes: ['/repo/build'] } })
+  await $.tool.call(bash('find build -exec bash tools/x.sh {} \\;'))
+  expect(w.edits).toEqual(['/repo/build'])
+})
+
+test('a folder find starts from that was never on the disk is not noted, as any word handed to a script is not (#4014)', withDeps, async ($, on) => {
+  const w = world($, on, { disk: {} })
+  await $.tool.call(bash('find build -exec bash tools/x.sh {} \\;'))
+  expect(w.reached).toEqual(['Bash'])
+  expect(w.edits).toEqual([])
+})
+
+test('a disk that cannot be asked leaves the folder noted, as every call was before (#4014)', withDeps, async ($, on) => {
+  const w = world($, on)
+  await $.tool.call(bash(SWEEP))
+  expect(w.reached).toEqual(['Bash'])
+  expect(w.edits).toEqual(['/repo'])
+})
+
+test('a folder a script is handed by name, through no find, is noted as before (#4014)', withDeps, async ($, on) => {
+  const w = world($, on, { disk: { folders: ['/repo'] } })
+  await $.tool.call(bash('bash tools/x.sh .'))
+  expect(w.reached).toEqual(['Bash'])
+  expect(w.edits).toEqual(['/repo'])
+})
+
+// Not changed by #4014: a program the reader knows writes, run through find -exec, is read as a
+// write reaching the folder's tree (#760) and judged against every file under it, and the folder
+// is what is noted for it.
+test('a write the words name where {} stood (sed -i through find -exec) still has the folder noted (#4014)', withDeps, async ($, on) => {
+  const w = world($, on, { disk: { folders: ['/repo'] } })
+  await $.tool.call(bash(`find . -name '*.md' -exec sed -i '' s/a/b/ {} \\;`))
+  expect(w.reached).toEqual(['Bash'])
+  expect(w.edits).toEqual(['/repo'])
+})
+
+// #4014, measured: a folder on a session's record is matched by its own name alone. Another session
+// is asked only before a call that names that folder itself, never before a write of a file under
+// it, so a checkout root on one session's record stops no ordinary edit in that checkout.
+test("a folder on another session's record is asked about only by a call that names the folder itself, never by a write of a file under it (#4014)", withDeps, async ($, on) => {
+  const w = world($, on, { disk: { folders: ['/repo'] }, open: [rec('them', { edits: ['/repo'] })], judge: '{"verdict":"Stop","reason":"They ran a script over the whole checkout."}' })
+  await $.tool.call(edit('/repo/notes.txt', 'u1'))
+  await $.tool.call(bash('echo x >> notes.txt', 'u2'))
+  expect(w.reached).toEqual(['Edit', 'Bash'])
+  expect(w.prompts.length).toBe(0)
+  const r = await $.tool.call(bash(SWEEP, 'u3'))
+  expect(w.reached).toEqual(['Edit', 'Bash'])
+  expect(w.prompts.length).toBe(1)
+  expect(w.prompts[0]?.prompt).toContain(`write /repo with the shell command: ${SWEEP}`)
+  expect(refusal(r)).toBe('Blocked: Another session is working on repo. They ran a script over the whole checkout. Leave it to the other session, or ask Dan.')
+  // So is a script handed the folder by name, and a write through find that reaches its tree.
+  await $.tool.call(bash('bash tools/x.sh .', 'u4'))
+  expect(w.prompts.length).toBe(2)
+  expect(w.prompts[1]?.prompt).toContain('write /repo with the shell command: bash tools/x.sh .')
+  await $.tool.call(bash(`find . -name '*.md' -exec sed -i '' s/a/b/ {} \\;`, 'u5'))
+  expect(w.prompts.length).toBe(3)
+  expect(w.prompts[2]?.prompt).toContain('write /repo with the shell command: find .')
+  expect(w.reached).toEqual(['Edit', 'Bash'])
+})
+
 // #3323 (Dan, 2026-11-21, "Turn it round, with the list (Recommended)"): a program mod-kit's write
 // reader does not know was read as writing nothing, so one handed a file another session edited
 // ran unjudged. It is now judged as an edit of that file is, the question naming the program.
@@ -2025,6 +2483,27 @@ test("mod-kit's command reader left unanswered twice refuses the command, and is
   expect(w.asks).toEqual(['commands', 'commands'])
 })
 
+// One call has one second ask in all (#3673): the first of its reads left unanswered takes it, and a
+// later read left unanswered refuses the call at once, so the second asks cost a call one wait and
+// never one for each read.
+test('two reads each left unanswered once in one command: the first is asked once more, and the second refuses the command at once, saying an earlier read had been asked twice (#3673)', withDeps, async ($, on) => {
+  const w = world($, on, { unanswered: { commands: 1, writes: 1 } })
+  const r = await $.tool.call(bash('echo done >> notes.txt', 'u14'))
+  expect(refusal(r)).toBe(
+    'Blocked: the collision guard could not check this call against the other sessions ($.modkit.writes: mod-kit did not answer within 10000ms, and not asked again, since an earlier read in this call had already been asked twice), so it did not run. Try it again; if it fails the same way, tell Dan.',
+  )
+  expect(w.reached).toEqual([])
+  expect(w.edits).toEqual([])
+  expect([w.asks.filter(a => a === 'commands').length, w.asks.filter(a => a === 'writes').length]).toEqual([2, 1])
+})
+
+test('each call has a second ask of its own: a read left unanswered in the next call is asked once more (#3673)', withDeps, async ($, on) => {
+  const w = world($, on, { unanswered: { list: 1, commands: 1 } })
+  expect(refusal(await $.tool.call(edit('/repo/src/a.ts', 'u15')))).toBe('ran')
+  expect(refusal(await $.tool.call(bash('ls src', 'u16')))).toBe('ran')
+  expect(w.asks.filter(a => a === 'commands').length).toBe(2)
+})
+
 // #1299: a call to the session registry's noun that fails for a member an older loaded copy lacks is
 // said as the two mods out of step, in the refusal and in the note, never as the raw TypeError.
 test('a session registry older than the collision guard is said as out of step, never as a TypeError (#1299)', withOldList, async ($, on) => {
@@ -2105,4 +2584,126 @@ test('a settings hook decision on a call the guard lets through is passed on unc
   expect(decided).toEqual([{ allow: true, additionalContext: ['from a settings hook'] }])
   expect(refusal(r)).toBe('ran')
   expect(w.edits).toEqual(['/repo/notes.txt'])
+})
+
+// #4383: whose call this is. The session registry names this session by `selfId`. A registry
+// loaded from before #4476, which a session that reloads each mod alone can still be running,
+// answers null there from a module that has not finished starting, while this session's own record
+// still reads open; the tests below that answer null stand in for that registry. Claude Code itself
+// gives the id of the session a call belongs to, a subagent's call its parent's, so the guard asks
+// both, and a record under either id is this session's own.
+const SKILL = '/repo/tests/test-skill.sh'
+const subEdit = (path: string, id: string) => ({ tool: 'Edit', file_path: path, old_string: 'a', new_string: 'b', tool_use_id: id, agentId: 'agent-1' }) as never
+const noId = { fails: 'the session id could not be read' }
+const unplaced = (held: string, way = 'Try again, or ask Dan.') =>
+  `Blocked: The collision guard could not tell which session this call belongs to (the session registry named no session as this one, and Claude Code gave no session id: the session id could not be read). ${held}, and the guard cannot say whether that record is this session's own, so this was stopped. ${way}`
+
+test("an edit by this session's own subagent is never judged against this session's own record, while the registry names no session included (#4383)", withDeps, async ($, on) => {
+  const o: Opts = { self: { edits: [SKILL] }, judge: stopped, sends: [{ refused: 'no live session on this machine has id me' }, { refused: 'no live session on this machine has id me' }] }
+  const w = world($, on, o)
+  expect(refusal(await $.tool.call(subEdit(SKILL, 'e1')))).toBe('ran')
+  o.selfId = null
+  expect(refusal(await $.tool.call(subEdit(SKILL, 'e2')))).toBe('ran')
+  expect(w.reached).toEqual(['Edit', 'Edit'])
+  expect(w.prompts.length).toBe(0)
+  expect(w.sent).toEqual([])
+  expect(w.cards).toEqual([])
+})
+
+test("a shell write, a folder removal, a branch switch and a command that cannot be read are never judged against this session's own record while the registry names no session (#4383)", withDeps, async ($, on) => {
+  const w = world($, on, { selfId: null, self: { edits: ['/repo/notes.txt', '/repo/src/a.ts', '/repo/src/deep/b.ts'] }, judge: stopped })
+  for (const [i, command] of ['echo x >> notes.txt', 'rm -r src', 'git checkout main', 'eval "$BUILD_STEP"'].entries()) expect(refusal(await $.tool.call(bash(command, `own${i}`)))).toBe('ran')
+  expect(w.prompts.length).toBe(0)
+  expect(w.sent).toEqual([])
+  // What the two writes changed is noted as this session's own, as for any call that ran.
+  expect(w.edits).toEqual(['/repo/notes.txt', '/repo/src'])
+})
+
+test("what a call wrote is checked against this session's own root where only Claude Code names the session (#4383)", withDeps, async ($, on) => {
+  // The session's folder is /repo, which git gives as the root when no record is found; its own
+  // record says /elsewhere, and no .git on the disk makes a checkout of either.
+  const w = world($, on, { selfId: null, self: { cwd: '/elsewhere', repoRoot: '/elsewhere' }, gits: {} })
+  await $.tool.call(edit('/elsewhere/a.ts'))
+  expect(w.edits).toEqual(['/elsewhere/a.ts'])
+})
+
+test("a record under the id Claude Code gives is this session's own where the registry names this session by another id, and so is the one under the registry's (#4383)", withDeps, async ($, on) => {
+  const w = world($, on, { selfId: 'earlier', self: { edits: [SKILL] }, open: [rec('earlier', { edits: [SKILL] })], judge: stopped })
+  expect(refusal(await $.tool.call(subEdit(SKILL, 'two')))).toBe('ran')
+  expect(w.prompts.length).toBe(0)
+})
+
+test("an edit of a file another session's record holds is still judged and stopped while the registry names no session, and only the other session is named (#4383)", withDeps, async ($, on) => {
+  const w = world($, on, { selfId: null, self: { edits: [SKILL] }, open: [rec('them', { edits: [SKILL] })], judge: stopped })
+  const r = await $.tool.call(subEdit(SKILL, 'real'))
+  expect(w.reached).toEqual([])
+  expect(refusal(r)).toBe('Blocked: Another session is working on test-skill.sh. They have uncommitted work. Leave it to the other session, or ask Dan.')
+  expect(w.prompts.length).toBe(1)
+  expect(w.prompts[0]?.prompt).toContain('Other session them, working in /repo.')
+  expect(w.prompts[0]?.prompt).not.toContain('Other session me')
+  expect(w.sent.map(s => s.to)).toEqual(['them'])
+})
+
+test("a branch switch in a checkout another session works in is still judged and stopped while the registry names no session (#4383)", withDeps, async ($, on) => {
+  const w = world($, on, { selfId: null, open: [rec('them')], judge: stopped })
+  const r = await $.tool.call(bash('git checkout main'))
+  expect(w.reached).toEqual([])
+  expect(refusal(r)).toBe('Blocked: Another session is working in this checkout. They have uncommitted work. Leave it to the other session, or ask Dan.')
+  expect(w.prompts.length).toBe(1)
+  expect(w.prompts[0]?.prompt).toContain('Other session them, working in /repo.')
+  expect(w.prompts[0]?.prompt).not.toContain('Other session me')
+  expect(w.sent.map(s => s.to)).toEqual(['them'])
+})
+
+test("where neither the registry nor Claude Code says which session a call belongs to, an edit of a file an open record holds is refused as the guard's own failure, and no session is named, judged or told (#4383)", withDeps, async ($, on) => {
+  // The record that holds the file is this session's own on the first call and another session's
+  // on the second: the guard cannot tell them apart, and says the same of both.
+  const o: Opts = { selfId: null, engineId: noId, judge: stopped, self: { edits: [SKILL] } }
+  const w = world($, on, o)
+  for (const [i, holders] of [{ self: { edits: [SKILL] }, open: [] }, { self: {}, open: [rec('them', { edits: [SKILL] })] }].entries()) {
+    Object.assign(o, holders)
+    const r = await $.tool.call(subEdit(SKILL, `u${i}`))
+    expect(refusal(r)).toBe(unplaced("An open session's record holds test-skill.sh"))
+    expect(w.cards.length).toBe(i + 1)
+  }
+  // An id Claude Code answers empty names no session either, and is said apart from no answer.
+  o.engineId = ''
+  expect(refusal(await $.tool.call(subEdit(SKILL, 'u2')))).toBe(
+    "Blocked: The collision guard could not tell which session this call belongs to (the session registry named no session as this one, and Claude Code gave an empty session id). An open session's record holds test-skill.sh, and the guard cannot say whether that record is this session's own, so this was stopped. Try again, or ask Dan.",
+  )
+  expect(w.reached).toEqual([])
+  expect(w.prompts.length).toBe(0)
+  expect(w.sent).toEqual([])
+  expect(w.toasts).toEqual([])
+})
+
+test('a call the guard cannot place runs where no open record holds its file or sits in its checkout: there is nobody for it to collide with (#4383)', withDeps, async ($, on) => {
+  const w = world($, on, { selfId: null, engineId: noId, self: { cwd: '/mine', repoRoot: '/mine', edits: ['/mine/a.ts'] }, open: [rec('them', { cwd: '/other', repoRoot: '/other', edits: ['/other/b.ts'] })], judge: stopped })
+  expect(refusal(await $.tool.call(subEdit(SKILL, 'free')))).toBe('ran')
+  expect(refusal(await $.tool.call(bash('echo x >> notes.txt', 'free2')))).toBe('ran')
+  expect(refusal(await $.tool.call(bash('eval "$BUILD_STEP"', 'free3')))).toBe('ran')
+  expect(w.prompts.length).toBe(0)
+  expect(w.cards).toEqual([])
+})
+
+test("a shell write, a folder removal, a branch switch and a command that cannot be read are refused the same way where the guard cannot place the call and an open record holds the file or sits in the checkout (#4383)", withDeps, async ($, on) => {
+  const w = world($, on, { selfId: null, engineId: noId, self: { edits: ['/repo/notes.txt', '/repo/src/a.ts', '/repo/src/deep/b.ts'] }, judge: stopped })
+  const said = async (command: string, id: string) => refusal(await $.tool.call(bash(command, id)))
+  expect(await said('echo x >> notes.txt', 'p1')).toBe(unplaced("An open session's record holds notes.txt"))
+  expect(await said('rm -r src', 'p2')).toBe(unplaced("An open session's record holds 2 files in src"))
+  expect(await said('git checkout main', 'p3')).toBe(unplaced("An open session's record is in this checkout"))
+  expect(await said('eval "$BUILD_STEP"', 'p4')).toBe(unplaced("An open session's record is in this checkout"))
+  expect(w.reached).toEqual([])
+  expect(w.prompts.length).toBe(0)
+  expect(w.sent).toEqual([])
+  expect(w.cards.length).toBe(4)
+})
+
+test("a git command whose checkout cannot be told either, from a call the guard cannot place, is refused in the guard's own words and never says another session is open (#4383)", withDeps, async ($, on) => {
+  const w = world($, on, { selfId: null, engineId: noId, self: { cwd: '/other', repoRoot: null }, locked: '/other', tops: { [`${namedAlone} --show-toplevel`]: '/repo', [`${namedAlone} --absolute-git-dir`]: '/other/.git' } })
+  const r = await $.tool.call(bash('git --git-dir=/other/.git checkout main'))
+  expect(w.reached).toEqual([])
+  expect(refusal(r)).toBe(unplaced("An open session's record may be in the checkout git checkout main acts on, which could not be told either (the checkout around /other/.git could not be looked for: the disk cannot read /other/.git)"))
+  expect(w.prompts.length).toBe(0)
+  expect(w.sent).toEqual([])
 })

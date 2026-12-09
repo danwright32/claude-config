@@ -61,6 +61,9 @@ HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 }
 
 payload="$(ps_read_payload)"
+# What the segmented form hides is judged in a run of its own, in what is left of this hook's
+# registered time limit, which is the number here (claude-config#3739).
+ps_both_readings "$payload" 300
 parsed="$(ps_parse_payload "$payload" segmented)" \
   || ps_unparsed_refuse "$payload" linux-sections-before-push.sh SKIP_LINUX_CHECK "a push" '*push*'
 cmd="${parsed%%$'\x1f'*}"
@@ -76,6 +79,16 @@ ps_is_git_push "$cmd" || exit 0
 # the push's.
 repo_dir="$(ps_repo_dir "$cmd" "$cwd" 2>/dev/null)" || repo_dir=""
 if [ -n "$repo_dir" ]; then cd "$repo_dir" 2>/dev/null || repo_dir=""; fi
+# The runner, the audit and the record's key are all read relative to the top of the repository,
+# which the folder the push runs in need not be (claude-config#4050). A top that cannot be found is
+# a target that cannot be seen, as above.
+_ls_top_lost=""   # the folder the push runs in, when it was entered and its top could not be found
+if [ -n "$repo_dir" ]; then
+  _ls_top_lost="$PWD"
+  repo_dir="$(git rev-parse --show-toplevel 2>/dev/null)" || repo_dir=""
+  if [ -n "$repo_dir" ]; then cd "$repo_dir" 2>/dev/null || repo_dir=""; fi
+  [ -n "$repo_dir" ] && _ls_top_lost=""
+fi
 
 _ls_state_dir="${LINUX_SECTIONS_STATE_DIR:-$HOME/.claude/state/linux-sections}"
 _ls_key(){   # -> this repository's record file, keyed on the origin remote
@@ -298,8 +311,26 @@ DESTS
   fi
 fi
 
-# Nowhere to run the Linux sections from, or not this repository: nothing to run and nothing to say.
-[ -n "$repo_dir" ] || exit 0
+# A notice a person sees on a push the gate lets through: Claude Code discards a PreToolUse hook's
+# stderr on exit 0, so the text also goes out as a JSON systemMessage, the channel shown to the user.
+# Every caller lets the push through right after its notice, so the shared helper, which says it
+# on stderr and as a systemMessage and then exits 0, serves each one (lib/hook-notice.sh, #1906).
+# shellcheck source=lib/hook-notice.sh
+. "$HOOK_DIR/lib/hook-notice.sh" 2>/dev/null || hook_allow_notice() {  # the library is missing
+  printf '%s\n' "$1" >&2
+  printf '{"systemMessage": "%s (lib/hook-notice.sh is missing beside this hook)"}\n' "${1//[^A-Za-z0-9 .,:;()\/_=+#-]/}"; exit 0; }
+_ls_say(){   # $1 = the notice; lets the push through
+  hook_allow_notice "$1"
+}
+# Nowhere to run the Linux sections from: nothing to run. A folder that was entered and whose top
+# could not be found is a push nothing here could place: whether it has Linux sections to run was
+# never asked, which is said, since silence reads as a repository that has none (claude-config#4050).
+# With no folder to enter at all there is nothing to say.
+if [ -z "$repo_dir" ]; then
+  [ -z "$_ls_top_lost" ] || _ls_say "linux-sections-before-push: nothing in this push was judged on Linux, UNMEASURED: git could not name the top of the repository holding $_ls_top_lost, or that top could not be entered, so whether it has Linux sections to run could not be told."
+  exit 0
+fi
+# Not this repository: nothing to run and nothing to say.
 [ -x tests/run-on-linux.sh ] || exit 0
 [ -x tests/audit-changed-sections.sh ] || exit 0
 
@@ -370,17 +401,6 @@ _ls_budget="${LINUX_SECTIONS_BUDGET_SECONDS:-$_ls_budget_default}"
 _ls_budget="$(whole_above_zero "$_ls_budget")" || _ls_budget=$_ls_budget_default
 _ls_docker="${SYNC_DOCKER:-docker}"
 _ls_container="claude-linux-sections-$$-$(date +%s)"
-# A notice a person sees on a push the gate lets through: Claude Code discards a PreToolUse hook's
-# stderr on exit 0, so the text also goes out as a JSON systemMessage, the channel shown to the user.
-# Every caller lets the push through right after its notice, so the shared helper, which says it
-# on stderr and as a systemMessage and then exits 0, serves all three (lib/hook-notice.sh, #1906).
-# shellcheck source=lib/hook-notice.sh
-. "$HOOK_DIR/lib/hook-notice.sh" 2>/dev/null || hook_allow_notice() {  # the library is missing
-  printf '%s\n' "$1" >&2
-  printf '{"systemMessage": "%s (lib/hook-notice.sh is missing beside this hook)"}\n' "${1//[^A-Za-z0-9 .,:;()\/_=+#-]/}"; exit 0; }
-_ls_say(){   # $1 = the notice; lets the push through
-  hook_allow_notice "$1"
-}
 if ! . "$HOOK_DIR/lib/bounded-run.sh" 2>/dev/null; then
   _ls_record stood-down >/dev/null 2>&1 || true
   _ls_say "linux-sections-before-push: nothing in this push was judged on Linux, UNMEASURED: lib/bounded-run.sh is missing beside the hook, so the Linux run could not be bounded and was not started. Reinstall the hooks with claude-sync pull."

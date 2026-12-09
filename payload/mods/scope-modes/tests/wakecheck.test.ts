@@ -574,10 +574,13 @@ describe('what needs nobody is counted, never listed (#2766)', () => {
         run(1, { event: 'workflow_dispatch', conclusion: 'success', triggering_actor: bot }),
         run(2, { event: 'workflow_dispatch', conclusion: 'failure', triggering_actor: bot }),
         // A deploy dispatched from the gh login, as a session would, for no merge the night
-        // accounts for: listed however it ended. #3282 counts a person's passing canary instead,
-        // since a run whose name is not a deploy's changed nothing when it passed.
-        run(3, { event: 'workflow_dispatch', name: 'Deploy', conclusion: 'success', triggering_actor: { login: 'dan', type: 'User' } }),
+        // accounts for, in a workflow whose file holds no schedule: listed however it ended, since
+        // no timer can have started it. #3282 counts a person's passing canary instead, since a
+        // run whose name is not a deploy's changed nothing when it passed.
+        run(3, { event: 'workflow_dispatch', name: 'Deploy', conclusion: 'success', triggering_actor: { login: 'dan', type: 'User' }, path: '.github/workflows/deploy.yml' }),
       ]),
+      // Its workflow has no schedule, so a timer cannot be what started it.
+      'gh api -H Accept: application/vnd.github.raw+json repos/o/r/contents/.github/workflows/deploy.yml': ok('on:\n  workflow_dispatch:\n'),
     })
     expect(r.hits).toEqual([
       `Scheduled run overnight: o/r Drift check, failed (${url(2)})`,
@@ -702,7 +705,9 @@ describe('a healthy run that no change to the code started is counted, whoever s
   test('a failed deploy of the night\'s own merge is listed, so is one whose every job skipped, and so is a deploy a person dispatched of a merge the night does not account for', async () => {
     const deploy = (n: number, conclusion: string, o: Record<string, unknown> = {}) => ({ ...base(n), name: 'Deploy', event: 'push', conclusion, head_sha: 'aaaaaaa1', ...o })
     const r = await check({
-      [RUNS('o/r')]: runs([deploy(1, 'failure'), deploy(2, 'skipped'), deploy(3, 'success', { event: 'workflow_dispatch', head_sha: 'bbbbbbb2' }), deploy(4, 'success')]),
+      [RUNS('o/r')]: runs([deploy(1, 'failure'), deploy(2, 'skipped'), deploy(3, 'success', { event: 'workflow_dispatch', head_sha: 'bbbbbbb2', path: '.github/workflows/deploy.yml' }), deploy(4, 'success')]),
+      // Run 3's workflow has no schedule, so a timer cannot be what dispatched it.
+      'gh api -H Accept: application/vnd.github.raw+json repos/o/r/contents/.github/workflows/deploy.yml': ok('on:\n  push:\n  workflow_dispatch:\n'),
       // The night's notes name PR #20, whose merge commit started runs 1, 2 and 4; #31 is no session's.
       [PULLS('aaaaaaa1')]: ok(JSON.stringify([{ number: 20 }])),
       [PULLS('bbbbbbb2')]: ok(JSON.stringify([{ number: 31 }])),
@@ -731,6 +736,153 @@ describe('a healthy run that no change to the code started is counted, whoever s
     expect(r.hits).toEqual([])
     expect(r.unmeasured).toEqual([])
     expect(countedRuns(r.checked)).toBe(list.length)
+  })
+})
+
+// #3282: a timer outside GitHub that dispatches a deploy check with a person's token gives a run
+// GitHub records as workflow_dispatch by a User, the same as a person pressing "Run workflow". Such a
+// run that passed is counted when its workflow's own file, read once a night from the default branch
+// (where GitHub runs schedules from), holds a schedule trigger. A file that cannot be read leaves the
+// run listed, saying so.
+describe('a passing deploy a person dispatched on a workflow that has a schedule is counted (#3282)', () => {
+  const url = (n: number) => `https://github.com/o/r/actions/runs/${n}`
+  const person = { login: 'dan', type: 'User' }
+  const PATH = '.github/workflows/deploy-check.yml'
+  // The file as GitHub's contents API gives it raw (application/vnd.github.raw+json).
+  const FILE = (path = PATH) => `gh api -H Accept: application/vnd.github.raw+json repos/o/r/contents/${path}`
+  const PULLS = (sha: string) => `gh api repos/o/r/commits/${sha}/pulls`
+  // GitHub's run record (List workflow runs for a repository): `path` names the workflow's file.
+  const deployCheck = (n: number, o: Record<string, unknown> = {}) => ({
+    id: n, name: 'Deploy check', event: 'workflow_dispatch', status: 'completed', conclusion: 'success', created_at: AFTER,
+    html_url: url(n), path: PATH, workflow_id: 77, head_sha: 'ddddddd4', triggering_actor: person, actor: person, ...o,
+  })
+  const SCHEDULED = [
+    'name: Deploy check',
+    '',
+    '# Runs on a schedule, and by hand: gh workflow run deploy-check.yml',
+    'on:',
+    '  schedule:',
+    "    - cron: '17 11 * * *'",
+    '  workflow_dispatch:',
+    '',
+    'jobs:',
+    '  check:',
+    '    runs-on: ubuntu-latest',
+    '    steps:',
+    '      - run: ./check.sh',
+    '',
+  ].join('\n')
+  const NO_SCHEDULE = SCHEDULED.replace("  schedule:\n    - cron: '17 11 * * *'\n", '  push:\n    branches: [main]\n')
+  // The word only where GitHub never reads it as a trigger: comments, a string, a name, a key deeper
+  // in the file and one under another top level key.
+  const MENTIONS = [
+    'name: Deploy check on a schedule',
+    '# on:',
+    '#   schedule:',
+    'on:',
+    '  # schedule:',
+    "  #   - cron: '17 11 * * *'",
+    '  workflow_dispatch:',
+    '    inputs:',
+    '      schedule:',
+    "        description: 'schedule: which one'",
+    'env:',
+    '  schedule: nightly',
+    'jobs:',
+    '  check:',
+    '    runs-on: ubuntu-latest',
+    '    steps:',
+    '      - run: echo "schedule: nightly" # schedule:',
+    '',
+  ].join('\n')
+  const files = (body: string) => ({ [FILE()]: ok(body), [PULLS('ddddddd4')]: ok('[]') })
+  const fileReads = (asked: string[]) => asked.filter(a => a.includes('/contents/'))
+
+  test('four passing runs of one workflow whose file holds a schedule list nothing, cost one read, and are counted', async () => {
+    const r = await check({ [RUNS('o/r')]: runs([1, 2, 3, 4].map(n => deployCheck(n))), ...files(SCHEDULED) })
+    expect(r.hits).toEqual([])
+    expect(r.unmeasured).toEqual([])
+    expect(fileReads(r.asked)).toEqual([FILE()])
+    // The count line is still written when every run is left out, so a clean night reads apart from a dead check.
+    expect(r.checked).toBe('The overnight check read 2 repositories on GitHub; left out as healthy: 4 dispatched runs passed.')
+  })
+
+  test('the same runs that failed, were cancelled or timed out are listed, and their file is never read', async () => {
+    const r = await check({
+      [RUNS('o/r')]: runs([deployCheck(1, { conclusion: 'failure' }), deployCheck(2, { conclusion: 'cancelled' }), deployCheck(3, { conclusion: 'timed_out' })]),
+      ...files(SCHEDULED),
+    })
+    expect(r.hits).toEqual([
+      `Deploy run overnight: o/r Deploy check, failed (${url(1)})`,
+      `Deploy run overnight: o/r Deploy check, cancelled (${url(2)})`,
+      `Deploy run overnight: o/r Deploy check, timed out (${url(3)})`,
+    ])
+    expect(fileReads(r.asked)).toEqual([])
+  })
+
+  test('the same passing run on a workflow with no schedule trigger is still listed', async () => {
+    const r = await check({ [RUNS('o/r')]: runs([deployCheck(1)]), ...files(NO_SCHEDULE) })
+    expect(r.hits).toEqual([`Deploy run overnight: o/r Deploy check, passed (${url(1)})`])
+    expect(r.unmeasured).toEqual([])
+    expect(r.checked).toBe('The overnight check read 2 repositories on GitHub and left nothing out.')
+  })
+
+  test('a file that names schedule only in comments, strings and other keys is still listed', async () => {
+    const r = await check({ [RUNS('o/r')]: runs([deployCheck(1)]), ...files(MENTIONS) })
+    expect(r.hits).toEqual([`Deploy run overnight: o/r Deploy check, passed (${url(1)})`])
+  })
+
+  test('a file that cannot be read (not found, the rate limit, a timeout) leaves every run listed, saying the read failed, read once', async () => {
+    for (const [answer, said] of [
+      [fail('gh: Not Found (HTTP 404)'), 'gh: Not Found (HTTP 404)'],
+      [fail('gh: API rate limit exceeded for user ID 1. (HTTP 403)'), 'gh: API rate limit exceeded for user ID 1. (HTTP 403)'],
+      // register.ts's runner gives a process that threw, a timeout among them, as exit -1 with its message.
+      [{ exitCode: -1, stdout: '', stderr: 'process timed out after 20000 ms' }, 'process timed out after 20000 ms'],
+    ] as const) {
+      const r = await check({ [RUNS('o/r')]: runs([deployCheck(1), deployCheck(2)]), [FILE()]: answer, [PULLS('ddddddd4')]: ok('[]') })
+      const why = `; whether its workflow runs on a schedule could not be read (${said})`
+      expect(r.hits).toEqual([`Deploy run overnight: o/r Deploy check, passed (${url(1)})${why}`, `Deploy run overnight: o/r Deploy check, passed (${url(2)})${why}`])
+      expect(fileReads(r.asked)).toEqual([FILE()])
+      expect(r.checked).toBe('The overnight check read 2 repositories on GitHub and left nothing out.')
+    }
+  })
+
+  test('a run that names no workflow file, or a file the check cannot judge, is listed, saying why', async () => {
+    const r = await check({
+      [RUNS('o/r')]: runs([
+        deployCheck(1, { path: undefined }),
+        deployCheck(2, { path: 'dynamic/pages/pages-build-deployment' }),
+        deployCheck(3, { path: '.github/workflows/flow.yml' }),
+        deployCheck(4, { path: '.github/workflows/empty.yml' }),
+      ]),
+      [FILE('.github/workflows/flow.yml')]: ok("on: {schedule: [{cron: '17 11 * * *'}]}\n"),
+      [FILE('.github/workflows/empty.yml')]: ok('name: nothing here\n'),
+      [PULLS('ddddddd4')]: ok('[]'),
+    })
+    const listed = (n: number, why: string) => `Deploy run overnight: o/r Deploy check, passed (${url(n)}); whether its workflow runs on a schedule could not be read (${why})`
+    expect(r.hits).toEqual([
+      listed(1, 'the run names no workflow file'),
+      listed(2, 'the run names its workflow "dynamic/pages/pages-build-deployment", not a file in .github/workflows'),
+      listed(3, 'its file writes the on: key in a form the check does not read'),
+      listed(4, 'its file holds no on: key'),
+    ])
+    expect(fileReads(r.asked)).toEqual([FILE('.github/workflows/flow.yml'), FILE('.github/workflows/empty.yml')])
+  })
+
+  test('a file read past the check\'s deadline leaves the run listed, and the stop says what was not read', async () => {
+    let clock = SINCE
+    const world: World = { ...QUIET, [RUNS('o/r')]: runs([deployCheck(1)]), [PULLS('ddddddd4')]: ok('[]') }
+    const asked: string[] = []
+    const r = await wakeCheck(async argv => {
+      const key = argv.join(' ')
+      asked.push(key)
+      // The runs page is the last read inside the limit.
+      if (key === RUNS('o/r')) clock = SINCE + 31_000
+      return world[key] ?? fail(`unexpected: ${key}`)
+    }, { since: SINCE, home: HOME, github, now: () => clock, mtimeOf: mtimeFrom(world), repos: ['o/r'] })
+    expect(r.hits).toEqual([`Deploy run overnight: o/r Deploy check, passed (${url(1)})`])
+    expect(fileReads(asked)).toEqual([])
+    expect(r.stopped?.next).toBe('the workflow file .github/workflows/deploy-check.yml in o/r')
   })
 })
 

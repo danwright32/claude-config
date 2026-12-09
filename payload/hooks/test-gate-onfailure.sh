@@ -57,6 +57,7 @@ REFUSING=(
   design-score-gate.sh
   pr-review-gate.sh
   pr-review-push-gate.sh
+  review-before-pr-gate.sh
   require-changelog-tag.sh
   check-closing-merge.sh
   check-work-names-merge.sh
@@ -72,6 +73,7 @@ REFUSING=(
   amend-force-push-gate.sh
   temp-worktree-gate.sh
   fresh-worktree-base-gate.sh
+  builder-project-rules-gate.sh
   check-rtk-init.sh
   check-zsh-builtins.sh
   check-screenshot-window.sh
@@ -112,6 +114,9 @@ ADVISORY=(
   rtk-rewrite.sh
   lessons-advisory.sh
   read-only-query-allow.sh
+  # It tells the session a review comes after its pull request opened, and never refuses the
+  # Agent call it is registered on (#4358).
+  review-after-pr-nudge.sh
 )
 
 . "$DIR/lib/settings-file.sh" 2>/dev/null || { echo "FAIL: lib/settings-file.sh is missing beside this suite"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
@@ -308,9 +313,11 @@ done <<< "$ROWS"
 # each gate is expected to receive from the main session. A gate not listed must get only Bash.
 EXPECTED_SAMPLES="payload-write-gate.sh Bash,Edit,Write,MultiEdit,NotebookEdit
 no-verify-gate.sh Bash,Edit,Write,MultiEdit,NotebookEdit
+lessons-merge-gate.sh Bash,Edit,Write,MultiEdit,NotebookEdit
 scratchpad-subagent-gate.sh Write,Bash
 temp-worktree-gate.sh Bash,EnterWorktree
 fresh-worktree-base-gate.sh Edit,Write,MultiEdit,NotebookEdit
+builder-project-rules-gate.sh Edit,Write,MultiEdit,NotebookEdit
 monitor-action-gate.sh Monitor
 handback-claims-gate.sh SubagentHandback
 agent-leftovers-gate.sh SubagentHandback

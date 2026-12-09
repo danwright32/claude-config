@@ -28,6 +28,7 @@ import { join } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { askFault } from '../payload/mods/mod-kit/hooks/shown.ts'
 import { guardAsks } from '../payload/mods/mod-kit/hooks/designquestions.ts'
+import { biggerSpareRows } from '../payload/mods/mod-kit/hooks/biggerisbetter.ts'
 import { writtenOnIssue } from '../payload/mods/picker-manners/hooks/pickers.ts'
 import { LESSON_SOURCE, saveIdOf } from '../payload/mods/ask-before-saving/hooks/rules.ts'
 import { ASK_SOURCE } from '../payload/mods/area-check/hooks/rules.ts'
@@ -157,7 +158,8 @@ export const count = (pickers: readonly Picker[]): { rows: Map<string, Row>; all
     const mine = GUARDS.filter(g => g.mine(p.ask))
     if (!mine.length) unguarded++
     if (!mine.length) continue
-    const bad = askFault(p.ask)
+    // As the hooks judge it: the bigger is better guard's picker alone is given its spare rows.
+    const bad = askFault(p.ask, [], biggerSpareRows(sourceOf(p.ask), String(questionsOf(p.ask)[0]?.question ?? '')))
     for (const g of mine) {
       const row = rows.get(g.name) as Row
       row.asked++

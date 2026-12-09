@@ -6,10 +6,10 @@
 # test-merge-when-ready.sh held every check of the helper, 1,600 of them, until it ran past
 # run-all-tests.sh's 1,200 second wall limit on GitHub's runners on 2026-11-24 (exit 124), which
 # stopped the config sync between the two Macs: one piece held against a fixed deadline had grown to
-# most of it (L315). Its sections are now six suites, each dealt to a part by its own measured cost:
-# test-merge-when-ready.sh (the documentation checks and sections 1 to 10), -heads (11 to 21),
-# -turn (22 to 26b), -line (27 to 30), -untested (31 to 33) and -bypass (the bypass merge and sleep
-# mode, once section 34). Every suite runs the helper in the same world, so that world is here, once,
+# most of it (L315). Its sections are now seven suites, each dealt to a part by its own measured cost
+# (claude-config#3572, #4519): test-merge-when-ready.sh (the documentation checks and sections 1 to
+# 9b), -ci (9c to 10), -heads (11 to 21), -turn (22 to 26b), -line (27 to 30), -untested (31 to 33)
+# and -bypass (the bypass merge and sleep mode, once section 34). Every suite runs the helper in the same world, so that world is here, once,
 # and no suite holds a copy of it (L613): a second copy of the fake gh would let them drift apart
 # until a check in one passed against a GitHub the others no longer described.
 #
@@ -151,6 +151,8 @@ case "$*" in
     if [ -e "$ST/merged" ]; then fail_read readback; else fail_read view; fi
     state=OPEN; [ -e "$ST/merged" ] && state=MERGED
     ms=CLEAN; [ "$(rd behind)" != 0 ] && ms=BEHIND
+    # merge-state holds another mergeStateStatus, as GitHub shows one its rules block (#4317).
+    [ -s "$ST/merge-state" ] && ms="$(rd merge-state)"
     # labels holds the pull request's labels as JSON, for the changelog record gate (#1178).
     lb="$(rd labels)"
     # cross holds true when the pull request's branch lives in a fork (claude-config#1337).
@@ -246,6 +248,18 @@ case "$*" in
     fi
     printf '{"number":%s,"base":{"ref":"%s"}}\n' "$n" "$b"
     ;;
+  # The files the pull request changes (claude-config#4317): changed-files holds their names, one
+  # per line, none when unset, as one page of GitHub's answer.
+  "api repos/acme/widget/pulls/7/files"*)
+    fail_read pr-files
+    jq -Rnc '[inputs | select(. != "") | {filename: .}]' "$ST/changed-files" 2>/dev/null || echo '[]'
+    ;;
+  # The repository's workflows as GitHub lists them, with each one's state (claude-config#4317):
+  # wf-states holds GitHub's answer, none when unset.
+  "api repos/acme/widget/actions/workflows"*)
+    fail_read wf-states
+    if [ -s "$ST/wf-states" ]; then cat "$ST/wf-states"; else echo '{"total_count":0,"workflows":[]}'; fi
+    ;;
   # One stacked pull request read on its own (claude-config#2431): based on feat/x while stacked
   # lists it, and on main once it has been moved.
   "api repos/acme/widget/pulls/"*)
@@ -310,8 +324,14 @@ case "$*" in
   "api repos/acme/widget/actions/runs/"*"/jobs"*)
     fail_read jobs
     id="$(printf '%s\n' "$*" | sed -nE 's#.*actions/runs/([0-9]+)/jobs.*#\1#p')"
-    # jobsjson-<id> holds GitHub's whole answer, a recorded one, for the runner queue (#2714).
-    if [ -s "$ST/jobsjson-$id" ]; then cat "$ST/jobsjson-$id"; exit 0; fi
+    # jobsjson-<id> holds GitHub's whole answer, a recorded one, for the runner queue (#2714). Cut to
+    # the page asked for (per_page), as GitHub answers, so a run with more jobs than one page holds is
+    # read as the helper really reads it (#4355).
+    if [ -s "$ST/jobsjson-$id" ]; then
+      pp="$(printf '%s\n' "$*" | sed -nE 's/.*[?&]per_page=([0-9]+).*/\1/p')"
+      [ -n "$pp" ] && jq -c --argjson n "$pp" '.jobs |= .[0:$n]' "$ST/jobsjson-$id" 2>/dev/null || cat "$ST/jobsjson-$id"
+      exit 0
+    fi
     n="$(rd "jobs-$id")"
     printf '{"total_count":%s,"jobs":[]}\n' "${n:-1}"
     ;;
@@ -327,7 +347,11 @@ case "$*" in
   "api repos/acme/widget/actions/runs/"*"/artifacts"*)
     fail_read runartifacts
     id="$(printf '%s\n' "$*" | sed -nE 's#.*actions/runs/([0-9]+)/artifacts.*#\1#p')"
-    if [ -s "$ST/artifactsjson-$id" ]; then cat "$ST/artifactsjson-$id"; else printf '%s\n' '{"total_count":0,"artifacts":[]}'; fi
+    # Cut to the page asked for (per_page), as GitHub answers (#4355).
+    pp="$(printf '%s\n' "$*" | sed -nE 's/.*[?&]per_page=([0-9]+).*/\1/p')"
+    if [ ! -s "$ST/artifactsjson-$id" ]; then printf '%s\n' '{"total_count":0,"artifacts":[]}'
+    elif [ -n "$pp" ] && jq -c --argjson n "$pp" '.artifacts |= .[0:$n]' "$ST/artifactsjson-$id" 2>/dev/null; then :
+    else cat "$ST/artifactsjson-$id"; fi
     ;;
   # The annotations of one check run (claude-config#3312): annotations-<id> holds GitHub's answer,
   # none when unset, and annotations-fails makes a read fail.
@@ -335,6 +359,20 @@ case "$*" in
     fail_read annotations
     id="$(printf '%s\n' "$*" | sed -nE 's#.*check-runs/([0-9]+)/annotations.*#\1#p')"
     if [ -s "$ST/annotations-$id" ]; then cat "$ST/annotations-$id"; else echo '[]'; fi
+    ;;
+  # The head's workflows folder and its files (claude-config#4317): wf is a folder holding each
+  # workflow file by name, and with none the folder is not there, a 404 as GitHub answers. A file is
+  # answered raw, as the raw media type asks. wf-list and wf-file name the reads to make fail.
+  "api repos/acme/widget/contents/.github/workflows?"*)
+    fail_read wf-list
+    [ -d "$ST/wf" ] || { printf '%s\n' '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+    ls "$ST/wf" | jq -Rnc '[inputs | {name: ., path: (".github/workflows/" + .), type: "file"}]'
+    ;;
+  "api repos/acme/widget/contents/.github/workflows/"*)
+    fail_read wf-file
+    f="$(printf '%s\n' "$*" | sed -nE 's#.*contents/\.github/workflows/([^? ]+).*#\1#p')"
+    [ -f "$ST/wf/$f" ] && { cat "$ST/wf/$f"; exit 0; }
+    printf '%s\n' '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1
     ;;
   # Whether the head's tree holds the tool that says what the checks did not test (claude-config#3312):
   # has-untested-tool makes it there, and otherwise GitHub answers 404, as it does for any repository
@@ -398,6 +436,8 @@ case "$*" in
     printf '%s' "$nh" > "$ST/head"; printf '0' > "$ST/behind"; cat "$ST/rollup-after-update" > "$ST/rollup"
     ;;
   "pr merge"*)
+    # on-merge: a step run once when the merge is asked for, to read this Mac's state at that moment.
+    if [ -s "$ST/on-merge" ]; then s="$(cat "$ST/on-merge")"; : > "$ST/on-merge"; eval "$s"; fi
     # gh refuses a merge naming no method when nothing can ask which (claude-config#1476).
     case " $* " in *" --squash "*|*" -s "*|*" --merge "*|*" -m "*|*" --rebase "*|*" -r "*) ;;
       *) echo "--merge, --rebase, or --squash required when not running interactively" >&2; exit 1 ;;
@@ -554,8 +594,12 @@ fresh(){ # fresh <head> <behind> <rollup>
 }
 run(){ (cd "$REPO" && bash "$HELPER" "$@" 2>&1); }
 # What Claude Code does before a Bash call runs: the REAL lessons review gate reads the command as
-# typed (claude-config#1673). Prints what it said; exits as it did.
-present(){ jq -nc --arg c "$1" --arg d "$REPO" '{tool_name:"Bash",tool_input:{command:$c},cwd:$d}' | bash "$DIR/pr-review-gate.sh" 2>&1; }
+# typed (claude-config#1673). Prints what it said; exits as it did. The gate reads the script file a
+# command runs, and a session names the helper as ~/.claude/hooks/lib, so the gate is given a home
+# whose hooks are the ones under test: this machine's own home may hold another copy, or none.
+GATE_HOME="$WORKDIR/gate-home"
+mkdir -p "$GATE_HOME/.claude" && ln -s "$DIR" "$GATE_HOME/.claude/hooks"
+present(){ jq -nc --arg c "$1" --arg d "$REPO" '{tool_name:"Bash",tool_input:{command:$c},cwd:$d}' | HOME="$GATE_HOME" bash "$DIR/pr-review-gate.sh" 2>&1; }
 count(){ if [ -f "$ST/$1" ]; then grep -c -- "$2" "$ST/$1"; else echo 0; fi; }
 
 # GitHub's own words for two answers several suites give the helper: its "Something went wrong" to a
@@ -654,5 +698,11 @@ fake_in(){
     MWR_DESIGN_GATE="$DECOY" MWR_VERIFY_GATE="$DECOY" MWR_CLOSING_GATE="$DECOY" MWR_WORK_NAMES_GATE="$DECOY" \
     MWR_REVIEW_LIB="$DECOY" MWR_WORKTREE_CHECK="$DECOY" MWR_SLEEP="$DECOY_SLEEP" MWR_NOW="$DECOY_NOW" \
     MWR_LESSONS_GATE="$DECOY" PATH="$CLOCKBIN:$PATH" "$@" 2>&1)
+}
+# The checks gate's words for a head with no checks, and the head's one tests run (sections 9b and 9c).
+NO_CHECKS='PR has NO checks at all.'
+fs_runs(){ # fs_runs <id> <status> <conclusion> <attempt>: the head's one tests run
+  jq -nc --argjson id "$1" --arg s "$2" --arg c "$3" --argjson a "$4" \
+    '{total_count:1,workflow_runs:[{id:$id,name:"tests",status:$s,conclusion:(if $c == "" then null else $c end),run_attempt:$a}]}'
 }
 }

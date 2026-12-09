@@ -167,15 +167,18 @@ if spec.get("merged"):
     then = ["const row%d = %d;" % (i, i) for i in range(1, 31)]
     now = ["import a;"] + then
     at_record, at_head = own(then, 2000), own(now, 2000 if spec["merged"] == "clean" else 2001)
+    # Files the head's list does not name that changed since the record (#3838): "gone" ones the
+    # pull request changed when the run was made, "mains" ones main alone changed and was merged in.
+    gone, mains = ([{"filename": p, "status": "modified"} for p in spec.get(k, [])] for k in ("gone", "mains"))
     w(os.path.join(fake, "compare.json"), json.dumps({
         "status": "ahead", "total_commits": 2,
         "commits": [{"sha": MB_NOW, "parents": [{"sha": MB_THEN}]}, {"sha": HEAD, "parents": [{"sha": OLD}, {"sha": MB_NOW}]}],
-        "files": entry(at_record, at_head)}))
-    for a, b, status, mb, old, new in ((BASE, OLD, "diverged", MB_THEN, then, at_record),
-                                       (BASE, HEAD, "ahead", MB_NOW, now, at_head),
-                                       (MB_THEN, MB_NOW, "ahead", MB_THEN, then, now)):
+        "files": entry(at_record, at_head) + gone + mains}))
+    for a, b, status, mb, old, new, more in ((BASE, OLD, "diverged", MB_THEN, then, at_record, gone),
+                                             (BASE, HEAD, "ahead", MB_NOW, now, at_head, []),
+                                             (MB_THEN, MB_NOW, "ahead", MB_THEN, then, now, mains)):
         w(os.path.join(fake, "compare-%s...%s.json" % (a, b)), json.dumps({
-            "status": status, "merge_base_commit": {"sha": mb}, "files": entry(old, new)}))
+            "status": status, "merge_base_commit": {"sha": mb}, "files": entry(old, new) + more}))
     # The file's mode at the four commits compared, as GitHub's GraphQL API answers: main's at the
     # record, the branch's at the record, main's at the head's merge base, the branch's at the head.
     # 33188 is an ordinary file (100644) and 33261 an executable one (100755).
@@ -415,6 +418,38 @@ setup '{"older": true, "merged": "clean"}'
 printf 'gh: Server Error (HTTP 502)\n' > "$FAKE/modes.json.fail"
 out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
 expect_deny "#3574 the file's mode could not be read" "$out" "GitHub could not be read for the mode of src/invoices/list.ts" "HTTP 502" "Try the merge again, or run this area again at ${HEAD:0:7}" "ALLOW_UNVERIFIED_MERGE=1"
+
+echo "require-verification-run: a file the pull request changed at the run and no longer changes (claude-config#3838)"
+# The record's commit held a change to a file the head's list of changed files does not name, and
+# no merge came since: the pull request's own commits took it out, which that one compare shows.
+setup '{"older": true, "since": ["src/invoices/other.ts"]}'
+out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+expect_deny "#3838 a file dropped after the run" "$out" "since then src/invoices/other.ts changed and is no longer among the files this pull request changes" "Run it again there"
+compares="$(grep -c "/compare/" "$FAKE/log")"
+[ "$compares" = 1 ] && pass || fail "#3838 a dropped file with no merge since asked GitHub for $compares compares, wanted 1: $(cat "$FAKE/log")"
+# After a merge of main the same file may be one main alone changed. The pull request's patch at
+# the record says which: it names a dropped file, and does not name main's.
+setup '{"older": true, "merged": "clean", "gone": ["src/invoices/other.ts"]}'
+out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+expect_deny "#3838 a file dropped after the run, with main merged in since" "$out" "since then src/invoices/other.ts changed and is no longer among the files this pull request changes" "GitHub lists it in this pull request's patch at the record and not in its files at the head"
+[ "$(grep -c "compare/$BASE...$OLD" "$FAKE/log")" = 1 ] && pass || fail "#3838 the pull request's patch at the record was not asked for exactly once: $(cat "$FAKE/log")"
+modes_asked="$(grep -c "^api graphql " "$FAKE/log")"
+[ "$modes_asked" = 0 ] && pass || fail "#3838 a record that is stale anyway asked GitHub for the modes $modes_asked times, wanted 0: $(cat "$FAKE/log")"
+setup '{"older": true, "merged": "clean", "mains": ["src/invoices/other.ts"]}'
+out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+expect_allow "#3838 a file main alone changed, which the pull request never listed, leaves the record standing" "$out"
+compares="$(grep -c "/compare/" "$FAKE/log")"
+[ "$compares" = 4 ] && pass || fail "#3838 the merged case with a file of main's asked GitHub for $compares compares, wanted 4: $(cat "$FAKE/log")"
+# A read that failed says what to do next (#3838): a list every merge needs, and an older record's
+# first compare, which a record made at the head would not need.
+setup '{}'
+printf 'gh: Server Error (HTTP 502)\n' > "$FAKE/comments.json.fail"
+out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+expect_deny "#3838 the comments could not be read" "$out" "GitHub could not be read for this pull request's comments" "HTTP 502" "Try the merge again: this is a read of GitHub that failed, and no new run replaces it"
+setup '{"older": true, "since": ["src/invoices/list.ts"]}'
+printf 'gh: Server Error (HTTP 502)\n' > "$FAKE/compare.json.fail"
+out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+expect_deny "#3838 the changes since an older record could not be read" "$out" "GitHub could not be read for the changes since its newest record at ${OLD:0:7}" "HTTP 502" "Try the merge again, or run this area again at ${HEAD:0:7}: a record made at the head needs none of these reads"
 setup '{"unmeasured": true}'
 out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
 expect_deny "unmeasured egress is never clean" "$out" "egress as unmeasured"
@@ -530,6 +565,24 @@ cp -R "$HOME_V" "$WORK/home-bare"
 out="$(payload "ls" "$REPO" "" 2>/dev/null | (cd "$HOOK_DIR" && VERIFICATION_HOME="$WORK/home-bare" bash verification-tally-notice.sh))"
 if [ "$(printf '%s' "$out" | jq -r '.decision // ""' 2>/dev/null)" = block ] && says "$(printf '%s' "$out" | jq -r '.reason // ""' 2>/dev/null)" "Switch to block"; then pass
 else fail "run by its bare name from its own folder, the notice did not ask for the picker: ${out:0:300}"; fi
+# Asleep nobody is there to answer the picker, so the notice stands down. In the session Dan took
+# out of the night with /wake-here (claude-config#4437) it asks again, and in no other session.
+# Each on a copy of the tally, as above.
+boot="$(sysctl -n kern.boottime 2>/dev/null | sed -n -E 's/^\{ sec = ([0-9]+).*/\1/p')"
+mkdir -p "$WORK/night/awake/g-test"
+printf '{"v":1,"generation":"g-test","until":%s000,"bootTime":%s}\n' "$(( $(date +%s) + 3600 ))" "${boot:-0}" > "$WORK/night/current.json"
+notice_at_night() {  # $1 = a name for its copy of the tally, $2 = the session the payload names
+  cp -R "$HOME_V" "$WORK/home-$1"
+  payload "ls" "$REPO" "{\"session_id\": \"$2\"}" 2>/dev/null | CLAUDE_SLEEP_RECORD="$WORK/night/current.json" VERIFICATION_HOME="$WORK/home-$1" bash "$NOTICE"
+}
+out="$(notice_at_night asleep s1)"
+expect_allow "asleep, the notice stands down" "$out"
+printf '{"v":1,"generation":"g-test","session":"s1","at":0}\n' > "$WORK/night/awake/g-test/s1.json"
+out="$(notice_at_night left s1)"
+if [ "$(printf '%s' "$out" | jq -r '.decision // ""' 2>/dev/null)" = block ] && says "$(printf '%s' "$out" | jq -r '.reason // ""' 2>/dev/null)" "Switch to block"; then pass
+else fail "in the session Dan took out of the night, the notice did not ask for the picker: ${out:0:300}"; fi
+out="$(notice_at_night other s2)"
+expect_allow "with only another session out of the night, the notice still stands down" "$out"
 out="$(notice)"
 reason="$(printf '%s' "$out" | jq -r '.reason // ""' 2>/dev/null)"
 if [ "$(printf '%s' "$out" | jq -r '.decision // ""' 2>/dev/null)" = block ] && says "$reason" "AskUserQuestion" \

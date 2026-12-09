@@ -383,10 +383,17 @@ class Judging(unittest.TestCase):
 
     def test_a_base_change_merged_into_the_branch_is_not_the_pull_requests_own_patch(self):
         # main changed an invoices file and the branch was updated: the compare shows it, the pull
-        # request's own files do not, so the run still describes this pull request's change.
+        # request's own files do not, so the run still describes this pull request's change. The
+        # compare names the merge that brought it in, as GitHub's does, and the pull request's patch
+        # at the record does not name the file: with no merge listed, a file the head's list does
+        # not name is one the pull request's own commits changed and dropped (#3838, class Dropped).
         self.f.comments = [comment(record(sha=OLD, rid=RID_OLD))]
         self.f.receipt(RID_OLD, OLD)
-        self.f.compares = {OLD: {"status": "ahead", "files": [{"filename": "src/invoices/other.ts"}]}}
+        self.f.compares = {OLD: {"status": "ahead", "total_commits": 2, "files": [{"filename": "src/invoices/other.ts"}],
+                                 "commits": [{"sha": "5" * 40, "parents": [{"sha": "4" * 40}]},
+                                             {"sha": HEAD, "parents": [{"sha": OLD}, {"sha": "5" * 40}]}]}}
+        self.f.diffs = {(BASE, OLD): {"status": "diverged", "merge_base_commit": {"sha": "4" * 40},
+                                      "files": [{"filename": "src/invoices/list.ts", "status": "modified"}]}}
         self.assertTrue(self.f.judge()["passed"])
 
     def test_an_older_record_not_in_the_branch_history_is_stale(self):
@@ -518,14 +525,44 @@ OWN = ((20, 1, ["const row20 = 2000;"]), (31, 0, ["const extra = 1;"]))
 MAINS = ((6, 0, ["import a;", "import b;"]), (38, 1, ["const row38 = 3800;"]))
 
 
-class MainMerged(unittest.TestCase):
-    """A record made before main was merged into the branch (claude-config#3574).
+def merge_of_main(f, files, since=OLD, head=HEAD):
+    """GitHub's answers about a merge of main into the branch between the commit `since` (a record's,
+    or the one the pictures were taken at) and `head`. Each of `files` is (path, then, at_record, now,
+    at_head): the file as main held it at `since` and holds it at the head's merge base, and as the
+    branch held it at `since` and holds it at the head. Every list and patch is derived from those
+    four versions, so none is written to suit the rule under test (L48)."""
+    def entries(pick):
+        return [file_entry(p, *pick(t, r, n, h))
+                for p, t, r, n, h in files if pick(t, r, n, h)[0] != pick(t, r, n, h)[1]]
+    f.files = entries(lambda t, r, n, h: (n, h))
+    f.view["changedFiles"] = len(f.files)
+    f.compares = {since: {
+        "status": "ahead", "total_commits": 2,
+        "commits": [{"sha": MB_NOW, "parents": [{"sha": MB_THEN}]},
+                    {"sha": head, "parents": [{"sha": since}, {"sha": MB_NOW}]}],
+        "files": entries(lambda t, r, n, h: (r, h))}}
+    f.diffs = {
+        (BASE, since): {"status": "diverged", "merge_base_commit": {"sha": MB_THEN},
+                        "files": entries(lambda t, r, n, h: (t, r))},
+        (BASE, head): {"status": "ahead", "merge_base_commit": {"sha": MB_NOW},
+                       "files": entries(lambda t, r, n, h: (n, h))},
+        (MB_THEN, MB_NOW): {"status": "ahead", "merge_base_commit": {"sha": MB_THEN},
+                            "files": entries(lambda t, r, n, h: (t, n))},
+    }
+    # Every file an ordinary one whose mode nobody changed, unless a test says otherwise.
+    f.modes = {(c, p): PLAIN for c in (MB_THEN, since, MB_NOW, head) for p, *_ in files}
 
-    Shape of the first measured case: the record's commit, then a merge of main, and main changed a
-    file the pull request also changes. Each fixture is the four versions of that file (main and the
-    branch, at the record and at the head), with every patch derived from them, so no patch here is
-    written to suit the rule under test (L48).
-    """
+
+def own_commits_only(f, since=OLD, head=HEAD):
+    """The commits between `since` and `head` are the pull request's own, with no merge among them,
+    so GitHub is asked nothing more about them."""
+    f.compares[since]["commits"] = [{"sha": "a" * 40, "parents": [{"sha": since}]},
+                                    {"sha": head, "parents": [{"sha": "a" * 40}]}]
+    f.diffs, f.modes = {}, None
+
+
+class OlderRecord:
+    """A record made at an older commit than the head: its fixture, and how its verdict is read."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -540,28 +577,7 @@ class MainMerged(unittest.TestCase):
         """One file as main held it at the record (`then`) and holds it at the head's merge base
         (`now`), and as the branch held it at the record and holds it at the head. `more` is further
         (path, then, at_record, now, at_head) files."""
-        files = [(path, then, at_record, now, at_head)] + list(more)
-
-        def entries(pick):
-            return [file_entry(p, *pick(t, r, n, h))
-                    for p, t, r, n, h in files if pick(t, r, n, h)[0] != pick(t, r, n, h)[1]]
-        self.f.files = entries(lambda t, r, n, h: (n, h))
-        self.f.view["changedFiles"] = len(self.f.files)
-        self.f.compares = {OLD: {
-            "status": "ahead", "total_commits": 2,
-            "commits": [{"sha": MB_NOW, "parents": [{"sha": MB_THEN}]},
-                        {"sha": HEAD, "parents": [{"sha": OLD}, {"sha": MB_NOW}]}],
-            "files": entries(lambda t, r, n, h: (r, h))}}
-        self.f.diffs = {
-            (BASE, OLD): {"status": "diverged", "merge_base_commit": {"sha": MB_THEN},
-                          "files": entries(lambda t, r, n, h: (t, r))},
-            (BASE, HEAD): {"status": "ahead", "merge_base_commit": {"sha": MB_NOW},
-                           "files": entries(lambda t, r, n, h: (n, h))},
-            (MB_THEN, MB_NOW): {"status": "ahead", "merge_base_commit": {"sha": MB_THEN},
-                                "files": entries(lambda t, r, n, h: (t, n))},
-        }
-        # Every file an ordinary one whose mode nobody changed, unless a test says otherwise.
-        self.f.modes = {(c, p): PLAIN for c in (MB_THEN, OLD, MB_NOW, HEAD) for p, *_ in files}
+        merge_of_main(self.f, [(path, then, at_record, now, at_head)] + list(more))
 
     def clean_merge(self):
         self.merged(rows(), edit(rows(), *OWN), edit(rows(), *MAINS), edit(rows(), *OWN, *MAINS))
@@ -589,6 +605,16 @@ class MainMerged(unittest.TestCase):
         self.stale(out, "whether this pull request changed %s in this area since then could not be told" % PATH,
                    "Run it again there", *says)
         self.assertNotIn("since then this pull request changed", out["text"])
+
+
+class MainMerged(OlderRecord, unittest.TestCase):
+    """A record made before main was merged into the branch (claude-config#3574).
+
+    Shape of the first measured case: the record's commit, then a merge of main, and main changed a
+    file the pull request also changes. Each fixture is the four versions of that file (main and the
+    branch, at the record and at the head), with every patch derived from them, so no patch here is
+    written to suit the rule under test (L48).
+    """
 
     # -- the record still describes the head -------------------------------------------------
 
@@ -1023,6 +1049,271 @@ class MainMerged(unittest.TestCase):
         self.assertNotIn("a merge into the branch came since", out["text"])
 
 
+# A second file of the area, small enough that its whole text is one hunk, in the two shapes a file
+# can have when it changed since the record and the pull request's list at the head does not name
+# it: the pull request changed it when the run was made and its change is gone at the head, or main
+# alone changed it and was merged in.
+TOTAL = "src/invoices/total.ts"
+SMALL = rows(9)
+GONE = (TOTAL, SMALL, edit(SMALL, (4, 1, ["const total = 1;"])), SMALL, SMALL)
+MAINS_ALONE = (TOTAL, SMALL, SMALL) + (edit(SMALL, (8, 1, ["const row8 = 80;"])),) * 2
+DROPPED = "since then %s changed and is no longer among the files this pull request changes"
+DROP_UNTOLD = "whether this pull request dropped its change to %s since then could not be told"
+# GitHub's entry for a file whose mode alone changed: modified, no line added or removed, no patch
+# (measured on this repository's commit 3e651bc2ba, which only made a file executable).
+MODE_ONLY = {"status": "modified", "additions": 0, "deletions": 0, "changes": 0}
+
+
+class Dropped(OlderRecord, unittest.TestCase):
+    """A file the pull request changed when the run was made and no longer changes at the head
+    (claude-config#3838). The run described another patch, so its record is stale, though the
+    pull request's list of changed files no longer names the file.
+    """
+
+    def unchanged(self, more, mains=()):
+        """The pull request's change to PATH exactly as the run saw it, beside `more` files. With
+        `mains`, main changed PATH as well and was merged in."""
+        self.merged(rows(), edit(rows(), *OWN), edit(rows(), *mains), edit(rows(), *OWN, *mains), more=more)
+
+    def test_a_file_the_pull_request_dropped_after_the_run_makes_the_record_stale(self):
+        self.unchanged([GONE])
+        own_commits_only(self.f)
+        # The premise: the head's list of changed files no longer names it, and nothing else changed.
+        self.assertEqual([e["filename"] for e in self.f.files], [PATH])
+        self.assertEqual([e["filename"] for e in self.f.compares[OLD]["files"]], [TOTAL])
+        out = self.f.judge()   # not final: a verdict here means nothing more was asked of GitHub
+        self.stale(out, DROPPED % TOTAL, "Run it again there")
+
+    def test_a_dropped_file_and_a_changed_one_are_both_said(self):
+        self.merged(rows(), edit(rows(), *OWN), rows(), edit(rows(), (20, 1, ["const row20 = 2001;"]), OWN[1]),
+                    more=[GONE])
+        own_commits_only(self.f)
+        self.stale(self.f.judge(), "since then this pull request changed %s in this area, and %s" % (PATH, DROPPED % TOTAL))
+
+    def test_two_dropped_files_are_both_named(self):
+        tax = "src/invoices/tax.ts"
+        self.unchanged([GONE, (tax,) + GONE[1:]])
+        own_commits_only(self.f)
+        self.stale(self.f.judge(), "since then %s, %s changed and are no longer among the files this pull request"
+                   " changes" % (TOTAL, tax))
+
+    def test_a_file_dropped_after_the_run_is_stale_after_a_merge_of_main_too(self):
+        self.unchanged([GONE], mains=MAINS)
+        # It is stale whatever the other compares say, so only the one that shows it is read.
+        self.f.diffs, self.f.modes = {(BASE, OLD): self.f.diffs[(BASE, OLD)]}, None
+        out = self.f.judge()   # not final: a verdict here means nothing more was asked of GitHub
+        self.stale(out, DROPPED % TOTAL, "a merge into the branch came since", "Run it again there",
+                   TOTAL + ": GitHub lists it in this pull request's patch at the record and not in its files at the head")
+
+    def test_a_file_main_alone_changed_is_not_a_dropped_one(self):
+        # The case that must keep passing: main changed a file the pull request never listed.
+        self.unchanged([MAINS_ALONE], mains=MAINS)
+        self.assertEqual([e["filename"] for e in self.f.files], [PATH])
+        self.assertEqual([e["filename"] for e in self.f.compares[OLD]["files"]], [PATH, TOTAL])
+        out = self.f.judge(final=True)
+        self.assertEqual(out["problems"], [])
+        self.assertEqual((out["passed"], out["decision"]), (True, "allow"))
+
+    def test_one_compare_is_asked_when_only_a_file_the_pull_request_does_not_list_changed(self):
+        # What it costs after a merge that left the pull request's own files alone: the one compare
+        # that says whether the pull request ever changed the file, asked once.
+        self.unchanged([MAINS_ALONE])
+        self.assertEqual([e["filename"] for e in self.f.compares[OLD]["files"]], [TOTAL])
+        answers, self.f.diffs, self.f.modes = self.f.diffs, {}, None
+        out = self.f.judge()
+        self.assertEqual(out["need"], {"guides": [], "compares": [], "listings": [], "repo": False, "modes": None,
+                                       "diffs": [{"from": BASE, "to": OLD}]})
+        self.f.diffs = {(BASE, OLD): answers[(BASE, OLD)]}
+        out = self.f.judge()
+        self.assertNotIn("need", out)
+        self.assertTrue(out["passed"])
+
+    def test_a_dropped_file_outside_the_records_area_makes_the_record_stale_too(self):
+        # The stricter of the two answers to the issue's open question: the run described a patch
+        # that held this file, whichever area or exemption owns it.
+        for path in ("src/clients/list.ts", "docs/notes.md"):
+            with self.subTest(path=path):
+                self.unchanged([(path,) + GONE[1:]])
+                own_commits_only(self.f)
+                self.stale(self.f.judge(), DROPPED % path, "Run it again there")
+
+    def test_a_file_missing_from_the_patch_at_the_record_at_githubs_cap_is_not_told(self):
+        # GitHub lists 300 files of a compare at most, so a file missing from a list that long may
+        # be one the pull request changed at the record: its absence says nothing.
+        self.unchanged([MAINS_ALONE], mains=MAINS)
+        self.f.diffs[(BASE, OLD)]["files"] += [{"filename": "docs/%03d.md" % i, "status": "modified"}
+                                               for i in range(mc.COMPARE_FILES_CAP)]
+        out = self.f.judge(final=True)
+        self.stale(out, DROP_UNTOLD % TOTAL, "Run it again there", "GitHub lists only the first 300 files of this pull"
+                   " request's patch at the record, and it is not among them")
+        self.assertNotIn("is no longer among the files", out["text"])
+
+    def test_the_patch_at_the_record_github_failed_is_unreadable_never_still_describing(self):
+        self.unchanged([MAINS_ALONE])
+        self.f.diffs[(BASE, OLD)] = None
+        self.unreadable(self.f.judge(final=True), "HTTP 502")
+
+    def test_one_failed_read_is_said_once(self):
+        # The same compare answers both questions, whose change a listed file was and whether an
+        # unlisted one was dropped: when it fails, the area is told so once.
+        self.unchanged([MAINS_ALONE], mains=MAINS)
+        self.f.diffs[(BASE, OLD)] = None
+        out = self.f.judge(final=True)
+        self.unreadable(out, "HTTP 502")
+        self.assertEqual(len(out["problems"]), 1)
+
+    def test_the_patch_at_the_record_never_answered_is_unreadable_on_the_final_ask(self):
+        self.unchanged([MAINS_ALONE])
+        self.f.diffs = {}
+        self.unreadable(self.f.judge(final=True), "no answer from GitHub was recorded")
+
+    def test_no_base_commit_reported_is_unreadable_for_a_file_that_may_have_been_dropped(self):
+        self.unchanged([MAINS_ALONE])
+        self.f.view["baseRefOid"] = ""
+        self.unreadable(self.f.judge(final=True), "did not report this pull request's base commit")
+
+    def test_a_compare_that_does_not_measure_from_where_the_branch_left_main_is_not_called_a_drop(self):
+        # GitHub reads the base commit as one the record's commit already held, so what it lists
+        # between them may be main's own change: listed there is not shown to be dropped.
+        self.unchanged([GONE], mains=MAINS)
+        self.f.diffs[(BASE, OLD)]["status"] = "ahead"
+        out = self.f.judge(final=True)
+        self.stale(out, DROP_UNTOLD % TOTAL, "as ahead", "Run it again there")
+        self.assertNotIn("is no longer among the files", out["text"])
+
+    def test_a_compare_that_is_not_the_pull_requests_patch_at_the_record_tells_nothing(self):
+        # Nor is a file it does not list shown to be main's alone: only a compare GitHub reads as
+        # diverged is the pull request's patch at the record.
+        for status in ("ahead", "behind", "identical", None):
+            with self.subTest(status=status):
+                self.unchanged([MAINS_ALONE], mains=MAINS)
+                self.f.diffs[(BASE, OLD)]["status"] = status
+                out = self.f.judge(final=True)
+                self.stale(out, DROP_UNTOLD % TOTAL, "as %s, not as diverged" % (status or "unknown"), "Run it again there")
+                self.assertNotIn("is no longer among the files", out["text"])
+
+    def test_no_answer_about_a_dropped_file_is_never_a_pass(self):
+        # Whatever leaves the question unanswered without saying why, the area is not passed.
+        self.unchanged([MAINS_ALONE], mains=MAINS)
+        real = mc._Verdict.dropped
+        mc._Verdict.dropped = lambda *a: None
+        try:
+            for final in (True, False):
+                with self.subTest(final=final):
+                    self.unreadable(self.f.judge(final=final))
+        finally:
+            mc._Verdict.dropped = real
+
+    # The patch at the record answered as diverged, with a list of files that cannot be read. An
+    # answer like that names no file the pull request changed, which is never the same as the pull
+    # request having changed none: in each case below it dropped TOTAL after the run.
+
+    def no_list(self, change, more=GONE):
+        """The record's verdict after `change` is made to GitHub's answer for the patch at the
+        record, where no file the pull request still lists changed since."""
+        self.unchanged([more])
+        self.assertEqual([e["filename"] for e in self.f.compares[OLD]["files"]], [TOTAL])
+        self.assertEqual(self.f.diffs[(BASE, OLD)]["status"], "diverged")
+        change(self.f.diffs[(BASE, OLD)])
+        out = self.f.judge(final=True)
+        self.unreadable(out, "GitHub's compare of %s with %s gave no list of files that can be read, so whether this"
+                        " pull request dropped a change since its newest record cannot be told" % (BASE[:7], OLD[:7]))
+        self.assertEqual(len(out["problems"]), 1)
+        self.assertNotIn("is no longer among the files", out["text"])
+
+    def test_a_patch_at_the_record_with_no_files_field_is_unreadable_never_a_file_nobody_dropped(self):
+        self.no_list(lambda cmp: cmp.pop("files"))
+
+    def test_a_patch_at_the_record_whose_files_are_null_is_unreadable_never_a_file_nobody_dropped(self):
+        self.no_list(lambda cmp: cmp.update(files=None))
+
+    def test_a_patch_at_the_record_listing_bare_names_is_unreadable_never_a_file_nobody_dropped(self):
+        self.no_list(lambda cmp: cmp.update(files=[e["filename"] for e in cmp["files"]]))
+
+    def test_a_patch_at_the_record_with_one_entry_naming_no_file_is_unreadable(self):
+        for bad in ({"status": "modified"}, {"filename": ""}, {"filename": 7}, None):
+            with self.subTest(bad=bad):
+                self.no_list(lambda cmp: cmp["files"].append(bad))
+
+    def test_a_list_that_cannot_be_read_is_unreadable_where_main_alone_changed_the_file_too(self):
+        # What it costs: nothing was dropped here, and an answer that cannot be read still refuses.
+        self.no_list(lambda cmp: cmp.pop("files"), more=MAINS_ALONE)
+
+
+# What a list of files that cannot be read looks like, by name: no list at all, an empty value in its
+# place, something that is not a list, names where entries belong, and one entry among good ones
+# that names no file.
+NO_LIST = (("no files field", lambda cmp: cmp.pop("files")),
+           ("files null", lambda cmp: cmp.update(files=None)),
+           ("files not a list", lambda cmp: cmp.update(files={"filename": cmp["files"][0]["filename"]})),
+           ("bare names", lambda cmp: cmp.update(files=[e["filename"] for e in cmp["files"]])),
+           ("an entry naming no file", lambda cmp: cmp["files"].append({"status": "modified"})))
+
+
+class ChangesSinceUnreadable(OlderRecord, unittest.TestCase):
+    """GitHub's compare of an older record's commit with the head, read as ahead, with a list of
+    files that cannot be read (claude-config#3838). It names no file that changed since, which is
+    never the same as nothing having changed: in each case the pull request changed a file of the
+    record's area after the run.
+    """
+
+    def changed_after_the_run(self):
+        self.merged(rows(), edit(rows(), *OWN), rows(), edit(rows(), (20, 1, ["const row20 = 2001;"]), OWN[1]))
+        own_commits_only(self.f)
+        self.assertEqual(self.f.compares[OLD]["status"], "ahead")
+        self.assertEqual([e["filename"] for e in self.f.compares[OLD]["files"]], [PATH])
+
+    def test_the_premise_with_the_list_whole_the_record_is_stale(self):
+        self.changed_after_the_run()
+        self.stale(self.f.judge(), "since then this pull request changed %s in this area" % PATH)
+
+    def test_a_list_of_the_changes_since_that_cannot_be_read_is_unreadable_never_nothing_changed(self):
+        for shape, change in NO_LIST:
+            with self.subTest(shape=shape):
+                self.changed_after_the_run()
+                change(self.f.compares[OLD])
+                out = self.f.judge()   # not final: a verdict here means nothing more was asked of GitHub
+                self.unreadable(out, "GitHub's compare of %s with the head gave no list of files that can be read,"
+                                " so whether this area changed since its newest record cannot be told" % OLD[:7])
+                self.assertEqual(len(out["problems"]), 1)
+
+
+class ModeAlone(OlderRecord, unittest.TestCase):
+    """A file whose mode alone the pull request changed after the run (claude-config#3838). GitHub's
+    entry for a file carries no mode, so every one of these is a file listed with no patch."""
+
+    def test_a_change_of_mode_alone_since_the_record_is_stale(self):
+        own = edit(rows(), *OWN)
+        self.merged(rows(), own, rows(), own)
+        own_commits_only(self.f)
+        self.f.compares[OLD]["files"] = [dict(MODE_ONLY, filename=PATH)]
+        out = self.f.judge()   # not final: a verdict here means nothing more was asked of GitHub
+        self.stale(out, "since then this pull request changed " + PATH, "Run it again there")
+
+    def test_a_change_of_mode_alone_after_a_merge_that_changed_the_files_text_is_stale(self):
+        # The pull request never changed the file's text: its one change, after the run, is the mode.
+        mains = edit(rows(), *MAINS)
+        self.merged(rows(), rows(), mains, mains)
+        self.f.files = [dict(MODE_ONLY, filename=PATH)]
+        self.f.diffs[(BASE, HEAD)]["files"] = [dict(MODE_ONLY, filename=PATH)]
+        self.assertEqual(self.f.diffs[(BASE, OLD)]["files"], [])
+        self.stale(self.f.judge(final=True), "since then this pull request changed " + PATH,
+                   "GitHub lists no change to it by this pull request at the record", "Run it again there")
+
+    def test_a_change_of_mode_alone_that_was_dropped_is_stale(self):
+        own = edit(rows(), *OWN)
+        self.merged(rows(), own, rows(), own)
+        own_commits_only(self.f)
+        self.f.compares[OLD]["files"] = [dict(MODE_ONLY, filename=TOTAL)]
+        self.stale(self.f.judge(), DROPPED % TOTAL, "Run it again there")
+
+    def test_a_change_of_mode_alone_dropped_while_main_changed_the_files_text_is_stale(self):
+        own = edit(rows(), *OWN)
+        self.merged(rows(), own, rows(), own, more=[MAINS_ALONE])
+        self.f.diffs[(BASE, OLD)]["files"].append(dict(MODE_ONLY, filename=TOTAL))
+        self.stale(self.f.judge(final=True), DROPPED % TOTAL, "this pull request's patch at the record")
+
+
 class Patches(unittest.TestCase):
     """The patch reader under the #3574 rule: anything it cannot read exactly is not a patch."""
 
@@ -1207,6 +1498,26 @@ def with_screens(doc, shots_mode=None):
     return doc
 
 
+def publish_block(f):
+    """Every picture shot, published through the fake git data API and rendered into the body."""
+    from test_screenshots import FakeGitHub
+    areas = v.parse_areas(json.dumps(f.areas))
+    req = shots.required_shots(areas, ["invoices"])
+    f.receipt(RID_BASE, BASE)
+    for r in req:
+        write(os.path.join(f.home, "receipts", RID if r["side"] == "head" else RID_BASE, r["name"]),
+              "png " + r["name"])
+    gh = FakeGitHub()  # it answers for SLUG, the fixture's repository
+    m = shots.publish(areas, SLUG, 7, RID_BASE, RID, gh=gh, home=f.home)
+    f.view["body"] = shots.render_into_body(m, BODY, home=f.home)
+    f.listings = {m["commit"]: [r["name"] for r in req]}
+    return m
+
+
+def shot_kinds(out):
+    return [p["kind"] for p in out["screenshots"]["problems"]]
+
+
 class Screenshots(unittest.TestCase):
     """The pictures check (#2516), judged beside the run records, with its own mode and override."""
 
@@ -1220,19 +1531,7 @@ class Screenshots(unittest.TestCase):
         self.tmp.cleanup()
 
     def publish_block(self):
-        """Every picture shot, published through the fake git data API and rendered into the body."""
-        from test_screenshots import FakeGitHub
-        areas = v.parse_areas(json.dumps(self.f.areas))
-        req = shots.required_shots(areas, ["invoices"])
-        self.f.receipt(RID_BASE, BASE)
-        for r in req:
-            write(os.path.join(self.f.home, "receipts", RID if r["side"] == "head" else RID_BASE, r["name"]),
-                  "png " + r["name"])
-        gh = FakeGitHub()  # it answers for SLUG, the fixture's repository
-        m = shots.publish(areas, SLUG, 7, RID_BASE, RID, gh=gh, home=self.f.home)
-        self.f.view["body"] = shots.render_into_body(m, BODY, home=self.f.home)
-        self.f.listings = {m["commit"]: [r["name"] for r in req]}
-        return m
+        return publish_block(self.f)
 
     def test_warn_names_every_missing_shot_and_still_allows(self):
         out = self.f.judge()
@@ -1317,6 +1616,438 @@ class Screenshots(unittest.TestCase):
         self.f.areas = areas_doc(mode="warn")
         out = self.f.judge()
         self.assertIn("Screenshots: unmeasured", out["text"])
+
+
+# The pictures were taken at one commit and the head has moved on to another, where the run record
+# was made, so only the pictures are asked about.
+SHOT, NOW = HEAD, OLD
+SHOTS_RETRY = "Try the merge again, or take the pictures again at %s: pictures taken at the head need none of" \
+              " these reads" % NOW[:7]
+CLEAN = (rows(), edit(rows(), *OWN), edit(rows(), *MAINS), edit(rows(), *OWN, *MAINS))
+
+
+class PicturesAfterMerge(unittest.TestCase):
+    """Pictures taken before main was merged into the branch (claude-config#3838): a pictured file
+    main alone changed is not the pull request's change, by the rule the run records are held to."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.f = Fixture(self.tmp.name)
+        self.f.areas = with_screens(areas_doc())
+        self.f.repo = {"full_name": SLUG, "private": False}
+        publish_block(self.f)
+        self.f.view["headRefOid"] = NOW
+        self.f.receipt(RID_OLD, NOW)
+        self.f.comments = [comment(record(sha=NOW, rid=RID_OLD))]
+        self.f.pin = "required " + NOW
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def merged(self, then, at_shot, now, at_head, more=()):
+        merge_of_main(self.f, [(PATH, then, at_shot, now, at_head)] + list(more), since=SHOT, head=NOW)
+
+    def kept(self, more=(), mains=()):
+        """The pull request's change to PATH exactly as the pictures show it, beside `more` files.
+        With `mains`, main changed PATH as well and was merged in."""
+        self.merged(rows(), edit(rows(), *OWN), edit(rows(), *mains), edit(rows(), *OWN, *mains), more=more)
+
+    def stale(self, out, *says, path=PATH):
+        self.assertEqual(shot_kinds(out), ["screenshots-stale"])
+        for needle in ("and %s changed since in an area they show" % path, "Take them again at " + NOW[:7]) + says:
+            self.assertIn(needle, out["text"])
+
+    def unreadable(self, out, *says):
+        self.assertEqual(sorted(set(shot_kinds(out))), ["screenshots-github-unreadable"])
+        for needle in says + (SHOTS_RETRY,):
+            self.assertIn(needle, out["text"])
+
+    def stand(self, out):
+        self.assertEqual(shot_kinds(out), [])
+        self.assertEqual((out["problems"], out["decision"]), ([], "allow"))
+
+    def test_a_merge_of_main_that_changed_a_pictured_file_does_not_make_the_pictures_stale(self):
+        self.merged(*CLEAN)
+        # The premise: the file changed since the pictures, and the pull request's list names it.
+        self.assertEqual([e["filename"] for e in self.f.compares[SHOT]["files"]], [PATH])
+        self.assertEqual([e["filename"] for e in self.f.files], [PATH])
+        out = self.f.judge(final=True)
+        self.assertEqual(shot_kinds(out), [])
+        self.assertEqual((out["problems"], out["decision"]), ([], "allow"))
+
+    def test_the_pull_requests_own_commits_since_the_pictures_make_them_stale_and_ask_nothing_more(self):
+        self.merged(rows(), edit(rows(), *OWN), rows(), edit(rows(), (20, 1, ["const row20 = 2001;"]), OWN[1]))
+        own_commits_only(self.f, since=SHOT, head=NOW)
+        out = self.f.judge()   # not final: a verdict here means nothing more was asked of GitHub
+        self.stale(out)
+
+    def test_the_pull_requests_own_change_as_well_as_the_merge_makes_them_stale(self):
+        own_now = ((20, 1, ["const row20 = 2001;"]), OWN[1])
+        self.merged(rows(), edit(rows(), *OWN), edit(rows(), *MAINS), edit(rows(), *own_now, *MAINS))
+        self.stale(self.f.judge(final=True))
+
+    def test_a_file_main_did_not_change_is_the_pull_requests_own_change(self):
+        own_now = ((20, 1, ["const row20 = 2001;"]), OWN[1])
+        self.merged(rows(), edit(rows(), *OWN), rows(), edit(rows(), *own_now))
+        self.stale(self.f.judge(final=True))
+
+    def test_a_mode_the_pull_request_changed_after_the_pictures_makes_them_stale(self):
+        self.merged(*CLEAN)
+        self.f.modes.update({(SHOT, PATH): PLAIN, (NOW, PATH): EXEC})
+        self.stale(self.f.judge(final=True))
+
+    def test_a_pictured_file_missing_from_a_compare_at_githubs_cap_leaves_them_stale(self):
+        for side in ((BASE, SHOT), (BASE, NOW), (MB_THEN, MB_NOW)):
+            with self.subTest(side=side):
+                self.merged(*CLEAN)
+                self.f.diffs[side]["files"] = [{"filename": "docs/%03d.md" % i, "status": "modified"}
+                                               for i in range(mc.COMPARE_FILES_CAP)]
+                self.stale(self.f.judge(final=True))
+
+    def test_a_compare_github_failed_is_unreadable_never_pictures_that_still_stand(self):
+        for side in ((BASE, SHOT), (BASE, NOW), (MB_THEN, MB_NOW)):
+            with self.subTest(side=side):
+                self.merged(*CLEAN)
+                self.f.diffs[side] = None
+                self.unreadable(self.f.judge(final=True), "HTTP 502",
+                                "which say whether the changes since the pictures are its own")
+                os.remove(os.path.join(self.f.dir, "compare", "%s...%s.err" % side))
+
+    def test_a_compare_never_answered_is_unreadable_on_the_final_ask(self):
+        self.merged(*CLEAN)
+        self.f.diffs = {}
+        self.unreadable(self.f.judge(final=True), "no answer from GitHub was recorded for the changes from")
+
+    def test_the_modes_github_failed_are_unreadable(self):
+        self.merged(*CLEAN)
+        self.f.modes = "fail"
+        self.unreadable(self.f.judge(final=True), "GitHub could not be read for the mode of " + PATH)
+
+    def test_no_answer_about_whose_change_it_was_is_never_pictures_that_still_stand(self):
+        self.merged(*CLEAN)
+        real = mc._Verdict.own_changes
+        mc._Verdict.own_changes = lambda *a: None
+        try:
+            for final in (True, False):
+                with self.subTest(final=final):
+                    self.unreadable(self.f.judge(final=final), "whether the changes since the pictures at %s are this"
+                                    " pull request's own could not be told" % SHOT[:7])
+        finally:
+            mc._Verdict.own_changes = real
+
+    def test_the_pictures_and_a_record_are_asked_about_in_the_same_rounds(self):
+        # A record of another area made at the commit the pictures were taken at: what each needs
+        # from GitHub is asked for together, so neither waits a round on the other, and the modes of
+        # both files travel in the one read.
+        other = "src/clients/list.ts"
+        self.merged(*CLEAN, more=[(other,) + CLEAN])
+        self.f.comments = [comment(record(sha=NOW, rid=RID_OLD), record(area="clients", sha=SHOT, rid=RID))]
+        self.f.receipt(RID, SHOT, areas=["invoices", "clients"],
+                       drives=({"area": "invoices", "exit": 0}, {"area": "clients", "exit": 0}))
+        answers, self.f.diffs = self.f.diffs, {}
+        modes, self.f.modes = self.f.modes, None
+        self.assertEqual(self.f.judge()["need"]["diffs"], [{"from": BASE, "to": SHOT}, {"from": BASE, "to": NOW}])
+        self.f.diffs = {k: answers[k] for k in ((BASE, SHOT), (BASE, NOW))}
+        self.assertEqual(self.f.judge()["need"]["diffs"], [{"from": MB_THEN, "to": MB_NOW}])
+        self.f.diffs = answers
+        out = self.f.judge()
+        self.assertEqual({k: val for k, val in out["need"].items() if k != "modes"},
+                         {"guides": [], "compares": [], "listings": [], "repo": False, "diffs": []})
+        asked = out["need"]["modes"]["variables"]
+        self.assertEqual(sorted(val for k, val in asked.items() if k.startswith("p")), sorted([PATH, other]))
+        self.f.modes = modes
+        out = self.f.judge()
+        self.assertNotIn("need", out)
+        self.assertEqual((out["problems"], shot_kinds(out), out["decision"]), ([], [], "allow"))
+
+    # A file of a pictured area that the pull request changed when the pictures were taken and no
+    # longer changes: the pictures show another patch, though the pull request's list of changed
+    # files no longer names the file. The rule is the run records' (Dropped), asked of the pictures.
+
+    def test_a_pictured_file_taken_back_since_the_pictures_makes_them_stale(self):
+        self.kept([GONE])
+        own_commits_only(self.f, since=SHOT, head=NOW)
+        # The premise: the head's list of changed files no longer names it, and nothing else changed.
+        self.assertEqual([e["filename"] for e in self.f.files], [PATH])
+        self.assertEqual([e["filename"] for e in self.f.compares[SHOT]["files"]], [TOTAL])
+        out = self.f.judge()   # not final: a verdict here means nothing more was asked of GitHub
+        self.stale(out, path=TOTAL)
+        self.assertEqual(out["problems"], [], "the run record was made at the head, so it stands")
+
+    def test_a_pictured_file_taken_back_makes_them_stale_though_main_alone_changed_another(self):
+        # Main alone changed PATH, which leaves the pictures standing by itself. The pull request
+        # also took back its change to TOTAL after the pictures.
+        self.merged(*CLEAN, more=[GONE])
+        self.assertEqual([e["filename"] for e in self.f.files], [PATH])
+        self.assertEqual([e["filename"] for e in self.f.compares[SHOT]["files"]], [PATH, TOTAL])
+        out = self.f.judge(final=True)
+        self.stale(out, path=TOTAL)
+        self.assertEqual(out["problems"], [])
+
+    def test_a_pictured_file_taken_back_refuses_the_pictures_and_an_older_record_made_with_them(self):
+        other = "src/invoices/other.ts"
+        self.merged(*CLEAN, more=[(other,) + MAINS_ALONE[1:], GONE])
+        self.f.comments = [comment(record(sha=SHOT, rid=RID))]
+        out = self.f.judge(final=True)
+        self.assertEqual(kinds(out), ["stale-record"])
+        self.assertIn(DROPPED % TOTAL, out["text"])
+        self.stale(out, path=TOTAL)
+
+    def test_a_pictured_file_main_alone_changed_that_the_pull_request_never_listed_leaves_them_standing(self):
+        # The case that must keep passing: nothing was taken back, and main alone changed both
+        # pictured files, one the pull request lists and one it never did.
+        self.merged(*CLEAN, more=[MAINS_ALONE])
+        self.assertEqual([e["filename"] for e in self.f.files], [PATH])
+        self.assertEqual([e["filename"] for e in self.f.compares[SHOT]["files"]], [PATH, TOTAL])
+        self.stand(self.f.judge(final=True))
+
+    def test_one_compare_is_asked_when_only_a_pictured_file_the_pull_request_does_not_list_changed(self):
+        # What it costs after a merge that left the pull request's own pictured files alone: the one
+        # compare that says whether the pull request ever changed the file, asked once.
+        self.kept([MAINS_ALONE])
+        self.assertEqual([e["filename"] for e in self.f.compares[SHOT]["files"]], [TOTAL])
+        answers, self.f.diffs, self.f.modes = self.f.diffs, {}, None
+        out = self.f.judge()
+        self.assertEqual(out["need"], {"guides": [], "compares": [], "listings": [], "repo": False, "modes": None,
+                                       "diffs": [{"from": BASE, "to": SHOT}]})
+        self.f.diffs = {(BASE, SHOT): answers[(BASE, SHOT)]}
+        out = self.f.judge()
+        self.assertNotIn("need", out)
+        self.stand(out)
+
+    def test_a_file_outside_the_pictured_areas_taken_back_leaves_them_standing_and_asks_nothing(self):
+        for path in ("src/clients/list.ts", "docs/notes.md"):
+            with self.subTest(path=path):
+                self.kept([(path,) + GONE[1:]])
+                self.f.diffs, self.f.modes = {}, None
+                out = self.f.judge()
+                self.assertNotIn("need", out)
+                self.stand(out)
+
+    def test_the_patch_at_the_pictures_github_failed_is_unreadable_for_a_file_that_may_have_been_taken_back(self):
+        self.kept([MAINS_ALONE])
+        self.f.diffs[(BASE, SHOT)] = None
+        self.unreadable(self.f.judge(final=True), "HTTP 502",
+                        "which say whether the changes since the pictures are its own")
+
+    def test_the_patch_at_the_pictures_never_answered_is_unreadable_on_the_final_ask(self):
+        self.kept([MAINS_ALONE])
+        self.f.diffs = {}
+        self.unreadable(self.f.judge(final=True), "no answer from GitHub was recorded for the changes from")
+
+    def test_a_patch_at_the_pictures_with_no_list_of_files_that_can_be_read_is_unreadable(self):
+        for name, change in (("no files field", lambda cmp: cmp.pop("files")),
+                             ("files null", lambda cmp: cmp.update(files=None)),
+                             ("bare names", lambda cmp: cmp.update(files=[e["filename"] for e in cmp["files"]]))):
+            with self.subTest(shape=name):
+                self.kept([GONE])
+                change(self.f.diffs[(BASE, SHOT)])
+                self.unreadable(self.f.judge(final=True), "GitHub's compare of %s with %s gave no list of files that"
+                                " can be read, so whether this pull request dropped a change since the pictures"
+                                " cannot be told" % (BASE[:7], SHOT[:7]))
+
+    def test_a_patch_at_the_pictures_not_read_as_diverged_leaves_them_stale(self):
+        # Whether the file was taken back cannot be told from such a compare, and pictures nobody
+        # can vouch for do not stand.
+        for status in ("ahead", "behind", "identical", None):
+            with self.subTest(status=status):
+                self.kept([MAINS_ALONE])
+                self.f.diffs[(BASE, SHOT)]["status"] = status
+                self.stale(self.f.judge(final=True), path=TOTAL)
+
+    def test_a_list_of_the_changes_since_the_pictures_that_cannot_be_read_is_unreadable_never_nothing_changed(self):
+        # The first read the pictures start from, the changes between their commit and the head. In
+        # each shape the pull request changed a pictured file after the pictures.
+        own_now = ((20, 1, ["const row20 = 2001;"]), OWN[1])
+        for shape, change in NO_LIST:
+            with self.subTest(shape=shape):
+                self.merged(rows(), edit(rows(), *OWN), rows(), edit(rows(), *own_now))
+                own_commits_only(self.f, since=SHOT, head=NOW)
+                self.assertEqual(self.f.compares[SHOT]["status"], "ahead")
+                self.assertEqual([e["filename"] for e in self.f.compares[SHOT]["files"]], [PATH])
+                change(self.f.compares[SHOT])
+                out = self.f.judge()   # not final: a verdict here means nothing more was asked of GitHub
+                self.unreadable(out, "GitHub's compare of %s with the head gave no list of files that can be read,"
+                                " so whether a pictured area changed since the pictures cannot be told" % SHOT[:7])
+                self.assertEqual(len(shot_kinds(out)), 1)
+
+    def test_no_answer_about_a_file_taken_back_is_never_pictures_that_still_stand(self):
+        self.kept([MAINS_ALONE])
+        real = mc._Verdict.dropped
+        mc._Verdict.dropped = lambda *a: None
+        try:
+            for final in (True, False):
+                with self.subTest(final=final):
+                    self.unreadable(self.f.judge(final=final), "whether the changes since the pictures at %s are this"
+                                    " pull request's own could not be told" % SHOT[:7])
+        finally:
+            mc._Verdict.dropped = real
+
+
+NO_RUN ="Try the merge again: this is a read of GitHub that failed, and no new run replaces it"
+NEW_RECEIPT = "Run this area again at %s on this machine: a new run writes a new receipt" % HEAD[:7]
+
+
+class NextSteps(unittest.TestCase):
+    """A refusal for a record or a list that could not be read says what to do next (claude-config#3838)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.made = 0
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def fresh(self):
+        self.made += 1
+        return Fixture(os.path.join(self.tmp.name, str(self.made)))
+
+    def says(self, out, kind, *needles):
+        self.assertEqual(kinds(out), [kind])
+        for needle in needles:
+            self.assertIn(needle, out["text"])
+
+    def test_a_list_github_could_not_be_read_for(self):
+        for name, what in (("files", "this pull request's changed files"), ("comments", "this pull request's comments")):
+            with self.subTest(name=name, how="failed"):
+                f = self.fresh()
+                f.save(skip=(name,))
+                write(os.path.join(f.dir, name + ".err"), "TLS handshake timeout.")
+                self.says(mc.verdict(f.dir, home=f.home), "github-unreadable",
+                          "GitHub could not be read for %s: TLS handshake timeout. %s" % (what, NO_RUN))
+            with self.subTest(name=name, how="never recorded"):
+                f = self.fresh()
+                f.save(skip=(name,))
+                self.says(mc.verdict(f.dir, home=f.home), "github-unreadable",
+                          "no answer from GitHub was recorded for %s. %s" % (what, NO_RUN))
+            with self.subTest(name=name, how="not JSON"):
+                f = self.fresh()
+                f.save()
+                write(os.path.join(f.dir, name + ".json"), "<html>502 Bad Gateway</html>")
+                out = mc.verdict(f.dir, home=f.home)
+                self.says(out, "github-unreadable", "GitHub's answer for %s was not JSON: " % what, ". " + NO_RUN)
+
+    def test_a_head_commit_github_did_not_report(self):
+        f = self.fresh()
+        f.view["headRefOid"] = ""
+        self.says(f.judge(), "github-unreadable", "GitHub did not report this pull request's head commit. " + NO_RUN)
+
+    def test_a_guide_github_could_not_be_read_for(self):
+        where = ".claude/verification/guides/invoices.md on main at %s" % BASE[:7]
+        f = self.fresh()
+        f.save(skip=("guides",))
+        write(os.path.join(f.dir, "guides", "invoices.err"), "gh: Server Error (HTTP 502)")
+        self.says(mc.verdict(f.dir, home=f.home), "github-unreadable",
+                  "GitHub could not be read for its guide %s: gh: Server Error (HTTP 502). %s" % (where, NO_RUN))
+        f = self.fresh()
+        f.save(skip=("guides",))
+        self.says(mc.verdict(f.dir, home=f.home, final=True), "github-unreadable",
+                  "no answer from GitHub was recorded for its guide %s. %s" % (where, NO_RUN))
+
+    def test_the_changes_since_an_older_record_github_could_not_be_read_for(self):
+        again = RETRY + ": a record made at the head needs none of these reads"
+
+        def older():
+            f = self.fresh()
+            f.comments = [comment(record(sha=OLD, rid=RID_OLD))]
+            f.receipt(RID_OLD, OLD)
+            return f
+        f = older()
+        f.save()
+        write(os.path.join(f.dir, "compare", OLD + ".err"), "gh: Server Error (HTTP 502)")
+        self.says(mc.verdict(f.dir, home=f.home), "github-unreadable", "GitHub could not be read for the changes since"
+                  " its newest record at %s: gh: Server Error (HTTP 502). %s" % (OLD[:7], again))
+        self.says(older().judge(final=True), "github-unreadable", "no answer from GitHub was recorded for the changes"
+                  " since its newest record at %s. %s" % (OLD[:7], again))
+        f = older()
+        f.save()
+        write(os.path.join(f.dir, "compare", OLD + ".json"), "<html>502 Bad Gateway</html>")
+        self.says(mc.verdict(f.dir, home=f.home), "github-unreadable",
+                  "GitHub's compare of %s with the head was not JSON: " % OLD[:7], ". " + again)
+
+    def test_a_receipt_that_could_not_be_read(self):
+        f = self.fresh()
+        write(os.path.join(f.home, "receipts", RID, "receipt.json"), "{not json")
+        self.says(f.judge(), "receipt-unreadable", "receipt %s could not be read (" % RID, "). " + NEW_RECEIPT)
+        f = self.fresh()
+        write(os.path.join(f.home, "receipts", RID, "drives.jsonl"), "{not json\n")
+        self.says(f.judge(), "receipt-unreadable", "the drive log of receipt %s could not be read (" % RID,
+                  "). " + NEW_RECEIPT)
+        f = self.fresh()
+        f.render_all = False
+        write(os.path.join(f.home, "receipts", RID, "rendered.jsonl"), "{not json\n")
+        self.says(f.judge(), "receipt-unreadable", "the rendered record log of receipt %s could not be read (" % RID,
+                  "). " + NEW_RECEIPT)
+
+    def test_the_changes_since_the_pictures_github_could_not_be_read_for(self):
+        def older():
+            f = self.fresh()
+            f.areas = with_screens(areas_doc())
+            f.repo = {"full_name": SLUG, "private": False}
+            publish_block(f)
+            f.view["headRefOid"] = NOW
+            f.receipt(RID_OLD, NOW)
+            f.comments = [comment(record(sha=NOW, rid=RID_OLD))]
+            f.pin = "required " + NOW
+            return f
+
+        def said(out, *needles):
+            self.assertEqual(shot_kinds(out), ["screenshots-github-unreadable"])
+            for needle in needles:
+                self.assertIn(needle, out["text"])
+        f = older()
+        f.save()
+        write(os.path.join(f.dir, "compare", SHOT + ".err"), "gh: Server Error (HTTP 502)")
+        said(mc.verdict(f.dir, home=f.home), "GitHub could not be read for the changes since the pictures at %s: gh:"
+             " Server Error (HTTP 502). %s" % (SHOT[:7], SHOTS_RETRY))
+        said(older().judge(final=True), "no answer from GitHub was recorded for the changes since the pictures at"
+             " %s. %s" % (SHOT[:7], SHOTS_RETRY))
+        f = older()
+        f.save()
+        write(os.path.join(f.dir, "compare", SHOT + ".json"), "<html>502 Bad Gateway</html>")
+        said(mc.verdict(f.dir, home=f.home), "GitHub's compare of %s with the head was not JSON: " % SHOT[:7],
+             ". " + SHOTS_RETRY)
+
+    def pictured(self):
+        f = self.fresh()
+        f.areas = with_screens(areas_doc())
+        f.repo = {"full_name": SLUG, "private": False}
+        return f, publish_block(f)
+
+    def test_whether_the_repository_is_public_github_never_answered(self):
+        f, _ = self.pictured()
+        f.repo = None
+        out = f.judge(final=True)
+        self.assertEqual(shot_kinds(out), ["screenshots-github-unreadable"])
+        self.assertIn("no answer from GitHub was recorded for whether this repository is public. " + NO_RUN,
+                      out["text"])
+
+    def test_the_folder_of_the_pictures_github_never_answered_for(self):
+        f, m = self.pictured()
+        f.listings = {}
+        out = f.judge(final=True)
+        self.assertEqual(shot_kinds(out), ["screenshots-github-unreadable"])
+        self.assertIn("no answer from GitHub was recorded for %s at %s, so whether its pictures exist cannot be"
+                      " told. %s" % (m["folder"], m["commit"][:7], NO_RUN), out["text"])
+
+    def test_whether_the_repository_is_public_github_could_not_be_read_for(self):
+        f, _ = self.pictured()
+        f.repo = "fail"
+        out = f.judge()
+        self.assertEqual(shot_kinds(out), ["screenshots-github-unreadable"])
+        self.assertIn("whether this repository is public could not be read from GitHub, so whether its pictures may"
+                      " be shown here cannot be told. " + NO_RUN, out["text"])
+
+    def test_a_folder_github_answered_for_and_could_not_list_is_not_told_to_try_the_merge_again(self):
+        # GitHub's answer may be that the folder is not at that commit, which no second try changes,
+        # and the two are not told apart here. The reason GitHub gave is said instead.
+        f, m = self.pictured()
+        f.listings = {m["commit"]: None}
+        out = f.judge()
+        self.assertEqual(shot_kinds(out), ["screenshots-github-unreadable"])
+        self.assertIn("GitHub could not list %s at %s (gh: Server Error (HTTP 502)), so whether its pictures exist"
+                      " cannot be told" % (m["folder"], m["commit"][:7]), out["text"])
+        self.assertNotIn("Try the merge again", out["text"])
 
 
 class Cli(unittest.TestCase):

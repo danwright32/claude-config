@@ -144,6 +144,13 @@
           },
           {
             "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/review-before-pr-gate.sh",
+            "timeout": 60,
+            "onFailure": "block",
+            "statusMessage": "Checking the branch's reviews are done before opening the pull request"
+          },
+          {
+            "type": "command",
             "command": "__CLAUDE_HOME__/hooks/require-changelog-tag.sh",
             "timeout": 30,
             "onFailure": "block",
@@ -192,6 +199,7 @@
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/check-add-scope.sh",
+            "timeout": 60,
             "onFailure": "block"
           },
           {
@@ -287,10 +295,22 @@
           },
           {
             "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/builder-project-rules-gate.sh",
+            "timeout": 15,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
             "command": "__CLAUDE_HOME__/hooks/fresh-worktree-base-gate.sh",
             "timeout": 30,
             "onFailure": "block",
             "statusMessage": "Checking a fresh worktree is not behind origin main"
+          },
+          {
+            "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/lessons-merge-gate.sh",
+            "timeout": 15,
+            "onFailure": "block"
           }
         ]
       },
@@ -352,6 +372,11 @@
             "command": "__CLAUDE_HOME__/hooks/builder-model-gate.sh",
             "timeout": 10,
             "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/review-after-pr-nudge.sh",
+            "timeout": 15
           }
         ]
       },
@@ -666,6 +691,11 @@
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/ai-review-nudge.sh",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/process-runaway-notice.sh",
+            "timeout": 5
           }
         ]
       }
@@ -686,6 +716,11 @@
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/feature-discovery-nudge.sh",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/bigger-is-better-nudge.sh",
             "timeout": 5
           },
           {
@@ -731,6 +766,16 @@
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/draft-edit-review-notice.sh",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/process-runaway-notice.sh",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/shared-skill-behind-notice.sh",
             "timeout": 5
           }
         ]
@@ -779,6 +824,16 @@
             "command": "__CLAUDE_HOME__/hooks/session-reflection.sh",
             "timeout": 15,
             "statusMessage": "Reflecting on uncertainties"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/session-open-prs.sh",
+            "timeout": 30,
+            "statusMessage": "Checking for pull requests this session would leave open"
           }
         ]
       },
