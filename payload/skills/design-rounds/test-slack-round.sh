@@ -375,6 +375,32 @@ PROBEPY
   fi
 fi
 
+# --- 6. when a Slack round is run: the global rules and the slack-alerts skill both say it ---
+# Read from where each file sits beside this skill, in the repository and once installed alike.
+
+RULES="$DIR/../../CLAUDE.md"
+ALERTS="$DIR/../slack-alerts/SKILL.md"
+if [[ ! -s "$RULES" || ! -s "$ALERTS" ]]; then
+  fail=$((fail + 1)); echo "FAIL: the global rules ($(there "$RULES")) and the slack-alerts skill ($(there "$ALERTS")) are not both there, so what they say of a Slack round could not be read"
+else
+  alert_at="$(grep -n -m 1 '^- \*\*An alert posts only when Dan has something to look into\*\*' "$RULES" | cut -d: -f1)"
+  rule_at="$(grep -n -m 1 '^- \*\*Dan sees every message code posts to Slack drawn before its wording merges\*\*' "$RULES" | cut -d: -f1)"
+  check_eq "the global rules carry the rule as the item under the alert rule" "$(( ${alert_at:-0} + 1 ))" "${rule_at:-missing}"
+  rule="$(sed -n "${rule_at:-0}p" "$RULES")"
+  check "it says when: before the change merges" "Before a change that adds or rewords a message code posts to Slack merges" "$rule"
+  check "that Dan is shown every message the change can post" "show him every message it can post" "$rule"
+  check "as the Slack kind of design round" '`design-rounds`, `"screen": "slack"`' "$rule"
+  check "built from what the code produces" "built from the values the code produces" "$rule"
+  check "and that he chooses the wording by picker after the page is open" "by picker once the page is open" "$rule"
+  check "it points at the skill that holds the steps" 'the `slack-alerts` skill' "$rule"
+  alerts="$(tr '\n' ' ' < "$ALERTS")"
+  check "the slack-alerts skill says when" "before a change that adds or rewords a message code posts to Slack merges, Dan is shown every message that change can post" "$alerts"
+  check "built from what the code produces" "from the values the code produces" "$alerts"
+  check "chosen by picker after the page is open" "chooses the wording by picker once the page is open" "$alerts"
+  check "as the Slack kind of round" '`"screen": "slack"`' "$alerts"
+  check "and that the round ends with the settled question, as every round does" '"Is this design settled?"' "$alerts"
+fi
+
 echo
 echo "passed: $pass, failed: $fail"
 # The runner parses this exact shape, so nothing else goes on this line.
