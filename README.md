@@ -4393,10 +4393,11 @@ second timeout so a slow review can never time the hook out into allowing), and 
 through once the review finishes clean (#4359; ten minutes is the ceiling Dan chose on 2026-12-09,
 where the wait was 100 seconds and the push was refused and sent again). Past that the push is
 refused as out of time, in words that open "Out of time, and not a finding", with how long it
-waited, and the review goes on for the next attempt. While it runs the gate writes a line to its
-standard error every 30 seconds with the time gone and what it is waiting for; whether Claude
-Code's terminal shows a running hook's standard error as it is written has not been measured, so
-the registration's status message also names the ten minutes. The gate also keeps
+waited, and the review goes on for the next attempt. While the gate waits, all a person sees is
+the registration's status message, which names the ten minutes: the gate writes nothing as it
+goes, because whatever a hook has put on its standard error is handed to the session in front of
+the refusal's own words (measured 2026-12-09, in DESIGN.md under #4359), so no count of the time
+gone is shown. The gate also keeps
 its own time, counted from its start (#4715, `lib/gate-budget.sh`, described under the review
 before pull request gate below): the wait is cut to what is left of 620 seconds, and the whole run
 is stopped at 630, inside the 650 its registration declares. So on a busy Mac the push is refused
@@ -5438,7 +5439,9 @@ seconds went on 2026-12-08 is not measured. The stop by the clock itself is held
 `test-gate-budget.sh`, which drives the library with a stand in for a gate: once with the shell's
 clock set past the stop before the run starts, and once across two real seconds, the one case
 that waits on time. That suite also holds that nothing the stopped run was waiting on outlives
-it, and that what it started under `nohup` does.
+it, and that what it started under `nohup` does. And it holds that a gate killed outright, which
+can end nothing itself, has its run ended the same way by its timer, which looks for the gate
+four times a second while it waits for the stop and then ends itself (#4359).
 
 Each refusal leaves one line in `pr-opening-refusals.tsv`, beside `pr-opened.tsv` and
 `pr-reviews.tsv` in the lessons review's state folder: when (seconds), the case or cases
@@ -7216,10 +7219,11 @@ passed on its own tree. The merge is written beside the file and renamed over it
 push writing at the same moment never loses a pass. A tree's file nobody has added to for a day is
 removed by the next write. A pass that could not be written is said, and the next push runs it again.
 
-The gate stops waiting at a budget of 140 seconds (150 until #3357), inside the 180 its registration declares (#1881).
+The gate stops waiting at a budget of 600 seconds, the ten minutes a push waits for its scanners
+(#4359; it was 140 until then, and 150 until #3357), inside the 640 its registration declares (#1881).
 Claude Code lets a tool call through when it kills a PreToolUse hook at its timeout (its hooks
 documentation says so, and a headless probe on Claude Code 2.1.312 confirmed it on 2026-10-28), and
-on that day the gate was killed at 180 seconds on three of three readings at a load average of about
+on that day the gate was killed at the 180 seconds it then declared on three of three readings at a load average of about
 145, so those pushes would have gone out unscanned. Now the push is refused at the budget, naming
 each scanner still running. The scanners that finished and passed are remembered, so a retry does
 not run them again. The registration also carries `onFailure: "block"`, so a gate killed despite
@@ -7231,11 +7235,13 @@ this gate, counting the distinct command lines of the event as Claude Code 2.1.3
 every step before and after the wait ran with no bound: the commit message check and its live
 list, the listings of the repository, the key, and a 5 second lock per scanner that every worktree
 shares (#3357). So the gate now runs as two processes. The one Claude Code started supervises the
-other against a hard stop at the budget plus 20 seconds and never past 160; at the stop it ends the
+other against a hard stop at the budget plus 20 seconds and never past 620; at the stop it ends the
 run, refuses in its own words, says what the run was doing and how many seconds its clock started
-after its process did, and exits 2. The budget is 140 seconds (150 until #3357), so the 20 seconds
-left of Claude Code's 180 cover the time before the gate's clock starts, which Claude Code's limit
-counts and the gate cannot, and the stop itself, which is builtins only.
+after its process did, and exits 2. The budget is 600 seconds and the stop 620, so the 20 seconds
+left of Claude Code's 640 cover the time before the gate's clock starts, which Claude Code's limit
+counts and the gate cannot, and the stop itself, which is builtins only. Each refusal for time (the
+budget, the hard stop, the wait for a turn below) opens "PUSH BLOCKED: out of time, and not a
+finding", apart from a failing scanner's (#4359).
 
 Pushes on one Mac take turns at the scan (#3536). Every push started every scanner at once and
 nothing spaced two pushes apart, so on the night of 2026-11-23 to 24, at load averages past 190,
@@ -7247,13 +7253,16 @@ two checks before it (the commit messages, and each new suite's deadline) run no
 wait, and a listing of the scanners (`SCANNERS_LIST=1`) takes no turn. The
 queue is `hooks/lib/merge-turn.sh`, the one the full suite runs, the merge helper and the load
 window already use, kept in the gate's own state folder (`~/.claude/state/scanners-passed/turn/`),
-so a push never waits behind a full run or a merge. The wait is spent out of the same 140 second
+so a push never waits behind a full run or a merge. The wait is spent out of the same 600 second
 budget, never added to it: a push whose budget runs out while it waits starts no scanner and is
 refused, saying it waited behind another push's scan, whose checkout it names, and that the same
 push can be sent again. A holder whose run has gone (the hard stop kills it, so nothing gives the
 turn back) is passed over at once by the next push, and so is a live one that has held the turn for
-160 seconds or more, longer than any run of the gate lives; a push that waited or passed a holder
-over says so when it goes through. A queue that cannot be joined is said and the push is scanned
+620 seconds or more, longer than any run of the gate lives; a push that waited or passed a holder
+over says so when it goes through. A gate killed outright, which can stop nothing itself, does not
+leave its run holding the turn to the end of that budget: the gate's timer looks for the gate four
+times a second and, once it has gone, kills the run and ends itself (#4359), so the next push
+finds a holder that has gone. A queue that cannot be joined is said and the push is scanned
 without a turn, as before. What it does not space: a scanner left running past the budget goes on
 after its push gives the turn back, and nothing else on the Mac takes this turn.
 

@@ -178,19 +178,14 @@ ps_has_override "$cmd" SKIP_SCANNERS_CHECK && exit 0
 # THE GATE'S OWN BUDGET for the wait on its scanners (claude-config#1881); why there is one is
 # written where the wait is, further down.
 #
-# TEN MINUTES (claude-config#4359). At 140 seconds a push whose scanners were still running was
-# refused with nothing found and sent again through every gate: 56 such refusals in one Mac's
-# session records for the 7 days to 2026-12-03, each after a median 2.5 minutes. So the push
-# waits, and goes through once they finish clean. Ten minutes is the ceiling Dan chose on
-# 2026-12-09, when he also lifted, for this wait, the rule of claude-config#3662 that no budget or
-# limit of this gate is raised; the registration's timeout rose with it, and the suite holds the
-# two apart. The wait is still a signal and never a poll, so a push whose scanners finish in two
-# seconds still waits two. While the gate runs it writes a line to its standard error every
-# GB_BEAT_EVERY seconds saying how long it has run and what it is waiting on (lib/gate-budget.sh,
-# started beside the hard stop below).
+# TEN MINUTES (claude-config#4359). A push refused only because its scanners were still running
+# is sent again through every gate, with nothing found either time, so the push waits for them
+# and goes through once they finish clean. The wait is a signal and never a poll, so a push whose
+# scanners finish in two seconds waits two. The suite holds this budget and the registration's
+# timeout apart.
 #
-# WHAT THE LONGER WAIT COSTS. A scanner that fails beside one still running is said when the slow
-# one finishes or the budget ends, which was 140 seconds at most and is now ten minutes at most.
+# WHAT A LONG WAIT COSTS. A scanner that fails beside one still running is said only when the
+# slow one finishes or the budget ends, so up to ten minutes after it failed.
 _sc_budget_default=600
 _sc_budget="${SCANNERS_BUDGET_SECONDS:-$_sc_budget_default}"
 if _wn_got="$(whole_above_zero "$_sc_budget")"; then _sc_budget="$_wn_got"; else
@@ -220,8 +215,7 @@ fi
 # process refuses in its own words, saying what the run was doing, and exits 2. The stop itself is
 # builtins only, so a machine too busy to start a process still gets the refusal out.
 #
-# WHERE IT STOPS. Claude Code's limit is 640 seconds (the registration; 180 until the budget became
-# ten minutes, claude-config#4359), and its clock starts
+# WHERE IT STOPS. Claude Code's limit is 640 seconds (the registration), and its clock starts
 # before it has even started this hook's shell (2.1.330: the timeout signal is made before the hook
 # input is prepared and the shell spawned), while this gate's clock starts at its first line. So
 # the stop is at the budget plus 20 seconds for the run to write its own refusal, and never past
@@ -264,8 +258,8 @@ _sc_stop_refuse(){   # $1 = the supervisor's folder
   local phase="" before="" etime="" age lag
   read -r phase < "$1/phase" 2>/dev/null
   {
-    echo "PUSH BLOCKED: the whole tree scanners gate stopped itself after ${_sc_stop_at} seconds, before Claude Code's"
-    echo "own limit for it, so this push was not scanned and has not gone out."
+    echo "PUSH BLOCKED: out of time, and not a finding. The whole tree scanners gate stopped itself after ${_sc_stop_at}"
+    echo "seconds, before Claude Code's own limit for it, so this push was not scanned and has not gone out."
     echo ""
     echo "When it stopped it was ${phase:-starting its run}."
     if [ -f "$1/age" ] && { read -r before; read -r etime; } < "$1/age" 2>/dev/null \
@@ -366,12 +360,6 @@ _sc_sup_says(){
   return 0
 }
 
-# Ends the line that says the gate is alive. Nothing to end where its library did not load.
-_sc_beat_stop(){
-  declare -F gb_beat_stop >/dev/null && gb_beat_stop
-  return 0
-}
-
 _sc_supervise(){
   local body timer rc self no_code=""
   _sc_sup_dir="$(mktemp -d "${TMPDIR:-/tmp}/scanners-gate.XXXXXXXX" 2>/dev/null)" || _sc_sup_dir=""
@@ -401,7 +389,7 @@ _sc_supervise(){
   trap '_sc_stopped=1' USR1
   # A polite stop of this process stops the run with it, and the timer, so nothing it started
   # outlives the hook (a timer left going would later signal a pid that may be another process).
-  trap '_sc_kill_run "$body"; kill -9 "$timer" 2>/dev/null; _sc_beat_stop; _sc_stop_keyless_runs; exit 2' TERM HUP INT
+  trap '_sc_kill_run "$body"; kill -9 "$timer" 2>/dev/null; _sc_stop_keyless_runs; exit 2' TERM HUP INT
   # The marker against a nested push is cleared for the run alone: this supervisor set it, and the
   # run must pass that check as the first and only gate, then set it again for what it starts.
   SCANNERS_GATE_RUNNING= _SC_SUPERVISED=1 _SC_T0="$_sc_t0" _SC_PHASE_FILE="$_sc_sup_dir/phase" _SC_WORK_PARENT="$_sc_sup_dir" \
@@ -438,14 +426,24 @@ _sc_supervise(){
   # there is none yet, the run's own pid (_sc_kill_run), and waits on the run and then on the
   # timer, each already killed. The signal is never put back to its default, under which one
   # already on its way would end this process before it had refused.
-  perl -e 'my ($end, $pid) = @ARGV; my $d = $end - time; sleep $d if $d > 0;
-    while (getppid() == $pid && kill("USR1", $pid)) { sleep 1 }' \
-    "$(( _sc_t0 + _sc_stop_at ))" "$$" </dev/null >/dev/null 2>&1 &
+  #
+  # A GATE KILLED OUTRIGHT stops nothing itself, and its run would go on to the end of its budget
+  # holding this Mac's turn at the scan, which is taken in the run's name, with nothing left to
+  # hear its answer (claude-config#4359). So the timer looks for this process four times a second
+  # while it waits, and once this process is no longer its parent it kills the run as
+  # _sc_kill_run does and ends itself. It signals the run's group only while the run's pid still
+  # leads one, and the pid alone only while that is still in this process's own group, where the
+  # run is until it has made its own, so a number that has gone to another process is neither. A
+  # scanner left running is in a session of its own and goes on, as at the stop.
+  perl -e 'my ($end, $pid, $run) = @ARGV;
+    sub gate_gone { return 0 if getppid() == $pid;
+      my $g = getpgrp($run);
+      if ($g == $run) { kill("-KILL", $run) } elsif ($g == getpgrp(0)) { kill("KILL", $run) }
+      exit 0 }
+    while (time < $end) { gate_gone(); select(undef, undef, undef, 0.25) }
+    while (1) { gate_gone(); last unless kill("USR1", $pid); sleep 1 }' \
+    "$(( _sc_t0 + _sc_stop_at ))" "$$" "$body" </dev/null >/dev/null 2>&1 &
   timer=$!
-  # Says the gate is alive while its run goes on, from the phase the run writes (claude-config#4359).
-  # It is no child either wait below names, so it holds neither, and it is ended once the stop's
-  # signal is ignored, further down.
-  declare -F gb_beat_start >/dev/null && gb_beat_start scanners-before-push.sh "$_sc_t0" "${GB_BEAT_EVERY:-0}" "$_sc_stop_at" "$_sc_sup_dir/phase"
   _sc_sup_says "waiting for its run to finish"
   # Standard error closed on each wait, because bash reports a job it reaps after a kill ("Killed:
   # 9", with this line's source) on its own standard error, which is this hook's refusal (#1881).
@@ -482,7 +480,6 @@ _sc_supervise(){
     kill -9 "$timer" 2>/dev/null; wait "$timer" 2>/dev/null
     trap '' USR1
   fi
-  _sc_beat_stop
   trap - TERM HUP INT
   # Stopped by the timer, and not merely finished at the same moment: refused in this gate's words.
   if [ -n "$_sc_stopped" ] && [ "$rc" -eq 137 ]; then
@@ -543,18 +540,6 @@ cd "$repo_dir" 2>/dev/null || hook_allow_notice "scanners-before-push: skipped. 
 # starts again from the top, reads the same payload, and comes back to this point as the run.
 _sc_phase_file=""
 if [ -z "${_SC_SUPERVISED:-}" ]; then
-  # The line that says a waiting gate is alive (claude-config#4359), every this many seconds. It
-  # decides nothing about a push, so without its library the push is scanned exactly the same and
-  # only the line is lost, which is said. SCANNERS_BEAT_SECONDS, read only under the hooks' test
-  # marker, is a suite's own interval.
-  GB_BEAT_EVERY=30
-  # shellcheck source=lib/gate-budget.sh
-  if . "$HOOK_DIR/lib/gate-budget.sh" 2>/dev/null && declare -F gb_beat_setting gb_beat_start gb_beat_stop >/dev/null; then
-    gb_beat_setting SCANNERS
-  else
-    GB_BEAT_EVERY=0
-    echo "scanners-before-push: $HOOK_DIR/lib/gate-budget.sh could not be loaded, so this gate will not say it is alive while it waits (claude-config#4359). The scan itself is unchanged." >&2
-  fi
   _sc_supervise
 else
   # The run under the supervisor: its clock is the supervisor's, so the time spent starting this
@@ -697,8 +682,9 @@ _sc_take_turn(){
     _sc_phase "waiting its turn behind another push's scan: pid ${hpid:-?}, a push from $hlabel, scanning for $(turn_dur $(( t - ${TURN_HEAD_SINCE:-$t} )))"
     if _sc_budget_spent; then
       {
-        echo "PUSH BLOCKED: this push waited $(turn_dur $(( t - t0 ))) for its turn behind another push's scan on this Mac, and"
-        echo "the gate's time ran out before that turn came, so this push was not scanned and has not gone out."
+        echo "PUSH BLOCKED: out of time, and not a finding. This push waited $(turn_dur $(( t - t0 ))) for its turn behind another push's scan"
+        echo "on this Mac, and the gate's time ran out before that turn came, so this push was not scanned and has"
+        echo "not gone out."
         echo ""
         printf 'The scan it waited behind: pid %s, a push from %s, scanning for %s' "${hpid:-?}" "$hlabel" "$(turn_dur $(( t - ${TURN_HEAD_SINCE:-$t} )))"
         if [ "$ahead" -eq 1 ]; then printf ', and 1 other push is waiting ahead of this one'

@@ -335,12 +335,11 @@ check_eq "the push after it finishes meets the findings" "2" "$rc"
 check "carrying them" "deleteEvent still swallows" "$out"
 check_eq "#4359 at once: a finished review's findings are refused with no wait" "3" "$(sleeps)"
 check_not "#4359 and in a finding's words, with nothing about time" "Out of time" "$out"
-check_not "#4359 and no line saying the gate is still going" "so far. It is" "$out"
 
-# 4b2. the longest a push waits is 10 minutes when nothing sets it (claude-config#4359, Dan on
-#      2026-12-09), counted on the injected clock: the review is held on a file, the sleep between
-#      two looks moves the clock a minute, and the push is refused once ten have gone, as out of
-#      time. The review it was waiting for goes on, and the next push reads its answer.
+# 4b2. the longest a push waits is 10 minutes when nothing sets it (claude-config#4359), counted
+#      on the injected clock: the review is held on a file, the sleep between two looks moves the
+#      clock a minute, and the push is refused once ten have gone, as out of time. The review it
+#      was waiting for goes on, and the next push reads its answer.
 reset_state
 : > "$WORKDIR/review-hold"
 out="$(unset PR_REVIEW_PUSH_WAIT_SECONDS
@@ -356,29 +355,27 @@ out="$(fire_push "git push")"; rc=$?
 check_eq "#4359 and the push after it reads the answer and goes through" "0" "$rc"
 check "#4359 which found nothing" "0 findings" "$out"
 
-# 4b3. a push waits for a review still running and goes through once it finishes clean, and says
-#      it is alive while it waits (claude-config#4359). The review is held on a file; the gate
-#      runs behind this suite with its standard error in a file, and the suite lets the review go
-#      only once the gate has said, there, how long it has run and what it is waiting for. Nothing
-#      waits a length of time: the line's interval is one second, set under the test marker.
+# 4b3. a push waits for a review still running and goes through once it finishes clean
+#      (claude-config#4359). The review is held on a file; the gate runs behind this suite, and
+#      the suite lets the review go only once the gate is inside the wait between two looks, which
+#      the injected sleep records as it begins and then holds until no review is running. Nothing
+#      waits a length of time.
 reset_state
-: > "$WORKDIR/review-hold"; rm -f "$WORKDIR/beat.rc" "$WORKDIR/beat.out" "$WORKDIR/beat.err"
-pre_payload "$REPO" "git push" > "$WORKDIR/beat.payload"
+: > "$WORKDIR/review-hold"; rm -f "$WORKDIR/waits.rc" "$WORKDIR/waits.out" "$WORKDIR/waits.err"
+pre_payload "$REPO" "git push" > "$WORKDIR/waits.payload"
 ( unset PR_REVIEW_PUSH_WAIT_SECONDS
-  HOOK_TESTS_RUNNING=1 PR_REVIEW_PUSH_BEAT_SECONDS=1 PR_REVIEW_DEADLINE_SECONDS=$((HANG_S * 2)) FAKE_CLAUDE_HOLD="$WORKDIR/review-hold" \
-    FAKE_CLAUDE_OUT='No issues found.' FAKE_SLEEP_WAITS=1 bash "$PUSH_GATE" < "$WORKDIR/beat.payload" > "$WORKDIR/beat.out" 2> "$WORKDIR/beat.err"
-  echo $? > "$WORKDIR/beat.rc.new"; mv "$WORKDIR/beat.rc.new" "$WORKDIR/beat.rc" ) &
-beat_gate=$!
-BEAT_LINE='^pr-review-push-gate\.sh: [0-9]+[ms0-9 ]* so far\. It is waiting for the lessons review of feat/sync at [0-9a-f]{7} to finish \(lib/pr-review\.sh check\)\. It answers no later than 10m 30s after it started\.$'
-if hang_wait '[ -s "$WORKDIR/beat.rc" ] || grep -q -E "$BEAT_LINE" "$WORKDIR/beat.err" 2>/dev/null'; then ok
-else bad "#4359 neither a line saying the gate is alive nor an answer came from a push waiting on its review"; fi
-if grep -q -E "$BEAT_LINE" "$WORKDIR/beat.err" 2>/dev/null && [ ! -e "$WORKDIR/beat.rc" ] && [ -e "$WORKDIR/review-hold" ]; then ok
-else bad "#4359 a push waiting on its review says how long it has run and what it waits for, while it waits (exit '$(cat "$WORKDIR/beat.rc" 2>/dev/null)', said: $(head -c 600 "$WORKDIR/beat.err" 2>/dev/null))"; fi
+  PR_REVIEW_DEADLINE_SECONDS=$((HANG_S * 2)) FAKE_CLAUDE_HOLD="$WORKDIR/review-hold" \
+    FAKE_CLAUDE_OUT='No issues found.' FAKE_SLEEP_WAITS=1 bash "$PUSH_GATE" < "$WORKDIR/waits.payload" > "$WORKDIR/waits.out" 2> "$WORKDIR/waits.err"
+  echo $? > "$WORKDIR/waits.rc.new"; mv "$WORKDIR/waits.rc.new" "$WORKDIR/waits.rc" ) &
+waits_gate=$!
+if hang_wait '[ -s "$WORKDIR/waits.rc" ] || [ "$(sleeps)" -ge 1 ]'; then ok
+else bad "#4359 a push whose review is still running neither began a wait nor answered"; fi
+if [ "$(sleeps)" -ge 1 ] && [ ! -e "$WORKDIR/waits.rc" ] && [ -e "$WORKDIR/review-hold" ]; then ok
+else bad "#4359 a push whose review is still running is waiting for it, with no answer yet (exit '$(cat "$WORKDIR/waits.rc" 2>/dev/null)', said: $(head -c 600 "$WORKDIR/waits.err" 2>/dev/null))"; fi
 rm -f "$WORKDIR/review-hold"
-wait "$beat_gate" 2>/dev/null
-check_eq "#4359 and goes through once the review finishes clean, with no second push" "0" "$(cat "$WORKDIR/beat.rc" 2>/dev/null)"
-check "#4359 saying the review found nothing" "0 findings" "$(cat "$WORKDIR/beat.out" "$WORKDIR/beat.err" 2>/dev/null)"
-check_eq "#4359 after one review" "1" "$(calls)"
+wait "$waits_gate" 2>/dev/null
+check_eq "#4359 and goes through once the review finishes clean, with no second push" "0" "$(cat "$WORKDIR/waits.rc" 2>/dev/null)"
+check "#4359 saying the review found nothing" "0 findings" "$(cat "$WORKDIR/waits.out" "$WORKDIR/waits.err" 2>/dev/null)"check_eq "#4359 after one review" "1" "$(calls)"
 
 # 4c. a review that cannot run: refused, in its own words, never as findings and never allowed (L42).
 reset_state
@@ -521,7 +518,8 @@ else bad "#4715 the step the stopped run was waiting on is ended with it (pid '$
 rm -f "$WORKDIR/sleep-hold"
 check_eq "#4715 a push gate whose step does not come back answers by itself, and refuses" "2" "$rc"
 check_eq "#4715 while the step was still held, not once it had given up at the hang ceiling" "no" "$gave_up"
-check "#4715 in its own words" "Refusing to push: pr-review-push-gate.sh stopped itself" "$out"
+check "#4715 in its own words, as time that ran out" "Out of time, and not a finding: pr-review-push-gate.sh stopped itself" "$out"
+check_not "#4359 and not in the words of a run whose answer was lost" "Refusing to push: pr-review-push-gate.sh" "$out"
 check "#4715 naming what it was doing" "while it was waiting for the lessons review of" "$out"
 [[ "$out" =~ stopped\ itself\ [0-9]+s\ after\ it\ started ]] && ok || bad "#4715 and how long it had waited: ${out:0:600}"
 check "#4715 and the limit it stays inside" "the 650s Claude Code gives it" "$out"

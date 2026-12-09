@@ -347,8 +347,8 @@ fx_run "$T/out9b" HOOK_TESTS_SLOT=maybe; rc9b=$?
   || check "#2012 HOOK_TESTS_SLOT other than 0 or 1 is refused" "exit=$rc9b out=$(cat "$T/out9b")"
 
 # ---- 10. the scanners gate starts its suites itself, never through the runner --------------------
-# So a push is never held behind somebody's full run in the slot, and its time budget (150 seconds,
-# set in scanners-before-push.sh, not measured) is spent
+# So a push is never held behind somebody's full run in the slot, and its time budget
+# (_sc_budget_default in scanners-before-push.sh, a setting, not measured) is spent
 # only on its own scanners (and on the suite lock, which it already waits for and names).
 _sc_run_line="$(grep -E '^_SC_RUN=' "$DIR/scanners-before-push.sh")"
 if [ -z "$_sc_run_line" ]; then

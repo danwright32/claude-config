@@ -29,13 +29,11 @@
 # waited and how long the review has run against its own deadline, and the review goes on in the
 # background for the next attempt. Never an unbounded wait.
 #
-# WHY TEN MINUTES (claude-config#4359). At 100 seconds a push that arrived before its own review
-# had finished was refused with nothing found and sent again through every gate: 39 such refusals
-# in one Mac's session records for the 7 days to 2026-12-03. Ten minutes is the ceiling Dan chose
-# on 2026-12-09, and it is the review's own deadline (PR_REVIEW_DEADLINE_SECONDS, 600), so a
-# review is nearly always finished or stopped by the time the wait ends. While the gate runs it
-# writes a line to its standard error every GB_BEAT_EVERY seconds saying how long it has run and
-# what it is waiting for (lib/gate-budget.sh).
+# WHY TEN MINUTES (claude-config#4359). A push refused only because its own review had not
+# finished is sent again through every gate, with nothing found either time, so the wait is as
+# long as a review is given to run: ten minutes, the review's own deadline
+# (PR_REVIEW_DEADLINE_SECONDS, 600). A review is then nearly always finished or stopped by the
+# time the wait ends.
 #
 # ITS OWN TIME (claude-config#4715). The wait above is counted from when it begins, and Claude
 # Code's limit from before this hook's shell exists, so what comes before the wait can carry the
@@ -72,10 +70,9 @@
 #
 # Seams for the suite (L524): PR_REVIEW_PUSH_SLEEP (a command, default sleep),
 # PR_REVIEW_PUSH_CLOCK (a command printing epoch seconds, default date +%s),
-# PR_REVIEW_PUSH_POLL_SECONDS (3), PR_REVIEW_PUSH_WAIT_SECONDS (600). And three read only under the
+# PR_REVIEW_PUSH_POLL_SECONDS (3), PR_REVIEW_PUSH_WAIT_SECONDS (600). And two read only under the
 # hooks' test marker (lib/gate-budget.sh): PR_REVIEW_PUSH_BUDGET_SECONDS, a shorter time for
-# waits, PR_REVIEW_PUSH_STOP_WHEN, a file whose presence brings the stop, and
-# PR_REVIEW_PUSH_BEAT_SECONDS, the interval of the line that says the gate is alive.
+# waits, and PR_REVIEW_PUSH_STOP_WHEN, a file whose presence brings the stop.
 
 set -uo pipefail
 # Its own folder cut from its path in bash, never by dirname (claude-config#2081, #2130).
@@ -143,8 +140,6 @@ GB_NAME=pr-review-push-gate.sh
 GB_LIMIT=650
 GB_STOP=630
 GB_BUDGET=620
-# How often the gate says, on its standard error, that it is still going (lib/gate-budget.sh).
-GB_BEAT_EVERY=30
 # The override, said to Dan as a systemMessage and to the session as context: a PreToolUse hook's
 # plain stdout on exit 0 goes to the debug log (hooks documentation), so the line printed plain
 # reached neither (#1906).
@@ -156,7 +151,7 @@ said_skipped() {
   hook_allow_notice "pr-review-push-gate: SKIP_PR_REVIEW=1 was set, so this push was NOT held for the lessons review. Tell Dan why it was skipped; never skip it silently." PreToolUse
 }
 if ! . "$HOOK_DIR/lib/gate-budget.sh" 2>/dev/null \
-  || ! declare -F gb_supervise gb_test_settings gb_left gb_phase gb_run_printed gb_refused gb_beat_start gb_beat_stop >/dev/null; then
+  || ! declare -F gb_supervise gb_test_settings gb_left gb_phase gb_run_printed gb_refused >/dev/null; then
   # The command is read by here, so the override is taken as it is with the library there: an
   # assignment in front of the push. Its words anywhere else in the command pass nothing.
   raw="$(ps_parse_payload "$payload" raw)" || raw=""
@@ -169,9 +164,21 @@ if ! . "$HOOK_DIR/lib/gate-budget.sh" 2>/dev/null \
 fi
 gb_test_settings PR_REVIEW_PUSH
 out_of_time() {
-  # A run stopped while it was writing an answer of its own is not left unheard.
+  local unread="So the lessons review of the branch was not read, and the push has not gone out."
+  local why="the step named did not finish in time, because this Mac is busy or because the step hung."
+  local next="A review already started goes on in the background, so push again in a while. $OVERRIDE_HOW"
+  # A run stopped for time opens in the words the wait's own ceiling uses (claude-config#4359). One
+  # that ended just as the stop came may have refused for a reason of its own, so it is not
+  # called time.
+  if [ -n "$GB_NO_CODE" ]; then
+    printf '%s\n' "Refusing to push: $GB_SAID $unread Nothing here is a finding about the branch: $why $next" >&2
+  else
+    printf '%s\n' "Out of time, and not a finding: $GB_SAID $unread Nothing was read, so nothing was found: $why $next" >&2
+  fi
+  # A run stopped while it was writing an answer of its own is not left unheard. It comes after
+  # the gate's words, so the refusal opens with them.
   gb_run_printed
-  refuse "Refusing to push: $GB_SAID So the lessons review of the branch was not read, and the push has not gone out. Nothing here is a finding about the branch: the step named did not finish in time, because this Mac is busy or because the step hung. A review already started goes on in the background, so push again in a while. $OVERRIDE_HOW"
+  exit 2
 }
 
 # The rest of the gate, to the end of the file. Its lines stand at the margin, as a gate's do.

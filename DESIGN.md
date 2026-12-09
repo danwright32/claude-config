@@ -5105,26 +5105,44 @@ finish clean. Anything found is refused as before.
   `scanners-before-push.sh`: the budget 600 (was 140), the hard stop 620, the registered limit 640
   (was 180). The stop stays 20 seconds inside the limit in both, for the time before the gate's
   own clock starts, and each gate's suite holds its numbers against `settings.hooks.json`.
-- **Out of time has words of its own.** At the ceiling each gate's refusal opens by saying it is
-  out of time and not a finding, so nobody goes looking for something to fix where nothing was read.
-- **The gate says it is alive.** `lib/gate-budget.sh` starts one process beside the timer that
-  writes a line to the gate's standard error every 30 seconds: the time gone, what the run is doing
-  and the latest the gate answers. It ends by itself within a second of the gate going. Whether
-  Claude Code's terminal shows a running hook's standard error as it is written was not measured,
-  so each registration's status message names the ten minutes as well. On a refusal those lines
-  come before the gate's own words.
+- **Out of time has words of its own.** Every refusal of these two gates for time opens by saying
+  it is out of time and not a finding, so nobody goes looking for something to fix where nothing
+  was read: the wait's ceiling, each gate's hard stop, and the scanners gate's wait for this Mac's
+  turn at the scan. A stop that came just as the run ended, with the run's answer lost, keeps its
+  own words, because that run may have refused for a reason of its own. The review before pull
+  request gate shares the library and keeps its words too: it is no push wait.
+- **Nothing is written while a gate waits (measured 2026-12-09).** The first build wrote a line to
+  the gate's standard error every 30 seconds with the time gone, and it was taken out. One headless
+  run of Claude Code 2.1.340, whose only hook was a throwaway PreToolUse hook that wrote a line,
+  waited 15 seconds, wrote a second and exited 2, called that hook twice. Both times Claude Code
+  read the first line as it was written and passed it to a client asking for hook events (0.97 and
+  0.98 seconds after it was written, 14 seconds before the hook ended), and both times the refusal
+  handed to the session was every line the hook had written, in order. So a ten minute wait would
+  have put about 20 lines about time in front of "Out of time, and not a finding", or in front of a
+  finding. What the terminal draws for a person while a hook runs was not measured: a headless run
+  has no screen. What a person sees while a gate waits is therefore the registration's status
+  message, which names the ten minutes. No count of the time gone is shown: the one route a hook
+  has for it, its standard error, is the route that ends up in front of the refusal.
+- **A gate killed outright does not leave its run going.** Each gate's stop timer slept to the stop
+  before it looked for its gate, so a gate killed with a signal it cannot act on left its run to
+  poll on to the end of its waits, in the scanners gate holding this Mac's turn at the scan for up
+  to 600 seconds. Now the timer looks for its gate four times a second, and once the gate has gone
+  it ends the run the way the stop does and ends itself. In the review gate that is the run's
+  shell killed and a hangup to its group, so a review started under nohup goes on; in the scanners
+  gate it is the run's group killed, and a scanner in a session of its own goes on. One gap is
+  left: scanners such a gate had started without a key are stopped by the gate at its stop, and
+  are not stopped by the timer.
 - **What the longer wait costs.** A foreground push blocks for longer. A scanner that fails beside
   one still running is said when the slow one finishes or the budget ends, which was 140 seconds at
   most and is now ten minutes at most. Ending the wait early on a failure was left out: which exit
-  codes are failures is decided in the read back, after lock refusals are retried. And each gate's
-  stop timer sleeps to the stop before it looks for its gate, so a gate killed outright at Claude
-  Code's limit leaves that timer asleep, holding no pipe, for up to 630 and 620 seconds where it
-  was 130 and 160. The timers were left as they are.
-- **Not verified by the builder.** `test-gate-budget.sh` was seen to fail 6 rows before the change
-  and pass all 61 after, on 2026-12-09 at a load average near 160. The new rows of
-  `test-pr-review-push.sh` and `test-scanners-before-push.sh` were not run: two hooks refused a
-  builder subagent running either suite, one reading the first suite's fixture Swift files as a
-  screen change and one reading the second suite's fixture pushes as pushes it could not place.
+  codes are failures is decided in the read back, after lock refusals are retried.
+- **Not verified by the builder.** `test-gate-budget.sh` was seen to fail before each change to
+  the library and pass after it, on 2026-12-09: 3 rows failed for the timer that looks for its gate
+  (48 passed), and all 51 pass now. The rows this change added to `test-pr-review-push.sh` and
+  `test-scanners-before-push.sh`, the scanners gate's own row for a gate killed outright included,
+  were not run by the builder: two hooks refused a builder subagent running either suite, one
+  reading the first suite's fixture Swift files as a screen change and one reading the second
+  suite's fixture pushes as pushes it could not place. CI runs both.
 
 ## The two review gates end their own run before Claude Code's limit does (#4715)
 
@@ -5197,7 +5215,7 @@ wait of 100 inside it), so the same load takes it past its limit the same way.
   or never stopped, kept every gate row green. `test-gate-budget.sh` drives the library with a
   stand in for a gate: once with the shell's clock (`SECONDS`) set past the stop before the run
   starts, where the stop is due at once, and once across two real seconds, the only case that
-  waits on time and the only one that runs the timer's sleep. Both fail on a copy whose stop is
+  waits on time and the only one that runs the timer's wait to its moment. Both fail on a copy whose stop is
   far off, and the first on a copy that counts from the run's start (`GATE_BUDGET_UNDER_TEST`
   names the copy).
 
