@@ -604,7 +604,7 @@ lists the security default in it. Set `SYNC_MANAGED_SETTINGS` to check another p
 
 ## Automatic sync
 
-`install-autosync` sets up six launchd agents (and retires older ones), and installs
+`install-autosync` sets up nine launchd agents (and retires older ones), and installs
 the `claudesync` shell alias:
 
 - **`com.claudesync.watch`** — an fswatch process that runs a two-way `sync` on
@@ -636,6 +636,78 @@ the `claudesync` shell alias:
   a `failed` file beside it only when a read failed, and a `last-run` record that `stuck` reads for a
   failed or missed run. The morning sleep report reads those files and asks GitHub nothing. One run
   over 16 repositories took 67 s on 2026-12-07, with the Mac's load average near 70.
+- **`com.claudesync.old-prs`**, at 9:00 each day, runs `claude-sync old-prs`: the count of open pull
+  requests left by sessions that ended (claude-config#4691), described under "Pull requests a
+  session left open" below.
+
+### Pull requests a session left open (#4691)
+
+A pull request is looked after only while the session that opened it is alive. On 2026-12-08 this
+repository had 53 of Dan's open pull requests more than 2 days old, Overture 5 and Intonation 1,
+because nothing looked at one once its session ended. Three parts close that, one reader under all
+of them: `skills/next-issue/old-pull-requests.py`.
+
+- **Before a session ends.** The Stop hook `hooks/session-open-prs.sh` (its reading in
+  `hooks/lib/session-open-prs.py`) reads from the transcript the pull requests the session itself
+  opened: a `gh pr create` call of its own whose result is that pull request's link. A pr-link
+  record is no such proof, since one is written when a session only views a pull request. The call
+  is found after any variables set for it, `GH_TOKEN=$(gh auth token -u name) gh pr create`
+  included, and after `env` or `rtk`. It asks the sorter which are still open and Dan's, and blocks
+  the stop once per pull request with the sorter's answer. One with no conflict and no failed check
+  is merged through `check <n> --own --repo <owner>/<name> && merge-when-ready.sh <n> --repo
+  <owner>/<name>`: the watcher waits for its checks to be green, and both commands name the
+  repository, so the pull request checked is the one merged whatever folder the session is in. One
+  that is not ready (a draft, a conflict, a check that did not pass) is said with what keeps it,
+  for the session to put right or ask Dan about. One whose issues are all closed is put to Dan.
+  Nothing is closed without his answer. One already put to Dan with
+  `mcp__scope-modes__leave_pr_open` is not told. A turn end
+  with nothing left to tell reads the turn's own lines and asks GitHub nothing (0.07 s, three
+  readings, on a 138 MB transcript, measured 2026-12-08). Otherwise each gh call is held to 5 seconds and the whole
+  reading to 12, and a pull request that could not be read is said in one line at every turn end
+  until it can.
+- **Picked up later.** `/next-issue` runs `old-pull-requests.py list` before it ranks issues. Each
+  pull request of Dan's older than 2 days is sorted into **merge** (it is not a draft, has no
+  conflict with its base, and every check on it is green), **ask** (anything short of that: a
+  draft, a conflict, a check that did not pass or has not finished, no check reported at all, a
+  review asked for or missing, a description that holds it for Dan's sign off, or something that
+  could not be read) or **ask about closing** (every issue it closes is closed). What a pull
+  request changes is not judged: Dan's rule, 2026-12-08, is "if it's ready to merge and all checks
+  are green, it can merge". The issues are those named by a closing keyword or by its
+  branch, as the one shared reader of a branch reads them, each confirmed an issue, since GitHub answers a pull request's number as
+  readily. Nothing in the helper closes or merges. `check <n> && merge-when-ready.sh <n>` merges
+  only a merge bucket one, and the watcher's own merge gates judge that merge as they do any other.
+  `check` reads the folder's repository, or the one `--repo` names; `list` and `offer` refuse a
+  `--repo` rather than answer for the folder under another name. Every other row is a question to
+  Dan, one pull request in each picker after the issue question, chosen by `old-pull-requests.py
+  offer` as the one offered longest ago, so the issues always have their question and no pull
+  request holds the slot. A pull request is closed only on his pick of `Close it unmerged`.
+  Measured on this repository on 2026-12-08: 51 old, 7 in merge, 44 in ask (26 for a description
+  that waits on his sign off, 9 for a check that did not pass, 8 for a conflict, 1 draft), 0 to
+  ask about closing.
+- **The list is kept.** Sorting reads each pull request's issues, and reads once more any pull
+  request GitHub had not yet said conflicts or not (13 of 52 in one listing, none after the second
+  reading): 59 seconds for those 51 in one reading on 2026-12-08. Under the rule before, which also read each
+  one's changes, it was 42 seconds in one reading and 91 in another. So each repository's sorted
+  list is kept in `state/old-prs/lists/`, written by the daily count and by any `list` that finds
+  none younger
+  than 36 hours, and said again with its age (0.3 to 0.5 s, three readings). A kept row can be out
+  of date, so `check` and `offer` read the pull request from GitHub again before anything is
+  merged or asked, and drop a row that no longer holds.
+- **Counted every day.** `claude-sync old-prs` reads this Mac's own project list (its block of the
+  Projects section, or its `projects.local.txt` where the block keeps them there, so the work
+  MacBook counts its work repositories and nothing about them reaches this public repository), takes
+  each project's GitHub repository from its origin, and runs `old-pull-requests.py count`, which
+  reads a repository the active account cannot see with each other signed in account's token. It
+  writes `state/old-prs/list.tsv`, a `failed` file only when something could not be read, a
+  `last-run` record, and `alert.txt`, in the Slack alert standard, only when a pull request is old
+  or a repository could not be read. A clean day says nothing. Otherwise a desktop notification
+  shows the alert's first line when it changes, and `stuck` says each repository with any in every
+  session on this Mac until none is left. A run missed for two days, or never run since install, is
+  said by `stuck` as `old-prs-overdue`.
+
+Not done here: the alert is not posted to Slack. This repository has no Slack route of its own and
+the drafts only gate refuses code that posts, so the alert reaches Dan the way every other
+claude-sync job's does.
 
 ### The process counter (#4036)
 
@@ -731,11 +803,37 @@ can rely on, and `tests/test-memory-backup.sh` holds it to that.
   PUBLIC, PUBLISHABLE or ANON as a word of its own (not `CANONICAL`) pass.
   Measured on the work MacBook's notes on 2026-12-08, it holds one value, a real password, and
   passes every placeholder, reference, line of code and made up test value there; a passphrase of
-  plain lowercase words would pass too.
+  plain lowercase words would pass too. An all capitals placeholder joined by hyphens or
+  underscores (`KEY-IN-1PASSWORD`: two or more parts of letters, each with at most one digit before
+  them) is plain words and passes; a part of digits, or with a digit inside it, is a key's, and so
+  is a run whose parts all have one length of 4 or more, the shape of a license key (#4698).
+- **Every copy of a held key** (#4698): once a value is held, every other place it is written is
+  held with it, in any note read in the same run, on its own or inside a longer run of characters
+  (a command, a link), labeled `copy of` and the original's label. A value under 6 characters is
+  not searched for, since it would match inside ordinary words, and a value of digits alone is a
+  copy only as a whole number, never inside a longer one. A pass reads only the notes that
+  changed, so a copy in a note already backed up is found by the sweep, which reads every note.
+- **A removed key is remembered** (#4698): `--strip` writes a salted SHA-256 digest of each value
+  of 6 or more characters it removes to `~/.claude/state/memory-backup/removed`, one per line,
+  before it changes the first note. The salt is 16 random bytes in `removed.salt` beside it. Both
+  files are readable by this user alone and neither ever holds a value. Every pass, sweep and
+  rebuild then holds a note one of those values is written in again, labeled
+  `copy of a removed key`, whatever is written beside it, until both files are deleted, which is
+  how to forget them. A fingerprint file that cannot be read, holds a line that is not a digest,
+  or has lost its salt fails the pass rather than reading as empty. The limits: a note is cut at
+  white space, quotes, brackets, commas, semicolons and equals signs, and each piece of 6 or more
+  characters is checked as it stands and without the punctuation at its ends, so a removed value
+  written inside a longer piece (after `user:` in a link, or joined to more text by `&` or `/`) is
+  not seen, and neither is one that itself holds a character the note is cut at. A removed value
+  is remembered without the punctuation at its own ends only when what is left would itself be
+  held as a value, so after `password!` is removed the word `password` stays free to use, and
+  `password!.` with a full stop after it is not seen. Each Mac remembers only what its own strip
+  removed.
 - **Taking keys out:** `./claude-sync memory-secrets-sweep` lists every key in the notes on disk by
   note, line and label, never the value: the key check's own and what gitleaks flags, which it
-  reads from a scratch copy of the memory folders alone. With `--strip` it replaces each with
-  `<secret removed YYYY-MM-DD>`, adds it to `~/.claude/state/memory-backup/rotate` before it
+  reads from a scratch copy of the memory folders alone. With `--strip` it replaces each, and every
+  copy of it, with `<secret removed YYYY-MM-DD>`, adds it to
+  `~/.claude/state/memory-backup/rotate` before it
   changes the first note, and `stuck` asks for each one to be rotated until that file is deleted.
   A key gitleaks found but could not place on one line (spread over lines, or decoded) is listed
   for a hand edit and the strip exits 1. `./claude-sync memory-backup-rebuild`
@@ -848,9 +946,12 @@ No conversation text. `hooks/limit-messages.py` writes it from the StopFailure a
 hooks, and its header holds where a limit message can be seen and why.
 
 A normal run prints nothing, awake or asleep, and records the same either way. A run that fails (a
-payload that is not a JSON object, a record it cannot write, anything else) keeps the failure in
-`failures.jsonl` beside the record, which `days` reports. While Dan is awake it also prints one
-plain line saying what failed and exits 1. While the Mac is asleep it prints nothing and leaves the
+payload that is not a JSON object, a transcript it cannot read, a record it cannot write, anything
+else) keeps the failure in `failures.jsonl` beside the record, which `days` reports. While Dan is
+awake it also prints one plain line saying what failed and exits 1. The line names the step that
+failed: a transcript that cannot be read is named as that transcript, never as the record folder,
+and the transcript is read first, so when both fail the transcript is the one named. A transcript
+not there at all when the hook looks is not a failure: the hook's own wording is recorded instead. While the Mac is asleep it prints nothing and leaves the
 failure as a finding in the morning report instead (Dan's choice, 2026-11-24). Whether the Mac is
 asleep is `lib/sleep.sh`'s `sleep_active`, and one that cannot be asked counts as awake.
 
@@ -1336,6 +1437,68 @@ It still waits, and counts the skip, when:
 The stuck notice gives whichever of those reasons the last attempt found, rather than one sentence
 for all of them. `claude-sync sync` typed by hand is not gated and still settles any of them now.
 
+### Every send goes through a sync pull request (#4675)
+
+main's ruleset requires the `suite` check, and only an administrator may push past it. The work
+MacBook's GitHub account has write and not admin, so from 2026-12-05 every direct push of its sync
+commits was refused (`GH013: Repository rule violations found for refs/heads/main`), and its
+commits waited in its clone while `stuck` blamed a shared repo that moved, then said nothing.
+
+Now both Macs send the same way, so the one path is the one used every day:
+
+- A send pushes this clone's commits to its own branch, `sync/<host name>-<8 hex>`, named once and
+  kept in the clone's git config (`git config --get claude-sync.prBranch` prints it), so two clones
+  on one Mac never push over each other. It opens one pull request for it against main. main itself is never pushed to. The send says `Sent through sync pull request
+  #N`.
+- A send while that pull request is open adds to the same branch and the same pull request. One
+  that has nothing new for it pushes nothing, so the tests already running are not started again,
+  even when this Mac has just taken in a newer main: the branch is judged by whether merging it into
+  main gives this Mac's tree. It then says `This Mac's commits wait in sync pull request #N`. The
+  exception is a pull request whose tests failed or that conflicts with main: once this clone has
+  taken main in, the same content on the new main is pushed, so it is tested again.
+- Every mutating run (a sync, a send, a push, the change watcher's tick) asks GitHub what became of
+  it, at most once a minute (`SYNC_PR_ASK_EVERY=60`, in seconds, a setting). Passed means the check
+  main's ruleset requires, `suite`, read by name (`SYNC_PR_REQUIRED_CHECK`), never any check that
+  happened to finish first. Once it has passed the run merges it with a merge commit, at the head that passed (`--match-head-commit`), and deletes the
+  branch if GitHub's own setting has not. A merge commit keeps every sync commit under its own id and
+  message, so the commits in this clone are on main afterwards; a squash or a rebase would not leave
+  them so.
+- Auto merge is off on the repository, so nothing else merges it. While one is open the change
+  watcher's timer ticks on every wake (`SYNC_WATCH_POLL`, ten minutes), so it lands within ten
+  minutes of its tests passing on a Mac that is awake, with no edit needed.
+- A pull request whose tests failed or were canceled, whose merge was refused, or that conflicts with
+  main (GitHub runs no checks on one it cannot merge), is said on the run that found it and notified
+  once, and `stuck` reports it as `sync-pr-failed` with the reason and what to run. One still open two
+  hours after it was opened (`SYNC_SEND_STUCK_AFTER`) is reported as `sync-pr-waiting`. The two hours
+  count from when the pull request OPENED, not from its latest commit: every send to it cancels the
+  run in flight, so on a busy morning it can wait for a quiet spell, and that wait is reported. Both reach the session notice on the Mac
+  that sent it at once, and the session hears again when it clears. Nothing is lost while it waits:
+  the commits stay in the clone and on the branch, and a fix sent from this Mac goes into the same
+  pull request.
+- A pull request closed without merging is said and notified, and its commits go out in a new one. A run that pushed the branch and died before opening the pull request leaves the branch
+  carrying the commits, and the next run opens the pull request without pushing again.
+- Every gh failure on the way (the pull request could not be listed, opened, read or merged) is said
+  with gh's own words. Every call to GitHub on this route runs under the sync lock, so each is
+  stopped once it has not answered within `SYNC_PR_TIMEOUT=60` (in seconds, a setting); that is said
+  as GitHub not answering and recorded as unreadable, never read as an answer (a list that did not
+  answer is never read as no pull request open, and a merge that did not answer never as merged). One that leaves commits unsent is recorded in `.send-push-refused`, and `stuck`
+  says so with its cause until a send gets through, at once as `send-blocked`, since waiting does
+  not open a pull request. A record of the pull request that cannot be written is said too.
+
+A remote that is not GitHub has no pull requests and is pushed to as before. `claude-sync
+send-route` prints which route this clone takes; `SYNC_SEND_ROUTE=direct` (or `pr`) overrides what
+origin implies.
+
+A push GitHub's rules refuse is named as that wherever it is met: by the run, in the skipped send
+line, and by `stuck` as `send-blocked`, which reaches the session at once because waiting never
+clears it. It is said with the rule GitHub gave, and it is reported from the clone's own state, so it
+keeps being said while the commits are unsent, whatever a later run printed.
+
+The merge is never asked for from inside a Claude Code session (`CLAUDECODE` set), where gh is the
+session's guard and its merge gates may refuse a merge that is fine. Such a run says the pull request
+passed and leaves the merge to the change watcher, which runs from launchd with no guard on its PATH,
+so its merges are refused only by GitHub, whose ruleset requires the `suite` check.
+
 ### A head still being tested does not hold back a commit that passed
 
 Until #2230 the watcher asked only about the newest shared commit, so while that one was still
@@ -1372,7 +1535,9 @@ connection cannot hold up the watcher's later sends. What it does with the answe
 - a catch up refused less than `SYNC_RECONCILE_RETRY` seconds ago (300): nothing, since the send
   holds it off for that long and would only count another skipped send;
 - a claude-sync on disk that is not the copy the watcher runs: the tick, which restarts onto it as
-  it does on a change (#1569).
+  it does on a change (#1569);
+- a sync pull request from this Mac open (`.sync-pr`): the tick, on every wake, since nothing else
+  merges it once its tests pass (#4675). The record says `sync-pr`.
 
 Each wake rewrites one line in the clone's `.watch-idle` (when, what it found, main's head, the head
 last handed to a tick, and why). A wake that finds nothing logs nothing; one that ticks logs
@@ -1429,7 +1594,11 @@ twice. A change watcher stuck on an older `claude-sync` because the newer one on
 (#1569) is said at once rather than after the threshold, since no wait clears it, and its end is
 said too. So is a send refused by the secret scan, the work names scan or the home path check
 (`send-refused`, #2530, #3465): every later send meets the same content, so it never clears by
-itself, and the session hears again when a send gets through. A record that is there and cannot be read, a stretch whose start cannot be read, and a clone
+itself, and the session hears again when a send gets through. So are a push GitHub's rules refused
+or a sync pull request that could not be opened or read (`send-blocked`) and a sync pull request that failed or has waited past two hours (`sync-pr-failed`,
+`sync-pr-waiting`, #4675), each said once and again when it clears; commits that have not reached
+the shared repo for any other reason are `sending`, read from the clone itself, so they are reported
+however the run that left them ended. A record that is there and cannot be read, a stretch whose start cannot be read, and a clone
 too old to have the command are each said once in their own words, never read as a healthy sync.
 It asks nothing of the network and takes no lock: measured 2026-09-17, about 70ms per prompt with
 one clone to ask, and 16ms on a Mac with no automatic sync installed, where there is nothing that
@@ -1565,6 +1734,22 @@ only when it ranks more than 5 places below the seats (`--band`), so two lessons
 same counts do not trade places every month. The page gives the core's size after the moves against
 the cap `core-set` enforces (`SYNC_CORE_CAP`, 20,000), and the exact command to apply it, with
 `SYNC_CORE_OVER_CAP=1` in it when the result is over, which is Dan's call as before.
+
+**The most cited lessons no check holds** (claude-config#3744). Below the moves, the page lists the
+five lessons PR reviews cite most whose entry carries neither a `CHECK:` nor a `NO CHECK:` line,
+each with its review count (both Macs' review column, over the counts' window), and the output
+carries the same as `UNCOVERED Lnnn` lines and a `NEXT:` line. For each one, the session Dan tells
+asks whether a lint or a test can catch it and brings the answer to him in the lesson picker: a
+`CHECK:` line with an issue in the project that needs the lint, or `NO CHECK:` with the reason. An
+entry changes only through that picker; the re-rank writes nothing into `LESSONS.md`. Whether an
+entry carries a line is claude-sync's own reading (`lesson_check_records` and the
+`lesson_entries_render` it calls), which the re-rank takes from claude-sync's text by each
+function's exact definition line and runs, so a renamed or re-signed function stops the list with
+a message rather than being run on a guess. A malformed line is named as `CHECK LINE MALFORMED` and
+counted neither way. When the list cannot be made (the lessons file unreadable, claude-sync without
+the reading, a Mac whose counts say its review ledger was absent or unreadable) the output says
+`UNCOVERED NOT LISTED` with why, the page says the same, and the moves still stand. `--uncovered N`
+changes the length; the job passes `--lessons payload/LESSONS.md`.
 
 **How the counts travel.** Each Mac counts its own transcripts (`tools/lesson-citations.py`, whose
 header now carries `AT`, the UTC instant counted) and records them with
@@ -3149,13 +3334,46 @@ after the helper asked the same gates. What the guard cannot see is a gh run by 
 the merge API called with curl inside a program, and a session with no guard on its PATH. Those
 are refused only where GitHub refuses them: `tools/main-requires-ci.sh` creates, reads back and
 turns off the ruleset that makes main require the `suite` check, and applying it is Dan's call,
-because with nobody on its bypass list it also refuses the commits `claude-sync` pushes straight
-to main. Once that rule is applied, `ALLOW_RED_MERGE=1` alone no longer merges a red pull request:
+because with nobody on its bypass list it also refused the commits `claude-sync` pushed straight
+to main, until `claude-sync` sent through a sync pull request instead (#4675, "Every send goes
+through a sync pull request"). Once that rule is applied, `ALLOW_RED_MERGE=1` alone no longer merges a red pull request:
 the override is read by `block-red-merge.sh` on this Mac, and GitHub then refuses the merge itself,
 whatever sent it. What merges a red pull request then is a repository administrator going past the
 rule on GitHub. Applied with `--bypass admin`, the rule lets that role past it, for example with
 the bypass box beside the merge button on the pull request's page. That was not measured, because
 the rule has not been applied.
+
+A repository's own merge tool is let through the rule that sends everybody to it
+(claude-config#4610). Where a repository carries a commit pinned merge tool (a `pinned` row of
+`MT_MERGE_TOOLS`), `block-red-merge.sh` refuses any other merge and names the tool. The tool
+merges by calling gh itself, the guard hands the gates that call in the words a typed one has, and
+the rule refused it, so such a repository could not merge at all. The gate now asks
+`mc_tool_caller` in `lib/merge-caller.sh` who made the call. It answers from the processes the
+call came through, read with `ps` by its full path: the call is the tool's own when a process
+above the gate is an interpreter (`MT_INTERPRETERS`) whose first word is a path to the
+repository's own tool file, and that file is the one the commit at HEAD holds. A copy under
+another name or in another folder, the tool edited since the commit, a file of its name the commit
+does not hold, and the tool named behind an option of its interpreter (`bash -c`, `bash -e`) are
+all refused as before, the last three saying which. Nothing the caller says about itself is read,
+neither a word of the command nor a variable, and the command line a process shows is not taken
+at its word: the gate reads the process's first word by itself, the program it is, the folder it
+is in and the files it holds open from the system (`lsof` by its full path, or `/proc`). So a
+first word written to read as the tool's whole command line (bash's `exec -a`), another program
+started under an interpreter's name, words that also read as another file that exists, and a
+shell that does not hold the tool's file open are each refused. Only the rule about the route is
+lifted: the tool's call is still refused for red checks, a branch behind its base, or a commit pin
+that is missing or names another commit, and every other merge gate judges it as it judges a typed
+merge. A typed
+`gh pr merge` in such a repository is refused exactly as before. What the reading cannot see is
+written in the header of `lib/merge-caller.sh`: the folder a process was started in (a relative
+path is read against where the process is now), what an interpreter was told through its
+environment or start files, the other files the tool loads, which `gh` the tool's PATH reaches, a
+process other than a shell that writes over its own command line, a change to the file after
+the process read it, and a copy of another program saved under an interpreter's name (a program
+is an interpreter by its file's name alone). `test-merge-tool-caller.sh` runs
+every merge gate `lib/merge-gates.sh` lists against the call each declared tool makes, in a
+fixture repository carrying that tool, so a gate registered later that refuses it fails the suite,
+and so does a pinned tool added to the declaration with no stand in there.
 
 A merge the call's own words do not name is read too (claude-config#4360). `gh api graphql` takes
 its document from a file (`-F query=@file`, or the whole request with `--input file`) or from
@@ -3263,6 +3481,58 @@ a document sent to GraphQL from a file or standard input, as it does when the li
 `test-merge-target.sh` holds one list of spellings to the reader and to the real gh, which it asks
 with every connection handed to a proxy on a closed local port, so nothing is sent, and prints
 `SUITE-PART-UNMEASURED` where no real gh is on the path or gh does not stop at that port.
+
+A `gh api` call that can write is sent on whatever its address spells (claude-config#4650). The
+shell hands gh the word merge from a text that does not hold it (`m''erge`, `m\erge`, `m$E`), so
+a filter that matches the word drops a merge the reader would refuse. `mfw_api_may_write` in
+`lib/merge-first-words.sh` matches no word of the address. It sends on a text that names `api`
+and a method, a field or a request body in any form gh takes the flag (`-X PUT`, `-XPUT`,
+`-X=PUT`, `--method=PUT`, `-f`, `-F`, `--field`, `--raw-field`, `--input`, a short flag behind
+`-i`), or GraphQL's address in any spelling. The gates' first filter asks it, the reader's own
+filter asks it (`mt__gh_may_write`, through `mt__gh_read_on`), and where the file does not load,
+the fallback in `bin/gh` asks a wider test written by hand: it does not apply the rule that a
+flag's dash counts only where a word can start, so a dash inside a name (`gh api
+repos/acme/widget/contents/a-file.md`) is also refused there. So where `lib/merge-gates.sh` does
+not load, the guard refuses every `gh api` call that can write, and some that only read. A
+`lib/merge-first-words.sh` that lacks the function also stops `lib/merge-gates.sh` loading. The method is not read: `-X GET` is sent on and the reader answers that
+it merges nothing. A flag's dash counts only where a word can start, so a dash inside a name
+(`auto-fix`) sends nothing on, and a command that holds `api` and one of the flags as a word
+(`rm -f src/api/tmp.log`) is sent on and read as no merge. A GraphQL call that names no document
+at all is not passed by the reader, since no document was read for it.
+
+Which spellings GitHub serves was measured on 2026-12-08 with requests that write nothing: a GET
+of the merge endpoint of a merged pull request, which answers 204 where the address is the
+endpoint and 404 where it is not, and GraphQL queries that only read. No merge mutation was sent,
+so that GitHub takes a spelling around a mutation is inferred from the query that used it, and
+the table's header says so. The segment `merge` is served in lower case only and never percent encoded. The owner and the
+repository in any capitals, a percent encoded digit in the number, `repositories/<id>`, a query
+string and a whole address are served. GraphQL's address is served as `graphql` alone, and an
+alias, a fragment, an operation name, JSON escapes in the body (in the mutation's name and in the
+key `query`) and every way gh sends a document (`-f`, `-F`, `-F query=@file`, `--input`,
+standard input) are taken. `lib/merge-spellings.tsv` holds each spelling served, by GitHub, by gh
+(a leading slash, a fragment, placeholders, each form of the method flag) and by the shell
+(quotes, a backslash, `$'...'`, a variable, a substitution), and a filter in front of a merge
+reader passes every row of it. `test-merge-target.sh` asks the gates' first filter and the
+reader's own filter about each row, then runs each with a reader that stops, where a command
+read on is refused as stopped and a dropped one passes. `test-gh-merge-gates.sh` runs each row
+through the guard, which must refuse it in each broken install and put it to the gates in a whole
+one, once with a reader that stops and once with the reader that ships, which has to name each
+row a merge. Both suites also run commands that are no `gh api` call and hold `api` and a flag as
+a word (`rm -f src/api/tmp.log`, `tail -f logs/api.log`) through the reader, and
+`test-merge-routes.sh` runs them through every merge gate: each is sent on and none is refused.
+
+Measured on 2026-12-08, nine samples an arm with the arms turn about and a load average of 12 to
+20: the rule adds nothing to an ordinary command or to a `gh api` read, about 1.0 s across the
+eight merge gates (125 ms a gate) and 117 ms in the guard on gh to a `gh api` write that merges
+nothing, and about 0.58 s across the eight gates to any other command that holds `api` and one
+of the flags. How often real commands are the last kind was not measured. Four kinds of call
+are still not refused at the hook. An address the shell builds from a variable, a substitution
+or `$'...'` when nothing in the text names a merge, and a document from standard input or from
+`$(...)`, start the reader, which answers that they merge nothing. A call whose `api` or flag is
+itself cut by a quote is sent on by no filter. And a line of a script file whose address is cut
+by a quote is not read, whatever else the line holds: the script reading keeps the lines that
+name a merge. The guard on gh, which is handed the words as gh gets them, reads all four where
+the call runs.
 
 A reader that stops is not a command that merges nothing. `lib/merge-selector.py` prints one line
 and exits 0 when it has read a command, whether or not the command merges. When it ends any other
@@ -3390,7 +3660,8 @@ A merge inside a script file is read too (claude-config#3772). `bash land.sh`, `
 `source land.sh` hold none of a merge's words, so every gate dropped them before it loaded the
 reader. Each merge gate now asks one shared filter first (`lib/merge-first-words.sh`): a payload
 that names a merge, a push or graphql, that names `gh api` and an address that may be a merge
-endpoint in another spelling (claude-config#4599), or that may run a script file by the test `check-wrapped-commands.sh` already
+endpoint in another spelling (claude-config#4599), that names `gh api` and a method, a field or a
+request body (claude-config#4650), or that may run a script file by the test `check-wrapped-commands.sh` already
 uses (`lib/script-run-words.sh`), goes on to the reader, and the gate hands the reader the session's
 directory. The reader (`mt__script_route`) opens each shell script the command runs, and the scripts
 those run, and asks of their commands what it asks of a typed command. A script that merges, by gh,
@@ -11915,11 +12186,28 @@ failed, 2 refused, 75 another run holds `remove.lock`. The record is marked from
 exits, so the low space warning never quotes a removed item, and a run killed midway leaves an
 INTENT with no OUTCOME that the next run for that scan reports and settles.
 
+Progress (#3590). A plan of 1,145 items took about 17 minutes on 2026-11-24, longer than a
+foreground call is allowed, so disk-clean starts the removal in the background and follows it with
+`--status <plan file>`. A `--plan` run rewrites one small file, `removals/<scan_id>.status`, as each
+item starts (written to a temporary file and renamed over it, so a reader never sees half of one):
+how many of the plan's items are done, the counts by result, the verified totals so far, the item in
+hand, its pid and when it started. `--status` reads it and answers in one line starting with its
+state: `running` (exit 10), `stalled` (exit 11: alive, but no new item for five minutes), `stopped`
+(exit 12: killed, crashed, or stopped by a signal, which the run itself records as failed on the way
+out), `finished` (exit 0, with the run's own exit) or `none` (exit 13). A run is alive only while its
+pid is running and is the one `remove.lock` names, so a status left behind by a killed run never
+reads as working. The next run for that scan says, from the log, what the stopped one removed, what
+it had in hand and how many it never reached. Measured on the personal MacBook on 2026-11-26 (three
+samples, load average 50 to 130): an item costs 0.45 to 1.3 seconds, nearly all of it two checks of
+whether something holds it open, the gh cache judge's listing of every open file and the open check
+after it; the INTENT line, the removal and the check that it went are a few milliseconds together.
+
 The scan record layout is owned by `hooks/lib/disk-clean-record.sh`, and the rules for what a test
 root is by `hooks/lib/disk-clean-predicates.sh`, which the test harness sources too. Its suite,
 `hooks/test-disk-remove.sh`, runs it only through the harness's `dc_run`, with `/usr/bin/trash`,
 the judge and the sweep behind the seams `DISK_CLEAN_TRASH`, `DISK_CLEAN_JUDGE` and
-`DISK_CLEAN_DERIVED_DATA_SWEEP`, which `disk-remove.sh` honours only in test mode.
+`DISK_CLEAN_DERIVED_DATA_SWEEP`, and the clock `--status` judges a stall by behind `DISK_CLEAN_NOW`,
+which `disk-remove.sh` honours only in test mode.
 
 ## Branches and agent worktrees that already shipped
 
@@ -17069,6 +17357,70 @@ on it, so a new exemption is a change to that suite for Dan to sign off. The who
 rule, with what a hook that never yields does to its mod and to the mods beside it, is standing
 rule 7 in `docs/mods-design.md`.
 
+## The team's copy of the bigger-is-better skill (#4692)
+
+A trimmed copy of `skills/bigger-is-better/SKILL.md` is shared with teammates as the
+`bigger-is-better` plugin of the shared plugin repository, a private repository of the team's
+plugins. It holds the skill's thinking (classify the job, when the picker cannot come first, find
+the ceiling, write the two versions, a better idea found mid-build) and none of the guard, which
+stays on Dan's Macs. Dan picked the version that publishes itself (claude-config#4692).
+
+- **One source.** The skill marks the parts it shares between `<!-- shared:begin -->` and
+  `<!-- shared:end -->` lines. Those parts call Dan "the user" (a line under the first one says the
+  user is Dan), and every guard step sits under a `### With the guard` heading outside them. A
+  `<!-- shared:insert NAME -->` line puts `tools/shared-skill/bigger-is-better/NAME` in the copy at
+  that point: the plain picker section and its worked example, which only the copy carries, live
+  there rather than in the skill, so Dan's sessions never read an instruction to write the picker
+  themselves.
+- **The build refuses** a copy that names a tool, step or offer field of the guard, a part of Dan's
+  own setup (`feature-discovery`, `/plan-lite`, `/plan-council`, a milestone), an issue number, a
+  project from the personal MacBook's list in `CLAUDE.md`, or Dan (or he, him, his) anywhere but the
+  quote under the title. `python3 tools/shared-skill/publish.py build --from-tree --out <folder>`
+  writes the copy from this checkout to look at.
+- **The version** is `1.N.0`, N the number of commits on main's first parent line that touched the
+  skill, `tools/shared-skill/bigger-is-better/` or the publisher, so both Macs compute the same
+  number for the same text. Teammates are offered a change only when the version goes up.
+- **Where it publishes.** This repository is public and the shared one is not, so nothing here names
+  it. The Mac that publishes keeps its owner/name as the one line of a `target` file beside the
+  record below, which the sync never carries. A Mac without that file
+  records a skip, says so once, and asks GitHub nothing.
+- **Publishing.** claude-sync runs `tools/shared-skill/publish.py publish` after every receive, outside
+  the lock, on the sync clone only (`~/claude-config-sync` with the user's own `~/.claude`, never
+  under a test suite run). It builds from `origin/main`, and when the inputs or the target changed
+  since its last run it asks GitHub whether this Mac's account can push, fetches its own working
+  copy of the shared repository (`~/.claude/state/shared-skill/shared-repo`), writes the skill and
+  the version into `plugin.json` and `marketplace.json`, runs `claude plugin validate` on the
+  marketplace and on the plugin, and commits and pushes. The commit carries the user's own git
+  identity, `user.name` and `user.email` as the config repository resolves them; with either unset
+  the run fails and its reason says which to set. It pushes nothing that validate refuses, nothing
+  over a newer published version, no other text under the version already published, and nothing
+  while its own file differs from main's copy. A push that lost a race is tried once more from a
+  fresh fetch. One publish runs at a time: two receives can start it together, so it holds a lock
+  on `publish.lock` beside the record. A run that finds the lock held waits its turn, then reads
+  main and the record afresh, so a newer main the holder never saw is still published. Past the
+  publisher's `LOCK_SECONDS` (`SHARED_SKILL_LOCK_SECONDS` overrides it) it gives up and records a failed run, "another publish held
+  the lock for N seconds", which the session start line shows and the next receive retries.
+- **A Mac with the file but no access** records a skip naming the account and says so once per
+  text in the sync's output. The question is `gh api repos/<owner/name> -q .permissions.push`. For
+  an account that is not a collaborator GitHub never answers `false`: the repository is private, so
+  it answers HTTP 404 ("Not Found") and gh exits 1. The publisher reads that 404 as the skip; any
+  other failure of the call is a failed run.
+- **The record** is `~/.claude/state/shared-skill/status`, `key<TAB>value` lines: the outcome (ok,
+  skipped, failed), the reason, the target, the inputs and their blob ids on main, the version and
+  when it last ran. A failed run is tried again on the next receive.
+- **The session start line.** `hooks/shared-skill-behind-notice.sh` reads that record and says when
+  a publish failed, with the reason and since when, or when the inputs changed on main more than an
+  hour ago (one sync cycle, with room) and no publish has run on them since. It is silent on a Mac
+  that skips, since only the publishing Mac can tell whether the copy is behind. A publishing Mac
+  that stops syncing altogether is therefore said nowhere by this line; `claude-sync status`
+  reports a sync that has stopped.
+- **Tests.** `tests/test-shared-skill-publish.sh` (every push goes to a throwaway bare repository
+  under invented names; the publisher refuses under a suite run unless a test remote is set) and
+  `tests/test-bigger-is-better-skill-kept.sh`, which holds that Dan's skill keeps every instruction
+  it had before the split: each unit of the frozen copy in `tests/fixtures/` stands word for word or
+  is listed, with the text that now carries it, in `tests/fixtures/bigger-is-better-skill-reworded.txt`.
+  Rewording a shared part therefore means adding its entry there.
+
 ## Sleep mode
 
 Sleep mode lets the Claude Code sessions you leave open keep working toward the goal you set each
@@ -17759,6 +18111,54 @@ before the count, which makes the count a floor. The secret scan removes it when
 is skipped, and the work names scan and the home path check after it write only on a refusal, so it
 stands exactly while sends are refused. A record from before the count is reported without one; one that cannot be read, or whose
 time will not parse, is reported as `send-refused-unreadable`, never as nothing refused
+
+</td></tr>
+<tr><td>
+
+`.sync-pr`
+
+</td><td>
+
+a send that put this Mac's commits on its sync branch and found or opened the pull request for them
+(#4675), and every later run that asks GitHub what became of it
+
+</td><td>
+
+every mutating run, which merges the pull request once its tests pass and removes the record when it
+has merged or been closed; the change watcher's timer, which ticks while it is there; and
+`claude-sync status`, `claude-sync stuck` and so the per prompt notice, which report it as
+`sync-pr-failed` or `sync-pr-waiting`
+
+</td><td>
+
+absent means no sync pull request of this Mac's is open, the normal state. One line, tab separated:
+the pull request's number, the sync branch, the head last sent or read, when it was opened, its state
+(`open`, `failed`, `conflict`, `merge-refused`, `unreadable`), since when, when GitHub was last asked, when its
+failure was last notified, and why. A record that will not parse is reported as `sync-pr-unreadable`
+
+</td></tr>
+<tr><td>
+
+`.send-push-refused`
+
+</td><td>
+
+the one push of the branch, and the sync pull request step after it, whenever a push of this Mac's
+commits is refused or their pull request cannot be opened or read (#4675)
+
+</td><td>
+
+`claude-sync stuck`, status and the per prompt notice, which report it while commits here have not
+reached the shared repo (`send-blocked` for GitHub's rules or a pull request that could not be
+opened or read, at once; `sending` otherwise), and the
+skipped send line, which names its cause
+
+</td><td>
+
+absent means the last push got through. One line, tab separated: when the first refusal of this
+stretch was, when the latest was, its kind (`ruleset`, `git`, `pr-open` or `pr-read`), the ref
+refused, and the rule GitHub named or what git or gh said. Removed by the next push that gets
+through and once nothing here is waiting
 
 </td></tr>
 <tr><td>

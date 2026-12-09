@@ -1048,7 +1048,7 @@ out_err="$(printf '%s' "$review_payload" | bash "$REVIEW" 2>/dev/null)"
 
 # ...but a failure still gets REPORTED once the cooldown lets the review speak,
 # or a broken harvest becomes invisible instead of merely quiet.
-rm -f "${TMPDIR:-/tmp}/claude-feature-issue-review-$(printf '%s' "$REPO" | shasum | cut -c1-12).stamp"
+rm -f "${TMPDIR:-/tmp}/claude-feature-issue-review-$(printf '%s' "$REPO" | shasum | cut -c1-12).$(basename "$REVIEW_TRANSCRIPT" .jsonl).stamp"
 out_err_cold="$(printf '%s' "$review_payload" | bash "$REVIEW" 2>/dev/null)"
 contains "HARVEST FAILED" "$(carried "$out_err_cold")" \
   && check "a failure is still reported at the next ordinary review" ok \
@@ -1065,7 +1065,7 @@ out_quiet="$(printf '%s' "$review_payload" | bash "$REVIEW" 2>/dev/null)"
 # cooldown has expired. Silence is the correct answer to a warm cooldown and a
 # fatal error looks exactly the same from outside, so this asserts the ordinary
 # path the spool lookup sits in front of still works at all.
-rm -f "${TMPDIR:-/tmp}/claude-feature-issue-review-$(printf '%s' "$REPO" | shasum | cut -c1-12).stamp"
+rm -f "${TMPDIR:-/tmp}/claude-feature-issue-review-$(printf '%s' "$REPO" | shasum | cut -c1-12).$(basename "$REVIEW_TRANSCRIPT" .jsonl).stamp"
 out_cold="$(printf '%s' "$review_payload" | bash "$REVIEW" 2>/dev/null)"
 grep -q '"decision"' <<< "$out_cold" \
   && check "an empty spool does not stop the ordinary review" ok \
@@ -1084,7 +1084,7 @@ grep -q '"decision"' <<< "$out_cold" \
 # action a person can take on one, so it is filed as soon as it has been
 # delivered. A real finding keeps the old rule and waits for the picker.
 # ---------------------------------------------------------------------------
-REVIEW_STAMP="${TMPDIR:-/tmp}/claude-feature-issue-review-$(printf '%s' "$REPO" | shasum | cut -c1-12).stamp"
+REVIEW_STAMP="${TMPDIR:-/tmp}/claude-feature-issue-review-$(printf '%s' "$REPO" | shasum | cut -c1-12).$(basename "$REVIEW_TRANSCRIPT" .jsonl).stamp"
 reset_spool
 stub 'exit 9'
 payload "$REPO" | bash "$HARVEST" >/dev/null 2>&1
@@ -1349,7 +1349,7 @@ fi
 reset_spool
 stub 'echo "FINDING: injector failure case."'
 payload "$REPO" | bash "$HARVEST" >/dev/null 2>&1
-rm -f "${TMPDIR:-/tmp}/claude-feature-issue-review-$(printf '%s' "$REPO" | shasum | cut -c1-12).stamp"
+rm -f "${TMPDIR:-/tmp}/claude-feature-issue-review-$(printf '%s' "$REPO" | shasum | cut -c1-12).$(basename "$REVIEW_TRANSCRIPT" .jsonl).stamp"
 out_inj="$(printf '%s' "$review_payload" | CLAUDE_REVIEW_REASON_FORCE_FAIL=1 bash "$REVIEW" 2>/dev/null)"
 grep -q '"decision"' <<< "$out_inj" \
   && check "a broken injector does not cancel the review" ok \
@@ -1366,7 +1366,7 @@ with open(p, 'w') as fh:
     for i in range(4000):
         fh.write(json.dumps({'ts':'t','status':'found','findings':['finding number %d %s' % (i, 'y'*200)]}) + '\n')
 " "$(bash "$SPOOL_LIB" path "$REPO" "$PARENT_TRANSCRIPT")"
-rm -f "${TMPDIR:-/tmp}/claude-feature-issue-review-$(printf '%s' "$REPO" | shasum | cut -c1-12).stamp"
+rm -f "${TMPDIR:-/tmp}/claude-feature-issue-review-$(printf '%s' "$REPO" | shasum | cut -c1-12).$(basename "$REVIEW_TRANSCRIPT" .jsonl).stamp"
 out_big="$(printf '%s' "$review_payload" | bash "$REVIEW" 2>/dev/null)"
 grep -q '"decision"' <<< "$out_big" \
   && check "a very large pending list does not break the review" ok \
@@ -3011,7 +3011,7 @@ contains "cannot be filed from this review" "$(cat "$r381_nofile" 2>/dev/null)" 
 # render and the line it writes are the two halves that must agree (L70).
 R1011_B="$TMPROOT/r1011-b.jsonl"; : > "$R1011_B"     # another session, in the same project
 r1011_hash="$(printf '%s' "$CLEARK/proj" | shasum | cut -c1-12)"
-r1011_cool="${TMPDIR%/}/claude-feature-issue-review-${r1011_hash}.stamp"
+r1011_cool="${TMPDIR%/}/claude-feature-issue-review-${r1011_hash}.$(basename "$CLEAR_TRANSCRIPT" .jsonl).stamp"
 r1011_review() { rm -f "$r1011_cool"; r381_render; }   # past the cooldown, so only content decides
 r1011_shown() { [ -n "$1" ] && cat "$1" 2>/dev/null; }
 

@@ -50,6 +50,10 @@
 #                      Its header lists them
 #   mt_pinned_tool_remote
 #                    the same question as mt_pinned_tool, asked of GitHub
+#   lib/merge-caller.sh
+#                    not sourced here: whether a merge call was made by the
+#                      repository's own pinned tool (mc_tool_caller), for a gate
+#                      whose rule is about the route a merge takes (#4610)
 #   mt_push_gate_scope
 #                    whether the push gate holds a push for the lessons review of
 #                      the whole branch, the one answer that gate and the
@@ -496,9 +500,10 @@ MTEOF
 # gates filter a payload before they load this library with mfw_may_merge in
 # lib/merge-first-words.sh, which tests the same three words first and then sends on the payloads
 # that name no merge and may still hold one (a push, graphql, a merge endpoint in another
-# spelling, a run of a script file). The REST merge endpoint says "merge" only as gh's own form
-# writes it: in other capitals, with an escape or filled in for a placeholder it says none of the
-# three, and mt__gh_read_on below is what reads such a command on.
+# spelling, a gh api call that can write, a run of a script file). The REST merge endpoint says
+# "merge" only as gh's own form writes it: in other capitals, with an escape, filled in for a
+# placeholder or cut by a quote it says none of the three, and mt__gh_read_on below is what reads
+# such a command on.
 mt__might_merge() {  # $1 = command or payload
   case "$1" in *merge*|*Merge*|*enqueuePullRequest*) return 0 ;; esac
   return 1
@@ -546,11 +551,41 @@ mt__gh_may_name_endpoint() {  # $1 = command
   mfw_names_merge_endpoint "$1"
 }
 
+# A gh api call that can write is read on whatever its address spells (claude-config#4650): the
+# shell hands gh the word merge from a text that does not hold it, and the reader works out the
+# address gh is handed. Which text may be such a call has one definition, mfw_api_may_write in
+# lib/merge-first-words.sh, loaded here as the two above load it; with that file not loadable
+# every command naming gh api is read on. Two calls are not read on. One that may send GraphQL a
+# document from a file (mfw_names_graphql beside a way of naming a file), asked without the
+# session's folder or of a script's own commands: its document is read only with that folder
+# (mt__gh_may_send_document), so read on it would be refused as a document nothing read. A write
+# that names a file and no GraphQL address has no document to read and is read on. And any call
+# where no reader is installed: read on, it would be answered as a merge nothing can read, and
+# that refusal is for a command that names a merge.
+mt__gh_may_write() {  # $1 = command
+  local known=1
+  case "$1" in *api*) ;; *) return 1 ;; esac
+  mt_reader_missing && return 1
+  # shellcheck source=merge-first-words.sh
+  { declare -F mfw_api_may_write >/dev/null && declare -F mfw_names_graphql >/dev/null; } \
+    || { . "$_MT_LIB/merge-first-words.sh" 2>/dev/null && declare -F mfw_api_may_write >/dev/null \
+      && declare -F mfw_names_graphql >/dev/null; } \
+    || known=0
+  if [ -z "$MT_SESSION_DIR" ] || [ -n "$MT__DOC_OFF" ]; then
+    case "$1" in
+      *@*|*--input*) if [ "$known" -eq 0 ] || mfw_names_graphql "$1"; then return 1; fi ;;
+    esac
+  fi
+  [ "$known" -eq 1 ] || return 0
+  mfw_api_may_write "$1"
+}
+
 # Whether a command as written is read for a merge through gh: it holds a merge's words, may send
-# GraphQL a document from a file, or may ask for a merge endpoint in another spelling. Every
-# question about the command as written starts here, so they read the same commands.
+# GraphQL a document from a file, may ask for a merge endpoint in another spelling, or may be a
+# gh api call that can write. Every question about the command as written starts here, so they
+# read the same commands.
 mt__gh_read_on() {  # $1 = command
-  mt__might_merge "$1" || mt__gh_may_send_document "$1" || mt__gh_may_name_endpoint "$1"
+  mt__might_merge "$1" || mt__gh_may_send_document "$1" || mt__gh_may_name_endpoint "$1" || mt__gh_may_write "$1"
 }
 
 # Keeps the session's directory a caller handed, and the hook payload where it handed one. What a
@@ -586,7 +621,8 @@ mt__session_dir() {  # the arguments mt_is_pr_merge or mt_runs_merge was given
 # A command naming no merge is read the same way when it names graphql and a file gh may read the
 # document from (mt__gh_may_send_document, claude-config#4360), or when it names gh api and an
 # address that may be a merge endpoint in another spelling (mt__gh_may_name_endpoint,
-# claude-config#4599), which costs any other command a glob or two more (mt__gh_read_on).
+# claude-config#4599), or when it is a gh api call that can write (mt__gh_may_write,
+# claude-config#4650), which costs any other command a glob or two more (mt__gh_read_on).
 #
 # With the reader missing, a `gh api` call that names a merge, or whose address may be a merge
 # endpoint in another spelling, cannot be told from a read, so it is
