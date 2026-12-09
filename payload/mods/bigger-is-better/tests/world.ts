@@ -648,6 +648,8 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     // Folders removed from disk: a program started in one fails to start, as the engine's spawn
     // does, and the engine answers that each is not there.
     gone?: string[]
+    // Paths the disk cannot answer for: asked whether one is there, the engine refuses the look.
+    existsFails?: string[]
     // Programs the engine cannot start by name, as a session whose PATH lacks them, and where the
     // Bash tool's shell finds each program, by its name. A program started by that path is answered
     // as the one named.
@@ -721,7 +723,9 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   const answer = (r: Run) => ({ value: { ...r, isStdoutTruncated: false, isStderrTruncated: false } }) as never
 
   // A checkout is there until a test removes it, and so is the root folder; nothing else is.
-  on('fs.exists', ($, e) => ({ value: !isGone(e.path) && (e.path === '/' || rootOf(e.path) !== undefined) }) as never)
+  on('fs.exists', ($, e) =>
+    (tctl.existsFails?.includes(e.path) ? { deny: `EIO: i/o error, stat '${e.path}'` } : { value: !isGone(e.path) && (e.path === '/' || rootOf(e.path) !== undefined) }) as never,
+  )
   on('fs.read', ($, e) => {
     if (e.path.endsWith('/pairings.json')) {
       pairingReads.push(e.path)

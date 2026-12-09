@@ -16748,8 +16748,14 @@ nothing is dispatched or built once he is back or has answered its question, and
 nothing once its entry is gone. A dispatch is stored as format 2, and one written under format 1
 still reads. Each kind of pass has a route or is named as needing none (`predates-guard`), and a
 test fails on a kind with neither. The builder, whose worktree branch names no issue, makes one call
-first: the claim tool with the issue's number, which gives its branch a pass only under a dispatch
-its own main session recorded. With none it is told to stop and hand back both versions to the main
+once its worktree is made and before its first change: the claim tool with the issue's number and
+the worktree's folder, which gives its branch a pass only under a dispatch its own main session
+recorded. A tool that keeps a pass for the checkout its path is in (the claim, the exemption, the
+pairing, the urgent patch and the release) refuses a path that is not on disk, logged
+`path-not-there`, and keeps nothing, since a worktree's folder before the worktree is made reads as
+the main checkout: the caller makes the worktree and sends the call again (#4722). A dispatch and a
+cover still take such a path. A claim written over a live claim under another offer says so in its
+answer. With no dispatch it is told to stop and hand back both versions to the main
 session, with each route and when it fits, and a subagent can put a pass on record no other way. A
 claim under a release or an urgent patch keeps a record beside its pass (`hooks/handed.ts`), so the
 agent's branch is judged at its merge as the main session's own: the deeper fix comes due when that
