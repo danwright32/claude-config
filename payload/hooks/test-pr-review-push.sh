@@ -376,7 +376,8 @@ else bad "#4359 a push whose review is still running is waiting for it, with no 
 rm -f "$WORKDIR/review-hold"
 wait "$waits_gate" 2>/dev/null
 check_eq "#4359 and goes through once the review finishes clean, with no second push" "0" "$(cat "$WORKDIR/waits.rc" 2>/dev/null)"
-check "#4359 saying the review found nothing" "0 findings" "$(cat "$WORKDIR/waits.out" "$WORKDIR/waits.err" 2>/dev/null)"check_eq "#4359 after one review" "1" "$(calls)"
+check "#4359 saying the review found nothing" "0 findings" "$(cat "$WORKDIR/waits.out" "$WORKDIR/waits.err" 2>/dev/null)"
+check_eq "#4359 after one review" "1" "$(calls)"
 
 # 4c. a review that cannot run: refused, in its own words, never as findings and never allowed (L42).
 reset_state
