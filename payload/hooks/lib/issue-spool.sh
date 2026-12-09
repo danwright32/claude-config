@@ -742,7 +742,8 @@ issue_spool_keys_written_from() { # keys-written-from <dir> <mine> [already-name
   #
   # Read through a cache of what each file holds (#4478), so a file is parsed again only once it has
   # changed: see issue_spool_scan_files.
-  scan="$(issue_spool_scan_files "$root" "$mine")"
+  # A spool that cannot be listed is a failure the scan has already named, never "nothing pending".
+  scan="$(issue_spool_scan_files "$root" "$mine")" || return 1
   # A record stamped with ANOTHER project's key is not resolved at all (#4357). Its stamp came from
   # issue_spool_key on this same folder when the record was written, so a lookup now can only agree
   # with it or, once the folder has gone, be wrong where the stamp is right, and each lookup costs a

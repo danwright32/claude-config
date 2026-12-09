@@ -470,6 +470,20 @@ else
   check "#4478 a review with 600 other projects and warm caches ends in under 3 s" "median $median ms at load $load"
 fi
 
+# A spool folder that cannot be listed is a failure read-keys reports, never "nothing pending".
+UL_SPOOL="$WORK/unlistable-spool"
+mkdir -p "$UL_SPOOL"
+: > "$UL_SPOOL/other.jsonl"
+chmod 000 "$UL_SPOOL"
+ul_rc=0
+CLAUDE_ISSUE_SPOOL_DIR="$UL_SPOOL" bash "$LIB" read-keys "$PROJ" "$TRANSCRIPT" > "$WORK/ul.out" 2> "$WORK/ul.err" || ul_rc=$?
+chmod 755 "$UL_SPOOL"
+if [ "$ul_rc" -ne 0 ]; then
+  check "#4478 read-keys fails when the spool folder cannot be listed" ok
+else
+  check "#4478 read-keys fails when the spool folder cannot be listed" "exit 0, said: $(cat "$WORK/ul.err" 2>/dev/null)"
+fi
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
