@@ -21,6 +21,7 @@ drop	Slack: drafts only, never send	Afterwards say plainly that it is a draft	Th
 leave	Progress & Feedback (UI)	Dan, 2026-11-25, between 1:42 and 1:46 PM ET ("Cut the UI sections first"): rules only screen work needs, read again on every request of every builder. The head tells a builder whose item builds or changes anything a person sees on a screen to read this section of the global rules file first, and the brief for such an item says so.
 leave	Building UI	The same decision (Dan, 2026-11-25, "Cut the UI sections first"). The head names this section beside the one above.
 carry	Build-Time Reliability Rules	Rules for the code a builder writes, the alert rule included.
+drop	Build-Time Reliability Rules	Dan sees every message code posts to Slack drawn before its wording merges	The orchestrating session opens the drawing for Dan and asks him to pick the wording once a builder has handed back; a builder has no picker and the slack-alerts skill it reads for the wording holds the steps.
 carry	Code Editing Rules	Governs every edit.
 carry	Shell Commands	Governs every command.
 carry	Local tooling gotchas	The push hook and forbidden character rules bite on a builder's commits.
