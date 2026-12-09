@@ -8250,6 +8250,12 @@ for reference; L6 was reviewed and deliberately not adopted.
   (bidspoke#4808, 2026-12-09)
   NO CHECK: the target hostname is a runtime value, so only a probe sent through the calling Worker shows the refusal
   SHORT: A Worker fetching another Worker on its own Cloudflare zone needs a service binding or global_fetch_strictly_public; probe through the caller.
+- **L904. Count an outside API's answer as success only after reading the verdict its body gives,
+  because many vendors answer 200 with a failure inside, and a check on the status alone records
+  every refusal as delivered.**
+  (bidspoke#4834, 2026-12-09)
+  NO CHECK: a vendor's in-body failure field is a fact of its own API that only a real answer reveals
+  SHORT: Count a vendor's answer as success only once its body's own verdict says so: many answer 200 with a failure inside.
 
 ## Building with AI
 - **L884. A change to what a proof, judge or guard decides gets an independent read before it merges, however small it looks, and the automatic push review does not count as that read. A quick patch made to answer a review finding is new unreviewed code of its own: it can replace one wrong assumption with another that the finding never tested. (Slate PR 5619, 2026-12-03: a push review found that the let through record took the last stored booking fence as the newest; the orchestrating session patched it in three lines to sort by the booking's commit time, the automatic review of that patch found nothing, and it merged within the hour. An independent read then showed a retried booking keeps its old commit time, so the patch could make a paid load run count an unproven time as explained.)**
