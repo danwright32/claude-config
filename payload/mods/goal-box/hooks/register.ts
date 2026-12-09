@@ -3,7 +3,7 @@ import { cutCall, cutOwn, watchesOnly } from './mod-kit/hold.ts'
 import { pickerCame } from './request.ts'
 import type { ModKitGoal } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import type { GoalBoxShown } from '../types/index.d.ts'
-import { DESCRIPTION, MOD, NAME, SCHEMA, TOOL, askCardText, askDoneText, askText, boxText, cardOf, cardedSince, decide, emptiedOf, linkedIn, mergeFactsOf, mergeHolds, openStepsOf, readInput, waitKey, type Confirmed, type Emptied, type Holds, type Linked } from './box.ts'
+import { DESCRIPTION, MOD, NAME, SCHEMA, TOOL, askCardText, askDoneText, askText, boxText, cardOf, cardedSince, decide, emptiedOf, leftAsIsOf, linkedIn, mergeFactsOf, mergeHolds, openPrSays, openPrsOf, openStepsOf, readInput, waitKey, type Confirmed, type Emptied, type Holds, type LeftAsIs, type Linked, type OpenPr } from './box.ts'
 import { WORK_TEST_MS, alreadyShownText, answered, workRead, workTestArgv, type WorkRead } from './request.ts'
 import { REVIEWS_OFF_SUFFIX, REVIEW_STATE_MS, answeredCommand, answersMainReview, askAgainText, askOwedText, canBeTurnWork, namesRecordFile, notMainReviewText, promptedUnreadText, reviewRead, reviewStateArgv, reviewWait, shownUnreadText, waitingText, type ReviewRead, type ReviewWait } from './review.ts'
 import { askAnyAccount, type GhRun } from './mod-kit/ghaccounts.ts'
@@ -13,7 +13,8 @@ import { HOLD_MAX_MS, whileHeld } from './mod-kit/held.ts'
 import { transcriptPlaces } from './mod-kit/projects.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { BOX_KINDS, INFLIGHT_KINDS, inflightHolds, type InflightFacts, type Reading } from './mod-kit/inflight.ts'
-import { CARRIED_RETRIES, CHECK_CARRIED, CLOSE_HEADING, CLOSE_TITLE, HELD_AWAY, LIST_CUT, NO_BOX, PROCESS_LIST, PROCESS_LOOK, PROCESS_TIMEOUT_MS, QUIET_MS, awayReason, carriedReason, checkUnfinished, closeStep, heldKind, leftBehindBy, leftBehindReason, processHolds, type HeldKind, type ProcessReading } from './close.ts'
+import type { Holder } from './mod-kit/stepowner.ts'
+import { CARRIED_RETRIES, CHECK_CARRIED, CLOSE_HEADING, CLOSE_TITLE, HELD_AWAY, LIST_CUT, NO_BOX, PROCESS_LIST, PROCESS_LOOK, PROCESS_TIMEOUT_MS, QUIET_MS, awayReason, carriedElsewhere, carriedReason, checkUnfinished, closeStep, heldKind, leftBehindBy, leftBehindReason, processHolds, type HeldKind, type ProcessReading } from './close.ts'
 
 // The Goal accomplished box (claude-config#1563). Two ways a session's work ends, one box for both:
 //
@@ -30,7 +31,8 @@ import { CARRIED_RETRIES, CHECK_CARRIED, CLOSE_HEADING, CLOSE_TITLE, HELD_AWAY, 
 //    the tool enforces what can be read: no box while an agent the session started is running, a
 //    merge or a deploy is not confirmed (is it live's own record, with a background merge it still
 //    calls waiting asked of GitHub again here, #1818), or a pull request the session
-//    touched is still open (GitHub, asked as each account), and at most one box per request (a
+//    touched is still open (GitHub, asked as each account) unless Dan chose to leave it open on
+//    the commit it is on (scope modes' record, #4197), and at most one box per request (a
 //    second needs a new request from Dan: a message he types, mod-kit's one reader of his own words,
 //    or since #3843 an answer he gives in a picker that the session then does work after, as
 //    request.ts tells it). What reminds the
@@ -103,6 +105,9 @@ const modkitHoldsRef = { plugin: 'mod-kit', key: 'holds' } as const
 // mod (#1703), so a reload sets it again.
 let startCwd: string | null = null
 // is it live's own record of this session's merges, read here; it may not be loaded at all.
+// #4197: scope modes' record of the pull requests Dan chose to leave as they are; it may not be
+// loaded. tests/test-goal-box-left-open-record.sh holds this key and its reading to scope modes' own.
+const leftOpenRef = { plugin: 'scope-modes', key: 'leftOpen' } as const
 const owedRef = { plugin: 'is-it-live', key: 'owed' } as const
 const verdictsRef = { plugin: 'is-it-live', key: 'verdicts' } as const
 
@@ -157,7 +162,6 @@ const atIdsPath = async ($: EngineInterface): Promise<{ path: string } | { misse
 const inRegistry = async ($: EngineInterface): Promise<{ path: string } | { why: string }> => {
   try {
     const list = await $.sessions.list()
-    if (!list.selfId) return { why: 'the session registry has no record of this session' }
     const me = list.open.find(r => r.sessionId === list.selfId)
     const ended = list.closed.find(r => r.sessionId === list.selfId)
     const named = me?.transcriptPath ?? ended?.transcriptPath
@@ -218,35 +222,59 @@ const linkedNow = async ($: EngineInterface): Promise<Linked[] | { why: string }
 const ghLine = (r: GhRun) => r.stderr.trim().split('\n')[0] || `gh exited ${r.exitCode}`
 const notFound = (r: GhRun) => /Could not resolve to a Repository/i.test(r.stderr)
 
-/** The pull requests this session touched that GitHub says are still open, or why it could not say. */
-const openHolds = async ($: EngineInterface): Promise<Holds> => {
+/**
+ * The pull requests Dan chose to leave as they are, from scope modes' own record (#4197). Another
+ * mod's state, read as unknown and held to its shape by leftAsIsOf; scope modes not loaded, or a
+ * read that fails, is no choice on record, which settles nothing.
+ */
+const leftNow = async ($: EngineInterface): Promise<LeftAsIs[]> => {
+  try {
+    return leftAsIsOf((await $.state.get(leftOpenRef as never)).value)
+  } catch (err) {
+    debug($, `scope modes' record of the pull requests Dan left open could not be read (${errorText(err, MOD)}), so none counts as left open`)
+    return []
+  }
+}
+
+/**
+ * The pull requests this session touched that GitHub says are still open: `holds`, those that hold
+ * the box, or why GitHub could not say; and `left`, those Dan chose to leave open on the commit they
+ * are on now, which hold the box no longer (#4197).
+ */
+const openPrsNow = async ($: EngineInterface): Promise<{ holds: Holds; left: string[] }> => {
   const linked = await linkedNow($)
-  if (!Array.isArray(linked)) return [`the pull requests this session touched could not be read (${linked.why}), so whether one is still open is not known`]
+  if (!Array.isArray(linked)) return { holds: [`the pull requests this session touched could not be read (${linked.why}), so whether one is still open is not known`], left: [] }
   const byRepo = new Map<string, number[]>()
   for (const l of linked) byRepo.set(l.repo, [...(byRepo.get(l.repo) ?? []), l.pr])
   const gh = (argv: string[], env?: Record<string, string>, stdin?: string) =>
     $.process.run(argv, { timeoutMs: 20_000, ...(env ? { env } : {}), ...(stdin !== undefined ? { stdin } : {}) })
-  const out: Holds = []
+  const holds: Holds = []
+  const left: string[] = []
+  const choices = await leftNow($)
   for (const [repo, prs] of byRepo) {
     const named = prs.map(n => `#${n}`).join(', ')
-    let open: number[]
+    let open: OpenPr[]
     try {
       // As each account gh is logged in to: Dan's work repositories are visible only to his work account.
-      const r = await askAnyAccount(gh, ['pr', 'list', '--repo', repo, '--state', 'open', '--json', 'number', '--limit', '1000'], notFound)
+      const r = await askAnyAccount(gh, ['pr', 'list', '--repo', repo, '--state', 'open', '--json', 'number,headRefOid', '--limit', '1000'], notFound)
       if (!('stdout' in r)) {
-        out.push(`could not ask GitHub whether ${repo}'s pull requests ${named} are still open (${ghLine(r.failures.find(f => !notFound(f)) ?? (r.failures[0] as GhRun))})`)
+        holds.push(`could not ask GitHub whether ${repo}'s pull requests ${named} are still open (${ghLine(r.failures.find(f => !notFound(f)) ?? (r.failures[0] as GhRun))})`)
         continue
       }
-      const list = JSON.parse(r.stdout) as unknown
-      if (!Array.isArray(list)) throw new Error('gh answered something that is not a list')
-      open = list.map(x => (x as { number?: unknown }).number).filter((n): n is number => typeof n === 'number')
+      open = openPrsOf(JSON.parse(r.stdout) as unknown)
     } catch (err) {
-      out.push(`could not ask GitHub whether ${repo}'s pull requests ${named} are still open (${msg(err)})`)
+      holds.push(`could not ask GitHub whether ${repo}'s pull requests ${named} are still open (${msg(err)})`)
       continue
     }
-    for (const n of prs) if (open.includes(n)) out.push(`${repo}#${n} is still open: merge it, or close it if it is not part of this work`)
+    for (const n of prs) {
+      const pr = open.find(o => o.number === n)
+      if (!pr) continue
+      const says = openPrSays(repo, pr, choices)
+      if ('left' in says) left.push(says.left)
+      else holds.push(says.hold)
+    }
   }
-  return out
+  return { holds, left }
 }
 
 /** The session's agents as Claude Code lists them, or why they could not be listed. */
@@ -264,7 +292,7 @@ const agentsNow = async ($: EngineInterface): Promise<Reading<unknown>> => {
  * counts: the session's own still working, never one a plugin started.
  */
 const boxHolds = async ($: EngineInterface): Promise<Holds> =>
-  inflightHolds({ agents: await agentsNow($), merges: { value: await mergeHoldsNow($) }, prs: { value: await openHolds($) } }, BOX_KINDS).map(h => h.text)
+  inflightHolds({ agents: await agentsNow($), merges: { value: await mergeHoldsNow($) }, prs: { value: (await openPrsNow($)).holds } }, BOX_KINDS).map(h => h.text)
 
 /**
  * A background merge, asked of GitHub by the box itself (#1818): is it live asks again only at a turn
@@ -1242,7 +1270,20 @@ const bumpSeq = async ($: EngineInterface): Promise<void> => {
 
 // Manual steps' noun, as its contract has it; the engine needs it called in place each time.
 type NounCall = (input: unknown) => Promise<unknown>
-type WithSteps = { manualSteps: { add: NounCall; withdraw: NounCall } }
+type WithSteps = { manualSteps: { add: NounCall; withdraw: NounCall; owners: NounCall } }
+
+// #4593: the reason to write when every carried step is another open session's (close.ts), or
+// undefined to ask as before. Unread, the record changes nothing, and the debug log says why.
+const carriedTheirs = async ($: EngineInterface): Promise<string | undefined> => {
+  try {
+    const card: unknown = (await $.state.get(stepsCardRef as never)).value
+    const owners = (await ($ as unknown as WithSteps).manualSteps.owners({})) as { holders?: Holder[] } | null
+    return carriedElsewhere(card, Array.isArray(owners?.holders) ? owners.holders : [])
+  } catch (err) {
+    debug($, `which session's card holds each carried step could not be read, so the session is asked about them all (${errorText(err, MOD)})`)
+    return undefined
+  }
+}
 
 /**
  * What was seen and decided nothing, written beside the reasons whether the card went up or not:
@@ -1319,7 +1360,8 @@ const closeReasons = async ($: EngineInterface, seq: number): Promise<{ reasons:
     crons: stop?.seq === seq ? { value: stop.crons } : { unread: noStop },
     jobs: await readingOf(() => ($ as unknown as { jobs: { list: () => Promise<unknown> } }).jobs.list()),
     merges: { value: await mergeHoldsNow($) },
-    prs: { value: await openHolds($) },
+    // The card counts every pull request still open, one Dan chose to leave open included (#4197).
+    prs: { value: await openPrsNow($).then(p => [...p.holds, ...p.left]) },
     goal: { value: await goalNow($) },
     // Another mod's state, read as unknown (L50: the shared list holds each to its shape). Only a
     // step this session pinned holds the card (#3770), so the list is handed this session's id; one
@@ -1381,6 +1423,9 @@ const closeCheck = async ($: EngineInterface, seq: number, end: object, tries = 
   // Pinned by this session while Dan was away or asleep: its steps are checked, and the card waits
   // for him.
   if (held === HELD_AWAY) return writeReasons($, false, [awayReason()], seen)
+  // #4593: carried steps another open session's card holds are that session's to pin.
+  const theirs = await carriedTheirs($)
+  if (theirs) return writeReasons($, false, [theirs], seen)
   const asked = await askToCheckCarried($, end, prompts)
   if (typeof asked === 'string') return writeReasons($, false, [asked], seen)
   // The prompt could not be sent. A session that stays idle has no next turn end to try it at, so

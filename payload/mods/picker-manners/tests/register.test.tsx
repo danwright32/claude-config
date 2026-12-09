@@ -435,6 +435,32 @@ test('a question naming an issue that Dan could not read as written is refused b
   expect(w.edits.map(x => x.body)).toEqual(['The bug.\n\n## Open questions\n\n- [x] How long should issue #12 keep a record? (answered 1969-12-31 ET: 7 days)'])
 })
 
+// #4512: a question set in columns by runs of spaces reads as one block in the phone app, so one
+// whose answer is written onto an issue is asked as labeled lines (Dan, 2026-12-05: "Redraw it,
+// refuse if it can't"). The world answers under the question the dialog was handed, so an answer
+// found, and the labeled lines on the issue, show the redrawn text is what was asked.
+test('a question naming an issue that is set in columns is asked as labeled lines, and one that cannot be redrawn is refused (#4512)', { plugins: [kitWithRepo] }, async ($, on) => {
+  const w = issueWorld(on, '7 days', { 12: SECTION })
+  const ask = async (question: string) =>
+    (await $.tool.call({ tool: 'AskUserQuestion', tool_use_id: 'q9', questions: [{ question, header: 'Keep', multiSelect: false, options: [{ label: '1 day', description: 'x' }, { label: '7 days', description: 'y' }] }] } as never)) as { deny?: string; text?: string }
+  const ragged = await ask(`How long should issue #12 keep a record?\n${'Kind'.padEnd(12)}${'Now'.padEnd(10)}After\n${'Logs'.padEnd(12)}1 day\n${'Records'.padEnd(12)}${'7 days'.padEnd(10)}30 days`)
+  await w.settle()
+  expect(ragged.text).toBeUndefined()
+  expect(ragged.deny).toContain('The question would not reach Dan as written: lines 2 to 4 of it set text in columns by runs of spaces')
+  expect(ragged.deny).toContain('so it cannot be redrawn as labeled lines')
+  expect(w.edits).toEqual([])
+  const columns = await ask(`How long should issue #12 keep a record?\n${'Logs'.padEnd(12)}1 day\n${'Records'.padEnd(12)}7 days`)
+  await w.settle()
+  expect(columns.deny).toBeUndefined()
+  expect(columns.text).toBe('answered')
+  expect(w.edits.length).toBe(1)
+  expect(w.edits[0]?.body).toContain('Logs: 1 day')
+  expect(w.edits[0]?.body).toContain('Records: 7 days')
+  expect(w.edits[0]?.body).toContain('- [x] How long should issue #12 keep a record?')
+  expect(w.edits[0]?.body).toContain('(answered 1969-12-31 ET: 7 days)')
+  expect(w.edits[0]?.body).not.toContain('Logs  ')
+})
+
 // #3321: the refusal covers only a picker whose answer this mod would write onto an issue. One
 // naming no issue is no approval this mod records, so it is asked as before, whatever it holds;
 // a guard that acts on its answer judges it for itself.
@@ -888,6 +914,125 @@ test("the bigger is better guard's picker naming no issue asks nothing of the re
   expect(w.edits.map(x => `${x.repo}#${x.issue}`)).toEqual(['o/r#7'])
 })
 
+// #4375: a question the bigger is better guard owes Dan, asked under its owed source, is recorded
+// by the guard alone. Nothing of it goes onto an issue it names: no pick, no words he typed in
+// place of picking, and no open item for /sleep to ask in other words. He and the session are told.
+// Each case asks the same words under another source too, where they are written, so a world that
+// writes nothing at all cannot pass it.
+const OWED = { source: 'bigger-is-better-owed:q1' }
+const OWED_QUESTION = 'Bug fix jobs for a background job have been exempt since 2026-12-01 (issue #12).\nSwitch it back, so these jobs get an offer of two versions again?'
+const owedSaid = (issues: string) => `Picker manners did not add this question to ${issues} Open questions: a question the bigger is better guard asks is recorded by the guard alone, and nothing of it is written onto an issue.`
+const OWED_TOLD = " The dialog's result is as it came back; only the note on that issue is left out."
+
+test('words Dan typed at a question the bigger is better guard owes are written onto no issue it names, and he and the session are told (#4375)', { plugins: [kitWithRepo] }, async ($, on) => {
+  const w = issueWorld(on, 'not sure what this is asking', { 12: SECTION })
+  const r = await askWith($ as never, OWED_QUESTION, OWED)
+  expect(r.result?.answers).toEqual({ [OWED_QUESTION]: 'not sure what this is asking' })
+  await w.settle()
+  expect(w.edits).toEqual([])
+  expect(w.bodies[12]).toBe(SECTION)
+  expect(w.repoAsked).toBe(0)
+  expect(w.logs).toEqual([owedSaid("issue #12's")])
+  expect(context(r)).toBe(`${owedSaid("issue #12's")}${OWED_TOLD}`)
+  await askWith($ as never, OWED_QUESTION, { source: 'next-issue' })
+  await w.settle()
+  expect(w.edits.length).toBe(1)
+  expect(w.edits[0]?.body).toContain('(answered 1969-12-31 ET: not sure what this is asking)')
+})
+
+test('an answer Dan picked at a question the bigger is better guard owes is written onto no issue it names (#4375)', { plugins: [kitWithRepo] }, async ($, on) => {
+  const w = issueWorld(on, 'Switch it back', { 12: SECTION })
+  const r = await askWith($ as never, OWED_QUESTION, OWED)
+  expect(r.result?.answers).toEqual({ [OWED_QUESTION]: 'Switch it back' })
+  await w.settle()
+  expect(w.edits).toEqual([])
+  expect(w.bodies[12]).toBe(SECTION)
+  expect(w.logs).toEqual([owedSaid("issue #12's")])
+  await askWith($ as never, OWED_QUESTION)
+  await w.settle()
+  expect(w.edits.length).toBe(1)
+  expect(w.edits[0]?.body).toContain('(answered 1969-12-31 ET: Switch it back)')
+})
+
+test('a question the bigger is better guard owes that Dan left unanswered adds no open item to an issue it names (#4375)', { plugins: [kitWithRepo] }, async ($, on) => {
+  const w = issueWorld(on, null, { 12: SECTION })
+  const r = await askWith($ as never, OWED_QUESTION, OWED)
+  await w.settle()
+  expect(w.edits).toEqual([])
+  expect(w.bodies[12]).toBe(SECTION)
+  expect(w.logs).toEqual([owedSaid("issue #12's")])
+  expect(context(r)).toBe(`${owedSaid("issue #12's")}${OWED_TOLD}`)
+  // A dialog that closed while he was away is no answer either, whatever it closed on.
+  w.answer = 'Switch it back'
+  w.away = true
+  await askWith($ as never, OWED_QUESTION, OWED)
+  await w.settle()
+  expect(w.edits).toEqual([])
+  w.answer = null
+  w.away = false
+  await askWith($ as never, OWED_QUESTION)
+  await w.settle()
+  expect(w.edits.length).toBe(1)
+  expect(w.edits[0]?.body).toContain('- [ ] ')
+  expect(w.edits[0]?.body).toContain('(choices: 1 day / 7 days)')
+})
+
+test('typed words that name another issue, in the question or in the answer, write nothing there under the owed source (#4375)', { plugins: [kitWithRepo] }, async ($, on) => {
+  const w = issueWorld(on, 'see x/y#30 first', { 9: SECTION, 12: SECTION, 30: SECTION })
+  // The next asking of a question shows what he typed the time before, so his words stand in the question too.
+  const asked = `${OWED_QUESTION.split('\n')[0]}\nYou typed: is this the same as o/r#9?\nSwitch it back, so these jobs get an offer of two versions again?`
+  const r = await askWith($ as never, asked, OWED)
+  expect(r.result?.answers).toEqual({ [asked]: 'see x/y#30 first' })
+  await w.settle()
+  expect(w.edits).toEqual([])
+  expect([w.bodies[9], w.bodies[12], w.bodies[30]]).toEqual([SECTION, SECTION, SECTION])
+  expect(w.logs).toEqual([owedSaid("o/r#9's, issue #12's")])
+  await askWith($ as never, asked, { source: 'next-issue' })
+  await w.settle()
+  expect(w.edits.map(x => `${x.repo}#${x.issue}`).sort()).toEqual(['o/r#12', 'o/r#9'])
+})
+
+test('a question the bigger is better guard owes that names no issue asks nothing of the repository and says nothing (#4375)', { plugins: [kitWithRepo] }, async ($, on) => {
+  const w = issueWorld(on, 'Keep it', { 12: SECTION })
+  const r = await askWith($ as never, 'The bigger version came in short of what it promised. Keep it, keep going, or roll it back?', OWED)
+  expect(r.result?.answers).toEqual({ 'The bigger version came in short of what it promised. Keep it, keep going, or roll it back?': 'Keep it' })
+  await w.settle()
+  expect(w.repoAsked).toBe(0)
+  expect(w.edits).toEqual([])
+  expect(w.logs).toEqual([])
+  expect(context(r)).toBe('')
+})
+
+test('a question under the owed source naming an issue is still refused where Dan could not read it whole, in words that claim no write (#4375)', { plugins: [kitWithRepo] }, async ($, on) => {
+  const w = issueWorld(on, 'Yes', { 7: SECTION })
+  const fits = await askWith($ as never, tallPicker(20, 1, 1), OWED)
+  expect(fits.deny).toBeUndefined()
+  const r = await askWith($ as never, tallPicker(21, 1, 1), OWED)
+  expect(r.deny).toContain('it takes 21 rows in a window 76 columns wide, and text is asked only up to 20 rows')
+  expect(r.deny).toContain('so nothing was asked and nothing is recorded')
+  expect(r.deny).not.toContain('is written onto')
+  expect(r.result).toBeUndefined()
+  // The owed source earns no row past 20, whatever its lines begin with.
+  const basis = await askWith($ as never, tallPicker(21, 2, 1), OWED)
+  expect(basis.deny).toContain('text is asked only up to 20 rows')
+  const other = await askWith($ as never, tallPicker(21, 1, 1), { source: 'next-issue' })
+  expect(other.deny).toContain('is written onto')
+  await w.settle()
+  expect(w.edits).toEqual([])
+})
+
+test('a source that only looks like the owed one is any other picker, written onto its issue as before (#4375)', { plugins: [kitWithRepo] }, async ($, on) => {
+  const w = issueWorld(on, 'Switch it back', { 12: SECTION })
+  for (const source of ['bigger-is-better-owed', 'xbigger-is-better-owed:q1', 'Bigger-Is-Better-Owed:q1']) {
+    w.bodies[12] = SECTION
+    const r = await askWith($ as never, OWED_QUESTION, { source })
+    await w.settle()
+    expect(context(r)).toBe('')
+  }
+  expect(w.edits.length).toBe(3)
+  expect(w.logs).toEqual([])
+})
+
 test('whatever escapes the work done off the dialog is said, never left unhandled (#1279 lessons review)', async () => {
   // Only the two nouns it uses: the scheduled work runs at once, and the first transcript line ends
   // the wait, so a missing catch fails as an unhandled rejection rather than a timed guess.
@@ -942,4 +1087,71 @@ test('an issue that cannot be read or written is said, and the answer still reac
   await askAbout($ as never, 'For o/r#7, ship it?')
   await w.settle()
   expect(w.logs).toContain("Picker manners could not add this question to o/r#7's Open questions (HTTP 403), so /sleep will not see it there.")
+})
+
+// #4561: after a night of sleep mode every row that needs Dan is asked in one call of up to four
+// questions, which scope modes builds. That call is the one exception to one question per call,
+// and what tells it apart is scope modes' own word and nothing a session can set: scope modes
+// keeps the call it built in its own $.state, which only it can write. The stand in carries scope
+// modes' name and keeps whatever call it is handed, as scope modes keeps the one it built.
+const MORNING_BIGGER = { question: 'Tick any bigger version to build next.', header: 'Bigger', multiSelect: true, options: [{ label: 'Faster report', description: 'The page loads in 0.4 seconds.' }, { label: 'None: keep each as built', description: 'Nothing more is built.' }] }
+const MORNING_MERGE = { question: 'Tick the pull requests to merge for o/r#7.', header: 'Merge', multiSelect: true, options: [{ label: '3.1 Merge #41', description: 'Changes the push gate.' }, { label: 'None: hold each one', description: 'Each stays open and held.' }] }
+const MORNING = { questions: [MORNING_MERGE, MORNING_BIGGER], metadata: { source: 'scope-modes-morning:m1', parts: ['scope-modes-morning:m1', 'bigger-is-better-owed:b1'] } }
+const scopeMorning: { name: string; register: Register } = {
+  name: 'scope-modes',
+  register: on => {
+    on('command.run', { command: 'keep-morning' }, async ($, e) => {
+      await $.state.set({ plugin: 'scope-modes', key: 'morningPicker' } as never, JSON.parse(e.args) as never)
+      return { text: 'kept' }
+    })
+  },
+}
+const morningAsk = ($: T$, call: object = MORNING) => $.tool.call({ tool: 'AskUserQuestion', tool_use_id: 'q1', ...call } as never) as Promise<Answered>
+const ONE_PER_CALL = 'Ask one question per call: Dan answers pickers one at a time.'
+
+test('the morning picker scope modes built reaches the dialog with all its questions, and the same call before scope modes kept it, or changed by a word, is refused like any call of several (#4561)', { plugins: [modKit, scopeMorning] }, async ($, on) => {
+  const w = world(on)
+  expect(refused(await morningAsk($ as never))).toBe(ONE_PER_CALL)
+  expect(w.reachedEngine).toEqual([])
+  await $.command.run({ command: 'keep-morning', args: JSON.stringify({ id: 'm1', ...MORNING }) } as never)
+  const r = await morningAsk($ as never)
+  expect(r.deny).toBeUndefined()
+  expect(r.result?.answers).toEqual({ engine: 'picker' })
+  expect(w.reachedEngine).toEqual(['AskUserQuestion'])
+  const reworded = { ...MORNING, questions: [{ ...MORNING_MERGE, question: 'Tick the pull requests to merge, all of them.' }, MORNING_BIGGER] }
+  expect(refused(await morningAsk($ as never, reworded))).toBe(ONE_PER_CALL)
+  expect(refused(await morningAsk($ as never, { ...MORNING, answers: { [MORNING_MERGE.question]: '3.1 Merge #41' } }))).toBe(ONE_PER_CALL)
+  expect(refused(await morningAsk($ as never, { ...MORNING, agentId: 'a1' }))).toBe(ONE_PER_CALL)
+  expect(w.reachedEngine).toEqual(['AskUserQuestion'])
+})
+
+test('with scope modes not loaded, a call under the morning source is refused like any other call of several questions (#4561)', KIT, async ($, on) => {
+  const w = world(on)
+  expect(refused(await morningAsk($ as never))).toBe(ONE_PER_CALL)
+  expect(w.reachedEngine).toEqual([])
+})
+
+test('nothing of the morning picker is written onto an issue it names: the guards that worded its questions record them (#4561)', { plugins: [kitWithRepo, scopeMorning] }, async ($, on) => {
+  const w = issueWorld(on, '3.1 Merge #41', { 7: SECTION })
+  await $.command.run({ command: 'keep-morning', args: JSON.stringify(MORNING) } as never)
+  const r = await morningAsk($ as never)
+  await w.settle()
+  expect(r.deny).toBeUndefined()
+  expect(w.edits).toEqual([])
+  expect(w.bodies[7]).toBe(SECTION)
+  // The same words asked as a session's own question of one are written there as before.
+  await askAbout($ as never, MORNING_MERGE.question)
+  await w.settle()
+  expect(w.edits.length).toBe(1)
+})
+
+test('a morning picker of one question is the morning picker all the same: nothing of it is written onto the issue it names (#4561)', { plugins: [kitWithRepo, scopeMorning] }, async ($, on) => {
+  const w = issueWorld(on, '3.1 Merge #41', { 7: SECTION })
+  const one = { questions: [MORNING_MERGE], metadata: { source: 'scope-modes-morning:m1', parts: ['scope-modes-morning:m1'] } }
+  await $.command.run({ command: 'keep-morning', args: JSON.stringify(one) } as never)
+  const r = await morningAsk($ as never, one)
+  await w.settle()
+  expect(r.deny).toBeUndefined()
+  expect(w.edits).toEqual([])
+  expect(w.bodies[7]).toBe(SECTION)
 })

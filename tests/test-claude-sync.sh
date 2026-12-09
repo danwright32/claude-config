@@ -3227,6 +3227,10 @@ export SYNC_CLONE_REGISTRY="$WORK/no-such-directory/clone-registry"
 # the suite about that check.
 export SYNC_ACCOUNT_LIMITS_APP="$WORK/no-such-directory/AccountLimits.app"
 export SYNC_APP_SUPPORT="$WORK/no-such-directory/Application Support"
+# The user scope MCP servers status reads for plugins this Mac defers (claude-config#4410). A path
+# that does not exist, so no run reads the operator's own ~/.claude.json;
+# tests/test-status-deferred-plugin-servers.sh is the suite about that check.
+export SYNC_CLAUDE_JSON="$WORK/no-such-directory/claude.json"
 # No trap here any more. It used to remove WORK and would now REPLACE suite_cleanup, silently
 # leaving the deadline watchdog running after every run, which is the precise defect #21 shipped
 # once already. suite_cleanup removes WORK as well, so this is one handler doing all of it.
@@ -7142,6 +7146,84 @@ git -C "$LKGR" remote set-url origin "$LKB"
 out_lka="$(CLAUDE_HOME="$LKGH" SYNC_REPO="$LKGR" SYNC_LOCK="$LOCK" SYNC_NO_NOTIFY=1 SYNC_LOCK_WAIT=1 bash "$SCRIPT" sync 2>&1)"; rc_lka=$?
 check "#21 the next run after a failure is not blocked" "[ $rc_lka -eq 0 ]"
 
+section "== a lock taken a moment before its owner is written in is held, not broken (#4728) =="
+# A run takes the lock with mkdir and writes its pid into it just after, so a run meeting the lock in
+# between finds no owner. Read as a dead owner, the lock was removed and two runs worked in one clone
+# at once. A stand in mkdir holds that gap open here until the test lets it go, so the second run
+# meets it every time rather than on a busy runner now and then.
+IGH="$WORK/idgap-home"; IGR="$WORK/idgap-repo"; IGLOCK="$WORK/idgap-lock"; IGBIN="$WORK/idgap-bin"
+mkdir -p "$IGH/skills/g" "$IGR/payload" "$IGBIN"
+echo '{"hooks":{}}' > "$IGH/settings.json"; mkskill "$IGH/skills/g/SKILL.md" 'G'
+igenv(){ echo "CLAUDE_HOME=$IGH SYNC_REPO=$IGR SYNC_LOCK=$IGLOCK SYNC_NO_GIT=1 SYNC_NO_NOTIFY=1 SYNC_LOCK_WAIT=1"; }
+cat > "$IGBIN/mkdir" <<MK
+#!/usr/bin/env bash
+/bin/mkdir "\$@" || exit \$?
+if [ "\${!#}" = "$IGLOCK" ]; then
+  n=0
+  while [ ! -f "$WORK/idgap-go" ] && [ "\$n" -lt $((HANG_S * 10)) ]; do sleep 0.1; n=\$((n + 1)); done
+fi
+exit 0
+MK
+chmod +x "$IGBIN/mkdir"
+rm -rf "$IGLOCK" "$WORK/idgap-go"
+env $(igenv) PATH="$IGBIN:$PATH" bash "$SCRIPT" push > "$WORK/idgap-first.out" 2>&1 & IG_FIRST=$!
+hang_wait '[ -d "$IGLOCK" ]' || true
+check "(fixture) the first run has made the lock and not yet written its pid" "[ -d '$IGLOCK' ] && [ ! -s '$IGLOCK/pid' ]"
+out_ig="$(env $(igenv) bash "$SCRIPT" push 2>&1)"; rc_ig=$?
+check "#4728 a run meeting a lock whose owner is not yet written declines" \
+  "[ $rc_ig -ne 0 ] && grep -q 'already running' <<< \"\$out_ig\"" "$out_ig"
+check "#4728 and leaves that lock where it is, for the run that took it" "[ -d '$IGLOCK' ]"
+touch "$WORK/idgap-go"
+wait "$IG_FIRST"; rc_ig1=$?
+check "#4728 the run that took it finishes, and releases it" "[ $rc_ig1 -eq 0 ] && [ ! -d '$IGLOCK' ]" "$(cat "$WORK/idgap-first.out")"
+
+# A run that dies in that gap leaves a lock with no owner for good, so the folder's own age decides:
+# older than SYNC_LOCK_ID_MAX_AGE, it is broken as a dead owner's is.
+rm -rf "$IGLOCK" "$IGR/payload/skills"; /bin/mkdir -p "$IGLOCK"
+touch -t "$(date_minus_days_stamp 1)" "$IGLOCK"
+out_igd="$(env $(igenv) bash "$SCRIPT" push 2>&1)"; rc_igd=$?
+check "#4728 a lock that never got an owner and is older than SYNC_LOCK_ID_MAX_AGE is taken over" \
+  "[ $rc_igd -eq 0 ] && [ -f '$IGR/payload/skills/g/SKILL.md' ]" "$out_igd"
+check "#4728 and the run says it broke it, and why" "line_has \"\$out_igd\" 'recorded no process' 'SYNC_LOCK_ID_MAX_AGE'" "$out_igd"
+# A young one is waited out rather than refused: a run patient enough to outlast the setting takes it
+# over once the folder reaches that age, and not before. Whole seconds on both clocks, and the age
+# is set here, not measured: older than the floor of 5 is reached no sooner than 6 after the second
+# the folder is dated.
+rm -rf "$IGLOCK" "$IGR/payload/skills"; /bin/mkdir -p "$IGLOCK"
+ig_m0="$(stat -c %Y "$IGLOCK" 2>/dev/null || stat -f %m "$IGLOCK")"
+out_igy="$(env $(igenv) SYNC_LOCK_ID_MAX_AGE=5 SYNC_LOCK_WAIT=60 bash "$SCRIPT" push 2>&1)"; rc_igy=$?
+ig_took=$(( $(date +%s) - ig_m0 ))
+check "#4728 a young lock with no owner is taken over once it is older than SYNC_LOCK_ID_MAX_AGE" \
+  "[ $rc_igy -eq 0 ] && [ -f '$IGR/payload/skills/g/SKILL.md' ] && line_has \"\$out_igy\" 'recorded no process' 'SYNC_LOCK_ID_MAX_AGE=5s'" "$out_igy"
+check "#4728 and the run waited for that age before taking it (${ig_took}s after the folder was made)" "[ $ig_took -ge 6 ]" "$out_igy"
+# Below that floor the setting is refused for the default, since at 0 a live run's folder would be
+# broken a second after its mkdir: a young ownerless lock is still held through a short wait.
+rm -rf "$IGLOCK" "$IGR/payload/skills"; /bin/mkdir -p "$IGLOCK"
+out_ig0="$(env $(igenv) SYNC_LOCK_ID_MAX_AGE=0 SYNC_LOCK_WAIT=3 bash "$SCRIPT" push 2>&1)"; rc_ig0=$?
+check "#4728 SYNC_LOCK_ID_MAX_AGE=0 does not let a young lock with no owner be broken" \
+  "[ $rc_ig0 -ne 0 ] && [ -d '$IGLOCK' ] && [ ! -f '$IGR/payload/skills/g/SKILL.md' ]" "$out_ig0"
+
+# A folder dated ahead of now was made before the clock went back, so its age cannot be judged and
+# it is treated as before: no live owner, broken at once rather than waited on until the clock
+# catches up.
+rm -rf "$IGLOCK" "$IGR/payload/skills"; /bin/mkdir -p "$IGLOCK"
+touch -t "$(date -v+1d '+%Y%m%d%H%M' 2>/dev/null || date -d '1 day' '+%Y%m%d%H%M')" "$IGLOCK"
+out_igf="$(env $(igenv) bash "$SCRIPT" push 2>&1)"; rc_igf=$?
+check "#4728 a lock with no owner dated a day ahead is taken over at once, not waited on" \
+  "[ $rc_igf -eq 0 ] && [ -f '$IGR/payload/skills/g/SKILL.md' ]" "$out_igf"
+
+# A typed pull meeting a lock whose owner is not yet written waits in turn as it does for a live
+# holder: it says so, naming the holder as just starting, and holds the place at the front.
+rm -rf "$IGLOCK" "$IGLOCK.next"; /bin/mkdir -p "$IGLOCK"
+env $(igenv) SYNC_LOCK_ID_MAX_AGE=600 SYNC_PULL_LOCK_WAIT=600 bash "$SCRIPT" pull > "$WORK/idgap-pull.out" 2>&1 & IG_PULL=$!
+hang_wait '[ "$(cat "$IGLOCK.next" 2>/dev/null)" = "$IG_PULL" ] && grep -q "waiting for" "$WORK/idgap-pull.out"' || true
+check "#4728 a typed pull holds the place at the front behind a lock whose owner is not yet written" \
+  "[ \"\$(cat '$IGLOCK.next' 2>/dev/null)\" = '$IG_PULL' ]" "$(cat "$WORK/idgap-pull.out")"
+check "#4728 and says it waits, naming the holder as just starting" \
+  "line_has \"\$(cat '$WORK/idgap-pull.out')\" 'waiting for' 'just starting' 'holds the next turn'" "$(cat "$WORK/idgap-pull.out")"
+kill "$IG_PULL" 2>/dev/null; wait "$IG_PULL" 2>/dev/null
+rm -rf "$IGLOCK" "$IGLOCK.next"
+
 section "== a brief outage is logged, a sustained one alerts (#22) =="
 # An unreachable remote is now correctly told apart from a two-Mac conflict (#22's parent),
 # but it still raised a desktop alert on the FIRST occurrence. A laptop changing networks
@@ -7605,7 +7687,7 @@ ut_send(){   # $1 = the CI state of every commit -> the watcher send's output on
   UT_CI="$1" SYNC_GH="$UTBIN/gh" SYNC_REPO_SLUG="acme/widgets" SYNC_IN_WATCH=1 \
     CLAUDE_HOME="$UTHA" SYNC_REPO="$UTA" SYNC_HOSTNAME=mac-ut-A SYNC_CLONE_REGISTRY="$UTREG" \
     SYNC_NOTIFIER="$UTNOTIFIER" SYNC_NO_NOTIFY=0 SYNC_NO_HOOK_TESTS=1 SYNC_NO_SEND_TESTS=1 \
-    SYNC_RECONCILE_RETRY=0 bash "$SCRIPT" send 2>&1 || true
+    SYNC_RECONCILE_RETRY="${UT_RETRY:-0}" bash "$SCRIPT" send 2>&1 || true
 }
 ut_shared(){ git -C "$UTB" show "main:payload/skills/$1/SKILL.md" 2>/dev/null || true; }
 # Read into a variable and matched with case, never piped into grep -q, which can stop reading
@@ -7668,7 +7750,7 @@ check "#1398 the clone is not reported as holding unsent work it has sent" \
 # rather than reconciled, since a reconcile would write the record straight back.
 mv "$UTA/.sent-over-untested" "$UTA/.sent-over-untested.aside"
 printf '1 %s %s %s unknown\n' "$(date +%s)" "$(date +%s)" "$(date +%s)" > "$UTA/.behind-skips"
-out_ut_ctl="$(SYNC_SEND_STUCK_AFTER=0 SYNC_RECONCILE_RETRY=3600 ut_send in_progress)"
+out_ut_ctl="$(SYNC_SEND_STUCK_AFTER=0 UT_RETRY=3600 ut_send in_progress)"
 mv "$UTA/.sent-over-untested.aside" "$UTA/.sent-over-untested"; rm -f "$UTA/.behind-skips"
 check "#1398 without that record the same clone does report this clone has not sent" \
   "grep -q 'this clone has not sent' <<< \"\$out_ut_ctl\""

@@ -116,7 +116,7 @@ WHY="Dan decided on 2026-11-25 that a skill shipped by an MCP server waits for h
 decide() {
   # shellcheck source=lib/ask-awake.sh
   if . "$HOOK_DIR/lib/ask-awake.sh" 2>/dev/null; then
-    ask_awake_or_refuse server-skill-ask.sh "$1" "$2 $WHY"
+    ask_awake_or_refuse server-skill-ask.sh "$1" "$2 $WHY" "$payload"
   else
     hook_deny_json "server-skill-ask.sh refused $1: $2 $WHY, and whether Dan is asleep could not be told, so it could not be asked about either: at night sleep mode answers such a question itself. lib/ask-awake.sh is missing beside this hook. A pull of the shared config puts it back, then send the call again."
   fi

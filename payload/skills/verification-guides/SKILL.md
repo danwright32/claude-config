@@ -74,7 +74,11 @@ each and the touched areas out, exit 7 on any unowned or ambiguous file.
 
 A guide, `.claude/verification/guides/<area>.md`, follows [guide-template.md](guide-template.md):
 the sections Roles, Reach, State setup, Checks and Known traps, with three to six checks written
-`- [C1] <one sentence>`. `verification.py guide check <guide>` refuses any other shape.
+`- [C1] <one sentence>`. That is a by hand guide. A model check guide, for a rule about the order
+things happen in, follows [model-check-template.md](model-check-template.md) instead (Model check
+guides, below). A guide is one kind or the other by its sections, the way a screen is web or native
+by its keys: a guide with sections of both is refused as `guide-mixed-kinds`.
+`verification.py guide check <guide>` refuses any other shape and prints the guide's `kind`.
 
 The run record is one fenced block per area in the run's PR comment, under a table a person reads.
 It is rendered by `verification.py record render`, never typed. Render also keeps a fingerprint of
@@ -174,14 +178,30 @@ that exited non zero, or that had to be killed makes the run `unmeasured` with t
 (`egress.jsonl` records every ending as `beat-ended`). A connection that was seen outside the
 allowed hosts still reads `not-clean`, with the gap said beside it.
 
+Test connections are also made where the heartbeat alone leaves a stretch open: one right before
+serve is started and one right after, and one right before each drive call's helper starts and one
+right after it ends. The kernel's limit on reports is one for the whole Mac, so every monitor also
+writes each test connection and canary it makes, and each report of one, to a ledger every run on
+the Mac shares (`~/.claude-verification/egress-ledger`, one file a run, removed a day after its
+last line; `VERIFICATION_HOME` does not move it). A run reads `unmeasured` when a test connection
+around one of its drive calls was never reported or could not be made, when a drive call has none
+after it (its helper was still running when the run ended, `drive` was killed, or `drives.jsonl`
+logs more calls than the ledger closes), when another
+run's test connection made while this run measured was never reported, or when the ledger could
+not be written or read. The receipt records it as `egress.ledger`: `drive_beats` (`fired`,
+`reported`, `unmade`, `unclosed`, `failure`), `other_runs` (`runs`, `unreported`, the receipt ids
+they came `from`, `failure`) and `failure`.
+
 So on a Mac that withholds reports this check cannot be relied on for a clean reading, and in
 `block` mode a pull request that needs an area's run cannot merge on a receipt from that Mac,
 until the monitor refuses every host the project has not allowed instead of watching for them
-(#3576, not built). A Mac that reports everything reads as before. Two things are not covered,
+(#3576, not built). A Mac that reports everything reads as before. Three things are not covered,
 stated: a run on a withholding Mac that starts and ends after a window's withheld reports are
 spent (a second run within the minute) can still read `clean`, with every one of its test
-connections reported; and a window whose withheld reports all fall on connections by serve or the
-drive helper, between two test connections a second apart, leaves no test connection unreported.
+connections reported; a window whose withheld reports all fall on connections by serve or the
+drive helper, between two test connections, leaves no test connection unreported; and a report
+withheld from a program that is no verification run's, or from a run whose monitor predates the
+ledger, is seen by nobody.
 Whether the work MacBook or another macOS version withholds reports is not established.
 
 ## CREATE
@@ -325,6 +345,101 @@ If the runner ends without stopping, `run_session.py stop <receipt id>` from the
 stops serve, runs the project's stop command and removes the worktree; the run's deadline does the
 same unattended.
 
+## Model check guides
+
+A by hand guide checks what a person sees. Some rules are about the order things happen in: a
+retry after a slow reply, a timeout that fires while the reply is on its way, two requests for one
+record at once. No screen shows those, and a test covers only the orders somebody thought to write.
+A model check writes the code's steps down as a small TLA+ model and has the TLC checker try every
+order they can happen in, against rules Dan approved. A rule about every input to a calculation is
+not this kind: that is a property test (claude-config#3450).
+
+What one cost, measured once on 2026-11-22 in a work repository (#3471): one agent, about 376,000
+tokens and 35 minutes, 61 checker runs, on one defect where an update to an outside system could be
+delivered twice after a slow reply. It reproduced that defect, ruled out two of three proposed
+fixes and found a gap a code read had missed. One sample: say the cost when proposing one, since
+the agent is paid.
+
+The guide is the guide of an area like any other: areas.json lists it, the area's `owns` patterns
+are the files the model was written from, and `bucket` finds it touched as it finds any area. Its
+`## Last checked` section records the commit it was last checked against and the result.
+`verification.py guide stale <areas.json> <area> [--repo <checkout>]` lists the owned files changed
+since that commit, committed or not (a new file git ignores is left out), and exits 9
+(`guide-stale`) when there are any or the guide says `never`, so a change to those files means
+running it again; 3 (`commit-missing`) when the checkout lacks the commit. A model check area is
+never served or driven: leave it out of the runner's `--areas`, and run it by the steps below
+instead.
+
+When a plan's `Must always be true` list ([../milestone/MUST-ALWAYS-BE-TRUE.md](../milestone/MUST-ALWAYS-BE-TRUE.md),
+claude-config#3457) holds a rule about order that nothing keeps true yet, the session offers a model
+check for it by AskUserQuestion picker. Offered, never required: whether a plan must name one is
+Dan's open question on #3471. The guide keeps the plan's rule numbers, and once it exists the plan's
+rule names it as a `model check`, by the guide's path.
+
+### The tools
+
+A model check needs a Java runtime and the TLA+ tools jar (`tla2tools.jar`). Before anything else:
+
+    python3 ~/.claude/skills/verification-guides/scripts/model_tools.py check
+
+Exit 0 with `"ready": true` means java starts and the jar's SHA-256 equals the 64 hex characters
+recorded beside it (`<jar>.sha256`), and nothing more: the script compares the jar with that file
+and cannot tell where either came from. Any other exit means the model check could not run, with
+one `verification: model-tools-<kind>:` line per reason: never report that as a pass, and never
+fall back to reasoning about orders by hand and calling it checked.
+
+On first use the tools are absent. Installing them is an asked step, for two reasons: it downloads
+and installs software on Dan's Mac, and it decides what the jar is trusted against. Ask him by
+AskUserQuestion picker first, naming what goes where (a Java runtime, and the jar from the TLA+
+project's own release page into `~/.claude-verification/tools/`, outside `~/.claude`, so the sync
+never carries it) and what would be written into `tla2tools.jar.sha256`. The TLA+ project's release
+notes give a SHA-1 for the files of some releases and a SHA-256 for none: of its five newest
+releases, v1.8.0, v1.7.4 and v1.7.2 had a SHA-1 and v1.7.3 and rolling had none. For the two newest
+(v1.8.0 and rolling) GitHub shows a SHA-256 digest of its own beside each file, worked out by
+GitHub when the file was uploaded and not by the project. All of that was read from GitHub on
+2026-11-29, and it differs from one release to the next, so read the release being installed. A
+SHA-1 in the record is refused as `model-tools-unverified`, and so is GitHub's digest with its
+`sha256:` prefix left on. A SHA-256 the session computes from the file it has just downloaded
+proves nothing, because it matches whatever arrived: never write that into the record and call the
+jar verified. Which of these, if any, the jar is trusted against is Dan's decision. Dan decides what
+to trust (#3471); until he has, the record stays unwritten and the model check could not run.
+
+### The steps, in order
+
+The agent doing a model check is held to each step, and says in its report which it did.
+
+1. **Rules first.** Write each rule as one sentence in the words a user of the feature would use,
+   with its good outcome (what must still be able to happen beside it), and one line on what the
+   rules leave out. Take them from the plan's list when there is one. Each rule is approved by Dan,
+   one sentence at a time, before anything is modeled: ask with AskUserQuestion, show him what the
+   rules leave out in the same question, and wait for his answer. If Dan is asleep or away (sleep
+   mode is on), the session holds the question for his return, writes nothing modeled, and goes
+   on with other work: it never picks for him, and silence is never approval. His approval date
+   goes on each rule's `Approved by Dan:` line.
+2. **The model is written from the code**, read at the commit being checked, never from an issue,
+   a plan or a memory of how it works. Each step in the model names the file and function it stands
+   for in `## Model`, and every bound the model sets is written beside what the code allows.
+3. **Each rule is shown not to pass emptily.** For every rule, check that its good outcome can
+   happen in the model (state its opposite as a rule and see the checker break it). A rule that
+   holds in a model where nothing happens proves nothing; fix the model.
+4. **A known defect must fail first.** Where a defect is known, the model of today's code must
+   fail the rule it breaks before any fix is modeled. A model of broken code that passes is a
+   wrong model: fix the model, never the rule.
+5. **Each proposed fix is checked**, one model per fix. Each fix that passes is then broken on
+   purpose (take out the part that is meant to matter) and the check must fail; a fix that passes
+   both ways is not proved.
+6. **No rule is loosened to get a pass**: not its sentence, not a bound made smaller than the code
+   allows, not a step left out. A rule that needs changing goes back to Dan as step 1.
+7. **The shortest failing path is reported in plain words**: numbered steps of what happens (the
+   update is sent, the reply is slow, the retry fires), never a dump of the checker's states.
+8. **Record it.** Write the commit and the result under `## Last checked` in the same pull request,
+   and run `verification.py guide check` on the guide.
+
+### Where it came from
+
+The steps above are adapted, in our own words, from the `create-formal-verification-skill` skill in
+the pstack plugin (MIT license), first tried on 2026-11-22 (#3471). No text of it is copied here.
+
 ## The merge check
 
 `hooks/require-verification-run.sh` (claude-config#1529) judges every merge in a repository whose
@@ -372,3 +487,10 @@ These are what the merge check expects that nothing here can supply yet, said ra
   (shoot_web.mjs for a route, shoot_native.py for a native screen).
 - **The native app's frame list.** The camera ships here (native/VerificationShot.swift); each
   native app's test supplies its frames.
+- **A model check's record.** The merge check reads no model check guide's `## Last checked`, and
+  no run record verifies a model check area, because a served run checks no model. So the merge
+  check refuses the area as `model-check-area` whatever record the pull request carries: the guide
+  on the base branch decides the kind, and a pull request that rewrites that guide as a by hand
+  guide is judged by the guide it found, not the one it wrote. A pull request touching one is
+  reported as unverified in `warn`, and in `block` it merges only on the deliberate override
+  (#3471).

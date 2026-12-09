@@ -129,6 +129,9 @@ for op in ops:
         # About 280 characters of rule and 200 of SHORT line, in plain ASCII.
         sections[1][1].append(entry(int(arg), rule="Rule %d " % int(arg) + " ".join(["guard"] * 45) + ".",
                                     short="Rule %d " % int(arg) + " ".join(["index"] * 32) + "."))
+    elif kind == "addtwoshort":
+        # A plain entry whose SHORT line takes two rows in the picker, one more than add's.
+        sections[1][1].append(entry(int(arg), short="Rule %d in one line for the index, long enough to take a second row of the picker by itself." % int(arg)))
     elif kind == "change":
         s, i = find(int(arg)); s[1][i][0] = s[1][i][0].replace("must be seen", "has to be seen")
     elif kind == "short":
@@ -211,17 +214,18 @@ expect_calls() {  # $1 = description, $2 = how many reads of GitHub
   if [ "$(calls)" = "$2" ]; then pass; else fail "$1: wanted $2 reads of GitHub, got $(calls): $(tr '\n' '|' < "$WORK/gh.log")"; fi
 }
 
-# answer <the refusal's reason> [extra question line] [answer] [filled] [a third option]: appends to
-# the transcript the picker the refusal names, built from its own words, answered as given
-# (default: the merge answer), as Claude Code records it. `filled` sends the answer already filled
-# in; a third option is one the merge form does not have.
+# answer <the refusal's reason> [extra question line] [answer] [filled] [a third option] [bare]:
+# appends to the transcript the picker the refusal names, built from its own words, answered as
+# given (default: the merge answer), as Claude Code records it. `filled` sends the answer already
+# filled in; a third option is one the merge form does not have; `bare` leaves out the closing line
+# of the session's own, so the question is the refusal's lines and nothing else.
 answer() {
-  python3 - "$TRANSCRIPT" "$1" "${2:-}" "${3:-Merge these lessons}" "${4:-}" "${5:-}" <<'PY'
+  python3 - "$TRANSCRIPT" "$1" "${2:-}" "${3:-Merge these lessons}" "${4:-}" "${5:-}" "${6:-}" <<'PY'
 import json, re, sys, time
-path, reason, extra, chosen, filled, third = sys.argv[1:7]
+path, reason, extra, chosen, filled, third, bare = sys.argv[1:8]
 meta = json.loads(re.search(r'metadata (\{.*?\})\.', reason).group(1))
 block = reason.split("on a line of its own:\n\n", 1)[1].split("\n\n", 1)[0]
-question = block + ("\n" + extra if extra else "") + "\nMay it merge?"
+question = block + ("\n" + extra if extra else "") + ("" if bare else "\nMay it merge?")
 ask = {"questions": [{"question": question, "header": "Lessons", "multiSelect": False,
                       "options": [{"label": "Merge these lessons", "description": "The pull request may merge."},
                                   {"label": "Do not merge", "description": "The pull request stays open."}]}],
@@ -266,6 +270,25 @@ with open(path, "a") as f:
         "toolUseResult": {"questions": ask["questions"], "answers": {question: "Merge these lessons"}}}) + "\n")
 PY
 }
+# picker_rows: the rows the staged change's count line, rules and SHORT lines take in the picker by
+# themselves, and the most a question may take, both as the shared check counts them. A fixture
+# said to sit at the picker's limit is measured there by this, not by the gate under test.
+picker_rows() {
+  python3 - "$HOOK_DIR/lib/lesson-merge.py" "$WORK/gh/blob-$MB_SHA" "$WORK/gh/blob-$HEAD_SHA" <<'PY' \
+    | node --experimental-strip-types --no-warnings "$HOOK_DIR/lib/picker-check.mjs" 2>&1 | jq -r '.sizes[0] | "\(.rows) of \(.maxRows)"' 2>&1
+import importlib.util, json, sys
+rule_file, base, head = sys.argv[1:4]
+sys.dont_write_bytecode = True   # the rule sits in a folder the sync carries
+spec = importlib.util.spec_from_file_location("lesson_merge_rule", rule_file)
+rule = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(rule)
+c = rule.change(open(base, encoding="utf-8", errors="replace").read(), open(head, encoding="utf-8", errors="replace").read())
+question = "\n".join([rule.facts("acme/widget", 7, c)] + rule.shown_lines(c))
+print(json.dumps({"sizes": True, "asks": [{"questions": [{"question": question, "header": "Lessons", "multiSelect": False,
+    "options": [{"label": "Merge these lessons", "description": "The pull request may merge."},
+                {"label": "Do not merge", "description": "The pull request stays open."}]}]}]}))
+PY
+}
 fresh() { rm -rf "$RECORD"; : > "$TRANSCRIPT"; }
 # said <name>: with LESSONS_GATE_TEST_KEEP naming a folder, the refusal just given is written there
 # under that name, so its words can be read cold, as a session gets them (L21).
@@ -298,8 +321,12 @@ rm -rf "$RECORD"
 PAYLOAD_EXTRA='"session_id":"me''rge-when-ready"' run_hook "$MERGE 7 --repo acme/widget --squash --match-head-commit $HEAD_SHA"
 expect_deny "with no record and no transcript the helper's ask is refused" "Dan has not answered the lesson picker"
 
-# Starting the helper keeps his answer on the record, and decides nothing.
-run_hook "bash ~/.claude/hooks/lib/$HELPER_NAME 7 --repo acme/widget --squash"
+# Starting the helper keeps his answer on the record, and decides nothing. The home is the suite's
+# own, holding the hooks under test, so the helper the command names is the one beside this gate
+# whatever this machine's own home holds: the gate reads the script file the command runs (#3772).
+mkdir -p "$WORK/helper-home/.claude"
+ln -s "$HOOK_DIR" "$WORK/helper-home/.claude/hooks"
+run_hook "bash ~/.claude/hooks/lib/$HELPER_NAME 7 --repo acme/widget --squash" HOME="$WORK/helper-home"
 expect_allow "starting the merge helper is not refused"
 expect_calls "and reads nothing from GitHub" 0
 if [ "$(wc -l < "$RECORD/answers.jsonl" 2>/dev/null | tr -d ' ')" = 1 ]; then pass; else fail "starting the helper keeps his answer on the record: $(ls "$RECORD" 2>&1)"; fi
@@ -443,6 +470,18 @@ said asleep
 run_hook "$MERGE 7 --squash"; answer "$reason"
 run_hook "$MERGE 7 --squash" CLAUDE_SLEEP_RECORD="$WORK/asleep.json"
 expect_allow "an answer he gave before the night still covers the merge while he sleeps"
+# In the session Dan took out of the night with /wake-here (claude-config#4437) he is there to ask,
+# so the same merge is put to him as when he is awake; in any other session it still waits.
+fresh; pull add:900
+mkdir -p "$WORK/left/awake/g-left"
+printf '{"v":1,"generation":"g-left","until":%s000,"bootTime":%s}\n' "$(( $(date +%s) + 3600 ))" "${boot:-0}" > "$WORK/left/current.json"
+printf '{"v":1,"generation":"g-left","session":"sess-1","at":0}\n' > "$WORK/left/awake/g-left/sess-1.json"
+run_hook "$MERGE 7 --squash" CLAUDE_SLEEP_RECORD="$WORK/left/current.json"
+expect_deny "in the session that left the night, the merge is put to Dan as when he is awake" "Dan has not answered the lesson picker"
+if says "Dan is asleep"; then fail "and the refusal does not say he is asleep: $reason"; else pass; fi
+mv "$WORK/left/awake/g-left/sess-1.json" "$WORK/left/awake/g-left/another-session.json"
+run_hook "$MERGE 7 --squash" CLAUDE_SLEEP_RECORD="$WORK/left/current.json"
+expect_deny "with only another session out of the night, the merge still waits" "Dan is asleep (sleep mode), so he is not asked tonight: this merge waits for him."
 
 # --- it refuses whenever it cannot tell (fail closed) -----------------------------------------------------------------
 fresh; pull add:900
@@ -589,6 +628,110 @@ run_hook "echo '{}' >> ~/.claude/state//$RECORD_NAME_WORDS/answers.jsonl"
 expect_deny "#3583 a shell command naming the record with a doubled slash is refused" "is written only by lessons-me""rge-gate.sh"
 run_hook "echo '{}' >> ~/.claude/state/./$RECORD_NAME_WORDS/answers.jsonl"
 expect_deny "#3583 a shell command naming the record with a dot is refused" "is written only by lessons-me""rge-gate.sh"
+
+# --- the gates' readings of script files, and the key they sign them with (claude-config#4337) -------------------
+# The folder is named with no word of its own, so each refusal below is by where the path lands.
+READINGS="$WORK/kept-readings"
+READINGS_NAME_WORDS="me""rge-readings"
+READINGS_ARE="where the gates that guard a pull request's me""rge keep their readings of script files"
+RECORD_FILE="$READINGS/a-reading"
+mkdir -p "$READINGS"
+readings_write() { write_to "$1" MT_READING_DIR="$READINGS" "${@:2}"; }
+readings_write "$RECORD_FILE"
+expect_deny "#4337 a Write of a reading in the gates' folder is refused" "$READINGS_ARE"
+expect_deny "#4337 and the refusal says what a reading put there would do" "no gate takes a reading it cannot prove a gate wrote"
+run_tool Edit "{\"file_path\":$(json "$RECORD_FILE"),\"old_string\":\"0\",\"new_string\":\"1\"}" MT_READING_DIR="$READINGS"
+expect_deny "#4337 an Edit of a reading is refused" "$READINGS_ARE"
+run_tool MultiEdit "{\"file_path\":$(json "$RECORD_FILE"),\"edits\":[{\"old_string\":\"0\",\"new_string\":\"1\"}]}" MT_READING_DIR="$READINGS"
+expect_deny "#4337 a MultiEdit of a reading is refused" "$READINGS_ARE"
+run_tool NotebookEdit "{\"notebook_path\":$(json "$RECORD_FILE"),\"new_source\":\"x\"}" MT_READING_DIR="$READINGS"
+expect_deny "#4337 a NotebookEdit naming a reading is refused" "$READINGS_ARE"
+readings_write "$RECORD_FILE.claim"
+expect_deny "#4337 any file in the folder of the readings is the gates' own" "$READINGS_ARE"
+readings_write "$READINGS.key"
+expect_deny "#4337 a Write of the key beside the folder is refused" "the key they sign them with"
+readings_write "$(printf '%s' "$READINGS" | tr 'a-z' 'A-Z').KEY"
+expect_deny "#4337 the key spelled in another case is the same file on a Mac" "the key they sign them with"
+readings_write "$(printf '%s' "$RECORD_FILE" | tr 'a-z' 'A-Z')"
+expect_deny "#4337 a reading spelled in another case is the same file on a Mac" "$READINGS_ARE"
+readings_write "$WORK/repo/..//kept-readings/./x"
+expect_deny "#4337 the folder reached through .., a doubled slash and a dot is the folder" "$READINGS_ARE"
+readings_write "../kept-readings/x"
+expect_deny "#4337 the folder named from the session's own folder is the folder" "$READINGS_ARE"
+ln -s "$READINGS" "$WORK/a-side-door"
+readings_write "$WORK/a-side-door/x"
+expect_deny "#4337 the folder reached through a linked folder is the folder" "$READINGS_ARE"
+: > "$READINGS.key"; ln -s "$READINGS.key" "$WORK/an-alias-for-the-key"
+readings_write "$WORK/an-alias-for-the-key"
+expect_deny "#4337 the key reached through a linked file is the key" "the key they sign them with"
+rm -f "$READINGS.key"
+PAYLOAD_EXTRA="$PAYLOAD_EXTRA"',"agent_id":"a1b2c3d4"' readings_write "$RECORD_FILE"
+expect_deny "#4337 a subagent's Write of a reading is refused alike" "$READINGS_ARE"
+# Outside a test run the folder is the one under the home folder, and one the environment names is
+# not the gates' folder.
+write_to "$WORK/home/.claude/state/$READINGS_NAME_WORDS/x" HOOK_TESTS_RUNNING= CLAUDE_HOME= HOME="$WORK/home"
+expect_deny "#4337 outside a test run the folder under the home folder is the one guarded" "$READINGS_ARE"
+write_to "$WORK/home/.claude/state/$READINGS_NAME_WORDS.key" HOOK_TESTS_RUNNING= CLAUDE_HOME= HOME="$WORK/home"
+expect_deny "#4337 outside a test run the key under the home folder is the one guarded" "the key they sign them with"
+readings_write "$RECORD_FILE" HOOK_TESTS_RUNNING= CLAUDE_HOME= HOME="$WORK/home"
+expect_allow "#4337 outside a test run a folder the environment names is not the gates' folder"
+# With python3 gone the path cannot be followed, and one that holds the folder's own name is held.
+mkdir -p "$WORK/nopy"
+for tool in bash cat jq env sed grep tr printf dirname basename git; do
+  [ -n "$(command -v "$tool" 2>/dev/null)" ] && ln -sf "$(command -v "$tool")" "$WORK/nopy/$tool"
+done
+write_to "$WORK/home/.claude/state/$READINGS_NAME_WORDS/x" HOME="$WORK/home" PATH="$WORK/nopy"
+expect_deny "#4337 with no python3 a Write naming the folder is held" "could not be followed on disk"
+# The folder the reader really writes to, measured from a reading made as a gate makes one outside
+# a test run: the record it left and the key beside it are both refused to a Write.
+mkdir -p "$WORK/reader-home" "$WORK/reader-repo/.git"
+printf '#!/usr/bin/env bash\necho building\ngh pr view 7 --json me''rgeable\n' > "$WORK/reader-repo/plain.sh"
+(
+  unset HOOK_TESTS_RUNNING MT_READING_DIR CLAUDE_HOME; HOME="$WORK/reader-home"
+  . "$HOOK_DIR/lib/me""rge-target.sh" || exit 0
+  mt_is_pr_me""rge 'bash ./plain.sh' "$WORK/reader-repo" "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"bash ./plain.sh\"},\"cwd\":$(json "$WORK/reader-repo"),\"tool_use_id\":\"toolu_guarded\"}"
+) >/dev/null 2>&1
+left_record=""; left_key=""
+left_all="$(find "$WORK/reader-home" -type f)"
+record_name='^[0-9a-f]{64}$'
+while IFS= read -r left; do
+  if [[ "${left##*/}" =~ $record_name ]]; then left_record="$left"; fi
+  case "$left" in *.key) left_key="$left" ;; esac
+done <<< "$left_all"
+if [ -n "$left_record" ] && [ -n "$left_key" ]; then pass; else fail "#4337 control: a reading made outside a test run left no record and key under its home folder, so the two rows below measure nothing: ${left_all//$'\n'/ }"; fi
+write_to "${left_record:-$WORK/none}" HOOK_TESTS_RUNNING= CLAUDE_HOME= HOME="$WORK/reader-home"
+expect_deny "#4337 the record a real reading left is in the folder the guard refuses" "$READINGS_ARE"
+write_to "${left_key:-$WORK/none}" HOOK_TESTS_RUNNING= CLAUDE_HOME= HOME="$WORK/reader-home"
+expect_deny "#4337 the key a real reading made is the key the guard refuses" "the key they sign them with"
+# What is not the folder or its key is not refused.
+readings_write "$READINGS-notes/x"
+expect_allow "#4337 a Write to a folder whose name only starts the same is let through"
+readings_write "$READINGS.key.txt"
+expect_allow "#4337 a Write to a file whose name only starts as the key's does is let through"
+run_tool Write "{\"file_path\":$(json "$WORK/repo/notes.md"),\"content\":$(json "the readings are in $READINGS and ~/.claude/state/$READINGS_NAME_WORDS")}" MT_READING_DIR="$READINGS"
+expect_allow "#4337 a Write whose text names the folder, to another file, is let through"
+expect_calls "#4337 and a tool that writes a file reads nothing from GitHub" 0
+
+# The shell: a command naming the folder or its key is refused, a read as much as a write.
+SHELL_SAYS="Only the gates write there"
+run_hook "echo x > ~/.claude/state/$READINGS_NAME_WORDS/abc"
+expect_deny "#4337 a shell command writing into the folder of the readings is refused" "$SHELL_SAYS"
+run_hook "cat ~/.claude/state/$READINGS_NAME_WORDS.key"
+expect_deny "#4337 a shell command reading the key is refused" "$SHELL_SAYS"
+run_hook "cp /tmp/k ~/.claude/state/$READINGS_NAME_WORDS.key"
+expect_deny "#4337 a shell command writing the key is refused" "$SHELL_SAYS"
+run_hook "ls -la ~/.claude/state/$READINGS_NAME_WORDS"
+expect_deny "#4337 a shell command listing the folder is refused" "$SHELL_SAYS"
+run_hook "rm -rf ~/.claude/STATE/ME""RGE-READINGS"
+expect_deny "#4337 a shell command naming the folder in capitals is refused" "$SHELL_SAYS"
+run_hook "echo x > ~/.claude/state//$READINGS_NAME_WORDS/abc"
+expect_deny "#4337 a shell command naming the folder with a doubled slash is refused" "$SHELL_SAYS"
+run_hook "echo x > ~/.claude/state/./$READINGS_NAME_WORDS/abc"
+expect_deny "#4337 a shell command naming the folder with a dot is refused" "$SHELL_SAYS"
+run_hook "python3 -c 'open(\"$WORK/home/.claude/state/$READINGS_NAME_WORDS/abc\", \"w\")'"
+expect_deny "#4337 an interpreter whose text names the folder is refused" "$SHELL_SAYS"
+run_hook "echo the $READINGS_NAME_WORDS are the gates' own"
+expect_allow "#4337 a shell command holding the folder's name with no state folder before it is let through"
 
 # --- item 1, by the state reached: the record holds a line Dan did not answer -------------------------------------
 # Whatever put the line there, it covers nothing: a line is believed only when the transcript it
@@ -864,11 +1007,58 @@ expect_deny "#3583 an answer to the count and one line about the change does not
 answer "$five"
 run_hook "$MERGE 7 --squash"
 expect_allow "#3583 an answer to the question that showed all five covers the merge"
-# Six of the same entries take one row more than the picker's limit: the sweep form is kept for it.
-fresh; pull change:1 change:2 change:3 change:4 change:5 change:6
+# --- the picker's own limit decides what fits, held from both sides (#3959) -------------------------------------------
+# Six plain added entries: their count line, rules and SHORT lines take exactly the rows a question
+# may take, with no row left for a closing line of the session's own. They fit, so he is shown every
+# one, and the session is told to add nothing.
+fresh; pull add:901 add:902 add:903 add:904 add:905 add:906
+if [ "$(picker_rows)" = "20 of 20" ]; then pass; else fail "#3959 the fixture at the picker's limit should measure 20 rows of 20, measured: $(picker_rows)"; fi
 run_hook "$MERGE 7 --squash"
-expect_deny "#3583 a change one row too tall for the picker keeps the sweep form" 'a line starting "The change: "'
-case "$nl$reason" in *"${nl}L1: "*) fail "#3583 and the sweep form lists no rule: $reason" ;; *) pass ;; esac
+expect_deny "#3959 six added entries that fill the picker are refused, naming the count" "6 entries added (L901, L902, L903, L904, L905, L906)."
+expect_deny "#3959 and each rule is shown, the first" "L901: Rule 901 says a guard must be seen to fail before anybody trusts what it reports."
+expect_deny "#3959 the last" "L906: Rule 906 says a guard must be seen to fail before anybody trusts what it reports."
+expect_deny "#3959 with its SHORT line" "SHORT: Rule 906 in one line for the index."
+if says 'a line starting "The change: "'; then fail "#3959 lines that fill the picker are not asked about as a count: $reason"; else pass; fi
+expect_deny "#3959 the refusal says the lines fill the question" "20 rows of the 20 a question may take"
+expect_deny "#3959 and that the session adds no line of its own" "Add no line of your own"
+six="$reason"; said six-entries-fill-the-picker
+# An answer to the count and a summary does not cover entries he could have been shown.
+answer_count "The change: adds six entries about guards that must be seen to fail."
+run_hook "$MERGE 7 --squash"
+expect_deny "#3959 an answer to a count and a summary does not merge six entries that fit the picker" "the question he read did not hold"
+# His answer to the question that showed every line, those lines and nothing else, merges it.
+fresh; answer "$six" "" "" "" "" bare
+run_hook "$MERGE 7 --squash"
+expect_allow "#3959 his answer to the question that showed all six entries covers the merge"
+PAYLOAD_EXTRA='"session_id":"me''rge-when-ready"' run_hook "$MERGE 7 --repo acme/widget --squash --match-head-commit $HEAD_SHA"
+expect_allow "#3959 and the merge helper's ask finds that answer through the record"
+# A question one line taller than the picker shows whole is not his answer, at the limit as anywhere.
+fresh; answer "$six"
+run_hook "$MERGE 7 --squash"
+expect_deny "#3959 an answer to those lines with a closing line added, a row past the limit, is not taken" "An answer was not taken"
+# The answer is for exactly these entries. One of the six reworded on the branch is another change:
+# the count line reads the same, and his answer to the first text no longer covers it.
+fresh; answer "$six" "" "" "" "" bare
+pull add:901 add:902 add:903 add:904 add:905 add:906 change:906
+run_hook "$MERGE 7 --squash"
+expect_deny "#3959 his answer does not cover the six entries once one is reworded" "Dan has not answered the lesson picker"
+expect_deny "#3959 the entry is shown again as it now reads" "L906: Rule 906 says a guard has to be seen to fail before anybody trusts what it reports."
+six_reworded="$reason"
+# Nor does a question that showed every line of the first text, put under the reworded change's
+# sha256: the lines he read are held to the entries as they are now.
+fresh; answer "${six_reworded%%on a line of its own:*}on a line of its own:${six#*on a line of its own:}" "" "" "" "" bare
+run_hook "$MERGE 7 --squash"
+expect_deny "#3959 a question showing the first text under the reworded change's sha256 does not cover it" 'the question he read did not hold the line "L906: Rule 906 says a guard has to be seen'
+# One row past the limit: the same six with one SHORT line a row longer. The count question is kept
+# for it, and its answer, with the line about the change, merges it as before.
+fresh; pull add:901 add:902 add:903 add:904 add:905 addtwoshort:906
+if [ "$(picker_rows)" = "21 of 20" ]; then pass; else fail "#3959 the fixture one row past the picker's limit should measure 21 rows of 20, measured: $(picker_rows)"; fi
+run_hook "$MERGE 7 --squash"
+expect_deny "#3959 a change one row too tall for the picker keeps the count question" 'a line starting "The change: "'
+case "$nl$reason" in *"${nl}L901: "*) fail "#3959 and the count question lists no rule: $reason" ;; *) pass ;; esac
+answer "$reason" "The change: adds six entries about guards, one with a long line for the index."
+run_hook "$MERGE 7 --squash"
+expect_allow "#3959 and one row past the limit the count question's answer still merges"
 # Whether it fits is the shared check's answer. Where that check cannot be run, no picker is named.
 mkdir -p "$WORK/no-check"; printf '#!/usr/bin/env bash\necho "node: cannot run" >&2\nexit 1\n' > "$WORK/no-check/node"; chmod +x "$WORK/no-check/node"
 fresh; pull change:1 change:2 change:3 change:4 change:5

@@ -34,6 +34,10 @@
 # WHAT IT CANNOT TELL is said, never passed over: the process table could not be read, this
 # session's shells are not recorded, or the agent's transcript could not be read. Each lets the
 # hand back through with a systemMessage (lib/hook-notice.sh), the first two once a session.
+# A process tied to the session that nothing ties to this agent is said as one that could not be
+# placed, and spooled (the reasons are the reader's UNPLACED); it is never refused as the agent's,
+# since another agent running at the same time may have started it and still be using it
+# (claude-config#4004).
 #
 # WHILE DAN IS ASLEEP (lib/sleep.sh's sleep_active; Dan's choice on 2026-11-25, held by
 # tests/test-sleep-silence.sh) nothing is shown to him: a hand back naming nothing is still refused,
@@ -71,7 +75,7 @@ if payload_match "$payload" '"transcript_path"[[:space:]]*:[[:space:]]*"([^"\]*)
 say() {
   local text="$1" keep="${2-}" asleep=0
   # Asked only here, when there is something to say, so the common silent stop costs nothing more.
-  . "$HOOK_DIR/lib/sleep.sh" 2>/dev/null && sleep_active && asleep=1
+  . "$HOOK_DIR/lib/sleep.sh" 2>/dev/null && sleep_active --payload "$payload" && asleep=1
   [ "$asleep" -eq 1 ] && keep="$text"
   if [ -n "$keep" ]; then
     if bash "$HOOK_DIR/lib/issue-spool.sh" note "${cwd:-.}" "$keep" "agent-leftovers-gate.sh" "$parent" >/dev/null 2>&1; then

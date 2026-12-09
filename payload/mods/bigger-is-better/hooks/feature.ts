@@ -22,8 +22,23 @@ export const MOD = 'bigger-is-better'
 export const GUARD = 'the bigger is better guard'
 /** How a line said to Dan about this mod starts. */
 export const GUARD_SAID = 'The bigger is better guard'
+/** The names the two versions of an offer are shown under, in the picker and on the page. */
+export const ASKED_NAME = 'As asked'
+export const BIGGER_NAME = 'Bigger'
 
 export type Tool = Parameters<EngineInterface['tool']['register']>[0]
+
+/**
+ * The tools a session is shown in full at its start, because a refusal, a hold or a dispatch's
+ * answer tells the session to call one in the middle of a turn. Every other tool of the mod loads
+ * on demand through tool search, so a skill or a message that sends a session to one says to load
+ * it with ToolSearch first. The reason for each is in docs/mods-design.md, "Which tools load up
+ * front".
+ */
+export const UP_FRONT: ReadonlySet<string> = new Set(['offer', 'claim', 'result'])
+
+/** A tool that loads on demand, named with how to load it, for a message that sends a session to it. */
+export const loadFirst = (tool: string): string => `${tool} (load it with ToolSearch first: query "select:${tool}")`
 
 /** How a feature's function hands over a tool it offers, for the session start to register. */
 export type OffersTool = (tool: Tool) => void

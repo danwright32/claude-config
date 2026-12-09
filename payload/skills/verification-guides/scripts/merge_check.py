@@ -57,7 +57,9 @@ CLI: merge_check.py verdict <bundle> [--final]
   JSON, and the hook refuses on that.
 
 Every problem has its own kind, so distinct causes never share a message (L11): github-unreadable,
-base-areas-invalid, base-guide-missing, base-guide-invalid, files-incomplete, unowned-file,
+base-areas-invalid, base-guide-missing, base-guide-invalid, model-check-area (a model check guide
+on the base branch, which no run record verifies, #3471), base-guide-kind-unknown,
+files-incomplete, unowned-file,
 ambiguous-file, no-record, malformed-record, failing-record, record-not-base-guide,
 done-when-changed, stale-record, receipt-other-machine, receipt-missing, receipt-unreadable,
 receipt-mismatch, receipt-not-stopped, record-not-rendered, record-edited, egress-unmeasured,
@@ -500,6 +502,8 @@ class _Verdict:
         for name in touched:
             adef = next(a for a in areas["areas"] if a["name"] == name)
             guides[name] = self.base_guide(name, adef["guide"], final)
+            if guides[name] is not None and not self.record_can_verify(name, adef["guide"], guides[name]):
+                continue
             if entries is not None:
                 chosen[name] = _choose(entries, name, self.head)
                 rec, how = chosen[name]
@@ -586,12 +590,35 @@ class _Verdict:
             else:
                 self.need["guides"].append({"area": name, "path": gpath})
             return None
+        # A verification.py without the reader of both kinds is an older one, held beside this file
+        # by the sync. Its by hand reader returns no kind, which record_can_verify refuses.
+        parse = getattr(v, "parse_guide_of_either_kind", v.parse_guide)
         try:
-            return v.parse_guide(text)
+            return parse(text)
         except v.VerificationError as e:
             self.add("base-guide-invalid", name, "its guide %s on %s is malformed: %s" % (
                 gpath, self.where, "; ".join(m for _, m in e.problems[:3])))
             return None
+
+    def record_can_verify(self, name, gpath, guide):
+        """Whether a run record can verify this area at all, by the kind of its guide on the base
+        branch: a served run checks a by hand guide and nothing else. Says why not, and the area is
+        then judged by no record, so a pull request that rewrites its guide as another kind cannot
+        choose how it is judged. A kind this file does not know is refused, never read as by hand."""
+        kind = guide.get("kind")
+        if kind == "by-hand":
+            return True
+        if kind == "model-check":
+            self.add("model-check-area", name, "its guide %s on %s is a model check guide. A served run checks no model,"
+                     " so no verification-run record verifies this area, and the merge check does not read the guide's"
+                     " Last checked section yet (claude-config#3471). Follow the verification-guides skill's Model check"
+                     " guides steps for it. Rewriting the guide in this pull request changes nothing: the guide on %s is"
+                     " the one that judges" % (gpath, self.where, self.where))
+        else:
+            self.add("base-guide-kind-unknown", name, "its guide %s on %s was read without a kind this check knows (%r),"
+                     " so whether a run record can verify it cannot be told. The verification.py beside this check is"
+                     " not the version it was written for: run the config sync and try again" % (gpath, self.where, kind))
+        return False
 
     def judge_area(self, areas, name, guide, choice, pr_files, final):
         entry, how = choice

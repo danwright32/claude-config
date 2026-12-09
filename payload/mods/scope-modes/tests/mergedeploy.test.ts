@@ -1,9 +1,10 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { actsOf, addAnswer, dirsOf, HOLD_MERGES, isListed, judgeNight, MAY_DEPLOY, MERGE_NO_DEPLOY, nightRepos, policyOf, readMarker, readRepoLists, refusalOf, repoQuestion, type Place, type Scripts, type Where } from '../hooks/mergedeploy.ts'
+import { actsOf, addAnswer, dirsOf, HOLD_MERGES, isListed, judgeNight, MAY_DEPLOY, MERGE_NO_DEPLOY, nightRepos, noCheckoutSaid, openTonight, policyOf, postRefusal, readMarker, readRepoLists, refusalOf, repoQuestion, type Place, type Scripts, type Where } from '../hooks/mergedeploy.ts'
 import type { ModKitGh } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import type { Cmd } from '../hooks/nobuild.ts'
 import { API_MERGE_CASES } from './api-merge-cases.ts'
+import { MAYBE_ADDRESSES, MERGE_DOCUMENT, NEVER_ADDRESSES, READ_DOCUMENT, SURE_ADDRESSES } from './graphql-address-cases.ts'
 import { mergeHelperArgs } from './mod-kit/hooks/gh.ts'
 import { GH_REPO_FIXTURES } from './mod-kit/tests/gh-fixtures.ts'
 import { readCommands } from './read.ts'
@@ -184,6 +185,49 @@ describe('an owner whose every repository waits overnight (waitOwners)', () => {
   })
 })
 
+describe('a post from a folder that is no checkout, by the night\'s lists (#4382)', () => {
+  const OWNED = JSON.stringify({
+    v: 1,
+    waitOwners: ['Studio-Partner'],
+    mergeOnly: [{ repo: 'Acme-Corp/storefront', mergeDeploys: true }, { repo: 'o/merges-quietly', mergeDeploys: false }, { repo: 'o/twice', mergeDeploys: false }],
+    mayDeploy: ['o/deploys', 'Studio-Partner/listed', 'o/twice', 'o/unanswered'],
+  })
+  const night = nightRepos(readRepoLists(OWNED), [{ repo: 'o/unanswered', why: 'the before bed question about o/unanswered was not answered' }])
+  test('a night worker may post where the repository may deploy or only merge, whatever a merge there does', () => {
+    for (const repo of ['o/deploys', 'O/Deploys', 'o/merges-quietly', 'acme-corp/storefront']) expect({ repo, why: postRefusal(night, true, repo) }).toEqual({ repo, why: undefined })
+  })
+  test('every way the night closes a repository refuses the post, with the lists\' own reason', () => {
+    expect(postRefusal(night, true, 'o/new')).toBe('o/new is on neither list in mods/sleep-repos.local.json')
+    expect(postRefusal(night, true, 'o/unanswered')).toBe('the before bed question about o/unanswered was not answered')
+    expect(postRefusal(night, true, 'o/twice')).toBe('o/twice is on both lists in mods/sleep-repos.local.json')
+    expect(postRefusal(night, true, 'studio-partner/listed')).toBe('every repository owned by Studio-Partner waits overnight (waitOwners in mods/sleep-repos.local.json)')
+    expect(postRefusal(nightRepos(readRepoLists('{'), []), true, 'o/deploys')).toBe('mods/sleep-repos.local.json is not JSON')
+    expect(postRefusal(undefined, true, 'o/deploys')).toBe('the sleep record carries no merge and deploy lists')
+  })
+  test('a session that is not one of the night\'s workers is refused in every repository', () => {
+    expect(postRefusal(night, false, 'o/deploys')).toBe("this session is not one of the night's workers")
+    expect(postRefusal(night, false, 'o/new')).toBe("this session is not one of the night's workers")
+  })
+  test('the repositories open tonight are the two lists less every one the night closes', () => {
+    expect(openTonight(night)).toEqual(['o/deploys', 'Acme-Corp/storefront', 'o/merges-quietly'])
+    expect(openTonight(nightRepos(readRepoLists('{'), []))).toEqual([])
+    expect(openTonight(undefined)).toEqual([])
+    // Every one it names is one a post is allowed in, and no other listed repository is.
+    for (const repo of ['o/deploys', 'Acme-Corp/storefront', 'o/merges-quietly', 'Studio-Partner/listed', 'o/twice', 'o/unanswered'])
+      expect({ repo, open: postRefusal(night, true, repo) === undefined }).toEqual({ repo, open: openTonight(night).includes(repo) })
+  })
+  test('bedtime says in one line where a worker in no checkout can post, or that it cannot, and nothing for a night with none', () => {
+    expect(noCheckoutSaid(['this session'], night)).toBe(
+      ' In no checkout tonight: this session. The only GitHub writes made from there are a comment on an issue or a pull request and a new issue, each naming its repository with --repo, in: o/deploys, Acme-Corp/storefront, o/merges-quietly.',
+    )
+    expect(noCheckoutSaid(['this session', 'another session ("count the reads")'], { mayDeploy: ['o/deploys'], mergeOnly: [], closed: [] })).toBe(
+      ' In no checkout tonight: this session; another session ("count the reads"). The only GitHub writes made from there are a comment on an issue or a pull request and a new issue, each naming its repository with --repo, in: o/deploys.',
+    )
+    expect(noCheckoutSaid(['this session'], nightRepos(readRepoLists('{'), []))).toBe(' In no checkout tonight: this session. No repository is open tonight, so nothing can be written to GitHub from there.')
+    expect(noCheckoutSaid([], night)).toBe('')
+  })
+})
+
 describe('what a command does, by effect', () => {
   // #961: the repository a merge names, by gh and by the merge helper, on the table every reading
   // of a repository gh spells is pinned on (null is one that cannot be told, closed).
@@ -345,6 +389,32 @@ describe('what a command does, by effect', () => {
       .map(c => ({ command: c.command, repos: acts(c.command).filter(a => a.kind === 'merge').map(a => a.repo) }))
       .filter((r, i) => r.repos.length === 0 || r.repos.some(x => x !== withRepo[i]?.repo))
     expect(wrong).toEqual([])
+  })
+  // #4649: gh sends each of these spellings to GitHub's GraphQL address, or may, so a merge sent by
+  // one is a merge. The rows are the mod's own until the gates read the same spellings, since the
+  // shared table holds both recognisers to every row it carries.
+  test('a merge sent to the GraphQL address in any spelling gh sends there is a merge (#4649)', () => {
+    const sent = (address: string, flags = '') => kinds(`gh api${flags} '${address}' -f query='${MERGE_DOCUMENT}'`)
+    expect(SURE_ADDRESSES.filter(a => !sent(a).includes('merge'))).toEqual([])
+    expect(MAYBE_ADDRESSES.filter(a => !sent(a).includes('merge'))).toEqual([])
+    // Another host's address is read no more loosely than GitHub's.
+    expect(['graphql', '/graphql', 'https://api.github.com/graphql'].filter(a => !sent(a, ' --hostname ghe.example.invalid').includes('merge'))).toEqual([])
+    expect(acts(`gh api /graphql -f query='${MERGE_DOCUMENT}'`).map(a => a.what)).toEqual(['merge a PR through the GitHub API'])
+    expect(acts(`gh api '{branch}' -f query='${MERGE_DOCUMENT}'`).map(a => a.what)).toEqual(["merge a PR through the GitHub API, sent to {branch}, which may be GitHub's GraphQL address"])
+    // A document that cannot be read is judged as the strictest thing it could be, at each.
+    expect(kinds('gh api /graphql -F query=@land.graphql')).toEqual(['merge'])
+    expect(kinds('gh api https://api.github.com/graphql --input body.json')).toEqual(['merge'])
+    expect(acts(`gh api '{branch}' --input body.json`).map(a => a.what)).toEqual(["call the GitHub API with a query that could not be read, sent to {branch}, which may be GitHub's GraphQL address"])
+    expect(kinds(`gh api '/graphql?x=1' -f query='mutation { updateRef(input: {}) { clientMutationId } }'`)).toEqual(['push-default'])
+  })
+  test('control: a read sent there is no merge, and an address that is not GraphQL is read as before (#4649)', () => {
+    const read = (address: string) => kinds(`gh api '${address}' -f query='${READ_DOCUMENT}'`)
+    expect([...SURE_ADDRESSES, ...MAYBE_ADDRESSES].filter(a => read(a).length > 0)).toEqual([])
+    expect(MAYBE_ADDRESSES.filter(a => kinds(`gh api '${a}'`).length > 0)).toEqual([])
+    expect(NEVER_ADDRESSES.filter(a => kinds(`gh api '${a}' -f query='${MERGE_DOCUMENT}'`).length > 0)).toEqual([])
+    expect(acts('gh api -X PUT repos/o/r/pulls/12/merge')).toEqual([{ kind: 'merge', what: 'merge through the GitHub API (repos/o/r/pulls/12/merge)', repo: 'o/r' }])
+    // An address that may be GraphQL is still the REST call it is spelled as.
+    expect(kinds(`gh api -X PATCH repos/o/r/git/refs/heads/graphql -f sha=a1b2c3d4 -f query='${READ_DOCUMENT}'`, { defaultBranch: 'graphql', currentBranch: 'fix-843', scripts: null })).toEqual(['push-default'])
   })
   test('reads are not merges: viewing a PR, reading its merge state, a GraphQL query', () => {
     expect(kinds('gh pr view 12 --json mergeable')).toEqual([])

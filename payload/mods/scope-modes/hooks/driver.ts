@@ -661,8 +661,8 @@ export const REST_RESUME = 'Sleep mode: this session rested so its mods could lo
 
 /**
  * The background work still working, counted (#2511): a subagent the job watcher has seen move in
- * the last twenty minutes, a job this session kept that has not stalled, and a Monitor Claude Code
- * lists as running with the stop (#2897), named by its tool. Null for none.
+ * the last twenty minutes, a job this session kept that has not stalled, and a Monitor this session
+ * started that Claude Code lists as running with the stop (#2897, #4580), named by its tool. Null for none.
  */
 export const busyWords = (subagents: number, keptJobs: number, monitors = 0): string | null => {
   const part = (n: number, one: string) => (n > 0 ? [`${n} ${one}${n === 1 ? '' : 's'}`] : [])
@@ -707,10 +707,10 @@ export const overnightRules = (self: string, rootPath: string, goal: string) => 
     'Work it test first, open a pull request, and follow the repository\'s own merge rules.',
     // #3330: a done note ends its writer's claim (sleep-queue.sh done-noted), so the rules say so.
     `When an issue is finished, or cannot be, end the claim with \`bash ~/.claude/hooks/lib/sleep-queue.sh release ${root} <issue> ${me} done|parked|failed "<why>"\` (it writes the note for the report), then claim the next of the goal's issues. A done note you write yourself with sleep_note naming the issue ends your claim on it as done too, so a finished issue is never left held and timed.`,
-    // #1771: a question is asked before bed in a dialog, so it carries the answers Dan picks from,
-    // shown in an example (a rule an example breaks is the one copied, L270), and sleep_note
-    // refuses one with fewer than two.
-    'Write anything for Dan with sleep_note from ~/.claude/hooks/lib/sleep.sh: a question about an issue (kind question, with repo as owner/name, issue as its number, text, and options as two or three answers Dan can pick, likeliest first (Yes and No for a yes or no question); sleep_note refuses one with fewer than two), which is asked before bed next time, as in `sleep_note \'{"kind":"question","repo":"owner/name","issue":<its number>,"text":"<the question>","options":["<an answer>","<another answer>"]}\'`; a proposed issue (kind issue, with repo as owner/name, title, priority as p0 to p4, labels as a list, milestone, and text); a lesson (kind lesson, with the rule word for word as its text); or anything noticed (kind finding). Proposed issues and lessons are offered to Dan in the morning; never file issues, add lessons or ask him.',
+    // #1771, #4734: a question is asked before bed in a dialog, so it is a real question carrying
+    // the answers Dan picks from and the one recommended with why, shown in an example (a rule an
+    // example breaks is the one copied, L270), and sleep_note refuses one without them.
+    'Write anything for Dan with sleep_note from ~/.claude/hooks/lib/sleep.sh: a question about an issue (kind question, with repo as owner/name, issue as its number, text as the question itself ending in a question mark, options as two or three answers Dan can pick that each say what picking it does, recommended as the one you think best, word for word, and reason as one line of why; where the choice is only Dan\'s preference, preference as true in place of recommended and reason; sleep_note refuses one missing any of these), which is asked before bed next time, as in `sleep_note \'{"kind":"question","repo":"owner/name","issue":<its number>,"text":"<the question>","options":["<the answer you recommend>","<another answer>"],"recommended":"<the answer you recommend>","reason":"<why, in one line>"}\'`; information that asks nothing is a finding, never a question; a proposed issue (kind issue, with repo as owner/name, title, priority as p0 to p4, labels as a list, milestone, and text); a lesson (kind lesson, with the rule word for word as its text); or anything noticed (kind finding). Proposed issues and lessons are offered to Dan in the morning; never file issues, add lessons or ask him.',
     `When the goal is met, \`next\` prints none, or nothing more toward it can be done tonight, write \`sleep_note '{"kind":"stopped","by":"${self}","text":"<why>"}'\` and stop.`,
     'What is done is judged from commits and notes, never from what you say, so commit and note as you go.',
   ].join(' ')

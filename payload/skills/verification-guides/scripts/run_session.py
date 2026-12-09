@@ -1318,12 +1318,23 @@ def supervise(rdir, repo_lock_fd, pipe_w, lifeline_fd=None):
             wrap = None if unavailable else [monitor.sandbox, "-f", monitor.profile]
             update_receipt(rdir, egress_sandbox=wrap,
                            egress_monitor_pgid=None if unavailable else monitor.proc.pid)
+            if not unavailable:
+                # Where a drive call writes the test connections it makes around the helper, for this
+                # monitor to read: named in the receipt, since `drive` may run under another environment.
+                update_receipt(rdir, egress_ledger=monitor.ledger)
             if v.serves(doc):
                 log = open(os.path.join(rdir, "serve.log"), "ab")
+                # One test connection right before serve is started and one right after: the heartbeat
+                # makes one about every second, and serve's first connections could all fall between
+                # two of them (claude-config#3576). The second waits until serve is in the receipt.
+                if not unavailable:
+                    monitor.beat_now()
                 proc = subprocess.Popen((wrap or []) + ["/bin/sh", "-c", doc["commands"]["serve"]],
                                         cwd=rec["worktree"], start_new_session=True, stdin=subprocess.DEVNULL,
                                         stdout=log, stderr=subprocess.STDOUT)
                 update_receipt(rdir, supervisor_pid=os.getpid(), serve_pid=proc.pid, serve_pgid=proc.pid)
+                if not unavailable:
+                    monitor.beat_now()
             else:
                 # Every area is native and nothing is served (claude-config#2951): the supervisor still
                 # holds the run, its lock and its egress monitor, until a stop or the deadline.
@@ -1614,8 +1625,22 @@ def drive(rid, area, args):
     # Under the same reporting sandbox as serve, so the run's egress verdict covers the drive helper
     # too. None when the monitor could not start, and then the verdict is already unmeasured.
     wrap = rec.get("egress_sandbox") or []
+    # One test connection right before the helper starts and one right after it ends, which the run's
+    # monitor reads from the ledger its supervisor named (claude-config#3576). A call that is
+    # interrupted makes no second one, and the run then reads unmeasured: what the helper started
+    # may still be running. None for a run with no monitor, or one whose supervisor reads no ledger.
+    around = bool(wrap) and rec.get("egress_ledger")
+    call = "%d-%d" % (os.getpid(), time.time_ns())
+
+    def test_connection(side):
+        why = around and egress.drive_beat(rdir, rid, around, wrap[0], call, side)
+        if why:
+            say("verification: the test connection %s this drive call could not be made or recorded: %s" % (side, why))
+
+    test_connection("before")
     r = subprocess.run(list(wrap) + ["/bin/sh", "-c", doc["commands"]["drive"] + ' "$@"', "sh"] + list(args),
                        cwd=rec["worktree"], env=env)
+    test_connection("after")
     line = json.dumps({"at": v.utc_now(), "area": area, "args": list(args), "exit": r.returncode}) + "\n"
     fd = os.open(os.path.join(rdir, "drives.jsonl"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     os.write(fd, line.encode("ascii", "strict"))

@@ -130,10 +130,15 @@ check "#3173 agent rules keep a refusal that names no such route final" "$(has "
 check "#3173 agent rules say the run under the wrapper is a call of its own, after only a cd" "$(has "$RULES" 'in a call of its own, with the path it names as the first word of that command and nothing before it but a cd')"
 check "#3173 agent rules say nothing follows the wrapped command in that call" "$(has "$RULES" 'nothing after that command but its output sent to a file (no pipe, no second command, no second line)')"
 check "#3173 agent rules say a filter or a second step goes inside the wrapped command" "$(has "$RULES" 'A filter or a second step goes inside the wrapped command')"
-# On 2026-11-16 two builders decided area check holds on commands their briefs did not cover, and
-# the auto mode safety check refused what followed, so the exception for a resent hold is bounded.
-check "#3028 only a hold the brief lets the agent decide is resent" "$(has "$RULES" 'a hold your brief lets you decide')"
+# A call is resent only after a hold the agent may decide; any other hold is reported like a refusal.
+check "#3028 only a hold that is the agent's to decide is resent" "$(has "$RULES" 'A hold that is yours to decide, you decide')"
 check "#3028 a hold the brief does not cover is reported, not decided" "$(has "$RULES" 'is not yours to decide: stop and report it like any other refusal')"
+# An agent that reads a hold as a refusal hands back with its work unfinished, and the area check can
+# hold a resent command again under a new id, so the rules say whose a hold is and that both are its own.
+check "#4339 agent rules say a hold is not a refusal" "$(has "$RULES" 'The first is a hold, which is not a refusal')"
+check "#4339 agent rules make an area check hold on a command the agent's own to answer" "$(has "$RULES" 'An area check hold, on an edit or a command, is yours to answer')"
+check "#4339 agent rules answer a second hold of the resent call the same way" "$(has "$RULES" 'answer a new hold on the resent call, under a new id, the same way')"
+check "#4339 agent rules hand back a hold that should be restructured, naming it" "$(has "$RULES" 'hand back naming the hold')"
 
 # claude-config#3390: measured on 2026-11-21, of 1,102 builder runs that made a commit, 11 loaded
 # the skill the test first rule named, while 509 wrote a test, ran it and saw it fail before the
@@ -176,7 +181,10 @@ check "#3095 the tabs_context_mcp prohibition carries the one exception" "$(has 
 # item. Each check matches a phrase only that rule writes, so a later trim cannot drop one in silence.
 check "#3542 agent rules forbid the lessons review's read key" "$(has "$RULES" "Never use the lessons review's read key")"
 check "#3542 agent rules say a finding judged not real is handed back and the push waits" "$(has "$RULES" 'hand it back, and the push waits')"
-check "#3542 agent rules read the load before a push against the brief's limit" "$(has "$RULES" 'run `uptime` before each push')"
+# The load is read by whoever pushes. The session pushes and a builder does not, so the rule lives
+# in the skill's push step and not in the agent rules.
+check "#3542 the skill reads the load before a push against the run's limit" "$(has "$SKILL" 'run `uptime` before each push')"
+check "#4358 agent rules no longer tell a builder to read the load before a push it does not make" "$(grep -F -q -- 'run `uptime` before each push' "$RULES" && echo 'agent rules still read the load before a push' || echo ok)"
 check "#3542 agent rules run only the brief's suites, one at a time, on a quiet Mac" "$(has "$RULES" 'unless your brief says the Mac must stay quiet')"
 check "#3542 agent rules leave an hour long count to the main session" "$(has "$RULES" 'An hour long count')"
 check "#3542 agent rules let an agent decide an area check hold, never by restructure" "$(has "$RULES" 'never `restructure`')"
@@ -334,19 +342,26 @@ checks_heading='### Reading a pull request'"'"'s checks after every push'
 checks_rule="$(section "$checks_heading")"
 reports="$(section "## 5. When an agent reports")"
 check "#4011 the skill holds the section on reading checks exactly once" "$([ "$(grep -c -x -F -- "$checks_heading" "$SKILL" 2>/dev/null)" = "1" ] && echo ok || echo "the section is missing or repeated")"
-check "#4011 a step of section 5 reads the checks of the head the agent pushed" "$(holds "$reports" 'Read the checks of the head the agent pushed' 'section 5 has no step reading the pushed head checks')"
+check "#4011 a step of section 5 reads the checks of the head the session pushed" "$(holds "$reports" 'Read the checks of the head you pushed' 'section 5 has no step reading the pushed head checks')"
 check "#4011 the step reads them again after every later push, a fix round's included" "$(holds "$reports" "again after every later push to the pull request, each fix round's push included" 'section 5 does not read the checks after every push')"
 # No pipeline: grep stops at its own first match, and the line number is cut off in the shell.
-check_step="$(grep -n -m 1 -F 'Read the checks of the head the agent pushed' <<< "$reports")"
+check_step="$(grep -n -m 1 -F 'Read the checks of the head you pushed' <<< "$reports")"
 check_step="${check_step%%:*}"
-review_step_n="$(grep -n -m 1 -F 'Review the full diff against the item' <<< "$reports")"
+review_step_n="$(grep -n -m 1 -F 'Review the full diff of the local branch' <<< "$reports")"
 review_step_n="${review_step_n%%:*}"
-check "#4011 the checks are read before the diff is reviewed and findings go back" "$([ -n "$check_step" ] && [ -n "$review_step_n" ] && [ "$check_step" -lt "$review_step_n" ] && echo ok || echo "checks step line '${check_step}', review step line '${review_step_n}'")"
-check "#4011 the review step sends a failing check back among the problems" "$(holds "$reports" 'a failing check among them' 'the review step does not send a failing check back')"
+open_step_n="$(grep -n -m 1 -F 'Open the pull request yourself' <<< "$reports")"
+open_step_n="${open_step_n%%:*}"
+# The review comes before the first push because a fix pushed after the opening starts every check
+# again. The checks are still read once the pull request is open, and the two checks after this one
+# hold that a failing check goes back as a must fix and that its fix is reviewed.
+check "#4358 the diff is reviewed before the pull request opens, and the checks are read once it is open" "$([ -n "$check_step" ] && [ -n "$review_step_n" ] && [ -n "$open_step_n" ] && [ "$review_step_n" -lt "$open_step_n" ] && [ "$open_step_n" -lt "$check_step" ] && echo ok || echo "review step line '${review_step_n}', opening step line '${open_step_n}', checks step line '${check_step}'")"
+check "#4011 a failing check goes back to the agent as a must fix" "$(holds "$reports" 'A failing check goes back to the same agent as a must fix' 'section 5 does not send a failing check back')"
+check "#4358 the fix for a failing check is reviewed before it is pushed" "$(holds "$reports" 'its fix is reviewed as step 2 says before you push it' 'section 5 pushes the fix for a failing check unreviewed')"
+check "#4358 the review step has the agent commit again without pushing" "$(holds "$reports" 'it commits again without pushing' 'the review step does not say the agent commits without pushing')"
 check "#4011 the section says why: the push gates run only a share of the suites" "$(holds "$checks_rule" 'The push gates on the Mac run only a share of the suites' 'no reason given')"
 check "#4011 the section says gh pr checks names no commit" "$(holds "$checks_rule" '`gh pr checks <n>` names no commit' 'no word that gh pr checks names no commit')"
 check "#4011 the section reads the head and its checks in one answer" "$(holds "$checks_rule" 'gh pr view <n> --repo <owner/repo> --json headRefOid,mergeable,statusCheckRollup' 'no one call reading the head with its checks')"
-check "#4011 an answer about another head says nothing about the pushed one" "$(holds "$checks_rule" 'When `headRefOid` is not the commit the agent reported pushing' 'no comparison of the head with the pushed commit')"
+check "#4011 an answer about another head says nothing about the pushed one" "$(holds "$checks_rule" 'When `headRefOid` is not the commit you pushed' 'no comparison of the head with the pushed commit')"
 check "#4011 a check still running is not green" "$(holds "$checks_rule" 'A check still queued or running is not green' 'no word that a running check is not green')"
 check "#4011 a head with no checks at all is not green" "$(holds "$checks_rule" 'a head with no checks at all is not green either' 'no word that no checks is not green')"
 check "#4011 the wait never uses gh's own watch loop" "$(holds "$checks_rule" "never with gh's own \`--watch\`" 'no word against the watch loop')"
