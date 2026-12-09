@@ -1788,3 +1788,14 @@ test('a hook cut after Dan refused that there is no bigger version says the offe
   expect(context(r)).toContain(`offer o1 is closed with no pick and nothing is built on it. Work out a bigger version and what its ceiling rests on, then make a new offer with ${OFFER_TOOL}.`)
   expect(context(r)).not.toContain('build the')
 })
+
+// A second read of a cut call's result repeats the work behind it and can settle differently (#4044).
+const STOPPED_WORDS = "The user doesn't want to take this action right now. STOP what you are doing and wait for the user to tell you how to proceed."
+const HEARTBEAT = 'no answer to a heartbeat within 5000ms: the hooks worker is wedged'
+test("the guard's own picker cut after the call ran reads the dialog's result once, whether Dan answered or Claude Code stopped it with its hooks worker", async () => {
+  const answered = cutNext(true, dialogSaid('Bigger (Recommended)'), 'timeout')
+  await pickerCatch()(engine({ 'offer:o1': PENDING }).$, OWN_CALL, answered)
+  const stopped = Object.assign(async () => ((stopped.times += 1), { result: STOPPED_WORDS, text: STOPPED_WORDS, isError: true }), { called: true, times: 0, error: { kind: 'throw', message: HEARTBEAT } })
+  const r = await pickerCatch()(engine({ 'offer:o1': PENDING }).$, OWN_CALL, stopped)
+  expect({ answered: answered.times, stopped: stopped.times, refused: String((r as { deny?: string }).deny).includes('Claude Code replaced its hooks worker') }).toEqual({ answered: 1, stopped: 1, refused: true })
+})

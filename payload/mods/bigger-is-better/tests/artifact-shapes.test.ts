@@ -258,3 +258,11 @@ test('the feature hooks only Artifact calls, at the permission check and at the 
     ['tool.call', { tool: 'Artifact' }],
   ])
 })
+
+// A second read of a cut call's result repeats the work behind it and can settle differently (#4044).
+test('an Artifact call Claude Code stopped with its hooks worker is refused from one read of what it settled to', async () => {
+  const words = "The user doesn't want to take this action right now. STOP what you are doing and wait for the user to tell you how to proceed."
+  const stopped = Object.assign(async () => ((stopped.times += 1), { result: words, text: words, isError: true }), { called: true, times: 0, error: { kind: 'throw', message: 'no answer to a heartbeat within 5000ms: the hooks worker is wedged' } })
+  const r = await catchOf('tool.call')(engine().$, CALL, stopped)
+  expect({ reads: stopped.times, refused: String((r as { deny?: string }).deny).includes('Claude Code replaced its hooks worker') }).toEqual({ reads: 1, refused: true })
+})
