@@ -8449,6 +8449,13 @@ for reference; L6 was reviewed and deliberately not adopted.
 
 ## Codebase hygiene
 
+- **L901. A total several branches may change, pinned in a test or a baseline, is stored as the
+  list of its members, never as one number: two branches that each add one write the same new
+  total, and git merges that cleanly one short.**
+  (bidspoke#4791, 2026-12-09)
+  NO CHECK: a scan cannot tell a pinned total from any other number a test holds; Bidspoke #4791 converts the one known case
+  SHORT: Pin a total several branches change as a list of its members, never one number, or two additions merge cleanly to a total one short.
+
 - **L876. A guard that enumerates repository files by walking the tree counts a worktree inside
   the repository as a second full copy, so exclude nested checkouts or every declared in exactly
   one place count doubles while any session holds one.**
