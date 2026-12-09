@@ -856,7 +856,7 @@ def post(score_path, repo, pr):
     body = sg.score_comment(s, render(s), notes[0])
     # GitHub refuses a comment past its limit, and the list is the one part of a score that grows with
     # the app. Without it the score still posts, and counts as a score with no list does.
-    if s.get("reads") and len(body.encode("utf-8")) > sg.COMMENT_MAX_BYTES:
+    if s.get("reads") and len(body.encode("utf-8", errors="replace")) > sg.COMMENT_MAX_BYTES:
         left_out = ("The list of the %d files the build's preview reads is left out: with it this comment would be "
                     "longer than GitHub takes, so this score counts only on the code it was measured on."
                     % len(s["reads"]))
