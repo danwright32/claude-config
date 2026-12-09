@@ -9,19 +9,25 @@ import { taskFinished, tasksIn } from './mod-kit/inflight.ts'
 // quote either text (a cat of a test file, a grep of this mod), so a start is read only where it is
 // Claude Code's own: a call that asked for the background, or a result that opens with those words.
 //
-// #1302: Claude Code moves a foreground call to the background in four ways, not one, each in words
-// of its own, read from the function that writes them in the 2.1.302 build (2026-10-17): at its
-// timeout; so a message that arrived can reach Claude; by the user; and, in the background start's
-// own words, when its turn is stopped. The watcher read only the timeout, so a merge helper run in
-// the foreground while builders' messages arrived was never recorded and keep_job said none was
-// running. All four are read the same way: opening the result, or, where the result itself names
-// the task it started (backgroundTaskId), wherever the notice naming that task stands.
+// #1302, #4005: Claude Code moves a foreground call to the background in five ways, not one, each in
+// words of its own, read from the function that writes them in the 2.1.335 build (2026-12-03): at
+// its timeout; at the limit Claude Code itself puts on the foreground commands of an agent run in
+// the background, where that is shorter than the timeout the call asked for ("Command was moved to
+// the background (ID: X) after running for 180s. Output is being written to: Y."); so a message that
+// arrived can reach Claude; by the user; and, in the background start's own words, when its turn is
+// stopped. A way the watcher does not read is a command it never records: not listed, not named on
+// tool results, and nothing an agent's stop is held for. All five are read the same way: opening the
+// result, or, where the result itself names the task it started (backgroundTaskId), wherever the
+// notice naming that task stands.
 const STARTED = /background with ID: (\S+?)\.?\s+Output is being written to: (\S+?)\.?(?:\s|$)/
 const OUTPUT = String.raw`\.?\s+Output is being written to: (\S+?)\.?(?:\s|$)`
 const MOVES = [
   String.raw`Command running in background with ID: (\S+?)`,
   String.raw`Command was manually backgrounded by user with ID: (\S+?)`,
   String.raw`Command did not complete within its \S+ timeout and was moved to the background \(ID: ([^\s)]+)\)`,
+  // The seconds are that limit's, a number the build holds rather than the call (180 in 2.1.335),
+  // so any whole number is read and a build that changes the limit is still read.
+  String.raw`Command was moved to the background \(ID: ([^\s)]+)\) after running for \d+s`,
   String.raw`Command was moved to the background \(ID: ([^\s)]+)\) so that a message that arrived while it was running can reach you; it was not interrupted`,
 ]
 const MOVED_OPENING = MOVES.map(m => new RegExp(`^${m}${OUTPUT}`))
