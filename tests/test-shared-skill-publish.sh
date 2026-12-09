@@ -574,6 +574,12 @@ check "claude-sync: the publisher's line is in the pull's output" has "$out" "st
 [ "$rc" -eq 0 ] || say_out "$out"
 out="$(sync_pull SYNC_SHARED_SKILL_PUBLISHER="$WORK/publisher-stub.py" STUB_RC=1)"; rc=$?
 check "claude-sync: a failed publish does not fail the pull" test "$rc" -eq 0
+: > "$WORK/stub.log"
+out="$(sync_pull SYNC_SHARED_SKILL_PUBLISHER="$WORK/no-such-publisher.py")"; rc=$?
+check "claude-sync: a missing publisher does not fail the pull, says it was not checked naming the path, and runs nothing" \
+  test "$rc" -eq 0 -a ! -s "$WORK/stub.log" \
+    -a -n "$(grep -F "the team's copy of the bigger-is-better skill was not checked, because $WORK/no-such-publisher.py is missing." <<< "$out")"
+[ "$rc" -eq 0 ] || say_out "$out"
 out="$(sync_pull)"; rc=$?
 check "claude-sync: a pull of a fixture home under a suite run exits 0 and says nothing of the skill" \
   test "$rc" -eq 0 -a -z "$(grep -F 'bigger-is-better' <<< "$out")"
