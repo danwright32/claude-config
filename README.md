@@ -604,7 +604,7 @@ lists the security default in it. Set `SYNC_MANAGED_SETTINGS` to check another p
 
 ## Automatic sync
 
-`install-autosync` sets up six launchd agents (and retires older ones), and installs
+`install-autosync` sets up nine launchd agents (and retires older ones), and installs
 the `claudesync` shell alias:
 
 - **`com.claudesync.watch`** — an fswatch process that runs a two-way `sync` on
@@ -636,6 +636,78 @@ the `claudesync` shell alias:
   a `failed` file beside it only when a read failed, and a `last-run` record that `stuck` reads for a
   failed or missed run. The morning sleep report reads those files and asks GitHub nothing. One run
   over 16 repositories took 67 s on 2026-12-07, with the Mac's load average near 70.
+- **`com.claudesync.old-prs`**, at 9:00 each day, runs `claude-sync old-prs`: the count of open pull
+  requests left by sessions that ended (claude-config#4691), described under "Pull requests a
+  session left open" below.
+
+### Pull requests a session left open (#4691)
+
+A pull request is looked after only while the session that opened it is alive. On 2026-12-08 this
+repository had 53 of Dan's open pull requests more than 2 days old, Overture 5 and Intonation 1,
+because nothing looked at one once its session ended. Three parts close that, one reader under all
+of them: `skills/next-issue/old-pull-requests.py`.
+
+- **Before a session ends.** The Stop hook `hooks/session-open-prs.sh` (its reading in
+  `hooks/lib/session-open-prs.py`) reads from the transcript the pull requests the session itself
+  opened: a `gh pr create` call of its own whose result is that pull request's link. A pr-link
+  record is no such proof, since one is written when a session only views a pull request. The call
+  is found after any variables set for it, `GH_TOKEN=$(gh auth token -u name) gh pr create`
+  included, and after `env` or `rtk`. It asks the sorter which are still open and Dan's, and blocks
+  the stop once per pull request with the sorter's answer. One with no conflict and no failed check
+  is merged through `check <n> --own --repo <owner>/<name> && merge-when-ready.sh <n> --repo
+  <owner>/<name>`: the watcher waits for its checks to be green, and both commands name the
+  repository, so the pull request checked is the one merged whatever folder the session is in. One
+  that is not ready (a draft, a conflict, a check that did not pass) is said with what keeps it,
+  for the session to put right or ask Dan about. One whose issues are all closed is put to Dan.
+  Nothing is closed without his answer. One already put to Dan with
+  `mcp__scope-modes__leave_pr_open` is not told. A turn end
+  with nothing left to tell reads the turn's own lines and asks GitHub nothing (0.07 s, three
+  readings, on a 138 MB transcript, measured 2026-12-08). Otherwise each gh call is held to 5 seconds and the whole
+  reading to 12, and a pull request that could not be read is said in one line at every turn end
+  until it can.
+- **Picked up later.** `/next-issue` runs `old-pull-requests.py list` before it ranks issues. Each
+  pull request of Dan's older than 2 days is sorted into **merge** (it is not a draft, has no
+  conflict with its base, and every check on it is green), **ask** (anything short of that: a
+  draft, a conflict, a check that did not pass or has not finished, no check reported at all, a
+  review asked for or missing, a description that holds it for Dan's sign off, or something that
+  could not be read) or **ask about closing** (every issue it closes is closed). What a pull
+  request changes is not judged: Dan's rule, 2026-12-08, is "if it's ready to merge and all checks
+  are green, it can merge". The issues are those named by a closing keyword or by its
+  branch, as the one shared reader of a branch reads them, each confirmed an issue, since GitHub answers a pull request's number as
+  readily. Nothing in the helper closes or merges. `check <n> && merge-when-ready.sh <n>` merges
+  only a merge bucket one, and the watcher's own merge gates judge that merge as they do any other.
+  `check` reads the folder's repository, or the one `--repo` names; `list` and `offer` refuse a
+  `--repo` rather than answer for the folder under another name. Every other row is a question to
+  Dan, one pull request in each picker after the issue question, chosen by `old-pull-requests.py
+  offer` as the one offered longest ago, so the issues always have their question and no pull
+  request holds the slot. A pull request is closed only on his pick of `Close it unmerged`.
+  Measured on this repository on 2026-12-08: 51 old, 7 in merge, 44 in ask (26 for a description
+  that waits on his sign off, 9 for a check that did not pass, 8 for a conflict, 1 draft), 0 to
+  ask about closing.
+- **The list is kept.** Sorting reads each pull request's issues, and reads once more any pull
+  request GitHub had not yet said conflicts or not (13 of 52 in one listing, none after the second
+  reading): 59 seconds for those 51 in one reading on 2026-12-08. Under the rule before, which also read each
+  one's changes, it was 42 seconds in one reading and 91 in another. So each repository's sorted
+  list is kept in `state/old-prs/lists/`, written by the daily count and by any `list` that finds
+  none younger
+  than 36 hours, and said again with its age (0.3 to 0.5 s, three readings). A kept row can be out
+  of date, so `check` and `offer` read the pull request from GitHub again before anything is
+  merged or asked, and drop a row that no longer holds.
+- **Counted every day.** `claude-sync old-prs` reads this Mac's own project list (its block of the
+  Projects section, or its `projects.local.txt` where the block keeps them there, so the work
+  MacBook counts its work repositories and nothing about them reaches this public repository), takes
+  each project's GitHub repository from its origin, and runs `old-pull-requests.py count`, which
+  reads a repository the active account cannot see with each other signed in account's token. It
+  writes `state/old-prs/list.tsv`, a `failed` file only when something could not be read, a
+  `last-run` record, and `alert.txt`, in the Slack alert standard, only when a pull request is old
+  or a repository could not be read. A clean day says nothing. Otherwise a desktop notification
+  shows the alert's first line when it changes, and `stuck` says each repository with any in every
+  session on this Mac until none is left. A run missed for two days, or never run since install, is
+  said by `stuck` as `old-prs-overdue`.
+
+Not done here: the alert is not posted to Slack. This repository has no Slack route of its own and
+the drafts only gate refuses code that posts, so the alert reaches Dan the way every other
+claude-sync job's does.
 
 ### The process counter (#4036)
 
