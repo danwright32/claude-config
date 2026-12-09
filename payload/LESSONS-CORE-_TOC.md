@@ -16,4 +16,4 @@ lessons review before any merge; read any one in full with
 - Security and privacy (security-and-privacy): 54 lessons, 13 in the core
 - State and identity (state-and-identity): 87 lessons, 20 in the core
 - Test speed (test-speed): 13 lessons, 9 in the core
-- UX completeness (ux-completeness): 105 lessons, 41 in the core
+- UX completeness (ux-completeness): 106 lessons, 41 in the core
