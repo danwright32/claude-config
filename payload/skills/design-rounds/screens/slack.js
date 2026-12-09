@@ -110,7 +110,7 @@ var SlackMock = (function () {
     return document.createTextNode("<" + decode(inside) + ">");
   }
 
-  var EMOJI_CODE = ":([a-z0-9_+'-]*[a-z_][a-z0-9_+'-]*):";
+  var EMOJI_CODE = ":([a-z0-9_+'-]*[a-z_][a-z0-9_+'-]*|\\+1):";
   var ATOM = new RegExp("`([^`\\n]+)`|<([^<>\\n]+)>|(https?:\\/\\/[^\\s<>]*[^\\s<>.,;:!?'\")\\]])|" + EMOJI_CODE, "g");
   /* Two characters from the private use area, which no message holds, mark where a piece was set aside. */
   var HOLD_OPEN = String.fromCharCode(0xE000);

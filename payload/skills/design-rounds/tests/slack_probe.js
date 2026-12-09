@@ -126,7 +126,7 @@
   });
 
   attempt("inline", function () {
-    var holder = draw({ messages: [{ text: "<!here> <@U012AB3CD> <#C024BE91L|deploys> <!subteam^S01|@oncall> :warning: :not_a_real_one: at 10:30:45 <https://example.com/a>" }] });
+    var holder = draw({ messages: [{ text: "<!here> <@U012AB3CD> <#C024BE91L|deploys> <!subteam^S01|@oncall> :warning: :+1: :not_a_real_one: at 10:30:45 <https://example.com/a>" }] });
     var light = holder.querySelector(".slack-light");
     put("inline.mentions", all(light, ".slack-mention").map(text).join("|"));
     put("inline.emoji", all(light, ".slack-emoji").length);

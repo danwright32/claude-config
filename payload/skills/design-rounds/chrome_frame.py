@@ -35,8 +35,8 @@ mode) names each page in "chromes", with a "name", and each frame names the one 
 the same way (claude-config#1536), and several_chromes and chrome_names refuse both alike.
 
 A screen that has no product page around it (claude-config#1393) is drawn by no_page(<kind>) instead:
-an email, a document, a new product or a message code posts to Slack, each frame then the round's
-drawing alone at its own size, with no margin around it. Any other kind is refused. The Slack message
+one of the kinds NO_PAGE_KINDS in design_file.py lists, each frame then the round's drawing alone at
+its own size, with no margin around it. Any other kind is refused. The Slack message
 (claude-config#3971) is the one kind that ships its own drawing: screens/slack.js and slack.css go
 ahead of the round's builder in each frame, as a shared screen's do, a round is refused when either
 is missing, and slack_sender tells the drawing who the project's own CLAUDE.md says posts.
@@ -93,9 +93,9 @@ NO_CHROME = ('this round names no captured chrome. Dan, 2026-10-19: "No stand in
 
 
 def no_page(kind):
-    """A design drawn with no product page around it (claude-config#1393): an email, a document, a new
-    product or a Slack message, the kinds Dan allowed by name. Each frame is then the round's drawing alone, at its own
-    size. Any other kind is refused, naming the allowed ones."""
+    """A design drawn with no product page around it (claude-config#1393), of a kind NO_PAGE_KINDS
+    lists. Each frame is then the round's drawing alone, at its own size. Any other kind is refused,
+    naming the allowed ones."""
     if kind not in NO_PAGE_KINDS:
         raise ChromeError('the spec names the kind "%s", and a screen drawn with no product page around it is '
                           "one of: %s. Every other round is drawn inside the product's captured page."

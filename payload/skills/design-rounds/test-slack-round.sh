@@ -325,7 +325,7 @@ else
 
     # Mentions, emoji and bare links inside text.
     is "mentions are drawn as mentions" inline.mentions "@here|@U012AB3CD|#deploys|@oncall"
-    is "a known emoji code is drawn as its emoji" inline.emoji "1"
+    is "a known emoji code, :+1: included, is drawn as its emoji" inline.emoji "2"
     is "an unknown one stays as typed" inline.unknown.kept "true"
     is "a time of day is not taken for an emoji code" inline.time.kept "true"
     is "a bare link shows its address" inline.barelink "https://example.com/a"
