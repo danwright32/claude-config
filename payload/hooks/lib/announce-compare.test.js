@@ -268,6 +268,95 @@ if (typeof claimed === 'function') {
     try { slowJson = JSON.parse(r.stdout); } catch (e) { slowJson = null; }
     check(r.status === 0 && slowJson && slowJson.state === 'unread' && /did not answer within 300 ms/.test(slowJson.why), 'a listing that did not answer in the time given was not answered unread, saying so', JSON.stringify({ status: r.status, out: r.stdout, err: r.stderr }));
     check(took < 12000, 'the listing was waited on past the time given, as long as its own 15 seconds', took + ' ms');
+
+    // A record the size of the one measured on 2026-12-08 (claude-config#4723): about 10,000 lines
+    // of about 335 bytes, 13 of them about announcements and the rest picker notes. Its whole
+    // listing is past the 1 MB a child's output gets by default, so the check asks for one pull
+    // request's lines only. Every name in it is invented.
+    const BIG = path.join(T, 'big');
+    fs.mkdirSync(BIG);
+    const bigEnv = Object.assign({}, process.env, { ANNOUNCE_APPROVALS_DIR: BIG });
+    const pad = function (line, size) {
+      const text = JSON.stringify(line);
+      return text.length >= size ? line : Object.assign({}, line, { padding: 'x'.repeat(size - text.length - 13) });
+    };
+    const big = [
+      Object.assign(approvedLine(HASH), { file: '/private/tmp/someone/scratch/announce-7.md', answered: '2026-11-25T10:00:00Z' }),
+      claimLine(HASH, 7),
+      { kind: 'used', repo: 'acme/widget', hash: HASH, pr: 7, closes: [{ issue: 12, milestone: null }], unread: null, at: '2026-11-25T10:06:00Z' },
+    ];
+    for (let n = 0; n < 10; n++) {
+      const other = 'example-org/tool-' + n;
+      const h = String(n).repeat(64).slice(0, 64);
+      big.push(n % 2 === 0 ? { kind: 'approved', repo: other, hash: h, at: '2026-11-26T10:00:00Z', session: 's' + n, picker: 'toolu_a' + n, file: '/private/tmp/someone/scratch/a' + n + '.md' } : claimLine(h, 7, other));
+    }
+    for (let n = 0; big.length < 10000; n++) {
+      big.push({ kind: n % 2 === 0 ? 'answered' : 'settled', session: 'session-' + n, transcript: '/private/tmp/someone/.claude/projects/invented/session-' + n + '.jsonl', picker: 'toolu_' + n, held: true, at: '2026-12-01T10:00:00Z' });
+    }
+    // The approvals spread through the notes, as they are in a record written over weeks.
+    const announced = big.slice(0, 13);
+    const notes = big.slice(13);
+    const ordered = [];
+    notes.forEach(function (line, i) { ordered.push(line); if (i % 700 === 0 && announced.length) ordered.push(announced.shift()); });
+    announced.forEach(function (line) { ordered.push(line); });
+    const bigText = ordered.map(function (l) { return JSON.stringify(pad(l, 335)); }).join('\n') + '\n';
+    fs.writeFileSync(path.join(BIG, 'record.jsonl'), bigText);
+    check(ordered.length === 10000 && bigText.length > 3200000, 'the large record is not the size of the one measured', ordered.length + ' lines, ' + bigText.length + ' bytes');
+
+    const bigClaimed = childProcess.spawnSync(process.execPath, [LIB, 'claimed', '--repo', 'acme/widget', '--pr', '7'], { input: POST, encoding: 'utf8', env: bigEnv });
+    let bigJson = null;
+    try { bigJson = JSON.parse(bigClaimed.stdout); } catch (e) { bigJson = null; }
+    check(bigClaimed.status === 0 && bigJson && bigJson.state === 'approved', 'the claimed wording on a record of 3.4 MB was not judged approved', JSON.stringify({ status: bigClaimed.status, out: bigClaimed.stdout, err: bigClaimed.stderr }));
+
+    // The draft that check lets through is still counted as the approved post, by the same judgement.
+    const judged = childProcess.spawnSync(process.execPath, [LIB, 'draft'], { input: JSON.stringify({ text: POST, message: POST, answer: KEPT }), encoding: 'utf8', env: bigEnv });
+    check(/"state":"saved"/.test(judged.stdout), 'a draft of the approved post was not counted as saved', judged.stdout + judged.stderr);
+
+    // What the check reads: one pull request's lines, a few hundred bytes, however large the record.
+    const APPROVAL = path.join(__dirname, 'announce-approval.py');
+    const scoped = childProcess.spawnSync('python3', ['-B', APPROVAL, 'list', '--repo', 'acme/widget', '--pr', '7'], { encoding: 'utf8', env: bigEnv, maxBuffer: 64 * 1024 * 1024 });
+    let scopedJson = null;
+    try { scopedJson = JSON.parse(scoped.stdout); } catch (e) { scopedJson = null; }
+    const scopedOk = scopedJson && Array.isArray(scopedJson.entries) && scopedJson.entries.length === 2
+      && scopedJson.entries.every(function (e) { return e.repo === 'acme/widget' && e.pr === 7; });
+    check(scoped.status === 0 && scopedOk, 'the scoped listing held lines of another repository or pull request', scoped.stdout.slice(0, 300) + scoped.stderr);
+    check(Buffer.byteLength(scoped.stdout) < 4096, 'the scoped listing of one pull request is not a few hundred bytes', Buffer.byteLength(scoped.stdout) + ' bytes');
+    const whole = childProcess.spawnSync('python3', ['-B', APPROVAL, 'list'], { encoding: 'utf8', env: bigEnv, maxBuffer: 64 * 1024 * 1024 });
+    let wholeCount = -1;
+    try { wholeCount = JSON.parse(whole.stdout).entries.length; } catch (e) { wholeCount = -1; }
+    check(whole.status === 0 && wholeCount === 10000, 'the whole listing no longer holds every line of the record', wholeCount);
+
+    // A listing that fails says where Dan's approval, with the name of the file holding the
+    // wording he approved, is kept, so the post can be found though it was not drafted.
+    const broken = path.join(T, 'broken bin');
+    fs.mkdirSync(broken);
+    fs.writeFileSync(path.join(broken, 'python3'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    const failedWhy = function (extra) {
+      const r = childProcess.spawnSync(process.execPath, [LIB, 'claimed', '--repo', 'acme/widget', '--pr', '7'], { input: POST, encoding: 'utf8', env: Object.assign({}, bigEnv, { PATH: broken + path.delimiter + process.env.PATH }, extra) });
+      let j = null;
+      try { j = JSON.parse(r.stdout); } catch (e) { j = null; }
+      return { status: r.status, json: j, err: r.stderr };
+    };
+    let f = failedWhy({});
+    check(f.status === 0 && f.json && f.json.state === 'unread' && /could not be listed/.test(f.json.why) && f.json.why.indexOf(path.join(BIG, 'record.jsonl')) !== -1 && /file holding the wording he approved/.test(f.json.why),
+      'a listing that failed did not name the file where the approval and its wording file are kept', JSON.stringify(f));
+    // With no folder named for the tests, the record is where the library itself keeps it.
+    const home = path.join(T, 'claude home');
+    const homeEnv = { ANNOUNCE_APPROVALS_DIR: '', CLAUDE_HOME: home };
+    f = failedWhy(homeEnv);
+    const libraryRecord = childProcess.spawnSync('python3', ['-B', APPROVAL, 'list', '--repo', 'acme/widget', '--pr', '7'], { encoding: 'utf8', env: Object.assign({}, process.env, homeEnv) });
+    let libraryPath = '';
+    try { libraryPath = JSON.parse(libraryRecord.stdout).record; } catch (e) { libraryPath = ''; }
+    check(libraryPath !== '' && f.json && f.json.why.indexOf(libraryPath) !== -1, 'a failed listing named a record other than the one the library reads', libraryPath + ' ' + JSON.stringify(f));
+
+    // An answer larger than the listing may hold is said as that, in its own words.
+    const flood = path.join(T, 'flood bin');
+    fs.mkdirSync(flood);
+    fs.writeFileSync(path.join(flood, 'python3'), '#!/bin/sh\nexec head -c 100000000 /dev/zero\n', { mode: 0o755 });
+    const flooded = childProcess.spawnSync(process.execPath, [LIB, 'claimed', '--repo', 'acme/widget', '--pr', '7'], { input: POST, encoding: 'utf8', env: Object.assign({}, bigEnv, { PATH: flood + path.delimiter + process.env.PATH }) });
+    let floodJson = null;
+    try { floodJson = JSON.parse(flooded.stdout); } catch (e) { floodJson = null; }
+    check(floodJson && floodJson.state === 'unread' && /larger than [0-9,]+ bytes/.test(floodJson.why) && !/ENOBUFS/.test(floodJson.why), 'a listing whose answer was too large was not said as that', JSON.stringify({ out: flooded.stdout, err: flooded.stderr }));
   } finally {
     fs.rmSync(T, { recursive: true, force: true });
   }

@@ -67,7 +67,7 @@ export const MODE_DEF: Record<Mode, ModeDef> = {
   // working the night's queue, merges and deploys only as the night's lists allow.
   sleep: {
     name: 'Sleep mode',
-    will: "keep every session on this Mac quiet, hold every result for when you wake, note every question for your morning report, and have the enrolled sessions work the overnight queue",
+    will: "keep every session on this Mac quiet, hold every result for when you wake, note every question to ask you when you wake, and have the enrolled sessions work the overnight queue",
     willNot: "ask you anything, hand you anything before you wake, do on the Mac what waits for you there, or merge or deploy beyond what the night's lists allow",
     ends: 'It ends by itself at noon ET, and /wake or "I\'m up" ends it sooner.',
   },
@@ -75,7 +75,7 @@ export const MODE_DEF: Record<Mode, ModeDef> = {
     name: 'Wake',
     on: 'Sleep mode is off.',
     will: 'ask you questions and deliver where each session did before sleep again',
-    willNot: 'work the overnight queue or keep questions for a morning report',
+    willNot: 'work the overnight queue or keep questions to ask you later',
   },
   // One session out of the night (#4437): what Claude does in that session while the rest of the
   // Mac sleeps on. Sleep mode itself is not off, so it says how the night still ends.

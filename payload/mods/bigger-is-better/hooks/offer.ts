@@ -25,11 +25,14 @@
 // his answer, at either question, being written only over the offer as it was read, so of two
 // answers written at one moment one lands and the other is refused, never written over the first;
 // and takeOffer storing an offer only over what it read under its id, so an answer of his that
-// landed there first is never written over and the offer is refused naming it.
+// landed there first is never written over and the offer is refused naming it, as is one whose
+// read back finds his answer on it, while a read back that finds no offer, or another offer
+// waiting under the id, is never an offer stored.
 
-import type { EngineInterface, On } from 'claude-code'
+import type { EngineInterface, On, ToolCallResult } from 'claude-code'
+import { LEFT_OPEN, dialogClosed, dialogOpened, elsewhereSaid, type Dialog, type Process } from './asking.ts'
 import { ASKED_NAME, BIGGER_NAME, GUARD, GUARD_SAID, MOD, type OffersTool } from './feature.ts'
-import { cutCall, cutOwn, cutWhy, type Caught } from './mod-kit/hold.ts'
+import { cutCall, cutOwn, cutRefusal, cutWhy, type Caught } from './mod-kit/hold.ts'
 import { answerLabels, comparedFact, joinedLines, questionText, recommendLine, shownLabel, type Value } from './mod-kit/questionlayout.ts'
 import { MAX_QUESTION_ROWS, askFault, rowsAt, shownFault } from './mod-kit/shown.ts'
 import { AT_CEILING_LINE, BIGGER_IS_BETTER_SOURCE, biggerOffer, biggerSpareRows } from './mod-kit/biggerisbetter.ts'
@@ -38,6 +41,7 @@ import { errorText } from './mod-kit/skew.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { readStored1, type Stored1 } from './offer-format-1.ts'
 import { readStored2, type Stored2 } from './offer-format-2.ts'
+import { readStored3, type Stored3 } from './offer-format-3.ts'
 import {
   ASKED,
   BIGGER,
@@ -48,15 +52,16 @@ import {
   RECOMMENDED,
   WHAT_IT_IS_FOR,
   isFields,
-  readOffer3,
-  readStored3,
+  readOffer4,
+  readStored4,
+  type Asking,
   type Fields,
   type Offer,
   type Recommended,
-  type Stored3,
+  type Stored4,
   type StoredPick,
   type TwoVersions,
-} from './offer-format-3.ts'
+} from './offer-format-4.ts'
 import { pageOf } from './page.ts'
 import { DECISIONS, TooOld, event, headlessOf, logged, readRecords, writePage } from './records.ts'
 import { fault, step } from './step.ts'
@@ -180,8 +185,8 @@ export const OFFER_DESCRIPTION =
 // of its texts would reach Dan as written on the screen of the day. A phase that tightens a rule
 // adds a format, as docs/mods-design.md ("How a later part is added") lists, and leaves the module
 // of a format already stored as it is.
-const read = (input: unknown): ReturnType<typeof readOffer3> => {
-  const r = readOffer3(input, text => shownFault(text))
+const read = (input: unknown): ReturnType<typeof readOffer4> => {
+  const r = readOffer4(input, text => shownFault(text))
   if (r.offer === undefined || !('bigger' in r.offer) || r.offer.now !== undefined) return r
   // A version's change is its change from the figure both start from, so a new offer gives one only
   // beside that figure. The format's own reader takes one alone, and an offer stored that way is
@@ -515,12 +520,12 @@ const clipped = (text: string) => (text.length > CLIPPED_MAX ? `${text.slice(0, 
  * offer Dan already answered. A format's module is never edited once offers are stored under it:
  * a rule that changes is a new format, and docs/mods-design.md ("How a later part is added") lists
  * every change adding one takes in this file, the Stored alias and the imports from the format
- * modules among them. tests/stored-format-<n>.ts holds offers as format n wrote them, read back
- * under test.
+ * modules among them. tests/stored-format-<n>.ts holds offers as format n wrote them for formats 1
+ * to 3, and tests/stored-offer-format-4.ts as format 4 does, read back under test.
  */
-export const STORED_FORMAT = 3
-/** An offer as the store holds it, under `offer:<id>`, written by any format this version reads. A new one is stored as a Stored3. */
-export type Stored = Stored1 | Stored2 | Stored3
+export const STORED_FORMAT = 4
+/** An offer as the store holds it, under `offer:<id>`, written by any format this version reads. A new one is stored as a Stored4. */
+export type Stored = Stored1 | Stored2 | Stored3 | Stored4
 const keyOf = (id: string) => `offer:${id}`
 const recommendedOf = (offer: AnyOffer): Recommended => ('bigger' in offer ? offer.recommended : 'none-bigger')
 
@@ -532,6 +537,7 @@ const STORED_READERS: ReadonlyMap<number, StoredReader> = new Map<number, Stored
   [1, readStored1],
   [2, readStored2],
   [3, readStored3],
+  [4, readStored4],
 ])
 
 /**
@@ -592,13 +598,23 @@ function readAs(id: string, v: unknown): Stored | undefined {
 // The label Dan chose on an answered offer. An offer still waiting has none, and saying one for it
 // would be an answer he never gave, so that throws.
 const chose = (s: Stored): string => {
-  const offer: AnyOffer = s.offer
   const meant: Picked | undefined = s.state === 'declined' ? 'look-again' : s.state === 'picked' ? s.picked?.picked : undefined
-  const label =
-    'noBigger' in offer ? ONE_VERSION_ANSWERS.find(a => a.chose === meant)?.label : twoAnswers(offer).filter(a => a.chose === meant).map(a => shownLabel(a, offer.recommended))[0]
+  const label = labelOf(s.offer, meant)
   if (label === undefined) throw new Error(`offer ${s.id} holds no answer`)
   return label
 }
+// The label an offer's own picker shows for an answer, or undefined where its picker has none for it.
+const labelOf = (offer: AnyOffer, meant: Picked | undefined): string | undefined =>
+  'noBigger' in offer ? ONE_VERSION_ANSWERS.find(a => a.chose === meant)?.label : twoAnswers(offer).filter(a => a.chose === meant).map(a => shownLabel(a, offer.recommended))[0]
+// What an error says of an answer that was not written because the store already held one: the
+// label Dan chose, so the same answer given twice can be told from two different answers.
+const refusedSaid = (label: string): string => `The answer refused here is ${bare(label)}.`
+/**
+ * The same of an answer read from a dialog's own result, which is a label only where `own` says
+ * its picker has it. Any other answer is words Dan typed, and no file of the mod's keeps those, so
+ * an error bound for the errors file says that he typed and nothing of what.
+ */
+export const refusedOf = (gave: string, own: boolean): string => (own ? refusedSaid(gave) : "The answer refused here is words Dan typed, which no file of the guard's keeps.")
 /** What a refusal says of an offer Dan already answered: "Offer <id> was already answered: Dan chose <label>." */
 export const answeredSaid = (s: Stored): string => `Offer ${s.id} was already answered: Dan chose ${chose(s)}.`
 // What his refusal that there is no bigger version leaves: no pick, so nothing to build on, and a
@@ -606,6 +622,12 @@ export const answeredSaid = (s: Stored): string => `Offer ${s.id} was already an
 // none of them reads as leave to build.
 const declinedMeans = (id: string): string =>
   `he does not accept that there is no bigger version, so offer ${id} is closed with no pick and nothing is built on it. Work out a bigger version and what its ceiling rests on, then make a new offer with ${OFFER_TOOL}.`
+// What the offer tool answers for an offer sent under an id whose offer Dan has answered: his
+// answer, what became of the offer sent (`sent`), and what his answer leaves.
+const answeredRefusal = (s: Stored, sent: string): string => `${answeredSaid(s)} ${sent}${s.state === 'declined' ? `: ${declinedMeans(s.id)}` : '. A new job gets a new offer.'}`
+// Whether an offer read from the store is the one a send wrote: who sent it, when, and its fields.
+// A dialog recorded as open on it since, and Dan's answer to it, change none of these.
+const sameSend = (a: Stored, b: Stored): boolean => a.session === b.session && a.at === b.at && a.agent === b.agent && JSON.stringify(a.offer) === JSON.stringify(b.offer)
 
 /** Where Dan gave a pick outside the offer's own picker: the question the guard owed him (`owed`), the label he chose there and the words he read. */
 export type AnsweredAt = { owed: string; label: string; question: string }
@@ -665,18 +687,29 @@ const drewOwn = (ready: Ready, shown: unknown): void => {
  * the dialog says it drew, is the one the guard sent, and the offer still waits in the store as it
  * was asked. Answers the offer as the store holds it now, and throws naming what did not hold.
  */
-const stillAsked = async ($: EngineInterface, ready: Ready, shown: unknown): Promise<Stored> => {
+const stillAsked = async ($: EngineInterface, ready: Ready, shown: unknown, gave: string): Promise<Stored> => {
   drewOwn(ready, shown)
-  return stillWaits(await storedOffer($, ready.id), ready.stored.offer, 'while this dialog was open')
+  return stillWaits(await storedOffer($, ready.id), ready.stored.offer, 'while this dialog was open', gave)
 }
 
 // `now`, the offer as the store holds it, where it still waits and is the offer `read` that Dan's
-// answer was given on. Throws naming what did not hold, and `when` says since when.
-function stillWaits(now: Stored | undefined, read: AnyOffer, when: string): Stored {
+// answer was given on. Throws naming what did not hold, and `when` says since when. `gave` is the
+// label of the answer that is not written where the offer already holds one, and the error names
+// both.
+function stillWaits(now: Stored | undefined, read: AnyOffer, when: string, gave: string): Stored {
   if (now === undefined) throw new Error('the offer is no longer in the store')
-  if (now.state !== 'pending') throw new Error(`the offer was answered ${when} (${answeredSaid(now)})`)
+  if (now.state !== 'pending') throw new Error(`the offer was answered ${when} (${answeredSaid(now)} ${refusedSaid(gave)})`)
   if (JSON.stringify(now.offer) !== JSON.stringify(read)) throw new Error(`the stored offer changed ${when}`)
   return now
+}
+
+// The record of a dialog open on an offer, which only an offer of the format that holds one has.
+const askingOf = (s: Stored): Asking | undefined => (s.v === 4 ? s.asking : undefined)
+// An offer as it lies in the store with no dialog open on it.
+const atRest = (s: Stored): Stored => {
+  if (s.v !== 4 || s.asking === undefined) return s
+  const { asking: _closed, ...rest } = s
+  return rest
 }
 
 /** Whether a stored offer is answered, and with this answer of Dan's: the pick it holds, or his refusal that there is no bigger version. */
@@ -697,7 +730,7 @@ async function answerHeld($: EngineInterface, id: string, read: AnyOffer, picked
     const held = await offerAt($, id)
     const now = held.stored
     if (now !== undefined && holdsAnswer(now, picked) && JSON.stringify(now.offer) === JSON.stringify(read)) return { kept: now, stood: true }
-    const waits = stillWaits(now, read, when)
+    const waits = stillWaits(now, read, when, labelOf(read, picked) ?? picked)
     fits?.(waits)
     const kept = await choiceKept($, id, waits, held.version, picked)
     if (kept !== undefined) return { kept, stood: false }
@@ -708,11 +741,13 @@ async function answerHeld($: EngineInterface, id: string, read: AnyOffer, picked
 // Dan's choice written to an offer that waits, and read back: the one write that answers an offer,
 // whichever question of the guard's he answered. `now` is the offer as stillWaits just read it at
 // `version`, and the write lands only over that version: undefined says another write got there
-// first and nothing was written. Throws where the store took the write and did not keep it.
+// first and nothing was written. Throws where the store took the write and did not keep it. An
+// answered offer has no dialog open on it, so the same write takes the record of one away.
 async function choiceKept($: EngineInterface, id: string, now: Stored, version: number, picked: StoredPick | 'look-again'): Promise<Stored | undefined> {
   const at = iso(await $.clock.now())
   const session = await $.session.id()
-  const next: Stored = picked === 'look-again' ? { ...now, state: 'declined', declined: { at, session } } : { ...now, state: 'picked', picked: { picked, recommended: recommendedOf(now.offer), at, session } }
+  const rest = atRest(now)
+  const next: Stored = picked === 'look-again' ? { ...rest, state: 'declined', declined: { at, session } } : { ...rest, state: 'picked', picked: { picked, recommended: recommendedOf(rest.offer), at, session } }
   if (!(await setAt($, keyOf(id), next, version))) return undefined
   const back = await storedOffer($, id)
   if (back?.state !== next.state) throw new Error(`the store did not keep it: read back, the offer is ${back === undefined ? 'gone' : `still ${back.state}`}`)
@@ -746,12 +781,12 @@ export async function pickedAt($: EngineInterface, id: string, picked: StoredPic
  * what is on record. A page that could not be written is never named as one that was, and an answer
  * that does not hold as stillAsked reads it gets no page and no line.
  */
-const explained = async ($: EngineInterface, ready: Ready, shown: unknown): Promise<string> => {
+const explained = async ($: EngineInterface, ready: Ready, shown: unknown, gave: string): Promise<string> => {
   const { id, call } = ready
   const chose = `Dan chose ${EXPLAIN_NAME}, which is no pick`
   const again = `ask him again with the same call: AskUserQuestion with ${call}`
   const doing = `write the page that explains offer ${id}`
-  const asked = await step($, doing, 'no page was written', () => stillAsked($, ready, shown))
+  const asked = await step($, doing, 'no page was written', () => stillAsked($, ready, shown, gave))
   if ('said' in asked) return `${asked.said} ${chose}, and nothing is recorded from it. Tell him so in one line; then, where the offer still waits, ${again}`
   const stored: Stored = asked.value
   const noPick = `${chose}: nothing is recorded and offer ${id} is still waiting on his choice.`
@@ -783,15 +818,37 @@ const takeOffer = async ($: EngineInterface, input: Record<string, unknown>, cal
   const offer = readOffer(input)
   // The offer is written only over what this read found under its id, so an answer of Dan's that
   // lands there between the read and the write is met on a fresh read and never written over.
-  const storing = await step($, 'store the offer', 'nothing was stored', async (): Promise<{ deny: string } | undefined> => {
+  let lost = 'nothing was stored'
+  const storing = await step($, 'store the offer', () => lost, async (): Promise<{ deny: string } | undefined> => {
     for (let i = 0; i < TRIES; i++) {
       const held = await offerAt($, id)
       const before = held.stored
-      if (before !== undefined && before.state !== 'pending') return { deny: `${answeredSaid(before)} Nothing was changed${before.state === 'declined' ? `: ${declinedMeans(id)}` : '. A new job gets a new offer.'}` }
-      const kept: Stored = { v: STORED_FORMAT, id, state: 'pending', at: iso(await $.clock.now()), session: await $.session.id(), headless: await headlessOf($), agent, offer }
+      if (before !== undefined && before.state !== 'pending') return { deny: answeredRefusal(before, 'Nothing was changed') }
+      // A dialog open on the offer is still open once the offer is sent again under its id, so its record is carried over.
+      const asking = before === undefined ? undefined : askingOf(before)
+      const kept: Stored = { v: STORED_FORMAT, id, state: 'pending', at: iso(await $.clock.now()), session: await $.session.id(), headless: await headlessOf($), agent, offer, ...(asking === undefined ? {} : { asking }) }
       if (!(await setAt($, keyOf(id), kept, held.version))) continue
       const back = await storedOffer($, id)
-      if (back === undefined || back.state !== 'pending') throw new Error('the store did not keep it')
+      if (back === undefined) throw new Error('the store did not keep it')
+      const sent = sameSend(back, kept)
+      // An answer of his can land under the id before the read back, and it is said as his answer,
+      // never as a write that failed. Only an answer on the offer just written is said as an answer
+      // to it: one on another offer there says nothing of this send was answered or kept.
+      if (back.state !== 'pending')
+        return {
+          deny: sent
+            ? answeredRefusal(back, 'The store took the offer sent, and read back it holds his answer, so he is not asked again')
+            : `${answeredSaid(back)} That answer is on another offer sent under the same id, not on the one this call sent, and the store holds nothing of this send. Send this offer again unless his answer there is to the same job.`,
+        }
+      if (!sent) {
+        // Another session's offer dated no earlier than this one was written after it. Any other
+        // offer waited there before this write, so the store took the write and did not keep it.
+        if (back.session !== kept.session && back.at >= kept.at) {
+          lost = 'nothing of this send was kept'
+          throw new Error("it was replaced by another session's offer sent under the same id in that moment")
+        }
+        throw new Error(`the store did not keep it: read back, ${back.session === kept.session ? 'another offer of this session waits' : 'an earlier offer of another session still waits'} under the id`)
+      }
       return undefined
     }
     throw new Error('the offer was changed by another write each time it was tried')
@@ -856,6 +913,52 @@ const readied = async ($: EngineInterface, e: Record<string, unknown>, id: strin
   return { id, stored, own, call }
 }
 
+// ---- One dialog on an offer at a time ----
+
+// How the record of an open dialog is kept on an offer. An offer stored under a format that holds
+// no such record gets none, and is asked as it was before there was one.
+const dialogOn = ($: EngineInterface, id: string): Dialog<Stored> => ({
+  read: async () => {
+    const held = await offerAt($, id)
+    return { now: held.stored, version: held.version }
+  },
+  asking: now => (now.v === 4 ? now.asking : null),
+  write: (now, asking, version) => setAt($, keyOf(id), asking === undefined || now.v !== 4 ? atRest(now) : { ...now, asking }, version),
+})
+
+/**
+ * The record that this session's dialog on an offer is open, written before Dan is asked. Answers
+ * a refusal where another session has its dialog open on the offer, naming that session, or where
+ * the offer no longer waits as the picker was checked: he is not asked. Otherwise it answers the
+ * process the record names, for closedOn. The guard's own failure never holds the dialog: it is
+ * said, and the dialog goes ahead with no record.
+ */
+const openedOn = async ($: EngineInterface, ready: Ready): Promise<{ deny: string } | { own: Process | undefined }> => {
+  const { id } = ready
+  const opening = await step($, `record that the dialog on offer ${id} is open`, 'the dialog went ahead with no record of it, and another session can open one on the same offer', () =>
+    dialogOpened($, dialogOn($, id), now => now.state === 'pending' && JSON.stringify(now.offer) === JSON.stringify(ready.stored.offer)),
+  )
+  if ('said' in opening) return { own: undefined }
+  const opened = opening.value
+  const again = 'an offer still waiting is asked then, and one already answered is refused naming his answer.'
+  if ('elsewhere' in opened) {
+    await event($, 'picker-refused', { offer: id, why: 'asked-elsewhere', asking: opened.elsewhere })
+    return { deny: elsewhereSaid(`to choose on offer ${id}`, opened.elsewhere, opened.nowMs, again) }
+  }
+  if ('gone' in opened) {
+    await event($, 'picker-refused', { offer: id, why: 'changed' })
+    return { deny: `Offer ${id} no longer waits as it did when this picker was checked: it was answered, changed or removed since. Nothing was asked and nothing is recorded. Send the same call again: ${again}` }
+  }
+  if (opened.lapsed !== undefined) await event($, 'asking-lapsed', { offer: id, ...opened.lapsed })
+  return { own: opened.own }
+}
+
+// This session's record of an open dialog taken off an offer, once the dialog is over with no
+// answer written or its hook was cut. Never throws: a record it could not take off is said.
+const closedOn = async ($: EngineInterface, id: string, own?: Process): Promise<void> => {
+  await step($, `clear the record that the dialog on offer ${id} is open`, LEFT_OPEN, () => dialogClosed($, dialogOn($, id), own))
+}
+
 // Dan's answer, read from the dialog's own result, the one place it comes from him.
 const recorded = async <R extends { readonly result?: unknown; readonly context?: readonly string[] }>($: EngineInterface, r: R, ready: Ready): Promise<R> => {
   // The id is the one the picker's source named, never one read out of the stored value.
@@ -884,7 +987,7 @@ const recorded = async <R extends { readonly result?: unknown; readonly context?
       return say(`Dan typed "${clipped(chosen)}" instead of choosing, so nothing is recorded, and ${parts.still}; mod-kit could not tell him so (${msg(err)}). Tell him that in one line, answer what he said, then ${parts.again}.`)
     }
   }
-  if (picked === 'explain') return say(await explained($, ready, shown))
+  if (picked === 'explain') return say(await explained($, ready, shown, chosen))
   const recorded = await step($, `record Dan's choice on offer ${id}`, `his choice of ${chosen} is not recorded`, async () => {
     drewOwn(ready, shown)
     const held = await answerHeld($, id, stored.offer, picked, 'while this dialog was open')
@@ -915,12 +1018,20 @@ type Answered = { readonly result?: unknown; readonly context?: readonly string[
  * land before his choice reached the store, or after it and before its decisions line, so the
  * store is read to find which, and a line the store's pick lacks is written here. Nothing is
  * recorded from the dialog's result at this point: a hook that could not finish once is not
- * trusted to on a second try, and asking again costs him one more key.
+ * trusted to on a second try, and asking again costs him one more key. The dialog is over once its
+ * result is replayed, however that went, so this session's record that it is open is taken off
+ * then and no sooner: a hook can be cut while he still reads the dialog.
  */
 const unfinished = async <E, R extends Answered>($: EngineInterface, e: E, next: ((e: E) => R | Promise<R>) & Caught): Promise<R> => {
-  const r = await next(e)
   const id = offerOf(e)
-  if (r.deny !== undefined || r.isError || id === undefined || !ID.test(id)) return r
+  const mine = id !== undefined && ID.test(id)
+  let r: R
+  try {
+    r = await next(e)
+  } finally {
+    if (mine) await closedOn($, id)
+  }
+  if (r.deny !== undefined || r.isError || !mine) return r
   const say = (text: string): R => ({ ...r, context: [...(r.context ?? []), text] })
   const cut = new Error(cutWhy(next.error))
   const neither = 'start on neither version on the strength of this answer. Tell Dan so in one line'
@@ -939,7 +1050,10 @@ const unfinished = async <E, R extends Answered>($: EngineInterface, e: E, next:
   const shown = out.questions?.[0]?.question
   const gave = out.answers?.[typeof shown === 'string' ? shown : own] ?? out.answers?.[own]
   if (gave !== chose(s)) {
-    const said = await fault($, `record Dan's answer on offer ${id}`, 'his answer in this dialog is not recorded', cut)
+    // The errors file names both answers, so the same answer given twice can be told from two.
+    // Only the session is told words he typed, in the line below.
+    const refused = typeof gave === 'string' && gave.trim() ? new Error(`${cut.message}, and the store already held ${chose(s)}. ${refusedOf(gave, pickedBy(s.offer, gave) !== undefined)}`) : cut
+    const said = await fault($, `record Dan's answer on offer ${id}`, 'his answer in this dialog is not recorded', refused)
     return say(`${said} For the store holds ${chose(s)} for offer ${id}, and this dialog answered ${typeof gave === 'string' && gave.trim() ? clipped(gave) : 'nothing the guard can read'}. So ${neither}, with both answers, and build what he then says.`)
   }
   let line: string
@@ -951,6 +1065,15 @@ const unfinished = async <E, R extends Answered>($: EngineInterface, e: E, next:
   }
   const said = await fault($, `finish answering after Dan's choice on offer ${id}`, line, cut)
   return say(`${said} ${builds(s)}`)
+}
+
+// What the picker's catch answers when the hook was cut before it passed the call on: the refusal
+// every cut call gets. No dialog of this call's is open, so this session's record of one is taken
+// off the offer first.
+const unopened = async ($: EngineInterface, e: unknown, cut: Caught): Promise<ToolCallResult> => {
+  const id = offerOf(e)
+  if (id !== undefined && ID.test(id)) await closedOn($, id)
+  return { deny: cutRefusal(GUARD, cut.error) }
 }
 
 // The offer a picker asks about, by its source; undefined for a picker that is not the guard's.
@@ -1008,8 +1131,14 @@ export const offer = (on: On, tool: OffersTool) => {
       await event($, 'picker-refused', { offer: id, why: 'unreadable' })
       return { deny: `${unread.what} would not reach Dan as written: ${unread.fault}. Nothing was asked and nothing is recorded. Make the offer again with ${OFFER_TOOL}, with that put right.` }
     }
+    // One dialog on an offer is open at a time: this session's is recorded on the offer before he
+    // is asked, and a session that finds another's there is told where he is being asked.
+    const opened = await openedOn($, ready)
+    if ('deny' in opened) return { deny: opened.deny }
     const r = await next(sent)
-    if (r.deny !== undefined || r.isError) return r
-    return recorded($, r, ready)
-  }).catch(($, e, next) => cutCall(GUARD, e, next, { mine: () => offerOf(e) !== undefined, after: () => unfinished($, e, next) }))
+    // The write of his answer takes the record off with it; any other end of the dialog leaves it to this.
+    const answered = r.deny !== undefined || r.isError ? r : await recorded($, r, ready)
+    if (opened.own !== undefined) await closedOn($, id, opened.own)
+    return answered
+  }).catch(($, e, next) => cutCall(GUARD, e, next, { mine: () => offerOf(e) !== undefined, held: () => unopened($, e, next), after: () => unfinished($, e, next) }))
 }

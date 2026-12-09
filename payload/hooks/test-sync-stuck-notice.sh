@@ -92,6 +92,7 @@ export SYNC_CLAUDE_BIN="$WORK/no-such-claude"
 # its own libraries exactly as a real clone does and reads its state from this directory.
 CLONE="$WORK/clone"; mkdir -p "$CLONE"
 ln -s "$REPO/claude-sync" "$CLONE/claude-sync"
+mkdir -p "$CLONE/tools" && ln -s "$REPO/tools/memory-backup.sh" "$CLONE/tools/memory-backup.sh"
 ln -s "$REPO/payload" "$CLONE/payload"
 
 agent_for() { # agent_for <clone dir>  -> a launch agent plist naming that clone's tool, as the installer writes it
@@ -111,6 +112,16 @@ agent_for() { # agent_for <clone dir>  -> a launch agent plist naming that clone
   # And the nightly list of lapsed claims (claude-config#4598).
   printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>\n<key>Label</key><string>com.claudesync.lapsed-claims</string>\n<key>ProgramArguments</key><array>\n<string>/bin/bash</string>\n<string>%s/claude-sync</string>\n<string>lapsed-claims</string>\n</array>\n</dict></plist>\n' "$1" \
     > "$WORK/agents/com.claudesync.lapsed-claims.plist"
+  # And the daily count of old open pull requests (claude-config#4691).
+  printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>\n<key>Label</key><string>com.claudesync.old-prs</string>\n<key>ProgramArguments</key><array>\n<string>/bin/bash</string>\n<string>%s/claude-sync</string>\n<string>old-prs</string>\n</array>\n</dict></plist>\n' "$1" \
+    > "$WORK/agents/com.claudesync.old-prs.plist"
+  # And the backup of the memory notes, set up and confirmed just now.
+  printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>\n<key>Label</key><string>com.claudesync.memory-backup</string>\n<key>ProgramArguments</key><array>\n<string>/bin/bash</string>\n<string>%s/claude-sync</string>\n<string>memory-backup</string>\n</array>\n</dict></plist>\n' "$1" \
+    > "$WORK/agents/com.claudesync.memory-backup.plist"
+  printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>\n<key>Label</key><string>com.claudesync.memory-drill</string>\n<key>ProgramArguments</key><array>\n<string>/bin/bash</string>\n<string>%s/claude-sync</string>\n<string>memory-drill-due</string>\n</array>\n</dict></plist>\n' "$1" \
+    > "$WORK/agents/com.claudesync.memory-drill.plist"
+  git init -q --bare "$FHOME/.claude-memory-backup"
+  mkdir -p "$FHOME/.claude/state/memory-backup" && date +%s > "$FHOME/.claude/state/memory-backup/last-ok"
 }
 agent_for "$CLONE"
 
@@ -145,6 +156,12 @@ python3 -c 'import os,sys; t=float(sys.argv[2]); os.utime(sys.argv[1],(t,t))' "$
 out="$(SYNC_WAKE_TIME="$(( NOW - 4 * 86400 ))" prompt counter-missed)"
 says "a process counter installed three days ago that never polled is said in the session" "$out" "the process counter (#4036) has never polled"
 touch "$WORK/agents/com.claudesync.processes.plist"
+
+echo "sync stuck notice: a memory restore drill that is not installed reaches the session"
+mv "$WORK/agents/com.claudesync.memory-drill.plist" "$WORK/drill.plist.aside"
+out="$(prompt drill-missing)"
+says "the backup installed without its drill is said in the session" "$out" "memory notes is not fully installed"
+mv "$WORK/drill.plist.aside" "$WORK/agents/com.claudesync.memory-drill.plist"
 
 echo "sync stuck notice: sending stuck past the threshold is said once, then clears once"
 

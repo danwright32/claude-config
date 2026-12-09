@@ -473,9 +473,10 @@ export const mentionedLookFiles = (text: string): string[] => {
 
 /**
  * How much of a text one reading takes before it pauses (#2948): 256 KB, about 5 ms of either name
- * reader. Measured 2026-11-15 on Claude Code 2.1.325, a hook reading for 7 s in stretches of 50 ms
- * with a `$.clock.now()` between them kept the hooks worker answering its heartbeat, where the same
- * 7 s in one stretch lost the worker (tests/test-large-git-apply-engine.sh holds both).
+ * reader. A hook reading past the heartbeat window (5 s on Claude Code 2.1.337, 20 s on 2.1.339) in
+ * stretches of 50 ms with a `$.clock.now()` between them kept the hooks worker answering its
+ * heartbeat, where one stretch past the window lost the worker (tests/test-large-git-apply-engine.sh
+ * holds both).
  */
 export const PIECE_CHARS = 256 * 1024
 

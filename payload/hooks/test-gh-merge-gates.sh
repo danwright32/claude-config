@@ -150,6 +150,34 @@ api_row "gh's flags in front of pr merge" "merge 7" sh -c 'gh -R acme/widget pr 
 api_row "gh's flags between pr and merge" "merge 7" sh -c 'gh pr -R acme/widget merge 7 --squash'
 api_row "the REST merge endpoint" "pulls/7/merge" sh -c 'gh api -X PUT repos/acme/widget/pulls/7/merge'
 api_row "a GraphQL merge" "mergePullRequest" sh -c 'gh api graphql -f query="mutation { mergePullRequest(input: {pullRequestId: \"PR_x\"}) { clientMutationId } }"'
+# gh sends the call wherever its address leads, so every other spelling of GitHub's GraphQL
+# address, and every address nothing here can place, is a merge to the guard as the bare word is
+# (#4599). test-merge-target.sh holds each spelling to where the real gh sends it.
+GQL_DOC='-f query="mutation { mergePullRequest(input: {pullRequestId: \"PR_x\"}) { clientMutationId } }"'
+for addr in /graphql https://api.github.com/graphql "'graphql?x=1'" "--hostname github.com /graphql" \
+  graphql/ GRAPHQL /GRAPHQL Graphql https://api.github.com/GRAPHQL //graphql ./graphql %67raphql \
+  http://api.github.com/graphql "--hostname ghe.example.invalid graphql" "--hostname ghe.example.invalid /graphql" \
+  "'{branch}'" ":branch"; do
+  api_row "a GraphQL merge sent to [$addr]" "mergePullRequest" sh -c "gh api $addr $GQL_DOC"
+done
+for addr in "'repos/acme/widget/pulls/7/merge?x=1'" repos/acme/widget/pulls/7/./merge \
+  repos/acme/widget/pulls/7/x/../merge repos/acme/widget/pulls/7/Merge REPOS/acme/widget/pulls/7/merge \
+  repos/acme/widget/pull%73/7/merge; do
+  api_row "the REST merge endpoint written [$addr]" "/7/" sh -c "gh api -X PUT $addr"
+done
+# The same endpoint in a call that holds none of a merge's words: the word in other capitals,
+# with an escape in it, or left for the checkout to fill in.
+for addr in repos/acme/widget/pulls/7/MERGE repos/acme/widget/pulls/7/%6Derge "'repos/acme/widget/pulls/7/{repo}'" \
+  repos/acme/widget/pulls/7/:branch; do
+  api_row "a PUT of [$addr], which holds none of a merge's words" "/7/" sh -c "gh api -X PUT $addr"
+done
+out="$(through sh -c 'gh api repos/acme/widget/pulls/7/%6Derge')"
+if holds "$out" "was not sent to GitHub"; then fail "control: a GET of an address that may be a merge endpoint was refused as a merge: $out"; else pass; fi
+: > "$CALLS"
+out="$(through sh -c 'gh api /graphql -f query="query { repository(owner: \"acme\", name: \"widget\") { pullRequest(number: 7) { mergeable } } }"')"
+if holds "$out" "was not sent to GitHub"; then fail "control: a read sent to /graphql was refused as a merge: $out"; else pass; fi
+out="$(through sh -c 'gh api GRAPHQL -f query="query { repository(owner: \"acme\", name: \"widget\") { pullRequest(number: 7) { mergeable } } }"')"
+if holds "$out" "was not sent to GitHub"; then fail "control: a read sent to an address nothing places was refused as a merge: $out"; else pass; fi
 
 # ---- a merge the call's own words do not name (#4360) ----
 echo "gh-merge-gates: a merge in a file, on standard input or behind a gh alias is refused (#4360)"
@@ -195,7 +223,30 @@ for g in $merge_gates; do
     out="$(gate "$g" "$FEAT" "$c")"
     if refused "$out"; then fail "$g refused the typed call [$c], whose file only reads: $out"; else pass; fi
   done
+  # The same at another spelling of the address (#4599): GitHub's own GraphQL address written
+  # another way, and an address nothing here can place, in capitals or spelled with an escape.
+  for c in 'gh api /graphql -F query=@land.graphql' 'gh api https://api.github.com/graphql --input body.json' \
+    'gh api GRAPHQL -F query=@land.graphql' 'gh api %67raphql --input body.json' 'gh api GRAPHQL -F query=@gone.graphql' \
+    "gh api '{branch}' --input body.json" "gh api '{repo}' -F query=@land.graphql" "gh api '{owner}' --input body.json" \
+    'gh api :repo --input body.json' 'gh api :owner -F query=@land.graphql'; do
+    out="$(gate "$g" "$FEAT" "$c")"
+    if refused "$out"; then pass; else fail "$g did not refuse the typed call [$c], whose merge is in a file or whose file cannot be read: $out"; fi
+  done
+  for c in "gh api GRAPHQL -f query='mutation { mergePullRequest(input: {pullRequestId: \"PR_x\"}) { clientMutationId } }'" \
+    "gh api graphql/ -f query='mutation { enablePullRequestAutoMerge(input: {pullRequestId: \"PR_x\"}) { clientMutationId } }'" \
+    "gh api --hostname ghe.example.invalid graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"PR_x\"}) { clientMutationId } }'" \
+    'gh api -X PUT repos/acme/widget/pulls/7/./merge'; do
+    out="$(gate "$g" "$FEAT" "$c")"
+    if refused "$out"; then pass; else fail "$g did not refuse the typed call [$c], which merges at an address nothing here can place: $out"; fi
+  done
+  for c in 'gh api /graphql -F query=@look.graphql' 'gh api GRAPHQL --input look.json' 'gh api %67raphql -F query=@look.graphql' \
+    "gh api '{repo}' --input look.json" "gh api 'repos/{owner}/{repo}/issues/7/comments' -F body=@land.graphql"; do
+    out="$(gate "$g" "$FEAT" "$c")"
+    if refused "$out"; then fail "$g refused the typed call [$c], whose file only reads: $out"; else pass; fi
+  done
 done
+out="$(gate block-red-merge.sh "$FEAT" 'gh api GRAPHQL -F query=@land.graphql')"
+if holds "$out" "https://api.github.com/GRAPHQL" && holds "$out" "nothing here can place"; then pass; else fail "the typed refusal does not name the address gh would ask and say nothing here can place it: $out"; fi
 out="$(gate block-red-merge.sh "$FEAT" 'gh api graphql -F query=@land.graphql')"
 if holds "$out" "land.graphql" && holds "$out" "merges a pull request"; then pass; else fail "the typed refusal does not name the file and say it merges a pull request: $out"; fi
 out="$(gate block-red-merge.sh "$FEAT" 'gh api graphql -F query=@gone.graphql')"
@@ -224,6 +275,17 @@ doc_row "a request body nested too deep to parse" "--input deep.json" "merges a 
 doc_row "the same body on standard input" "--input -" "merges a pull request" sh -c 'gh api graphql --input - < deep.json'
 doc_row "a body whose first of two query keys names the merge after a newline escape" "--input after-newline.json" "merges a pull request" sh -c 'gh api graphql --input after-newline.json'
 doc_row "the same body on standard input" "--input -" "merges a pull request" sh -c 'gh api graphql --input - < after-newline.json'
+# Another spelling of the address (#4599): standard input is kept and read wherever the address
+# may lead to a GraphQL endpoint.
+doc_row "a document from a file, sent to /graphql" "query=@land.graphql" "land.graphql" sh -c 'gh api /graphql -F query=@land.graphql'
+doc_row "a request body on standard input, sent to /graphql" "--input -" "standard input" sh -c 'gh api /graphql --input - < body.json'
+doc_row "a request body on standard input, sent to the whole address" "--input -" "standard input" sh -c 'gh api https://api.github.com/graphql --input - < body.json'
+doc_row "a document from a file, sent to the address in capitals" "query=@land.graphql" "https://api.github.com/GRAPHQL" sh -c 'gh api GRAPHQL -F query=@land.graphql'
+doc_row "a request body on standard input, sent to the address in capitals" "--input -" "https://api.github.com/GRAPHQL" sh -c 'gh api GRAPHQL --input - < body.json'
+doc_row "a document on standard input, sent to the address spelled with an escape" "query=@-" "https://api.github.com/%67raphql" sh -c 'gh api %67raphql -F query=@- < land.graphql'
+: > "$CALLS"
+out="$(through sh -c 'gh api GRAPHQL --input - < look.json')"
+if holds "$out" "exit=0" && called "api GRAPHQL --input -"; then pass; else fail "control: a request body on standard input that only reads, sent to the address in capitals, did not reach gh: $out"; fi
 printf 'land-doc:\n\tgh api graphql -F query=@land.graphql\n' >> "$FEAT/Makefile"
 doc_row "make, whose recipe sends a file" "query=@land.graphql" "land.graphql" make -s land-doc
 cat > "$FEAT/land_doc.py" <<'PY'
@@ -260,6 +322,28 @@ doc_row "an alias whose request body is named as the standard input device" "byd
 # gh runs an alias with the call's arguments after it, so the spelling may stand in the call.
 doc_row "an alias handed --input - after it" "gq --input" "standard input" sh -c 'gh gq --input - < body.json'
 doc_row "an alias handed a field that reads standard input" "gq -F" "standard input" sh -c 'gh gq -F query=@- < land.graphql'
+# An alias whose address is another spelling of the GraphQL address (#4599) is read the same way.
+printf '%s\n' 'bycaps: api GRAPHQL --input -' 'byesc: api %67raphql -F query=@-' 'caps: api GRAPHQL' >> "$ALIAS_FILE"
+doc_row "an alias that sends what is on standard input to the address in capitals" "bycaps" "standard input" sh -c 'gh bycaps < body.json'
+doc_row "an alias that sends a document on standard input to the address spelled with an escape" "byesc" "standard input" sh -c 'gh byesc < land.graphql'
+doc_row "an alias for the address in capitals, handed a document file" "caps -F" "https://api.github.com/GRAPHQL" sh -c 'gh caps -F query=@land.graphql'
+# A placeholder gh fills in may be the word where it can stand last in the address, so an alias
+# that sends standard input there is refused. Inside a path that goes on it names the checkout's
+# repository and no GraphQL address, and the guard on a merge does not refuse that alias. The
+# work names judge is asked next, about a checkout this world's gh cannot describe, so the rows
+# of such an alias reaching gh are in part 2, beside a stand in judge.
+printf '%s\n' 'byrepo: api {repo} --input -' 'byowner: api orgs/:owner -F query=@-' \
+  'cmt: api repos/{owner}/{repo}/issues/7/comments --input -' 'cmtf: api repos/:owner/:repo/issues/7/comments -F body=@-' >> "$ALIAS_FILE"
+doc_row "an alias that sends what is on standard input to an address that is a placeholder" "byrepo" "standard input" sh -c 'gh byrepo < body.json'
+doc_row "an alias that sends a document on standard input to an address that ends in a placeholder" "byowner" "standard input" sh -c 'gh byowner < land.graphql'
+for a in cmt cmtf; do
+  out="$(through sh -c "gh $a < look.json")"
+  if holds "$out" "GraphQL" || holds "$out" "this call was not sent to GitHub"; then fail "an alias that sends standard input to a path in the checkout's repository ($a) was refused as one that may send it to GraphQL: $out"; else pass; fi
+done
+# An alias for a PUT that holds none of a merge's words is judged as the call it runs.
+printf '%s\n' 'putesc: api -X PUT repos/acme/widget/pulls/7/%6Derge' 'putfill: api -X PUT repos/acme/widget/pulls/7/{repo}' >> "$ALIAS_FILE"
+doc_row "an alias for a PUT of an address spelled with an escape" "putesc" "the gh alias putesc" gh putesc
+doc_row "an alias for a PUT of an address that ends in a placeholder" "putfill" "the gh alias putfill" gh putfill
 : > "$CALLS"
 out="$(through sh -c 'gh gq -F query=@look.graphql')"
 if holds "$out" "was not sent to GitHub"; then fail "control: an alias handed a document file that only reads was refused: $out"; else pass; fi
@@ -290,6 +374,16 @@ printf 'formfile: api graphql --input=look.json\n' >> "$ALIAS_FILE"
 if guard_reads api graphql --input=look.json; then fail "control: the guard's own reader reads --input=look.json as standard input"; else pass; fi
 said="$(alias_reads formfile)"
 if [ "$said" = "-" ]; then pass; else fail "control: the alias reader answers [$said] for an alias that names a file, where it answers - for one that does not read standard input"; fi
+# Standard input is kept only for an address that may be GraphQL's: a placeholder that can stand
+# last in the address, and never one inside a path that goes on, which names a repository.
+for addr in '{repo}' ':owner' 'orgs/{owner}' 'gra{branch}' 'repos/acme/widget/git/refs/heads/{branch}' 'x/{repo}/y/..'; do
+  if guard_reads api "$addr" --input -; then pass; else fail "the guard does not read standard input sent to [$addr], where a placeholder may be the last of the address"; fi
+  if guard_reads api "$addr" -F query=@-; then pass; else fail "the guard does not read a field on standard input sent to [$addr], where a placeholder may be the last of the address"; fi
+done
+for addr in 'repos/{owner}/{repo}/issues/7/comments' 'repos/:owner/:repo/issues/7/comments' '/repos/{owner}/{repo}/pulls?state=open'; do
+  if guard_reads api "$addr" --input -; then fail "the guard reads standard input sent to [$addr], a path in the checkout's repository that is no GraphQL address"; else pass; fi
+  if guard_reads api "$addr" -F body=@-; then fail "the guard reads a field on standard input sent to [$addr], a path in the checkout's repository that is no GraphQL address"; else pass; fi
+done
 : > "$CALLS"
 out="$(through gh lv)"
 if holds "$out" "was not sent to GitHub"; then fail "control: an alias that only lists runs was refused as a merge: $out"; else pass; fi
@@ -557,6 +651,41 @@ if holds "$out" "could not keep" && holds "$out" "standard input"; then pass; el
 tree_gates exits-two.sh
 out="$(copy gh pr view 7 --json mergeable --template - < /dev/null)"
 if holds "$out" "exit=0" && called "pr view 7 --json mergeable --template -"; then pass; else fail "control: a read with a - among its words did not reach gh: $out"; fi
+# Neither is one sent to a path in the checkout's repository, where a placeholder names the
+# repository and no GraphQL address: it runs where standard input could not have been kept.
+for form in "--input -" "-F body=@-"; do
+  tree_gates exits-two.sh
+  # shellcheck disable=SC2086 # the form is two words by design
+  out="$(TMPDIR="$TREE/no-such-folder" copy gh api 'repos/{owner}/{repo}/issues/7/comments' $form < "$FEAT/look.json")"
+  if ! holds "$out" "was not sent to GitHub" && called "api repos/{owner}/{repo}/issues/7/comments $form" && ! asked exits-two.sh; then pass
+  else fail "a call that sends standard input ($form) to a path in the checkout's repository had it kept, or was put to a gate, or did not reach gh: $out [$(cat "$CALLS")]"; fi
+done
+# The same call to an address that is the placeholder may reach GraphQL, so there it is kept.
+tree_gates allows.sh
+out="$(TMPDIR="$TREE/no-such-folder" copy gh api '{repo}' --input - < "$FEAT/look.json")"
+if ! holds "$out" "exit=0" && ! called "api {repo}" && holds "$out" "could not keep"; then pass; else fail "standard input sent to an address that is a placeholder, where the guard could not keep it: the call was not refused for it: $out"; fi
+# An alias for a path in the checkout's repository runs as the call does, and one for an address
+# that is a placeholder is refused. The stand in judge reads no alias, so the real reader is asked
+# for these rows and the stand in is put back after them.
+cp "$T_HOOKS/work_names_publish_gate.py" "$T_HOOKS/work_names_publish_gate.py.kept"
+cat > "$T_HOOKS/work_names_publish_gate.py" <<PY
+import os, sys
+if "--alias" in sys.argv:
+    os.execv(sys.executable, [sys.executable, "$HOOK_DIR/work_names_publish_gate.py"] + sys.argv[1:])
+real = sys.argv[sys.argv.index("--gh") + 1]
+os.execv(real, [real] + sys.argv[sys.argv.index("--") + 1:])
+PY
+for a in cmt cmtf; do
+  tree_gates exits-two.sh
+  out="$(TMPDIR="$TREE/no-such-folder" copy sh -c "gh $a < look.json")"
+  if ! holds "$out" "was not sent to GitHub" && called "$a" && ! asked exits-two.sh; then pass
+  else fail "an alias that sends standard input to a path in the checkout's repository ($a) was refused, or was put to a gate, or did not reach gh: $out [$(cat "$CALLS")]"; fi
+done
+tree_gates allows.sh
+out="$(copy sh -c 'gh byrepo < look.json')"
+if ! holds "$out" "exit=0" && ! called "byrepo" && holds "$out" "the gh alias byrepo" && holds "$out" "standard input"; then pass
+else fail "an alias that sends standard input to an address that is a placeholder was not refused beside the stand in judge: $out [$(cat "$CALLS")]"; fi
+mv "$T_HOOKS/work_names_publish_gate.py.kept" "$T_HOOKS/work_names_publish_gate.py"
 
 # A guard that cannot ask refuses a merge, and still runs what is no merge.
 tree_gates allows.sh
@@ -586,9 +715,151 @@ for form in "-F query=@look.graphql" "--input look.json" "--input -"; do
   out="$(copy gh api graphql $form < /dev/null)"
   if ! holds "$out" "exit=0" && ! called "api graphql" && holds "$out" "could not load"; then pass; else fail "with lib/merge-gates.sh gone a GraphQL document from a file or standard input ($form) was not refused for it: $out"; fi
 done
-out="$(copy gh api graphql -f query='query { viewer { login } }')"
-if holds "$out" "exit=0"; then pass; else fail "control: with lib/merge-gates.sh gone a GraphQL document written in the call, naming no merge, did not run: $out"; fi
+# The same at another spelling of the GraphQL address (#4599).
+for addr in /graphql GRAPHQL Graphql %67raphql '{branch}' :branch '{repo}' :repo '{owner}' :owner; do
+  for form in "-F query=@look.graphql" "--input -"; do
+    : > "$CALLS"
+    # shellcheck disable=SC2086 # the form is two words by design
+    out="$(copy gh api "$addr" $form < /dev/null)"
+    if ! holds "$out" "exit=0" && ! called "api $addr" && holds "$out" "could not load"; then pass; else fail "with lib/merge-gates.sh gone a document from a file or standard input ($form) sent to [$addr] was not refused for it: $out"; fi
+  done
+done
+# Which addresses may be GraphQL's or a merge endpoint's is still asked of lib/merge-first-words.sh,
+# which loads without the file that is gone, so a read of a path in the checkout's repository runs.
+# With that file gone as well nothing says, and every placeholder may be the word.
+: > "$CALLS"
+out="$(copy gh api 'repos/{owner}/{repo}/issues/7/comments' < /dev/null)"
+if ! holds "$out" "could not load" && called "api repos/{owner}/{repo}/issues/7/comments"; then pass; else fail "with lib/merge-gates.sh gone a read of a path in the checkout's repository was refused as one that may be a merge: $out"; fi
+# A gh api call that can write is refused whatever its address spells (#4650): with nothing to
+# read it, a method, a field, a request body or GraphQL's address is all the call shows. Each
+# form is one mfw_api_may_write answers for, which is what the guard asks while that file loads.
+WRITE_FORMS=("-X PUT repos/acme/widget/issues/7/labels" "-XDELETE repos/acme/widget/git/refs/heads/topic"
+  "-X=PATCH repos/acme/widget/pulls/7" "--method POST repos/acme/widget/issues" "--method=PUT repos/acme/widget/issues/7/lock"
+  "-iX PUT repos/acme/widget/issues/7/lock" "-iXPUT repos/acme/widget/issues/7/lock"
+  "repos/acme/widget/issues/7/comments -f body=hello" "repos/acme/widget/issues/7/comments -fbody=hello"
+  "repos/acme/widget/issues/7/comments -F body=hello" "repos/acme/widget/issues/7/comments --raw-field body=hello"
+  "repos/acme/widget/issues/7/comments --field body=hello" "-if body=hello repos/acme/widget/issues/7/comments"
+  "-iF body=hello repos/acme/widget/issues/7/comments" "repos/acme/widget/issues/7/comments --input look.json"
+  "repos/acme/widget/issues/7/comments --input=look.json" "repos/{owner}/{repo}/issues/7/comments --input -"
+  "repos/{owner}/{repo}/issues/7/comments -F body=@look.json" "graphql -f query={viewer{login}}")
+READ_FORMS=("repos/acme/widget/pulls/7" "repos/acme/widget/pulls/7 --jq .title" "--paginate repos/acme/widget/pulls")
+# The merge helper shows a person only the start of a refused call's answer, so the remedy has to
+# stand inside that start. How much it shows is read from the helper, the shortest cut it makes of
+# a call's answer.
+HELPER_SHOWS="$(sed -n -e 's/.*\${out:0:\([0-9][0-9]*\)}.*/\1/p' -e 's/.*\${del:0:\([0-9][0-9]*\)}.*/\1/p' "$HOOK_DIR/lib/merge-when-ready.sh" | sort -n | head -n 1)"
+case "$HELPER_SHOWS" in
+  ''|*[!0-9]*) fail "control: lib/merge-when-ready.sh no longer cuts a refused call's answer to a length this suite can read, so nothing shows the remedy is inside what it shows: [$HELPER_SHOWS]"; HELPER_SHOWS=0 ;;
+  *) pass ;;
+esac
+writes_refused() {  # $1 = the state the guard is in, in words
+  local form out
+  for form in "-X PATCH repos/acme/widget/pulls/7 -f base=main" "-X DELETE repos/acme/widget/git/refs/heads/topic"; do
+    # shellcheck disable=SC2086 # the form is the call's words by design
+    out="$(copy gh api $form < /dev/null)"
+    if holds "${out:0:$HELPER_SHOWS}" "Reinstall the hooks"; then pass
+    else fail "#4650 $1 the merge helper's own write ($form) is refused in words whose first $HELPER_SHOWS characters, all the helper shows, do not say to reinstall the hooks: ${out:0:$HELPER_SHOWS}"; fi
+  done
+  for form in "${WRITE_FORMS[@]}"; do
+    : > "$CALLS"
+    # shellcheck disable=SC2086 # the form is the call's words by design
+    out="$(copy gh api $form < /dev/null)"
+    if ! holds "$out" "exit=0" && [ ! -s "$CALLS" ] && holds "$out" "could not load" && holds "$out" "can write"; then pass
+    else fail "#4650 $1 a gh api call that can write and names no merge ($form) was not refused as one nothing read: $out [$(cat "$CALLS")]"; fi
+  done
+  for form in "${READ_FORMS[@]}"; do
+    : > "$CALLS"
+    # shellcheck disable=SC2086 # the form is the call's words by design
+    out="$(copy gh api $form < /dev/null)"
+    if ! holds "$out" "could not load" && called "api $form"; then pass
+    else fail "#4650 control: $1 a gh api call that only reads ($form) was refused, or did not reach gh: $out"; fi
+  done
+}
+. "$HOOK_DIR/lib/merge-first-words.sh"
+for form in "${WRITE_FORMS[@]}"; do
+  if mfw_api_may_write "gh api $form"; then pass; else fail "#4650 control: mfw_api_may_write does not say [gh api $form] can write, so the guard's last resort is held to a form the filter itself drops"; fi
+done
+writes_refused "with lib/merge-gates.sh gone"
+# The shared table of spellings (lib/merge-spellings.tsv), which test-merge-target.sh holds the
+# gates' first filter and the reader's own to as well. Each row is run as a session types it, by
+# a shell in a folder holding the files the table names, through the copy of the guard.
+SPELLED="$WORK/spelled"; mkdir -p "$SPELLED"
+SPELLED_ROWS=(); SPELLED_WHAT=()
+while IFS=$'\t' read -r api by what c; do
+  case "$api" in
+    file) printf '%s' "$what" > "$SPELLED/$by" ;;
+    rest|graphql) SPELLED_ROWS+=("$c"); SPELLED_WHAT+=("$api, $what") ;;
+  esac
+done < "$HOOK_DIR/lib/merge-spellings.tsv"
+if [ "${#SPELLED_ROWS[@]}" -ge 40 ] && [ -s "$SPELLED/body.json" ] && [ -s "$SPELLED/land.graphql" ]; then pass
+else fail "#4650 control: the shared table read as ${#SPELLED_ROWS[@]} rows from $HOOK_DIR/lib/merge-spellings.tsv, or its files were not written"; fi
+spelled() {  # $1 = a row's command ; prints its output, then exit=<code>
+  local out rc
+  out="$(cd "$SPELLED" && HOME="$WORK/home" PATH="$T_GUARDED" bash -c "$1" 2>&1 < /dev/null)"; rc=$?
+  printf '%s\nexit=%s\n' "$out" "$rc"
+}
+spelled_refused() {  # $1 = the state the guard is in, in words
+  local k=0 out
+  while [ "$k" -lt "${#SPELLED_ROWS[@]}" ]; do
+    : > "$CALLS"
+    out="$(spelled "${SPELLED_ROWS[$k]}")"
+    if ! holds "$out" "exit=0" && [ ! -s "$CALLS" ] && holds "$out" "could not load"; then pass
+    else fail "#4650 $1 a spelling GitHub serves (${SPELLED_WHAT[$k]}) was not refused as one nothing read: ${SPELLED_ROWS[$k]}: $out [$(cat "$CALLS")]"; fi
+    k=$((k + 1))
+  done
+}
+spelled_refused "with lib/merge-gates.sh gone"
+# A pull request's merge endpoint in another spelling holds none of a merge's words and needs no
+# file, so a gh api call whose address may be one is refused too, and a path that goes on runs.
+MERGE_ADDRS=(repos/acme/widget/pulls/7/MERGE repos/acme/widget/pulls/7/%6Derge 'repos/acme/widget/pulls/7/{repo}' repos/acme/widget/pulls/7/:branch)
+for addr in "${MERGE_ADDRS[@]}"; do
+  : > "$CALLS"
+  out="$(copy gh api -X PUT "$addr")"
+  if ! holds "$out" "exit=0" && ! called "api -X PUT" && holds "$out" "could not load"; then pass; else fail "with lib/merge-gates.sh gone a PUT of [$addr], which may be a merge endpoint, was not refused for it: $out"; fi
+done
+mv "$T_HOOKS/lib/merge-first-words.sh" "$T_HOOKS/lib/merge-first-words.sh.gone"
+for addr in "${MERGE_ADDRS[@]}"; do
+  : > "$CALLS"
+  out="$(copy gh api -X PUT "$addr")"
+  if ! holds "$out" "exit=0" && ! called "api -X PUT" && holds "$out" "could not load"; then pass; else fail "with lib/merge-gates.sh and lib/merge-first-words.sh gone a PUT of [$addr], which may be a merge endpoint, was not refused as unread: $out"; fi
+done
+writes_refused "with lib/merge-gates.sh and lib/merge-first-words.sh gone"
+spelled_refused "with lib/merge-gates.sh and lib/merge-first-words.sh gone"
+: > "$CALLS"
+out="$(copy gh api 'repos/{owner}/{repo}/issues/7/comments' --input - < /dev/null)"
+if ! holds "$out" "exit=0" && ! called "api repos" && holds "$out" "could not load"; then pass; else fail "with lib/merge-gates.sh and lib/merge-first-words.sh gone, a call naming a placeholder and standard input was not refused as unread: $out"; fi
+: > "$CALLS"
+out="$(copy gh api '{repo}' --input - < /dev/null)"
+if ! holds "$out" "exit=0" && ! called "api {repo}" && holds "$out" "could not load"; then pass; else fail "with lib/merge-gates.sh and lib/merge-first-words.sh gone, standard input sent to an address that is a placeholder was not refused as unread: $out"; fi
+mv "$T_HOOKS/lib/merge-first-words.sh.gone" "$T_HOOKS/lib/merge-first-words.sh"
 mv "$T_HOOKS/lib/merge-gates.sh.gone" "$T_HOOKS/lib/merge-gates.sh"
+# An install caught half way holds this guard beside a lib/merge-first-words.sh that cannot say
+# which addresses may be GraphQL's. A guard that cannot ask that has not loaded.
+mv "$T_HOOKS/lib/merge-first-words.sh" "$T_HOOKS/lib/merge-first-words.sh.kept"
+printf '%s\n' 'mfw_may_merge() { case "$1" in *merge*|*Merge*|*enqueuePullRequest*|*push*|*graphql*) return 0 ;; esac; return 1; }' > "$T_HOOKS/lib/merge-first-words.sh"
+for addr in graphql /graphql GRAPHQL %67raphql; do
+  : > "$CALLS"
+  out="$(copy gh api "$addr" --input - < /dev/null)"
+  if ! holds "$out" "exit=0" && ! called "api $addr" && holds "$out" "could not load"; then pass; else fail "with a lib/merge-first-words.sh that cannot name a GraphQL address, a request body on standard input sent to [$addr] was not refused for it: $out"; fi
+done
+: > "$CALLS"
+out="$(copy gh pr merge 7 --squash)"
+if ! holds "$out" "exit=0" && ! called "pr merge" && holds "$out" "could not load"; then pass; else fail "with a lib/merge-first-words.sh that cannot name a GraphQL address, a merge was not refused for it: $out"; fi
+out="$(copy gh run list)"
+if holds "$out" "exit=0" && called "run list"; then pass; else fail "control: with a lib/merge-first-words.sh that cannot name a GraphQL address, gh run list did not reach gh: $out"; fi
+# The same for a copy that names a GraphQL address and cannot say which addresses may be a
+# merge endpoint.
+printf '%s\n' 'mfw_names_graphql() { case "$1" in *[Gg][Rr][Aa][Pp][Hh][Qq][Ll]*|*%[0-9A-Fa-f][0-9A-Fa-f]*) return 0 ;; esac; return 1; }' >> "$T_HOOKS/lib/merge-first-words.sh"
+for addr in repos/acme/widget/pulls/7/MERGE repos/acme/widget/pulls/7/%6Derge 'repos/acme/widget/pulls/7/{repo}'; do
+  : > "$CALLS"
+  out="$(copy gh api -X PUT "$addr")"
+  if ! holds "$out" "exit=0" && ! called "api -X PUT" && holds "$out" "could not load"; then pass; else fail "with a lib/merge-first-words.sh that cannot name a merge endpoint in another spelling, a PUT of [$addr] was not refused for it: $out"; fi
+done
+out="$(copy gh run list)"
+if holds "$out" "exit=0" && called "run list"; then pass; else fail "control: with a lib/merge-first-words.sh that cannot name a merge endpoint in another spelling, gh run list did not reach gh: $out"; fi
+# The same for a copy that names both addresses and cannot say which calls can write (#4650).
+printf '%s\n' 'mfw_names_merge_endpoint() { case "$1" in *api*[Mm][Ee][Rr][Gg][Ee]*) return 0 ;; esac; return 1; }' >> "$T_HOOKS/lib/merge-first-words.sh"
+writes_refused "with a lib/merge-first-words.sh that cannot say which calls can write,"
+mv "$T_HOOKS/lib/merge-first-words.sh.kept" "$T_HOOKS/lib/merge-first-words.sh"
 
 # A reader that stops answers nothing, and a call nothing read is put to the gates as a merge,
 # never run as one that merges nothing (#4360).
@@ -602,11 +873,39 @@ tree_gates denies.sh
 : > "$CALLS"
 out="$(copy gh api repos/acme/widget/pulls/7 --jq .mergeable)"
 if ! holds "$out" "exit=0" && asked denies.sh; then pass; else fail "with a reader that stops, a gh api call that names the word merge was run unread: $out"; fi
+# Each spelling in the shared table reaches the reader through the guard (#4650): with a reader
+# that stops, a call the guard read on is put to the gates, where one its filter dropped runs.
+k=0
+while [ "$k" -lt "${#SPELLED_ROWS[@]}" ]; do
+  tree_gates denies.sh
+  out="$(spelled "${SPELLED_ROWS[$k]}")"
+  if ! holds "$out" "exit=0" && [ ! -s "$CALLS" ] && asked denies.sh; then pass
+  else fail "#4650 with a reader that stops, a spelling GitHub serves (${SPELLED_WHAT[$k]}) was not put to the gates, or reached gh: ${SPELLED_ROWS[$k]}: $out [$(cat "$CALLS")]"; fi
+  k=$((k + 1))
+done
+tree_gates denies.sh
+out="$(spelled 'gh api repos/acme/widget/pulls/7')"
+if holds "$out" "exit=0" && ! asked denies.sh && called "api repos/acme/widget/pulls/7"; then pass
+else fail "#4650 control: with a reader that stops, a read through gh api, which no filter sends on, was put to a gate or did not reach gh, so the rows above show nothing about the filter: $out"; fi
 mv "$T_HOOKS/lib/merge-selector.py.kept" "$T_HOOKS/lib/merge-selector.py"
 tree_gates exits-two.sh
 : > "$CALLS"
 out="$(copy gh api repos/acme/widget/pulls/7 --jq .mergeable)"
 if holds "$out" "exit=0" && ! asked exits-two.sh; then pass; else fail "control: with the reader back, a gh api call that names the word merge and merges nothing did not run, or was put to a gate: $out"; fi
+# The same rows with the reader that ships: it is handed the words the shell made, so each row is
+# a merge to it, is put to the gates and never reaches gh.
+k=0
+while [ "$k" -lt "${#SPELLED_ROWS[@]}" ]; do
+  tree_gates denies.sh
+  out="$(spelled "${SPELLED_ROWS[$k]}")"
+  if ! holds "$out" "exit=0" && [ ! -s "$CALLS" ] && asked denies.sh; then pass
+  else fail "#4650 with the reader that ships, a spelling GitHub serves (${SPELLED_WHAT[$k]}) was not put to the gates as a merge, or reached gh: ${SPELLED_ROWS[$k]}: $out [$(cat "$CALLS")]"; fi
+  k=$((k + 1))
+done
+tree_gates denies.sh
+out="$(spelled 'gh api -X DELETE repos/acme/widget/git/refs/heads/topic')"
+if holds "$out" "exit=0" && ! asked denies.sh && called "api -X DELETE repos/acme/widget/git/refs/heads/topic"; then pass
+else fail "#4650 control: with the reader that ships, a gh api write that merges nothing was put to a gate or did not reach gh, so the rows above show nothing about what the reader names a merge: $out"; fi
 
 # gh's own commands, as the guard lists them to skip the alias reader (#4360): each must be one
 # the alias reader itself holds as gh's own, or a word gh lets an alias take would never be asked

@@ -18,6 +18,11 @@ import { ghRepo, githubRepo, linkRepo, repoName } from './mod-kit/hooks/repo.ts'
 import { branchAt } from './mod-kit/hooks/branch.ts'
 import { isDans } from './mod-kit/hooks/origin.ts'
 import { isOwnDialog } from '../hooks/mod-kit/asked.ts'
+import { NO_RECOMMENDATION_LEAD, RECOMMENDED_LEAD } from '../hooks/mod-kit/openquestions.ts'
+
+// The line a before bed question carries under it, saying what it recommends or that it has none
+// (#4734). A test names a question by its words; askedFull holds it as Dan saw it.
+const RECOMMENDATION_LINE = new RegExp(`\\n(?:${RECOMMENDED_LEAD}|${NO_RECOMMENDATION_LEAD})[^\\n]*$`)
 
 // The three mods this one depends on, standing in (a mod cannot import another mod's files):
 // mod-kit's band, card and send retry, the status bar's setModes, and the session registry's list.
@@ -259,7 +264,7 @@ export const CURRENT = `${SLEEP}/current.json`
 // 17:00 UTC (EST).
 export const UNTIL = Date.UTC(1970, 0, 1, 17)
 export const asleepRecord = (extra: Record<string, unknown> = {}) =>
-  JSON.stringify({ v: 1, generation: 'g0', since: T0 - 5 * MIN, until: UNTIL, night: '1969-12-31', bootTime: BOOT, report: `${'/Users'}/x/Downloads/Sleep report 1969-12-31.md`, startedBy: { sessionId: 's9', cwd: '/other' }, workers: ['s9'], placeBefore: 'home', ...extra })
+  JSON.stringify({ v: 1, generation: 'g0', since: T0 - 5 * MIN, until: UNTIL, night: '1969-12-31', bootTime: BOOT, report: `${'/Users'}/x/.claude/state/sleep/reports/g0/Sleep report 1969-12-31.md`, startedBy: { sessionId: 's9', cwd: '/other' }, workers: ['s9'], placeBefore: 'home', ...extra })
 // A night asleep with these per repository merge and deploy lists (#843).
 export const night = (repos: unknown) => ({ files: { [CURRENT]: asleepRecord({ repos }) } })
 
@@ -353,6 +358,8 @@ export type Opts = {
   markerFails?: string
   /** The report script (#835) failing, by what it was asked to do (start, note, render), with its stderr. */
   reportFails?: Record<string, string>
+  /** The report script writes no whole night's report beside the notes (#4613). */
+  noNightReport?: boolean
   /** HOME stops reading once a note is written, so the final render's own setup throws. */
   homeGoneAfterNote?: boolean
   /** The session's GH_REPO, unset by default (#961). */
@@ -483,8 +490,6 @@ export type Opts = {
   promptFails?: number
   /** #2132: mod-kit refuses the hold on scope-modes' reload with this, as an older or missing mod-kit would. */
   holdFails?: string
-  /** Opening the report in BBEdit failing (#837): the helper's words, and open -a BBEdit's. */
-  openFails?: { helper?: string; open?: string }
   /** `sleep-queue.sh release` refusing, with what it printed (#922: its answer can quote a worker's why). */
   releaseFails?: string
   /**
@@ -497,6 +502,8 @@ export type Opts = {
   vanishOnSpawn?: string
   /** A tool call naming this text is refused by a guard beneath the mod (#1108). */
   refusedBeneath?: string
+  /** A Monitor call whose result names no task (#4580), by its tool_use_id. */
+  monitorNoTask?: string[]
   /**
    * Each session's /goal as its transcript records it (#1242), by session id: null for none, or a
    * read that fails, every time or (#4381) only the first, the goal `then` read after it; DEFAULT_GOAL
@@ -569,6 +576,8 @@ export const world = (on: On, o: Opts = {}) => {
     /** Every mv, ln and rm, in order, as the Mac saw them (#843). */
     fileOps: [] as string[][],
     asked: [] as string[],
+    /** Each question as the dialog showed it, with any line under it saying what it recommends (#4734). */
+    askedFull: [] as string[],
     /** The timeout each read of an issue's state was given, in order (#2585: /sleep reads while Dan waits). */
     issueViewTimeouts: [] as (number | undefined)[],
     /** The choices each question offered, in the order asked (#836). */
@@ -606,7 +615,7 @@ export const world = (on: On, o: Opts = {}) => {
     killed: [] as string[],
     /** How many times pmset was asked what the Mac draws from (#1545). */
     powerReads: 0,
-    /** Every opening of a file in BBEdit that succeeded, as run (#837). */
+    /** Every opening of a file in BBEdit, as run: nothing opens the night's report since #4613. */
     opened: [] as string[][],
     /** Every transcript whose goal was read (#1242). */
     goalReads: [] as string[],
@@ -802,30 +811,18 @@ export const world = (on: On, o: Opts = {}) => {
               had = null
             }
             if (!(at in w.files) || had) w.files[at] = JSON.stringify({ v: 1, generation: rec.generation, final: rest.includes('--final'), rows: had?.rows ?? [] })
+            // And the whole night's report beside it, which the morning reads (#4613).
+            if (!o.noNightReport) w.files[at.replace(/\.needs\.json$/, '.report.md')] = '# Sleep report\n'
           }
         } catch {
           // A record that is not JSON names no night.
         }
       }
-      // The final render leaves the report the record names on the disk (#837: wake opens it).
-      if (op === 'render' && rest.includes('--final')) {
-        try {
-          const rec = JSON.parse(w.files[arg('--record')] ?? '') as { report?: unknown }
-          if (typeof rec.report === 'string') w.files[rec.report] = '# Sleep report\n'
-        } catch {
-          // A record that is not JSON names no report.
-        }
-      }
       return ok()
     }
-    // Opening the night's report (#837): the BBEdit helper, then BBEdit by name.
-    if (cmd === '/Applications/BBEdit.app/Contents/Helpers/bbedit_tool') {
-      if (o.openFails?.helper) return fail(1, o.openFails.helper)
-      w.opened.push(argv)
-      return ok()
-    }
-    if (cmd === 'open' && a[0] === '-a' && a[1] === 'BBEdit') {
-      if (o.openFails?.open) return fail(1, o.openFails.open)
+    // Nothing opens the night's report since #4613; an opening of a file in BBEdit is recorded, so a
+    // test can show none happened.
+    if (cmd === '/Applications/BBEdit.app/Contents/Helpers/bbedit_tool' || (cmd === 'open' && a[0] === '-a' && a[1] === 'BBEdit')) {
       w.opened.push(argv)
       return ok()
     }
@@ -1183,7 +1180,8 @@ export const world = (on: On, o: Opts = {}) => {
     // $.ui.ask raises the AskUserQuestion dialog as a tool call; Dan answers it here.
     if (e.tool === 'AskUserQuestion') {
       const first = (e as unknown as { questions: { question: string; options?: unknown[] }[] }).questions[0]
-      const q = String(first?.question)
+      const full = String(first?.question)
+      const q = full.replace(RECOMMENDATION_LINE, '')
       // A question the mod asks through $.ui.ask: the engine gives its call a generated toolu_ id,
       // where a test's own call for Claude carries a short one of its own ('q1', 'p1').
       if (/^toolu_/.test(String((e as unknown as { tool_use_id?: unknown }).tool_use_id))) {
@@ -1191,6 +1189,7 @@ export const world = (on: On, o: Opts = {}) => {
         if (!w.holding.size) w.unheld.push(`ask ${q.slice(0, 60)}`)
       }
       w.asked.push(q)
+      w.askedFull.push(full)
       w.askedOptions.push((first?.options ?? []).map(x => (x && typeof x === 'object' ? String((x as { label?: unknown }).label) : String(x))))
       if (o.pickerAnswers) {
         const qs = (e as unknown as { questions: { question: string }[] }).questions
@@ -1201,7 +1200,7 @@ export const world = (on: On, o: Opts = {}) => {
       if (o.issueAnswers && Object.prototype.hasOwnProperty.call(o.issueAnswers, q)) {
         const given = o.issueAnswers[q]
         const qs = (e as unknown as { questions: unknown[] }).questions
-        const reply = (a: string) => ({ result: { questions: qs, answers: { [q]: a } }, text: `answered ${a}` })
+        const reply = (a: string) => ({ result: { questions: qs, answers: { [full]: a } }, text: `answered ${a}` })
         if (given === null || given === undefined) return never() as never
         if (given === '__dismissed') throw new Error('the dialog was dismissed')
         if (typeof given === 'string') return reply(given) as never
@@ -1211,19 +1210,26 @@ export const world = (on: On, o: Opts = {}) => {
       // An answer Dan gives only when the test lets it go: after the wait, as late as it likes (#843).
       if (q.endsWith('what may Claude do?') && o.repoAnswerLate) {
         const qs = (e as unknown as { questions: unknown[] }).questions
-        return o.repoAnswerLate.then(a => ({ result: { questions: qs, answers: { [q]: a } }, text: `answered ${a}` })) as never
+        return o.repoAnswerLate.then(a => ({ result: { questions: qs, answers: { [full]: a } }, text: `answered ${a}` })) as never
       }
       if (q.endsWith('what may Claude do?') && o.repoAnswer === '__dismissed') throw new Error('the dialog was dismissed')
       if (q.endsWith('what may Claude do?') && o.repoAnswer !== undefined) {
         const a = o.repoAnswer
-        return { result: { questions: (e as unknown as { questions: unknown[] }).questions, answers: { [q]: a } }, text: `answered ${a}` } as never
+        return { result: { questions: (e as unknown as { questions: unknown[] }).questions, answers: { [full]: a } }, text: `answered ${a}` } as never
       }
-      return { result: { questions: (e as unknown as { questions: unknown[] }).questions, answers: { [q]: o.ask ?? 'Yes' } }, text: `answered ${o.ask ?? 'Yes'}` } as never
+      return { result: { questions: (e as unknown as { questions: unknown[] }).questions, answers: { [full]: o.ask ?? 'Yes' } }, text: `answered ${o.ask ?? 'Yes'}` } as never
     }
     const command = (e as { command?: string }).command
     // A call a guard beneath refuses (#1108): it never ran, so it wrote nothing.
     if (o.refusedBeneath && String(command ?? (e as { file_path?: string }).file_path).includes(o.refusedBeneath)) return { deny: 'refused beneath' } as never
     w.reached.push(String(command ?? (e as { file_path?: string }).file_path ?? e.tool))
+    // A Monitor's task, named as Claude Code's result names it, here by the call's own id so a test
+    // can list it in a stop's background_tasks under that id.
+    if (e.tool === 'Monitor') {
+      const id = String((e as { tool_use_id?: unknown }).tool_use_id)
+      if (o.monitorNoTask?.includes(id)) return { result: {}, text: 'Monitor started' } as never
+      return { result: { taskId: id, timeoutMs: 1800000, persistent: false }, text: `Monitor started (task ${id}, expires in 30m unless the source ends first)` } as never
+    }
     // A branch started by switch or checkout moves the checkout onto it, unless the test says it fails (#1051).
     const started = /\bgit (?:switch -c|checkout -b) (\S+)/.exec(command ?? '')
     if (started && !o.switchFails) o.branch = started[1]
