@@ -33,8 +33,8 @@ A CLOSE THAT STOOD ON A CARRIED SCORE (claude-config#4474) gets a reading the ju
 judge carries a score where no file on its list of what the preview reads differs, so a file the
 list left off is invisible to it, here as at the close. So for each carry the judge allowed, this
 reads its own answer from the two commits' file listings: every file that differs between them, is
-NOT on the list, and sits under a top folder a listed file is under with an ending a listed file
-has. Any such file is named in one comment on the Match issue, marked so it is written once, and in
+NOT on the list, and sits in the very folder a listed file is in, whatever its ending (Dan chose
+same folders only, 2026-12-09). Any such file is named in one comment on the Match issue, marked so it is written once, and in
 what Dan is told. The issue is left closed: a changed file the preview does not read is no fault,
 and only a person can say whether it reads one.
 
@@ -53,6 +53,7 @@ Usage: design-score-reopen.py [--dry-run] [--scheduled] [--state-dir D] [--repo 
 import importlib.util
 import json
 import os
+import posixpath
 import sys
 import time
 import traceback
@@ -119,18 +120,18 @@ def carried_mark(carry):
 
 def off_the_list(reads, was, now):
     """The files that differ between two of the gate's listings, are not in `reads`, and sit where
-    the listed files do: under a top folder one of them is under, with an ending one of them has.
-    The gate asks whether a LISTED file differs; this asks the question it cannot, what else did."""
+    the listed files do: in the very folder one of them is in, whatever its ending, and never in a
+    folder above or below it (Dan chose same folders only, 2026-12-09). The gate asks whether a
+    LISTED file differs; this asks the question it cannot, what else did."""
     listed = set(reads)
-    folders = {p.split("/", 1)[0] for p in listed if "/" in p}
-    endings = {os.path.splitext(p)[1].lower() for p in listed} - {""}
+    folders = {posixpath.dirname(p) for p in listed}
     found = []
     for p in sorted(set(was) | set(now)):
         entry = now.get(p) or was.get(p)
         # A folder is listed as an entry of its own, and differs whenever a file under it does.
         if p in listed or was.get(p) == now.get(p) or entry[1] != "blob":
             continue
-        if "/" in p and p.split("/", 1)[0] in folders and os.path.splitext(p)[1].lower() in endings:
+        if posixpath.dirname(p) in folders:
             found.append(p)
     return found
 
@@ -311,7 +312,7 @@ class Checker:
                 "**Closed on a carried score.** This issue's design match score was measured at `%s` and carried "
                 "to the code it was closed on (`%s`), because none of the %d file%s recorded as what its preview "
                 "reads differs between the two. %s not on that list %s between them, in the folders the "
-                "listed files are in and with the same endings:"
+                "listed files are in:"
                 % (c["scored"][:7], c["closed"][:7], len(c["reads"]), "" if len(c["reads"]) == 1 else "s",
                    count, differs),
                 ""] + lines + [

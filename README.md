@@ -12549,13 +12549,19 @@ the gate carries the newest score posted, and only that one, when it recorded th
 reads and each of them is the same entry in the tree it was measured on and in the tree being closed
 on, as GitHub's recursive listing of the two gives them. Newest is the score measured last, by the
 time its capture recorded, never the one posted last (two runs can post out of order); the time
-posted and then the comment's id break a tie. The list is the score's `reads`, and it is held to the
+posted and then the comment's id break a tie. A time measured more than two minutes after GitHub's
+time for the comment came from a clock running ahead, so that score is placed by its time posted
+and never carried. The list is the score's `reads`, and it is held to the
 commit drawn: the web adapter makes it by running the app's own lister (`--reads-from "<command>"`,
-since which files a route imports differs with each bundler) in the checkout it draws, never by
+since which files a route imports differs with each bundler; an npm script is named as
+`npm run -s <script>`, since plain `npm run` prints a banner on standard output that breaks the
+JSON) in the checkout it draws, never by
 reading a file written earlier, lists nothing from a checkout with uncommitted changes, and leaves
 the list out when the checkout changed while it drew. It refuses a path git does not track, records
 a tracked link beside the file it leads to, adds its own inputs and the tracked package file,
-lockfiles and bundler and styling settings, and stops, naming the file, when the built page asked
+lockfiles and bundler and styling settings, and the app folder's tracked `index.html` (which a Vite
+app serves as `/`, so no request names it), stops a lister that runs past its time together with
+everything it started, and stops, naming the file, when the built page asked
 its own server for a tracked file the list leaves off (a file under `public/`, a source file a dev
 server serves by path). That last check catches a short list and cannot prove a whole one, since a
 built bundle maps to no file. A score with no list, a list that cannot be used, no readable time
@@ -12567,8 +12573,9 @@ on included, and an allowed close says in the hook's `additionalContext` that th
 and from which commit, which `merge-when-ready.sh` writes to its log. The daily reopen check uses
 the same judge, so a close made on a carried score stands, and that judge cannot see a file the
 list left off. So for each such close the check takes a reading of its own: every file that differs
-between the two commits, is not on the list, and sits under a top folder of the listed files with an
-ending one of them has is named in one comment on the Match issue (marked, so it is written once)
+between the two commits, is not on the list, and sits in the very folder a listed file is in
+(never a folder above or below it, whatever its ending; Dan chose same folders only, 2026-12-09)
+is named in one comment on the Match issue (marked, so it is written once)
 and in what the check tells Dan. The issue stays closed, since a changed file the preview does not
 read is no fault. `design_score.py post` leaves the list out
 of a comment it would make longer than GitHub takes, saying so, and that score is then not carried.

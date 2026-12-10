@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { capture, chromeLaunchOptions, findHiddenChrome, findPlaywright, frameUrl, parseArgs, runChecks } from "../capture-web.mjs";
+import { capture, chromeLaunchOptions, findHiddenChrome, findPlaywright, frameUrl, parseArgs, runChecks, runLister } from "../capture-web.mjs";
 
 const SCORE_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PIN = JSON.parse(readFileSync(join(SCORE_DIR, "shared-playwright.json"), "utf8"));
@@ -371,6 +371,33 @@ test("the package file, the lockfiles and the bundler's and styling's settings a
   const cap = await capture(withReads(dir, ["src/tokens.css", "src/[team]/page.tsx"]), fakeBrowser(), FRAMES, { gitState: GIT });
   assert.deepEqual(cap.reads, ["package-lock.json", "package.json", "postcss.config.mjs", "settled.checks.js", "settled.html",
     "src/[team]/page.tsx", "src/tokens.css", "tailwind.config.js", "tsconfig.json", "vite.config.ts"]);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("the app folder's tracked index.html, which a Vite page is served from as /, is listed without being asked for", async () => {
+  const dir = checkout({ "index.html": "<div id=root></div>", "web/index.html": "<div id=app></div>", "web/src/page.tsx": "", "other/index.html": "" });
+  writeFileSync(join(dir, "web", "src", "index.html"), "<!-- never committed -->");
+  const cap = await capture(withReads(dir, ["web/src/page.tsx"], { repo: join(dir, "web"), readsFrom: "cat ../reads.json" }), fakeBrowser(), FRAMES, { gitState: GIT });
+  assert.deepEqual(cap.reads, ["settled.checks.js", "settled.html", "web/index.html", "web/src/page.tsx"]);
+  const untracked = checkout();
+  writeFileSync(join(untracked, "index.html"), "<!-- never committed -->");
+  const plain = await capture(withReads(untracked, ["src/tokens.css"]), fakeBrowser(), FRAMES, { gitState: GIT });
+  assert.ok(!plain.reads.includes("index.html"), "an index.html git does not track is not listed");
+  rmSync(dir, { recursive: true, force: true });
+  rmSync(untracked, { recursive: true, force: true });
+});
+
+test("a lister that runs past its time is stopped with everything it started, never only its shell", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "capture-web-lister."));
+  const pidFile = join(dir, "pid");
+  assert.throws(() => runLister(`sleep 5 & echo $! > '${pidFile}'; wait`, dir, spawnSync, { timeoutMs: 1000 }),
+    /did not list the files the preview reads/);
+  const pid = Number(readFileSync(pidFile, "utf8").trim());
+  const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  for (let waited = 0; alive() && waited < 3000; waited += 50) await new Promise((r) => setTimeout(r, 50));
+  const left = alive();
+  if (left) process.kill(pid, "SIGKILL");
+  assert.equal(left, false, "the lister's child was still running after the lister was stopped");
   rmSync(dir, { recursive: true, force: true });
 });
 

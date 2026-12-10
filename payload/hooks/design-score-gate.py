@@ -41,7 +41,8 @@ THE SCORE is the newest score comment on the Match issue (`design_score.py post`
 commit has the same tree as the commit being closed on: the default branch's head, or the pull
 request's head. Newest is the one measured last, by the score's own "capturedAt", since two runs can
 post out of order; the time posted breaks a tie, then the comment's id, and a score with no time
-measured is placed by the time it was posted. A squash merge of an up to date branch makes a new commit with the same tree, so a
+measured that can be read, or one more than CLOCK_ALLOWANCE after the comment's time posted (a
+clock running ahead), is placed by the time it was posted and never carried. A squash merge of an up to date branch makes a new commit with the same tree, so a
 score posted on the pull request still counts once it has merged. That score must hold together
 (design_score.verify_score), read matched, be for the design the issue names, be drawn from a
 checkout with nothing uncommitted, and carry the hash of the design file GitHub holds at that
@@ -77,6 +78,7 @@ import re
 import subprocess
 import io
 import sys
+from datetime import datetime, timedelta
 
 sys.dont_write_bytecode = True
 HOOKS = os.path.dirname(os.path.abspath(__file__))
@@ -291,13 +293,41 @@ def targets(command, cwd):
 
 
 MEASURED = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\Z")
+# How far a score's time measured may fall after GitHub's time for the comment posting it. A score
+# is always measured before it is posted, so this absorbs only the two clocks disagreeing, which a
+# Mac keeping network time holds to well under a second. Past it the Mac's clock was wrong, and the
+# allowance is also the most a score stamped ahead can still outrank one measured after it.
+CLOCK_ALLOWANCE = timedelta(minutes=2)
 
 
-def measured_at(score):
-    """The time `score` says it was measured, or None where it gives none in the one form the
-    capture adapters write, whole seconds in UTC, which is the form that sorts as text."""
+def _utc(text):
+    if not isinstance(text, str) or not MEASURED.match(text):
+        return None
+    try:
+        return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return None
+
+
+def measured_at(score, posted):
+    """(the time `score` says it was measured, None) where that can be trusted, else (None, why not).
+    Only the one form the capture adapters write is read, whole seconds in UTC, which sorts as text,
+    and only when it is no later than `posted`, GitHub's time for the comment, plus CLOCK_ALLOWANCE."""
     at = score.get("capturedAt")
-    return at if isinstance(at, str) and MEASURED.match(at) else None
+    when = _utc(at)
+    if when is None:
+        return None, ("it records no time it was measured that can be read, so whether it is the last one "
+                      "measured cannot be told")
+    was_posted = _utc(posted)
+    if was_posted is None:
+        return None, ("GitHub gave no time it was posted that can be read, so the time it records it was "
+                      "measured cannot be checked, and whether it is the last one measured cannot be told")
+    if when > was_posted + CLOCK_ALLOWANCE:
+        return None, ("the time it records it was measured, %s, is later than GitHub's time for posting it, %s, "
+                      "by more than the %d minutes two clocks can disagree, so the clock that stamped it was "
+                      "wrong and whether it is the last one measured cannot be told"
+                      % (at, posted, CLOCK_ALLOWANCE.seconds // 60))
+    return at, None
 
 
 class Gate:
@@ -340,10 +370,10 @@ class Gate:
                                   for e in data["tree"] if isinstance(e, dict)} if whole else None
         return self.listings[key]
 
-    def carry(self, repo, score, tree):
-        """(how many files were compared, None) when `score` may be carried to `tree`, else
-        (0, why it may not). Carried only where every file its preview reads is the same entry in
-        the tree it was measured on and in `tree`."""
+    def carry(self, repo, score, tree, posted):
+        """(how many files were compared, None) when `score`, posted at `posted`, may be carried to
+        `tree`, else (0, why it may not). Carried only where its time measured can be trusted and
+        every file its preview reads is the same entry in the tree it was measured on and in `tree`."""
         commit = score.get("commit")
         if not isinstance(commit, str) or not commit:
             return 0, "it names no commit"
@@ -358,9 +388,9 @@ class Gate:
         problem = design_score.reads_problem(reads)
         if problem:
             return 0, "its list of the files its preview reads cannot be used (%s)" % problem
-        if measured_at(score) is None:
-            return 0, ("it records no time it was measured that can be read, so whether it is the last one "
-                       "measured cannot be told")
+        at, untrusted = measured_at(score, posted)
+        if at is None:
+            return 0, untrusted
         was, now = self.listing(repo, scored), self.listing(repo, tree)
         if was is None or now is None:
             return 0, ("GitHub's listing of the files in %s was cut short, so whether the files its preview reads "
@@ -407,8 +437,8 @@ class Gate:
                 serial = c.get("id") if type(c.get("id")) is int else 0
                 # Newest is measured last. Two runs can post out of order, so the time posted only
                 # breaks a tie, and the comment's id, which GitHub counts upward, breaks the next. A
-                # score with no time measured is placed by the time posted, which is never earlier.
-                scores.append(((measured_at(s) or posted, posted, serial), c.get("html_url", ""), s))
+                # score with no time measured that can be trusted is placed by the time posted.
+                scores.append(((measured_at(s, posted)[0] or posted, posted, serial), c.get("html_url", ""), s))
         scores.sort(key=lambda x: x[0], reverse=True)
         if not scores:
             raise Refuse("%s has no design match score posted on it, so the build is unmeasured, and "
@@ -429,8 +459,8 @@ class Gate:
         if chosen is None:
             # Only the newest: an older score carried past it would let a build its newer score
             # found wanting close on the older one.
-            _, newest_url, newest = scores[0]
-            compared, why_not = self.carry(repo, newest, tree)
+            (_, newest_posted, _), newest_url, newest = scores[0]
+            compared, why_not = self.carry(repo, newest, tree, newest_posted)
             if why_not:
                 raise Refuse("%s: no score posted on it was measured on the code being closed on (%s %s); the newest "
                              "is for %s, and it was not carried to this code: %s. Score that code and post it. %s"

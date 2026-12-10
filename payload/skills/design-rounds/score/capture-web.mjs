@@ -58,8 +58,10 @@
 //     proves one whole.
 // Recorded with it, without being asked for: the adapter's own inputs (the settled design, the checks
 // file, the fixture), and the tracked package file, lockfiles and bundler and styling settings in the
-// app's folder and the folders above it, which decide what every listed file is built into. With no
-// --reads-from no list is recorded.
+// app's folder and the folders above it, which decide what every listed file is built into, and the
+// tracked index.html in the app's folder, which a Vite app serves as "/". With no --reads-from no
+// list is recorded. An npm script is named as `npm run -s <script>`: plain `npm run` prints a banner
+// on standard output, which breaks the JSON.
 //
 // PLAYWRIGHT, in this order (claude-config#1385), and which one drew is recorded in the capture:
 //   1. the app's own, resolved from the app checkout (--repo, default the current folder), as Slate has;
@@ -256,9 +258,16 @@ export async function openDesign(o, browser) {
   return { design, out, checksSrc, checksPath: checksSrc === null ? null : checksPath, fixture, notes, source };
 }
 
-/** What the app's lister printed, run by a shell in the checkout `repo`. Throws when it fails. */
-export function runLister(command, repo, run = spawnSync) {
-  const p = run(command, { shell: true, cwd: repo, encoding: "utf8", timeout: LISTER_TIMEOUT_MS, maxBuffer: 1 << 28 });
+/**
+ * What the app's lister printed, run by a shell in the checkout `repo`. Throws when it fails. The
+ * shell leads a process group of its own, and a lister stopped by its time or a signal has that whole
+ * group killed, since the time limit alone stops only the shell and leaves what it started running.
+ */
+export function runLister(command, repo, run = spawnSync, { timeoutMs = LISTER_TIMEOUT_MS, kill = process.kill } = {}) {
+  const p = run(command, { shell: true, cwd: repo, encoding: "utf8", timeout: timeoutMs, maxBuffer: 1 << 28, detached: true });
+  if ((p.error || p.signal) && Number.isInteger(p.pid) && p.pid > 0) {
+    try { kill(-p.pid, "SIGKILL"); } catch { /* the group has already ended */ }
+  }
   if (p.error || p.status !== 0) {
     const how = p.error ? String(p.error.message || p.error).split("\n")[0] : `it ended with ${p.status === null ? `signal ${p.signal}` : p.status}`;
     const said = (p.stderr || "").trim().split("\n")[0];
@@ -299,7 +308,8 @@ function trackedLinks(abs, root, tracked) {
  * The files a capture reads (claude-config#4474), each as git names it from the root of the app's
  * checkout, sorted and once each: what the app's lister `command` prints when run in `repo`, `own`
  * (the adapter's own inputs as [path, what it is]), every tracked link on the way to one of those, and
- * the tracked BUILD_SETTINGS files in the app's folder and above it. Throws, naming the file, on a
+ * the tracked BUILD_SETTINGS files in the app's folder and above it, and the app folder's tracked
+ * index.html. Throws, naming the file, on a
  * lister that fails, a list that is not one, a path that is no file in the checkout, and a file git
  * does not track: the close gate compares these files between two commits, so one git does not hold
  * could change unseen. Returned with the checkout's root, the app's folder in it and the set of
@@ -339,6 +349,8 @@ export function captureReads({ repo, command, own = [] }, deps = {}) {
   const app = inApp.startsWith("..") || isAbsolute(inApp) ? "" : inApp.split(sep).join("/");
   const folders = app === "" ? [""] : app.split("/").map((_, i, all) => all.slice(0, all.length - i).join("/") + "/").concat("");
   for (const folder of folders) for (const file of BUILD_SETTINGS) if (tracked.has(folder + file)) names.add(folder + file);
+  // Vite serves the page from the app's own index.html, requested as "/", which no request names.
+  if (tracked.has(folders[0] + "index.html")) names.add(folders[0] + "index.html");
   return { names: [...names].sort(), root, app, tracked };
 }
 

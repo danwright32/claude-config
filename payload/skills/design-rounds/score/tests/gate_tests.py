@@ -798,6 +798,30 @@ for label, bad in [("not text", 7), ("not a time", "yesterday"), ("a time in ano
     check("a score whose time measured is %s is never carried" % label,
           "records no time" in reason and said == [], reason)
 
+# A score is measured before it is posted, so a time measured later than GitHub's time for the comment
+# came from a clock running ahead, and trusting it would rank that score newest for as long as the
+# skew lasts.
+ahead = comment(dict(WITH_READS, capturedAt="2026-10-20T09:00:00Z"), "2026-10-19T19:00:00Z", 1)
+reason, said, gh = judged(CarryGh([ahead, comment(below, "2026-10-19T21:00:00Z", 2)]))
+check("a score stamped by a clock running ahead is never carried past a later score that failed",
+      "below 100%" in reason and NEWER[:7] in reason and said == [], reason + str(said))
+reason, said, gh = judged(CarryGh([ahead]))
+check("a score measured later than it was posted is never carried, and the refusal says the clock was ahead",
+      "no score posted on it was measured on the code" in reason and "later than" in reason
+      and "posted" in reason and said == [], reason)
+for label, at, carried in [("two minutes after", "2026-10-19T19:02:00Z", True),
+                           ("two minutes and a second after", "2026-10-19T19:02:01Z", False)]:
+    reason, said, gh = judged(CarryGh([comment(dict(WITH_READS, capturedAt=at), "2026-10-19T19:00:00Z", 1)]))
+    check("a score measured %s it was posted is %s" % (label, "carried" if carried else "never carried"),
+          (said != [] and reason == "") if carried else ("later than" in reason and said == []), reason + str(said))
+reason, said, gh = judged(CarryGh([dict(comment(WITH_READS), created_at=None)]))
+check("a score on a comment GitHub gave no time posted for is never carried, since its time measured cannot be checked",
+      "no score posted on it was measured on the code" in reason and "time it was posted" in reason
+      and said == [], reason)
+reason, said, gh = judged(CarryGh([comment(dict(WITH_READS, capturedAt="2026-02-30T19:00:00Z"))]))
+check("a score whose time measured has the adapters' form but is no date is never carried",
+      "records no time" in reason and said == [], reason)
+
 reason, said, gh = judged(CarryGh([comment(WITH_READS)], truncated=[UPDATED_TREE]))
 check("a listing GitHub cut short carries nothing, and says that is why",
       "no score posted on it was measured on the code" in reason and "cut short" in reason and said == [], reason)

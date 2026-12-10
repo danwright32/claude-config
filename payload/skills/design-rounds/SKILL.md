@@ -702,14 +702,15 @@ on the local machine, never in a deployment), or for a mod, the mod's own band f
   `--reads-from "<command>"` names the app's own command that prints a JSON list of every file the
   page's preview pulls in, each written from the root of the repository: its components, styles and
   tokens, and whatever else decides what it draws. The app's tooling lists them, since which files a
-  route imports differs with each bundler. The adapter runs the command itself, in the checkout it
+  route imports differs with each bundler. Name an npm script as `npm run -s <script>`, never plain
+  `npm run`, whose banner on standard output breaks the JSON. The adapter runs the command itself, in the checkout it
   draws, so the list is made for the commit captured and never read from a file written earlier: a
   checkout with uncommitted changes is not listed, and one that changed while the capture ran has
   its list left out, each said in the capture's notes. It refuses a path that is no file git
   tracks, records a tracked link beside the file it leads to, and adds by itself the adapter's own
   inputs and the tracked `package.json`, lockfiles and bundler and styling settings (`next.config`,
   `vite.config`, `tailwind.config`, `postcss.config`, `tsconfig.json` and the like) in the app's
-  folder and above it. It also checks the list against what it saw: every file the built page asked
+  folder and above it, and the app folder's tracked `index.html`, which a Vite app serves as `/`. It also checks the list against what it saw: every file the built page asked
   its own server for that is a tracked file (one under `public/`, a source file a dev server serves
   by its path) must be on the list, or the capture stops, naming it. A bundle the server builds
   maps to no file, so that check catches a short list and never proves a whole one. With the list
@@ -829,13 +830,15 @@ newest score recorded no list or no time it was measured, when a listed file dif
 (the first few are named), or when GitHub's listing of either commit's files was cut short; and an
 older score is never carried past a newer one. Newest is the score measured last, by the time the
 capture recorded, never the one posted last, since two runs can post out of order; the time posted
-and then the comment's id break a tie. A carried score is still held to the design file as
+and then the comment's id break a tie. A time measured more than two minutes after GitHub's time
+for posting it came from a Mac whose clock ran ahead, so that score is placed by when it was posted
+and never carried. A carried score is still held to the design file as
 committed on the code being closed on. The list is the app's to get right: a file left off it can
 change the build with the old score still carried, so when in doubt leave `--reads-from` out and
 score again. The daily reopen check takes its own reading of every close that stood on a carried
 score: it names, in one comment on the Match issue and in what it tells Dan, each file that differs
-between the two commits, is not on the list, and sits in a folder of the listed files with an
-ending one of them has. It leaves the issue closed, since only a person can say whether the preview
+between the two commits, is not on the list, and sits in the very folder a listed file is in, never
+one above or below it, whatever its ending (Dan chose same folders only, 2026-12-09). It leaves the issue closed, since only a person can say whether the preview
 reads one; if it does, score that code again.
 
 The Match issue is the one whose body carries the mark itself, outside code; an issue quoting the
