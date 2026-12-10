@@ -113,6 +113,9 @@ jobs:
       # The same tool's second answer (#3863): whether the case ran slow over main's last nine runs.
       cold-drift: ${{ steps.cold-streak.outputs.cold-drift }}
       cold-drift-why: ${{ steps.cold-streak.outputs.cold-drift-why }}
+      # The same walk's third answer (#4523): whether main's last runs waited too long for a runner.
+      runner-wait: ${{ steps.cold-streak.outputs.runner-wait }}
+      runner-wait-why: ${{ steps.cold-streak.outputs.runner-wait-why }}
     steps:
       # First, as in the parts job, where the runner reads it (claude-config#1901).
       - name: Record when the job started
@@ -181,6 +184,13 @@ jobs:
       # when fewer than nine had a reading. It reads nine trees where the streak often stopped at
       # one, each three API calls and one download, inside the same 150 seconds.
       #
+      # AND WAITING FOR A RUNNER (claude-config#4523). Each full run's fan in keeps its slowest job's
+      # wait for a runner (runner-wait, below), and the same walk answers a third pair of lines,
+      # runner-wait and runner-wait-why: slow when the middle wait of the newest nine trees that kept
+      # one is over the WAIT_LIMIT setting in the tool, which the fan in warns about and never turns
+      # main red for, and unmeasured when fewer than nine kept one. It
+      # downloads nothing more than the walk did: the record rides in the same download.
+      #
       # AND UNANSWERED TOO LONG (claude-config#3863, Dan's decision of 2026-11-29). An unmeasured
       # second answer leaves main green, so readings that stopped being kept, a reader that broke
       # or a walk that never finishes would look healthy for ever. The tool's settle mode counts the
@@ -218,7 +228,7 @@ jobs:
           settled=$?
           set -e
           if [ "$settled" -ne 0 ]; then
-            printf 'cold-streak=unmeasured\ncold-streak-why=the count of main'"'"'s unanswered pushes itself exited %s after a walk that exited %s, so neither answer was read.\ncold-drift=red\ncold-drift-why=the count of main'"'"'s unanswered pushes itself exited %s after a walk that exited %s, so this push was not counted, and an unanswered check that nothing counts would leave main green for ever (#3863). Read this step'"'"'s log in the deal job.\n' "$settled" "$rc" "$settled" "$rc" > "$RUNNER_TEMP/cold-streak.out"
+            printf 'cold-streak=unmeasured\ncold-streak-why=the count of main'"'"'s unanswered pushes itself exited %s after a walk that exited %s, so neither answer was read.\ncold-drift=red\ncold-drift-why=the count of main'"'"'s unanswered pushes itself exited %s after a walk that exited %s, so this push was not counted, and an unanswered check that nothing counts would leave main green for ever (#3863). Read this step'"'"'s log in the deal job.\nrunner-wait=unmeasured\nrunner-wait-why=the count of main'"'"'s unanswered pushes itself exited %s after a walk that exited %s, so this answer was not read. Read this step'"'"'s log in the deal job.\n' "$settled" "$rc" "$settled" "$rc" "$settled" "$rc" > "$RUNNER_TEMP/cold-streak.out"
           fi
           cat "$RUNNER_TEMP/cold-streak.out"
           cat "$RUNNER_TEMP/cold-streak.out" >> "$GITHUB_OUTPUT"
@@ -307,19 +317,67 @@ jobs:
           # merge helper and the cold cost walk read a run in.
           HOOK_TESTS_DEAL_MAX_PARTS: 16
           REUSED_RUN: ${{ steps.reuse.outputs.reused-run }}
+          # FEWER PARTS WHILE OTHER RUNS HOLD RUNNERS (claude-config#4523). A run that asks for more
+          # runners than other runs leave has its extra parts queue until those runs' jobs end, and
+          # fewer parts are longer parts, so neither always ends sooner. The deal is made at the cap
+          # first; tools/ci-free-runners.sh is handed the measured seconds it dealt and answers the
+          # number of parts, from a floor worked out from those seconds up to the cap, that should end
+          # soonest, and the deal is made again only where that is fewer. Its settings and reasons are
+          # in the tool. A read that fails, runs past its time or answers outside 1 to the cap deals
+          # the cap, as before, and says NOT MEASURED in this log, on the summary and as a warning.
+          # It reads with this job's actions: read token, never counts this run, and leaves out the
+          # older runs of this workflow in this run's concurrency group, which its start cancels; on
+          # main nothing is canceled, so no branch is named there.
+          GH_TOKEN: ${{ github.token }}
+          RUNNERS_REPO: ${{ github.repository }}
+          RUNNERS_RUN_ID: ${{ github.run_id }}
+          RUNNERS_EVENT: ${{ github.event_name }}
+          RUNNERS_BRANCH: ${{ github.ref != 'refs/heads/main' && (github.head_ref || github.ref_name) || '' }}
         run: |
-          set +e
-          bash payload/hooks/run-all-tests.sh > "$RUNNER_TEMP/deal.tsv" 2> "$RUNNER_TEMP/deal.said"
-          rc=$?
-          set -e
-          cat "$RUNNER_TEMP/deal.said"
-          [ "$rc" -eq 0 ] || { echo "The deal itself exited $rc, so no part job is started." >&2; exit "$rc"; }
+          cap="$HOOK_TESTS_DEAL_MAX_PARTS"
+          room="$cap"
+          said=""
+          deal(){ # deal <the most parts>: the deal into the folder, its exit status kept in rc
+            set +e
+            HOOK_TESTS_DEAL_MAX_PARTS="$1" bash payload/hooks/run-all-tests.sh > "$RUNNER_TEMP/deal.tsv" 2> "$RUNNER_TEMP/deal.said"
+            rc=$?
+            set -e
+            cat "$RUNNER_TEMP/deal.said"
+            [ "$rc" -eq 0 ] || { echo "The deal itself exited $rc, so no part job is started." >&2; exit "$rc"; }
+          }
+          deal "$cap"
+          if [ -z "$REUSED_RUN" ]; then
+            dealt="$(awk -F'\t' 'NF >= 3 && $3 ~ /^[0-9]+$/ { s += $3 } END { print s + 0 }' "$RUNNER_TEMP/deal.tsv")"
+            set +e
+            RUNNERS_CAP="$cap" RUNNERS_DEALT_SECONDS="$dealt" timeout 60 bash tools/ci-free-runners.sh > "$RUNNER_TEMP/runners.out" 2> "$RUNNER_TEMP/runners.err"
+            rrc=$?
+            set -e
+            cat "$RUNNER_TEMP/runners.err"
+            got="$(sed -n 's/^max-parts=//p' "$RUNNER_TEMP/runners.out" | sed -n 1p)"
+            said="$(sed -n 's/^runners-said=//p' "$RUNNER_TEMP/runners.out" | sed -n 1p)"
+            if [ "$rrc" -eq 0 ] && [[ "$got" =~ ^[0-9]+$ ]] && [ "$got" -ge 1 ] && [ "$got" -le "$cap" ]; then
+              room="$got"
+            else
+              said="Free runners: NOT MEASURED, the read of the jobs other runs hold exited $rrc and answered '$got' parts, so this run deals into at most its cap of $cap parts, as it would without the read."
+            fi
+            echo "$said"
+            case "$said" in "Free runners: NOT MEASURED"*) echo "::warning title=Free runners not measured::$said" ;; esac
+            # Made again only where fewer parts were chosen than the deal at the cap used.
+            used="$(awk -F'\t' 'NF >= 2 && $1 + 0 > n { n = $1 + 0 } END { print n + 0 }' "$RUNNER_TEMP/deal.tsv")"
+            if [ "$used" -gt "$room" ]; then
+              deal "$room"
+              # The deal's own line names its limit AT THE CAP; here that limit is this choice.
+              chosen="Dealt again at $room parts, fewer than the cap of $cap, because the read of the free runners chose $room: where the deal's line says AT THE CAP, the cap it means is that choice, not a fault."
+              echo "$chosen"
+              said="$said $chosen"
+            fi
+          fi
           cat "$RUNNER_TEMP/deal.tsv"
           # The number of part jobs is the deal's own, the highest part it dealt a suite to, never a
           # second setting. The runner refuses, in every part, a deal that misses or doubles a suite.
           count="$(awk -F'\t' 'NF >= 2 && $1 + 0 > n { n = $1 + 0 } END { print n + 0 }' "$RUNNER_TEMP/deal.tsv")"
-          if [ "$count" -lt 1 ] || [ "$count" -gt "$HOOK_TESTS_DEAL_MAX_PARTS" ]; then
-            echo "The deal made $count part(s), outside 1 to the cap of $HOOK_TESTS_DEAL_MAX_PARTS, so no part job is started." >&2
+          if [ "$count" -lt 1 ] || [ "$count" -gt "$room" ]; then
+            echo "The deal made $count part(s), outside 1 to the $room this run may start (its cap is $cap), so no part job is started." >&2
             exit 1
           fi
           if [ -n "$REUSED_RUN" ]; then
@@ -327,7 +385,7 @@ jobs:
             echo "This tree already passed in run $REUSED_RUN, so one part job says so and no suite runs."
             count=1
           else
-            { echo "### How the suites were dealt"; echo; grep -F 'run-all-tests: dealt ' "$RUNNER_TEMP/deal.said" | sed 's/^run-all-tests: //'; } >> "$GITHUB_STEP_SUMMARY"
+            { echo "### How the suites were dealt"; echo; echo "$said"; echo; grep -F 'run-all-tests: dealt ' "$RUNNER_TEMP/deal.said" | sed 's/^run-all-tests: //'; } >> "$GITHUB_STEP_SUMMARY"
           fi
           echo "count=$count" >> "$GITHUB_OUTPUT"
           # paste, not seq -s, which ends the list with a comma on BSD.
@@ -891,6 +949,8 @@ jobs:
           COLD_STREAK_WHY: ${{ needs.deal.outputs.cold-streak-why }}
           COLD_DRIFT: ${{ needs.deal.outputs.cold-drift }}
           COLD_DRIFT_WHY: ${{ needs.deal.outputs.cold-drift-why }}
+          RUNNER_WAIT: ${{ needs.deal.outputs.runner-wait }}
+          RUNNER_WAIT_WHY: ${{ needs.deal.outputs.runner-wait-why }}
         run: |
           echo "deal: $DEAL; parts: $PARTS"
           if [ "$DEAL" != success ] || [ "$PARTS" != success ]; then
@@ -909,6 +969,16 @@ jobs:
             red) echo "::error title=Cold cost case over main's last runs, slow or unanswered too long::$COLD_DRIFT_WHY"; cold=1 ;;
             unmeasured) echo "::warning title=Cold cost case over main's last runs not measured::$COLD_DRIFT_WHY" ;;
             green) echo "Cold cost case over main's last runs: $COLD_DRIFT_WHY" ;;
+          esac
+          # And how long main's last runs waited for a runner (#4523), answered by the same walk. A
+          # slow answer warns, in the log and on the summary page, and never turns main red: the
+          # wait is set by other runs on the account's shared runners, which no commit here can fix.
+          case "$RUNNER_WAIT" in
+            slow)
+              echo "::warning title=Runs waited too long for a runner over main's last runs::$RUNNER_WAIT_WHY"
+              printf '### Runs waited too long for a runner\n\n%s\n' "$RUNNER_WAIT_WHY" >> "${GITHUB_STEP_SUMMARY:-/dev/null}" ;;
+            unmeasured) echo "::warning title=Runner wait over main's last runs not measured::$RUNNER_WAIT_WHY" ;;
+            green) echo "Runner wait over main's last runs: $RUNNER_WAIT_WHY" ;;
           esac
           [ "$cold" -eq 0 ] || exit 1
 
@@ -988,6 +1058,11 @@ jobs:
       # account runs at once. This attempt's jobs are read once and said on the summary page, a job
       # that waited more than a minute is warned of by name, and an answer that cannot be read is said
       # as not measured. It reports only: the tool exits 0 and the step continues on an error.
+      #
+      # The slowest job's wait (its started_at less its created_at, as the jobs API gives them) is also
+      # kept, and the step after this hands it on as runner-wait, kept the seven days the tree's green
+      # record is, for tools/ci-cold-cost-streak.sh to read over main's last runs (claude-config#4523).
+      # A run with a job that has no start time keeps nothing, and the summary says which it was.
       - name: How long each job waited for a runner
         if: ${{ !cancelled() && needs.deal.outputs.reused-run == '' }}
         continue-on-error: true
@@ -998,9 +1073,20 @@ jobs:
           RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json" 2>&1 || true
-          bash tools/ci-queue-wait.sh "$RUNNER_TEMP/jobs.json" > "$RUNNER_TEMP/queue-wait.txt"
+          mkdir -p "$RUNNER_TEMP/runner-wait"
+          QUEUE_WAIT_RECORD="$RUNNER_TEMP/runner-wait/runner-wait.txt" bash tools/ci-queue-wait.sh "$RUNNER_TEMP/jobs.json" > "$RUNNER_TEMP/queue-wait.txt"
           cat "$RUNNER_TEMP/queue-wait.txt"
           { echo; echo "### Waiting for a runner"; echo; sed 's/^::warning title=\([^:]*\)::/\1: /' "$RUNNER_TEMP/queue-wait.txt"; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Hand this run's slowest runner wait to the check over main's last runs
+        if: ${{ !cancelled() && needs.deal.outputs.reused-run == '' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: runner-wait
+          path: ${{ runner.temp }}/runner-wait/runner-wait.txt
+          retention-days: 7
+          if-no-files-found: ignore
 
       # The store the deal read, then each part's new records over it, saved as the one entry the
       # next run's deal restores. Saved only here, once every part has passed.
