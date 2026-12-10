@@ -99,7 +99,13 @@ back.
   be read, is never overwritten: the pull names it and carries on. With rtk not installed the pull
   says so and changes nothing. `claude-sync status` names a Mac whose installed list differs, with
   both lists and `claude-sync pull` as the remedy, and `claude-sync verify` fails on it. Edit the
-  list here, never in rtk's config, which the next pull puts back.
+  list here, never in rtk's config, which the next pull puts back. The file itself is never
+  installed into `~/.claude`, so `hooks/test-rtk-rewrite.sh` reads it only in a checkout; run
+  installed, it reads the list from rtk's config the way the hook does, and with no rtk or no list
+  there it reports those checks unmeasured (claude-config#4827). `tools/test-repo-only-reads.sh`
+  fails any hook, test or mod that reads a file only a checkout has, by reaching up from its own
+  folder or into `~/.claude`; it learns what a pull installs at the top level from
+  `claude-sync top-files`.
 - `payload/CLAUDE.md` and `payload/RTK.md` — your global rules files, synced verbatim (standing cross-project instructions travel here)
   In this repository the copy under `payload/` is excluded from Claude Code's subfolder loading by
   the shared `claudeMdExcludes` setting (#3635). Without it, Claude Code loads `payload/CLAUDE.md`

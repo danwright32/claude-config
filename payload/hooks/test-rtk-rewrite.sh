@@ -894,6 +894,73 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# #4827: where this suite reads the shared excluded list. Its one home is the repository's
+# payload/rtk-exclude-commands.txt, and a pull never installs that file: it writes the list into
+# rtk's own config. So run in a checkout the suite reads the file, and run installed it asks rtk,
+# as the hook does, with the hook's own reading of what `rtk config` prints.
+# ---------------------------------------------------------------------------
+# The hook's own reading of `rtk config`, taken from the hook under test, so the suite cannot read
+# the list one way while the hook reads it another.
+HOOK_LIST_AWK="$(sed -n "/^rtk_excluded=\" \$(rtk config 2>\/dev\/null | awk '\$/,/^') \"\$/p" "$H" | sed '1d;$d')"
+[ -n "$HOOK_LIST_AWK" ] \
+  && check "#4827 the hook's reading of rtk config is found in the hook" ok \
+  || check "#4827 the hook's reading of rtk config is found in the hook" "no rtk_excluded=\" \$(rtk config ... | awk '...') \" block in $H"
+# shared_rtk_list <a checkout's payload folder, empty when installed> <rtk program>
+#   The shared list, one name per line, exit 0. Exit 1 with the reason when a checkout's file cannot
+#   be read, which is a failure. Exit 3 with the reason when, installed, this Mac has no list to read
+#   (no rtk, or a config that lists nothing), which is unmeasured, never a pass or a fail.
+shared_rtk_list() {
+  local payload="$1" rtk_bin="$2" names
+  if [ -n "$payload" ]; then
+    names="$(grep -vE '^[[:space:]]*(#|$)' "$payload/rtk-exclude-commands.txt" 2>&1)" || {
+      echo "the checkout's list, $payload/rtk-exclude-commands.txt, could not be read: $names"; return 1; }
+    printf '%s\n' "$names"
+    return 0
+  fi
+  if ! command -v "$rtk_bin" >/dev/null 2>&1; then
+    echo "rtk is not installed on this Mac, so there is no rtk config to read the shared excluded list from"
+    return 3
+  fi
+  names="$("$rtk_bin" config 2>/dev/null | awk "$HOOK_LIST_AWK" | tr -s ' ' '\n' | sed '/^$/d')"
+  if [ -z "$names" ]; then
+    echo "rtk's config on this Mac holds no [hooks] exclude_commands list, so no pull has written the shared list into it"
+    return 3
+  fi
+  printf '%s\n' "$names"
+}
+FX4827="$TMPROOT/fx4827"; mkdir -p "$FX4827/payload" "$FX4827/empty-payload"
+printf '# the shared list\ngrep\n\nrg\n' > "$FX4827/payload/rtk-exclude-commands.txt"
+list4827="$(shared_rtk_list "$FX4827/payload" "$BIN/rtk")"; rc4827=$?
+[ "$rc4827" -eq 0 ] && [ "$list4827" = "$(printf 'grep\nrg')" ] \
+  && check "#4827 in a checkout the list is the repository's file, comments and blank lines left out" ok \
+  || check "#4827 in a checkout the list is the repository's file, comments and blank lines left out" "exit $rc4827: [$list4827]"
+list4827="$(shared_rtk_list "$FX4827/empty-payload" "$BIN/rtk")"; rc4827=$?
+[ "$rc4827" -eq 1 ] \
+  && check "#4827 a checkout missing the file is a failure, not an unmeasured part" ok \
+  || check "#4827 a checkout missing the file is a failure, not an unmeasured part" "exit $rc4827: [$list4827]"
+# Installed: rtk's config as `rtk config` printed it on the work MacBook on 2026-12-10, after a pull.
+printf 'Config: /stub/config.toml\n\n[hooks]\nexclude_commands = [\n    "grep",\n    "rg",\n    "egrep",\n    "fgrep",\n    "cat",\n    "head",\n    "tail",\n]\n\n[limits]\ngrep_max_results = 200\n' > "$TMPROOT/config"
+list4827="$(shared_rtk_list "" "$BIN/rtk")"; rc4827=$?
+[ "$rc4827" -eq 0 ] && [ "$list4827" = "$(printf 'grep\nrg\negrep\nfgrep\ncat\nhead\ntail')" ] \
+  && check "#4827 installed, the list is read from rtk's own config" ok \
+  || check "#4827 installed, the list is read from rtk's own config" "exit $rc4827: [$list4827]"
+list4827="$(shared_rtk_list "" "$TMPROOT/no-such-rtk")"; rc4827=$?
+[ "$rc4827" -eq 3 ] && [[ "$list4827" == *"rtk is not installed"* ]] \
+  && check "#4827 installed with no rtk, the list is unmeasured and says why" ok \
+  || check "#4827 installed with no rtk, the list is unmeasured and says why" "exit $rc4827: [$list4827]"
+rm -f "$TMPROOT/config"
+list4827="$(shared_rtk_list "" "$BIN/rtk")"; rc4827=$?
+[ "$rc4827" -eq 3 ] && [[ "$list4827" == *"holds no [hooks] exclude_commands"* ]] \
+  && check "#4827 installed with rtk's config holding no list, the list is unmeasured and says why" ok \
+  || check "#4827 installed with rtk's config holding no list, the list is unmeasured and says why" "exit $rc4827: [$list4827]"
+printf 'Config: /stub/config.toml\n\n[filters]\nexclude_commands = ["grep"]\n' > "$TMPROOT/config"
+list4827="$(shared_rtk_list "" "$BIN/rtk")"; rc4827=$?
+[ "$rc4827" -eq 3 ] \
+  && check "#4827 and a list under another table is not rtk's list, as the hook reads it" ok \
+  || check "#4827 and a list under another table is not rtk's list, as the hook reads it" "exit $rc4827: [$list4827]"
+rm -f "$TMPROOT/config"
+
+# ---------------------------------------------------------------------------
 # #3639: a rewrite landing on an rtk subcommand that rtk's OWN excluded list names is refused.
 #
 # Every pull writes payload/rtk-exclude-commands.txt into rtk's config, yet rtk 0.31.0 still answers
@@ -903,43 +970,56 @@ fi
 # rg. `rtk grep -h` is rtk's help, printed with exit 0 (3 runs), so the matches were lost with a
 # success exit. The rewrites below are those measured, byte for byte.
 # ---------------------------------------------------------------------------
+# The shared list for this copy of the suite: the checkout's file, found by lib/checkout-root.sh,
+# or, installed, rtk's own config (#4827 above).
+LIST_REPO="$(bash "$DIR/lib/checkout-root.sh" "$DIR/.." 2>/dev/null || true)"
+SHARED_LIST="$(shared_rtk_list "${LIST_REPO:+$LIST_REPO/payload}" rtk)"; shared_list_rc=$?
+case "$shared_list_rc" in
+  0) ;;
+  3) echo "SUITE-PART-UNMEASURED the #3639 checks against the shared excluded list: $SHARED_LIST" ;;
+  *) check "#4827 the shared excluded list can be read" "$SHARED_LIST" ;;
+esac
 installed_list_config() { # the config rtk prints once a pull has written the shared list into it
   { printf 'Config: /stub/config.toml\n\n[filters]\nignore_files = [\n    "*.lock",\n]\n\n[hooks]\nexclude_commands = [\n'
-    grep -vE '^[[:space:]]*(#|$)' "$DIR/../rtk-exclude-commands.txt" | sed 's/.*/    "&",/'
+    printf '%s\n' "$SHARED_LIST" | sed 's/.*/    "&",/'
     printf ']\n\n[limits]\ngrep_max_results = 200\n'; } > "$TMPROOT/config"
 }
-installed_list_config
-grep -q '"grep",' "$TMPROOT/config" \
-  && check "#3639 the fixture config carries the shared list, grep included" ok \
-  || check "#3639 the fixture config carries the shared list, grep included" "config was: $(cat "$TMPROOT/config")"
-check "#3639 an assignment in front of grep does not reach rtk grep" \
-  "$(runner_refused 'FOO=1 grep -h result a.txt b.txt c.txt' 'FOO=1 rtk grep -h result a.txt b.txt c.txt')"
-check "#3639 nor two assignments" \
-  "$(runner_refused 'VAR=1 OTHER=2 grep -n pattern src/file.sh' 'VAR=1 OTHER=2 rtk grep -n pattern src/file.sh')"
-check "#3639 nor env" "$(runner_refused 'env grep -h result a.txt b.txt c.txt' 'env rtk grep -h result a.txt b.txt c.txt')"
-check "#3639 nor env with an assignment" "$(runner_refused 'env FOO=1 grep -c x README.md' 'env FOO=1 rtk grep -c x README.md')"
-check "#3639 nor sudo" "$(runner_refused 'sudo grep -h result a.txt b.txt c.txt' 'sudo rtk grep -h result a.txt b.txt c.txt')"
-check "#3639 nor rg behind an assignment, which rtk also sends to rtk grep" \
-  "$(runner_refused 'FOO=1 rg -n pattern src/file.sh' 'FOO=1 rtk grep -n pattern src/file.sh')"
-check "#3639 nor sudo rg" "$(runner_refused 'sudo rg -c x README.md' 'sudo rtk grep -c x README.md')"
-check "#3639 nor a prefixed grep after cd &&" "$(runner_refused 'cd /repo && FOO=1 grep x f' 'cd /repo && FOO=1 rtk grep x f')"
-check "#3639 nor after a rewritten git part" \
-  "$(runner_refused 'git status; env grep x f' 'rtk git status; env rtk grep x f')"
-# cat, head and tail land on rtk read behind the same prefixes, refused there already.
-check "#3639 a prefixed cat lands on rtk read, refused" "$(runner_refused 'FOO=1 cat c.txt' 'FOO=1 rtk read c.txt')"
-check "#3639 and a prefixed tail" "$(runner_refused 'sudo tail README.md' 'sudo rtk read README.md')"
+if [ "$shared_list_rc" -eq 0 ]; then
+  installed_list_config
+  grep -q '"grep",' "$TMPROOT/config" \
+    && check "#3639 the fixture config carries the shared list, grep included" ok \
+    || check "#3639 the fixture config carries the shared list, grep included" "config was: $(cat "$TMPROOT/config")"
+  check "#3639 an assignment in front of grep does not reach rtk grep" \
+    "$(runner_refused 'FOO=1 grep -h result a.txt b.txt c.txt' 'FOO=1 rtk grep -h result a.txt b.txt c.txt')"
+  check "#3639 nor two assignments" \
+    "$(runner_refused 'VAR=1 OTHER=2 grep -n pattern src/file.sh' 'VAR=1 OTHER=2 rtk grep -n pattern src/file.sh')"
+  check "#3639 nor env" "$(runner_refused 'env grep -h result a.txt b.txt c.txt' 'env rtk grep -h result a.txt b.txt c.txt')"
+  check "#3639 nor env with an assignment" "$(runner_refused 'env FOO=1 grep -c x README.md' 'env FOO=1 rtk grep -c x README.md')"
+  check "#3639 nor sudo" "$(runner_refused 'sudo grep -h result a.txt b.txt c.txt' 'sudo rtk grep -h result a.txt b.txt c.txt')"
+  check "#3639 nor rg behind an assignment, which rtk also sends to rtk grep" \
+    "$(runner_refused 'FOO=1 rg -n pattern src/file.sh' 'FOO=1 rtk grep -n pattern src/file.sh')"
+  check "#3639 nor sudo rg" "$(runner_refused 'sudo rg -c x README.md' 'sudo rtk grep -c x README.md')"
+  check "#3639 nor a prefixed grep after cd &&" "$(runner_refused 'cd /repo && FOO=1 grep x f' 'cd /repo && FOO=1 rtk grep x f')"
+  check "#3639 nor after a rewritten git part" \
+    "$(runner_refused 'git status; env grep x f' 'rtk git status; env rtk grep x f')"
+  # cat, head and tail land on rtk read behind the same prefixes, refused there already.
+  check "#3639 a prefixed cat lands on rtk read, refused" "$(runner_refused 'FOO=1 cat c.txt' 'FOO=1 rtk read c.txt')"
+  check "#3639 and a prefixed tail" "$(runner_refused 'sudo tail README.md' 'sudo rtk read README.md')"
+fi
 # rtk can print the list on one line too.
 printf 'Config: /stub/config.toml\n\n[hooks]\nexclude_commands = ["rg", "grep"]\n' > "$TMPROOT/config"
 check "#3639 a list printed on one line is read too" \
   "$(runner_refused 'FOO=1 grep x f' 'FOO=1 rtk grep x f')"
 # The controls (L159). The list, not the word grep, is what refuses: with the installed list a
 # rewrite to any other subcommand keeps its saving, and grep as an ARGUMENT is not a subcommand.
-installed_list_config
-check "#3639 the control: with the list installed, git status keeps its rewrite" "$(kept_as 'rtk git status')"
-# Not `rtk git log --grep`: the hook refuses `rtk git log` for #3469, so that control failed before
-# this fix for a reason of its own (seen in the red run of e853170). `ls` is refused by nothing.
-check "#3639 nor does grep as an argument of another subcommand refuse" "$(kept_as 'rtk ls grep')"
-check "#3639 nor a prefixed command rtk was not told to leave alone" "$(kept_as 'FOO=1 rtk ls -la')"
+if [ "$shared_list_rc" -eq 0 ]; then
+  installed_list_config
+  check "#3639 the control: with the list installed, git status keeps its rewrite" "$(kept_as 'rtk git status')"
+  # Not `rtk git log --grep`: the hook refuses `rtk git log` for #3469, so that control failed before
+  # this fix for a reason of its own (seen in the red run of e853170). `ls` is refused by nothing.
+  check "#3639 nor does grep as an argument of another subcommand refuse" "$(kept_as 'rtk ls grep')"
+  check "#3639 nor a prefixed command rtk was not told to leave alone" "$(kept_as 'FOO=1 rtk ls -la')"
+fi
 # With rtk's list empty, as on an rtk with no config file, rtk grep stays the rewrite rtk chose,
 # Dan's #1419 decision for a grep standing alone. So the refusal follows the one list, and taking
 # grep off it gives the rewrite back.
@@ -955,6 +1035,8 @@ rm -f "$TMPROOT/config"
 # the real hook. The control proves this rtk still produces the shape, or the green measures nothing.
 if ! command -v rtk >/dev/null 2>&1; then
   echo "note: rtk is not installed on this Mac, so the #3639 end to end check did not run."
+elif [ "$shared_list_rc" -ne 0 ]; then
+  : # said above, as an unmeasured part or a failure
 else
   FX3639="$TMPROOT/fx3639"; mkdir -p "$FX3639/home"
   printf 'result: 1\n' > "$FX3639/a.txt"; printf 'result: 2\n' > "$FX3639/b.txt"; printf 'other\n' > "$FX3639/c.txt"
@@ -965,7 +1047,7 @@ else
   else
     mkdir -p "$(dirname "$cfg3639")"
     { printf '[hooks]\nexclude_commands = ['
-      grep -vE '^[[:space:]]*(#|$)' "$DIR/../rtk-exclude-commands.txt" | sed 's/.*/"&"/' | paste -s -d, -
+      printf '%s\n' "$SHARED_LIST" | sed 's/.*/"&"/' | paste -s -d, -
       printf ']\n'; } > "$cfg3639"
     ctl3639="$(HOME="$FX3639/home" rtk rewrite 'grep -h result a.txt b.txt c.txt' 2>/dev/null)"
     [ -z "$ctl3639" ] \
