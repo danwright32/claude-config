@@ -16787,9 +16787,9 @@ report_merge_line_breakers(){
     set +e
     # shellcheck source=payload/hooks/lib/merge-ahead-call.sh
     . "$MERGE_LINE_CALL_LIB"
-    if ! declare -F mah_breaker_look >/dev/null; then
+    if ! declare -F mah_breaker_look >/dev/null || ! declare -F mah_why_said >/dev/null; then
       echo "--- the merge line's breakers could not be read ---"
-      echo "  $root holds a breaker file, and $MERGE_LINE_CALL_LIB did not load the function that reads one, so which repositories the merge line is off for on this Mac is not known. Reinstall the hooks with claude-sync pull."
+      echo "  $root holds a breaker file, and $MERGE_LINE_CALL_LIB did not load the functions that read one and say why it stands, so which repositories the merge line is off for on this Mac is not known. Reinstall the hooks with claude-sync pull."
       exit 0
     fi
     now="$(merge_line_now)"; said=""; hours=$(( MAH_BREAKER_SECONDS / 3600 ))
@@ -16803,9 +16803,7 @@ report_merge_line_breakers(){
       case "$MAH_BREAKER_LOOK" in
         standing)
           at="$(TZ=America/New_York date_from_epoch "$MAH_UNTIL" '+%Y-%m-%d %-I:%M %p ET')"
-          if [ -n "$MAH_WHY" ]; then why="Its breaker file records this reason: ${MAH_WHY%.}."
-          else why="Its breaker file records no reason."; fi
-          line="$slug: the merge line is off there until ${at:-epoch second $MAH_UNTIL}. $why Until then pull requests there merge as they would without the line. To end that sooner, remove $f" ;;
+          line="$slug: the merge line is off there until ${at:-epoch second $MAH_UNTIL}. $(mah_why_said) Until then pull requests there merge as they would without the line. To end that sooner, remove $f" ;;
         unread)
           if [ -f "$f" ] && [ -r "$f" ]; then why="it holds no end that is a whole number of seconds at most $hours hours from now"
           else why="it could not be opened as a file"; fi

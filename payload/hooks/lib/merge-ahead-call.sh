@@ -43,7 +43,9 @@
 #                             or ended (MAH_UNTIL is its end) or unread (it is there and holds no
 #                             end that can be believed, so MAH_UNTIL is empty); MAH_WHY is the reason
 #                             it holds, or nothing
-#   mah_breaker <now>         0 while a breaker stands, with MAH_UNTIL and MAH_WHY; 1 when none does.
+#   mah_why_said              prints MAH_WHY as the one sentence every place that says a standing
+#                             breaker gives for it: the reason as the file's, or that it records none
+#   mah_breaker <now>       0 while a breaker stands, with MAH_UNTIL and MAH_WHY; 1 when none does.
 #                             MAH_BREAKER says what was found: none, standing, ended (it was removed,
 #                             MAH_UNTIL is when it ended) or rewritten (it could not be believed, so
 #                             it was written again to end 24 hours from now)
@@ -126,6 +128,14 @@ mah_breaker_look(){
   MAH_UNTIL="$u"
   if [ "$t" -ge "$u" ]; then MAH_BREAKER_LOOK=ended; else MAH_BREAKER_LOOK=standing; fi
   return 0
+}
+
+# A breaker file holds its end and a reason, and nothing of how many faults wrote it: one written
+# again from a file that could not be read was written by none. So the sentence gives the reason as
+# the file's own and claims no more.
+mah_why_said(){
+  if [ -n "$MAH_WHY" ]; then printf 'Its breaker file records this reason: %s.' "${MAH_WHY%.}"
+  else printf 'Its breaker file records no reason.'; fi
 }
 
 mah_breaker(){

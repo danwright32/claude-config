@@ -688,7 +688,7 @@ ahead_spool(){
     || say "That could not be noted in the issue spool (lib/issue-spool.sh), so it is said only here."
 }
 ahead_off_until(){ printf 'Until then every run here merges as it would without the line. To end that sooner, remove %s.' "$MAH_DIR/breaker"; }
-ahead_breaker_said(){ say "The merge line (lib/merge-ahead.sh) is off for $slug on this Mac until $(ahead_et "$MAH_UNTIL"): its script faulted $MAH_FAULTS times running, the last time because ${MAH_WHY:-no reason was recorded}. $(ahead_off_until)"; }
+ahead_breaker_said(){ say "The merge line (lib/merge-ahead.sh) is off for $slug on this Mac until $(ahead_et "$MAH_UNTIL"). $(mah_why_said) $(ahead_off_until)"; }
 # Before the first look: a breaker standing in this repository is said at the start of every run.
 ahead_start(){
   if ! declare -F mah_run >/dev/null; then

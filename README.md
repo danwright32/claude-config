@@ -5041,7 +5041,7 @@ every run is not hidden by the switch read answering before it. Three faults run
 subcommand in one repository write a breaker
 (`hooks/lib/merge-ahead-call.sh`, the file `breaker` in that repository's folder under
 `MWR_LINE_DIR`), good for 24 hours (a setting, not measured): every run in that repository says it at its start, with when it
-ends in Eastern time, and does not run the script; it is noted once in the issue spool; and removing
+ends in Eastern time and the reason its file records, and does not run the script; it is noted once in the issue spool; and removing
 the file ends it sooner. A breaker that cannot be read is written again to end 24 hours later, never
 read as none and never left to stand for ever. `claude-sync status` says each repository whose
 breaker stands on this Mac, until when in Eastern time, the reason its file records, and the file

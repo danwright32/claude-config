@@ -710,7 +710,7 @@ r8_way off-file "the OFF file on this Mac" 0
 check "#4770 R8 the OFF file on this Mac: every run it turns off says where the file is and how to end it" "The merge line (lib/merge-ahead.sh) is off on this Mac for every repository, because the file $MWR_LINE_DIR/OFF is there. Remove that file to have each repository's own switch asked again." "$out"
 r8_world; switch_on; mkdir -p "$MWR_LINE_DIR/acme/widget"; printf 'until %s\nsince 999000\nwhy enabled exited 7\n' "$(( 1000000 + 3600 ))" > "$MWR_LINE_DIR/acme/widget/breaker"; r8_run
 r8_way open-breaker "the breaker" 0
-check "#4770 R8 the breaker: said at the start of the run, with when it ends in Eastern time and why" "The merge line (lib/merge-ahead.sh) is off for acme/widget on this Mac until 1970-01-12 9:46 AM ET: its script faulted 3 times running, the last time because enabled exited 7." "$out"
+check "#4770 R8 the breaker: said at the start of the run, with when it ends in Eastern time and why" "The merge line (lib/merge-ahead.sh) is off for acme/widget on this Mac until 1970-01-12 9:46 AM ET. Its breaker file records this reason: enabled exited 7." "$out"
 check_eq "#4770 R8 the breaker: said before anything else the run says" "1" "$(printf '%s\n' "$out" | grep -n 'is off for acme/widget on this Mac until' | cut -d: -f1)"
 r8_world; switch_on; out="$(MWR_LINE_SCRIPT="$WORKDIR/no-such-script.sh" run 7 --squash --delete-branch)"; rc=$?
 r8_way script-missing "the line's script missing" 0
@@ -812,7 +812,7 @@ check "#4770 the second fault is counted" "(fault 2 of 3 running in acme/widget)
 check_eq "#4770 two faults write no breaker" "no" "$([ -e "$BREAKER" ] && echo yes || echo no)"
 again; switch_on
 out="$(MWR_LINE_SCRIPT="$LS/crash.sh" run 7 --squash)"; rc=$?
-BREAKER_SAID="The merge line (lib/merge-ahead.sh) is off for acme/widget on this Mac until 1970-01-13 8:46 AM ET: its script faulted 3 times running, the last time because enabled exited 7: boom: a simulated crash."
+BREAKER_SAID="The merge line (lib/merge-ahead.sh) is off for acme/widget on this Mac until 1970-01-13 8:46 AM ET. Its breaker file records this reason: enabled exited 7: boom: a simulated crash."
 check "#4770 the third fault running writes the breaker and says so" "$BREAKER_SAID" "$out"
 check_eq "#4770 the breaker ends 24 hours after the third fault" "until $(( 1000000 + 86400 ))" "$(grep '^until ' "$BREAKER" 2>/dev/null)"
 check_eq "#4770 the run that wrote it still merged" "0" "$rc"
@@ -833,10 +833,19 @@ check_eq "#4770 and the breaker is gone" "0|no" "$rc|$([ -e "$BREAKER" ] && echo
 # A second before its end it still holds.
 again; switch_on; mkdir -p "$MWR_LINE_DIR/acme/widget"; printf 'until %s\nsince 1000000\nwhy x\n' "$(( 1000000 + 86400 ))" > "$BREAKER"; printf '%s' "$(( 1000000 + 86399 ))" > "$ST/clock"
 out="$(run 7 --squash)"; rc=$?
-check "#4770 a breaker a second from its end still holds: the run says it, with its end and its reason" "The merge line (lib/merge-ahead.sh) is off for acme/widget on this Mac until 1970-01-13 8:46 AM ET: its script faulted 3 times running, the last time because x." "$out"
+check "#4770 a breaker a second from its end still holds: the run says it, with its end and its reason" "The merge line (lib/merge-ahead.sh) is off for acme/widget on this Mac until 1970-01-13 8:46 AM ET. Its breaker file records this reason: x." "$out"
 check_eq "#4770 a breaker a second from its end still holds: the merge lands, the breaker is left as it was and the switch is not read" "0|until $(( 1000000 + 86400 ))|since 1000000|why x|0" \
   "$rc|$(paste -sd '|' "$BREAKER" 2>/dev/null)|$(grep -c -x -F -- "$SWITCH_READ" "$ST/gh-calls")"
 check_not "#4770 a breaker a second from its end still holds: the line is not on" "$LINE_ON_SAID" "$out"
+# A breaker written again from one that could not be read was written by no fault of the script, so
+# a run under it says the reason its file records and nothing the file does not hold.
+again; switch_on; mkdir -p "$MWR_LINE_DIR/acme/widget"; printf 'until %s\nsince 1000000\nwhy the breaker found there could not be read\n' "$(( 1000000 + 86400 ))" > "$BREAKER"; printf '%s' "$(( 1000000 + 86399 ))" > "$ST/clock"
+out="$(run 7 --squash)"
+check "#4839 a run under a breaker written again from an unreadable one says the reason its file records" "on this Mac until 1970-01-13 8:46 AM ET. Its breaker file records this reason: the breaker found there could not be read. Until then" "$out"
+check_not "#4839 and does not say the script faulted" "faulted" "$out"
+again; switch_on; printf 'until %s\nsince 1000000\n' "$(( 1000000 + 86400 ))" > "$BREAKER"
+out="$(run 7 --squash)"
+check "#4839 a run under a breaker whose file holds no reason says it records none" "on this Mac until 1970-01-13 8:46 AM ET. Its breaker file records no reason. Until then" "$out"
 # A breaker that cannot be read is never read as none and never lasts for ever: it is written again.
 for broken in 'garbage' 'until soon' "until $(( 1000000 + 86400 * 30 ))" ''; do
   again; switch_on; mkdir -p "$MWR_LINE_DIR/acme/widget"; printf '%s\n' "$broken" > "$BREAKER"
@@ -870,7 +879,7 @@ for part in sweep record; do
   check_eq "#4770 a $sub that faults on every run: each of ten runs merges, and the script is not run after the third" " 0:$each 0:$each 0:$each 0: 0: 0: 0: 0: 0: 0:" "$trail"
   check "#4770 a $sub that faults on every run: the third fault is counted as the third" "The merge line's script faulted ($sub exited 3), so this run merges as it would without the line (fault 3 of 3 running in acme/widget)." "$third"
   check_eq "#4770 a $sub that faults on every run: the breaker is written, naming it" "why $sub exited 3" "$(grep '^why ' "$BREAKER" 2>/dev/null)"
-  check "#4770 a $sub that faults on every run: the tenth run says the breaker" "its script faulted 3 times running, the last time because $sub exited 3." "$out"
+  check "#4770 a $sub that faults on every run: the tenth run says the breaker" "Its breaker file records this reason: $sub exited 3." "$out"
   check_eq "#4770 a $sub that faults on every run: noted in the issue spool, once" "1" "$(spool | grep -c 'turned the merge line off')"
 done
 

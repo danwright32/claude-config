@@ -182,6 +182,18 @@ done
 reset; mkdir -p "$D/breaker"
 mah_breaker_look "$D/breaker" "$T"
 check_eq "#4839 a look at a breaker that is no file is unread" "unread||folder" "$MAH_BREAKER_LOOK|$MAH_UNTIL|$(as_is "$D/breaker")"
+# Why a breaker stands, as the one sentence the helper and claude-sync status both say: the reason
+# as the file's own, with no count and no history the file does not hold.
+if declare -F mah_why_said >/dev/null; then
+  reset; mkdir -p "$D"; printf 'until %s\nsince %s\nwhy enabled exited 7: boom.\n' "$((T + 100))" "$T" > "$D/breaker"
+  mah_breaker_look "$D/breaker" "$T"
+  check_eq "#4839 the reason a breaker's file records is said as the file's, with one full stop" "Its breaker file records this reason: enabled exited 7: boom." "$(mah_why_said)"
+  printf 'until %s\n' "$((T + 100))" > "$D/breaker"
+  mah_breaker_look "$D/breaker" "$T"
+  check_eq "#4839 a breaker whose file holds no reason is said as recording none" "Its breaker file records no reason." "$(mah_why_said)"
+else
+  check_eq "#4839 lib/merge-ahead-call.sh has mah_why_said, the one sentence for why a breaker stands" "yes" "no"
+fi
 
 # =================================================================================================
 # 6. The record of the switch's reads: a clean answer is kept as the last clean one, a 404 and a
