@@ -5111,6 +5111,61 @@ lists. How it works is in README, "Pull requests a session left open". The decis
   the address is read, which also lets such a GitHub origin be counted as its repository, and
   the reason says only that the origin could not be read as a GitHub repository.
 
+## A push waits for its own review and scanners, up to ten minutes (#4359)
+
+A push that arrived before the session's own lessons review or whole tree scanners had finished was
+refused with nothing found, and sent again through every gate: 95 of 405 refused foreground pushes
+in one Mac's session records for the 7 days to 2026-12-03 (39 for the review, 56 for the scanners),
+207 minutes inside them before the refusal came. Now the push waits and goes through once they
+finish clean. Anything found is refused as before.
+
+- **The ceiling is ten minutes, and one limit rule was lifted for it.** Both are Dan's answers of
+  2026-12-09 to the issue's open questions: 10 minutes over 5, and #3662's rule that no budget or
+  limit of the scanners gate is raised is lifted for this wait.
+- **Each gate's numbers, in seconds, with the margins it had before (settings, not measured).** `pr-review-push-gate.sh`:
+  the wait 600 (was 100), the time for waits 620, the stop 630, the registered limit 650 (was 150).
+  `scanners-before-push.sh`: the budget 600 (was 140), the hard stop 620, the registered limit 640
+  (was 180). The stop stays 20 seconds inside the limit in both, for the time before the gate's
+  own clock starts, and each gate's suite holds its numbers against `settings.hooks.json`.
+- **Out of time has words of its own.** Every refusal of these two gates for time opens by saying
+  it is out of time and not a finding, so nobody goes looking for something to fix where nothing
+  was read: the wait's ceiling, each gate's hard stop, and the scanners gate's wait for this Mac's
+  turn at the scan. A stop that came just as the run ended, with the run's answer lost, keeps its
+  own words, because that run may have refused for a reason of its own. The review before pull
+  request gate shares the library and keeps its words too: it is no push wait.
+- **Nothing is written while a gate waits (measured 2026-12-09).** The first build wrote a line to
+  the gate's standard error every 30 seconds with the time gone, and it was taken out. One headless
+  run of Claude Code 2.1.340, whose only hook was a throwaway PreToolUse hook that wrote a line,
+  waited 15 seconds, wrote a second and exited 2, called that hook twice. Both times Claude Code
+  read the first line as it was written and passed it to a client asking for hook events (0.97 and
+  0.98 seconds after it was written, 14 seconds before the hook ended), and both times the refusal
+  handed to the session was every line the hook had written, in order. So a ten minute wait would
+  have put about 20 lines about time in front of "Out of time, and not a finding", or in front of a
+  finding. What the terminal draws for a person while a hook runs was not measured: a headless run
+  has no screen. What a person sees while a gate waits is therefore the registration's status
+  message, which names the ten minutes. No count of the time gone is shown: the one route a hook
+  has for it, its standard error, is the route that ends up in front of the refusal.
+- **A gate killed outright does not leave its run going (the numbers are settings, not measured).** Each gate's stop timer slept to the stop
+  before it looked for its gate, so a gate killed with a signal it cannot act on left its run to
+  poll on to the end of its waits, in the scanners gate holding this Mac's turn at the scan for up
+  to 600 seconds. Now the timer looks for its gate four times a second, and once the gate has gone
+  it ends the run the way the stop does and ends itself. In the review gate that is the run's
+  shell killed and a hangup to its group, so a review started under nohup goes on; in the scanners
+  gate it is the run's group killed, and a scanner in a session of its own goes on. One gap is
+  left: scanners such a gate had started without a key are stopped by the gate at its stop, and
+  are not stopped by the timer.
+- **What the longer wait costs (the limits are settings, not measured).** A foreground push blocks for longer. A scanner that fails beside
+  one still running is said when the slow one finishes or the budget ends, which was 140 seconds at
+  most and is now ten minutes at most. Ending the wait early on a failure was left out: which exit
+  codes are failures is decided in the read back, after lock refusals are retried.
+- **Not verified by the builder.** `test-gate-budget.sh` was seen to fail before each change to
+  the library and pass after it, on 2026-12-09: 3 rows failed for the timer that looks for its gate
+  (48 passed), and all 51 pass now. The rows this change added to `test-pr-review-push.sh` and
+  `test-scanners-before-push.sh`, the scanners gate's own row for a gate killed outright included,
+  were not run by the builder: two hooks refused a builder subagent running either suite, one
+  reading the first suite's fixture Swift files as a screen change and one reading the second
+  suite's fixture pushes as pushes it could not place. CI runs both.
+
 ## The two review gates end their own run before Claude Code's limit does (#4715)
 
 On 2026-12-08 `review-before-pr-gate.sh` was ended twice at the 60 seconds its registration allows,
@@ -5121,9 +5176,10 @@ and its run time is the Mac's. `pr-review-push-gate.sh` waits by design (150 sec
 wait of 100 inside it), so the same load takes it past its limit the same way.
 
 - **Out of time is still a refusal, now with a reason.** Each gate keeps three numbers counted from
-  its own start, set in each gate as `GB_BUDGET=40` and `GB_BUDGET=120` for what its waits may use,
-  `GB_STOP=45` and `GB_STOP=130` for the stop, and `GB_LIMIT=60` and `GB_LIMIT=150` for the
-  registered limit, which a suite row reads out of `settings.hooks.json` and holds
+  its own start, set in each gate as `GB_BUDGET=40` and `GB_BUDGET=620` for what its waits may use,
+  `GB_STOP=45` and `GB_STOP=630` for the stop, and `GB_LIMIT=60` and `GB_LIMIT=650` for the
+  registered limit (the push gate's were 120, 130 and 150 until #4359, above), which a suite row
+  reads out of `settings.hooks.json` and holds
   the gate's number to. At the stop the gate refuses in its own words: the step it was in, how
   long it had run, and what to do next. Neither gate lets the call through. Whether a gate that
   ran out of time should pass with a note is the issue's first open question and Dan's decision,
@@ -5181,7 +5237,7 @@ wait of 100 inside it), so the same load takes it past its limit the same way.
   or never stopped, kept every gate row green. `test-gate-budget.sh` drives the library with a
   stand in for a gate: once with the shell's clock (`SECONDS`) set past the stop before the run
   starts, where the stop is due at once, and once across two real seconds, the only case that
-  waits on time and the only one that runs the timer's sleep. Both fail on a copy whose stop is
+  waits on time and the only one that runs the timer's wait to its moment. Both fail on a copy whose stop is
   far off, and the first on a copy that counts from the run's start (`GATE_BUDGET_UNDER_TEST`
   names the copy).
 
