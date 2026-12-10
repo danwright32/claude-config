@@ -4970,7 +4970,38 @@ so its sections were cut into `test-merge-when-ready.sh` (the documentation chec
 to 9b), `-ci` (9c to 10), `-heads` (11 to 21), `-turn` (22 to 26b), `-line` (27 to 30),
 `-untested` (31 to 33) and `-bypass`, each dealt to a part by its own measured cost. Sections 9c to
 10 left the first suite for `-ci` on 2026-12-06 (claude-config#4519), when it was still the longest
-a receive could pick. All seven run the helper in one shared world, `hooks/lib/merge-when-ready-harness.sh`.
+a receive could pick. All seven run the helper in one shared world, `hooks/lib/merge-when-ready-harness.sh`,
+as does the timing record's suite, `-timings`.
+
+Where the time between merges goes (claude-config#4769, the first phase of the merge line). At its
+end, however it ends, the helper appends one JSON line to
+`~/.claude/state/merge-timings/<owner>/<repo>.jsonl` (`MWR_TIMINGS_DIR`, never synced): when it
+joined the line and took the turn, each update from its base, each wait for the base to settle,
+when each head's checks were seen green and its lessons review done, each merge sent, and how the
+run ended (merged, already merged, stopped, out of time, refused, signal). The writer is best effort
+and never changes the exit: a record it cannot write is said and the run ends as it would have
+(`hooks/test-merge-when-ready-timings.sh`). `tools/merge-gap-report.sh --repo <owner/name>
+[--window 7d] [--windows 3]` reads those records and GitHub's, and splits each gap between
+consecutive merges in a busy stretch into turn wait, settle wait, update to first job started, CI,
+lessons review, approval wait, poll lag and the merge itself, with what is left over shown rather
+than hidden. It counts the merges this Mac holds no record for (the other Mac's, a teammate's, one
+made on GitHub), gives the spread of the median waiting gap over several windows, and writes its
+files under `~/.claude/state/merge-gap/` (`MERGE_GAP_DIR`), never into a repository. For each window
+it also says how many green pull request runs stood on an earlier green run of the same tree, read
+from the step tests.yml runs only on a reuse (unmeasured, never 0, where no run carries that step),
+and how many failed push runs on main merged a pull request whose own last run of that workflow was
+green, with their run ids and how many could not be judged.
+`hooks/lib/merge-ahead.sh` is the line's own script, run as a child process and never sourced, whose
+every subcommand exits 0 with one parsable answer line and exits non zero only when it crashed.
+`price` gives billed minutes per merged pull request over a window: from the jobs API (every run
+created in the window, every job of every attempt rounded up to whole minutes, self hosted jobs at 0
+and reported apart, refused above `MERGE_AHEAD_PRICE_MAX_RUNS` runs, 500 by default and never above
+GitHub's 1,000), or with `--source billing` from the owner's billing usage report, a call a month,
+which dates usage by its own UTC day. `price-runs` prices runs the caller names, and `eligible`
+judges from facts the caller passes whether the second pull request in line may be tested ahead of
+its turn, calling nothing itself, so the replay over past merges and the line judge by one rule.
+Both prices are said as `unreadable` with a reason, never as a zero (`hooks/test-merge-ahead.sh`,
+`tools/test-merge-gap-report.sh`).
 
 Checks that have reported being green is not the head's CI being green (claude-config#1087). A
 workflow run can exist for minutes before any of its jobs registers a check (the booking app's CI waits on a
