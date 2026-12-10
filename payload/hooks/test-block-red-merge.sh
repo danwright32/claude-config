@@ -94,6 +94,7 @@ case "\$*" in
     else printf '%s\n' '{"total_count":0,"workflow_runs":[]}'; fi
     ;;
   *"pr view"*)
+    printf '%s\n' "\$*" >> "\${GH_VIEW_LOG:-/dev/null}"
     if [ -n "\${GH_VIEW_FAILS:-}" ] && [ -s "\$GH_VIEW_FAILS" ]; then
       head -1 "\$GH_VIEW_FAILS" >&2; tail -n +2 "\$GH_VIEW_FAILS" > "\$GH_VIEW_FAILS.t"; mv "\$GH_VIEW_FAILS.t" "\$GH_VIEW_FAILS"; exit 1
     fi
@@ -1909,6 +1910,40 @@ out="$(printf '{"tool_input":{"command":"gh pr merge 7 --squash --match-head-com
 if denied "$out" && says "$out" "could not read"; then pass; else
   fail "#4604 the gate did not refuse when its verdict read failed: $out"; fi
 rm -rf "$dir"
+
+echo "block-red-merge: a branch under merge-line/ is never merged (#4770)"
+
+# The merge line keeps the code it tests ahead of its turn on branches under merge-line/, which hold
+# other pull requests' code combined. A pull request from one is refused however green it is, and
+# merge-when-ready.sh refuses the same at its first look.
+with_branch() {  # $1 = a view, $2 = the pull request's branch ; prints the view naming that branch
+  printf '%s' "$1" | jq -c --arg b "$2" '. + {headRefName: $b}'
+}
+dir=$(make_repo without-tool "$(with_branch "$GREEN" merge-line/7-on-6)")
+view_log="$dir/view-log"
+out="$(GH_VIEW_LOG="$view_log" run_hook "$dir" "gh pr merge 7 --squash --match-head-commit $HEAD_SHA")"
+if denied "$out"; then pass; else
+  fail "#4770 a green, pinned pull request whose branch is under merge-line/ was allowed: $out"; fi
+if holds "$out" "merge-line/7-on-6" && says "$out" "never merged"; then pass; else
+  fail "#4770 the refusal does not name the branch and say why: $out"; fi
+# The branch comes from the same read as the checks and the head, so it is asked for there: gh
+# prints only the fields a view names.
+if grep -q -- '--json [^ ]*headRefName' "$view_log" 2>/dev/null; then pass; else
+  fail "#4770 the gate's read of the pull request does not ask for its branch: $(cat "$view_log" 2>/dev/null)"; fi
+if [ "$(grep -c . "$view_log" 2>/dev/null)" = 1 ]; then pass; else
+  fail "#4770 the branch cost a read of its own: $(cat "$view_log" 2>/dev/null)"; fi
+rm -rf "$dir"
+
+# The control: the same green pull request from an ordinary branch merges, and so does one whose
+# branch only holds the words further in.
+for branch in feat/x feat/merge-line/x merge-lines/x; do
+  dir=$(make_repo without-tool "$(with_branch "$GREEN" "$branch")")
+  out="$(run_hook "$dir" "gh pr merge 7 --squash --match-head-commit $HEAD_SHA")"
+  if denied "$out"; then
+    fail "#4770 a green, pinned pull request from $branch was blocked: $out"
+  else pass; fi
+  rm -rf "$dir"
+done
 
 echo "  $passed passed, $failed failed"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$passed" "$failed"

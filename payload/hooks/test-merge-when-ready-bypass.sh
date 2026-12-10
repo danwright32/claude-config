@@ -321,7 +321,10 @@ by_state
 out="$(run 7 --squash)"; rc=$?
 check_eq "#3571 a pull request the merging account opened merges as a bypass, as before" "0" "$rc"
 check "#3571 its own pull request: as a bypass" "Merged #7 in acme/widget at ${OLD:0:7} $BY_AS" "$out"
-check_eq "#3571 its own pull request: who opened it is read in the read back that says its state, head and review" "yes" "$(grep -qx 'pr view 7 --repo acme/widget --json state,headRefOid,reviewDecision,author' "$ST/gh-calls" && echo yes || echo no)"
+# The same read back names the merge commit and when it merged (claude-config#4770), for the merge
+# line's ledger, so the ledger costs no call of its own.
+check_eq "#3571 its own pull request: who opened it is read in the read back that says its state, head and review" "yes" "$(grep -qx 'pr view 7 --repo acme/widget --json state,headRefOid,reviewDecision,author,mergeCommit,mergedAt' "$ST/gh-calls" && echo yes || echo no)"
+check_eq "#4770 every read back is that one view, so the merge commit costs no read of its own" "0" "$(grep 'pr view 7 --repo acme/widget --json state,headRefOid' "$ST/gh-calls" | grep -c -v 'author,mergeCommit,mergedAt$')"
 check_eq "#3571 its own pull request: GitHub is asked once whose token the merge is sent with" "1" "$(by_users)"
 check "#3571 its own pull request: the line says who opened it" "#7 was opened by active, the account this merge is made as." "$out"
 
