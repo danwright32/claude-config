@@ -128,8 +128,8 @@ export const mutationFields = (doc: string): string[] =>
 
 const MERGE_MUTATION = /^(?:mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|mergeBranch)$/
 // A query string or a fragment after the address is no part of where the call is sent.
-const PULL_MERGE = /^[^?#]*\/pulls\/([^/?#]+)\/merge\/?(?:[?#].*)?$/
-const BRANCH_MERGE = /^[^?#]*\/merges\/?(?:[?#].*)?$/
+const PULL_MERGE = /\/pulls\/([^/?#]+)\/merge\/?(?:[?#].*)?$/
+const BRANCH_MERGE = /\/merges\/?(?:[?#].*)?$/
 // A document that opens with a variable or a substitution is the shell's to fill in whole. One
 // that only holds a $ may be naming a GraphQL variable, so it is read as written.
 const SHELL_FILLED = /^[\s'"]*(?:\$|`)/
@@ -164,7 +164,7 @@ export const apiMerges = (api: ApiCall): ApiMerge[] => {
 }
 
 // A repository's merge address, whole, and a merging mutation's name as a word of its own.
-const NAMED_ADDRESS = /^(?:[^?#]*\/)?repos\/([^/?#]+)\/([^/?#]+)\/(?:pulls\/[^/?#]+\/merge|merges)\/?(?:[?#].*)?$/
+const NAMED_ADDRESS = /(?:^|\/)repos\/([^/]+)\/([^/]+)\/(?:pulls\/[^/?#]+\/merge|merges)\/?(?:[?#].*)?$/
 const NAMED_MUTATION = /(?<![A-Za-z0-9_])(?:mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|mergeBranch)(?![A-Za-z0-9_])/
 
 /**
@@ -185,7 +185,7 @@ export const apiMergeRepos = (text: string): string[] => [
   ...new Set(
     text.split(/[\s'";]+/).flatMap(word => {
       const [, owner, name] = NAMED_ADDRESS.exec(word) ?? []
-      return owner === undefined || name === undefined || /[$`{}:]/.test(owner + name) ? [] : [`${owner}/${name}`.toLowerCase()]
+      return owner === undefined || name === undefined || /[$`{}:?#]/.test(owner + name) ? [] : [`${owner}/${name}`.toLowerCase()]
     }),
   ),
 ]

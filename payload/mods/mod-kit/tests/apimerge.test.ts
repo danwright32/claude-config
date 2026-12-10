@@ -80,6 +80,10 @@ describe('a merge a gh api call sends', () => {
     expect(put('repos/o/r/merges?x=1')).toEqual([{ by: 'rest' }])
     expect(put('repos/o/r/pulls/7/merged?x=1')).toEqual([])
     expect(put('repos/o/r/pulls/7?next=/merge')).toEqual([])
+    // A mark earlier in the address leaves it a merge whose repository cannot be told, as before.
+    expect(put('repos/o?x/r/pulls/7/merge')).toEqual([{ by: 'rest', pull: '7' }])
+    expect(namesApiMerge('$G api -X PUT repos/o?x/r/pulls/7/merge')).toBe(true)
+    expect(apiMergeRepos('$G api -X PUT repos/o?x/r/pulls/7/merge')).toEqual([])
     expect(namesApiMerge("$G api -X PUT 'repos/o/r/pulls/34/merge?merge_method=squash'")).toBe(true)
     expect(namesApiMerge('$G api -X POST repos/o/r/merges?x=1')).toBe(true)
     expect(namesApiMerge('$G api repos/o/r/pulls/34?next=/merge')).toBe(false)
