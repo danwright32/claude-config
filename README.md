@@ -3606,8 +3606,8 @@ request (`repos/<o>/<r>/merges`, `mergeBranch`) is refused overnight but not jud
 which have no pull request to read, and the table says so.
 
 The overnight judge reads whether a `gh api` call is GraphQL from the address gh requests too
-(claude-config#4649), in one function its three judges ask (`graphqlCall` in
-`payload/mods/scope-modes/hooks/nobuild.ts`, asked by the night's merge and deploy rule, the
+(claude-config#4649), in one function its three judges ask (`graphqlCall` in mod-kit's
+`hooks/apimerge.ts`, which the mod keeps a copy of, asked by the night's merge and deploy rule, the
 night's gh rule and no build), where each had tested for the bare word `graphql` alone. A call sent
 to exactly GitHub's GraphQL address (`/graphql`, the whole address, either with a query string) is
 read as the bare word is. One sent where a looser reading of the address could lead there, or to a
@@ -17510,8 +17510,9 @@ judge reads through too); one sent as a GraphQL document, which names no pull re
 is held where an open pull request may be a job's, with the step of sending it as
 `gh pr merge <number>`, whether or not the command says merge (a document that adds a pull
 request to the merge queue names only `enqueuePullRequest`); a merge of one branch into another
-(`repos/<owner>/<name>/merges`) is held only where the branch it merges in is the head of a pull request whose own merge would be
-held, as that merge is and naming that pull request, so merging `main` into `dev` runs; and one
+(`repos/<owner>/<name>/merges`) is held only where the branch it merges in is the head of a pull
+request whose own merge would be held, as that merge is and naming that pull request, so merging
+`main` into `dev` runs; and one
 behind a program the shell fills in (`$G api ...pulls/34/merge`) is held as a command that
 cannot be read and names a merge, in its folder's repository and in the one its address names.
 The repository a merge is of is also read from `-R` or `--repo` between `pr` and `merge`, and
