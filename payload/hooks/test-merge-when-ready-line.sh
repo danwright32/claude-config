@@ -706,7 +706,7 @@ check_eq "#4770 R8 control: one read of the switch" "1" "$(r8_reads)"
 #     ledger. A fault of the line's script (a non zero exit, no answer inside its bound, or a line
 #     that is not its answer) never changes what merges: the run goes on as it would without the
 #     line. Three faults running of one subcommand in one repository write a breaker that keeps
-#     the script from being run there for 24 hours, said at the start of every run and noted in
+#     the script from being run there for 24 hours (a setting, not measured), said at the start of every run and noted in
 #     the issue spool once.
 # =================================================================================================
 LEDGER="$MWR_LINE_DIR/acme/widget/merged.jsonl"
@@ -783,7 +783,7 @@ out="$(MWR_LINE_SCRIPT="$LS/crash.sh" run 7 --squash)"; rc=$?
 check "#4770 a run under the breaker says it" "$BREAKER_SAID" "$out"
 check_eq "#4770 a run under the breaker never runs the line's script, and merges" "0||0" "$rc|$(ls_runs)|$(grep -c -x -F -- "$SWITCH_READ" "$ST/gh-calls")"
 check_eq "#4770 and notes nothing more in the issue spool" "1" "$(spool | grep -c 'turned the merge line off')"
-# Once its 24 hours are over the breaker is removed and the switch is asked again.
+# Once its 24 hours (a setting, not measured) are over the breaker is removed and the switch is asked again.
 again; switch_on; printf '%s' "$(( 1000000 + 86400 ))" > "$ST/clock"
 out="$(run 7 --squash)"; rc=$?
 check "#4770 a breaker past its end is said as ended" "The merge line's breaker for acme/widget ended at 1970-01-13 8:46 AM ET, so its switch is asked again." "$out"

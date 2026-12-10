@@ -9,7 +9,7 @@
 # add to a merge: whatever goes wrong with it (the file missing, a non zero exit, no answer inside
 # the bound, anything on standard output but its one answer line) is a FAULT, and after a fault the
 # caller merges exactly as it would with no line at all. Three faults running of one subcommand in
-# one repository write a BREAKER there, good for 24 hours, and while it stands the script is not run
+# one repository write a BREAKER there, good for 24 hours (a setting, not measured), and while it stands the script is not run
 # for that repository at all. Each subcommand's faults are counted by themselves, and an answer the
 # caller could read ends only that subcommand's run of them: a run asks the switch before anything
 # else, so a count that every answer ended would never get past one for what is asked after it.

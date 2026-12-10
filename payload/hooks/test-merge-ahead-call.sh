@@ -136,7 +136,7 @@ check_eq "#4770 a fault that cannot be recorded has no count and writes no break
 
 # =================================================================================================
 # 5. The breaker read: standing until its end, removed at it, and one that cannot be believed is
-#    written again to end 24 hours from now, never read as none and never left to stand for ever.
+#    written again to end 24 hours from now (a setting, not measured), never read as none and never left to stand for ever.
 # =================================================================================================
 reset
 mah_breaker "$T"; rc=$?

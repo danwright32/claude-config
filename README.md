@@ -5006,7 +5006,7 @@ Both prices are said as `unreadable` with a reason, never as a zero (`hooks/test
 The merge line is switched on per repository (claude-config#4770, which changes no merge yet). The
 switch is the file `.claude/merge-ahead.json` on the repository's default branch,
 holding `{"enabled": true}`. Once a run, the helper runs `merge-ahead.sh enabled` as a child process
-under a bound (`MWR_LINE_TIMEOUT_SECONDS`, 60 seconds, a setting), which reads that file through the
+under a bound (`MWR_LINE_TIMEOUT_SECONDS`, 60 seconds, a setting, not measured), which reads that file through the
 contents API in one call. Only a switch read as on turns the line on for that run. No file, a file
 that says off and a file or a read that cannot be made out are all off, and none is a fault. To turn
 the line off on one Mac for every repository, create the file `OFF` in `~/.claude/state/merge-line/`
@@ -5028,7 +5028,7 @@ would without the line. Each subcommand's faults are counted by themselves, so o
 every run is not hidden by the switch read answering before it. Three faults running of one
 subcommand in one repository write a breaker
 (`hooks/lib/merge-ahead-call.sh`, the file `breaker` in that repository's folder under
-`MWR_LINE_DIR`), good for 24 hours: every run in that repository says it at its start, with when it
+`MWR_LINE_DIR`), good for 24 hours (a setting, not measured): every run in that repository says it at its start, with when it
 ends in Eastern time, and does not run the script; it is noted once in the issue spool; and removing
 the file ends it sooner. A breaker that cannot be read is written again to end 24 hours later, never
 read as none and never left to stand for ever. Each read of the switch is recorded too, and three
