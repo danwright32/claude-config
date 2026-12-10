@@ -1,0 +1,257 @@
+#!/usr/bin/env bash
+# Tests for lib/merge-ahead.sh (claude-config#4769): the pricing rule (billed minutes per merged pull
+# request, each job rounded up, self hosted jobs at 0 and reported apart, every page read, a call
+# count and a limit on it, and an unreadable answer that is never a zero) and the eligibility
+# predicate, a pure function judged clause by clause. GitHub is a fake gh on PATH answering from
+# fixture files, so nothing reaches the network, and every call it gets is logged.
+set -uo pipefail
+
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
+  echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+suite_deadline_arm || exit $?
+
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+MA="$DIR/lib/merge-ahead.sh"
+WORKDIR="$(mktemp -d)"
+trap 'rm -rf "$WORKDIR"' EXIT
+
+pass=0; fail=0
+ok(){ pass=$((pass + 1)); }
+bad(){ fail=$((fail + 1)); echo "FAIL: $1"; }
+check_eq(){ if [[ "$3" == "$2" ]]; then ok; else bad "$1"; echo "  expected: $2"; echo "  actual:   ${3:0:2000}"; fi; }
+check(){ if [[ "$3" == *"$2"* ]]; then ok; else bad "$1"; echo "  expected to contain: $2"; echo "  actual: ${3:0:2000}"; fi; }
+
+# --- the fake gh: "gh api [-X GET] <endpoint> [-f k=v]..." answers the file named after the endpoint
+# in $FX, with every character but letters and digits made _, or fails when <name>.fail is there.
+BIN="$WORKDIR/bin"; mkdir -p "$BIN"
+export FX="$WORKDIR/fx"
+cat > "$BIN/gh" <<'EOS'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$FX/gh-calls"
+[ "${1:-}" = api ] || { echo "fake gh: only api is faked" >&2; exit 3; }
+shift
+ep=""
+while [ $# -gt 0 ]; do
+  case "$1" in -X|-f|-F|-H) shift 2 ;; *) [ -z "$ep" ] && ep="$1"; shift ;; esac
+done
+key="$(printf '%s' "$ep" | tr -c 'A-Za-z0-9' '_')"
+[ -e "$FX/$key.fail" ] && { echo "gh: HTTP 502" >&2; exit 1; }
+[ -e "$FX/$key" ] && { cat "$FX/$key"; exit 0; }
+echo "fake gh: unexpected call $ep" >&2; exit 3
+EOS
+chmod +x "$BIN/gh"
+export PATH="$BIN:$PATH"
+key(){ printf '%s' "$1" | tr -c 'A-Za-z0-9' '_'; }
+put(){ printf '%s' "$2" > "$FX/$(key "$1")"; }
+breaks(){ : > "$FX/$(key "$1").fail"; }
+calls(){ grep -c . "$FX/gh-calls" 2>/dev/null || echo 0; }
+reset(){ rm -rf "$FX"; mkdir -p "$FX"; }
+
+R=acme/widget
+S=2026-11-01T00:00:00Z; U=2026-11-08T00:00:00Z
+runs_ep(){ printf 'repos/%s/actions/runs?created=%s..%s&per_page=100&page=%s' "$R" "$S" "$U" "$1"; }
+jobs_ep(){ printf 'repos/%s/actions/runs/%s/jobs?filter=all&per_page=100&page=%s' "$R" "$1" "$2"; }
+job(){ # job <started> <completed> [<labels json>] [<runner group>] [<runner name>] [<status>]
+  jq -nc --arg s "$1" --arg c "$2" --argjson l "${3:-[\"ubuntu-latest\"]}" --arg g "${4:-GitHub Actions}" --arg n "${5:-GitHub Actions 7}" --arg st "${6:-completed}" \
+    '{status: $st, started_at: $s, completed_at: (if $c == "" then null else $c end), labels: $l, runner_group_name: $g, runner_name: $n}'
+}
+jobs_page(){ # jobs_page <total> <job>...
+  local t="$1"; shift
+  printf '%s\n' "$@" | jq -sc --argjson t "$t" '{total_count: $t, jobs: .}'
+}
+T0=2026-11-02T10:00:00Z
+world(){ # a window of three runs over two pages, six jobs, four merged pull requests
+  reset
+  put "$(runs_ep 1)" '{"total_count":3,"workflow_runs":[{"id":101},{"id":102}]}'
+  put "$(runs_ep 2)" '{"total_count":3,"workflow_runs":[{"id":103}]}'
+  put "repos/$R" '{"default_branch":"main"}'
+  put "search/issues" '{"total_count":4,"items":[]}'
+  # Run 101's jobs over two pages: 61s (2 min), 60s (1 min), and a self hosted job of 125s (3 min). Fixture
+  # times this test sets, not measured.
+  put "$(jobs_ep 101 1)" "$(jobs_page 3 "$(job $T0 2026-11-02T10:01:01Z)" "$(job $T0 2026-11-02T10:01:00Z)")"
+  put "$(jobs_ep 101 2)" "$(jobs_page 3 "$(job $T0 2026-11-02T10:02:05Z '["self-hosted","linux"]' Default box-1)")"
+  # Run 102: a skipped job (0s, 0 min), and a 59s job on a runner in a group of its own (1 min, self
+  # hosted). Fixture times, not measured.
+  put "$(jobs_ep 102 1)" "$(jobs_page 2 "$(job $T0 $T0)" "$(job $T0 2026-11-02T10:00:59Z '["build"]' "Our runners" build-box-1)")"
+  # Run 103: an hour and a second (61 min), a fixture time, not measured.
+  put "$(jobs_ep 103 1)" "$(jobs_page 1 "$(job $T0 2026-11-02T11:00:01.000Z)")"
+}
+price(){ bash "$MA" price --repo "$R" --since "$S" --until "$U" 2>"$WORKDIR/stderr"; }
+
+# =================================================================================================
+# 1. The price of a window: every run on every page, every job of every attempt on every page, each
+#    rounded up, self hosted at 0 and counted apart, divided by the merged pull requests.
+# =================================================================================================
+world
+out="$(price)"; rc=$?
+check_eq "#4769 price answers with exit 0" "0" "$rc"
+check_eq "#4769 price: 64 billed minutes over 4 merged is 16.00, with self hosted 4 apart, and 8 calls" \
+  "price: 16.00 billed=64 selfhosted_minutes=4 runs=3 jobs=6 merged=4 calls=8 source=jobs window=$S..$U" "$out"
+check_eq "#4769 the result is one line" "1" "$(printf '%s\n' "$out" | grep -c .)"
+check "#4769 the second page of runs was read" "page=2" "$(grep 'actions/runs?created' "$FX/gh-calls")"
+check "#4769 and the second page of a run's jobs" "runs/101/jobs?filter=all&per_page=100&page=2" "$(cat "$FX/gh-calls")"
+check "#4769 the jobs of every attempt are asked for" "filter=all" "$(grep -m 1 '/jobs' "$FX/gh-calls")"
+check "#4769 merged pull requests are counted into the default branch, in the window" "q=repo:$R is:pr is:merged base:main merged:$S..$U" "$(grep search "$FX/gh-calls")"
+check_eq "#4769 the call count printed is the calls made" "8" "$(calls)"
+
+# Rounding, alone, through price-runs: 1s is 1 minute, 60s is 1, 61s is 2, 0s is 0 (fixture times,
+# not measured).
+reset
+put "$(jobs_ep 7 1)" "$(jobs_page 4 "$(job $T0 2026-11-02T10:00:01Z)" "$(job $T0 2026-11-02T10:01:00Z)" "$(job $T0 2026-11-02T10:01:01Z)" "$(job $T0 $T0)")"
+out="$(bash "$MA" price-runs --repo "$R" --runs 7)"; rc=$?
+check_eq "#4769 each job is rounded up to whole minutes: 1 + 1 + 2 + 0" "price-runs: billed=4 selfhosted_minutes=0 runs=1 jobs=4 calls=1" "$out"
+check_eq "#4769 price-runs answers with exit 0" "0" "$rc"
+# Self hosted, alone: priced at 0, its rounded minutes reported apart.
+reset
+put "$(jobs_ep 8 1)" "$(jobs_page 2 "$(job $T0 2026-11-02T10:05:00Z '["Self-Hosted","macOS"]' Default mac-1)" "$(job $T0 2026-11-02T10:02:00Z)")"
+out="$(bash "$MA" price-runs --repo "$R" --runs 8)"
+check_eq "#4769 a self hosted job (by its labels) is billed 0 and its 5 minutes reported apart" "price-runs: billed=2 selfhosted_minutes=5 runs=1 jobs=2 calls=1" "$out"
+# A named run listed twice is priced once.
+out="$(bash "$MA" price-runs --repo "$R" --runs 8,8)"
+check_eq "#4769 a run named twice is priced once" "price-runs: billed=2 selfhosted_minutes=5 runs=1 jobs=2 calls=1" "$out"
+
+# =================================================================================================
+# 2. Every way it cannot price, each an answer with exit 0 and never a zero.
+# =================================================================================================
+world; breaks "$(runs_ep 1)"
+out="$(price)"; rc=$?
+check_eq "#4769 an API error answers unreadable, exit 0" "0" "$rc"
+check_eq "#4769 an API error reading the runs is unreadable, naming what failed" "price: unreadable api-error workflow runs calls=1" "$out"
+
+world; breaks "$(runs_ep 2)"
+out="$(price)"
+check_eq "#4769 a second page of runs that fails is unreadable, never a price of the first page" "price: unreadable api-error workflow runs calls=2" "$out"
+
+world; breaks "$(jobs_ep 101 2)"
+out="$(price)"
+check_eq "#4769 a second page of jobs that fails is unreadable" "price: unreadable api-error jobs of run 101 calls=6" "$out"
+
+world; put "$(jobs_ep 101 2)" "$(jobs_page 3)"
+out="$(price)"
+check_eq "#4769 a page of jobs that comes back short of GitHub's count is unreadable" "price: unreadable jobs-incomplete run 101 calls=6" "$out"
+
+world; put "search/issues" '{"total_count":0,"items":[]}'
+out="$(price)"; rc=$?
+check_eq "#4769 no merged pull requests is unreadable, never a division by zero" "price: unreadable no-merged-pull-requests calls=4" "$out"
+check_eq "#4769 and exits 0" "0" "$rc"
+
+world; put "search/issues" '{"message":"API rate limit exceeded"}'
+out="$(price)"
+check_eq "#4769 a search answer with no count is unreadable" "price: unreadable api-error merged pull requests calls=4" "$out"
+
+world; put "$(jobs_ep 103 1)" "$(jobs_page 1 "$(job $T0 '' '["ubuntu-latest"]' 'GitHub Actions' 'GitHub Actions 7' in_progress)")"
+out="$(price)"
+check_eq "#4769 a job still running is unreadable, since its minutes are not known yet" "price: unreadable unfinished-jobs 1 calls=8" "$out"
+
+# =================================================================================================
+# 3. The cost is bounded: a window of more runs than the limit is refused at the first call.
+# =================================================================================================
+world; put "$(runs_ep 1)" '{"total_count":501,"workflow_runs":[{"id":101}]}'
+out="$(price)"
+check_eq "#4769 above the default limit of 500 runs it refuses after one call, naming the count" "price: unreadable too-many-runs 501 limit=500 calls=1" "$out"
+check_eq "#4769 and reads no job" "0" "$(grep -c '/jobs' "$FX/gh-calls")"
+
+world
+out="$(MERGE_AHEAD_PRICE_MAX_RUNS=2 price)"
+check_eq "#4769 MERGE_AHEAD_PRICE_MAX_RUNS sets the limit" "price: unreadable too-many-runs 3 limit=2 calls=1" "$out"
+out="$(MERGE_AHEAD_PRICE_MAX_RUNS=3 price)"
+check "#4769 a window at the limit is priced" "price: 16.00 " "$out"
+
+world; put "$(runs_ep 1)" '{"total_count":1001,"workflow_runs":[{"id":101}]}'
+out="$(MERGE_AHEAD_PRICE_MAX_RUNS=5000 price)"
+check_eq "#4769 the limit is never above 1000, the most runs GitHub lists for a created filter" "price: unreadable too-many-runs 1001 limit=1000 calls=1" "$out"
+
+# =================================================================================================
+# 4. The billing source: one call per month, the repository's Actions minutes on the window's days.
+# =================================================================================================
+BS=2026-11-29T00:00:00Z; BU=2026-12-02T00:00:00Z
+usage(){ # usage <date> <repo> <quantity> [<unit>]
+  jq -nc --arg d "$1" --arg r "$2" --argjson q "$3" --arg u "${4:-Minutes}" '{date: $d, product: "actions", sku: "Actions Linux", quantity: $q, unitType: $u, repositoryName: $r}'
+}
+billing_world(){
+  reset
+  put "repos/$R" '{"default_branch":"main"}'
+  put "search/issues" '{"total_count":5,"items":[]}'
+  put "organizations/acme/settings/billing/usage?year=2026&month=11" "$(jq -sc '{usageItems: .}' <(usage 2026-11-28T00:10:00Z widget 1000) <(usage 2026-11-29T00:52:54Z widget 30) <(usage 2026-11-30T01:00:00Z widget 12) <(usage 2026-11-30T01:00:00Z gadget 400) <(usage 2026-11-30T00:00:00Z widget 9 GigabyteHours))"
+  put "organizations/acme/settings/billing/usage?year=2026&month=12" "$(jq -sc '{usageItems: .}' <(usage 2026-12-01T03:00:00Z widget 8) <(usage 2026-12-02T03:00:00Z widget 500))"
+}
+billing_world
+out="$(bash "$MA" price --repo "$R" --since "$BS" --until "$BU" --source billing)"; rc=$?
+check_eq "#4769 billing: 30 + 12 + 8 minutes on the window's three days over 5 merged, one call a month" \
+  "price: 10.00 billed=50 selfhosted_minutes=unmeasured runs=unmeasured jobs=unmeasured merged=5 calls=4 source=billing window=$BS..$BU" "$out"
+check_eq "#4769 billing answers with exit 0" "0" "$rc"
+billing_world
+out="$(bash "$MA" price --repo "$R" --since 2026-11-29T00:00:00Z --until 2026-12-01T00:00:00Z --source billing)"
+check "#4769 billing: a window ending at a month's start reads no call for that month" "billed=42 " "$out"
+check_eq "#4769 and so makes one billing call" "1" "$(grep -c 'billing/usage' "$FX/gh-calls" | tail -1)"
+out="$(bash "$MA" price --repo "$R" --since 2026-11-29T06:00:00Z --until "$BU" --source billing)"
+check_eq "#4769 billing: a window not of whole UTC days is unreadable, since usage is dated by day" "price: unreadable window-not-whole-days calls=0" "$out"
+billing_world; breaks "organizations/acme/settings/billing/usage?year=2026&month=11"
+put "users/acme/settings/billing/usage?year=2026&month=11" "$(jq -sc '{usageItems: .}' <(usage 2026-11-29T00:52:54Z widget 3))"
+put "users/acme/settings/billing/usage?year=2026&month=12" '{"usageItems":[]}'
+out="$(bash "$MA" price --repo "$R" --since "$BS" --until "$BU" --source billing)"
+check "#4769 billing: a personal account's report is read under users/" "price: 0.60 billed=3 " "$out"
+billing_world; breaks "organizations/acme/settings/billing/usage?year=2026&month=12"
+out="$(bash "$MA" price --repo "$R" --since "$BS" --until "$BU" --source billing)"
+check_eq "#4769 billing: a month that cannot be read is unreadable, never a partial sum" "price: unreadable api-error billing usage 2026-12 calls=4" "$out"
+billing_world; put "organizations/acme/settings/billing/usage?year=2026&month=12" '{"message":"Must have admin rights"}'
+out="$(bash "$MA" price --repo "$R" --since "$BS" --until "$BU" --source billing)"
+check_eq "#4769 billing: an answer with no usage items is unreadable, never zero" "price: unreadable api-error billing usage 2026-12 calls=4" "$out"
+
+# =================================================================================================
+# 5. The eligibility predicate: pure, one clause at a time.
+# =================================================================================================
+reset
+BASE='{"repo":"acme/widget","default_branch":"main","approval_required":false,
+  "reuse_inputs":[".github/workflows/*","tools/ci-reuse-*.sh"],
+  "queue":{"applied":true,"queued":0},
+  "prs":[{"number":1,"head_repo":"acme/widget","author_is_bot":false,"base":"main","draft":false,"files":["a.sh"],"closes_design_issue":false},
+         {"number":2,"head_repo":"acme/widget","author_is_bot":false,"base":"main","draft":false,"stacked":false,"files":["b.sh"],"closes_design_issue":false,"bypass_applies":true}]}'
+elig(){ jq -c "$1" <<<"$BASE" | bash "$MA" eligible; }
+out="$(elig .)"; rc=$?
+check_eq "#4769 eligible: two ordinary pull requests are eligible" "eligible: yes" "$out"
+check_eq "#4769 eligible answers with exit 0" "0" "$rc"
+check_eq "#4769 a fork's head (first) is not eligible" "eligible: no fork:1 all=fork:1" "$(elig '.prs[0].head_repo = "someone/widget"')"
+check_eq "#4769 a bot's pull request (second) is not eligible" "eligible: no bot:2 all=bot:2" "$(elig '.prs[1].author_is_bot = true')"
+check_eq "#4769 a pull request into another branch is not eligible" "eligible: no base:2 all=base:2" "$(elig '.prs[1].base = "release"')"
+check_eq "#4769 a draft is not eligible" "eligible: no draft:1 all=draft:1" "$(elig '.prs[0].draft = true')"
+check_eq "#4769 a stacked second pull request is not eligible" "eligible: no stacked:2 all=stacked:2" "$(elig '.prs[1].stacked = true')"
+check_eq "#4769 one touching a workflow file the reuse decision reads is not eligible" "eligible: no reuse-input:1 all=reuse-input:1" "$(elig '.prs[0].files += [".github/workflows/tests.yml"]')"
+check_eq "#4769 a * pattern matches across folders the way the caller wrote it" "eligible: no reuse-input:2 all=reuse-input:2" "$(elig '.prs[1].files = ["tools/ci-reuse-green-tree.sh"]')"
+check_eq "#4769 one closing a Match the settled design issue is not eligible" "eligible: no design-issue:both all=design-issue:both" "$(elig '.prs[0].closes_design_issue = true | .prs[1].closes_design_issue = true')"
+check_eq "#4769 a second pull request an update would leave needing approval is not eligible" "eligible: no approval:2 all=approval:2" "$(elig '.approval_required = true | .prs[1].bypass_applies = false')"
+check_eq "#4769 an approval rule the helper's bypass covers keeps it eligible" "eligible: yes" "$(elig '.approval_required = true')"
+check_eq "#4769 queued jobs in the owner's repositories make it ineligible" "eligible: no queue:both all=queue:both" "$(elig '.queue.queued = 2')"
+check_eq "#4769 a queue clause not applied is said, with why" "eligible: yes queue-not-applied=personal-account-queue-unreadable" "$(elig '.queue = {"applied": false, "why": "personal account queue unreadable"}')"
+check_eq "#4769 every failing clause is listed, the first named" "eligible: no fork:2 all=fork:2,draft:1,design-issue:1" "$(elig '.prs[1].head_repo = "x/y" | .prs[0].draft = true | .prs[0].closes_design_issue = true')"
+check_eq "#4769 a missing fact is a no naming it, never a pass" "eligible: no missing:draft all=missing:draft" "$(elig 'del(.prs[1].draft)')"
+check_eq "#4769 a missing queue reading is a no" "eligible: no missing:queue all=missing:queue" "$(elig 'del(.queue)')"
+check_eq "#4769 a queue not applied with no reason is a no" "eligible: no missing:why all=missing:why" "$(elig '.queue = {"applied": false}')"
+check_eq "#4769 one pull request is a no" "eligible: no missing:prs all=missing:prs" "$(elig '.prs = [.prs[0]]')"
+check_eq "#4769 a null draft is a no naming it, never read as not a draft" "eligible: no invalid:draft all=invalid:draft" "$(elig '.prs[0].draft = null')"
+check_eq "#4769 a null file list is a no, never read as no file touched" "eligible: no invalid:files all=invalid:files" "$(elig '.prs[1].files = null')"
+check_eq "#4769 a file list holding a non string is a no" "eligible: no invalid:files all=invalid:files" "$(elig '.prs[1].files = ["a.sh", 3]')"
+check_eq "#4769 a bot flag given as a string is a no, never read as false" "eligible: no invalid:author_is_bot all=invalid:author_is_bot" "$(elig '.prs[1].author_is_bot = "false"')"
+check_eq "#4769 an empty head repository is a no" "eligible: no invalid:head_repo all=invalid:head_repo" "$(elig '.prs[0].head_repo = ""')"
+check_eq "#4769 a queue whose applied is null is a no" "eligible: no invalid:queue.applied all=invalid:queue.applied" "$(elig '.queue = {"applied": null, "queued": 0}')"
+check_eq "#4769 a queued count that is not a number is a no" "eligible: no invalid:queued all=invalid:queued" "$(elig '.queue.queued = null')"
+check_eq "#4769 a null approval rule is a no" "eligible: no invalid:approval_required all=invalid:approval_required" "$(elig '.approval_required = null')"
+out="$(printf 'not json' | bash "$MA" eligible)"; rc=$?
+check_eq "#4769 input that is not JSON is a no, exit 0" "eligible: no missing:facts all=missing:facts|0" "$out|$rc"
+check_eq "#4769 eligible makes no call to GitHub" "0" "$(calls)"
+
+# =================================================================================================
+# 6. A crash is a non zero exit, never an answer line a caller would read as one.
+# =================================================================================================
+out="$(bash "$MA" frobnicate 2>/dev/null)"; rc=$?
+check_eq "#4769 an unknown subcommand exits non zero with nothing on stdout" "2|" "$rc|$out"
+out="$(bash "$MA" price --repo "$R" --since yesterday --until "$U" 2>/dev/null)"; rc=$?
+check_eq "#4769 arguments it cannot read exit non zero with nothing on stdout" "2|" "$rc|$out"
+
+echo
+echo "passed: $pass, failed: $fail"
+printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]
