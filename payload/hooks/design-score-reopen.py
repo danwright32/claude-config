@@ -33,8 +33,8 @@ A CLOSE THAT STOOD ON A CARRIED SCORE (claude-config#4474) gets a reading the ju
 judge carries a score where no file on its list of what the preview reads differs, so a file the
 list left off is invisible to it, here as at the close. So for each carry the judge allowed, this
 reads its own answer from the two commits' file listings: every file that differs between them, is
-NOT on the list, and sits in the very folder a listed file is in, whatever its ending (Dan chose
-same folders only, 2026-12-09). Any such file is named in one comment on the Match issue, marked so it is written once, and in
+NOT on the list, and sits in the very folder a listed file is in, whatever its ending, since a file
+beside a listed one is the likeliest one the lister missed. Any such file is named in one comment on the Match issue, marked so it is written once, and in
 what Dan is told. The issue is left closed: a changed file the preview does not read is no fault,
 and only a person can say whether it reads one.
 
@@ -121,7 +121,8 @@ def carried_mark(carry):
 def off_the_list(reads, was, now):
     """The files that differ between two of the gate's listings, are not in `reads`, and sit where
     the listed files do: in the very folder one of them is in, whatever its ending, and never in a
-    folder above or below it (Dan chose same folders only, 2026-12-09). The gate asks whether a
+    folder above or below it, since a file beside a listed one is the likeliest one the lister
+    missed. The gate asks whether a
     LISTED file differs; this asks the question it cannot, what else did."""
     listed = set(reads)
     folders = {posixpath.dirname(p) for p in listed}

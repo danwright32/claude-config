@@ -12576,7 +12576,7 @@ and from which commit, which `merge-when-ready.sh` writes to its log. The daily 
 the same judge, so a close made on a carried score stands, and that judge cannot see a file the
 list left off. So for each such close the check takes a reading of its own: every file that differs
 between the two commits, is not on the list, and sits in the very folder a listed file is in
-(never a folder above or below it, whatever its ending; Dan chose same folders only, 2026-12-09)
+(never a folder above or below it, whatever its ending, since a file beside a listed one is the likeliest one the lister missed)
 is named in one comment on the Match issue (marked, so it is written once)
 and in what the check tells Dan. The issue stays closed, since a changed file the preview does not
 read is no fault. `design_score.py post` leaves the list out

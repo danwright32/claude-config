@@ -841,7 +841,7 @@ change the build with the old score still carried, so when in doubt leave `--rea
 score again. The daily reopen check takes its own reading of every close that stood on a carried
 score: it names, in one comment on the Match issue and in what it tells Dan, each file that differs
 between the two commits, is not on the list, and sits in the very folder a listed file is in, never
-one above or below it, whatever its ending (Dan chose same folders only, 2026-12-09). It leaves the issue closed, since only a person can say whether the preview
+one above or below it, whatever its ending, since a file beside a listed one is the likeliest one the lister missed. It leaves the issue closed, since only a person can say whether the preview
 reads one; if it does, score that code again.
 
 The Match issue is the one whose body carries the mark itself, outside code; an issue quoting the

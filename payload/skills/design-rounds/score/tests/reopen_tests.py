@@ -151,7 +151,7 @@ check("one closed on a squash that changed a file its preview reads is reopened,
 # 1c. A carried close is only as right as the list it was carried on, and the judge that carried it
 # cannot see a file the list left off. So this check takes its own reading of a close that stood on a
 # carried score: every file that differs between the two commits, is not on the list, and sits in the
-# same folder as a listed file (Dan chose same folders only, 2026-12-09). It names them on the issue,
+# same folder as a listed file, the likeliest place for one the lister missed. It names them on the issue,
 # once, and leaves the issue closed, since a changed file the preview does not read is no fault.
 
 

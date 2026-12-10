@@ -53,7 +53,8 @@
 //     link on the way to a file is recorded beside the file, so pointing it elsewhere is seen;
 //   - it is checked against what was seen: every file the built page asked its own server for that
 //     maps to a tracked file (a file under the app's public folder, a source file a dev server
-//     serves by its path) must be on it, or the capture stops, naming the file, with nothing written.
+//     serves by its path) must be on it, or the capture stops, naming the file, before it writes capture.json
+//     (the frames it already drew stay in the output folder).
 //     A bundle the server builds maps to no file, so this catches a list that is short, never
 //     proves one whole.
 // Recorded with it, without being asked for: the adapter's own inputs (the settled design, the checks
