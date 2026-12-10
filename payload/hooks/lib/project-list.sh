@@ -11,8 +11,9 @@
 #   ## Projects
 #   On <hostname> (any name a person calls it):
 #   - `<path>`: anything
-#   - A sentence holding the import @projects.local.txt, which says this machine's entries are kept
-#     in that Mac's own file rather than here.
+#   - A sentence naming projects.local.txt, which says this machine's entries are kept in that
+#     Mac's own file rather than here. One such sentence in the section holds the import,
+#     @projects.local.txt, which loads each Mac's own file from beside the CLAUDE.md.
 #
 # A machine's entries move to that file when they must not appear in the public CLAUDE.md, as the
 # work MacBook's did (#2112). The import sits INSIDE a sentence on purpose: Claude Code loads an

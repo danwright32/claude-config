@@ -201,14 +201,9 @@ Global hooks and skills in `~/.claude` fire in every project:
 
 Active projects, each carrying its own CLAUDE.md at its root, or an AGENTS.md where that is what
 the repository already uses, so a session started there reads that project's own context instead of
-whatever instructions happen to sit above it. Grouped by which Mac holds the checkout, because this
-file is shared between both and a path that is right on one is wrong on the other.
-`hooks/check-project-list.sh` reads this section and fails on both halves of that: when a path
-listed under the machine it is running on is not there, and when a listed project carries neither
-file. It checks only the block for the machine it runs on, so each Mac confirms its own half.
-
-Paths use a tilde, never a real home directory: the sync rewrites this file for every Mac and
-`check-home-paths.sh` refuses an absolute one.
+whatever instructions happen to sit above it. Each Mac's list is kept in that Mac's own file, so no
+session reads the other Mac's projects. `hooks/check-project-list.sh` reads the list of the Mac it
+runs on and fails when a listed path is not there, and when a listed project carries neither file.
 
 Name the Macs as Dan does (his words, 2026-10-07): Dans-MacBook-Pro is the work MacBook and
 Daniels-MacBook-Pro-2 the personal MacBook. In replies, steps cards and pickers say "the work
