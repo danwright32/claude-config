@@ -1086,12 +1086,24 @@ async function jobFor($: EngineInterface, offer: string, main: string, placedKey
   return undefined
 }
 
+// A claim kept for a checkout on no branch, which the guard kept before it refused one. No result
+// is placed for it: it names no branch and no issue, and which repository its folder is of is not
+// in its subject.
+const TREE = 'tree:'
+
 // How Dan reads a subject of any repository, as placedIn words one of the repository it is asked about.
 const shownAnywhere = (subject: string): string => {
   const issue = /^issue:(.+)#(\d+)$/.exec(subject)
   if (issue !== null) return `issue ${issue[2] ?? ''} in ${base(issue[1] ?? '')}`
-  const cut = subject.startsWith('tree:') ? -1 : subject.lastIndexOf('@')
+  if (subject.startsWith(TREE)) return `the checkout ${clip(base(subject.slice(TREE.length)))}`
+  const cut = subject.lastIndexOf('@')
   return cut > 0 ? `${subject.slice(cut + 1)} in ${base(subject.slice(0, cut))}` : clip(subject)
+}
+
+// Why a claim found under an offer is no job of the repository `main` a result can be recorded for, in the words that follow its name, or nothing where it is one.
+const unplacedSaid = (subject: string, main: string, offer: string): string => {
+  if (subject.startsWith(TREE)) return `, which was on no branch when it was claimed, so no result can be recorded under that claim: claim offer ${offer} again from the job's branch, then send the result again`
+  return placedIn(subject, main) === undefined ? ', which is not in the repository of the path given' : ''
 }
 
 type Found = { said: string; facts: Record<string, unknown> }
@@ -1127,7 +1139,7 @@ async function foundFor($: EngineInterface, offer: string, main: string): Promis
     ? `a claim under it is recorded for ${[...claims]
         .map(([subject, over]) => {
           const by = over === undefined ? '' : `, written over by ${over.offer !== undefined ? `a claim under offer ${over.offer}` : `a pass of the kind ${over.kind}`}`
-          return `${shownAnywhere(subject)}${by}${placedIn(subject, main) === undefined ? ', which is not in the repository of the path given' : ''}`
+          return `${shownAnywhere(subject)}${by}${unplacedSaid(subject, main, offer)}`
         })
         .join(', and for ')}`
     : 'no claim under it is recorded'

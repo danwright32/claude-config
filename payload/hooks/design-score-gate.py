@@ -39,11 +39,36 @@ duplicate, which is then not judged, so the milestone closes.
 
 THE SCORE is the newest score comment on the Match issue (`design_score.py post` writes them) whose
 commit has the same tree as the commit being closed on: the default branch's head, or the pull
-request's head. A squash merge of an up to date branch makes a new commit with the same tree, so a
+request's head. Newest is the one measured last, by the score's own "capturedAt", since two runs can
+post out of order; the time posted breaks a tie, then the comment's id, and a score with no time
+measured that can be read, or one more than CLOCK_ALLOWANCE after the comment's time posted (a
+clock running ahead), is placed by the time it was posted and never carried. A squash merge of an up to date branch makes a new commit with the same tree, so a
 score posted on the pull request still counts once it has merged. That score must hold together
 (design_score.verify_score), read matched, be for the design the issue names, be drawn from a
 checkout with nothing uncommitted, and carry the hash of the design file GitHub holds at that
 commit, so a design edited after the score is not scored by the old one.
+
+CARRIED (claude-config#4474). Bringing a branch up to date makes a new tree though nothing the design
+is drawn from changed. So where no score was measured on that tree, the NEWEST score posted, and only
+that one, is carried to it when it recorded the files its preview reads (the score's "reads", which
+the capture makes on the commit it draws) and every one of them is the same file, byte for byte, in
+the tree it was measured on and in the tree being closed on, as GitHub lists the two. A score with no
+such list, a list that cannot be used, no readable time measured, a file that differs or is gone, or
+a listing GitHub cut short carries nothing, and the close is refused as it was, saying which. An older score is never carried past a
+newer one, whatever the newer one says, and the newest is not carried where another score was posted
+after it, since the two clocks then disagree on which was measured last. The two commits are compared by content, never by descent: a
+squash merge of the updated branch descends from neither, and it is what the issue is closed on. A
+carried score is then held to everything a score measured there is, the design file's hash included,
+and an allowed close says that the score was carried, and from which commit, in the hook's
+additionalContext.
+
+A CLOSE ALREADY MADE (claude-config#4474) is judged on the scores posted by the time it was made, and
+on no other. design-score-reopen.py gives GitHub's time for the close, and every score comment
+posted after that time is left out: one for later code, one measured on the very tree closed on,
+whichever way it reads, and one that cannot be read. So a score posted since can neither undo a
+close that was right when it was made nor save one that was not, and a refusal says how many were
+left out and that closing the issue again reads them. A close judged as it is made, here, is given
+no such time and reads every score.
 
 Every reading that fails refuses, saying what could not be read: unmeasured is never 100%, and a
 close that waits loses nothing (fail closed). There is no override. A deliberate difference is
@@ -52,7 +77,7 @@ words, which the score then skips.
 
 Run by design-score-gate.sh with the hook payload on stdin, and with `--merge <pr> <repo> <dir>`
 (each possibly empty) when lib/merge-target.sh found a merge in the command. Prints the deny decision,
-or nothing to allow. Exit 0 either way; anything else is the judge failing, which the wrapper refuses on.
+or to allow, nothing, or what an allowed close on a carried score says. Exit 0 either way; anything else is the judge failing, which the wrapper refuses on.
 """
 import hashlib
 import importlib.util
@@ -62,6 +87,7 @@ import re
 import subprocess
 import io
 import sys
+from datetime import datetime, timedelta
 
 sys.dont_write_bytecode = True
 HOOKS = os.path.dirname(os.path.abspath(__file__))
@@ -275,10 +301,68 @@ def targets(command, cwd):
     return found
 
 
+MEASURED = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\Z")
+# How far a score's time measured may fall after GitHub's time for the comment posting it. A score
+# is always measured before it is posted, so this absorbs only the two clocks disagreeing, which a
+# Mac keeping network time holds to well under a second. Past it the Mac's clock was wrong. It bounds
+# a time measured to no later than its own time posted plus two minutes, and nothing more: a score
+# posted well after it was measured, from a clock running ahead, can still be stamped later than a
+# score measured after it. judge_issue refuses to carry where the times posted say otherwise.
+CLOCK_ALLOWANCE = timedelta(minutes=2)
+
+
+def _utc(text):
+    if not isinstance(text, str) or not MEASURED.match(text):
+        return None
+    try:
+        return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return None
+
+
+def measured_at(score, posted):
+    """(the time `score` says it was measured, None) where that can be trusted, else (None, why not).
+    Only the one form the capture adapters write is read, whole seconds in UTC, which sorts as text,
+    and only when it is no later than `posted`, GitHub's time for the comment, plus CLOCK_ALLOWANCE."""
+    at = score.get("capturedAt")
+    when = _utc(at)
+    if when is None:
+        return None, ("it records no time it was measured that can be read, so whether it is the last one "
+                      "measured cannot be told")
+    was_posted = _utc(posted)
+    if was_posted is None:
+        return None, ("GitHub gave no time it was posted that can be read, so the time it records it was "
+                      "measured cannot be checked, and whether it is the last one measured cannot be told")
+    if when > was_posted + CLOCK_ALLOWANCE:
+        return None, ("the time it records it was measured, %s, is later than GitHub's time for posting it, %s, "
+                      "by more than the %d minutes two clocks can disagree, so the clock that stamped it was "
+                      "wrong and whether it is the last one measured cannot be told"
+                      % (at, posted, CLOCK_ALLOWANCE.seconds // 60))
+    return at, None
+
+
+def posted_since(posted, closed_at):
+    """True where GitHub's time for a comment, `posted`, is after its time for the close, `closed_at`.
+    Both are GitHub's clock. A comment with no time posted that can be read is not shown to be after
+    the close, so it stays among those the close is judged on, as it would be at a close."""
+    closed = _utc(closed_at)
+    if closed is None:
+        raise sg.GitHubError("GitHub gave no time of the close that can be read (%r), so which scores were "
+                             "posted by then cannot be told" % (closed_at,))
+    was_posted = _utc(posted)
+    return was_posted is not None and was_posted > closed
+
+
 class Gate:
     def __init__(self, github):
         self.gh = github
         self.trees = {}
+        self.listings = {}
+        # What each allowed close on a carried score says, for whoever runs the judge to pass on.
+        self.said = []
+        # Each carry allowed, with the two commits and the list it stood on, for a check that must
+        # not ask the question carry() asks (design-score-reopen.py).
+        self.carries = []
 
     def _repo(self, repo, how):
         if not repo or not SLUG.match(repo):
@@ -296,6 +380,53 @@ class Gate:
                 raise sg.GitHubError("repos/%s/commits/%s answered with no commit tree" % (repo, ref))
         return self.trees[key]
 
+    def listing(self, repo, tree):
+        """Every entry GitHub lists under `tree`, as {path: (mode, type, sha)}, or None when it cut
+        the listing short: a file missing from a listing that is not whole is not a file that is gone."""
+        key = (repo, tree)
+        if key not in self.listings:
+            data = self.gh.api("repos/%s/git/trees/%s?recursive=1" % (repo, tree), repo)
+            if not isinstance(data, dict) or not isinstance(data.get("tree"), list):
+                raise sg.GitHubError("repos/%s/git/trees/%s answered with no listing of its files" % (repo, tree))
+            whole = data.get("truncated") is False
+            self.listings[key] = {e.get("path"): (e.get("mode"), e.get("type"), e.get("sha"))
+                                  for e in data["tree"] if isinstance(e, dict)} if whole else None
+        return self.listings[key]
+
+    def carry(self, repo, score, tree, posted):
+        """(how many files were compared, None) when `score`, posted at `posted`, may be carried to
+        `tree`, else (0, why it may not). Carried only where its time measured can be trusted and
+        every file its preview reads is the same entry in the tree it was measured on and in `tree`."""
+        commit = score.get("commit")
+        if not isinstance(commit, str) or not commit:
+            return 0, "it names no commit"
+        try:
+            _, scored = self.tree(repo, commit)
+        except sg.GitHubError:
+            return 0, "GitHub could not read the commit it was measured on"
+        reads = score.get("reads")
+        if reads is None:
+            return 0, ("it records no list of the files its preview reads (a capture makes one from the command "
+                       "it is given with --reads-from)")
+        problem = design_score.reads_problem(reads)
+        if problem:
+            return 0, "its list of the files its preview reads cannot be used (%s)" % problem
+        at, untrusted = measured_at(score, posted)
+        if at is None:
+            return 0, untrusted
+        was, now = self.listing(repo, scored), self.listing(repo, tree)
+        if was is None or now is None:
+            return 0, ("GitHub's listing of the files in %s was cut short, so whether the files its preview reads "
+                       "differ there could not be told"
+                       % ("the commit it was measured on" if was is None else "the code being closed on"))
+        paths = sorted(set(reads))
+        differ = [p for p in paths if was.get(p) is None or was.get(p) != now.get(p)]
+        if differ:
+            named = ", ".join(differ[:3]) + (" and %d more" % (len(differ) - 3) if len(differ) > 3 else "")
+            return 0, "%d of the %d files its preview reads differ%s there (%s)" % (
+                len(differ), len(paths), "s" if len(differ) == 1 else "", named)
+        return len(paths), None
+
     def default_head(self, repo):
         data = self.gh.api("repos/%s" % repo, repo)
         branch = data.get("default_branch") if isinstance(data, dict) else None
@@ -303,8 +434,25 @@ class Gate:
             raise sg.GitHubError("repos/%s answered with no default branch" % repo)
         return branch
 
-    def judge_issue(self, repo, number, ref, why):
-        """Refuses when issue `number` is a Match issue whose build does not match at `ref`."""
+    def judge_issue(self, repo, number, ref, why, closed_at=None):
+        """Refuses when issue `number` is a Match issue whose build does not match at `ref`. With
+        `closed_at`, GitHub's time for a close already made (design-score-reopen.py gives it), the
+        close is judged on the scores posted by then: every score comment posted after that time is
+        left out, whatever code it was measured on, and a refusal says how many were."""
+        since = []
+        try:
+            self._judge(repo, number, ref, why, closed_at, since)
+        except Refuse as r:
+            if not since:
+                raise
+            one = len(since) == 1
+            raise Refuse("%s %d design match score%s posted after it was closed %s not read: a close already made "
+                         "is judged on the scores posted by then. Closing it again reads %s."
+                         % (r, len(since), "" if one else "s", "was" if one else "were", "it" if one else "them"))
+
+    def _judge(self, repo, number, ref, why, closed_at, since):
+        """judge_issue's judging. Each score comment left out as posted after `closed_at` is added
+        to `since`, by its address."""
         issue = self.gh.api("repos/%s/issues/%d" % (repo, number), repo)
         if issue.get("pull_request"):
             return
@@ -320,13 +468,30 @@ class Gate:
         comments = self.gh.api("repos/%s/issues/%d/comments?per_page=100" % (repo, number), repo, paginate=True)
         scores = []
         for c in comments:
+            posted = c.get("created_at") if isinstance(c.get("created_at"), str) else ""
+            # A comment on a closed issue brings it back to the daily check, so a score posted since
+            # would be read as if the close had stood on it. One that cannot be read is left out
+            # with the rest: it is no more a part of that close than one that can.
+            left_out = closed_at is not None and posted_since(posted, closed_at)
             try:
                 s = sg.read_score_comment(c.get("body") or "")
             except sg.GitHubError as err:
+                if left_out:
+                    since.append(c.get("html_url", ""))
+                    continue
                 raise Refuse("%s: %s (%s)" % (label, err, c.get("html_url", "")))
-            if s is not None:
-                scores.append((c.get("created_at") or "", c.get("html_url", ""), s))
+            if s is not None and left_out:
+                since.append(c.get("html_url", ""))
+            elif s is not None:
+                serial = c.get("id") if type(c.get("id")) is int else 0
+                # Newest is measured last. Two runs can post out of order, so the time posted only
+                # breaks a tie, and the comment's id, which GitHub counts upward, breaks the next. A
+                # score with no time measured that can be trusted is placed by the time posted.
+                scores.append(((measured_at(s, posted)[0] or posted, posted, serial), c.get("html_url", ""), s))
         scores.sort(key=lambda x: x[0], reverse=True)
+        if not scores and since:
+            raise Refuse("%s had no design match score posted on it when it was closed, so the build was "
+                         "unmeasured then, and unmeasured is never 100%%. %s" % (label, HOW))
         if not scores:
             raise Refuse("%s has no design match score posted on it, so the build is unmeasured, and "
                          "unmeasured is never 100%%. %s" % (label, HOW))
@@ -342,10 +507,43 @@ class Gate:
             if t == tree:
                 chosen = (url, s)
                 break
+        carried = ""
         if chosen is None:
-            newest = scores[0][2].get("commit") or "no commit"
-            raise Refuse("%s: no score posted on it was measured on the code being closed on (%s %s); the newest "
-                         "is for %s. Score that code and post it. %s" % (label, why, sha[:7], newest[:7], HOW))
+            # Only the newest: an older score carried past it would let a build its newer score
+            # found wanting close on the older one.
+            (_, newest_posted, _), newest_url, newest = scores[0]
+            # A clock running behind stamps a later score as earlier. Where GitHub's time posted puts
+            # another score after the newest by time measured, the two clocks disagree on which was
+            # measured last, and carrying either could pass over a later failure.
+            posted_after = [u for (k, u, _) in scores[1:] if k[1] > newest_posted]
+            if posted_after:
+                compared, why_not = 0, (
+                    "another score, %s, was posted after it though it records an earlier time measured, so the "
+                    "times measured and the times GitHub gives for posting disagree on which was measured last"
+                    % posted_after[0])
+            else:
+                compared, why_not = self.carry(repo, newest, tree, newest_posted)
+            if why_not:
+                raise Refuse("%s: no score posted on it was measured on the code being closed on (%s %s); the newest "
+                             "is for %s, and it was not carried to this code: %s. Score that code and post it. %s"
+                             % (label, why, sha[:7], (newest.get("commit") or "no commit")[:7], why_not, HOW))
+            chosen = (newest_url, newest)
+            carried = ("measured at %s and carried to %s (%s), where none of the %d file%s its preview reads differs"
+                       % (newest["commit"][:7], sha[:7], why, compared, "" if compared == 1 else "s"))
+        try:
+            self.hold(repo, label, design, chosen, sha, why)
+        except Refuse as r:
+            # A refusal of a carried score says so, since the commit it names is not the one scored.
+            raise Refuse("%s The score read was %s." % (r, carried)) if carried else r
+        if carried:
+            self.said.append("%s: its design match score was %s. The score: %s" % (label, carried, chosen[0]))
+            self.carries.append({"repo": repo, "issue": number, "label": label, "scored": newest["commit"],
+                                 "scoredTree": self.tree(repo, newest["commit"])[1], "closed": sha,
+                                 "closedTree": tree, "reads": sorted(set(newest["reads"])), "score": chosen[0]})
+
+    def hold(self, repo, label, design, chosen, sha, why):
+        """Refuses unless the chosen score holds together, is for `design`, was drawn clean, reads
+        matched, and was measured against the design file as GitHub holds it at `sha`."""
         url, s = chosen
         verdict, problems = design_score.verify_score(s)
         if problems:
@@ -364,10 +562,11 @@ class Gate:
             raise Refuse("%s: the score at %s was measured against a different %s than the one at %s, so it does "
                          "not score this design. Score again. %s" % (label, url, design, sha[:7], HOW))
 
-    def judge_milestone(self, repo, number, why, ref=None):
+    def judge_milestone(self, repo, number, why, ref=None, closed_at=None):
         """Refuses when milestone `number` is a design milestone whose Match issues do not match at
         `ref`: the head of the default branch unless a commit is named (design-score-reopen.py names
-        the one the milestone was closed on)."""
+        the one the milestone was closed on, and with `closed_at` when that was, as judge_issue
+        reads it)."""
         ms = self.gh.api("repos/%s/milestones/%d" % (repo, number), repo)
         ms_design = sg.read_mark(ms.get("description") or "", sg.MILESTONE_MARK)
         matches = [i for i in sg.milestone_issues(self.gh, repo, number) if sg.is_match_issue(i)[0]]
@@ -383,7 +582,7 @@ class Gate:
             # then not held to 100%.
             if sg.closed_as_abandoned(i):
                 continue
-            self.judge_issue(repo, i["number"], ref, why)
+            self.judge_issue(repo, i["number"], ref, why, closed_at=closed_at)
 
     def judge_merge(self, pr, repo, directory):
         # A command this gate WRITES, not one it reads, spelled so the word position scan does not
@@ -465,6 +664,11 @@ def main(argv, stdin_text, github=None):
     except sg.GitHubError as err:
         deny("GitHub could not be read to check the design match score (%s), and an unread score is never "
              "100%%. Nothing was closed; try again." % err)
+    else:
+        if gate.said:
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                                     "additionalContext": "Design score gate, allowing this. "
+                                                                          + " ".join(gate.said)}}))
     return 0
 
 

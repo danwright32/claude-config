@@ -365,7 +365,10 @@ these, a claim with `issue` in place of `offer`, as "When an agent builds" says.
   he answered in this session, and `path`, the absolute path of a file or folder the job is about
   to change. The guard shows him a line naming the offer and the version he chose. On a branch
   that names an issue the claim lasts until the guard sees that branch's pull request merge. On any
-  other branch, and in a checkout on no branch, it lasts for this session. The path is one that
+  other branch it lasts for this session. A checkout in the middle of a rebase counts as on the
+  branch being rebased. A claim from a checkout on no branch is refused, since no merge could end
+  it and no result could be recorded for it: check out the job's branch there, or name a path in
+  the worktree the job is built in, and send it again. The path is one that
   is on disk already: for a job in a worktree, the worktree's folder once it is made. A claim
   written over a live claim under another offer says so in its answer, naming the offer it
   replaced. Put every bigger version he picks on record, by this call, a cover or a dispatch:
@@ -423,7 +426,8 @@ on (#4185) it only records here too: a change an agent makes with no pass is wri
   that names no issue. So once the worktree is made, and before its first change, it calls
   `mcp__bigger-is-better__claim` with `issue`, the number its brief names, and `path`, the
   worktree's folder, and leaves `offer` out. Under a dispatch the guard gives that branch the pass
-  the dispatch allows and shows Dan a line. The builder builds that version and no other.
+  the dispatch allows and shows Dan a line. The builder builds that version and no other. Where
+  the worktree is on no branch, the pass is kept for the issue instead, and the answer says so.
 - **A path that is not on disk claims nothing.** The guard keeps a pass for the checkout and
   branch its path is in, so the claim, the exemption, the pairing, the urgent patch and the
   release each refuse a path that is not there yet and keep nothing: a worktree's folder before
