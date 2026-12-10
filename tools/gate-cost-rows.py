@@ -158,8 +158,6 @@ ROW_LINES = {
 # nine read 0.874 to 0.934, past 0.930 early on 2026-12-07, and in the rise 0.915 to 0.948.
 # The line is 0.958, refit from the nine main runs that 0.930 turned red on 2026-12-10: their middle
 # 0.931 plus 3.29 times the scatter a middle of nine has (1.25 of one run's sd, 0.020, over three).
-# The row's cost was rising when it was refit (#4870), so a new red here is that rise, not noise.
-
 COLUMNS = ("run", "case", "limit", "least", "readings in units", "readings in seconds", "yardstick used",
            "yardstick per reading", "yardstick samples", "yardstick least", "yardstick median",
            "yardstick greatest", "step clock", "cache never filled")
