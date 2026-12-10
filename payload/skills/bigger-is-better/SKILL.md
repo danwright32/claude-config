@@ -617,9 +617,11 @@ record beside that promise before it merges, and the guard holds the merge until
    names another repository than its folder's, is judged in the repository it is of, as the
    same merge sent from that repository's checkout is. Nor does the route: a merge sent through
    GitHub's API (gh api, to a pull request's merge address) is judged as gh pr merge with that
-   pull request's number is, and one that names no pull request by number (a GraphQL document,
-   a merge of one branch into another) is held where it may be a job's, with the step of
-   sending it as gh pr merge with the number. A gh command whose word for what it does is
+   pull request's number is, and one sent as a GraphQL document, which names no pull request by
+   number, is held where it may be a job's, with the step of sending it as gh pr merge with the
+   number. A merge of one branch into another through the API is held only where the branch it
+   merges in has an open pull request whose own merge would be held, and the refusal names
+   that pull request: merge it instead. A gh command whose word for what it does is
    filled in by the shell (a variable where pr or merge would stand) is held wherever the merge
    of the pull request it names would be, and the refusal says the guard cannot tell whether it
    is a merge: where it merges nothing, send it again with that word written out. A merge

@@ -11713,20 +11713,36 @@ runs. Where it runs and what it names each say which repository that is:
   which alone can say the record is not for it. gh is given the repository by name, so it runs
   in the session's own folder, or in the home folder once that is gone, and never in the
   folder the merge was sent from, which may not be on disk: a hold whose reading could never
-  succeed would have no way out (5).
+  succeed would have no way out (5). The repository a command names is the one its `--repo`
+  or `-R` gives wherever gh takes that flag (before the subcommand, between it and the action,
+  or after), the one its API address names, or, where the command names none, the one
+  `GH_REPO` names, set on the command or earlier in the line (read by mod-kit's `ghRepo`).
+  For a command that cannot be read, a repository `GH_REPO` or a merge address among its words
+  names is judged in beside its folder's. Every checkout of the named repository the guard
+  keeps something for is judged in, since a job is kept by its checkout's path, and a hold for
+  a pick nothing names stands only where every one of them gave it.
 - **A merge sent through GitHub's API.** `mergeOf` reads a `gh api` call with mod-kit's
   `apiMerges`. A REST merge of a pull request (`repos/<owner>/<name>/pulls/<n>/merge`) is the
   merge of that pull request in that repository, and is placed and judged as
-  `gh pr merge <n> --repo <owner>/<name>` is. A merge of one branch into another
-  (`repos/.../merges`) names no pull request, and is held where an open one could be a job's,
-  with the step of sending it as the merge of a pull request. A GraphQL document names its
+  `gh pr merge <n> --repo <owner>/<name>` is. A query string after the address is no part of
+  it. A merge of one branch into another (`repos/.../merges`) merges no pull request, so it is
+  held only where the branch it merges in (its `head` field) is the head of a pull request
+  whose own merge would be held: the guard reads the pull request open from that branch
+  (`gh pr view <branch>`), judges it as a named one is, and each hold then names that pull
+  request and says that merging it is the way through. A branch with no pull request open
+  from it, which is the common case (`main` into `dev`), runs, and no fault is said. A head
+  that is not in the command's words (filled in by the shell, sent from a file or as a body)
+  is held where an open pull request could be a job's, with the step of writing the branch
+  out. A GraphQL document names its
   pull request by an id, which gives no number and no repository, so it may be in any
   repository whatever folder it is sent from (`api-document`): it is checked as a merge from
   an unfollowed folder that names no pull request, with the step of sending it as
-  `gh pr merge <number>`. A document the guard cannot read (sent from a file or as a body) is
+  `gh pr merge <number>`. A document the guard cannot read (sent from a file or as a body, or
+  one the shell fills in whole, `-f query="$Q"`) is
   held as a command that may merge, with the step of writing the document out. A call through
   a program the shell fills in names a merge where its words could send one (`namesApiMerge`)
-  and is held as any unreadable command that names a merge is.
+  and is held as any unreadable command that names a merge is, in its folder's repository and
+  in each other repository a merge address among its words names (`apiMergeRepos`).
 - **A word the shell fills in where `pr` or `merge` would stand** (`gh pr $ACT 34`,
   `gh $SUB merge 34`). `mergeOf` reads it as the merge of the pull request it names, with the
   word in `filled`, so it is held only where that merge would be, in that merge's words, and
@@ -11735,7 +11751,9 @@ runs. Where it runs and what it names each say which repository that is:
 
 The outer filter (`mergeIn`) passed a command to the judging only where its text says merge.
 `gh pr $ACT 34` does not, so the filter also passes text that reads as gh with a word filled
-in where `pr` or `merge` would stand (`GH_FILLED`). It passes no script and no alias: a command
+in where `pr` or `merge` would stand (`GH_FILLED`), with the repository flag allowed after
+`pr`. Both are looked for in the line as the shell joins it, so a backslash at a line's end
+hides neither. It passes no script and no alias: a command
 that never says what it does is still not judged before it runs.
 
 The new routes write `merge-placed` with `why` `no-checkout`, `another-repository` or
@@ -11766,7 +11784,29 @@ Decided here, each for a reason:
   checkout of it can say otherwise.
 - **The shared reading takes whatever stands where the pull request's number does**, so scope
   modes' overnight judge now refuses `pulls/$N/merge` too, which it passed before (the
-  orchestrating session, 2026-12-10). That is a tightening outside this guard.
+  orchestrating session, 2026-12-10). That is a tightening outside this guard. The same file
+  now reads a merge address with a query string after it as a merge, so the overnight judge
+  refuses that too.
+- **A GraphQL document the shell fills in whole (`-f query="$Q"`) cannot be read by the guard,
+  and is read as written by scope modes** (the orchestrating session, 2026-12-10, after the
+  review of this branch). `apiMerges` reads such a document as written, where it defines no
+  mutation, unless its caller asks otherwise (`filledMayMerge`). The guard asks, and holds
+  the call where an open pull request could be a job's. Scope modes' overnight judge does
+  not ask: read only queries are sent with the document in a variable or a heredoc, and a
+  night that refused every one of them would lose its reads. So the overnight judge answers
+  for such a call as it did before this change.
+- **A merge of one branch into another is held only for the branch it merges in** (the
+  orchestrating session, 2026-12-10, after the review of this branch). The first build held
+  any such merge while any bigger job's pull request was open, with the step of sending it as
+  `gh pr merge`, which cannot merge one branch into another, so the command
+  `payload/hooks/sync-main-to-dev.sh` tells a person to run by hand stayed held with no way
+  through. A head the command's words do not give is still held where an open pull request
+  could be a job's, since it may be that job's branch, and its step is to write the branch
+  out.
+- **`gh pr -R o/r merge 34` is a merge of 34 in o/r.** mod-kit's gh reader took the flag's value
+  for the action there, so no mod read the command as a merge. The repository flag alone is
+  passed over between the subcommand and the action. Any other flag in that place still makes
+  the call unreadable.
 
 Not covered, each known:
 
@@ -11778,6 +11818,21 @@ Not covered, each known:
   naming another repository than its folder's.
 - A record that does not read and names no branch, with no checkout of the named repository
   on this Mac, holds that merge until it is sent from a checkout.
+- A merge of one branch into another whose head is a commit rather than a branch's name: gh
+  finds no pull request by it, so it runs.
+- A GraphQL document with a word the shell fills in inside it (`mutation { $FIELD(...) }`) is
+  read as written, since a `$` there is most often a GraphQL variable.
+- A GraphQL document the guard cannot read is judged only where the command's text says merge
+  somewhere, since the outer filter passes nothing else: `gh api graphql -f query="$Q"` with
+  no such word runs unjudged, as `-F query=@q.graphql` does. Phase 2 (#4767).
+- Scope modes' overnight judge reads a GraphQL document the shell fills in whole as written,
+  so a merge sent as `-f query="$Q"` is not refused overnight as a merge. It was not before
+  this change either.
+- The watcher does not read `GH_REPO`, so after such a merge it asks about the pull request of
+  that number in the folder's repository.
+- With two checkouts of one repository, a command that names no pull request the guard can
+  read is held by each checkout in its own words, so a pull request that is a job's in one
+  may also be said to be under no pass by the other.
 
 ### The deleted file and pairing questions, asked from parts (#4402, stage 1), built 2026-12-06
 

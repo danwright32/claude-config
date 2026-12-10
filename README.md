@@ -17464,10 +17464,16 @@ session's own folder, or the home folder once that is gone, since the folder the
 from may not be on disk. A merge sent through GitHub's API
 (`gh api -X PUT repos/<owner>/<name>/pulls/<number>/merge`) is judged as `gh pr merge <number>`
 is, by mod-kit's one reading of such calls (`hooks/apimerge.ts`, which scope modes' overnight
-judge reads through too); one that names no pull request by number (a GraphQL document, a merge
-of one branch into another) is held where an open pull request may be a job's, with the step of
-sending it as `gh pr merge <number>`; and one behind a program the shell fills in
-(`$G api ...pulls/34/merge`) is held as a command that cannot be read and names a merge. A gh
+judge reads through too); one sent as a GraphQL document, which names no pull request by number,
+is held where an open pull request may be a job's, with the step of sending it as
+`gh pr merge <number>`; a merge of one branch into another (`repos/<owner>/<name>/merges`) is
+held only where the branch it merges in is the head of a pull request whose own merge would be
+held, as that merge is and naming that pull request, so merging `main` into `dev` runs; and one
+behind a program the shell fills in (`$G api ...pulls/34/merge`) is held as a command that
+cannot be read and names a merge, in its folder's repository and in the one its address names.
+The repository a merge is of is also read from `-R` or `--repo` between `pr` and `merge`, and
+from `GH_REPO` set on the command or earlier in the line, and every checkout of that repository
+the mod keeps something for is judged in. A gh
 command whose word for what it does is filled in by the shell (`gh pr $ACT 34`) is judged as the
 merge of the pull request it names, so it is held only where that merge would be, and the hold
 then says the mod cannot tell whether it is a merge and that the word written out gets a command
