@@ -9580,14 +9580,18 @@ way the readings can stop is counted alike:
 - A reader that fails on the lines of new runs: the same 23, naming what the reader said (one
   that fails on every run's lines, old ones too, is red on the 20th push).
 - A row that stops being printed while the others go on: it alone is unmeasured from the fourth
-  tree without it until it falls out of the 12 at the thirteenth, nine pushes, too few to reach the
-  count. After that nothing names it. This is a gap in what the count covers.
+  tree without it, and once it is in none of the 12 the rows each push judged, kept beside the
+  count, still name it: a row kept from an earlier push and judged nothing of now holds the answer
+  unmeasured, never green, until it is read again. So main is red 23 pushes after it stops. A row
+  taken out of the suites on purpose is let go by deleting the Actions caches named
+  `claude-config-cold-drift-main-*`, which the answer says.
 - A runner with no python3, or main's history not being readable: red on the 20th push.
 - A walk that exits non zero or runs past the time limit the workflow's step sets for it.
   `settle` is handed the walk's exit status and words it, so this too is red on the 20th push.
 - Fewer than nine pushes in the seven days the readings are kept: red on the 20th of them.
 
-The count is one file, carried from push to push in the Actions cache under
+The count, and the rows the last push judged, are one file, carried from push to push in the
+Actions cache under
 `claude-config-cold-drift-main-<run>-<attempt>`: the newest is fetched before the walk and the new
 one saved straight after `settle`. It is a cache and not a record uploaded beside the readings, so
 an upload that fails takes the readings and leaves the count. `settle` asks GitHub nothing and runs

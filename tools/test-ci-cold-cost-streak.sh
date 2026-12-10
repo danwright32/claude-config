@@ -641,6 +641,46 @@ case "$got" in
   *) check "#3863 a count that cannot be kept for the next push is said in the answer" "answered: $(tr '\n' '|' <<< "$got" | cut -c1-500)" ;;
 esac
 
+# A ROW THAT STOPS BEING PRINTED (#4370 review, Dan's pick of 2026-12-09). A row is read from the
+# newest trees alone, so once it has been missing from enough of them it is in none, and the walk
+# would answer green on the rows left. So the rows read on each push are kept beside the count, and
+# a row kept from an earlier push and in none of main's newest trees now is held unmeasured, never
+# green, push after push, until it is back or someone looks.
+WBOTH="$TMPROOT/walk-both.out"; WBOTH_RC="$(walk_kept middle "$WBOTH")"
+rec="$TMPROOT/kept-vanished.txt"; rm -f "$rec"
+both="$(settled "$WBOTH" "$WBOTH_RC" "$rec" | drift_of)"
+[[ "$both" == "cost-drift=green"* ]] && grep -q '^rows-seen=.*budget-test-pr-review' "$rec" && grep -q '^rows-seen=.*suite-cold' "$rec" \
+  && check "#4370 the rows a push read are kept beside the count" ok \
+  || check "#4370 the rows a push read are kept beside the count" "answered: $(tr '\n' '|' <<< "$both" | cut -c1-200) record: $(tr '\n' '|' < "$rec" 2> /dev/null)"
+gone1="$(settled "$WGREEN" "$WGREEN_RC" "$rec" | drift_of)"
+# shellcheck disable=SC2254
+case "$gone1" in
+  "cost-drift=unmeasured"$'\n'"cost-drift-why=1 of the drafts gate's cost rows was read on an earlier push to main and is in none of main's newest trees now: budget-test-pr-review."*"claude-config-cold-drift-main-"*"every one of the drafts gate's 1 cost rows was within its line"*" That is 1 push(es) to main in a row"*$'\n'"exit 0")
+    check "#4370 a row read on an earlier push and in none of main's trees now holds a green walk unmeasured, naming it and how to let it go" ok ;;
+  *) check "#4370 a row read on an earlier push and in none of main's trees now holds a green walk unmeasured, naming it and how to let it go" "answered: $(tr '\n' '|' <<< "$gone1" | cut -c1-700)" ;;
+esac
+gone_at="$(in_a_row "$WGREEN" "$WGREEN_RC" "$rec" $((UNANSWERED - 1)) | drift_of)"
+# shellcheck disable=SC2254
+case "$gone_at" in
+  "cost-drift=red"$'\n'"cost-drift-why=this check has given no green or red answer on $UNANSWERED pushes to main in a row"*"budget-test-pr-review"*$'\n'"exit 0")
+    check "#4370 and it is still held on every push after, so main turns red at the setting" ok ;;
+  *) check "#4370 and it is still held on every push after, so main turns red at the setting" "answered: $(tr '\n' '|' <<< "$gone_at" | cut -c1-500)" ;;
+esac
+printf 'garbage\n' > "$TMPROOT/walk-garbage.out"
+settled "$TMPROOT/walk-garbage.out" 124 "$rec" > /dev/null
+grep -q '^rows-seen=.*budget-test-pr-review' "$rec" \
+  && check "#4370 a walk that read no rows (stopped by its clock) keeps the rows kept before" ok \
+  || check "#4370 a walk that read no rows (stopped by its clock) keeps the rows kept before" "record: $(tr '\n' '|' < "$rec" 2> /dev/null)"
+back="$(settled "$WBOTH" "$WBOTH_RC" "$rec" | drift_of)"
+[[ "$back" == "cost-drift=green"* ]] && [ "$(sed -n 's/^unanswered-in-a-row=//p' "$rec")" = 0 ] \
+  && check "#4370 the row read again is green again, and the count starts over" ok \
+  || check "#4370 the row read again is green again, and the count starts over" "answered: $(tr '\n' '|' <<< "$back" | cut -c1-300)"
+rm -f "$rec"
+forgot="$(settled "$WGREEN" "$WGREEN_RC" "$rec" | drift_of)"
+[[ "$forgot" == "cost-drift=green"* ]] \
+  && check "#4370 with the kept record gone (its cache deleted, as the words say), the row is let go" ok \
+  || check "#4370 with the kept record gone (its cache deleted, as the words say), the row is let go" "answered: $(tr '\n' '|' <<< "$forgot" | cut -c1-300)"
+
 # EACH WAY THE READINGS CAN STOP turns main red at the setting and not one push before, and the red
 # says what that push found and what to read.
 # stops <check name> <walk file> <the walk's exit status> <the cause, as the answer words it> <what it says to read>

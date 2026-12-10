@@ -123,11 +123,14 @@ repo="${STREAK_REPO:-}"
 READ_LOG="Read this step's log in the deal job."
 
 streak=""; streak_why=""; drift=""; drift_why=""
+# The rows the walk judged, for settle to keep beside its count; empty where it judged none.
+rows_seen=""
 finish(){ # prints both answers, each already set, and ends
   echo "Cold cost case on main: $streak. $streak_why" >&2
   echo "Drafts gate cost rows over main's last runs: $drift. $drift_why" >&2
   printf 'cold-streak=%s\ncold-streak-why=%s\ncost-drift=%s\ncost-drift-why=%s\n' \
     "$streak" "$(printf '%s' "$streak_why" | tr '\n' ' ')" "$drift" "$(printf '%s' "$drift_why" | tr '\n' ' ')"
+  [ -z "$rows_seen" ] || printf 'cost-rows-seen=%s\n' "$rows_seen"
   exit 0
 }
 neither(){ # neither <why>: main's history could not be read, so neither question has an answer
@@ -143,6 +146,7 @@ neither(){ # neither <why>: main's history could not be read, so neither questio
 # by the clock that stops the walk.
 settle(){
   local walk="$1" rc="$2" record="${STREAK_RECORD:-}" gone="" kept="" before=0 now=0 n="" started=""
+  local seen_before="" seen_now="" carried="" vanished="" n_vanished=0
   val(){ sed -n "s/^$1=//p" "$walk" 2> /dev/null | sed -n 1p; }
   streak="$(val cold-streak)"; streak_why="$(val cold-streak-why)"
   drift="$(val cost-drift)"; drift_why="$(val cost-drift-why)"
@@ -160,6 +164,27 @@ settle(){
   if [ -n "$record" ] && [ -e "$record" ]; then
     [ ! -f "$record" ] || n="$(sed -n 's/^unanswered-in-a-row=//p' "$record" 2> /dev/null | sed -n 1p)"
     if [[ "$n" =~ ^[0-9]{1,6}$ ]]; then before=$((10#$n)); kept=yes; else kept=unreadable; fi
+    [ ! -f "$record" ] || seen_before="$(sed -n 's/^rows-seen=//p' "$record" 2> /dev/null | sed -n 1p)"
+  fi
+  # A ROW THAT STOPS BEING PRINTED. The walk reads a row from main's newest trees alone, so a row
+  # missing from enough of them is in none, and the walk answers on the rows left. The rows each
+  # push judged are kept beside the count, and a row kept from an earlier push that the walk judged
+  # nothing of now is held unmeasured, never green, on every push until it is back or the kept
+  # record is deleted. A walk that judged no row at all says nothing of which rows there are, so
+  # the rows kept before are kept as they were.
+  carried="$seen_before"
+  if [ -z "$gone" ] && grep -q '^cost-rows-seen=' "$walk" 2> /dev/null; then
+    seen_now="$(val cost-rows-seen)"
+    vanished="$(tr ',' '\n' <<< "$seen_before" | grep . | grep -vxF -f <(tr ',' '\n' <<< "$seen_now" | grep .) | sort -u | paste -s -d, -)"
+    carried="$(printf '%s\n%s\n' "$seen_now" "$vanished" | tr ',' '\n' | grep . | sort -u | paste -s -d, -)"
+  fi
+  if [ -n "$vanished" ]; then
+    n_vanished="$(tr ',' '\n' <<< "$vanished" | grep -c .)"
+    gone_rows="$n_vanished of the drafts gate's cost rows $([ "$n_vanished" -eq 1 ] && echo was || echo were) read on an earlier push to main and $([ "$n_vanished" -eq 1 ] && echo is || echo are) in none of main's newest trees now: ${vanished//,/, }. Whether $([ "$n_vanished" -eq 1 ] && echo it has || echo they have) run close to $([ "$n_vanished" -eq 1 ] && echo its || echo their) limit is not known, so this check gives no green answer until $([ "$n_vanished" -eq 1 ] && echo it is || echo they are) read again. If a row was taken out of the suites on purpose, delete the Actions caches named claude-config-cold-drift-main-* and it is let go (#4370)."
+    case "$drift" in
+      green) drift=unmeasured; drift_why="$gone_rows The rows read: $drift_why" ;;
+      *) drift_why="$drift_why $gone_rows" ;;
+    esac
   fi
   if [ "$drift" = unmeasured ]; then
     now=$((before + 1))
@@ -171,7 +196,7 @@ settle(){
   # The count is kept before the answer is worded, so an answer can say when it was not kept.
   if [ -z "$record" ]; then
     [ "$now" -eq 0 ] || started="$started This count could not be kept for the next push (the workflow named no record to keep it in), so the next push starts it again."
-  elif [ -d "$record" ] || ! { printf 'unanswered-in-a-row=%s\nanswer=%s\n' "$now" "$drift" > "$record.new" && mv -f "$record.new" "$record"; } 2> /dev/null; then
+  elif [ -d "$record" ] || ! { printf 'unanswered-in-a-row=%s\nanswer=%s\nrows-seen=%s\n' "$now" "$drift" "$carried" > "$record.new" && mv -f "$record.new" "$record"; } 2> /dev/null; then
     echo "The count of unanswered pushes ($now) could not be written to $record." >&2
     [ "$now" -eq 0 ] || started="$started This count could not be kept for the next push ($record could not be written), so the next push starts it again."
   fi
@@ -377,6 +402,7 @@ drift_read="$drift_read This step's log in the deal job names every commit it re
 verdicts=""; judged=0
 if [ -z "$reader_missing" ] && [ "$with_rows" -gt 0 ]; then
   verdicts="$(python3 -B "$ROWS" judge "$SHARES" 2> "$dl_root/judge.err")"; judged=$?
+  [ "$judged" -gt 1 ] || rows_seen="$(awk -F'\t' 'NF >= 2 { print $2 }' <<< "$verdicts" | sort -u | paste -s -d, -)"
   echo "Each row of the drafts gate's cost, by the rule in tools/gate-cost-rows.py:" >&2
   awk -F'\t' '{ print "  " $1 ": " $3 }' <<< "$verdicts" >&2
 fi
