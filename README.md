@@ -669,8 +669,9 @@ of them: `skills/next-issue/old-pull-requests.py`.
   pull request of Dan's older than 2 days is sorted into **merge** (it is not a draft, has no
   conflict with its base, and every check on it is green), **ask** (anything short of that: a
   draft, a conflict, a check that did not pass or has not finished, no check reported at all, a
-  review asked for or missing, a description that holds it for Dan's sign off, or something that
-  could not be read) or **ask about closing** (every issue it closes is closed). What a pull
+  review asked for or missing, a description that mentions Dan's sign off anywhere but on a line
+  of its own recording it, `Dan's sign off: given on 2026-12-09`, or something that could not be
+  read) or **ask about closing** (every issue it closes is closed). What a pull
   request changes is not judged: Dan's rule, 2026-12-08, is "if it's ready to merge and all checks
   are green, it can merge". The issues are those named by a closing keyword or by its
   branch, as the one shared reader of a branch reads them, each confirmed an issue, since GitHub answers a pull request's number as

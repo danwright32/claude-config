@@ -25,10 +25,11 @@ BUCKETS. Each old pull request is sorted into one of three, by the first rule th
          confirmed an issue at the issues endpoint, because GitHub answers a pull request's number
          as readily as an issue's; one that is a pull request or nothing is left out. With one
          issue still open, or none named, the pull request is sorted by the rules below.
-  ask    it is not ready to merge: it is a draft, its description says it waits on Dan's sign
-         off, an issue it names could not be read, a reviewer asked for changes or a required
-         review is missing, it conflicts with its base or GitHub has not said whether it does, a
-         check did not pass or has not finished, or no check has reported on it.
+  ask    it is not ready to merge: it is a draft, its description mentions Dan's sign off on
+         any line but one recording it as given ("Dan's sign off: given on 2026-12-09"), an
+         issue it names could not be read, a reviewer asked for changes or a required review is
+         missing, it conflicts with its base or GitHub has not said whether it does, a check did
+         not pass or has not finished, or no check has reported on it.
   merge  none of those: it has no conflict and every check on it is green.
 What a pull request changes is not judged here. Dan's rule: "if it's ready to merge and all checks
 are green, it can merge". The merge itself is merge-when-ready.sh's, whose gates judge it again.
@@ -102,7 +103,42 @@ GREEN_CONCLUSIONS = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 MERGE, ASK, CLOSING = "merge", "ask", "ask about closing"
 NO_ANSWER = "GitHub has not said whether it conflicts with its base"
 REPO = re.compile(r"[\w.-]+/[\w.-]+")
-SIGN_OFF_BODY = re.compile(r"sign[ -]?off|signs off|revers(e|es|ed|ing|al)\b", re.I)
+# Whether a description holds the pull request for Dan's sign off. A miss merges it, and no reading
+# of prose tells a sign off given from one still to come every time, so every mention of a sign off
+# (sign off, sign-off, signoff, signs off, signed off, signing off, broken across a line or not)
+# holds it. The one exception is a record line: a line that is exactly the record, "Dan's sign off:
+# given on 2026-12-09", where only a list marker, bold around the label, a missing "on" and a final
+# period may differ, and the date must be a real one. A record line clears its own mention, never
+# another.
+SIGN_OFF_MENTION = re.compile(r"\bsign(?:s|ed|ing)?(?:[ \t]*\r?\n[ \t]*|[ -])?offs?\b", re.I)
+_RECORD_LABEL = r"Dan[\u2019']s sign[ -]?off"
+SIGN_OFF_RECORD = re.compile(
+    r"(?:[-*] )?(?:\*\*" + _RECORD_LABEL + r"(?::\*\*|\*\*:)|" + _RECORD_LABEL + r":)"
+    r" given (?:on )?(\d{4}-\d{2}-\d{2})\.?[ \t]*\r?", re.I)
+
+
+def is_sign_off_record(line):
+    """Whether line is a record line whose date is a real date."""
+    m = SIGN_OFF_RECORD.fullmatch(line)
+    if not m:
+        return False
+    try:
+        datetime.strptime(m.group(1), "%Y-%m-%d")
+    except ValueError:
+        return False
+    return True
+
+
+def waits_on_sign_off(body):
+    for m in SIGN_OFF_MENTION.finditer(body):
+        start = body.rfind("\n", 0, m.start()) + 1
+        end = body.find("\n", m.end())
+        line = body[start:] if end < 0 else body[start:end]
+        if "\n" in m.group(0) or not is_sign_off_record(line):
+            return True
+    return False
+
+
 # The door to mod-kit's issuesOfBranch, the one reader of the issues a branch names, which sits in
 # the hooks folder beside the skills folder both in the checkout and once installed.
 HEAD_READER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "hooks", "lib", "branch-issues.mjs")
@@ -390,8 +426,8 @@ def bucket(pr, where=HERE, own=False):
         return ASK, "it is a draft", True
     if unread:
         return ASK, unread, False
-    if SIGN_OFF_BODY.search(pr.get("body") or ""):
-        return ASK, "its description says it waits on Dan's sign off", True
+    if waits_on_sign_off(pr.get("body") or ""):
+        return ASK, "its description mentions Dan's sign off and has no line recording it as given", True
     if pr.get("reviewDecision") == "CHANGES_REQUESTED":
         return ASK, "a reviewer asked for changes", True
     if pr.get("reviewDecision") == "REVIEW_REQUIRED":
