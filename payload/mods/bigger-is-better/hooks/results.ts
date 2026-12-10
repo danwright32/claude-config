@@ -2811,14 +2811,19 @@ async function mergeJudged($: EngineInterface, callId: unknown, command: string,
     let offersUnread: Unread = { count: 0, why: '' }
     const line = await $.modkit.pipeline({ command, cwd, home, assignments: true })
     const set = line.filter(setsValues).flatMap(c => c.words)
+    // The shell hands a command only what was set before it, so GH_REPO set later in the line is
+    // not that command's repository. What an unreadable command may run is still read from every
+    // setting of the line, the stricter reading.
+    const setBefore: string[] = []
     let sets: boolean | undefined
     for (const c of line) {
+      if (setsValues(c)) setBefore.push(...c.words)
       // It runs nothing, and mod-kit reads a value ending in the helper's file as a run of the helper.
       if (setsOnly(c)) continue
       const seen = await mergeOf($, c)
       if (seen === undefined) continue
       // The command's own setting comes after the line's, so it is the one that wins.
-      const stated = await envRepo($, [...set, ...(c.env ?? [])])
+      const stated = await envRepo($, [...setBefore, ...(c.env ?? [])])
       const gh: MergeCommand = seen.named === undefined && !seen.unreadable && stated !== undefined ? { ...seen, named: stated } : seen
       let addressed: string[] = []
       if (unnamed === undefined) {

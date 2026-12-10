@@ -4127,6 +4127,33 @@ test("#4788: a merge run with GH_REPO naming another repository than its folder'
   expect(letThrough(w)).toEqual([])
 })
 
+test("#4788: GH_REPO set after a merge in the line is not read as that merge's repository, so the merge is judged in its folder's repository, and one set before it still is", KIT, async ($, on) => {
+  const w = await withBilling($, on)
+  const words = ['gh', 'pr', 'merge', '34', '--squash']
+  const there = (await merge($, w, from(w, '/w/billing', words))).deny
+  expect(there).toContain(`holding this merge of pull request #34 (${BRANCH} in billing)`)
+  // Sent from billing, the job's own merge is held, whatever the line sets once it has run.
+  const after = '( cd /w/billing && gh pr merge 34 --squash; GH_REPO=sam/app )'
+  w.tctl.pipeline[after] = [{ words, folder: '/w/billing' }, { words: ['GH_REPO=sam/app'], folder: '/w/billing' }]
+  expect((await merge($, w, after)).deny).toBe(there)
+  const exportedAfter = '( cd /w/billing && gh pr merge 34 --squash; export GH_REPO=sam/app )'
+  w.tctl.pipeline[exportedAfter] = [{ words, folder: '/w/billing' }, { words: ['export', 'GH_REPO=sam/app'], folder: '/w/billing' }]
+  expect((await merge($, w, exportedAfter)).deny).toBe(there)
+  // The setting before the merge is the one it runs with, and the one after it changes nothing.
+  const both = 'export GH_REPO=sam/billing; gh pr merge 34 --squash; export GH_REPO=sam/app'
+  w.tctl.pipeline[both] = [{ words: ['export', 'GH_REPO=sam/billing'] }, { words }, { words: ['export', 'GH_REPO=sam/app'] }]
+  expect((await merge($, w, both)).deny).toBe(there)
+  // Sent from the app, its own pull request 34 is no job's, and billing named afterwards does not make it billing's.
+  const appThenBilling = 'gh pr merge 34 --squash; GH_REPO=sam/billing'
+  w.tctl.pipeline[appThenBilling] = [{ words }, { words: ['GH_REPO=sam/billing'] }]
+  expect(await merge($, w, appThenBilling)).toEqual(RAN)
+  // Of two merges in one line, each is judged with the settings that stand before it.
+  const two = 'gh pr merge 34 --squash; export GH_REPO=sam/billing; gh pr merge 34 --squash'
+  w.tctl.pipeline[two] = [{ words }, { words: ['export', 'GH_REPO=sam/billing'] }, { words }]
+  expect((await merge($, w, two)).deny).toBe(there)
+  expect(letThrough(w)).toEqual([])
+})
+
 test('#4788: a merge naming a repository the guard keeps two checkouts of is judged in each, and is held where either holds it', KIT, async ($, on) => {
   const w = treeWorld($, on)
   const SECOND = '/w/app2'
