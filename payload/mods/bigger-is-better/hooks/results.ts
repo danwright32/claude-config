@@ -1325,7 +1325,7 @@ async function takeResult($: EngineInterface, input: Record<string, unknown>, ca
       ...(kept.measured !== undefined ? { measured: kept.measured } : {}),
       ...(kept.parts !== undefined ? { parts: kept.parts } : {}),
       ...(kept.date !== undefined ? { date: kept.date } : {}),
-      ...(old !== undefined ? { replaced: old.label } : {}),
+      ...(old !== undefined ? { replaced: [{ what: 'result', label: old.label }] } : {}),
     },
     'write the decisions line for this result',
     `the result stands in the guard's store and is missing from ${DECISIONS}`,

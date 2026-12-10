@@ -309,7 +309,7 @@ test('a claim replaces an exemption, since his answer outranks a tool', KIT, asy
   expect(r.deny).toBeUndefined()
   expect(passesKept(w)).toHaveLength(1)
   expect(passesKept(w)[0]).toMatchObject({ kind: 'claimed', from: 'dan', offer: 'o1' })
-  expect(w.decisions().filter(l => l.kind === 'claimed')[0]).toMatchObject({ replaced: 'exempt' })
+  expect(w.decisions().filter(l => l.kind === 'claimed')[0]).toMatchObject({ replaced: [{ what: 'pass', kind: 'exempt' }] })
 })
 
 test('writes are versioned: a claim another session landed while an exemption was being written is not overwritten', KIT, async ($, on) => {
@@ -1031,4 +1031,61 @@ test('a record of claimed jobs the sweep cannot read is left where it is and cou
   await start($, w)
   expect(Object.keys(w.store).filter(k => k.startsWith('offer:') || k.startsWith('claimed:')).sort()).toEqual(['claimed:o1', 'offer:o1'])
   expect(sweepLine(w).at(-1)).toMatchObject({ offers: 0, jobs: 0, unread: 1 })
+})
+
+// ---- What a cover says it replaced (#4768) ----
+
+test('#4768: a cover written over a claim under another offer and over a pass that did not read says both in its answer, each by its issue, and one that replaced nothing says nothing of it', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  await answered($, w, 'o2')
+  const plain = await tool($, COVER, { offer: 'o1', issues: [12], path: APP })
+  expect(plain.deny).toBeUndefined()
+  expect(said(plain)).not.toContain('It replaces')
+  expect(said(plain)).not.toContain('did not read as one')
+  w.store[await passKey(`issue:${APP}#13`, true, 's1')] = { ...passesKept(w)[0], subject: `issue:${APP}#13`, kind: 'mislaid' }
+  const r = await tool($, COVER, { offer: 'o2', issues: [12, 13], path: APP })
+  expect(r.deny).toBeUndefined()
+  expect(said(r)).toContain(
+    " Each issue's pass lasts until the guard sees its pull request merge. It replaces the claim under offer o1 that issue #12 was built under. The guard kept 1 pass for issue #13 that did not read as one (its kind is none a pass has), and this cover replaces it: it is kept in ~/.claude-bigger-is-better/errors.jsonl.",
+  )
+  expect(w.decisions().filter(l => l.kind === 'covered').at(-1)).toMatchObject({
+    offer: 'o2',
+    replaced: [
+      { what: 'pass', kind: 'claimed', offer: 'o1', issue: 12 },
+      { what: 'unread', why: 'its kind is none a pass has', issue: 13 },
+    ],
+  })
+  expect(passesKept(w).map(p => [p.subject, p.offer])).toEqual([
+    [`issue:${APP}#12`, 'o2'],
+    [`issue:${APP}#13`, 'o2'],
+  ])
+})
+
+test('#4768: every decisions line that says a pass was replaced says it as a list of what was replaced, a claim, an exemption and a cover alike', KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, EXEMPT, SMALL)
+  await tool($, EXEMPT, { ...SMALL, reason: 'notes or docs only' })
+  await answered($, w, 'o1')
+  await tool($, CLAIM, { offer: 'o1', path: FILE })
+  const elsewhere = await passKey(`${APP}@12-faster-report`, false, 's9')
+  w.store[elsewhere] = { ...passesKept(w)[0], kind: 'mislaid' }
+  await answered($, w, 'o2')
+  await tool($, CLAIM, { offer: 'o2', path: FILE })
+  const replaced = w.decisions().map(l => [l.kind, l.replaced])
+  expect(replaced.filter(([kind]) => kind === 'exempt')).toEqual([
+    ['exempt', undefined],
+    ['exempt', [{ what: 'pass', kind: 'exempt' }]],
+  ])
+  expect(replaced.filter(([kind]) => kind === 'claimed')).toEqual([
+    ['claimed', [{ what: 'pass', kind: 'exempt' }]],
+    [
+      'claimed',
+      [
+        { what: 'pass', kind: 'claimed', offer: 'o1' },
+        { what: 'unread', why: 'its kind is none a pass has' },
+      ],
+    ],
+  ])
+  for (const l of w.decisions()) expect(Object.keys(l)).not.toContain('replacedOffer')
 })

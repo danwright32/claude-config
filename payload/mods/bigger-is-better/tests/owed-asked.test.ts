@@ -317,7 +317,7 @@ test('rule 2: once the nothing built answer is recorded as the pick, nothing tel
   const claimed = await tool($, CLAIM, { offer: 'o1', path: FILE })
   expect(claimed.deny).toBeUndefined()
   expect(said(claimed)).toContain('are now built under offer o1')
-  expect(w.decisions().filter(l => l.kind === 'claimed')).toMatchObject([{ offer: 'o1', picked: 'bigger', replaced: 'released' }])
+  expect(w.decisions().filter(l => l.kind === 'claimed')).toMatchObject([{ offer: 'o1', picked: 'bigger', replaced: [{ what: 'pass', kind: 'released' }] }])
   expect((await end($, w)).block).toBeUndefined()
 })
 

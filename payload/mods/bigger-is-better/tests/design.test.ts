@@ -262,3 +262,28 @@ test('a call another guard refuses beneath is refused in its words, and reads no
   expect(r.deny).toContain('this call carries a secret')
   expect(w.tctl.designRan).toEqual([])
 })
+
+// A commit, as a checkout on no branch holds one in its HEAD.
+const NO_BRANCH = '4f2a9c1d0e\n'
+const SIDE = `${APP}/.claude/worktrees/side`
+
+test('a settled design sent from a checkout on no branch binds nothing, and is refused as the design call it is: in its own words, with the call to send again, and logged as its own refusal', KIT, async ($, on) => {
+  const w = await app($, on)
+  w.trees[SIDE] = onBranch('x', [], { head: NO_BRANCH, gitdir: `${APP}/.git/worktrees/side` })
+  await answered($, w, 'o1')
+  const r = await tool($, { design: SETTLED, path: `${SIDE}/docs/design/late-orders.html` })
+  expect(r.deny).toBe(
+    `${SIDE} is on no branch, so no pull request could end a pass kept for it and no result could be recorded for the job. Nothing was bound. Check out the job's branch there, or name a path in the worktree the job is built in, then send the design call again.`,
+  )
+  expect(passesKept(w)).toEqual([])
+  expect(w.kept('claimed:')).toEqual([])
+  expect(w.logs).toEqual([])
+  expect(kinds(w, 'design-settled')).toEqual([])
+  expect(kinds(w, 'claimed')).toEqual([])
+  expect(refusals(w)).toMatchObject([{ why: 'detached', offer: 'o1' }])
+  expect(w.events().filter(l => l.kind === 'claim-refused')).toEqual([])
+  // The same call from the checkout that is on a branch binds the pick.
+  const bound = await tool($, { design: SETTLED, path: FILE })
+  expect(bound.deny).toBeUndefined()
+  expect(passesKept(w).map(p => p.subject)).toEqual([`${APP}@42-late-orders`])
+})

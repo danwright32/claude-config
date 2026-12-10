@@ -225,7 +225,7 @@ test('a result for a job an agent claimed under the bigger pick is recorded afte
   const r = await result($, ONE_TEN)
   expect(r.deny).toBeUndefined()
   expect(kept(w)).toMatchObject([{ offer: 'o1', subject: SUBJECT, shown: SHOWN, verdict: 'met' }])
-  expect(of(w.decisions(), 'claimed').at(-1)).toMatchObject({ offer: 'o2', agent: 'a2', replaced: 'claimed', replacedOffer: 'o1' })
+  expect(of(w.decisions(), 'claimed').at(-1)).toMatchObject({ offer: 'o2', agent: 'a2', replaced: [{ what: 'pass', kind: 'claimed', offer: 'o1' }] })
 })
 
 test('a result for a job an agent claimed under the bigger pick is recorded after the main session claimed the branch under another offer', KIT, async ($, on) => {
@@ -235,7 +235,7 @@ test('a result for a job an agent claimed under the bigger pick is recorded afte
   expect(w.kept('pass:').map(p => [p.subject, p.offer])).toEqual([[SUBJECT, 'o2']])
   expect((await result($, ONE_TEN)).deny).toBeUndefined()
   expect(kept(w)).toMatchObject([{ offer: 'o1', subject: SUBJECT, verdict: 'met' }])
-  expect(of(w.decisions(), 'claimed').at(-1)).toMatchObject({ offer: 'o2', replaced: 'claimed', replacedOffer: 'o1' })
+  expect(of(w.decisions(), 'claimed').at(-1)).toMatchObject({ offer: 'o2', replaced: [{ what: 'pass', kind: 'claimed', offer: 'o1' }] })
 })
 
 test('a second claim of a branch under the same offer keeps one job for the offer, and its result is recorded', KIT, async ($, on) => {
@@ -1539,7 +1539,7 @@ test('a result that is stored while the record beside the one it replaces cannot
   expect(w.logs).toContain(LEFT)
   expect(kept(w)).toMatchObject([{ verdict: 'met', measured: { number: 110 } }])
   expect(w.store['resultAsked:o1']).toEqual(beside)
-  expect(of(w.decisions(), 'result').map(l => [l.verdict, l.replaced])).toEqual([['met', 'measured']])
+  expect(of(w.decisions(), 'result').map(l => [l.verdict, l.replaced])).toEqual([['met', [{ what: 'result', label: 'measured' }]]])
   w.tctl.deleteFails = undefined
   expect((await result($, { ...ONE_TEN, measured: 'the export wrote 120 rows a second', number: 120 }, 't3')).result).not.toContain(FAILED)
   expect(w.kept('resultAsked:')).toEqual([])
@@ -3750,6 +3750,11 @@ const from = (w: TW, folder: string, words: string[]): string => {
   w.tctl.pipeline[command] = [{ words, folder }]
   return command
 }
+/** The same from a folder that is on disk and in no checkout. */
+const fromOut = (w: TW, words: string[]): string => {
+  w.tctl.outside = [OUT]
+  return from(w, OUT, words)
+}
 /** A call to GitHub's API from the table mod-kit's reader is held to, as the command a session sends. */
 const apiRow = (why: string) => {
   const row = API_MERGE_FIXTURES.find(f => f.why === why)
@@ -3777,14 +3782,14 @@ test('#4788: a merge sent from a folder in no checkout is judged where a job und
   w.tctl.prs['34'] = pr()
   const there = await merge($, w)
   expect(there.deny).toContain('No result is recorded for it.')
-  const out = from(w, OUT, ['gh', 'pr', 'merge', '34', '--squash'])
+  const out = fromOut(w, ['gh', 'pr', 'merge', '34', '--squash'])
   expect((await merge($, w, out)).deny).toBe(
     `${there.deny} The guard found no checkout around the folder this merge runs in, and the command names no repository the guard can read, so it read pull request 34 in app, where it keeps a job built under Dan's pick of the bigger version. Where the merge is for another repository, send it again from a folder in that repository's checkout, or naming the repository (--repo <owner>/<name>).`,
   )
   expect(placed(w).at(-1)).toEqual({ why: 'no-checkout', outcome: 'judged', pr: 34 })
   // Naming no pull request, it may be of any open one of a repository a job is kept for.
   w.tctl.lists['*'] = [OPEN_34]
-  expect((await merge($, w, from(w, OUT, ['gh', 'pr', 'merge', '--squash']))).deny).toBe(
+  expect((await merge($, w, fromOut(w, ['gh', 'pr', 'merge', '--squash']))).deny).toBe(
     `${GUARD_HOLDS} merge. The guard cannot read which pull request it is of: the folder it runs in is in no checkout, and the command names no repository the guard can read, and it names no pull request. ${OPEN_FOR_JOB} ${IN_CHECKOUT}`,
   )
   expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: null, offers: ['o1'], why: ['no-checkout'], pulls: [34] })
@@ -3803,7 +3808,7 @@ test('#4788: a merge sent from a folder in no checkout is judged where a job und
 test('#4788: a merge sent from a folder in no checkout runs where the guard keeps nothing, and is held while this session holds a bigger pick nothing names, and each step the hold names gets it judged', KIT, async ($, on) => {
   const w = await app($, on)
   w.tctl.prs['34'] = pr()
-  const out = from(w, OUT, ['gh', 'pr', 'merge', '34', '--squash'])
+  const out = fromOut(w, ['gh', 'pr', 'merge', '34', '--squash'])
   expect(await merge($, w, out)).toEqual(RAN)
   expect(lookups(w)).toEqual([])
   await answered($, w, 'o1', HUNDRED)
@@ -3819,7 +3824,7 @@ test('#4788: a merge sent from a folder in no checkout runs where the guard keep
   // The first step it names: from a folder in the checkout, the pull request is read and judged.
   expect((await merge($, w)).deny).toBe(HELD_UNCLAIMED)
   // The second: naming the repository, it is read there and judged for the pick.
-  const named = from(w, OUT, ['gh', 'pr', 'merge', '34', '--squash', '--repo', 'sam/app'])
+  const named = fromOut(w, ['gh', 'pr', 'merge', '34', '--squash', '--repo', 'sam/app'])
   expect((await merge($, w, named)).deny).toContain(`holding this merge of pull request #34 (${BRANCH} in sam/app): ${NO_PASS}`)
   expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toBeUndefined()
   expect((await merge($, w, named)).deny).toContain('No result is recorded for it.')
@@ -3858,7 +3863,7 @@ test("#4788: a merge naming another repository than its folder's is judged in th
   const named = 'gh pr merge 34 --squash --repo sam/billing'
   expect((await merge($, w, named)).deny).toBe(there)
   expect((await merge($, w, 'gh pr merge 34 --squash --repo Sam/Billing')).deny).toBe(there)
-  expect((await merge($, w, from(w, OUT, ['gh', 'pr', 'merge', '34', '--squash', '--repo', 'sam/billing']))).deny).toBe(there)
+  expect((await merge($, w, fromOut(w, ['gh', 'pr', 'merge', '34', '--squash', '--repo', 'sam/billing']))).deny).toBe(there)
   expect(placed(w).slice(-3)).toEqual([1, 2, 3].map(() => ({ why: 'another-repository', outcome: 'judged' })))
   // The app's own pull request 34 is no job's, named by its folder or by its repository from billing.
   expect(await merge($, w)).toEqual(RAN)
@@ -4194,7 +4199,7 @@ test('#4788: a merge naming a repository the guard keeps two checkouts of is jud
   w.tctl.prs['34'] = pr()
   const there = (await merge($, w, from(w, SECOND, ['gh', 'pr', 'merge', '34', '--squash']))).deny
   expect(there).toContain('No result is recorded for it.')
-  const named = from(w, OUT, ['gh', 'pr', 'merge', '34', '--squash', '--repo', 'sam/app'])
+  const named = fromOut(w, ['gh', 'pr', 'merge', '34', '--squash', '--repo', 'sam/app'])
   expect((await merge($, w, named)).deny).toBe(there)
   expect(placed(w).slice(-2)).toEqual([1, 2].map(() => ({ why: 'another-repository', outcome: 'judged' })))
   expect((await tool($, RESULT, { offer: 'o2', path: `${SECOND}/src/export.ts`, ...ONE_TEN })).deny).toBeUndefined()

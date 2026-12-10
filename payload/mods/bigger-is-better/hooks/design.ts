@@ -174,7 +174,7 @@ async function takeDesign($: EngineInterface, input: Record<string, unknown>, ag
       { offer: id, chose: record.chose, picked: stored.picked.picked },
     )
 
-  const claimed = await claimFor($, id, input.path as string)
+  const claimed = await claimFor($, id, input.path as string, { tool: 'design', nothing: NOTHING, again: 'send the design call again' })
   if (!('result' in claimed)) return claimed
   await logged(
     $,

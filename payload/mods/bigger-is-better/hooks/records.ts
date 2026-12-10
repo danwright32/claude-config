@@ -449,11 +449,36 @@ export async function failed($: EngineInterface, doing: string, so: string, err:
 }
 
 /**
+ * One thing a line says its write took the place of:
+ *
+ *   pass      a live pass written over: its kind, the offer where it was a claim, and the issue
+ *             where the write is one of a cover's
+ *   unread    a pass the guard kept that did not read as one, written over or removed for a claim
+ *             under Dan's pick: why it did not read, and the issue as above
+ *   pick      a bigger pick whose job is offered again, by its offer
+ *   dispatch  a dispatch written over, by the route it recorded
+ *   result    a result written over, by the label it was recorded with
+ */
+export type Replaced =
+  | { what: 'pass'; kind: string; offer?: string; issue?: number }
+  | { what: 'unread'; why: string; issue?: number }
+  | { what: 'pick'; offer: string }
+  | { what: 'dispatch'; route: string }
+  | { what: 'result'; label: string }
+
+/**
+ * What a line holds beside its kind. A line that says something was replaced says it as a list
+ * under `replaced`, and nothing else is taken under that name, so a reader of the files meets one
+ * shape whichever tool wrote the line.
+ */
+export type LineRest = Record<string, unknown> & { replaced?: readonly Replaced[] }
+
+/**
  * One line appended to `file`, and whether it was written. A line whose write fails is a failure
  * of its own, said through `failed` with `doing` and `so`: whatever the line was about stands.
  * Never throws.
  */
-export async function logged($: EngineInterface, file: string, kind: string, rest: Record<string, unknown>, doing: string, so: string): Promise<boolean> {
+export async function logged($: EngineInterface, file: string, kind: string, rest: LineRest, doing: string, so: string): Promise<boolean> {
   try {
     await append($, file, await lineFor($, kind, rest))
     return true
@@ -463,7 +488,7 @@ export async function logged($: EngineInterface, file: string, kind: string, res
   }
 }
 /** One line appended to the events file: what the mod did that is no decision. Never throws. */
-export async function event($: EngineInterface, kind: string, rest: Record<string, unknown>): Promise<void> {
+export async function event($: EngineInterface, kind: string, rest: LineRest): Promise<void> {
   await logged($, EVENTS, kind, rest, `write its ${kind} line`, `the line is missing from ${EVENTS} and nothing else changed`)
 }
 

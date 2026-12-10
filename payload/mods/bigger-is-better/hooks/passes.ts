@@ -35,7 +35,7 @@ import { toolArgs } from './mod-kit/toolargs.ts'
 import { OFFER_ID, isFields, type Fields, type StoredPick } from './offer-format-4.ts'
 import { KINDS_OF_WORK, OFFER_PREFIX, OFFER_TOOL, WHAT_IT_IS_FOR, offersKept, storedOffer, type Stored } from './offer.ts'
 import { pairingStands } from './pairings-file.ts'
-import { DECISIONS, TooOld, errorKept, errorsShown, event, headlessOf, logged } from './records.ts'
+import { DECISIONS, TooOld, errorKept, errorsShown, event, headlessOf, logged, type Replaced } from './records.ts'
 import { ran, step } from './step.ts'
 import { TRIES, deleteAt, readAt, setAt } from './versions.ts'
 
@@ -1147,25 +1147,75 @@ export async function placedThere(
 
 export const SUBAGENT = 'Stop, and hand what you have back to the main session in your report.'
 
-/** What a claim's decisions line says of the live pass it was written over: its kind, and its offer where it was a claim. */
-export const replacedSaid = (replaced: Pass | undefined): { replaced?: PassKind; replacedOffer?: string } =>
-  replaced === undefined ? {} : { replaced: replaced.kind, ...(replaced.offer !== undefined ? { replacedOffer: replaced.offer } : {}) }
+// ---- What a write replaced, as its decisions line and its answer say it ----
+
+/** What keeping a pass took the place of: the live pass it was written over, and why each pass set aside for it did not read. */
+type Took = { replaced?: Pass; aside?: readonly string[] }
 
 /**
- * The sentence a claim's answer ends with where the live pass it was written over was a claim
- * under another offer, and nothing for any other pass: a claim sent again under its own offer, or
- * one over an exemption, is the ordinary case. `shown` is the subject as Dan reads it.
+ * What keeping a pass replaced, as a decisions line lists it: the live pass written over first,
+ * then each pass that did not read. `issue` is the issue of a cover's write.
  */
-export const replacedTold = (replaced: Pass | undefined, offer: string, shown: string): string =>
-  replaced !== undefined && replaced.kind === 'claimed' && replaced.offer !== undefined && replaced.offer !== offer ? ` It replaces the claim under offer ${replaced.offer} that ${shown} was built under.` : ''
+export const replacedBy = (took: Took, issue?: number): Replaced[] => {
+  const at = issue !== undefined ? { issue } : {}
+  const list: Replaced[] = []
+  if (took.replaced !== undefined) list.push({ what: 'pass', kind: took.replaced.kind, ...(took.replaced.offer !== undefined ? { offer: took.replaced.offer } : {}), ...at })
+  for (const why of took.aside ?? []) list.push({ what: 'unread', why, ...at })
+  return list
+}
+
+/** The `replaced` field of a decisions line: the list where it holds anything, and no field where it holds nothing. */
+export const replacedSaid = (list: readonly Replaced[]): { replaced?: readonly Replaced[] } => (list.length ? { replaced: list } : {})
+
+/**
+ * The sentences an answer ends with for what its write replaced, one for each kind of thing a
+ * write of the guard's replaces. Each starts with a space, and is empty where it has nothing to
+ * say, so an answer joins them as they are.
+ */
+export const replacedTold = {
+  /**
+   * A live claim under another offer that a claim was written over, and nothing for any other
+   * pass: a claim sent again under its own offer, or one over an exemption, is the ordinary case.
+   * `shown` is the subject as Dan reads it.
+   */
+  claim: (replaced: Pass | undefined, offer: string, shown: string): string =>
+    replaced !== undefined && replaced.kind === 'claimed' && replaced.offer !== undefined && replaced.offer !== offer ? ` It replaces the claim under offer ${replaced.offer} that ${shown} was built under.` : '',
+  /**
+   * The passes the guard kept that did not read as one, which a claim under Dan's pick was written
+   * over or had removed. `whys` is why each did not read, `kept` where each is kept, `by` the write
+   * that replaced them and `of` what they were kept for. A caller with none to say leaves it out.
+   */
+  unread: (whys: readonly string[], kept: string, by = 'claim', of = 'it'): string =>
+    ` The guard kept ${passesSaid(whys.length)} for ${of} that did not read as one (${whys.join('; ')}), and this ${by} replaces ${whys.length === 1 ? 'it: it is' : 'them: each is'} kept in ${kept}.`,
+  /**
+   * A bigger pick of Dan's whose job an offer is offered in place of. `pick` is that pick as Dan
+   * reads it, with its offer and when he gave it.
+   */
+  pick: (pick: string): string =>
+    ` It is offered in place of ${pick}, which has no claim and no dispatch under it: once Dan answers this offer, that pick no longer counts as one nothing was built under, and he was shown a line saying so.`,
+}
+
+/** What a claim's answer ends with for what its pass replaced: the claim under another offer first, then the passes that did not read. */
+export async function claimReplaced($: EngineInterface, took: Took, offer: string, shown: string): Promise<string> {
+  const whys = took.aside ?? []
+  return `${replacedTold.claim(took.replaced, offer, shown)}${whys.length ? replacedTold.unread(whys, await errorsShown($)) : ''}`
+}
+
+/**
+ * The call a claim is made by, as the refusal of a checkout on no branch names it: the tool its
+ * refusal is logged under, what the call left undone and the call to send again. The claim tool's
+ * own, unless another tool of the guard makes the claim for the session.
+ */
+export type ClaimedBy = { tool: string; nothing: string; again: string }
+const BY_CLAIM: ClaimedBy = { tool: 'claim', nothing: 'Nothing was claimed.', again: 'send the claim again' }
 
 /**
  * What refuses the main session's claim for a checkout on no branch, with the way out. A pass ends
  * at the merge of its branch's pull request and a result is recorded for a branch or an issue, and
  * a checkout on no branch has neither.
  */
-export const onNoBranch = (root: string): string =>
-  `${clip(root)} is on no branch, so no pull request could end a pass kept for it and no result could be recorded for the job. Nothing was claimed. Check out the job's branch there, or name a path in the worktree the job is built in, then send the claim again.`
+export const onNoBranch = (root: string, by: ClaimedBy = BY_CLAIM): string =>
+  `${clip(root)} is on no branch, so no pull request could end a pass kept for it and no result could be recorded for the job. ${by.nothing} Check out the job's branch there, or name a path in the worktree the job is built in, then ${by.again}.`
 
 /**
  * What refuses a cover named from a checkout on no branch, with the way out. The repository of such
@@ -1174,7 +1224,7 @@ export const onNoBranch = (root: string): string =>
 export const coverOnNoBranch = (root: string): string =>
   `${clip(root)} is on no branch, and a cover is taken only from a checkout that is on a branch. Nothing was covered. Name a path in a checkout of the repository that is on a branch, such as a worktree a phase is built in, then send the cover again.`
 
-async function takeClaim($: EngineInterface, input: Record<string, unknown>, agent: string | null): Promise<Answer> {
+async function takeClaim($: EngineInterface, input: Record<string, unknown>, agent: string | null, by: ClaimedBy = BY_CLAIM): Promise<Answer> {
   if (agent !== null) return refused($, 'claim', 'subagent', `Only the main session claims an offer for a job. ${SUBAGENT}`, { agent })
   const problem = claimProblem(input)
   if (problem !== undefined) return refused($, 'claim', 'input', problem)
@@ -1185,7 +1235,9 @@ async function takeClaim($: EngineInterface, input: Record<string, unknown>, age
   if (!('subject' in at)) return at
   const { stored } = offer
   const { subject } = at
-  if (subject.branch === null) return refused($, 'claim', 'detached', onNoBranch(subject.root), { offer: id })
+  // The one refusal here whose way out is to send the same call again from another checkout, so it
+  // names the call that was sent and is logged as that tool's.
+  if (subject.branch === null) return refused($, by.tool, 'detached', onNoBranch(subject.root, by), { offer: id })
   const now = await $.clock.now()
   const session = await $.session.id()
   const pass: Pass = {
@@ -1214,17 +1266,14 @@ async function takeClaim($: EngineInterface, input: Record<string, unknown>, age
     $,
     DECISIONS,
     'claimed',
-    { offer: id, subject: subject.key, picked: pass.picked, kindOfWork: pass.kindOfWork, whatItIsFor: pass.whatItIsFor, lasting: subject.lasting, ...replacedSaid(kept.replaced) },
+    { offer: id, subject: subject.key, picked: pass.picked, kindOfWork: pass.kindOfWork, whatItIsFor: pass.whatItIsFor, lasting: subject.lasting, ...replacedSaid(replacedBy(kept)) },
     `write the decisions line for the claim of offer ${id}`,
     `the claim stands in the guard's store and is missing from ${DECISIONS}`,
   )
-  const instead = replacedTold(kept.replaced, id, subject.shown)
   const lasts = subject.lasting ? "It lasts until the guard sees this branch's pull request merge." : 'It lasts for this session only, since this checkout is on its default branch or on a branch that names no issue.'
-  const aside = kept.aside ?? []
-  const over = aside.length
-    ? ` The guard kept ${passesSaid(aside.length)} for it that did not read as one (${aside.join('; ')}), and this claim replaces ${aside.length === 1 ? 'it: it is' : 'them: each is'} kept in ${await errorsShown($)}.`
-    : ''
-  return { result: `Changes to ${subject.shown} are now built under offer ${id}, ${versionOf(stored).name.replace('you asked', 'Dan asked')}, and Dan was shown a line saying so. ${lasts}${instead}${over}` }
+  return {
+    result: `Changes to ${subject.shown} are now built under offer ${id}, ${versionOf(stored).name.replace('you asked', 'Dan asked')}, and Dan was shown a line saying so. ${lasts}${await claimReplaced($, kept, id, subject.shown)}`,
+  }
 }
 
 async function takeCover($: EngineInterface, input: Record<string, unknown>, agent: string | null): Promise<Answer> {
@@ -1245,8 +1294,8 @@ async function takeCover($: EngineInterface, input: Record<string, unknown>, age
   const headless = await headlessOf($)
   const written: Written[] = []
   const left: Required<Left> = { restored: [], unrestored: [], untaken: [], unread: [] }
-  // The live pass each issue had that this cover was written over, for the decisions line.
-  const replaced: { issue: number; kind: PassKind; offer?: string }[] = []
+  // What each issue's write replaced, for the decisions line and the answer.
+  const took: { issue: number; replaced?: Pass; aside?: readonly string[] }[] = []
   // A write that fails undoes the ones before it, and only then is the failure said, naming what was left.
   const s = await step($, 'keep the passes for this cover', () => uncovered(id, left), async () => {
     try {
@@ -1283,7 +1332,7 @@ async function takeCover($: EngineInterface, input: Record<string, unknown>, age
         if ('kept' in kept) {
           w.version = kept.version
           if (kept.job !== undefined) w.job = kept.job
-          if (kept.replaced !== undefined) replaced.push({ issue: n, kind: kept.replaced.kind, ...(kept.replaced.offer !== undefined ? { offer: kept.replaced.offer } : {}) })
+          took.push({ issue: n, ...(kept.replaced !== undefined ? { replaced: kept.replaced } : {}), ...(kept.aside !== undefined ? { aside: kept.aside } : {}) })
         }
       }
     } catch (err) {
@@ -1320,11 +1369,19 @@ async function takeCover($: EngineInterface, input: Record<string, unknown>, age
     $,
     DECISIONS,
     'covered',
-    { offer: id, issues, main: subject.main, picked: offer.picked, kindOfWork: stored.offer.kindOfWork, whatItIsFor: stored.offer.whatItIsFor, ...(replaced.length ? { replaced } : {}) },
+    { offer: id, issues, main: subject.main, picked: offer.picked, kindOfWork: stored.offer.kindOfWork, whatItIsFor: stored.offer.whatItIsFor, ...replacedSaid(took.flatMap(t => replacedBy(t, t.issue))) },
     `write the decisions line for the cover of offer ${id}`,
     `the cover stands in the guard's store and is missing from ${DECISIONS}`,
   )
-  return { result: `A branch of ${base(subject.main)} that names ${listed(issues)} is now built under offer ${id}, and Dan was shown a line saying so. Each issue's pass lasts until the guard sees its pull request merge.` }
+  const instead = took.map(t => replacedTold.claim(t.replaced, id, `issue #${t.issue}`)).join('')
+  const unread = took.flatMap(t => (t.aside ?? []).map(why => ({ issue: t.issue, why })))
+  const theirs = [...new Set(unread.map(u => u.issue))]
+  // Each is said with its issue only where more than one issue had such a pass.
+  const whys = unread.map(u => (theirs.length > 1 ? `issue #${u.issue}: ${u.why}` : u.why))
+  const over = unread.length ? replacedTold.unread(whys, await errorsShown($), 'cover', listed(theirs)) : ''
+  return {
+    result: `A branch of ${base(subject.main)} that names ${listed(issues)} is now built under offer ${id}, and Dan was shown a line saying so. Each issue's pass lasts until the guard sees its pull request merge.${instead}${over}`,
+  }
 }
 
 async function takeExempt($: EngineInterface, input: Record<string, unknown>, agent: string | null): Promise<Answer> {
@@ -1369,7 +1426,7 @@ async function takeExempt($: EngineInterface, input: Record<string, unknown>, ag
     $,
     DECISIONS,
     'exempt',
-    { reason, why, kindOfWork: input.kindOfWork, whatItIsFor: input.whatItIsFor, subject: subject.key, lasting: subject.lasting, ...(kept.replaced !== undefined ? { replaced: kept.replaced.kind } : {}) },
+    { reason, why, kindOfWork: input.kindOfWork, whatItIsFor: input.whatItIsFor, subject: subject.key, lasting: subject.lasting, ...replacedSaid(replacedBy(kept)) },
     'write the decisions line for this exemption',
     `the exemption stands in the guard's store and is missing from ${DECISIONS}`,
   )
@@ -1385,9 +1442,10 @@ const agentOf = (x: Record<string, unknown>): string | null => (typeof x.agentId
 /**
  * A claim of `offer` for the branch `path` stands in, made for the main session by another feature
  * of this mod: the claim tool's own code, so its pass, its line to Dan and its refusals are a claim's.
+ * A checkout on no branch is refused as the call `by` names, which is the one to send again.
  */
-export async function claimFor($: EngineInterface, offer: string, path: string): Promise<Answer> {
-  return takeClaim($, { offer, path }, null)
+export async function claimFor($: EngineInterface, offer: string, path: string, by: ClaimedBy): Promise<Answer> {
+  return takeClaim($, { offer, path }, null, by)
 }
 /** What every tool of this mod reads a call and words a refusal with, for a tool kept in another module. */
 export const toolParts = { agentOf, clip, refusal, strangers, SUBAGENT } as const
