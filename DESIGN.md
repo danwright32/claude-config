@@ -5305,18 +5305,18 @@ repositories that had a busy gap. Both are the report's own spread lines, over t
 had one. Repositories B, E, G, J and L had no busy gap in any window and are left out of the
 table; their merges and prices are in the comment.
 
-| Repository | Merges in each of the 4 windows | Median busy gap, range over windows | Billed minutes per merged pull request, median of each window, range |
-| --- | --- | --- | --- |
-| A | 284, 180, 168, 199 | 15m 18s to 36m 48s | 97.5 to 303 |
-| C | 3, 6, 2, 1 | 19m 51s (1 window) | 0 to 5 |
-| D | 18, 13, 4, 10 | 11m 06s to 2281m 30s (3 windows) | 0 to 15 |
-| F | 143, 95, 63, 223 | 16m 38s to 46m 25s | 142 to 243 |
-| H | 5, 18, 21, 11 | 14m 15s to 130m 01s (3 windows) | 14 to 27 |
-| I | 1, 1, 3, 62 | 21m 43s (1 window) | 22 to 72 |
-| K | 104, 20, 3, 3 | 43m 49s to 3019m 54s | 59 to 97 |
-| M | 136, 81, 116, 126 | 14m 33s to 27m 03s | 95 to 150 |
+| Repository | Merges in each of the 4 windows | Median busy gap, range over windows | Billed minutes per merged pull request, median of each window, range | Read over |
+| --- | --- | --- | --- | --- |
+| A | 284, 180, 168, 199 | 15m 18s to 36m 48s | 97.5 to 303 | 2026-11-10 to 2026-12-10 |
+| C | 3, 6, 2, 1 | 19m 51s (1 window) | 0 to 5 | 2026-11-10 to 2026-12-10 |
+| D | 18, 13, 4, 10 | 11m 06s to 2281m 30s (3 windows) | 0 to 15 | 2026-11-10 to 2026-12-10 |
+| F | 143, 95, 63, 223 | 16m 38s to 46m 25s | 142 to 243 | 2026-11-10 to 2026-12-10 |
+| H | 5, 18, 21, 11 | 14m 15s to 130m 01s (3 windows) | 14 to 27 | 2026-11-10 to 2026-12-10 |
+| I | 1, 1, 3, 62 | 21m 43s (1 window) | 22 to 72 | 2026-11-10 to 2026-12-10 |
+| K | 104, 20, 3, 3 | 43m 49s to 3019m 54s | 59 to 97 | 2026-11-10 to 2026-12-10 |
+| M | 136, 81, 116, 126 | 14m 33s to 27m 03s | 95 to 150 | 2026-11-10 to 2026-12-10 |
 
-- **Where a busy gap goes, in the four repositories with the most merges.** The median runner
+- **Where a busy gap goes, in the four repositories with the most merges, 2026-11-10 to 2026-12-10.** The median runner
   queue is 2 to 3 seconds in every window except repository F's third (6m 24s) and repository M's
   third (5m 04s). CI is the largest measured part of a busy gap: repository A 9m 42s to 22m 19s,
   F 6m 31s to 15m 50s, M 9m 35s to 12m 21s, K 25m 46s to 41m 17s, by window. The time before the
@@ -5331,9 +5331,9 @@ table; their merges and prices are in the comment.
   2026-12-07 to 2026-12-09 is 315.43, with days from 286 to 353, priced with `merge-ahead.sh
   price --source billing`. The brake level is the highest single day, so it sits above that
   repository's average by design.
-- **The jobs price matched GitHub's bill where it was checked (on #4799).** On one day for two
+- **The jobs price matched GitHub's bill where it was checked (on #4799, merged 2026-12-09).** On one day for two
   private repositories the jobs source gave 37 of 37 minutes and 667 of 667 over 90 jobs.
-- **Settle waits: 37 in 247 helper runs, 165 minutes in all (recorded on #4834).** The work
+- **Settle waits: 37 in 247 helper runs, 165 minutes in all (recorded on #4834, filed 2026-12-10).** The work
   MacBook's count of the merge helper's waits for the base to settle, which is the wait phase 1's
   skip of its own merges would remove. Fewer than 1 in 10 of those runs waited. It decided that
   `settle-exempt` does not matter enough to build, so it was left out of phase 1 (#4829), as phase
