@@ -851,7 +851,7 @@ reason, said, gh = judged(CarryGh(at_the_close))
 check("control: at a close, a failed score for newer code is the newest and decides",
       "carried" in reason and NEWER[:7] in reason and said == [], reason + str(said))
 reason, said, gh = judged(CarryGh(at_the_close), closed_at="2026-10-19T20:30:59Z")
-check("judging a close already made, a score posted a second after it is carried nowhere",
+check("judging a close already made, a score posted a second after it is left out",
       reason == "" and said != [] and SCORED[:7] in said[0], reason + str(said))
 reason, said, gh = judged(CarryGh(at_the_close), closed_at="2026-10-19T20:31:00Z")
 check("and one posted in the very second of the close still decides",
@@ -861,8 +861,19 @@ reason, said, gh = judged(CarryGh(untimed), closed_at="2026-10-19T19:00:00Z")
 check("and one GitHub gave no time posted for is not shown to be after the close, so it is judged as at a close",
       (reason, said) == judged(CarryGh(untimed))[:2] and "no time it was posted" in reason, reason + str(said))
 reason, said, gh = judged(CarryGh(at_the_close), ref=NEWER, closed_at="2026-10-19T20:00:00Z")
-check("and a score posted after the close still decides where it was measured on the very code closed on",
-      "below 100%" in reason and "carried" not in reason and said == [], reason + str(said))
+check("and a score posted after the close does not decide, though measured on the very code closed on",
+      reason == "" and said != [] and SCORED[:7] in said[0] and NEWER[:7] in said[0], reason + str(said))
+reason, said, gh = judged(CarryGh(at_the_close), ref=NEWER, closed_at="2026-10-19T19:00:00Z")
+check("a close made before any score was posted is unmeasured, whatever was posted since",
+      "no design match score posted on it when it was closed" in reason and said == [], reason + str(said))
+check("and the refusal counts the scores posted since that were not read, and says closing it again reads them",
+      "2 design match scores posted after it was closed were not read" in reason and "Closing it again" in reason, reason)
+unreadable = dict(comment(WITH_READS, "2026-10-19T20:31:00Z", 3), body=sg.SCORE_MARK + "\nno score file here")
+reason, said, gh = judged(CarryGh([at_the_close[0], unreadable]), closed_at="2026-10-19T20:00:00Z")
+check("a score comment that cannot be read, posted after the close, is left out like any other posted since",
+      reason == "" and said != [] and SCORED[:7] in said[0], reason + str(said))
+reason, said, gh = judged(CarryGh([at_the_close[0], unreadable]))
+check("control: at a close, that same comment refuses", "no score file block" in reason and said == [], reason + str(said))
 for label, bad in [("empty", ""), ("not a time", "yesterday"), ("in another form", "2026-10-19T20:00:00+00:00")]:
     try:
         reason, said, gh = judged(CarryGh(at_the_close), closed_at=bad)

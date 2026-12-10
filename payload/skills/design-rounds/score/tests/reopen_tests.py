@@ -148,10 +148,10 @@ body = (posted(w) or [""])[0]
 check("one closed on a squash that changed a file its preview reads is reopened, naming the file",
       w.repo(REPO).issues[9]["state"] == "open" and "src/styles/tokens.css" in body and "not carried" in body, out + body)
 
-# 1b2. A close is judged on the scores posted by the time it was made. A comment on a closed issue
-# brings it back to this check, so a score posted since, for the code main moved on to, would be the
-# newest on the issue: it is carried nowhere, and the close stands on the score it was made on. A
-# score posted since still counts where it was measured on the very code closed on.
+# 1b2. A close is judged on the scores posted by the time it was made, and on no other. A comment on
+# a closed issue brings it back to this check, so a score posted since would be read as if the close
+# had stood on it. None is: not one for the code main moved on to, and not
+# one measured on the very code closed on, whichever way it reads.
 AFTER_CLOSE = "2026-10-20T10:05:00Z"
 README_ONLY = dict(AT_SCORED, **{"README.md": "8" * 40})
 
@@ -175,14 +175,30 @@ check("and when a score for later code, where a file its preview reads differs, 
 w = squashed(README_ONLY)
 w.repo(REPO).comments[9].append(since_close(BELOW, commit=SQUASH))
 rc, out, _ = run(w)
-check("a score below 100% posted after the close, measured on the very code closed on, still reopens it",
-      w.repo(REPO).issues[9]["state"] == "open" and "not matched yet" in (posted(w) or [""])[0], out)
+check("and when a score below 100%, measured on the very code closed on, is posted after it",
+      rc == 0 and w.repo(REPO).issues[9]["state"] == "closed" and w.writes() == [], out + json.dumps(w.writes()))
 w = squashed(README_ONLY)
 w.repo(REPO).comments[9] = [since_close(commit=HEAD, reads=READS)]
 rc, out, _ = run(w)
 body = (posted(w) or [""])[0]
 check("a close with no score posted by then is not saved by one posted after it for other code, however alike",
       w.repo(REPO).issues[9]["state"] == "open" and "posted after it was closed" in body, out + body)
+w = squashed(README_ONLY)
+w.repo(REPO).comments[9] = [since_close(commit=SQUASH)]
+rc, out, _ = run(w)
+body = (posted(w) or [""])[0]
+check("nor by a matched one posted after it that was measured on the very code closed on",
+      w.repo(REPO).issues[9]["state"] == "open" and "no design match score posted on it when it was closed" in body,
+      out + body)
+check("and the comment says the score posted since was not read, and that closing it again reads it",
+      "1 design match score posted after it was closed was not read" in body and "Closing it again" in body, body)
+w = squashed(dict(AT_SCORED, **{"src/styles/tokens.css": "8" * 40}))
+w.repo(REPO).comments[9].append(since_close(commit=SQUASH))
+rc, out, _ = run(w)
+body = (posted(w) or [""])[0]
+check("a close its scores by then did not allow says so, and that the one posted since was not read",
+      w.repo(REPO).issues[9]["state"] == "open" and "not carried" in body
+      and "1 design match score posted after it was closed was not read" in body, out + body)
 BRANCH, BRANCH_TREE = "7" * 40, "b" * 40
 w = world(issue_state="open", milestone_state="closed", ms_closed_at=CLOSED_AT,
           comments=[score_comment(dict(MATCHED, commit=BRANCH, reads=READS, capturedAt="2026-10-19T19:30:00Z")),
@@ -219,8 +235,10 @@ check("a file in a listed file's folder is named whatever its ending", "src/styl
 check("and no file outside the listed files' own folders, above them, beside them or below them",
       "README.md" not in note and "src/other/New.tsx" not in note and "src/notes.md" not in note
       and "src/app/capacity/parts/Row.tsx" not in note and "tools/build.tsx" not in note, note)
-check("and saying what to do: score the code it was closed on again if the preview reads one of them",
-      "design_score.py" in note, note)
+check("and saying what to do if the preview reads one of them: reopen the issue and score the code again",
+      "design_score.py" in note and "reopen this issue" in note, note)
+check("and that a score posted while it stays closed changes nothing",
+      "A score posted while the issue stays closed changes nothing" in note, note)
 check("and the run says so too", "src/app/capacity/Panel.tsx" in out and "carried" in out, out)
 rc, out, _ = run(w)
 check("a second run does not comment again", len(carried_notes(w)) == 1 and w.repo(REPO).issues[9]["state"] == "closed", out)
@@ -267,11 +285,16 @@ check("and its comment says no score was posted", posted(w) and "no design match
 
 # 4. A score comment that cannot be read is never skipped.
 broken = {"body": sg.SCORE_MARK + "\n<details><summary>Score file</summary>\n\n```json\n{nope\n```\n</details>",
-          "created_at": "2026-10-19T22:00:00Z", "html_url": "u"}
+          "created_at": "2026-10-19T21:00:00Z", "html_url": "u"}
 w = world(comments=[score_comment(MATCHED), broken])
 rc, out, _ = run(w)
 check("a Match issue whose newest score comment cannot be read is reopened",
       w.repo(REPO).issues[9]["state"] == "open" and "not JSON" in (posted(w) or [""])[0], out)
+# One posted after the close is no part of that close, like any other score posted since.
+w = world(comments=[score_comment(MATCHED), dict(broken, created_at="2026-10-19T22:00:00Z")])
+rc, out, _ = run(w)
+check("a score comment that cannot be read, posted after a close at 100%, leaves it closed",
+      rc == 0 and w.repo(REPO).issues[9]["state"] == "closed" and w.writes() == [], out + json.dumps(w.writes()))
 
 # 5. Judged on the code it was closed on, not on whatever main holds today.
 w = world()  # the score is for HEAD, the head of main at the close; main has moved to LATER since

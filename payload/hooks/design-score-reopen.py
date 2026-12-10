@@ -38,10 +38,12 @@ beside a listed one is the likeliest one the lister missed. Any such file is nam
 what Dan is told. The issue is left closed: a changed file the preview does not read is no fault,
 and only a person can say whether it reads one.
 
-ON THE SCORES POSTED BY THE CLOSE. A comment on a closed issue brings it back to this check, and a
-score posted since, for the code main moved on to, would be the newest on the issue. So the judge is
-given GitHub's time for the close and carries only a score posted by then; one posted since counts
-only where it was measured on the very code closed on, which is what scoring that code again posts.
+ON THE SCORES POSTED BY THE CLOSE, AND NO OTHER (claude-config#4474). A comment on a closed issue brings
+it back to this check, and a score posted since would be read as if the close had stood on it. So the
+judge is given GitHub's time for the close and leaves out every score comment posted after it,
+whatever code it was measured on, whichever way it reads, and one that cannot be read too. A score
+posted on a closed issue therefore changes nothing until the issue is closed again: one reopened here
+says how many scores were left out, and the close made after it reads them.
 
 FAILS LOUD. A repository, a list or a score that cannot be read from GitHub is said, by name, and
 that repository is not marked as checked, so the next run looks again over the same span. A reopen
@@ -304,7 +306,7 @@ class Checker:
             first = ", ".join(found[:3]) + (" and %d more" % (len(found) - 3) if len(found) > 3 else "")
             told = ("%s, closed %s, stands on a design match score carried from %s to %s, and %s not on its list "
                     "of what the preview reads %s between the two: %s. It was left closed. If the preview reads "
-                    "one, the list was short and that code needs scoring again"
+                    "one, the list was short: reopen the issue and score that code again"
                     % (c["label"], eastern(closed_at), c["scored"][:7], c["closed"][:7], count, differs, first))
             if self.dry:
                 self.say("Would note this on the issue: " + told + ".")
@@ -325,9 +327,10 @@ class Checker:
                 "",
                 "The issue was left closed, since a changed file the preview does not read is no fault. If the "
                 "preview does read one of these, the list was short and the score does not stand for this code. "
-                "Then score the code it was closed on again: run the platform adapter there, then "
+                "Then reopen this issue and score the code again: run the platform adapter there, then "
                 "`python3 ~/.claude/skills/design-rounds/score/design_score.py score <capture folder>`, and post "
-                "it with `design_score.py post`.",
+                "it with `design_score.py post`. A score posted while the issue stays closed changes nothing: a "
+                "close already made is judged on the scores posted by then.",
                 "",
                 "The score: %s" % c["score"],
                 "",

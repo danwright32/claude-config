@@ -12766,16 +12766,19 @@ carried score is held to everything else a score is, the design file's hash at t
 on included, and an allowed close says in the hook's `additionalContext` that the score was carried
 and from which commit, which `merge-when-ready.sh` writes to its log. The daily reopen check uses
 the same judge, so a close made on a carried score stands. It gives the judge GitHub's time for the
-close, and a score posted after that time is carried nowhere: a comment on a closed issue brings it
-back to the check, and a score posted since for later code would otherwise be the newest and reopen
-a close that was right when it was made. A score posted since still counts where it was measured on
-the very code closed on. That judge cannot see a file the
+close, and a close already made is judged on the scores posted by then and on no other: every score comment posted after the close is left out, one for later code, one
+measured on the very code closed on, whichever way it reads, and one that cannot be read. A comment
+on a closed issue brings it back to the check, so a score posted since would otherwise be read as
+if the close had stood on it, undoing a close that was right when it was made or saving one that
+was not. A reopen says how many scores were left out, and closing the issue again reads them. That
+judge cannot see a file the
 list left off. So for each such close the check takes a reading of its own: every file that differs
 between the two commits, is not on the list, and sits in the very folder a listed file is in
 (never a folder above or below it, whatever its ending, since a file beside a listed one is the likeliest one the lister missed)
 is named in one comment on the Match issue (marked, so it is written once)
 and in what the check tells Dan. The issue stays closed, since a changed file the preview does not
-read is no fault. `design_score.py post` leaves the list out
+read is no fault; where the preview does read one, the comment says to reopen the issue and score
+the code again, since a score posted while it stays closed changes nothing. `design_score.py post` leaves the list out
 of a comment it would make longer than GitHub takes, saying so, and that score is then not carried.
 
 A Match issue is one whose body carries the mark itself, the HTML comment `create-milestone.sh`

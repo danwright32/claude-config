@@ -60,10 +60,15 @@ after it, since the two clocks then disagree on which was measured last. The two
 squash merge of the updated branch descends from neither, and it is what the issue is closed on. A
 carried score is then held to everything a score measured there is, the design file's hash included,
 and an allowed close says that the score was carried, and from which commit, in the hook's
-additionalContext. Where a close already made is judged again (design-score-reopen.py, which gives
-GitHub's time for the close), a score posted after that time is carried nowhere, so the newest is
-the newest posted by then: a score posted since for later code cannot undo a close that was right
-when it was made. One posted since still counts where it was measured on the very tree closed on.
+additionalContext.
+
+A CLOSE ALREADY MADE (claude-config#4474) is judged on the scores posted by the time it was made, and
+on no other. design-score-reopen.py gives GitHub's time for the close, and every score comment
+posted after that time is left out: one for later code, one measured on the very tree closed on,
+whichever way it reads, and one that cannot be read. So a score posted since can neither undo a
+close that was right when it was made nor save one that was not, and a refusal says how many were
+left out and that closing the issue again reads them. A close judged as it is made, here, is given
+no such time and reads every score.
 
 Every reading that fails refuses, saying what could not be read: unmeasured is never 100%, and a
 close that waits loses nothing (fail closed). There is no override. A deliberate difference is
@@ -339,7 +344,7 @@ def measured_at(score, posted):
 def posted_since(posted, closed_at):
     """True where GitHub's time for a comment, `posted`, is after its time for the close, `closed_at`.
     Both are GitHub's clock. A comment with no time posted that can be read is not shown to be after
-    the close, so its score stays among those the close is judged on, as it would be at a close."""
+    the close, so it stays among those the close is judged on, as it would be at a close."""
     closed = _utc(closed_at)
     if closed is None:
         raise sg.GitHubError("GitHub gave no time of the close that can be read (%r), so which scores were "
@@ -431,8 +436,23 @@ class Gate:
 
     def judge_issue(self, repo, number, ref, why, closed_at=None):
         """Refuses when issue `number` is a Match issue whose build does not match at `ref`. With
-        `closed_at`, GitHub's time for a close already made (design-score-reopen.py gives it), a score
-        posted after that time is carried nowhere and counts only where it was measured on `ref`."""
+        `closed_at`, GitHub's time for a close already made (design-score-reopen.py gives it), the
+        close is judged on the scores posted by then: every score comment posted after that time is
+        left out, whatever code it was measured on, and a refusal says how many were."""
+        since = []
+        try:
+            self._judge(repo, number, ref, why, closed_at, since)
+        except Refuse as r:
+            if not since:
+                raise
+            one = len(since) == 1
+            raise Refuse("%s %d design match score%s posted after it was closed %s not read: a close already made "
+                         "is judged on the scores posted by then. Closing it again reads %s."
+                         % (r, len(since), "" if one else "s", "was" if one else "were", "it" if one else "them"))
+
+    def _judge(self, repo, number, ref, why, closed_at, since):
+        """judge_issue's judging. Each score comment left out as posted after `closed_at` is added
+        to `since`, by its address."""
         issue = self.gh.api("repos/%s/issues/%d" % (repo, number), repo)
         if issue.get("pull_request"):
             return
@@ -448,18 +468,30 @@ class Gate:
         comments = self.gh.api("repos/%s/issues/%d/comments?per_page=100" % (repo, number), repo, paginate=True)
         scores = []
         for c in comments:
+            posted = c.get("created_at") if isinstance(c.get("created_at"), str) else ""
+            # A comment on a closed issue brings it back to the daily check, so a score posted since
+            # would be read as if the close had stood on it. One that cannot be read is left out
+            # with the rest: it is no more a part of that close than one that can.
+            left_out = closed_at is not None and posted_since(posted, closed_at)
             try:
                 s = sg.read_score_comment(c.get("body") or "")
             except sg.GitHubError as err:
+                if left_out:
+                    since.append(c.get("html_url", ""))
+                    continue
                 raise Refuse("%s: %s (%s)" % (label, err, c.get("html_url", "")))
-            if s is not None:
-                posted = c.get("created_at") if isinstance(c.get("created_at"), str) else ""
+            if s is not None and left_out:
+                since.append(c.get("html_url", ""))
+            elif s is not None:
                 serial = c.get("id") if type(c.get("id")) is int else 0
                 # Newest is measured last. Two runs can post out of order, so the time posted only
                 # breaks a tie, and the comment's id, which GitHub counts upward, breaks the next. A
                 # score with no time measured that can be trusted is placed by the time posted.
                 scores.append(((measured_at(s, posted)[0] or posted, posted, serial), c.get("html_url", ""), s))
         scores.sort(key=lambda x: x[0], reverse=True)
+        if not scores and since:
+            raise Refuse("%s had no design match score posted on it when it was closed, so the build was "
+                         "unmeasured then, and unmeasured is never 100%%. %s" % (label, HOW))
         if not scores:
             raise Refuse("%s has no design match score posted on it, so the build is unmeasured, and "
                          "unmeasured is never 100%%. %s" % (label, HOW))
@@ -477,21 +509,13 @@ class Gate:
                 break
         carried = ""
         if chosen is None:
-            # A close already made stood on the scores posted by then. One posted since is for the
-            # code the branch moved on to, and as the newest it would undo a close that was right
-            # when it was made, so it is carried nowhere.
-            by_close = scores if closed_at is None else [x for x in scores if not posted_since(x[0][1], closed_at)]
-            if not by_close:
-                raise Refuse("%s: no score posted on it was measured on the code being closed on (%s %s), and "
-                             "every score on it was posted after it was closed, so none is carried to that code. "
-                             "Score that code and post it. %s" % (label, why, sha[:7], HOW))
             # Only the newest: an older score carried past it would let a build its newer score
             # found wanting close on the older one.
-            (_, newest_posted, _), newest_url, newest = by_close[0]
+            (_, newest_posted, _), newest_url, newest = scores[0]
             # A clock running behind stamps a later score as earlier. Where GitHub's time posted puts
             # another score after the newest by time measured, the two clocks disagree on which was
             # measured last, and carrying either could pass over a later failure.
-            posted_after = [u for (k, u, _) in by_close[1:] if k[1] > newest_posted]
+            posted_after = [u for (k, u, _) in scores[1:] if k[1] > newest_posted]
             if posted_after:
                 compared, why_not = 0, (
                     "another score, %s, was posted after it though it records an earlier time measured, so the "
