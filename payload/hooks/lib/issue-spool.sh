@@ -463,6 +463,37 @@ issue_spool_seen_ledger() { # seen-ledger <stamp> -> the ledger path beside it
   esac
 }
 
+# Where the review keeps the open issue lists it read (#4478, lib/match-open-issues.py): a folder
+# beside the stamp, since the clear that must remove them is handed the stamp and can write where it
+# lies, as it writes the seen ledger there. With no stamp, the same folder in this TMPDIR. ONE
+# derivation, used by the review hook and by the clear (L70).
+issue_spool_issue_list_dir() { # issue-list-dir [stamp] -> the folder of kept open issue lists
+  local d
+  if [ -n "${1:-}" ]; then d="$(dirname "$1")"; else d="${TMPDIR:-/tmp}"; d="${d%/}"; fi
+  issue_spool_issue_list_dir_in "$d"
+}
+issue_spool_issue_list_dir_in() { # <folder the stamps are in> -> the folder of kept open issue lists
+  printf '%s/claude-issue-lists' "${1%/}"
+}
+
+# Remove every kept open issue list, every project's, so the review after a filing reads gh. Says why
+# when one could not be removed: that review would then show a list without the issues just filed,
+# for up to the list's window. Exit 1 then, else 0.
+issue_spool_forget_issue_lists() { # forget-issue-lists [stamp]
+  local d f failed=""
+  d="$(issue_spool_issue_list_dir "${1:-}")"
+  [ -d "$d" ] || return 0
+  for f in "$d"/issues-*.json; do
+    [ -e "$f" ] || continue
+    rm -f "$f" 2>/dev/null || failed="${failed:+$failed, }$f"
+  done
+  if [ -n "$failed" ]; then
+    echo "issue-spool: could not remove the open issue list kept at $failed, so a review in the next few minutes may not mark a finding with an issue filed just now." >&2
+    return 1
+  fi
+  return 0
+}
+
 # WHERE THOSE MARKS ARE KEPT (#1019 follow-up). The clear writes its ledger in the temp directory,
 # beside the stamp, and that is deliberate: the ledger exists for the clear that cannot write the
 # spool, so it cannot live under the spool's root (L561). But a mark has to last the ownership window,
@@ -564,7 +595,8 @@ PY
 # no longer reads it; and a stamp or findings file that old belongs to a render long superseded. The
 # window is CLAIM_AFTER from ISSUE_SPOOL_SEEN_PY, the same definition those readers use, so the sweep
 # cannot outrun them (L70). Only plain files whose name starts with <prefix> and ends in one of the
-# three suffixes are touched, and the kept ledgers under `<spool root>/seen/` the same way. Says how
+# three suffixes are touched, and the kept ledgers under `<spool root>/seen/` the same way; so are the
+# kept open issue lists and any half written cache copy, by their own names (#4478). Says how
 # many it removed, nothing when there were none, and names each file it could not remove and why,
 # exiting 1 (L98, L11).
 issue_spool_sweep_stamps() { # sweep-stamps <dir> <prefix>
@@ -572,17 +604,23 @@ issue_spool_sweep_stamps() { # sweep-stamps <dir> <prefix>
     echo "issue-spool: sweep-stamps needs the review's temp directory and its file name prefix" >&2
     return 2
   fi
-  CLAUDE_SPOOL_SEEN_PY="$ISSUE_SPOOL_SEEN_PY" python3 - "$1" "$2" "$(issue_spool_root)/seen" <<'PY'
+  CLAUDE_SPOOL_SEEN_PY="$ISSUE_SPOOL_SEEN_PY" python3 - "$1" "$2" "$(issue_spool_root)/seen" \
+    "$(issue_spool_issue_list_dir_in "$1")" "$(issue_spool_root)" "$ISSUE_SPOOL_KEYS_CACHE_NAME" <<'PY'
 import os, stat, sys, time
 exec(os.environ["CLAUDE_SPOOL_SEEN_PY"])
 
-directory, prefix, kept_dir = sys.argv[1], sys.argv[2], sys.argv[3]
+directory, prefix, kept_dir, lists_dir, spool_root, keys_cache = sys.argv[1:7]
 now = time.time()
 removed, failed, places, unlisted = 0, [], [], []
 # The temp directory holds all three kinds; the kept ledgers beside the spool (#1019 follow-up) are
-# judged by the same window, since a kept ledger is rewritten only when it gains a mark.
-for where, suffixes, required in ((directory, (".manifest", ".seen", ".txt"), True),
-                                  (kept_dir, (".seen",), False)):
+# judged by the same window, since a kept ledger is rewritten only when it gains a mark. So are the
+# open issue lists the review keeps (#4478), each read for minutes and then never again unless its
+# checkout is reviewed, and the half written copies of a list or of the keys cache that a review
+# stopped between writing and renaming leaves behind.
+for where, start, suffixes, required in ((directory, prefix, (".manifest", ".seen", ".txt"), True),
+                                         (kept_dir, prefix, (".seen",), False),
+                                         (lists_dir, "issues-", (".json", ".tmp"), False),
+                                         (spool_root, keys_cache + ".", (".tmp",), False)):
     # A directory that cannot be listed is a failure named below with the rest, never an exit here:
     # what the other directory's pass removed has to be reported either way.
     try:
@@ -596,7 +634,7 @@ for where, suffixes, required in ((directory, (".manifest", ".seen", ".txt"), Tr
         continue
     here = 0
     for name in sorted(names):
-        if not name.startswith(prefix) or not name.endswith(suffixes):
+        if not name.startswith(start) or not name.endswith(suffixes):
             continue
         path = os.path.join(where, name)
         try:
@@ -623,8 +661,8 @@ if CLAIM_AFTER % 86400 == 0:
 else:
     window = "%d second" % CLAIM_AFTER
 if removed:
-    print("Housekeeping, nothing to act on: removed %d of the review's own stamp, seen ledger and "
-          "findings files from %s, each untouched for longer than the %s ownership window and so spent."
+    print("Housekeeping, nothing to act on: removed %d of the review's own stamp, seen ledger, "
+          "findings, kept issue list and unfinished cache files from %s, each untouched for longer than the %s ownership window and so spent."
           % (removed, " and ".join(places), window))
 if unlisted:
     print("issue-spool: could not look in %s for the review's spent files, so none there were removed."
@@ -663,7 +701,10 @@ issue_spool_read_keys() { # read-keys <dir> [session-transcript]
   # agent that ran in a git worktree is matched to the checkout it belongs to exactly as the append path
   # keys it. That is also what keeps this from being "file everything": another project's pending
   # findings resolve to a different key and are left alone, which has its own test.
-  issue_spool_keys_written_from "${1:-$PWD}" "$primary" "${legacy:-}"
+  #
+  # The folder's own key is the one a record is stamped with: `legacy` when there is a transcript,
+  # and `primary` itself when there is none, since both are then issue_spool_key of the folder alone.
+  issue_spool_keys_written_from "${1:-$PWD}" "${legacy:-$primary}" "$primary" "${legacy:-}"
 }
 
 # CLAUDE_ISSUE_SPOOL_READ_KEYS, printed one key a line, when it is set and every line of it is a key
@@ -683,49 +724,39 @@ GIVEN_KEYS
 }
 
 # Echo the pending keys, other than the ones already named, holding a record of this project's: one
-# stamped with its key, or one with no stamp whose cwd resolves to it. Each cwd resolved costs a git
-# call and a digest, so only records with no stamp are resolved.
-issue_spool_keys_written_from() { # keys-written-from <dir> [already-named...]
-  local dir="${1:-$PWD}" root mine file key cwd named matched="" unstamped=()
-  shift || true
+# stamped with <mine>, the folder's own key, or one with no stamp whose cwd resolves to it. Each cwd
+# resolved costs a git call and a digest, so only records with no stamp are resolved.
+issue_spool_keys_written_from() { # keys-written-from <dir> <mine> [already-named...]
+  local dir="${1:-$PWD}" mine="${2:-}" root key cwd kind named matched="" scan tab
+  shift 2 || shift $#
   named=" $* "
-  mine="$(issue_spool_key "$dir")" || return
+  [ -n "$mine" ] || return "$ISSUE_SPOOL_NO_KEY_RC"
   root="$(issue_spool_root)"
   [ -d "$root" ] || return 0
-  for file in "$root"/*.jsonl; do
-    [ -f "$file" ] || continue
-    case "$file" in *.filed.jsonl) continue ;; esac
-    [ -s "$file" ] || continue
-    key="$(basename "$file" .jsonl)"
-    case "$named" in *" $key "*) continue ;; esac
-    # EVERY record, not just the first (claude-config#294). Reading only the head meant a single
-    # unattributable record at the top of a file stranded every record behind it, whatever their
-    # own cwd said, and that is how 106 findings sat in one file nothing could reach.
-    #
-    # The stamped project key first, because it needs no resolution at all and is right even when
-    # the directory has been deleted outright.
-    if grep -q "\"project\"[[:space:]]*:[[:space:]]*\"$mine\"" "$file" 2>/dev/null; then
-      printf '%s\n' "$key"
-      continue
-    fi
-    unstamped+=("$file")
-  done
-  [ "${#unstamped[@]}" -gt 0 ] || return 0
-  # Then the cwds, for every record written before the stamp existed, read out of every remaining
-  # file by ONE parser in one pass. Deduplicated per file, because a file holds one cwd repeated far
-  # more often than it holds many, and each distinct one costs a digest.
+  tab="$(printf '\t')"
+  # EVERY record, not just the first (claude-config#294). Reading only the head meant a single
+  # unattributable record at the top of a file stranded every record behind it, whatever their own
+  # cwd said, and that is how 106 findings sat in one file nothing could reach. The stamped project
+  # key decides first, because it needs no resolution and is right even when the folder has been
+  # deleted outright; the cwds of a file holding no stamp of this project's come after.
   #
+  # Read through a cache of what each file holds (#4478), so a file is parsed again only once it has
+  # changed: see issue_spool_scan_files.
+  # A spool that cannot be listed is a failure the scan has already named, never "nothing pending".
+  scan="$(issue_spool_scan_files "$root" "$mine")" || return 1
   # A record stamped with ANOTHER project's key is not resolved at all (#4357). Its stamp came from
   # issue_spool_key on this same folder when the record was written, so a lookup now can only agree
   # with it or, once the folder has gone, be wrong where the stamp is right, and each lookup costs a
-  # git call and a shasum, which is what pushed the review past its time limit.
-  #
-  # PARSED AS JSON, never pulled out with sed (#1020). The writers store a record with json.dumps, so
-  # a path holding a character outside ASCII is on disk as an escape: the work MacBook's projects sit
-  # under `Documents - Dan<U+2019>s MacBook Pro`, sed handed on the escape undecoded, and the path was
-  # hashed as a directory that does not exist, so the record belonged to no project.
-  while IFS="$(printf '\t')" read -r key cwd; do
-    [ -n "$key" ] && [ -n "$cwd" ] || continue
+  # git call and a shasum, which is what pushed the review past its time limit. Each cwd is resolved
+  # at every read, never cached, because what it resolves to changes when its folder or checkout does.
+  while IFS="$tab" read -r kind key cwd; do
+    [ -n "$key" ] || continue
+    case "$named" in *" $key "*) continue ;; esac
+    if [ "$kind" = K ]; then
+      printf '%s\n' "$key"
+      continue
+    fi
+    [ "$kind" = C ] && [ -n "$cwd" ] || continue
     case " $matched " in *" $key "*) continue ;; esac
     if [ "$(issue_spool_key "$cwd")" != "$mine" ]; then
       # A worktree resolves through the checkout it belongs to, which is what its own key would
@@ -739,23 +770,44 @@ issue_spool_keys_written_from() { # keys-written-from <dir> [already-named...]
     matched="$matched $key"
     printf '%s\n' "$key"
   done <<KEYS_FROM_CWDS
-$(issue_spool_record_cwds "${unstamped[@]}")
+$scan
 KEYS_FROM_CWDS
 }
 
-# "<key><TAB><cwd>" for each distinct `cwd` named by the records of each spool file given that carry
-# no project stamp, decoded as JSON. A record whose `project` is a key (twelve lowercase hex digits, as
-# issue_spool_sha12 makes one) is left out, since the caller has already matched every file holding
-# this project's stamp; a stamp of any other shape counts as none, so it can never hide a record. A
-# line that does not parse is still asked for its cwd by pattern, and that string decoded as a JSON
-# string where it can be, because a damaged line still names the directory it came from. A cwd
-# holding a tab or a newline cannot be carried on one line, so it is left out.
-issue_spool_record_cwds() { # record-cwds <spool file>...
-  python3 - "$@" <<'PY'
+# What each pending spool file under <root> holds that says whose it is, one line each, in the order
+# of the file names: "K<TAB><key>" for a file holding a record stamped with <mine>, and for every other
+# file "C<TAB><key><TAB><cwd>" for each distinct `cwd` named by its records that carry no project
+# stamp, decoded as JSON.
+#
+# A stamp is any `"project": "<twelve lowercase hex digits>"` in a line's raw text, so a damaged line
+# still counts. A record whose `project` is a key is left out
+# of the cwds; a stamp of any other shape counts as none, so it can never hide a record. A line that
+# does not parse is still asked for its cwd by pattern, and that string decoded as a JSON string where
+# it can be, because a damaged line still names the directory it came from. A cwd holding a tab or a
+# newline cannot be carried on one line, so it is left out.
+#
+# CACHED PER FILE, beside the spool (#4478), because reading every pending file at every review grows
+# with the spool while nearly every file is unchanged since the last one. What changes the answer is a file's CONTENT: a record of this project's can be appended to any
+# project's file, which changes neither the folder's listing, its modification time nor its entry
+# count. So each file's entry is keyed on its own inode, size, modification time and change time,
+# taken before it is read, so a write during the read leaves a key that no longer matches and the file
+# is read again next time. The folder is listed afresh at every read, so a new file is read at once
+# and an entry for a file that has gone is dropped. Each entry records every stamp and cwd the file
+# holds, never a verdict for one project, so every project reads the same cache. A cache that cannot
+# be read, or is of another version, is a full read; one that cannot be written costs only the time.
+# Under a test run the real spool's cache is not written, as `append` refuses the real spool.
+# CLAUDE_ISSUE_SPOOL_KEYS_TRACE names a file that gets one line a read: how many files were parsed.
+ISSUE_SPOOL_KEYS_CACHE_NAME="read-keys-cache.json"
+issue_spool_scan_files() { # scan-files <root> <mine>
+  local guard=""
+  if [ -n "${CLAUDE_SUITE_RUN_ID:-}" ] && [ "$1" = "${HOME%/}/.claude-issue-spool" ]; then guard=1; fi
+  CLAUDE_SPOOL_CACHE_READONLY="$guard" python3 - "$1" "$2" "$ISSUE_SPOOL_KEYS_CACHE_NAME" <<'PY'
 import json, os, re, sys
 
 RAW_CWD = re.compile(r'"cwd"\s*:\s*"((?:[^"\\]|\\.)*)"')
 PROJECT_KEY = re.compile(r"[0-9a-f]{12}\Z")
+STAMP = re.compile(r'"project"[ \t\n\r\f\v]*:[ \t\n\r\f\v]*"([0-9a-f]{12})"')
+VERSION = 1
 
 
 def cwd_of(line):
@@ -778,24 +830,104 @@ def cwd_of(line):
         return found[-1]
 
 
-out = sys.stdout.buffer
-for path in sys.argv[1:]:
-    key = os.path.basename(path)[: -len(".jsonl")]
-    seen = set()
+def parse(path):
+    """(stamps, cwds) of one file, or None when it could not be read."""
+    stamps, cwds, seen = set(), [], set()
     try:
         with open(path, "rb") as fh:
             for raw in fh:
-                cwd = cwd_of(raw.decode("utf-8", "surrogateescape"))
+                line = raw.decode("utf-8", "surrogateescape")
+                stamps.update(STAMP.findall(line))
+                cwd = cwd_of(line)
                 if not cwd or cwd in seen or "\t" in cwd or "\n" in cwd:
                     continue
                 seen.add(cwd)
-                try:
-                    out.write(("%s\t%s\n" % (key, cwd)).encode("utf-8", "surrogateescape"))
-                except UnicodeEncodeError:
-                    continue
+                cwds.append(cwd)
     except OSError as exc:
         print("issue-spool: could not read %s to see which project its records came from: %s"
               % (path, exc.strerror or exc), file=sys.stderr)
+        return None
+    return sorted(stamps), cwds
+
+
+root, mine, cache_name = sys.argv[1], sys.argv[2], sys.argv[3]
+cache_path = os.path.join(root, cache_name)
+try:
+    # A cache with a byte that is not UTF-8 raises a ValueError here and is rebuilt.
+    with open(cache_path, encoding="utf-8", errors="strict") as fh:
+        cache = json.load(fh)
+    if not isinstance(cache, dict) or cache.get("version") != VERSION or not isinstance(cache.get("files"), dict):
+        cache = {}
+except (OSError, ValueError):
+    cache = {}
+old = cache.get("files") or {}
+
+try:
+    names = sorted(os.listdir(root))
+except OSError as exc:
+    print("issue-spool: could not list %s to see which spool files a project reads: %s"
+          % (root, exc.strerror or exc), file=sys.stderr)
+    sys.exit(1)
+
+files, parsed, changed = {}, 0, False
+out = sys.stdout.buffer
+for name in names:
+    if not name.endswith(".jsonl") or name.endswith(".filed.jsonl"):
+        continue
+    path = os.path.join(root, name)
+    try:
+        st = os.stat(path)
+    except OSError:
+        continue
+    if not os.path.isfile(path) or st.st_size == 0:
+        continue
+    sig = [st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns]
+    entry = old.get(name)
+    ok = (isinstance(entry, dict) and entry.get("sig") == sig
+          and isinstance(entry.get("stamps"), list) and isinstance(entry.get("cwds"), list))
+    if not ok:
+        got = parse(path)
+        parsed += 1
+        changed = True
+        if got is None:
+            continue
+        entry = {"sig": sig, "stamps": got[0], "cwds": got[1]}
+    files[name] = entry
+    key = name[: -len(".jsonl")]
+    if mine in entry["stamps"]:
+        out.write(("K\t%s\n" % key).encode("utf-8", "surrogateescape"))
+        continue
+    for cwd in entry["cwds"]:
+        if not isinstance(cwd, str):
+            continue
+        try:
+            out.write(("C\t%s\t%s\n" % (key, cwd)).encode("utf-8", "surrogateescape"))
+        except UnicodeEncodeError:
+            continue
+if set(files) != set(old):
+    changed = True
+
+trace = os.environ.get("CLAUDE_ISSUE_SPOOL_KEYS_TRACE")
+if trace:
+    try:
+        with open(trace, "a", encoding="utf-8", errors="replace") as fh:
+            fh.write("parsed=%d cached=%d files=%d\n" % (parsed, len(files) - parsed, len(files)))
+    except OSError:
+        pass
+
+if changed and not os.environ.get("CLAUDE_SPOOL_CACHE_READONLY"):
+    tmp = "%s.%d.tmp" % (cache_path, os.getpid())
+    try:
+        with open(tmp, "w", encoding="utf-8", errors="replace") as fh:
+            json.dump({"version": VERSION, "files": files}, fh)
+        os.replace(tmp, cache_path)
+    except OSError as exc:
+        print("issue-spool: could not keep the spool keys cache at %s (%s), so the next read parses "
+              "every file again" % (cache_path, exc.strerror or exc), file=sys.stderr)
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
 PY
 }
 
@@ -1623,9 +1755,18 @@ PY_MUTED
 # beside the stamp instead, which the next render for this session reads.
 issue_spool_clear() { # clear <dir> [session-transcript] [stamp] -> file the pending records
   local key rc=0 total=0 left_total=0 later_total=0 unshown_total=0 n nleft nlater nunshown pair keys="" keys_sp=" " stamp="${3:-}" ledger="" failed=0 taken=0 unreached="" read_keys
+  # The clear follows the picker's filing, so the open issue lists the reviews keep are out of date
+  # whatever this clear goes on to do (#4478). Its own failure is said and changes nothing else here.
+  issue_spool_forget_issue_lists "$stamp" || true
   # Read before the loop, so a key that could not be made stops the clear with its own words rather
   # than reading as no keys, which said "nothing was pending" (claude-config#2639).
-  read_keys="$(issue_spool_read_keys "${1:-$PWD}" "${2:-}")" || return
+  read_keys="$(issue_spool_read_keys "${1:-$PWD}" "${2:-}")" || {
+    rc=$?
+    # A key that could not be made has already said why; any other failure here said nothing.
+    [ "$rc" -eq "$ISSUE_SPOOL_NO_KEY_RC" ] \
+      || echo "issue-spool: could not work out which spool files hold this project's records, so NOTHING was filed. The findings stay pending and come back at the next review." >&2
+    return "$rc"
+  }
   if [ -n "$stamp" ]; then
     if [ ! -r "$stamp" ] || [ "$(head -n 1 "$stamp" 2>/dev/null)" != "$ISSUE_SPOOL_STAMP_HEADER" ]; then
       echo "issue-spool: could not read $stamp, the record of which spool records the review that wrote this command had read, so NOTHING was filed. Filing without it would also file anything harvested after that review, unread (claude-config#381). The findings stay pending and come back at the next review, which writes a fresh record." >&2
@@ -2194,6 +2335,8 @@ if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
     pending)      issue_spool_pending "${1:-$PWD}" "${2:-}" "${3:-}" "${4:-}" ;;
     has-findings) issue_spool_has_findings "${1:-$PWD}" "${2:-}" "${3:-}" ;;
     seen-ledger)  issue_spool_seen_ledger "${1:-}" ;;
+    issue-list-dir) issue_spool_issue_list_dir "${1:-}" ;;
+    forget-issue-lists) issue_spool_forget_issue_lists "${1:-}" ;;
     sweep-stamps) issue_spool_sweep_stamps "${1:-}" "${2:-}" ;;
     kept-ledger)  issue_spool_kept_ledger "${1:-}" ;;
     keep-ledgers) issue_spool_keep_ledgers "${1:-}" "${2:-}" ;;
