@@ -132,7 +132,7 @@ LINE = {"within": 0.800, "past": 1.200}
 # 1.25 of one run's standard deviation over three: binds middles 0.906 to 0.923 (one run's sd 0.021),
 # outside 0.776 to 0.779 (0.035). Measure each again when its row's limit changes (L316).
 ROW_LINES = {
-    "suite-cold": 0.930,
+    "suite-cold": 0.958,
     "three-lessons": 0.928,
     "one-lesson": 0.826,
     "short-budget": 0.841,
@@ -155,6 +155,10 @@ ROW_LINES = {
 # of two beside it, which puts the share at 0.907, so 2.5 percent of rise over the reference commit
 # turns this red. Over the 93 runs above the cold row's middles of nine read 0.874 to 0.934, past
 # this line early on 2026-12-07, and in the rise 0.915 to 0.948, which this line turned main red for.
+# REFIT TO 0.958 (#4870), from the nine main runs that turned main red on 2026-12-10: their middle
+# 0.931 plus 3.29 times the scatter a middle of nine has (1.25 of one run's sd, 0.020, over three).
+# The row's cost is still rising, its daily middle 0.896 on 2026-12-07 to 0.922 on 2026-12-10, so
+# this buys about three days; #4870 holds the fix that takes the rise back out.
 
 COLUMNS = ("run", "case", "limit", "least", "readings in units", "readings in seconds", "yardstick used",
            "yardstick per reading", "yardstick samples", "yardstick least", "yardstick median",

@@ -212,13 +212,13 @@ answered "#3406 no repository named is unmeasured" unmeasured "no repository was
 # THE SECOND CHECK (#3863, #4370): every drafts gate cost row, over main's newest nine trees that
 # have a reading of it, the middle one of the runs' first readings, each as a share of the limit its
 # own run printed, held to the row's line by the rule in tools/gate-cost-rows.py. The cold row's
-# line is 0.930. Every cold limit below is 80.0 units, so 76.0 is 0.950 of it, 74.4 is 0.930 and
-# 67.2 is 0.840.
+# line is 0.958. Every cold limit below is 80.0 units, so 78.0 is 0.975 of it, and 67.2 is 0.840;
+# the cases at the line itself take a limit of 100.0, so 95.8 is 0.958 of it.
 DRIFT_RUNS="$(python3 -B "$DIR/gate-cost-rows.py" runs 2>&1)"
 cold_line="$(python3 -B "$DIR/gate-cost-rows.py" line suite-cold within 2>&1)"
-[ "$DRIFT_RUNS/$cold_line" = "9/0.930" ] \
-  && check "#3863 #4370 the rule the walk reads holds nine runs and the cold row's line of 0.930" ok \
-  || check "#3863 #4370 the rule the walk reads holds nine runs and the cold row's line of 0.930" "the reader said '$DRIFT_RUNS' runs and a line of '$cold_line'"
+[ "$DRIFT_RUNS/$cold_line" = "9/0.958" ] \
+  && check "#3863 #4370 the rule the walk reads holds nine runs and the cold row's line of 0.958" ok \
+  || check "#3863 #4370 the rule the walk reads holds nine runs and the cold row's line of 0.958" "the reader said '$DRIFT_RUNS' runs and a line of '$cold_line'"
 grep -q '^DRIFT_RUNS=[1-9]\|^DRIFT_LIMIT=' "$TOOL" \
   && check "#4370 the walk holds no copy of the rule's settings" "it sets $(grep '^DRIFT_RUNS=\|^DRIFT_LIMIT=' "$TOOL" | tr '\n' ' ')" \
   || check "#4370 the walk holds no copy of the rule's settings" ok
@@ -227,16 +227,16 @@ HEALTHY=(67.2 61.0 70.4 66.0 72.8 64.0 68.0 69.6 58.4)
 COLD_RED="1 of the drafts gate's cost rows ran close to their limit over main's last runs. suite-cold: the middle one of the last 9 runs with a reading took"
 
 make_case drift-slow "$(rep M 9)"
-readings drift-slow 80.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0
-drifted "#3863 nine runs that each passed alone at 0.950 of their limit are red together" red "$COLD_RED 0.950 of its limit, past its line of 0.930 (newest first: c000000001 (run 1001) 0.950*(run 1009) 0.950)*together they say the row has grown dearer*" drift-slow
+readings drift-slow 80.0 78.0 78.0 78.0 78.0 78.0 78.0 78.0 78.0 78.0
+drifted "#3863 nine runs that each passed alone at 0.975 of their limit are red together" red "$COLD_RED 0.975 of its limit, past its line of 0.958 (newest first: c000000001 (run 1001) 0.975*(run 1009) 0.975)*together they say the row has grown dearer*" drift-slow
 answered "#3863 and the streak, which reads only whether the case was measured, is green on those nine" green "main's commit c000000001, run 1001, measured it*" drift-slow
 
 make_case drift-healthy "$(rep M 9)"
 readings drift-healthy 80.0 "${HEALTHY[@]}"
-drifted "#3863 nine healthy runs are green, the middle one at 0.840 of its limit" green "every one of the drafts gate's 1 cost rows was within its line over main's last 9 runs with a reading of it: suite-cold 0.840 (line 0.930)." drift-healthy
+drifted "#3863 nine healthy runs are green, the middle one at 0.840 of its limit" green "every one of the drafts gate's 1 cost rows was within its line over main's last 9 runs with a reading of it: suite-cold 0.840 (line 0.958)." drift-healthy
 
 make_case drift-eight "$(rep M 8)"
-readings drift-eight 80.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0
+readings drift-eight 80.0 78.0 78.0 78.0 78.0 78.0 78.0 78.0 78.0
 drifted "#3863 eight trees with a reading, every one slow, is unmeasured: fewer than nine is no verdict, red or green" unmeasured "1 of the drafts gate's cost rows had fewer than the 9 runs with a reading it needs*suite-cold: only 8 runs had a reading*" drift-eight
 
 make_case drift-none "$(rep M 9)"
@@ -265,24 +265,24 @@ got="$(grep '^run download 1002 ' "$TMPROOT/drift-warm-up/calls")"
   || check "#4370 a tree read for the cost rows alone downloads its cost records and none of the streak's" "it asked: $got"
 
 make_case drift-gap "$(rep M 10)"
-readings drift-gap 80.0 76.0 76.0
-for n in 4 5 6 7 8 9 10; do reading drift-gap "$n" 80.0 76.0; done
-drifted "#3863 a tree with no reading is not counted as a pass: the next older tree is read in its place" red "*took 0.950 of its limit, past its line of 0.930*(run 1002) 0.950, c000000004 (run 1004) 0.950*(run 1010) 0.950)*" drift-gap
+readings drift-gap 80.0 78.0 78.0
+for n in 4 5 6 7 8 9 10; do reading drift-gap "$n" 80.0 78.0; done
+drifted "#3863 a tree with no reading is not counted as a pass: the next older tree is read in its place" red "*took 0.975 of its limit, past its line of 0.958*(run 1002) 0.975, c000000004 (run 1004) 0.975*(run 1010) 0.975)*" drift-gap
 
 make_case drift-gap-short "$(rep M 9)"
-readings drift-gap-short 80.0 76.0 76.0
-for n in 4 5 6 7 8 9; do reading drift-gap-short "$n" 80.0 76.0; done
+readings drift-gap-short 80.0 78.0 78.0
+for n in 4 5 6 7 8 9; do reading drift-gap-short "$n" 80.0 78.0; done
 drifted "#3863 and with no older tree to read in its place, eight readings are unmeasured, naming the tree without one" unmeasured "*suite-cold: only 8 runs had a reading*Passed over, having no row: c000000003.*" drift-gap-short
 
 make_case drift-refused "$(rep M 9)"
-readings drift-refused 80.0 76.0 76.0
-for n in 4 5 6 7 8 9; do reading drift-refused "$n" 80.0 76.0; done
+readings drift-refused 80.0 78.0 78.0
+for n in 4 5 6 7 8 9; do reading drift-refused "$n" 80.0 78.0; done
 mkdir -p "$TMPROOT/drift-refused/dl-1003/part-cold-cost-1"
 printf '          note: drafts gate on Linux, bash tests/test-claude-sync.sh from an empty cache: refused it: the line was refused (exit 2) after 0.1 s of processor time (#3167)\n' > "$TMPROOT/drift-refused/dl-1003/part-cold-cost-1/cold-cost.txt"
 drifted "#3863 a note that holds no reading and no limit is a tree without a reading" unmeasured "*suite-cold: only 8 runs had a reading*Passed over, having no row: c000000003.*" drift-refused
 
 make_case drift-two-notes "$(rep M 9)"
-readings drift-two-notes 80.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0
+readings drift-two-notes 80.0 78.0 78.0 78.0 78.0 78.0 78.0 78.0 78.0 78.0
 reading drift-two-notes 3 80.0 40.0 2
 drifted "#3863 a tree whose parts handed back two cold readings is not read by either" unmeasured "*suite-cold: only 8 runs had a reading*" drift-two-notes
 
@@ -292,50 +292,50 @@ make_case drift-one-unmeasured "MUMMMMMMM"
 readings drift-one-unmeasured 80.0 "${HEALTHY[@]}"
 rm -rf "$TMPROOT/drift-one-unmeasured/dl-1002/part-cold-cost-1"
 reading drift-one-unmeasured 2 80.0 "84.0, 85.0, 84.5" 1 step
-drifted "#3863 a run that went unmeasured alone is counted by its step clock reading, and one such among eight healthy is green" green "*suite-cold 0.850 (line 0.930)." drift-one-unmeasured
+drifted "#3863 a run that went unmeasured alone is counted by its step clock reading, and one such among eight healthy is green" green "*suite-cold 0.850 (line 0.958)." drift-one-unmeasured
 
 make_case drift-five-unmeasured "UMUMUMUMU"
 for n in 1 3 5 7 9; do reading drift-five-unmeasured "$n" 80.0 "84.0, 85.0, 84.5" 1 step; done
 for n in 2 4 6 8; do reading drift-five-unmeasured "$n" 80.0 67.2; done
-drifted "#3863 five of nine runs that went unmeasured alone are red together, by their step clock readings" red "*took 1.050 of its limit, past its line of 0.930*" drift-five-unmeasured
+drifted "#3863 five of nine runs that went unmeasured alone are red together, by their step clock readings" red "*took 1.050 of its limit, past its line of 0.958*" drift-five-unmeasured
 answered "#3863 where the streak, with a measured tree between each two, is green" green "main's commit c000000002, run 1002, measured it, with 1 unmeasured tree(s) newer than it*" drift-five-unmeasured
 
 make_case drift-one-slow "$(rep M 9)"
 readings drift-one-slow 80.0 67.2 61.0 70.4 240.0 72.8 64.0 68.0 69.6 66.0
-drifted "#3863 one run three times its limit among eight healthy ones does not fail it: that run is the per run limit's to fail" green "*suite-cold 0.850 (line 0.930)." drift-one-slow
+drifted "#3863 one run three times its limit among eight healthy ones does not fail it: that run is the per run limit's to fail" green "*suite-cold 0.850 (line 0.958)." drift-one-slow
 
 make_case drift-four-slow "$(rep M 9)"
 readings drift-four-slow 80.0 96.0 67.2 96.0 67.2 96.0 67.2 96.0 67.2 67.2
-drifted "#3863 four of nine at 1.200 of their limit leave the middle one healthy, so it is green (their mean is 1.000)" green "*suite-cold 0.840 (line 0.930)." drift-four-slow
+drifted "#3863 four of nine at 1.200 of their limit leave the middle one healthy, so it is green (their mean is 1.000)" green "*suite-cold 0.840 (line 0.958)." drift-four-slow
 
 make_case drift-five-slow "$(rep M 9)"
-readings drift-five-slow 80.0 76.0 48.0 76.0 48.0 76.0 48.0 76.0 48.0 76.0
-drifted "#3863 five of nine at 0.950 are red however fast the other four were (their mean is 0.794)" red "*took 0.950 of its limit, past its line of 0.930*" drift-five-slow
+readings drift-five-slow 80.0 78.0 48.0 78.0 48.0 78.0 48.0 78.0 48.0 78.0
+drifted "#3863 five of nine at 0.975 are red however fast the other four were (their mean is 0.808)" red "*took 0.975 of its limit, past its line of 0.958*" drift-five-slow
 
 make_case drift-at-limit "$(rep M 9)"
-readings drift-at-limit 80.0 74.4 74.4 74.4 74.4 74.4 74.4 74.4 74.4 74.4
-drifted "#3863 the middle one at 0.930 exactly is inside the line" green "*suite-cold 0.930 (line 0.930)." drift-at-limit
+readings drift-at-limit 100.0 95.8 95.8 95.8 95.8 95.8 95.8 95.8 95.8 95.8
+drifted "#3863 the middle one at 0.958 exactly is inside the line" green "*suite-cold 0.958 (line 0.958)." drift-at-limit
 
 make_case drift-just-past "$(rep M 9)"
-readings drift-just-past 80.0 74.5 74.5 74.5 74.5 74.5 74.5 74.5 74.5 74.5
-drifted "#3863 and at 0.931 it is past it" red "*took 0.931 of its limit, past its line of 0.930*" drift-just-past
+readings drift-just-past 100.0 95.9 95.9 95.9 95.9 95.9 95.9 95.9 95.9 95.9
+drifted "#3863 and at 0.959 it is past it" red "*took 0.959 of its limit, past its line of 0.958*" drift-just-past
 
 # The first reading is the one read. A run takes a second only when its first was past the limit,
 # and passes alone on the least of them: 84.0 then 70.0 against 80.0 passes at 70.0, and is 1.050 here.
 make_case drift-first-reading "$(rep M 9)"
 for n in 1 3 5 7 9; do reading drift-first-reading "$n" 80.0 "84.0, 70.0"; done
 for n in 2 4 6 8; do reading drift-first-reading "$n" 80.0 67.2; done
-drifted "#3863 each run is read by its first reading, never the least it passed on" red "*took 1.050 of its limit, past its line of 0.930*" drift-first-reading
+drifted "#3863 each run is read by its first reading, never the least it passed on" red "*took 1.050 of its limit, past its line of 0.958*" drift-first-reading
 
 # Each run's own limit: 76.0 is 0.950 of 80.0 and 0.792 of the 96.0 a fast runner gets.
 make_case drift-own-limit "$(rep M 9)"
 readings drift-own-limit 96.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0
-drifted "#3863 a reading is held against the limit its own run printed: 76.0 of a fast runner's 96.0 is healthy" green "*suite-cold 0.792 (line 0.930)." drift-own-limit
+drifted "#3863 a reading is held against the limit its own run printed: 76.0 of a fast runner's 96.0 is healthy" green "*suite-cold 0.792 (line 0.958)." drift-own-limit
 
 make_case drift-newest-nine "$(rep M 21)"
 readings drift-newest-nine 80.0 "${HEALTHY[@]}"
-for n in 10 11 12 13 14 15 16 17 18 19 20 21; do reading drift-newest-nine "$n" 80.0 76.0; done
-drifted "#3863 only the newest nine are read: twelve slow trees older than nine healthy ones are not" green "*suite-cold 0.840 (line 0.930)." drift-newest-nine
+for n in 10 11 12 13 14 15 16 17 18 19 20 21; do reading drift-newest-nine "$n" 80.0 78.0; done
+drifted "#3863 only the newest nine are read: twelve slow trees older than nine healthy ones are not" green "*suite-cold 0.840 (line 0.958)." drift-newest-nine
 grep -q 'c000000010' <<< "$(sed -n 's/^cost-drift-why=//p' <<< "$(run_case drift-newest-nine)")" \
   && check "#3863 and the tenth tree is named nowhere in its answer" "the answer names c000000010" \
   || check "#3863 and the tenth tree is named nowhere in its answer" ok
@@ -344,7 +344,7 @@ grep -q 'c000000010' <<< "$(sed -n 's/^cost-drift-why=//p' <<< "$(run_case drift
 # the streak, which needs no reader, still answers. The real reader is made to fail: each run's
 # records hold a FOLDER where the tool gathers the lines, so the reader is handed a folder to open.
 make_case drift-reader-broken "$(rep M 9)"
-readings drift-reader-broken 80.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0
+readings drift-reader-broken 80.0 78.0 78.0 78.0 78.0 78.0 78.0 78.0 78.0 78.0
 for n in 1 2 3 4 5 6 7 8 9; do mkdir -p "$TMPROOT/drift-reader-broken/dl-$((1000 + n))/cost-notes.txt/held"; done
 got="$(run_case drift-reader-broken)"
 case "$got" in
@@ -353,20 +353,20 @@ case "$got" in
 esac
 
 make_case drift-reader-broken-one "$(rep M 10)"
-readings drift-reader-broken-one 80.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0
+readings drift-reader-broken-one 80.0 78.0 78.0 78.0 78.0 78.0 78.0 78.0 78.0 78.0 78.0
 mkdir -p "$TMPROOT/drift-reader-broken-one/dl-1003/cost-notes.txt/held"
-drifted "#3863 one tree the reader fails on is passed over for the next older one, and the verdict names it with what the reader said" red "*took 0.950 of its limit, past its line of 0.930*(run 1002) 0.950, c000000004 (run 1004) 0.950*(run 1010) 0.950). Passed over, the reader having failed on its lines (it exited 2, *could not be read*): c000000003. One run passes alone*" drift-reader-broken-one
+drifted "#3863 one tree the reader fails on is passed over for the next older one, and the verdict names it with what the reader said" red "*took 0.975 of its limit, past its line of 0.958*(run 1002) 0.975, c000000004 (run 1004) 0.975*(run 1010) 0.975). Passed over, the reader having failed on its lines (it exited 2, *could not be read*): c000000003. One run passes alone*" drift-reader-broken-one
 
 make_case drift-newest-slow "$(rep M 21)"
-readings drift-newest-slow 80.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0
+readings drift-newest-slow 80.0 78.0 78.0 78.0 78.0 78.0 78.0 78.0 78.0 78.0
 for n in 10 11 12 13 14 15 16 17 18 19 20 21; do reading drift-newest-slow "$n" 80.0 67.2; done
-drifted "#3863 and nine slow trees are red however many healthy ones lie behind them" red "*took 0.950 of its limit, past its line of 0.930*" drift-newest-slow
+drifted "#3863 and nine slow trees are red however many healthy ones lie behind them" red "*took 0.975 of its limit, past its line of 0.958*" drift-newest-slow
 
 # Each question asks GitHub for four commits per run it needs, and the fake serves no more than it
 # is asked for, so a tool asking for too few never reaches runs it should have read.
 make_case drift-lookback "$(rep M 12)"
-for n in 4 5 6 7 8 9 10 11 12; do reading drift-lookback "$n" 80.0 76.0; done
-drifted "#3863 nine readings behind three trees without one are reached, because it asks for four commits per run it needs" red "*took 0.950 of its limit, past its line of 0.930*c000000004 (run 1004) 0.950*(run 1012) 0.950). Passed over, having no row: c000000001, c000000002, c000000003. One run passes alone*" drift-lookback
+for n in 4 5 6 7 8 9 10 11 12; do reading drift-lookback "$n" 80.0 78.0; done
+drifted "#3863 nine readings behind three trees without one are reached, because it asks for four commits per run it needs" red "*took 0.975 of its limit, past its line of 0.958*c000000004 (run 1004) 0.975*(run 1012) 0.975). Passed over, having no row: c000000001, c000000002, c000000003. One run passes alone*" drift-lookback
 make_case streak-lookback "$(rep N 10)$(rep U "$STREAK")"
 answered "#3406 $STREAK unmeasured trees behind ten with no green record still turn the streak red, because the walk asks for enough commits" red "it was unmeasured on each of main's last $STREAK readable trees:*(run 1011)*(run $((1010 + STREAK)))*" streak-lookback
 
@@ -374,7 +374,7 @@ answered "#3406 $STREAK unmeasured trees behind ten with no green record still t
 # without a reading, and the streak, which needs no reader, still answers. The tool is run from a
 # folder holding it alone, so tools/gate-cost-rows.py is not beside it.
 make_case drift-no-reader "$(rep M 9)"
-readings drift-no-reader 80.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0
+readings drift-no-reader 80.0 78.0 78.0 78.0 78.0 78.0 78.0 78.0 78.0 78.0
 mkdir -p "$TMPROOT/lone"
 cp "$TOOL" "$TMPROOT/lone/ci-cold-cost-streak.sh"
 got="$(FAKE="$TMPROOT/drift-no-reader" STREAK_GH="$TMPROOT/bin/gh" STREAK_REPO=owner/repo RUNNER_TEMP="$TMPROOT" bash "$TMPROOT/lone/ci-cold-cost-streak.sh" 2> "$TMPROOT/drift-no-reader.err")"
@@ -418,13 +418,13 @@ for keep in 9 8 7 6 5 4 3 2 1 0; do
   pushed=$((pushed + 1))
 done
 case "$first" in
-  *"cost-drift=green"$'\n'"cost-drift-why=every one of the drafts gate's 2 cost rows was within its line"*"budget-test-pr-review 0.682 (line 0.813), suite-cold 0.840 (line 0.930)"*) check "#4370 a planted rise in one row, nine runs each well inside its limit, is green while the middle is under its line" ok ;;
+  *"cost-drift=green"$'\n'"cost-drift-why=every one of the drafts gate's 2 cost rows was within its line"*"budget-test-pr-review 0.682 (line 0.813), suite-cold 0.840 (line 0.958)"*) check "#4370 a planted rise in one row, nine runs each well inside its limit, is green while the middle is under its line" ok ;;
   *) check "#4370 a planted rise in one row, nine runs each well inside its limit, is green while the middle is under its line" "answered: $(tr '\n' '|' <<< "$first" | cut -c1-600)" ;;
 esac
 [ "$red_at" = 5 ] \
   && check "#4370 as the rise goes on, each run at most 0.900 of the 11 seconds, main is red within nine pushes: at the fifth, when the middle passes its line of 0.813" ok \
   || check "#4370 as the rise goes on, each run at most 0.900 of the 11 seconds, main is red within nine pushes: at the fifth, when the middle passes its line of 0.813" "red at push '${red_at:-never}': $(tr '\n' '|' <<< "$got" | cut -c1-600)"
-drifted "#4370 and that red names the row and its runs, and only that row as past its line" red "1 of the drafts gate's cost rows ran close to their limit over main's last runs. budget-test-pr-review: the middle one of the last 9 runs with a reading took 0.864 of its limit, past its line of 0.813 (newest first: c000000001 (run 1001) 0.900*Within their line: suite-cold 0.840 (line 0.930)." rise
+drifted "#4370 and that red names the row and its runs, and only that row as past its line" red "1 of the drafts gate's cost rows ran close to their limit over main's last runs. budget-test-pr-review: the middle one of the last 9 runs with a reading took 0.864 of its limit, past its line of 0.813 (newest first: c000000001 (run 1001) 0.900*Within their line: suite-cold 0.840 (line 0.958)." rise
 
 # A row in the middle of its limit stays green beside a cold row that is green too.
 make_case middle "$(rep M 9)"
@@ -437,14 +437,14 @@ drifted "#4370 a row in the middle of its limit is green" green "every one of th
 make_case one-row-short "$(rep M 9)"
 readings one-row-short 80.0 "${HEALTHY[@]}"
 for n in 1 2 3 4 5; do budget_row one-row-short "$n" 5.5; done
-drifted "#4370 a row with readings in only five trees is unmeasured beside a green row, naming the trees without it" unmeasured "1 of the drafts gate's cost rows had fewer than the 9 runs with a reading it needs*budget-test-pr-review: only 5 runs had a reading*passed over, having no reading of it: c000000006 (run 1006), c000000007 (run 1007), c000000008 (run 1008), c000000009 (run 1009)*Within their line: suite-cold 0.840 (line 0.930).*" one-row-short
+drifted "#4370 a row with readings in only five trees is unmeasured beside a green row, naming the trees without it" unmeasured "1 of the drafts gate's cost rows had fewer than the 9 runs with a reading it needs*budget-test-pr-review: only 5 runs had a reading*passed over, having no reading of it: c000000006 (run 1006), c000000007 (run 1007), c000000008 (run 1008), c000000009 (run 1009)*Within their line: suite-cold 0.840 (line 0.958).*" one-row-short
 
 # Trees from before #4370 handed back the cold line alone. The cold row is read from them, and a
 # newer row is passed over in them, never counted, as far as the window and no further.
 make_case transition "$(rep M 18)"
 readings transition 80.0 "${HEALTHY[@]}" "${HEALTHY[@]}"
 for n in 1 2 3; do budget_row transition "$n" 5.5; done
-drifted "#4370 the trees from before every row was handed on judge the cold row and leave a newer row unmeasured" unmeasured "*budget-test-pr-review: only 3 runs had a reading*Within their line: suite-cold 0.840 (line 0.930).*" transition
+drifted "#4370 the trees from before every row was handed on judge the cold row and leave a newer row unmeasured" unmeasured "*budget-test-pr-review: only 3 runs had a reading*Within their line: suite-cold 0.840 (line 0.958).*" transition
 rm -f "$TMPROOT/transition/calls"; run_case transition > /dev/null
 n="$(grep -c '^run download' "$TMPROOT/transition/calls" || true)"
 [ "$n" = "$DRIFT_WINDOW" ] && check "#4370 and it reads no further than the window's $DRIFT_WINDOW trees, looking for the newer row's readings" ok \
@@ -454,7 +454,7 @@ n="$(grep -c '^run download' "$TMPROOT/transition/calls" || true)"
 make_case both-records "$(rep M 9)"
 readings both-records 80.0 "${HEALTHY[@]}"
 for n in 1 2 3 4 5 6 7 8 9; do mkdir -p "$TMPROOT/both-records/dl-$((1000 + n))/part-cost-rows-1"; cp "$TMPROOT/both-records/dl-$((1000 + n))/part-cold-cost-1/cold-cost.txt" "$TMPROOT/both-records/dl-$((1000 + n))/part-cost-rows-1/cost-rows.txt"; done
-drifted "#4370 the cold line handed on in both records is read once" green "*suite-cold 0.840 (line 0.930)." both-records
+drifted "#4370 the cold line handed on in both records is read once" green "*suite-cold 0.840 (line 0.958)." both-records
 
 # suite-warm's cache goes unfilled now and then (15 of 79 saved main logs), and the row then prints
 # a reading of another case. Short of its runs for that alone, it is named and not judged, and the
@@ -466,7 +466,7 @@ for n in $(seq 1 "$DRIFT_WINDOW"); do
   if [ $((n % 3)) = 0 ]; then row warm-unfilled "$n" "$(WARM_LINE 2.1 "; the cache was never filled, the judgement that fills it having run out of the gate's seconds after 11.2 s, so the first reading here filled it")"
   else row warm-unfilled "$n" "$(WARM_LINE 2.1 "")"; fi
 done
-drifted "#4370 a row whose cache went unfilled in a third of the window is named and not judged, and the answer is unmeasured so the push is counted" unmeasured "1 of the drafts gate's cost rows had its cache go unfilled in too many of main's newest*suite-warm: only 8 runs*Within their line: suite-cold 0.840 (line 0.930).*" warm-unfilled
+drifted "#4370 a row whose cache went unfilled in a third of the window is named and not judged, and the answer is unmeasured so the push is counted" unmeasured "1 of the drafts gate's cost rows had its cache go unfilled in too many of main's newest*suite-warm: only 8 runs*Within their line: suite-cold 0.840 (line 0.958).*" warm-unfilled
 
 # A control is held past its limit: red when its middle falls under its line, a margin of 20
 # percent past the limit, as it nears passing a gate it must fail.
@@ -497,7 +497,7 @@ kept_line="$(python3 -B "$DIR/gate-cost-rows.py" keep "$real.log" 2>&1)"
 [ "$kept_line" = "$(cat "$real")" ] || miss="$miss keep picked '$kept_line' out of a log holding the real note;"
 make_case drift-real "$(rep M 9)"
 for n in 1 2 3 4 5 6 7 8 9; do mkdir -p "$TMPROOT/drift-real/dl-$((1000 + n))/part-cost-rows-4"; cp "$real" "$TMPROOT/drift-real/dl-$((1000 + n))/part-cost-rows-4/cost-rows.txt"; done
-case "$(run_case drift-real)" in *"cost-drift=green"*"suite-cold 0.855 (line 0.930)"*) ;; *) miss="$miss nine trees holding that real note were not read as 0.855 of the limit each;" ;; esac
+case "$(run_case drift-real)" in *"cost-drift=green"*"suite-cold 0.855 (line 0.958)"*) ;; *) miss="$miss nine trees holding that real note were not read as 0.855 of the limit each;" ;; esac
 [ -z "$miss" ] && check "#3863 #4370 the second check reads the lines the drafts suite prints and the workflow keeps, a real one included" ok \
   || check "#3863 #4370 the second check reads the lines the drafts suite prints and the workflow keeps, a real one included" "${miss# }"
 
@@ -672,7 +672,7 @@ kept_green="$(sed -n 's/^unanswered-in-a-row=//p' "$rec" 2> /dev/null)"
 then="$(in_a_row "$W8" "$W8_RC" "$rec" $((UNANSWERED - 1)) | drift_of)"
 # shellcheck disable=SC2254
 case "$green/$kept_green/$then" in
-  "cost-drift=green"$'\n'"cost-drift-why=every one of the drafts gate's 1 cost rows was within its line"*"suite-cold 0.840 (line 0.930)"*$'\n'"exit 0/0/cost-drift=unmeasured"$'\n'"cost-drift-why="*" That is $((UNANSWERED - 1)) push(es) to main in a row"*$'\n'"exit 0")
+  "cost-drift=green"$'\n'"cost-drift-why=every one of the drafts gate's 1 cost rows was within its line"*"suite-cold 0.840 (line 0.958)"*$'\n'"exit 0/0/cost-drift=unmeasured"$'\n'"cost-drift-why="*" That is $((UNANSWERED - 1)) push(es) to main in a row"*$'\n'"exit 0")
     check "#3863 a green answer in between starts the count again, so one short of the setting on each side of it is never red" ok ;;
   *) check "#3863 a green answer in between starts the count again, so one short of the setting on each side of it is never red" "green: $(tr '\n' '|' <<< "$green" | cut -c1-200) kept: '$kept_green' then: $(tr '\n' '|' <<< "$then" | cut -c1-300)" ;;
 esac
@@ -681,7 +681,7 @@ kept_slow="$(sed -n 's/^unanswered-in-a-row=//p' "$rec" 2> /dev/null)"
 then="$(in_a_row "$W8" "$W8_RC" "$rec" $((UNANSWERED - 1)) | drift_of)"
 # shellcheck disable=SC2254
 case "$slow/$kept_slow/$then" in
-  "cost-drift=red"$'\n'"cost-drift-why=1 of the drafts gate's cost rows ran close to their limit"*"took 0.950 of its limit, past its line of 0.930"*$'\n'"exit 0/0/cost-drift=unmeasured"$'\n'"cost-drift-why="*" That is $((UNANSWERED - 1)) push(es) to main in a row"*$'\n'"exit 0")
+  "cost-drift=red"$'\n'"cost-drift-why=1 of the drafts gate's cost rows ran close to their limit"*"took 0.975 of its limit, past its line of 0.958"*$'\n'"exit 0/0/cost-drift=unmeasured"$'\n'"cost-drift-why="*" That is $((UNANSWERED - 1)) push(es) to main in a row"*$'\n'"exit 0")
     check "#3863 a red answer for running slow is an answer too: it stays that red, in its own words, and starts the count again" ok ;;
   *) check "#3863 a red answer for running slow is an answer too: it stays that red, in its own words, and starts the count again" "slow: $(tr '\n' '|' <<< "$slow" | cut -c1-200) kept: '$kept_slow' then: $(tr '\n' '|' <<< "$then" | cut -c1-300)" ;;
 esac

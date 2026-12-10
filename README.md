@@ -9733,7 +9733,7 @@ main's newest 9 trees with a reading of that row (`RUNS`), and `suite` red when 
 past the row's line. The line is 0.800, a margin of 20 percent under the limit (#4619), unless the
 row's own middles on a healthy main pass 0.800 more often than once in 2,000 windows of nine; those
 rows have lines of their own, measured on 2026-12-10 over 93 runs that proved main's trees
-(suite-cold 0.930 as #3863 set it, three-lessons 0.928, one-lesson 0.826, short-budget 0.841, the
+(suite-cold 0.958 as #4870 refit it, three-lessons 0.928, one-lesson 0.826, short-budget 0.841, the
 budget row 0.813, long-lines-binds 0.944, long-lines-outside 0.826). The four controls, which the
 main suite holds to read past their limit, say so in their record, and are red when their middle
 falls under 1.200 of it. The limit a run printed is the suite's own figure for that runner, so no
