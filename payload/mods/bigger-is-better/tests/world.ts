@@ -41,13 +41,14 @@ export const kit: { name: string; register: Register } = {
         gh: async input => (await ask('gh', input)) ?? undefined,
         mergeHelper: async input => (await ask('mergeHelper', input)) ?? undefined,
         repo: async input => ask('repo', input),
+        ghRepo: async input => ask('ghRepo', input),
         linkRepo: async input => ask('linkRepo', input),
         blocked: async input => {
           await ask('blocked', input)
         },
         // The kit's other members each refuse by name, so a test fails loudly should the mod ask one.
         card: nope('card'), commands: nope('commands'),
-        goal: nope('goal'), ghRepo: nope('ghRepo'), pythonText: nope('pythonText'), login: nope('login'), account: nope('account'),
+        goal: nope('goal'), pythonText: nope('pythonText'), login: nope('login'), account: nope('account'),
         bandRow: nope('bandRow'), clearBandRow: nope('clearBandRow'), pane: nope('pane'), clearPane: nope('clearPane'),
         press: nope('press'), clickable: nope('clickable'), isDans: nope('isDans'), hold: nope('hold'), release: nope('release'),
       }
@@ -574,7 +575,7 @@ export const onBranch = (branch: string, issues: number[] = [], over: Partial<Tr
   ...over,
 })
 
-type Asked = { command?: string; path?: string; words?: string[]; root?: string | null; remote?: string | null; link?: string; assignments?: boolean }
+type Asked = { command?: string; path?: string; words?: string[]; root?: string | null; remote?: string | null; link?: string; spelling?: string; assignments?: boolean }
 
 // mod-kit's own readings the world gives where a test sets none. The line a guard asks about before
 // taking the reader's word that a command sets no value, the merge helper's file, read as a run of
@@ -888,9 +889,12 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
           const row = API_MERGE_FIXTURES.find(f => f.words.join('\n') === words.join('\n'))
           return row === undefined ? answer({ exitCode: 1, stdout: '', stderr: `no reading of ${words.join(' ')} is in mod-kit's api-merge-fixtures.ts` }) : answer(ok(JSON.stringify(row.gh)))
         }
-        const repoAt = words.indexOf('--repo')
-        const rest = words.slice(3).filter((w, i) => !w.startsWith('-') && i + 3 !== repoAt + 1)
-        return answer(ok(JSON.stringify({ sub: words[1], act: words[2], flags: [], positionals: rest, ...(repoAt === -1 ? {} : { named: words[repoAt + 1] }), unreadable: false })))
+        // The repository flag is read wherever it stands after gh, as mod-kit reads it.
+        const repoAt = words.findIndex(w => w === '--repo' || w === '-R' || w.startsWith('--repo='))
+        const joined = repoAt !== -1 && (words[repoAt] as string).includes('=')
+        const named = repoAt === -1 ? undefined : joined ? (words[repoAt] as string).slice('--repo='.length) : words[repoAt + 1]
+        const plain = words.filter((_, i) => repoAt === -1 || (i !== repoAt && (joined || i !== repoAt + 1)))
+        return answer(ok(JSON.stringify({ sub: plain[1], act: plain[2], flags: [], positionals: plain.slice(3).filter(w => !w.startsWith('-')), ...(named === undefined ? {} : { named }), unreadable: false })))
       }
       if (what === 'blocked') {
         drawn.push(input as Record<string, unknown>)
@@ -898,6 +902,11 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
       }
       if (what === 'mergeHelper') return answer(ok(JSON.stringify(tctl.helper[words.join(' ')] ?? (words.length === 1 && HELPER_RUN.test(words[0] as string) ? RUNS_HELPER : null))))
       if (what === 'repo') return answer(ok(JSON.stringify({ github: /github\.com[:/](.+?)(\.git)?$/.exec(input.remote ?? '')?.[1] ?? null, name: 'app' })))
+      if (what === 'ghRepo') {
+        const parts = (input.spelling ?? '').split('/').filter(Boolean)
+        const named = parts[0]?.toLowerCase() === 'github.com' ? parts.slice(1) : parts
+        return answer(ok(JSON.stringify(named.length === 2 ? named.join('/').toLowerCase() : null)))
+      }
       if (what === 'linkRepo') {
         const [scheme, , host, owner, name] = (input.link ?? '').split('/')
         return answer(ok(JSON.stringify(scheme === 'https:' && host === 'github.com' && owner && name ? `${owner}/${name}` : null)))

@@ -202,11 +202,11 @@ async function judgedStatus($: EngineInterface, call: Call, subject: Subject): P
  * `positionals`, and the repository it names (undefined for none, so the folder's; null for one
  * that cannot be read). `api` is there for a merge sent through GitHub's API that names no pull
  * request by number: a GraphQL document, which names one by an id and says nothing of its
- * repository, one that cannot be read, or a merge of one branch into another. `filled` is there
- * for a gh command that only may be a merge: the word the shell fills in where `pr` or `merge`
- * would stand.
+ * repository, one that cannot be read, or a merge of one branch into another, whose `head` is the
+ * branch it merges in where its words give one. `filled` is there for a gh command that only may
+ * be a merge: the word the shell fills in where `pr` or `merge` would stand.
  */
-export type MergeCommand = { positionals: string[]; named?: string | null; unreadable: boolean; api?: 'graphql' | 'graphql-unread' | 'branches'; filled?: string }
+export type MergeCommand = { positionals: string[]; named?: string | null; unreadable: boolean; api?: 'graphql' | 'graphql-unread' | 'branches'; head?: string; filled?: string }
 
 /** Whether the shell fills a word in: it holds a variable or a substitution. */
 export const expands = (word: string): boolean => /[$`]/.test(word)
@@ -225,7 +225,12 @@ const apiMergeOf = (gh: Gh): MergeCommand | undefined => {
   const placed = named === undefined ? {} : { named }
   if (pull !== undefined) return { positionals: [pull], ...placed, unreadable: false }
   const document = merges.find(m => m.by === 'graphql')
-  if (document === undefined) return { positionals: [], ...placed, unreadable: false, api: 'branches' }
+  if (document === undefined) {
+    // The last head field is the one gh sends. One the shell fills in, one gh reads from a file
+    // (@) and a body sent whole give no branch in the command's words.
+    const head = gh.api.input ? undefined : gh.api.fields.flatMap(f => (f.startsWith('head=') ? [f.slice('head='.length)] : [])).pop()
+    return { positionals: [], ...placed, unreadable: false, api: 'branches', ...(head === undefined || head === '' || expands(head) || head.startsWith('@') ? {} : { head }) }
+  }
   return { positionals: [], unreadable: false, api: document.isRead ? 'graphql' : 'graphql-unread' }
 }
 
