@@ -17,11 +17,22 @@ GitHub is read through `gh`, as whichever logged in account can see the reposito
 one first, then each other, its token scoped to the one call and never switched (Dan runs sessions
 under several accounts at once). That walk is lib/merge-target.sh's mt_pr_view, written again here
 because this is python; its cases are the same and so are its reasons (claude-config#463, #1173).
+
+Every gh call goes through the GitHub allowance helper (gh_allowance.py, #4841), which stops the run
+under the floor kept for merges; a call it holds is a GitHubError naming the allowance. The helper is
+beside this file in a vendored copy (vendor-score.py copies it), and in hooks/lib in claude-config.
 """
 import json
 import os
 import re
 import subprocess
+import sys
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+# Beside this file first (a vendored copy), then claude-config's hooks/lib.
+sys.path.insert(0, os.path.join(_HERE, "..", "..", "..", "hooks", "lib"))
+sys.path.insert(0, _HERE)
+import gh_allowance  # noqa: E402
 
 ISSUE_MARK = "design-score-issue"
 MILESTONE_MARK = "design-score-milestone"
@@ -249,9 +260,11 @@ def read_score_comment(body):
 class GitHub:
     """`gh` as whichever logged in account can see each repository."""
 
-    def __init__(self, gh="gh", runner=subprocess.run):
+    def __init__(self, gh="gh", runner=None):
         self.gh = gh
-        self.run = runner
+        self.run = runner or subprocess.run
+        # A test that stands in for gh as a function is not GitHub, so has no allowance to keep.
+        self.held = runner is None
         self.accounts = {}   # repo -> the account that could see it ("" for the active one)
         self._others = None
 
@@ -280,7 +293,12 @@ class GitHub:
                     continue
                 env["GH_TOKEN"] = tok.stdout.strip()
             try:
-                proc = self.run([self.gh] + args, capture_output=True, env=env, cwd=cwd)
+                if self.held:
+                    proc = gh_allowance.run(args, gh=self.gh, env=env, cwd=cwd, text=False)
+                else:
+                    proc = self.run([self.gh] + args, capture_output=True, env=env, cwd=cwd)
+            except gh_allowance.Stopped as err:
+                raise GitHubError("%s %s" % (gh_allowance.MARK, err.said))
             except OSError as err:
                 raise GitHubError("gh could not be run (%s)" % err)
             if proc.returncode == 0:

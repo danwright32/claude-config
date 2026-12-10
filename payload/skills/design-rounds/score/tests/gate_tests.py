@@ -38,14 +38,21 @@ def check(name, ok, detail=""):
 T = tempfile.mkdtemp(prefix="design-score-gate-test.")
 BIN = os.path.join(T, "bin")
 os.makedirs(BIN)
+# Under GH_DEBUG=api it logs the allowance GHA_FAKE_ALLOWANCE names, as gh does, read by the
+# allowance helper every call goes through (hooks/lib/gh-allowance.sh, #4841).
+FAKE_LOG = os.path.normpath(os.path.join(SCORE_DIR, "..", "..", "..", "hooks", "gh-allowance-fixtures", "fake-log.sh"))
 with open(os.path.join(BIN, "gh"), "w") as fh:
-    fh.write("#!/bin/sh\nexec python3 %s \"$@\"\n" % os.path.join(HERE, "fake_gh.py"))
+    fh.write("#!/bin/bash\n. '%s' && gha_fake_log\nexec python3 %s \"$@\"\n" % (FAKE_LOG, os.path.join(HERE, "fake_gh.py")))
 os.chmod(os.path.join(BIN, "gh"), 0o755)
 FAKE = os.path.join(T, "gh")
 os.makedirs(FAKE)
 ENV = dict(os.environ, PATH=BIN + os.pathsep + os.environ["PATH"], FAKE_GH=FAKE)
 ENV.pop("GH_REPO", None)
 ENV.pop("GH_TOKEN", None)
+for name in ("GHA_RUN", "GHA_FAKE_ALLOWANCE", "GH_ALLOWANCE_FLOOR"):
+    ENV.pop(name, None)
+ENV["GH_ALLOWANCE_STATE_DIR"] = os.path.join(T, "allowance")
+os.makedirs(ENV["GH_ALLOWANCE_STATE_DIR"])
 
 REPO = "acme/widgets"
 HEAD = "1" * 40
@@ -167,14 +174,14 @@ def routes(issue9=MATCH_ISSUE, comments=None, design_bytes=design_html, extra=()
         r.append({"args": ["api", "repos/%s/commits/%s" % (REPO, sha)], "out": {"sha": sha, "commit": {"tree": {"sha": tree}}}})
     r += [{"args": ["api", "repos/%s/issues/9" % REPO], "out": issue9},
           {"args": ["api", "repos/%s/issues/5" % REPO], "out": PLAIN_ISSUE},
-          {"args": ["api", "repos/%s/issues/9/comments?per_page=100" % REPO, "--paginate", "--slurp"],
-           "out": [comments if comments is not None else [comment(MATCHED)]]},
+          {"args": ["api", "repos/%s/issues/9/comments?per_page=100" % REPO],
+           "out": comments if comments is not None else [comment(MATCHED)]},
           {"args": ["api", "-H", "Accept: application/vnd.github.raw",
                     "repos/%s/contents/%s?ref=%s" % (REPO, DESIGN, HEAD)], "out": design_bytes.decode()}]
     if milestone is not None:
         r += [{"args": ["api", "repos/%s/milestones/3" % REPO], "out": milestone},
-              {"args": ["api", "repos/%s/issues?milestone=3&state=all&per_page=100" % REPO, "--paginate", "--slurp"],
-               "out": [milestone_issues or []]}]
+              {"args": ["api", "repos/%s/issues?milestone=3&state=all&per_page=100" % REPO],
+               "out": milestone_issues or []}]
     with open(os.path.join(FAKE, "routes.json"), "w") as fh:
         json.dump(r, fh)
     with open(os.path.join(FAKE, "accounts"), "w") as fh:
@@ -558,8 +565,8 @@ def post_routes(milestone=True, issues=None, head=HEAD, comment_rc=0):
     view = {"number": 12, "url": "https://github.com/%s/pull/12" % REPO, "headRefOid": head,
             "milestone": {"number": 3, "title": "Agent capacity"} if milestone else None}
     r = [{"args": ["pr", "view", "12", "--repo", REPO, "--json", "number,url,headRefOid,milestone"], "out": view},
-         {"args": ["api", "repos/%s/issues?milestone=3&state=all&per_page=100" % REPO, "--paginate", "--slurp"],
-          "out": [issues if issues is not None else [PLAIN_ISSUE, MATCH_ISSUE]]},
+         {"args": ["api", "repos/%s/issues?milestone=3&state=all&per_page=100" % REPO],
+          "out": issues if issues is not None else [PLAIN_ISSUE, MATCH_ISSUE]},
          {"args": ["pr", "comment"], "out": "", "rc": comment_rc, "err": "HTTP 422: could not comment"},
          {"args": ["issue", "comment"], "out": ""}]
     with open(os.path.join(FAKE, "routes.json"), "w") as fh:
@@ -951,6 +958,16 @@ check("and the comment and the screen both say it was left out, so this score is
 rc, out, body = post_score(variant(reads=["src/styles/caf\udcff.css"]), "not-utf8.json")
 check("a list holding a file name that is not valid UTF-8 is still measured and the score posts",
       rc == 0 and "Traceback" not in out and body != "", out)
+
+# Under the allowance floor kept for merges (#4841) a read is held, and the gate says why it could not
+# judge rather than reading on: the answer that showed the floor is the last call made.
+routes()
+ENV["GHA_FAKE_ALLOWANCE"] = "core 100"
+rc, reason, out = gate("gh issue close 9")
+del ENV["GHA_FAKE_ALLOWANCE"]
+check("under the allowance floor the close is not let through unjudged", rc != 0 or reason, out)
+check("and the reason names the allowance", "STOPPED FOR THE GITHUB ALLOWANCE" in reason, reason or out)
+check("GitHub is asked once, the answer that showed the floor", len(calls()) == 1, calls())
 
 shutil.rmtree(T, ignore_errors=True)
 print()
