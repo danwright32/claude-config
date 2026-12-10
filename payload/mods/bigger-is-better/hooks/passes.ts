@@ -9,9 +9,14 @@
 // A subject is a branch of a repository (`<main working tree>@<branch>`), one issue of it
 // (`issue:<main working tree>#<number>`), or a checkout on no branch (`tree:<its root>`). A pass
 // on a branch that names an issue, and one on an issue, lasts past its session. Any other pass is
-// kept under its session as well as its subject, so another session never finds it.
+// kept under its session as well as its subject, so another session never finds it. A checkout on
+// no branch has no pull request a merge could end a pass at and no place a result could be
+// recorded for, so no claim is kept for one: the main session's is refused, and a dispatched
+// agent's is kept for its issue (agents.ts). An exemption may still be kept for one.
 //
-// A caller can rely on: subjectAt reading git once for a checkout and its HEAD; readPass giving a
+// A caller can rely on: subjectAt reading git once for a checkout and its HEAD while HEAD names a
+// ref, giving a checkout mid rebase the branch being rebased, and giving a checkout on no branch
+// its repository's main working tree as `main`; readPass giving a
 // pass whole or the reason it is none, by the reader of the format that wrote it; passFor giving
 // the live pass a change is made under, or saying whether one ended; a pass written from Dan's
 // answer never being replaced by one a tool wrote; placedThere and notOnDisk refusing a path that
@@ -90,8 +95,8 @@ export const branchSubject = (root: string, main: string, branch: string, isDefa
   shown: `${branch} in ${base(main)}`,
   git,
 })
-/** The subject of a checkout on no branch: its own root, for its session only. */
-export const treeSubject = (root: string, git: string): Subject => ({ key: `tree:${root}`, root, main: root, branch: null, issues: [], lasting: false, shown: `the detached checkout ${base(root)}`, git })
+/** The subject of a checkout on no branch: its own root, for its session only, in the repository whose main working tree is `main`. */
+export const treeSubject = (root: string, main: string, git: string): Subject => ({ key: `tree:${root}`, root, main, branch: null, issues: [], lasting: false, shown: `the detached checkout ${base(root)}`, git })
 /** The subject one issue of a repository is. */
 export const issueSubject = (main: string, issue: number): string => `issue:${main}#${issue}`
 
@@ -301,7 +306,8 @@ export const CLAIM_DESCRIPTION =
   'Bind an offer Dan answered in this session to the branch you are about to change, before the first change. ' +
   'The guard shows Dan a line naming the offer and the version he chose. The main session claims with "offer", and only an offer he picked a version on. ' +
   'An agent the main session dispatched calls this once its worktree is made and before its first change, with "issue" in place of "offer" and the folder of its worktree as the path: it is taken only where the main session recorded a dispatch for that issue, and it answers with the version to build. ' +
-  'On a branch that names an issue the claim lasts until its pull request merges; anywhere else it lasts for this session.'
+  'On a branch that names an issue the claim lasts until its pull request merges; on any other branch it lasts for this session. ' +
+  "A checkout on no branch takes no claim from the main session, and an agent's claim there is kept for its issue."
 
 export const COVER_SCHEMA = {
   type: 'object',
@@ -458,9 +464,12 @@ export async function subjectsRead($: EngineInterface): Promise<{ subjects: Subj
 }
 
 /**
- * The subject of a change to `path`: null outside a git checkout. Git is asked which branch a
- * checkout is on once for the checkout and what its HEAD holds, and again only once HEAD moved. It
- * throws when the checkout cannot be read, which is the guard's own failure and never a verdict.
+ * The subject of a change to `path`: null outside a git checkout. The branch is mod-kit's reading,
+ * so a rebase in progress is the branch it is rebasing, and a checkout on no branch is placed in
+ * its repository's main working tree. Git is asked once for a checkout and what its HEAD holds
+ * while HEAD names a ref, and again only once HEAD moved; a HEAD that holds a commit is asked about
+ * at every change. It throws when the checkout cannot be read, which is the guard's own failure and
+ * never a verdict.
  */
 export async function subjectAt($: EngineInterface, path: string): Promise<Subject | null> {
   const root = await $.modkit.workingTree({ path: tidy(path) })
@@ -473,16 +482,18 @@ export async function subjectAt($: EngineInterface, path: string): Promise<Subje
   }
   const was = kept[root]
   const { headAt, head } = await headOf($, root, was?.headAt)
-  if (was !== undefined && was.headAt === headAt && was.head === head) return was.subject
+  const same = was !== undefined && was.headAt === headAt && was.head === head
+  // A HEAD that holds a commit reads the same before, during and after a rebase stopped on that
+  // commit, so only a subject read from a HEAD that names a ref is answered from what was kept.
+  if (was !== undefined && same && head.startsWith('ref:')) return was.subject
   const git = folderOf(headAt)
+  const b = await $.modkit.branch({ path: root })
+  if (b === null) return null
   let subject: Subject
-  if (!head.startsWith('ref:')) subject = treeSubject(root, git)
-  else {
-    const b = await $.modkit.branch({ path: root })
-    if (b === null) return null
-    if ('unreadable' in b) throw new Error(`git could not say which branch ${root} is on: ${b.unreadable}`)
-    subject = branchSubject(b.root, b.main, b.branch, b.isDefault, b.issues, git)
-  }
+  if ('branch' in b) subject = branchSubject(b.root, b.main, b.branch, b.isDefault, b.issues, git)
+  else if (b.isDetached === true && b.main !== null) subject = treeSubject(root, b.main, git)
+  else throw new Error(`git could not say which branch ${root} is on: ${b.unreadable}`)
+  if (was !== undefined && same && was.subject.key === subject.key && was.subject.main === subject.main) return subject
   try {
     await keep($, root, { headAt, head, subject })
   } catch {
@@ -818,17 +829,33 @@ async function unkeep($: EngineInterface, w: Written, version: number, offer: st
 
 export type Found = { pass: Pass; key: string } | { none: 'no-pass' | 'pass-ended' }
 
+// The issues of the repository `main` that `agent` holds a pass for, written in `session`. A
+// checkout on no branch names no issue, and an agent's claim there is kept for the issue its
+// dispatch names, so its changes are placed by who makes them. A stored value that is no pass of
+// such an issue is another subject's and is passed over.
+async function claimedOnNoBranch($: EngineInterface, main: string, agent: string, session: string): Promise<string[]> {
+  const lead = `issue:${main}#`
+  const out: string[] = []
+  for (const key of (await $.store.keys()).filter(k => k.startsWith(PASS_PREFIX))) {
+    const v: unknown = await $.store.get(key)
+    if (isFields(v) && typeof v.subject === 'string' && v.subject.startsWith(lead) && v.agent === agent && v.session === session) out.push(v.subject)
+  }
+  return out
+}
+
 /**
  * The live pass a change to `subject` is made under: a claim before any other, the branch's own
- * before an issue's. With none, whether a pass was there and has ended. A pass written for an
+ * before an issue's. A change `agent` makes in a checkout on no branch is also under the pass that
+ * agent claimed for an issue of the repository. With none, whether a pass was there and has ended. A pass written for an
  * exempt pairing has ended once the pairing is out of the pairings file. It throws when a stored
  * pass, or the pairings file such a pass rests on, cannot be read, which is the guard's own failure
  * and never a verdict.
  */
-export async function passFor($: EngineInterface, subject: Subject): Promise<Found> {
+export async function passFor($: EngineInterface, subject: Subject, agent: string | null = null): Promise<Found> {
   const session = await $.session.id()
   const places: [string, string][] = [[subject.key, await passKey(subject.key, subject.lasting, session)]]
   for (const n of subject.issues) places.push([issueSubject(subject.main, n), await passKey(issueSubject(subject.main, n), true, session)])
+  if (subject.branch === null && agent !== null) for (const name of await claimedOnNoBranch($, subject.main, agent, session)) places.push([name, await passKey(name, true, session)])
   let found: { pass: Pass; key: string } | undefined
   let ended = false
   for (const [name, key] of places) {
@@ -1132,6 +1159,14 @@ export const replacedSaid = (replaced: Pass | undefined): { replaced?: PassKind;
 export const replacedTold = (replaced: Pass | undefined, offer: string, shown: string): string =>
   replaced !== undefined && replaced.kind === 'claimed' && replaced.offer !== undefined && replaced.offer !== offer ? ` It replaces the claim under offer ${replaced.offer} that ${shown} was built under.` : ''
 
+/**
+ * What refuses the main session's claim for a checkout on no branch, with the way out. A pass ends
+ * at the merge of its branch's pull request and a result is recorded for a branch or an issue, and
+ * a checkout on no branch has neither.
+ */
+export const onNoBranch = (root: string): string =>
+  `${clip(root)} is on no branch, so no pull request could end a pass kept for it and no result could be recorded for the job. Nothing was claimed. Check out the job's branch there, or name a path in the worktree the job is built in, then send the claim again.`
+
 async function takeClaim($: EngineInterface, input: Record<string, unknown>, agent: string | null): Promise<Answer> {
   if (agent !== null) return refused($, 'claim', 'subagent', `Only the main session claims an offer for a job. ${SUBAGENT}`, { agent })
   const problem = claimProblem(input)
@@ -1143,6 +1178,7 @@ async function takeClaim($: EngineInterface, input: Record<string, unknown>, age
   if (!('subject' in at)) return at
   const { stored } = offer
   const { subject } = at
+  if (subject.branch === null) return refused($, 'claim', 'detached', onNoBranch(subject.root), { offer: id })
   const now = await $.clock.now()
   const session = await $.session.id()
   const pass: Pass = {
@@ -1176,7 +1212,7 @@ async function takeClaim($: EngineInterface, input: Record<string, unknown>, age
     `the claim stands in the guard's store and is missing from ${DECISIONS}`,
   )
   const instead = replacedTold(kept.replaced, id, subject.shown)
-  const lasts = subject.lasting ? "It lasts until the guard sees this branch's pull request merge." : 'It lasts for this session only, since this checkout is on no branch that names an issue.'
+  const lasts = subject.lasting ? "It lasts until the guard sees this branch's pull request merge." : 'It lasts for this session only, since this checkout is on its default branch or on a branch that names no issue.'
   const aside = kept.aside ?? []
   const over = aside.length
     ? ` The guard kept ${passesSaid(aside.length)} for it that did not read as one (${aside.join('; ')}), and this claim replaces ${aside.length === 1 ? 'it: it is' : 'them: each is'} kept in ${await errorsShown($)}.`

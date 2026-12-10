@@ -146,7 +146,7 @@ async function ignored($: EngineInterface, root: string, path: string): Promise<
 async function judged($: EngineInterface, call: Call, subject: Subject, files: readonly string[], lines: number | null, status: { made: number; first: boolean } | null): Promise<void> {
   if (!files.length) return
   if (isReviewerBranch(subject.branch)) return reviewerSeen($, call, subject, files[0] as string)
-  const found = await passFor($, subject)
+  const found = await passFor($, subject, call.agent)
   if ('none' in found) {
     if (status !== null)
       await event($, 'unseen-change', { subject: subject.key, tool: call.tool, why: found.none, count: files.length, made: status.made, first: status.first, files: files.slice(0, FILES_LOGGED), agent: call.agent, ms: (await $.clock.now()) - call.began })

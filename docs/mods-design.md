@@ -9260,18 +9260,48 @@ measured and set by #4186.
   the session's state holds (key `subjects`, the newest 50 checkouts). Where the HEAD file is
   kept is asked of git once for a checkout (`git rev-parse --git-path HEAD`, which answers for a
   linked worktree too) and the file is read from there after: the mod walks no git folder
-  itself, which is mod-kit's part to keep. So git is asked once for a checkout and its HEAD. A
+  itself, which is mod-kit's part to keep. So git is asked once for a checkout and its HEAD,
+  while HEAD names a ref (the next decision, #4743, says what is asked when it names none). A
   subject is put with those kept at the version they were read at, and a write the engine
   refuses is made again from a new read, `KEEP_TRIES` times. A merge takes what is kept as the
   branches this session read, so a caller writing what it read before it asked git would put a
   checkout another caller kept since back on the branch it had left, and the issues the newer
   branch names would keep their passes past its merge (the reads this rests on are under
   [what was measured](#what-was-measured-of-passes-and-the-watcher)). A subject no try could
-  keep is read from git again at the next change. A
-  detached head never asks for a branch and is keyed on its root. A path is placed by the file
+  keep is read from git again at the next change. A path is placed by the file
   it names, each `.` and `..` followed first (`tidy`): without that a path that climbs out of
   its checkout is placed inside it, which is recorded under
   [what was measured](#what-was-measured-of-passes-and-the-watcher).
+- **A checkout whose HEAD holds a commit is read by mod-kit like any other (#4743).** As first
+  built, `subjectAt` read a HEAD file that named no ref as a checkout on no branch without asking
+  mod-kit, and took the checkout's own folder as its main working tree. Both were wrong. A rebase
+  in progress leaves HEAD holding a commit, so a claim sent then was kept for a `tree:` subject
+  no merge ends; and a linked worktree on no branch was placed in a repository of its own, so a
+  dispatch recorded from one was found by no builder on a branch, a result sent with a path in
+  one found no job, and a merge run from one was held for nothing. Now mod-kit's `branch` is
+  asked for every checkout: a rebase in progress is the branch being rebased (#1210), and a
+  detached head (`isDetached`, #4469) is a `tree:<its root>` subject whose `main` is the main
+  working tree git names. A HEAD that holds a commit reads the same before, during and after a
+  rebase stopped on that commit, so a subject read from one is never answered from what the
+  session kept: mod-kit is asked at every change there, and what is kept is written only when it
+  differs. Any other answer mod-kit marks `unreadable` is still the guard's own failure.
+- **No claim is kept for a checkout on no branch (#4743).** A pass ends at the merge of its
+  branch's pull request, a merge is held for a branch or an issue, and the result tool places
+  only those two (`placedIn`), and a checkout on no branch has neither: of 262 claimed jobs in
+  the store on 2026-12-09, 5 were kept for one, each by mistake, each claimed again on a branch
+  or an issue within a day, and the result of each was refused until then with words that said
+  the claim was in another repository. So the main session's claim there is refused (`detached`
+  in `claim-refused`) with the way out: check out the job's branch, or name a path in the
+  worktree the job is built in. A dispatched agent's claim there is kept for the issue its
+  dispatch names (`onIssue` in `hooks/agents.ts`): the pass is the issue's, it lasts, the merge
+  that closes the issue ends it, and a result is placed for it. A checkout on no branch names
+  no issue, so the watcher finds that pass by who made the change: `passFor` takes the agent of
+  the call and looks among the passes of this session for one that agent holds on an issue of
+  the repository, and a change there by anyone else is under no pass. An exemption, an urgent
+  patch and a release are still kept for the `tree:` subject, for the session, as before. A
+  claim the store already holds for a `tree:` subject is never placed: the result tool's refusal
+  says it was on no branch when it was claimed and to claim the offer again from the job's
+  branch. The cover tool refuses a checkout on no branch as before.
 - **A pass is one stored record a subject**, under `pass:<SHA-256 of the subject>`. A pass lasts
   past its session on a branch that names an issue and is not the default one, and on an issue.
   Every other pass (the default branch, a branch naming no issue, a checkout on no branch) is
