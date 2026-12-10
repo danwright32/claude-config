@@ -34,9 +34,14 @@ check(){ if [[ "$3" == *"$2"* ]]; then ok; else bad "$1"; echo "  expected to co
 # in $FX, with every character but letters and digits made _, or fails when <name>.fail is there.
 BIN="$WORKDIR/bin"; mkdir -p "$BIN"
 export FX="$WORKDIR/fx"
+# Under GH_DEBUG=api it logs the allowance GHA_FAKE_ALLOWANCE names, as gh does (gh-allowance.sh).
+export GHA_FAKE_LOG_LIB="$DIR/gh-allowance-fixtures/fake-log.sh"
+export GH_ALLOWANCE_STATE_DIR="$WORKDIR/allowance"; mkdir -p "$GH_ALLOWANCE_STATE_DIR"
+unset GHA_RUN GHA_FAKE_ALLOWANCE GH_ALLOWANCE_FLOOR 2>/dev/null || true
 cat > "$BIN/gh" <<'EOS'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FX/gh-calls"
+. "$GHA_FAKE_LOG_LIB" && gha_fake_log
 [ "${1:-}" = api ] || { echo "fake gh: only api is faked" >&2; exit 3; }
 shift
 ep=""
@@ -107,6 +112,14 @@ check "#4769 and the second page of a run's jobs" "runs/101/jobs?filter=all&per_
 check "#4769 the jobs of every attempt are asked for" "filter=all" "$(grep -m 1 '/jobs' "$FX/gh-calls")"
 check "#4769 merged pull requests are counted into the default branch, in the window" "q=repo:$R is:pr is:merged base:main merged:$S..$U" "$(grep search "$FX/gh-calls")"
 check_eq "#4769 the call count printed is the calls made" "8" "$(calls)"
+
+# Under the allowance floor (#4841) a price stops at its next call and answers unreadable for that
+# reason, exit 0 as every answer here is, saying why on stderr; never a price of what it had read.
+world
+out="$(GHA_FAKE_ALLOWANCE="core 300" price)"; rc=$?
+check_eq "#4841 under the allowance floor a price is unreadable for the floor, after the one call" "price: unreadable allowance-floor calls=1|0" "$out|$rc"
+check "#4841 ... saying why on stderr" "STOPPED FOR THE GITHUB ALLOWANCE: merge-ahead price stopped" "$(cat "$WORKDIR/stderr")"
+check_eq "#4841 ... and GitHub was asked once" "1" "$(calls)"
 
 # Rounding, alone, through price-runs: 1s is 1 minute, 60s is 1, 61s is 2, 0s is 0 (fixture times,
 # not measured).

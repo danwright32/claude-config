@@ -68,7 +68,8 @@
 # printed. MERGE_GAP_NOW (epoch seconds) is the clock the windows end at, a test seam; unset, the
 # real clock. gh is reached through PATH. It reads only, and writes nothing but those two files.
 #
-# Exit: 0 every window measured or empty, 1 GitHub did not answer for something a window needed, 64 arguments it cannot read. Every
+# Exit: 0 every window measured or empty, 1 GitHub did not answer for something a window needed, 75 it
+# stopped at the GitHub allowance floor (what it printed is partial), 64 arguments it cannot read. Every
 # number in this header is one the code sets or a definition, not measured.
 set -uo pipefail
 
@@ -100,8 +101,17 @@ first_since=$(( last_until - windows * len ))
 iso(){ jq -rn --argjson t "$1" '$t | todateiso8601'; }
 
 max_runs="${MERGE_GAP_MAX_RUNS:-1000}"; [[ "$max_runs" =~ ^[1-9][0-9]*$ ]] || usage "MERGE_GAP_MAX_RUNS must be a whole number from 1."
+# Every call goes through the allowance floor (payload/hooks/lib/gh-allowance.sh, #4841): once an
+# answer leaves the hour's allowance under it, the report stops at its next call, exit 75.
+TOOLS_DIR="${BASH_SOURCE[0]%/*}"; [ "$TOOLS_DIR" != "${BASH_SOURCE[0]}" ] || TOOLS_DIR=.
+. "$TOOLS_DIR/../payload/hooks/lib/gh-allowance.sh" || usage "payload/hooks/lib/gh-allowance.sh could not be loaded, so the report could not keep the allowance floor and asked GitHub nothing."
 calls=0
-api(){ calls=$((calls + 1)); ans="$(gh api "$@" 2>/dev/null)"; }   # sets ans; never in a substitution
+api(){   # sets ans; never in a substitution, so a stop ends the report itself
+  local rc
+  calls=$((calls + 1)); ans="$(gha_gh api "$@" 2>/dev/null)"; rc=$?
+  [ "$rc" -ne "$GHA_STOP_EXIT" ] || gha_stop_exit "the merge gap report"
+  return "$rc"
+}
 
 work="$(mktemp -d)" || usage "could not make a temporary folder."
 trap 'rm -rf "$work"' EXIT
