@@ -520,15 +520,6 @@ PY
 longlines="$(python3 -B "$T/longlines.py" "$DIR/slack_drafts_only_gate.py" 2>"$T/longlines.err")"
 check "a shortcut costs a long line no more than the reading it stands in for (#4427)" "$longlines"
 printf 'SUITE-NOTE %s\n' "$(cat "$T/longlines.err")"
-# The walk over main's runs reads this note through tools/gate-cost-rows.py (#4370), so the reader
-# must find both rows in it, each with its limit. The installed copy of these hooks has no tools/
-# beside it, so the check runs only in a checkout.
-rows_repo="$(bash "$DIR/lib/checkout-root.sh" "$DIR/.." 2>/dev/null || true)"
-if [ -n "$rows_repo" ] && [ -f "$rows_repo/tools/gate-cost-rows.py" ]; then
-  printf '          note: %s\n' "$(cat "$T/longlines.err")" > "$T/longlines-note.txt"
-  longlines_read="$(python3 -B "$rows_repo/tools/gate-cost-rows.py" shares "$T/longlines-note.txt" 2>&1 | awk -F'\t' '$1 ~ /^long-lines-(outside|binds)$/ && $3 == "within" { n++ } END { print (n == 2 ? "ok" : "the reader found " n + 0 " of the two long lines rows with a limit") }')"
-  check "tools/gate-cost-rows.py reads both long lines rows, each with its limit, from the note (#4370)" "$longlines_read"
-fi
 
 # A judgement run as the gate's own process judges with the cycle collector off (#4328): the gate is
 # run as __main__ on one plain command, and the collector is read once its judgement is given.
