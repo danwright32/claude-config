@@ -16,8 +16,10 @@ publishes and never carried by the sync.
 
 What callers can rely on:
   * The copy is refused, and nothing is written, when it names a tool or step of the guard, an
-    issue number or one of the personal projects payload/CLAUDE.md lists, or mentions Dan (or says
-    he, him or his) anywhere but the quote paragraph under its title.
+    issue number or one of the personal projects tools/shared-skill/personal-projects.txt lists, or
+    mentions Dan (or says he, him or his) anywhere but the quote paragraph under its title. On the
+    personal MacBook it is also refused while that Mac's own projects.local.txt holds a project the
+    committed list lacks, or is missing, so a new project cannot slip past the check.
   * The version is 1.N.0, N being how many commits on main's first parent line touched the inputs
     (the skill, the team only text and this script). Two Macs at one main compute one version for
     one text. publish refuses to run when this file differs from main's copy, since then the text
@@ -58,6 +60,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -67,7 +70,9 @@ SKILL = "payload/skills/bigger-is-better/SKILL.md"
 PARTS = "tools/shared-skill/bigger-is-better"
 SELF = "tools/shared-skill/publish.py"
 INPUTS = [SKILL, PARTS, SELF]
-PROJECT_LIST = "payload/CLAUDE.md"
+PROJECT_LIST = "tools/shared-skill/personal-projects.txt"
+PERSONAL_MAC = "Daniels-MacBook-Pro-2"
+LOCAL_LIST = "projects.local.txt"
 PLUGIN = "bigger-is-better"
 PLUGIN_SKILL = f"plugins/{PLUGIN}/skills/{PLUGIN}/SKILL.md"
 PLUGIN_JSON = f"plugins/{PLUGIN}/.claude-plugin/plugin.json"
@@ -138,12 +143,29 @@ class Source:
         return r.stdout
 
 
+def this_mac():
+    # The same name hooks/lib/this-mac.sh gives: PROJECT_LIST_HOST, else the hostname to its first dot.
+    return (os.environ.get("PROJECT_LIST_HOST") or socket.gethostname()).split(".", 1)[0]
+
+
 def personal_projects(source):
     text = source.read(PROJECT_LIST)
-    m = re.search(r"^On Daniels-MacBook-Pro-2.*?$(.*?)^On Dans-MacBook-Pro:", text, re.S | re.M)
-    names = sorted({p.rstrip("/").rsplit("/", 1)[-1] for p in re.findall(r"`(~/[^`]+)`", m.group(1))}) if m else []
+    names = sorted({line.strip() for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")})
     if not names:
-        raise Refused(f"the personal MacBook's project list could not be read from {PROJECT_LIST}, so the copy cannot be checked for those names")
+        raise Refused(f"no personal project names could be read from {PROJECT_LIST}, so the copy cannot be checked for them")
+    if this_mac() == PERSONAL_MAC:
+        # Only this Mac's own list is read, and only here: the work MacBook's names work projects,
+        # which must never reach this public repository or a refusal printed from it.
+        local = Path(os.environ.get("CLAUDE_HOME") or Path.home() / ".claude") / LOCAL_LIST
+        try:
+            local_text = local.read_text(encoding="utf-8")
+        except OSError:
+            raise Refused(f"{local} is not on this Mac, so a project added here since {PROJECT_LIST} was written cannot be ruled out")
+        local_names = {p.rstrip("/").rsplit("/", 1)[-1] for p in re.findall(r"^- `(~/[^`]+)`", local_text, re.M)}
+        missing = sorted(local_names - set(names))
+        if missing:
+            raise Refused(f"{local} lists {', '.join(missing)}, which {PROJECT_LIST} does not, so the copy would not be checked for "
+                          f"{'it' if len(missing) == 1 else 'them'}. Add each to {PROJECT_LIST} on main")
     return names
 
 
