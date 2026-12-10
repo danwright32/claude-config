@@ -512,17 +512,23 @@ TM_JQ="$(mwr_script "${MWR_TIMINGS_JQ:-}" jq)"
 tm_t0=""; tm_part=""; tm_since=""; tm_merged=false; tm_head_part=checks
 tm_updates=""; tm_settles=""; tm_turns=""; tm_lost=""; tm_runs=""; tm_ready=""; tm_ready_after=""; tm_ready_head=""
 tm_ep_at=""; tm_ep_secs=0; tm_upd=""
+# The seconds in each part, in TM_PARTS order. Every name here is set as written, never through
+# printf -v or another name held in a variable: slack-drafts-only-gate.sh stops following this
+# script's variables at the first such binding, and could then no longer work out the paths the
+# main loop sources, so it would refuse every merge through this helper.
+tm_secs=()
 tm_settle_close(){
   [ -n "$tm_ep_at" ] || return 0
   tm_settles="$tm_settles${tm_settles:+,}{\"at\":$tm_ep_at,\"seconds\":$tm_ep_secs}"; tm_ep_at=""; tm_ep_secs=0
 }
 tm_at(){   # $1 = the part from now on, $2 = now, when the caller has it
-  local t="${2:-}" v d
+  local t="${2:-}" d i=0 p
   [ -n "$tm_t0" ] || return 0
   [ -n "$t" ] || t="$(now)"
   if [ -n "$tm_part" ]; then
     d=$(( t - tm_since )); [ "$d" -ge 0 ] || d=0
-    v="tm_s_$tm_part"; printf -v "$v" '%s' $(( ${!v:-0} + d ))
+    for p in $TM_PARTS; do [ "$p" = "$tm_part" ] && break; i=$(( i + 1 )); done
+    tm_secs[$i]=$(( ${tm_secs[$i]:-0} + d ))
     [ "$tm_part" != settle ] || tm_ep_secs=$(( tm_ep_secs + d ))
   fi
   # A settle wait is one stretch of main moving: the reads between its looks do not end it, and any
@@ -543,16 +549,21 @@ tm_wait_part(){
     *) printf other ;;
   esac
 }
-tm_event(){   # $1 = updates, turns or lost, $2 = the JSON object to add
-  local v="tm_$1"
+tm_event(){   # $1 = updates, turns, lost or runs, $2 = the JSON object to add
   [ -n "$tm_t0" ] || return 0
-  printf -v "$v" '%s' "${!v}${!v:+,}$2"
+  case "$1" in
+    updates) tm_updates="$tm_updates${tm_updates:+,}$2" ;;
+    turns) tm_turns="$tm_turns${tm_turns:+,}$2" ;;
+    lost) tm_lost="$tm_lost${tm_lost:+,}$2" ;;
+    runs) tm_runs="$tm_runs${tm_runs:+,}$2" ;;
+  esac
+  return 0
 }
 tm_write(){   # $1 = the run's exit
-  local t dir file line err p v parts=""
+  local t dir file line err p i=0 parts=""
   [ -n "$tm_t0" ] && [ -n "${slug:-}" ] || return 0
   t="$(now)"; tm_at "" "$t"; tm_settle_close
-  for p in $TM_PARTS; do v="tm_s_$p"; parts="$parts${parts:+,}\"$p\":${!v:-0}"; done
+  for p in $TM_PARTS; do parts="$parts${parts:+,}\"$p\":${tm_secs[$i]:-0}"; i=$(( i + 1 )); done
   # Under set -u an unset HOME read bare would end the exit trap here, before the rest of it.
   dir="${MWR_TIMINGS_DIR:-${HOME:+$HOME/.claude/state/merge-timings}}"
   if [ -z "$dir" ]; then
