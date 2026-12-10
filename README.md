@@ -5076,10 +5076,23 @@ holds under `ALLOW_RED_MERGE=1` too (claude-config#4839): with that override the
 the pull request and refuses a branch under `merge-line/`. Three refusals that leave no one pull
 request to read hold under it as well: two merges in one command, a merge through the GitHub API
 that nothing can name, and a folder holding more than one checkout. The override lifts the rules
-about the checks. A pull request the gate could name and still not read under the override (gh or
+about the checks and no other rule (claude-config#4867). It used to end the gate once the branch
+was read, so a merge let past a red check was also let through behind its base, unpinned, and
+around its repository's own merge tool. Those three rules have words of their own
+(`ALLOW_BEHIND_MERGE=1`, `ALLOW_UNPINNED_MERGE=1`, `SKIP_MERGE_TOOL=1`) and each holds under
+`ALLOW_RED_MERGE=1`, so a merge that needs more than one rule lifted carries each rule's word.
+Their refusals under the override say the checks were let past, never that the pull request is
+green. A repository with nothing that could have judged the pull request (no checks, and no
+workflow that runs on pull requests) leaves as it does without the override, with no base or pin
+asked for. A pull request the gate could name and still not read under the override (gh or
 jq missing, GitHub not answering after the usual tries, an answer naming no branch) passes, since
-the override is the stated remedy for a pull request GitHub will not answer about, and the gate says beside the merge that
-its branch could not be checked. Under the override every call to gh is stopped at one deadline,
+the override is the stated remedy for a pull request GitHub will not answer about, and the gate
+says beside the merge each rule that could not be checked: the one about `merge-line/`, the up to
+date rule and the commit pin, each of those two left out where its own word is in the command,
+and the merge tool's rule where that had not been asked yet (a repository named with `--repo`,
+whose tool is read from GitHub after the pull request, and a merge let through for want of gh or
+jq, which the gate finds before it looks for a tool). Under the override every call to gh is
+stopped at one deadline,
 25 seconds from the hook's start (a setting, not measured, inside the hook's 30 second timeout,
 past which the harness blocks the merge), so a GitHub that never answers ends in that notice
 (`hooks/test-block-red-merge.sh`).
@@ -5277,6 +5290,52 @@ without the marker starting its next line), and in all 13 the line the quote sta
 the finding was about. The other 10 did neither and stay unplaced. Each review records the two as
 `across` and `past_end` in `placement=`, and the report counts them under how placed; a mark now only
 ever says neither, and the report's shape count reads the older marks.
+
+#### Override words on a merge (#4867)
+
+An override word typed in front of a merge (`WORD=1 <the same command>`) lifts one rule, its own.
+`hooks/lib/merge-overrides.tsv` is the one table of which word lifts which rule, for every hook the
+hooks block registers that reads a merge: the merge gates, the two hooks that act after a merge
+(the quiz, and the merge of main into dev), and the gate on Monitor. This table is that file, row
+for row:
+
+| Hook | Word | What it lifts |
+|---|---|---|
+| `block-red-merge.sh` | `ALLOW_RED_MERGE=1` | The rules about the checks: a check that is red or has not finished, no checks where some were due, a workflow run still to finish, and a pull request the gate could not read. |
+| `block-red-merge.sh` | `SKIP_MERGE_TOOL=1` | The rule that a repository carrying its own merge tool merges through it. |
+| `block-red-merge.sh` | `ALLOW_BEHIND_MERGE=1` | The rule that the head holds the current tip of its base branch. |
+| `block-red-merge.sh` | `ALLOW_UNPINNED_MERGE=1` | The rule that the merge pins the commit at the head. |
+| `require-verification-run.sh` | `ALLOW_UNVERIFIED_MERGE=1` | The whole gate: the passing verification run each touched area needs, and the screenshots check, which is a part of it. |
+| `require-verification-run.sh` | `ALLOW_NO_SCREENSHOTS=1` | The screenshots check alone, never the run records. |
+| `require-changelog-tag.sh` | `ALLOW_UNTAGGED_MERGE=1` | The rule that the change carries a changelog record, except for a pull request labeled changelog/announce, which is judged in full. |
+| `pr-review-gate.sh` | `SKIP_PR_REVIEW=1` | The rule that the lessons review of the head has finished and its findings were read. |
+| `check-closing-merge.sh` | `SKIP_CLOSING_CHECK=1` | The rule about closing words in the pull request's body. |
+| `pr-merge-quiz.sh` | `SKIP_PR_QUIZ=1` | The quiz asked after a merge. |
+| `sync-main-to-dev.sh` | `SKIP_MAIN_DEV_SYNC=1` | The merge of main into dev after a merge into main. |
+| `check-work-names-merge.sh` | none | No override word. |
+| `design-score-gate.sh` | none | No override word. |
+| `lessons-merge-gate.sh` | none | No override word. |
+| `monitor-action-gate.sh` | none | No override word. |
+
+A word that lifts a second rule widens every use of it, and nothing where it is typed says so.
+That has shipped twice, and was found by reading both times, because each rule was only ever tried
+against its own word: the merge tool's rule and the commit pin shared one word (#347), and
+`ALLOW_RED_MERGE=1` let a merge past three rules that each had a word of their own (#4867).
+`hooks/test-merge-override-scope.sh` holds three things to the file. Each hook reads exactly the
+words its rows name, so a new word needs a row saying which rule it lifts, and a hook that reads a
+merge needs a row even when it takes none. The table above says what the rows say. And for a hook
+that takes more than one word (`block-red-merge.sh` and `require-verification-run.sh` today), each
+rule's refusal is produced by the real hook against a stand in gh and tried with no word, with
+each word alone and with each pair of words: the merge is refused unless one of the words given
+lifts that rule, and a refusal names the rule's own word. So a word that lets a merge past a rule
+that is not its own fails the suite, and so does a rule the suite holds no case for.
+
+A row can record one rule as a part of another, and lifting a rule lifts its parts: the
+screenshots check is a part of the verification gate, so `ALLOW_UNVERIFIED_MERGE=1`, which lifts
+the whole gate, lifts it too, while `ALLOW_NO_SCREENSHOTS=1` lifts it alone. A rule no word lifts
+(a branch under `merge-line/`, a pull request labeled `changelog/announce`) has no row, and its own
+hook's suite holds it. What the suite cannot see is a word read in a spelling other than the two
+the hooks use (a glob in a case, and a grep), unless its name starts `ALLOW_` or `SKIP_`.
 
 #### A pull request opens only once its branch's reviews are done (#4358)
 

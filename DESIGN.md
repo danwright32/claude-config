@@ -5352,3 +5352,69 @@ table; their merges and prices are in the comment.
   this baseline with its spread (#4773), so a change is judged against the range across windows,
   not one window. A repository with merges in only one or two windows (B, E, G and J here) has
   too few windows for a spread to compare with.
+
+## An override word lifts one rule, held by one table and a scan (#4867)
+
+`ALLOW_RED_MERGE=1` is the word for the rules about a pull request's checks. Until #4867
+`block-red-merge.sh` ended under it once the branch had been read, so the word also let a merge
+through behind its base, unpinned, and around its repository's own merge tool: three rules with
+words of their own (`ALLOW_BEHIND_MERGE=1`, `ALLOW_UNPINNED_MERGE=1`, `SKIP_MERGE_TOOL=1`), in a
+gate whose header already said each word answers only its own rule. It was the second time. The
+merge tool's rule and the commit pin shared one word until #347 (L448). Both were found by
+reading, because each rule's rows tried the rule against its own word and nothing tried it against
+another's.
+
+- **Three ways to refuse, sorted by what the override does with each.** `refuse` is untouched by
+  it: a rule no word lifts, and a rule with a word of its own, which looks for that word itself.
+  `deny_unread` is a pull request the command names that could not be read, which the override
+  lets through with a notice. `check_deny` is a rule about the checks, which the override lifts.
+  Before, one function served all three, and under the override it let the merge through unread
+  wherever it was called. That is why the merge tool's rule was skipped under the override: asked
+  there, its refusal would have passed the merge before the branch was read. With the refusals
+  sorted, that rule is asked under the override like any other.
+- **The rules about the rollup are one function, and the first one lifted ends them.** Under the
+  override the gate then goes on to the up to date rule and the commit pin, as it does for a green
+  pull request. The workflow runs are not read under it: no answer about them could change what
+  the gate does, and the read would spend the 25 seconds the override's reads share, which the
+  comparison with the base needs.
+- **A repository with nothing that could have judged the pull request leaves as it does without
+  the override.** No checks and no workflow that runs on pull requests is no verdict, so there is
+  nothing to have been earned against a base and nothing to pin, and a word that made the gate
+  ask for more than it asks without the word would read as a fault. A rule lifted on the way
+  there (a conflict with no checks) goes on to the two rules instead: once anything was lifted,
+  the gate never leaves as having had nothing to judge.
+- **A pull request not read still passes under the override, and the notice names every rule
+  that went unchecked.** This was the issue's open question, and the pass was kept: the override
+  stays the one word for a GitHub that will not answer, where refusing unless the other words
+  were typed too would have made an outage need three. The notice names the rule about
+  `merge-line/`, the up to date rule and the commit pin, each of those two left out where its own
+  word is in the command, and the merge tool's rule where that had not been asked yet.
+- **What the two rules say about the checks.** Their refusals said the pull request is green,
+  which was true because they were reached only on a green reading. Under the override they say
+  the override let the pull request past its checks and lifts no other rule.
+- **One table, and a scan by behavior.** `hooks/lib/merge-overrides.tsv` names, for each hook
+  that reads a merge, each word it takes and the one rule the word lifts.
+  `hooks/test-merge-override-scope.sh` holds each hook's file to its rows, the README's table to
+  the file, and, for a hook that takes more than one word, runs the real hook on a case that
+  trips one rule with no word, each word and each pair. A bash gate has no structure that says
+  which rule an exit belongs to, so scope is proven on cases and never read out of the code.
+- **A rule can be a part of another.** `ALLOW_UNVERIFIED_MERGE=1` leaves
+  `require-verification-run.sh` before the screenshots check, which has a word of its own. That
+  is recorded as the screenshots check being a part of the verification gate, since there is no
+  run to read pictures from, and a word lifts its own rule and that rule's parts.
+
+Counted on 2026-12-10: 11 hooks registered in the hooks block read a merge (8 of them are the
+gates the guard on gh asks), and between them they take 11 override words. Two take more than one,
+`block-red-merge.sh` (4) and `require-verification-run.sh` (2). The scan is 71 cases, 52 of them
+runs of a real hook. Run against the gate as it was, 9 of them failed: `ALLOW_RED_MERGE=1`, alone
+and beside each word that was not the rule's own, against each of the three rules it lifted. The
+scan took 47 seconds once, on a Mac at a load average between 25 and 45, which is one reading and
+no measure of its usual time.
+
+Not done. A rule no word lifts has no row and is not tried by the scan; each hook's own suite
+holds those (`merge-line/` under `ALLOW_RED_MERGE=1`, a pull request labeled `changelog/announce`
+under `ALLOW_UNTAGGED_MERGE=1`). The scan finds a word where a hook reads it as a glob or a grep,
+or by a name starting `ALLOW_` or `SKIP_`, so a word of another name read another way is not
+listed. And `block-red-merge.sh` still leaves with nothing said, under the override, where it
+cannot read the command at all (a library missing, neither jq nor python3, a payload that will
+not parse): those exits said nothing before and were not changed.
