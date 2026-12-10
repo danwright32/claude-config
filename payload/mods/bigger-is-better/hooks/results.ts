@@ -2701,7 +2701,8 @@ async function judgedIn($: EngineInterface, callId: unknown, at: Repo, on: { bra
   if (named !== undefined && expands(named))
     return anyHeld($, at, kept.passes, 'unreadable-command', { ...MERGES, what: filledIn(named), way: `Send it again ${PLAIN_WORDS}`, safe: SAFE_PLAIN }, left, heldFor)
   // Naming no pull request, it is gh that reads one from the branch of the folder it runs in.
-  if (named === undefined && on === null) return anyHeld($, at, kept.passes, 'another-repository', { ...MERGES, what: 'it names no pull request', way: NAME_IT, safe: SAFE_NAMED }, left, heldFor)
+  const asked: { named: string } | { on: NonNullable<typeof on> } | null = named !== undefined ? { named } : on !== null ? { on } : null
+  if (asked === null) return anyHeld($, at, kept.passes, 'another-repository', { ...MERGES, what: 'it names no pull request', way: NAME_IT, safe: SAFE_NAMED }, left, heldFor)
   const pr = named ?? 'of this branch'
   const branch = branchOf(gh)
   // A job with no bigger pick is sized once its merge has returned, whatever is read ahead of it.
@@ -2715,10 +2716,7 @@ async function judgedIn($: EngineInterface, callId: unknown, at: Repo, on: { bra
   }
   const read = await pullRead($, root, main, gh, await left())
   if ('pull' in read) return pullJudged($, callId, at, gh, read.pull, kept.passes, after, heldFor)
-  if (named === undefined) {
-    if (on === null) throw new Error('a merge naming no pull request was read with no folder of its own to read one from')
-    return unnamedHeld($, callId, at, on, gh, read.unread, kept.passes, after, heldFor, left, sizedAfter)
-  }
+  if ('on' in asked) return unnamedHeld($, callId, at, asked.on, gh, read.unread, kept.passes, after, heldFor, left, sizedAfter)
   // gh saying the word it names is no pull request of this repository is an answer: the merge is of
   // nothing here, so it runs, and the line says none was read.
   if (NOT_THERE.test(read.unread)) {
@@ -2729,7 +2727,7 @@ async function judgedIn($: EngineInterface, callId: unknown, at: Repo, on: { bra
     sizedAfter()
     return []
   }
-  return namedUnread($, at, named, read.unread, heldFor, branch)
+  return namedUnread($, at, asked.named, read.unread, heldFor, branch)
 }
 
 // A merge whose pull request the command names and gh did not read for any other reason (an HTTP
