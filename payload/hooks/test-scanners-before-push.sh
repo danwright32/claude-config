@@ -1305,6 +1305,11 @@ budget_ready(){   # $1 = repo -> the file its held scanner writes once holding
   printf '%s' "$TMPROOT/$(basename "$1").budget-ready"
 }
 add_held_scanner(){   # $1 = repo  $2 = name  $3 = the hold file  $4 = exit code once released  [$5 = siblings it waits for, by name]
+  # The record of runs and the process id are kept by name, so a name given twice adds one case's
+  # runs to another's count.
+  grep -q -x -F -e "$2" "$TMPROOT/held-names" 2>/dev/null \
+    && check "every held scanner in this suite has a name of its own" "$2 is already another case's held scanner, whose record of runs and process id this one would add to"
+  printf '%s\n' "$2" >> "$TMPROOT/held-names"
   cat > "$1/payload/hooks/test-$2.sh" <<EOF
 #!/usr/bin/env bash
 [ -z "\${HELD_STARTS_LATE:-}" ] || sleep "\$HELD_STARTS_LATE"
@@ -1523,7 +1528,7 @@ held_gone latec && held_gone sibc && check "#3541 and both held scanners end onc
 #     Nothing waits a length of time (L290): the call's own deadline of 120 seconds is a setting
 #     only a hang reaches, since the held scanner lets go by itself at 60 (both not measured).
 R4359="$(mkrepo waitspass)"; HOLD4359="$TMPROOT/hold-4359"; : > "$HOLD4359"
-add_scanner "$R4359" alpha 0; add_held_scanner "$R4359" kappa "$HOLD4359" 0 alpha; commit_all "$R4359"
+add_scanner "$R4359" alpha 0; add_held_scanner "$R4359" omicron "$HOLD4359" 0 alpha; commit_all "$R4359"
 READY4359="$(budget_ready "$R4359")"
 printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$R4359" > "$TMPROOT/4359.payload"
 rm -f "$TMPROOT/4359.rc" "$TMPROOT/4359.out" "$TMPROOT/4359.err"
@@ -1538,7 +1543,7 @@ if [ -e "$READY4359" ] && [ ! -e "$TMPROOT/4359.rc" ] && [ -e "$HOLD4359" ]; the
 else
   check "#4359 a push whose scanner is still running waits for it, with no answer yet" "exit=$(cat "$TMPROOT/4359.rc" 2>/dev/null) said=$(head -c 600 "$TMPROOT/4359.err" 2>/dev/null)"
 fi
-note_held kappa; rm -f "$HOLD4359"
+note_held omicron; rm -f "$HOLD4359"
 wait "$_bg4359" 2>/dev/null
 [ "$(cat "$TMPROOT/4359.rc" 2>/dev/null)" = 0 ] \
   && check "#4359 and goes through once they finish clean, with no second push" ok \
@@ -1546,8 +1551,8 @@ wait "$_bg4359" 2>/dev/null
 grep -q 'whole tree scan(s) passed before this push' "$TMPROOT/4359.out" 2>/dev/null \
   && check "#4359 saying what it scanned" ok \
   || check "#4359 saying what it scanned" "out=$(head -c 600 "$TMPROOT/4359.out" 2>/dev/null)"
-[ "$(held_runs kappa)" = "1" ] && check "#4359 after one run of the scanner it waited for" ok \
-  || check "#4359 after one run of the scanner it waited for" "kappa runs=$(held_runs kappa)"
+[ "$(held_runs omicron)" = "1" ] && check "#4359 after one run of the scanner it waited for" ok \
+  || check "#4359 after one run of the scanner it waited for" "omicron runs=$(held_runs omicron)"
 
 R1881="$(mkrepo outoftime)"; HOLD1881="$TMPROOT/hold-1881"; : > "$HOLD1881"
 add_scanner "$R1881" alpha 0; add_held_scanner "$R1881" omega "$HOLD1881" 0 alpha; commit_all "$R1881"
