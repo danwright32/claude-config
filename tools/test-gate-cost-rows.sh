@@ -271,13 +271,18 @@ has "#4370 a row's share is its FIRST reading over its limit: 31.4 of 36.0" "$(p
 has "#4370 the cold row's share is its reading over its limit: 60.4 of 77.0" "$(printf 'suite-cold\t0.784\twithin')" "$out"
 has "#4370 the budget row's share is its seconds over the budget: 6.710 of 11" "$(printf 'budget-test-pr-review\t0.610\twithin')" "$out"
 has "#4370 a control's share is read too, held past its limit" "$(printf 'slow-reader\t1.974\tpast')" "$out"
-check "#4370 a row whose cache was never filled has no share, its reading being of another case" "$([[ "$out" != *suite-warm* ]] && echo ok || echo "$out")"
+has "#4370 a row whose cache was never filled has no share, its reading being of another case, and says so rather than being left out" "$(printf 'suite-warm\tunfilled\twithin')" "$out"
 check "#4370 a row that prints no limit has no share" "$([[ "$out" != *long-lines* ]] && echo ok || echo "$out")"
 { cat "$WORK/run.txt"; printf '          note: drafts gate on Linux, bash tests/test-claude-sync.sh from an empty cache: at 40.0 (%s) (#3167)\n' "${cold_body/samples 60.4/samples 40.0}"; } > "$WORK/twice.txt"
 out="$(python3 -B "$TOOL" shares "$WORK/twice.txt" 2>&1)"
 check "#4370 a row printed twice in one run has no share, and the others still do" "$([[ "$out" != *"suite-cold"$'\t'* ]] && [[ "$out" == *"one-lesson"$'\t'* ]] && [[ "$out" == *"suite-cold: 2 readings"* ]] && echo ok || echo "$out")"
 out="$(python3 -B "$TOOL" shares "$WORK/bare.log" 2>&1)"; rc=$?
 check "#4370 shares exits 1 on a run holding no cost line" "$([ "$rc" = 1 ] && [[ "$out" == *"holds no drafts gate cost line"* ]] && echo ok || echo "exit $rc: $out")"
+# The main suite's cost lines, when its log shows them, stand in for its two notes, never for the
+# other suites' notes, which are rows of their own (#4370 review).
+{ printf 'cost measured (#2918): %s\n' "$GOOD"; printf '%s\n%s\n' "$BUDGET_NOTE" "$LONG_NOTE"; } > "$WORK/marked.txt"
+out="$(python3 -B "$TOOL" shares "$WORK/marked.txt" 2>&1)"
+check "#4370 a run whose log shows the main suite's cost lines still gives the budget row and both long lines rows" "$([[ "$out" == *"budget-test-pr-review"$'\t'* ]] && [[ "$out" == *"long-lines-outside"$'\t'* ]] && [[ "$out" == *"long-lines-binds"$'\t'* ]] && echo ok || echo "$out")"
 
 # THE ONE RULE (#4370, #4619): over the newest runs that have a reading of a row, the middle share
 # of RUNS of them against that row's line. A row held within its limit is red past its line, a
@@ -323,6 +328,39 @@ judge_tsv mixed-dir own-suite within 0.500 0.500 0.500 0.500 0.500 0.500 0.500 0
 printf 'r1\town-suite\t0.500\tpast\n' >> "$WORK/mixed-dir.tsv"
 out="$(python3 -B "$TOOL" judge "$WORK/mixed-dir.tsv" 2>&1)"; rc=$?
 check "#4370 a row whose runs disagree on which way it is held is unmeasured, never judged either way" "$([ "$rc" = 1 ] && [[ "$out" == unmeasured*"held within its limit in some runs and past it in others"* ]] && echo ok || echo "exit $rc: $out")"
+
+# THE WINDOW (#4370 review): a row is read from main's newest WINDOW runs and no further, with or
+# without a reading of it, so a row missing from the newest runs is never judged on older ones, and
+# the walk reads a bounded number of trees.
+WINDOW="$(python3 -B "$TOOL" window 2>&1)"
+check "#4370 the rule reads a row from main's newest 12 runs and no further" "$([ "$WINDOW" = 12 ] && echo ok || echo "window said '$WINDOW'")"
+[[ "$WINDOW" =~ ^[0-9]+$ ]] || WINDOW=12
+# late <name> <runs without the row>: one-lesson in every one of WINDOW + 1 runs, own-suite in
+# none of the newest <n> and in every one after them.
+late(){ local f="$WORK/$1.tsv" n; : > "$f"; for n in $(seq 1 $((WINDOW + 1))); do printf 'r%s\tone-lesson\t0.500\twithin\n' "$n" >> "$f"; [ "$n" -le "$2" ] || printf 'r%s\town-suite\t0.500\twithin\n' "$n" >> "$f"; done; }
+late late-ok $((WINDOW - RUNS))
+out="$(python3 -B "$TOOL" judge "$WORK/late-ok.tsv" 2>&1)"; rc=$?
+check "#4370 a row missing from the newest $((WINDOW - RUNS)) runs still has its $RUNS inside the window and is judged" "$([ "$rc" = 0 ] && [[ "$out" == *"green"$'\t'"own-suite"$'\t'* ]] && echo ok || echo "exit $rc: $out")"
+late late-out $((WINDOW - RUNS + 1))
+out="$(python3 -B "$TOOL" judge "$WORK/late-out.tsv" 2>&1)"; rc=$?
+check "#4370 a row missing from one more of the newest runs is unmeasured, never green on runs older than the window" "$([ "$rc" = 1 ] && [[ "$out" == *"unmeasured"$'\t'"own-suite"$'\t'*"only $((RUNS - 1)) runs had a reading"* ]] && [[ "$out" != *"r$((WINDOW + 1)) "* ]] && echo ok || echo "exit $rc: $out")"
+# A run with no row at all, which the walk writes as its name alone, is one of the window's runs.
+{ printf 'r0\n'; cat "$WORK/late-ok.tsv"; } > "$WORK/late-bare.tsv"
+out="$(python3 -B "$TOOL" judge "$WORK/late-bare.tsv" 2>&1)"; rc=$?
+check "#4370 a run with no row at all is one of the window's runs, so the row it pushes out is unmeasured" "$([ "$rc" = 1 ] && [[ "$out" == *"unmeasured"$'\t'"own-suite"$'\t'*"only $((RUNS - 1)) runs had a reading in the newest $WINDOW"* ]] && echo ok || echo "exit $rc: $out")"
+check "#4370 and is named by whoever read it, not again under each row" "$([[ "$out" != *"r0"* ]] && echo ok || echo "$out")"
+# A row whose cache was never filled in some runs printed a reading of another case there. Short
+# of its runs for that reason alone it is not judged, and says why, but it does not stand for a row
+# the runs stopped printing: the unfilled cache is the cold judgement running out of the gate's
+# seconds, which the streak above it watches.
+: > "$WORK/warm.tsv"
+for n in $(seq 1 "$WINDOW"); do
+  printf 'r%s\tone-lesson\t0.500\twithin\n' "$n" >> "$WORK/warm.tsv"
+  if [ $((n % 3)) = 0 ]; then printf 'r%s\tsuite-warm\tunfilled\twithin\n' "$n"; else printf 'r%s\tsuite-warm\t0.300\twithin\n' "$n"; fi >> "$WORK/warm.tsv"
+done
+out="$(python3 -B "$TOOL" judge "$WORK/warm.tsv" 2>&1)"; rc=$?
+check "#4370 a row printed in every run but unfilled in a third of them is not judged, and says its cache was never filled" "$([[ "$out" == *"unfilled"$'\t'"suite-warm"$'\t'*"never filled"*"r3"* ]] && echo ok || echo "exit $rc: $out")"
+check "#4370 and that alone does not hold the other rows' answer back: the runs are green" "$([ "$rc" = 0 ] && [[ "$out" == *"green"$'\t'"one-lesson"$'\t'* ]] && echo ok || echo "exit $rc: $out")"
 
 # margins (#4619): the same rule over saved logs, one file per run, newest first, for a person
 # reading CI's logs by hand. It reads the rows each log holds and judges them as the walk does.

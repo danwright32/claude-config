@@ -9550,13 +9550,20 @@ budget row 0.813, long-lines-binds 0.944, long-lines-outside 0.826). The four co
 main suite holds to read past their limit, say so in their record, and are red when their middle
 falls under 1.200 of it. The limit a run printed is the suite's own figure for that runner, so no
 row's limit is copied anywhere. A run the suite called unmeasured printed its step clock readings
-and is counted by them: it is read as the slow run it may be, never as a pass. A tree without a
-row's reading is passed over for that row and named, and at the fourth such tree the tool stops
-looking for that row; it stops walking when no row is still looked for. A tree whose lines the
-reader fails on is not called a tree with no reading: it is named apart, with the reader's exit
-status and what it printed, and counts toward the same four. A row with fewer than 9 readings makes
-the answer unmeasured, and on that push main's `suite` check stays green with a warning on the run's
-page; a red row is red whatever the others are. The same suite holds it, on lines written as a
+and is counted by them: it is read as the slow run it may be, never as a pass. A row is read from
+main's newest 12 trees with a green record (`WINDOW`) and no further, so a row missing from the
+newest trees is never judged on older ones, and the walk stops sooner once every row it has seen has
+its 9 readings. A tree without a row's reading is passed over for that row and named. A tree whose
+lines the reader fails on is not called a tree with no reading: it is named apart, with the
+reader's exit status and what it printed, and is one of the 12 all the same. A tree read for this
+question alone downloads only its cost records, and only where its run lists one, which keeps the
+walk inside its step's 150 seconds (measured in the tool's header). A row with fewer than 9 readings
+in the 12 makes the answer unmeasured, and on that push main's `suite` check stays green with a
+warning on the run's page; a red row is red whatever the others are. The one exception is a row
+printed in enough runs but whose cache was never filled in too many of them (suite-warm's, 15 of
+the 79 newest saved main logs): its reading there was of another case, so it is named and not
+judged, and the other rows' answer stands. An unfilled cache is the cold judgement running out of
+the gate's seconds, which the streak above watches. The same suite holds it, on lines written as a
 part's log holds them. The same rule over saved logs, one per run, newest first, is
 `python3 tools/gate-cost-rows.py margins <logs>`, for a person reading CI's logs.
 
@@ -9572,8 +9579,9 @@ way the readings can stop is counted alike:
   pushes after the readings stop. The red names the trees and the steps to read.
 - A reader that fails on the lines of new runs: the same 23, naming what the reader said (one
   that fails on every run's lines, old ones too, is red on the 20th push).
-- A row that stops being printed: its own newest trees have no reading of it, so it alone is
-  unmeasured and main is red the same 23 pushes later, naming the row.
+- A row that stops being printed while the others go on: it alone is unmeasured from the fourth
+  tree without it until it falls out of the 12 at the thirteenth, nine pushes, too few to reach the
+  count. After that nothing names it. This is a gap in what the count covers.
 - A runner with no python3, or main's history not being readable: red on the 20th push.
 - A walk that exits non zero or runs past the time limit the workflow's step sets for it.
   `settle` is handed the walk's exit status and words it, so this too is red on the 20th push.

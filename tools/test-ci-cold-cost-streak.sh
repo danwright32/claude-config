@@ -61,7 +61,12 @@ case "$1 $2" in
     else serve commits.json; fi ;;
   "api repos/owner/repo/actions/artifacts?name=green-tree-"*) t="${2#*green-tree-}"; serve "art-${t%%&*}.json" ;;
   "api repos/owner/repo/actions/runs/"*"/jobs?"*) r="${2#repos/owner/repo/actions/runs/}"; serve "jobs-${r%%/*}.json" ;;
-  "api repos/owner/repo/actions/runs/"*"/artifacts?"*) r="${2#repos/owner/repo/actions/runs/}"; serve "runart-${r%%/*}.json" ;;
+  # A run's list of records names every record its download holds, as GitHub's does.
+  "api repos/owner/repo/actions/runs/"*"/artifacts?"*)
+    r="${2#repos/owner/repo/actions/runs/}"; r="${r%%/*}"
+    [ -f "$FAKE/runart-$r.json" ] || serve "runart-$r.json"
+    names="$(find "$FAKE/dl-$r" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; 2> /dev/null | jq -R . | jq -s .)"
+    jq --argjson n "${names:-[]}" '.artifacts += [$n[] | {name: ., expired: false}] | .artifacts |= unique_by(.name)' "$FAKE/runart-$r.json" ;;
   "run download")
     id="$3"; shift 3; dir=""
     while [ $# -gt 0 ]; do case "$1" in -D|--dir) dir="$2"; shift 2 ;; *) shift ;; esac; done
@@ -235,20 +240,29 @@ readings drift-eight 80.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0
 drifted "#3863 eight trees with a reading, every one slow, is unmeasured: fewer than nine is no verdict, red or green" unmeasured "1 of the drafts gate's cost rows had fewer than the 9 runs with a reading it needs*suite-cold: only 8 runs had a reading*" drift-eight
 
 make_case drift-none "$(rep M 9)"
-drifted "#3863 green trees whose runs handed back no cost row are unmeasured, never green" unmeasured "none of main's newest * commits had a drafts gate cost row with a reading (4 without one: c000000001, c000000002, c000000003, c000000004), where it stopped looking*" drift-none
+drifted "#3863 green trees whose runs handed back no cost row are unmeasured, never green" unmeasured "none of main's newest * commits had a drafts gate cost row with a reading (9 without one: c000000001, *, c000000009)*" drift-none
 
-# Every tree it reads is a download, inside the deal job's seconds, and the trees older than the
-# first run that kept a reading have none. So it stops at the fourth tree without one.
-make_case drift-warm-up "$(rep M 12)"
+# Every tree it reads is inside the deal job's seconds, so it reads main's newest WINDOW trees and
+# no further (#4370 review), and downloads a tree's records only where its run lists a cost record:
+# the trees older than the first run that kept a reading have none.
+DRIFT_WINDOW="$(python3 -B "$DIR/gate-cost-rows.py" window 2>&1)"
+[[ "$DRIFT_WINDOW" =~ ^[0-9]+$ ]] && check "#4370 the walk reads its window from the rule" ok || { check "#4370 the walk reads its window from the rule" "the reader said '$DRIFT_WINDOW'"; DRIFT_WINDOW=12; }
+make_case drift-warm-up "$(rep M $((DRIFT_WINDOW + 4)))"
 readings drift-warm-up 80.0 67.2 67.2
-drifted "#3863 it stops looking at the fourth tree without a reading, and says so" unmeasured "*where it stopped looking*suite-cold: only 2 runs had a reading*Passed over, having no row: c000000003, c000000004, c000000005, c000000006.*" drift-warm-up
+drifted "#3863 #4370 it reads the window's trees, passes over each without a reading, and says so" unmeasured "*suite-cold: only 2 runs had a reading in the newest $DRIFT_WINDOW*Passed over, having no row: c000000003, *, $(printf 'c%09d' "$DRIFT_WINDOW").*" drift-warm-up
+got="$(run_case drift-warm-up | sed -n 's/^cost-drift-why=//p')"
+[[ "$got" != *"$(printf 'c%09d' $((DRIFT_WINDOW + 1)))"* ]] && check "#4370 and names no tree older than the window" ok || check "#4370 and names no tree older than the window" "$got"
 rm -f "$TMPROOT/drift-warm-up/calls"; run_case drift-warm-up > /dev/null
 n="$(grep -c '^run download' "$TMPROOT/drift-warm-up/calls" || true)"
-[ "$n" = 6 ] && check "#3863 so twelve trees of which two hold a reading cost six downloads, not twelve" ok \
-  || check "#3863 so twelve trees of which two hold a reading cost six downloads, not twelve" "it downloaded the records of $n runs"
+[ "$n" = 2 ] && check "#3863 #4370 so $((DRIFT_WINDOW + 4)) trees of which two hold a reading cost two downloads" ok \
+  || check "#3863 #4370 so $((DRIFT_WINDOW + 4)) trees of which two hold a reading cost two downloads" "it downloaded the records of $n runs"
 grep -q "^run download 1001 .*-p part-cost-rows-\*" "$TMPROOT/drift-warm-up/calls" \
-  && check "#4370 each download takes the run's cost rows records with its other records" ok \
-  || check "#4370 each download takes the run's cost rows records with its other records" "it asked: $(grep '^run download 1001' "$TMPROOT/drift-warm-up/calls")"
+  && check "#4370 the streak's download takes the run's cost rows records with its other records" ok \
+  || check "#4370 the streak's download takes the run's cost rows records with its other records" "it asked: $(grep '^run download 1001' "$TMPROOT/drift-warm-up/calls")"
+got="$(grep '^run download 1002 ' "$TMPROOT/drift-warm-up/calls")"
+[[ "$got" == *"-p part-cold-cost-*"* ]] && [[ "$got" == *"-p part-cost-rows-*"* ]] && [[ "$got" != *part-unmeasured* ]] \
+  && check "#4370 a tree read for the cost rows alone downloads its cost records and none of the streak's" ok \
+  || check "#4370 a tree read for the cost rows alone downloads its cost records and none of the streak's" "it asked: $got"
 
 make_case drift-gap "$(rep M 10)"
 readings drift-gap 80.0 76.0 76.0
@@ -334,7 +348,7 @@ readings drift-reader-broken 80.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0
 for n in 1 2 3 4 5 6 7 8 9; do mkdir -p "$TMPROOT/drift-reader-broken/dl-$((1000 + n))/cost-notes.txt/held"; done
 got="$(run_case drift-reader-broken)"
 case "$got" in
-  "cold-streak=green"*$'\n'"cost-drift=unmeasured"$'\n'"cost-drift-why=none of main's newest "*" commits had a drafts gate cost row with a reading (0 without one), and on 4 the reader failed on its lines (c000000001, c000000002, c000000003, c000000004: it exited 2, "*"could not be read"*"), where it stopped looking"*) check "#3863 a reader that fails on every tree is said as that, never as trees without a reading, and the streak still answers" ok ;;
+  "cold-streak=green"*$'\n'"cost-drift=unmeasured"$'\n'"cost-drift-why=none of main's newest "*" commits had a drafts gate cost row with a reading (0 without one), and on 9 the reader failed on its lines (c000000001, "*", c000000009: it exited 2, "*"could not be read"*) check "#3863 a reader that fails on every tree is said as that, never as trees without a reading, and the streak still answers" ok ;;
   *) check "#3863 a reader that fails on every tree is said as that, never as trees without a reading, and the streak still answers" "answered: $(tr '\n' '|' <<< "$got" | cut -c1-700)" ;;
 esac
 
@@ -424,21 +438,34 @@ for n in 1 2 3 4 5; do budget_row one-row-short "$n" 5.5; done
 drifted "#4370 a row with readings in only five trees is unmeasured beside a green row, naming the trees without it" unmeasured "1 of the drafts gate's cost rows had fewer than the 9 runs with a reading it needs*budget-test-pr-review: only 5 runs had a reading*passed over, having no reading of it: c000000006 (run 1006), c000000007 (run 1007), c000000008 (run 1008), c000000009 (run 1009)*Within their line: suite-cold 0.840 (line 0.930).*" one-row-short
 
 # Trees from before #4370 handed back the cold line alone. The cold row is read from them, and a
-# newer row is passed over in them and stops being looked for at the fourth, never counted.
-make_case transition "$(rep M 14)"
+# newer row is passed over in them, never counted, as far as the window and no further.
+make_case transition "$(rep M 18)"
 readings transition 80.0 "${HEALTHY[@]}" "${HEALTHY[@]}"
 for n in 1 2 3; do budget_row transition "$n" 5.5; done
 drifted "#4370 the trees from before every row was handed on judge the cold row and leave a newer row unmeasured" unmeasured "*budget-test-pr-review: only 3 runs had a reading*Within their line: suite-cold 0.840 (line 0.930).*" transition
 rm -f "$TMPROOT/transition/calls"; run_case transition > /dev/null
 n="$(grep -c '^run download' "$TMPROOT/transition/calls" || true)"
-[ "$n" = 9 ] && check "#4370 and it reads no further than the cold row's nine trees, the newer row closed at its fourth tree without one" ok \
-  || check "#4370 and it reads no further than the cold row's nine trees, the newer row closed at its fourth tree without one" "it downloaded the records of $n runs"
+[ "$n" = "$DRIFT_WINDOW" ] && check "#4370 and it reads no further than the window's $DRIFT_WINDOW trees, looking for the newer row's readings" ok \
+  || check "#4370 and it reads no further than the window's $DRIFT_WINDOW trees, looking for the newer row's readings" "it downloaded the records of $n runs"
 
 # A newer run hands the cold line on in both records: it is one reading, not two.
 make_case both-records "$(rep M 9)"
 readings both-records 80.0 "${HEALTHY[@]}"
 for n in 1 2 3 4 5 6 7 8 9; do mkdir -p "$TMPROOT/both-records/dl-$((1000 + n))/part-cost-rows-1"; cp "$TMPROOT/both-records/dl-$((1000 + n))/part-cold-cost-1/cold-cost.txt" "$TMPROOT/both-records/dl-$((1000 + n))/part-cost-rows-1/cost-rows.txt"; done
 drifted "#4370 the cold line handed on in both records is read once" green "*suite-cold 0.840 (line 0.930)." both-records
+
+# suite-warm's cache goes unfilled now and then (15 of 79 saved main logs), and the row then prints
+# a reading of another case. Short of its runs for that alone, it is named and not judged, and the
+# other rows' answer stands: an unfilled cache is the cold judgement running out of the gate's
+# seconds, which the streak watches (#4370 review).
+WARM_LINE(){ printf '2026-12-09T09:34:29.4688035Z           note: drafts gate costs on Linux, every case but suite-cold: suite-warm %s (0.34 s of processor time, unit 0.160 s, ceiling 6.0, samples %s%s; seconds per reading 0.336; yardstick per reading 0.1600 from 7; yardstick 7 samples 0.1600, 0.1600, 0.1600, 0.1600, 0.1600, 0.1600, 0.1600; yardstick least 0.1600, median 0.1600, greatest 0.1600) (#3170)' "$1" "$1" "$2"; }
+make_case warm-unfilled "$(rep M "$DRIFT_WINDOW")"
+readings warm-unfilled 80.0 "${HEALTHY[@]}" 67.2 67.2 67.2
+for n in $(seq 1 "$DRIFT_WINDOW"); do
+  if [ $((n % 3)) = 0 ]; then row warm-unfilled "$n" "$(WARM_LINE 2.1 "; the cache was never filled, the judgement that fills it having run out of the gate's seconds after 11.2 s, so the first reading here filled it")"
+  else row warm-unfilled "$n" "$(WARM_LINE 2.1 "")"; fi
+done
+drifted "#4370 a row whose cache went unfilled in a third of the window is named and not judged, and the other rows are still green" green "every one of the drafts gate's 1 cost rows was within its line*suite-cold 0.840 (line 0.930)*Not judged, its cache never filled in too many of those runs: suite-warm 8 of 9 runs.*" warm-unfilled
 
 # A control is held past its limit: red when its middle falls under its line, a margin of 20
 # percent past the limit, as it nears passing a gate it must fail.
@@ -647,12 +674,12 @@ done
 # The keep step found no line, or the upload failed: each new tree has no reading.
 WNONE="$TMPROOT/walk-none.out"; WNONE_RC="$(walk_kept drift-none "$WNONE")"
 stops "#3863 trees that stopped handing back a reading (the keep step found no line, or its upload failed) turn main red at the setting, naming the two steps to read" \
-  "$WNONE" "$WNONE_RC" "none of main's newest * commits had a drafts gate cost row with a reading (4 without one: c000000001, c000000002, c000000003, c000000004), where it stopped looking" \
+  "$WNONE" "$WNONE_RC" "none of main's newest * commits had a drafts gate cost row with a reading (9 without one: c000000001, *, c000000009)" \
   "For a tree without one, read the steps \"$KEEP_STEP\" and \"$HAND_STEP\" in the parts of the run that proved it."
 # The reader fails on every note.
 WBROKEN="$TMPROOT/walk-broken.out"; WBROKEN_RC="$(walk_kept drift-reader-broken "$WBROKEN")"
 stops "#3863 a reader that fails on every note turns main red at the setting, naming what the reader said and the record to read" \
-  "$WBROKEN" "$WBROKEN_RC" "none of main's newest * commits had a drafts gate cost row with a reading (0 without one), and on 4 the reader failed on its lines (c000000001, c000000002, c000000003, c000000004: it exited 2, " \
+  "$WBROKEN" "$WBROKEN_RC" "none of main's newest * commits had a drafts gate cost row with a reading (0 without one), and on 9 the reader failed on its lines (c000000001, *, c000000009: it exited 2, " \
   "For a tree the reader failed on, read its run's part-cost-rows record against tools/gate-cost-rows.py."
 # python3 is not on the runner. The walk is run with a PATH holding every program it and the fake gh
 # call, and no python3.

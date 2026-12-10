@@ -78,15 +78,18 @@ STREAK=5
 # How far back it looks for STREAK readable trees: a red run leaves no green record, and an
 # expired or incomplete one is skipped, never read as measured.
 LOOKBACK=$((STREAK * 4))
-# THE SECOND CHECK'S RULE, how many runs it reads (RUNS) and each row's line, live in
-# tools/gate-cost-rows.py, with the measurements behind them, so the margin report a person runs
-# over saved logs and this walk judge alike (#4370, #4619). This reads RUNS from it below.
-# It stops looking for a row once more than this many trees it downloaded had no reading of that
-# row, and stops walking once no row is still looked for. Each tree read is a download inside the
-# deal job's seconds, and every tree older than the first run that kept a row's reading has none, so
-# without this a history holding few readings would be walked to its end on every push, and a walk
-# cut off by the job's clock loses the streak's answer with it.
-DRIFT_BARE_MAX=3
+# THE SECOND CHECK'S RULE, how many runs it reads (RUNS), the newest trees a row is read from
+# (WINDOW) and each row's line, live in tools/gate-cost-rows.py, with the measurements behind them,
+# so the margin report a person runs over saved logs and this walk judge alike (#4370, #4619). This
+# reads RUNS and WINDOW from it below. The walk reads at most WINDOW trees for the second check, and
+# stops sooner once every row it has seen has RUNS readings. A walk cut off by the step's 150
+# seconds loses the streak's answer with it, so a tree read for the second check alone downloads
+# only its cost records, and only where its run lists one; the streak's trees download all of
+# theirs. Measured on 2026-12-10 against main's real runs from the personal MacBook (load average
+# 14 to 20 from backup and file indexing; no other walk or suite running), interleaved, three each:
+# reading all 12 trees, each download carrying three more records as every run's will once it hands
+# on its cost rows, 45.3, 43.9 and 46.8 s; the walk as it was before, reading 9 trees with all their
+# records, 79.3, 88.7 and 82.9 s, which CI ran in 64 to 83 s on six pushes of 2026-12-09.
 # THE SECOND CHECK'S THIRD SETTING (#3863, Dan's decision of 2026-11-29). How many pushes to main
 # in a row may pass with no green or red second answer before main goes red. Two things bound it.
 # It must be more than the fill: after the check arrives, each push is honestly unmeasured until
@@ -96,10 +99,10 @@ DRIFT_BARE_MAX=3
 # after 9 from 7 and after 10 from 2. Eight is every push reusing a pull request's run; each more is
 # a push that ran the suites itself, whose reading arrives some 23 minutes later (10 of the 109).
 # And it should be no more than it must, since readings that stop are seen this many pushes later,
-# plus the three trees without one that DRIFT_BARE_MAX passes over. Twenty is twice the longest
+# plus the trees of the window a row may lack (WINDOW less RUNS). Twenty is twice the longest
 # fill measured, the room being for what that record does not hold (a red push leaves no reading,
 # and none of the 109 was red), and at the 13 to 42 pushes a day main had that week it is half a
-# day to a day and a half. Measure it again if RUNS (in tools/gate-cost-rows.py) or DRIFT_BARE_MAX changes (L316).
+# day to a day and a half. Measure it again if RUNS or WINDOW (in tools/gate-cost-rows.py) changes (L316).
 DRIFT_UNANSWERED=20
 # The two steps of the parts job that keep a run's reading and hand it on, named to whoever reads
 # an answer about trees without one. This tool's suite holds each to a step of the workflow.
@@ -190,12 +193,17 @@ command -v jq > /dev/null 2>&1 || neither "jq is not installed, so GitHub's answ
 reader_missing=""
 command -v python3 > /dev/null 2>&1 || reader_missing="python3 is not installed"
 [ -f "$ROWS" ] || reader_missing="${reader_missing:+$reader_missing and }tools/gate-cost-rows.py is not beside this tool"
-# How many runs the rule reads, from the reader that holds it, and four commits for each.
-DRIFT_RUNS=0
+# How many runs the rule reads and the newest trees it reads them from, from the reader that holds
+# it, and four commits for each run.
+DRIFT_RUNS=0; DRIFT_WINDOW=0
 if [ -z "$reader_missing" ]; then
   DRIFT_RUNS="$(python3 -B "$ROWS" runs 2> /dev/null)"
-  [[ "$DRIFT_RUNS" =~ ^[1-9][0-9]?$ ]] \
-    || { reader_missing="tools/gate-cost-rows.py did not say how many runs its rule reads (it said '${DRIFT_RUNS:0:80}')"; DRIFT_RUNS=0; }
+  DRIFT_WINDOW="$(python3 -B "$ROWS" window 2> /dev/null)"
+  if ! [[ "$DRIFT_RUNS" =~ ^[1-9][0-9]?$ ]]; then
+    reader_missing="tools/gate-cost-rows.py did not say how many runs its rule reads (it said '${DRIFT_RUNS:0:80}')"; DRIFT_RUNS=0
+  elif ! [[ "$DRIFT_WINDOW" =~ ^[1-9][0-9]?$ ]] || [ "$DRIFT_WINDOW" -lt "$DRIFT_RUNS" ]; then
+    reader_missing="tools/gate-cost-rows.py did not say how many trees its rule reads a row from, at least its $DRIFT_RUNS runs (it said '${DRIFT_WINDOW:0:80}')"; DRIFT_RUNS=0
+  fi
 fi
 DRIFT_LOOKBACK=$((DRIFT_RUNS * 4))
 [ "$DRIFT_LOOKBACK" -ge "$LOOKBACK" ] || DRIFT_LOOKBACK=$LOOKBACK
@@ -208,7 +216,8 @@ pairs="$(jq -r '.[] | "\(.sha) \(.commit.tree.sha)"' <<< "$commits" 2> /dev/null
 
 dl_root="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/cold-streak.XXXXXXXX")" || neither "could not make a folder to download records into."
 trap 'rm -rf "$dl_root"' EXIT
-# Every row of every tree read, newest tree first: "<tree> (run <id>)", case, share, which way held.
+# Every row of every tree read, newest tree first: "<tree> (run <id>)", case, share, which way held;
+# a tree read with no row is its name alone, one of the window's trees all the same.
 SHARES="$dl_root/shares.tsv"
 : > "$SHARES"
 
@@ -242,18 +251,32 @@ with_rows=0; bare=0; bare_names=""; unread=0
 # toward the same bound, but named apart with what the reader said.
 broken=0; broken_names=""; broken_why=""
 streak_open(){ [ -z "$streak" ] && [ "$idx" -le "$LOOKBACK" ]; }
-# The walk goes on while some row is still looked for: one with fewer than DRIFT_RUNS readings in
-# the trees read, of which no more than DRIFT_BARE_MAX lacked it. Before any row is seen, while no
-# more than DRIFT_BARE_MAX trees had none.
+# The walk goes on while fewer than DRIFT_WINDOW trees were read and some row seen has fewer than
+# DRIFT_RUNS readings, or no row has been seen yet. An unfilled row is no reading.
 drift_open(){
   [ -z "$reader_missing" ] || return 1
-  awk -F'\t' -v runs="$DRIFT_RUNS" -v none="$((bare + broken))" -v max="$DRIFT_BARE_MAX" '
-    { n[$2]++; if (!($1 in tree)) { tree[$1] = 1; t++ } }
+  awk -F'\t' -v runs="$DRIFT_RUNS" -v window="$DRIFT_WINDOW" '
+    !($1 in tree) { tree[$1] = 1; t++ }
+    NF >= 4 { if (!($2 in n)) { n[$2] = 0; rows++ } if ($3 != "unfilled") n[$2]++ }
     END {
-      if (t == 0) exit !(none <= max)
-      for (c in n) if (n[c] < runs && none + t - n[c] <= max) exit 0
+      if (t >= window) exit 1
+      if (rows == 0) exit 0
+      for (c in n) if (n[c] < runs) exit 0
       exit 1
     }' "$SHARES"
+}
+# drift_tree: read the rows of the tree just downloaded into $d, for the second check.
+drift_tree(){
+  local got
+  got="$(tree_rows "$d")"
+  case "$got" in
+    "reader failed: "*) broken=$((broken + 1)); broken_names="$broken_names, $short"; broken_why="${got#reader failed: }"; printf '%s\n' "$short (run $run_id)" >> "$SHARES" ;;
+    "") bare=$((bare + 1)); bare_names="$bare_names, $short"; printf '%s\n' "$short (run $run_id)" >> "$SHARES" ;;
+    *)
+      echo "  $short: in run $run_id its rows' first readings took, of their limits: $(awk -F'\t' '{ printf "%s%s %s", (NR > 1 ? ", " : ""), $1, $2 }' <<< "$got")." >&2
+      with_rows=$((with_rows + 1))
+      awk -F'\t' -v t="$short (run $run_id)" '{ print t "\t" $0 }' <<< "$got" >> "$SHARES" ;;
+  esac
 }
 skip(){ # skip <why>: this commit's tree could not be read, for either question
   echo "  $short: skipped, $1" >&2
@@ -274,14 +297,25 @@ while read -r sha tree; do
   run_id="$(jq -r '[.artifacts[] | select(.expired == false)] | sort_by(.created_at) | reverse | .[0].workflow_run.id // empty' <<< "$arts" 2> /dev/null)"
   [[ "$run_id" =~ ^[0-9]+$ ]] \
     || { skip "no live green record of its tree (its run failed, is still running, or the record expired)."; continue; }
+  d="$dl_root/$run_id"
+  mkdir -p "$d"
+  if ! streak_open; then
+    # Read for the second check alone: its cost records, where its run lists any, and nothing else.
+    costs="$("$gh" api "repos/$repo/actions/runs/$run_id/artifacts?per_page=100" 2> /dev/null | jq -r '[.artifacts[] | select(.expired == false) | select(.name | startswith("part-cost-rows-") or startswith("part-cold-cost-"))] | length' 2> /dev/null)"
+    [[ "$costs" =~ ^[0-9]+$ ]] || { skip "run $run_id's list of records could not be read."; continue; }
+    if [ "$costs" -gt 0 ]; then
+      "$gh" run download "$run_id" -R "$repo" -p 'part-cold-cost-*' -p 'part-cost-rows-*' -D "$d" > /dev/null 2>&1 \
+        || { skip "run $run_id's cost records could not be downloaded."; continue; }
+    fi
+    drift_tree
+    continue
+  fi
   parts="$("$gh" api "repos/$repo/actions/runs/$run_id/jobs?per_page=100" 2> /dev/null | jq -r '[.jobs[] | select(.name | startswith("suites part"))] | length' 2> /dev/null)"
   recs="$("$gh" api "repos/$repo/actions/runs/$run_id/artifacts?per_page=100" 2> /dev/null | jq -r '[.artifacts[] | select(.expired == false) | select(.name | startswith("part-unmeasured-")) | .name] | unique | length' 2> /dev/null)"
   if ! [[ "$parts" =~ ^[0-9]+$ ]] || ! [[ "$recs" =~ ^[0-9]+$ ]] || [ "$parts" -eq 0 ] || [ "$recs" -ne "$parts" ]; then
     skip "run $run_id handed back ${recs:-no} record(s) of unmeasured parts for ${parts:-an unknown number of} part(s)."
     continue
   fi
-  d="$dl_root/$run_id"
-  mkdir -p "$d"
   "$gh" run download "$run_id" -R "$repo" -p 'part-unmeasured-*' -p 'part-cold-cost-*' -p 'part-cost-rows-*' -D "$d" > /dev/null 2>&1 \
     || { skip "run $run_id's records could not be downloaded."; continue; }
   got="$(find "$d" -name unmeasured.tsv -type f | grep -c . || true)"
@@ -317,17 +351,7 @@ while read -r sha tree; do
       streak_why="main's commit $short, run $run_id, measured it, with $((read_n - 1)) unmeasured tree(s) newer than it${seen:+:$seen}."
     fi
   fi
-  if drift_open; then
-    got="$(tree_rows "$d")"
-    case "$got" in
-      "reader failed: "*) broken=$((broken + 1)); broken_names="$broken_names, $short"; broken_why="${got#reader failed: }" ;;
-      "") bare=$((bare + 1)); bare_names="$bare_names, $short" ;;
-      *)
-        echo "  $short: in run $run_id its rows' first readings took, of their limits: $(awk -F'\t' '{ printf "%s%s %s", (NR > 1 ? ", " : ""), $1, $2 }' <<< "$got")." >&2
-        with_rows=$((with_rows + 1))
-        awk -F'\t' -v t="$short (run $run_id)" '{ print t "\t" $0 }' <<< "$got" >> "$SHARES" ;;
-    esac
-  fi
+  ! drift_open || drift_tree
 done <<< "$pairs"
 
 if [ -z "$streak" ]; then
@@ -344,15 +368,14 @@ if [ "$broken" -gt 0 ]; then
 fi
 passed_over="${bare_names:+ Passed over, having no row: ${bare_names#, }.}$broken_passed"
 stopped=""
-[ "$((bare + broken))" -le "$DRIFT_BARE_MAX" ] || stopped=", where it stopped looking"
-[ "$unread" -eq 0 ] || stopped="$stopped, and $unread more could not be read at all"
+[ "$unread" -eq 0 ] || stopped=", and $unread more could not be read at all"
 # What to open for each kind of tree it named, each a line of its own for the reason given above.
 drift_read=""
 [ "$bare" -eq 0 ] || drift_read=" For a tree without one, read the steps \"$KEEP_STEP\" and \"$HAND_STEP\" in the parts of the run that proved it."
 [ "$broken" -eq 0 ] || drift_read="$drift_read For a tree the reader failed on, read its run's part-cost-rows record against tools/gate-cost-rows.py."
 drift_read="$drift_read This step's log in the deal job names every commit it read or passed over, and why."
 verdicts=""; judged=0
-if [ -z "$reader_missing" ] && [ -s "$SHARES" ]; then
+if [ -z "$reader_missing" ] && [ "$with_rows" -gt 0 ]; then
   verdicts="$(python3 -B "$ROWS" judge "$SHARES" 2> "$dl_root/judge.err")"; judged=$?
   echo "Each row of the drafts gate's cost, by the rule in tools/gate-cost-rows.py:" >&2
   awk -F'\t' '{ print "  " $1 ": " $3 }' <<< "$verdicts" >&2
@@ -364,7 +387,7 @@ rows_of(){ awk -F'\t' -v v="$1" '$1 == v { n++ } END { print n + 0 }' <<< "$verd
 if [ -n "$reader_missing" ]; then
   drift=unmeasured
   drift_why="$reader_missing, so no run's cost rows could be read and whether any has run close to its limit across main's last runs is not known. The reader is tools/gate-cost-rows.py, run with python3; read this step's log in the deal job."
-elif [ ! -s "$SHARES" ]; then
+elif [ "$with_rows" -eq 0 ]; then
   drift=unmeasured
   drift_why="none of main's newest $DRIFT_LOOKBACK commits had a drafts gate cost row with a reading ($bare without one${bare_names:+: ${bare_names#, }})$broken_few$stopped, so whether any row has run close to its limit across them is not known.$drift_read"
 elif [ "$judged" -gt 1 ] || [ -z "$verdicts" ]; then
@@ -372,18 +395,24 @@ elif [ "$judged" -gt 1 ] || [ -z "$verdicts" ]; then
   drift_why="the rule could not be applied to the rows read: tools/gate-cost-rows.py judge exited $judged, saying: $(tr '\n' ' ' < "$dl_root/judge.err" | cut -c1-300). $READ_LOG"
 else
   n_red="$(rows_of red)"; n_few="$(rows_of unmeasured)"; n_green="$(rows_of green)"; others=""
+  n_unfilled="$(rows_of unfilled)"; unfilled=""
+  [ "$n_unfilled" -eq 0 ] || unfilled=" Not judged, its cache never filled in too many of those runs: $(brief unfilled)."
   if [ "$n_red" -gt 0 ]; then
     drift=red
     [ "$n_few" -eq 0 ] || others=" Too few runs to judge: $(brief unmeasured)."
+    others="$others$unfilled"
     [ "$n_green" -eq 0 ] || others="$others Within their line: $(brief green)."
     drift_why="$n_red of the drafts gate's cost rows ran close to their limit over main's last runs. $(words red).$passed_over One run passes alone up to its limit, so every one of these runs can be green; together they say the row has grown dearer and stayed so, and the next change to add to it fails a pull request that did little to cause it (#3863, #4370).$others"
   elif [ "$n_few" -gt 0 ]; then
     drift=unmeasured
     [ "$n_green" -eq 0 ] || others=" Within their line: $(brief green)."
-    drift_why="$n_few of the drafts gate's cost rows had fewer than the $DRIFT_RUNS runs with a reading it needs in main's newest $DRIFT_LOOKBACK commits$broken_few$stopped, so whether they have run close to their limit is not known. $(words unmeasured).$passed_over$others$drift_read"
+    drift_why="$n_few of the drafts gate's cost rows had fewer than the $DRIFT_RUNS runs with a reading it needs in main's newest $DRIFT_WINDOW trees it could read$broken_few$stopped, so whether they have run close to their limit is not known. $(words unmeasured).$passed_over$others$unfilled$drift_read"
+  elif [ "$n_green" -eq 0 ]; then
+    drift=unmeasured
+    drift_why="no drafts gate cost row had the $DRIFT_RUNS runs with a reading it needs in main's newest $DRIFT_WINDOW trees it could read. $(words unfilled).$passed_over$drift_read"
   else
     drift=green
-    drift_why="every one of the drafts gate's $n_green cost rows was within its line over main's last $DRIFT_RUNS runs with a reading of it: $(brief green).$passed_over"
+    drift_why="every one of the drafts gate's $n_green cost rows was within its line over main's last $DRIFT_RUNS runs with a reading of it: $(brief green).$passed_over$unfilled"
   fi
 fi
 finish

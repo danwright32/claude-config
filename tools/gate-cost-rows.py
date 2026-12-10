@@ -64,19 +64,24 @@ is held to read past its limit.
     python3 tools/gate-cost-rows.py judge <shares file>
     python3 tools/gate-cost-rows.py margins <log, newest first>...
     python3 tools/gate-cost-rows.py runs
+    python3 tools/gate-cost-rows.py window
     python3 tools/gate-cost-rows.py line <case> <within|past>
 
 keep prints the lines of a part's log that hold cost records, as they stand, and exits 1 on a log
 holding none; CI hands them on so the walk over main's runs reads back what this reads. shares
 prints, for one run, each row's first reading over the limit that run was held to, to three places,
-and which way it is held, one row a line ("case<TAB>share<TAB>within|past"); a row printed twice in
-the run, one whose cache was never filled (its first reading is of another case) or one with no
-limit has none. judge holds every row to THE ONE RULE (#4370, #4619) over lines of
-"run<TAB>case<TAB>share<TAB>within|past", newest run first: the middle share of the newest RUNS runs
-with a reading of that row, against its line. One line a row, "verdict<TAB>case<TAB>words<TAB>
-brief", the verdict red, green or unmeasured and the brief its middle share and line, and it exits
-0 only when every row is green. margins is the same rule over saved logs, one per run, for a
-person reading CI's logs (#4619). runs prints RUNS, and line a row's line.
+and which way it is held, one row a line ("case<TAB>share<TAB>within|past"); a row whose cache was
+never filled (its first reading is of another case) has "unfilled" for its share, and a row
+printed twice in the run or one with no limit has no line. The main suite's cost lines, where its
+log shows them, stand in for its two notes, never for another suite's note. judge holds every row
+to THE ONE RULE (#4370, #4619) over lines of "run<TAB>case<TAB>share<TAB>within|past", newest run
+first, a run with no row at all being its name alone on a line: the middle share of the newest
+RUNS runs with a reading of that row among the newest WINDOW runs, against its line. One line a
+row, "verdict<TAB>case<TAB>words<TAB>brief", the verdict red, green, unmeasured, or unfilled where
+the row was printed in enough runs but its cache was never filled in too many of them, and the
+brief its middle share and line. It exits 0 when no row is red or unmeasured and one is green.
+margins is the same rule over saved logs, one per run, for a person reading CI's logs (#4619).
+runs prints RUNS, window WINDOW, and line a row's line.
 
 Reads only the files named; opens no connection.
 """
@@ -101,6 +106,13 @@ LONG_NOTE = re.compile(r"long lines \(#4427\): sh_binds_outside (" + NUM + r") s
 # and four cannot. A row held within its limit is red past its line; a control, held to read past
 # its limit, is red under its line. A row with fewer readings than RUNS is unmeasured, never green.
 RUNS = 9
+# A row is read from main's newest WINDOW runs and no further, with or without a reading of it, so a
+# row missing from the newest runs is never judged on older ones, and the walk over main's runs
+# reads at most this many trees, each a download inside its step's 150 seconds. Twelve leaves three
+# runs a row may lack: suite-warm's cache went unfilled in 15 of the 79 newest saved main logs, and
+# with twelve it still has nine readings on about four pushes in five. The walk's time at twelve
+# trees is measured in its own header (tools/ci-cold-cost-streak.sh).
+WINDOW = 12
 # The line, as #4619 asked: a margin of 20 percent, on either side of the limit.
 LINE = {"within": 0.800, "past": 1.200}
 # A row's own line, where its middle share on a healthy main passes 0.800 by chance more often than
@@ -203,14 +215,24 @@ def other_suites(raw):
 
 
 def records(text):
-    """(from cost lines, from notes): the records of one run's text, in the order printed."""
-    lines, notes = [], []
+    """(the main suite's cost lines, its two notes, the other suites' notes): the records of one
+    run's text, each in the order printed."""
+    lines, notes, others = [], [], []
     for raw, recs in kept(text):
         if MARK in raw:
             lines.extend(recs)
+        elif other_suites(raw):
+            others.extend(recs)
         else:
             notes.extend(recs)
-    return lines, notes
+    return lines, notes, others
+
+
+def run_records(text):
+    """A run's records: the main suite's cost lines in place of its two notes where the log shows
+    them (they carry the same readings), and every other suite's note either way."""
+    lines, notes, others = records(text)
+    return (lines or notes) + others
 
 
 def kept(text):
@@ -271,8 +293,7 @@ def rows(paths):
             print("%s could not be read: %s" % (path, e), file=sys.stderr)
             status = 1
             continue
-        lines, notes = records(text)
-        found = lines or notes
+        found = run_records(text)
         if not found:
             print("%s holds no drafts gate cost line" % os.path.basename(path), file=sys.stderr)
             status = 1
@@ -374,17 +395,17 @@ def verdicts(paths):
     for path in paths:
         try:
             with open(path, errors="replace") as f:
-                lines, notes = records(f.read())
+                found = run_records(f.read())
         except OSError as e:
             print("%s could not be read: %s" % (path, e), file=sys.stderr)
             status = 1
             continue
         name = os.path.basename(path)
-        if not (lines or notes):
+        if not found:
             print("%s holds no cost record, so its run is in no count" % name, file=sys.stderr)
             status = 1
             continue
-        for r in lines or notes:
+        for r in found:
             m = re.search(r"; by the unit limit alone, " + NUM + r", (inside|past)", r["body"])
             if not m:
                 continue
@@ -429,8 +450,7 @@ def keep(path):
 
 def run_shares(text, name):
     """{case: (share, held)} for one run: its first reading over the limit that run was held to."""
-    lines, notes = records(text)
-    found = lines or notes
+    found = run_records(text)
     if not found:
         print("%s holds no drafts gate cost line" % name, file=sys.stderr)
         return None
@@ -442,11 +462,14 @@ def run_shares(text, name):
         case = r["case"]
         if count[case] > 1:
             continue
+        if r["unfilled"]:
+            out[case] = ("unfilled", r["held"])
+            continue
         try:
             limit, first = float(r["ceiling"] or "x"), float((r["readings"] or ["x"])[0])
         except ValueError:
             continue
-        if r["unfilled"] or limit <= 0:
+        if limit <= 0:
             continue
         out[case] = ("%.3f" % (first / limit), r["held"])
     for case in sorted(c for c in count if count[c] > 1):
@@ -473,26 +496,38 @@ def line(case, held):
 def judge_runs(runs):
     """One (verdict, case, words, one figure) for each row of the runs, judged by THE ONE RULE above.
 
-    runs: [(run name, {case: (share, held)})], newest first."""
+    runs: [(run name, {case: (share, held)})], newest first, a run with no row an empty dict. Only
+    the newest WINDOW of them are read."""
+    runs = runs[:WINDOW]
     out = []
     for case in sorted({c for _, got in runs for c in got}):
-        read, passed, helds = [], [], set()
+        read, unfilled, passed, helds = [], [], [], set()
         for name, got in runs:
             if len(read) == RUNS:
                 break
-            if case in got:
-                read.append((name, got[case][0]))
-                helds.add(got[case][1])
+            if case not in got:
+                # A run with no row at all is named once by whoever read it, not under each row.
+                if got:
+                    passed.append(name)
+                continue
+            helds.add(got[case][1])
+            if got[case][0] == "unfilled":
+                unfilled.append(name)
             else:
-                passed.append(name)
+                read.append((name, got[case][0]))
         over = "; passed over, having no reading of it: %s" % ", ".join(passed) if passed else ""
+        over += "; its cache never filled, so what it printed was a reading of another case: %s" % ", ".join(unfilled) if unfilled else ""
         listed = ", ".join("%s %s" % r for r in read)
         if len(helds) > 1:
             out.append(("unmeasured", case, "%s is held within its limit in some runs and past it in others, so it is not judged either way (%s)" % (case, listed), "%s held both ways" % case))
             continue
         held = helds.pop()
         if len(read) < RUNS:
-            out.append(("unmeasured", case, "%s: only %d runs had a reading, fewer than the %d it needs (%s%s)" % (case, len(read), RUNS, listed, over), "%s %d of %d runs" % (case, len(read), RUNS)))
+            # Printed in enough runs, and short only where its cache was never filled: that is the
+            # cold judgement running out of the gate's seconds, which the streak watches, so it is
+            # not taken for a row the runs stopped printing.
+            short = "unfilled" if len(read) + len(unfilled) >= RUNS else "unmeasured"
+            out.append((short, case, "%s: only %d runs had a reading in the newest %d, fewer than the %d it needs (%s%s)" % (case, len(read), len(runs), RUNS, listed, over), "%s %d of %d runs" % (case, len(read), RUNS)))
             continue
         # The middle one, as printed: the verdict reads the figure the words give.
         mid = sorted(read, key=lambda r: float(r[1]))[(RUNS + 1) // 2 - 1][1]
@@ -512,7 +547,12 @@ def judge(path):
     runs, index = [], {}
     for raw in text.splitlines():
         f = raw.split("\t")
-        if len(f) != 4 or f[3] not in LINE or not re.fullmatch(NUM, f[2]):
+        if len(f) == 1 and raw.strip():
+            if raw not in index:
+                index[raw] = len(runs)
+                runs.append((raw, {}))
+            continue
+        if len(f) != 4 or f[3] not in LINE or not (re.fullmatch(NUM, f[2]) or f[2] == "unfilled"):
             if raw.strip():
                 print("%s: a line that is not run, case, share and which way it is held: %s" % (path, raw[:200]), file=sys.stderr)
                 return 2
@@ -527,7 +567,8 @@ def judge(path):
 def say(verdicts):
     for v in verdicts:
         print("\t".join(v))
-    return 0 if verdicts and all(v[0] == "green" for v in verdicts) else 1
+    kinds = {v[0] for v in verdicts}
+    return 0 if "green" in kinds and kinds <= {"green", "unfilled"} else 1
 
 
 def margins(paths):
@@ -537,8 +578,7 @@ def margins(paths):
         got = None if text is None else run_shares(text, os.path.basename(path))
         if got is None:
             status = 1
-            continue
-        runs.append((os.path.basename(path), got))
+        runs.append((os.path.basename(path), got or {}))
     return say(judge_runs(runs)) or status
 
 
@@ -555,6 +595,9 @@ def main(argv):
         return margins(argv[1:])
     if argv == ["runs"]:
         print(RUNS)
+        return 0
+    if argv == ["window"]:
+        print(WINDOW)
         return 0
     if len(argv) == 3 and argv[0] == "line" and argv[2] in LINE:
         print("%.3f" % line(argv[1], argv[2]))
