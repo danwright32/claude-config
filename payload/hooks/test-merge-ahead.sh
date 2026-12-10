@@ -334,6 +334,60 @@ reset; mkdir -p "$WORKDIR/home"
 out="$(env -u MWR_LINE_DIR HOME="$WORKDIR/home" bash "$MA" record-merge --repo "$R" --pr 7 --head "$HEAD_A" --now 1000000 2>/dev/null)"
 check_eq "#4770 with no override the ledger is written under ~/.claude/state/merge-line" "record-merge: recorded sha=none|1" "$out|$(grep -c . "$WORKDIR/home/.claude/state/merge-line/acme/widget/merged.jsonl" 2>/dev/null)"
 
+# The ledger keeps 90 days (claude-config#4839), judged by each line's recorded time, which is the
+# caller's: as a new merge is written, every line recorded more than 90 days before it is dropped. A
+# line that cannot be read has no age, so it is kept as it was.
+DAY=86400; NOW=20000000
+led_line(){ printf '{"v":1,"repo":"%s","pr":%s,"head":"%s","sha":null,"merged_at":null,"recorded":%s}\n' "$R" "$1" "$HEAD_A" "$2"; }
+led_prs(){ jq -R -r 'fromjson? | .pr' "$LEDGER" 2>/dev/null | paste -sd ' ' -; }
+rec_at(){ bash "$MA" record-merge --repo "$R" --pr "$1" --head "$HEAD_A" --now "$NOW" 2>"$WORKDIR/stderr"; }
+reset; mkdir -p "${LEDGER%/*}"
+{ led_line 1 $(( NOW - 400 * DAY )); led_line 2 $(( NOW - 90 * DAY - 1 )); led_line 3 $(( NOW - 90 * DAY ))
+  printf 'not a ledger line\n'; led_line 4 $(( NOW - DAY )); led_line 5 $(( NOW + 60 )); } > "$LEDGER"
+out="$(rec_at 9)"; rc=$?
+check_eq "#4839 a merge recorded over a ledger with old lines is recorded" "record-merge: recorded sha=none|0" "$out|$rc"
+check_eq "#4839 lines recorded more than 90 days before it are dropped, one of exactly 90 days is kept, and the new line is last" "3 4 5 9" "$(led_prs)"
+check_eq "#4839 a line that cannot be read is kept as it was, in its place" "2:not a ledger line" "$(grep -n -x 'not a ledger line' "$LEDGER" 2>/dev/null)"
+check_eq "#4839 nothing is left beside the ledger: no lock and no half written copy" "merged.jsonl" "$(ls "${LEDGER%/*}" | paste -sd ' ' -)"
+check_eq "#4839 a merge already in a ledger holding a line that cannot be read is still found there" "record-merge: already sha=none|3 4 5 9" "$(rec_at 9)|$(led_prs)"
+# Nothing is dropped but when a new merge is written: the same merge again changes no line.
+reset; mkdir -p "${LEDGER%/*}"
+{ led_line 1 $(( NOW - 400 * DAY )); led_line 9 $(( NOW - DAY )); } > "$LEDGER"
+check_eq "#4839 a merge already recorded drops nothing" "record-merge: already sha=none|1 9" "$(rec_at 9)|$(led_prs)"
+# A ledger with nothing old in it keeps every line.
+reset; mkdir -p "${LEDGER%/*}"
+{ led_line 1 $(( NOW - 89 * DAY )); led_line 2 $(( NOW - 1 )); } > "$LEDGER"
+check_eq "#4839 a ledger with no line older than 90 days keeps every line" "record-merge: recorded sha=none|1 2 9" "$(rec_at 9)|$(led_prs)"
+# Six merges recorded at once over a ledger with lines to drop, each a process of its own as the
+# helper's is, and each held at a gate until all six are there: every one is in the ledger after.
+reset; mkdir -p "${LEDGER%/*}"; pids=""
+{ led_line 1 $(( NOW - 400 * DAY )); led_line 2 $(( NOW - 91 * DAY )); led_line 3 $(( NOW - DAY )); } > "$LEDGER"
+for i in 3 4 5 6 7 8; do
+  mkfifo "$WORKDIR/rec-gate.$i"
+  bash -c 'read -r _ < "$1"; exec bash "$2" record-merge --repo "$3" --pr "10$4" --head "$5" --now "$6"' \
+    _ "$WORKDIR/rec-gate.$i" "$MA" "$R" "$i" "$HEAD_A" "$NOW" > "$WORKDIR/rec-said.$i" 2>/dev/null &
+  pids="$pids $!"
+done
+exec 3> "$WORKDIR/rec-gate.3"; exec 4> "$WORKDIR/rec-gate.4"; exec 5> "$WORKDIR/rec-gate.5"
+exec 6> "$WORKDIR/rec-gate.6"; exec 7> "$WORKDIR/rec-gate.7"; exec 8> "$WORKDIR/rec-gate.8"
+exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&-
+# shellcheck disable=SC2086
+wait $pids
+check_eq "#4839 six merges recorded at once each answer recorded" "6" "$(cat "$WORKDIR"/rec-said.* 2>/dev/null | grep -c -x 'record-merge: recorded sha=none')"
+check_eq "#4839 and each is in the ledger once, beside the line kept, with the old lines dropped" "3 103 104 105 106 107 108" "$(jq -r '.pr' "$LEDGER" 2>/dev/null | sort -n | paste -sd ' ' -)"
+check_eq "#4839 and no lock or half written copy is left behind" "merged.jsonl" "$(ls "${LEDGER%/*}" | paste -sd ' ' -)"
+# A lock another live process holds is waited for, and a record that cannot take it is the script
+# failing, never a line written without it: the ledger is left as it was.
+reset; mkdir -p "${LEDGER%/*}"; led_line 1 $(( NOW - DAY )) > "$LEDGER"
+printf '%s\n' "$$" > "$LEDGER.lock"
+out="$(MERGE_AHEAD_LEDGER_LOCK_SECONDS=1 rec_at 9)"; rc=$?
+check_eq "#4839 a ledger whose lock a live process holds past the wait exits non zero with nothing on stdout, and is left as it was" "2||1" "$rc|$out|$(led_prs)"
+check "#4839 and says for a person which lock it waited for" "$LEDGER.lock" "$(cat "$WORKDIR/stderr")"
+# A lock left by a process that has gone is taken over.
+( : ) & gone=$!; wait "$gone"
+printf '%s\n' "$gone" > "$LEDGER.lock"
+check_eq "#4839 a lock whose holder has gone is taken over" "record-merge: recorded sha=none|1 9" "$(rec_at 9)|$(led_prs)"
+
 # =================================================================================================
 # 9. The sweep (claude-config#4770): the branches under merge-line/ the repository holds on GitHub,
 #    in one call. It deletes nothing: no phase makes such a branch yet, so none is the line's own.

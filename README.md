@@ -5015,7 +5015,11 @@ own, every run it turns off says where it is. With the line on, the run says so,
 lists the branches under `merge-line/` once (`sweep`, which deletes nothing) and records its own
 merge in that Mac's merged ledger, `<owner>/<repo>/merged.jsonl` under the same folder
 (`record-merge`, with the merge commit the read back after the merge already names, or none when
-GitHub had not given it). With the line off the helper asks GitHub exactly what it asked before the
+GitHub had not given it). The ledger keeps 90 days (claude-config#4839), a setting: as a new merge
+is written, every line whose `recorded` time, the helper's own when it wrote the line, is more than
+90 days before it is dropped, and a line that cannot be read is kept. The ledger is put back whole
+under a lock (`hooks/lib/pid-lock.sh`), so several helpers recording at once each keep their line
+(`hooks/test-merge-ahead.sh`). With the line off the helper asks GitHub exactly what it asked before the
 line existed, apart from the one read of the switch and the read back after the merge, which now
 names `mergeCommit` and `mergedAt` in every repository: section 34 of
 `hooks/test-merge-when-ready-line.sh` holds one whole merge against a recorded call log,
