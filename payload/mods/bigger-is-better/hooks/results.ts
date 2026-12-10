@@ -3271,14 +3271,16 @@ export async function resultsWaiting($: EngineInterface, cwd: string): Promise<W
 // ---- The hooks ----
 
 const agentOf = (x: Record<string, unknown>): string | null => (typeof x.agentId === 'string' ? x.agentId : null)
-// The command of a call that may merge a pull request: one with the word in it, or with gh and a
-// word the shell fills in where the word would stand. Any other is not this hook's to judge.
+// The command of a call that may merge a pull request: one with the word in it, one with gh and a
+// word the shell fills in where the word would stand, or one whose text names a merge through
+// GitHub's API, which a document that adds a pull request to the merge queue does without the
+// word. Any other is not this hook's to judge.
 const mergeIn = (e: unknown): string | undefined => {
   const command = toolArgs(e as Record<string, unknown>).command
   if (typeof command !== 'string') return undefined
   // The shell joins a line continued with a backslash, so the words are looked for in the line joined.
   const joined = command.replace(/\\\r?\n/g, '')
-  return /merge/i.test(joined) || GH_FILLED.test(joined) ? command : undefined
+  return /merge/i.test(joined) || GH_FILLED.test(joined) || namesApiMerge(joined) ? command : undefined
 }
 
 // The question a picker asks, by its source; undefined for a picker that is not one the guard owes.

@@ -58,8 +58,8 @@ export const operations = (doc: string): Operation[] => {
 // gh requests, never from one spelling of it (#4649). gh puts an address with no :// after
 // https://api.github.com/, less one leading slash, requests one holding :// as written with its
 // scheme in lower case, sends a backslash as its escape, and fills {owner}, {repo}, {branch} and
-// their :name forms in from the checkout first. tests/graphql-address-cases.ts lists the spellings
-// this reading is held to.
+// their :name forms in from the checkout first. The spellings this reading is held to are listed
+// in scope-modes' tests/graphql-address-cases.ts.
 const GITHUB_GRAPHQL = { scheme: 'https', authority: 'api.github.com', word: 'graphql' }
 const FILLED = /:(?:owner|repo|branch)\b|\{(?:owner|repo|branch)\}/g
 // Stand ins for a placeholder in a path: the branch's, which may hold slashes, and a name's.
@@ -174,14 +174,29 @@ export const apiMerges = (api: ApiCall, by: MergeReading = {}): ApiMerge[] => {
 // A repository's merge address, whole, and a merging mutation's name as a word of its own.
 const NAMED_ADDRESS = /(?:^|\/)repos\/([^/]+)\/([^/]+)\/(?:pulls\/[^/?#]+\/merge|merges)\/?(?:[?#].*)?$/
 const NAMED_MUTATION = /(?<![A-Za-z0-9_])(?:mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|mergeBranch)(?![A-Za-z0-9_])/
+// Where a word of a line's text ends: at a space or a quote, at a ; as well, or at any mark the
+// shell ends a word or a command with. An address is looked for among the words of each reading,
+// never of the finest alone: a mark straight after an address is no part of it, while an address
+// the shell fills a part of in (pulls/$(n)/merge) holds such marks.
+const AT_SPACE = /[\s'"]+/
+const AT_SEMICOLON = /[\s'";]+/
+const AT_MARK = /[\s'";&|()<>`]+/
+const addressesIn = (text: string, ends: readonly RegExp[]): RegExpExecArray[] =>
+  ends
+    .flatMap(end => text.split(end))
+    .flatMap(word => {
+      const address = NAMED_ADDRESS.exec(word)
+      return address === null ? [] : [address]
+    })
 
 /**
  * Whether text names a merge through the API: a word of it is a repository's merge address, or it
  * holds the name of a mutation that merges. For a caller that cannot read the call the words are
  * in (its program is filled in by the shell), so it cannot ask apiMerges: this says only that the
- * words could send a merge, never that they do.
+ * words could send a merge, never that they do. It is true of every text apiMergeRepos reads a
+ * repository from.
  */
-export const namesApiMerge = (text: string): boolean => NAMED_MUTATION.test(text) || text.split(/[\s'"]+/).some(word => NAMED_ADDRESS.test(word))
+export const namesApiMerge = (text: string): boolean => NAMED_MUTATION.test(text) || addressesIn(text, [AT_SPACE, AT_SEMICOLON, AT_MARK]).length > 0
 
 /**
  * The repositories the merge addresses among text's words name, each once, as owner/name in lower
@@ -191,9 +206,8 @@ export const namesApiMerge = (text: string): boolean => NAMED_MUTATION.test(text
  */
 export const apiMergeRepos = (text: string): string[] => [
   ...new Set(
-    text.split(/[\s'";]+/).flatMap(word => {
-      const [, owner, name] = NAMED_ADDRESS.exec(word) ?? []
-      return owner === undefined || name === undefined || /[$`{}:?#]/.test(owner + name) ? [] : [`${owner}/${name}`.toLowerCase()]
-    }),
+    addressesIn(text, [AT_SEMICOLON, AT_MARK]).flatMap(([, owner, name]) =>
+      owner === undefined || name === undefined || /[$`{}:?#]/.test(owner + name) ? [] : [`${owner}/${name}`.toLowerCase()],
+    ),
   ),
 ]

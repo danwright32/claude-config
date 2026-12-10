@@ -3986,6 +3986,23 @@ test('#4788: a merge sent as a GraphQL document is held while this session holds
   expect((await merge($, w)).deny).toBe(HELD_UNCLAIMED)
 })
 
+test('#4788: a merge sent as a GraphQL document whose words never say merge, and hold no word the shell fills in, is held exactly as the document that names a merge is, and runs where no open pull request is a job\'s', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  w.tctl.prs['34'] = pr()
+  w.tctl.lists['*'] = [OPEN_34]
+  const queued = apiCall(w, 'a GraphQL document whose mutation adds a pull request to the merge queue, in words that never say merge')
+  expect([/merge/i.test(queued), /[$`]/.test(queued)]).toEqual([false, false])
+  const named = await merge($, w, apiCall(w, 'a GraphQL document whose mutation merges a pull request'))
+  expect(named.deny).toBe(`${GUARD_HOLDS} merge. The guard cannot read which pull request it is of: ${BY_DOCUMENT}. ${OPEN_FOR_JOB} Send it again ${AS_PR_MERGE}.`)
+  expect((await merge($, w, queued)).deny).toBe(named.deny)
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: null, offers: ['o1'], why: ['api-document'], pulls: [34] })
+  expect(w.reached.filter(t => t === 'Bash')).toEqual([])
+  w.tctl.lists['*'] = []
+  expect(await merge($, w, queued)).toEqual(RAN)
+  expect(letThrough(w)).toEqual([])
+})
+
 test('#4788: a gh command whose word for what it does is filled in by the shell is held wherever the merge of the pull request it names would be, in that merge\'s words and then saying the guard cannot tell, and runs where that merge would', KIT, async ($, on) => {
   const w = await app($, on)
   await built($, w)

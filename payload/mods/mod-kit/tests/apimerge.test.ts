@@ -4,9 +4,8 @@ import { apiMergeRepos, apiMerges, graphqlCall, mutationFields, namesApiMerge, o
 import { ghArgs } from '../hooks/gh.ts'
 import { API_MERGE_FIXTURES } from './api-merge-fixtures.ts'
 
-// The one reading of a merge sent through GitHub's API (#4767, moved here from scope-modes): the
-// overnight judge and the bigger is better guard both ask it, so a call one reads as a merge the
-// other does too.
+// Scope modes' overnight judge and the bigger is better guard both read a merge sent through
+// GitHub's API through this one reading, so a call one reads as a merge the other does too.
 describe('a merge a gh api call sends', () => {
   test('the table every mod stands in with is what ghArgs reads of each call', () => {
     expect(API_MERGE_FIXTURES.length).toBeGreaterThan(10)
@@ -59,10 +58,25 @@ describe('a merge a gh api call sends', () => {
       '$G api -X PUT repos/o/r/merges -f base=main -f head=fix',
       "$G api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"PR_1\"}) { clientMutationId } }'",
       '$G api graphql -f query="mutation { enqueuePullRequest(input: {}) { clientMutationId } }"',
+      // An address with one of the shell's marks straight after it, or straight before.
+      '$G api -X PUT repos/o/r/pulls/34/merge;',
+      '$G api -X PUT repos/o/r/pulls/34/merge;echo done',
+      '$G api -X PUT repos/o/r/pulls/34/merge&& echo done',
+      '$G api -X PUT repos/o/r/pulls/34/merge|jq .merged',
+      '$G api -X PUT repos/o/r/pulls/34/merge>out.json',
+      'out=$($G api -X PUT repos/o/r/pulls/34/merge)',
+      'out=`$G api -X POST repos/o/r/merges`',
+      '$G api -X PUT repos/o/r/pulls/34/merge?merge_method=squash;',
+      // An address that holds such a mark is still one: the shell fills a part of it in.
+      '$G api -X PUT repos/o/r/pulls/$(n)/merge',
+      '$G api -X PUT repos/o/r/pulls/`n`/merge',
     ]
     expect(naming.filter(t => !namesApiMerge(t))).toEqual([])
     const not = [
       '$G api repos/o/r/pulls/34',
+      '$G api repos/o/r/pulls/34; ls docs/merges',
+      '$G api repos/o/r/pulls;ls 34/merge',
+      'bash "$S" docs/merges;',
       'bash "$S" docs/merges',
       'cat tests/merge/cases.txt | xargs $TOOL',
       '$TOOL repos/o/r/pulls/34/merge-notes.md',
@@ -108,5 +122,12 @@ describe('a merge a gh api call sends', () => {
     expect(apiMergeRepos('$G api -X PUT repos/:owner/:repo/pulls/34/merge')).toEqual([])
     expect(apiMergeRepos('$G api -X PUT repos/$OWNER/billing/pulls/34/merge')).toEqual([])
     expect(apiMergeRepos('$G api repos/sam/billing/pulls/34')).toEqual([])
+    // One of the shell's marks straight after an address ends it, and one inside it leaves it an address.
+    for (const text of ['out=$($G api -X PUT repos/sam/billing/pulls/34/merge)', '$G api -X PUT repos/sam/billing/pulls/34/merge|jq .merged', '$G api -X PUT repos/sam/billing/pulls/34/merge&& true', '$G api -X PUT repos/sam/billing/pulls/34/merge>out.json', '$G api -X PUT repos/sam/billing/pulls/$(n)/merge;'])
+      expect([text, apiMergeRepos(text)]).toEqual([text, ['sam/billing']])
+  })
+  test('every text that names a repository a merge address would land in names a merge, so no caller is told where a merge would land of words it was told name none', () => {
+    for (const text of ['$G api -X PUT repos/sam/billing/pulls/34/merge;', 'out=$($G api -X PUT repos/sam/billing/pulls/34/merge)', 'x;repos/sam/billing/pulls/$(n)/merge', "$G api -X PUT '/repos/sam/billing/pulls/$N/merge?merge_method=squash'; true"])
+      expect([text, apiMergeRepos(text).length > 0, namesApiMerge(text)]).toEqual([text, true, true])
   })
 })
