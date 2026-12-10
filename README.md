@@ -5045,8 +5045,13 @@ the switch's record is updated under a lock (`hooks/lib/pid-lock.sh`).
 
 A pull request whose branch is under `merge-line/`, where the line will keep the code it tests
 ahead of its turn, is never merged: the helper refuses it at its first look, in every repository,
-and `block-red-merge.sh` refuses the same for a merge made any other way, with no override of its
-own (`ALLOW_RED_MERGE=1` still skips that gate whole, as it always has).
+and `block-red-merge.sh` refuses the same for a merge made any other way, with no override. That
+holds under `ALLOW_RED_MERGE=1` too (claude-config#4839): with that override the gate still reads
+the pull request and refuses a branch under `merge-line/`, and lifts every other rule as it always
+has. A pull request it cannot name or read under the override (a library or tool missing, two
+merges in one command, GitHub not answering after the usual tries, a view naming no branch) still
+passes, since the override is the stated remedy for a pull request GitHub will not answer about
+(`hooks/test-block-red-merge.sh`).
 
 Checks that have reported being green is not the head's CI being green (claude-config#1087). A
 workflow run can exist for minutes before any of its jobs registers a check (the booking app's CI waits on a

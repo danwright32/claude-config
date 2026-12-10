@@ -1945,6 +1945,81 @@ for branch in feat/x feat/merge-line/x merge-lines/x; do
   rm -rf "$dir"
 done
 
+echo "block-red-merge: the merge-line/ refusal holds under ALLOW_RED_MERGE=1 (#4839)"
+
+# The override lifts every rule of this gate but that one. It used to leave before the pull request
+# was read, so the refusal went with the rest. Each case is a red pull request merged unpinned, which
+# only the override lets through.
+OVER="ALLOW_RED_MERGE=1 gh pr merge 7 --squash"
+dir=$(make_repo without-tool "$(with_branch "$RED" merge-line/7-on-6)")
+out="$(run_hook "$dir" "$OVER")"
+if denied "$out" && holds "$out" "merge-line/7-on-6" && says "$out" "never merged"; then pass; else
+  fail "#4839 under the override a pull request whose branch is under merge-line/ was not refused, naming it: $out"; fi
+if holds "$out" "ALLOW_RED_MERGE"; then
+  fail "#4839 the refusal under the override offers an override, and that rule has none: $out"
+else pass; fi
+# Through the GitHub API, the override in front: the same refusal.
+out="$(run_hook "$dir" "ALLOW_RED_MERGE=1 gh api -X PUT 'repos/{owner}/{repo}/pulls/7/merge' -f merge_method=squash")"
+if denied "$out" && holds "$out" "merge-line/7-on-6"; then pass; else
+  fail "#4839 under the override a merge through the GitHub API of a merge-line/ branch was not refused: $out"; fi
+rm -rf "$dir"
+
+# The control: the override still lets a red, unpinned pull request from any other branch through,
+# one whose name only holds the words further in included.
+for branch in feat/x feat/merge-line/x merge-lines/x; do
+  dir=$(make_repo without-tool "$(with_branch "$RED" "$branch")")
+  out="$(run_hook "$dir" "$OVER")"
+  if denied "$out"; then
+    fail "#4839 the override no longer lets a red pull request from $branch through: $out"
+  else pass; fi
+  rm -rf "$dir"
+done
+# And one with no checks at all that conflicts, which the gate refuses without the override.
+dir=$(make_repo with-ci "$(with_branch "$NONE_CONFLICTING" feat/x)")
+if denied "$(run_hook "$dir" "$OVER")"; then
+  fail "#4839 the override no longer lets a pull request with no checks through"
+else pass; fi
+rm -rf "$dir"
+
+# In a repository that merges through its own tool, the override still lifts that rule, and the
+# refusal still holds: the tool's rule must not answer first and let the branch through.
+dir=$(make_repo with-tool "$(with_branch "$RED" merge-line/7-on-6)")
+out="$(run_hook "$dir" "$OVER")"
+if denied "$out" && holds "$out" "merge-line/7-on-6" && says "$out" "never merged"; then pass; else
+  fail "#4839 under the override, in a repository with its own merge tool, a merge-line/ branch was not refused for being one: $out"; fi
+rm -rf "$dir"
+dir=$(make_repo with-tool "$(with_branch "$RED" feat/x)")
+out="$(run_hook "$dir" "$OVER")"
+if denied "$out"; then
+  fail "#4839 the override no longer lifts the merge tool's rule: $out"
+else pass; fi
+rm -rf "$dir"
+
+# A pull request GitHub will not answer about is what the override is the stated remedy for, so a
+# branch that could not be read is not refused: the read is asked again as every read is, and the
+# override then stands. Nothing is said, as before.
+dir=$(make_repo without-tool "$(with_branch "$RED" merge-line/7-on-6)")
+BRM_SLEEP_LOG="$(mktemp)"; export BRM_SLEEP_LOG
+f=$(fails_file "$TLS" "$TLS" "$TLS" "$TLS" "$TLS")
+out="$(GH_VIEW_FAILS="$f" run_hook "$dir" "$OVER" 2>&1)"; rc=$?
+if [ "$rc" -eq 0 ] && [ -z "$out" ]; then pass; else
+  fail "#4839 under the override a pull request GitHub would not answer about was refused (rc=$rc): $out"; fi
+if [ "$(sleeps)" = 2 ]; then pass; else fail "#4839 under the override the read of the branch was not tried three times in all ($(sleeps) waits)"; fi
+rm -f "$f"
+# One failure and then an answer: the refusal holds.
+: > "$BRM_SLEEP_LOG"
+f=$(fails_file "$TLS")
+out="$(GH_VIEW_FAILS="$f" run_hook "$dir" "$OVER")"
+if denied "$out" && holds "$out" "merge-line/7-on-6"; then pass; else
+  fail "#4839 under the override a read that failed once and then answered did not refuse the merge-line/ branch: $out"; fi
+rm -f "$f" "$BRM_SLEEP_LOG"; unset BRM_SLEEP_LOG; rm -rf "$dir"
+# A view that names no branch is not refused for this rule, with the override or without it.
+dir=$(make_repo without-tool "$RED")
+out="$(run_hook "$dir" "$OVER" 2>&1)"; rc=$?
+if [ "$rc" -eq 0 ] && [ -z "$out" ]; then pass; else
+  fail "#4839 under the override a pull request whose view names no branch was refused (rc=$rc): $out"; fi
+rm -rf "$dir"
+
 echo "  $passed passed, $failed failed"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$passed" "$failed"
 [ "$failed" -eq 0 ]
