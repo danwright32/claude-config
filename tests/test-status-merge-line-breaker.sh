@@ -152,7 +152,7 @@ H="$WORK/h4-closed"; home "$H"
 breaker "$H" acme/widget "$(printf 'until %s\nsince %s\nwhy enabled exited 7\n' "$END" "$NOW")"
 chmod 000 "$H/state/merge-line/acme/widget/breaker"
 if cat "$H/state/merge-line/acme/widget/breaker" >/dev/null 2>&1; then
-  echo "UNMEASURED: this account reads a file of mode 000, so the case of a breaker file that may not be opened was not run."
+  echo "SUITE-PART-UNMEASURED this account reads a file of mode 000, so the case of a breaker file that may not be opened was not run."
 else
   sec="$(section "$(status "$H")")"
   said "a breaker file that may not be opened is said as one that could not be read" "$sec" "  acme/widget: a breaker file is there and could not be read"

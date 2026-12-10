@@ -97,7 +97,7 @@
 #   Answer:  enabled: on switched-on read=clean calls=1
 #   or:      enabled: off <switched-off|no-switch|unreadable|malformed|off-file> read=<clean|absent|failed|none> calls=<n>
 #
-# RECORD-MERGE: appends one JSON line to this Mac's merged ledger, <the line's folder>/<owner>/<repo>/
+# RECORD-MERGE: adds one JSON line to this Mac's merged ledger, <the line's folder>/<owner>/<repo>/
 # merged.jsonl, for a merge the helper made: the pull request, the head that merged, the merge commit
 # and when GitHub says it merged, and the caller's time. A merge commit that is not 40 hex characters
 # (GitHub had not said it yet) is recorded as null, so no reader can match a commit against it. The

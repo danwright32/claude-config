@@ -38,7 +38,7 @@
 #
 # Deliberate overrides, one per rule and all visible in the command, so none can
 # happen by accident or go unnoticed in the transcript: ALLOW_RED_MERGE=1 skips
-# every rule about the checks and none of those four, SKIP_MERGE_TOOL=1 skips a repo's own merge script,
+# every rule about the checks and none of the four refusals above, SKIP_MERGE_TOOL=1 skips a repo's own merge script,
 # ALLOW_BEHIND_MERGE=1 skips the up to date rule, and ALLOW_UNPINNED_MERGE=1
 # skips the commit pin. Each answers only its own rule, because one token carrying
 # two rules silently widens every use of it (L448).
