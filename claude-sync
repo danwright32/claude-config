@@ -16752,24 +16752,30 @@ report_my_push(){
 
 # ---------- the merge line's breakers on this Mac (claude-config#4839) ----------
 #
-# Three faults running of the merge line's script write a breaker for that repository in the line's
-# folder (hooks/lib/merge-ahead-call.sh), and a merge run there was the only thing that said so.
-# Status says each breaker that stands, and until when. It reads one by the rule the helper acts on
-# (mah_breaker_look), in a subshell so nothing that library sets reaches the rest of this tool, and
-# it writes nothing: a breaker past its end is the helper's to remove, so it is not said, and one
-# that cannot be read is the helper's to write again, so it is said as a file that could not be
-# read, with no end made up for it. A repository with no breaker file is not mentioned. The clock is
-# read through SYNC_MERGE_LINE_NOW when a test sets it, and is the real clock otherwise.
+# The merge helper keeps a breaker file for a repository whose merge line it has switched off for a
+# while, in the line's folder (hooks/lib/merge-ahead-call.sh), and says so only to whoever runs a
+# merge there. Status says each breaker that stands, and until when, so it can be seen without one.
+# It reads a breaker by the rule the helper acts on (mah_breaker_look), in a subshell so nothing
+# that library sets reaches the rest of this tool, and it writes nothing: a breaker past its end is
+# the helper's to remove, so it is not said, and one that cannot be read is the helper's to write
+# again, so it is said as a file that could not be read, with no end made up for it. Of why a
+# breaker stands it says the reason the file records and nothing the file does not hold. A
+# repository with no breaker file is not mentioned. The folders are listed with dotglob set, since
+# an owner or a repository may be named with a leading dot (.github). The clock is read through
+# SYNC_MERGE_LINE_NOW when a test sets it, and is the real clock otherwise.
 MERGE_LINE_CALL_LIB="$SYNC_SELF_PAYLOAD/hooks/lib/merge-ahead-call.sh"
 [ -f "$MERGE_LINE_CALL_LIB" ] || MERGE_LINE_CALL_LIB="$CLAUDE_HOME/hooks/lib/merge-ahead-call.sh"
 merge_line_now(){
   case "${SYNC_MERGE_LINE_NOW:-}" in ''|*[!0-9]*) date +%s ;; *) printf '%s' "$SYNC_MERGE_LINE_NOW" ;; esac
 }
 report_merge_line_breakers(){
-  local root="${MWR_LINE_DIR:-$CLAUDE_HOME/state/merge-line}" f found=""
-  for f in "$root"/*/*/breaker; do
-    if [ -e "$f" ] || [ -L "$f" ]; then found=1; break; fi
-  done
+  local root="${MWR_LINE_DIR:-$CLAUDE_HOME/state/merge-line}" found=""
+  found="$(
+    shopt -s dotglob
+    for f in "$root"/*/*/breaker; do
+      if [ -e "$f" ] || [ -L "$f" ]; then printf 1; break; fi
+    done
+  )" || true
   [ -n "$found" ] || return 0
   # A breaker file nothing here can read is said, never passed over as no breaker.
   if [ ! -f "$MERGE_LINE_CALL_LIB" ]; then
@@ -16787,6 +16793,7 @@ report_merge_line_breakers(){
       exit 0
     fi
     now="$(merge_line_now)"; said=""; hours=$(( MAH_BREAKER_SECONDS / 3600 ))
+    shopt -s dotglob
     for f in "$root"/*/*/breaker; do
       { [ -e "$f" ] || [ -L "$f" ]; } || continue
       slug="${f#"$root"/}"; slug="${slug%/breaker}"
@@ -16796,7 +16803,9 @@ report_merge_line_breakers(){
       case "$MAH_BREAKER_LOOK" in
         standing)
           at="$(TZ=America/New_York date_from_epoch "$MAH_UNTIL" '+%Y-%m-%d %-I:%M %p ET')"
-          line="$slug: the merge line is off there until ${at:-epoch second $MAH_UNTIL}: its script (lib/merge-ahead.sh) faulted $MAH_FAULTS times running, the last time because ${MAH_WHY:-no reason was recorded}. Until then pull requests there merge as they would without the line. To end that sooner, remove $f" ;;
+          if [ -n "$MAH_WHY" ]; then why="Its breaker file records this reason: ${MAH_WHY%.}."
+          else why="Its breaker file records no reason."; fi
+          line="$slug: the merge line is off there until ${at:-epoch second $MAH_UNTIL}. $why Until then pull requests there merge as they would without the line. To end that sooner, remove $f" ;;
         unread)
           if [ -f "$f" ] && [ -r "$f" ]; then why="it holds no end that is a whole number of seconds at most $hours hours from now"
           else why="it could not be opened as a file"; fi

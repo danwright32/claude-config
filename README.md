@@ -5044,10 +5044,11 @@ subcommand in one repository write a breaker
 ends in Eastern time, and does not run the script; it is noted once in the issue spool; and removing
 the file ends it sooner. A breaker that cannot be read is written again to end 24 hours later, never
 read as none and never left to stand for ever. `claude-sync status` says each repository whose
-breaker stands on this Mac, until when in Eastern time, why, and the file to remove
-(claude-config#4839). It reads the files by the rule the helper acts on (`mah_breaker_look`) and
-changes none of them: a repository with no breaker file is not mentioned, a breaker past its end is
-not said, and a breaker file that cannot be read is said as that, with no end made up for it
+breaker stands on this Mac, until when in Eastern time, the reason its file records, and the file
+to remove (claude-config#4839). It reads the files by the rule the helper acts on
+(`mah_breaker_look`) and changes none of them: a repository with no breaker file is not mentioned,
+one named with a leading dot (`.github`) is read like any other, a breaker past its end is not
+said, and a breaker file that cannot be read is said as that, with no end made up for it
 (`tests/test-status-merge-line-breaker.sh`). Each read of the switch is recorded too, and three
 failed reads running (neither a clean answer nor a 404) of a switch that was on when last read
 cleanly are noted in the issue spool, once (`hooks/test-merge-ahead-call.sh`, and section 35 of
