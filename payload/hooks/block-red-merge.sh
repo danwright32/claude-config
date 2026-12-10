@@ -26,11 +26,19 @@
 #
 # And a pull request whose branch is under merge-line/ is never merged (claude-config#4770):
 # those branches hold other pull requests' code combined, for the merge line to test ahead of
-# its turn. That rule has no override of its own.
+# its turn. That rule has no override, and holds under ALLOW_RED_MERGE=1 too (claude-config#4839):
+# with that override the gate still reads the pull request, as it reads any other, and refuses a
+# branch under merge-line/. So the three refusals that leave no one pull request to read hold under
+# it as well: two merges in one command, a merge through the GitHub API that nothing can name, and
+# a folder holding more than one checkout. A pull request the gate could name and still not read
+# (a tool missing, GitHub not answering, an answer naming no branch) passes under the override, which is the remedy offered for
+# exactly that, with a notice that its branch could not be checked. Under the override every call
+# to gh is stopped at one shared deadline, so a GitHub that never answers ends in that notice and
+# not in the harness stopping this hook, which blocks the merge.
 #
 # Deliberate overrides, one per rule and all visible in the command, so none can
 # happen by accident or go unnoticed in the transcript: ALLOW_RED_MERGE=1 skips
-# the whole gate, SKIP_MERGE_TOOL=1 skips a repo's own merge script,
+# every rule about the checks and none of the four refusals above, SKIP_MERGE_TOOL=1 skips a repo's own merge script,
 # ALLOW_BEHIND_MERGE=1 skips the up to date rule, and ALLOW_UNPINNED_MERGE=1
 # skips the commit pin. Each answers only its own rule, because one token carrying
 # two rules silently widens every use of it (L448).
@@ -87,10 +95,24 @@ declare -F mt_check_verdicts >/dev/null || {
   exit 2
 }
 
+# How this gate says something beside a merge it lets through (lib/hook-notice.sh).
+# shellcheck source=lib/hook-notice.sh
+. "$HOOK_DIR/lib/hook-notice.sh" 2>/dev/null || hook_allow_notice() {  # the library is missing
+  printf '%s\n' "$1" >&2
+  printf '{"systemMessage": "%s (lib/hook-notice.sh is missing beside this hook)"}\n' "${1//[^A-Za-z0-9 .,:;()\/_=+#-]/}"; exit 0; }
+
+# LET THROUGH UNREAD, SAID OUT LOUD. The override lets a merge through when the gate could not read
+# its pull request, and then the rule about merge-line/, which the override does not lift, was not
+# checked either. A pass that said nothing would read as a pass that had checked it.
+pass_unread() {  # $1 = why the pull request was not read
+  hook_allow_notice "ALLOW_RED_MERGE=1 let this merge through, and a rule it does not lift could not be checked: nothing here read the pull request, so whether its branch is under merge-line/, where a branch is never merged, is not known. Why it was not read: $1" PreToolUse
+}
+
 # What this gate REFUSES with when a tool it reads through is not installed. On stderr with exit 2
 # rather than through deny() below, because deny() builds its JSON with jq and jq is one of the
 # tools that can be missing.
 refuse_no_reader() {  # $1 = the absence clause, $2 = what it costs, $3 = what to install
+  [ -z "${red_override:-}" ] || pass_unread "$1. $2"
   echo "Refusing to merge: $(ps_reader_absent_why "$1" "$2" "$3") Merging a pull request whose checks nothing has read is the mistake this gate exists to stop." >&2
   exit 2
 }
@@ -132,7 +154,8 @@ cwd="${parsed#*$'\x1f'}"
 # Not a merge: stay out of the way.
 mt_is_pr_merge "$command" "$cwd" "$payload" || exit 0
 
-deny() {
+# A refusal no override lifts.
+refuse() {
   jq -nc --arg reason "$1" '{
     hookSpecificOutput: {
       hookEventName: "PreToolUse",
@@ -142,10 +165,26 @@ deny() {
   }'
   exit 0
 }
+# A refusal ALLOW_RED_MERGE=1 lifts. Every deny the override can reach comes before the pull
+# request is read and is a way of not reading it, so under the override the merge passes there with
+# the notice that its branch could not be checked. $2, where given, is why it was not read, in
+# words that offer no override; without it $1 is said.
+deny() {
+  [ -z "${red_override:-}" ] || pass_unread "${2:-$1}"
+  refuse "$1"
+}
 
-# An explicit, visible override.
+# An explicit, visible override. It lifts the rules about the checks, and never the rule that a
+# branch under merge-line/ is never merged, so the gate goes on to read the pull request.
+# EVERY RULE ON THE WAY TO THAT READ IS ONE OF THREE KINDS UNDER THE OVERRIDE, AND A NEW ONE MUST
+# BE MADE ONE OF THEM. A rule that leaves no one pull request to read (two merges in one command,
+# an API merge nothing can name, a folder holding several checkouts) refuses, through refuse(). A
+# rule about something else (a repository's own merge tool, here and on GitHub) is skipped, never
+# left to deny, since its deny would pass the merge before the branch was read. A failure to read
+# the pull request the command names passes with the notice, through deny().
+red_override=""
 case "$command" in
-  *ALLOW_RED_MERGE=1*) exit 0 ;;
+  *ALLOW_RED_MERGE=1*) red_override=1 ;;
 esac
 
 # Who made a merge call (claude-config#4610), which the rule that a repository carrying its own
@@ -153,7 +192,7 @@ esac
 # carried, so a gate without it says so on the first merge it judges. On stderr with exit 2, as
 # the other libraries are refused, because deny() needs jq and jq is not yet known to be here.
 # shellcheck source=lib/merge-caller.sh
-{ . "$HOOK_DIR/lib/merge-caller.sh" 2>/dev/null && declare -F mc_tool_caller >/dev/null; } || {
+{ . "$HOOK_DIR/lib/merge-caller.sh" 2>/dev/null && declare -F mc_tool_caller >/dev/null; } || [ -n "$red_override" ] || {
   echo "Refusing to merge: block-red-merge.sh could not load $HOOK_DIR/lib/merge-caller.sh, which reads whether a merge call was made by the repository's own merge tool, so this gate is not whole and whether this merge takes the route its repository requires could not be checked. A library this gate cannot load is not a merge with nothing to check. Reinstall the hooks with claude-sync pull. Deliberate override: ALLOW_RED_MERGE=1 <the same command>." >&2
   exit 2
 }
@@ -191,7 +230,50 @@ READ_DEADLINE="$(mt_gate_read_budget "${BRM_READ_BUDGET_SECONDS:-}" 12)"
 READ_SLEEP="${BRM_SLEEP:-sleep}"
 read_again(){ mt_retry_read "$READ_TRIES" "$READ_WAIT" "$READ_SLEEP" "$READ_DEADLINE" "" "$1"; }
 
-command -v gh >/dev/null 2>&1 || deny "Cannot verify CI: gh is not on PATH. Merging blind is what this gate exists to stop."
+command -v gh >/dev/null 2>&1 || deny "Cannot verify CI: gh is not on PATH. Merging blind is what this gate exists to stop." "gh is not on PATH."
+
+# UNDER THE OVERRIDE EVERY CALL TO gh IS STOPPED AT ONE DEADLINE (claude-config#4839). The override
+# is the remedy this gate offers for a pull request GitHub will not answer about, and the harness
+# stops a hook at its timeout and blocks the call, so a read that hangs has to end well before
+# that or the remedy does not work when it is needed. The deadline is OVERRIDE_READ_SECONDS on the
+# shell's own SECONDS, counted from this hook's start and shared by every call, however many a read
+# makes: a call is given what is left of it, and one that would start past it is not made. 25 is a
+# setting, not a measurement, inside the harness's 30, so a GitHub that is only slow is still
+# read; BRM_OVERRIDE_READ_SECONDS is the seam for the tests. Stopped through lib/bounded-run.sh,
+# which stops everything gh started with it. The retries keep to the same deadline, so a read is
+# not asked again once it is spent.
+#
+# The library is loaded for every merge, never only under the override, so a gate without it says
+# so on the first merge it judges and not on the day the override is needed. On stderr with exit 2,
+# as the other libraries are refused. It reads its bound through lib/whole-number.sh, and without
+# that function it runs nothing and hands back its own complaint where gh's answer would be, so
+# the function is asked for here too.
+# shellcheck source=lib/bounded-run.sh
+{ . "$HOOK_DIR/lib/bounded-run.sh" 2>/dev/null && declare -F bounded_run >/dev/null && declare -F whole_above_zero >/dev/null; } || {
+  [ -z "$red_override" ] || pass_unread "block-red-merge.sh could not load $HOOK_DIR/lib/bounded-run.sh, or lib/whole-number.sh beneath it, which stops a call to gh that GitHub never answers, so it made no call. Reinstall the hooks with claude-sync pull."
+  echo "Refusing to merge: block-red-merge.sh could not load $HOOK_DIR/lib/bounded-run.sh, or lib/whole-number.sh beneath it, which stops a call to gh that GitHub never answers when a merge is made with ALLOW_RED_MERGE=1, so this gate is not whole. A library this gate cannot load is not a merge with nothing to check. Reinstall the hooks with claude-sync pull. Deliberate override: ALLOW_RED_MERGE=1 <the same command>." >&2
+  exit 2
+}
+if [ -n "$red_override" ]; then
+  OVERRIDE_READ_SECONDS="$(brm_num "${BRM_OVERRIDE_READ_SECONDS:-}" 25)"
+  [ "$OVERRIDE_READ_SECONDS" -ge 1 ] || OVERRIDE_READ_SECONDS=25
+  [ "$READ_DEADLINE" -le "$OVERRIDE_READ_SECONDS" ] || READ_DEADLINE="$OVERRIDE_READ_SECONDS"
+  # Defined after gh was looked for on PATH above, which a function of the same name would answer.
+  gh() {
+    local left=$(( OVERRIDE_READ_SECONDS - SECONDS )) errf
+    if [ "$left" -lt 1 ]; then
+      echo "gh was not asked: the $OVERRIDE_READ_SECONDS seconds block-red-merge.sh gives its reads under ALLOW_RED_MERGE=1 were spent" >&2
+      return 124
+    fi
+    # Standard error goes by a file, since bounded_run hands back one text for both.
+    errf=$(mktemp "${TMPDIR:-/tmp}/brm-gh-err.XXXXXX" 2>/dev/null) || errf=/dev/null
+    BRM_GH_ERR="$errf" bounded_run "$left" bash -c 'exec gh "$@" 2>"$BRM_GH_ERR"' gh "$@"
+    [ -z "$BOUNDED_OUT" ] || printf '%s\n' "$BOUNDED_OUT"
+    [ "$errf" = /dev/null ] || { cat "$errf" >&2; rm -f "$errf"; }
+    [ "$BOUNDED_RC" -ne 124 ] || echo "gh did not answer in $left seconds, so block-red-merge.sh stopped it" >&2
+    return "$BOUNDED_RC"
+  }
+fi
 
 # jq alone, with python3 present: the command above WAS readable, so this is known to be a merge,
 # and everything left to do is jq's. gh's answer about the checks arrives as JSON and is read with
@@ -208,23 +290,25 @@ ps_reader_missing jq && refuse_no_reader "jq is not on PATH" \
 # resolves to, and a green answer there merged THIS one unjudged. The not found refusal further
 # down would have described a pull request nobody could find, which is a true sentence about a
 # different fault and sends somebody to name a repository that was never the problem (L11).
-mt_reader_missing && deny "Refusing to merge: $(mt_reader_absent_why) Verifying one pull request's checks and merging another is the mistake this gate exists to stop."
+mt_reader_missing && deny "Refusing to merge: $(mt_reader_absent_why) Verifying one pull request's checks and merging another is the mistake this gate exists to stop." "$(mt_reader_absent_why)"
 
 # ONE pull request per command (claude-config#1062). Everything below reads the first merge's number,
 # repository and directory, so a second merge in the same command, of another pull request or in
 # another checkout, landed with nobody having read its checks. This gate asks GitHub about one pull
-# request and pins the merge to its head, so it refuses rather than judging each in turn.
+# request and pins the merge to its head, so it refuses rather than judging each in turn. No
+# override lifts it: the second merge's branch would go unread, under merge-line/ or not.
 if span_why="$(mt_merge_span_why "$command" "$cwd")"; then
-  deny "Refusing to merge: $span_why"
+  refuse "Refusing to merge: $span_why"
 fi
 
 # A merge through the GitHub API (claude-config#1181): its pull request is named by its endpoint, or
 # by a GraphQL node GitHub resolves here, once, in this shell, so every read below takes that answer.
 # One that cannot be named is refused: read as the current branch's pull request, another pull
-# request's checks would answer for it. Also sets MT_API_ROUTE and MT_API_PIN, which the commit pin
-# at the foot of the file reads.
+# request's checks would answer for it. No override lifts it: a merge nothing can name has no
+# branch to read. Also sets MT_API_ROUTE and MT_API_PIN, which the commit pin at the foot of the
+# file reads.
 if mt_api_merge_untold "$command"; then
-  deny "Refusing to merge: $MT_API_WHY"
+  refuse "Refusing to merge: $MT_API_WHY"
 fi
 # How this merge is made, in the words a refusal names it by.
 case "$MT_API_ROUTE" in
@@ -249,12 +333,13 @@ cd "$(mt_repo_dir "$command" "$cwd")" 2>/dev/null || true
 # answer about whichever repository gh happened to resolve, and the generic "gh returned nothing"
 # further down is a true sentence about a different fault that sends somebody to check a pull
 # request in the wrong project (L11, L521). A merge naming its repository with --repo has nothing
-# left to guess, so it is not asked.
+# left to guess, so it is not asked. No override lifts it: with the repository a guess, so is the
+# branch.
 if [ -z "$repo_flag" ] && [ ! -e ".git" ]; then
   ambiguous=$(mt_checkout_candidates "$PWD" | tr '\n' ' ')
   case "$ambiguous" in
     *" "*" "*)
-      deny "Refusing to merge: $PWD is not a checkout and holds more than one below it ($ambiguous), so nothing here can say which repository this merge is about. Run the merge from inside the one you mean, or put an explicit cd at the head of the command. Guessing is what this gate exists to stop, and picking one of them would look identical afterwards to having read the right one."
+      refuse "Refusing to merge: $PWD is not a checkout and holds more than one below it ($ambiguous), so nothing here can say which repository this merge is about. Run the merge from inside the one you mean, or put an explicit cd at the head of the command. Guessing is what this gate exists to stop, and picking one of them would look identical afterwards to having read the right one."
       ;;
   esac
 fi
@@ -319,7 +404,7 @@ pinned_how=""
 # header says what counts as the tool and what it cannot see). Only this rule is lifted: the
 # checks, the base and the commit pin below judge the tool's call as they judge any other. With
 # the processes not readable the call is refused as before, saying so.
-if [ -n "$pinned_tool" ]; then
+if [ -n "$pinned_tool" ] && [ -z "$red_override" ]; then
   case "$command" in
     *SKIP_MERGE_TOOL=1*) ;;
     *)
@@ -381,27 +466,30 @@ else
   rollup=""
   wrong_repo=$(printf '%s' "$envelope" | jq -r '.wrongRepo // ""' 2>/dev/null)
   if [ -n "$wrong_repo" ]; then
-    deny "Refusing to merge: the only answer gh gave was about $wrong_repo, not about $remote_slug. Verifying one pull request's checks and merging another is the exact mistake this gate exists to stop. Deliberate override: ALLOW_RED_MERGE=1 <the same command>."
+    deny "Refusing to merge: the only answer gh gave was about $wrong_repo, not about $remote_slug. Verifying one pull request's checks and merging another is the exact mistake this gate exists to stop. Deliberate override: ALLOW_RED_MERGE=1 <the same command>." \
+      "the only answer gh gave was about $wrong_repo, not about $remote_slug."
   fi
   # NOT FOUND is not "could not confirm it is green" (L11). Every account answered that there is no
   # such pull request there, so the fault is where it was looked for, and the remedy is naming the
   # right repository, never the override: offering the override for a pull request that is green
   # somewhere else teaches reaching for it (L36).
   if [ "$(printf '%s' "$envelope" | jq -r '.notFound // false' 2>/dev/null)" = "true" ]; then
-    deny "Refusing to merge: no $pr_label was found in $searched under any logged-in account, so there is nothing here to judge. It was looked for there because $searched_why. If it lives in another repository, name that repository with --repo owner/name on the merge, or cd into its checkout before the merge."
+    deny "Refusing to merge: no $pr_label was found in $searched under any logged-in account, so there is nothing here to judge. It was looked for there because $searched_why. If it lives in another repository, name that repository with --repo owner/name on the merge, or cd into its checkout before the merge." \
+      "no $pr_label was found in $searched under any logged-in account. It was looked for there because $searched_why."
   fi
 fi
 if [ -z "$rollup" ]; then
   gh_error=$(printf '%s' "$envelope" | jq -r '.error // ""' 2>/dev/null)
   said="$(mt_unanswered_said "$view_rc" "the $pr_label in $searched" "$gh_error")" \
-    && deny "Cannot verify CI for this PR: $said. Merging blind is what this gate exists to stop. Deliberate override: ALLOW_RED_MERGE=1 <the same command>."
-  deny "Cannot verify CI for this PR: gh pr view failed for the $pr_label in $searched under every logged-in account${gh_error:+ ($gh_error)}. Check the PR manually, then re-run with ALLOW_RED_MERGE=1 if it is genuinely green."
+    && deny "Cannot verify CI for this PR: $said. Merging blind is what this gate exists to stop. Deliberate override: ALLOW_RED_MERGE=1 <the same command>." "$said."
+  deny "Cannot verify CI for this PR: gh pr view failed for the $pr_label in $searched under every logged-in account${gh_error:+ ($gh_error)}. Check the PR manually, then re-run with ALLOW_RED_MERGE=1 if it is genuinely green." \
+    "gh pr view gave no answer about the $pr_label in $searched${gh_error:+ ($gh_error)}."
 fi
 
 # The repository the merge names is not this checkout, so its merge tool is read from GitHub. Same
 # rule, same override and same wording as above, with the one difference that the tool has to be
 # run from a checkout of that repository.
-if [ -n "$foreign" ]; then
+if [ -n "$foreign" ] && [ -z "$red_override" ]; then
   case "$command" in
     *SKIP_MERGE_TOOL=1*) ;;
     *)
@@ -433,11 +521,17 @@ number=$(printf '%s' "$rollup" | jq -r '.number // "?"')
 # A BRANCH UNDER merge-line/ IS NEVER MERGED (claude-config#4770). The merge line keeps the code it
 # tests ahead of its turn on branches of that name, each holding other pull requests' code combined,
 # so a pull request from one would land code no review or check judged as one change. It has no
-# override of its own. merge-when-ready.sh refuses the same at its first look.
+# override, ALLOW_RED_MERGE=1 included. merge-when-ready.sh refuses the same at its first look.
 head_ref=$(printf '%s' "$rollup" | jq -r '.headRefName // ""' 2>/dev/null)
 case "$head_ref" in
-  merge-line/*) deny "Refusing to merge PR #$number: its branch $head_ref is under merge-line/, where the merge line keeps the code it tests ahead of its turn, and a branch there is never merged. Merge the pull requests it was built from instead." ;;
+  merge-line/*) refuse "Refusing to merge PR #$number: its branch $head_ref is under merge-line/, where the merge line keeps the code it tests ahead of its turn, and a branch there is never merged. Merge the pull requests it was built from instead." ;;
 esac
+# Every rule below is one the override lifts. A view naming no branch left that rule unchecked, so
+# under the override it passes with the notice, as every other pull request not read does.
+if [ -n "$red_override" ]; then
+  [ -n "$head_ref" ] || pass_unread "gh answered about PR #$number and named no branch for it."
+  exit 0
+fi
 
 # CheckRun entries report .conclusion; older StatusContext entries report .state.
 #

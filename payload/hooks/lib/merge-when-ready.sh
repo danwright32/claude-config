@@ -274,7 +274,8 @@
 # and every run it turns off says where that file is.
 # With the line on, the run says so, lists the branches under merge-line/ once (sweep, which deletes
 # nothing) and records its own merge in this Mac's merged ledger (record-merge, from the merge commit
-# the read back after the merge already names). With the line off, GitHub is asked exactly what it
+# the read back after the merge already names), which keeps 90 days: record-merge drops older lines
+# as it writes a new one (claude-config#4839). With the line off, GitHub is asked exactly what it
 # was asked before the line existed, apart from that one read of the switch and the read back after
 # the merge, which now names mergeCommit and mergedAt in every repository. test-merge-when-ready-line.sh
 # holds that against a recorded call log (section 34).
@@ -282,7 +283,8 @@
 # but its one answer line) never changes what merges: it is said, counted, and the run goes on as it
 # would without the line. Three faults running of one subcommand in one repository write a breaker
 # there (lib/merge-ahead-call.sh), good for 24 hours, said at the start of every run in that
-# repository and noted once in the issue spool; while it stands the script is not run there at all.
+# repository and noted once in the issue spool; while it stands the script is not run there at all,
+# and claude-sync status says it too, with when it ends (claude-config#4839).
 # Each subcommand's faults are counted by themselves, so one that faults in every run reaches the
 # breaker though the switch read before it answers each time. Each read
 # of the switch is recorded too, and three failed reads running (neither a clean answer nor a 404)
@@ -686,7 +688,7 @@ ahead_spool(){
     || say "That could not be noted in the issue spool (lib/issue-spool.sh), so it is said only here."
 }
 ahead_off_until(){ printf 'Until then every run here merges as it would without the line. To end that sooner, remove %s.' "$MAH_DIR/breaker"; }
-ahead_breaker_said(){ say "The merge line (lib/merge-ahead.sh) is off for $slug on this Mac until $(ahead_et "$MAH_UNTIL"): its script faulted $MAH_FAULTS times running, the last time because ${MAH_WHY:-no reason was recorded}. $(ahead_off_until)"; }
+ahead_breaker_said(){ say "The merge line (lib/merge-ahead.sh) is off for $slug on this Mac until $(ahead_et "$MAH_UNTIL"). $(mah_why_said) $(ahead_off_until)"; }
 # Before the first look: a breaker standing in this repository is said at the start of every run.
 ahead_start(){
   if ! declare -F mah_run >/dev/null; then
