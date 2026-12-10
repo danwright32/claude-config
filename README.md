@@ -9528,21 +9528,37 @@ through that run, and that run's `part-unmeasured-<n>` records, whose retention 
 parts, is skipped and never read as measured; fewer than 5 readable trees in main's newest 20 is a
 warning that the streak was not measured, never a pass. Suite: `tools/test-ci-cold-cost-streak.sh`.
 
-The same tool, on the same walk, asks a second question of those trees (#3863): has the case run
-slow across them. One run is held to a limit that follows its runner's speed (below), with room for
-one run's scatter, so a steady rise smaller than that room passes on every run. Each part that ran
-the drafts suite keeps the line its log printed for the case and hands it on as
-`part-cold-cost-<part>`, kept 7 days. The tool takes each run's first reading as a share of the
-limit that run printed, over main's newest 9 trees that have one (`DRIFT_RUNS`), and turns `suite`
-red when the middle share is past 0.930 (`DRIFT_LIMIT`). The limit a run printed is the suite's own
-figure for that runner, so the rule lives in one place. A run the suite called unmeasured printed
-its step clock readings and is counted by them: it is read as the slow run it may be, never as a
-pass. A tree with no reading is passed over and named, and at the fourth such tree the tool stops
-looking. A tree whose note the reader (`tools/gate-cost-rows.py`) fails on is not called a tree
-with no reading: it is named apart, with the reader's exit status and what it printed, and counts
-toward the same four. With fewer than 9 readings the answer is unmeasured, and on that push main's
-`suite` check stays green with a warning on the run's page. The same suite holds it, on notes
-written as a part's log holds them.
+The same tool, on the same walk, asks a second question of those trees (#3863, #4370): has any cost
+row of the drafts gate's suites run close to its limit across them. One run is held to each row's
+limit, with room for one run's scatter, so a steady rise smaller than that room passes on every run
+until one change crosses the limit and fails a pull request that did little to cause it. The rows
+are every one the drafts suites print: the main suite's cold row and every other case of its cost
+log, the scripts suite's budget row (how much of the gate's 11 seconds judging
+`bash payload/hooks/test-pr-review.sh` took, #4328) and the runners suite's two long lines rows
+(#4427). Each part keeps the cost lines `python3 tools/gate-cost-rows.py keep` picks out of its log
+and hands them on as `part-cost-rows-<part>`, kept 7 days; the part that ran the main suite still
+hands on its cold line alone as `part-cold-cost-<part>`, which is all a run from before #4370 has.
+
+Every row is judged by one rule, which lives in `tools/gate-cost-rows.py` with its settings and the
+measurements behind them: each run's first reading as a share of the limit that run printed, over
+main's newest 9 trees with a reading of that row (`RUNS`), and `suite` red when the middle share is
+past the row's line. The line is 0.800, a margin of 20 percent under the limit (#4619), unless the
+row's own middles on a healthy main pass 0.800 more often than once in 2,000 windows of nine; those
+rows have lines of their own, measured on 2026-12-10 over 93 runs that proved main's trees
+(suite-cold 0.930 as #3863 set it, three-lessons 0.928, one-lesson 0.826, short-budget 0.841, the
+budget row 0.813, long-lines-binds 0.944, long-lines-outside 0.826). The four controls, which the
+main suite holds to read past their limit, say so in their record, and are red when their middle
+falls under 1.200 of it. The limit a run printed is the suite's own figure for that runner, so no
+row's limit is copied anywhere. A run the suite called unmeasured printed its step clock readings
+and is counted by them: it is read as the slow run it may be, never as a pass. A tree without a
+row's reading is passed over for that row and named, and at the fourth such tree the tool stops
+looking for that row; it stops walking when no row is still looked for. A tree whose lines the
+reader fails on is not called a tree with no reading: it is named apart, with the reader's exit
+status and what it printed, and counts toward the same four. A row with fewer than 9 readings makes
+the answer unmeasured, and on that push main's `suite` check stays green with a warning on the run's
+page; a red row is red whatever the others are. The same suite holds it, on lines written as a
+part's log holds them. The same rule over saved logs, one per run, newest first, is
+`python3 tools/gate-cost-rows.py margins <logs>`, for a person reading CI's logs.
 
 Unmeasured cannot last (#3863, Dan's decision of 2026-11-29). After every walk the deal job runs
 the tool's `settle` mode, which counts the pushes to main in a row on which the second check gave
@@ -9553,9 +9569,11 @@ way the readings can stop is counted alike:
 
 - A part whose keep step finds no line, or whose upload fails. The newest trees then have no
   reading; the fourth such tree at main's head makes the answer unmeasured, so main is red 23
-  pushes after the readings stop. The red names the trees and the two steps to read.
-- A reader that fails on the notes of new runs: the same 23, naming what the reader said (one
-  that fails on every note, old ones too, is red on the 20th push).
+  pushes after the readings stop. The red names the trees and the steps to read.
+- A reader that fails on the lines of new runs: the same 23, naming what the reader said (one
+  that fails on every run's lines, old ones too, is red on the 20th push).
+- A row that stops being printed: its own newest trees have no reading of it, so it alone is
+  unmeasured and main is red the same 23 pushes later, naming the row.
 - A runner with no python3, or main's history not being readable: red on the 20th push.
 - A walk that exits non zero or runs past the time limit the workflow's step sets for it.
   `settle` is handed the walk's exit status and words it, so this too is red on the 20th push.
@@ -9571,8 +9589,10 @@ and the answer says so. If `settle` itself exits non zero that push was not coun
 answers red at once.
 
 The same count is the check that the first verdict arrives. After the check merges its answer is
-honestly unmeasured until nine of main's trees have a reading, and if it has still given no green
-or red answer on the 20th push, main turns red. Twenty was measured on 2026-12-01 over the 109
+honestly unmeasured until nine of main's trees have a reading of every row. Trees from before #4370
+hand on the cold line alone, so every other row, the four controls among them, stays unmeasured
+until nine trees carry the new lines: the same fill as below. If it has still given no green or
+red answer on the 20th push, main turns red. Twenty was measured on 2026-12-01 over the 109
 pushes to main whose records GitHub still held: with the check arriving at each of them in turn,
 the first answer came after 8 unmeasured pushes from 92 starts, after 9 from 7 and after 10 from 2
 (the other 8 starts are too near the record's end to reach one). Eight is every push reusing a pull
@@ -9686,6 +9706,9 @@ merged, never on the pull request that brought it. A rise under about 11 percent
 windows than it fails. It answers nothing until 9 trees on main have handed a reading back. The
 recorded runs are pull request attempts in the order they ran, standing in for main's trees, which
 it has never yet read. After a fix it stays red until five of the newest nine trees are healthy.
+It watches the drafts gate's suites only; a cost row another suite prints is not read. The two
+long lines rows' lines rest on 18 runs, against 93 for the others, so fit them again once the
+runners suite has proved a few dozen more trees.
 
 The line is two numbers measured on one day (on the two days before, the middle run
 sits within 1 percent of it). When the gate's work for this command or GitHub's processors change
