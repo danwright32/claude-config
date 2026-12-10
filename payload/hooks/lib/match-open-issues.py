@@ -34,6 +34,7 @@ Usage:  match-open-issues.py <project dir> < findings.txt > annotated.txt
         match-open-issues.py --paths < issues.json > paths.json   (the area check's reader)
         match-open-issues.py --item <owner/repo or folder> < item.txt   (orchestrate's intake)
 """
+import hashlib
 import json
 import os
 import re
@@ -188,11 +189,80 @@ def gh_list(argv, cwd, timeout):
     return rows, 0, "", ""
 
 
+# THE REVIEW'S OPEN ISSUE LIST IS KEPT FOR A FEW MINUTES (#4478), because the gh call is most of what
+# a review with warm spool keys costs, and reviews come in runs. CLAUDE_ISSUE_LIST_CACHE_DIR
+# is set only by the review hook, so item mode and every other caller always ask gh. A list is used
+# only while it is younger than CLAUDE_ISSUE_LIST_CACHE_SECONDS and was read for the same checkout; one
+# that cannot be read, is of another version, or is dated in the future is a full lookup. Only a list
+# gh answered is kept, never a failure. The review's clear, the step that follows filing, removes every
+# kept list (issue-spool.sh, issue_spool_forget_issue_lists), so an issue filed through the review is
+# read at the next one; an issue filed any other way is read once the window has passed.
+ISSUE_LIST_VERSION = 1
+
+
+def issue_list_window():
+    try:
+        return float(os.environ.get("CLAUDE_ISSUE_LIST_CACHE_SECONDS") or 600)
+    except ValueError:
+        return 600.0
+
+
+def issue_list_path(where):
+    folder = os.environ.get("CLAUDE_ISSUE_LIST_CACHE_DIR") or ""
+    if not folder:
+        return ""
+    digest = hashlib.sha1(where.encode("utf-8", "surrogateescape")).hexdigest()[:16]
+    return os.path.join(folder, "issues-%s.json" % digest)
+
+
+def cached_issue_list(where):
+    path = issue_list_path(where)
+    if not path:
+        return None
+    try:
+        # A kept list with a byte that is not UTF-8 raises, and is fetched again below.
+        with open(path, encoding="utf-8", errors="strict") as fh:
+            kept = json.load(fh)
+        age = time.time() - float(kept["fetched"])
+        if kept.get("version") != ISSUE_LIST_VERSION or kept.get("where") != where:
+            return None
+        if not 0 <= age < issue_list_window():
+            return None
+        rows = kept["issues"]
+        if not isinstance(rows, list):
+            return None
+        return [(int(n), str(t), str(b)) for n, t, b in rows]
+    except Exception:
+        return None
+
+
+def keep_issue_list(where, issues):
+    path = issue_list_path(where)
+    if not path:
+        return
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(tmp, "w", encoding="utf-8", errors="replace") as fh:
+            json.dump({"version": ISSUE_LIST_VERSION, "where": where, "fetched": time.time(),
+                       "issues": [list(i) for i in issues]}, fh)
+        os.replace(tmp, path)
+    except OSError:
+        # Not kept costs the next review one lookup and nothing else.
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+
+
 def open_issues(project):
     """(issues, why it could not be read). Both empty means the repo genuinely has no open issue."""
     where, unresolved = checkout_dir(project)
     if unresolved:
         return [], unresolved
+    kept = cached_issue_list(where)
+    if kept is not None:
+        return kept, ""
     left = budget()
     if left <= 0:
         return [], OUT_OF_TIME
@@ -208,8 +278,10 @@ def open_issues(project):
         return [], "gh answered with nothing at all"
     if wrong:
         return [], "gh answered with something that is not the issue list"
-    return ([(r.get("number"), r.get("title") or "", r.get("body") or "")
-             for r in rows if isinstance(r, dict) and r.get("number")], "")
+    issues = [(r.get("number"), r.get("title") or "", r.get("body") or "")
+              for r in rows if isinstance(r, dict) and r.get("number")]
+    keep_issue_list(where, issues)
+    return issues, ""
 
 
 def words(text):
