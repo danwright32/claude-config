@@ -610,6 +610,13 @@ sim_case "holder woken last" $LINE_PRS 7
 #     with no line, the read back after the merge naming mergeCommit and mergedAt as it does in every
 #     repository. When a change means to alter what a merge asks GitHub, the failure below prints the
 #     difference, and the fixture is edited to match it.
+#
+#     THE TEN WAYS THE SWITCH CALL CAN FAIL (claude-config#4839), each held against that recorded
+#     merge and each named where its case is, by r8_way: GitHub has no switch file (a 404), GitHub
+#     answers with a server error, GitHub never answers the read, the file is not a switch, the OFF
+#     file is there, a breaker stands, and the line's script is missing, crashes, never answers or
+#     answers what cannot be read. The section ends by checking that each of the ten was held and
+#     merged as the recorded merge did, so a case that is dropped, or stops merging so, is named.
 # =================================================================================================
 R8_TODAY="$DIR/merge-when-ready-fixtures/line-off-gh-calls.txt"
 SWITCH_READ='api repos/acme/widget/contents/.claude/merge-ahead.json -H Accept: application/vnd.github.raw'
@@ -637,6 +644,18 @@ r8_same(){   # r8_same <the case> <the reads of the switch it makes>
   check_not "#4770 R8 $1: the line is never said to be on" "$LINE_ON_SAID" "$out"
   check_eq "#4770 R8 $1: nothing is written to the merged ledger" "no" "$([ -e "$MWR_LINE_DIR/acme/widget/merged.jsonl" ] && echo yes || echo no)"
 }
+R8_WAYS='switch-not-found server-error timeout malformed-file off-file open-breaker script-missing script-crashing script-hanging unparsable-answer'
+r8_held=""
+# r8_way <one of the ten ways> <the case> <the reads of the switch it makes>: r8_same for a case that
+# is one of the ten, which is counted as held only when every check of it passed.
+r8_way(){
+  local failed_before="$fail"
+  case " $R8_WAYS " in *" $1 "*) ;; *) bad "#4839 R8 $2: '$1' is not one of the ten ways" ;; esac
+  r8_same "$2" "$3"
+  [ "$fail" -ne "$failed_before" ] || r8_held="$r8_held $1"
+}
+# How the helper recorded the read of the switch a case made: clean, absent or failed.
+r8_read_as(){ grep '^last-read ' "$MWR_LINE_DIR/acme/widget/switch" 2>/dev/null | cut -d ' ' -f 2; }
 # Stand ins for the line's script, each logging the subcommand it was run for.
 LS="$WORKDIR/line-scripts"; mkdir -p "$LS"
 ls_make(){ printf '#!/usr/bin/env bash\nprintf "%%s\\n" "${1:-}" >> "$ST/line-script-runs"\n%s\n' "$2" > "$LS/$1.sh"; }
@@ -654,43 +673,62 @@ switch_on(){ printf '{"enabled": true}\n' > "$ST/switch"; }
 
 # No switch file, as in every repository today: GitHub answers 404.
 r8_world; r8_run
-r8_same "no switch" 1
+r8_way switch-not-found "no switch" 1
 check_not "#4770 R8 no switch: the run says nothing of the line" "merge line" "$out"
+check_eq "#4839 R8 no switch: the read is recorded as a file that is not there" "absent" "$(r8_read_as)"
 # The switch says off.
 r8_world; printf '{"enabled": false}\n' > "$ST/switch"; r8_run
 r8_same "a switch that says off" 1
 # The switch cannot be read, which is off and not a fault.
 r8_world; printf 'gh: Server Error (HTTP 502)' > "$ST/switch-down"; r8_run
-r8_same "a switch GitHub will not give" 1
+r8_way server-error "a switch GitHub will not give" 1
 check_not "#4770 R8 a switch GitHub will not give: that is not a fault of the script" "faulted" "$out"
+check_eq "#4839 R8 a switch GitHub will not give: the read is recorded as failed" "failed" "$(r8_read_as)"
 # A file that is not a switch.
 r8_world; printf 'enabled: yes\n' > "$ST/switch"; r8_run
-r8_same "a file that is not a switch" 1
+r8_way malformed-file "a file that is not a switch" 1
+check_eq "#4839 R8 a file that is not a switch: the read is recorded as failed" "failed" "$(r8_read_as)"
+# GitHub never answers the read of the switch: the line's own script waits on it until the helper's
+# bound stops both, which is a fault, and the run goes on. The bound is on the real clock, so the
+# case is run again with a longer one until the read was in flight when the bound ran out: a bound
+# that ran out before the script reached GitHub measures the script never answering, below, not this.
+for r8_bound in 2 8 32; do
+  r8_world; switch_on; : > "$ST/switch-hangs"
+  out="$(MWR_LINE_TIMEOUT_SECONDS="$r8_bound" run 7 --squash --delete-branch)"; rc=$?
+  [ ! -s "$ST/switch-hung-pid" ] || break
+done
+r8_hung="$(cat "$ST/switch-hung-pid" 2>/dev/null)"
+check_eq "#4839 R8 a read of the switch GitHub never answers: the read was waiting on GitHub when the bound ran out" "yes" "$([ -n "$r8_hung" ] && echo yes || echo no)"
+r8_way timeout "a read of the switch GitHub never answers" 1
+check "#4839 R8 a read of the switch GitHub never answers: said as a fault, with the bound" "The merge line's script faulted (enabled did not answer within ${r8_bound}s and was stopped)" "$out"
+# The read left waiting is the script's child, and is stopped with it.
+if [ -n "$r8_hung" ] && hang_wait '! kill -0 "$r8_hung" 2>/dev/null'; then ok
+else bad "#4839 R8 a read of the switch GitHub never answers: the read left waiting (process ${r8_hung:-not known}) was not stopped with the script"; fi
 # Each case below is in a repository whose switch says on, so only the thing named turns it off.
 r8_world; switch_on; mkdir -p "$MWR_LINE_DIR"; : > "$MWR_LINE_DIR/OFF"; r8_run
-r8_same "the OFF file on this Mac" 0
+r8_way off-file "the OFF file on this Mac" 0
 check "#4770 R8 the OFF file on this Mac: every run it turns off says where the file is and how to end it" "The merge line (lib/merge-ahead.sh) is off on this Mac for every repository, because the file $MWR_LINE_DIR/OFF is there. Remove that file to have each repository's own switch asked again." "$out"
 r8_world; switch_on; mkdir -p "$MWR_LINE_DIR/acme/widget"; printf 'until %s\nsince 999000\nwhy enabled exited 7\n' "$(( 1000000 + 3600 ))" > "$MWR_LINE_DIR/acme/widget/breaker"; r8_run
-r8_same "the breaker" 0
+r8_way open-breaker "the breaker" 0
 check "#4770 R8 the breaker: said at the start of the run, with when it ends in Eastern time and why" "The merge line (lib/merge-ahead.sh) is off for acme/widget on this Mac until 1970-01-12 9:46 AM ET: its script faulted 3 times running, the last time because enabled exited 7." "$out"
 check_eq "#4770 R8 the breaker: said before anything else the run says" "1" "$(printf '%s\n' "$out" | grep -n 'is off for acme/widget on this Mac until' | cut -d: -f1)"
 r8_world; switch_on; out="$(MWR_LINE_SCRIPT="$WORKDIR/no-such-script.sh" run 7 --squash --delete-branch)"; rc=$?
-r8_same "the line's script missing" 0
+r8_way script-missing "the line's script missing" 0
 check "#4770 R8 the line's script missing: said as a fault" "The merge line's script faulted ($WORKDIR/no-such-script.sh is missing), so this run merges as it would without the line (fault 1 of 3 running in acme/widget)." "$out"
 r8_world; switch_on; out="$(MWR_LINE_SCRIPT="$LS/crash.sh" run 7 --squash --delete-branch)"; rc=$?
-r8_same "the line's script crashing" 0
+r8_way script-crashing "the line's script crashing" 0
 check "#4770 R8 the line's script crashing: said with its exit and what it printed for a person" "The merge line's script faulted (enabled exited 7: boom: a simulated crash)" "$out"
 check_eq "#4770 R8 the line's script crashing: it is not run again in that run" "1" "$(ls_runs)"
 r8_world; switch_on; out="$(MWR_LINE_SCRIPT="$LS/answers-then-crashes.sh" run 7 --squash --delete-branch)"; rc=$?
 r8_same "the line's script crashing after it read the switch" 1
 for bad_script in garbage two-lines odd-verdict; do
   r8_world; switch_on; out="$(MWR_LINE_SCRIPT="$LS/$bad_script.sh" run 7 --squash --delete-branch)"; rc=$?
-  r8_same "an answer that cannot be read ($bad_script)" 0
+  r8_way unparsable-answer "an answer that cannot be read ($bad_script)" 0
   check "#4770 R8 an answer that cannot be read ($bad_script): said as a fault" "The merge line's script faulted (enabled " "$out"
 done
 # A script that never answers is stopped at its bound, a second here, and the run goes on.
 r8_world; switch_on; out="$(MWR_LINE_SCRIPT="$LS/hang.sh" MWR_LINE_TIMEOUT_SECONDS=1 run 7 --squash --delete-branch)"; rc=$?
-r8_same "the line's script never answering" 0
+r8_way script-hanging "the line's script never answering" 0
 check "#4770 R8 the line's script never answering: said as a fault, with the bound" "The merge line's script faulted (enabled did not answer within 1s and was stopped)" "$out"
 # THE CONTROL: with the switch on, the same comparison fails, on the one read the line then makes.
 r8_world; switch_on; r8_run
@@ -698,6 +736,10 @@ check_eq "#4770 R8 control: with the switch on the merge still lands" "0" "$rc"
 check "#4770 R8 control: with the switch on the run says so" "$LINE_ON_SAID" "$out"
 check_eq "#4770 R8 control: with the switch on the comparison fails, on the read of the line's branches and nothing else" "> $SWEEP_READ" "$(r8_diff | grep '^[<>]')"
 check_eq "#4770 R8 control: one read of the switch" "1" "$(r8_reads)"
+# Each of the ten ways was held against the recorded merge, and merged as it did.
+# shellcheck disable=SC2086 # each list is words
+check_eq "#4839 R8 each of the ten ways the switch call can fail merged exactly as the recorded merge" \
+  "$(printf '%s\n' $R8_WAYS | sort | paste -sd ' ' -)" "$(printf '%s\n' $r8_held | sort -u | paste -sd ' ' -)"
 
 # =================================================================================================
 # 35. The switch on, the breaker and what is recorded (claude-config#4770). With the switch on the

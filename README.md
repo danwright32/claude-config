@@ -5025,7 +5025,12 @@ names `mergeCommit` and `mergedAt` in every repository: section 34 of
 `hooks/test-merge-when-ready-line.sh` holds one whole merge against a recorded call log,
 `hooks/merge-when-ready-fixtures/line-off-gh-calls.txt`, for a repository with no switch, one
 switched off, the `OFF` file, the breaker, and the script missing, crashing, answering what cannot
-be read or never answering, and fails the same comparison with the switch on.
+be read or never answering, and fails the same comparison with the switch on. Ten ways the switch
+call can fail are named there and each is held against that merge (claude-config#4839): no switch
+file (a 404), a server error, a read GitHub never answers, a file that is not a switch, the `OFF`
+file, an open breaker, and the script missing, crashing, never answering or answering what cannot
+be read. The section ends by checking that all ten were held and merged as the recorded merge did,
+so a case that is dropped is named.
 
 A fault of the line's script never changes what merges. A missing file, a non zero exit, no answer
 inside the bound or anything but its one answer line is said and counted, and the run goes on as it
