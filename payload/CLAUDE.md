@@ -216,20 +216,10 @@ MacBook" or "the personal MacBook", never "the other Mac" or a hostname; hostnam
 issues and logs.
 
 On Daniels-MacBook-Pro-2 (personal MacBook):
-- `~/Non-icloudDocuments/Apps/Overture`: moved here 2026-09-08, from `Photography Assets/Dan Wright Photography/Marketing/Outreach/`, after that checkout was deleted while the disk was full and the repo was re-cloned. It no longer lives anywhere surprising.
-- `~/Non-icloudDocuments/Apps/Ovation`: the invoicing app. Absent from this list until 2026-09-17, so the check that reports a moved project did not cover it while it was the project being worked in.
-- `~/Non-icloudDocuments/Apps/backstage`: the shared Swift packages Ovation, Overture and Downbeat all consume, starting with Google sign in and Gmail sending. Public while building, for the Actions minutes, and private after.
-- `~/Non-icloudDocuments/Apps/Downbeat`
-- `~/Non-icloudDocuments/Apps/NurseDex`
-- `~/Non-icloudDocuments/Apps/PostRoll`
-- `~/Non-icloudDocuments/Apps/playeditapp`
-- `~/Non-icloudDocuments/Apps/Intonation`: judging and correcting color on Lightroom Classic concert galleries (private repo danwright32/Intonation, made 2026-11-13).
-- `~/Non-icloudDocuments/Apps/repo-digest`
-- `~/Non-icloudDocuments/Apps/claude-config`: this config and the sync tool, where they are developed
-- `~/claude-config-sync`: the clone the scheduled sync actually runs from
+- Its projects are listed in that Mac's own projects.local.txt, which the sync never carries, so no session on the work MacBook reads them. The import in the work MacBook's line below loads it on this Mac too.
 
 On Dans-MacBook-Pro:
-- Its projects are work repositories and this file is public, so they are listed in that Mac's own @projects.local.txt instead, which the sync never carries. Claude Code loads it from beside this file where it exists and skips it silently everywhere else. `hooks/check-project-list.sh` reads it on that Mac and says so when it is missing, and `hooks/lib/write-project-list-local.sh` writes it from the last version of this file that listed them (claude-config#2112). The import sits inside this sentence on purpose, because the sync refuses a pull whose line start import is missing.
+- Its projects are work repositories and this file is public, so they are listed in that Mac's own @projects.local.txt instead, which the sync never carries. That one import loads each Mac's own file: Claude Code reads it from beside this file where it exists and skips it silently everywhere else. `hooks/check-project-list.sh` reads it on each Mac, says so when it is missing, and refuses a project written back into this list, and `hooks/lib/write-project-list-local.sh` writes it from the last version of this file that listed them (claude-config#2112). The import sits inside this sentence on purpose, because the sync refuses a pull whose line start import is missing.
 
 This list records where each project should be, never whether it is there today. That is
 `hooks/check-project-list.sh`'s answer, given fresh on each Mac every time it runs, so trust its
