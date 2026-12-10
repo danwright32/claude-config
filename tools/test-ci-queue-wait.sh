@@ -100,6 +100,43 @@ run_tool "$TMPROOT/absent.json"
   && check "#4355 a file that is not there is said as not measured" ok \
   || check "#4355 a file that is not there is said as not measured" "rc=$rc: $out"
 
+# THE SLOWEST WAIT, KEPT FOR THE CHECK OVER MAIN'S LAST RUNS (#4523). Given QUEUE_WAIT_RECORD, the
+# slowest job's wait (its start less its creation, as the jobs API gives them) is written there for
+# tools/ci-cold-cost-streak.sh to read back, and the summary says it was kept.
+record_tool(){ # record_tool <answer file> <record file> -> output in out, exit in rc
+  rm -f "$2"
+  out="$(QUEUE_WAIT_RECORD="$2" bash "$TOOL" "$1" 2>&1)"; rc=$?
+}
+record_tool "$TMPROOT/slow.json" "$TMPROOT/rec-slow.txt"
+{ [ "$rc" -eq 0 ] && [ "$(cat "$TMPROOT/rec-slow.txt" 2>/dev/null)" = "slowest-wait=95"$'\n'"slowest-job=suites part 2" ] \
+    && grep -q 'kept for the check over main' <<< "$out"; } \
+  && check "#4523 the slowest job's wait is kept in the record named, with the job's name, and the summary says so" ok \
+  || check "#4523 the slowest job's wait is kept in the record named, with the job's name, and the summary says so" "rc=$rc, record: $(tr '\n' '|' < "$TMPROOT/rec-slow.txt" 2>&1), out: $out"
+record_tool "$TMPROOT/serial.json" "$TMPROOT/rec-serial.txt"
+grep -qx 'slowest-wait=200' "$TMPROOT/rec-serial.txt" 2>/dev/null \
+  && check "#4523 the record holds the slowest wait of the run, not the first job's" ok \
+  || check "#4523 the record holds the slowest wait of the run, not the first job's" "record: $(tr '\n' '|' < "$TMPROOT/rec-serial.txt" 2>&1)"
+# A wait of no seconds is a reading too, never an absence.
+jobs "$TMPROOT/nowait.json" "$(job deal 0 0 20)" "$(job 'suites part 1' 21 21 400)"
+record_tool "$TMPROOT/nowait.json" "$TMPROOT/rec-nowait.txt"
+grep -qx 'slowest-wait=0' "$TMPROOT/rec-nowait.txt" 2>/dev/null \
+  && check "#4523 a run whose jobs waited no time keeps a reading of 0" ok \
+  || check "#4523 a run whose jobs waited no time keeps a reading of 0" "record: $(tr '\n' '|' < "$TMPROOT/rec-nowait.txt" 2>&1)"
+# A job with no start time may be the slowest, so the run keeps no reading, and says why.
+record_tool "$TMPROOT/nostart.json" "$TMPROOT/rec-nostart.txt"
+{ [ "$rc" -eq 0 ] && [ ! -e "$TMPROOT/rec-nostart.txt" ] && grep -q 'No wait is kept' <<< "$out"; } \
+  && check "#4523 a run with a job that has no start time keeps no reading, and says so" ok \
+  || check "#4523 a run with a job that has no start time keeps no reading, and says so" "rc=$rc, record there: $([ -e "$TMPROOT/rec-nostart.txt" ] && echo yes || echo no), out: $out"
+record_tool "$TMPROOT/broken.json" "$TMPROOT/rec-broken.txt"
+{ [ "$rc" -eq 0 ] && [ ! -e "$TMPROOT/rec-broken.txt" ] && grep -q 'No wait is kept' <<< "$out"; } \
+  && check "#4523 an answer that is not a list of jobs keeps no reading, and says so" ok \
+  || check "#4523 an answer that is not a list of jobs keeps no reading, and says so" "rc=$rc, record there: $([ -e "$TMPROOT/rec-broken.txt" ] && echo yes || echo no), out: $out"
+# Without a record named, nothing is written and nothing is said of keeping.
+run_tool "$TMPROOT/slow.json"
+! grep -q 'kept' <<< "$out" \
+  && check "#4523 with no record named the tool says nothing of keeping a reading" ok \
+  || check "#4523 with no record named the tool says nothing of keeping a reading" "$out"
+
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

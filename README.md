@@ -669,8 +669,9 @@ of them: `skills/next-issue/old-pull-requests.py`.
   pull request of Dan's older than 2 days is sorted into **merge** (it is not a draft, has no
   conflict with its base, and every check on it is green), **ask** (anything short of that: a
   draft, a conflict, a check that did not pass or has not finished, no check reported at all, a
-  review asked for or missing, a description that holds it for Dan's sign off, or something that
-  could not be read) or **ask about closing** (every issue it closes is closed). What a pull
+  review asked for or missing, a description that mentions Dan's sign off anywhere but on a line
+  of its own recording it, `Dan's sign off: given on 2026-12-09`, or something that could not be
+  read) or **ask about closing** (every issue it closes is closed). What a pull
   request changes is not judged: Dan's rule, 2026-12-08, is "if it's ready to merge and all checks
   are green, it can merge". The issues are those named by a closing keyword or by its
   branch, as the one shared reader of a branch reads them, each confirmed an issue, since GitHub answers a pull request's number as
@@ -4969,7 +4970,38 @@ so its sections were cut into `test-merge-when-ready.sh` (the documentation chec
 to 9b), `-ci` (9c to 10), `-heads` (11 to 21), `-turn` (22 to 26b), `-line` (27 to 30),
 `-untested` (31 to 33) and `-bypass`, each dealt to a part by its own measured cost. Sections 9c to
 10 left the first suite for `-ci` on 2026-12-06 (claude-config#4519), when it was still the longest
-a receive could pick. All seven run the helper in one shared world, `hooks/lib/merge-when-ready-harness.sh`.
+a receive could pick. All seven run the helper in one shared world, `hooks/lib/merge-when-ready-harness.sh`,
+as does the timing record's suite, `-timings`.
+
+Where the time between merges goes (claude-config#4769, the first phase of the merge line). At its
+end, however it ends, the helper appends one JSON line to
+`~/.claude/state/merge-timings/<owner>/<repo>.jsonl` (`MWR_TIMINGS_DIR`, never synced): when it
+joined the line and took the turn, each update from its base, each wait for the base to settle,
+when each head's checks were seen green and its lessons review done, each merge sent, and how the
+run ended (merged, already merged, stopped, out of time, refused, signal). The writer is best effort
+and never changes the exit: a record it cannot write is said and the run ends as it would have
+(`hooks/test-merge-when-ready-timings.sh`). `tools/merge-gap-report.sh --repo <owner/name>
+[--window 7d] [--windows 3]` reads those records and GitHub's, and splits each gap between
+consecutive merges in a busy stretch into turn wait, settle wait, update to first job started, CI,
+lessons review, approval wait, poll lag and the merge itself, with what is left over shown rather
+than hidden. It counts the merges this Mac holds no record for (the other Mac's, a teammate's, one
+made on GitHub), gives the spread of the median waiting gap over several windows, and writes its
+files under `~/.claude/state/merge-gap/` (`MERGE_GAP_DIR`), never into a repository. For each window
+it also says how many green pull request runs stood on an earlier green run of the same tree, read
+from the step tests.yml runs only on a reuse (unmeasured, never 0, where no run carries that step),
+and how many failed push runs on main merged a pull request whose own last run of that workflow was
+green, with their run ids and how many could not be judged.
+`hooks/lib/merge-ahead.sh` is the line's own script, run as a child process and never sourced, whose
+every subcommand exits 0 with one parsable answer line and exits non zero only when it crashed.
+`price` gives billed minutes per merged pull request over a window: from the jobs API (every run
+created in the window, every job of every attempt rounded up to whole minutes, self hosted jobs at 0
+and reported apart, refused above `MERGE_AHEAD_PRICE_MAX_RUNS` runs, 500 by default and never above
+GitHub's 1,000), or with `--source billing` from the owner's billing usage report, a call a month,
+which dates usage by its own UTC day. `price-runs` prices runs the caller names, and `eligible`
+judges from facts the caller passes whether the second pull request in line may be tested ahead of
+its turn, calling nothing itself, so the replay over past merges and the line judge by one rule.
+Both prices are said as `unreadable` with a reason, never as a zero (`hooks/test-merge-ahead.sh`,
+`tools/test-merge-gap-report.sh`).
 
 Checks that have reported being green is not the head's CI being green (claude-config#1087). A
 workflow run can exist for minutes before any of its jobs registers a check (the booking app's CI waits on a
@@ -7493,6 +7525,26 @@ call is now told the rest is read separately and to judge only what it was shown
 be told not to call untested anything whose test might be past the cut, which invited a pass over
 tests nobody read.
 
+Every reading is shown the code again, and until #4555 that code was cut at half a reading
+(30,000 bytes, a setting) whenever the test changes were large too. A change past the cut was in
+front of no reading at all, so no reading held it beside its test, in whichever part the test
+sat, and it was refused as untested with a refusal saying every byte of the tests had been read.
+Now code of up to three quarters of a reading (45,000 bytes, a setting, not measured) is shown
+whole in the first reading and in every further one, and the test changes are given what is left,
+a quarter of a reading or more, so their parts are smaller and there can be up to twice as many.
+Code larger than that is cut as before, at half a reading when the tests are large too, because
+showing more of it would leave too little of each reading for tests to stay inside the cap of 40.
+A refusal of such a push names the source files cut partway or not shown at all (the first 12,
+then a count) and says that for a change in one of them it is not a finding that the test is
+missing, since no reading held that change beside a test. The verdict stays the judge's, on the
+part it was shown, exactly as before #4555: a judge that calls that part untested refuses the
+push, and a judge that passes it lets the whole push through, the code past the cut included,
+though no reading saw that code. That gap is older than #4555 and is not closed by it. What #4555
+does is keep such a pass out of the record of passed pushes described below, with a ledger line
+saying it was not recorded as passed, so the next push of the branch judges that range again.
+Reading the code in parts too, each beside every part of the tests, would close the gap and was
+not built: it multiplies the readings a large push needs past the cap.
+
 The first call keeps to the same 110 (#2249). It used to be given its full 90 seconds however long
 reading the push had taken, and on a push carrying a 1.6 MB generated line the failure handling scan
 alone took 99 seconds (measured 2026-11-04), so the call ran past 120, the hook was killed, and the push was refused with
@@ -7720,6 +7772,47 @@ no merge base, or git failing to list or show those tests), the push is judged o
 before, and a refusal says the earlier tests were not counted and why. Because earlier tests are
 read with every push of the branch, a could not judge refusal that holds them says a smaller push
 will not make them fit.
+
+The test gate does not judge again a commit it passed on an earlier push of the same branch
+(#4555). A push is read from where the checked out commit leaves its upstream, and a branch cut
+with `git worktree add -b <name> origin/main` has origin/main as its upstream, so every push of it
+judged the whole branch again: in the ledger on 2026-12-09 one branch was passed ten times running,
+250 to 360 KB sent to the judge in 4 to 6 readings each time, and on 2026-12-06 a comment only commit
+that had gone through the gate on two earlier pushes was called untested on a third. The ledger
+below holds no branch and no start of a judged range, so the gate keeps a second record for this,
+`~/.claude/state/push-gates/passed-pushes.tsv`, this Mac's own and never synced. Its first lines say
+what it holds: one line for each push the gate passed by its own verdict (`pass`, `nosource` or
+`docsonly`; never an override, a fail open or an empty push), with the branch, the tree and
+parents of the commit the push ended at, and where the judged range started. A later push of the
+same branch that still holds that commit is judged from it on, and a head already passed, sent
+again, is let through as `empty` with no judge call. The ledger line of such a push says where its
+range started, and so does a refusal.
+
+A pass is of a push's commits together, since one commit's test can be in another, so it is
+recorded for the commit the push ended at and never for each commit apart: a branch rewritten to
+drop the commit that carried the tests no longer holds the recorded commit and is judged whole.
+The key is the commit's tree and parents, which is what was judged, so an amended or rebased
+commit is judged afresh, and the branch name alone matches nothing. A command that commits
+before it pushes is recorded by the tree its commit will make and the commit it stands on. A line
+is believed for 30 days (a setting, not measured) and dropped at the next write after that.
+Everything else judges again, as before: no record, a file or a line that cannot be read, another
+branch, a detached HEAD, a pass made on the other Mac, a recorded range that started after where
+this one starts, or a range of more than 500 commits. A record that could not be written is said
+in one line on the push it follows, which is still allowed. Deleting the file costs only the
+judging it saved. A commit let through by an override is not recorded, so the next push of the
+branch judges it again.
+
+Two things keep a recorded pass from letting more through than the gate did before it. A pass
+over code that was cut (above) is not recorded at all. And a pass rests on the tests as they
+stood, so it is not relied on once anything after the passed commit changes or removes a line of
+a test file, or deletes one: a commit that only loosens a test is, alone, a push with no source,
+which the gate lets through without a judge, and with the earlier commits skipped nothing would
+read the source beside its weaker tests. Such a push is judged over the whole branch, as it was
+before the record existed, and a refusal says why and names the test file. This is read from the
+commits after the passed one and, for a command that commits before it pushes, from the changes
+in the working tree. Lines only added to a test file, and new test files, take nothing from what
+the pass rested on, so they leave the range where the record put it. When the gate cannot tell
+(git fails the reading) it judges the whole branch.
 
 Every push either gate reaches is recorded, overrides included (#1075), one line each in
 `~/.claude/state/push-gates/push-gates.tsv`: never synced, never swept, so it outlives temp
@@ -11313,6 +11406,69 @@ runner (`tools/ci-queue-wait.sh`), and warns by name of any job that waited more
 reports and never fails the run. A run whose tree already passed starts one part job, which says
 which run it stood on.
 
+A run that starts while other runs hold runners may deal into fewer parts (claude-config#4523), where
+fewer, longer parts should end sooner than more parts that queue behind the other run's. The deal is
+made at the cap first; then `tools/ci-free-runners.sh` is handed the measured seconds it dealt and
+counts every job of every other in progress or queued run of the repository that is running or
+queued, whatever its workflow. For each number of parts from a floor to the cap it estimates when
+the run would end: the parts past the free runners wait for other jobs to give their runners back,
+and every part takes its share of the dealt seconds at the middle rate below. It answers the number
+that ends soonest, and the deal is made again at that number only when it is fewer than the deal at
+the cap used. Every estimate leans toward the cap, the deal as it was before this read, so fewer
+parts are dealt only where they win even when runners come back late. The cap is judged with every
+runner coming back soon: another run's part as soon as the quickest part measured, less the time it
+has already run, a queued part as soon as it would start and end, and a job that is not a part at
+once. Fewer parts are judged with runners coming back late: another run's part at the least rate
+below, and a job that is not a part never, since it may be another workflow's long build, such as
+the account limits app's macOS job. So fewer parts are dealt only when they end sooner on the late
+clock than the cap does on the soon one, and never by waiting on a runner a job that is not a part
+holds. A run that finds the other run's parts near their end deals the cap, whose extra parts wait
+a short while, and so, nearly always, does a run that finds fewer runners free than the floor: fewer
+parts would wait too, and each would run longer.
+
+The floor is worked out on each run from what that run dealt: the fewest parts that keep the slowest
+part within 1,080 seconds, the 18 minutes #4355 holds a part to, at the least rate below:
+its dealt seconds divided by the product of 1,052 (1,080 less the 28 seconds of steps) and 1.38,
+that is by 1,451.76, rounded up. At the 12,755 seconds a run dealt on 2026-12-09 that is 8.79,
+so 9 parts. 20 and 1,080 are settings in the tool,
+not measurements: 20 is the number of jobs
+GitHub's documentation gives a Free account, which is not verified (below). The runners are shared
+by every repository of the account and the read sees only this one, so the runners it finds free are
+a most, never a least, and the deal's log says so. It never counts the run reading, and leaves out
+only the older runs of the same workflow file, event and branch, which its start cancels; on main
+nothing is canceled, so nothing is left out. The deal's summary page says what the read found. A
+read that fails, runs past its 60 seconds or answers outside 1 to the cap deals the cap, as before,
+and says NOT MEASURED in the deal's log, on the summary page and as a warning on the run. Two runs
+whose deals read at the same moment each see the other's parts as not yet started, so together they
+can still ask for more than 20.
+
+The rates are measured, and changed only by measuring again. The least, 1.38, and the middle, 1.57,
+are the dealt seconds the slowest part of a run carried per second of its suites step, in the
+figures for 745 and 16 below. The quickest, 2.99, is the most any part carried, from four green pull
+request runs of 2026-12-09 that dealt 544 suites into 16 parts at about 798 dealt seconds a part: the
+quickest part job took 295 seconds, about 267 after its 28 seconds of steps, and the slowest 540 to
+595. As the suites grow they are measured again from the deal lines and the job times, with the
+read only commands below.
+
+Each full run's fan in also keeps its slowest job's wait for a runner, the job's `started_at` less
+its `created_at` in GitHub's jobs API, as the `runner-wait` artifact, kept the seven days the tree's
+green record is. On a push to main the walk over main's last runs (`tools/ci-cold-cost-streak.sh`,
+which reads each run's cold cost reading the same way) reads it back from the run that proved each
+of main's newest trees. When the middle wait of the newest nine that kept one is over 60 seconds
+(`WAIT_LIMIT`, a setting, not measured: the limit #4355 set) the fan in warns, on the run and on its summary page,
+and never turns main red, since the wait is set by other runs on the account's shared runners, which
+no commit can fix. The answer is unmeasured, also a warning, while fewer than nine kept one.
+
+A newer push to a pull request's branch cancels the older run, and main is never canceled (#594).
+Canceling is safe here because a run writes nothing outside itself that a cancel could leave half
+done (L671): its artifacts are its own, a cache entry is kept only once its save completes and is
+never overwritten, and every reader of either takes a run only when it ended green. The fan in
+still starts on a canceled run, and its first step fails there before anything is written.
+`tests/test-ci-workflow.sh` refuses any workflow file that cancels and gains a write permission, a
+secret, a push, or a write through gh or an API (a `gh api` call handed a field or a body sends a
+POST with no `-X`), so the decision is made again when that changes. It reads the workflow files
+only, never a script a step runs.
+
 Both settings rest on figures read from GitHub's records of green full runs, and are re-measured from
 them rather than edited to fit one run. Read only, for one run:
 
@@ -12694,11 +12850,33 @@ not exist yet sets `"screen"` to `email`, `document` or `new-product`, where a m
 `"width"` and says the kind in one plain line; `make-settled.py` draws each frame alone at its own
 width and records `"kind"` in the `design-frames` block; the score reads it, records it in the score
 file and says it in its report, and scores the frames like any others, so the close gate needs nothing
-new. The three kinds live in one list, `NO_PAGE_KINDS` in `design_file.py`, which all three read. Any
-other kind is refused naming the three, and a kind beside a captured chrome is refused rather than
+new. The kinds live in one list, `NO_PAGE_KINDS` in `design_file.py`, which all three read. Any
+other kind is refused naming the allowed ones, and a kind beside a captured chrome is refused rather than
 either winning. `test-make-switcher.sh`, `test-make-settled.sh`, `test-design-score.sh` and
 `test-score-adapters.sh` (an email scored end to end in Chrome, at 100% and then with its heading
 changed) hold it.
+
+**A message code posts to Slack is the kind that ships its own drawing** (#3971;
+Dan, 2026-12-03: "Both"). A round sets `"screen"` to `slack`, with a `"width"` like the other
+kinds, and each option's document carries `screens/slack.js` and `screens/slack.css` ahead of the
+round's builder, as the terminal is carried, so two rounds cannot differ in how Slack is drawn. The
+builder calls `SlackMock.channel` with the channel's name and the payload the code sends, and the
+drawing shows it on Slack's light and dark themes, light above dark: text in Slack's markup (bold,
+italic, struck, code, a code block, links, quoted lines, mentions, list lines as sent). Blocks are
+not drawn yet (Dan, 2026-12-03: "Text first, blocks next"; #4343 adds them): a message sent with
+them carries a dashed line counting them and naming their types, under its text where it has one.
+Whatever else the drawing leaves out (attachments, a message's own name or icon, a reply's thread)
+is named in a strip under the message, once for the option. The sender is the app that
+really posts: `slack_app.py` reads its name and picture from a "Slack apps" heading in the CLAUDE.md
+(or AGENTS.md) of the checkout the spec names in `"project"`, carries the picture in the page, and
+gives a project that records none a stand in, which the switcher says in its line about the kind. It
+refuses, writing nothing, a round naming no project, a project folder that is not there or holds
+neither file, several recorded apps with none chosen in `"app"`, an app that is not recorded, and a
+picture that is missing, outside the project, not a picture or over 512 KB. `make-settled.py` takes
+the kind the same way. `test-slack-round.sh` holds it, measuring the drawing in the hidden Chrome,
+and `example-slack/` is a working round. The global rules and the `slack-alerts` skill say when such
+a round is run: before a change that adds or rewords a message code posts to Slack merges. Nothing holds that rule
+yet beyond the sentence; the guard is the fourth part of #3971 and is not built.
 
 **A mod's design is settled in the shared terminal** (#1413). A Claude Code mod's rounds are drawn in
 the shared terminal (`"screen": "terminal"`), which is itself a mod's chrome, and so is its settled
@@ -12706,7 +12884,7 @@ design: `make-settled.py` takes the same `"screen"`, draws each frame as the swi
 terminal (the terminal's script and stylesheet ahead of the round's, through one reader of `screens/`
 in `chrome_frame.py` that both tools call), the terminal window alone at the size its builder gives it,
 and records `"kind": "terminal"` in the `design-frames` block. The kinds a frames block may name are
-`FRAME_KINDS` in `design_file.py`: the three no page kinds and the shared screens in `SCREEN_KINDS`.
+`FRAME_KINDS` in `design_file.py`: the kinds in `NO_PAGE_KINDS` and the shared screens in `SCREEN_KINDS`.
 The score scores a terminal design's decision half as it does any other, and measures its pictures
 only from a capture the terminal adapter made (#1414, below); from any other capture its picture half
 is unmeasured, said in its report, and no score (exit 2), which the close gate refuses, as it refuses
@@ -17117,7 +17295,11 @@ recorded again. The hold for a record that cannot be read is Dan's exception, pi
 2026-12-07, to his rule that the mod's own failure passes the merge (`docs/mods-design.md`,
 "A record of a job in the merge that cannot be read"). A held merge draws
 mod-kit's blocked card. Any other merge is passed with no lookup ahead of it, but for one in a
-repository where a pass or a record of claimed jobs does not read. Since #4638 a merge the mod
+repository where a pass or a record of claimed jobs does not read, and for one sent while the
+session holds a bigger pick nothing names (#4700, below). In such a repository the merge's pull
+request is read: the merge is held where a record that does not read is kept for its branch or an
+issue it closes, and runs where none is, with each record no merge was held for said as the mod's
+own failure. Since #4638 a merge the mod
 cannot place is looked for another way, and held only where that still does not say which pull
 request it is (Dan, by picker on 2026-12-07: "Find it another way, else hold (Recommended)"), his
 second exception to the same rule. A merge naming no pull request, where gh reads none from the
@@ -17149,7 +17331,34 @@ his third exception (Dan, by picker on 2026-12-09: "Hold and say resend (Recomme
 hold quotes what gh said, and the step is to send the
 same merge again, which is judged once gh answers. A word gh says is no pull request of the
 repository, a store that cannot be read at all and any other failure of the mod's own still pass
-the merge with a line to Dan. Once a merge has returned, the
+the merge with a line to Dan. Since #4700 a merge is also held for a pull request under no pass
+while the session that sends it holds a bigger pick that no claim, cover or dispatch names (Dan, by
+picker on 2026-12-09: "Bigger picks only (Recommended)" and "Merge hold only (Recommended)"). On
+2026-12-08 a session built, merged and shipped a job Dan had picked the bigger version of without
+claiming it: nothing held the merge, and the result tool then refused the result. The hold needs
+both: a stored offer whose bigger version Dan picked in this session, which no pass was claimed
+under, no kept job and no dispatch names, and an open pull request none of whose subjects (its
+branch, each issue it closes or its branch names) has a live pass that lasts or is this session's.
+An offer records no repository, so the mod cannot tell which pull request a pick's job is: over six
+days on the work MacBook 10 of 144 bigger picks had no claim, cover or dispatch, and holding every
+merge for them would have held six merges of jobs built under a second offer, where holding only a
+pull request under no pass fires once, on the failure
+(`payload/mods/bigger-is-better/tests/measured-4700.txt`). The refusal names each such offer by its
+id, its job and how long ago it was picked, newest first (the newest five, then a count of the
+rest), and the two ways out: claim the job under
+the pick (the claim tool, or the cover tool with the issue it closes), after which the merge waits
+for its result, or put the pull request's own pass on record. An agent's held merge is told to hand
+back instead, since only the main session claims an offer. A pick of the version asked for, a pick
+given in another session, an offer waiting or closed and a pick a dispatch names hold nothing, and
+no turn end is held. The hold and the result tool's refusal read "nothing names this offer" through
+one function (`hooks/unclaimed.ts`), so a merge is held exactly where a result would be refused for
+that reason. Each hold of #4638 for a merge the mod cannot place also stands where all that is at
+stake is such a pick; from a folder the mod could not follow, the merge is held for the pick unless
+a job or a record already held it, or it names the repository a job is kept for and its pull
+request was read and judged there, and the one step is a folder written out, since a pick names no
+repository to look in. A stored offer that does not read, that nothing names
+and that may be this session's, is said as the mod's own failure and holds nothing. Once a merge
+has returned, the
 pull request's size is written to `events.jsonl` (`merge-size`) beside the size the picked version
 stated, for a released job and one picked as asked too. One past `GREW_TEST_BAR` (three times its
 lines or its files) is a `grew` line in `decisions.jsonl`, and nothing is held for size until #4186

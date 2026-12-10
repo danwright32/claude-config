@@ -379,7 +379,7 @@ mkdir -p "$TMPROOT/lone"
 cp "$TOOL" "$TMPROOT/lone/ci-cold-cost-streak.sh"
 got="$(FAKE="$TMPROOT/drift-no-reader" STREAK_GH="$TMPROOT/bin/gh" STREAK_REPO=owner/repo RUNNER_TEMP="$TMPROOT" bash "$TMPROOT/lone/ci-cold-cost-streak.sh" 2> "$TMPROOT/drift-no-reader.err")"
 case "$got" in
-  "cold-streak=green"*$'\n'"cost-drift=unmeasured"$'\n'"cost-drift-why=tools/gate-cost-rows.py is not beside this tool, so no run's cost rows could be read and whether any has run close to its limit across main's last runs is not known. The reader is tools/gate-cost-rows.py, run with python3; read this step's log in the deal job.") check "#3863 a reader that is not there is said as that, never as trees without a reading, and the streak still answers" ok ;;
+  "cold-streak=green"*$'\n'"cost-drift=unmeasured"$'\n'"cost-drift-why=tools/gate-cost-rows.py is not beside this tool, so no run's cost rows could be read and whether any has run close to its limit across main's last runs is not known. The reader is tools/gate-cost-rows.py, run with python3; read this step's log in the deal job."$'\n'"runner-wait="*) check "#3863 a reader that is not there is said as that, never as trees without a reading, and the streak still answers" ok ;;
   *) check "#3863 a reader that is not there is said as that, never as trees without a reading, and the streak still answers" "answered: $(tr '\n' '|' <<< "$got" | cut -c1-700)" ;;
 esac
 
@@ -521,6 +521,79 @@ grep -qF "sed -n 's/^SUITE-PART-UNMEASURED //p'" "$RUNNER" \
 [ -z "$miss" ] && check "#3406 the tool finds the case by the words the drafts suite prints and run-all-tests records" ok \
   || check "#3406 the tool finds the case by the words the drafts suite prints and run-all-tests records" "${miss# }"
 
+# THE RUNNER WAIT (#4523). Each full run keeps its slowest job's wait for a runner (the runner-wait
+# artifact, from the fan in), and over main's newest nine trees that kept one the middle wait is
+# held to 60 seconds, a setting, not measured. Every figure below is made up for the case it serves.
+WAIT_RUNS="$(sed -n 's/^WAIT_RUNS=\([0-9][0-9]*\)$/\1/p' "$TOOL")"
+WAIT_LIMIT="$(sed -n 's/^WAIT_LIMIT=\([0-9][0-9]*\)$/\1/p' "$TOOL")"
+[ "$WAIT_RUNS/$WAIT_LIMIT" = "9/60" ] \
+  && check "#4523 the tool holds the runner wait check's two settings, nine runs and 60 seconds" ok \
+  || check "#4523 the tool holds the runner wait check's two settings, nine runs and 60 seconds" "read '$WAIT_RUNS' runs and a limit of '$WAIT_LIMIT' from $TOOL"
+# waited <case> <commit number> <what its record holds as the wait>: that commit's run kept it.
+waited(){
+  local d="$TMPROOT/$1/dl-$((1000 + $2))/runner-wait"
+  mkdir -p "$d"
+  printf 'slowest-wait=%s\nslowest-job=suites part 3\n' "$3" > "$d/runner-wait.txt"
+}
+# waits <case> <wait of commit 1> <of commit 2> ...: one each, newest first.
+waits(){ local c="$1" n=0 w; shift; for w in "$@"; do n=$((n + 1)); waited "$c" "$n" "$w"; done; }
+waited_answer(){ # waited_answer <check name> <answer> <a pattern the why must match> <case>
+  local got
+  got="$(run_case "$4" | grep -E '^(runner-wait|exit )')"
+  # shellcheck disable=SC2254
+  case "$got" in
+    "runner-wait=$2"$'\n'"runner-wait-why="$3$'\n'"exit 0") check "$1" ok ;;
+    *) check "$1" "answered: $(tr '\n' '|' <<< "$got" | cut -c1-900) stderr: $(tr '\n' '|' < "$TMPROOT/$4.err" | cut -c1-600)" ;;
+  esac
+}
+
+make_case wait-slow "$(rep M 9)"
+waits wait-slow 75 140 62 61 377 10 4 3 2
+waited_answer "#4523 nine runs whose middle slowest wait is 61 seconds are slow" slow "the middle one of main's last 9 trees with a runner wait waited 61s, over 60s*c000000001 (run 1001) 75s*c000000009 (run 1009) 2s*" wait-slow
+
+make_case wait-spell "$(rep M 9)"
+waits wait-spell 377 95 88 70 5 4 3 2 2
+waited_answer "#4523 four runs that waited long among nine are green: one spell of overlapping runs does not move the middle" green "the middle one of main's last 9 trees with a runner wait waited 5s, at or under 60s*" wait-spell
+
+make_case wait-at-limit "$(rep M 9)"
+waits wait-at-limit 60 60 60 60 60 60 60 60 60
+waited_answer "#4523 a middle wait of exactly 60 seconds is green: slow is over the limit, not at it" green "*waited 60s, at or under 60s*" wait-at-limit
+make_case wait-just-over "$(rep M 9)"
+waits wait-just-over 61 61 61 61 61 61 61 61 61
+waited_answer "#4523 and 61 is slow" slow "*waited 61s, over 60s*" wait-just-over
+
+make_case wait-eight "$(rep M 9)"
+waits wait-eight 300 300 300 300 300 300 300 300
+waited_answer "#4523 eight trees with a wait, every one long, is unmeasured: fewer than nine is no verdict" unmeasured "only 8 of main's newest * commits had a runner wait (1 without one: c000000009), fewer than the 9 it needs*" wait-eight
+
+# The state on the day this ships: no run has kept a wait yet. It stops looking at the fourth tree
+# without one, so the walk is not made longer by it.
+make_case wait-none "$(rep M 9)"
+waited_answer "#4523 trees whose runs kept no wait are unmeasured, never green, and it stops looking at the fourth" unmeasured "only 0 of main's newest * commits had a runner wait (4 without one: c000000001, c000000002, c000000003, c000000004), where it stopped looking*" wait-none
+
+# Only main's newest trees are read (L171): long waits behind nine short ones say nothing now.
+make_case wait-newest-short "$(rep M 12)"
+waits wait-newest-short 5 5 5 5 5 5 5 5 5 300 300 300
+waited_answer "#4523 nine short waits are green however many long ones lie behind them" green "*waited 5s, at or under 60s*" wait-newest-short
+make_case wait-newest-long "$(rep M 12)"
+waits wait-newest-long 300 300 300 300 300 300 300 300 300 5 5 5
+waited_answer "#4523 and nine long waits are slow however many short ones lie behind them" slow "*waited 300s, over 60s*" wait-newest-long
+
+# A record that does not hold a whole number of seconds is no reading: passed over and named.
+make_case wait-unreadable "$(rep M 10)"
+waits wait-unreadable 5 soon 5 5 5 5 5 5 5 5
+waited_answer "#4523 a kept wait that is not a whole number of seconds is passed over, named, and the next older tree read in its place" green "*waited 5s, at or under 60s*Passed over, having no wait that could be read: c000000002.*" wait-unreadable
+
+# The wait needs no reader of the cold note: with that reader gone it still answers.
+make_case wait-no-reader "$(rep M 9)"
+waits wait-no-reader 5 5 5 5 5 5 5 5 5
+got="$(FAKE="$TMPROOT/wait-no-reader" STREAK_GH="$TMPROOT/bin/gh" STREAK_REPO=owner/repo RUNNER_TEMP="$TMPROOT" bash "$TMPROOT/lone/ci-cold-cost-streak.sh" 2> "$TMPROOT/wait-no-reader.err")"
+case "$got" in
+  *$'\n'"cost-drift=unmeasured"$'\n'*$'\n'"runner-wait=green"$'\n'"runner-wait-why=the middle one of main's last 9 trees with a runner wait waited 5s"*) check "#4523 the runner wait is answered where the cold note's reader is missing" ok ;;
+  *) check "#4523 the runner wait is answered where the cold note's reader is missing" "answered: $(tr '\n' '|' <<< "$got" | cut -c1-700)" ;;
+esac
+waited_answer "#4523 main's commits that cannot be listed leave the runner wait unmeasured too" unmeasured "could not list main's commits*" no-commits
+
 # THE SECOND CHECK, UNANSWERED TOO LONG (#3863). An unmeasured answer leaves main green, so a check
 # that stopped answering would look healthy for ever. `settle` is run after every walk: it counts
 # the pushes to main in a row on which the second check gave no green or red answer, from the count
@@ -535,7 +608,7 @@ UNANSWERED="$(sed -n 's/^DRIFT_UNANSWERED=\([0-9][0-9]*\)$/\1/p' "$TOOL")"
 # Prints the walk's exit status.
 walk_kept(){ FAKE="$TMPROOT/$1" STREAK_GH="$TMPROOT/bin/gh" STREAK_REPO=owner/repo RUNNER_TEMP="$TMPROOT" bash "$TOOL" > "$2" 2> "$TMPROOT/$1.err"; echo $?; }
 # settled <walk file> <the walk's exit status> <record>: one push, settled against what the push
-# before kept in <record>, which it then replaces. The four lines, then "exit <code>".
+# before kept in <record>, which it then replaces. The six lines, then "exit <code>".
 settled(){
   local out rc
   out="$(STREAK_RECORD="$3" bash "$TOOL" settle "$1" "$2" 2> "$TMPROOT/settle.err")"; rc=$?
@@ -555,7 +628,7 @@ rec="$TMPROOT/kept-fill.txt"; rm -f "$rec"
 first="$(settled "$W8" "$W8_RC" "$rec")"
 # shellcheck disable=SC2254
 case "$first" in
-  "cold-streak=green"$'\n'"cold-streak-why=main's commit c000000001"*$'\n'"cost-drift=unmeasured"$'\n'"cost-drift-why=1 of the drafts gate's cost rows had fewer than the 9 runs"*" That is 1 push(es) to main in a row with no green or red answer from this check; main turns red at $UNANSWERED. Nothing was kept from an earlier push, so the count starts here."$'\n'"exit 0")
+  "cold-streak=green"$'\n'"cold-streak-why=main's commit c000000001"*$'\n'"cost-drift=unmeasured"$'\n'"cost-drift-why=1 of the drafts gate's cost rows had fewer than the 9 runs"*" That is 1 push(es) to main in a row with no green or red answer from this check; main turns red at $UNANSWERED. Nothing was kept from an earlier push, so the count starts here."$'\n'"runner-wait="*$'\n'"exit 0")
     check "#3863 the first push after the check arrives, with nothing kept, is unmeasured and counted as one" ok ;;
   *) check "#3863 the first push after the check arrives, with nothing kept, is unmeasured and counted as one" "answered: $(tr '\n' '|' <<< "$first" | cut -c1-900) stderr: $(tr '\n' '|' < "$TMPROOT/settle.err" | cut -c1-300)" ;;
 esac
@@ -711,6 +784,14 @@ for step in "$KEEP_STEP" "$HAND_STEP"; do
 done
 [ -z "$miss" ] && check "#3863 the two steps the tool tells a reader to open are steps of the workflow, by name" ok \
   || check "#3863 the two steps the tool tells a reader to open are steps of the workflow, by name" "${miss# }"
+WAIT_HAND_STEP="$(sed -n 's/^WAIT_HAND_STEP="\(.*\)"$/\1/p' "$TOOL")"
+[ -n "$WAIT_HAND_STEP" ] && grep -qxF "      - name: $WAIT_HAND_STEP" "$WORKFLOW" \
+  && check "#4523 the step the runner wait answer tells a reader to open is a step of the workflow, by name" ok \
+  || check "#4523 the step the runner wait answer tells a reader to open is a step of the workflow, by name" "no step named '$WAIT_HAND_STEP' in the workflow"
+# The walk downloads the artifact by the name the fan in uploads it under.
+grep -qE "^[[:space:]]+name:[[:space:]]*runner-wait[[:space:]]*$" "$WORKFLOW" && grep -qF -- "-p 'runner-wait'" "$TOOL" \
+  && check "#4523 the walk downloads the runner wait under the name the workflow uploads it" ok \
+  || check "#4523 the walk downloads the runner wait under the name the workflow uploads it" "no upload named runner-wait in the workflow, or the tool does not download it"
 
 # The keep step found no line, or the upload failed: each new tree has no reading.
 WNONE="$TMPROOT/walk-none.out"; WNONE_RC="$(walk_kept drift-none "$WNONE")"
@@ -762,6 +843,43 @@ WNOC="$TMPROOT/walk-no-commits.out"; WNOC_RC="$(walk_kept no-commits "$WNOC")"
 stops "#3863 main's commits that cannot be listed, push after push, turn main red at the setting" \
   "$WNOC" "$WNOC_RC" "could not list main's commits (the commits API call failed)." \
   "Read this step's log in the deal job."
+
+# SETTLE AND THE RUNNER WAIT (#4523). A walk's runner wait answer passes through settle as it was
+# given; a walk that is gone, or left no answer for it, is unmeasured in words of its own.
+wait_of(){ grep -E '^(runner-wait|exit )'; }
+WWAIT="$TMPROOT/walk-wait-slow.out"; WWAIT_RC="$(walk_kept wait-slow "$WWAIT")"
+got="$(settled "$WWAIT" "$WWAIT_RC" "$TMPROOT/kept-wait.txt" | wait_of)"
+# shellcheck disable=SC2254
+case "$got" in
+  "runner-wait=slow"$'\n'"runner-wait-why=the middle one of main's last 9 trees with a runner wait waited 61s, over 60s"*$'\n'"exit 0") check "#4523 settle passes the walk's runner wait answer through as it was given" ok ;;
+  *) check "#4523 settle passes the walk's runner wait answer through as it was given" "answered: $(tr '\n' '|' <<< "$got" | cut -c1-500)" ;;
+esac
+got="$(settled "$TMPROOT/walk-cut.out" 124 "$TMPROOT/kept-wait-cut.txt" | wait_of)"
+# shellcheck disable=SC2254
+case "$got" in
+  "runner-wait=unmeasured"$'\n'"runner-wait-why=the walk over main's recent runs ran past the seconds the workflow gives it and was stopped (exit 124), so they were not read."*$'\n'"exit 0") check "#4523 a walk stopped by its clock leaves the runner wait unmeasured, saying so" ok ;;
+  *) check "#4523 a walk stopped by its clock leaves the runner wait unmeasured, saying so" "answered: $(tr '\n' '|' <<< "$got" | cut -c1-500)" ;;
+esac
+printf 'cold-streak=green\ncold-streak-why=fine\ncost-drift=green\ncost-drift-why=fine\n' > "$TMPROOT/walk-no-wait.out"
+got="$(settled "$TMPROOT/walk-no-wait.out" 0 "$TMPROOT/kept-wait-blank.txt" | wait_of)"
+# shellcheck disable=SC2254
+case "$got" in
+  "runner-wait=unmeasured"$'\n'"runner-wait-why=the walk over main's recent runs exited 0 and left no runner wait answer this tool can read"*$'\n'"exit 0") check "#4523 a walk that left no runner wait answer is unmeasured for it, saying so" ok ;;
+  *) check "#4523 a walk that left no runner wait answer is unmeasured for it, saying so" "answered: $(tr '\n' '|' <<< "$got" | cut -c1-500)" ;;
+esac
+# An unmeasured runner wait turns nothing red, so its warning says how many pushes in a row it has
+# been unmeasured, and an answer puts the count back to nothing.
+rm -f "$TMPROOT/kept-wait-run.txt"
+settled "$TMPROOT/walk-no-wait.out" 0 "$TMPROOT/kept-wait-run.txt" > /dev/null
+got="$(settled "$TMPROOT/walk-no-wait.out" 0 "$TMPROOT/kept-wait-run.txt" | wait_of)"
+bad=""
+case "$got" in *"runner-wait-why="*"That is 2 push(es) to main in a row with no green or slow runner wait answer"*) ;; *) bad="$bad the second unmeasured push said: $(tr '\n' '|' <<< "$got" | cut -c1-400);" ;; esac
+settled "$WWAIT" "$WWAIT_RC" "$TMPROOT/kept-wait-run.txt" > /dev/null
+[ "$(sed -n 's/^wait-unmeasured-in-a-row=//p' "$TMPROOT/kept-wait-run.txt" 2> /dev/null)" = 0 ] \
+  || bad="$bad an answered runner wait left the record holding: $(tr '\n' '|' < "$TMPROOT/kept-wait-run.txt" 2>&1);"
+[ -z "$bad" ] \
+  && check "#4523 an unmeasured runner wait says how many pushes in a row it has been unmeasured, and an answer resets the count" ok \
+  || check "#4523 an unmeasured runner wait says how many pushes in a row it has been unmeasured, and an answer resets the count" "${bad# }"
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

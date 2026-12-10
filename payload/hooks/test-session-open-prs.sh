@@ -249,6 +249,38 @@ same "bad byte from the sorter: the check exits 0" 0 "$code"
 has "bad byte from the sorter: the pull request is still told" "o/w#71 (Change 71" "$out"
 lacks "bad byte from the sorter: and nothing raised" "Traceback" "$(cat "$S/err")"
 
+# ==== a check that fails unexpectedly says so in its block, and still lets the turn go on ====
+# Its state folder cannot be made, because a file stands where the folder would go (#4718).
+T="$S/t8.jsonl"; : > "$T"
+created o/w 81
+listing o/w "$(pr 81 OPEN dan-a)"
+printf 'not a folder\n' > "$S/home-file"
+mkdir -p "$S/tmp"
+# crash <session> <home>: the hook at a turn end whose state folder sits under <home>; sets out and code.
+crash(){
+  out="$(printf '{"session_id":"%s","transcript_path":"%s","stop_hook_active":false}' "$1" "$T" \
+    | env CLAUDE_HOME="$2" TMPDIR="$S/tmp" CLAUDE_SLEEP_RECORD="$S/no-sleep.json" OLD_PRS_GH="$S/gh-run" FAKE_GH_DIR="$G" \
+      bash "$HOOK" 2>"$S/err")"; code=$?
+}
+crash s8 "$S/home-file"
+same "crash: the hook still exits 0, so the turn is not stopped by an error" 0 "$code"
+same "crash: what it prints is the block's JSON" "block" "$(printf '%s' "$out" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("decision"))' 2>&1)"
+has "crash: the block says the open pull request check could not run" "OPEN PULL REQUESTS: this check could not run" "$out"
+has "crash: naming the exception's type" "NotADirectoryError" "$out"
+has "crash: and its message" "home-file/state" "$out"
+lacks "crash: never the traceback" "Traceback" "$out"
+crash s8 "$S/home-file"
+same "crash: the same fault is said once a session, so a lasting one does not hold every turn end" "" "$out"
+same "crash: and the hook still exits 0 when it says nothing" 0 "$code"
+crash s9 "$S/home-file"
+has "crash: another session is told the same fault" "OPEN PULL REQUESTS: this check could not run" "$out"
+long="$S/$(printf 'x%.0s' $(seq 1 240))"
+printf 'not a folder\n' > "$long"
+crash s8 "$long"
+has "crash: a different fault in the same session is said" "OPEN PULL REQUESTS: this check could not run" "$out"
+same "crash: the exception's words are cut to 200 characters" "200 ..." \
+  "$(printf '%s' "$out" | python3 -c 'import json,re,sys; w=re.search(r"could not run \((.*)\), so whether", json.load(sys.stdin)["reason"]).group(1); print(len(w), w[-3:])' 2>&1)"
+
 # ==== it is wired as a Stop hook ====
 . "$DIR/lib/settings-file.sh"
 has "wired: registered under Stop" "session-open-prs.sh" "$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(json.dumps(d["hooks"]["Stop"]))' "$(hook_settings_file "$DIR/..")")"

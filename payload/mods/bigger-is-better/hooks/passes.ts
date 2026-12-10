@@ -28,7 +28,7 @@ import { shownFault } from './mod-kit/shown.ts'
 import { errorText } from './mod-kit/skew.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { OFFER_ID, isFields, type Fields, type StoredPick } from './offer-format-4.ts'
-import { KINDS_OF_WORK, OFFER_TOOL, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
+import { KINDS_OF_WORK, OFFER_PREFIX, OFFER_TOOL, WHAT_IT_IS_FOR, offersKept, storedOffer, type Stored } from './offer.ts'
 import { pairingStands } from './pairings-file.ts'
 import { DECISIONS, TooOld, errorKept, errorsShown, event, headlessOf, logged } from './records.ts'
 import { ran, step } from './step.ts'
@@ -499,7 +499,6 @@ export const sha256 = async (s: string): Promise<string> => {
   return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
 }
 export const PASS_PREFIX = 'pass:'
-const OFFER_PREFIX = 'offer:'
 const SWEPT_KEY = 'sweep:last'
 /** The key a subject's pass is kept under: its subject, and its session too where it does not last past one. */
 export const passKey = async (subject: string, lasting: boolean, session: string): Promise<string> => `${PASS_PREFIX}${await sha256(lasting ? subject : `${subject}\n${session}`)}`
@@ -1002,30 +1001,20 @@ export async function swept($: EngineInterface): Promise<void> {
       records.push({ key, offer: id, version: r.version, bytes: bytesOf(r.value) })
     }
     const stays = new Set<string>()
-    for (const key of keys.filter(k => k.startsWith(OFFER_PREFIX))) {
-      const id = key.slice(OFFER_PREFIX.length)
-      const r = await readAt($, key)
-      let s: Stored | undefined
-      try {
-        s = await storedOffer($, id)
-      } catch {
-        s = undefined
-      }
-      if (s === undefined) {
-        if (r.value !== undefined && r.value !== null) {
-          count.unread++
-          count.bytes += bytesOf(r.value)
-          stays.add(id)
-        }
+    for (const o of await offersKept($, keys)) {
+      if ('unread' in o) {
+        count.unread++
+        count.bytes += bytesOf(o.value)
+        stays.add(o.id)
         continue
       }
-      if (old(lastTouched(s)) && !named.has(id) && (await deleteAt($, key, r.version))) {
+      if (old(lastTouched(o.stored)) && !named.has(o.id) && (await deleteAt($, o.key, o.version))) {
         count.offers++
         continue
       }
-      stays.add(id)
+      stays.add(o.id)
       count.kept++
-      count.bytes += bytesOf(r.value)
+      count.bytes += bytesOf(o.value)
     }
     // What is kept of an offer's jobs goes with the offer.
     for (const record of records) {
