@@ -241,11 +241,13 @@ const apiMergeOf = (gh: Gh): MergeCommand | undefined => {
 export async function mergeOf($: EngineInterface, c: Parameters<EngineInterface['modkit']['mergeHelper']>[0]): Promise<MergeCommand | undefined> {
   const gh = (await $.modkit.mergeHelper(c)) ?? (await $.modkit.gh({ words: c.words }))
   if (gh === undefined) return undefined
-  if (gh.sub === 'pr' && gh.act === 'merge') return gh
+  // Only the words of a merge are handed on: gh's reading has an `api` part of its own shape.
+  const merge: MergeCommand = { positionals: gh.positionals, ...(gh.named === undefined ? {} : { named: gh.named }), unreadable: gh.unreadable }
+  if (gh.sub === 'pr' && gh.act === 'merge') return merge
   if (gh.sub === 'api') return apiMergeOf(gh)
   const filled = [gh.act, gh.sub].find(expands)
   if (filled === undefined || !(gh.sub === 'pr' || expands(gh.sub)) || !(gh.act === 'merge' || expands(gh.act))) return undefined
-  return { positionals: gh.positionals, ...(gh.named === undefined ? {} : { named: gh.named }), unreadable: gh.unreadable, filled }
+  return { ...merge, filled }
 }
 
 /** The repository a checkout's origin is, as owner/name in lower case; null where it has none. */
