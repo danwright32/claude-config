@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+# tools/gh-bulk-scan.py must fail on a script that reads GitHub in bulk without the allowance helper
+# (payload/hooks/lib/gh-allowance.sh or gh_allowance.py, claude-config#4841), and pass the real
+# repository. Each planted reader is a file in a throwaway repository of its own, so the scan judges
+# it exactly as it judges a tracked file of this one; each is seen to fail before its fixed twin is
+# seen to pass (L1). Nothing here runs gh.
+set -uo pipefail
+
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../payload/hooks/lib/suite-deadline.sh" || {
+  echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+suite_deadline_arm || exit $?
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCAN="$ROOT/tools/gh-bulk-scan.py"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+pass=0; fail=0
+check(){ if [[ "$3" == *"$2"* ]]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1"; echo "  expected to contain: $2"; echo "  actual: ${3:0:3000}"; fi; }
+check_not(){ if [[ "$3" != *"$2"* ]]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1 (should not contain '$2')"; echo "  actual: ${3:0:3000}"; fi; }
+exits(){ if [ "$2" -eq "$3" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1: exit $3, expected $2"; echo "  output: ${4:0:3000}"; fi; }
+
+# plant <name> <path> : a repository holding one tracked file, its text on stdin.
+plant(){
+  local dir="$WORK/$1"
+  mkdir -p "$dir/$(dirname "$2")"
+  cat > "$dir/$2"
+  git -C "$dir" init -q
+  git -C "$dir" add -A
+}
+scan(){ out="$(python3 "$SCAN" "$WORK/$1" 2>&1)"; rc=$?; }
+
+# 1. A raw paginated listing of the whole repository.
+plant paginate bin/count-branches.sh <<'SH'
+#!/usr/bin/env bash
+gh api --paginate "repos/$1/branches?per_page=100" --jq '.[].name' | wc -l
+SH
+scan paginate
+exits "a raw paginated listing fails the scan" 1 "$rc" "$out"
+check "naming the file, the line and the kind" "bin/count-branches.sh:2: paginate:" "$out"
+plant paginate-fixed bin/count-branches.sh <<'SH'
+#!/usr/bin/env bash
+. "$(dirname "$0")/gh-allowance.sh"
+gha_gh api --paginate "repos/$1/branches?per_page=100" --jq '.[].name' | wc -l
+SH
+scan paginate-fixed
+exits "the same listing through gha_gh passes" 0 "$rc" "$out"
+
+# 2. A raw read once per item, in a loop that reads on through every item.
+plant loop tools/each-issue.sh <<'SH'
+#!/usr/bin/env bash
+for n in $(seq 1 500); do
+  gh issue view "$n" --json title
+done
+SH
+scan loop
+exits "a raw read once per item fails the scan" 1 "$rc" "$out"
+check "as a loop" "tools/each-issue.sh:3: loop:" "$out"
+
+# 3. A loop that leaves at its first answer reads once, as one trying each account in turn does.
+plant first-answer tools/try-accounts.sh <<'SH'
+#!/usr/bin/env bash
+for login in work personal; do
+  if out="$(GH_TOKEN="$(gh auth token -u "$login")" gh repo view "$1" --json name)"; then
+    echo "$out"; break
+  fi
+done
+SH
+scan first-answer
+exits "a loop that leaves at its first answer passes" 0 "$rc" "$out"
+
+# 4. Stepping a page number through a listing by hand.
+plant page-loop tools/pages.sh <<'SH'
+#!/usr/bin/env bash
+page=1
+while :; do
+  got="$(gh api "repos/$1/pulls?state=all&per_page=100&page=$page")"
+  [ "$got" = "[]" ] && break
+  page=$((page + 1))
+done
+SH
+scan page-loop
+exits "a hand stepped page number fails the scan" 1 "$rc" "$out"
+check "as a page loop" "tools/pages.sh:4: page-loop:" "$out"
+
+# 5. One item's own listing is bounded by that item, not by the repository.
+plant one-item tools/pr-files.sh <<'SH'
+#!/usr/bin/env bash
+gh api --paginate "repos/$1/pulls/$2/files?per_page=100" --jq '.[].filename'
+SH
+scan one-item
+exits "one pull request's own files pass" 0 "$rc" "$out"
+
+# 6. Python: --paginate handed to gh by a file that does not use the twin, and a read per item.
+plant python lib/reader.py <<'PY'
+import subprocess
+def branches(repo):
+    return subprocess.run(["gh", "api", "--paginate", "repos/%s/branches" % repo], capture_output=True)
+def titles(numbers):
+    for n in numbers:
+        subprocess.run(["gh", "issue", "view", str(n)], capture_output=True)
+PY
+scan python
+exits "a Python bulk reader fails the scan" 1 "$rc" "$out"
+check "its paginated listing" "lib/reader.py:3: paginate:" "$out"
+check "and its read per item" "lib/reader.py:6: loop:" "$out"
+plant python-fixed lib/reader.py <<'PY'
+import gh_allowance
+def branches(repo):
+    return gh_allowance.run(["api", "--paginate", "repos/%s/branches" % repo])
+PY
+scan python-fixed
+exits "a Python reader through gh_allowance passes" 0 "$rc" "$out"
+
+# 7. Tests are not judged, and writes are not reads.
+plant tests-and-writes tests/test-reader.sh <<'SH'
+#!/usr/bin/env bash
+for n in 1 2 3; do gh issue view "$n"; done
+SH
+scan tests-and-writes
+exits "a test file is not judged" 0 "$rc" "$out"
+plant writes tools/label-all.sh <<'SH'
+#!/usr/bin/env bash
+for n in 1 2 3; do gh issue edit "$n" --add-label x; done
+SH
+scan writes
+exits "a write per item is not a bulk read" 0 "$rc" "$out"
+
+# 8. What it cannot see is listed, never silently passed: TypeScript paging a listing.
+plant unseen mods/reader.ts <<'TS'
+const pages = await fetch(`https://api.github.com/repos/${repo}/issues?per_page=100`);
+TS
+out="$(python3 "$SCAN" "$WORK/unseen" --unseen 2>&1)"
+check "--unseen lists a TypeScript reader the scan cannot judge" "mods/reader.ts" "$out"
+
+# 9. The real repository: every bulk reader goes through the helper.
+out="$(python3 "$SCAN" "$ROOT" 2>&1)"; rc=$?
+exits "this repository has no bulk reader outside the helper" 0 "$rc" "$out"
+out="$(python3 "$SCAN" "$ROOT" --unseen 2>&1)"
+echo "Readers the scan cannot judge (TypeScript and JavaScript that page a GitHub listing):"
+printf '%s\n' "${out:-  none}" | sed 's/^/  /'
+
+echo
+echo "passed: $pass, failed: $fail"
+printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]
