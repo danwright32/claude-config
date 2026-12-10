@@ -1269,9 +1269,8 @@ check "and the record keeps a bounded number of days" \
   "$([ "$(grep -c . "$S_SWD2/_fixture.swap-days")" -le 120 ] && grep -q "^$swd_day " <<< "$(tail -n 1 "$S_SWD2/_fixture.swap-days")" && echo ok || echo "$(grep -c . "$S_SWD2/_fixture.swap-days") line(s), last: $(tail -n 1 "$S_SWD2/_fixture.swap-days")")"
 
 # ---- the swap record outlives a restart (claude-config#1781) ----
-# The record was kept beside the readings, in the temporary folder macOS empties at every restart,
-# so on 2026-11-26 the personal MacBook held 2 days of it, not the month #1781 waits for. It is now
-# kept per Mac under ~/.claude/state, as the warning copies are. These cases run with nothing moved
+# The record needs a month of days, and the temporary folder beside the readings is emptied at every
+# restart, so it is kept per Mac under ~/.claude/state, as the warning copies are. These cases run with nothing moved
 # and HOME and TMPDIR the suite's own, so the default folders are the ones measured and neither real
 # one is touched (L2).
 sd_run(){   # sd_run <home> <tmpdir> <swap reader> <epoch> [VAR=value...] -> sets PROBE_RC and PROBE_MSG
@@ -1386,6 +1385,45 @@ sd_run "$SF_HOME" "$SF_TMP" "$SWAP_SMALL" "$T0" FREE_SPACE_BYTES="$((7 * GB))"
 chmod 600 "$SF_OLD"
 check "an old record that cannot be carried is said and left in place, today is still kept, and the warning keeps exit 3" \
   "$([ "$PROBE_RC" -eq 3 ] && grep -qF "could not carry the daily swap readings kept in $SF_OLD" <<< "$PROBE_MSG" && [ "$(cat "$SF_OLD")" = "2025-09-01 500 7" ] && [ "$(cat "$SF_NEW" 2>/dev/null)" = "$swd_day $SMALL_B $FREE_SPACE_DISK_BYTES" ] && echo ok || echo "exit $PROBE_RC, new: $(cat "$SF_NEW" 2>&1), said: $PROBE_MSG")"
+
+# The readings folder named as the record's folder in another spelling is the same folder, so the
+# record there is this run's own and never an old one to carry and then remove.
+SE_STATE="$TMPROOT/state-se"; mkdir -p "$SE_STATE"; ln -s "$SE_STATE" "$TMPROOT/se-link"
+se_real="$(cd -P "$SE_STATE" && pwd -P)"
+se_want="2025-09-01 500 7"$'\n'"2025-09-02 700 7"$'\n'"2025-09-03 900 7"$'\n'"$swd_day $SMALL_B $FREE_SPACE_DISK_BYTES"
+for se_case in "with a trailing slash|$SE_STATE/" "through a link to it|$TMPROOT/se-link" "by its real path|$se_real"; do
+  printf '2025-09-01 500 7\n2025-09-02 700 7\n2025-09-03 900 7\n' > "$SE_STATE/_fixture.swap-days"
+  swap_probe "$((200 * GB))" "$SE_STATE" "$SWAP_SMALL" "" FREE_SPACE_SWAP_DAYS_DIR="${se_case#*|}"
+  swap_probe "$((200 * GB))" "$SE_STATE" "$SWAP_SMALL" "" FREE_SPACE_SWAP_DAYS_DIR="${se_case#*|}"
+  check "the readings folder named as the record's folder ${se_case%%|*} keeps every day, not today alone" \
+    "$([ "$(cat "$SE_STATE/_fixture.swap-days" 2>/dev/null)" = "$se_want" ] && echo ok || echo "record: $(cat "$SE_STATE/_fixture.swap-days" 2>&1 | tr '\n' ' ')")"
+done
+
+# A run cut short between writing its temporary copy and moving it into place leaves the copy in a
+# folder no restart empties, so a later run removes each one whose writer is no longer running.
+SL_DIR="$TMPROOT/sl-kept"; mkdir -p "$SL_DIR"
+sh -c 'exit 0' & sl_dead=$!; wait "$sl_dead"
+: > "$SL_DIR/_fixture.swap-days.$sl_dead"; : > "$SL_DIR/_fixture.swap-days.carry$sl_dead"
+: > "$SL_DIR/_fixture.swap-days.$$"; : > "$SL_DIR/_fixture.swap-days.carry$$"; : > "$SL_DIR/_fixture.swap-days.notes"
+swap_probe "$((200 * GB))" "$TMPROOT/state-sl" "$SWAP_SMALL" "" FREE_SPACE_SWAP_DAYS_DIR="$SL_DIR"
+check "a temporary copy of the swap record left by a run no longer running is removed by a later run" \
+  "$([ ! -e "$SL_DIR/_fixture.swap-days.$sl_dead" ] && [ ! -e "$SL_DIR/_fixture.swap-days.carry$sl_dead" ] && echo ok || echo "left: $(ls "$SL_DIR" | tr '\n' ' ')")"
+check "while a copy whose writer is still running, and any other file there, is left" \
+  "$([ -e "$SL_DIR/_fixture.swap-days.$$" ] && [ -e "$SL_DIR/_fixture.swap-days.carry$$" ] && [ -e "$SL_DIR/_fixture.swap-days.notes" ] && [ "$(cat "$SL_DIR/_fixture.swap-days")" = "$swd_day $SMALL_B $FREE_SPACE_DISK_BYTES" ] && echo ok || echo "left: $(ls "$SL_DIR" | tr '\n' ' ')")"
+
+# Another session can remove the old record, once the new one holds every day of it, between this
+# run finding it and merging it. Its days are already kept, so none is said to be lost. An awk that
+# removes the old record the first time it is handed it stands in for that session.
+SV_HOME="$TMPROOT/sv-home"; SV_TMP="$TMPROOT/sv-tmpdir"; SV_BIN="$TMPROOT/sv-bin"
+SV_OLD="$SV_TMP/claude-free-space/_fixture.swap-days"
+SV_NEW="$SV_HOME/.claude/state/free-space-swap-days/_fixture.swap-days"
+mkdir -p "${SV_OLD%/*}" "${SV_NEW%/*}" "$SV_BIN"
+printf '2025-09-01 500 7\n' > "$SV_OLD"; printf '2025-09-01 500 7\n2025-09-02 300 8\n' > "$SV_NEW"
+printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = "%s" ] && rm -f "%s"; done\nexec "%s" "$@"\n' "$SV_OLD" "$SV_OLD" "$(command -v awk)" > "$SV_BIN/awk"
+chmod +x "$SV_BIN/awk"
+sd_run "$SV_HOME" "$SV_TMP" "$SWAP_SMALL" "$T0" FREE_SPACE_BYTES="$((7 * GB))" PATH="$SV_BIN:$PATH"
+check "an old record another session removed mid carry is not said to be lost, and the warning keeps exit 3" \
+  "$([ "$PROBE_RC" -eq 3 ] && [ ! -e "$SV_OLD" ] && ! grep -qF "could not carry" <<< "$PROBE_MSG" && [ "$(cat "$SV_NEW" 2>/dev/null)" = "2025-09-01 500 7"$'\n'"2025-09-02 300 8"$'\n'"$swd_day $SMALL_B $FREE_SPACE_DISK_BYTES" ] && echo ok || echo "exit $PROBE_RC, old: $([ -e "$SV_OLD" ] && echo still there || echo gone), new: $(cat "$SV_NEW" 2>&1 | tr '\n' ' '), said: $PROBE_MSG")"
 
 # ---- the disk-clean scan's remaining total, added to a low or falling warning (#1809) ----
 # A warning that says the disk is nearly full, while a scan from two days ago already found 14 GB

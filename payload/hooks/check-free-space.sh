@@ -820,8 +820,7 @@ fi
 # The day's highest swap reading, kept so the share above can be recalibrated (L172).
 #
 # KEPT PER MAC, NOT IN THE TEMPORARY FOLDER (claude-config#1781). The record needs a month of days,
-# and beside the readings it lived in TMPDIR, which macOS empties at every restart: on 2026-11-26 the
-# personal MacBook held 2 days of it, its state folder made two minutes after the last boot. So it is
+# and beside the readings it would be in TMPDIR, which macOS empties at every restart. So it is
 # kept where the warning copies are, by per_mac_dir: ~/.claude/state/free-space-swap-days, which the
 # sync never carries, or FREE_SPACE_SWAP_DAYS_DIR, or beside the readings when FREE_SPACE_STATE_DIR
 # moved them (every suite does), so no suite writes into the real folder.
@@ -867,8 +866,19 @@ if [ -n "$swap_bytes" ] && [ -n "$swap_day" ]; then
     if [ -e "$SWAP_DAYS" ] && [ ! -r "$SWAP_DAYS" ]; then
       SWAP_DAYS_WHY="the record there could not be read, so it was left as it is"
     fi
+    # A run cut short between writing a temporary copy and moving it into place leaves the copy here,
+    # where no restart empties it, so each one whose writer is no longer running is removed.
+    for _sd_left in "$SWAP_DAYS".[0-9]* "$SWAP_DAYS".carry[0-9]*; do
+      [ -f "$_sd_left" ] || continue
+      _sd_pid="${_sd_left##*.}"; _sd_pid="${_sd_pid#carry}"
+      case "$_sd_pid" in ''|*[!0-9]*) continue ;; esac
+      [ "$_sd_pid" != "$$" ] && ! kill -0 "$_sd_pid" 2>/dev/null && rm -f "$_sd_left" 2>/dev/null
+    done
   fi
-  if [ -z "$SWAP_DAYS_WHY" ] && [ "$SWAP_DAYS_OLD" != "$SWAP_DAYS" ] && [ -f "$SWAP_DAYS_OLD" ]; then
+  # Compared as files too: the readings folder named as the record's folder in another spelling (a
+  # trailing slash, a link, /private/tmp for /tmp) holds this run's own record, never an old one.
+  if [ -z "$SWAP_DAYS_WHY" ] && [ "$SWAP_DAYS_OLD" != "$SWAP_DAYS" ] && ! [ "$SWAP_DAYS_OLD" -ef "$SWAP_DAYS" ] \
+     && [ -f "$SWAP_DAYS_OLD" ]; then
     if [ -f "$SWAP_DAYS" ] && swap_days_carried; then
       rm -f "$SWAP_DAYS_OLD" 2>/dev/null
     else
@@ -876,7 +886,8 @@ if [ -n "$swap_bytes" ] && [ -n "$swap_day" ]; then
       _tmp="$SWAP_DAYS.carry$$"
       if ! { swap_days_merge "$_new" "$SWAP_DAYS_OLD" | tail -n 120 > "$_tmp" && mv -f "$_tmp" "$SWAP_DAYS"; } 2>/dev/null; then
         rm -f "$_tmp" 2>/dev/null
-        SWAP_DAYS_CARRY_FAILED=1
+        # An old record gone by now was removed by another run that found all its days kept.
+        [ -e "$SWAP_DAYS_OLD" ] && SWAP_DAYS_CARRY_FAILED=1
       fi
     fi
   fi
