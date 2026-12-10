@@ -554,8 +554,11 @@ export const engine = (store: Record<string, unknown> = {}, state: Record<string
 // mod-kit's readers of a command, and a store whose writes are versioned. Each is answered ahead of
 // the world above, which is handed whatever is not asked of these.
 
-/** A checkout as the tests keep it. `gitdir` is set for a linked worktree, whose `.git` is a file. `commits` holds when each commit on its branch was made. */
-export type Tree = { main: string; head: string; gitdir?: string; defaultBranch: string | null; issues: number[]; ignored: string[]; status: string; remote: string | null; commits?: string[] }
+/**
+ * A checkout as the tests keep it. `gitdir` is set for a linked worktree, whose `.git` is a file. `commits` holds when each commit on its branch was made.
+ * `rebasing` is the branch a rebase in progress is rebasing, on a checkout whose HEAD holds a commit: mod-kit answers that branch, with `issues` as its issues.
+ */
+export type Tree = { main: string; head: string; gitdir?: string; defaultBranch: string | null; issues: number[]; ignored: string[]; status: string; remote: string | null; commits?: string[]; rebasing?: string }
 
 export const APP = '/w/app'
 /** A checkout of an invented app on a branch naming issue 12. */
@@ -854,8 +857,10 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
         const root = rootOf(input.path ?? '')
         const t = root === undefined ? undefined : trees[root]
         if (root === undefined || t === undefined) return answer(ok('null'))
-        const branch = /^ref: refs\/heads\/(.+)\n$/.exec(t.head)?.[1]
-        if (branch === undefined || tctl.unreadable.includes(root)) return answer(ok(JSON.stringify({ root, main: t.main, unreadable: 'git could not read the branch' })))
+        if (tctl.unreadable.includes(root)) return answer(ok(JSON.stringify({ root, main: t.main, unreadable: 'git could not read the branch' })))
+        // A HEAD that holds a commit is a rebase of the branch git's notes name, or a detached head, as mod-kit answers each.
+        const branch = /^ref: refs\/heads\/(.+)\n$/.exec(t.head)?.[1] ?? t.rebasing
+        if (branch === undefined) return answer(ok(JSON.stringify({ root, main: t.main, unreadable: 'a detached head names no branch', isDetached: true })))
         return answer(ok(JSON.stringify({ root, main: t.main, branch, defaultBranch: t.defaultBranch, isDefault: branch === (t.defaultBranch ?? 'main'), issues: t.issues })))
       }
       if (what === 'writes' && (input.command ?? '').startsWith(`${ASKS} `) && tctl.writes[input.command ?? ''] === undefined) return answer(ok(JSON.stringify(askedAnswer(input.command ?? ''))))

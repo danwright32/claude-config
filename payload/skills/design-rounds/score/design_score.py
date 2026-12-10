@@ -38,6 +38,7 @@ counting here are the same for all of them:
      "build": "what was drawn: a URL, a test name",
      "commit": "<the build's git commit>", "dirty": false,      (uncommitted changes when drawn)
      "capturedAt": "<ISO time>",
+     "reads": ["src/app/capacity/page.tsx", "src/styles/tokens.css"],   (only when the adapter made it)
      "frames": [{"id": "f1",
                  "designImage": "f1-design.png", "builtImage": "f1-built.png",
                  "builtError": "<why the build could not be drawn>",      (only when it could not)
@@ -46,6 +47,16 @@ counting here are the same for all of them:
                                 own words from designFrameTrouble, claude-config#1539; no score)
                  "checks": [{"id": "D1", "ok": true, "detail": "", "threw": false}],
                  "designChecks": [...the same checks run on the design's frame...]}]}
+
+"reads" is every file the build's preview pulls in (its components, styles and tokens, and whatever
+else decides what it draws) with the capture's own inputs, each a path from the root of the
+repository as git names it (claude-config#4474). It is kept on the score, and the close gate carries
+the score to other code only where none of those files differs. So it is worked out by the app's own
+tooling, never guessed, and by a command the adapter itself runs on the commit it draws, never read
+from a file made earlier: a capture with none makes a score that counts only on the code it was
+measured on, and one whose "reads" is not such a list is no score. "capturedAt", whole seconds in
+UTC as the adapters write it, is what the gate orders scores by, and a score without it is never
+carried.
 
 "designChecks" is the positive control: a check the design itself fails is wrong, so the score
 refuses to read it as the build's fault. An adapter that cannot run its checks on the design (a
@@ -361,6 +372,23 @@ def compare(design, built, regions):
     return matched, compared, (w, h, bytes(out))
 
 
+def reads_problem(reads):
+    """What keeps a list of the files a build's preview reads from being used, or None for a list of
+    paths from the repository's root. The score and the close gate both ask this one question, so
+    the gate never carries a score on a list the score would have refused."""
+    if not isinstance(reads, list):
+        return "it is not a list"
+    if not reads:
+        return "it names no file"
+    for path in reads:
+        if not isinstance(path, str) or not path:
+            return "it holds %s, which is not a path" % json.dumps(path)[:80]
+        if path.startswith("/") or any(part in ("", ".", "..") for part in path.split("/")):
+            return ("it holds %s, which is not a path from the root of the repository as git names it"
+                    % json.dumps(path)[:160])
+    return None
+
+
 def _git(directory, *args):
     try:
         proc = subprocess.run(["git", "-C", directory] + list(args), capture_output=True, text=True, timeout=20, errors="replace")
@@ -374,7 +402,7 @@ def score_capture(folder):
     s = {"format": SCORE_FORMAT, "version": VERSION, "verdict": "unmeasured", "unmeasured": [],
          "scoredAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "tolerance": TOLERANCE,
          "platform": None, "build": None, "commit": None, "dirty": None, "capturedAt": None,
-         "design": None, "designFile": None, "designSha256": None, "kind": None,
+         "design": None, "designFile": None, "designSha256": None, "kind": None, "reads": None,
          "decisions": {"met": 0, "of": 0, "rows": []}, "pictures": {"score": 0, "frames": []},
          "exceptions": [], "notes": []}
     no = s["unmeasured"]
@@ -388,6 +416,12 @@ def score_capture(folder):
                              % (cap.get("version"), VERSION))
         for key in ("platform", "build", "commit", "dirty", "capturedAt"):
             s[key] = cap.get(key)
+        if cap.get("reads") is not None:
+            problem = reads_problem(cap["reads"])
+            if problem:
+                raise Unreadable("the capture's \"reads\", the files the build's preview reads, cannot be used: %s"
+                                 % problem)
+            s["reads"] = cap["reads"]
         design_file = cap.get("designFile")
         if not isinstance(design_file, str) or not design_file:
             raise Unreadable("the capture names no \"designFile\"")
@@ -709,6 +743,16 @@ def render(s):
     if s.get("kind") in FRAME_KINDS:
         line = FRAME_KINDS[s["kind"]]
         lines.append("  kind       %s" % (line[0].lower() + line[1:]))
+    # Said either way, so a score that will not be carried reads differently from one that will.
+    if not s["unmeasured"]:
+        reads = s.get("reads")
+        if isinstance(reads, list) and reads:
+            lines.append("  reads      %d file%s the build's preview reads %s recorded, so this score carries to a later "
+                         "commit that changes none of them" % (len(reads), "" if len(reads) == 1 else "s",
+                                                                "is" if len(reads) == 1 else "are"))
+        else:
+            lines.append("  reads      no list of the files the build's preview reads was recorded, so this score counts "
+                         "only on the code it was measured on")
     dec = s["decisions"]
     rows = dec["rows"]
     if rows:
@@ -802,18 +846,35 @@ def post(score_path, repo, pr):
         print("design-score post: nothing posted: pull request %s in %s could not be read (%s)" % (pr, repo, err))
         return 2
     head = view.get("headRefOid") or ""
-    note = ""
-    if s.get("commit") != head:
-        note = ("Measured at `%s`, which is not this pull request's head `%s`, so it does not count for "
-                "closing on this head." % ((s.get("commit") or "no commit")[:7], head[:7]))
+
+    def elsewhere(score):
+        if score.get("commit") == head:
+            return ""
+        counts = ("it counts for closing on this head only if none of the %d files its preview reads differs there"
+                  % len(score["reads"]) if score.get("reads") else "it does not count for closing on this head")
+        return ("Measured at `%s`, which is not this pull request's head `%s`, so %s."
+                % ((score.get("commit") or "no commit")[:7], head[:7], counts))
+
+    notes = [elsewhere(s)]
+    body = sg.score_comment(s, render(s), notes[0])
+    # GitHub refuses a comment past its limit, and the list is the one part of a score that grows with
+    # the app. Without it the score still posts, and counts as a score with no list does.
+    if s.get("reads") and len(body.encode("utf-8", errors="replace")) > sg.COMMENT_MAX_BYTES:
+        left_out = ("The list of the %d files the build's preview reads is left out: with it this comment would be "
+                    "longer than GitHub takes, so this score counts only on the code it was measured on."
+                    % len(s["reads"]))
+        s = dict(s, reads=None)
+        notes = [elsewhere(s), left_out]
+        body = sg.score_comment(s, render(s), "\n\n".join(n for n in notes if n))
     fd, body_file = tempfile.mkstemp(suffix=".md")
     with os.fdopen(fd, "w", encoding="utf-8", errors="replace") as fh:
-        fh.write(sg.score_comment(s, render(s), note))
+        fh.write(body)
     try:
         gh.call(["pr", "comment", str(pr), "--repo", repo, "--body-file", body_file], repo)
         print("design-score post: posted on %s" % view.get("url"))
-        if note:
-            print("design-score post: " + note)
+        for note in notes:
+            if note:
+                print("design-score post: " + note)
         milestone = view.get("milestone") or {}
         if not milestone.get("number"):
             print("design-score post: NO MATCH ISSUE: pull request %s is in no milestone, so the score is on the "
