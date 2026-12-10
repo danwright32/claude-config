@@ -261,6 +261,17 @@ describe('the repository a gh command names', () => {
     const a2 = gh('gh -R o/x api repos/o/r/pulls')
     expect([a2.named, a2.api?.endpoint]).toEqual(['o/x', 'repos/o/r/pulls'])
   })
+  test('the repository flag between the subcommand and the action is read with its value, which is never taken for the action (#4788)', () => {
+    for (const line of ['gh pr --repo other/x merge 34', 'gh pr -R other/x merge 34', 'gh pr --repo=other/x merge 34', 'gh pr -Rother/x merge 34']) {
+      const a = gh(line)
+      expect([line, a.sub, a.act, a.positionals, a.named, a.unreadable]).toEqual([line, 'pr', 'merge', ['34'], 'other/x', false])
+    }
+    const filled = gh('gh pr -R other/x $ACT 34')
+    expect([filled.act, filled.named, filled.unreadable]).toEqual(['$ACT', 'other/x', false])
+    // Any other flag there could pass its own value off as the action, so the call still cannot be read.
+    expect(gh('gh pr --body view close').unreadable).toBe(true)
+    expect(gh('gh pr -R other/x --body view close').unreadable).toBe(true)
+  })
   test('an unknown flag before the subcommand makes the repository unresolvable', () => {
     const a = gh('gh --frob x pr close 5')
     expect(a.named).toBeNull()

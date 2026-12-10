@@ -30,6 +30,7 @@ import type { EngineInterface, On } from 'claude-code'
 import type { BiggerIsBetterWatch } from '../types/index.d.ts'
 import { isReviewerBranch } from './agents.ts'
 import { MOD, type OffersTool } from './feature.ts'
+import { apiMerges } from './mod-kit/apimerge.ts'
 import { askAnyAccount } from './mod-kit/ghaccounts.ts'
 import { watchesOnly } from './mod-kit/hold.ts'
 import { errorText } from './mod-kit/skew.ts'
@@ -196,16 +197,63 @@ async function judgedStatus($: EngineInterface, call: Call, subject: Subject): P
 
 // ---- A pull request's merge ----
 
-export type MergeCommand = { positionals: string[]; named?: string | null; unreadable: boolean }
+/**
+ * A merge a command runs, as gh reads its words: the pull request it names first among
+ * `positionals`, and the repository it names (undefined for none, so the folder's; null for one
+ * that cannot be read). `api` is there for a merge sent through GitHub's API that names no pull
+ * request by number: a GraphQL document, which names one by an id and says nothing of its
+ * repository, one that cannot be read, or a merge of one branch into another, whose `head` is the
+ * branch it merges in where its words give one. `filled` is there for a gh command that only may
+ * be a merge: the word the shell fills in where `pr` or `merge` would stand.
+ */
+export type MergeCommand = { positionals: string[]; named?: string | null; unreadable: boolean; api?: 'graphql' | 'graphql-unread' | 'branches'; head?: string; filled?: string }
+
+/** Whether the shell fills a word in: it holds a variable or a substitution. */
+export const expands = (word: string): boolean => /[$`]/.test(word)
+
+type Gh = NonNullable<Awaited<ReturnType<EngineInterface['modkit']['gh']>>>
+
+// A `gh api` call read as the merge it sends, by mod-kit's one reading of those. Its repository is
+// the one its address names, else the one the command names. A document the shell fills in whole
+// may be a merge of a job's pull request, so it is read as one that cannot be read.
+const apiMergeOf = (gh: Gh): MergeCommand | undefined => {
+  if (gh.api === undefined) return undefined
+  const merges = apiMerges(gh.api, { filledMayMerge: true })
+  if (!merges.length) return undefined
+  if (gh.unreadable) return { positionals: [], named: null, unreadable: true }
+  const pull = merges.flatMap(m => (m.by === 'rest' && m.pull !== undefined ? [m.pull] : []))[0]
+  const named = gh.api.repo === undefined ? gh.named : gh.api.repo
+  const placed = named === undefined ? {} : { named }
+  if (pull !== undefined) return { positionals: [pull], ...placed, unreadable: false }
+  const document = merges.find(m => m.by === 'graphql')
+  if (document === undefined) {
+    // The last head field is the one gh sends. One the shell fills in, one gh reads from a file
+    // (@) and a body sent whole give no branch in the command's words.
+    const head = gh.api.input ? undefined : gh.api.fields.flatMap(f => (f.startsWith('head=') ? [f.slice('head='.length)] : [])).pop()
+    return { positionals: [], ...placed, unreadable: false, api: 'branches', ...(head === undefined || head === '' || expands(head) || head.startsWith('@') ? {} : { head }) }
+  }
+  return { positionals: [], unreadable: false, api: document.isRead ? 'graphql' : 'graphql-unread' }
+}
 
 /**
  * The guard's one reader of whether a command merges a pull request: one command `pipeline` gave,
- * read as the merge it runs, through the merge helper or as gh itself, or undefined for any other.
- * The folder the merge runs in is that command's own `folder`.
+ * read as the merge it runs, through the merge helper, as gh itself or through GitHub's API, or
+ * undefined for any other. A gh command with a word the shell fills in where `merge` would stand
+ * (`gh pr $ACT 34`), or where `pr` would with `merge` or another such word after it, may be a
+ * merge, and is read as one that says so in `filled`. One with such a word and nothing where
+ * `merge` would stand (`gh $ARGS`) is not. The folder the merge runs in is that command's own
+ * `folder`.
  */
 export async function mergeOf($: EngineInterface, c: Parameters<EngineInterface['modkit']['mergeHelper']>[0]): Promise<MergeCommand | undefined> {
   const gh = (await $.modkit.mergeHelper(c)) ?? (await $.modkit.gh({ words: c.words }))
-  return gh !== undefined && gh.sub === 'pr' && gh.act === 'merge' ? gh : undefined
+  if (gh === undefined) return undefined
+  // Only the words of a merge are handed on: gh's reading has an `api` part of its own shape.
+  const merge: MergeCommand = { positionals: gh.positionals, ...(gh.named === undefined ? {} : { named: gh.named }), unreadable: gh.unreadable }
+  if (gh.sub === 'pr' && gh.act === 'merge') return merge
+  if (gh.sub === 'api') return apiMergeOf(gh)
+  const filled = [gh.act, gh.sub].find(expands)
+  if (filled === undefined || !(gh.sub === 'pr' || expands(gh.sub)) || !(gh.act === 'merge' || expands(gh.act))) return undefined
+  return { ...merge, filled }
 }
 
 /** The repository a checkout's origin is, as owner/name in lower case; null where it has none. */
@@ -312,6 +360,12 @@ async function mergeSeen($: EngineInterface, cwd: string, gh: MergeCommand): Pro
   const root = await $.modkit.workingTree({ path: cwd })
   if (!root || gh.unreadable || gh.named === null) {
     await event($, 'merge-unread', { why: !root ? 'no-checkout' : 'unreadable-command', pr })
+    return
+  }
+  // One sent through GitHub's API with no pull request's number names none to ask about: the
+  // folder's own would be another pull request's answer.
+  if (gh.api !== undefined) {
+    await event($, 'merge-unread', { why: 'no-pull-named', by: gh.api })
     return
   }
   const repo = await originOf($, root)

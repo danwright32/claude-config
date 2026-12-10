@@ -198,29 +198,54 @@ const MAIN = `${'/Users'}/x/Apps/slate`
 const TREE = `${MAIN}/.claude/worktrees/a1`
 const HEAD = `${MAIN}/.git/worktrees/a1/HEAD`
 const ORIGIN = `${MAIN}/.git/refs/remotes/origin/HEAD`
-const keptWorld = (init: { files?: Record<string, string>; branch?: string; names?: 'fails' } = {}) => {
+// A reftable checkout's HEAD file, and the lists of tables its refs are kept in: the worktree's own,
+// which holds its HEAD, and the repository's, which holds every branch and origin/HEAD.
+const STAND_IN = 'ref: refs/heads/.invalid\n'
+const LIST = `${MAIN}/.git/worktrees/a1/reftable/tables.list`
+const SHARED = `${MAIN}/.git/reftable/tables.list`
+const NAMES = 'rev-parse --path-format=absolute --git-path HEAD --git-path refs/remotes/origin/HEAD --git-path reftable/tables.list --git-common-dir'
+/**
+ * `reftable` keeps the refs in tables: HEAD holds the stand-in, no file names origin/HEAD, and the
+ * default branch is `state.origin`. `names` is a git that cannot name the files, or names only the
+ * first two. `rebasing` is the branch a rebase's notes name while git itself names none.
+ */
+const keptWorld = (init: { files?: Record<string, string>; branch?: string; names?: 'fails' | 'two'; reftable?: boolean; rebasing?: string } = {}) => {
   const files: Record<string, string> = {
     [`${TREE}/.git`]: `gitdir: ${MAIN}/.git/worktrees/a1\n`,
     [HEAD]: 'ref: refs/heads/978-design-round-guard\n',
     [ORIGIN]: 'ref: refs/remotes/origin/main\n',
+    ...(init.reftable ? { [HEAD]: STAND_IN, [LIST]: '0x000000000001-0x000000000003-65c1bbfd.ref\n', [SHARED]: '0x000000000001-0x000000000006-36b52ac0.ref\n' } : {}),
     ...init.files,
   }
+  if (init.reftable) delete files[ORIGIN]
   const dirs = new Set([`${MAIN}/.git`])
-  const state = { branch: init.branch ?? '978-design-round-guard', failing: false }
+  const state: { branch: string; failing: boolean; origin: string | null } = { branch: init.branch ?? '978-design-round-guard', failing: false, origin: 'main' }
+  // What happens once git has read the branch and before it answers: a ref written meanwhile.
+  const ctl: { after?: () => void } = {}
   const asked: string[] = []
   const reads: string[] = []
   const run: Run = async argv => {
+    if (argv[0] === 'cat') return init.rebasing !== undefined && argv[1] === `${TREE}/.git/rebase-merge/head-name` ? ok(`refs/heads/${init.rebasing}\n`) : failed(`cat: ${argv[1]}: No such file or directory`)
     const sub = argv.slice(3).join(' ')
     asked.push(sub)
-    if (sub === 'branch --show-current') return ok(`${state.branch}\n`)
+    if (sub === 'branch --show-current') {
+      const said = ok(`${state.branch}\n`)
+      const after = ctl.after
+      ctl.after = undefined
+      after?.()
+      return said
+    }
     if (sub === 'worktree list --porcelain') return ok(`worktree ${MAIN}\nHEAD abc\nbranch refs/heads/main\n`)
     if (sub === 'symbolic-ref --short refs/remotes/origin/HEAD') {
+      if (init.reftable) return state.origin === null ? failed('fatal: ref refs/remotes/origin/HEAD is not a symbolic ref') : ok(`origin/${state.origin}\n`)
       const text = files[ORIGIN]
       return text === undefined ? failed('fatal: ref refs/remotes/origin/HEAD is not a symbolic ref') : ok(`${text.trim().replace('ref: refs/remotes/', '')}\n`)
     }
-    if (sub === 'rev-parse --path-format=absolute --git-path HEAD --git-path refs/remotes/origin/HEAD') {
+    if (sub === NAMES) {
       if (init.names === 'fails') return failed('fatal: unknown option --path-format=absolute')
-      return ok(`${argv[2] === MAIN ? `${MAIN}/.git/HEAD` : HEAD}\n${ORIGIN}\n`)
+      const folder = argv[2] === MAIN ? `${MAIN}/.git` : `${MAIN}/.git/worktrees/a1`
+      if (init.names === 'two') return ok(`${folder}/HEAD\n${ORIGIN}\n`)
+      return ok(`${folder}/HEAD\n${ORIGIN}\n${folder}/reftable/tables.list\n${MAIN}/.git\n`)
     }
     if (sub.startsWith('rev-parse --git-path rebase-merge')) return ok('.git/rebase-merge/head-name\n.git/rebase-apply/head-name\n')
     return failed(`unexpected: ${argv.join(' ')}`)
@@ -245,7 +270,7 @@ const keptWorld = (init: { files?: Record<string, string>; branch?: string; name
   }
   const kept = { disk, cache: branchCache() }
   const at = (root = TREE) => branchAt(`${root}/src/page.tsx`, async () => root, run, kept)
-  return { files, state, asked, reads, kept, at }
+  return { files, state, ctl, asked, reads, kept, at }
 }
 const ANSWER = { root: TREE, main: MAIN, branch: '978-design-round-guard', defaultBranch: 'main', isDefault: false, issues: [978] }
 
@@ -323,8 +348,8 @@ test('an answer the files do not bear out is never kept: a detached head, a reba
   rebase.asked.length = 0
   await rebase.at()
   expect(rebase.asked.length).toBe(4)
-  // A reftable checkout keeps a fixed stand-in in its HEAD file, which never changes with the branch.
-  const reftable = keptWorld({ files: { [HEAD]: 'ref: refs/heads/.invalid\n' } })
+  // A HEAD file holding the stand-in, with no list of tables beside it, bears nothing out.
+  const reftable = keptWorld({ files: { [HEAD]: STAND_IN } })
   await reftable.at()
   reftable.asked.length = 0
   await reftable.at()
@@ -358,4 +383,106 @@ test('no more checkouts are kept than the bound, the oldest dropped first', asyn
   expect(w.kept.cache.size).toBe(KEPT_MAX)
   expect(w.kept.cache.has('/old/0')).toBe(false)
   expect(w.kept.cache.has(TREE)).toBe(true)
+})
+
+// ---- A reftable checkout (#4831) ----
+//
+// Its HEAD file holds a fixed stand-in and no file names its branch, so its answer stands on git's
+// lists of tables, each rewritten by every ref written to it: the checkout's own by a branch switch
+// there, the repository's by a branch or a default branch written anywhere in it. The layout is
+// measured on a real repository in tests/test-mod-reftable-branch.sh.
+
+test('a reftable checkout is kept once its lists read the same before git was asked as after, and is answered with no process from then on', async () => {
+  const w = keptWorld({ reftable: true })
+  expect(await w.at()).toEqual(ANSWER)
+  expect(w.asked.length).toBe(4)
+  // The first ask could not read the lists before git was asked, so the second proves it.
+  expect(await w.at()).toEqual(ANSWER)
+  expect(w.asked.length).toBe(8)
+  w.asked.length = 0
+  w.reads.length = 0
+  expect(await w.at()).toEqual(ANSWER)
+  expect(await w.at()).toEqual(ANSWER)
+  expect(w.asked).toEqual([])
+  expect(w.reads.sort()).toEqual([`${TREE}/.git`, `${TREE}/.git`, HEAD, HEAD, LIST, LIST, SHARED, SHARED].sort())
+})
+
+test('a branch switched in a reftable checkout, its own list rewritten and its HEAD file as it was, is asked of git again and the new answer kept', async () => {
+  const w = keptWorld({ reftable: true })
+  await w.at()
+  await w.at()
+  w.files[LIST] = '0x000000000001-0x000000000004-f2d253c0.ref\n'
+  w.state.branch = 'fix/1205-login'
+  w.asked.length = 0
+  expect(await w.at()).toMatchObject({ branch: 'fix/1205-login', issues: [1205] })
+  expect(w.asked.length).toBe(4)
+  expect(w.files[HEAD]).toBe(STAND_IN)
+  // The lists read before this ask were the ones read after it, so one ask keeps it.
+  w.asked.length = 0
+  expect(await w.at()).toMatchObject({ branch: 'fix/1205-login' })
+  expect(w.asked).toEqual([])
+})
+
+test('a default branch named in a reftable repository, its shared list rewritten, is asked of git again', async () => {
+  const w = keptWorld({ reftable: true })
+  await w.at()
+  await w.at()
+  w.files[SHARED] = '0x000000000001-0x000000000008-dcd49ca6.ref\n'
+  w.state.origin = 'trunk'
+  w.asked.length = 0
+  expect(await w.at()).toMatchObject({ defaultBranch: 'trunk' })
+  expect(w.asked.length).toBe(4)
+})
+
+test('a main reftable checkout stands on its HEAD file and the one list, which is its own and the shared one', async () => {
+  const w = keptWorld({ reftable: true, files: { [`${MAIN}/.git/HEAD`]: STAND_IN }, branch: 'main' })
+  await w.at(MAIN)
+  await w.at(MAIN)
+  w.asked.length = 0
+  w.reads.length = 0
+  expect(await w.at(MAIN)).toMatchObject({ root: MAIN, branch: 'main', isDefault: true })
+  expect(w.asked).toEqual([])
+  expect(w.reads.sort()).toEqual([`${MAIN}/.git/HEAD`, SHARED].sort())
+})
+
+for (const [name, init, breakIt] of [
+  ['its own list cannot be read', {}, (w: ReturnType<typeof keptWorld>) => void delete w.files[LIST]],
+  ['the shared list cannot be read', {}, (w: ReturnType<typeof keptWorld>) => void delete w.files[SHARED]],
+  ['a list is empty', {}, (w: ReturnType<typeof keptWorld>) => void (w.files[LIST] = '\n')],
+  ['git names no list', { names: 'two' }, () => undefined],
+] as const)
+  test(`the stand-in in a reftable HEAD file keeps nothing by itself: when ${name}, git is asked every time`, async () => {
+    const w = keptWorld({ reftable: true, ...init })
+    breakIt(w)
+    for (let i = 0; i < 3; i++) expect(await w.at()).toEqual(ANSWER)
+    expect(w.asked.length).toBe(12)
+    expect(w.kept.cache.size).toBe(0)
+  })
+
+test('a ref written while git was answering leaves a reftable answer unkept, and the next ask reads the branch it moved to', async () => {
+  const w = keptWorld({ reftable: true })
+  await w.at()
+  await w.at()
+  // A commit drops the kept answer, and a switch lands after git read the branch and before the lists were read again.
+  w.files[LIST] = '0x000000000001-0x000000000004-f2d253c0.ref\n'
+  w.ctl.after = () => {
+    w.files[LIST] = '0x000000000001-0x000000000005-3cd228fc.ref\n'
+    w.state.branch = 'fix/1205-login'
+  }
+  expect(await w.at()).toMatchObject({ branch: '978-design-round-guard' })
+  w.asked.length = 0
+  expect(await w.at()).toMatchObject({ branch: 'fix/1205-login', issues: [1205] })
+  expect(w.asked.length).toBe(4)
+  w.asked.length = 0
+  expect(await w.at()).toMatchObject({ branch: 'fix/1205-login' })
+  expect(w.asked).toEqual([])
+})
+
+test('a branch only a rebase names is never kept for a reftable checkout, whose lists a rebase given up need not rewrite', async () => {
+  const w = keptWorld({ reftable: true, branch: '', rebasing: '978-design-round-guard' })
+  for (let i = 0; i < 3; i++) {
+    w.asked.length = 0
+    expect(await w.at()).toEqual(ANSWER)
+    expect(w.asked.length).toBe(5)
+  }
 })

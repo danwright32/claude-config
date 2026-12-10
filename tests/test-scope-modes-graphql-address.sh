@@ -1,20 +1,26 @@
 #!/bin/bash
-# The scope-modes mod reads whether a `gh api` call is GraphQL in ONE place, graphqlCall in its
-# hooks/nobuild.ts (claude-config#4649), and this suite fails on the next copy written by hand.
+# The scope-modes mod reads whether a `gh api` call is GraphQL in ONE place, graphqlCall in mod-kit's
+# hooks/apimerge.ts, which the mod keeps a copy of at hooks/mod-kit/apimerge.ts (claude-config#4649),
+# and this suite fails on the next copy written by hand.
 #
 # A call sent to /graphql, to the whole address, to either with a query string, or to a placeholder
 # gh fills in reaches the same place as one sent to the bare word, and a judge that tests the
 # address its own way reads only the spellings it thought of. The address word stands on one line,
 # the one that declares GITHUB_GRAPHQL, and every judge asks graphqlCall.
 #
-# What is read: every line of the mod's hooks, comments taken out by tools/lib/ts_source.py as the
-# other mod scans do, so a comment or a sentence naming GraphQL is no copy. A line is a copy when it
-# holds the address word:
+# What is read: every line of the mod's hooks, its copies of mod-kit's files among them, comments
+# taken out by tools/lib/ts_source.py as the other mod scans do, so a comment or a sentence naming
+# GraphQL is no copy. A line is a copy when it holds the address word:
 #   - as a text of its own in any quotes: the word, or a path ending in it, with or without a
 #     slash, query mark or hash after;
 #   - anchored in a pattern: ^graphql, graphql$, graphql\b;
 #   - elsewhere in a pattern: right after an escaped slash, a |, a (?: or a closing bracket, or
 #     starting a pattern written between slashes.
+# The same word is the name apiMerges gives a merge sent by a GraphQL document, its `by`. That is no
+# address, so two texts are taken out of a line before it is read, and whatever else the line holds
+# is read as before: `.by === 'graphql'` and `.by !== 'graphql'`, where a judge asks how a merge was
+# sent, in any file; and `by: 'graphql'`, where a merge is given that name, in the home file alone.
+# A merge given the name in any other file is a judge reading a merge by hand, and is a copy.
 # What it does not follow: a copy that takes the word from a constant of another name, builds it at
 # run time, or writes it in a pattern some other way (first in a plain capture group, inside a
 # character class, or handed to RegExp as text holding more than the word).
@@ -42,14 +48,18 @@ if ! command -v python3 >/dev/null 2>&1; then
 fi
 TS_SOURCE="$ROOT/tools/lib/ts_source.py"
 MOD=scope-modes
-HOME_FILE=hooks/nobuild.ts
+HOME_FILE=hooks/mod-kit/apimerge.ts
 HOME_LINE='const GITHUB_GRAPHQL = '
+# How a merge was sent, asked of apiMerges' result and given in its file: the word is no address there.
+BY_ASKED="\\.by [!=]== 'graphql'"
+BY_GIVEN="(^|[^[:alnum:]_.])by: 'graphql'"
 Q="['\"\`]"
 LITERAL="${Q}([^'\"\` ]*/)?graphql[/?#]?${Q}"
 ANCHORED='\^(\\?/)*\??graphql|graphql(\\?/)?\??\$|graphql\\b'
 # In a pattern with no anchor beside it: after \/, |, (?: or ), or first between the slashes of a
 # pattern, which opens after an operator, a bracket or a space and never after a quote or a letter.
 IN_PATTERN='(\\/|\||\(\?:|\))graphql|(^|[=(,:!&|?{;[:space:]])/graphql'
+COPY="$LITERAL|$ANCHORED|$IN_PATTERN"
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -61,7 +71,11 @@ scan(){
   mkdir -p "$work"
   python3 -I "$TS_SOURCE" strip-hooks "$mods" "$work" >"$work.log" 2>&1 || return 2
   [ -f "$work/$MOD/$HOME_FILE" ] || return 2
-  hits="$(cd "$work/$MOD" && grep -rnEi --include='*.ts' --include='*.tsx' --exclude-dir=mod-kit -- "$LITERAL|$ANCHORED|$IN_PATTERN" hooks 2>/dev/null)"
+  # Each line found is read again with the two `by` texts taken out, as <file>:<line>:<text>. The
+  # colon before the text stands where the line's start did, which IN_PATTERN reads the same way.
+  hits="$(cd "$work/$MOD" && grep -rnEi --include='*.ts' --include='*.tsx' -- "$COPY" hooks 2>/dev/null \
+    | sed -E -e "s/$BY_ASKED/.by/g" -e "\\|^$HOME_FILE:[0-9]+:| s/$BY_GIVEN/\\1by/g" \
+    | grep -Ei -- "$COPY")"
   printf '%s\n' "$hits" | grep -vE "^$HOME_FILE:[0-9]+:$HOME_LINE" | grep -v '^$'
   printf 'home=%s\n' "$(printf '%s\n' "$hits" | grep -cE "^$HOME_FILE:[0-9]+:$HOME_LINE")"
   return 0
@@ -74,7 +88,7 @@ if [ "$rc" -ne 0 ]; then
   check "the mod's hooks were read" "the reader exited $rc: $(cat "$TMP/real.log" 2>/dev/null)"
 else
   [ -z "$copies" ] && check "no line of the mod's hooks tests an address against the word but graphqlCall's own" ok \
-    || check "no line of the mod's hooks tests an address against the word but graphqlCall's own" "ask graphqlCall from hooks/nobuild.ts instead, at: $copies"
+    || check "no line of the mod's hooks tests an address against the word but graphqlCall's own" "ask graphqlCall from $HOME_FILE instead, at: $copies"
   [ "$(printf '%s\n' "$out" | grep '^home=')" = "home=1" ] && check "the address word stands on one line, the one that declares GITHUB_GRAPHQL" ok \
     || check "the address word stands on one line, the one that declares GITHUB_GRAPHQL" "$(printf '%s\n' "$out" | grep '^home=') in $HOME_FILE, so this scan no longer knows the line it leaves alone"
   # Each judge asks the one reader: a reader no judge calls guards nothing.
@@ -85,13 +99,14 @@ else
 fi
 
 # ---- seen to fail ------------------------------------------------------------------------------
-# fixture <name> <planted line>: the real mod's home file and one more hooks file holding the line.
+# fixture <name> <planted line> [file]: the real mod's home file and one more hooks file holding the
+# line, hooks/planted.ts unless another is named.
 fixture(){
-  local at="$TMP/$1/mods/$MOD"
-  mkdir -p "$at/hooks" "$at/.claude-plugin"
+  local at="$TMP/$1/mods/$MOD" into="${3:-hooks/planted.ts}"
+  mkdir -p "$at/$(dirname "$HOME_FILE")" "$at/$(dirname "$into")" "$at/.claude-plugin"
   cp "$ROOT/payload/mods/$MOD/.claude-plugin/plugin.json" "$at/.claude-plugin/plugin.json"
   cp "$ROOT/payload/mods/$MOD/$HOME_FILE" "$at/$HOME_FILE"
-  printf '%s\n' 'export const judge = (endpoint: string, ep: string): boolean => {' "  $2" '  return false' '}' > "$at/hooks/planted.ts"
+  printf '%s\n' 'export const judge = (endpoint: string, ep: string): boolean => {' "  $2" '  return false' '}' > "$at/$into"
 }
 n=0
 while IFS= read -r planted; do
@@ -119,10 +134,29 @@ if (/graphql/i.test(ep)) return true
 if (/\/graphql(?:[?#]|$)/.test(endpoint)) return true
 if (/^(?:user|graphql)/.test(ep)) return true
 if (/(?:graphql|user)\/x/.test(ep)) return true
+if (m.by === 'graphql' && endpoint === 'graphql') return true
+out.push({ by: 'graphql', address: 'sure', isRead: true })
 PLANTED
-[ "$n" -eq 15 ] && check "every planted copy was tried" ok || check "every planted copy was tried" "$n of 15"
+[ "$n" -eq 17 ] && check "every planted copy was tried" ok || check "every planted copy was tried" "$n of 17"
 
-# What is no copy: a comment, a sentence that names GraphQL, a name holding the word.
+# A copy is named wherever in the mod's hooks it stands: beside the mod's copies of mod-kit's files,
+# and in the home file itself on any line but the one that declares the address.
+fixture kit "if (endpoint === 'graphql') return true" hooks/mod-kit/planted.ts
+out="$(scan "$TMP/kit/mods" "$TMP/kit/work")"; rc=$?
+case "$rc:$out" in
+  0:hooks/mod-kit/planted.ts:2:*home=1) check "a copy beside the mod's copies of mod-kit's files is named" ok ;;
+  *) check "a copy beside the mod's copies of mod-kit's files is named" "exit=$rc out=$out" ;;
+esac
+fixture inhome "if (ep === 'user') return true"
+printf '%s\n' "export const second = (endpoint: string): boolean => endpoint === 'graphql'" >> "$TMP/inhome/mods/$MOD/$HOME_FILE"
+out="$(scan "$TMP/inhome/mods" "$TMP/inhome/work")"; rc=$?
+case "$rc:$out" in
+  0:$HOME_FILE:*"endpoint === 'graphql'"*home=1) check "a second line of the home file that holds the word is a copy" ok ;;
+  *) check "a second line of the home file that holds the word is a copy" "exit=$rc out=$out" ;;
+esac
+
+# What is no copy: a comment, a sentence that names GraphQL, a name holding the word, a judge asking
+# how a merge was sent.
 n=0
 while IFS= read -r planted; do
   [ -n "$planted" ] || continue
@@ -139,15 +173,17 @@ if (endpoint.startsWith('query=@q.graphql')) return true
 const said = graphqlWords(graphql, endpoint)
 if (graphql !== 'sure' || graphqlCall(api) || !graphql) return true
 if (/(?:^|\/)(?:issues|milestones|labels)(?:\/|$|\?)/.test(endpoint)) return true
+for (const m of merges) if (m.by === 'graphql') out.push(m)
+if (m.by !== 'graphql') return true
 PLAIN
-[ "$n" -eq 8 ] && check "every plain line was tried" ok || check "every plain line was tried" "$n of 8"
+[ "$n" -eq 10 ] && check "every plain line was tried" ok || check "every plain line was tried" "$n of 10"
 
 # A mod whose home line is gone: the scan says so, never that there is no copy.
 fixture nohome "if (ep === 'user') return true"
 sed 's/^const GITHUB_GRAPHQL = /const ADDRESS = /' "$ROOT/payload/mods/$MOD/$HOME_FILE" > "$TMP/nohome/mods/$MOD/$HOME_FILE"
 out="$(scan "$TMP/nohome/mods" "$TMP/nohome/work")"; rc=$?
 case "$rc:$out" in
-  0:hooks/nobuild.ts:*home=0) check "a home line under another name is a copy, and the home is counted gone" ok ;;
+  0:$HOME_FILE:*home=0) check "a home line under another name is a copy, and the home is counted gone" ok ;;
   *) check "a home line under another name is a copy, and the home is counted gone" "exit=$rc out=$out" ;;
 esac
 # A mods folder with no such mod is not read, and says so by its exit.

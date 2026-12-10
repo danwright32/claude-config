@@ -3606,8 +3606,8 @@ request (`repos/<o>/<r>/merges`, `mergeBranch`) is refused overnight but not jud
 which have no pull request to read, and the table says so.
 
 The overnight judge reads whether a `gh api` call is GraphQL from the address gh requests too
-(claude-config#4649), in one function its three judges ask (`graphqlCall` in
-`payload/mods/scope-modes/hooks/nobuild.ts`, asked by the night's merge and deploy rule, the
+(claude-config#4649), in one function its three judges ask (`graphqlCall` in mod-kit's
+`hooks/apimerge.ts`, which the mod keeps a copy of, asked by the night's merge and deploy rule, the
 night's gh rule and no build), where each had tested for the bare word `graphql` alone. A call sent
 to exactly GitHub's GraphQL address (`/graphql`, the whole address, either with a query string) is
 read as the bare word is. One sent where a looser reading of the address could lead there, or to a
@@ -14065,6 +14065,16 @@ spelling: each pattern written in place, and each text handed to `RegExp` or a s
 Code's sentence and against others that share its words, and one that finds the first and none of
 the others fails. A mod that only says the words, or reads another service's, passes; text built
 at run time is not followed.
+A merge sent through GitHub's API is read only through `apiMerges` in `hooks/apimerge.ts`, kept by
+each mod that judges merges at `hooks/mod-kit/apimerge.ts` (#4788: scope modes read such a merge
+with two address patterns and a list of mutations of its own, and the bigger is better guard read
+none). It gives the merges a `gh api` call sends, as mod-kit's gh reader gives the call: by REST
+with the pull request the address names, as the address spells it, or by a GraphQL document, read
+or not; `namesApiMerge` says whether words could send one, for a command whose program the shell
+fills in. The scan fails a mod line holding a pull request's merge address in a pattern
+(`pulls\/...\/merge`) or the merging mutation's name. `tests/api-merge-fixtures.ts` holds the
+reader to the calls it lists, as mod-kit's gh reader gives them, and a mod's tests answer a
+`gh api` call from a copy of that table.
 Text Dan approves in a picker is judged by one check, `askFault` in `hooks/shown.ts`, kept by each
 mod that reads a picker's answer at `hooks/mod-kit/shown.ts` (#3321, built for the lesson picker in
 #3295 and moved here unchanged). Claude Code's dialog cuts a question at 2,000 characters and draws
@@ -17515,7 +17525,40 @@ repository a bigger pick or an unread record is kept for: a pull request the com
 read and judged there, with a line saying which repository it was read in, and a command naming
 none is checked as the unreadable command is. The step is a folder written out in plain words,
 or the repository and the pull request named in the command. Each such hold names what could not
-be read and that one step (`docs/mods-design.md`, "A merge the guard cannot place"). A merge
+be read and that one step (`docs/mods-design.md`, "A merge the guard cannot place"). Since #4788
+four more routes are judged that ran unjudged before (Dan, by picker on 2026-12-10: "Bigger
+(Recommended)", the first of two phases). A merge sent from a folder in no checkout is looked
+for as one from a folder the mod could not follow is, with the step of a folder in the
+repository's checkout or the repository named. A merge whose `--repo` names another repository
+than its folder's is judged in the repository it names, in a checkout of it the mod keeps a job,
+a pass or a record for, as the same merge sent from there is; where the mod keeps nothing for
+that repository the merge runs, unless the session holds a bigger pick nothing names, when an
+open pull request there is held for the pick, or the mod keeps a record it cannot read that
+names no branch, when the merge is held until it is sent from a checkout of that repository
+(before #4788 that merge ran). gh reads that pull request by the repository's name from the
+session's own folder, or the home folder once that is gone, since the folder the merge was sent
+from may not be on disk. A merge sent through GitHub's API
+(`gh api -X PUT repos/<owner>/<name>/pulls/<number>/merge`) is judged as `gh pr merge <number>`
+is, by mod-kit's one reading of such calls (`hooks/apimerge.ts`, which scope modes' overnight
+judge reads through too); one sent as a GraphQL document, which names no pull request by number,
+is held where an open pull request may be a job's, whatever repository `GH_REPO` names, with
+the step of sending it as
+`gh pr merge <number>`, whether or not the command says merge (a document that adds a pull
+request to the merge queue names only `enqueuePullRequest`); a merge of one branch into another
+(`repos/<owner>/<name>/merges`) is held only where the branch it merges in is the head of a pull
+request whose own merge would be held, as that merge is and naming that pull request, so merging
+`main` into `dev` runs; and one
+behind a program the shell fills in (`$G api ...pulls/34/merge`) is held as a command that
+cannot be read and names a merge, in its folder's repository and in the one its address names.
+The repository a merge is of is also read from `-R` or `--repo` between `pr` and `merge`, and
+from `GH_REPO` set on the command or earlier in the line, and every checkout of that repository
+the mod keeps something for is judged in. A gh
+command whose word for what it does is filled in by the shell (`gh pr $ACT 34`) is judged as the
+merge of the pull request it names, so it is held only where that merge would be, and the hold
+then says the mod cannot tell whether it is a merge and that the word written out gets a command
+that merges nothing through. A command whose sub command and action are one variable
+(`gh $ARGS`), and a script or an alias whose line never says merge, are still not held: the
+second phase looks for those after the fact (#4767). A merge
 that names its pull request, where gh fails to read it (an HTTP error, a time out), is held too,
 his third exception (Dan, by picker on 2026-12-09: "Hold and say resend (Recommended)"): the
 hold quotes what gh said, and the step is to send the

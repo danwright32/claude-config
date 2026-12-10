@@ -1,4 +1,5 @@
-import type { ModKitCommand, ModKitGh, ModKitGhApi, ModKitWrites } from '../.claude-plugin/types/mod-kit/index.d.ts'
+import type { ModKitCommand, ModKitGh, ModKitWrites } from '../.claude-plugin/types/mod-kit/index.d.ts'
+import { graphqlCall, graphqlWords, operations } from './mod-kit/apimerge.ts'
 import { clientRefusal, sqlRefusal } from './sql.ts'
 
 // No build (#616): what Claude may and may not do while it is on, as the spec agreed with Dan.
@@ -70,117 +71,6 @@ const gitRefusal = (g: { sub?: string; args: string[] }): boolean => {
   if (sub === 'worktree') return args[0] !== 'list'
   return false
 }
-
-// Every operation and fragment a GraphQL document defines, each with its top level fields (in a
-// mutation, the changes it makes) and whether it spreads a fragment there, whose fields this guard
-// cannot see. Every one is judged, never only the first (lessons review of #714): a query first
-// and a mutation after it is run by naming the mutation in operationName. Strings and comments are
-// skipped, so a brace inside an argument's text is not read as structure.
-type Operation = { kind: string; fields: string[]; spreads: boolean }
-export const operations = (doc: string): Operation[] => {
-  const out: Operation[] = []
-  let depth = 0
-  let parens = 0
-  let pending: string | undefined
-  let op: Operation | undefined
-  const ident = (i: number) => (/^[A-Za-z_][A-Za-z0-9_]*/.exec(doc.slice(i)) as RegExpExecArray)[0]
-  for (let i = 0; i < doc.length; i++) {
-    const c = doc[i] as string
-    if (c === '"') {
-      for (i++; i < doc.length && doc[i] !== '"'; i++) if (doc[i] === '\\') i++
-    } else if (c === '#') {
-      while (i < doc.length && doc[i] !== '\n') i++
-    } else if (c === '{') {
-      // A document's shorthand `{ ... }` is a query.
-      if (depth === 0) out.push((op = { kind: pending ?? 'query', fields: [], spreads: false }))
-      pending = undefined
-      depth++
-    } else if (c === '}') depth--
-    else if (c === '(') parens++
-    else if (c === ')') parens--
-    else if (c === '.' && doc.startsWith('...', i)) {
-      if (depth === 1 && op) op.spreads = true
-      i += 2
-      // The fragment's name, or `on Type`, belongs to the spread, never a field.
-      const after = /^\s*(?:on\s+)?[A-Za-z_][A-Za-z0-9_]*/.exec(doc.slice(i + 1))
-      if (after) i += after[0].length
-    } else if (c === '@' && /[A-Za-z_]/.test(doc[i + 1] ?? '')) {
-      i += ident(i + 1).length
-    } else if (/[A-Za-z_]/.test(c)) {
-      const word = ident(i)
-      i += word.length - 1
-      if (depth === 0 && parens === 0 && ['query', 'mutation', 'subscription', 'fragment'].includes(word)) pending = word
-      // An alias (`a: createIssue`) names the field after it.
-      else if (depth === 1 && parens === 0 && op && !/^\s*:/.test(doc.slice(i + 1))) op.fields.push(word)
-    }
-  }
-  return out
-}
-
-// ---- where gh sends a gh api call --------------------------------------------------------------
-// gh sends a call wherever its address leads, so whether a call is GraphQL is read from the address
-// gh requests, never from one spelling of it (#4649). gh puts an address with no :// after
-// https://api.github.com/, less one leading slash, requests one holding :// as written with its
-// scheme in lower case, sends a backslash as its escape, and fills {owner}, {repo}, {branch} and
-// their :name forms in from the checkout first. tests/graphql-address-cases.ts lists the spellings
-// this reading is held to.
-const GITHUB_GRAPHQL = { scheme: 'https', authority: 'api.github.com', word: 'graphql' }
-const FILLED = /:(?:owner|repo|branch)\b|\{(?:owner|repo|branch)\}/g
-// Stand ins for a placeholder in a path: the branch's, which may hold slashes, and a name's.
-const BRANCH_MARK = '\u0000'
-const NAME_MARK = '\u0001'
-const filled = (seg: string): boolean => seg.includes(BRANCH_MARK) || seg.includes(NAME_MARK)
-// Percent escapes undone as the bytes of UTF-8 they spell; one that spells no byte stays as written.
-const unescaped = (text: string): string =>
-  text.replace(/(?:%[0-9A-Fa-f]{2})+/g, run => new TextDecoder().decode(Uint8Array.from(run.slice(1).split('%'), hex => parseInt(hex, 16))))
-// A path's segments as a server reading it loosely might take them: escapes undone, capitals
-// lowered, a backslash taken as a slash, spaces at an edge dropped, and empty and dot segments
-// resolved. A placeholder gh fills in is a mark, but for {owner} and {repo} standing whole where
-// repos/{owner}/{repo} has them, which name a repository and nothing else. Undefined for a path
-// whose escapes are nested deeper than this undoes.
-const looseSegments = (path: string): string[] | undefined => {
-  let text = path.replace(FILLED, m => (m.includes('branch') ? BRANCH_MARK : NAME_MARK))
-  for (let i = 0; i < 8; i++) text = unescaped(text)
-  if (unescaped(text) !== text) return undefined
-  const segs: string[] = []
-  for (const raw of text.toLowerCase().replace(/\\/g, '/').split('/')) {
-    const seg = raw.trim()
-    if (seg === '..') segs.pop()
-    else if (seg !== '' && seg !== '.') segs.push(seg)
-  }
-  return segs.map((seg, i) => (seg === NAME_MARK && segs.slice(Math.max(i - 2, 0), i).includes('repos') ? '{}' : seg))
-}
-// Whether a `gh api` call is GraphQL. 'sure': gh requests exactly GitHub's GraphQL address, or the
-// address is the bare word, which gh sends as GraphQL to whichever host it is aimed at; the call is
-// GraphQL and nothing else. 'maybe': a server reading the path loosely could take its last segment
-// for the word (capitals, an escape, a dot segment, a second slash, punctuation after it, another
-// host or port), or a placeholder ends it, and the call carries a document. What GitHub makes of
-// those is not measured, so a caller reads the document AND still judges the call as the REST call
-// it is spelled as. --hostname is not weighed: an address with no :// is read as GitHub's, which
-// reads more calls as GraphQL, never fewer.
-export type GraphqlCall = 'sure' | 'maybe'
-export const graphqlCall = (api: Pick<ModKitGhApi, 'endpoint' | 'fields' | 'input'>): GraphqlCall | undefined => {
-  const endpoint = api.endpoint ?? ''
-  if (endpoint === GITHUB_GRAPHQL.word) return 'sure'
-  const typed = endpoint.replace(/\\/g, '%5C')
-  const whole = typed.indexOf('://')
-  const scheme = whole === -1 ? GITHUB_GRAPHQL.scheme : typed.slice(0, whole).toLowerCase()
-  const after = whole === -1 ? `${GITHUB_GRAPHQL.authority}/${typed.replace(/^\//, '')}` : typed.slice(whole + 3)
-  const cut = after.search(/[/?#]/)
-  const authority = cut === -1 ? after : after.slice(0, cut)
-  const path = cut === -1 ? '' : (after.slice(cut).split(/[?#]/)[0] as string)
-  if (scheme === GITHUB_GRAPHQL.scheme && authority.toLowerCase() === GITHUB_GRAPHQL.authority && path === `/${GITHUB_GRAPHQL.word}`) return 'sure'
-  const segs = looseSegments(path)
-  const last = segs?.[segs.length - 1]
-  // A path not read to its end may be the address; one read to its end may be when its last
-  // segment is the word with anything but a letter or a digit after it, or holds a placeholder.
-  const may = segs === undefined || (last !== undefined && (filled(last) || (last.startsWith(GITHUB_GRAPHQL.word) && !/^[\p{L}\p{N}]/u.test(last.slice(GITHUB_GRAPHQL.word.length)))))
-  return may && (api.input || api.fields.some(f => f.startsWith('query='))) ? 'maybe' : undefined
-}
-// A refusal read from a call's document, in the words for that call: one that only may be GraphQL
-// names its address, since what the document would run depends on where that address leads.
-export const graphqlWords = (call: GraphqlCall, endpoint: string | undefined) => (what: string): string =>
-  call === 'maybe' ? `${what}, sent to ${endpoint}, which may be GitHub's GraphQL address` : what
 
 // Issue, milestone and label work is all allowed, through GraphQL too; a pull request is not.
 const ISSUE_WORK = (field: string) => /issue|label|milestone/i.test(field) && !/pullrequest/i.test(field)
