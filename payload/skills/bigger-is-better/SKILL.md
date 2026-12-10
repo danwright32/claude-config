@@ -600,6 +600,15 @@ record beside that promise before it merges, and the guard holds the merge until
    where the pull request deletes a file, the pass of its branch, or the jobs claimed under an
    offer. The refusal names the record and what clears it: recording the result again, claiming
    the work again under an offer Dan picked, or pulling the config and starting a new session.
+   A merge the guard cannot place it looks for another way, and holds only where it still cannot
+   tell which pull request it is: a merge naming no pull request on a branch with no one open
+   pull request, a command it cannot read (its program or its pull request named by a variable,
+   a script fed to a shell), or a merge from a folder it could not follow. That refusal names
+   what it could not read and the one step past it: name the pull request by its number, write
+   out in plain words what the command runs, or run it from a folder written out. Take that
+   step. The same command sent again unchanged is held again. A merge naming a pull request
+   that GitHub did not give the guard (an error, a time out) is held too: send the same merge
+   again, and where the same reason comes back, tell Dan what GitHub said.
 5. A result recorded as `after-ship` is listed to Dan at each session start in that repository once
    its day has passed, and so is a bigger pick whose pull request merged with no result. Measure it
    then and record it with the same tool. A shortfall found after shipping is his to answer too,

@@ -132,3 +132,4 @@ which is NOT loaded into the session.
 - L813. A rate monitor judging a sub-day window against whole days must match clock hours, and page only on a shift improbable at its count.
 - L850. A record that an alert was sent must be renewed while its condition stands, or the alert repeats when the record's fixed expiry lapses.
 - L853. A job killed by its own time limit reports as cancelled, so an alert gated on not cancelled silences timeouts; tell the two apart another way.
+- L910. An all clear for a fault that hits only some cases needs a success of a case like the one that failed; any other success is no evidence.

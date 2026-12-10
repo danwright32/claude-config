@@ -144,7 +144,7 @@ has "ask: a conflict with its base" "OLD PR #24 [7 days, conflicting] ask: it co
 has "ask: a failed check, named" "OLD PR #25 [7 days, checks red] ask: 1 check did not pass (build)" "$(row 25)"
 has "ask: a status still pending" "] ask: 1 check has not finished (ci/deploy)" "$(row 26)"
 has "ask: a draft is put to Dan" "] ask: it is a draft" "$(row 27)"
-has "ask: a description holding it for sign off" "] ask: its description says it waits on Dan's sign off" "$(row 28)"
+has "ask: a description holding it for sign off" "] ask: its description mentions Dan's sign off and has no line recording it as given" "$(row 28)"
 has "closing: its issue closed and another pull request merged for it" "] ask about closing: issue #2901 is closed and another pull request merged for it" "$(row 29)"
 lacks "closing: the other pull request goes unnumbered, so a question quoting the row names one pull request" "#44" "$(row 29)"
 has "closing: its issue closed as not planned, named by a branch that is its number alone" "] ask about closing: issue #3001 was closed as not planned" "$(row 30)"
@@ -203,6 +203,130 @@ reset
 prs prs.json '{"number":71}'
 OLD_PRS_NODE="$SCRATCH/no-node" run list --now "$NOW"
 has "closing: a branch whose issues could not be read is said and waits on Dan, never read as naming none" "] ask: which issues its branch names could not be read" "$(row 71)"
+
+# ==== 2c. which descriptions hold it for Dan's sign off ====
+# Every mention of a sign off, signed off included, holds it, however the sentence around it reads.
+# The one mention that does not is on a record line, a line that is exactly "Dan's sign off: given
+# on <date>", and that line clears only its own mention. One that mentions no sign off is not held
+# (#4718). Each body is worded as descriptions in this repository word it.
+reset
+prs prs.json \
+  $'{"number":52,"body":"Reversing this is a one line change if you prefer the old behavior."}' \
+  $'{"number":53,"body":"Dan signed off this merge on 2026-12-07, after both MacBooks\' counts: it reverses the #3772 scope decision."}' \
+  $'{"number":54,"body":"## Dan\'s sign-off\\n\\nThis reverses two decisions recorded in DESIGN.md. Dan approved both on 2026-12-09."}' \
+  $'{"number":50,"body":"The merge waits for CI. Dan\'s sign off was given in the picker."}' \
+  $'{"number":55,"body":"This changes what a safety control decides, so it waits for Dan\'s sign off before merging."}' \
+  $'{"number":56,"body":"It changes what guards decide, so it waits for the count on both Macs and for Dan\'s sign off."}' \
+  $'{"number":57,"body":"## For Dan to sign off\\n\\nThese change what a safety control decides."}' \
+  $'{"number":58,"body":"**Waiting for Dan\\u2019s sign-off before merge:** this changes what two guards decide."}' \
+  $'{"number":59,"body":"That is outside what he approved, so it needs his sign off before it merges."}' \
+  $'{"number":60,"body":"Awaiting Dan\'s sign off before merge."}' \
+  $'{"number":61,"body":"This awaits Dan\'s sign off."}' \
+  $'{"number":62,"body":"Do not merge without Dan\'s sign off."}' \
+  $'{"number":63,"body":"Do not merge until Dan signs off."}' \
+  $'{"number":64,"body":"Requires Dan\'s sign off."}' \
+  $'{"number":65,"body":"Pending Dan\'s sign off."}' \
+  $'{"number":66,"body":"Merge is blocked on Dan\'s sign off."}' \
+  $'{"number":67,"body":"Dan\'s sign off is needed before merge."}' \
+  $'{"number":68,"body":"Dan\'s sign off is required."}' \
+  $'{"number":69,"body":"Needs sign off from Dan."}' \
+  $'{"number":70,"body":"It waits for the count. See README.md. Then Dan\'s sign off."}' \
+  $'{"number":71,"body":"Dan approved the plan on 2026-12-03. This changes a safety control, so it waits for Dan\'s sign off before merging."}' \
+  $'{"number":72,"body":"## Sign off\\n\\nDan chose Redraw it in a picker."}' \
+  $'{"number":73,"body":"## The sign off\\n\\nNothing joins the list without Dan\'s sign off. He signed off this one name on 2026-12-06 in a picker."}' \
+  $'{"number":82,"body":"He signed off this one name on 2026-12-06 in a picker. Nothing joins the list without Dan\'s sign off."}' \
+  $'{"number":74,"body":"Dan\'s request and his approval of the plan on 2026-12-03 are the sign off."}' \
+  $'{"number":75,"body":"## The sign off\\n\\nHe approved it on 2026-12-06."}' \
+  $'{"number":76,"body":"Dan chose option A. This still needs sign off before merge."}' \
+  $'{"number":77,"body":"Dan chose option A. Awaiting sign-off on the gate change."}' \
+  $'{"number":78,"body":"Dan chose option A. Pending sign off."}' \
+  $'{"number":79,"body":"Dan approved the design in #12. This changes a gate, so sign off is needed before merge."}' \
+  $'{"number":80,"body":"Dan chose option A. Dan approved the design in #12. This changes a gate, so sign off is needed before merge."}' \
+  $'{"number":81,"body":"Dan approved the design in #12. The gate change goes to Dan for sign off."}' \
+  $'{"number":83,"body":"Dan approved the plan, and Dan\'s sign off is still to come."}' \
+  $'{"number":84,"body":"Dan has not signed off yet."}' \
+  $'{"number":85,"body":"Dan hasn\'t signed off."}' \
+  $'{"number":86,"body":"Dan signed off on 2026-12-01."}' \
+  $'{"number":87,"body":"## Sign off\\n\\nDan\'s sign off: approved."}' \
+  $'{"number":88,"body":"## Dan\'s sign-off\\n\\nDan signed off on 2026-12-09 in a picker."}' \
+  $'{"number":89,"body":"Dan signed off on the plan but not on this merge."}' \
+  $'{"number":90,"body":"Dan signed off on the plan, and a second sign off on the code is outstanding."}' \
+  $'{"number":91,"body":"Here is the sign off request for Dan."}' \
+  $'{"number":92,"body":"This changes a guard.\\n\\nDan\'s sign off: given on 2026-12-09"}' \
+  $'{"number":93,"body":"Dan\'s sign off: given on 2026-12-09\\n\\nA second sign off on the code is outstanding."}' \
+  $'{"number":94,"body":"Dan\'s sign off: given on 2026-12-09 for the plan only"}' \
+  $'{"number":95,"body":"Dan\'s sign off: not given"}' \
+  $'{"number":96,"body":"- **Dan\\u2019s sign-off:** given 2026-12-09.\\r\\n* Dan\'s signoff: given on 2026-12-09\\r\\n**Dan\'s sign off**: given on 2026-12-09"}' \
+  $'{"number":97,"body":"It changes a guard. Dan\'s sign off: given on 2026-12-09"}' \
+  $'{"number":98,"body":"Dan\'s sign off: given on 2026-13-40"}' \
+  $'{"number":99,"body":"## Dan\'s sign off\\n\\nDan\'s sign off: given on 2026-12-09"}' \
+  $'{"number":100,"body":"Dan\'s sign off: given on 2026-12-09\\nIt waits for Dan\'s sign\\noff on the code."}'
+run list --now "$NOW"
+same "sign off: exits 0" 0 "$code"
+has "sign off: a description that only mentions a reversal is not held" "OLD PR #52 [7 days, waiting] merge: " "$(row 52)"
+has "sign off: a sentence saying Dan signed off this merge is no record line, so it is asked" "] ask: its description mentions Dan's sign off and has no line recording it as given" "$(row 53)"
+has "sign off: a heading over an approval alone is asked, since approved clears nothing" "] ask: its description mentions Dan's sign off and has no line recording it as given" "$(row 54)"
+has "sign off: a sentence saying the sign off was given is no record line, so it is asked" "] ask: its description mentions Dan's sign off and has no line recording it as given" "$(row 50)"
+has "sign off: waits for Dan's sign off holds it" "] ask: its description mentions Dan's sign off and has no line recording it as given" "$(row 55)"
+has "sign off: waits for a count and for Dan's sign off holds it" "] ask: its description mentions Dan's sign off and has no line recording it as given" "$(row 56)"
+has "sign off: a For Dan to sign off heading holds it" "] ask: its description mentions Dan's sign off and has no line recording it as given" "$(row 57)"
+has "sign off: a curly apostrophe holds it as a straight one does" "] ask: its description mentions Dan's sign off and has no line recording it as given" "$(row 58)"
+has "sign off: needs his sign off holds it" "] ask: its description mentions Dan's sign off and has no line recording it as given" "$(row 59)"
+held="] ask: its description mentions Dan's sign off and has no line recording it as given"
+has "sign off: awaiting Dan's sign off holds it" "$held" "$(row 60)"
+has "sign off: awaits Dan's sign off holds it" "$held" "$(row 61)"
+has "sign off: do not merge without Dan's sign off holds it" "$held" "$(row 62)"
+has "sign off: until Dan signs off holds it" "$held" "$(row 63)"
+has "sign off: requires Dan's sign off holds it" "$held" "$(row 64)"
+has "sign off: pending Dan's sign off holds it" "$held" "$(row 65)"
+has "sign off: blocked on Dan's sign off holds it" "$held" "$(row 66)"
+has "sign off: Dan's sign off is needed holds it" "$held" "$(row 67)"
+has "sign off: Dan's sign off is required holds it" "$held" "$(row 68)"
+has "sign off: needs sign off from Dan holds it" "$held" "$(row 69)"
+has "sign off: a wait in one sentence and the sign off in a later one holds it" "$held" "$(row 70)"
+has "sign off: a wait for it holds it though an earlier approval is named" "$held" "$(row 71)"
+has "sign off: a heading over Dan chose is asked, since a choice clears nothing" "$held" "$(row 72)"
+has "sign off: a sign off named in a sentence that says none was given is asked, heading or not" "$held" "$(row 73)"
+has "sign off: a sign off he gave in another sentence clears no mention, so it is asked" "$held" "$(row 82)"
+has "sign off: are the sign off is asked, since it does not say the sign off happened" "$held" "$(row 74)"
+has "sign off: a heading over he approved is asked" "$held" "$(row 75)"
+has "sign off: an approval and a sign off still to come holds it" "$held" "$(row 83)"
+has "sign off: has not signed off yet holds it" "$held" "$(row 84)"
+has "sign off: hasn't signed off holds it" "$held" "$(row 85)"
+has "sign off: Dan signed off with a date, in prose, is asked" "$held" "$(row 86)"
+has "sign off: a sign off heading over sign off: approved is asked, since approved is no record" "$held" "$(row 87)"
+has "sign off: a sign off heading over Dan signed off is asked" "$held" "$(row 88)"
+has "sign off: signed off on something else but not this merge holds it" "$held" "$(row 89)"
+has "sign off: still needs sign off, beside an earlier choice, holds it" "$held" "$(row 76)"
+has "sign off: awaiting sign-off, beside an earlier choice, holds it" "$held" "$(row 77)"
+has "sign off: pending sign off, beside an earlier choice, holds it" "$held" "$(row 78)"
+has "sign off: sign off is needed, after an approval of something else, holds it" "$held" "$(row 79)"
+has "sign off: and the same after a choice and an approval" "$held" "$(row 80)"
+has "sign off: an approval in another sentence does not clear a sign off mention" "$held" "$(row 81)"
+has "sign off: signed off on the plan with a second sign off outstanding holds it" "$held" "$(row 90)"
+has "sign off: a sign off request for Dan holds it" "$held" "$(row 91)"
+has "sign off: a record line is not held" "OLD PR #92 [7 days, waiting] merge: " "$(row 92)"
+# The orchestrate skill tells a session the record line to write once Dan signs off: its example
+# must be one this check clears, or every pull request it was written on is still asked about.
+example="$(grep -o -m1 "\`Dan's sign off: given on [0-9-]*\`" "$DIR/../orchestrate/SKILL.md" | tr -d '\`')"
+cleared="$(python3 -I -B - "$HELPER" "$example" <<'PYCHECK' 2>&1
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("opr", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+print("cleared" if sys.argv[2] and not mod.waits_on_sign_off(sys.argv[2]) else "held")
+PYCHECK
+)"
+same "sign off: the record line the orchestrate skill tells sessions to write is one this check clears [$example]" "cleared" "$cleared"
+has "sign off: a record line clears only itself, so a second sign off outstanding holds it" "$held" "$(row 93)"
+has "sign off: a record line with words after the date holds it" "$held" "$(row 94)"
+has "sign off: sign off not given holds it" "$held" "$(row 95)"
+has "sign off: record lines with a list marker, bold, a curly apostrophe, no on and a period are not held" "OLD PR #96 [7 days, waiting] merge: " "$(row 96)"
+has "sign off: a record that is not a line of its own holds it" "$held" "$(row 97)"
+has "sign off: a record whose date is no date holds it" "$held" "$(row 98)"
+has "sign off: a sign off heading over a record line holds it, since the heading is a mention" "$held" "$(row 99)"
+has "sign off: a sign off broken across two lines holds it" "$held" "$(row 100)"
+has "sign off: the count line" "3 to merge, 47 to ask Dan about, 0 to ask him about closing" "$out"
 
 # ==== 3. the state words ====
 reset
