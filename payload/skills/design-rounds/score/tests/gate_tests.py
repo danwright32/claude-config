@@ -906,6 +906,11 @@ check("a list too long for one GitHub comment is left out of the posted score, w
       and (sg.read_score_comment(body) or {"reads": 1}).get("reads") is None, out + str(len(body)))
 check("and the comment and the screen both say it was left out, so this score is not carried",
       "left out" in body and "2000 files" in body and "left out" in out, out)
+# A file name that is not valid UTF-8 reaches the list as a lone surrogate. The comment carries the list
+# as escaped JSON, so the surrogate never reaches the size count, and the post goes through.
+rc, out, body = post_score(variant(reads=["src/styles/caf\udcff.css"]), "not-utf8.json")
+check("a list holding a file name that is not valid UTF-8 is still measured and the score posts",
+      rc == 0 and "Traceback" not in out and body != "", out)
 
 shutil.rmtree(T, ignore_errors=True)
 print()
