@@ -53,6 +53,31 @@ test('the line is written once the call has returned, never on its way', KIT, as
   expect(held(w)).toHaveLength(1)
 })
 
+test('#4743 R1: a change made while a rebase is in progress is judged under the pass of the branch being rebased, as one on the branch is', KIT, async ($, on) => {
+  const w = await app($, on)
+  await claimed($, w)
+  await edit(w, $)
+  expect(held(w)).toEqual([])
+  // The rebase leaves HEAD holding a commit until it ends.
+  w.trees[APP] = onBranch('x', [], { head: '4f2a9c1d0e\n', rebasing: '12-faster-report', issues: [12] })
+  await edit(w, $, `${APP}/src/conflict.ts`)
+  expect(held(w)).toEqual([])
+  w.trees[APP] = onBranch('12-faster-report', [12])
+  await edit(w, $, `${APP}/src/after.ts`)
+  expect(held(w)).toEqual([])
+})
+
+test('#4743 R5: a change in a checkout on no branch is judged for that checkout, and under an exemption kept for it', KIT, async ($, on) => {
+  const w = await app($, on)
+  const SIDE = `${APP}/.claude/worktrees/side`
+  w.trees[SIDE] = onBranch('x', [], { head: '4f2a9c1d0e\n', gitdir: `${APP}/.git/worktrees/side` })
+  await edit(w, $, `${SIDE}/src/report.ts`)
+  expect(held(w).map(l => [l.subject, l.why])).toEqual([[`tree:${SIDE}`, 'no-pass']])
+  expect((await own($, EXEMPT, { ...SMALL, path: `${SIDE}/src/report.ts` })).deny).toBeUndefined()
+  await edit(w, $, `${SIDE}/src/other.ts`)
+  expect(held(w)).toHaveLength(1)
+})
+
 test('no would have held line after a claim, and one again for a branch the claim is not for', KIT, async ($, on) => {
   const w = await app($, on)
   await claimed($, w)

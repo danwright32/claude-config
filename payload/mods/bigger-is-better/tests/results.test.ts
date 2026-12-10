@@ -310,6 +310,68 @@ test('a refused result says what the guard found: the offer and its pick, a disp
   expect(of(w.events(), 'result-refused')[0]).toMatchObject({ why: 'no-bigger-job', offer: 'o9', stored: 'none', dispatched: 0, claimed: 0, here: 0 })
 })
 
+// A linked worktree of the app whose HEAD holds a commit: on no branch, or mid rebase of the branch `over` names.
+const PARKED = `${APP}/.claude/worktrees/parked`
+const parked = (w: TW, over: Parameters<typeof onBranch>[2] = {}) => {
+  w.trees[PARKED] = onBranch('x', [], { head: '4f2a9c1d0e\n', gitdir: `${APP}/.git/worktrees/parked`, ...over })
+}
+
+test('#4743 R4: a result refused for a claim kept for a checkout on no branch says that is why, with the way out, and never that the claim is in another repository', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1', HUNDRED)
+  // As the guard kept such a claim before it refused one: a pass for the checkout's own folder, and the job beside it.
+  const at = iso(T0)
+  w.store[await passKey(`tree:${APP}`, false, 's1')] = { v: 1, subject: `tree:${APP}`, kind: 'claimed', from: 'dan', at, session: 's1', headless: false, agent: null, lasting: false, used: at, kindOfWork: 'number goal', whatItIsFor: 'internal tool screen', offer: 'o1', picked: 'bigger' }
+  w.store['claimed:o1'] = { v: 1, offer: 'o1', jobs: [{ subject: `tree:${APP}`, picked: 'bigger', lasting: false, session: 's1', agent: null, at, kindOfWork: 'number goal', whatItIsFor: 'internal tool screen' }] }
+  const r = await result($, ONE_TEN)
+  expect(r.deny).toContain(
+    "What the guard found: offer o1 is stored and Dan picked the bigger version; no dispatch it keeps names that offer; a claim under it is recorded for the checkout app, which was on no branch when it was claimed, so no result can be recorded under that claim: claim offer o1 again from the job's branch, then send the result again.",
+  )
+  expect(r.deny).not.toContain('not in the repository of the path given')
+  expect(kept(w)).toEqual([])
+  expect(of(w.events(), 'result-refused').at(-1)).toMatchObject({ why: 'no-bigger-job', offer: 'o1', claimed: 1, here: 0 })
+  // The way out it names: the claim sent again from the branch, then the result.
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toBeUndefined()
+  expect((await result($, ONE_TEN, 't2')).deny).toBeUndefined()
+  expect(kept(w)).toMatchObject([{ offer: 'o1', subject: SUBJECT }])
+})
+
+test('#4743 R5: a result sent with a path in a linked worktree on no branch, or mid rebase, is recorded for the job of its repository', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  parked(w)
+  expect((await result($, { ...ONE_TEN, path: `${PARKED}/src/export.ts` })).deny).toBeUndefined()
+  expect(kept(w)).toMatchObject([{ offer: 'o1', subject: SUBJECT }])
+  delete w.store['result:o1']
+  parked(w, { rebasing: '15-other-work', issues: [15] })
+  expect((await result($, { ...ONE_TEN, path: `${PARKED}/src/export.ts` }, 't2')).deny).toBeUndefined()
+  expect(kept(w)).toMatchObject([{ offer: 'o1', subject: SUBJECT }])
+})
+
+test('#4743 R5: a merge run from a linked worktree on no branch is held for a job of its repository that has no result', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  parked(w)
+  w.tctl.prs['34'] = pr()
+  const there = `( cd ${PARKED} && exec gh pr merge 34 --squash )`
+  w.tctl.pipeline[there] = [{ words: ['gh', 'pr', 'merge', '34', '--squash'], folder: PARKED }]
+  expect((await merge($, w, there)).deny).toContain(`holding this merge of pull request #34 (${SHOWN}), a job built under Dan's pick of the bigger version (offer o1). No result is recorded for it.`)
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: 34, offers: ['o1'], why: ['no-result'] })
+  expect((await result($, ONE_TEN)).deny).toBeUndefined()
+  expect(await merge($, w, there)).toEqual(RAN)
+})
+
+test('#4743 R1: a merge naming no pull request, run from a worktree mid rebase, is judged as the merge of the branch being rebased', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  parked(w, { rebasing: BRANCH, issues: [12] })
+  w.tctl.prs['34'] = pr()
+  w.tctl.lists[BRANCH] = [{ number: 34, headRefName: BRANCH }]
+  const there = `( cd ${PARKED} && exec gh pr merge --squash )`
+  w.tctl.pipeline[there] = [{ words: ['gh', 'pr', 'merge', '--squash'], folder: PARKED }]
+  expect((await merge($, w, there)).deny).toContain(`holding this merge of pull request #34 (${SHOWN}), a job built under Dan's pick of the bigger version (offer o1). No result is recorded for it.`)
+})
+
 test('a store written before the jobs claimed under an offer were kept still reads: its claim is found for a result, and is kept once another offer claims the branch', KIT, async ($, on) => {
   const w = await app($, on)
   await built($, w)
