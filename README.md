@@ -11325,6 +11325,31 @@ a merge no longer runs the suites twice on the same files (claude-config#2717, D
 run for: a sync push from a Mac, or any commit whose tree no pull request passed, runs in full, and
 so does a push to another branch or a run by hand.
 
+A run by hand takes an `ahead` input, false unless given (claude-config#4771). The merge line sets
+it on a run it starts on a `merge-line/` branch, to test a tree before the pull request that will
+hold it reaches the front. A run object carries no inputs, so such a run is named `ahead <branch>`,
+and every other run keeps the title GitHub gives it. The record a full green run leaves
+(`tested.txt` in its `green-tree-<tree>` artifact) holds the commit, the tree and the run, then
+`ahead=`, which is true only for a run started by hand with the input, `ref=` and `actor=`, the ref
+it ran on and who started it, and `node=`, the Node every part ran its suites on. Each part hands
+its Node to the fan in beside its timings, and the fan in leaves `node=` empty when the parts
+disagree or one named none, so the record never names a Node some part did not run on. Suite: the
+#4771 section of `tests/test-ci-workflow.sh`.
+
+Only two kinds of run are ever stood on (claude-config#4771): a pull request run, and a run started
+by hand with the `ahead` input on a `merge-line/` branch. A run started ahead needs both marks of
+the input, the name `ahead <branch>` and a record saying `ahead=true` with that branch as its
+`ref=`, and only a pull request stands on one: a push to main still stands only on a pull request
+run. A push run, a scheduled run and any other run by hand are never stood on, so a pull request no
+longer stands on a push run of its tree. Whatever its kind, the run must have passed on its first
+attempt, and must have run the suites itself, so reuse never chains: the helper reads the run's
+jobs, where a run that stood on an earlier one runs the step `Reused a green run of this exact
+tree` and a full run skips it. Its record must name the Node this run has, since Node comes with
+the runner's image and can differ between two runs of one tree. And the workflow files of the
+commit it tested must be main's as main stands now, so a pull request that changes a workflow file
+runs in full every time until it merges. A record written before records named a Node is not stood
+on for the week it lives. Suite: the #4771 section of `tools/test-ci-reuse-green-tree.sh`.
+
 A pull request whose commits credit Claude as an author is red, wherever the commits were made
 (claude-config#4173). On the Macs the `attribution` setting in `settings.json` is the only thing
 that keeps that credit off commits and pull requests, and no hook checks it; a cloud thread loads
@@ -17087,9 +17112,39 @@ recorded again. The hold for a record that cannot be read is Dan's exception, pi
 2026-12-07, to his rule that the mod's own failure passes the merge (`docs/mods-design.md`,
 "A record of a job in the merge that cannot be read"). A held merge draws
 mod-kit's blocked card. Any other merge is passed with no lookup ahead of it, but for one in a
-repository where a pass or a record of claimed jobs does not read, and a lookup that fails, a
-command that cannot be read, a store that cannot be read at all and any other failure of the
-mod's own pass the merge with a line to Dan. Once a merge has returned, the
+repository where a pass or a record of claimed jobs does not read. Since #4638 a merge the mod
+cannot place is looked for another way, and held only where that still does not say which pull
+request it is (Dan, by picker on 2026-12-07: "Find it another way, else hold (Recommended)"), his
+second exception to the same rule. A merge naming no pull request, where gh reads none from the
+folder, is judged as the one open pull request `gh pr list --head <branch>` gives, exactly as if
+the command had named it; with none, more than one or a list gh fails, it is held where the
+branch may be a job's under a bigger pick, and runs where no such pick is kept. The step past
+that hold is to name the pull request by its number. A command that cannot be read (a program
+or a pull request named by a variable, a shell fed its script, xargs, eval) is held only where
+an open pull request of the repository is a job's under a bigger pick or a record's that does
+not read, or where the list of open pull requests cannot be read or may be cut short. The step
+is to send it again with what it runs written out in plain words, and the pull request's number
+where it merges one. Such a command is held only where its words name a merge it could run
+(Dan, by picker on 2026-12-09: "1.3 Narrow to real merges (Recommended)"): the merge helper's
+file, which mod-kit's `mergeHelper` is asked to name, or the word `merge` standing alone beside
+`gh` or `pr` standing alone. Its words are its own, the settings it is run with and the values
+the line itself sets (`H=<the helper>; bash "$H" 34` is held), never those of another command of
+the line: in `gh pr merge 34 && bash "$S"` the merge of pull request 34 is judged and the script
+is not held (#4784). One whose only merge is inside a file's name (`for t in
+tests/test-merge-target.sh ...; do bash "$t"; done`) is not held and no list is asked for. A
+merge from a folder the mod could
+not follow is looked for in each
+repository a bigger pick or an unread record is kept for: a pull request the command names is
+read and judged there, with a line saying which repository it was read in, and a command naming
+none is checked as the unreadable command is. The step is a folder written out in plain words,
+or the repository and the pull request named in the command. Each such hold names what could not
+be read and that one step (`docs/mods-design.md`, "A merge the guard cannot place"). A merge
+that names its pull request, where gh fails to read it (an HTTP error, a time out), is held too,
+his third exception (Dan, by picker on 2026-12-09: "Hold and say resend (Recommended)"): the
+hold quotes what gh said, and the step is to send the
+same merge again, which is judged once gh answers. A word gh says is no pull request of the
+repository, a store that cannot be read at all and any other failure of the mod's own still pass
+the merge with a line to Dan. Once a merge has returned, the
 pull request's size is written to `events.jsonl` (`merge-size`) beside the size the picked version
 stated, for a released job and one picked as asked too. One past `GREW_TEST_BAR` (three times its
 lines or its files) is a `grew` line in `decisions.jsonl`, and nothing is held for size until #4186
