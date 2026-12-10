@@ -2,11 +2,12 @@
 # `claude-sync status` says which repositories the merge line is off for on this Mac by its breaker,
 # and until when (claude-config#4839).
 #
-# Three faults running of the line's script write a breaker in that repository's folder under the
-# line's folder (payload/hooks/lib/merge-ahead-call.sh), and until now only a merge run there said
-# so. Status reads the same files by the same rule the helper reads them by and changes none of
-# them: a repository with no breaker file is not mentioned, a breaker past its end is not open, and
-# a breaker file that cannot be read is said as that, with no end made up for it. Every case is a
+# The merge helper keeps a breaker file in a repository's folder under the line's folder
+# (payload/hooks/lib/merge-ahead-call.sh) and says so only to whoever runs a merge there. Status
+# reads the same files by the same rule the helper reads them by and changes none of them: a
+# repository with no breaker file is not mentioned, a breaker past its end is not open, a breaker
+# file that cannot be read is said as that, with no end made up for it, and of why a breaker stands
+# only the reason its file records is said. Every case is a
 # scratch home and a clock the suite sets; nothing is read from this Mac's own state.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
