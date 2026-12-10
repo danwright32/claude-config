@@ -743,7 +743,7 @@ jobs:
           else
             kept=$?
             rm -f "$RUNNER_TEMP/cost-rows.part"
-            if [ "$kept" -eq 1 ]; then
+            if [ "$kept" -eq 3 ]; then
               echo "This part's log holds no drafts gate cost row, so it hands none on."
             else
               echo "::warning::tools/gate-cost-rows.py keep exited $kept on this part's log, so its cost rows could not be read and none are handed on."

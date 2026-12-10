@@ -68,8 +68,8 @@ is held to read past its limit.
     python3 tools/gate-cost-rows.py window
     python3 tools/gate-cost-rows.py line <case> <within|past>
 
-keep prints the lines of a part's log that hold cost records, as they stand, and exits 1 on a log
-holding none; CI hands them on so the walk over main's runs reads back what this reads. shares
+keep prints the lines of a part's log that hold cost records, as they stand, and exits 3 on a log
+holding none, a code of its own so that a crash, which Python exits 1 on, is never read as that; CI hands them on so the walk over main's runs reads back what this reads. shares
 prints, for one run, each row's first reading over the limit that run was held to, to three places,
 and which way it is held, one row a line ("case<TAB>share<TAB>within|past"); a row whose cache was
 never filled (its first reading is of another case) has "unfilled" for its share, and a row
@@ -445,7 +445,7 @@ def keep(path):
     lines = [raw for raw, _ in kept(text)]
     if not lines:
         print("%s holds no drafts gate cost line" % os.path.basename(path), file=sys.stderr)
-        return 1
+        return 3
     print("\n".join(lines))
     return 0
 

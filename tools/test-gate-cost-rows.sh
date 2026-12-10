@@ -254,7 +254,7 @@ want="$(grep -v -e '^noise' -e 'test-other.sh' -e 'phases on' "$WORK/part.log")"
 check "#4370 keep prints every cost line of the log and nothing else, as written" "$([ "$out" = "$want" ] && echo ok || echo "printed: $out")"
 printf 'noise only\n' > "$WORK/bare.log"
 out="$(python3 -B "$TOOL" keep "$WORK/bare.log" 2>&1)"; rc=$?
-check "#4370 keep exits 1 and says so on a log holding no cost line, so nothing empty is handed on" "$([ "$rc" = 1 ] && [[ "$out" == *"holds no drafts gate cost line"* ]] && echo ok || echo "exit $rc: $out")"
+check "#4370 keep exits 3 and says so on a log holding no cost line, so nothing empty is handed on" "$([ "$rc" = 3 ] && [[ "$out" == *"holds no drafts gate cost line"* ]] && echo ok || echo "exit $rc: $out")"
 
 # shares: each row's first reading over the limit that run was held to, and which way it is held.
 # A control is held to read past its limit, and its record says so.
