@@ -5260,3 +5260,93 @@ held step. Where the 100 seconds of 2026-12-08 went (the gate's own work or a lo
 session's hook held) is the issue's second open question and is still open; the step named in the
 next such refusal is the first reading of it. The scanner gate keeps its own copy of the stop, and
 no other blocking gate has one: moving them onto the library is a wider change that waits on Dan.
+
+## The merge line starts from a recorded baseline: what phase 0 measured (#4769)
+
+Phase 0 of the merge line (#4769, merged as #4799) built the measuring: the merge helper writes a
+timing record for each run, `tools/merge-gap-report.sh` splits each gap between merges into its
+parts, and `merge-ahead.sh price` prices billed CI minutes per merged pull request. This entry
+records what that measuring read when it was run, and what each reading decided, so phase 5
+(#4773) is judged against figures that are written down. The figures are in three places:
+this repository's own numbers (posted on #4769 on 2026-12-09), the work MacBook's merge gap
+baseline (posted on #4769 on 2026-12-10, the comment is the full record), and the work MacBook's
+settle wait count (recorded on #4834). The work repositories are named A to M as the comment
+names them, never by their real names, and a letter here is the same repository in every table
+below but is not matched to any letter in another record.
+
+- **This repository, 231 merges over the 10 days to 2026-12-09.** The median wait from a pull
+  request being ready to its merge was 43 and 55 minutes in the first two windows, and 28 and 26
+  minutes after CI was shortened (#4355). Of that, CI is about 9.5 minutes, the time after CI
+  about 7 minutes and the time before the merged head's run about 6 minutes; the runner queue is
+  2 to 3 seconds. A settle wait followed a turn taken back after losing it in 1 of 81 cases, and
+  followed a turn taken from the line in 26 of 81. The squash tree equalled the merged head's tree
+  in 229 of 231 merges. The estimated floor with a tree built ahead is about 10 minutes per merge
+  on its real head, plus what remains of the time before the run (an estimate, not a measurement).
+- **What it decided.** Dan decided the phase 0 gate on 2026-12-09: build phase 1 (#4770) only.
+  The depth 2 line (#4771 to #4774) waits for the work MacBook's numbers below and the spend limit
+  they set. The second figure above, a settle wait after a turn taken from the line, is where
+  phase 1's own merge settle skip acts.
+- **The work MacBook's baseline, read only, 2026-12-10.** The merged pull requests in the last 60
+  days came to about 4,600 across the repositories that Mac's helper merges in, over the report's
+  2,000 limit, so the fetch and the report used a window of 30 days in 4 windows of 7.5 days,
+  covering Nov 10 5:07 AM ET to Dec 10 5:07 AM ET. A "waiting" pull request counts from when it
+  was opened, so every busy gap (2 or more waiting) and its median is an upper bound. Price per
+  merged pull request is billed minutes over whole prices only, and is the R4 baseline.
+- **Pricing was not complete, and the record says where.** The fetch ran 9 times, once more after
+  each hourly GitHub rate limit reset, and the last 7 runs each left the same repositories with
+  something unpriced. At the end that was 3 pull requests whose run jobs GitHub answered with a
+  server error (HTTP 502), and 10 left out as priced while a run was still going. In the windows
+  that had any, jobs priced on a guess were 1,367 in repository F's third window, 2,719 in
+  repository M's third, 63 in repository H's third and 21 in repository L's third, so those
+  windows' price figures lean on the guess more than the rest.
+
+Median busy gap and median billed minutes per merged pull request, by window, for the
+repositories that had a busy gap. Both are the report's own spread lines, over the windows that
+had one. Repositories B, E, G, J and L had no busy gap in any window and are left out of the
+table; their merges and prices are in the comment.
+
+| Repository | Merges in each of the 4 windows | Median busy gap, range over windows | Billed minutes per merged pull request, median of each window, range |
+| --- | --- | --- | --- |
+| A | 284, 180, 168, 199 | 15m 18s to 36m 48s | 97.5 to 303 |
+| C | 3, 6, 2, 1 | 19m 51s (1 window) | 0 to 5 |
+| D | 18, 13, 4, 10 | 11m 06s to 2281m 30s (3 windows) | 0 to 15 |
+| F | 143, 95, 63, 223 | 16m 38s to 46m 25s | 142 to 243 |
+| H | 5, 18, 21, 11 | 14m 15s to 130m 01s (3 windows) | 14 to 27 |
+| I | 1, 1, 3, 62 | 21m 43s (1 window) | 22 to 72 |
+| K | 104, 20, 3, 3 | 43m 49s to 3019m 54s | 59 to 97 |
+| M | 136, 81, 116, 126 | 14m 33s to 27m 03s | 95 to 150 |
+
+- **Where a busy gap goes, in the four repositories with the most merges.** The median runner
+  queue is 2 to 3 seconds in every window except repository F's third (6m 24s) and repository M's
+  third (5m 04s). CI is the largest measured part of a busy gap: repository A 9m 42s to 22m 19s,
+  F 6m 31s to 15m 50s, M 9m 35s to 12m 21s, K 25m 46s to 41m 17s, by window. The time before the
+  merged head's run reaches 7m 22s in A's fourth window and 19m 20s in F's first. The squash tree
+  equalled the merged head's tree in 196 of 199 merges in A's fourth window, 205 of 223 in F's
+  fourth and 124 of 126 in M's fourth. Main went red after the merged head had passed in
+  29 of the 198 merges read in A's fourth window and 11 of 63 in F's third; in the others it was 0
+  to 4 in a window.
+- **What it decided: the spend limit.** For one of the two work repositories, Dan set the spending
+  brake level on 2026-12-09 at 353 billed CI minutes per merged pull request, the highest whole
+  UTC day before the line (recorded on #4772, where the brake is built). Its average over
+  2026-12-07 to 2026-12-09 is 315.43, with days from 286 to 353, priced with `merge-ahead.sh
+  price --source billing`. The brake level is the highest single day, so it sits above that
+  repository's average by design.
+- **The jobs price matched GitHub's bill where it was checked (on #4799).** On one day for two
+  private repositories the jobs source gave 37 of 37 minutes and 667 of 667 over 90 jobs.
+- **Settle waits: 37 in 247 helper runs, 165 minutes in all (recorded on #4834).** The work
+  MacBook's count of the merge helper's waits for the base to settle, which is the wait phase 1's
+  skip of its own merges would remove. Fewer than 1 in 10 of those runs waited. It decided that
+  `settle-exempt` does not matter enough to build, so it was left out of phase 1 (#4829), as phase
+  1 had planned: "built only if Phase 0 shows it matters". The comment on #4769 also holds that
+  Mac's kept output counted per repository (runs, settle waits, and what followed them), with
+  repository letters ordered by runs and not matched to the report's. Its totals differ from the
+  37 waits and 247 runs, and the two counts were not reconciled before this record was written, so
+  re-measure before building `settle-exempt` on either.
+- **Not measured, so not claimed.** The time the timing record adds to the merge helper's suites
+  was not measured on a quiet machine, and phase 0's full `run-all-tests.sh` first ran in CI. How
+  far the jobs priced on a guess, and the 3 and 10 left out, move each window's price was not
+  measured.
+- **Phase 5 reads these figures.** After 50 merges per repository the gap report is run against
+  this baseline with its spread (#4773), so a change is judged against the range across windows,
+  not one window. A repository with merges in only one or two windows (B, E, G and J here) has
+  too few windows for a spread to compare with.
