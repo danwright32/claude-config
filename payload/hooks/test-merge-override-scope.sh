@@ -183,9 +183,13 @@ words_read() {  # $1 = a hook's file
     | grep -o -E '[*)][A-Z][A-Z0-9_]*=1[*(]|(ALLOW|SKIP)_[A-Z0-9_]+' \
     | sed -E 's/^[*)]//; s/=1[*(]$//' | sort -u
 }
-if [ "$(words_read "$HOOK_DIR/block-red-merge.sh" | tr '\n' ' ')" = "ALLOW_BEHIND_MERGE ALLOW_RED_MERGE ALLOW_UNPINNED_MERGE SKIP_MERGE_TOOL " ] \
-   && [ "$(words_read "$HOOK_DIR/pr-merge-quiz.sh" | tr '\n' ' ')" = "SKIP_PR_QUIZ " ]; then pass; else
-  fail "control: the words read out of block-red-merge.sh [$(words_read "$HOOK_DIR/block-red-merge.sh" | tr '\n' ' ')] and pr-merge-quiz.sh [$(words_read "$HOOK_DIR/pr-merge-quiz.sh" | tr '\n' ' ')] are not the ones each is known to read, as a glob and as a grep, so the rows below compare with a reading that finds nothing"
+# A reading that found no word would agree with rows that named none, so it is shown to find a
+# word read each way. Held as a floor and never as the whole list: a word the table lacks is the
+# next check's to report, in its own words.
+brm_reads=" $(words_read "$HOOK_DIR/block-red-merge.sh" | tr '\n' ' ')"
+quiz_reads=" $(words_read "$HOOK_DIR/pr-merge-quiz.sh" | tr '\n' ' ')"
+if holds "$brm_reads" " ALLOW_RED_MERGE " && holds "$brm_reads" " SKIP_MERGE_TOOL " && holds "$quiz_reads" " SKIP_PR_QUIZ "; then pass; else
+  fail "control: the words read out of block-red-merge.sh [$brm_reads] and pr-merge-quiz.sh [$quiz_reads] leave out one each is known to read (ALLOW_RED_MERGE and SKIP_MERGE_TOOL as a glob in a case, SKIP_PR_QUIZ in a grep), so the rows below compare with a reading that misses words"
 fi
 for h in $merge_hooks; do
   reads="$(words_read "$HOOK_DIR/$h" | tr '\n' ' ')"
