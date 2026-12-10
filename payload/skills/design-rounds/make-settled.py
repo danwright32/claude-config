@@ -45,6 +45,10 @@ The spec, with paths resolved against the spec's own folder:
       "screen":   "email" | "document" | "new-product",   in place of "chrome", for a design with no
                                          product page around it: each frame is drawn alone at its own
                                          width (claude-config#1393)
+                | "slack",               for a message code posts to Slack: each frame carries the
+                                         shared drawing of screens/, with "project", the checkout
+                                         whose CLAUDE.md records the app that posts, and "app" where
+                                         it records more than one (claude-config#3971)
                 | "terminal",            for a Claude Code mod's design: each frame is the shared
                                          terminal alone, drawn as the switcher draws it, at the size
                                          its builder gives the window (claude-config#1413), which is
@@ -94,7 +98,8 @@ The spec, with paths resolved against the spec's own folder:
     }
 
 It writes NOTHING when it refuses, and refuses: a chrome that is not a captured one (no stand ins), a
-"screen" that is not one of the three kinds or the terminal, or one named beside a captured chrome,
+"screen" that is not in NO_PAGE_KINDS or the terminal, or one named beside a captured chrome, a
+Slack design naming no project or whose sender cannot be read (slack_app.py),
 "chromes" beside "chrome" or a "screen", a "chromes" that is empty, a chrome in it with no name, two
 sharing a name, or one no frame is drawn in, a frame naming a chrome the design does not hold, naming
 none in a design of several, or naming one in a design of one, a builder calling the terminal in a design that does not ask for it or declaring its name, a frame with
@@ -204,12 +209,17 @@ def main(argv):
         else:
             # The same reader as the switcher's, so a builder calling the terminal in a design that does
             # not ask for it is refused here as it is in the rounds, never drawn as a builder that threw.
-            chrome_frame.load_screen(kind, builder, builder_name)
+            drawing, drawing_styles = chrome_frame.load_screen(kind, builder, builder_name)
             if several:
                 chromes = chrome_frame.load_chromes(spec["chromes"], base)
                 chrome = None
             else:
                 chrome = chrome_frame.no_page(kind) if kind is not None else chrome_frame.load_chrome(spec.get("chrome"), base)
+            if kind == "slack":
+                # The kind that ships its own drawing (claude-config#3971): every frame carries it ahead
+                # of the builder, told who posts, as each option of its rounds did.
+                chrome["script"] = drawing + chrome_frame.slack_sender(chrome, spec, base)
+                chrome["styles"] = drawing_styles
     except chrome_frame.ChromeError as err:
         fail(str(err))
     styles = read(os.path.join(base, spec["styles"]), "styles") if spec.get("styles") else ""

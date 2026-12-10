@@ -1848,7 +1848,11 @@ if log:
                    # No bar, bracket or colon here either. "by the unit limit alone" is read by
                    # tools/gate-cost-rows.py verdicts.
                    + ("; ceiling by the reference gate, %g percent over its least of %d readings, %s s; by the unit limit alone, %.1f, %s"
-                      % (REF_OVER, len(ref_secs), " and ".join("%.3f" % r for r in ref_secs), unit_ceiling, "inside" if ratio <= unit_ceiling else "past") if REF_HOOK else "")))
+                      % (REF_OVER, len(ref_secs), " and ".join("%.3f" % r for r in ref_secs), unit_ceiling, "inside" if ratio <= unit_ceiling else "past") if REF_HOOK else "")
+                   # A control, which this suite holds to read PAST its ceiling. Read by
+                   # tools/gate-cost-rows.py, which holds such a row past its limit over main's
+                   # runs rather than within it (#4370). No bar, bracket or colon, as above.
+                   + ("; held past this ceiling, a control" if os.environ.get("SLACK_GATE_COST_HELD_PAST") == "1" else "")))
 if unfit:
     print("%d of the %d samples of this measurement from %s, so the least of them (%s) is not the cost this limit is for: %s"
           % (len(unfit), len(ratios),
@@ -2440,7 +2444,7 @@ PY
     # rise: the slowed copy against the gate itself as its reference, on this machine in this run,
     # must fail, on every run, so the rule is seen to catch a rise wherever it is seen to pass one.
     # And in units, as before: its reading must be past a quarter over the one lesson reading.
-    cost="$(SLACK_GATE_COST_REFERENCE_HOOK="$HOOK" SLACK_GATE_COST_OVER_REFERENCE="$(cost_reference one-lesson)" SLACK_GATE_COST_LABEL=slow-reader SLACK_GATE_COST_ATTEMPTS=1 SLACK_GATE_CACHE_DIR="$(mktemp -d "$T/cold.XXXXXX")" HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET=1000000000 python3 -B "$T/cost.py" "$slow/slack-drafts-only-gate.sh" "$CS" "$over" L174 2>&1)"
+    cost="$(SLACK_GATE_COST_REFERENCE_HOOK="$HOOK" SLACK_GATE_COST_OVER_REFERENCE="$(cost_reference one-lesson)" SLACK_GATE_COST_LABEL=slow-reader SLACK_GATE_COST_HELD_PAST=1 SLACK_GATE_COST_ATTEMPTS=1 SLACK_GATE_CACHE_DIR="$(mktemp -d "$T/cold.XXXXXX")" HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET=1000000000 python3 -B "$T/cost.py" "$slow/slack-drafts-only-gate.sh" "$CS" "$over" L174 2>&1)"
     case "$cost" in
       "judging it took"*"the reference gate took"*) planted=ok ;;
       *) planted="the slowed gate was not failed against the gate itself: ${cost:0:400}" ;;
@@ -2572,7 +2576,7 @@ if [ -n "$CS" ] && [ -n "$REPO" ] && [ -f "$REPO/tests/test-claude-sync.sh" ]; t
   # cannot refuse it first and the units decide. Measured 2026-11-17: 95.6 units on the personal
   # MacBook against 41.0 for the gate itself.
   if [ -f "$T/slow-gate/slack-drafts-only-gate.sh" ]; then
-    cost="$(SLACK_GATE_COST_LABEL=suite-slowed SLACK_GATE_COST_UNIT="$cold_unit" SLACK_GATE_COST_ATTEMPTS=1 SLACK_GATE_CACHE_DIR="$(mktemp -d "$T/cold.XXXXXX")" HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET=1000000000 python3 -B "$T/cost.py" "$T/slow-gate/slack-drafts-only-gate.sh" "$CS" "$cold_ceiling" --line "bash $REPO/tests/test-claude-sync.sh" 2>&1)"
+    cost="$(SLACK_GATE_COST_LABEL=suite-slowed SLACK_GATE_COST_HELD_PAST=1 SLACK_GATE_COST_UNIT="$cold_unit" SLACK_GATE_COST_ATTEMPTS=1 SLACK_GATE_CACHE_DIR="$(mktemp -d "$T/cold.XXXXXX")" HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET=1000000000 python3 -B "$T/cost.py" "$T/slow-gate/slack-drafts-only-gate.sh" "$CS" "$cold_ceiling" --line "bash $REPO/tests/test-claude-sync.sh" 2>&1)"
     case "$cost" in
       "judging it took"*) cost=ok ;;
       ok) cost="the slowed gate read within $cold_within so this limit passes a gate that slow: $(grep '^suite-slowed' "$T/cost.log")" ;;
@@ -2990,7 +2994,7 @@ PY
       sb_n="judged from ${sb_n:-0} reading(s), ${sb_out:-0} of them where the seconds ran out: ${sb_line:-no short-budget line in the cost log}"
     fi
     check "where the gate's seconds run out, it is judged from at least 3 readings, each on the step clock (#3170)" "$sb_n"
-    cost="$(SLACK_GATE_COST_LABEL=short-budget-over SLACK_GATE_COST_ATTEMPTS=1 SLACK_GATE_CACHE_DIR="$(mktemp -d "$T/cold.XXXXXX")" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$short/slack-drafts-only-gate.sh" "$CS" 1 L174 2>&1)"
+    cost="$(SLACK_GATE_COST_LABEL=short-budget-over SLACK_GATE_COST_HELD_PAST=1 SLACK_GATE_COST_ATTEMPTS=1 SLACK_GATE_CACHE_DIR="$(mktemp -d "$T/cold.XXXXXX")" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$short/slack-drafts-only-gate.sh" "$CS" 1 L174 2>&1)"
     case "$cost" in
       "judging it took"*) cost=ok ;;
       ok) cost="a ceiling of 1 unit passed, so a gate whose seconds run out is held to nothing: $(grep '^short-budget-over' "$T/cost.log")" ;;
@@ -3065,7 +3069,7 @@ PY
   # Its readings are printed with every other cost case's, in the one note at the end of this part
   # (#3170), which took the place of a note of its own when the note cap was full.
   if [ -f "$unheld_made/slack-drafts-only-gate.sh" ]; then
-    cost="$(SLACK_GATE_COST_LABEL=own-suite-unheld SLACK_GATE_COST_ATTEMPTS=1 SLACK_GATE_CACHE_DIR="$(mktemp -d "$T/cold.XXXXXX")" HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET=1000000000 python3 -B "$T/cost.py" "$unheld_made/slack-drafts-only-gate.sh" "$CS" "$own_ceiling" --line "bash $DIR/test-slack-drafts-only-gate.sh" 2>&1)"
+    cost="$(SLACK_GATE_COST_LABEL=own-suite-unheld SLACK_GATE_COST_HELD_PAST=1 SLACK_GATE_COST_ATTEMPTS=1 SLACK_GATE_CACHE_DIR="$(mktemp -d "$T/cold.XXXXXX")" HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET=1000000000 python3 -B "$T/cost.py" "$unheld_made/slack-drafts-only-gate.sh" "$CS" "$own_ceiling" --line "bash $DIR/test-slack-drafts-only-gate.sh" 2>&1)"
     case "$cost" in
       "judging it took"*) cost=ok ;;
       ok) cost="the gate that holds no reading read within $own_ceiling, so this limit passes the gate as it was before #3255: $(grep '^own-suite-unheld' "$T/cost.log")" ;;
@@ -3123,6 +3127,11 @@ if [ -f "$T/cost.log" ]; then
     rows_got="$(printf '%s\n' "$rows" | awk -F'\t' 'NR > 1 && NF == 14 && $6 != "-" && $8 != "-" && $9 != "-"' | grep -c . || true)"
     [ "$rows_got" = "$rows_want" ] && rows=ok || rows="the reader found ${rows_got:-0} cases with seconds and yardstick in the notes, of the cost log's ${rows_want:-0}: $rows"
     check "tools/gate-cost-rows.py reads every case's seconds and yardstick from the notes a passing run shows (#3170)" "$rows"
+    # The walk over main's runs holds a row the reader calls a control past its limit, and every
+    # other row within it (#4370), so a row marked a control must read past its ceiling here: a row
+    # held within its limit that carried the mark would never be watched for creeping up to it.
+    held_past="$(python3 -B "$REPO/tools/gate-cost-rows.py" shares "$T/notes.txt" 2>&1 | awk -F'\t' '$3 == "past" && $2 + 0 <= 1 { printf "%s at %s of its ceiling; ", $1, $2 } $3 == "past" { n++ } END { if (n == 0) print "no row of the notes is marked a control" }')"
+    check "every row marked a control reads past its ceiling, and the notes hold at least one (#4370)" "${held_past:-ok}"
     # The verdict never reads a printed only figure (#3170): every reading must be its seconds over
     # the yardstick sample its record names, the least of those taken by then or, for the cold case
     # off macOS, the median of every sample the case took (#3406), and the judged reading the least

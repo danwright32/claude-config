@@ -110,9 +110,10 @@ jobs:
       # elsewhere. The fan in's verdict reads them.
       cold-streak: ${{ steps.cold-streak.outputs.cold-streak }}
       cold-streak-why: ${{ steps.cold-streak.outputs.cold-streak-why }}
-      # The same tool's second answer (#3863): whether the case ran slow over main's last nine runs.
-      cold-drift: ${{ steps.cold-streak.outputs.cold-drift }}
-      cold-drift-why: ${{ steps.cold-streak.outputs.cold-drift-why }}
+      # The same tool's second answer (#3863, #4370): whether any drafts gate cost row ran close to
+      # its limit over main's last nine runs.
+      cost-drift: ${{ steps.cold-streak.outputs.cost-drift }}
+      cost-drift-why: ${{ steps.cold-streak.outputs.cost-drift-why }}
       # The same walk's third answer (#4523): whether main's last runs waited too long for a runner.
       runner-wait: ${{ steps.cold-streak.outputs.runner-wait }}
       runner-wait-why: ${{ steps.cold-streak.outputs.runner-wait-why }}
@@ -175,14 +176,16 @@ jobs:
       # on its answer. A walk that exits non zero or runs past its time is an unmeasured answer,
       # worded by the tool's settle mode, which is handed the walk's exit status.
       #
-      # AND RUNNING SLOW OVER MAIN'S LAST RUNS (claude-config#3863). One run is held to a limit that
-      # follows its runner's speed (Dan's choice of 2026-11-27), with headroom for one run's scatter,
-      # so a steady rise under that headroom passes on every run. The same tool, on the same walk,
-      # reads the cold reading each of those runs handed back (part-cold-cost-<part>, below) and
-      # answers a second pair of lines, cold-drift and cold-drift-why: red when the middle one of the
-      # newest nine took more of its own limit than the DRIFT_LIMIT setting in the tool, unmeasured
-      # when fewer than nine had a reading. It reads nine trees where the streak often stopped at
-      # one, each three API calls and one download, inside the same 150 seconds.
+      # AND EVERY COST ROW CLOSE TO ITS LIMIT OVER MAIN'S LAST RUNS (claude-config#3863, #4370,
+      # #4619). One run is held to each drafts gate cost row's limit, with headroom for one run's
+      # scatter, so a steady rise under that headroom passes on every run until one change crosses
+      # it. The same tool, on the same walk, reads the cost rows each of those runs handed back
+      # (part-cost-rows-<part>, and part-cold-cost-<part> from runs before those, below) and answers
+      # a second pair of lines, cost-drift and cost-drift-why, by the one rule in
+      # tools/gate-cost-rows.py: red when some row's middle share of its limit over the newest nine
+      # runs with a reading of it is past that row's line, unmeasured when a row had fewer than
+      # nine. It reads nine trees where the streak often stopped at one, each three API calls and
+      # one download, inside the same 150 seconds.
       #
       # AND WAITING FOR A RUNNER (claude-config#4523). Each full run's fan in keeps its slowest job's
       # wait for a runner (runner-wait, below), and the same walk answers a third pair of lines,
@@ -228,7 +231,7 @@ jobs:
           settled=$?
           set -e
           if [ "$settled" -ne 0 ]; then
-            printf 'cold-streak=unmeasured\ncold-streak-why=the count of main'"'"'s unanswered pushes itself exited %s after a walk that exited %s, so neither answer was read.\ncold-drift=red\ncold-drift-why=the count of main'"'"'s unanswered pushes itself exited %s after a walk that exited %s, so this push was not counted, and an unanswered check that nothing counts would leave main green for ever (#3863). Read this step'"'"'s log in the deal job.\nrunner-wait=unmeasured\nrunner-wait-why=the count of main'"'"'s unanswered pushes itself exited %s after a walk that exited %s, so this answer was not read. Read this step'"'"'s log in the deal job.\n' "$settled" "$rc" "$settled" "$rc" "$settled" "$rc" > "$RUNNER_TEMP/cold-streak.out"
+            printf 'cold-streak=unmeasured\ncold-streak-why=the count of main'"'"'s unanswered pushes itself exited %s after a walk that exited %s, so neither answer was read.\ncost-drift=red\ncost-drift-why=the count of main'"'"'s unanswered pushes itself exited %s after a walk that exited %s, so this push was not counted, and an unanswered check that nothing counts would leave main green for ever (#3863). Read this step'"'"'s log in the deal job.\nrunner-wait=unmeasured\nrunner-wait-why=the count of main'"'"'s unanswered pushes itself exited %s after a walk that exited %s, so this answer was not read. Read this step'"'"'s log in the deal job.\n' "$settled" "$rc" "$settled" "$rc" "$settled" "$rc" > "$RUNNER_TEMP/cold-streak.out"
           fi
           cat "$RUNNER_TEMP/cold-streak.out"
           cat "$RUNNER_TEMP/cold-streak.out" >> "$GITHUB_OUTPUT"
@@ -779,6 +782,41 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+      # EVERY COST ROW, KEPT FOR THE CHECK OVER MAIN'S LAST RUNS (claude-config#4370, #4619). Every
+      # drafts gate suite prints its cost rows as notes the part's log holds.
+      # The part keeps the lines tools/gate-cost-rows.py keep picks out of its log, the same reader
+      # the walk reads them back with, and hands them on beside the cold reading above, which runs
+      # from before this step hand back alone. A part whose log holds none keeps and uploads nothing.
+      # Neither step can turn a part red. Priced on 2026-12-09: one python3 read of the part's log on
+      # every part, and an upload of a few kilobytes from each part that ran a drafts gate suite, on a
+      # Linux runner (multiplier 1, free on this public repository).
+      - name: Keep this part's cost rows
+        if: ${{ !cancelled() && needs.deal.outputs.reused-run == '' }}
+        continue-on-error: true
+        run: |
+          rm -f "$RUNNER_TEMP/cost-rows.txt"
+          if python3 -B tools/gate-cost-rows.py keep "$RUNNER_TEMP/run-all-tests.log" > "$RUNNER_TEMP/cost-rows.part"; then
+            mv "$RUNNER_TEMP/cost-rows.part" "$RUNNER_TEMP/cost-rows.txt"
+          else
+            kept=$?
+            rm -f "$RUNNER_TEMP/cost-rows.part"
+            if [ "$kept" -eq 3 ]; then
+              echo "This part's log holds no drafts gate cost row, so it hands none on."
+            else
+              echo "::warning::tools/gate-cost-rows.py keep exited $kept on this part's log, so its cost rows could not be read and none are handed on."
+            fi
+          fi
+
+      - name: Hand this part's cost rows to the check over main's last runs
+        if: ${{ !cancelled() && needs.deal.outputs.reused-run == '' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: part-cost-rows-${{ matrix.part }}
+          path: ${{ runner.temp }}/cost-rows.txt
+          retention-days: 7
+          if-no-files-found: ignore
+
       - name: The measured timings were actually used
         if: needs.deal.outputs.reused-run == ''
         # #203 and #144 both decide how work is divided from stored measurements, and the cache
@@ -947,8 +985,8 @@ jobs:
           PARTS: ${{ needs.parts.result }}
           COLD_STREAK: ${{ needs.deal.outputs.cold-streak }}
           COLD_STREAK_WHY: ${{ needs.deal.outputs.cold-streak-why }}
-          COLD_DRIFT: ${{ needs.deal.outputs.cold-drift }}
-          COLD_DRIFT_WHY: ${{ needs.deal.outputs.cold-drift-why }}
+          COST_DRIFT: ${{ needs.deal.outputs.cost-drift }}
+          COST_DRIFT_WHY: ${{ needs.deal.outputs.cost-drift-why }}
           RUNNER_WAIT: ${{ needs.deal.outputs.runner-wait }}
           RUNNER_WAIT_WHY: ${{ needs.deal.outputs.runner-wait-why }}
         run: |
@@ -957,18 +995,18 @@ jobs:
             echo "Not every job that runs the suites passed (the deal $DEAL, the parts $PARTS), so neither do the suites. The failing part's own log names the suite." >&2
             exit 1
           fi
-          # Main's cold cost case (#3406, #3863), both answered by the deal job on a push to main
-          # only. Each red is said before the step ends, so one never hides the other.
+          # Main's cold cost streak and every drafts gate cost row (#3406, #3863, #4370), both
+          # answered by the deal job on a push to main only. Each red is said before the step ends, so one never hides the other.
           cold=0
           case "$COLD_STREAK" in
             red) echo "::error title=Cold cost case unmeasured on main::$COLD_STREAK_WHY"; cold=1 ;;
             unmeasured) echo "::warning title=Cold cost case streak not measured::$COLD_STREAK_WHY" ;;
             green) echo "Cold cost case on main: $COLD_STREAK_WHY" ;;
           esac
-          case "$COLD_DRIFT" in
-            red) echo "::error title=Cold cost case over main's last runs, slow or unanswered too long::$COLD_DRIFT_WHY"; cold=1 ;;
-            unmeasured) echo "::warning title=Cold cost case over main's last runs not measured::$COLD_DRIFT_WHY" ;;
-            green) echo "Cold cost case over main's last runs: $COLD_DRIFT_WHY" ;;
+          case "$COST_DRIFT" in
+            red) echo "::error title=Drafts gate cost rows over main's last runs, near a limit or unanswered too long::$COST_DRIFT_WHY"; cold=1 ;;
+            unmeasured) echo "::warning title=Drafts gate cost rows over main's last runs not measured::$COST_DRIFT_WHY" ;;
+            green) echo "Drafts gate cost rows over main's last runs: $COST_DRIFT_WHY" ;;
           esac
           # And how long main's last runs waited for a runner (#4523), answered by the same walk. A
           # slow answer warns, in the log and on the summary page, and never turns main red: the
