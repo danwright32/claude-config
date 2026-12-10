@@ -126,6 +126,9 @@ MAX_RUNS="$(num_or "${MERGE_AHEAD_PRICE_MAX_RUNS:-}" 500)"
 [ "$MAX_RUNS" -le "$MAX_RUNS_CEILING" ] || MAX_RUNS="$MAX_RUNS_CEILING"
 
 die(){ printf 'merge-ahead: %s\n' "$1" >&2; exit 2; }
+# An option given last has no value after it, and `shift 2` on one argument shifts nothing, so the
+# loop reading the options would never end: it is refused instead. need_value <option> <$#>
+need_value(){ [ "$2" -ge 2 ] || die "$1 needs a value after it."; }
 for t in jq gh; do command -v "$t" >/dev/null 2>&1 || die "$t is not on PATH."; done
 
 calls=0
@@ -213,10 +216,10 @@ cmd_price(){
   local repo="" since="" until="" source=jobs ans total n got=0 page=1
   while [ $# -gt 0 ]; do
     case "$1" in
-      --repo) repo="${2:-}"; shift 2 ;;
-      --since) since="${2:-}"; shift 2 ;;
-      --until) until="${2:-}"; shift 2 ;;
-      --source) source="${2:-}"; shift 2 ;;
+      --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
+      --since) need_value "$1" $#; since="$2"; shift 2 ;;
+      --until) need_value "$1" $#; until="$2"; shift 2 ;;
+      --source) need_value "$1" $#; source="$2"; shift 2 ;;
       *) die "price: $1 is not an argument it takes." ;;
     esac
   done
@@ -288,8 +291,8 @@ cmd_price_runs(){
   local repo="" runs=""
   while [ $# -gt 0 ]; do
     case "$1" in
-      --repo) repo="${2:-}"; shift 2 ;;
-      --runs) runs="${2:-}"; shift 2 ;;
+      --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
+      --runs) need_value "$1" $#; runs="$2"; shift 2 ;;
       *) die "price-runs: $1 is not an argument it takes." ;;
     esac
   done
@@ -387,7 +390,7 @@ cmd_enabled(){
   local repo="" ans rc verdict
   while [ $# -gt 0 ]; do
     case "$1" in
-      --repo) repo="${2:-}"; shift 2 ;;
+      --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
       *) die "enabled: $1 is not an argument it takes." ;;
     esac
   done
@@ -414,12 +417,12 @@ cmd_record_merge(){
   local repo="" pr="" head="" sha="" at="" now="" file line
   while [ $# -gt 0 ]; do
     case "$1" in
-      --repo) repo="${2:-}"; shift 2 ;;
-      --pr) pr="${2:-}"; shift 2 ;;
-      --head) head="${2:-}"; shift 2 ;;
-      --sha) sha="${2:-}"; shift 2 ;;
-      --merged-at) at="${2:-}"; shift 2 ;;
-      --now) now="${2:-}"; shift 2 ;;
+      --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
+      --pr) need_value "$1" $#; pr="$2"; shift 2 ;;
+      --head) need_value "$1" $#; head="$2"; shift 2 ;;
+      --sha) need_value "$1" $#; sha="$2"; shift 2 ;;
+      --merged-at) need_value "$1" $#; at="$2"; shift 2 ;;
+      --now) need_value "$1" $#; now="$2"; shift 2 ;;
       *) die "record-merge: $1 is not an argument it takes." ;;
     esac
   done
@@ -448,7 +451,7 @@ cmd_sweep(){
   local repo="" ans n names
   while [ $# -gt 0 ]; do
     case "$1" in
-      --repo) repo="${2:-}"; shift 2 ;;
+      --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
       *) die "sweep: $1 is not an argument it takes." ;;
     esac
   done

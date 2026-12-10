@@ -348,6 +348,27 @@ check_eq "#4770 a list GitHub would not give is unreadable, never clean" "sweep:
 reset; put "$REFS" '{"message":"odd"}'
 check_eq "#4770 an answer that is not a list of branches is unreadable, never clean" "sweep: unreadable api-error calls=1" "$(sweep)"
 
+# An option given last with no value after it is refused with exit 2, never read as nothing. The cap
+# is spent only by a script that does not answer; one that does is waited on no longer than it takes.
+trailing(){ # trailing <arguments...>: the exit code, or "hung" past the cap (20 s, a setting, not measured)
+  local p i=0
+  bash "$MA" "$@" >/dev/null 2>"$WORKDIR/stderr" & p=$!
+  while kill -0 "$p" 2>/dev/null && [ "$i" -lt 200 ]; do sleep 0.1; i=$((i + 1)); done
+  if kill -0 "$p" 2>/dev/null; then kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; echo hung; return; fi
+  wait "$p"; echo "$?"
+}
+reset
+for args in "enabled --repo" "sweep --repo" "price --repo" "price-runs --repo" "price --repo $R --since" \
+  "price --repo $R --until" "price --repo $R --source" "price-runs --repo $R --runs" \
+  "record-merge --repo" "record-merge --repo $R --pr" "record-merge --repo $R --pr 7 --head" \
+  "record-merge --repo $R --pr 7 --head $HEAD_A --sha" "record-merge --repo $R --pr 7 --head $HEAD_A --merged-at" \
+  "record-merge --repo $R --pr 7 --head $HEAD_A --now"; do
+  # shellcheck disable=SC2086 # each case is a list of words
+  got="$(trailing $args)"
+  check_eq "#4770 '${args/$R/<repo>}' with no value after its last option is refused, exit 2" "2" "$got"
+  check "#4770 and the refusal names the option that has no value" "${args##* } needs a value" "$(cat "$WORKDIR/stderr")"
+done
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

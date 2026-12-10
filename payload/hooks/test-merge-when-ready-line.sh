@@ -606,11 +606,10 @@ sim_case "holder woken last" $LINE_PRS 7
 #     waited for, merged, its branch deleted) must ask GitHub exactly what it asked before the line
 #     existed, apart from the one read of the switch.
 #
-#     merge-when-ready-fixtures/line-off-gh-calls.txt is that merge's gh call log, recorded from the
-#     helper as it was on main at 9b51eb616 on 2026-12-09, run in this same world, with one line
-#     changed by hand: the read back after the merge names mergeCommit and mergedAt too, which this
-#     change makes for every repository. When a later change means to alter what a merge asks
-#     GitHub, the failure below prints the difference, and the fixture is edited to match it.
+#     merge-when-ready-fixtures/line-off-gh-calls.txt is that merge's gh call log in this same world
+#     with no line, the read back after the merge naming mergeCommit and mergedAt as it does in every
+#     repository. When a change means to alter what a merge asks GitHub, the failure below prints the
+#     difference, and the fixture is edited to match it.
 # =================================================================================================
 R8_TODAY="$DIR/merge-when-ready-fixtures/line-off-gh-calls.txt"
 SWITCH_READ='api repos/acme/widget/contents/.claude/merge-ahead.json -H Accept: application/vnd.github.raw'

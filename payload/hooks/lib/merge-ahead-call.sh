@@ -147,6 +147,10 @@ mah_fault(){
   if ( set -C; printf 'until %s\nsince %s\nwhy %s\n' "$(( t + MAH_BREAKER_SECONDS ))" "$t" "$why" > "$MAH_DIR/breaker" ) 2>/dev/null; then
     rm -f "$f" 2>/dev/null
     MAH_TRIPPED=1; MAH_UNTIL=$(( t + MAH_BREAKER_SECONDS )); MAH_WHY="$why"
+  elif [ -e "$MAH_DIR/breaker" ]; then
+    # A breaker already stands for these faults. Left counted, they would trip the next one on the
+    # first fault after it ends, rather than the third.
+    rm -f "$f" 2>/dev/null
   fi
   return 0
 }

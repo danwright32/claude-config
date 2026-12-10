@@ -264,7 +264,8 @@
 # and counted as a fault; a setting, not a measurement).
 #
 # THE MERGE LINE, SWITCHED ON PER REPOSITORY (claude-config#4770). The line will test a pull request
-# ahead of its turn; this is its switch and nothing that changes a merge yet. Once a run, at the
+# ahead of its turn; this is its switch, and the line changes no merge yet (the refusal of a branch
+# under merge-line/, below, holds in every repository, line on or off). Once a run, at the
 # first look that finds the pull request open on the default branch, it runs lib/merge-ahead.sh
 # enabled as a child process under a bound, which reads .claude/merge-ahead.json on the repository's
 # default branch in one call. Only a switch read as on turns the line on for that run: no file, a
@@ -274,8 +275,9 @@
 # With the line on, the run says so, lists the branches under merge-line/ once (sweep, which deletes
 # nothing) and records its own merge in this Mac's merged ledger (record-merge, from the merge commit
 # the read back after the merge already names). With the line off, GitHub is asked exactly what it
-# was asked before the line existed, apart from that one read of the switch, which
-# test-merge-when-ready-line.sh holds against a recorded call log (section 34).
+# was asked before the line existed, apart from that one read of the switch and the read back after
+# the merge, which now names mergeCommit and mergedAt in every repository. test-merge-when-ready-line.sh
+# holds that against a recorded call log (section 34).
 #   A FAULT of the script (the file missing, a non zero exit, no answer inside its bound, or anything
 # but its one answer line) never changes what merges: it is said, counted, and the run goes on as it
 # would without the line. Three faults running of one subcommand in one repository write a breaker

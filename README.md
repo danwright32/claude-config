@@ -5003,7 +5003,7 @@ its turn, calling nothing itself, so the replay over past merges and the line ju
 Both prices are said as `unreadable` with a reason, never as a zero (`hooks/test-merge-ahead.sh`,
 `tools/test-merge-gap-report.sh`).
 
-The merge line is switched on per repository (claude-config#4770, which changes no merge yet). The
+The merge line is switched on per repository (claude-config#4770). The line changes no merge yet, apart from the refusal of a `merge-line/` branch described below, which holds in every repository. The
 switch is the file `.claude/merge-ahead.json` on the repository's default branch,
 holding `{"enabled": true}`. Once a run, the helper runs `merge-ahead.sh enabled` as a child process
 under a bound (`MWR_LINE_TIMEOUT_SECONDS`, 60 seconds, a setting, not measured), which reads that file through the
@@ -5016,7 +5016,8 @@ lists the branches under `merge-line/` once (`sweep`, which deletes nothing) and
 merge in that Mac's merged ledger, `<owner>/<repo>/merged.jsonl` under the same folder
 (`record-merge`, with the merge commit the read back after the merge already names, or none when
 GitHub had not given it). With the line off the helper asks GitHub exactly what it asked before the
-line existed, apart from the one read of the switch: section 34 of
+line existed, apart from the one read of the switch and the read back after the merge, which now
+names `mergeCommit` and `mergedAt` in every repository: section 34 of
 `hooks/test-merge-when-ready-line.sh` holds one whole merge against a recorded call log,
 `hooks/merge-when-ready-fixtures/line-off-gh-calls.txt`, for a repository with no switch, one
 switched off, the `OFF` file, the breaker, and the script missing, crashing, answering what cannot

@@ -106,6 +106,7 @@ check_eq "#4770 and the run of faults is over" "no" "$(there "$D/faults.enabled"
 # writes it again or moves its end.
 mah_run "$((T + 30))" "" enabled; mah_run "$((T + 40))" "" enabled; mah_run "$((T + 50))" "" enabled
 check_eq "#4770 a breaker that stands is not written again by a later third fault" "|until $((T + 20 + DAY))" "$MAH_TRIPPED|$(grep '^until ' "$D/breaker")"
+check_eq "#4770 and the faults that reached the count under it are cleared, so its end starts a new count" "no" "$(there "$D/faults.enabled")"
 reset; script 'exit 7'
 mah_run "$T" "" enabled; mah_run "$T" "" enabled
 mah_ok enabled
