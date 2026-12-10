@@ -31,7 +31,7 @@
 # branch under merge-line/. So the three refusals that leave no one pull request to read hold under
 # it as well: two merges in one command, a merge through the GitHub API that nothing can name, and
 # a folder holding more than one checkout. A pull request the gate could name and still not read
-# (a tool missing, GitHub not answering) passes under the override, which is the remedy offered for
+# (a tool missing, GitHub not answering, an answer naming no branch) passes under the override, which is the remedy offered for
 # exactly that, with a notice that its branch could not be checked. Under the override every call
 # to gh is stopped at one shared deadline, so a GitHub that never answers ends in that notice and
 # not in the harness stopping this hook, which blocks the merge.
@@ -237,23 +237,26 @@ command -v gh >/dev/null 2>&1 || deny "Cannot verify CI: gh is not on PATH. Merg
 # stops a hook at its timeout and blocks the call, so a read that hangs has to end well before
 # that or the remedy does not work when it is needed. The deadline is OVERRIDE_READ_SECONDS on the
 # shell's own SECONDS, counted from this hook's start and shared by every call, however many a read
-# makes: a call is given what is left of it, and one that would start past it is not made. 10 is a
-# setting, not a measurement, beside the harness's 30; BRM_OVERRIDE_READ_SECONDS is the seam for
-# the tests. Stopped through lib/bounded-run.sh, which stops everything gh started with it. The
-# retries keep to the same deadline, so a read is not asked again once it is spent.
+# makes: a call is given what is left of it, and one that would start past it is not made. 25 is a
+# setting, not a measurement, inside the harness's 30, so a GitHub that is only slow is still
+# read; BRM_OVERRIDE_READ_SECONDS is the seam for the tests. Stopped through lib/bounded-run.sh,
+# which stops everything gh started with it. The retries keep to the same deadline, so a read is
+# not asked again once it is spent.
 #
 # The library is loaded for every merge, never only under the override, so a gate without it says
 # so on the first merge it judges and not on the day the override is needed. On stderr with exit 2,
-# as the other libraries are refused.
+# as the other libraries are refused. It reads its bound through lib/whole-number.sh, and without
+# that function it runs nothing and hands back its own complaint where gh's answer would be, so
+# the function is asked for here too.
 # shellcheck source=lib/bounded-run.sh
-{ . "$HOOK_DIR/lib/bounded-run.sh" 2>/dev/null && declare -F bounded_run >/dev/null; } || {
-  [ -z "$red_override" ] || pass_unread "block-red-merge.sh could not load $HOOK_DIR/lib/bounded-run.sh, which stops a call to gh that GitHub never answers, so it made no call. Reinstall the hooks with claude-sync pull."
-  echo "Refusing to merge: block-red-merge.sh could not load $HOOK_DIR/lib/bounded-run.sh, which stops a call to gh that GitHub never answers when a merge is made with ALLOW_RED_MERGE=1, so this gate is not whole. A library this gate cannot load is not a merge with nothing to check. Reinstall the hooks with claude-sync pull. Deliberate override: ALLOW_RED_MERGE=1 <the same command>." >&2
+{ . "$HOOK_DIR/lib/bounded-run.sh" 2>/dev/null && declare -F bounded_run >/dev/null && declare -F whole_above_zero >/dev/null; } || {
+  [ -z "$red_override" ] || pass_unread "block-red-merge.sh could not load $HOOK_DIR/lib/bounded-run.sh, or lib/whole-number.sh beneath it, which stops a call to gh that GitHub never answers, so it made no call. Reinstall the hooks with claude-sync pull."
+  echo "Refusing to merge: block-red-merge.sh could not load $HOOK_DIR/lib/bounded-run.sh, or lib/whole-number.sh beneath it, which stops a call to gh that GitHub never answers when a merge is made with ALLOW_RED_MERGE=1, so this gate is not whole. A library this gate cannot load is not a merge with nothing to check. Reinstall the hooks with claude-sync pull. Deliberate override: ALLOW_RED_MERGE=1 <the same command>." >&2
   exit 2
 }
 if [ -n "$red_override" ]; then
-  OVERRIDE_READ_SECONDS="$(brm_num "${BRM_OVERRIDE_READ_SECONDS:-}" 10)"
-  [ "$OVERRIDE_READ_SECONDS" -ge 1 ] || OVERRIDE_READ_SECONDS=10
+  OVERRIDE_READ_SECONDS="$(brm_num "${BRM_OVERRIDE_READ_SECONDS:-}" 25)"
+  [ "$OVERRIDE_READ_SECONDS" -ge 1 ] || OVERRIDE_READ_SECONDS=25
   [ "$READ_DEADLINE" -le "$OVERRIDE_READ_SECONDS" ] || READ_DEADLINE="$OVERRIDE_READ_SECONDS"
   # Defined after gh was looked for on PATH above, which a function of the same name would answer.
   gh() {
@@ -523,8 +526,12 @@ head_ref=$(printf '%s' "$rollup" | jq -r '.headRefName // ""' 2>/dev/null)
 case "$head_ref" in
   merge-line/*) refuse "Refusing to merge PR #$number: its branch $head_ref is under merge-line/, where the merge line keeps the code it tests ahead of its turn, and a branch there is never merged. Merge the pull requests it was built from instead." ;;
 esac
-# Every rule below is one the override lifts.
-[ -z "$red_override" ] || exit 0
+# Every rule below is one the override lifts. A view naming no branch left that rule unchecked, so
+# under the override it passes with the notice, as every other pull request not read does.
+if [ -n "$red_override" ]; then
+  [ -n "$head_ref" ] || pass_unread "gh answered about PR #$number and named no branch for it."
+  exit 0
+fi
 
 # CheckRun entries report .conclusion; older StatusContext entries report .state.
 #

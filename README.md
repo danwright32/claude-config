@@ -5064,10 +5064,10 @@ the pull request and refuses a branch under `merge-line/`. Three refusals that l
 request to read hold under it as well: two merges in one command, a merge through the GitHub API
 that nothing can name, and a folder holding more than one checkout. The override lifts the rules
 about the checks. A pull request the gate could name and still not read under the override (gh or
-jq missing, GitHub not answering after the usual tries) passes, since the override is the stated
-remedy for a pull request GitHub will not answer about, and the gate says beside the merge that
+jq missing, GitHub not answering after the usual tries, an answer naming no branch) passes, since
+the override is the stated remedy for a pull request GitHub will not answer about, and the gate says beside the merge that
 its branch could not be checked. Under the override every call to gh is stopped at one deadline,
-10 seconds from the hook's start (a setting, beside the hook's 30 second timeout, past which the
+25 seconds from the hook's start (a setting, inside the hook's 30 second timeout, past which the
 harness blocks the merge), so a GitHub that never answers ends in that notice
 (`hooks/test-block-red-merge.sh`).
 

@@ -2035,11 +2035,12 @@ out="$(GH_VIEW_FAILS="$f" BRM_OVERRIDE_READ_SECONDS=3600 run_hook "$dir" "$OVER"
 if denied "$out" && holds "$out" "merge-line/7-on-6"; then pass; else
   fail "#4839 under the override a read that failed once and then answered did not refuse the merge-line/ branch: $out"; fi
 rm -f "$f" "$BRM_SLEEP_LOG"; unset BRM_SLEEP_LOG; rm -rf "$dir"
-# A view that names no branch is not refused for this rule, with the override or without it.
+# A view that names no branch is not refused for this rule. Under the override it is one more pull
+# request whose branch was not read, so it is let through with the same notice.
 dir=$(make_repo without-tool "$RED")
-out="$(run_hook "$dir" "$OVER" 2>&1)"; rc=$?
-if [ "$rc" -eq 0 ] && [ -z "$out" ]; then pass; else
-  fail "#4839 under the override a pull request whose view names no branch was refused (rc=$rc): $out"; fi
+out="$(run_hook "$dir" "$OVER" 2>/dev/null)"; rc=$?
+if [ "$rc" -eq 0 ] && unchecked "$out" && says "$out" "named no branch"; then pass; else
+  fail "#4839 under the override a pull request whose view names no branch was not let through with a notice that its branch could not be checked (rc=$rc): $out"; fi
 rm -rf "$dir"
 
 # A gh THAT NEVER ANSWERS. The harness stops this hook at its timeout and blocks the call, so under
@@ -2090,6 +2091,32 @@ if denied "$out" && holds "$out" "GitHub could not say which pull request that i
 left="$(held_left "$dir")"
 if [ -z "$left" ]; then pass; else fail "#4839 the gh that was stopped left processes running:$left"; fi
 rm -rf "$dir"
+# The time the override's reads are given when nothing sets it is 25 seconds, inside the 30 the
+# harness gives the hook. Read off the gate with its clock started far past that: no call to gh is
+# made, and the notice names the time that was spent.
+dir=$(make_repo without-tool "$(with_branch "$RED" merge-line/7-on-6)")
+hang_gh "$dir"
+out="$(BASH_ENV="$(clock_at 3600)" run_hook "$dir" "$OVER" 2>/dev/null)"; rc=$?
+if [ "$rc" -eq 0 ] && unchecked "$out" && holds "$out" "the 25 seconds" && says "$out" "gh was not asked"; then pass; else
+  fail "#4839 the override's reads are not given 25 seconds when nothing sets the time (rc=$rc): $out"; fi
+if [ ! -e "$dir/gh-held.pids" ]; then pass; else
+  fail "#4839 with the time for the override's reads spent before the first, gh was asked anyway"; fi
+left="$(held_left "$dir")"
+rm -rf "$dir"
+
+# lib/bounded-run.sh reads its bound through lib/whole-number.sh, and without that it runs nothing
+# and hands back its own complaint where gh's answer would be. A gate without the file says so and
+# refuses, and under the override never passes that complaint off as what gh said.
+T="$(mktemp -d)"
+cp "$HOOK" "$T/block-red-merge.sh"; cp -R "${HOOK%/*}/lib" "$T/lib"; rm -f "$T/lib/whole-number.sh"
+dir=$(make_repo without-tool "$(with_branch "$RED" merge-line/7-on-6)")
+out="$(HOOK="$T/block-red-merge.sh" run_hook "$dir" "gh pr merge 7 --squash" 2>&1)"; rc=$?
+if [ "$rc" -eq 2 ] && holds "$out" "lib/whole-number.sh"; then pass; else
+  fail "#4839 a gate without lib/whole-number.sh did not refuse a merge, naming the file (rc=$rc): $out"; fi
+out="$(HOOK="$T/block-red-merge.sh" run_hook "$dir" "$OVER" 2>&1)"; rc=$?
+if [ "$rc" -eq 0 ] && ! holds "$out" "bounded-run:"; then pass; else
+  fail "#4839 under the override a gate without lib/whole-number.sh gave lib/bounded-run.sh's complaint as gh's answer (rc=$rc): $out"; fi
+rm -rf "$dir" "$T"
 
 echo "  $passed passed, $failed failed"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$passed" "$failed"
