@@ -140,8 +140,8 @@ ROW_LINES = {
     "long-lines-binds": 0.944,
     "long-lines-outside": 0.826,
 }
-# suite-cold's line (#3863), kept as it was set before every row was watched. Measured over the 173
-# pull request run attempts recorded from 2026-11-25 to 2026-11-27, in the order they ran: one run's
+# suite-cold's first line, 0.930 (#3863), set before every row was watched; refit below. Measured
+# over the 173 pull request run attempts recorded from 2026-11-25 to 2026-11-27, in the order they ran: one run's
 # first reading took 0.606 to 1.124 of its limit, and the middle one of nine in a row 0.762 to
 # 0.903. The line is the mean of the middles of the nineteen windows of nine that share no run
 # (0.838) plus 3.29 of their standard deviations (0.028), the point a normal curve passes once in

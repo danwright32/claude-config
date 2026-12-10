@@ -9733,8 +9733,9 @@ main's newest 9 trees with a reading of that row (`RUNS`), and `suite` red when 
 past the row's line. The line is 0.800, a margin of 20 percent under the limit (#4619), unless the
 row's own middles on a healthy main pass 0.800 more often than once in 2,000 windows of nine; those
 rows have lines of their own, measured on 2026-12-10 over 93 runs that proved main's trees
-(suite-cold 0.958 as #4870 refit it, three-lessons 0.928, one-lesson 0.826, short-budget 0.841, the
-budget row 0.813, long-lines-binds 0.944, long-lines-outside 0.826). The four controls, which the
+(three-lessons 0.928, one-lesson 0.826, short-budget 0.841, the budget row 0.813, long-lines-binds
+0.944, long-lines-outside 0.826). The cold row's line is 0.958, refit on 2026-12-10 from the nine
+main runs that turned main red (#4870). The four controls, which the
 main suite holds to read past their limit, say so in their record, and are red when their middle
 falls under 1.200 of it. The limit a run printed is the suite's own figure for that runner, so no
 row's limit is copied anywhere. A run the suite called unmeasured printed its step clock readings
@@ -9883,7 +9884,8 @@ rise of 10 to 15 percent passes on most runs at every speed (139 of the 173 stay
 percent), each run judged alone. The streak reads only whether the case was unmeasured, so what
 notices such a rise is the check over main's last nine runs, above.
 
-That check's limit was measured on 2026-11-28 from the same 173 run attempts (2026-11-25 to
+That check's first limit, 0.930 (#3863), refit to 0.958 on 2026-12-10 (#4870) once the row's cost
+had risen past it, was measured on 2026-11-28 from the same 173 run attempts (2026-11-25 to
 2026-11-27), in the order they ran. One run's first reading took 0.606 to 1.124 of its limit, and
 the middle one of nine runs in a row 0.762 to 0.903. 0.930 is the mean of the middles of the 19
 windows of nine that share no run (0.838) plus 3.29 of their standard deviations (0.028), the point
