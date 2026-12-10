@@ -22,11 +22,20 @@
 #
 # Exit: 0 the search ran (it prints NONE FOUND when nothing matched),
 #       2 some part could not be searched (it prints COULD NOT SEARCH and what it could),
+#       75 the issue searches stopped at the GitHub allowance floor kept for merges
+#          (hooks/lib/gh-allowance.sh); what it printed is partial, and run it after the reset,
 #       64 usage error.
 # An unsearched source is never reported as an empty one (L98): a failed issue search says so
 # and exits 2, so NONE FOUND always means everything named was really searched.
 
 set -uo pipefail
+# Every issue search keeps the allowance floor kept for merges (#4841).
+# shellcheck source=../../hooks/lib/gh-allowance.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../hooks/lib/gh-allowance.sh" || {
+  echo "COULD NOT SEARCH: hooks/lib/gh-allowance.sh could not be loaded, so the allowance floor could not be kept. Nothing was searched."
+  exit 2
+}
+stopped=0
 
 MAX_DOC_HITS=20
 MAX_ISSUES=15
@@ -118,7 +127,7 @@ DOC_HITS
     could_not=1
     continue
   fi
-  if issues="$(gh issue list --repo "$repo" --state all --search "$term" --limit "$MAX_ISSUES" \
+  if issues="$(gha_gh issue list --repo "$repo" --state all --search "$term" --limit "$MAX_ISSUES" \
       --json number,state,closedAt,updatedAt,title \
       --jq '.[] | "\(.number)\t\(.state)\t\((.closedAt // .updatedAt)[0:10])\t\(.title)"' 2>&1)"; then
     while IFS=$'\t' read -r num state date title; do
@@ -127,12 +136,14 @@ DOC_HITS
       found=$((found + 1))
     done <<<"$issues"
   else
+    gha_stopped && stopped=1
     echo "  COULD NOT SEARCH issues in $repo: ${issues%%$'\n'*}"
     could_not=1
   fi
 done
 
 echo
+[ "$stopped" -eq 0 ] || gha_stop_exit "find-prior-verdicts"
 if [ "$could_not" -eq 1 ]; then
   echo "COULD NOT SEARCH everything: the lines above say which source failed. Say so to Dan; an unsearched source is not an empty one."
   exit 2
