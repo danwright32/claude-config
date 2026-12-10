@@ -16792,7 +16792,7 @@ report_merge_line_breakers(){
       echo "  $root holds a breaker file, and $MERGE_LINE_CALL_LIB did not load the functions that read one and say why it stands, so which repositories the merge line is off for on this Mac is not known. Reinstall the hooks with claude-sync pull."
       exit 0
     fi
-    now="$(merge_line_now)"; said=""; hours=$(( MAH_BREAKER_SECONDS / 3600 ))
+    now="$(merge_line_now)"; said=""; span="$(duration_in_words "$MAH_BREAKER_SECONDS" exact)"
     shopt -s dotglob
     for f in "$root"/*/*/breaker; do
       { [ -e "$f" ] || [ -L "$f" ]; } || continue
@@ -16805,9 +16805,9 @@ report_merge_line_breakers(){
           at="$(TZ=America/New_York date_from_epoch "$MAH_UNTIL" '+%Y-%m-%d %-I:%M %p ET')"
           line="$slug: the merge line is off there until ${at:-epoch second $MAH_UNTIL}. $(mah_why_said) Until then pull requests there merge as they would without the line. To end that sooner, remove $f" ;;
         unread)
-          if [ -f "$f" ] && [ -r "$f" ]; then why="it holds no end that is a whole number of seconds at most $hours hours from now"
+          if [ -f "$f" ] && [ -r "$f" ]; then why="it holds no end that is a whole number of seconds at most $span from now"
           else why="it could not be opened as a file"; fi
-          line="$slug: a breaker file is there and could not be read ($f: $why), so until when the merge line is off there is not known. A merge run there takes such a file as a breaker: it keeps the line off for that run and tries to write the file again to end $hours hours later. To have that repository's switch asked again, remove the file." ;;
+          line="$slug: a breaker file is there and could not be read ($f: $why), so until when the merge line is off there is not known. A merge run there takes such a file as a breaker: it keeps the line off for that run and tries to write the file again to end $span later. To have that repository's switch asked again, remove the file." ;;
         *) continue ;;
       esac
       [ -n "$said" ] || echo "--- the merge line is off by its breaker ---"

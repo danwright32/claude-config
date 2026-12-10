@@ -165,6 +165,9 @@ breaker "$H" acme/gadget "$(printf 'garbage\n')"
 sec="$(section "$(status "$H")")"
 said "beside one that cannot be read, a standing breaker is still said" "$sec" "  acme/widget: the merge line is off there until $END_SAID"
 said "and the other is said as unread" "$sec" "  acme/gadget: a breaker file is there and could not be read"
+# How long a breaker may stand is said in the words status says every length of time in.
+said "the unread line says the longest a breaker may stand, in words" "$sec" "it holds no end that is a whole number of seconds at most 24 hours from now"
+said "and how long the file written again would stand" "$sec" "tries to write the file again to end 24 hours later"
 
 # ---- 5. the line's folder moved: read where MWR_LINE_DIR says, as the helper does ----
 H="$WORK/h5"; home "$H"
