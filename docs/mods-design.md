@@ -9301,7 +9301,11 @@ measured and set by #4186.
   patch and a release are still kept for the `tree:` subject, for the session, as before. A
   claim the store already holds for a `tree:` subject is never placed: the result tool's refusal
   says it was on no branch when it was claimed and to claim the offer again from the job's
-  branch. The cover tool refuses a checkout on no branch as before.
+  branch. The cover tool still refuses a checkout on no branch (Dan, 2026-12-10: keep refusing,
+  with a reason that is true). Its refusal used to say the guard could not tell which repository
+  the issues belong to, which stopped being so once such a checkout was placed in its
+  repository, so it now states the rule and the way out (`coverOnNoBranch`): a cover is taken
+  only from a checkout on a branch, and the caller names a path in one.
 - **A pass is one stored record a subject**, under `pass:<SHA-256 of the subject>`. A pass lasts
   past its session on a branch that names an issue and is not the default one, and on an issue.
   Every other pass (the default branch, a branch naming no issue, a checkout on no branch) is

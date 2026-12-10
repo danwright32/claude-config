@@ -1167,6 +1167,13 @@ export const replacedTold = (replaced: Pass | undefined, offer: string, shown: s
 export const onNoBranch = (root: string): string =>
   `${clip(root)} is on no branch, so no pull request could end a pass kept for it and no result could be recorded for the job. Nothing was claimed. Check out the job's branch there, or name a path in the worktree the job is built in, then send the claim again.`
 
+/**
+ * What refuses a cover named from a checkout on no branch, with the way out. The repository of such
+ * a checkout is read, so the refusal states the rule it applies and gives no cause it did not measure.
+ */
+export const coverOnNoBranch = (root: string): string =>
+  `${clip(root)} is on no branch, and a cover is taken only from a checkout that is on a branch. Nothing was covered. Name a path in a checkout of the repository that is on a branch, such as a worktree a phase is built in, then send the cover again.`
+
 async function takeClaim($: EngineInterface, input: Record<string, unknown>, agent: string | null): Promise<Answer> {
   if (agent !== null) return refused($, 'claim', 'subagent', `Only the main session claims an offer for a job. ${SUBAGENT}`, { agent })
   const problem = claimProblem(input)
@@ -1232,7 +1239,7 @@ async function takeCover($: EngineInterface, input: Record<string, unknown>, age
   if (!('subject' in at)) return at
   const { stored } = offer
   const { subject } = at
-  if (subject.branch === null) return refused($, 'cover', 'detached', `${clip(subject.root)} is on no branch, so the guard cannot say which repository these issues belong to. Name a checkout that is on a branch.`)
+  if (subject.branch === null) return refused($, 'cover', 'detached', coverOnNoBranch(subject.root))
   const now = await $.clock.now()
   const session = await $.session.id()
   const headless = await headlessOf($)

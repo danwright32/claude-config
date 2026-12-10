@@ -148,12 +148,17 @@ test('#4743 R5: an exemption on a checkout on no branch is kept for that checkou
   expect(w.logs[0]).toContain('For the detached checkout side. This session only.')
 })
 
-test('#4743 R5: a cover from a linked worktree on no branch is still refused, and nothing is kept', KIT, async ($, on) => {
+test('#4743 R5: a cover from a linked worktree on no branch is still refused, with the rule it is refused by and the way out, and nothing is kept', KIT, async ($, on) => {
   const w = await beside($, on)
   await answered($, w, 'o1')
   const r = await tool($, COVER, { offer: 'o1', issues: [21], path: WT })
-  expect(r.deny).toContain('is on no branch')
+  expect(r.deny).toBe(
+    `${WT} is on no branch, and a cover is taken only from a checkout that is on a branch. Nothing was covered. Name a path in a checkout of the repository that is on a branch, such as a worktree a phase is built in, then send the cover again.`,
+  )
+  // The repository is read for such a checkout, so the refusal never says it cannot be.
+  expect(r.deny).not.toContain('cannot say which repository')
   expect(passesKept(w)).toEqual([])
+  expect(w.events().filter(l => l.kind === 'cover-refused').map(l => l.why)).toEqual(['detached'])
 })
 
 test('the subject is read once for a checkout and its HEAD, and again once HEAD moves', KIT, async ($, on) => {
