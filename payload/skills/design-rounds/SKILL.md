@@ -755,7 +755,7 @@ on the local machine, never in a deployment), or for a mod, the mod's own band f
 
 - **Web**: `node ~/.claude/skills/design-rounds/score/capture-web.mjs --design <settled.html> --build
   <the page's local URL> --out <capture folder> [--fixture <fixture.json>] [--storage <signed in
-  state.json>]`, run from the app's checkout. It asks the settled file
+  state.json>] [--reads-from "<command>"]`, run from the app's checkout. It asks the settled file
   for each frame's whole document (`designFrameDocument(<id>)`, which the settled file gives) and
   draws it as a page of its own, and opens the app's page with `?frame=<id>`, each at the frame's
   width, screenshots both in one Chrome with deterministic rasterization, runs the
@@ -766,6 +766,23 @@ on the local machine, never in a deployment), or for a mod, the mod's own band f
   purpose, the negative control. `--ready '<selector>'` waits for the built page to show its content
   before the picture (at most 30 seconds, then the frame is no score): a streamed page can fire load
   while its loading placeholder is still on screen, which CI once pictured (slate#3947).
+  `--reads-from "<command>"` names the app's own command that prints a JSON list of every file the
+  page's preview pulls in, each written from the root of the repository: its components, styles and
+  tokens, and whatever else decides what it draws. The app's tooling lists them, since which files a
+  route imports differs with each bundler. Name an npm script as `npm run -s <script>`, never plain
+  `npm run`, whose banner on standard output breaks the JSON. The adapter runs the command itself, in the checkout it
+  draws, so the list is made for the commit captured and never read from a file written earlier: a
+  checkout with uncommitted changes is not listed, and one that changed while the capture ran has
+  its list left out, each said in the capture's notes. It refuses a path that is no file git
+  tracks, records a tracked link beside the file it leads to, and adds by itself the adapter's own
+  inputs and the tracked `package.json`, lockfiles and bundler and styling settings (`next.config`,
+  `vite.config`, `tailwind.config`, `postcss.config`, `tsconfig.json` and the like) in the app's
+  folder and above it, and the app folder's tracked `index.html`, which a Vite app serves as `/`. It also checks the list against what it saw: every file the built page asked
+  its own server for that is a tracked file (one under `public/`, a source file a dev server serves
+  by its path) must be on the list, or the capture stops, naming it. A bundle the server builds
+  maps to no file, so that check catches a short list and never proves a whole one. With the list
+  recorded, an update from main that touches none of those files does not need a new score (below);
+  without it the score counts only on the code it was measured on, and says so.
 - **SwiftUI**: `node capture-web.mjs --design <settled.html> --out <folder> --design-only` draws the
   design's side; then a snapshot test in the app's UI test target, using
   `score/swiftui/DesignScoreTests/DesignScoreCapture.swift` (copied into that target), renders the
@@ -869,6 +886,34 @@ the issue or the milestone, `gh pr merge` and `merge-when-ready.sh`; a GraphQL `
 refused, since `gh issue close` does the same readably. Anything it cannot read refuses, saying
 what. There is no override: a difference Dan means to keep is a new round or an exception in his
 words.
+
+**A branch update that leaves the design untouched keeps its score** (claude-config#4474).
+Bringing a branch up to date with main makes new code even when nothing the design is drawn from
+changed. Where no score was measured on that code, the gate carries the newest score posted to it
+when that score recorded what its preview reads (`--reads-from`, above) and every one of those files
+is the same, byte for byte, in the code it was measured on and the code being closed on. It then
+says the score was carried, and from which commit. It refuses as before, saying which, when the
+newest score recorded no list or no time it was measured, when a listed file differs or is gone
+(the first few are named), or when GitHub's listing of either commit's files was cut short; and an
+older score is never carried past a newer one. Newest is the score measured last, by the time the
+capture recorded, never the one posted last, since two runs can post out of order; the time posted
+and then the comment's id break a tie. A time measured more than two minutes after GitHub's time
+for posting it came from a Mac whose clock ran ahead, so that score is placed by when it was posted
+and never carried. A clock running behind cannot be seen that way, so the newest is not carried
+either where another score was posted after it: the two clocks then disagree on which was measured
+last. The cost is that a score posted late stops a newer one being carried; score the code being
+closed on instead. A carried score is still held to the design file as
+committed on the code being closed on. The list is the app's to get right: a file left off it can
+change the build with the old score still carried, so when in doubt leave `--reads-from` out and
+score again. The daily reopen check takes its own reading of every close that stood on a carried
+score: it names, in one comment on the Match issue and in what it tells Dan, each file that differs
+between the two commits, is not on the list, and sits in the very folder a listed file is in, never
+one above or below it, whatever its ending, since a file beside a listed one is the likeliest one the lister missed. It leaves the issue closed, since only a person can say whether the preview
+reads one; if it does, reopen the issue and score that code again. A score posted on a Match issue
+after it was closed changes nothing about that close, whatever code it was measured on and
+whichever way it reads: the check judges a close on the scores posted by then.
+It neither reopens a closed issue nor keeps one closed, and it is read when the issue is closed
+again.
 
 The Match issue is the one whose body carries the mark itself, outside code; an issue quoting the
 mark in backticks or a code block to document it is not one (claude-config#1394). A design Dan

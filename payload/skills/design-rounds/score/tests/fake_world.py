@@ -22,6 +22,7 @@ class Repo:
         self.events = {}           # number -> [event]
         self.milestones = {}       # number -> milestone
         self.files = {}            # (path, sha) -> bytes
+        self.trees = {}            # tree sha -> {path: blob sha}, every file it holds
 
 
 class World:
@@ -112,6 +113,13 @@ class World:
             until = query.get("until", "9999")
             older = [sha for t, sha in r.history if t <= until]
             return 0, json.dumps([{"sha": older[-1]}] if older else []), ""
+        if rest[:2] == ["git", "trees"] and len(rest) == 3:
+            # The recursive listing, in the shape GitHub answers with: {path, mode, type, sha} an entry.
+            blobs = r.trees.get(rest[2])
+            if blobs is None:
+                return 1, "", "HTTP 404: Not Found\n"
+            entries = [{"path": path, "mode": "100644", "type": "blob", "sha": sha} for path, sha in sorted(blobs.items())]
+            return 0, json.dumps({"sha": rest[2], "tree": entries, "truncated": False}), ""
         if rest[0] == "contents":
             sha = query.get("ref")
             data = r.files.get(("/".join(rest[1:]), sha))
