@@ -5024,7 +5024,9 @@ be read or never answering, and fails the same comparison with the switch on.
 
 A fault of the line's script never changes what merges. A missing file, a non zero exit, no answer
 inside the bound or anything but its one answer line is said and counted, and the run goes on as it
-would without the line. Three faults running in one repository write a breaker
+would without the line. Each subcommand's faults are counted by themselves, so one that faults in
+every run is not hidden by the switch read answering before it. Three faults running of one
+subcommand in one repository write a breaker
 (`hooks/lib/merge-ahead-call.sh`, the file `breaker` in that repository's folder under
 `MWR_LINE_DIR`), good for 24 hours: every run in that repository says it at its start, with when it
 ends in Eastern time, and does not run the script; it is noted once in the issue spool; and removing
@@ -5032,7 +5034,9 @@ the file ends it sooner. A breaker that cannot be read is written again to end 2
 read as none and never left to stand for ever. Each read of the switch is recorded too, and three
 failed reads running (neither a clean answer nor a 404) of a switch that was on when last read
 cleanly are noted in the issue spool, once (`hooks/test-merge-ahead-call.sh`, and section 35 of
-`hooks/test-merge-when-ready-line.sh` for what the helper says and notes).
+`hooks/test-merge-when-ready-line.sh` for what the helper says and notes). Several runs at once in
+one repository share none of this unprotected: each run's script speaks to a file of its own, and
+the switch's record is updated under a lock (`hooks/lib/pid-lock.sh`).
 
 A pull request whose branch is under `merge-line/`, where the line will keep the code it tests
 ahead of its turn, is never merged: the helper refuses it at its first look, in every repository,

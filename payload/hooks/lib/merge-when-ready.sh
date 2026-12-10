@@ -278,9 +278,11 @@
 # test-merge-when-ready-line.sh holds against a recorded call log (section 34).
 #   A FAULT of the script (the file missing, a non zero exit, no answer inside its bound, or anything
 # but its one answer line) never changes what merges: it is said, counted, and the run goes on as it
-# would without the line. Three faults running in one repository write a breaker there
-# (lib/merge-ahead-call.sh), good for 24 hours, said at the start of every run in that repository
-# and noted once in the issue spool; while it stands the script is not run there at all. Each read
+# would without the line. Three faults running of one subcommand in one repository write a breaker
+# there (lib/merge-ahead-call.sh), good for 24 hours, said at the start of every run in that
+# repository and noted once in the issue spool; while it stands the script is not run there at all.
+# Each subcommand's faults are counted by themselves, so one that faults in every run reaches the
+# breaker though the switch read before it answers each time. Each read
 # of the switch is recorded too, and three failed reads running (neither a clean answer nor a 404)
 # of a switch that was on when last read cleanly are noted in the issue spool, once.
 #   A pull request whose branch is under merge-line/ is refused at the first look, in every
@@ -718,7 +720,7 @@ ahead_call(){   # ahead_call <subcommand> [arguments]: 0 with its answer in MAH_
   ahead_faulted
   return 1
 }
-ahead_unread(){ mah_fault "$(now)" "$1 answered '${MAH_ANS:0:120}', which is not an answer it gives"; ahead_faulted; }
+ahead_unread(){ mah_fault "$(now)" "$1" "$1 answered '${MAH_ANS:0:120}', which is not an answer it gives"; ahead_faulted; }
 # Once a run, at the first look that finds the pull request open on the default branch.
 ahead_switch(){
   local verdict reason how n names
@@ -730,7 +732,9 @@ ahead_switch(){
     "on read=clean"|"off read=clean"|"off read=absent"|"off read=failed"|"off read=none") ;;
     *) ahead_unread enabled; return 0 ;;
   esac
-  mah_ok
+  # Each subcommand's run of faults ends at its own answer and no other's (see merge-ahead-call.sh):
+  # this one is asked first in every run, so its answer must not end the count of what follows it.
+  mah_ok enabled
   mah_switch_read "$(now)" "$verdict" "${how#read=}"
   [ -z "$MAH_SWITCH_UNKEPT" ] || say "The read of the merge line's switch in $slug could not be recorded in $MAH_DIR/switch, so a switch that stops being readable there will not be noticed."
   if [ "$how" = "read=failed" ] && [ "$MAH_LAST_CLEAN" = on ]; then
@@ -744,13 +748,13 @@ ahead_switch(){
   say "The merge line (lib/merge-ahead.sh) is switched on for $slug."
   ahead_call sweep --repo "$slug" || return 0
   case "$MAH_ANS" in
-    "clean calls="*) mah_ok ;;
+    "clean calls="*) mah_ok sweep ;;
     "leftover "*)
-      mah_ok
+      mah_ok sweep
       read -r _ n names _ <<<"$MAH_ANS"
       say "$slug holds $n branch(es) under merge-line/ ($names). The merge line makes none yet, so none is its own and nothing was deleted." ;;
     "unreadable "*)
-      mah_ok
+      mah_ok sweep
       say "The merge line could not list the branches under merge-line/ in $slug, so whether one was left behind is not known." ;;
     *) ahead_unread sweep ;;
   esac
@@ -767,7 +771,7 @@ ahead_record_merge(){
   [[ "$at" =~ ^[0-9TZ:-]+$ ]] || at=""
   ahead_call record-merge --repo "$slug" --pr "$pr" --head "$head" --now "$(now)" ${sha:+--sha "$sha"} ${at:+--merged-at "$at"} || return 0
   case "$MAH_ANS" in
-    "recorded sha="*|"already sha="*) mah_ok ;;
+    "recorded sha="*|"already sha="*) mah_ok record-merge ;;
     *) ahead_unread record-merge ;;
   esac
 }

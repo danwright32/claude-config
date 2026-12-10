@@ -8,19 +8,30 @@
 # THE RULE IT KEEPS. The line's script is a child process run under a bound, and it can only ever
 # add to a merge: whatever goes wrong with it (the file missing, a non zero exit, no answer inside
 # the bound, anything on standard output but its one answer line) is a FAULT, and after a fault the
-# caller merges exactly as it would with no line at all. Three faults running in one repository
-# write a BREAKER there, good for 24 hours, and while it stands the script is not run for that
-# repository at all. An answer the caller could read ends the run of faults.
+# caller merges exactly as it would with no line at all. Three faults running of one subcommand in
+# one repository write a BREAKER there, good for 24 hours, and while it stands the script is not run
+# for that repository at all. Each subcommand's faults are counted by themselves, and an answer the
+# caller could read ends only that subcommand's run of them: a run asks the switch before anything
+# else, so a count that every answer ended would never get past one for what is asked after it.
+#
+# SEVERAL RUNS AT ONCE in one repository are the ordinary case, so nothing here is shared between
+# two of them unprotected: each run's script speaks to a file named for that run, the switch's
+# record is read and written back under a lock (lib/pid-lock.sh), and the breaker and the mark that
+# a lost switch was noted are each made by whichever run gets there first.
 #
 # WHAT IT KEEPS, under <the line's folder>/<owner>/<repo>/ (MWR_LINE_DIR, by default
 # ~/.claude/state/merge-line, never synced; the same folder is handed to the script, so the two
 # never disagree about where it is):
-#   faults    one line per fault since the last answer, "<epoch second> <why>"
+#   faults.<subcommand>
+#             one line per fault of that subcommand since its last answer, "<epoch second> <why>"
 #   breaker   "until <epoch second>", "since <epoch second>" and "why <the last fault>", made only by
 #             the run whose fault was the third, so of several runs faulting together one writes it
 #   switch    "last-clean <on|off>", "failed <failed reads running>" and "last-read <how> <epoch
 #             second>": the outcome of each read of the repository's switch
-#   stderr    what the script's last run printed for a person, read into a fault's reason
+#   stderr.<pid>
+#             what the script printed for a person in the call that run is making now, read into a
+#             fault's reason and removed after the call. One a killed run left is removed by the
+#             next call, once its pid is gone
 #
 #   mah_init <owner/repo> <script> <bound in seconds>
 #                             1, with MAH_DIR empty, for a name that is not exactly an owner and a
@@ -32,27 +43,34 @@
 #   mah_run <now> <a gh token, or nothing> <subcommand> [arguments]
 #                             0 with the answer line, less its "<subcommand>: ", in MAH_ANS. 1 on a
 #                             fault, already counted as mah_fault counts one
-#   mah_fault <now> <why>     counts a fault: MAH_FAULT is why, MAH_COUNT how many are now running
-#                             (empty when it could not be recorded), and MAH_TRIPPED is 1 when this
-#                             one wrote the breaker, with MAH_UNTIL and MAH_WHY
-#   mah_ok                    an answer was read: the run of faults is over
+#   mah_fault <now> <subcommand> <why>
+#                             counts a fault: MAH_FAULT is why, MAH_COUNT how many of that
+#                             subcommand's are now running (empty when it could not be recorded), and
+#                             MAH_TRIPPED is 1 when this one wrote the breaker, with MAH_UNTIL and
+#                             MAH_WHY
+#   mah_ok <subcommand>       its answer was read: that subcommand's run of faults is over
 #   mah_switch_read <now> <on|off> <clean|absent|failed|none>
 #                             records one read of the switch. MAH_LAST_CLEAN is the last clean answer
 #                             (empty when there has been none), MAH_SWITCH_LOST is how many failed
 #                             reads are running when that reached MAH_SWITCH_FAILS in a repository
 #                             whose last clean answer was on, set once for each such run of them, and
-#                             MAH_SWITCH_UNKEPT is 1 when the record could not be written
+#                             MAH_SWITCH_UNKEPT is 1 when the record could not be written, or its
+#                             lock not taken inside MAH_LOCK_SECONDS
 
 # Its own folder by parameter expansion, never dirname (claude-config#1104, test-lib-self-locate.sh).
 _MAH_LIB="${BASH_SOURCE[0]%/*}"; [ "$_MAH_LIB" != "${BASH_SOURCE[0]}" ] || _MAH_LIB=.
 # shellcheck source=bounded-run.sh
 . "$_MAH_LIB/bounded-run.sh" 2>/dev/null
+# shellcheck source=pid-lock.sh
+. "$_MAH_LIB/pid-lock.sh" 2>/dev/null
 
 # Settings, not measurements: how many faults running write a breaker, how long it stands, and how
-# many failed reads running of a switch that was on are worth a note.
+# many failed reads running of a switch that was on are worth a note, and how long a run waits for
+# the lock on the switch's record, which another run holds only for the moment it takes to write it.
 MAH_FAULTS=3
 MAH_BREAKER_SECONDS=86400
 MAH_SWITCH_FAILS=3
+MAH_LOCK_SECONDS=10
 
 MAH_ROOT=""; MAH_DIR=""; MAH_SCRIPT=""; MAH_BOUND=""
 MAH_ANS=""; MAH_FAULT=""; MAH_COUNT=""; MAH_TRIPPED=""; MAH_UNTIL=""; MAH_WHY=""; MAH_BREAKER=""
@@ -111,9 +129,13 @@ mah_breaker(){
   return 0
 }
 
+# The file a subcommand's faults are counted in. Anything but a plain name is counted as one other.
+_mah_faults_file(){ case "$1" in ''|*[!a-z-]*) printf '%s' "$MAH_DIR/faults.other" ;; *) printf '%s' "$MAH_DIR/faults.$1" ;; esac; }
+
 mah_fault(){
-  local t="$1" why n f="$MAH_DIR/faults"
-  why="$(_mah_one_line "$2")"
+  local t="$1" why n f
+  f="$(_mah_faults_file "$2")"
+  why="$(_mah_one_line "$3")"
   MAH_FAULT="$why"; MAH_COUNT=""; MAH_TRIPPED=""
   mkdir -p "$MAH_DIR" 2>/dev/null
   { printf '%s %s\n' "$t" "$why" >> "$f"; } 2>/dev/null || return 0
@@ -129,16 +151,26 @@ mah_fault(){
   return 0
 }
 
-mah_ok(){ rm -f "$MAH_DIR/faults" 2>/dev/null; return 0; }
+mah_ok(){ rm -f "$(_mah_faults_file "$1")" 2>/dev/null; return 0; }
 
 mah_run(){
-  local t="$1" tok="$2" sub="$3" err said="" why
+  local t="$1" tok="$2" sub="$3" err said="" why old
   shift 2
   MAH_ANS=""
-  [ -f "$MAH_SCRIPT" ] || { mah_fault "$t" "$MAH_SCRIPT is missing"; return 1; }
-  declare -F bounded_run >/dev/null || { mah_fault "$t" "$_MAH_LIB/bounded-run.sh is missing, so the script cannot be run under a bound"; return 1; }
+  [ -f "$MAH_SCRIPT" ] || { mah_fault "$t" "$sub" "$MAH_SCRIPT is missing"; return 1; }
+  declare -F bounded_run >/dev/null || { mah_fault "$t" "$sub" "$_MAH_LIB/bounded-run.sh is missing, so the script cannot be run under a bound"; return 1; }
   mkdir -p "$MAH_DIR" 2>/dev/null
-  err="$MAH_DIR/stderr"; { : > "$err"; } 2>/dev/null || err=/dev/null
+  # What a killed run left behind is removed once its pid is gone, and only then: a file whose run
+  # may still be there is that run's to read.
+  if declare -F pid_running >/dev/null; then
+    for old in "$MAH_DIR"/stderr.*; do
+      [ -f "$old" ] || continue
+      case "${old##*.}" in ''|*[!0-9]*) continue ;; esac
+      pid_running "${old##*.}"
+      [ $? -ne 1 ] || rm -f "$old" 2>/dev/null
+    done
+  fi
+  err="$MAH_DIR/stderr.$$"; { : > "$err"; } 2>/dev/null || err=/dev/null
   # What the script says for a person goes to a file, so standard output is its answer line alone.
   # The token, when one is passed, goes in the environment and never on a command line.
   if [ -n "$tok" ]; then
@@ -151,42 +183,62 @@ mah_run(){
       124) why="$sub did not answer within ${MAH_BOUND}s and was stopped" ;;
       *) why="$sub exited $BOUNDED_RC" ;;
     esac
-    [ "$err" = /dev/null ] || said="$(head -c 200 "$err" 2>/dev/null)"
-    mah_fault "$t" "$why${said:+: $said}"
+    [ "$err" = /dev/null ] || { said="$(head -c 200 "$err" 2>/dev/null)"; rm -f "$err" 2>/dev/null; }
+    mah_fault "$t" "$sub" "$why${said:+: $said}"
     return 1
   fi
+  [ "$err" = /dev/null ] || rm -f "$err" 2>/dev/null
   case "$BOUNDED_OUT" in
     *$'\n'*) ;;
     "$sub: "?*) MAH_ANS="${BOUNDED_OUT#"$sub: "}"; return 0 ;;
   esac
-  mah_fault "$t" "$sub printed '${BOUNDED_OUT:0:120}', not its one answer line"
+  mah_fault "$t" "$sub" "$sub printed '${BOUNDED_OUT:0:120}', not its one answer line"
   return 1
 }
 
-mah_switch_read(){
-  local t="$1" f="$MAH_DIR/switch" last="" fails=""
-  MAH_LAST_CLEAN=""; MAH_SWITCH_LOST=""; MAH_SWITCH_UNKEPT=""
-  if [ -f "$f" ]; then
-    last="$(_mah_field "$f" last-clean)"; case "$last" in on|off) ;; *) last="" ;; esac
-    fails="$(_mah_whole "$(_mah_field "$f" failed)" 6)"
-  fi
+# The record as it stands, into the caller's last and fails.
+_mah_switch_load(){
+  last=""; fails=0
+  [ -f "$1" ] || return 0
+  last="$(_mah_field "$1" last-clean)"; case "$last" in on|off) ;; *) last="" ;; esac
+  fails="$(_mah_whole "$(_mah_field "$1" failed)" 6)"
   [ -n "$fails" ] || fails=0
+}
+
+mah_switch_read(){
+  local t="$1" f="$MAH_DIR/switch" last="" fails=0
+  MAH_LAST_CLEAN=""; MAH_SWITCH_LOST=""; MAH_SWITCH_UNKEPT=""
+  case "$3" in
+    clean|absent|failed) ;;
+    *) _mah_switch_load "$f"; MAH_LAST_CLEAN="$last"; return 0 ;;
+  esac
+  mkdir -p "$MAH_DIR" 2>/dev/null
+  # Read, changed and written back under one lock, so of several runs reading the switch at once
+  # each one's read is counted. Without the lock nothing is written: the caller is told.
+  if ! declare -F take_pid_lock >/dev/null || ! take_pid_lock "$f.lock" "$MAH_LOCK_SECONDS" 2>/dev/null; then
+    _mah_switch_load "$f"
+    [ "$3" != clean ] || last="$2"
+    MAH_LAST_CLEAN="$last"; MAH_SWITCH_UNKEPT=1
+    return 0
+  fi
+  _mah_switch_load "$f"
   case "$3" in
     clean) last="$2"; fails=0 ;;
     absent) fails=0 ;;
     failed) fails=$(( fails + 1 )) ;;
-    *) MAH_LAST_CLEAN="$last"; return 0 ;;
   esac
   MAH_LAST_CLEAN="$last"
-  if ! { mkdir -p "$MAH_DIR" && printf 'last-clean %s\nfailed %s\nlast-read %s %s\n' "$last" "$fails" "$3" "$t" > "$f.$$" && mv -f "$f.$$" "$f"; } 2>/dev/null; then
+  if { printf 'last-clean %s\nfailed %s\nlast-read %s %s\n' "$last" "$fails" "$3" "$t" > "$f.$$" && mv -f "$f.$$" "$f"; } 2>/dev/null; then
+    if [ "$fails" -eq 0 ]; then
+      rm -f "$f.noted" 2>/dev/null
+    elif [ "$fails" -ge "$MAH_SWITCH_FAILS" ] && [ "$last" = on ] && ( set -C; : > "$f.noted" ) 2>/dev/null; then
+      # Made with noclobber, and removed when a read answers, so one run of failed reads is noted once.
+      MAH_SWITCH_LOST="$fails"
+    fi
+  else
+    rm -f "$f.$$" 2>/dev/null
     MAH_SWITCH_UNKEPT=1
-    return 0
   fi
-  if [ "$fails" -eq 0 ]; then
-    rm -f "$f.noted" 2>/dev/null
-  elif [ "$fails" -ge "$MAH_SWITCH_FAILS" ] && [ "$last" = on ] && ( set -C; : > "$f.noted" ) 2>/dev/null; then
-    # Made with noclobber, and removed when a read answers, so one run of failed reads is noted once.
-    MAH_SWITCH_LOST="$fails"
-  fi
+  rm -f "$f.lock" 2>/dev/null
   return 0
 }

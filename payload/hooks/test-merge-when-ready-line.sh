@@ -705,8 +705,9 @@ check_eq "#4770 R8 control: one read of the switch" "1" "$(r8_reads)"
 #     run says so, lists the branches under merge-line/ once and records its merge in this Mac's
 #     ledger. A fault of the line's script (a non zero exit, no answer inside its bound, or a line
 #     that is not its answer) never changes what merges: the run goes on as it would without the
-#     line. Three faults running in one repository write a breaker that keeps the script from being
-#     run there for 24 hours, said at the start of every run and noted in the issue spool once.
+#     line. Three faults running of one subcommand in one repository write a breaker that keeps
+#     the script from being run there for 24 hours, said at the start of every run and noted in
+#     the issue spool once.
 # =================================================================================================
 LEDGER="$MWR_LINE_DIR/acme/widget/merged.jsonl"
 BREAKER="$MWR_LINE_DIR/acme/widget/breaker"
@@ -760,7 +761,7 @@ out="$(MWR_LINE_SCRIPT="$LS/record-crashes.sh" run 7 --squash)"; rc=$?
 check "#4770 a fault recording the merge is said" "The merge line's script faulted (record-merge exited 3)" "$out"
 check "#4770 and the merge it could not record still landed, with exit 0" "Merged #7 in acme/widget at ${OLD:0:7}|0" "$(printf '%s\n' "$out" | grep -o 'Merged #7 in acme/widget at [0-9a-f]*')|$rc"
 
-# Three faults running write the breaker.
+# Three faults running of one subcommand write the breaker.
 fresh "$OLD" 0 "$GREEN"; switch_on
 out="$(MWR_LINE_SCRIPT="$LS/crash.sh" run 7 --squash)"
 check "#4770 the first fault is counted" "(fault 1 of 3 running in acme/widget)" "$out"
@@ -790,8 +791,11 @@ check "#4770 and the line is on again" "$LINE_ON_SAID" "$out"
 check_eq "#4770 and the breaker is gone" "0|no" "$rc|$([ -e "$BREAKER" ] && echo yes || echo no)"
 # A second before its end it still holds.
 again; switch_on; mkdir -p "$MWR_LINE_DIR/acme/widget"; printf 'until %s\nsince 1000000\nwhy x\n' "$(( 1000000 + 86400 ))" > "$BREAKER"; printf '%s' "$(( 1000000 + 86399 ))" > "$ST/clock"
-out="$(run 7 --squash)"
-check_not "#4770 a breaker a second from its end still holds" "$LINE_ON_SAID" "$out"
+out="$(run 7 --squash)"; rc=$?
+check "#4770 a breaker a second from its end still holds: the run says it, with its end and its reason" "The merge line (lib/merge-ahead.sh) is off for acme/widget on this Mac until 1970-01-13 8:46 AM ET: its script faulted 3 times running, the last time because x." "$out"
+check_eq "#4770 a breaker a second from its end still holds: the merge lands, the breaker is left as it was and the switch is not read" "0|until $(( 1000000 + 86400 ))|since 1000000|why x|0" \
+  "$rc|$(paste -sd '|' "$BREAKER" 2>/dev/null)|$(grep -c -x -F -- "$SWITCH_READ" "$ST/gh-calls")"
+check_not "#4770 a breaker a second from its end still holds: the line is not on" "$LINE_ON_SAID" "$out"
 # A breaker that cannot be read is never read as none and never lasts for ever: it is written again.
 for broken in 'garbage' 'until soon' "until $(( 1000000 + 86400 * 30 ))" ''; do
   again; switch_on; mkdir -p "$MWR_LINE_DIR/acme/widget"; printf '%s\n' "$broken" > "$BREAKER"
@@ -811,6 +815,23 @@ again; switch_on
 out="$(MWR_LINE_SCRIPT="$LS/crash.sh" run 7 --squash)"
 check "#4770 and the next fault is the first of a new run of them" "(fault 1 of 3 running in acme/widget)" "$out"
 check_eq "#4770 so no breaker is written" "no" "$([ -e "$BREAKER" ] && echo yes || echo no)"
+# A subcommand that faults on every run reaches the breaker, though the switch's own read answers in
+# each of those runs. Ten runs each: the third writes the breaker, and the seven after it run nothing.
+for part in sweep record; do
+  case "$part" in sweep) each=2; sub=sweep ;; *) each=3; sub=record-merge ;; esac
+  fresh "$OLD" 0 "$GREEN"; switch_on; trail=""; third=""
+  for n in 1 2 3 4 5 6 7 8 9 10; do
+    [ "$n" -eq 1 ] || { again; switch_on; }
+    out="$(MWR_LINE_SCRIPT="$LS/$part-crashes.sh" run 7 --squash)"; rc=$?
+    trail="$trail $rc:$(ls_runs)"
+    [ "$n" -ne 3 ] || third="$out"
+  done
+  check_eq "#4770 a $sub that faults on every run: each of ten runs merges, and the script is not run after the third" " 0:$each 0:$each 0:$each 0: 0: 0: 0: 0: 0: 0:" "$trail"
+  check "#4770 a $sub that faults on every run: the third fault is counted as the third" "The merge line's script faulted ($sub exited 3), so this run merges as it would without the line (fault 3 of 3 running in acme/widget)." "$third"
+  check_eq "#4770 a $sub that faults on every run: the breaker is written, naming it" "why $sub exited 3" "$(grep '^why ' "$BREAKER" 2>/dev/null)"
+  check "#4770 a $sub that faults on every run: the tenth run says the breaker" "its script faulted 3 times running, the last time because $sub exited 3." "$out"
+  check_eq "#4770 a $sub that faults on every run: noted in the issue spool, once" "1" "$(spool | grep -c 'turned the merge line off')"
+done
 
 # The switch's reads are recorded: three failed reads running, in a repository whose last clean
 # answer was on, are noted in the issue spool, once. A failed read is not a 404 or a clean answer.

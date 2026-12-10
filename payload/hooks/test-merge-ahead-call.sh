@@ -56,7 +56,7 @@ reset
 # =================================================================================================
 script 'echo "about to answer" >&2; printf "%s: token=%s dir=%s args=%s\n" "$1" "${GH_TOKEN:-none}" "$MWR_LINE_DIR" "$*"'
 mah_run "$T" "" enabled --repo "$R"; rc=$?
-check_eq "#4770 an answer is returned without the subcommand's name, and is no fault" "0|token=none dir=$MWR_LINE_DIR args=enabled --repo $R|no" "$rc|$MAH_ANS|$(there "$D/faults")"
+check_eq "#4770 an answer is returned without the subcommand's name, and is no fault" "0|token=none dir=$MWR_LINE_DIR args=enabled --repo $R|no" "$rc|$MAH_ANS|$(there "$D/faults.enabled")"
 mah_run "$T" "token-for-writer" enabled --repo "$R"; rc=$?
 check_eq "#4770 a token passed reaches the script in its environment, never among its arguments" "0|token=token-for-writer dir=$MWR_LINE_DIR args=enabled --repo $R" "$rc|$MAH_ANS"
 mah_run "$T" "" enabled --repo "$R"
@@ -72,7 +72,7 @@ check_eq "#4770 a missing script is a fault, counted" "1|$SCRIPT is missing|1|" 
 reset; script 'echo "boom: line one" >&2; echo "line two" >&2; exit 7'
 mah_run "$T" "" enabled; rc=$?
 check_eq "#4770 a non zero exit is a fault, with what the script said for a person on one line" "1|enabled exited 7: boom: line one line two" "$rc|$MAH_FAULT"
-check_eq "#4770 the fault is kept as one line, with its time" "$T enabled exited 7: boom: line one line two" "$(cat "$D/faults" 2>/dev/null)"
+check_eq "#4770 the fault is kept as one line, with its time" "$T enabled exited 7: boom: line one line two" "$(cat "$D/faults.enabled" 2>/dev/null)"
 reset; script 'echo "enabled: on"; exit 3'
 mah_run "$T" "" enabled; rc=$?
 check_eq "#4770 an answer line beside a non zero exit is still a fault" "1|" "$rc|$MAH_ANS"
@@ -87,11 +87,12 @@ reset; mah_init "$R" "$SCRIPT" 1
 script "mkfifo '$WORKDIR/never-written' && read -r _ < '$WORKDIR/never-written'"
 mah_run "$T" "" enabled; rc=$?
 check_eq "#4770 a script that does not answer inside the bound is stopped, and that is a fault" "1|enabled did not answer within 1s and was stopped" "$rc|$MAH_FAULT"
-mah_fault "$T" "the caller could not read it"
+mah_fault "$T" enabled "the caller could not read it"
 check_eq "#4770 a fault the caller names is counted with the script's own" "the caller could not read it|2" "$MAH_FAULT|$MAH_COUNT"
 
 # =================================================================================================
-# 4. Three faults running write the breaker, once, and an answer the caller read ends the run of them.
+# 4. Three faults running of one subcommand write the breaker, once, and an answer the caller read
+#    ends that subcommand's run of them.
 # =================================================================================================
 reset; script 'exit 7'
 mah_run "$T" "" enabled; first="$MAH_COUNT|$MAH_TRIPPED"
@@ -100,20 +101,37 @@ check_eq "#4770 one fault and then two write no breaker" "1| 2||no" "$first $sec
 mah_run "$((T + 20))" "" enabled; rc=$?
 check_eq "#4770 the third fault running writes the breaker, good for 24 hours from that fault" "1|3|1|$((T + 20 + DAY))|enabled exited 7" "$rc|$MAH_COUNT|$MAH_TRIPPED|$MAH_UNTIL|$MAH_WHY"
 check_eq "#4770 the breaker says when it ends, when it was written and why" "until $((T + 20 + DAY))|since $((T + 20))|why enabled exited 7" "$(paste -sd '|' "$D/breaker" 2>/dev/null)"
-check_eq "#4770 and the run of faults is over" "no" "$(there "$D/faults")"
+check_eq "#4770 and the run of faults is over" "no" "$(there "$D/faults.enabled")"
 # Two more runs faulting while it stands (as runs already past their own look at it can): neither
 # writes it again or moves its end.
 mah_run "$((T + 30))" "" enabled; mah_run "$((T + 40))" "" enabled; mah_run "$((T + 50))" "" enabled
 check_eq "#4770 a breaker that stands is not written again by a later third fault" "|until $((T + 20 + DAY))" "$MAH_TRIPPED|$(grep '^until ' "$D/breaker")"
 reset; script 'exit 7'
 mah_run "$T" "" enabled; mah_run "$T" "" enabled
-mah_ok
-check_eq "#4770 an answer the caller read ends the run of faults" "no" "$(there "$D/faults")"
+mah_ok enabled
+check_eq "#4770 an answer the caller read ends the run of faults" "no" "$(there "$D/faults.enabled")"
 mah_run "$T" "" enabled
 check_eq "#4770 so the next fault is the first again" "1|" "$MAH_COUNT|$MAH_TRIPPED"
+# Each subcommand's faults are counted by themselves. One that faults on every run reaches the
+# breaker though another answers in each of those runs, and an answer ends only its own run of faults.
+reset; script '[ "$1" = sweep ] && exit 3; echo "$1: fine"'
+trail=""
+for n in 1 2 3 4 5 6 7 8 9 10; do
+  if mah_breaker "$((T + n))"; then trail="$trail off"; continue; fi
+  mah_run "$((T + n))" "" enabled && mah_ok enabled
+  mah_run "$((T + n))" "" sweep && mah_ok sweep
+  trail="$trail $MAH_COUNT$MAH_TRIPPED"
+done
+check_eq "#4770 a subcommand that faults on every run reaches the breaker, though another answers in each run" " 1 2 31 off off off off off off off" "$trail"
+check_eq "#4770 and the breaker names the subcommand that faulted" "why sweep exited 3" "$(grep '^why ' "$D/breaker" 2>/dev/null)"
+reset; script '[ "$1" = sweep ] && exit 3; echo "$1: fine"'
+mah_run "$T" "" sweep; mah_run "$T" "" sweep
+mah_run "$T" "" enabled && mah_ok enabled
+mah_run "$T" "" sweep
+check_eq "#4770 an answer from one subcommand does not end another's run of faults" "3|1" "$MAH_COUNT|$MAH_TRIPPED"
 # A fault that cannot be recorded is still a fault, with no count.
 reset; mkdir -p "$MWR_LINE_DIR"; : > "$MWR_LINE_DIR/acme"
-mah_fault "$T" "x"
+mah_fault "$T" enabled "x"
 check_eq "#4770 a fault that cannot be recorded has no count and writes no breaker" "x||" "$MAH_FAULT|$MAH_COUNT|$MAH_TRIPPED"
 
 # =================================================================================================
@@ -170,6 +188,50 @@ check_eq "#4770 a record that cannot be read counts from nothing, never from wha
 reset; mkdir -p "$MWR_LINE_DIR"; : > "$MWR_LINE_DIR/acme"
 mah_switch_read "$T" on clean
 check_eq "#4770 a record that cannot be written is said to its caller" "1" "$MAH_SWITCH_UNKEPT"
+
+# =================================================================================================
+# 7. Several helpers at once in one repository, each a process of its own as the helper is: each
+#    reads what its own run of the script said, and no read of the switch is lost.
+# =================================================================================================
+# Two runs whose scripts fault at once. Each script speaks and then waits at a gate. Opening a gate
+# to write returns once that script is reading it, so both have spoken before either is let go.
+reset; pids=""
+script 'echo "said by $TAG" >&2; read -r _ < "$GATE"; exit 7'
+for tag in one two; do
+  mkfifo "$WORKDIR/gate.$tag"
+  TAG="$tag" GATE="$WORKDIR/gate.$tag" bash -c '. "$1"; mah_init "$2" "$3" 600; mah_run "$4" "" enabled; printf "%s" "$MAH_FAULT" > "$5"' \
+    _ "$DIR/lib/merge-ahead-call.sh" "$R" "$SCRIPT" "$T" "$WORKDIR/said.$tag" &
+  pids="$pids $!"
+done
+exec 7> "$WORKDIR/gate.one"; exec 8> "$WORKDIR/gate.two"
+exec 7>&- 8>&-
+# shellcheck disable=SC2086
+wait $pids
+check_eq "#4770 two runs faulting at once each read what their own script said" "enabled exited 7: said by one|enabled exited 7: said by two" \
+  "$(cat "$WORKDIR/said.one" 2>/dev/null)|$(cat "$WORKDIR/said.two" 2>/dev/null)"
+check_eq "#4770 and neither leaves the file it read behind" "stderr*" "$(cd "$D" && echo stderr*)"
+# What a run that was killed left behind is removed by the next run, and a live run's file is not.
+reset; mkdir -p "$D"; script 'echo "enabled: on"'
+( : ) & gone=$!; wait "$gone"
+: > "$D/stderr.$gone"; : > "$D/stderr.$PPID"
+mah_run "$T" "" enabled
+check_eq "#4770 a dead run's leftover is removed, and a live run's file is left alone" "no|yes" "$(there "$D/stderr.$gone")|$(there "$D/stderr.$PPID")"
+# Six failed reads of the switch at once, each held at a gate until all six are there.
+reset; mah_switch_read "$T" on clean; pids=""
+for i in 3 4 5 6 7 8; do
+  mkfifo "$WORKDIR/start.$i"
+  bash -c '. "$1"; mah_init "$2" "$3" 600; read -r _ < "$5"; mah_switch_read "$4" off failed; printf "%s" "$MAH_SWITCH_LOST$MAH_SWITCH_UNKEPT" > "$6"' \
+    _ "$DIR/lib/merge-ahead-call.sh" "$R" "$SCRIPT" "$T" "$WORKDIR/start.$i" "$WORKDIR/lost.$i" &
+  pids="$pids $!"
+done
+exec 3> "$WORKDIR/start.3"; exec 4> "$WORKDIR/start.4"; exec 5> "$WORKDIR/start.5"
+exec 6> "$WORKDIR/start.6"; exec 7> "$WORKDIR/start.7"; exec 8> "$WORKDIR/start.8"
+exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&-
+# shellcheck disable=SC2086
+wait $pids
+check_eq "#4770 six failed reads at once are each counted" "failed 6" "$(grep '^failed ' "$D/switch" 2>/dev/null)"
+check_eq "#4770 and the third of them is the one flagged, once" "3" "$(cat "$WORKDIR"/lost.* 2>/dev/null)"
+check_eq "#4770 and no lock is left behind" "switch.lock*" "$(cd "$D" && echo switch.lock*)"
 
 echo
 echo "passed: $pass, failed: $fail"
