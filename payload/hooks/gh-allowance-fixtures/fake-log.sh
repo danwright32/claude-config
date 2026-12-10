@@ -16,8 +16,10 @@ gha_fake_log(){
     printf '* Request to https://api.github.com/fake\n> GET /fake HTTP/1.1\n> Authorization: token ████████████████████\n\n'
     printf '< HTTP/2.0 200 OK\n< Content-Type: application/json; charset=utf-8\n'
     [ -z "${5:-}" ] || printf '< Link: <%s>; rel="next"\n' "$5"
+    # The reset, unless given, is an hour after the helper's clock, so a stop holds whenever the
+    # suite runs; a fixed time would lift it once the wall clock passed it.
     printf '< X-Ratelimit-Limit: %s\n< X-Ratelimit-Remaining: %s\n< X-Ratelimit-Reset: %s\n< X-Ratelimit-Resource: %s\n< X-Ratelimit-Used: 1\n' \
-      "${3:-5000}" "$2" "${4:-1796938557}" "$1"
+      "${3:-5000}" "$2" "${4:-$(( ${GH_ALLOWANCE_NOW:-$(date +%s)} + 3600 ))}" "$1"
     printf '\n{}\n\n* Request took 247.705583ms\n\n'
   } >&2
 }
