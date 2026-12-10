@@ -14,8 +14,8 @@
 // recorded for, so no claim is kept for one: the main session's is refused, and a dispatched
 // agent's is kept for its issue (agents.ts). An exemption may still be kept for one.
 //
-// A caller can rely on: subjectAt reading git once for a checkout and its HEAD while HEAD names a
-// ref, giving a checkout mid rebase the branch being rebased, and giving a checkout on no branch
+// A caller can rely on: subjectAt asking mod-kit which branch a checkout is on at every change,
+// giving a checkout mid rebase the branch being rebased, and giving a checkout on no branch
 // its repository's main working tree as `main`; readPass giving a
 // pass whole or the reason it is none, by the reader of the format that wrote it; passFor giving
 // the live pass a change is made under, or saying whether one ended; a pass written from Dan's
@@ -407,20 +407,22 @@ const cachedIn = (kept: unknown): Record<string, Cached> => {
   if (!isFields(kept)) return out
   for (const [root, v] of Object.entries(kept)) {
     const s = isFields(v) && isFields(v.subject) ? v.subject : undefined
-    if (!isFields(v) || s === undefined || typeof v.headAt !== 'string' || typeof v.head !== 'string') continue
+    if (!isFields(v) || s === undefined || typeof v.headAt !== 'string') continue
     if (typeof s.key !== 'string' || s.root !== root || typeof s.main !== 'string' || (s.branch !== null && typeof s.branch !== 'string') || typeof s.lasting !== 'boolean' || typeof s.shown !== 'string') continue
     if (!Array.isArray(s.issues) || !s.issues.every(isCount) || typeof s.git !== 'string') continue
-    out[root] = { headAt: v.headAt, head: v.head, subject: { key: s.key, root, main: s.main, branch: s.branch, issues: s.issues as number[], lasting: s.lasting, shown: s.shown, git: s.git } }
+    out[root] = { headAt: v.headAt, subject: { key: s.key, root, main: s.main, branch: s.branch, issues: s.issues as number[], lasting: s.lasting, shown: s.shown, git: s.git } }
   }
   return out
 }
 
-// Where a checkout's HEAD is and what it holds. A linked worktree keeps its HEAD outside its own
-// folder, so git is asked where, once, and the file is read where git said after.
-async function headOf($: EngineInterface, root: string, headAt: string | undefined): Promise<{ headAt: string; head: string }> {
-  if (headAt !== undefined) {
+// Where a checkout keeps its HEAD. A linked worktree keeps it outside its own folder, so git is
+// asked where, once, and the place is kept for as long as the file there can be read. What the
+// file holds decides nothing here: it does not name the branch for every way git keeps its refs.
+async function headPlace($: EngineInterface, root: string, kept: string | undefined): Promise<string> {
+  if (kept !== undefined) {
     try {
-      return { headAt, head: await $.fs.read(headAt) }
+      await $.fs.read(kept)
+      return kept
     } catch {
       // Asked of git again below: the checkout may have been made anew.
     }
@@ -429,7 +431,8 @@ async function headOf($: EngineInterface, root: string, headAt: string | undefin
   const said = r.stdout.trim()
   if (r.exitCode !== 0 || !said) throw new Error(`git could not say where ${root} keeps its HEAD: ${(r.stderr || r.stdout).trim().slice(0, 200) || `it exited ${r.exitCode}`}`)
   const at = tidy(said.startsWith('/') ? said : `${root}/${said}`)
-  return { headAt: at, head: await $.fs.read(at) }
+  await $.fs.read(at)
+  return at
 }
 
 const folderOf = (file: string) => file.slice(0, Math.max(0, file.lastIndexOf('/')))
@@ -463,13 +466,26 @@ export async function subjectsRead($: EngineInterface): Promise<{ subjects: Subj
   }
 }
 
+// Whether two readings of a checkout's subject agree in every part.
+const sameSubject = (a: Subject, b: Subject): boolean =>
+  a.key === b.key &&
+  a.root === b.root &&
+  a.main === b.main &&
+  a.branch === b.branch &&
+  a.lasting === b.lasting &&
+  a.shown === b.shown &&
+  a.git === b.git &&
+  a.issues.length === b.issues.length &&
+  a.issues.every((n, i) => n === b.issues[i])
+
 /**
  * The subject of a change to `path`: null outside a git checkout. The branch is mod-kit's reading,
  * so a rebase in progress is the branch it is rebasing, and a checkout on no branch is placed in
- * its repository's main working tree. Git is asked once for a checkout and what its HEAD holds
- * while HEAD names a ref, and again only once HEAD moved; a HEAD that holds a commit is asked about
- * at every change. It throws when the checkout cannot be read, which is the guard's own failure and
- * never a verdict.
+ * its repository's main working tree. mod-kit is asked at every change and is the one place that
+ * knows whether a branch it read still stands: a checkout's HEAD file does not say so for every
+ * way git keeps its refs. What the session keeps is where git keeps the checkout's HEAD, asked of
+ * git once, and the subject, written only when either differs. It throws when the checkout cannot
+ * be read, which is the guard's own failure and never a verdict.
  */
 export async function subjectAt($: EngineInterface, path: string): Promise<Subject | null> {
   const root = await $.modkit.workingTree({ path: tidy(path) })
@@ -478,26 +494,22 @@ export async function subjectAt($: EngineInterface, path: string): Promise<Subje
   try {
     kept = cachedIn((await $.state.get(subjectsRef)).value)
   } catch {
-    // Read from git below.
+    // The place is asked of git below, and the subject kept again.
   }
   const was = kept[root]
-  const { headAt, head } = await headOf($, root, was?.headAt)
-  const same = was !== undefined && was.headAt === headAt && was.head === head
-  // A HEAD that holds a commit reads the same before, during and after a rebase stopped on that
-  // commit, so only a subject read from a HEAD that names a ref is answered from what was kept.
-  if (was !== undefined && same && head.startsWith('ref:')) return was.subject
+  // Asked at once: each is a wait of its own, and neither needs the other's answer.
+  const [headAt, b] = await Promise.all([headPlace($, root, was?.headAt), $.modkit.branch({ path: root })])
   const git = folderOf(headAt)
-  const b = await $.modkit.branch({ path: root })
   if (b === null) return null
   let subject: Subject
   if ('branch' in b) subject = branchSubject(b.root, b.main, b.branch, b.isDefault, b.issues, git)
   else if (b.isDetached === true && b.main !== null) subject = treeSubject(root, b.main, git)
   else throw new Error(`git could not say which branch ${root} is on: ${b.unreadable}`)
-  if (was !== undefined && same && was.subject.key === subject.key && was.subject.main === subject.main) return subject
+  if (was !== undefined && was.headAt === headAt && sameSubject(was.subject, subject)) return subject
   try {
-    await keep($, root, { headAt, head, subject })
+    await keep($, root, { headAt, subject })
   } catch {
-    // A subject that could not be kept is read from git again at the next change.
+    // A subject that could not be kept is kept at the next change.
   }
   return subject
 }

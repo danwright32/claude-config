@@ -559,8 +559,12 @@ export const engine = (store: Record<string, unknown> = {}, state: Record<string
 /**
  * A checkout as the tests keep it. `gitdir` is set for a linked worktree, whose `.git` is a file. `commits` holds when each commit on its branch was made.
  * `rebasing` is the branch a rebase in progress is rebasing, on a checkout whose HEAD holds a commit: mod-kit answers that branch, with `issues` as its issues.
+ * `reftable` is a checkout whose refs are kept in tables: its HEAD file holds a fixed stand-in whatever `head` says the checkout is on.
  */
-export type Tree = { main: string; head: string; gitdir?: string; defaultBranch: string | null; issues: number[]; ignored: string[]; status: string; remote: string | null; commits?: string[]; rebasing?: string }
+export type Tree = { main: string; head: string; gitdir?: string; defaultBranch: string | null; issues: number[]; ignored: string[]; status: string; remote: string | null; commits?: string[]; rebasing?: string; reftable?: true }
+
+/** What the HEAD file of a reftable checkout holds, on any branch. */
+export const STAND_IN = 'ref: refs/heads/.invalid\n'
 
 export const APP = '/w/app'
 /** A checkout of an invented app on a branch naming issue 12. */
@@ -770,8 +774,9 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     counts.head += 1
     if (tctl.headFails.includes(e.path)) return { deny: `EACCES: permission denied, open '${e.path}'` } as never
     for (const [root, t] of Object.entries(trees)) {
-      if (e.path === `${root}/.git/HEAD`) return t.gitdir === undefined ? ({ value: t.head } as never) : ({ deny: `ENOTDIR: not a directory, open '${e.path}'` } as never)
-      if (t.gitdir !== undefined && e.path === `${t.gitdir}/HEAD`) return { value: t.head } as never
+      const held = t.reftable === true ? STAND_IN : t.head
+      if (e.path === `${root}/.git/HEAD`) return t.gitdir === undefined ? ({ value: held } as never) : ({ deny: `ENOTDIR: not a directory, open '${e.path}'` } as never)
+      if (t.gitdir !== undefined && e.path === `${t.gitdir}/HEAD`) return { value: held } as never
     }
     return { deny: `ENOENT: no such file or directory, open '${e.path}'` } as never
   })

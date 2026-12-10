@@ -161,16 +161,45 @@ test('#4743 R5: a cover from a linked worktree on no branch is still refused, wi
   expect(w.events().filter(l => l.kind === 'cover-refused').map(l => l.why)).toEqual(['detached'])
 })
 
-test('the subject is read once for a checkout and its HEAD, and again once HEAD moves', KIT, async ($, on) => {
+test('#4831: mod-kit is asked which branch a checkout is on at every change, and what the session keeps is written only when the subject changes', KIT, async ($, on) => {
   const w = await app($, on)
   await answered($, w, 'o1')
   await tool($, CLAIM, { offer: 'o1', path: FILE })
-  await tool($, CLAIM, { offer: 'o1', path: `${APP}/README.md` })
   expect(w.counts.branch).toBe(1)
+  // A write of what the session keeps takes this, so it is still here when none was made.
+  const unwritten = { key: 'subjects', change: (value: unknown) => value }
+  w.ctl.stateWritten = unwritten
+  await tool($, CLAIM, { offer: 'o1', path: `${APP}/README.md` })
+  expect(w.counts.branch).toBe(2)
+  expect(w.ctl.stateWritten).toBe(unwritten)
   w.trees[APP] = onBranch('13-export-retry', [13])
   await tool($, CLAIM, { offer: 'o1', path: FILE })
-  expect(w.counts.branch).toBe(2)
+  expect(w.counts.branch).toBe(3)
+  expect(w.ctl.stateWritten).toBeUndefined()
   expect(passesKept(w).map(p => p.subject)).toEqual([`${APP}@12-faster-report`, `${APP}@13-export-retry`])
+})
+
+test('#4831: a reftable checkout whose branch is switched, its HEAD file as it was, has its next change placed under the new branch', KIT, async ($, on) => {
+  const w = treeWorld($, on)
+  w.trees[APP] = onBranch('12-faster-report', [12], { reftable: true })
+  await start($, w)
+  await answered($, w, 'o1')
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toBeUndefined()
+  expect(passesKept(w).map(p => p.subject)).toEqual([`${APP}@12-faster-report`])
+  w.trees[APP] = onBranch('13-export-retry', [13], { reftable: true })
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toBeUndefined()
+  expect(passesKept(w).map(p => p.subject)).toEqual([`${APP}@12-faster-report`, `${APP}@13-export-retry`])
+  expect(w.logs[1]).toContain('For 13-export-retry in app, offer o1.')
+})
+
+test('#4831: a default branch named since the last change reaches the subject, so a pass on what is now the default branch is for this session only', KIT, async ($, on) => {
+  const w = await app($, on)
+  expect((await tool($, EXEMPT, SMALL)).deny).toBeUndefined()
+  expect(passesKept(w).map(p => p.lasting)).toEqual([true])
+  w.trees[APP] = onBranch('12-faster-report', [12], { defaultBranch: '12-faster-report' })
+  expect((await tool($, EXEMPT, SMALL)).deny).toBeUndefined()
+  expect(passesKept(w).map(p => p.lasting)).toContain(false)
+  expect(w.logs[w.logs.length - 1]).toContain('This session only.')
 })
 
 test('git is asked where a checkout keeps its HEAD once, and the file is read from there after', KIT, async ($, on) => {
