@@ -740,7 +740,7 @@ test('a branch read while one of the guard\'s tools is reading another checkout 
   expect(lines(w, 'unjudged')).toEqual([])
 })
 
-test('a branch whose subject could not be kept at the first try, because a tool kept another checkout\'s meanwhile, is kept at the next, and the other checkout is not asked of git again', KIT, async ($, on) => {
+test('a branch whose subject could not be kept at the first try, because a tool kept another checkout\'s meanwhile, is kept at the next, and the other checkout is still kept', KIT, async ($, on) => {
   const w = await app($, on, 'main', [])
   await answered($, w, 'o1')
   expect((await own($, COVER, { offer: 'o1', issues: [12, 13], path: APP })).deny).toBeUndefined()
@@ -759,9 +759,12 @@ test('a branch whose subject could not be kept at the first try, because a tool 
   await quiet(w)
   expect(asked).toBe(true)
   expect(exempted.deny).toBeUndefined()
-  const branches = w.counts.branch
+  // The other checkout's subject is still kept, so its next change writes nothing: a write would take this.
+  const unwritten = { key: 'subjects', change: (value: unknown) => value }
+  w.ctl.stateWritten = unwritten
   await w.call($, 'Edit', { file_path: '/w/site/index.html', old_string: 'a', new_string: 'b' })
-  expect(w.counts.branch - branches).toBe(0)
+  expect(w.ctl.stateWritten).toBe(unwritten)
+  w.ctl.stateWritten = undefined
   w.tctl.prs['34'] = { ...MERGED, closingIssuesReferences: [{ number: 13 }] }
   await w.call($, 'Bash', { command: 'gh pr merge 34 --squash' })
   expect(lines(w, 'pass-ended').map(l => l.subject).sort()).toEqual([`issue:${APP}#12`, `issue:${APP}#13`])
