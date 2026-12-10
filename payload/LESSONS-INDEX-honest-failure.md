@@ -5,6 +5,7 @@ clause saying what the failure looks like. Read the whole entry before a rule de
 anything: `~/claude-config-sync/claude-sync lesson L174`, or the entry in ~/.claude/LESSONS.md,
 which is NOT loaded into the session.
 
+- L908. A failure rate meant to detect a vendor outage counts each subject once, and counts the vendor's answer about a subject as an answer, never a failure.
 - L905. A failure helper that only sends an answer does not stop its caller: make it throw, or return it at every call site.
 - L886. An alert deduped by its text must ignore per occurrence ids (request id, trace id, hash), not just digits, or every occurrence posts as new.
 - L885. An alert cleared by one clean check posts afresh each time a fault comes and goes, so clear only after a quiet period longer than the firing window.
@@ -131,3 +132,4 @@ which is NOT loaded into the session.
 - L813. A rate monitor judging a sub-day window against whole days must match clock hours, and page only on a shift improbable at its count.
 - L850. A record that an alert was sent must be renewed while its condition stands, or the alert repeats when the record's fixed expiry lapses.
 - L853. A job killed by its own time limit reports as cancelled, so an alert gated on not cancelled silences timeouts; tell the two apart another way.
+- L910. An all clear for a fault that hits only some cases needs a success of a case like the one that failed; any other success is no evidence.
