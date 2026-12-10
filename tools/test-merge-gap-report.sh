@@ -35,10 +35,16 @@ cat > "$BIN/gh" <<'EOS'
 printf '%s\n' "$*" >> "$FX/gh-calls"
 [ "${1:-}" = api ] || { echo "fake gh: only api is faked" >&2; exit 3; }
 shift
-ep=""
+ep=""; q=""
 while [ $# -gt 0 ]; do
-  case "$1" in -X|-f|-F|-H) shift 2 ;; *) [ -z "$ep" ] && ep="$1"; shift ;; esac
+  case "$1" in
+    -f|-F) case "${2:-}" in query=*) q="${2#query=}" ;; esac; shift 2 ;;
+    -X|-H) shift 2 ;;
+    *) [ -z "$ep" ] && ep="$1"; shift ;;
+  esac
 done
+# A GraphQL query is answered by the file named after its first pull request alias, graphql_p<n>.
+[ "$ep" = graphql ] && ep="graphql_$(printf '%s' "$q" | grep -o 'p[0-9][0-9]*:' | head -n 1 | tr -d :)"
 key="$(printf '%s' "$ep" | tr -c 'A-Za-z0-9' '_')"
 [ -e "$FX/$key.fail" ] && { echo "gh: HTTP 502" >&2; exit 1; }
 [ -e "$FX/$key" ] && { cat "$FX/$key"; exit 0; }
@@ -79,6 +85,16 @@ jobs(){
 pr(){ # pr <number> <created offset> <merged offset> <head>
   jq -nc --argjson n "$1" --arg c "$(iso "$2")" --arg m "$(iso "$3")" --arg h "$4" \
     '{number: $n, created_at: $c, merged_at: $m, updated_at: $m, head: {sha: $h}, user: {type: "User"}}'
+}
+# trees <pr> <head> <merge commit tree> <head tree> ...: GitHub's GraphQL answer for those pull
+# requests, each aliased p<number>, its last commit being its head.
+trees(){
+  local items=()
+  while [ $# -ge 4 ]; do
+    items+=("$(jq -nc --arg n "p$1" --arg h "$2" --arg mt "$3" --arg ht "$4" '{key: $n, value: {headRefOid: $h, mergeCommit: {oid: ("m" + $h), tree: {oid: $mt}}, commits: {nodes: [{commit: {oid: $h, tree: {oid: $ht}}}]}}}')")
+    shift 4
+  done
+  printf '%s\n' "${items[@]}" | jq -sc '{data: {repository: from_entries}}'
 }
 world(){
   rm -rf "$FX" "$MERGE_GAP_DIR" "$MWR_TIMINGS_DIR"; mkdir -p "$FX" "$MWR_TIMINGS_DIR/acme"
@@ -127,6 +143,9 @@ world(){
   put "repos/$R/commits/m3/pulls?per_page=100" '[]'
   put "repos/$R/actions/runs?head_sha=p1&event=pull_request&per_page=100&page=1" '{"total_count":2,"workflow_runs":[{"id":701,"workflow_id":7,"conclusion":"success","created_at":"2026-11-03T01:00:00Z"},{"id":702,"workflow_id":9,"conclusion":"failure","created_at":"2026-11-03T02:00:00Z"}]}'
   put "repos/$R/actions/runs?head_sha=p2&event=pull_request&per_page=100&page=1" '{"total_count":2,"workflow_runs":[{"id":703,"workflow_id":7,"conclusion":"failure","created_at":"2026-11-03T03:00:00Z"},{"id":704,"workflow_id":7,"conclusion":"success","created_at":"2026-11-03T01:00:00Z"}]}'
+  # The trees of the window's four merges: #1 and #2 merged exactly the tree their head had, #3's
+  # merge commit has another tree, and #4's merge commit GitHub does not name.
+  put graphql_p1 "$(trees 1 h1 tA tA 2 h2 tB tB 3 h3 tC tD | jq -c '.data.repository.p4 = {headRefOid: "h4", mergeCommit: null, commits: {nodes: [{commit: {oid: "h4", tree: {oid: "tE"}}}]}}')"
 }
 
 # =================================================================================================
@@ -252,6 +271,39 @@ check "#4769 and main red is unmeasured, naming the run" "main_red: window $S..$
 world
 out="$(MERGE_GAP_MAX_RUNS=2 bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"; rc=$?
 check "#4769 more red main runs than the limit is unmeasured" "main_red: window $S..$U unmeasured: too-many-runs 4 to judge, over the limit of 2 (MERGE_GAP_MAX_RUNS), calls=1" "$out"
+
+# =================================================================================================
+# 7. How often the merge commit has exactly the tree of the head that merged (claude-config#4833),
+#    read from GitHub's GraphQL API, one call for each hundred merges of a window.
+# =================================================================================================
+world
+out="$(bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"; rc=$?
+check_eq "#4833 the tree count leaves the report's exit at 0" "0" "$rc"
+check "#4833 the merges whose merge commit has the merged head's tree are counted, and those it cannot judge said apart" \
+  "tree: window $S..$U same_tree=2/3 merges whose merge commit has the merged head's tree; 1 of 4 could not be judged, calls=1" "$out"
+check "#4833 the window's merges are asked for by number, in one query" "p1:" "$(grep graphql "$FX/gh-calls")"
+check_eq "#4833 and a merge before the window is not asked for" "0" "$(grep graphql "$FX/gh-calls" | grep -c 'p0:')"
+world; put graphql_p1 "$(trees 1 h1 tA tA 2 h2 tB tB 3 h3 tC tD | jq -c '.data.repository.p2.commits.nodes[0].commit.oid = "older" | .data.repository.p4 = null')"
+out="$(bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"
+check "#4833 a pull request whose last commit is not the head that merged, or that GitHub does not return, cannot be judged" \
+  "tree: window $S..$U same_tree=1/2 merges whose merge commit has the merged head's tree; 2 of 4 could not be judged, calls=1" "$out"
+world; put graphql_p3 "$(trees 3 h3 tC tD 4 h4 tE tE)"
+out="$(MERGE_GAP_TREE_BATCH=2 bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"
+check "#4833 more merges than one query takes are asked for in several, each counted" \
+  "tree: window $S..$U same_tree=3/4 merges whose merge commit has the merged head's tree; 0 of 4 could not be judged, calls=2" "$out"
+world; breaks graphql_p1
+out="$(bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"; rc=$?
+check_eq "#4833 trees GitHub does not give exit 1" "1" "$rc"
+check "#4833 and the count is unmeasured, never 0" "tree: window $S..$U UNMEASURED: GitHub did not answer for the trees of the merges" "$out"
+world; put graphql_p1 '{"errors":[{"message":"Something went wrong"}]}'
+out="$(bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"; rc=$?
+check "#4833 a GraphQL answer carrying errors is unmeasured too" "tree: window $S..$U UNMEASURED: GitHub did not answer for the trees of the merges" "$out"
+world; quiet_window 2026-10-25T00:00:00Z 2026-10-31T23:59:59Z
+out="$(MERGE_GAP_NOW="$(jq -rn '"2026-11-08T00:00:00Z" | fromdateiso8601')" bash "$TOOL" --repo "$R" --window 7d --windows 2 2>&1)"
+check "#4833 a window with no merges says so with no call" "tree: window 2026-10-25T00:00:00Z..$S merges=0: no merge to compare, calls=0" "$out"
+world; breaks "$(pulls_ep 1)"
+out="$(bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"
+check "#4833 with no list of merges the count is unmeasured" "tree: window $S..$U UNMEASURED: GitHub did not answer for the closed pull requests" "$out"
 
 echo
 echo "passed: $pass, failed: $fail"

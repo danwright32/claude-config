@@ -5003,17 +5003,31 @@ files under `~/.claude/state/merge-gap/` (`MERGE_GAP_DIR`), never into a reposit
 it also says how many green pull request runs stood on an earlier green run of the same tree, read
 from the step tests.yml runs only on a reuse (unmeasured, never 0, where no run carries that step),
 and how many failed push runs on main merged a pull request whose own last run of that workflow was
-green, with their run ids and how many could not be judged.
+green, with their run ids and how many could not be judged. It also counts, per window, the merges
+whose merge commit has exactly the tree of the head that merged, read from GitHub's GraphQL API in one
+query for each hundred merges; a merge whose merge commit GitHub does not name, or whose pull request's
+last commit is not the head that merged, is counted as could not be judged, never as a match
+(claude-config#4833).
 `hooks/lib/merge-ahead.sh` is the line's own script, run as a child process and never sourced, whose
 every subcommand exits 0 with one parsable answer line and exits non zero only when it crashed.
-`price` gives billed minutes per merged pull request over a window: from the jobs API (every run
-created in the window, every job of every attempt rounded up to whole minutes, self hosted jobs at 0
-and reported apart, refused above `MERGE_AHEAD_PRICE_MAX_RUNS` runs, 500 by default and never above
-GitHub's 1,000), or with `--source billing` from the owner's billing usage report, a call a month,
-which dates usage by its own UTC day. `price-runs` prices runs the caller names, and `eligible`
+`price` gives what CI cost per merged pull request over a window, in US dollars at GitHub's own rate
+for each runner (claude-config#4833): from the jobs API (every run created in the window, every job
+of every attempt rounded up to whole minutes, self hosted jobs at 0 and reported apart, refused above
+`MERGE_AHEAD_PRICE_MAX_RUNS` runs, 500 by default and never above GitHub's 1,000), or with
+`--source billing` from the owner's billing usage report, a call a month, which dates usage by its
+own UTC day and sums GitHub's billed amounts. The rates are `hooks/lib/github-runner-rates.json`,
+GitHub's price list with the day it was read and where: a standard runner is priced by its label, a
+larger Linux or Windows runner from the owner's hosted runner list by its platform and cores, a
+public repository's standard runners are free and said apart, and a runner it has no rate for is
+refused as `unknown-runner` with its labels, never priced as Linux. Both sources give each SKU's
+minutes. `price-check` sets the jobs price beside the bill for the same whole UTC days and prints how
+far apart they are, each SKU's minutes on both sides and every rate the bill disagrees with; a bill it
+cannot read is `unmeasured` with the reason, never a gap of 0. When GitHub changes its prices, re-read
+the price list, change the table and its date, and run `price-check` on a recent window.
+`price-runs` prices runs the caller names, and `eligible`
 judges from facts the caller passes whether the second pull request in line may be tested ahead of
 its turn, calling nothing itself, so the replay over past merges and the line judge by one rule.
-Both prices are said as `unreadable` with a reason, never as a zero (`hooks/test-merge-ahead.sh`,
+Every price is said as `unreadable` with a reason, never as a zero (`hooks/test-merge-ahead.sh`,
 `tools/test-merge-gap-report.sh`).
 
 The merge line is switched on per repository (claude-config#4770). The line changes no merge yet, apart from the refusal of a `merge-line/` branch described below, which holds in every repository. The
