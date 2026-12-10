@@ -340,7 +340,11 @@ tool_rule_before_unread() {
        [ "$(printf '%s' "$flag" | tr '[:upper:]' '[:lower:]')" != "$(mt_remote_slug | tr '[:upper:]' '[:lower:]')" ]; then
     return 0
   else
-    pr="$(mt_pr_number "$command")"
+    # The number the tool's command is written with. A merge nothing can name has none, and no
+    # number is read for one. No GraphQL merge reaches here, so GitHub is not asked.
+    if ! mt_api_merge_untold "$command"; then
+      pr="$(mt_pr_number "$command")"
+    fi
   fi
   local_tool_rule "$cannot"
   [ -n "$cannot" ] || tool_rule_asked=1
