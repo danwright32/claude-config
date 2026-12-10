@@ -4788,6 +4788,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   outgrown its limit goes dark and reads as healthy.**
   (slate#4880, 2026-11-13)
   SHORT: A job killed by its own time limit reports as cancelled, so an alert gated on not cancelled silences timeouts; tell the two apart another way.
+
+- **L910. An all clear for a fault that hits only some cases needs a success of a case like the one that failed; any other success is no evidence.**
+  (bidspoke#4893, 2026-12-09)
+  NO CHECK: which cases a fault hits is domain knowledge no scan can read
 ## State and identity
 
 - **L900. Give each app that writes to an external system its own service login, since a shared one makes that system's audit trail name the wrong writer.**
@@ -6401,6 +6405,9 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A platform's log store keeps the request's address beside your lines, so read one stored record on the real account before deciding what logs keep.
 
 ## UX completeness
+- **L909. A ticking elapsed count must sit outside any alert or live region, or a screen reader reads the whole message again on every tick.**
+  (bidspoke#4884, 2026-12-09)
+  NO CHECK: no shared check exists yet, #4884 tests one repo only
 - **L898. An error boundary over code split bundles reloads once by itself on a failed chunk download, guarded against a loop, instead of asking for a refresh.**
   (skylink#60, 2026-12-08)
   NO CHECK: each project owns its own error screen and its test, which no shared check in this config can reach.
