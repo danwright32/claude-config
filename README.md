@@ -12765,7 +12765,11 @@ by content, never by descent, since the squash merge an issue is closed on desce
 carried score is held to everything else a score is, the design file's hash at the code being closed
 on included, and an allowed close says in the hook's `additionalContext` that the score was carried
 and from which commit, which `merge-when-ready.sh` writes to its log. The daily reopen check uses
-the same judge, so a close made on a carried score stands, and that judge cannot see a file the
+the same judge, so a close made on a carried score stands. It gives the judge GitHub's time for the
+close, and a score posted after that time is carried nowhere: a comment on a closed issue brings it
+back to the check, and a score posted since for later code would otherwise be the newest and reopen
+a close that was right when it was made. A score posted since still counts where it was measured on
+the very code closed on. That judge cannot see a file the
 list left off. So for each such close the check takes a reading of its own: every file that differs
 between the two commits, is not on the list, and sits in the very folder a listed file is in
 (never a folder above or below it, whatever its ending, since a file beside a listed one is the likeliest one the lister missed)

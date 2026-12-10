@@ -909,7 +909,9 @@ score again. The daily reopen check takes its own reading of every close that st
 score: it names, in one comment on the Match issue and in what it tells Dan, each file that differs
 between the two commits, is not on the list, and sits in the very folder a listed file is in, never
 one above or below it, whatever its ending, since a file beside a listed one is the likeliest one the lister missed. It leaves the issue closed, since only a person can say whether the preview
-reads one; if it does, score that code again.
+reads one; if it does, score that code again. A score posted after a close counts for that close
+only where it was measured on the very code closed on: the check carries no score posted since, so
+scoring later code on a closed Match issue does not reopen it.
 
 The Match issue is the one whose body carries the mark itself, outside code; an issue quoting the
 mark in backticks or a code block to document it is not one (claude-config#1394). A design Dan

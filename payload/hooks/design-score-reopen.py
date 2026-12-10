@@ -38,6 +38,11 @@ beside a listed one is the likeliest one the lister missed. Any such file is nam
 what Dan is told. The issue is left closed: a changed file the preview does not read is no fault,
 and only a person can say whether it reads one.
 
+ON THE SCORES POSTED BY THE CLOSE. A comment on a closed issue brings it back to this check, and a
+score posted since, for the code main moved on to, would be the newest on the issue. So the judge is
+given GitHub's time for the close and carries only a score posted by then; one posted since counts
+only where it was measured on the very code closed on, which is what scoring that code again posts.
+
 FAILS LOUD. A repository, a list or a score that cannot be read from GitHub is said, by name, and
 that repository is not marked as checked, so the next run looks again over the same span. A reopen
 GitHub refuses is said the same way. The reply is exit 1. Nothing is skipped in silence.
@@ -228,7 +233,7 @@ class Checker:
         try:
             ref, why, closer = self.closing(repo, n, closed_at)
             before = len(self.gate.carries)
-            self.gate.judge_issue(repo, n, ref, why)
+            self.gate.judge_issue(repo, n, ref, why, closed_at=closed_at)
             return self.note_carried(self.gate.carries[before:], closed_at)
         except Refuse as r:
             reason = str(r)
@@ -248,7 +253,7 @@ class Checker:
         try:
             ref, why = self.head_at(repo, closed_at)
             before = len(self.gate.carries)
-            self.gate.judge_milestone(repo, n, why, ref=ref)
+            self.gate.judge_milestone(repo, n, why, ref=ref, closed_at=closed_at)
             return self.note_carried(self.gate.carries[before:], closed_at)
         except Refuse as r:
             reason = str(r)

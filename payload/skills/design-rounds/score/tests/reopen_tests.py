@@ -148,7 +148,52 @@ body = (posted(w) or [""])[0]
 check("one closed on a squash that changed a file its preview reads is reopened, naming the file",
       w.repo(REPO).issues[9]["state"] == "open" and "src/styles/tokens.css" in body and "not carried" in body, out + body)
 
-# 1c. A carried close is only as right as the list it was carried on, and the judge that carried it
+# 1b2. A close is judged on the scores posted by the time it was made. A comment on a closed issue
+# brings it back to this check, so a score posted since, for the code main moved on to, would be the
+# newest on the issue: it is carried nowhere, and the close stands on the score it was made on. A
+# score posted since still counts where it was measured on the very code closed on.
+AFTER_CLOSE = "2026-10-20T10:05:00Z"
+README_ONLY = dict(AT_SCORED, **{"README.md": "8" * 40})
+
+
+def since_close(score=MATCHED, commit=LATER, **fields):
+    c = score_comment(dict(score, commit=commit, capturedAt="2026-10-20T10:00:00Z", **fields), at=AFTER_CLOSE)
+    return dict(c, html_url=c["html_url"].replace("issuecomment-1", "issuecomment-2"))
+
+
+w = squashed(README_ONLY)
+w.repo(REPO).comments[9].append(since_close())
+rc, out, _ = run(w)
+check("a carried close stays closed when a score with no list of what its preview reads is posted after it",
+      rc == 0 and w.repo(REPO).issues[9]["state"] == "closed" and w.writes() == [], out + json.dumps(w.writes()))
+w = squashed(README_ONLY)
+w.repo(REPO).comments[9].append(since_close(reads=READS))
+w.repo(REPO).trees[LATER_TREE] = dict(AT_SCORED, **{"src/styles/tokens.css": "7" * 40})
+rc, out, _ = run(w)
+check("and when a score for later code, where a file its preview reads differs, is posted after it",
+      rc == 0 and w.repo(REPO).issues[9]["state"] == "closed" and w.writes() == [], out + json.dumps(w.writes()))
+w = squashed(README_ONLY)
+w.repo(REPO).comments[9].append(since_close(BELOW, commit=SQUASH))
+rc, out, _ = run(w)
+check("a score below 100% posted after the close, measured on the very code closed on, still reopens it",
+      w.repo(REPO).issues[9]["state"] == "open" and "not matched yet" in (posted(w) or [""])[0], out)
+w = squashed(README_ONLY)
+w.repo(REPO).comments[9] = [since_close(commit=HEAD, reads=READS)]
+rc, out, _ = run(w)
+body = (posted(w) or [""])[0]
+check("a close with no score posted by then is not saved by one posted after it for other code, however alike",
+      w.repo(REPO).issues[9]["state"] == "open" and "posted after it was closed" in body, out + body)
+BRANCH, BRANCH_TREE = "7" * 40, "b" * 40
+w = world(issue_state="open", milestone_state="closed", ms_closed_at=CLOSED_AT,
+          comments=[score_comment(dict(MATCHED, commit=BRANCH, reads=READS, capturedAt="2026-10-19T19:30:00Z")),
+                    since_close()])
+w.repo(REPO).commits[BRANCH] = BRANCH_TREE
+w.repo(REPO).trees = {BRANCH_TREE: AT_SCORED, TREE: README_ONLY}
+rc, out, _ = run(w)
+check("a milestone closed on a carried score stays closed when a score for later code is posted after it",
+      rc == 0 and w.repo(REPO).milestones[3]["state"] == "closed" and w.writes() == [], out + json.dumps(w.writes()))
+
+# 1c.A carried close is only as right as the list it was carried on, and the judge that carried it
 # cannot see a file the list left off. So this check takes its own reading of a close that stood on a
 # carried score: every file that differs between the two commits, is not on the list, and sits in the
 # same folder as a listed file, the likeliest place for one the lister missed. It names them on the issue,

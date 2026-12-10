@@ -60,7 +60,10 @@ after it, since the two clocks then disagree on which was measured last. The two
 squash merge of the updated branch descends from neither, and it is what the issue is closed on. A
 carried score is then held to everything a score measured there is, the design file's hash included,
 and an allowed close says that the score was carried, and from which commit, in the hook's
-additionalContext.
+additionalContext. Where a close already made is judged again (design-score-reopen.py, which gives
+GitHub's time for the close), a score posted after that time is carried nowhere, so the newest is
+the newest posted by then: a score posted since for later code cannot undo a close that was right
+when it was made. One posted since still counts where it was measured on the very tree closed on.
 
 Every reading that fails refuses, saying what could not be read: unmeasured is never 100%, and a
 close that waits loses nothing (fail closed). There is no override. A deliberate difference is
@@ -333,6 +336,18 @@ def measured_at(score, posted):
     return at, None
 
 
+def posted_since(posted, closed_at):
+    """True where GitHub's time for a comment, `posted`, is after its time for the close, `closed_at`.
+    Both are GitHub's clock. A comment with no time posted that can be read is not shown to be after
+    the close, so its score stays among those the close is judged on, as it would be at a close."""
+    closed = _utc(closed_at)
+    if closed is None:
+        raise sg.GitHubError("GitHub gave no time of the close that can be read (%r), so which scores were "
+                             "posted by then cannot be told" % (closed_at,))
+    was_posted = _utc(posted)
+    return was_posted is not None and was_posted > closed
+
+
 class Gate:
     def __init__(self, github):
         self.gh = github
@@ -414,8 +429,10 @@ class Gate:
             raise sg.GitHubError("repos/%s answered with no default branch" % repo)
         return branch
 
-    def judge_issue(self, repo, number, ref, why):
-        """Refuses when issue `number` is a Match issue whose build does not match at `ref`."""
+    def judge_issue(self, repo, number, ref, why, closed_at=None):
+        """Refuses when issue `number` is a Match issue whose build does not match at `ref`. With
+        `closed_at`, GitHub's time for a close already made (design-score-reopen.py gives it), a score
+        posted after that time is carried nowhere and counts only where it was measured on `ref`."""
         issue = self.gh.api("repos/%s/issues/%d" % (repo, number), repo)
         if issue.get("pull_request"):
             return
@@ -460,13 +477,21 @@ class Gate:
                 break
         carried = ""
         if chosen is None:
+            # A close already made stood on the scores posted by then. One posted since is for the
+            # code the branch moved on to, and as the newest it would undo a close that was right
+            # when it was made, so it is carried nowhere.
+            by_close = scores if closed_at is None else [x for x in scores if not posted_since(x[0][1], closed_at)]
+            if not by_close:
+                raise Refuse("%s: no score posted on it was measured on the code being closed on (%s %s), and "
+                             "every score on it was posted after it was closed, so none is carried to that code. "
+                             "Score that code and post it. %s" % (label, why, sha[:7], HOW))
             # Only the newest: an older score carried past it would let a build its newer score
             # found wanting close on the older one.
-            (_, newest_posted, _), newest_url, newest = scores[0]
+            (_, newest_posted, _), newest_url, newest = by_close[0]
             # A clock running behind stamps a later score as earlier. Where GitHub's time posted puts
             # another score after the newest by time measured, the two clocks disagree on which was
             # measured last, and carrying either could pass over a later failure.
-            posted_after = [u for (k, u, _) in scores[1:] if k[1] > newest_posted]
+            posted_after = [u for (k, u, _) in by_close[1:] if k[1] > newest_posted]
             if posted_after:
                 compared, why_not = 0, (
                     "another score, %s, was posted after it though it records an earlier time measured, so the "
@@ -513,10 +538,11 @@ class Gate:
             raise Refuse("%s: the score at %s was measured against a different %s than the one at %s, so it does "
                          "not score this design. Score again. %s" % (label, url, design, sha[:7], HOW))
 
-    def judge_milestone(self, repo, number, why, ref=None):
+    def judge_milestone(self, repo, number, why, ref=None, closed_at=None):
         """Refuses when milestone `number` is a design milestone whose Match issues do not match at
         `ref`: the head of the default branch unless a commit is named (design-score-reopen.py names
-        the one the milestone was closed on)."""
+        the one the milestone was closed on, and with `closed_at` when that was, as judge_issue
+        reads it)."""
         ms = self.gh.api("repos/%s/milestones/%d" % (repo, number), repo)
         ms_design = sg.read_mark(ms.get("description") or "", sg.MILESTONE_MARK)
         matches = [i for i in sg.milestone_issues(self.gh, repo, number) if sg.is_match_issue(i)[0]]
@@ -532,7 +558,7 @@ class Gate:
             # then not held to 100%.
             if sg.closed_as_abandoned(i):
                 continue
-            self.judge_issue(repo, i["number"], ref, why)
+            self.judge_issue(repo, i["number"], ref, why, closed_at=closed_at)
 
     def judge_merge(self, pr, repo, directory):
         # A command this gate WRITES, not one it reads, spelled so the word position scan does not

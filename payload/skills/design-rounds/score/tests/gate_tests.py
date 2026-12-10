@@ -701,11 +701,11 @@ class CarryGh:
         return self.design
 
 
-def judged(gh, ref=UPDATED, why="merging #12 at its head"):
+def judged(gh, ref=UPDATED, why="merging #12 at its head", closed_at=None):
     """(the refusal, or "" when the close is allowed; what the gate said of an allowed one; the GitHub)."""
     g = gate_mod.Gate(gh)
     try:
-        g.judge_issue(REPO, 9, ref, why)
+        g.judge_issue(REPO, 9, ref, why, closed_at=closed_at)
     except gate_mod.Refuse as r:
         return str(r), list(getattr(g, "said", [])), gh
     return "", list(getattr(g, "said", [])), gh
@@ -842,6 +842,35 @@ reason, said, gh = judged(CarryGh([comment(dict(WITH_READS, capturedAt="2026-10-
                                            "2026-10-19T19:41:00Z", 2)]))
 check("control: two scores whose times measured and posted agree carry the newest",
       reason == "" and said != [] and NEWER[:7] in said[0], reason + str(said))
+
+# A close already made is judged on the scores posted by the time GitHub gives for it. The matched
+# score was posted at 19:31 and the failed one, for newer code, at 20:31.
+at_the_close = [comment(WITH_READS, "2026-10-19T19:31:00Z", 1),
+                comment(dict(below, capturedAt="2026-10-19T20:30:00Z"), "2026-10-19T20:31:00Z", 2)]
+reason, said, gh = judged(CarryGh(at_the_close))
+check("control: at a close, a failed score for newer code is the newest and decides",
+      "carried" in reason and NEWER[:7] in reason and said == [], reason + str(said))
+reason, said, gh = judged(CarryGh(at_the_close), closed_at="2026-10-19T20:30:59Z")
+check("judging a close already made, a score posted a second after it is carried nowhere",
+      reason == "" and said != [] and SCORED[:7] in said[0], reason + str(said))
+reason, said, gh = judged(CarryGh(at_the_close), closed_at="2026-10-19T20:31:00Z")
+check("and one posted in the very second of the close still decides",
+      "carried" in reason and NEWER[:7] in reason and said == [], reason + str(said))
+untimed = [dict(at_the_close[0], created_at=None)]
+reason, said, gh = judged(CarryGh(untimed), closed_at="2026-10-19T19:00:00Z")
+check("and one GitHub gave no time posted for is not shown to be after the close, so it is judged as at a close",
+      (reason, said) == judged(CarryGh(untimed))[:2] and "no time it was posted" in reason, reason + str(said))
+reason, said, gh = judged(CarryGh(at_the_close), ref=NEWER, closed_at="2026-10-19T20:00:00Z")
+check("and a score posted after the close still decides where it was measured on the very code closed on",
+      "below 100%" in reason and "carried" not in reason and said == [], reason + str(said))
+for label, bad in [("empty", ""), ("not a time", "yesterday"), ("in another form", "2026-10-19T20:00:00+00:00")]:
+    try:
+        reason, said, gh = judged(CarryGh(at_the_close), closed_at=bad)
+        check("a time of the close that is %s is GitHub unread, never a guess at which scores count" % label,
+              False, reason + str(said))
+    except sg.GitHubError as err:
+        check("a time of the close that is %s is GitHub unread, never a guess at which scores count" % label,
+              "time of the close" in str(err), str(err))
 
 reason, said, gh = judged(CarryGh([comment(WITH_READS)], truncated=[UPDATED_TREE]))
 check("a listing GitHub cut short carries nothing, and says that is why",
