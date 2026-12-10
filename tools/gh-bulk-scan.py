@@ -57,6 +57,38 @@ PY_READ_NOUNS = {"pr", "issue", "run", "release", "repo", "workflow", "cache", "
 PY_READ_VERBS = {"list", "view", "checks", "diff", "download", "status"}
 
 
+# The reads that do not go through the helper on purpose, each Dan's decision: (path, text of the
+# exempt line, why). A hit is exempt only on a line of that file holding that text, so another read in
+# the file is still judged, and --exemptions fails once the text is gone, so an entry is never left
+# exempting nothing. Adding one is Dan's call alone.
+EXEMPT = [
+    ("payload/hooks/ai-review-on-pr.sh", "gh pr view --json state,baseRefName",
+     "one pr view per repository a push names, on the lessons review path the floor protects"
+     " (Dan, 2026-12-10, #4841)"),
+    ("payload/skills/next-issue/old-pull-requests.py", 'UNHELD_MODES = ("check", "close")',
+     "the single pull request check and close modes, one call each, read without the floor; its"
+     " listing modes stay held (Dan, 2026-12-10, #4841)"),
+]
+
+
+def exempt(path, line):
+    return any(path == p and text in line for p, text, _ in EXEMPT)
+
+
+def exemptions(root):
+    """Prints each exemption; 1 when an entry's text is no longer in its file."""
+    rc = 0
+    for path, text, why in EXEMPT:
+        try:
+            with open(os.path.join(root, path), encoding="utf-8", errors="replace") as f:
+                there = text in f.read()
+        except OSError:
+            there = False
+        print("%s\t%s\t%s%s" % (path, text, why, "" if there else "\tSTALE: that text is not in the file"))
+        rc = rc if there else 1
+    return rc
+
+
 def is_test(path):
     parts = path.split("/")
     name = parts[-1]
@@ -184,9 +216,13 @@ def scan_python(text):
             seen.add(node.lineno)
             hits.append((node.lineno, kind, lines[node.lineno - 1].strip()))
 
+    # Only a "--paginate" built into a list of arguments is handed to gh; one compared or searched for
+    # (a reader of command lines, this scan) is not.
     for n in ast.walk(tree):
-        if isinstance(n, ast.Constant) and n.value == "--paginate" and not uses_helper:
-            add(n, "paginate")
+        if isinstance(n, (ast.List, ast.Tuple)) and not uses_helper:
+            for e in n.elts:
+                if isinstance(e, ast.Constant) and e.value == "--paginate":
+                    add(e, "paginate")
 
     def visit(node, loop):
         for field, value in ast.iter_fields(node):
@@ -223,7 +259,7 @@ def scan(root, paths=None):
         except OSError:
             continue
         hits = scan_shell(text) if kind == "sh" else scan_python(text)
-        found += [(path, n, k, l) for n, k, l in hits]
+        found += [(path, n, k, l) for n, k, l in hits if not exempt(path, l)]
     return found
 
 
@@ -245,9 +281,11 @@ def unseen(root):
 
 def main(argv):
     if len(argv) < 2 or argv[1] in ("-h", "--help"):
-        print("usage: gh-bulk-scan.py <repository root> [--unseen | <path> ...]", file=sys.stderr)
+        print("usage: gh-bulk-scan.py <repository root> [--unseen | --exemptions | <path> ...]", file=sys.stderr)
         return 2
     root = argv[1]
+    if argv[2:3] == ["--exemptions"]:
+        return exemptions(root)
     if argv[2:3] == ["--unseen"]:
         for p in unseen(root):
             print(p)

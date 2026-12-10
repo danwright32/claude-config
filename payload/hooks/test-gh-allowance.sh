@@ -270,6 +270,7 @@ out="$(python3 "$WORKDIR/twin.py" "$DIR/lib" two 2>&1)"
 check "#4841 Python: the answer that went under the floor is returned" "first 0 [1]" "$out"
 check "#4841 Python: the next call raises Stopped" "stopped:" "$out"
 check "#4841 Python: ... with the same sentence as the shell" "480 of 5000" "$out"
+check_not "#4841 Python: ... the sentence alone, for a reader to build on, never the shell's closing words" "call was not made" "$out"
 check_eq "#4841 Python: ... without asking GitHub" "1" "$(calls)"
 scenario $'graphql 480 5000 1796938557 -\t[1]'
 out="$(python3 "$WORKDIR/twin.py" "$DIR/lib" exit 2>&1)"; rc=$?

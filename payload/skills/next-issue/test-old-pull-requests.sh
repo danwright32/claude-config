@@ -386,6 +386,12 @@ run check 51 --now "$NOW"
 same "check: one no longer open exits 4" 4 "$code"
 run check
 same "check: needs a number" 2 "$code"
+# The single pull request check reads without the allowance floor (Dan, 2026-12-10, #4841): a merge
+# offered in /next-issue is what the floor keeps room for.
+GHA_FAKE_ALLOWANCE="graphql 100" run check 21 --now "$NOW"
+same "check: under the allowance floor still answers" 0 "$code"
+has "check: with its own answer" "MERGE #21" "$out"
+lacks "check: and never says it stopped for the allowance" "STOPPED FOR THE GITHUB ALLOWANCE" "$out$err"
 
 # ==== 6. nothing here closes or merges a pull request ====
 # A pull request is closed only on Dan's own pick in a picker that names it, so the helper holds no

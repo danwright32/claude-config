@@ -39,9 +39,11 @@ class Stopped(Exception):
 
 
 def _said(stderr):
+    # The shell's line is MARK, its sentence, then its own closing words ("This call was not made."):
+    # the sentence holds no ". ", so it ends at the first one.
     for line in stderr.splitlines():
         if line.startswith(MARK):
-            return line[len(MARK):].strip()
+            return line[len(MARK):].strip().split(". ", 1)[0].rstrip(".")
     return None
 
 

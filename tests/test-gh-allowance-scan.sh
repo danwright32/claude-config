@@ -114,6 +114,13 @@ PY
 scan python-fixed
 exits "a Python reader through gh_allowance passes" 0 "$rc" "$out"
 
+plant python-reads-commands lib/reader_of_commands.py <<'PY'
+def pages(command):
+    return "--paginate" in command
+PY
+scan python-reads-commands
+exits "a Python file that only looks for --paginate in a command passes" 0 "$rc" "$out"
+
 # 7. Tests are not judged, and writes are not reads.
 plant tests-and-writes tests/test-reader.sh <<'SH'
 #!/usr/bin/env bash
@@ -135,7 +142,25 @@ TS
 out="$(python3 "$SCAN" "$WORK/unseen" --unseen 2>&1)"
 check "--unseen lists a TypeScript reader the scan cannot judge" "mods/reader.ts" "$out"
 
-# 9. The real repository: every bulk reader goes through the helper.
+# 9. The exemptions: each entry is Dan's, names its reason, and still names a line in its file, so
+#    an entry whose line was rewritten or removed fails here rather than exempting nothing.
+out="$(python3 "$SCAN" "$ROOT" --exemptions 2>&1)"; rc=$?
+exits "every exemption still names a line in its file" 0 "$rc" "$out"
+check "the lessons review's pull request view is exempt, with Dan's word" "payload/hooks/ai-review-on-pr.sh" "$out"
+check "the single pull request check and close are exempt" "payload/skills/next-issue/old-pull-requests.py" "$out"
+check "each carries who decided it and when" "Dan, 2026-12-10, #4841" "$out"
+check_eq_n(){ if [ "$2" = "$3" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1 (expected '$2', got '$3')"; fi; }
+check_eq_n "exactly the two exemptions Dan approved" 2 "$(printf '%s\n' "$out" | grep -c 'Dan, 2026-12-10, #4841')"
+plant exempt-moved payload/hooks/ai-review-on-pr.sh <<'SH'
+#!/usr/bin/env bash
+for d in a b c; do
+  gh pr view --json number
+done
+SH
+scan exempt-moved
+exits "an exemption exempts only its own line: another read per item in that file still fails" 1 "$rc" "$out"
+
+# 10. The real repository: every bulk reader goes through the helper.
 out="$(python3 "$SCAN" "$ROOT" 2>&1)"; rc=$?
 exits "this repository has no bulk reader outside the helper" 0 "$rc" "$out"
 out="$(python3 "$SCAN" "$ROOT" --unseen 2>&1)"

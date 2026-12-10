@@ -193,6 +193,26 @@ import gh_allowance  # noqa: E402
 
 # The helper's sentence once a call is held by the allowance floor, so the run ends with its exit.
 HELD = None
+# The modes that read one pull request, a call or two before a merge Dan was offered, which the floor
+# keeps room for: they read without it (Dan, 2026-12-10, #4841). The listing modes stay held.
+UNHELD_MODES = ("check", "close")
+MODE = "list"
+
+
+def _plain(exe, args, env, timeout):
+    """gh run as itself, in its own process group so a timeout stops it and anything it started."""
+    proc = subprocess.Popen([exe] + args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            stdin=subprocess.DEVNULL, start_new_session=True, env=env)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            proc.kill()
+        proc.communicate()
+        raise
+    return subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
 
 
 def gh(args, where=HERE):
@@ -212,11 +232,14 @@ def gh(args, where=HERE):
     if where.token:
         env["GH_TOKEN"] = where.token
     try:
-        # The helper runs it in its own process group, so a timeout stops gh and anything it started.
-        proc = gh_allowance.run(args, gh=exe, env=env, text=False, stdin=subprocess.DEVNULL, timeout=timeout)
+        if MODE in UNHELD_MODES:
+            proc = _plain(exe, args, env, timeout)
+        else:
+            # The helper runs it in its own process group, so a timeout stops gh and anything it started.
+            proc = gh_allowance.run(args, gh=exe, env=env, text=False, stdin=subprocess.DEVNULL, timeout=timeout)
     except gh_allowance.Stopped as e:
         HELD = e.said
-        raise Unread(f"{gh_allowance.MARK} {e.said}. This call was not made")
+        raise Unread(f"{gh_allowance.MARK} {e.said}")
     except OSError as e:
         raise Unread(f"could not run gh ({e})")
     except subprocess.TimeoutExpired:
@@ -918,7 +941,9 @@ def cmd_mine(argv):
 def main(argv):
     cmds = {"list": cmd_list, "offer": cmd_offer, "check": cmd_check, "close": cmd_close, "count": cmd_count,
             "mine": cmd_mine}
-    code = cmds[argv[0]](argv[1:]) if argv and argv[0] in cmds else cmd_list(argv)
+    global MODE
+    MODE = argv[0] if argv and argv[0] in cmds else "list"
+    code = cmds[MODE](argv[1:]) if argv and argv[0] in cmds else cmd_list(argv)
     if HELD is not None:
         gh_allowance.stop_exit("old-pull-requests")
     return code
