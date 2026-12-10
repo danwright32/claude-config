@@ -35,9 +35,10 @@
 #
 #   red         some row's middle share is past its line (under it, for a control held past)
 #   green       every row's is within its line
-#   unmeasured  some row had fewer than RUNS trees with a reading in the newest DRIFT_LOOKBACK
-#               commits, or none had any; a tree without a row is passed over for it and named,
-#               never counted as a healthy run, and a tree whose lines the reader failed on is
+#   unmeasured  some row had fewer than RUNS trees with a reading in main's newest WINDOW trees,
+#               a row's cache went unfilled in too many of them, or none had any; a tree without
+#               a row is passed over for it and named, never counted as a healthy run, and a tree
+#               whose lines the reader failed on is
 #               named apart, with what the reader said
 #
 # A THIRD QUESTION, of the same trees (claude-config#4523): have the runs waited too long for a
@@ -57,9 +58,12 @@
 #
 #   STREAK_RECORD=<file> bash tools/ci-cold-cost-streak.sh settle <the walk's stdout, in a file> <the walk's exit status>
 #
-# which prints the walk's six lines again with two changes: where the second answer is unmeasured
-# it counts the pushes to main in a row that had no green or red second answer, from the count the
-# push before left in STREAK_RECORD, and at DRIFT_UNANSWERED of them the second answer is red,
+# which prints the walk's six lines again with these changes. A green second answer becomes
+# unmeasured when a row kept in STREAK_RECORD's rows-seen from an earlier push is in none of
+# main's newest trees, and the rows this push judged are kept there for the next. Where the second
+# answer is unmeasured it counts the pushes to main in a row that had no green or red second
+# answer, from the count the push before left in STREAK_RECORD, and at DRIFT_UNANSWERED of them
+# the second answer is red,
 # saying the count, what this push found and what to read. A green or red answer puts the count
 # back to nothing. A walk that exited non zero, was stopped by its clock or left no answer is
 # unmeasured for all three questions, and only the second is counted toward red. The first question

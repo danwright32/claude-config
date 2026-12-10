@@ -783,8 +783,7 @@ jobs:
           if-no-files-found: ignore
 
       # EVERY COST ROW, KEPT FOR THE CHECK OVER MAIN'S LAST RUNS (claude-config#4370, #4619). Every
-      # drafts gate suite prints its cost rows as notes the part's log holds: the main suite's cold
-      # row and every other case, the scripts suite's budget row, the runners suite's long lines rows.
+      # drafts gate suite prints its cost rows as notes the part's log holds.
       # The part keeps the lines tools/gate-cost-rows.py keep picks out of its log, the same reader
       # the walk reads them back with, and hands them on beside the cold reading above, which runs
       # from before this step hand back alone. A part whose log holds none keeps and uploads nothing.
