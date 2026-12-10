@@ -1,5 +1,6 @@
 import type { ModKitGh } from '../.claude-plugin/types/mod-kit/index.d.ts'
-import { deployWith, graphqlCall, graphqlWords, hasFlag, operations, runnerScript, type Cmd } from './nobuild.ts'
+import { apiMerges, graphqlCall, graphqlWords, mutationFields } from './mod-kit/apimerge.ts'
+import { deployWith, hasFlag, runnerScript, type Cmd } from './nobuild.ts'
 import { resolveDir, syncCall } from './overnight.ts'
 import { gitEnvNamed, gitFolder, gitGlobals, gitPlace, gitSpellsNaming } from './gitplace.ts'
 
@@ -195,7 +196,6 @@ const helperRepo = (h: ModKitGh): string | null | undefined => (h.unreadable ? n
 // The word naming a command's program, where mod-kit's reader says a value the shell expands names
 // it (its `unread`, #3021): `$sh` in `$sh -c '...'`, past the `builtin` that only runs it.
 const valueNamed = (c: Cmd): string | undefined => (c.unread?.startsWith('named by a value') ? c.words[c.words[0] === 'builtin' ? 1 : 0] : undefined)
-const MERGE_MUTATION = /^(?:mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|mergeBranch)$/
 // Mutations that write a branch directly, which can be the default branch: refused everywhere, as a push to it is.
 const BRANCH_MUTATION = /^(?:createCommitOnBranch|updateRef|updateRefs|createRef|deleteRef)$/
 
@@ -293,17 +293,15 @@ export const actsOf = (c: Cmd, where: Where): Act[] => {
       // command's or the checkout's (#961).
       const at = a.api.repo === undefined ? repo : a.api.repo
       const graphql = graphqlCall(a.api)
+      // Which calls merge, by a GraphQL document or by REST, is mod-kit's one reading of them.
+      const merges = apiMerges(a.api)
       if (graphql) {
         const said = graphqlWords(graphql, endpoint)
-        const fields = doc === null ? null : operations(doc).filter(o => o.kind === 'mutation').flatMap(o => (o.spreads ? ['...'] : o.fields))
-        if (fields === null) out.push({ kind: 'merge', what: said('call the GitHub API with a query that could not be read'), repo: at })
-        else {
-          if (fields.some(f => f === '...' || MERGE_MUTATION.test(f))) out.push({ kind: 'merge', what: said('merge a PR through the GitHub API'), repo: at })
-          if (fields.some(f => BRANCH_MUTATION.test(f))) out.push({ kind: 'push-default', what: said('write a branch through the GitHub API, which can be the default branch'), repo: at })
-        }
+        for (const m of merges) if (m.by === 'graphql') out.push({ kind: 'merge', what: said(m.isRead ? 'merge a PR through the GitHub API' : 'call the GitHub API with a query that could not be read'), repo: at })
+        if (doc !== null && mutationFields(doc).some(f => BRANCH_MUTATION.test(f))) out.push({ kind: 'push-default', what: said('write a branch through the GitHub API, which can be the default branch'), repo: at })
       }
+      if (merges.some(m => m.by === 'rest')) out.push({ kind: 'merge', what: `merge through the GitHub API (${endpoint})`, repo: at })
       if (graphql !== 'sure' && method !== 'GET' && endpoint) {
-        if (/\/pulls\/\d+\/merge\/?$/.test(endpoint) || /\/merges\/?$/.test(endpoint)) out.push({ kind: 'merge', what: `merge through the GitHub API (${endpoint})`, repo: at })
         if (/\/dispatches\/?$/.test(endpoint)) out.push({ kind: 'deploy', what: `start a workflow through the GitHub API (${endpoint})`, repo: at })
         const ref = /\/git\/refs\/heads\/(.+?)\/?$/.exec(endpoint)?.[1]
         const unread = unreadDefault(where)

@@ -1,6 +1,7 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { graphqlCall, inScratch, lessonsEdit, noBuildRefusal } from '../hooks/nobuild.ts'
+import { graphqlCall } from '../hooks/mod-kit/apimerge.ts'
+import { inScratch, lessonsEdit, noBuildRefusal } from '../hooks/nobuild.ts'
 import { commandWrites } from './mod-kit/hooks/writes.ts'
 import { MAYBE_ADDRESSES, MERGE_DOCUMENT, NEVER_ADDRESSES, READ_DOCUMENT, SURE_ADDRESSES } from './graphql-address-cases.ts'
 import { readCommands } from './read.ts'

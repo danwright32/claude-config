@@ -651,6 +651,23 @@ for m in helper-regex helper-unescaped helper-ends helper-equal; do
     || check "and names $m, pointing it at modkit.mergeHelper" "$out"
 done
 case "$out" in *clean-asks-helper*) check "a mod asking the kit, or naming the helper in what it says, passes" "$out" ;; *) check "a mod asking the kit, or naming the helper in what it says, passes" ok ;; esac
+# #4788: reading a merge sent through GitHub's API by hand, as scope-modes' mergedeploy.ts did with
+# two address patterns and a list of mutations before the reading moved into mod-kit. Each shape
+# fails the run, pointed at apiMerges; a mod asking the copy, or writing an address out in what it
+# says, passes.
+M9A="$TMPROOT/m9-api-merge"
+mkmodsrc "$M9A" clean-asks-api "const sends = apiMerges(gh.api); say('send it as gh pr merge, never to repos/acme/widget/pulls/7/merge')"
+mkmodsrc "$M9A" api-pull-address 'const REST_MERGE = /\/pulls\/\d+\/merge\/?$/'
+mkmodsrc "$M9A" api-any-pull 'if (/pulls\/[^/]+\/merge/.test(endpoint)) return true'
+mkmodsrc "$M9A" api-mutation 'const MERGE_MUTATION = /^(?:mergePullRequest|enablePullRequestAutoMerge)$/'
+mkmodsrc "$M9A" api-mutation-named "if (fields.includes('mergePullRequest')) return true"
+out="$(bash "$SHARED" "$M9A" 2>&1)"; code=$?
+[ "$code" -eq 1 ] && check "a mod reading a merge sent through GitHub's API itself fails the run" ok || check "a mod reading a merge sent through GitHub's API itself fails the run" "exit=$code out=$out"
+for m in api-pull-address api-any-pull api-mutation api-mutation-named; do
+  printf '%s\n' "$out" | grep "$m keeps its own api-merge" | grep -q 'apiMerges(api)' && check "and names $m, pointing it at apiMerges" ok \
+    || check "and names $m, pointing it at apiMerges" "$out"
+done
+case "$out" in *clean-asks-api*) check "a mod asking the copy of the reader, or writing an address out in what it says, passes" "$out" ;; *) check "a mod asking the copy of the reader, or writing an address out in what it says, passes" ok ;; esac
 # #1252: reading a transcript's goal_status records by hand, as scope-modes' bedtime.ts did before
 # the reader moved into mod-kit. Each shape fails the run, pointed at $.modkit.goal; a mod asking
 # the kit, or naming the record only in what it says, passes.

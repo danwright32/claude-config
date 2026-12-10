@@ -1,5 +1,6 @@
 import type { ModKitGh, ModKitWrites } from '../.claude-plugin/types/mod-kit/index.d.ts'
-import { DEPLOYERS, EDITORS, databaseRefusal, dbToolRefusal, flagOf, graphqlCall, graphqlWords, hasFlag, inScratch, operations, type Cmd } from './nobuild.ts'
+import { graphqlCall, graphqlWords, operations } from './mod-kit/apimerge.ts'
+import { DEPLOYERS, EDITORS, databaseRefusal, dbToolRefusal, flagOf, hasFlag, inScratch, type Cmd } from './nobuild.ts'
 import { browserRefusal, type Browser } from './browser.ts'
 import { gitEnvNamed, gitEnvSpelled, gitGlobals, gitPlace, type GitRead } from './gitplace.ts'
 import { awakeDirOf, sleepDir } from './sleep.ts'

@@ -1,0 +1,75 @@
+import { describe, expect } from 'claude-code/testing'
+import { test } from './hang-ceiling.ts'
+import { apiMerges, graphqlCall, mutationFields, namesApiMerge, operations } from '../hooks/apimerge.ts'
+import { ghArgs } from '../hooks/gh.ts'
+import { API_MERGE_FIXTURES } from './api-merge-fixtures.ts'
+
+// The one reading of a merge sent through GitHub's API (#4767, moved here from scope-modes): the
+// overnight judge and the bigger is better guard both ask it, so a call one reads as a merge the
+// other does too.
+describe('a merge a gh api call sends', () => {
+  test('the table every mod stands in with is what ghArgs reads of each call', () => {
+    expect(API_MERGE_FIXTURES.length).toBeGreaterThan(10)
+    for (const f of API_MERGE_FIXTURES) expect([f.why, ghArgs(f.words)]).toEqual([f.why, f.gh])
+  })
+  test('each call of the table is read as the merges it sends, and as none where it sends none', () => {
+    expect(API_MERGE_FIXTURES.filter(f => f.merges.length > 0).length).toBeGreaterThan(5)
+    expect(API_MERGE_FIXTURES.filter(f => f.merges.length === 0).length).toBeGreaterThan(3)
+    for (const f of API_MERGE_FIXTURES) expect([f.why, apiMerges(f.gh.api)]).toEqual([f.why, f.merges])
+  })
+  test('a pull request merge names its pull request as the address spells it, a number or a word the shell fills in', () => {
+    const put = (endpoint: string) => apiMerges({ method: 'PUT', endpoint, fields: [], input: false, query: null })
+    expect(put('repos/o/r/pulls/7/merge')).toEqual([{ by: 'rest', pull: '7' }])
+    expect(put('repos/o/r/pulls/7/merge/')).toEqual([{ by: 'rest', pull: '7' }])
+    expect(put('https://api.github.com/repos/o/r/pulls/${N}/merge')).toEqual([{ by: 'rest', pull: '${N}' }])
+    expect(put('repos/o/r/pulls/7')).toEqual([])
+    expect(put('repos/o/r/pulls/7/merge/extra')).toEqual([])
+    expect(put('repos/o/r/merges')).toEqual([{ by: 'rest' }])
+    expect(apiMerges({ method: 'GET', endpoint: 'repos/o/r/pulls/7/merge', fields: [], input: false, query: null })).toEqual([])
+    expect(apiMerges({ method: 'PUT', endpoint: undefined, fields: [], input: false, query: null })).toEqual([])
+  })
+  test('a GraphQL document merges where a mutation of it does, by any of the four, under an alias, or through a fragment it spreads', () => {
+    const sent = (query: string | null, endpoint = 'graphql') => apiMerges({ method: 'POST', endpoint, fields: query === null ? [] : [`query=${query}`], input: query === null, query })
+    const read = [{ by: 'graphql', address: 'sure', isRead: true }]
+    for (const name of ['mergePullRequest', 'enablePullRequestAutoMerge', 'enqueuePullRequest', 'mergeBranch']) expect([name, sent(`mutation { ${name}(input: {}) { clientMutationId } }`)]).toEqual([name, read])
+    expect(sent('mutation { m: mergePullRequest(input: {}) { clientMutationId } }')).toEqual(read)
+    expect(sent('mutation { ...Parts }')).toEqual(read)
+    expect(sent('query { viewer { login } } mutation Later { mergePullRequest(input: {}) { clientMutationId } }')).toEqual(read)
+    expect(sent('mutation { addComment(input: {body: "mergePullRequest"}) { clientMutationId } }')).toEqual([])
+    expect(sent('query { mergePullRequest }')).toEqual([])
+    // One that cannot be read may merge.
+    expect(sent(null)).toEqual([{ by: 'graphql', address: 'sure', isRead: false }])
+    // An address that only may be GraphQL's is read as the document it carries and as the REST call it is spelled as.
+    expect(apiMerges({ method: 'PUT', endpoint: 'GRAPHQL', fields: ['query=mutation { mergePullRequest(input: {}) { clientMutationId } }'], input: false, query: 'mutation { mergePullRequest(input: {}) { clientMutationId } }' })).toEqual([
+      { by: 'graphql', address: 'maybe', isRead: true },
+    ])
+  })
+  test("a mutation's changes are read with a spread standing for fields nobody can see", () => {
+    expect(mutationFields('mutation { a: createRef(input: {}) { clientMutationId } updateRef(input: {}) { clientMutationId } }')).toEqual(['createRef', 'updateRef'])
+    expect(mutationFields('mutation { ...Parts }')).toEqual(['...'])
+    expect(mutationFields('query { viewer { login } }')).toEqual([])
+    expect(operations('{ viewer { login } }').map(o => o.kind)).toEqual(['query'])
+    expect(graphqlCall({ endpoint: 'graphql', fields: [], input: false })).toBe('sure')
+  })
+  test('words that could be the address or the document of a merge name one, for a caller that cannot read the call they are in', () => {
+    const naming = [
+      '$G api -X PUT repos/o/r/pulls/34/merge',
+      '$G api -X PUT /repos/o/r/pulls/$N/merge -f merge_method=squash',
+      "$G api -X PUT 'https://api.github.com/repos/{owner}/{repo}/pulls/34/merge'",
+      '$G api -X PUT repos/o/r/merges -f base=main -f head=fix',
+      "$G api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"PR_1\"}) { clientMutationId } }'",
+      '$G api graphql -f query="mutation { enqueuePullRequest(input: {}) { clientMutationId } }"',
+    ]
+    expect(naming.filter(t => !namesApiMerge(t))).toEqual([])
+    const not = [
+      '$G api repos/o/r/pulls/34',
+      'bash "$S" docs/merges',
+      'cat tests/merge/cases.txt | xargs $TOOL',
+      '$TOOL repos/o/r/pulls/34/merge-notes.md',
+      'bash "$S" docs/pulls/34/merge',
+      '$G api graphql -f query="query { viewer { login } }"',
+      'git merge-base main HEAD; bash "$S"',
+    ]
+    expect(not.filter(namesApiMerge)).toEqual([])
+  })
+})
