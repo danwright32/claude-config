@@ -437,9 +437,13 @@ if [ -n "$pending" ]; then
   _matcher="$SELF_DIR/lib/match-open-issues.py"
   _match_deadline=""
   [ -n "$RTM_LIMIT_SECONDS" ] && _match_deadline=$(( _rv_epoch + RTM_LIMIT_SECONDS - MATCH_RESERVE_SECONDS ))
+  # The open issue list is kept for a few minutes beside the stamp, where the clear this review writes
+  # removes it, so an issue filed from the picker is read at the next review (#4478).
+  _issue_lists=""
+  [ -f "$SPOOL_LIB" ] && { _issue_lists="$(bash "$SPOOL_LIB" issue-list-dir "$stamp_file" 2>/dev/null)" || _issue_lists=""; }
   if [ -f "$_matcher" ]; then
     _annotated="$(printf '%s\n' "$pending" | CLAUDE_ISSUE_MATCH_DEADLINE="$_match_deadline" \
-      python3 "$_matcher" "$proj" 2>/dev/null)" || _annotated=""
+      CLAUDE_ISSUE_LIST_CACHE_DIR="$_issue_lists" python3 "$_matcher" "$proj" 2>/dev/null)" || _annotated=""
     [ -n "$_annotated" ] && pending="$_annotated"
   fi
   printf '%s\n' "$pending" > "$findings_file" 2>/dev/null || findings_file=""
