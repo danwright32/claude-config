@@ -188,6 +188,8 @@ def parse_time(text):
     return when if when.tzinfo else None
 
 
+# No bytecode cache beside the helper: hooks/lib is carried by the sync (#2919).
+sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "hooks", "lib"))
 import gh_allowance  # noqa: E402
 

@@ -29,7 +29,9 @@ import subprocess
 import sys
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-# Beside this file first (a vendored copy), then claude-config's hooks/lib.
+# Beside this file first (a vendored copy), then claude-config's hooks/lib. No bytecode cache by
+# either: a vendored folder must match its manifest, and hooks/lib is carried by the sync (#2919).
+sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(_HERE, "..", "..", "..", "hooks", "lib"))
 sys.path.insert(0, _HERE)
 import gh_allowance  # noqa: E402
