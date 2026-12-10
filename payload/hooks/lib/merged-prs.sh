@@ -13,6 +13,17 @@
 # PR's last commit, every one of them contained in it. So the question is whether every commit the
 # worktree holds was in the PR, which is whether HEAD is the PR's last commit or an ancestor of it.
 
+# Every list keeps the GitHub allowance floor kept for merges (gh-allowance.sh, #4841): under it, or
+# without the helper beside this file, a list fails as could not ask, never as an empty list.
+_MP_DIR="${BASH_SOURCE[0]%/*}"; [ "$_MP_DIR" != "${BASH_SOURCE[0]}" ] || _MP_DIR=.
+# shellcheck source=gh-allowance.sh
+. "$_MP_DIR/gh-allowance.sh" 2>/dev/null || _MP_NO_ALLOWANCE=1
+_mp_gh(){   # $1 = the gh to run, then its arguments
+  local gh="$1"; shift
+  [ -z "${_MP_NO_ALLOWANCE:-}" ] || return 1
+  GH_ALLOWANCE_GH="$gh" gha_gh "$@"
+}
+
 # merged_prs <gh> <limit> [gh args...]: one line per merged PR, newest first, as
 # "<branch><TAB><last commit><TAB><number>". ONE call however many branches are asked about. A
 # failure returns non-zero with nothing printed, so a caller can never read "could not ask" as
@@ -20,7 +31,7 @@
 merged_prs(){
   local gh="$1" limit="$2" out
   shift 2
-  out="$("$gh" pr list --state merged --limit "$limit" "$@" --json headRefName,headRefOid,number \
+  out="$(_mp_gh "$gh" pr list --state merged --limit "$limit" "$@" --json headRefName,headRefOid,number \
     --jq '.[] | "\(.headRefName)\t\(.headRefOid)\t\(.number)"' 2>/dev/null)" || return 1
   [ -n "$out" ] && printf '%s\n' "$out"
   return 0
@@ -34,7 +45,7 @@ merged_prs(){
 open_prs(){
   local gh="$1" limit="$2" out n
   shift 2
-  out="$("$gh" pr list --state open --limit "$limit" "$@" --json headRefName,number \
+  out="$(_mp_gh "$gh" pr list --state open --limit "$limit" "$@" --json headRefName,number \
     --jq '.[] | "\(.headRefName)\t\(.number)"' 2>/dev/null)" || return 1
   n="$(printf '%s' "$out" | grep -c . || true)"
   [ "${n:-0}" -lt "$limit" ] || return 3
@@ -50,7 +61,7 @@ open_prs(){
 closed_prs(){
   local gh="$1" limit="$2" out
   shift 2
-  out="$("$gh" pr list --state closed --limit "$limit" "$@" --json headRefName,number,state \
+  out="$(_mp_gh "$gh" pr list --state closed --limit "$limit" "$@" --json headRefName,number,state \
     --jq '.[] | select(.state == "CLOSED") | "\(.headRefName)\t\(.number)"' 2>/dev/null)" || return 1
   [ -n "$out" ] && printf '%s\n' "$out"
   return 0
