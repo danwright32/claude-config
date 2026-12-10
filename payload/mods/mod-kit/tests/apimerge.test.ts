@@ -88,11 +88,18 @@ describe('a merge a gh api call sends', () => {
     expect(namesApiMerge('$G api -X POST repos/o/r/merges?x=1')).toBe(true)
     expect(namesApiMerge('$G api repos/o/r/pulls/34?next=/merge')).toBe(false)
   })
-  test('a GraphQL document the shell fills in whole cannot be read, so it may merge, and one that only names a GraphQL variable is read (#4788)', () => {
-    const sent = (query: string) => apiMerges({ method: 'POST', endpoint: 'graphql', fields: [`query=${query}`], input: false, query })
-    for (const query of ['$Q', '${Q}', ' "$Q"', '$(cat merge.graphql)', '`cat merge.graphql`']) expect([query, sent(query)]).toEqual([query, [{ by: 'graphql', address: 'sure', isRead: false }]])
-    expect(sent('mutation($id: ID!) { addComment(input: {subjectId: $id, body: "hi"}) { clientMutationId } }')).toEqual([])
-    expect(sent('mutation($id: ID!) { mergePullRequest(input: {pullRequestId: $id}) { clientMutationId } }')).toEqual([{ by: 'graphql', address: 'sure', isRead: true }])
+  test('a GraphQL document the shell fills in whole is read as written, which merges nothing, and is one that cannot be read, which may merge, only for a caller that asks (#4788)', () => {
+    const call = (query: string) => ({ method: 'POST', endpoint: 'graphql', fields: [`query=${query}`], input: false, query })
+    const filled = ['$Q', '${Q}', ' "$Q"', '$(cat merge.graphql)', '`cat merge.graphql`', "$(cat <<'EOF'\n)"]
+    // Read only queries are sent this way, so a caller that asks nothing reads none as a merge.
+    for (const query of filled) expect([query, apiMerges(call(query))]).toEqual([query, []])
+    for (const query of filled) expect([query, apiMerges(call(query), { filledMayMerge: true })]).toEqual([query, [{ by: 'graphql', address: 'sure', isRead: false }]])
+    // A document that only names a GraphQL variable is read as written by both.
+    for (const by of [undefined, { filledMayMerge: true }]) {
+      expect(apiMerges(call('mutation($id: ID!) { addComment(input: {subjectId: $id, body: "hi"}) { clientMutationId } }'), by)).toEqual([])
+      expect(apiMerges(call('mutation($id: ID!) { mergePullRequest(input: {pullRequestId: $id}) { clientMutationId } }'), by)).toEqual([{ by: 'graphql', address: 'sure', isRead: true }])
+      expect(apiMerges(call('query($n: Int!) { viewer { login } }'), by)).toEqual([])
+    }
   })
   test('the repositories the merge addresses among words name are read, each once, and none from a placeholder or a word the shell fills in (#4788)', () => {
     expect(apiMergeRepos('$G api -X PUT repos/Sam/Billing/pulls/34/merge')).toEqual(['sam/billing'])

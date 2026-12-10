@@ -135,6 +135,14 @@ const BRANCH_MERGE = /\/merges\/?(?:[?#].*)?$/
 const SHELL_FILLED = /^[\s'"]*(?:\$|`)/
 
 /**
+ * How a caller wants a document the shell fills in whole read. Read only queries are sent that
+ * way, so without `filledMayMerge` such a document is read as written, where it defines no
+ * mutation. With it, the document is one that cannot be read, which may merge: for a caller that
+ * would sooner hold a call it cannot read than pass a merge.
+ */
+export type MergeReading = { filledMayMerge?: boolean }
+
+/**
  * One merge a `gh api` call sends. By GraphQL: `address` is whether the call is GraphQL for sure or
  * only may be, and `isRead` is false for a document that cannot be read, which may merge. A
  * document names a pull request by an id, so no number and no repository is read from one. By
@@ -147,11 +155,11 @@ export type ApiMerge = { by: 'graphql'; address: GraphqlCall; isRead: boolean } 
  * The merges a `gh api` call sends, none for a call that merges nothing. A call whose address only
  * may be GraphQL's is read both as the document it carries and as the REST call it is spelled as.
  */
-export const apiMerges = (api: ApiCall): ApiMerge[] => {
+export const apiMerges = (api: ApiCall, by: MergeReading = {}): ApiMerge[] => {
   const out: ApiMerge[] = []
   const graphql = graphqlCall(api)
   if (graphql) {
-    const fields = api.query === null || SHELL_FILLED.test(api.query) ? null : mutationFields(api.query)
+    const fields = api.query === null || (by.filledMayMerge === true && SHELL_FILLED.test(api.query)) ? null : mutationFields(api.query)
     if (fields === null) out.push({ by: 'graphql', address: graphql, isRead: false })
     else if (fields.some(f => f === '...' || MERGE_MUTATION.test(f))) out.push({ by: 'graphql', address: graphql, isRead: true })
   }

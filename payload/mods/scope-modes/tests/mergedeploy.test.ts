@@ -399,6 +399,22 @@ describe('what a command does, by effect', () => {
     // Asking whether one can be merged sends nothing.
     expect(kinds('gh api repos/acme/widget/pulls/$N/merge')).not.toContain('merge')
   })
+  // The mod's own rows for the same reason: the daytime gates' answer for them is not measured.
+  test('a merge address with a query string after it is a merge (#4788)', () => {
+    expect(kinds("gh api -X PUT 'repos/acme/widget/pulls/12/merge?merge_method=squash'")).toContain('merge')
+    expect(kinds('gh api -X POST repos/acme/widget/merges?x=1 -f base=main -f head=fix')).toContain('merge')
+  })
+  // Read only queries are sent with the document in a variable or a heredoc, so the night must not
+  // lose them: such a call is judged by the document as written, which names no mutation.
+  test('a GraphQL call whose whole document the shell fills in is no merge and no act at all (#4788)', () => {
+    expect(kinds('gh api graphql -f query="$Q"')).toEqual([])
+    expect(kinds('gh api graphql -f query="$(cat viewer.graphql)"')).toEqual([])
+    expect(kinds("gh api graphql -f query=\"$(cat <<'EOF'\nquery { viewer { login } }\nEOF\n)\"")).toEqual([])
+    expect(kinds('gh api graphql -F owner=acme -f query="$(cat <<\'EOF\'\nquery($owner: String!) { repositoryOwner(login: $owner) { id } }\nEOF\n)"')).toEqual([])
+    // A document that only names a GraphQL variable is read as written.
+    expect(kinds("gh api graphql -f query='query($n: Int!) { repository(owner: \"acme\", name: \"widget\") { pullRequest(number: $n) { mergeable } } }' -F n=12")).toEqual([])
+    expect(kinds("gh api graphql -f query='mutation($id: ID!) { mergePullRequest(input: {pullRequestId: $id}) { clientMutationId } }' -f id=PR_1")).toEqual(['merge'])
+  })
   // #4649: gh sends each of these spellings to GitHub's GraphQL address, or may, so a merge sent by
   // one is a merge. The rows are the mod's own until the gates read the same spellings, since the
   // shared table holds both recognisers to every row it carries.

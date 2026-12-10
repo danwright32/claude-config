@@ -214,10 +214,11 @@ export const expands = (word: string): boolean => /[$`]/.test(word)
 type Gh = NonNullable<Awaited<ReturnType<EngineInterface['modkit']['gh']>>>
 
 // A `gh api` call read as the merge it sends, by mod-kit's one reading of those. Its repository is
-// the one its address names, else the one the command names.
+// the one its address names, else the one the command names. A document the shell fills in whole
+// may be a merge of a job's pull request, so it is read as one that cannot be read.
 const apiMergeOf = (gh: Gh): MergeCommand | undefined => {
   if (gh.api === undefined) return undefined
-  const merges = apiMerges(gh.api)
+  const merges = apiMerges(gh.api, { filledMayMerge: true })
   if (!merges.length) return undefined
   if (gh.unreadable) return { positionals: [], named: null, unreadable: true }
   const pull = merges.flatMap(m => (m.by === 'rest' && m.pull !== undefined ? [m.pull] : []))[0]
