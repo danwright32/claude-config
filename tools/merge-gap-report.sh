@@ -40,7 +40,8 @@
 # how many records it read and how many lines of the file it skipped as not a JSON object. Only the
 # waiting gaps' runs, jobs (each run's latest attempt, every page) and reviews are read, so a window
 # costs a page of runs, a page of jobs for each of those runs and one of reviews per waiting gap, plus
-# the listing and what the reuse and main_red lines read; the calls made are printed.
+# the listing and what the reuse and main_red lines read, and one GraphQL call per hundred merges for
+# the tree line; the calls made are printed.
 #
 # Each window prints one line (merges, gaps, waiting gaps, the share of gaps under 20 minutes, the
 # median waiting gap, merges with no record, calls) and a line per part (median, p75, how many gaps

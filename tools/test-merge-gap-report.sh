@@ -44,7 +44,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 # A GraphQL query is answered by the file named after its first pull request alias, graphql_p<n>.
-[ "$ep" = graphql ] && ep="graphql_$(printf '%s' "$q" | grep -o 'p[0-9][0-9]*:' | head -n 1 | tr -d :)"
+if [ "$ep" = graphql ] && [[ "$q" =~ (p[0-9]+): ]]; then ep="graphql_${BASH_REMATCH[1]}"; fi
 key="$(printf '%s' "$ep" | tr -c 'A-Za-z0-9' '_')"
 [ -e "$FX/$key.fail" ] && { echo "gh: HTTP 502" >&2; exit 1; }
 [ -e "$FX/$key" ] && { cat "$FX/$key"; exit 0; }

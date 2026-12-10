@@ -19,10 +19,10 @@
 # Anything said for a person goes to stderr.
 #
 # PRICE: billed CI minutes per merged pull request over a window, each job priced at GitHub's own rate
-# for its runner (claude-config#4833) and counted in Linux minutes: its dollars over the standard
-# Linux rate. A private Linux only repository reads exactly the billed minutes it read before runners were
-# priced, the unit the spending brake's level was set in (353, claude-config#4772), while a macOS
-# minute reads as about ten; billed= says the same total and usd= the dollars. It comes from the one
+# for its runner (claude-config#4833) and counted in Linux minutes: its dollars over the table's Linux
+# rate. Linux minutes are the unit the spending brake's level is set in (claude-config#4772), so in a
+# private repository a Linux minute counts as one billed minute and a minute on a dearer runner counts
+# as its rate over the Linux rate; billed= says the same total and usd= the dollars. It comes from the one
 # pricing rule below, which every caller (the Phase 0 baseline, the later spending brake) uses rather
 # than a query of its own (L107). Two sources, one unit:
 #
@@ -193,7 +193,9 @@ calls=0
 # Sets ans to the answer and returns gh's exit. Never in a command substitution, which would lose the count.
 api(){ calls=$((calls + 1)); ans="$(gh api "$@" 2>/dev/null)"; }
 
-RATES_FILE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/github-runner-rates.json"
+# The rate table beside this script; MERGE_AHEAD_RATES_FILE names another, a test seam.
+LIB_HERE="${BASH_SOURCE[0]%/*}"; [ "$LIB_HERE" != "${BASH_SOURCE[0]}" ] || LIB_HERE=.; LIB_HERE="$(cd "${LIB_HERE:-/}" && pwd)"
+RATES_FILE="${MERGE_AHEAD_RATES_FILE:-$LIB_HERE/github-runner-rates.json}"
 
 # THE PRICING RULE, the one place a job's price is worked out. Reads a JSON array of jobs from the jobs
 # API and prices each finished job's rounded up minutes at GitHub's rate for its runner, from the rate
@@ -253,10 +255,9 @@ price_jobs(){
 usd(){ awk -v m="$1" 'BEGIN { printf "%.3f", m / 1000 }'; }
 
 # The unit of every price's first field: billed minutes counted as Linux minutes, a job's dollars over
-# the standard Linux rate (actions_linux in the rate table). A private Linux only repository reads exactly the
-# billed minutes it read before runners were priced, the unit the spending brake's level was set in
-# (claude-config#4772); a macOS minute reads as about ten. Sets lm, that rate in thousandths of a
-# dollar; a table without it is a crash, never a price in some other unit.
+# the standard Linux rate (actions_linux in the rate table), because the spending brake's level is set
+# in billed Linux minutes (claude-config#4772). Sets lm, that rate in thousandths of a dollar; a table
+# without it is a crash, never a price in some other unit.
 linux_rate(){
   lm="$(jq -r '[.skus[] | select(.sku == "actions_linux") | .usd_per_minute * 1000 | round] | if length == 1 and .[0] > 0 then .[0] else empty end' "$RATES_FILE" 2>/dev/null)"
   [ -n "$lm" ] || die "the rate table $RATES_FILE has no Linux rate (actions_linux)."
@@ -478,7 +479,13 @@ cmd_price_runs(){
 }
 
 # field <answer line> <name>: the value of one name=value field of an answer line.
-field(){ printf '%s\n' "$1" | tr ' ' '\n' | sed -n "s/^$2=//p" | head -n 1; }
+field(){
+  local w words
+  read -r -a words <<< "$1"
+  for w in "${words[@]}"; do
+    case "$w" in "$2="*) printf '%s' "${w#"$2="}"; return 0 ;; esac
+  done
+}
 
 cmd_price_check(){
   local repo="" since="" until="" self bill jobs bc jc r
@@ -518,7 +525,9 @@ cmd_price_check(){
     "price: "*) ;;
     *) die "price-check: the jobs price gave no answer line." ;;
   esac
-  jq -rn --slurpfile rates "$RATES_FILE" --arg jl "$(field "$jobs" list_usd)" --arg bu "$(field "$bill" list_usd)" \
+  local line
+  # A comparison that cannot be worked out is a crash with its reason, never a clean exit with no line.
+  line="$(jq -rn --slurpfile rates "$RATES_FILE" --arg jl "$(field "$jobs" list_usd)" --arg bu "$(field "$bill" list_usd)" \
     --arg jm "$(field "$jobs" minutes)" --arg bm "$(field "$bill" minutes)" --arg js "$(field "$jobs" skus)" \
     --arg bs "$(field "$bill" skus)" --arg bp "$(field "$bill" prices)" --arg calls "$((bc + jc))" --arg w "$since..$until" --argjson lm "$lm" '
     def pairs: if . == "none" or . == "" then {} else split(",") | map(split(":") | {key: .[0], value: .[1]}) | from_entries end;
@@ -532,7 +541,9 @@ cmd_price_check(){
     | [$p | to_entries[] | .key as $k | (.value | split("+") | map(tonumber)) as $billed
         | select($table[$k] == null or any($billed[]; (. - $table[$k] | fabs) > 0.0000001))
         | "\($k):\($table[$k] // "none")/\(.value)"] as $diffs
-    | "price-check: gap_pct=\(if $bm1 == 0 then "none" else ($gap * 1000 / $bm1 | round) as $t | (if $t < 0 then "-" else "" end) + "\(($t | fabs) / 10 | floor).\(($t | fabs) % 10)" end) gap_billed=\($gap | lmin) jobs_list_billed=\($jm1 | lmin) bill_billed=\($bm1 | lmin) gap_usd=\($gap | usd) jobs_list_usd=\($jm1 | usd) bill_usd=\($bm1 | usd) jobs_minutes=\($jm) bill_minutes=\($bm) rates=\(if ($diffs | length) == 0 then "match" else "differ" end) rate_diffs=\(if ($diffs | length) == 0 then "none" else $diffs | join(",") end) compared=jobs-list_usd-vs-bill-gross skus=\(($j + $b) | keys | map("\(.):\($j[.] // "0")/\($b[.] // "0")") | join(",") | if . == "" then "none" else . end) calls=\($calls) window=\($w)"'
+    | "price-check: gap_pct=\(if $bm1 == 0 then "none" else ($gap * 1000 / $bm1 | round) as $t | (if $t < 0 then "-" else "" end) + "\(($t | fabs) / 10 | floor).\(($t | fabs) % 10)" end) gap_billed=\($gap | lmin) jobs_list_billed=\($jm1 | lmin) bill_billed=\($bm1 | lmin) gap_usd=\($gap | usd) jobs_list_usd=\($jm1 | usd) bill_usd=\($bm1 | usd) jobs_minutes=\($jm) bill_minutes=\($bm) rates=\(if ($diffs | length) == 0 then "match" else "differ" end) rate_diffs=\(if ($diffs | length) == 0 then "none" else $diffs | join(",") end) compared=jobs-list_usd-vs-bill-gross skus=\(($j + $b) | keys | map("\(.):\($j[.] // "0")/\($b[.] // "0")") | join(",") | if . == "" then "none" else . end) calls=\($calls) window=\($w)"' 2>/dev/null)" && [ -n "$line" ] \
+    || die "price-check: the jobs price and the bill could not be compared (the rate table or an answer line could not be read)."
+  printf '%s\n' "$line"
 }
 
 # THE ELIGIBILITY PREDICATE. Pure: reads the facts on stdin and calls nothing.
@@ -745,6 +756,6 @@ case "$sub" in
   enabled) cmd_enabled "$@" ;;
   record-merge) cmd_record_merge "$@" ;;
   sweep) cmd_sweep "$@" ;;
-  *) die "usage: merge-ahead.sh price|price-runs|eligible|enabled|record-merge|sweep ... (see the file's header)" ;;
+  *) die "usage: merge-ahead.sh price|price-runs|price-check|eligible|enabled|record-merge|sweep ... (see the file's header)" ;;
 esac
 exit 0

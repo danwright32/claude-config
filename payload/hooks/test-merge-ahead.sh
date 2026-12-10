@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Tests for lib/merge-ahead.sh (claude-config#4769): the pricing rule (billed minutes per merged pull
-# request, each job rounded up, self hosted jobs at 0 and reported apart, every page read, a call
-# count and a limit on it, and an unreadable answer that is never a zero) and the eligibility
-# predicate, a pure function judged clause by clause. GitHub is a fake gh on PATH answering from
+# request, each job rounded up and priced at its runner's rate from the rate table, counted in Linux
+# minutes, self hosted jobs at 0 and reported apart, every page read, a call count and a limit on it,
+# and an unreadable answer that is never a zero), the billing source, the check against the bill
+# (claude-config#4833), and the eligibility predicate, a pure function judged clause by clause. GitHub is a fake gh on PATH answering from
 # fixture files, so nothing reaches the network, and every call it gets is logged.
 set -uo pipefail
 
@@ -395,6 +396,14 @@ out="$(bash "$MA" price-check --repo "$R" --since "$CS" --until "$CU")"
 check_eq "#4833 the check: a runner the jobs price cannot name is unmeasured, never compared as 1x" "price-check: unmeasured jobs unknown-runner 1 mystery-box calls=8" "$out"
 out="$(bash "$MA" price-check --repo "$R" --since 2026-11-29T06:00:00Z --until "$CU")"
 check_eq "#4833 the check: a window not of whole UTC days is unmeasured before any call" "price-check: unmeasured window-not-whole-days calls=0" "$out"
+# A comparison that cannot be worked out: a rate table whose macOS rate is not a number, met only by
+# the bill's macOS line, so both prices answer and the comparison itself fails.
+jq '(.skus[] | select(.sku == "actions_macos") | .usd_per_minute) = "x"' "$DIR/lib/github-runner-rates.json" > "$WORKDIR/bad-rates.json"
+check_world
+put "$(jobs_ep 201 1)" "$(jobs_page 1 "$(job 2026-11-29T10:00:00Z 2026-11-29T10:10:00Z)")"
+out="$(MERGE_AHEAD_RATES_FILE="$WORKDIR/bad-rates.json" bash "$MA" price-check --repo "$R" --since "$CS" --until "$CU" 2>"$WORKDIR/stderr")"; rc=$?
+check_eq "#4833 the check: a comparison that cannot be worked out is a crash, exit 2, never a clean exit with no line" "2|" "$rc|$out"
+check "#4833 and it says why" "could not be compared" "$(cat "$WORKDIR/stderr")"
 check_world
 out="$(MERGE_AHEAD_NOW="$(jq -rn '"2026-11-29T23:59:59Z" | fromdateiso8601')" bash "$MA" price-check --repo "$R" --since "$CS" --until "$CU")"
 check_eq "#4833 the check: a window whose last day is still today in UTC is unmeasured before any call, since the bill is still arriving" \
