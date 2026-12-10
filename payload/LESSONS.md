@@ -2766,6 +2766,12 @@ for reference; L6 was reviewed and deliberately not adopted.
 
 ## Data safety
 
+- **L911. A record meant to build up over days or months must live in a folder that survives a
+  restart, never the system temporary folder or a cache folder the OS may empty, or each restart
+  silently cuts it back to the days since.** (claude-config#4847, 2026-12-10)
+  NO CHECK: no scan can tell from where a file is written whether it was meant to outlive a restart, so a reader holds it
+  SHORT: A record meant to build up over days never lives in a temp or cache folder the OS empties: each restart silently cuts it back to the days since.
+
 - **L770. A test or preview of unsaved work must run against a resource named apart from the one
   production serves, because a test path that writes the live name quietly ships the draft to real
   traffic and every check reading the saved version is blind to it.** (bidspoke#2161, 2026-10-15)

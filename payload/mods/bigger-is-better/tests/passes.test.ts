@@ -91,15 +91,74 @@ test('a claim on the default branch, or on a branch naming no issue, is a pass f
   expect(passesKept(w)[1]).toMatchObject({ subject: `${APP}@tidy-names`, lasting: false })
 })
 
-test('a detached head is keyed on its worktree root, with no branch read', KIT, async ($, on) => {
+// A commit, as a checkout on no branch holds one in its HEAD.
+const NO_BRANCH = '4f2a9c1d0e\n'
+const WT = `${APP}/.claude/worktrees/side`
+/** The app's main checkout on a branch, with a linked worktree beside it whose HEAD holds a commit. */
+const beside = async ($: T$, on: Parameters<typeof treeWorld>[1], over: Parameters<typeof onBranch>[2] = {}) => {
   const w = await app($, on)
-  w.trees[APP] = onBranch('x', [], { head: '4f2a9c1d0e\n' })
+  w.trees[WT] = onBranch('x', [], { head: NO_BRANCH, gitdir: `${APP}/.git/worktrees/side`, ...over })
+  return w
+}
+
+test("#4743 R3: the main session's claim from a checkout on no branch is refused with the fix named, and nothing is kept", KIT, async ($, on) => {
+  const w = await beside($, on)
   await answered($, w, 'o1')
-  const r = await tool($, CLAIM, { offer: 'o1', path: FILE })
+  const r = await tool($, CLAIM, { offer: 'o1', path: `${WT}/src/report.ts` })
+  expect(r.deny).toContain(`${WT} is on no branch`)
+  expect(r.deny).toContain('Nothing was claimed.')
+  expect(r.deny).toContain("Check out the job's branch there, or name a path in the worktree the job is built in, then send the claim again.")
+  expect(passesKept(w)).toEqual([])
+  expect(w.kept('claimed:')).toEqual([])
+  expect(w.logs).toEqual([])
+  expect(w.decisions().filter(l => l.kind === 'claimed')).toEqual([])
+  expect(w.events().filter(l => l.kind === 'claim-refused').map(l => l.why)).toEqual(['detached'])
+})
+
+test('#4743 R1: a claim sent while a rebase is in progress is kept for the branch being rebased, and lasts as that branch does', KIT, async ($, on) => {
+  const w = await beside($, on, { rebasing: '14-export-retry', issues: [14] })
+  await answered($, w, 'o1')
+  const r = await tool($, CLAIM, { offer: 'o1', path: `${WT}/src/report.ts` })
   expect(r.deny).toBeUndefined()
-  expect(passesKept(w)[0]).toMatchObject({ subject: `tree:${APP}`, lasting: false })
-  expect(w.counts.branch).toBe(0)
-  expect(w.logs[0]).toContain('For the detached checkout app, offer o1. This session only.')
+  expect(passesKept(w)).toHaveLength(1)
+  expect(passesKept(w)[0]).toMatchObject({ subject: `${APP}@14-export-retry`, kind: 'claimed', lasting: true, offer: 'o1' })
+  expect(w.logs[0]).toContain('For 14-export-retry in app, offer o1.')
+})
+
+test('#4743 R1: a checkout whose HEAD holds a commit is read again at every change, so a rebase that begins or ends on that commit is seen', KIT, async ($, on) => {
+  const w = await beside($, on)
+  await answered($, w, 'o1')
+  const claim = { offer: 'o1', path: `${WT}/src/report.ts` }
+  expect((await tool($, CLAIM, claim)).deny).toContain('is on no branch')
+  // A rebase stopped on its first commit leaves HEAD holding the commit it held before.
+  w.trees[WT] = { ...(w.trees[WT] as NonNullable<(typeof w.trees)[string]>), rebasing: '14-export-retry', issues: [14] }
+  expect((await tool($, CLAIM, claim)).deny).toBeUndefined()
+  expect(passesKept(w).map(p => p.subject)).toEqual([`${APP}@14-export-retry`])
+  // A rebase given up with its notes removed leaves HEAD on the same commit, on no branch.
+  w.trees[WT] = onBranch('x', [], { head: NO_BRANCH, gitdir: `${APP}/.git/worktrees/side` })
+  expect((await tool($, CLAIM, claim)).deny).toContain('is on no branch')
+  expect(passesKept(w).map(p => p.subject)).toEqual([`${APP}@14-export-retry`])
+})
+
+test('#4743 R5: an exemption on a checkout on no branch is kept for that checkout, for this session only', KIT, async ($, on) => {
+  const w = await beside($, on)
+  const r = await tool($, EXEMPT, { ...SMALL, path: `${WT}/src/report.ts` })
+  expect(r.deny).toBeUndefined()
+  expect(passesKept(w)[0]).toMatchObject({ subject: `tree:${WT}`, kind: 'exempt', lasting: false })
+  expect(w.logs[0]).toContain('For the detached checkout side. This session only.')
+})
+
+test('#4743 R5: a cover from a linked worktree on no branch is still refused, with the rule it is refused by and the way out, and nothing is kept', KIT, async ($, on) => {
+  const w = await beside($, on)
+  await answered($, w, 'o1')
+  const r = await tool($, COVER, { offer: 'o1', issues: [21], path: WT })
+  expect(r.deny).toBe(
+    `${WT} is on no branch, and a cover is taken only from a checkout that is on a branch. Nothing was covered. Name a path in a checkout of the repository that is on a branch, such as a worktree a phase is built in, then send the cover again.`,
+  )
+  // The repository is read for such a checkout, so the refusal never says it cannot be.
+  expect(r.deny).not.toContain('cannot say which repository')
+  expect(passesKept(w)).toEqual([])
+  expect(w.events().filter(l => l.kind === 'cover-refused').map(l => l.why)).toEqual(['detached'])
 })
 
 test('the subject is read once for a checkout and its HEAD, and again once HEAD moves', KIT, async ($, on) => {

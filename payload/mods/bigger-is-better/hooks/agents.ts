@@ -71,6 +71,7 @@ import {
   versionOf,
   whyFault,
   type Answer,
+  type Subject,
   type ExemptReason,
   type Pass,
   type PassKind,
@@ -665,15 +666,30 @@ async function releasedHere($: EngineInterface, id: string, tool: 'dispatch' | '
   return { stored: s, absent: who.absent, read: who.read }
 }
 
+/**
+ * What an agent's claim is kept for where its checkout is on no branch: the issue its dispatch
+ * names, in the repository's main working tree. Such a checkout has no pull request of its own, and
+ * an issue's pass is ended by the merge that closes the issue, held for at that merge, and placed
+ * by the result tool.
+ */
+export const onIssue = (checkout: Subject, issue: number): Subject => ({
+  ...checkout,
+  key: issueSubject(checkout.main, issue),
+  issues: [issue],
+  lasting: true,
+  shown: `issue #${issue} in ${base(checkout.main)}`,
+})
+
 // A claim by an agent the main session dispatched: the pass its issue's dispatch allows, on the
-// branch its worktree is on.
+// branch its worktree is on, or for its issue where the worktree is on no branch.
 async function agentClaim($: EngineInterface, input: Record<string, unknown>, agent: string): Promise<Answer> {
   const problem = agentClaimProblem(input)
   if (problem !== undefined) return refused($, 'claim', 'input', problem, { agent })
   const issue = input.issue as number
   const at = await placedThere($, input.path as string, 'claim', 'claim', { builder: true, rest: { agent, issue } })
   if (!('subject' in at)) return at
-  const { subject } = at
+  const noBranch = at.subject.branch === null
+  const subject = noBranch ? onIssue(at.subject, issue) : at.subject
   if (isReviewerBranch(subject.branch)) return { result: `${subject.shown} is a reviewer's throwaway branch, which the guard does not judge, so there is nothing to claim. Carry on with the review.` }
   const of = `issue #${issue} of ${base(subject.main)}`
   const session = await $.session.id()
@@ -686,8 +702,8 @@ async function agentClaim($: EngineInterface, input: Record<string, unknown>, ag
   const now = await $.clock.now()
   const headless = await headlessOf($)
   const key = await passKey(subject.key, subject.lasting, session)
-  const where = `${subject.shown}, issue #${issue}, by a dispatched agent`
-  const more = 'If the job turns out to need more than that, stop and hand back both versions to the main session in your report.'
+  const where = noBranch ? `${subject.shown}, by a dispatched agent on no branch` : `${subject.shown}, issue #${issue}, by a dispatched agent`
+  const more = `If the job turns out to need more than that, stop and hand back both versions to the main session in your report.${noBranch ? ` The claim is kept for the issue, since ${base(at.subject.root)} is on no branch.` : ''}`
   const start = { v: PASS_FORMAT, subject: subject.key, at: iso(now), session, headless, agent, lasting: subject.lasting, used: iso(now) } as const
   // What the branch is built under, kept before the pass and at the pass's own time, so its merge is
   // judged against it: a record whose pass was never kept, or was replaced, matches no pass.
