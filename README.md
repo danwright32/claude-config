@@ -5067,8 +5067,8 @@ about the checks. A pull request the gate could name and still not read under th
 jq missing, GitHub not answering after the usual tries, an answer naming no branch) passes, since
 the override is the stated remedy for a pull request GitHub will not answer about, and the gate says beside the merge that
 its branch could not be checked. Under the override every call to gh is stopped at one deadline,
-25 seconds from the hook's start (a setting, inside the hook's 30 second timeout, past which the
-harness blocks the merge), so a GitHub that never answers ends in that notice
+25 seconds from the hook's start (a setting, not measured, inside the hook's 30 second timeout,
+past which the harness blocks the merge), so a GitHub that never answers ends in that notice
 (`hooks/test-block-red-merge.sh`).
 
 Checks that have reported being green is not the head's CI being green (claude-config#1087). A

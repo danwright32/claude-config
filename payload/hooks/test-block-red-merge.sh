@@ -2047,7 +2047,8 @@ rm -rf "$dir"
 # the override every read is stopped first, with whatever it started, and the merge is let through
 # with the same notice. Judged by state: the hook is back while gh is still holding (it never
 # reached its last line), and nothing gh started is left running. The hold is a length only a hang
-# reaches, and the override's reads are given 2 seconds in place of their default.
+# reaches, and the override's reads are given 2 seconds in place of their default (the suite's
+# setting, not measured).
 GH_HOLD_SECONDS="${SUITE_HANG_SECONDS:-300}"
 case "$GH_HOLD_SECONDS" in ''|*[!0-9]*) GH_HOLD_SECONDS=300 ;; esac
 hang_gh() {  # $1 = a repo dir: its gh holds on every call, leaving its pid and its child's
@@ -2091,9 +2092,9 @@ if denied "$out" && holds "$out" "GitHub could not say which pull request that i
 left="$(held_left "$dir")"
 if [ -z "$left" ]; then pass; else fail "#4839 the gh that was stopped left processes running:$left"; fi
 rm -rf "$dir"
-# The time the override's reads are given when nothing sets it is 25 seconds, inside the 30 the
-# harness gives the hook. Read off the gate with its clock started far past that: no call to gh is
-# made, and the notice names the time that was spent.
+# The time the override's reads are given when nothing sets it is 25 seconds (a setting, not
+# measured), inside the 30 the harness gives the hook. Read off the gate with its clock started far
+# past that: no call to gh is made, and the notice names the time that was spent.
 dir=$(make_repo without-tool "$(with_branch "$RED" merge-line/7-on-6)")
 hang_gh "$dir"
 out="$(BASH_ENV="$(clock_at 3600)" run_hook "$dir" "$OVER" 2>/dev/null)"; rc=$?
