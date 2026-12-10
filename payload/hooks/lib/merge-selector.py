@@ -291,8 +291,8 @@ def args_after(doc, i):
 
 
 def operations(doc):
-    """The document's operations and their top level fields, as scope-modes nobuild.ts operations()
-    reads them, each field with the text of its arguments."""
+    """The document's operations and their top level fields, as operations() in mod-kit's
+    hooks/apimerge.ts reads them, each field with the text of its arguments."""
     out = []
     depth = parens = 0
     pending = None
