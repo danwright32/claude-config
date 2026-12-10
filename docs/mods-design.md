@@ -8647,7 +8647,21 @@ facts and the bar are unchanged.
   per folder), and `$.modkit.branch` keeps its answer per checkout, checked against the files that
   invalidate it (`HEAD`, the ref `origin/HEAD` names, and the `.git` pointer of a worktree) by
   reading them, so a repeat ask starts no process. Only a readable branch is kept, never a detached
-  head or one git cannot name files for, and at most 64 checkouts. The same busy session then took
+  head or one git cannot name files for, and at most 64 checkouts. A reftable checkout has no such
+  files (#4831): its HEAD file holds a fixed stand in, `ref: refs/heads/.invalid`, on every branch,
+  and no file names origin/HEAD. Its answer stands on git's lists of tables in their place, each
+  rewritten by every ref written to it: `reftable/tables.list` of the checkout's own git folder,
+  which holds its HEAD, and the one in the git common folder, which holds every branch and
+  origin/HEAD. Measured with git 2.54 on 2026-12-10, a switch in a linked worktree rewrote only the
+  worktree's own list and a default branch named rewrote only the shared one, so both are read
+  (`tests/test-mod-reftable-branch.sh` holds the measurement on a real repository, and says
+  unmeasured on a git that cannot make one). The lists name no branch, so they bear an answer out
+  only by not having changed while git gave it: the answer is kept once they read the same before
+  git was asked as after it answered. The first ask of such a checkout learns the lists from git
+  and keeps its answer unproven, the second proves it, and after a ref is written one ask does. The
+  stand in alone keeps nothing (a list git does not name, that cannot be read or that is empty),
+  and neither does a branch only a rebase's notes name, since a rebase given up need not write a
+  ref. The same busy session then took
   201 ms for the path in no checkout and a median 404 ms in a worktree (was 704): one turn for the
   walk and one for the reads, which is why a failure holds the call rather than this being called
   the cure. `$.modkit.writes` timed out twice in the same record for the same reason: it read two
@@ -9255,13 +9269,19 @@ measured and set by #4186.
 
 - **The subject of a change** is a branch of a repository (`<main working tree>@<branch>`), one
   issue of it (`issue:<main working tree>#<number>`), or a checkout on no branch
-  (`tree:<its root>`). `subjectAt` asks mod-kit's `workingTree` for the checkout, reads the
-  checkout's HEAD file, and asks mod-kit's `branch` only when that root and HEAD are not the pair
-  the session's state holds (key `subjects`, the newest 50 checkouts). Where the HEAD file is
-  kept is asked of git once for a checkout (`git rev-parse --git-path HEAD`, which answers for a
-  linked worktree too) and the file is read from there after: the mod walks no git folder
-  itself, which is mod-kit's part to keep. So git is asked once for a checkout and its HEAD,
-  while HEAD names a ref (the next decision, #4743, says what is asked when it names none). A
+  (`tree:<its root>`). `subjectAt` asks mod-kit's `workingTree` for the checkout and mod-kit's
+  `branch` for where it stands, at every change (#4831). As first built it read the checkout's
+  HEAD file itself and asked `branch` only once that file held something else. A reftable
+  checkout's HEAD file holds the same stand in on every branch, so after a switch there every
+  change would have gone on being placed under the first branch read, and a default branch named
+  since never reached the subject in any layout. mod-kit keeps its own answer per checkout and
+  knows when it still stands (see "Why the nouns went unanswered"), so the guard keeps no second
+  answer to that question: a repeat ask starts no process while the checkout stands. What the
+  session's state holds (key `subjects`, the newest 50 checkouts) is where git keeps the
+  checkout's HEAD, asked of git once (`git rev-parse --git-path HEAD`, which answers for a
+  linked worktree too) and kept while the file there can be read, and the subject as last
+  read, written only when either differs: the mod walks no git folder itself, which is mod-kit's
+  part to keep. A
   subject is put with those kept at the version they were read at, and a write the engine
   refuses is made again from a new read, `KEEP_TRIES` times. A merge takes what is kept as the
   branches this session read, so a caller writing what it read before it asked git would put a
@@ -9282,9 +9302,10 @@ measured and set by #4186.
   asked for every checkout: a rebase in progress is the branch being rebased (#1210), and a
   detached head (`isDetached`, #4469) is a `tree:<its root>` subject whose `main` is the main
   working tree git names. A HEAD that holds a commit reads the same before, during and after a
-  rebase stopped on that commit, so a subject read from one is never answered from what the
-  session kept: mod-kit is asked at every change there, and what is kept is written only when it
-  differs. Any other answer mod-kit marks `unreadable` is still the guard's own failure.
+  rebase stopped on that commit, so a subject read from one was never answered from what the
+  session kept: mod-kit was asked at every change there, as it now is for every checkout (#4831),
+  and what is kept is written only when it differs. Any other answer mod-kit marks `unreadable`
+  is still the guard's own failure.
 - **No claim is kept for a checkout on no branch (#4743).** A pass ends at the merge of its
   branch's pull request, a merge is held for a branch or an issue, and the result tool places
   only those two (`placedIn`), and a checkout on no branch has neither: of 262 claimed jobs in
