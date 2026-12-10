@@ -55,7 +55,8 @@ the capture makes on the commit it draws) and every one of them is the same file
 the tree it was measured on and in the tree being closed on, as GitHub lists the two. A score with no
 such list, a list that cannot be used, no readable time measured, a file that differs or is gone, or
 a listing GitHub cut short carries nothing, and the close is refused as it was, saying which. An older score is never carried past a
-newer one, whatever the newer one says. The two commits are compared by content, never by descent: a
+newer one, whatever the newer one says, and the newest is not carried where another score was posted
+after it, since the two clocks then disagree on which was measured last. The two commits are compared by content, never by descent: a
 squash merge of the updated branch descends from neither, and it is what the issue is closed on. A
 carried score is then held to everything a score measured there is, the design file's hash included,
 and an allowed close says that the score was carried, and from which commit, in the hook's
@@ -295,8 +296,10 @@ def targets(command, cwd):
 MEASURED = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\Z")
 # How far a score's time measured may fall after GitHub's time for the comment posting it. A score
 # is always measured before it is posted, so this absorbs only the two clocks disagreeing, which a
-# Mac keeping network time holds to well under a second. Past it the Mac's clock was wrong, and the
-# allowance is also the most a score stamped ahead can still outrank one measured after it.
+# Mac keeping network time holds to well under a second. Past it the Mac's clock was wrong. It bounds
+# a time measured to no later than its own time posted plus two minutes, and nothing more: a score
+# posted well after it was measured, from a clock running ahead, can still be stamped later than a
+# score measured after it. judge_issue refuses to carry where the times posted say otherwise.
 CLOCK_ALLOWANCE = timedelta(minutes=2)
 
 
@@ -460,7 +463,17 @@ class Gate:
             # Only the newest: an older score carried past it would let a build its newer score
             # found wanting close on the older one.
             (_, newest_posted, _), newest_url, newest = scores[0]
-            compared, why_not = self.carry(repo, newest, tree, newest_posted)
+            # A clock running behind stamps a later score as earlier. Where GitHub's time posted puts
+            # another score after the newest by time measured, the two clocks disagree on which was
+            # measured last, and carrying either could pass over a later failure.
+            posted_after = [u for (k, u, _) in scores[1:] if k[1] > newest_posted]
+            if posted_after:
+                compared, why_not = 0, (
+                    "another score, %s, was posted after it though it records an earlier time measured, so the "
+                    "times measured and the times GitHub gives for posting disagree on which was measured last"
+                    % posted_after[0])
+            else:
+                compared, why_not = self.carry(repo, newest, tree, newest_posted)
             if why_not:
                 raise Refuse("%s: no score posted on it was measured on the code being closed on (%s %s); the newest "
                              "is for %s, and it was not carried to this code: %s. Score that code and post it. %s"

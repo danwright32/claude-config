@@ -832,7 +832,10 @@ older score is never carried past a newer one. Newest is the score measured last
 capture recorded, never the one posted last, since two runs can post out of order; the time posted
 and then the comment's id break a tie. A time measured more than two minutes after GitHub's time
 for posting it came from a Mac whose clock ran ahead, so that score is placed by when it was posted
-and never carried. A carried score is still held to the design file as
+and never carried. A clock running behind cannot be seen that way, so the newest is not carried
+either where another score was posted after it: the two clocks then disagree on which was measured
+last. The cost is that a score posted late stops a newer one being carried; score the code being
+closed on instead. A carried score is still held to the design file as
 committed on the code being closed on. The list is the app's to get right: a file left off it can
 change the build with the old score still carried, so when in doubt leave `--reads-from` out and
 score again. The daily reopen check takes its own reading of every close that stood on a carried

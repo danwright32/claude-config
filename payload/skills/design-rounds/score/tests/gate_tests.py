@@ -771,13 +771,13 @@ check("the newest score carried is the one that decides, never an older matched 
 check("and the refusal says the score was carried, and from which commit",
       "carried" in reason and NEWER[:7] in reason, reason)
 
-# Newest means measured last, never posted last: two runs can finish out of order, and the older
-# commit's score is then the later comment.
+# Newest is never simply posted last: two runs can finish out of order, and the older commit's score
+# is then the later comment. Neither is carried then, since which clock to believe cannot be told.
 measured_first = comment(dict(WITH_READS, capturedAt="2026-10-19T10:00:00Z"), "2026-10-19T21:00:00Z", 1)
 measured_last = comment(dict(below, capturedAt="2026-10-19T11:00:00Z"), "2026-10-19T20:00:00Z", 2)
 reason, said, gh = judged(CarryGh([measured_last, measured_first]))
 check("a score measured earlier and posted later is never carried past the one measured after it",
-      "below 100%" in reason and NEWER[:7] in reason and said == [], reason + str(said))
+      "posted after it" in reason and NEWER[:7] in reason and said == [], reason + str(said))
 same_second = dict(below, capturedAt=WITH_READS["capturedAt"])
 for label, order in [("first", [comment(WITH_READS, n=1), comment(same_second, n=2)]),
                      ("last", [comment(same_second, n=2), comment(WITH_READS, n=1)])]:
@@ -821,6 +821,27 @@ check("a score on a comment GitHub gave no time posted for is never carried, sin
 reason, said, gh = judged(CarryGh([comment(dict(WITH_READS, capturedAt="2026-02-30T19:00:00Z"))]))
 check("a score whose time measured has the adapters' form but is no date is never carried",
       "records no time" in reason and said == [], reason)
+
+# A clock running behind stamps a later score as earlier, and no bound against its own time posted
+# can see that. So where the time measured and GitHub's time posted put two scores in opposite
+# orders, which was measured last cannot be told, and the newest by time measured is not carried.
+passed_first = comment(dict(WITH_READS, capturedAt="2026-10-19T19:30:00Z"), "2026-10-19T19:31:00Z", 1)
+behind_failed = comment(dict(below, capturedAt="2026-10-19T18:00:00Z"), "2026-10-19T21:00:00Z", 2)
+reason, said, gh = judged(CarryGh([passed_first, behind_failed]))
+check("a matched score is never carried past a later failed score whose clock ran behind",
+      "no score posted on it was measured on the code" in reason and said == [], reason + str(said))
+check("and the refusal says the times measured and the times posted disagree, naming the other score",
+      "posted after it" in reason and "issuecomment-2" in reason, reason)
+late_post = comment(dict(WITH_READS, capturedAt="2026-10-19T19:30:00Z"), "2026-10-19T23:00:00Z", 1)
+measured_after = comment(dict(WITH_READS, commit=NEWER, capturedAt="2026-10-19T19:40:00Z"), "2026-10-19T19:41:00Z", 2)
+reason, said, gh = judged(CarryGh([late_post, measured_after]))
+check("the cost: a score posted late, though measured first, stops the one measured after it from being carried",
+      "posted after it" in reason and "issuecomment-1" in reason and said == [], reason + str(said))
+reason, said, gh = judged(CarryGh([comment(dict(WITH_READS, capturedAt="2026-10-19T19:00:00Z"), "2026-10-19T19:01:00Z", 1),
+                                   comment(dict(WITH_READS, commit=NEWER, capturedAt="2026-10-19T19:40:00Z"),
+                                           "2026-10-19T19:41:00Z", 2)]))
+check("control: two scores whose times measured and posted agree carry the newest",
+      reason == "" and said != [] and NEWER[:7] in said[0], reason + str(said))
 
 reason, said, gh = judged(CarryGh([comment(WITH_READS)], truncated=[UPDATED_TREE]))
 check("a listing GitHub cut short carries nothing, and says that is why",

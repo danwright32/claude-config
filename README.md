@@ -12551,7 +12551,9 @@ on, as GitHub's recursive listing of the two gives them. Newest is the score mea
 time its capture recorded, never the one posted last (two runs can post out of order); the time
 posted and then the comment's id break a tie. A time measured more than two minutes after GitHub's
 time for the comment came from a clock running ahead, so that score is placed by its time posted
-and never carried. The list is the score's `reads`, and it is held to the
+and never carried. A clock running behind cannot be caught that way, so the newest is not carried
+either where another score was posted after it, since the two clocks then disagree on which was
+measured last; a score posted late therefore stops a newer one being carried. The list is the score's `reads`, and it is held to the
 commit drawn: the web adapter makes it by running the app's own lister (`--reads-from "<command>"`,
 since which files a route imports differs with each bundler; an npm script is named as
 `npm run -s <script>`, since plain `npm run` prints a banner on standard output that breaks the
