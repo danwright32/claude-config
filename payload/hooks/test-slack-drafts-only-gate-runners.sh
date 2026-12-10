@@ -500,22 +500,35 @@ spans = [(at, s.index(";", at))]
 j = gate.Judge(gate.load_reader())
 (cut, outside), got = best([lambda: gate.Judge.sh_binds("Yq", gate.sh_cut_sorted(s, spans)),
                             lambda: j.sh_binds_outside("Yq", s, spans)])
-if got is not False or outside > cut * 1.25 + 0.01:
+outside_limit = cut * 1.25 + 0.01
+if got is not False or outside > outside_limit:
     wrong.append("sh_binds_outside answered %r in %.3f s where sh_binds over the cut text took %.3f s" % (got, outside, cut))
 line = "echo " + "for format reads export " * 700 + "; read Yz\n"
 # The pattern is built inside the reading, as sh_binds builds it once its cache is cleared, so both
 # sides pay the same compile.
 (search, binds), got = best([lambda: gate.sh_bind_pattern("binders", "Yz").search(line),
                              lambda: gate.Judge.sh_binds("Yz", line)])
-if got is not True or binds > search * 1.07 + 0.01:
+binds_limit = search * 1.07 + 0.01
+if got is not True or binds > binds_limit:
     wrong.append("sh_binds answered %r in %.3f s where the binders search took %.3f s" % (got, binds, search))
 print("; ".join(wrong) or "ok")
-print("long lines (#4427): sh_binds_outside %.3f s against %.3f s cutting and asking; sh_binds %.3f s against %.3f s"
-      " searching" % (outside, cut, binds, search), file=sys.stderr)
+# Each limit is printed beside its reading: tools/gate-cost-rows.py reads both, and the walk over
+# main's runs holds the share of the limit over main's last runs (#4370).
+print("long lines (#4427): sh_binds_outside %.3f s against %.3f s cutting and asking, limit %.3f s; sh_binds %.3f s"
+      " against %.3f s searching, limit %.3f s" % (outside, cut, outside_limit, binds, search, binds_limit), file=sys.stderr)
 PY
 longlines="$(python3 -B "$T/longlines.py" "$DIR/slack_drafts_only_gate.py" 2>"$T/longlines.err")"
 check "a shortcut costs a long line no more than the reading it stands in for (#4427)" "$longlines"
 printf 'SUITE-NOTE %s\n' "$(cat "$T/longlines.err")"
+# The walk over main's runs reads this note through tools/gate-cost-rows.py (#4370), so the reader
+# must find both rows in it, each with its limit. The installed copy of these hooks has no tools/
+# beside it, so the check runs only in a checkout.
+rows_repo="$(bash "$DIR/lib/checkout-root.sh" "$DIR/.." 2>/dev/null || true)"
+if [ -n "$rows_repo" ] && [ -f "$rows_repo/tools/gate-cost-rows.py" ]; then
+  printf '          note: %s\n' "$(cat "$T/longlines.err")" > "$T/longlines-note.txt"
+  longlines_read="$(python3 -B "$rows_repo/tools/gate-cost-rows.py" shares "$T/longlines-note.txt" 2>&1 | awk -F'\t' '$1 ~ /^long-lines-(outside|binds)$/ && $3 == "within" { n++ } END { print (n == 2 ? "ok" : "the reader found " n + 0 " of the two long lines rows with a limit") }')"
+  check "tools/gate-cost-rows.py reads both long lines rows, each with its limit, from the note (#4370)" "$longlines_read"
+fi
 
 # A judgement run as the gate's own process judges with the cycle collector off (#4328): the gate is
 # run as __main__ on one plain command, and the collector is read once its judgement is given.

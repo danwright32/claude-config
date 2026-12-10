@@ -52,6 +52,32 @@ that holds no cost record at all (a log cut short, or the wrong file) is named a
 run is in no count; a record of a case held to a reference gate that prints no ceiling is named,
 left out of the counts and exits 1 too. The counts of the records it could judge still print.
 
+Every drafts gate suite's cost rows are read (#4370), not the main suite's alone: the scripts suite's
+`drafts gate budget on <OS>, judging bash <command>: <seconds> s of the <budget> second budget ...
+(#4328)` is a row named budget-<the command's file name>, held to that budget, and the runners
+suite's `long lines (#4427): ...` note gives two rows, long-lines-outside and long-lines-binds,
+each held to the limit it prints. A record a control writes ("held past this ceiling, a control")
+is held to read past its limit.
+
+    python3 tools/gate-cost-rows.py keep <log>
+    python3 tools/gate-cost-rows.py shares <log>
+    python3 tools/gate-cost-rows.py judge <shares file>
+    python3 tools/gate-cost-rows.py margins <log, newest first>...
+    python3 tools/gate-cost-rows.py runs
+    python3 tools/gate-cost-rows.py line <case> <within|past>
+
+keep prints the lines of a part's log that hold cost records, as they stand, and exits 1 on a log
+holding none; CI hands them on so the walk over main's runs reads back what this reads. shares
+prints, for one run, each row's first reading over the limit that run was held to, to three places,
+and which way it is held, one row a line ("case<TAB>share<TAB>within|past"); a row printed twice in
+the run, one whose cache was never filled (its first reading is of another case) or one with no
+limit has none. judge holds every row to THE ONE RULE (#4370, #4619) over lines of
+"run<TAB>case<TAB>share<TAB>within|past", newest run first: the middle share of the newest RUNS runs
+with a reading of that row, against its line. One line a row, "verdict<TAB>case<TAB>words<TAB>
+brief", the verdict red, green or unmeasured and the brief its middle share and line, and it exits
+0 only when every row is green. margins is the same rule over saved logs, one per run, for a
+person reading CI's logs (#4619). runs prints RUNS, and line a row's line.
+
 Reads only the files named; opens no connection.
 """
 import os
@@ -66,6 +92,55 @@ COLD_NOTE = re.compile(r"drafts gate on \S+, bash tests/test-claude-sync\.sh fro
 COSTS_NOTE = re.compile(r"drafts gate costs on \S+[^:]*: (.*) \(#3170\)$")
 ENTRY = re.compile(r"^([a-z][a-z-]*) (" + NUM + r") \((.*)\)$")
 MARK = "cost measured (#2918): "
+BUDGET_NOTE = re.compile(r"drafts gate budget on \S+, judging bash (\S+): (" + NUM + r") s of the ([0-9]+) second budget \([0-9]+ percent\), " + NUM + r" s of processor time \(#4328\)$")
+LONG_NOTE = re.compile(r"long lines \(#4427\): sh_binds_outside (" + NUM + r") s against " + NUM + r" s cutting and asking(?:, limit (" + NUM + r") s)?; sh_binds (" + NUM + r") s against " + NUM + r" s searching(?:, limit (" + NUM + r") s)?$")
+
+# THE ONE RULE (#4370, #4619). Every row is read the way #3863 first read the cold one: each run's
+# FIRST reading as a share of the limit that run was held to, and the middle share of the newest
+# RUNS runs that have a reading, held to the row's line. Nine, so five slow runs move the middle one
+# and four cannot. A row held within its limit is red past its line; a control, held to read past
+# its limit, is red under its line. A row with fewer readings than RUNS is unmeasured, never green.
+RUNS = 9
+# The line, as #4619 asked: a margin of 20 percent, on either side of the limit.
+LINE = {"within": 0.800, "past": 1.200}
+# A row's own line, where its middle share on a healthy main passes 0.800 by chance more often than
+# once in 2,000 windows of nine, the rate the cold row's line below was set at: there a margin of 20
+# percent would cry wolf. Most of these rows are held to a fixed share over a reference gate run
+# beside them (#4054), or over the call a shortcut stands in for, so their share sits near one over
+# that headroom by construction. Each is the mean of the middles of the windows of nine that share
+# no run plus 3.29 of their standard deviations, over the 93 runs that proved main's trees from
+# 2026-12-06 to 2026-12-10, leaving out the 28 of 2026-12-09 between midnight and 17:30 UTC, when
+# main's cold row was red over a rise in every reference row that was then cut. On those 93 the
+# middles of nine reached three-lessons 0.906, one-lesson 0.808, short-budget 0.806 and the budget
+# row 0.736 (its five windows scatter the most, sd 0.065); in the rise, 0.940, 0.857, 0.838 and 0.782.
+# The two long lines rows printed a limit from #4370 on, so theirs rest on 18 runs (from the limit
+# the runners suite holds them to) and the scatter a middle of nine has under a normal curve,
+# 1.25 of one run's standard deviation over three: binds middles 0.906 to 0.923 (one run's sd 0.021),
+# outside 0.776 to 0.779 (0.035). Measure each again when its row's limit changes (L316).
+ROW_LINES = {
+    "suite-cold": 0.930,
+    "three-lessons": 0.928,
+    "one-lesson": 0.826,
+    "short-budget": 0.841,
+    "budget-test-pr-review": 0.813,
+    "long-lines-binds": 0.944,
+    "long-lines-outside": 0.826,
+}
+# suite-cold's line (#3863), kept as it was set before every row was watched. Measured over the 173
+# pull request run attempts recorded from 2026-11-25 to 2026-11-27, in the order they ran: one run's
+# first reading took 0.606 to 1.124 of its limit, and the middle one of nine in a row 0.762 to
+# 0.903. The line is the mean of the middles of the nineteen windows of nine that share no run
+# (0.838) plus 3.29 of their standard deviations (0.028), the point a normal curve passes once in
+# 2,000, which is the rate tools/ci-cold-cost-streak.sh sets its STREAK at. On those runs it raises
+# no alarm and sits 3 percent over the highest window; every window of nine passes it once the case
+# is 22 percent dearer, and the middle window at 11 percent.
+# THE LIMIT A RUN PRINTS IS NOW 11 PERCENT OVER A REFERENCE GATE'S LEAST READING IN THAT RUN (#4054),
+# and this line was not fitted to it. On a tree that costs what the reference commit does the share
+# is (1 + f) / 1.11, f being what the case's first reading sits over the reference gate's least. The
+# 11 was chosen for f = 0.7 percent, the middle of the hosted attempts' first reading over the least
+# of two beside it, which puts the share at 0.907, so 2.5 percent of rise over the reference commit
+# turns this red. Over the 93 runs above the cold row's middles of nine read 0.874 to 0.934, past
+# this line early on 2026-12-07, and in the rise 0.915 to 0.948, which this line turned main red for.
 
 COLUMNS = ("run", "case", "limit", "least", "readings in units", "readings in seconds", "yardstick used",
            "yardstick per reading", "yardstick samples", "yardstick least", "yardstick median",
@@ -93,6 +168,8 @@ def body_fields(case, least, body):
     # A cached case whose cache the earlier judgement never filled, which the suite reports as
     # unmeasured (#3170): the words cost.py writes into such a record.
     rec["unfilled"] = "the cache was never filled" in body
+    # A control's record says it is held to read past its ceiling (#4370), in the words cost.py writes.
+    rec["held"] = "past" if "held past this ceiling, a control" in body else "within"
     secs = one(r"; seconds per reading (" + LIST + r"|" + NUM + r")")
     rec["seconds"] = nums(secs) if secs else None
     # "<unit> from <n>": the least of the first n samples; "<unit> median of <n>": their median, the
@@ -106,33 +183,67 @@ def body_fields(case, least, body):
     return rec
 
 
+def figure(case, reading, limit):
+    """A record printed with one reading and the limit it was held to, and no other figure."""
+    rec = body_fields(case, reading, "")
+    rec.update(ceiling=limit, readings=[reading])
+    return rec
+
+
+def other_suites(raw):
+    """The records of a note another drafts gate suite prints (#4370); none when it is not one."""
+    m = BUDGET_NOTE.search(raw.rstrip())
+    if m:
+        name = os.path.basename(m.group(1))
+        return [figure("budget-" + (name[:-3] if name.endswith(".sh") else name), m.group(2), m.group(3))]
+    m = LONG_NOTE.search(raw.rstrip())
+    if m:
+        return [figure("long-lines-outside", m.group(1), m.group(2)), figure("long-lines-binds", m.group(3), m.group(4))]
+    return []
+
+
 def records(text):
     """(from cost lines, from notes): the records of one run's text, in the order printed."""
     lines, notes = [], []
+    for raw, recs in kept(text):
+        if MARK in raw:
+            lines.extend(recs)
+        else:
+            notes.extend(recs)
+    return lines, notes
+
+
+def kept(text):
+    """(line, its records) for each line of a run's text that holds a cost record, in order."""
+    out = []
     for raw in text.splitlines():
         if MARK in raw:
             m = COST_LINE.match(raw.split(MARK, 1)[1].strip())
             if m:
-                lines.append(body_fields(*m.groups()))
+                out.append((raw, [body_fields(*m.groups())]))
             continue
-        m = COLD_NOTE.search(raw.rstrip())
-        if m:
-            notes.append(body_fields("suite-cold", m.group(1), m.group(2)))
-            continue
-        m = COSTS_NOTE.search(raw.rstrip())
-        if m:
-            entries = m.group(1)
-            # Entries are separated by " | " since 2026-11-21, and a note of one case has none; only a
-            # note without the new figures is the older kind, whose entries were separated by "; ".
-            if " | " in entries or "; seconds per reading " in entries:
-                parts = entries.split(" | ")
-            else:
-                parts = re.split(r"; (?=[a-z][a-z-]* [0-9])", entries)
-            for part in parts:
-                e = ENTRY.match(part.strip())
-                if e:
-                    notes.append(body_fields(*e.groups()))
-    return lines, notes
+        recs = note_records(raw) + other_suites(raw)
+        if recs:
+            out.append((raw, recs))
+    return out
+
+
+def note_records(raw):
+    """The records of one of the main suite's two notes; none when the line is neither."""
+    m = COLD_NOTE.search(raw.rstrip())
+    if m:
+        return [body_fields("suite-cold", m.group(1), m.group(2))]
+    m = COSTS_NOTE.search(raw.rstrip())
+    if not m:
+        return []
+    entries = m.group(1)
+    # Entries are separated by " | " since 2026-11-21, and a note of one case has none; only a note
+    # without the new figures is the older kind, whose entries were separated by "; ".
+    if " | " in entries or "; seconds per reading " in entries:
+        parts = entries.split(" | ")
+    else:
+        parts = re.split(r"; (?=[a-z][a-z-]* [0-9])", entries)
+    return [body_fields(*e.groups()) for e in (ENTRY.match(p.strip()) for p in parts) if e]
 
 
 def row(run, r):
@@ -294,9 +405,160 @@ def verdicts(paths):
     return status
 
 
+def read_text(path):
+    """A file's text, or None after saying on stderr why it could not be read."""
+    try:
+        with open(path, errors="replace") as f:
+            return f.read()
+    except OSError as e:
+        print("%s could not be read: %s" % (path, e), file=sys.stderr)
+        return None
+
+
+def keep(path):
+    text = read_text(path)
+    if text is None:
+        return 2
+    lines = [raw for raw, _ in kept(text)]
+    if not lines:
+        print("%s holds no drafts gate cost line" % os.path.basename(path), file=sys.stderr)
+        return 1
+    print("\n".join(lines))
+    return 0
+
+
+def run_shares(text, name):
+    """{case: (share, held)} for one run: its first reading over the limit that run was held to."""
+    lines, notes = records(text)
+    found = lines or notes
+    if not found:
+        print("%s holds no drafts gate cost line" % name, file=sys.stderr)
+        return None
+    count = {}
+    for r in found:
+        count[r["case"]] = count.get(r["case"], 0) + 1
+    out = {}
+    for r in found:
+        case = r["case"]
+        if count[case] > 1:
+            continue
+        try:
+            limit, first = float(r["ceiling"] or "x"), float((r["readings"] or ["x"])[0])
+        except ValueError:
+            continue
+        if r["unfilled"] or limit <= 0:
+            continue
+        out[case] = ("%.3f" % (first / limit), r["held"])
+    for case in sorted(c for c in count if count[c] > 1):
+        print("%s: %s: %d readings of it in one run where one is expected, so none was read" % (name, case, count[case]), file=sys.stderr)
+    return out
+
+
+def shares(path):
+    text = read_text(path)
+    if text is None:
+        return 2
+    got = run_shares(text, os.path.basename(path))
+    if got is None:
+        return 1
+    for case in sorted(got):
+        print("%s\t%s\t%s" % (case, got[case][0], got[case][1]))
+    return 0
+
+
+def line(case, held):
+    return ROW_LINES.get(case, LINE[held]) if held == "within" else LINE[held]
+
+
+def judge_runs(runs):
+    """One (verdict, case, words, one figure) for each row of the runs, judged by THE ONE RULE above.
+
+    runs: [(run name, {case: (share, held)})], newest first."""
+    out = []
+    for case in sorted({c for _, got in runs for c in got}):
+        read, passed, helds = [], [], set()
+        for name, got in runs:
+            if len(read) == RUNS:
+                break
+            if case in got:
+                read.append((name, got[case][0]))
+                helds.add(got[case][1])
+            else:
+                passed.append(name)
+        over = "; passed over, having no reading of it: %s" % ", ".join(passed) if passed else ""
+        listed = ", ".join("%s %s" % r for r in read)
+        if len(helds) > 1:
+            out.append(("unmeasured", case, "%s is held within its limit in some runs and past it in others, so it is not judged either way (%s)" % (case, listed), "%s held both ways" % case))
+            continue
+        held = helds.pop()
+        if len(read) < RUNS:
+            out.append(("unmeasured", case, "%s: only %d runs had a reading, fewer than the %d it needs (%s%s)" % (case, len(read), RUNS, listed, over), "%s %d of %d runs" % (case, len(read), RUNS)))
+            continue
+        # The middle one, as printed: the verdict reads the figure the words give.
+        mid = sorted(read, key=lambda r: float(r[1]))[(RUNS + 1) // 2 - 1][1]
+        lim = line(case, held)
+        if held == "within":
+            bad, side = float(mid) > lim, "past its line of %.3f" % lim if float(mid) > lim else "at or under its line of %.3f" % lim
+        else:
+            bad, side = float(mid) < lim, "under its line of %.3f, a control held to read past its limit" % lim if float(mid) < lim else "at or over its line of %.3f, a control held to read past its limit" % lim
+        out.append(("red" if bad else "green", case, "%s: the middle one of the last %d runs with a reading took %s of its limit, %s (newest first: %s%s)" % (case, RUNS, mid, side, listed, over), "%s %s (line %.3f)" % (case, mid, lim)))
+    return out
+
+
+def judge(path):
+    text = read_text(path)
+    if text is None:
+        return 2
+    runs, index = [], {}
+    for raw in text.splitlines():
+        f = raw.split("\t")
+        if len(f) != 4 or f[3] not in LINE or not re.fullmatch(NUM, f[2]):
+            if raw.strip():
+                print("%s: a line that is not run, case, share and which way it is held: %s" % (path, raw[:200]), file=sys.stderr)
+                return 2
+            continue
+        if f[0] not in index:
+            index[f[0]] = len(runs)
+            runs.append((f[0], {}))
+        runs[index[f[0]]][1][f[1]] = (f[2], f[3])
+    return say(judge_runs(runs))
+
+
+def say(verdicts):
+    for v in verdicts:
+        print("\t".join(v))
+    return 0 if verdicts and all(v[0] == "green" for v in verdicts) else 1
+
+
+def margins(paths):
+    runs, status = [], 0
+    for path in paths:
+        text = read_text(path)
+        got = None if text is None else run_shares(text, os.path.basename(path))
+        if got is None:
+            status = 1
+            continue
+        runs.append((os.path.basename(path), got))
+    return say(judge_runs(runs)) or status
+
+
 def main(argv):
     if len(argv) >= 2 and argv[0] == "rows":
         return rows(argv[1:])
+    if len(argv) == 2 and argv[0] == "keep":
+        return keep(argv[1])
+    if len(argv) == 2 and argv[0] == "shares":
+        return shares(argv[1])
+    if len(argv) == 2 and argv[0] == "judge":
+        return judge(argv[1])
+    if len(argv) >= 2 and argv[0] == "margins":
+        return margins(argv[1:])
+    if argv == ["runs"]:
+        print(RUNS)
+        return 0
+    if len(argv) == 3 and argv[0] == "line" and argv[2] in LINE:
+        print("%.3f" % line(argv[1], argv[2]))
+        return 0
     if len(argv) >= 2 and argv[0] == "verdicts":
         return verdicts(argv[1:])
     if len(argv) == 2 and argv[0] == "check":

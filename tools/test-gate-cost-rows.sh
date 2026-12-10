@@ -221,6 +221,119 @@ has "verdicts counts only the records it could judge" "$(printf 'one-lesson\t1\t
 
 check "the tool imports only os, re, statistics and sys" "$([ "$imports" = "os re statistics sys" ] && echo ok || echo "it imports: $imports")"
 
+# 9. EVERY ROW A DRAFTS GATE SUITE PRINTS (#4370). Beside the two notes of the main suite, the
+# scripts suite prints how much of the gate's budget one judgement took (#4328) and the runners
+# suite how long two shortcuts took against their limit (#4427). Each is a row with a reading and
+# the limit that run was held to.
+BUDGET_NOTE='          note: drafts gate budget on Linux, judging bash payload/hooks/test-pr-review.sh: 6.710 s of the 11 second budget (61 percent), 6.800 s of processor time (#4328)'
+LONG_NOTE='          note: long lines (#4427): sh_binds_outside 0.423 s against 0.402 s cutting and asking, limit 0.513 s; sh_binds 0.339 s against 0.329 s searching, limit 0.362 s'
+LONG_OLD='          note: long lines (#4427): sh_binds_outside 0.423 s against 0.402 s cutting and asking; sh_binds 0.339 s against 0.329 s searching'
+printf '%s\n%s\n' "$BUDGET_NOTE" "$LONG_NOTE" > "$WORK/other-suites.txt"
+out="$(python3 -B "$TOOL" rows "$WORK/other-suites.txt" 2>&1)"; rc=$?
+check "#4370 rows reads the budget note and the long lines note" "$([ "$rc" = 0 ] && echo ok || echo "exit $rc: $out")"
+has "#4370 the budget note is a row held to the budget it names" "$(printf 'other-suites.txt\tbudget-test-pr-review\t11\t6.710\t6.710\t')" "$out"
+has "#4370 the long lines note gives the row of its first shortcut" "$(printf 'other-suites.txt\tlong-lines-outside\t0.513\t0.423\t0.423\t')" "$out"
+has "#4370 and of its second" "$(printf 'other-suites.txt\tlong-lines-binds\t0.362\t0.339\t0.339\t')" "$out"
+printf '%s\n' "$LONG_OLD" > "$WORK/long-old.txt"
+out="$(python3 -B "$TOOL" rows "$WORK/long-old.txt" 2>&1)"
+has "#4370 a long lines note that prints no limit gives its rows without one" "$(printf 'long-old.txt\tlong-lines-binds\t-\t0.339\t')" "$out"
+
+# keep: the lines of a part's log the reader reads, as they stand, so the part hands on exactly
+# what the walk over main's runs reads back, whatever else the log holds.
+{
+  printf 'noise\n'; printf '%s\n' "$BUDGET_NOTE"
+  printf '          note: drafts gate on Linux, bash tests/test-claude-sync.sh from an empty cache: at 60.4 (%s) (#3167)\n' "$cold_body"
+  printf '  ok    payload/hooks/test-other.sh   12 passed   3s\n'
+  printf '          note: drafts gate costs on Linux, every case but suite-cold: one-lesson 30.7 (%s) | %s (#3170)\n' "$BODY" "$STEP"
+  printf '%s\n' "$LONG_NOTE"; printf 'cost measured (#2918): %s\n' "$GOOD"
+  printf '          note: drafts gate phases on Linux, bash tests/test-claude-sync.sh cold (#3170): read 1.0 s\n'
+} > "$WORK/part.log"
+out="$(python3 -B "$TOOL" keep "$WORK/part.log" 2>&1)"; rc=$?
+check "#4370 keep exits 0 on a log holding cost lines" "$([ "$rc" = 0 ] && echo ok || echo "exit $rc: $out")"
+want="$(grep -v -e '^noise' -e 'test-other.sh' -e 'phases on' "$WORK/part.log")"
+check "#4370 keep prints every cost line of the log and nothing else, as written" "$([ "$out" = "$want" ] && echo ok || echo "printed: $out")"
+printf 'noise only\n' > "$WORK/bare.log"
+out="$(python3 -B "$TOOL" keep "$WORK/bare.log" 2>&1)"; rc=$?
+check "#4370 keep exits 1 and says so on a log holding no cost line, so nothing empty is handed on" "$([ "$rc" = 1 ] && [[ "$out" == *"holds no drafts gate cost line"* ]] && echo ok || echo "exit $rc: $out")"
+
+# shares: each row's first reading over the limit that run was held to, and which way it is held.
+# A control is held to read past its limit, and its record says so.
+CTRL="slow-reader 67.9 (11.54 s of processor time, unit 0.170 s, ceiling 34.4, samples 67.9; seconds per reading 11.538; yardstick per reading 0.1699 from 7; yardstick 7 samples 0.1718, 0.1912, 0.1706, 0.1795, 0.1899, 0.1714, 0.1699; yardstick least 0.1699, median 0.1718, greatest 0.1912; held past this ceiling, a control)"
+WARM="suite-warm 2.1 (0.34 s of processor time, unit 0.160 s, ceiling 6.0, samples 66.9, 2.1; the cache was never filled, the judgement that fills it having run out of the gate's seconds after 11.2 s, so the first reading here filled it; seconds per reading 10.7, 0.336; yardstick per reading 0.1600 from 7, 0.1600 from 9; yardstick 9 samples 0.1600, 0.1600, 0.1600, 0.1600, 0.1600, 0.1600, 0.1600, 0.1600, 0.1600; yardstick least 0.1600, median 0.1600, greatest 0.1600)"
+{
+  printf '          note: drafts gate on Linux, bash tests/test-claude-sync.sh from an empty cache: at 60.4 (%s) (#3167)\n' "$cold_body"
+  printf '          note: drafts gate costs on Linux, every case but suite-cold: one-lesson 30.7 (%s) | %s | %s (#3170)\n' "${BODY/samples 30.8, 30.7, 31.4/samples 31.4, 30.7, 30.8}" "$CTRL" "$WARM"
+  printf '%s\n%s\n' "$BUDGET_NOTE" "$LONG_OLD"
+} > "$WORK/run.txt"
+out="$(python3 -B "$TOOL" shares "$WORK/run.txt" 2>&1)"; rc=$?
+check "#4370 shares exits 0 on a run holding cost rows" "$([ "$rc" = 0 ] && echo ok || echo "exit $rc: $out")"
+has "#4370 a row's share is its FIRST reading over its limit: 31.4 of 36.0" "$(printf 'one-lesson\t0.872\twithin')" "$out"
+has "#4370 the cold row's share is its reading over its limit: 60.4 of 77.0" "$(printf 'suite-cold\t0.784\twithin')" "$out"
+has "#4370 the budget row's share is its seconds over the budget: 6.710 of 11" "$(printf 'budget-test-pr-review\t0.610\twithin')" "$out"
+has "#4370 a control's share is read too, held past its limit" "$(printf 'slow-reader\t1.974\tpast')" "$out"
+check "#4370 a row whose cache was never filled has no share, its reading being of another case" "$([[ "$out" != *suite-warm* ]] && echo ok || echo "$out")"
+check "#4370 a row that prints no limit has no share" "$([[ "$out" != *long-lines* ]] && echo ok || echo "$out")"
+{ cat "$WORK/run.txt"; printf '          note: drafts gate on Linux, bash tests/test-claude-sync.sh from an empty cache: at 40.0 (%s) (#3167)\n' "${cold_body/samples 60.4/samples 40.0}"; } > "$WORK/twice.txt"
+out="$(python3 -B "$TOOL" shares "$WORK/twice.txt" 2>&1)"
+check "#4370 a row printed twice in one run has no share, and the others still do" "$([[ "$out" != *"suite-cold"$'\t'* ]] && [[ "$out" == *"one-lesson"$'\t'* ]] && [[ "$out" == *"suite-cold: 2 readings"* ]] && echo ok || echo "$out")"
+out="$(python3 -B "$TOOL" shares "$WORK/bare.log" 2>&1)"; rc=$?
+check "#4370 shares exits 1 on a run holding no cost line" "$([ "$rc" = 1 ] && [[ "$out" == *"holds no drafts gate cost line"* ]] && echo ok || echo "exit $rc: $out")"
+
+# THE ONE RULE (#4370, #4619): over the newest runs that have a reading of a row, the middle share
+# of RUNS of them against that row's line. A row held within its limit is red past its line, a
+# control under its line, and a row with fewer readings than RUNS is unmeasured, never green.
+RUNS="$(python3 -B "$TOOL" runs 2>&1)"
+check "#4370 the rule reads nine runs" "$([ "$RUNS" = 9 ] && echo ok || echo "runs said '$RUNS'")"
+# judge_tsv <name> <case> <held> <share>...: one line per run, newest first, run n named r<n>.
+judge_tsv(){ local f="$WORK/$1.tsv" c="$2" h="$3" n=0 s; shift 3; : > "$f"; for s in "$@"; do n=$((n + 1)); printf 'r%s\t%s\t%s\t%s\n' "$n" "$c" "$s" "$h" >> "$f"; done; }
+line_of(){ python3 -B "$TOOL" line "$1" "$2" 2>&1; }
+check "#4370 #4619 a row held within its limit has a line of 0.800 unless its own was measured: a margin of 20 percent" "$([ "$(line_of own-suite within)" = 0.800 ] && echo ok || echo "it said $(line_of own-suite within)")"
+check "#4370 a control's line is 1.200, the same margin past its limit" "$([ "$(line_of slow-reader past)" = 1.200 ] && echo ok || echo "it said $(line_of slow-reader past)")"
+check "#4370 the cold row keeps the line #3863 measured, 0.930" "$([ "$(line_of suite-cold within)" = 0.930 ] && echo ok || echo "it said $(line_of suite-cold within)")"
+check "#4370 a row nobody named gets the rule's line, so no row is left out" "$([ "$(line_of a-row-added-tomorrow within)" = 0.800 ] && echo ok || echo "it said $(line_of a-row-added-tomorrow within)")"
+
+judge_tsv creep own-suite within 0.700 0.710 0.720 0.730 0.740 0.750 0.760 0.770 0.780
+out="$(python3 -B "$TOOL" judge "$WORK/creep.tsv" 2>&1)"; rc=$?
+check "#4370 a row creeping from 0.700 to 0.780, each run inside its 20 percent margin, is green while its middle is 0.740" "$([ "$rc" = 0 ] && [[ "$out" == "green"$'\t'"own-suite"$'\t'*"0.740"* ]] && echo ok || echo "exit $rc: $out")"
+judge_tsv creep-on own-suite within 0.850 0.840 0.830 0.820 0.810 0.800 0.790 0.780 0.770 0.700 0.700
+out="$(python3 -B "$TOOL" judge "$WORK/creep-on.tsv" 2>&1)"; rc=$?
+check "#4370 and as it goes on rising, under 1.000 in every run, its middle passes 0.800 and it is red" "$([ "$rc" = 1 ] && [[ "$out" == "red"$'\t'"own-suite"$'\t'*"took 0.810 of its limit"*"past its line of 0.800"*"r1 0.850"*"r9 0.770"* ]] && [[ "$out" != *r10* ]] && echo ok || echo "exit $rc: $out")"
+judge_tsv middle own-suite within 0.400 0.450 0.500 0.550 0.500 0.450 0.400 0.500 0.500
+out="$(python3 -B "$TOOL" judge "$WORK/middle.tsv" 2>&1)"; rc=$?
+check "#4370 a row in the middle of its limit is green" "$([ "$rc" = 0 ] && [[ "$out" == "green"$'\t'"own-suite"$'\t'*"0.500"* ]] && echo ok || echo "exit $rc: $out")"
+judge_tsv eight own-suite within 0.400 0.400 0.400 0.400 0.400 0.400 0.400 0.400
+out="$(python3 -B "$TOOL" judge "$WORK/eight.tsv" 2>&1)"; rc=$?
+check "#4370 a row with eight readings is unmeasured, never green" "$([ "$rc" = 1 ] && [[ "$out" == "unmeasured"$'\t'"own-suite"$'\t'*"only 8 runs had a reading"* ]] && echo ok || echo "exit $rc: $out")"
+judge_tsv at-line own-suite within 0.800 0.800 0.800 0.800 0.800 0.800 0.800 0.800 0.800
+out="$(python3 -B "$TOOL" judge "$WORK/at-line.tsv" 2>&1)"
+check "#4370 a middle at its line exactly is within it" "$([[ "$out" == green* ]] && echo ok || echo "$out")"
+judge_tsv ctrl-close slow-reader past 1.150 1.150 1.150 1.150 1.150 1.900 1.900 1.900 1.900
+out="$(python3 -B "$TOOL" judge "$WORK/ctrl-close.tsv" 2>&1)"; rc=$?
+check "#4370 a control whose middle falls under 1.200 of its limit is red: it is near passing a gate it must fail" "$([ "$rc" = 1 ] && [[ "$out" == "red"$'\t'"slow-reader"$'\t'*"1.150"*"under its line of 1.200"* ]] && echo ok || echo "exit $rc: $out")"
+judge_tsv ctrl-far slow-reader past 1.900 1.900 1.900 1.900 1.900 1.900 1.900 1.900 1.900
+out="$(python3 -B "$TOOL" judge "$WORK/ctrl-far.tsv" 2>&1)"
+check "#4370 a control well past its limit is green" "$([[ "$out" == green* ]] && echo ok || echo "$out")"
+# Two rows, one run missing one of them: that run is passed over for that row alone, and named.
+{ cat "$WORK/middle.tsv"; printf 'r10\town-suite\t0.500\twithin\n'; } > "$WORK/gap.tsv"
+for n in 1 3 4 5 6 7 8 9 10; do printf 'r%s\tone-lesson\t0.700\twithin\n' "$n" >> "$WORK/gap.tsv"; done
+out="$(python3 -B "$TOOL" judge "$WORK/gap.tsv" 2>&1)"; rc=$?
+check "#4370 a run without one row's reading is passed over for that row, the next older run read in its place, and named" "$([ "$rc" = 0 ] && [[ "$out" == *"green"$'\t'"one-lesson"$'\t'*"r10 0.700"*"passed over, having no reading of it: r2"* ]] && echo ok || echo "exit $rc: $out")"
+check "#4370 and every row of the runs is judged, one line each" "$([ "$(grep -c . <<< "$out")" = 2 ] && echo ok || echo "$out")"
+judge_tsv mixed-dir own-suite within 0.500 0.500 0.500 0.500 0.500 0.500 0.500 0.500 0.500
+printf 'r1\town-suite\t0.500\tpast\n' >> "$WORK/mixed-dir.tsv"
+out="$(python3 -B "$TOOL" judge "$WORK/mixed-dir.tsv" 2>&1)"; rc=$?
+check "#4370 a row whose runs disagree on which way it is held is unmeasured, never judged either way" "$([ "$rc" = 1 ] && [[ "$out" == unmeasured*"held within its limit in some runs and past it in others"* ]] && echo ok || echo "exit $rc: $out")"
+
+# margins (#4619): the same rule over saved logs, one file per run, newest first, for a person
+# reading CI's logs by hand. It reads the rows each log holds and judges them as the walk does.
+for n in 1 2 3 4 5 6 7 8 9; do cp "$WORK/run.txt" "$WORK/m$n.txt"; done
+out="$(python3 -B "$TOOL" margins "$WORK"/m1.txt "$WORK"/m2.txt "$WORK"/m3.txt "$WORK"/m4.txt "$WORK"/m5.txt "$WORK"/m6.txt "$WORK"/m7.txt "$WORK"/m8.txt "$WORK"/m9.txt 2>&1)"; rc=$?
+check "#4619 margins exits 1 when a row's middle passes its line: one-lesson at 0.872 of its limit, a margin under 20 percent" "$([ "$rc" = 1 ] && [[ "$out" == *"red"$'\t'"one-lesson"$'\t'*"0.872"* ]] && echo ok || echo "exit $rc: $out")"
+has "#4619 and judges every other row of the same runs by the same rule" "$(printf 'green\tbudget-test-pr-review\t')" "$out"
+has "#4619 a control among them is judged past its limit" "$(printf 'green\tslow-reader\t')" "$out"
+out="$(python3 -B "$TOOL" margins "$WORK/m1.txt" "$WORK/bare.log" 2>&1)"; rc=$?
+check "#4619 margins names a log holding no cost line, and is not green" "$([ "$rc" = 1 ] && [[ "$out" == *"bare.log holds no drafts gate cost line"* ]] && echo ok || echo "exit $rc: $out")"
+
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
