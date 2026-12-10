@@ -10559,6 +10559,8 @@ for reference; L6 was reviewed and deliberately not adopted.
 - **L887. A compare and swap must be conditioned on every value its decision read, not only the values it writes, or a concurrent change to an input it does not write slips through and the write lands on a judgment that no longer holds.** (slate#5686, 2026-12-05)
   NO CHECK: which values a write decision depended on is semantic, so no scan can list them in general; Slate#5686 adds a test for its own case
   SHORT: A compare and swap must check every value its decision read, not only those it writes, or a change to an unwritten input lands unseen.
+- **L914. A test that runs git in a throwaway repository must drop every GIT_ variable it inherits, since a git hook exports GIT_DIR at the real repository.** (bidspoke#4969, 2026-12-10)
+  NO CHECK: the guard that would hold it is filed as bidspoke#4969 and covers one repository only
 ## Test speed
 
 Distilled from the 2026-08-29 test speed audit of nine repos (Bidspoke, PET, Slate, NurseDex,
