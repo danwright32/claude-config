@@ -500,18 +500,22 @@ spans = [(at, s.index(";", at))]
 j = gate.Judge(gate.load_reader())
 (cut, outside), got = best([lambda: gate.Judge.sh_binds("Yq", gate.sh_cut_sorted(s, spans)),
                             lambda: j.sh_binds_outside("Yq", s, spans)])
-if got is not False or outside > cut * 1.25 + 0.01:
+outside_limit = cut * 1.25 + 0.01
+if got is not False or outside > outside_limit:
     wrong.append("sh_binds_outside answered %r in %.3f s where sh_binds over the cut text took %.3f s" % (got, outside, cut))
 line = "echo " + "for format reads export " * 700 + "; read Yz\n"
 # The pattern is built inside the reading, as sh_binds builds it once its cache is cleared, so both
 # sides pay the same compile.
 (search, binds), got = best([lambda: gate.sh_bind_pattern("binders", "Yz").search(line),
                              lambda: gate.Judge.sh_binds("Yz", line)])
-if got is not True or binds > search * 1.07 + 0.01:
+binds_limit = search * 1.07 + 0.01
+if got is not True or binds > binds_limit:
     wrong.append("sh_binds answered %r in %.3f s where the binders search took %.3f s" % (got, binds, search))
 print("; ".join(wrong) or "ok")
-print("long lines (#4427): sh_binds_outside %.3f s against %.3f s cutting and asking; sh_binds %.3f s against %.3f s"
-      " searching" % (outside, cut, binds, search), file=sys.stderr)
+# Each limit is printed beside its reading: tools/gate-cost-rows.py reads both, and the walk over
+# main's runs holds the share of the limit over main's last runs (#4370).
+print("long lines (#4427): sh_binds_outside %.3f s against %.3f s cutting and asking, limit %.3f s; sh_binds %.3f s"
+      " against %.3f s searching, limit %.3f s" % (outside, cut, outside_limit, binds, search, binds_limit), file=sys.stderr)
 PY
 longlines="$(python3 -B "$T/longlines.py" "$DIR/slack_drafts_only_gate.py" 2>"$T/longlines.err")"
 check "a shortcut costs a long line no more than the reading it stands in for (#4427)" "$longlines"
