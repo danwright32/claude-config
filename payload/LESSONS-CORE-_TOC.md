@@ -7,13 +7,13 @@ lessons review before any merge; read any one in full with
 
 - Building with AI (building-with-ai): 26 lessons, 8 in the core
 - Codebase hygiene (codebase-hygiene): 56 lessons, 30 in the core
-- Cross-system reliability (cross-system-reliability): 135 lessons, 35 in the core
-- Data safety (data-safety): 45 lessons, 26 in the core
-- External systems (external-systems): 55 lessons, 17 in the core
+- Cross-system reliability (cross-system-reliability): 136 lessons, 35 in the core
+- Data safety (data-safety): 46 lessons, 26 in the core
+- External systems (external-systems): 56 lessons, 17 in the core
 - Honest failure (honest-failure): 128 lessons, 33 in the core
 - Pipeline speed (pipeline-speed): 30 lessons, 24 in the core
 - Proof over green (proof-over-green): 211 lessons, 99 in the core
-- Security and privacy (security-and-privacy): 54 lessons, 13 in the core
+- Security and privacy (security-and-privacy): 55 lessons, 13 in the core
 - State and identity (state-and-identity): 87 lessons, 20 in the core
 - Test speed (test-speed): 13 lessons, 9 in the core
 - UX completeness (ux-completeness): 106 lessons, 41 in the core

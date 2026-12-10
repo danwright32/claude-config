@@ -74,7 +74,7 @@ NOT_MATCHED["pictures"]["score"] = 0.9
 
 
 def comment(score, at="2026-10-19T20:00:00Z", n=1):
-    return {"body": sg.score_comment(score, ["design-score: test"]), "created_at": at,
+    return {"id": n, "body": sg.score_comment(score, ["design-score: test"]), "created_at": at,
             "html_url": "https://github.com/%s/issues/9#issuecomment-%d" % (REPO, n)}
 
 
@@ -641,6 +641,316 @@ for label, bad in [("no owner login and no nameWithOwner", {"id": "R_x", "name":
         check("closing_repo raises GitHubError for " + label, False, "returned %r" % (got,))
     except sg.GitHubError as err:
         check("closing_repo raises GitHubError for " + label, "without a repository this gate can read" in str(err), str(err))
+
+# 13. A branch update that leaves the design untouched carries the newest score (claude-config#4474).
+# The score was measured at SCORED; an update from main made UPDATED, a new tree in which none of the
+# files the captured preview reads differs. Judged on the gate module itself with a GitHub that
+# answers from memory, so no case here starts a process.
+SCORED, SCORED_TREE = "5" * 40, "d" * 40
+UPDATED, UPDATED_TREE = "6" * 40, "e" * 40
+NEWER, NEWER_TREE = "7" * 40, "f" * 40
+READS = [DESIGN, "src/app/capacity/page.tsx", "src/components/Bar.tsx", "src/styles/tokens.css"]
+AT_SCORED = dict({p: "%040x" % (n + 1) for n, p in enumerate(READS)}, **{"README.md": "9" * 40})
+# What the update brought: a file the preview does not read changed, and one it does not read arrived.
+AT_UPDATED = dict(AT_SCORED, **{"README.md": "8" * 40, "src/other/New.tsx": "7" * 40})
+WITH_READS = variant(commit=SCORED, reads=READS, capturedAt="2026-10-19T19:30:00Z")
+
+
+def tree_listing(tree, blobs, truncated=False):
+    """GitHub's recursive listing of a tree, in the shape `repos/<repo>/git/trees/<sha>?recursive=1`
+    answers with: each entry is {path, mode, type, sha, size, url}, a folder as its own entry of type
+    tree, beside "truncated"."""
+    entries = [{"path": "src", "mode": "040000", "type": "tree", "sha": "c" * 40,
+                "url": "https://api.github.com/repos/%s/git/trees/%s" % (REPO, "c" * 40)}]
+    for path, sha in sorted(blobs.items()):
+        entries.append({"path": path, "mode": "100644", "type": "blob", "sha": sha, "size": 12,
+                        "url": "https://api.github.com/repos/%s/git/blobs/%s" % (REPO, sha)})
+    return {"sha": tree, "url": "https://api.github.com/repos/%s/git/trees/%s" % (REPO, tree), "tree": entries,
+            "truncated": truncated}
+
+
+class CarryGh:
+    """The few readings judge_issue makes, answered from memory, with every endpoint asked kept."""
+    def __init__(self, comments, updated=None, truncated=(), unlisted=(), design=design_html, commits=None):
+        self.comments, self.design, self.asked = comments, design, []
+        self.commits = commits or {SCORED: SCORED_TREE, UPDATED: UPDATED_TREE, NEWER: NEWER_TREE}
+        self.blobs = {SCORED_TREE: AT_SCORED, UPDATED_TREE: AT_UPDATED if updated is None else updated,
+                      NEWER_TREE: AT_SCORED}
+        self.truncated, self.unlisted = set(truncated), set(unlisted)
+
+    def api(self, endpoint, repo, paginate=False):
+        self.asked.append(endpoint)
+        if endpoint == "repos/%s/issues/9" % REPO:
+            return MATCH_ISSUE
+        if endpoint.startswith("repos/%s/issues/9/comments" % REPO):
+            return self.comments
+        if endpoint.startswith("repos/%s/commits/" % REPO):
+            sha = endpoint.rsplit("/", 1)[1]
+            if sha not in self.commits:
+                raise sg.GitHubError("HTTP 422: No commit found for SHA: %s" % sha)
+            return {"sha": sha, "commit": {"tree": {"sha": self.commits[sha]}}}
+        if endpoint.startswith("repos/%s/git/trees/" % REPO) and endpoint.endswith("?recursive=1"):
+            tree = endpoint.rsplit("/", 1)[1].split("?")[0]
+            if tree in self.unlisted:
+                raise sg.GitHubError("HTTP 502: Bad Gateway")
+            return tree_listing(tree, self.blobs[tree], tree in self.truncated)
+        raise sg.GitHubError("the test's GitHub has no answer for %s" % endpoint)
+
+    def raw(self, path, repo, ref=None):
+        self.asked.append("raw %s at %s" % (path, ref))
+        return self.design
+
+
+def judged(gh, ref=UPDATED, why="merging #12 at its head", closed_at=None):
+    """(the refusal, or "" when the close is allowed; what the gate said of an allowed one; the GitHub)."""
+    g = gate_mod.Gate(gh)
+    try:
+        g.judge_issue(REPO, 9, ref, why, closed_at=closed_at)
+    except gate_mod.Refuse as r:
+        return str(r), list(getattr(g, "said", [])), gh
+    return "", list(getattr(g, "said", [])), gh
+
+
+def listed(gh):
+    return [e for e in gh.asked if "/git/trees/" in e]
+
+
+check("control: the update changed the tree, in a file the preview does not read",
+      SCORED_TREE != UPDATED_TREE and AT_SCORED["README.md"] != AT_UPDATED["README.md"]
+      and all(AT_SCORED[p] == AT_UPDATED[p] for p in READS))
+reason, said, gh = judged(CarryGh([comment(WITH_READS)]))
+check("a score is carried to a later head when the update touches none of the files its preview reads",
+      reason == "", reason)
+check("and the gate says it was carried, from which commit and to which",
+      len(said) == 1 and "carried" in said[0] and SCORED[:7] in said[0] and UPDATED[:7] in said[0], said)
+check("and how many files it compared, and where the score is",
+      said and "4 files" in said[0] and "issuecomment-1" in said[0], said)
+check("having read each of the two trees once", len(listed(gh)) == 2 and len(set(listed(gh))) == 2, listed(gh))
+reason, said, gh = judged(CarryGh([comment(WITH_READS)]), ref=SCORED)
+check("a score measured on the very code being closed on is used as it is, never said to be carried",
+      reason == "" and said == [], reason + str(said))
+check("and no tree is listed for it", listed(gh) == [], listed(gh))
+
+touched = dict(AT_UPDATED, **{"src/styles/tokens.css": "a" * 40})
+reason, said, gh = judged(CarryGh([comment(WITH_READS)], updated=touched))
+check("a score is refused when the update touches a file its preview reads",
+      "no score posted on it was measured on the code" in reason and said == [], reason)
+check("naming the file that differs, and that this is why it was not carried",
+      "src/styles/tokens.css" in reason and "not carried" in reason and "1 of the 4 files" in reason, reason)
+check("and still saying how to score the new code", "design_score.py" in reason, reason)
+gone = {p: s for p, s in AT_UPDATED.items() if p != "src/components/Bar.tsx"}
+reason, said, gh = judged(CarryGh([comment(WITH_READS)], updated=gone))
+check("a file the preview reads that the later head no longer holds refuses, named",
+      "src/components/Bar.tsx" in reason and "not carried" in reason, reason)
+many = dict(AT_UPDATED, **{p: "b" * 40 for p in READS})
+reason, said, gh = judged(CarryGh([comment(WITH_READS)], updated=many))
+check("many files that differ are counted, and only the first few named",
+      "4 of the 4 files" in reason and "and 1 more" in reason, reason)
+
+reason, said, gh = judged(CarryGh([comment(variant(commit=SCORED))]))
+check("a score that recorded no list of what its preview reads is never carried",
+      "no score posted on it was measured on the code" in reason and "records no list" in reason and said == [], reason)
+check("and no tree is listed for it", listed(gh) == [], listed(gh))
+for label, bad in [("an empty list", []), ("a list that is not a list", "src/app/page.tsx"),
+                   ("a path that is not text", ["src/app/page.tsx", 7]), ("an absolute path", ["/etc/passwd"]),
+                   ("a path that climbs out of the repository", ["src/../../other/file.css"]),
+                   ("an empty path", ["src/app/page.tsx", ""])]:
+    reason, said, gh = judged(CarryGh([comment(variant(commit=SCORED, reads=bad))]))
+    check("a score whose list of what its preview reads is %s is never carried" % label,
+          "no score posted on it was measured on the code" in reason and said == [] and listed(gh) == [], reason)
+
+older = comment(WITH_READS, "2026-10-19T19:00:00Z", 1)
+reason, said, gh = judged(CarryGh([older, comment(variant(commit=NEWER), "2026-10-19T21:00:00Z", 2)]))
+check("a score older than the newest is never carried past a newer one",
+      "no score posted on it was measured on the code" in reason and said == [], reason + str(said))
+check("the refusal being about the newest, which recorded no list", NEWER[:7] in reason and "records no list" in reason, reason)
+below = dict(NOT_MATCHED, commit=NEWER, reads=READS, capturedAt="2026-10-19T20:30:00Z")
+reason, said, gh = judged(CarryGh([older, comment(below, "2026-10-19T21:00:00Z", 2)]))
+check("the newest score carried is the one that decides, never an older matched one",
+      "below 100%" in reason and said == [], reason + str(said))
+check("and the refusal says the score was carried, and from which commit",
+      "carried" in reason and NEWER[:7] in reason, reason)
+
+# Newest is never simply posted last: two runs can finish out of order, and the older commit's score
+# is then the later comment. Neither is carried then, since which clock to believe cannot be told.
+measured_first = comment(dict(WITH_READS, capturedAt="2026-10-19T10:00:00Z"), "2026-10-19T21:00:00Z", 1)
+measured_last = comment(dict(below, capturedAt="2026-10-19T11:00:00Z"), "2026-10-19T20:00:00Z", 2)
+reason, said, gh = judged(CarryGh([measured_last, measured_first]))
+check("a score measured earlier and posted later is never carried past the one measured after it",
+      "posted after it" in reason and NEWER[:7] in reason and said == [], reason + str(said))
+same_second = dict(below, capturedAt=WITH_READS["capturedAt"])
+for label, order in [("first", [comment(WITH_READS, n=1), comment(same_second, n=2)]),
+                     ("last", [comment(same_second, n=2), comment(WITH_READS, n=1)])]:
+    reason, said, gh = judged(CarryGh(order))
+    check("of two scores measured and posted in the same second the later comment is the newest, listed %s or not"
+          % label, "below 100%" in reason and said == [], reason + str(said))
+at_scored_below = dict(NOT_MATCHED, commit=SCORED, capturedAt="2026-10-19T12:00:00Z")
+at_scored_matched = variant(commit=SCORED, capturedAt="2026-10-19T11:00:00Z")
+reason, said, gh = judged(CarryGh([comment(at_scored_below, "2026-10-19T19:00:00Z", 1),
+                                   comment(at_scored_matched, "2026-10-19T21:00:00Z", 2)]), ref=SCORED)
+check("of two scores for the very code being closed on, the one measured last decides, whenever it was posted",
+      "below 100%" in reason, reason)
+reason, said, gh = judged(CarryGh([comment(variant(commit=SCORED, reads=READS))]))
+check("a score that records no time it was measured is never carried, since where it falls among the others cannot be told",
+      "no score posted on it was measured on the code" in reason and "records no time" in reason and said == [], reason)
+for label, bad in [("not text", 7), ("not a time", "yesterday"), ("a time in another form", "2026-10-19 19:30:00")]:
+    reason, said, gh = judged(CarryGh([comment(variant(commit=SCORED, reads=READS, capturedAt=bad))]))
+    check("a score whose time measured is %s is never carried" % label,
+          "records no time" in reason and said == [], reason)
+
+# A score is measured before it is posted, so a time measured later than GitHub's time for the comment
+# came from a clock running ahead, and trusting it would rank that score newest for as long as the
+# skew lasts.
+ahead = comment(dict(WITH_READS, capturedAt="2026-10-20T09:00:00Z"), "2026-10-19T19:00:00Z", 1)
+reason, said, gh = judged(CarryGh([ahead, comment(below, "2026-10-19T21:00:00Z", 2)]))
+check("a score stamped by a clock running ahead is never carried past a later score that failed",
+      "below 100%" in reason and NEWER[:7] in reason and said == [], reason + str(said))
+reason, said, gh = judged(CarryGh([ahead]))
+check("a score measured later than it was posted is never carried, and the refusal says the clock was ahead",
+      "no score posted on it was measured on the code" in reason and "later than" in reason
+      and "posted" in reason and said == [], reason)
+for label, at, carried in [("two minutes after", "2026-10-19T19:02:00Z", True),
+                           ("two minutes and a second after", "2026-10-19T19:02:01Z", False)]:
+    reason, said, gh = judged(CarryGh([comment(dict(WITH_READS, capturedAt=at), "2026-10-19T19:00:00Z", 1)]))
+    check("a score measured %s it was posted is %s" % (label, "carried" if carried else "never carried"),
+          (said != [] and reason == "") if carried else ("later than" in reason and said == []), reason + str(said))
+reason, said, gh = judged(CarryGh([dict(comment(WITH_READS), created_at=None)]))
+check("a score on a comment GitHub gave no time posted for is never carried, since its time measured cannot be checked",
+      "no score posted on it was measured on the code" in reason and "time it was posted" in reason
+      and said == [], reason)
+reason, said, gh = judged(CarryGh([comment(dict(WITH_READS, capturedAt="2026-02-30T19:00:00Z"))]))
+check("a score whose time measured has the adapters' form but is no date is never carried",
+      "records no time" in reason and said == [], reason)
+
+# A clock running behind stamps a later score as earlier, and no bound against its own time posted
+# can see that. So where the time measured and GitHub's time posted put two scores in opposite
+# orders, which was measured last cannot be told, and the newest by time measured is not carried.
+passed_first = comment(dict(WITH_READS, capturedAt="2026-10-19T19:30:00Z"), "2026-10-19T19:31:00Z", 1)
+behind_failed = comment(dict(below, capturedAt="2026-10-19T18:00:00Z"), "2026-10-19T21:00:00Z", 2)
+reason, said, gh = judged(CarryGh([passed_first, behind_failed]))
+check("a matched score is never carried past a later failed score whose clock ran behind",
+      "no score posted on it was measured on the code" in reason and said == [], reason + str(said))
+check("and the refusal says the times measured and the times posted disagree, naming the other score",
+      "posted after it" in reason and "issuecomment-2" in reason, reason)
+late_post = comment(dict(WITH_READS, capturedAt="2026-10-19T19:30:00Z"), "2026-10-19T23:00:00Z", 1)
+measured_after = comment(dict(WITH_READS, commit=NEWER, capturedAt="2026-10-19T19:40:00Z"), "2026-10-19T19:41:00Z", 2)
+reason, said, gh = judged(CarryGh([late_post, measured_after]))
+check("the cost: a score posted late, though measured first, stops the one measured after it from being carried",
+      "posted after it" in reason and "issuecomment-1" in reason and said == [], reason + str(said))
+reason, said, gh = judged(CarryGh([comment(dict(WITH_READS, capturedAt="2026-10-19T19:00:00Z"), "2026-10-19T19:01:00Z", 1),
+                                   comment(dict(WITH_READS, commit=NEWER, capturedAt="2026-10-19T19:40:00Z"),
+                                           "2026-10-19T19:41:00Z", 2)]))
+check("control: two scores whose times measured and posted agree carry the newest",
+      reason == "" and said != [] and NEWER[:7] in said[0], reason + str(said))
+
+# A close already made is judged on the scores posted by the time GitHub gives for it. The matched
+# score was posted at 19:31 and the failed one, for newer code, at 20:31.
+at_the_close = [comment(WITH_READS, "2026-10-19T19:31:00Z", 1),
+                comment(dict(below, capturedAt="2026-10-19T20:30:00Z"), "2026-10-19T20:31:00Z", 2)]
+reason, said, gh = judged(CarryGh(at_the_close))
+check("control: at a close, a failed score for newer code is the newest and decides",
+      "carried" in reason and NEWER[:7] in reason and said == [], reason + str(said))
+reason, said, gh = judged(CarryGh(at_the_close), closed_at="2026-10-19T20:30:59Z")
+check("judging a close already made, a score posted a second after it is left out",
+      reason == "" and said != [] and SCORED[:7] in said[0], reason + str(said))
+reason, said, gh = judged(CarryGh(at_the_close), closed_at="2026-10-19T20:31:00Z")
+check("and one posted in the very second of the close still decides",
+      "carried" in reason and NEWER[:7] in reason and said == [], reason + str(said))
+untimed = [dict(at_the_close[0], created_at=None)]
+reason, said, gh = judged(CarryGh(untimed), closed_at="2026-10-19T19:00:00Z")
+check("and one GitHub gave no time posted for is not shown to be after the close, so it is judged as at a close",
+      (reason, said) == judged(CarryGh(untimed))[:2] and "no time it was posted" in reason, reason + str(said))
+reason, said, gh = judged(CarryGh(at_the_close), ref=NEWER, closed_at="2026-10-19T20:00:00Z")
+check("and a score posted after the close does not decide, though measured on the very code closed on",
+      reason == "" and said != [] and SCORED[:7] in said[0] and NEWER[:7] in said[0], reason + str(said))
+reason, said, gh = judged(CarryGh(at_the_close), ref=NEWER, closed_at="2026-10-19T19:00:00Z")
+check("a close made before any score was posted is unmeasured, whatever was posted since",
+      "no design match score posted on it when it was closed" in reason and said == [], reason + str(said))
+check("and the refusal counts the scores posted since that were not read, and says closing it again reads them",
+      "2 design match scores posted after it was closed were not read" in reason and "Closing it again" in reason, reason)
+unreadable = dict(comment(WITH_READS, "2026-10-19T20:31:00Z", 3), body=sg.SCORE_MARK + "\nno score file here")
+reason, said, gh = judged(CarryGh([at_the_close[0], unreadable]), closed_at="2026-10-19T20:00:00Z")
+check("a score comment that cannot be read, posted after the close, is left out like any other posted since",
+      reason == "" and said != [] and SCORED[:7] in said[0], reason + str(said))
+reason, said, gh = judged(CarryGh([at_the_close[0], unreadable]))
+check("control: at a close, that same comment refuses", "no score file block" in reason and said == [], reason + str(said))
+for label, bad in [("empty", ""), ("not a time", "yesterday"), ("in another form", "2026-10-19T20:00:00+00:00")]:
+    try:
+        reason, said, gh = judged(CarryGh(at_the_close), closed_at=bad)
+        check("a time of the close that is %s is GitHub unread, never a guess at which scores count" % label,
+              False, reason + str(said))
+    except sg.GitHubError as err:
+        check("a time of the close that is %s is GitHub unread, never a guess at which scores count" % label,
+              "time of the close" in str(err), str(err))
+
+reason, said, gh = judged(CarryGh([comment(WITH_READS)], truncated=[UPDATED_TREE]))
+check("a listing GitHub cut short carries nothing, and says that is why",
+      "no score posted on it was measured on the code" in reason and "cut short" in reason and said == [], reason)
+try:
+    reason, said, gh = judged(CarryGh([comment(WITH_READS)], unlisted=[UPDATED_TREE]))
+    check("a tree GitHub could not list is GitHub unread, never a score carried", False, reason + str(said))
+except sg.GitHubError as err:
+    check("a tree GitHub could not list is GitHub unread, never a score carried", "502" in str(err), str(err))
+reason, said, gh = judged(CarryGh([comment(WITH_READS)], commits={UPDATED: UPDATED_TREE}))
+check("a score whose commit GitHub no longer holds is never carried",
+      "no score posted on it was measured on the code" in reason and said == [] and listed(gh) == [], reason)
+reason, said, gh = judged(CarryGh([comment(WITH_READS)], design=design_html + b"<!-- edited -->\n"))
+check("a carried score is still held to the design file as committed at the code being closed on",
+      "different" in reason and said == [], reason)
+reason, said, gh = judged(CarryGh([comment(dict(WITH_READS, dirty=True))]))
+check("a carried score drawn with uncommitted changes is still refused", "uncommitted" in reason and said == [], reason)
+
+# Through the hook itself: an allowed close says the score was carried, where a session reads it.
+carry_extra = [{"args": ["api", "repos/%s/git/trees/%s?recursive=1" % (REPO, SCORED_TREE)],
+                "out": tree_listing(SCORED_TREE, AT_SCORED)},
+               {"args": ["api", "repos/%s/git/trees/%s?recursive=1" % (REPO, TREE)],
+                "out": tree_listing(TREE, AT_UPDATED)}]
+routes(comments=[comment(WITH_READS)], trees={HEAD: TREE, SCORED: SCORED_TREE}, extra=carry_extra)
+rc, reason, out = gate("gh issue close 9")
+try:
+    hook_said = json.loads(out)["hookSpecificOutput"]
+except (ValueError, KeyError, TypeError):
+    hook_said = {}
+check("the hook lets a close on a carried score through", rc == 0 and not reason, out)
+check("and hands the session the words that it was carried, and from which commit",
+      "carried" in hook_said.get("additionalContext", "") and SCORED[:7] in hook_said.get("additionalContext", "")
+      and "permissionDecision" not in hook_said and hook_said.get("hookEventName") == "PreToolUse", out)
+carry_extra[1]["out"] = tree_listing(TREE, touched)
+routes(comments=[comment(WITH_READS)], trees={HEAD: TREE, SCORED: SCORED_TREE}, extra=carry_extra)
+rc, reason, out = gate("gh issue close 9")
+check("and refuses the close when the update touched a file the preview reads, naming it",
+      "src/styles/tokens.css" in reason and "not carried" in reason, out)
+
+
+# Posting: the list travels in the score comment, and one too long for a GitHub comment is left out,
+# said in the comment and on screen, so the score still posts and counts on the code it was measured on.
+def post_score(score, name):
+    path = os.path.join(T, name)
+    with open(path, "w") as fh:
+        json.dump(score, fh)
+    post_routes()
+    proc = subprocess.run([sys.executable, SCORE, "post", path, "--repo", REPO, "--pr", "12"],
+                          capture_output=True, text=True, env=ENV)
+    bodies = [c.get("bodyFile", "") for c in calls() if c["args"][:2] == ["issue", "comment"]]
+    return proc.returncode, proc.stdout, (bodies or [""])[0]
+
+
+rc, out, body = post_score(variant(reads=READS), "listed.json")
+check("a posted score carries its list of what the preview reads", rc == 0
+      and (sg.read_score_comment(body) or {}).get("reads") == READS and "left out" not in body, out)
+LONG_READS = ["src/components/deep/folder/Component%04d.tsx" % n for n in range(2000)]
+rc, out, body = post_score(variant(reads=LONG_READS), "long.json")
+check("control: that list alone is longer than a GitHub comment may be", len(json.dumps(LONG_READS)) > 65536)
+check("a list too long for one GitHub comment is left out of the posted score, which still posts",
+      rc == 0 and 0 < len(body.encode("utf-8")) <= 65536
+      and (sg.read_score_comment(body) or {"reads": 1}).get("reads") is None, out + str(len(body)))
+check("and the comment and the screen both say it was left out, so this score is not carried",
+      "left out" in body and "2000 files" in body and "left out" in out, out)
+# A file name that is not valid UTF-8 reaches the list as a lone surrogate. The comment carries the list
+# as escaped JSON, so the surrogate never reaches the size count, and the post goes through.
+rc, out, body = post_score(variant(reads=["src/styles/caf\udcff.css"]), "not-utf8.json")
+check("a list holding a file name that is not valid UTF-8 is still measured and the score posts",
+      rc == 0 and "Traceback" not in out and body != "", out)
 
 shutil.rmtree(T, ignore_errors=True)
 print()

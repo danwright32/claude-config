@@ -99,7 +99,13 @@ back.
   be read, is never overwritten: the pull names it and carries on. With rtk not installed the pull
   says so and changes nothing. `claude-sync status` names a Mac whose installed list differs, with
   both lists and `claude-sync pull` as the remedy, and `claude-sync verify` fails on it. Edit the
-  list here, never in rtk's config, which the next pull puts back.
+  list here, never in rtk's config, which the next pull puts back. The file itself is never
+  installed into `~/.claude`, so `hooks/test-rtk-rewrite.sh` reads it only in a checkout; run
+  installed, it reads the list from rtk's config the way the hook does, and with no rtk or no list
+  there it reports those checks unmeasured (claude-config#4827). `tools/test-repo-only-reads.sh`
+  fails any hook, test or mod that reads a file only a checkout has, by reaching up from its own
+  folder or into `~/.claude`; it learns what a pull installs at the top level from
+  `claude-sync top-files`.
 - `payload/CLAUDE.md` and `payload/RTK.md` — your global rules files, synced verbatim (standing cross-project instructions travel here)
   In this repository the copy under `payload/` is excluded from Claude Code's subfolder loading by
   the shared `claudeMdExcludes` setting (#3635). Without it, Claude Code loads `payload/CLAUDE.md`
@@ -4389,12 +4395,19 @@ after the fact catch in one booking app session was this review, at about 5 minu
 `ai-review-on-pr.sh` starts the review of a branch's new head when a `git commit` succeeds there,
 so it has usually finished by the push, and `pr-review-push-gate.sh` asks `lib/pr-review.sh check
 --gate push` before any push of a branch other than the default one. A review still running is
-waited for, polling, for at most 100 seconds (`PR_REVIEW_PUSH_WAIT_SECONDS`, inside the hook's 150
-second timeout so a slow review can never time the hook out into allowing); past that the push is
-refused with how long it waited, and the review goes on for the next attempt. The gate also keeps
+waited for, polling, for at most 600 seconds (`PR_REVIEW_PUSH_WAIT_SECONDS`, inside the hook's 650
+second timeout so a slow review can never time the hook out into allowing), and the push goes
+through once the review finishes clean (#4359; ten minutes is the ceiling Dan chose on 2026-12-09,
+where the wait was 100 seconds and the push was refused and sent again). Past that the push is
+refused as out of time, in words that open "Out of time, and not a finding", with how long it
+waited, and the review goes on for the next attempt. While the gate waits, all a person sees is
+the registration's status message, which names the ten minutes: the gate writes nothing as it
+goes, because whatever a hook has put on its standard error is handed to the session in front of
+the refusal's own words (measured 2026-12-09, in DESIGN.md under #4359), so no count of the time
+gone is shown. The gate also keeps
 its own time, counted from its start (#4715, `lib/gate-budget.sh`, described under the review
-before pull request gate below): the wait is cut to what is left of 120 seconds, and the whole run
-is stopped at 130, inside the 150 its registration declares. So on a busy Mac the push is refused
+before pull request gate below): the wait is cut to what is left of 620 seconds, and the whole run
+is stopped at 630, inside the 650 its registration declares. So on a busy Mac the push is refused
 in the gate's words, naming what it was doing and how long it had run, where Claude Code's limit
 would refuse it with only `timed out; blocking because onFailure is "block"`, as it refused an
 opening at the other gate twice on 2026-12-08. Unread findings
@@ -5532,7 +5545,9 @@ seconds went on 2026-12-08 is not measured. The stop by the clock itself is held
 `test-gate-budget.sh`, which drives the library with a stand in for a gate: once with the shell's
 clock set past the stop before the run starts, and once across two real seconds, the one case
 that waits on time. That suite also holds that nothing the stopped run was waiting on outlives
-it, and that what it started under `nohup` does.
+it, and that what it started under `nohup` does. And it holds that a gate killed outright, which
+can end nothing itself, has its run ended the same way by its timer, which looks for the gate
+four times a second while it waits for the stop and then ends itself (#4359).
 
 Each refusal leaves one line in `pr-opening-refusals.tsv`, beside `pr-opened.tsv` and
 `pr-reviews.tsv` in the lessons review's state folder: when (seconds), the case or cases
@@ -6586,7 +6601,7 @@ the rule lives, which was 8 to 16 ms of python3 on the same day.
 
 ### What a push actually waits on
 
-Forty-five PreToolUse hooks fire on a `git push` here, declaring timeouts of 10 to 300 seconds,
+Forty-five PreToolUse hooks fire on a `git push` here, declaring timeouts of 10 to 650 seconds,
 which the settings SET and are not measurements of anything. `bash tools/time-push-gates.sh --list`
 names them from the installed settings, and `tools/test-time-push-gates.sh` reads the same list from
 `payload/settings.hooks.json` and fails until this sentence carries its count and its timeouts
@@ -6647,7 +6662,12 @@ cut to 7 to 14 seconds alone (6 to 8 of processor time, four readings at load av
 by classifying each file's names in one perl pass. The largest left is
 `test-slack-drafts-only-gate-runners.sh`, 85 to 89 seconds of processor time alone (three
 readings), run only when a push changes a suite, and the only scanner unfinished at the budget in
-a gate run at load average 99 to 265 the same evening
+a gate run at load average 99 to 265 the same evening. Since #4359 the budget is 600 seconds, the
+hard stop 620 and the registered limit 640 (Dan, 2026-12-09, who lifted #3662's rule that no
+budget or limit of this gate is raised, for this wait): a push whose scanners are still running
+waits for them and goes through once they finish clean, where it was refused at 140 seconds and
+sent again. At the budget it is refused in words that open "out of time, and not a finding". No
+run of the gate at the new budget has been timed
 
 </td></tr>
 <tr><td>
@@ -6666,8 +6686,9 @@ not measured: a model call of up to 90 seconds when the push changes source file
 </td><td>
 
 0.34 s on a branch whose lessons review has finished (median of nine, load average 12 to 14,
-2026-12-08, #4715); it waits for a review still running, at most 100 seconds and never past 120
-from its own start, and that review is usually finished by the push, having started at the commit
+2026-12-08, #4715); it waits for a review still running, at most 600 seconds and never past 620
+from its own start (#4359), and that review is usually finished by the push, having started at the
+commit
 
 </td></tr>
 <tr><td>
@@ -7304,10 +7325,11 @@ passed on its own tree. The merge is written beside the file and renamed over it
 push writing at the same moment never loses a pass. A tree's file nobody has added to for a day is
 removed by the next write. A pass that could not be written is said, and the next push runs it again.
 
-The gate stops waiting at a budget of 140 seconds (150 until #3357), inside the 180 its registration declares (#1881).
+The gate stops waiting at a budget of 600 seconds, the ten minutes a push waits for its scanners
+(#4359; it was 140 until then, and 150 until #3357), inside the 640 its registration declares (#1881).
 Claude Code lets a tool call through when it kills a PreToolUse hook at its timeout (its hooks
 documentation says so, and a headless probe on Claude Code 2.1.312 confirmed it on 2026-10-28), and
-on that day the gate was killed at 180 seconds on three of three readings at a load average of about
+on that day the gate was killed at the 180 seconds it then declared on three of three readings at a load average of about
 145, so those pushes would have gone out unscanned. Now the push is refused at the budget, naming
 each scanner still running. The scanners that finished and passed are remembered, so a retry does
 not run them again. The registration also carries `onFailure: "block"`, so a gate killed despite
@@ -7319,11 +7341,13 @@ this gate, counting the distinct command lines of the event as Claude Code 2.1.3
 every step before and after the wait ran with no bound: the commit message check and its live
 list, the listings of the repository, the key, and a 5 second lock per scanner that every worktree
 shares (#3357). So the gate now runs as two processes. The one Claude Code started supervises the
-other against a hard stop at the budget plus 20 seconds and never past 160; at the stop it ends the
+other against a hard stop at the budget plus 20 seconds and never past 620; at the stop it ends the
 run, refuses in its own words, says what the run was doing and how many seconds its clock started
-after its process did, and exits 2. The budget is 140 seconds (150 until #3357), so the 20 seconds
-left of Claude Code's 180 cover the time before the gate's clock starts, which Claude Code's limit
-counts and the gate cannot, and the stop itself, which is builtins only.
+after its process did, and exits 2. The budget is 600 seconds and the stop 620, so the 20 seconds
+left of Claude Code's 640 cover the time before the gate's clock starts, which Claude Code's limit
+counts and the gate cannot, and the stop itself, which is builtins only. Each refusal for time (the
+budget, the hard stop, the wait for a turn below) opens "PUSH BLOCKED: out of time, and not a
+finding", apart from a failing scanner's (#4359).
 
 Pushes on one Mac take turns at the scan (#3536). Every push started every scanner at once and
 nothing spaced two pushes apart, so on the night of 2026-11-23 to 24, at load averages past 190,
@@ -7335,13 +7359,16 @@ two checks before it (the commit messages, and each new suite's deadline) run no
 wait, and a listing of the scanners (`SCANNERS_LIST=1`) takes no turn. The
 queue is `hooks/lib/merge-turn.sh`, the one the full suite runs, the merge helper and the load
 window already use, kept in the gate's own state folder (`~/.claude/state/scanners-passed/turn/`),
-so a push never waits behind a full run or a merge. The wait is spent out of the same 140 second
+so a push never waits behind a full run or a merge. The wait is spent out of the same 600 second
 budget, never added to it: a push whose budget runs out while it waits starts no scanner and is
 refused, saying it waited behind another push's scan, whose checkout it names, and that the same
 push can be sent again. A holder whose run has gone (the hard stop kills it, so nothing gives the
 turn back) is passed over at once by the next push, and so is a live one that has held the turn for
-160 seconds or more, longer than any run of the gate lives; a push that waited or passed a holder
-over says so when it goes through. A queue that cannot be joined is said and the push is scanned
+620 seconds or more, longer than any run of the gate lives; a push that waited or passed a holder
+over says so when it goes through. A gate killed outright, which can stop nothing itself, does not
+leave its run holding the turn to the end of that budget: the gate's timer looks for the gate four
+times a second and, once it has gone, kills the run and ends itself (#4359), so the next push
+finds a holder that has gone. A queue that cannot be joined is said and the push is scanned
 without a turn, as before. What it does not space: a scanner left running past the budget goes on
 after its push gives the turn back, and nothing else on the Mac takes this turn.
 
@@ -12151,9 +12178,18 @@ through `hooks/lib/bounded-run.sh`, the bound the Xcode step below uses too), an
 that process or of the Mac gives the space back and deleting files does not. Swap that cannot be
 read is said to be unread. The 2% rests on the readings found in this Mac's transcripts: 0 to 136
 MB on ordinary days, 34.6 to 94.7 GB on the days something leaked, nothing between. Every run
-records the day's highest swap reading and the disk's size in `<volume>.swap-days` beside the
-readings (120 days kept), so the share can be recalibrated from both Macs' records rather than
-re-argued. Then the macOS symbol cache, which only an administrator can size, so it is named as a
+records the day's highest swap reading and the disk's size in `<volume>.swap-days` (120 days kept),
+so the share can be recalibrated from both Macs' records rather than re-argued. The record is kept
+where the warning copies are, by the same rule: `~/.claude/state/free-space-swap-days`
+(`FREE_SPACE_SWAP_DAYS_DIR`; beside the readings when `FREE_SPACE_STATE_DIR` moves them), never
+`$TMPDIR`, where it lived until claude-config#1781 and every restart emptied it, so the month of
+days it needs never built up. A record the version before left in `$TMPDIR` is carried in once, a
+day both hold keeping the higher reading, and removed by a later run that finds all of its days
+there. A record that cannot be made, read or written is said in one line beside a warning and under
+`--report` (never on a prompt with room, which prints nothing), and the verdict and its exit code
+are as they were. The six hours of readings and the small records beside them stay in `$TMPDIR`:
+they are meant to be short lived, and the warning copies already survive a restart for them. Then
+the macOS symbol cache, which only an administrator can size, so it is named as a
 suspect with the commands for Dan to size and clear it.
 
 Last, a process left running with no parent (claude-config#3561). On 2026-11-24 19 shells a builder
@@ -12801,6 +12837,53 @@ GraphQL `closeIssue` is refused outright. Anything it cannot read, its own judge
 refuses (fail closed), and there is no override. Not seen by it: a close in GitHub's web page, and a
 closing keyword in a commit pushed straight to the default branch. `test-design-score-gate.sh`
 holds it, against a fake gh.
+
+**A score is carried across an update that leaves the design untouched** (claude-config#4474).
+`merge-when-ready.sh` brings a branch up to date before merging, which makes a new tree even when
+nothing the design is drawn from changed. Where no score was measured on the tree being closed on,
+the gate carries the newest score posted, and only that one, when it recorded the files its preview
+reads and each of them is the same entry in the tree it was measured on and in the tree being closed
+on, as GitHub's recursive listing of the two gives them. Newest is the score measured last, by the
+time its capture recorded, never the one posted last (two runs can post out of order); the time
+posted and then the comment's id break a tie. A time measured more than two minutes after GitHub's
+time for the comment came from a clock running ahead, so that score is placed by its time posted
+and never carried. A clock running behind cannot be caught that way, so the newest is not carried
+either where another score was posted after it, since the two clocks then disagree on which was
+measured last; a score posted late therefore stops a newer one being carried. The list is the score's `reads`, and it is held to the
+commit drawn: the web adapter makes it by running the app's own lister (`--reads-from "<command>"`,
+since which files a route imports differs with each bundler; an npm script is named as
+`npm run -s <script>`, since plain `npm run` prints a banner on standard output that breaks the
+JSON) in the checkout it draws, never by
+reading a file written earlier, lists nothing from a checkout with uncommitted changes, and leaves
+the list out when the checkout changed while it drew. It refuses a path git does not track, records
+a tracked link beside the file it leads to, adds its own inputs and the tracked package file,
+lockfiles and bundler and styling settings, and the app folder's tracked `index.html` (which a Vite
+app serves as `/`, so no request names it), stops a lister that runs past its time together with
+everything it started, and stops, naming the file, when the built page asked
+its own server for a tracked file the list leaves off (a file under `public/`, a source file a dev
+server serves by path). That last check catches a short list and cannot prove a whole one, since a
+built bundle maps to no file. A score with no list, a list that cannot be used, no readable time
+measured, a file that differs or is gone, or a listing GitHub cut short carries nothing, and the
+refusal says which. The two commits are compared
+by content, never by descent, since the squash merge an issue is closed on descends from neither. A
+carried score is held to everything else a score is, the design file's hash at the code being closed
+on included, and an allowed close says in the hook's `additionalContext` that the score was carried
+and from which commit, which `merge-when-ready.sh` writes to its log. The daily reopen check uses
+the same judge, so a close made on a carried score stands. It gives the judge GitHub's time for the
+close, and a close already made is judged on the scores posted by then and on no other: every score comment posted after the close is left out, one for later code, one
+measured on the very code closed on, whichever way it reads, and one that cannot be read. A comment
+on a closed issue brings it back to the check, so a score posted since would otherwise be read as
+if the close had stood on it, undoing a close that was right when it was made or saving one that
+was not. A reopen says how many scores were left out, and closing the issue again reads them. That
+judge cannot see a file the
+list left off. So for each such close the check takes a reading of its own: every file that differs
+between the two commits, is not on the list, and sits in the very folder a listed file is in
+(never a folder above or below it, whatever its ending, since a file beside a listed one is the likeliest one the lister missed)
+is named in one comment on the Match issue (marked, so it is written once)
+and in what the check tells Dan. The issue stays closed, since a changed file the preview does not
+read is no fault; where the preview does read one, the comment says to reopen the issue and score
+the code again, since a score posted while it stays closed changes nothing. `design_score.py post` leaves the list out
+of a comment it would make longer than GitHub takes, saying so, and that score is then not carried.
 
 A Match issue is one whose body carries the mark itself, the HTML comment `create-milestone.sh`
 writes, outside code (#1394): an issue that documents the mark by quoting it in inline code, a fenced
@@ -17207,9 +17290,14 @@ recorded. A tool that keeps a pass for the checkout its path is in (the claim, t
 pairing, the urgent patch and the release) refuses a path that is not on disk, logged
 `path-not-there`, and keeps nothing, since a worktree's folder before the worktree is made reads as
 the main checkout: the caller makes the worktree and sends the call again (#4722). A dispatch and a
-cover still take such a path. A claim written over a live claim under another offer says so in its
-answer. With no dispatch it is told to stop and hand back both versions to the main
-session, with each route and when it fits, and a subagent can put a pass on record no other way. A
+cover still take such a path. A checkout in the middle of a rebase is read as on the branch being
+rebased, and one on no branch as part of its repository, both from mod-kit's reading. No claim is
+kept for a checkout on no branch, since no merge would end it and no result could be recorded for
+it: the main session's claim there is refused, logged `detached`, with the way out, and a builder's
+is kept for the issue its dispatch names (#4743). A claim written over a live claim under another
+offer says so in its answer. With no dispatch it is told to stop and hand back both versions to the
+main session, with each route and when it fits, and a subagent can put a pass on record no other
+way. A
 claim under a release or an urgent patch keeps a record beside its pass (`hooks/handed.ts`), so the
 agent's branch is judged at its merge as the main session's own: the deeper fix comes due when that
 branch merges, and a released job is sized against the version asked for. A reviewer's throwaway

@@ -165,7 +165,7 @@ HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 payload="$(ps_read_payload)"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's
 # registered time limit, which is the number here (claude-config#3739).
-ps_both_readings "$payload" 180
+ps_both_readings "$payload" 640
 parsed="$(ps_parse_payload "$payload" segmented)" \
   || ps_unparsed_refuse "$payload" scanners-before-push.sh SKIP_SCANNERS_CHECK "a push" '*push*'
 cmd="${parsed%%$'\x1f'*}"
@@ -175,9 +175,18 @@ cwd="${parsed#*$'\x1f'}"
 ps_is_git_push "$cmd" || exit 0
 ps_has_override "$cmd" SKIP_SCANNERS_CHECK && exit 0
 
-# THE GATE'S OWN BUDGET for the wait on its scanners (claude-config#1881); why it is what it is is
+# THE GATE'S OWN BUDGET for the wait on its scanners (claude-config#1881); why there is one is
 # written where the wait is, further down.
-_sc_budget_default=140
+#
+# TEN MINUTES (claude-config#4359). A push refused only because its scanners were still running
+# is sent again through every gate, with nothing found either time, so the push waits for them
+# and goes through once they finish clean. The wait is a signal and never a poll, so a push whose
+# scanners finish in two seconds waits two. The suite holds this budget and the registration's
+# timeout apart.
+#
+# WHAT A LONG WAIT COSTS. A scanner that fails beside one still running is said only when the
+# slow one finishes or the budget ends, so up to ten minutes after it failed.
+_sc_budget_default=600
 _sc_budget="${SCANNERS_BUDGET_SECONDS:-$_sc_budget_default}"
 if _wn_got="$(whole_above_zero "$_sc_budget")"; then _sc_budget="$_wn_got"; else
   # Unreadable is the default, never zero (which would refuse every push) and never no budget
@@ -206,18 +215,18 @@ fi
 # process refuses in its own words, saying what the run was doing, and exits 2. The stop itself is
 # builtins only, so a machine too busy to start a process still gets the refusal out.
 #
-# WHERE IT STOPS. Claude Code's limit is 180 seconds (the registration), and its clock starts
+# WHERE IT STOPS. Claude Code's limit is 640 seconds (the registration), and its clock starts
 # before it has even started this hook's shell (2.1.330: the timeout signal is made before the hook
 # input is prepared and the shell spawned), while this gate's clock starts at its first line. So
 # the stop is at the budget plus 20 seconds for the run to write its own refusal, and never past
-# 160: the 20 seconds left of Claude Code's 180 are for whatever happened before the clock started,
+# 620: the 20 seconds left of Claude Code's 640 are for whatever happened before the clock started,
 # which the stop measures and says (its clock started N seconds after its process did), and for the
 # stop itself: on 2026-11-20, at a load average of about 70, the suite's case for this returned in 4
 # seconds against a stop at 4, and in 7 with its start held 3, so the stop costs under a second. The
 # suite fails if the cap ever reaches the declared timeout.
 #
 # A push it could not finish scanning stays refused: the stop exits 2, and passes nothing on.
-_sc_stop_cap=160
+_sc_stop_cap=620
 _sc_stop_grace=20
 # A test may shorten the grace, never lengthen it, and only under the hooks' test marker
 # (claude-config#2231): ending sooner can only refuse a push that would have been scanned.
@@ -249,8 +258,8 @@ _sc_stop_refuse(){   # $1 = the supervisor's folder
   local phase="" before="" etime="" age lag
   read -r phase < "$1/phase" 2>/dev/null
   {
-    echo "PUSH BLOCKED: the whole tree scanners gate stopped itself after ${_sc_stop_at} seconds, before Claude Code's"
-    echo "own limit for it, so this push was not scanned and has not gone out."
+    echo "PUSH BLOCKED: out of time, and not a finding. The whole tree scanners gate stopped itself after ${_sc_stop_at}"
+    echo "seconds, before Claude Code's own limit for it, so this push was not scanned and has not gone out."
     echo ""
     echo "When it stopped it was ${phase:-starting its run}."
     if [ -f "$1/age" ] && { read -r before; read -r etime; } < "$1/age" 2>/dev/null \
@@ -417,9 +426,23 @@ _sc_supervise(){
   # there is none yet, the run's own pid (_sc_kill_run), and waits on the run and then on the
   # timer, each already killed. The signal is never put back to its default, under which one
   # already on its way would end this process before it had refused.
-  perl -e 'my ($end, $pid) = @ARGV; my $d = $end - time; sleep $d if $d > 0;
-    while (getppid() == $pid && kill("USR1", $pid)) { sleep 1 }' \
-    "$(( _sc_t0 + _sc_stop_at ))" "$$" </dev/null >/dev/null 2>&1 &
+  #
+  # A GATE KILLED OUTRIGHT stops nothing itself, and its run would go on to the end of its budget
+  # holding this Mac's turn at the scan, which is taken in the run's name, with nothing left to
+  # hear its answer (claude-config#4359). So the timer looks for this process four times a second
+  # while it waits, and once this process is no longer its parent it kills the run as
+  # _sc_kill_run does and ends itself. It signals the run's group only while the run's pid still
+  # leads one, and the pid alone only while that is still in this process's own group, where the
+  # run is until it has made its own, so a number that has gone to another process is neither. A
+  # scanner left running is in a session of its own and goes on, as at the stop.
+  perl -e 'my ($end, $pid, $run) = @ARGV;
+    sub gate_gone { return 0 if getppid() == $pid;
+      my $g = getpgrp($run);
+      if ($g == $run) { kill("-KILL", $run) } elsif ($g == getpgrp(0)) { kill("KILL", $run) }
+      exit 0 }
+    while (time < $end) { gate_gone(); select(undef, undef, undef, 0.25) }
+    while (1) { gate_gone(); last unless kill("USR1", $pid); sleep 1 }' \
+    "$(( _sc_t0 + _sc_stop_at ))" "$$" "$body" </dev/null >/dev/null 2>&1 &
   timer=$!
   _sc_sup_says "waiting for its run to finish"
   # Standard error closed on each wait, because bash reports a job it reaps after a kill ("Killed:
@@ -659,8 +682,9 @@ _sc_take_turn(){
     _sc_phase "waiting its turn behind another push's scan: pid ${hpid:-?}, a push from $hlabel, scanning for $(turn_dur $(( t - ${TURN_HEAD_SINCE:-$t} )))"
     if _sc_budget_spent; then
       {
-        echo "PUSH BLOCKED: this push waited $(turn_dur $(( t - t0 ))) for its turn behind another push's scan on this Mac, and"
-        echo "the gate's time ran out before that turn came, so this push was not scanned and has not gone out."
+        echo "PUSH BLOCKED: out of time, and not a finding. This push waited $(turn_dur $(( t - t0 ))) for its turn behind another push's scan"
+        echo "on this Mac, and the gate's time ran out before that turn came, so this push was not scanned and has"
+        echo "not gone out."
         echo ""
         printf 'The scan it waited behind: pid %s, a push from %s, scanning for %s' "${hpid:-?}" "$hlabel" "$(turn_dur $(( t - ${TURN_HEAD_SINCE:-$t} )))"
         if [ "$ahead" -eq 1 ]; then printf ', and 1 other push is waiting ahead of this one'
@@ -1571,8 +1595,8 @@ _sc_relaunch(){   # $1 = run index   $2 = the runs in flight at once
 #
 # So the gate stops ITSELF first, at a budget below the declared timeout, stops waiting, and refuses
 # the push saying its scanners have not finished. Those still running are left running in the
-# background (above, where runs are started) and counted by the next push of the same input. 140
-# seconds by default (150 until claude-config#3357); the suite fails if this default ever reaches
+# background (above, where runs are started) and counted by the next push of the same input. 600
+# seconds by default (see _sc_budget_default); the suite fails if this default ever reaches
 # the declared timeout. The registration also carries onFailure "block", so a gate that overruns
 # even its own budget is a blocked push, never a passed one; but Claude Code then says only "timed
 # out", which on 2026-11-20 is all four refused pushes said. So this budget bounds the WAIT, and the
@@ -1716,7 +1740,7 @@ _sc_wait_bounded 2>/dev/null
 #
 # The deadline is counted in ATTEMPTS, so an injected sleep (SCANNERS_SLEEP, for the tests) cannot
 # turn it into a spin (L524, L704). 90 seconds by default, a setting: the bound that matters is the
-# gate's own budget, 140 seconds (150 until #3357, see _sc_budget_default) (#1881), which the wait is spent out of and stops at, and a run
+# gate's own budget, 600 seconds (see _sc_budget_default) (#1881), which the wait is spent out of and stops at, and a run
 # of every scanner was measured at 15 to 18 seconds on 2026-09-21, so a wait of 90 plus a rerun fits
 # inside it on a quiet machine. On a busy one the budget, not this wait, decides, and a rerun it
 # cuts short is refused as out of time.
@@ -2152,7 +2176,10 @@ fi
 # success branch below, which would otherwise count the stopped runs among those that "passed".
 if [ -z "$failed" ] && [ -n "$unfinished" ]; then
   {
-    echo "PUSH BLOCKED: the whole tree scanners did not finish in ${_sc_budget} seconds, so this push was not scanned."
+    # Time that ran out is said first and apart from a finding (claude-config#4359): a reader who
+    # takes this for a failing scanner goes looking for something to fix where nothing failed.
+    echo "PUSH BLOCKED: out of time, and not a finding. The whole tree scanners did not finish in ${_sc_budget} seconds,"
+    echo "the longest this push waits for them, so this push was not scanned."
     echo ""
     _sc_unfinished_note
     echo ""

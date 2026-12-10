@@ -11,8 +11,9 @@
 #   ## Projects
 #   On <hostname> (any name a person calls it):
 #   - `<path>`: anything
-#   - A sentence holding the import @projects.local.txt, which says this machine's entries are kept
-#     in that Mac's own file rather than here.
+#   - A sentence naming projects.local.txt, which says this machine's entries are kept in that
+#     Mac's own file rather than here. One such sentence in the section holds the import,
+#     @projects.local.txt, which loads each Mac's own file from beside the CLAUDE.md.
 #
 # A machine's entries move to that file when they must not appear in the public CLAUDE.md, as the
 # work MacBook's did (#2112). The import sits INSIDE a sentence on purpose: Claude Code loads an
@@ -91,9 +92,24 @@ EOF
   return 0
 }
 
-# stdin: a machine's block. True when it says its entries are kept in the local file: a line
-# importing it inside a sentence, which is the only form claude-sync lets be missing.
+# stdin: a machine's block. True when it says its entries are kept in the local file: a sentence
+# naming it, with the import or without. One inline import anywhere in the section loads each Mac's
+# own file, since Claude Code resolves it beside the CLAUDE.md, so a block need not repeat it; the
+# check asks pl_imports_local of the section for that. An entry line is never a sentence naming it.
 pl_names_local_file() {
+  local line
+  while IFS= read -r line; do
+    case "$line" in
+      '- `'*) continue ;;
+      *[![:space:]]*[[:space:]]"$PL_LOCAL_NAME"*|*[![:space:]]*[[:space:]]"@$PL_LOCAL_NAME"*) return 0 ;;
+    esac
+  done
+  return 1
+}
+
+# stdin: lines. True when one imports the local file inside a sentence, the only form claude-sync
+# lets be missing; a line start import is refused by the sync wherever the file is absent.
+pl_imports_local() {
   local line
   while IFS= read -r line; do
     case "$line" in

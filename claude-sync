@@ -27,6 +27,7 @@
 #   claude-sync check-lessons     # fail if anything would stop the lessons file publishing
 #   claude-sync lesson-faults     # the same faults, lock free and silent when there are none
 #   claude-sync lesson-index-faults # read-only: do the generated index files match LESSONS.md
+#   claude-sync top-files [DIR]   # read-only: the top level files a pull installs from DIR (the payload)
 #   claude-sync lesson-short-forms [FILE] # every short form beside the rule it stands for
 #   claude-sync lesson-checks     # read-only: how many lessons name the check that holds them (#3245)
 #   claude-sync lesson L174       # one lesson in full, with its provenance
@@ -20812,6 +20813,9 @@ case "$cmd" in
   # it used to cost a git repository and a sync cycle, which claude-config#492 is about). Silent and
   # 0 when they agree, because a report printed on every run is one nobody reads (L36).
   lesson-index-faults) verify_lesson_index "$CLAUDE_HOME" ;;
+  # Read only and lock free: the top level files an apply installs, by the sync's own top_files_in,
+  # for a scan that must know what a Mac holds outside the mirrored trees (claude-config#4827).
+  top-files) top_files_in "${2:-$PAYLOAD}" ;;
   # Read only and lock free: the count of lessons naming the check that holds them, saying none can,
   # or carrying neither; with --warnings only what the write time hook says (claude-config#3245).
   lesson-checks) do_lesson_checks "${2:-}" ;;
@@ -20844,5 +20848,5 @@ case "$cmd" in
   help|-h|--help) awk 'NR > 1 { if ($0 ~ /^# *Env overrides/) exit; buf[n++] = $0 }
                         END { while (n > 0 && buf[n-1] == "#") n--; for (i = 0; i < n; i++) print buf[i] }' \
                     "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
-  *) die "unknown command '$cmd' (try: push, pull, sync, watch, hold, release, status, verify, recheck, reap-scratch, leftovers, remove-leftovers, nightly-suite, clean-backups, forget-mac, forget-clone, next-lesson, check-lessons, lesson-faults, lesson-index-faults, lesson-short-forms, lesson-checks, stuck, repo-slug, send-route, cite-scan, cite-pin, cite-check, check-skills, lesson, install-autosync, retire, help)" ;;
+  *) die "unknown command '$cmd' (try: push, pull, sync, watch, hold, release, status, verify, recheck, reap-scratch, leftovers, remove-leftovers, nightly-suite, clean-backups, forget-mac, forget-clone, next-lesson, check-lessons, lesson-faults, lesson-index-faults, top-files, lesson-short-forms, lesson-checks, stuck, repo-slug, send-route, cite-scan, cite-pin, cite-check, check-skills, lesson, install-autosync, retire, help)" ;;
 esac
