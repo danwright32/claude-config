@@ -1,6 +1,6 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './hang-ceiling.ts'
-import { apiMerges, graphqlCall, mutationFields, namesApiMerge, operations } from '../hooks/apimerge.ts'
+import { apiMergeRepos, apiMerges, graphqlCall, mutationFields, namesApiMerge, operations } from '../hooks/apimerge.ts'
 import { ghArgs } from '../hooks/gh.ts'
 import { API_MERGE_FIXTURES } from './api-merge-fixtures.ts'
 
@@ -71,5 +71,31 @@ describe('a merge a gh api call sends', () => {
       'git merge-base main HEAD; bash "$S"',
     ]
     expect(not.filter(namesApiMerge)).toEqual([])
+  })
+  test('a query string or a fragment after a merge address does not end the reading (#4788)', () => {
+    const put = (endpoint: string) => apiMerges({ method: 'PUT', endpoint, fields: [], input: false, query: null })
+    expect(put('repos/o/r/pulls/7/merge?merge_method=squash')).toEqual([{ by: 'rest', pull: '7' }])
+    expect(put('repos/o/r/pulls/7/merge/?merge_method=squash')).toEqual([{ by: 'rest', pull: '7' }])
+    expect(put('repos/o/r/pulls/7/merge#now')).toEqual([{ by: 'rest', pull: '7' }])
+    expect(put('repos/o/r/merges?x=1')).toEqual([{ by: 'rest' }])
+    expect(put('repos/o/r/pulls/7/merged?x=1')).toEqual([])
+    expect(put('repos/o/r/pulls/7?next=/merge')).toEqual([])
+    expect(namesApiMerge("$G api -X PUT 'repos/o/r/pulls/34/merge?merge_method=squash'")).toBe(true)
+    expect(namesApiMerge('$G api -X POST repos/o/r/merges?x=1')).toBe(true)
+    expect(namesApiMerge('$G api repos/o/r/pulls/34?next=/merge')).toBe(false)
+  })
+  test('a GraphQL document the shell fills in whole cannot be read, so it may merge, and one that only names a GraphQL variable is read (#4788)', () => {
+    const sent = (query: string) => apiMerges({ method: 'POST', endpoint: 'graphql', fields: [`query=${query}`], input: false, query })
+    for (const query of ['$Q', '${Q}', ' "$Q"', '$(cat merge.graphql)', '`cat merge.graphql`']) expect([query, sent(query)]).toEqual([query, [{ by: 'graphql', address: 'sure', isRead: false }]])
+    expect(sent('mutation($id: ID!) { addComment(input: {subjectId: $id, body: "hi"}) { clientMutationId } }')).toEqual([])
+    expect(sent('mutation($id: ID!) { mergePullRequest(input: {pullRequestId: $id}) { clientMutationId } }')).toEqual([{ by: 'graphql', address: 'sure', isRead: true }])
+  })
+  test('the repositories the merge addresses among words name are read, each once, and none from a placeholder or a word the shell fills in (#4788)', () => {
+    expect(apiMergeRepos('$G api -X PUT repos/Sam/Billing/pulls/34/merge')).toEqual(['sam/billing'])
+    expect(apiMergeRepos("$G api -X PUT '/repos/sam/billing/pulls/$N/merge?merge_method=squash'; $G api -X POST https://api.github.com/repos/sam/tools/merges -f head=fix; $G api -X PUT repos/sam/billing/pulls/35/merge")).toEqual(['sam/billing', 'sam/tools'])
+    expect(apiMergeRepos('$G api -X PUT repos/{owner}/{repo}/pulls/34/merge')).toEqual([])
+    expect(apiMergeRepos('$G api -X PUT repos/:owner/:repo/pulls/34/merge')).toEqual([])
+    expect(apiMergeRepos('$G api -X PUT repos/$OWNER/billing/pulls/34/merge')).toEqual([])
+    expect(apiMergeRepos('$G api repos/sam/billing/pulls/34')).toEqual([])
   })
 })

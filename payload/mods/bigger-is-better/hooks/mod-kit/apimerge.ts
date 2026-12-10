@@ -127,8 +127,12 @@ export const mutationFields = (doc: string): string[] =>
     .flatMap(o => (o.spreads ? ['...'] : o.fields))
 
 const MERGE_MUTATION = /^(?:mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|mergeBranch)$/
-const PULL_MERGE = /\/pulls\/([^/?#]+)\/merge\/?$/
-const BRANCH_MERGE = /\/merges\/?$/
+// A query string or a fragment after the address is no part of where the call is sent.
+const PULL_MERGE = /^[^?#]*\/pulls\/([^/?#]+)\/merge\/?(?:[?#].*)?$/
+const BRANCH_MERGE = /^[^?#]*\/merges\/?(?:[?#].*)?$/
+// A document that opens with a variable or a substitution is the shell's to fill in whole. One
+// that only holds a $ may be naming a GraphQL variable, so it is read as written.
+const SHELL_FILLED = /^[\s'"]*(?:\$|`)/
 
 /**
  * One merge a `gh api` call sends. By GraphQL: `address` is whether the call is GraphQL for sure or
@@ -147,7 +151,7 @@ export const apiMerges = (api: ApiCall): ApiMerge[] => {
   const out: ApiMerge[] = []
   const graphql = graphqlCall(api)
   if (graphql) {
-    const fields = api.query === null ? null : mutationFields(api.query)
+    const fields = api.query === null || SHELL_FILLED.test(api.query) ? null : mutationFields(api.query)
     if (fields === null) out.push({ by: 'graphql', address: graphql, isRead: false })
     else if (fields.some(f => f === '...' || MERGE_MUTATION.test(f))) out.push({ by: 'graphql', address: graphql, isRead: true })
   }
@@ -160,7 +164,7 @@ export const apiMerges = (api: ApiCall): ApiMerge[] => {
 }
 
 // A repository's merge address, whole, and a merging mutation's name as a word of its own.
-const NAMED_ADDRESS = /(?:^|\/)repos\/[^/]+\/[^/]+\/(?:pulls\/[^/?#]+\/merge|merges)\/?$/
+const NAMED_ADDRESS = /^(?:[^?#]*\/)?repos\/([^/?#]+)\/([^/?#]+)\/(?:pulls\/[^/?#]+\/merge|merges)\/?(?:[?#].*)?$/
 const NAMED_MUTATION = /(?<![A-Za-z0-9_])(?:mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|mergeBranch)(?![A-Za-z0-9_])/
 
 /**
@@ -170,3 +174,18 @@ const NAMED_MUTATION = /(?<![A-Za-z0-9_])(?:mergePullRequest|enablePullRequestAu
  * words could send a merge, never that they do.
  */
 export const namesApiMerge = (text: string): boolean => NAMED_MUTATION.test(text) || text.split(/[\s'"]+/).some(word => NAMED_ADDRESS.test(word))
+
+/**
+ * The repositories the merge addresses among text's words name, each once, as owner/name in lower
+ * case. An address whose owner or name is a placeholder gh fills in from the checkout, or a word
+ * the shell fills in, names none here: the checkout or the shell decides it. For the same caller
+ * as namesApiMerge, to say where the merge its words could send would land.
+ */
+export const apiMergeRepos = (text: string): string[] => [
+  ...new Set(
+    text.split(/[\s'";]+/).flatMap(word => {
+      const [, owner, name] = NAMED_ADDRESS.exec(word) ?? []
+      return owner === undefined || name === undefined || /[$`{}:]/.test(owner + name) ? [] : [`${owner}/${name}`.toLowerCase()]
+    }),
+  ),
+]
