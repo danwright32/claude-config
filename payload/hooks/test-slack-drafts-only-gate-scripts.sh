@@ -1125,14 +1125,20 @@ if [ -n "$MODS_REPO" ] && [ "$MODS_REPO/payload/hooks" -ef "$DIR" ]; then
 else
   sw_from="$(cd "$DIR/.." && pwd)"; sw_pre=""
 fi
-# How much of the gate's budget judging `bash payload/hooks/test-pr-review.sh` takes
-# (claude-config#4328). That judgement runs on the gate's real clock, so a runner's load moves it,
-# and the row above fails once it passes the budget. The gate writes the seconds it spent on the
-# clock its budget is held to, and its processor seconds, to the file SLACK_GATE_TIME_LOG names, and
-# both are printed in a note on every run, so a rise can be followed from CI's logs before it turns
-# a merge red. It fails only where no reading was written: no share of the budget is held here,
-# since the readings on GitHub's runners (#4328) reach close to the budget without any change to
-# the gate. The budget is read from the gate's own source.
+# How much work judging `bash payload/hooks/test-pr-review.sh` takes, and how long. The row below
+# that judges it is decided by the gate's step clock (HOOK_TESTS_RUNNING=1 with
+# SLACK_GATE_TICK_BUDGET), never its real one, because a runner's load moves the real clock and would
+# fail changes that touch nothing the gate reads (#4721). A step is a command judged or a file read,
+# so a walk that grows until a session's judgement nears the gate's seconds still fails here, whatever
+# the load. PR_REVIEW_STEPS leaves room above the walk's step count, which the SUITE-NOTE below prints
+# on every run; a walk that grows past it is made cheaper to judge, or the ceiling is raised from a
+# new reading of that note. A control under a small step budget shows the budget is
+# live for this line. The real seconds a judgement takes still matter to a session, so the wall time
+# of the gate's process and its processor seconds are printed in a note on every run, for the walk
+# over main's runs to follow (tools/gate-cost-rows.py), and nothing here fails on them. The wall time
+# includes the gate's start, which its own clock leaves out, so the share can only read high. The
+# budget is read from the gate's own source.
+PR_REVIEW_STEPS=110000
 budget_s="$(sed -n 's/^BUDGET_SECONDS = \([0-9][0-9]*\)$/\1/p' "$DIR/slack_drafts_only_gate.py")"
 case "$budget_s" in
   [1-9]*) budget_said=ok ;;
@@ -1168,28 +1174,43 @@ for sw_suite in hooks/test-context-size-notice.sh hooks/test-pr-review.sh hooks/
   if [ -f "$sw_from/$sw_pre$sw_suite" ]; then
     rm -f "$T/budget-time.log"
     if [ "$sw_suite" = hooks/test-pr-review.sh ]; then
-      SLACK_GATE_TIME_LOG="$T/budget-time.log" run_bash "cd $sw_from && bash $sw_pre$sw_suite"
+      budget_payload="$(payload Bash "$(bash_input "cd $sw_from && bash $sw_pre$sw_suite")")"
+      budget_began="$(python3 -c 'import time; print(time.time())')"
+      HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET="$PR_REVIEW_STEPS" SLACK_GATE_TIME_LOG="$T/budget-time.log" \
+        run_raw "$budget_payload"
+      budget_ended="$(python3 -c 'import time; print(time.time())')"
     else
       run_bash "cd $sw_from && bash $sw_pre$sw_suite"
     fi
     allowed "a suite of this repository is not refused when a session runs it: bash $sw_pre$sw_suite (claude-config#2668)"
     if [ "$sw_suite" = hooks/test-pr-review.sh ]; then
       budget_line="$(cat "$T/budget-time.log" 2>/dev/null)"
-      budget_secs="$(printf '%s\n' "$budget_line" | sed -n 's/^judged in \([0-9][0-9.]*\) s of the budget clock, \([0-9][0-9.]*\) s of processor time$/\1 \2/p' | tail -1)"
-      if [ -n "$budget_secs" ]; then
-        read -r budget_wall budget_cpu <<< "$budget_secs"
+      budget_steps="$(printf '%s\n' "$budget_line" | sed -n 's/^judged in \([0-9][0-9]*\)\.000 steps of the step clock, \([0-9][0-9.]*\) s of processor time$/\1 \2/p' | tail -1)"
+      if [ -n "$budget_steps" ]; then
+        read -r budget_ticks budget_cpu <<< "$budget_steps"
+        if [ "$budget_ticks" -le "$PR_REVIEW_STEPS" ]; then
+          budget_said=ok
+        else
+          budget_said="it took $budget_ticks steps"
+        fi
+        check "judging bash $sw_pre$sw_suite takes no more than $PR_REVIEW_STEPS of the gate's steps (#4721)" "$budget_said"
+        printf 'SUITE-NOTE drafts gate steps judging bash %s: %s of the %s step ceiling (%s percent) (#4721)\n' \
+          "$sw_pre$sw_suite" "$budget_ticks" "$PR_REVIEW_STEPS" \
+          "$(awk -v s="$budget_ticks" -v b="$PR_REVIEW_STEPS" 'BEGIN { printf "%.0f", 100 * s / b }')"
+        budget_wall="$(awk -v a="$budget_began" -v b="$budget_ended" 'BEGIN { printf "%.3f", b - a }')"
         budget_note="$(printf 'drafts gate budget on %s, judging bash %s: %s s of the %s second budget (%s percent), %s s of processor time (#4328)' \
           "$(uname -s)" "$sw_pre$sw_suite" "$budget_wall" "$budget_s" \
           "$(awk -v s="$budget_wall" -v b="$budget_s" 'BEGIN { printf "%.0f", 100 * s / b }')" "$budget_cpu")"
         printf 'SUITE-NOTE %s\n' "$budget_note"
         budget_said=ok
         # The walk over main's runs reads this note through tools/gate-cost-rows.py (#4370), so the
-        # reader must find its row, held to the budget. Only in a checkout, which has tools/.
+        # reader must find its row, held to the budget. A reading past the budget is a row too, since
+        # the seconds decide nothing here. Only in a checkout, which has tools/.
         if [ -n "$MODS_REPO" ] && [ -f "$MODS_REPO/tools/gate-cost-rows.py" ]; then
           printf '          note: %s\n' "$budget_note" > "$T/budget-note.txt"
           budget_read="$(python3 -B "$MODS_REPO/tools/gate-cost-rows.py" shares "$T/budget-note.txt" 2>&1)"
           case "$budget_read" in
-            "budget-test-pr-review"$'\t'*$'\t'within) budget_read=ok ;;
+            "budget-test-pr-review"$'\t'[0-9]*$'\t'within | "budget-test-pr-review"$'\t'[0-9]*$'\t'past) budget_read=ok ;;
             *) budget_read="the reader gave '${budget_read:0:300}'" ;;
           esac
           check "tools/gate-cost-rows.py reads the budget note as a row held to the budget (#4370)" "$budget_read"
@@ -1197,7 +1218,12 @@ for sw_suite in hooks/test-context-size-notice.sh hooks/test-pr-review.sh hooks/
       else
         budget_said="the gate wrote '${budget_line:0:200}'"
       fi
-      check "judging bash $sw_pre$sw_suite wrote the seconds it used to SLACK_GATE_TIME_LOG (#4328)" "$budget_said"
+      check "judging bash $sw_pre$sw_suite wrote the steps it used to SLACK_GATE_TIME_LOG (#4721)" "$budget_said"
+      # The control: the step budget is live for this line, and a walk that passes it is refused
+      # with the gate's own reason.
+      HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET=2000 run_raw "$budget_payload"
+      refused "judging bash $sw_pre$sw_suite under a step budget its walk passes is refused (#4721)"
+      says "that refusal says the gate ran out of time" "ran out of time"
     fi
   else
     echo "SUITE-PART-UNMEASURED #2668 the gate allows bash $sw_pre$sw_suite: $sw_from/$sw_pre$sw_suite is not there, so that suite was not judged here"
