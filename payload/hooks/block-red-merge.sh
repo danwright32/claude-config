@@ -24,6 +24,10 @@
 # (L85, slate 2026-10-04), and on a free plan GitHub offers neither a
 # required up to date branch nor a merge queue, so this gate is where it is held.
 #
+# And a pull request whose branch is under merge-line/ is never merged (claude-config#4770):
+# those branches hold other pull requests' code combined, for the merge line to test ahead of
+# its turn. That rule has no override of its own.
+#
 # Deliberate overrides, one per rule and all visible in the command, so none can
 # happen by accident or go unnoticed in the transcript: ALLOW_RED_MERGE=1 skips
 # the whole gate, SKIP_MERGE_TOOL=1 skips a repo's own merge script,
@@ -362,9 +366,10 @@ pr_label="$(mt_pr_label "$pr")"
 
 # headRefOid comes from the SAME call as the verdict, deliberately: the commit the merge is
 # pinned to has to be the commit these checks were read for, and a second lookup could answer
-# about a head that had already moved (L70, #345).
+# about a head that had already moved (L70, #345). headRefName is read in it too, for the rule that
+# a branch under merge-line/ is never merged (claude-config#4770), so that rule costs no read.
 read_view(){
-  envelope=$(mt_pr_view "$pr" "number,statusCheckRollup,mergeable,url,headRefOid,baseRefName,mergeStateStatus" "$remote_slug" "$repo_flag")
+  envelope=$(mt_pr_view "$pr" "number,statusCheckRollup,mergeable,url,headRefOid,headRefName,baseRefName,mergeStateStatus" "$remote_slug" "$repo_flag")
   mt_view_class "$envelope"
 }
 read_again read_view; view_rc=$?
@@ -424,6 +429,15 @@ if [ -n "$foreign" ]; then
 fi
 
 number=$(printf '%s' "$rollup" | jq -r '.number // "?"')
+
+# A BRANCH UNDER merge-line/ IS NEVER MERGED (claude-config#4770). The merge line keeps the code it
+# tests ahead of its turn on branches of that name, each holding other pull requests' code combined,
+# so a pull request from one would land code no review or check judged as one change. It has no
+# override of its own. merge-when-ready.sh refuses the same at its first look.
+head_ref=$(printf '%s' "$rollup" | jq -r '.headRefName // ""' 2>/dev/null)
+case "$head_ref" in
+  merge-line/*) deny "Refusing to merge PR #$number: its branch $head_ref is under merge-line/, where the merge line keeps the code it tests ahead of its turn, and a branch there is never merged. Merge the pull requests it was built from instead." ;;
+esac
 
 # CheckRun entries report .conclusion; older StatusContext entries report .state.
 #

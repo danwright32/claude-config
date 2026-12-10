@@ -257,7 +257,34 @@
 # MWR_CHANGELOG_GATE, MWR_DESIGN_GATE, MWR_VERIFY_GATE, MWR_CLOSING_GATE, MWR_WORK_NAMES_GATE,
 # MWR_LESSONS_GATE, MWR_REVIEW_LIB, MWR_WORKTREE_CHECK (the check that judges the merged branch's agent worktree),
 # MWR_UNTESTED_RUNNER (the runner the untested suites are run by, the head's own run-all-tests.sh),
+# MWR_LINE_SCRIPT (the merge line's script, lib/merge-ahead.sh),
 # MWR_TIMINGS_DIR (~/.claude/state/merge-timings: where the timing record of each run is appended).
+# For the merge line, honoured always: MWR_LINE_DIR (~/.claude/state/merge-line: its state on this
+# Mac) and MWR_LINE_TIMEOUT_SECONDS (60: how long one run of its script may take before it is stopped
+# and counted as a fault; a setting, not a measurement).
+#
+# THE MERGE LINE, SWITCHED ON PER REPOSITORY (claude-config#4770). The line will test a pull request
+# ahead of its turn; this is its switch and nothing that changes a merge yet. Once a run, at the
+# first look that finds the pull request open on the default branch, it runs lib/merge-ahead.sh
+# enabled as a child process under a bound, which reads .claude/merge-ahead.json on the repository's
+# default branch in one call. Only a switch read as on turns the line on for that run: no file, a
+# file that says off and a file or a read that cannot be made out are all off, and none of them is a
+# fault. The file OFF in MWR_LINE_DIR turns it off on this Mac for every repository, with no call,
+# and every run it turns off says where that file is.
+# With the line on, the run says so, lists the branches under merge-line/ once (sweep, which deletes
+# nothing) and records its own merge in this Mac's merged ledger (record-merge, from the merge commit
+# the read back after the merge already names). With the line off, GitHub is asked exactly what it
+# was asked before the line existed, apart from that one read of the switch, which
+# test-merge-when-ready-line.sh holds against a recorded call log (section 34).
+#   A FAULT of the script (the file missing, a non zero exit, no answer inside its bound, or anything
+# but its one answer line) never changes what merges: it is said, counted, and the run goes on as it
+# would without the line. Three faults running in one repository write a breaker there
+# (lib/merge-ahead-call.sh), good for 24 hours, said at the start of every run in that repository
+# and noted once in the issue spool; while it stands the script is not run there at all. Each read
+# of the switch is recorded too, and three failed reads running (neither a clean answer nor a 404)
+# of a switch that was on when last read cleanly are noted in the issue spool, once.
+#   A pull request whose branch is under merge-line/ is refused at the first look, in every
+# repository, and block-red-merge.sh refuses the same.
 #
 # A TIMING RECORD OF EVERY RUN (claude-config#4769). At its end, however it ends, it appends one JSON
 # line to $MWR_TIMINGS_DIR/<owner>/<repo>.jsonl (by default ~/.claude/state/merge-timings, never
@@ -463,6 +490,10 @@ fi
 if ! . "$MWR_LIB/merge-phase.sh" 2>/dev/null; then
   mp_set(){ return 1; }; mp_clear(){ return 0; }; mp_suites_clear(){ return 0; }
 fi
+# How the merge line's script is run, its faults counted and its breaker kept (claude-config#4770,
+# see ahead_switch). Missing, the line is off and the run says so: it merges as it would without it.
+# shellcheck source=merge-ahead-call.sh
+. "$MWR_LIB/merge-ahead-call.sh" 2>/dev/null || true
 # A place in the line is given up however this run ends: a stop, a signal, or the end of the
 # script. Only a kill that cannot be caught leaves it, and the next run passes it over (see
 # merge-turn.sh). The signals exit, so the EXIT trap runs for them too. The phase record goes the
@@ -636,6 +667,109 @@ gh_as(){
     [ -n "$tok" ] && { GH_TOKEN="$tok" gh "$@"; return; }
   fi
   gh "$@"
+}
+
+# THE MERGE LINE'S SWITCH (claude-config#4770, see the header). ahead_on is set only by a switch read
+# cleanly as on, in this run, with no breaker standing, and every fault clears it, so each use of the
+# line below is one test of it and a run with it empty asks GitHub what it always asked. The script
+# and its bound are named from the environment only under the test marker (see mwr_script).
+AHEAD_SCRIPT="$(mwr_script "${MWR_LINE_SCRIPT:-}" "$MWR_LIB/merge-ahead.sh")"
+AHEAD_BOUND="$(num_or "${MWR_LINE_TIMEOUT_SECONDS:-}" 60)"; [ "$AHEAD_BOUND" -ge 1 ] || AHEAD_BOUND=1
+ahead_on=""; ahead_asked=""; ahead_breaker=""
+ahead_et(){ TZ=America/New_York date -r "$1" '+%Y-%m-%d %-I:%M %p ET' 2>/dev/null || TZ=America/New_York date -d "@$1" '+%Y-%m-%d %-I:%M %p ET' 2>/dev/null || printf 'epoch second %s' "$1"; }
+ahead_spool(){
+  bash "$MWR_LIB/issue-spool.sh" note "$top" "$1" "merge-when-ready.sh" >/dev/null 2>&1 \
+    || say "That could not be noted in the issue spool (lib/issue-spool.sh), so it is said only here."
+}
+ahead_off_until(){ printf 'Until then every run here merges as it would without the line. To end that sooner, remove %s.' "$MAH_DIR/breaker"; }
+ahead_breaker_said(){ say "The merge line (lib/merge-ahead.sh) is off for $slug on this Mac until $(ahead_et "$MAH_UNTIL"): its script faulted $MAH_FAULTS times running, the last time because ${MAH_WHY:-no reason was recorded}. $(ahead_off_until)"; }
+# Before the first look: a breaker standing in this repository is said at the start of every run.
+ahead_start(){
+  if ! declare -F mah_run >/dev/null; then
+    ahead_breaker=1
+    say "$MWR_LIB/merge-ahead-call.sh is missing, so the merge line (lib/merge-ahead.sh) cannot be run and this run merges as it would without it. Reinstall the hooks with claude-sync pull."
+    return 0
+  fi
+  if ! mah_init "$slug" "$AHEAD_SCRIPT" "$AHEAD_BOUND"; then
+    ahead_breaker=1
+    say "The merge line (lib/merge-ahead.sh) keeps what it knows by owner and name, and $slug is not one, so this run merges as it would without the line."
+    return 0
+  fi
+  if mah_breaker "$(now)"; then ahead_breaker=1; fi
+  case "$MAH_BREAKER" in
+    standing) ahead_breaker_said ;;
+    rewritten) say "The merge line's breaker for $slug ($MAH_DIR/breaker) could not be read as a breaker ending within $(( MAH_BREAKER_SECONDS / 3600 )) hours, so it was written again and ends at $(ahead_et "$MAH_UNTIL"). $(ahead_off_until)" ;;
+    ended) say "The merge line's breaker for $slug ended at $(ahead_et "$MAH_UNTIL"), so its switch is asked again." ;;
+  esac
+}
+# After a fault, which mah_run or mah_fault has counted: said, and the line is off for this run.
+ahead_faulted(){
+  ahead_on=""
+  say "The merge line's script faulted ($MAH_FAULT), so this run merges as it would without the line ($(if [ -n "$MAH_COUNT" ]; then printf 'fault %s of %s running in %s' "$MAH_COUNT" "$MAH_FAULTS" "$slug"; else printf 'the fault could not be counted in %s' "$MAH_DIR"; fi))."
+  [ -n "$MAH_TRIPPED" ] || return 0
+  ahead_breaker=1
+  ahead_breaker_said
+  ahead_spool "merge-when-ready.sh turned the merge line off for $slug on this Mac until $(ahead_et "$MAH_UNTIL"): lib/merge-ahead.sh faulted $MAH_FAULTS times running, the last time because ${MAH_WHY:0:160}. Merges there go on as they did without the line. Once the cause is fixed, remove $MAH_DIR/breaker to end it sooner."
+}
+ahead_call(){   # ahead_call <subcommand> [arguments]: 0 with its answer in MAH_ANS; 1 on a fault, said
+  local tok=""
+  [ -z "$account" ] || tok="$(gh auth token -u "$account" 2>/dev/null)" || tok=""
+  mah_run "$(now)" "$tok" "$@" && return 0
+  ahead_faulted
+  return 1
+}
+ahead_unread(){ mah_fault "$(now)" "$1 answered '${MAH_ANS:0:120}', which is not an answer it gives"; ahead_faulted; }
+# Once a run, at the first look that finds the pull request open on the default branch.
+ahead_switch(){
+  local verdict reason how n names
+  ahead_on=""
+  [ -z "$ahead_breaker" ] || return 0
+  ahead_call enabled --repo "$slug" || return 0
+  read -r verdict reason how _ <<<"$MAH_ANS"
+  case "$verdict $how" in
+    "on read=clean"|"off read=clean"|"off read=absent"|"off read=failed"|"off read=none") ;;
+    *) ahead_unread enabled; return 0 ;;
+  esac
+  mah_ok
+  mah_switch_read "$(now)" "$verdict" "${how#read=}"
+  [ -z "$MAH_SWITCH_UNKEPT" ] || say "The read of the merge line's switch in $slug could not be recorded in $MAH_DIR/switch, so a switch that stops being readable there will not be noticed."
+  if [ "$how" = "read=failed" ] && [ "$MAH_LAST_CLEAN" = on ]; then
+    say "The merge line's switch in $slug (.claude/merge-ahead.json) could not be read ($reason), and it was on when last read, so the line is off for this run."
+  fi
+  # A switch-off made by hand has no end of its own, so every run it turns off says where it is.
+  [ "$reason" != off-file ] || say "The merge line (lib/merge-ahead.sh) is off on this Mac for every repository, because the file $MAH_ROOT/OFF is there. Remove that file to have each repository's own switch asked again."
+  [ -z "$MAH_SWITCH_LOST" ] || ahead_spool "merge-when-ready.sh could not read the merge line's switch (.claude/merge-ahead.json) in $slug $MAH_SWITCH_LOST times running ($reason), and it was on when last read cleanly, so pull requests there are merging without the line."
+  [ "$verdict" = on ] || return 0
+  ahead_on=1
+  say "The merge line (lib/merge-ahead.sh) is switched on for $slug."
+  ahead_call sweep --repo "$slug" || return 0
+  case "$MAH_ANS" in
+    "clean calls="*) mah_ok ;;
+    "leftover "*)
+      mah_ok
+      read -r _ n names _ <<<"$MAH_ANS"
+      say "$slug holds $n branch(es) under merge-line/ ($names). The merge line makes none yet, so none is its own and nothing was deleted." ;;
+    "unreadable "*)
+      mah_ok
+      say "The merge line could not list the branches under merge-line/ in $slug, so whether one was left behind is not known." ;;
+    *) ahead_unread sweep ;;
+  esac
+}
+# A merge this run made, recorded in this Mac's merged ledger. $1 is the view it was read back in,
+# whose merge commit is absent when the merge was found by a later look.
+ahead_record_merge(){
+  local sha at
+  [ -n "$ahead_on" ] || return 0
+  sha="$(printf '%s' "$1" | jq -r '.mergeCommit.oid // ""' 2>/dev/null)" || sha=""
+  at="$(printf '%s' "$1" | jq -r '.mergedAt // ""' 2>/dev/null)" || at=""
+  # Each is passed as one word or not at all: anything but a commit or a time is left out.
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || sha=""
+  [[ "$at" =~ ^[0-9TZ:-]+$ ]] || at=""
+  ahead_call record-merge --repo "$slug" --pr "$pr" --head "$head" --now "$(now)" ${sha:+--sha "$sha"} ${at:+--merged-at "$at"} || return 0
+  case "$MAH_ANS" in
+    "recorded sha="*|"already sha="*) mah_ok ;;
+    *) ahead_unread record-merge ;;
+  esac
 }
 
 # The exact command the gates judge and gh runs, as one line of text and as an argument list.
@@ -1838,8 +1972,10 @@ read_back(){   # sets after
   local env
   # reviewDecision is read for bypass_judge (claude-config#3534), and author for bypass_author
   # (claude-config#3571), in the one read that already says whether the merge landed and whether
-  # the head moved, so neither reading is older than those.
-  env="$(mt_pr_view "$pr" "state,headRefOid,reviewDecision,author" "$slug" "$slug")"
+  # the head moved, so neither reading is older than those. mergeCommit and mergedAt are read for the
+  # merge line's ledger (claude-config#4770, see ahead_record_merge) in that same read, so the ledger
+  # costs no call of its own.
+  env="$(mt_pr_view "$pr" "state,headRefOid,reviewDecision,author,mergeCommit,mergedAt" "$slug" "$slug")"
   after="$(printf '%s' "$env" | jq -c '.view // {}' 2>/dev/null)"
   [ "$(printf '%s' "$env" | jq -r '.found // false' 2>/dev/null)" = "true" ] && return 0
   read_err="$(printf '%s' "$env" | jq -r '.error // ""' 2>/dev/null)"
@@ -2133,6 +2269,7 @@ merge_settle(){
   fi
   if [ "$(printf '%s' "$after" | jq -r '.state // ""')" = "MERGED" ]; then
     tm_merged=1
+    ahead_record_merge "$after"
     note=""; [ "$merge_rc" -ne 0 ] && note=" (gh exited $merge_rc after merging: ${merge_out:0:200})"
     finish_branch "Merged #$pr in $slug at ${head:0:7}${by_as:+ $by_as}$note"
   fi
@@ -3021,6 +3158,7 @@ readme_rows_merge(){
   return 0
 }
 
+ahead_start
 while :; do
   polls=$((polls + 1))
   [ "$(polls_counted)" -le "$MAX_POLLS" ] || stop 3 "Out of time: $((polls - 1)) look(s) at #$pr without reaching a merge (MWR_MAX_POLLS). Nothing was merged; run the same command again to resume."
@@ -3047,7 +3185,7 @@ EOF_VIEW
     # Deleting the branch is a write, so it is made as an account that can merge (claude-config#2629);
     # a fork's branch is never deleted here (finish_branch), so it needs no such account.
     # A merge this run sent and could not read back is found here, so it is this run's merge.
-    MERGED) [ -z "$tm_sent" ] || tm_merged=1
+    MERGED) [ -z "$tm_sent" ] || { tm_merged=1; ahead_record_merge "$view"; }
             if [ -n "$want_delete" ]; then
               if [ "$(printf '%s' "$view" | jq -r '.isCrossRepository // false')" != "true" ]; then
                 resolve_merger 4 "Pull request #$pr in $slug is already merged (head ${head:0:7}), and its branch was left in place." || continue
@@ -3060,6 +3198,12 @@ EOF_VIEW
     *) stop 1 "Stopped: pull request #$pr in $slug is ${state:-in an unknown state}, not open. Nothing was merged." ;;
   esac
   [ -n "$head" ] && [ -n "$base" ] || stop 1 "Stopped: GitHub did not report the head commit or base branch of #$pr. Nothing was merged."
+  # A branch under merge-line/ holds other pull requests' code combined, to be tested ahead of its
+  # turn, so a pull request from one is refused here, before any gate, update or wait, in every
+  # repository (claude-config#4770). block-red-merge.sh refuses the same for a merge made any other way.
+  case "$branch" in
+    merge-line/*) stop 1 "Stopped: #$pr's branch $branch is under merge-line/, where the merge line keeps the code it tests ahead of its turn, and a branch there is never merged. Nothing was merged." ;;
+  esac
   if [ "$head" != "$head_seen" ]; then head_seen="$head"; head_since="$(now)"; fi
 
   # Which account merges, decided at the first look that finds it open, before any update or wait,
@@ -3108,6 +3252,10 @@ EOF_VIEW
     say "#$pr is now based on $repo_default, after waiting $(dur $(( $(now) - stacked_since ))) for $stacked_on, so it goes on as any run does."
     stacked_since=""; stacked_merged_at=""; line_from="$(now)"; line_spare
   fi
+
+  # Whether the merge line is switched on for this repository, asked once, as the account that
+  # merges (claude-config#4770, see ahead_switch).
+  [ -n "$ahead_asked" ] || { ahead_asked=1; ahead_switch; }
 
   # The repository's turn, before any update, wait or lessons review is spent on a head another
   # helper's merge would put behind (claude-config#1515). Each look while waiting still reads the

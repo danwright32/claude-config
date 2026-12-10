@@ -598,5 +598,275 @@ sim_case "holder woken first" 7 $LINE_PRS
 # shellcheck disable=SC2086
 sim_case "holder woken last" $LINE_PRS 7
 
+# =================================================================================================
+# 34. A repository the merge line is not switched on for merges exactly as it did (claude-config#4770,
+#     the plan's rule R8). The line (testing a pull request ahead of its turn, lib/merge-ahead.sh) is
+#     switched on per repository by a file on its default branch, and this is the recorded calls test
+#     for every repository that has none: one whole merge (behind, updated, its checks and review
+#     waited for, merged, its branch deleted) must ask GitHub exactly what it asked before the line
+#     existed, apart from the one read of the switch.
+#
+#     merge-when-ready-fixtures/line-off-gh-calls.txt is that merge's gh call log, recorded from the
+#     helper as it was on main at 9b51eb616 on 2026-12-09, run in this same world, with one line
+#     changed by hand: the read back after the merge names mergeCommit and mergedAt too, which this
+#     change makes for every repository. When a later change means to alter what a merge asks
+#     GitHub, the failure below prints the difference, and the fixture is edited to match it.
+# =================================================================================================
+R8_TODAY="$DIR/merge-when-ready-fixtures/line-off-gh-calls.txt"
+SWITCH_READ='api repos/acme/widget/contents/.claude/merge-ahead.json -H Accept: application/vnd.github.raw'
+SWEEP_READ='api repos/acme/widget/git/matching-refs/heads/merge-line/?per_page=100'
+LINE_ON_SAID='The merge line (lib/merge-ahead.sh) is switched on for acme/widget.'
+# The fixture is a whole merge, never an error state or an empty file kept as the baseline.
+check_eq "#4770 R8 control: the recorded log is one whole merge, 21 calls" "21" "$(grep -c . "$R8_TODAY" 2>/dev/null)"
+check_eq "#4770 R8 control: it holds the update, the merge and the branch's deletion" "1 1 1" "$(grep -c '^pr update-branch 7' "$R8_TODAY") $(grep -c '^pr merge 7 .* --match-head-commit' "$R8_TODAY") $(grep -c '^api -X DELETE repos/acme/widget/git/refs/heads/feat/x$' "$R8_TODAY")"
+check_eq "#4770 R8 control: and no read of the switch or of the line's branches" "0" "$(grep -c -e 'merge-ahead.json' -e 'merge-line/' "$R8_TODAY")"
+r8_world(){
+  fresh "$OLD" 4 "$GREEN"
+  printf '%s\n' "$NEW" > "$ST/next-heads"
+  printf '%s\n%s\n' ":" "printf '%s' '$GREEN' > \"\$ST/rollup\"" > "$ST/on-sleep"
+  printf '3\n0\n' > "$ST/review-answers"
+}
+r8_run(){ out="$(run 7 --squash --delete-branch)"; rc=$?; }
+# The difference between the recorded log and this run's, with every read of the switch taken out.
+r8_diff(){ grep -v -x -F -- "$SWITCH_READ" "$ST/gh-calls" | diff "$R8_TODAY" - 2>&1; }
+r8_reads(){ grep -c -x -F -- "$SWITCH_READ" "$ST/gh-calls"; }
+r8_same(){   # r8_same <the case> <the reads of the switch it makes>
+  check_eq "#4770 R8 $1: the merge lands and its branch is deleted" "0" "$rc"
+  check "#4770 R8 $1: merged at the updated head" "Merged #7 in acme/widget at ${NEW:0:7}. Deleted its branch feat/x." "$out"
+  check_eq "#4770 R8 $1: GitHub is asked exactly what the recorded merge asked" "" "$(r8_diff)"
+  check_eq "#4770 R8 $1: with $2 read(s) of the switch" "$2" "$(r8_reads)"
+  check_not "#4770 R8 $1: the line is never said to be on" "$LINE_ON_SAID" "$out"
+  check_eq "#4770 R8 $1: nothing is written to the merged ledger" "no" "$([ -e "$MWR_LINE_DIR/acme/widget/merged.jsonl" ] && echo yes || echo no)"
+}
+# Stand ins for the line's script, each logging the subcommand it was run for.
+LS="$WORKDIR/line-scripts"; mkdir -p "$LS"
+ls_make(){ printf '#!/usr/bin/env bash\nprintf "%%s\\n" "${1:-}" >> "$ST/line-script-runs"\n%s\n' "$2" > "$LS/$1.sh"; }
+ls_make crash 'echo "boom: a simulated crash" >&2; exit 7'
+ls_make garbage 'echo hello'
+ls_make two-lines 'echo "enabled: on switched-on read=clean calls=1"; echo "enabled: on switched-on read=clean calls=1"'
+ls_make odd-verdict 'echo "enabled: perhaps later read=clean calls=1"'
+# Never answers: it reads a pipe nothing writes to, until the helper's bound stops it.
+ls_make hang 'mkfifo "$ST/never-written" && read -r _ < "$ST/never-written"'
+ls_make answers-then-crashes "bash '$DIR/lib/merge-ahead.sh' \"\$@\"; exit 9"
+ls_make sweep-crashes "[ \"\$1\" = sweep ] && exit 3; exec bash '$DIR/lib/merge-ahead.sh' \"\$@\""
+ls_make record-crashes "[ \"\$1\" = record-merge ] && exit 3; exec bash '$DIR/lib/merge-ahead.sh' \"\$@\""
+ls_runs(){ grep -c . "$ST/line-script-runs" 2>/dev/null || true; }
+switch_on(){ printf '{"enabled": true}\n' > "$ST/switch"; }
+
+# No switch file, as in every repository today: GitHub answers 404.
+r8_world; r8_run
+r8_same "no switch" 1
+check_not "#4770 R8 no switch: the run says nothing of the line" "merge line" "$out"
+# The switch says off.
+r8_world; printf '{"enabled": false}\n' > "$ST/switch"; r8_run
+r8_same "a switch that says off" 1
+# The switch cannot be read, which is off and not a fault.
+r8_world; printf 'gh: Server Error (HTTP 502)' > "$ST/switch-down"; r8_run
+r8_same "a switch GitHub will not give" 1
+check_not "#4770 R8 a switch GitHub will not give: that is not a fault of the script" "faulted" "$out"
+# A file that is not a switch.
+r8_world; printf 'enabled: yes\n' > "$ST/switch"; r8_run
+r8_same "a file that is not a switch" 1
+# Each case below is in a repository whose switch says on, so only the thing named turns it off.
+r8_world; switch_on; mkdir -p "$MWR_LINE_DIR"; : > "$MWR_LINE_DIR/OFF"; r8_run
+r8_same "the OFF file on this Mac" 0
+check "#4770 R8 the OFF file on this Mac: every run it turns off says where the file is and how to end it" "The merge line (lib/merge-ahead.sh) is off on this Mac for every repository, because the file $MWR_LINE_DIR/OFF is there. Remove that file to have each repository's own switch asked again." "$out"
+r8_world; switch_on; mkdir -p "$MWR_LINE_DIR/acme/widget"; printf 'until %s\nsince 999000\nwhy enabled exited 7\n' "$(( 1000000 + 3600 ))" > "$MWR_LINE_DIR/acme/widget/breaker"; r8_run
+r8_same "the breaker" 0
+check "#4770 R8 the breaker: said at the start of the run, with when it ends in Eastern time and why" "The merge line (lib/merge-ahead.sh) is off for acme/widget on this Mac until 1970-01-12 9:46 AM ET: its script faulted 3 times running, the last time because enabled exited 7." "$out"
+check_eq "#4770 R8 the breaker: said before anything else the run says" "1" "$(printf '%s\n' "$out" | grep -n 'is off for acme/widget on this Mac until' | cut -d: -f1)"
+r8_world; switch_on; out="$(MWR_LINE_SCRIPT="$WORKDIR/no-such-script.sh" run 7 --squash --delete-branch)"; rc=$?
+r8_same "the line's script missing" 0
+check "#4770 R8 the line's script missing: said as a fault" "The merge line's script faulted ($WORKDIR/no-such-script.sh is missing), so this run merges as it would without the line (fault 1 of 3 running in acme/widget)." "$out"
+r8_world; switch_on; out="$(MWR_LINE_SCRIPT="$LS/crash.sh" run 7 --squash --delete-branch)"; rc=$?
+r8_same "the line's script crashing" 0
+check "#4770 R8 the line's script crashing: said with its exit and what it printed for a person" "The merge line's script faulted (enabled exited 7: boom: a simulated crash)" "$out"
+check_eq "#4770 R8 the line's script crashing: it is not run again in that run" "1" "$(ls_runs)"
+r8_world; switch_on; out="$(MWR_LINE_SCRIPT="$LS/answers-then-crashes.sh" run 7 --squash --delete-branch)"; rc=$?
+r8_same "the line's script crashing after it read the switch" 1
+for bad_script in garbage two-lines odd-verdict; do
+  r8_world; switch_on; out="$(MWR_LINE_SCRIPT="$LS/$bad_script.sh" run 7 --squash --delete-branch)"; rc=$?
+  r8_same "an answer that cannot be read ($bad_script)" 0
+  check "#4770 R8 an answer that cannot be read ($bad_script): said as a fault" "The merge line's script faulted (enabled " "$out"
+done
+# A script that never answers is stopped at its bound, a second here, and the run goes on.
+r8_world; switch_on; out="$(MWR_LINE_SCRIPT="$LS/hang.sh" MWR_LINE_TIMEOUT_SECONDS=1 run 7 --squash --delete-branch)"; rc=$?
+r8_same "the line's script never answering" 0
+check "#4770 R8 the line's script never answering: said as a fault, with the bound" "The merge line's script faulted (enabled did not answer within 1s and was stopped)" "$out"
+# THE CONTROL: with the switch on, the same comparison fails, on the one read the line then makes.
+r8_world; switch_on; r8_run
+check_eq "#4770 R8 control: with the switch on the merge still lands" "0" "$rc"
+check "#4770 R8 control: with the switch on the run says so" "$LINE_ON_SAID" "$out"
+check_eq "#4770 R8 control: with the switch on the comparison fails, on the read of the line's branches and nothing else" "> $SWEEP_READ" "$(r8_diff | grep '^[<>]')"
+check_eq "#4770 R8 control: one read of the switch" "1" "$(r8_reads)"
+
+# =================================================================================================
+# 35. The switch on, the breaker and what is recorded (claude-config#4770). With the switch on the
+#     run says so, lists the branches under merge-line/ once and records its merge in this Mac's
+#     ledger. A fault of the line's script (a non zero exit, no answer inside its bound, or a line
+#     that is not its answer) never changes what merges: the run goes on as it would without the
+#     line. Three faults running in one repository write a breaker that keeps the script from being
+#     run there for 24 hours, said at the start of every run and noted in the issue spool once.
+# =================================================================================================
+LEDGER="$MWR_LINE_DIR/acme/widget/merged.jsonl"
+BREAKER="$MWR_LINE_DIR/acme/widget/breaker"
+spool(){ cat "$CLAUDE_ISSUE_SPOOL_DIR"/*.jsonl 2>/dev/null; }
+# A fresh pull request in the same repository on this Mac: GitHub's state and the clock start again,
+# and the line's state and the spool are kept, as they are between two runs.
+again(){
+  local keep="$WORKDIR/keep"
+  rm -rf "$keep"; mkdir -p "$keep"
+  [ ! -d "$MWR_LINE_DIR" ] || mv "$MWR_LINE_DIR" "$keep/line"
+  [ ! -d "$CLAUDE_ISSUE_SPOOL_DIR" ] || mv "$CLAUDE_ISSUE_SPOOL_DIR" "$keep/spool"
+  fresh "$OLD" 0 "$GREEN"
+  [ ! -d "$keep/line" ] || mv "$keep/line" "$MWR_LINE_DIR"
+  [ ! -d "$keep/spool" ] || mv "$keep/spool" "$CLAUDE_ISSUE_SPOOL_DIR"
+}
+# On: said, swept, and the merge recorded with the commit GitHub gave in the read back.
+fresh "$OLD" 0 "$GREEN"; switch_on
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4770 with the switch on the merge lands" "0" "$rc"
+check "#4770 with the switch on the run says so" "$LINE_ON_SAID" "$out"
+check_eq "#4770 the merge is recorded in this Mac's ledger with its merge commit, from the read back" \
+  "{\"v\":1,\"repo\":\"acme/widget\",\"pr\":7,\"head\":\"$OLD\",\"sha\":\"4444444444444444444444444444444444444444\",\"merged_at\":\"2026-12-09T03:15:20Z\",\"recorded\":$(cat "$ST/clock")}" "$(cat "$LEDGER" 2>/dev/null)"
+check_eq "#4770 the ledger costs no read of its own: one read back after the merge" "1" "$(count gh-calls '^pr view 7 --repo acme/widget --json state,headRefOid')"
+check_eq "#4770 the branches under merge-line/ are listed once" "1" "$(grep -c -x -F -- "$SWEEP_READ" "$ST/gh-calls")"
+check_not "#4770 a clean sweep says nothing" "under merge-line/" "$out"
+check_eq "#4770 nothing is noted in the issue spool by a run with no fault" "" "$(spool)"
+# A merge commit GitHub had not given yet is recorded as none.
+fresh "$OLD" 0 "$GREEN"; switch_on; printf none > "$ST/merge-commit"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4770 a merge whose commit GitHub did not give is recorded without one" "0|null" "$rc|$(jq -r '.sha | tojson' "$LEDGER" 2>/dev/null)"
+# Branches left under merge-line/ are said, and none is deleted.
+fresh "$OLD" 0 "$GREEN"; switch_on; printf '[{"ref":"refs/heads/merge-line/9-on-8"}]' > "$ST/line-refs"
+out="$(run 7 --squash)"; rc=$?
+check "#4770 a branch left under merge-line/ is said, by name" "acme/widget holds 1 branch(es) under merge-line/ (merge-line/9-on-8). The merge line makes none yet, so none is its own and nothing was deleted." "$out"
+check_eq "#4770 and nothing is deleted" "0|0" "$rc|$(count gh-calls '-X DELETE')"
+fresh "$OLD" 0 "$GREEN"; switch_on; printf 'gh: Server Error (HTTP 502)' > "$ST/line-refs-down"
+out="$(run 7 --squash)"; rc=$?
+check "#4770 a list of those branches GitHub will not give is said as not known, never as none" "The merge line could not list the branches under merge-line/ in acme/widget, so whether one was left behind is not known." "$out"
+check_eq "#4770 and is no fault: the merge is still recorded" "0|1" "$rc|$(grep -c . "$LEDGER" 2>/dev/null)"
+# The switch is read as the account the run merges as.
+fresh "$OLD" 0 "$GREEN"; switch_on; printf 'reader\nwriter\n' > "$ST/accounts"; printf READ > "$ST/perm-reader"
+out="$(run 7 --repo acme/widget --squash)"; rc=$?
+check_eq "#4770 the switch is read as the account that merges" "0|writer" "$rc|$(cat "$ST/switch-asked" 2>/dev/null)"
+# A fault after the switch read on turns the line off for the rest of the run.
+fresh "$OLD" 0 "$GREEN"; switch_on
+out="$(MWR_LINE_SCRIPT="$LS/sweep-crashes.sh" run 7 --squash)"; rc=$?
+check "#4770 a fault in the sweep is said" "The merge line's script faulted (sweep exited 3)" "$out"
+check_eq "#4770 and the run merges without the line: nothing recorded, the script not run again" "0|no|2" "$rc|$([ -e "$LEDGER" ] && echo yes || echo no)|$(ls_runs)"
+fresh "$OLD" 0 "$GREEN"; switch_on
+out="$(MWR_LINE_SCRIPT="$LS/record-crashes.sh" run 7 --squash)"; rc=$?
+check "#4770 a fault recording the merge is said" "The merge line's script faulted (record-merge exited 3)" "$out"
+check "#4770 and the merge it could not record still landed, with exit 0" "Merged #7 in acme/widget at ${OLD:0:7}|0" "$(printf '%s\n' "$out" | grep -o 'Merged #7 in acme/widget at [0-9a-f]*')|$rc"
+
+# Three faults running write the breaker.
+fresh "$OLD" 0 "$GREEN"; switch_on
+out="$(MWR_LINE_SCRIPT="$LS/crash.sh" run 7 --squash)"
+check "#4770 the first fault is counted" "(fault 1 of 3 running in acme/widget)" "$out"
+again; switch_on
+out="$(MWR_LINE_SCRIPT="$LS/crash.sh" run 7 --squash)"
+check "#4770 the second fault is counted" "(fault 2 of 3 running in acme/widget)" "$out"
+check_eq "#4770 two faults write no breaker" "no" "$([ -e "$BREAKER" ] && echo yes || echo no)"
+again; switch_on
+out="$(MWR_LINE_SCRIPT="$LS/crash.sh" run 7 --squash)"; rc=$?
+BREAKER_SAID="The merge line (lib/merge-ahead.sh) is off for acme/widget on this Mac until 1970-01-13 8:46 AM ET: its script faulted 3 times running, the last time because enabled exited 7: boom: a simulated crash."
+check "#4770 the third fault running writes the breaker and says so" "$BREAKER_SAID" "$out"
+check_eq "#4770 the breaker ends 24 hours after the third fault" "until $(( 1000000 + 86400 ))" "$(grep '^until ' "$BREAKER" 2>/dev/null)"
+check_eq "#4770 the run that wrote it still merged" "0" "$rc"
+check "#4770 the breaker is noted in the issue spool" "turned the merge line off for acme/widget on this Mac until 1970-01-13 8:46 AM ET" "$(spool)"
+check_eq "#4770 once" "1" "$(spool | grep -c 'turned the merge line off')"
+# Every run in that repository says the breaker at its start, and the script is not run.
+again; switch_on
+out="$(MWR_LINE_SCRIPT="$LS/crash.sh" run 7 --squash)"; rc=$?
+check "#4770 a run under the breaker says it" "$BREAKER_SAID" "$out"
+check_eq "#4770 a run under the breaker never runs the line's script, and merges" "0||0" "$rc|$(ls_runs)|$(grep -c -x -F -- "$SWITCH_READ" "$ST/gh-calls")"
+check_eq "#4770 and notes nothing more in the issue spool" "1" "$(spool | grep -c 'turned the merge line off')"
+# Once its 24 hours are over the breaker is removed and the switch is asked again.
+again; switch_on; printf '%s' "$(( 1000000 + 86400 ))" > "$ST/clock"
+out="$(run 7 --squash)"; rc=$?
+check "#4770 a breaker past its end is said as ended" "The merge line's breaker for acme/widget ended at 1970-01-13 8:46 AM ET, so its switch is asked again." "$out"
+check "#4770 and the line is on again" "$LINE_ON_SAID" "$out"
+check_eq "#4770 and the breaker is gone" "0|no" "$rc|$([ -e "$BREAKER" ] && echo yes || echo no)"
+# A second before its end it still holds.
+again; switch_on; mkdir -p "$MWR_LINE_DIR/acme/widget"; printf 'until %s\nsince 1000000\nwhy x\n' "$(( 1000000 + 86400 ))" > "$BREAKER"; printf '%s' "$(( 1000000 + 86399 ))" > "$ST/clock"
+out="$(run 7 --squash)"
+check_not "#4770 a breaker a second from its end still holds" "$LINE_ON_SAID" "$out"
+# A breaker that cannot be read is never read as none and never lasts for ever: it is written again.
+for broken in 'garbage' 'until soon' "until $(( 1000000 + 86400 * 30 ))" ''; do
+  again; switch_on; mkdir -p "$MWR_LINE_DIR/acme/widget"; printf '%s\n' "$broken" > "$BREAKER"
+  out="$(run 7 --squash)"; rc=$?
+  check "#4770 a breaker that cannot be believed ($broken) is written again, to end in 24 hours" "could not be read as a breaker ending within 24 hours, so it was written again and ends at 1970-01-13 8:46 AM ET" "$out"
+  check_eq "#4770 a breaker that cannot be believed ($broken): the line stays off and the merge lands" "0|until $(( 1000000 + 86400 ))|0" "$rc|$(grep '^until ' "$BREAKER" 2>/dev/null)|$(grep -c -x -F -- "$SWITCH_READ" "$ST/gh-calls")"
+done
+# An answer between two faults ends the run of faults.
+fresh "$OLD" 0 "$GREEN"; switch_on
+out="$(MWR_LINE_SCRIPT="$LS/crash.sh" run 7 --squash)"
+again; switch_on
+out="$(MWR_LINE_SCRIPT="$LS/crash.sh" run 7 --squash)"
+again; switch_on
+out="$(run 7 --squash)"
+check "#4770 an answer after two faults: the line is on" "$LINE_ON_SAID" "$out"
+again; switch_on
+out="$(MWR_LINE_SCRIPT="$LS/crash.sh" run 7 --squash)"
+check "#4770 and the next fault is the first of a new run of them" "(fault 1 of 3 running in acme/widget)" "$out"
+check_eq "#4770 so no breaker is written" "no" "$([ -e "$BREAKER" ] && echo yes || echo no)"
+
+# The switch's reads are recorded: three failed reads running, in a repository whose last clean
+# answer was on, are noted in the issue spool, once. A failed read is not a 404 or a clean answer.
+SWITCH_REC="$MWR_LINE_DIR/acme/widget/switch"
+LOST='could not read the merge line'"'"'s switch (.claude/merge-ahead.json) in acme/widget 3 times running'
+fresh "$OLD" 0 "$GREEN"; switch_on
+out="$(run 7 --squash)"
+check_eq "#4770 a clean read of the switch is recorded with its answer" "last-clean on|failed 0" "$(grep '^last-clean ' "$SWITCH_REC" 2>/dev/null)|$(grep '^failed ' "$SWITCH_REC" 2>/dev/null)"
+for n in 1 2; do
+  again; printf 'gh: Server Error (HTTP 502)' > "$ST/switch-down"
+  out="$(run 7 --squash)"
+  check "#4770 failed read $n of a switch that was on is said in the run" "The merge line's switch in acme/widget (.claude/merge-ahead.json) could not be read (unreadable), and it was on when last read, so the line is off for this run." "$out"
+done
+check_eq "#4770 two failed reads are counted and note nothing" "failed 2|0" "$(grep '^failed ' "$SWITCH_REC" 2>/dev/null)|$(spool | grep -c "$LOST")"
+again; printf 'gh: Server Error (HTTP 502)' > "$ST/switch-down"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4770 the third failed read running of a switch that was on is noted in the issue spool, and the merge lands" "0|1" "$rc|$(spool | grep -c "$LOST")"
+again; printf 'gh: Server Error (HTTP 502)' > "$ST/switch-down"
+out="$(run 7 --squash)"
+check_eq "#4770 a fourth is not noted again" "failed 4|1" "$(grep '^failed ' "$SWITCH_REC" 2>/dev/null)|$(spool | grep -c "$LOST")"
+again; switch_on
+out="$(run 7 --squash)"
+check_eq "#4770 a clean read ends the run of failed reads" "failed 0" "$(grep '^failed ' "$SWITCH_REC" 2>/dev/null)"
+# A 404 is an answer: it ends a run of failed reads and is never counted as one.
+again; printf 'gh: Server Error (HTTP 502)' > "$ST/switch-down"; out="$(run 7 --squash)"
+again; printf 'gh: Server Error (HTTP 502)' > "$ST/switch-down"; out="$(run 7 --squash)"
+again; out="$(run 7 --squash)"
+check_eq "#4770 a 404 ends a run of failed reads, and leaves the last clean answer as it was" "last-clean on|failed 0" "$(grep '^last-clean ' "$SWITCH_REC" 2>/dev/null)|$(grep '^failed ' "$SWITCH_REC" 2>/dev/null)"
+# A repository never switched on: failed reads are counted, and nothing is said or noted.
+fresh "$OLD" 0 "$GREEN"
+for n in 1 2 3 4; do
+  again; printf 'gh: Server Error (HTTP 502)' > "$ST/switch-down"
+  out="$(run 7 --squash)"
+done
+check_eq "#4770 failed reads in a repository never switched on are counted and note nothing" "failed 4|0" "$(grep '^failed ' "$SWITCH_REC" 2>/dev/null)|$(spool | grep -c .)"
+check_not "#4770 and the run says nothing of the line" "merge line" "$out"
+
+# =================================================================================================
+# 36. A branch under merge-line/ is never merged (claude-config#4770). The line will keep the code it
+#     tests ahead of its turn on branches of that name, which hold other pull requests' code
+#     combined, so a pull request from one is refused at the first look, before any gate, update or
+#     wait, whether or not the line is switched on.
+# =================================================================================================
+fresh "$OLD" 0 "$GREEN"; printf 'merge-line/7-on-6' > "$ST/head-ref"
+out="$(run 7 --squash --delete-branch)"; rc=$?
+check_eq "#4770 a pull request whose branch is under merge-line/ is refused" "1" "$rc"
+check "#4770 saying which branch and why" "Stopped: #7's branch merge-line/7-on-6 is under merge-line/, where the merge line keeps the code it tests ahead of its turn, and a branch there is never merged. Nothing was merged." "$out"
+check_eq "#4770 nothing is merged, updated or deleted" "0 0 0" "$(count gh-calls 'pr merge') $(count gh-calls 'pr update-branch') $(count gh-calls '-X DELETE')"
+check_eq "#4770 it is refused at the first look: one read of the pull request and nothing after it" "1" "$(grep -c . "$ST/gh-calls")"
+check_eq "#4770 and before any gate is asked" "" "$(cat "$ST"/*-gate-payloads 2>/dev/null)"
+# A name that only holds the words is not under the prefix: the run goes on past the first look, to
+# the reads every run makes (this world answers for no branch of that name, so it stops there).
+fresh "$OLD" 0 "$GREEN"; printf 'feat/merge-line/x' > "$ST/head-ref"
+out="$(run 7 --squash)"; rc=$?
+check_not "#4770 a branch that only holds merge-line/ further in is not refused for it" "is under merge-line/" "$out"
+[ "$(grep -c . "$ST/gh-calls")" -gt 1 ] && ok || bad "#4770 a branch that only holds merge-line/ further in is read past the first look ($(grep -c . "$ST/gh-calls") call(s))"
+
 echo
 mwr_harness_result

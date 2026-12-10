@@ -5003,6 +5003,42 @@ its turn, calling nothing itself, so the replay over past merges and the line ju
 Both prices are said as `unreadable` with a reason, never as a zero (`hooks/test-merge-ahead.sh`,
 `tools/test-merge-gap-report.sh`).
 
+The merge line is switched on per repository (claude-config#4770, which changes no merge yet). The
+switch is the file `.claude/merge-ahead.json` on the repository's default branch,
+holding `{"enabled": true}`. Once a run, the helper runs `merge-ahead.sh enabled` as a child process
+under a bound (`MWR_LINE_TIMEOUT_SECONDS`, 60 seconds, a setting), which reads that file through the
+contents API in one call. Only a switch read as on turns the line on for that run. No file, a file
+that says off and a file or a read that cannot be made out are all off, and none is a fault. To turn
+the line off on one Mac for every repository, create the file `OFF` in `~/.claude/state/merge-line/`
+(`MWR_LINE_DIR`, never synced): GitHub is then asked nothing, and since that file has no end of its
+own, every run it turns off says where it is. With the line on, the run says so,
+lists the branches under `merge-line/` once (`sweep`, which deletes nothing) and records its own
+merge in that Mac's merged ledger, `<owner>/<repo>/merged.jsonl` under the same folder
+(`record-merge`, with the merge commit the read back after the merge already names, or none when
+GitHub had not given it). With the line off the helper asks GitHub exactly what it asked before the
+line existed, apart from the one read of the switch: section 34 of
+`hooks/test-merge-when-ready-line.sh` holds one whole merge against a recorded call log,
+`hooks/merge-when-ready-fixtures/line-off-gh-calls.txt`, for a repository with no switch, one
+switched off, the `OFF` file, the breaker, and the script missing, crashing, answering what cannot
+be read or never answering, and fails the same comparison with the switch on.
+
+A fault of the line's script never changes what merges. A missing file, a non zero exit, no answer
+inside the bound or anything but its one answer line is said and counted, and the run goes on as it
+would without the line. Three faults running in one repository write a breaker
+(`hooks/lib/merge-ahead-call.sh`, the file `breaker` in that repository's folder under
+`MWR_LINE_DIR`), good for 24 hours: every run in that repository says it at its start, with when it
+ends in Eastern time, and does not run the script; it is noted once in the issue spool; and removing
+the file ends it sooner. A breaker that cannot be read is written again to end 24 hours later, never
+read as none and never left to stand for ever. Each read of the switch is recorded too, and three
+failed reads running (neither a clean answer nor a 404) of a switch that was on when last read
+cleanly are noted in the issue spool, once (`hooks/test-merge-ahead-call.sh`, and section 35 of
+`hooks/test-merge-when-ready-line.sh` for what the helper says and notes).
+
+A pull request whose branch is under `merge-line/`, where the line will keep the code it tests
+ahead of its turn, is never merged: the helper refuses it at its first look, in every repository,
+and `block-red-merge.sh` refuses the same for a merge made any other way, with no override of its
+own (`ALLOW_RED_MERGE=1` still skips that gate whole, as it always has).
+
 Checks that have reported being green is not the head's CI being green (claude-config#1087). A
 workflow run can exist for minutes before any of its jobs registers a check (the booking app's CI waits on a
 concurrency group), so a fast check from another workflow can be the only one on the head. Both the
