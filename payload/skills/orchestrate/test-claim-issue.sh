@@ -32,6 +32,9 @@ trap 'rm -rf "$TMP"' EXIT
 # A session registry nobody writes, for every run of the script that names none of its own, so no
 # run reads this Mac's real registry. run points each case at a folder of that case's own.
 export CLAUDE_SESSION_REGISTRY_DIR="$TMP/no-registry"
+export GHA_FAKE_LOG_LIB="$DIR/../../hooks/gh-allowance-fixtures/fake-log.sh"
+export GH_ALLOWANCE_STATE_DIR="$TMP/allowance"; mkdir -p "$GH_ALLOWANCE_STATE_DIR"
+unset GHA_RUN GHA_FAKE_ALLOWANCE GH_ALLOWANCE_FLOOR 2>/dev/null || true
 
 pass=0
 fail=0
@@ -53,6 +56,8 @@ cat >"$TMP/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 # Answers from the fixture folder $FAKE, and records every call in $FAKE/calls.
 printf '%s\n' "$*" >>"$FAKE/calls"
+# Under GH_DEBUG=api it logs the allowance GHA_FAKE_ALLOWANCE names, as gh does (gh-allowance.sh).
+. "$GHA_FAKE_LOG_LIB" && gha_fake_log
 case "$1 $2" in
   "issue view")
     [ -e "$FAKE/fail_issue" ] && { echo "gh: HTTP 502 simulated" >&2; exit 1; }
@@ -452,6 +457,18 @@ for which in fail_issue fail_pr fail_branches empty_issue; do
   lacks "$which: never says free" "CLAIMED" "$out"
   is "$which: nothing posted" 0 "$(posted_count)"
 done
+
+# Under the GitHub allowance floor (#4841) the reads stop at the next call: exit 75, which like 2
+# means do not start it, saying why, and nothing posted.
+new_case
+echo "fix/9999-other-thing" >"$FAKE/branches"
+GHA_FAKE_ALLOWANCE="graphql 200" run claim "$REPO" 3317 "$MINE"
+is "#4841 under the allowance floor: exit 75" 75 "$code"
+has "#4841 ... says it could not check" "COULD NOT CHECK" "$out"
+has "#4841 ... says it stopped for the allowance" "STOPPED FOR THE GITHUB ALLOWANCE" "$out"
+lacks "#4841 ... never says free" "CLAIMED" "$out"
+is "#4841 ... nothing posted" 0 "$(posted_count)"
+is "#4841 ... after the one call that read it" 1 "$(grep -c . "$FAKE/calls")"
 
 # The shared branch reader failing (node missing or broken) is a read that failed too.
 new_case

@@ -160,7 +160,8 @@
 # or the claim there still counts, or its branch had a push inside the window (takeover); 2 could
 # not check, or bad arguments: do not start it. After exit 2 nothing was
 # claimed unless the message says a claim may have been posted (the post errored, or the claim could
-# not be read back); then it names the release command to run.
+# not be read back); then it names the release command to run. 75 is a read stopped at the GitHub
+# allowance floor kept for merges (hooks/lib/gh-allowance.sh): like 2, do not start it.
 # A failed read is never taken as "nobody holds it", whether gh failed or a tool that reads what gh
 # returned did (claude-config#3788).
 #
@@ -182,6 +183,12 @@ STALE_HOURS="${CLAIM_STALE_HOURS:-24}"
 AGAIN_SECONDS=600
 READBACK_WAIT="${CLAIM_READBACK_WAIT:-2}"
 READBACK_TRIES="${CLAIM_READBACK_TRIES:-3}"
+# Every read keeps the GitHub allowance floor kept for merges (hooks/lib/gh-allowance.sh, #4841).
+# shellcheck source=../../hooks/lib/gh-allowance.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../hooks/lib/gh-allowance.sh" || {
+  echo "COULD NOT CHECK: hooks/lib/gh-allowance.sh could not be loaded, so the allowance floor could not be kept. Nothing was read or claimed."
+  exit 2
+}
 BRANCH_READER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../hooks/lib/branch-issues.mjs"
 REGISTRY_READER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../hooks/lib/session_registry.py"
 
@@ -282,7 +289,7 @@ fi
 markers_jq='(.comments[] | (.createdAt | fromdateiso8601 | tostring) as $t | .body | gsub("\r"; "") | split("\n")[] | select(startswith("<!-- orchestrate-")) | $t + " " + .)'
 issue_jq='"STATE " + .state, '"$markers_jq"
 read_issue() { # fills $tmp/issue; returns non zero, with the reason in $tmp/issue.err, when it cannot
-  if ! gh issue view "$issue" --repo "$repo" --json state,comments --jq "$issue_jq" >"$tmp/issue" 2>"$tmp/issue.err"; then
+  if ! gha_gh issue view "$issue" --repo "$repo" --json state,comments --jq "$issue_jq" >"$tmp/issue" 2>"$tmp/issue.err"; then
     return 1
   fi
   # No STATE line means gh printed nothing it was asked for, which is not an empty issue.
@@ -481,6 +488,9 @@ fail_read() { # fail_read <what> <error file>
     echo "COULD NOT CHECK: could not read $1 for $repo#$issue, so whether another session holds it is unknown. Do not start it, and nothing was claimed."
   fi
   sed 's/^/  /' "$2"
+  # A read refused at the allowance floor (gh-allowance.sh) has its own exit, which like 2 means do
+  # not start it.
+  grep -q -F "$GHA_MARK" "$2" 2>/dev/null && exit "$GHA_STOP_EXIT"
   exit 2
 }
 
@@ -513,11 +523,11 @@ takeover_body() {
 # remote branches, one name per line.
 pr_jq='.[] | [(.number | tostring), .headRefName, .title, ((.body // "") | gsub("\\s+"; " "))] | @tsv'
 read_prs() {
-  gh pr list --repo "$repo" --state open --limit 1000 --json number,headRefName,title,body --jq "$pr_jq" \
+  gha_gh pr list --repo "$repo" --state open --limit 1000 --json number,headRefName,title,body --jq "$pr_jq" \
     >"$tmp/prs" 2>"$tmp/prs.err" </dev/null || fail_read "the open pull requests" "$tmp/prs.err"
 }
 read_branches() {
-  gh api --paginate "repos/$repo/branches?per_page=100" --jq '.[].name' \
+  gha_gh api --paginate "repos/$repo/branches?per_page=100" --jq '.[].name' \
     >"$tmp/branches" 2>"$tmp/branches.err" </dev/null || fail_read "the remote branches" "$tmp/branches.err"
 }
 # The open pull requests on a branch, as their numbers, one per line, into <file>. The file is named
@@ -581,7 +591,7 @@ lapsed_rows() { # lapsed_rows <issue>: from $tmp/live, a LAPSED line for each li
   done
 }
 if [ "$mode" = lapsed ]; then
-  gh issue list --repo "$repo" --state open --search "\"$CLAIM_SENTENCE\" in:comments" --limit "$SEARCH_LIMIT" \
+  gha_gh issue list --repo "$repo" --state open --search "\"$CLAIM_SENTENCE\" in:comments" --limit "$SEARCH_LIMIT" \
     --json number,comments --jq '.[] | "ISSUE \(.number) \(.comments | length)", '"$markers_jq" \
     >"$tmp/claimed" 2>"$tmp/claimed.err" </dev/null || fail_read "the open issues carrying a claim" "$tmp/claimed.err"
   read_prs
@@ -647,12 +657,12 @@ take_over_lapsed() {
   read_prs
   prs_on "$branch" "$tmp/on"
   while read -r n; do prs+=("$n"); done <"$tmp/on"
-  push_at="$(gh api "repos/$repo/activity?ref=refs/heads/$branch&per_page=100" \
+  push_at="$(gha_gh api "repos/$repo/activity?ref=refs/heads/$branch&per_page=100" \
     --jq '[.[] | select(.activity_type == "push" or .activity_type == "force_push" or .activity_type == "branch_creation") | .timestamp | fromdateiso8601] | max // empty' \
     2>"$tmp/push.err" </dev/null)" || fail_read "the pushes to branch $branch" "$tmp/push.err"
   [ -z "$push_at" ] || [[ "$push_at" =~ ^[0-9]+$ ]] ||
     { echo "gh answered with '$push_at', which is not a time" >"$tmp/push.err"; fail_read "the pushes to branch $branch" "$tmp/push.err"; }
-  if ! commit_at="$(gh api "repos/$repo/branches/$branch" --jq '.commit.commit.committer.date | fromdateiso8601' 2>"$tmp/commit.err" </dev/null)"; then
+  if ! commit_at="$(gha_gh api "repos/$repo/branches/$branch" --jq '.commit.commit.committer.date | fromdateiso8601' 2>"$tmp/commit.err" </dev/null)"; then
     grep -q 'HTTP 404' "$tmp/commit.err" || fail_read "the last commit on branch $branch" "$tmp/commit.err"
     commit_at=""
   fi
@@ -850,7 +860,7 @@ built_for() { # built_for <body>: does the body say its pull request is built fo
 # which is when it was made: a commit pushed long after it was made reads older than its push.
 last_commit() { # last_commit <branch>: ", last commit <age>" for appending to a hold
   local at why
-  if at="$(gh api "repos/$repo/branches/$1" --jq '.commit.commit.committer.date | fromdateiso8601' </dev/null 2>"$tmp/commit.err")" &&
+  if at="$(gha_gh api "repos/$repo/branches/$1" --jq '.commit.commit.committer.date | fromdateiso8601' </dev/null 2>"$tmp/commit.err")" &&
     [[ "$at" =~ ^[0-9]+$ ]]; then
     if [ "$now" -ge "$at" ]; then echo ", last commit $(ago $((now - at)))"; else echo ", last commit just now"; fi
   else
@@ -926,7 +936,7 @@ renewed_marker="<!-- orchestrate-renewed branch=$branch host=$host,session=$sess
 renew() {
   local id marker_json
   marker_json="$(printf '%s' "$claim_marker" | jq -R . 2>"$tmp/renew.err")" || return 1
-  gh api --paginate "repos/$repo/issues/$issue/comments?per_page=100" \
+  gha_gh api --paginate "repos/$repo/issues/$issue/comments?per_page=100" \
     --jq ".[] | select(.body | contains($marker_json)) | .id" >"$tmp/ids" 2>"$tmp/renew.err" || return 1
   id="$(tail -n 1 "$tmp/ids")"
   if ! [[ "$id" =~ ^[0-9]+$ ]]; then
@@ -934,7 +944,7 @@ renew() {
     return 1
   fi
   # A body edited on github.com comes back with CRLF line ends, which the issue read strips too.
-  gh api "repos/$repo/issues/comments/$id" --jq '.body | gsub("\r"; "")' >"$tmp/body" 2>"$tmp/renew.err" || return 1
+  gha_gh api "repos/$repo/issues/comments/$id" --jq '.body | gsub("\r"; "")' >"$tmp/body" 2>"$tmp/renew.err" || return 1
   # Never edit a comment that is not this session's claim, whatever the filter matched.
   grep -q -x -F -- "$claim_marker" "$tmp/body" ||
     { echo "comment $id does not carry this session's claim marker as a line of its own" >"$tmp/renew.err"; return 1; }

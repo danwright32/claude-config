@@ -198,6 +198,13 @@ check "#4841 2 of 30 is under it" "rc3=75" "$out"
 scenario $'none - - - -\t[1]' $'core 4000 5000 1796938557 -\t[2]'
 out="$(run_sh 'gha_gh api x; gha_gh api x; echo "rc=$?"')"
 check "#4841 an answer with no rate limit headers does not stop the run" "rc=0" "$out"
+check "#4841 ... and says the run is not held to the floor, never silently" "not held to the allowance floor" "$out"
+scenario $'none - - - -\t[1]' $'none - - - -\t[2]'
+out="$(run_sh 'gha_gh api x; gha_gh api x')"
+check_eq "#4841 ... once a run" "1" "$(grep -c "not held to the allowance floor" <<< "$out")"
+scenario $'core 4000 5000 1796938557 -\t[1]'
+out="$(run_sh 'gha_gh api x')"
+check_not "#4841 an answer with its headers says nothing of the kind" "not held" "$out"
 
 # =================================================================================================
 # 5. `gh api --paginate` is paged by the helper, one page a call, so a stop falls between pages.

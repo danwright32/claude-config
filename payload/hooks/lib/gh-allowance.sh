@@ -82,15 +82,17 @@ gha__read(){
     function val(s) { sub(/^[^:]*: */, "", s); sub(/ *$/, "", s); return s }
     function commit() {
       if (q_rem != "") { res = q_res; rem = q_rem; lim = q_lim; rst = q_rst }
+      if (q_ans) answered++
       nxt = q_nxt
     }
     { sub(/\r$/, "") }
-    /^\* Request at / { blk = 1; skip = 0; q_res = q_rem = q_lim = q_rst = q_nxt = ""; next }
+    /^\* Request at / { blk = 1; skip = 0; q_ans = 0; q_res = q_rem = q_lim = q_rst = q_nxt = ""; next }
     blk && /^\* Request took / { blk = 0; skip = 1; commit(); next }
     blk {
       if (substr($0, 1, 2) == "< ") {
         l = tolower($0)
-        if (l ~ /^< x-ratelimit-remaining: *[0-9]+ *$/) q_rem = val($0)
+        if (l ~ /^< http\//) q_ans = 1
+        else if (l ~ /^< x-ratelimit-remaining: *[0-9]+ *$/) q_rem = val($0)
         else if (l ~ /^< x-ratelimit-limit: *[0-9]+ *$/) q_lim = val($0)
         else if (l ~ /^< x-ratelimit-reset: *[0-9]+ *$/) q_rst = val($0)
         else if (l ~ /^< x-ratelimit-resource: /) q_res = val($0)
@@ -104,8 +106,8 @@ gha__read(){
     }
     skip && /^$/ { skip = 0; next }
     { skip = 0; print > "/dev/stderr" }
-    END { if (blk) commit(); printf "%s\037%s\037%s\037%s\037%s\n", res, rem, lim, rst, nxt }' "$1")"
-  IFS=$'\037' read -r GHA_R_RES GHA_R_REM GHA_R_LIM GHA_R_RST GHA_R_NEXT <<< "$vals"
+    END { if (blk) commit(); printf "%s\037%s\037%s\037%s\037%s\037%d\n", res, rem, lim, rst, nxt, answered }' "$1")"
+  IFS=$'\037' read -r GHA_R_RES GHA_R_REM GHA_R_LIM GHA_R_RST GHA_R_NEXT GHA_R_ANSWERED <<< "$vals"
 }
 
 # Judges the reading gha__read left: under the floor, the run is stopped until GitHub's reset.
@@ -149,6 +151,13 @@ gha__one(){
   gha__read "$err"
   rm -f "$err"
   gha__judge
+  # GitHub answered, gh logged it, and no answer carried the headers: gh's log is not the shape this
+  # reads, so the floor is not being kept. Said once a run, so it is never silent (L551).
+  if [ "$rc" -eq 0 ] && [ "${GHA_R_ANSWERED:-0}" -gt 0 ] && [ -z "$GHA_R_REM" ]; then
+    err="$(gha__stop_file).unread"
+    [ -e "$err" ] || { : > "$err" 2>/dev/null
+      echo "gh-allowance: gh logged GitHub's answer with no rate limit headers in it, so this run is not held to the allowance floor: gh's log may have changed shape (test-gh-allowance.sh holds the shape this reads)." >&2; }
+  fi
   return "$rc"
 }
 
