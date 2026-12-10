@@ -61,6 +61,12 @@ if ! . "$_SQ_LIB/sleep.sh"; then
   echo "refused	-	sleep-queue.sh could not load sleep.sh beside it, so whether the Mac is asleep cannot be read" >&2
   return 3 2>/dev/null || exit 3
 fi
+# Loaded for GHA_RUN, the run every gh call below shares, so a stop at the allowance floor holds
+# for the rest of this run's reads.
+if ! . "$_SQ_LIB/gh-allowance.sh"; then
+  echo "refused	-	sleep-queue.sh could not load gh-allowance.sh beside it, so the GitHub allowance floor could not be kept" >&2
+  return 3 2>/dev/null || exit 3
+fi
 _SQ_PY="$_SQ_LIB/sleep-queue.py"
 
 _sq_refuse() { printf 'refused\t-\t%s\n' "$1"; return 3; }
@@ -152,10 +158,15 @@ _sq_gh_limit() { printf '%s\n' "${SLEEP_GH_TIMEOUT:-60}"; }
 # gh, as an account that can see the repository: the active one first, then each other signed in
 # account, its token scoped to the call (never gh auth switch, which other sessions share). The
 # token is exported only inside the subshell running that one call, never into argv.
+# Every gh call goes through the GitHub allowance floor kept for merges (gh-allowance.sh, run as a
+# command so the deadline can stop it and gh together, #4841): once an answer leaves the hour's
+# allowance under the floor, each later read fails saying it stopped for the allowance, and that is
+# the reason a skip or refused line gives.
 _sq_gh_as() { # TOKEN-or-empty gh-arguments...
   local tok="$1"
   shift
-  if [ -n "$tok" ]; then ( export GH_TOKEN="$tok"; _sq_deadline "$(_sq_gh_limit)" gh "$@" ); else _sq_deadline "$(_sq_gh_limit)" gh "$@"; fi
+  if [ -n "$tok" ]; then ( export GH_TOKEN="$tok"; _sq_deadline "$(_sq_gh_limit)" bash "$_SQ_LIB/gh-allowance.sh" gh "$@" )
+  else _sq_deadline "$(_sq_gh_limit)" bash "$_SQ_LIB/gh-allowance.sh" gh "$@"; fi
 }
 # Exit 0 with the token (empty for the active account), 1 when no account can see it, 4 when
 # GitHub did not answer within the deadline, which is said as itself, never as no account.
