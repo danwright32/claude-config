@@ -5023,7 +5023,9 @@ every attempt rounded up to whole minutes, self hosted jobs at 0 and reported ap
 `--source billing` from the owner's billing usage report, a call a month, which dates usage by its
 own UTC day. The billing source's first field counts GitHub's gross amount (before any discount),
 so a private repository's included minutes never shrink it below the minutes the brake level was
-measured in; in a public repository a line discounted in full (its free standard runners) reads 0,
+measured in. GitHub's price list says "The per-minute rates above determine the cost deducted from
+your included compute usage" (https://docs.github.com/en/billing/reference/actions-runner-pricing,
+read 2026-12-10), so a net amount is what is left after included usage. In a public repository a line discounted in full (its free standard runners) reads 0,
 as the jobs source reads it. `usd=` is the net amount, what was paid, and `list_usd=` the gross.
 Those are the field names GitHub's REST reference gives; which discounts land on which line has not
 been read from a real bill. The rates are
