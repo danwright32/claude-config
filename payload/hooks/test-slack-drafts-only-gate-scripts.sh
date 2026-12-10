@@ -1127,12 +1127,12 @@ else
 fi
 # How much work judging `bash payload/hooks/test-pr-review.sh` takes, and how long. The row below
 # that judges it is decided by the gate's step clock (HOOK_TESTS_RUNNING=1 with
-# SLACK_GATE_TICK_BUDGET), never its real one: on the real clock a busy runner's load alone ran the
-# judgement past the gate's seconds and failed merges that changed nothing it reads (#4721). A step
-# is a command judged or a file read, so the walk growing until a session's judgement nears the
-# gate's seconds still fails here, whatever the load: PR_REVIEW_STEPS is about one and a half times
-# the 73,301 steps measured when it was set, so a walk that grows past it is made cheaper to judge or
-# the ceiling raised on a new measurement. A control under a small step budget shows the budget is
+# SLACK_GATE_TICK_BUDGET), never its real one, because a runner's load moves the real clock and would
+# fail changes that touch nothing the gate reads (#4721). A step is a command judged or a file read,
+# so a walk that grows until a session's judgement nears the gate's seconds still fails here, whatever
+# the load. PR_REVIEW_STEPS leaves room above the walk's step count, which the SUITE-NOTE below prints
+# on every run; a walk that grows past it is made cheaper to judge, or the ceiling is raised from a
+# new reading of that note. A control under a small step budget shows the budget is
 # live for this line. The real seconds a judgement takes still matter to a session, so the wall time
 # of the gate's process and its processor seconds are printed in a note on every run, for the walk
 # over main's runs to follow (tools/gate-cost-rows.py), and nothing here fails on them. The wall time
