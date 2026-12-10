@@ -777,8 +777,8 @@ else
   said="$(COST_DRIFT=unmeasured COST_DRIFT_WHY=the-drift-why DEAL=success PARTS=success bash -c "$verdict" 2>&1)"
   case "$said" in *"::warning"*the-drift-why*) ;; *) bad="$bad an unmeasured second check is not a warning naming why;" ;; esac
   [ -z "$bad" ] \
-    && check "#3863 the fan in is red when the cold cost case ran slow over main's last runs, and only then" ok \
-    || check "#3863 the fan in is red when the cold cost case ran slow over main's last runs, and only then" "${bad# }"
+    && check "#3863 the fan in is red when a drafts gate cost row ran slow over main's last runs, and only then" ok \
+    || check "#3863 the fan in is red when a drafts gate cost row ran slow over main's last runs, and only then" "${bad# }"
 fi
 deal_code="$(wf_job_block "$REAL" deal)"
 miss=""
@@ -1185,6 +1185,14 @@ r="$(kept_and_handed "$REAL" "$ROWS_KEEP_STEP" "$ROWS_UPLOAD_STEP" part-cost-row
 [ "$r" = ok ] \
   && check "#4370 each part keeps the cost lines tools/gate-cost-rows.py picks out of its log and hands them on, and a part with none hands on nothing" ok \
   || check "#4370 each part keeps the cost lines tools/gate-cost-rows.py picks out of its log and hands them on, and a part with none hands on nothing" "$r"
+# A reader that could not read the part's log is not a part with no rows: the step warns, and still
+# hands nothing on and stays green.
+body="$(step_run_body "$REAL" parts "$ROWS_KEEP_STEP")"
+d="$TMPROOT/kept-unreadable"; rm -rf "$d"; mkdir -p "$d"
+said="$(cd "$DIR/.." && RUNNER_TEMP="$d" bash -e -c "$body" 2>&1)"; rc=$?
+[ "$rc" = 0 ] && [[ "$said" == *"::warning::"*"could not be read"* ]] && [[ "$said" != *"holds no drafts gate cost row, so"* ]] && [ ! -e "$d/cost-rows.txt" ] \
+  && check "#4370 a part whose log the reader cannot read warns that its rows went unread, never that it holds none" ok \
+  || check "#4370 a part whose log the reader cannot read warns that its rows went unread, never that it holds none" "exit $rc: ${said:0:300}"
 grep -qF -- "-p 'part-cost-rows-*'" "$DIR/../tools/ci-cold-cost-streak.sh" \
   && check "#4370 the walk over main's runs downloads the record the parts hand on" ok \
   || check "#4370 the walk over main's runs downloads the record the parts hand on" "tools/ci-cold-cost-streak.sh asks for no part-cost-rows-* artifact"

@@ -55,7 +55,8 @@
 #
 # Output: four lines on stdout for GITHUB_OUTPUT, cold-streak=<answer> and cold-streak-why=<one
 # line naming the commits and runs it read>, then cost-drift=<answer> and cost-drift-why=<the
-# same for the second question>. Every step is explained on stderr, the job's log. Exit
+# same for the second question>, and a fifth, cost-rows-seen=<rows>, when the walk judged any row,
+# which settle reads. Every step is explained on stderr, the job's log. Exit
 # 0 for every answer, in both modes; the workflow hands the walk's exit status to settle. It never
 # judges a run by its conclusion alone: a tree is read only when its run handed back a record for
 # every one of its parts.
@@ -90,7 +91,7 @@ LOOKBACK=$((STREAK * 4))
 # reading all 12 trees, each download carrying three more records as every run's will once it hands
 # on its cost rows, 45.3, 43.9 and 46.8 s; the walk as it was before, reading 9 trees with all their
 # records, 79.3, 88.7 and 82.9 s, which CI ran in 64 to 83 s on six pushes of 2026-12-09.
-# THE SECOND CHECK'S THIRD SETTING (#3863, Dan's decision of 2026-11-29). How many pushes to main
+# THE SECOND CHECK'S COUNT OF UNANSWERED PUSHES (#3863, Dan's decision of 2026-11-29). How many pushes to main
 # in a row may pass with no green or red second answer before main goes red. Two things bound it.
 # It must be more than the fill: after the check arrives, each push is honestly unmeasured until
 # nine trees have a reading. Measured on 2026-12-01 by replaying this tool over the 109 pushes to

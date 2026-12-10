@@ -13,7 +13,8 @@ from a few days of CI runs. Nothing is judged by those figures: each case is sti
 least reading against its limit, as before. The "yardstick per reading" column marks a median
 yardstick "median" (#3406); a bare figure there is the least sample.
 
-They are printed in three shapes, and rows reads all three:
+They are printed in three shapes, and rows reads all three, besides the budget and long lines
+notes named further down:
 
 - `cost measured (#2918): <case> <command>: <least> (<body>)`, one line per case, which the suite
   prints on every run but run-all-tests shows only from a failing suite or a kept flaky output.
@@ -79,7 +80,8 @@ first, a run with no row at all being its name alone on a line: the middle share
 RUNS runs with a reading of that row among the newest WINDOW runs, against its line. One line a
 row, "verdict<TAB>case<TAB>words<TAB>brief", the verdict red, green, unmeasured, or unfilled where
 the row was printed in enough runs but its cache was never filled in too many of them, and the
-brief its middle share and line. It exits 0 when no row is red or unmeasured and one is green.
+brief its middle share and line. It exits 0 only when every row is green, so an unfilled row
+exits 1 like an unmeasured one.
 margins is the same rule over saved logs, one per run, for a person reading CI's logs (#4619).
 runs prints RUNS, window WINDOW, and line a row's line.
 
@@ -605,7 +607,7 @@ def main(argv):
         return verdicts(argv[1:])
     if len(argv) == 2 and argv[0] == "check":
         return check(argv[1])
-    print(__doc__.split("\n\n")[1], file=sys.stderr)
+    print("usage: gate-cost-rows.py rows|check|verdicts|keep|shares|judge|margins|runs|window|line ...; see the docstring", file=sys.stderr)
     return 2
 
 

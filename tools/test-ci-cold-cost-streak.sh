@@ -389,14 +389,16 @@ drifted "#3863 main's commits that cannot be listed leave the second check unmea
 # EVERY ROW (#4370). Each part hands back every cost line its log printed (part-cost-rows-<part>),
 # and each row is judged by the one rule. row <case> <commit number> <line> [<part>]: a line of that
 # run's record. budget_row <case> <commit number> <seconds>: the scripts suite's budget note, the
-# seconds of the 11 second budget; so 6.6 s is 0.600 of it and 8.8 s is 0.800.
+# seconds of the 11 second budget; so 6.6 s is 0.600 of it and 8.8 s is 0.800. These are not
+# measured: the budget is the gate's setting and the seconds are the fixture's.
 row(){
   local d="$TMPROOT/$1/dl-$((1000 + $2))/part-cost-rows-${4:-2}"
   mkdir -p "$d"
   printf '%s\n' "$3" >> "$d/cost-rows.txt"
 }
 budget_row(){ row "$1" "$2" "$(printf '2026-12-09T09:34:29.4688035Z           note: drafts gate budget on Linux, judging bash payload/hooks/test-pr-review.sh: %s s of the 11 second budget (60 percent), 6.100 s of processor time (#4328)' "$3")"; }
-# A planted slow rise in the budget row alone: from 6.6 s to 8.4 s over nine runs, every one of
+# A planted slow rise in the budget row alone (not measured, the fixture plants every reading):
+# from 6.6 s to 8.4 s over nine runs, every one of
 # them well inside the 11 second budget (0.600 to 0.764), the middle at 7.5 s (0.682). Each later
 # push adds a run a little slower (9.1 s up to 9.9 s, 0.827 to 0.900), as a change that adds a
 # little each time does, and once five runs have passed the row's line of 0.813 the middle one has
