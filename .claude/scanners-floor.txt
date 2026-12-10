@@ -56,6 +56,7 @@ tests/test-stat-order.sh
 tests/test-suite-runs-pass-write-gate.sh
 tests/test-undated-measurements.sh
 tests/test-work-names-tree.sh
+tools/test-repo-only-reads.sh
 WHEN-A-SUITE-CHANGES payload/hooks/test-bad-byte-locale.sh
 WHEN-A-SUITE-CHANGES payload/hooks/test-headless-claude-config.sh
 WHEN-A-SUITE-CHANGES payload/hooks/test-ratchet.sh

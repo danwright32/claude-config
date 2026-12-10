@@ -77,13 +77,13 @@ rtk_help_text="$(rtk --help 2>/dev/null)"
 # rtk's own excluded list, as `rtk config` prints it, space separated with a space at each end. Its
 # one home is payload/rtk-exclude-commands.txt, which every pull writes into rtk's config, so this
 # reads that list where it is installed rather than keeping a second copy here (claude-config#3639).
-rtk_excluded=" $(rtk config 2>/dev/null | awk '
-  /^\[/ { hooks = ($0 == "[hooks]"); grab = 0; next }
-  hooks && /^[[:space:]]*exclude_commands[[:space:]]*=/ { grab = 1 }
-  grab { s = $0
-         while (match(s, /"[^"]*"/)) { printf "%s ", substr(s, RSTART + 1, RLENGTH - 2); s = substr(s, RSTART + RLENGTH) }
-         if (index(s, "]")) grab = 0 }
-') "
+# The reading is lib/rtk-excluded.sh, shared with the suite (claude-config#4827). Without it the
+# list cannot be read, and an empty list would let a prefixed grep reach rtk grep, so nothing is
+# rewritten and that is said.
+# shellcheck source=lib/rtk-excluded.sh
+. "$RTK_HOOK_DIR/lib/rtk-excluded.sh" 2>/dev/null \
+  || hook_allow_notice "[rtk] DID NOT RUN: rtk-rewrite.sh could not load lib/rtk-excluded.sh (reinstall the hooks with claude-sync pull), so rtk's own excluded list could not be read, and the command runs unrewritten."
+rtk_excluded=" $(rtk_excluded_commands) "
 
 rtk_refused_destination() { # rtk_refused_destination <subcommand> <first argument>  -> 0 to refuse
 local rtk_dest_sub="$1" rtk_dest_verb="$2"

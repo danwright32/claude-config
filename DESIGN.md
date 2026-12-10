@@ -1479,6 +1479,14 @@ never overwrites that copy, because every later copy would be one of ours; it si
 installed the pull says so and changes nothing, and verify does not count it as a difference,
 because nothing on that Mac is rewritten at all.
 
+The file is not installed into `~/.claude`, by decision: a copy there would be the list's second home.
+So the hook suite reads it only in a checkout, and run installed it asks rtk for the list through
+`rtk config`, with the hook's own reading of that output, and says those checks were unmeasured when
+there is no rtk or no list (claude-config#4827). Until then the suite read
+`"$DIR/../rtk-exclude-commands.txt"`, which exists only in a checkout, and the hook check after
+every pull on the work MacBook failed 16 of 255. `tools/test-repo-only-reads.sh` now fails a hook,
+test or mod under `payload/` that reads a file only a checkout has.
+
 The lists are compared as sets, since rtk asks only whether a command is listed. `claude-sync status`
 names a Mac whose list differs with both lists and `claude-sync pull` as the remedy, and `verify`
 fails on it with the same sentence. That check is this Mac's only: the other Mac's rtk config is not
