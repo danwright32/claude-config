@@ -5335,7 +5335,9 @@ table; their merges and prices are in the comment.
   private repositories the jobs source gave 37 of 37 minutes and 667 of 667 over 90 jobs.
 - **Settle waits: 37 in 247 helper runs, 165 minutes in all (recorded on #4834, filed 2026-12-10).** The work
   MacBook's count of the merge helper's waits for the base to settle, which is the wait phase 1's
-  skip of its own merges would remove. Fewer than 1 in 10 of those runs waited. It decided that
+  skip of its own merges would remove: 37 waits in 247 runs is about 15 percent, averaging under 5
+  minutes a wait. The note that relayed the count also said fewer than 1 in 10 runs waited, which
+  those two figures do not bear out, one more reason to measure again as below. It decided that
   `settle-exempt` does not matter enough to build, so it was left out of phase 1 (#4829), as phase
   1 had planned: "built only if Phase 0 shows it matters". The comment on #4769 also holds that
   Mac's kept output counted per repository (runs, settle waits, and what followed them), with
