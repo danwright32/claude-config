@@ -39,6 +39,8 @@ while [ $# -gt 0 ]; do
 done
 key="$(printf '%s' "$ep" | tr -c 'A-Za-z0-9' '_')"
 [ -e "$FX/$key.fail" ] && { echo "gh: HTTP 502" >&2; exit 1; }
+# GitHub's own answer for a path that is not there, read with gh 2.89 on 2026-12-09.
+[ -e "$FX/$key.404" ] && { printf '%s' '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
 [ -e "$FX/$key" ] && { cat "$FX/$key"; exit 0; }
 echo "fake gh: unexpected call $ep" >&2; exit 3
 EOS
@@ -48,7 +50,10 @@ key(){ printf '%s' "$1" | tr -c 'A-Za-z0-9' '_'; }
 put(){ printf '%s' "$2" > "$FX/$(key "$1")"; }
 breaks(){ : > "$FX/$(key "$1").fail"; }
 calls(){ grep -c . "$FX/gh-calls" 2>/dev/null || echo 0; }
-reset(){ rm -rf "$FX"; mkdir -p "$FX"; }
+# The line's state on this Mac (claude-config#4770) is kept in the suite's own folder, emptied with
+# the fixtures, so no case reads or writes this Mac's own.
+export MWR_LINE_DIR="$WORKDIR/line"
+reset(){ rm -rf "$FX" "$MWR_LINE_DIR"; mkdir -p "$FX"; }
 
 R=acme/widget
 S=2026-11-01T00:00:00Z; U=2026-11-08T00:00:00Z
@@ -250,6 +255,98 @@ out="$(bash "$MA" frobnicate 2>/dev/null)"; rc=$?
 check_eq "#4769 an unknown subcommand exits non zero with nothing on stdout" "2|" "$rc|$out"
 out="$(bash "$MA" price --repo "$R" --since yesterday --until "$U" 2>/dev/null)"; rc=$?
 check_eq "#4769 arguments it cannot read exit non zero with nothing on stdout" "2|" "$rc|$out"
+
+# =================================================================================================
+# 7. The switch (claude-config#4770): .claude/merge-ahead.json on the default branch, read through
+#    the contents API in one call. Only {"enabled": true} is on. No file, a file that says off, a read
+#    that failed and a file that is not a switch are each off, each an answer with exit 0, and each
+#    says how the read went, which the helper records. The OFF file turns the line off on this Mac
+#    without asking GitHub anything.
+# =================================================================================================
+SW="repos/$R/contents/.claude/merge-ahead.json"
+enabled(){ bash "$MA" enabled --repo "$R" 2>"$WORKDIR/stderr"; }
+reset; put "$SW" '{"enabled": true}'
+out="$(enabled)"; rc=$?
+check_eq "#4770 a switch that says enabled true is on" "enabled: on switched-on read=clean calls=1|0" "$out|$rc"
+check_eq "#4770 the switch is one call" "1" "$(calls)"
+check_eq "#4770 read from the default branch (no ref named), as the raw file" "api $SW -H Accept: application/vnd.github.raw" "$(cat "$FX/gh-calls")"
+reset; put "$SW" '{"enabled": false}'
+check_eq "#4770 a switch that says enabled false is off, read cleanly" "enabled: off switched-off read=clean calls=1" "$(enabled)"
+reset; : > "$FX/$(key "$SW").404"
+out="$(enabled)"; rc=$?
+check_eq "#4770 no switch file is off, an answer and never a fault" "enabled: off no-switch read=absent calls=1|0" "$out|$rc"
+reset; breaks "$SW"
+out="$(enabled)"; rc=$?
+check_eq "#4770 a switch GitHub would not give is off, an answer and never a fault" "enabled: off unreadable read=failed calls=1|0" "$out|$rc"
+for body in 'not json' '[]' '{}' '{"enabled": "true"}' '{"enabled": 1}' '{"enabled": null}' ''; do
+  reset; put "$SW" "$body"
+  check_eq "#4770 a file that is not a switch ($body) is off, never on" "enabled: off malformed read=failed calls=1" "$(enabled)"
+done
+reset; put "$SW" '{"enabled": true}'; mkdir -p "$MWR_LINE_DIR"; : > "$MWR_LINE_DIR/OFF"
+out="$(enabled)"; rc=$?
+check_eq "#4770 the OFF file turns the line off on this Mac" "enabled: off off-file read=none calls=0|0" "$out|$rc"
+check_eq "#4770 and GitHub is asked nothing" "0" "$(calls)"
+out="$(bash "$MA" enabled --repo nonsense 2>/dev/null)"; rc=$?
+check_eq "#4770 enabled without a repository it can read exits non zero with nothing on stdout" "2|" "$rc|$out"
+
+# =================================================================================================
+# 8. The merged ledger (claude-config#4770): one JSON line per merge this Mac's helper made, with the
+#    merge commit GitHub gave. A merge whose commit could not be read is recorded without one, so no
+#    later reader can match it. It calls nothing, takes the time from its caller, and recording the
+#    same merge twice leaves one line.
+# =================================================================================================
+HEAD_A=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+SHA_A=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+LEDGER="$MWR_LINE_DIR/acme/widget/merged.jsonl"
+rec(){ bash "$MA" record-merge --repo "$R" --pr 7 --head "$HEAD_A" --now 1000000 "$@" 2>"$WORKDIR/stderr"; }
+reset
+out="$(rec --sha "$SHA_A" --merged-at 2026-12-09T03:15:20Z)"; rc=$?
+check_eq "#4770 a merge is recorded with its merge commit" "record-merge: recorded sha=$SHA_A|0" "$out|$rc"
+check_eq "#4770 the ledger line holds the pull request, its head, the merge commit and both times" \
+  "{\"v\":1,\"repo\":\"$R\",\"pr\":7,\"head\":\"$HEAD_A\",\"sha\":\"$SHA_A\",\"merged_at\":\"2026-12-09T03:15:20Z\",\"recorded\":1000000}" "$(cat "$LEDGER" 2>/dev/null)"
+check_eq "#4770 the same merge recorded again leaves one line" "record-merge: already sha=$SHA_A|1" "$(rec --sha "$SHA_A" --merged-at 2026-12-09T03:15:20Z)|$(grep -c . "$LEDGER")"
+reset
+check_eq "#4770 a merge whose commit was not read is recorded without one" "record-merge: recorded sha=none" "$(rec)"
+check_eq "#4770 and its line holds a null commit, never an empty string a reader could match" "null|null" "$(jq -r '"\(.sha | tojson)|\(.merged_at | tojson)"' "$LEDGER" 2>/dev/null)"
+check_eq "#4770 a commit read later is added beside the line without one" "record-merge: recorded sha=$SHA_A|2" "$(rec --sha "$SHA_A")|$(grep -c . "$LEDGER")"
+reset
+check_eq "#4770 a merge commit that is not a commit is recorded as none" "record-merge: recorded sha=none" "$(rec --sha 'not-a-sha' --merged-at yesterday)"
+check_eq "#4770 record-merge makes no call to GitHub" "0" "$(calls)"
+out="$(bash "$MA" record-merge --repo "$R" --pr seven --head "$HEAD_A" --now 1000000 2>/dev/null)"; rc=$?
+check_eq "#4770 a pull request number it cannot read exits non zero with nothing on stdout" "2|" "$rc|$out"
+out="$(bash "$MA" record-merge --repo "$R" --pr 7 --head short --now 1000000 2>/dev/null)"; rc=$?
+check_eq "#4770 a head that is not a commit exits non zero" "2|" "$rc|$out"
+out="$(bash "$MA" record-merge --repo "$R" --pr 7 --head "$HEAD_A" 2>/dev/null)"; rc=$?
+check_eq "#4770 record-merge reads no clock: with no time from its caller it exits non zero" "2|" "$rc|$out"
+# A ledger it cannot write is the script failing, never an answer: the folder's place is a file.
+reset; mkdir -p "$MWR_LINE_DIR"; : > "$MWR_LINE_DIR/acme"
+out="$(rec --sha "$SHA_A")"; rc=$?
+check_eq "#4770 a ledger that cannot be written exits non zero with nothing on stdout" "2|" "$rc|$out"
+# With no override the ledger is under this Mac's own state: measured by where the write lands, in
+# a home of the suite's own.
+reset; mkdir -p "$WORKDIR/home"
+out="$(env -u MWR_LINE_DIR HOME="$WORKDIR/home" bash "$MA" record-merge --repo "$R" --pr 7 --head "$HEAD_A" --now 1000000 2>/dev/null)"
+check_eq "#4770 with no override the ledger is written under ~/.claude/state/merge-line" "record-merge: recorded sha=none|1" "$out|$(grep -c . "$WORKDIR/home/.claude/state/merge-line/acme/widget/merged.jsonl" 2>/dev/null)"
+
+# =================================================================================================
+# 9. The sweep (claude-config#4770): the branches under merge-line/ the repository holds on GitHub,
+#    in one call. It deletes nothing: no phase makes such a branch yet, so none is the line's own.
+# =================================================================================================
+REFS="repos/$R/git/matching-refs/heads/merge-line/?per_page=100"
+sweep(){ bash "$MA" sweep --repo "$R" 2>"$WORKDIR/stderr"; }
+reset; put "$REFS" '[]'
+out="$(sweep)"; rc=$?
+check_eq "#4770 a repository with no merge-line/ branch sweeps clean" "sweep: clean calls=1|0" "$out|$rc"
+reset; put "$REFS" '[{"ref":"refs/heads/merge-line/7-on-6"},{"ref":"refs/heads/merge-line/odd name"}]'
+check_eq "#4770 leftover branches are counted and named, on one line" "sweep: leftover 2 merge-line/7-on-6,merge-line/odd?name calls=1" "$(sweep)"
+check_eq "#4770 the sweep is one read and deletes nothing" "api $REFS" "$(cat "$FX/gh-calls")"
+reset; put "$REFS" "$(jq -nc '[range(0; 8) | {ref: "refs/heads/merge-line/b\(.)"}]')"
+check_eq "#4770 more than five are counted in full and the first five named" "sweep: leftover 8 merge-line/b0,merge-line/b1,merge-line/b2,merge-line/b3,merge-line/b4 calls=1" "$(sweep)"
+reset; breaks "$REFS"
+out="$(sweep)"; rc=$?
+check_eq "#4770 a list GitHub would not give is unreadable, never clean" "sweep: unreadable api-error calls=1|0" "$out|$rc"
+reset; put "$REFS" '{"message":"odd"}'
+check_eq "#4770 an answer that is not a list of branches is unreadable, never clean" "sweep: unreadable api-error calls=1" "$(sweep)"
 
 echo
 echo "passed: $pass, failed: $fail"
