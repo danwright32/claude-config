@@ -174,10 +174,20 @@ case "$*" in
     case "$*" in *"--json "*author*) asked=true ;; esac
     # body holds the pull request's description, empty when unset: an announcement's post is read
     # from it by the changelog record gate (claude-config#3742).
+    # head-ref names the pull request's branch, feat/x when unset (claude-config#4770).
+    # The merge commit and the time of the merge, in an answer whose --json list names mergeCommit
+    # (claude-config#4770), as gh 2.89 printed them on 2026-12-09 for a merged pull request
+    # ({"oid": <commit>} and a UTC time) and null for an open one. merge-commit holds the commit, a
+    # stand in when unset, and the word none makes GitHub answer null for a merged pull request.
+    mc="$(rd merge-commit)"; mcasked=false
+    case "$*" in *"--json "*mergeCommit*) mcasked=true ;; esac
     jq -nc --arg h "$(rd head)" --arg s "$state" --arg ms "$ms" --argjson r "$(rd rollup)" --argjson l "${lb:-[]}" --argjson x "${cx:-false}" --arg fo "${fo:-acme}" --arg br "${br:-main}" --arg rv "$(rd review-decision)" \
-      --argjson au "$au" --argjson asked "$asked" --arg body "$(rd body)" \
-      '{number:7,state:$s,headRefOid:$h,headRefName:"feat/x",baseRefName:$br,isCrossRepository:$x,headRepositoryOwner:{login:$fo},headRepository:{name:"widget"},statusCheckRollup:$r,mergeStateStatus:$ms,mergeable:"MERGEABLE",reviewDecision:$rv,url:"https://github.com/acme/widget/pull/7",labels:$l,body:$body}
-       + (if $asked then {author:$au} else {} end)'
+      --argjson au "$au" --argjson asked "$asked" --arg body "$(rd body)" --arg hr "$(rd head-ref)" \
+      --arg mc "${mc:-4444444444444444444444444444444444444444}" --argjson mcasked "$mcasked" \
+      '{number:7,state:$s,headRefOid:$h,headRefName:(if $hr == "" then "feat/x" else $hr end),baseRefName:$br,isCrossRepository:$x,headRepositoryOwner:{login:$fo},headRepository:{name:"widget"},statusCheckRollup:$r,mergeStateStatus:$ms,mergeable:"MERGEABLE",reviewDecision:$rv,url:"https://github.com/acme/widget/pull/7",labels:$l,body:$body}
+       + (if $asked then {author:$au} else {} end)
+       + (if $mcasked then {mergeCommit: (if $s == "MERGED" and $mc != "none" then {oid: $mc} else null end),
+                            mergedAt: (if $s == "MERGED" then "2026-12-09T03:15:20Z" else null end)} else {} end)'
     ;;
   # A fork's branch, read from the fork (claude-config#1458): fork-tip, or the head when unset.
   "api repos/someone/widget/git/ref/heads/feat/x"*)
@@ -375,6 +385,21 @@ case "$*" in
     [ -f "$ST/wf/$f" ] && { cat "$ST/wf/$f"; exit 0; }
     printf '%s\n' '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1
     ;;
+  # The merge line's switch (claude-config#4770): switch holds the file as the raw media type gives
+  # it, and with none GitHub answers 404, as it does for every repository never switched on.
+  # switch-fails and switch-down make the read fail, and switch-asked records which account asked.
+  "api repos/acme/widget/contents/.claude/merge-ahead.json"*)
+    who >> "$ST/switch-asked"; echo >> "$ST/switch-asked"
+    fail_read switch
+    [ -e "$ST/switch" ] && { cat "$ST/switch"; exit 0; }
+    printf '%s\n' '{"message":"Not Found","status":"404"}'
+    echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
+  # The branches under merge-line/ (claude-config#4770): line-refs holds GitHub's answer, none when
+  # unset, and line-refs-fails and line-refs-down make the read fail.
+  "api repos/acme/widget/git/matching-refs/heads/merge-line/"*)
+    fail_read line-refs
+    if [ -s "$ST/line-refs" ]; then cat "$ST/line-refs"; else echo '[]'; fi
+    ;;
   # Whether the head's tree holds the tool that says what the checks did not test (claude-config#3312):
   # has-untested-tool makes it there, and otherwise GitHub answers 404, as it does for any repository
   # without it. contents-fails makes the read fail.
@@ -547,6 +572,15 @@ export MWR_PHASE_DIR="$WORKDIR/phases"
 # And the timing record each run appends at its end (claude-config#4769), so no case writes to this
 # Mac's own record of merge timings, emptied by fresh() like the turn.
 export MWR_TIMINGS_DIR="$WORKDIR/timings"
+# And the merge line's state (claude-config#4770): its breaker, its record of switch reads and the
+# merged ledger, emptied by fresh() too, so no case reads this Mac's own OFF file or breaker. What the
+# helper notes in the issue spool goes to a spool of this world's own, emptied the same way.
+export MWR_LINE_DIR="$WORKDIR/line"
+export CLAUDE_ISSUE_SPOOL_DIR="$WORKDIR/spool"
+# The bound on one run of the line's script is on the real clock, which the injected one does not
+# move, so it is set past anything a loaded machine takes to start a script: no case is decided by
+# how fast this one is. The case about the bound itself sets its own.
+export MWR_LINE_TIMEOUT_SECONDS=600
 # And the record of refused sign ins (claude-config#1626), so the refusals this suite fakes are never
 # counted as this Mac's, on the suite's own clock.
 export MT_SIGNIN_LEDGER_DIR="$WORKDIR/gh-signin"
@@ -590,7 +624,7 @@ git init -q "$REPO"
 git -C "$REPO" remote add origin https://github.com/acme/widget.git
 
 fresh(){ # fresh <head> <behind> <rollup>
-  rm -rf "$ST" "$GH_POLL_STATE_DIR" "$MWR_TURN_DIR" "$AI_REVIEW_STATE_DIR" "$MWR_PHASE_DIR" "$MWR_TIMINGS_DIR"; mkdir -p "$ST"
+  rm -rf "$ST" "$GH_POLL_STATE_DIR" "$MWR_TURN_DIR" "$AI_REVIEW_STATE_DIR" "$MWR_PHASE_DIR" "$MWR_TIMINGS_DIR" "$MWR_LINE_DIR" "$CLAUDE_ISSUE_SPOOL_DIR"; mkdir -p "$ST"
   printf '%s' "$1" > "$ST/head"; printf '%s' "$2" > "$ST/behind"; printf '%s' "$3" > "$ST/rollup"
   printf '%s' "$PENDING" > "$ST/rollup-after-update"
   : > "$ST/next-heads"; : > "$ST/on-sleep"; : > "$ST/stacked"

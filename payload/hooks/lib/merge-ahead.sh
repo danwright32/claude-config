@@ -6,6 +6,9 @@
 #   bash ~/.claude/hooks/lib/merge-ahead.sh price --repo <owner/repo> --since <iso> --until <iso> [--source jobs|billing]
 #   bash ~/.claude/hooks/lib/merge-ahead.sh price-runs --repo <owner/repo> --runs <id>[,<id>...]
 #   bash ~/.claude/hooks/lib/merge-ahead.sh eligible < <the two pull requests' facts, as JSON>
+#   bash ~/.claude/hooks/lib/merge-ahead.sh enabled --repo <owner/repo>
+#   bash ~/.claude/hooks/lib/merge-ahead.sh record-merge --repo <owner/repo> --pr <n> --head <sha> --now <epoch> [--sha <merge commit>] [--merged-at <iso>]
+#   bash ~/.claude/hooks/lib/merge-ahead.sh sweep --repo <owner/repo>
 #
 # THE CONTRACT EVERY SUBCOMMAND KEEPS. It exits 0 whenever it answered, and its answer is exactly one
 # line on stdout starting with the subcommand's name and a colon. A "no" or an "unreadable" is an
@@ -83,7 +86,38 @@
 #   Answer:  eligible: yes [queue-not-applied=<why>]
 #   or:      eligible: no <first failing clause>:<1|2|both> all=<every failing clause, comma separated>
 #
-# gh is reached through PATH, so a suite's fake gh answers every call. Nothing here reads a clock.
+# ENABLED: whether the line is switched on for a repository (claude-config#4770). The switch is the
+# file .claude/merge-ahead.json on the repository's default branch, read raw through the contents API
+# in one call that names no ref, and only a JSON object whose enabled is true is on. Everything else
+# is off, and off is an answer, never a fault: a repository with no such file, one that says false, a
+# read GitHub did not answer and a file that is not a switch. The answer also says how the read went,
+# which merge-when-ready.sh records, so a switch that was on and then stops being readable is noticed.
+# The file OFF in the line's folder turns the line off on this Mac for every repository, and then
+# GitHub is asked nothing.
+#   Answer:  enabled: on switched-on read=clean calls=1
+#   or:      enabled: off <switched-off|no-switch|unreadable|malformed|off-file> read=<clean|absent|failed|none> calls=<n>
+#
+# RECORD-MERGE: appends one JSON line to this Mac's merged ledger, <the line's folder>/<owner>/<repo>/
+# merged.jsonl, for a merge the helper made: the pull request, the head that merged, the merge commit
+# and when GitHub says it merged, and the caller's time. A merge commit that is not 40 hex characters
+# (GitHub had not said it yet) is recorded as null, so no reader can match a commit against it. The
+# same pull request, head and merge commit recorded again leaves one line. It calls nothing. A ledger
+# it cannot write is a non zero exit.
+#   Answer:  record-merge: recorded sha=<merge commit|none>
+#   or:      record-merge: already sha=<merge commit|none>
+#
+# SWEEP: the branches under merge-line/ the repository holds on GitHub, its first hundred, in one
+# call. The line will keep the code it tests ahead on branches of that name, which never merge
+# (merge-when-ready.sh and block-red-merge.sh refuse them), so one left behind is said. It deletes
+# nothing: nothing makes such a branch yet, so none found is the line's own to delete.
+#   Answer:  sweep: clean calls=1
+#   or:      sweep: leftover <n> <up to five names, comma separated, an odd character shown as ?> calls=1
+#   or:      sweep: unreadable api-error calls=1
+#
+# The line's folder is MWR_LINE_DIR, by default ~/.claude/state/merge-line, never synced.
+#
+# gh is reached through PATH, so a suite's fake gh answers every call. Nothing here reads a clock: a
+# subcommand that records a time takes it from its caller.
 set -uo pipefail
 
 MAX_RUNS_CEILING=1000
@@ -92,6 +126,9 @@ MAX_RUNS="$(num_or "${MERGE_AHEAD_PRICE_MAX_RUNS:-}" 500)"
 [ "$MAX_RUNS" -le "$MAX_RUNS_CEILING" ] || MAX_RUNS="$MAX_RUNS_CEILING"
 
 die(){ printf 'merge-ahead: %s\n' "$1" >&2; exit 2; }
+# An option given last has no value after it, and `shift 2` on one argument shifts nothing, so the
+# loop reading the options would never end: it is refused instead. need_value <option> <$#>
+need_value(){ [ "$2" -ge 2 ] || die "$1 needs a value after it."; }
 for t in jq gh; do command -v "$t" >/dev/null 2>&1 || die "$t is not on PATH."; done
 
 calls=0
@@ -179,10 +216,10 @@ cmd_price(){
   local repo="" since="" until="" source=jobs ans total n got=0 page=1
   while [ $# -gt 0 ]; do
     case "$1" in
-      --repo) repo="${2:-}"; shift 2 ;;
-      --since) since="${2:-}"; shift 2 ;;
-      --until) until="${2:-}"; shift 2 ;;
-      --source) source="${2:-}"; shift 2 ;;
+      --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
+      --since) need_value "$1" $#; since="$2"; shift 2 ;;
+      --until) need_value "$1" $#; until="$2"; shift 2 ;;
+      --source) need_value "$1" $#; source="$2"; shift 2 ;;
       *) die "price: $1 is not an argument it takes." ;;
     esac
   done
@@ -254,8 +291,8 @@ cmd_price_runs(){
   local repo="" runs=""
   while [ $# -gt 0 ]; do
     case "$1" in
-      --repo) repo="${2:-}"; shift 2 ;;
-      --runs) runs="${2:-}"; shift 2 ;;
+      --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
+      --runs) need_value "$1" $#; runs="$2"; shift 2 ;;
       *) die "price-runs: $1 is not an argument it takes." ;;
     esac
   done
@@ -340,11 +377,104 @@ FILES
   printf 'eligible: %s\n' "$verdict"
 }
 
+LINE_DIR="${MWR_LINE_DIR:-$HOME/.claude/state/merge-line}"
+# The repository's name becomes two folder names under the line's folder, so neither part may be a
+# dot name.
+line_repo(){   # line_repo <subcommand> <repo>: sets line_dir, or exits
+  [[ "$2" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "$1: --repo must be owner/name."
+  case "/$2/" in */./*|*/../*) die "$1: --repo must be owner/name." ;; esac
+  line_dir="$LINE_DIR/${2%%/*}/${2#*/}"
+}
+
+cmd_enabled(){
+  local repo="" ans rc verdict
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
+      *) die "enabled: $1 is not an argument it takes." ;;
+    esac
+  done
+  line_repo enabled "$repo"
+  if [ -e "$LINE_DIR/OFF" ]; then printf 'enabled: off off-file read=none calls=0\n'; return 0; fi
+  mktmp
+  calls=1
+  ans="$(gh api "repos/$repo/contents/.claude/merge-ahead.json" -H "Accept: application/vnd.github.raw" 2>"$tmp/err")"; rc=$?
+  if [ "$rc" -ne 0 ]; then
+    # gh names GitHub's status at the end of its error line, and a path that is not there is a 404.
+    if grep -q '(HTTP 404)' "$tmp/err" 2>/dev/null; then printf 'enabled: off no-switch read=absent calls=1\n'
+    else printf 'enabled: off unreadable read=failed calls=1\n'; fi
+    return 0
+  fi
+  verdict="$(printf '%s' "$ans" | jq -r 'if type == "object" and (.enabled | type) == "boolean" then (.enabled | tostring) else "malformed" end' 2>/dev/null)"
+  case "$verdict" in
+    true) printf 'enabled: on switched-on read=clean calls=1\n' ;;
+    false) printf 'enabled: off switched-off read=clean calls=1\n' ;;
+    *) printf 'enabled: off malformed read=failed calls=1\n' ;;
+  esac
+}
+
+cmd_record_merge(){
+  local repo="" pr="" head="" sha="" at="" now="" file line
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
+      --pr) need_value "$1" $#; pr="$2"; shift 2 ;;
+      --head) need_value "$1" $#; head="$2"; shift 2 ;;
+      --sha) need_value "$1" $#; sha="$2"; shift 2 ;;
+      --merged-at) need_value "$1" $#; at="$2"; shift 2 ;;
+      --now) need_value "$1" $#; now="$2"; shift 2 ;;
+      *) die "record-merge: $1 is not an argument it takes." ;;
+    esac
+  done
+  line_repo record-merge "$repo"
+  case "$pr" in ''|*[!0-9]*) die "record-merge: --pr must be a pull request number." ;; esac
+  [[ "$head" =~ ^[0-9a-f]{40}$ ]] || die "record-merge: --head must be a commit, 40 hex characters."
+  case "$now" in ''|*[!0-9]*) die "record-merge: --now must be the time in epoch seconds: it reads no clock." ;; esac
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || sha=""
+  iso_ok "$at" || at=""
+  file="$line_dir/merged.jsonl"
+  mkdir -p "$line_dir" 2>/dev/null || die "record-merge: could not make $line_dir."
+  if [ -f "$file" ] && jq -e -n --arg pr "$pr" --arg head "$head" --arg sha "$sha" \
+      'any(inputs; .pr == ($pr | tonumber) and .head == $head and (.sha // "") == $sha)' "$file" >/dev/null 2>&1; then
+    printf 'record-merge: already sha=%s\n' "${sha:-none}"; return 0
+  fi
+  line="$(jq -nc --arg repo "$repo" --arg pr "$pr" --arg head "$head" --arg sha "$sha" --arg at "$at" --arg now "$now" '
+    def or_null: if . == "" then null else . end;
+    {v: 1, repo: $repo, pr: ($pr | tonumber), head: $head, sha: ($sha | or_null), merged_at: ($at | or_null),
+     recorded: ($now | tonumber)}' 2>/dev/null)"
+  [ -n "$line" ] || die "record-merge: could not build the ledger line."
+  { printf '%s\n' "$line" >> "$file"; } 2>/dev/null || die "record-merge: could not append to $file."
+  printf 'record-merge: recorded sha=%s\n' "${sha:-none}"
+}
+
+cmd_sweep(){
+  local repo="" ans n names
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
+      *) die "sweep: $1 is not an argument it takes." ;;
+    esac
+  done
+  line_repo sweep "$repo"
+  api "repos/$repo/git/matching-refs/heads/merge-line/?per_page=100" || say_unreadable sweep api-error
+  read -r n names <<< "$(printf '%s' "$ans" | jq -r '
+    if type == "array" and all(.[]; type == "object" and (.ref | type) == "string") then
+      [.[] | .ref | select(startswith("refs/heads/merge-line/")) | ltrimstr("refs/heads/")]
+      | "\(length) \(.[0:5] | map(gsub("[^A-Za-z0-9._/-]"; "?")) | join(","))"
+    else error("not a list of branches") end' 2>/dev/null)"
+  case "$n" in ''|*[!0-9]*) say_unreadable sweep api-error ;; esac
+  if [ "$n" -eq 0 ]; then printf 'sweep: clean calls=%s\n' "$calls"
+  else printf 'sweep: leftover %s %s calls=%s\n' "$n" "$names" "$calls"; fi
+}
+
 sub="${1:-}"; [ $# -gt 0 ] && shift
 case "$sub" in
   price) cmd_price "$@" ;;
   price-runs) cmd_price_runs "$@" ;;
   eligible) cmd_eligible ;;
-  *) die "usage: merge-ahead.sh price|price-runs|eligible ... (see the file's header)" ;;
+  enabled) cmd_enabled "$@" ;;
+  record-merge) cmd_record_merge "$@" ;;
+  sweep) cmd_sweep "$@" ;;
+  *) die "usage: merge-ahead.sh price|price-runs|eligible|enabled|record-merge|sweep ... (see the file's header)" ;;
 esac
 exit 0

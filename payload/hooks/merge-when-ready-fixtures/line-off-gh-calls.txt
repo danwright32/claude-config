@@ -1,0 +1,21 @@
+pr view 7 --repo acme/widget --json number,state,headRefOid,headRefName,baseRefName,isCrossRepository,headRepositoryOwner,headRepository,statusCheckRollup,mergeStateStatus,url
+repo view acme/widget --json viewerPermission,defaultBranchRef
+api repos/acme/widget/actions/runs?status=success&event=pull_request&per_page=50
+api repos/acme/widget/git/ref/heads/feat/x
+api repos/acme/widget/compare/main...1111111111111111111111111111111111111111?per_page=1
+pr update-branch 7 --repo acme/widget
+pr view 7 --repo acme/widget --json number,state,headRefOid,headRefName,baseRefName,isCrossRepository,headRepositoryOwner,headRepository,statusCheckRollup,mergeStateStatus,url
+api repos/acme/widget/git/ref/heads/feat/x
+api repos/acme/widget/compare/main...2222222222222222222222222222222222222222?per_page=1
+pr view 7 --repo acme/widget --json number,state,headRefOid,headRefName,baseRefName,isCrossRepository,headRepositoryOwner,headRepository,statusCheckRollup,mergeStateStatus,url
+api repos/acme/widget/compare/main...2222222222222222222222222222222222222222?per_page=1
+api repos/acme/widget/actions/runs?head_sha=2222222222222222222222222222222222222222&per_page=100 --paginate
+api repos/acme/widget/contents/.github/workflows?ref=2222222222222222222222222222222222222222
+api repos/acme/widget/git/ref/heads/feat/x
+api repos/acme/widget/contents/tools/ci-unmeasured-summary.sh?ref=2222222222222222222222222222222222222222 --jq .path
+pr merge 7 --repo acme/widget --squash --match-head-commit 2222222222222222222222222222222222222222
+pr view 7 --repo acme/widget --json state,headRefOid,reviewDecision,author,mergeCommit,mergedAt
+api repos/acme/widget/git/ref/heads/feat/x
+pr list --repo acme/widget --base feat/x --state open --limit 1000 --json number
+pr list --repo acme/widget --base feat/x --state open --limit 1000 --json number
+api -X DELETE repos/acme/widget/git/refs/heads/feat/x

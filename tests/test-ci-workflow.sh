@@ -830,21 +830,21 @@ else
   # The second check over main's last runs (#3863): its red turns the fan in red as the streak's
   # does, and where both are red both are said, so neither hides behind the other's exit.
   bad=""
-  COLD_DRIFT=red COLD_DRIFT_WHY=why DEAL=success PARTS=success bash -c "$verdict" > /dev/null 2>&1 && bad="$bad 'red' passed;"
+  COST_DRIFT=red COST_DRIFT_WHY=why DEAL=success PARTS=success bash -c "$verdict" > /dev/null 2>&1 && bad="$bad 'red' passed;"
   for cs in green unmeasured ""; do
-    COLD_DRIFT="$cs" COLD_DRIFT_WHY=why DEAL=success PARTS=success bash -c "$verdict" > /dev/null 2>&1 || bad="$bad '$cs' failed;"
+    COST_DRIFT="$cs" COST_DRIFT_WHY=why DEAL=success PARTS=success bash -c "$verdict" > /dev/null 2>&1 || bad="$bad '$cs' failed;"
   done
-  COLD_STREAK=red COLD_STREAK_WHY=why COLD_DRIFT=green COLD_DRIFT_WHY=why DEAL=success PARTS=success bash -c "$verdict" > /dev/null 2>&1 && bad="$bad a red streak passed beside a green second check;"
-  both="$(COLD_STREAK=red COLD_STREAK_WHY=the-streak-why COLD_DRIFT=red COLD_DRIFT_WHY=the-drift-why DEAL=success PARTS=success bash -c "$verdict" 2>&1)" && bad="$bad both red passed;"
+  COLD_STREAK=red COLD_STREAK_WHY=why COST_DRIFT=green COST_DRIFT_WHY=why DEAL=success PARTS=success bash -c "$verdict" > /dev/null 2>&1 && bad="$bad a red streak passed beside a green second check;"
+  both="$(COLD_STREAK=red COLD_STREAK_WHY=the-streak-why COST_DRIFT=red COST_DRIFT_WHY=the-drift-why DEAL=success PARTS=success bash -c "$verdict" 2>&1)" && bad="$bad both red passed;"
   case "$both" in *the-streak-why*the-drift-why*) ;; *) bad="$bad with both red it said only: $(tr '\n' '|' <<< "$both" | cut -c1-300);" ;; esac
-  said="$(COLD_DRIFT=unmeasured COLD_DRIFT_WHY=the-drift-why DEAL=success PARTS=success bash -c "$verdict" 2>&1)"
+  said="$(COST_DRIFT=unmeasured COST_DRIFT_WHY=the-drift-why DEAL=success PARTS=success bash -c "$verdict" 2>&1)"
   case "$said" in *"::warning"*the-drift-why*) ;; *) bad="$bad an unmeasured second check is not a warning naming why;" ;; esac
   [ -z "$bad" ] \
-    && check "#3863 the fan in is red when the cold cost case ran slow over main's last runs, and only then" ok \
-    || check "#3863 the fan in is red when the cold cost case ran slow over main's last runs, and only then" "${bad# }"
+    && check "#3863 the fan in is red when a drafts gate cost row ran slow over main's last runs, and only then" ok \
+    || check "#3863 the fan in is red when a drafts gate cost row ran slow over main's last runs, and only then" "${bad# }"
   # The runner wait over main's last runs (#4523): slow is a warning in the log and a line on the
   # summary page and never turns the fan in red, unmeasured is a warning saying why, and beside a
-  # red cold cost answer both are said.
+  # red cost rows answer both are said.
   bad=""
   for cs in slow green unmeasured ""; do
     RUNNER_WAIT="$cs" RUNNER_WAIT_WHY=why DEAL=success PARTS=success bash -c "$verdict" > /dev/null 2>&1 || bad="$bad '$cs' failed;"
@@ -853,8 +853,8 @@ else
   said="$(GITHUB_STEP_SUMMARY="$TMPROOT/wait-summary" RUNNER_WAIT=slow RUNNER_WAIT_WHY=the-wait-why DEAL=success PARTS=success bash -c "$verdict" 2>&1)"
   case "$said" in *"::warning title=Runs waited too long for a runner"*the-wait-why*) ;; *) bad="$bad a slow runner wait is not a warning naming why: $(tr '\n' '|' <<< "$said" | cut -c1-300);" ;; esac
   grep -qF 'the-wait-why' "$TMPROOT/wait-summary" || bad="$bad a slow runner wait left no line on the summary page;"
-  both="$(COLD_DRIFT=red COLD_DRIFT_WHY=the-drift-why RUNNER_WAIT=slow RUNNER_WAIT_WHY=the-wait-why DEAL=success PARTS=success bash -c "$verdict" 2>&1)" && bad="$bad a red cold cost answer beside a slow wait passed;"
-  case "$both" in *the-drift-why*the-wait-why*) ;; *) bad="$bad beside a red cold cost answer it said only: $(tr '\n' '|' <<< "$both" | cut -c1-300);" ;; esac
+  both="$(COST_DRIFT=red COST_DRIFT_WHY=the-drift-why RUNNER_WAIT=slow RUNNER_WAIT_WHY=the-wait-why DEAL=success PARTS=success bash -c "$verdict" 2>&1)" && bad="$bad a red cost rows answer beside a slow wait passed;"
+  case "$both" in *the-drift-why*the-wait-why*) ;; *) bad="$bad beside a red cost rows answer it said only: $(tr '\n' '|' <<< "$both" | cut -c1-300);" ;; esac
   said="$(RUNNER_WAIT=unmeasured RUNNER_WAIT_WHY=the-wait-why DEAL=success PARTS=success bash -c "$verdict" 2>&1)"
   case "$said" in *"::warning"*the-wait-why*) ;; *) bad="$bad an unmeasured runner wait is not a warning naming why;" ;; esac
   [ -z "$bad" ] \
@@ -885,10 +885,10 @@ done
 # tool's settle mode, which words a walk that exited non zero or ran past its time and counts it;
 # the cases that run the step are below, with the cold reading's.
 miss=""
-for want in 'COLD_DRIFT:[[:space:]]*\$\{\{ needs\.deal\.outputs\.cold-drift \}\}' 'COLD_DRIFT_WHY:[[:space:]]*\$\{\{ needs\.deal\.outputs\.cold-drift-why \}\}'; do
+for want in 'COST_DRIFT:[[:space:]]*\$\{\{ needs\.deal\.outputs\.cost-drift \}\}' 'COST_DRIFT_WHY:[[:space:]]*\$\{\{ needs\.deal\.outputs\.cost-drift-why \}\}'; do
   grep -qE "$want" <<< "$venv" || miss="$miss the verdict has no $want;"
 done
-for want in 'cold-drift:[[:space:]]*\$\{\{ steps\.cold-streak\.outputs\.cold-drift \}\}' 'cold-drift-why:[[:space:]]*\$\{\{ steps\.cold-streak\.outputs\.cold-drift-why \}\}' \
+for want in 'cost-drift:[[:space:]]*\$\{\{ steps\.cold-streak\.outputs\.cost-drift \}\}' 'cost-drift-why:[[:space:]]*\$\{\{ steps\.cold-streak\.outputs\.cost-drift-why \}\}' \
   'timeout 150 bash tools/ci-cold-cost-streak\.sh > "\$RUNNER_TEMP/cold-walk\.out"' \
   'bash tools/ci-cold-cost-streak\.sh settle "\$RUNNER_TEMP/cold-walk\.out" "\$rc" > "\$RUNNER_TEMP/cold-streak\.out"'; do
   grep -qE "$want" <<< "$deal_code" || miss="$miss the deal job has no $want;"
@@ -933,8 +933,8 @@ wf_cap_n="$(whole_above_zero "$wf_cap")" || wf_cap_n=""
   && check "#4355 the deal job deals into parts worked out from the target ($wf_target s) up to the cap ($wf_cap)" ok \
   || check "#4355 the deal job deals into parts worked out from the target up to the cap" "HOOK_TESTS_DEAL '$(deal_setting HOOK_TESTS_DEAL)', target '$wf_target', cap '$wf_cap'"
 # The cap is held under the one page of 100 the helpers read a run's jobs and artifacts in: a green
-# run uploads up to three artifacts per part (part-unmeasured, part-timings, part-cold-cost), its
-# runner-wait record and its green-tree record, and merge-when-ready.sh looks for that record, and
+# run uploads up to four artifacts per part (part-unmeasured, part-timings, part-cold-cost, part-cost-rows),
+# its runner-wait record and its green-tree record, and merge-when-ready.sh looks for that record, and
 # ci-cold-cost-streak.sh counts part-unmeasured records against part jobs, in that one page. Each page size is read from the file.
 # The reads are the helper's of the run a reuse stood on ($from, in ut_follow_reuse) and the walk's of
 # each run that proved a tree ($run_id); a read of none is a page of 0, which fails.
@@ -948,7 +948,7 @@ for fv in "$DIR/../payload/hooks/lib/merge-when-ready.sh|from" "$DIR/../tools/ci
 done
 least_page="$(tr ' ' '\n' <<< "$pages" | grep . | sort -n)"
 least_page="${least_page%%$'\n'*}"
-{ [ -n "$wf_cap_n" ] && [ "${least_page:-0}" -gt 0 ] && [ $(( wf_cap_n * 3 + 2 )) -le "$least_page" ]; } \
+{ [ -n "$wf_cap_n" ] && [ "${least_page:-0}" -gt 0 ] && [ $(( wf_cap_n * 4 + 2 )) -le "$least_page" ]; } \
   && check "#4355 the cap's jobs and artifacts fit the one page the merge helper and the cold cost walk read ($wf_cap parts, page $least_page)" ok \
   || check "#4355 the cap's jobs and artifacts fit the one page the merge helper and the cold cost walk read" "cap '$wf_cap', pages read:$pages"
 
@@ -1323,21 +1323,26 @@ untested_wiring(){ # untested_wiring <workflow> -> ok, or each thing missing
     || out="$out the fan in runs the tool with no checkout before it;"
   [ -z "$out" ] && echo ok || echo "${out# }"
 }
-# THE COLD COST READING EACH PART KEEPS (#3863). tools/ci-cold-cost-streak.sh holds the cold cost
-# case over main's last nine runs, and a run's reading is in its part's log and nowhere else. So the
-# part that ran the drafts gate's suite keeps that one line and hands it on as part-cold-cost-<part>,
-# kept as long as the green record of the tree. The step's own script is run here on a log holding
-# the note and on one without it: a part with no note must hand on nothing, never an empty record.
+# THE COST READINGS EACH PART KEEPS (#3863, #4370). tools/ci-cold-cost-streak.sh holds every drafts
+# gate cost row over main's last nine runs, and a run's readings are in its part's log and nowhere
+# else. So each part keeps its cost lines and hands them on as part-cost-rows-<part>, and the part
+# that ran the drafts gate's main suite also its cold line alone as part-cold-cost-<part>, which is
+# all a run from before #4370 has, each kept as long as the green record of the tree. Each step's
+# own script is run here, from the checkout's root as the job runs it, on a log holding the cold
+# note and a note that is not a cost row, and on one holding only the latter: a part with no cost
+# line must hand on nothing, never an empty record.
 COLD_KEEP_STEP="Keep this part's cold cost reading"
 COLD_UPLOAD_STEP="Hand this part's cold cost reading to the check over main's last runs"
-cold_kept(){ # cold_kept <workflow> -> ok, or each thing missing
+ROWS_KEEP_STEP="Keep this part's cost rows"
+ROWS_UPLOAD_STEP="Hand this part's cost rows to the check over main's last runs"
+kept_and_handed(){ # kept_and_handed <workflow> <keep step> <upload step> <artifact name> <file> -> ok, or each thing missing
   local out="" keep up body d s
-  keep="$(step_lines "$1" parts "$COLD_KEEP_STEP")"; up="$(step_lines "$1" parts "$COLD_UPLOAD_STEP")"
-  [ -n "$keep" ] || out="$out no part step keeps the cold reading;"
-  if [ -z "$up" ]; then out="$out no part step hands the cold reading on;"
+  keep="$(step_lines "$1" parts "$2")"; up="$(step_lines "$1" parts "$3")"
+  [ -n "$keep" ] || out="$out no part step keeps the reading;"
+  if [ -z "$up" ]; then out="$out no part step hands the reading on;"
   else
-    grep -qE 'name:[[:space:]]*part-cold-cost-\$\{\{ matrix\.part \}\}' <<< "$up" && grep -qE 'path:[[:space:]]*\$\{\{ runner\.temp \}\}/cold-cost\.txt' <<< "$up" \
-      || out="$out the upload is not part-cold-cost-<part> of the kept line;"
+    grep -qE "name:[[:space:]]*$4-\\\$\{\{ matrix\.part \}\}" <<< "$up" && grep -qE "path:[[:space:]]*\\\$\{\{ runner\.temp \}\}/${5//./\\.}" <<< "$up" \
+      || out="$out the upload is not $4-<part> of the kept $5;"
     grep -qE 'retention-days:[[:space:]]*7[[:space:]]*$' <<< "$up" || out="$out the reading is not kept the 7 days the tree's green record is;"
     grep -qE 'if-no-files-found:[[:space:]]*ignore' <<< "$up" || out="$out a part with no reading does not pass over the upload quietly;"
   fi
@@ -1346,27 +1351,42 @@ cold_kept(){ # cold_kept <workflow> -> ok, or each thing missing
     grep -qE 'continue-on-error:[[:space:]]*true' <<< "$s" || out="$out a step of it can turn the part red;"
     grep -qF "needs.deal.outputs.reused-run == ''" <<< "$s" || out="$out a step of it runs where no suite ran;"
   done
-  body="$(step_run_body "$1" parts "$COLD_KEEP_STEP")"
+  body="$(step_run_body "$1" parts "$2")"
   if [ -n "$body" ]; then
-    d="$TMPROOT/cold-kept"; rm -rf "$d"; mkdir -p "$d/with" "$d/without"
+    d="$TMPROOT/kept-$4"; rm -rf "$d"; mkdir -p "$d/with" "$d/without"
     printf '%s\n' "PASS test-a.sh" \
       "          note: drafts gate on Linux, bash tests/test-claude-sync.sh from an empty cache: at 68.4 (10.66 s of processor time, unit 0.156 s, ceiling 80.0, samples 68.4) (#3167)" \
       "          note: drafts gate phases on Linux, bash tests/test-claude-sync.sh cold (#3170): 6.884 s" > "$d/with/run-all-tests.log"
     printf '%s\n' "PASS test-a.sh" "          note: drafts gate phases on Linux, bash tests/test-claude-sync.sh cold (#3170): 6.884 s" > "$d/without/run-all-tests.log"
-    RUNNER_TEMP="$d/with" bash -e -c "$body" > /dev/null 2>&1 || out="$out the keep step failed on a log holding the note;"
-    [ "$(cat "$d/with/cold-cost.txt" 2>/dev/null)" = "$(sed -n 2p "$d/with/run-all-tests.log")" ] \
-      || out="$out from a log holding the note it kept '$(head -c 200 "$d/with/cold-cost.txt" 2>&1)';"
-    RUNNER_TEMP="$d/without" bash -e -c "$body" > /dev/null 2>&1 || out="$out the keep step failed on a log without the note;"
-    [ ! -e "$d/without/cold-cost.txt" ] || out="$out from a log without the note it still left a record;"
+    (cd "$DIR/.." && RUNNER_TEMP="$d/with" bash -e -c "$body") > /dev/null 2>&1 || out="$out the keep step failed on a log holding the note;"
+    [ "$(cat "$d/with/$5" 2>/dev/null)" = "$(sed -n 2p "$d/with/run-all-tests.log")" ] \
+      || out="$out from a log holding the note it kept '$(head -c 200 "$d/with/$5" 2>&1)';"
+    (cd "$DIR/.." && RUNNER_TEMP="$d/without" bash -e -c "$body") > /dev/null 2>&1 || out="$out the keep step failed on a log without the note;"
+    [ ! -e "$d/without/$5" ] || out="$out from a log without the note it still left a record;"
   else
     [ -z "$keep" ] || out="$out the keep step has no run: | script to try;"
   fi
   [ -z "$out" ] && echo ok || echo "${out# }"
 }
-r="$(cold_kept "$REAL")"
+r="$(kept_and_handed "$REAL" "$COLD_KEEP_STEP" "$COLD_UPLOAD_STEP" part-cold-cost cold-cost.txt)"
 [ "$r" = ok ] \
   && check "#3863 the part that ran the drafts gate's suite keeps its cold reading and hands it on, and a part with none hands on nothing" ok \
   || check "#3863 the part that ran the drafts gate's suite keeps its cold reading and hands it on, and a part with none hands on nothing" "$r"
+r="$(kept_and_handed "$REAL" "$ROWS_KEEP_STEP" "$ROWS_UPLOAD_STEP" part-cost-rows cost-rows.txt)"
+[ "$r" = ok ] \
+  && check "#4370 each part keeps the cost lines tools/gate-cost-rows.py picks out of its log and hands them on, and a part with none hands on nothing" ok \
+  || check "#4370 each part keeps the cost lines tools/gate-cost-rows.py picks out of its log and hands them on, and a part with none hands on nothing" "$r"
+# A reader that could not read the part's log is not a part with no rows: the step warns, and still
+# hands nothing on and stays green.
+body="$(step_run_body "$REAL" parts "$ROWS_KEEP_STEP")"
+d="$TMPROOT/kept-unreadable"; rm -rf "$d"; mkdir -p "$d"
+said="$(cd "$DIR/.." && RUNNER_TEMP="$d" bash -e -c "$body" 2>&1)"; rc=$?
+[ "$rc" = 0 ] && [[ "$said" == *"::warning::"*"could not be read"* ]] && [[ "$said" != *"holds no drafts gate cost row, so"* ]] && [ ! -e "$d/cost-rows.txt" ] \
+  && check "#4370 a part whose log the reader cannot read warns that its rows went unread, never that it holds none" ok \
+  || check "#4370 a part whose log the reader cannot read warns that its rows went unread, never that it holds none" "exit $rc: ${said:0:300}"
+grep -qF -- "-p 'part-cost-rows-*'" "$DIR/../tools/ci-cold-cost-streak.sh" \
+  && check "#4370 the walk over main's runs downloads the record the parts hand on" ok \
+  || check "#4370 the walk over main's runs downloads the record the parts hand on" "tools/ci-cold-cost-streak.sh asks for no part-cost-rows-* artifact"
 
 # THE PARTS JOB CHECKS OUT THE WHOLE HISTORY (#4054). The drafts gate's four cold cost cases are
 # held to a share over the gate of one pinned commit, unpacked from the checkout, and the list of
@@ -1474,7 +1494,7 @@ else
     k=$((k + 1))
     got="$(cold_push past "$CP/home-past" "$CP/past")"
     case "$got" in
-      "cold-streak=unmeasured"$'\n'"cold-streak-why=the walk over main's recent runs ran past the seconds the workflow gives it and was stopped (exit 124)"*$'\n'"cold-drift=unmeasured"$'\n'"cold-drift-why=the walk over main's recent runs ran past the seconds the workflow gives it and was stopped (exit 124)"*" That is $k push(es) to main in a row"*$'\n'"exit 0") ;;
+      "cold-streak=unmeasured"$'\n'"cold-streak-why=the walk over main's recent runs ran past the seconds the workflow gives it and was stopped (exit 124)"*$'\n'"cost-drift=unmeasured"$'\n'"cost-drift-why=the walk over main's recent runs ran past the seconds the workflow gives it and was stopped (exit 124)"*" That is $k push(es) to main in a row"*$'\n'"exit 0") ;;
       *) bad="$bad push $k: $(tr '\n' '|' <<< "$got" | cut -c1-400);" ;;
     esac
   done
@@ -1483,7 +1503,7 @@ else
     || check "#3863 a walk the step's clock stopped is an unmeasured answer on each push up to one short of the setting, counted in the folder the cache carries" "${bad# }"
   got="$(cold_push past "$CP/home-past" "$CP/past")"
   case "$got" in
-    "cold-streak=unmeasured"$'\n'*$'\n'"cold-drift=red"$'\n'"cold-drift-why=this check has given no green or red answer on $COLD_MAX pushes to main in a row"*"ran past the seconds the workflow gives it and was stopped (exit 124)"*$'\n'"exit 0")
+    "cold-streak=unmeasured"$'\n'*$'\n'"cost-drift=red"$'\n'"cost-drift-why=this check has given no green or red answer on $COLD_MAX pushes to main in a row"*"ran past the seconds the workflow gives it and was stopped (exit 124)"*$'\n'"exit 0")
       check "#3863 and on the push that reaches the setting the step hands the fan in a red second answer, saying the walk ran past its seconds" ok ;;
     *) check "#3863 and on the push that reaches the setting the step hands the fan in a red second answer, saying the walk ran past its seconds" "$(tr '\n' '|' <<< "$got" | cut -c1-500)" ;;
   esac
@@ -1494,7 +1514,7 @@ else
   rm -rf "$CP/home-past/.cache"
   got="$(cold_push past "$CP/home-past" "$CP/past")"
   case "$got" in
-    *$'\n'"cold-drift=unmeasured"$'\n'"cold-drift-why="*" That is 1 push(es) to main in a row"*"Nothing was kept from an earlier push"*$'\n'"exit 0")
+    *$'\n'"cost-drift=unmeasured"$'\n'"cost-drift-why="*" That is 1 push(es) to main in a row"*"Nothing was kept from an earlier push"*$'\n'"exit 0")
       check "#3863 where the cache handed back nothing the step starts the count at one and says nothing was kept" ok ;;
     *) check "#3863 where the cache handed back nothing the step starts the count at one and says nothing was kept" "$(tr '\n' '|' <<< "$got" | cut -c1-500)" ;;
   esac
@@ -1502,14 +1522,14 @@ else
   cold_push runs "$CP/home-runs" "$CP/runs" > /dev/null
   got="$(cold_push runs "$CP/home-runs" "$CP/runs")"
   case "$got" in
-    "cold-streak=unmeasured"$'\n'"cold-streak-why=no repository was named"*$'\n'"cold-drift=unmeasured"$'\n'"cold-drift-why=no repository was named"*" That is 2 push(es) to main in a row"*$'\n'"exit 0")
+    "cold-streak=unmeasured"$'\n'"cold-streak-why=no repository was named"*$'\n'"cost-drift=unmeasured"$'\n'"cost-drift-why=no repository was named"*" That is 2 push(es) to main in a row"*$'\n'"exit 0")
       check "#3863 a walk that ran and answered unmeasured is counted through the same step" ok ;;
     *) check "#3863 a walk that ran and answered unmeasured is counted through the same step" "$(tr '\n' '|' <<< "$got" | cut -c1-500) stderr: $(tr '\n' '|' < "$CP/err-runs" | cut -c1-300)" ;;
   esac
   # The count itself failing: nothing counted this push, so the answer is red at once, in words.
   got="$(cold_push broken "$CP/home-broken" "$CP/runs" "$CP/broken")"
   case "$got" in
-    "cold-streak=unmeasured"$'\n'"cold-streak-why=the count of main's unanswered pushes itself exited 3 after a walk that exited 0"*$'\n'"cold-drift=red"$'\n'"cold-drift-why=the count of main's unanswered pushes itself exited 3 after a walk that exited 0, so this push was not counted"*$'\n'"exit 0")
+    "cold-streak=unmeasured"$'\n'"cold-streak-why=the count of main's unanswered pushes itself exited 3 after a walk that exited 0"*$'\n'"cost-drift=red"$'\n'"cost-drift-why=the count of main's unanswered pushes itself exited 3 after a walk that exited 0, so this push was not counted"*$'\n'"exit 0")
       check "#3863 a count that itself exits non zero is a red second answer at once, naming both exits, and the step still passes" ok ;;
     *) check "#3863 a count that itself exits non zero is a red second answer at once, naming both exits, and the step still passes" "$(tr '\n' '|' <<< "$got" | cut -c1-500)" ;;
   esac
