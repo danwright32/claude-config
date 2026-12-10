@@ -320,6 +320,29 @@ test("a checkout that moved to another commit while the capture ran records no l
   rmSync(dir, { recursive: true, force: true });
 });
 
+test("a tracked file changed while the capture ran, on the same commit, leaves the list out and says so, read from real git", async () => {
+  const committed = () => {
+    const dir = checkout();
+    writeFileSync(join(dir, ".git", "info", "exclude"), "generated.css\nreads.json\ncap/\n");
+    const git = (...args) => spawnSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { encoding: "utf8" });
+    assert.equal(git("commit", "-q", "-m", "fixture").status, 0, "the fixture commits");
+    return { dir, head: git("rev-parse", "HEAD").stdout.trim() };
+  };
+  const clean = committed();
+  const control = await capture(withReads(clean.dir, ["src/tokens.css"]), fakeBrowser(), FRAMES);
+  assert.deepEqual(control.reads, ["settled.checks.js", "settled.html", "src/tokens.css"], "control: a checkout left alone keeps its list");
+  assert.equal(control.dirty, false);
+  const changed = committed();
+  // The lister runs after the checkout was read clean, so the change lands while the capture runs.
+  const cap = await capture(withReads(changed.dir, ["src/tokens.css"], { readsFrom: "echo '/* edited */' >> src/tokens.css; cat reads.json" }), fakeBrowser(), FRAMES);
+  assert.ok(!("reads" in cap), "no list is recorded");
+  assert.equal(cap.commit, changed.head);
+  assert.equal(cap.dirty, true, "the capture records the checkout as dirty, which the close gate refuses");
+  assert.match(cap.notes.join("\n"), /changed while the capture ran.*there with uncommitted changes/s);
+  rmSync(clean.dir, { recursive: true, force: true });
+  rmSync(changed.dir, { recursive: true, force: true });
+});
+
 test("a lister that fails, or prints something that is no list, is refused before anything is drawn", async () => {
   const dir = checkout();
   const b = fakeBrowser();
