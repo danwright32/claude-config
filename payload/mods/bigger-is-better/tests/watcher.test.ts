@@ -4,6 +4,7 @@ import { SMALL_EDIT_TEST_BAR, tidy } from '../hooks/passes.ts'
 import { STORE_VERSIONS_SINCE } from '../hooks/versions.ts'
 import { MERGE_ASK_AGAIN_MS, behind, pathsOf } from '../hooks/watcher.ts'
 import { TWO } from './fixtures.ts'
+import { API_MERGE_FIXTURES } from './mod-kit/tests/api-merge-fixtures.ts'
 import { APP, KIT, OLD_RELEASE, T0, answered, onBranch, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
 const CLAIM = 'mcp__bigger-is-better__claim'
@@ -338,6 +339,27 @@ test('a merge ends the claim on the branch that merged, through the merge helper
   expect(lines(w, 'pass-ended').map(l => l.subject)).toEqual([`${APP}@12-faster-report`])
   await edit(w, $)
   expect(held(w)[0]).toMatchObject({ why: 'pass-ended' })
+})
+
+test("#4788: a merge sent to a pull request through GitHub's API ends the claim on the branch that merged, and one sent as a GraphQL document, which names no pull request to ask about, ends none and is logged", KIT, async ($, on) => {
+  const w = await app($, on)
+  await claimed($, w)
+  const sent = (why: string): string => {
+    const words = API_MERGE_FIXTURES.find(f => f.why === why)?.words ?? []
+    w.tctl.pipeline[words.join(' ')] = [{ words: [...words] }]
+    return words.join(' ')
+  }
+  w.tctl.prs['34'] = { ...MERGED, closingIssuesReferences: [] }
+  await w.call($, 'Bash', { command: sent('a GraphQL document whose mutation merges a pull request') })
+  expect(lines(w, 'pass-ended')).toEqual([])
+  expect(lines(w, 'merge-unread').at(-1)).toMatchObject({ why: 'no-pull-named', by: 'graphql' })
+  // A call to the same address that sends nothing is no merge to follow.
+  const asked = views(w).length
+  await w.call($, 'Bash', { command: sent('the same address read, not written') })
+  expect(views(w)).toHaveLength(asked)
+  await w.call($, 'Bash', { command: sent('the REST merge of a pull request, its repository in the address') })
+  expect(views(w).at(-1)).toEqual(['gh', 'pr', 'view', '34', '--repo', 'sam/app', '--json', 'number,state,headRefName,closingIssuesReferences'])
+  expect(lines(w, 'pass-ended').map(l => l.subject)).toEqual([`${APP}@12-faster-report`])
 })
 
 test('a pull request still open after its merge command is asked about again at a later command, and ends its pass once merged', KIT, async ($, on) => {
