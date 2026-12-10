@@ -218,15 +218,17 @@ gha_gh(){
   gha__one "$@"
 }
 
-# RUN AS A COMMAND, for the Python twin, which cannot source this file:
+# RUN AS A COMMAND, for the Python twin and claude-sync, which do not source this file:
 #   gh ARGS...      gha_gh ARGS...; exits with its exit
 #   floor [LIMIT]   the floor for a bucket of LIMIT (5000)
 #   stop-exit WHAT  gha_stop_exit WHAT
+#   said            prints why the run is stopped and exits 0, or prints nothing and exits 1
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   case "${1:-}" in
     gh) shift; gha_gh "$@"; exit $? ;;
     floor) gha_floor "${2:-5000}"; echo; exit 0 ;;
     stop-exit) gha_stop_exit "${2:-the reader}" ;;
-    *) echo "usage: gh-allowance.sh gh ARGS... | floor [LIMIT] | stop-exit WHAT" >&2; exit 64 ;;
+    said) gha_stopped || exit 1; printf '%s\n' "$GHA_SAID"; exit 0 ;;
+    *) echo "usage: gh-allowance.sh gh ARGS... | floor [LIMIT] | stop-exit WHAT | said" >&2; exit 64 ;;
   esac
 fi

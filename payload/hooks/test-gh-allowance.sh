@@ -164,6 +164,13 @@ check "#4841 a stop found by a child process of the run holds in the run" "rc=75
 check_eq "#4841 ... with GitHub asked once" "1" "$(calls)"
 out="$(GHA_RUN=another run_sh 'gha_stopped && echo STOPPED || echo running')"
 check_eq "#4841 another run is not stopped by it" "running" "$out"
+# Run as a command, `said` prints why the run is stopped, for a reader that words its own message
+# (claude-sync's CI gate), and prints nothing, exiting 1, for a run that is not.
+out="$(bash "$LIB" said; echo "rc=$?")"
+check "#4841 said, run as a command, prints why the run is stopped" "100 of 5000" "$out"
+check "#4841 ... and exits 0" "rc=0" "$out"
+out="$(GHA_RUN=another bash "$LIB" said; echo "rc=$?")"
+check_eq "#4841 said for a run not stopped prints nothing and exits 1" "rc=1" "$out"
 
 # Once GitHub's reset time has passed, the allowance is back and the stop no longer holds.
 scenario $'core 100 5000 1796938557 -\t[1]' $'core 4999 5000 1796942157 -\t[2]'

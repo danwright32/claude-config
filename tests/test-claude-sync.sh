@@ -16515,6 +16515,40 @@ out_rl4="$(CI_RL_KIND=other403 CI_RESET="$_rl_reset" ci_case ratelimited4 rateli
 check "#593 a 403 that is not a rate limit is not called one" \
   "case \"\$out_rl4\" in *'rate limit'*) false ;; *'could not read whether'*) true ;; *) false ;; esac"
 
+# THE ALLOWANCE FLOOR (claude-config#4841). The watcher's verdict reads go through
+# lib/gh-allowance.sh, so a run that has already seen the account's allowance fall under the floor
+# kept for merges asks GitHub nothing more and says so, rather than spending the reserve one commit
+# at a time. The run is held here by a call made through the helper first, under the same GHA_RUN,
+# with a stand in gh that answers as gh does under GH_DEBUG=api with 100 of 5000 left.
+_gha_dir="$WORK/ci-gha-state"; mkdir -p "$_gha_dir"
+cat > "$WORK/ci-low-gh" <<STUB
+#!/usr/bin/env bash
+. "${SCRIPT%/*}/payload/hooks/gh-allowance-fixtures/fake-log.sh"
+gha_fake_log core 100
+printf '[]\n'
+STUB
+chmod +x "$WORK/ci-low-gh"
+GH_ALLOWANCE_GH="$WORK/ci-low-gh" GH_ALLOWANCE_STATE_DIR="$_gha_dir" GHA_RUN=ci-held \
+  bash "${SCRIPT%/*}/payload/hooks/lib/gh-allowance.sh" gh api user >/dev/null 2>&1
+check "#4841 the fixture really holds the run (its stop is recorded)" \
+  "[ -f '$_gha_dir/gh-allowance-stop.ci-held' ]"
+: > "$CI_CALLS"
+out_floor="$(GH_ALLOWANCE_STATE_DIR="$_gha_dir" GHA_RUN=ci-held ci_case floor success)"
+dbg "#4841 allowance floor: $out_floor"
+check "#4841 a run held at the allowance floor does not ask GitHub for the verdict" \
+  "! grep -q 'check-runs' '$CI_CALLS'"
+check "#4841 so the head is not applied on a verdict nobody read" "! ci_applied floor"
+check "#4841 and it names the allowance floor as the cause, not gh's login" \
+  "case \"\$out_floor\" in *'allowance'*'floor'*) true ;; *) false ;; esac"
+check "#4841 and it is the unreadable outcome, on the same clock as a rate limit" \
+  "case \"\$out_floor\" in *'SEND-OUTCOME ci-unreadable'*) true ;; *) false ;; esac"
+# The control: the same tick in a run nobody held reads the verdict and applies a green head, so
+# the refusal above is the floor's and not the fixture's.
+: > "$CI_CALLS"
+out_floor_ok="$(GH_ALLOWANCE_STATE_DIR="$_gha_dir" GHA_RUN=ci-free ci_case floor-free success)"
+check "#4841 a run not held reads the verdict through the helper and applies a green head" \
+  "grep -q 'check-runs' '$CI_CALLS' && ci_applied floor-free"
+
 # AN UNREADABLE VERDICT MUST NOT BLOCK FOR EVER (claude-config#327). Failing closed is right while
 # the answer might still arrive, and wrong once it is clear no answer is coming: gh not logged in,
 # no network, or a remote that is not GitHub all produce this state permanently, and the gate then
@@ -16748,8 +16782,8 @@ check "#391 and says nothing at all once there is no record" \
   "[ -z \"\$out_rdstk2\" ]"
 # The record ci_publish_a keeps: 15 cases and the two clock commits, every one on the shared main
 # when it was published, so no refusal above passed on a commit that was never there (#2460).
-check "#2460 every commit A published reached the shared main, all 17 of them" \
-  "[ \"\$(grep -c '^landed ' '$WORK/ci-publish.log')\" -eq 17 ] && ! grep -q '^MISSING ' '$WORK/ci-publish.log'"
+check "#2460 every commit A published reached the shared main, all 19 of them" \
+  "[ \"\$(grep -c '^landed ' '$WORK/ci-publish.log')\" -eq 19 ] && ! grep -q '^MISSING ' '$WORK/ci-publish.log'"
 
 section "== the Mac that SENT a commit learns when its tests failed (#340) =="
 # needs: only a commit CI has passed is applied automatically

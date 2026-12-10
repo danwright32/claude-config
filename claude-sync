@@ -13444,10 +13444,29 @@ remote_ci_state(){   # $1 = commit sha  [$2 = the one check to read, by name]
   [ -n "${1:-}" ] || { printf 'unreadable'; return 0; }
   # gh's complaint is kept, because ONE kind of unreadable has a cause and an end worth saying: the
   # account's REST limit used up, usually by another session on this Mac (claude-config#593).
+  # Asked unnamed, by the watcher, the status line and newest_tested_ancestor's walk, up to
+  # SYNC_CI_TESTED_SEARCH a tick, so it goes through the allowance floor (claude-config#4841): once
+  # an answer leaves the account under the floor kept for merges, the rest of this run asks nothing
+  # more and reads as allowance-floor. The run is this claude-sync process unless a caller named one.
+  # The named read is the sync pull request's merge, which the floor keeps room for, so it is plain.
+  # A clone without the helper reads as it did before it.
+  local held=() lib="$SYNC_SELF_PAYLOAD/hooks/lib/gh-allowance.sh"
+  [ -n "${2:-}" ] || [ ! -f "$lib" ] \
+    || held=(env GH_ALLOWANCE_GH="$gh" GHA_RUN="${GHA_RUN:-claude-sync.$$}" bash "$lib")
   local err rc=0
   err="$(mktemp "${TMPDIR:-/tmp}/claude-sync-ci-err.XXXXXXXX" 2>/dev/null)" || err=""
-  out="$(${bound[@]+"${bound[@]}"} "$gh" api "repos/$slug/commits/$1/check-runs" \
-        --jq "$jq" 2>"${err:-/dev/null}")" || rc=$?
+  if [ "${#held[@]}" -gt 0 ]; then
+    out="$("${held[@]}" gh api "repos/$slug/commits/$1/check-runs" \
+          --jq "$jq" 2>"${err:-/dev/null}")" || rc=$?
+  else
+    out="$(${bound[@]+"${bound[@]}"} "$gh" api "repos/$slug/commits/$1/check-runs" \
+          --jq "$jq" 2>"${err:-/dev/null}")" || rc=$?
+  fi
+  if [ "$rc" -eq 75 ] && [ "${#held[@]}" -gt 0 ]; then
+    [ -n "$err" ] && rm -f "$err"
+    printf 'allowance-floor'
+    return 0
+  fi
   if [ "$rc" -eq 124 ] && [ -n "${2:-}" ]; then
     [ -n "$err" ] && rm -f "$err"
     printf 'timed-out'
@@ -13502,8 +13521,15 @@ neutral"*) printf 'cancelled'; return 0 ;; esac
 # time, said in Eastern time. A secondary limit, which remote_ci_state recognised from gh's own
 # error text, has no time to quote, so it is named as that rather than handed a time nobody should
 # wait for (L11).
-ci_rate_limit_note(){   # $1 = rate-limited | rate-limited-secondary -> one clause
-  local gh reading remaining reset now when
+ci_rate_limit_note(){   # $1 = rate-limited | rate-limited-secondary | allowance-floor -> one clause
+  local gh reading remaining reset now when said
+  # Held by this run's own floor, not refused by GitHub: the helper recorded why, and until when.
+  if [ "${1:-}" = "allowance-floor" ]; then
+    said="$(GHA_RUN="${GHA_RUN:-claude-sync.$$}" bash "$SYNC_SELF_PAYLOAD/hooks/lib/gh-allowance.sh" said 2>/dev/null || true)"
+    [ -n "$said" ] || said="the allowance of this Mac's gh account fell under it"
+    printf "this run stopped reading GitHub at the allowance floor, because %s" "$said"
+    return 0
+  fi
   if [ "${1:-}" = "rate-limited-secondary" ]; then
     printf "GitHub refused the read under a secondary rate limit, which it lifts after a short wait"
     return 0
@@ -13740,7 +13766,7 @@ ci_gate_blocks_pull(){   # -> 0 when the automatic pull must be skipped
       # A rate limit is unreadable like the rest, on the same clock and under the same outcome, but
       # it is said as itself, with when it ends (claude-config#593). "Check that gh is logged in"
       # sends somebody to fix a login that is fine while another session holds the limit.
-      case "$state" in rate-limited*) ci_why="$(ci_rate_limit_note "$state")" ;; esac
+      case "$state" in rate-limited*|allowance-floor) ci_why="$(ci_rate_limit_note "$state")" ;; esac
       case "$ci_since" in
         ''|*[!0-9]*)
           # The transition into the condition. Told once, here: the watcher fires on every edit and
