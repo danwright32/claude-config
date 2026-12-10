@@ -105,6 +105,68 @@ test('R7: a builder in a fresh worktree whose branch names no issue claims under
 
 // A commit, as a checkout on no branch holds one in its HEAD.
 const NO_BRANCH = '4f2a9c1d0e\n'
+/** The builder's worktree with its HEAD holding a commit: on no branch, or mid rebase of the branch `over` names. */
+const offBranch = (w: TW, over: Parameters<typeof onBranch>[2] = {}) => {
+  w.trees[WT] = onBranch('x', [], { head: NO_BRANCH, gitdir: `${APP}/.git/worktrees/agent-a1`, ...over })
+}
+const MEASURED = { label: 'measured', measured: 'the export wrote 110 rows a second', number: 110, basis: 'timed over 20 runs of the export on the test file' }
+
+test("#4743 R2: a builder's claim from a worktree on no branch is kept under the issue its dispatch names, in the main tree, and its changes are judged under it", KIT, async ($, on) => {
+  const w = await app($, on)
+  offBranch(w)
+  await dispatched($, w)
+  w.logs.length = 0
+  const r = await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)
+  expect(r.deny).toBeUndefined()
+  expect(passesKept(w)).toHaveLength(1)
+  expect(passesKept(w)[0]).toMatchObject({ v: 1, subject: issueSubject(APP, 15), kind: 'claimed', from: 'dan', agent: 'a1', lasting: true, offer: 'o1', picked: 'bigger', session: 's1' })
+  expect(w.logs).toEqual(['Building under your pick, the bigger version (chosen just now): Precompute the report nightly and serve it from a table. For issue #15 in app, by a dispatched agent on no branch, offer o1.'])
+  expect(w.decisions().filter(l => l.kind === 'claimed')).toHaveLength(1)
+  expect(w.decisions().filter(l => l.kind === 'claimed')[0]).toMatchObject({ offer: 'o1', subject: issueSubject(APP, 15), lasting: true, issue: 15, agent: 'a1' })
+  expect(said(r)).toContain('Changes to issue #15 in app are now built under offer o1')
+  expect(said(r)).toContain('The claim is kept for the issue, since agent-a1 is on no branch.')
+  expect(w.kept('claimed:')[0]).toMatchObject({ offer: 'o1', jobs: [{ subject: issueSubject(APP, 15) }] })
+  await edit(w, $)
+  expect(held(w)).toEqual([])
+  // The pass is that builder's: a change there by another agent, or by the main session, is under none.
+  await edit(w, $, WT_FILE, { agentId: 'a2' })
+  expect(held(w).map(l => [l.subject, l.why, l.agent])).toEqual([[`tree:${WT}`, 'no-pass', 'a2']])
+})
+
+test("#4743 R2: a result is recorded for a builder's claim made on no branch, from a path in its worktree", KIT, async ($, on) => {
+  const w = await app($, on)
+  offBranch(w)
+  await answered($, w, 'o1', HUNDRED)
+  expect((await tool($, DISPATCH, { issue: 15, offer: 'o1', path: APP })).deny).toBeUndefined()
+  expect((await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)).deny).toBeUndefined()
+  const r = await tool($, RESULT, { offer: 'o1', path: WT, ...MEASURED }, { tool_use_id: 'r1' })
+  expect(r.deny).toBeUndefined()
+  expect(w.kept('result:').map(x => [x.offer, x.subject])).toEqual([['o1', issueSubject(APP, 15)]])
+})
+
+test("#4743 R1: a builder's claim sent while its worktree is mid rebase is kept on the branch being rebased", KIT, async ($, on) => {
+  const w = await app($, on)
+  offBranch(w, { rebasing: 'worktree-agent-a1' })
+  await dispatched($, w)
+  const r = await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)
+  expect(r.deny).toBeUndefined()
+  expect(passesKept(w).map(p => [p.subject, p.lasting])).toEqual([[`${APP}@worktree-agent-a1`, false]])
+  await edit(w, $)
+  expect(held(w)).toEqual([])
+})
+
+test('#4743 R5: a dispatch recorded from a linked worktree on no branch is kept under the main tree, and a builder on a branch of the repository claims under it', KIT, async ($, on) => {
+  const w = await app($, on)
+  const PARKED = `${APP}/.claude/worktrees/parked`
+  w.trees[PARKED] = onBranch('x', [], { head: NO_BRANCH, gitdir: `${APP}/.git/worktrees/parked` })
+  await answered($, w, 'o1')
+  expect((await tool($, DISPATCH, { issue: 15, offer: 'o1', path: PARKED })).deny).toBeUndefined()
+  expect(dispatchesKept(w).map(d => d.subject)).toEqual([issueSubject(APP, 15)])
+  const r = await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)
+  expect(r.deny).toBeUndefined()
+  expect(passesKept(w).map(p => p.subject)).toEqual([`${APP}@worktree-agent-a1`])
+})
+
 /** A world whose main checkout is as given, with the builder's worktree not made yet, and a session started. */
 const unmade = async ($: T$, on: Parameters<typeof treeWorld>[1], main = onBranch('x', [], { head: NO_BRANCH })) => {
   const w = treeWorld($, on)

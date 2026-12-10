@@ -99,7 +99,13 @@ back.
   be read, is never overwritten: the pull names it and carries on. With rtk not installed the pull
   says so and changes nothing. `claude-sync status` names a Mac whose installed list differs, with
   both lists and `claude-sync pull` as the remedy, and `claude-sync verify` fails on it. Edit the
-  list here, never in rtk's config, which the next pull puts back.
+  list here, never in rtk's config, which the next pull puts back. The file itself is never
+  installed into `~/.claude`, so `hooks/test-rtk-rewrite.sh` reads it only in a checkout; run
+  installed, it reads the list from rtk's config the way the hook does, and with no rtk or no list
+  there it reports those checks unmeasured (claude-config#4827). `tools/test-repo-only-reads.sh`
+  fails any hook, test or mod that reads a file only a checkout has, by reaching up from its own
+  folder or into `~/.claude`; it learns what a pull installs at the top level from
+  `claude-sync top-files`.
 - `payload/CLAUDE.md` and `payload/RTK.md` — your global rules files, synced verbatim (standing cross-project instructions travel here)
   In this repository the copy under `payload/` is excluded from Claude Code's subfolder loading by
   the shared `claudeMdExcludes` setting (#3635). Without it, Claude Code loads `payload/CLAUDE.md`
@@ -17257,9 +17263,14 @@ recorded. A tool that keeps a pass for the checkout its path is in (the claim, t
 pairing, the urgent patch and the release) refuses a path that is not on disk, logged
 `path-not-there`, and keeps nothing, since a worktree's folder before the worktree is made reads as
 the main checkout: the caller makes the worktree and sends the call again (#4722). A dispatch and a
-cover still take such a path. A claim written over a live claim under another offer says so in its
-answer. With no dispatch it is told to stop and hand back both versions to the main
-session, with each route and when it fits, and a subagent can put a pass on record no other way. A
+cover still take such a path. A checkout in the middle of a rebase is read as on the branch being
+rebased, and one on no branch as part of its repository, both from mod-kit's reading. No claim is
+kept for a checkout on no branch, since no merge would end it and no result could be recorded for
+it: the main session's claim there is refused, logged `detached`, with the way out, and a builder's
+is kept for the issue its dispatch names (#4743). A claim written over a live claim under another
+offer says so in its answer. With no dispatch it is told to stop and hand back both versions to the
+main session, with each route and when it fits, and a subagent can put a pass on record no other
+way. A
 claim under a release or an urgent patch keeps a record beside its pass (`hooks/handed.ts`), so the
 agent's branch is judged at its merge as the main session's own: the deeper fix comes due when that
 branch merges, and a released job is sized against the version asked for. A reviewer's throwaway

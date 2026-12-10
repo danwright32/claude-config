@@ -566,7 +566,6 @@ On MacOne (personal MacBook):
 
 On MacTwo (work MacBook):
 - Kept on that Mac only, in its own @projects.local.txt which the sync never carries.
-- \`$TMPROOT/here/AppTwo\`
 
 ## Writing Style")"
 LOCALFILE="$TMPROOT/localcase/projects.local.txt"
@@ -593,15 +592,72 @@ out_lo="$(run "$LOCALLIST" MacOne)"; code_lo=$?
   && check "the other machine's local file sentence changes nothing for this one" ok \
   || check "the other machine's local file sentence changes nothing for this one" "exit=$code_lo out=$out_lo"
 
-# Present, beside the CLAUDE.md read: its entries are this machine's list, alongside any in the block.
-printf '%s\n' "These are this Mac's projects." "- \`$TMPROOT/here/AppOne\`: from the local file" > "$LOCALFILE"
+# Present, beside the CLAUDE.md read: its entries are this machine's list.
+printf '%s\n' "These are this Mac's projects." "- \`$TMPROOT/here/AppOne\`: from the local file" "- \`$TMPROOT/here/AppTwo\`" > "$LOCALFILE"
 out_lp="$(run "$LOCALLIST" MacTwo)"; code_lp=$?
 [ "$code_lp" -eq 0 ] \
   && check "a local file beside the CLAUDE.md is read as this machine's list" ok \
   || check "a local file beside the CLAUDE.md is read as this machine's list" "exit=$code_lp out=$out_lp"
 grep -q '2 project(s)' <<< "$out_lp" \
-  && check "and its entries are counted with the block's own" ok \
-  || check "and its entries are counted with the block's own" "out=$out_lp"
+  && check "and its entries are counted" ok \
+  || check "and its entries are counted" "out=$out_lp"
+
+# A block kept in the local file that ALSO lists a project in the shared file is refused: the
+# shared file is public, and an entry there is the list creeping back into the file it left. The
+# message gives a count and the file to move it to, never the entry, which may be a work name.
+INLINE="$(mkfile localcase/inline.md "## Projects
+
+On MacTwo (work MacBook):
+- Kept on that Mac only, in its own @projects.local.txt which the sync never carries.
+- \`$TMPROOT/here/SecretWorkApp\`
+
+## Writing Style")"
+out_li="$(run "$INLINE" MacTwo)"; code_li=$?
+[ "$code_li" -eq 7 ] \
+  && check "an entry written into the shared list under a block kept locally is refused" ok \
+  || check "an entry written into the shared list under a block kept locally is refused" "exit=$code_li out=$out_li"
+grep -q "$LOCALFILE" <<< "$out_li" \
+  && check "and the refusal names the local file to move it to" ok \
+  || check "and the refusal names the local file to move it to" "out=$out_li"
+grep -q 'SecretWorkApp' <<< "$out_li" \
+  && check "and never prints the entry itself" "out=$out_li" \
+  || check "and never prints the entry itself" ok
+
+# A block may name its local file WITHOUT importing it, where another line of the section imports
+# it once: Claude Code resolves an import beside the CLAUDE.md, so one import loads each Mac's own
+# file, and a second import line would be a second copy to keep right.
+NAMED="$(mkfile localcase/named.md "## Projects
+
+On MacOne (personal MacBook):
+- Its projects are listed in that Mac's own projects.local.txt, loaded by the import below.
+
+On MacTwo (work MacBook):
+- Kept on that Mac only, in its own @projects.local.txt which the sync never carries.
+
+## Writing Style")"
+out_ln="$(run "$NAMED" MacOne)"; code_ln=$?
+[ "$code_ln" -eq 0 ] \
+  && check "a block naming its local file without an import is read through the section's one import" ok \
+  || check "a block naming its local file without an import is read through the section's one import" "exit=$code_ln out=$out_ln"
+grep -q '2 project(s)' <<< "$out_ln" \
+  && check "and the local file's entries are this machine's list" ok \
+  || check "and the local file's entries are this machine's list" "out=$out_ln"
+
+# Naming the local file while nothing in the section imports it: no session would load the list,
+# so it is its own outcome, naming the fix (L98, L11).
+UNLOADED="$(mkfile localcase/unloaded.md "## Projects
+
+On MacOne (personal MacBook):
+- Its projects are listed in that Mac's own projects.local.txt.
+
+## Writing Style")"
+out_lu="$(run "$UNLOADED" MacOne)"; code_lu=$?
+[ "$code_lu" -eq 8 ] \
+  && check "a block naming a local file nothing imports is refused" ok \
+  || check "a block naming a local file nothing imports is refused" "exit=$code_lu out=$out_lu"
+grep -q '@projects.local.txt' <<< "$out_lu" \
+  && check "and the refusal names the import to add" ok \
+  || check "and the refusal names the import to add" "out=$out_lu"
 
 # The control that proves the file is really READ: a missing path in it is caught and named.
 printf '%s\n' "- \`$TMPROOT/here/OnlyInLocal\`" >> "$LOCALFILE"
@@ -656,6 +712,28 @@ grep -q '^@projects\.local\.txt' "$REAL" \
   && check "and never as a line start import, which the sync would refuse where it is missing" "found one" \
   || check "and never as a line start import, which the sync would refuse where it is missing" ok
 
+# No Mac's list is kept in the shared file: every machine block names its own local file and lists
+# no project, so no session on one Mac reads the other's list, and an entry put back fails here, in
+# CI, whichever Mac it was written for. The section imports the file exactly once, inline.
+real_section="$(awk '/^## Projects[[:space:]]*$/ {s=1; next} /^## / {s=0} s' "$REAL")"
+real_hosts="$(awk '/^On [^ ]+.*:[[:space:]]*$/ {h=$2; sub(/:$/, "", h); print h}' <<< "$real_section")"
+[ "$(printf '%s\n' "$real_hosts" | grep -c .)" -ge 2 ] \
+  && check "the real list names both Macs" ok \
+  || check "the real list names both Macs" "hosts: $real_hosts"
+while IFS= read -r h; do
+  [ -n "$h" ] || continue
+  hb="$(awk -v host="$h" '/^On / {n=$2; sub(/:$/, "", n); b=(n==host); next} b' <<< "$real_section")"
+  grep -q '^- `' <<< "$hb" \
+    && check "the real list keeps no project inline for $h" "an entry is in the shared file" \
+    || check "the real list keeps no project inline for $h" ok
+  grep -q 'projects\.local\.txt' <<< "$hb" \
+    && check "and $h's block names its own projects.local.txt" ok \
+    || check "and $h's block names its own projects.local.txt" "no mention in its block"
+done <<< "$real_hosts"
+[ "$(grep -c '[^[:space:]] @projects\.local\.txt' <<< "$real_section")" -eq 1 ] \
+  && check "the real list imports projects.local.txt exactly once" ok \
+  || check "the real list imports projects.local.txt exactly once" "count=$(grep -c '[^[:space:]] @projects\.local\.txt' <<< "$real_section")"
+
 # ---------------------------------------------------------------------------
 # lib/project-list.sh, the shared reader the checker and the writer both source, asked directly:
 # the same block read through its own functions must say the local file holds its entries, and
@@ -668,8 +746,13 @@ lib_out="$(
   pl_entry_lines < "$TMPROOT/lib-block.txt" | wc -l | tr -d ' '
   printf '%s\n' '@projects.local.txt' | pl_names_local_file && echo "linestart=yes" || echo "linestart=no"
   printf '%s\n' 'Listed in the @projects.local.txt file.' | pl_names_local_file && echo "sentence=yes" || echo "sentence=no"
+  printf '%s\n' 'Listed in that Mac own projects.local.txt file.' | pl_names_local_file && echo "named=yes" || echo "named=no"
+  printf '%s\n' '- `~/Apps/projects.local.txt-lookalike`' | pl_names_local_file && echo "entry=yes" || echo "entry=no"
+  printf '%s\n' 'Listed in that Mac own projects.local.txt file.' | pl_imports_local && echo "named-imports=yes" || echo "named-imports=no"
+  printf '%s\n' 'Listed in the @projects.local.txt file.' | pl_imports_local && echo "inline-imports=yes" || echo "inline-imports=no"
+  printf '%s\n' '@projects.local.txt' | pl_imports_local && echo "linestart-imports=yes" || echo "linestart-imports=no"
 )"
-[ "$lib_out" = "$(printf 'inline=yes\n0\nlinestart=no\nsentence=yes')" ] \
+[ "$lib_out" = "$(printf 'inline=yes\n0\nlinestart=no\nsentence=yes\nnamed=yes\nentry=no\nnamed-imports=no\ninline-imports=yes\nlinestart-imports=no')" ] \
   && check "lib/project-list.sh reads the real work block as kept in the local file, with no entries" ok \
   || check "lib/project-list.sh reads the real work block as kept in the local file, with no entries" "got: $lib_out"
 

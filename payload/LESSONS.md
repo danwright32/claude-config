@@ -2766,6 +2766,12 @@ for reference; L6 was reviewed and deliberately not adopted.
 
 ## Data safety
 
+- **L911. A record meant to build up over days or months must live in a folder that survives a
+  restart, never the system temporary folder or a cache folder the OS may empty, or each restart
+  silently cuts it back to the days since.** (claude-config#4847, 2026-12-10)
+  NO CHECK: no scan can tell from where a file is written whether it was meant to outlive a restart, so a reader holds it
+  SHORT: A record meant to build up over days never lives in a temp or cache folder the OS empties: each restart silently cuts it back to the days since.
+
 - **L770. A test or preview of unsaved work must run against a resource named apart from the one
   production serves, because a test path that writes the live name quietly ships the draft to real
   traffic and every check reading the saved version is blind to it.** (bidspoke#2161, 2026-10-15)
@@ -5863,6 +5869,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge whether another writer moved a field by that field's own prior value, never the record's last modified time, which any write to any field moves.
 
 ## Security and privacy
+- **L912. A CI job that runs a pull request's own code must hold no write permission, because anything that code runs acts with the token; put writes in a separate job that runs none of it and takes the first job's output as an artifact.**
+  (new-agent-onboarding#1159, 2026-12-10)
+  NO CHECK: no shared check yet; each repository needs its own workflow test, the first filed as new-agent-onboarding#1159
+  SHORT: A CI job that runs pull request code holds no write permission; do the writes in a separate job that runs none of that code.
 - **L896. A server page that hands a whole record to a component running in the browser sends
   every field of it to every visitor, used or not, so pass only the fields that component reads.**
   (trypennie#765, 2026-12-08)
