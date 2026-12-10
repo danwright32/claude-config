@@ -351,8 +351,8 @@ check "#4370 a run with no row at all is one of the window's runs, so the row it
 check "#4370 and is named by whoever read it, not again under each row" "$([[ "$out" != *"r0"* ]] && echo ok || echo "$out")"
 # A row whose cache was never filled in some runs printed a reading of another case there. Short
 # of its runs for that reason alone it is not judged, and says why, but it does not stand for a row
-# the runs stopped printing: the unfilled cache is the cold judgement running out of the gate's
-# seconds, which the streak above it watches.
+# the runs stopped printing. It is never green either: nothing else watches a cache that stays
+# unfilled, so the answer is not all green and the walk counts the push.
 : > "$WORK/warm.tsv"
 for n in $(seq 1 "$WINDOW"); do
   printf 'r%s\tone-lesson\t0.500\twithin\n' "$n" >> "$WORK/warm.tsv"
@@ -360,7 +360,7 @@ for n in $(seq 1 "$WINDOW"); do
 done
 out="$(python3 -B "$TOOL" judge "$WORK/warm.tsv" 2>&1)"; rc=$?
 check "#4370 a row printed in every run but unfilled in a third of them is not judged, and says its cache was never filled" "$([[ "$out" == *"unfilled"$'\t'"suite-warm"$'\t'*"never filled"*"r3"* ]] && echo ok || echo "exit $rc: $out")"
-check "#4370 and that alone does not hold the other rows' answer back: the runs are green" "$([ "$rc" = 0 ] && [[ "$out" == *"green"$'\t'"one-lesson"$'\t'* ]] && echo ok || echo "exit $rc: $out")"
+check "#4370 and it leaves the answer short of all green, while the other row is still judged green" "$([ "$rc" = 1 ] && [[ "$out" == *"green"$'\t'"one-lesson"$'\t'* ]] && echo ok || echo "exit $rc: $out")"
 
 # margins (#4619): the same rule over saved logs, one file per run, newest first, for a person
 # reading CI's logs by hand. It reads the rows each log holds and judges them as the walk does.

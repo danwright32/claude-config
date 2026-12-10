@@ -433,6 +433,12 @@ else
     drift=unmeasured
     [ "$n_green" -eq 0 ] || others=" Within their line: $(brief green)."
     drift_why="$n_few of the drafts gate's cost rows had fewer than the $DRIFT_RUNS runs with a reading it needs in main's newest $DRIFT_WINDOW trees it could read$broken_few$stopped, so whether they have run close to their limit is not known. $(words unmeasured).$passed_over$others$unfilled$drift_read"
+  elif [ "$n_unfilled" -gt 0 ]; then
+    # Unmeasured, never green: settle counts the push, and nothing else watches a cache that stays
+    # unfilled (the streak reads the cold row, which was measured on those runs).
+    drift=unmeasured
+    [ "$n_green" -eq 0 ] || others=" Within their line: $(brief green)."
+    drift_why="$n_unfilled of the drafts gate's cost rows had its cache go unfilled in too many of main's newest $DRIFT_WINDOW trees it could read, so what it printed there was a reading of another case and whether it has run close to its limit is not known. $(words unfilled).$passed_over$others$drift_read"
   elif [ "$n_green" -eq 0 ]; then
     drift=unmeasured
     drift_why="no drafts gate cost row had the $DRIFT_RUNS runs with a reading it needs in main's newest $DRIFT_WINDOW trees it could read. $(words unfilled).$passed_over$drift_read"

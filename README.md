@@ -9562,8 +9562,9 @@ in the 12 makes the answer unmeasured, and on that push main's `suite` check sta
 warning on the run's page; a red row is red whatever the others are. The one exception is a row
 printed in enough runs but whose cache was never filled in too many of them (suite-warm's, 15 of
 the 79 newest saved main logs): its reading there was of another case, so it is named and not
-judged, and the other rows' answer stands. An unfilled cache is the cold judgement running out of
-the gate's seconds, which the streak above watches. The same suite holds it, on lines written as a
+judged, and the answer is unmeasured all the same, so the push is counted below: the streak above
+reads the cold row, which was measured on those runs, so nothing else watches a cache that stays
+unfilled. The same suite holds it, on lines written as a
 part's log holds them. The same rule over saved logs, one per run, newest first, is
 `python3 tools/gate-cost-rows.py margins <logs>`, for a person reading CI's logs.
 

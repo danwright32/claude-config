@@ -523,9 +523,8 @@ def judge_runs(runs):
             continue
         held = helds.pop()
         if len(read) < RUNS:
-            # Printed in enough runs, and short only where its cache was never filled: that is the
-            # cold judgement running out of the gate's seconds, which the streak watches, so it is
-            # not taken for a row the runs stopped printing.
+            # Printed in enough runs, and short only where its cache was never filled: named as such,
+            # not taken for a row the runs stopped printing, and never green.
             short = "unfilled" if len(read) + len(unfilled) >= RUNS else "unmeasured"
             out.append((short, case, "%s: only %d runs had a reading in the newest %d, fewer than the %d it needs (%s%s)" % (case, len(read), len(runs), RUNS, listed, over), "%s %d of %d runs" % (case, len(read), RUNS)))
             continue
@@ -568,7 +567,7 @@ def say(verdicts):
     for v in verdicts:
         print("\t".join(v))
     kinds = {v[0] for v in verdicts}
-    return 0 if "green" in kinds and kinds <= {"green", "unfilled"} else 1
+    return 0 if kinds == {"green"} else 1
 
 
 def margins(paths):

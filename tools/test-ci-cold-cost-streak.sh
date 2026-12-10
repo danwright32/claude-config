@@ -456,8 +456,7 @@ drifted "#4370 the cold line handed on in both records is read once" green "*sui
 
 # suite-warm's cache goes unfilled now and then (15 of 79 saved main logs), and the row then prints
 # a reading of another case. Short of its runs for that alone, it is named and not judged, and the
-# other rows' answer stands: an unfilled cache is the cold judgement running out of the gate's
-# seconds, which the streak watches (#4370 review).
+# answer is unmeasured, so settle counts the push: nothing else watches a cache that stays unfilled.
 WARM_LINE(){ printf '2026-12-09T09:34:29.4688035Z           note: drafts gate costs on Linux, every case but suite-cold: suite-warm %s (0.34 s of processor time, unit 0.160 s, ceiling 6.0, samples %s%s; seconds per reading 0.336; yardstick per reading 0.1600 from 7; yardstick 7 samples 0.1600, 0.1600, 0.1600, 0.1600, 0.1600, 0.1600, 0.1600; yardstick least 0.1600, median 0.1600, greatest 0.1600) (#3170)' "$1" "$1" "$2"; }
 make_case warm-unfilled "$(rep M "$DRIFT_WINDOW")"
 readings warm-unfilled 80.0 "${HEALTHY[@]}" 67.2 67.2 67.2
@@ -465,7 +464,7 @@ for n in $(seq 1 "$DRIFT_WINDOW"); do
   if [ $((n % 3)) = 0 ]; then row warm-unfilled "$n" "$(WARM_LINE 2.1 "; the cache was never filled, the judgement that fills it having run out of the gate's seconds after 11.2 s, so the first reading here filled it")"
   else row warm-unfilled "$n" "$(WARM_LINE 2.1 "")"; fi
 done
-drifted "#4370 a row whose cache went unfilled in a third of the window is named and not judged, and the other rows are still green" green "every one of the drafts gate's 1 cost rows was within its line*suite-cold 0.840 (line 0.930)*Not judged, its cache never filled in too many of those runs: suite-warm 8 of 9 runs.*" warm-unfilled
+drifted "#4370 a row whose cache went unfilled in a third of the window is named and not judged, and the answer is unmeasured so the push is counted" unmeasured "1 of the drafts gate's cost rows had its cache go unfilled in too many of main's newest*suite-warm: only 8 runs*Within their line: suite-cold 0.840 (line 0.930).*" warm-unfilled
 
 # A control is held past its limit: red when its middle falls under its line, a margin of 20
 # percent past the limit, as it nears passing a gate it must fail.
