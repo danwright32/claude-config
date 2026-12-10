@@ -105,8 +105,8 @@ price(){ bash "$MA" price --repo "$R" --since "$S" --until "$U" 2>"$WORKDIR/stde
 world
 out="$(price)"; rc=$?
 check_eq "#4769 price answers with exit 0" "0" "$rc"
-check_eq "#4833 price: 64 Linux minutes at \$0.006 is \$0.384 over 4 merged, self hosted 4 minutes apart, and 9 calls" \
-  "price: 0.0960 usd=0.384 list_usd=0.384 minutes=64 free_minutes=0 selfhosted_minutes=4 runs=3 jobs=6 merged=4 skus=actions_linux:64 calls=9 source=jobs rates=$RATES_READ window=$S..$U" "$out"
+check_eq "#4833 a Linux only window reads 16.00 billed minutes per merged pull request, as main read it before runners were priced (price: 16.00 billed=64), with its \$0.384 beside it" \
+  "price: 16.00 billed=64 usd=0.384 list_usd=0.384 minutes=64 free_minutes=0 selfhosted_minutes=4 runs=3 jobs=6 merged=4 skus=actions_linux:64 calls=9 source=jobs rates=$RATES_READ window=$S..$U" "$out"
 check "#4833 a job on a runner no GitHub label names sends it to the owner's larger runners, once" "$HOSTED_EP" "$(cat "$FX/gh-calls")"
 check_eq "#4769 the result is one line" "1" "$(printf '%s\n' "$out" | grep -c .)"
 check "#4769 the second page of runs was read" "page=2" "$(grep 'actions/runs?created' "$FX/gh-calls")"
@@ -120,16 +120,16 @@ check_eq "#4769 the call count printed is the calls made" "9" "$(calls)"
 reset; put "repos/$R" "$REPO_PRIVATE"
 put "$(jobs_ep 7 1)" "$(jobs_page 4 "$(job $T0 2026-11-02T10:00:01Z)" "$(job $T0 2026-11-02T10:01:00Z)" "$(job $T0 2026-11-02T10:01:01Z)" "$(job $T0 $T0)")"
 out="$(bash "$MA" price-runs --repo "$R" --runs 7)"; rc=$?
-check_eq "#4769 each job is rounded up to whole minutes: 1 + 1 + 2 + 0" "price-runs: usd=0.024 list_usd=0.024 minutes=4 free_minutes=0 selfhosted_minutes=0 runs=1 jobs=4 skus=actions_linux:4 calls=2 rates=$RATES_READ" "$out"
+check_eq "#4769 each job is rounded up to whole minutes: 1 + 1 + 2 + 0" "price-runs: billed=4 usd=0.024 list_usd=0.024 minutes=4 free_minutes=0 selfhosted_minutes=0 runs=1 jobs=4 skus=actions_linux:4 calls=2 rates=$RATES_READ" "$out"
 check_eq "#4769 price-runs answers with exit 0" "0" "$rc"
 # Self hosted, alone: priced at 0, its rounded minutes reported apart.
 reset; put "repos/$R" "$REPO_PRIVATE"
 put "$(jobs_ep 8 1)" "$(jobs_page 2 "$(job $T0 2026-11-02T10:05:00Z '["Self-Hosted","macOS"]' Default mac-1)" "$(job $T0 2026-11-02T10:02:00Z)")"
 out="$(bash "$MA" price-runs --repo "$R" --runs 8)"
-check_eq "#4769 a self hosted job (by its labels) is billed 0 and its 5 minutes reported apart" "price-runs: usd=0.012 list_usd=0.012 minutes=2 free_minutes=0 selfhosted_minutes=5 runs=1 jobs=2 skus=actions_linux:2 calls=2 rates=$RATES_READ" "$out"
+check_eq "#4769 a self hosted job (by its labels) is billed 0 and its 5 minutes reported apart" "price-runs: billed=2 usd=0.012 list_usd=0.012 minutes=2 free_minutes=0 selfhosted_minutes=5 runs=1 jobs=2 skus=actions_linux:2 calls=2 rates=$RATES_READ" "$out"
 # A named run listed twice is priced once.
 out="$(bash "$MA" price-runs --repo "$R" --runs 8,8)"
-check_eq "#4769 a run named twice is priced once" "price-runs: usd=0.012 list_usd=0.012 minutes=2 free_minutes=0 selfhosted_minutes=5 runs=1 jobs=2 skus=actions_linux:2 calls=2 rates=$RATES_READ" "$out"
+check_eq "#4769 a run named twice is priced once" "price-runs: billed=2 usd=0.012 list_usd=0.012 minutes=2 free_minutes=0 selfhosted_minutes=5 runs=1 jobs=2 skus=actions_linux:2 calls=2 rates=$RATES_READ" "$out"
 
 # =================================================================================================
 # 1b. Each job at GitHub's rate for its runner (claude-config#4833): the rate table's own facts, each
@@ -161,12 +161,18 @@ labels_run(){
 reset; put "repos/$R" "$REPO_PRIVATE"; labels_run
 out="$(bash "$MA" price-runs --repo "$R" --runs 9)"
 check_eq "#4833 every label GitHub lists is priced at the one SKU it names, with no call for larger runners" \
-  "price-runs: usd=0.831 list_usd=0.831 minutes=24 free_minutes=0 selfhosted_minutes=0 runs=1 jobs=24 skus=actions_linux:4,actions_linux_arm:3,actions_linux_slim:1,actions_macos:6,actions_windows:4,actions_windows_arm:2,macos_l:2,macos_xl:2 calls=2 rates=$RATES_READ" "$out"
+  "price-runs: billed=138.50 usd=0.831 list_usd=0.831 minutes=24 free_minutes=0 selfhosted_minutes=0 runs=1 jobs=24 skus=actions_linux:4,actions_linux_arm:3,actions_linux_slim:1,actions_macos:6,actions_windows:4,actions_windows_arm:2,macos_l:2,macos_xl:2 calls=2 rates=$RATES_READ" "$out"
 # The same run in a public repository: the standard runners are free, the larger macOS ones are not.
 reset; put "repos/$R" "$REPO_PUBLIC"; labels_run
 out="$(bash "$MA" price-runs --repo "$R" --runs 9)"
 check_eq "#4833 in a public repository the standard runners are free and said apart, the larger ones billed" \
-  "price-runs: usd=0.358 list_usd=0.831 minutes=24 free_minutes=20 selfhosted_minutes=0 runs=1 jobs=24 skus=actions_linux:4,actions_linux_arm:3,actions_linux_slim:1,actions_macos:6,actions_windows:4,actions_windows_arm:2,macos_l:2,macos_xl:2 calls=2 rates=$RATES_READ" "$out"
+  "price-runs: billed=59.67 usd=0.358 list_usd=0.831 minutes=24 free_minutes=20 selfhosted_minutes=0 runs=1 jobs=24 skus=actions_linux:4,actions_linux_arm:3,actions_linux_slim:1,actions_macos:6,actions_windows:4,actions_windows_arm:2,macos_l:2,macos_xl:2 calls=2 rates=$RATES_READ" "$out"
+
+# A macOS minute in Linux minutes: $0.062 over $0.006, about 10.3 at the rates read.
+reset; put "repos/$R" "$REPO_PRIVATE"
+put "$(jobs_ep 12 1)" "$(jobs_page 2 "$(job $T0 2026-11-02T10:01:00Z '["macos-15"]')" "$(job $T0 2026-11-02T10:01:00Z)")"
+out="$(bash "$MA" price-runs --repo "$R" --runs 12)"
+check "#4833 one macOS minute and one Linux minute read 11.33 Linux minutes, a macOS minute about 10.3 at today's rates" "price-runs: billed=11.33 usd=0.068 " "$out"
 
 # A larger runner carries its owner's name for it, in a runner group of its own: priced from the
 # owner's hosted runner list by platform and cores, never read as self hosted or as 1x.
@@ -179,7 +185,7 @@ larger_world(){
 larger_world
 out="$(bash "$MA" price-runs --repo "$R" --runs 10)"
 check_eq "#4833 a larger Linux runner of 8 cores and a Windows arm one of 4 are priced at their SKUs" \
-  "price-runs: usd=0.296 list_usd=0.296 minutes=16 free_minutes=0 selfhosted_minutes=0 runs=1 jobs=3 skus=actions_linux:1,linux_8_core:10,windows_4_core_arm:5 calls=3 rates=$RATES_READ" "$out"
+  "price-runs: billed=49.33 usd=0.296 list_usd=0.296 minutes=16 free_minutes=0 selfhosted_minutes=0 runs=1 jobs=3 skus=actions_linux:1,linux_8_core:10,windows_4_core_arm:5 calls=3 rates=$RATES_READ" "$out"
 larger_world; put "$HOSTED_EP" '{"total_count":1,"runners":[{"id":1,"name":"big-linux","platform":"linux-x64","machine_size_details":{"id":"8-core-gpu","cpu_cores":8,"memory_gb":32,"storage_gb":300}}]}'
 out="$(bash "$MA" price-runs --repo "$R" --runs 10)"
 check_eq "#4833 a larger runner whose machine has no rate in the table is unknown, refused, never 1x (the one the list lacks is self hosted)" \
@@ -191,7 +197,7 @@ check_eq "#4833 an organization's runner list it cannot read leaves those jobs u
 larger_world; put "repos/$R" '{"default_branch":"main","private":true,"owner":{"type":"User"}}'
 out="$(bash "$MA" price-runs --repo "$R" --runs 10)"
 check_eq "#4769 a personal account has no larger runners, so a runner in a group of its own is self hosted, with no list read" \
-  "price-runs: usd=0.006 list_usd=0.006 minutes=1 free_minutes=0 selfhosted_minutes=15 runs=1 jobs=3 skus=actions_linux:1 calls=2 rates=$RATES_READ" "$out"
+  "price-runs: billed=1 usd=0.006 list_usd=0.006 minutes=1 free_minutes=0 selfhosted_minutes=15 runs=1 jobs=3 skus=actions_linux:1 calls=2 rates=$RATES_READ" "$out"
 reset; put "repos/$R" "$REPO_PRIVATE"; put "$HOSTED_EP" '{"total_count":0,"runners":[]}'
 put "$(jobs_ep 11 1)" "$(jobs_page 3 "$(job $T0 2026-11-02T10:03:00Z '["ubuntu-weird"]')" "$(job $T0 $T0 '["nobody-knows"]')" "$(job $T0 2026-11-02T10:01:00Z)")"
 out="$(bash "$MA" price-runs --repo "$R" --runs 11)"
@@ -248,7 +254,7 @@ world
 out="$(MERGE_AHEAD_PRICE_MAX_RUNS=2 price)"
 check_eq "#4769 MERGE_AHEAD_PRICE_MAX_RUNS sets the limit" "price: unreadable too-many-runs 3 limit=2 calls=1" "$out"
 out="$(MERGE_AHEAD_PRICE_MAX_RUNS=3 price)"
-check "#4769 a window at the limit is priced" "price: 0.0960 " "$out"
+check "#4769 a window at the limit is priced" "price: 16.00 " "$out"
 
 world; put "$(runs_ep 1)" '{"total_count":1001,"workflow_runs":[{"id":101}]}'
 out="$(MERGE_AHEAD_PRICE_MAX_RUNS=5000 price)"
@@ -271,8 +277,8 @@ billing_world(){
 }
 billing_world
 out="$(bash "$MA" price --repo "$R" --since "$BS" --until "$BU" --source billing)"; rc=$?
-check_eq "#4833 billing: GitHub's billed amounts for 30 + 12 + 8 Linux minutes on the window's three days over 5 merged, one call a month" \
-  "price: 0.0600 usd=0.300 list_usd=0.300 net_usd=0.300 minutes=50 free_minutes=unmeasured selfhosted_minutes=unmeasured runs=unmeasured jobs=unmeasured merged=5 skus=actions_linux:50 prices=actions_linux:0.006 calls=4 source=billing rates=github-bill window=$BS..$BU" "$out"
+check_eq "#4833 billing: 30 + 12 + 8 Linux minutes over 5 merged read 10.00 billed minutes, as main read them (price: 10.00 billed=50), with GitHub's amounts beside" \
+  "price: 10.00 billed=50 usd=0.300 list_usd=0.300 net_usd=0.300 minutes=50 free_minutes=unmeasured selfhosted_minutes=unmeasured runs=unmeasured jobs=unmeasured merged=5 skus=actions_linux:50 prices=actions_linux:0.006 calls=4 source=billing rates=github-bill window=$BS..$BU" "$out"
 check_eq "#4769 billing answers with exit 0" "0" "$rc"
 billing_world
 out="$(bash "$MA" price --repo "$R" --since 2026-11-29T00:00:00Z --until 2026-12-01T00:00:00Z --source billing)"
@@ -284,7 +290,7 @@ billing_world; breaks "organizations/acme/settings/billing/usage?year=2026&month
 put "users/acme/settings/billing/usage?year=2026&month=11" "$(jq -sc '{usageItems: .}' <(usage 2026-11-29T00:52:54Z widget 3))"
 put "users/acme/settings/billing/usage?year=2026&month=12" '{"usageItems":[]}'
 out="$(bash "$MA" price --repo "$R" --since "$BS" --until "$BU" --source billing)"
-check "#4769 billing: a personal account's report is read under users/" "price: 0.0036 usd=0.018 " "$out"
+check "#4769 billing: a personal account's report is read under users/" "price: 0.60 billed=3 usd=0.018 " "$out"
 billing_world; breaks "organizations/acme/settings/billing/usage?year=2026&month=12"
 out="$(bash "$MA" price --repo "$R" --since "$BS" --until "$BU" --source billing)"
 check_eq "#4769 billing: a month that cannot be read is unreadable, never a partial sum" "price: unreadable api-error billing usage 2026-12 calls=4" "$out"
@@ -295,7 +301,7 @@ billing_world
 put "organizations/acme/settings/billing/usage?year=2026&month=12" "$(jq -sc '{usageItems: .}' <(usage 2026-12-01T03:00:00Z widget 8) <(usage 2026-12-01T05:00:00Z widget 4 Minutes "Actions macOS" 0.062))"
 out="$(bash "$MA" price --repo "$R" --since "$BS" --until "$BU" --source billing)"
 check "#4833 billing: each SKU's minutes and price are said, and its amounts summed in dollars, a macOS minute at GitHub's own price" \
-  "usd=0.548 list_usd=0.548 net_usd=0.548 minutes=54 free_minutes=unmeasured selfhosted_minutes=unmeasured runs=unmeasured jobs=unmeasured merged=5 skus=actions_linux:50,actions_macos:4 prices=actions_linux:0.006,actions_macos:0.062 " "$out"
+  "billed=91.33 usd=0.548 list_usd=0.548 net_usd=0.548 minutes=54 free_minutes=unmeasured selfhosted_minutes=unmeasured runs=unmeasured jobs=unmeasured merged=5 skus=actions_linux:50,actions_macos:4 prices=actions_linux:0.006,actions_macos:0.062 " "$out"
 billing_world
 put "organizations/acme/settings/billing/usage?year=2026&month=12" "$(jq -sc '{usageItems: .}' <(usage 2026-12-01T03:00:00Z widget 8 | jq -c 'del(.grossAmount)'))"
 out="$(bash "$MA" price --repo "$R" --since "$BS" --until "$BU" --source billing)"
@@ -320,17 +326,17 @@ check_world(){
 check_world
 out="$(bash "$MA" price-check --repo "$R" --since "$CS" --until "$CU")"; rc=$?
 check_eq "#4833 the check: jobs priced at the table's rates match the bill, SKU by SKU, and the calls of both reads are counted" \
-  "price-check: gap_pct=0.0 gap_usd=0.000 jobs_list_usd=0.184 bill_usd=0.184 jobs_minutes=12 bill_minutes=12 rates=match rate_diffs=none skus=actions_linux:10/10,actions_macos:2/2 calls=7 window=$CS..$CU|0" "$out|$rc"
+  "price-check: gap_pct=0.0 gap_billed=0 jobs_list_billed=30.67 bill_billed=30.67 gap_usd=0.000 jobs_list_usd=0.184 bill_usd=0.184 jobs_minutes=12 bill_minutes=12 rates=match rate_diffs=none skus=actions_linux:10/10,actions_macos:2/2 calls=7 window=$CS..$CU|0" "$out|$rc"
 check_world; put "$CB" "$(jq -sc '{usageItems: .}' <(usage 2026-11-29T00:00:00Z widget 10) <(usage 2026-11-29T00:00:00Z widget 2 Minutes "Actions macOS" 0.07) <(usage 2026-11-29T00:00:00Z widget 3 Minutes "Actions Windows" 0.01))"
 out="$(bash "$MA" price-check --repo "$R" --since "$CS" --until "$CU")"
 check_eq "#4833 the check: a rate the table holds wrong and minutes the jobs never priced are each said, and the gap printed" \
-  "price-check: gap_pct=-20.0 gap_usd=-0.046 jobs_list_usd=0.184 bill_usd=0.230 jobs_minutes=12 bill_minutes=15 rates=differ rate_diffs=actions_macos:0.062/0.07 skus=actions_linux:10/10,actions_macos:2/2,actions_windows:0/3 calls=7 window=$CS..$CU" "$out"
+  "price-check: gap_pct=-20.0 gap_billed=-7.67 jobs_list_billed=30.67 bill_billed=38.33 gap_usd=-0.046 jobs_list_usd=0.184 bill_usd=0.230 jobs_minutes=12 bill_minutes=15 rates=differ rate_diffs=actions_macos:0.062/0.07 skus=actions_linux:10/10,actions_macos:2/2,actions_windows:0/3 calls=7 window=$CS..$CU" "$out"
 check_world; put "$CB" "$(jq -sc '{usageItems: .}' <(usage 2026-11-29T00:00:00Z widget 10) <(usage 2026-11-29T00:00:00Z widget 2 Minutes "Actions Mystery" 0.5))"
 out="$(bash "$MA" price-check --repo "$R" --since "$CS" --until "$CU")"
 check "#4833 the check: a SKU on the bill the table has no rate for is said as none" "rates=differ rate_diffs=actions_mystery:none/0.5 " "$out"
 check_world; put "$CB" '{"usageItems":[]}'
 out="$(bash "$MA" price-check --repo "$R" --since "$CS" --until "$CU")"
-check "#4833 the check: a bill of nothing beside priced jobs has no percentage, never a gap of 0" "price-check: gap_pct=none gap_usd=0.184 jobs_list_usd=0.184 bill_usd=0.000 " "$out"
+check "#4833 the check: a bill of nothing beside priced jobs has no percentage, never a gap of 0" "price-check: gap_pct=none gap_billed=30.67 jobs_list_billed=30.67 bill_billed=0 gap_usd=0.184 jobs_list_usd=0.184 bill_usd=0.000 " "$out"
 check_world; breaks "$CB"
 out="$(bash "$MA" price-check --repo "$R" --since "$CS" --until "$CU")"; rc=$?
 check_eq "#4833 the check: a bill it cannot read is unmeasured with the reason, exit 0, and no job is read" \

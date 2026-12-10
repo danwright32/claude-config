@@ -5010,8 +5010,12 @@ last commit is not the head that merged, is counted as could not be judged, neve
 (claude-config#4833).
 `hooks/lib/merge-ahead.sh` is the line's own script, run as a child process and never sourced, whose
 every subcommand exits 0 with one parsable answer line and exits non zero only when it crashed.
-`price` gives what CI cost per merged pull request over a window, in US dollars at GitHub's own rate
-for each runner (claude-config#4833): from the jobs API (every run created in the window, every job
+`price` gives billed CI minutes per merged pull request over a window, each job priced at GitHub's
+own rate for its runner (claude-config#4833) and counted as Linux equivalent minutes: its dollars
+over the standard Linux rate. That unit keeps the spending brake's level (353 billed minutes per
+merged pull request, set on #4772 from the billing source's raw minutes) meaning what it meant: a
+Linux only repository reads exactly what it read before, while a macOS minute now reads as about
+ten. The answer gives the same total as `billed=` and in dollars as `usd=`. It reads from the jobs API (every run created in the window, every job
 of every attempt rounded up to whole minutes, self hosted jobs at 0 and reported apart, refused above
 `MERGE_AHEAD_PRICE_MAX_RUNS` runs, 500 by default and never above GitHub's 1,000), or with
 `--source billing` from the owner's billing usage report, a call a month, which dates usage by its
@@ -5021,7 +5025,7 @@ larger Linux or Windows runner from the owner's hosted runner list by its platfo
 public repository's standard runners are free and said apart, and a runner it has no rate for is
 refused as `unknown-runner` with its labels, never priced as Linux. Both sources give each SKU's
 minutes. `price-check` sets the jobs price beside the bill for the same whole UTC days and prints how
-far apart they are, each SKU's minutes on both sides and every rate the bill disagrees with; a bill it
+far apart they are, in Linux equivalent minutes and in dollars, each SKU's minutes on both sides and every rate the bill disagrees with; a bill it
 cannot read is `unmeasured` with the reason, never a gap of 0. When GitHub changes its prices, re-read
 the price list, change the table and its date, and run `price-check` on a recent window.
 `price-runs` prices runs the caller names, and `eligible`

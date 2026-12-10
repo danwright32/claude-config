@@ -18,10 +18,13 @@
 # that, a timeout or a line it cannot parse as a fault and behaves as it would without the line.
 # Anything said for a person goes to stderr.
 #
-# PRICE: what CI cost per merged pull request over a window, in US dollars at GitHub's own rate for
-# each runner (claude-config#4833), from the one pricing rule below, which every caller (the Phase 0
-# baseline, the later spending brake) uses rather than a query of its own (L107). Two sources, one
-# unit:
+# PRICE: billed CI minutes per merged pull request over a window, each job priced at GitHub's own rate
+# for its runner (claude-config#4833) and counted in Linux minutes: its dollars over the standard
+# Linux rate. A Linux only repository reads exactly the billed minutes it read before runners were
+# priced, the unit the spending brake's level was set in (353, claude-config#4772), while a macOS
+# minute reads as about ten; billed= says the same total and usd= the dollars. It comes from the one
+# pricing rule below, which every caller (the Phase 0 baseline, the later spending brake) uses rather
+# than a query of its own (L107). Two sources, one unit:
 #
 #   --source jobs (the default) lists every workflow run CREATED in the window, from every workflow,
 #   every event and every attempt (the jobs of each run are read with filter=all), and prices each
@@ -59,10 +62,10 @@
 #   The jobs source reads the window as GitHub's created filter does, both ends included; the
 #   billing source reads the days from since up to, not including, until.
 #
-#   Answer:  price: <usd per merged pull request, four decimals> usd=<n> list_usd=<n> minutes=<n>
+#   Answer:  price: <Linux equivalent billed minutes per merged pull request, two decimals> billed=<n> usd=<n> list_usd=<n> minutes=<n>
 #            free_minutes=<n> selfhosted_minutes=<n> runs=<n> jobs=<n> merged=<n> skus=<sku:minutes,...|none>
 #            calls=<n> source=jobs rates=<the day the rate table was read> window=<since>..<until>
-#   or:      price: <usd per merged pull request> usd=<gross> list_usd=<gross> net_usd=<net> minutes=<n>
+#   or:      price: <Linux equivalent billed minutes per merged pull request> billed=<n> usd=<gross> list_usd=<gross> net_usd=<net> minutes=<n>
 #            free_minutes=unmeasured selfhosted_minutes=unmeasured runs=unmeasured jobs=unmeasured merged=<n>
 #            skus=<sku:minutes,...|none> prices=<sku:price[+price],...|none> calls=<n> source=billing rates=github-bill window=<since>..<until>
 #   or:      price: unreadable <reason> [<detail>] calls=<n>
@@ -75,7 +78,7 @@
 # PRICE-RUNS: the same rule for runs the caller names, for a caller that knows which runs are its
 # own (the spending brake prices only the line's runs, a few an hour). One call for the repository
 # (whether it is public), one per page of each run's jobs, and the owner's runner list as above.
-#   Answer:  price-runs: usd=<n> list_usd=<n> minutes=<n> free_minutes=<n> selfhosted_minutes=<n> runs=<n>
+#   Answer:  price-runs: billed=<n> usd=<n> list_usd=<n> minutes=<n> free_minutes=<n> selfhosted_minutes=<n> runs=<n>
 #            jobs=<n> skus=<sku:minutes,...|none> calls=<n> rates=<the day the rate table was read>
 #   or:      price-runs: unreadable <reason> [<detail>] calls=<n>
 #
@@ -83,11 +86,13 @@
 # stale, a runner priced wrong or minutes the jobs never saw show as a gap rather than hiding. It runs
 # this script's price twice as a child, billing first, then jobs, and compares list_usd with the
 # bill's gross amount, both at list price, so a public repository's free use and an owner's included
-# minutes leave both alike. gap_pct is the jobs price less the bill, over the bill, in percent (none
+# minutes leave both alike. The *_billed figures are Linux equivalent minutes, as the price's first
+# field, and the *_usd ones the same in dollars. gap_pct is the jobs price less the bill, over the bill, in percent (none
 # when the bill is 0); rate_diffs names each SKU whose price on the bill is not the table's (none
 # where the table has no such SKU); skus gives each SKU's minutes as jobs/bill. The window ends are
 # read as each source reads them, so a run near midnight can fall on either side.
-#   Answer:  price-check: gap_pct=<n|none> gap_usd=<n> jobs_list_usd=<n> bill_usd=<n> jobs_minutes=<n>
+#   Answer:  price-check: gap_pct=<n|none> gap_billed=<n> jobs_list_billed=<n> bill_billed=<n> gap_usd=<n>
+#            jobs_list_usd=<n> bill_usd=<n> jobs_minutes=<n>
 #            bill_minutes=<n> rates=<match|differ> rate_diffs=<sku:table/bill,...|none>
 #            skus=<sku:jobs/bill,...|none> calls=<n> window=<since>..<until>
 #   or:      price-check: unmeasured <billing|jobs> <the price's own reason> calls=<n>
@@ -234,6 +239,18 @@ price_jobs(){
 
 usd(){ awk -v m="$1" 'BEGIN { printf "%.3f", m / 1000 }'; }
 
+# The unit of every price's first field: billed minutes counted as Linux minutes, a job's dollars over
+# the standard Linux rate (actions_linux in the rate table). A Linux only repository reads exactly the
+# billed minutes it read before runners were priced, the unit the spending brake's level was set in
+# (claude-config#4772); a macOS minute reads as about ten. Sets lm, that rate in thousandths of a
+# dollar; a table without it is a crash, never a price in some other unit.
+linux_rate(){
+  lm="$(jq -r '[.skus[] | select(.sku == "actions_linux") | .usd_per_minute * 1000 | round] | if length == 1 and .[0] > 0 then .[0] else empty end' "$RATES_FILE" 2>/dev/null)"
+  [ -n "$lm" ] || die "the rate table $RATES_FILE has no Linux rate (actions_linux)."
+}
+# lmin <mills>: Linux equivalent minutes, two decimals, a whole number shown without them.
+lmin(){ awk -v m="$1" -v r="$lm" 'BEGIN { s = sprintf("%.2f", m / r); sub(/\.00$/, "", s); print s }'; }
+
 # Every job of one run, every attempt, all pages, as one JSON array in $1's file; 1 when unreadable,
 # 3 when GitHub's count and the jobs read disagree.
 run_jobs(){   # run_jobs <repo> <run id> <out file>
@@ -329,7 +346,7 @@ merged_count(){   # merged_count <repo> <since> <until>: sets merged, or answers
   [ "$merged" -gt 0 ] || say_unreadable price "no-merged-pull-requests"
 }
 
-per_pr(){ awk -v b="$1" -v m="$2" 'BEGIN { printf "%.4f", b / m / 1000 }'; }   # per_pr <mills> <merged>: dollars
+per_pr(){ awk -v b="$1" -v m="$2" -v r="$lm" 'BEGIN { printf "%.2f", b / r / m }'; }   # per_pr <mills> <merged>: Linux equivalent minutes
 
 iso_ok(){ [[ "$1" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; }
 
@@ -348,6 +365,7 @@ cmd_price(){
   iso_ok "$since" && iso_ok "$until" || die "price: --since and --until must be UTC times like 2026-12-01T00:00:00Z."
   [[ "$since" < "$until" ]] || die "price: --since must be before --until."
   case "$source" in jobs|billing) ;; *) die "price: --source is jobs or billing." ;; esac
+  linux_rate
   mktmp
 
   if [ "$source" = billing ]; then
@@ -387,8 +405,8 @@ cmd_price(){
       | ($it | map({s: sku, q: .quantity, p: .pricePerUnit}) | group_by(.s)) as $g
       | "\([$it[].quantity] | add // 0 | ceil) \([$it[].grossAmount] | add // 0 | . * 1000 | round) \([$it[].netAmount] | add // 0 | . * 1000 | round) \($g | map("\(.[0].s):\(map(.q) | add | ceil)") | join(",") | if . == "" then "none" else . end) \($g | map("\(.[0].s):\(map(.p) | unique | map(tostring) | join("+"))") | join(",") | if . == "" then "none" else . end)"' "$tmp/usage" 2>/dev/null)"
     case "$minutes$mills$net_mills" in ''|*[!0-9]*) say_unreadable price "api-error billing usage could not be summed" ;; esac
-    printf 'price: %s usd=%s list_usd=%s net_usd=%s minutes=%s free_minutes=unmeasured selfhosted_minutes=unmeasured runs=unmeasured jobs=unmeasured merged=%s skus=%s prices=%s calls=%s source=billing rates=github-bill window=%s..%s\n' \
-      "$(per_pr "$mills" "$merged")" "$(usd "$mills")" "$(usd "$mills")" "$(usd "$net_mills")" "$minutes" "$merged" "$skus" "$prices" "$calls" "$since" "$until"
+    printf 'price: %s billed=%s usd=%s list_usd=%s net_usd=%s minutes=%s free_minutes=unmeasured selfhosted_minutes=unmeasured runs=unmeasured jobs=unmeasured merged=%s skus=%s prices=%s calls=%s source=billing rates=github-bill window=%s..%s\n' \
+      "$(per_pr "$mills" "$merged")" "$(lmin "$mills")" "$(usd "$mills")" "$(usd "$mills")" "$(usd "$net_mills")" "$minutes" "$merged" "$skus" "$prices" "$calls" "$since" "$until"
     return 0
   fi
 
@@ -411,8 +429,8 @@ cmd_price(){
   visibility price
   merged_count "$repo" "$since" "$until"
   price_listed_runs "$repo" price
-  printf 'price: %s usd=%s list_usd=%s minutes=%s free_minutes=%s selfhosted_minutes=%s runs=%s jobs=%s merged=%s skus=%s calls=%s source=jobs rates=%s window=%s..%s\n' \
-    "$(per_pr "$mills" "$merged")" "$(usd "$mills")" "$(usd "$list_mills")" "$minutes" "$free" "$selfhosted" "$total" "$jobs" "$merged" "$skus" "$calls" "$(rates_read)" "$since" "$until"
+  printf 'price: %s billed=%s usd=%s list_usd=%s minutes=%s free_minutes=%s selfhosted_minutes=%s runs=%s jobs=%s merged=%s skus=%s calls=%s source=jobs rates=%s window=%s..%s\n' \
+    "$(per_pr "$mills" "$merged")" "$(lmin "$mills")" "$(usd "$mills")" "$(usd "$list_mills")" "$minutes" "$free" "$selfhosted" "$total" "$jobs" "$merged" "$skus" "$calls" "$(rates_read)" "$since" "$until"
 }
 
 rates_read(){ jq -r '.read // "unknown"' "$RATES_FILE" 2>/dev/null || printf 'unknown'; }
@@ -428,13 +446,14 @@ cmd_price_runs(){
   done
   [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "price-runs: --repo must be owner/name."
   [[ "$runs" =~ ^[0-9]+(,[0-9]+)*$ ]] || die "price-runs: --runs must be run ids, comma separated."
+  linux_rate
   mktmp
   printf '%s\n' "$runs" | tr ',' '\n' | sort -u > "$tmp/runs"
   default_branch "$repo" price-runs
   visibility price-runs
   price_listed_runs "$repo" price-runs
-  printf 'price-runs: usd=%s list_usd=%s minutes=%s free_minutes=%s selfhosted_minutes=%s runs=%s jobs=%s skus=%s calls=%s rates=%s\n' \
-    "$(usd "$mills")" "$(usd "$list_mills")" "$minutes" "$free" "$selfhosted" "$(grep -c . "$tmp/runs")" "$jobs" "$skus" "$calls" "$(rates_read)"
+  printf 'price-runs: billed=%s usd=%s list_usd=%s minutes=%s free_minutes=%s selfhosted_minutes=%s runs=%s jobs=%s skus=%s calls=%s rates=%s\n' \
+    "$(lmin "$mills")" "$(usd "$mills")" "$(usd "$list_mills")" "$minutes" "$free" "$selfhosted" "$(grep -c . "$tmp/runs")" "$jobs" "$skus" "$calls" "$(rates_read)"
 }
 
 # field <answer line> <name>: the value of one name=value field of an answer line.
@@ -453,6 +472,7 @@ cmd_price_check(){
   [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "price-check: --repo must be owner/name."
   iso_ok "$since" && iso_ok "$until" || die "price-check: --since and --until must be UTC times like 2026-12-01T00:00:00Z."
   [[ "$since" < "$until" ]] || die "price-check: --since must be before --until."
+  linux_rate
   case "$since$until" in *T00:00:00Z*T00:00:00Z) ;; *) printf 'price-check: unmeasured window-not-whole-days calls=0\n'; return 0 ;; esac
   self="${BASH_SOURCE[0]}"
   # The bill first: it is a call a month, and without it there is nothing to compare the jobs with.
@@ -472,9 +492,11 @@ cmd_price_check(){
   esac
   jq -rn --slurpfile rates "$RATES_FILE" --arg jl "$(field "$jobs" list_usd)" --arg bu "$(field "$bill" usd)" \
     --arg jm "$(field "$jobs" minutes)" --arg bm "$(field "$bill" minutes)" --arg js "$(field "$jobs" skus)" \
-    --arg bs "$(field "$bill" skus)" --arg bp "$(field "$bill" prices)" --arg calls "$((bc + jc))" --arg w "$since..$until" '
+    --arg bs "$(field "$bill" skus)" --arg bp "$(field "$bill" prices)" --arg calls "$((bc + jc))" --arg w "$since..$until" --argjson lm "$lm" '
     def pairs: if . == "none" or . == "" then {} else split(",") | map(split(":") | {key: .[0], value: .[1]}) | from_entries end;
     def mills: tonumber * 1000 | round;
+    def lmin: (if . < 0 then "-" else "" end) + (((if . < 0 then -. else . end) * 100 / $lm | round) as $c
+      | "\($c / 100 | floor)" + (if $c % 100 == 0 then "" else ".\(($c % 100) + 100 | tostring | .[1:])" end));
     def usd: (if . < 0 then "-" else "" end) + ((if . < 0 then -. else . end) as $a | "\($a / 1000 | floor).\(($a % 1000) + 1000 | tostring | .[1:])");
     ($rates[0].skus | map({key: .sku, value: .usd_per_minute}) | from_entries) as $table
     | ($js | pairs) as $j | ($bs | pairs) as $b | ($bp | pairs) as $p
@@ -482,7 +504,7 @@ cmd_price_check(){
     | [$p | to_entries[] | .key as $k | (.value | split("+") | map(tonumber)) as $billed
         | select($table[$k] == null or any($billed[]; (. - $table[$k] | fabs) > 0.0000001))
         | "\($k):\($table[$k] // "none")/\(.value)"] as $diffs
-    | "price-check: gap_pct=\(if $bm1 == 0 then "none" else ($gap * 1000 / $bm1 | round) as $t | (if $t < 0 then "-" else "" end) + "\(($t | fabs) / 10 | floor).\(($t | fabs) % 10)" end) gap_usd=\($gap | usd) jobs_list_usd=\($jm1 | usd) bill_usd=\($bm1 | usd) jobs_minutes=\($jm) bill_minutes=\($bm) rates=\(if ($diffs | length) == 0 then "match" else "differ" end) rate_diffs=\(if ($diffs | length) == 0 then "none" else $diffs | join(",") end) skus=\(($j + $b) | keys | map("\(.):\($j[.] // "0")/\($b[.] // "0")") | join(",") | if . == "" then "none" else . end) calls=\($calls) window=\($w)"'
+    | "price-check: gap_pct=\(if $bm1 == 0 then "none" else ($gap * 1000 / $bm1 | round) as $t | (if $t < 0 then "-" else "" end) + "\(($t | fabs) / 10 | floor).\(($t | fabs) % 10)" end) gap_billed=\($gap | lmin) jobs_list_billed=\($jm1 | lmin) bill_billed=\($bm1 | lmin) gap_usd=\($gap | usd) jobs_list_usd=\($jm1 | usd) bill_usd=\($bm1 | usd) jobs_minutes=\($jm) bill_minutes=\($bm) rates=\(if ($diffs | length) == 0 then "match" else "differ" end) rate_diffs=\(if ($diffs | length) == 0 then "none" else $diffs | join(",") end) skus=\(($j + $b) | keys | map("\(.):\($j[.] // "0")/\($b[.] // "0")") | join(",") | if . == "" then "none" else . end) calls=\($calls) window=\($w)"'
 }
 
 # THE ELIGIBILITY PREDICATE. Pure: reads the facts on stdin and calls nothing.
