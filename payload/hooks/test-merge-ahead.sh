@@ -357,11 +357,12 @@ check_eq "#4770 an answer that is not a list of branches is unreadable, never cl
 # An option given last with no value after it is refused with exit 2, never read as nothing. A script
 # that never answers is stopped at the hang ceiling and reads as "hung".
 trailing(){ # trailing <arguments...>: the exit code, or "hung"
-  bash "$MA" "$@" >/dev/null 2>"$WORKDIR/stderr" & TRAILING_PID=$!
-  if ! hang_wait '! kill -0 "$TRAILING_PID" 2>/dev/null'; then
-    kill "$TRAILING_PID" 2>/dev/null; wait "$TRAILING_PID" 2>/dev/null; echo hung; return
+  local _trailing_pid
+  bash "$MA" "$@" >/dev/null 2>"$WORKDIR/stderr" & _trailing_pid=$!
+  if ! hang_wait '! kill -0 "$_trailing_pid" 2>/dev/null'; then
+    kill "$_trailing_pid" 2>/dev/null; wait "$_trailing_pid" 2>/dev/null; echo hung; return
   fi
-  wait "$TRAILING_PID"; echo "$?"
+  wait "$_trailing_pid"; echo "$?"
 }
 reset
 for args in "enabled --repo" "sweep --repo" "price --repo" "price-runs --repo" "price --repo $R --since" \

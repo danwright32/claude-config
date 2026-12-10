@@ -150,8 +150,8 @@ mah_fault(){
     rm -f "$MAH_DIR"/faults.* 2>/dev/null
     MAH_TRIPPED=1; MAH_UNTIL=$(( t + MAH_BREAKER_SECONDS )); MAH_WHY="$why"
   elif [ -e "$MAH_DIR/breaker" ]; then
-    # A breaker already stands for these faults: they end with it, as above.
-    rm -f "$f" 2>/dev/null
+    # A breaker already stands for these faults: every count ends with it, as above.
+    rm -f "$MAH_DIR"/faults.* 2>/dev/null
   fi
   return 0
 }
