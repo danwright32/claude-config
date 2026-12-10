@@ -5,6 +5,7 @@ clause saying what the failure looks like. Read the whole entry before a rule de
 anything: `~/claude-config-sync/claude-sync lesson L174`, or the entry in ~/.claude/LESSONS.md,
 which is NOT loaded into the session.
 
+- L913. Send Supabase API keys on the apikey header; Bearer only for a legacy JWT key, since new sb_ keys are refused there as Invalid JWT.
 - L906. Before capping replies to a caller's timeout, check whether it still used late replies; hang-up times alone hide what a cap throws away.
 - L903. Never spread a whole byte buffer into one call (String.fromCharCode(...bytes)): past 100 KB it overflows the stack, so encode in chunks.
 - L871. A quota that refuses everything at its cap warns of nothing, so read each such meter on a schedule and alert at a share of the cap.

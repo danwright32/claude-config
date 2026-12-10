@@ -7747,6 +7747,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Join a time to its AM or PM, and a figure to its unit, with a non-breaking space, or a narrow column wraps the suffix alone.
 
 ## External systems
+- **L913. Send a Supabase publishable or secret key only on the apikey header, and put a key on Authorization Bearer only when it is a legacy JWT, because Supabase refuses its new sb_ keys there as Invalid JWT and retires the legacy keys in early 2027.**
+  (automations-stopgap#33, 2026-12-10)
+  NO CHECK: the header pairing is written by hand in each app, so only a sweep of each repo for Bearer beside apikey can find it
+  SHORT: Send Supabase API keys on the apikey header; Bearer only for a legacy JWT key, since new sb_ keys are refused there as Invalid JWT.
 - **L906. Before capping a reply to a caller's observed timeout, match late replies against the caller's own record of acting on them: a caller that usually hangs up may still wait for and use some answers, so a cap set from hang-up times discards outcomes no hang-up count shows.**
   (bidspoke#4857, 2026-12-09)
   NO CHECK: acceptance records differ per partner integration
