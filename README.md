@@ -4970,7 +4970,38 @@ so its sections were cut into `test-merge-when-ready.sh` (the documentation chec
 to 9b), `-ci` (9c to 10), `-heads` (11 to 21), `-turn` (22 to 26b), `-line` (27 to 30),
 `-untested` (31 to 33) and `-bypass`, each dealt to a part by its own measured cost. Sections 9c to
 10 left the first suite for `-ci` on 2026-12-06 (claude-config#4519), when it was still the longest
-a receive could pick. All seven run the helper in one shared world, `hooks/lib/merge-when-ready-harness.sh`.
+a receive could pick. All seven run the helper in one shared world, `hooks/lib/merge-when-ready-harness.sh`,
+as does the timing record's suite, `-timings`.
+
+Where the time between merges goes (claude-config#4769, the first phase of the merge line). At its
+end, however it ends, the helper appends one JSON line to
+`~/.claude/state/merge-timings/<owner>/<repo>.jsonl` (`MWR_TIMINGS_DIR`, never synced): when it
+joined the line and took the turn, each update from its base, each wait for the base to settle,
+when each head's checks were seen green and its lessons review done, each merge sent, and how the
+run ended (merged, already merged, stopped, out of time, refused, signal). The writer is best effort
+and never changes the exit: a record it cannot write is said and the run ends as it would have
+(`hooks/test-merge-when-ready-timings.sh`). `tools/merge-gap-report.sh --repo <owner/name>
+[--window 7d] [--windows 3]` reads those records and GitHub's, and splits each gap between
+consecutive merges in a busy stretch into turn wait, settle wait, update to first job started, CI,
+lessons review, approval wait, poll lag and the merge itself, with what is left over shown rather
+than hidden. It counts the merges this Mac holds no record for (the other Mac's, a teammate's, one
+made on GitHub), gives the spread of the median waiting gap over several windows, and writes its
+files under `~/.claude/state/merge-gap/` (`MERGE_GAP_DIR`), never into a repository. For each window
+it also says how many green pull request runs stood on an earlier green run of the same tree, read
+from the step tests.yml runs only on a reuse (unmeasured, never 0, where no run carries that step),
+and how many failed push runs on main merged a pull request whose own last run of that workflow was
+green, with their run ids and how many could not be judged.
+`hooks/lib/merge-ahead.sh` is the line's own script, run as a child process and never sourced, whose
+every subcommand exits 0 with one parsable answer line and exits non zero only when it crashed.
+`price` gives billed minutes per merged pull request over a window: from the jobs API (every run
+created in the window, every job of every attempt rounded up to whole minutes, self hosted jobs at 0
+and reported apart, refused above `MERGE_AHEAD_PRICE_MAX_RUNS` runs, 500 by default and never above
+GitHub's 1,000), or with `--source billing` from the owner's billing usage report, a call a month,
+which dates usage by its own UTC day. `price-runs` prices runs the caller names, and `eligible`
+judges from facts the caller passes whether the second pull request in line may be tested ahead of
+its turn, calling nothing itself, so the replay over past merges and the line judge by one rule.
+Both prices are said as `unreadable` with a reason, never as a zero (`hooks/test-merge-ahead.sh`,
+`tools/test-merge-gap-report.sh`).
 
 Checks that have reported being green is not the head's CI being green (claude-config#1087). A
 workflow run can exist for minutes before any of its jobs registers a check (the booking app's CI waits on a
@@ -17228,7 +17259,11 @@ recorded again. The hold for a record that cannot be read is Dan's exception, pi
 2026-12-07, to his rule that the mod's own failure passes the merge (`docs/mods-design.md`,
 "A record of a job in the merge that cannot be read"). A held merge draws
 mod-kit's blocked card. Any other merge is passed with no lookup ahead of it, but for one in a
-repository where a pass or a record of claimed jobs does not read. Since #4638 a merge the mod
+repository where a pass or a record of claimed jobs does not read, and for one sent while the
+session holds a bigger pick nothing names (#4700, below). In such a repository the merge's pull
+request is read: the merge is held where a record that does not read is kept for its branch or an
+issue it closes, and runs where none is, with each record no merge was held for said as the mod's
+own failure. Since #4638 a merge the mod
 cannot place is looked for another way, and held only where that still does not say which pull
 request it is (Dan, by picker on 2026-12-07: "Find it another way, else hold (Recommended)"), his
 second exception to the same rule. A merge naming no pull request, where gh reads none from the
@@ -17260,7 +17295,34 @@ his third exception (Dan, by picker on 2026-12-09: "Hold and say resend (Recomme
 hold quotes what gh said, and the step is to send the
 same merge again, which is judged once gh answers. A word gh says is no pull request of the
 repository, a store that cannot be read at all and any other failure of the mod's own still pass
-the merge with a line to Dan. Once a merge has returned, the
+the merge with a line to Dan. Since #4700 a merge is also held for a pull request under no pass
+while the session that sends it holds a bigger pick that no claim, cover or dispatch names (Dan, by
+picker on 2026-12-09: "Bigger picks only (Recommended)" and "Merge hold only (Recommended)"). On
+2026-12-08 a session built, merged and shipped a job Dan had picked the bigger version of without
+claiming it: nothing held the merge, and the result tool then refused the result. The hold needs
+both: a stored offer whose bigger version Dan picked in this session, which no pass was claimed
+under, no kept job and no dispatch names, and an open pull request none of whose subjects (its
+branch, each issue it closes or its branch names) has a live pass that lasts or is this session's.
+An offer records no repository, so the mod cannot tell which pull request a pick's job is: over six
+days on the work MacBook 10 of 144 bigger picks had no claim, cover or dispatch, and holding every
+merge for them would have held six merges of jobs built under a second offer, where holding only a
+pull request under no pass fires once, on the failure
+(`payload/mods/bigger-is-better/tests/measured-4700.txt`). The refusal names each such offer by its
+id, its job and how long ago it was picked, newest first (the newest five, then a count of the
+rest), and the two ways out: claim the job under
+the pick (the claim tool, or the cover tool with the issue it closes), after which the merge waits
+for its result, or put the pull request's own pass on record. An agent's held merge is told to hand
+back instead, since only the main session claims an offer. A pick of the version asked for, a pick
+given in another session, an offer waiting or closed and a pick a dispatch names hold nothing, and
+no turn end is held. The hold and the result tool's refusal read "nothing names this offer" through
+one function (`hooks/unclaimed.ts`), so a merge is held exactly where a result would be refused for
+that reason. Each hold of #4638 for a merge the mod cannot place also stands where all that is at
+stake is such a pick; from a folder the mod could not follow, the merge is held for the pick unless
+a job or a record already held it, or it names the repository a job is kept for and its pull
+request was read and judged there, and the one step is a folder written out, since a pick names no
+repository to look in. A stored offer that does not read, that nothing names
+and that may be this session's, is said as the mod's own failure and holds nothing. Once a merge
+has returned, the
 pull request's size is written to `events.jsonl` (`merge-size`) beside the size the picked version
 stated, for a released job and one picked as asked too. One past `GREW_TEST_BAR` (three times its
 lines or its files) is a `grew` line in `decisions.jsonl`, and nothing is held for size until #4186

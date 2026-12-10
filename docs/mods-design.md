@@ -9972,7 +9972,10 @@ for such a job is held until it has. What ran in real sessions is under
   A result due after shipping, a met one, and one he answered by shipping it as it is, shipping
   what he asked for or judging it met hold nothing. Since #4500 the same is asked of every
   bigger pick the branch was claimed under before the one its pass names, except the deleted
-  files ("The jobs claimed under each offer" below).
+  files ("The jobs claimed under each offer" below). Since #4700 the stored offers are read too
+  for a command that reads as a merge, and GitHub is also asked where this session holds a
+  bigger pick that no claim, cover or dispatch names: the merge of an open pull request under no
+  pass is then held ("A bigger pick nothing names" below).
 - **A held merge** is refused before it runs, with every reason and, where a question waits,
   the exact call that asks it. mod-kit's blocked card is drawn under the held call's id, with
   the first reason in Dan's words.
@@ -11404,6 +11407,19 @@ gets, so a reason to hold added there holds on every route (3). What each case l
   every named merge in that repository until it is mended, and `gh pr merge` needs the same
   GitHub. A word gh says is no pull request of the repository is an answer and not a failure:
   that merge is of nothing there, and it runs with the line it had.
+- **A bigger pick nothing names is a stake in each case (#4700).** Where the session holds one,
+  each case above also holds for it, in the same words with the pick named as what is at stake:
+  a merge naming no pull request where the branch and the issues it names hold no pass; an
+  unreadable command where an open pull request is under no pass, or the open ones cannot be
+  listed; a named pull request gh fails to read. A pick is kept for no repository, so from a
+  folder the guard cannot follow there is none to look in for it: where the repositories a job
+  or a record is kept for did not hold the merge, it is held for the pick, whether or not one
+  of them has a pull request of the number named, since that pull request is not known to be
+  the one the merge is of. The one such merge that runs names the repository a job or a record
+  is kept for and is of a pull request read there, which is judged there for the pick as a
+  named one is. The hold's one step is a folder written out in plain words, since a repository
+  the guard keeps nothing for, named in the command, still gives it no checkout to read the
+  pull request's branch and issues in ("A bigger pick nothing names" below).
 
 A hold with no pull request read is a `merge-held` event whose `pr` is null, with the case in
 `why`, and for `pull-unread` the word the command named in `named` and gh's reason in `error`.
@@ -11412,8 +11428,10 @@ The first three cases write `merge-placed` events with the case in `why` and how
 command that cannot be read and names no merge). A merge naming no pull request writes one, and
 so does a merge from a folder the guard cannot follow that names its pull request. A merge that
 may be of any pull request (a command that cannot be read, or a folder the guard cannot follow
-with no pull request named) writes one for each repository it was checked in, and none where no
-repository keeps a job or a record that does not read; an `unnamed` event is written once for
+with no pull request named) writes one for each repository it was checked in, one where it is
+held for a bigger pick nothing names with no repository to check, and none where no
+repository keeps a job or a record that does not read and the session holds no such pick; an
+`unnamed` event is written once for
 the command. So on those routes these events count checks, not merges. The
 outcome is not spelled as the review's own word for a hold line (`HOLD_KIND` in
 `hooks/review.ts`), which `tests/test-bigger-is-better-review.sh` finds by the quoted word in
@@ -11493,6 +11511,106 @@ that Mac's own logs and against GitHub with gh 2.88.1. It is the record for #463
   12`, `bash $S 12`, `cat docs/merge-notes.md | xargs $TOOL` and a test loop over
   `tests/test-merge-target.sh`. What `mt_runs_merge` in `merge-target.sh` says of the same
   eight was not measured: the command asking it was refused by the payload write gate.
+
+### A bigger pick nothing names (#4700), built 2026-12-09
+
+`hooks/unclaimed.ts`, and in `hooks/results.ts` `pullJudged`, `unclaimedHold` and the functions
+under "A merge the guard cannot place". On 2026-12-08 a session built, merged and shipped a job
+Dan had picked the bigger version of without ever claiming it. The merge hold builds its jobs
+from passes and from the records of claimed jobs, a pick nobody claimed has neither, so nothing
+held the merge, and the result tool then refused the result twice because no job was on record
+for the offer. The guard did know the pick: the stored offer holds it.
+
+The plan left two questions to Dan, and he answered both by picker on 2026-12-09, at about
+9:12 AM ET. Of which picks hold a merge, bigger picks only or every pick, he chose "Bigger picks
+only (Recommended)". Of the turn end, the merge hold alone or also a hold of a turn end, he
+chose "Merge hold only (Recommended)".
+
+Must always be true:
+
+1. A merge this session sends for an open pull request whose branch and issues hold no pass
+   never runs while this session holds a bigger pick that no claim, cover or dispatch names, and
+   the refusal names each such offer by its id and its job, the newest five by name and the rest
+   as a count.
+2. Only the guard's own records end the hold: a claim, cover or dispatch naming the offer, or a
+   pass on the pull request. The same merge sent again with nothing changed is held again.
+3. A pull request with a pass of its own is never held for such a pick, and no pick of the
+   version asked for, no pick given in another session and no offer waiting or closed holds a
+   merge.
+4. The hold and the result tool's refusal read "nothing names this offer" through one function,
+   so a merge is held exactly where a result would later be refused for that reason.
+
+- **Two conditions, both needed.** The session holds a bigger pick nothing names: a stored
+  offer that reads, whose state is picked, whose pick is the bigger version and was given in
+  this session, and that none of these names: a pass claimed under it (live or ended, on any
+  branch or issue, written by any session, so a claim, a cover, a settled design and a
+  dispatched agent's claim each count), a job kept as claimed under it, or a dispatch still
+  kept for it. And the pull request is under no pass: none of its subjects (its branch, each
+  issue it closes or its branch names, from `subjectsOf`) holds a live pass that lasts or is
+  this session's, of any kind. A pass another session wrote that lasts only for that session
+  is no pass of this session's pull request.
+- **Why the second condition** (`tests/measured-4700.txt`). An offer records no repository and
+  no branch, so the guard cannot tell which pull request a pick's job is. From 2026-12-03 to
+  2026-12-08 on the work MacBook, 10 of 144 bigger picks had no claim, cover or dispatch, in
+  eight sessions, and one was the failure. Two were a job offered again within 3 minutes and
+  built under the second offer, and those two sessions then merged 6 pull requests, each from a
+  branch with a pass. A hold on any merge while a bigger pick is unclaimed would have held 7
+  merges, 6 of them of other jobs, in sessions where the first pick could never honestly be
+  claimed. A hold only on a pull request under no pass would have held 1, the failure. The
+  personal MacBook's logs were not read.
+- **One reading of "nothing names this offer"** (4). `namedBy` in `hooks/unclaimed.ts` gives the
+  dispatches, the claimed jobs and the passes that name an offer. `foundFor`, which words the
+  result tool's refusal, and `unclaimedPicks`, which the hold reads, both go through it.
+  `unclaimedPicks` adds one thing: a record of an offer's claimed jobs that does not read counts
+  as naming that offer, since a claim was once kept under it, and that record's own hold stands
+  ("A record of a job in the merge that cannot be read").
+- **Read once, and only for a merge.** `mergeJudged` reads the store's keys with its standing
+  jobs. With no job, no unread record and no stored offer among them it returns at once. The
+  stored offers are read, through `offersKept` in `hooks/offer.ts` (the one walk of them, which
+  the sweep in `hooks/passes.ts` uses too), at the first command mod-kit reads as a merge, once
+  for the whole command. About 195 offers were stored in those six days, so about 450 at the 14
+  days an offer is kept: one local read each.
+- **The hold** is added in `pullJudged`, so it holds on every route that finds the pull request
+  (the command's word for it, its branch, a repository its folder may be in). It is one hold
+  for the pull request however many picks stand, each named newest first by its job, its offer
+  and how long ago Dan picked, at most 5 and then a count. Its event is `merge-held` with the
+  picks' offers in `offers` and `unclaimed-pick` in `why`. A pick is no job judged there, so it
+  is never in a `merge-passed` line. Where a pass kept for the pull request does not read,
+  that record's hold stands alone: the claim that writes over it is also what names a pick.
+- **The two ways out** are the guard's own records (2). Where the pull request is the pick's
+  job, the session claims it (the claim tool with a file in the branch's checkout, or the cover
+  tool with the issue it closes where the checkout is gone); the merge is then held for the
+  pick's result as any claimed job's is. Where it is another job, that job's own pass goes on
+  record, under the offer Dan picked for it or as an exemption, and the pick stays unclaimed
+  and holds nothing more for that pull request. An agent's held merge says neither: only the
+  main session claims an offer, so it is told to stop and hand back, with no "send again".
+- **A merge the guard cannot place** is held for a pick in each of #4638's cases, as "A merge
+  the guard cannot place" says. `mergeHeld`'s two early returns and the gate on the
+  `merge-placed` events also need the session to hold no such pick, and `couldBe`, `anyHeld`,
+  `unnamedHeld`, `unfollowedHeld` and `namedUnread` each take the pick as a stake where no job
+  and no record is one. No hold of #4638's for a job or a record changes its words.
+- **Failure paths.** A stored offer that does not read holds nothing and is said as the guard's
+  own failure at each merge command (`read N of the offers it keeps before a merge`), but only
+  where nothing names it and its value does not say another session answered or made it: one a
+  claim names could hold nothing if it read, and other sessions' broken offers do not speak
+  here. A pick that reads is still held for beside it. A store that cannot
+  be read at all passes the merge with the line every failure of the judging has.
+- **Not held, each on purpose.** A pick of the version asked for, and "Go ahead as asked" with
+  no bigger version: a result is owed only for a bigger pick (his first answer above; 5 such
+  picks were unclaimed in the six days). A pick a dispatch names and no agent has claimed yet:
+  of 176 dispatches under a bigger pick, 1 had no agent claim for its issue, and that offer had
+  a claim elsewhere. A pick given in another session, which only that session can claim, so a
+  hold here would have no way out. An offer still waiting, or closed with no pick. A pull
+  request already merged or closed. No turn end (his second answer above): a turn end hold on
+  the pick alone would repeat every turn for a pick whose job was offered again or never built.
+- **Not covered.** The hold cannot tell that a pull request under a pass is the pick's job: a
+  job built on a branch already exempted, or claimed under another offer, merges unheld. A pick
+  whose job was offered again, or never built, is named at every merge of a pull request under
+  no pass until its offer is swept. A merge from a folder in no checkout, and one naming with
+  `--repo` another repository than its folder's, are judged for nothing, as before this change.
+  A merge another session sends, or one made on GitHub itself, is not this hook's. A pick that
+  already shipped unclaimed still has no result on record: the hold stops the next one and
+  repairs none.
 
 ### The deleted file and pairing questions, asked from parts (#4402, stage 1), built 2026-12-06
 
