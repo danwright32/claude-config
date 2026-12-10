@@ -33,7 +33,11 @@ lacks(){ case "$3" in *"$2"*) check "$1" "unexpected [$2] in [$3]" ;; *) check "
 SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/old-pull-requests-test.XXXXXXXX")"
 trap 'rm -rf "$SCRATCH"' EXIT
 G="$SCRATCH/gh"
-printf '#!/bin/bash\nexec python3 -I %q "$@"\n' "$DIR/tests/fake-gh.py" > "$SCRATCH/gh-run"
+# Under GH_DEBUG=api it logs the allowance GHA_FAKE_ALLOWANCE names, as gh does (gh-allowance.sh).
+printf '#!/bin/bash\n. %q && gha_fake_log\nexec python3 -I %q "$@"\n' \
+  "$DIR/../../hooks/gh-allowance-fixtures/fake-log.sh" "$DIR/tests/fake-gh.py" > "$SCRATCH/gh-run"
+export GH_ALLOWANCE_STATE_DIR="$SCRATCH/allowance"; mkdir -p "$GH_ALLOWANCE_STATE_DIR"
+unset GHA_RUN GHA_FAKE_ALLOWANCE GH_ALLOWANCE_FLOOR 2>/dev/null || true
 chmod +x "$SCRATCH/gh-run"
 NOW=2026-12-08T12:00:00Z
 
@@ -439,6 +443,15 @@ if [ -f "$CHECKER" ]; then
 fi
 run count --now "$NOW"
 same "count: no repository at all is refused, never counted as none" 2 "$code"
+# Under the allowance floor kept for merges (gh-allowance.sh, #4841) nothing more is asked: each
+# repository not read says why, and the exit is the stop's own.
+rm -f "$G/prs-o_two.json.fail"
+GHA_FAKE_ALLOWANCE="graphql 100" run count --repo o/one --repo o/two --now "$NOW"
+same "count: a run stopped at the allowance floor exits 75" 75 "$code"
+has "count: says it stopped for the allowance" "STOPPED FOR THE GITHUB ALLOWANCE" "$err"
+has "count: a repository not read is FAILED, naming the allowance" "FAILED	o/two	STOPPED FOR THE GITHUB ALLOWANCE" "$out"
+lacks "count: never counted as none" "REPO	o/two" "$out"
+same "count: GitHub is asked once, the answer that showed the floor" 1 "$(grep -c . "$G/calls")"
 
 # ==== 9. the list is kept, so /next-issue reads GitHub for it once a day ====
 reset

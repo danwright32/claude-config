@@ -80,7 +80,9 @@ Usage:
   OLD_PRS_LISTS the folder the lists are kept in.
 
 Exit 0 done, 2 GitHub could not be read or the arguments are wrong (said on stderr, and for list
-with nothing on stdout), 3 a listing reached its --limit, 4 check refused the pull request.
+with nothing on stdout), 3 a listing reached its --limit, 4 check refused the pull request, 75 a call
+was held by the GitHub allowance floor kept for merges (hooks/lib/gh-allowance.sh): what it printed
+is partial, each read it did not make saying so.
 """
 import json
 import os
@@ -186,8 +188,16 @@ def parse_time(text):
     return when if when.tzinfo else None
 
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "hooks", "lib"))
+import gh_allowance  # noqa: E402
+
+# The helper's sentence once a call is held by the allowance floor, so the run ends with its exit.
+HELD = None
+
+
 def gh(args, where=HERE):
-    """Runs gh and returns its stdout, or raises Unread naming why."""
+    """Runs gh through the allowance helper and returns its stdout, or raises Unread naming why."""
+    global HELD
     exe = os.environ.get("OLD_PRS_GH") or "gh"
     try:
         timeout = float(os.environ.get("OLD_PRS_GH_TIMEOUT") or 60)
@@ -202,20 +212,16 @@ def gh(args, where=HERE):
     if where.token:
         env["GH_TOKEN"] = where.token
     try:
-        # Its own process group, so a timeout stops gh and anything it started.
-        proc = subprocess.Popen([exe] + args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                start_new_session=True, env=env)
+        # The helper runs it in its own process group, so a timeout stops gh and anything it started.
+        proc = gh_allowance.run(args, gh=exe, env=env, text=False, stdin=subprocess.DEVNULL, timeout=timeout)
+    except gh_allowance.Stopped as e:
+        HELD = e.said
+        raise Unread(f"{gh_allowance.MARK} {e.said}. This call was not made")
     except OSError as e:
         raise Unread(f"could not run gh ({e})")
-    try:
-        out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except OSError:
-            proc.kill()
-        proc.communicate()
         raise Unread(f"gh did not answer within {timeout:.3g} seconds")
+    out, err = proc.stdout, proc.stderr
     if proc.returncode != 0:
         said = err.decode("utf-8", errors="replace").strip().splitlines()
         raise Unread(f"gh exited {proc.returncode}: {said[0] if said else 'it printed nothing'}")
@@ -912,9 +918,10 @@ def cmd_mine(argv):
 def main(argv):
     cmds = {"list": cmd_list, "offer": cmd_offer, "check": cmd_check, "close": cmd_close, "count": cmd_count,
             "mine": cmd_mine}
-    if argv and argv[0] in cmds:
-        return cmds[argv[0]](argv[1:])
-    return cmd_list(argv)
+    code = cmds[argv[0]](argv[1:]) if argv and argv[0] in cmds else cmd_list(argv)
+    if HELD is not None:
+        gh_allowance.stop_exit("old-pull-requests")
+    return code
 
 
 if __name__ == "__main__":
