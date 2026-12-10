@@ -1178,10 +1178,22 @@ for sw_suite in hooks/test-context-size-notice.sh hooks/test-pr-review.sh hooks/
       budget_secs="$(printf '%s\n' "$budget_line" | sed -n 's/^judged in \([0-9][0-9.]*\) s of the budget clock, \([0-9][0-9.]*\) s of processor time$/\1 \2/p' | tail -1)"
       if [ -n "$budget_secs" ]; then
         read -r budget_wall budget_cpu <<< "$budget_secs"
-        printf 'SUITE-NOTE drafts gate budget on %s, judging bash %s: %s s of the %s second budget (%s percent), %s s of processor time (#4328)\n' \
+        budget_note="$(printf 'drafts gate budget on %s, judging bash %s: %s s of the %s second budget (%s percent), %s s of processor time (#4328)' \
           "$(uname -s)" "$sw_pre$sw_suite" "$budget_wall" "$budget_s" \
-          "$(awk -v s="$budget_wall" -v b="$budget_s" 'BEGIN { printf "%.0f", 100 * s / b }')" "$budget_cpu"
+          "$(awk -v s="$budget_wall" -v b="$budget_s" 'BEGIN { printf "%.0f", 100 * s / b }')" "$budget_cpu")"
+        printf 'SUITE-NOTE %s\n' "$budget_note"
         budget_said=ok
+        # The walk over main's runs reads this note through tools/gate-cost-rows.py (#4370), so the
+        # reader must find its row, held to the budget. Only in a checkout, which has tools/.
+        if [ -n "$MODS_REPO" ] && [ -f "$MODS_REPO/tools/gate-cost-rows.py" ]; then
+          printf '          note: %s\n' "$budget_note" > "$T/budget-note.txt"
+          budget_read="$(python3 -B "$MODS_REPO/tools/gate-cost-rows.py" shares "$T/budget-note.txt" 2>&1)"
+          case "$budget_read" in
+            "budget-test-pr-review"$'\t'*$'\t'within) budget_read=ok ;;
+            *) budget_read="the reader gave '${budget_read:0:300}'" ;;
+          esac
+          check "tools/gate-cost-rows.py reads the budget note as a row held to the budget (#4370)" "$budget_read"
+        fi
       else
         budget_said="the gate wrote '${budget_line:0:200}'"
       fi
