@@ -387,6 +387,21 @@ check "#4839 and says for a person which lock it waited for" "$LEDGER.lock" "$(c
 ( : ) & gone=$!; wait "$gone"
 printf '%s\n' "$gone" > "$LEDGER.lock"
 check_eq "#4839 a lock whose holder has gone is taken over" "record-merge: recorded sha=none|1 9" "$(rec_at 9)|$(led_prs)"
+# A record stopped at its bound is killed outright, so it leaves its copy of the ledger and the file
+# its lock was linked from, each named by its pid. The next record removes those whose pid has
+# gone, and leaves one whose pid is still running, which may be writing it.
+reset; mkdir -p "${LEDGER%/*}"; led_line 1 $(( NOW - DAY )) > "$LEDGER"
+( : ) & gone=$!; wait "$gone"
+led_line 77 "$NOW" > "$LEDGER.$gone"; printf '%s\n' "$gone" > "$LEDGER.lock.$gone"
+led_line 78 "$NOW" > "$LEDGER.$$"; printf '%s\n' "$$" > "$LEDGER.lock.$$"
+: > "$LEDGER.bak"
+check_eq "#4839 a record made beside what a killed record left is recorded, with none of the left copy's lines" "record-merge: recorded sha=none|1 9" "$(rec_at 9)|$(led_prs)"
+check_eq "#4839 and it removes the copy and the lock's pid file of a process that has gone, and no other file" \
+  "merged.jsonl merged.jsonl.$$ merged.jsonl.bak merged.jsonl.lock.$$" "$(ls "${LEDGER%/*}" | paste -sd ' ' -)"
+# A merge already in the ledger writes nothing, and still clears them.
+led_line 77 "$NOW" > "$LEDGER.$gone"; printf '%s\n' "$gone" > "$LEDGER.lock.$gone"
+check_eq "#4839 a merge already recorded removes them too" \
+  "record-merge: already sha=none|merged.jsonl merged.jsonl.$$ merged.jsonl.bak merged.jsonl.lock.$$" "$(rec_at 9)|$(ls "${LEDGER%/*}" | paste -sd ' ' -)"
 
 # =================================================================================================
 # 9. The sweep (claude-config#4770): the branches under merge-line/ the repository holds on GitHub,

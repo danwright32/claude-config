@@ -110,7 +110,9 @@
 #   ledger is read, changed and put back whole, by a rename, under a lock (lib/pid-lock.sh, the file
 #   merged.jsonl.lock beside it), so of several helpers recording at once each one's line is kept. A
 #   lock not taken inside MERGE_AHEAD_LEDGER_LOCK_SECONDS (10, a setting, not measured) is a non zero
-#   exit, never a line written without it.
+#   exit, never a line written without it. A record killed part way (the caller stops it at a bound)
+#   leaves merged.jsonl.<pid> and merged.jsonl.lock.<pid> beside the ledger; the next record,
+#   holding the lock, removes those whose pid is no longer running.
 #   Answer:  record-merge: recorded sha=<merge commit|none>
 #   or:      record-merge: already sha=<merge commit|none>
 #
@@ -429,7 +431,7 @@ cmd_enabled(){
 }
 
 cmd_record_merge(){
-  local repo="" pr="" head="" sha="" at="" now="" file line new rc
+  local repo="" pr="" head="" sha="" at="" now="" file line new rc old
   while [ $# -gt 0 ]; do
     case "$1" in
       --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
@@ -457,6 +459,15 @@ cmd_record_merge(){
   rc=0; take_pid_lock "$file.lock" "$LEDGER_LOCK_SECONDS" 2>/dev/null || rc=$?
   [ "$rc" -eq 0 ] || die "record-merge: could not take the ledger's lock, $file.lock, $(if [ "$rc" -eq 1 ]; then printf 'inside %ss' "$LEDGER_LOCK_SECONDS"; else printf 'because nothing can be written beside it'; fi), so nothing was recorded. $(pid_lock_unread_sentence)"
   held_lock="$file.lock"
+  # A record stopped at its bound is killed outright and cleans up nothing, so its copy of the
+  # ledger and the file its lock was linked from stay, each named by its pid. They are removed once
+  # that pid has gone, and only then: a file whose process may still be there is that process's.
+  for old in "$file".[0-9]* "$file".lock.[0-9]*; do
+    [ -f "$old" ] || continue
+    case "${old##*.}" in ''|*[!0-9]*) continue ;; esac
+    rc=0; pid_running "${old##*.}" || rc=$?
+    [ "$rc" -ne 1 ] || rm -f "$old" 2>/dev/null
+  done
   # Read a line at a time, so one line that is not JSON hides no line after it.
   if [ -f "$file" ] && jq -R -e -n --arg pr "$pr" --arg head "$head" --arg sha "$sha" \
       'any(inputs | fromjson? | select(type == "object"); .pr == ($pr | tonumber) and .head == $head and (.sha // "") == $sha)' "$file" >/dev/null 2>&1; then

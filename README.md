@@ -5018,7 +5018,9 @@ merge in that Mac's merged ledger, `<owner>/<repo>/merged.jsonl` under the same 
 GitHub had not given it). The ledger keeps 90 days (claude-config#4839), a setting: as a new merge
 is written, every line whose `recorded` time, the helper's own when it wrote the line, is more than
 90 days before it is dropped, and a line that cannot be read is kept. The ledger is put back whole
-under a lock (`hooks/lib/pid-lock.sh`), so several helpers recording at once each keep their line
+under a lock (`hooks/lib/pid-lock.sh`), so several helpers recording at once each keep their line.
+A record stopped at its bound is killed and leaves `merged.jsonl.<pid>` and `merged.jsonl.lock.<pid>`
+beside the ledger; the next record removes those whose process has gone
 (`hooks/test-merge-ahead.sh`). With the line off the helper asks GitHub exactly what it asked before the
 line existed, apart from the one read of the switch and the read back after the merge, which now
 names `mergeCommit` and `mergedAt` in every repository: section 34 of
