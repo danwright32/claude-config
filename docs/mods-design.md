@@ -2422,8 +2422,12 @@ is still asked once at bedtime and closed if unanswered.
   since #1186 also names the repository each merge is about: a `-R` or `--repo` written in front of
   the subcommand (`gh -R o/x pr merge 7`) is read by both, and a value gh cannot read is a
   repository that cannot be told to both. A flag this judge does not know in front of a subcommand
-  (`gh pr -R o/x merge 7`, `gh -X PUT api ...`) it still refuses as unreadable, where the gates read
-  it as gh does; the table leaves the repository off those rows and says why. Since #1188 the
+  (`gh -X PUT api ...`) it still refuses as unreadable, where the gates read it as gh does; the
+  table leaves the repository off that row and says why. A `-R` or `--repo` between the subcommand
+  and the action (`gh pr -R o/x merge 7`) it refused the same way before #4788. mod-kit's gh
+  reader now passes that flag over in that place, so this judge reads the command as a merge in
+  o/x. The table's row for that spelling carries no repository, so the reading is held by mod-kit's
+  own test (`tests/gh.test.ts`) and not by the shared table. Since #1188 the
   gates' reading is the one every hook shares (`hooks/lib/shell-words.py`), and it also looks past
   the shell's `exec` and `command` in front of gh or git, which this judge does not. Since #4788
   this judge reads a merge sent through GitHub's API with mod-kit's `hooks/apimerge.ts`, kept as

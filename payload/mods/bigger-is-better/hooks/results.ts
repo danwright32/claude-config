@@ -2809,9 +2809,10 @@ async function mergeJudged($: EngineInterface, callId: unknown, command: string,
     let offersUnread: Unread = { count: 0, why: '' }
     const line = await $.modkit.pipeline({ command, cwd, home, assignments: true })
     const set = line.filter(setsValues).flatMap(c => c.words)
-    // The shell hands a command only what was set before it, so GH_REPO set later in the line is
-    // not that command's repository. What an unreadable command may run is still read from every
-    // setting of the line, the stricter reading.
+    // The shell hands a command only what was set before it, so the repository GH_REPO names is
+    // read from the settings before the command only, for one that cannot be read too. Only the
+    // scan of such a command for a merge's words, and for the merge addresses among them, reads
+    // every setting of the line, the stricter reading.
     const setBefore: string[] = []
     let sets: boolean | undefined
     for (const c of line) {
