@@ -230,8 +230,8 @@ printf 'rtk 0.31.0\n' > "$TMPROOT/version"
 # Only lib/push-scope.sh is taken away: the reader of rtk's own list stays, so this measures the one
 # missing library it names.
 NOLIB3548="$TMPROOT/nolib3548"; mkdir -p "$NOLIB3548/lib"; cp "$H" "$NOLIB3548/rtk-rewrite.sh"
-cp "$DIR/lib/rtk-excluded.sh" "$NOLIB3548/lib/" 2>/dev/null \
-  || check "#3548 the fixture copies lib/rtk-excluded.sh beside the hook" "it is not in $DIR/lib"
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$NOLIB3548/lib" rtk-excluded.sh >/dev/null 2>&1 \
+  || check "#3548 the fixture installs lib/rtk-excluded.sh beside the hook" "lib/install-hook-libs.py failed"
 printf 'rtk gh api repos/o/r\n' > "$TMPROOT/rewrite"
 agent_payload 'gh api repos/o/r' '"a3211051898ed98b1"' general-purpose
 out3548="$(PATH="$BIN:$PATH" bash "$NOLIB3548/rtk-rewrite.sh" < "$TMPROOT/payload.json" 2>/dev/null)"
@@ -243,7 +243,8 @@ printf 'rtk git status\n' > "$TMPROOT/rewrite"
 # #4827: without lib/rtk-excluded.sh the hook cannot read rtk's own list, so it rewrites nothing and
 # says so, rather than letting a prefixed grep reach rtk grep as if the list were empty.
 NOLIB4827="$TMPROOT/nolib4827"; mkdir -p "$NOLIB4827/lib"; cp "$H" "$NOLIB4827/rtk-rewrite.sh"
-cp "$DIR/lib/hook-notice.sh" "$DIR/lib/push-scope.sh" "$DIR/lib/shell-words.py" "$NOLIB4827/lib/"
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$NOLIB4827/lib" hook-notice.sh push-scope.sh shell-words.py >/dev/null 2>&1 \
+  || check "#4827 the fixture installs every library but lib/rtk-excluded.sh beside the hook" "lib/install-hook-libs.py failed"
 printf 'Config: /stub/config.toml\n\n[hooks]\nexclude_commands = ["grep"]\n' > "$TMPROOT/config"
 printf 'FOO=1 rtk grep x f\n' > "$TMPROOT/rewrite"
 payload 'FOO=1 grep x f'
@@ -687,8 +688,8 @@ check "#1478 control: an rtk gh issue list only echoed keeps the rewrite beside 
 # not rewritten at all, while a rewrite with no gh in it still is (L42).
 # Only lib/push-scope.sh is taken away; the reader of rtk's own list stays (#4827).
 NOLIB="$TMPROOT/nolib"; mkdir -p "$NOLIB/lib"; cp "$H" "$NOLIB/rtk-rewrite.sh"
-cp "$DIR/lib/rtk-excluded.sh" "$NOLIB/lib/" 2>/dev/null \
-  || check "#1428 the fixture copies lib/rtk-excluded.sh beside the hook" "it is not in $DIR/lib"
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$NOLIB/lib" rtk-excluded.sh >/dev/null 2>&1 \
+  || check "#1428 the fixture installs lib/rtk-excluded.sh beside the hook" "lib/install-hook-libs.py failed"
 printf 'rtk gh api repos/o/r\n' > "$TMPROOT/rewrite"; payload 'gh api repos/o/r'
 out1428nl="$(PATH="$BIN:$PATH" bash "$NOLIB/rtk-rewrite.sh" < "$TMPROOT/payload.json" 2>/dev/null)"
 [ -z "$(printf '%s' "$out1428nl" | rewritten_to)" ] \
@@ -931,13 +932,19 @@ else
 fi
 # shared_rtk_list <a checkout's payload folder, empty when installed> <rtk program>
 #   The shared list, one name per line, exit 0. Exit 1 with the reason when a checkout's file cannot
-#   be read, which is a failure. Exit 3 with the reason when, installed, this Mac has no list to read
+#   be read or names no command, which is a failure. Exit 3 with the reason when, installed, this Mac has no list to read
 #   (no rtk, or a config that lists nothing), which is unmeasured, never a pass or a fail.
 shared_rtk_list() {
   local payload="$1" rtk_bin="$2" names
   if [ -n "$payload" ]; then
-    names="$(grep -vE '^[[:space:]]*(#|$)' "$payload/rtk-exclude-commands.txt" 2>&1)" || {
-      echo "the checkout's list, $payload/rtk-exclude-commands.txt, could not be read: $names"; return 1; }
+    # grep exits 1 when it selects nothing and 2 when it cannot read the file, so a list of only
+    # comments and blank lines is told apart from one that is missing or unreadable.
+    names="$(grep -vE '^[[:space:]]*(#|$)' "$payload/rtk-exclude-commands.txt" 2>&1)"
+    case $? in
+      0) ;;
+      1) echo "the checkout's list, $payload/rtk-exclude-commands.txt, names no command: it holds only comments and blank lines"; return 1 ;;
+      *) echo "the checkout's list, $payload/rtk-exclude-commands.txt, could not be read: $names"; return 1 ;;
+    esac
     printf '%s\n' "$names"
     return 0
   fi
@@ -959,9 +966,15 @@ list4827="$(shared_rtk_list "$FX4827/payload" "$BIN/rtk")"; rc4827=$?
   && check "#4827 in a checkout the list is the repository's file, comments and blank lines left out" ok \
   || check "#4827 in a checkout the list is the repository's file, comments and blank lines left out" "exit $rc4827: [$list4827]"
 list4827="$(shared_rtk_list "$FX4827/empty-payload" "$BIN/rtk")"; rc4827=$?
-[ "$rc4827" -eq 1 ] \
+[ "$rc4827" -eq 1 ] && [[ "$list4827" == *"could not be read"* ]] \
   && check "#4827 a checkout missing the file is a failure, not an unmeasured part" ok \
   || check "#4827 a checkout missing the file is a failure, not an unmeasured part" "exit $rc4827: [$list4827]"
+mkdir -p "$FX4827/comments-payload"
+printf '# the shared list\n\n   \n# nothing listed\n' > "$FX4827/comments-payload/rtk-exclude-commands.txt"
+list4827="$(shared_rtk_list "$FX4827/comments-payload" "$BIN/rtk")"; rc4827=$?
+[ "$rc4827" -eq 1 ] && [[ "$list4827" == *"names no command"* ]] && [[ "$list4827" != *"could not be read"* ]] \
+  && check "#4827 a checkout's list holding only comments and blank lines fails as empty, not as unreadable" ok \
+  || check "#4827 a checkout's list holding only comments and blank lines fails as empty, not as unreadable" "exit $rc4827: [$list4827]"
 # Installed: rtk's config as `rtk config` printed it on the work MacBook on 2026-12-10, after a pull.
 printf 'Config: /stub/config.toml\n\n[hooks]\nexclude_commands = [\n    "grep",\n    "rg",\n    "egrep",\n    "fgrep",\n    "cat",\n    "head",\n    "tail",\n]\n\n[limits]\ngrep_max_results = 200\n' > "$TMPROOT/config"
 list4827="$(shared_rtk_list "" "$BIN/rtk")"; rc4827=$?
