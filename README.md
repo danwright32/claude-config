@@ -5021,11 +5021,12 @@ and in dollars as `usd=`. It reads from the jobs API (every run created in the w
 every attempt rounded up to whole minutes, self hosted jobs at 0 and reported apart, refused above
 `MERGE_AHEAD_PRICE_MAX_RUNS` runs, 500 by default and never above GitHub's 1,000), or with
 `--source billing` from the owner's billing usage report, a call a month, which dates usage by its
-own UTC day. The billing source counts GitHub's net amount, what was charged after discounts, so a
-public repository's free minutes read 0 there too, and gives the gross amount as `list_usd=`. Those
-are the field names GitHub's REST reference gives; which discounts land in the net (free public
-minutes, an account's included minutes) has not been read from a real bill, so where included
-minutes were used the net can sit below the jobs price. The rates are
+own UTC day. The billing source's first field counts GitHub's gross amount (before any discount),
+so a private repository's included minutes never shrink it below the minutes the brake level was
+measured in; in a public repository a line discounted in full (its free standard runners) reads 0,
+as the jobs source reads it. `usd=` is the net amount, what was paid, and `list_usd=` the gross.
+Those are the field names GitHub's REST reference gives; which discounts land on which line has not
+been read from a real bill. The rates are
 `hooks/lib/github-runner-rates.json`, GitHub's price list with the day it was read and where: a
 standard runner is priced by its label, a larger Linux or Windows runner from the owner's hosted
 runner list by its platform and cores (by the runner's name in the job's labels, or by the job's

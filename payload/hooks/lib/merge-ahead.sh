@@ -50,10 +50,10 @@
 #
 #   --source billing reads the owner's billing usage report (organizations/<owner>/settings/billing/
 #   usage, or users/<owner>/... for a personal account), one call per calendar month the window
-#   touches, and sums what GitHub billed the repository for Actions minutes: its net amount (what was
-#   charged after discounts) as the first field, billed and usd, as the jobs source leaves a public
-#   repository's free minutes out, its gross amount (the minutes at GitHub's price before any
-#   discount) as list_usd, the net again as net_usd, and each SKU's minutes and prices, its
+#   touches, and sums what GitHub billed the repository for Actions minutes: its gross amount (the
+#   minutes at GitHub's price before any discount) as the first field and billed, except that in a
+#   public repository a line discounted in full reads 0, as the jobs source leaves its free minutes
+#   out; the net amount (what was paid) as usd and net_usd; the gross as list_usd; and each SKU's minutes and prices, its
 #   name made lowercase words joined by _. An item with no amount is unreadable, never a zero. GitHub
 #   has already rounded each job up and priced self hosted jobs at nothing, so self hosted minutes,
 #   free minutes, runs and jobs are unmeasured there. It dates usage by its own UTC day, not by when a
@@ -385,6 +385,7 @@ cmd_price(){
   if [ "$source" = billing ]; then
     case "$since$until" in *T00:00:00Z*T00:00:00Z) ;; *) say_unreadable price "window-not-whole-days" ;; esac
     default_branch "$repo"
+    visibility price
     merged_count "$repo" "$since" "$until"
     local owner="${repo%%/*}" name="${repo#*/}" y m end_y end_m kind=organizations
     y="${since:0:4}"; m="${since:5:2}"; m="${m#0}"
@@ -408,24 +409,25 @@ cmd_price(){
       first=""
       m=$((m + 1)); [ "$m" -le 12 ] || { m=1; y=$((y + 1)); }
     done
-    # GitHub's own amounts, summed per SKU as it names them, made lowercase words joined by _: the
-    # gross amount is the quantity at GitHub's price before any discount, the net what was charged
-    # after discounts, which the first field and usd count, as the jobs source leaves out a public
-    # repository's free standard runners. netAmount and grossAmount are the fields GitHub's REST
-    # reference gives for this report; which discounts land in the net (a public repository's free
-    # minutes, an account's included minutes) was not read from a real bill, so the net can sit
-    # below the jobs price where included minutes were used.
-    read -r minutes mills net_mills skus prices <<< "$(jq -s -r --arg name "$name" --arg full "$repo" --arg s "${since:0:10}" --arg u "${until:0:10}" '
+    # GitHub's own amounts, summed per SKU as it names them, made lowercase words joined by _. The
+    # first field and billed count the gross amount (the quantity at GitHub's price before any
+    # discount), so a private repository's included minutes do not shrink it below the minutes the
+    # brake level was set in; in a public repository a line discounted in full (its free standard
+    # runners) counts 0, as the jobs source leaves them out. usd is the net amount, what was paid, and
+    # list_usd the gross. netAmount, grossAmount and discountAmount are the fields GitHub's REST
+    # reference gives for this report; which discounts land on which line has not been read from a
+    # real bill.
+    read -r minutes mills net_mills billed_mills skus prices <<< "$(jq -s -r --argjson public "$public" --arg name "$name" --arg full "$repo" --arg s "${since:0:10}" --arg u "${until:0:10}" '
       def sku: (.sku // "unknown") | tostring | ascii_downcase | gsub("[^a-z0-9]+"; "_") | gsub("^_|_$"; "");
       [.[] | select((.product | ascii_downcase) == "actions" and (.unitType | ascii_downcase) == "minutes"
         and (.repositoryName == $name or .repositoryName == $full)
         and (.date[0:10] >= $s) and (.date[0:10] < $u))] as $it
-      | if any($it[]; [.quantity, .grossAmount, .netAmount, .pricePerUnit] | map(type == "number") | all | not) then error("an item is not priced") else . end
+      | if any($it[]; [.quantity, .grossAmount, .netAmount, .discountAmount, .pricePerUnit] | map(type == "number") | all | not) then error("an item is not priced") else . end
       | ($it | map({s: sku, q: .quantity, p: .pricePerUnit}) | group_by(.s)) as $g
-      | "\([$it[].quantity] | add // 0 | ceil) \([$it[].grossAmount] | add // 0 | . * 1000 | round) \([$it[].netAmount] | add // 0 | . * 1000 | round) \($g | map("\(.[0].s):\(map(.q) | add | ceil)") | join(",") | if . == "" then "none" else . end) \($g | map("\(.[0].s):\(map(.p) | unique | map(tostring) | join("+"))") | join(",") | if . == "" then "none" else . end)"' "$tmp/usage" 2>/dev/null)"
-    case "$minutes$mills$net_mills" in ''|*[!0-9]*) say_unreadable price "api-error billing usage could not be summed" ;; esac
+      | "\([$it[].quantity] | add // 0 | ceil) \([$it[].grossAmount] | add // 0 | . * 1000 | round) \([$it[].netAmount] | add // 0 | . * 1000 | round) \([$it[] | if $public and .grossAmount > 0 and .discountAmount >= .grossAmount then 0 else .grossAmount end] | add // 0 | . * 1000 | round) \($g | map("\(.[0].s):\(map(.q) | add | ceil)") | join(",") | if . == "" then "none" else . end) \($g | map("\(.[0].s):\(map(.p) | unique | map(tostring) | join("+"))") | join(",") | if . == "" then "none" else . end)"' "$tmp/usage" 2>/dev/null)"
+    case "$minutes$mills$net_mills$billed_mills" in ''|*[!0-9]*) say_unreadable price "api-error billing usage could not be summed" ;; esac
     printf 'price: %s billed=%s usd=%s list_usd=%s net_usd=%s minutes=%s free_minutes=unmeasured selfhosted_minutes=unmeasured runs=unmeasured jobs=unmeasured merged=%s skus=%s prices=%s calls=%s source=billing rates=github-bill window=%s..%s\n' \
-      "$(per_pr "$net_mills" "$merged")" "$(lmin "$net_mills")" "$(usd "$net_mills")" "$(usd "$mills")" "$(usd "$net_mills")" "$minutes" "$merged" "$skus" "$prices" "$calls" "$since" "$until"
+      "$(per_pr "$billed_mills" "$merged")" "$(lmin "$billed_mills")" "$(usd "$net_mills")" "$(usd "$mills")" "$(usd "$net_mills")" "$minutes" "$merged" "$skus" "$prices" "$calls" "$since" "$until"
     return 0
   fi
 

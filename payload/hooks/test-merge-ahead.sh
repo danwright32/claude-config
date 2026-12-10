@@ -292,7 +292,7 @@ usage(){ # usage <date> <repo> <quantity> [<unit>] [<sku>] [<price per unit>]: G
 }
 billing_world(){
   reset
-  put "repos/$R" '{"default_branch":"main"}'
+  put "repos/$R" "$REPO_PRIVATE"
   put "search/issues" '{"total_count":5,"items":[]}'
   put "organizations/acme/settings/billing/usage?year=2026&month=11" "$(jq -sc '{usageItems: .}' <(usage 2026-11-28T00:10:00Z widget 1000) <(usage 2026-11-29T00:52:54Z widget 30) <(usage 2026-11-30T01:00:00Z widget 12) <(usage 2026-11-30T01:00:00Z gadget 400) <(usage 2026-11-30T00:00:00Z widget 9 GigabyteHours))"
   put "organizations/acme/settings/billing/usage?year=2026&month=12" "$(jq -sc '{usageItems: .}' <(usage 2026-12-01T03:00:00Z widget 8) <(usage 2026-12-02T03:00:00Z widget 500))"
@@ -324,11 +324,28 @@ put "organizations/acme/settings/billing/usage?year=2026&month=12" "$(jq -sc '{u
 out="$(bash "$MA" price --repo "$R" --since "$BS" --until "$BU" --source billing)"
 check "#4833 billing: each SKU's minutes and price are said, and its amounts summed in dollars, a macOS minute at GitHub's own price" \
   "billed=91.33 usd=0.548 list_usd=0.548 net_usd=0.548 minutes=54 free_minutes=unmeasured selfhosted_minutes=unmeasured runs=unmeasured jobs=unmeasured merged=5 skus=actions_linux:50,actions_macos:4 prices=actions_linux:0.006,actions_macos:0.062 " "$out"
-billing_world
-put "organizations/acme/settings/billing/usage?year=2026&month=11" "$(jq -sc '{usageItems: .}' <(usage 2026-11-29T00:52:54Z widget 30 | jq -c '.discountAmount = .grossAmount | .netAmount = 0'))"
-put "organizations/acme/settings/billing/usage?year=2026&month=12" '{"usageItems":[]}'
+# One line of 30 Linux minutes, $0.180 gross, discounted in part or in full.
+disc_world(){ # disc_world <repository answer> <discount>
+  billing_world; put "repos/$R" "$1"
+  put "organizations/acme/settings/billing/usage?year=2026&month=11" "$(jq -sc --argjson d "$2" '{usageItems: [.[] | .discountAmount = $d | .netAmount = (.grossAmount - $d)]}' <(usage 2026-11-29T00:52:54Z widget 30))"
+  put "organizations/acme/settings/billing/usage?year=2026&month=12" '{"usageItems":[]}'
+}
+disc_world "$REPO_PRIVATE" 0.06
 out="$(bash "$MA" price --repo "$R" --since "$BS" --until "$BU" --source billing)"
-check "#4833 billing: minutes GitHub discounted to nothing (a public repository's standard runners) read 0, as the jobs source reads them, with the gross beside"   "price: 0.00 billed=0 usd=0.000 list_usd=0.180 net_usd=0.000 minutes=30 " "$out"
+check "#4833 billing: a private repository's line discounted in part (included minutes) still reads its gross minutes, and usd what was paid" \
+  "price: 6.00 billed=30 usd=0.120 list_usd=0.180 net_usd=0.120 minutes=30 " "$out"
+disc_world "$REPO_PRIVATE" 0.18
+out="$(bash "$MA" price --repo "$R" --since "$BS" --until "$BU" --source billing)"
+check "#4833 billing: a private repository's line discounted in full by included minutes still reads its gross minutes, never 0" \
+  "price: 6.00 billed=30 usd=0.000 list_usd=0.180 net_usd=0.000 minutes=30 " "$out"
+disc_world "$REPO_PUBLIC" 0.18
+out="$(bash "$MA" price --repo "$R" --since "$BS" --until "$BU" --source billing)"
+check "#4833 billing: a public repository's line discounted in full (free standard runners) reads 0, as the jobs source reads it, with the gross beside" \
+  "price: 0.00 billed=0 usd=0.000 list_usd=0.180 net_usd=0.000 minutes=30 " "$out"
+disc_world "$REPO_PUBLIC" 0
+out="$(bash "$MA" price --repo "$R" --since "$BS" --until "$BU" --source billing)"
+check "#4833 billing: a public repository's line with no discount (a larger runner) reads its gross minutes" \
+  "price: 6.00 billed=30 usd=0.180 list_usd=0.180 net_usd=0.180 minutes=30 " "$out"
 billing_world
 put "organizations/acme/settings/billing/usage?year=2026&month=12" "$(jq -sc '{usageItems: .}' <(usage 2026-12-01T03:00:00Z widget 8 | jq -c 'del(.grossAmount)'))"
 out="$(bash "$MA" price --repo "$R" --since "$BS" --until "$BU" --source billing)"
