@@ -5012,10 +5012,10 @@ last commit is not the head that merged, is counted as could not be judged, neve
 every subcommand exits 0 with one parsable answer line and exits non zero only when it crashed.
 `price` gives billed CI minutes per merged pull request over a window, each job priced at GitHub's
 own rate for its runner (claude-config#4833) and counted as Linux equivalent minutes: its dollars
-divided by the Linux rate in the rate table (`actions_linux`). That unit keeps the spending brake's
-level (353 billed minutes per merged pull request, set on #4772 from the billing source's raw
-minutes) meaning what it meant: a private Linux only repository reads exactly what it read before,
-while a macOS minute now reads as about ten. A public repository's standard runners cost nothing,
+divided by the Linux rate in the rate table (`actions_linux`). The first field is in Linux minutes so
+that a spending level set in billed minutes (the brake's, #4772) keeps its meaning across runner
+types: a Linux minute in a private repository counts as one, and a minute on a dearer runner as its
+rate over the Linux rate. A public repository's standard runners cost nothing,
 so they read 0 there and their minutes are said apart. The answer gives the same total as `billed=`
 and in dollars as `usd=`. It reads from the jobs API (every run created in the window, every job of
 every attempt rounded up to whole minutes, self hosted jobs at 0 and reported apart, refused above

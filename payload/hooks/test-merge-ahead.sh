@@ -396,6 +396,17 @@ out="$(bash "$MA" price-check --repo "$R" --since "$CS" --until "$CU")"
 check_eq "#4833 the check: a runner the jobs price cannot name is unmeasured, never compared as 1x" "price-check: unmeasured jobs unknown-runner 1 mystery-box calls=8" "$out"
 out="$(bash "$MA" price-check --repo "$R" --since 2026-11-29T06:00:00Z --until "$CU")"
 check_eq "#4833 the check: a window not of whole UTC days is unmeasured before any call" "price-check: unmeasured window-not-whole-days calls=0" "$out"
+# A price child that exits 0 with no answer line at all: a bash on PATH that answers the billing price
+# with nothing and runs every other script with the bash this suite runs under.
+EMPTY_BIN="$WORKDIR/empty-bin"; mkdir -p "$EMPTY_BIN"
+printf '#!%s\ncase " $* " in *" --source billing "*) exit 0 ;; esac\nexec %q "$@"\n' "$BASH" "$BASH" > "$EMPTY_BIN/bash"
+chmod +x "$EMPTY_BIN/bash"
+check_world
+out="$(PATH="$EMPTY_BIN:$PATH" bash "$MA" price-check --repo "$R" --since "$CS" --until "$CU" 2>"$WORKDIR/stderr")"; rc=$?
+jobs_read="$(grep -c '/jobs' "$FX/gh-calls" 2>/dev/null)"
+check_eq "#4833 the check: a bill price with no answer line is unmeasured with that reason, exit 0, and no job is read" \
+  "price-check: unmeasured billing no-answer-line calls=unknown|0|0" "$out|$rc|${jobs_read:-0}"
+check_eq "#4833 and never an unbound variable" "0" "$(grep -c 'unbound variable' "$WORKDIR/stderr")"
 # A comparison that cannot be worked out: a rate table whose macOS rate is not a number, met only by
 # the bill's macOS line, so both prices answer and the comparison itself fails.
 jq '(.skus[] | select(.sku == "actions_macos") | .usd_per_minute) = "x"' "$DIR/lib/github-runner-rates.json" > "$WORKDIR/bad-rates.json"

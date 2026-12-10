@@ -68,7 +68,7 @@
 #   Answer:  price: <Linux equivalent billed minutes per merged pull request, two decimals> billed=<n> usd=<n> list_usd=<n> minutes=<n>
 #            free_minutes=<n> selfhosted_minutes=<n> runs=<n> jobs=<n> merged=<n> skus=<sku:minutes,...|none>
 #            calls=<n> source=jobs rates=<the day the rate table was read> window=<since>..<until>
-#   or:      price: <Linux equivalent billed minutes per merged pull request> billed=<n> usd=<gross> list_usd=<gross> net_usd=<net> minutes=<n>
+#   or:      price: <Linux equivalent billed minutes per merged pull request> billed=<n> usd=<net> list_usd=<gross> net_usd=<net> minutes=<n>
 #            free_minutes=unmeasured selfhosted_minutes=unmeasured runs=unmeasured jobs=unmeasured merged=<n>
 #            skus=<sku:minutes,...|none> prices=<sku:price[+price],...|none> calls=<n> source=billing rates=github-bill window=<since>..<until>
 #   or:      price: unreadable <reason> [<detail>] calls=<n>
@@ -100,6 +100,8 @@
 #            skus=<sku:jobs/bill,...|none> calls=<n> window=<since>..<until>
 #   or:      price-check: unmeasured <billing|jobs> <the price's own reason> calls=<n>
 #   or:      price-check: unmeasured window-not-whole-days calls=0
+#   or:      price-check: unmeasured <billing|jobs> no-answer-line calls=unknown (a price that exited 0
+#            with no answer line)
 #   or:      price-check: unmeasured window-not-over last day <yyyy-mm-dd> is not over in UTC calls=0
 #   A window whose last day is today or later in UTC is refused, since GitHub posts usage hours late.
 #   A bill it cannot read (a token that may not read billing included) is unmeasured, never a gap of
@@ -193,9 +195,11 @@ calls=0
 # Sets ans to the answer and returns gh's exit. Never in a command substitution, which would lose the count.
 api(){ calls=$((calls + 1)); ans="$(gh api "$@" 2>/dev/null)"; }
 
+# Its own folder by parameter expansion, never dirname (claude-config#1104, test-lib-self-locate.sh),
+# made absolute once for the rate table and the ledger's lock library beside it.
+LIB_DIR="${BASH_SOURCE[0]%/*}"; [ "$LIB_DIR" != "${BASH_SOURCE[0]}" ] || LIB_DIR=.; LIB_DIR="$(cd "${LIB_DIR:-/}" && pwd)"
 # The rate table beside this script; MERGE_AHEAD_RATES_FILE names another, a test seam.
-LIB_HERE="${BASH_SOURCE[0]%/*}"; [ "$LIB_HERE" != "${BASH_SOURCE[0]}" ] || LIB_HERE=.; LIB_HERE="$(cd "${LIB_HERE:-/}" && pwd)"
-RATES_FILE="${MERGE_AHEAD_RATES_FILE:-$LIB_HERE/github-runner-rates.json}"
+RATES_FILE="${MERGE_AHEAD_RATES_FILE:-$LIB_DIR/github-runner-rates.json}"
 
 # THE PRICING RULE, the one place a job's price is worked out. Reads a JSON array of jobs from the jobs
 # API and prices each finished job's rounded up minutes at GitHub's rate for its runner, from the rate
@@ -482,7 +486,8 @@ cmd_price_runs(){
 field(){
   local w words
   read -r -a words <<< "$1"
-  for w in "${words[@]}"; do
+  # An empty line leaves the array empty, which bash 3.2 under set -u reads as unbound.
+  for w in ${words[@]+"${words[@]}"}; do
     case "$w" in "$2="*) printf '%s' "${w#"$2="}"; return 0 ;; esac
   done
 }
@@ -512,18 +517,21 @@ cmd_price_check(){
   self="${BASH_SOURCE[0]}"
   # The bill first: it is a call a month, and without it there is nothing to compare the jobs with.
   bill="$(bash "$self" price --repo "$repo" --since "$since" --until "$until" --source billing)" || die "price-check: the billing price crashed."
-  bc="$(num_or "$(field "$bill" calls)" 0)"
+  # A line that is not an answer is said before any field of it is read; its calls are not known.
+  case "$bill" in
+    "price: "*) bc="$(num_or "$(field "$bill" calls)" 0)" ;;
+    *) printf 'price-check: unmeasured billing no-answer-line calls=unknown\n'; return 0 ;;
+  esac
   case "$bill" in
     "price: unreadable "*) r="${bill#price: unreadable }"; printf 'price-check: unmeasured billing %s calls=%s\n' "${r% calls=*}" "$bc"; return 0 ;;
-    "price: "*) ;;
-    *) die "price-check: the billing price gave no answer line." ;;
   esac
   jobs="$(bash "$self" price --repo "$repo" --since "$since" --until "$until" --source jobs)" || die "price-check: the jobs price crashed."
-  jc="$(num_or "$(field "$jobs" calls)" 0)"
+  case "$jobs" in
+    "price: "*) jc="$(num_or "$(field "$jobs" calls)" 0)" ;;
+    *) printf 'price-check: unmeasured jobs no-answer-line calls=unknown\n'; return 0 ;;
+  esac
   case "$jobs" in
     "price: unreadable "*) r="${jobs#price: unreadable }"; printf 'price-check: unmeasured jobs %s calls=%s\n' "${r% calls=*}" "$((bc + jc))"; return 0 ;;
-    "price: "*) ;;
-    *) die "price-check: the jobs price gave no answer line." ;;
   esac
   local line
   # A comparison that cannot be worked out is a crash with its reason, never a clean exit with no line.
@@ -619,8 +627,6 @@ FILES
 }
 
 LINE_DIR="${MWR_LINE_DIR:-$HOME/.claude/state/merge-line}"
-# Its own folder by parameter expansion, never dirname (claude-config#1104, test-lib-self-locate.sh).
-LIB_DIR="${BASH_SOURCE[0]%/*}"; [ "$LIB_DIR" != "${BASH_SOURCE[0]}" ] || LIB_DIR=.
 # How long the merged ledger keeps a line, 90 days, and how long a record waits for the ledger's
 # lock, which another helper holds only for the moment it takes to put the ledger back. Settings,
 # not measurements.
