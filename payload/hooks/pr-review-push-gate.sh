@@ -31,9 +31,8 @@
 #
 # WHY TEN MINUTES (claude-config#4359). A push refused only because its own review had not
 # finished is sent again through every gate, with nothing found either time, so the wait is as
-# long as a review is given to run: ten minutes, the review's own deadline
-# (PR_REVIEW_DEADLINE_SECONDS, 600). A review is then nearly always finished or stopped by the
-# time the wait ends.
+# long as a review is given to run, the review's own deadline (PR_REVIEW_DEADLINE_SECONDS). A
+# review is then nearly always finished or stopped by the time the wait ends.
 #
 # ITS OWN TIME (claude-config#4715). The wait above is counted from when it begins, and Claude
 # Code's limit from before this hook's shell exists, so what comes before the wait can carry the
