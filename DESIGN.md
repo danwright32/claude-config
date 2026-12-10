@@ -3372,6 +3372,26 @@ base's commits. Every doubt falls to the default branch, the range both gates re
 are not waived by where they point: matching a finding against the base's own review would be an
 exemption list keyed on a model's wording, and was left for a decision rather than built.
 
+Since claude-config#4555 the test gate also starts after the last commit of the range it passed on
+an earlier push of the same branch, from a record of its own (`pc__passed_start` and
+`pc_passed_record` in `lib/push-changes.sh`). Three choices in it were weighed. The record is for
+the commit a passed push ENDED at, not one entry for each commit: the gate judges a push's commits
+together, a source commit's test is often in a later commit, and a per commit record would let a
+branch rewritten to drop the test commit through on the source commit's old pass. The key is the
+commit's tree and parents and not its diff: a diff hash survives a rebase, and a rebased commit
+sits on other code than the gate read it beside. And the ledger was not reused, though it already
+holds HEAD and tree for every push: it has no branch and no start of the judged range, and it is
+kept for ever where this record must expire. Like the stacked start, the
+move is only forward and every doubt judges again.
+
+A review of the first build found two ways the record let through what the gate refused or would
+have judged before, and both were closed by not relying on the record rather than by a new check.
+A judge's pass over code larger than a reading holds covers only the part it was shown, so it is
+not recorded (`allow` in the gate). And a later commit that changes or removes test lines undoes
+the reliance on every pass before it (`pc__passed_tests_changed`): judging that commit alone was
+weighed and set aside, because the gate has no verdict for a push with no source and would need
+one that reads old source beside new tests, which is the whole range judged again by another name.
+
 Since claude-config#3901 the two judge gates print a note under the commit subjects saying how to
 read them, and still list every subject they listed before. The fault was a judge naming a change from the subject of
 a commit the default branch already held under another id (a base branch main had squash merged),
@@ -5009,9 +5029,11 @@ lists. How it works is in README, "Pull requests a session left open". The decis
   readings stay on the ask side because they are not plainly ready. No check reported at all is
   not every check green, since a repository whose checks stopped reads the same. A conflict GitHub
   has not worked out is read once more and, still unanswered, is not read as none. And a
-  description that says the pull request waits on Dan's sign off is taken at its word: that is
-  the author saying it is not ready, not the helper judging its changes, and 26 of the 51 real
-  ones say so. Measured on this repository on 2026-12-08 under this rule: 51 old, 7 merge, 44 ask
+  description that mentions Dan's sign off holds the pull request for him: that is the author
+  saying it is not ready, not the helper judging its changes, and 26 of the 51 real ones say so.
+  Prose cannot be read reliably as a sign off given rather than one still to come, so only a line
+  of its own that records it, `Dan's sign off: given on 2026-12-09`, clears a mention, and only
+  its own (#4718). Measured on this repository on 2026-12-08 under this rule: 51 old, 7 merge, 44 ask
   (26 sign off in the description, 9 a check that did not pass, 8 a conflict, 1 draft), 0 to ask
   about closing. The merge itself is `check <n> && merge-when-ready.sh <n>`, so a pull request
   that is no longer ready when it is read again is not merged, and the watcher hands the merge to

@@ -3326,6 +3326,13 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge a stored artifact by the rules it was written under: a new requirement fails every older one, and a restore gated on it refuses good data.
 
 ## Honest failure
+- **L908. A failure rate meant to detect a vendor outage counts each subject once, and counts the vendor's answer about a subject as an answer, never a failure.**
+  (bidspoke#4874, 2026-12-09)
+  NO CHECK: the unit an outage rate counts and which vendor replies are answers are design choices no scan can recognize
+- **L905. A failure helper that ends a request by sending an answer must throw, or be returned from at every call site, because code after an awaited call that only responded keeps running and does the work the failure meant to stop.**
+  (automations-stopgap#26, 2026-12-09)
+  NO CHECK: failure helpers differ per project so no single scan can tell which awaited calls must end their caller
+  SHORT: A failure helper that only sends an answer does not stop its caller: make it throw, or return it at every call site.
 - **L886. An alert that decides whether a post is new by comparing its text must ignore every per occurrence id (a request id, trace id or hash), not only digits, or each occurrence reads as new and the repeat limit never holds.**
   (slate#5648, 2026-12-04)
   NO CHECK: each project's alert sender differs, so the Slate test is filed in #5648
@@ -4781,6 +4788,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   outgrown its limit goes dark and reads as healthy.**
   (slate#4880, 2026-11-13)
   SHORT: A job killed by its own time limit reports as cancelled, so an alert gated on not cancelled silences timeouts; tell the two apart another way.
+
+- **L910. An all clear for a fault that hits only some cases needs a success of a case like the one that failed; any other success is no evidence.**
+  (bidspoke#4893, 2026-12-09)
+  NO CHECK: which cases a fault hits is domain knowledge no scan can read
 ## State and identity
 
 - **L900. Give each app that writes to an external system its own service login, since a shared one makes that system's audit trail name the wrong writer.**
@@ -6394,6 +6405,9 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A platform's log store keeps the request's address beside your lines, so read one stored record on the real account before deciding what logs keep.
 
 ## UX completeness
+- **L909. A ticking elapsed count must sit outside any alert or live region, or a screen reader reads the whole message again on every tick.**
+  (bidspoke#4884, 2026-12-09)
+  NO CHECK: no shared check exists yet, #4884 tests one repo only
 - **L898. An error boundary over code split bundles reloads once by itself on a failed chunk download, guarded against a loop, instead of asking for a refresh.**
   (skylink#60, 2026-12-08)
   NO CHECK: each project owns its own error screen and its test, which no shared check in this config can reach.
@@ -7723,6 +7737,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Join a time to its AM or PM, and a figure to its unit, with a non-breaking space, or a narrow column wraps the suffix alone.
 
 ## External systems
+- **L906. Before capping a reply to a caller's observed timeout, match late replies against the caller's own record of acting on them: a caller that usually hangs up may still wait for and use some answers, so a cap set from hang-up times discards outcomes no hang-up count shows.**
+  (bidspoke#4857, 2026-12-09)
+  NO CHECK: acceptance records differ per partner integration
+  SHORT: Before capping replies to a caller's timeout, check whether it still used late replies; hang-up times alone hide what a cap throws away.
 - **L903. Never spread a whole byte buffer into one call, such as `String.fromCharCode(...bytes)` before `btoa`: past about 100 KB it overflows the stack, and workerd's stack is smaller than Node's, so encode in fixed size chunks through one shared helper.**
   (bidspoke#4828, 2026-12-09)
   NO CHECK: the scan planned in bidspoke#4828 covers only that repo
@@ -9186,6 +9204,11 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A plan shipped with its own audit unresolved is read as THE plan, so file the correction as a gating issue alongside the phase issues.
 
 ## Cross-system reliability
+- **L907. A count kept by reading a value and writing it back plus one on an eventually consistent
+  store, such as Workers KV, loses increments when a writer reads a stale copy, so keep any count an
+  alert depends on where writes are ordered (a Durable Object or a database row).** (bidspoke#4868, 2026-12-09)
+  NO CHECK: the read and the write of one count often sit in different functions, so no scan can pair them reliably
+  SHORT: A count read then written back on eventually consistent storage like Workers KV loses increments; keep alert counts where writes are ordered.
 - **L897. Work a Worker must finish even if its caller hangs up goes in ctx.waitUntil, since a
   disconnect cancels every pending await and strands it half done.** (bidspoke#4699, 2026-12-08)
   NO CHECK: which awaited work must outlive a disconnect is a judgment no static scan can make

@@ -16,13 +16,22 @@
 # jobs, is said as NOT MEASURED with what it got, never as a run that did not wait (L11, L90), and a
 # job with no start time is named the same way. Only this run's jobs are read: whether the account's
 # other runs held the runners is what the merge helper's pool note counts when it sees a wait.
+#
+# With QUEUE_WAIT_RECORD naming a file, the slowest job's wait (its started_at less its created_at,
+# as the jobs API gives them) and that job's name are written there as slowest-wait=<seconds> and
+# slowest-job=<name>, which tools/ci-cold-cost-streak.sh reads back over main's last runs
+# (claude-config#4523). Where a job has no start time it could be the slowest, so nothing is kept,
+# and the summary says so either way.
 set -uo pipefail
 
 LIMIT="${QUEUE_WAIT_LIMIT:-60}"
 case "$LIMIT" in ''|*[!0-9]*) LIMIT=60 ;; esac
 f="${1:-}"
+RECORD="${QUEUE_WAIT_RECORD:-}"
+[ -z "$RECORD" ] || rm -f "$RECORD"
 
-say_unmeasured(){ echo "Waiting for a runner: NOT MEASURED, $1"; exit 0; }
+not_kept(){ [ -z "$RECORD" ] || echo "No wait is kept for the check over main's last runs: $1"; }
+say_unmeasured(){ echo "Waiting for a runner: NOT MEASURED, $1"; not_kept "this run's wait was not measured."; exit 0; }
 
 [ -n "$f" ] && [ -f "$f" ] || say_unmeasured "because the jobs of this run were not read (no answer at '${f:-<none given>}')."
 if ! report="$(jq -r --argjson lim "$LIMIT" '
@@ -46,7 +55,8 @@ if ! report="$(jq -r --argjson lim "$LIMIT" '
         (if ($none | length) > 0 then "Waiting for a runner: NOT MEASURED for \($none | join(", ")), which GitHub gives no start time." else empty end),
         ($m | map(select(.w > $lim)) | if length > 0 then
           "::warning title=Jobs waited for a runner::\(map("\(.name) waited \(.w)s") | join("; ")), more than the \($lim)s a job should wait. GitHub runs only so many jobs at once for the account, and this run starts one job per part; the merge helper counts the jobs that were running when it sees a wait like this."
-        else empty end)
+        else empty end),
+        (if ($none | length) == 0 then "RECORD\t\($top.w)\t\($top.name)" else "NORECORD" end)
     end' "$f" 2>/dev/null)"; then
   say_unmeasured "because the answer read for this run's jobs is not a list of jobs: $(head -c 200 "$f" | tr '\n' ' ')"
 fi
@@ -54,6 +64,21 @@ case "$report" in
   NONE) say_unmeasured "because the answer read for this run's jobs holds no jobs." ;;
   NOSTART*) say_unmeasured "because no job of this run has a start time (${report#NOSTART	})." ;;
 esac
+rec="$(grep -E '^(RECORD|NORECORD)' <<< "$report")"
+report="$(grep -vE '^(RECORD|NORECORD)' <<< "$report")"
 # The first line is the summary; the lines after it already say what they are.
 printf '%s\n' "$report" | awk 'NR == 1 { print "Waiting for a runner: " $0; next } { print }'
+if [ -n "$RECORD" ]; then
+  case "$rec" in
+    RECORD*)
+      IFS=$'\t' read -r _ wait job <<< "$rec"
+      if printf 'slowest-wait=%s\nslowest-job=%s\n' "$wait" "$job" > "$RECORD" 2> /dev/null; then
+        echo "The slowest job's wait, ${wait}s ($job), is kept for the check over main's last runs."
+      else
+        rm -f "$RECORD"
+        not_kept "$RECORD could not be written."
+      fi ;;
+    *) not_kept "a job of this run has no start time, so the slowest wait is not known." ;;
+  esac
+fi
 exit 0
