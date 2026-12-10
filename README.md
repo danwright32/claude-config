@@ -12835,11 +12835,33 @@ not exist yet sets `"screen"` to `email`, `document` or `new-product`, where a m
 `"width"` and says the kind in one plain line; `make-settled.py` draws each frame alone at its own
 width and records `"kind"` in the `design-frames` block; the score reads it, records it in the score
 file and says it in its report, and scores the frames like any others, so the close gate needs nothing
-new. The three kinds live in one list, `NO_PAGE_KINDS` in `design_file.py`, which all three read. Any
-other kind is refused naming the three, and a kind beside a captured chrome is refused rather than
+new. The kinds live in one list, `NO_PAGE_KINDS` in `design_file.py`, which all three read. Any
+other kind is refused naming the allowed ones, and a kind beside a captured chrome is refused rather than
 either winning. `test-make-switcher.sh`, `test-make-settled.sh`, `test-design-score.sh` and
 `test-score-adapters.sh` (an email scored end to end in Chrome, at 100% and then with its heading
 changed) hold it.
+
+**A message code posts to Slack is the kind that ships its own drawing** (#3971;
+Dan, 2026-12-03: "Both"). A round sets `"screen"` to `slack`, with a `"width"` like the other
+kinds, and each option's document carries `screens/slack.js` and `screens/slack.css` ahead of the
+round's builder, as the terminal is carried, so two rounds cannot differ in how Slack is drawn. The
+builder calls `SlackMock.channel` with the channel's name and the payload the code sends, and the
+drawing shows it on Slack's light and dark themes, light above dark: text in Slack's markup (bold,
+italic, struck, code, a code block, links, quoted lines, mentions, list lines as sent). Blocks are
+not drawn yet (Dan, 2026-12-03: "Text first, blocks next"; #4343 adds them): a message sent with
+them carries a dashed line counting them and naming their types, under its text where it has one.
+Whatever else the drawing leaves out (attachments, a message's own name or icon, a reply's thread)
+is named in a strip under the message, once for the option. The sender is the app that
+really posts: `slack_app.py` reads its name and picture from a "Slack apps" heading in the CLAUDE.md
+(or AGENTS.md) of the checkout the spec names in `"project"`, carries the picture in the page, and
+gives a project that records none a stand in, which the switcher says in its line about the kind. It
+refuses, writing nothing, a round naming no project, a project folder that is not there or holds
+neither file, several recorded apps with none chosen in `"app"`, an app that is not recorded, and a
+picture that is missing, outside the project, not a picture or over 512 KB. `make-settled.py` takes
+the kind the same way. `test-slack-round.sh` holds it, measuring the drawing in the hidden Chrome,
+and `example-slack/` is a working round. The global rules and the `slack-alerts` skill say when such
+a round is run: before a change that adds or rewords a message code posts to Slack merges. Nothing holds that rule
+yet beyond the sentence; the guard is the fourth part of #3971 and is not built.
 
 **A mod's design is settled in the shared terminal** (#1413). A Claude Code mod's rounds are drawn in
 the shared terminal (`"screen": "terminal"`), which is itself a mod's chrome, and so is its settled
@@ -12847,7 +12869,7 @@ design: `make-settled.py` takes the same `"screen"`, draws each frame as the swi
 terminal (the terminal's script and stylesheet ahead of the round's, through one reader of `screens/`
 in `chrome_frame.py` that both tools call), the terminal window alone at the size its builder gives it,
 and records `"kind": "terminal"` in the `design-frames` block. The kinds a frames block may name are
-`FRAME_KINDS` in `design_file.py`: the three no page kinds and the shared screens in `SCREEN_KINDS`.
+`FRAME_KINDS` in `design_file.py`: the kinds in `NO_PAGE_KINDS` and the shared screens in `SCREEN_KINDS`.
 The score scores a terminal design's decision half as it does any other, and measures its pictures
 only from a capture the terminal adapter made (#1414, below); from any other capture its picture half
 is unmeasured, said in its report, and no score (exit 2), which the close gate refuses, as it refuses
@@ -17258,7 +17280,11 @@ recorded again. The hold for a record that cannot be read is Dan's exception, pi
 2026-12-07, to his rule that the mod's own failure passes the merge (`docs/mods-design.md`,
 "A record of a job in the merge that cannot be read"). A held merge draws
 mod-kit's blocked card. Any other merge is passed with no lookup ahead of it, but for one in a
-repository where a pass or a record of claimed jobs does not read. Since #4638 a merge the mod
+repository where a pass or a record of claimed jobs does not read, and for one sent while the
+session holds a bigger pick nothing names (#4700, below). In such a repository the merge's pull
+request is read: the merge is held where a record that does not read is kept for its branch or an
+issue it closes, and runs where none is, with each record no merge was held for said as the mod's
+own failure. Since #4638 a merge the mod
 cannot place is looked for another way, and held only where that still does not say which pull
 request it is (Dan, by picker on 2026-12-07: "Find it another way, else hold (Recommended)"), his
 second exception to the same rule. A merge naming no pull request, where gh reads none from the
@@ -17290,7 +17316,34 @@ his third exception (Dan, by picker on 2026-12-09: "Hold and say resend (Recomme
 hold quotes what gh said, and the step is to send the
 same merge again, which is judged once gh answers. A word gh says is no pull request of the
 repository, a store that cannot be read at all and any other failure of the mod's own still pass
-the merge with a line to Dan. Once a merge has returned, the
+the merge with a line to Dan. Since #4700 a merge is also held for a pull request under no pass
+while the session that sends it holds a bigger pick that no claim, cover or dispatch names (Dan, by
+picker on 2026-12-09: "Bigger picks only (Recommended)" and "Merge hold only (Recommended)"). On
+2026-12-08 a session built, merged and shipped a job Dan had picked the bigger version of without
+claiming it: nothing held the merge, and the result tool then refused the result. The hold needs
+both: a stored offer whose bigger version Dan picked in this session, which no pass was claimed
+under, no kept job and no dispatch names, and an open pull request none of whose subjects (its
+branch, each issue it closes or its branch names) has a live pass that lasts or is this session's.
+An offer records no repository, so the mod cannot tell which pull request a pick's job is: over six
+days on the work MacBook 10 of 144 bigger picks had no claim, cover or dispatch, and holding every
+merge for them would have held six merges of jobs built under a second offer, where holding only a
+pull request under no pass fires once, on the failure
+(`payload/mods/bigger-is-better/tests/measured-4700.txt`). The refusal names each such offer by its
+id, its job and how long ago it was picked, newest first (the newest five, then a count of the
+rest), and the two ways out: claim the job under
+the pick (the claim tool, or the cover tool with the issue it closes), after which the merge waits
+for its result, or put the pull request's own pass on record. An agent's held merge is told to hand
+back instead, since only the main session claims an offer. A pick of the version asked for, a pick
+given in another session, an offer waiting or closed and a pick a dispatch names hold nothing, and
+no turn end is held. The hold and the result tool's refusal read "nothing names this offer" through
+one function (`hooks/unclaimed.ts`), so a merge is held exactly where a result would be refused for
+that reason. Each hold of #4638 for a merge the mod cannot place also stands where all that is at
+stake is such a pick; from a folder the mod could not follow, the merge is held for the pick unless
+a job or a record already held it, or it names the repository a job is kept for and its pull
+request was read and judged there, and the one step is a folder written out, since a pick names no
+repository to look in. A stored offer that does not read, that nothing names
+and that may be this session's, is said as the mod's own failure and holds nothing. Once a merge
+has returned, the
 pull request's size is written to `events.jsonl` (`merge-size`) beside the size the picked version
 stated, for a released job and one picked as asked too. One past `GREW_TEST_BAR` (three times its
 lines or its files) is a `grew` line in `decisions.jsonl`, and nothing is held for size until #4186

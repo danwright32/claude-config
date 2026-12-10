@@ -555,7 +555,7 @@ for kind, words in [("document", "A document, with no product page around it."),
     check("a design declaring itself %s is written and says so" % kind,
           rc == 0 and words in open(path, encoding="utf-8").read(), out)
 for n, (label, s, needle) in enumerate([
-    ("a kind that is not allowed", spec(chrome=None, screen="postcard"), "email, document, new-product, terminal"),
+    ("a kind that is not allowed", spec(chrome=None, screen="postcard"), "email, document, new-product, slack, terminal"),
     ("a kind beside a captured page", spec(screen="email"), "keep one"),
     ("no kind and no captured page", spec(chrome=None), "email, document, new-product"),
 ]):
@@ -571,6 +571,30 @@ try:
     check("an unknown kind is refused by the drawing too", False, "accepted")
 except chrome_frame.ChromeError as err:
     check("an unknown kind is refused by the drawing too, naming the allowed ones", "email, document, new-product" in str(err), str(err))
+
+# --- a design of a Slack message: a named kind, drawn by the shared drawing (claude-config#3971) ---
+# Its rounds name "screen": "slack" and the project whose CLAUDE.md records the app that posts, so its
+# settled design does too, and every frame carries the one drawing the rounds were drawn with.
+os.makedirs(os.path.join(T, "harbor"))
+write(os.path.join("harbor", "CLAUDE.md"), "# Harbor\n\n## Slack apps\n\n- Harbor Alerts\n")
+rc, out, slack_path = make("slack-design", spec(chrome=None, screen="slack", project=os.path.join(T, "harbor")))
+ssrc = open(slack_path, encoding="utf-8").read() if os.path.exists(slack_path) else ""
+check("a design declaring itself a Slack message is written", rc == 0, out)
+check("and says the kind and who it is sent as",
+      "A Slack message, with no product page around it. Sent as Harbor Alerts" in html_unescape(ssrc), ssrc[:1500])
+fm = re.search(r'<script type="application/json" id="design-frames">(.*?)</script>', ssrc, re.S)
+check("its frames block records the kind for the score", fm is not None and json.loads(fm.group(1)).get("kind") == "slack",
+      fm.group(1) if fm else ssrc[-800:])
+check("its frames carry the shared drawing and the app, ahead of the builder",
+      "var SlackMock = " in ssrc and "SlackMock.app = " in ssrc
+      and ssrc.find("var SlackMock = ") < ssrc.find("SlackMock.app = ") < ssrc.rfind("function buildScreen"),
+      "the drawing at %d, the app at %d, the builder at %d" % (
+          ssrc.find("var SlackMock = "), ssrc.find("SlackMock.app = "), ssrc.rfind("function buildScreen")))
+rc, out, path = make("slack-no-project", spec(chrome=None, screen="slack"))
+check("a Slack design naming no project is refused, writing nothing",
+      rc == 2 and '"project"' in out and not os.path.exists(path), out)
+sdoc = chrome_frame.frame_document(chrome_frame.no_page("email"), BUILDER, "", {"day": "Tue"}, {"open": {"Tue": 42}})
+check("a design of another kind carries no Slack drawing", "SlackMock" not in sdoc, sdoc[:400])
 
 # --- a design drawn in the shared terminal, a Claude Code mod's screen (claude-config#1413) -----------
 # The terminal is itself a mod's chrome, so a mod's settled design names it in "screen" as its rounds

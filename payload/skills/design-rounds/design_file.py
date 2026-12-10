@@ -22,14 +22,19 @@ from html.parser import HTMLParser
 # The kinds of screen a design round may draw with NO product page around it, each with the one plain
 # line said wherever the round is shown (claude-config#1393). Dan, 2026-10-20, on #1393: "allow named
 # kinds", an email, a document (a PDF, an invoice export) or a new product whose page does not exist
-# yet; every other round is drawn inside the product's captured page. These three and no more: the
-# switcher, make-settled.py and the score all read this one list, so a fourth kind is a decision of
-# Dan's recorded here, never a spelling one tool accepts and another refuses.
+# yet; every other round is drawn inside the product's captured page. The switcher, make-settled.py
+# and the score all read this one list, so a kind is a decision of Dan's recorded here, never a
+# spelling one tool accepts and another refuses. A message code posts to Slack is also
+# the one kind that ships its own drawing, in screens/, so every project's round draws Slack alike.
 NO_PAGE_KINDS = {
     "email": "An email, with no product page around it",
     "document": "A document, with no product page around it",
     "new-product": "A new product, whose page does not exist yet",
+    "slack": "A Slack message, with no product page around it",
 }
+
+# The no page kinds drawn by a screen of their own in screens/, which must be there to draw them.
+DRAWN_KINDS = ("slack",)
 
 
 def no_page_kinds():
