@@ -31,8 +31,12 @@
 # branch under merge-line/. So the three refusals that leave no one pull request to read hold under
 # it as well: two merges in one command, a merge through the GitHub API that nothing can name, and
 # a folder holding more than one checkout. A pull request the gate could name and still not read
-# (a tool missing, GitHub not answering, an answer naming no branch) passes under the override, which is the remedy offered for
-# exactly that, with a notice naming each rule that could not be checked. Under the override every
+# (a tool missing, GitHub not answering) passes under the override, which is the remedy offered for
+# exactly that, with a notice naming each rule that could not be checked. So does a command the
+# gate could not read at all (a library that will not load, neither jq nor python3, a payload that
+# is no call), with the same notice. An answer from gh that names no branch is judged by every
+# rule it can be asked, and a merge those let by carries a notice that the rule about merge-line/
+# could not be checked. Under the override every
 # call to gh is stopped at one shared deadline, so a GitHub that never answers ends in that notice
 # and not in the harness stopping this hook, which blocks the merge.
 #
@@ -43,7 +47,10 @@
 # skips the commit pin. Each answers only its own rule, because one token carrying
 # two rules silently widens every use of it (L448). That holds for ALLOW_RED_MERGE=1 as for the
 # others (claude-config#4867): under it the merge tool's rule, the up to date rule and the commit
-# pin are still asked, and each refuses unless its own word is in the command too. Which word
+# pin are still asked, and each refuses unless its own word is in the command too. The up to date
+# rule and the pin read the pull request, so where that was not read they are named in the notice
+# and not asked; the merge tool's rule in a checkout reads only the folder, so it is asked before
+# any such pass. Which word
 # lifts which rule is written once, in lib/merge-overrides.tsv, and test-merge-override-scope.sh
 # tries every word against every rule, alone and in pairs.
 
@@ -81,24 +88,6 @@ payload=$(cat)
 }
 mfw_may_merge "$payload" || exit 0
 
-# shellcheck source=lib/merge-target.sh
-{ . "$HOOK_DIR/lib/merge-target.sh" 2>/dev/null && declare -F mt_runs_merge >/dev/null; } || {
-  # A library this gate cannot load is not a merge with nothing to check (claude-config#1900,
-  # L10). The first filter sent this payload on, so it may be a merge by any route (a merge's
-  # words, a push, graphql, a script file it may run), and it is refused, naming the file.
-  case "$payload" in *ALLOW_RED_MERGE=1*) exit 0 ;; esac
-  echo "Refusing to merge: block-red-merge.sh could not load $HOOK_DIR/lib/merge-target.sh${MT_UNLOADED:+ (it stopped at lib/$MT_UNLOADED, which it loads)}, which reads whether this command merges a pull request and which one, so whether this pull request's checks are green could not be checked. A library this gate cannot load is not a merge with nothing to check. Reinstall the hooks with claude-sync pull. Deliberate override: ALLOW_RED_MERGE=1 <the same command>." >&2
-  exit 2
-}
-# A lib/merge-read.sh older than this gate loads without the function the checks are judged by
-# (claude-config#4604): the sync can write the gate before the lib, and without -e an undefined
-# function reads as no checks at all.
-declare -F mt_check_verdicts >/dev/null || {
-  case "$payload" in *ALLOW_RED_MERGE=1*) exit 0 ;; esac
-  echo "Refusing to merge: block-red-merge.sh loaded $HOOK_DIR/lib/merge-read.sh, but it has no mt_check_verdicts, the function this gate judges each check by, so it is older than this gate and whether this pull request's checks are green could not be checked. Reinstall the hooks with claude-sync pull. Deliberate override: ALLOW_RED_MERGE=1 <the same command>." >&2
-  exit 2
-}
-
 # How this gate says something beside a merge it lets through (lib/hook-notice.sh).
 # shellcheck source=lib/hook-notice.sh
 . "$HOOK_DIR/lib/hook-notice.sh" 2>/dev/null || hook_allow_notice() {  # the library is missing
@@ -111,30 +100,57 @@ declare -F mt_check_verdicts >/dev/null || {
 # does not lift. A pass that said nothing would read as a pass that had checked them. A rule whose
 # own word is in the command was not due, so it is left out. The merge tool's rule is named only
 # where it had not been asked yet (tool_rule_asked says once it has).
-pass_unread() {  # $1 = why the pull request was not read
-  local unknown="whether its branch is under merge-line/, where a branch is never merged"
-  case "${command:-}" in
+#
+# Defined before the first library that can fail to load, because the override lets a command
+# through there too, and no pass of a command that would have been refused is a silent one. Where
+# the command was never read, the words are looked for in the payload as it came.
+tool_rule_asked=""
+pass_unread() {  # $1 = why it was not read, $2 = what was let through, where that is not known to be a merge
+  local said="${command:-${payload:-}}" unknown="whether its branch is under merge-line/, where a branch is never merged"
+  case "$said" in
     *ALLOW_BEHIND_MERGE=1*) ;;
     *) unknown="$unknown; whether its head holds the current tip of its base branch (the up to date rule, which ALLOW_BEHIND_MERGE=1 lifts)" ;;
   esac
-  case "${command:-}" in
+  case "$said" in
     *ALLOW_UNPINNED_MERGE=1*) ;;
     *) unknown="$unknown; whether the merge pins the commit at its head (the commit pin, which ALLOW_UNPINNED_MERGE=1 lifts)" ;;
   esac
-  if [ -z "${tool_rule_asked:-}" ]; then
-    case "${command:-}" in
+  if [ -z "$tool_rule_asked" ]; then
+    case "$said" in
       *SKIP_MERGE_TOOL=1*) ;;
       *) unknown="$unknown; whether its repository merges through a tool of its own (the merge tool's rule, which SKIP_MERGE_TOOL=1 lifts)" ;;
     esac
   fi
-  hook_allow_notice "ALLOW_RED_MERGE=1 let this merge through, and rules it does not lift could not be checked: nothing here read the pull request, so these are not known: $unknown. Why it was not read: $1" PreToolUse
+  hook_allow_notice "ALLOW_RED_MERGE=1 let ${2:-this merge} through, and rules it does not lift could not be checked: nothing here read the pull request, so these are not known: $unknown. Why it was not read: $1" PreToolUse
+}
+
+# shellcheck source=lib/merge-target.sh
+{ . "$HOOK_DIR/lib/merge-target.sh" 2>/dev/null && declare -F mt_runs_merge >/dev/null; } || {
+  # A library this gate cannot load is not a merge with nothing to check (claude-config#1900,
+  # L10). The first filter sent this payload on, so it may be a merge by any route (a merge's
+  # words, a push, graphql, a script file it may run), and it is refused, naming the file.
+  case "$payload" in
+    *ALLOW_RED_MERGE=1*) pass_unread "block-red-merge.sh could not load $HOOK_DIR/lib/merge-target.sh${MT_UNLOADED:+ (it stopped at lib/$MT_UNLOADED, which it loads)}, which reads whether this command merges a pull request and which one. Reinstall the hooks with claude-sync pull." "this command" ;;
+  esac
+  echo "Refusing to merge: block-red-merge.sh could not load $HOOK_DIR/lib/merge-target.sh${MT_UNLOADED:+ (it stopped at lib/$MT_UNLOADED, which it loads)}, which reads whether this command merges a pull request and which one, so whether this pull request's checks are green could not be checked. A library this gate cannot load is not a merge with nothing to check. Reinstall the hooks with claude-sync pull. Deliberate override: ALLOW_RED_MERGE=1 <the same command>." >&2
+  exit 2
+}
+# A lib/merge-read.sh older than this gate loads without the function the checks are judged by
+# (claude-config#4604): the sync can write the gate before the lib, and without -e an undefined
+# function reads as no checks at all.
+declare -F mt_check_verdicts >/dev/null || {
+  case "$payload" in
+    *ALLOW_RED_MERGE=1*) pass_unread "block-red-merge.sh loaded $HOOK_DIR/lib/merge-read.sh, but it has no mt_check_verdicts, the function this gate judges each check by, so it is older than this gate. Reinstall the hooks with claude-sync pull." "this command" ;;
+  esac
+  echo "Refusing to merge: block-red-merge.sh loaded $HOOK_DIR/lib/merge-read.sh, but it has no mt_check_verdicts, the function this gate judges each check by, so it is older than this gate and whether this pull request's checks are green could not be checked. Reinstall the hooks with claude-sync pull. Deliberate override: ALLOW_RED_MERGE=1 <the same command>." >&2
+  exit 2
 }
 
 # What this gate REFUSES with when a tool it reads through is not installed. On stderr with exit 2
 # rather than through refuse() below, because refuse() builds its JSON with jq and jq is one of
 # the tools that can be missing.
 refuse_no_reader() {  # $1 = the absence clause, $2 = what it costs, $3 = what to install
-  [ -z "${red_override:-}" ] || pass_unread "$1. $2"
+  [ -z "${red_override:-}" ] || unread_pass "$1. $2"
   echo "Refusing to merge: $(ps_reader_absent_why "$1" "$2" "$3") Merging a pull request whose checks nothing has read is the mistake this gate exists to stop." >&2
   exit 2
 }
@@ -155,7 +171,8 @@ refuse_no_reader() {  # $1 = the absence clause, $2 = what it costs, $3 = what t
 # keeps, and the override habit it teaches protects nothing at all (L36, L54).
 if ps_reader_missing jq python3; then
   case "$payload" in
-    *ALLOW_RED_MERGE=1*) exit 0 ;;
+    *ALLOW_RED_MERGE=1*)
+      pass_unread "neither jq nor python3 is on PATH, and block-red-merge.sh reads this command out of the hook payload, which is JSON, with one of them, so it cannot tell whether this command merges a pull request at all." "this command" ;;
     *)
       refuse_no_reader "neither jq nor python3 is on PATH" \
         "block-red-merge.sh reads this command out of the hook payload, which is JSON, with one of them, so with neither installed it cannot tell whether this command merges a pull request at all, let alone which one." \
@@ -168,8 +185,20 @@ fi
 # anything parses it: a lone surrogate escape made jq read nothing, and this gate let the merge
 # through (claude-config#1944). A payload still unreadable is judged by its words (#1922).
 payload="$(ps_clean_payload "$payload")"
-parsed=$(ps_parse_payload "$payload" raw) \
-  || mt_unparsed_refuse "$payload" block-red-merge.sh ALLOW_RED_MERGE "a merge of a pull request" '*merge*' '*Merge*' '*enqueuePullRequest*'
+parsed=$(ps_parse_payload "$payload" raw) || {
+  # The shared refusal leaves with nothing said when the payload's words hold the override. So
+  # where they do, and the refusal would have been made without it, the notice is said here first,
+  # asked of the same text by the same question as the refusal.
+  unparsed_text="$(ps_payload_text "$payload")"
+  case "$unparsed_text" in
+    *ALLOW_RED_MERGE=1*)
+      if mt_unparsed_named "$unparsed_text" '*merge*' '*Merge*' '*enqueuePullRequest*'; then
+        payload="$unparsed_text"
+        pass_unread "this hook's payload could not be read as a call, and $MT_UNPARSED_WHY, so whether this command merges a pull request is not known." "this command"
+      fi ;;
+  esac
+  mt_unparsed_refuse "$payload" block-red-merge.sh ALLOW_RED_MERGE "a merge of a pull request" '*merge*' '*Merge*' '*enqueuePullRequest*'
+}
 command="${parsed%%$'\x1f'*}"
 cwd="${parsed#*$'\x1f'}"
 
@@ -190,6 +219,9 @@ mt_is_pr_merge "$command" "$cwd" "$payload" || exit 0
 #   check_deny    A rule about the checks. The override lifts it, and the gate goes on to the
 #                 rules after the checks.
 refuse() {
+  # Built with jq. One rule is asked where jq may be missing (tool_rule_before_unread), and it
+  # refuses there as a missing reader is refused, on stderr with exit 2.
+  command -v jq >/dev/null 2>&1 || { printf '%s\n' "$1" >&2; exit 2; }
   jq -nc --arg reason "$1" '{
     hookSpecificOutput: {
       hookEventName: "PreToolUse",
@@ -202,8 +234,13 @@ refuse() {
 # $2, where given, is why the pull request was not read, in words that offer no override; without
 # it $1 is said.
 deny_unread() {
-  [ -z "${red_override:-}" ] || pass_unread "${2:-$1}"
+  [ -z "${red_override:-}" ] || unread_pass "${2:-$1}"
   refuse "$1"
+}
+# The pass itself, with the merge tool's rule asked first where the gate had not reached it.
+unread_pass() {  # $1 = why the pull request was not read
+  tool_rule_before_unread
+  pass_unread "$1"
 }
 # Returns only under the override, having recorded that a rule about the checks was lifted. The
 # rules about the pull request's own checks are judged in judge_rollup, which each call there
@@ -233,6 +270,80 @@ esac
 { . "$HOOK_DIR/lib/merge-caller.sh" 2>/dev/null && declare -F mc_tool_caller >/dev/null; } || [ -n "$red_override" ] || {
   echo "Refusing to merge: block-red-merge.sh could not load $HOOK_DIR/lib/merge-caller.sh, which reads whether a merge call was made by the repository's own merge tool, so this gate is not whole and whether this merge takes the route its repository requires could not be checked. A library this gate cannot load is not a merge with nothing to check. Reinstall the hooks with claude-sync pull. Deliberate override: ALLOW_RED_MERGE=1 <the same command>." >&2
   exit 2
+}
+
+# ONE OVERRIDE PER RULE. This rule reads SKIP_MERGE_TOOL, and the commit pin at the foot of the
+# file reads ALLOW_UNPINNED_MERGE. They shared the second name until #347, which meant somebody
+# bypassing this repo's script silently also lost the pin, landing on the weakest merge available
+# and the one they were least likely to have asked for: a second rule put behind an existing
+# override widens every use of that override, and nothing at the point of use says so (L448).
+#
+# THE TOOL'S OWN CALL IS NOT REFUSED BY THIS RULE (claude-config#4610). The tool merges by calling
+# gh itself, and the guard on gh hands this gate that call in the words a typed one has
+# (lib/merge-gates.sh), so refusing it would leave a repository carrying a tool with no way to
+# merge at all. The two are told apart by who is calling, read from the processes the call came
+# through and never from anything the caller says (mc_tool_caller in lib/merge-caller.sh, whose
+# header says what counts as the tool and what it cannot see). Only this rule is lifted: the
+# checks, the base and the commit pin below judge the tool's call as they judge any other. With
+# the processes not readable the call is refused as before, saying so.
+#
+# ASKED UNDER ALLOW_RED_MERGE=1 TOO (claude-config#4867): skipped there, the override would lift
+# this rule as well as its own. It refuses through refuse(), which the override does nothing
+# with. A gate that could not load lib/merge-caller.sh goes on under the override, so here it
+# cannot tell whose call this is, and refuses as it does when the processes cannot be read.
+#
+# A FUNCTION, ASKED OF THE FOLDER THE GATE STANDS IN, because it is asked from two places: where
+# the gate has worked out which repository the merge is in, and, under ALLOW_RED_MERGE=1, before a
+# pull request is let through unread (tool_rule_before_unread). It returns where the rule lets the
+# merge by: its own word is in the command, the folder carries no tool, or the call is the tool's.
+local_tool_rule() {  # $1 = why nothing read whether the merge names another repository, or empty
+  local tool how tool_rule caller_rc
+  case "$command" in *SKIP_MERGE_TOOL=1*) return 0 ;; esac
+  tool="$(mt_pinned_tool "$PWD")" || return 0
+  how="$(mt_pinned_how "$PWD" "${pr:-}")"
+  tool_rule="This repo merges through its own commit pinned tool ($tool), not through ${merge_route:-this command}. Run: $how . It judges the checks against the commit at the head and hands GitHub that commit, so a push landing in the seconds between the two cannot be merged unjudged, and it confirms afterwards that the commit landed on the base its checks were run against. A plain merge skips all of that and looks identical afterwards. Deliberate override: SKIP_MERGE_TOOL=1 <the same command>, which skips this rule only: the merge must still pin its commit."
+  [ -z "${1:-}" ] || tool_rule="$tool_rule The rule was asked of the folder this command runs in, because nothing read whether the merge names another repository: $1."
+  if declare -F mc_tool_caller >/dev/null; then
+    mc_tool_caller "$PWD" "$tool"; caller_rc=$?
+  else
+    caller_rc=2; MC_WHY="block-red-merge.sh could not load $HOOK_DIR/lib/merge-caller.sh, which reads who made a merge call (reinstall the hooks with claude-sync pull)"
+  fi
+  case "$caller_rc" in
+    0) ;;
+    2) refuse "$tool_rule If this call is that tool's own, that could not be told, because $MC_WHY." ;;
+    3) refuse "$tool_rule This call was not taken as that tool's own, because $MC_WHY. Run the tool as written above, from the file as the commit at HEAD holds it." ;;
+    *) refuse "$tool_rule" ;;
+  esac
+}
+
+# UNDER ALLOW_RED_MERGE=1, BEFORE A PULL REQUEST IS LET THROUGH UNREAD (claude-config#4867). The
+# tools this gate reads a pull request with are looked for before it works out where the merge
+# runs, and a missing one lets the merge through under the override. The rule above reads only the
+# folder and who is calling, so it is asked first, or the override would lift it there.
+#
+# GitHub is not asked, so what the command's own words say decides the rest. A merge naming
+# another repository is that repository's tool to judge, which is read from GitHub, so the notice
+# goes on naming the rule as unknown. Where nothing could read whether it names one (python3
+# missing, or a pull request named by a GraphQL node, which only GitHub can place), the rule is
+# asked of this folder, says so, and the notice goes on naming it where the folder carries none.
+located=""
+tool_rule_before_unread() {
+  local flag cannot=""
+  [ -z "$located" ] || return 0
+  located=1
+  cd "$(mt_repo_dir "$command" "$cwd")" 2>/dev/null || return 0
+  if mt_reader_missing; then
+    cannot="python3, or a file beside this hook that it reads the command with, is missing"
+  elif ! flag="$(mt_repo_flag_unasked "$command")"; then
+    cannot="it names its pull request by a GraphQL node, which only GitHub can place in a repository"
+  elif [ -n "$flag" ] && \
+       [ "$(printf '%s' "$flag" | tr '[:upper:]' '[:lower:]')" != "$(mt_remote_slug | tr '[:upper:]' '[:lower:]')" ]; then
+    return 0
+  else
+    pr="$(mt_pr_number "$command")"
+  fi
+  local_tool_rule "$cannot"
+  [ -n "$cannot" ] || tool_rule_asked=1
 }
 
 # THIS GATE'S OWN READS ARE ASKED AGAIN when GitHub did not answer (claude-config#1081). Since #1061
@@ -288,7 +399,7 @@ command -v gh >/dev/null 2>&1 || deny_unread "Cannot verify CI: gh is not on PAT
 # the function is asked for here too.
 # shellcheck source=lib/bounded-run.sh
 { . "$HOOK_DIR/lib/bounded-run.sh" 2>/dev/null && declare -F bounded_run >/dev/null && declare -F whole_above_zero >/dev/null; } || {
-  [ -z "$red_override" ] || pass_unread "block-red-merge.sh could not load $HOOK_DIR/lib/bounded-run.sh, or lib/whole-number.sh beneath it, which stops a call to gh that GitHub never answers, so it made no call. Reinstall the hooks with claude-sync pull."
+  [ -z "$red_override" ] || unread_pass "block-red-merge.sh could not load $HOOK_DIR/lib/bounded-run.sh, or lib/whole-number.sh beneath it, which stops a call to gh that GitHub never answers, so it made no call. Reinstall the hooks with claude-sync pull."
   echo "Refusing to merge: block-red-merge.sh could not load $HOOK_DIR/lib/bounded-run.sh, or lib/whole-number.sh beneath it, which stops a call to gh that GitHub never answers when a merge is made with ALLOW_RED_MERGE=1, so this gate is not whole. A library this gate cannot load is not a merge with nothing to check. Reinstall the hooks with claude-sync pull. Deliberate override: ALLOW_RED_MERGE=1 <the same command>." >&2
   exit 2
 }
@@ -423,53 +534,11 @@ if [ -n "$repo_flag" ] && \
    [ "$(printf '%s' "$repo_flag" | tr '[:upper:]' '[:lower:]')" != "$(printf '%s' "$local_slug" | tr '[:upper:]' '[:lower:]')" ]; then
   foreign=1
 fi
-pinned_tool=""
-[ -z "$foreign" ] && pinned_tool="$(mt_pinned_tool "$PWD" || true)"
-pinned_how=""
-[ -n "$pinned_tool" ] && pinned_how="$(mt_pinned_how "$PWD" "${pr:-}")"
-
-# ONE OVERRIDE PER RULE. This rule reads SKIP_MERGE_TOOL, and the commit pin at the foot of the
-# file reads ALLOW_UNPINNED_MERGE. They shared the second name until #347, which meant somebody
-# bypassing this repo's script silently also lost the pin, landing on the weakest merge available
-# and the one they were least likely to have asked for: a second rule put behind an existing
-# override widens every use of that override, and nothing at the point of use says so (L448).
-#
-# THE TOOL'S OWN CALL IS NOT REFUSED BY THIS RULE (claude-config#4610). The tool merges by calling
-# gh itself, and the guard on gh hands this gate that call in the words a typed one has
-# (lib/merge-gates.sh), so refusing it would leave a repository carrying a tool with no way to
-# merge at all. The two are told apart by who is calling, read from the processes the call came
-# through and never from anything the caller says (mc_tool_caller in lib/merge-caller.sh, whose
-# header says what counts as the tool and what it cannot see). Only this rule is lifted: the
-# checks, the base and the commit pin below judge the tool's call as they judge any other. With
-# the processes not readable the call is refused as before, saying so.
-#
-# ASKED UNDER ALLOW_RED_MERGE=1 TOO (claude-config#4867): skipped there, the override would lift
-# this rule as well as its own. It refuses through refuse(), which the override does nothing
-# with. A gate that could not load lib/merge-caller.sh goes on under the override, so here it
-# cannot tell whose call this is, and refuses as it does when the processes cannot be read.
-if [ -n "$pinned_tool" ]; then
-  case "$command" in
-    *SKIP_MERGE_TOOL=1*) ;;
-    *)
-      tool_rule="This repo merges through its own commit pinned tool ($pinned_tool), not through $merge_route. Run: $pinned_how . It judges the checks against the commit at the head and hands GitHub that commit, so a push landing in the seconds between the two cannot be merged unjudged, and it confirms afterwards that the commit landed on the base its checks were run against. A plain merge skips all of that and looks identical afterwards. Deliberate override: SKIP_MERGE_TOOL=1 <the same command>, which skips this rule only: the merge must still pin its commit."
-      if declare -F mc_tool_caller >/dev/null; then
-        mc_tool_caller "$PWD" "$pinned_tool"; caller_rc=$?
-      else
-        caller_rc=2; MC_WHY="block-red-merge.sh could not load $HOOK_DIR/lib/merge-caller.sh, which reads who made a merge call (reinstall the hooks with claude-sync pull)"
-      fi
-      case "$caller_rc" in
-        0) ;;
-        2) refuse "$tool_rule If this call is that tool's own, that could not be told, because $MC_WHY." ;;
-        3) refuse "$tool_rule This call was not taken as that tool's own, because $MC_WHY. Run the tool as written above, from the file as the commit at HEAD holds it." ;;
-        *) refuse "$tool_rule" ;;
-      esac
-      ;;
-  esac
-fi
-# In a checkout the rule has now been asked. For a repository named with --repo it is asked once
-# the pull request is read, since the tool is looked for on GitHub as the account that could see it.
-tool_rule_asked=""
-[ -n "$foreign" ] || tool_rule_asked=1
+# The rule itself is local_tool_rule, above. In a checkout it is asked here. For a repository named
+# with --repo it is asked once the pull request is read, since the tool is looked for on GitHub as
+# the account that could see it.
+located=1
+[ -n "$foreign" ] || { local_tool_rule ""; tool_rule_asked=1; }
 
 # The account gh has ACTIVE cannot necessarily see this repo. Dan runs
 # concurrent sessions under different GitHub accounts, and a repo owned by one
@@ -580,11 +649,16 @@ head_ref=$(printf '%s' "$rollup" | jq -r '.headRefName // ""' 2>/dev/null)
 case "$head_ref" in
   merge-line/*) refuse "Refusing to merge PR #$number: its branch $head_ref is under merge-line/, where the merge line keeps the code it tests ahead of its turn, and a branch there is never merged. Merge the pull requests it was built from instead." ;;
 esac
-# A view naming no branch left the rule above unchecked, so under the override it passes with the
-# notice, as every other pull request not read does.
-if [ -n "$red_override" ] && [ -z "$head_ref" ]; then
-  pass_unread "gh answered about PR #$number and named no branch for it."
-fi
+# A view naming no branch left the rule above unchecked. gh did answer, so under the override
+# the gate goes on to every rule that answer can be asked, and wherever it then lets the merge by
+# it says that this one rule was not checked (let_by). Without the override nothing is said, as
+# nothing is said of any other rule that had nothing to refuse.
+branch_unread=""
+[ -z "$red_override" ] || [ -n "$head_ref" ] || branch_unread=1
+let_by() {
+  [ -z "$branch_unread" ] || hook_allow_notice "ALLOW_RED_MERGE=1 let this merge through, and one rule it does not lift could not be checked: gh answered about PR #$number and named no branch for it, so whether its branch is under merge-line/, where a branch is never merged, is not known. The rest of gh's answer was judged as any other is." PreToolUse
+  exit 0
+}
 
 # THE RULES ABOUT THE PULL REQUEST'S OWN CHECKS, which ALLOW_RED_MERGE=1 lifts and no other word
 # does. They are a function so that the first one the override lifts ends them all: each refusal
@@ -593,7 +667,7 @@ fi
 # repository has anything that could have judged the pull request, because where it has nothing
 # there is no verdict and the merge leaves as it does without the override (nothing_to_judge).
 nothing_to_judge() {  # leaves the gate, unless a rule about the checks was lifted on the way here
-  [ -n "$checks_lifted" ] || exit 0
+  [ -n "$checks_lifted" ] || let_by
 }
 judge_rollup() {
   # CheckRun entries report .conclusion; older StatusContext entries report .state.
@@ -906,7 +980,7 @@ case "$command" in
 esac
 
 case "$command" in
-  *ALLOW_UNPINNED_MERGE=1*) exit 0 ;;
+  *ALLOW_UNPINNED_MERGE=1*) let_by ;;
 esac
 
 # THE COMMIT PIN. Its own word is the one read above, and ALLOW_RED_MERGE=1 does not lift it.
@@ -947,4 +1021,4 @@ if [ "$(printf '%s' "$pinned_sha" | tr 'A-F' 'a-f')" != "$(printf '%s' "$head_sh
   refuse "$said_green_at this merge pins $pinned_sha, which is a different commit and not the one these checks were read for. Merging it would land a commit nothing judged, by the route that is supposed to prevent exactly that. Pin $head_sha instead, or re-read the checks if the head has genuinely moved. Deliberate override: ALLOW_UNPINNED_MERGE=1 <the same command>."
 fi
 
-exit 0
+let_by

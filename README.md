@@ -5084,14 +5084,21 @@ around its repository's own merge tool. Those three rules have words of their ow
 Their refusals under the override say the checks were let past, never that the pull request is
 green. A repository with nothing that could have judged the pull request (no checks, and no
 workflow that runs on pull requests) leaves as it does without the override, with no base or pin
-asked for. A pull request the gate could name and still not read under the override (gh or
-jq missing, GitHub not answering after the usual tries, an answer naming no branch) passes, since
+asked for. A pull request the gate could name and still not read under the override (gh, jq or
+python3 missing, GitHub not answering after the usual tries) passes, since
 the override is the stated remedy for a pull request GitHub will not answer about, and the gate
 says beside the merge each rule that could not be checked: the one about `merge-line/`, the up to
 date rule and the commit pin, each of those two left out where its own word is in the command,
-and the merge tool's rule where that had not been asked yet (a repository named with `--repo`,
-whose tool is read from GitHub after the pull request, and a merge let through for want of gh or
-jq, which the gate finds before it looks for a tool). Under the override every call to gh is
+and the merge tool's rule where it could not be asked. In a checkout that rule reads only the
+folder and who is calling, so it is asked before any such pass and the override alone does not
+lift it there; it stays among the unknown for a repository named with `--repo`, whose tool is read
+from GitHub, and where python3 is missing and the folder carries no tool, since nothing then read
+whether the command names another repository. A command the gate could not read at all (a
+library that will not load, neither jq nor python3, a payload that is no call) passes under the
+override with the same notice, naming all four rules, each left out where its own word is in the
+payload. And where gh answers and names no branch, the gate judges what it did answer: the up to
+date rule and the commit pin are asked, and a merge they let by carries a notice that the rule
+about `merge-line/` alone could not be checked. Under the override every call to gh is
 stopped at one deadline,
 25 seconds from the hook's start (a setting, not measured, inside the hook's 30 second timeout,
 past which the harness blocks the merge), so a GitHub that never answers ends in that notice

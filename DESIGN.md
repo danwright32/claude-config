@@ -5388,7 +5388,28 @@ another's.
   stays the one word for a GitHub that will not answer, where refusing unless the other words
   were typed too would have made an outage need three. The notice names the rule about
   `merge-line/`, the up to date rule and the commit pin, each of those two left out where its own
-  word is in the command, and the merge tool's rule where that had not been asked yet.
+  word is in the command, and the merge tool's rule where it could not be asked.
+- **The merge tool's rule is asked before any pass of a pull request not read.** The tools the
+  gate reads a pull request with (gh, jq, python3, `lib/bounded-run.sh`) are looked for before it
+  works out where the merge runs, so each such pass came before the rule and the override lifted
+  it there. In a checkout the rule reads only the folder and who is calling, so it is a function
+  asked from both places. GitHub is not asked on that path: a merge naming another repository is
+  left to the notice, and where nothing read whether it names one (python3 missing, or a pull
+  request named by a GraphQL node) the rule is asked of the folder the command runs in and its
+  refusal says so, since refusing a merge that turns out to be another repository's is the
+  harmless side and its own word clears it.
+- **Every pass under the override says what it left unchecked.** Where the gate cannot read the
+  command at all (a library that will not load, neither jq nor python3, a payload that is no
+  call) the override still lets it through, and the pass was a silent one, which read as a pass
+  that had checked the other rules. It now carries the same notice, naming all four rules, with
+  each rule's own word looked for in the payload as it came. A payload that is no call and names
+  no merge, push or script run still passes with nothing said, since no refusal was lifted.
+- **An answer that names no branch is judged by every rule it can be asked.** It was one more
+  pull request let through unread, though gh had answered with its head commit and its base. The
+  up to date rule and the commit pin are asked of that answer, and a merge they let by carries a
+  notice that the rule about `merge-line/` alone could not be checked. The other choice, keeping
+  the pass and correcting the notice's words, would have left two rules unasked that the gate
+  held everything it needed to ask.
 - **What the two rules say about the checks.** Their refusals said the pull request is green,
   which was true because they were reached only on a green reading. Under the override they say
   the override let the pull request past its checks and lifts no other rule.
@@ -5415,6 +5436,8 @@ Not done. A rule no word lifts has no row and is not tried by the scan; each hoo
 holds those (`merge-line/` under `ALLOW_RED_MERGE=1`, a pull request labeled `changelog/announce`
 under `ALLOW_UNTAGGED_MERGE=1`). The scan finds a word where a hook reads it as a glob or a grep,
 or by a name starting `ALLOW_` or `SKIP_`, so a word of another name read another way is not
-listed. And `block-red-merge.sh` still leaves with nothing said, under the override, where it
-cannot read the command at all (a library missing, neither jq nor python3, a payload that will
-not parse): those exits said nothing before and were not changed.
+listed. Under the override, a pass of a pull request not read comes before the rules that leave
+no one pull request to read (two merges in one command, an API merge nothing can name, a folder
+holding several checkouts), so those are not asked there and the notice does not name them. And
+a gate that could not load `lib/merge-first-words.sh` goes on under the override with a filter of
+its own, saying nothing of the missing file.
