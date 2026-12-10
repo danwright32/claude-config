@@ -2823,7 +2823,11 @@ async function mergeJudged($: EngineInterface, callId: unknown, command: string,
       if (seen === undefined) continue
       // The command's own setting comes after the line's, so it is the one that wins.
       const stated = await envRepo($, [...setBefore, ...(c.env ?? [])])
-      const gh: MergeCommand = seen.named === undefined && !seen.unreadable && stated !== undefined ? { ...seen, named: stated } : seen
+      // gh takes GH_REPO for a pull request named by number and for an address's placeholders. A
+      // GraphQL document names its pull request by an id, which GH_REPO does not move, so it stays
+      // a merge that may be in any repository.
+      const takesStated = seen.api === undefined || seen.api === 'branches'
+      const gh: MergeCommand = seen.named === undefined && !seen.unreadable && takesStated && stated !== undefined ? { ...seen, named: stated } : seen
       let addressed: string[] = []
       if (unnamed === undefined) {
         const read = await unclaimedPicks($, keys, { passes, broken })

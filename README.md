@@ -17507,7 +17507,8 @@ from may not be on disk. A merge sent through GitHub's API
 (`gh api -X PUT repos/<owner>/<name>/pulls/<number>/merge`) is judged as `gh pr merge <number>`
 is, by mod-kit's one reading of such calls (`hooks/apimerge.ts`, which scope modes' overnight
 judge reads through too); one sent as a GraphQL document, which names no pull request by number,
-is held where an open pull request may be a job's, with the step of sending it as
+is held where an open pull request may be a job's, whatever repository `GH_REPO` names, with
+the step of sending it as
 `gh pr merge <number>`, whether or not the command says merge (a document that adds a pull
 request to the merge queue names only `enqueuePullRequest`); a merge of one branch into another
 (`repos/<owner>/<name>/merges`) is held only where the branch it merges in is the head of a pull

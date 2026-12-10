@@ -11739,7 +11739,8 @@ runs. Where it runs and what it names each say which repository that is:
   is held where an open pull request could be a job's, with the step of writing the branch
   out. A GraphQL document names its
   pull request by an id, which gives no number and no repository, so it may be in any
-  repository whatever folder it is sent from (`api-document`): it is checked as a merge from
+  repository whatever folder it is sent from and whatever repository `GH_REPO` names, since
+  gh sends a document to none (`api-document`): it is checked as a merge from
   an unfollowed folder that names no pull request, with the step of sending it as
   `gh pr merge <number>`. A document the guard cannot read (sent from a file or as a body, or
   one the shell fills in whole, `-f query="$Q"`) is

@@ -3751,11 +3751,22 @@ const from = (w: TW, folder: string, words: string[]): string => {
   return command
 }
 /** A call to GitHub's API from the table mod-kit's reader is held to, as the command a session sends. */
-const apiCall = (w: TW, why: string): string => {
+const apiRow = (why: string) => {
   const row = API_MERGE_FIXTURES.find(f => f.why === why)
   if (row === undefined) throw new Error(`mod-kit's api-merge-fixtures.ts has no row: ${why}`)
+  return row
+}
+const apiCall = (w: TW, why: string): string => {
+  const row = apiRow(why)
   const command = row.words.join(' ')
   w.tctl.pipeline[command] = [{ words: [...row.words] }]
+  return command
+}
+/** The same call with GH_REPO naming a repository, set on the command or exported earlier in the line. */
+const apiCallIn = (w: TW, why: string, repo: string, exported = false): string => {
+  const words = [...apiRow(why).words]
+  const command = exported ? `export GH_REPO=${repo}; ${words.join(' ')}` : `GH_REPO=${repo} ${words.join(' ')}`
+  w.tctl.pipeline[command] = exported ? [{ words: ['export', `GH_REPO=${repo}`] }, { words }] : [{ words, env: [`GH_REPO=${repo}`] }]
   return command
 }
 const REST_34 = 'the REST merge of a pull request, its repository in the address'
@@ -4151,6 +4162,24 @@ test("#4788: GH_REPO set after a merge in the line is not read as that merge's r
   const two = 'gh pr merge 34 --squash; export GH_REPO=sam/billing; gh pr merge 34 --squash'
   w.tctl.pipeline[two] = [{ words }, { words: ['export', 'GH_REPO=sam/billing'] }, { words }]
   expect((await merge($, w, two)).deny).toBe(there)
+  expect(letThrough(w)).toEqual([])
+})
+
+test("#4788: a merge sent as a GraphQL document is held where an open pull request is a job's whatever repository GH_REPO names, since gh sends a document to none, and GH_REPO still names the repository of a merge address written with gh's placeholders", KIT, async ($, on) => {
+  const w = await withBilling($, on)
+  w.tctl.lists['*'] = [OPEN_34]
+  for (const why of ['a GraphQL document whose mutation merges a pull request', 'a GraphQL document read from a file']) {
+    const plain = (await merge($, w, apiCall(w, why))).deny
+    expect([why, plain]).toEqual([why, expect.stringContaining(`Pull request #34 (${BRANCH} in billing, built under Dan's pick of the bigger version) is open`)])
+    expect([why, (await merge($, w, apiCallIn(w, why, 'acme/tools'))).deny]).toEqual([why, plain])
+    expect([why, (await merge($, w, apiCallIn(w, why, 'acme/tools', true))).deny]).toEqual([why, plain])
+  }
+  expect(w.reached.filter(t => t === 'Bash')).toEqual([])
+  // gh fills the placeholders of a merge address in from GH_REPO, so that merge is billing's, and an address that names its repository is that one's.
+  const there = (await merge($, w, from(w, '/w/billing', ['gh', 'pr', 'merge', '34', '--squash']))).deny
+  expect(there).toContain(`holding this merge of pull request #34 (${BRANCH} in billing)`)
+  expect((await merge($, w, apiCallIn(w, "gh's placeholders for the checkout's repository", 'sam/billing'))).deny).toBe(there)
+  expect(await merge($, w, apiCallIn(w, REST_34, 'sam/billing'))).toEqual(RAN)
   expect(letThrough(w)).toEqual([])
 })
 
