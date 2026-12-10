@@ -12796,6 +12796,53 @@ refuses (fail closed), and there is no override. Not seen by it: a close in GitH
 closing keyword in a commit pushed straight to the default branch. `test-design-score-gate.sh`
 holds it, against a fake gh.
 
+**A score is carried across an update that leaves the design untouched** (claude-config#4474).
+`merge-when-ready.sh` brings a branch up to date before merging, which makes a new tree even when
+nothing the design is drawn from changed. Where no score was measured on the tree being closed on,
+the gate carries the newest score posted, and only that one, when it recorded the files its preview
+reads and each of them is the same entry in the tree it was measured on and in the tree being closed
+on, as GitHub's recursive listing of the two gives them. Newest is the score measured last, by the
+time its capture recorded, never the one posted last (two runs can post out of order); the time
+posted and then the comment's id break a tie. A time measured more than two minutes after GitHub's
+time for the comment came from a clock running ahead, so that score is placed by its time posted
+and never carried. A clock running behind cannot be caught that way, so the newest is not carried
+either where another score was posted after it, since the two clocks then disagree on which was
+measured last; a score posted late therefore stops a newer one being carried. The list is the score's `reads`, and it is held to the
+commit drawn: the web adapter makes it by running the app's own lister (`--reads-from "<command>"`,
+since which files a route imports differs with each bundler; an npm script is named as
+`npm run -s <script>`, since plain `npm run` prints a banner on standard output that breaks the
+JSON) in the checkout it draws, never by
+reading a file written earlier, lists nothing from a checkout with uncommitted changes, and leaves
+the list out when the checkout changed while it drew. It refuses a path git does not track, records
+a tracked link beside the file it leads to, adds its own inputs and the tracked package file,
+lockfiles and bundler and styling settings, and the app folder's tracked `index.html` (which a Vite
+app serves as `/`, so no request names it), stops a lister that runs past its time together with
+everything it started, and stops, naming the file, when the built page asked
+its own server for a tracked file the list leaves off (a file under `public/`, a source file a dev
+server serves by path). That last check catches a short list and cannot prove a whole one, since a
+built bundle maps to no file. A score with no list, a list that cannot be used, no readable time
+measured, a file that differs or is gone, or a listing GitHub cut short carries nothing, and the
+refusal says which. The two commits are compared
+by content, never by descent, since the squash merge an issue is closed on descends from neither. A
+carried score is held to everything else a score is, the design file's hash at the code being closed
+on included, and an allowed close says in the hook's `additionalContext` that the score was carried
+and from which commit, which `merge-when-ready.sh` writes to its log. The daily reopen check uses
+the same judge, so a close made on a carried score stands. It gives the judge GitHub's time for the
+close, and a close already made is judged on the scores posted by then and on no other: every score comment posted after the close is left out, one for later code, one
+measured on the very code closed on, whichever way it reads, and one that cannot be read. A comment
+on a closed issue brings it back to the check, so a score posted since would otherwise be read as
+if the close had stood on it, undoing a close that was right when it was made or saving one that
+was not. A reopen says how many scores were left out, and closing the issue again reads them. That
+judge cannot see a file the
+list left off. So for each such close the check takes a reading of its own: every file that differs
+between the two commits, is not on the list, and sits in the very folder a listed file is in
+(never a folder above or below it, whatever its ending, since a file beside a listed one is the likeliest one the lister missed)
+is named in one comment on the Match issue (marked, so it is written once)
+and in what the check tells Dan. The issue stays closed, since a changed file the preview does not
+read is no fault; where the preview does read one, the comment says to reopen the issue and score
+the code again, since a score posted while it stays closed changes nothing. `design_score.py post` leaves the list out
+of a comment it would make longer than GitHub takes, saying so, and that score is then not carried.
+
 A Match issue is one whose body carries the mark itself, the HTML comment `create-milestone.sh`
 writes, outside code (#1394): an issue that documents the mark by quoting it in inline code, a fenced
 block or an indented block is not one, because GitHub shows a quoted mark as text. The one reader is
