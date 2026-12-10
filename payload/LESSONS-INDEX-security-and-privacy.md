@@ -5,6 +5,7 @@ clause saying what the failure looks like. Read the whole entry before a rule de
 anything: `~/claude-config-sync/claude-sync lesson L174`, or the entry in ~/.claude/LESSONS.md,
 which is NOT loaded into the session.
 
+- L912. A CI job that runs pull request code holds no write permission; do the writes in a separate job that runs none of that code.
 - L896. A record passed whole to a browser component ships every field to every visitor, so pass only the fields it reads.
 - L895. A signature must cover every field the verifier reads to pick how to verify (key id, format), or a relabel turns altered into cannot be checked.
 - L889. Upstream error text can repeat the refused value, so an alert quoting it posts the error kind and record id, never the raw text.

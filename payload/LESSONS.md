@@ -5869,6 +5869,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge whether another writer moved a field by that field's own prior value, never the record's last modified time, which any write to any field moves.
 
 ## Security and privacy
+- **L912. A CI job that runs a pull request's own code must hold no write permission, because anything that code runs acts with the token; put writes in a separate job that runs none of it and takes the first job's output as an artifact.**
+  (new-agent-onboarding#1159, 2026-12-10)
+  NO CHECK: no shared check yet; each repository needs its own workflow test, the first filed as new-agent-onboarding#1159
+  SHORT: A CI job that runs pull request code holds no write permission; do the writes in a separate job that runs none of that code.
 - **L896. A server page that hands a whole record to a component running in the browser sends
   every field of it to every visitor, used or not, so pass only the fields that component reads.**
   (trypennie#765, 2026-12-08)
