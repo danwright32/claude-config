@@ -24,14 +24,14 @@
 # baseline entries included. A lesson citing no repo at all costs no GitHub call. The accounts and
 # the digest list are read once per run, at the first lesson citing any repo, and a lesson whose
 # cited repos are not in the digest costs nothing after that. One citing a digest repo is read and
-# filed exactly as a fan out reads and files it, with the source wording. Before
-# each sourced lesson it reads `gh api rate_limit` (which costs nothing) as each account it will
-# file with, and stops cleanly, exit 3, when either the REST or the GraphQL allowance is under
-# LESSON_FANOUT_RATE_FLOOR (500, a reserve for the other sessions sharing the account), when that
-# answer cannot be read, or when GitHub answers a read or a create with a rate limit (gh-poll.sh's
-# ghp_rate_limited, the one reading of that text). It then says how many lessons are left and when
-# the allowance resets, in ET; the same command run again continues, since everything already filed
-# is found as EXISTS. It never writes the ledger: a lesson there means every repo has its sweep,
+# filed exactly as a fan out reads and files it, with the source wording. Every
+# GitHub read and write goes through gh-allowance.sh, which reads the allowance from each answer's
+# own headers, so the run stops cleanly, exit 3, once the allowance of the account it files with is
+# under GH_ALLOWANCE_FLOOR (the reserve bulk work leaves for merges), or when GitHub answers a read or
+# a create with a rate limit (gh-poll.sh's ghp_rate_limited, the one reading of that text). It then
+# says how many lessons are left and when the allowance resets, in ET; the same command run again
+# continues, since everything already filed is found as EXISTS. A fan out under the floor reports
+# each repo left as FAILED with the reason and writes no ledger line. It never writes the ledger: a lesson there means every repo has its sweep,
 # and the backfill only files in one. Once past the duplicate check below, it ends with one line:
 #   SUMMARY: checked N, with a source N, CREATED N, EXISTS N, FAILED N
 #
@@ -58,13 +58,14 @@
 # number whose recorded id is not the id that number reads as today is refused the same way.
 #
 # Exit codes: 0 every repo covered; 1 something was not covered (each named with its reason);
-# 2 usage; 3 a backfill stopped on GitHub's rate limit (run it again later to continue).
+# 2 usage; 3 a backfill stopped on GitHub's rate limit or the allowance floor (run it again later
+# to continue).
 #
 # Seams (tests set all of them):
 #   LESSON_FANOUT_SYNC_TOOL    claude-sync, for `lesson Lnnn` (default ~/claude-config-sync/claude-sync)
 #   LESSON_FANOUT_HELPERS_DIR  where ensure-priority-labels.sh and ensure-milestone.sh live
 #   LESSON_FANOUT_LIST_LIMIT   the most existing issues one read asks for (5000)
-#   LESSON_FANOUT_RATE_FLOOR   the allowance a backfill leaves unspent (500)
+#   GH_ALLOWANCE_FLOOR         the allowance bulk work leaves unspent (gh-allowance.sh, 500)
 #   CLAUDE_HOME                where the ledger lives
 #   gh on PATH
 
@@ -74,7 +75,6 @@ CLAUDE_HOME="${CLAUDE_HOME:-$HOME/.claude}"
 SYNC_TOOL="${LESSON_FANOUT_SYNC_TOOL:-$HOME/claude-config-sync/claude-sync}"
 HELPERS="${LESSON_FANOUT_HELPERS_DIR:-$CLAUDE_HOME/skills/milestone}"
 LIST_LIMIT="${LESSON_FANOUT_LIST_LIMIT:-5000}"
-RATE_FLOOR="${LESSON_FANOUT_RATE_FLOOR:-500}"
 LEDGER="$CLAUDE_HOME/state/lesson-fanout.done"
 DIGEST_REPO="dwright-pennie/repo-digest"
 DIGEST_LISTS="repos.json repos-weekly.json"
@@ -95,6 +95,11 @@ LIB_DIR="${BASH_SOURCE[0]%/*}"; [ "$LIB_DIR" != "${BASH_SOURCE[0]}" ] || LIB_DIR
 # shellcheck source=gh-poll.sh
 . "$LIB_DIR/gh-poll.sh" || {
   echo "REFUSED: gh-poll.sh is missing beside this script, so a rate limit answer could not be told from any other failure. Nothing was filed." >&2
+  exit 1
+}
+# shellcheck source=gh-allowance.sh
+. "$LIB_DIR/gh-allowance.sh" || {
+  echo "REFUSED: gh-allowance.sh is missing beside this script, so the allowance kept for merges could not be held. Nothing was filed." >&2
   exit 1
 }
 
@@ -279,10 +284,10 @@ write_bodies(){   # $1 = Lnnn
 
 # ---- one lesson in one repo ----
 # Prints one CREATED, EXISTS or FAILED line and sets OUTCOME. Returns 0 when the repo has the
-# issue, 1 when it does not, and 3, printing nothing, when GitHub answered with a rate limit:
-# STOP_WHY then says so in GitHub's words, and the caller decides what a rate limit means for it.
+# issue, 1 when it does not, and 3, printing nothing, when GitHub answered with a rate limit or the
+# allowance is under the floor: STOP_WHY then says why, and the caller decides what that means.
 file_in(){   # $1 = Lnnn, $2 = owner/name, $3 = token or "-", $4 = body file
-  local num="$1" r="$2" tok="$3" body="$4" key cache unusable why existing n hit url err
+  local num="$1" r="$2" tok="$3" body="$4" key cache unusable why existing n hit url err rc
   OUTCOME=FAILED
   if [ "$tok" = "-" ]; then
     echo "FAILED $num $r: no signed in account can write to it"; return 1
@@ -297,12 +302,22 @@ file_in(){   # $1 = Lnnn, $2 = owner/name, $3 = token or "-", $4 = body file
   fi
   if [ ! -f "$cache" ]; then
     why=""
-    if ! existing="$(GH_TOKEN="$tok" gh issue list --repo "$r" --label "$LABEL" --state all --limit "$LIST_LIMIT" \
-        --json number,title,body 2>&1)"; then
+    # stderr apart, so a note the helper adds on a good read never lands inside the list.
+    existing="$(GH_TOKEN="$tok" gha_gh issue list --repo "$r" --label "$LABEL" --state all --limit "$LIST_LIMIT" \
+        --json number,title,body 2>"$RUN_DIR/list-err")"; rc=$?
+    if [ "$rc" -eq "$GHA_STOP_EXIT" ] && gha_stopped; then
+      OUTCOME=STOPPED; STOP_WHY="$GHA_SAID"; return 3
+    fi
+    if [ "$rc" -ne 0 ]; then
+      existing="$(cat "$RUN_DIR/list-err")"
       if ghp_rate_limited "$existing"; then
         OUTCOME=STOPPED; STOP_WHY="GitHub answered the read of $r's issues with a rate limit: $existing"; return 3
       fi
       why="could not read its existing issues, so nothing was filed blind: $existing"
+    else
+      cat "$RUN_DIR/list-err" >&2
+    fi
+    if [ -n "$why" ]; then :
     elif ! n="$(printf '%s' "$existing" | jq -er 'length' 2>/dev/null)"; then
       why="its existing issues came back in a form that could not be read, so nothing was filed blind: $existing"
     elif [ "$n" -ge "$LIST_LIMIT" ]; then
@@ -319,12 +334,17 @@ file_in(){   # $1 = Lnnn, $2 = owner/name, $3 = token or "-", $4 = body file
   if [ -n "$hit" ]; then
     OUTCOME=EXISTS; echo "EXISTS $num $r#$hit"; return 0
   fi
+  # The read that showed the allowance under the floor still answered; nothing is written after it.
+  if gha_stopped; then
+    OUTCOME=STOPPED; STOP_WHY="$GHA_SAID"; return 3
+  fi
   if [ ! -f "$RUN_DIR/ensured-$key" ]; then
     if ! err="$(GH_TOKEN="$tok" bash "$HELPERS/ensure-priority-labels.sh" "$r" 2>&1)"; then
       echo "FAILED $num $r: could not make sure the priority labels exist: $err"; return 1
     fi
-    if ! err="$(GH_TOKEN="$tok" gh label create "$LABEL" --repo "$r" --color C5DEF5 \
+    if ! err="$(GH_TOKEN="$tok" gha_gh label create "$LABEL" --repo "$r" --color C5DEF5 \
         --description "Check this project for a defect a recorded lesson describes" --force 2>&1)"; then
+      if gha_stopped; then OUTCOME=STOPPED; STOP_WHY="$GHA_SAID"; return 3; fi
       echo "FAILED $num $r: could not make sure the $LABEL label exists: $err"; return 1
     fi
     if ! err="$(GH_TOKEN="$tok" bash "$HELPERS/ensure-milestone.sh" "$r" "$MILESTONE" 2>&1)"; then
@@ -332,8 +352,9 @@ file_in(){   # $1 = Lnnn, $2 = owner/name, $3 = token or "-", $4 = body file
     fi
     : >"$RUN_DIR/ensured-$key"
   fi
-  if ! url="$(GH_TOKEN="$tok" gh issue create --repo "$r" --title "$L_TITLE" --body-file "$body" \
+  if ! url="$(GH_TOKEN="$tok" gha_gh issue create --repo "$r" --title "$L_TITLE" --body-file "$body" \
       --label "$PRIORITY,$LABEL" --milestone "$MILESTONE" 2>&1)"; then
+    if gha_stopped; then OUTCOME=STOPPED; STOP_WHY="$GHA_SAID"; return 3; fi
     if ghp_rate_limited "$url"; then
       OUTCOME=STOPPED; STOP_WHY="GitHub answered the create in $r with a rate limit: $url"; return 3
     fi
@@ -371,31 +392,8 @@ fan_out(){   # $1 = Lnnn
 }
 
 # ---- source backfill: only the repo each lesson came from ----
-RATE_WHY=""
-allowance_ok(){   # $1 = token -> 0 when both allowances are at or above the floor, else RATE_WHY says why not
-  local raw rem reset when
-  if ! raw="$(GH_TOKEN="$1" gh api rate_limit 2>&1)"; then
-    RATE_WHY="could not read GitHub's rate limit, so nothing more was spent blind: $raw"; return 1
-  fi
-  rem="$(printf '%s' "$raw" | jq -r '[.resources.core.remaining, .resources.graphql.remaining] | min' 2>/dev/null)"
-  reset="$(printf '%s' "$raw" | jq -r '[.resources.core, .resources.graphql] | min_by(.remaining) | .reset' 2>/dev/null)"
-  case "$rem" in
-    ''|*[!0-9]*) RATE_WHY="could not read GitHub's rate limit answer, so nothing more was spent blind: $raw"; return 1 ;;
-  esac
-  [ "$rem" -ge "$RATE_FLOOR" ] && return 0
-  when="at its hourly reset"
-  case "$reset" in
-    ''|*[!0-9]*) ;;
-    # BSD date (macOS) reads seconds with -r; GNU date (CI's Linux) reads -r as a file, so -d @.
-    *) when="at $(TZ=America/New_York date -r "$reset" '+%-I:%M %p' 2>/dev/null \
-         || TZ=America/New_York date -d "@$reset" '+%-I:%M %p') ET" ;;
-  esac
-  RATE_WHY="the account that files in the next lesson's repo has $rem GitHub API requests left this hour, under the $RATE_FLOOR this run leaves for the other sessions using it; GitHub restores the allowance $when"
-  return 1
-}
-
 backfill(){
-  local num ledger_id r label tok targets rc stop_reason=""
+  local num ledger_id r label tok targets rc
   local checked=$refused_dup sourced=0 created=0 exists=0 failed=$refused_dup stopped=0
   for num in "$@"; do
     if [ "$checked" -gt 0 ] && [ $((checked % 100)) -eq 0 ]; then
@@ -421,14 +419,8 @@ backfill(){
     if [ -z "$targets" ]; then
       checked=$((checked + 1)); continue
     fi
-    while IFS= read -r r; do
-      [ -n "$r" ] || continue
-      tok="$(repo_token "$r")"
-      [ "$tok" = "-" ] && continue
-      if ! allowance_ok "$tok"; then stop_reason="$RATE_WHY"; break; fi
-    done <<<"$targets"
-    if [ -n "$stop_reason" ]; then
-      STOP_WHY="$stop_reason"; stopped=1; break
+    if gha_stopped; then
+      STOP_WHY="$GHA_SAID"; stopped=1; break
     fi
     write_bodies "$num"
     while IFS= read -r r; do

@@ -7,7 +7,8 @@
 #   LESSON_FANOUT_SYNC_TOOL    a fake claude-sync answering `lesson Lnnn` from fixtures
 #   LESSON_FANOUT_HELPERS_DIR  fake ensure-priority-labels.sh and ensure-milestone.sh
 #   CLAUDE_HOME                a temp dir, so the ledger it writes is this suite's own
-#   LESSON_FANOUT_RATE_FLOOR and LESSON_FANOUT_LIST_LIMIT  unset, so the script's defaults apply
+#   GH_ALLOWANCE_FLOOR and LESSON_FANOUT_LIST_LIMIT  unset, so the defaults apply
+#   GH_ALLOWANCE_STATE_DIR     a temp dir, so the allowance stop a run writes is this suite's own
 # The fake gh records every call with the token it was given, so the tests can assert which
 # account each write went out as and that no write happened on the paths that must refuse.
 set -uo pipefail
@@ -45,6 +46,8 @@ cat >"$TMP/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 # Answers from files under $FAKE; records "<token> <args>" for every call.
 printf '%s %s\n' "${GH_TOKEN:-<none>}" "$*" >>"$FAKE/calls"
+# Under GH_DEBUG=api it logs the allowance GHA_FAKE_ALLOWANCE names, as gh does (gh-allowance.sh).
+. "$GHA_FAKE_LOG_LIB" && gha_fake_log
 key(){ printf '%s' "$1" | tr '/' '_'; }
 case "$1 $2" in
   "auth status")
@@ -142,7 +145,10 @@ export LESSON_FANOUT_SYNC_TOOL="$TMP/bin/claude-sync"
 export LESSON_FANOUT_HELPERS_DIR="$TMP/helpers"
 # The script's own defaults are what these cases assert against, so a value left in the caller's
 # environment must not move them; the cases that need another value set it on that one run.
-unset GH_TOKEN GITHUB_TOKEN CLAUDE_DETACHED_RUN LESSON_FANOUT_RATE_FLOOR LESSON_FANOUT_LIST_LIMIT
+unset GH_TOKEN GITHUB_TOKEN CLAUDE_DETACHED_RUN LESSON_FANOUT_LIST_LIMIT
+unset GHA_RUN GHA_FAKE_ALLOWANCE GH_ALLOWANCE_FLOOR GH_ALLOWANCE_NOW 2>/dev/null || true
+export GHA_FAKE_LOG_LIB="$DIR/gh-allowance-fixtures/fake-log.sh"
+export GH_ALLOWANCE_STATE_DIR="$TMP/allowance"; mkdir -p "$GH_ALLOWANCE_STATE_DIR"
 
 # The structural guard: if the fake is not the gh this suite will run, stop before anything does.
 if [ "$(command -v gh)" != "$TMP/bin/gh" ]; then
@@ -493,7 +499,8 @@ check "bf-sourced: the source wording" "This lesson was recorded from a defect f
   "$(cat "$FAKE/body-Acme-Corp_bidboard" 2>/dev/null)"
 check "bf-sourced: the same title as a fan out" \
   "Lesson L900 sweep: A clock bounded partitioned query locks every partition; pass literal bounds." "$created"
-check "bf-sourced: the allowance is read as the account that writes" "tok-work api rate_limit" "$(cat "$FAKE/calls")"
+# The allowance is read from the answers themselves (gh-allowance.sh), never asked for (#4841).
+check_not "bf-sourced: no call is spent asking for the allowance" "rate_limit" "$(cat "$FAKE/calls")"
 check "bf-sourced: says what it made" "CREATED L900 Acme-Corp/bidboard" "$out"
 check "bf-sourced: summary" "SUMMARY: checked 1, with a source 1, CREATED 1, EXISTS 0, FAILED 0" "$out"
 check_eq "bf-sourced: the ledger is left exactly as it was" "L900 abc1234567" "$(cat "$CLAUDE_HOME/state/lesson-fanout.done")"
@@ -540,18 +547,29 @@ check "bf-renum: names both ids" "fff9999999" "$out"
 check_eq "bf-renum: nothing filed" "" "$(cat "$FAKE/created" 2>/dev/null)"
 
 # ---- 27. a low allowance stops the run cleanly and says how many are left ----
+# The allowance is read from the first answer's headers (gh-allowance.sh, #4841), so the list read
+# that reveals it is the one call made; nothing is written once it is under the floor.
 reset_world bf-low
 add_uncited
-echo '{"resources":{"core":{"remaining":4000,"reset":1794697200},"graphql":{"remaining":12,"reset":1794697200}}}' >"$FAKE/rate-tok-work.json"
+export GHA_FAKE_ALLOWANCE="graphql 12 5000 1794697200" GH_ALLOWANCE_NOW=1794690000
 backfill L903 L900 L902
+unset GHA_FAKE_ALLOWANCE GH_ALLOWANCE_NOW
 check_eq "bf-low: exits 3, stopped early" "3" "$rc"
 check "bf-low: says it stopped on the allowance" "STOPPED" "$out"
-check "bf-low: names the remaining allowance" "has 12 GitHub API requests left" "$out"
+check "bf-low: names the remaining allowance" "has 12 of 5000 left" "$out"
 check "bf-low: says when it resets, in ET" "6:00 PM ET" "$out"
 check "bf-low: says how many are left" "Lessons left to check: 2" "$out"
 check_eq "bf-low: nothing filed" "" "$(cat "$FAKE/created" 2>/dev/null)"
-check_not "bf-low: no issue is read after the stop" "issue list" "$(cat "$FAKE/calls")"
+check_eq "bf-low: one issue read, the one that showed the allowance" "1" "$(grep -c "issue list" "$FAKE/calls")"
+check_not "bf-low: no label is made after the stop" "label create" "$(cat "$FAKE/calls")"
+check_not "bf-low: the priority labels are not ensured after the stop" "ensure-priority-labels" "$(cat "$FAKE/calls")"
 check "bf-low: still prints the summary" "SUMMARY: checked 1, with a source 0" "$out"
+reset_world bf-floor
+export GHA_FAKE_ALLOWANCE="graphql 12 5000" GH_ALLOWANCE_FLOOR=10
+backfill L900
+unset GHA_FAKE_ALLOWANCE GH_ALLOWANCE_FLOOR
+check_eq "bf-floor: the one floor setting, GH_ALLOWANCE_FLOOR, moves it" "0" "$rc"
+check "bf-floor: and the lesson is filed" "--repo Acme-Corp/bidboard" "$(cat "$FAKE/created" 2>/dev/null)"
 
 # ---- 28. a rate limit answer mid run stops it the same way ----
 reset_world bf-limited
@@ -564,14 +582,16 @@ check "bf-limited: and not as checked" "SUMMARY: checked 0, with a source 0" "$o
 check_not "bf-limited: GitHub's closing full stop is not doubled" "1.." "$out"
 check_not "bf-limited: the next lesson is not attempted" "Acme-Corp/storefront" "$(cat "$FAKE/calls")"
 
-# ---- 29. an allowance that cannot be read stops rather than spending blind ----
-reset_world bf-ratefail
-touch "$FAKE/ratefail"
-backfill L900
-check_eq "bf-ratefail: exits 3" "3" "$rc"
-check "bf-ratefail: says it could not read the allowance" "could not read GitHub's rate limit" "$out"
-check "bf-ratefail: and how many are left" "Lessons left to check: 1" "$out"
-check_eq "bf-ratefail: nothing filed" "" "$(cat "$FAKE/created" 2>/dev/null)"
+# ---- 29. a fan out under the floor asks nothing more and records nothing done ----
+reset_world fo-low
+export GHA_FAKE_ALLOWANCE="graphql 12 5000"
+run L900
+unset GHA_FAKE_ALLOWANCE
+check_eq "fo-low: exits 1, not done" "1" "$rc"
+check "fo-low: says why each repo was left" "FAILED L900 Acme-Corp/storefront: the graphql allowance has 12 of 5000 left" "$out"
+check_eq "fo-low: one issue read, the one that showed the allowance" "1" "$(grep -c "issue list" "$FAKE/calls")"
+check_eq "fo-low: nothing filed" "" "$(cat "$FAKE/created" 2>/dev/null)"
+check_eq "fo-low: the ledger is not written" "" "$(cat "$CLAUDE_HOME/state/lesson-fanout.done" 2>/dev/null)"
 
 # ---- 30. backfill usage ----
 reset_world bf-usage
