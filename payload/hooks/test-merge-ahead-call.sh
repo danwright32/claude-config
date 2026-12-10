@@ -163,6 +163,37 @@ done
 reset; mkdir -p "$D"; printf 'until %s\n' "$((T + DAY))" > "$D/breaker"
 mah_breaker "$T"; rc=$?
 check_eq "#4770 a breaker ending exactly 24 hours from now is believed" "0|standing" "$rc|$MAH_BREAKER"
+# The look alone (claude-config#4839), which mah_breaker acts on and claude-sync status says: what a
+# breaker file holds at a time, with nothing written, removed or made up.
+as_is(){ if [ -d "$1" ]; then echo folder; else cat "$1" 2>/dev/null; fi; }
+reset
+mah_breaker_look "$D/breaker" "$T"
+check_eq "#4839 a look at no breaker file is none, and makes none" "none|||no" "$MAH_BREAKER_LOOK|$MAH_UNTIL|$MAH_WHY|$(there "$D/breaker")"
+mkdir -p "$D"; printf 'until %s\nsince %s\nwhy enabled exited 7\n' "$((T + 100))" "$T" > "$D/breaker"
+mah_breaker_look "$D/breaker" "$((T + 99))"
+check_eq "#4839 a look at a breaker a second from its end is standing, with its end and its reason" "standing|$((T + 100))|enabled exited 7" "$MAH_BREAKER_LOOK|$MAH_UNTIL|$MAH_WHY"
+mah_breaker_look "$D/breaker" "$((T + 100))"
+check_eq "#4839 a look at a breaker at its end is ended, and leaves the file there" "ended|$((T + 100))|until $((T + 100))" "$MAH_BREAKER_LOOK|$MAH_UNTIL|$(grep '^until ' "$D/breaker" 2>/dev/null)"
+for broken in 'garbage' 'until soon' 'until -5' "until $((T + DAY + 1))" ''; do
+  reset; mkdir -p "$D"; printf '%s\n' "$broken" > "$D/breaker"
+  mah_breaker_look "$D/breaker" "$T"
+  check_eq "#4839 a look at a breaker that cannot be believed ($broken) is unread, with no end made up and the file as it was" "unread||$broken" "$MAH_BREAKER_LOOK|$MAH_UNTIL|$(as_is "$D/breaker")"
+done
+reset; mkdir -p "$D/breaker"
+mah_breaker_look "$D/breaker" "$T"
+check_eq "#4839 a look at a breaker that is no file is unread" "unread||folder" "$MAH_BREAKER_LOOK|$MAH_UNTIL|$(as_is "$D/breaker")"
+# Why a breaker stands, as the one sentence the helper and claude-sync status both say: the reason
+# as the file's own, with no count and no history the file does not hold.
+if declare -F mah_why_said >/dev/null; then
+  reset; mkdir -p "$D"; printf 'until %s\nsince %s\nwhy enabled exited 7: boom.\n' "$((T + 100))" "$T" > "$D/breaker"
+  mah_breaker_look "$D/breaker" "$T"
+  check_eq "#4839 the reason a breaker's file records is said as the file's, with one full stop" "Its breaker file records this reason: enabled exited 7: boom." "$(mah_why_said)"
+  printf 'until %s\n' "$((T + 100))" > "$D/breaker"
+  mah_breaker_look "$D/breaker" "$T"
+  check_eq "#4839 a breaker whose file holds no reason is said as recording none" "Its breaker file records no reason." "$(mah_why_said)"
+else
+  check_eq "#4839 lib/merge-ahead-call.sh has mah_why_said, the one sentence for why a breaker stands" "yes" "no"
+fi
 
 # =================================================================================================
 # 6. The record of the switch's reads: a clean answer is kept as the last clean one, a 404 and a

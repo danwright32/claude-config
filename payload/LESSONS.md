@@ -5869,6 +5869,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge whether another writer moved a field by that field's own prior value, never the record's last modified time, which any write to any field moves.
 
 ## Security and privacy
+- **L912. A CI job that runs a pull request's own code must hold no write permission, because anything that code runs acts with the token; put writes in a separate job that runs none of it and takes the first job's output as an artifact.**
+  (new-agent-onboarding#1159, 2026-12-10)
+  NO CHECK: no shared check yet; each repository needs its own workflow test, the first filed as new-agent-onboarding#1159
+  SHORT: A CI job that runs pull request code holds no write permission; do the writes in a separate job that runs none of that code.
 - **L896. A server page that hands a whole record to a component running in the browser sends
   every field of it to every visitor, used or not, so pass only the fields that component reads.**
   (trypennie#765, 2026-12-08)
@@ -7743,6 +7747,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Join a time to its AM or PM, and a figure to its unit, with a non-breaking space, or a narrow column wraps the suffix alone.
 
 ## External systems
+- **L913. Send a Supabase publishable or secret key only on the apikey header, and put a key on Authorization Bearer only when it is a legacy JWT, because Supabase refuses its new sb_ keys there as Invalid JWT and retires the legacy keys in early 2027.**
+  (automations-stopgap#33, 2026-12-10)
+  NO CHECK: the header pairing is written by hand in each app, so only a sweep of each repo for Bearer beside apikey can find it
+  SHORT: Send Supabase API keys on the apikey header; Bearer only for a legacy JWT key, since new sb_ keys are refused there as Invalid JWT.
 - **L906. Before capping a reply to a caller's observed timeout, match late replies against the caller's own record of acting on them: a caller that usually hangs up may still wait for and use some answers, so a cap set from hang-up times discards outcomes no hang-up count shows.**
   (bidspoke#4857, 2026-12-09)
   NO CHECK: acceptance records differ per partner integration
@@ -10551,6 +10559,8 @@ for reference; L6 was reviewed and deliberately not adopted.
 - **L887. A compare and swap must be conditioned on every value its decision read, not only the values it writes, or a concurrent change to an input it does not write slips through and the write lands on a judgment that no longer holds.** (slate#5686, 2026-12-05)
   NO CHECK: which values a write decision depended on is semantic, so no scan can list them in general; Slate#5686 adds a test for its own case
   SHORT: A compare and swap must check every value its decision read, not only those it writes, or a change to an unwritten input lands unseen.
+- **L914. A test that runs git in a throwaway repository must drop every GIT_ variable it inherits, since a git hook exports GIT_DIR at the real repository.** (bidspoke#4969, 2026-12-10)
+  NO CHECK: the guard that would hold it is filed as bidspoke#4969 and covers one repository only
 ## Test speed
 
 Distilled from the 2026-08-29 test speed audit of nine repos (Bidspoke, PET, Slate, NurseDex,

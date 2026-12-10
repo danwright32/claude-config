@@ -1945,6 +1945,180 @@ for branch in feat/x feat/merge-line/x merge-lines/x; do
   rm -rf "$dir"
 done
 
+echo "block-red-merge: the merge-line/ refusal holds under ALLOW_RED_MERGE=1 (#4839)"
+
+# The override answers the rules about a pull request's checks, and this refusal is not one of them.
+# Each case is a red pull request merged unpinned, which only the override lets through.
+OVER="ALLOW_RED_MERGE=1 gh pr merge 7 --squash"
+dir=$(make_repo without-tool "$(with_branch "$RED" merge-line/7-on-6)")
+out="$(run_hook "$dir" "$OVER")"
+if denied "$out" && holds "$out" "merge-line/7-on-6" && says "$out" "never merged"; then pass; else
+  fail "#4839 under the override a pull request whose branch is under merge-line/ was not refused, naming it: $out"; fi
+if holds "$out" "ALLOW_RED_MERGE"; then
+  fail "#4839 the refusal under the override offers an override, and that rule has none: $out"
+else pass; fi
+# Through the GitHub API, the override in front: the same refusal.
+out="$(run_hook "$dir" "ALLOW_RED_MERGE=1 gh api -X PUT 'repos/{owner}/{repo}/pulls/7/merge' -f merge_method=squash")"
+if denied "$out" && holds "$out" "merge-line/7-on-6"; then pass; else
+  fail "#4839 under the override a merge through the GitHub API of a merge-line/ branch was not refused: $out"; fi
+rm -rf "$dir"
+
+# The control: the override still lets a red, unpinned pull request from any other branch through,
+# one whose name only holds the words further in included.
+for branch in feat/x feat/merge-line/x merge-lines/x; do
+  dir=$(make_repo without-tool "$(with_branch "$RED" "$branch")")
+  out="$(run_hook "$dir" "$OVER")"
+  if denied "$out"; then
+    fail "#4839 the override no longer lets a red pull request from $branch through: $out"
+  else pass; fi
+  rm -rf "$dir"
+done
+# And one with no checks at all that conflicts, which the gate refuses without the override.
+dir=$(make_repo with-ci "$(with_branch "$NONE_CONFLICTING" feat/x)")
+if denied "$(run_hook "$dir" "$OVER")"; then
+  fail "#4839 the override no longer lets a pull request with no checks through"
+else pass; fi
+rm -rf "$dir"
+
+# In a repository that merges through its own tool, the override still lifts that rule, and the
+# refusal still holds: the tool's rule must not answer first and let the branch through.
+dir=$(make_repo with-tool "$(with_branch "$RED" merge-line/7-on-6)")
+out="$(run_hook "$dir" "$OVER")"
+if denied "$out" && holds "$out" "merge-line/7-on-6" && says "$out" "never merged"; then pass; else
+  fail "#4839 under the override, in a repository with its own merge tool, a merge-line/ branch was not refused for being one: $out"; fi
+rm -rf "$dir"
+dir=$(make_repo with-tool "$(with_branch "$RED" feat/x)")
+out="$(run_hook "$dir" "$OVER")"
+if denied "$out"; then
+  fail "#4839 the override no longer lifts the merge tool's rule: $out"
+else pass; fi
+rm -rf "$dir"
+
+# Three refusals that are not about the checks either hold under the override, each made before
+# any branch is read: a command merging two pull requests, a merge through the GitHub API that
+# nothing can name, and a folder holding more than one checkout. Let through there, a branch under
+# merge-line/ would be merged with nobody having read it.
+dir=$(make_repo without-tool "$(with_branch "$RED" merge-line/7-on-6)")
+out="$(run_hook "$dir" "ALLOW_RED_MERGE=1 gh pr merge 5 --squash && gh pr merge 7 --squash")"
+if denied "$out" && says "$out" "more than one pull request"; then pass; else
+  fail "#4839 under the override a command merging two pull requests was not refused: $out"; fi
+out="$(run_hook "$dir" "ALLOW_RED_MERGE=1 gh api graphql -F query=@merge.graphql")"
+if denied "$out" && holds "$out" "@merge.graphql"; then pass; else
+  fail "#4839 under the override a merge through the GitHub API that nothing can name was not refused: $out"; fi
+mkdir -p "$dir/other/.git"
+out="$(run_hook_above "$dir" "$OVER")"
+if denied "$out" && holds "$out" "$dir/repo" && holds "$out" "$dir/other"; then pass; else
+  fail "#4839 under the override a merge run above two checkouts was not refused, naming both: $out"; fi
+rm -rf "$dir"
+
+# A pull request GitHub will not answer about is what the override is the stated remedy for, so a
+# branch that could not be read is not refused: the read is asked again as every read is, and the
+# merge is then let through with a notice saying the branch could not be checked. The time the
+# override gives its reads is set past anything this suite spends, so the case counts tries.
+unchecked() {  # $1 = the hook's stdout: a notice that the merge-line/ rule could not be checked, and no refusal
+  holds "$1" '"systemMessage"' && holds "$1" "merge-line/" && says "$1" "could not be checked" && ! denied "$1"
+}
+dir=$(make_repo without-tool "$(with_branch "$RED" merge-line/7-on-6)")
+BRM_SLEEP_LOG="$(mktemp)"; export BRM_SLEEP_LOG
+f=$(fails_file "$TLS" "$TLS" "$TLS" "$TLS" "$TLS")
+out="$(GH_VIEW_FAILS="$f" BRM_OVERRIDE_READ_SECONDS=3600 run_hook "$dir" "$OVER" 2>/dev/null)"; rc=$?
+if [ "$rc" -eq 0 ] && unchecked "$out"; then pass; else
+  fail "#4839 under the override a pull request GitHub would not answer about was not let through with a notice that its branch could not be checked (rc=$rc): $out"; fi
+if holds "$out" "TLS handshake timeout"; then pass; else
+  fail "#4839 the notice does not say what GitHub answered: $out"; fi
+if [ "$(sleeps)" = 2 ]; then pass; else fail "#4839 under the override the read of the branch was not tried three times in all ($(sleeps) waits)"; fi
+rm -f "$f"
+# One failure and then an answer: the refusal holds.
+: > "$BRM_SLEEP_LOG"
+f=$(fails_file "$TLS")
+out="$(GH_VIEW_FAILS="$f" BRM_OVERRIDE_READ_SECONDS=3600 run_hook "$dir" "$OVER")"
+if denied "$out" && holds "$out" "merge-line/7-on-6"; then pass; else
+  fail "#4839 under the override a read that failed once and then answered did not refuse the merge-line/ branch: $out"; fi
+rm -f "$f" "$BRM_SLEEP_LOG"; unset BRM_SLEEP_LOG; rm -rf "$dir"
+# A view that names no branch is not refused for this rule. Under the override it is one more pull
+# request whose branch was not read, so it is let through with the same notice.
+dir=$(make_repo without-tool "$RED")
+out="$(run_hook "$dir" "$OVER" 2>/dev/null)"; rc=$?
+if [ "$rc" -eq 0 ] && unchecked "$out" && says "$out" "named no branch"; then pass; else
+  fail "#4839 under the override a pull request whose view names no branch was not let through with a notice that its branch could not be checked (rc=$rc): $out"; fi
+rm -rf "$dir"
+
+# A gh THAT NEVER ANSWERS. The harness stops this hook at its timeout and blocks the call, so under
+# the override every read is stopped first, with whatever it started, and the merge is let through
+# with the same notice. Judged by state: the hook is back while gh is still holding (it never
+# reached its last line), and nothing gh started is left running. The hold is a length only a hang
+# reaches, and the override's reads are given 2 seconds in place of their default (the suite's
+# setting, not measured).
+GH_HOLD_SECONDS="${SUITE_HANG_SECONDS:-300}"
+case "$GH_HOLD_SECONDS" in ''|*[!0-9]*) GH_HOLD_SECONDS=300 ;; esac
+hang_gh() {  # $1 = a repo dir: its gh holds on every call, leaving its pid and its child's
+  cat > "$1/bin/gh" <<EOF
+#!/usr/bin/env bash
+sleep $GH_HOLD_SECONDS &
+printf '%s\n' "\$\$" "\$!" >> "$1/gh-held.pids"
+wait
+: > "$1/gh-ended"
+EOF
+  chmod +x "$1/bin/gh"
+}
+held_left() {  # $1 = a repo dir ; prints the pids its gh left running, and stops them
+  local p left=""
+  for p in $(cat "$1/gh-held.pids" 2>/dev/null); do
+    if kill -0 "$p" 2>/dev/null; then left="$left $p"; kill -9 "$p" 2>/dev/null; fi
+  done
+  printf '%s' "$left"
+}
+dir=$(make_repo without-tool "$(with_branch "$RED" merge-line/7-on-6)")
+hang_gh "$dir"
+out="$(BRM_OVERRIDE_READ_SECONDS=2 run_hook "$dir" "$OVER" 2>/dev/null)"; rc=$?
+if [ "$rc" -eq 0 ] && [ ! -e "$dir/gh-ended" ] && [ -s "$dir/gh-held.pids" ]; then pass; else
+  fail "#4839 under the override the hook waited on a gh that never answers (rc=$rc, gh ended by itself: $([ -e "$dir/gh-ended" ] && echo yes || echo no)): $out"; fi
+if unchecked "$out" && says "$out" "did not answer"; then pass; else
+  fail "#4839 under the override a branch that could not be read in time was not let through with a notice saying so: $out"; fi
+if [ "$(grep -c . "$dir/gh-held.pids" 2>/dev/null)" = 2 ]; then pass; else
+  fail "#4839 once the time for the override's reads was spent, gh was asked again: $(grep -c . "$dir/gh-held.pids" 2>/dev/null) pids, two to a call"; fi
+left="$(held_left "$dir")"
+if [ -z "$left" ]; then pass; else fail "#4839 the gh that was stopped left processes running:$left"; fi
+rm -rf "$dir"
+# A merge through the GitHub API whose pull request GitHub never names ends inside the same time,
+# and is refused as a merge nothing can name.
+dir=$(make_repo without-tool "$(with_branch "$RED" merge-line/7-on-6)")
+hang_gh "$dir"
+out="$(BRM_OVERRIDE_READ_SECONDS=2 run_hook "$dir" "ALLOW_RED_MERGE=1 $(GQL_MUT mergePullRequest "")" 2>/dev/null)"; rc=$?
+if [ "$rc" -eq 0 ] && [ ! -e "$dir/gh-ended" ] && [ -s "$dir/gh-held.pids" ]; then pass; else
+  fail "#4839 under the override the hook waited on a gh that never names an API merge's pull request (rc=$rc): $out"; fi
+if denied "$out" && holds "$out" "GitHub could not say which pull request that is"; then pass; else
+  fail "#4839 under the override an API merge GitHub never named was not refused: $out"; fi
+left="$(held_left "$dir")"
+if [ -z "$left" ]; then pass; else fail "#4839 the gh that was stopped left processes running:$left"; fi
+rm -rf "$dir"
+# The time the override's reads are given when nothing sets it is 25 seconds (a setting, not
+# measured), inside the 30 the harness gives the hook. Read off the gate with its clock started far
+# past that: no call to gh is made, and the notice names the time that was spent.
+dir=$(make_repo without-tool "$(with_branch "$RED" merge-line/7-on-6)")
+hang_gh "$dir"
+out="$(BASH_ENV="$(clock_at 3600)" run_hook "$dir" "$OVER" 2>/dev/null)"; rc=$?
+if [ "$rc" -eq 0 ] && unchecked "$out" && holds "$out" "the 25 seconds" && says "$out" "gh was not asked"; then pass; else
+  fail "#4839 the override's reads are not given 25 seconds when nothing sets the time (rc=$rc): $out"; fi
+if [ ! -e "$dir/gh-held.pids" ]; then pass; else
+  fail "#4839 with the time for the override's reads spent before the first, gh was asked anyway"; fi
+left="$(held_left "$dir")"
+rm -rf "$dir"
+
+# lib/bounded-run.sh reads its bound through lib/whole-number.sh, and without that it runs nothing
+# and hands back its own complaint where gh's answer would be. A gate without the file says so and
+# refuses, and under the override never passes that complaint off as what gh said.
+T="$(mktemp -d)"
+cp "$HOOK" "$T/block-red-merge.sh"; cp -R "${HOOK%/*}/lib" "$T/lib"; rm -f "$T/lib/whole-number.sh"
+dir=$(make_repo without-tool "$(with_branch "$RED" merge-line/7-on-6)")
+out="$(HOOK="$T/block-red-merge.sh" run_hook "$dir" "gh pr merge 7 --squash" 2>&1)"; rc=$?
+if [ "$rc" -eq 2 ] && holds "$out" "lib/whole-number.sh"; then pass; else
+  fail "#4839 a gate without lib/whole-number.sh did not refuse a merge, naming the file (rc=$rc): $out"; fi
+out="$(HOOK="$T/block-red-merge.sh" run_hook "$dir" "$OVER" 2>&1)"; rc=$?
+if [ "$rc" -eq 0 ] && ! holds "$out" "bounded-run:"; then pass; else
+  fail "#4839 under the override a gate without lib/whole-number.sh gave lib/bounded-run.sh's complaint as gh's answer (rc=$rc): $out"; fi
+rm -rf "$dir" "$T"
+
 echo "  $passed passed, $failed failed"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$passed" "$failed"
 [ "$failed" -eq 0 ]

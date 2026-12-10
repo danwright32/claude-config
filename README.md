@@ -5028,13 +5028,24 @@ own, every run it turns off says where it is. With the line on, the run says so,
 lists the branches under `merge-line/` once (`sweep`, which deletes nothing) and records its own
 merge in that Mac's merged ledger, `<owner>/<repo>/merged.jsonl` under the same folder
 (`record-merge`, with the merge commit the read back after the merge already names, or none when
-GitHub had not given it). With the line off the helper asks GitHub exactly what it asked before the
+GitHub had not given it). The ledger keeps 90 days (claude-config#4839), a setting: as a new merge
+is written, every line whose `recorded` time, the helper's own when it wrote the line, is more than
+90 days before it is dropped, and a line that cannot be read is kept. The ledger is put back whole
+under a lock (`hooks/lib/pid-lock.sh`), so several helpers recording at once each keep their line.
+A record stopped at its bound is killed and leaves `merged.jsonl.<pid>` and `merged.jsonl.lock.<pid>`
+beside the ledger; the next record removes those whose process has gone
+(`hooks/test-merge-ahead.sh`). With the line off the helper asks GitHub exactly what it asked before the
 line existed, apart from the one read of the switch and the read back after the merge, which now
 names `mergeCommit` and `mergedAt` in every repository: section 34 of
 `hooks/test-merge-when-ready-line.sh` holds one whole merge against a recorded call log,
 `hooks/merge-when-ready-fixtures/line-off-gh-calls.txt`, for a repository with no switch, one
 switched off, the `OFF` file, the breaker, and the script missing, crashing, answering what cannot
-be read or never answering, and fails the same comparison with the switch on.
+be read or never answering, and fails the same comparison with the switch on. Ten ways the switch
+call can fail are named there and each is held against that merge (claude-config#4839): no switch
+file (a 404), a server error, a read GitHub never answers, a file that is not a switch, the `OFF`
+file, an open breaker, and the script missing, crashing, never answering or answering what cannot
+be read. The section ends by checking that all ten were held and merged as the recorded merge did,
+so a case that is dropped is named.
 
 A fault of the line's script never changes what merges. A missing file, a non zero exit, no answer
 inside the bound or anything but its one answer line is said and counted, and the run goes on as it
@@ -5043,9 +5054,15 @@ every run is not hidden by the switch read answering before it. Three faults run
 subcommand in one repository write a breaker
 (`hooks/lib/merge-ahead-call.sh`, the file `breaker` in that repository's folder under
 `MWR_LINE_DIR`), good for 24 hours (a setting, not measured): every run in that repository says it at its start, with when it
-ends in Eastern time, and does not run the script; it is noted once in the issue spool; and removing
+ends in Eastern time and the reason its file records, and does not run the script; it is noted once in the issue spool; and removing
 the file ends it sooner. A breaker that cannot be read is written again to end 24 hours later, never
-read as none and never left to stand for ever. Each read of the switch is recorded too, and three
+read as none and never left to stand for ever. `claude-sync status` says each repository whose
+breaker stands on this Mac, until when in Eastern time, the reason its file records, and the file
+to remove (claude-config#4839). It reads the files by the rule the helper acts on
+(`mah_breaker_look`) and changes none of them: a repository with no breaker file is not mentioned,
+one named with a leading dot (`.github`) is read like any other, a breaker past its end is not
+said, and a breaker file that cannot be read is said as that, with no end made up for it
+(`tests/test-status-merge-line-breaker.sh`). Each read of the switch is recorded too, and three
 failed reads running (neither a clean answer nor a 404) of a switch that was on when last read
 cleanly are noted in the issue spool, once (`hooks/test-merge-ahead-call.sh`, and section 35 of
 `hooks/test-merge-when-ready-line.sh` for what the helper says and notes). Several runs at once in
@@ -5054,8 +5071,18 @@ the switch's record is updated under a lock (`hooks/lib/pid-lock.sh`).
 
 A pull request whose branch is under `merge-line/`, where the line will keep the code it tests
 ahead of its turn, is never merged: the helper refuses it at its first look, in every repository,
-and `block-red-merge.sh` refuses the same for a merge made any other way, with no override of its
-own (`ALLOW_RED_MERGE=1` still skips that gate whole, as it always has).
+and `block-red-merge.sh` refuses the same for a merge made any other way, with no override. That
+holds under `ALLOW_RED_MERGE=1` too (claude-config#4839): with that override the gate still reads
+the pull request and refuses a branch under `merge-line/`. Three refusals that leave no one pull
+request to read hold under it as well: two merges in one command, a merge through the GitHub API
+that nothing can name, and a folder holding more than one checkout. The override lifts the rules
+about the checks. A pull request the gate could name and still not read under the override (gh or
+jq missing, GitHub not answering after the usual tries, an answer naming no branch) passes, since
+the override is the stated remedy for a pull request GitHub will not answer about, and the gate says beside the merge that
+its branch could not be checked. Under the override every call to gh is stopped at one deadline,
+25 seconds from the hook's start (a setting, not measured, inside the hook's 30 second timeout,
+past which the harness blocks the merge), so a GitHub that never answers ends in that notice
+(`hooks/test-block-red-merge.sh`).
 
 Checks that have reported being green is not the head's CI being green (claude-config#1087). A
 workflow run can exist for minutes before any of its jobs registers a check (the booking app's CI waits on a
@@ -12151,9 +12178,18 @@ through `hooks/lib/bounded-run.sh`, the bound the Xcode step below uses too), an
 that process or of the Mac gives the space back and deleting files does not. Swap that cannot be
 read is said to be unread. The 2% rests on the readings found in this Mac's transcripts: 0 to 136
 MB on ordinary days, 34.6 to 94.7 GB on the days something leaked, nothing between. Every run
-records the day's highest swap reading and the disk's size in `<volume>.swap-days` beside the
-readings (120 days kept), so the share can be recalibrated from both Macs' records rather than
-re-argued. Then the macOS symbol cache, which only an administrator can size, so it is named as a
+records the day's highest swap reading and the disk's size in `<volume>.swap-days` (120 days kept),
+so the share can be recalibrated from both Macs' records rather than re-argued. The record is kept
+where the warning copies are, by the same rule: `~/.claude/state/free-space-swap-days`
+(`FREE_SPACE_SWAP_DAYS_DIR`; beside the readings when `FREE_SPACE_STATE_DIR` moves them), never
+`$TMPDIR`, where it lived until claude-config#1781 and every restart emptied it, so the month of
+days it needs never built up. A record the version before left in `$TMPDIR` is carried in once, a
+day both hold keeping the higher reading, and removed by a later run that finds all of its days
+there. A record that cannot be made, read or written is said in one line beside a warning and under
+`--report` (never on a prompt with room, which prints nothing), and the verdict and its exit code
+are as they were. The six hours of readings and the small records beside them stay in `$TMPDIR`:
+they are meant to be short lived, and the warning copies already survive a restart for them. Then
+the macOS symbol cache, which only an administrator can size, so it is named as a
 suspect with the commands for Dan to size and clear it.
 
 Last, a process left running with no parent (claude-config#3561). On 2026-11-24 19 shells a builder

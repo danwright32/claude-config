@@ -97,12 +97,22 @@
 #   Answer:  enabled: on switched-on read=clean calls=1
 #   or:      enabled: off <switched-off|no-switch|unreadable|malformed|off-file> read=<clean|absent|failed|none> calls=<n>
 #
-# RECORD-MERGE: appends one JSON line to this Mac's merged ledger, <the line's folder>/<owner>/<repo>/
+# RECORD-MERGE: adds one JSON line to this Mac's merged ledger, <the line's folder>/<owner>/<repo>/
 # merged.jsonl, for a merge the helper made: the pull request, the head that merged, the merge commit
 # and when GitHub says it merged, and the caller's time. A merge commit that is not 40 hex characters
 # (GitHub had not said it yet) is recorded as null, so no reader can match a commit against it. The
 # same pull request, head and merge commit recorded again leaves one line. It calls nothing. A ledger
 # it cannot write is a non zero exit.
+#   The ledger keeps 90 days (claude-config#4839), judged by each line's recorded field, the caller's
+#   time when the line was written, never by merged_at, which a line can lack. As a new merge is
+#   written, every line recorded more than 90 days before it is dropped; a merge already there writes
+#   nothing and drops nothing, and a line that cannot be read has no age and is kept as it was. The
+#   ledger is read, changed and put back whole, by a rename, under a lock (lib/pid-lock.sh, the file
+#   merged.jsonl.lock beside it), so of several helpers recording at once each one's line is kept. A
+#   lock not taken inside MERGE_AHEAD_LEDGER_LOCK_SECONDS (10, a setting, not measured) is a non zero
+#   exit, never a line written without it. A record killed part way (the caller stops it at a bound)
+#   leaves merged.jsonl.<pid> and merged.jsonl.lock.<pid> beside the ledger; the next record,
+#   holding the lock, removes those whose pid is no longer running.
 #   Answer:  record-merge: recorded sha=<merge commit|none>
 #   or:      record-merge: already sha=<merge commit|none>
 #
@@ -169,8 +179,8 @@ run_jobs(){   # run_jobs <repo> <run id> <out file>
   return 0
 }
 
-tmp=""
-cleanup(){ [ -z "$tmp" ] || rm -rf "$tmp"; }
+tmp=""; held_lock=""
+cleanup(){ [ -z "$held_lock" ] || rm -f "$held_lock" "${held_lock%.lock}.$$"; [ -z "$tmp" ] || rm -rf "$tmp"; }
 trap cleanup EXIT
 mktmp(){ tmp="$(mktemp -d)" || die "could not make a temporary folder."; }
 
@@ -378,6 +388,13 @@ FILES
 }
 
 LINE_DIR="${MWR_LINE_DIR:-$HOME/.claude/state/merge-line}"
+# Its own folder by parameter expansion, never dirname (claude-config#1104, test-lib-self-locate.sh).
+LIB_DIR="${BASH_SOURCE[0]%/*}"; [ "$LIB_DIR" != "${BASH_SOURCE[0]}" ] || LIB_DIR=.
+# How long the merged ledger keeps a line, 90 days, and how long a record waits for the ledger's
+# lock, which another helper holds only for the moment it takes to put the ledger back. Settings,
+# not measurements.
+LEDGER_KEEP_SECONDS=$(( 90 * 86400 ))
+LEDGER_LOCK_SECONDS="$(num_or "${MERGE_AHEAD_LEDGER_LOCK_SECONDS:-}" 10)"
 # The repository's name becomes two folder names under the line's folder, so neither part may be a
 # dot name.
 line_repo(){   # line_repo <subcommand> <repo>: sets line_dir, or exits
@@ -414,7 +431,7 @@ cmd_enabled(){
 }
 
 cmd_record_merge(){
-  local repo="" pr="" head="" sha="" at="" now="" file line
+  local repo="" pr="" head="" sha="" at="" now="" file line new rc old
   while [ $# -gt 0 ]; do
     case "$1" in
       --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
@@ -434,8 +451,27 @@ cmd_record_merge(){
   iso_ok "$at" || at=""
   file="$line_dir/merged.jsonl"
   mkdir -p "$line_dir" 2>/dev/null || die "record-merge: could not make $line_dir."
-  if [ -f "$file" ] && jq -e -n --arg pr "$pr" --arg head "$head" --arg sha "$sha" \
-      'any(inputs; .pr == ($pr | tonumber) and .head == $head and (.sha // "") == $sha)' "$file" >/dev/null 2>&1; then
+  # The ledger is read, changed and put back whole below, so two helpers doing that at once would
+  # each put back a copy without the other's line: one at a time, under the lock.
+  # shellcheck source=pid-lock.sh
+  . "$LIB_DIR/pid-lock.sh" 2>/dev/null
+  declare -F take_pid_lock >/dev/null || die "record-merge: $LIB_DIR/pid-lock.sh is missing, so the ledger's lock cannot be taken."
+  rc=0; take_pid_lock "$file.lock" "$LEDGER_LOCK_SECONDS" 2>/dev/null || rc=$?
+  [ "$rc" -eq 0 ] || die "record-merge: could not take the ledger's lock, $file.lock, $(if [ "$rc" -eq 1 ]; then printf 'inside %ss' "$LEDGER_LOCK_SECONDS"; else printf 'because nothing can be written beside it'; fi), so nothing was recorded. $(pid_lock_unread_sentence)"
+  held_lock="$file.lock"
+  # A record stopped at its bound is killed outright and cleans up nothing, so its copy of the
+  # ledger and the file its lock was linked from stay, each named by its pid. They are removed once
+  # that pid has gone, and only then: a file whose process may still be there is that process's.
+  for old in "$file".[0-9]* "$file".lock.[0-9]*; do
+    [ -f "$old" ] || continue
+    case "${old##*.}" in ''|*[!0-9]*) continue ;; esac
+    rc=0; pid_running "${old##*.}" || rc=$?
+    [ "$rc" -ne 1 ] || rm -f "$old" 2>/dev/null
+  done
+  # Read a line at a time, so one line that is not JSON hides no line after it.
+  if [ -f "$file" ] && jq -R -e -n --arg pr "$pr" --arg head "$head" --arg sha "$sha" \
+      'any(inputs | fromjson? | select(type == "object"); .pr == ($pr | tonumber) and .head == $head and (.sha // "") == $sha)' "$file" >/dev/null 2>&1; then
+    rm -f "$held_lock"; held_lock=""
     printf 'record-merge: already sha=%s\n' "${sha:-none}"; return 0
   fi
   line="$(jq -nc --arg repo "$repo" --arg pr "$pr" --arg head "$head" --arg sha "$sha" --arg at "$at" --arg now "$now" '
@@ -443,7 +479,20 @@ cmd_record_merge(){
     {v: 1, repo: $repo, pr: ($pr | tonumber), head: $head, sha: ($sha | or_null), merged_at: ($at | or_null),
      recorded: ($now | tonumber)}' 2>/dev/null)"
   [ -n "$line" ] || die "record-merge: could not build the ledger line."
-  { printf '%s\n' "$line" >> "$file"; } 2>/dev/null || die "record-merge: could not append to $file."
+  # Every line but those recorded before the cut, each as it was written, then the new one. Only a
+  # line whose recorded time reads as a number is ever dropped.
+  new="$file.$$"
+  if [ -f "$file" ]; then
+    jq -R -r --argjson cut "$(( now - LEDGER_KEEP_SECONDS ))" '
+      . as $raw | (try fromjson catch null) as $l
+      | select((($l | type) == "object" and ($l.recorded | type) == "number" and $l.recorded < $cut) | not)
+      | $raw' "$file" > "$new" 2>/dev/null || die "record-merge: could not read $file into its next copy, $new, so the ledger is as it was."
+  else
+    { : > "$new"; } 2>/dev/null || die "record-merge: could not write $new, the ledger's first copy."
+  fi
+  { printf '%s\n' "$line" >> "$new"; } 2>/dev/null || die "record-merge: could not write $new, the ledger's next copy, so $file is as it was."
+  mv -f "$new" "$file" 2>/dev/null || die "record-merge: could not put $new in place of $file, which is as it was."
+  rm -f "$held_lock"; held_lock=""
   printf 'record-merge: recorded sha=%s\n' "${sha:-none}"
 }
 
