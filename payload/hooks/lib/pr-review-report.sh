@@ -44,9 +44,14 @@
 #   - Before the first lookup it reads the GraphQL allowance left, from GraphQL's own rateLimit
 #     (one more call, at most one point; the REST rate_limit endpoint reports a different bucket, see
 #     below), and refuses to start, exit 75, naming what is left and when it resets, when that is
-#     under the budget plus PR_REVIEW_REPORT_RATE_MARGIN (default 1000, wide on purpose: see the read below). An allowance it cannot read
-#     refuses too: it does not spend against an allowance it cannot see. So the most a run can ask
-#     of GitHub is the budget plus that one read, and a batch of 50 measured at 1 point (2026-10-09).
+#     under the budget plus the floor every bulk reader keeps for merges (GH_ALLOWANCE_FLOOR, from
+#     lib/gh-allowance.sh, 500 of 5,000). An allowance it cannot read refuses too: it does not spend
+#     against an allowance it cannot see. So the most a run can ask of GitHub is the budget plus that
+#     one read, and a batch of 50 measured at 1 point (2026-10-09).
+#   - Every call goes through lib/gh-allowance.sh, which reads the allowance again from each
+#     answer's own headers. One under the floor holds every lookup after it: those openings are
+#     UNMEASURED as "allowance floor reached", and the run ends saying it stopped for the allowance,
+#     exit 75, after printing what it measured.
 #   - It never fetches into anybody's checkout. Commits are read from the checkout's object store
 #     without writing to it; when the final head is not there, the pull request's head ref is
 #     fetched into a scratch bare repository that borrows the checkout's objects read only (git
@@ -70,6 +75,7 @@ set -uo pipefail
 LIB="${BASH_SOURCE[0]%/*}"; [ "$LIB" != "${BASH_SOURCE[0]}" ] || LIB=.
 LIB="$(cd "${LIB:-/}" && pwd)"
 . "$LIB/ai-review-common.sh" 2>/dev/null || { echo "pr-review-report: lib/ai-review-common.sh is missing, so the ledgers cannot be found." >&2; exit 1; }
+. "$LIB/gh-allowance.sh" 2>/dev/null || { echo "pr-review-report: lib/gh-allowance.sh is missing, so the allowance kept for merges could not be held. Nothing was measured." >&2; exit 1; }
 
 days=21
 github=1
@@ -83,9 +89,8 @@ done
 case "$days" in ''|*[!0-9]*) echo "pr-review-report: --days takes a whole number of days." >&2; exit 64 ;; esac
 
 budget="${PR_REVIEW_REPORT_CALL_BUDGET:-100}"
-margin="${PR_REVIEW_REPORT_RATE_MARGIN:-1000}"
 batch="${PR_REVIEW_REPORT_BATCH:-50}"
-for pair in "PR_REVIEW_REPORT_CALL_BUDGET=$budget" "PR_REVIEW_REPORT_RATE_MARGIN=$margin" "PR_REVIEW_REPORT_BATCH=$batch"; do
+for pair in "PR_REVIEW_REPORT_CALL_BUDGET=$budget" "PR_REVIEW_REPORT_BATCH=$batch"; do
   case "${pair#*=}" in ''|*[!0-9]*) echo "pr-review-report: ${pair%%=*} takes a whole number, not '${pair#*=}'." >&2; exit 64 ;; esac
 done
 [ "$batch" -ge 1 ] || { echo "pr-review-report: PR_REVIEW_REPORT_BATCH must be at least 1." >&2; exit 64; }
@@ -173,8 +178,8 @@ if [ "$github" = 1 ] && [ "$needed" -gt 0 ]; then
   # two requests one second apart with the same token were answered from two different windows
   # (105 used resetting at 1:51 PM ET, then 83 used resetting at 2:37 PM ET, seen with
   # GH_DEBUG=api; claude-config#1014). The next lookup may be charged to a window this read did not
-  # see, so the margin above the budget is kept generous (1000 by default) rather than tight.
-  rl="$(gh api graphql -f query='query { rateLimit { limit remaining resetAt } }' \
+  # see, which is why every lookup's own answer is judged again by gh-allowance.sh.
+  rl="$(gha_gh api graphql -f query='query { rateLimit { limit remaining resetAt } }' \
     --jq '.data.rateLimit | "\(.remaining) \(.limit) \(.resetAt | fromdateiso8601)"' 2>&1)"; rl_rc=$?
   case "$rl_rc:$rl" in
     0:*) [[ "$rl" =~ ^[0-9]+\ [0-9]+\ [0-9]+$ ]] || rl_rc=1 ;;
@@ -183,14 +188,16 @@ if [ "$github" = 1 ] && [ "$needed" -gt 0 ]; then
     refuse "refusing to start, because it could not read GitHub's rate limit (gh said: ${rl%%$'\n'*}), and it does not spend calls against an allowance it cannot see. Run it again later, or with --no-github for the figures the ledgers alone can give."
   fi
   read -r rl_left rl_limit rl_reset <<< "$rl"
-  if [ "$rl_left" -lt $((budget + margin)) ]; then
-    refuse "refusing to start, because GitHub's GraphQL allowance, shared by every session on this Mac, has $rl_left of $rl_limit left, under the call budget of $budget plus a margin of $margin. It resets at $(et_time "$rl_reset"). Run it after that, or with --no-github."
+  floor="$(gha_floor "$rl_limit")"
+  if [ "$rl_left" -lt $((budget + floor)) ]; then
+    refuse "refusing to start, because GitHub's GraphQL allowance, shared by every session on this Mac, has $rl_left of $rl_limit left, under the call budget of $budget plus the floor of $floor kept for merges (GH_ALLOWANCE_FLOOR). It resets at $(et_time "$rl_reset"). Run it after that, or with --no-github."
   fi
 fi
 
 # The lookups. Each answer line: owner/name, sha, pull request number, its final head, created (epoch).
-: > "$work/found"; : > "$work/looked"; : > "$work/failed"; : > "$work/skipped"
+: > "$work/found"; : > "$work/looked"; : > "$work/failed"; : > "$work/skipped"; : > "$work/held"
 calls=0
+held=0
 jq_lines='.data.repository | to_entries[] | (.key | ltrimstr("c")) as $sha | ((.value // {}).associatedPullRequests.nodes // [])[] | "\($sha)\t\(.number)\t\(.headRefOid)\t\(.createdAt | fromdateiso8601)"'
 while IFS=$'\t' read -r slug shas; do
   [ -n "$slug" ] || continue
@@ -200,13 +207,16 @@ while IFS=$'\t' read -r slug shas; do
   if [ "$calls" -ge "$budget" ]; then
     for s in $shas; do printf '%s\t%s\n' "$slug" "$s" >> "$work/skipped"; done; continue
   fi
+  if gha_stopped; then
+    held=1; for s in $shas; do printf '%s\t%s\n' "$slug" "$s" >> "$work/held"; done; continue
+  fi
   q="query { repository(owner: \"${slug%%/*}\", name: \"${slug#*/}\") {"
   for s in $shas; do
     q="$q c$s: object(oid: \"$s\") { ... on Commit { associatedPullRequests(first: 10) { nodes { number headRefOid createdAt } } } }"
   done
   q="$q } }"
   calls=$((calls + 1))
-  if ans="$(gh api graphql -f query="$q" --jq "$jq_lines" 2>/dev/null)"; then
+  if ans="$(gha_gh api graphql -f query="$q" --jq "$jq_lines" 2>/dev/null)"; then
     printf '%s\n' "$ans" | awk -F '\t' -v slug="$slug" 'NF >= 4 { print slug "\t" $0 }' >> "$work/found"
     for s in $shas; do printf '%s\t%s\n' "$slug" "$s" >> "$work/looked"; done
   else
@@ -216,7 +226,8 @@ done < "$work/batches"
 
 # Every item placed: kind, ts, folder, sha, files, status, owner/name, number, final head, git dir,
 # origin url. Status is pr, or the reason it is not measured: gone (folder or GitHub remote gone),
-# nocommit (no full commit id recorded), nopr (GitHub found none), failed, budget, off. When a commit
+# nocommit (no full commit id recorded), nopr (GitHub found none), failed, budget, floor (held by
+# the allowance kept for merges), off. When a commit
 # is in several pull requests, the one created nearest the item's own time is taken.
 awk -F '\t' -v off="$([ "$github" = 1 ] && echo 0 || echo 1)" '
   FILENAME == ARGV[1] { slug[$1] = $2; gd[$1] = $3; url[$1] = $4; next }
@@ -224,6 +235,7 @@ awk -F '\t' -v off="$([ "$github" = 1 ] && echo 0 || echo 1)" '
   FILENAME == ARGV[3] { looked[$1 "\t" $2] = 1; next }
   FILENAME == ARGV[4] { failed[$1 "\t" $2] = 1; next }
   FILENAME == ARGV[5] { skipped[$1 "\t" $2] = 1; next }
+  FILENAME == ARGV[6] { held[$1 "\t" $2] = 1; next }
   {
     s = slug[$3]; k = s "\t" $4; st = ""; n = ""; h = ""
     if ($7 != "") { st = "pr"; s = $6; n = $7 }
@@ -231,6 +243,7 @@ awk -F '\t' -v off="$([ "$github" = 1 ] && echo 0 || echo 1)" '
     else if ($4 !~ /^[0-9a-f]{40}$/) st = "nocommit"
     else if (k in failed) st = "failed"
     else if (k in skipped) st = (off ? "off" : "budget")
+    else if (k in held) st = "floor"
     else if (!(k in looked)) st = "budget"
     else if (!(k in nc)) st = "nopr"
     else {
@@ -241,16 +254,17 @@ awk -F '\t' -v off="$([ "$github" = 1 ] && echo 0 || echo 1)" '
       }
     }
     printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", $1, $2, $3, $4, $5, st, s, n, h, gd[$3], url[$3]
-  }' "$work/dirs" "$work/found" "$work/looked" "$work/failed" "$work/skipped" "$work/items" > "$work/placed"
+  }' "$work/dirs" "$work/found" "$work/looked" "$work/failed" "$work/skipped" "$work/held" "$work/items" > "$work/placed"
 
 reasons() { # $1 = a file of status words: prints "word count, word count" in a fixed order, named
   awk -v b="$budget" '{ n[$1]++ } END {
-    split("gone nocommit nopr failed budget off nofiles fetch", order, " ")
+    split("gone nocommit nopr failed budget floor off nofiles fetch", order, " ")
     name["gone"] = "folder or GitHub remote gone"; name["nocommit"] = "no commit recorded"
     name["nopr"] = "GitHub found no pull request"; name["failed"] = "GitHub lookup failed"
-    name["budget"] = "call budget of " b " reached"; name["off"] = "not looked up, --no-github"
+    name["budget"] = "call budget of " b " reached"; name["floor"] = "allowance floor reached"
+    name["off"] = "not looked up, --no-github"
     name["nofiles"] = "no file named"; name["fetch"] = "commits could not be fetched"
-    sep = ""; for (i = 1; i <= 8; i++) if (n[order[i]]) { printf "%s%s %d", sep, name[order[i]], n[order[i]]; sep = ", " }
+    sep = ""; for (i = 1; i <= 9; i++) if (n[order[i]]) { printf "%s%s %d", sep, name[order[i]], n[order[i]]; sep = ", " }
   }' "$1"
 }
 
@@ -274,9 +288,10 @@ read -r n_open hit_open n_pr hit_pr uk_hit uk_miss <<< "$(awk -F '\t' '
   END { print o + 0, oh + 0, p + 0, ph + 0, uh + 0, um + 0 }' "$work/openings")"
 awk -F '\t' '$7 != "pr" { print $7 }' "$work/openings" > "$work/untied"
 n_untied="$(awk 'END { print NR + 0 }' "$work/untied")"
-# Partial: openings that were never looked up (past the budget, or --no-github) or whose lookup
-# failed. Rows that name their pull request need no lookup, so --no-github counts those in full.
-awk '$1 == "budget" || $1 == "failed" || $1 == "off"' "$work/untied" > "$work/partial"
+# Partial: openings that were never looked up (past the budget or the allowance floor, or
+# --no-github) or whose lookup failed. Rows that name their pull request need no lookup, so
+# --no-github counts those in full.
+awk '$1 == "budget" || $1 == "floor" || $1 == "failed" || $1 == "off"' "$work/untied" > "$work/partial"
 n_partial="$(awk 'END { print NR + 0 }' "$work/partial")"
 
 s_open="s"; [ "$n_open" -eq 1 ] && s_open=""
@@ -395,6 +410,7 @@ if [ "$n_partial" -gt 0 ]; then
   why="$(reasons "$work/partial")"
   remedy="run it again"
   case "$why" in *"call budget"*) remedy="raise PR_REVIEW_REPORT_CALL_BUDGET (now $budget) or shorten --days" ;; esac
+  case "$why" in *"allowance floor"*) remedy="run it again after GitHub's reset, named below" ;; esac
   [ "$github" != 1 ] && remedy="run it without --no-github"
   echo "UNMEASURED (#562): $n_partial of $n_open openings on $host were not looked up or their lookup failed ($why), so the share per pull request covers only part of the window. To measure it, $remedy."
 elif [ "$n_pr" -lt 5 ]; then
@@ -415,3 +431,6 @@ else
     echo "UNMEASURED (#562): $pct% of the pull requests placed had a finished review, but $unknown opening(s) on $host could not be placed on a pull request (folder or GitHub remote gone, or no commit recorded), so the share could be anywhere from $(( hit_pr * 100 / lo_n ))% to $(( hi_hit * 100 / hi_n ))%, either side of the 90 percent read as nearly every."
   fi
 fi
+
+# Lookups were held by the allowance kept for merges: what was printed is partial, and says so.
+[ "$held" = 0 ] || gha_stop_exit "the pull request review report"

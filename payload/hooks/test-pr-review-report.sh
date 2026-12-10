@@ -89,6 +89,8 @@ FAKEBIN="$WORKDIR/bin"; mkdir -p "$FAKEBIN"
 cat > "$FAKEBIN/gh" <<'EOS'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$GH_LOG"
+# Under GH_DEBUG=api each answer logs its allowance as gh does, read by gh-allowance.sh.
+. "$GHA_FAKE_LOG_LIB"
 case "$1 ${2:-}" in
   "api rate_limit")
     # The REST view always looks healthy here. Measured 2026-10-09, it reported 4,876 GraphQL points
@@ -97,10 +99,12 @@ case "$1 ${2:-}" in
   "api graphql")
     case "$*" in *rateLimit*)
       [ -n "${RL_FAIL:-}" ] && { echo "HTTP 503: Service Unavailable" >&2; exit 1; }
+      gha_fake_log graphql "${RL_REMAINING:-5000}"
       # What the report's --jq makes of GraphQL's own rateLimit: remaining, limit, reset (epoch).
       printf '%s %s %s\n' "${RL_REMAINING:-5000}" 5000 "${RL_RESET:-1760000000}"; exit 0 ;;
     esac
     [ -n "${GH_GRAPHQL_FAIL:-}" ] && { echo "HTTP 502: Bad Gateway" >&2; exit 1; }
+    gha_fake_log graphql "${LOOKUP_REMAINING:-4000}"
     # What the report's --jq turns the answer into: one line per pull request holding each commit.
     for sha in $(printf '%s' "$*" | grep -oE 'c[0-9a-f]{40}:' | sed 's/^c//; s/:$//'); do
       awk -F '\t' -v s="$sha" '$1 == s' "$PRMAP"
@@ -114,6 +118,9 @@ esac
 EOS
 chmod +x "$FAKEBIN/gh"
 export PATH="$FAKEBIN:$PATH"
+export GHA_FAKE_LOG_LIB="$DIR/gh-allowance-fixtures/fake-log.sh"
+export GH_ALLOWANCE_STATE_DIR="$WORKDIR/allowance"; mkdir -p "$GH_ALLOWANCE_STATE_DIR"
+unset GHA_RUN GH_ALLOWANCE_FLOOR GH_ALLOWANCE_NOW PR_REVIEW_REPORT_RATE_MARGIN 2>/dev/null || true
 
 review(){ # review <sha> <status> <findings> <body>: a finished review file, recorded by the real writer
   local f="$WORKDIR/r-$1-$2.txt"
@@ -217,16 +224,34 @@ check "a budget cut window has no verdict" "UNMEASURED (#562)" "$out"
 check_not "and never a gate reading" "GATE" "$out"
 
 # 9. Too little rate limit headroom refuses to start, naming why; enough runs (the same fixture).
-out="$(RL_REMAINING=1099 run)"; rc=$?
+# The headroom is the call budget plus the one floor every bulk reader keeps for merges
+# (gh-allowance.sh, GH_ALLOWANCE_FLOOR, 500 of 5,000), never a margin of its own (#4841).
+out="$(RL_REMAINING=599 run)"; rc=$?
 check "low headroom refuses" "refusing to start" "$out"
-check "naming what is left and what it would need" "1099 of 5000" "$out"
-# The margin is wide on purpose: one reading of the allowance is approximate (claude-config#1014).
-check "and the budget plus margin" "budget of 100 plus a margin of 1000" "$out"
+check "naming what is left and what it would need" "599 of 5000" "$out"
+check "and the budget plus the shared floor" "budget of 100 plus the floor of 500" "$out"
 check_eq "a refusal exits as a temporary failure" 75 "$rc"
 check_eq "and makes no lookup" 0 "$(lookups)"
-out="$(RL_REMAINING=1100 run)"; rc=$?
-check_eq "exactly the budget plus margin is enough" 0 "$rc"
+out="$(RL_REMAINING=600 run)"; rc=$?
+check_eq "exactly the budget plus the floor is enough" 0 "$rc"
 check "and the report runs" "pull requests opened: 5" "$out"
+out="$(RL_REMAINING=1099 GH_ALLOWANCE_FLOOR=1000 run)"; rc=$?
+check_eq "the one floor setting moves the headroom" 75 "$rc"
+check "and is named" "plus the floor of 1000" "$out"
+out="$(RL_REMAINING=599 PR_REVIEW_REPORT_RATE_MARGIN=0 run)"; rc=$?
+check_eq "the old margin setting no longer moves anything" 75 "$rc"
+
+# 9b. An answer under the floor mid run holds every lookup after it: the rest is UNMEASURED by
+# name, the run says it stopped for the allowance, and it exits 75 (#4841).
+out="$(LOOKUP_REMAINING=499 PR_REVIEW_REPORT_BATCH=2 run)"; rc=$?
+check_eq "the lookup that showed the floor is the last one made" 1 "$(lookups)"
+check "openings past it are unmeasured for the allowance" "allowance floor reached" "$out"
+check "the pull request count is a floor, and says so" "pull requests opened: at least" "$out"
+check "no verdict" "UNMEASURED (#562)" "$out"
+check_not "never a gate reading" "GATE" "$out"
+check "says it stopped for the allowance" "STOPPED FOR THE GITHUB ALLOWANCE" "$out"
+check "and how much was left" "499 of 5000" "$out"
+check_eq "exits as a temporary failure" 75 "$rc"
 
 # 10. A rate limit that cannot be read refuses too, rather than spending blind.
 out="$(RL_FAIL=1 run)"; rc=$?
