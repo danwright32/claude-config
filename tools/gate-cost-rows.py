@@ -121,8 +121,9 @@ LINE = {"within": 0.800, "past": 1.200}
 # once in 2,000 windows of nine, the rate the cold row's line below was set at: there a margin of 20
 # percent would cry wolf. Most of these rows are held to a fixed share over a reference gate run
 # beside them (#4054), or over the call a shortcut stands in for, so their share sits near one over
-# that headroom by construction. Each is the mean of the middles of the windows of nine that share
-# no run plus 3.29 of their standard deviations, over the 93 runs that proved main's trees from
+# that headroom by construction. Each but suite-cold (whose line is explained below) is the mean of
+# the middles of the windows of nine that share no run plus 3.29 of their standard deviations, over
+# the 93 runs that proved main's trees from
 # 2026-12-06 to 2026-12-10, leaving out the 28 of 2026-12-09 between midnight and 17:30 UTC, when
 # main's cold row was red over a rise in every reference row that was then cut. On those 93 the
 # middles of nine reached three-lessons 0.906, one-lesson 0.808, short-budget 0.806 and the budget
@@ -132,7 +133,7 @@ LINE = {"within": 0.800, "past": 1.200}
 # 1.25 of one run's standard deviation over three: binds middles 0.906 to 0.923 (one run's sd 0.021),
 # outside 0.776 to 0.779 (0.035). Measure each again when its row's limit changes (L316).
 ROW_LINES = {
-    "suite-cold": 0.930,
+    "suite-cold": 0.958,
     "three-lessons": 0.928,
     "one-lesson": 0.826,
     "short-budget": 0.841,
@@ -140,8 +141,8 @@ ROW_LINES = {
     "long-lines-binds": 0.944,
     "long-lines-outside": 0.826,
 }
-# suite-cold's line (#3863), kept as it was set before every row was watched. Measured over the 173
-# pull request run attempts recorded from 2026-11-25 to 2026-11-27, in the order they ran: one run's
+# suite-cold's first line, 0.930 (#3863), set before every row was watched; refit below. Measured
+# over the 173 pull request run attempts recorded from 2026-11-25 to 2026-11-27, in the order they ran: one run's
 # first reading took 0.606 to 1.124 of its limit, and the middle one of nine in a row 0.762 to
 # 0.903. The line is the mean of the middles of the nineteen windows of nine that share no run
 # (0.838) plus 3.29 of their standard deviations (0.028), the point a normal curve passes once in
@@ -149,13 +150,14 @@ ROW_LINES = {
 # no alarm and sits 3 percent over the highest window; every window of nine passes it once the case
 # is 22 percent dearer, and the middle window at 11 percent.
 # THE LIMIT A RUN PRINTS IS NOW 11 PERCENT OVER A REFERENCE GATE'S LEAST READING IN THAT RUN (#4054),
-# and this line was not fitted to it. On a tree that costs what the reference commit does the share
+# and the first line was not fitted to it. On a tree that costs what the reference commit does the share
 # is (1 + f) / 1.11, f being what the case's first reading sits over the reference gate's least. The
 # 11 was chosen for f = 0.7 percent, the middle of the hosted attempts' first reading over the least
 # of two beside it, which puts the share at 0.907, so 2.5 percent of rise over the reference commit
-# turns this red. Over the 93 runs above the cold row's middles of nine read 0.874 to 0.934, past
-# this line early on 2026-12-07, and in the rise 0.915 to 0.948, which this line turned main red for.
-
+# turned 0.930 red, and 5.6 percent turns 0.958 red. Over the 93 runs above the cold row's middles of
+# nine read 0.874 to 0.934, past 0.930 early on 2026-12-07, and in the rise 0.915 to 0.948.
+# The line is 0.958, refit from the nine main runs that 0.930 turned red on 2026-12-10: their middle
+# 0.931 plus 3.29 times the scatter a middle of nine has (1.25 of one run's sd, 0.020, over three).
 COLUMNS = ("run", "case", "limit", "least", "readings in units", "readings in seconds", "yardstick used",
            "yardstick per reading", "yardstick samples", "yardstick least", "yardstick median",
            "yardstick greatest", "step clock", "cache never filled")

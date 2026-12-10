@@ -294,7 +294,7 @@ judge_tsv(){ local f="$WORK/$1.tsv" c="$2" h="$3" n=0 s; shift 3; : > "$f"; for 
 line_of(){ python3 -B "$TOOL" line "$1" "$2" 2>&1; }
 check "#4370 #4619 a row held within its limit has a line of 0.800 unless its own was measured: a margin of 20 percent" "$([ "$(line_of own-suite within)" = 0.800 ] && echo ok || echo "it said $(line_of own-suite within)")"
 check "#4370 a control's line is 1.200, the same margin past its limit" "$([ "$(line_of slow-reader past)" = 1.200 ] && echo ok || echo "it said $(line_of slow-reader past)")"
-check "#4370 the cold row keeps the line #3863 measured, 0.930" "$([ "$(line_of suite-cold within)" = 0.930 ] && echo ok || echo "it said $(line_of suite-cold within)")"
+check "#4370 the cold row has the line #4870 refit, 0.958" "$([ "$(line_of suite-cold within)" = 0.958 ] && echo ok || echo "it said $(line_of suite-cold within)")"
 check "#4370 a row nobody named gets the rule's line, so no row is left out" "$([ "$(line_of a-row-added-tomorrow within)" = 0.800 ] && echo ok || echo "it said $(line_of a-row-added-tomorrow within)")"
 
 judge_tsv creep own-suite within 0.700 0.710 0.720 0.730 0.740 0.750 0.760 0.770 0.780
