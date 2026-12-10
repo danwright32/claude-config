@@ -138,9 +138,9 @@
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/pr-review-push-gate.sh",
-            "timeout": 150,
+            "timeout": 650,
             "onFailure": "block",
-            "statusMessage": "Waiting for the lessons review of the branch before pushing"
+            "statusMessage": "Waiting for the lessons review of the branch before pushing (up to 10 minutes)"
           },
           {
             "type": "command",
@@ -187,9 +187,9 @@
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/scanners-before-push.sh",
-            "timeout": 180,
+            "timeout": 640,
             "onFailure": "block",
-            "statusMessage": "Running the scanners that read the whole repository"
+            "statusMessage": "Running the scanners that read the whole repository (up to 10 minutes)"
           },
           {
             "type": "command",

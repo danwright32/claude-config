@@ -4,7 +4,7 @@
 //   node capture-web.mjs --design <settled.html> --build <fixture route URL> --out <capture folder>
 //        [--fixture <fixture.json>] [--checks <checks.js>] [--storage <state.json>]
 //        [--channel chrome|bundled] [--repo <app checkout>] [--perturb <css>] [--ready <selector>]
-//        [--design-only]
+//        [--reads-from "<command>"] [--design-only]
 //
 // Draws every frame the settled design declares twice, in one browser at the frame's own width:
 // the design's own frame (the whole document the settled file gives for it from
@@ -38,6 +38,32 @@
 // reads only what both sides share (text, roles, data attributes, computed colours), never a styling
 // class, since the build draws with its own stylesheet.
 //
+// WHAT THE PREVIEW READS (claude-config#4474). --reads-from names the app's own command that prints,
+// as a JSON list, every file the built page's fixture route pulls in: its components, styles and
+// tokens, and whatever else decides what it draws. Which files those are differs with each app's
+// bundler, so the app's tooling lists them and nothing here guesses it. The close gate carries a
+// score to other code only where none of these files differs, so the list is held to three things:
+//   - it is made HERE, for the commit drawn: the command is run in the checkout (--repo) by this
+//     capture, never read from a file, which could have been written on another commit. A checkout
+//     with uncommitted changes is not listed at all, and one that moved or changed while the capture
+//     ran has its list left out; either is said in the capture's notes, and the score then counts
+//     only on the code it was measured on;
+//   - each path is a file git tracks in the checkout, written from the root of the repository as git
+//     names it, since a file git does not hold is one whose change could never be seen. A tracked
+//     link on the way to a file is recorded beside the file, so pointing it elsewhere is seen;
+//   - it is checked against what was seen: every file the built page asked its own server for that
+//     maps to a tracked file (a file under the app's public folder, a source file a dev server
+//     serves by its path) must be on it, or the capture stops, naming the file, before it writes capture.json
+//     (the frames it already drew stay in the output folder).
+//     A bundle the server builds maps to no file, so this catches a list that is short, never
+//     proves one whole.
+// Recorded with it, without being asked for: the adapter's own inputs (the settled design, the checks
+// file, the fixture), and the tracked package file, lockfiles and bundler and styling settings in the
+// app's folder and the folders above it, which decide what every listed file is built into, and the
+// tracked index.html in the app's folder, which a Vite app serves as "/". With no --reads-from no
+// list is recorded. An npm script is named as `npm run -s <script>`: plain `npm run` prints a banner
+// on standard output, which breaks the JSON.
+//
 // PLAYWRIGHT, in this order (claude-config#1385), and which one drew is recorded in the capture:
 //   1. the app's own, resolved from the app checkout (--repo, default the current folder), as Slate has;
 //   2. DESIGN_SCORE_PLAYWRIGHT, a path to a playwright package; one naming nothing is refused, never
@@ -48,9 +74,9 @@
 // an unmeasured score never reads as matched. Nothing is installed here.
 import { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync, existsSync, realpathSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, existsSync, realpathSync, statSync, lstatSync, readlinkSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, resolve, join } from "node:path";
+import { dirname, isAbsolute, relative, resolve, join, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -61,6 +87,18 @@ const DEFAULT_HEIGHT = 900;
 const DEFAULT_WIDTH = 1280;
 // How long a built page may take to show its --ready content: the bound Slate's trial used (#3947).
 const READY_TIMEOUT_MS = 30_000;
+// How long the app's lister (--reads-from) may run before the capture stops waiting on it.
+const LISTER_TIMEOUT_MS = 120_000;
+// What decides how every listed file is built, so recorded with any list where git tracks it, in the
+// app's folder and each folder above it: the package file, the lockfiles, and the settings of the
+// bundlers and styling tools a web app is commonly built with.
+const SETTINGS_EXTENSIONS = ["js", "mjs", "cjs", "ts", "mts", "cts"];
+export const BUILD_SETTINGS = [
+  "package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "pnpm-workspace.yaml",
+  "bun.lock", "bun.lockb", "tsconfig.json", "jsconfig.json", ".babelrc", ".postcssrc", ".postcssrc.json", ".browserslistrc",
+  ...["next", "vite", "tailwind", "postcss", "webpack", "rollup", "babel", "svelte", "astro", "nuxt", "remix"]
+    .flatMap((tool) => SETTINGS_EXTENSIONS.map((ext) => `${tool}.config.${ext}`)),
+];
 // Deterministic rasterisation, measured in Slate's trial (see above).
 export const LAUNCH_ARGS = ["--disable-gpu", "--force-color-profile=srgb", "--disable-partial-raster",
   "--disable-lcd-text", "--font-render-hinting=none"];
@@ -111,7 +149,8 @@ export function launchChrome(pw, channel, args) {
 
 export function parseArgs(argv) {
   const want = { "--design": "design", "--build": "build", "--out": "out", "--fixture": "fixture",
-    "--checks": "checks", "--storage": "storage", "--channel": "channel", "--repo": "repo", "--perturb": "perturb", "--ready": "ready" };
+    "--checks": "checks", "--storage": "storage", "--channel": "channel", "--repo": "repo", "--perturb": "perturb", "--ready": "ready",
+    "--reads-from": "readsFrom" };
   const o = { channel: "chrome", designOnly: false };
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
@@ -122,7 +161,7 @@ export function parseArgs(argv) {
     o[want[a]] = v; i++;
   }
   if (!o.design || !o.out || (!o.build && !o.designOnly)) {
-    throw new Error("usage: capture-web.mjs --design <settled.html> --build <fixture route URL> --out <capture folder> [--fixture <json>] [--checks <checks.js>] [--storage <state.json>] [--channel chrome|bundled] [--repo <checkout>] [--perturb <css>] [--ready <selector>] [--design-only]");
+    throw new Error("usage: capture-web.mjs --design <settled.html> --build <fixture route URL> --out <capture folder> [--fixture <json>] [--checks <checks.js>] [--storage <state.json>] [--channel chrome|bundled] [--repo <checkout>] [--perturb <css>] [--ready <selector>] [--reads-from \"<command>\"] [--design-only]");
   }
   if (o.channel !== "chrome" && o.channel !== "bundled") throw new Error("--channel is chrome or bundled");
   return o;
@@ -217,7 +256,138 @@ export async function openDesign(o, browser) {
     await source.close();
     throw new Error(`the settled design ${design} gives no designFrameDocument(id), so its frames cannot be drawn on their own; make it with the design rounds skill's make-settled.py`);
   }
-  return { design, out, checksSrc, fixture, notes, source };
+  return { design, out, checksSrc, checksPath: checksSrc === null ? null : checksPath, fixture, notes, source };
+}
+
+/**
+ * What the app's lister printed, run by a shell in the checkout `repo`. Throws when it fails. The
+ * shell leads a process group of its own, and a lister stopped by its time or a signal has that whole
+ * group killed, since the time limit alone stops only the shell and leaves what it started running.
+ */
+export function runLister(command, repo, run = spawnSync, { timeoutMs = LISTER_TIMEOUT_MS, kill = process.kill } = {}) {
+  const p = run(command, { shell: true, cwd: repo, encoding: "utf8", timeout: timeoutMs, maxBuffer: 1 << 28, detached: true });
+  if ((p.error || p.signal) && Number.isInteger(p.pid) && p.pid > 0) {
+    try { kill(-p.pid, "SIGKILL"); } catch { /* the group has already ended */ }
+  }
+  if (p.error || p.status !== 0) {
+    const how = p.error ? String(p.error.message || p.error).split("\n")[0] : `it ended with ${p.status === null ? `signal ${p.signal}` : p.status}`;
+    const said = (p.stderr || "").trim().split("\n")[0];
+    throw new Error(`--reads-from: \`${command}\`, run in ${repo}, did not list the files the preview reads: ${how}${said ? `: ${said}` : ""}`);
+  }
+  return p.stdout;
+}
+
+/**
+ * Every tracked link `abs` passes through on its way to the file it names, each as git names it:
+ * git holds a link as a file of its own, whose content is where it points, so the file a link leads
+ * to can become another file with no change to either file.
+ */
+function trackedLinks(abs, root, tracked) {
+  const found = [];
+  let path = abs;
+  for (let hops = 0; hops < 40; hops++) {
+    const parts = path.split(sep).filter(Boolean);
+    let at = sep;
+    let next = null;
+    for (let i = 0; i < parts.length && next === null; i++) {
+      const here = join(at, parts[i]);
+      let isLink = false;
+      try { isLink = lstatSync(here).isSymbolicLink(); } catch { return found; }
+      if (!isLink) { at = here; continue; }
+      // Everything above `here` has been walked and is no link, so this is the link's own place.
+      const name = relative(root, here).split(sep).join("/");
+      if (tracked.has(name)) found.push(name);
+      next = resolve(at, readlinkSync(here), ...parts.slice(i + 1));
+    }
+    if (next === null) return found;
+    path = next;
+  }
+  return found;
+}
+
+/**
+ * The files a capture reads (claude-config#4474), each as git names it from the root of the app's
+ * checkout, sorted and once each: what the app's lister `command` prints when run in `repo`, `own`
+ * (the adapter's own inputs as [path, what it is]), every tracked link on the way to one of those, and
+ * the tracked BUILD_SETTINGS files in the app's folder and above it, and the app folder's tracked
+ * index.html. Throws, naming the file, on a
+ * lister that fails, a list that is not one, a path that is no file in the checkout, and a file git
+ * does not track: the close gate compares these files between two commits, so one git does not hold
+ * could change unseen. Returned with the checkout's root, the app's folder in it and the set of
+ * tracked files, which reading the built page's requests against the list needs.
+ */
+export function captureReads({ repo, command, own = [] }, deps = {}) {
+  const run = deps.run || spawnSync;
+  const top = run("git", ["-C", repo, "rev-parse", "--show-toplevel"], { encoding: "utf8" });
+  if (top.status !== 0) throw new Error(`--reads-from needs the app's checkout, and ${repo} is not inside a git repository, so the files the preview reads cannot be written as git names them; pass --repo`);
+  const root = realOrSame(top.stdout.trim());
+  const printed = (deps.runLister || runLister)(command, repo);
+  let listed;
+  try { listed = JSON.parse(printed); } catch (e) {
+    throw new Error(`--reads-from: \`${command}\` did not print JSON (${String(e.message || e).split("\n")[0]}); it prints one JSON list of paths and nothing else`);
+  }
+  if (!Array.isArray(listed) || listed.some((p) => typeof p !== "string" || p === "")) throw new Error(`--reads-from: what \`${command}\` printed is not a JSON list of paths`);
+  if (listed.length === 0) throw new Error(`--reads-from: \`${command}\` lists no file, and a preview reads at least the page it draws`);
+  // The whole index in one call, matched by name: a path may hold characters git reads as a pattern
+  // (a Next.js folder is named [team]), and a long list as arguments could pass the shell's limit.
+  const ls = run("git", ["-C", root, "ls-files", "-z"], { encoding: "utf8", maxBuffer: 1 << 28 });
+  if (ls.status !== 0) throw new Error(`the files git tracks in ${root} could not be listed (${(ls.stderr || "").trim().split("\n")[0] || `git ended with ${ls.status}`}), so what --reads-from listed could not be checked`);
+  const tracked = new Set(ls.stdout.split("\0"));
+  const names = new Set();
+  const add = (path, what) => {
+    const abs = isAbsolute(path) ? path : join(root, path);
+    if (!existsSync(abs) || !statSync(abs).isFile()) throw new Error(`--reads-from lists ${path}, which is not a file in the checkout ${root}; it writes each path from the root of the repository, as git names it`);
+    const rel = relative(root, realOrSame(abs));
+    if (rel.startsWith("..") || isAbsolute(rel)) throw new Error(`${what} ${path} is outside the checkout ${root}, so git cannot say whether it changed there`);
+    const name = rel.split(sep).join("/");
+    if (!tracked.has(name)) throw new Error(`${what} ${name} is not a file git tracks in ${root}, so a change to it could never be seen; list the tracked file it is made from in its place (for an installed package, the lockfile)`);
+    names.add(name);
+    for (const link of trackedLinks(abs, root, tracked)) names.add(link);
+  };
+  for (const [path, what] of own) add(path, what);
+  for (const path of listed) add(path, "the listed file");
+  const inApp = relative(root, realOrSame(repo));
+  const app = inApp.startsWith("..") || isAbsolute(inApp) ? "" : inApp.split(sep).join("/");
+  const folders = app === "" ? [""] : app.split("/").map((_, i, all) => all.slice(0, all.length - i).join("/") + "/").concat("");
+  for (const folder of folders) for (const file of BUILD_SETTINGS) if (tracked.has(folder + file)) names.add(folder + file);
+  // Vite serves the page from the app's own index.html, requested as "/", which no request names.
+  if (tracked.has(folders[0] + "index.html")) names.add(folders[0] + "index.html");
+  return { names: [...names].sort(), root, app, tracked };
+}
+
+/**
+ * The tracked files the built page asked its own server for that `reads.names` leaves off, each as
+ * git names it. A request is read three ways, as a web app's server maps a URL to a file: the path
+ * under the app's folder (a dev server serving a source file), the path under the app's public
+ * folder, and an absolute path after /@fs/ (Vite's). A request to another site, and one that maps
+ * to no tracked file (a bundle the server built), names nothing.
+ */
+export function requestsOffTheList(urls, build, reads) {
+  let origin;
+  try { origin = new URL(build).origin; } catch { return []; }
+  const { names, root, app, tracked } = reads;
+  const listed = new Set(names);
+  const under = app === "" ? "" : app + "/";
+  const missing = new Set();
+  for (const url of new Set(urls)) {
+    let asked;
+    try { asked = new URL(url); } catch { continue; }
+    if (asked.origin !== origin) continue;
+    const spellings = new Set([asked.pathname]);
+    // A path that is not valid percent encoding is still read as it is written.
+    try { spellings.add(decodeURIComponent(asked.pathname)); } catch { /* read as written only */ }
+    for (const spelled of spellings) {
+      const path = spelled.replace(/^\/+/, "");
+      if (path === "" || path.split("/").includes("..")) continue;
+      const candidates = [under + path, `${under}public/${path}`];
+      if (path.startsWith("@fs/")) {
+        const rel = relative(root, realOrSame(sep + path.slice(4)));
+        if (!rel.startsWith("..") && !isAbsolute(rel)) candidates.push(rel.split(sep).join("/"));
+      }
+      for (const name of candidates) if (tracked.has(name) && !listed.has(name)) missing.add(name);
+    }
+  }
+  return [...missing].sort();
 }
 
 /**
@@ -276,6 +446,33 @@ export async function drawDesignFrame(d, browser, f) {
 export async function capture(o, browser, frames, deps = {}) {
   const d = await openDesign(o, browser);
   const { design, out, checksSrc, fixture, notes, source } = d;
+  // Before a frame is drawn: a list that cannot be recorded is known now, and drawing first would
+  // spend the whole capture to find it out.
+  const repo = resolve(o.repo || process.cwd());
+  const readGit = deps.gitState || gitState;
+  let reads = null;
+  let listedAt = null;
+  if (o.readsFrom && !o.designOnly) {
+    listedAt = readGit(repo);
+    if (listedAt.commit === null || listedAt.dirty === null) {
+      notes.push(`the checkout ${repo} could not be read as a commit with nothing uncommitted, so the files its preview reads were not listed, and this score counts only on the code it was measured on`);
+    } else if (listedAt.dirty) {
+      // A list made here would describe files no commit holds, and the close gate takes no score
+      // drawn from such a checkout either.
+      notes.push(`the checkout ${repo} has uncommitted changes, so the files its preview reads were not listed: a list made there describes no commit`);
+    } else {
+      const own = [[design, "the settled design"]];
+      if (d.checksPath) own.push([d.checksPath, "the checks file"]);
+      if (o.fixture) own.push([resolve(o.fixture), "the fixture"]);
+      try {
+        reads = captureReads({ repo, command: o.readsFrom, own }, { runLister: deps.runLister });
+      } catch (e) {
+        await source.close();
+        throw e;
+      }
+    }
+  }
+  const asked = [];
   const ctxBuilt = o.storage && !o.designOnly ? await browser.newContext({ storageState: resolve(o.storage) }) : null;
   const rows = [];
   for (const f of frames) {
@@ -285,6 +482,8 @@ export async function capture(o, browser, frames, deps = {}) {
     const bpage = ctxBuilt ? await ctxBuilt.newPage() : await browser.newPage({ viewport });
     try {
       if (ctxBuilt) await bpage.setViewportSize(viewport);
+      // Heard from before the page is asked for, so nothing it pulls in is missed.
+      if (reads) bpage.on("request", (request) => asked.push(request.url()));
       // A page that could not be loaded at all is no score; a page the server answered, an error
       // page included, is a page that does not match yet (L11).
       let err = await bpage.goto(frameUrl(o.build, f.id)).then(() => null, (e) => String(e).split("\n")[0]);
@@ -312,12 +511,24 @@ export async function capture(o, browser, frames, deps = {}) {
   }
   await source.close();
   if (ctxBuilt) await ctxBuilt.close();
-  const git = (deps.gitState || gitState)(resolve(o.repo || process.cwd()));
+  if (reads) {
+    const missing = requestsOffTheList(asked, o.build, reads);
+    if (missing.length) {
+      const one = missing.length === 1;
+      throw new Error(`the built page asked its server for ${missing.slice(0, 10).join(", ")}${missing.length > 10 ? ` and ${missing.length - 10} more` : ""}: ${one ? "a file" : `${missing.length} files`} git tracks that ${one ? "is" : "are"} not on the list \`${o.readsFrom}\` printed, so a score carried on that list could pass over a change to what the page draws; make the command list every file the preview reads, then capture again`);
+    }
+  }
+  const git = readGit(repo);
+  if (reads && (git.commit !== listedAt.commit || git.dirty !== false)) {
+    notes.push(`the checkout ${repo} changed while the capture ran (it was at ${listedAt.commit.slice(0, 7)} with nothing uncommitted when the files its preview reads were listed, and is ${git.commit === listedAt.commit ? "there with uncommitted changes" : `at ${String(git.commit).slice(0, 7)}`} now), so the list is left out: it may describe another commit than the one drawn`);
+    reads = null;
+  }
   const cap = {
     format: "design-capture", version: 1, platform: "web", designFile: design,
     build: o.designOnly ? null : o.build, commit: git.commit, dirty: git.dirty, playwright: o.playwright || null,
     capturedAt: new Date().toISOString().replace(/\.\d+Z$/, "Z"), frames: rows, notes,
   };
+  if (reads) cap.reads = reads.names;
   writeFileSync(join(out, "capture.json"), JSON.stringify(cap, null, 1));
   return cap;
 }

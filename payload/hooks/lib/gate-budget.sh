@@ -35,6 +35,11 @@
 # finished. A hangup, never a kill of the group, is what keeps that review. A process that takes
 # a hangup over, or sits in another group or session, is not reached.
 #
+# A GATE KILLED OUTRIGHT ends nothing itself, so its timer does (claude-config#4359): while it
+# waits for the stop it looks, four times a second, for the gate's shell, and once that has gone
+# it ends the run exactly as the stop would and then ends itself. A run left going would otherwise
+# poll on to the end of its own waits with nothing left to hear its answer.
+#
 # The wait and the stop are builtins, so a Mac too busy to start a process still gets the refusal
 # out. Setting the stop up takes mktemp, date and perl, once. Without one of them the run is not
 # supervised, which is said on standard error, and Claude Code's limit is then all that bounds it.
@@ -138,12 +143,20 @@ gb_supervise() {   # $1 = the function that is the rest of the gate  $2 = the fu
   # parent, and ends only when it is killed: a signal bash handles before the wait below has
   # begun does not end that wait, and one signal that came then would be the only one
   # (claude-config#3333).
+  #
+  # Whenever it finds this shell is no longer its parent, it ends the run as gb__end_run does and
+  # ends itself. The run is signalled only while its process id still leads a process group, which
+  # the run's shell does for as long as it lives, so a number that has since gone to some other
+  # process is all but never one this reaches.
   end=$(( now - SECONDS + GB_STOP ))
-  perl -e 'my ($end, $pid, $when) = @ARGV;
-    if (length $when) { while (time < $end && ! -e $when) { select(undef, undef, undef, 0.1) } }
-    else { my $d = $end - time; sleep $d if $d > 0 }
-    while (getppid() == $pid && kill("USR1", $pid)) { sleep 1 }' \
-    "$end" "$$" "$GB_STOP_WHEN" </dev/null >/dev/null 2>&1 &
+  perl -e 'my ($end, $pid, $when, $run) = @ARGV;
+    sub gate_gone { return 0 if getppid() == $pid;
+      if (getpgrp($run) == $run) { kill("KILL", $run); kill("-HUP", $run); kill("-CONT", $run) }
+      exit 0 }
+    my $tick = length $when ? 0.1 : 0.25;
+    while (time < $end && !(length $when && -e $when)) { gate_gone(); select(undef, undef, undef, $tick) }
+    while (1) { gate_gone(); last unless kill("USR1", $pid); sleep 1 }' \
+    "$end" "$$" "$GB_STOP_WHEN" "$body" </dev/null >/dev/null 2>&1 &
   timer=$!
   # Standard error is closed on each wait: bash reports a job it reaps after a kill on its own
   # standard error, which is where this gate's refusal goes.

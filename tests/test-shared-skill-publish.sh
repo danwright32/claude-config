@@ -50,6 +50,9 @@ export GIT_CONFIG_GLOBAL="$WORK/gitconfig" GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PR
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e
 export CLAUDE_SUITE_RUN_ID="${CLAUDE_SUITE_RUN_ID:-test-shared-skill-publish}"
 unset SHARED_SKILL_REMOTE SHARED_SKILL_SLUG SHARED_SKILL_CLONE SHARED_SKILL_GH SHARED_SKILL_CLAUDE SHARED_SKILL_NOW
+# The publisher reads this Mac's own project list on the personal MacBook, so every run here names
+# a machine and a home of its own and never reads the real Mac's.
+export PROJECT_LIST_HOST=suite-mac CLAUDE_HOME="$WORK/home"
 
 # ---- stubs: each calls no git and ends by itself ----
 STUBS="$WORK/bin"; mkdir -p "$STUBS"
@@ -114,16 +117,12 @@ make_config(){   # $1 = name -> prints the clone path; its main is "$WORK/$1-ori
   local origin="$WORK/$1-origin" clone="$WORK/$1"
   git init -q -b main "$origin"
   mkdir -p "$origin/payload/skills/bigger-is-better" "$origin/tools/shared-skill/bigger-is-better"
-  cat > "$origin/payload/CLAUDE.md" <<'EOF'
-## Projects
+  cat > "$origin/tools/shared-skill/personal-projects.txt" <<'EOF'
+# A comment line, and a blank one, are not names.
 
-On Daniels-MacBook-Pro-2 (personal MacBook):
-- `~/Non-icloudDocuments/Apps/Overture`: one project.
-- `~/Non-icloudDocuments/Apps/NurseDex`
-- `~/claude-config-sync`: the clone
-
-On Dans-MacBook-Pro:
-- listed elsewhere
+Overture
+NurseDex
+claude-config-sync
 EOF
   fixture_skill > "$origin/$SKILL_PATH"
   printf '## Ask with a picker\n\nShow the two versions as one picker.\n' > "$origin/tools/shared-skill/bigger-is-better/plugin-only.md"
@@ -245,7 +244,9 @@ if [ -s "$BUILT/SKILL.md" ]; then
   check "R1: names no tool of the guard" lacks "$body" "mcp__"
   check "R1: says nothing of a guard" test -z "$(grep -iwE 'guard|guards|offer tool|pairing|ToolSearch|removesPaths' <<< "$body")"
   check "R1: names no issue number" test -z "$(grep -E '#[0-9]+' <<< "$body")"
-  projects="$(awk '/^On Daniels-MacBook-Pro-2/,/^On Dans-MacBook-Pro:/' "$ROOT/payload/CLAUDE.md" | grep -o '`~/[^`]*`' | sed 's|.*/||; s|`||g')"
+  projects="$(grep -v '^#' "$ROOT/tools/shared-skill/personal-projects.txt" | grep -v '^[[:space:]]*$')"
+  check "R1: the committed list of personal projects names at least the eleven it was written with" \
+    test "$(printf '%s\n' "$projects" | grep -c .)" -ge 11 -a -n "$(grep -x 'Overture' <<< "$projects")"
   named=""
   for p in $projects; do grep -qiw -- "$p" <<< "$body" && named="$named $p"; done
   check "R1: names no personal project ($(printf '%s ' $projects))" test -z "$named"
@@ -284,6 +285,43 @@ check "R1: the guard step outside the shared blocks is not in the copy, which wa
 printf -- '---\nname: x\n---\n\n<!-- shared:begin -->\n# X\n\ntext\n' > "$cfg/$SKILL_PATH"
 out="$(python3 "$PUBLISH" build --repo "$cfg" --from-tree --out "$WORK/r1-open" 2>&1)"; rc=$?
 check "R1: refuses a shared block that is never closed" test "$rc" -ne 0 -a -n "$(grep -F 'never closed' <<< "$out")"
+fixture_skill 'Name the kind of work.' > "$cfg/$SKILL_PATH"
+
+# ==== R1: the personal project names come from the committed list, checked against the personal MacBook's own ====
+r1_build(){   # $1 = host, $2 = home -> sets out and rc
+  out="$(PROJECT_LIST_HOST="$1" CLAUDE_HOME="$2" python3 "$PUBLISH" build --repo "$cfg" --from-tree --out "$WORK/r1-list" 2>&1)"; rc=$?
+}
+mkdir -p "$WORK/home-known" "$WORK/home-new" "$WORK/home-empty"
+printf -- '- `~/Apps/Overture`: one\n- `~/claude-config-sync`\n' > "$WORK/home-known/projects.local.txt"
+printf -- '- `~/Apps/Overture`: one\n- `~/Apps/BrandNewThing`: added on that Mac only\n' > "$WORK/home-new/projects.local.txt"
+r1_build Daniels-MacBook-Pro-2 "$WORK/home-known"
+check "R1: on the personal MacBook, a local list holding only committed names builds" test "$rc" -eq 0
+[ "$rc" -eq 0 ] || say_out "$out"
+r1_build Daniels-MacBook-Pro-2 "$WORK/home-new"
+check "R1: on the personal MacBook, a project its own list holds and the committed list lacks refuses, naming it" \
+  test "$rc" -ne 0 -a -n "$(grep -F 'BrandNewThing' <<< "$out")" -a -n "$(grep -F 'personal-projects.txt' <<< "$out")"
+[ "$rc" -ne 0 ] || say_out "$out"
+r1_build Daniels-MacBook-Pro-2 "$WORK/home-empty"
+check "R1: on the personal MacBook with no local list, the build refuses rather than check half the names" \
+  test "$rc" -ne 0 -a -n "$(grep -F 'projects.local.txt' <<< "$out")"
+[ "$rc" -ne 0 ] || say_out "$out"
+r1_build Dans-MacBook-Pro "$WORK/home-new"
+check "R1: on another Mac, its own list is never read, so a name in it neither refuses nor is printed" \
+  test "$rc" -eq 0 -a -z "$(grep -F 'BrandNewThing' <<< "$out")"
+[ "$rc" -eq 0 ] || say_out "$out"
+fixture_skill 'As BrandNewThing does it.' > "$cfg/$SKILL_PATH"
+r1_build Dans-MacBook-Pro "$WORK/home-new"
+check "R1: and a name only in another Mac's own list is not one the copy is checked for" test "$rc" -eq 0
+fixture_skill 'Name the kind of work.' > "$cfg/$SKILL_PATH"
+mv "$cfg/tools/shared-skill/personal-projects.txt" "$WORK/r1-list-aside"
+r1_build suite-mac "$WORK/home"
+check "R1: with no committed list, the build refuses rather than check for no names" \
+  test "$rc" -ne 0 -a -n "$(grep -F 'personal-projects.txt' <<< "$out")"
+printf '# only a comment\n\n' > "$cfg/tools/shared-skill/personal-projects.txt"
+r1_build suite-mac "$WORK/home"
+check "R1: and a committed list holding no name refuses the same way" \
+  test "$rc" -ne 0 -a -n "$(grep -F 'personal-projects.txt' <<< "$out")"
+mv "$WORK/r1-list-aside" "$cfg/tools/shared-skill/personal-projects.txt"
 
 # ==== R4: two Macs building one text get one version and one text ====
 cfg_a="$(make_config mac-a)"
