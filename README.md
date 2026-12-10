@@ -5057,10 +5057,15 @@ A pull request whose branch is under `merge-line/`, where the line will keep the
 ahead of its turn, is never merged: the helper refuses it at its first look, in every repository,
 and `block-red-merge.sh` refuses the same for a merge made any other way, with no override. That
 holds under `ALLOW_RED_MERGE=1` too (claude-config#4839): with that override the gate still reads
-the pull request and refuses a branch under `merge-line/`, and lifts every other rule as it always
-has. A pull request it cannot name or read under the override (a library or tool missing, two
-merges in one command, GitHub not answering after the usual tries, a view naming no branch) still
-passes, since the override is the stated remedy for a pull request GitHub will not answer about
+the pull request and refuses a branch under `merge-line/`. Three refusals that leave no one pull
+request to read hold under it as well: two merges in one command, a merge through the GitHub API
+that nothing can name, and a folder holding more than one checkout. The override lifts the rules
+about the checks. A pull request the gate could name and still not read under the override (gh or
+jq missing, GitHub not answering after the usual tries) passes, since the override is the stated
+remedy for a pull request GitHub will not answer about, and the gate says beside the merge that
+its branch could not be checked. Under the override every call to gh is stopped at one deadline,
+10 seconds from the hook's start (a setting, beside the hook's 30 second timeout, past which the
+harness blocks the merge), so a GitHub that never answers ends in that notice
 (`hooks/test-block-red-merge.sh`).
 
 Checks that have reported being green is not the head's CI being green (claude-config#1087). A
