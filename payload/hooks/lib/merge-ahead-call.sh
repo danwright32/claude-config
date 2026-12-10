@@ -36,6 +36,13 @@
 #   mah_init <owner/repo> <script> <bound in seconds>
 #                             1, with MAH_DIR empty, for a name that is not exactly an owner and a
 #                             name, so nothing is ever kept outside the line's folder
+#   mah_breaker_look <breaker file> <now>
+#                             what that file says at that time, changing nothing, so a reader that
+#                             must write nothing (claude-sync status) reads a breaker by the rule
+#                             the helper acts on. MAH_BREAKER_LOOK is none (no such file), standing
+#                             or ended (MAH_UNTIL is its end) or unread (it is there and holds no
+#                             end that can be believed, so MAH_UNTIL is empty); MAH_WHY is the reason
+#                             it holds, or nothing
 #   mah_breaker <now>         0 while a breaker stands, with MAH_UNTIL and MAH_WHY; 1 when none does.
 #                             MAH_BREAKER says what was found: none, standing, ended (it was removed,
 #                             MAH_UNTIL is when it ended) or rewritten (it could not be believed, so
@@ -74,6 +81,7 @@ MAH_LOCK_SECONDS=10
 
 MAH_ROOT=""; MAH_DIR=""; MAH_SCRIPT=""; MAH_BOUND=""
 MAH_ANS=""; MAH_FAULT=""; MAH_COUNT=""; MAH_TRIPPED=""; MAH_UNTIL=""; MAH_WHY=""; MAH_BREAKER=""
+MAH_BREAKER_LOOK=""
 MAH_LAST_CLEAN=""; MAH_SWITCH_LOST=""; MAH_SWITCH_UNKEPT=""
 
 mah_init(){
@@ -104,27 +112,40 @@ _mah_whole(){
   printf '%s' "$1"
 }
 
-mah_breaker(){
-  local t="$1" f="$MAH_DIR/breaker" u
-  MAH_BREAKER=none; MAH_UNTIL=""; MAH_WHY=""
-  [ -e "$f" ] || return 1
+mah_breaker_look(){
+  local f="$1" t="$2" u
+  MAH_BREAKER_LOOK=none; MAH_UNTIL=""; MAH_WHY=""
+  [ -e "$f" ] || return 0
   u="$(_mah_whole "$(_mah_field "$f" until)" 12)"
   MAH_WHY="$(_mah_field "$f" why)"
-  # A stored end is believed only as a whole number no later than one full breaker from now. Anything
-  # else is neither read as no breaker nor left to stand for ever: it is written again from now.
+  # A stored end is believed only as a whole number no later than one full breaker from now.
   if [ -z "$u" ] || [ "$u" -gt $(( t + MAH_BREAKER_SECONDS )) ]; then
-    u=$(( t + MAH_BREAKER_SECONDS ))
-    [ -n "$MAH_WHY" ] || MAH_WHY="the breaker found there could not be read"
-    { printf 'until %s\nsince %s\nwhy %s\n' "$u" "$t" "$MAH_WHY" > "$f.$$" && mv -f "$f.$$" "$f"; } 2>/dev/null
-    MAH_BREAKER=rewritten; MAH_UNTIL="$u"
+    MAH_BREAKER_LOOK=unread
     return 0
   fi
   MAH_UNTIL="$u"
-  if [ "$t" -ge "$u" ]; then
-    rm -f "$f" 2>/dev/null
-    MAH_BREAKER=ended
-    return 1
-  fi
+  if [ "$t" -ge "$u" ]; then MAH_BREAKER_LOOK=ended; else MAH_BREAKER_LOOK=standing; fi
+  return 0
+}
+
+mah_breaker(){
+  local t="$1" f="$MAH_DIR/breaker" u
+  MAH_BREAKER=none
+  mah_breaker_look "$f" "$t"
+  case "$MAH_BREAKER_LOOK" in
+    none) return 1 ;;
+    unread)
+      # Neither read as no breaker nor left to stand for ever: it is written again from now.
+      u=$(( t + MAH_BREAKER_SECONDS ))
+      [ -n "$MAH_WHY" ] || MAH_WHY="the breaker found there could not be read"
+      { printf 'until %s\nsince %s\nwhy %s\n' "$u" "$t" "$MAH_WHY" > "$f.$$" && mv -f "$f.$$" "$f"; } 2>/dev/null
+      MAH_BREAKER=rewritten; MAH_UNTIL="$u"
+      return 0 ;;
+    ended)
+      rm -f "$f" 2>/dev/null
+      MAH_BREAKER=ended
+      return 1 ;;
+  esac
   MAH_BREAKER=standing
   return 0
 }

@@ -16750,6 +16750,67 @@ report_my_push(){
   return 0
 }
 
+# ---------- the merge line's breakers on this Mac (claude-config#4839) ----------
+#
+# Three faults running of the merge line's script write a breaker for that repository in the line's
+# folder (hooks/lib/merge-ahead-call.sh), and a merge run there was the only thing that said so.
+# Status says each breaker that stands, and until when. It reads one by the rule the helper acts on
+# (mah_breaker_look), in a subshell so nothing that library sets reaches the rest of this tool, and
+# it writes nothing: a breaker past its end is the helper's to remove, so it is not said, and one
+# that cannot be read is the helper's to write again, so it is said as a file that could not be
+# read, with no end made up for it. A repository with no breaker file is not mentioned. The clock is
+# read through SYNC_MERGE_LINE_NOW when a test sets it, and is the real clock otherwise.
+MERGE_LINE_CALL_LIB="$SYNC_SELF_PAYLOAD/hooks/lib/merge-ahead-call.sh"
+[ -f "$MERGE_LINE_CALL_LIB" ] || MERGE_LINE_CALL_LIB="$CLAUDE_HOME/hooks/lib/merge-ahead-call.sh"
+merge_line_now(){
+  case "${SYNC_MERGE_LINE_NOW:-}" in ''|*[!0-9]*) date +%s ;; *) printf '%s' "$SYNC_MERGE_LINE_NOW" ;; esac
+}
+report_merge_line_breakers(){
+  local root="${MWR_LINE_DIR:-$CLAUDE_HOME/state/merge-line}" f found=""
+  for f in "$root"/*/*/breaker; do
+    if [ -e "$f" ] || [ -L "$f" ]; then found=1; break; fi
+  done
+  [ -n "$found" ] || return 0
+  # A breaker file nothing here can read is said, never passed over as no breaker.
+  if [ ! -f "$MERGE_LINE_CALL_LIB" ]; then
+    echo "--- the merge line's breakers could not be read ---"
+    echo "  $root holds a breaker file, and lib/merge-ahead-call.sh, which reads one, is missing from both $SYNC_SELF_PAYLOAD/hooks and $CLAUDE_HOME/hooks, so which repositories the merge line is off for on this Mac is not known. Restore it with git checkout -- payload/hooks/lib/merge-ahead-call.sh"
+    return 0
+  fi
+  (
+    set +e
+    # shellcheck source=payload/hooks/lib/merge-ahead-call.sh
+    . "$MERGE_LINE_CALL_LIB"
+    if ! declare -F mah_breaker_look >/dev/null; then
+      echo "--- the merge line's breakers could not be read ---"
+      echo "  $root holds a breaker file, and $MERGE_LINE_CALL_LIB did not load the function that reads one, so which repositories the merge line is off for on this Mac is not known. Reinstall the hooks with claude-sync pull."
+      exit 0
+    fi
+    now="$(merge_line_now)"; said=""; hours=$(( MAH_BREAKER_SECONDS / 3600 ))
+    for f in "$root"/*/*/breaker; do
+      { [ -e "$f" ] || [ -L "$f" ]; } || continue
+      slug="${f#"$root"/}"; slug="${slug%/breaker}"
+      # Only a folder the helper would keep a repository's state in is read as one.
+      MWR_LINE_DIR="$root" mah_init "$slug" "" "" || continue
+      mah_breaker_look "$f" "$now"
+      case "$MAH_BREAKER_LOOK" in
+        standing)
+          at="$(TZ=America/New_York date_from_epoch "$MAH_UNTIL" '+%Y-%m-%d %-I:%M %p ET')"
+          line="$slug: the merge line is off there until ${at:-epoch second $MAH_UNTIL}: its script (lib/merge-ahead.sh) faulted $MAH_FAULTS times running, the last time because ${MAH_WHY:-no reason was recorded}. Until then pull requests there merge as they would without the line. To end that sooner, remove $f" ;;
+        unread)
+          if [ -f "$f" ] && [ -r "$f" ]; then why="it holds no end that is a whole number of seconds at most $hours hours from now"
+          else why="it could not be opened as a file"; fi
+          line="$slug: a breaker file is there and could not be read ($f: $why), so until when the merge line is off there is not known. A merge run there takes such a file as a breaker: it keeps the line off for that run and tries to write the file again to end $hours hours later. To have that repository's switch asked again, remove the file." ;;
+        *) continue ;;
+      esac
+      [ -n "$said" ] || echo "--- the merge line is off by its breaker ---"
+      said=1
+      echo "  $line"
+    done
+  ) || true
+  return 0
+}
+
 # Every hold in force, one line each, with whose it is and the command that lifts it from here
 # (claude-config#1863): a plain release for this session's own or an unowned one, --other for
 # another session's, each with the label when the plain form would have to choose (#2452).
@@ -17850,6 +17911,8 @@ payload/$rel
   fi
   # Run on a retired Mac too: the app is built from a checkout on this Mac, not sent or received.
   report_account_limits_app
+  # And on a retired Mac: the merge line's breaker is about merges made here, not the sync.
+  report_merge_line_breakers
   report_automatic_jobs
   report_hook_suite_result
   report_mod_checks_unfinished
