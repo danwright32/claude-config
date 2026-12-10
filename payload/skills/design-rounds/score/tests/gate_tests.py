@@ -892,20 +892,20 @@ def post_score(score, name):
     proc = subprocess.run([sys.executable, SCORE, "post", path, "--repo", REPO, "--pr", "12"],
                           capture_output=True, text=True, env=ENV)
     bodies = [c.get("bodyFile", "") for c in calls() if c["args"][:2] == ["issue", "comment"]]
-    return proc, (bodies or [""])[0]
+    return proc.returncode, proc.stdout, (bodies or [""])[0]
 
 
-proc, body = post_score(variant(reads=READS), "listed.json")
-check("a posted score carries its list of what the preview reads", proc.returncode == 0
-      and (sg.read_score_comment(body) or {}).get("reads") == READS and "left out" not in body, proc.stdout)
+rc, out, body = post_score(variant(reads=READS), "listed.json")
+check("a posted score carries its list of what the preview reads", rc == 0
+      and (sg.read_score_comment(body) or {}).get("reads") == READS and "left out" not in body, out)
 LONG_READS = ["src/components/deep/folder/Component%04d.tsx" % n for n in range(2000)]
-proc, body = post_score(variant(reads=LONG_READS), "long.json")
+rc, out, body = post_score(variant(reads=LONG_READS), "long.json")
 check("control: that list alone is longer than a GitHub comment may be", len(json.dumps(LONG_READS)) > 65536)
 check("a list too long for one GitHub comment is left out of the posted score, which still posts",
-      proc.returncode == 0 and 0 < len(body.encode("utf-8")) <= 65536
-      and (sg.read_score_comment(body) or {"reads": 1}).get("reads") is None, proc.stdout + str(len(body)))
+      rc == 0 and 0 < len(body.encode("utf-8")) <= 65536
+      and (sg.read_score_comment(body) or {"reads": 1}).get("reads") is None, out + str(len(body)))
 check("and the comment and the screen both say it was left out, so this score is not carried",
-      "left out" in body and "2000 files" in body and "left out" in proc.stdout, proc.stdout)
+      "left out" in body and "2000 files" in body and "left out" in out, out)
 
 shutil.rmtree(T, ignore_errors=True)
 print()
