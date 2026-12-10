@@ -227,13 +227,31 @@ out3548="$(run_payload)"
 case "$out3548" in *'"systemMessage"'*'too old'*) check "#3548 a subagent's call still gets the warning that rtk is too old" ok ;;
   *) check "#3548 a subagent's call still gets the warning that rtk is too old" "it said: [$out3548]" ;; esac
 printf 'rtk 0.31.0\n' > "$TMPROOT/version"
-NOLIB3548="$TMPROOT/nolib3548"; mkdir -p "$NOLIB3548"; cp "$H" "$NOLIB3548/rtk-rewrite.sh"
+# Only lib/push-scope.sh is taken away: the reader of rtk's own list stays, so this measures the one
+# missing library it names.
+NOLIB3548="$TMPROOT/nolib3548"; mkdir -p "$NOLIB3548/lib"; cp "$H" "$NOLIB3548/rtk-rewrite.sh"
+cp "$DIR/lib/rtk-excluded.sh" "$NOLIB3548/lib/" 2>/dev/null \
+  || check "#3548 the fixture copies lib/rtk-excluded.sh beside the hook" "it is not in $DIR/lib"
 printf 'rtk gh api repos/o/r\n' > "$TMPROOT/rewrite"
 agent_payload 'gh api repos/o/r' '"a3211051898ed98b1"' general-purpose
 out3548="$(PATH="$BIN:$PATH" bash "$NOLIB3548/rtk-rewrite.sh" < "$TMPROOT/payload.json" 2>/dev/null)"
 case "$out3548" in *updatedInput*) check "#3548 with no shared reader a subagent's call still says rtk did not run, and rewrites nothing" "it rewrote: [$out3548]" ;;
   *'"systemMessage"'*"DID NOT RUN"*"lib/push-scope.sh"*) check "#3548 with no shared reader a subagent's call still says rtk did not run, and rewrites nothing" ok ;;
   *) check "#3548 with no shared reader a subagent's call still says rtk did not run, and rewrites nothing" "it said: [$out3548]" ;; esac
+printf 'rtk git status\n' > "$TMPROOT/rewrite"
+
+# #4827: without lib/rtk-excluded.sh the hook cannot read rtk's own list, so it rewrites nothing and
+# says so, rather than letting a prefixed grep reach rtk grep as if the list were empty.
+NOLIB4827="$TMPROOT/nolib4827"; mkdir -p "$NOLIB4827/lib"; cp "$H" "$NOLIB4827/rtk-rewrite.sh"
+cp "$DIR/lib/hook-notice.sh" "$DIR/lib/push-scope.sh" "$DIR/lib/shell-words.py" "$NOLIB4827/lib/"
+printf 'Config: /stub/config.toml\n\n[hooks]\nexclude_commands = ["grep"]\n' > "$TMPROOT/config"
+printf 'FOO=1 rtk grep x f\n' > "$TMPROOT/rewrite"
+payload 'FOO=1 grep x f'
+out4827="$(PATH="$BIN:$PATH" bash "$NOLIB4827/rtk-rewrite.sh" < "$TMPROOT/payload.json" 2>/dev/null)"
+case "$out4827" in *updatedInput*) check "#4827 with no reader of rtk's list the hook rewrites nothing and says why" "it rewrote: [$out4827]" ;;
+  *"DID NOT RUN"*"lib/rtk-excluded.sh"*) check "#4827 with no reader of rtk's list the hook rewrites nothing and says why" ok ;;
+  *) check "#4827 with no reader of rtk's list the hook rewrites nothing and says why" "it said: [$out4827]" ;; esac
+rm -f "$TMPROOT/config"
 printf 'rtk git status\n' > "$TMPROOT/rewrite"
 
 # ---------------------------------------------------------------------------
@@ -667,7 +685,10 @@ check "#1478 an rtk gh api in bash -c keeps its rewrite" "$(kept_as "bash -c 'rt
 check "#1478 control: an rtk gh issue list only echoed keeps the rewrite beside it" "$(kept_as "echo \"bash -c 'rtk gh issue list'\" && rtk git status")"
 # Fail closed: with the shared reader gone, nothing can tell gh api from the rest, so an rtk gh is
 # not rewritten at all, while a rewrite with no gh in it still is (L42).
-NOLIB="$TMPROOT/nolib"; mkdir -p "$NOLIB"; cp "$H" "$NOLIB/rtk-rewrite.sh"
+# Only lib/push-scope.sh is taken away; the reader of rtk's own list stays (#4827).
+NOLIB="$TMPROOT/nolib"; mkdir -p "$NOLIB/lib"; cp "$H" "$NOLIB/rtk-rewrite.sh"
+cp "$DIR/lib/rtk-excluded.sh" "$NOLIB/lib/" 2>/dev/null \
+  || check "#1428 the fixture copies lib/rtk-excluded.sh beside the hook" "it is not in $DIR/lib"
 printf 'rtk gh api repos/o/r\n' > "$TMPROOT/rewrite"; payload 'gh api repos/o/r'
 out1428nl="$(PATH="$BIN:$PATH" bash "$NOLIB/rtk-rewrite.sh" < "$TMPROOT/payload.json" 2>/dev/null)"
 [ -z "$(printf '%s' "$out1428nl" | rewritten_to)" ] \
@@ -899,12 +920,15 @@ fi
 # rtk's own config. So run in a checkout the suite reads the file, and run installed it asks rtk,
 # as the hook does, with the hook's own reading of what `rtk config` prints.
 # ---------------------------------------------------------------------------
-# The hook's own reading of `rtk config`, taken from the hook under test, so the suite cannot read
-# the list one way while the hook reads it another.
-HOOK_LIST_AWK="$(sed -n "/^rtk_excluded=\" \$(rtk config 2>\/dev\/null | awk '\$/,/^') \"\$/p" "$H" | sed '1d;$d')"
-[ -n "$HOOK_LIST_AWK" ] \
-  && check "#4827 the hook's reading of rtk config is found in the hook" ok \
-  || check "#4827 the hook's reading of rtk config is found in the hook" "no rtk_excluded=\" \$(rtk config ... | awk '...') \" block in $H"
+# rtk's list is read by lib/rtk-excluded.sh, the one reader the hook also loads, so the suite cannot
+# read the list one way while the hook reads it another.
+# shellcheck source=lib/rtk-excluded.sh
+if . "$DIR/lib/rtk-excluded.sh" 2>/dev/null && type rtk_excluded_commands >/dev/null 2>&1; then
+  check "#4827 the shared reader of rtk's list, lib/rtk-excluded.sh, loads" ok
+else
+  check "#4827 the shared reader of rtk's list, lib/rtk-excluded.sh, loads" "it is missing or defines no rtk_excluded_commands"
+  rtk_excluded_commands() { return 0; }
+fi
 # shared_rtk_list <a checkout's payload folder, empty when installed> <rtk program>
 #   The shared list, one name per line, exit 0. Exit 1 with the reason when a checkout's file cannot
 #   be read, which is a failure. Exit 3 with the reason when, installed, this Mac has no list to read
@@ -921,7 +945,7 @@ shared_rtk_list() {
     echo "rtk is not installed on this Mac, so there is no rtk config to read the shared excluded list from"
     return 3
   fi
-  names="$("$rtk_bin" config 2>/dev/null | awk "$HOOK_LIST_AWK" | tr -s ' ' '\n' | sed '/^$/d')"
+  names="$(rtk_excluded_commands "$rtk_bin" | tr -s ' ' '\n' | sed '/^$/d')"
   if [ -z "$names" ]; then
     echo "rtk's config on this Mac holds no [hooks] exclude_commands list, so no pull has written the shared list into it"
     return 3

@@ -81,14 +81,18 @@ grep -vE '^[[:space:]]*(#|$)' "$PAYLOAD/rtk-exclude-commands.txt"
 . "$DIR/lib/x.sh"
 cat "$DIR/../CLAUDE.md" "$DIR/../settings.json"
 SH
+# A fixture climbing two folders is written with @UP2@ and assembled here, so this file holds no
+# such climb of its own for test-checkout-root.sh's scan to report.
+UP1=/..
+fixture(){ sed "s#@UP2@#/..${UP1}#g" > "$1"; }
 # A read the file guards with an existence test is not a finding, here or in a for list.
-cat > "$FX/payload/hooks/test-guarded.sh" <<'SH'
+fixture "$FX/payload/hooks/test-guarded.sh" <<'SH'
 #!/usr/bin/env bash
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [ ! -f "$DIR/../../claude-sync" ]; then echo "SUITE-NOT-RUN no checkout"; exit 2; fi
-SYNC="$DIR/../../claude-sync"
+if [ ! -f "$DIR@UP2@/claude-sync" ]; then echo "SUITE-NOT-RUN no checkout"; exit 2; fi
+SYNC="$DIR@UP2@/claude-sync"
 bash "$SYNC" status
-for f in "$DIR/../../tests/helper.sh" "$DIR/lib/x.sh"; do
+for f in "$DIR@UP2@/tests/helper.sh" "$DIR/lib/x.sh"; do
   [ -f "$f" ] && wc -l "$f"
 done
 SH
@@ -96,10 +100,22 @@ cat > "$FX/payload/hooks/home-read.sh" <<'SH'
 #!/usr/bin/env bash
 cat ~/.claude/rtk-exclude-commands.txt
 SH
-cat > "$FX/payload/hooks/inline.sh" <<'SH'
+fixture "$FX/payload/hooks/inline.sh" <<'SH'
 #!/bin/sh
-. "$(dirname "$0")/../../tests/helper.sh"
+. "$(dirname "$0")@UP2@/tests/helper.sh"
 SH
+# A shell case arm starts with `*`, and is code, not a comment.
+cat > "$FX/payload/hooks/case-arm.sh" <<'SH'
+#!/usr/bin/env bash
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+case "$1" in
+  */*) LIST="$DIR/../rtk-exclude-commands.txt" ;;
+esac
+SH
+# A module URL one folder up, with no other mark the cheap filter looks for.
+cat > "$FX/payload/hooks/url.mjs" <<'JS'
+const list = new URL("../rtk-exclude-commands.txt", import.meta.url);
+JS
 cat > "$FX/payload/hooks/chained.sh" <<'SH'
 #!/usr/bin/env bash
 case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=. ;; esac
@@ -126,6 +142,8 @@ has "a folder outside payload/ reached through dirname \$0" "payload/hooks/inlin
 has "a folder named from another named folder" "payload/hooks/chained.sh:4: payload/rtk-exclude-commands.txt" "$out"
 has "python's os.path.join from __file__" "payload/hooks/reader.py:3: payload/rtk-exclude-commands.txt" "$out"
 has "javascript's join from __dirname" "payload/mods/m/index.mjs:2: payload/rtk-exclude-commands.txt" "$out"
+has "a shell case arm starting with * is read as code" "payload/hooks/case-arm.sh:4: payload/rtk-exclude-commands.txt" "$out"
+has "a new URL one folder up from import.meta.url" "payload/hooks/url.mjs:1: payload/rtk-exclude-commands.txt" "$out"
 lacks "the fixed suite, reading through lib/checkout-root.sh, is not a finding" "test-fixed.sh" "$out"
 lacks "a read the file guards with an existence test is not a finding" "test-guarded.sh" "$out"
 

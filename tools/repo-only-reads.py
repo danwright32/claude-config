@@ -19,7 +19,8 @@ A read of the repository through lib/checkout-root.sh (`$REPO/...`, `$PAYLOAD/..
 finding: that is how a suite reads the checkout and says so when it is not in one. Nor is a target
 the same file tests for existence anywhere (`[ -f "$DIR/../../claude-sync" ]`, `os.path.exists`,
 or a `for` list whose variable is tested in the next lines): such a file already handles its absence.
-Lines that start a comment are skipped; text inside a string is read as code.
+Lines that are only a comment (`#` in shell and Python; `//`, `/*` or `* ` in JavaScript) are
+skipped; text inside a string is read as code.
 
 Prints `<path>:<line>: <what it reaches> <why>` for each finding, sorted. Exit 0 with none, 1 with
 any, 2 when it cannot run (a missing argument, an unreadable list, an empty tree list).
@@ -99,9 +100,13 @@ def resolve_rhs(rhs, selfdir, known):
     return None
 
 
-def is_comment(line):
+def is_comment(line, js):
+    """A line that is only a comment: `#` in shell and Python, and in JavaScript `//`, `/*` or the
+    `* ` that continues a block comment. A shell case arm such as `*/*)` is code."""
     s = line.lstrip()
-    return s.startswith("#") or s.startswith("//") or s.startswith("*")
+    if not js:
+        return s.startswith("#")
+    return s.startswith("//") or s.startswith("/*") or s == "*" or s.startswith("* ") or s.startswith("*/")
 
 
 def reads_in(text, path):
@@ -109,7 +114,8 @@ def reads_in(text, path):
     from the installed config."""
     selfdir = posixpath.dirname(path)
     lines = text.split("\n")
-    assigns = [line for line in lines if "=" in line and not is_comment(line)]
+    js = path.endswith((".js", ".mjs", ".cjs", ".ts"))
+    assigns = [line for line in lines if "=" in line and not is_comment(line, js)]
     known, seen_values = {}, {}
     for _ in range(3):  # a folder named from another named folder, a few levels deep
         for line in assigns:
@@ -126,7 +132,7 @@ def reads_in(text, path):
         if known and path.endswith(".py") else None
     found = []  # (line number, target, how, whether this mention only tests that it exists)
     for n, line in enumerate(lines, 1):
-        if is_comment(line):
+        if is_comment(line, js):
             continue
         # A path in a `for` list whose loop variable is tested for existence in the next lines is
         # read only where it is there.
@@ -225,7 +231,7 @@ def main():
         read += 1
         text = raw.decode("utf-8", "replace")
         if "/.." not in text and ".claude/" not in text and "CLAUDE_HOME" not in text \
-                and "__dirname" not in text and "__file__" not in text:
+                and "__dirname" not in text and "__file__" not in text and "import.meta" not in text:
             continue
         for n, target, how in reads_in(text, path):
             why = judge(target, a.root, trees, top_files)
