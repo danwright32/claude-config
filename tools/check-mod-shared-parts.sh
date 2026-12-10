@@ -124,9 +124,10 @@
 #             or a list of the keys)                            by every copy). One key read alone passes.
 #   api-merge                                                   apiMerges(api) and namesApiMerge(text) from
 #             reading a merge sent through GitHub's API by     the copy of hooks/apimerge.ts kept at
-#             hand: a pull request's merge address in a        hooks/mod-kit/apimerge.ts (#4788: scope
-#             pattern (pulls\/...\/merge), or the merging      modes read them itself, and the bigger is
-#             mutation's name (mergePullRequest)               better guard did not read them at all)
+#             hand: a pull request's merge address in a        hooks/mod-kit/apimerge.ts (#4788: so scope
+#             pattern (pulls\/...\/merge), or the merging      modes' overnight judge and the bigger is
+#             mutation's name (mergePullRequest)               better guard's merge hold read a merge
+#                                                               sent through the API one way)
 #   unanswered-read                                             askedTwice from the copy of hooks/reask.ts
 #             reading by hand that a call to another mod's     kept at hooks/mod-kit/reask.ts (#3673: which
 #             noun went unanswered: a pattern written in       failure is asked again, how often in one

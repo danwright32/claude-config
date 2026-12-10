@@ -11752,9 +11752,18 @@ runs. Where it runs and what it names each say which repository that is:
 The outer filter (`mergeIn`) passed a command to the judging only where its text says merge.
 `gh pr $ACT 34` does not, so the filter also passes text that reads as gh with a word filled
 in where `pr` or `merge` would stand (`GH_FILLED`), with the repository flag allowed after
-`pr`. Both are looked for in the line as the shell joins it, so a backslash at a line's end
-hides neither. It passes no script and no alias: a command
-that never says what it does is still not judged before it runs.
+`pr`. A merge sent through the API need not say the word either: a GraphQL document that adds
+a pull request to the merge queue names `enqueuePullRequest` and nothing else, so the filter
+also passes text that mod-kit's `namesApiMerge` says names a merge through the API, the same
+reading the judging asks of a command it cannot read. All three are looked for in the line as
+the shell joins it, so a backslash at a line's end hides none. It passes no script and no
+alias: a command that never says what it does is still not judged before it runs.
+
+`namesApiMerge` and `apiMergeRepos` look for a merge address among the same words: what
+stands between spaces and quotes, and between the shell's marks that end a word or a command
+(`;`, `&`, `|`, a parenthesis, `<`, `>`, a backtick), so an address with `;` or `)` straight
+after it is read as one. A word is tried whole as well, since an address holds such a mark
+where the shell fills a part of it in (`pulls/$(n)/merge`).
 
 The new routes write `merge-placed` with `why` `no-checkout`, `another-repository` or
 `api-document`, the repository a command names in `named`, and the same outcomes as the cases
@@ -11820,11 +11829,16 @@ Not covered, each known:
   on this Mac, holds that merge until it is sent from a checkout.
 - A merge of one branch into another whose head is a commit rather than a branch's name: gh
   finds no pull request by it, so it runs.
+- A merge address behind a program the shell fills in, whose pull request number is a command
+  substitution with a space in it (`$G api -X PUT repos/o/r/pulls/$(cat n.txt)/merge`), is not
+  read as naming a merge: the address is looked for between spaces. With gh written out the
+  same command is held. Read from the code, not run.
 - A GraphQL document with a word the shell fills in inside it (`mutation { $FIELD(...) }`) is
   read as written, since a `$` there is most often a GraphQL variable.
 - A GraphQL document the guard cannot read is judged only where the command's text says merge
-  somewhere, since the outer filter passes nothing else: `gh api graphql -f query="$Q"` with
-  no such word runs unjudged, as `-F query=@q.graphql` does. Phase 2 (#4767).
+  somewhere, since nothing else in such a command gets it past the outer filter:
+  `gh api graphql -f query="$Q"` with no such word runs unjudged, as `-F query=@q.graphql`
+  does. Phase 2 (#4767).
 - Scope modes' overnight judge reads a GraphQL document the shell fills in whole as written,
   so a merge sent as `-f query="$Q"` is not refused overnight as a merge. It was not before
   this change either.

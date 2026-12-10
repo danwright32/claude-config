@@ -621,7 +621,11 @@ record beside that promise before it merges, and the guard holds the merge until
    number, is held where it may be a job's, with the step of sending it as gh pr merge with the
    number. A merge of one branch into another through the API is held only where the branch it
    merges in has an open pull request whose own merge would be held, and the refusal names
-   that pull request: merge it instead. A gh command whose word for what it does is
+   that pull request: merge it instead. Where the command does not write that branch out (its
+   head is filled in by the shell, or sent from a file or as a body), the guard cannot tell
+   which branch it is, so the merge is held wherever an open pull request could be a job's:
+   send it again with the branch written out (-f head=<branch>), and it is judged by that
+   branch. A gh command whose word for what it does is
    filled in by the shell (a variable where pr or merge would stand) is held wherever the merge
    of the pull request it names would be, and the refusal says the guard cannot tell whether it
    is a merge: where it merges nothing, send it again with that word written out. A merge

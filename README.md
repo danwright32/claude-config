@@ -14003,8 +14003,8 @@ with the pull request the address names, as the address spells it, or by a Graph
 or not; `namesApiMerge` says whether words could send one, for a command whose program the shell
 fills in. The scan fails a mod line holding a pull request's merge address in a pattern
 (`pulls\/...\/merge`) or the merging mutation's name. `tests/api-merge-fixtures.ts` holds the
-reader to 11 calls as mod-kit's gh reader gives them, and a mod's tests answer a `gh api` call
-from a copy of that table.
+reader to the calls it lists, as mod-kit's gh reader gives them, and a mod's tests answer a
+`gh api` call from a copy of that table.
 Text Dan approves in a picker is judged by one check, `askFault` in `hooks/shown.ts`, kept by each
 mod that reads a picker's answer at `hooks/mod-kit/shown.ts` (#3321, built for the lesson picker in
 #3295 and moved here unchanged). Claude Code's dialog cuts a question at 2,000 characters and draws
@@ -17472,8 +17472,9 @@ from may not be on disk. A merge sent through GitHub's API
 is, by mod-kit's one reading of such calls (`hooks/apimerge.ts`, which scope modes' overnight
 judge reads through too); one sent as a GraphQL document, which names no pull request by number,
 is held where an open pull request may be a job's, with the step of sending it as
-`gh pr merge <number>`; a merge of one branch into another (`repos/<owner>/<name>/merges`) is
-held only where the branch it merges in is the head of a pull request whose own merge would be
+`gh pr merge <number>`, whether or not the command says merge (a document that adds a pull
+request to the merge queue names only `enqueuePullRequest`); a merge of one branch into another
+(`repos/<owner>/<name>/merges`) is held only where the branch it merges in is the head of a pull request whose own merge would be
 held, as that merge is and naming that pull request, so merging `main` into `dev` runs; and one
 behind a program the shell fills in (`$G api ...pulls/34/merge`) is held as a command that
 cannot be read and names a merge, in its folder's repository and in the one its address names.
