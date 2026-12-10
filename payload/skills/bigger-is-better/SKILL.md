@@ -612,7 +612,18 @@ record beside that promise before it merges, and the guard holds the merge until
    a script fed to a shell), or a merge from a folder it could not follow. That refusal names
    what it could not read and the one step past it: name the pull request by its number, write
    out in plain words what the command runs, or run it from a folder written out. Take that
-   step. The same command sent again unchanged is held again. A merge naming a pull request
+   step. The same command sent again unchanged is held again. Where a merge is sent from makes
+   no difference to whether it is judged: one sent from a folder in no checkout, and one that
+   names another repository than its folder's, is judged in the repository it is of, as the
+   same merge sent from that repository's checkout is. Nor does the route: a merge sent through
+   GitHub's API (gh api, to a pull request's merge address) is judged as gh pr merge with that
+   pull request's number is, and one that names no pull request by number (a GraphQL document,
+   a merge of one branch into another) is held where it may be a job's, with the step of
+   sending it as gh pr merge with the number. A gh command whose word for what it does is
+   filled in by the shell (a variable where pr or merge would stand) is held wherever the merge
+   of the pull request it names would be, and the refusal says the guard cannot tell whether it
+   is a merge: where it merges nothing, send it again with that word written out. A merge
+   naming a pull request
    that GitHub did not give the guard (an error, a time out) is held too: send the same merge
    again, and where the same reason comes back, tell Dan what GitHub said. The guard also holds
    a merge of a pull request under no pass (none on its branch or an issue it closes) while this

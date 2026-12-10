@@ -2425,7 +2425,12 @@ is still asked once at bedtime and closed if unanswered.
   (`gh pr -R o/x merge 7`, `gh -X PUT api ...`) it still refuses as unreadable, where the gates read
   it as gh does; the table leaves the repository off those rows and says why. Since #1188 the
   gates' reading is the one every hook shares (`hooks/lib/shell-words.py`), and it also looks past
-  the shell's `exec` and `command` in front of gh or git, which this judge does not.
+  the shell's `exec` and `command` in front of gh or git, which this judge does not. Since #4788
+  this judge reads a merge sent through GitHub's API with mod-kit's `hooks/apimerge.ts`, kept as
+  a byte for byte copy, which takes whatever stands where the pull request's number does: it
+  now also refuses a REST merge whose number the shell fills in (`pulls/$N/merge`), which it
+  passed before. The gates' answer for that address is not measured, so it is a row of its own
+  in `tests/mergedeploy.test.ts` and not one of the shared table.
 
 ### Sleep mode phase 2: nothing pages Dan while asleep (#841), built
 
@@ -11421,7 +11426,9 @@ gets, so a reason to hold added there holds on every route (3). What each case l
   and a written out command that merges nothing is not a merge.
 - **The repository the command names cannot be read** (`--repo "$R"`): it is taken as the
   repository of the folder it runs in, the only one whose jobs are judged there, and the pull
-  request it names is read and judged there as a named one.
+  request it names is read and judged there as a named one. One the guard can read that is
+  not its folder's was passed with no lookup until #4788, and so was a merge from a folder in
+  no checkout ("Merges the hold did not place" below).
 - **The folder cannot be followed** (`unfollowed-folder`). The merge may be in any repository
   a bigger pick or a record that does not read is kept for, so each of those the command does
   not rule out by the repository it names is looked in. A pull request the command names is
@@ -11457,8 +11464,10 @@ gets, so a reason to hold added there holds on every route (3). What each case l
 
 A hold with no pull request read is a `merge-held` event whose `pr` is null, with the case in
 `why`, and for `pull-unread` the word the command named in `named` and gh's reason in `error`.
-The first three cases write `merge-placed` events with the case in `why` and how it ended in
-`outcome` (`judged`, `cleared`, `unplaced`, which is a held merge, or `unnamed`, which is a
+The first three cases, and since #4788 a merge from a folder in no checkout, one naming
+another repository than its folder's and one sent as a GraphQL document (`no-checkout`,
+`another-repository`, `api-document`, "Merges the hold did not place" below), write
+`merge-placed` events with the case in `why` and how it ended in `outcome` (`judged`, `cleared`, `unplaced`, which is a held merge, or `unnamed`, which is a
 command that cannot be read and names no merge). A merge naming no pull request writes one, and
 so does a merge from a folder the guard cannot follow that names its pull request. A merge that
 may be of any pull request (a command that cannot be read, or a folder the guard cannot follow
@@ -11480,7 +11489,10 @@ Decided here, each for a reason:
   helper command the guard can read already names its pull request.
 - **An unreadable command is not judged as the pull requests it might merge.** Judging asks
   Dan about deleted files and writes `merge-passed`, which would be said of a pull request the
-  command may never touch. So the check is only whether an open pull request is a job's.
+  command may never touch. So the check is only whether an open pull request is one the guard
+  would hold a merge of: a job's under a bigger pick, one kept under a record that does not
+  read, or, since #4700, one under no pass while the session holds a bigger pick nothing names
+  (`couldBe` and `anyHeld`).
 - **A hold for an unreadable command falls only on one that names a merge** (Dan's pick of
   2026-12-09, quoted beside the rule above). As first built it fell on any unreadable command
   holding the word merge, a test loop over `tests/test-merge-target.sh` among them. A hold can
@@ -11490,10 +11502,13 @@ Decided here, each for a reason:
   by anything but a setting, a declaration or a `for` list of the same line (`read H`, a
   variable from the session's environment, a file it sources) is not seen, so such a line
   passes. Three things
-  are passed that were held as first built, each as it was before #4638: a command whose word
+  were passed that were held as first built, each as it was before #4638: a command whose word
   merge the shell fills in from outside the command, one whose only merge is git's own, and
-  one that asks GitHub's API to merge through a program the shell fills in. The guard reads
-  no merge through `gh api` in a command it can read either (`mergeOf`).
+  one that asks GitHub's API to merge through a program the shell fills in. The guard then
+  read no merge through `gh api` in a command it could read either. Since #4788 the first is
+  held where it is gh with the word filled in where `pr` or `merge` would stand, the third is
+  held, and `mergeOf` reads a merge sent through `gh api`
+  ("Merges the hold did not place" below). One whose only merge is git's own is still passed.
 - **The words that name a merge are the guard's own, not the merge gates'**, but for the
   helper's file, which mod-kit names (above). The gates' shared
   readers (`payload/hooks/lib/merge-target.sh` and `merge-selector.py`) are bash and python
@@ -11641,10 +11656,128 @@ Must always be true:
   job built on a branch already exempted, or claimed under another offer, merges unheld. A pick
   whose job was offered again, or never built, is named at every merge of a pull request under
   no pass until its offer is swept. A merge from a folder in no checkout, and one naming with
-  `--repo` another repository than its folder's, are judged for nothing, as before this change.
+  `--repo` another repository than its folder's, were judged for nothing, as before this change,
+  until #4788 ("Merges the hold did not place" below).
   A merge another session sends, or one made on GitHub itself, is not this hook's. A pick that
   already shipped unclaimed still has no result on record: the hold stops the next one and
   repairs none.
+
+### Merges the hold did not place (#4788), built 2026-12-10
+
+Phase 1 of 2 of the version Dan picked on 2026-12-10 for #4788 and #4767, "Bigger
+(Recommended)". The hold judged a merge only in the checkout its folder is in, and read a
+merge only as `gh pr merge` or the merge helper, so four routes ran with nothing asked: a merge
+sent from a folder in no checkout, one whose `--repo` names another repository than its
+folder's, one sent through GitHub's API, and `gh pr $ACT 34`, whose word for what gh does the
+shell fills in. Phase 2 (#4767) judges after the fact what no hook can read before it runs.
+
+Must always be true:
+
+1. A merge sent from a folder that is in no checkout is never run unjudged while a job under a
+   bigger pick, a record the guard cannot read, or a bigger pick nothing names could be what it
+   merges.
+2. A merge whose command names another repository than its folder's is judged in the
+   repository it names, as the same merge sent from that repository's checkout is.
+3. A merge sent through GitHub's API is judged as the same merge sent with `gh pr merge` is,
+   whether gh is written out or filled in by the shell.
+4. A gh command whose word for what it does is filled in by the shell is held wherever the
+   merge of the pull request it names would be held, and the hold says the guard cannot tell
+   whether it is a merge.
+5. Every hold this change adds names a step the sender can take that gets the merge judged or
+   run.
+6. No mod keeps its own reading of a merge sent through GitHub's API: the one reading is
+   mod-kit's.
+
+`placedHeld` puts each merge in the repository it is of before `judgedIn`, the old judging,
+runs. Where it runs and what it names each say which repository that is:
+
+- **A folder in no checkout** (`no-checkout`), with no repository named that the guard can
+  read. gh has no repository to answer for there, so the merge may be in any repository the
+  guard keeps something for, and it is checked as a merge from a folder the guard cannot
+  follow is (`unfollowedHeld`, with words of its own): a pull request it names is read in each
+  checkout a job or a record is kept for and judged where it is found, one it does not name is
+  held where an open pull request there is a job's, and with only a bigger pick nothing names
+  it is held, since the guard cannot tell whether the pull request is built under a pass. The
+  step is to send it from a folder in the checkout, or naming the repository and the pull
+  request. Where the guard keeps nothing, it runs with no lookup.
+- **A repository the command names that is not its folder's** (`another-repository`,
+  `elsewhereHeld`). Where the guard keeps a job, a pass or a record for a checkout of that
+  repository, the merge is judged there exactly as the same merge sent from that checkout is,
+  but for the folder's branch, which says nothing of the pull request. Where it keeps none, no
+  job and no record that names a branch is of that repository, and two things kept for no
+  repository are left. A bigger pick nothing names: the pull request is read by the name the
+  command gives it, an open one is held as one under no pass, and the hold names both ways
+  out, which are to claim the job the pick is for where it is built, or to claim this pull
+  request from a checkout of its repository. A record that does not read and names no branch:
+  the merge is held with the step of sending it from a checkout of the named repository,
+  which alone can say the record is not for it. gh is given the repository by name, so it runs
+  in the session's own folder, or in the home folder once that is gone, and never in the
+  folder the merge was sent from, which may not be on disk: a hold whose reading could never
+  succeed would have no way out (5).
+- **A merge sent through GitHub's API.** `mergeOf` reads a `gh api` call with mod-kit's
+  `apiMerges`. A REST merge of a pull request (`repos/<owner>/<name>/pulls/<n>/merge`) is the
+  merge of that pull request in that repository, and is placed and judged as
+  `gh pr merge <n> --repo <owner>/<name>` is. A merge of one branch into another
+  (`repos/.../merges`) names no pull request, and is held where an open one could be a job's,
+  with the step of sending it as the merge of a pull request. A GraphQL document names its
+  pull request by an id, which gives no number and no repository, so it may be in any
+  repository whatever folder it is sent from (`api-document`): it is checked as a merge from
+  an unfollowed folder that names no pull request, with the step of sending it as
+  `gh pr merge <number>`. A document the guard cannot read (sent from a file or as a body) is
+  held as a command that may merge, with the step of writing the document out. A call through
+  a program the shell fills in names a merge where its words could send one (`namesApiMerge`)
+  and is held as any unreadable command that names a merge is.
+- **A word the shell fills in where `pr` or `merge` would stand** (`gh pr $ACT 34`,
+  `gh $SUB merge 34`). `mergeOf` reads it as the merge of the pull request it names, with the
+  word in `filled`, so it is held only where that merge would be, in that merge's words, and
+  then says the guard cannot tell whether it is a merge and that the command is not held once
+  the word is written out (`Hold.maybe`, and a note on the card).
+
+The outer filter (`mergeIn`) passed a command to the judging only where its text says merge.
+`gh pr $ACT 34` does not, so the filter also passes text that reads as gh with a word filled
+in where `pr` or `merge` would stand (`GH_FILLED`). It passes no script and no alias: a command
+that never says what it does is still not judged before it runs.
+
+The new routes write `merge-placed` with `why` `no-checkout`, `another-repository` or
+`api-document`, the repository a command names in `named`, and the same outcomes as the cases
+above. The watcher, which ends a pass once its pull request merges, reads a REST merge of a
+pull request as the merge of that pull request, and writes `merge-unread` with `why`
+`no-pull-named` for a merge by document or of branches, which names none to ask about.
+
+Decided here, each for a reason:
+
+- **The API reading is mod-kit's, kept in each mod as a copied file** (`hooks/apimerge.ts`,
+  copied byte for byte to `hooks/mod-kit/apimerge.ts`), not a member of `$.modkit`. A session
+  can run a newer guard against an older loaded mod-kit, which would give no such member, and
+  a merge would then read as none. Scope modes' overnight judge reads through the same file,
+  and `tools/check-mod-shared-parts.sh` fails a mod that reads such a merge by hand (6).
+- **A GraphQL merge may be in any repository.** Its document names the pull request by an id,
+  and the guard asks GitHub nothing to turn that id into a number and a repository, so it is
+  checked wherever something is kept, whatever folder it is sent from.
+- **`gh pr $ACT 34` is judged as the merge of pull request 34, and `gh $ARGS` is not held**
+  (the orchestrating session's choice of 2026-12-10 between the two readings). The narrow
+  reading holds only where a merge of a named pull request would be held, and a line that is
+  all one variable is left to phase 2.
+- **A merge naming a repository with no checkout is held while a bigger pick has no claim**
+  (the orchestrating session, 2026-12-10), with both ways out in the hold.
+- **A record that does not read and names no branch holds a `--repo` merge of a repository
+  the guard knows no checkout of** (the orchestrating session, 2026-12-10). Before this
+  change that merge ran. The record may be for a branch of that repository, and only a
+  checkout of it can say otherwise.
+- **The shared reading takes whatever stands where the pull request's number does**, so scope
+  modes' overnight judge now refuses `pulls/$N/merge` too, which it passed before (the
+  orchestrating session, 2026-12-10). That is a tightening outside this guard.
+
+Not covered, each known:
+
+- A merge run by a script or an alias whose command never says merge, and one made on
+  GitHub's website: phase 2 (#4767).
+- `gh $ARGS`, a gh command that is all one variable, and an API address that is itself a
+  variable.
+- The watcher still ends no pass for a merge sent from a folder in no checkout, or for one
+  naming another repository than its folder's.
+- A record that does not read and names no branch, with no checkout of the named repository
+  on this Mac, holds that merge until it is sent from a checkout.
 
 ### The deleted file and pairing questions, asked from parts (#4402, stage 1), built 2026-12-06
 
