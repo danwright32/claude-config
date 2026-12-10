@@ -145,11 +145,12 @@ mah_fault(){
   [ "$n" -ge "$MAH_FAULTS" ] || return 0
   # Made with noclobber: of several runs whose faults reach the count together, one writes it.
   if ( set -C; printf 'until %s\nsince %s\nwhy %s\n' "$(( t + MAH_BREAKER_SECONDS ))" "$t" "$why" > "$MAH_DIR/breaker" ) 2>/dev/null; then
-    rm -f "$f" 2>/dev/null
+    # The breaker stops every subcommand, so every count ends with it, or one left at two would trip
+    # the next breaker on the first fault after this one ends, rather than the third.
+    rm -f "$MAH_DIR"/faults.* 2>/dev/null
     MAH_TRIPPED=1; MAH_UNTIL=$(( t + MAH_BREAKER_SECONDS )); MAH_WHY="$why"
   elif [ -e "$MAH_DIR/breaker" ]; then
-    # A breaker already stands for these faults. Left counted, they would trip the next one on the
-    # first fault after it ends, rather than the third.
+    # A breaker already stands for these faults: they end with it, as above.
     rm -f "$f" 2>/dev/null
   fi
   return 0

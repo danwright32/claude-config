@@ -12,6 +12,12 @@ set -uo pipefail
   exit 1
 }
 suite_deadline_arm || exit $?
+# A wait on a condition gives up at the one ceiling only a hang reaches (lib/hang-wait.sh).
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/hang-wait.sh" || {
+  echo "FAIL: $(basename "$0"): lib/hang-wait.sh is missing, so this suite's waits have no ceiling."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MA="$DIR/lib/merge-ahead.sh"
@@ -348,14 +354,14 @@ check_eq "#4770 a list GitHub would not give is unreadable, never clean" "sweep:
 reset; put "$REFS" '{"message":"odd"}'
 check_eq "#4770 an answer that is not a list of branches is unreadable, never clean" "sweep: unreadable api-error calls=1" "$(sweep)"
 
-# An option given last with no value after it is refused with exit 2, never read as nothing. The cap
-# is spent only by a script that does not answer; one that does is waited on no longer than it takes.
-trailing(){ # trailing <arguments...>: the exit code, or "hung" past the cap (20 s, a setting, not measured)
-  local p i=0
-  bash "$MA" "$@" >/dev/null 2>"$WORKDIR/stderr" & p=$!
-  while kill -0 "$p" 2>/dev/null && [ "$i" -lt 200 ]; do sleep 0.1; i=$((i + 1)); done
-  if kill -0 "$p" 2>/dev/null; then kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; echo hung; return; fi
-  wait "$p"; echo "$?"
+# An option given last with no value after it is refused with exit 2, never read as nothing. A script
+# that never answers is stopped at the hang ceiling and reads as "hung".
+trailing(){ # trailing <arguments...>: the exit code, or "hung"
+  bash "$MA" "$@" >/dev/null 2>"$WORKDIR/stderr" & TRAILING_PID=$!
+  if ! hang_wait '! kill -0 "$TRAILING_PID" 2>/dev/null'; then
+    kill "$TRAILING_PID" 2>/dev/null; wait "$TRAILING_PID" 2>/dev/null; echo hung; return
+  fi
+  wait "$TRAILING_PID"; echo "$?"
 }
 reset
 for args in "enabled --repo" "sweep --repo" "price --repo" "price-runs --repo" "price --repo $R --since" \

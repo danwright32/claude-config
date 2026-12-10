@@ -125,6 +125,12 @@ for n in 1 2 3 4 5 6 7 8 9 10; do
 done
 check_eq "#4770 a subcommand that faults on every run reaches the breaker, though another answers in each run" " 1 2 31 off off off off off off off" "$trail"
 check_eq "#4770 and the breaker names the subcommand that faulted" "why sweep exited 3" "$(grep '^why ' "$D/breaker" 2>/dev/null)"
+# A breaker covers every subcommand, so the faults another one had counted when it was written are
+# cleared with it: once it ends, each count starts again from none.
+reset; script 'exit 3'
+mah_run "$T" "" record-merge; mah_run "$T" "" sweep; mah_run "$T" "" sweep; mah_run "$T" "" sweep
+check_eq "#4770 writing the breaker clears every subcommand's count, not only the one that wrote it" "1|no|no" \
+  "$MAH_TRIPPED|$(there "$D/faults.record-merge")|$(there "$D/faults.sweep")"
 reset; script '[ "$1" = sweep ] && exit 3; echo "$1: fine"'
 mah_run "$T" "" sweep; mah_run "$T" "" sweep
 mah_run "$T" "" enabled && mah_ok enabled
