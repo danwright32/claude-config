@@ -91,7 +91,9 @@
 #
 # Exit: 0 every window measured or empty, 1 GitHub did not answer for something a window needed, 75 it
 # stopped at the GitHub allowance floor (what it printed is partial; run again, it resumes), 64 arguments it cannot read, 3
-# the allowance helper (payload/hooks/lib/gh-allowance.sh) could not be loaded, so nothing was asked. Every
+# the allowance helper (payload/hooks/lib/gh-allowance.sh) could not be loaded, so nothing was asked, 4
+# another report with the same arguments still has the checkpoint open (the helper names its pid on
+# stderr), so nothing was asked. Every
 # number in this header is one the code sets or a definition, not measured.
 set -uo pipefail
 
@@ -168,7 +170,10 @@ failed=""
 # is the same report, so one stopped or killed part way and run again within a day reads back what it
 # had read and asks GitHub for the rest. It keeps the clock of the run it resumes, so a relative
 # window ends where that run's did. It is closed when the report reaches its end, whatever it found.
-if gha_checkpoint_open merge-gap-report "$repo $window $windows"; then
+ckpt=0; gha_checkpoint_open merge-gap-report "$repo $window $windows" || ckpt=$?
+# Another report with the same arguments is still going, which the helper has named on stderr.
+[ "$ckpt" != 2 ] || exit 4
+if [ "$ckpt" = 0 ]; then
   now="$(gha_checkpoint_value now "$now")"
   if [ -n "$GHA_CKPT_RESUMED" ]; then
     say "merge-gap: resumed the run started at $(gha_et "$GHA_CKPT_RESUMED"), reading back the $GHA_CKPT_KEPT answers it kept; its windows end at $(iso "$now")."

@@ -669,6 +669,59 @@ out="$(GH_ALLOWANCE_GH="$WORKDIR/bin/gh-last" run_sh 'gha_checkpoint_open killed
 check "#4830 ... and the next run reads the kept page and asks only for the one it lost" $'[1]\n[2]\nrc=0' "$out"
 check_eq "#4830 ... one call" "api https://api.github.com/x?page=2" "$(cat "$FAKE_LOG")"
 
+# Two runs of one checkpoint at once: the second is refused while the first lives, since it would ask
+# for and keep the same answers and the first one's close would remove its folder under it. The
+# lock is a hidden file beside the folder, holding the pid of the run that has it open.
+scenario $'core 4000 5000 1796938557 -\t[1]' $'core 3999 5000 1796938557 -\t[2]'
+run_sh 'gha_checkpoint_open busy k; gha_gh api x' >/dev/null
+ck="$(ls -d "$GH_ALLOWANCE_CHECKPOINT_DIR"/busy/*)"; lock="${ck%/*}/.${ck##*/}.lock"
+check_eq "#4830 a run that ended without closing leaves its lock behind, with its pid" "yes" "$([ -s "$lock" ] && echo yes || echo no)"
+printf '%s\n' "$$" > "$lock"
+out="$(run_sh 'gha_checkpoint_open busy k; echo "rc=$? ck=[${GHA_CHECKPOINT:-}]"; gha_gh api x')"
+check "#4830 a second run while the first lives is refused, 2, with no checkpoint" "rc=2 ck=[]" "$out"
+check "#4830 ... naming the run that has it and what to do" "another run (pid $$) has the checkpoint" "$out"
+check "#4830 ... and the lock to remove if no such run is going" "remove $lock" "$out"
+check_eq "#4830 ... leaving the first run's folder and answers as they were" "1" "$(ls "$ck" | grep -c '^a\.')"
+dead="$(bash -c 'echo $$')"
+printf '%s\n' "$dead" > "$lock"
+out="$(run_sh 'gha_checkpoint_open busy k; echo "rc=$? kept=$GHA_CKPT_KEPT"; echo "holder=$(cat '"$(printf %q "$lock")"')"; echo "me=$$"')"
+check "#4830 a lock whose run has gone is taken over, and the checkpoint resumed" "rc=0 kept=1" "$out"
+check_eq "#4830 ... the lock now this run's" "1" "$(printf '%s\n' "$out" | awk -F= '/^holder=/ { h = $2 } /^me=/ { m = $2 } END { print (h == m && h != "") }')"
+out="$(run_sh 'gha_checkpoint_open busy k; gha_checkpoint_close; echo closed')"
+check_eq "#4830 closing removes the lock with the folder" "gone" "$([ -e "$lock" ] && echo left || echo gone)"
+run_sh 'gha_checkpoint_open busy k; GHA_SAID=low; gha_stop_exit "the reader"' >/dev/null 2>&1
+ck="$(ls -d "$GH_ALLOWANCE_CHECKPOINT_DIR"/busy/*)"; lock="${ck%/*}/.${ck##*/}.lock"
+check_eq "#4830 a run that stops for the allowance lets go of the lock and keeps the folder to resume" "gone|kept" "$([ -e "$lock" ] && echo left || echo gone)|$([ -d "$ck" ] && echo kept || echo gone)"
+
+# The sweep never removes a folder a live run has open, however long it has been left.
+scenario
+mkdir -p "$GH_ALLOWANCE_CHECKPOINT_DIR/other/held"; printf '%s\n' "$$" > "$GH_ALLOWANCE_CHECKPOINT_DIR/other/.held.lock"
+touch -t "$(hours_ago 25)" "$GH_ALLOWANCE_CHECKPOINT_DIR/other/held"
+run_sh 'gha_checkpoint_open sweep2 k' >/dev/null
+check_eq "#4830 a folder left 25 hours whose run still lives is kept by the sweep" "left" "$([ -e "$GH_ALLOWANCE_CHECKPOINT_DIR/other/held" ] && echo left || echo gone)"
+
+cat > "$WORKDIR/held.py" <<'PYH'
+import os, sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import gh_allowance
+gh_allowance.checkpoint_open("pyheld", "k")
+folder = os.environ["GHA_CHECKPOINT"]
+lock = os.path.join(os.path.dirname(folder), "." + os.path.basename(folder) + ".lock")
+print("mine", open(lock).read().strip() == str(os.getpid()))
+with open(lock, "w") as f:
+    f.write(sys.argv[2] + "\n")
+try:
+    gh_allowance.checkpoint_open("pyheld", "k")
+    print("opened twice")
+except gh_allowance.CheckpointHeld as e:
+    print("held", "GHA_CHECKPOINT" in os.environ)
+PYH
+scenario
+out="$(python3 "$WORKDIR/held.py" "$DIR/lib" "$$" 2>&1)"
+check "#4830 Python: the lock holds the Python process's own pid, not the helper's" "mine True" "$out"
+check "#4830 Python: a checkpoint another live run holds raises CheckpointHeld, with no checkpoint set" "held False" "$out"
+
 cat > "$WORKDIR/ckpt.py" <<'PYC'
 import sys
 sys.dont_write_bytecode = True

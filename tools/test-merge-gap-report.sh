@@ -238,6 +238,19 @@ check_eq "#4830 ... the same rows as the whole run" "$whole_pairs" "$(cat "$MERG
 check_eq "#4830 ... with as many calls over both runs as the one whole run, none asked twice" "$whole_calls" "$(grep -c . "$FX/gh-calls")"
 check_eq "#4830 ... and the checkpoint closed" "" "$(ls "$GH_ALLOWANCE_CHECKPOINT_DIR"/merge-gap-report/ 2>/dev/null)"
 
+# Two reports with the same arguments at once: the second stops, asking nothing, while the first lives.
+world; echo 503 > "$FX/remaining"
+GH_ALLOWANCE_WAIT=0 gap >/dev/null
+ck="$(ls -d "$GH_ALLOWANCE_CHECKPOINT_DIR"/merge-gap-report/*)"; lock="${ck%/*}/.${ck##*/}.lock"
+check_eq "#4830 a report stopped at the floor lets go of its checkpoint's lock" "gone" "$([ -e "$lock" ] && echo left || echo gone)"
+printf '%s\n' "$$" > "$lock"; : > "$FX/gh-calls"
+out="$(gap 2>&1)"; rc=$?
+check_eq "#4830 a report whose checkpoint another live run holds exits 4" "4" "$rc"
+check "#4830 ... saying another report with the same arguments is running" "another run (pid $$) has the checkpoint" "$(cat "$WORKDIR/gap-err")"
+check_eq "#4830 ... having asked GitHub nothing" "0" "$(grep -c . "$FX/gh-calls")"
+check_eq "#4830 ... and left the first run's checkpoint as it was" "yes" "$([ -f "$ck/started" ] && echo yes || echo no)"
+rm -f "$lock"
+
 # A relative window resumes with the clock of the run it resumes, so its windows end where that
 # run's did, not an hour later.
 world; quiet_window 2026-10-25T00:00:00Z 2026-10-31T23:59:59Z; echo 503 > "$FX/remaining"

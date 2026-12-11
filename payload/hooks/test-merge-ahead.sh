@@ -167,6 +167,20 @@ check_eq "#4830 run again, it gives the same price, counting as calls only the f
 check_eq "#4830 ... nine calls over both runs, as one whole run makes" "9" "$(calls)"
 check "#4830 ... saying it resumed" "price resumes the run started at" "$(cat "$WORKDIR/stderr")"
 
+# Two prices with the same arguments at once: the second is unreadable, asking nothing, while the
+# first lives.
+world; echo 502 > "$FX/remaining"
+GH_ALLOWANCE_WAIT=0 GH_ALLOWANCE_NOW=1796938000 GHA_FAKE_ALLOWANCE="core 0 5000 1796938557" GHA_FAKE_REMAINING_FILE="$FX/remaining" price >/dev/null
+ck="$(ls -d "$GH_ALLOWANCE_CHECKPOINT_DIR"/merge-ahead-price/*)"; lock="${ck%/*}/.${ck##*/}.lock"
+check_eq "#4830 a price stopped at the floor lets go of its checkpoint's lock, keeping the folder" "gone|kept" "$([ -e "$lock" ] && echo left || echo gone)|$([ -d "$ck" ] && echo kept || echo gone)"
+printf '%s\n' "$$" > "$lock"; : > "$FX/gh-calls"
+out="$(GH_ALLOWANCE_WAIT=0 price)"
+check_eq "#4830 a price whose checkpoint another live run holds is unreadable for it, before any call" "price: unreadable another-run $$ calls=0" "$out"
+check "#4830 ... the helper saying which run and what to do" "another run (pid $$) has the checkpoint" "$(cat "$WORKDIR/stderr")"
+check_eq "#4830 ... asking GitHub nothing" "0" "$(grep -c . "$FX/gh-calls")"
+check_eq "#4830 ... and leaving the first run's checkpoint" "yes" "$([ -f "$ck/started" ] && echo yes || echo no)"
+rm -f "$lock"
+
 # A server error on every try is named in the unreadable answer, and never waited on as a reset.
 world; : > "$FX/$(key "$(jobs_ep 102 1)").502"
 out="$(GHA_FAKE_ALLOWANCE="core 4000" price)"
