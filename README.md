@@ -4623,11 +4623,28 @@ by its newest run, by the same function `block-red-merge.sh` judges a merge by (
 in `lib/merge-read.sh`, #382), so a failure a later run passed, or one whose rerun is still running,
 does not stop it. Jobs still running or queued do not stop it either. An answer with no list of
 checks at all (no `statusCheckRollup` array) stops it as unread, never as no failure, while an
-empty list, as for a head just pushed, holds no failed job, so the helper updates and waits. A red
-head used to be updated and could go green
-when the failure was its base's, so the stop says what to do when the failure may come from the base
-(a base broken since fixed, or a flaky job): update the branch by hand with `gh pr update-branch`,
-then run the helper again.
+empty list, as for a head just pushed, holds no failed job, so the helper updates and waits. A red the pull request did not cause is not stopped on (claude-config#4777): when every failed
+job is a part whose runner named its failed suites (the `Suites failed` annotation, which
+`run-all-tests.sh` writes on a red CI job, marking FLAKY each suite that passed when run again,
+`lib/suites-failed-note.sh`) or the fan in red only because a part was, none of those suites is one
+the pull request touches (the same rule the untested step uses, `lib/touched-suites.sh`, read
+against the head's tree in a throwaway clone), and main's latest finished run of the workflow
+passed, the helper updates the branch past it and says so in one line. An up to date head red the
+same way has its failed jobs rerun once (`gh run rerun <run> --failed`), never a second time for a
+run already on a later attempt or queued or running again, and the newest run is then judged as
+every run is. A pull request gets one such update and one such rerun at most, each recorded before
+it is sent under `~/.claude/state/merge-untouched/<owner>/<repo>/<pr>`, where a restart reads it.
+A job canceled because a newer run of its concurrency group superseded it, as GitHub's note on the
+job says, is not a stop. Anything else stops as before: a job timed out or failed to start, a job
+of the run canceled for any other reason (GitHub may report a job that reached its time limit as
+canceled), a job with no note or more than one failed step, a note naming anything but a suite,
+main red, a suite the pull request touches, a changed file no suite can name alone, or a pull
+request that has had its update or rerun, and the stop names which. Nothing here merges:
+`block-red-merge.sh` still needs every check green. Each update or rerun past such a red is also
+written to the merge timings record (`untouched_red`, with its runs and suites, FLAKY marks kept),
+so flakes stay counted. For any other red the stop says what
+to do when the failure may come from the base (a base broken since fixed, or a flaky job): update
+the branch by hand with `gh pr update-branch`, then run the helper again.
 It updates the branch, starts the new head's lessons review alongside its
 checks, waits for both, updates again if the base has moved meanwhile, and
 then hands the exact pinned merge command to `block-red-merge.sh`, `pr-review-gate.sh`,

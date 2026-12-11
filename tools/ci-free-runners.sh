@@ -78,12 +78,31 @@ unmeasured(){ # unmeasured <why>: the deal as it was before this read, said
 [[ "$self" =~ ^[0-9]+$ ]] || unmeasured "this run's id was not given (RUNNERS_RUN_ID is '$self')"
 command -v jq > /dev/null 2>&1 || unmeasured "jq is not installed, so GitHub's answers could not be read"
 
+# Every read goes through the floor of GitHub allowance kept for merges and status checks, so this
+# read, made on every run, stops before it spends what they need. The read sits inside the
+# workflow's 60 second limit (a timeout the workflow sets, not a measurement), and a read that fails
+# already deals the cap, so a server error is not tried again.
+. "$(dirname "${BASH_SOURCE[0]}")/../payload/hooks/lib/gh-allowance.sh" \
+  || unmeasured "payload/hooks/lib/gh-allowance.sh could not be loaded, so the read could not keep the allowance floor and asked GitHub nothing"
+export GH_ALLOWANCE_GH="$gh" GH_ALLOWANCE_RETRIES="${GH_ALLOWANCE_RETRIES:-0}"
+# One GitHub read: its answer on stdout, 75 when the floor held it. gh's own complaints are left out,
+# as they always were; the floor's own lines, its warning that no allowance header was read among
+# them, reach stderr, which the workflow prints. Its stderr goes to a file read before it returns:
+# bash does not wait for a process substitution, so a filter there could print after the run ends.
+api_err="$(mktemp "${TMPDIR:-/tmp}/ci-free-runners.XXXXXX")" \
+  || unmeasured "no file could be made to hold a GitHub read's complaints, so the read asked GitHub nothing"
+trap 'rm -f "$api_err"' EXIT
+api(){ local rc; gha_gh api "$1" 2> "$api_err"; rc=$?; grep '^gh-allowance:' "$api_err" >&2; return "$rc"; }
+# Why the floor holds this run, in its own words.
+floor_said(){ if gha_stopped; then printf '%s' "$GHA_SAID"; else printf 'its GitHub allowance fell under the floor kept for merges'; fi; }
+
 # Every in progress or queued run, as id, event, branch and workflow path. Pending runs (waiting on a
 # concurrency group) have no jobs yet and hold no runner.
 listed=""
 for st in in_progress queued; do
-  ans="$("$gh" api "repos/$repo/actions/runs?status=$st&per_page=100" 2> /dev/null)" \
-    || unmeasured "the list of $st runs could not be read"
+  ans="$(api "repos/$repo/actions/runs?status=$st&per_page=100")"; rc=$?
+  [ "$rc" -ne "$GHA_STOP_EXIT" ] || unmeasured "the GitHub allowance floor held the read of the list of $st runs, because $(floor_said)"
+  [ "$rc" -eq 0 ] || unmeasured "the list of $st runs could not be read"
   rows="$(jq -r 'if (.workflow_runs | type) != "array" then error("not runs") else
       "TOTAL\t\(.total_count // (.workflow_runs | length))", (.workflow_runs[] | "\(.id)\t\(.event // "")\t\(.head_branch // "")\t\(.path // "")") end' <<< "$ans" 2> /dev/null)" \
     || unmeasured "the list of $st runs is not a list of runs ($(head -c 120 <<< "$ans" | tr '\n' ' '))"
@@ -104,8 +123,9 @@ while IFS=$'\t' read -r id ev br path; do
     echo "  run $id: $ev on $br, an older run of this workflow in this run's concurrency group, which cancels it: left out." >&2
     continue
   fi
-  ans="$("$gh" api "repos/$repo/actions/runs/$id/jobs?per_page=100&filter=latest" 2> /dev/null)" \
-    || unmeasured "the jobs of run $id could not be read"
+  ans="$(api "repos/$repo/actions/runs/$id/jobs?per_page=100&filter=latest")"; rc=$?
+  [ "$rc" -ne "$GHA_STOP_EXIT" ] || unmeasured "the GitHub allowance floor held the read of the jobs of run $id, because $(floor_said)"
+  [ "$rc" -eq 0 ] || unmeasured "the jobs of run $id could not be read"
   jobs="$(jq -r 'def t(x): if (x | type) == "string" then (x | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) else 0 end;
       if (.jobs | type) != "array" then error("not jobs") else
       "TOTAL\t\(.total_count // (.jobs | length))",
