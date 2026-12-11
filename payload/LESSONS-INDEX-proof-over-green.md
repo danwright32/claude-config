@@ -50,6 +50,7 @@ which is NOT loaded into the session.
 - L323. A duration compared against its own history measures the system only while the workload is constant, so divide it by a measure of the input first.
 - L3. Built is not wired, and wired is not proven.
 - L4. A merged fix is not a deployed fix.
+- L915. A check of live config against the deployed build's copy reads a config first change as drift until deploy, so page only when the next run sees it too.
 - L581. A merge writing its result to the LOCAL copy must read back the SHARED copy and confirm the entries are there, or resolved and propagated read alike.
 - L212. Counting source sites that CREATE a resource against those that RELEASE it cannot see a leak inside a shared helper; measure what survives at runtime.
 - L63. A regression guard must assert the quantity it exists to protect, never a proxy for it.
