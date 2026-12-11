@@ -26,8 +26,9 @@ defined elsewhere or in a library, and a pattern held in a variable are not judg
 
 Usage: the files to read, relative to --root, one per line on stdin. Prints `path:line: pattern` for
 each finding, a listed file it could not read among them, and exits 1 when any is found and 0 when
-none is. With --judged it prints `path:line`
-for each filter statement it read instead, so a caller can tell a clean tree from an unread one.
+none is. With --judged it prints `path:line` for each filter statement it read in place of the
+findings, so a caller can tell a clean tree from an unread one; a listed file it could not read is
+still printed, and makes it exit 1.
 """
 import argparse
 import os
