@@ -21,7 +21,8 @@ Two properties kept deliberately from the old design:
 
 1. Each rule has its OWN override, so waiving one never waives another. They answer
    different questions about the issue. The two rules about the Open questions section share
-   one, since they cannot fail together: a body with no section has no question to judge.
+   one, since one create cannot fail both: a body with no section has no question to judge. Two
+   creates in one command can fail one each, and there the one override waives both.
 2. A COMMAND it cannot read is refused only when its text names a command the gate judges
    (claude-config#1485), saying which quote never closes and where, and passes untouched
    otherwise. It used to pass every one whole, so an incomplete create beside a lone apostrophe
@@ -630,8 +631,9 @@ OPEN_QUESTIONS_RULE = {
 }
 
 # What each question in that section carries (claude-config#4757), judged by question_line_faults.
-# It shares the section rule's override: the two never fail together, since a body with no section
-# has no line to judge, so one override still waives one failing rule.
+# It shares the section rule's override. One create never fails both, since a body with no section
+# has no line to judge, so for one create the override still waives one failing rule. A command
+# holding two creates can fail one rule with each, and the one override then waives both.
 QUESTION_CHOICES_RULE = {
     "name": "choices and a recommended answer on each open question",
     "check": lambda args, command, place: not question_line_faults(args, command, place),
@@ -777,7 +779,8 @@ def build_reason(offenders, failing, others=()):
         "cannot see is there), say so and re-run with the visible override for JUST that one, so waiving it "
         "cannot waive the others: %s <the same command>. An override is good for the one command it "
         "prefixes, never standing permission."
-        % " / ".join(r["override"] for r in failing)
+        # Each once, in the order met: two failing rules can share one.
+        % " / ".join(dict.fromkeys(r["override"] for r in failing))
     )
     return "\n".join(lines)
 

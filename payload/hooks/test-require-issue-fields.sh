@@ -363,13 +363,17 @@ rules_n="$(python3 -B -c "
 import importlib.util, os
 s = importlib.util.spec_from_file_location('g', '$DIR/issue_field_gate.py')
 m = importlib.util.module_from_spec(s); os.environ['GATE_DIR'] = '$DIR'; s.loader.exec_module(m)
-print(len(m.RULES))
+want = ['a milestone', 'a priority label', 'a category label', 'an Open questions section',
+        'choices and a recommended answer on each open question', 'a body file it can read']
+names = [r['name'] for r in m.RULES]
+print('ok' if names == want else 'missing: %s; not expected: %s; in the table, in order: %s' % (
+    [n for n in want if n not in names] or 'none', [n for n in names if n not in want] or 'none', names))
 print(all(set(r) >= {'name','check','fix','override'} for r in m.RULES))
 ")"
-# A fifth since #1416: a body file the gate can read. A sixth since #4757: what each open question
-# carries.
-if [[ "$(printf '%s' "$rules_n" | awk 'NR <= 1')" = "6" ]]; then pass=$((pass + 1)); else
-  fail=$((fail + 1)); echo "FAIL: expected 6 rules in the table, got $(printf '%s' "$rules_n" | awk 'NR <= 1')"; fi
+# The rules by name, in the order their fixes are listed, so a rule that goes missing is named. A
+# body file the gate can read came with #1416, what each open question carries with #4757.
+if [[ "$(printf '%s' "$rules_n" | awk 'NR <= 1')" = "ok" ]]; then pass=$((pass + 1)); else
+  fail=$((fail + 1)); echo "FAIL: the rules in the table are not the ones expected: $(printf '%s' "$rules_n" | awk 'NR <= 1')"; fi
 if [[ "$(printf '%s' "$rules_n" | tail -1)" = "True" ]]; then pass=$((pass + 1)); else
   fail=$((fail + 1)); echo "FAIL: every rule needs a name, check, fix and override"; fi
 
@@ -648,6 +652,14 @@ denies "#4757 and that override waives nothing else" "SKIP_OPEN_QUESTIONS_CHECK=
 
 - [ ] Keep the old flag?\" $M $C"
 says "#4757 the override named is the section's" "SKIP_OPEN_QUESTIONS_CHECK=1 <the same command>" "$(qcreate '- [ ] Keep the old flag?')"
+# Two creates in one command can fail one Open questions rule each: one whose body file holds a
+# question with no choices, one with no section. The override the two rules share is named once.
+QTF="$TMP_DIR/q-two-creates.md"
+printf 'b\n\n## Open questions\n\n- [ ] Keep the old flag?\n' > "$QTF"
+QTWO="gh issue create --title t --body-file $QTF $M $P $C && gh issue create --title t --body b $M $P $C"
+says "#4757 two creates can fail the two Open questions rules between them" "missing choices and a recommended answer on each open question, an Open questions section." "$QTWO"
+omits "#4757 and are told the one override the rules share once" "SKIP_OPEN_QUESTIONS_CHECK=1 / SKIP_OPEN_QUESTIONS_CHECK=1" "$QTWO"
+says "#4757 and are still told it" "SKIP_OPEN_QUESTIONS_CHECK=1 <the same command>" "$QTWO"
 # Only a create is judged: an old issue's body is edited as it is, and a comment is no issue.
 allows "#4757 an edit of an issue's body is never judged" "gh issue edit 5 --body \"b
 
