@@ -86,7 +86,8 @@
 #   allowance-floor. It keeps a checkpoint for its repository, window and source (gh-allowance.sh,
 #   THE CHECKPOINT): a price stopped at the floor or killed, run again with the same arguments within
 #   a day, reads back what it had read and asks GitHub for the rest, saying so on stderr, and calls=
-#   counts only what it asked. Any other answer closes the checkpoint. Pricing reads GitHub about 6 to
+#   counts only what it asked. So does one unreadable for api-error, so a read GitHub did not answer
+#   costs none of the good ones; any other answer closes the checkpoint. Pricing reads GitHub about 6 to
 #   10 times per merged pull request, against 4,500 calls an hour above the default floor, so 1,000
 #   merged pull requests are 6,000 to 10,000 calls: about 1.3 to 2.2 hours of allowance, and as
 #   many waits for the reset as there are hours past the first. That is an estimate from those two
@@ -386,12 +387,12 @@ price_listed_runs(){   # price_listed_runs <repo> <answer prefix>
   mills="$b"; list_mills="$l"; minutes="$mi"; free="$f"; selfhosted="$s"; jobs="$j"; skus="$sk"
 }
 
-# A price stopped at the floor keeps its checkpoint and lets go of its lock, so the same price run
-# again picks up from it; any other end of a price closes it.
+# A price stopped at the floor, or unreadable for a read GitHub did not answer, keeps its checkpoint
+# and lets go of its lock, so the same price run again picks up from it; any other end closes it.
 say_unreadable(){
   local why="$2"
   case "$why" in api-error*) [ -z "$api_failed" ] || why="$why (GitHub answered $api_failed)" ;; esac
-  if [ "$2" = allowance-floor ]; then gha_checkpoint_release; else gha_checkpoint_close; fi
+  case "$2" in allowance-floor|api-error*) gha_checkpoint_release ;; *) gha_checkpoint_close ;; esac
   printf '%s: unreadable %s calls=%s\n' "$1" "$why" "$calls"; exit 0
 }
 

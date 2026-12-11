@@ -187,7 +187,13 @@ out="$(GHA_FAKE_ALLOWANCE="core 4000" price)"
 check_eq "#4830 a run's jobs GitHub answers 502 on every try are unreadable, naming the server error" \
   "price: unreadable api-error jobs of run 102 (GitHub answered HTTP 502 on each of 4 tries) calls=10" "$out"
 check_eq "#4830 ... tried four times, waiting 2, 8 and 32 seconds, never for a reset" "2 after 7|8 after 8|32 after 9" "$(tr '\n' '|' < "$FX/sleeps" | sed 's/|$//')"
-check_eq "#4830 ... and the checkpoint is closed, since a rerun cannot mend it" "" "$(ls "$GH_ALLOWANCE_CHECKPOINT_DIR"/merge-ahead-price/ 2>/dev/null)"
+ck="$(ls -d "$GH_ALLOWANCE_CHECKPOINT_DIR"/merge-ahead-price/* 2>/dev/null)"; lock="${ck%/*}/.${ck##*/}.lock"
+check_eq "#4830 ... and the checkpoint is kept, so the good answers are not lost, with its lock let go" "kept|gone" "$([ -n "$ck" ] && [ -f "$ck/started" ] && echo kept || echo gone)|$([ -e "$lock" ] && echo left || echo gone)"
+rm -f "$FX/$(key "$(jobs_ep 102 1)").502"; : > "$FX/gh-calls"
+out="$(GHA_FAKE_ALLOWANCE="core 4000" price)"
+check_eq "#4830 run again once GitHub answers, it gives the whole price, counting the three it asked" "${WHOLE/calls=9/calls=3}|3" "$out|$(grep -c . "$FX/gh-calls")"
+check "#4830 ... beginning with the read that failed" "runs/102/jobs" "$(head -1 "$FX/gh-calls")"
+check_eq "#4830 ... and closing the checkpoint once whole" "" "$(ls "$GH_ALLOWANCE_CHECKPOINT_DIR"/merge-ahead-price/ 2>/dev/null)"
 
 # Rounding, alone, through price-runs: 1s is 1 minute, 60s is 1, 61s is 2, 0s is 0 (fixture times,
 # not measured).
