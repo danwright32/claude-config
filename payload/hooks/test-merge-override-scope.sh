@@ -220,10 +220,7 @@ else
     fail "the README has no table under a heading starting \"Override words on a merge\", so nothing there is held to lib/merge-overrides.tsv"
   fi
   if [ "$readme_rows" = "$want_rows" ]; then pass; else
-    fail "the README's table of override words is not lib/merge-overrides.tsv row for row. Wanted:
-$want_rows
-The README holds:
-$readme_rows"
+    fail "$(printf "the README's table of override words is not lib/merge-overrides.tsv row for row. Wanted:\n%s\nThe README holds:\n%s" "$want_rows" "$readme_rows" | sed '2,$s/^/  /')"
   fi
 fi
 

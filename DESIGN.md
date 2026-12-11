@@ -5375,7 +5375,7 @@ another's.
 - **The rules about the rollup are one function, and the first one lifted ends them.** Under the
   override the gate then goes on to the up to date rule and the commit pin, as it does for a green
   pull request. The workflow runs are not read under it: no answer about them could change what
-  the gate does, and the read would spend the 25 seconds the override's reads share, which the
+  the gate does, and the read would spend the 25 seconds the override's reads share (the budget as set on 2026-12-10), which the
   comparison with the base needs.
 - **A repository with nothing that could have judged the pull request leaves as it does without
   the override.** No checks and no workflow that runs on pull requests is no verdict, so there is
