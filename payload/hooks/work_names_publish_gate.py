@@ -2287,14 +2287,20 @@ def gh_main(real, args):
     the same rule the command hook applies, then run the real gh with the same arguments, standard
     input and exit code, or refuse it with exit 1 and nothing sent.
 
-    Text a command sends on standard input (an argument of `-`, or a field of `=@-`) is read here, judged
-    from a file holding exactly those bytes, and handed to the real gh on its standard input. The name
-    matched is withheld from the refusal, since a script's error output can land in a log."""
+    Text a command sends on standard input (a word stdin_words_among reads as telling gh to read it)
+    is read here, judged from a file holding exactly those bytes, and handed to the real gh on its
+    standard input. The name matched is withheld from the refusal, since a script's error output can
+    land in a log."""
     _WITHHOLD.append(True)
     judged = list(args)
     feed = seen = None
     try:
-        if any(a == "-" or a.endswith("=@-") for a in judged):
+        reads = stdin_words_among(judged)
+    except CannotTell as e:
+        return _refuse("%s, so whether this call sends gh text on standard input cannot be told. Reinstall "
+                       "the hooks with claude-sync pull." % e)
+    try:
+        if reads:
             feed = tempfile.TemporaryFile()
             feed.write(sys.stdin.buffer.read())
             feed.flush()
@@ -2303,8 +2309,7 @@ def gh_main(real, args):
             seen.write(feed.read())
             seen.close()
             feed.seek(0)
-            judged = [seen.name if a == "-" else (a[:-1] + seen.name if a.endswith("=@-") else a)
-                      for a in judged]
+            judged = [a[:-1] + seen.name if a in reads else a for a in judged]
         try:
             got = expand_alias(judged)
             starts = program_refusal(judged if got is None else (got[2] or []), in_alias=got is not None)
@@ -2329,11 +2334,33 @@ def gh_main(real, args):
     os.execve(real, [real] + list(args), env)
 
 
-def alias_word_reads_stdin(word):
-    """Whether a word of a plain alias sends gh what is on standard input. The spellings are the
-    ones the guard on gh reads in a call's own words (mg__sends_stdin in lib/merge-gates.sh), and
-    test-gh-merge-gates.sh asks this of each spelling written there."""
-    return word in ("-", "--input=-") or word.endswith("=@-")
+STDIN_WORDS_FILE = os.path.join(_HERE, "lib", "gh-stdin-words.txt")
+
+
+def stdin_words_among(words):
+    """The words among these that tell gh to read standard input, by the one list of the spellings
+    (lib/gh-stdin-words.txt), which the guard on gh reads for the merge gates too (mg__stdin_word in
+    lib/merge-gates.sh). A spelling starting with * is any word ending in the rest of it, and any
+    other is that word alone. Each ends in the dash that stands for standard input, so the list is
+    read only when a word here ends in one.
+
+    Raises CannotTell when the list cannot be read, holds no spelling, or holds one that does not
+    end in a dash: the guard writes a file's name where the dash stood, and has no place for it in
+    such a spelling."""
+    if not any(w.endswith("-") for w in words):
+        return frozenset()
+    try:
+        # No newline is translated, so a line is read as the shell reader reads it.
+        with open(STDIN_WORDS_FILE, encoding="utf-8", errors="strict", newline="") as f:
+            forms = [line for line in f.read().split("\n") if line and not line.startswith("#")]
+    except (OSError, ValueError) as e:
+        raise CannotTell("the list of the ways a gh call is told to read standard input (%s) could not be "
+                         "read (%s)" % (STDIN_WORDS_FILE, getattr(e, "strerror", None) or type(e).__name__))
+    if not forms or not all(f.endswith("-") for f in forms):
+        raise CannotTell("the list of the ways a gh call is told to read standard input (%s) holds no "
+                         "spelling, or one that does not end in a dash" % STDIN_WORDS_FILE)
+    return frozenset(w for w in words
+                     if any(w.endswith(f[1:]) if f.startswith("*") else w == f for f in forms))
 
 
 def alias_main(args):
@@ -2344,8 +2371,7 @@ def alias_main(args):
       plain, shell, none (the first word is no alias) or cannot (it may be one, and the aliases
         could not be read)
       the alias's name, or for cannot why the aliases could not be read
-      stdin when a plain alias's own words read standard input (a word of - or --input=-, a field
-        of =@-), else -
+      stdin when a plain alias's own words read standard input (stdin_words_among), else -
       the command the alias runs, as a shell would be typed it: gh and the expansion's words for a
         plain alias, and for a shell alias sh -c with the alias's text and then the arguments,
         which is how gh starts one, so they are the text's $1, $2 and never more words of it.
@@ -2361,8 +2387,7 @@ def alias_main(args):
             rest = list(args[1:])
             out = ["shell", got[0], "-", shlex.join(["sh", "-c", body] + (["--"] + rest if rest else []))]
         else:
-            reads = any(alias_word_reads_stdin(w) for w in got[2])
-            out = ["plain", got[0], "stdin" if reads else "-", got[1]]
+            out = ["plain", got[0], "stdin" if stdin_words_among(got[2]) else "-", got[1]]
     except CannotTell as e:
         out = ["cannot", " ".join(str(e).split()), "-", ""]
     except Exception as e:  # noqa: BLE001  a reader that broke could not tell: it is not one that found no alias
