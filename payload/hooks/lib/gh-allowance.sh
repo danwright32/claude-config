@@ -509,7 +509,10 @@ gha__one(){
         # "2, 8 and 32": every wait but the last joined by commas, the last by and.
         case "$waits" in *' '*) waits="${waits% *} and ${waits##* }"; waits="${waits// /, }"; waits="${waits//, and, / and }" ;; esac
         said="GitHub answered HTTP $GHA_R_STATUS to \`$(gha__what "$@")\` on each of $(( tries + 1 )) tries, waiting $waits seconds between them, so the call failed"
-        gha__notice "gh-allowance: $said. A server error is not the allowance running out, so it was not waited on as one."
+        case "$GHA_R_STATUS" in
+          5*) gha__notice "gh-allowance: $said. A server error is not the allowance running out, so it was not waited on as one." ;;
+          *) gha__notice "gh-allowance: $said. A secondary rate limit is not the hourly allowance running out, so it was not waited on as one." ;;
+        esac
         printf 'HTTP %s on each of %s tries\n' "$GHA_R_STATUS" "$(( tries + 1 ))" > "$(gha__fail_file)" 2>/dev/null
       fi
       [ "$rc" -ne 0 ] || [ -z "$key" ] || gha__keep "$key" "$body"

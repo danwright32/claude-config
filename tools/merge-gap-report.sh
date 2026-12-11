@@ -149,7 +149,12 @@ api(){   # sets ans; never in a substitution, so a stop ends the report itself
   r="$(gha_replays)"; [ "$r" = "$replays" ] || { replays="$r"; calls=$((calls - 1)); }
   r="$(gha_tries)"; [ "$r" = "$tries" ] || { calls=$((calls + r - tries)); tries="$r"; }
   [ "$rc" -ne "$GHA_STOP_EXIT" ] || gha_stop_exit "the merge gap report"
-  if [ "$rc" -ne 0 ] && w="$(gha_failed)"; then say "merge-gap: GitHub answered $w to gh api $1, a server error, not the allowance."; fi
+  if [ "$rc" -ne 0 ] && w="$(gha_failed)"; then
+    case "$w" in
+      "HTTP 5"*) say "merge-gap: GitHub answered $w to gh api $1, a server error, not the allowance." ;;
+      *) say "merge-gap: GitHub answered $w to gh api $1, a secondary rate limit, not the hourly allowance." ;;
+    esac
+  fi
   return "$rc"
 }
 

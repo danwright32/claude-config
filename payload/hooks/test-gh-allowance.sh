@@ -493,6 +493,11 @@ scenario $'core 4000 5000 1796938557 - 403 30\t{"message":"secondary rate limit"
 out="$(run_sh 'gha_gh api repos/a/b; echo "rc=$?"')"
 check "#4830 a secondary rate limit is tried again after GitHub's Retry-After" $'[9]\nrc=0' "$out"
 check_eq "#4830 ... waiting the 30 seconds it named" "30 after 1|" "$(sleeps)"
+scenario $'core 4000 5000 1796938557 - 429\t{"m":1}' $'core 3999 5000 1796938557 - 429\t{"m":2}' $'core 3998 5000 1796938557 - 429\t{"m":3}' $'core 3997 5000 1796938557 - 429\t{"m":4}'
+out="$(run_sh 'gha_gh api repos/a/b; echo "rc=$?"; gha_failed')"
+check "#4830 a secondary rate limit on every try is named as one" "on each of 4 tries, waiting 2, 8 and 32 seconds between them, so the call failed. A secondary rate limit is not the hourly allowance running out" "$out"
+check "#4830 ... read back in short by its status" "HTTP 429 on each of 4 tries" "$out"
+check_not "#4830 ... and never called a server error" "server error" "$out"
 scenario $'core 4000 5000 1796938557 - 403\t{"message":"Resource not accessible"}' $'core 3999 5000 1796938557 -\t[9]'
 out="$(run_sh 'gha_gh api repos/a/b; echo "rc=$?"')"
 check_eq "#4830 a 403 with allowance left and no Retry-After is a refusal, never tried again" "1|" "$(calls)|$(sleeps)"
