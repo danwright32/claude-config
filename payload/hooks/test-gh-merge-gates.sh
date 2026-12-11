@@ -351,9 +351,9 @@ if holds "$out" "was not sent to GitHub"; then fail "control: an alias handed a 
 doc_row "an alias run by make" "land 7" "the gh alias land" sh -c 'printf "viaalias:\n\tgh land 7\n" > alias.mk && make -s -f alias.mk viaalias'
 # Each spelling of standard input the guard reads in a call's own words (mg__sends_stdin) must be
 # one the alias reader answers stdin for, or an alias written with it sends GraphQL a document
-# nothing read. The spellings are taken from the guard's own source, so one added there is asked
-# of the reader here.
-stdin_forms="$(sed -n '/^mg__sends_stdin() {/,/^}/p' "$HOOK_DIR/lib/merge-gates.sh" | sed -n 's/^ *\(.*\)) reads=1 ;;.*$/\1/p')"
+# nothing read. Both take their spellings from lib/gh-stdin-words.txt (claude-config#4606), so
+# each one written there is asked of both here, and so is each one this suite knows gh reads.
+stdin_forms="$(grep -v -e '^#' -e '^$' "$HOOK_DIR/lib/gh-stdin-words.txt" | tr '\n' '|')"
 # The harness loaded lib/merge-gates.sh, so the guard's reader is asked as the guard asks it.
 if declare -F mg__sends_stdin >/dev/null; then pass; else fail "control: mg__sends_stdin is not defined here, so the rows below ask the guard's reader nothing"; fi
 guard_reads() { mg__sends_stdin "$@" 2>/dev/null; }
@@ -370,7 +370,17 @@ for form in "${forms[@]}"; do
   said="$(alias_reads gq "$word")"
   if [ "$said" = stdin ]; then pass; else fail "the guard reads [$word] as standard input in a call's own words, and the alias reader answers [$said] for an alias handed it as an argument, so that call's standard input is read by nothing"; fi
 done
-if [ "$n_forms" -ge 3 ]; then pass; else fail "control: $n_forms spellings of standard input were read from mg__sends_stdin in lib/merge-gates.sh, so the rows above held few of them or none: [$stdin_forms]"; fi
+if [ "$n_forms" -ge 3 ]; then pass; else fail "control: $n_forms spellings of standard input were read from lib/gh-stdin-words.txt, so the rows above held few of them or none: [$stdin_forms]"; fi
+# The spellings gh reads as standard input, written here and not taken from the list: one that
+# leaves the list is a call or an alias whose standard input nothing reads, in both readers.
+for word in - --input=- query=@- body=@-; do
+  if guard_reads api graphql "$word"; then pass; else fail "the guard's reader does not read [$word] as standard input, so lib/gh-stdin-words.txt lost a spelling gh reads and a document sent that way is read by nothing"; fi
+  said="$(alias_reads gq "$word")"
+  if [ "$said" = stdin ]; then pass; else fail "the alias reader answers [$said] for an alias handed [$word], so lib/gh-stdin-words.txt lost a spelling gh reads and that call's standard input is read by nothing"; fi
+done
+# Neither reader keeps a spelling of its own: the list is the only place one is written.
+own_spellings="$(grep -n -e '--input=-' -e '=@-' "$HOOK_DIR/lib/merge-gates.sh" "$HOOK_DIR/work_names_publish_gate.py" | grep -v -e '^[^:]*:[0-9]*:[[:space:]]*#' | tr '\n' ' ')"
+if [ -z "$own_spellings" ]; then pass; else fail "a reader of gh's words spells standard input itself, outside lib/gh-stdin-words.txt, so the two lists can drift again: $own_spellings"; fi
 printf 'formfile: api graphql --input=look.json\n' >> "$ALIAS_FILE"
 if guard_reads api graphql --input=look.json; then fail "control: the guard's own reader reads --input=look.json as standard input"; else pass; fi
 said="$(alias_reads formfile)"
@@ -702,6 +712,32 @@ if holds "$out" "exit=0" && called "pr view 7 --json mergeable"; then pass; else
 out="$(copy gh api repos/acme/widget/pulls/7 --jq .mergeable)"
 if ! holds "$out" "exit=0" && holds "$out" "could not load"; then pass; else fail "with the reader gone a gh api call naming the word merge was not refused as unread: $out"; fi
 mv "$T_HOOKS/lib/merge-target.sh.gone" "$T_HOOKS/lib/merge-target.sh"
+# The list of the ways a call is told to read standard input (claude-config#4606). With no list
+# to read, a call that may send GraphQL what is on standard input is refused for the list, in
+# every spelling, and a call with no word that could be a spelling of it still runs.
+stdin_list_refused() {  # $1 = what is wrong with the list
+  local form
+  for form in "--input -" "--input=-" "-F query=@-"; do
+    : > "$CALLS"
+    out="$(copy sh -c "gh api graphql $form < look.json")"
+    if ! holds "$out" "exit=0" && ! called "api graphql" && holds "$out" "was not sent to GitHub" && holds "$out" "lib/gh-stdin-words.txt"; then pass
+    else fail "with $1, a call that may send GraphQL standard input ($form) was not refused for the list: $out [$(cat "$CALLS")]"; fi
+  done
+  : > "$CALLS"
+  out="$(copy sh -c 'gh api graphql -F query=@look.graphql')"
+  if holds "$out" "exit=0" && called "api graphql -F query=@look.graphql"; then pass
+  else fail "with $1, a call with no word that could tell gh to read standard input did not reach gh: $out"; fi
+}
+: > "$CALLS"
+out="$(copy sh -c 'gh api graphql --input=- < look.json')"
+if holds "$out" "exit=0" && called "api graphql --input=-"; then pass; else fail "control: with the list of standard input spellings in place, a document on standard input that only reads did not reach gh: $out"; fi
+mv "$T_HOOKS/lib/gh-stdin-words.txt" "$T_HOOKS/lib/gh-stdin-words.txt.gone"
+stdin_list_refused "the list of standard input spellings gone"
+printf '# no spelling\n\n' > "$T_HOOKS/lib/gh-stdin-words.txt"
+stdin_list_refused "a list of standard input spellings that holds none"
+printf '%s\n' '-' '--input=-' '*=@-' '--input' > "$T_HOOKS/lib/gh-stdin-words.txt"
+stdin_list_refused "a list holding a spelling that does not end in a dash"
+mv "$T_HOOKS/lib/gh-stdin-words.txt.gone" "$T_HOOKS/lib/gh-stdin-words.txt"
 mv "$T_HOOKS/lib/merge-gates.sh" "$T_HOOKS/lib/merge-gates.sh.gone"
 : > "$CALLS"
 out="$(copy gh pr merge 7 --squash)"

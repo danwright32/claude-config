@@ -7,6 +7,7 @@ import { DESCRIPTION, MOD, NAME, SCHEMA, TOOL, askCardText, askDoneText, askText
 import { WORK_TEST_MS, alreadyShownText, answered, workRead, workTestArgv, type WorkRead } from './request.ts'
 import { REVIEWS_OFF_SUFFIX, REVIEW_STATE_MS, answeredCommand, answersMainReview, askAgainText, askOwedText, canBeTurnWork, namesRecordFile, notMainReviewText, promptedUnreadText, reviewRead, reviewStateArgv, reviewWait, shownUnreadText, waitingText, type ReviewRead, type ReviewWait } from './review.ts'
 import { askAnyAccount, type GhRun } from './mod-kit/ghaccounts.ts'
+import { allowanceLib, allowanceRun, throughAllowance } from './mod-kit/ghallowance.ts'
 import { askPr } from './mod-kit/prmerged.ts'
 import { errorText, missingOf } from './mod-kit/skew.ts'
 import { HOLD_MAX_MS, whileHeld } from './mod-kit/held.ts'
@@ -246,8 +247,11 @@ const openPrsNow = async ($: EngineInterface): Promise<{ holds: Holds; left: str
   if (!Array.isArray(linked)) return { holds: [`the pull requests this session touched could not be read (${linked.why}), so whether one is still open is not known`], left: [] }
   const byRepo = new Map<string, number[]>()
   for (const l of linked) byRepo.set(l.repo, [...(byRepo.get(l.repo) ?? []), l.pr])
-  const gh = (argv: string[], env?: Record<string, string>, stdin?: string) =>
-    $.process.run(argv, { timeoutMs: 20_000, ...(env ? { env } : {}), ...(stdin !== undefined ? { stdin } : {}) })
+  const home = await $.env.get('HOME')
+  if (!home) return { holds: ["HOME is not set, so the GitHub allowance floor's library cannot be found and whether this session's pull requests are still open is not known"], left: [] }
+  // One run of the GitHub allowance floor for every repository's read: a stop on one holds the rest.
+  const viaFloor = throughAllowance(allowanceRun(allowanceLib(home), 'goal-box', await $.clock.now()), (argv: string[], env?: Record<string, string>, stdin?: string) =>
+    $.process.run(argv, { timeoutMs: 20_000, ...(env ? { env } : {}), ...(stdin !== undefined ? { stdin } : {}) }))
   const holds: Holds = []
   const left: string[] = []
   const choices = await leftNow($)
@@ -256,7 +260,7 @@ const openPrsNow = async ($: EngineInterface): Promise<{ holds: Holds; left: str
     let open: OpenPr[]
     try {
       // As each account gh is logged in to: Dan's work repositories are visible only to his work account.
-      const r = await askAnyAccount(gh, ['pr', 'list', '--repo', repo, '--state', 'open', '--json', 'number,headRefOid', '--limit', '1000'], notFound)
+      const r = await askAnyAccount(viaFloor, ['pr', 'list', '--repo', repo, '--state', 'open', '--json', 'number,headRefOid', '--limit', '1000'], notFound)
       if (!('stdout' in r)) {
         holds.push(`could not ask GitHub whether ${repo}'s pull requests ${named} are still open (${ghLine(r.failures.find(f => !notFound(f)) ?? (r.failures[0] as GhRun))})`)
         continue

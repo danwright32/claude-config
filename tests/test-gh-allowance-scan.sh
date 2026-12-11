@@ -59,7 +59,20 @@ scan loop
 exits "a raw read once per item fails the scan" 1 "$rc" "$out"
 check "as a loop" "tools/each-issue.sh:3: loop:" "$out"
 
-# 3. A loop that leaves at its first answer reads once, as one trying each account in turn does.
+# 3. A loop that leaves at its first answer reads once, as one trying each account in turn does. The
+#    read stands behind a GH_TOKEN="$(...)" lead, so its twin that reads on through every account is
+#    seen to fail first: the pass below is the break, never a read the scan did not see.
+plant every-answer tools/each-account.sh <<'SH'
+#!/usr/bin/env bash
+for login in work personal; do
+  if out="$(GH_TOKEN="$(gh auth token -u "$login")" gh repo view "$1" --json name)"; then
+    echo "$out"
+  fi
+done
+SH
+scan every-answer
+exits "the same loop reading on through every account fails the scan" 1 "$rc" "$out"
+check "as a loop, the read behind its GH_TOKEN lead seen" "tools/each-account.sh:3: loop:" "$out"
 plant first-answer tools/try-accounts.sh <<'SH'
 #!/usr/bin/env bash
 for login in work personal; do
@@ -159,14 +172,222 @@ SH
 scan writes
 exits "a write per item is not a bulk read" 0 "$rc" "$out"
 
-# 8. What it cannot see is listed, never silently passed: TypeScript paging a listing.
+# 8. gh run through a variable is gh all the same.
+plant var-paginate bin/count-branches.sh <<'SH'
+#!/usr/bin/env bash
+gh="$(command -v gh)"
+"$gh" api --paginate "repos/$slug/branches" --jq '.[].name' | wc -l
+SH
+scan var-paginate
+exits "a paginated listing through a variable fails" 1 "$rc" "$out"
+check "as a paginated listing" "bin/count-branches.sh:3: paginate:" "$out"
+plant var-loop tools/each-issue.sh <<'SH'
+#!/usr/bin/env bash
+for n in $(cat numbers.txt); do
+  "${GH_BIN}" issue view "$n" --json state
+done
+SH
+scan var-loop
+exits "a read per item through a variable fails" 1 "$rc" "$out"
+check "as a loop" "tools/each-issue.sh:3: loop:" "$out"
+plant var-once tools/who.sh <<'SH'
+#!/usr/bin/env bash
+"$GH" api user --jq .login
+"$editor" api.md
+SH
+scan var-once
+exits "one read through a variable, and a variable that is not gh, pass" 0 "$rc" "$out"
+plant var-python lib/reader.py <<'PY'
+import subprocess
+class Reader:
+    def states(self, numbers):
+        for n in numbers:
+            subprocess.run([self.gh, "issue", "view", str(n)])
+def pages(gh):
+    for n in range(9):
+        subprocess.run([gh, "pr", "list", "--limit", "100"])
+PY
+scan var-python
+exits "a Python read per item through a variable fails" 1 "$rc" "$out"
+check "through an attribute" "lib/reader.py:5: loop:" "$out"
+check "and through a name" "lib/reader.py:8: loop:" "$out"
+
+# 9. TypeScript and JavaScript are judged as the shell and Python are.
+plant ts-paginate mods/reader.ts <<'TS'
+export async function branches(run: Run, repo: string) {
+  return run(['gh', 'api', '--paginate', `repos/${repo}/branches`])
+}
+TS
+scan ts-paginate
+exits "a TypeScript paginated listing fails" 1 "$rc" "$out"
+check "as a paginated listing" "mods/reader.ts:2: paginate:" "$out"
+plant ts-map mods/each.ts <<'TS'
+export const states = (run: Run, numbers: number[]) =>
+  Promise.all(numbers.map(n => run(['gh', 'pr', 'view', String(n), '--json', 'state'])))
+TS
+scan ts-map
+exits "a TypeScript read per item of a list fails" 1 "$rc" "$out"
+check "as a loop" "mods/each.ts:2: loop:" "$out"
+plant ts-for mods/each.ts <<'TS'
+export async function states(gh: Gh, numbers: number[]) {
+  const out = []
+  for (const n of numbers) {
+    // a comment with a brace } and a quote ' changes nothing
+    out.push(await gh(['issue', 'view', String(n), '--json', 'state']))
+  }
+  return out
+}
+TS
+scan ts-for
+exits "a TypeScript read per turn of a for loop fails" 1 "$rc" "$out"
+check "where gh is the function the words are handed to" "mods/each.ts:5: loop:" "$out"
+plant ts-first-answer mods/account.ts <<'TS'
+export async function login(run: Run, accounts: string[]) {
+  for (const account of accounts) {
+    const r = await run(['gh', 'api', 'user'], { GH_TOKEN: account })
+    if (r.exitCode === 0) return r
+  }
+  return undefined
+}
+TS
+scan ts-first-answer
+exits "a TypeScript loop that leaves at its first answer passes" 0 "$rc" "$out"
+# A break inside a switch ends the switch, not the loop, so the loop still reads on every turn.
+plant ts-switch-break mods/each.ts <<'TS'
+export async function states(run: Run, numbers: number[]) {
+  for (const n of numbers) {
+    const r = await run(['gh', 'pr', 'view', String(n)])
+    switch (r.exitCode) {
+      case 0: out.push(r.stdout); break
+      default: break
+    }
+  }
+}
+TS
+scan ts-switch-break
+exits "a loop whose only break is inside a switch fails" 1 "$rc" "$out"
+check "as a loop" "mods/each.ts:3: loop:" "$out"
+plant ts-switch-top-break mods/account.ts <<'TS'
+export async function login(run: Run, accounts: string[]) {
+  let found
+  for (const account of accounts) {
+    const r = await run(['gh', 'api', 'user'], { GH_TOKEN: account })
+    switch (r.exitCode) { case 0: found = r; break; default: continue }
+    if (found) break
+  }
+  return found
+}
+TS
+scan ts-switch-top-break
+exits "a loop with a switch and a break of its own passes" 0 "$rc" "$out"
+plant ts-switch-return mods/account.ts <<'TS'
+export async function login(run: Run, accounts: string[]) {
+  outer: for (const account of accounts) {
+    const r = await run(['gh', 'api', 'user'], { GH_TOKEN: account })
+    switch (r.exitCode) {
+      case 0: return r
+      case 1: break outer
+      default: break
+    }
+  }
+}
+TS
+scan ts-switch-return
+exits "a return or a labeled break inside a switch still leaves the loop" 0 "$rc" "$out"
+plant js-page-loop tools/gather.js <<'JS'
+function gh(apiPath) { return spawnSync(ghBin(), ['api', apiPath], { encoding: 'utf8' }) }
+function merged(repo) {
+  const all = []
+  for (let page = 1; page <= 10; page++) {
+    all.push(gh(`repos/${repo}/pulls?state=closed&per_page=100&page=${page}`))
+  }
+  return all
+}
+JS
+scan js-page-loop
+exits "JavaScript stepping a page number fails" 1 "$rc" "$out"
+check "at the place gh is run" "tools/gather.js:1: page-loop:" "$out"
+plant ts-once mods/one.ts <<'TS'
+// for (const n of numbers) run(['gh', 'api', `repos/${n}`])
+export async function me(run: Run, items: string[]) {
+  const r = await run(['gh', 'api', 'user'])
+  for (const i of items) console.log(`gh api failed for ${i}`)
+  return r.exitCode === 0 ? r.stdout : `gh api exited ${r.exitCode}`
+}
+TS
+scan ts-once
+exits "one TypeScript read, a comment and a message naming gh pass" 0 "$rc" "$out"
+plant ts-fixed mods/reader.ts <<'TS'
+export async function branches(run: Run, repo: string, numbers: number[]) {
+  await run(['bash', HELPER, 'call', 'api', '--paginate', `repos/${repo}/branches`])
+  return Promise.all(numbers.map(n => run(['bash', HELPER, 'call', 'pr', 'view', String(n)])))
+}
+TS
+scan ts-fixed
+exits "the same reads through the helper's call mode pass" 0 "$rc" "$out"
+# gh is gh wherever it stands in the list: behind a program that runs it, or by its full path.
+plant ts-behind mods/reader.ts <<'TS'
+export async function branches(run: Run, repo: string) {
+  return run(['timeout', '20', 'gh', 'api', '--paginate', `repos/${repo}/branches`])
+}
+TS
+scan ts-behind
+exits "a paginated listing with gh behind another program fails" 1 "$rc" "$out"
+check "as a paginated listing" "mods/reader.ts:2: paginate:" "$out"
+plant ts-path mods/each.ts <<'TS'
+export const states = (run: Run, numbers: number[]) =>
+  Promise.all(numbers.map(n => run(['/opt/homebrew/bin/gh', 'pr', 'view', String(n)])))
+TS
+scan ts-path
+exits "a read per item through gh's full path fails" 1 "$rc" "$out"
+check "as a loop" "mods/each.ts:2: loop:" "$out"
+# gh handed as a value, never called: the program a spawn is given.
+plant js-var tools/each.js <<'JS'
+const GH = process.env.GH_BIN || 'gh'
+function states(numbers) {
+  return numbers.map(n => spawnSync(GH, ['issue', 'view', String(n)], { encoding: 'utf8' }))
+}
+JS
+scan js-var
+exits "a read per item through a variable naming gh fails" 1 "$rc" "$out"
+check "as a loop" "tools/each.js:3: loop:" "$out"
+plant js-path-var tools/each.js <<'JS'
+function states(ghPath, numbers) {
+  for (const n of numbers) execFileSync(ghPath, ['api', `repos/a/b/issues/${n}`])
+}
+JS
+scan js-path-var
+exits "a read per item through gh's path in a variable fails" 1 "$rc" "$out"
+check "as a loop" "tools/each.js:2: loop:" "$out"
+# Array.from with a callback runs it once per item, as map does.
+plant ts-from mods/each.ts <<'TS'
+export const views = (run: Run, items: string[]) =>
+  Array.from({ length: 5 }, (_, i) => run(['gh', 'pr', 'view', items[i] ?? '']))
+TS
+scan ts-from
+exits "Array.from calling gh once per item fails" 1 "$rc" "$out"
+check "as a loop" "mods/each.ts:2: loop:" "$out"
+plant ts-other-gh mods/one.ts <<'TS'
+export const say = (items: string[]) => items.map(i => ['--name', 'gh', i].join(' '))
+TS
+scan ts-other-gh
+exits "the word gh in a list that runs no read passes" 0 "$rc" "$out"
+plant ts-test mods/reader.test.ts <<'TS'
+for (const n of [1, 2]) await run(['gh', 'pr', 'view', String(n)])
+TS
+scan ts-test
+exits "a TypeScript test file is not judged" 0 "$rc" "$out"
+# What it still cannot see is listed, never silently passed: a file that pages a GitHub listing with
+# no gh read written out in it, so the read is made somewhere the scan does not follow.
 plant unseen mods/reader.ts <<'TS'
 const pages = await fetch(`https://api.github.com/repos/${repo}/issues?per_page=100`);
 TS
 out="$(python3 "$SCAN" "$WORK/unseen" --unseen 2>&1)"
 check "--unseen lists a TypeScript reader the scan cannot judge" "mods/reader.ts" "$out"
+out="$(python3 "$SCAN" "$WORK/js-page-loop" --unseen 2>&1)"
+check_not "and leaves out one whose read it judged" "tools/gather.js" "$out"
 
-# 9. The exemptions: each entry is Dan's, names its reason, and still names a read the scan would
+# 10. The exemptions: each entry is Dan's, names its reason, and still names a read the scan would
 #    report, so an entry whose line was rewritten or removed, or that never held such a read, fails
 #    here rather than exempting nothing.
 out="$(python3 "$SCAN" "$ROOT" --exemptions 2>&1)"; rc=$?
@@ -197,7 +418,7 @@ SH
 scan exempt-moved
 exits "an exemption exempts only its own line: another read per item in that file still fails" 1 "$rc" "$out"
 
-# 10. The real repository: every bulk reader goes through the helper.
+# 11. The real repository: every bulk reader goes through the helper.
 out="$(python3 "$SCAN" "$ROOT" 2>&1)"; rc=$?
 exits "this repository has no bulk reader outside the helper" 0 "$rc" "$out"
 out="$(python3 "$SCAN" "$ROOT" --unseen 2>&1)"
