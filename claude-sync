@@ -13450,15 +13450,18 @@ remote_ci_state(){   # $1 = commit sha  [$2 = the one check to read, by name]
   [ -n "${1:-}" ] || { printf 'unreadable'; return 0; }
   # gh's complaint is kept, because ONE kind of unreadable has a cause and an end worth saying: the
   # account's REST limit used up, usually by another session on this Mac (claude-config#593).
-  # Asked unnamed, by the watcher, the status line and newest_tested_ancestor's walk, up to
-  # SYNC_CI_TESTED_SEARCH a tick, so it goes through the allowance floor (claude-config#4841): once
+  # Asked unnamed, it can be asked once for each commit of a walk, up to SYNC_CI_TESTED_SEARCH a
+  # tick, so it goes through the allowance floor (claude-config#4841): once
   # an answer leaves the account under the floor kept for merges, the rest of this run asks nothing
   # more and reads as allowance-floor. The run is this claude-sync process's, GHA_RUN, set at the top.
   # The named read is the sync pull request's merge, which the floor keeps room for, so it is plain.
-  # A clone without the helper reads as it did before it.
+  # A clone without the helper reads as it did before it. Its retries and its wait for the reset are
+  # off for this read: made once per commit of a walk, a server error or a secondary rate limit
+  # retried with backoff would
+  # sleep inside the sync for every commit, and a later tick reads the commit again anyway.
   local held=() lib="$SYNC_SELF_PAYLOAD/hooks/lib/gh-allowance.sh"
   [ -n "${2:-}" ] || [ ! -f "$lib" ] \
-    || held=(env GH_ALLOWANCE_GH="$gh" GHA_RUN="$GHA_RUN" bash "$lib")
+    || held=(env GH_ALLOWANCE_GH="$gh" GHA_RUN="$GHA_RUN" GH_ALLOWANCE_RETRIES=0 GH_ALLOWANCE_WAIT=0 bash "$lib")
   local err rc=0
   err="$(mktemp "${TMPDIR:-/tmp}/claude-sync-ci-err.XXXXXXXX" 2>/dev/null)" || err=""
   if [ "${#held[@]}" -gt 0 ]; then
