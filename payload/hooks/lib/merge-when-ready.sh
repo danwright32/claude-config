@@ -144,7 +144,9 @@
 #   1  needs a person: a gate refused, the review has findings to read (they are printed, with how to
 #      come back carrying their key), a head behind its base whose run already has a failed job, or
 #      whose checks GitHub's answer does not list, which is not updated (claude-config#4604, see
-#      failed_jobs_now), GitHub refused the update (a conflict, except one confined to
+#      failed_jobs_now), unless that red is one the pull request did not cause, which it is updated
+#      past, as an up to date head's has its failed jobs rerun once (claude-config#4777, see
+#      untouched_red), GitHub refused the update (a conflict, except one confined to
 #      rows of README.md's mods table, which is merged here, see readme_rows_merge), the pull request is
 #      closed, its head is still not its branch's tip after the base was set again (or the branch
 #      is gone), an update GitHub has still not shown four minutes after it, a read GitHub
@@ -475,6 +477,8 @@ interval="$POLL"
 . "$MWR_LIB/stacked-prs.sh" 2>/dev/null || early "$MWR_LIB/stacked-prs.sh is missing, so the pull requests stacked on a branch cannot be listed. Nothing was merged."
 # shellcheck source=touched-suites.sh
 . "$MWR_LIB/touched-suites.sh" 2>/dev/null || early "$MWR_LIB/touched-suites.sh is missing, so which suites a pull request touches cannot be read. Nothing was merged."
+# shellcheck source=suites-failed-note.sh
+. "$MWR_LIB/suites-failed-note.sh" 2>/dev/null || early "$MWR_LIB/suites-failed-note.sh is missing, so which suites a failed job names cannot be read. Nothing was merged."
 # A DELIBERATE LOAD WINDOW is named beside every failure (claude-config#1618). On 2026-10-23 this
 # helper stopped five times on GitHub reads at a load average of 342 while a builder's load
 # reproduction ran, and nothing it said named that load. tools/load-window.sh records each window in
@@ -544,7 +548,7 @@ ex_cleanup(){ [ -z "$ex_dir" ] || rm -rf "$ex_dir"; ex_dir=""; return 0; }
 # first sighting of each head's green checks and finished review is kept, so a look repeated while
 # the gates are asked does not move it.
 tm_joined=""; tm_taken=""; tm_updates=""; tm_settles=""; tm_settle_from=""; tm_green=""; tm_review=""
-tm_sent=""; tm_merged=""
+tm_sent=""; tm_merged=""; tm_untouched=""
 # Every list is assigned by its literal name: the Slack drafts gate stops following this script's
 # variables at the first call of a function that binds a name through a variable, and then cannot
 # work out the path this script sources.
@@ -557,6 +561,7 @@ tm_add(){   # tm_add <list> <entry>
     tm_green) tm_green="$tm_green$2"$'\n' ;;
     tm_review) tm_review="$tm_review$2"$'\n' ;;
     tm_sent) tm_sent="$tm_sent$2"$'\n' ;;
+    tm_untouched) tm_untouched="$tm_untouched$2"$'\n' ;;
     *) echo "merge-when-ready: no timing list named $1" >&2 ;;
   esac
 }
@@ -596,7 +601,7 @@ tm_write(){   # tm_write <exit>: one line appended, never a change to the exit
   line="$(jq -nc --arg repo "$slug" --arg pr "$pr" --arg started "$t0" --arg ended "$ended" --arg rc "$rc" \
     --arg outcome "$outcome" --arg head "${head:-}" --arg joined "$tm_joined" --arg taken "$tm_taken" \
     --arg updates "$tm_updates" --arg settles "$tm_settles" --arg green "$tm_green" --arg review "$tm_review" \
-    --arg sent "$tm_sent" '
+    --arg sent "$tm_sent" --arg untouched "$tm_untouched" '
     def nums: split("\n") | map(select(length > 0) | tonumber);
     def marks: split("\n") | map(select(length > 0) | split(" ") | {head: .[0], at: (.[1] | tonumber)});
     {v: 1, repo: $repo, pr: ($pr | tonumber), started: ($started | tonumber), ended: ($ended | tonumber),
@@ -604,13 +609,14 @@ tm_write(){   # tm_write <exit>: one line appended, never a change to the exit
      turn_joined: ($joined | nums), turn_taken: ($taken | nums), updates: ($updates | nums),
      settle_waits: ($settles | split("\n") | map(select(length > 0) | split(" ")
        | {from: (.[0] | tonumber), to: (.[1] | tonumber), until: .[2]})),
-     checks_green: ($green | marks), review_done: ($review | marks), merge_sent: ($sent | nums)}' 2>/dev/null)" \
+     checks_green: ($green | marks), review_done: ($review | marks), merge_sent: ($sent | nums),
+     untouched_red: ($untouched | split("\n") | map(select(length > 0) | fromjson))}' 2>/dev/null)" \
     && [ -n "$line" ] && mkdir -p "$dir" 2>/dev/null && printf '%s\n' "$line" 2>/dev/null >> "$file" && return 0
   printf 'merge-when-ready: could not append this run'"'"'s timing record to %s, so tools/merge-gap-report.sh counts this run as one with no record. The exit is unchanged.\n' "$file" >&2
   to_log "merge-when-ready: could not append this run's timing record to $file. The exit is unchanged."
   return 0
 }
-trap 'mwr_rc=$?; turn_leave; mp_clear; rr_cleanup; ut_cleanup; ex_cleanup; ( tm_write "$mwr_rc" ); log_result "$mwr_rc"' EXIT
+trap 'mwr_rc=$?; turn_leave; mp_clear; rr_cleanup; ut_cleanup; uc_cleanup; ex_cleanup; ( tm_write "$mwr_rc" ); log_result "$mwr_rc"' EXIT
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 for t in gh jq git; do
   command -v "$t" >/dev/null 2>&1 || early "$t is not on PATH. Nothing was merged."
@@ -1081,12 +1087,212 @@ ut_read_for=""; ut_found=""; ut_failed=""; ut_paused=""
 # CANCELLED is not counted, since an update's own cancel reads the same. Returns 1 when GitHub's
 # answer holds no list of checks, which is not knowing.
 failed_jobs_now(){
+  local failed
+  failed="$(failed_verdicts)" || return 1
+  printf '%s' "$failed" | jq -rs '[.[] | "\(.name) (\(.url))"] | unique | join(", ")' 2>/dev/null
+}
+# The same failed jobs, one {name, result, url} a line, for failed_jobs_now and untouched_red.
+failed_verdicts(){
   local verdicts
   [ "$(printf '%s' "$view" | jq -r '.statusCheckRollup | type' 2>/dev/null)" = array ] || return 1
   verdicts="$(printf '%s' "$view" | mt_check_verdicts 2>/dev/null)" || return 1
-  printf '%s' "$verdicts" | jq -er '[.[] | select((.url | test("/actions/runs/[0-9]+/job/[0-9]+"))
-      and (.result | IN("FAILURE", "TIMED_OUT", "STARTUP_FAILURE")))
-    | "\(.name) (\(.url))"] | unique | join(", ")' 2>/dev/null
+  printf '%s' "$verdicts" | jq -c '.[] | select((.url | test("/actions/runs/[0-9]+/job/[0-9]+"))
+      and (.result | IN("FAILURE", "TIMED_OUT", "STARTUP_FAILURE")))' 2>/dev/null
+}
+# A RED THE PULL REQUEST DID NOT CAUSE (claude-config#4777). The stop above, on a behind head with a
+# failed job, also stopped heads red only from a flaky suite or a base broken since fixed: 3 of the
+# 5 such stops on 2026-12-09 and 10 were suites the pull request did not touch, with main green, and
+# each needed an update by hand. So a red is read as not this pull request's, and the head updated
+# past it (or, up to date, its failed jobs rerun once, see untouched_rerun), only when every one of
+# these holds, and stops as before otherwise:
+#   - every failed job FAILED (never timed out or failed to start), its run's latest attempt has no
+#     job canceled or timed out (GitHub may report a job that reached its time limit as canceled,
+#     which is not settled, so any canceled job is read as not knowing), and the job has exactly one
+#     failed step;
+#   - every failed job carries the runner's note naming its failed suites, or the fan in's note that
+#     it is red only because a part of the same run was, beside a job of that run carrying the first
+#     (lib/suites-failed-note.sh); a note naming anything but a suite is not knowing;
+#   - main's latest finished run of each workflow concerned passed (a canceled or skipped run is
+#     passed over), so main is green for every suite, the named ones included;
+#   - none of the suites is one the pull request touches, read by the one rule the untested step
+#     uses (lib/touched-suites.sh) against the head's tree, fetched into a clone of its own.
+# Nothing here ever merges: block-red-merge.sh judges the newest run of every check, as always.
+# Judged once per head. Returns 0 (sets uc_said, uc_runs, uc_attempts, uc_suites), 1 (sets uc_why),
+# or 5 when GitHub paused this session's reads, which decides nothing.
+uc_for=""; uc_rc=1; uc_why=""; uc_said=""; uc_runs=""; uc_attempts=""; uc_suites=""; uc_dir=""; uc_pass_for=""
+uc_cleanup(){ [ -z "$uc_dir" ] || rm -rf "$uc_dir"; uc_dir=""; return 0; }
+uc_no(){ uc_why="$1"; uc_rc=1; uc_for="$head"; uc_cleanup; return 1; }
+uc_get(){   # uc_get <what is read> <API path>: 0 with the answer in ut_ans, 5 to look again, or uc_no
+  local rrc
+  ut_q="$2"
+  with_retries "$1" ut_api_read; rrc=$?
+  [ "$rrc" -eq 5 ] && return 5
+  [ "$rrc" -eq 0 ] && return 0
+  uc_no "$(signin_or_unread "$1" "$rrc")"
+}
+uc_join(){ awk 'NF { a[++n] = $0 } END { for (i = 1; i <= n; i++) printf "%s%s", a[i], (i == n ? "" : (i == n - 1 ? " and " : ", ")) }'; }
+untouched_red(){
+  local rows id run name result runs="" jobs n_jobs listed bad steps notes msg entries rc wid attempt wf
+  local b mains="" main_id main_c elsewhere="" named="" tip paths missing s
+  [ "$uc_for" = "$head" ] && return "$uc_rc"
+  uc_why=""; uc_said=""; uc_runs=""; uc_attempts=""; uc_suites=""
+  rows="$(failed_verdicts | jq -r '"\(.url | capture("/job/(?<i>[0-9]+)").i)\t\(.url | capture("/runs/(?<r>[0-9]+)/").r)\t\(.result)\t\(.name)"' 2>/dev/null)"
+  [ -n "$rows" ] || { uc_no "its failed jobs could not be read from GitHub's answer"; return 1; }
+  # The notes first: a job with none, as in every repository whose runner writes none, is decided by
+  # one read.
+  while IFS=$'\t' read -r id run result name; do
+    [ -n "$id" ] || continue
+    case "$result" in
+      TIMED_OUT) uc_no "job $name of run $run timed out"; return 1 ;;
+      FAILURE) ;;
+      *) uc_no "job $name of run $run failed to start"; return 1 ;;
+    esac
+    uc_get "what job $name of run $run said failed" "repos/$slug/check-runs/$id/annotations?per_page=100"; rc=$?
+    [ "$rc" -eq 0 ] || return "$rc"
+    notes="$(printf '%s' "$ut_ans" | jq -c --arg a "$SUITES_FAILED_TITLE" --arg b "$SUITES_FAILED_ELSEWHERE_TITLE" \
+      '[.[]? | select(.title == $a or .title == $b) | {t: .title, m: (.message // "")}]' 2>/dev/null)" \
+      || { uc_no "what job $name of run $run said could not be read (GitHub's answer would not parse: ${ut_ans:0:200})"; return 1; }
+    case "$(printf '%s' "$notes" | jq -r 'length')" in
+      1) ;;
+      0) uc_no "job $name of run $run carries no note naming which suites failed"; return 1 ;;
+      *) uc_no "job $name of run $run carries more than one note naming why it is red"; return 1 ;;
+    esac
+    if [ "$(printf '%s' "$notes" | jq -r '.[0].t')" = "$SUITES_FAILED_ELSEWHERE_TITLE" ]; then
+      elsewhere="$elsewhere $run"
+    else
+      msg="$(printf '%s' "$notes" | jq -r '.[0].m')"
+      entries="$(suites_failed_entries "$msg")"; rc=$?
+      case "$rc" in
+        0) uc_suites="$uc_suites$entries"$'\n'; named="$named $run" ;;
+        2) uc_no "job $name of run $run carries a note naming no suite"; return 1 ;;
+        *) uc_no "job $name of run $run is red for $entries, which is not a suite"; return 1 ;;
+      esac
+    fi
+    case " $runs " in *" $run "*) ;; *) runs="$runs $run" ;; esac
+  done <<< "$rows"
+  for run in $elsewhere; do
+    case " $named " in *" $run "*) ;; *) uc_no "a job of run $run says it is red only because another job was, and no job of that run names a suite"; return 1 ;; esac
+  done
+  b="$(jq -rn --arg b "$base" '$b | @uri')"
+  for run in $runs; do
+    uc_get "workflow run $run" "repos/$slug/actions/runs/$run"; rc=$?
+    [ "$rc" -eq 0 ] || return "$rc"
+    read -r wid attempt wf <<< "$(printf '%s' "$ut_ans" | jq -r '"\(.workflow_id // "")\t\(.run_attempt // "")\t\(.name // "its workflow")"' 2>/dev/null | tr '\t' ' ')"
+    case "$wid$attempt" in ''|*[!0-9]*) uc_no "GitHub's answer for workflow run $run named no workflow or attempt (${ut_ans:0:200})"; return 1 ;; esac
+    uc_get "the jobs of workflow run $run" "repos/$slug/actions/runs/$run/jobs?filter=latest&per_page=100"; rc=$?
+    [ "$rc" -eq 0 ] || return "$rc"
+    jobs="$ut_ans"
+    read -r n_jobs listed <<< "$(printf '%s' "$jobs" | jq -r '"\(.total_count // -1) \(.jobs | length)"' 2>/dev/null)"
+    [ -n "$listed" ] && [ "$n_jobs" = "$listed" ] || { uc_no "the jobs of workflow run $run could not all be read (GitHub listed ${listed:-none} of ${n_jobs:-an unknown number})"; return 1; }
+    bad="$(printf '%s' "$jobs" | jq -r '[.jobs[] | select(.conclusion == "cancelled" or .conclusion == "timed_out") | "\(.name)\t\(.conclusion)"] | first // empty')"
+    if [ -n "$bad" ]; then
+      if [ "${bad#*$'\t'}" = timed_out ]; then uc_no "${bad%%$'\t'*} of run $run timed out"
+      else uc_no "${bad%%$'\t'*} of run $run was canceled, which GitHub may also report for a job that reached its time limit"; fi
+      return 1
+    fi
+    while IFS=$'\t' read -r id s result name; do
+      [ -n "$id" ] && [ "$s" = "$run" ] || continue
+      steps="$(printf '%s' "$jobs" | jq -r --argjson i "$id" '[.jobs[] | select(.id == $i)] | if length == 0 then "none" else ([.[0].steps[]? | select(.conclusion == "failure")] | length) end' 2>/dev/null)"
+      [ "$steps" = 1 ] && continue
+      if [ "$steps" = none ]; then uc_no "job $name is not in the latest attempt of run $run"
+      else uc_no "job $name of run $run has ${steps:-an unknown number of} failed steps, so its note does not say why all of it is red"; fi
+      return 1
+    done <<< "$rows"
+    uc_get "$base's runs of workflow $wf" "repos/$slug/actions/workflows/$wid/runs?branch=$b&status=completed&per_page=20"; rc=$?
+    [ "$rc" -eq 0 ] || return "$rc"
+    read -r main_id main_c <<< "$(printf '%s' "$ut_ans" | jq -r '[.workflow_runs[]? | select(.conclusion | IN("cancelled", "skipped", "neutral", "stale") | not)] | first // {} | "\(.id // "") \(.conclusion // "")"' 2>/dev/null)"
+    [ -n "$main_id" ] || { uc_no "$base has no finished run of $wf among its latest 20 to say it is green"; return 1; }
+    [ "$main_c" = success ] || { uc_no "$base's latest finished run of $wf (run $main_id) ended $main_c"; return 1; }
+    mains="$mains$wf (run $main_id)"$'\n'
+    uc_runs="${uc_runs:+$uc_runs }$run"; uc_attempts="${uc_attempts:+$uc_attempts }$attempt"
+  done
+  uc_suites="$(printf '%s' "$uc_suites" | awk 'NF && !seen[$0]++')"
+  # Which of them the pull request touches, read against the head's own tree.
+  origin_is_slug || { uc_no "this checkout's origin is not $slug, so which suites #$pr touches cannot be read here"; return 1; }
+  uc_cleanup
+  uc_dir="$(mktemp -d "${TMPDIR:-/tmp}/mwr-untouched.XXXXXX" 2>/dev/null)" || { uc_dir=""; uc_no "no folder could be made to read which suites #$pr touches"; return 1; }
+  borrow_clone "$uc_dir/wt" || { uc_no "no clone could be made to read which suites #$pr touches"; return 1; }
+  if ! s="$(git_as "$uc_dir/wt" fetch -q --no-tags "$origin_url" "+refs/pull/$pr/head:refs/mwr/head" "+refs/heads/$base:refs/mwr/base" 2>&1)"; then
+    uc_no "fetching #$pr's head and $base to read which suites it touches failed (${s:0:300})"; return 1
+  fi
+  tip="$(git -C "$uc_dir/wt" rev-parse refs/mwr/head 2>/dev/null)"
+  [ "$tip" = "$head" ] || { uc_no "GitHub's head of #$pr is at ${tip:0:7}, not ${head:0:7}, which this run judged"; return 1; }
+  pr_change_lists "$uc_dir/wt" "$uc_dir" || { uc_no "$pcl_why"; return 1; }
+  printf '%s\n' "$uc_suites" | awk '{ print $1 }' | LC_ALL=C sort -u > "$uc_dir/names"
+  paths="$(suite_paths "$uc_dir/names" "$uc_dir/tree")"
+  missing="$(printf '%s\n' "$paths" | awk -F'\t' '$2 == "" { print $1 }' | sed -n 1p)"
+  [ -z "$missing" ] || { uc_no "the tree at ${head:0:7} does not hold $missing exactly once, so whether #$pr touches it cannot be read"; return 1; }
+  printf '%s\n' "$paths" | cut -f2 > "$uc_dir/paths"
+  while IFS= read -r s; do
+    [ -n "$s" ] || continue
+    mkdir -p "$uc_dir/s/$(dirname "$s")" && git -C "$uc_dir/wt" show "refs/mwr/head:$s" > "$uc_dir/s/$s" 2>/dev/null \
+      || { uc_no "suite $s could not be read at ${head:0:7}"; return 1; }
+  done < "$uc_dir/paths"
+  touched_suites_pick "$uc_dir" "$uc_dir/s" "this pull request" || { uc_no "the suites at ${head:0:7} could not be read to tell which of them #$pr touches"; return 1; }
+  if [ -s "$uc_dir/chosen" ]; then
+    uc_no "this pull request touches $(awk -F'\t' '{ n = split($1, p, "/"); print p[n] " (" $2 ")" }' "$uc_dir/chosen" | uc_join)"
+    return 1
+  fi
+  uc_cleanup
+  case "$(printf '%s\n' "$mains" | grep -c .)" in
+    1) mains="$base's latest run of $(printf '%s' "$mains" | uc_join) passed" ;;
+    *) mains="$base's latest runs of $(printf '%s' "$mains" | uc_join) passed" ;;
+  esac
+  uc_said="failed only in $(printf '%s\n' "$uc_suites" | sed 's/ FLAKY$/ (FLAKY)/' | uc_join), which this pull request does not touch, and $mains"
+  uc_rc=0; uc_for="$head"
+  return 0
+}
+# One pass through past a red the pull request did not cause, written to the timing record, so a
+# flake that cost a run or an update stays counted.
+uc_count(){   # uc_count <update|rerun>
+  tm_add tm_untouched "$(jq -nc --arg k "$1" --argjson at "$(now)" --arg h "$head" --arg r "$uc_runs" --arg s "$uc_suites" \
+    '{kind: $k, at: $at, head: $h, runs: ($r | split(" ") | map(select(length > 0))), suites: ($s | split("\n") | map(select(length > 0)))}')"
+}
+# AN UP TO DATE HEAD RED ONLY FROM SUITES IT DOES NOT TOUCH (claude-config#4777): its failed jobs are
+# rerun once (gh run rerun --failed) rather than left to the gate's stop, and the newest run is then
+# judged as every run is. A run already on a later attempt, rerun by this helper or anyone, is never
+# rerun again, so a red that comes back stops at block-red-merge.sh as before. Returns 0 with
+# ur_said set while that rerun is to be waited on, and 1 to let the gates decide.
+ur_for=""; ur_at=""; ur_runs=""; ur_said=""
+untouched_rerun(){
+  local failed rc run attempt out i=0
+  failed="$(failed_jobs_now)" || return 1
+  [ -n "$failed" ] || return 1
+  if [ "$ur_for" = "$head" ]; then
+    # Rerun by this run: waited on until GitHub shows the new attempt, for no longer than GRACE.
+    for run in $ur_runs; do
+      out="$(gh_as api "repos/$slug/actions/runs/$run" 2>/dev/null </dev/null | jq -r '.run_attempt // ""' 2>/dev/null)"
+      if [ "$out" = 1 ] && [ $(( $(now) - ur_at )) -lt "$GRACE" ]; then
+        ur_said="the rerun of run $run has not shown on GitHub yet"; return 0
+      fi
+    done
+    return 1
+  fi
+  untouched_red; rc=$?
+  if [ "$rc" -eq 5 ]; then ur_said="GitHub paused this session's reads while reading why it is red"; return 0; fi
+  if [ "$rc" -ne 0 ]; then
+    say_once "uc:$head" "Head ${head:0:7} has a failed job ($failed), and it is not rerun as a red this pull request did not cause: $uc_why."
+    return 1
+  fi
+  for attempt in $uc_attempts; do
+    i=$((i + 1)); run="$(printf '%s' "$uc_runs" | awk -v i="$i" '{ print $i }')"
+    if [ "$attempt" != 1 ]; then
+      say_once "uc-again:$head" "Head ${head:0:7}: run $run is on attempt $attempt, so it has had its rerun and is not rerun again."
+      return 1
+    fi
+  done
+  for run in $uc_runs; do
+    if ! out="$(gh_as run rerun "$run" --failed --repo "$slug" 2>&1 </dev/null)"; then
+      say_once "uc-refused:$head" "Head ${head:0:7}: GitHub refused to rerun the failed jobs of run $run (${out:0:300}), so the gates decide on it as it stands."
+      return 1
+    fi
+  done
+  ur_for="$head"; ur_at="$(now)"; ur_runs="$uc_runs"; head_since="$ur_at"
+  uc_count rerun
+  case "$uc_runs" in *" "*) run="runs ${uc_runs// / and }" ;; *) run="run $uc_runs" ;; esac
+  say "Head ${head:0:7} is up to date with $base, and its run's failed jobs $uc_said, so the failed jobs of $run were rerun once. The newest run is judged as every run is, and red again it stops."
+  ur_said="the failed jobs of $run rerun once, as a red this pull request did not cause"
+  return 0
 }
 # The head's Actions checks, one per line as <job id><TAB><workflow run><TAB><name>.
 ut_rows(){
@@ -1416,19 +1622,11 @@ untested_step(){
   # in: its reds would be about the clone.
   out="$(ut_published "$ut_dir/wt" 2>&1)" || ut_refuse "the clone the suites run in could not be told which branch of $slug is published (${out:0:300}), and suites run where nothing is known to be published take the whole history for new work."
   git -C "$ut_dir/wt" checkout -q --detach refs/mwr/head >/dev/null 2>&1 || ut_refuse "the head $h7 could not be checked out to run the suites in."
-  mb="$(git -C "$ut_dir/wt" merge-base refs/mwr/base refs/mwr/head 2>/dev/null)" || ut_refuse "the point where #$pr's head left $base could not be found, so what it changed is not known."
-  git -C "$ut_dir/wt" ls-files > "$ut_dir/tree" 2>/dev/null || ut_refuse "the tree at $h7 could not be listed."
-  git -C "$ut_dir/wt" diff --name-only --no-renames --diff-filter=d "$mb" refs/mwr/head > "$ut_dir/changed" 2>/dev/null || ut_refuse "what #$pr changed could not be listed."
-  # The files it deleted, and the tree they were deleted from, where each still has a name (see
-  # WHICH SUITES THE CHANGE TOUCHES). That tree is listed only when something was deleted.
-  git -C "$ut_dir/wt" diff --name-only --no-renames --diff-filter=D "$mb" refs/mwr/head > "$ut_dir/deleted" 2>/dev/null || ut_refuse "what #$pr deleted could not be listed."
-  if [ -s "$ut_dir/deleted" ]; then
-    git -C "$ut_dir/wt" ls-tree -r --name-only "$mb" > "$ut_dir/tree.base" 2>/dev/null || ut_refuse "the tree #$pr's head left $base at (${mb:0:7}) could not be listed, so the files it deleted cannot be named."
-  fi
+  pr_change_lists "$ut_dir/wt" "$ut_dir" || ut_refuse "$pcl_why."
+  mb="$pcl_mb"
 
   # Each suite's path in the head's tree: exactly one each.
-  paths="$(awk -F/ 'FILENAME == ARGV[1] { want[$0] = 1; next } ($NF in want) { n[$NF]++; p[$NF] = $0 }
-    END { for (s in want) print s "\t" (n[s] == 1 ? p[s] : "") }' "$ut_dir/names" "$ut_dir/tree")"
+  paths="$(suite_paths "$ut_dir/names" "$ut_dir/tree")"
   missing="$(printf '%s\n' "$paths" | awk -F'\t' '$2 == "" { print $1 }' | sed -n 1p)"
   [ -z "$missing" ] || ut_refuse "the checks' record names $missing, which the tree at $h7 does not hold once, so it cannot be run here."
   printf '%s\n' "$paths" | cut -f2 > "$ut_dir/paths"
@@ -3101,6 +3299,30 @@ borrow_clone(){   # borrow_clone <folder>
   [ -n "$common" ] && [ -d "$common/objects" ] && printf '%s\n' "$common/objects" > "$1/.git/objects/info/alternates"
   return 0
 }
+# Shared with untested_step and untouched_red: what #$pr's head (refs/mwr/head, in the clone at
+# <folder>) changed from where it left the base (refs/mwr/base), as touched_suites_pick reads it, into
+# <dir>: tree, changed, deleted and, when anything was deleted, tree.base. Sets pcl_mb to that point;
+# returns 1 with pcl_why saying what could not be listed.
+pcl_mb=""; pcl_why=""
+pr_change_lists(){   # pr_change_lists <folder> <dir>
+  local w="$1" d="$2"
+  pcl_mb="$(git -C "$w" merge-base refs/mwr/base refs/mwr/head 2>/dev/null)" || { pcl_why="the point where #$pr's head left $base could not be found, so what it changed is not known"; return 1; }
+  git -C "$w" ls-tree -r --name-only refs/mwr/head > "$d/tree" 2>/dev/null || { pcl_why="the tree at ${head:0:7} could not be listed"; return 1; }
+  git -C "$w" diff --name-only --no-renames --diff-filter=d "$pcl_mb" refs/mwr/head > "$d/changed" 2>/dev/null || { pcl_why="what #$pr changed could not be listed"; return 1; }
+  # The files it deleted, and the tree they were deleted from, where each still has a name (see
+  # WHICH SUITES THE CHANGE TOUCHES). That tree is listed only when something was deleted.
+  git -C "$w" diff --name-only --no-renames --diff-filter=D "$pcl_mb" refs/mwr/head > "$d/deleted" 2>/dev/null || { pcl_why="what #$pr deleted could not be listed"; return 1; }
+  if [ -s "$d/deleted" ]; then
+    git -C "$w" ls-tree -r --name-only "$pcl_mb" > "$d/tree.base" 2>/dev/null || { pcl_why="the tree #$pr's head left $base at (${pcl_mb:0:7}) could not be listed, so the files it deleted cannot be named"; return 1; }
+  fi
+  return 0
+}
+# Each suite named in <names> (one a line) with its path in <tree>, as <name><TAB><path>; the path is
+# empty unless the tree holds that name exactly once.
+suite_paths(){
+  awk -F/ 'FILENAME == ARGV[1] { want[$0] = 1; next } ($NF in want) { n[$NF]++; p[$NF] = $0 }
+    END { for (s in want) print s "\t" (n[s] == 1 ? p[s] : "") }' "$1" "$2"
+}
 rr_refuse(){ rr_why="$1"; rr_cleanup; return 1; }
 readme_rows_merge(){
   rr_why=""; rr_new=""; rr_report=""
@@ -3331,12 +3553,19 @@ EOF_VIEW
     # then reads as cancelled rather than failed, and the new head's whole run is spent before the
     # same red shows again. So a head whose Actions jobs already include a failure is stopped on
     # here, naming each with its link. Jobs still running or queued do not stop it. Checks GitHub's
-    # answer does not list are unknown, never read as no failure.
+    # answer does not list are unknown, never read as no failure. A red the pull request did not
+    # cause is updated past instead (claude-config#4777, see untouched_red).
     if ! failed_jobs="$(failed_jobs_now)"; then
       stop 1 "Stopped: head ${head:0:7} of #$pr is $behind behind $base, but GitHub's answer did not list its checks, so whether a job of its run has already failed cannot be read, and it was not updated. Nothing was merged."
     fi
     if [ -n "$failed_jobs" ]; then
-      stop 1 "Stopped: head ${head:0:7} of #$pr is $behind behind $base, and its run already has a failed job: $failed_jobs. It was not updated, since an update cancels that run and spends a new one before the same failure shows again. If the failure is this branch's, fix it, then run this again. If it may come from $base instead (a base broken since fixed, or a flaky job), update the branch by hand with: gh pr update-branch $pr --repo $slug , then run this again: $SELF $pr --repo $slug${flags[*]:+ ${flags[*]}}${want_first:+ --first} . Nothing was merged."
+      untouched_red; urc=$?
+      [ "$urc" -eq 5 ] && continue
+      if [ "$urc" -ne 0 ]; then
+        stop 1 "Stopped: head ${head:0:7} of #$pr is $behind behind $base, and its run already has a failed job: $failed_jobs. It is not read as a red this pull request did not cause: $uc_why. It was not updated, since an update cancels that run and spends a new one before the same failure shows again. If the failure is this branch's, fix it, then run this again. If it may come from $base instead (a base broken since fixed, or a flaky job), update the branch by hand with: gh pr update-branch $pr --repo $slug , then run this again: $SELF $pr --repo $slug${flags[*]:+ ${flags[*]}}${want_first:+ --first} . Nothing was merged."
+      fi
+      say_once "ucup:$head" "Head ${head:0:7} is $behind behind $base, and its run's failed jobs $uc_said, so it is updated past them rather than stopped."
+      uc_pass_for="$head"
     fi
     # MAIN STILL MOVING: wait for it to be still before updating. Each update starts a fresh check
     # run of 15 to 30 minutes (as they ran on 2026-10-16), and a base still taking merges would leave the new head behind again
@@ -3356,7 +3585,7 @@ EOF_VIEW
       if ghp_rate_limited "$upd"; then rate_pause "the update of #$pr with $base" "$upd"; continue; fi
       phase_local "merging $base into ${head:0:7} here, after GitHub refused the update"
       if readme_rows_merge; then
-        tm_updated "$upd_sent"
+        tm_updated "$upd_sent"; [ "$uc_pass_for" != "$head" ] || uc_count update
         updates=$((updates + 1))
         updated_from="$head"; updated_at="$(now)"; catching_up=1; tip_ok_for=""
         say "GitHub would not update #$pr with $base (${upd:0:200}), and the only conflict was in rows of README.md's mods table, so this merged $base into it here and pushed ${rr_new:0:7} to $branch (update $updates): $rr_report. Waiting for the new head's checks and lessons review."
@@ -3365,7 +3594,7 @@ EOF_VIEW
       fi
       stop 1 "Stopped: GitHub refused to update #$pr with $base: ${upd:0:500}. $rr_why Nothing was merged; resolve it by hand."
     fi
-    tm_updated "$upd_sent"
+    tm_updated "$upd_sent"; [ "$uc_pass_for" != "$head" ] || uc_count update
     updates=$((updates + 1))
     # The next look confirms the head against the branch again even if GitHub shows the same one,
     # since that is how an update GitHub has not shown looks (claude-config#1500).
@@ -3419,6 +3648,8 @@ EOF_VIEW
       waiting="checks still running (workflow runs not finished: $runs_pending)"
     elif rerun_failed_start; then
       waiting="checks still running ($rerun_said)"
+    elif untouched_rerun; then
+      waiting="checks still running ($ur_said)"
     elif [ "$checks_total" -eq 0 ]; then
       no_checks_wait
     else

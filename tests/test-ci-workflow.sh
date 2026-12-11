@@ -815,6 +815,22 @@ else
   [ -z "$bad" ] \
     && check "#2463 a part that failed, was cancelled or never ran, or a failed deal, turns the fan in red" ok \
     || check "#2463 a part that failed, was cancelled or never ran, or a failed deal, turns the fan in red" "${bad# }"
+  # Red only because a part failed, the fan in says so under the title the merge helper reads
+  # (lib/suites-failed-note.sh), so its red is read as the part's (#4777). A deal that failed, or a
+  # part cancelled, is not that, and carries no such note.
+  sf_title="$(. "$DIR/../payload/hooks/lib/suites-failed-note.sh" 2>/dev/null && printf '%s' "$SUITES_FAILED_ELSEWHERE_TITLE")"
+  bad=""
+  [ -n "$sf_title" ] || bad=" lib/suites-failed-note.sh gave no title;"
+  sf_out="$(DEAL=success PARTS=failure bash -c "$verdict" 2>/dev/null)"
+  case "$sf_out" in *"::error title=$sf_title::"*) ;; *) bad="$bad parts 'failure' carried no note;" ;; esac
+  for pair in "failure skipped" "success cancelled" "success success"; do
+    read -r sf_d sf_p <<< "$pair"
+    sf_out="$(DEAL="$sf_d" PARTS="$sf_p" bash -c "$verdict" 2>/dev/null)"
+    case "$sf_out" in *"title=$sf_title::"*) bad="$bad deal '$sf_d' parts '$sf_p' carried the note;" ;; esac
+  done
+  [ -z "$bad" ] \
+    && check "#4777 the fan in red only because a part failed says so under the helper's title, and only then" ok \
+    || check "#4777 the fan in red only because a part failed says so under the helper's title, and only then" "${bad# }"
   # Main's cold cost case (#3406): the deal job's answer turns the fan in red only when it is red,
   # and an unmeasured, green or absent answer (every pull request run) leaves the verdict as it was.
   bad=""

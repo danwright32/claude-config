@@ -992,6 +992,12 @@ jobs:
         run: |
           echo "deal: $DEAL; parts: $PARTS"
           if [ "$DEAL" != success ] || [ "$PARTS" != success ]; then
+            # Red only because a part failed: said under the title the merge helper reads, so this
+            # red is read as that part's, whose own note names its suites (#4777). The title is
+            # held equal to lib/suites-failed-note.sh's by tests/test-ci-workflow.sh.
+            if [ "$DEAL" = success ] && [ "$PARTS" = failure ]; then
+              echo "::error title=Suites failed in another job::Red only because a part of this run failed. That part's own note names its suites."
+            fi
             echo "Not every job that runs the suites passed (the deal $DEAL, the parts $PARTS), so neither do the suites. The failing part's own log names the suite." >&2
             exit 1
           fi

@@ -267,6 +267,12 @@ case "$*" in
     ;;
   # The repository's workflows as GitHub lists them, with each one's state (claude-config#4317):
   # wf-states holds GitHub's answer, none when unset.
+  # One workflow's runs on a branch (claude-config#4777): wfruns-<workflow id> holds GitHub's answer,
+  # none when unset.
+  "api repos/acme/widget/actions/workflows/"*"/runs"*)
+    fail_read wfruns
+    id="$(printf '%s\n' "$*" | sed -nE 's#.*actions/workflows/([0-9]+)/runs.*#\1#p')"
+    if [ -s "$ST/wfruns-$id" ]; then cat "$ST/wfruns-$id"; else printf '%s\n' '{"total_count":0,"workflow_runs":[]}'; fi ;;
   "api repos/acme/widget/actions/workflows"*)
     fail_read wf-states
     if [ -s "$ST/wf-states" ]; then cat "$ST/wf-states"; else echo '{"total_count":0,"workflows":[]}'; fi
@@ -431,6 +437,13 @@ case "$*" in
     ;;
   # The repository's runs created in a window, read to count the jobs running while one waited for a
   # runner (claude-config#2714): pool-runs holds GitHub's answer.
+  # One workflow run read on its own (claude-config#4777): runjson-<id> holds GitHub's answer, and
+  # with none it is GitHub's 404 for a run it does not have.
+  "api repos/acme/widget/actions/runs/"[0-9]*)
+    fail_read run
+    id="$(printf '%s\n' "$*" | sed -nE 's#.*actions/runs/([0-9]+).*#\1#p')"
+    [ -s "$ST/runjson-$id" ] && { cat "$ST/runjson-$id"; exit 0; }
+    printf '%s\n' '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
   "api repos/acme/widget/actions/runs?created="*)
     fail_read pool-runs
     if [ -s "$ST/pool-runs" ]; then cat "$ST/pool-runs"; else printf '%s\n' '{"total_count":0,"workflow_runs":[]}'; fi
