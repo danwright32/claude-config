@@ -436,6 +436,26 @@ check_eq "#4770 a list GitHub would not give is unreadable, never clean" "sweep:
 reset; put "$REFS" '{"message":"odd"}'
 check_eq "#4770 an answer that is not a list of branches is unreadable, never clean" "sweep: unreadable api-error calls=1" "$(sweep)"
 
+# The switch and the sweep are read by a merge, which the allowance floor keeps room for, so neither
+# keeps the floor (claude-config#4841): in a run already stopped at it each still asks GitHub, where
+# a price in that same run asks nothing.
+printf '9999999999\tthe core allowance has 300 of 5000 left\n' > "$GH_ALLOWANCE_STATE_DIR/gh-allowance-stop.held"
+world
+out="$(GHA_RUN=held price)"
+check_eq "#4841 the run is held: a price in it asks GitHub nothing" "price: unreadable allowance-floor calls=0|0" "$out|$(calls)"
+reset; put "$SW" '{"enabled": true}'
+out="$(GHA_RUN=held enabled)"; rc=$?
+check_eq "#4841 a run stopped at the allowance floor still reads the switch" "enabled: on switched-on read=clean calls=1|0" "$out|$rc"
+check_eq "#4841 ... by asking GitHub once" "1" "$(calls)"
+reset; put "$REFS" '[{"ref":"refs/heads/merge-line/7-on-6"}]'
+out="$(GHA_RUN=held sweep)"; rc=$?
+check_eq "#4841 and still sweeps" "sweep: leftover 1 merge-line/7-on-6 calls=1|0" "$out|$rc"
+check_eq "#4841 ... by asking GitHub once" "1" "$(calls)"
+out="$(GHA_FAKE_ALLOWANCE="core 300" GHA_RUN=low sweep)"
+check_eq "#4841 a sweep that sees an allowance under the floor stops no run" "sweep: leftover 1 merge-line/7-on-6 calls=1|absent" \
+  "$out|$([ -e "$GH_ALLOWANCE_STATE_DIR/gh-allowance-stop.low" ] && echo filed || echo absent)"
+rm -f "$GH_ALLOWANCE_STATE_DIR/gh-allowance-stop.held"
+
 # An option given last with no value after it is refused with exit 2, never read as nothing. A script
 # that never answers is stopped at the hang ceiling and reads as "hung".
 trailing(){ # trailing <arguments...>: the exit code, or "hung"

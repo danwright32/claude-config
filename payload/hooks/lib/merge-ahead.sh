@@ -147,7 +147,8 @@ LIB_DIR="${BASH_SOURCE[0]%/*}"; [ "$LIB_DIR" != "${BASH_SOURCE[0]}" ] || LIB_DIR
 
 calls=0
 # Sets ans to the answer and returns gh's exit. Never in a command substitution, which would lose the
-# count and the stop. Every call keeps the allowance floor (gh-allowance.sh, #4841): once an answer
+# count and the stop. Every call through it keeps the allowance floor (gh-allowance.sh, #4841), which
+# is every read but the two a merge makes, the switch and the sweep: once an answer
 # leaves the hour's allowance under it, the next call is not made and the subcommand answers
 # unreadable allowance-floor, saying why on stderr.
 api(){
@@ -431,7 +432,9 @@ cmd_enabled(){
   if [ -e "$LINE_DIR/OFF" ]; then printf 'enabled: off off-file read=none calls=0\n'; return 0; fi
   mktmp
   calls=1
-  ans="$(gha_gh api "repos/$repo/contents/.claude/merge-ahead.json" -H "Accept: application/vnd.github.raw" 2>"$tmp/err")"; rc=$?
+  # A merge reads the switch, and the allowance floor keeps room for merges, so this read is not
+  # held by it: held, it would answer off and the merge would go on without its line.
+  ans="$(gh api "repos/$repo/contents/.claude/merge-ahead.json" -H "Accept: application/vnd.github.raw" 2>"$tmp/err")"; rc=$?
   if [ "$rc" -ne 0 ]; then
     # gh names GitHub's status at the end of its error line, and a path that is not there is a 404.
     if grep -q '(HTTP 404)' "$tmp/err" 2>/dev/null; then printf 'enabled: off no-switch read=absent calls=1\n'
@@ -521,7 +524,9 @@ cmd_sweep(){
     esac
   done
   line_repo sweep "$repo"
-  api "repos/$repo/git/matching-refs/heads/merge-line/?per_page=100" || say_unreadable sweep api-error
+  # A merge runs the sweep, one read, so it is not held by the allowance floor either.
+  calls=$((calls + 1))
+  ans="$(gh api "repos/$repo/git/matching-refs/heads/merge-line/?per_page=100" 2>/dev/null)" || say_unreadable sweep api-error
   read -r n names <<< "$(printf '%s' "$ans" | jq -r '
     if type == "array" and all(.[]; type == "object" and (.ref | type) == "string") then
       [.[] | .ref | select(startswith("refs/heads/merge-line/")) | ltrimstr("refs/heads/")]

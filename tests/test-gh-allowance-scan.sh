@@ -148,9 +148,12 @@ out="$(python3 "$SCAN" "$ROOT" --exemptions 2>&1)"; rc=$?
 exits "every exemption still names a line in its file" 0 "$rc" "$out"
 check "the lessons review's pull request view is exempt, with Dan's word" "payload/hooks/ai-review-on-pr.sh" "$out"
 check "the single pull request check and close are exempt" "payload/skills/next-issue/old-pull-requests.py" "$out"
+check "the merge line's switch read is exempt" "the merge line's switch, one read a merge" "$out"
+check "and the merge line's sweep read" "the merge line's sweep, run by a merge" "$out"
 check "each carries who decided it and when" "Dan, 2026-12-10, #4841" "$out"
 check_eq_n(){ if [ "$2" = "$3" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1 (expected '$2', got '$3')"; fi; }
-check_eq_n "exactly the two exemptions Dan approved" 2 "$(printf '%s\n' "$out" | grep -c 'Dan, 2026-12-10, #4841')"
+check_eq_n "exactly the four exemptions Dan approved" 4 "$(printf '%s\n' "$out" | grep -c 'Dan, 2026-12-10, #4841')"
+check_eq_n "two of them in the merge line's library, its two reads a merge makes" 2 "$(printf '%s\n' "$out" | grep -c '^payload/hooks/lib/merge-ahead.sh')"
 plant exempt-moved payload/hooks/ai-review-on-pr.sh <<'SH'
 #!/usr/bin/env bash
 for d in a b c; do

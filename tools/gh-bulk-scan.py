@@ -68,6 +68,12 @@ EXEMPT = [
     ("payload/skills/next-issue/old-pull-requests.py", 'UNHELD_MODES = ("check", "close")',
      "the single pull request check and close modes, one call each, read without the floor; its"
      " listing modes stay held (Dan, 2026-12-10, #4841)"),
+    ("payload/hooks/lib/merge-ahead.sh", 'gh api "repos/$repo/contents/.claude/merge-ahead.json"',
+     "the merge line's switch, one read a merge, on the merge path the floor keeps room for"
+     " (Dan, 2026-12-10, #4841)"),
+    ("payload/hooks/lib/merge-ahead.sh", 'gh api "repos/$repo/git/matching-refs/heads/merge-line/?per_page=100"',
+     "the merge line's sweep, run by a merge, on the merge path the floor keeps room for"
+     " (Dan, 2026-12-10, #4841)"),
 ]
 
 
