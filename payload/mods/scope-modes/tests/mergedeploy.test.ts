@@ -402,6 +402,52 @@ describe('what a command does, by effect', () => {
     // Where the gates are held to another repository than the mod, the row says why.
     expect(API_MERGE_CASES.filter(c => c.gatesRepo !== undefined && !c.why).map(c => c.command)).toEqual([])
   })
+  // #4873: gh merges in the repository GH_REPO names when the command names none (measured on gh
+  // 2.88.1), so a merge with it written in front is judged by that repository's night, never by
+  // the folder's.
+  describe('GH_REPO written in front of a merge (#4873)', () => {
+    const night = { mayDeploy: ['o/open'], mergeOnly: [], closed: [] }
+    const judged = (command: string, own: string) => judgeNight(night, cmds(command), cmds(command).map(() => ({ ...ON_BRANCH, own })))
+    const UNTOLD = /which repository this reaches could not be told/
+    test('the merge is judged as the repository GH_REPO names, in a folder of another', () => {
+      expect(judged('gh pr merge 12', 'o/open')).toBeUndefined()
+      expect(judged('GH_REPO=o/shut gh pr merge 12', 'o/open')?.deny).toMatch(/o\/shut is on neither list/)
+      expect(judged("GH_REPO=o/shut gh api -X PUT 'repos/{owner}/{repo}/pulls/12/merge'", 'o/open')?.deny).toMatch(/o\/shut is on neither list/)
+      // Still possible: a merge GH_REPO sends to a repository open tonight, typed in a closed one's folder.
+      expect(judged('GH_REPO=o/open gh pr merge 12', 'o/shut')).toBeUndefined()
+      expect(judged('GH_REPO=github.com/O/Open rtk gh pr merge 12', 'o/shut')).toBeUndefined()
+    })
+    test('what the command names itself still wins over GH_REPO', () => {
+      expect(judged('GH_REPO=o/shut gh pr merge 12 -R o/open', 'o/shut')).toBeUndefined()
+      expect(judged('GH_REPO=o/shut gh pr merge https://github.com/o/open/pull/12', 'o/shut')).toBeUndefined()
+      expect(judged('GH_REPO=o/shut gh api -X PUT repos/o/open/pulls/12/merge', 'o/shut')).toBeUndefined()
+      expect(judged('GH_REPO=o/open gh pr merge 12 -R o/shut', 'o/open')?.deny).toMatch(/o\/shut is on neither list/)
+    })
+    test('a GH_REPO that cannot be read, or that may not reach gh, is a repository that cannot be told', () => {
+      for (const command of [
+        'GH_REPO="$R" gh pr merge 12',
+        'GH_REPO=$(cat repo) gh pr merge 12',
+        'GH_REPO= gh pr merge 12',
+        'GH_REPO=nonsense gh pr merge 12',
+        'GH_REPO=~/open gh pr merge 12',
+        'GH_REPO=o/open sudo gh pr merge 12',
+        'GH_REPO=o/open env -u GH_REPO gh pr merge 12',
+        'env GH_REPO=o/open gh pr merge 12',
+        "GH_REPO=o/open bash -c 'gh pr merge 12'",
+        "GH_REPO=nonsense gh api -X PUT 'repos/{owner}/{repo}/pulls/12/merge'",
+      ])
+        expect({ command, deny: judged(command, 'o/open')?.deny ?? 'allowed' }).toEqual({ command, deny: expect.stringMatching(UNTOLD) })
+    })
+    test('a GraphQL merge, which GH_REPO does not move, is judged as it was', () => {
+      const merge = `gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: "PR_1"}) { clientMutationId } }'`
+      expect(judged(`GH_REPO=o/shut ${merge}`, 'o/open')).toBeUndefined()
+      expect(judged(`GH_REPO=o/open ${merge}`, 'o/shut')?.deny).toMatch(/o\/shut is on neither list/)
+    })
+    test('a workflow run with GH_REPO in front, whose reach was not measured, is one that cannot be told', () => {
+      expect(judged('gh workflow run deploy.yml', 'o/open')).toBeUndefined()
+      expect(judged('GH_REPO=o/open gh workflow run deploy.yml', 'o/open')?.deny).toMatch(UNTOLD)
+    })
+  })
   // #4788: the reading of a merge sent through the API is mod-kit's, which takes whatever stands
   // where the pull request's number does. The row is the mod's own: what the daytime gates answer
   // for this spelling is not measured, and the shared table holds both recognisers to its rows.

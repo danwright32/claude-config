@@ -19,9 +19,27 @@ import { clientRefusal, sqlRefusal } from './sql.ts'
  * and its gh readings (#961): `gh`, `$.modkit.gh`'s reading of the words it runs gh with (ghWords),
  * and `mergeHelper`, `$.modkit.mergeHelper`'s reading of the `gh pr merge` the merge helper runs,
  * which mod-kit alone finds (#1251). Each is read once per command, beside the pipeline, and absent
- * where the command runs neither.
+ * where the command runs neither. `ghRepoSet` is the repository GH_REPO, written in front of a gh
+ * command, gives it (#4873), as `$.modkit.ghRepo` reads one: absent where none is written, null
+ * where one is and which repository it gives gh cannot be told (ghRepoWritten).
  */
-export type Cmd = ModKitCommand & { git?: { sub?: string; args: string[]; dir?: string }; gh?: ModKitGh; mergeHelper?: ModKitGh }
+export type Cmd = ModKitCommand & { git?: { sub?: string; args: string[]; dir?: string }; gh?: ModKitGh; mergeHelper?: ModKitGh; ghRepoSet?: string | null }
+
+/**
+ * The GH_REPO a command's own settings give it, as written, for the one reader of a repository to
+ * read: undefined where they give none, null where what reaches gh cannot be told. That is an
+ * empty value (what a variable never filled in leaves), one the shell fills in as the command
+ * runs, and any setting on a command run behind a word other than rtk: the reader gives the
+ * settings and the words a command stands behind with no order between them, so behind env, sudo
+ * or a shell a setting that reaches gh and one that word takes away read alike.
+ */
+export const ghRepoWritten = (c: ModKitCommand): string | null | undefined => {
+  const set = (c.env ?? []).filter(e => e.startsWith('GH_REPO=')).pop()
+  if (set === undefined) return undefined
+  const value = set.slice('GH_REPO='.length)
+  if (!value || /[$`]/.test(value) || value.startsWith('~') || (c.behind ?? []).some(b => b !== 'rtk')) return null
+  return value
+}
 
 /** The words a command runs gh with, any npx or bunx before it (and a flag of theirs) taken off; undefined when it runs no gh. */
 export const ghWords = (words: readonly string[]): string[] | undefined => {

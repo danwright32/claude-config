@@ -3975,24 +3975,128 @@ mt_merge_each() {  # $1 = command, $2 = session cwd
 # asks, past gh's flags written in front of the subcommand (claude-config#1186, #1188). Each command
 # is handed over from its own name on (PS__R_CMD): `rtk gh pr merge`, `then gh pr merge` and an
 # assignment in front are the same merge, and the selector reads it from a command start.
+#
+# GH_REPO is the one setting written back in front of a command handed over (claude-config#4873):
+# gh merges in the repository it names when the command names none, and the selector, which reads
+# only from the command's own name on, would otherwise never see it (mt__env_repo_front). A command
+# that nothing here could read into records is handed over marked as one whose GH_REPO cannot be
+# told wherever the line names the variable at all.
 mt__selector_input() {  # $1 = command
-  local i end seg
+  local i end seg env=0
+  case "$1" in *GH_REPO*) env=1 ;; esac
+  MT__ENV_FRONT=""
   if ps__read "$1" || [ "$?" -eq 3 ]; then
     i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
     while [ "$i" -lt "$end" ]; do
       mt__flat "${PS__R_CMD[$i]}"; seg="$MT__FLAT"
-      if ps_runs_at gh "$i" pr merge; then printf '%s\n' "$seg"; return 0; fi
-      [ "$PS_RUN_SUB" = api ] && printf '%s\n' "$seg"
+      if ps_runs_at gh "$i" pr merge; then
+        [ "$env" -eq 0 ] || mt__env_repo_front "$i"
+        printf '%s\n' "$MT__ENV_FRONT$seg"; return 0
+      fi
+      if [ "$PS_RUN_SUB" = api ]; then
+        [ "$env" -eq 0 ] || mt__env_repo_front "$i"
+        printf '%s\n' "$MT__ENV_FRONT$seg"
+      fi
       i=$((i + 1))
     done
     return 0
   fi
+  [ "$env" -eq 0 ] || MT__ENV_FRONT="MT_GH_REPO_UNTOLD='unread:' "
   while IFS= read -r seg; do
-    if ps_runs_gh "$seg" pr merge; then printf '%s\n' "$seg"; return 0; fi
-    ps_runs_gh "$seg" api && printf '%s\n' "$seg"
+    if ps_runs_gh "$seg" pr merge; then printf '%s\n' "$MT__ENV_FRONT$seg"; return 0; fi
+    ps_runs_gh "$seg" api && printf '%s\n' "$MT__ENV_FRONT$seg"
   done <<MTSEOF
 $(mt_command_segments "$1")
 MTSEOF
+  return 0
+}
+
+# What GH_REPO is for the gh command at record $1 of the reading this shell holds, as the words
+# mt__selector_input writes in front of that command, into MT__ENV_FRONT: GH_REPO='<value>' where a
+# setting written in front of the command reaches gh, MT_GH_REPO_UNTOLD='<kind>:<what>' where
+# whether one reaches it cannot be told, and nothing where the line gives gh none
+# (lib/merge-selector.py, from_env, reads them and says what each kind is).
+#
+# The setting is the last GH_REPO among the command's own settings, found again among its words,
+# where its place is known. It is not read (unread) when the words in front of gh hold another
+# count of GH_REPO settings than the reader's list does: a setting whose value holds a line
+# spelling one shows in that list as a setting nobody made. It may not reach gh (drop) when sudo,
+# doas, env, exec or xargs stands anywhere after it, or when sudo or doas is the word that gives
+# it: each can start gh without the settings in front of it, or with words the command does not
+# show, and which of their options do that is not read. A setting env gives stands after env, so
+# env in front of it takes nothing away.
+#
+# A command with no GH_REPO of its own can still get one from the line (set): an export, an
+# assignment standing alone, a setting in front of a shell or a function that runs the merge. So
+# any other command of the line that names GH_REPO marks it, but for another gh or git command,
+# whose setting reaches only itself, an unset, and the string a wrapper runs, whose commands are
+# records of their own.
+MT__ENV_FRONT=""
+mt__env_repo_front() {  # $1 = record index
+  local line own="" has=0 n=0 g=-1 p=-1 k w base giver="" j end sq="'"
+  MT__ENV_FRONT=""
+  while IFS= read -r line; do
+    case "$line" in GH_REPO=*) has=$((has + 1)); own="${line#GH_REPO=}" ;; esac
+  done <<MTENVEOF
+${PS__R_ASSIGNS[$1]-}
+MTENVEOF
+  if [ "$has" -gt 0 ]; then
+    # A value the shell fills in is cut into several words where it holds a substitution, so it is
+    # told apart here, before the setting is looked for among the words.
+    case "$own" in *'$'*|*'`'*) MT__ENV_FRONT="MT_GH_REPO_UNTOLD='fill:' "; return 0 ;; esac
+    ps__words_at "$1"
+    k=0
+    for w in ${PS__W[@]+"${PS__W[@]}"}; do
+      case "$w" in
+        GH_REPO=*) n=$((n + 1)); p=$k ;;
+        *=*) ;;
+        *) if [ "${w##*/}" = gh ]; then g=$k; break; fi ;;
+      esac
+      k=$((k + 1))
+    done
+    if [ "$g" -lt 0 ] || [ "$n" -ne "$has" ] || [ "${PS__W[$p]}" != "GH_REPO=$own" ]; then
+      MT__ENV_FRONT="MT_GH_REPO_UNTOLD='unread:' "; return 0
+    fi
+    # The last such word in front of the setting is the one that gives it, when one does.
+    giver=""; k=0
+    while [ "$k" -lt "$p" ]; do
+      case "${PS__W[$k]}" in
+        *=*) ;;
+        *) base="${PS__W[$k]##*/}"; case "$base" in sudo|doas|env|exec|xargs) giver="$base" ;; esac ;;
+      esac
+      k=$((k + 1))
+    done
+    case "$giver" in ""|env) ;; *) MT__ENV_FRONT="MT_GH_REPO_UNTOLD='drop:$giver' "; return 0 ;; esac
+    k=$((p + 1))
+    while [ "$k" -lt "${#PS__W[@]}" ]; do
+      base="${PS__W[$k]##*/}"
+      case "$base" in sudo|doas|env|exec|xargs) MT__ENV_FRONT="MT_GH_REPO_UNTOLD='drop:$base' "; return 0 ;; esac
+      k=$((k + 1))
+    done
+    # A value that cannot be written between single quotes, or is far longer than any repository's
+    # name, is one the selector is told of and not shown.
+    case "$own" in
+      *"$sq"*|*$'\n'*) MT__ENV_FRONT="MT_GH_REPO_UNTOLD='repo:' " ;;
+      *) if [ "${#own}" -gt 300 ]; then MT__ENV_FRONT="MT_GH_REPO_UNTOLD='repo:' "; else MT__ENV_FRONT="GH_REPO='$own' "; fi ;;
+    esac
+    return 0
+  fi
+  j="${PS__M_FIRST[$PS__HIT]}"; end=$((j + PS__M_COUNT[PS__HIT]))
+  while [ "$j" -lt "$end" ]; do
+    if [ "$j" -ne "$1" ]; then
+      case "${PS__R_TOOL[$j]-}" in
+        gh$'\x1d'*|git$'\x1d'*) ;;
+        *)
+          line="${PS__R_ASSIGNS[$j]-}"
+          [ -n "${PS__R_WRAP[$j]-}" ] || line="$line${PS__R_WORDS[$j]-}"
+          case "${PS__R_CMD[$j]-}" in
+            unset|unset[[:space:]]*) ;;
+            *) case "$line" in *GH_REPO*) MT__ENV_FRONT="MT_GH_REPO_UNTOLD='set:' "; return 0 ;; esac ;;
+          esac ;;
+      esac
+    fi
+    j=$((j + 1))
+  done
   return 0
 }
 
@@ -4180,6 +4284,7 @@ mt_api_merge_untold() {  # $1 = command
     untold) ;;
     *) return 1 ;;
   esac
+  local name_repo="Name the repository in the command itself: gh pr merge <number> --repo <owner>/<name>, or, for a merge through gh api, the endpoint repos/<owner>/<name>/pulls/<number>/merge."
   case "$MT_SEL_WHY" in
     doc) MT_API_WHY="this command sends GitHub a GraphQL document that is not written in the command (it comes from ${MT_SEL_DETAIL:---input}), so nothing here can read whether it merges a pull request, or which one. Write the query into the command with -f query='...', or merge with gh pr merge." ;;
     filedoc) MT_API_WHY="this command sends GitHub a GraphQL document that is not written in the command, and what it sends merges a pull request ($MT_SEL_DETAIL). A merge gate judges a merge that is written in the command, so this one is refused whatever state its pull request is in. Write the mutation into the command with -f query='...', or merge with gh pr merge." ;;
@@ -4192,6 +4297,16 @@ mt_api_merge_untold() {  # $1 = command
     repo) MT_API_WHY="this command names the repository to merge in as \"$MT_SEL_DETAIL\" (with -R or --repo), which is not a repository gh can read: gh takes owner/name, with a host in front for GitHub Enterprise, and refuses to run anything else. So no gate can tell which pull request it merges, and judging this folder's pull request in its place would judge the wrong one. Name the repository as owner/name." ;;
     stopped) MT_API_WHY="this command could not be read: the reader of the merge a command runs ($MT_SELECTOR) stopped before it answered ($MT_SEL_DETAIL), so nothing here can say whether this command merges a pull request, or which one. A reader that stopped is not a command that merges nothing. Run the command again. If the reader stops again, write the merge as gh pr merge <number> --repo <owner>/<name> in a command of its own, or reinstall the hooks with claude-sync pull." ;;
     norepo) MT_API_WHY="this command gives -R or --repo no value, so which repository it merges in cannot be read here, and gh refuses to run it. Name the repository as owner/name after the flag, or leave the flag out to merge in this folder's repository." ;;
+    # GH_REPO (claude-config#4873). gh merges in the repository it names when the merge names none
+    # (measured on gh 2.88.1), so each of these is a merge whose repository cannot be told, and each
+    # ends with the two ways of naming it that every gate reads.
+    envempty) MT_API_WHY="this command sets GH_REPO to nothing in front of a merge that names no repository itself. gh reads an empty GH_REPO as none and merges in this folder's repository, but an empty value is also what a variable that was never filled in leaves, so no gate can tell which pull request was meant. Leave GH_REPO out to merge in this folder's repository. $name_repo" ;;
+    envfill) MT_API_WHY="this command sets GH_REPO in front of a merge that names no repository itself, to a value the shell fills in only when the command runs. gh merges in whichever repository it turns out to name, which nothing here can read, so no gate can tell which pull request this merges. $name_repo" ;;
+    envrepo) MT_API_WHY="this command sets GH_REPO${MT_SEL_DETAIL:+ to \"$MT_SEL_DETAIL\"} in front of a merge that names no repository itself, and that value is not a repository written the way gh reads one: owner/name, with a host in front for GitHub Enterprise. So no gate can tell which pull request this merges, and judging this folder's pull request in its place would judge the wrong one. $name_repo" ;;
+    envdrop) MT_API_WHY="this command sets GH_REPO in front of a merge that names no repository itself, and runs gh through $MT_SEL_DETAIL. A command run through sudo, doas, env, exec or xargs may be started without the settings written in front of it, or with words this command does not show, so whether gh merges in the repository GH_REPO names or in this folder's cannot be told here. $name_repo" ;;
+    envset) MT_API_WHY="this command runs a merge that names no repository itself, in a line that names GH_REPO somewhere other than in front of that merge: an export, an assignment standing alone, a setting in front of a shell or a function, or a word of another command. Whether that GH_REPO reaches gh, and so whether gh merges in its repository or in this folder's, cannot be told here. $name_repo" ;;
+    envunread) MT_API_WHY="this command sets GH_REPO in front of a merge that names no repository itself, and where that setting stands among the command's words could not be read here (it may be part of another setting's value), so whether it reaches gh cannot be told. $name_repo" ;;
+    apirepo) MT_API_WHY="this command merges a pull request through gh api and carries a repository flag ($MT_SEL_DETAIL). gh api takes no -R or --repo and refuses a call that carries one (measured on gh 2.88.1), so as written it merges nothing, and no gate can tell which repository was meant. Take the flag out: a merge endpoint names its repository itself, as repos/<owner>/<name>/pulls/<number>/merge, and a GraphQL merge names its pull request by id. Or merge with gh pr merge <number> --repo <owner>/<name>." ;;
     *) MT_API_WHY="this command merges a pull request through the GitHub API in a way nothing here can read. Merge with gh pr merge instead." ;;
   esac
   return 0

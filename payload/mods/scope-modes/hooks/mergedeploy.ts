@@ -282,23 +282,32 @@ export const actsOf = (c: Cmd, where: Where): Act[] => {
     // reading for cannot be read either.
     const a = c.gh ?? { sub: '', act: '', flags: [], positionals: [], named: null, unreadable: true }
     const { sub, act } = a
-    const repo = a.unreadable ? null : a.named
+    const named = a.unreadable ? null : a.named
+    // GH_REPO written in front of the command (#4873). gh takes it for a call that names no
+    // repository itself: it merges a pull request there, and fills an endpoint's placeholders
+    // from it (measured on gh 2.88.1), so those are judged as that repository, or as one that
+    // cannot be told where the setting cannot be (ghRepoWritten). A GraphQL call is not moved by
+    // it (measured), so it is judged as before. What `gh workflow run` makes of it was not
+    // measured, so with the setting written such a run is one whose repository cannot be told.
+    const viaEnv = named === undefined && c.ghRepoSet !== undefined
+    const repo = viaEnv ? c.ghRepoSet : named
     if (a.unreadable) out.push({ kind: 'merge', what: 'run a gh command whose flags cannot be read', repo: null })
     if (sub === 'pr' && act === 'merge') out.push({ kind: 'merge', what: `merge a PR${hasFlag(a, '--auto') ? ' (auto merge)' : ''}`, repo })
-    if (sub === 'workflow' && act === 'run') out.push({ kind: 'deploy', what: 'run a workflow (gh workflow run)', repo })
+    if (sub === 'workflow' && act === 'run') out.push({ kind: 'deploy', what: 'run a workflow (gh workflow run)', repo: viaEnv ? null : named })
     if (sub === 'api' && a.api) {
       const { method, endpoint, query: doc } = a.api
       // The repository its endpoint names as gh reaches it, else the one the command names; an
       // endpoint whose repository cannot be read is one that cannot be told (null), never the
       // command's or the checkout's (#961).
       const at = a.api.repo === undefined ? repo : a.api.repo
+      const atGraphql = a.api.repo === undefined ? named : a.api.repo
       const graphql = graphqlCall(a.api)
       // Which calls merge, by a GraphQL document or by REST, is mod-kit's one reading of them.
       const merges = apiMerges(a.api)
       if (graphql) {
         const said = graphqlWords(graphql, endpoint)
-        for (const m of merges) if (m.by === 'graphql') out.push({ kind: 'merge', what: said(m.isRead ? 'merge a PR through the GitHub API' : 'call the GitHub API with a query that could not be read'), repo: at })
-        if (doc !== null && mutationFields(doc).some(f => BRANCH_MUTATION.test(f))) out.push({ kind: 'push-default', what: said('write a branch through the GitHub API, which can be the default branch'), repo: at })
+        for (const m of merges) if (m.by === 'graphql') out.push({ kind: 'merge', what: said(m.isRead ? 'merge a PR through the GitHub API' : 'call the GitHub API with a query that could not be read'), repo: atGraphql })
+        if (doc !== null && mutationFields(doc).some(f => BRANCH_MUTATION.test(f))) out.push({ kind: 'push-default', what: said('write a branch through the GitHub API, which can be the default branch'), repo: atGraphql })
       }
       if (merges.some(m => m.by === 'rest')) out.push({ kind: 'merge', what: `merge through the GitHub API (${endpoint})`, repo: at })
       if (graphql !== 'sure' && method !== 'GET' && endpoint) {

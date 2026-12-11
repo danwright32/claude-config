@@ -759,8 +759,13 @@ for c in "export GH_REPO=acme/widget && gh pr merge 7" "export GH_REPO=acme/widg
     case "$MT_API_WHY" in *GH_REPO*"--repo"*) pass ;; *) fail "#4873 the refusal of a GH_REPO set elsewhere in the line does not name it and say how to name the repository [$c]: $MT_API_WHY" ;; esac
   else fail "#4873 a merge in a line that sets GH_REPO for the shell, or for a command that runs it, was judged as the folder's [$c]"; fi
 done
+# An empty one is what a variable never filled in leaves behind. gh reads it as none and merges in
+# the folder's, and it is refused here all the same. The last is a setting whose value holds a line
+# that spells another: the reader's list of settings shows a GH_REPO the command's words do not.
 for c in 'GH_REPO="$R" gh pr merge 7' 'GH_REPO=$(cat repo) gh pr merge 7' "GH_REPO=nonsense gh pr merge 7" "GH_REPO=a/b/c/d gh pr merge 7" \
-         "GH_REPO=nonsense gh api -X PUT 'repos/{owner}/{repo}/pulls/7/merge'"; do
+         "GH_REPO= gh pr merge 7" "GH_REPO='' gh pr merge 7" "GH_REPO=~/widget gh pr merge 7" "GH_REPO='acme/wid get' gh pr merge 7" \
+         "GH_REPO=nonsense gh api -X PUT 'repos/{owner}/{repo}/pulls/7/merge'" \
+         "NOTE='a"$'\n'"GH_REPO=acme/widget' gh pr merge 7"; do
   if mt_api_merge_untold "$c"; then
     case "$MT_API_WHY" in *GH_REPO*"--repo"*) pass ;; *) fail "#4873 the refusal of a GH_REPO gh cannot read, or the shell fills in, does not name it and say how to name the repository [$c]: $MT_API_WHY" ;; esac
   else fail "#4873 a merge with a GH_REPO that cannot be read was judged [$c]"; fi
