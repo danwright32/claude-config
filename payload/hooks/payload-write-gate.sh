@@ -2474,7 +2474,7 @@ for unread_text in WHOLE_UNREAD:
         t = (UNTOLD + re.sub(r"\s+", " ", "a command this gate could not read: " + unread_text[:80]) + "\t"
              + "payload-write-gate.sh could not read this command: the reader every gate shares (lib/shell-words.py) "
                "could not read it, most often because a quote or a bracket in it never closes. It holds a separator "
-               "beside a quote, a backslash or an expansion (a dollar sign, a backquote, a process substitution), so "
+               "and also a quote, a backslash or an expansion (a dollar sign, a backquote, a process substitution), so "
                "which separators end a command and which are part of a word cannot be told, and it runs inside a "
                "payload folder, where a write need not name one." + "\t"
              + "Close every quote and bracket the command opens and run it again, or run its commands one at a time."
