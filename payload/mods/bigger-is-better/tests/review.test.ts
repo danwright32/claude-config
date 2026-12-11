@@ -178,7 +178,7 @@ test('a release, its answer afterwards and a seeded pass are left out of the pic
     ['upkeep', 'config and tooling', 2, 0, 0],
     ['bug fix', 'background job', 0, 0, 1],
   ])
-  expect(printed({ ...RECORDS, decisions: read(more) })).toContain('  Left out of the picks: 2 releases, 1 seeded pass.')
+  expect(printed({ ...RECORDS, decisions: read(more) })).toContain('  Left out of the picks: 2 releases, 1 seeded pass, 0 picks whose job was offered again.')
 })
 
 test('a release and a dispatched agent claim under it are one release, and an urgent patch handed to an agent is one patch', () => {
@@ -189,13 +189,13 @@ test('a release and a dispatched agent claim under it are one release, and an ur
     rec('exempt', NOW - 2 * DAY + MIN, 's8', { reason: 'urgent patch', why: 'Sign in fails for every agent.', kindOfWork: 'bug fix', subject: agent, lasting: false, owed: 'q4', issue: 18, agent: 'a1' }),
   ]
   const out = printed({ ...RECORDS, decisions: read(more) })
-  expect(out).toContain('  Left out of the picks: 1 release, seeded passes not measured (nothing writes a line for one yet).')
+  expect(out).toContain('  Left out of the picks: 1 release, seeded passes not measured (nothing writes a line for one yet), 0 picks whose job was offered again.')
   expect(out).toContain('  By reason: small mechanical edit 2, notes or docs only 1, urgent patch 1.')
 })
 
 test('a seeded pass nothing has written prints as not measured, never as zero', () => {
   expect(NOT_WRITTEN_YET).toContain('seeded')
-  expect(printed()).toContain('  Left out of the picks: 1 release, seeded passes not measured (nothing writes a line for one yet).')
+  expect(printed()).toContain('  Left out of the picks: 1 release, seeded passes not measured (nothing writes a line for one yet), 0 picks whose job was offered again.')
 })
 
 test('a pick written twice for one offer is one pick', () => {
@@ -423,4 +423,46 @@ test('R13: a record file that cannot be read is said in the weekly line, never r
 test('the weekly line holds no path, branch or session of a record', () => {
   const line = weeklyLine(RECORDS, NOW) ?? ''
   for (const held of ['/w/app', 'faster-report', 'hotfix', 'oA5', 'No space left']) expect(line).not.toContain(held)
+})
+
+test('#4744: a job offered again and answered again counts as one pick, while a second offer nobody answered, and two picks of two jobs, each leave both picks counted', () => {
+  const offered = (at: number, offer: string, replaced?: string) => rec('offered', at, 'sx', { offer, ...A, recommended: 'bigger', ...(replaced !== undefined ? { replaced: [{ what: 'pick', offer: replaced }] } : {}) })
+  const T = NOW - 2 * DAY
+  const lines = [
+    // One job, offered again and picked as asked the second time.
+    offered(T, 'x1'),
+    picked(T + MIN, 'sx', 'x1', A, 'bigger', 'bigger'),
+    offered(T + 2 * MIN, 'x2', 'x1'),
+    picked(T + 3 * MIN, 'sx', 'x2', A, 'asked', 'bigger'),
+    // Two jobs, each picked bigger.
+    offered(T + 4 * MIN, 'x3'),
+    picked(T + 5 * MIN, 'sx', 'x3', A, 'bigger', 'bigger'),
+    offered(T + 6 * MIN, 'x4'),
+    picked(T + 7 * MIN, 'sx', 'x4', A, 'bigger', 'bigger'),
+    // One job offered again, the second offer still waiting.
+    offered(T + 8 * MIN, 'x5'),
+    picked(T + 9 * MIN, 'sx', 'x5', A, 'bigger', 'bigger'),
+    offered(T + 10 * MIN, 'x6', 'x5'),
+    // One job offered again and the second offer closed with no pick.
+    offered(T + 11 * MIN, 'x7'),
+    picked(T + 12 * MIN, 'sx', 'x7', A, 'bigger', 'bigger'),
+    offered(T + 13 * MIN, 'x8', 'x7'),
+    rec('declined', T + 14 * MIN, 'sx', { offer: 'x8', ...A, label: 'Look for a bigger version', question: 'a question' }),
+    // One job offered a third time before the second offer was answered: the last offer to name the
+    // pick is the one the guard keeps for it, and that one still waits.
+    offered(T + 15 * MIN, 'x9'),
+    picked(T + 16 * MIN, 'sx', 'x9', A, 'bigger', 'bigger'),
+    offered(T + 17 * MIN, 'x10', 'x9'),
+    offered(T + 18 * MIN, 'x11', 'x9'),
+    picked(T + 19 * MIN, 'sx', 'x10', A, 'asked', 'bigger'),
+  ]
+  const t = tally({ decisions: read(lines), events: MISSING, errors: MISSING }, NONE_EXEMPT, { now: NOW })
+  expect(t.pairs.map(p => [p.kindOfWork, p.whatItIsFor, p.asked, p.bigger, p.noResult])).toEqual([['new feature', 'customer screen', 2, 4, 4]])
+  expect(t.offeredAgain).toBe(2)
+  expect(reviewLines(t)).toContain('  Left out of the picks: 0 releases, seeded passes not measured (nothing writes a line for one yet), 2 picks whose job was offered again.')
+  // The same lines with nothing said to be replaced count every pick.
+  const plain = lines.map(l => l.replace(/,"replaced":\[[^\]]*\]/, ''))
+  const before = tally({ decisions: read(plain), events: MISSING, errors: MISSING }, NONE_EXEMPT, { now: NOW })
+  expect(before.pairs.map(p => [p.asked, p.bigger])).toEqual([[2, 6]])
+  expect(before.offeredAgain).toBe(0)
 })

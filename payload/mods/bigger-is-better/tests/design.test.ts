@@ -1,6 +1,7 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { DESIGN_SCHEMA, HOW_FAR_SCRIPT, howFarArgv, readHowFar } from '../hooks/design.ts'
+import { claimProblem } from '../hooks/passes.ts'
 import { HOW_FAR_AMBITIOUS, HOW_FAR_EXPECTED, HOW_FAR_NONE, NONE, TWO } from './fixtures.ts'
 import { APP, HOME, KIT, OLD_RELEASE, answered, answeredUnread, offer, onBranch, said, start, treeWorld, type R, type Run, type T$, type TW } from './world.ts'
 
@@ -261,4 +262,109 @@ test('a call another guard refuses beneath is refused in its words, and reads no
   const r = await tool($, { design: SETTLED, path: FILE })
   expect(r.deny).toContain('this call carries a secret')
   expect(w.tctl.designRan).toEqual([])
+})
+
+// A commit, as a checkout on no branch holds one in its HEAD.
+const NO_BRANCH = '4f2a9c1d0e\n'
+const SIDE = `${APP}/.claude/worktrees/side`
+
+test('a settled design sent from a checkout on no branch binds nothing, and is refused as the design call it is: in its own words, with the call to send again, and logged as its own refusal', KIT, async ($, on) => {
+  const w = await app($, on)
+  w.trees[SIDE] = onBranch('x', [], { head: NO_BRANCH, gitdir: `${APP}/.git/worktrees/side` })
+  await answered($, w, 'o1')
+  const r = await tool($, { design: SETTLED, path: `${SIDE}/docs/design/late-orders.html` })
+  expect(r.deny).toBe(
+    `${SIDE} is on no branch, so no pull request could end a pass kept for it and no result could be recorded for the job. Nothing was bound. Check out the job's branch there, or name a path in the worktree the job is built in, then send the design call again.`,
+  )
+  expect(passesKept(w)).toEqual([])
+  expect(w.kept('claimed:')).toEqual([])
+  expect(w.logs).toEqual([])
+  expect(kinds(w, 'design-settled')).toEqual([])
+  expect(kinds(w, 'claimed')).toEqual([])
+  expect(refusals(w)).toMatchObject([{ why: 'detached', offer: 'o1' }])
+  expect(w.events().filter(l => l.kind === 'claim-refused')).toEqual([])
+  // The same call from the checkout that is on a branch binds the pick.
+  const bound = await tool($, { design: SETTLED, path: FILE })
+  expect(bound.deny).toBeUndefined()
+  expect(passesKept(w).map(p => p.subject)).toEqual([`${APP}@42-late-orders`])
+})
+
+// ---- What the claim under a design call refuses: each is the design call's own refusal ----
+
+const claimRefusals = (w: TW) => w.events().filter(l => l.kind === 'claim-refused')
+// A worktree's folder before the worktree is made: inside the checkout, and not on disk.
+const UNMADE = `${APP}/.claude/worktrees/42-late-orders`
+
+test("a record naming an offer with no pick of Dan's in this session is refused as the design call it is: each is logged as the design tool's own refusal, with its reason, and none as a claim's", KIT, async ($, on) => {
+  const w = await app($, on)
+  const naming = (id: string) => void (w.tctl.designs = { [SETTLED]: ok(HOW_FAR_AMBITIOUS.replace('o1', id)) })
+  expect((await offer($, TWO, 'o1')).deny).toBeUndefined()
+  expect((await tool($, { design: SETTLED, path: FILE })).deny).toContain("Offer o1 still waits on Dan's choice")
+  await answered($, w, 'o2', NONE, 'Look for a bigger version')
+  naming('o2')
+  expect((await tool($, { design: SETTLED, path: FILE })).deny).toContain('Offer o2 was closed with no pick')
+  w.tctl.session = 's2'
+  await answered($, w, 'o3')
+  w.tctl.session = undefined
+  naming('o3')
+  expect((await tool($, { design: SETTLED, path: FILE })).deny).toContain('Offer o3 was answered in another session')
+  naming('o9')
+  expect((await tool($, { design: SETTLED, path: FILE })).deny).toContain('No offer is stored under o9')
+  expect(refusals(w).map(l => [l.why, l.offer])).toEqual([
+    ['unanswered', 'o1'],
+    ['declined', 'o2'],
+    ['another-session', 'o3'],
+    ['unknown-offer', 'o9'],
+  ])
+  expect(claimRefusals(w)).toEqual([])
+  expect(passesKept(w)).toEqual([])
+  expect(kinds(w, 'design-settled')).toEqual([])
+})
+
+test('a settled design sent with a path that is not on disk, or one in no checkout, binds nothing and is refused as the design call it is: nothing was bound, the design call is the one to send again, and each is logged as its own refusal', KIT, async ($, on) => {
+  const w = await app($, on)
+  w.tctl.gone = [UNMADE]
+  await answered($, w, 'o1')
+  w.logs.length = 0
+  const unmade = await tool($, { design: SETTLED, path: UNMADE })
+  expect(unmade.deny).toBe(
+    `${UNMADE} is not on disk yet, so the guard cannot tell which checkout and branch this job is built in. Nothing was bound. Make the worktree, then send the design call again with its folder as the path.`,
+  )
+  const outside = await tool($, { design: SETTLED, path: '/tmp/notes.txt' })
+  expect(outside.deny).toContain('is in no git checkout')
+  expect(refusals(w).map(l => l.why)).toEqual(['path-not-there', 'no-checkout'])
+  expect(claimRefusals(w)).toEqual([])
+  expect(passesKept(w)).toEqual([])
+  expect(w.logs).toEqual([])
+  expect(kinds(w, 'design-settled')).toEqual([])
+  expect(kinds(w, 'claimed')).toEqual([])
+  // The claim tool's own refusal of the same path is still worded and logged as a claim's.
+  const claim = (await $.tool.call({ tool: 'mcp__bigger-is-better__claim', tool_use_id: 't2', offer: 'o1', path: UNMADE } as never)) as R
+  expect(claim.deny).toBe(`${UNMADE} is not on disk yet, so the guard cannot tell which checkout and branch this job is built in. Nothing was claimed. Make the worktree, then send the claim again with its folder as the path.`)
+  expect(claimRefusals(w).map(l => l.why)).toEqual(['path-not-there'])
+})
+
+test("a disk that cannot say whether the path is there, and a store that will not keep the pass, are the guard's own failures said of the design call: nothing was bound, and the design call is the one to send again", KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  w.tctl.existsFails = [FILE]
+  const unseen = await tool($, { design: SETTLED, path: FILE })
+  expect(unseen.deny).toContain(`${FAILED}look whether the path of this design call is on disk`)
+  expect(unseen.deny).toContain('nothing was bound')
+  expect(unseen.deny).not.toContain('claim')
+  w.tctl.existsFails = []
+  w.tctl.writesLeft = 0
+  const unkept = await tool($, { design: SETTLED, path: FILE })
+  expect(unkept.deny).toContain(`${FAILED}keep the pass for this design call`)
+  expect(unkept.deny).toContain('nothing was bound')
+  expect(unkept.deny).toContain('Send the design call again, and if it fails again tell Dan.')
+  expect(unkept.deny).not.toContain('claim')
+  expect(passesKept(w)).toEqual([])
+  expect(kinds(w, 'design-settled')).toEqual([])
+  expect(claimRefusals(w)).toEqual([])
+})
+
+test('an input that is no claim is refused in the words of the call that made the claim', () => {
+  expect(claimProblem({ offer: 'two words', path: FILE })).toContain('refused this claim: ')
+  expect(claimProblem({ offer: 'two words', path: FILE }, 'design call')).toContain('refused this design call: ')
 })

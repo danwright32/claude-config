@@ -18,7 +18,7 @@ test('a session start registers offer, claim and result in full and every other 
   expect(w.tools.map(t => t.name)).toEqual(TOOLS)
   expect(w.tools.map(t => [t.name, t.isDeferred])).toEqual(TOOLS.map(name => [name, LOADED_ON_DEMAND.includes(name)]))
   expect(w.tools.filter(t => t.isDeferred === false).map(t => t.name)).toEqual(['offer', 'claim', 'result'])
-  expect(Object.keys((w.tools[0]?.inputSchema as { properties: object }).properties)).toEqual(['kindOfWork', 'whatItIsFor', 'subject', 'now', 'asked', 'bigger', 'noBigger', 'reason', 'recommended'])
+  expect(Object.keys((w.tools[0]?.inputSchema as { properties: object }).properties)).toEqual(['kindOfWork', 'whatItIsFor', 'replaces', 'subject', 'now', 'asked', 'bigger', 'noBigger', 'reason', 'recommended'])
 })
 
 test('R13: a start that cannot register a tool says so for each, and the session still starts', KIT, async ($, on) => {
