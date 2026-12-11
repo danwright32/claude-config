@@ -161,6 +161,24 @@ echo \$\\
 (echo hi)" "$FIX/dev"
 refused "#4417 the sed typed on a line of such a command is refused"
 
+echo "a heredoc body no shell runs is text, however it reads as shell"
+
+# A commit message is the common case: prose with a separator and a lone apostrophe, which the
+# shared reader cannot read as shell. The body is only text cat prints, so it writes nothing.
+runbash "git commit -q -m \"\$(cat <<'EOF'
+Fix the gate; it doesn't read payload/LESSONS.md
+EOF
+)\"" "$FIX/dev"
+allowed "#4417 a commit message heredoc naming a payload file beside a semicolon and an apostrophe is let through"
+runbash "cat <<'EOF' > notes.txt
+The sed; it doesn't touch payload/LESSONS.md
+EOF" "$FIX/dev"
+allowed "#4417 a heredoc cat copies to a file outside the payload, prose with a semicolon and an apostrophe, is let through"
+runbash "bash <<'EOF'
+echo it's; sed -i 's|a|b|g' payload/LESSONS.md
+EOF" "$FIX/dev"
+refused "#4417 control: an unreadable heredoc bash runs, naming a payload file, is still refused"
+
 echo "a command the shared reader cannot read"
 
 # With no reading from lib/shell-words.py there is no whole command to judge, and the cut alone is

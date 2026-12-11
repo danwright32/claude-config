@@ -1126,12 +1126,25 @@ WORD_HOLDS = r"[\"\x27\\$`]|[<>]\("
 # A word of a command that names a payload path, as far as it can be read with no reading of the
 # command: taken for a write wherever the commands of a text cannot be read.
 PAYLOAD_WORD = r"[^\s\"\x27;&|<>()]*(?i:payload)/[^\s\"\x27;&|<>()]*"
+class Unrun(str):
+    """A heredoc body whose command runs no commands from it (cat, the input of a program): text the
+    shell never runs, so a body the shared reader cannot read is no unread command. A commit
+    message is the common one, prose holding a separator and a lone apostrophe."""
+
+def body_runs(command):
+    """Whether the command a heredoc belongs to may run its body as commands: a shell reading its
+    input, eval, env -S or a runner. A command the reader cannot read is taken to run it."""
+    try:
+        return _sw.wrapped(_sw.command_rest(command)[0]) is not None
+    except Exception:
+        return True
+
 def whole_commands(text):
     """Each command of text the cut into segments splits, whole, or [] where the shared reader
     cannot read text. Such a text is noted in WHOLE_UNREAD when a separator of it may be part of
-    a word."""
+    a word, unless it is a heredoc body no command runs (Unrun)."""
     if text not in WHOLE_READ:
-        found = []
+        found, unread = [], False
         try:
             for d, t in (_sw.commands(text) if re.search(SEP, text) else ()):
                 if re.search(SEP, t):
@@ -1139,10 +1152,12 @@ def whole_commands(text):
                     found[-1].folder = d
         except Exception:
             found = []
-            if re.search(WORD_HOLDS, text):
-                WHOLE_UNREAD.append(text)
-        WHOLE_READ[text] = found
-    return list(WHOLE_READ[text])
+            unread = bool(re.search(WORD_HOLDS, text))
+        WHOLE_READ[text] = (found, unread)
+    found, unread = WHOLE_READ[text]
+    if unread and not isinstance(text, Unrun) and text not in WHOLE_UNREAD:
+        WHOLE_UNREAD.append(text)
+    return list(found)
 
 # A COMMAND XARGS RUNS IS GIVEN ITS WORDS BY THE PIPELINE BEFORE IT (claude-config#3855). xargs is
 # read as a launcher, so xargs rm payload/x is the remove it runs, but in echo payload/x | xargs rm
@@ -1341,7 +1356,8 @@ def shell_runs(text, start, shown=None, depth=0):
         at = next((k for k, p in enumerate(parts) if any(o[0] == opener for o in p["openers"])), None)
         if at is None:
             raise ValueError("a heredoc body no command was found for")
-        out.append((ran_in[at], (shown if shown is not None else text)[body_start:body_end]))
+        body = (shown if shown is not None else text)[body_start:body_end]
+        out.append((ran_in[at], body if body_runs(found[at][1]) else Unrun(body)))
     return out
 
 base = cwd
