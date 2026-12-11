@@ -260,14 +260,24 @@ out="$(MERGE_GAP_NOW=$((U_EPOCH + 3600)) bash "$TOOL" --repo "$R" --window 7d --
 check "#4830 a resumed 7d report keeps the stopped run's clock" "merge-gap: window $S..$U merges=4" "$out"
 
 # A server error on every try is named beside the window it leaves unmeasured, never waited on as
-# a reset, and the run's checkpoint is closed, since running it again would not mend it.
+# a reset. The run's checkpoint is kept, so the good answers read before it are not lost: run
+# again once GitHub answers, the report asks only for what failed.
 world; server_errors "repos/$R/actions/runs/41/jobs?filter=latest&per_page=100&page=1"
 out="$(GHA_FAKE_ALLOWANCE="core 4000" bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"; rc=$?
 check_eq "#4830 a run's jobs GitHub answers 502 on every try leave the report exiting 1" "1" "$rc"
 check "#4830 ... the window unmeasured" "UNMEASURED: GitHub did not answer for the jobs of run 41 of #4" "$out"
 check "#4830 ... and the server error named in the report" "merge-gap: GitHub answered HTTP 502 on each of 4 tries to gh api repos/$R/actions/runs/41/jobs" "$out"
 check_eq "#4830 ... after waits of 2, 8 and 32 seconds and none for a reset" "2|8|32" "$(cut -d' ' -f1 "$FX/sleeps" | paste -sd'|' -)"
-check_eq "#4830 ... and its checkpoint closed" "" "$(ls "$GH_ALLOWANCE_CHECKPOINT_DIR"/merge-gap-report/ 2>/dev/null)"
+ck="$(ls -d "$GH_ALLOWANCE_CHECKPOINT_DIR"/merge-gap-report/* 2>/dev/null)"; lock="${ck%/*}/.${ck##*/}.lock"
+check_eq "#4830 ... and its checkpoint kept, with its lock let go" "kept|gone" "$([ -n "$ck" ] && [ -f "$ck/started" ] && echo kept || echo gone)|$([ -e "$lock" ] && echo left || echo gone)"
+check "#4830 ... saying so, and what running it again does" "merge-gap: kept the checkpoint" "$out"
+grep -v 'runs/41/jobs?filter=latest&per_page=100&page=1' "$FX/gh-calls" > "$WORKDIR/answered-first"
+rm -f "$FX/$(key "repos/$R/actions/runs/41/jobs?filter=latest&per_page=100&page=1").502"; : > "$FX/gh-calls"
+out="$(GHA_FAKE_ALLOWANCE="core 4000" bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"; rc=$?
+check_eq "#4830 run again once GitHub answers, the report is whole" "0" "$rc"
+check_eq "#4830 ... asking GitHub first for the answer that failed" "api repos/$R/actions/runs/41/jobs?filter=latest&per_page=100&page=1" "$(head -1 "$FX/gh-calls")"
+check_eq "#4830 ... and never again for one the first run was answered" "0" "$(grep -c -F -x -f "$WORKDIR/answered-first" "$FX/gh-calls")"
+check_eq "#4830 ... and closing the checkpoint once whole" "" "$(ls "$GH_ALLOWANCE_CHECKPOINT_DIR"/merge-gap-report/ 2>/dev/null)"
 
 # A secondary rate limit on every try is named as one, never as a server error.
 world; : > "$FX/$(key "repos/$R/actions/runs/41/jobs?filter=latest&per_page=100&page=1").429"

@@ -526,6 +526,16 @@ check_not "#4830 ... and printing no refusal body as an answer" "API rate limit 
 check "#4830 ... the next call is not made" "rc2=75" "$out"
 check_eq "#4830 ... and nothing is tried again or waited on" "1|" "$(calls)|$(sleeps)"
 
+# A reader counting its calls tells a call GitHub refused, which was made, from one the stop held,
+# which was not: both return 75.
+scenario $'core 0 5000 1796938557 - 403\t{"message":"API rate limit exceeded"}' $'core 4999 5000 1796938557 -\t[9]'
+out="$(run_sh 'gha_gh api repos/a/b; echo "refused=$(gha_refused)"; gha_gh api repos/a/c; echo "refused2=$(gha_refused)"')"
+check "#4830 a call GitHub refused for the rate limit is counted as one GitHub was asked" "refused=1" "$out"
+check "#4830 ... and one the stop held, never made, is not" "refused2=1" "$out"
+scenario $'core 0 5000 1796938557 - 403\t{"message":"API rate limit exceeded"}' $'core 4999 5000 1796938557 -\t[9]'
+out="$(GH_ALLOWANCE_WAIT=1 run_sh 'gha_gh api repos/a/b >/dev/null; echo "extra=$(gha_tries) refused=$(gha_refused)"')"
+check "#4830 with the wait, the call made again after a refusal is an extra try, and nothing is left refused" "extra=1 refused=0" "$out"
+
 scenario $'core 0 5000 1796938557 - 403\t{"message":"API rate limit exceeded"}' $'core 4999 5000 1796938557 -\t[9]'
 out="$(GH_ALLOWANCE_WAIT=1 run_sh 'gha_gh api -X POST repos/a/b/issues -f title=x; echo "rc=$?"')"
 check "#4830 a write GitHub refuses for the rate limit returns 75 as a read does" "rc=75" "$out"
@@ -572,9 +582,10 @@ scenario $'core 4000 5000 1796938557 -\t[1]' $'core 3999 5000 1796938557 -\t[2]'
 out="$(run_sh 'gha_checkpoint_open gap "acme/widget 7d"; echo "resumed=[$GHA_CKPT_RESUMED]"; gha_gh api x; gha_gh api y; gha_gh api -X POST z >/dev/null')"
 check "#4830 a first run starts a checkpoint fresh" "resumed=[]" "$out"
 ck="$(ls -d "$GH_ALLOWANCE_CHECKPOINT_DIR"/gap/* 2>/dev/null)"
-check_eq "#4830 ... in a folder only its owner can open" "700" "$(stat -f %Lp "$ck" 2>/dev/null || stat -c %a "$ck")"
+check_eq "#4830 ... in a folder only its owner can open" "700" "$(stat -c %a "$ck" 2>/dev/null || stat -f %Lp "$ck")"
 check_eq "#4830 ... keeping the two reads, never the write" "2" "$(ls "$ck" | grep -c '^a\.')"
-check_eq "#4830 ... each answer readable by its owner alone" "600" "$(stat -f %Lp "$(ls -d "$ck"/a.* | head -1)" 2>/dev/null || stat -c %a "$(ls -d "$ck"/a.* | head -1)")"
+answers=("$ck"/a.*)
+check_eq "#4830 ... each answer readable by its owner alone" "600" "$(stat -c %a "${answers[0]}" 2>/dev/null || stat -f %Lp "${answers[0]}")"
 : > "$FAKE_LOG"; printf '%s\n' $'core 3000 5000 1796938557 -\t[3]' > "$FAKE_DIR/answers"
 out="$(run_sh 'gha_checkpoint_open gap "acme/widget 7d"; echo "resumed=[$GHA_CKPT_RESUMED] kept=$GHA_CKPT_KEPT"; gha_gh api x; gha_gh api y; gha_gh api w; echo "replays=$(gha_replays)"')"
 check "#4830 the same name and key resume it, saying when the first run started and what it kept" "resumed=[1796938000] kept=2" "$out"

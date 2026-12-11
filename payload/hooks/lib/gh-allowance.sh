@@ -43,6 +43,8 @@
 #                        when the last call did not end that way.
 #   gha_tries            how many tries this run has made beyond each call's first, so a reader that
 #                        counts its calls counts every one GitHub was asked.
+#   gha_refused          how many calls of this run GitHub refused for the rate limit: each returned
+#                        75 and was made, where a 75 from the stop holding a call was never made.
 #
 # THE FLOOR is one setting, GH_ALLOWANCE_FLOOR, in calls of a 5,000 bucket: 500 by default, a tenth
 # of the bucket, left for the merges and status checks that share it. A bucket of another size keeps
@@ -90,8 +92,8 @@
 # in place of asking GitHub, and only the rest are asked. A run never reads back answers it kept
 # itself, so a fresh run asks exactly what it always did. The folder and its files are its owner's
 # alone (700 and 600). The answers are GitHub's own bodies, so a reader keeps them only while a run
-# could still resume: it closes the checkpoint when it ends on its own, whatever it found, and keeps
-# it only when it was stopped or killed. A folder left more than a day is removed by the next open
+# could still resume: it closes the checkpoint when it ends whole, and keeps it when it was stopped,
+# killed, or left something unread for a read GitHub did not answer. A folder left more than a day is removed by the next open
 # of any checkpoint, whatever its NAME.
 #   gha_checkpoint_open NAME KEY    sets and exports GHA_CHECKPOINT; GHA_CKPT_RESUMED is the first
 #                                   run's start (epoch seconds) when it resumed, empty when fresh, and
@@ -357,12 +359,14 @@ gha__what(){
 }
 
 gha__fail_file(){ printf '%s.failed' "$(gha__stop_file)"; }
-gha_tries(){
+gha__dots(){   # the number of dots in the run's file of that suffix
   local f n=0
-  f="$(gha__stop_file).tries"
+  f="$(gha__stop_file).$1"
   [ ! -f "$f" ] || n="$(wc -c < "$f" | tr -d ' ')"
   printf '%s\n' "$n"
 }
+gha_tries(){ gha__dots tries; }
+gha_refused(){ gha__dots refused; }
 gha_failed(){
   local f line
   f="$(gha__fail_file)"
@@ -408,22 +412,33 @@ gha__ckpt_take(){   # LOCK OWNER
   GHA_CKPT_HOLDER="${holder:-unknown}"
   return 2
 }
-# Removes every reader's checkpoint left more than a day (1440 minutes), since each holds GitHub's
-# own answers and a reader that never runs again would leave it for good, unless its run still lives.
+# Removes every reader's checkpoint left more than a day (a setting, not measured), since each
+# holds GitHub's own answers and a reader that never runs again would leave it for good, unless its
+# run still lives.
 gha__ckpt_sweep(){   # BASE
-  local d f
+  local d f found
+  # Each list is read whole into a variable first, which waits for find, and fed from a here
+  # document, whose one line when the list is empty is skipped.
+  found="$(find "$1" -mindepth 2 -maxdepth 2 -type d -mmin +1440 2>/dev/null)"
   while IFS= read -r d; do
+    [ -n "$d" ] || continue
     f="$(gha__ckpt_lockfile "$d")"
     [ ! -e "$f" ] || gha__pid_gone "$(cat "$f" 2>/dev/null)" || continue
     rm -rf "$d"; rm -f "$f"
-  done < <(find "$1" -mindepth 2 -maxdepth 2 -type d -mmin +1440 2>/dev/null)
+  done <<FOUND
+$found
+FOUND
+  found="$(find "$1" -mindepth 2 -maxdepth 2 -type f -name '.*.lock*' -mmin +1440 2>/dev/null)"
   while IFS= read -r f; do
+    [ -n "$f" ] || continue
     case "$f" in
       *.lock) [ ! -d "$(printf '%s' "$f" | sed 's|/\.\([^/]*\)\.lock$|/\1|')" ] || continue
               gha__pid_gone "$(cat "$f" 2>/dev/null)" || continue ;;
     esac
     rm -f "$f"
-  done < <(find "$1" -mindepth 2 -maxdepth 2 -type f -name '.*.lock*' -mmin +1440 2>/dev/null)
+  done <<FOUND
+$found
+FOUND
 }
 
 # Lets go of the lock, keeping the folder, so a later run resumes it: for a run that stops.
@@ -532,7 +547,10 @@ gha__keep(){
 }
 
 # --- one call -------------------------------------------------------------------------------------
+# Says GitHub refused the call for the rate limit, and counts it: a call made, though it returns 75
+# as a call the stop held does.
 gha__say_refused(){   # gh's arguments
+  printf '.' >> "$(gha__stop_file).refused" 2>/dev/null
   gha_stopped || GHA_SAID="GitHub refused the call for the rate limit"
   printf '%s %s. GitHub refused %s for the rate limit.\n' "$GHA_MARK" "$GHA_SAID" "$(gha__what "$@")" >&2
 }
@@ -577,7 +595,10 @@ gha__one(){
       gha__judge
       if [ "$rc" -ne 0 ] && gha__refused; then
         refusals=$(( refusals + 1 ))
-        if [ "${GH_ALLOWANCE_WAIT:-0}" = 1 ] && [ "$refusals" -le "$max" ]; then continue; fi
+        if [ "${GH_ALLOWANCE_WAIT:-0}" = 1 ] && [ "$refusals" -le "$max" ]; then
+          printf '.' >> "$(gha__stop_file).tries" 2>/dev/null
+          continue
+        fi
         gha__say_refused "$@"
         return "$GHA_STOP_EXIT"
       fi

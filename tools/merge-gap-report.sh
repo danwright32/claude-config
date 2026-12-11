@@ -169,7 +169,8 @@ failed=""
 # The checkpoint (gh-allowance.sh, THE CHECKPOINT): the same repository, window and number of windows
 # is the same report, so one stopped or killed part way and run again within a day reads back what it
 # had read and asks GitHub for the rest. It keeps the clock of the run it resumes, so a relative
-# window ends where that run's did. It is closed when the report reaches its end, whatever it found.
+# window ends where that run's did. It is closed when the report ends whole, and kept when a window
+# went unmeasured, so the next run asks only for what failed.
 ckpt=0; gha_checkpoint_open merge-gap-report "$repo $window $windows" || ckpt=$?
 # Another report with the same arguments is still going, which the helper has named on stderr.
 [ "$ckpt" != 2 ] || exit 4
@@ -508,6 +509,14 @@ else
   echo "merge-gap-report: could not write the report files under $out_dir; what is printed above is all there is." >&2
   failed=1
 fi
-gha_checkpoint_close
-[ -z "$failed" ] || exit 1
-exit 0
+# A whole report closes its checkpoint. One with a window left unmeasured keeps it, so the answers
+# it did read are not lost to one that failed: run again, it asks only for the rest.
+if [ -z "$failed" ]; then
+  gha_checkpoint_close
+  exit 0
+fi
+if [ -n "${GHA_CHECKPOINT:-}" ]; then
+  gha_checkpoint_release
+  echo "merge-gap: kept the checkpoint, since something went unmeasured: the same report run again within a day reads back what this one read and asks GitHub only for the rest." >&2
+fi
+exit 1

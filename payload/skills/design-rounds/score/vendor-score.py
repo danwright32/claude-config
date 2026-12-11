@@ -124,7 +124,8 @@ def copy(folder, from_dir):
     # path from this Mac: it is committed in another repository.
     manifest = {
         "format": FORMAT, "version": VERSION,
-        "from": "claude-config payload/skills/design-rounds/score (design_file.py from design-rounds)",
+        "from": "claude-config payload/skills/design-rounds/score (design_file.py from design-rounds,"
+                " gh_allowance.py and gh-allowance.sh from payload/hooks/lib)",
         "copiedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "refresh": "python3 %s/vendor-score.py copy <this folder>" % INSTALLED,
         "files": dict(sorted(hashes.items())),
