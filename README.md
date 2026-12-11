@@ -1253,6 +1253,32 @@ one string, 512 files of a pattern, 8 script files, 256 quoted paths of one scri
 a link).
 `hooks/test-payload-write-gate-script-string.sh` holds the cases, on stand in files.
 
+A command is judged whole when a quoted word of it holds a separator (#4417). The gate cuts a
+command into segments at every `&&`, `||`, `;`, `|` and line break, quoted or not, and judges each
+segment by its first word and the words after it. So `sed -i 's|a|b|g' payload/x` was a `sed` with
+no file and three segments that run nothing, and went through with no words. So did a write whose
+word is a substitution holding a separator (`cp "$(ls | head -1)" payload/x`), and one continued
+onto a second line with a backslash. `lib/shell-words.py` reads each of these as the one command
+it is, so every command it reads that the cut splits is now judged whole as well, in the folder
+that reader places it in and again in each folder the shell may run it in. The cut is still made
+and each piece still judged, and the whole command is read after every other segment, so nothing
+refused before is let through. One kind of command is newly refused without writing under
+`payload/`: a command that writes whose quoted word holds a separator and then a payload path
+(`rm -f /tmp/x 'note; payload/x'`). The gate cuts words at blanks, and already refused the same
+command with a blank in place of the separator. A command the shared reader cannot read at all (a
+quote or a bracket that never closes) has no whole reading, so where it holds a separator and a
+mark a word can hold one behind (a quote, a backslash, a dollar sign, a backquote, a process
+substitution), every payload path it holds is taken for a write and judged by where it is, as a
+command string that cannot be read already was; run inside a payload folder at risk, where a write
+need not name one, it is refused as a command the gate could not read. So a search of a payload
+file in such a command is refused too. One with no such mark is judged by its pieces, as before,
+and so is a heredoc body that is only text: one in a command that holds no shell, `eval`, `env -S`
+or runner anywhere, as a commit message written with `$(cat <<'EOF' ...)` is. Its prose often
+holds a separator beside a lone apostrophe, which the reader cannot read as shell.
+Still let through, handed to the gate on stand in files: `find` with `-delete` or `-exec`, which
+is not read whatever its words hold. `hooks/test-payload-write-gate-quoted-separators.sh` holds
+the cases, on stand in files.
+
 A command is judged in the folder the shell really runs it in (#3855). The gate follows each `cd`
 and `pushd` in the order it is written, and a shell does not keep every one: a `cd` in brackets,
 in a substitution, in a member of a pipeline or in a command sent to the background moves a shell
