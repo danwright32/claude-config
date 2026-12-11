@@ -1099,6 +1099,35 @@ def script_link_reads(text, base):
 
 SEP = r"&&|\|\||;|\||\n"
 
+# A SEPARATOR INSIDE A QUOTED WORD CUTS NOTHING FOR THE SHELL (claude-config#4417). The cut into
+# segments is made at every separator, quoted or not, and a segment is judged by its first word
+# and the words after it. So a command whose quoted word holds a separator was judged as pieces
+# that each write nothing: sed -i with a pattern written s|a|b|g and a payload file after it was a
+# sed with no file. lib/shell-words.py reads such a command as the one command it is, so each
+# command it reads that the cut splits is judged whole as well. The cut is still made and every
+# piece of it still judged: this reading is only added. Each such command is read after every
+# other segment (whole_back, below), so it places and moves nothing for a segment read before it.
+class Whole(str):
+    """One command as lib/shell-words.py reads it, which the cut into segments splits. folder is
+    where that reading leaves the command from the folder its text starts in, "" for that folder."""
+    folder = ""
+
+WHOLE_READ = {}
+def whole_commands(text):
+    """Each command of text the cut into segments splits, whole, or [] where the shared reader
+    cannot read text, which leaves the pieces of the cut as the only reading, as they were."""
+    if text not in WHOLE_READ:
+        found = []
+        try:
+            for d, t in (_sw.commands(text) if re.search(SEP, text) else ()):
+                if re.search(SEP, t):
+                    found.append(Whole(t))
+                    found[-1].folder = d
+        except Exception:
+            found = []
+        WHOLE_READ[text] = found
+    return list(WHOLE_READ[text])
+
 # A COMMAND XARGS RUNS IS GIVEN ITS WORDS BY THE PIPELINE BEFORE IT (claude-config#3855). xargs is
 # read as a launcher, so xargs rm payload/x is the remove it runs, but in echo payload/x | xargs rm
 # the remove was read with no words and nothing was judged (found in the review of 2026-11-27).
@@ -1157,7 +1186,8 @@ def segments_of(text):
             fed = fed + fed_words(seg) if bits[i + 1:i + 2] == ["|"] else []
         except Exception:
             fed = []
-    return out
+    # First, so each is met in the folder text starts in, before a piece of the cut moves it.
+    return whole_commands(text) + out
 
 # WHERE THE SHELL REALLY RUNS EACH COMMAND (claude-config#3855).
 #
@@ -1318,7 +1348,7 @@ try:
             # The directory itself, never a cd segment: those are cut into words at each space,
             # so a checkout whose path holds one resolved against its first word (#2080). One the
             # reading could not work out is kept as its words, never as where the session is (#2128).
-            segments += [(CD_TO, move(d, cwd) if d else cwd)] + re.split(r"&&|\|\||;|\||\n", text)
+            segments += [(CD_TO, move(d, cwd) if d else cwd)] + whole_commands(text) + re.split(r"&&|\|\||;|\||\n", text)
     # A reading that may leave out a command the line hands a shell, one made as the line runs or
     # one behind a quote that never closes, is no reading of that command (claude-config#4507).
     unread = _sw.read_crudely(cmd)
@@ -1486,7 +1516,7 @@ def string_segments(text, b):
     try:
         for d, inner, _, _, depth in _sw.every_command(text):
             if depth > 0 or "$(" in text or "`" in text or "<<" in text:
-                out += [(CD_TO, move(d, b) if d else b)] + re.split(SEP, inner)
+                out += [(CD_TO, move(d, b) if d else b)] + whole_commands(inner) + re.split(SEP, inner)
     except Exception:
         for m in re.finditer(r"[^\s\"\x27;&|<>()]*(?i:payload)/[^\s\"\x27;&|<>()]*", text):
             add(m.group(0), b)
@@ -1711,18 +1741,30 @@ FOLDER_CHANGE = re.compile(r"cd|pushd")
 # and is then read in its turn (READ LAST, above).
 held_back = []
 reading_held = [False]
+# Each command read whole (Whole) waits here, with the folder it runs in, until every other
+# segment has been read, those held back included, and is then read as a segment put together
+# here is. One found while these are read waits for the next round the same way.
+whole_back = []
 def in_turn():
     at = 0
     while True:
         if at == len(segments):
-            if reading_held[0] or not held_back:
+            if not reading_held[0] and held_back:
+                reading_held[0] = True
+                segments.extend(held_back)
+                continue
+            if not whole_back:
                 return
             reading_held[0] = True
-            segments.extend(held_back)
+            segments.extend(whole_back)
+            del whole_back[:]
             continue
         yield at, segments[at]
         at += 1
 for at, seg in in_turn():
+    if isinstance(seg, Whole):
+        whole_back.extend([(CD_TO, move(seg.folder, base) if seg.folder else base), Fed(seg)])
+        continue
     # A segment put together here from the words a pipeline feeds xargs (Fed) is no segment of the
     # command itself, wherever it stands in the list.
     typed = at < OWN_SEGMENTS and not isinstance(seg, Fed)
