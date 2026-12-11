@@ -402,7 +402,8 @@ gha__wrote(){
   f="$(gha__stop_file).writes"
   printf '.' >> "$f"
   n="$(wc -c < "$f" | tr -d ' ')"
-  [ "$n" != "$GH_ALLOWANCE_KILL_AT" ] || { kill -KILL "$$" 2>/dev/null; kill -KILL "$BASHPID"; }
+  # bash 3.2 has no BASHPID, so a child sh names this shell, subshell or not, as its parent.
+  [ "$n" != "$GH_ALLOWANCE_KILL_AT" ] || { kill -KILL "$$" 2>/dev/null; sh -c 'kill -KILL "$PPID"'; }
   return 0
 }
 gha__hash(){
