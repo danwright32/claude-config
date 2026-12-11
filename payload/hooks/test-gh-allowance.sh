@@ -656,6 +656,58 @@ check "#4830 Python: the next run resumes it, its pinned value and its answer re
 check_eq "#4830 Python: ... GitHub asked once over both runs" "1" "$(calls)"
 check_eq "#4830 Python: closing it removes it" "" "$(ls "$GH_ALLOWANCE_CHECKPOINT_DIR"/py/ 2>/dev/null)"
 
+# =================================================================================================
+# 13. TypeScript and JavaScript reach the library through mod-kit's hooks/ghallowance.ts, which builds
+#     the command its call mode runs, with the run's id in it (#4886). Driven here by the real file,
+#     against the real library, the way a hook runs it: no GHA_RUN inherited, each read a process of
+#     its own, so only the id in the command can carry a stop from one read to the next.
+# =================================================================================================
+KIT="$DIR/../mods/mod-kit/hooks/ghallowance.ts"
+cat > "$WORKDIR/kit.mjs" <<'JS'
+import { spawnSync } from 'node:child_process'
+import { pathToFileURL } from 'node:url'
+const [kitPath, lib, mode] = process.argv.slice(2)
+const kit = await import(pathToFileURL(kitPath).href)
+const read = (run, words) => {
+  const [cmd, ...args] = kit.viaAllowance(run, words)
+  const r = spawnSync(cmd, args, { encoding: 'utf8' })
+  return { exitCode: r.status, stdout: r.stdout, stderr: r.stderr }
+}
+const a = kit.allowanceRun(lib, 'probe', 1796938000000)
+if (mode === 'two') {
+  const r1 = read(a, ['api', 'x']), r2 = read(a, ['api', 'x'])
+  console.log(`rc1=${r1.exitCode} out1=${r1.stdout.trim()} stop1=${kit.allowanceStop(r1)}`)
+  console.log(`rc2=${r2.exitCode} out2=${r2.stdout.trim()} stop2=${kit.allowanceStop(r2)}`)
+} else if (mode === 'other') {
+  read(a, ['api', 'x'])
+  const b = kit.allowanceRun(lib, 'probe', 1796938000000)
+  console.log(`ids differ=${a.run !== b.run} rc=${read(b, ['api', 'x']).exitCode}`)
+} else if (mode === 'quiet') {
+  const said = [read(a, ['api', 'x']), read(a, ['pr', 'list', '--repo', 'a/b']), read(a, ['api', 'y'])].map(r => kit.allowanceWarning(r.stderr))
+  console.log(`warned=${said.map(w => (w === null ? 0 : 1)).join(',')} first=${said[0] ?? ''}`)
+}
+JS
+kit(){ env -u GHA_RUN node --experimental-strip-types --no-warnings "$WORKDIR/kit.mjs" "$KIT" "$LIB" "$@" 2>&1; }
+if [ ! -f "$KIT" ]; then
+  bad "#4886 mod-kit's hooks/ghallowance.ts exists"
+elif ! command -v node > /dev/null 2>&1; then
+  bad "#4886 node is installed, so the route from TypeScript can be driven"
+else
+  scenario $'graphql 480 5000 1796938557 -\t[1]' $'graphql 470 5000 1796938557 -\t[2]'
+  out="$(kit two)"
+  check "#4886 TypeScript: the answer that went under the floor is still handed back" "rc1=0 out1=[1] stop1=null" "$out"
+  check "#4886 TypeScript: the next read of the run is refused with the distinct exit" "rc2=75 out2= " "$out"
+  check "#4886 ... read as stopped, in the library's own words" "stop2=STOPPED FOR THE GITHUB ALLOWANCE: the graphql allowance has 480 of 5000 left" "$out"
+  check_eq "#4886 ... and never reaches GitHub" "1" "$(calls)"
+  scenario $'core 100 5000 1796938557 -\t[1]' $'core 4000 5000 1796938557 -\t[2]'
+  out="$(kit other)"
+  check "#4886 TypeScript: the stop is the run's, so a run of its own is not held by it" "ids differ=true rc=0" "$out"
+  scenario
+  out="$(GH_ALLOWANCE_GH="$WORKDIR/bin/gh-quiet" kit quiet)"
+  check "#4886 TypeScript: a run whose reads carry no allowance header is told once, on its first read" "warned=1,0,0 first=gh-allowance: no allowance header was read" "$out"
+  check_eq "#4886 ... and every read was still made" "3" "$(calls)"
+fi
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

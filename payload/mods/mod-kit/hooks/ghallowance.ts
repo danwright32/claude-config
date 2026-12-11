@@ -1,0 +1,60 @@
+// A mod's way onto the floor of GitHub allowance every bulk reader stops at, hooks/lib/gh-allowance.sh:
+// once an answer leaves its hourly bucket under the floor kept for merges and status checks, the run
+// is stopped, and every later read of that run is refused without asking GitHub. A mod cannot source
+// a shell library, so it runs the library's call mode, as the Python twin does; the reading, the
+// floor, the stop, its sentence, the retries and the once a run warning stay in the library alone,
+// and hooks/test-gh-allowance.sh holds the command built here to the library.
+//
+// Pure: the caller runs the argv itself ($.process.run in a hook) and keeps one AllowanceRun for
+// every read of one run. Kept here and copied byte for byte into each mod that uses it
+// (hooks/mod-kit/ghallowance.ts, which tools/check-mod-shared-parts.sh holds to this one).
+
+/** The installed library, under the home folder, where the sync puts the hooks. */
+export const allowanceLib = (home: string): string => `${home}/.claude/hooks/lib/gh-allowance.sh`
+
+/**
+ * One run of a reader: the library and the id every read of the run carries as GHA_RUN. A stop the
+ * library finds on one read holds every later read with the same id, and its warning that no
+ * allowance header was read is said once for the id. A hook has no process of its own to name the
+ * run after, so a reader makes one of these when its run starts and hands it to every read.
+ */
+export type AllowanceRun = { lib: string; run: string }
+
+/** A new run of `reader`, started at `nowMs` on the caller's clock, with a random part: the
+ *  library keeps a stop under the id, and an id used again would take up an older run's stop. */
+export const allowanceRun = (lib: string, reader: string, nowMs: number): AllowanceRun => ({
+  lib,
+  run: `${reader.replace(/[^\w-]/g, '_')}.${Math.floor(nowMs)}.${Math.random().toString(36).slice(2, 10)}`,
+})
+
+/** The argv that runs `gh WORDS` through the library in this run, in place of gh itself. */
+export const viaAllowance = (a: AllowanceRun, words: readonly string[]): string[] => ['env', `GHA_RUN=${a.run}`, 'bash', a.lib, 'call', ...words]
+
+/** The gh words of an argv viaAllowance built, and its run id; null for any other argv. */
+export const allowanceCall = (argv: readonly string[]): { words: string[]; run: string } | null => {
+  const [env, run, bash, , call, ...words] = argv
+  if (env !== 'env' || bash !== 'bash' || call !== 'call' || !run?.startsWith('GHA_RUN=') || argv.length < 5) return null
+  return { words, run: run.slice('GHA_RUN='.length) }
+}
+
+/** The exit the library gives a read it refused, or cut short, because the run is under the floor. */
+export const ALLOWANCE_STOP_EXIT = 75
+/** The words the library's line saying so starts with. */
+export const ALLOWANCE_MARK = 'STOPPED FOR THE GITHUB ALLOWANCE:'
+
+/**
+ * The library's line saying the run is stopped, when a read ended for that: the exit is 75 and the
+ * line is on stderr. Null for any other answer, a gh that exited 75 for its own reasons included.
+ */
+export const allowanceStop = (r: { exitCode: number; stderr: string }): string | null => {
+  if (r.exitCode !== ALLOWANCE_STOP_EXIT) return null
+  return r.stderr.split('\n').find(l => l.startsWith(ALLOWANCE_MARK))?.trim() ?? null
+}
+
+/**
+ * The library's warning that a read carried no allowance header, so the floor was not kept for it:
+ * said once a run, on the stderr of a read that worked, which a caller reading only a failed read's
+ * stderr never shows. Null when the read's stderr holds none.
+ */
+export const allowanceWarning = (stderr: string): string | null =>
+  stderr.split('\n').find(l => l.startsWith('gh-allowance: no allowance header was read'))?.trim() ?? null

@@ -1,6 +1,7 @@
 import { repoFromRemotes, type GithubOf } from './overnight.ts'
 import { etWhen } from './sleep.ts'
 import { errorText } from './mod-kit/skew.ts'
+import { allowanceCall, allowanceLib, allowanceRun, allowanceWarning, viaAllowance, type AllowanceRun } from './mod-kit/ghallowance.ts'
 
 // Sleep mode phase 3 (#834): the wake check. The overnight rules (overnight.ts) judge the words of a
 // call, and a text match always has a way around it, so at wake the real state since sleep began is
@@ -206,10 +207,13 @@ const at = (s: unknown) => (typeof s === 'string' ? Date.parse(s) : Number.NaN)
  * live sync clone's among them, as mod-kit's one reader does (#951). `mtimeOf` dates a file (ms),
  * rejecting with the reason when it cannot (#2016). `worked` are the issues and pull requests the
  * night's notes say its sessions worked (workedOn), which explain a milestone they moved (#2393).
+ * Every GitHub read goes through the allowance floor (mod-kit's ghallowance.ts) as one run, `allowance`
+ * when given, else one started here: a read the floor refuses is said as not checked, in the floor's
+ * own words, and so is every read after it.
  */
 export const wakeCheck = async (
   runAny: Runner,
-  o: { since: number; home: string; github: GithubOf; repos?: string[]; worked?: string[]; now: Clock; budgetMs?: number; mtimeOf: (path: string) => Promise<number> },
+  o: { since: number; home: string; github: GithubOf; repos?: string[]; worked?: string[]; now: Clock; budgetMs?: number; mtimeOf: (path: string) => Promise<number>; allowance?: AllowanceRun },
 ): Promise<WakeFindings> => {
   const hits: string[] = []
   const filed: Filed[] = []
@@ -234,8 +238,10 @@ export const wakeCheck = async (
   // What the parts read one repository at a time had finished, and the events window not reached.
   let repoDone = 0
   let eventsWindow: string | null = null
+  const allowance = o.allowance ?? allowanceRun(allowanceLib(o.home), 'wake-check', started)
+  let unkept: string | null = null
   const run = async (argv: string[], step = ''): Promise<Ran> => {
-    if (argv[0] !== 'gh') return runAny(argv)
+    if (argv[0] !== 'gh' && !allowanceCall(argv)) return runAny(argv)
     const before = await now()
     const left = budget - (before - started)
     if (left <= 0) {
@@ -257,8 +263,11 @@ export const wakeCheck = async (
     }
     const r = await runAny(argv, Math.min(READ_MS, left))
     steps.push({ part, step, ms: (await now()) - before })
+    if (r.exitCode === 0) unkept ??= allowanceWarning(r.stderr)
     return r
   }
+  // A GitHub read, `gh WORDS`, through the allowance floor in this check's run.
+  const ask = (words: string[], step: string): Promise<Ran> => run(viaAllowance(allowance, words), step)
   const since = iso(o.since)
   // A time GitHub did not give, or gave unreadable, is unknown: said as not checked, never compared
   // away as before sleep nor counted as overnight (L50).
@@ -268,10 +277,10 @@ export const wakeCheck = async (
   }
   const NO_TIME = 'is unknown (GitHub gave no time)'
   // One read, its JSON parsed; a failure is said under `what`, and the answer is null.
-  const json = async <T>(argv: string[], what: string): Promise<T | null> => {
-    const r = await run(argv, `the ${what}`)
+  const json = async <T>(words: string[], what: string): Promise<T | null> => {
+    const r = await ask(words, `the ${what}`)
     if (r.exitCode === SKIPPED) return null
-    const tool = `${argv[0]} ${argv[1]}${argv[0] === 'gh' && argv[1] === 'search' ? ` ${argv[2]}` : argv[0] === 'gh' && argv[1] === 'run' ? ` ${argv[2]}` : ''}`
+    const tool = `gh ${words[0]}${words[0] === 'search' || words[0] === 'run' ? ` ${words[1]}` : ''}`
     if (r.exitCode !== 0) {
       unmeasured.push(`${what} were not checked (${tool}: ${firstLine(r.stderr) || `exit ${r.exitCode}`})`)
       return null
@@ -300,7 +309,7 @@ export const wakeCheck = async (
     created.push({ repo: repo.toLowerCase(), issue: n, title })
   }
 
-  const login = await run(['gh', 'api', 'user', '--jq', '.login'], 'the GitHub login')
+  const login = await ask(['api', 'user', '--jq', '.login'], 'the GitHub login')
   const me = login.exitCode === 0 ? login.stdout.trim() : ''
   if (!me) unmeasured.push(`GitHub was not checked at all: the gh login could not be read (${firstLine(login.stderr) || 'no login printed'})`)
   else {
@@ -318,7 +327,7 @@ export const wakeCheck = async (
     }
     part = 2
     for (let p = 1; p <= EVENT_PAGES; p++) {
-      const r = await run(['gh', 'api', `users/${me}/events?per_page=${EVENTS_PER_PAGE}&page=${p}`], `page ${p} of the GitHub events`)
+      const r = await ask(['api', `users/${me}/events?per_page=${EVENTS_PER_PAGE}&page=${p}`], `page ${p} of the GitHub events`)
       if (r.exitCode === SKIPPED) {
         // Said in the stop's own line (#3240), which names this part and how far it got.
         eventsWindow = span()
@@ -360,7 +369,7 @@ export const wakeCheck = async (
     // The search index can lag, and the events can too, so both are read (L1014).
     type Found = { repository?: { nameWithOwner?: string }; number?: number; title?: string }
     part = 3
-    const found = await json<Found[]>(['gh', 'search', 'issues', '--author', '@me', '--created', `>=${since}`, '--json', 'repository,number,title,url', '--limit', '100'], 'issues created overnight')
+    const found = await json<Found[]>(['search', 'issues', '--author', '@me', '--created', `>=${since}`, '--json', 'repository,number,title,url', '--limit', '100'], 'issues created overnight')
     for (const f of found ?? []) {
       const repo = f.repository?.nameWithOwner
       if (!repo || typeof f.number !== 'number') continue
@@ -376,7 +385,7 @@ export const wakeCheck = async (
       const key = `${c.repo}#${c.issue}`
       const needs: string[] = []
       if (!noted.has(c.repo)) needs.push('in a repository no session worked tonight')
-      const got = await run(['gh', 'api', `repos/${c.repo}/issues/${c.issue}`], `issue ${key}`)
+      const got = await ask(['api', `repos/${c.repo}/issues/${c.issue}`], `issue ${key}`)
       let fields: IssueJson | null = null
       if (got.exitCode === 0) {
         try {
@@ -392,7 +401,7 @@ export const wakeCheck = async (
         if (missing.length) needs.push(`filed without ${andList(missing)}`)
       }
       if (!openOf.has(c.repo)) {
-        const r = await run(['gh', 'issue', 'list', '-R', c.repo, '--state', 'open', '--limit', String(OPEN_LIMIT), '--json', 'number,title'], `the open issues in ${c.repo}`)
+        const r = await ask(['issue', 'list', '-R', c.repo, '--state', 'open', '--limit', String(OPEN_LIMIT), '--json', 'number,title'], `the open issues in ${c.repo}`)
         let list: { number: number; title: string }[] | null = null
         if (r.exitCode === 0) {
           try {
@@ -434,7 +443,7 @@ export const wakeCheck = async (
     addRepo(config)
     if (me) {
       type Commit = { sha?: string; commit?: { message?: string } }
-      const commits = await json<Commit[]>(['gh', 'api', `repos/${config}/commits?path=payload/LESSONS.md&since=${since}`], 'LESSONS.md changes on GitHub')
+      const commits = await json<Commit[]>(['api', `repos/${config}/commits?path=payload/LESSONS.md&since=${since}`], 'LESSONS.md changes on GitHub')
       for (const c of commits ?? []) lessonHits.push(`${ROW_KINDS.lessonsGithub}: ${(c.sha ?? '').slice(0, 7)} "${firstLine(c.commit?.message ?? '')}"`)
     }
   }
@@ -491,7 +500,7 @@ export const wakeCheck = async (
     let oldest: number | null = null
     let gap: string | null = null
     for (let p = 1; p <= ISSUE_EVENT_PAGES; p++) {
-      const r = await run(['gh', 'api', `repos/${repo}/issues/events?per_page=${EVENTS_PER_PAGE}&page=${p}`], `page ${p} of the issue events in ${repo}`)
+      const r = await ask(['api', `repos/${repo}/issues/events?per_page=${EVENTS_PER_PAGE}&page=${p}`], `page ${p} of the issue events in ${repo}`)
       if (r.exitCode === SKIPPED) {
         // The limit itself is said once, in the stop's line (#3240).
         gap = `page ${p}: the check ran out of time first`
@@ -527,7 +536,7 @@ export const wakeCheck = async (
     let closers: Closers | null = null
     const closersOf = async (): Promise<Closers> => {
       if (closers) return closers
-      const r = await run(['gh', 'issue', 'list', '-R', repo, '--state', 'closed', '--search', `closed:>=${since}`, '--json', 'number,closedByPullRequestsReferences', '--limit', '100'], `the closed issues in ${repo}`)
+      const r = await ask(['issue', 'list', '-R', repo, '--state', 'closed', '--search', `closed:>=${since}`, '--json', 'number,closedByPullRequestsReferences', '--limit', '100'], `the closed issues in ${repo}`)
       const failed = (why: string): Closers => (closers = { map: new Map(), full: false, why })
       if (r.exitCode === SKIPPED) return failed('the check ran out of time first')
       if (r.exitCode !== 0) return failed(firstLine(r.stderr) || `exit ${r.exitCode}`)
@@ -633,7 +642,7 @@ export const wakeCheck = async (
     if (schedules.has(key)) return schedules.get(key) ?? null
     // From the default branch, where GitHub runs a schedule from (contents API, ref omitted), raw.
     const file = path.split('/').map(encodeURIComponent).join('/')
-    const r = await run(['gh', 'api', '-H', 'Accept: application/vnd.github.raw+json', `repos/${repo}/contents/${file}`], `the workflow file ${path} in ${repo}`)
+    const r = await ask(['api', '-H', 'Accept: application/vnd.github.raw+json', `repos/${repo}/contents/${file}`], `the workflow file ${path} in ${repo}`)
     const got = r.exitCode === SKIPPED ? null : r.exitCode !== 0 ? firstLine(r.stderr) || `exit ${r.exitCode}` : holdsSchedule(r.stdout)
     schedules.set(key, got)
     return got
@@ -644,7 +653,7 @@ export const wakeCheck = async (
     for (const [i, repo] of repos.entries()) {
       repoDone = i
       type Ms ={ number?: number; title?: string; updated_at?: string; created_at?: string }
-      const ms = await json<Ms[]>(['gh', 'api', `repos/${repo}/milestones?state=all&per_page=100`], `milestones in ${repo}`)
+      const ms = await json<Ms[]>(['api', `repos/${repo}/milestones?state=all&per_page=100`], `milestones in ${repo}`)
       // One page, sorted by due date: a full one may leave out the milestone touched (L24).
       if (ms && ms.length >= 100) unmeasured.push(`${repo} holds 100 or more milestones, so only the first 100 were read`)
       const touched: Ms[] = []
@@ -689,7 +698,7 @@ export const wakeCheck = async (
           unread(`GitHub lists only the newest ${RUN_PAGES * RUNS_PER_PAGE} runs of a window${total === null ? '' : `, and this one held ${total}`}`)
           break
         }
-        const r = await run(['gh', 'api', `repos/${repo}/actions/runs?per_page=${RUNS_PER_PAGE}&created=>=${since}&page=${p}`], `page ${p} of the runs in ${repo}`)
+        const r = await ask(['api', `repos/${repo}/actions/runs?per_page=${RUNS_PER_PAGE}&created=>=${since}&page=${p}`], `page ${p} of the runs in ${repo}`)
         // A first page past the deadline is said in the stop's own line, which names this repository
         // as not finished; a later one says what the pages read did not reach.
         if (r.exitCode === SKIPPED) {
@@ -778,7 +787,7 @@ export const wakeCheck = async (
         let why = ''
         if (!cron && done && conclusion === 'success' && typeof r.head_sha === 'string' && /^[0-9a-f]{7,40}$/i.test(r.head_sha)) {
           // The pull requests whose merge commit started it: one the night's notes name accounts for it.
-          const p = await run(['gh', 'api', `repos/${repo}/commits/${r.head_sha}/pulls`], `the pull requests behind a run in ${repo}`)
+          const p = await ask(['api', `repos/${repo}/commits/${r.head_sha}/pulls`], `the pull requests behind a run in ${repo}`)
           let prs: unknown = null
           if (p.exitCode === 0)
             try {
@@ -845,5 +854,9 @@ export const wakeCheck = async (
     stopped = { ...s, ...(s.part === 2 ? { pages } : {}), slowest: slowestReads.map(x => ({ ...x })), text }
     unmeasured.splice(stopAt, 0, text)
   }
+  // Said once a run by the floor, on a read that worked, so nothing above has said it. Set inside
+  // `run`, as `stop` is.
+  const warned = unkept as string | null
+  if (warned) unmeasured.push(`the allowance floor kept for merges was not checked on GitHub's reads (${warned})`)
   return { hits: [...hits, ...lessonHits, ...deployHits], unmeasured, checked, steps, stopped, filed }
 }

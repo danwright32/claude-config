@@ -3,6 +3,7 @@ import { test } from './mod-kit/tests/hang-ceiling.ts'
 import type { On, Register } from 'claude-code'
 import type { ModKitBandRow } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import type {} from '../types/index.d.ts'
+import { allowanceCall } from '../hooks/mod-kit/ghallowance.ts'
 
 // mod-kit, standing in: a mod cannot import another mod's files. It keeps the rows the handoff
 // publishes and draws each line as a keyed Box of its parts, so the test reads the band as Dan
@@ -128,6 +129,7 @@ const LINE_B = lineOf('sess-b')
 const PROMPT = 'Continue milestone 18 in claude-config. Read #615 and its latest comment first. Do not build anything without asking.'
 
 type Gh = Record<string, { exitCode: number; stdout?: string; stderr?: string }>
+const FLOOR_STOP = 'STOPPED FOR THE GITHUB ALLOWANCE: the core allowance has 300 of 5000 left this hour, under the floor of 500 that bulk reads leave for merges and status checks (GH_ALLOWANCE_FLOOR). This call was not made.'
 const issue = (state: string, updated: string, extra: object = {}) => ({ exitCode: 0, stdout: JSON.stringify({ state, updated_at: updated, ...extra }) })
 
 // This Mac beneath the handoff: files in memory, mv and mkdir acting on them, gh answering per
@@ -135,7 +137,7 @@ const issue = (state: string, updated: string, extra: object = {}) => ({ exitCod
 // and Claude Code's own band.
 const world = (
   on: On,
-  init: { files?: Record<string, string>; stored?: Record<string, unknown>; storeFails?: string; gh?: Gh; root?: string; submit?: () => void; mvFailsTo?: string; noHome?: boolean; noRepo?: boolean; session?: string; slash?: string[]; holdFails?: string; releaseFails?: string } = {},
+  init: { files?: Record<string, string>; stored?: Record<string, unknown>; storeFails?: string; gh?: Gh; root?: string; submit?: () => void; mvFailsTo?: string; noHome?: boolean; noRepo?: boolean; session?: string; slash?: string[]; holdFails?: string; releaseFails?: string; floorStopsAt?: number } = {},
 ) => {
   // The mod's $.store, which outlives the process on this Mac.
   const stored: Record<string, unknown> = { ...init.stored }
@@ -158,6 +160,9 @@ const world = (
   const files: Record<string, string> = { ...init.files }
   const gh: Gh = { ...init.gh }
   const ghCalls: string[] = []
+  // The run id of each read through the allowance floor, and the runs it has stopped.
+  const floorRuns: string[] = []
+  const stoppedRuns = new Set<string>()
   const toasts: string[] = []
   const logs: string[] = []
   const submitted: { text: string; asUser?: boolean }[] = []
@@ -182,8 +187,19 @@ const world = (
     return { value: names.map(name => ({ name, kind: `${e.path}/${name}` in files ? 'file' : 'dir', size: 0 })) } as never
   })
   on('process.run', ($, e) => {
-    const [cmd, ...rest] = e.argv
+    // A read through the GitHub allowance floor is answered as the gh command it runs. From the
+    // floorStopsAt'th such read on, its run is stopped, so the floor refuses it and every later read
+    // carrying the same run's id, as hooks/lib/gh-allowance.sh does, without asking GitHub.
+    const viaFloor = allowanceCall(e.argv)
+    const [cmd, ...rest] = viaFloor ? ['gh', ...viaFloor.words] : e.argv
     const r = (exitCode: number, stdout = '', stderr = '') => ({ value: { exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false } })
+    if (viaFloor) {
+      floorRuns.push(viaFloor.run)
+      if (init.floorStopsAt !== undefined && floorRuns.length >= init.floorStopsAt) {
+        stoppedRuns.add(floorRuns[init.floorStopsAt - 1] as string)
+      }
+      if (stoppedRuns.has(viaFloor.run)) return r(75, '', `${FLOOR_STOP}\n`)
+    }
     if (cmd === '__modkit' && (rest[0] === 'hold' || rest[0] === 'release')) {
       const fails = rest[0] === 'hold' ? init.holdFails : init.releaseFails
       if (fails) return r(1, '', fails)
@@ -249,7 +265,7 @@ const world = (
     const { Text } = $.ui.resolve(e)
     return <Text>engine band</Text>
   })
-  return { files, stored, session, gh, ghCalls, toasts, logs, submitted, ran, commands, tools, clock, order }
+  return { files, stored, session, gh, ghCalls, floorRuns, toasts, logs, submitted, ran, commands, tools, clock, order }
 }
 
 const start = async ($: { session: { start: (e: never) => Promise<unknown> } }, clock: { settle: () => Promise<void> }, isInteractive = true) => {
@@ -315,6 +331,34 @@ test('/handoff asks Claude to write it, and the save stores it with what it name
     prompt: PROMPT,
     baseline: BASELINE,
   })
+})
+
+// #4886: the names a handoff holds are read through the GitHub allowance floor, as one run.
+test('a save reads what it names through the allowance floor in one run, and a stopped run holds every read, each said in the floor\'s words', withKit, async ($, on) => {
+  const w = world(on, { gh: { ...M18, 'repos/x/repo/issues/615': issue('open', 'a') }, floorStopsAt: 1 })
+  await start($, w.clock)
+  await $.command.run({ command: 'handoff', args: '' } as never)
+  await w.clock.settle()
+  const r = (await $.tool.call({ tool: 'mcp__handoff__save', title: 'Continue milestone 18 design rounds', prompt: PROMPT } as never)) as { deny?: string }
+  expect(r.deny).toBeUndefined()
+  expect(w.floorRuns).toHaveLength(2)
+  expect(new Set(w.floorRuns).size).toBe(1)
+  expect(w.ghCalls).toEqual([])
+  expect(JSON.parse(w.files[LINE_A] as string).baseline).toEqual([
+    { kind: 'milestone', number: 18, error: FLOOR_STOP },
+    { kind: 'number', number: 615, error: FLOOR_STOP },
+  ])
+})
+
+test("the floor's warning that a read carried no allowance header goes to the log once a run", withKit, async ($, on) => {
+  const warn = "gh-allowance: no allowance header was read from gh's log of `gh api repos/x/repo/milestones/18` (GH_DEBUG=api), so that call was not held to the allowance floor. Said once a run."
+  const w = world(on, { gh: { 'repos/x/repo/milestones/18': { ...issue('open', 'm'), stderr: warn }, 'repos/x/repo/issues/615': { ...issue('open', 'a'), stderr: warn } } })
+  await start($, w.clock)
+  await $.command.run({ command: 'handoff', args: '' } as never)
+  await w.clock.settle()
+  await $.tool.call({ tool: 'mcp__handoff__save', title: 'Continue milestone 18 design rounds', prompt: PROMPT } as never)
+  expect(w.logs.filter(l => l.includes('no allowance header was read'))).toEqual([warn])
+  expect(JSON.parse(w.files[LINE_A] as string).baseline).toEqual(BASELINE)
 })
 
 test('Claude cannot write a handoff on its own: the save is refused until Dan runs /handoff', withKit, async ($, on) => {

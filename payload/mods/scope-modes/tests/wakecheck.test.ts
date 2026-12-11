@@ -3,9 +3,17 @@ import { test } from './mod-kit/tests/hang-ceiling.ts'
 import type { GithubOf } from '../hooks/overnight.ts'
 import { ROW_KINDS, wakeCheck, workedOn, type Ran } from '../hooks/wakecheck.ts'
 import { githubRepo } from './mod-kit/hooks/repo.ts'
+import { allowanceCall } from '../hooks/mod-kit/ghallowance.ts'
 
 // mod-kit's reader of a remote, as $.modkit.repo answers it: its byte for byte copy (#951).
 const github: GithubOf = async remote => githubRepo(remote)
+// A GitHub read goes through the allowance floor's call mode, and is keyed here as the gh command it
+// runs, so each case says what GitHub holds; any other command is keyed as itself.
+const said = (argv: string[]) => {
+  const call = allowanceCall(argv)
+  return call ? `gh ${call.words.join(' ')}` : argv.join(' ')
+}
+const isGh = (argv: string[]) => argv[0] === 'gh' || allowanceCall(argv) !== null
 
 // Sleep mode phase 3 (#834): the wake check reads what really happened since sleep began, because a
 // text match always has a way around it. Each read is answered here by a stand in for gh and git,
@@ -49,7 +57,7 @@ const check = async (over: World = {}, read: GithubOf = github, worked?: string[
   const world = { ...QUIET, ...over }
   const asked: string[] = []
   const r = await wakeCheck(async argv => {
-    const key = argv.join(' ')
+    const key = said(argv)
     asked.push(key)
     return world[key] ?? fail(`unexpected: ${key}`)
   }, { since: SINCE, home: HOME, github: read, now: () => SINCE, mtimeOf: mtimeFrom(world, asked), worked, repos })
@@ -170,7 +178,7 @@ describe('the wake check', () => {
       'gh api repos/o/private/issues/events?per_page=100&page=1': ok('[]'),
       [RUNS('o/private')]: runs([]),
     }
-    const r = await wakeCheck(async argv => world[argv.join(' ')] ?? fail(`unexpected: ${argv.join(' ')}`), { since: SINCE, home: HOME, github, repos: ['O/Private'], now: () => SINCE, mtimeOf: mtimeFrom(world) })
+    const r = await wakeCheck(async argv => world[said(argv)] ?? fail(`unexpected: ${said(argv)}`), { since: SINCE, home: HOME, github, repos: ['O/Private'], now: () => SINCE, mtimeOf: mtimeFrom(world) })
     expect(r.hits).toEqual(['Milestone touched overnight: o/private "Secret", by changes nothing the night recorded accounts for: the milestone itself, at 1:00 AM ET on Thu Oct 8 (no issue event in it explains that)'])
     expect(r.unmeasured).toEqual([])
   })
@@ -179,9 +187,9 @@ describe('the wake check', () => {
     const asked: string[] = []
     const r = await wakeCheck(
       async argv => {
-        asked.push(argv.join(' '))
+        asked.push(said(argv))
         t += 25_000 // each read takes 25 s
-        return QUIET[argv.join(' ')] ?? fail('unexpected')
+        return QUIET[said(argv)] ?? fail('unexpected')
       },
       { since: SINCE, home: HOME, github, now: () => t, budgetMs: 60_000, mtimeOf: mtimeFrom(QUIET, asked) },
     )
@@ -197,9 +205,9 @@ describe('the wake check', () => {
     const given: (number | undefined)[] = []
     const r = await wakeCheck(
       async (argv, timeoutMs) => {
-        if (argv[0] === 'gh') given.push(timeoutMs)
+        if (isGh(argv)) given.push(timeoutMs)
         t += 12_000 // each read takes 12 s
-        return QUIET[argv.join(' ')] ?? fail('unexpected')
+        return QUIET[said(argv)] ?? fail('unexpected')
       },
       { since: SINCE, home: HOME, github, now: () => t, mtimeOf: mtimeFrom(QUIET) },
     )
@@ -283,9 +291,9 @@ describe('the events, page by page back to sleep (#1160)', () => {
     const asked: string[] = []
     const r = await wakeCheck(
       async argv => {
-        asked.push(argv.join(' '))
+        asked.push(said(argv))
         t += 12_000 // each read takes 12 s: the login, then pages 1 and 2 use the 30 s
-        return world[argv.join(' ')] ?? fail('unexpected')
+        return world[said(argv)] ?? fail('unexpected')
       },
       { since: SINCE, home: HOME, github, now: () => t, mtimeOf: mtimeFrom(world) },
     )
@@ -332,9 +340,9 @@ describe('a stop at the limit says where, how far, and what came after it (#3240
     const asked: string[] = []
     const r = await wakeCheck(
       async argv => {
-        const key = argv.join(' ')
+        const key = said(argv)
         asked.push(key)
-        if (argv[0] === 'gh') t += ms[key] ?? 2_000
+        if (isGh(argv)) t += ms[key] ?? 2_000
         return w[key] ?? fail(`unexpected: ${key}`)
       },
       { since: SINCE, home: HOME, github, now: () => t, mtimeOf: mtimeFrom(w) },
@@ -874,7 +882,7 @@ describe('a passing deploy a person dispatched on a workflow that has a schedule
     const world: World = { ...QUIET, [RUNS('o/r')]: runs([deployCheck(1)]), [PULLS('ddddddd4')]: ok('[]') }
     const asked: string[] = []
     const r = await wakeCheck(async argv => {
-      const key = argv.join(' ')
+      const key = said(argv)
       asked.push(key)
       // The runs page is the last read inside the limit.
       if (key === RUNS('o/r')) clock = SINCE + 31_000
@@ -957,9 +965,9 @@ describe('every run of the night is read, page by page (#3284)', () => {
     const asked: string[] = []
     const r = await wakeCheck(
       async argv => {
-        const key = argv.join(' ')
+        const key = said(argv)
         asked.push(key)
-        if (argv[0] === 'gh') t += key === RUNS('o/r', 1) ? 30_000 : 500
+        if (isGh(argv)) t += key === RUNS('o/r', 1) ? 30_000 : 500
         return world[key] ?? fail(`unexpected: ${key}`)
       },
       { since: SINCE, home: HOME, github, now: () => t, mtimeOf: mtimeFrom(world) },
@@ -1055,5 +1063,92 @@ describe('every kind of row the check puts to Dan is one that was decided (#3273
     // Every row leads with a kind held there, and every kind held there is written.
     expect(r.hits.filter(h => !leads.some(k => h.startsWith(k)))).toEqual([])
     expect(leads.filter(k => !r.hits.some(h => h.startsWith(k)))).toEqual([])
+  })
+})
+
+// #4886: every GitHub read the check makes goes through the allowance floor (mod-kit's
+// ghallowance.ts), all of them in one run, so a stop the floor finds on one read holds every read
+// after it. A read the floor refuses is said as not checked in the floor's own words, never read as
+// GitHub having nothing; the floor's warning that no allowance header was read is said once.
+describe('every GitHub read keeps the allowance floor, and a stopped run holds it (#4886)', () => {
+  const person = { login: 'dan', type: 'User' }
+  const STOP = 'STOPPED FOR THE GITHUB ALLOWANCE: the core allowance has 300 of 5000 left this hour, under the floor of 500 that bulk reads leave for merges and status checks (GH_ALLOWANCE_FLOOR). This call was not made.'
+  const ungrouped = { number: 2, title: 'Ungrouped' }
+  // A night that makes every kind of read the check has: issues filed, a milestone moved, LESSONS.md
+  // changed, and a dispatched run whose workflow file and merge are read.
+  const EVERY: World = {
+    ...SEARCH_9(),
+    [ISSUE('o/r', 9)]: ok(JSON.stringify(COMPLETE)),
+    [OPEN('o/r')]: ok(JSON.stringify([{ number: 9, title: 'Filed overnight' }])),
+    'gh api repos/o/claude-config/commits?path=payload/LESSONS.md&since=2026-10-08T03:00:00Z': ok(JSON.stringify([{ sha: 'abcdef1234', commit: { message: 'Add L999' } }])),
+    'gh api repos/o/r/milestones?state=all&per_page=100': ok(JSON.stringify([{ ...ungrouped, updated_at: AFTER }])),
+    'gh api repos/o/r/issues/events?per_page=100&page=1': ok(JSON.stringify([{ event: 'closed', created_at: AFTER, actor: { login: 'eve' }, issue: { number: 7, milestone: ungrouped } }])),
+    'gh issue list -R o/r --state closed --search closed:>=2026-10-08T03:00:00Z --json number,closedByPullRequestsReferences --limit 100': ok(JSON.stringify([{ number: 7, closedByPullRequestsReferences: [] }])),
+    'gh auth status --json hosts': ok(JSON.stringify({ hosts: { 'github.com': [{ login: 'dan' }] } })),
+    [RUNS('o/r')]: runs([{
+      id: 1, name: 'Deploy', event: 'workflow_dispatch', status: 'completed', conclusion: 'success', created_at: AFTER,
+      html_url: 'https://github.com/o/r/actions/runs/1', path: '.github/workflows/deploy.yml', workflow_id: 77, head_sha: 'ddddddd4', triggering_actor: person, actor: person,
+    }]),
+    'gh api -H Accept: application/vnd.github.raw+json repos/o/r/contents/.github/workflows/deploy.yml': ok('on:\n  workflow_dispatch:\n'),
+    'gh api repos/o/r/commits/ddddddd4/pulls': ok('[]'),
+  }
+  // Each kind of read, by the start of the gh command it runs.
+  const READS = [
+    'gh api user --jq .login',
+    'gh api users/dan/events?',
+    'gh search issues ',
+    'gh api repos/o/r/issues/9',
+    'gh issue list -R o/r --state open ',
+    'gh api repos/o/claude-config/commits?path=payload/LESSONS.md',
+    'gh api repos/o/r/issues/events?',
+    'gh issue list -R o/r --state closed ',
+    'gh api -H Accept: application/vnd.github.raw+json repos/o/r/contents/',
+    'gh api repos/o/r/milestones?',
+    'gh api repos/o/r/actions/runs?',
+    'gh api repos/o/r/commits/ddddddd4/pulls',
+  ]
+  // The floor as the check meets it: the world answers until the read `from` starts (never, when
+  // none is named); from there every read of the stopped run is refused, as the library refuses
+  // each later call carrying the same run's id, and one of another run is not.
+  const night = async (from?: string, stderr = '') => {
+    const world = { ...QUIET, ...EVERY }
+    const argvs: string[][] = []
+    let stoppedRun: string | null = null
+    const r = await wakeCheck(async argv => {
+      argvs.push(argv)
+      const call = allowanceCall(argv)
+      const key = said(argv)
+      if (call && from !== undefined && stoppedRun === null && key.startsWith(from)) stoppedRun = call.run
+      if (call && call.run === stoppedRun) return { exitCode: 75, stdout: '', stderr: `${STOP}\n` }
+      const got = world[key] ?? fail(`unexpected: ${key}`)
+      return call ? { ...got, stderr: got.stderr || stderr } : got
+    }, { since: SINCE, home: HOME, github, now: () => SINCE, mtimeOf: mtimeFrom(world), repos: ['o/r'], worked: [] })
+    return { ...r, argvs, keys: argvs.map(said), text: [...r.hits, ...r.unmeasured].join('\n') }
+  }
+
+  test('a night that reads everything asks every kind of read through the floor, all in one run, and nothing else of GitHub but the accounts gh holds', async () => {
+    const r = await night()
+    expect(READS.filter(k => !r.keys.some(a => a.startsWith(k)))).toEqual([])
+    const runsOf = new Set(r.argvs.map(a => allowanceCall(a)?.run).filter(Boolean))
+    expect(runsOf.size).toBe(1)
+    expect(r.argvs.filter(a => a[0] === 'gh').map(a => a.join(' '))).toEqual(['gh auth status --json hosts'])
+    expect(r.argvs.every(a => !allowanceCall(a) || a.slice(2, 5).join(' ') === `bash ${'/Users'}/x/.claude/hooks/lib/gh-allowance.sh call`)).toBe(true)
+    expect(r.text).not.toContain('STOPPED')
+  })
+
+  for (const from of READS) {
+    test(`a run stopped at ${from.trim()} holds that read and every read after it, saying so in the floor's words`, async () => {
+      const r = await night(from)
+      const at = r.keys.findIndex(k => k.startsWith(from))
+      expect(at).toBeGreaterThanOrEqual(0)
+      expect(allowanceCall(r.argvs[at] ?? [])).not.toBeNull()
+      expect(r.text).toContain(STOP.split('. ')[0])
+    })
+  }
+
+  test("the floor's warning that a read carried no allowance header is said once a night, as not checked", async () => {
+    const warn = "gh-allowance: no allowance header was read from gh's log of `gh api user` (GH_DEBUG=api), so that call was not held to the allowance floor. Said once a run."
+    const r = await night(undefined, warn)
+    expect(r.unmeasured.filter(u => u.includes('no allowance header was read'))).toEqual([`the allowance floor kept for merges was not checked on GitHub's reads (${warn})`])
   })
 })

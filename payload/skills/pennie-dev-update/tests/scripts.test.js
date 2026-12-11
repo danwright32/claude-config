@@ -202,6 +202,38 @@ const LIVE_OK = ['--live', PET + '=' + sha(900) + '@2026-10-08T10:00:00Z'];
   check(r.code === 3, 'an unreachable repo exits 3', r.code);
 }
 
+// The GitHub allowance floor (hooks/lib/gh-allowance.sh, #4886): every read goes through it, in
+// one run. A run the floor has stopped asks GitHub nothing, and each repo says it was not read
+// because of the floor, in the floor's own words, never as an empty window.
+{
+  const ws = workspace({ pulls: { [PET]: [pr(1, '2026-10-05T12:00:00Z')], [SONAR]: [] } },
+    null, { [PET]: { lastEnd: '2026-10-01T00:00:00Z' }, [SONAR]: { lastEnd: '2026-10-01T00:00:00Z' } });
+  const stateDir = path.join(ws.dir, 'allowance');
+  fs.mkdirSync(stateDir);
+  fs.writeFileSync(path.join(stateDir, 'gh-allowance-stop.pdu-stopped'), '9999999999\tthe core allowance has 300 of 5000 left this hour, under the floor of 500\n');
+  const r = gather(ws, LIVE_OK, { GHA_RUN: 'pdu-stopped', GH_ALLOWANCE_STATE_DIR: stateDir });
+  const asked = fs.existsSync(ws.ghLog) ? fs.readFileSync(ws.ghLog, 'utf8').split('\n').filter(function (l) { return l.indexOf('"api"') !== -1; }) : [];
+  check(asked.length === 0, 'a run the allowance floor stopped asks GitHub nothing', asked.join('\n'));
+  [PET, SONAR].forEach(function (slug) {
+    const s = repoOf(r, slug);
+    check(s && s.status === 'unreachable' && /STOPPED FOR THE GITHUB ALLOWANCE: the core allowance has 300 of 5000 left/.test(s.reason) && /was not made/.test(s.reason),
+      slug + ' says it was not read because the allowance floor stopped the run, in the floor\'s words', s && JSON.stringify(s));
+  });
+  check(r.code === 3, 'a run the floor stopped exits as an unreachable one does, 3', r.code);
+}
+{
+  // The fake gh writes no GH_DEBUG=api log, so no read carries an allowance header: the floor says
+  // so, and gather passes it on to the terminal once for the whole run.
+  const ws = workspace({ pulls: { [PET]: [], [SONAR]: [] } },
+    null, { [PET]: { lastEnd: '2026-10-01T00:00:00Z' }, [SONAR]: { lastEnd: '2026-10-01T00:00:00Z' } });
+  const stateDir = path.join(ws.dir, 'allowance');
+  fs.mkdirSync(stateDir);
+  const r = gather(ws, LIVE_OK, { GH_ALLOWANCE_STATE_DIR: stateDir });
+  const warned = r.err.split('\n').filter(function (l) { return /^gh-allowance: no allowance header was read/.test(l); });
+  check(warned.length === 1, 'the floor\'s warning that no allowance header was read reaches the terminal once a run', r.err.slice(0, 1500));
+  check(repoOf(r, PET).status === 'ok' && repoOf(r, SONAR).status === 'ok', 'and the reads it warns of are still made and gathered', r.all.slice(0, 600));
+}
+
 // ---------------------------------------------------------------- the records
 
 {
