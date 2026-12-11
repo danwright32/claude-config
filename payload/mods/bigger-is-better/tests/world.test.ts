@@ -1,7 +1,7 @@
 import type { Register } from 'claude-code'
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { APP, HOME, kit, onBranch, start, treeWorld, type T$ } from './world.ts'
+import { APP, HOME, kit, onBranch, start, treeWorld } from './world.ts'
 
 // The disk these tests stand on. A folder outside every checkout is on disk only where a test says
 // so, and one a test took away is gone whichever it was. The two read differently to the guard: it
@@ -16,7 +16,7 @@ const probe: { name: string; register: Register } = {
     on('command.run', { command: 'on-disk' }, async ($, e) => ({ text: String(await $.fs.exists(e.args)) }))
   },
 }
-const onDisk = async ($: T$, path: string) => $.command.run({ command: 'on-disk', args: path } as never)
+const onDisk = async ($: { command: { run: (e: never) => Promise<unknown> } }, path: string) => $.command.run({ command: 'on-disk', args: path } as never)
 
 test('the test world tells a folder on disk in no checkout from one that is gone, and from a path nobody put there', { plugins: [kit, probe] }, async ($, on) => {
   const w = treeWorld($, on)

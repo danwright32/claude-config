@@ -473,6 +473,9 @@ export type Replaced =
  */
 export type LineRest = Record<string, unknown> & { replaced?: readonly Replaced[] }
 
+/** The `replaced` field of a line: the list where it holds anything, and no field where it holds nothing. */
+export const replacedSaid = (list: readonly Replaced[]): { replaced?: readonly Replaced[] } => (list.length ? { replaced: list } : {})
+
 /**
  * One line appended to `file`, and whether it was written. A line whose write fails is a failure
  * of its own, said through `failed` with `doing` and `so`: whatever the line was about stands.

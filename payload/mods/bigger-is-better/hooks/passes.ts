@@ -35,7 +35,8 @@ import { toolArgs } from './mod-kit/toolargs.ts'
 import { OFFER_ID, isFields, type Fields, type StoredPick } from './offer-format-4.ts'
 import { KINDS_OF_WORK, OFFER_PREFIX, OFFER_TOOL, WHAT_IT_IS_FOR, offersKept, storedOffer, type Stored } from './offer.ts'
 import { pairingStands } from './pairings-file.ts'
-import { DECISIONS, TooOld, errorKept, errorsShown, event, headlessOf, logged, type Replaced } from './records.ts'
+import { DECISIONS, TooOld, errorKept, errorsShown, event, headlessOf, logged, replacedSaid, type Replaced } from './records.ts'
+import { REPLACED_PREFIX } from './replaced.ts'
 import { ran, step } from './step.ts'
 import { TRIES, deleteAt, readAt, setAt } from './versions.ts'
 
@@ -983,19 +984,20 @@ const lastTouched = (s: Stored): number => Math.max(Date.parse(s.at), Date.parse
  * The store's clearing out, at a session start where none has finished within SWEEP_EVERY_MS: an
  * ended pass and a pass its session left behind go once they are KEEP_DAYS old, and then an offer
  * that old which no remaining pass names and under which no subject that still has a pass was
- * claimed, and with an offer what is kept of the jobs claimed under it. The decisions file keeps
+ * claimed, and with an offer what is kept of the jobs claimed under it and of its pick being
+ * offered again. The decisions file keeps
  * every offer whole, so nothing is lost with the stored copy. What cannot be read is left where it
  * is and counted. Never throws.
  */
 export async function swept($: EngineInterface): Promise<void> {
   await step($, 'clear out its store', 'nothing more was removed, and the store grows until a later start clears it', async () => {
-    const keys = (await $.store.keys()).filter(k => k.startsWith(PASS_PREFIX) || k.startsWith(OFFER_PREFIX) || k.startsWith(CLAIMED_PREFIX))
+    const keys = (await $.store.keys()).filter(k => k.startsWith(PASS_PREFIX) || k.startsWith(OFFER_PREFIX) || k.startsWith(CLAIMED_PREFIX) || k.startsWith(REPLACED_PREFIX))
     if (!keys.length) return
     const now = await $.clock.now()
     const last: unknown = await $.store.get(SWEPT_KEY)
     if (typeof last === 'number' && now >= last && now - last < SWEEP_EVERY_MS) return
     const old = (at: number) => now - at > KEEP_DAYS * DAY_MS
-    const count = { offers: 0, passes: 0, jobs: 0, unread: 0, idle: 0, kept: 0, bytes: 0 }
+    const count = { offers: 0, passes: 0, jobs: 0, offeredAgain: 0, unread: 0, idle: 0, kept: 0, bytes: 0 }
     const named = new Set<string>()
     // The subjects whose pass stays, whichever offer it names.
     const passing = new Set<string>()
@@ -1059,6 +1061,13 @@ export async function swept($: EngineInterface): Promise<void> {
     for (const record of records) {
       if (!stays.has(record.offer) && (await deleteAt($, record.key, record.version))) count.jobs++
       else count.bytes += record.bytes
+    }
+    // So does the record of its pick being offered again, read or not: it says nothing once the pick is gone.
+    for (const key of keys.filter(k => k.startsWith(REPLACED_PREFIX))) {
+      const r = await readAt($, key)
+      if (r.value === undefined || r.value === null) continue
+      if (!stays.has(key.slice(REPLACED_PREFIX.length)) && (await deleteAt($, key, r.version))) count.offeredAgain++
+      else count.bytes += bytesOf(r.value)
     }
     // Written once the store has been gone through, so a sweep that failed runs again at the next start.
     await $.store.set(SWEPT_KEY, now)
@@ -1176,8 +1185,7 @@ export const replacedBy = (took: Took, issue?: number): Replaced[] => {
   return list
 }
 
-/** The `replaced` field of a decisions line: the list where it holds anything, and no field where it holds nothing. */
-export const replacedSaid = (list: readonly Replaced[]): { replaced?: readonly Replaced[] } => (list.length ? { replaced: list } : {})
+export { replacedSaid }
 
 /**
  * The sentences an answer ends with for what its write replaced, one for each kind of thing a

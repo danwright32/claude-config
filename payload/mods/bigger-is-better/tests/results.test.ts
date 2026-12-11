@@ -12,7 +12,7 @@ import settledQuestions from './bigger-is-better-questions.fixture.ts'
 import { HUNDRED, NONE, TWO, WORDS_ONLY, withPath } from './fixtures.ts'
 import { API_MERGE_FIXTURES } from './mod-kit/tests/api-merge-fixtures.ts'
 import { FORMAT_1_PICKED } from './stored-format-1.ts'
-import { APP, HOME, KIT, KIT_SCOPE_LIVE, OLD_RELEASE, T0, answered, answeredUnread, ask, atRest, daysMeasured, engine, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
+import { APP, HOME, KIT, KIT_SCOPE_LIVE, OLD_RELEASE, T0, answered, answeredUnread, ask, atRest, daysMeasured, engine, handed, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
 daysMeasured()
 
@@ -1865,6 +1865,51 @@ test('#4700: a merge of a pull request under no pass is held while this session 
   expect((await merge($, w)).deny).toContain('No result is recorded for it.')
   await result($, ONE_TEN)
   expect(await merge($, w)).toEqual(RAN)
+})
+
+test('#4744: a merge is held for a pick whose job was offered again only until Dan answers the second offer, and a second offer still waiting, a record that does not read or one another session wrote retires nothing', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1', HUNDRED)
+  w.tctl.prs['34'] = pr()
+  const second = await offer($, { ...HUNDRED, replaces: 'o1' }, 'o2')
+  expect(second.deny).toBeUndefined()
+  // The second offer waits on Dan, so the first pick is still one nothing was built under.
+  expect((await merge($, w)).deny).toBe(HELD_UNCLAIMED)
+  w.ctl.answer = 'As asked'
+  expect((await ask($, handed(second))).deny).toBeUndefined()
+  const kept = w.store['replaced:o1']
+  const record = { v: 1, offer: 'o1', by: 'o2', at: '2026-12-02T15:00:00.000Z', session: 's1' }
+  expect(kept).toMatchObject({ v: 1, offer: 'o1', by: 'o2', session: 's1' })
+  // A record that does not read, and one written in another session, each retire nothing.
+  w.store['replaced:o1'] = { v: 1, offer: 'o1', by: 'o2' }
+  expect((await merge($, w)).deny).toBe(HELD_UNCLAIMED)
+  w.store['replaced:o1'] = { ...record, session: 's0' }
+  expect((await merge($, w)).deny).toBe(HELD_UNCLAIMED)
+  // One naming an offer the store no longer holds retires nothing either.
+  w.store['replaced:o1'] = { ...record, by: 'o9' }
+  expect((await merge($, w)).deny).toBe(HELD_UNCLAIMED)
+  w.store['replaced:o1'] = kept
+  // Dan picked the version he asked for under the second offer: nothing is owed under either.
+  expect(await merge($, w)).toEqual(RAN)
+  expect(of(w.events(), 'merge-held').map(l => l.offers)).toEqual([['o1'], ['o1'], ['o1'], ['o1']])
+})
+
+test('#4744: once Dan picks Bigger under the second offer, a merge is held for that pick alone, and a result for the first is refused saying which offer replaced it', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1', HUNDRED)
+  w.tctl.prs['34'] = pr()
+  const second = await offer($, { ...HUNDRED, replaces: 'o1' }, 'o2')
+  expect((await result($, FORTY)).deny).toContain('What the guard found: offer o1 is stored and Dan picked the bigger version; no dispatch it keeps names that offer; no claim under it is recorded.')
+  w.ctl.answer = 'Bigger (Recommended)'
+  expect((await ask($, handed(second))).deny).toBeUndefined()
+  const held = await merge($, w)
+  expect(held.deny).toContain('(offer o2, picked just now) with no claim and no dispatch under it')
+  expect(held.deny).not.toContain('offer o1')
+  expect(of(w.events(), 'merge-held').map(l => l.offers)).toEqual([['o2']])
+  expect((await result($, FORTY)).deny).toContain(
+    'What the guard found: offer o1 is stored and Dan picked the bigger version, and offer o2, which was offered in place of that pick and which he has answered, replaced it; no dispatch it keeps names that offer; no claim under it is recorded.',
+  )
+  expect(of(w.events(), 'result-refused').at(-1)).toMatchObject({ replacedBy: 'o2' })
 })
 
 test('#4700: no merge is held, and GitHub is not asked, for a pick of the version asked for, an offer still waiting, one closed with no pick, one with no bigger version, a bigger pick given in another session, or one a dispatch names; and a bigger pick an agent claimed on another branch holds nothing', KIT, async ($, on) => {

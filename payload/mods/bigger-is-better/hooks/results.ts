@@ -98,7 +98,7 @@ import {
 import { FolderGone } from './programs.ts'
 import { DECISIONS, errorKept, event, headlessOf, logged } from './records.ts'
 import { fault, ran, step } from './step.ts'
-import { namedBy, unclaimedPicks, type Unclaimed } from './unclaimed.ts'
+import { namedBy, offeredAgain, pickListed, pickNamed, unclaimedPicks, type Unclaimed } from './unclaimed.ts'
 import { TRIES } from './versions.ts'
 import { behind, expands, mergeOf, originOf, type MergeCommand } from './watcher.ts'
 
@@ -1116,6 +1116,7 @@ type Found = { said: string; facts: Record<string, unknown> }
 async function foundFor($: EngineInterface, offer: string, main: string): Promise<Found> {
   const s = await storedOffer($, offer)
   const pick = s?.picked?.picked
+  const replacedBy = pick === 'bigger' ? await offeredAgain($, offer, await $.session.id()) : undefined
   const offerSaid =
     s === undefined
       ? `no offer is stored under ${offer}`
@@ -1124,7 +1125,7 @@ async function foundFor($: EngineInterface, offer: string, main: string): Promis
         : s.state === 'declined' || pick === undefined
           ? `offer ${offer} is stored and was closed with no pick`
           : pick === 'bigger'
-            ? `offer ${offer} is stored and Dan picked the bigger version`
+            ? `offer ${offer} is stored and Dan picked the bigger version${replacedBy !== undefined ? `, and offer ${replacedBy}, which was offered in place of that pick and which he has answered, replaced it` : ''}`
             : pick === 'asked'
               ? `offer ${offer} is stored and Dan picked the version he asked for, not the bigger one`
               : `offer ${offer} is stored and had no bigger version to pick`
@@ -1146,7 +1147,7 @@ async function foundFor($: EngineInterface, offer: string, main: string): Promis
     : 'no claim under it is recorded'
   return {
     said: `${offerSaid}; ${dispatchSaid}; ${claimSaid}.`,
-    facts: { stored: s?.state ?? 'none', ...(pick !== undefined ? { picked: pick } : {}), dispatched: dispatches.length, claimed: claims.size, here },
+    facts: { stored: s?.state ?? 'none', ...(pick !== undefined ? { picked: pick } : {}), ...(replacedBy !== undefined ? { replacedBy } : {}), dispatched: dispatches.length, claimed: claims.size, here },
   }
 }
 
@@ -1933,18 +1934,16 @@ const repoOf = (root: string, main: string, kept: Kept): Repo => ({
 //
 // A pull request is held for such a pick only where it is under no pass: none of its subjects holds
 // a live pass that lasts or is this session's. An offer records no repository, so which pull
-// request a pick's job is cannot be read from it, and a pick whose job was offered again and built
-// under the second offer can never honestly be claimed. A pull request with a pass of its own says
-// what it is built under, and is left to that pass (tests/measured-4700.txt).
+// request a pick's job is cannot be read from it, and a pick whose job was offered again by an
+// offer that did not say so can never honestly be claimed. A pull request with a pass of its own
+// says what it is built under, and is left to that pass (tests/measured-4700.txt).
 
 // Whether none of `subjects` holds a live pass that lasts or is the session's own.
 const unpassed = (subjects: ReadonlySet<string>, passes: readonly Pass[], session: string): boolean => !passes.some(p => live(p) && subjects.has(p.subject) && (p.lasting || p.session === session))
 
-const pickNamed = (p: Unclaimed): string => (p.subject !== undefined ? `the bigger version of ${bare(clip(p.subject, QUOTED_TIGHT))}` : 'a bigger version')
-
 // The picks as a hold of a pull request under no pass names them: each by its job, its offer and how long ago Dan picked.
 const picksListed = (u: Unnamed): string => {
-  const said = u.picks.slice(0, LISTED_MAX).map(p => `${pickNamed(p)} (offer ${p.offer}, picked ${ago(Date.parse(p.at), u.now)})`)
+  const said = u.picks.slice(0, LISTED_MAX).map(p => pickListed(p, u.now))
   if (u.picks.length === 1) return `Dan's pick of ${said[0] ?? ''}`
   const more = u.picks.length > LISTED_MAX ? [`${u.picks.length - LISTED_MAX} more`] : []
   return `Dan's picks of ${[...said.map((s, i) => (i ? `of ${s}` : s)), ...more].join(', and ')},`
@@ -1966,6 +1965,16 @@ const pickCard = (u: Unnamed): string => {
   return u.picks.length === 1
     ? `your pick of ${pickNamed(newest)} (offer ${newest.offer}) has no job claimed under it`
     : `${u.picks.length} of your picks of a bigger version have no job claimed under them, the newest ${newest.subject !== undefined ? `of ${bare(clip(newest.subject, QUOTED_TIGHT))} ` : ''}(offer ${newest.offer})`
+}
+
+/**
+ * This session's bigger picks that nothing names, the newest first, read from the store as a merge
+ * is judged against it, for the offer tool to name them. Throws when the store fails.
+ */
+export async function picksUnnamed($: EngineInterface): Promise<{ picks: Unclaimed[]; session: string }> {
+  const { passes, broken, keys } = await standing($)
+  const read = await unclaimedPicks($, keys, { passes, broken })
+  return { picks: read.picks, session: read.session }
 }
 
 const SAFE_CLAIMED = 'The session claims the job under your pick, or records what this pull request is built under, then sends the same merge again.'

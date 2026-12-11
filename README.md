@@ -17306,8 +17306,13 @@ cover still take such a path. A checkout in the middle of a rebase is read as on
 rebased, and one on no branch as part of its repository, both from mod-kit's reading. No claim is
 kept for a checkout on no branch, since no merge would end it and no result could be recorded for
 it: the main session's claim there is refused, logged `detached`, with the way out, and a builder's
-is kept for the issue its dispatch names (#4743). A claim written over a live claim under another
-offer says so in its answer. With no dispatch it is told to stop and hand back both versions to the
+is kept for the issue its dispatch names (#4743). The design tool refuses such a checkout as a
+refusal of its own (`detached` in `design-refused`), which says nothing was bound and to send the
+design call again. A claim written over a live claim under another
+offer says so in its answer, and a claim or a cover that replaced passes the mod could not read
+says that too, with where each is kept, to a builder as to the main session (#4768). Every line
+of the decisions file that says its write replaced something lists it under `replaced`, in one
+shape whichever tool wrote it. With no dispatch it is told to stop and hand back both versions to the
 main session, with each route and when it fits, and a subagent can put a pass on record no other
 way. A
 claim under a release or an urgent patch keeps a record beside its pass (`hooks/handed.ts`), so the
@@ -17553,7 +17558,18 @@ back instead, since only the main session claims an offer. A pick of the version
 given in another session, an offer waiting or closed and a pick a dispatch names hold nothing, and
 no turn end is held. The hold and the result tool's refusal read "nothing names this offer" through
 one function (`hooks/unclaimed.ts`), so a merge is held exactly where a result would be refused for
-that reason. Each hold of #4638 for a merge the mod cannot place also stands where all that is at
+that reason. A job offered a second time says so on the new offer, with `replaces`, the id of the
+earlier offer (#4744): the mod cannot tell that two offers are one job, and 4 of the 20 bigger
+picks nothing named in a week on the work MacBook were a first offer followed within ten minutes
+by a second for the same job. The offer tool refuses, with the reason, a `replaces` that names
+anything but a bigger pick of this session that nothing names, keeps the link beside the offer
+(`hooks/replaced.ts`, since a stored offer's format is frozen), lists the pick under `replaced` on
+the offer's decisions line and shows Dan a line. The earlier pick stops counting as one nothing
+was built under once Dan answers the new offer, whichever way, and a new offer still waiting
+retires nothing: the merge hold then leaves it out, a refused result for it names the offer that
+replaced it, and the weekly review counts the job as one pick. An offer the main session makes
+without `replaces`, while it holds such picks, names them in its answer and says how to send it
+again as one of them (`hooks/again.ts`). Each hold of #4638 for a merge the mod cannot place also stands where all that is at
 stake is such a pick; from a folder the mod could not follow, the merge is held for the pick unless
 a job or a record already held it, or it names the repository a job is kept for and its pull
 request was read and judged there, and the one step is a folder written out, since a pick names no
