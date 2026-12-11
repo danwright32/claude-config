@@ -131,7 +131,7 @@ agent_refused "declare -p through head" 'declare -p | head -50'
 agent_refused "printenv through cat" 'printenv | cat'
 agent_refused "set through less" 'set | less'
 agent_refused "env through sort and head" 'env | sort | head -20'
-agent_refused "env through tee, which prints it too" 'env | tee /tmp/env.txt'
+agent_refused "env through tee, which prints it too" 'env | tee out/env.txt'
 agent_refused "env with its errors, through tail" 'env 2>&1 | tail -30'
 
 echo "and one behind a runner, a wrapper or a text a shell is handed"
@@ -180,12 +180,12 @@ agent_allowed "env searched in a heredoc bash reads" "bash <<'EOF'"$'\nenv | gre
 agent_allowed "env handed to echo by a substitution, then counted" 'echo "$(env)" | wc -l'
 
 echo "a listing kept in a file or a variable goes through"
-agent_allowed "env to a file" 'env > /tmp/env.txt'
-agent_allowed "declare -p to a file, errors too" 'declare -p > /tmp/vars.txt 2>&1'
-agent_allowed "env appended to a file" 'env >> /tmp/env.txt'
+agent_allowed "env to a file" 'env > out/env.txt'
+agent_allowed "declare -p to a file, errors too" 'declare -p > out/vars.txt 2>&1'
+agent_allowed "env appended to a file" 'env >> out/env.txt'
 agent_allowed "env to /dev/null" 'env >/dev/null'
-agent_allowed "env sorted to a file" 'env | sort > /tmp/sorted.txt'
-agent_allowed "declare -p inside bash -c, to a file" "bash -c 'declare -p' > /tmp/vars.txt"
+agent_allowed "env sorted to a file" 'env | sort > out/sorted.txt'
+agent_allowed "declare -p inside bash -c, to a file" "bash -c 'declare -p' > out/vars.txt"
 agent_allowed "env kept in a variable" 'before=$(env)'
 agent_allowed "declare -p kept in a quoted variable" 'before="$(declare -p)"'
 agent_allowed "declare -p kept in an exported variable" 'export SAVED="$(declare -p)"'
@@ -193,8 +193,8 @@ agent_allowed "a count of env kept in a variable" 'count=$(env | wc -l)'
 agent_allowed "printenv only tested for being empty" '[ -n "$(printenv)" ] && echo yes'
 agent_allowed "env only tested by test" 'test -z "$(env)" || echo some'
 agent_allowed "set only tested inside [[ ]]" '[[ "$(set)" == *FOO* ]] && echo found'
-agent_allowed "a listing a file is written from and never run" "cat > /tmp/x.sh <<'EOF'"$'\nset -e\ndeclare -p\nEOF'
-agent_refused "a listing in a file the line writes and then runs" "cat > /tmp/x.sh <<'EOF'"$'\ndeclare -p\nEOF\nbash /tmp/x.sh'
+agent_allowed "a listing a file is written from and never run" "cat > ./x.sh <<'EOF'"$'\nset -e\ndeclare -p\nEOF'
+agent_refused "a listing in a file the line writes and then runs" "cat > ./x.sh <<'EOF'"$'\ndeclare -p\nEOF\nbash ./x.sh'
 
 echo "the same words doing something else go through"
 agent_allowed "set -e" 'set -e'
