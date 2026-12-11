@@ -90,6 +90,9 @@ ahead_switch(){
   case "$MAH_ANS" in
     "clean calls="*) mah_ok sweep ;;
     "done "*) mah_ok sweep; ahead_swept "$MAH_ANS" ;;
+    "unreadable allowance-floor "*)
+      mah_ok sweep
+      say "The merge line's sweep in $slug stopped at the GitHub allowance floor kept for merges, so what it would clean up is left for a later sweep." ;;
     "unreadable "*)
       mah_ok sweep
       say "The merge line could not list the branches under merge-line/ in $slug, so whether one was left behind is not known." ;;
@@ -265,6 +268,11 @@ ahead_after_update(){
   case "$net" in ''|*[!0-9.]*) net="not measured" ;; *) net="$net Linux minutes" ;; esac
   case "$verdict" in
     waiting) mah_ok after-update; return 0 ;;
+    # Held by the floor, no fault of the line: asked again at the next look.
+    unreadable) [ "$(printf '%s' "$ans" | cut -d ' ' -f 2)" = allowance-floor ] || { ahead_unread after-update; return 0; }
+      mah_ok after-update
+      ahead_once "floor:after:$head" "The merge line did not read whether #$pr's own run stood on its ahead test: the GitHub allowance is under the floor kept for merges." || true
+      return 0 ;;
     none) mah_ok after-update; ahead_after_for="$head"; return 0 ;;
     hit|miss-tree|reused-other|full-despite-match|wasted-*) mah_ok after-update; ahead_after_for="$head"; ahead_line="$verdict" ;;
     *) ahead_unread after-update; return 0 ;;

@@ -1028,6 +1028,17 @@ check_eq "#4772 once" "1" "$(spool | grep -c 'on top of #9 failed')"
 check_eq "#4772 never on the pull request" "0" "$(grep -c -e '^pr comment' -e '/comments' "$ST/gh-calls")"
 check_eq "#4772 and the run still merges on its own checks" "0|1" "$rc|$(count gh-calls "^pr merge 7 --repo acme/widget --squash --match-head-commit $NEW")"
 check_eq "#4772 the timing record says what the line spent for nothing" "wasted-failed" "$(line_of)"
+# An after-update held by the GitHub allowance floor (#4841) is no fault of the line: it is said
+# once and asked again at the next look, and the run merges.
+ahead_world
+printf '%s\n' "passed run=501 url=$AURL calls=3" > "$ST/ls-tick"
+printf '%s\n' "passed run=501 url=$AURL calls=3" > "$ST/ls-at-turn"
+printf '%s\n' "unreadable allowance-floor calls=0" > "$ST/ls-after-update"
+ahead_run
+check "#4841 an after-update held by the allowance floor is said as that" "The merge line did not read whether #7's own run stood on its ahead test: the GitHub allowance is under the floor kept for merges." "$out"
+check_eq "#4841 once" "1" "$(printf '%s\n' "$out" | grep -c "floor kept for merges")"
+check_eq "#4841 and is no fault of the line" "0" "$(find "$MWR_LINE_DIR" -name 'faults.after-update' 2>/dev/null | grep -c .)"
+check_eq "#4841 and the run merges" "0|1" "$rc|$(count gh-calls "^pr merge 7 --repo acme/widget --squash --match-head-commit $NEW")"
 
 # AN OUTSIDE MOVE OF MAIN: the tree built before it was canceled and built again, which is said.
 ahead_world
@@ -1155,6 +1166,14 @@ printf '%s\n' "done deleted=0 canceled=0 kept=0 orphans=0 unread=0 uncanceled=2 
 out="$(MWR_LINE_SCRIPT="$AL" run 7 --squash)"; rc=$?
 check "#4772 runs the sweep could not cancel are said, with their branches left for the next sweep" "The merge line's sweep in acme/widget could not cancel 2 runs under merge-line/, so they may still be running and their branches were left for the next sweep." "$out"
 check "#4772 and noted in the issue spool" "could not cancel 2 runs under merge-line/" "$(spool)"
+# A sweep stopped at the GitHub allowance floor (#4841) says so, never that it could not list the
+# branches, and the merge goes on.
+fresh "$OLD" 0 "$GREEN"; switch_on
+printf '%s\n' "unreadable allowance-floor calls=1" > "$ST/ls-sweep"
+out="$(MWR_LINE_SCRIPT="$AL" run 7 --squash)"; rc=$?
+check "#4841 a sweep held by the allowance floor is said as that" "The merge line's sweep in acme/widget stopped at the GitHub allowance floor kept for merges, so what it would clean up is left for a later sweep." "$out"
+check_not "#4841 never as a list it could not read" "could not list the branches" "$out"
+check_eq "#4841 and the run still merges" "0|1" "$rc|$(count gh-calls "^pr merge 7 --repo acme/widget --squash")"
 
 # THE MISSED RUN DETECTOR, after the sweep: this Mac's merges the line should have tested ahead and
 # did not, three running, are said and noted once, with every merge's tally.

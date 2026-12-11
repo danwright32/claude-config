@@ -5398,6 +5398,13 @@ decided, and why:
   merge guard tells a copy of the helper from the helper by reading the copy's text, and reads no
   script past `SCRIPT_MAX_BYTES` (256 KiB, set by the code), which the helper passed with this
   work. `hooks/test-merge-helper-sources.sh` holds the helper under that size.
+- **Every GitHub call the line makes keeps the allowance floor (#4841) but the two a merge needs
+  first**: the switch and the sweep's list of the line's branches, the two reads Dan exempted on
+  2026-12-10. The rest (tick, at-turn, after-update, the sweep's reads, cancels and deletes) is
+  held, since the merge never waits on it: a held tick starts no run, a held at-turn updates the
+  pull request without the test, a held after-update is asked again at the next look and is no
+  fault of the line, and a held sweep leaves what it would clean up for a later sweep. Taking any
+  of them off the floor would be a direct read the bulk scan needs Dan to exempt.
 
 ## An override word lifts one rule, held by one table and a scan (#4867)
 
