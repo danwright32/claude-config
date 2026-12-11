@@ -61,6 +61,23 @@ export const allowanceStop = (r: { exitCode: number; stderr: string }): string |
 }
 
 /**
+ * A runner of `[program, ...words]` that sends gh's reads through the library in run `a`, for a
+ * caller that hands a runner on (mod-kit's askAnyAccount). `gh auth` (gh's own accounts, never
+ * GitHub's allowance) and every other program run as they are. A read the floor refused comes back
+ * with the floor's line as its stderr, so a caller reading the first line reads the floor's words.
+ * A caller writing to GitHub keeps its own runner for the write: the floor is for reads.
+ */
+export const throughAllowance = <A extends unknown[], R extends { exitCode: number; stdout: string; stderr: string }>(
+  a: AllowanceRun,
+  run: (argv: string[], ...rest: A) => Promise<R>,
+) => async (argv: string[], ...rest: A): Promise<R> => {
+  if (argv[0] !== 'gh' || argv[1] === 'auth') return run(argv, ...rest)
+  const r = await run(viaAllowance(a, argv.slice(1)), ...rest)
+  const held = allowanceStop(r)
+  return held ? { ...r, stderr: held } : r
+}
+
+/**
  * The library's warning that a read carried no allowance header, so the floor was not kept for it:
  * said once a run, on the stderr of a read that worked, which a caller reading only a failed read's
  * stderr never shows. Null when the read's stderr holds none.

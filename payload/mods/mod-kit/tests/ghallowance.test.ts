@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './hang-ceiling.ts'
-import { allowanceCall, allowanceLib, allowanceRun, allowanceStop, allowanceWarning, viaAllowance } from '../hooks/ghallowance.ts'
+import { allowanceCall, allowanceLib, allowanceRun, allowanceStop, allowanceWarning, throughAllowance, viaAllowance } from '../hooks/ghallowance.ts'
 
 // The mods' way onto the GitHub allowance floor, hooks/lib/gh-allowance.sh: a mod runs the library's
 // call mode with its run's id, and reads the library's stop line back. hooks/test-gh-allowance.sh
@@ -50,4 +50,26 @@ test("the warning that the floor was not kept is the library's own line, never g
   expect(allowanceWarning(`gh: Not Found (HTTP 404)\n${warn}\n`)).toBe(warn)
   expect(allowanceWarning('gh-allowance: GitHub answered HTTP 502 to `gh api x` on each of 4 tries\n')).toBeNull()
   expect(allowanceWarning('gh: Not Found (HTTP 404)\n')).toBeNull()
+})
+
+test("a runner through the floor sends gh's reads through the library, leaves gh's own accounts and every other program as they are, and shows a refused read by the floor's line", async () => {
+  const a = allowanceRun(LIB, 'r', 1)
+  const seen: string[][] = []
+  const notice = 'gh-allowance: GitHub answered HTTP 502 to `gh api x`; trying again in 2s (try 2 of 4).'
+  const raw = async (argv: string[], env?: Record<string, string>) => {
+    seen.push([...argv, ...(env ? [`with ${Object.keys(env).join(',')}`] : [])])
+    return allowanceCall(argv) && argv.includes('refused') ? { exitCode: 75, stdout: '', stderr: `${notice}\n${STOP}\n` } : { exitCode: 0, stdout: 'ok', stderr: '' }
+  }
+  const run = throughAllowance(a, raw)
+  await run(['gh', 'pr', 'list', '--repo', 'o/r'], { GH_TOKEN: 't' })
+  await run(['gh', 'auth', 'token', '-u', 'dan'])
+  await run(['git', 'status'])
+  const held = await run(['gh', 'api', 'refused'])
+  expect(seen).toEqual([
+    [...viaAllowance(a, ['pr', 'list', '--repo', 'o/r']), 'with GH_TOKEN'],
+    ['gh', 'auth', 'token', '-u', 'dan'],
+    ['git', 'status'],
+    viaAllowance(a, ['api', 'refused']),
+  ])
+  expect(held).toEqual({ exitCode: 75, stdout: '', stderr: STOP })
 })

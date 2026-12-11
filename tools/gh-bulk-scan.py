@@ -26,15 +26,19 @@ repository wide listing.
 
 gh is gh by name, or through a variable whose name says gh as a word of its own: `"$gh"`,
 `"${GH_BIN}"`, `"$(sync_gh)"` in shell, `[gh, "api"]` and `[self.gh, "pr", "list"]` in Python. In
-JavaScript and TypeScript a read is a list that starts 'gh' and the read's words, or the words alone
-handed to gh or beside it: `gh(['pr', 'view'])`, `spawnSync(ghBin(), ['api', path])`.
+JavaScript and TypeScript a read is a list holding 'gh' (or a path ending in /gh) anywhere, followed
+by the read's words, so behind a program that runs it too (`['timeout', '20', 'gh', 'api']`), or the
+words alone handed to gh or beside it: `gh(['pr', 'view'])`, `spawnSync(ghBin(), ['api', path])`,
+`spawnSync(GH, ['api', path])`. The library's call mode (`['bash', lib, 'call', 'api', ...]`) names no
+gh, so is not judged. Array.from's callback is a loop, as map's is.
 
 WHAT IT CANNOT SEE, said here so its silence is not read as more than it is (L564, L400):
   - a loop that calls a function which runs gh: only the place gh itself is written is judged, so a
     wrapper called from a loop is caught only when its file steps a page number (page-loop);
-  - gh run through a wrapper name or a variable that does not say gh (`_sq_gh`, `"$bin"`), or with
-    its words built apart from it (`[self.gh] + args`, `run(['gh', ...args])`, `gh(words)`), except
-    that a Python file handing gh "--paginate" is caught wherever gh is run;
+  - gh run through a wrapper name or a variable that does not say gh (`_sq_gh`, `"$bin"`,
+    `spawnSync(cmd, ['api'])`), or with its words built apart from it (`[self.gh] + args`,
+    `run(['gh', ...args])`, `gh(words)`, `[...prefix, 'api']`), except that a Python file handing gh
+    "--paginate" is caught wherever gh is run;
   - a loop that returns early on a failure: it reads as one that leaves at its first answer;
   - a JavaScript command written as one string, and a return inside a function nested in a loop,
     which reads as the loop's own.
@@ -277,11 +281,18 @@ def scan_python(text):
 JS_GH = r"(?:gh|gh[A-Z_]\w*|\w+Gh|\w+_gh)"
 _Q = r"""['"`]"""
 _JS_WORDS = _Q + r"(api|search|" + "|".join(sorted(PY_READ_NOUNS)) + r")" + _Q + r"(?:\s*,\s*" + _Q + r"(\w+)" + _Q + r")?"
-# ['gh', 'api', ...] wherever it is handed, and the words alone where gh is what they are handed to
-# or beside: gh(['pr', 'view', ...]), spawnSync(ghBin(), ['api', ...]), execFile('gh', ['api', ...]).
-JS_LIST = re.compile(r"\[\s*" + _Q + "gh" + _Q + r"\s*,\s*" + _JS_WORDS)
-JS_HANDED = re.compile(r"(?:\b" + JS_GH + r"\s*\(\s*(?:\)\s*,\s*)?|" + _Q + "gh" + _Q + r"\s*,\s*)\[\s*" + _JS_WORDS)
-JS_LOOP = re.compile(r"\b(?:for|while)\b\s*(?:await\s*)?\(|\bdo\s*\{|\.(?:map|forEach|flatMap|filter|some|every|find|reduce)\s*\(")
+# gh as a word in a list: the name, or a path ending in it ('/opt/homebrew/bin/gh').
+_JS_GH_WORD = _Q + r"(?:[^'\"`\s,\[\]]*/)?gh" + _Q
+# gh as a value handed on: a name saying gh (ghPath, runGh) or written in capitals (GH, GH_BIN).
+_JS_GH_VALUE = r"(?:" + JS_GH + r"|GH|GH_\w+|\w+_GH)"
+# A read written out: gh wherever it stands in a list, so behind a program that runs it too
+# (['timeout', '20', 'gh', 'api', ...]), and the words alone where gh is what they are handed to or
+# beside: gh(['pr', 'view', ...]), spawnSync(ghBin(), ['api', ...]), execFile('gh', ['api', ...]),
+# spawnSync(GH, ['api', ...]). The helper's call mode ([..., 'call', 'api', ...]) names no gh.
+JS_LIST = re.compile(r"\[(?:[^\[\]]*?,)?\s*" + _JS_GH_WORD + r"\s*,\s*" + _JS_WORDS)
+JS_HANDED = re.compile(r"(?:\b" + JS_GH + r"\s*\(\s*(?:\)\s*,\s*)?|" + _JS_GH_WORD + r"\s*,\s*|\(\s*" + _JS_GH_VALUE + r"\s*,\s*)\[\s*" + _JS_WORDS)
+# A loop statement, or a call that runs its callback once per item.
+JS_LOOP = re.compile(r"\b(?:for|while)\b\s*(?:await\s*)?\(|\bdo\s*\{|\.(?:map|forEach|flatMap|filter|some|every|find|reduce)\s*\(|\bArray\.from\s*\(")
 JS_LEAVES = re.compile(r"\b(?:break|return)\b")
 _REGEX_LEAD = "(,=:[!&|?{};+-*%<>~^"
 
@@ -373,7 +384,7 @@ def _js_loops(bare):
     loops = []
     for m in JS_LOOP.finditer(bare):
         last = m.end() - 1
-        if m.group(0).startswith("."):
+        if m.group(0).startswith((".", "Array")):
             loops.append([m.start(), _js_close(bare, last), None])
             continue
         end = _js_close(bare, last)

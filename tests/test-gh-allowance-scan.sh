@@ -277,12 +277,59 @@ scan ts-once
 exits "one TypeScript read, a comment and a message naming gh pass" 0 "$rc" "$out"
 plant ts-fixed mods/reader.ts <<'TS'
 export async function branches(run: Run, repo: string, numbers: number[]) {
-  await run(['bash', HELPER, 'gh', 'api', '--paginate', `repos/${repo}/branches`])
-  return Promise.all(numbers.map(n => run(['bash', HELPER, 'gh', 'pr', 'view', String(n)])))
+  await run(['bash', HELPER, 'call', 'api', '--paginate', `repos/${repo}/branches`])
+  return Promise.all(numbers.map(n => run(['bash', HELPER, 'call', 'pr', 'view', String(n)])))
 }
 TS
 scan ts-fixed
-exits "the same reads through the helper pass" 0 "$rc" "$out"
+exits "the same reads through the helper's call mode pass" 0 "$rc" "$out"
+# gh is gh wherever it stands in the list: behind a program that runs it, or by its full path.
+plant ts-behind mods/reader.ts <<'TS'
+export async function branches(run: Run, repo: string) {
+  return run(['timeout', '20', 'gh', 'api', '--paginate', `repos/${repo}/branches`])
+}
+TS
+scan ts-behind
+exits "a paginated listing with gh behind another program fails" 1 "$rc" "$out"
+check "as a paginated listing" "mods/reader.ts:2: paginate:" "$out"
+plant ts-path mods/each.ts <<'TS'
+export const states = (run: Run, numbers: number[]) =>
+  Promise.all(numbers.map(n => run(['/opt/homebrew/bin/gh', 'pr', 'view', String(n)])))
+TS
+scan ts-path
+exits "a read per item through gh's full path fails" 1 "$rc" "$out"
+check "as a loop" "mods/each.ts:2: loop:" "$out"
+# gh handed as a value, never called: the program a spawn is given.
+plant js-var tools/each.js <<'JS'
+const GH = process.env.GH_BIN || 'gh'
+function states(numbers) {
+  return numbers.map(n => spawnSync(GH, ['issue', 'view', String(n)], { encoding: 'utf8' }))
+}
+JS
+scan js-var
+exits "a read per item through a variable naming gh fails" 1 "$rc" "$out"
+check "as a loop" "tools/each.js:3: loop:" "$out"
+plant js-path-var tools/each.js <<'JS'
+function states(ghPath, numbers) {
+  for (const n of numbers) execFileSync(ghPath, ['api', `repos/a/b/issues/${n}`])
+}
+JS
+scan js-path-var
+exits "a read per item through gh's path in a variable fails" 1 "$rc" "$out"
+check "as a loop" "tools/each.js:2: loop:" "$out"
+# Array.from with a callback runs it once per item, as map does.
+plant ts-from mods/each.ts <<'TS'
+export const views = (run: Run, items: string[]) =>
+  Array.from({ length: 5 }, (_, i) => run(['gh', 'pr', 'view', items[i] ?? '']))
+TS
+scan ts-from
+exits "Array.from calling gh once per item fails" 1 "$rc" "$out"
+check "as a loop" "mods/each.ts:2: loop:" "$out"
+plant ts-other-gh mods/one.ts <<'TS'
+export const say = (items: string[]) => items.map(i => ['--name', 'gh', i].join(' '))
+TS
+scan ts-other-gh
+exits "the word gh in a list that runs no read passes" 0 "$rc" "$out"
 plant ts-test mods/reader.test.ts <<'TS'
 for (const n of [1, 2]) await run(['gh', 'pr', 'view', String(n)])
 TS
