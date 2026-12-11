@@ -12021,8 +12021,9 @@ merged`, as before; about an issue, one GraphQL question for the issue's
   is the same link read from the other end, exact and one call. Measured on 2026-12-10 against
   this repository: issue #4788 answers pull request #4869 with `merged: true` and its merge
   time, an issue with no closing pull request answers an empty list, and a number that is no
-  issue fails with gh's own words. A list GitHub says is longer than what it gave is a failed
-  read.
+  issue fails with gh's own words
+  ([what gh answered](#what-gh-answered-for-an-issues-closing-pull-requests)). A list GitHub
+  says is longer than what it gave is a failed read.
 - **Said once.** A merge is written down by a write that lands only where the offer has no
   result, so of two sessions that find it one writes it. The look that wrote it adds the offer
   to `unsaid` in the record, and the lines are said from there: taken off the record over the
@@ -12055,6 +12056,23 @@ Not covered, each known:
 - A pull request in another repository that closes the issue is reported by its number alone.
 - Ten minutes can pass between a merge and the look that finds it, and twenty where another
   session's look took the ten minutes just before.
+
+### What gh answered for an issue's closing pull requests
+
+Measured on Claude Code 2.1.345, the version installed on the work MacBook, on 2026-12-10
+about 11:20 PM ET, against this repository with gh 2.88.1, read only. It is the record for
+#4767's second phase.
+
+- `gh api graphql` asking issue #4788 for `closedByPullRequestsReferences(first:50,
+  includeClosedPrs:true)` answered pull request #4869 with `merged: true` and its merge time,
+  exit 0. Issue #4767, with no closing pull request yet, answered an empty list, exit 0. Issue
+  99999999 failed with exit 1 and gh's words `Could not resolve to an Issue with the number of
+  99999999.`, never an empty list.
+- gh filled `{owner}` and `{repo}` in the `-F` values from the folder's repository, and sent
+  `-F issue=<n>` as a number.
+- `gh pr list --state merged` over 2026-12-08 to 2026-12-10, counted by UTC day, listed 31,
+  39 and 25 merged pull requests, so a list read since a claim a few days old passes one page
+  of 100.
 
 ### The deleted file and pairing questions, asked from parts (#4402, stage 1), built 2026-12-06
 
