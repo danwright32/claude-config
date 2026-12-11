@@ -403,7 +403,8 @@ export type ModKitPane = { mod: string; id: string; lines: ModKitBandLine[]; fra
 export type ModKitCommand = {
   words: string[]
   /**
-   * The settings the command is run with (#3093), each `NAME=value` as written and in order: those
+   * The settings the command is run with (#3093), each `NAME=value` as written and in order, and
+   * `NAME+=value` as written where the value is added to what the name holds (#4873): those
    * written in front of it or given to a runner before it (`TMPDIR=x bash s.sh`, `env TMPDIR=x bash
    * s.sh`), after those of the shell running it, for a command in a shell's script or in a
    * substitution that shell runs; absent where there are none. env's own options (-i, -u) are not

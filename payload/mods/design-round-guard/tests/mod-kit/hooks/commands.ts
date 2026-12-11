@@ -9,7 +9,9 @@ import { codeVerdict, type CodeVerdict } from './code.ts'
 import { SHELLS, execsOf, findRoots, kindOf, languageOf, readProgram, splitsWords, type Lang, type Program, type Reading, type Script, type Stdin } from './program.ts'
 
 export { SHELLS }
-const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
+// NAME+=value is a setting too: the shell adds the value to what the name holds and runs the
+// command after it all the same, so read as the command's name it hid that command (#4873).
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*\+?=/
 // The reserved words that lead a command inside a compound one, looked past so the command is in
 // command position (lessons review of #724: `then git commit` was a command named then); and the
 // words that open and close a group whose body shares one standard input, as a subshell's does. A

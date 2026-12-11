@@ -447,6 +447,25 @@ describe('what a command does, by effect', () => {
       expect(judged('gh workflow run deploy.yml', 'o/open')).toBeUndefined()
       expect(judged('GH_REPO=o/open gh workflow run deploy.yml', 'o/open')?.deny).toMatch(UNTOLD)
     })
+    // The shell runs a command with NAME+=value in front of it, the value added to the name's.
+    test('a merge behind a setting written NAME+=value is judged as a merge', () => {
+      expect(judged('NOTE+=x gh pr merge 12', 'o/shut')?.deny).toMatch(/o\/shut is on neither list/)
+      expect(judged('NOTE+=x rtk gh pr merge 12 -R o/shut', 'o/open')?.deny).toMatch(/o\/shut is on neither list/)
+      expect(judged('NOTE+=x env gh api -X PUT repos/o/shut/pulls/12/merge', 'o/open')?.deny).toMatch(/o\/shut is on neither list/)
+      // Still possible: the same merge in a repository open tonight.
+      expect(judged('NOTE+=x gh pr merge 12', 'o/open')).toBeUndefined()
+    })
+    test('a merge behind GH_REPO+=, which adds to a GH_REPO the command does not show, is one that cannot be told', () => {
+      for (const command of [
+        'GH_REPO+=o/open gh pr merge 12',
+        'GH_REPO=o/open GH_REPO+=x gh pr merge 12',
+        'GH_REPO+=o/open rtk gh pr merge 12',
+        "GH_REPO+=o/open gh api -X PUT 'repos/{owner}/{repo}/pulls/12/merge'",
+      ])
+        expect({ command, deny: judged(command, 'o/open')?.deny ?? 'allowed' }).toEqual({ command, deny: expect.stringMatching(UNTOLD) })
+      // Still possible: what the command names itself wins over it.
+      expect(judged('GH_REPO+=o/shut gh pr merge 12 -R o/open', 'o/shut')).toBeUndefined()
+    })
   })
   // #4788: the reading of a merge sent through the API is mod-kit's, which takes whatever stands
   // where the pull request's number does. The row is the mod's own: what the daytime gates answer

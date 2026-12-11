@@ -27,13 +27,15 @@ export type Cmd = ModKitCommand & { git?: { sub?: string; args: string[]; dir?: 
 
 /**
  * The GH_REPO a command's own settings give it, as written, for the one reader of a repository to
- * read: undefined where they give none, null where what reaches gh cannot be told. That is an
- * empty value (what a variable never filled in leaves), one the shell fills in as the command
+ * read: undefined where they give none, null where what reaches gh cannot be told. That is one
+ * written GH_REPO+=, an empty value (what a variable never filled in leaves), one the shell fills in as the command
  * runs, and any setting on a command run behind a word other than rtk: the reader gives the
  * settings and the words a command stands behind with no order between them, so behind env, sudo
  * or a shell a setting that reaches gh and one that word takes away read alike.
  */
 export const ghRepoWritten = (c: ModKitCommand): string | null | undefined => {
+  // GH_REPO+= adds to whatever GH_REPO holds in the session, which the command does not show.
+  if ((c.env ?? []).some(e => e.startsWith('GH_REPO+='))) return null
   const set = (c.env ?? []).filter(e => e.startsWith('GH_REPO=')).pop()
   if (set === undefined) return undefined
   const value = set.slice('GH_REPO='.length)

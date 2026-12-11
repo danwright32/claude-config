@@ -32,6 +32,18 @@ describe('commands', () => {
     expect(commands('X=1 sudo -E env FOO=2 cat .env')).toEqual([['cat', '.env']])
     expect(commands('exec printenv')).toEqual([['printenv']])
   })
+  // The shell runs a command with NAME+=value in front of it, the value added to the name's
+  // (bash and zsh), so read as the command's name the word hid the command behind it (#4873).
+  test('a setting written NAME+=value in front of a command is a setting, and the command behind it is read', () => {
+    expect(commands('NOTE+=x gh pr merge 7')).toEqual([['gh', 'pr', 'merge', '7']])
+    expect(commands('NOTE+=x sudo -E env FOO+=2 cat .env')).toEqual([['cat', '.env']])
+    expect(commands('if true; then NOTE+="a b" git push; fi')).toEqual([['git', 'push']])
+    // It is kept among the command's settings as written, so a reader can tell it from NAME=value.
+    expect(pipeline('NOTE=a NOTE+=b rtk gh pr merge 7').map(c => ({ words: c.words, env: c.env }))).toEqual([{ words: ['gh', 'pr', 'merge', '7'], env: ['NOTE=a', 'NOTE+=b'] }])
+    // Still possible: a word that only looks like one is the command's own.
+    expect(commands('gh pr merge 7 --body NOTE+=x')).toEqual([['gh', 'pr', 'merge', '7', '--body', 'NOTE+=x']])
+    expect(commands('+=x gh pr merge 7')).toEqual([['+=x', 'gh', 'pr', 'merge', '7']])
+  })
   // #743: a command that only sets variables runs nothing, so no guard is given it; the write reader
   // asks for it, to read a variable the command set as its value.
   test('a command that only sets variables is no command, unless a reader asks for its assignments', () => {

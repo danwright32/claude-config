@@ -774,6 +774,35 @@ for c in 'GH_REPO="$R" gh pr merge 7' 'GH_REPO=$(cat repo) gh pr merge 7' "GH_RE
 done
 eq "$MT_API_ROUTE" "untold" "#4873 its route is one that cannot be told"
 
+# A SETTING WRITTEN NAME+=value IN FRONT OF A MERGE (#4873). The shell adds the value to what the
+# name holds and runs the command all the same, so the merge behind it is a merge. The table holds
+# the plain spellings on each route; these are the places a setting can stand.
+for c in "NOTE+=x gh pr merge 7" "NOTE+=x NOTE+=y gh pr merge 7" "NOTE=a NOTE+=b gh pr merge 7" "NOTE+='a b' gh pr merge 7" \
+         "if true; then NOTE+=x gh pr merge 7; fi" "NOTE+=x env gh pr merge 7" "env NOTE+=x gh pr merge 7" \
+         "bash -c 'NOTE+=x gh pr merge 7'" "NOTE+=x 2>/dev/null gh pr merge 7"; do
+  if mt_runs_merge "$c" </dev/null; then pass; else fail "#4873 a merge behind a setting written NAME+=value was read as no merge [$c]"; fi
+  eq "$(mt_pr_number "$c")" "7" "#4873 a merge behind a setting written NAME+=value names its pull request [$c]"
+  if mt_api_merge_untold "$c"; then fail "#4873 a merge behind a setting written NAME+=value was refused, where one behind NAME=value is judged [$c]: $MT_API_WHY"; else pass; fi
+done
+# Still possible: a command that only adds to a name merges nothing.
+if mt_runs_merge "NOTE+=x" </dev/null; then fail "#4873 a command that only adds to a name was read as a merge"; else pass; fi
+# THE FAILURE PATH: GH_REPO+= adds to whatever GH_REPO holds in the session, which the command does
+# not show, so the repository gh merges in cannot be told.
+for c in "GH_REPO+=acme/widget gh pr merge 7" "GH_REPO=acme/widget GH_REPO+=x gh pr merge 7" "GH_REPO+=x GH_REPO=acme/widget gh pr merge 7" \
+         "GH_REPO+=acme/widget rtk gh pr merge 7" "env GH_REPO+=acme/widget gh pr merge 7" "GH_REPO+=acme/widget; gh pr merge 7" \
+         "GH_REPO+=acme/widget gh api -X PUT 'repos/{owner}/{repo}/pulls/7/merge'"; do
+  if mt_api_merge_untold "$c"; then
+    case "$MT_API_WHY" in *GH_REPO*"--repo"*) pass ;; *) fail "#4873 the refusal of a merge with GH_REPO+= in front does not name it and say how to name the repository [$c]: $MT_API_WHY" ;; esac
+  else fail "#4873 a merge with GH_REPO+= in front was judged [$c]"; fi
+  if mt_runs_merge "$c" </dev/null; then pass; else fail "#4873 a merge with GH_REPO+= in front was read as no merge [$c]"; fi
+done
+if mt_api_merge_untold "GH_REPO+=acme/widget gh pr merge 7"; then
+  case "$MT_API_WHY" in *"GH_REPO+="*) pass ;; *) fail "#4873 the refusal does not say it is GH_REPO+= that cannot be told: $MT_API_WHY" ;; esac
+else fail "#4873 a merge with GH_REPO+= in front was judged"; fi
+# Still possible: a merge that names its repository itself is not moved by it.
+eq "$(mt_repo_flag "GH_REPO+=acme/other gh pr merge 7 -R acme/widget")" "acme/widget" "#4873 the flag wins over GH_REPO+="
+if mt_api_merge_untold "GH_REPO+=acme/other gh pr merge 7 -R acme/widget"; then fail "#4873 a merge naming its repository by flag was refused for a GH_REPO+= it does not use: $MT_API_WHY"; else pass; fi
+
 # gh api takes no repository flag (#4873): gh refuses a call carrying one, so a call that would
 # merge and carries one after `api` is refused here too, never judged as the folder's pull request,
 # and never passed as no merge because the flag's value was taken for the endpoint.

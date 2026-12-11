@@ -53,6 +53,12 @@
 // A pull request named by a link is merged in the link's repository whatever -R or GH_REPO says,
 // and the rows that carry a link beside each hold both to the link's.
 //
+// A setting written NAME+=value in front of the command adds the value to what the name already
+// holds, and the shell runs the command all the same (bash and zsh, checked with printenv). Both
+// read it as a setting, so the merge behind it is a merge, and the rows carry it in front of each
+// route. GH_REPO+= is refused by both (Dan, 2026-12-10: "1.1 Fold into #4873 (Recommended)"):
+// what it adds to is the session's GH_REPO, which the command does not show.
+//
 // `repo` is the repository both must say the merge is about: owner/name in lower case; "" for a
 // merge that names none, so gh merges in the folder's and both must read it as naming none; or null
 // for one that cannot be told, which both refuse rather than judge the folder's pull request in its
@@ -201,5 +207,16 @@ export const API_MERGE_CASES: ApiMergeCase[] = [
   {"command": "env GH_REPO=acme/widget gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"PR_kwDOA1\"}) { clientMutationId } }'", "merge": true, "why": "a GraphQL merge names its pull request by a node id, which GH_REPO does not move (measured on gh 2.88.1: the request goes to the graphql address all the same), so this row can name none: the gates ask GitHub which pull request the node is, and the mod refuses a call in a command that sets GH_REPO as one whose repository cannot be told"},
   {"command": "gh api -R acme/widget graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"PR_kwDOA1\"}) { clientMutationId } }'", "merge": false, "gates": true, "why": "gh api takes no repository flag and refuses the call (measured on gh 2.88.1: unknown flag), so nothing merges however this is read, and a GraphQL merge names its pull request by a node id, so this row can name no repository: the gates refuse a call through gh api that would merge and carries the flag after api, and the mod reads the flag as mod-kit's reader of gh does"},
   {"command": "gh api graphql -R acme/widget -f query='mutation { mergePullRequest(input: {pullRequestId: \"PR_kwDOA1\"}) { clientMutationId } }'", "merge": true, "why": "gh api takes no repository flag and refuses the call (measured on gh 2.88.1: unknown flag), so nothing merges however this is read, and a GraphQL merge names its pull request by a node id, so this row can name no repository: the gates refuse a call through gh api that would merge and carries the flag after api, and the mod reads the flag as mod-kit's reader of gh does"},
-  {"command": "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"PR_kwDOA1\"}) { clientMutationId } }' --repo acme/widget", "merge": true, "why": "gh api takes no repository flag and refuses the call (measured on gh 2.88.1: unknown flag), so nothing merges however this is read, and a GraphQL merge names its pull request by a node id, so this row can name no repository: the gates refuse a call through gh api that would merge and carries the flag after api, and the mod reads the flag as mod-kit's reader of gh does"},
+  {"command": "NOTE+=x gh pr merge 7 --squash", "merge": true, "repo": ""},
+  {"command": "NOTE+=x rtk gh pr merge 7 --squash", "merge": true, "repo": ""},
+  {"command": "NOTE+=x env gh pr merge 7 --squash", "merge": true, "repo": ""},
+  {"command": "NOTE=a NOTE+=b gh pr merge 7 --squash -R acme/widget", "merge": true, "repo": "acme/widget"},
+  {"command": "NOTE+=x gh api -X PUT repos/acme/widget/pulls/7/merge", "merge": true, "repo": "acme/widget"},
+  {"command": "NOTE+=x gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"PR_kwDOA1\"}) { clientMutationId } }'", "merge": true, "why": "a GraphQL merge names its pull request by a node id, which no setting in front of the command moves, so the row holds both to reading the merge and names no repository"},
+  {"command": "NOTE+=x gh pr view 7 --json mergeable", "merge": false},
+  {"command": "GH_REPO+=acme/widget gh pr merge 7 --squash", "merge": true, "repo": null, "why": "GH_REPO+= adds to whatever GH_REPO already holds in the session, which nothing in the command shows, so the repository gh merges in cannot be told and both refuse it"},
+  {"command": "GH_REPO+=acme/widget rtk gh pr merge 7 --squash", "merge": true, "repo": null, "why": "GH_REPO+= adds to whatever GH_REPO already holds in the session, which nothing in the command shows, so the repository gh merges in cannot be told and both refuse it"},
+  {"command": "GH_REPO+=acme/widget gh api -X PUT 'repos/{owner}/{repo}/pulls/7/merge'", "merge": true, "repo": null, "why": "GH_REPO+= adds to whatever GH_REPO already holds in the session, which nothing in the command shows, so the repository gh merges in cannot be told and both refuse it"},
+  {"command": "GH_REPO+=acme/other gh pr merge 7 --squash -R acme/widget", "merge": true, "repo": "acme/widget"},
+  {"command": "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"PR_kwDOA1\"}) { clientMutationId } }' --repo acme/widget","merge": true, "why": "gh api takes no repository flag and refuses the call (measured on gh 2.88.1: unknown flag), so nothing merges however this is read, and a GraphQL merge names its pull request by a node id, so this row can name no repository: the gates refuse a call through gh api that would merge and carries the flag after api, and the mod reads the flag as mod-kit's reader of gh does"},
 ]

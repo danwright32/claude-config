@@ -196,12 +196,16 @@ def shlex_quoted_split(text):
 
 def split(s, limit=None):
     """(the leading NAME=value assignments of s, the text after them); at most limit of them when
-    limit is given, so past_redirects can read one redirection's target as one value."""
+    limit is given, so past_redirects can read one redirection's target as one value.
+
+    NAME+=value is one too, kept as written: the shell adds the value to what the name holds and
+    runs the command after it all the same, so read as the command's name it hid that command
+    from every reader (claude-config#4873)."""
     assigns = []
     s = join_continuations(s).lstrip()
     while limit is None or len(assigns) < limit:
         eq = s.find("=")
-        if eq <= 0 or not is_name(s[:eq]):
+        if eq <= 0 or not is_name(s[:eq - 1] if s[eq - 1] == "+" else s[:eq]):
             break
         name, i, n, val, stack = s[:eq], eq + 1, len(s), [], []
         while i < n:

@@ -22,7 +22,8 @@
 #             itself whose GH_REPO cannot be told (claude-config#4873), envempty (it is set to
 #             nothing), envfill (the shell fills its value in), envrepo (its value is no repository
 #             gh can read), envdrop (a word after it may keep it from gh), envset (it is set
-#             elsewhere in the line) and envunread (the setting could not be found among the
+#             elsewhere in the line), envappend (it is written GH_REPO+=, which adds to a value
+#             the command does not show) and envunread (the setting could not be found among the
 #             command's words); and apirepo, for a merge through gh api carrying a repository flag
 #             after `api`, which gh api does not take
 #   detail  for untold, the words concerned (the endpoint, the file, the address gh would
@@ -128,11 +129,11 @@ def untold_repo(problem, value):
 # The command arrives from its own name on, past its settings, so lib/merge-target.sh writes the
 # setting that reaches gh back in front of it (mt__env_repo_front): GH_REPO=<value>, or, when
 # whether one reaches gh cannot be told, MT_GH_REPO_UNTOLD=<kind>:<what> (drop and the word that
-# may keep it from gh, set, fill, repo for a value that cannot be written here, unread). Only words
-# written in front of the command are read here, so a word of gh's own that spells a setting is
-# never one.
-SETTING = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.S)
-ENV_UNTOLD = {"drop": "envdrop", "set": "envset", "repo": "envrepo", "fill": "envfill"}
+# may keep it from gh, set, fill, repo for a value that cannot be written here, append, unread).
+# Only words written in front of the command are read here, so a word of gh's own that spells a
+# setting is never one.
+SETTING = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)(\+?)=(.*)$", re.S)
+ENV_UNTOLD = {"drop": "envdrop", "set": "envset", "repo": "envrepo", "fill": "envfill", "append": "envappend"}
 # What a repository gh can read is spelled with: an owner and a name, a host, an address. A value
 # holding anything else is not read as one, whatever gh would make of it.
 ENV_SPELLING = re.compile(r"^[A-Za-z0-9_.:/@-]+$")
@@ -140,17 +141,21 @@ ENV_SPELLING = re.compile(r"^[A-Za-z0-9_.:/@-]+$")
 
 def env_repo(words):
     """(GH_REPO's value as written in front of the command, or MISSING; the MT_GH_REPO_UNTOLD
-    written there, or None)."""
-    value, untold = MISSING, None
+    written there, or None). GH_REPO+= adds to a GH_REPO the command does not show, so it is one
+    that cannot be told (append) wherever it stands among them."""
+    value, untold, appended = MISSING, None, False
     for w in words:
         m = SETTING.match(w)
         if not m:
             break
         if m.group(1) == "GH_REPO":
-            value = m.group(2)
-        elif m.group(1) == "MT_GH_REPO_UNTOLD":
-            untold = m.group(2)
-    return value, untold
+            if m.group(2):
+                appended = True
+            else:
+                value = m.group(3)
+        elif m.group(1) == "MT_GH_REPO_UNTOLD" and not m.group(2):
+            untold = m.group(3)
+    return value, untold or ("append:" if appended else None)
 
 
 def from_env(found, env):
