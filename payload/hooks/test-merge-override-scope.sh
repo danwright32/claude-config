@@ -45,6 +45,11 @@ suite_deadline_arm || exit $?
 HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TABLE="$HOOK_DIR/lib/merge-overrides.tsv"
 MERGE="gh pr me""rge"
+# Started from a git hook the suite inherits git's own variables, and a GIT_DIR outranks every cd
+# and -C below, so the hooks the cases run and the README check would read the hook's repository.
+# Every case runs without them. rct_repo still clears them itself, so the case that sets them
+# can show it does.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
 
 passed=0
 failed=0
