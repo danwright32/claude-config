@@ -1139,6 +1139,7 @@ several=""
 # readings must come before the cap, and this count is how the suite knows it did (#3170).
 notes_n=0
 phase_notes=""
+live_phase_notes=""
 suite_note() { notes_n=$((notes_n + 1)); printf 'SUITE-NOTE %s\n' "$1"; }
 # A cost case's answer from cost.py, counted: ok or a failure as every check is, and where cost.py
 # answered unmeasured, a part this machine could not measure, in the one shape run-all-tests reads
@@ -2167,27 +2168,66 @@ if isinstance(before, str) and re.fullmatch("[0-9a-f]{40}", before) and before.s
   within() {  # <case> <the limit in units, in words>
     if [ -n "$ref_tree" ]; then printf '%s percent of what the gate at %s takes on this machine in the same run' "$(cost_reference "$1")" "${ref_commit:0:9}"; else printf '%s' "$2"; fi
   }
-  # reads_under <cache folder> <folder>: how many files the judgements kept in that cache read or
-  # took the first bytes of under the folder, both taken as their real paths, or "none kept" where
-  # the cache holds no judgement (#4870).
+  # reads_under <cache folder> <folder>: how many paths under the folder the judgements kept in that
+  # cache asked about, or "none kept" where the cache holds no judgement (#4870). Every question the
+  # kept record holds about a path counts: a read, its first bytes, whether it is there or is a
+  # file, folder or link, its real path, a folder's entries, and a pattern, taken as the folder
+  # before its first wildcard, as cost.py's untouched() takes it. A path written from the
+  # directory the judgement ran in is not counted: the suite's judgements run in /, never in the
+  # checkout.
+  # reads_under <cache folder> <folder> list: those paths themselves, for a failure to name.
+  # reads_under <cache folder> <folder> count|list <control cache folder>: leaving out every path the
+  # judgements kept in the control cache asked about. The gate asks whether files beside itself are
+  # there on any script it judges, whatever the script, so a control judgement of a script that
+  # touches nothing gives those questions, which belong to the gate's code and not to its input.
   reads_under() {
-    python3 -B - "$1" "$2" <<'PY' 2>&1
-import json, os, sys
-d, under = sys.argv[1], os.path.realpath(sys.argv[2]).rstrip(os.sep) + os.sep
-kept, files = 0, set()
-for name in sorted(os.listdir(d)):
-    if not name.endswith(".json") or name.startswith("parse-"):
-        continue
-    with open(os.path.join(d, name)) as f:
-        entry = json.load(f)
-    kept += 1
-    for kind, args, _ in entry["reads"]:
-        if kind in ("read", "head") and args and isinstance(args[0], str) and os.path.isabs(args[0]):
-            if os.path.realpath(args[0]).startswith(under):
-                files.add(os.path.realpath(args[0]))
-print(len(files) if kept else "none kept")
+    python3 -B - "$@" <<'PY' 2>&1
+import json, os, re, sys
+under = os.path.realpath(sys.argv[2]).rstrip(os.sep) + os.sep
+PATHS = ("read", "head", "isfile", "isdir", "exists", "lexists", "islink", "realpath", "listdir", "dirsplit", "glob")
+def asked_in(d):
+    kept, asked = 0, set()
+    for name in sorted(os.listdir(d)):
+        if not name.endswith(".json") or name.startswith("parse-"):
+            continue
+        with open(os.path.join(d, name)) as f:
+            entry = json.load(f)
+        kept += 1
+        for q in entry["reads"]:
+            if not (isinstance(q, list) and len(q) >= 2 and q[0] in PATHS and isinstance(q[1], list) and q[1] and isinstance(q[1][0], str)):
+                continue
+            p = q[1][0]
+            if q[0] == "glob":
+                fixed = re.split(r"[*?\[]", p, maxsplit=1)[0]
+                p = fixed[:fixed.rfind(os.sep)] or os.sep
+            if os.path.isabs(p) and (os.path.realpath(p) + os.sep).startswith(under):
+                asked.add(os.path.realpath(p))
+    return kept, asked
+kept, asked = asked_in(sys.argv[1])
+if len(sys.argv) > 4:
+    control_kept, control = asked_in(sys.argv[4])
+    if not control_kept:
+        print("the control cache %s holds no judgement, so the gate's own questions are not known" % sys.argv[4]); sys.exit()
+    asked -= control
+if len(sys.argv) > 3 and sys.argv[3] == "list":
+    print(", ".join(sorted(asked)))
+else:
+    print(len(asked) if kept else "none kept")
 PY
   }
+  # Seen on kept judgements made up here: one that only asks whether a checkout file is there,
+  # lists a checkout folder and matches a pattern in one has still asked about the checkout, and a
+  # question kept with two parts, or one about a file elsewhere, is not counted and breaks nothing.
+  # Against a control that asked about one of those paths, two are left.
+  if [ -n "$REPO" ]; then
+    asked_dir="$(mktemp -d "$T/asked.XXXXXX")"; asked_ctl="$(mktemp -d "$T/asked-control.XXXXXX")"
+    python3 -B -c 'import json, sys; r = sys.argv[1]; json.dump({"reads": [["isfile", [r + "/claude-sync"], ["ok", True]], ["listdir", [r + "/tests"], ["ok", []]], ["glob", [r + "/payload/hooks/*.sh"], ["ok", []]], ["read", ["/etc/hosts"], ["ok", "x"]], ["env", ["HOME"]]]}, open(sys.argv[2], "w"))' "$REPO" "$asked_dir/entry.json"
+    python3 -B -c 'import json, sys; json.dump({"reads": [["realpath", [sys.argv[1] + "/claude-sync"], ["ok", sys.argv[1] + "/claude-sync"]]]}, open(sys.argv[2], "w"))' "$REPO" "$asked_ctl/entry.json"
+    asked="$(reads_under "$asked_dir" "$REPO")"
+    check "a judgement that only asks whether a checkout file is there, lists a checkout folder and matches a pattern in one is counted as asking about three checkout paths (#4870)" "$([ "$asked" = 3 ] && echo ok || echo "it counted '$asked'")"
+    asked="$(reads_under "$asked_dir" "$REPO" count "$asked_ctl")/$(reads_under "$asked_dir" "$REPO" list "$asked_ctl")"
+    check "a checkout path a control judgement also asked about is left out of that count, and the others are not (#4870)" "$([ "$asked" = "2/$(realpath "$REPO")/payload/hooks, $(realpath "$REPO")/tests" ] && echo ok || echo "it gave '$asked'")"
+  fi
   several="one-lesson"
   lesson_ceiling="$(cost_limit one-lesson)"
   ref_on one-lesson "$ref_tree/claude-sync lesson L174"
@@ -2540,19 +2580,20 @@ cold_unit="$(cost_unit suite-cold)"
 cold_within="$(limit_words "$cold_ceiling" "$cold_unit")"
 if [ -n "$CS" ] && [ -n "$REPO" ] && [ -f "$REPO/tests/test-claude-sync.sh" ]; then
   warm="$(mktemp -d "$T/warm.XXXXXX")"
-  # BOTH GATES JUDGE THE REFERENCE COMMIT'S COPY OF THE SUITE (#4870, Dan's pick of the larger fix).
-  # The case's gate judged this tree's copy, which reaches this tree's claude-sync and hooks/lib,
-  # while the reference gate judged the commit's own, so every edit to those moved the share with
-  # no change to the gate: one /bin/mkdir path the suite named, a file of megabytes the gate reads
-  # on Linux, moved it about 3 points. Judging one frozen input, the share moves only when the gate's
-  # code does. This tree's copy is judged after it (suite-live, below), held to the limit in units.
-  # With no reference tree there is no frozen copy, and the case judges this tree's copy in units,
-  # as it did before #4054.
+  # BOTH GATES JUDGE THE REFERENCE COMMIT'S COPY OF THE SUITE (#4870). This tree's copy reaches this
+  # tree's claude-sync and hooks/lib, and a program the suite names by path is read in full, so
+  # judged against the reference gate's reading of the commit's own copy, any edit to those would
+  # move the share with no change to the gate. On one frozen input the share moves only when the
+  # gate's code does. This tree's copy is judged after it (suite-live, below), held to the limit in
+  # units. With no reference tree there is no frozen copy, and the case judges this tree's copy in
+  # units.
   if [ -n "$ref_tree" ]; then
     cold_cache="$(mktemp -d "$T/frozen.XXXXXX")"; cold_cmd="bash $ref_tree/tests/test-claude-sync.sh"
     cold_copy=", both gates judging its copy at ${ref_commit:0:9}"; warm_phases="$T/phases-live.log"
+    # The words the cold note and the phases notes give for which copy each one reports.
+    cold_as=" as it stands at ${ref_commit:0:9}"
   else
-    cold_cache="$warm"; cold_cmd="bash $REPO/tests/test-claude-sync.sh"; cold_copy=""; warm_phases="$T/phases.log"
+    cold_cache="$warm"; cold_cmd="bash $REPO/tests/test-claude-sync.sh"; cold_copy=""; warm_phases="$T/phases.log"; cold_as=""
   fi
   ref_on suite-cold "$cold_cmd"
   cost="$(SLACK_GATE_COST_LABEL=suite-cold SLACK_GATE_COST_UNIT="$cold_unit" SLACK_GATE_COST_RAN_OUT_UNMEASURED=1 SLACK_GATE_PHASE_LOG="$T/phases.log" SLACK_GATE_CACHE_DIR="$cold_cache" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$HOOK" "$CS" "$cold_ceiling" --line "$cold_cmd" 2>&1)"
@@ -2566,19 +2607,25 @@ if [ -n "$CS" ] && [ -n "$REPO" ] && [ -f "$REPO/tests/test-claude-sync.sh" ]; t
   cold_within="$(within suite-cold "$cold_units_within")"
   cost_case "bash tests/test-claude-sync.sh is judged within $cold_within on $(uname -s)$cold_copy (#2918, #3167, #4054, #4870)" "$cost" "#3406"
   cold_within="$cold_units_within"
-  # What the cold judgement read, from the judgement its cache kept (#4870): with a reference tree,
-  # the reference commit's copy of the suite and nothing of this checkout, so an edit here cannot
-  # move the share. A judgement that ran out of the gate's seconds is not kept, so there it is not
-  # known, and the run says so (L411).
+  # What the cold judgement asked about, from the judgement its cache kept (#4870): with a reference
+  # tree, the reference commit's copy of the suite and no path of this checkout, so an edit here
+  # cannot move the share. A judgement that ran out of the gate's seconds is not kept, so there it
+  # is not known, and the run says so (L411).
   if [ -n "$ref_tree" ]; then
-    cold_reads="$(reads_under "$cold_cache" "$REPO")/$(reads_under "$cold_cache" "$ref_tree")"
+    # The control: the same gate judging, from an empty cache, a script outside the checkout that
+    # names nothing of it, so whatever of the checkout it asks about is the gate's own question.
+    control_cache="$(mktemp -d "$T/control.XXXXXX")"
+    printf '#!/bin/bash\nmkdir -p "$1"\nls "$1"\n' > "$T/control.sh"
+    python3 -B -c 'import json, sys; print(json.dumps({"session_id": "s", "transcript_path": "/tmp/t.jsonl", "cwd": "/", "permission_mode": "auto", "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "bash " + sys.argv[1], "description": "d"}, "tool_use_id": "t"}))' "$T/control.sh" \
+      | SLACK_GATE_CACHE_DIR="$control_cache" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING -u SLACK_GATE_PHASE_LOG bash "$HOOK" > /dev/null 2>&1
+    cold_reads="$(reads_under "$cold_cache" "$REPO" count "$control_cache")/$(reads_under "$cold_cache" "$ref_tree")"
     case "$cold_reads" in
-      0/[1-9]*) check "the cold judgement of bash tests/test-claude-sync.sh reads the reference commit's copy and no file of this checkout, so an edit here cannot move its share (#4870)" ok ;;
+      0/[1-9]*) check "the cold judgement of bash tests/test-claude-sync.sh asks about the reference commit's copy and no path of this checkout, so an edit here cannot move its share (#4870)" ok ;;
       *"none kept"*) echo "SUITE-PART-UNMEASURED #4870: the cold judgement of bash tests/test-claude-sync.sh kept no judgement in its cache, having run out of the gate's seconds, so which copy of the suite it read is not known" ;;
-      *) check "the cold judgement of bash tests/test-claude-sync.sh reads the reference commit's copy and no file of this checkout, so an edit here cannot move its share (#4870)" "it read ${cold_reads%%/*} file(s) of this checkout ($REPO) and ${cold_reads#*/} of the reference commit's copy ($ref_tree)" ;;
+      *) check "the cold judgement of bash tests/test-claude-sync.sh asks about the reference commit's copy and no path of this checkout, so an edit here cannot move its share (#4870)" "it asked about ${cold_reads%%/*} path(s) of this checkout ($(reads_under "$cold_cache" "$REPO" list "$control_cache")) and ${cold_reads#*/} of the reference commit's copy ($ref_tree)" ;;
     esac
     # THIS TREE'S OWN COPY, held to the limit in units, which keeps a judgement inside the gate's own
-    # 11 s budget on a runner of middling speed (#4870): a slowdown only this tree's suite brings on
+    # 11 s budget (a setting, not measured) on a runner of middling speed (#4870): a slowdown only this tree's suite brings on
     # is still caught here, on its run. It is printed with the other cases as suite-live, and
     # tools/gate-cost-rows.py gives it no share over main's runs, since it moves with every edit to
     # what it reads. A reading past its limit on a change that touched nothing it read is unmeasured,
@@ -2589,10 +2636,19 @@ if [ -n "$CS" ] && [ -n "$REPO" ] && [ -f "$REPO/tests/test-claude-sync.sh" ]; t
     cost_case "bash tests/test-claude-sync.sh is judged within $cold_within on $(uname -s), this tree's copy of it, held to that limit by itself (#2918, #3167, #4870)" "$cost" "#3406"
     live_reads="$(reads_under "$warm" "$REPO")"
     case "$live_reads" in
-      [1-9]*) check "this tree's copy of bash tests/test-claude-sync.sh is judged too, reading this checkout's files (#4870)" ok ;;
+      [1-9]*) check "this tree's copy of bash tests/test-claude-sync.sh is judged too, asking about this checkout's paths (#4870)" ok ;;
       "none kept") echo "SUITE-PART-UNMEASURED #4870: the cold judgement of this tree's bash tests/test-claude-sync.sh kept no judgement in its cache, having run out of the gate's seconds, so which copy of the suite it read is not known" ;;
-      *) check "this tree's copy of bash tests/test-claude-sync.sh is judged too, reading this checkout's files (#4870)" "it read $live_reads file(s) of this checkout ($REPO)" ;;
+      *) check "this tree's copy of bash tests/test-claude-sync.sh is judged too, asking about this checkout's paths (#4870)" "it asked about $live_reads path(s) of this checkout ($REPO)" ;;
     esac
+    # Where its time went, as for the cold judgement below, printed after those (#3170).
+    live_phases="$(grep -c '^phases: ' "$warm_phases" 2>/dev/null || true)"
+    if [ "${live_phases:-0}" -ge 1 ] 2>/dev/null; then
+      live_phase_notes="$(sed -n "s/^phases: /drafts gate phases on $(uname -s), bash tests\/test-claude-sync.sh as this tree has it cold (#3170): /p" "$warm_phases")"
+      live_phases=ok
+    else
+      live_phases="the gate wrote no phases line to SLACK_GATE_PHASE_LOG: $(cat "$warm_phases" 2>&1)"
+    fi
+    check "the cold judgement of this tree's bash tests/test-claude-sync.sh says where its time went (#3170, #4870)" "$live_phases"
   fi
   # The reading, on a passing run too (#3167). run-all-tests prints a suite's output only when it
   # fails, so until 2026-11-17 CI's log held this measurement only for runs past the ceiling, and the
@@ -2605,7 +2661,7 @@ if [ -n "$CS" ] && [ -n "$REPO" ] && [ -f "$REPO/tests/test-claude-sync.sh" ]; t
     *) cold_note="$(sed -n 's/^suite-cold .*: \([0-9][0-9.]* (.*)\)$/at \1/p' "$T/cost.log" | sed -n 1p)" ;;
   esac
   if [ -n "$cold_note" ]; then
-    cold_note_text="$(printf 'drafts gate on %s, bash tests/test-claude-sync.sh from an empty cache: %s (#3167)' "$(uname -s)" "$cold_note")"
+    cold_note_text="$(printf 'drafts gate on %s, bash tests/test-claude-sync.sh%s from an empty cache: %s (#3167)' "$(uname -s)" "$cold_as" "$cold_note")"
     suite_note "$cold_note_text"
     cold_note=ok
   else
@@ -2623,7 +2679,7 @@ if [ -n "$CS" ] && [ -n "$REPO" ] && [ -f "$REPO/tests/test-claude-sync.sh" ]; t
     # Printed after the note with every cost reading, below: these are one line per cold judgement,
     # so more than one when the first was past its limit, and the note cap must drop them rather
     # than the readings (#3170).
-    phase_notes="$(sed -n "s/^phases: /drafts gate phases on $(uname -s), bash tests\/test-claude-sync.sh cold (#3170): /p" "$T/phases.log")"
+    phase_notes="$(sed -n "s/^phases: /drafts gate phases on $(uname -s), bash tests\/test-claude-sync.sh$cold_as cold (#3170): /p" "$T/phases.log")"
     cold_phases=ok
   else
     cold_phases="the gate wrote no phases line to SLACK_GATE_PHASE_LOG: $(cat "$T/phases.log" 2>&1)"
@@ -3277,6 +3333,13 @@ if [ -n "$phase_notes" ]; then
   while IFS= read -r ph; do
     suite_note "$ph"
   done <<< "$phase_notes"
+fi
+# This tree's copy after the frozen one's, so a passing run that shows only the first notes still
+# shows the frozen copy's, which the cold row reads.
+if [ -n "$live_phase_notes" ]; then
+  while IFS= read -r ph; do
+    suite_note "$ph"
+  done <<< "$live_phase_notes"
 fi
 unset SLACK_GATE_COST_LOG
 

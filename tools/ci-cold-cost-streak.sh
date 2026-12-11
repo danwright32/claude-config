@@ -429,28 +429,30 @@ while read -r sha tree; do
     || { skip "run $run_id's download held ${got:-0} record(s) for $parts part(s)."; continue; }
   if streak_open; then
     read_n=$((read_n + 1))
-    # The case has two unmeasured lines, and the red names the cause each tree's line gave: every
-    # sample ran out of the gate's seconds (#3406), or the reading was past its limit on a change
-    # that touched nothing the judgement read (#4054), which says main's own gate is past it. Since
-    # #4870 two cases start with the MARKER: the cold case, where both gates judge the reference
-    # commit's copy of the suite and the line names the reference gate's reading, and this tree's
-    # own copy (suite-live), held to its limit in units, whose line names no reference gate. Past
-    # the limit untouched, the first is the gate's own cost and the second the suite's, so each is
-    # counted and advised apart.
+    # Each line starting with the MARKER names its cause, and the red names every cause a tree's
+    # lines gave: every sample ran out of the gate's seconds (#3406), or the reading was past its
+    # limit on a change that touched nothing the judgement read. That second cause has two owners:
+    # a line naming the reference gate's reading is the gate's own cost over its share on the
+    # reference commit's copy of the suite, and one naming none is this tree's copy over its limit
+    # in units, the suite's cost (#4870). A tree can hold lines of both, so it is counted under each
+    # cause it gave, once.
     kind="$(find "$d" -name unmeasured.tsv -type f -exec cat {} + | awk -F'\t' -v s="$SUITE" -v m="$MARKER" '
-      $1 == s && index(substr($0, length($1) + 2), m) == 1 && k == "" {
+      $1 == s && index(substr($0, length($1) + 2), m) == 1 {
         k = index($0, "this change touches nothing this judgement read") ? (index($0, "the reference gate took") ? "untouched" : "untouched-units") : (index($0, "every judgement of this case ran out of the gate") ? "ran-out" : "other")
+        if (!(k in seen)) { seen[k] = 1; out = out (out == "" ? "" : " ") k }
       }
-      END { if (k != "") print k }')"
+      END { if (out != "") print out }')"
     if [ -n "$kind" ]; then
       echo "  $short: unmeasured in run $run_id." >&2
       seen="$seen $short (run $run_id)"
-      case "$kind" in
-        ran-out) n_ran_out=$((n_ran_out + 1)) ;;
-        untouched) n_untouched=$((n_untouched + 1)) ;;
-        untouched-units) n_untouched_units=$((n_untouched_units + 1)) ;;
-        *) n_other=$((n_other + 1)) ;;
-      esac
+      for cause in $kind; do
+        case "$cause" in
+          ran-out) n_ran_out=$((n_ran_out + 1)) ;;
+          untouched) n_untouched=$((n_untouched + 1)) ;;
+          untouched-units) n_untouched_units=$((n_untouched_units + 1)) ;;
+          *) n_other=$((n_other + 1)) ;;
+        esac
+      done
       if [ "$read_n" -ge "$STREAK" ]; then
         streak=red
         streak_why="it was unmeasured on each of main's last $STREAK readable trees:$seen."

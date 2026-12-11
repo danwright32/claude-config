@@ -58,6 +58,13 @@ check "a CI log's two notes give a row for each of their three cases" "$([ "$n" 
 has "the suite-cold note gives its row" "$(printf 'ci.txt\tsuite-cold\t77.0\t60.4\t60.4\t5.620\t0.093\t0.0930\t7\t0.0930\t0.0940\t0.0960\tno\tno')" "$out"
 has "an entry of the costs note gives its row" "$(printf 'ci.txt\t%s' "$ROW")" "$out"
 has "a reading taken on the step clock says so" "$(printf 'ci.txt\tshort-budget\t36.0\t1.9\t1.9\t0.190\t0.100\t0.1000\t9\t0.1000\t0.1040\t0.1080\tyes\tno')" "$out"
+# The cold note names the copy of the suite both gates judged where there is a reference commit
+# (#4870), and a run from before that names none: both are the suite-cold row, and keep picks both.
+printf '          note: drafts gate on Linux, bash tests/test-claude-sync.sh as it stands at e360e95f9 from an empty cache: at 60.4 (%s) (#3167)\n' "$cold_body" > "$WORK/frozen.txt"
+out="$(python3 -B "$TOOL" rows "$WORK/frozen.txt" 2>&1)"
+has "#4870 a cold note naming the frozen copy gives the suite-cold row" "$(printf 'frozen.txt\tsuite-cold\t77.0\t60.4\t60.4\t5.620\t0.093\t0.0930\t7\t0.0930\t0.0940\t0.0960\tno\tno')" "$out"
+out="$(python3 -B "$TOOL" keep "$WORK/frozen.txt" 2>&1)"
+check "#4870 and keep picks it out of a log" "$([ "$out" = "$(cat "$WORK/frozen.txt")" ] && echo ok || echo "$out")"
 
 # A costs note holding one case has no " | " in it, and its record's own "; yardstick 9 samples"
 # must not be read as the start of a second, older style entry.

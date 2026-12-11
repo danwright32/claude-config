@@ -86,6 +86,7 @@ chmod +x "$TMPROOT/bin/gh"
 #   W  only the cached twin's line       O  the cold case's words, under another suite
 #   N  no live green record of the tree  I  one record of unmeasured parts for two parts
 #   X  past its limit, untouched         L  this tree's copy past its unit limit, untouched
+#   B  both X's line and L's
 make_case(){
   local c="$TMPROOT/$1" spec="$2" i=0 letter sha tree run first=1
   mkdir -p "$c"
@@ -107,6 +108,7 @@ make_case(){
       O) printf 'test-other.sh%s%s\n' "$TAB" "$LINE_COLD" >> "$c/dl-$run/part-unmeasured-1/unmeasured.tsv" ;;
       X) printf 'test-slack-drafts-only-gate.sh%s%s\n' "$TAB" "$LINE_UNTOUCHED" >> "$c/dl-$run/part-unmeasured-1/unmeasured.tsv" ;;
       L) printf 'test-slack-drafts-only-gate.sh%s%s\n' "$TAB" "$LINE_UNTOUCHED_LIVE" >> "$c/dl-$run/part-unmeasured-1/unmeasured.tsv" ;;
+      B) printf 'test-slack-drafts-only-gate.sh%s%s\n' "$TAB" "$LINE_UNTOUCHED" "$TAB" "$LINE_UNTOUCHED_LIVE" >> "$c/dl-$run/part-unmeasured-1/unmeasured.tsv" ;;
     esac
     if [ "$letter" = I ]; then
       printf 'test-slack-drafts-only-gate.sh%s%s\n' "$TAB" "$LINE_COLD" > "$c/dl-$run/part-unmeasured-1/unmeasured.tsv"
@@ -190,6 +192,10 @@ case "$(run_case red-untouched-live)" in
   *"have a later reference commit named"*|*"over the reference gate"*) check "#4870 that red never sends its reader to the reference gate, which does not hold that copy" "answered: $(run_case red-untouched-live | tr '\n' '|')" ;;
   *) check "#4870 that red never sends its reader to the reference gate, which does not hold that copy" ok ;;
 esac
+# A tree can hold both lines, the cold case and this tree's copy each past its limit untouched, and
+# the red then gives both pieces of advice, each counting every tree that held its line.
+make_case red-untouched-both "$(rep B "$STREAK")"
+answered "#4870 trees holding both untouched lines are red with both pieces of advice, each counting every tree" red "it was unmeasured on each of main's last $STREAK readable trees:*. On $STREAK of them the reading was past its limit on a change that touched nothing the judgement read, so the gate main already holds costs more than its share over the reference gate allows*(#4054, #4870). On $STREAK of them this tree's own copy of the suite read past its limit in units*(#4870)." "red-untouched-both"
 make_case red-mixed "$(rep U 2)$(rep X $((STREAK - 2)))"
 answered "#4054 a streak of both kinds is red and counts each kind" red "*trees:*. On 2 of them every sample ran out of the gate's seconds*(#3406). On $((STREAK - 2)) of them the reading was past its limit on a change that touched nothing the judgement read*(#4054, #4870)." "red-mixed"
 
@@ -229,8 +235,7 @@ answered "#3406 no repository named is unmeasured" unmeasured "no repository was
 # own run printed, held to the row's line by the rule in tools/gate-cost-rows.py. The cold row's
 # line is read from there, and every cold reading below that sits near it is made from it, so a refit
 # of the line edits that one figure and nothing here (#4870). Every cold limit below is 80.0 units:
-# SLOW is 0.017 of the limit past the line, HMID 0.118 under it (78.0 and 67.2 at a line of 0.958),
-# and the cases at the line itself take a limit of 100.0, where AT is the line and PAST one
+# SLOW is 0.017 of the limit past the line, HMID 0.118 under it, and the cases at the line itself take a limit of 100.0, where AT is the line and PAST one
 # thousandth past it. Each share a check expects is the reading over its limit to three places, as
 # the rule prints it (share). A reading of 84.0 (1.050), 96.0 (1.200), 48.0 (0.600) or 240.0 (three
 # times the limit) is past or under any line a row can have, so those stay written.
@@ -516,7 +521,7 @@ drifted "#4370 a control well past its limit is green" green "*slow-reader 1.900
 # GitHub's log on 2026-11-28: 68.4 units against a limit of 80.0.
 miss=""
 # shellcheck disable=SC2016
-grep -qF "printf 'drafts gate on %s, bash tests/test-claude-sync.sh from an empty cache: %s (#3167)'" "$GATE_SUITE" \
+grep -qF "printf 'drafts gate on %s, bash tests/test-claude-sync.sh%s from an empty cache: %s (#3167)'" "$GATE_SUITE" \
   || miss="$miss the drafts suite no longer prints the cold note in these words;"
 grep -qF 'python3 -B tools/gate-cost-rows.py keep "$RUNNER_TEMP/run-all-tests.log"' "$DIR/../.github/workflows/tests.yml" \
   || miss="$miss the workflow does not keep what tools/gate-cost-rows.py keep picks out of the part's log;"

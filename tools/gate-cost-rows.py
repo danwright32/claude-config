@@ -18,8 +18,9 @@ notes named further down:
 
 - `cost measured (#2918): <case> <command>: <least> (<body>)`, one line per case, which the suite
   prints on every run but run-all-tests shows only from a failing suite or a kept flaky output.
-- `drafts gate on <OS>, bash tests/test-claude-sync.sh from an empty cache: at <least> (<body>)
-  (#3167)`, the suite-cold case, a note run-all-tests shows on a passing run too.
+- `drafts gate on <OS>, bash tests/test-claude-sync.sh[ as it stands at <commit>] from an empty cache:
+  at <least> (<body>) (#3167)`, the suite-cold case, a note run-all-tests shows on a passing run too;
+  the commit names the copy of the suite both gates judged (#4870).
 - `drafts gate costs on <OS>, ...: <case> <least> (<body>) | <case> <least> (<body>) (#3170)`, every
   other case in one note, shown on a passing run too. Before 2026-11-21 its entries were
   `<case> <least> (<readings>)` separated by "; ", which is read as well.
@@ -95,7 +96,7 @@ import sys
 NUM = r"[0-9][0-9.]*"
 LIST = r"[0-9][0-9., ]*[0-9]"
 COST_LINE = re.compile(r"^([a-z][a-z-]*) .*: (" + NUM + r") \((.*)\)$")
-COLD_NOTE = re.compile(r"drafts gate on \S+, bash tests/test-claude-sync\.sh from an empty cache: at (" + NUM + r") \((.*)\) \(#3167\)$")
+COLD_NOTE = re.compile(r"drafts gate on \S+, bash tests/test-claude-sync\.sh(?: as it stands at [0-9a-f]+)? from an empty cache: at (" + NUM + r") \((.*)\) \(#3167\)$")
 COSTS_NOTE = re.compile(r"drafts gate costs on \S+[^:]*: (.*) \(#3170\)$")
 ENTRY = re.compile(r"^([a-z][a-z-]*) (" + NUM + r") \((.*)\)$")
 MARK = "cost measured (#2918): "
@@ -158,15 +159,13 @@ ROW_LINES = {
 # nine read 0.874 to 0.934, past 0.930 early on 2026-12-07, and in the rise 0.915 to 0.948.
 # The line is 0.958, refit from the nine main runs that 0.930 turned red on 2026-12-10: their middle
 # 0.931 plus 3.29 times the scatter a middle of nine has (1.25 of one run's sd, 0.020, over three).
-# THE COLD ROW NOW READS THE FROZEN INPUT (#4870). Until then the case's own gate judged this tree's
-# claude-sync suite while the reference gate judged the reference commit's copy, so every edit to
-# claude-sync, its libs or the suite (and to a runner's programs the suite names, as one /bin/mkdir
-# path did) moved the share with no change to the gate. Both gates now judge the reference commit's
-# copy, so the share moves only when the gate's code does. On that input today's gate reads about
-# 8.6 percent under the reference gate on the Mac, a share near 0.82, so 0.958 is loose until it is
-# refit from the first nine main runs on the frozen input, which #4870 holds (Dan's choice). This
-# tree's own suite is still judged from an empty cache, as suite-live, and held to the limit in units
-# by itself on every run; it is not watched here (NOT_WATCHED).
+# THE COLD ROW READS A FROZEN INPUT (#4870): both gates judge the reference commit's copy of the
+# claude-sync suite, so its share moves only when the gate's code does, never with an edit to
+# claude-sync, its libs, the suite or a program the suite names. On that input the gate the line was
+# fitted against reads about 8.6 percent under the reference gate on the Mac, a share near 0.82, so
+# 0.958 is loose for this row until it is refit from nine main runs on the frozen input. This tree's
+# own suite is judged too, as suite-live, held to the limit in units on each run and not watched here
+# (NOT_WATCHED).
 # Rows printed and read like every other, with no share and so no verdict over main's runs: the
 # drafts suite's judgement of this tree's own claude-sync suite (#4870), whose share moves with every
 # edit to claude-sync, its libs and the suite, the drift the cold row was moved off. A reading of it

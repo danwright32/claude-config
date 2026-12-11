@@ -166,8 +166,11 @@ jobs:
           fi
           cat "$RUNNER_TEMP/reuse.out" >> "$GITHUB_OUTPUT"
 
-      # MAIN'S COLD COST CASE, UNMEASURED TOO LONG (claude-config#3406). Where every sample of the
-      # drafts gate's cold cost case runs out of the gate's 11 seconds, the case reports unmeasured
+      # MAIN'S COLD COST CASES, UNMEASURED TOO LONG (claude-config#3406). The drafts gate judges the
+      # claude-sync suite cold twice: suite-cold, where it and the reference gate both judge the
+      # reference commit's copy of the suite, so its share moves only with the gate's code, and
+      # suite-live, this tree's own copy, held to its limit in units by itself (#4870). Where every
+      # sample of a cold case runs out of the gate's 11 seconds, the case reports unmeasured
       # and passes (Dan's decision of 2026-11-26), so a real slowdown could hide there. This reads
       # the runs that proved main's newest trees and answers red when the case was unmeasured on
       # each of the last few (the STREAK setting in the tool), green when one measured it, and
@@ -184,7 +187,8 @@ jobs:
       # a second pair of lines, cost-drift and cost-drift-why, by the one rule in
       # tools/gate-cost-rows.py: red when some row's middle share of its limit over the newest nine
       # runs with a reading of it is past that row's line, unmeasured when a row had fewer than
-      # nine. It reads nine trees where the streak often stopped at one, each three API calls and
+      # nine. Every row is held so but suite-live, which that tool's NOT_WATCHED names, since its
+      # share moves with every edit to the suite it judges (#4870). It reads nine trees where the streak often stopped at one, each three API calls and
       # one download, inside the same 150 seconds.
       #
       # AND WAITING FOR A RUNNER (claude-config#4523). Each full run's fan in keeps its slowest job's
@@ -765,7 +769,7 @@ jobs:
         continue-on-error: true
         run: |
           rm -f "$RUNNER_TEMP/cold-cost.txt"
-          if grep -F 'bash tests/test-claude-sync.sh from an empty cache: at ' "$RUNNER_TEMP/run-all-tests.log" > "$RUNNER_TEMP/cold-cost.part"; then
+          if grep -E 'bash tests/test-claude-sync\.sh( as it stands at [0-9a-f]+)? from an empty cache: at ' "$RUNNER_TEMP/run-all-tests.log" > "$RUNNER_TEMP/cold-cost.part"; then
             mv "$RUNNER_TEMP/cold-cost.part" "$RUNNER_TEMP/cold-cost.txt"
           else
             rm -f "$RUNNER_TEMP/cold-cost.part"
