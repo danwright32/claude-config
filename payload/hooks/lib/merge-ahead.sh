@@ -278,6 +278,7 @@
 #   deleted, orphans and canceled also count the branches deleted and the runs canceled by a sweep
 #   killed before its answer, so a sweep run again after one answers what that one did as well)
 #   or:      sweep: unreadable api-error calls=1
+#   or:      sweep: unreadable notes-locked calls=<n>   (another sweep on this Mac held its notes)
 #
 # The line's folder is MWR_LINE_DIR, by default ~/.claude/state/merge-line, never synced.
 #
@@ -1851,14 +1852,18 @@ cmd_sweep(){
   done
   # What this answer carries: every note, but a branch noted by a killed sweep that GitHub still lists
   # and this sweep did not delete, which is left for the sweep that does.
+  unsaid_lock
   said="$(unsaid_list | while read -r k v; do
     if [ "$k" = branch ] && [[ " $gone_now " != *" $v "* ]] && printf '%s' "$refs" | jq -e --arg b "$v" 'any(.[]; .name == $b)' >/dev/null 2>&1; then continue; fi
     printf '%s %s\n' "$k" "$v"
   done)"
+  sweep_hold
   deleted="$(printf '%s\n' "$said" | grep -c '^tree ')"; orphans="$(printf '%s\n' "$said" | grep -c '^branch ')"
   canceled="$(printf '%s\n' "$said" | grep -c '^run ')"
   printf 'sweep: done deleted=%s canceled=%s kept=%s orphans=%s unread=%s uncanceled=%s repriced=%s unpriced=%s calls=%s\n' "$deleted" "$canceled" "$kept" "$orphans" "$unread" "$uncanceled" "$repriced" "$still_unpriced" "$calls"
   unsaid_clear "$said"
+  unsaid_unlock
+  [ -z "$said" ] || wrote
 }
 # What a sweep did that no answer has carried yet, one note a line in <line dir>/sweep-unsaid: "tree
 # <h>" for an entry's deleted branch, "branch <name>" for a branch with no entry deleted by age, and
@@ -1871,24 +1876,69 @@ cmd_sweep(){
 # the error this order keeps is a kill after the clear and before the exit, which loses that answer's
 # counts. The other order, clearing first, would lose them for a kill anywhere between the clear and
 # the print, a wider window, so the narrow one is kept.
+
+# A test seam: MERGE_AHEAD_SWEEP_HOLD=<file> stops the sweep once it has listed its notes, writes
+# <file>.held to say so, and goes on when <file> appears, or after a bound of 30 seconds (a setting,
+# not a measurement), so a test can run a second sweep while this one stands between its list and
+# its clear.
+sweep_hold(){
+  local f="${MERGE_AHEAD_SWEEP_HOLD:-}" i=0
+  [ -n "$f" ] || return 0
+  : > "$f.held"
+  while [ ! -e "$f" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
+}
 unsaid_file(){ printf '%s/sweep-unsaid' "$line_dir"; }
 unsaid_list(){ sort -u "$(unsaid_file)" 2>/dev/null | grep -E '^(tree [0-9a-f]+|branch merge-line/[^ ]+|run [0-9]+)$'; }
 unsaid_has(){ grep -q -x -F "$1" "$(unsaid_file)" 2>/dev/null; }
-unsaid_add(){   # unsaid_add <note>
+# Two helpers starting at once sweep at once, so every change to the notes, and one sweep's list,
+# answer and clear together, happen under one lock (lib/pid-lock.sh, sweep-unsaid.lock): a note is
+# then carried by exactly one answer, and a clear never puts back a copy without another's note. A
+# lock not taken inside MERGE_AHEAD_LEDGER_LOCK_SECONDS stops the sweep as unreadable notes-locked,
+# never a count it cannot stand behind; a tree deleted and not yet noted is left unmarked, so the
+# next sweep deletes it again and counts it.
+unsaid_lock(){
+  local f rc old; f="$(unsaid_file).lock"
   mkdir -p "$line_dir" 2>/dev/null || die "sweep: could not make $line_dir."
+  if ! declare -F take_pid_lock >/dev/null; then
+    # shellcheck source=pid-lock.sh
+    . "$LIB_DIR/pid-lock.sh" 2>/dev/null
+    declare -F take_pid_lock >/dev/null || die "sweep: $LIB_DIR/pid-lock.sh is missing, so the lock on its notes cannot be taken."
+  fi
+  rc=0; take_pid_lock "$f" "$LEDGER_LOCK_SECONDS" 2>/dev/null || rc=$?
+  case "$rc" in
+    0) ;;
+    1) say_unreadable sweep notes-locked ;;
+    *) die "sweep: could not take the lock on its notes, $f, because nothing can be written beside it." ;;
+  esac
+  held_lock="$f"
+  # A sweep killed holding the lock leaves its copy of the notes and the file its lock was linked
+  # from, each named by its pid; they are removed once that pid has gone, and only then.
+  for old in "$(unsaid_file)".[0-9]* "$f".[0-9]*; do
+    [ -f "$old" ] || continue
+    case "${old##*.}" in ''|*[!0-9]*) continue ;; esac
+    rc=0; pid_running "${old##*.}" || rc=$?
+    [ "$rc" -ne 1 ] || rm -f "$old" 2>/dev/null
+  done
+}
+unsaid_unlock(){ rm -f "$held_lock"; held_lock=""; }
+unsaid_add(){   # unsaid_add <note>
+  unsaid_lock
   { printf '%s\n' "$1" >> "$(unsaid_file)"; } 2>/dev/null || die "sweep: could not write the note $1 in $(unsaid_file)."
+  unsaid_unlock
   wrote
 }
 # unsaid_clear <notes, one a line>: only those, so a note another sweep wrote since stays for its own
-# answer. unsaid_drop <note>: one note, for a step GitHub refused.
+# answer; the caller holds the lock. unsaid_drop <note>: one note, for a step GitHub refused.
 unsaid_clear(){
   local f new; f="$(unsaid_file)"
   [ -n "$1" ] && [ -f "$f" ] || return 0
   new="$f.$$"
   { grep -v -x -F -f <(printf '%s\n' "$1") "$f" > "$new"; mv -f "$new" "$f"; } 2>/dev/null || { rm -f "$new" 2>/dev/null; die "sweep: could not clear the notes its answer carried from $f."; }
-  wrote
 }
-unsaid_drop(){ unsaid_has "$1" || return 0; unsaid_clear "$1"; }
+unsaid_drop(){
+  unsaid_lock
+  if unsaid_has "$1"; then unsaid_clear "$1"; unsaid_unlock; wrote; else unsaid_unlock; fi
+}
 # sweep_cancel <repo> <run id> <1 when GitHub reads the run as still going>: cancels a run still going,
 # noted first, and sets live to running while a cancel this sweep or a killed one sent is ending,
 # so its branch is kept this pass as the sweep that sent it would have kept it.

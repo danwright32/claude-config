@@ -803,6 +803,39 @@ orphan_running; check "#4976 the sweep of an old branch with no entry cancels it
 kill_each "the sweep canceling the run of an old branch with no entry" orphan_running sweep_aged both_entries 1
 check "#4976 the sweep canceling the run of an old branch with no entry is killed at least once" "1" "$([ "$kills" -gt 0 ] && echo 1)"
 
+# Two sweeps at once on one Mac (two helpers start together): the first stands between listing its
+# notes and clearing them while the second deletes a branch with no entry and answers. Each note is
+# carried by exactly one answer, and none is left behind.
+# seen <tenths> <test command...>: whether the test holds within that many tenths of a second.
+seen(){ local n="$1" i=0; shift; until "$@"; do [ "$i" -lt "$n" ] || return 1; sleep 0.1; i=$((i + 1)); done; }
+waiting_on_notes(){ ls "$LD"/sweep-unsaid.lock.[0-9]* >/dev/null 2>&1; }
+sweep_wasted
+rm -f "$WORKDIR/hold" "$WORKDIR/hold.held"
+( MERGE_AHEAD_SWEEP_HOLD="$WORKDIR/hold" sweep > "$WORKDIR/first.out" ) & first=$!
+seen 100 test -e "$WORKDIR/hold.held"
+check_eq "#4976 the first sweep stands between its list and its clear" "0" "$?"
+refs '[{"ref":"refs/heads/merge-line/abc","object":{"sha":"'"$T2"'"}}]'
+put GET "repos/$R/git/commits/$T2" '{"committer":{"date":"2033-05-18T03:00:00Z"}}'
+put GET "repos/$R/actions/runs?head_sha=$T2&per_page=20" '{"workflow_runs":[{"id":555,"head_branch":"merge-line/abc","status":"completed"}]}'
+put DELETE "repos/$R/git/refs/heads/merge-line/abc" ''
+( SWEEP_NOW=$(( $(jq -rn '"2033-05-18T03:00:00Z" | fromdateiso8601') + 30001 )) sweep > "$WORKDIR/second.out" ) & second=$!
+seen 50 waiting_on_notes
+: > "$WORKDIR/hold"
+wait "$first"; wait "$second"
+check "#4976 the first sweep's answer carries its own deletion and not the second's" "deleted=1 canceled=0 kept=0 orphans=0" "$(cat "$WORKDIR/first.out")"
+check "#4976 the second sweep's answer carries its own deletion and not the first's" "deleted=0 canceled=0 kept=0 orphans=1" "$(cat "$WORKDIR/second.out")"
+check_eq "#4976 and no note is left for a later answer" "" "$(cat "$LD/sweep-unsaid" 2>/dev/null)"
+# A sweep that cannot take the notes in time says so as unreadable, never a count it cannot stand
+# behind. A tree whose branch it deleted and could not note is left unmarked, so the next sweep
+# deletes it again (GitHub answers it gone) and counts it.
+sweep_wasted
+mkdir -p "$LD"; printf '%s\n' "$$" > "$LD/sweep-unsaid.lock"
+out="$(MERGE_AHEAD_LEDGER_LOCK_SECONDS=1 sweep)"
+check_eq "#4976 a sweep whose notes another holds past the wait answers unreadable" "sweep: unreadable notes-locked" "$(printf '%s\n' "$out" | answer_of)"
+check_eq "#4976 and leaves the tree it could not note unmarked" "canceled" "$(entry "$H" | jq -r .state)"
+rm -f "$LD/sweep-unsaid.lock"
+check "#4976 the next sweep counts that deletion" "deleted=1 canceled=0 kept=0" "$(sweep_listed)"
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
