@@ -237,6 +237,17 @@ has "#4370 and of its second" "$(printf 'other-suites.txt\tlong-lines-binds\t0.3
 printf '%s\n' "$LONG_OLD" > "$WORK/long-old.txt"
 out="$(python3 -B "$TOOL" rows "$WORK/long-old.txt" 2>&1)"
 has "#4370 a long lines note that prints no limit gives its rows without one" "$(printf 'long-old.txt\tlong-lines-binds\t-\t0.339\t')" "$out"
+# Since #4816 the note goes on to say how many readings each figure is the median of, and what each
+# part of sh_binds beyond the search cost, so CI shows where sh_binds' time goes. The rows are the
+# same two.
+LONG_PARTS="$LONG_NOTE; medians of 7 readings; inside sh_binds (#4816): sh_quote_open 0.0010 s, sh_command_at 0.0008 s, sh_quoted_word_at 0.0010 s"
+printf '%s\n' "$LONG_PARTS" > "$WORK/long-parts.txt"
+out="$(python3 -B "$TOOL" rows "$WORK/long-parts.txt" 2>&1)"; rc=$?
+check "#4816 rows reads a long lines note that goes on to the parts of sh_binds" "$([ "$rc" = 0 ] && echo ok || echo "exit $rc: $out")"
+has "#4816 its first row keeps its reading and limit" "$(printf 'long-parts.txt\tlong-lines-outside\t0.513\t0.423\t0.423\t')" "$out"
+has "#4816 and its second row too" "$(printf 'long-parts.txt\tlong-lines-binds\t0.362\t0.339\t0.339\t')" "$out"
+out="$(python3 -B "$TOOL" keep "$WORK/long-parts.txt" 2>&1)"
+check "#4816 keep hands on the whole note, its parts included, for the walk over main's runs" "$([ "$out" = "$LONG_PARTS" ] && echo ok || echo "printed: $out")"
 
 # keep: the lines of a part's log the reader reads, as they stand, so the part hands on exactly
 # what the walk over main's runs reads back, whatever else the log holds.
