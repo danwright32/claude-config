@@ -52,9 +52,6 @@ Read a lesson in full, rather than its shortened index line, with:
 - To reproduce a failure under load, run `bash tools/load-window.sh`, never a hand written busy
   loop: it takes the Mac's one load window and waits until no merge or full suite is running, so
   it does not break other sessions' work (README "Reproducing a failure under load", #1618).
-- A script under `payload/hooks` or `tools` that reads GitHub in bulk sends its calls through
-  `payload/hooks/lib/gh-allowance.sh` (Python: `gh_allowance.py`), which stops it under the floor
-  of hourly allowance kept for merges (#4841).
 
 ## Building work runs on the Mac, never in a cloud thread
 
