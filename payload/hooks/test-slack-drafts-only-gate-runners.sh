@@ -528,8 +528,9 @@ import importlib.util, statistics, sys, time
 spec = importlib.util.spec_from_file_location("gate", sys.argv[1])
 gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
-# Seven rounds: on CI's slowest runner one round of the four long calls takes about 1.4 s, so the
-# four rounds past the old three add about 6 s to a suite of about 75 (#4816).
+# Seven rounds: on CI's slowest runner one round of the four long calls took about 1.4 s in the
+# logs of main's runs read on 2026-12-10, so the four rounds past the old three are estimated, not
+# measured, to add about 6 s to a suite of about 75 (#4816).
 ROUNDS = 7
 # The gate caches its readings of a text, so every reading starts with the caches empty: otherwise
 # only the first round pays for the pass over the line, and the rest are cache hits.
