@@ -39,7 +39,8 @@ def _parse(line):
         line = line.decode("utf-8", "replace")
     try:
         record = json.loads(line)
-    except ValueError:
+    except (ValueError, RecursionError):
+        # Older Pythons raise RecursionError on a line nested past the recursion limit.
         return None
     return record if isinstance(record, dict) else None
 

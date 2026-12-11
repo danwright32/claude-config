@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tests for lib/conversation_records.py, the one filter every count over session transcripts goes
-# through (claude-config#4835). Claude Code writes api-request-blob records that repeat earlier
+# Tests for lib/conversation_records.py, the shared filter the skills that count from session
+# transcripts tell their agents to count through (claude-config#4835). Claude Code writes api-request-blob records that repeat earlier
 # turns, tool calls, tool results and images included, with no timestamp, so a count that does
 # not filter on record type counts each repeat again. The filter keeps the user and assistant
 # records and nothing else, from the shell (stdin to stdout) and from Python (one function).
@@ -113,6 +113,39 @@ done
 printf '{"type": "user", "timestamp": "2026-12-01T10:00:00.000Z", "message": {"role": "user", "content": "last"}}' > "$WORK/no-newline.jsonl"
 python3 -B "$FILTER" < "$WORK/no-newline.jsonl" > "$WORK/no-newline.out" 2>/dev/null
 ok "a last line with no newline is kept and ended with one" '[ "$(wc -l < "$WORK/no-newline.out" | tr -d " ")" = 1 ] && grep -q "\"last\"" "$WORK/no-newline.out"'
+
+# A line nested past the recursion limit makes json.loads raise RecursionError, not ValueError, on
+# some Pythons (3.9 does, 3.14 parses it), and it must be counted as unreadable like any other bad
+# line. The case runs under the first Python found that raises it; with none, it is unmeasured.
+python3 -B -c 'import sys; d = 100000; sys.stdout.write("{\"a\":" * d + "1" + "}" * d + "\n")' > "$WORK/deep.jsonl"
+cat "$WORK/no-newline.jsonl" >> "$WORK/deep.jsonl"
+DEEP_PY=""
+for py in /usr/bin/python3 python3.9 python3.10 python3.11 python3; do
+  command -v "$py" >/dev/null 2>&1 || continue
+  if "$py" -B -c 'import json, sys
+try:
+    json.loads(open(sys.argv[1]).readline())
+except RecursionError:
+    sys.exit(0)
+sys.exit(1)' "$WORK/deep.jsonl" 2>/dev/null; then DEEP_PY="$py"; break; fi
+done
+if [ -z "$DEEP_PY" ]; then
+  echo "UNMEASURED: no Python on this Mac raises RecursionError on a deeply nested line, so the deep line cases did not run"
+else
+"$DEEP_PY" -B "$FILTER" < "$WORK/deep.jsonl" > "$WORK/deep.out" 2> "$WORK/deep.err"; rc=$?
+ok "a line nested too deep to parse ($DEEP_PY) is counted as unreadable, and the stream goes on: exit 0" '[ $rc -eq 0 ] && grep -q "1 lines" "$WORK/deep.err" && grep -q "\"last\"" "$WORK/deep.out"'
+py_deep="$("$DEEP_PY" -B - "$LIB" "$WORK/deep.jsonl" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from conversation_records import conversation_records
+bad = []
+with open(sys.argv[2]) as f:
+    kept = list(conversation_records(f, bad))
+print("kept", len(kept), "bad", len(bad))
+PY
+)"
+ok "Python: a line nested too deep is put in bad and the count goes on" '[[ "$py_deep" == *"kept 1 bad 1"* ]]'
+fi
 
 : > "$WORK/empty.jsonl"
 python3 -B "$FILTER" < "$WORK/empty.jsonl" > "$WORK/empty.out" 2> "$WORK/empty.err"; rc=$?
