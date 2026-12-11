@@ -486,10 +486,12 @@ of a settled design needs no claim of its own and is never asked for two version
 It binds nothing, and says why, when the file is not as `make-settled.py` wrote it, when it records
 no round, when the offer it names holds no pick Dan made in this session, or when the record says
 one direction and the offer holds the other. The offer holds what he answered: correct the record,
-never the offer. It binds nothing from a checkout on no branch either, and says to check out the
-job's branch, or name a path in the worktree the job is built in, and send the design call again. A settled design that records a reason it had no such round binds nothing either,
+never the offer. A settled design that records a reason it had no such round binds nothing either,
 and that job gets its offer or its exemption as any other job does. Only the main session calls
 this tool.
+
+It binds nothing from a checkout on no branch either, and says to check out the job's branch, or
+name a path in the worktree the job is built in, and send the design call again.
 
 ## An urgent patch
 

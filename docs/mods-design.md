@@ -9324,9 +9324,10 @@ measured and set by #4186.
   in `claim-refused`) with the way out: check out the job's branch, or name a path in the
   worktree the job is built in. The design tool claims through the same code, and there the
   refusal is its own (`detached` in `design-refused`): it says nothing was bound and to send the
-  design call again, where it used to be worded and logged as a claim's. A dispatched agent's claim there is kept for the issue its
-  dispatch names (`onIssue` in `hooks/agents.ts`): the pass is the issue's, it lasts, the merge
-  that closes the issue ends it, and a result is placed for it. A checkout on no branch names
+  design call again, where it used to be worded and logged as a claim's. A dispatched agent's
+  claim there is kept for the issue its dispatch names (`onIssue` in `hooks/agents.ts`): the
+  pass is the issue's, it lasts, the merge that closes the issue ends it, and a result is placed
+  for it. A checkout on no branch names
   no issue, so the watcher finds that pass by who made the change: `passFor` takes the agent of
   the call and looks among the passes of this session for one that agent holds on an issue of
   the repository, and a change there by anyone else is under no pass. An exemption, an urgent
@@ -11685,8 +11686,8 @@ Must always be true:
 - **Not covered.** The hold cannot tell that a pull request under a pass is the pick's job: a
   job built on a branch already exempted, or claimed under another offer, merges unheld. A pick
   whose job was offered again by an offer that did not say so ("A job offered again" below), or
-  never built, is named at every merge of a pull request under no pass until its offer is swept. A merge from a folder in no checkout, and one naming with
-  `--repo` another repository than its folder's, were judged for nothing, as before this change,
+  never built, is named at every merge of a pull request under no pass until its offer is swept.
+  A merge from a folder in no checkout, and one naming with `--repo` another repository than its folder's, were judged for nothing, as before this change,
   until #4788 ("Merges the hold did not place" below).
   A merge another session sends, or one made on GitHub itself, is not this hook's. A pick that
   already shipped unclaimed still has no result on record: the hold stops the next one and

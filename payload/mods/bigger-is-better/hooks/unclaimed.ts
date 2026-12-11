@@ -86,8 +86,9 @@ const maybeHere = (value: unknown, session: string): boolean => {
 
 /**
  * This session's bigger picks that nothing names and whose job was not offered again, the newest
- * first, among the stored offers under `keys`. `unread` counts each stored offer that does not read, may be this session's and is named
- * by nothing, with why the first does not. Throws when the store fails.
+ * first, among the stored offers under `keys`. `unread` counts each stored offer that does not
+ * read, may be this session's and is named by nothing, with why the first does not. Throws when
+ * the store fails.
  */
 export async function unclaimedPicks(
   $: EngineInterface,

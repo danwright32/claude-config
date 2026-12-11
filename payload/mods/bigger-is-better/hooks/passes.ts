@@ -985,9 +985,8 @@ const lastTouched = (s: Stored): number => Math.max(Date.parse(s.at), Date.parse
  * ended pass and a pass its session left behind go once they are KEEP_DAYS old, and then an offer
  * that old which no remaining pass names and under which no subject that still has a pass was
  * claimed, and with an offer what is kept of the jobs claimed under it and of its pick being
- * offered again. The decisions file keeps
- * every offer whole, so nothing is lost with the stored copy. What cannot be read is left where it
- * is and counted. Never throws.
+ * offered again. The decisions file keeps every offer whole, so nothing is lost with the stored
+ * copy. What cannot be read is left where it is and counted. Never throws.
  */
 export async function swept($: EngineInterface): Promise<void> {
   await step($, 'clear out its store', 'nothing more was removed, and the store grows until a later start clears it', async () => {
