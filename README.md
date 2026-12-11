@@ -5015,7 +5015,8 @@ nothing, and is read again at the next look; the merging account's login is aske
 head, and unreadable it stops nothing either. A pull request that had no
 approval before the update, or whose policy asks for none, is never stopped by this. Its checks
 are in `hooks/test-merge-when-ready-bypass.sh`, beside the bypass merge's.
-The bypass merge and sleep mode checks are `hooks/test-merge-when-ready-bypass.sh`. Since
+
+Since
 claude-config#3572 the helper's checks are several suites, not one: on 2026-11-24 the single
 `hooks/test-merge-when-ready.sh` ran past the runner's 1,200 second wall limit on GitHub's runners,
 so its sections were cut into `test-merge-when-ready.sh` (the documentation checks and sections 1

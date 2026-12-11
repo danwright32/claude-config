@@ -2,13 +2,14 @@
 # Tests for lib/merge-when-ready.sh's bypass merge, the one merge it sends with --admin itself, and
 # for sleep mode outranking it (claude-config#3534), with sleep mode's judgement asked through
 # lib/sleep-admin-merge.mjs and the rulesets GitHub answered with in
-# merge-when-ready-fixtures/review-bypass-2026-11-24.
+# merge-when-ready-fixtures/review-bypass-2026-11-24. It also holds the stop for an approval GitHub
+# reads as gone after the helper's own update (claude-config#4868), a section of its own.
 #
 # These were section 34 of test-merge-when-ready.sh until claude-config#3572. They added 249 checks
 # and about 48 runs of the helper, each a second or more, to a suite that was already near
 # run-all-tests.sh's 1,200 second wall limit, and on 2026-11-24 it ran out of time on a slow GitHub
 # runner (exit 124), which stopped the config sync between the two Macs. A suite of their own is
-# dealt to a part by its own measured cost (L315). Every check is as it was there.
+# dealt to a part by its own measured cost (L315). Every moved check is as it was there.
 #
 # The world they run in (the fake gh, the injected clock and sleep, the stub gates and review
 # checker, the checkout, the counters and the result line) is lib/merge-when-ready-harness.sh, the
