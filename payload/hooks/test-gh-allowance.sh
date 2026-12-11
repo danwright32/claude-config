@@ -526,6 +526,14 @@ check_not "#4830 ... and printing no refusal body as an answer" "API rate limit 
 check "#4830 ... the next call is not made" "rc2=75" "$out"
 check_eq "#4830 ... and nothing is tried again or waited on" "1|" "$(calls)|$(sleeps)"
 
+# A reader under set -u (merge-ahead.sh is one) whose run is already stopped: a slurped listing's
+# first page is held at the gate, before any reading is set, and the run stops with 75, no crash.
+scenario $'core 480 5000 1796938557 -\t[1]'
+run_sh 'gha_gh api x' >/dev/null
+out="$(run_sh 'set -u; gha_gh api --paginate --slurp "repos/a/b/branches?per_page=100"; echo "rc=$?"')"
+check "#4830 under set -u a slurped listing a stopped run holds returns 75" "rc=75" "$out"
+check_not "#4830 ... never crashing on a reading that was never set" "unbound variable" "$out"
+
 # A reader counting its calls tells a call GitHub refused, which was made, from one the stop held,
 # which was not: both return 75.
 scenario $'core 0 5000 1796938557 - 403\t{"message":"API rate limit exceeded"}' $'core 4999 5000 1796938557 -\t[9]'

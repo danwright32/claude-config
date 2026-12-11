@@ -558,6 +558,8 @@ gha__one(){
   local vals rc unread all rest body key="" read=0 tries=0 refusals=0 max delay base waits="" said f
   # $1 = the refusal's closing words, then gh's arguments.
   local closing="$1"; shift
+  # Set before the gate can refuse, so a caller under set -u reading the next page finds it empty.
+  GHA_R_NEXT=""
   gha__is_read "$@" && read=1
   f="$(gha__fail_file)"; [ ! -e "$f" ] || rm -f "$f"
   if [ "$read" = 1 ] && [ "${1:-}" = api ] && gha__ckpt_ok; then
