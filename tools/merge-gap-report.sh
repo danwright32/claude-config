@@ -146,12 +146,13 @@ if [ -z "${GH_ALLOWANCE_NOTICE_FD:-}" ]; then exec 4>&2; export GH_ALLOWANCE_NOT
 # either on every try is
 # named in the report beside what it leaves unmeasured. The helper counts tries for the whole run,
 # which a parent that exported its run id shares, so only those made after this report started count.
-calls=0; replays=0; tries="$(gha_tries)"
+gha_read_counts
+calls=0; replays=0; tries="$GHA_N_TRIES"
 api(){   # sets ans; never in a substitution, so a stop ends the report itself
   local rc r w
   calls=$((calls + 1)); ans="$(gha_gh api "$@" 2>/dev/null)"; rc=$?
   r="$(gha_replays)"; [ "$r" = "$replays" ] || { replays="$r"; calls=$((calls - 1)); }
-  r="$(gha_tries)"; [ "$r" = "$tries" ] || { calls=$((calls + r - tries)); tries="$r"; }
+  gha_read_counts; r="$GHA_N_TRIES"; [ "$r" = "$tries" ] || { calls=$((calls + r - tries)); tries="$r"; }
   [ "$rc" -ne "$GHA_STOP_EXIT" ] || gha_stop_exit "the merge gap report"
   if [ "$rc" -ne 0 ] && w="$(gha_failed)"; then
     case "$w" in
