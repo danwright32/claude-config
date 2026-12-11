@@ -61,3 +61,4 @@ which is NOT loaded into the session.
 - L866. Never export or pass as an argument a value of unbounded size (commit message, diff, API body): pipe it or use a file, or every later exec fails.
 - L902. A Worker fetching another Worker on its own Cloudflare zone needs a service binding or global_fetch_strictly_public; probe through the caller.
 - L904. Count a vendor's answer as success only once its body's own verdict says so: many answer 200 with a failure inside.
+- L917. Put a framework and the adapter that runs it in one dependency update group, or separate cooldowns ship one ahead of the version that supports it.
