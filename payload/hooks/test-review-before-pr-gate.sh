@@ -2050,6 +2050,11 @@ check "T5 as still running" "STILL RUNNING: the review agent" "$err"
 reset_state; new_tx
 : > "$WORKDIR/hold"
 export FAKE_CLAUDE_HOLD="$WORKDIR/hold"
+# One review, held on the file, answers every opening down to N6, so it must stay running for as
+# long as those rows take. Its deadline is twice the hang ceiling: the fake claude lets go at the
+# ceiling first, so the review ends when the file goes and never on the clock (#4625).
+suite_deadline="$PR_REVIEW_DEADLINE_SECONDS"
+export PR_REVIEW_DEADLINE_SECONDS=$((HANG_S * 2))
 for c in 'gh pr create --help' 'gh pr create -h' 'gh pr create --dry-run --fill' 'gh pr new --title T --body B --dry-run' \
          'gh pr create --title=T --help' 'gh pr create --draft --dry-run' 'gh pr create --help && echo done'; do
   fire "$REPO" "$c"
@@ -2085,6 +2090,7 @@ fire "$REPO" 'GH pr create --help'
 check_eq "N6 and one that only prints still passes" "0" "$rc"
 rm -f "$WORKDIR/hold"; unset FAKE_CLAUDE_HOLD
 wait_final "$HEAD_SHA" || bad "the review the F4 cases started never finished"
+export PR_REVIEW_DEADLINE_SECONDS="$suite_deadline"
 
 # ===========================================================================================
 # 4c. F7. Each refusal leaves one line in a ledger, and a write that fails changes nothing.
