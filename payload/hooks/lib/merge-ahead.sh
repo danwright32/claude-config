@@ -76,7 +76,8 @@
 #   zero), unfinished-jobs <n> (a job in the window has not finished, so its minutes are not known
 #   yet), unknown-runner <n> <up to five labels> (jobs it has no rate for), runs-incomplete,
 #   jobs-incomplete, window-not-whole-days, api-error <what was read> (with "(GitHub answered HTTP
-#   <status> on each of <n> tries)" when GitHub's server errors outlasted the helper's retries),
+#   <status> on each of <n> tries)" when GitHub's server errors, or a secondary rate limit, outlasted
+#   the helper's retries),
 #   allowance-floor, another-run <pid> (a price with the same arguments still has the checkpoint
 #   open, so this one asked nothing). An unreadable answer is never a zero.
 #
@@ -218,8 +219,9 @@ calls=0; api_failed=""; replays=0; tries="$(gha_tries)"; refused="$(gha_refused)
 # answer leaves the hour's allowance under it, the next call is not made and the subcommand answers
 # unreadable allowance-floor, saying why on stderr, unless the subcommand waits for the reset
 # (GH_ALLOWANCE_WAIT, set by price and price-check). calls counts every try GitHub was asked, the
-# helper's tries again after a server error included, and no answer read back from a checkpoint. A
-# read GitHub answered with server errors on every try leaves its cause in api_failed, which
+# helper's tries again after a server error or a secondary rate limit included, and no answer read
+# back from a checkpoint. A read GitHub answered with either on every try leaves its cause in
+# api_failed, which
 # say_unreadable names.
 api(){
   local rc r

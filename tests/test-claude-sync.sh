@@ -16398,6 +16398,9 @@ CI_REG="$WORK/ci-clone-registry"; : > "$CI_REG"
 # is lost, so each publish records whether it landed, and one check at the end of the section reads
 # the record.
 ci_publish_a(){   # ci_publish_a <text> -> a commit making from-A.sh hold that text lands on the shared main
+  # Each publish asked is recorded before it is tried, so the check counts what the cases asked for
+  # rather than a number written down, and a publish that ended before saying how it went is seen.
+  printf 'asked %s\n' "$1" >> "$WORK/ci-publish.log"
   printf '%s\n' "$1" > "$WORK/ci-from-A.sh"
   # To stderr, so a FAIL it prints is seen in the run's log rather than captured as B's output.
   if fixture_land "$CIA" hooks/from-A.sh "$WORK/ci-from-A.sh" >&2; then
@@ -16830,8 +16833,8 @@ check "#391 and says nothing at all once there is no record" \
   "[ -z \"\$out_rdstk2\" ]"
 # The record ci_publish_a keeps: each case's commit and the two clock commits, every one on the
 # shared main when it was published, so no refusal above passed on a commit that was never there (#2460).
-check "#2460 every commit A published reached the shared main, all 21 of them" \
-  "[ \"\$(grep -c '^landed ' '$WORK/ci-publish.log')\" -eq 21 ] && ! grep -q '^MISSING ' '$WORK/ci-publish.log'"
+check "#2460 every commit A published reached the shared main, as many as the cases asked for" \
+  "[ \"\$(grep -c '^asked ' '$WORK/ci-publish.log')\" -gt 0 ] && [ \"\$(grep -c '^landed ' '$WORK/ci-publish.log')\" -eq \"\$(grep -c '^asked ' '$WORK/ci-publish.log')\" ] && ! grep -q '^MISSING ' '$WORK/ci-publish.log'"
 
 section "== the Mac that SENT a commit learns when its tests failed (#340) =="
 # needs: only a commit CI has passed is applied automatically

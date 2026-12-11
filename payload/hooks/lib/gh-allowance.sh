@@ -39,7 +39,8 @@
 #                        is partial, and exits 75.
 #   gha_floor LIMIT      the floor for a bucket of LIMIT.
 #   gha_failed           prints, in short, why the last call of this run that gave up on server
-#                        errors failed ("HTTP 502 on each of 4 tries"), and returns 0; returns 1
+#                        errors or a secondary rate limit failed ("HTTP 502 on each of 4 tries",
+#                        "HTTP 429 on each of 4 tries"), and returns 0; returns 1
 #                        when the last call did not end that way.
 #   gha_tries            how many tries this run has made beyond each call's first, so a reader that
 #                        counts its calls counts every one GitHub was asked.
@@ -64,15 +65,17 @@
 #
 # SERVER ERRORS. A read GitHub answers with a 5xx is tried again, GH_ALLOWANCE_RETRIES times (3 by
 # default, so 4 tries), after waits of GH_ALLOWANCE_BACKOFF seconds (2) times 4 to the try before
-# (2, 8, 32). A secondary rate limit, a 429 or a 403 naming a Retry-After while allowance is left, is
-# tried again the same way after the Retry-After (at most 300 seconds). Only the last try's answer
-# reaches the caller. A call that runs out of tries says so on the notice stream, naming the status
-# and the tries, and gha_failed reads it back. It is never waited on as if the allowance would
-# reset, since a server error is not cured by the reset (#4830).
+# (2, 8, 32), each wait at most 300 seconds (GHA_RETRY_AFTER_MAX), however many retries are set. A
+# secondary rate limit, a 429 or a 403 naming a Retry-After while allowance is left, is tried again
+# the same way after the Retry-After (at most 300 seconds too). Only the last try's answer reaches
+# the caller. A call that runs out of tries says so on the notice stream, naming the status and the
+# tries, and calling it a server error or a secondary rate limit by its status, and gha_failed reads
+# it back. Neither is waited on as if the allowance would reset, since neither is cured by the hourly
+# reset (#4830).
 #
 # REFUSED FOR THE RATE LIMIT. A 403 or 429 whose X-Ratelimit-Remaining is 0 stops the run as an answer
 # under the floor does, and the call returns 75, never gh's own exit, so a reader tells it apart from
-# a server error. A read's refusal body is not printed; a write's output reaches the caller as gh
+# a server error or a secondary rate limit. A read's refusal body is not printed; a write's output reaches the caller as gh
 # writes it, before the refusal is known, and a refused write is never made again, the wait or not.
 #
 # THE WAIT. With GH_ALLOWANCE_WAIT=1 (exported, so a child and the Python twin wait too) a stopped
@@ -93,8 +96,14 @@
 # itself, so a fresh run asks exactly what it always did. The folder and its files are its owner's
 # alone (700 and 600). The answers are GitHub's own bodies, so a reader keeps them only while a run
 # could still resume: it closes the checkpoint when it ends whole, and keeps it when it was stopped,
-# killed, or left something unread for a read GitHub did not answer. A folder left more than a day is removed by the next open
-# of any checkpoint, whatever its NAME.
+# killed, or left something unread for a read GitHub did not answer. A folder left longer than
+# GH_ALLOWANCE_CHECKPOINT_AGE, past any resume, is removed by the next open of any checkpoint,
+# whatever its NAME. A folder appears whole and goes whole: it is built under a name of its own
+# and renamed into place, and renamed away before it is removed, so a run killed at any step leaves
+# a whole checkpoint to resume or a leftover the next sweep removes, never a folder that blocks the
+# reader for good. Nothing is removed under GH_ALLOWANCE_CHECKPOINT_DIR but a checkpoint's own
+# folder (named for a hash, holding its started file), its lock, and such a leftover
+# (.new.<hash>.<pid> or .del.<hash>.<pid>) once its run has gone; anything else there stays.
 #   gha_checkpoint_open NAME KEY    sets and exports GHA_CHECKPOINT; GHA_CKPT_RESUMED is the first
 #                                   run's start (epoch seconds) when it resumed, empty when fresh, and
 #                                   GHA_CKPT_KEPT how many answers it can read back. 1 when the
@@ -380,7 +389,12 @@ gha__hash(){
   if command -v shasum >/dev/null 2>&1; then shasum -a 256; else sha256sum; fi | cut -c1-32
 }
 gha__key(){ printf '%s\037' "$@" | gha__hash; }
-gha__ckpt_ok(){ [ -n "${GHA_CHECKPOINT:-}" ] && [ -f "$GHA_CHECKPOINT/started" ]; }
+# A checkpoint is a folder named for a key's hash holding its started file; GHA_CHECKPOINT comes in
+# from the environment, so nothing is written to or removed from a folder that is not one.
+gha__ckpt_ok(){
+  [ -n "${GHA_CHECKPOINT:-}" ] && [[ "${GHA_CHECKPOINT##*/}" =~ ^[0-9a-f]{32}$ ]] \
+    && [ -f "$GHA_CHECKPOINT/started" ] && [ ! -L "$GHA_CHECKPOINT/started" ]
+}
 
 # The checkpoint's lock: a hidden file beside its folder holding the pid of the run that has it open,
 # made by hard linking a file that already holds the pid, so it never exists empty (pid-lock.sh).
@@ -412,28 +426,65 @@ gha__ckpt_take(){   # LOCK OWNER
   GHA_CKPT_HOLDER="${holder:-unknown}"
   return 2
 }
-# Removes every reader's checkpoint left more than a day (a setting, not measured), since each
-# holds GitHub's own answers and a reader that never runs again would leave it for good, unless its
-# run still lives.
+# A checkpoint's folder appears and goes away whole, so a run killed at any step leaves either a
+# whole checkpoint or a leftover the sweep can name: it is built as .new.<hash>.<pid> beside where
+# it goes and renamed into place, and it is removed by renaming it to .del.<hash>.<pid> first.
+gha__ckpt_is_hash(){ [[ "$1" =~ ^[0-9a-f]{32}$ ]]; }
+gha__ckpt_temp(){ printf '%s/.%s.%s.%s' "${1%/*}" "$2" "${1##*/}" "$$"; }   # DIR new|del
+# Removes the checkpoint folder DIR: 0 once it is gone from its name, 1 when it could not be moved.
+gha__ckpt_drop(){   # DIR
+  local del
+  del="$(gha__ckpt_temp "$1" del)"
+  rm -rf "$del"
+  mv "$1" "$del" 2>/dev/null || return 1
+  rm -rf "$del"
+}
+# Removes every reader's checkpoint left longer than a run could resume it
+# (GH_ALLOWANCE_CHECKPOINT_AGE, a day by default), since each holds GitHub's own answers and a
+# reader that never runs again would leave it for good, unless its run still lives. The base is a
+# caller's setting, so only what gha_checkpoint_open writes is removed: a folder named for a key's
+# hash that holds its started file, a lock named for such a folder, and the leftover of a run
+# killed while it built or removed one, once that run has gone. Anything else stays.
 gha__ckpt_sweep(){   # BASE
-  local d f found
+  local d f n found mins
+  mins=$(( ( $(gha__num "${GH_ALLOWANCE_CHECKPOINT_AGE:-}" "$GHA_CKPT_AGE_DEFAULT") + 59 ) / 60 ))
   # Each list is read whole into a variable first, which waits for find, and fed from a here
   # document, whose one line when the list is empty is skipped.
-  found="$(find "$1" -mindepth 2 -maxdepth 2 -type d -mmin +1440 2>/dev/null)"
+  found="$(find "$1" -mindepth 2 -maxdepth 2 -type d -mmin +"$mins" 2>/dev/null)"
   while IFS= read -r d; do
     [ -n "$d" ] || continue
+    gha__ckpt_is_hash "${d##*/}" && [ -f "$d/started" ] && [ ! -L "$d/started" ] || continue
+    # The sweep takes the folder's lock as a run would, so a run opening it meanwhile is never
+    # removed from under, then looks at its age again, since that run may have used it since.
     f="$(gha__ckpt_lockfile "$d")"
-    [ ! -e "$f" ] || gha__pid_gone "$(cat "$f" 2>/dev/null)" || continue
-    rm -rf "$d"; rm -f "$f"
+    [ "$(cat "$f" 2>/dev/null)" != "$$" ] || continue
+    gha__ckpt_take "$f" "$$" || continue
+    [ -z "$(find "$d" -maxdepth 0 -mmin +"$mins" 2>/dev/null)" ] || gha__ckpt_drop "$d"
+    rm -f "$f"
   done <<FOUND
 $found
 FOUND
-  found="$(find "$1" -mindepth 2 -maxdepth 2 -type f -name '.*.lock*' -mmin +1440 2>/dev/null)"
+  found="$(find "$1" -mindepth 2 -maxdepth 2 -type d -name '.*' 2>/dev/null)"
+  while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    [[ "${d##*/}" =~ ^\.(new|del)\.([0-9a-f]{32})\.([0-9]+)$ ]] || continue
+    gha__pid_gone "${BASH_REMATCH[3]}" || continue
+    rm -rf "$d"
+  done <<FOUND
+$found
+FOUND
+  found="$(find "$1" -mindepth 2 -maxdepth 2 -type f -name '.*.lock*' -mmin +"$mins" 2>/dev/null)"
   while IFS= read -r f; do
     [ -n "$f" ] || continue
-    case "$f" in
-      *.lock) [ ! -d "$(printf '%s' "$f" | sed 's|/\.\([^/]*\)\.lock$|/\1|')" ] || continue
-              gha__pid_gone "$(cat "$f" 2>/dev/null)" || continue ;;
+    # .<hash>.lock, the lock, or .<hash>.lock.<pid>, the file it is linked from.
+    n="${f##*/}"; n="${n#.}"
+    case "$n" in
+      *.lock) gha__ckpt_is_hash "${n%.lock}" || continue
+              [ ! -d "${f%/*}/${n%.lock}" ] || continue
+              [ "$(cat "$f" 2>/dev/null)" != "$$" ] || continue
+              gha__ckpt_take "$f" "$$" || continue ;;
+      *.lock.*) gha__ckpt_is_hash "${n%.lock.*}" && [[ "${n##*.lock.}" =~ ^[0-9]+$ ]] || continue ;;
+      *) continue ;;
     esac
     rm -f "$f"
   done <<FOUND
@@ -451,7 +502,7 @@ gha_checkpoint_release(){
 }
 
 gha_checkpoint_open(){   # NAME KEY
-  local base="${GH_ALLOWANCE_CHECKPOINT_DIR:-$HOME/.claude/state/gh-checkpoints}" name dir now started age f lock rc=0
+  local base="${GH_ALLOWANCE_CHECKPOINT_DIR:-$HOME/.claude/state/gh-checkpoints}" name dir now started age f lock new rc=0
   GHA_CKPT_RESUMED=""; GHA_CKPT_KEPT=0; GHA_CKPT_HOLDER=""; unset GHA_CHECKPOINT
   name="$(printf '%s' "${1:-reader}" | tr -c 'A-Za-z0-9_-' '_')"
   dir="${base%/}/$name/$(printf '%s' "${2:-}" | gha__hash)"
@@ -477,6 +528,11 @@ gha_checkpoint_open(){   # NAME KEY
     echo "gh-allowance: the checkpoint's lock $lock could not be written, so this run keeps no checkpoint and a stopped run would start again from the beginning." >&2
     return 1
   fi
+  if [ -e "$dir" ] && { [ ! -d "$dir" ] || [ ! -f "$dir/started" ] || [ -L "$dir/started" ]; }; then
+    echo "gh-allowance: $dir holds no checkpoint's started file, so it was not written by one and is left as it is; this run keeps no checkpoint, and a stopped run would start again from the beginning." >&2
+    rm -f "$lock"
+    return 1
+  fi
   if [ -d "$dir" ]; then
     started="$(gha__num "$(cat "$dir/started" 2>/dev/null)" 0)"
     if [ "$started" -gt 0 ] && [ $(( now - started )) -le "$age" ] && ( umask 077 && mkdir -p "$dir/kept" ); then
@@ -488,12 +544,22 @@ gha_checkpoint_open(){   # NAME KEY
       rm -f "$dir/replays"
       GHA_CKPT_RESUMED="$started"
       for f in "$dir"/kept/a.*; do [ -e "$f" ] && [ -e "$dir/kept/n.${f##*/a.}" ] && GHA_CKPT_KEPT=$(( GHA_CKPT_KEPT + 1 )); done
-    else
-      rm -rf "$dir"
+    elif ! gha__ckpt_drop "$dir"; then
+      echo "gh-allowance: the checkpoint $dir is past resuming and could not be removed, so this run keeps no checkpoint and a stopped run would start again from the beginning." >&2
+      rm -f "$lock"
+      return 1
     fi
   fi
-  if [ ! -d "$dir" ]; then
-    if ! ( umask 077 && mkdir -p "$dir" && printf '%s\n' "$now" > "$dir/started.$$" && mv "$dir/started.$$" "$dir/started" ); then
+  if [ ! -e "$dir" ]; then
+    # Built whole under a name of its own, then renamed into place, so under its real name a
+    # folder always holds its started file. mv puts a folder INSIDE one already there, which the
+    # lock leaves only something else to have made; that is undone and refused.
+    new="$(gha__ckpt_temp "$dir" new)"
+    rm -rf "$new"
+    if ! ( umask 077 && mkdir "$new" && printf '%s\n' "$now" > "$new/started" ) 2>/dev/null \
+      || ! mv "$new" "$dir" 2>/dev/null || [ -e "$dir/${new##*/}" ] || [ -e "$new" ]; then
+      [ ! -d "$dir/${new##*/}" ] || mv "$dir/${new##*/}" "$new" 2>/dev/null
+      rm -rf "$new"
       echo "gh-allowance: the checkpoint $dir could not be made, so this run keeps no checkpoint and a stopped run would start again from the beginning." >&2
       rm -f "$lock"
       return 1
@@ -513,7 +579,9 @@ gha_checkpoint_value(){   # NAME DEFAULT
 }
 
 gha_checkpoint_close(){
-  gha__ckpt_ok && rm -rf "$GHA_CHECKPOINT"
+  if gha__ckpt_ok && ! gha__ckpt_drop "$GHA_CHECKPOINT"; then
+    echo "gh-allowance: the checkpoint $GHA_CHECKPOINT could not be removed; it holds GitHub's answers until the next open of any checkpoint sweeps it, once the folder has gone unchanged longer than GH_ALLOWANCE_CHECKPOINT_AGE seconds ($(gha__num "${GH_ALLOWANCE_CHECKPOINT_AGE:-}" "$GHA_CKPT_AGE_DEFAULT") now)." >&2
+  fi
   gha_checkpoint_release
   unset GHA_CHECKPOINT
   return 0
@@ -558,6 +626,8 @@ gha__one(){
   local vals rc unread all rest body key="" read=0 tries=0 refusals=0 max delay base waits="" said f
   # $1 = the refusal's closing words, then gh's arguments.
   local closing="$1"; shift
+  # Set before the gate can refuse, so a caller under set -u reading the next page finds it empty.
+  GHA_R_NEXT=""
   gha__is_read "$@" && read=1
   f="$(gha__fail_file)"; [ ! -e "$f" ] || rm -f "$f"
   if [ "$read" = 1 ] && [ "${1:-}" = api ] && gha__ckpt_ok; then
@@ -604,8 +674,11 @@ gha__one(){
       fi
       if [ "$rc" -ne 0 ] && gha__transient && [ "$tries" -lt "$max" ]; then
         tries=$(( tries + 1 ))
-        delay=$(( base * (1 << (2 * (tries - 1))) ))
-        if [ -n "$GHA_R_RETRY" ]; then delay="$GHA_R_RETRY"; [ "$delay" -le "$GHA_RETRY_AFTER_MAX" ] || delay="$GHA_RETRY_AFTER_MAX"; fi
+        # Every wait, backoff or Retry-After, is at most GHA_RETRY_AFTER_MAX; the shift is held short
+        # of where it would overflow for a large GH_ALLOWANCE_RETRIES.
+        if [ "$tries" -le 15 ]; then delay=$(( base * (1 << (2 * (tries - 1))) )); else delay="$GHA_RETRY_AFTER_MAX"; fi
+        [ -z "$GHA_R_RETRY" ] || delay="$GHA_R_RETRY"
+        [ "$delay" -le "$GHA_RETRY_AFTER_MAX" ] || delay="$GHA_RETRY_AFTER_MAX"
         waits="$waits${waits:+ }$delay"
         printf '.' >> "$(gha__stop_file).tries" 2>/dev/null
         gha__notice "gh-allowance: GitHub answered HTTP $GHA_R_STATUS to \`$(gha__what "$@")\`; trying again in ${delay}s (try $(( tries + 1 )) of $(( max + 1 )))."

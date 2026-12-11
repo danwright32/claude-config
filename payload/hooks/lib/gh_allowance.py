@@ -8,14 +8,15 @@ place of running gh itself:
     run(ARGS, exe=None, **kw)  `gh ARGS` through the helper, as subprocess.run would run it
                                (output captured as text unless the caller says otherwise); exe is
                                the gh to run when it is not the one on PATH. Raises
-                               Stopped when the run is stopped: the call was not made, or a paged
+                               Stopped when the run is stopped: the call was not made, GitHub
+                               refused it for the rate limit (it was made), or a paged
                                listing stopped between pages (without --slurp its pages so far
                                are on e.stdout; with --slurp e.stdout is empty, since its pages
                                are printed only once the listing is whole).
     stop_exit(WHAT)            the reader's last word, the shell's sentence, and exit 75.
     floor(LIMIT)               the floor for a bucket of LIMIT.
-    failed()                   the shell's gha_failed: why the last call gave up on server errors,
-                               in short, or None.
+    failed()                   the shell's gha_failed: why the last call gave up on server errors
+                               or a secondary rate limit, in short, or None.
     checkpoint_open(NAME, KEY) the shell's checkpoint, opened for this process and every call it
                                makes: returns (the first run's start when it resumed or None, how
                                many answers it can read back), or (None, 0) with no checkpoint.
@@ -23,7 +24,7 @@ place of running gh itself:
                                nothing should be asked then.
     checkpoint_value(NAME, DEFAULT), checkpoint_close(), replays()   as the shell's.
 
-Retries of server errors and, with GH_ALLOWANCE_WAIT=1 in the environment, the wait for GitHub's
+Retries of server errors and secondary rate limits and, with GH_ALLOWANCE_WAIT=1 in the environment, the wait for GitHub's
 reset are the shell's, so every call through run() has them.
 
 The run is GHA_RUN, set here to this process and a random part when nothing set it (the system

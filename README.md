@@ -4649,9 +4649,9 @@ per bucket (GraphQL by GraphQL, REST by REST), and stops the run once what is le
 allowance, how much is left and when it resets in ET, exits 75 (or the reader's own documented
 code), and never prints a partial answer as a whole one. So that a bulk read finishes in one run
 (claude-config#4830), the helper tries a read again when GitHub answers a server error (5xx) or a
-secondary rate limit, three more times after 2, 8 and 32 seconds (or GitHub's Retry-After), and
-then names the status and the tries; a server error is never waited on as if the allowance would
-reset. A call GitHub refuses for the rate limit (403 or 429 with nothing left) stops the run with
+secondary rate limit, three more times after 2, 8 and 32 seconds (or GitHub's Retry-After), no
+wait ever longer than 300 seconds however many retries are set, and then names the status and the
+tries; neither is waited on as if the allowance would reset. A call GitHub refuses for the rate limit (403 or 429 with nothing left) stops the run with
 75, never gh's own exit. A reader that sets `GH_ALLOWANCE_WAIT=1` waits for GitHub's reset in place
 of stopping, never asking under the floor; `tools/merge-gap-report.sh` and `merge-ahead.sh price`
 do so by default. A reader can open a checkpoint (`gha_checkpoint_open`, under
