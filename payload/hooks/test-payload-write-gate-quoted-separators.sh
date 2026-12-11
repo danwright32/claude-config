@@ -170,7 +170,7 @@ echo "a command the shared reader cannot read"
 # it is, as a command string that cannot be read has. Run inside a payload folder, where a write
 # need not name one, it is refused as a command the gate could not read.
 reader_fails(){ # reader_fails <command>: whether lib/shell-words.py gives up on it
-  python3 - "$DIR/lib/shell-words.py" "$1" <<'PY'
+  python3 -B - "$DIR/lib/shell-words.py" "$1" <<'PY'
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("shell_words", sys.argv[1])
 sw = importlib.util.module_from_spec(spec)
@@ -183,8 +183,10 @@ sys.exit(1)
 PY
 }
 unread_case(){ # unread_case <command> <cwd>: run it past the gate, having seen the reader give up on it
-  if reader_fails "$1"; then check "the reader gives up on: ${1:0:60}" ok
-  else check "the reader gives up on: ${1:0:60}" "it read the command, so the case after this one proves nothing"; fi
+  # The command holds a line break, and a check is named on one line.
+  local shown; shown="$(printf '%s' "$1" | tr '\n' ' ')"
+  if reader_fails "$1"; then check "the reader gives up on: ${shown:0:60}" ok
+  else check "the reader gives up on: ${shown:0:60}" "it read the command, so the case after this one proves nothing"; fi
   runbash "$1" "$2"
 }
 unread_case "sed -i 's|a|b|g' payload/LESSONS.md
@@ -205,7 +207,7 @@ unread_case "cp <(sort a | uniq) payload/hooks/new.sh
 refused "#4417 a copy from a process substitution holding a bar, in a command with a bracket that never closes, is refused"
 unread_case "grep -E 'a|b' payload/LESSONS.md
 echo 'never closed" "$FIX/dev"
-refused "#4417 a search of a payload file in a command with a quote that never closes is refused, which it was not"
+refused "#4417 a search of a payload file in a command with a quote that never closes is refused"
 unread_case "sed -i 's|a|b|g' $FIX/elsewhere/a.txt
 echo 'never closed" "$FIX/elsewhere"
 allowed "#4417 the same sed on a file outside any checkout, in a command naming no payload path, is let through"
@@ -225,12 +227,12 @@ echo 'never closed" "$FIX/elsewhere/payload"
 allowed "#4417 the same perl run inside a payload folder outside any checkout is let through"
 unread_case "cat payload/LESSONS.md
 (echo never closed" "$FIX/dev"
-allowed "#4417 a command the reader cannot read that holds no such mark is judged by its pieces and let through, as it was"
+allowed "#4417 a command the reader cannot read that holds no such mark is judged by its pieces and let through"
 unread_case "sed -i s/a/b/ payload/LESSONS.md
 (echo never closed" "$FIX/dev"
-refused "#4417 and a write in one is refused for its piece, as it was"
+refused "#4417 and a write in one is refused for its piece"
 
-echo "what is let through, and what is refused, as it was"
+echo "what is let through, and what is refused for a piece of the cut"
 
 runbash "grep -E 'a|b' payload/LESSONS.md" "$FIX/dev"
 allowed "#4417 a search of a payload file for a quoted pattern holding a bar is let through"
@@ -243,27 +245,27 @@ allowed "#4417 an echo of quoted separators beside a read of a payload file is l
 runbash "awk -F'|' '{print \$1; print \$2}' payload/LESSONS.md | sort" "$FIX/dev"
 allowed "#4417 an awk that reads a payload file with a quoted bar and semicolon is let through"
 runbash "echo 'x; rm payload/LESSONS.md'" "$FIX/dev"
-allowed "#4417 an echo of single quoted words that read as a remove of a payload file is let through, as it was"
+allowed "#4417 an echo of single quoted words that read as a remove of a payload file is let through"
 # The cut at every separator is still made and every piece of it still judged, so a command
 # refused for one of its pieces before this reading was added is refused now.
 runbash "grep 'x; rm payload/LESSONS.md' notes.txt" "$FIX/dev"
-refused "#4417 a search for quoted words that read as a remove of a payload file is refused, as it was"
+refused "#4417 a search for quoted words that read as a remove of a payload file is refused"
 runbash "cd payload && sed -i 's|a|b|g' LESSONS.md" "$FIX/dev"
-refused "#4417 the sed after a cd into the payload folder is refused, as it was"
+refused "#4417 the sed after a cd into the payload folder is refused"
 # The whole command is judged by its words at each blank, as every piece is, so a quoted word
 # holding a separator and then a payload path reads as a payload path to a command that writes.
 # The file it names is not under payload: this refusal is the known cost of judging the whole.
 runbash "rm -f /tmp/x 'note; payload/x'" "$FIX/dev"
-refused "#4417 a remove of a file whose quoted name holds a semicolon and then a payload path is refused, which it was not"
+refused "#4417 a remove of a file whose quoted name holds a semicolon and then a payload path is refused"
 
 echo "what is still let through"
 
 # No part of this gate reads what find does with -delete or -exec, so a find is let through
 # whatever its words hold. These hold that answer in place: when find is read, they change with it.
 runbash "find payload -regex '.*\\.(orig|rej)' -delete" "$FIX/dev"
-allowed "#4417 a find that deletes payload files matching a quoted pattern holding a bar is let through, as it was"
+allowed "#4417 a find that deletes payload files matching a quoted pattern holding a bar is let through"
 runbash "find payload -name '*.md' -exec sed -i 's|a|b|g' {} +" "$FIX/dev"
-allowed "#4417 a find that runs an in place sed with a quoted bar on payload files is let through, as it was"
+allowed "#4417 a find that runs an in place sed with a quoted bar on payload files is let through"
 
 case "$(ps -o command= -p "$WPID" 2>/dev/null || true)" in
   *claude-sync*watch*) check "the stand in watcher lived to the end of the suite" ok ;;
