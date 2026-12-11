@@ -195,7 +195,12 @@ ahead_maybe_tick(){   # $1 = 1 at a look at GitHub
       ahead_once conflict "#$pr and #$TURN_HEAD_PR cannot be merged together, so #$pr is not tested ahead of its turn on top of it." || true ;;
     wait) mah_ok tick ;;
     off) mah_ok tick; ahead_line="declined:$why"; why="${ans#off }"
-      ahead_once "off:$ahead_line" "#$pr is not tested ahead of its turn on top of #$TURN_HEAD_PR (the merge line's reason: ${why% calls=*})." || true
+      if ahead_once "off:$ahead_line" "#$pr is not tested ahead of its turn on top of #$TURN_HEAD_PR (the merge line's reason: ${why% calls=*})."; then
+        case "$why" in
+          brake-unreadable*|brake-unpriced*)
+            ahead_spool "The merge line in $slug did not test #$pr ahead of its turn: its spending brake could not count what the line has spent (${why% calls=*}), so no ahead test starts until it can." ;;
+        esac
+      fi
       ! ahead_lasting "${ahead_line#declined:}" || ahead_stop=1 ;;
     unreadable) mah_ok tick
       ahead_once "unreadable:$why" "The merge line could not read what it needs to test #$pr ahead of its turn (${ans% calls=*}), so it asks again at the next look." || true ;;

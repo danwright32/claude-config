@@ -1053,6 +1053,13 @@ printf '%s\n' "off ineligible queue calls=4" > "$ST/ls-tick"
 ahead_run
 check_eq "#4772 a reason that can pass is asked again" "2" "$(args_of tick | grep -c .)"
 check_eq "#4772 and said once" "1" "$(printf '%s\n' "$out" | grep -c "is not tested ahead of its turn")"
+# A brake that cannot count what the line spent is said and noted in the issue spool, once.
+ahead_world
+printf '%s\n' "off brake-unpriced entries=2 calls=3" > "$ST/ls-tick"
+ahead_run
+check "#4772 a brake that cannot price the line's runs is said" "(the merge line's reason: brake-unpriced entries=2)." "$out"
+check "#4772 and noted in the issue spool" "its spending brake could not count what the line has spent (brake-unpriced entries=2)" "$(spool)"
+check_eq "#4772 once" "1" "$(spool | grep -c 'spending brake could not count')"
 
 # WAITING ON A TEST STILL RUNNING when the turn comes, for no longer than a run here takes.
 ahead_world

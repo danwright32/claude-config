@@ -353,6 +353,22 @@ check "#4772 hits whose real heads skipped what the ahead run ran net to nothing
 world; seed 10 20 0 hit 30; merges 10
 out="$(tick)"
 check "#4772 a full main push after a hit raises the figure" "tick: off brake-tripped until=$((NOW + 86400)) net=30.00" "$out"
+# What the brake cannot price or read never counts as nothing: no ahead run starts on it.
+world; seed 10 20 0 hit; merges 10
+f="$LD/ahead/seed1.json"; jq -c '.cost.ahead = null' "$f" > "$f.t" && mv "$f.t" "$f"
+out="$(tick)"
+check "#4772 an ahead run whose price could not be read keeps the line off, never counted as 0" "tick: off brake-unpriced entries=1" "$out"
+world; seed 10 20 0 hit null; merges 10
+out="$(tick)"
+check "#4772 a main push whose price could not be read keeps the line off, never counted as 0" "tick: off brake-unpriced entries=10" "$out"
+world; seed 10 20 0 hit; merges 10
+f="$LD/ahead/seed1.json"; jq -c 'del(.cost.main_push)' "$f" > "$f.t" && mv "$f.t" "$f"
+check "#4772 a main push not priced yet is no fault" "tick: running run=501" "$(tick)"
+world; seed 10 20 0 hit; merges 10; printf 'not json' > "$LD/ahead/seed1.json"
+check "#4772 a ledger entry that cannot be read keeps the line off" "tick: off brake-unreadable" "$(tick)"
+world; seed 3 20 20 miss-tree; merges 10; chmod 000 "$LD/merged.jsonl"
+out="$(tick)"; chmod 644 "$LD/merged.jsonl"
+check "#4772 a merge record that cannot be read keeps the line off, never read as no merges" "tick: off brake-unreadable" "$out"
 world; put GET "repos/$R/contents/.claude/merge-ahead.json" "$(printf '%s' "$SWITCH" | jq -c '.brake = {tolerance: 10}')"; seed 3 20 20 miss-tree; merges 10
 out="$(tick)"
 check "#4772 a net figure under the tolerance does not trip" "tick: running run=501" "$out"

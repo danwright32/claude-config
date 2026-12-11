@@ -933,9 +933,11 @@ brake_standing(){   # brake_standing <now>: 0 with b_until while it stands
 }
 # brake_judge <now> <workflows hash>: sets b_net (net Linux minutes per merged pull request, or
 # "unmeasured" below the minimum sample), b_merges, b_since, b_unpriced; 0 when it trips now, having
-# written the brake.
+# written the brake; 1 when it does not; 2 when the ledger or the merge record cannot be read, and 3
+# when a run in the window could not be priced, neither of which is ever counted as nothing spent. A
+# price not taken yet (no key) is no fault; one taken and unreadable is written as null.
 brake_judge(){
-  local now="$1" wsha="$2" since ended rebase wf_line merges
+  local now="$1" wsha="$2" since ended rebase wf_line merges files parsed summary
   since=$(( now - b_days * 86400 ))
   ended="$(num_or "$(field_of "$line_dir/brake.ended" ended)" 0)"
   [ "$ended" -le "$since" ] || since="$ended"
@@ -952,16 +954,26 @@ brake_judge(){
   [ "$rebase" -le "$since" ] || since="$rebase"
   b_since="$since"
   merges=0
-  [ -f "$line_dir/merged.jsonl" ] && merges="$(jq -R -n --argjson s "$since" '[inputs | fromjson? | select(type == "object" and (.recorded | type) == "number" and .recorded >= $s)] | length' "$line_dir/merged.jsonl" 2>/dev/null)"
-  b_merges="$(num_or "$merges" 0)"
-  read -r b_sum b_unpriced <<< "$(all_entries | jq -r --argjson s "$since" --arg w "$wsha" '
+  if [ -e "$line_dir/merged.jsonl" ]; then
+    merges="$(jq -R -n --argjson s "$since" '[inputs | fromjson? | select(type == "object" and (.recorded | type) == "number" and .recorded >= $s)] | length' "$line_dir/merged.jsonl" 2>/dev/null)" || merges=""
+  fi
+  case "$merges" in ''|*[!0-9]*) b_net=unreadable; return 2 ;; esac
+  b_merges="$merges"
+  # Every entry file is read, or the brake cannot say what the line spent.
+  files="$(find "$(ledger_dir)" -maxdepth 1 -name '*.json' -type f 2>/dev/null | wc -l | tr -d ' ')"
+  summary="$(all_entries)" || summary=""
+  parsed="$(printf '%s' "$summary" | jq -r 'length' 2>/dev/null)"
+  [ -n "$parsed" ] && [ "$parsed" = "$files" ] || { b_net=unreadable; return 2; }
+  read -r b_sum b_unpriced <<< "$(printf '%s' "$summary" | jq -r --argjson s "$since" --arg w "$wsha" '
     [.[] | select(.created >= $s and .workflows_sha == $w and ((.runs // []) | map(select(.id != null)) | length) > 0)] as $e
-    | [$e[] | select((.cost.ahead | type) == "number")] as $p
+    | [$e[] | select(((.cost // {}) | has("ahead") and .ahead == null) or ((.cost // {}) | has("main_push") and .main_push == null))] as $u
+    | [$e[] | select((.cost.ahead | type) == "number" and ((.cost // {}) | has("main_push") and .main_push == null | not))] as $p
     | ([$p[] | .cost.ahead + (.cost.main_push // 0)
         - (if .consumer.outcome == "hit" and (.cost.consumer | type) == "number" then ([.cost.ahead - .cost.consumer, 0] | max) else 0 end)] | add // 0) as $sum
-    | "\($sum) \(($e | length) - ($p | length))"' 2>/dev/null)"
-  b_sum="${b_sum:-0}"; b_unpriced="$(num_or "$b_unpriced" 0)"
+    | "\($sum) \($u | length)"' 2>/dev/null)"
+  [[ "$b_sum" =~ ^-?[0-9]+([.][0-9]+)?$ ]] && [[ "$b_unpriced" =~ ^[0-9]+$ ]] || { b_net=unreadable; return 2; }
   if [ "$b_merges" -lt "$b_min" ] || [ "$b_merges" -eq 0 ]; then b_net=unmeasured; return 1; fi
+  [ "$b_unpriced" -eq 0 ] || { b_net=unpriced; return 3; }
   b_net="$(awk -v s="$b_sum" -v m="$b_merges" 'BEGIN { printf "%.2f", s / m }')"
   awk -v n="$b_net" -v t="$b_tol" 'BEGIN { exit !(n > t) }' || return 1
   { printf 'until %s\nsince %s\nwhy net %s Linux minutes per merged pull request over %s merges since %s, above the tolerance %s\n' \
@@ -1135,7 +1147,7 @@ dispatch_all(){   # dispatch_all <repo> <h>
 }
 
 cmd_tick(){
-  local repo="" pr="" hpr="" ticket="" pid="" account="" h hold e why_prev="" restarts=0 facts verdict wf wsha
+  local repo="" pr="" hpr="" ticket="" pid="" account="" h hold e why_prev="" restarts=0 facts verdict wf wsha rc
   now=""
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -1235,7 +1247,12 @@ cmd_tick(){
     printf '%s\n' "$ans" > "$tmp/wf"
     declares_ahead "$tmp/wf" || say_as tick "off undeclared $wf"
   done
-  if brake_judge "$now" "$wsha"; then say_as tick "off brake-tripped until=$b_until net=$b_net merges=$b_merges tolerance=$b_tol"; fi
+  brake_judge "$now" "$wsha"; rc=$?
+  case "$rc" in
+    0) say_as tick "off brake-tripped until=$b_until net=$b_net merges=$b_merges tolerance=$b_tol" ;;
+    2) say_as tick "off brake-unreadable the ledger or the merge record under $line_dir could not be read" ;;
+    3) say_as tick "off brake-unpriced entries=$b_unpriced" ;;
+  esac
 
   # The tree's name: the base, the ordered pull requests and heads, and the workflows, so a retry, a
   # restart or the other Mac building the same tree arrive at the same branch.
