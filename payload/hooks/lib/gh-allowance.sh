@@ -90,8 +90,8 @@
 # in place of asking GitHub, and only the rest are asked. A run never reads back answers it kept
 # itself, so a fresh run asks exactly what it always did. The folder and its files are its owner's
 # alone (700 and 600). The answers are GitHub's own bodies, so a reader keeps them only while a run
-# could still resume: it closes the checkpoint when it ends on its own, whatever it found, and keeps
-# it only when it was stopped or killed. A folder left more than a day is removed by the next open
+# could still resume: it closes the checkpoint when it ends whole, and keeps it when it was stopped,
+# killed, or left something unread for a read GitHub did not answer. A folder left more than a day is removed by the next open
 # of any checkpoint, whatever its NAME.
 #   gha_checkpoint_open NAME KEY    sets and exports GHA_CHECKPOINT; GHA_CKPT_RESUMED is the first
 #                                   run's start (epoch seconds) when it resumed, empty when fresh, and
