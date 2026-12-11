@@ -677,6 +677,10 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     // The text of the mod's exempt pairings file, where it is not the empty list, and the file failing to be read with these words.
     pairings?: string
     pairingsFails?: string
+    // Folders on disk that are in no checkout, with everything under each: the engine answers that
+    // each is there, and mod-kit finds no working tree around it. A path outside every checkout
+    // that is not listed here is not on disk.
+    outside?: string[]
     // Folders removed from disk: a program started in one fails to start, as the engine's spawn
     // does, and the engine answers that each is not there.
     gone?: string[]
@@ -754,12 +758,13 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   const ok = (stdout: string): Run => ({ exitCode: 0, stdout, stderr: '' })
   const answer = (r: Run) => ({ value: { ...r, isStdoutTruncated: false, isStderrTruncated: false } }) as never
 
-  // A checkout is there until a test removes it, and so are the root folder and the home folder
-  // itself; nothing else is.
+  // A checkout is there until a test removes it, and so are the root folder, the home folder itself
+  // and each folder a test put outside every checkout; nothing else is.
+  const isOutside = (path: string) => (tctl.outside ?? []).some(o => path === o || path.startsWith(`${o}/`))
   on('fs.exists', ($, e) =>
     (tctl.existsFails?.includes(e.path)
       ? { deny: `EIO: i/o error, stat '${e.path}'` }
-      : { value: !isGone(e.path) && (e.path === '/' || e.path === HOME || rootOf(e.path) !== undefined) }) as never,
+      : { value: !isGone(e.path) && (e.path === '/' || e.path === HOME || rootOf(e.path) !== undefined || isOutside(e.path)) }) as never,
   )
   on('fs.read', ($, e) => {
     if (e.path.endsWith('/pairings.json')) {

@@ -7,7 +7,7 @@
 // Every count is a join a script can run over the lines the mod writes. A count whose line no
 // module writes yet answers as not measured, never as zero.
 
-import { KINDS_OF_WORK, WHAT_IT_IS_FOR } from './offer-format-4.ts'
+import { KINDS_OF_WORK, WHAT_IT_IS_FOR, isFields } from './offer-format-4.ts'
 import { pairingName, samePairing, type KindOfWork, type Pairing, type PairingsRead, type WhatItIsFor } from './pairings-format-1.ts'
 import { DIR_SHOWN, ERRORS, FORMAT, linesIn, type Lines } from './records.ts'
 
@@ -79,6 +79,8 @@ export type Tallies = {
   pairs: PairTally[]
   unlabeled: number
   released: number
+  /** Picks left out because their job was offered again and Dan answered the offer made in their place. */
+  offeredAgain: number
   seeded: { measured: boolean; count: number }
   exempt: { byReason: [string, number][]; crossed: number }
   pairings: PairingsRead
@@ -96,6 +98,8 @@ export type Tallies = {
 }
 
 const text = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined)
+// The offers whose pick a line says its offer was made in place of, from the line's `replaced` list.
+const picksReplaced = (v: unknown): string[] => (Array.isArray(v) ? v.flatMap((x: unknown) => (isFields(x) && x.what === 'pick' && typeof x.offer === 'string' ? [x.offer] : [])) : [])
 const timeOf = (v: unknown): number | undefined => {
   const s = text(v)
   if (s === undefined) return undefined
@@ -140,6 +144,8 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
   }
   const picks = new Map<string, { t: number; k: KindOfWork; f: WhatItIsFor; picked: string; recommended: unknown }>()
   const results = new Map<string, { t: number; verdict: unknown }>()
+  const offeredInPlace = new Map<string, string>()
+  const answeredOffers = new Set<string>()
   const declined = new Map<string, number>()
   const byReason = new Map<string, number>()
   const paired: { t: number; k: unknown; f: unknown }[] = []
@@ -193,8 +199,12 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
   each('decisions', (kind, t, session, l) => {
     const offer = text(l.offer)
     const subject = text(l.subject)
-    if (kind === 'offered') step(session, { t, n: n++, what: 'offered' })
-    else if (kind === 'picked' || kind === 'declined') {
+    if (kind === 'offered') {
+      step(session, { t, n: n++, what: 'offered' })
+      // The last offer made in place of a pick is the one the guard keeps for it.
+      if (offer !== undefined) for (const old of picksReplaced(l.replaced)) offeredInPlace.set(old, offer)
+    } else if (kind === 'picked' || kind === 'declined') {
+      if (offer !== undefined) answeredOffers.add(offer)
       if (!among(KINDS_OF_WORK, l.kindOfWork) || !among(WHAT_IT_IS_FOR, l.whatItIsFor)) {
         if (inWindow(t)) unlabeled += 1
         return
@@ -345,6 +355,16 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
     if (refusedRun) offers.neverFollowed += 1
   }
 
+  // A pick whose job was offered again, once Dan answered the offer made in its place, is the same
+  // job as that answer: counted once, under the later offer where he picked there.
+  let offeredAgain = 0
+  for (const [old, by] of offeredInPlace) {
+    const pick = picks.get(old)
+    if (pick === undefined || !answeredOffers.has(by)) continue
+    picks.delete(old)
+    if (inWindow(pick.t)) offeredAgain += 1
+  }
+
   // The picks, by pairing. A release and a seeded pass write no picked line, so neither is one.
   const pairs = new Map<string, PairTally>()
   const pairOf = (k: KindOfWork, f: WhatItIsFor): PairTally => {
@@ -413,6 +433,7 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
     pairs: [...pairs.values()].sort((a, b) => b.asked + b.bigger + b.noneBigger - (a.asked + a.bigger + a.noneBigger) || pairingName(a).localeCompare(pairingName(b))),
     unlabeled,
     released,
+    offeredAgain,
     seeded: { measured: measured(SEEDED_KIND), count: seeded },
     exempt: { byReason: [...byReason].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])), crossed },
     pairings,
@@ -505,7 +526,7 @@ export const reviewLines = (t: Tallies): string[] => {
     )
   }
   if (t.unlabeled > 0) out.push(`  ${many(t.unlabeled, 'answer')} carried a label outside the two lists, or no pick, and ${t.unlabeled === 1 ? 'is' : 'are'} in no pairing.`)
-  out.push(`  Left out of the picks: ${many(t.released, 'release')}, ${t.seeded.measured ? many(t.seeded.count, 'seeded pass', 'seeded passes') : 'seeded passes not measured (nothing writes a line for one yet)'}.`)
+  out.push(`  Left out of the picks: ${many(t.released, 'release')}, ${t.seeded.measured ? many(t.seeded.count, 'seeded pass', 'seeded passes') : 'seeded passes not measured (nothing writes a line for one yet)'}, ${many(t.offeredAgain, 'pick')} whose job was offered again.`)
 
   out.push('', 'Exemptions')
   out.push(`  By reason: ${t.exempt.byReason.length ? t.exempt.byReason.map(([reason, n]) => `${reason} ${n}`).join(', ') : 'none recorded'}.`)
