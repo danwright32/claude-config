@@ -179,6 +179,23 @@ unstatus POST "repos/$R/merges"
 out="$(tick)"
 check "#4772 the rerun goes on from the branch already made" "tick: running run=501" "$out"
 check_eq "#4772 and the branch was made once" "1" "$(callsof "POST repos/$R/git/refs")"
+# Killed after the merge landed and before the ledger said so: the retried merge gets GitHub's 204,
+# and the branch already holding the merge of both heads is adopted, never declined.
+world
+tick >/dev/null
+f="$LD/ahead/$H.json"; jq -c '.state = "ref-created" | .merge_sha = null | .runs = []' "$f" > "$f.t" && mv "$f.t" "$f"
+put POST "repos/$R/merges" ''
+put GET "repos/$R/git/ref/heads/$B" "{\"object\":{\"sha\":\"$M\"}}"
+put GET "repos/$R/git/commits/$M" "{\"parents\":[{\"sha\":\"$H1\"},{\"sha\":\"$H2\"}]}"
+out="$(tick)"
+check "#4772 a merge that landed before a kill is adopted on the retry's 204" "tick: running run=501" "$out"
+check_eq "#4772 and the entry records that merge, not nothing-to-merge" "dispatched $M" "$(entry "$H" | jq -r '"\(.state) \(.merge_sha)"')"
+check_eq "#4772 and its branch is kept" "0" "$(callsof "DELETE repos/$R/git/refs/heads/$B")"
+# A 204 with the branch still at the holder's head is a real nothing to merge.
+world
+put POST "repos/$R/merges" ''
+put GET "repos/$R/git/ref/heads/$B" "{\"object\":{\"sha\":\"$H1\"}}"
+check "#4772 a 204 with the branch still at the holder's head is nothing to merge" "tick: off nothing-to-merge" "$(tick)"
 # A branch already there at the holder's head (a run that crashed before recording it) is adopted.
 world
 entry_dir="$LD/ahead"; mkdir -p "$entry_dir"

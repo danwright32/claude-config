@@ -1296,10 +1296,19 @@ advance(){   # advance <repo> <h>
       got="$(printf '%s' "$ans" | jq -r '.sha // empty' 2>/dev/null)"
       parents="$(printf '%s' "$ans" | jq -r '[.parents[]?.sha] | join(" ")' 2>/dev/null)"
       if [ -z "$got" ]; then
-        # 204: the holder's head already holds the second head, so there is nothing to test ahead.
-        delete_branch "$1" "$branch" || true
-        entry_set "$2" '.state = "declined" | .why = "nothing-to-merge"'
-        say_as tick "off nothing-to-merge"
+        # 204: the base already holds the head. A branch that has moved off the holder's head holds a
+        # merge an earlier try made before it could record it, adopted when it is this tree's; one
+        # still at the holder's head means the holder already holds the second head.
+        api "repos/$1/git/ref/heads/$branch" || say_as tick "unreadable api-error $branch"
+        got="$(printf '%s' "$ans" | jq -r '.object.sha // empty' 2>/dev/null)"
+        [ -n "$got" ] || say_as tick "unreadable api-error $branch"
+        if [ "$got" = "$h1" ]; then
+          delete_branch "$1" "$branch" || true
+          entry_set "$2" '.state = "declined" | .why = "nothing-to-merge"'
+          say_as tick "off nothing-to-merge"
+        fi
+        api "repos/$1/git/commits/$got" || say_as tick "unreadable api-error $branch"
+        parents="$(printf '%s' "$ans" | jq -r '[.parents[]?.sha] | join(" ")' 2>/dev/null)"
       fi
       # Exactly two parents, the line so far first: a CI that reads the change from the first parent
       # reads only the second pull request's change.
