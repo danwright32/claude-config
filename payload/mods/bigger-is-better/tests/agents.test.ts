@@ -510,7 +510,7 @@ test('a dispatch under his pick replaces one under an exemption, and a builder t
   expect(dispatchesKept(w)).toHaveLength(1)
   expect(dispatchesKept(w)[0]).toMatchObject({ offer: 'o1' })
   expect(dispatchesKept(w)[0]?.exempt).toBeUndefined()
-  expect(w.decisions().filter(l => l.kind === 'dispatched')[1]).toMatchObject({ offer: 'o1', replaced: 'exempt' })
+  expect(w.decisions().filter(l => l.kind === 'dispatched')[1]).toMatchObject({ offer: 'o1', replaced: [{ what: 'dispatch', route: 'exempt' }] })
   await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)
   expect(passesKept(w)[0]).toMatchObject({ kind: 'claimed', offer: 'o1' })
 })
@@ -1423,4 +1423,40 @@ test("R28: on a Claude Code too old for the guard, a builder's first claim under
   expect(w.errors()).toHaveLength(1)
   expect(builderPasses(w)).toEqual([])
   expect(w.store[key]).toEqual(standing)
+})
+
+// ---- What a builder's claim says it replaced (#4768) ----
+
+test("#4768: a builder's claim written over a pass the guard kept and could not read says so in its answer and in its decisions line, and one that replaced nothing says nothing of it", KIT, async ($, on) => {
+  const w = await app($, on)
+  await dispatched($, w)
+  const first = await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)
+  expect(first.deny).toBeUndefined()
+  expect(said(first)).not.toContain('did not read as one')
+  expect(w.decisions().filter(l => l.kind === 'claimed')[0]?.replaced).toBeUndefined()
+  const key = Object.keys(w.store).find(k => k.startsWith('pass:')) ?? ''
+  w.store[key] = { ...passesKept(w)[0], kind: 'mislaid' }
+  const r = await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)
+  expect(r.deny).toBeUndefined()
+  expect(said(r)).toContain(
+    ' The guard kept 1 pass for it that did not read as one (its kind is none a pass has), and this claim replaces it: it is kept in ~/.claude-bigger-is-better/errors.jsonl.',
+  )
+  expect(w.decisions().filter(l => l.kind === 'claimed').at(-1)).toMatchObject({ offer: 'o1', agent: 'a1', replaced: [{ what: 'unread', why: 'its kind is none a pass has' }] })
+  expect(builderPasses(w).map(p => p.kind)).toEqual(['claimed'])
+})
+
+test("#4768: a builder's claim under a pairing sets no pass aside: over a pass the guard kept and could not read it is not kept, said as the guard's own failure, and no decisions line says it replaced one", KIT, async ($, on) => {
+  const w = await app($, on)
+  w.tctl.pairings = fileOf(ENTRY)
+  expect((await tool($, DISPATCH, { issue: 16, pairing: UPKEEP, path: APP })).deny).toBeUndefined()
+  expect((await tool($, CLAIM, { issue: 16, path: WT_FILE }, BUILDER)).deny).toBeUndefined()
+  const key = Object.keys(w.store).find(k => k.startsWith('pass:')) ?? ''
+  const mislaid = { ...passesKept(w)[0], kind: 'mislaid' }
+  w.store[key] = mislaid
+  const again = await tool($, CLAIM, { issue: 16, path: WT_FILE }, BUILDER)
+  expect(again.deny).toContain('The bigger is better guard could not keep the pass for this claim')
+  expect(again.deny).toContain('nothing was claimed')
+  expect(w.store[key]).toEqual(mislaid)
+  expect(w.decisions().filter(l => l.kind === 'paired')).toHaveLength(1)
+  expect(w.decisions().filter(l => l.kind === 'paired')[0]?.replaced).toBeUndefined()
 })

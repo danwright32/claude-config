@@ -9322,9 +9322,18 @@ measured and set by #4186.
   or an issue within a day, and the result of each was refused until then with words that said
   the claim was in another repository. So the main session's claim there is refused (`detached`
   in `claim-refused`) with the way out: check out the job's branch, or name a path in the
-  worktree the job is built in. A dispatched agent's claim there is kept for the issue its
-  dispatch names (`onIssue` in `hooks/agents.ts`): the pass is the issue's, it lasts, the merge
-  that closes the issue ends it, and a result is placed for it. A checkout on no branch names
+  worktree the job is built in. The design tool claims through the same code, and there the
+  refusal is its own (`detached` in `design-refused`): it says nothing was bound and to send the
+  design call again, where it used to be worded and logged as a claim's. So is every other
+  refusal of that code (`claimUnder` in `hooks/passes.ts`, which takes the call it is made by):
+  an offer with no pick of Dan's in this session and a path in no checkout or not on disk yet
+  are logged under the tool that was called, and wherever an answer says what was left undone
+  or which call to send again, the answer for a pass the store would not keep among them, it
+  names that call, so a session refused through the design tool is never told to send a claim.
+  Whether a call is refused is the same for both tools. A dispatched agent's
+  claim there is kept for the issue its dispatch names (`onIssue` in `hooks/agents.ts`): the
+  pass is the issue's, it lasts, the merge that closes the issue ends it, and a result is placed
+  for it. A checkout on no branch names
   no issue, so the watcher finds that pass by who made the change: `passFor` takes the agent of
   the call and looks among the passes of this session for one that agent holds on an issue of
   the repository, and a change there by anyone else is under no pass. An exemption, an urgent
@@ -9821,10 +9830,13 @@ with one answer, and makes the answer reach the branch as a pass.
   one direction where the offer holds the other, or that names an offer of no bigger version.
   Then it calls `claimFor` in `hooks/passes.ts`, which is the claim tool's own code: the pass is
   a `claimed` pass from Dan, the line he is shown is the claim's line, and an offer still
-  waiting, closed with no pick or answered in another session is refused in the claim's words.
-  Last it writes a `design-settled` line to `decisions.jsonl` naming the offer, the direction and
-  the file. A reader that exits any other way, prints more than can be read whole or cannot be
-  found is the mod's own failure, kept and said to Dan, and binds nothing.
+  waiting, closed with no pick or answered in another session is refused where a claim would
+  be, as the design call's own refusal: logged in `design-refused` with the claim's reason
+  (`unanswered`, `declined`, `another-session`, `unknown-offer`, `no-checkout`,
+  `path-not-there`, `detached`), and where it says which call to send again, that is the design
+  call. Last it writes a `design-settled` line to `decisions.jsonl` naming the offer, the
+  direction and the file. A reader that exits any other way, prints more than can be read whole
+  or cannot be found is the mod's own failure, kept and said to Dan, and binds nothing.
 - **No format changed.** The pass is format 1's `claimed` pass and the offer is the stored offer
   as it is, so no offer format module changed for it and nothing was added to the frozen suite's
   list. `hooks/design.ts` takes `OFFER_ID`, `isFields` and the type `StoredPick` from the current
@@ -10178,9 +10190,12 @@ pick of the bigger version"), which a merge could then wait on with nothing able
   dispatch tool's check that an offer answered in another session already covers the issue reads
   the record where the issue's live pass now names another offer. The clearing out keeps an
   offer while a subject claimed under it still has a pass or its record does not read, and
-  removes the record with the offer (`jobs` in the `swept` line). A claim's and a cover's
-  decisions lines name the offer of each pass they replaced (`replacedOffer`, and `offer` in a
-  cover's `replaced` list) beside its kind.
+  removes the record with the offer (`jobs` in the `swept` line). A decisions line that says its
+  write replaced something lists each thing under `replaced`, in one shape whichever tool wrote
+  the line (`Replaced` in `hooks/records.ts`, which the function that writes every line takes no
+  other shape under): a live pass by its kind, its offer where it was a claim and the issue of a
+  cover's write, a pass that did not read by why, a pick offered again by its offer, a dispatch
+  by its route and a result by its label ("A job offered again" below).
 - **A refused result says what the guard found**, in the refusal and in its `result-refused`
   event (`stored`, `picked`, `dispatched`, `claimed`, `here`): whether the offer is stored and
   which version Dan picked, each dispatch still kept that names it, and each claim under it with
@@ -10272,7 +10287,8 @@ with `tests/test-bigger-is-better-review.sh`. What ran in real sessions is under
   against the recommendation, and for bigger picks the ceilings met, short, not judged and still
   pending. It also counts exemptions by reason, exemptions that crossed their bar, changes seen
   only afterwards, questions owed to Dan and unanswered, merges of a bigger pick with no result,
-  and judgement time. Releases are counted apart from the picks.
+  judgement time, and the reads of the stored offers merge judgments timed, with the slowest
+  (#4811). Releases are counted apart from the picks.
 - **A count whose line nothing writes prints as not measured, never as zero.** Until the guard
   refuses a change (#4185) no module writes a `held` line or a `seeded` one, so the review joins
   from the would have held lines and says so, and prints holds and seeded passes as not
@@ -10316,7 +10332,9 @@ with `tests/test-bigger-is-better-review.sh`. What ran in real sessions is under
   answers nothing for a clean week. It speaks for a mod that never wrote a record of a session
   start, for one that recorded none in the window, for a record file that could not be read,
   for errors of the mod's own, for questions unanswered for over a day, for merges of a bigger
-  pick with no result and for exemptions past their bar. "Never started" is what keeps a silent
+  pick with no result, for exemptions past their bar, and for a read of the stored offers before
+  a merge that took more than half the 10 seconds Claude Code gives a guard (#4811); a line that
+  goes out names the week's slowest such read. "Never started" is what keeps a silent
   week meaning a healthy one (R13). The window is the last 7 days, or everything since the last
   line where that went out longer ago, so nothing between two lines is dropped. A question
   still unanswered is said every week until it is answered.
@@ -11644,6 +11662,17 @@ Must always be true:
   the sweep in `hooks/passes.ts` uses too), at the first command mod-kit reads as a merge, once
   for the whole command. About 195 offers were stored in those six days, so about 450 at the 14
   days an offer is kept: one local read each.
+- **The dispatches are read once per merge, not once per pick (#4811).** Looking up what names
+  each of this session's bigger picks read every dispatch the store keeps for each pick, so a
+  session holding 53 picks (the most any session held on the work MacBook on 2026-12-10, against
+  318 offers and 335 dispatches) made about 18,000 reads per merge. In the mod's test engine
+  that judgment took about 0.9 seconds, and about 9.5 seconds on a store ten times the size,
+  against Claude Code's 10 seconds for a guard. `unclaimedPicks` now reads the dispatches at most
+  once, from the keys the judgment read, through `dispatchesKept` in `hooks/agents.ts`, and
+  `namedBy` takes them, so the reads grow with the store and not with picks times dispatches.
+  Every offer is still read: a pick left unread would let a merge through unheld. Each judgment
+  writes an `offers-read` line with its milliseconds, the offers it read and the picks it looked
+  up, and the weekly line names the slowest (above, "Reviews and exempt pairings").
 - **The hold** is added in `pullJudged`, so it holds on every route that finds the pull request
   (the command's word for it, its branch, a repository its folder may be in). It is one hold
   for the pull request however many picks stand, each named newest first by its job, its offer
@@ -11679,13 +11708,65 @@ Must always be true:
   the pick alone would repeat every turn for a pick whose job was offered again or never built.
 - **Not covered.** The hold cannot tell that a pull request under a pass is the pick's job: a
   job built on a branch already exempted, or claimed under another offer, merges unheld. A pick
-  whose job was offered again, or never built, is named at every merge of a pull request under
-  no pass until its offer is swept. A merge from a folder in no checkout, and one naming with
-  `--repo` another repository than its folder's, were judged for nothing, as before this change,
+  whose job was offered again by an offer that did not say so ("A job offered again" below), or
+  never built, is named at every merge of a pull request under no pass until its offer is swept.
+  A merge from a folder in no checkout, and one naming with `--repo` another repository than its folder's, were judged for nothing, as before this change,
   until #4788 ("Merges the hold did not place" below).
   A merge another session sends, or one made on GitHub itself, is not this hook's. A pick that
   already shipped unclaimed still has no result on record: the hold stops the next one and
   repairs none.
+
+### A job offered again (#4744, #4768), built 2026-12-10
+
+The version Dan picked on 2026-12-10, "Bigger (Recommended)", for both issues as one change. It
+is `hooks/again.ts` and `hooks/replaced.ts`, with `offeredAgain` in `hooks/unclaimed.ts`,
+`replacedTold` in `hooks/passes.ts` and the `Replaced` type in `hooks/records.ts`.
+
+- **Why the link is explicit.** An offer holds no repository, branch or job, only a free text
+  subject, so nothing in two offers says they are one job. From 2026-12-03 to 2026-12-10 on the
+  work MacBook 20 of 200 bigger picks had no claim, cover, dispatch or settled design, and 4 of
+  those were a first offer followed 1 to 10 minutes later by a second for the same job. A rule
+  of "same session and same subject" would have caught none of the 4 (three predate the subject
+  field, and the fourth's second offer had no bigger version, so no subject), and a time window
+  would retire real picks in a session that offers jobs back to back. So the session says it,
+  with `replaces` on the new offer, and the guard checks what it can. The personal MacBook's
+  logs were not read.
+- **What is checked, at the offer.** The hook on the offer tool is `again.ts`'s. It splits
+  `replaces` off the input before the offer is read, since the offer's reader refuses a field it
+  has no place for, and refuses the offer, storing nothing, unless the offer named is stored and
+  reads, Dan picked its bigger version, he did so in this session, no offer he has answered
+  already took its place, and nothing names it. Each has its own sentence and its own `why` on
+  a `refused` line of the events file (`replaces-not-an-id`, `-not-stored`, `-unread`,
+  `-pending`, `-no-pick`, `-not-bigger`, `-another-session`, `-replaced`, `-named`), the kind an
+  offer refused for its fields writes, so the weekly review counts it among the offers refused.
+- **Where the link is kept.** A stored offer's format is frozen (L1010), so the link is a record
+  of its own, `replaced:<the earlier offer>`, format 1: the offer made in its place, when, and
+  the session. `takeOffer` writes it only once the new offer is stored, over whatever the key
+  held, so the last offer made in place of a pick is the one its record names. The `offered`
+  decisions line lists the pick under `replaced` only where the record was kept; where it could
+  not be, the offer stands and its answer says the pick still counts. The clearing out removes
+  the record with the offer it is kept for (`offeredAgain` in the `swept` line).
+- **When a pick is retired, and where.** Only where it is read: `unclaimedPicks` leaves a pick
+  out once its record reads, was written by this session, and names an offer the store holds
+  that Dan has answered, with a pick or with none. An offer still waiting on him, a record that
+  does not read, one another session wrote and one naming an offer that is gone each retire
+  nothing, so the merge hold stands until he answers. The hold's own wording is unchanged. A
+  refused result for the earlier offer names the offer that replaced it, and the weekly review
+  leaves the earlier pick out of its counts and says how many it left out, by the last
+  `offered` line that names each pick, as the store keeps the last record.
+- **The tool asks for it.** An offer the main session makes with no `replaces`, while it holds
+  bigger picks nothing names, is told which (the newest five, then a count) and how to send it
+  again as one of them, ahead of the call that asks Dan, which still ends the answer. An agent
+  is told nothing of them: it cannot know which job an earlier pick of the session was.
+- **One family of words, one shape on record.** Every answer whose write replaced something
+  ends in `replacedTold`'s words: a claim over a claim under another offer, a claim or a cover
+  over passes that did not read (#4768, which the builder's claim and the cover used to leave
+  out), and an offer over a pick. Every decisions line says it under `replaced` in the one shape
+  above, held by the type of the function that writes the line.
+- **Not covered.** A job offered again in another session, one offered again by an offer that
+  does not say so, and the picks left unbuilt before this shipped. A session can name a pick
+  that is not the same job: the guard cannot check that, so Dan is shown a line each time and
+  the earlier pick is retired only by his own answer to the new offer.
 
 ### Merges the hold did not place (#4788), built 2026-12-10
 

@@ -89,6 +89,12 @@ CLAUDE_HOME="${CLAUDE_HOME:-$HOME/.claude}"
 SYNC_REPO="${SYNC_REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 PAYLOAD="$SYNC_REPO/payload"
 
+# The run this process reads GitHub under, where a read keeps the allowance floor (hooks/lib/
+# gh-allowance.sh, claude-config#4841). Set once, so every such read of the process shares one stop,
+# and with a random part, since the system hands a process id out again and a later process must
+# not take up this one's stop. A run a caller named is kept.
+: "${GHA_RUN:=claude-sync.$$.$RANDOM$RANDOM}"
+
 # ---- the one over-cap rule, shared with the suite that enforces it (claude-config#370) ----
 # Resolved from THIS SCRIPT's OWN location, never from SYNC_REPO. The test suite points SYNC_REPO
 # at a throwaway directory holding no payload at all, so a lib looked for there is absent in every
@@ -13444,10 +13450,29 @@ remote_ci_state(){   # $1 = commit sha  [$2 = the one check to read, by name]
   [ -n "${1:-}" ] || { printf 'unreadable'; return 0; }
   # gh's complaint is kept, because ONE kind of unreadable has a cause and an end worth saying: the
   # account's REST limit used up, usually by another session on this Mac (claude-config#593).
+  # Asked unnamed, by the watcher, the status line and newest_tested_ancestor's walk, up to
+  # SYNC_CI_TESTED_SEARCH a tick, so it goes through the allowance floor (claude-config#4841): once
+  # an answer leaves the account under the floor kept for merges, the rest of this run asks nothing
+  # more and reads as allowance-floor. The run is this claude-sync process's, GHA_RUN, set at the top.
+  # The named read is the sync pull request's merge, which the floor keeps room for, so it is plain.
+  # A clone without the helper reads as it did before it.
+  local held=() lib="$SYNC_SELF_PAYLOAD/hooks/lib/gh-allowance.sh"
+  [ -n "${2:-}" ] || [ ! -f "$lib" ] \
+    || held=(env GH_ALLOWANCE_GH="$gh" GHA_RUN="$GHA_RUN" bash "$lib")
   local err rc=0
   err="$(mktemp "${TMPDIR:-/tmp}/claude-sync-ci-err.XXXXXXXX" 2>/dev/null)" || err=""
-  out="$(${bound[@]+"${bound[@]}"} "$gh" api "repos/$slug/commits/$1/check-runs" \
-        --jq "$jq" 2>"${err:-/dev/null}")" || rc=$?
+  if [ "${#held[@]}" -gt 0 ]; then
+    out="$("${held[@]}" call api "repos/$slug/commits/$1/check-runs" \
+          --jq "$jq" 2>"${err:-/dev/null}")" || rc=$?
+  else
+    out="$(${bound[@]+"${bound[@]}"} "$gh" api "repos/$slug/commits/$1/check-runs" \
+          --jq "$jq" 2>"${err:-/dev/null}")" || rc=$?
+  fi
+  if [ "$rc" -eq 75 ] && [ "${#held[@]}" -gt 0 ]; then
+    [ -n "$err" ] && rm -f "$err"
+    printf 'allowance-floor'
+    return 0
+  fi
   if [ "$rc" -eq 124 ] && [ -n "${2:-}" ]; then
     [ -n "$err" ] && rm -f "$err"
     printf 'timed-out'
@@ -13502,8 +13527,15 @@ neutral"*) printf 'cancelled'; return 0 ;; esac
 # time, said in Eastern time. A secondary limit, which remote_ci_state recognised from gh's own
 # error text, has no time to quote, so it is named as that rather than handed a time nobody should
 # wait for (L11).
-ci_rate_limit_note(){   # $1 = rate-limited | rate-limited-secondary -> one clause
-  local gh reading remaining reset now when
+ci_rate_limit_note(){   # $1 = rate-limited | rate-limited-secondary | allowance-floor -> one clause
+  local gh reading remaining reset now when said
+  # Held by this run's own floor, not refused by GitHub: the helper recorded why, and until when.
+  if [ "${1:-}" = "allowance-floor" ]; then
+    said="$(GHA_RUN="$GHA_RUN" bash "$SYNC_SELF_PAYLOAD/hooks/lib/gh-allowance.sh" said 2>/dev/null || true)"
+    [ -n "$said" ] || said="the allowance of this Mac's gh account fell under it"
+    printf "this run stopped reading GitHub at the allowance floor, because %s" "$said"
+    return 0
+  fi
   if [ "${1:-}" = "rate-limited-secondary" ]; then
     printf "GitHub refused the read under a secondary rate limit, which it lifts after a short wait"
     return 0
@@ -13740,7 +13772,7 @@ ci_gate_blocks_pull(){   # -> 0 when the automatic pull must be skipped
       # A rate limit is unreadable like the rest, on the same clock and under the same outcome, but
       # it is said as itself, with when it ends (claude-config#593). "Check that gh is logged in"
       # sends somebody to fix a login that is fine while another session holds the limit.
-      case "$state" in rate-limited*) ci_why="$(ci_rate_limit_note "$state")" ;; esac
+      case "$state" in rate-limited*|allowance-floor) ci_why="$(ci_rate_limit_note "$state")" ;; esac
       case "$ci_since" in
         ''|*[!0-9]*)
           # The transition into the condition. Told once, here: the watcher fires on every edit and
@@ -13762,7 +13794,9 @@ ci_gate_blocks_pull(){   # -> 0 when the automatic pull must be skipped
       # Written back on EVERY path out of this arm, because the read above cleared the file. Miss
       # one and the clock silently restarts on each run, so it can never reach its own window and
       # the escape this whole arm exists for never fires (L514).
-      printf '%s %s\n' "$ci_since" "$ci_told" > "$CI_UNREADABLE_SINCE_FILE" 2>/dev/null || true
+      # The second line is the cause as this run read it, for status, which runs later as another
+      # process and cannot read it again without spending a call on it.
+      printf '%s %s\n%s\n' "$ci_since" "$ci_told" "$ci_why" > "$CI_UNREADABLE_SINCE_FILE" 2>/dev/null || true
       if [ "$ci_expired" = 1 ]; then
         if [ -n "$ci_why" ]; then
           echo "claude-sync: whether the shared repo's newest commit (${sha:0:8}) passed its tests has been unreadable for $(duration_in_words "$(( ci_now - ci_since ))"), which is longer than the $(duration_in_words "$ci_window") this waits, so it was applied here WITHOUT a verdict. Nothing judged it but the hook suite this Mac runs after an apply. The cause right now: $ci_why. Until the gh account stops being drained, every commit arrives this way." >&2
@@ -16386,15 +16420,20 @@ report_blocked_clone(){
 }
 
 report_ci_unreadable(){
-  local since now elapsed window="${SYNC_CI_UNREADABLE_AFTER:-10800}"
+  local since now elapsed why advice window="${SYNC_CI_UNREADABLE_AFTER:-10800}"
   [ -f "$CI_UNREADABLE_SINCE_FILE" ] || return 0
   since="$(awk 'NR==1{print $1}' "$CI_UNREADABLE_SINCE_FILE" 2>/dev/null)"
   case "$since" in ''|*[!0-9]*) return 0 ;; esac
   now="$(date +%s)"; elapsed=$(( now - since ))
+  # A cause the last run read (a rate limit, the allowance floor) is said as itself: the login is
+  # fine then, and the advice to check it sends somebody to fix nothing.
+  why="$(awk 'NR==2' "$CI_UNREADABLE_SINCE_FILE" 2>/dev/null)"
+  if [ -n "$why" ]; then advice="The cause, as the last run to try read it: ${why/#this run/it}."
+  else advice="Check that gh is installed and logged in."; fi
   if [ "$elapsed" -ge "$window" ] 2>/dev/null; then
-    echo "config is arriving WITHOUT a verdict: whether the shared repo's head passed its tests could not be read for $(duration_in_words "$elapsed"), which is past the $(duration_in_words "$window") this waits, so it is being applied unjudged. Only the hook suite run after each apply is judging it. Check that gh is installed and logged in."
+    echo "config is arriving WITHOUT a verdict: whether the shared repo's head passed its tests could not be read for $(duration_in_words "$elapsed"), which is past the $(duration_in_words "$window") this waits, so it is being applied unjudged. Only the hook suite run after each apply is judging it. $advice"
   else
-    echo "the shared repo's test verdict could not be read for the last $(duration_in_words "$elapsed"), so config is being held back. After $(duration_in_words "$window") it is applied anyway rather than held for ever. Check that gh is installed and logged in."
+    echo "the shared repo's test verdict could not be read for the last $(duration_in_words "$elapsed"), so config is being held back. After $(duration_in_words "$window") it is applied anyway rather than held for ever. $advice"
   fi
 }
 
@@ -16723,6 +16762,12 @@ report_behind_tested(){
     # The gate takes nothing in below a head that failed or was cancelled, so no commit here is
     # one the watcher will take in, and the receiving stuck line says why.
     red|cancelled) return 0 ;;
+    # Held by this run's own allowance floor, with gh and its login fine: said as that, with the
+    # allowance left, so nobody is sent to fix a login.
+    allowance-floor)
+      n="$(git -C "$SYNC_REPO" rev-list --count "HEAD..$up" 2>/dev/null || true)"
+      echo "this clone is $(commits_in_words "${n:-?}") behind main, and whether any of them passed its tests was not read: $(ci_rate_limit_note "$state"). So whether it is behind main's newest tested commit is unknown until the allowance resets; nothing needs fixing on this Mac.$look"
+      return 0 ;;
     *)
       n="$(git -C "$SYNC_REPO" rev-list --count "HEAD..$up" 2>/dev/null || true)"
       echo "this clone is $(commits_in_words "${n:-?}") behind main, and whether any of them passed its tests could not be read ($state), so whether it is behind main's newest tested commit is unknown. Check that gh is installed and logged in.$look"
@@ -17467,6 +17512,9 @@ other_clone_branch_notice(){   # $1 dir  $2 branch  $3 head  $4 commits behind  
   if [ "$OC_MERGED_READ" -eq 0 ]; then
     OC_MERGED_READ=2
     if [ -f "$SYNC_SELF_PAYLOAD/hooks/lib/merged-prs.sh" ] && . "$SYNC_SELF_PAYLOAD/hooks/lib/merged-prs.sh"; then
+      # A notice, read on every run that finds such a checkout, so it keeps the allowance floor
+      # kept for merges, which the list keeps only for a caller that asks (claude-config#4841).
+      MERGED_PRS_FLOOR=1
       if slug="$(repo_slug)" && [ -n "$slug" ]; then
         OC_MERGED="$(merged_prs "$(sync_gh)" 400 --repo "$slug")" && OC_MERGED_READ=1
       else

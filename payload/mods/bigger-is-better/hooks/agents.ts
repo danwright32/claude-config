@@ -47,6 +47,7 @@ import {
   bare,
   base,
   claimLine,
+  claimReplaced,
   claimedUnder,
   exemptLine,
   heldAt,
@@ -63,8 +64,8 @@ import {
   placedThere,
   refusal,
   refused,
+  replacedBy,
   replacedSaid,
-  replacedTold,
   sha256,
   strangers,
   unkept,
@@ -402,14 +403,31 @@ export async function sweptDispatches($: EngineInterface): Promise<void> {
  * is for saying what was found, never for passing a builder. Throws when the store fails.
  */
 export async function dispatchedUnder($: EngineInterface, offer: string): Promise<{ subject: string; issue: number }[]> {
-  const found: { subject: string; issue: number }[] = []
-  for (const key of (await $.store.keys()).filter(k => k.startsWith(DISPATCH_PREFIX))) {
+  return dispatchedFor(await dispatchesKept($, await $.store.keys()), offer)
+}
+
+/** A dispatch the store holds under Dan's pick of an offer: that offer, and its issue by its subject. */
+export type DispatchKept = { offer: string; subject: string; issue: number }
+
+/**
+ * Every dispatch the store holds under a pick among `keys`, each read once, read as
+ * `dispatchedUnder` reads one: a dispatch a later one replaced is no longer held, and one that
+ * does not read is passed over. Throws when the store fails.
+ */
+export async function dispatchesKept($: EngineInterface, keys: readonly string[]): Promise<DispatchKept[]> {
+  const found: DispatchKept[] = []
+  for (const key of keys) {
+    if (!key.startsWith(DISPATCH_PREFIX)) continue
     const v: unknown = (await readAt($, key)).value
     const read = isFields(v) && typeof v.subject === 'string' ? readDispatch(v.subject, v) : undefined
-    if (read !== undefined && 'dispatch' in read && read.dispatch.offer === offer) found.push({ subject: read.dispatch.subject, issue: read.dispatch.issue })
+    if (read !== undefined && 'dispatch' in read && read.dispatch.offer !== undefined) found.push({ offer: read.dispatch.offer, subject: read.dispatch.subject, issue: read.dispatch.issue })
   }
   return found
 }
+
+/** The dispatches among `kept` held under Dan's pick of `offer`, as `dispatchedUnder` answers them. */
+export const dispatchedFor = (kept: readonly DispatchKept[], offer: string): { subject: string; issue: number }[] =>
+  kept.filter(d => d.offer === offer).map(d => ({ subject: d.subject, issue: d.issue }))
 
 // ---- The tools ----
 
@@ -615,7 +633,7 @@ async function takeDispatch($: EngineInterface, input: Record<string, unknown>, 
       return urgentOtherIssue($, tieTo, tie.other, main)
     }
   }
-  const replaced = kept.replaced !== undefined ? { replaced: routeOf(kept.replaced) } : {}
+  const replaced = replacedSaid(kept.replaced !== undefined ? [{ what: 'dispatch', route: routeOf(kept.replaced) }] : [])
   await $.ui.log(to.line)
   await logged($, DECISIONS, 'dispatched', { ...to.record, ...replaced }, `write the decisions line for the dispatch of issue #${issue}`, `the dispatch stands in the guard's store and is missing from ${DECISIONS}`)
   return { result: to.result }
@@ -732,15 +750,18 @@ async function agentClaim($: EngineInterface, input: Record<string, unknown>, ag
       $,
       DECISIONS,
       'claimed',
-      { offer: id, subject: subject.key, picked: pass.picked, kindOfWork: pass.kindOfWork, whatItIsFor: pass.whatItIsFor, lasting: subject.lasting, issue, agent, ...replacedSaid(kept.replaced) },
+      { offer: id, subject: subject.key, picked: pass.picked, kindOfWork: pass.kindOfWork, whatItIsFor: pass.whatItIsFor, lasting: subject.lasting, issue, agent, ...replacedSaid(replacedBy(kept)) },
       `write the decisions line for the claim of offer ${id}`,
       `the claim stands in the guard's store and is missing from ${DECISIONS}`,
     )
-    return { result: `Changes to ${subject.shown} are now built under offer ${id}, ${asked(stored)}: ${bare(versionOf(stored).what)}. Build that version and no other. ${more}${replacedTold(kept.replaced, id, subject.shown)}` }
+    return { result: `Changes to ${subject.shown} are now built under offer ${id}, ${asked(stored)}: ${bare(versionOf(stored).what)}. Build that version and no other. ${more}${await claimReplaced($, kept, id, subject.shown)}` }
   }
   const underHis = (standing: Pass, whose: string) =>
     `${subject.shown} is already being built under ${standing.offer !== undefined ? `Dan's pick (offer ${standing.offer})` : "a pass from Dan's own answer"}, and ${whose} never replaces his answer. Carry on under that pass.`
-  const replacedOf = (k: { replaced?: Pass }) => (k.replaced !== undefined ? { replaced: k.replaced.kind } : {})
+  // What a tool's pass replaced is the live pass it was written over and nothing else: keepPass sets
+  // a pass that does not read aside only for a claim under Dan's pick, so the answers below say
+  // nothing of one.
+  const replacedOf = (k: Parameters<typeof replacedBy>[0]) => replacedSaid(replacedBy(k))
   const lasts = subject.lasting ? '' : ' This session only.'
 
   if (d.released !== undefined) {
@@ -846,7 +867,7 @@ async function agentClaim($: EngineInterface, input: Record<string, unknown>, ag
     $,
     DECISIONS,
     'exempt',
-    { reason, why, kindOfWork: d.kindOfWork, whatItIsFor: d.whatItIsFor, subject: subject.key, lasting: subject.lasting, issue, agent, ...(kept.replaced !== undefined ? { replaced: kept.replaced.kind } : {}) },
+    { reason, why, kindOfWork: d.kindOfWork, whatItIsFor: d.whatItIsFor, subject: subject.key, lasting: subject.lasting, issue, agent, ...replacedOf(kept) },
     'write the decisions line for this exemption',
     `the exemption stands in the guard's store and is missing from ${DECISIONS}`,
   )

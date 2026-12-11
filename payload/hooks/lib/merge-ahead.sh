@@ -270,9 +270,25 @@ die(){ printf 'merge-ahead: %s\n' "$1" >&2; exit 2; }
 need_value(){ [ "$2" -ge 2 ] || die "$1 needs a value after it."; }
 for t in jq gh; do command -v "$t" >/dev/null 2>&1 || die "$t is not on PATH."; done
 
+LIB_DIR="${BASH_SOURCE[0]%/*}"; [ "$LIB_DIR" != "${BASH_SOURCE[0]}" ] || LIB_DIR=.
+# shellcheck source=gh-allowance.sh
+. "$LIB_DIR/gh-allowance.sh" 2>/dev/null || die "gh-allowance.sh is missing beside this script, so it could not keep the GitHub allowance floor."
+
 calls=0
-# Sets ans to the answer and returns gh's exit. Never in a command substitution, which would lose the count.
-api(){ calls=$((calls + 1)); ans="$(gh api "$@" 2>/dev/null)"; }
+# Sets ans to the answer and returns gh's exit. Never in a command substitution, which would lose the
+# count and the stop. A call through it keeps the allowance floor (gh-allowance.sh, #4841): once an
+# answer leaves the hour's allowance under it, the next call is not made and the subcommand answers
+# unreadable allowance-floor, saying why on stderr.
+api(){
+  local rc
+  calls=$((calls + 1)); ans="$(gha_gh api "$@" 2>/dev/null)"; rc=$?
+  if [ "$rc" -eq "$GHA_STOP_EXIT" ]; then
+    calls=$((calls - 1)); gha_stopped
+    printf '%s merge-ahead %s stopped, because %s.\n' "$GHA_MARK" "$sub" "$GHA_SAID" >&2
+    say_unreadable "$sub" allowance-floor
+  fi
+  return "$rc"
+}
 
 # Its own folder by parameter expansion, never dirname (claude-config#1104, test-lib-self-locate.sh),
 # made absolute once for the rate table and the ledger's lock library beside it.
@@ -731,6 +747,8 @@ cmd_enabled(){
   if [ -e "$LINE_DIR/OFF" ]; then printf 'enabled: off off-file read=none calls=0\n'; return 0; fi
   mktmp
   calls=1
+  # A merge reads the switch, and the allowance floor keeps room for merges, so this read is not
+  # held by it: held, it would answer off and the merge would go on without its line.
   ans="$(gh api "repos/$repo/contents/.claude/merge-ahead.json" -H "Accept: application/vnd.github.raw" 2>"$tmp/err")"; rc=$?
   if [ "$rc" -ne 0 ]; then
     # gh names GitHub's status at the end of its error line, and a path that is not there is a 404.
@@ -1590,7 +1608,9 @@ cmd_sweep(){
   for v in "$now" "$orphan" "$keep"; do case "$v" in ''|*[!0-9]*) die "sweep: --now, --orphan-age and --retention must be whole numbers of seconds." ;; esac; done
   mktmp
   load_reuse_re
-  api "repos/$repo/git/matching-refs/heads/merge-line/?per_page=100" || say_unreadable sweep api-error
+  # A merge runs the sweep, so its list of the line's branches is not held by the allowance floor.
+  calls=$((calls + 1))
+  ans="$(gh api "repos/$repo/git/matching-refs/heads/merge-line/?per_page=100" 2>/dev/null)" || say_unreadable sweep api-error
   refs="$(printf '%s' "$ans" | jq -c '
     if type == "array" and all(.[]; type == "object" and (.ref | type) == "string") then
       [.[] | select(.ref | startswith("refs/heads/merge-line/")) | {name: (.ref | ltrimstr("refs/heads/")), sha: (.object.sha // "")}]

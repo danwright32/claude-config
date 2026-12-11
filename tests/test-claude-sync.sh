@@ -7155,9 +7155,12 @@ IGH="$WORK/idgap-home"; IGR="$WORK/idgap-repo"; IGLOCK="$WORK/idgap-lock"; IGBIN
 mkdir -p "$IGH/skills/g" "$IGR/payload" "$IGBIN"
 echo '{"hooks":{}}' > "$IGH/settings.json"; mkskill "$IGH/skills/g/SKILL.md" 'G'
 igenv(){ echo "CLAUDE_HOME=$IGH SYNC_REPO=$IGR SYNC_LOCK=$IGLOCK SYNC_NO_GIT=1 SYNC_NO_NOTIFY=1 SYNC_LOCK_WAIT=1"; }
+# The real mkdir is reached by name through the default path (command -p), never by a full path to a
+# system binary: the drafts gate's cost check judges this suite, and the gate reads every program a
+# line names by path, which on GitHub's Linux runners is a file of megabytes (#4870).
 cat > "$IGBIN/mkdir" <<MK
 #!/usr/bin/env bash
-/bin/mkdir "\$@" || exit \$?
+command -p mkdir "\$@" || exit \$?
 if [ "\${!#}" = "$IGLOCK" ]; then
   n=0
   while [ ! -f "$WORK/idgap-go" ] && [ "\$n" -lt $((HANG_S * 10)) ]; do sleep 0.1; n=\$((n + 1)); done
@@ -7179,7 +7182,7 @@ check "#4728 the run that took it finishes, and releases it" "[ $rc_ig1 -eq 0 ] 
 
 # A run that dies in that gap leaves a lock with no owner for good, so the folder's own age decides:
 # older than SYNC_LOCK_ID_MAX_AGE, it is broken as a dead owner's is.
-rm -rf "$IGLOCK" "$IGR/payload/skills"; /bin/mkdir -p "$IGLOCK"
+rm -rf "$IGLOCK" "$IGR/payload/skills"; mkdir -p "$IGLOCK"
 touch -t "$(date_minus_days_stamp 1)" "$IGLOCK"
 out_igd="$(env $(igenv) bash "$SCRIPT" push 2>&1)"; rc_igd=$?
 check "#4728 a lock that never got an owner and is older than SYNC_LOCK_ID_MAX_AGE is taken over" \
@@ -7189,7 +7192,7 @@ check "#4728 and the run says it broke it, and why" "line_has \"\$out_igd\" 'rec
 # over once the folder reaches that age, and not before. Whole seconds on both clocks, and the age
 # is set here, not measured: older than the floor of 5 is reached no sooner than 6 after the second
 # the folder is dated.
-rm -rf "$IGLOCK" "$IGR/payload/skills"; /bin/mkdir -p "$IGLOCK"
+rm -rf "$IGLOCK" "$IGR/payload/skills"; mkdir -p "$IGLOCK"
 ig_m0="$(stat -c %Y "$IGLOCK" 2>/dev/null || stat -f %m "$IGLOCK")"
 out_igy="$(env $(igenv) SYNC_LOCK_ID_MAX_AGE=5 SYNC_LOCK_WAIT=60 bash "$SCRIPT" push 2>&1)"; rc_igy=$?
 ig_took=$(( $(date +%s) - ig_m0 ))
@@ -7198,7 +7201,7 @@ check "#4728 a young lock with no owner is taken over once it is older than SYNC
 check "#4728 and the run waited for that age before taking it (${ig_took}s after the folder was made)" "[ $ig_took -ge 6 ]" "$out_igy"
 # Below that floor the setting is refused for the default, since at 0 a live run's folder would be
 # broken a second after its mkdir: a young ownerless lock is still held through a short wait.
-rm -rf "$IGLOCK" "$IGR/payload/skills"; /bin/mkdir -p "$IGLOCK"
+rm -rf "$IGLOCK" "$IGR/payload/skills"; mkdir -p "$IGLOCK"
 out_ig0="$(env $(igenv) SYNC_LOCK_ID_MAX_AGE=0 SYNC_LOCK_WAIT=3 bash "$SCRIPT" push 2>&1)"; rc_ig0=$?
 check "#4728 SYNC_LOCK_ID_MAX_AGE=0 does not let a young lock with no owner be broken" \
   "[ $rc_ig0 -ne 0 ] && [ -d '$IGLOCK' ] && [ ! -f '$IGR/payload/skills/g/SKILL.md' ]" "$out_ig0"
@@ -7206,7 +7209,7 @@ check "#4728 SYNC_LOCK_ID_MAX_AGE=0 does not let a young lock with no owner be b
 # A folder dated ahead of now was made before the clock went back, so its age cannot be judged and
 # it is treated as before: no live owner, broken at once rather than waited on until the clock
 # catches up.
-rm -rf "$IGLOCK" "$IGR/payload/skills"; /bin/mkdir -p "$IGLOCK"
+rm -rf "$IGLOCK" "$IGR/payload/skills"; mkdir -p "$IGLOCK"
 touch -t "$(date -v+1d '+%Y%m%d%H%M' 2>/dev/null || date -d '1 day' '+%Y%m%d%H%M')" "$IGLOCK"
 out_igf="$(env $(igenv) bash "$SCRIPT" push 2>&1)"; rc_igf=$?
 check "#4728 a lock with no owner dated a day ahead is taken over at once, not waited on" \
@@ -7214,7 +7217,7 @@ check "#4728 a lock with no owner dated a day ahead is taken over at once, not w
 
 # A typed pull meeting a lock whose owner is not yet written waits in turn as it does for a live
 # holder: it says so, naming the holder as just starting, and holds the place at the front.
-rm -rf "$IGLOCK" "$IGLOCK.next"; /bin/mkdir -p "$IGLOCK"
+rm -rf "$IGLOCK" "$IGLOCK.next"; mkdir -p "$IGLOCK"
 env $(igenv) SYNC_LOCK_ID_MAX_AGE=600 SYNC_PULL_LOCK_WAIT=600 bash "$SCRIPT" pull > "$WORK/idgap-pull.out" 2>&1 & IG_PULL=$!
 hang_wait '[ "$(cat "$IGLOCK.next" 2>/dev/null)" = "$IG_PULL" ] && grep -q "waiting for" "$WORK/idgap-pull.out"' || true
 check "#4728 a typed pull holds the place at the front behind a lock whose owner is not yet written" \
@@ -16515,6 +16518,63 @@ out_rl4="$(CI_RL_KIND=other403 CI_RESET="$_rl_reset" ci_case ratelimited4 rateli
 check "#593 a 403 that is not a rate limit is not called one" \
   "case \"\$out_rl4\" in *'rate limit'*) false ;; *'could not read whether'*) true ;; *) false ;; esac"
 
+# THE ALLOWANCE FLOOR (claude-config#4841). The watcher's verdict reads go through
+# lib/gh-allowance.sh, so a run that has already seen the account's allowance fall under the floor
+# kept for merges asks GitHub nothing more and says so, rather than spending the reserve one commit
+# at a time. The run is held here by a call made through the helper first, under the same GHA_RUN,
+# with a stand in gh that answers as gh does under GH_DEBUG=api with 100 of 5000 left.
+_gha_dir="$WORK/ci-gha-state"; mkdir -p "$_gha_dir"
+cat > "$WORK/ci-low-gh" <<STUB
+#!/usr/bin/env bash
+. "${SCRIPT%/*}/payload/hooks/gh-allowance-fixtures/fake-log.sh"
+gha_fake_log core 100
+printf '[]\n'
+STUB
+chmod +x "$WORK/ci-low-gh"
+GH_ALLOWANCE_GH="$WORK/ci-low-gh" GH_ALLOWANCE_STATE_DIR="$_gha_dir" GHA_RUN=ci-held \
+  bash "${SCRIPT%/*}/payload/hooks/lib/gh-allowance.sh" call api user >/dev/null 2>&1
+check "#4841 the fixture really holds the run (its stop is recorded)" \
+  "[ -f '$_gha_dir/gh-allowance-stop.ci-held' ]"
+: > "$CI_CALLS"
+out_floor="$(GH_ALLOWANCE_STATE_DIR="$_gha_dir" GHA_RUN=ci-held ci_case floor success)"
+dbg "#4841 allowance floor: $out_floor"
+check "#4841 a run held at the allowance floor does not ask GitHub for the verdict" \
+  "! grep -q 'check-runs' '$CI_CALLS'"
+check "#4841 so the head is not applied on a verdict nobody read" "! ci_applied floor"
+check "#4841 and it names the allowance floor as the cause, not gh's login" \
+  "case \"\$out_floor\" in *'allowance'*'floor'*) true ;; *) false ;; esac"
+check "#4841 and it is the unreadable outcome, on the same clock as a rate limit" \
+  "case \"\$out_floor\" in *'SEND-OUTCOME ci-unreadable'*) true ;; *) false ;; esac"
+# The control: the same tick in a run nobody held reads the verdict and applies a green head, so
+# the refusal above is the floor's and not the fixture's.
+: > "$CI_CALLS"
+out_floor_ok="$(GH_ALLOWANCE_STATE_DIR="$_gha_dir" GHA_RUN=ci-free ci_case floor-free success)"
+check "#4841 a run not held reads the verdict through the helper and applies a green head" \
+  "grep -q 'check-runs' '$CI_CALLS' && ci_applied floor-free"
+# status, in the held run, on the clone the floor left behind main: the line saying it is behind
+# names the floor and the allowance left, and sends nobody to check a login that is fine.
+out_floor_st="$(GH_ALLOWANCE_STATE_DIR="$_gha_dir" GHA_RUN=ci-held CI_STATE=success SYNC_GH="$CIBIN/gh" \
+  SYNC_REPO_SLUG="$CI_SLUG" SYNC_CLONE_REGISTRY="$CI_REG" CLAUDE_HOME="$(ci_home floor)" SYNC_REPO="$(ci_repo floor)" \
+  SYNC_NO_NOTIFY=1 bash "$SCRIPT" status 2>&1)"
+dbg "#4841 allowance floor, status: $out_floor_st"
+check "#4841 status says the allowance floor held the read of whether main's commits passed" \
+  "case \"\$out_floor_st\" in *'behind main'*'allowance floor'*'100 of 5000'*) true ;; *) false ;; esac"
+check "#4841 and sends nobody to check gh's login for it" \
+  "case \"\$out_floor_st\" in *'Check that gh is installed and logged in'*) false ;; *) true ;; esac"
+# The run is more than a process id, which the system hands out again: a stop an older process left
+# under the id alone does not hold the claude-sync that is given the same id. The driver files that
+# stop under its own process id and then becomes claude-sync, so the two ids are one.
+cat > "$WORK/ci-reuse.sh" <<DRV
+#!/usr/bin/env bash
+printf '9999999999\tan older process\n' > "$_gha_dir/gh-allowance-stop.claude-sync_\$\$"
+exec bash "$SCRIPT" "\$@"
+DRV
+: > "$CI_CALLS"
+out_reuse="$(unset GHA_RUN; GH_ALLOWANCE_STATE_DIR="$_gha_dir" SCRIPT="$WORK/ci-reuse.sh" ci_case reuse success)"
+dbg "#4841 a reused process id: $out_reuse"
+check "#4841 a stop filed under a process id alone does not hold the claude-sync given that id" \
+  "grep -q 'check-runs' '$CI_CALLS' && ci_applied reuse"
+
 # AN UNREADABLE VERDICT MUST NOT BLOCK FOR EVER (claude-config#327). Failing closed is right while
 # the answer might still arrive, and wrong once it is clear no answer is coming: gh not logged in,
 # no network, or a remote that is not GitHub all produce this state permanently, and the gate then
@@ -16748,8 +16808,8 @@ check "#391 and says nothing at all once there is no record" \
   "[ -z \"\$out_rdstk2\" ]"
 # The record ci_publish_a keeps: 15 cases and the two clock commits, every one on the shared main
 # when it was published, so no refusal above passed on a commit that was never there (#2460).
-check "#2460 every commit A published reached the shared main, all 17 of them" \
-  "[ \"\$(grep -c '^landed ' '$WORK/ci-publish.log')\" -eq 17 ] && ! grep -q '^MISSING ' '$WORK/ci-publish.log'"
+check "#2460 every commit A published reached the shared main, all 20 of them" \
+  "[ \"\$(grep -c '^landed ' '$WORK/ci-publish.log')\" -eq 20 ] && ! grep -q '^MISSING ' '$WORK/ci-publish.log'"
 
 section "== the Mac that SENT a commit learns when its tests failed (#340) =="
 # needs: only a commit CI has passed is applied automatically

@@ -12,7 +12,7 @@ import settledQuestions from './bigger-is-better-questions.fixture.ts'
 import { HUNDRED, NONE, TWO, WORDS_ONLY, withPath } from './fixtures.ts'
 import { API_MERGE_FIXTURES } from './mod-kit/tests/api-merge-fixtures.ts'
 import { FORMAT_1_PICKED } from './stored-format-1.ts'
-import { APP, HOME, KIT, KIT_SCOPE_LIVE, OLD_RELEASE, T0, answered, answeredUnread, ask, atRest, daysMeasured, engine, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
+import { APP, HOME, KIT, KIT_SCOPE_LIVE, OLD_RELEASE, T0, answered, answeredUnread, ask, atRest, daysMeasured, engine, handed, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
 daysMeasured()
 
@@ -225,7 +225,7 @@ test('a result for a job an agent claimed under the bigger pick is recorded afte
   const r = await result($, ONE_TEN)
   expect(r.deny).toBeUndefined()
   expect(kept(w)).toMatchObject([{ offer: 'o1', subject: SUBJECT, shown: SHOWN, verdict: 'met' }])
-  expect(of(w.decisions(), 'claimed').at(-1)).toMatchObject({ offer: 'o2', agent: 'a2', replaced: 'claimed', replacedOffer: 'o1' })
+  expect(of(w.decisions(), 'claimed').at(-1)).toMatchObject({ offer: 'o2', agent: 'a2', replaced: [{ what: 'pass', kind: 'claimed', offer: 'o1' }] })
 })
 
 test('a result for a job an agent claimed under the bigger pick is recorded after the main session claimed the branch under another offer', KIT, async ($, on) => {
@@ -235,7 +235,7 @@ test('a result for a job an agent claimed under the bigger pick is recorded afte
   expect(w.kept('pass:').map(p => [p.subject, p.offer])).toEqual([[SUBJECT, 'o2']])
   expect((await result($, ONE_TEN)).deny).toBeUndefined()
   expect(kept(w)).toMatchObject([{ offer: 'o1', subject: SUBJECT, verdict: 'met' }])
-  expect(of(w.decisions(), 'claimed').at(-1)).toMatchObject({ offer: 'o2', replaced: 'claimed', replacedOffer: 'o1' })
+  expect(of(w.decisions(), 'claimed').at(-1)).toMatchObject({ offer: 'o2', replaced: [{ what: 'pass', kind: 'claimed', offer: 'o1' }] })
 })
 
 test('a second claim of a branch under the same offer keeps one job for the offer, and its result is recorded', KIT, async ($, on) => {
@@ -1539,7 +1539,7 @@ test('a result that is stored while the record beside the one it replaces cannot
   expect(w.logs).toContain(LEFT)
   expect(kept(w)).toMatchObject([{ verdict: 'met', measured: { number: 110 } }])
   expect(w.store['resultAsked:o1']).toEqual(beside)
-  expect(of(w.decisions(), 'result').map(l => [l.verdict, l.replaced])).toEqual([['met', 'measured']])
+  expect(of(w.decisions(), 'result').map(l => [l.verdict, l.replaced])).toEqual([['met', [{ what: 'result', label: 'measured' }]]])
   w.tctl.deleteFails = undefined
   expect((await result($, { ...ONE_TEN, measured: 'the export wrote 120 rows a second', number: 120 }, 't3')).result).not.toContain(FAILED)
   expect(w.kept('resultAsked:')).toEqual([])
@@ -1867,6 +1867,51 @@ test('#4700: a merge of a pull request under no pass is held while this session 
   expect(await merge($, w)).toEqual(RAN)
 })
 
+test('#4744: a merge is held for a pick whose job was offered again only until Dan answers the second offer, and a second offer still waiting, a record that does not read or one another session wrote retires nothing', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1', HUNDRED)
+  w.tctl.prs['34'] = pr()
+  const second = await offer($, { ...HUNDRED, replaces: 'o1' }, 'o2')
+  expect(second.deny).toBeUndefined()
+  // The second offer waits on Dan, so the first pick is still one nothing was built under.
+  expect((await merge($, w)).deny).toBe(HELD_UNCLAIMED)
+  w.ctl.answer = 'As asked'
+  expect((await ask($, handed(second))).deny).toBeUndefined()
+  const kept = w.store['replaced:o1']
+  const record = { v: 1, offer: 'o1', by: 'o2', at: '2026-12-02T15:00:00.000Z', session: 's1' }
+  expect(kept).toMatchObject({ v: 1, offer: 'o1', by: 'o2', session: 's1' })
+  // A record that does not read, and one written in another session, each retire nothing.
+  w.store['replaced:o1'] = { v: 1, offer: 'o1', by: 'o2' }
+  expect((await merge($, w)).deny).toBe(HELD_UNCLAIMED)
+  w.store['replaced:o1'] = { ...record, session: 's0' }
+  expect((await merge($, w)).deny).toBe(HELD_UNCLAIMED)
+  // One naming an offer the store no longer holds retires nothing either.
+  w.store['replaced:o1'] = { ...record, by: 'o9' }
+  expect((await merge($, w)).deny).toBe(HELD_UNCLAIMED)
+  w.store['replaced:o1'] = kept
+  // Dan picked the version he asked for under the second offer: nothing is owed under either.
+  expect(await merge($, w)).toEqual(RAN)
+  expect(of(w.events(), 'merge-held').map(l => l.offers)).toEqual([['o1'], ['o1'], ['o1'], ['o1']])
+})
+
+test('#4744: once Dan picks Bigger under the second offer, a merge is held for that pick alone, and a result for the first is refused saying which offer replaced it', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1', HUNDRED)
+  w.tctl.prs['34'] = pr()
+  const second = await offer($, { ...HUNDRED, replaces: 'o1' }, 'o2')
+  expect((await result($, FORTY)).deny).toContain('What the guard found: offer o1 is stored and Dan picked the bigger version; no dispatch it keeps names that offer; no claim under it is recorded.')
+  w.ctl.answer = 'Bigger (Recommended)'
+  expect((await ask($, handed(second))).deny).toBeUndefined()
+  const held = await merge($, w)
+  expect(held.deny).toContain('(offer o2, picked just now) with no claim and no dispatch under it')
+  expect(held.deny).not.toContain('offer o1')
+  expect(of(w.events(), 'merge-held').map(l => l.offers)).toEqual([['o2']])
+  expect((await result($, FORTY)).deny).toContain(
+    'What the guard found: offer o1 is stored and Dan picked the bigger version, and offer o2, which was offered in place of that pick and which he has answered, replaced it; no dispatch it keeps names that offer; no claim under it is recorded.',
+  )
+  expect(of(w.events(), 'result-refused').at(-1)).toMatchObject({ replacedBy: 'o2' })
+})
+
 test('#4700: no merge is held, and GitHub is not asked, for a pick of the version asked for, an offer still waiting, one closed with no pick, one with no bigger version, a bigger pick given in another session, or one a dispatch names; and a bigger pick an agent claimed on another branch holds nothing', KIT, async ($, on) => {
   const w = await app($, on)
   w.tctl.prs['34'] = pr()
@@ -1986,6 +2031,54 @@ test('#4700: a pull request already merged or closed is not held for a bigger pi
   expect(of(w.events(), 'merge-held')).toEqual([])
   w.tctl.prs['34'] = pr()
   expect((await merge($, w)).deny).toBe(HELD_UNCLAIMED)
+})
+
+test('#4811: each merge judged logs how long its read of the stored offers took and how many it read', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1', HUNDRED)
+  // Another session's pick is read, and nothing more is looked up for it.
+  w.tctl.session = 's2'
+  await answered($, w, 'o2', HUNDRED)
+  w.tctl.session = undefined
+  w.tctl.prs['34'] = pr()
+  w.ctl.offerReadMs = 40
+  expect((await merge($, w)).deny).toBe(HELD_UNCLAIMED)
+  expect(of(w.events(), 'offers-read')).toMatchObject([{ ms: 80, offers: 2, looked: 1 }])
+  // A command that is no merge reads no offer and logs no read.
+  await w.call($, 'Bash', { command: 'ls' })
+  expect(of(w.events(), 'offers-read')).toHaveLength(1)
+})
+
+test("#4811: one merge judged on a store ten times today's size reads every offer and every dispatch once", KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1', HUNDRED)
+  const made = w.store['offer:o1'] as Record<string, unknown> & { picked: Record<string, unknown> }
+  // Ten times the live store on the work MacBook at 9:14 PM ET on 2026-12-10 (318 offers, 335
+  // dispatches), with this session holding 53 bigger picks nothing names, the most any session held there.
+  const OFFERS = 3180
+  const DISPATCHES = 3350
+  const MINE = 53
+  for (let k = 2; k <= OFFERS; k++) {
+    const session = k <= MINE ? 's1' : `s${k}`
+    w.store[`offer:o${k}`] = { ...made, id: `o${k}`, session, picked: { ...made.picked, session } }
+  }
+  for (let k = 1; k <= DISPATCHES; k++)
+    w.store[`dispatch:d${k}`] = { v: 2, subject: `issue:/w/other#${k}`, issue: k, at: iso(T0), session: 's9', headless: false, kindOfWork: 'number goal', whatItIsFor: 'internal tool screen', offer: `o${OFFERS + k}` }
+  w.tctl.prs['34'] = pr()
+  w.storeAsks.gets = {}
+  expect((await merge($, w)).deny).toContain('is holding this merge of pull request #34')
+  const reads = (prefix: string) => Object.entries(w.storeAsks.gets).filter(([k]) => k.startsWith(prefix))
+  const total = Object.values(w.storeAsks.gets).reduce((a, n) => a + n, 0)
+  // Counted, never timed, so a busy Mac cannot fail it: each offer once whichever session picked
+  // it, each dispatch once however many picks are looked up, and a few reads more for each pick.
+  expect({
+    offersRead: reads('offer:').length,
+    offersReadAgain: reads('offer:').filter(([, n]) => n !== 1).length,
+    dispatchesReadAgain: reads('dispatch:').filter(([, n]) => n !== 1).length,
+    readsOverBound: Math.max(0, total - (Object.keys(w.store).length + 4 * MINE)),
+  }).toEqual({ offersRead: OFFERS, offersReadAgain: 0, dispatchesReadAgain: 0, readsOverBound: 0 })
+  expect((of(w.events(), 'merge-held')[0]?.offers as string[]).length).toBe(MINE)
+  expect(of(w.events(), 'offers-read')).toMatchObject([{ offers: OFFERS, looked: MINE }])
 })
 
 test('Dan choosing Keep building until it meets it holds the merge until a new result is recorded, and Ship what I asked for instead lets it through', KIT, async ($, on) => {
@@ -3750,6 +3843,11 @@ const from = (w: TW, folder: string, words: string[]): string => {
   w.tctl.pipeline[command] = [{ words, folder }]
   return command
 }
+/** The same from a folder that is on disk and in no checkout. */
+const fromOut = (w: TW, words: string[]): string => {
+  w.tctl.outside = [OUT]
+  return from(w, OUT, words)
+}
 /** A call to GitHub's API from the table mod-kit's reader is held to, as the command a session sends. */
 const apiRow = (why: string) => {
   const row = API_MERGE_FIXTURES.find(f => f.why === why)
@@ -3777,14 +3875,14 @@ test('#4788: a merge sent from a folder in no checkout is judged where a job und
   w.tctl.prs['34'] = pr()
   const there = await merge($, w)
   expect(there.deny).toContain('No result is recorded for it.')
-  const out = from(w, OUT, ['gh', 'pr', 'merge', '34', '--squash'])
+  const out = fromOut(w, ['gh', 'pr', 'merge', '34', '--squash'])
   expect((await merge($, w, out)).deny).toBe(
     `${there.deny} The guard found no checkout around the folder this merge runs in, and the command names no repository the guard can read, so it read pull request 34 in app, where it keeps a job built under Dan's pick of the bigger version. Where the merge is for another repository, send it again from a folder in that repository's checkout, or naming the repository (--repo <owner>/<name>).`,
   )
   expect(placed(w).at(-1)).toEqual({ why: 'no-checkout', outcome: 'judged', pr: 34 })
   // Naming no pull request, it may be of any open one of a repository a job is kept for.
   w.tctl.lists['*'] = [OPEN_34]
-  expect((await merge($, w, from(w, OUT, ['gh', 'pr', 'merge', '--squash']))).deny).toBe(
+  expect((await merge($, w, fromOut(w, ['gh', 'pr', 'merge', '--squash']))).deny).toBe(
     `${GUARD_HOLDS} merge. The guard cannot read which pull request it is of: the folder it runs in is in no checkout, and the command names no repository the guard can read, and it names no pull request. ${OPEN_FOR_JOB} ${IN_CHECKOUT}`,
   )
   expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: null, offers: ['o1'], why: ['no-checkout'], pulls: [34] })
@@ -3803,7 +3901,7 @@ test('#4788: a merge sent from a folder in no checkout is judged where a job und
 test('#4788: a merge sent from a folder in no checkout runs where the guard keeps nothing, and is held while this session holds a bigger pick nothing names, and each step the hold names gets it judged', KIT, async ($, on) => {
   const w = await app($, on)
   w.tctl.prs['34'] = pr()
-  const out = from(w, OUT, ['gh', 'pr', 'merge', '34', '--squash'])
+  const out = fromOut(w, ['gh', 'pr', 'merge', '34', '--squash'])
   expect(await merge($, w, out)).toEqual(RAN)
   expect(lookups(w)).toEqual([])
   await answered($, w, 'o1', HUNDRED)
@@ -3819,7 +3917,7 @@ test('#4788: a merge sent from a folder in no checkout runs where the guard keep
   // The first step it names: from a folder in the checkout, the pull request is read and judged.
   expect((await merge($, w)).deny).toBe(HELD_UNCLAIMED)
   // The second: naming the repository, it is read there and judged for the pick.
-  const named = from(w, OUT, ['gh', 'pr', 'merge', '34', '--squash', '--repo', 'sam/app'])
+  const named = fromOut(w, ['gh', 'pr', 'merge', '34', '--squash', '--repo', 'sam/app'])
   expect((await merge($, w, named)).deny).toContain(`holding this merge of pull request #34 (${BRANCH} in sam/app): ${NO_PASS}`)
   expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toBeUndefined()
   expect((await merge($, w, named)).deny).toContain('No result is recorded for it.')
@@ -3858,7 +3956,7 @@ test("#4788: a merge naming another repository than its folder's is judged in th
   const named = 'gh pr merge 34 --squash --repo sam/billing'
   expect((await merge($, w, named)).deny).toBe(there)
   expect((await merge($, w, 'gh pr merge 34 --squash --repo Sam/Billing')).deny).toBe(there)
-  expect((await merge($, w, from(w, OUT, ['gh', 'pr', 'merge', '34', '--squash', '--repo', 'sam/billing']))).deny).toBe(there)
+  expect((await merge($, w, fromOut(w, ['gh', 'pr', 'merge', '34', '--squash', '--repo', 'sam/billing']))).deny).toBe(there)
   expect(placed(w).slice(-3)).toEqual([1, 2, 3].map(() => ({ why: 'another-repository', outcome: 'judged' })))
   // The app's own pull request 34 is no job's, named by its folder or by its repository from billing.
   expect(await merge($, w)).toEqual(RAN)
@@ -4194,7 +4292,7 @@ test('#4788: a merge naming a repository the guard keeps two checkouts of is jud
   w.tctl.prs['34'] = pr()
   const there = (await merge($, w, from(w, SECOND, ['gh', 'pr', 'merge', '34', '--squash']))).deny
   expect(there).toContain('No result is recorded for it.')
-  const named = from(w, OUT, ['gh', 'pr', 'merge', '34', '--squash', '--repo', 'sam/app'])
+  const named = fromOut(w, ['gh', 'pr', 'merge', '34', '--squash', '--repo', 'sam/app'])
   expect((await merge($, w, named)).deny).toBe(there)
   expect(placed(w).slice(-2)).toEqual([1, 2].map(() => ({ why: 'another-repository', outcome: 'judged' })))
   expect((await tool($, RESULT, { offer: 'o2', path: `${SECOND}/src/export.ts`, ...ONE_TEN })).deny).toBeUndefined()

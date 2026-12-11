@@ -132,8 +132,11 @@ export const tickQuestion = (kind: RowKind, rows: readonly TickRow[], part: numb
   const none = { label: `${NONE[kind](rows.length)}${any ? '' : RECOMMENDED}`, description: NONE_DOES[kind] }
   const ticks = first.map(r => ({ label: `${tickLabel(r)}${r.recommend ? RECOMMENDED : ''}`, description: tickDoes(r) }))
   const says = any ? `tick ${listOf(first.filter(r => r.recommend).map(r => r.n))}` : 'tick None'
+  // The dialog refuses a call whose question texts repeat, and answers are read back by that text,
+  // so each part of a split kind names its part and its own rows.
+  const which = parts > 1 ? `${HEADER[kind]}, part ${part} of ${parts}: ${listOf(rows.map(r => r.n))}.\n\n` : ''
   return {
-    question: `${ASKS[kind]}\n\nRecommended: ${says}.`,
+    question: `${which}${ASKS[kind]}\n\nRecommended: ${says}.`,
     header: parts > 1 ? `${HEADER[kind]} ${part}/${parts}` : HEADER[kind],
     multiSelect: rows.length > 1,
     options: any ? [...ticks, none] : [none, ...ticks],

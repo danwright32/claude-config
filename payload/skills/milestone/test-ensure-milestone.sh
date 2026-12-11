@@ -85,6 +85,9 @@ JSON
 
 export GH_FIXTURE="$TMP/milestones.json"
 export GH_CREATED="$TMP/created.json"
+export GHA_FAKE_LOG_LIB="$DIR/../../hooks/gh-allowance-fixtures/fake-log.sh"
+export GH_ALLOWANCE_STATE_DIR="$TMP/allowance"; mkdir -p "$GH_ALLOWANCE_STATE_DIR"
+unset GHA_RUN GHA_FAKE_ALLOWANCE GH_ALLOWANCE_FLOOR GH_FIXTURE2 FAKE_REM 2>/dev/null || true
 
 # ensure <args...> : runs the script with the fake gh, fresh call log each time
 ensure() {
@@ -213,7 +216,7 @@ check_eq "closed match creates nothing" "0" "$(created_count)"
 
 # --- 8. the whole list is read, not just the first page ---
 ensure acme/widgets "Onboarding revamp" >/dev/null
-check "milestones are fetched with pagination" "--paginate" "$(cat "$TMP/calls.log")"
+check "milestones are fetched a full page at a time" "per_page=100" "$(cat "$TMP/calls.log")"
 check "milestones are fetched in both states" "state=all" "$(cat "$TMP/calls.log")"
 
 # --- 8b. a warning on stderr must not corrupt the JSON on stdout ---
@@ -233,10 +236,19 @@ out="$(ensure acme/widgets "Onboarding revamp")"; rc=$?
 check_eq "a stderr warning does not break resolution" "0" "$rc"
 check "warning case still reuses the milestone" "MILESTONE-EXISTS 3" "$out"
 
-# restore the quiet stub for the remaining cases
+# restore the quiet stub for the remaining cases. Under GH_DEBUG=api it logs an allowance as gh
+# does (gh-allowance.sh): FAKE_REM left, and with GH_FIXTURE2 set a Link to a second page that
+# GH_FIXTURE2 answers.
 cat >"$TMP/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$GH_CALLS"
+. "$GHA_FAKE_LOG_LIB"
+case "$*" in *page=2*) gha_fake_log core "${FAKE_REM:-4000}"; cat "$GH_FIXTURE2"; exit 0 ;; esac
+if [ -n "${GH_FIXTURE2:-}" ]; then
+  gha_fake_log core "${FAKE_REM:-4000}" 5000 "" "https://api.github.com/repositories/1/milestones?state=all&per_page=100&page=2"
+else
+  gha_fake_log core "${FAKE_REM:-4000}"
+fi
 if [ -n "${GH_FAIL:-}" ]; then
   echo "gh: simulated API failure" >&2
   exit 1
@@ -262,6 +274,19 @@ check_eq "unreadable list creates nothing" "0" "$(created_count)"
 out="$(PATH="/usr/bin:/bin" bash "$SCRIPT" acme/widgets "Search relevance" --create-approved --for-issues 2 2>&1)"; rc=$?
 check_eq "missing gh exits 6" "6" "$rc"
 check "missing gh explains itself" "gh" "$out"
+
+# --- 9b. every page is read, and the allowance floor kept for merges stops a list part read ---
+cat >"$TMP/page2.json" <<'JSON'
+[ { "number": 21, "title": "Search relevance", "state": "open", "html_url": "https://github.com/acme/widgets/milestone/21" } ]
+JSON
+out="$(GH_FIXTURE2="$TMP/page2.json" ensure acme/widgets "Search relevance" --create-approved --for-issues 2)"; rc=$?
+check "a milestone on the second page is found" "MILESTONE-EXISTS 21" "$out"
+check_eq "and so is never created twice" "0" "$(created_count)"
+out="$(GH_FIXTURE2="$TMP/page2.json" FAKE_REM=400 ensure acme/widgets "Search relevance" --create-approved --for-issues 2)"; rc=$?
+check_eq "a list stopped at the floor exits 75" "75" "$rc"
+check "and says it stopped for the allowance" "STOPPED FOR THE GITHUB ALLOWANCE" "$out"
+check_eq "the next page is never asked for" "0" "$(grep -c 'page=2' "$TMP/calls.log")"
+check_eq "nothing is created from a part read list" "0" "$(created_count)"
 
 # --- 10. usage errors ---
 out="$(ensure)"; rc=$?
