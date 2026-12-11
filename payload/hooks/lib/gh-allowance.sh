@@ -408,22 +408,33 @@ gha__ckpt_take(){   # LOCK OWNER
   GHA_CKPT_HOLDER="${holder:-unknown}"
   return 2
 }
-# Removes every reader's checkpoint left more than a day (1440 minutes), since each holds GitHub's
-# own answers and a reader that never runs again would leave it for good, unless its run still lives.
+# Removes every reader's checkpoint left more than a day (a setting, not measured), since each
+# holds GitHub's own answers and a reader that never runs again would leave it for good, unless its
+# run still lives.
 gha__ckpt_sweep(){   # BASE
-  local d f
+  local d f found
+  # Each list is read whole into a variable first, which waits for find, and fed from a here
+  # document, whose one line when the list is empty is skipped.
+  found="$(find "$1" -mindepth 2 -maxdepth 2 -type d -mmin +1440 2>/dev/null)"
   while IFS= read -r d; do
+    [ -n "$d" ] || continue
     f="$(gha__ckpt_lockfile "$d")"
     [ ! -e "$f" ] || gha__pid_gone "$(cat "$f" 2>/dev/null)" || continue
     rm -rf "$d"; rm -f "$f"
-  done < <(find "$1" -mindepth 2 -maxdepth 2 -type d -mmin +1440 2>/dev/null)
+  done <<FOUND
+$found
+FOUND
+  found="$(find "$1" -mindepth 2 -maxdepth 2 -type f -name '.*.lock*' -mmin +1440 2>/dev/null)"
   while IFS= read -r f; do
+    [ -n "$f" ] || continue
     case "$f" in
       *.lock) [ ! -d "$(printf '%s' "$f" | sed 's|/\.\([^/]*\)\.lock$|/\1|')" ] || continue
               gha__pid_gone "$(cat "$f" 2>/dev/null)" || continue ;;
     esac
     rm -f "$f"
-  done < <(find "$1" -mindepth 2 -maxdepth 2 -type f -name '.*.lock*' -mmin +1440 2>/dev/null)
+  done <<FOUND
+$found
+FOUND
 }
 
 # Lets go of the lock, keeping the folder, so a later run resumes it: for a run that stops.
