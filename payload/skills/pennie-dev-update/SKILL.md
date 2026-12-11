@@ -60,7 +60,8 @@ account** (`gh auth switch`): other sessions are using it.
 So **no gh command in this skill runs bare.** The issue check's commands (section 9) run through
 `gather.js gh`, which runs the command as the account of the repo it names, refuses one that names
 no repo, two repos or a repo missing from the registry, and passes gh's own output and exit code
-back unchanged:
+back unchanged. It runs gh through the GitHub allowance floor, as the gathering reads do, so when
+the floor has stopped the run it exits 75 having asked GitHub nothing, and says why on stderr:
 
 ```bash
 node ~/.claude/skills/pennie-dev-update/gather.js gh -- issue list --repo <owner>/<name> --state all --limit 200
@@ -743,7 +744,8 @@ node ~/.claude/skills/pennie-dev-update/gather.js gh -- issue edit <n> --repo <o
 node ~/.claude/skills/pennie-dev-update/gather.js gh -- issue edit <n> --repo <owner>/<name> --remove-label priority-p3 --add-label priority-p2
 ```
 
-A non zero exit is gh's own: the edit did not happen, so report it as failed, never as changed.
+A non zero exit is gh's own, or 75 from the allowance floor: the edit did not happen, so report it
+as failed, never as changed.
 
 - Add the **`user-facing`** label. This is the durable record of the judgment, so the priority
   change has a visible reason and later runs can see what was already decided.
