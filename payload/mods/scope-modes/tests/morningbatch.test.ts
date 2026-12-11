@@ -29,7 +29,7 @@ test('a morning shaped like 2026-12-06 is one call of four questions: the other 
   expect(kept?.asked).toEqual([[], ['3.1', '3.2', '3.3'], ['3.4', '3.5', '3.6'], ['3.7', '3.8']])
   expect(kept?.page).toEqual(['4.1', '4.2', '4.3', '4.4', '4.5', '4.6', '9.1', '9.2', '9.3'])
   expect(kept?.questions[1]).toEqual({
-    question: 'Tick each pull request to merge once its checks are green. One left unticked is held for you to read.\n\nRecommended: tick 3.1, 3.2 and 3.3.',
+    question: 'Merge, part 1 of 3: 3.1, 3.2 and 3.3.\n\nTick each pull request to merge once its checks are green. One left unticked is held for you to read.\n\nRecommended: tick 3.1, 3.2 and 3.3.',
     header: 'Merge 1/3',
     multiSelect: true,
     options: [
@@ -55,6 +55,24 @@ test('rows of each kind are asked three to a question in the order merges, held 
   expect(kept?.page).toEqual([])
   expect(morningCall('m1', [])).toBeUndefined()
   expect(morningCall('m1', [], BESIDE)?.questions).toEqual([BESIDE.question])
+})
+
+test('each part of a kind split over several questions has its own question text naming the part and its rows, so the call can be asked, and a kind in one question keeps its text', () => {
+  // The night of 2026-12-10: five report rows and none recommended, so both parts once read alike.
+  const look = (n: string): TickRow => ({ n, kind: 'look', says: `Report row ${n} needs a look`, recommend: false })
+  const kept = morningCall('m1', ['7.1', '7.2', '7.3', '7.4', '8.1'].map(look))
+  if (!kept) throw new Error('no call')
+  const texts = kept.questions.map(q => q.question)
+  expect(texts).toEqual([
+    'Look, part 1 of 2: 7.1, 7.2 and 7.3.\n\nTick each to have looked into now. One left unticked stays as the report says it.\n\nRecommended: tick None.',
+    'Look, part 2 of 2: 7.4 and 8.1.\n\nTick each to have looked into now. One left unticked stays as the report says it.\n\nRecommended: tick None.',
+  ])
+  expect(new Set(texts).size).toBe(texts.length)
+  for (const q of kept.questions) expect(new Set(q.options.map(o => o.label)).size).toBe(q.options.length)
+  // Answers are read by question text, so a tick in the second part is read for its own rows.
+  expect(tickedIn(kept, answersOf(kept, { 1: ['8.1 Report row 8.1 needs a look'] }))).toEqual({ ticked: ['8.1'], left: ['7.4'], open: [{ rows: ['7.1', '7.2', '7.3'], why: 'unanswered' }] })
+  const one = morningCall('m1', ['7.1', '7.2', '7.3'].map(look))
+  expect(one?.questions.map(q => q.question)).toEqual(['Tick each to have looked into now. One left unticked stays as the report says it.\n\nRecommended: tick None.'])
 })
 
 test('a tick is read for its own row, None leaves every row of its question, and a question unanswered, typed into or ticked both ways is still to ask', () => {
