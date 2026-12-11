@@ -16,8 +16,16 @@ test("a read is the library's call mode, carrying the run's id, and its gh words
   const a = allowanceRun(LIB, 'wake check', 1_000)
   expect(a.run).toMatch(/^wake_check\.1000\.[a-z0-9]+$/)
   const argv = viaAllowance(a, ['api', 'user', '--jq', '.login'])
-  expect(argv).toEqual(['env', `GHA_RUN=${a.run}`, 'bash', LIB, 'call', 'api', 'user', '--jq', '.login'])
+  expect(argv).toEqual(['env', `GHA_RUN=${a.run}`, 'GH_ALLOWANCE_RETRIES=0', 'GH_ALLOWANCE_WAIT=0', 'bash', LIB, 'call', 'api', 'user', '--jq', '.login'])
   expect(allowanceCall(argv)).toEqual({ words: ['api', 'user', '--jq', '.login'], run: a.run })
+})
+
+test("a mod's read is never tried again nor waited on by the library, whatever the mod inherited", () => {
+  // A hook bounds each read with its own timeout, which kills bash but not the sleep or gh under it,
+  // so the library's retries (2, 8 and 32 s, or a Retry-After up to 300 s) and its wait for the reset
+  // would only be cut short. The settings are in the command, so an inherited one cannot win.
+  const argv = viaAllowance(allowanceRun(LIB, 'r', 1), ['api', 'x'])
+  expect(argv.slice(0, argv.indexOf('bash')).filter(w => w.startsWith('GH_ALLOWANCE_'))).toEqual(['GH_ALLOWANCE_RETRIES=0', 'GH_ALLOWANCE_WAIT=0'])
 })
 
 test('two runs started at the same moment get ids of their own, so one never takes up the other\'s stop', () => {

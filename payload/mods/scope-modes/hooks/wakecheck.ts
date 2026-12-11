@@ -1,7 +1,7 @@
 import { repoFromRemotes, type GithubOf } from './overnight.ts'
 import { etWhen } from './sleep.ts'
 import { errorText } from './mod-kit/skew.ts'
-import { allowanceCall, allowanceLib, allowanceRun, allowanceWarning, viaAllowance, type AllowanceRun } from './mod-kit/ghallowance.ts'
+import { allowanceCall, allowanceLib, allowanceRun, allowanceStop, allowanceWarning, viaAllowance, type AllowanceRun } from './mod-kit/ghallowance.ts'
 
 // Sleep mode phase 3 (#834): the wake check. The overnight rules (overnight.ts) judge the words of a
 // call, and a text match always has a way around it, so at wake the real state since sleep began is
@@ -264,7 +264,9 @@ export const wakeCheck = async (
     const r = await runAny(argv, Math.min(READ_MS, left))
     steps.push({ part, step, ms: (await now()) - before })
     if (r.exitCode === 0) unkept ??= allowanceWarning(r.stderr)
-    return r
+    // A read the floor refused is shown by the floor's own line, never by a notice printed before it.
+    const held = allowanceStop(r)
+    return held ? { ...r, stderr: held } : r
   }
   // A GitHub read, `gh WORDS`, through the allowance floor in this check's run.
   const ask = (words: string[], step: string): Promise<Ran> => run(viaAllowance(allowance, words), step)

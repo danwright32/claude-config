@@ -770,6 +770,9 @@ if (mode === 'two') {
 } else if (mode === 'quiet') {
   const said = [read(a, ['api', 'x']), read(a, ['pr', 'list', '--repo', 'a/b']), read(a, ['api', 'y'])].map(r => kit.allowanceWarning(r.stderr))
   console.log(`warned=${said.map(w => (w === null ? 0 : 1)).join(',')} first=${said[0] ?? ''}`)
+} else if (mode === 'once') {
+  const r = read(a, ['api', 'x'])
+  console.log(`rc=${r.exitCode} out=${r.stdout.trim()}`)
 }
 JS
 kit(){ env -u GHA_RUN node --experimental-strip-types --no-warnings "$WORKDIR/kit.mjs" "$KIT" "$LIB" "$@" 2>&1; }
@@ -791,6 +794,16 @@ else
   out="$(GH_ALLOWANCE_GH="$WORKDIR/bin/gh-quiet" kit quiet)"
   check "#4886 TypeScript: a run whose reads carry no allowance header is told once, on its first read" "warned=1,0,0 first=gh-allowance: no allowance header was read" "$out"
   check_eq "#4886 ... and every read was still made" "3" "$(calls)"
+  # A hook's own timeout kills bash but not the sleep under it, so the library must not retry there.
+  scenario $'core 4000 5000 1796938557 - 502\t{"m":1}' $'core 3999 5000 1796938557 -\t[9]'
+  out="$(GH_ALLOWANCE_RETRIES=3 kit once)"
+  check "#4886 TypeScript: a read GitHub answers 502 is not tried again, even under an inherited setting" "rc=1 out=" "$out"
+  check_eq "#4886 ... one call" "1" "$(calls)"
+  check_eq "#4886 ... and no sleep" "" "$(sleeps)"
+  scenario $'core 4000 5000 1796938557 - 429\t{"m":1}' $'core 3999 5000 1796938557 -\t[9]'
+  out="$(GH_ALLOWANCE_WAIT=1 kit once)"
+  check_eq "#4886 TypeScript: a read refused for the rate limit is not waited on, even under an inherited setting" "1" "$(calls)"
+  check_eq "#4886 ... and no sleep" "" "$(sleeps)"
 fi
 
 echo

@@ -104,7 +104,13 @@ function env(ws, extra) {
   // wants one in the caller's environment sets it in extra.
   const base = Object.assign({}, process.env);
   delete base.GH_TOKEN; delete base.GITHUB_TOKEN;
+  // Nor is a run of the allowance floor, or any of its settings: each case is a run of its own,
+  // keeping its stops and warnings in its own folder.
+  Object.keys(base).forEach(function (k) { if (k === 'GHA_RUN' || k.indexOf('GH_ALLOWANCE_') === 0) delete base[k]; });
+  const floorDir = ws && ws.dir ? path.join(ws.dir, 'allowance') : fs.mkdtempSync(path.join(SCRATCH, 'allowance-'));
+  fs.mkdirSync(floorDir, { recursive: true });
   return Object.assign(base, {
+    GH_ALLOWANCE_STATE_DIR: floorDir,
     HOME: HOME,
     TZ: 'America/New_York',
     PATH: POISON + path.delimiter + process.env.PATH,
@@ -232,6 +238,24 @@ const LIVE_OK = ['--live', PET + '=' + sha(900) + '@2026-10-08T10:00:00Z'];
   const warned = r.err.split('\n').filter(function (l) { return /^gh-allowance: no allowance header was read/.test(l); });
   check(warned.length === 1, 'the floor\'s warning that no allowance header was read reaches the terminal once a run', r.err.slice(0, 1500));
   check(repoOf(r, PET).status === 'ok' && repoOf(r, SONAR).status === 'ok', 'and the reads it warns of are still made and gathered', r.all.slice(0, 600));
+}
+{
+  // The session running these tests may carry a run of its own and the floor's settings; none of
+  // them reaches a case that does not set it, so a stop of the session's run holds no case.
+  const ws = workspace({ pulls: { [PET]: [], [SONAR]: [] } },
+    null, { [PET]: { lastEnd: '2026-10-01T00:00:00Z' }, [SONAR]: { lastEnd: '2026-10-01T00:00:00Z' } });
+  const carried = { GHA_RUN: process.env.GHA_RUN, GH_ALLOWANCE_STATE_DIR: process.env.GH_ALLOWANCE_STATE_DIR };
+  const sessionFloor = path.join(ws.dir, 'session floor');
+  fs.mkdirSync(sessionFloor);
+  fs.writeFileSync(path.join(sessionFloor, 'gh-allowance-stop.pdu-session-run'), '9999999999\tthe core allowance has 300 of 5000 left this hour, under the floor of 500\n');
+  process.env.GHA_RUN = 'pdu-session-run';
+  process.env.GH_ALLOWANCE_STATE_DIR = sessionFloor;
+  let r;
+  try { r = gather(ws, LIVE_OK); } finally {
+    Object.keys(carried).forEach(function (k) { if (carried[k] === undefined) delete process.env[k]; else process.env[k] = carried[k]; });
+  }
+  check(repoOf(r, PET).status === 'ok' && repoOf(r, SONAR).status === 'ok', 'the run and floor settings the session carries are never handed to a case', r.all.slice(0, 600));
+  check(fs.existsSync(path.join(ws.dir, 'allowance')), 'each case keeps the floor\'s files in its own folder, never the shared temp folder', fs.readdirSync(ws.dir).join(','));
 }
 
 // ---------------------------------------------------------------- the records

@@ -27,14 +27,23 @@ export const allowanceRun = (lib: string, reader: string, nowMs: number): Allowa
   run: `${reader.replace(/[^\w-]/g, '_')}.${Math.floor(nowMs)}.${Math.random().toString(36).slice(2, 10)}`,
 })
 
-/** The argv that runs `gh WORDS` through the library in this run, in place of gh itself. */
-export const viaAllowance = (a: AllowanceRun, words: readonly string[]): string[] => ['env', `GHA_RUN=${a.run}`, 'bash', a.lib, 'call', ...words]
+/**
+ * The argv that runs `gh WORDS` through the library in this run, in place of gh itself. A hook bounds
+ * each read with its own timeout, and the kill reaches bash but not a sleep or gh under it, so the
+ * library neither tries a read again nor waits for a reset here: the hook's own limit is the bound.
+ * The settings are in the command, so none the mod inherited can win.
+ */
+export const viaAllowance = (a: AllowanceRun, words: readonly string[]): string[] =>
+  ['env', `GHA_RUN=${a.run}`, 'GH_ALLOWANCE_RETRIES=0', 'GH_ALLOWANCE_WAIT=0', 'bash', a.lib, 'call', ...words]
 
 /** The gh words of an argv viaAllowance built, and its run id; null for any other argv. */
 export const allowanceCall = (argv: readonly string[]): { words: string[]; run: string } | null => {
-  const [env, run, bash, , call, ...words] = argv
-  if (env !== 'env' || bash !== 'bash' || call !== 'call' || !run?.startsWith('GHA_RUN=') || argv.length < 5) return null
-  return { words, run: run.slice('GHA_RUN='.length) }
+  if (argv[0] !== 'env') return null
+  const bash = argv.indexOf('bash')
+  if (bash < 2 || argv[bash + 2] !== 'call' || !argv.slice(1, bash).every(w => /^\w+=/.test(w))) return null
+  const run = argv.slice(1, bash).find(w => w.startsWith('GHA_RUN='))
+  if (run === undefined) return null
+  return { words: argv.slice(bash + 3), run: run.slice('GHA_RUN='.length) }
 }
 
 /** The exit the library gives a read it refused, or cut short, because the run is under the floor. */

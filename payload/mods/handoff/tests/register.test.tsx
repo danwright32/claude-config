@@ -130,6 +130,7 @@ const PROMPT = 'Continue milestone 18 in claude-config. Read #615 and its latest
 
 type Gh = Record<string, { exitCode: number; stdout?: string; stderr?: string }>
 const FLOOR_STOP = 'STOPPED FOR THE GITHUB ALLOWANCE: the core allowance has 300 of 5000 left this hour, under the floor of 500 that bulk reads leave for merges and status checks (GH_ALLOWANCE_FLOOR). This call was not made.'
+const FLOOR_NOTICE = 'gh-allowance: GitHub answered HTTP 502 to `gh api x`; trying again in 2s (try 2 of 4).'
 const issue = (state: string, updated: string, extra: object = {}) => ({ exitCode: 0, stdout: JSON.stringify({ state, updated_at: updated, ...extra }) })
 
 // This Mac beneath the handoff: files in memory, mv and mkdir acting on them, gh answering per
@@ -198,7 +199,8 @@ const world = (
       if (init.floorStopsAt !== undefined && floorRuns.length >= init.floorStopsAt) {
         stoppedRuns.add(floorRuns[init.floorStopsAt - 1] as string)
       }
-      if (stoppedRuns.has(viaFloor.run)) return r(75, '', `${FLOOR_STOP}\n`)
+      // The library's notices come before its stop line, so the mod must find the stop line.
+      if (stoppedRuns.has(viaFloor.run)) return r(75, '', `${FLOOR_NOTICE}\n${FLOOR_STOP}\n`)
     }
     if (cmd === '__modkit' && (rest[0] === 'hold' || rest[0] === 'release')) {
       const fails = rest[0] === 'hold' ? init.holdFails : init.releaseFails
@@ -350,15 +352,25 @@ test('a save reads what it names through the allowance floor in one run, and a s
   ])
 })
 
-test("the floor's warning that a read carried no allowance header goes to the log once a run", withKit, async ($, on) => {
-  const warn = "gh-allowance: no allowance header was read from gh's log of `gh api repos/x/repo/milestones/18` (GH_DEBUG=api), so that call was not held to the allowance floor. Said once a run."
-  const w = world(on, { gh: { 'repos/x/repo/milestones/18': { ...issue('open', 'm'), stderr: warn }, 'repos/x/repo/issues/615': { ...issue('open', 'a'), stderr: warn } } })
+const NO_HEADER = "gh-allowance: no allowance header was read from gh's log of `gh api repos/x/repo/milestones/18` (GH_DEBUG=api), so that call was not held to the allowance floor. Said once a run."
+const unheld = () => ({ 'repos/x/repo/milestones/18': { ...issue('open', 'm'), stderr: NO_HEADER }, 'repos/x/repo/issues/615': { ...issue('open', 'a'), stderr: NO_HEADER } })
+
+test("the floor's warning that a save's reads carried no allowance header is shown to Dan once, as a toast", withKit, async ($, on) => {
+  const w = world(on, { gh: unheld() })
   await start($, w.clock)
   await $.command.run({ command: 'handoff', args: '' } as never)
   await w.clock.settle()
   await $.tool.call({ tool: 'mcp__handoff__save', title: 'Continue milestone 18 design rounds', prompt: PROMPT } as never)
-  expect(w.logs.filter(l => l.includes('no allowance header was read'))).toEqual([warn])
+  expect(w.toasts.filter(t => t.includes('no allowance header was read'))).toEqual([`The handoff was saved, but the allowance floor kept for merges was not checked on its reads (${NO_HEADER})`])
   expect(JSON.parse(w.files[LINE_A] as string).baseline).toEqual(BASELINE)
+})
+
+test("the floor's warning that a band's reads carried no allowance header is a grey line under the handoff, once", withKit, async ($, on) => {
+  const w = world(on, { files: { [CURRENT]: saved() }, gh: unheld() })
+  await start($, w.clock)
+  const ui = await mount($)
+  expect((await lines(ui)).filter(l => l.includes('no allowance header was read'))).toEqual([`   the allowance floor kept for merges was not checked on these reads (${NO_HEADER})`])
+  await ui.unmount()
 })
 
 test('Claude cannot write a handoff on its own: the save is refused until Dan runs /handoff', withKit, async ($, on) => {

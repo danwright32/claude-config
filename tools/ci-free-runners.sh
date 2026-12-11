@@ -87,8 +87,12 @@ command -v jq > /dev/null 2>&1 || unmeasured "jq is not installed, so GitHub's a
 export GH_ALLOWANCE_GH="$gh" GH_ALLOWANCE_RETRIES="${GH_ALLOWANCE_RETRIES:-0}"
 # One GitHub read: its answer on stdout, 75 when the floor held it. gh's own complaints are left out,
 # as they always were; the floor's own lines, its warning that no allowance header was read among
-# them, reach stderr, which the workflow prints.
-api(){ gha_gh api "$1" 2> >(grep '^gh-allowance:' >&2); }
+# them, reach stderr, which the workflow prints. Its stderr goes to a file read before it returns:
+# bash does not wait for a process substitution, so a filter there could print after the run ends.
+api_err="$(mktemp "${TMPDIR:-/tmp}/ci-free-runners.XXXXXX")" \
+  || unmeasured "no file could be made to hold a GitHub read's complaints, so the read asked GitHub nothing"
+trap 'rm -f "$api_err"' EXIT
+api(){ local rc; gha_gh api "$1" 2> "$api_err"; rc=$?; grep '^gh-allowance:' "$api_err" >&2; return "$rc"; }
 # Why the floor holds this run, in its own words.
 floor_said(){ if gha_stopped; then printf '%s' "$GHA_SAID"; else printf 'its GitHub allowance fell under the floor kept for merges'; fi; }
 

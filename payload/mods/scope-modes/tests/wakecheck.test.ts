@@ -1073,6 +1073,7 @@ describe('every kind of row the check puts to Dan is one that was decided (#3273
 describe('every GitHub read keeps the allowance floor, and a stopped run holds it (#4886)', () => {
   const person = { login: 'dan', type: 'User' }
   const STOP = 'STOPPED FOR THE GITHUB ALLOWANCE: the core allowance has 300 of 5000 left this hour, under the floor of 500 that bulk reads leave for merges and status checks (GH_ALLOWANCE_FLOOR). This call was not made.'
+  const NOTICE = 'gh-allowance: GitHub answered HTTP 502 to `gh api x`; trying again in 2s (try 2 of 4).'
   const ungrouped = { number: 2, title: 'Ungrouped' }
   // A night that makes every kind of read the check has: issues filed, a milestone moved, LESSONS.md
   // changed, and a dispatched run whose workflow file and merge are read.
@@ -1119,7 +1120,9 @@ describe('every GitHub read keeps the allowance floor, and a stopped run holds i
       const call = allowanceCall(argv)
       const key = said(argv)
       if (call && from !== undefined && stoppedRun === null && key.startsWith(from)) stoppedRun = call.run
-      if (call && call.run === stoppedRun) return { exitCode: 75, stdout: '', stderr: `${STOP}\n` }
+      // The library's notices come before its stop line on the same stderr, so the check must find
+      // the stop line rather than show whichever line is first.
+      if (call && call.run === stoppedRun) return { exitCode: 75, stdout: '', stderr: `${NOTICE}\n${STOP}\n` }
       const got = world[key] ?? fail(`unexpected: ${key}`)
       return call ? { ...got, stderr: got.stderr || stderr } : got
     }, { since: SINCE, home: HOME, github, now: () => SINCE, mtimeOf: mtimeFrom(world), repos: ['o/r'], worked: [] })
@@ -1132,7 +1135,7 @@ describe('every GitHub read keeps the allowance floor, and a stopped run holds i
     const runsOf = new Set(r.argvs.map(a => allowanceCall(a)?.run).filter(Boolean))
     expect(runsOf.size).toBe(1)
     expect(r.argvs.filter(a => a[0] === 'gh').map(a => a.join(' '))).toEqual(['gh auth status --json hosts'])
-    expect(r.argvs.every(a => !allowanceCall(a) || a.slice(2, 5).join(' ') === `bash ${'/Users'}/x/.claude/hooks/lib/gh-allowance.sh call`)).toBe(true)
+    expect(r.argvs.every(a => !allowanceCall(a) || a.slice(a.indexOf('bash'), a.indexOf('bash') + 3).join(' ') === `bash ${'/Users'}/x/.claude/hooks/lib/gh-allowance.sh call`)).toBe(true)
     expect(r.text).not.toContain('STOPPED')
   })
 
@@ -1143,6 +1146,11 @@ describe('every GitHub read keeps the allowance floor, and a stopped run holds i
       expect(at).toBeGreaterThanOrEqual(0)
       expect(allowanceCall(r.argvs[at] ?? [])).not.toBeNull()
       expect(r.text).toContain(STOP.split('. ')[0])
+      // Each read the floor refused is said as not read, in the floor's words, once apiece: never
+      // by the notice before the stop line, and never folded into another read's line.
+      const refused = r.argvs.slice(at).filter(a => allowanceCall(a) !== null).length
+      expect(r.text.split(STOP).length - 1).toBe(refused)
+      expect(r.text).not.toContain(NOTICE)
     })
   }
 
