@@ -699,7 +699,10 @@ turn_open "\$1" && turn_join "\$2" "\$(cat "\$ST/clock")"
 EOS
 chmod +x "$BIN/take-turn"
 # leave <pr>: the step that ends that pull request's place in line, whichever ticket it has.
-leave(){ printf 'for f in "$MWR_TURN_DIR"/acme/widget/[0-9]*; do grep -qx "pr %s" "$f" && rm -f "$f" "$f.head"; done' "$1"; }
+leave(){ printf 'for f in "$MWR_TURN_DIR"/acme/widget/[0-9]*; do grep -qx "pr %s" "$f" && rm -f "$f" "$f.head" "$f.updated"; done' "$1"; }
+# hint <pr> <head>: the step by which that pull request's run, holding the turn, says the head it has
+# brought up to date with main (lib/merge-turn.sh's turn_hint_write, claude-config#4772).
+hint(){ printf 'for f in "$MWR_TURN_DIR"/acme/widget/[0-9]*; do case "${f##*/}" in *.*) continue ;; esac; grep -qx "pr %s" "$f" && echo %s > "$f.updated"; done' "$1" "$2"; }
 # An installed copy of the helper, whose installed scripts are stand ins, and fake_in, which runs a
 # command outside a test run with every setting naming a decoy (sections 10 and 20).
 FAKE_HOOKS="$WORKDIR/installed-hooks"

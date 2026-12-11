@@ -34,7 +34,7 @@
 # continues, since everything already filed is found as EXISTS. A fan out under the floor reports
 # each repo left as FAILED with the reason and writes no ledger line. It never writes the ledger: a lesson there means every repo has its sweep,
 # and the backfill only files in one. Once past the duplicate check below, it ends with one line:
-#   SUMMARY: checked N, with a source N, CREATED N, EXISTS N, FAILED N
+#   SUMMARY: checked N, with a source N, CREATED N, EXISTS N, FAILED N, SKIPPED N
 #
 # THE REPO LIST is read live from dwright-pennie/repo-digest (repos.json and repos-weekly.json),
 # never copied here, so a repo added to the digest with its button is covered from the next run
@@ -43,6 +43,11 @@
 # THE ACCOUNT is chosen per repo: the first signed in gh account, active one first, that can push
 # to it, passed as GH_TOKEN for that repo's calls only. The active account is never switched,
 # because other sessions on this Mac depend on it.
+#
+# AN ARCHIVED REPO is read only, so either mode counts it as covered with a SKIPPED line and files
+# nothing there. Whether it is archived comes from the same once per run answer that chose its
+# account; an answer that does not say leaves the repo FAILED, never taken as archived
+# (claude-config#4694).
 #
 # WHAT THE ISSUE CARRIES is the rule sentence and the lesson's id, never the evidence paragraph or
 # the repo it came from: four of the digest repos are public, and evidence names private systems.
@@ -58,7 +63,7 @@
 # read for it would be whichever entry comes first (claude-config#1140). In a backfill, a ledger
 # number whose recorded id is not the id that number reads as today is refused the same way.
 #
-# Exit codes: 0 every repo covered; 1 something was not covered (each named with its reason);
+# Exit codes: 0 every repo covered (an archived one included); 1 something was not covered (each named with its reason);
 # 2 usage; 3 a backfill stopped on GitHub's rate limit or the allowance floor (run it again later
 # to continue).
 #
@@ -113,7 +118,7 @@ if [ "$mode" = backfill ] && [ "$#" -eq 0 ]; then
   set -- $(awk '$1 ~ /^L[0-9]+$/ { print $1 }' "$LEDGER")
   if [ "$#" -eq 0 ]; then
     echo "Nothing to backfill: $LEDGER lists no lessons."
-    echo "SUMMARY: checked 0, with a source 0, CREATED 0, EXISTS 0, FAILED 0"
+    echo "SUMMARY: checked 0, with a source 0, CREATED 0, EXISTS 0, FAILED 0, SKIPPED 0"
     exit 0
   fi
 fi
@@ -213,11 +218,15 @@ load_repos(){
 }
 
 # ---- per repo account, resolved the first time the run needs that repo ----
-token_for(){   # $1 = owner/name -> the token of the first account that can push, or nothing
-  local login tok
+# The answer that shows an account can push also says whether the repo is archived, so that is kept
+# from the same read rather than asked again: "true", "false", or empty when the answer did not say.
+token_for(){   # $1 = owner/name, $2 = file for its archived state -> the token of the first account that can push, or nothing
+  local login tok answer
   while IFS=' ' read -r login tok; do
     [ -n "$tok" ] || continue
-    if [ "$(GH_TOKEN="$tok" gh api "repos/$1" 2>/dev/null | jq -r '.permissions.push // false' 2>/dev/null)" = "true" ]; then
+    answer="$(GH_TOKEN="$tok" gh api "repos/$1" 2>/dev/null)"
+    if [ "$(printf '%s' "$answer" | jq -r '.permissions.push // false' 2>/dev/null)" = "true" ]; then
+      printf '%s' "$answer" | jq -r 'if (.archived | type) == "boolean" then .archived else empty end' >"$2" 2>/dev/null
       printf '%s' "$tok"; return 0
     fi
   done <<<"$tokens"
@@ -227,9 +236,12 @@ repo_token(){   # $1 = owner/name -> its token, or "-" when no signed in account
   local f
   f="$RUN_DIR/token-$(repo_key "$1")"
   if [ ! -f "$f" ]; then
-    token_for "$1" >"$f" || printf '%s' "-" >"$f"
+    token_for "$1" "$RUN_DIR/archived-$(repo_key "$1")" >"$f" || printf '%s' "-" >"$f"
   fi
   cat "$f"
+}
+repo_archived(){   # $1 = owner/name, after repo_token -> "true", "false", or empty when not known
+  cat "$RUN_DIR/archived-$(repo_key "$1")" 2>/dev/null
 }
 
 # ---- one lesson, read the one way both modes read it ----
@@ -284,8 +296,8 @@ write_bodies(){   # $1 = Lnnn
 }
 
 # ---- one lesson in one repo ----
-# Prints one CREATED, EXISTS or FAILED line and sets OUTCOME. Returns 0 when the repo has the
-# issue, 1 when it does not, and 3, printing nothing, when GitHub answered with a rate limit or the
+# Prints one CREATED, EXISTS, SKIPPED or FAILED line and sets OUTCOME. Returns 0 when the repo has
+# the issue or is archived, 1 when it does not, and 3, printing nothing, when GitHub answered with a rate limit or the
 # allowance is under the floor: STOP_WHY then says why, and the caller decides what that means.
 file_in(){   # $1 = Lnnn, $2 = owner/name, $3 = token or "-", $4 = body file
   local num="$1" r="$2" tok="$3" body="$4" key cache unusable why existing n hit url err rc
@@ -293,6 +305,14 @@ file_in(){   # $1 = Lnnn, $2 = owner/name, $3 = token or "-", $4 = body file
   if [ "$tok" = "-" ]; then
     echo "FAILED $num $r: no signed in account can write to it"; return 1
   fi
+  # GitHub refuses every write in an archived repo, so it has nothing to file and counts as
+  # covered. Not knowing is not archived: that repo is left uncovered and the lesson offered again.
+  case "$(repo_archived "$r")" in
+    true) OUTCOME=SKIPPED; echo "SKIPPED $num $r: it is archived, so it is read only and there is nothing to file"; return 0 ;;
+    false) ;;
+    *) echo "FAILED $num $r: could not read whether it is archived, because GitHub's answer for it did not say, so nothing was filed"
+       return 1 ;;
+  esac
   key="$(repo_key "$r")"
   cache="$RUN_DIR/issues-$key.json"
   # A list that could not be used is not read again this run: each read can be fifty pages, and the
@@ -398,7 +418,7 @@ fan_out(){   # $1 = Lnnn
 # ---- source backfill: only the repo each lesson came from ----
 backfill(){
   local num ledger_id r label tok targets rc
-  local checked=$refused_dup sourced=0 created=0 exists=0 failed=$refused_dup stopped=0
+  local checked=$refused_dup sourced=0 created=0 exists=0 failed=$refused_dup skipped=0 stopped=0
   for num in "$@"; do
     if [ "$checked" -gt 0 ] && [ $((checked % 100)) -eq 0 ]; then
       echo "... $checked of $given lessons checked"
@@ -432,7 +452,11 @@ backfill(){
       tok="$(repo_token "$r")"
       file_in "$num" "$r" "$tok" "$L_BODY_SOURCE"; rc=$?
       case "$rc" in
-        0) if [ "$OUTCOME" = CREATED ]; then created=$((created + 1)); else exists=$((exists + 1)); fi ;;
+        0) case "$OUTCOME" in
+             CREATED) created=$((created + 1)) ;;
+             SKIPPED) skipped=$((skipped + 1)) ;;
+             *) exists=$((exists + 1)) ;;
+           esac ;;
         3) stopped=1; break ;;
         *) failed=$((failed + 1)) ;;
       esac
@@ -448,7 +472,7 @@ backfill(){
   elif [ "$failed" -ne 0 ]; then
     echo "NOT COMPLETE: the lines marked FAILED or REFUSED above were not filed. Rerunning files only those."
   fi
-  echo "SUMMARY: checked $checked, with a source $sourced, CREATED $created, EXISTS $exists, FAILED $failed"
+  echo "SUMMARY: checked $checked, with a source $sourced, CREATED $created, EXISTS $exists, FAILED $failed, SKIPPED $skipped"
   if [ "$stopped" -eq 1 ]; then return 3; fi
   [ "$failed" -eq 0 ]
 }

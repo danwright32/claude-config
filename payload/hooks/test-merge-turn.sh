@@ -519,6 +519,38 @@ check_eq "turn_line: a field left empty is written -, so every line keeps three 
   "held $LIVE 1000|waits $LIVE 1002|waits 77 -" "$( ( turn_open acme/widget; turn_line ) | paste -sd '|' - )"
 check_eq "turn_line: reading the line changes nothing in it" "$before" "$(ls -l "$MWR_TURN_DIR/acme/widget" | sort)"
 
+# THE HOLDER'S HINT (claude-config#4772). The holder writes the head it has brought up to date with
+# the base beside its ticket, so the run next in line can start testing ahead at once, from the queue
+# on this Mac, rather than at its next look at GitHub. The hint is removed on every path that
+# removes its ticket, so a hint never outlives the ticket it belongs to.
+reset
+turn_open acme/widget; turn_join 7 1000 >/dev/null
+turn_hint_write 1111111111111111111111111111111111111111
+check_eq "#4772 the holder's hint is read back by its ticket" "1111111111111111111111111111111111111111" "$(turn_hint_read "$TURN_TICKET")"
+check_eq "#4772 a ticket with no hint reads as none" "" "$(turn_hint_read 99)"
+turn_hint_write 2222222222222222222222222222222222222222
+check_eq "#4772 a newer head replaces the hint" "2222222222222222222222222222222222222222" "$(turn_hint_read "$TURN_TICKET")"
+check_eq "#4772 the hint is not a ticket in the line" "$TURN_TICKET" "$(turn_tickets | paste -sd ' ' -)"
+hint_ticket="$TURN_TICKET"
+turn_leave
+check_eq "#4772 leaving removes the hint with the ticket" "no" "$([ -e "$MWR_TURN_DIR/acme/widget/$hint_ticket.updated" ] && echo yes || echo no)"
+# A dead holder's ticket is passed over, and its hint goes with it.
+reset
+t_dead="$(other_joins acme/widget 1 1000 "$DEAD" gone)"
+printf '3333333333333333333333333333333333333333\n' > "$MWR_TURN_DIR/acme/widget/$t_dead.updated"
+observer_looks 1001 >/dev/null
+check_eq "#4772 a dead run's hint is removed with its ticket" "no" "$([ -e "$MWR_TURN_DIR/acme/widget/$t_dead.updated" ] && echo yes || echo no)"
+# A holder past its bound is passed over by a waiter, and its hint goes with it.
+reset
+t_old="$(other_joins acme/widget 1 1000 "$LIVE" "$LIVE_START")"
+printf '4444444444444444444444444444444444444444\n' > "$MWR_TURN_DIR/acme/widget/$t_old.updated"
+t_wait="$(other_joins acme/widget 2 1001 "$LIVE" "$LIVE_START")"
+waiter_looks "$t_wait" 1002 9000 >/dev/null
+check_eq "#4772 a holder passed over for its bound loses its hint with its ticket" "no" "$([ -e "$MWR_TURN_DIR/acme/widget/$t_old.updated" ] && echo yes || echo no)"
+# A hint that is not a commit is read as none.
+printf 'not a commit\n' > "$MWR_TURN_DIR/acme/widget/$t_wait.updated"
+check_eq "#4772 a hint that is not a commit reads as none" "" "$(turn_hint_read "$t_wait")"
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
