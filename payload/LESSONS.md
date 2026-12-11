@@ -4805,6 +4805,14 @@ for reference; L6 was reviewed and deliberately not adopted.
   NO CHECK: which cases a fault hits is domain knowledge no scan can read
 ## State and identity
 
+- **L919. When two fields on one record disagree about the question being answered, report the
+  disagreement and ask whoever owns the answer; never pick the field that fits the expected story
+  and call the other stale, because the pick reads as a finding and every step built on it inherits
+  the guess.**
+  (claude-config#4959, 2026-12-11)
+  NO CHECK: which field is current depends on business meaning that no script can read
+  SHORT: When two fields on one record disagree about the question asked, the finding is the disagreement: name both and ask the owner, never pick one.
+
 - **L900. Give each app that writes to an external system its own service login, since a shared one makes that system's audit trail name the wrong writer.**
   (automations-stopgap#19, 2026-12-09)
   NO CHECK: which login an app uses is set outside the repo, so no scan of one repo sees two apps sharing it
@@ -8293,8 +8301,16 @@ for reference; L6 was reviewed and deliberately not adopted.
   (bidspoke#4834, 2026-12-09)
   NO CHECK: a vendor's in-body failure field is a fact of its own API that only a real answer reveals
   SHORT: Count a vendor's answer as success only once its body's own verdict says so: many answer 200 with a failure inside.
+- **L917. Packages that must move together, a framework and the adapter that runs it, belong in one
+  dependency update group: separate groups and cooldowns let one ship ahead of the version of the
+  other that supports it, and the build breaks only at deploy.** (new-agent-onboarding#1210, 2026-12-11)
+  NO CHECK: which packages are coupled is a judgment per project, read from peer ranges and release notes
+  SHORT: Put a framework and the adapter that runs it in one dependency update group, or separate cooldowns ship one ahead of the version that supports it.
 
 ## Building with AI
+- **L918. Before saying what a total includes, search for every line that adds to it; a comment or the code near one addition shows only that one.**
+  (launchpad#95, 2026-12-11)
+  NO CHECK: it governs a claim written in prose, which no hook can trace to the code behind it.
 - **L884. A change to what a proof, judge or guard decides gets an independent read before it merges, however small it looks, and the automatic push review does not count as that read. A quick patch made to answer a review finding is new unreviewed code of its own: it can replace one wrong assumption with another that the finding never tested. (Slate PR 5619, 2026-12-03: a push review found that the let through record took the last stored booking fence as the newest; the orchestrating session patched it in three lines to sort by the booking's commit time, the automatic review of that patch found nothing, and it merged within the hour. An independent read then showed a retried booking keeps its old commit time, so the patch could make a paid load run count an unproven time as explained.)**
   (slate#5619, 2026-12-03)
   NO CHECK: no script knows which files hold a proof, judge or guard, so a reader decides when the rule applies
