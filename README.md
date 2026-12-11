@@ -13111,7 +13111,11 @@ code it was closed on: the commit that closed it, or the default branch's head a
 close, never today's head. A close below 100%, with no score, an unreadable score or a score for other
 code, gets one comment on the Match issue (the score read, and the way to 100%: score and post, a new
 design round, or an exception Dan approves in the design file) and is reopened; a closed milestone is
-reopened and its comment goes on its Match issue. The comment carries a mark naming that close and is
+reopened and its comment goes on its Match issue. A score naming a commit GitHub answers it does not
+hold (404 or 422, the status gh reports) is a score for other code; any other failed read of that
+commit, a 502 or no answer at all, is a close that could not be checked, so it is left closed, said
+by name and read again next run, as the gate refuses a close on the same reading (#4837).
+The comment carries a mark naming that close and is
 written before the reopen, so a run that dies between the two, or the same run on both Macs, comments
 once; a close made again after the reopen is a new close. A close at 100%, an exception included, is
 left alone, and so is a Match issue GitHub reports closed as not planned or as a duplicate
