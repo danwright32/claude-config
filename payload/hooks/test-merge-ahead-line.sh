@@ -117,6 +117,7 @@ world(){ # main at T, PR1 (#1) at H1 holding T, PR2 (#2) at H2, both by helper, 
   put POST graphql_2 '{"data":{"repository":{"pullRequest":{"closingIssuesReferences":{"totalCount":0,"nodes":[]}}}}}'
   put GET "orgs/acme/repos?sort=pushed&per_page=5" '[{"full_name":"acme/widget"},{"full_name":"acme/other"}]'
   put GET "repos/acme/widget/actions/runs?status=queued&per_page=1" '{"total_count":0}'
+  put GET "repos/acme/widget/actions/runs?status=queued&head_sha=$H1&per_page=1" '{"total_count":0}'
   put GET "repos/acme/other/actions/runs?status=queued&per_page=1" '{"total_count":0}'
   workflows_at "$T"
   built "$T" "$H1" "$H2" "$M"
@@ -254,6 +255,13 @@ world; put GET "repos/$R/pulls/2/files?per_page=100&page=1" '[{"filename":".gith
 check "#4772 a pull request touching a reuse input is ineligible, by the one predicate" "tick: off ineligible reuse-input:2" "$out"; nowrite "a reuse input"
 world; put GET "repos/acme/other/actions/runs?status=queued&per_page=1" '{"total_count":2}'; out="$(tick)"
 check "#4772 jobs queued in the owner's recently pushed repositories hold the ahead run back" "tick: off ineligible queue:both" "$out"; nowrite "jobs queued"
+# The holder's own run, queued at the head the line waits on, is not a reason to hold back.
+world; put GET "repos/$R/actions/runs?status=queued&per_page=1" '{"total_count":2}'
+put GET "repos/$R/actions/runs?status=queued&head_sha=$H1&per_page=1" '{"total_count":2}'
+check "#4772 runs queued at the holder's head are left out of the queue" "tick: running run=501" "$(tick)"
+world; put GET "repos/$R/actions/runs?status=queued&per_page=1" '{"total_count":3}'
+put GET "repos/$R/actions/runs?status=queued&head_sha=$H1&per_page=1" '{"total_count":2}'
+check "#4772 and any other queued run still holds it back" "tick: off ineligible queue:both" "$(tick)"
 world; put GET "repos/$R/pulls/1" "$(pull 1 "$H1" helper main Bot)"; out="$(tick)"
 check "#4772 a bot's pull request never enters a tree" "tick: off ineligible bot:1" "$out"; nowrite "a bot"
 world; put POST graphql_2 '{"data":{"repository":{"pullRequest":{"closingIssuesReferences":{"totalCount":1,"nodes":[{"title":"Match the settled design"}]}}}}}'; out="$(tick)"

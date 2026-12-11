@@ -1021,8 +1021,10 @@ closes_design(){   # closes_design <repo> <number> <prefix>
 # pushed repositories. A personal account's full list is readable only by the owner itself, so for
 # anyone else the clause is not applied, and the answer says so.
 QUEUE_REPOS=5
-queue_facts(){   # queue_facts <repo> <owner type> <account> <prefix>
-  local owner="${1%%/*}" r total=0 n
+# In the line's own repository the runs queued at the holder's head (<head>) are left out: they are
+# the run the line waits on, never a reason to hold back.
+queue_facts(){   # queue_facts <repo> <owner type> <account> <prefix> <head>
+  local owner="${1%%/*}" r total=0 n own
   if [ "$2" = User ]; then
     [ "$3" = "$owner" ] || { qf='{"applied":false,"why":"personal-account-not-owner"}'; return 0; }
     api "user/repos?sort=pushed&affiliation=owner&per_page=$QUEUE_REPOS" || say_as "$4" "unreadable api-error recently pushed repositories"
@@ -1036,6 +1038,12 @@ queue_facts(){   # queue_facts <repo> <owner type> <account> <prefix>
     api "repos/$r/actions/runs?status=queued&per_page=1" || say_as "$4" "unreadable api-error queued runs of $r"
     n="$(printf '%s' "$ans" | jq -r '.total_count // empty' 2>/dev/null)"
     case "$n" in ''|*[!0-9]*) say_as "$4" "unreadable api-error queued runs of $r" ;; esac
+    if [ "$r" = "$1" ]; then
+      api "repos/$r/actions/runs?status=queued&head_sha=$5&per_page=1" || say_as "$4" "unreadable api-error queued runs of $r"
+      own="$(printf '%s' "$ans" | jq -r '.total_count // empty' 2>/dev/null)"
+      case "$own" in ''|*[!0-9]*) say_as "$4" "unreadable api-error queued runs of $r" ;; esac
+      n=$(( n > own ? n - own : 0 ))
+    fi
     total=$((total + n))
   done < "$tmp/pushed"
   qf="{\"applied\":true,\"queued\":$total}"
@@ -1228,7 +1236,7 @@ cmd_tick(){
   case "$approval" in true|false) ;; *) say_as tick "unreadable api-error rules of $def" ;; esac
   closes_design "$repo" "$hpr" tick; d1="$dz"
   closes_design "$repo" "$pr" tick; d2="$dz"
-  queue_facts "$repo" "$owner_type" "$account" tick
+  queue_facts "$repo" "$owner_type" "$account" tick "$h1"
   facts="$(jq -nc --arg repo "$repo" --arg def "$def" --argjson appr "$approval" --argjson q "$qf" --argjson pats "$(printf '%s' "$sw" | jq -c .reuse_inputs)" \
     --arg p1 "$p1" --rawfile f1 "$tmp/files-$hpr" --rawfile f2 "$tmp/files-$pr" --argjson d1 "$d1" --argjson d2 "$d2" \
     --argjson n1 "$hpr" --argjson n2 "$pr" --arg r2 "$p_repo" --arg t2 "$p_type" --arg b2 "$p_base" --argjson dr2 "$p_draft" '
