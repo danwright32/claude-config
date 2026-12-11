@@ -80,8 +80,8 @@ command -v jq > /dev/null 2>&1 || unmeasured "jq is not installed, so GitHub's a
 
 # Every read goes through the floor of GitHub allowance kept for merges and status checks, so this
 # read, made on every run, stops before it spends what they need. The read sits inside the
-# workflow's 60 second limit, and a read that fails already deals the cap, so a server error is not
-# tried again.
+# workflow's 60 second limit (a timeout the workflow sets, not a measurement), and a read that fails
+# already deals the cap, so a server error is not tried again.
 . "$(dirname "${BASH_SOURCE[0]}")/../payload/hooks/lib/gh-allowance.sh" \
   || unmeasured "payload/hooks/lib/gh-allowance.sh could not be loaded, so the read could not keep the allowance floor and asked GitHub nothing"
 export GH_ALLOWANCE_GH="$gh" GH_ALLOWANCE_RETRIES="${GH_ALLOWANCE_RETRIES:-0}"
