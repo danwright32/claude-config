@@ -56,8 +56,14 @@ cat >"$TMP/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 # Answers from the fixture folder $FAKE, and records every call in $FAKE/calls.
 printf '%s\n' "$*" >>"$FAKE/calls"
-# Under GH_DEBUG=api it logs the allowance GHA_FAKE_ALLOWANCE names, as gh does (gh-allowance.sh).
-. "$GHA_FAKE_LOG_LIB" && gha_fake_log
+# Under GH_DEBUG=api it logs the allowance GHA_FAKE_ALLOWANCE names, as gh does (gh-allowance.sh),
+# or, on the call whose number $FAKE/floor_on_call holds, an allowance under the floor.
+# Counted with builtins alone: some cases put a broken tool first on PATH.
+. "$GHA_FAKE_LOG_LIB"
+floor_on=""; calls_made=0
+[ ! -e "$FAKE/floor_on_call" ] || IFS= read -r floor_on <"$FAKE/floor_on_call"
+while IFS= read -r _; do calls_made=$((calls_made + 1)); done <"$FAKE/calls"
+if [ -n "$floor_on" ] && [ "$floor_on" = "$calls_made" ]; then gha_fake_log core 100; else gha_fake_log; fi
 case "$1 $2" in
   "issue view")
     [ -e "$FAKE/fail_issue" ] && { echo "gh: HTTP 502 simulated" >&2; exit 1; }
@@ -469,6 +475,22 @@ has "#4841 ... says it stopped for the allowance" "STOPPED FOR THE GITHUB ALLOWA
 lacks "#4841 ... never says free" "CLAIMED" "$out"
 is "#4841 ... nothing posted" 0 "$(posted_count)"
 is "#4841 ... after the one call that read it" 1 "$(grep -c . "$FAKE/calls")"
+
+# The allowance going under the floor on the last read before the post: the claim is posted, and its
+# read back is this run's own write, not a bulk read, so it is made and the claim is seen.
+new_case
+echo "fix/9999-other-thing" >"$FAKE/branches"
+run claim "$REPO" 3317 "$MINE"
+last_read="$(( $(grep -n -m 1 '^issue comment ' "$FAKE/calls" | cut -d: -f1) - 1 ))"
+is "#4841 control: a claim reads GitHub before it posts" 1 "$([ "$last_read" -ge 1 ] && echo 1 || echo 0)"
+new_case
+echo "fix/9999-other-thing" >"$FAKE/branches"
+echo "$last_read" >"$FAKE/floor_on_call"
+run claim "$REPO" 3317 "$MINE"
+is "#4841 the floor reached on the last read before the post: the claim stands, exit 0" 0 "$code"
+has "#4841 ... and is seen on reading it back" "CLAIMED: $REPO#3317" "$out"
+is "#4841 ... posted once" 1 "$(posted_count)"
+has "#4841 ... the read back was made, after the post" "issue view" "$(sed -n "$((last_read + 2)),\$p" "$FAKE/calls")"
 
 # The shared branch reader failing (node missing or broken) is a read that failed too.
 new_case

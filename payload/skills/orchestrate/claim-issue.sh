@@ -288,8 +288,12 @@ fi
 # of one issue and the lapsed search so the two hand live_claims the same lines.
 markers_jq='(.comments[] | (.createdAt | fromdateiso8601 | tostring) as $t | .body | gsub("\r"; "") | split("\n")[] | select(startswith("<!-- orchestrate-")) | $t + " " + .)'
 issue_jq='"STATE " + .state, '"$markers_jq"
-read_issue() { # fills $tmp/issue; returns non zero, with the reason in $tmp/issue.err, when it cannot
-  if ! gha_gh issue view "$issue" --repo "$repo" --json state,comments --jq "$issue_jq" >"$tmp/issue" 2>"$tmp/issue.err"; then
+read_issue() { # [own-claim] fills $tmp/issue; returns non zero, with the reason in $tmp/issue.err, when it cannot
+  # The read back of a claim this run has just posted is not a bulk read, so it is plain gh: held
+  # at the allowance floor, a claim that landed could never be seen by the run that posted it.
+  local view=gha_gh
+  [ "${1:-}" != own-claim ] || view=gh
+  if ! "$view" issue view "$issue" --repo "$repo" --json state,comments --jq "$issue_jq" >"$tmp/issue" 2>"$tmp/issue.err"; then
     return 1
   fi
   # No STATE line means gh printed nothing it was asked for, which is not an empty issue.
@@ -1001,7 +1005,7 @@ while [ "$attempt" -lt "$READBACK_TRIES" ]; do
   attempt=$((attempt + 1))
   sleep "$READBACK_WAIT"
   : >"$tmp/live.err"
-  if ! read_issue || ! judge_claims; then
+  if ! read_issue own-claim || ! judge_claims; then
     first_holder=""
   fi
   [ -n "$first_holder" ] && break
