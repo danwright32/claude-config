@@ -7477,7 +7477,11 @@ turn back) is passed over at once by the next push, and so is a live one that ha
 over says so when it goes through. A gate killed outright, which can stop nothing itself, does not
 leave its run holding the turn to the end of that budget: the gate's timer looks for the gate four
 times a second and, once it has gone, kills the run and ends itself (#4359), so the next push
-finds a holder that has gone. A queue that cannot be joined is said and the push is scanned
+finds a holder that has gone. Scanners that gate had started without a key, which only their own
+gate stops, are recorded under `~/.claude/state/scanners-passed/unkeyed/` with the pid and start
+time of the gate run that started them, and the next push stops those whose gate run has gone
+before it starts its own, saying how many it stopped (#4809). A gate run still going is never
+judged gone, and its scanners are left alone. A queue that cannot be joined is said and the push is scanned
 without a turn, as before. What it does not space: a scanner left running past the budget goes on
 after its push gives the turn back, and nothing else on the Mac takes this turn.
 

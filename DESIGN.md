@@ -5159,9 +5159,10 @@ finish clean. Anything found is refused as before.
   to 600 seconds. Now the timer looks for its gate four times a second, and once the gate has gone
   it ends the run the way the stop does and ends itself. In the review gate that is the run's
   shell killed and a hangup to its group, so a review started under nohup goes on; in the scanners
-  gate it is the run's group killed, and a scanner in a session of its own goes on. One gap is
-  left: scanners such a gate had started without a key are stopped by the gate at its stop, and
-  are not stopped by the timer.
+  gate it is the run's group killed, and a scanner in a session of its own goes on. Scanners such
+  a gate had started without a key are not stopped by the timer. Since #4809 each one is recorded
+  in the gate's state folder under a run key naming the gate run (its pid and start time), and the
+  next push stops those whose gate run has gone before it starts its own.
 - **What the longer wait costs (the limits are settings, not measured).** A foreground push blocks for longer. A scanner that fails beside
   one still running is said when the slow one finishes or the budget ends, which was 140 seconds at
   most and is now ten minutes at most. Ending the wait early on a failure was left out: which exit

@@ -755,7 +755,8 @@ o36="$(H="$FAKEHOOKS/scanners-before-push.sh" SCANNERS_STATE_DIR="$UNREAD_STATE"
 [ "$c36" -eq 0 ] && grep -q 'reading an unknown number of uncommitted file(s)' <<< "$o36" \
   && check "#1146 an uncommitted listing that fails is counted as unknown, never as zero" ok \
   || check "#1146 an uncommitted listing that fails is counted as unknown, never as zero" "exit=$c36 out=$o36"
-[ -z "$(ls -A "$UNREAD_STATE" 2>/dev/null)" ] \
+# The record of runs without a key (#4809) is no pass, so its folder is left out of the look.
+[ -z "$(ls -A "$UNREAD_STATE" 2>/dev/null | grep -v -x unkeyed)" ] \
   && check "#1146 and no pass is remembered while the uncommitted files went unread" ok \
   || check "#1146 and no pass is remembered while the uncommitted files went unread" "it wrote: $(cat "$UNREAD_STATE"/* 2>/dev/null)"
 
@@ -3110,6 +3111,102 @@ fi
 rm -f "$HOLDTK"
 wait "$_gk_bg" 2>/dev/null
 held_gone xi || check "#4359 and the scanner that gate had started ends once it is let go" "pid $(cat "$TMPROOT/xi.pid" 2>/dev/null) still running"
+
+# A GATE KILLED OUTRIGHT LEAVES NO SCANNER WITHOUT A KEY RUNNING INTO THE NEXT PUSH (claude-config#4809).
+# Without a key for what its scanners read, a gate's scanners are its own to stop, and a gate killed
+# outright stops nothing. Staged with a copy of the gate whose listing of the files that differ from
+# the commit fails, so it has no key, carrying the libraries a real push loads, and a held scanner
+# that writes down, as it starts, whether the copy an earlier push started is still running. The gate
+# is killed as in the case above; the next push must have stopped that copy before it starts its own.
+F4809="$TMPROOT/fakehooks-4809"; mkdir -p "$F4809/lib"
+cp "$H" "$F4809/scanners-before-push.sh"
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$F4809/lib" push-scope.sh whole-number.sh work-names-messages.sh work-names.py dev-update-registry.js push-changes.sh suite-arms-check.sh hook-notice.sh load-average.sh merge-turn.sh pid-lock.sh recorded-pid.sh \
+  || check "#4809 the install of the keyless gate's helpers" "the install refused"
+cat > "$F4809/lib/repo-files.sh" <<EOF
+#!/usr/bin/env bash
+case "\$1" in --uncommitted|--changed) echo "repo-files: git could not list the files under \$2 that are not committed." >&2; exit 1 ;; esac
+exec bash "$DIR/lib/repo-files.sh" "\$@"
+EOF
+S4809="$TMPROOT/keyless-killed-state"; mkdir -p "$TMPROOT/keyless-killed-tmp"
+R4809="$(mkrepo keyless-killed)"; HOLD4809="$TMPROOT/hold-4809"; : > "$HOLD4809"; READY4809="$TMPROOT/keyless-killed.ready"
+cat > "$R4809/payload/hooks/test-rho.sh" <<EOF
+#!/usr/bin/env bash
+git ls-files '*.sh' >/dev/null
+prev="\$(cat "$TMPROOT/rho.pid" 2>/dev/null)"
+if [ -n "\$prev" ] && kill -0 "\$prev" 2>/dev/null; then echo beside >> "$TMPROOT/rho.starts"; else echo alone >> "$TMPROOT/rho.starts"; fi
+echo \$\$ > "$TMPROOT/rho.pid"
+echo \$\$ >> "$HELD_PIDS"
+: > "$READY4809"
+n=0
+while [ -e "$HOLD4809" ] && [ "\$n" -lt 1200 ]; do sleep 0.1; n=\$((n+1)); done
+rm -f "$READY4809"
+exit 0
+EOF
+chmod +x "$R4809/payload/hooks/test-rho.sh"; commit_all "$R4809"
+fire4809(){ TMPDIR="$TMPROOT/keyless-killed-tmp" SCANNERS_STATE_DIR="$S4809" H="$F4809/scanners-before-push.sh" fire "$@"; }
+( fire4809 "$R4809" "git push" > /dev/null ) &
+_kk_bg=$!
+_kk_run=""; _kk_gate=""; _kk_scan=""
+if hang_wait '[ -e "$READY4809" ]'; then
+  _kk_scan="$(cat "$TMPROOT/rho.pid" 2>/dev/null)"
+  for _tf in "$S4809"/turn/*/[0-9]*; do
+    case "$_tf" in *.head) continue ;; esac
+    _kk_run="$(awk '$1 == "pid" { print $2; exit }' "$_tf" 2>/dev/null)"
+  done
+  [ -n "$_kk_run" ] && _kk_gate="$(ps -o ppid= -p "$_kk_run" 2>/dev/null | tr -d ' ')"
+fi
+if _wn_got="$(whole_above_zero "$_kk_gate")" && [ "$_wn_got" != 1 ]; then _kk_gate="$_wn_got"; else _kk_gate=""; fi
+if [ -n "$_kk_run" ] && [ -n "$_kk_gate" ] && [ -n "$_kk_scan" ]; then
+  grep -q -x "owner $_kk_run" "$S4809"/unkeyed/* 2>/dev/null \
+    && check "#4809 a scanner started without a key is recorded under a run key naming the gate run that started it" ok \
+    || check "#4809 a scanner started without a key is recorded under a run key naming the gate run that started it" "run=$_kk_run records: $(cat "$S4809"/unkeyed/* 2>/dev/null | tr '\n' ' ')"
+  kill -KILL "$_kk_gate" 2>/dev/null
+  hang_wait '! kill -0 "$_kk_run" 2>/dev/null' \
+    || check "#4809 the killed gate's run is ended by its timer" "run pid $_kk_run still running"
+  wait "$_kk_bg" 2>/dev/null
+  # Seen running once its gate and run have gone, so the stop below can only be the next push's.
+  kill -0 "$_kk_scan" 2>/dev/null \
+    && check "#4809 the scanner a killed gate started without a key is still running once that gate has gone" ok \
+    || check "#4809 the scanner a killed gate started without a key is still running once that gate has gone" "pid $_kk_scan had already ended"
+  ( fire4809 "$R4809" "git push" > "$TMPROOT/keyless-killed.out2"; echo $? > "$TMPROOT/keyless-killed.rc2" ) &
+  _kk_bg2=$!
+  hang_wait '[ "$(grep -c . "$TMPROOT/rho.starts" 2>/dev/null)" -ge 2 ]'
+  [ "$(sed -n 2p "$TMPROOT/rho.starts" 2>/dev/null)" = alone ] \
+    && check "#4809 the next push stops the scanner a killed gate started without a key before it starts its own" ok \
+    || check "#4809 the next push stops the scanner a killed gate started without a key before it starts its own" "its scanner started $(sed -n 2p "$TMPROOT/rho.starts" 2>/dev/null || echo never) the earlier one, pid $_kk_scan running now: $(kill -0 "$_kk_scan" 2>/dev/null && echo yes || echo no)"
+  rm -f "$HOLD4809"
+  wait "$_kk_bg2" 2>/dev/null
+  [ "$(cat "$TMPROOT/keyless-killed.rc2" 2>/dev/null)" = 0 ] && grep -q 'stopped 1 scanner(s) an earlier push had started without a key' "$TMPROOT/keyless-killed.out2" \
+    && check "#4809 and the push goes through saying what it stopped" ok \
+    || check "#4809 and the push goes through saying what it stopped" "exit=$(cat "$TMPROOT/keyless-killed.rc2" 2>/dev/null) out=$(head -c 900 "$TMPROOT/keyless-killed.out2" 2>/dev/null)"
+  [ -z "$(ls -A "$S4809/unkeyed" 2>/dev/null)" ] \
+    && check "#4809 and no record of a run without a key is left once both pushes have gone" ok \
+    || check "#4809 and no record of a run without a key is left once both pushes have gone" "left: $(cat "$S4809"/unkeyed/* 2>/dev/null | tr '\n' ' ')"
+else
+  check "#4809 a keyless push waiting on a held scanner left a ticket naming its run, whose parent is its gate" "run='${_kk_run:-none}' gate='${_kk_gate:-none}' scanner='${_kk_scan:-none}'"
+  rm -f "$HOLD4809"; wait "$_kk_bg" 2>/dev/null
+fi
+rm -f "$HOLD4809"
+[ -n "$_kk_scan" ] && { hang_wait '! kill -0 "$_kk_scan" 2>/dev/null' || kill -KILL "$_kk_scan" 2>/dev/null; }
+
+# THE RUNS OF A GATE RUN STILL GOING ARE NEVER STOPPED (claude-config#4809). Staged as a record whose
+# gate run is this suite's own shell, alive, and whose run is a held process leading a session of its
+# own, its command line naming its folder as a gate's run does. A push must leave both alone.
+LIVE4809="$TMPROOT/keyless-live-run"; HOLDL4809="$TMPROOT/hold-4809-live"; mkdir -p "$LIVE4809" "$S4809/unkeyed"; : > "$HOLDL4809"
+_kl_pid="$(perl -e 'use POSIX (); my $pid = fork(); exit 1 unless defined $pid;
+  if ($pid == 0) { POSIX::setsid(); open(STDIN, "<", "/dev/null"); open(STDOUT, ">", "/dev/null"); open(STDERR, ">", "/dev/null");
+    exec("bash", "-c", q{n=0; while [ -e "$1" ] && [ "$n" -lt 1200 ]; do sleep 0.1; n=$((n+1)); done}, "staged-run", @ARGV); exit 127 }
+  print $pid' "$HOLDL4809" "$LIVE4809")"
+printf '%s' "$_kl_pid" > "$LIVE4809/pid"; date +%s > "$LIVE4809/started"; echo "$_kl_pid" >> "$HELD_PIDS"
+printf 'owner %s\nstartc %s\nrun %s\n' "$$" "$(LC_ALL=C TZ=UTC0 ps -o lstart= -p "$$" | sed -e 's/^ *//' -e 's/ *$//')" "$LIVE4809" > "$S4809/unkeyed/live.staged"
+fire4809 "$R4809" "git push" > "$TMPROOT/keyless-live.out"; _kl_rc=$?
+if [ -n "$_kl_pid" ] && kill -0 "$_kl_pid" 2>/dev/null && [ -f "$S4809/unkeyed/live.staged" ]; then
+  check "#4809 a push leaves the runs of a gate run still going, and their record" ok
+else
+  check "#4809 a push leaves the runs of a gate run still going, and their record" "exit=$_kl_rc staged run pid ${_kl_pid:-none} running: $(kill -0 "$_kl_pid" 2>/dev/null && echo yes || echo no) record there: $([ -f "$S4809/unkeyed/live.staged" ] && echo yes || echo no)"
+fi
+rm -f "$HOLDL4809"
+[ -n "$_kl_pid" ] && { hang_wait '! kill -0 "$_kl_pid" 2>/dev/null' || kill -KILL -- "-$_kl_pid" 2>/dev/null; }
 
 # A LIVE HOLDER STUCK PAST THE HARD STOP is passed over (L523): no gate run lives past the hard
 # stop's cap from its start (a setting the gate sets, not a measurement), so a ticket that has held

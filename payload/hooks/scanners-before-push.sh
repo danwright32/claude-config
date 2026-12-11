@@ -1162,7 +1162,7 @@ fi
 # reaches the line below that removes it, leaves nothing behind (claude-config#3357).
 _sc_work="$(mktemp -d "${_sc_work_parent:-${TMPDIR:-/tmp}}/scanners-before-push.XXXXXXXX")" || exit 0
 # The turn at the scan is given back on the same way out (claude-config#3536).
-trap '_sc_turn_leave; rm -rf "$_sc_work"' EXIT
+trap '_sc_turn_leave; rm -rf "$_sc_work"; [ -z "${_sc_unkeyed_rec:-}" ] || rm -f "$_sc_unkeyed_rec"' EXIT
 _sc_n=0
 
 # SKIPPING A SCANNER WHOSE INPUTS HAVE NOT CHANGED (claude-config#531). Measured 2026-09-21: the
@@ -1417,6 +1417,66 @@ _sc_run_stop(){   # $1 = a run's folder
   kill -KILL -- "-$p" 2>/dev/null
   return 0
 }
+# EVERY SCANNER THIS GATE STARTS HAS A RUN KEY (claude-config#4809). A run with a key for what it
+# reads is kept in the state folder under that key, where the next push finds it. A run without one
+# is this gate run's own to stop, at the budget or at the hard stop, and a gate killed outright stops
+# neither: its timer ends its run, but each scanner leads a session of its own and went on, beside
+# every later push's scanners, adding to the load that had the gate killed. So each one is recorded
+# in the state folder too, under a run key naming this gate run: its pid and start time, then each
+# run's folder, written before that run starts so a kill between the two leaves none unrecorded. The
+# record goes on the way out with the work folder (the EXIT trap), and the next push stops the runs
+# under the record of a gate run that has gone (_sc_reap_unkeyed) before it starts any of its own.
+_sc_unkeyed_dir="$_sc_state_dir/unkeyed"
+_sc_unkeyed_rec=""
+_sc_reaped_note=""
+_sc_unkeyed_note(){   # $1 = the folder of a run without a key, before the run is started
+  local startc=""
+  if [ -z "$_sc_unkeyed_rec" ]; then
+    mkdir -p "$_sc_unkeyed_dir" 2>/dev/null
+    # The start in merge-turn.sh's fixed form, which turn_alive reads back. Without that library a
+    # record names the pid alone, and turn_alive then judges it by the pid.
+    command -v turn_proc_start >/dev/null 2>&1 && startc="$(turn_proc_start "$$" c)"
+    printf 'owner %s\nstartc %s\n' "$$" "$startc" > "$_sc_unkeyed_dir/$$.${_sc_work##*/}" 2>/dev/null || return 0
+    _sc_unkeyed_rec="$_sc_unkeyed_dir/$$.${_sc_work##*/}"
+  fi
+  printf 'run %s\n' "$1" >> "$_sc_unkeyed_rec" 2>/dev/null
+  return 0
+}
+# A gate run is judged gone only on evidence (turn_alive: no such process, or its pid now running
+# with another start time), so the runs of a gate still going are never touched. Each run is stopped
+# by its recorded pid's group, and only while that pid is still the run (_sc_run_stop); one that has
+# written its exit code has finished, and its pid may be another process's, so it is left. Without
+# merge-turn.sh nothing can judge a gate run gone, so nothing is stopped and every record is kept.
+_sc_reap_unkeyed(){
+  local rec key val owner startc runs rd n=0
+  command -v turn_alive >/dev/null 2>&1 || return 0
+  for rec in "$_sc_unkeyed_dir"/*; do
+    [ -f "$rec" ] || continue
+    [ "$rec" = "$_sc_unkeyed_rec" ] && continue
+    owner=""; startc=""; runs=""
+    while read -r key val; do
+      case "$key" in
+        owner) owner="$val" ;;
+        startc) startc="$val" ;;
+        run) runs="$runs$val"$'\n' ;;
+      esac
+    done < "$rec"
+    case "$owner" in ''|*[!0-9]*) continue ;; esac
+    turn_alive "$owner" "" "$startc" && continue
+    while IFS= read -r rd; do
+      [ -n "$rd" ] || continue
+      [ -f "$rd/rc" ] && continue
+      _sc_run_alive "$rd" || continue
+      _sc_run_stop "$rd"
+      n=$(( n + 1 ))
+    done <<RUNS
+$runs
+RUNS
+    rm -f "$rec"
+  done
+  [ "$n" -gt 0 ] && _sc_reaped_note="scanners-before-push: stopped $n scanner(s) an earlier push had started without a key and left running when it was killed, before starting this push's own (claude-config#4809)."
+  return 0
+}
 _sc_age(){   # $1 = a file -> its age in whole seconds, or nothing when it cannot be read
   perl -e 'my @s = stat(shift) or exit 1; print time - $s[9]' "$1" 2>/dev/null
 }
@@ -1495,6 +1555,7 @@ _sc_launch(){        # $1 = run index   $2 = the runs in flight at once
   printf '%s' "$_sc_key" > "$rd/input"
   printf '%s' "$_sc_checkout" > "$rd/checkout"
   date +%s > "$rd/started"
+  [ -n "$_sc_detach" ] || _sc_unkeyed_note "$rd"
   perl -e "$_SC_LAUNCHER" "$_SC_RUN" "$rd" "$s" "$sec" "$2" "$(cat "$_sc_work/$1.last")" </dev/null >/dev/null 2>&1
   _sc_watch "$1"
 }
@@ -1719,6 +1780,8 @@ $walkers
 EOF
 fi
 
+_sc_phase "stopping any scanners an earlier push started without a key and left running when it was killed"
+_sc_reap_unkeyed
 _sc_phase "deciding about each scanner's run, which waits up to 5 seconds for each scanner another push is deciding about at the same moment"
 _sc_i=1
 while [ "$_sc_i" -le "$_sc_n" ]; do
@@ -2213,6 +2276,7 @@ if [ -z "$failed" ]; then
   # The turn at the scan, when there was a wait or a holder passed over, said first (#3536).
   _sc_turn_said_line=""
   [ -n "$_sc_turn_note" ] && _sc_turn_said_line="${_sc_turn_note}"$'\n'
+  [ -n "$_sc_reaped_note" ] && _sc_turn_said_line="${_sc_turn_said_line}${_sc_reaped_note}"$'\n'
   hook_allow_notice "${_sc_turn_said_line}${_sc_unremembered}${_sc_bg}${_sc_covered}"
 fi
 
