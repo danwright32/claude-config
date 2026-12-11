@@ -12,7 +12,7 @@ COPY writes every file the score needs, flat in one folder (capture-web.mjs, des
 helpers it imports, including design_file.py from the design rounds skill one folder up, the
 headless-dom.sh Chrome is started through (copied runnable, claude-config#1537), headless_chrome.py,
 which finds the separate build every hidden Chrome runs (claude-config#2191), the shared
-Playwright's settings, the GitHub allowance helper score_github.py calls gh through, gh_allowance.py
+Playwright's settings, the GitHub allowance helper score_github.py imports, gh_allowance.py
 and gh-allowance.sh from hooks/lib (claude-config#4841), and this tool itself), then vendor-manifest.json: the sha256 of each file as
 claude-config had it. It copies from the folder this script is in, or from --from, which must be
 claude-config's own copy (the score folder with design_file.py one folder up), never another vendored
@@ -61,8 +61,8 @@ FILES = {
     # capture-web.mjs and headless-dom.sh alike (claude-config#2191).
     "headless_chrome.py": "headless_chrome.py",
     "vendor-score.py": "vendor-score.py",
-    # The GitHub allowance helper every gh call of score_github.py goes through, which stops it under
-    # the floor kept for merges (claude-config#4841): the Python twin, and the shell it runs.
+    # The GitHub allowance helper score_github.py imports, which the reads of a reader that asks for
+    # the floor go through (claude-config#4841): the Python twin, and the shell it runs.
     "gh_allowance.py": os.path.join("..", "..", "..", "hooks", "lib", "gh_allowance.py"),
     "gh-allowance.sh": os.path.join("..", "..", "..", "hooks", "lib", "gh-allowance.sh"),
 }

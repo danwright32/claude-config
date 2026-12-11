@@ -39,7 +39,7 @@ T = tempfile.mkdtemp(prefix="design-score-gate-test.")
 BIN = os.path.join(T, "bin")
 os.makedirs(BIN)
 # Under GH_DEBUG=api it logs the allowance GHA_FAKE_ALLOWANCE names, as gh does, read by the
-# allowance helper every call goes through (hooks/lib/gh-allowance.sh, #4841).
+# allowance helper a reader that asks for the floor calls through (hooks/lib/gh-allowance.sh, #4841).
 FAKE_LOG = os.path.normpath(os.path.join(SCORE_DIR, "..", "..", "..", "hooks", "gh-allowance-fixtures", "fake-log.sh"))
 with open(os.path.join(BIN, "gh"), "w") as fh:
     fh.write("#!/bin/bash\n. '%s' && gha_fake_log\nexec python3 %s \"$@\"\n" % (FAKE_LOG, os.path.join(HERE, "fake_gh.py")))
@@ -174,14 +174,14 @@ def routes(issue9=MATCH_ISSUE, comments=None, design_bytes=design_html, extra=()
         r.append({"args": ["api", "repos/%s/commits/%s" % (REPO, sha)], "out": {"sha": sha, "commit": {"tree": {"sha": tree}}}})
     r += [{"args": ["api", "repos/%s/issues/9" % REPO], "out": issue9},
           {"args": ["api", "repos/%s/issues/5" % REPO], "out": PLAIN_ISSUE},
-          {"args": ["api", "repos/%s/issues/9/comments?per_page=100" % REPO],
-           "out": comments if comments is not None else [comment(MATCHED)]},
+          {"args": ["api", "repos/%s/issues/9/comments?per_page=100" % REPO, "--paginate", "--slurp"],
+           "out": [comments if comments is not None else [comment(MATCHED)]]},
           {"args": ["api", "-H", "Accept: application/vnd.github.raw",
                     "repos/%s/contents/%s?ref=%s" % (REPO, DESIGN, HEAD)], "out": design_bytes.decode()}]
     if milestone is not None:
         r += [{"args": ["api", "repos/%s/milestones/3" % REPO], "out": milestone},
-              {"args": ["api", "repos/%s/issues?milestone=3&state=all&per_page=100" % REPO],
-               "out": milestone_issues or []}]
+              {"args": ["api", "repos/%s/issues?milestone=3&state=all&per_page=100" % REPO, "--paginate", "--slurp"],
+               "out": [milestone_issues or []]}]
     with open(os.path.join(FAKE, "routes.json"), "w") as fh:
         json.dump(r, fh)
     with open(os.path.join(FAKE, "accounts"), "w") as fh:
@@ -565,8 +565,8 @@ def post_routes(milestone=True, issues=None, head=HEAD, comment_rc=0):
     view = {"number": 12, "url": "https://github.com/%s/pull/12" % REPO, "headRefOid": head,
             "milestone": {"number": 3, "title": "Agent capacity"} if milestone else None}
     r = [{"args": ["pr", "view", "12", "--repo", REPO, "--json", "number,url,headRefOid,milestone"], "out": view},
-         {"args": ["api", "repos/%s/issues?milestone=3&state=all&per_page=100" % REPO],
-          "out": issues if issues is not None else [PLAIN_ISSUE, MATCH_ISSUE]},
+         {"args": ["api", "repos/%s/issues?milestone=3&state=all&per_page=100" % REPO, "--paginate", "--slurp"],
+          "out": [issues if issues is not None else [PLAIN_ISSUE, MATCH_ISSUE]]},
          {"args": ["pr", "comment"], "out": "", "rc": comment_rc, "err": "HTTP 422: could not comment"},
          {"args": ["issue", "comment"], "out": ""}]
     with open(os.path.join(FAKE, "routes.json"), "w") as fh:
@@ -959,15 +959,45 @@ rc, out, body = post_score(variant(reads=["src/styles/caf\udcff.css"]), "not-utf
 check("a list holding a file name that is not valid UTF-8 is still measured and the score posts",
       rc == 0 and "Traceback" not in out and body != "", out)
 
-# Under the allowance floor kept for merges (#4841) a read is held, and the gate says why it could not
-# judge rather than reading on: the answer that showed the floor is the last call made.
+# The close gate and `design_score.py post` are what a merge waits on, the very thing the allowance
+# floor keeps room for (#4841), so under the floor they read and write as ever.
+ENV["GHA_FAKE_ALLOWANCE"] = "graphql 100"
+pr_routes(PR_HEAD, "c" * 40)
+rc, reason, out = gate("gh pr merge 12 --squash")
+check("under the allowance floor a merge closing the Match issue at 100% is judged and let through",
+      rc == 0 and not reason and len(calls()) > 1, out + str(calls()))
 routes()
-ENV["GHA_FAKE_ALLOWANCE"] = "core 100"
 rc, reason, out = gate("gh issue close 9")
+check("and so is a close of the Match issue", rc == 0 and not reason and len(calls()) > 1, out + str(calls()))
+post_routes()
+rc, out = post()
+posted = {c["args"][0] for c in calls() if c["args"][:2] in (["pr", "comment"], ["issue", "comment"])}
+check("and the score still posts on the pull request and on the Match issue", rc == 0 and posted == {"pr", "issue"}, out)
+
+# Only a reader that asks for the floor is held by it, and only its reads: a write is never a bulk read.
+FLOORED = """import sys
+sys.path.insert(0, sys.argv[1])
+import score_github as sg
+gh = sg.GitHub(floor=True)
+print("first", gh.api("repos/acme/widgets/issues/9", "acme/widgets")["number"])
+try:
+    gh.api("repos/acme/widgets/issues/5", "acme/widgets")
+    print("second read made")
+except sg.GitHubError as err:
+    print("held:", err)
+gh.write("POST", "repos/acme/widgets/issues/9/comments", "acme/widgets", body="x")
+print("write made")
+"""
+routes(extra=[{"args": ["api", "-X", "POST"], "out": "{}"}])
+ENV["GHA_FAKE_ALLOWANCE"] = "core 100"
+proc = subprocess.run([sys.executable, "-B", "-c", FLOORED, SCORE_DIR], capture_output=True, text=True, env=ENV)
 del ENV["GHA_FAKE_ALLOWANCE"]
-check("under the allowance floor the close is not let through unjudged", rc != 0 or reason, out)
-check("and the reason names the allowance", "STOPPED FOR THE GITHUB ALLOWANCE" in reason, reason or out)
-check("GitHub is asked once, the answer that showed the floor", len(calls()) == 1, calls())
+out = proc.stdout + proc.stderr
+check("a reader that asks for the floor has its next read held, naming the allowance",
+      "first 9" in out and "held: STOPPED FOR THE GITHUB ALLOWANCE" in out, out)
+check("and its write is made all the same", "write made" in out, out)
+check("GitHub is asked for the read that showed the floor and for the write, and nothing between",
+      [c["args"][:2] for c in calls()] == [["api", "repos/%s/issues/9" % REPO], ["api", "-X"]], calls())
 
 shutil.rmtree(T, ignore_errors=True)
 print()

@@ -17493,6 +17493,9 @@ other_clone_branch_notice(){   # $1 dir  $2 branch  $3 head  $4 commits behind  
   if [ "$OC_MERGED_READ" -eq 0 ]; then
     OC_MERGED_READ=2
     if [ -f "$SYNC_SELF_PAYLOAD/hooks/lib/merged-prs.sh" ] && . "$SYNC_SELF_PAYLOAD/hooks/lib/merged-prs.sh"; then
+      # A notice, read on every run that finds such a checkout, so it keeps the allowance floor
+      # kept for merges, which the list keeps only for a caller that asks (claude-config#4841).
+      MERGED_PRS_FLOOR=1
       if slug="$(repo_slug)" && [ -n "$slug" ]; then
         OC_MERGED="$(merged_prs "$(sync_gh)" 400 --repo "$slug")" && OC_MERGED_READ=1
       else

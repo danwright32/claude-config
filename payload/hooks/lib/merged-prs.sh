@@ -13,13 +13,19 @@
 # PR's last commit, every one of them contained in it. So the question is whether every commit the
 # worktree holds was in the PR, which is whether HEAD is the PR's last commit or an ancestor of it.
 
-# Every list keeps the GitHub allowance floor kept for merges (gh-allowance.sh, #4841): under it, or
-# without the helper beside this file, a list fails as could not ask, never as an empty list.
+# THE ALLOWANCE FLOOR (gh-allowance.sh, #4841) is kept only for a caller that asks: a sweep sets
+# MERGED_PRS_FLOOR=1 after sourcing this, and its lists then stop under the floor kept for merges,
+# failing as could not ask, never as an empty list (as they do without the helper beside this file).
+# A merge reads these lists too, for the worktree it has just landed, and the floor is kept for
+# merges, so the lists are plain gh unless asked: sourcing this clears the setting, and nothing a
+# caller's environment held can ask for it.
+MERGED_PRS_FLOOR=""
 _MP_DIR="${BASH_SOURCE[0]%/*}"; [ "$_MP_DIR" != "${BASH_SOURCE[0]}" ] || _MP_DIR=.
 # shellcheck source=gh-allowance.sh
 . "$_MP_DIR/gh-allowance.sh" 2>/dev/null || _MP_NO_ALLOWANCE=1
 _mp_gh(){   # $1 = the gh to run, then its arguments
   local gh="$1"; shift
+  [ -n "$MERGED_PRS_FLOOR" ] || { "$gh" "$@"; return; }
   [ -z "${_MP_NO_ALLOWANCE:-}" ] || return 1
   GH_ALLOWANCE_GH="$gh" gha_gh "$@"
 }
