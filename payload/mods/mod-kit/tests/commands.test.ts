@@ -32,6 +32,19 @@ describe('commands', () => {
     expect(commands('X=1 sudo -E env FOO=2 cat .env')).toEqual([['cat', '.env']])
     expect(commands('exec printenv')).toEqual([['printenv']])
   })
+  // The shell runs a command with NAME+=value in front of it, the value added to the name's
+  // (bash and zsh), so read as the command's name the word hid the command behind it (#4873).
+  test('a setting written NAME+=value in front of a command is a setting, and the command behind it is read', () => {
+    expect(commands('NOTE+=x gh pr merge 7')).toEqual([['gh', 'pr', 'merge', '7']])
+    expect(commands('NOTE+=x sudo -E env FOO+=2 cat .env')).toEqual([['cat', '.env']])
+    expect(commands('if true; then NOTE+="a b" git push; fi')).toEqual(commands('if true; then NOTE="a b" git push; fi'))
+    expect(commands('if true; then NOTE+="a b" git push; fi')).toContainEqual(['git', 'push'])
+    // It is kept among the command's settings as written, so a reader can tell it from NAME=value.
+    expect(pipeline('NOTE=a NOTE+=b rtk gh pr merge 7').map(c => ({ words: c.words, env: c.env }))).toEqual([{ words: ['gh', 'pr', 'merge', '7'], env: ['NOTE=a', 'NOTE+=b'] }])
+    // Still possible: a word that only looks like one is the command's own.
+    expect(commands('gh pr merge 7 --body NOTE+=x')).toEqual([['gh', 'pr', 'merge', '7', '--body', 'NOTE+=x']])
+    expect(commands('+=x gh pr merge 7')).toEqual([['+=x', 'gh', 'pr', 'merge', '7']])
+  })
   // #743: a command that only sets variables runs nothing, so no guard is given it; the write reader
   // asks for it, to read a variable the command set as its value.
   test('a command that only sets variables is no command, unless a reader asks for its assignments', () => {
@@ -434,6 +447,14 @@ describe('git', () => {
     expect(read('GIT_DIR=/other/.git git merge y')).toEqual([{ sub: 'merge', args: ['y'], dir: undefined, gitDir: '/other/.git' }])
     expect(read('env GIT_WORK_TREE=/w/x git restore app.css')).toEqual([{ sub: 'restore', args: ['app.css'], dir: undefined, workTree: '/w/x' }])
     expect(read('GIT_DIR=/other/.git GIT_WORK_TREE=/w/x git cherry-pick abc')).toEqual([{ sub: 'cherry-pick', args: ['abc'], dir: undefined, gitDir: '/other/.git', workTree: '/w/x' }])
+  })
+  // The shell adds the value to what the name holds, which is nothing where the session sets none.
+  test('either variable written NAME+=value is read as that variable set to the value (#4873)', () => {
+    const read = (command: string) => pipeline(command).map(c => git(c.words, c.env))
+    expect(read('GIT_DIR+=/other/.git git merge y')).toEqual([{ sub: 'merge', args: ['y'], dir: undefined, gitDir: '/other/.git' }])
+    expect(git(['git', 'restore', 'app.css'], ['GIT_WORK_TREE+=/w/x'])).toEqual({ sub: 'restore', args: ['app.css'], dir: undefined, workTree: '/w/x' })
+    // A name that only starts the same names neither.
+    expect(git(['git', 'merge', 'y'], ['GIT_DIRS+=/other/.git', '+=/x'])).toEqual({ sub: 'merge', args: ['y'], dir: undefined })
   })
   // #3398: git reads each -C from the one before it. Measured with git 2.51.1 on macOS on
   // 2026-11-22, in throwaway repositories m/a, m/a/b, m/b and m/c, run from m, asking `rev-parse
@@ -1025,7 +1046,9 @@ describe('commands: runners, tests, traps and what cannot be read (#3021)', () =
     expect(unreads('\\$x a')).toEqual([undefined])
     expect(unreads('X=$(date) make')).toEqual([undefined, undefined])
     expect(unreads('arr[$i]=x')).toEqual([undefined])
-    expect(unreads('n+=$i')).toEqual([undefined])
+    // One that only adds to a variable is no command, as one that only sets it is none (#4873).
+    expect(unreads('n+=$i')).toEqual(unreads('n=$i'))
+    expect(unreads('n+=$i')).toEqual([])
   })
   test('a bare value before the name is unread where the shell splits it into words, as bash does', () => {
     expect(unreads(`bash -c '$PREFIX/bin/tool x'`)).toEqual([NAMED])
