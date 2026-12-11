@@ -169,20 +169,25 @@ _sq_gh_as() { # TOKEN-or-empty gh-arguments...
   else _sq_deadline "$(_sq_gh_limit)" bash "$_SQ_LIB/gh-allowance.sh" gh "$@"; fi
 }
 # Exit 0 with the token (empty for the active account), 1 when no account can see it, 4 when
-# GitHub did not answer within the deadline, which is said as itself, never as no account.
+# GitHub did not answer within the deadline and 5 when the allowance floor held a call, each said
+# as itself, never as no account.
 _sq_gh_token() {
   local slug="$1" acct tok rc accts
   _sq_gh_as "" repo view "$slug" --json nameWithOwner >/dev/null 2>&1; rc=$?
   [ "$rc" = 0 ] && return 0
   [ "$rc" = 142 ] && return 4
+  [ "$rc" = "$GHA_STOP_EXIT" ] && return 5
   accts="$(_sq_gh_as "" auth status 2>/dev/null)"; rc=$?
   [ "$rc" = 142 ] && return 4
+  [ "$rc" = "$GHA_STOP_EXIT" ] && return 5
   for acct in $(printf '%s\n' "$accts" | grep -oE 'account [A-Za-z0-9_.-]+' | awk '{print $2}' | sort -u); do
     tok="$(_sq_gh_as "" auth token -u "$acct" 2>/dev/null)"; rc=$?
     [ "$rc" = 142 ] && return 4
+    [ "$rc" = "$GHA_STOP_EXIT" ] && return 5
     [ "$rc" = 0 ] && [ -n "$tok" ] || continue
     _sq_gh_as "$tok" repo view "$slug" --json nameWithOwner >/dev/null 2>&1; rc=$?
     [ "$rc" = 142 ] && return 4
+    [ "$rc" = "$GHA_STOP_EXIT" ] && return 5
     if [ "$rc" = 0 ]; then
       printf '%s\n' "$tok"
       return 0
@@ -202,6 +207,8 @@ _sq_account() {
   case $? in
     0) return 0 ;;
     4) _SQ_WHY="GitHub did not answer within $(_sq_gh_limit)s while finding an account that can see $1, so the call was stopped" ;;
+    5) gha_stopped || GHA_SAID="the GitHub allowance fell under the floor kept for merges"
+       _SQ_WHY="the GitHub allowance floor held the read that finds an account for $1, because $GHA_SAID" ;;
     *) _SQ_WHY="no signed in GitHub account can see $1" ;;
   esac
   return 3

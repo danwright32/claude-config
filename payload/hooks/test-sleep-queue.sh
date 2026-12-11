@@ -300,6 +300,15 @@ out="$(PATH="$WORK/floorbin:$PATH" SLEEP_QUEUE_SOURCE= GHA_RUN=floor-case GH_ALL
 check_eq "#4841 under the allowance floor the queue is refused" 3 "$rc"
 check_has "#4841 ... saying it stopped for the allowance" "STOPPED FOR THE GITHUB ALLOWANCE" "$out"
 check_eq "#4841 ... after the one call that read it" 1 "$(grep -c . "$WORK/floor-calls")"
+# A run already stopped when the queue is asked for: the read that finds an account is held, and
+# that is the reason given, with the allowance left, never that no account is signed in.
+: > "$WORK/floor-calls"
+out="$(PATH="$WORK/floorbin:$PATH" SLEEP_QUEUE_SOURCE= GHA_RUN=floor-case GH_ALLOWANCE_STATE_DIR="$WORK/allowance" sleep_queue "$ROOT" s1 "${GOAL[@]}")"; rc=$?
+check_eq "#4841 a run already under the floor is refused" 3 "$rc"
+check_has "#4841 ... as held by the allowance floor" "the GitHub allowance floor held the read" "$out"
+check_has "#4841 ... with the allowance left" "200 of 5000" "$out"
+check_not "#4841 ... never as no account signed in" "no signed in GitHub account" "$out"
+check_eq "#4841 ... and GitHub is asked nothing" 0 "$(grep -c . "$WORK/floor-calls")"
 
 # The goal's issues, in the goal's order, still judged by every exclusion but priority.
 printf '{"number":12,"title":"Theirs","labels":[],"author":{"login":"somebody-else"},"state":"OPEN"}' > "$FX/issue-12.json"

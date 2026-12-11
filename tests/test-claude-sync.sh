@@ -16548,6 +16548,29 @@ check "#4841 and it is the unreadable outcome, on the same clock as a rate limit
 out_floor_ok="$(GH_ALLOWANCE_STATE_DIR="$_gha_dir" GHA_RUN=ci-free ci_case floor-free success)"
 check "#4841 a run not held reads the verdict through the helper and applies a green head" \
   "grep -q 'check-runs' '$CI_CALLS' && ci_applied floor-free"
+# status, in the held run, on the clone the floor left behind main: the line saying it is behind
+# names the floor and the allowance left, and sends nobody to check a login that is fine.
+out_floor_st="$(GH_ALLOWANCE_STATE_DIR="$_gha_dir" GHA_RUN=ci-held CI_STATE=success SYNC_GH="$CIBIN/gh" \
+  SYNC_REPO_SLUG="$CI_SLUG" SYNC_CLONE_REGISTRY="$CI_REG" CLAUDE_HOME="$(ci_home floor)" SYNC_REPO="$(ci_repo floor)" \
+  SYNC_NO_NOTIFY=1 bash "$SCRIPT" status 2>&1)"
+dbg "#4841 allowance floor, status: $out_floor_st"
+check "#4841 status says the allowance floor held the read of whether main's commits passed" \
+  "case \"\$out_floor_st\" in *'behind main'*'allowance floor'*'100 of 5000'*) true ;; *) false ;; esac"
+check "#4841 and sends nobody to check gh's login for it" \
+  "case \"\$out_floor_st\" in *'Check that gh is installed and logged in'*) false ;; *) true ;; esac"
+# The run is more than a process id, which the system hands out again: a stop an older process left
+# under the id alone does not hold the claude-sync that is given the same id. The driver files that
+# stop under its own process id and then becomes claude-sync, so the two ids are one.
+cat > "$WORK/ci-reuse.sh" <<DRV
+#!/usr/bin/env bash
+printf '9999999999\tan older process\n' > "$_gha_dir/gh-allowance-stop.claude-sync_\$\$"
+exec bash "$SCRIPT" "\$@"
+DRV
+: > "$CI_CALLS"
+out_reuse="$(unset GHA_RUN; GH_ALLOWANCE_STATE_DIR="$_gha_dir" SCRIPT="$WORK/ci-reuse.sh" ci_case reuse success)"
+dbg "#4841 a reused process id: $out_reuse"
+check "#4841 a stop filed under a process id alone does not hold the claude-sync given that id" \
+  "grep -q 'check-runs' '$CI_CALLS' && ci_applied reuse"
 
 # AN UNREADABLE VERDICT MUST NOT BLOCK FOR EVER (claude-config#327). Failing closed is right while
 # the answer might still arrive, and wrong once it is clear no answer is coming: gh not logged in,
@@ -16782,8 +16805,8 @@ check "#391 and says nothing at all once there is no record" \
   "[ -z \"\$out_rdstk2\" ]"
 # The record ci_publish_a keeps: 15 cases and the two clock commits, every one on the shared main
 # when it was published, so no refusal above passed on a commit that was never there (#2460).
-check "#2460 every commit A published reached the shared main, all 19 of them" \
-  "[ \"\$(grep -c '^landed ' '$WORK/ci-publish.log')\" -eq 19 ] && ! grep -q '^MISSING ' '$WORK/ci-publish.log'"
+check "#2460 every commit A published reached the shared main, all 20 of them" \
+  "[ \"\$(grep -c '^landed ' '$WORK/ci-publish.log')\" -eq 20 ] && ! grep -q '^MISSING ' '$WORK/ci-publish.log'"
 
 section "== the Mac that SENT a commit learns when its tests failed (#340) =="
 # needs: only a commit CI has passed is applied automatically
