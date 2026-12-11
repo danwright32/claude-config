@@ -649,20 +649,50 @@ check_eq "#4830 ... and a resumed run reads it back" "111" "$out"
 
 # A checkpoint left more than a day, of any reader, is removed by the next open of any. The sweep
 # reads the folders' own times, so these are set on disk, a day and an hour back and a day less one.
+# A checkpoint is a folder named for a hash, holding the started file its writer makes first.
 hours_ago(){ date -v-"$1"H +%Y%m%d%H%M 2>/dev/null || date -d "$1 hours ago" +%Y%m%d%H%M; }
+H1=11111111111111111111111111111111; H2=22222222222222222222222222222222; H3=33333333333333333333333333333333
+fake_ckpt(){   # fake_ckpt <reader> <hash> <hours ago>: a checkpoint as gha_checkpoint_open leaves one
+  mkdir -p "$GH_ALLOWANCE_CHECKPOINT_DIR/$1/$2"; printf '1\n' > "$GH_ALLOWANCE_CHECKPOINT_DIR/$1/$2/started"
+  touch -t "$(hours_ago "$3")" "$GH_ALLOWANCE_CHECKPOINT_DIR/$1/$2"
+}
+here(){ [ -e "$1" ] && echo left || echo gone; }
 scenario
-mkdir -p "$GH_ALLOWANCE_CHECKPOINT_DIR/other/stale" "$GH_ALLOWANCE_CHECKPOINT_DIR/other/recent" "$GH_ALLOWANCE_CHECKPOINT_DIR/sweep/stale"
-touch -t "$(hours_ago 25)" "$GH_ALLOWANCE_CHECKPOINT_DIR/other/stale" "$GH_ALLOWANCE_CHECKPOINT_DIR/sweep/stale"
-touch -t "$(hours_ago 23)" "$GH_ALLOWANCE_CHECKPOINT_DIR/other/recent"
+fake_ckpt other "$H1" 25; fake_ckpt other "$H2" 23; fake_ckpt sweep "$H3" 25
 run_sh 'gha_checkpoint_open sweep k' >/dev/null
-check_eq "#4830 a checkpoint of this reader left 25 hours is removed when it next opens one" "gone" "$([ -e "$GH_ALLOWANCE_CHECKPOINT_DIR/sweep/stale" ] && echo left || echo gone)"
-check_eq "#4830 ... and so is another reader's" "gone" "$([ -e "$GH_ALLOWANCE_CHECKPOINT_DIR/other/stale" ] && echo left || echo gone)"
-check_eq "#4830 ... while one left 23 hours stays" "left" "$([ -e "$GH_ALLOWANCE_CHECKPOINT_DIR/other/recent" ] && echo left || echo gone)"
+check_eq "#4830 a checkpoint of this reader left 25 hours is removed when it next opens one" "gone" "$(here "$GH_ALLOWANCE_CHECKPOINT_DIR/sweep/$H3")"
+check_eq "#4830 ... and so is another reader's" "gone" "$(here "$GH_ALLOWANCE_CHECKPOINT_DIR/other/$H1")"
+check_eq "#4830 ... while one left 23 hours stays" "left" "$(here "$GH_ALLOWANCE_CHECKPOINT_DIR/other/$H2")"
 # The sweep keeps what a run could still resume: a resume window set to two days keeps a folder
 # left 25 hours.
-mkdir -p "$GH_ALLOWANCE_CHECKPOINT_DIR/other/longer"; touch -t "$(hours_ago 25)" "$GH_ALLOWANCE_CHECKPOINT_DIR/other/longer"
+fake_ckpt other "$H3" 25
 GH_ALLOWANCE_CHECKPOINT_AGE=172800 run_sh 'gha_checkpoint_open sweep k' >/dev/null
-check_eq "#4830 with GH_ALLOWANCE_CHECKPOINT_AGE at two days a folder left 25 hours is kept" "left" "$([ -e "$GH_ALLOWANCE_CHECKPOINT_DIR/other/longer" ] && echo left || echo gone)"
+check_eq "#4830 with GH_ALLOWANCE_CHECKPOINT_AGE at two days a folder left 25 hours is kept" "left" "$(here "$GH_ALLOWANCE_CHECKPOINT_DIR/other/$H3")"
+# GH_ALLOWANCE_CHECKPOINT_DIR is a caller's setting, so the sweep removes only what a checkpoint
+# wrote there: a folder that is not one, however old, and a file that only looks like a lock, stay.
+scenario
+mkdir -p "$GH_ALLOWANCE_CHECKPOINT_DIR/notes/$H1" "$GH_ALLOWANCE_CHECKPOINT_DIR/notes/drafts"
+printf 'keep\n' > "$GH_ALLOWANCE_CHECKPOINT_DIR/notes/$H1/mine.txt"; printf '1\n' > "$GH_ALLOWANCE_CHECKPOINT_DIR/notes/drafts/started"
+printf 'keep\n' > "$GH_ALLOWANCE_CHECKPOINT_DIR/notes/.todo.lock"
+dead="$(bash -c 'echo $$')"; printf '%s\n' "$dead" > "$GH_ALLOWANCE_CHECKPOINT_DIR/notes/.$H2.lock"
+touch -t "$(hours_ago 25)" "$GH_ALLOWANCE_CHECKPOINT_DIR/notes/$H1" "$GH_ALLOWANCE_CHECKPOINT_DIR/notes/drafts" "$GH_ALLOWANCE_CHECKPOINT_DIR/notes/.todo.lock" "$GH_ALLOWANCE_CHECKPOINT_DIR/notes/.$H2.lock"
+run_sh 'gha_checkpoint_open sweep3 k' >/dev/null
+check_eq "#4830 an old folder named like a checkpoint but holding no started file is left alone" "left" "$(here "$GH_ALLOWANCE_CHECKPOINT_DIR/notes/$H1/mine.txt")"
+check_eq "#4830 ... and so is an old folder with a started file but not a checkpoint's name" "left" "$(here "$GH_ALLOWANCE_CHECKPOINT_DIR/notes/drafts")"
+check_eq "#4830 ... and an old file that is not a checkpoint's lock" "left" "$(here "$GH_ALLOWANCE_CHECKPOINT_DIR/notes/.todo.lock")"
+check_eq "#4830 ... while an old checkpoint lock whose run has gone and whose folder is gone is removed" "gone" "$(here "$GH_ALLOWANCE_CHECKPOINT_DIR/notes/.$H2.lock")"
+# The other two places that remove a folder hold to the same rule. A folder at a checkpoint's own
+# path that holds no started file was not written by a checkpoint, and is left as it is.
+scenario
+ck="$(run_sh 'gha_checkpoint_open shape k; printf %s "$GHA_CHECKPOINT"')"
+rm -f "$ck/started"; printf 'keep\n' > "$ck/mine.txt"
+out="$(run_sh 'gha_checkpoint_open shape k; echo "rc=$?"')"
+check "#4830 a folder at a checkpoint's path with no started file is not opened as one" "rc=1" "$out"
+check_eq "#4830 ... and nothing in it is removed" "left" "$(here "$ck/mine.txt")"
+# Close removes only a checkpoint, whatever GHA_CHECKPOINT names (the Python twin passes it in).
+mkdir -p "$WORKDIR/notmine"; printf '1\n' > "$WORKDIR/notmine/started"; printf 'keep\n' > "$WORKDIR/notmine/mine.txt"
+run_sh "GHA_CHECKPOINT=$(printf %q "$WORKDIR/notmine"); gha_checkpoint_close" >/dev/null
+check_eq "#4830 closing a GHA_CHECKPOINT that is not a checkpoint's folder removes nothing" "left" "$(here "$WORKDIR/notmine/mine.txt")"
 
 # Three runs: the third counts only its own read backs, never those of the run it resumed.
 scenario $'core 4000 5000 1796938557 -\t[1]' $'core 3999 5000 1796938557 -\t[2]'
@@ -719,10 +749,9 @@ check_eq "#4830 a run that stops for the allowance lets go of the lock and keeps
 
 # The sweep never removes a folder a live run has open, however long it has been left.
 scenario
-mkdir -p "$GH_ALLOWANCE_CHECKPOINT_DIR/other/held"; printf '%s\n' "$$" > "$GH_ALLOWANCE_CHECKPOINT_DIR/other/.held.lock"
-touch -t "$(hours_ago 25)" "$GH_ALLOWANCE_CHECKPOINT_DIR/other/held"
+fake_ckpt other "$H1" 25; printf '%s\n' "$$" > "$GH_ALLOWANCE_CHECKPOINT_DIR/other/.$H1.lock"
 run_sh 'gha_checkpoint_open sweep2 k' >/dev/null
-check_eq "#4830 a folder left 25 hours whose run still lives is kept by the sweep" "left" "$([ -e "$GH_ALLOWANCE_CHECKPOINT_DIR/other/held" ] && echo left || echo gone)"
+check_eq "#4830 a folder left 25 hours whose run still lives is kept by the sweep" "left" "$(here "$GH_ALLOWANCE_CHECKPOINT_DIR/other/$H1")"
 
 cat > "$WORKDIR/held.py" <<'PYH'
 import os, sys

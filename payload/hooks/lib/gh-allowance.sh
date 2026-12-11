@@ -95,7 +95,8 @@
 # could still resume: it closes the checkpoint when it ends whole, and keeps it when it was stopped,
 # killed, or left something unread for a read GitHub did not answer. A folder left longer than
 # GH_ALLOWANCE_CHECKPOINT_AGE, past any resume, is removed by the next open of any checkpoint,
-# whatever its NAME.
+# whatever its NAME. Nothing is removed under GH_ALLOWANCE_CHECKPOINT_DIR but a checkpoint's own
+# folder (named for a hash, holding its started file) and its lock; anything else there stays.
 #   gha_checkpoint_open NAME KEY    sets and exports GHA_CHECKPOINT; GHA_CKPT_RESUMED is the first
 #                                   run's start (epoch seconds) when it resumed, empty when fresh, and
 #                                   GHA_CKPT_KEPT how many answers it can read back. 1 when the
@@ -381,7 +382,12 @@ gha__hash(){
   if command -v shasum >/dev/null 2>&1; then shasum -a 256; else sha256sum; fi | cut -c1-32
 }
 gha__key(){ printf '%s\037' "$@" | gha__hash; }
-gha__ckpt_ok(){ [ -n "${GHA_CHECKPOINT:-}" ] && [ -f "$GHA_CHECKPOINT/started" ]; }
+# A checkpoint is a folder named for a key's hash holding its started file; GHA_CHECKPOINT comes in
+# from the environment, so nothing is written to or removed from a folder that is not one.
+gha__ckpt_ok(){
+  [ -n "${GHA_CHECKPOINT:-}" ] && [[ "${GHA_CHECKPOINT##*/}" =~ ^[0-9a-f]{32}$ ]] \
+    && [ -f "$GHA_CHECKPOINT/started" ] && [ ! -L "$GHA_CHECKPOINT/started" ]
+}
 
 # The checkpoint's lock: a hidden file beside its folder holding the pid of the run that has it open,
 # made by hard linking a file that already holds the pid, so it never exists empty (pid-lock.sh).
@@ -415,15 +421,19 @@ gha__ckpt_take(){   # LOCK OWNER
 }
 # Removes every reader's checkpoint left longer than a run could resume it
 # (GH_ALLOWANCE_CHECKPOINT_AGE, a day by default), since each holds GitHub's own answers and a
-# reader that never runs again would leave it for good, unless its run still lives.
+# reader that never runs again would leave it for good, unless its run still lives. The base is a
+# caller's setting, so only what gha_checkpoint_open writes is removed: a folder named for a key's
+# hash that holds its started file, and a lock named for such a folder. Anything else stays.
+gha__ckpt_is_hash(){ [[ "$1" =~ ^[0-9a-f]{32}$ ]]; }
 gha__ckpt_sweep(){   # BASE
-  local d f found mins
+  local d f n found mins
   mins=$(( ( $(gha__num "${GH_ALLOWANCE_CHECKPOINT_AGE:-}" "$GHA_CKPT_AGE_DEFAULT") + 59 ) / 60 ))
   # Each list is read whole into a variable first, which waits for find, and fed from a here
   # document, whose one line when the list is empty is skipped.
   found="$(find "$1" -mindepth 2 -maxdepth 2 -type d -mmin +"$mins" 2>/dev/null)"
   while IFS= read -r d; do
     [ -n "$d" ] || continue
+    gha__ckpt_is_hash "${d##*/}" && [ -f "$d/started" ] && [ ! -L "$d/started" ] || continue
     f="$(gha__ckpt_lockfile "$d")"
     [ ! -e "$f" ] || gha__pid_gone "$(cat "$f" 2>/dev/null)" || continue
     rm -rf "$d"; rm -f "$f"
@@ -433,9 +443,14 @@ FOUND
   found="$(find "$1" -mindepth 2 -maxdepth 2 -type f -name '.*.lock*' -mmin +"$mins" 2>/dev/null)"
   while IFS= read -r f; do
     [ -n "$f" ] || continue
-    case "$f" in
-      *.lock) [ ! -d "$(printf '%s' "$f" | sed 's|/\.\([^/]*\)\.lock$|/\1|')" ] || continue
+    # .<hash>.lock, the lock, or .<hash>.lock.<pid>, the file it is linked from.
+    n="${f##*/}"; n="${n#.}"
+    case "$n" in
+      *.lock) gha__ckpt_is_hash "${n%.lock}" || continue
+              [ ! -d "${f%/*}/${n%.lock}" ] || continue
               gha__pid_gone "$(cat "$f" 2>/dev/null)" || continue ;;
+      *.lock.*) gha__ckpt_is_hash "${n%.lock.*}" && [[ "${n##*.lock.}" =~ ^[0-9]+$ ]] || continue ;;
+      *) continue ;;
     esac
     rm -f "$f"
   done <<FOUND
@@ -477,6 +492,11 @@ gha_checkpoint_open(){   # NAME KEY
   fi
   if [ "$rc" != 0 ]; then
     echo "gh-allowance: the checkpoint's lock $lock could not be written, so this run keeps no checkpoint and a stopped run would start again from the beginning." >&2
+    return 1
+  fi
+  if [ -e "$dir" ] && { [ ! -d "$dir" ] || [ ! -f "$dir/started" ] || [ -L "$dir/started" ]; }; then
+    echo "gh-allowance: $dir holds no checkpoint's started file, so it was not written by one and is left as it is; this run keeps no checkpoint, and a stopped run would start again from the beginning." >&2
+    rm -f "$lock"
     return 1
   fi
   if [ -d "$dir" ]; then
