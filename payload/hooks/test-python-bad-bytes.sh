@@ -103,7 +103,7 @@ echo "a skill reading a response that is not UTF-8 refuses it by name"
 # The other cases here raise under any locale; this one's before differs by locale, so it is measured.
 bad_byte_measured python-stdin "#1923 lb_read on a label list that is not UTF-8" || true
 mkdir -p "$WORK/bin"
-printf '#!/bin/sh\nprintf %s\n' "'[{\"name\":\"caf\\377\"}]'" > "$WORK/bin/gh"
+printf '#!/bin/bash\nprintf %s\n' "'[{\"name\":\"caf\\377\"}]'" > "$WORK/bin/gh"
 chmod +x "$WORK/bin/gh"
 OUT="$(PATH="$WORK/bin:$PATH" LC_ALL="$BAD_BYTE_LOCALE" bash -c '. "$1" && lb_read o/r "$2"; echo "rc=$?"' _ "$DIR/../skills/milestone/labels-lib.sh" "$WORK/lb.err" 2>&1)"
 case "$OUT" in *"rc=1"*) ok ;; *) bad "lb_read should refuse a label list holding a byte that is not UTF-8, said: ${OUT:0:200}" ;; esac

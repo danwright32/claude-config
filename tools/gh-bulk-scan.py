@@ -54,7 +54,9 @@ suite made from a file --callers does not list with that call's word.
 no use of the helper (mod-kit's ghallowance.ts or gh-allowance.sh's call mode).
 
 --callers lists every file where gh is seen run at all, a write and a call through the helper's call
-mode included, with the first word gh is given there, or * where the words are built apart from it:
+mode included, with the first word gh is given there, or * where the words are built apart from it.
+In shell, gh handed to a program that runs its arguments (timeout, env, xargs and the like) or to a
+function anywhere in the tree whose body hands on "$@" (a time limit wrapper) counts as run:
 
     <path><TAB><word> <word> ...
 
@@ -642,13 +644,44 @@ def _first_word(token):
     return token if re.fullmatch(r"[a-z][\w-]*", token) else "*"
 
 
-def sh_runs(text):
+# Programs that run the command they are handed as their arguments.
+SH_RUNNERS = ("timeout", "gtimeout", "env", "nice", "nohup", "xargs", "sudo", "caffeinate", "stdbuf")
+SH_FUNC_OPEN = re.compile(r"^\s*(?:function\s+)?([A-Za-z_][\w-]*)\s*\(\)\s*\{?\s*(?:#.*)?$")
+
+
+def sh_arg_runners(text):
+    """The shell functions a file defines whose body hands on its arguments ("$@"), so may run gh
+    passed to them, as a timeout wrapper does. A body is read from its opening line to the next
+    line holding only a closing brace, which is how this repository writes them."""
+    names, name = set(), None
+    for line in text.splitlines():
+        m = SH_FUNC_OPEN.match(line)
+        if m:
+            name = m.group(1)
+        elif name and line.strip() == "}":
+            name = None
+        elif name and ('"$@"' in line or '"${@' in line):
+            names.add(name)
+    return names
+
+
+def _runner_lead(runners):
+    names = "|".join(re.escape(r) for r in sorted(set(SH_RUNNERS) | set(runners)))
+    return re.compile(r"(?:^|[;&|(`{!]|\$\(|\b(?:then|do|else|if|while|until|exec|time|command)\b)\s*"
+                      r"(?:[A-Za-z_][A-Za-z_0-9]*=(?:\"[^\"]*\"|'[^']*'|[^\s\"'])*\s+)*"
+                      r"(?:" + names + r")\s(?:\"[^\"]*\"|[^\";&|()`<>])*$")
+
+
+def sh_runs(text, runners=()):
+    """The gh words a shell file runs: gh in command position, or handed to a program or a
+    function (runners, from sh_arg_runners over the tree) that runs its arguments."""
     bodies = heredoc_body_lines(text)
+    lead = _runner_lead(runners)
     runs = set()
     for n, line in enumerate(text.splitlines(), 1):
         code = "" if n in bodies else code_of(line)
         for m in SH_RUN.finditer(code):
-            if CMD_LEAD.search(code[:m.start()]):
+            if CMD_LEAD.search(code[:m.start()]) or lead.search(code[:m.start()]):
                 runs.add(_first_word(m.group(1)))
         for m in SH_HELPER_CALL.finditer(code):
             runs.add(_first_word(m.group(1)))
@@ -677,7 +710,7 @@ def py_runs(text):
 def callers(root):
     """{path: the gh words it is seen to run} for every tracked file outside tests where the scan
     sees gh run at all, a write or a call through the helper's call mode included."""
-    found = {}
+    texts = {}
     for path in tracked(root):
         if is_test(path):
             continue
@@ -686,10 +719,16 @@ def callers(root):
             continue
         try:
             with open(os.path.join(root, path), encoding="utf-8", errors="replace") as f:
-                text = f.read()
+                texts[path] = (kind, f.read())
         except OSError:
             continue
-        runs = sh_runs(text) if kind == "sh" else py_runs(text) if kind == "py" else js_runs(*js_views(text))
+    runners = set()
+    for kind, text in texts.values():
+        if kind == "sh":
+            runners |= sh_arg_runners(text)
+    found = {}
+    for path, (kind, text) in texts.items():
+        runs = sh_runs(text, runners) if kind == "sh" else py_runs(text) if kind == "py" else js_runs(*js_views(text))
         if runs:
             found[path] = runs
     return found

@@ -470,6 +470,10 @@ printf '%s\n' "spawnSync(GH, ['label', 'create', name])" > "$WORK/callers/mods/l
 printf '%s\n' "#!/usr/bin/env bash" '. "$LIB/gh-allowance.sh"' 'gha_gh api "repos/$r/pulls"' > "$WORK/callers/bin/floor.sh"
 printf '%s\n' "#!/usr/bin/env bash" 'echo "gh is not run here"' > "$WORK/callers/bin/quiet.sh"
 printf '%s\n' "#!/usr/bin/env bash" 'gh pr view 1' > "$WORK/callers/bin/test-own.sh"
+printf '%s\n' 'held_run() { # <seconds> <command...>' '  local s="$1"; shift' '  perl -e "alarm shift; exec @ARGV" "$s" "$@"' '}' > "$WORK/callers/lib/held.sh"
+printf '%s\n' "#!/usr/bin/env bash" '. "$LIB/held.sh"' 'held_run "$3" gh api "repos/$slug/issues/$2"' > "$WORK/callers/bin/wrapped.sh"
+printf '%s\n' "#!/usr/bin/env bash" 'timeout 20 gh label list' > "$WORK/callers/bin/timed.sh"
+printf '%s\n' "#!/usr/bin/env bash" 'echo gh api failed; printf "%s\n" gh' '. "$LIB/held.sh"' 'held_run 5 "the merge waited: gh answered nothing"' > "$WORK/callers/bin/said.sh"
 git -C "$WORK/callers" add -A
 out="$(python3 "$SCAN" "$WORK/callers" --callers 2>&1)"; rc=$?
 exits "--callers exits 0" 0 "$rc" "$out"
@@ -478,6 +482,9 @@ check "a Python file through the helper" "lib/twin.py" "$out"
 check "a file handing gh words built apart from it" "tools/apart.js" "$out"
 check "a file running gh through a variable" "mods/label.ts" "$out"
 check "a shell file through gha_gh" "bin/floor.sh" "$out"
+check "a shell file handing gh to a function that runs its arguments" "bin/wrapped.sh	api" "$out"
+check "a shell file running gh behind timeout" "bin/timed.sh	label" "$out"
+check_not "and not a file that only prints the word gh" "bin/said.sh" "$out"
 check_not "and not a file that runs no gh" "bin/quiet.sh" "$out"
 check_not "nor a test" "bin/test-own.sh" "$out"
 
