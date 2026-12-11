@@ -228,6 +228,18 @@ world
 printf '%s' "$LD/ahead/$H.json" > "$FX/$(key POST "repos/$R/actions/workflows/tests.yml/dispatches").snap"
 tick >/dev/null
 check_eq "#4772 the ledger records the dispatch before it is sent" "tests.yml true" "$(jq -r '.runs[0] | "\(.workflow) \(.dispatched)"' "$FX/$(key POST "repos/$R/actions/workflows/tests.yml/dispatches").snapped" 2>/dev/null)"
+# A dispatch recorded and never sent (a kill between the record and the send) shows no run: past a
+# few minutes it is read as never started, said, and sent again, never left for the turn to cancel.
+RUNS_KEY="$(key GET "repos/$R/actions/workflows/tests.yml/runs?branch=$B&event=workflow_dispatch&head_sha=$M&per_page=5")"
+unsent(){ world; tick >/dev/null; local f="$LD/ahead/$H.json"
+  jq -c --argjson at "$1" '.runs = [{workflow: "tests.yml", id: null, dispatched: true, at: $at}] | .state = "dispatched"' "$f" > "$f.t" && mv "$f.t" "$f"
+  rm -f "$FX/$RUNS_KEY".[0-9]*; put GET "repos/$R/actions/workflows/tests.yml/runs?branch=$B&event=workflow_dispatch&head_sha=$M&per_page=5" '{"workflow_runs":[]}'; }
+unsent "$((NOW - 600))"; out="$(tick)"
+check "#4772 a dispatch recorded minutes ago that started no run is said as never started and sent again" "resent=tests.yml" "$out"
+check_eq "#4772 so it is sent twice in all" "2" "$(callsof dispatches)"
+unsent "$((NOW - 10))"; out="$(tick)"
+check_not "#4772 one recorded seconds ago is waited for, never sent again" "resent=" "$out"
+check_eq "#4772 and not sent again" "1" "$(callsof dispatches)"
 # A dispatch GitHub refuses is taken back out of the record, so the next tick sends it again.
 world; status POST "repos/$R/actions/workflows/tests.yml/dispatches" 502
 check "#4772 a dispatch GitHub refuses is unreadable" "tick: unreadable api-error dispatch of tests.yml on $B (502)" "$(tick)"

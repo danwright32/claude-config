@@ -1069,6 +1069,11 @@ printf '%s\n' "off ineligible queue calls=4" > "$ST/ls-tick"
 ahead_run
 check_eq "#4772 a reason that can pass is asked again" "2" "$(args_of tick | grep -c .)"
 check_eq "#4772 and said once" "1" "$(printf '%s\n' "$out" | grep -c "is not tested ahead of its turn")"
+# A dispatch the tick read as never started and sent again is said.
+ahead_world
+printf '%s\n' "started branch=merge-line/0123456789abcdef run=pending prev=none resent=tests.yml calls=8" > "$ST/ls-tick"
+ahead_run
+check "#4772 a start recorded and never sent is said as sent again" "The merge line's start of tests.yml for #7's ahead test was recorded but never started a run, so it was sent again." "$out"
 # A brake that cannot count what the line spent is said and noted in the issue spool, once.
 ahead_world
 printf '%s\n' "off brake-unpriced entries=2 calls=3" > "$ST/ls-tick"

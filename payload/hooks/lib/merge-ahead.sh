@@ -830,6 +830,10 @@ BUILT_DEPTH=2
 MAX_RESTARTS=2
 FIND_TRIES="$(num_or "${MERGE_AHEAD_FIND_TRIES:-}" 3)"
 FIND_WAIT="$(num_or "${MERGE_AHEAD_FIND_WAIT:-}" 3)"
+# How long a recorded dispatch may show no run before it is read as never sent (a kill between its
+# record and its send) and sent again: a setting, not a measurement.
+DISPATCH_STALE="$(num_or "${MERGE_AHEAD_DISPATCH_STALE:-}" 300)"
+resent=""
 # The brake's defaults when the switch names none: no net spend at all (Dan's tolerance is set after
 # the line has been measured, and strict until then), judged over seven days once ten merges are in
 # them, standing for a day once it trips. Settings, not measurements.
@@ -1132,6 +1136,7 @@ runs_state(){   # runs_state <repo> <h>
 # Looks for, and if needed starts, the run of every workflow on the entry's commit.
 dispatch_all(){   # dispatch_all <repo> <h>
   local e wf branch msha i id tries
+  resent=""
   e="$(entry_get "$2")"; branch="$(printf '%s' "$e" | jq -r .branch)"; msha="$(printf '%s' "$e" | jq -r .merge_sha)"
   line_ref "$branch"
   # Never a run on a commit that is a pull request's head: only the merge commit the line made.
@@ -1141,10 +1146,14 @@ dispatch_all(){   # dispatch_all <repo> <h>
     id="$(printf '%s' "$e" | jq -r --argjson i "$i" '.runs[$i].id // empty')"
     if [ -z "$id" ]; then
       find_run "$1" "$wf" "$branch" "$msha" || say_as tick "unreadable api-error runs of $branch"
+      if [ -z "$f_id" ] && [ "$(printf '%s' "$e" | jq -r --argjson i "$i" --argjson now "$now" --argjson stale "$DISPATCH_STALE" \
+          '.runs[$i] | (.dispatched == true and (.at | type) == "number" and $now - .at >= $stale)')" = true ]; then
+        entry_set "$2" '.runs |= .[:$i]' --argjson i "$i"; e="$(entry_get "$2")"; resent="${resent:+$resent,}$wf"
+      fi
       if [ -z "$f_id" ] && [ "$(printf '%s' "$e" | jq -r --argjson i "$i" '.runs[$i].dispatched // false')" != true ]; then
         # Written before it is sent, so a kill between leaves a dispatch the next tick never sends
         # again and the sweep finds on the line's branch; one GitHub refuses is taken back out.
-        entry_set "$2" '.runs[$i] = {workflow: $wf, id: null, dispatched: true} | .state = "dispatched"' --argjson i "$i" --arg wf "$wf"
+        entry_set "$2" '.runs[$i] = {workflow: $wf, id: null, dispatched: true, at: $now} | .state = "dispatched"' --argjson i "$i" --arg wf "$wf" --argjson now "$now"
         if ! api_s -X POST "repos/$1/actions/workflows/$wf/dispatches" -f "ref=$branch" -f "inputs[ahead]=true"; then
           entry_set "$2" '.runs |= .[:$i] | .state = (if $i == 0 then "merged" else "dispatched" end)' --argjson i "$i"
           say_as tick "unreadable api-error dispatch of $wf on $branch ($st)"
@@ -1366,8 +1375,8 @@ advance(){   # advance <repo> <h>
   runs_state "$1" "$2"
   e="$(entry_get "$2")"
   case "$a_word" in
-    pending) say_as tick "started branch=$branch run=pending prev=$(printf '%s' "$e" | jq -r '.prev // "none"')" ;;
-    running) say_as tick "running run=$a_run since=$a_since url=$a_url prev=$(printf '%s' "$e" | jq -r '.prev // "none"')" ;;
+    pending) say_as tick "started branch=$branch run=pending prev=$(printf '%s' "$e" | jq -r '.prev // "none"')${resent:+ resent=$resent}" ;;
+    running) say_as tick "running run=$a_run since=$a_since url=$a_url prev=$(printf '%s' "$e" | jq -r '.prev // "none"')${resent:+ resent=$resent}" ;;
     passed) say_as tick "passed run=$a_run url=$a_url" ;;
     canceled) say_as tick "canceled run=$a_run url=$a_url" ;;
     failed) printf 'tick: failed run=%s url=%s calls=%s job=%s\n' "$a_run" "$a_url" "$calls" "${a_job//$'\n'/ }"; exit 0 ;;

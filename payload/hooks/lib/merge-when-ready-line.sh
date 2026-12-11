@@ -179,6 +179,7 @@ ahead_maybe_tick(){   # $1 = 1 at a look at GitHub
       mah_ok tick; ahead_ticked=1
       case "$ahead_line" in unhandled|declined:*) ahead_line=attempted ;; esac
       [ -z "$prev" ] || [ "$prev" = none ] || ahead_once "prev:$prev" "The ahead test before it was canceled: $(ahead_prev_said "$prev")." || true
+      [ -z "$(ahead_word resent "$ans")" ] || ahead_once "resent:$branch$id" "The merge line's start of $(ahead_word resent "$ans") for #$pr's ahead test was recorded but never started a run, so it was sent again." || true
       case "$verdict" in
         started) ahead_once "started:$branch" "Testing #$pr ahead of its turn, on top of #$TURN_HEAD_PR on top of main: built $branch on GitHub and started its checks there." ;;
         running) ahead_once "running:$id" "#$pr's ahead test on top of #$TURN_HEAD_PR is running: $url." ;;
