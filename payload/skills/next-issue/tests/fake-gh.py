@@ -22,8 +22,16 @@ $FAKE_GH_DIR/calls. The files it reads, all optional:
 import json
 import os
 import re
+import subprocess
 import sys
 import time
+
+# When run-all-tests.sh records the gh calls a suite makes, this records its own, as a bash
+# stand-in does (payload/hooks/lib/gh-call-record.sh), before it answers anything.
+_recorder = os.environ.get("BASH_ENV", "")
+if os.environ.get("GH_CALL_RECORD") and not os.environ.get("GH_CALL_RECORD_SEEN") and _recorder.endswith("/gh-call-record.sh"):
+    subprocess.run(["bash", _recorder, "--record-for", os.path.abspath(__file__), str(os.getppid()), "--"] + sys.argv[1:],
+                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
 
 D = os.environ["FAKE_GH_DIR"]
 args = sys.argv[1:]

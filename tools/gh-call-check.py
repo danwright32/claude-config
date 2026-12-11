@@ -329,31 +329,65 @@ def check(root, record_paths):
     return (1 if misses else 0), ""
 
 
-# A gh stand-in a suite writes: the shebang on the line that writes a file named gh, the line after
-# a heredoc opened into one, or a printf whose target is on its continuation line.
-INTO_GH = re.compile(r""">\s*["']?[^\s"'>]*/gh["']?(?=[\s;)&|]|$)""")
+# The names lib/gh-call-record.sh records a bash stand-in under: gh, or a name with no dot that
+# starts with gh- or gh_ or ends with -gh or _gh. Keep the two in step.
+STANDIN = r"(?:gh|gh[-_][\w-]*|[\w-]*[-_]gh)"
+# A gh stand-in a suite writes: the shebang on the line that writes a file under such a name, the
+# line after a heredoc opened into one, or a printf whose target is on its continuation line; in
+# JavaScript, a write to path.join(..., 'gh') or a path ending in one.
+INTO_GH = re.compile(r""">\s*["']?[^\s"'>]*/""" + STANDIN + r"""["']?(?=[\s;)&|]|$)""")
+JS_INTO_GH = re.compile(r"""(?:,\s*|['"][^'"]*/)['"]?""" + STANDIN + r"""['"]\s*\)?\s*,""")
 NOT_BASH = re.compile(r"#!\s*(?!/bin/bash\b|/usr/bin/env bash\b)\S")
+# A gh seam a suite sets to a path: SOMETHING_GH="$W/name".
+SETTING = re.compile(r"""\b[A-Z][A-Z0-9_]*_GH=["']?((?:\$\{?\w+\}?)?/[^"'\s;]*)""")
+# A path a suite writes: the target of > or of cp, ln or mv.
+WRITES = re.compile(r"""(?:>|\b(?:cp|ln|mv)\b[^;&|\n]*\s)\s*["']?((?:\$\{?\w+\}?)?/[^"'\s;]*)""")
+# A fake by its name: fake-gh, fake_gh, stub-gh, gh-fake and the like, with any extension.
+FAKE_NAME = re.compile(r"^(?:(?:fake|stub)[-_]?gh|gh[-_]?(?:fake|stub))(?:\.\w+)?$")
+JS_SUFFIXES = (".js", ".ts", ".mjs", ".cjs")
 
 
 def unrecorded(root):
-    """Each gh stand-in a suite writes for an interpreter other than bash, which reads no BASH_ENV
-    and so is never recorded: (path, line, text)."""
+    """Each gh fake the recorder cannot see, as (path, line, what): a stand-in a suite writes for
+    an interpreter other than bash, one a suite reaches through a setting under a name the recorder
+    does not match, and a fake kept as a file that is not a bash stand-in under such a name and
+    does not run the recorder's --record-for."""
     out = []
     for path in scan.tracked(root):
-        if not scan.is_test(path) or not path.endswith((".sh", ".py")):
+        if not scan.is_test(path):
+            continue
+        name = os.path.basename(path)
+        js = path.endswith(JS_SUFFIXES)
+        if not (path.endswith((".sh", ".py")) or js or FAKE_NAME.match(name)):
             continue
         try:
             with open(os.path.join(root, path), encoding="utf-8", errors="replace") as f:
-                lines = f.read().split("\n")
+                text = f.read()
         except OSError:
             continue
+        lines = text.split("\n")
+        written = set(WRITES.findall(text))
+        if FAKE_NAME.match(name):
+            bash_by_name = "." not in name and NOT_BASH.match(lines[0]) is None and lines[0].startswith("#!")
+            if not bash_by_name and "--record-for" not in text:
+                out.append((path, 1, "a gh fake that does not run lib/gh-call-record.sh --record-for"))
         for i, line in enumerate(lines):
             nxt = lines[i + 1] if i + 1 < len(lines) else ""
+            if js:
+                if JS_INTO_GH.search(line) and (NOT_BASH.search(line) or ("#!" not in line and NOT_BASH.search(nxt))):
+                    out.append((path, i + 1, line.strip()[:160]))
+                continue
             same = INTO_GH.search(line) and NOT_BASH.search(line.split(">")[0])
             after = i and INTO_GH.search(lines[i - 1]) and "<<" in lines[i - 1] and NOT_BASH.match(line.strip())
             carried = line.rstrip().endswith("\\") and NOT_BASH.search(line) and INTO_GH.search(nxt)
             if same or after or carried:
                 out.append((path, i + 1, line.strip()[:160]))
+            if path.endswith(".sh"):
+                for m in SETTING.finditer(scan.code_of(line)):
+                    base = m.group(1).rstrip("/").rsplit("/", 1)[-1]
+                    # A seam pointed at a path the suite never writes runs nothing.
+                    if base and "$" not in base and not re.fullmatch(STANDIN, base) and m.group(1) in written:
+                        out.append((path, i + 1, "a gh seam set to %s, a name the recorder does not record under" % m.group(1)))
     return out
 
 
@@ -364,7 +398,7 @@ def main(argv):
     if argv[2:] == ["--unrecorded"]:
         found = unrecorded(argv[1])
         for path, n, text in found:
-            print("UNRECORDED: %s:%d writes a gh stand-in that is not bash, so its calls are never recorded: %s" % (path, n, text))
+            print("UNRECORDED: %s:%d: its gh calls are never recorded: %s" % (path, n, text))
         return 1 if found else 0
     rc, _ = check(argv[1], argv[2:])
     return rc

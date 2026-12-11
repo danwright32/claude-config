@@ -43,7 +43,7 @@ const POISON = path.join(SCRATCH, 'poison-bin');
 fs.mkdirSync(POISON);
 const REAL_GH_LOG = path.join(SCRATCH, 'real-gh-reached.log');
 fs.writeFileSync(path.join(POISON, 'gh'),
-  '#!/bin/sh\necho "real gh reached: $*" >> "' + REAL_GH_LOG + '"\nexit 97\n', { mode: 0o755 });
+  '#!/bin/bash\necho "real gh reached: $*" >> "' + REAL_GH_LOG + '"\nexit 97\n', { mode: 0o755 });
 fs.chmodSync(FAKE_GH, 0o755);
 
 const NOW = '2026-10-08T16:00:00Z';

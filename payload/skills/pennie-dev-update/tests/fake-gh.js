@@ -38,6 +38,13 @@ const fs = require('fs');
 
 const args = process.argv.slice(2);
 const log = process.env.FAKE_GH_LOG;
+
+// When run-all-tests.sh records the gh calls a suite makes, this records its own, as a bash
+// stand-in does (payload/hooks/lib/gh-call-record.sh), before it answers anything.
+const recorder = process.env.BASH_ENV || '';
+if (process.env.GH_CALL_RECORD && !process.env.GH_CALL_RECORD_SEEN && recorder.endsWith('/gh-call-record.sh')) {
+  require('child_process').spawnSync('bash', [recorder, '--record-for', __filename, String(process.ppid), '--'].concat(args), { stdio: 'ignore' });
+}
 function record(line) { if (log) fs.appendFileSync(log, line + '\n'); }
 function die(code, msg) { process.stderr.write(msg + '\n'); process.exit(code); }
 

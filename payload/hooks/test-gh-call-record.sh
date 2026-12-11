@@ -144,6 +144,43 @@ mkdir -p "$WORK/onlybash"; ln -s "$BASH" "$WORK/onlybash/bash"
 GH_CALL_RECORD="$WORK/ps.rec" BASH_ENV="$RECORDER" GH_CALL_RECORD_ROOT="$FIX" PATH="$WORK/bin:$WORK/onlybash" "$BASH" "$FIX/bin/seen.sh" > /dev/null
 check "nor a PATH with no ps on it" "$FIX/bin/seen.sh" "$(cat "$WORK/ps.rec")"
 
+# 2b. A stand-in reached through a setting under another name records too, and a fake in another
+#     language records by running the recorder's --record-for, as the repository's fakes do.
+mkdir -p "$WORK/named"
+printf '#!/usr/bin/env bash\necho "stand-in: $*"\n' > "$WORK/named/fake-gh"
+printf '#!/usr/bin/env bash\necho "stand-in: $*"\n' > "$WORK/named/gh-run"
+printf '#!/usr/bin/env bash\necho "helper: $*"\n' > "$WORK/named/gh-helper.sh"
+cat > "$WORK/named/fake.js" <<'JS'
+#!/usr/bin/env node
+const { spawnSync } = require('child_process')
+const recorder = process.env.BASH_ENV || ''
+if (process.env.GH_CALL_RECORD && !process.env.GH_CALL_RECORD_SEEN && recorder.endsWith('/gh-call-record.sh')) {
+  spawnSync('bash', [recorder, '--record-for', __filename, String(process.ppid), '--'].concat(process.argv.slice(2)), { stdio: 'ignore' })
+}
+console.log('fake: ' + process.argv.slice(2).join(' '))
+JS
+chmod +x "$WORK/named/fake-gh" "$WORK/named/gh-run" "$WORK/named/gh-helper.sh" "$WORK/named/fake.js"
+NREC="$WORK/named.rec"
+: > "$NREC"
+nrec(){ BASH_ENV="$RECORDER" GH_CALL_RECORD="$NREC" GH_CALL_RECORD_ROOT="$FIX" READER_PROGRAM="$1" node "$FIX/bin/apart.js"; }
+out="$(nrec "$WORK/named/fake-gh")"
+check "a stand-in named fake-gh still answers" "stand-in: api repos/a/b/pulls" "$out"
+nrec "$WORK/named/gh-run" > /dev/null
+BASH_ENV="$RECORDER" GH_CALL_RECORD="$NREC" GH_CALL_RECORD_ROOT="$FIX" bash "$WORK/named/gh-helper.sh" > /dev/null
+out="$(nrec "$WORK/named/fake.js")"
+check "a fake in node still answers" "fake: api repos/a/b/pulls" "$out"
+check_eq "stand-ins named fake-gh and gh-run record, a helper named gh-helper.sh does not, a node fake does" 3 "$(wc -l < "$NREC" | tr -d ' ')"
+recorded="$(tr '\036\037' '><' < "$NREC")"
+check "the node fake's record names it" "$WORK/named/fake.js	" "$recorded"
+check "with its words" "<api<repos/a/b/pulls" "$recorded"
+check "and the file that ran it, not the fake" "	>node $FIX/bin/apart.js" "$recorded"
+: > "$NREC"
+mkdir -p "$WORK/named/wrap"
+printf '#!/usr/bin/env bash\nexec "%s" "$@"\n' "$WORK/named/fake.js" > "$WORK/named/wrap/gh"; chmod +x "$WORK/named/wrap/gh"
+out="$(BASH_ENV="$RECORDER" GH_CALL_RECORD="$NREC" GH_CALL_RECORD_ROOT="$FIX" PATH="$WORK/named/wrap:$PATH" bash "$FIX/bin/seen.sh")"
+check "a node fake behind a bash gh answers" "fake: issue comment 1" "$out"
+check_eq "and is recorded once, by the gh in front of it" 1 "$(wc -l < "$NREC" | tr -d ' ')"
+
 # The checker lives beside the scan in the repository; an installed copy of the hooks has neither.
 if [ ! -f "$CHECK" ]; then
   echo "SUITE-PART-UNMEASURED the check of recorded calls against the scan, because $CHECK is not here: this copy of the hooks is not inside the repository"
@@ -153,6 +190,19 @@ if [ ! -f "$CHECK" ]; then
   [ "$fail" -eq 0 ]
   exit
 fi
+
+# 2c. The repository's own fakes in other languages record as the bash stand-ins do.
+for fake in payload/skills/pennie-dev-update/tests/fake-gh.js payload/skills/next-issue/tests/fake-gh.py payload/skills/design-rounds/score/tests/fake_gh.py; do
+  : > "$NREC"
+  case "$fake" in *.js) runner=node ;; *) runner=python3 ;; esac
+  printf '#!/usr/bin/env bash\nexec %s "%s" "$@"\n' "$runner" "$ROOT/$fake" > "$WORK/named/run-fake"; chmod +x "$WORK/named/run-fake"
+  READER_PROGRAM="$WORK/named/run-fake" BASH_ENV="$RECORDER" GH_CALL_RECORD="$NREC" GH_CALL_RECORD_ROOT="$FIX" \
+    node "$FIX/bin/apart.js" > /dev/null 2>&1 < /dev/null
+  recorded="$(tr '\036\037' '><' < "$NREC")"
+  check_eq "$fake records one call" 1 "$(wc -l < "$NREC" | tr -d ' ')"
+  check "naming itself and the file that ran it" "$ROOT/$fake	<api<repos/a/b/pulls	>" "$recorded"
+  check "and the file that ran it" ">node $FIX/bin/apart.js" "$recorded"
+done
 
 # 3. The check: every call listed passes, and the three shapes are each listed, as are a call made
 #    in a function the file sources and gh handed to a function that runs its arguments.
@@ -317,6 +367,44 @@ check "on the line that writes it" "UNRECORDED: tests/test-writes.sh:2" "$out"
 check "after a heredoc opened into it" "UNRECORDED: tests/test-writes.sh:4" "$out"
 check "with the target on the next line" "UNRECORDED: tests/test-writes.sh:7" "$out"
 check_eq "and nothing else: bash stand-ins and other programs pass" 3 "$(printf '%s\n' "$out" | grep -c '^UNRECORDED')"
+# Fakes in other languages, and stand-ins reached through a setting, written with @GH for _GH too.
+sed 's/@!/#!/; s/@GH/_GH/' > "$SI/tests/fake-gh.js" <<'JS'
+@!/usr/bin/env node
+console.log('answers, records nothing')
+JS
+sed 's/@!/#!/' > "$SI/tests/fake_gh.py" <<'PY'
+@!/usr/bin/env python3
+import os, subprocess, sys
+subprocess.run(["bash", os.environ.get("BASH_ENV", ""), "--record-for", __file__, str(os.getppid()), "--"] + sys.argv[1:])
+PY
+sed 's/@!/#!/' > "$SI/tests/stub-gh.sh" <<'SH'
+@!/usr/bin/env bash
+echo "a bash fake named with a dot is not matched by name"
+SH
+sed 's/@!/#!/; s/@GH/_GH/g' > "$SI/tests/test-more.sh" <<'SH'
+@!/usr/bin/env bash
+READER@GH="$W/reader" bash "$W/tool.sh"
+OTHER@GH="$W/fake-gh" ALSO@GH="$W/no-such-gh" bash "$W/tool.sh"
+MISSING@GH="$W/absent" bash "$W/tool.sh"
+printf '@!/usr/bin/env bash\necho reader\n' > "$W/reader"; chmod +x "$W/reader"
+SH
+sed 's/@!/#!/' > "$SI/tests/writes.test.js" <<'JS'
+fs.writeFileSync(path.join(BIN, 'gh'), '@!/bin/sh\nexit 97\n', { mode: 0o755 })
+fs.writeFileSync(path.join(BIN, 'gh'), '@!/bin/bash\nexit 97\n', { mode: 0o755 })
+fs.writeFileSync(path.join(POISON, 'gh'),
+  '@!/bin/sh\necho poison\n', { mode: 0o755 })
+JS
+git -C "$SI" add -A
+out="$(python3 "$CHECK" "$SI" --unrecorded 2>&1)"; rc=$?
+check "a fake in node that does not run the recorder is named" "UNRECORDED: tests/fake-gh.js" "$out"
+check_not "one that does is not" "tests/fake_gh.py" "$out"
+check "a bash fake whose name has a dot is named" "UNRECORDED: tests/stub-gh.sh" "$out"
+check "a stand-in reached through a setting under a name the recorder does not match is named" "UNRECORDED: tests/test-more.sh:2" "$out"
+check_not "one under a name it matches is not" "tests/test-more.sh:3" "$out"
+check_not "nor one pointed at a path the suite never writes, which runs nothing" "tests/test-more.sh:4" "$out"
+check "a stand-in a JavaScript test writes for sh is named" "UNRECORDED: tests/writes.test.js:1" "$out"
+check_not "and one it writes for bash is not" "tests/writes.test.js:2" "$out"
+check "nor one whose text is on the next line" "UNRECORDED: tests/writes.test.js:3" "$out"
 out="$(python3 "$CHECK" "$ROOT" --unrecorded 2>&1)"; rc=$?
 check_eq "the repository writes no gh stand-in the recorder cannot see" "0:" "$rc:$out"
 
