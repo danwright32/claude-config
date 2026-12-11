@@ -1123,6 +1123,8 @@ runs_state(){   # runs_state <repo> <h>
          fi ;;
     esac
   done
+  # Fewer runs than workflows (a dispatch not answered yet, or refused) is never a pass.
+  [ "$worst" != passed ] || [ "$(printf '%s' "$e" | jq '((.runs // []) | length) < ((.workflows // []) | length)')" != true ] || worst=pending
   a_word="$worst"
   case "$a_word" in passed|failed|canceled) entry_set "$2" '.state = "concluded" | .result = $r' --arg r "$a_word" ;; esac
 }

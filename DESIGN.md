@@ -5387,7 +5387,9 @@ decided, and why:
   a tolerance, 0 unless the switch says, never total CI spend. **Open:** the level Dan set on
   2026-12-09, 353 billed CI minutes per merged pull request (above), is a total spend level for
   one work repository and is not yet restated as a net tolerance per runner type, as Dan's comment
-  on #4772 asks; until it is, the brake trips on any net spend.
+  on #4772 asks; until it is, the brake trips on any net spend. A ledger or merge record it cannot
+  read, or a run whose price could not be read, keeps the line off and is said and noted, never
+  counted as nothing spent; a price not taken yet is no fault.
 - **The sweep deletes only what nothing can read again**, and the other Mac's branches only by age
   past a run's time in line, its deadline and the longest turn together, plus an hour.
 - **The missed run detector counts only this Mac's helper merges** (its merged ledger), so the other

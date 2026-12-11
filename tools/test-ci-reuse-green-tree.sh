@@ -298,6 +298,9 @@ fresh; ahead_proof; rm -f "$C/switch.json"; decide
 full_because "#4772 an ahead run is never stood on when main's switch naming the line's accounts cannot be read" "switch"
 fresh; ahead_proof; printf '{"enabled":true}\n' > "$C/switch.json"; decide
 full_because "#4772 an ahead run is never stood on when main's switch names no accounts" "accounts"
+fresh; ahead_proof; printf '{"enabled":true,"accounts":["line-runner",""]}\n' > "$C/switch.json"
+mutate "run-$RUN.json" '.actor.login = null | .triggering_actor.login = null'; decide
+full_because "#4772 an empty account in main's switch never lets a run GitHub names nobody for be stood on" "one that is empty"
 fresh; DECIDE_REF=refs/heads/main decide push
 [ "$(grep -c 'merge-ahead.json' "$C/calls")" = 0 ] \
   && check "#4772 a pull request run's proof needs no read of the switch" ok \

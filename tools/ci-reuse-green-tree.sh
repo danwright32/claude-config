@@ -127,8 +127,8 @@ case "$run_event" in
     # run by hand, and only the merge line's own runs are stood on.
     switch="$("$gh" api "repos/$repo/contents/.claude/merge-ahead.json?ref=refs/heads/main" -H "Accept: application/vnd.github.raw" 2> /dev/null)" \
       || full "could not read main's merge line switch (.claude/merge-ahead.json), which names the accounts whose runs started ahead are stood on."
-    jq -e '(.accounts | type) == "array" and (.accounts | length) > 0 and all(.accounts[]; type == "string")' <<< "$switch" > /dev/null 2>&1 \
-      || full "main's merge line switch names no accounts, so no run started ahead is stood on."
+    jq -e '(.accounts | type) == "array" and (.accounts | length) > 0 and all(.accounts[]; type == "string" and length > 0)' <<< "$switch" > /dev/null 2>&1 \
+      || full "main's merge line switch names no accounts, or names one that is empty, so no run started ahead is stood on."
     for who in "$actor" "$trigger"; do
       jq -e --arg a "$who" '.accounts | index($a)' <<< "$switch" > /dev/null 2>&1 \
         || full "run $run_id was started ahead by '${actor:-nobody GitHub names}' and run by '${trigger:-nobody GitHub names}', and only an account main's merge line switch lists is stood on."
