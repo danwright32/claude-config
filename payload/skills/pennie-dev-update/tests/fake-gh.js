@@ -40,10 +40,15 @@ const args = process.argv.slice(2);
 const log = process.env.FAKE_GH_LOG;
 
 // When run-all-tests.sh records the gh calls a suite makes, this records its own, as a bash
-// stand-in does (payload/hooks/lib/gh-call-record.sh), before it answers anything.
+// stand-in does (payload/hooks/lib/gh-call-record.sh), before it answers anything. A recording
+// that fails stops the fake, so no call goes unrecorded quietly.
 const recorder = process.env.BASH_ENV || '';
 if (process.env.GH_CALL_RECORD && !process.env.GH_CALL_RECORD_SEEN && recorder.endsWith('/gh-call-record.sh')) {
-  require('child_process').spawnSync('bash', [recorder, '--record-for', __filename, String(process.ppid), '--'].concat(args), { stdio: 'ignore' });
+  const r = require('child_process').spawnSync('bash', [recorder, '--record-for', __filename, String(process.ppid), '--'].concat(args), { stdio: ['ignore', 'ignore', 'inherit'] });
+  if (r.status !== 0) {
+    process.stderr.write('fake gh: recording this call failed (exit ' + r.status + (r.error ? ', ' + r.error.message : '') + ')\n');
+    process.exit(70);
+  }
 }
 function record(line) { if (log) fs.appendFileSync(log, line + '\n'); }
 function die(code, msg) { process.stderr.write(msg + '\n'); process.exit(code); }

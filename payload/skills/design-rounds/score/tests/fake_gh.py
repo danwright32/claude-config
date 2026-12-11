@@ -13,11 +13,12 @@ import subprocess
 import sys
 
 # When run-all-tests.sh records the gh calls a suite makes, this records its own, as a bash
-# stand-in does (payload/hooks/lib/gh-call-record.sh), before it answers anything.
+# stand-in does (payload/hooks/lib/gh-call-record.sh), before it answers anything. A recording
+# that fails stops the fake, so no call goes unrecorded quietly.
 _recorder = os.environ.get("BASH_ENV", "")
 if os.environ.get("GH_CALL_RECORD") and not os.environ.get("GH_CALL_RECORD_SEEN") and _recorder.endswith("/gh-call-record.sh"):
     subprocess.run(["bash", _recorder, "--record-for", os.path.abspath(__file__), str(os.getppid()), "--"] + sys.argv[1:],
-                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=True)
 
 root = os.environ["FAKE_GH"]
 args = sys.argv[1:]

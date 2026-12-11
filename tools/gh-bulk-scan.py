@@ -688,19 +688,48 @@ def sh_runs(text, runners=()):
     return runs
 
 
+def _py_is_gh(value):
+    return isinstance(value, ast.Constant) and isinstance(value.value, str) and (value.value == "gh" or value.value.endswith("/gh"))
+
+
+def _py_gh_names(tree):
+    """Names that hold gh in a file: one assigned an expression with gh in it (a setting that falls
+    back to gh), or a parameter whose default is gh."""
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and any(_py_is_gh(v) for v in ast.walk(node.value)):
+            names |= {t.id for t in node.targets if isinstance(t, ast.Name)}
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            a = node.args
+            pos = a.posonlyargs + a.args
+            for arg, default in zip(pos[len(pos) - len(a.defaults):], a.defaults):
+                if _py_is_gh(default):
+                    names.add(arg.arg)
+            for arg, default in zip(a.kwonlyargs, a.kw_defaults):
+                if default is not None and _py_is_gh(default):
+                    names.add(arg.arg)
+    return names
+
+
 def py_runs(text):
     try:
         tree = ast.parse(text)
     except SyntaxError:
         return set()
+    held = _py_gh_names(tree)
     runs = set()
     for node in ast.walk(tree):
+        # The helper's run is handed gh's words apart from gh.
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "run"
+                and isinstance(node.func.value, ast.Name) and node.func.value.id == "gh_allowance"):
+            runs.add("*")
+            continue
         if not isinstance(node, ast.List) or not node.elts:
             continue
         first = node.elts[0]
         named = first.id if isinstance(first, ast.Name) else first.attr if isinstance(first, ast.Attribute) else ""
         word = first.value if isinstance(first, ast.Constant) and isinstance(first.value, str) else None
-        if word == "gh" or (word or "").endswith("/gh") or (named and re.fullmatch(GH_NAME, named)):
+        if word == "gh" or (word or "").endswith("/gh") or (named and (re.fullmatch(GH_NAME, named) or named in held)):
             nxt = node.elts[1] if len(node.elts) > 1 else None
             said = nxt.value if isinstance(nxt, ast.Constant) and isinstance(nxt.value, str) else None
             runs.add(_first_word(said))
