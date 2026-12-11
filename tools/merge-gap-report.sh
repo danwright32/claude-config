@@ -70,8 +70,8 @@
 # 1000, the most GitHub lists for a filtered query); a refusal is not a failure of the report. With more than one window, a spread line gives the min, median and max
 # of the median waiting gap over the windows that measured one (L395). A window with no merges says
 # so; one GitHub did not answer for says UNMEASURED and what failed, and the exit is then 1. A read
-# GitHub answered with a server error on every one of the helper's tries is named in its own line
-# ("GitHub answered HTTP 502 on each of 4 tries to ...").
+# GitHub answered with a server error or a secondary rate limit on every one of the helper's tries
+# is named in its own line, by its status ("GitHub answered HTTP 502 on each of 4 tries to ...").
 #
 # One run finishes the job (#4830): under the allowance floor it waits for GitHub's hourly reset and
 # carries on, saying so on stderr (GH_ALLOWANCE_WAIT=0 stops it instead). It keeps a checkpoint of
@@ -141,8 +141,9 @@ TOOLS_DIR="${BASH_SOURCE[0]%/*}"; [ "$TOOLS_DIR" != "${BASH_SOURCE[0]}" ] || TOO
 }
 export GH_ALLOWANCE_WAIT="${GH_ALLOWANCE_WAIT:-1}"
 if [ -z "${GH_ALLOWANCE_NOTICE_FD:-}" ]; then exec 4>&2; export GH_ALLOWANCE_NOTICE_FD=4; fi
-# calls counts every try GitHub was asked, the helper's tries again after a server error included,
-# and no answer read back from the checkpoint. A read that failed on server errors on every try is
+# calls counts every try GitHub was asked, the helper's tries again after a server error or a
+# secondary rate limit included, and no answer read back from the checkpoint. A read that failed on
+# either on every try is
 # named in the report beside what it leaves unmeasured. The helper counts tries for the whole run,
 # which a parent that exported its run id shares, so only those made after this report started count.
 calls=0; replays=0; tries="$(gha_tries)"

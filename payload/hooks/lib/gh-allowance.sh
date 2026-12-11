@@ -39,7 +39,8 @@
 #                        is partial, and exits 75.
 #   gha_floor LIMIT      the floor for a bucket of LIMIT.
 #   gha_failed           prints, in short, why the last call of this run that gave up on server
-#                        errors failed ("HTTP 502 on each of 4 tries"), and returns 0; returns 1
+#                        errors or a secondary rate limit failed ("HTTP 502 on each of 4 tries",
+#                        "HTTP 429 on each of 4 tries"), and returns 0; returns 1
 #                        when the last call did not end that way.
 #   gha_tries            how many tries this run has made beyond each call's first, so a reader that
 #                        counts its calls counts every one GitHub was asked.
@@ -64,15 +65,17 @@
 #
 # SERVER ERRORS. A read GitHub answers with a 5xx is tried again, GH_ALLOWANCE_RETRIES times (3 by
 # default, so 4 tries), after waits of GH_ALLOWANCE_BACKOFF seconds (2) times 4 to the try before
-# (2, 8, 32). A secondary rate limit, a 429 or a 403 naming a Retry-After while allowance is left, is
-# tried again the same way after the Retry-After (at most 300 seconds). Only the last try's answer
-# reaches the caller. A call that runs out of tries says so on the notice stream, naming the status
-# and the tries, and gha_failed reads it back. It is never waited on as if the allowance would
-# reset, since a server error is not cured by the reset (#4830).
+# (2, 8, 32), each wait at most 300 seconds (GHA_RETRY_AFTER_MAX), however many retries are set. A
+# secondary rate limit, a 429 or a 403 naming a Retry-After while allowance is left, is tried again
+# the same way after the Retry-After (at most 300 seconds too). Only the last try's answer reaches
+# the caller. A call that runs out of tries says so on the notice stream, naming the status and the
+# tries, and calling it a server error or a secondary rate limit by its status, and gha_failed reads
+# it back. Neither is waited on as if the allowance would reset, since neither is cured by the hourly
+# reset (#4830).
 #
 # REFUSED FOR THE RATE LIMIT. A 403 or 429 whose X-Ratelimit-Remaining is 0 stops the run as an answer
 # under the floor does, and the call returns 75, never gh's own exit, so a reader tells it apart from
-# a server error. A read's refusal body is not printed; a write's output reaches the caller as gh
+# a server error or a secondary rate limit. A read's refusal body is not printed; a write's output reaches the caller as gh
 # writes it, before the refusal is known, and a refused write is never made again, the wait or not.
 #
 # THE WAIT. With GH_ALLOWANCE_WAIT=1 (exported, so a child and the Python twin wait too) a stopped
@@ -628,8 +631,11 @@ gha__one(){
       fi
       if [ "$rc" -ne 0 ] && gha__transient && [ "$tries" -lt "$max" ]; then
         tries=$(( tries + 1 ))
-        delay=$(( base * (1 << (2 * (tries - 1))) ))
-        if [ -n "$GHA_R_RETRY" ]; then delay="$GHA_R_RETRY"; [ "$delay" -le "$GHA_RETRY_AFTER_MAX" ] || delay="$GHA_RETRY_AFTER_MAX"; fi
+        # Every wait, backoff or Retry-After, is at most GHA_RETRY_AFTER_MAX; the shift is held short
+        # of where it would overflow for a large GH_ALLOWANCE_RETRIES.
+        if [ "$tries" -le 15 ]; then delay=$(( base * (1 << (2 * (tries - 1))) )); else delay="$GHA_RETRY_AFTER_MAX"; fi
+        [ -z "$GHA_R_RETRY" ] || delay="$GHA_R_RETRY"
+        [ "$delay" -le "$GHA_RETRY_AFTER_MAX" ] || delay="$GHA_RETRY_AFTER_MAX"
         waits="$waits${waits:+ }$delay"
         printf '.' >> "$(gha__stop_file).tries" 2>/dev/null
         gha__notice "gh-allowance: GitHub answered HTTP $GHA_R_STATUS to \`$(gha__what "$@")\`; trying again in ${delay}s (try $(( tries + 1 )) of $(( max + 1 )))."

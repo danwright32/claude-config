@@ -456,6 +456,13 @@ check "#4830 ... which a reader reads back in short" $'HTTP 502 on each of 4 tri
 check "#4830 ... and the run is not stopped by it" "running" "$out"
 check "#4830 the last try's body is what gh printed, as without a retry" '{"m":4}' "$out"
 
+scenario $'core 4000 5000 1796938557 - 502\t{"m":1}' $'core 4000 5000 1796938557 - 502\t{"m":2}' $'core 4000 5000 1796938557 - 502\t{"m":3}' \
+  $'core 4000 5000 1796938557 - 502\t{"m":4}' $'core 4000 5000 1796938557 - 502\t{"m":5}' $'core 4000 5000 1796938557 - 502\t{"m":6}' \
+  $'core 4000 5000 1796938557 - 502\t{"m":7}' $'core 4000 5000 1796938557 - 502\t{"m":8}' $'core 4000 5000 1796938557 - 502\t{"m":9}'
+out="$(GH_ALLOWANCE_RETRIES=8 run_sh 'gha_gh api repos/a/b; echo "rc=$?"')"
+check_eq "#4830 with many retries the backoff stops growing at 300 seconds a wait" \
+  "2 after 1|8 after 2|32 after 3|128 after 4|300 after 5|300 after 6|300 after 7|300 after 8|" "$(sleeps)"
+
 scenario $'core 4000 5000 1796938557 - 502\t{"m":1}' $'core 3999 5000 1796938557 -\t[9]'
 out="$(GH_ALLOWANCE_RETRIES=0 run_sh 'gha_gh api repos/a/b; echo "rc=$?"')"
 check_eq "#4830 GH_ALLOWANCE_RETRIES=0 tries a read once" "1|" "$(calls)|$(sleeps)"
@@ -664,7 +671,7 @@ check_eq "#4830 a checkpoint of this reader left 25 hours is removed when it nex
 check_eq "#4830 ... and so is another reader's" "gone" "$(here "$GH_ALLOWANCE_CHECKPOINT_DIR/other/$H1")"
 check_eq "#4830 ... while one left 23 hours stays" "left" "$(here "$GH_ALLOWANCE_CHECKPOINT_DIR/other/$H2")"
 # The sweep keeps what a run could still resume: a resume window set to two days keeps a folder
-# left 25 hours.
+# the fixture ages to 25 hours (both are settings of this test, not measured).
 fake_ckpt other "$H3" 25
 GH_ALLOWANCE_CHECKPOINT_AGE=172800 run_sh 'gha_checkpoint_open sweep k' >/dev/null
 check_eq "#4830 with GH_ALLOWANCE_CHECKPOINT_AGE at two days a folder left 25 hours is kept" "left" "$(here "$GH_ALLOWANCE_CHECKPOINT_DIR/other/$H3")"
