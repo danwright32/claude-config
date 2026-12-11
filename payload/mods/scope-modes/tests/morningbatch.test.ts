@@ -58,7 +58,7 @@ test('rows of each kind are asked three to a question in the order merges, held 
 })
 
 test('each part of a kind split over several questions has its own question text naming the part and its rows, so the call can be asked, and a kind in one question keeps its text', () => {
-  // The night of 2026-12-10: five report rows and none recommended, so both parts once read alike.
+  // None recommended, so the recommendation line is the same in both parts and only the part line can tell them apart.
   const look = (n: string): TickRow => ({ n, kind: 'look', says: `Report row ${n} needs a look`, recommend: false })
   const kept = morningCall('m1', ['7.1', '7.2', '7.3', '7.4', '8.1'].map(look))
   if (!kept) throw new Error('no call')
