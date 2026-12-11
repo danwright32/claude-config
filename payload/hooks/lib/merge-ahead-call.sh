@@ -321,9 +321,10 @@ mah_missed(){
          elif ($r | has("line") | not) then "before-line"
          else ($r.line | tostring) end] as $o
     | ($o | reverse | (map(. == "no-record" or . == "unhandled") | index(false)) // length) as $run
-    | "\($run) \($o | group_by(.) | map("\(.[0])=\(length)") | join(","))"' "$MAH_DIR/merged.jsonl" 2>/dev/null)" || return 0
+    | "\($run) \($o | group_by(.) | map("\(.[0])=\(length)") | join(","))"' "$MAH_DIR/merged.jsonl" 2>/dev/null)" || { MAH_MISSED=""; return 1; }
   MAH_MISSED="${out%% *}"; MAH_TALLY="${out#* }"
-  case "$MAH_MISSED" in ''|*[!0-9]*) MAH_MISSED=0; return 0 ;; esac
+  # A count that cannot be read is answered as such (1, no count), never as no misses.
+  case "$MAH_MISSED" in ''|*[!0-9]*) MAH_MISSED=""; MAH_TALLY=""; return 1 ;; esac
   if [ "$MAH_MISSED" -lt "$k" ]; then rm -f "$MAH_DIR/missed.noted" 2>/dev/null; return 0; fi
   # Noted once for each run of misses, the mark removed once a merge breaks the run.
   ( set -C; : > "$MAH_DIR/missed.noted" ) 2>/dev/null && MAH_MISS_NOTE=1

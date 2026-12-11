@@ -302,8 +302,15 @@ ahead_swept(){   # $1 = its answer
 }
 # THE MISSED RUN DETECTOR, after the sweep (lib/merge-ahead-call.sh's mah_missed).
 ahead_missed(){
-  declare -F mah_missed >/dev/null || return 0
-  mah_missed "${MWR_TIMINGS_DIR:-$HOME/.claude/state/merge-timings}/${slug%%/*}/${slug#*/}.jsonl" "$AHEAD_MISSED_K"
+  local said
+  if ! declare -F mah_missed >/dev/null; then
+    said="The merge line's missed run detector could not run in $slug ($MWR_LIB/merge-ahead-call.sh defines no mah_missed), so whether the line missed merges it should have tested ahead is not known."
+    say "$said"; ahead_spool "merge-when-ready.sh: $said"; return 0
+  fi
+  if ! mah_missed "${MWR_TIMINGS_DIR:-$HOME/.claude/state/merge-timings}/${slug%%/*}/${slug#*/}.jsonl" "$AHEAD_MISSED_K"; then
+    said="The merge line's missed run detector could not read this Mac's merge ledger for $slug, so whether the line missed merges it should have tested ahead is not known."
+    say "$said"; ahead_spool "merge-when-ready.sh: $said"; return 0
+  fi
   [ "$(num_or "$MAH_MISSED" 0)" -ge "$AHEAD_MISSED_K" ] || return 0
   say "The merge line did not test ahead the last $MAH_MISSED merges this Mac made in $slug that it should have ($MAH_TALLY)."
   [ -z "$MAH_MISS_NOTE" ] || ahead_spool "merge-when-ready.sh: the merge line did not test ahead the last $MAH_MISSED merges this Mac made in $slug that it should have (every merge by what the line did: $MAH_TALLY). Each was next behind a run holding the turn with the line switched on and had no answer from it, or left no timing record. The merges are unaffected; the line's tick (lib/merge-ahead.sh) is where to look."

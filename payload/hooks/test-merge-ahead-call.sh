@@ -319,6 +319,13 @@ check "#4772 and is tallied as before-line" "before-line=1" "$MAH_TALLY"
 reset; rm -f "$TF"; mkdir -p "$D"; timing 9 unhandled; : > "$D/merged.jsonl"
 mah_missed "$TF" 1
 check_eq "#4772 only merges in this Mac's own ledger are counted" "0 " "$MAH_MISSED $MAH_TALLY"
+# A count it cannot read is unreadable, never 0 misses.
+reset; rm -f "$TF"; mkdir -p "$D"; merged_line 1; chmod 000 "$D/merged.jsonl"
+mah_missed "$TF" 1; rc=$?; chmod 644 "$D/merged.jsonl"
+check_eq "#4772 a ledger it cannot read answers 1 with no count, never 0 misses" "1|" "$rc|$MAH_MISSED"
+reset; rm -f "$TF"; mkdir -p "$D"; merged_line 1
+mah_missed "$TF" 1; rc=$?
+check_eq "#4772 a ledger it can read answers 0" "0|1" "$rc|$MAH_MISSED"
 
 echo
 echo "passed: $pass, failed: $fail"

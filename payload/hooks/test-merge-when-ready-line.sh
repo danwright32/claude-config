@@ -1148,6 +1148,13 @@ out="$(run 7 --squash)"; rc=$?
 check "#4772 three misses running are said, with the tally" "The merge line did not test ahead the last 3 merges this Mac made in acme/widget that it should have (hit=1,unhandled=3)." "$out"
 check "#4772 and noted in the issue spool" "did not test ahead the last 3 merges this Mac made in acme/widget" "$(spool)"
 check_eq "#4772 and the run merges" "0" "$rc"
+# A ledger it cannot read is said and noted as not known, never as no misses.
+fresh "$OLD" 0 "$GREEN"; switch_on
+mkdir -p "$MWR_LINE_DIR/acme/widget"; printf '{"v":1,"pr":3}\n' > "$MWR_LINE_DIR/acme/widget/merged.jsonl"; chmod 000 "$MWR_LINE_DIR/acme/widget/merged.jsonl"
+out="$(run 7 --squash)"; rc=$?; chmod 644 "$MWR_LINE_DIR/acme/widget/merged.jsonl"
+check "#4772 a merge ledger the detector cannot read is said as not known" "The merge line's missed run detector could not read this Mac's merge ledger for acme/widget, so whether the line missed merges it should have tested ahead is not known." "$out"
+check "#4772 and noted in the issue spool" "missed run detector could not read this Mac's merge ledger" "$(spool)"
+check_eq "#4772 and the run still merges" "0" "$rc"
 
 echo
 mwr_harness_result
