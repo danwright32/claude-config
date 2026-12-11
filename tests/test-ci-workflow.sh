@@ -1241,6 +1241,30 @@ step_run_body(){ # step_run_body <workflow> <job> <step name> -> its run: body, 
     s && inrun { match($0, /^[[:space:]]*/); if ($0 !~ /^[[:space:]]*$/ && RLENGTH <= ind) { s = 0; inrun = 0; next } print substr($0, ind + 3) }
   ' <<< "$job"
 }
+# #4934: a suite whose seconds grew by more than half against its own recent median is named on the
+# run, by tools/ci-suite-growth.py (tested in tools/test-ci-suite-growth.sh). Each part hands back its
+# suites' raw seconds, read from the runner's results folder, beside what it measured; the fan in
+# judges them against the history in the store before saving it, so this run's readings are kept
+# for the next. It reports only, so it can never turn a run red.
+gr_env="$(step_lines "$REAL" parts "Every suite of this part")"
+gr_col="$(step_run_body "$REAL" parts "Collect what this part measured")"
+gr_up="$(step_lines "$REAL" parts "Hand what this part measured to the suite job")"
+gr="$(step_lines "$REAL" suite "Name any suite that slowed by more than half")"
+gr_order="$(wf_job_block "$REAL" suite | sed -n 's/^[[:space:]]*- name:[[:space:]]*//p' | grep -n -e '^Merge every part' -e '^Name any suite that slowed' -e '^Save the merged store' | cut -d: -f2- | tr '\n' '|')"
+miss=""
+grep -qE 'HOOK_TESTS_RESULTS:[[:space:]]*\$\{\{ runner\.temp \}\}/suite-results' <<< "$gr_env" || miss="$miss the runner keeps no results to read;"
+grep -qE 'ci-suite-growth\.py collect --results "\$RUNNER_TEMP/suite-results"' <<< "$gr_col" || miss="$miss no part collects its suites' seconds;"
+grep -qE 'ci-suite-growth\.py collect .*\|\|' <<< "$(tr -d '\\\n' <<< "$gr_col")" || miss="$miss a part whose seconds cannot be read fails;"
+grep -qE 'suite-seconds\.tsv' <<< "$gr_up" || miss="$miss the seconds never reach the fan in;"
+grep -qE "if:.*$REUSED == ''" <<< "$gr" || miss="$miss it runs on a reuse too;"
+grep -qE 'continue-on-error:[[:space:]]*true' <<< "$gr" || miss="$miss it can fail the run;"
+grep -qE 'ci-suite-growth\.py judge --parts "\$RUNNER_TEMP/parts" --store "\$HOME/\.cache/claude-config"' <<< "$gr" || miss="$miss it does not judge the parts against the store;"
+grep -qE 'GITHUB_STEP_SUMMARY' <<< "$gr" || miss="$miss nothing reaches the summary page;"
+[ "$gr_order" = "Merge every part's records into the store|Name any suite that slowed by more than half|Save the merged store for the next run|" ] || miss="$miss it is not between the merge and the save ($gr_order);"
+[ -z "$miss" ] \
+  && check "#4934 the fan in names any suite that slowed by more than half, keeps this run's readings for the next, and can never fail for it" ok \
+  || check "#4934 the fan in names any suite that slowed by more than half, keeps this run's readings for the next, and can never fail for it" "${miss# }"
+
 # #4355: how long each job of a full run waited for a runner is said on the run's summary page, by
 # tools/ci-queue-wait.sh (tested in tools/test-ci-queue-wait.sh), from this attempt's jobs. It reads
 # the Actions API, so the fan in alone is granted actions: read, and it reports only: it continues on

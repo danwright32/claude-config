@@ -712,6 +712,9 @@ jobs:
           # Where the first, failing output of a suite that then passed its recheck is kept (#1788),
           # in a folder of this job's own so the step below can upload it (claude-config#3170).
           HOOK_TESTS_FLAKY_OUTPUT: ${{ runner.temp }}/flaky-first-output
+          # Each suite's own seconds, output and exit status as it ends, read by the step that
+          # collects this part's records for the check on suites that slowed (claude-config#4934).
+          HOOK_TESTS_RESULTS: ${{ runner.temp }}/suite-results
         # Captured as well as printed, so the step below can assert on what it said. `tee` keeps
         # the log identical to what it was, and the pipeline's exit status is taken from the
         # runner rather than from tee, or a failing suite would be reported as a pass.
@@ -899,6 +902,8 @@ jobs:
       # kept its cache only on a pass.
       - name: Collect what this part measured
         if: needs.deal.outputs.reused-run == ''
+        env:
+          PART: ${{ matrix.part }}
         run: |
           mkdir -p "$RUNNER_TEMP/measured"
           if [ -d "$HOME/.cache/claude-config" ]; then
@@ -916,8 +921,13 @@ jobs:
           # The Node this part's suites ran on, for the record the fan in leaves of this tree. The
           # image supplies Node and can change it between two runs of one tree (claude-config#4771).
           node --version > "$RUNNER_TEMP/node-version.txt"
+          # Each passing suite's seconds as it ran here, for the fan in to judge against its recent
+          # median (claude-config#4934). The ranked figures in the store are not raw readings. That
+          # check only reports, so a part whose seconds cannot be read says so and still passes.
+          python3 -B tools/ci-suite-growth.py collect --results "$RUNNER_TEMP/suite-results" --root "$GITHUB_WORKSPACE" --part "$PART" > "$RUNNER_TEMP/suite-seconds.tsv" \
+            || echo "This part's suite seconds could not be read, so the check on suites that slowed does not judge its suites on this run."
 
-      # Both files ride in the one artifact, so a part uploads no more artifacts than it did.
+      # All three files ride in the one artifact, so a part uploads no more artifacts than it did.
       - name: Hand what this part measured to the suite job
         if: needs.deal.outputs.reused-run == ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -926,6 +936,7 @@ jobs:
           path: |
             ${{ runner.temp }}/measured.tar
             ${{ runner.temp }}/node-version.txt
+            ${{ runner.temp }}/suite-seconds.tsv
           retention-days: 1
           if-no-files-found: error
 
@@ -1168,6 +1179,18 @@ jobs:
           mkdir -p "$HOME/.cache/claude-config"
           find "$RUNNER_TEMP/parts" -name measured.tar -type f -exec tar -C "$HOME/.cache/claude-config" -xf {} \;
           echo "The store now holds $(find "$HOME/.cache/claude-config/suite-timings" -type f 2>/dev/null | wc -l) suite record(s)."
+
+      # Names any suite whose seconds on this run grew by more than half against its own median over
+      # its last runs, kept in the store this job saves next, with where the time went where the
+      # store records it (claude-config#4934; the rule and its calibration are in the tool's header,
+      # tested in tools/test-ci-suite-growth.sh). Before the save, so this run's readings join the
+      # history the next run judges against. It reports and never gates: a run where nothing grew
+      # adds no warning and no summary, and a failure of its own cannot turn the run red. Priced on
+      # 2026-12-11: 0.2 seconds over 563 suites, in a job that already runs, so no runner minute.
+      - name: Name any suite that slowed by more than half
+        if: needs.deal.outputs.reused-run == ''
+        continue-on-error: true
+        run: python3 -B tools/ci-suite-growth.py judge --parts "$RUNNER_TEMP/parts" --store "$HOME/.cache/claude-config" --summary "$GITHUB_STEP_SUMMARY"
 
       - name: Save the merged store for the next run
         if: needs.deal.outputs.reused-run == ''
