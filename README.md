@@ -17720,7 +17720,15 @@ past `GREW_TEST_BAR` (three times its lines or its files) is a `grew` line in `d
 and nothing is held for size until #4186 sets the bar. Each session start in a repository lists
 the results due after shipping whose day has passed and the bigger picks whose pull request merged
 with no result, until one is recorded
-(`docs/mods-design.md`, "Results and the merge hold"). Since #4500 the mod keeps the jobs claimed
+(`docs/mods-design.md`, "Results and the merge hold"). Since #4767 a merge the hold could not see
+(a script or an alias whose command never says merge, a merge through GitHub's API whose address
+the shell fills in, a merge on the website) is also found while the session runs: once a command
+has returned the mod looks, off the command's path, for a bigger pick whose branch has a merged
+pull request or whose issue a merged pull request closes, in every repository a pick is kept for,
+writes it down as merged with no result and says so in the session, once. One look in ten minutes
+asks GitHub at all on this Mac, about at most six branches or issues, the ones asked longest ago
+first; a session start asks about three. A read of GitHub that fails is said and asked again, never
+taken for nothing merged (`docs/mods-design.md`, "Merges found after they ran"). Since #4500 the mod keeps the jobs claimed
 under each offer in a record of the offer's own, beside the passes: a branch holds one pass, which
 names only the offer that claimed it last, so a result is recorded for a job whatever claimed its
 branch since, a refused result says what the mod found (the offer and its pick, each dispatch that

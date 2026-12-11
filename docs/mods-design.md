@@ -10131,11 +10131,14 @@ for such a job is held until it has. What ran in real sessions is under
   each bigger pick whose pull request merged with no result, until a result is recorded. A pick
   is written down as merged with no result (`unrecorded`, event `result-missing`) from a pass
   that ended as merged, or, for a branch whose pass still stands, from gh listing a pull request
-  of the branch as merged since the pick was claimed. That asks gh about at most three branches a
-  start, the ones used last first, and ends no pass. The three are counted in branches, not
-  picks: a branch claimed under several bigger picks is asked once, from its earliest claim, and
-  each of its picks takes the first merge listed since its own claim. A pass kept only for an
-  issue has no branch to ask about and is found once its pass ends.
+  of the branch as merged since the pick was claimed. That asks gh about at most three branches
+  or issues a start, the ones asked longest ago first, then the ones used last, and ends no
+  pass. The three are counted in branches and issues, not picks: a branch claimed under several
+  bigger picks is asked once, from its earliest claim, and each of its picks takes the first
+  merge listed since its own claim. Since #4767 a pass kept only for an issue is asked about
+  too, by the pull requests GitHub lists as closing the issue, and the same seek runs while the
+  session does, after a command, for every repository a pick is kept for ("Merges found after
+  they ran" below).
 - **The results lines come before the list's line on patches with no GitHub remote.** That is
   Dan's decision: asked by picker on 2026-12-03 which comes first at a session start that has
   both, he chose "Results first, no remote last (Recommended)", because the results lines are
@@ -11927,9 +11930,10 @@ Decided here, each for a reason:
 Not covered, each known:
 
 - A merge run by a script or an alias whose command never says merge, and one made on
-  GitHub's website: phase 2 (#4767).
+  GitHub's website: never held, and since phase 2 (#4767) found after it ran ("Merges found
+  after they ran" below).
 - `gh $ARGS`, a gh command that is all one variable, and an API address that is itself a
-  variable.
+  variable. Found after it ran, as above.
 - The watcher still ends no pass for a merge sent from a folder in no checkout, or for one
   naming another repository than its folder's.
 - A record that does not read and names no branch, with no checkout of the named repository
@@ -11939,13 +11943,14 @@ Not covered, each known:
 - A merge address behind a program the shell fills in, whose pull request number is a command
   substitution with a space in it (`$G api -X PUT repos/o/r/pulls/$(cat n.txt)/merge`), is not
   read as naming a merge: the address is looked for between spaces. With gh written out the
-  same command is held. Read from the code, not run.
+  same command is held. Read from the code, not run. Since #4767 that merge is found after it
+  ran, which Dan took as enough (2026-12-10, "Fold into #4767 phase 2"), and a test sends it.
 - A GraphQL document with a word the shell fills in inside it (`mutation { $FIELD(...) }`) is
   read as written, since a `$` there is most often a GraphQL variable.
 - A GraphQL document the guard cannot read is judged only where the command's text says merge
   somewhere, since nothing else in such a command gets it past the outer filter:
   `gh api graphql -f query="$Q"` with no such word runs unjudged, as `-F query=@q.graphql`
-  does. Phase 2 (#4767).
+  does. Found after it ran since phase 2 (#4767).
 - Scope modes' overnight judge reads a GraphQL document the shell fills in whole as written,
   so a merge sent as `-f query="$Q"` is not refused overnight as a merge. It was not before
   this change either.
@@ -11954,6 +11959,102 @@ Not covered, each known:
 - With two checkouts of one repository, a command that names no pull request the guard can
   read is held by each checkout in its own words, so a pull request that is a job's in one
   may also be said to be under no pass by the other.
+
+### Merges found after they ran (#4767), built 2026-12-11
+
+Phase 2 of 2 of the version Dan picked on 2026-12-10 for #4788 and #4767, "Bigger
+(Recommended)". The hold reads a command before it runs, so it cannot see a merge whose
+command never says so: `bash ship.sh`, an alias, a merge made on GitHub's website. Holding
+every command the guard cannot read was ruled out in #4638. What was already there found such
+a merge afterwards, but only at a session start, only in the start folder's repository, only
+for a branch, and for three branches a start. The same seek now also runs while the session
+does.
+
+Must always be true:
+
+1. A bigger pick whose pull request merged with no result is written down and said to Dan
+   while the session runs, whichever way it merged, and not only at the next session start.
+2. Every repository a bigger pick is kept for is looked in, not only the one the session
+   started in.
+3. A pick kept for an issue is found from a pull request merged since its claim that GitHub
+   lists as closing the issue.
+4. A merge is said to Dan once: not by a look after a session start's list has said it, and
+   not by two looks or two sessions.
+5. GitHub is asked by at most one look in ten minutes of the guard's clock on this Mac, about
+   at most six branches or issues, and a session start asks about at most three.
+6. A read of GitHub that fails is said, and is never taken for nothing merged: nothing is
+   written down for that pick, and it is asked about again.
+7. Nothing of the look is on a command's own path, or on a session start's.
+8. A merge found while Dan is not there to read it is said once he is.
+
+`picksMerged` in `hooks/merged.ts` is the one seek, called by the session start
+(`resultsWaiting`) and by the look (`mergedLooked`). results.ts hands it the picks with no
+result on record and how to write one down (`unrecorded`), so merged.ts imports nothing of
+results.ts. A pick whose pass ended is written down from the pass. For one still passing gh is
+asked from the pick's main working tree: about a branch, `gh pr list --head <branch> --state
+merged`, as before; about an issue, one GraphQL question for the issue's
+`closedByPullRequestsReferences`, each with whether and when it merged.
+
+- **The look runs after a command, not at a turn end.** The results feature registers a second
+  hook on Bash, after the hold, which judges nothing and ends in mod-kit's `watchesOnly`. Once
+  the command has returned it starts the look behind `$.clock.after(0)`. The engine takes one
+  hook without a matcher for an event, and the turn end's is the owed feature's; a command
+  also follows a merge sooner than a turn end does in a long turn, which is where a script
+  merges. A session that runs no command looks at nothing, and the next session start in the
+  repository still finds the merge.
+- **Two limits, both read from the guard's clock.** A session looks once in ten minutes
+  (`SEEK_EVERY_MS`), kept in `$.state`, so most commands cost one read of the session's own
+  memory. Of the sessions on this Mac one look in ten minutes asks GitHub at all: the look that
+  writes its time into the store record `merged-sought` over the version it read. That look
+  asks about at most six branches or issues (`SEEK_BUDGET`), so a Mac asks at most 36 an hour
+  this way, plus three a session start (`SEEK_AT_START`). Each question is one gh call, or one
+  for each account gh is logged in to where the first account cannot see the repository. The
+  record keeps when each branch or issue was last asked about, and the ones asked longest ago
+  go first, so a pick past the limit is reached by a later look. Each look that asked writes a
+  `merged-sought` line to the events file with how many it asked, the limit, how many merges it
+  found, how many reads failed and how many are left waiting.
+- **An issue is asked from its own side.** The first design listed the repository's merged
+  pull requests since the claim and read each one's `closingIssuesReferences`. This repository
+  merged 25 to 39 pull requests a day over 2026-12-08 to 2026-12-10 (gh's own list, counted by
+  day), so that list passes a page of 100 for a pick a few days old, and a list cut short is no
+  answer. The issue's `closedByPullRequestsReferences`
+  is the same link read from the other end, exact and one call. Measured on 2026-12-10 against
+  this repository: issue #4788 answers pull request #4869 with `merged: true` and its merge
+  time, an issue with no closing pull request answers an empty list, and a number that is no
+  issue fails with gh's own words. A list GitHub says is longer than what it gave is a failed
+  read.
+- **Said once.** A merge is written down by a write that lands only where the offer has no
+  result, so of two sessions that find it one writes it. The look that wrote it adds the offer
+  to `unsaid` in the record, and the lines are said from there: taken off the record over the
+  version read, then said. A line lost between those two steps is not said by a look, and the
+  pick stays in the session start's list until its result is recorded. The session start's
+  list takes what it said off `unsaid` through `Waiting.said`, which `listed` calls once the
+  lines are out.
+- **Said to somebody who is there.** The look says a line under the rule the session start's
+  list uses: a start that said somebody is at the prompt, and scope modes not saying away or
+  asleep. Otherwise the offer stays in `unsaid` and the first look after he is back says it. A
+  result recorded in between is not said.
+- **A failed read.** At a session start a failure is said each time, as before. A look says
+  it once for a branch or an issue, and again only after a read of that one has worked: the
+  record keeps which are failing. A look every ten minutes that repeated one failure would be
+  six lines an hour about one outage.
+- **The record is replaced where it does not read.** It holds the two times, the failing
+  list and what is still to say. One that does not read is said once and started again, since
+  left as it was it would stop every look.
+
+Not covered, each known:
+
+- The look stops nothing. The merge has happened by the time it is found.
+- A pick nothing names (#4700) has no branch and no issue, so there is nothing to ask about.
+- A pick whose main working tree is gone from this Mac is not asked about: gh is run there,
+  and the guard does not keep the repository's name apart from it.
+- A session that runs no command after the merge looks at nothing. The next command in any
+  session on this Mac, or the next session start in the repository, finds it.
+- A result, a pass or a record of claimed jobs that does not read is said at a session start
+  and at a merge command. The look leaves its pick out and says nothing more.
+- A pull request in another repository that closes the issue is reported by its number alone.
+- Ten minutes can pass between a merge and the look that finds it, and twenty where another
+  session's look took the ten minutes just before.
 
 ### The deleted file and pairing questions, asked from parts (#4402, stage 1), built 2026-12-06
 
