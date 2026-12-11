@@ -107,7 +107,7 @@ class World:
             ref = rest[1]
             sha = r.history[-1][1] if ref == r.default_branch else ref
             if sha not in r.commits:
-                return 1, "", "HTTP 422: No commit found for SHA: %s\n" % ref
+                return 1, "", "gh: No commit found for SHA: %s (HTTP 422)\n" % ref
             return 0, json.dumps({"sha": sha, "commit": {"tree": {"sha": r.commits[sha]}}}), ""
         if rest[0] == "commits" and len(rest) == 1:
             until = query.get("until", "9999")
