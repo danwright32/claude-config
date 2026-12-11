@@ -646,15 +646,16 @@ def rewrite_refusal(agent, found):
 # into the transcript, which is kept on disk and read back by later sessions. A LISTING is one of
 # the commands below naming no variable and running no command. It is SHOWN when what it prints
 # reaches the transcript whole: not sent to a file, not kept in a variable, and not piped into a
-# command that searches, counts or cuts it. One variable asked for by name is not a listing.
+# command that searches or counts it. One variable asked for by name is not a listing.
 
-# The commands that print every line they are given, or a run of them, as it came.
-PASSES_ON = frozenset(("cat", "sort", "head", "tail", "less", "more", "tee", "uniq", "nl"))
-# The commands that search, count or cut what they are given. Any other command a listing is piped
-# into is taken to show it, so a printing filter nobody listed (sed, awk, tr, xargs, base64) is
-# refused rather than let through. cut keeps the field asked for on every line, so the later lines
-# of a value that spans several lines still reach the transcript through it.
-HIDES = frozenset(("grep", "egrep", "fgrep", "rg", "wc", "cut"))
+# The commands that print every line they are given, or a run of them, as it came. cut is one: it
+# keeps the field asked for on every line, so the later lines of a value that spans several lines
+# reach the transcript through it, and what it prints is judged by what it is piped into next.
+PASSES_ON = frozenset(("cat", "sort", "head", "tail", "less", "more", "tee", "uniq", "nl", "cut"))
+# The commands that search or count what they are given. Any other command a listing is piped into
+# is taken to show it, so a printing filter nobody listed (sed, awk, tr, xargs, base64) is refused
+# rather than let through.
+HIDES = frozenset(("grep", "egrep", "fgrep", "rg", "wc"))
 SEARCHES = frozenset(("grep", "egrep", "fgrep", "rg"))
 # A file that is the transcript's own output.
 SHOWN_FILES = frozenset(("/dev/stdout", "/dev/stderr", "/dev/tty", "/dev/fd/1", "/dev/fd/2"))
@@ -797,7 +798,8 @@ def _holder(parts, nth):
 def _hides(words):
     """Whether the command words name keeps what it is given from reaching the transcript whole.
     A search that prints the lines it does not match shows nearly all of them, so an inverted one
-    does not hide; an option cluster holding a v is read as one."""
+    does not hide; an option cluster holding a v, and any shortening of --invert-match grep
+    accepts, is read as one."""
     name = words[0].rsplit("/", 1)[-1]
     if name not in HIDES:
         return False
@@ -805,7 +807,9 @@ def _hides(words):
         for w in words[1:]:
             if w == "--":
                 break
-            if w == "--invert-match" or (w.startswith("-") and not w.startswith("--") and "v" in w[1:]):
+            long = w.split("=", 1)[0]
+            if (long.startswith("--inv") and "--invert-match".startswith(long)) or (
+                    w.startswith("-") and not w.startswith("--") and "v" in w[1:]):
                 return False
     return True
 
@@ -845,7 +849,7 @@ def environment_prints(s, depth=0, unread=None):
     transcript shows it: a `declare`, `typeset`, `export`, `env`, `printenv` or `set` that names no
     variable and runs no command, alone, behind a runner, in a string or a text a shell is handed,
     as short descriptions (claude-config#4762). A listing sent to a file, kept in a variable, or
-    piped into a command that searches, counts or cuts it is not one, and neither is a wrapper's
+    piped into a command that searches or counts it is not one, and neither is a wrapper's
     whose own output goes there. A wrapper deeper than the reader follows is added to unread
     where that is a list, since what it runs is in no description."""
     bodies, parts, spans = [], [], []

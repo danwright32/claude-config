@@ -13,7 +13,7 @@
 # rtk or command, or in a `bash -c` string or a heredoc a shell reads, whose output reaches the
 # transcript whole. Not one: a variable asked for by name (`declare -p NAME`, `printenv NAME`), a
 # command env runs (`env VAR=x cmd`), a listing sent to a file or kept in a variable, and a listing
-# piped into a command that searches, counts or cuts it (`env | grep -c NAME`); piped into any
+# piped into a command that searches or counts it (`env | grep -c NAME`); piped into any
 # other command, a loop or an inverted search, it counts as shown. Words that only
 # mention one (an echo, a grep pattern, a commit message) are not one.
 #

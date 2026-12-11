@@ -239,7 +239,9 @@ agent_allowed "compgen -v" 'compgen -v'
 agent_allowed "compgen -e inside bash -c" "bash -c 'compgen -e'"
 agent_allowed "typeset +" 'typeset +'
 agent_allowed "awk over ENVIRON" "awk 'BEGIN { for (n in ENVIRON) print n }'"
-agent_allowed "the form the issue names" 'declare -p | cut -d= -f1'
+agent_refused "the form the issue names, which cut leaves the later lines of a value in" 'declare -p | cut -d= -f1'
+agent_refused "env piped into cut" 'env | cut -f1 -d='
+agent_allowed "env cut to names, then searched, as agents type it" 'env | cut -d= -f1 | grep -i -E "claude|session" | sort'
 
 echo "a listing another command counts or searches goes through"
 agent_allowed "env counted by grep" 'env | grep -c TOKEN'
@@ -263,6 +265,9 @@ agent_refused "env piped into a command no list names" 'env | some-new-tool'
 agent_refused "env piped into an inverted grep" 'env | grep -v ZZZ'
 agent_refused "env piped into grep with v in an option cluster" 'env | grep -iv zzz'
 agent_refused "env piped into grep --invert-match" 'env | grep --invert-match ZZZ'
+agent_refused "env piped into grep --invert, a shortening grep accepts" 'env | grep --invert ZZZ'
+agent_refused "env piped into rg --inv" 'env | rg --inv ZZZ'
+agent_allowed "control: grep --include is not an inverted search" 'env | grep -c --include=x PATH'
 agent_refused "printenv sorted, then into sed" 'printenv | sort | sed p'
 agent_allowed "control: env searched by rg" 'env | rg -c PATH'
 agent_allowed "control: a grep whose pattern after -- starts with -v" 'env | grep -c -- -v'

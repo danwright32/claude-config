@@ -6555,14 +6555,15 @@ And a fifth reads it for what an agent's command prints:
   `NAMES_ONLY`: `compgen -v` in bash, `typeset +` in zsh, or
   `awk 'BEGIN { for (n in ENVIRON) print n }'`, and `declare -p NAME` for one variable. It does not
   name `declare -p | cut -d= -f1`, the form the issue gives, because that prints the later lines of
-  any value that spans lines (measured on 2026-12-11 with a two line value), and `compgen` is not in
-  zsh, the shell the Bash tool runs here. The reading is the library's `environment-refusal`. Let
-  through: one variable asked for by name, a command env runs (`env VAR=x cmd`), a listing sent to a
-  file or kept in a variable, a listing piped into a command that searches, counts or cuts it
-  (`grep`, `rg`, `wc` or `cut`, as in `env | grep -c NAME`), a mention in an echo, a grep pattern
-  or a message, and the main session. A listing piped into any other command, a loop or an
-  inverted search (`grep -v`) included, counts as shown, so a printing filter no list names
-  (`sed p`, `awk 1`, `base64`) is refused rather than let through.
+  any value that spans lines (measured on 2026-12-11 with a two line value), and for the same reason
+  it refuses that form; `compgen` is not in zsh, the shell the Bash tool runs here. The reading is
+  the library's `environment-refusal`. Let through: one variable asked for by name, a command env
+  runs (`env VAR=x cmd`), a listing sent to a file or kept in a variable, a listing piped into a
+  command that searches or counts it (`grep`, `rg` or `wc`, as in `env | grep -c NAME`), with any
+  run of `cut`, `sort`, `head` and the like between, a mention in an echo, a grep pattern or a
+  message, and the main session. A listing piped into any other command, a loop or an inverted
+  search (`grep -v`, `--invert`) included, counts as shown, and so does one that ends at `cut`, so
+  a printing filter no list names (`sed p`, `awk 1`, `base64`) is refused rather than let through.
   A payload it cannot read is refused when its text holds one of the words where a command starts
   with nothing but options after it.
 
