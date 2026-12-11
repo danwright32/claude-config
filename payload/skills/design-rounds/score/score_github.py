@@ -51,8 +51,30 @@ _MARK = re.compile(r"<!--\s*(design-score-issue|design-score-milestone)\s+(\{.*?
 _SCORE_JSON = re.compile(r"<summary>Score file</summary>\s*```json\n(.*?)\n```", re.S)
 
 
+# How `gh api` ends the line it prints for a call GitHub refused: GitHub's message and then the
+# status, or the status alone where the answer carried no message (gh 2.89).
+_GH_STATUS = re.compile(r"\(HTTP (\d{3})\)$|^gh: HTTP (\d{3})$")
+
+
 class GitHubError(Exception):
-    """GitHub could not be read or written, or answered with something that could not be used."""
+    """GitHub could not be read or written, or answered with something that could not be used.
+    `status` is the HTTP status gh reported GitHub refusing the call with. It is None where gh
+    reported none, so GitHub is not known to have answered the question asked: gh reached nothing or
+    could not be run, the call was held for the allowance, or an answer taken was then unusable."""
+
+    def __init__(self, message, status=None):
+        super().__init__(message)
+        self.status = status
+
+
+def gh_status(stderr):
+    """The HTTP status in what `gh api` printed on standard error for a failed call, or None where it
+    printed none. Read from the end of gh's own line, since the words before it are GitHub's."""
+    for line in reversed(stderr.splitlines()):
+        m = _GH_STATUS.search(line.rstrip())
+        if m:
+            return int(m.group(1) or m.group(2))
+    return None
 
 
 def mark(kind, design):
@@ -287,7 +309,7 @@ class GitHub:
         text, or the bytes exactly as gh printed them when `binary`. `read` marks a call that only
         reads, the one kind the allowance floor holds, and only for a reader that asked for it."""
         order = [self.accounts[repo]] if repo in self.accounts else [""]
-        tried, last = set(), ""
+        tried, last, status = set(), "", None
         i = 0
         while i < len(order):
             account = order[i]
@@ -315,6 +337,7 @@ class GitHub:
                 return proc.stdout if binary else proc.stdout.decode("utf-8", errors="replace")
             said = (proc.stderr or proc.stdout or b"").decode("utf-8", errors="replace").strip()
             last = said.splitlines()[0] if said else "gh printed nothing (exit %d)" % proc.returncode
+            status = gh_status((proc.stderr or b"").decode("utf-8", errors="replace"))
             # Only what a repository another account can see looks like sends the walk on; anything
             # else is GitHub's answer, believed the first time (mt_pr_view, claude-config#1173).
             if "Could not resolve to a Repository" in last or "HTTP 404" in last:
@@ -322,7 +345,8 @@ class GitHub:
                     order += [a for a in self._other_accounts() if a not in tried]
                 continue
             break
-        raise GitHubError("gh %s: %s" % (" ".join(args[:3]), last or "no logged in account could see %s" % repo))
+        raise GitHubError("gh %s: %s" % (" ".join(args[:3]), last or "no logged in account could see %s" % repo),
+                          status=status)
 
     def api(self, endpoint, repo, paginate=False):
         args = ["api", endpoint] + (["--paginate", "--slurp"] if paginate else [])
