@@ -551,6 +551,26 @@ backfill L902
 check "bf-label: a source cited by its digest label is found" "--repo Acme-Corp/storefront" "$(cat "$FAKE/created" 2>/dev/null)"
 check_eq "bf-label: and the ledger is never written" "" "$(cat "$CLAUDE_HOME/state/lesson-fanout.done" 2>/dev/null)"
 
+# ---- 23b. a backfill skips an archived source repo the same way a fan out does (claude-config#4694) ----
+reset_world bf-archived
+touch "$FAKE/archived-Acme-Corp_bidboard"
+backfill L900
+check_eq "bf-archived: exits 0" "0" "$rc"
+check "bf-archived: says the repo was skipped as archived" "SKIPPED L900 Acme-Corp/bidboard: it is archived" "$out"
+check_not "bf-archived: the run is not reported incomplete" "NOT COMPLETE" "$out"
+check_eq "bf-archived: nothing is filed" "" "$(cat "$FAKE/created" 2>/dev/null)"
+check_not "bf-archived: no write is tried in it" "label create" "$(cat "$FAKE/calls")"
+check "bf-archived: summary counts it skipped, not failed" \
+  "SUMMARY: checked 1, with a source 1, CREATED 0, EXISTS 0, FAILED 0, SKIPPED 1" "$out"
+reset_world bf-archived-unknown
+touch "$FAKE/noarchived-Acme-Corp_bidboard"
+backfill L900
+check_eq "bf-archived-unknown: exits 1" "1" "$rc"
+check "bf-archived-unknown: says it could not tell" "FAILED L900 Acme-Corp/bidboard: could not read whether it is archived" "$out"
+check "bf-archived-unknown: the run is reported incomplete" "NOT COMPLETE" "$out"
+check_eq "bf-archived-unknown: nothing is filed" "" "$(cat "$FAKE/created" 2>/dev/null)"
+check "bf-archived-unknown: summary counts it failed" "CREATED 0, EXISTS 0, FAILED 1, SKIPPED 0" "$out"
+
 # ---- 24. a source issue already there is EXISTS, by number or by id ----
 reset_world bf-exists
 echo '[{"number":12,"title":"Lesson L900 sweep: older wording","body":"x"}]' >"$FAKE/issues-Acme-Corp_bidboard.json"
