@@ -238,7 +238,7 @@ def main():
     ap.add_argument('--judged', action='store_true')
     args = ap.parse_args()
     found = []
-    for rel in sys.stdin.read().split('\n'):
+    for rel in sys.stdin.buffer.read().decode('utf-8', 'replace').split('\n'):
         rel = rel.strip()
         if not rel.endswith('.sh') or os.path.basename(rel).startswith('test-'):
             continue
