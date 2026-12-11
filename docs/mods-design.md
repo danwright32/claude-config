@@ -2433,7 +2433,15 @@ is still asked once at bedtime and closed if unanswered.
   `sudo` or `doas` gives it or `sudo`, `doas`, `env`, `exec` or `xargs` stands after it; this
   judge's reader gives no order, so the judge reads it only on a command typed as it runs or run
   by `rtk` and refuses it behind any other word. A merge through `gh api` carrying a repository
-  flag after `api`, which gh api does not take, is refused by the gates. A flag this judge does
+  flag after `api`, which gh api does not take, is refused by the gates. A setting written
+  `NAME+=value` in front of a merge is read by both as a setting (mod-kit's `hooks/commands.ts`
+  and the gates' `hooks/lib/shell-words.py`), so the merge behind it is a merge to both (Dan,
+  2026-12-10: "1.1 Fold into #4873 (Recommended)"). `GH_REPO+=` there is refused by both, and so
+  is `GH_HOST+=` on every route and whatever repository the merge names: each adds to a value the
+  session holds and the command does not show. The night guard refuses a GitHub write in a line
+  that adds to a `GH_` variable or a GitHub token with `+=`, as it does one that sets it, and
+  mod-kit's git reader takes `GIT_DIR+=` and `GIT_WORK_TREE+=` for the variable set. A reader in
+  another mod that keys on a setting by its name still matches `NAME=` only. A flag this judge does
   not know in front of a subcommand (`gh -X PUT api ...`) it still refuses as unreadable, where
   the gates read it as gh does, and the table says why on that row. Since #1188 the
   gates' reading is the one every hook shares (`hooks/lib/shell-words.py`), and it also looks past

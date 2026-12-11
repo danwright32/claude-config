@@ -3613,7 +3613,13 @@ repository cannot be told is refused, never judged as this folder's: a `GH_REPO`
 that the shell fills in, that is no repository gh can read, that is set elsewhere in the line (an
 export, an assignment standing alone, a setting in front of a shell or a function), or that
 `sudo` or `doas` gives or has `sudo`, `doas`, `env`, `exec` or `xargs` standing after it, and a
-merge through `gh api` carrying a repository flag after `api`, which gh api does not take.
+merge through `gh api` carrying a repository flag after `api`, which gh api does not take. A
+setting written `NAME+=value` in front of a merge is read as a setting, so the merge behind it is
+judged like any other (Dan, 2026-12-10: "1.1 Fold into #4873 (Recommended)"); read as the
+command's name, it hid the merge from every gate. `GH_REPO+=` there is refused, and so is
+`GH_HOST+=` whatever repository the merge names: each adds to a value the session holds and the
+command does not show, and gh sends every call that names no host of its own to the host
+`GH_HOST` names.
 
 The overnight judge reads whether a `gh api` call is GraphQL from the address gh requests too
 (claude-config#4649), in one function its three judges ask (`graphqlCall` in mod-kit's
