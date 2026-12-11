@@ -701,6 +701,96 @@ mkdir -p "$WORKDIR/notmine"; printf '1\n' > "$WORKDIR/notmine/started"; printf '
 run_sh "GHA_CHECKPOINT=$(printf %q "$WORKDIR/notmine"); gha_checkpoint_close" >/dev/null
 check_eq "#4830 closing a GHA_CHECKPOINT that is not a checkpoint's folder removes nothing" "left" "$(here "$WORKDIR/notmine/mine.txt")"
 
+# KILL POINTS. The run is killed (SIGKILL, every shell of it) right before or after the first
+# COMMAND whose arguments match PATTERN, as a crash there would leave it; the next run must resume
+# or start clean, and never be left with no checkpoint for good.
+die_at(){   # die_at before|after COMMAND PATTERN SCRIPT
+  printf '. %q || exit 99\n%s(){ case "$*" in %s) [ %s = before ] || command %s "$@"; kill -9 $$; sh -c "kill -9 \$PPID"; exit 137 ;; esac; command %s "$@"; }\n%s\n' \
+    "$LIB" "$2" "$3" "$1" "$2" "$2" "$4" > "$WORKDIR/driver.sh"
+  ( bash "$WORKDIR/driver.sh" >/dev/null 2>&1; true ) 2>/dev/null
+}
+# An rm -rf of a checkpoint's own folder that got as far as its started file and was killed there:
+# what removing the folder in place would leave.
+die_mid_rm(){   # die_mid_rm SCRIPT
+  printf '. %q || exit 99\nrm(){ if [ "$1" = -rf ] && [[ "${2##*/}" =~ ^[0-9a-f]{32}$ ]] && [ -f "$2/started" ]; then command rm -f "$2/started"; kill -9 $$; sh -c "kill -9 \$PPID"; exit 137; fi; command rm "$@"; }\n%s\n' \
+    "$LIB" "$1" > "$WORKDIR/driver.sh"
+  ( bash "$WORKDIR/driver.sh" >/dev/null 2>&1; true ) 2>/dev/null
+}
+reopen(){ run_sh "gha_checkpoint_open $1 k; echo \"rc=\$? resumed=[\$GHA_CKPT_RESUMED] kept=\$GHA_CKPT_KEPT\""; }
+leftovers(){ ls -A "$GH_ALLOWANCE_CHECKPOINT_DIR/$1" 2>/dev/null | grep -c -E '^\.(new|del)\.' || true; }
+later=$((GH_ALLOWANCE_NOW + 86401))
+
+scenario
+die_at after mkdir "*/kmk/*" 'gha_checkpoint_open kmk k'
+check "#4830 killed once open made the checkpoint's folder, the next run starts clean" "rc=0 resumed=[] kept=0" "$(reopen kmk)"
+check_eq "#4830 ... and nothing of the killed open is left" "0" "$(leftovers kmk)"
+scenario
+die_at before mv "*/kmv/.new.*" 'gha_checkpoint_open kmv k'
+check "#4830 killed with started written but the folder not yet in place, the next run starts clean" "rc=0 resumed=[] kept=0" "$(reopen kmv)"
+check_eq "#4830 ... and the folder it was building is removed" "0" "$(leftovers kmv)"
+scenario
+die_at after mv "*/kin/.new.*" 'gha_checkpoint_open kin k'
+check "#4830 killed just after the folder went into place, the next run resumes it" "rc=0 resumed=[1796938000] kept=0" "$(reopen kin)"
+scenario
+die_at before ln "*" 'gha_checkpoint_open kln k'
+check "#4830 killed before taking the lock, the next run starts clean" "rc=0 resumed=[] kept=0" "$(reopen kln)"
+scenario
+die_at after ln "*" 'gha_checkpoint_open klk k'
+check "#4830 killed holding the lock with no folder yet, the next run takes the lock and starts clean" "rc=0 resumed=[] kept=0" "$(reopen klk)"
+scenario $'core 4000 5000 1796938557 -\t[1]' $'core 3999 5000 1796938557 -\t[2]' $'core 3998 5000 1796938557 -\t[3]'
+run_sh 'gha_checkpoint_open krs k; gha_gh api x; gha_gh api y' >/dev/null
+die_at after mv "*/kept/" 'gha_checkpoint_open krs k'
+check "#4830 killed while a resume moved the kept answers, the next run resumes with both" "rc=0 resumed=[1796938000] kept=2" "$(reopen krs)"
+scenario $'core 4000 5000 1796938557 -\t[1]' $'core 4000 5000 1796938557 -\t[1]'
+die_at after mv "*/n.*" 'gha_checkpoint_open kan k; gha_gh api x'
+check "#4830 killed between an answer's link and its body, the next run keeps no half answer" "rc=0 resumed=[1796938000] kept=0" "$(reopen kan)"
+scenario $'core 4000 5000 1796938557 -\t[1]'
+run_sh 'gha_checkpoint_open kex k; gha_gh api x' >/dev/null
+GH_ALLOWANCE_NOW=$later die_at after mv "*/.del.*" 'gha_checkpoint_open kex k'
+check "#4830 killed removing an expired checkpoint, the next run starts clean" "rc=0 resumed=[] kept=0" "$(GH_ALLOWANCE_NOW=$later reopen kex)"
+check_eq "#4830 ... and what the killed run was removing is gone" "0" "$(leftovers kex)"
+scenario $'core 4000 5000 1796938557 -\t[1]'
+run_sh 'gha_checkpoint_open kxr k; gha_gh api x' >/dev/null
+GH_ALLOWANCE_NOW=$later die_mid_rm 'gha_checkpoint_open kxr k'
+check "#4830 killed part way through removing an expired checkpoint, the next run is not left without one (a removal by rename has no such point, so it resumes the fresh one)" "rc=0 resumed=[$later] kept=0" "$(GH_ALLOWANCE_NOW=$later reopen kxr)"
+scenario $'core 4000 5000 1796938557 -\t[1]'
+die_at after mv "*/.del.*" 'gha_checkpoint_open kcl k; gha_gh api x; gha_checkpoint_close'
+check "#4830 killed closing a checkpoint, the next run starts clean" "rc=0 resumed=[] kept=0" "$(reopen kcl)"
+check_eq "#4830 ... and what the close was removing is gone" "0" "$(leftovers kcl)"
+scenario $'core 4000 5000 1796938557 -\t[1]'
+die_mid_rm 'gha_checkpoint_open kcr k; gha_gh api x; gha_checkpoint_close'
+check "#4830 killed part way through a close, the next run is not left without a checkpoint" "rc=0 resumed=[] kept=0" "$(reopen kcr)"
+scenario
+fake_ckpt other "$H1" 25
+die_at after mv "*/.del.*" 'gha_checkpoint_open ksw k'
+run_sh 'gha_checkpoint_open ksw2 k' >/dev/null
+check_eq "#4830 killed while the sweep removed an old checkpoint, the next sweep finishes it" "gone|0" "$(here "$GH_ALLOWANCE_CHECKPOINT_DIR/other/$H1")|$(leftovers other)"
+scenario
+fake_ckpt other "$H1" 25
+die_mid_rm 'gha_checkpoint_open ksr k'
+run_sh 'gha_checkpoint_open ksr2 k' >/dev/null
+check_eq "#4830 killed part way through the sweep removing an old checkpoint, the next sweep removes the rest" "gone" "$(here "$GH_ALLOWANCE_CHECKPOINT_DIR/other/$H1")"
+scenario
+fake_ckpt other "$H1" 25
+die_at after ln "*/other/*" 'gha_checkpoint_open ksl k'
+run_sh 'gha_checkpoint_open ksl2 k' >/dev/null
+check_eq "#4830 killed holding an old checkpoint's lock in the sweep, the next sweep takes it over and removes it" "gone" "$(here "$GH_ALLOWANCE_CHECKPOINT_DIR/other/$H1")"
+# Something else making the folder just before the rename would have mv put the new one inside it:
+# that is undone, refused, and what the other made is left as it was.
+scenario
+printf '. %q || exit 99\nmv(){ case "$1" in */.new.*) command mkdir "$2"; printf keep > "$2/mine.txt" ;; esac; command mv "$@"; }\ngha_checkpoint_open krace k; echo "rc=$?"\n' "$LIB" > "$WORKDIR/driver.sh"
+out="$(bash "$WORKDIR/driver.sh" 2>&1)"
+check "#4830 a folder made in the checkpoint's place just before the rename is not opened as one" "rc=1" "$out"
+check_eq "#4830 ... and is left holding only what was put there" "mine.txt" "$(ls -A "$GH_ALLOWANCE_CHECKPOINT_DIR"/krace/*/)"
+check_eq "#4830 ... with nothing of the run's own left beside it" "0" "$(leftovers krace)"
+# The sweep removes the leftover of a killed open or removal only in its exact shape and only once
+# its run has gone: one of a live run, and anything merely named like one, stay.
+scenario
+mkdir -p "$GH_ALLOWANCE_CHECKPOINT_DIR/other/.new.$H1.$$" "$GH_ALLOWANCE_CHECKPOINT_DIR/other/.new.notahash.1" "$GH_ALLOWANCE_CHECKPOINT_DIR/other/.del.$H2.x"
+run_sh 'gha_checkpoint_open kshape k' >/dev/null
+check_eq "#4830 a leftover of a run still going is kept" "left" "$(here "$GH_ALLOWANCE_CHECKPOINT_DIR/other/.new.$H1.$$")"
+check_eq "#4830 ... and folders only named like one stay" "left|left" "$(here "$GH_ALLOWANCE_CHECKPOINT_DIR/other/.new.notahash.1")|$(here "$GH_ALLOWANCE_CHECKPOINT_DIR/other/.del.$H2.x")"
+
 # Three runs: the third counts only its own read backs, never those of the run it resumed.
 scenario $'core 4000 5000 1796938557 -\t[1]' $'core 3999 5000 1796938557 -\t[2]'
 run_sh 'gha_checkpoint_open three k; gha_gh api x' >/dev/null

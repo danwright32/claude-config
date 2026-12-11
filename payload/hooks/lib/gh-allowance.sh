@@ -98,8 +98,12 @@
 # could still resume: it closes the checkpoint when it ends whole, and keeps it when it was stopped,
 # killed, or left something unread for a read GitHub did not answer. A folder left longer than
 # GH_ALLOWANCE_CHECKPOINT_AGE, past any resume, is removed by the next open of any checkpoint,
-# whatever its NAME. Nothing is removed under GH_ALLOWANCE_CHECKPOINT_DIR but a checkpoint's own
-# folder (named for a hash, holding its started file) and its lock; anything else there stays.
+# whatever its NAME. A folder appears whole and goes whole: it is built under a name of its own
+# and renamed into place, and renamed away before it is removed, so a run killed at any step leaves
+# a whole checkpoint to resume or a leftover the next sweep removes, never a folder that blocks the
+# reader for good. Nothing is removed under GH_ALLOWANCE_CHECKPOINT_DIR but a checkpoint's own
+# folder (named for a hash, holding its started file), its lock, and such a leftover
+# (.new.<hash>.<pid> or .del.<hash>.<pid>) once its run has gone; anything else there stays.
 #   gha_checkpoint_open NAME KEY    sets and exports GHA_CHECKPOINT; GHA_CKPT_RESUMED is the first
 #                                   run's start (epoch seconds) when it resumed, empty when fresh, and
 #                                   GHA_CKPT_KEPT how many answers it can read back. 1 when the
@@ -422,12 +426,25 @@ gha__ckpt_take(){   # LOCK OWNER
   GHA_CKPT_HOLDER="${holder:-unknown}"
   return 2
 }
+# A checkpoint's folder appears and goes away whole, so a run killed at any step leaves either a
+# whole checkpoint or a leftover the sweep can name: it is built as .new.<hash>.<pid> beside where
+# it goes and renamed into place, and it is removed by renaming it to .del.<hash>.<pid> first.
+gha__ckpt_is_hash(){ [[ "$1" =~ ^[0-9a-f]{32}$ ]]; }
+gha__ckpt_temp(){ printf '%s/.%s.%s.%s' "${1%/*}" "$2" "${1##*/}" "$$"; }   # DIR new|del
+# Removes the checkpoint folder DIR: 0 once it is gone from its name, 1 when it could not be moved.
+gha__ckpt_drop(){   # DIR
+  local del
+  del="$(gha__ckpt_temp "$1" del)"
+  rm -rf "$del"
+  mv "$1" "$del" 2>/dev/null || return 1
+  rm -rf "$del"
+}
 # Removes every reader's checkpoint left longer than a run could resume it
 # (GH_ALLOWANCE_CHECKPOINT_AGE, a day by default), since each holds GitHub's own answers and a
 # reader that never runs again would leave it for good, unless its run still lives. The base is a
 # caller's setting, so only what gha_checkpoint_open writes is removed: a folder named for a key's
-# hash that holds its started file, and a lock named for such a folder. Anything else stays.
-gha__ckpt_is_hash(){ [[ "$1" =~ ^[0-9a-f]{32}$ ]]; }
+# hash that holds its started file, a lock named for such a folder, and the leftover of a run
+# killed while it built or removed one, once that run has gone. Anything else stays.
 gha__ckpt_sweep(){   # BASE
   local d f n found mins
   mins=$(( ( $(gha__num "${GH_ALLOWANCE_CHECKPOINT_AGE:-}" "$GHA_CKPT_AGE_DEFAULT") + 59 ) / 60 ))
@@ -437,9 +454,22 @@ gha__ckpt_sweep(){   # BASE
   while IFS= read -r d; do
     [ -n "$d" ] || continue
     gha__ckpt_is_hash "${d##*/}" && [ -f "$d/started" ] && [ ! -L "$d/started" ] || continue
+    # The sweep takes the folder's lock as a run would, so a run opening it meanwhile is never
+    # removed from under, then looks at its age again, since that run may have used it since.
     f="$(gha__ckpt_lockfile "$d")"
-    [ ! -e "$f" ] || gha__pid_gone "$(cat "$f" 2>/dev/null)" || continue
-    rm -rf "$d"; rm -f "$f"
+    [ "$(cat "$f" 2>/dev/null)" != "$$" ] || continue
+    gha__ckpt_take "$f" "$$" || continue
+    [ -z "$(find "$d" -maxdepth 0 -mmin +"$mins" 2>/dev/null)" ] || gha__ckpt_drop "$d"
+    rm -f "$f"
+  done <<FOUND
+$found
+FOUND
+  found="$(find "$1" -mindepth 2 -maxdepth 2 -type d -name '.*' 2>/dev/null)"
+  while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    [[ "${d##*/}" =~ ^\.(new|del)\.([0-9a-f]{32})\.([0-9]+)$ ]] || continue
+    gha__pid_gone "${BASH_REMATCH[3]}" || continue
+    rm -rf "$d"
   done <<FOUND
 $found
 FOUND
@@ -451,7 +481,8 @@ FOUND
     case "$n" in
       *.lock) gha__ckpt_is_hash "${n%.lock}" || continue
               [ ! -d "${f%/*}/${n%.lock}" ] || continue
-              gha__pid_gone "$(cat "$f" 2>/dev/null)" || continue ;;
+              [ "$(cat "$f" 2>/dev/null)" != "$$" ] || continue
+              gha__ckpt_take "$f" "$$" || continue ;;
       *.lock.*) gha__ckpt_is_hash "${n%.lock.*}" && [[ "${n##*.lock.}" =~ ^[0-9]+$ ]] || continue ;;
       *) continue ;;
     esac
@@ -471,7 +502,7 @@ gha_checkpoint_release(){
 }
 
 gha_checkpoint_open(){   # NAME KEY
-  local base="${GH_ALLOWANCE_CHECKPOINT_DIR:-$HOME/.claude/state/gh-checkpoints}" name dir now started age f lock rc=0
+  local base="${GH_ALLOWANCE_CHECKPOINT_DIR:-$HOME/.claude/state/gh-checkpoints}" name dir now started age f lock new rc=0
   GHA_CKPT_RESUMED=""; GHA_CKPT_KEPT=0; GHA_CKPT_HOLDER=""; unset GHA_CHECKPOINT
   name="$(printf '%s' "${1:-reader}" | tr -c 'A-Za-z0-9_-' '_')"
   dir="${base%/}/$name/$(printf '%s' "${2:-}" | gha__hash)"
@@ -513,12 +544,22 @@ gha_checkpoint_open(){   # NAME KEY
       rm -f "$dir/replays"
       GHA_CKPT_RESUMED="$started"
       for f in "$dir"/kept/a.*; do [ -e "$f" ] && [ -e "$dir/kept/n.${f##*/a.}" ] && GHA_CKPT_KEPT=$(( GHA_CKPT_KEPT + 1 )); done
-    else
-      rm -rf "$dir"
+    elif ! gha__ckpt_drop "$dir"; then
+      echo "gh-allowance: the checkpoint $dir is past resuming and could not be removed, so this run keeps no checkpoint and a stopped run would start again from the beginning." >&2
+      rm -f "$lock"
+      return 1
     fi
   fi
-  if [ ! -d "$dir" ]; then
-    if ! ( umask 077 && mkdir -p "$dir" && printf '%s\n' "$now" > "$dir/started.$$" && mv "$dir/started.$$" "$dir/started" ); then
+  if [ ! -e "$dir" ]; then
+    # Built whole under a name of its own, then renamed into place, so under its real name a
+    # folder always holds its started file. mv puts a folder INSIDE one already there, which the
+    # lock leaves only something else to have made; that is undone and refused.
+    new="$(gha__ckpt_temp "$dir" new)"
+    rm -rf "$new"
+    if ! ( umask 077 && mkdir "$new" && printf '%s\n' "$now" > "$new/started" ) 2>/dev/null \
+      || ! mv "$new" "$dir" 2>/dev/null || [ -e "$dir/${new##*/}" ] || [ -e "$new" ]; then
+      [ ! -d "$dir/${new##*/}" ] || mv "$dir/${new##*/}" "$new" 2>/dev/null
+      rm -rf "$new"
       echo "gh-allowance: the checkpoint $dir could not be made, so this run keeps no checkpoint and a stopped run would start again from the beginning." >&2
       rm -f "$lock"
       return 1
@@ -538,7 +579,9 @@ gha_checkpoint_value(){   # NAME DEFAULT
 }
 
 gha_checkpoint_close(){
-  gha__ckpt_ok && rm -rf "$GHA_CHECKPOINT"
+  if gha__ckpt_ok && ! gha__ckpt_drop "$GHA_CHECKPOINT"; then
+    echo "gh-allowance: the checkpoint $GHA_CHECKPOINT could not be removed; it holds GitHub's answers until a sweep removes it, a day after its run started." >&2
+  fi
   gha_checkpoint_release
   unset GHA_CHECKPOINT
   return 0
