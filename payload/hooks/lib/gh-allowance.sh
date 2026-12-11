@@ -92,7 +92,7 @@
 # alone (700 and 600). The answers are GitHub's own bodies, so a reader keeps them only while a run
 # could still resume: it closes the checkpoint when it ends on its own, whatever it found, and keeps
 # it only when it was stopped or killed. A folder left more than a day is removed by the next open
-# of that NAME.
+# of any checkpoint, whatever its NAME.
 #   gha_checkpoint_open NAME KEY    sets and exports GHA_CHECKPOINT; GHA_CKPT_RESUMED is the first
 #                                   run's start (epoch seconds) when it resumed, empty when fresh, and
 #                                   GHA_CKPT_KEPT how many answers it can read back. 1 when the
@@ -375,8 +375,9 @@ gha_checkpoint_open(){   # NAME KEY
     echo "gh-allowance: the checkpoint folder ${base%/}/$name could not be made, so this run keeps no checkpoint and a stopped run would start again from the beginning." >&2
     return 1
   fi
-  # Another run's checkpoint of this NAME left more than a day is removed.
-  find "${base%/}/$name" -mindepth 1 -maxdepth 1 -type d -mtime +1 -exec rm -rf {} + 2>/dev/null
+  # A checkpoint of any reader left more than a day (1440 minutes) is removed, since it holds
+  # GitHub's own answers and a reader that never runs again would leave it for good.
+  find "${base%/}" -mindepth 2 -maxdepth 2 -type d -mmin +1440 -exec rm -rf {} + 2>/dev/null
   if [ -d "$dir" ]; then
     started="$(gha__num "$(cat "$dir/started" 2>/dev/null)" 0)"
     if [ "$started" -gt 0 ] && [ $(( now - started )) -le "$age" ] && ( umask 077 && mkdir -p "$dir/kept" ); then

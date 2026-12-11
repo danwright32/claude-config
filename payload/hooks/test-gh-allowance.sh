@@ -623,6 +623,18 @@ check_eq "#4830 a value a run pins in its checkpoint is the first one given" $'1
 out="$(run_sh 'gha_checkpoint_open pin k; gha_checkpoint_value now 333')"
 check_eq "#4830 ... and a resumed run reads it back" "111" "$out"
 
+# A checkpoint left more than a day, of any reader, is removed by the next open of any. The sweep
+# reads the folders' own times, so these are set on disk, a day and an hour back and a day less one.
+hours_ago(){ date -v-"$1"H +%Y%m%d%H%M 2>/dev/null || date -d "$1 hours ago" +%Y%m%d%H%M; }
+scenario
+mkdir -p "$GH_ALLOWANCE_CHECKPOINT_DIR/other/stale" "$GH_ALLOWANCE_CHECKPOINT_DIR/other/recent" "$GH_ALLOWANCE_CHECKPOINT_DIR/sweep/stale"
+touch -t "$(hours_ago 25)" "$GH_ALLOWANCE_CHECKPOINT_DIR/other/stale" "$GH_ALLOWANCE_CHECKPOINT_DIR/sweep/stale"
+touch -t "$(hours_ago 23)" "$GH_ALLOWANCE_CHECKPOINT_DIR/other/recent"
+run_sh 'gha_checkpoint_open sweep k' >/dev/null
+check_eq "#4830 a checkpoint of this reader left 25 hours is removed when it next opens one" "gone" "$([ -e "$GH_ALLOWANCE_CHECKPOINT_DIR/sweep/stale" ] && echo left || echo gone)"
+check_eq "#4830 ... and so is another reader's" "gone" "$([ -e "$GH_ALLOWANCE_CHECKPOINT_DIR/other/stale" ] && echo left || echo gone)"
+check_eq "#4830 ... while one left 23 hours stays" "left" "$([ -e "$GH_ALLOWANCE_CHECKPOINT_DIR/other/recent" ] && echo left || echo gone)"
+
 # Three runs: the third counts only its own read backs, never those of the run it resumed.
 scenario $'core 4000 5000 1796938557 -\t[1]' $'core 3999 5000 1796938557 -\t[2]'
 run_sh 'gha_checkpoint_open three k; gha_gh api x' >/dev/null
