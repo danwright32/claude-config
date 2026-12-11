@@ -182,12 +182,15 @@
 #   leaves merged.jsonl.<pid> and merged.jsonl.lock.<pid> beside the ledger; the next record,
 #   holding the lock, removes those whose pid is no longer running.
 #   Answer:  record-merge: recorded sha=<merge commit|none>
-#   or:      record-merge: already sha=<merge commit|none>
+#   once the merge stands recorded, whether this record wrote its line or found it there: a record
+#   run again after one killed past its last write answers as that one would have.
 #
 #   The merge's commit and time are also written into the ledger entry of the ahead tree this merge
 #   consumed (claude-config#4772), from which the sweep keeps that tree's branch. That mark is
-#   written on the already path too, so a record killed between its ledger line and a mark leaves
-#   nothing the next record of the same merge does not finish; it answers only once every mark is in.
+#   written when the line is already there too, so a record killed between its ledger line and a
+#   mark leaves nothing the next record of the same merge does not finish; it answers only once
+#   every mark is in. A mark made with no merge commit gets the commit from a later record of the
+#   same merge that has it, since the sweep finds the push to main after the merge by that commit.
 #
 # THE AHEAD LINE AT DEPTH 2 (claude-config#4772). While the holder of the repository's turn (PR1) runs
 # its own checks, the helper next behind it (PR2) tests PR2 on top of PR1 on top of main, so when
@@ -235,6 +238,8 @@
 #   or:      at-turn: failed run=<id> url=<url> calls=<n> job=<name>      (PR2's own real run decides)
 #   or:      at-turn: canceled <outside-move sha=<tip>|new-head-2 sha=<head>|run-canceled|no-run> calls=<n>
 #   or:      at-turn: none calls=<n>   or   at-turn: unreadable <what> calls=<n>
+#   A run again after one that canceled the tree and was killed before it answered gives the cancel
+#   that run recorded, while the newest tree of the pull request is the one an at-turn ended.
 #
 # AFTER-UPDATE, run once PR2's real head after its update has finished its runs: whether those runs
 # stood on the ahead run (the reuse line, lib/reuse-outcome.sh, in a job's log naming its run), and
@@ -243,6 +248,8 @@
 # own minutes; otherwise it is the ahead runs'. A run it cannot price is unmeasured, never 0.
 #   Answer:  after-update: <hit|full-despite-match|miss-tree|reused-other|wasted-<state>> run=<id> net=<n|unmeasured> calls=<n>
 #   or:      after-update: waiting <no-run|running> calls=<n>   or   after-update: none calls=<n>
+#   A run again for a head whose tree is already consumed by it (a run killed after writing the
+#   outcome and before answering) gives the outcome, run and net in the ledger, reading nothing.
 #
 # THE SPENDING BRAKE, judged in TICK before anything is built, from this Mac's ledger and merged
 # ledger alone, never from total CI spend: the net Linux minutes of the line's ahead runs and of the
@@ -841,7 +848,7 @@ cmd_enabled(){
 }
 
 cmd_record_merge(){
-  local repo="" pr="" head="" sha="" at="" now="" file rc old said
+  local repo="" pr="" head="" sha="" at="" now="" file rc old
   while [ $# -gt 0 ]; do
     case "$1" in
       --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
@@ -879,24 +886,25 @@ cmd_record_merge(){
     [ "$rc" -ne 1 ] || rm -f "$old" 2>/dev/null
   done
   # Read a line at a time, so one line that is not JSON hides no line after it.
-  said=recorded
-  if [ -f "$file" ] && jq -R -e -n --arg pr "$pr" --arg head "$head" --arg sha "$sha" \
-      'any(inputs | fromjson? | select(type == "object"); .pr == ($pr | tonumber) and .head == $head and (.sha // "") == $sha)' "$file" >/dev/null 2>&1; then
-    said=already
-  else
+  if ! { [ -f "$file" ] && jq -R -e -n --arg pr "$pr" --arg head "$head" --arg sha "$sha" \
+      'any(inputs | fromjson? | select(type == "object"); .pr == ($pr | tonumber) and .head == $head and (.sha // "") == $sha)' "$file" >/dev/null 2>&1; }; then
     record_ledger_line
   fi
   # The ahead tree this merge consumed (claude-config#4772) gets the merge's commit and time beside
   # it, from which the sweep keeps its branch for the push to main that may stand on it. A merge
   # already in the ledger is marked too: a record killed after its ledger line and before a mark
-  # left that tree without one, and only a record run again writes it.
+  # left that tree without one, and only a record run again writes it. A mark already there keeps
+  # its first record's time and takes only the commit and merge time it lacks.
   local ch
-  for ch in $(all_entries | jq -r --argjson pr "$pr" --arg head "$head" '.[] | select(.prs[1].pr == $pr and .consumer.head == $head and .merged == null) | .h' 2>/dev/null); do
-    entry_set "$ch" '.merged = {sha: (if $sha == "" then null else $sha end), at: (if $at == "" then null else $at end), recorded: $now}' \
+  for ch in $(all_entries | jq -r --argjson pr "$pr" --arg head "$head" --arg sha "$sha" '.[]
+      | select(.prs[1].pr == $pr and .consumer.head == $head and (.merged == null or (.merged.sha == null and $sha != ""))) | .h' 2>/dev/null); do
+    entry_set "$ch" 'def or_null: if . == "" then null else . end;
+      if .merged == null then .merged = {sha: ($sha | or_null), at: ($at | or_null), recorded: $now}
+      else .merged.sha = $sha | .merged.at = (.merged.at // ($at | or_null)) end' \
       --arg sha "$sha" --arg at "$at" --argjson now "$now"
   done
   rm -f "$held_lock"; held_lock=""
-  printf 'record-merge: %s sha=%s\n' "$said" "${sha:-none}"
+  printf 'record-merge: recorded sha=%s\n' "${sha:-none}"
 }
 # The merge's line, written into the ledger by a rename, every line recorded before the cut dropped.
 # Uses record-merge's repo, pr, head, sha, at, now and file.
@@ -1202,8 +1210,9 @@ delete_branch(){   # delete_branch <repo> <branch>: 0 when gone (already gone in
   return 1
 }
 # Cancels an entry's runs by their recorded ids, each only after reading that its head is the
-# commit the line made, then deletes its branch by its exact name. Sets the state and why.
-cancel_entry(){   # cancel_entry <repo> <h> <state> <why>
+# commit the line made, then deletes its branch by its exact name. Sets the state and why, and which
+# subcommand ended it, in the one write, so a run of it killed before answering can be answered again.
+cancel_entry(){   # cancel_entry <repo> <h> <state> <why> <subcommand>
   local e id msha branch
   e="$(entry_get "$2")"
   msha="$(printf '%s' "$e" | jq -r '.merge_sha // ""')"; branch="$(printf '%s' "$e" | jq -r '.branch')"
@@ -1214,7 +1223,7 @@ cancel_entry(){   # cancel_entry <repo> <h> <state> <why>
     api_s -X POST "repos/$1/actions/runs/$id/cancel" || true
   done
   delete_branch "$1" "$branch" || true
-  entry_set "$2" '.state = $s | .why = $w | .ended = $now' --arg s "$3" --arg w "$4" --argjson now "$now"
+  entry_set "$2" '.state = $s | .why = $w | .ended = $now | .ended_by = $by' --arg s "$3" --arg w "$4" --argjson now "$now" --arg by "$5"
 }
 # The state of an entry's runs, read from GitHub: sets a_word (running, passed, failed, canceled or
 # pending), a_run, a_url, a_since and a_job (a failed job's name).
@@ -1343,7 +1352,7 @@ cmd_tick(){
     elif [ "$(printf '%s' "$e" | jq -r '.prs[0].pr')" != "$hpr" ]; then why_prev="new-holder:$hpr"
     elif [ "$(printf '%s' "$e" | jq -r '.prs[0].head')" != "$h1" ]; then why_prev="new-head-1:$h1"
     else why_prev="new-head-2:$h2"; fi
-    cancel_entry "$repo" "$h" canceled "$why_prev"
+    cancel_entry "$repo" "$h" canceled "$why_prev" tick
     restarts=$((restarts + 1))
     [ "$restarts" -le "$MAX_RESTARTS" ] || say_as tick "off restarts-spent prev=$why_prev"
   else
@@ -1522,7 +1531,18 @@ cmd_at_turn(){
   for v in "$pr" "$now"; do case "$v" in ''|*[!0-9]*) die "at-turn: --pr and --now must be whole numbers." ;; esac; done
   mktmp
   h="$(entry_for_pr "$pr")"
-  [ -n "$h" ] || say_as at-turn none
+  if [ -z "$h" ]; then
+    # An at-turn killed after its cancel was written and before it answered left the tree ended, so
+    # no live entry is found: the cancel it recorded is the answer, while that tree is still the
+    # pull request's newest, so an older wait's cancel never answers for this one.
+    e="$(all_entries | jq -r --argjson pr "$pr" '[.[] | select(.prs[1].pr == $pr)] | sort_by(.created) | last
+      | select(. != null and (.state == "canceled" or .state == "cleaned") and .ended_by == "at-turn" and .consumer == null) | .why // empty' 2>/dev/null)"
+    case "$e" in
+      '') say_as at-turn none ;;
+      *:*) say_as at-turn "canceled ${e%%:*} sha=${e#*:}" ;;
+      *) say_as at-turn "canceled $e" ;;
+    esac
+  fi
   e="$(entry_get "$h")"
   h1="$(printf '%s' "$e" | jq -r '.prs[0].head')"; h2="$(printf '%s' "$e" | jq -r '.prs[1].head')"
   default_branch "$repo" at-turn
@@ -1535,9 +1555,9 @@ cmd_at_turn(){
   api "repos/$repo/pulls/$pr" || say_as at-turn "unreadable api-error pull request $pr"
   head="$(printf '%s' "$ans" | jq -r '.head.sha // empty' 2>/dev/null)"
   is_sha "$tip" && is_sha "$head" && [ -n "$t_tip" ] && [ -n "$t_h1" ] || say_as at-turn "unreadable api-error trees"
-  if [ "$head" != "$h2" ]; then cancel_entry "$repo" "$h" canceled "new-head-2:$head"; say_as at-turn "canceled new-head-2 sha=$head"; fi
+  if [ "$head" != "$h2" ]; then cancel_entry "$repo" "$h" canceled "new-head-2:$head" at-turn; say_as at-turn "canceled new-head-2 sha=$head"; fi
   # Main as predicted is the holder's squash: its tree is exactly the holder's head's tree.
-  if [ "$t_tip" != "$t_h1" ]; then cancel_entry "$repo" "$h" canceled "outside-move:$tip"; say_as at-turn "canceled outside-move sha=$tip"; fi
+  if [ "$t_tip" != "$t_h1" ]; then cancel_entry "$repo" "$h" canceled "outside-move:$tip" at-turn; say_as at-turn "canceled outside-move sha=$tip"; fi
   entry_set "$h" '.squash = $t' --arg t "$tip"
   runs_state "$repo" "$h"
   case "$a_word" in
@@ -1545,7 +1565,7 @@ cmd_at_turn(){
     running) say_as at-turn "running run=$a_run elapsed=$(( now - ${a_since:-$now} )) url=$a_url" ;;
     failed) printf 'at-turn: failed run=%s url=%s calls=%s job=%s\n' "$a_run" "$a_url" "$calls" "${a_job//$'\n'/ }"; exit 0 ;;
     canceled) say_as at-turn "canceled run-canceled" ;;
-    *) cancel_entry "$repo" "$h" canceled "no-run"; say_as at-turn "canceled no-run" ;;
+    *) cancel_entry "$repo" "$h" canceled "no-run" at-turn; say_as at-turn "canceled no-run" ;;
   esac
 }
 
@@ -1577,7 +1597,7 @@ reused_from(){   # reused_from <repo> <run ids, one a line>
 }
 
 cmd_after_update(){
-  local repo="" pr="" head="" h e runs ids outcome from t_head t_ahead ahead_ids c_ahead c_cons net msha
+  local repo="" pr="" head="" h e runs ids outcome from t_head t_ahead ahead_ids c_ahead c_cons msha
   now=""
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -1594,7 +1614,15 @@ cmd_after_update(){
   mktmp
   load_reuse_re
   h="$(entry_for_pr "$pr")"
-  [ -n "$h" ] || say_as after-update none
+  if [ -z "$h" ]; then
+    # An after-update killed after writing the outcome and before answering left the tree consumed
+    # by this head, so no unconsumed entry is found: the outcome it wrote is the answer.
+    e="$(all_entries | jq -c --argjson pr "$pr" --arg head "$head" '[.[] | select(.prs[1].pr == $pr and .consumer.head == $head
+      and (.consumer.outcome | type) == "string")] | sort_by(.created) | last | select(. != null)' 2>/dev/null)"
+    [ -n "$e" ] || say_as after-update none
+    after_said "$(printf '%s' "$e" | jq -r .consumer.outcome)" "$(printf '%s' "$e" | jq -r '[.runs[]? | .id // empty] | map(tostring) | join(",")')" \
+      "$(printf '%s' "$e" | jq -r '.cost.ahead // ""')" "$(printf '%s' "$e" | jq -r '.cost.consumer // ""')"
+  fi
   e="$(entry_get "$h")"
   msha="$(printf '%s' "$e" | jq -r '.merge_sha // ""')"
   api "repos/$repo/actions/runs?head_sha=$head&event=pull_request&per_page=30" || say_as after-update "unreadable api-error runs of the head"
@@ -1629,10 +1657,17 @@ cmd_after_update(){
   entry_set "$h" '.consumer = {head: $head, outcome: $o, runs: ($ids | split("\n") | map(select(length > 0) | tonumber)), at: $now}
     | .cost.ahead = (if $ca == "" then null else ($ca | tonumber) end) | .cost.consumer = (if $cc == "" then null else ($cc | tonumber) end)' \
     --arg head "$head" --arg o "$outcome" --arg ids "$ids" --argjson now "$now" --arg ca "$c_ahead" --arg cc "$c_cons"
-  if [ -n "$c_ahead" ] && [ -n "$c_cons" ]; then
-    net="$(awk -v a="$c_ahead" -v c="$c_cons" -v hit="$([ "$outcome" = hit ] && echo 1 || echo 0)" 'BEGIN { d = a - c; if (d < 0) d = 0; n = hit ? a - d : a; printf "%.2f", n }')"
+  after_said "$outcome" "$ahead_ids" "$c_ahead" "$c_cons"
+}
+# after_said <outcome> <ahead run ids, comma separated> <their minutes> <the real head's minutes>:
+# after-update's answer, either price empty when unpriced. On a hit the real head skipped what the
+# ahead runs ran, so the net is less that saving; with either price unknown it is unmeasured.
+after_said(){
+  local net
+  if [ -n "$3" ] && [ -n "$4" ]; then
+    net="$(awk -v a="$3" -v c="$4" -v hit="$([ "$1" = hit ] && echo 1 || echo 0)" 'BEGIN { d = a - c; if (d < 0) d = 0; n = hit ? a - d : a; printf "%.2f", n }')"
   else net=unmeasured; fi
-  say_as after-update "$outcome run=${ahead_ids%%,*} net=$net"
+  say_as after-update "$1 run=${2%%,*} net=$net"
 }
 
 # What a push to main that has finished cost the line after a hit (<outcome>): sets pc to 0 when it

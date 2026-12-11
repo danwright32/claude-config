@@ -637,14 +637,20 @@ rm -f "$GH_ALLOWANCE_STATE_DIR/gh-allowance-stop.held"
 #    (claude-config#4933). MERGE_AHEAD_KILL_AT=<n> kills the script outright just after its nth
 #    write lands, as a caller's bound kills it, so nothing it would have done next is done.
 # =================================================================================================
-# kill_each <label> <setup> <step> <state>: <state> after <setup> and one whole <step>; then, for each
-# write in turn, <setup>, <step> killed just after that write, <step> again, and <state>, which must
-# read as the whole run left it. It goes on until a kill point lies past the step's last write, so
-# every write the step makes is reached, and sets kills to how many it killed.
+# kill_each <label> <setup> <step> <state>: <state> and the answer after <setup> and one whole <step>;
+# then, for each write in turn, <setup>, <step> killed just after that write, <step> again, whose
+# answer must be the whole run's, and <state>, which must read as the whole run left it. The caller
+# acts on the answer, so a rerun that leaves the ledger whole and answers none still loses the
+# outcome. It goes on until a kill point lies past the step's last write, so every write the step
+# makes is reached, and sets kills to how many it killed.
+# answer_of: an answer without its calls= count, which counts this run's own GitHub requests: a run
+# again reads what the killed run wrote instead of making it, so it asks GitHub less.
+answer_of(){ sed -E 's/ calls=[0-9]+//'; }
 kill_each(){
-  local label="$1" setup="$2" step="$3" state="$4" want out rc=0 n
+  local label="$1" setup="$2" step="$3" state="$4" want said out rc=0 n
   kills=0
-  "$setup"; "$step" >/dev/null; want="$("$state")"
+  "$setup"; said="$("$step" | answer_of)"; want="$("$state")"
+  check_eq "#4976 $label run whole answers one line" "1" "$(printf '%s\n' "$said" | grep -c .)"
   for n in $(seq 1 40); do
     "$setup"
     # A killed run skips its exit trap, so its temp folders go under WORKDIR, which the suite removes.
@@ -653,7 +659,7 @@ kill_each(){
     [ "$rc" -eq 137 ] || break
     kills=$((kills + 1))
     check_eq "#4933 $label killed after write $n has answered nothing" "" "$out"
-    "$step" >/dev/null
+    check_eq "#4976 $label killed after write $n, then run again, answers as one whole run" "$said" "$("$step" | answer_of)"
     check_eq "#4933 $label killed after write $n, then run again, reads as one whole run" "$want" "$("$state")"
   done
   check_eq "#4933 $label with a kill point past its last write runs to its answer" "0" "$rc"
@@ -682,8 +688,26 @@ check_eq "#4933 a whole record marks both trees it consumed, and the sweep reads
 kill_each record-merge rec_world record rec_state
 check_eq "#4933 record-merge is killed once after each of its writes: the ledger line and each tree's mark" "3" "$kills"
 rec_world; MERGE_AHEAD_KILL_AT=1 record >/dev/null
-check_eq "#4933 a record run again over its own ledger line answers already" "record-merge: already sha=$MSQ" "$(record)"
+check_eq "#4976 a record run again over its own ledger line answers as the whole record did" "record-merge: recorded sha=$MSQ" "$(record)"
+check_eq "#4933 and writes no second ledger line" "1" "$(grep -c . "$LD/merged.jsonl")"
 check_eq "#4933 and writes the marks the killed record left unwritten" "$MSQ $MERGED_AT $NOW $MSQ $MERGED_AT $NOW" "$(mark_of "$H") $(mark_of "$H_TWO")"
+# A merge first recorded before GitHub said its commit, and recorded again with it, while the push
+# to main after it still runs: only a mark holding the commit lets the sweep find that push and keep
+# both trees for it.
+LATER=$((NOW + 60))
+rec_no_sha(){
+  rec_world
+  put GET "repos/$R/actions/runs?head_sha=$MSQ&event=push&per_page=10" '{"workflow_runs":[{"id":801,"status":"in_progress"}]}'
+  bash "$MA" record-merge --repo "$R" --pr 2 --head "$NH" --now "$NOW" --merged-at "$MERGED_AT" >/dev/null 2>"$WORKDIR/stderr"
+}
+record_later(){ bash "$MA" record-merge --repo "$R" --pr 2 --head "$NH" --now "$LATER" --sha "$MSQ" --merged-at "$MERGED_AT" 2>"$WORKDIR/stderr"; }
+rec_no_sha
+check_eq "#4976 a record with no merge commit marks each tree without one" "null $MERGED_AT $NOW null $MERGED_AT $NOW" "$(mark_of "$H") $(mark_of "$H_TWO")"
+record_later >/dev/null
+check_eq "#4976 a later record of the same merge carrying its commit fills it in on each tree, from the first record's time" \
+  "ledger=2 $MSQ $MERGED_AT $NOW $MSQ $MERGED_AT $NOW deleted=0 canceled=0 kept=2" "$(rec_state)"
+kill_each "record-merge filling in a merge commit" rec_no_sha record_later rec_state
+check_eq "#4976 that record is killed once after each of its writes: the ledger line and each tree's mark" "3" "$kills"
 
 # Every other step that records, killed after each of its writes in turn.
 both_entries(){ entry "$H"; entry "${H_T2:-none}"; }
