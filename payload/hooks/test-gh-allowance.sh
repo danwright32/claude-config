@@ -617,6 +617,15 @@ check_eq "#4830 a value a run pins in its checkpoint is the first one given" $'1
 out="$(run_sh 'gha_checkpoint_open pin k; gha_checkpoint_value now 333')"
 check_eq "#4830 ... and a resumed run reads it back" "111" "$out"
 
+# Three runs: the third counts only its own read backs, never those of the run it resumed.
+scenario $'core 4000 5000 1796938557 -\t[1]' $'core 3999 5000 1796938557 -\t[2]'
+run_sh 'gha_checkpoint_open three k; gha_gh api x' >/dev/null
+run_sh 'gha_checkpoint_open three k; gha_gh api x; gha_gh api y' >/dev/null
+out="$(run_sh 'gha_checkpoint_open three k; echo "start=$(gha_replays)"; gha_gh api x >/dev/null; gha_gh api y >/dev/null; echo "replays=$(gha_replays)"')"
+check "#4830 a run resumed from a resumed run starts with no read backs of its own" "start=0" "$out"
+check "#4830 ... and counts the two it read back, not the second run's as well" "replays=2" "$out"
+check_eq "#4830 ... GitHub asked twice over all three runs" "2" "$(calls)"
+
 # Killed mid answer: the answers before are kept, the one being read is not, and the next run asks
 # only for that one.
 scenario

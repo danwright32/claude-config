@@ -375,6 +375,8 @@ gha_checkpoint_open(){   # NAME KEY
       # its body, so a body is never found in kept/ without the link it pages on with.
       for f in "$dir"/n.*; do [ -e "$f" ] && mv -f "$f" "$dir/kept/"; done
       for f in "$dir"/a.*; do [ -e "$f" ] && mv -f "$f" "$dir/kept/"; done
+      # The read backs counted are this run's own, so a reader's count of calls stays right.
+      rm -f "$dir/replays"
       GHA_CKPT_RESUMED="$started"
       for f in "$dir"/kept/a.*; do [ -e "$f" ] && [ -e "$dir/kept/n.${f##*/a.}" ] && GHA_CKPT_KEPT=$(( GHA_CKPT_KEPT + 1 )); done
     else
