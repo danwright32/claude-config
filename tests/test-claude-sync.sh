@@ -16806,8 +16806,8 @@ rm -f "$(ci_repo red)/.ci-red-since"
 out_rdstk2="$(CLAUDE_HOME="$(ci_home red)" SYNC_REPO="$(ci_repo red)" SYNC_NO_NOTIFY=1 bash "$SCRIPT" stuck 2>&1 || true)"
 check "#391 and says nothing at all once there is no record" \
   "[ -z \"\$out_rdstk2\" ]"
-# The record ci_publish_a keeps: 15 cases and the two clock commits, every one on the shared main
-# when it was published, so no refusal above passed on a commit that was never there (#2460).
+# The record ci_publish_a keeps: each case's commit and the two clock commits, every one on the
+# shared main when it was published, so no refusal above passed on a commit that was never there (#2460).
 check "#2460 every commit A published reached the shared main, all 20 of them" \
   "[ \"\$(grep -c '^landed ' '$WORK/ci-publish.log')\" -eq 20 ] && ! grep -q '^MISSING ' '$WORK/ci-publish.log'"
 

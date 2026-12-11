@@ -77,7 +77,8 @@
 # real clock. gh is reached through PATH. It reads only, and writes nothing but those two files.
 #
 # Exit: 0 every window measured or empty, 1 GitHub did not answer for something a window needed, 75 it
-# stopped at the GitHub allowance floor (what it printed is partial), 64 arguments it cannot read. Every
+# stopped at the GitHub allowance floor (what it printed is partial), 64 arguments it cannot read, 3
+# the allowance helper (payload/hooks/lib/gh-allowance.sh) could not be loaded, so nothing was asked. Every
 # number in this header is one the code sets or a definition, not measured.
 set -uo pipefail
 
@@ -112,7 +113,10 @@ max_runs="${MERGE_GAP_MAX_RUNS:-1000}"; [[ "$max_runs" =~ ^[1-9][0-9]*$ ]] || us
 # Every call goes through the allowance floor (payload/hooks/lib/gh-allowance.sh, #4841): once an
 # answer leaves the hour's allowance under it, the report stops at its next call, exit 75.
 TOOLS_DIR="${BASH_SOURCE[0]%/*}"; [ "$TOOLS_DIR" != "${BASH_SOURCE[0]}" ] || TOOLS_DIR=.
-. "$TOOLS_DIR/../payload/hooks/lib/gh-allowance.sh" || usage "payload/hooks/lib/gh-allowance.sh could not be loaded, so the report could not keep the allowance floor and asked GitHub nothing."
+. "$TOOLS_DIR/../payload/hooks/lib/gh-allowance.sh" || {
+  echo "merge-gap-report: payload/hooks/lib/gh-allowance.sh could not be loaded, so the report could not keep the allowance floor and asked GitHub nothing." >&2
+  exit 3
+}
 calls=0
 api(){   # sets ans; never in a substitution, so a stop ends the report itself
   local rc

@@ -222,6 +222,13 @@ check_eq "#4769 a head whose runs come back short of GitHub's count exits 1" "1"
 check "#4769 and is unmeasured, never measured as if whole" "UNMEASURED: the runs of #4 came back 1 of 2" "$out"
 out="$(bash "$TOOL" --repo "$R" --window nonsense 2>&1)"; rc=$?
 check_eq "#4769 a window it cannot read is refused" "64" "$rc"
+# A copy with no allowance helper beside it asks GitHub nothing, with an exit of its own, never the
+# argument error's 64.
+mkdir -p "$WORKDIR/lone/tools"; cp "$TOOL" "$WORKDIR/lone/tools/"; : > "$FX/gh-calls"
+out="$(bash "$WORKDIR/lone/tools/merge-gap-report.sh" --repo "$R" --window "$S..$U" --windows 1 2>&1)"; rc=$?
+check_eq "#4889 a helper it cannot load exits 3, not the argument error's 64" "3" "$rc"
+check "#4889 ... saying the helper could not be loaded" "gh-allowance.sh could not be loaded" "$out"
+check_eq "#4889 ... and asking GitHub nothing" "0" "$(grep -c . "$FX/gh-calls")"
 
 # =================================================================================================
 # 4. A part the run measured as none is 0; a part nothing measured is empty.

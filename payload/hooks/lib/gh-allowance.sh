@@ -35,9 +35,9 @@
 #                        is partial, and exits 75.
 #   gha_floor LIMIT      the floor for a bucket of LIMIT.
 #
-# THE FLOOR is one setting, GH_ALLOWANCE_FLOOR, in calls of a 5,000 bucket: 500 by default, a tenth,
-# the reserve lesson-fanout.sh kept before it moved here. A bucket of another size keeps the same
-# share (search, 30 a minute, keeps 3). It is a reserve, not a guarantee: other sessions spend from
+# THE FLOOR is one setting, GH_ALLOWANCE_FLOOR, in calls of a 5,000 bucket: 500 by default, a tenth
+# of the bucket, left for the merges and status checks that share it. A bucket of another size keeps
+# the same share (search, 30 a minute, keeps 3). It is a reserve, not a guarantee: other sessions spend from
 # the same allowance, and GitHub's own figure is approximate (pr-review-report.sh, #1014).
 #
 # THE RUN is GHA_RUN, the id of the first shell to source this (exported, so a child process and the

@@ -13450,8 +13450,8 @@ remote_ci_state(){   # $1 = commit sha  [$2 = the one check to read, by name]
   [ -n "${1:-}" ] || { printf 'unreadable'; return 0; }
   # gh's complaint is kept, because ONE kind of unreadable has a cause and an end worth saying: the
   # account's REST limit used up, usually by another session on this Mac (claude-config#593).
-  # Asked unnamed, by the watcher, the status line and newest_tested_ancestor's walk, up to
-  # SYNC_CI_TESTED_SEARCH a tick, so it goes through the allowance floor (claude-config#4841): once
+  # Asked unnamed, it can be asked once for each commit of a walk, up to SYNC_CI_TESTED_SEARCH a
+  # tick, so it goes through the allowance floor (claude-config#4841): once
   # an answer leaves the account under the floor kept for merges, the rest of this run asks nothing
   # more and reads as allowance-floor. The run is this claude-sync process's, GHA_RUN, set at the top.
   # The named read is the sync pull request's merge, which the floor keeps room for, so it is plain.

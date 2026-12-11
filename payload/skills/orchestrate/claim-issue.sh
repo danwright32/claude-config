@@ -183,7 +183,8 @@ STALE_HOURS="${CLAIM_STALE_HOURS:-24}"
 AGAIN_SECONDS=600
 READBACK_WAIT="${CLAIM_READBACK_WAIT:-2}"
 READBACK_TRIES="${CLAIM_READBACK_TRIES:-3}"
-# Every read keeps the GitHub allowance floor kept for merges (hooks/lib/gh-allowance.sh, #4841).
+# A call made through gha_gh keeps the GitHub allowance floor kept for merges
+# (hooks/lib/gh-allowance.sh, #4841); one made with plain gh does not.
 # shellcheck source=../../hooks/lib/gh-allowance.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../hooks/lib/gh-allowance.sh" || {
   echo "COULD NOT CHECK: hooks/lib/gh-allowance.sh could not be loaded, so the allowance floor could not be kept. Nothing was read or claimed."

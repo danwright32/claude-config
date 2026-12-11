@@ -9,7 +9,9 @@ place of running gh itself:
                                (output captured as text unless the caller says otherwise); exe is
                                the gh to run when it is not the one on PATH. Raises
                                Stopped when the run is stopped: the call was not made, or a paged
-                               listing stopped between pages (its pages so far are on e.stdout).
+                               listing stopped between pages (without --slurp its pages so far
+                               are on e.stdout; with --slurp e.stdout is empty, since its pages
+                               are printed only once the listing is whole).
     stop_exit(WHAT)            the reader's last word, the shell's sentence, and exit 75.
     floor(LIMIT)               the floor for a bucket of LIMIT.
 

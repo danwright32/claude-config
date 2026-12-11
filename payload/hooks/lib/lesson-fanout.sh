@@ -24,16 +24,19 @@
 # baseline entries included. A lesson citing no repo at all costs no GitHub call. The accounts and
 # the digest list are read once per run, at the first lesson citing any repo, and a lesson whose
 # cited repos are not in the digest costs nothing after that. One citing a digest repo is read and
-# filed exactly as a fan out reads and files it, with the source wording. The few reads made once
-# per run or once per repo (the digest list, each repo's push permission) are plain gh; every
-# other GitHub read and write goes through gh-allowance.sh, which reads the allowance from each answer's
-# own headers, so the run stops cleanly, exit 3, once the allowance of the account it files with is
-# under GH_ALLOWANCE_FLOOR (the reserve bulk work leaves for merges), or when GitHub answers a read or
-# a create with a rate limit (gh-poll.sh's ghp_rate_limited, the one reading of that text). It then
-# says how many lessons are left and when the allowance resets, in ET; the same command run again
-# continues, since everything already filed is found as EXISTS. A fan out under the floor reports
-# each repo left as FAILED with the reason and writes no ledger line. It never writes the ledger: a lesson there means every repo has its sweep,
-# and the backfill only files in one. Once past the duplicate check below, it ends with one line:
+# filed exactly as a fan out reads and files it, with the source wording. The backfill never writes
+# the ledger: a lesson there means every repo has its sweep, and the backfill only files in one.
+#
+# The few reads made once per run or once per repo (the digest list, each repo's push permission)
+# are plain gh; every other GitHub read and write goes through gh-allowance.sh, which reads the
+# allowance from each answer's own headers, so the run stops cleanly, exit 3, once the allowance of
+# the account it files with is under GH_ALLOWANCE_FLOOR (the reserve bulk work leaves for merges), or
+# when GitHub answers a read or a create with a rate limit (gh-poll.sh's ghp_rate_limited, the one
+# reading of that text). It then says how many lessons are left and when the allowance resets, in
+# ET; the same command run again continues, since everything already filed is found as EXISTS. A fan
+# out under the floor reports each repo left as FAILED with the reason and writes no ledger line.
+#
+# Once past the duplicate check below, it ends with one line:
 #   SUMMARY: checked N, with a source N, CREATED N, EXISTS N, FAILED N
 #
 # THE REPO LIST is read live from dwright-pennie/repo-digest (repos.json and repos-weekly.json),
