@@ -151,14 +151,29 @@ GHA_SAID=""
 GHA_STOP_RST=0
 
 gha__num(){ case "$1" in ''|*[!0-9]*) printf '%s' "$2" ;; *) printf '%s' "$1" ;; esac; }
+# gha__num into GHA__N, with no subshell. Every call passes through the helpers below, and each
+# subshell is a fork of a shell holding this whole file, which under load cost more than gh itself
+# did (#4934, test-gh-allowance.sh section 14 counts them).
+# These setters write names spelled out here, never a name handed in as an argument: the Slack
+# drafts gate reads every script that sources this file, and past a name set through a variable it
+# is sure of no variable, so it refuses any later source through one (tests/test-hang-wait-suites-gate.sh).
+gha__numset(){ case "$1" in ''|*[!0-9]*) GHA__N="$2" ;; *) GHA__N="$1" ;; esac; }
 gha__now(){ case "${GH_ALLOWANCE_NOW:-}" in ''|*[!0-9]*) date +%s ;; *) printf '%s' "$GH_ALLOWANCE_NOW" ;; esac; }
 # The stop is the run's, whatever account each call read as: a caller reads it after the call, when
 # the call's own token is gone from the environment, so a run that reads as several accounts stops
 # for all of them at the first one found low.
-gha__stop_file(){
-  local d="${GH_ALLOWANCE_STATE_DIR:-${TMPDIR:-/tmp}}"
-  printf '%s/gh-allowance-stop.%s' "${d%/}" "$(printf '%s' "$GHA_RUN" | tr -c 'A-Za-z0-9_-' '_')"
+# gha__stop_path sets GHA__STOP to it. A run id of letters, digits, _, - and . (what this file makes)
+# is spelled out with no subshell; any other is put through tr as before, so both give one name.
+gha__stop_path(){
+  local d="${GH_ALLOWANCE_STATE_DIR:-${TMPDIR:-/tmp}}" id
+  case "$GHA_RUN" in
+    *[!0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_.-]*)
+      id="$(printf '%s' "$GHA_RUN" | tr -c 'A-Za-z0-9_-' '_')" ;;
+    *) id="${GHA_RUN//./_}" ;;
+  esac
+  GHA__STOP="${d%/}/gh-allowance-stop.$id"
 }
+gha__stop_file(){ gha__stop_path; printf '%s' "$GHA__STOP"; }
 gha_et(){
   # BSD date (macOS) reads seconds with -r; GNU date (CI's Linux) reads -r as a file, so -d @.
   TZ=America/New_York date -r "$1" '+%-I:%M %p ET' 2>/dev/null \
@@ -173,11 +188,12 @@ gha__notice(){
   printf '%s\n' "$1" >&"$fd"
 }
 
-gha_floor(){   # $1 = the bucket's limit
-  local f lim
-  f="$(gha__num "${GH_ALLOWANCE_FLOOR:-}" "$GHA_FLOOR_DEFAULT")"
-  lim="$(gha__num "${1:-}" 5000)"; [ "$lim" -ge 1 ] || lim=5000
-  printf '%s' $(( f * lim / 5000 ))
+gha_floor(){ gha__floorset "${1:-}"; printf '%s' "$GHA__FLOOR"; }   # $1 = the bucket's limit
+gha__floorset(){   # LIMIT: gha_floor into GHA__FLOOR, with no subshell
+  local _gf_f
+  gha__numset "${GH_ALLOWANCE_FLOOR:-}" "$GHA_FLOOR_DEFAULT"; _gf_f="$GHA__N"
+  gha__numset "${1:-}" 5000; [ "$GHA__N" -ge 1 ] || GHA__N=5000
+  GHA__FLOOR=$(( _gf_f * GHA__N / 5000 ))
 }
 
 # gh's GH_DEBUG=api log on standard input: each request is a block from "* Request at" to "* Request
@@ -257,11 +273,11 @@ gha__transient(){
 gha__judge(){
   local floor said f
   [ -n "$GHA_R_REM" ] || return 0
-  floor="$(gha_floor "$GHA_R_LIM")"
+  gha__floorset "$GHA_R_LIM"; floor="$GHA__FLOOR"
   [ "$GHA_R_REM" -lt "$floor" ] || gha__refused || return 0
   said="the ${GHA_R_RES:-unnamed} allowance has $GHA_R_REM of ${GHA_R_LIM:-5000} left this hour, under the floor of $floor that bulk reads leave for merges and status checks (GH_ALLOWANCE_FLOOR)"
   if [ -n "$GHA_R_RST" ]; then said="$said, and GitHub resets it at $(gha_et "$GHA_R_RST")"; fi
-  f="$(gha__stop_file)"
+  gha__stop_path; f="$GHA__STOP"
   gha__sweep "${f%/*}"
   printf '%s\t%s\n' "${GHA_R_RST:-0}" "$said" > "$f.${GHA__SELF:-$$}" && mv "$f.${GHA__SELF:-$$}" "$f" \
     || echo "gh-allowance: the stop could not be written to $f, so later calls in this run are not held to the floor." >&2
@@ -270,10 +286,10 @@ gha__judge(){
 gha_stopped(){
   local f line rst
   GHA_SAID=""; GHA_STOP_RST=0
-  f="$(gha__stop_file)"
+  gha__stop_path; f="$GHA__STOP"
   [ -f "$f" ] || return 1
   IFS= read -r line < "$f" || [ -n "$line" ] || return 1
-  rst="$(gha__num "${line%%$'\t'*}" 0)"
+  gha__numset "${line%%$'\t'*}" 0; rst="$GHA__N"
   if [ "$rst" -gt 0 ] && [ "$(gha__now)" -ge "$rst" ]; then rm -f "$f"; return 1; fi
   GHA_SAID="${line#*$'\t'}"; GHA_STOP_RST="$rst"
   return 0
@@ -373,18 +389,27 @@ gha__what(){
   printf 'gh %s %s' "${1:-}" "${2:-}"
 }
 
-gha__fail_file(){ printf '%s.failed' "$(gha__stop_file)"; }
-gha__dots(){   # the number of dots in the run's file of that suffix
-  local f n=0
-  f="$(gha__stop_file).$1"
-  [ ! -f "$f" ] || n="$(wc -c < "$f" | tr -d ' ')"
-  printf '%s\n' "$n"
+gha__fail_file(){ gha__stop_path; printf '%s.failed' "$GHA__STOP"; }
+# The number of dots in a file of dots, into GHA__DOTS: 0 where there is no such file.
+gha__dotsin(){
+  local _gd_x=""
+  # read stops at the end of the file with 1 and what it read set, so its exit is not the answer.
+  if [ -f "$1" ]; then IFS= read -r -d '' _gd_x < "$1" || :; fi
+  GHA__DOTS="${#_gd_x}"
 }
+gha__dotsset(){ gha__stop_path; gha__dotsin "$GHA__STOP.$1"; }   # SUFFIX: the run's file of that suffix
+gha__dots(){ gha__dotsset "$1"; printf '%s\n' "$GHA__DOTS"; }
 gha_tries(){ gha__dots tries; }
 gha_refused(){ gha__dots refused; }
+# Sets GHA_N_TRIES and GHA_N_REFUSED to what gha_tries and gha_refused print, with no subshell, for a
+# caller that reads them after every call.
+gha_read_counts(){
+  gha__dotsset tries; GHA_N_TRIES="$GHA__DOTS"
+  gha__dotsset refused; GHA_N_REFUSED="$GHA__DOTS"
+}
 gha_failed(){
   local f line
-  f="$(gha__fail_file)"
+  gha__stop_path; f="$GHA__STOP.failed"
   [ -f "$f" ] || return 1
   IFS= read -r line < "$f" || [ -n "$line" ] || return 1
   printf '%s\n' "$line"
@@ -659,10 +684,13 @@ gha_checkpoint_close(){
   return 0
 }
 
-gha_replays(){
-  local n=0
-  gha__ckpt_ok && [ -f "$GHA_CHECKPOINT/replays" ] && n="$(wc -c < "$GHA_CHECKPOINT/replays" | tr -d ' ')"
-  printf '%s\n' "$n"
+gha_replays(){ gha_read_replays; printf '%s\n' "$GHA_N_REPLAYS"; }
+# Sets GHA_N_REPLAYS to what gha_replays prints, with no subshell, for a caller that reads it after
+# every call.
+gha_read_replays(){
+  GHA_N_REPLAYS=0
+  gha__ckpt_ok || return 0
+  gha__dotsin "$GHA_CHECKPOINT/replays"; GHA_N_REPLAYS="$GHA__DOTS"
 }
 
 # Reads back a kept answer for KEY: prints it, sets GHA_R_NEXT, 0. 1 when there is none whole.
@@ -691,7 +719,7 @@ gha__keep(){
 # Says GitHub refused the call for the rate limit, and counts it: a call made, though it returns 75
 # as a call the stop held does.
 gha__say_refused(){   # gh's arguments
-  printf '.' >> "$(gha__stop_file).refused" 2>/dev/null
+  gha__stop_path; printf '.' >> "$GHA__STOP.refused" 2>/dev/null
   gha_stopped || GHA_SAID="GitHub refused the call for the rate limit"
   printf '%s %s. GitHub refused %s for the rate limit.\n' "$GHA_MARK" "$GHA_SAID" "$(gha__what "$@")" >&2
 }
@@ -702,13 +730,13 @@ gha__one(){
   # Set before the gate can refuse, so a caller under set -u reading the next page finds it empty.
   GHA_R_NEXT=""
   gha__is_read "$@" && read=1
-  f="$(gha__fail_file)"; [ ! -e "$f" ] || rm -f "$f"
+  gha__stop_path; f="$GHA__STOP.failed"; [ ! -e "$f" ] || rm -f "$f"
   if [ "$read" = 1 ] && [ "${1:-}" = api ] && gha__ckpt_ok; then
     key="$(gha__key "$@")"
     gha__replay "$key" && return 0
   fi
-  max="$(gha__num "${GH_ALLOWANCE_RETRIES:-}" "$GHA_RETRIES_DEFAULT")"
-  base="$(gha__num "${GH_ALLOWANCE_BACKOFF:-}" "$GHA_BACKOFF_DEFAULT")"
+  gha__numset "${GH_ALLOWANCE_RETRIES:-}" "$GHA_RETRIES_DEFAULT"; max="$GHA__N"
+  gha__numset "${GH_ALLOWANCE_BACKOFF:-}" "$GHA_BACKOFF_DEFAULT"; base="$GHA__N"
   while :; do
     gha__gate "$closing" || return "$GHA_STOP_EXIT"
     if [ "$read" = 0 ]; then
@@ -719,7 +747,7 @@ gha__one(){
       { vals="$(set +e; { GH_DEBUG=api "${GH_ALLOWANCE_GH:-gh}" "$@" 2>&1 >&3 3>&-; } | gha__parse 3>&-
                 printf '\036%s' "${PIPESTATUS[0]}")"; } 3>&1
       gha__set "${vals%$'\036'*}"
-      rc="$(gha__num "${vals##*$'\036'}" 1)"
+      gha__numset "${vals##*$'\036'}" 1; rc="$GHA__N"
       gha__judge
       body=""
       if [ "$rc" -ne 0 ] && gha__refused; then gha__say_refused "$@"; return "$GHA_STOP_EXIT"; fi
@@ -730,7 +758,7 @@ gha__one(){
       # the order holds.
       all="$(set +e; { { GH_DEBUG=api "${GH_ALLOWANCE_GH:-gh}" "$@" 2>&1 >&3 3>&-; } | gha__parse 3>&-
                printf '\036%s' "${PIPESTATUS[0]}"; } 3>&1)"
-      rc="$(gha__num "${all##*$'\036'}" 1)"; rest="${all%$'\036'*}"
+      gha__numset "${all##*$'\036'}" 1; rc="$GHA__N"; rest="${all%$'\036'*}"
       case "$rest" in
         *$'\035'*) body="${rest%$'\035'*}"; gha__set "$rest" ;;
         *) body="$rest"; gha__set "" ;;
@@ -739,7 +767,7 @@ gha__one(){
       if [ "$rc" -ne 0 ] && gha__refused; then
         refusals=$(( refusals + 1 ))
         if [ "${GH_ALLOWANCE_WAIT:-0}" = 1 ] && [ "$refusals" -le "$max" ]; then
-          printf '.' >> "$(gha__stop_file).tries" 2>/dev/null
+          gha__stop_path; printf '.' >> "$GHA__STOP.tries" 2>/dev/null
           continue
         fi
         gha__say_refused "$@"
@@ -753,7 +781,7 @@ gha__one(){
         [ -z "$GHA_R_RETRY" ] || delay="$GHA_R_RETRY"
         [ "$delay" -le "$GHA_RETRY_AFTER_MAX" ] || delay="$GHA_RETRY_AFTER_MAX"
         waits="$waits${waits:+ }$delay"
-        printf '.' >> "$(gha__stop_file).tries" 2>/dev/null
+        gha__stop_path; printf '.' >> "$GHA__STOP.tries" 2>/dev/null
         gha__notice "gh-allowance: GitHub answered HTTP $GHA_R_STATUS to \`$(gha__what "$@")\`; trying again in ${delay}s (try $(( tries + 1 )) of $(( max + 1 )))."
         gha__sleep "$delay"
         continue
@@ -776,7 +804,7 @@ gha__one(){
   # gh asked GitHub, it worked, and no allowance header was read, whatever its log looked like: the
   # floor is not being kept. Said once a run, so it is never silent (L551).
   if [ "$rc" -eq 0 ] && [ -z "$GHA_R_REM" ] && gha__asks "$@"; then
-    unread="$(gha__stop_file).unread"
+    gha__stop_path; unread="$GHA__STOP.unread"
     [ -e "$unread" ] || { gha__sweep "${unread%/*}"; : > "$unread" 2>/dev/null
       echo "gh-allowance: no allowance header was read from gh's log of \`gh ${1:-} ${2:-}\` (GH_DEBUG=api), so that call was not held to the allowance floor. An answer from gh's cache carries none; otherwise gh's log has changed shape and nothing in this run is held (test-gh-allowance.sh holds the shape this reads). Said once a run." >&2; }
   fi
