@@ -43,6 +43,11 @@ import io
 import sys
 import time
 
+# No bytecode cache beside the helper: this folder is carried by the sync (#2919).
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gh_allowance  # noqa: E402
+
 TIMEOUT = float(os.environ.get("CLAUDE_ISSUE_MATCH_TIMEOUT") or 20)
 # The review hook's deadline, as epoch seconds (#4357): that hook runs under a limit, and calls that
 # each wait up to TIMEOUT can outlast it. Set only by the review; item mode keeps its own ITEM_TIMEOUT.
@@ -170,10 +175,15 @@ def gh_list(argv, cwd, timeout):
 
     `argv` is the whole command, "gh" first, the way every other hook writes the gh command it
     BUILDS: a list that starts at the subcommand is the shape word-position-scan.py refuses as a
-    hand written READING of one (claude-config#1188)."""
+    hand written READING of one (claude-config#1188).
+
+    It runs through the GitHub allowance helper (gh_allowance.py, #4841): a list held under the floor
+    kept for merges is `what went wrong` "held", its sentence as the error line."""
     try:
-        out = subprocess.run(argv, cwd=cwd, capture_output=True, text=True,
-                             timeout=timeout, errors="replace")
+        out = gh_allowance.run(argv[1:], exe=argv[0], cwd=cwd, timeout=timeout, errors="replace",
+                               stdin=subprocess.DEVNULL)
+    except gh_allowance.Stopped as exc:
+        return None, gh_allowance.STOP_EXIT, ["%s %s" % (gh_allowance.MARK, exc.said)], "held"
     except Exception as exc:
         return None, None, "", "could not be run (%s)" % type(exc).__name__
     if out.returncode != 0:
@@ -272,6 +282,8 @@ def open_issues(project):
         if DEADLINE and budget() <= 0:
             return [], OUT_OF_TIME
         return [], "gh " + wrong
+    if wrong == "held":
+        return [], err[0]
     if wrong == "refused":
         return [], "gh refused: %s" % err
     if wrong == "empty":
@@ -413,6 +425,8 @@ def item_read(kind, fields, extra, where, name):
                                   ["--state", "open", "--limit", str(ITEM_LIMIT), "--json", fields],
                                   where, ITEM_TIMEOUT)
     first = (err[0] if err else "").strip()
+    if wrong == "held":
+        return None, first
     if wrong == "refused" and "disabled issues" in first:
         return None, "%s has its issue tracker turned off (gh: %s)" % (name, first)
     if wrong == "refused":

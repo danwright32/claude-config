@@ -403,14 +403,31 @@ export async function sweptDispatches($: EngineInterface): Promise<void> {
  * is for saying what was found, never for passing a builder. Throws when the store fails.
  */
 export async function dispatchedUnder($: EngineInterface, offer: string): Promise<{ subject: string; issue: number }[]> {
-  const found: { subject: string; issue: number }[] = []
-  for (const key of (await $.store.keys()).filter(k => k.startsWith(DISPATCH_PREFIX))) {
+  return dispatchedFor(await dispatchesKept($, await $.store.keys()), offer)
+}
+
+/** A dispatch the store holds under Dan's pick of an offer: that offer, and its issue by its subject. */
+export type DispatchKept = { offer: string; subject: string; issue: number }
+
+/**
+ * Every dispatch the store holds under a pick among `keys`, each read once, read as
+ * `dispatchedUnder` reads one: a dispatch a later one replaced is no longer held, and one that
+ * does not read is passed over. Throws when the store fails.
+ */
+export async function dispatchesKept($: EngineInterface, keys: readonly string[]): Promise<DispatchKept[]> {
+  const found: DispatchKept[] = []
+  for (const key of keys) {
+    if (!key.startsWith(DISPATCH_PREFIX)) continue
     const v: unknown = (await readAt($, key)).value
     const read = isFields(v) && typeof v.subject === 'string' ? readDispatch(v.subject, v) : undefined
-    if (read !== undefined && 'dispatch' in read && read.dispatch.offer === offer) found.push({ subject: read.dispatch.subject, issue: read.dispatch.issue })
+    if (read !== undefined && 'dispatch' in read && read.dispatch.offer !== undefined) found.push({ offer: read.dispatch.offer, subject: read.dispatch.subject, issue: read.dispatch.issue })
   }
   return found
 }
+
+/** The dispatches among `kept` held under Dan's pick of `offer`, as `dispatchedUnder` answers them. */
+export const dispatchedFor = (kept: readonly DispatchKept[], offer: string): { subject: string; issue: number }[] =>
+  kept.filter(d => d.offer === offer).map(d => ({ subject: d.subject, issue: d.issue }))
 
 // ---- The tools ----
 
