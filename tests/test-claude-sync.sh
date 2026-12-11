@@ -7155,9 +7155,12 @@ IGH="$WORK/idgap-home"; IGR="$WORK/idgap-repo"; IGLOCK="$WORK/idgap-lock"; IGBIN
 mkdir -p "$IGH/skills/g" "$IGR/payload" "$IGBIN"
 echo '{"hooks":{}}' > "$IGH/settings.json"; mkskill "$IGH/skills/g/SKILL.md" 'G'
 igenv(){ echo "CLAUDE_HOME=$IGH SYNC_REPO=$IGR SYNC_LOCK=$IGLOCK SYNC_NO_GIT=1 SYNC_NO_NOTIFY=1 SYNC_LOCK_WAIT=1"; }
+# The real mkdir is reached by name through the default path (command -p), never by a full path to a
+# system binary: the drafts gate's cost check judges this suite, and the gate reads every program a
+# line names by path, which on GitHub's Linux runners is a file of megabytes (#4870).
 cat > "$IGBIN/mkdir" <<MK
 #!/usr/bin/env bash
-/bin/mkdir "\$@" || exit \$?
+command -p mkdir "\$@" || exit \$?
 if [ "\${!#}" = "$IGLOCK" ]; then
   n=0
   while [ ! -f "$WORK/idgap-go" ] && [ "\$n" -lt $((HANG_S * 10)) ]; do sleep 0.1; n=\$((n + 1)); done
@@ -7179,7 +7182,7 @@ check "#4728 the run that took it finishes, and releases it" "[ $rc_ig1 -eq 0 ] 
 
 # A run that dies in that gap leaves a lock with no owner for good, so the folder's own age decides:
 # older than SYNC_LOCK_ID_MAX_AGE, it is broken as a dead owner's is.
-rm -rf "$IGLOCK" "$IGR/payload/skills"; /bin/mkdir -p "$IGLOCK"
+rm -rf "$IGLOCK" "$IGR/payload/skills"; mkdir -p "$IGLOCK"
 touch -t "$(date_minus_days_stamp 1)" "$IGLOCK"
 out_igd="$(env $(igenv) bash "$SCRIPT" push 2>&1)"; rc_igd=$?
 check "#4728 a lock that never got an owner and is older than SYNC_LOCK_ID_MAX_AGE is taken over" \
@@ -7189,7 +7192,7 @@ check "#4728 and the run says it broke it, and why" "line_has \"\$out_igd\" 'rec
 # over once the folder reaches that age, and not before. Whole seconds on both clocks, and the age
 # is set here, not measured: older than the floor of 5 is reached no sooner than 6 after the second
 # the folder is dated.
-rm -rf "$IGLOCK" "$IGR/payload/skills"; /bin/mkdir -p "$IGLOCK"
+rm -rf "$IGLOCK" "$IGR/payload/skills"; mkdir -p "$IGLOCK"
 ig_m0="$(stat -c %Y "$IGLOCK" 2>/dev/null || stat -f %m "$IGLOCK")"
 out_igy="$(env $(igenv) SYNC_LOCK_ID_MAX_AGE=5 SYNC_LOCK_WAIT=60 bash "$SCRIPT" push 2>&1)"; rc_igy=$?
 ig_took=$(( $(date +%s) - ig_m0 ))
@@ -7198,7 +7201,7 @@ check "#4728 a young lock with no owner is taken over once it is older than SYNC
 check "#4728 and the run waited for that age before taking it (${ig_took}s after the folder was made)" "[ $ig_took -ge 6 ]" "$out_igy"
 # Below that floor the setting is refused for the default, since at 0 a live run's folder would be
 # broken a second after its mkdir: a young ownerless lock is still held through a short wait.
-rm -rf "$IGLOCK" "$IGR/payload/skills"; /bin/mkdir -p "$IGLOCK"
+rm -rf "$IGLOCK" "$IGR/payload/skills"; mkdir -p "$IGLOCK"
 out_ig0="$(env $(igenv) SYNC_LOCK_ID_MAX_AGE=0 SYNC_LOCK_WAIT=3 bash "$SCRIPT" push 2>&1)"; rc_ig0=$?
 check "#4728 SYNC_LOCK_ID_MAX_AGE=0 does not let a young lock with no owner be broken" \
   "[ $rc_ig0 -ne 0 ] && [ -d '$IGLOCK' ] && [ ! -f '$IGR/payload/skills/g/SKILL.md' ]" "$out_ig0"
@@ -7206,7 +7209,7 @@ check "#4728 SYNC_LOCK_ID_MAX_AGE=0 does not let a young lock with no owner be b
 # A folder dated ahead of now was made before the clock went back, so its age cannot be judged and
 # it is treated as before: no live owner, broken at once rather than waited on until the clock
 # catches up.
-rm -rf "$IGLOCK" "$IGR/payload/skills"; /bin/mkdir -p "$IGLOCK"
+rm -rf "$IGLOCK" "$IGR/payload/skills"; mkdir -p "$IGLOCK"
 touch -t "$(date -v+1d '+%Y%m%d%H%M' 2>/dev/null || date -d '1 day' '+%Y%m%d%H%M')" "$IGLOCK"
 out_igf="$(env $(igenv) bash "$SCRIPT" push 2>&1)"; rc_igf=$?
 check "#4728 a lock with no owner dated a day ahead is taken over at once, not waited on" \
@@ -7214,7 +7217,7 @@ check "#4728 a lock with no owner dated a day ahead is taken over at once, not w
 
 # A typed pull meeting a lock whose owner is not yet written waits in turn as it does for a live
 # holder: it says so, naming the holder as just starting, and holds the place at the front.
-rm -rf "$IGLOCK" "$IGLOCK.next"; /bin/mkdir -p "$IGLOCK"
+rm -rf "$IGLOCK" "$IGLOCK.next"; mkdir -p "$IGLOCK"
 env $(igenv) SYNC_LOCK_ID_MAX_AGE=600 SYNC_PULL_LOCK_WAIT=600 bash "$SCRIPT" pull > "$WORK/idgap-pull.out" 2>&1 & IG_PULL=$!
 hang_wait '[ "$(cat "$IGLOCK.next" 2>/dev/null)" = "$IG_PULL" ] && grep -q "waiting for" "$WORK/idgap-pull.out"' || true
 check "#4728 a typed pull holds the place at the front behind a lock whose owner is not yet written" \

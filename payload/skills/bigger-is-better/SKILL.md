@@ -250,6 +250,22 @@ count like any other's. Every picker is held to
 20 rows, and the guard's own may take at most 2 rows more (Dan's answer of 2026-12-02), of which
 that picker uses one, for a second row of `basis`. A picker past 1,500 characters is refused too.
 
+### A job offered again
+
+Where this session already offered the job, Dan picked its bigger version, and nothing was claimed
+or dispatched under that pick, make the new offer with `replaces`, the id of the earlier offer.
+The guard cannot tell that two offers are one job, so without it the first pick stays on record as
+one nothing was built under: it holds this session's merge of a pull request under no pass, and the
+weekly review counts the job twice. The guard keeps `replaces` beside the offer, never in it, and
+shows Dan a line. The earlier pick stops counting once Dan answers the new offer, whichever way he
+answers it, and a new offer he has not answered retires nothing. An offer whose `replaces` names
+anything but a bigger pick of this session that nothing was built under is refused with the reason,
+and nothing is stored.
+
+An offer made without `replaces` while this session holds such picks names them in its answer. If
+the offer is one of those jobs, do not ask Dan with the call that answer handed you: send the whole
+offer again with `replaces`, and ask him with the call the new answer hands you.
+
 ### What gets refused
 
 The guard refuses an offer and stores nothing when a field is missing, a label is outside its list,
@@ -371,9 +387,12 @@ these, a claim with `issue` in place of `offer`, as "When an agent builds" says.
   the worktree the job is built in, and send it again. The path is one that
   is on disk already: for a job in a worktree, the worktree's folder once it is made. A claim
   written over a live claim under another offer says so in its answer, naming the offer it
-  replaced. Put every bigger version he picks on record, by this call, a cover or a dispatch:
-  while this session holds a bigger pick that none of them names, the guard holds its merge of
-  any pull request under no pass ("The result", step 4).
+  replaced. Where the guard kept passes for that subject that it could not read, the answer says
+  the claim replaced them and where each is kept, to a builder as to the main session, and a
+  cover's answer says the same for each issue. Put every bigger version he picks on record, by
+  this call, a cover or a dispatch: while this session holds a bigger pick that none of them names
+  and no later offer replaced ("A job offered again"), the guard holds its merge of any pull
+  request under no pass ("The result", step 4).
 - **One pick covers a milestone's phases.** Load `mcp__bigger-is-better__cover` with ToolSearch
   first, since it is not shown at the session start, then call it with `offer`,
   `issues` (the phase issues, by number) and `path`, the checkout of their repository. A branch
@@ -470,6 +489,9 @@ one direction and the offer holds the other. The offer holds what he answered: c
 never the offer. A settled design that records a reason it had no such round binds nothing either,
 and that job gets its offer or its exemption as any other job does. Only the main session calls
 this tool.
+
+It binds nothing from a checkout on no branch either, and says to check out the job's branch, or
+name a path in the worktree the job is built in, and send the design call again.
 
 ## An urgent patch
 
@@ -612,7 +634,24 @@ record beside that promise before it merges, and the guard holds the merge until
    a script fed to a shell), or a merge from a folder it could not follow. That refusal names
    what it could not read and the one step past it: name the pull request by its number, write
    out in plain words what the command runs, or run it from a folder written out. Take that
-   step. The same command sent again unchanged is held again. A merge naming a pull request
+   step. The same command sent again unchanged is held again. Where a merge is sent from makes
+   no difference to whether it is judged: one sent from a folder in no checkout, and one that
+   names another repository than its folder's, is judged in the repository it is of, as the
+   same merge sent from that repository's checkout is. Nor does the route: a merge sent through
+   GitHub's API (gh api, to a pull request's merge address) is judged as gh pr merge with that
+   pull request's number is, and one sent as a GraphQL document, which names no pull request by
+   number, is held where it may be a job's, with the step of sending it as gh pr merge with the
+   number. A merge of one branch into another through the API is held only where the branch it
+   merges in has an open pull request whose own merge would be held, and the refusal names
+   that pull request: merge it instead. Where the command does not write that branch out (its
+   head is filled in by the shell, or sent from a file or as a body), the guard cannot tell
+   which branch it is, so the merge is held wherever an open pull request could be a job's:
+   send it again with the branch written out (-f head=<branch>), and it is judged by that
+   branch. A gh command whose word for what it does is
+   filled in by the shell (a variable where pr or merge would stand) is held wherever the merge
+   of the pull request it names would be, and the refusal says the guard cannot tell whether it
+   is a merge: where it merges nothing, send it again with that word written out. A merge
+   naming a pull request
    that GitHub did not give the guard (an error, a time out) is held too: send the same merge
    again, and where the same reason comes back, tell Dan what GitHub said. The guard also holds
    a merge of a pull request under no pass (none on its branch or an issue it closes) while this

@@ -19,7 +19,7 @@ import { OFFER_TOOL } from './offer.ts'
 import { QuestionUnworded, askSaid, converted, dayOf, oweAsked, questionAt, withdrawn, type Owed } from './owed.ts'
 import { exemptPairings } from './pairings-file.ts'
 import { PAIRINGS_FILE, pairingName, samePairing, type KindOfWork, type Pairing, type WhatItIsFor } from './pairings-format-1.ts'
-import { PASS_FORMAT, SUBAGENT, clip, iso, keepPass, oneOf, passKey, pathFault, placedThere, refusal, refused, storeRead, storeWrite, strangers, subjectAt, unkept, type Answer } from './passes.ts'
+import { PASS_FORMAT, SUBAGENT, clip, iso, keepPass, oneOf, passKey, pathFault, placedThere, refusal, refused, replacedBy, replacedSaid, storeRead, storeWrite, strangers, subjectAt, unkept, type Answer } from './passes.ts'
 import { DECISIONS, event, headlessOf, logged, readRecords } from './records.ts'
 import { PAIRING_TOOL, tally } from './review.ts'
 import { fault, step } from './step.ts'
@@ -294,7 +294,7 @@ async function takeBuild($: EngineInterface, p: { kindOfWork: KindOfWork; whatIt
     $,
     DECISIONS,
     'paired',
-    { ...p, decided: entry.decided, issue: entry.issue, subject: subject.key, lasting: subject.lasting, ...(kept.replaced !== undefined ? { replaced: kept.replaced.kind } : {}) },
+    { ...p, decided: entry.decided, issue: entry.issue, subject: subject.key, lasting: subject.lasting, ...replacedSaid(replacedBy(kept)) },
     'write the decisions line for this exempt pairing',
     `the pass stands in the guard's store and is missing from ${DECISIONS}`,
   )

@@ -58,6 +58,13 @@ check "a CI log's two notes give a row for each of their three cases" "$([ "$n" 
 has "the suite-cold note gives its row" "$(printf 'ci.txt\tsuite-cold\t77.0\t60.4\t60.4\t5.620\t0.093\t0.0930\t7\t0.0930\t0.0940\t0.0960\tno\tno')" "$out"
 has "an entry of the costs note gives its row" "$(printf 'ci.txt\t%s' "$ROW")" "$out"
 has "a reading taken on the step clock says so" "$(printf 'ci.txt\tshort-budget\t36.0\t1.9\t1.9\t0.190\t0.100\t0.1000\t9\t0.1000\t0.1040\t0.1080\tyes\tno')" "$out"
+# The cold note names the copy of the suite both gates judged where there is a reference commit
+# (#4870), and a run from before that names none: both are the suite-cold row, and keep picks both.
+printf '          note: drafts gate on Linux, bash tests/test-claude-sync.sh as it stands at e360e95f9 from an empty cache: at 60.4 (%s) (#3167)\n' "$cold_body" > "$WORK/frozen.txt"
+out="$(python3 -B "$TOOL" rows "$WORK/frozen.txt" 2>&1)"
+has "#4870 a cold note naming the frozen copy gives the suite-cold row" "$(printf 'frozen.txt\tsuite-cold\t77.0\t60.4\t60.4\t5.620\t0.093\t0.0930\t7\t0.0930\t0.0940\t0.0960\tno\tno')" "$out"
+out="$(python3 -B "$TOOL" keep "$WORK/frozen.txt" 2>&1)"
+check "#4870 and keep picks it out of a log" "$([ "$out" = "$(cat "$WORK/frozen.txt")" ] && echo ok || echo "$out")"
 
 # A costs note holding one case has no " | " in it, and its record's own "; yardstick 9 samples"
 # must not be read as the start of a second, older style entry.
@@ -276,6 +283,15 @@ check "#4370 a row that prints no limit has no share" "$([[ "$out" != *long-line
 { cat "$WORK/run.txt"; printf '          note: drafts gate on Linux, bash tests/test-claude-sync.sh from an empty cache: at 40.0 (%s) (#3167)\n' "${cold_body/samples 60.4/samples 40.0}"; } > "$WORK/twice.txt"
 out="$(python3 -B "$TOOL" shares "$WORK/twice.txt" 2>&1)"
 check "#4370 a row printed twice in one run has no share, and the others still do" "$([[ "$out" != *"suite-cold"$'\t'* ]] && [[ "$out" == *"one-lesson"$'\t'* ]] && [[ "$out" == *"suite-cold: 2 readings"* ]] && echo ok || echo "$out")"
+# suite-live (#4870) is this tree's own claude-sync suite, judged from an empty cache, while the
+# cold row reads the copy at the reference commit. No run fails on it alone, so it is watched here
+# like every row: rows and shares both give it.
+LIVE="suite-live 60.4 ($cold_body)"
+printf '          note: drafts gate costs on Linux, every case but suite-cold: one-lesson 30.7 (%s) | %s (#3170)\n' "$BODY" "$LIVE" > "$WORK/live.txt"
+out="$(python3 -B "$TOOL" rows "$WORK/live.txt" 2>&1)"
+has "#4870 rows gives the live suite's row, as every case's" "$(printf 'live.txt\tsuite-live\t77.0\t60.4\t')" "$out"
+out="$(python3 -B "$TOOL" shares "$WORK/live.txt" 2>&1)"; rc=$?
+check "#4870 shares gives the live suite its share of its limit, 60.4 of 77.0, and the case beside it one" "$([ "$rc" = 0 ] && [[ "$out" == *"suite-live"$'\t'"0.784"$'\t'"within"* ]] && [[ "$out" == *"one-lesson"$'\t'* ]] && echo ok || echo "exit $rc: $out")"
 out="$(python3 -B "$TOOL" shares "$WORK/bare.log" 2>&1)"; rc=$?
 check "#4370 shares exits 1 on a run holding no cost line" "$([ "$rc" = 1 ] && [[ "$out" == *"holds no drafts gate cost line"* ]] && echo ok || echo "exit $rc: $out")"
 # The main suite's cost lines, when its log shows them, stand in for its two notes, never for the
@@ -294,7 +310,28 @@ judge_tsv(){ local f="$WORK/$1.tsv" c="$2" h="$3" n=0 s; shift 3; : > "$f"; for 
 line_of(){ python3 -B "$TOOL" line "$1" "$2" 2>&1; }
 check "#4370 #4619 a row held within its limit has a line of 0.800 unless its own was measured: a margin of 20 percent" "$([ "$(line_of own-suite within)" = 0.800 ] && echo ok || echo "it said $(line_of own-suite within)")"
 check "#4370 a control's line is 1.200, the same margin past its limit" "$([ "$(line_of slow-reader past)" = 1.200 ] && echo ok || echo "it said $(line_of slow-reader past)")"
-check "#4370 the cold row keeps the line #3863 measured, 0.930" "$([ "$(line_of suite-cold within)" = 0.930 ] && echo ok || echo "it said $(line_of suite-cold within)")"
+# The cold row's line is read here, never written, so a refit edits it in tools/gate-cost-rows.py
+# alone (#4870); at it the middle is within, and one thousandth past it, red.
+cold_line="$(line_of suite-cold within)"
+check "#4370 #4870 the cold row has a line of its own, a share of its limit under one" "$([[ "$cold_line" =~ ^0\.[0-9]{3}$ ]] && [ "$cold_line" != 0.000 ] && echo ok || echo "it said $cold_line")"
+cold_past="$(python3 -c 'import sys; print("%.3f" % (float(sys.argv[1]) + 0.001))' "$cold_line" 2>&1)"
+judge_tsv cold-at suite-cold within "$cold_line" "$cold_line" "$cold_line" "$cold_line" "$cold_line" "$cold_line" "$cold_line" "$cold_line" "$cold_line"
+out="$(python3 -B "$TOOL" judge "$WORK/cold-at.tsv" 2>&1)"; rc=$?
+check "#4870 a cold row whose middle is at its line of $cold_line is green" "$([ "$rc" = 0 ] && [[ "$out" == "green"$'\t'"suite-cold"$'\t'* ]] && echo ok || echo "exit $rc: $out")"
+judge_tsv cold-past suite-cold within "$cold_past" "$cold_past" "$cold_past" "$cold_past" "$cold_past" "$cold_past" "$cold_past" "$cold_past" "$cold_past"
+out="$(python3 -B "$TOOL" judge "$WORK/cold-past.tsv" 2>&1)"; rc=$?
+check "#4870 and at $cold_past, one thousandth past it, red" "$([ "$rc" = 1 ] && [[ "$out" == "red"$'\t'"suite-cold"$'\t'*"took $cold_past of its limit, past its line of $cold_line"* ]] && echo ok || echo "exit $rc: $out")"
+# suite-live's line is its own, read here as the cold row's is (#4870): at it green, one thousandth
+# past it red.
+live_line="$(line_of suite-live within)"
+check "#4870 the live suite's row has a line of its own, a share of its limit under one, not the rule's" "$([[ "$live_line" =~ ^0\.[0-9]{3}$ ]] && [ "$live_line" != 0.000 ] && [ "$live_line" != 0.800 ] && echo ok || echo "it said $live_line")"
+live_past="$(python3 -c 'import sys; print("%.3f" % (float(sys.argv[1]) + 0.001))' "$live_line" 2>&1)"
+judge_tsv live-at suite-live within "$live_line" "$live_line" "$live_line" "$live_line" "$live_line" "$live_line" "$live_line" "$live_line" "$live_line"
+out="$(python3 -B "$TOOL" judge "$WORK/live-at.tsv" 2>&1)"; rc=$?
+check "#4870 a live suite row whose middle is at its line of $live_line is green" "$([ "$rc" = 0 ] && [[ "$out" == "green"$'\t'"suite-live"$'\t'* ]] && echo ok || echo "exit $rc: $out")"
+judge_tsv live-past suite-live within "$live_past" "$live_past" "$live_past" "$live_past" "$live_past" "$live_past" "$live_past" "$live_past" "$live_past"
+out="$(python3 -B "$TOOL" judge "$WORK/live-past.tsv" 2>&1)"; rc=$?
+check "#4870 and at $live_past, one thousandth past it, red" "$([ "$rc" = 1 ] && [[ "$out" == "red"$'\t'"suite-live"$'\t'*"took $live_past of its limit, past its line of $live_line"* ]] && echo ok || echo "exit $rc: $out")"
 check "#4370 a row nobody named gets the rule's line, so no row is left out" "$([ "$(line_of a-row-added-tomorrow within)" = 0.800 ] && echo ok || echo "it said $(line_of a-row-added-tomorrow within)")"
 
 judge_tsv creep own-suite within 0.700 0.710 0.720 0.730 0.740 0.750 0.760 0.770 0.780
