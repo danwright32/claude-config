@@ -44,6 +44,11 @@
 # to it, passed as GH_TOKEN for that repo's calls only. The active account is never switched,
 # because other sessions on this Mac depend on it.
 #
+# AN ARCHIVED REPO is read only, so a fan out counts it as covered with a SKIPPED line and files
+# nothing there. Whether it is archived comes from the same once per run answer that chose its
+# account; an answer that does not say leaves the repo FAILED, never taken as archived
+# (claude-config#4694).
+#
 # WHAT THE ISSUE CARRIES is the rule sentence and the lesson's id, never the evidence paragraph or
 # the repo it came from: four of the digest repos are public, and evidence names private systems.
 # It also carries the "## Open questions" section every issue must have (claude-config#1279), with
@@ -58,7 +63,7 @@
 # read for it would be whichever entry comes first (claude-config#1140). In a backfill, a ledger
 # number whose recorded id is not the id that number reads as today is refused the same way.
 #
-# Exit codes: 0 every repo covered; 1 something was not covered (each named with its reason);
+# Exit codes: 0 every repo covered (an archived one included); 1 something was not covered (each named with its reason);
 # 2 usage; 3 a backfill stopped on GitHub's rate limit or the allowance floor (run it again later
 # to continue).
 #
@@ -213,11 +218,15 @@ load_repos(){
 }
 
 # ---- per repo account, resolved the first time the run needs that repo ----
-token_for(){   # $1 = owner/name -> the token of the first account that can push, or nothing
-  local login tok
+# The answer that shows an account can push also says whether the repo is archived, so that is kept
+# from the same read rather than asked again: "true", "false", or empty when the answer did not say.
+token_for(){   # $1 = owner/name, $2 = file for its archived state -> the token of the first account that can push, or nothing
+  local login tok answer
   while IFS=' ' read -r login tok; do
     [ -n "$tok" ] || continue
-    if [ "$(GH_TOKEN="$tok" gh api "repos/$1" 2>/dev/null | jq -r '.permissions.push // false' 2>/dev/null)" = "true" ]; then
+    answer="$(GH_TOKEN="$tok" gh api "repos/$1" 2>/dev/null)"
+    if [ "$(printf '%s' "$answer" | jq -r '.permissions.push // false' 2>/dev/null)" = "true" ]; then
+      printf '%s' "$answer" | jq -r 'if (.archived | type) == "boolean" then .archived else empty end' >"$2" 2>/dev/null
       printf '%s' "$tok"; return 0
     fi
   done <<<"$tokens"
@@ -227,9 +236,12 @@ repo_token(){   # $1 = owner/name -> its token, or "-" when no signed in account
   local f
   f="$RUN_DIR/token-$(repo_key "$1")"
   if [ ! -f "$f" ]; then
-    token_for "$1" >"$f" || printf '%s' "-" >"$f"
+    token_for "$1" "$RUN_DIR/archived-$(repo_key "$1")" >"$f" || printf '%s' "-" >"$f"
   fi
   cat "$f"
+}
+repo_archived(){   # $1 = owner/name, after repo_token -> "true", "false", or empty when not known
+  cat "$RUN_DIR/archived-$(repo_key "$1")" 2>/dev/null
 }
 
 # ---- one lesson, read the one way both modes read it ----
@@ -383,6 +395,16 @@ fan_out(){   # $1 = Lnnn
     body="$L_BODY_OTHER"
     if is_source "$r" "$label"; then body="$L_BODY_SOURCE"; fi
     tok="$(repo_token "$r")"
+    # GitHub refuses every write in an archived repo, so it has nothing to file and counts as
+    # covered. Not knowing is not archived: that repo is left uncovered and the lesson offered again.
+    if [ "$tok" != "-" ]; then
+      case "$(repo_archived "$r")" in
+        true) echo "SKIPPED $num $r: it is archived, so it is read only and there is nothing to file"; continue ;;
+        false) ;;
+        *) echo "FAILED $num $r: could not read whether it is archived, because GitHub's answer for it did not say, so nothing was filed"
+           ok=1; continue ;;
+      esac
+    fi
     file_in "$num" "$r" "$tok" "$body"; rc=$?
     [ "$rc" -eq 3 ] && echo "FAILED $num $r: $STOP_WHY"
     [ "$rc" -eq 0 ] || ok=1

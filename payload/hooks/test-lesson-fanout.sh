@@ -81,6 +81,10 @@ case "$1 $2" in
     [ -n "$body" ] && cat "$body" >>"$FAKE/bodies" && cp "$body" "$FAKE/body-$(key "$repo")"
     echo "https://github.com/$repo/issues/77"; exit 0 ;;
   "label create")
+    repo=""; prev=""
+    for a in "$@"; do [ "$prev" = "--repo" ] && repo="$a"; prev="$a"; done
+    # GitHub's own answer to a write in an archived repository.
+    [ -f "$FAKE/archived-$(key "$repo")" ] && { echo "HTTP 403: Repository was archived so is read-only." >&2; exit 1; }
     exit 0 ;;
 esac
 if [ "$1 $2" = "api rate_limit" ]; then
@@ -102,10 +106,14 @@ if [ "$1" = "api" ]; then
       echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
     repos/*)
       r="${path#repos/}"
-      if [ -f "$FAKE/push/${GH_TOKEN:-none}/$(key "$r")" ]; then
-        echo '{"permissions":{"push":true}}'
+      push=false; archived=false
+      [ -f "$FAKE/push/${GH_TOKEN:-none}/$(key "$r")" ] && push=true
+      [ -f "$FAKE/archived-$(key "$r")" ] && archived=true
+      # GitHub's repository answer always carries archived; $FAKE/noarchived-<repo> leaves it out.
+      if [ -f "$FAKE/noarchived-$(key "$r")" ]; then
+        echo "{\"permissions\":{\"push\":$push}}"
       else
-        echo '{"permissions":{"push":false}}'
+        echo "{\"permissions\":{\"push\":$push},\"archived\":$archived}"
       fi
       exit 0 ;;
   esac
@@ -292,6 +300,38 @@ check "noaccess: names the repo it could not reach" "danwright32/overture" "$out
 check "noaccess: says why" "no signed in account can write" "$out"
 check "noaccess: still files the others" "Acme-Corp/storefront" "$(cat "$FAKE/created")"
 check_eq "noaccess: ledger not written, so it is offered again" "" "$(cat "$CLAUDE_HOME/state/lesson-fanout.done" 2>/dev/null)"
+
+# ---- 6b. an archived repo is nothing to file, so the lesson is recorded (claude-config#4694) ----
+# GitHub refuses every write in an archived repo, so filing there can never succeed and the lesson
+# would be offered again after every cooldown.
+reset_world archived
+touch "$FAKE/archived-danwright32_overture"
+run L900
+check_eq "archived: exits 0" "0" "$rc"
+check "archived: says the repo was skipped as archived" "SKIPPED L900 danwright32/overture: it is archived" "$out"
+check_not "archived: the run is not reported incomplete" "NOT COMPLETE" "$out"
+check_not "archived: nothing is filed in it" "danwright32/overture" "$(cat "$FAKE/created")"
+check_not "archived: no write is tried in it" "label create lesson-sweep --repo danwright32/overture" "$(cat "$FAKE/calls")"
+check "archived: still files the others" "--repo Acme-Corp/storefront" "$(cat "$FAKE/created")"
+check "archived: ledger records the lesson" "L900 abc1234567" "$(cat "$CLAUDE_HOME/state/lesson-fanout.done" 2>/dev/null)"
+# Whether a repo is archived comes from the answer that chose its account, read once per run.
+reset_world archived-many
+touch "$FAKE/archived-danwright32_overture"
+run L900 L901
+check_eq "archived-many: exits 0" "0" "$rc"
+check "archived-many: the second lesson skips it too" "SKIPPED L901 danwright32/overture: it is archived" "$out"
+check_eq "archived-many: the repo is read once for two lessons" "1" \
+  "$(grep -c "tok-personal api repos/danwright32/overture" "$FAKE/calls")"
+check "archived-many: both lessons recorded" "L901 def7654321" "$(cat "$CLAUDE_HOME/state/lesson-fanout.done" 2>/dev/null)"
+# An answer that does not say whether the repo is archived is not taken as archived.
+reset_world archived-unknown
+touch "$FAKE/noarchived-danwright32_overture"
+run L900
+check_eq "archived-unknown: exits 1" "1" "$rc"
+check "archived-unknown: says it could not tell" "FAILED L900 danwright32/overture: could not read whether it is archived" "$out"
+check "archived-unknown: the run is reported incomplete" "NOT COMPLETE" "$out"
+check_not "archived-unknown: nothing is filed in it" "danwright32/overture" "$(cat "$FAKE/created")"
+check_eq "archived-unknown: ledger not written, so it is offered again" "" "$(cat "$CLAUDE_HOME/state/lesson-fanout.done" 2>/dev/null)"
 
 # ---- 7. an unreadable existing issue list never creates blind ----
 reset_world listfail
