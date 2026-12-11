@@ -270,8 +270,30 @@ brm_run() {  # $1 = plain or tool, or above for the folder that holds both, $2 =
 # the case hands it the issues too. The record of approved wording is this fixture's own folder,
 # never this Mac's.
 mkdir -p "$WORK/rct/bin" "$WORK/rct/approvals"
-git init -q "$WORK/rct/repo"
-git -C "$WORK/rct/repo" remote add origin "https://github.com/acme/widget.git"
+# Started from a git hook the suite inherits git's own variables, and a GIT_DIR there outranks
+# -C: the remote below would be added to the repository the hook belongs to. So the checkout is
+# made with none of them carried.
+GIT_OWN="GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY"
+rct_repo() {  # $1 = the folder to make the checkout in
+  # shellcheck disable=SC2086 # a list of names by design
+  ( unset $GIT_OWN; git init -q "$1" && git -C "$1" remote add origin "https://github.com/acme/widget.git" )
+}
+rct_repo "$WORK/rct/repo"
+# Under a GIT_DIR naming another repository, the fixture's checkout is still made where it was
+# asked for and that repository is left as it was. The decoy is this suite's own.
+# shellcheck disable=SC2086
+( unset $GIT_OWN; git init -q "$WORK/decoy" )
+( export GIT_DIR="$WORK/decoy/.git"; git -C "$WORK" remote add control "https://github.com/acme/control.git" ) >/dev/null 2>&1
+if holds "$(cat "$WORK/decoy/.git/config" 2>/dev/null)" "acme/control"; then pass; else
+  fail "control: with GIT_DIR naming a decoy repository, a git -C elsewhere did not write to the decoy, so the case below cannot see a fixture that does"
+fi
+decoy_was="$(cat "$WORK/decoy/.git/config" 2>/dev/null)"
+( export GIT_DIR="$WORK/decoy/.git"; rct_repo "$WORK/rct-under-git-dir" ) >/dev/null 2>&1
+# shellcheck disable=SC2086
+made_origin="$(unset $GIT_OWN; git -C "$WORK/rct-under-git-dir" remote get-url origin 2>/dev/null)"
+if [ "$(cat "$WORK/decoy/.git/config" 2>/dev/null)" = "$decoy_was" ] && [ "$made_origin" = "https://github.com/acme/widget.git" ]; then pass; else
+  fail "started under a GIT_DIR naming another repository, the changelog fixture wrote to that repository, or did not make its own checkout (its origin reads [$made_origin]). From a git hook that repository is the real one. The other repository's config: $(cat "$WORK/decoy/.git/config" 2>/dev/null | tr '\n' ' ')"
+fi
 printf '%s' '{"repos":[{"name":"Widget","repo":"acme/widget","changelogFrom":"2026-01-01","announceChannel":"C0000TEST02"}]}' > "$WORK/rct/repos.json"
 cat > "$WORK/rct/bin/gh" <<'SH'
 #!/usr/bin/env bash
@@ -312,11 +334,6 @@ vr_run() {  # $1 = the fixture's spec, $2 = the command ; sets OUT and RC
 # The case that trips one rule of one hook and no other, run with the words given in front.
 # Returns 3 where this file holds no case for the rule. A rule no word lifts has no word for its
 # refusal to name, so its case says in RULE_SAYS which words are that rule's refusal alone.
-CASES="block-red-merge.sh:checks block-red-merge.sh:merge-tool block-red-merge.sh:up-to-date block-red-merge.sh:commit-pin block-red-merge.sh:merge-line"
-CASES="$CASES block-red-merge.sh:several-merges block-red-merge.sh:untold-pull-request block-red-merge.sh:several-checkouts"
-CASES="$CASES require-verification-run.sh:verification require-verification-run.sh:screenshots"
-CASES="$CASES require-changelog-tag.sh:changelog-record require-changelog-tag.sh:announce"
-CASES="$CASES require-changelog-tag.sh:several-merges require-changelog-tag.sh:untold-pull-request require-changelog-tag.sh:announced-feature"
 # A merge whose repository flag names no repository, so no gate can tell its pull request.
 UNTOLD="gh -R nonsense ${MERGE#gh } 7 --squash"
 drive() {  # $1 = a hook's file, $2 = a rule, $3 = the words in front, each with its =1 and a space after
@@ -361,6 +378,18 @@ drive() {  # $1 = a hook's file, $2 = a rule, $3 = the words in front, each with
   esac
   return 0
 }
+# The cases drive() holds, each as hook:rule, read out of its own arms so that an arm cannot be
+# added and left out of them. An arm is "<hook's file> <rule>") at the head of its line. Arms are
+# counted a second way, by the ;; each ends with, so one written in a form the reading misses is
+# said. One of those ends the arm for any other rule.
+drive_text="$(sed -n '/^drive() {/,/^}/p' "${BASH_SOURCE[0]}")"
+CASES="$(printf '%s\n' "$drive_text" | sed -n 's/^    "\([a-z0-9.-]*\) \([a-z0-9-]*\)").*/\1:\2/p' | tr '\n' ' ')"
+arms_held="$(($(printf '%s\n' "$drive_text" | grep -c ';;') - 1))"
+# shellcheck disable=SC2086 # split into one case to a line by design
+arms_read="$(printf '%s\n' $CASES | grep -c .)"
+if [ "$arms_held" -ge 1 ] && [ "$arms_held" = "$arms_read" ]; then pass; else
+  fail "control: drive() holds $arms_held arms for a rule and $arms_read of them were read as a hook's file and a rule [$CASES], so a case is held to no row. Write each arm as \"<hook's file> <rule>\") at the head of its line, ending in one ;; ."
+fi
 refused() { denied "$OUT" || [ "$RC" -ne 0 ]; }
 
 TRIED=" "

@@ -5439,7 +5439,7 @@ scan took 47 seconds once, on a Mac at a load average between 25 and 45, which i
 no measure of its usual time.
 
 Counted on 2026-12-11, with a row for each rule no word lifts in `block-red-merge.sh` and in
-`require-changelog-tag.sh`, four in each: the scan is 140 cases, 106 of them runs of a real hook,
+`require-changelog-tag.sh`, four in each: the scan is 143 cases, 106 of them runs of a real hook,
 88 of `block-red-merge.sh`, 8 of `require-verification-run.sh` and 10 of
 `require-changelog-tag.sh`, which takes one word and is tried because it has a second rule. With
 the up to date rule's word given the row of the rule about a folder holding several checkouts, 22
