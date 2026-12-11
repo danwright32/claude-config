@@ -164,7 +164,9 @@
 #      read, or that is not all a bypass would skip (claude-config#3534, see bypass_judge), or that
 #      sleep mode does not allow a merge past in this repository tonight (see bypass_sleep), or that
 #      is missing from a pull request someone other than the account merging opened, or whose opener
-#      or merging account could not be read (claude-config#3571, see bypass_author)
+#      or merging account could not be read (claude-config#3571, see bypass_author), or an approval
+#      GitHub reads as REVIEW_REQUIRED at two looks since this run updated a pull request someone
+#      else opened (claude-config#4868, see approval_check in lib/merge-approval-dropped.sh)
 #   3  still waiting (on checks, the review, a base still moving, the repository's turn, or the
 #      pull request of the branch it is based on, claude-config#3118) when the
 #      deadline, the time in line (the line standing still for MWR_LINE_SECONDS, claude-config#1697;
