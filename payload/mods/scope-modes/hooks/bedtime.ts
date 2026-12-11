@@ -20,7 +20,7 @@
 // posts each answer and writes ~/.claude/state/sleep/unanswered/<generation>, which
 // sleep-queue.sh reads to leave every issue whose question went unanswered out of the night's queue.
 
-import { GO_TO_SLEEP, leavesUnanswered, NO_RECOMMENDATION_LEAD, RECOMMENDED_LEAD, SKIP_QUESTION } from './mod-kit/openquestions.ts'
+import { GO_TO_SLEEP, itemChoices, leavesUnanswered, NO_CHOICES_LEAD, NO_RECOMMENDATION_LEAD, RECOMMENDED_LEAD, SKIP_QUESTION } from './mod-kit/openquestions.ts'
 
 // The two ways of leaving a question unanswered, each saying what it does (#1771): skip leaves this
 // one and goes on to the next; going to sleep asks nothing more. Named in mod-kit's Open questions
@@ -65,7 +65,10 @@ export const answerChoices = (text: string, given: readonly string[]): string[] 
 // answer it without working it out. sleep_note's writer refuses a note without these
 // (bedtime_question_faults in sleep-report.py), and this picker refuses to ask a noted one: the two
 // are held to one set of cases, BEDTIME_QUESTION_FIXTURES in tests/night-question-fixtures.ts, so
-// change both or neither. An issue's Open questions line is never refused: it is asked as it is.
+// change both or neither. An issue's Open questions line is never refused (#4757): it is asked with
+// the choices and the recommended answer it names (sectionQuestion), and with none as a free answer
+// saying no choices were given. The filing gate holds a new issue's question to the writer's rule
+// (hooks/issue_field_gate.py), which an older line, an edited one or one that asks nothing may not meet.
 
 /** The label the dialog gives the recommended answer. */
 export const RECOMMENDED = ' (Recommended)'
@@ -159,9 +162,13 @@ export const refusedWhy = (q: OpenQuestion): string | null => {
 export const PREFERENCE_LINE = `${NO_RECOMMENDATION_LEAD}the choice is your preference.`
 /** The line under a question written before questions carried a recommendation. */
 export const OLD_SHAPE_LINE = `${NO_RECOMMENDATION_LEAD}it was written before bedtime questions carried one.`
+/** The line under a question with no answers to pick (#4757): Dan types his own. */
+export const NO_CHOICES_LINE = `${NO_CHOICES_LEAD} with this question, so type your answer.`
+/** The same under a line no sentence of which ends in a question mark, asked as it is written. */
+export const NOT_A_QUESTION_LINE = `${NO_CHOICES_LEAD}, and this line is not worded as a question, so type what should be done about it.`
 
-// The recommended answer as one of the question's own: the one its note names, else the one an
-// older note or an Open questions line labeled itself; null when it names none.
+// The recommended answer as one of the question's own: the one its note or its Open questions line
+// names, else the one an older note or line labeled itself; null when it names none.
 const recommendedOf = (q: OpenQuestion): string | null => {
   const r = q.advice?.recommended
   if (typeof r === 'string' && plainAnswer(r)) return plainAnswer(r)
@@ -240,6 +247,27 @@ export const questionsIn = (text: string): { questions: IssueQuestion[]; bad: nu
   return { questions, bad }
 }
 
+/**
+ * One open item of an issue's Open questions section as a question (#1279): its words without the
+ * answers it names, which are offered to pick, or Yes and No for a yes or no question (#1771), and
+ * the answer it recommends with its reason where it names one after them (#4757), as a note's
+ * `advice`. Without one, a choice it labeled (Recommended) itself is `marked`.
+ */
+export const sectionQuestion = (repo: string, issue: number, item: string): IssueQuestion => {
+  const { words, choices, recommended, reason } = itemChoices(item)
+  const marked = recommended ? null : markedOf(choices)
+  return {
+    repo,
+    issue,
+    text: sameText(words),
+    options: answerChoices(words, choices),
+    at: 0,
+    inSection: [issue],
+    ...(recommended ? { advice: { recommended, reason: reason || null, preference: false } } : {}),
+    ...(marked ? { marked } : {}),
+  }
+}
+
 /** One question per repository and words, carrying every issue waiting on it and the oldest time it was noted. */
 export const groupQuestions = (qs: IssueQuestion[]): OpenQuestion[] => {
   const out = new Map<string, OpenQuestion>()
@@ -303,12 +331,18 @@ const labelsOf = (q: OpenQuestion) => {
 const ANSWERS_SHOWN = DIALOG_MAX - 1
 
 // The line under the question: the recommended answer and why, that the choice is Dan's preference,
-// or that it was written before questions carried a recommendation.
+// or that it was written before questions carried a recommendation. A question with no answers to
+// pick, which only an Open questions line can be, says no choices were given (#4757), and plainly
+// that it is not worded as a question when no sentence of it ends in a question mark.
 const recommendationLine = (q: OpenQuestion) => {
   const recommended = recommendedOf(q)
-  const named = recommended?.replace(/[.!]+$/, '')
-  if (recommended && q.advice) return `${RECOMMENDED_LEAD}${named}. Why: ${(q.advice.reason ?? '').trim()}`
-  if (recommended) return `${RECOMMENDED_LEAD}${named}. No reason was written with it.`
+  const free = !answersOf(q).length
+  if (recommended) {
+    const reason = (q.advice?.reason ?? '').trim()
+    const said = `${RECOMMENDED_LEAD}${recommended.replace(/[.!]+$/, '')}. ${reason ? `Why: ${reason}` : 'No reason was written with it.'}`
+    return free ? `${said.replace(/[.!?]*$/, '.')} ${NO_CHOICES_LEAD} with it, so type your answer.` : said
+  }
+  if (free) return QUESTION_END.test(q.text) ? NO_CHOICES_LINE : NOT_A_QUESTION_LINE
   return q.advice?.preference ? PREFERENCE_LINE : OLD_SHAPE_LINE
 }
 

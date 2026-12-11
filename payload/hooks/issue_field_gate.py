@@ -3,7 +3,8 @@
 Every issue Dan tracks carries four things, so the backlog can be read three ways and
 /sleep can ask what only Dan can decide: a milestone (which feature it ships with), a
 priority (how urgent), at least one category label (what it is about), and an Open
-questions section in its body (claude-config#1279). The full model is in
+questions section in its body (claude-config#1279), each question in it naming the answers
+Dan can pick and the one recommended (claude-config#4757). The full model is in
 ~/.claude/skills/milestone/NAMING.md, which is the source of truth; this file only
 enforces presence.
 
@@ -18,7 +19,8 @@ RULES below.
 Two properties kept deliberately from the old design:
 
 1. Each rule has its OWN override, so waiving one never waives another. They answer
-   different questions about the issue.
+   different questions about the issue. The two rules about the Open questions section share
+   one, since they cannot fail together: a body with no section has no question to judge.
 2. A COMMAND it cannot read is refused only when its text names a command the gate judges
    (claude-config#1485), saying which quote never closes and where, and passes untouched
    otherwise. It used to pass every one whole, so an incomplete create beside a lone apostrophe
@@ -192,6 +194,173 @@ def has_open_questions(args, command, place=None):
     """The body holds an Open questions section, listing what only Dan can decide, or None."""
     return body_carries(args, command, holds_open_questions, lambda text: holds_open_questions(text, spelled=True),
                         place=place)
+
+
+# What each open question of the section carries (claude-config#4757). /sleep asks every open item
+# in a dialog before the night, so a new issue's item that asks a question names the answers Dan can
+# pick, the one recommended and one line of why:
+#   - [ ] Keep the old flag? (choices: Keep it on / Turn it off) Recommended: Keep it on, since <why>.
+# The items are read by the rule mod-kit's reader follows (mods/mod-kit/hooks/openquestions.ts,
+# openQuestionsIn and itemChoices), both held to one set of cases
+# (mods/mod-kit/tests/openquestions-item-fixtures.ts), and a question is judged by the check
+# sleep_note's writer holds a noted one to (bedtime_question_faults in lib/sleep-report.py), so the
+# two sources of a bedtime question are held to one rule.
+WHOLE_HEADING = re.compile(r"(?i)^[ \t]*#{1,6}[ \t]*Open questions[ \t]*$")
+ANY_HEADING = re.compile(r"^#{1,6}[ \t]")
+# An item's line: a bullet or a number of up to three digits, then an optional box.
+ITEM = re.compile(r"^[ \t]*(?:[-*]|\d{1,3}[.)])[ \t]+(?:\[([ xX])\][ \t]+)?(.*)$")
+CHOICES = re.compile(r"(?i)\s*\(choices:\s*(.*)\)\s*$")
+RECOMMENDED_TAIL = re.compile(r"^(.*?[?.!)])\s+Recommended:\s*(.*)$")
+SINCE = ", since "
+NONE_LINE = re.compile(r"(?i)^none\.?$")
+
+
+def _one_line(text):
+    return " ".join(text.split())
+
+
+def item_choices(item):
+    """An item's question, the answers it names, and the one it recommends with its reason where it
+    names one, as mod-kit's itemChoices reads them."""
+    tail = None if CHOICES.search(item) else RECOMMENDED_TAIL.match(item)
+    rest = tail.group(1) if tail else item
+    m = CHOICES.search(rest)
+    choices = []
+    for c in (m.group(1).split(" / ") if m else []):
+        c = _one_line(c)
+        if c and c not in choices:
+            choices.append(c)
+    out = {"words": _one_line(rest[:m.start()] if m else rest), "choices": choices}
+    said = _one_line(tail.group(2)) if tail else ""
+    if not said:
+        return out
+    own = next((c for c in sorted(choices, key=len, reverse=True) if said == c or said.startswith(c + SINCE)), None)
+    if own is not None:
+        recommended, reason = own, said[len(own) + len(SINCE):].strip()
+    elif SINCE in said:
+        recommended, reason = (part.strip() for part in said.split(SINCE, 1))
+    else:
+        recommended, reason = re.sub(r"[.!]+$", "", said).strip(), ""
+    if recommended:
+        out.update(recommended=recommended, reason=reason)
+    return out
+
+
+def section_entries(text, spelled=False, every=False):
+    """What the Open questions section of a text holds, in order: ("item", <item_choices>) for each
+    open item, and ("paragraph", <line>) for each other line that is not None, blank, code or the
+    continuation of an item. The first section, as mod-kit reads a body; `every`: each section the
+    text holds, for a command's text, which may spell more than one body.
+
+    Only a heading that is a whole line counts here: a body spelled another way is not read as lines.
+    """
+    lines = (SPELLED_LINE_BREAK if spelled else LINE_BREAK).split(text)
+    code = fenced_lines(lines, spelled)
+    out = []
+    inside = in_item = seen = False
+    for line, is_code in zip(lines, code):
+        if is_code:
+            continue
+        # Any heading at a line's start, or the session line, ends the section, as in mod-kit.
+        if inside and (ANY_HEADING.match(line) or line.startswith(SESSION_MARK)):
+            inside = False
+        if not inside:
+            if WHOLE_HEADING.match(line) and (every or not seen):
+                inside, seen, in_item = True, True, False
+            continue
+        m = ITEM.match(line)
+        if m:
+            in_item = True
+            if m.group(1) not in ("x", "X") and m.group(2).strip():
+                out.append(("item", item_choices(m.group(2).strip())))
+        elif not line.strip():
+            in_item = False
+        elif not in_item and not NONE_LINE.match(line.strip()):
+            out.append(("paragraph", line.strip()))
+    return out
+
+
+def open_items(text):
+    """The open items of a body's Open questions section, as mod-kit reads them."""
+    return [entry for kind, entry in section_entries(text) if kind == "item"]
+
+
+_SLEEP_REPORT = None
+
+
+def _sleep_report():
+    """sleep_note's writer, whose check of a bedtime question this gate applies, loaded on first use."""
+    global _SLEEP_REPORT
+    if _SLEEP_REPORT is None:
+        path = os.path.join(_HERE, "lib", "sleep-report.py")
+        spec = importlib.util.spec_from_file_location("sleep_report", path)
+        if spec is None or spec.loader is None:
+            raise ImportError("cannot load %s" % path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _SLEEP_REPORT = module
+    return _SLEEP_REPORT
+
+
+# What a line needs, for each fault the writer's check names, in the words of an item's line. A
+# fault with no entry here is said in the writer's own words.
+QUESTION_NEEDS = {
+    "too-few-answers": "it needs the answers Dan can pick after the question, as (choices: <an answer> / <another answer>)",
+    "no-recommendation": "it needs the answer you recommend after its choices, as Recommended: <one of the choices>, since <why>",
+    "recommended-not-an-answer": "Recommended: must name one of its choices word for word",
+    "no-reason": "it needs the reason after the recommended answer, as , since <one line of why>",
+}
+NOT_A_QUESTION = "not-a-question"
+
+
+def _quoted(line):
+    return '"%s"' % (line if len(line) <= 120 else line[:117] + "...")
+
+
+def question_line_faults(args, command, place=None):
+    """Each line of this create's Open questions that asks a question /sleep could not put to Dan
+    with answers to pick, as a line quoting it and saying what it needs.
+
+    Read from the create's own --body and any --body-file the gate can read, where a question
+    written as a paragraph is named too, since /sleep reads only items. A body neither shows (a
+    variable, a file this command writes) is read from the command's text, items only, since what
+    follows a body there is the rest of the command. A body file the gate cannot read is not judged
+    here: the body file rule refuses it. A line that asks nothing is never judged.
+    """
+    sources = []
+    for body in scan.flag_values(args, "--body", "-b"):
+        if holds_open_questions(body, spelled=True):
+            sources.append(section_entries(body, spelled=True))
+    files = body_files(args, command, place)
+    for _, state, detail in files:
+        if state == "text" and holds_open_questions(detail):
+            sources.append(section_entries(detail))
+    if not sources and not any(state in ("hidden", "unreadable", "missing") for _, state, _ in files):
+        sources.append([e for e in section_entries(command, spelled=True, every=True) if e[0] == "item"])
+    if not any(sources):
+        return []
+    try:
+        rules = _sleep_report()
+    except Exception as e:  # the library is missing or broken: said, never passed over or crashed on
+        return ["the gate could not load lib/sleep-report.py, which holds what a bedtime question needs "
+                "(claude-sync pull restores it): %s" % e]
+    out = []
+    for entries in sources:
+        for kind, entry in entries:
+            if kind == "paragraph":
+                faults = rules.bedtime_question_faults({"text": entry})
+                needs = [] if NOT_A_QUESTION in faults else ["it asks a question but is not an item, so /sleep would never ask it"]
+                words = entry
+            else:
+                note = {"text": entry["words"], "options": entry["choices"],
+                        "recommended": entry.get("recommended"), "reason": entry.get("reason")}
+                faults = rules.bedtime_question_faults(note)
+                needs = [] if NOT_A_QUESTION in faults else [QUESTION_NEEDS.get(f) or rules.fault_said(f, note) for f in faults]
+                words = entry["words"]
+            line = "%s: %s" % (_quoted(words), "; ".join(needs))
+            if needs and line not in out:
+                out.append(line)
+    return out
 
 
 def _here():
@@ -398,12 +567,35 @@ OPEN_QUESTIONS_RULE = {
     "check": lambda args, command, place: has_open_questions(args, command, place),
     "fix": ("OPEN QUESTIONS. The body ends its prose with a section listing what only Dan can decide about "
             "this issue, so /sleep asks each before the night begins instead of a worker finding it "
-            "overnight. One unchecked item a question, ending with the answers he can pick (a yes or no "
-            "question needs none; claude-config#1771); if there are none, write None under it:\n"
+            "overnight. One unchecked item a question, on one line, ending with the answers he can pick, "
+            "each saying what picking it does, then the one you recommend and one line of why "
+            "(claude-config#1771, #4757); if there are none, write None under it:\n"
             "   ## Open questions\n"
-            "   - [ ] <a decision only Dan can make> (choices: <an answer> / <another answer>)\n"
+            "   - [ ] <a decision only Dan can make>? (choices: <an answer> / <another answer>) "
+            "Recommended: <one of the choices>, since <why>.\n"
             "   (or: None)\n"
             "   It goes in --body or the --body-file, before the session line."),
+    "override": "SKIP_OPEN_QUESTIONS_CHECK=1",
+}
+
+# What each question in that section carries (claude-config#4757), judged by question_line_faults.
+# It shares the section rule's override: the two never fail together, since a body with no section
+# has no line to judge, so one override still waives one failing rule.
+QUESTION_CHOICES_RULE = {
+    "name": "choices and a recommended answer on each open question",
+    "check": lambda args, command, place: not question_line_faults(args, command, place),
+    "details": lambda args, command, place: question_line_faults(args, command, place),
+    "fix": ("QUESTION CHOICES. /sleep asks each open question of the section in a dialog before the night "
+            "begins, so each one names the answers Dan can pick, at least two, each saying what picking "
+            "it does, then the one you recommend and one line of why (claude-config#4757). Each line "
+            "below, and what it needs:\n"
+            "{details}\n"
+            "   Write each question as one unchecked item on one line, the recommended answer word for "
+            "word one of its choices:\n"
+            "   - [ ] Keep the old export flag? (choices: Keep it for old reports / Drop it and convert "
+            "them) Recommended: Keep it for old reports, since nothing reads the new format yet.\n"
+            "   A question already settled, or one that is not Dan's to decide, is no open question: "
+            "leave it out, and write None under the heading when none is left."),
     "override": "SKIP_OPEN_QUESTIONS_CHECK=1",
 }
 
@@ -443,6 +635,7 @@ RULES = [
     {"name": "a priority label", "check": lambda args, command, place: has_priority(args), "fix": PRIORITY_FIX, "override": "SKIP_PRIORITY_CHECK=1"},
     {"name": "a category label", "check": lambda args, command, place: has_category(args), "fix": CATEGORY_FIX, "override": "SKIP_CATEGORY_CHECK=1"},
     OPEN_QUESTIONS_RULE,
+    QUESTION_CHOICES_RULE,
     BODY_FILE_RULE,
 ]
 
@@ -566,7 +759,10 @@ def unreadable_reason(command, error):
             continue
         if "gh %s %s" % kind not in named:
             named.append("gh %s %s" % kind)
-        overrides += [r["override"] for r in judged if r["override"] not in overrides]
+        # Each once: the two Open questions rules share one override.
+        for r in judged:
+            if r["override"] not in overrides:
+                overrides.append(r["override"])
     if not named or all(_has_override(command, o) for o in overrides):
         return None
     if isinstance(error, scan.ReaderMissing):
