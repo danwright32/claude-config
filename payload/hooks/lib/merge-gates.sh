@@ -12,7 +12,11 @@
 #
 #   mg_gate_files SETTINGS HOOKS   prints every merge gate's file name, sorted, one a line, listed
 #                                  from the hooks block in SETTINGS and the files in HOOKS.
-#   mg_gh_text ARG...              sets MG_TEXT to the gh call as a command: the words that say
+#   mg_merge_hook_files SETTINGS HOOKS   prints the file name of every hook the block registers,
+#                                  on any event and any tool, whose file asks the reader the
+#                                  same question: the merge gates, and the hooks that act on a
+#                                  merge without gating it. Sorted, one a line.
+#   mg_gh_text ARG...            sets MG_TEXT to the gh call as a command: the words that say
 #                                  what a typed merge is about and that this call's environment
 #                                  holds (see mg_gh_text), then gh, then each argument as one
 #                                  word. MG_SHOWN is that text for a message, with each of those
@@ -56,10 +60,25 @@ _MG_LIB="${BASH_SOURCE[0]%/*}"; [ "$_MG_LIB" != "${BASH_SOURCE[0]}" ] || _MG_LIB
   && declare -F mfw_names_graphql >/dev/null && declare -F mfw_names_merge_endpoint >/dev/null \
   && declare -F mfw_api_may_write >/dev/null; } || return 1
 
+mg__reads_merge() {  # $1 = a hook's file ; 0 when it asks the reader whether a command merges
+  [ -f "$1" ] && grep -Eq 'mt_runs_merge|mt_is_pr_merge' "$1"
+}
+
 mg_gate_files() {  # $1 = the settings file holding the hooks block, $2 = the hooks folder
   jq -r '.hooks.PreToolUse[]? | select((.matcher // "") | test("(^|[|])Bash($|[|])")) | .hooks[]? | .command' "$1" 2>/dev/null \
     | sed 's#.*/##' | sort -u | while IFS= read -r h; do
-        [ -f "$2/$h" ] && grep -Eq 'mt_runs_merge|mt_is_pr_merge' "$2/$h" && printf '%s\n' "$h"
+        mg__reads_merge "$2/$h" && printf '%s\n' "$h"
+      done
+  return 0
+}
+
+# Wider than the gates: a hook after the call (the quiz, the merge of main into dev) and one on
+# another tool (Monitor) read a merge too, and can take an override word, though the guard on gh
+# asks none of them. A command registered with words after its file is listed by its file.
+mg_merge_hook_files() {  # $1 = the settings file holding the hooks block, $2 = the hooks folder
+  jq -r '.hooks[]?[]? | .hooks[]? | .command // empty' "$1" 2>/dev/null \
+    | sed 's#[[:space:]].*$##; s#.*/##' | sort -u | while IFS= read -r h; do
+        mg__reads_merge "$2/$h" && printf '%s\n' "$h"
       done
   return 0
 }

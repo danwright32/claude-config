@@ -38,14 +38,21 @@ def check(name, ok, detail=""):
 T = tempfile.mkdtemp(prefix="design-score-gate-test.")
 BIN = os.path.join(T, "bin")
 os.makedirs(BIN)
+# Under GH_DEBUG=api it logs the allowance GHA_FAKE_ALLOWANCE names, as gh does, read by the
+# allowance helper a reader that asks for the floor calls through (hooks/lib/gh-allowance.sh, #4841).
+FAKE_LOG = os.path.normpath(os.path.join(SCORE_DIR, "..", "..", "..", "hooks", "gh-allowance-fixtures", "fake-log.sh"))
 with open(os.path.join(BIN, "gh"), "w") as fh:
-    fh.write("#!/bin/sh\nexec python3 %s \"$@\"\n" % os.path.join(HERE, "fake_gh.py"))
+    fh.write("#!/bin/bash\n. '%s' && gha_fake_log\nexec python3 %s \"$@\"\n" % (FAKE_LOG, os.path.join(HERE, "fake_gh.py")))
 os.chmod(os.path.join(BIN, "gh"), 0o755)
 FAKE = os.path.join(T, "gh")
 os.makedirs(FAKE)
 ENV = dict(os.environ, PATH=BIN + os.pathsep + os.environ["PATH"], FAKE_GH=FAKE)
 ENV.pop("GH_REPO", None)
 ENV.pop("GH_TOKEN", None)
+for name in ("GHA_RUN", "GHA_FAKE_ALLOWANCE", "GH_ALLOWANCE_FLOOR"):
+    ENV.pop(name, None)
+ENV["GH_ALLOWANCE_STATE_DIR"] = os.path.join(T, "allowance")
+os.makedirs(ENV["GH_ALLOWANCE_STATE_DIR"])
 
 REPO = "acme/widgets"
 HEAD = "1" * 40
@@ -951,6 +958,47 @@ check("and the comment and the screen both say it was left out, so this score is
 rc, out, body = post_score(variant(reads=["src/styles/caf\udcff.css"]), "not-utf8.json")
 check("a list holding a file name that is not valid UTF-8 is still measured and the score posts",
       rc == 0 and "Traceback" not in out and body != "", out)
+
+# The close gate and `design_score.py post` are what a merge waits on, the very thing the allowance
+# floor keeps room for (#4841), so under the floor they read and write as ever.
+ENV["GHA_FAKE_ALLOWANCE"] = "graphql 100"
+pr_routes(PR_HEAD, "c" * 40)
+rc, reason, out = gate("gh pr merge 12 --squash")
+check("under the allowance floor a merge closing the Match issue at 100% is judged and let through",
+      rc == 0 and not reason and len(calls()) > 1, out + str(calls()))
+routes()
+rc, reason, out = gate("gh issue close 9")
+check("and so is a close of the Match issue", rc == 0 and not reason and len(calls()) > 1, out + str(calls()))
+post_routes()
+rc, out = post()
+posted = {c["args"][0] for c in calls() if c["args"][:2] in (["pr", "comment"], ["issue", "comment"])}
+check("and the score still posts on the pull request and on the Match issue", rc == 0 and posted == {"pr", "issue"}, out)
+
+# Only a reader that asks for the floor is held by it, and only its reads: a write is never a bulk read.
+FLOORED = """import sys
+sys.path.insert(0, sys.argv[1])
+import score_github as sg
+gh = sg.GitHub(floor=True)
+print("first", gh.api("repos/acme/widgets/issues/9", "acme/widgets")["number"])
+try:
+    gh.api("repos/acme/widgets/issues/5", "acme/widgets")
+    print("second read made")
+except sg.GitHubError as err:
+    print("held:", err)
+gh.write("POST", "repos/acme/widgets/issues/9/comments", "acme/widgets", body="x")
+print("write made")
+"""
+routes(extra=[{"args": ["api", "-X", "POST"], "out": "{}"}])
+ENV["GHA_FAKE_ALLOWANCE"] = "core 100"
+proc = subprocess.run([sys.executable, "-B", "-c", FLOORED, SCORE_DIR], capture_output=True, text=True, env=ENV)
+del ENV["GHA_FAKE_ALLOWANCE"]
+out = proc.stdout + proc.stderr
+check("a reader that asks for the floor has its next read held, naming the allowance",
+      "first 9" in out and "held: STOPPED FOR THE GITHUB ALLOWANCE" in out, out)
+check("and its write is made all the same, the reader ending without a fault",
+      "write made" in out and proc.returncode == 0, (proc.returncode, out))
+check("GitHub is asked for the read that showed the floor and for the write, and nothing between",
+      [c["args"][:2] for c in calls()] == [["api", "repos/%s/issues/9" % REPO], ["api", "-X"]], calls())
 
 shutil.rmtree(T, ignore_errors=True)
 print()

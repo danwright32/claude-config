@@ -30,9 +30,14 @@ check(){ if [[ "$3" == *"$2"* ]]; then ok; else bad "$1"; echo "  expected to co
 # --- the fake gh, as in payload/hooks/test-merge-ahead.sh: the endpoint names its answer file.
 BIN="$WORKDIR/bin"; mkdir -p "$BIN"
 export FX="$WORKDIR/fx"
+# Under GH_DEBUG=api it logs the allowance GHA_FAKE_ALLOWANCE names, as gh does (gh-allowance.sh).
+export GHA_FAKE_LOG_LIB="$DIR/../payload/hooks/gh-allowance-fixtures/fake-log.sh"
+export GH_ALLOWANCE_STATE_DIR="$WORKDIR/allowance"; mkdir -p "$GH_ALLOWANCE_STATE_DIR"
+unset GHA_RUN GHA_FAKE_ALLOWANCE GH_ALLOWANCE_FLOOR 2>/dev/null || true
 cat > "$BIN/gh" <<'EOS'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FX/gh-calls"
+. "$GHA_FAKE_LOG_LIB" && gha_fake_log
 [ "${1:-}" = api ] || { echo "fake gh: only api is faked" >&2; exit 3; }
 shift
 ep=""; q=""
@@ -172,6 +177,19 @@ check_eq "#4769 and not those of a gap that was not waiting" "0" "$(grep -c 'hea
 check "#4769 a run created after the merge is not counted" "runs/41/jobs" "$(cat "$FX/gh-calls")"
 check_eq "#4769 so its jobs are never read" "0" "$(grep -c 'runs/42/jobs' "$FX/gh-calls")"
 check "#4769 the summary file holds what was printed" "busy_median_gap=600s" "$(cat "$MERGE_GAP_DIR"/acme/widget/*-summary.txt 2>/dev/null)"
+
+# Under the allowance floor (#4841) the report stops at its next call: the distinct exit, the reason
+# and the reset in ET, and no window that reads as measured.
+world
+out="$(GHA_FAKE_ALLOWANCE="core 400" bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"; rc=$?
+check_eq "#4841 under the allowance floor the report exits 75" "75" "$rc"
+check "#4841 ... saying it stopped for the allowance" "STOPPED FOR THE GITHUB ALLOWANCE: the merge gap report stopped" "$out"
+check "#4841 ... how much was left and when it resets" "400 of 5000 left this hour" "$out"
+check_eq "#4841 ... after the one call that read it" "1" "$(awk 'END { print NR }' "$FX/gh-calls")"
+case "$out" in *"merge-gap: window"*) bad "#4841 ... with no window printed as measured" ;; *) ok ;; esac
+world
+out="$(GHA_FAKE_ALLOWANCE="core 600" bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"; rc=$?
+check_eq "#4841 over the floor the report runs as before" "0" "$rc"
 
 # =================================================================================================
 # 2. Several windows: each said alone, then the spread across the ones that measured anything.
