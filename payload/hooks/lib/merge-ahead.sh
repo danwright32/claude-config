@@ -274,7 +274,8 @@
 # is older than --orphan-age, its own runs canceled by its head.
 #   Answer:  sweep: clean calls=1   (nothing under merge-line/ and nothing in the ledger)
 #   or:      sweep: done deleted=<n> canceled=<n> kept=<n> orphans=<n> unread=<n> uncanceled=<n> repriced=<n> unpriced=<n> calls=<n>
-#   (repriced and unpriced: the prices written as unreadable that it took again, and those still unread)
+#   (repriced and unpriced: the prices written as unreadable that it took again, and those still unread;
+#   deleted also counts the branches of entries here that a sweep killed before its answer deleted)
 #   or:      sweep: unreadable api-error calls=1
 #
 # The line's folder is MWR_LINE_DIR, by default ~/.claude/state/merge-line, never synced.
@@ -1731,7 +1732,7 @@ holder_alive(){   # holder_alive <entry json> <turn dir or empty>
   return 0
 }
 cmd_sweep(){
-  local repo="" turn_dir="" orphan="" keep="" ans n refs entries h e state branch msha runs id deleted=0 canceled=0 kept=0 orphans=0 unread=0 uncanceled=0 cons merged at pushes c live ids
+  local repo="" turn_dir="" orphan="" keep="" ans n refs entries h e state branch msha runs id deleted=0 canceled=0 kept=0 orphans=0 unread=0 uncanceled=0 cons merged at pushes c live ids said
   now=""
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -1756,7 +1757,8 @@ cmd_sweep(){
     else error("not a list of branches") end' 2>/dev/null)" || say_unreadable sweep api-error
   reprice_all "$repo"
   entries="$(all_entries | jq -c '[.[] | select(.repo == $r and .state != "cleaned")]' --arg r "$repo")"
-  if [ "$(printf '%s' "$refs" | jq length)" -eq 0 ] && [ "$(printf '%s' "$entries" | jq length)" -eq 0 ] && [ $(( repriced + still_unpriced )) -eq 0 ]; then
+  if [ "$(printf '%s' "$refs" | jq length)" -eq 0 ] && [ "$(printf '%s' "$entries" | jq length)" -eq 0 ] && [ $(( repriced + still_unpriced )) -eq 0 ] \
+      && [ -z "$(unsaid_list)" ]; then
     printf 'sweep: clean calls=%s\n' "$calls"; return 0
   fi
   for h in $(printf '%s' "$entries" | jq -r '.[].h'); do
@@ -1820,8 +1822,8 @@ cmd_sweep(){
       fi
     fi
     if delete_branch "$repo" "$branch"; then
+      unsaid_add "$h"
       entry_set "$h" '.state = "cleaned" | .cleaned = $now' --argjson now "$now"
-      deleted=$((deleted + 1))
     else
       unread=$((unread + 1))
     fi
@@ -1843,7 +1845,35 @@ cmd_sweep(){
     case "$live" in running) kept=$((kept + 1)); continue ;; uncanceled) continue ;; esac
     if delete_branch "$repo" "$branch"; then orphans=$((orphans + 1)); else unread=$((unread + 1)); fi
   done
+  said="$(unsaid_list)"
+  deleted="$(printf '%s' "$said" | grep -c .)"
   printf 'sweep: done deleted=%s canceled=%s kept=%s orphans=%s unread=%s uncanceled=%s repriced=%s unpriced=%s calls=%s\n' "$deleted" "$canceled" "$kept" "$orphans" "$unread" "$uncanceled" "$repriced" "$still_unpriced" "$calls"
+  unsaid_clear "$said"
+}
+# The trees whose branch a sweep deleted and whose deletion no answer has carried yet, one h a line
+# in <line dir>/sweep-unsaid. Each is noted just after its branch is deleted and before its entry is
+# marked cleaned, so a sweep killed anywhere after the delete leaves a note that the next sweep's
+# answer counts; a sweep killed before the note deletes the branch again, which GitHub answers as
+# already gone. The notes are cleared only after the answer is printed. The caller drops the answer
+# of a run it killed, so a kill between the print and the clear is counted once, by the rerun; the
+# error this order keeps is a kill after the clear and before the exit, which loses that answer's
+# count. The other order, clearing first, would lose it for a kill anywhere between the clear and
+# the print, a wider window, so the narrow one is kept.
+unsaid_file(){ printf '%s/sweep-unsaid' "$line_dir"; }
+unsaid_list(){ sort -u "$(unsaid_file)" 2>/dev/null | grep -E '^[0-9a-f]+$'; }
+unsaid_add(){   # unsaid_add <h>
+  mkdir -p "$line_dir" 2>/dev/null || die "sweep: could not make $line_dir."
+  { printf '%s\n' "$1" >> "$(unsaid_file)"; } 2>/dev/null || die "sweep: could not note the deletion of $1's branch in $(unsaid_file)."
+  wrote
+}
+# unsaid_clear <the h an answer carried, one a line>: only those, so a note another sweep wrote since
+# stays for its own answer.
+unsaid_clear(){
+  local f new; f="$(unsaid_file)"
+  [ -n "$1" ] && [ -f "$f" ] || return 0
+  new="$f.$$"
+  { grep -v -x -F -f <(printf '%s\n' "$1") "$f" > "$new"; mv -f "$new" "$f"; } 2>/dev/null || { rm -f "$new" 2>/dev/null; die "sweep: could not clear the deletions its answer carried from $f."; }
+  wrote
 }
 
 sub="${1:-}"; [ $# -gt 0 ] && shift

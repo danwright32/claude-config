@@ -646,8 +646,11 @@ rm -f "$GH_ALLOWANCE_STATE_DIR/gh-allowance-stop.held"
 # answer_of: an answer without its calls= count, which counts this run's own GitHub requests: a run
 # again reads what the killed run wrote instead of making it, so it asks GitHub less.
 answer_of(){ sed -E 's/ calls=[0-9]+//'; }
+# A fifth argument says how many of the step's writes come after its answer is printed (the sweep's
+# clear of what its answer carried, default none). A kill after one of those drops an answer already
+# whole, which the caller throws away as a killed run's; the script's comment on that order says why.
 kill_each(){
-  local label="$1" setup="$2" step="$3" state="$4" want said out rc=0 n
+  local label="$1" setup="$2" step="$3" state="$4" after="${5:-0}" want said out rc=0 n late=0
   kills=0
   "$setup"; said="$("$step" | answer_of)"; want="$("$state")"
   check_eq "#4976 $label run whole answers one line" "1" "$(printf '%s\n' "$said" | grep -c .)"
@@ -658,11 +661,19 @@ kill_each(){
     out="$(TMPDIR="$WORKDIR/killed" MERGE_AHEAD_KILL_AT="$n" "$step")"; rc=$?
     [ "$rc" -eq 137 ] || break
     kills=$((kills + 1))
+    if [ -n "$out" ]; then
+      late=$((late + 1))
+      check_eq "#4976 $label killed after write $n, past its answer, had printed the whole answer" "$said" "$(printf '%s\n' "$out" | answer_of)"
+      "$step" >/dev/null
+      check_eq "#4976 $label killed after write $n, past its answer, then run again, reads as one whole run" "$want" "$("$state")"
+      continue
+    fi
     check_eq "#4933 $label killed after write $n has answered nothing" "" "$out"
     check_eq "#4976 $label killed after write $n, then run again, answers as one whole run" "$said" "$("$step" | answer_of)"
     check_eq "#4933 $label killed after write $n, then run again, reads as one whole run" "$want" "$("$state")"
   done
   check_eq "#4933 $label with a kill point past its last write runs to its answer" "0" "$rc"
+  check_eq "#4976 $label writes after its answer only what it is said to" "$after" "$late"
 }
 H_TWO="$(printf 'a second tree' | shasum -a 256 | cut -d ' ' -f 1)"
 MERGED_AT=2033-05-18T04:00:00Z
@@ -710,7 +721,7 @@ kill_each "record-merge filling in a merge commit" rec_no_sha record_later rec_s
 check_eq "#4976 that record is killed once after each of its writes: the ledger line and each tree's mark" "3" "$kills"
 
 # Every other step that records, killed after each of its writes in turn.
-both_entries(){ entry "$H"; entry "${H_T2:-none}"; }
+both_entries(){ entry "$H"; entry "${H_T2:-none}"; printf 'unsaid: %s\n' "$(cat "$LD/sweep-unsaid" 2>/dev/null)"; }
 move_world(){
   world; tick >/dev/null
   main_at "$T2"; put GET "repos/$R/compare/$T2...$H1" '{"behind_by":0}'; workflows_at "$T2"; built "$T2" "$H1" "$H2" "$MSQ" 502
@@ -738,9 +749,18 @@ sweep_wasted(){
   run_is 501 completed cancelled "$M"
   put GET "repos/$R/actions/runs/501/jobs?filter=all&per_page=100&page=1" "$(job_json 2033-05-18T03:10:00Z)"
 }
-kill_each "the sweep of a consumed tree" sweep_consumed sweep both_entries
+# GitHub lists no branch an earlier call deleted, so a sweep run again reads the list as it then
+# stands rather than the one the fixture began with.
+sweep_listed(){
+  local f b; f="$FX/$(key GET "repos/$R/git/matching-refs/heads/merge-line/?per_page=100")"
+  for b in $(sed -n 's|^api -X DELETE repos/[^ ]*/git/refs/heads/||p' "$FX/gh-calls" 2>/dev/null); do
+    jq -c --arg r "refs/heads/$b" '[.[] | select(.ref != $r)]' "$f" > "$f.t" && mv "$f.t" "$f"
+  done
+  sweep
+}
+kill_each "the sweep of a consumed tree" sweep_consumed sweep_listed both_entries 1
 check "#4933 the sweep of a consumed tree is killed at least once" "1" "$([ "$kills" -gt 0 ] && echo 1)"
-kill_each "the sweep of a tree never consumed" sweep_wasted sweep both_entries
+kill_each "the sweep of a tree never consumed" sweep_wasted sweep_listed both_entries 1
 check "#4933 the sweep of a tree never consumed is killed at least once" "1" "$([ "$kills" -gt 0 ] && echo 1)"
 
 echo
