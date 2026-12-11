@@ -1271,7 +1271,10 @@ mark a word can hold one behind (a quote, a backslash, a dollar sign, a backquot
 substitution), every payload path it holds is taken for a write and judged by where it is, as a
 command string that cannot be read already was; run inside a payload folder at risk, where a write
 need not name one, it is refused as a command the gate could not read. So a search of a payload
-file in such a command is refused too. One with no such mark is judged by its pieces, as before.
+file in such a command is refused too. One with no such mark is judged by its pieces, as before,
+and so is a heredoc body that is only text: one in a command that holds no shell, `eval`, `env -S`
+or runner anywhere, as a commit message written with `$(cat <<'EOF' ...)` is. Its prose often
+holds a separator beside a lone apostrophe, which the reader cannot read as shell.
 Still let through, handed to the gate on stand in files: `find` with `-delete` or `-exec`, which
 is not read whatever its words hold. `hooks/test-payload-write-gate-quoted-separators.sh` holds
 the cases, on stand in files.

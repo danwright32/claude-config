@@ -1132,8 +1132,8 @@ class Unrun(str):
     message is the common one, prose holding a separator and a lone apostrophe."""
 
 def body_runs(command):
-    """Whether the command a heredoc belongs to may run its body as commands: a shell reading its
-    input, eval, env -S or a runner. A command the reader cannot read is taken to run it."""
+    """Whether a command may run a string or its input as commands: a shell, eval, env -S or a
+    runner. A command the reader cannot read is taken to run one."""
     try:
         return _sw.wrapped(_sw.command_rest(command)[0]) is not None
     except Exception:
@@ -1352,12 +1352,15 @@ def shell_runs(text, start, shown=None, depth=0):
     for f in shells.values():
         if f["pipe"]:
             out.append((f["in"], " | ".join(f["pipe"])))
+    # What cat prints can still be run: piped into a shell, or handed to bash -c through a
+    # substitution. So a body is text only in a command run by no shell and holding no runner.
+    no_runner = depth == 0 and not any(body_runs(t) for _, t in found)
     for opener, body_start, body_end in spans:
         at = next((k for k, p in enumerate(parts) if any(o[0] == opener for o in p["openers"])), None)
         if at is None:
             raise ValueError("a heredoc body no command was found for")
         body = (shown if shown is not None else text)[body_start:body_end]
-        out.append((ran_in[at], body if body_runs(found[at][1]) else Unrun(body)))
+        out.append((ran_in[at], Unrun(body) if no_runner else body))
     return out
 
 base = cwd

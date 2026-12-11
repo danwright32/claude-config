@@ -178,6 +178,15 @@ runbash "bash <<'EOF'
 echo it's; sed -i 's|a|b|g' payload/LESSONS.md
 EOF" "$FIX/dev"
 refused "#4417 control: an unreadable heredoc bash runs, naming a payload file, is still refused"
+runbash "cat <<'EOF' | bash
+echo it's; sed -i 's|a|b|g' payload/LESSONS.md
+EOF" "$FIX/dev"
+refused "#4417 an unreadable heredoc cat pipes into bash, naming a payload file, is refused"
+runbash "bash -c \"\$(cat <<'EOF'
+echo it's; sed -i 's|a|b|g' payload/LESSONS.md
+EOF
+)\"" "$FIX/dev"
+refused "#4417 an unreadable heredoc cat hands to bash -c through a substitution, naming a payload file, is refused"
 
 echo "a command the shared reader cannot read"
 
