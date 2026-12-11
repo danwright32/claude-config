@@ -74,7 +74,7 @@ holding none, a code of its own so that a crash, which Python exits 1 on, is nev
 prints, for one run, each row's first reading over the limit that run was held to, to three places,
 and which way it is held, one row a line ("case<TAB>share<TAB>within|past"); a row whose cache was
 never filled (its first reading is of another case) has "unfilled" for its share, and a row
-printed twice in the run, one with no limit, or one of NOT_WATCHED has no line. The main suite's cost lines, where its
+printed twice in the run or one with no limit has no line. The main suite's cost lines, where its
 log shows them, stand in for its two notes, never for another suite's note. judge holds every row
 to THE ONE RULE (#4370, #4619) over lines of "run<TAB>case<TAB>share<TAB>within|past", newest run
 first, a run with no row at all being its name alone on a line: the middle share of the newest
@@ -135,6 +135,7 @@ LINE = {"within": 0.800, "past": 1.200}
 # outside 0.776 to 0.779 (0.035). Measure each again when its row's limit changes (L316).
 ROW_LINES = {
     "suite-cold": 0.958,
+    "suite-live": 0.896,
     "three-lessons": 0.928,
     "one-lesson": 0.826,
     "short-budget": 0.841,
@@ -163,14 +164,14 @@ ROW_LINES = {
 # claude-sync suite, so its share moves only when the gate's code does, never with an edit to
 # claude-sync, its libs, the suite or a program the suite names. On that input the gate the line was
 # fitted against reads about 8.6 percent under the reference gate on the Mac, a share near 0.82, so
-# 0.958 is loose for this row until it is refit from nine main runs on the frozen input. This tree's
-# own suite is judged too, as suite-live, held to the limit in units on each run and not watched here
-# (NOT_WATCHED).
-# Rows printed and read like every other, with no share and so no verdict over main's runs: the
-# drafts suite's judgement of this tree's own claude-sync suite (#4870), whose share moves with every
-# edit to claude-sync, its libs and the suite, the drift the cold row was moved off. A reading of it
-# past its limit fails that run, a pull request that touched what it read.
-NOT_WATCHED = ("suite-live",)
+# 0.958 is loose for this row until it is refit from nine main runs on the frozen input.
+# SUITE-LIVE, THIS TREE'S OWN COPY OF THE SUITE (#4870), judged with no limit a run fails on, so a
+# sustained rise is seen here alone. Measured on 2026-12-10 over main's 20 tests runs from 48465213790
+# to 48681895601, whose cold row then read this same judgement: its reading over the line of 2.25 s
+# and 53.5 units had a median of 1.099 and one run's sd of 0.0435, with no trend by runner speed.
+# The limit's headroom of 1.293 in the drafts suite puts that median at 0.850 of the limit, one
+# run's sd 0.034, and the line is 0.850 plus 3.29 times 1.25 of that sd over three. The twelve
+# windows of nine in those runs had middles from 0.829 to 0.861.
 COLUMNS = ("run", "case", "limit", "least", "readings in units", "readings in seconds", "yardstick used",
            "yardstick per reading", "yardstick samples", "yardstick least", "yardstick median",
            "yardstick greatest", "step clock", "cache never filled")
@@ -477,7 +478,7 @@ def run_shares(text, name):
     out = {}
     for r in found:
         case = r["case"]
-        if count[case] > 1 or case in NOT_WATCHED:
+        if count[case] > 1:
             continue
         if r["unfilled"]:
             out[case] = ("unfilled", r["held"])

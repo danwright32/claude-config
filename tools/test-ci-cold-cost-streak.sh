@@ -43,10 +43,6 @@ LINE_WARM="#3170: judged a second time, bash tests/test-claude-sync.sh takes at 
 # The same case's other unmeasured line (#4054): a reading past its limit on a change that touched
 # nothing the judgement read, in the words cost.py prints, the figures made up.
 LINE_UNTOUCHED="#3406: bash tests/test-claude-sync.sh is judged within 11 percent of what the gate at e360e95f9 takes on this machine in the same run on Linux (#2918, #3167, #4054): this change touches nothing this judgement read (51 files read, 3 paths changed against 0123abc45), nor the gate's own code, so the reading is the cost that commit already had and is not held against this change: 70.1 units against the limit of 69.8, in each of 3 samples (70.1, 70.4, 70.9), the limit being 11 percent over the 5.300 s the reference gate took at its least of 4 readings (#4054)"
-# And this tree's own copy of the suite (suite-live, #4870), held to its limit in units by itself
-# beside the cold case, which judges the reference commit's copy: its line starts with the same
-# words, and past its limit on an untouched change cost.py names no reference gate.
-LINE_UNTOUCHED_LIVE="#3406: bash tests/test-claude-sync.sh is judged within 17.8 percent of the line by the runner's speed, 2.25 s and 53.5 units of the yardstick's median sample, on Linux, this tree's copy of it, held to that limit by itself (#2918, #3167, #4870): this change touches nothing this judgement read (59 files read, 3 paths changed against 0123abc45), nor the gate's own code, so the reading is the cost that commit already had and is not held against this change: 80.1 units against the limit of 79.8, in each of 3 samples (80.1, 80.4, 80.9) (#4054)"
 TAB="$(printf '\t')"
 
 # The fake gh. Every response is a file in the case's directory, and a missing file is the API
@@ -107,8 +103,7 @@ make_case(){
       W) printf 'test-slack-drafts-only-gate.sh%s%s\n' "$TAB" "$LINE_WARM" >> "$c/dl-$run/part-unmeasured-1/unmeasured.tsv" ;;
       O) printf 'test-other.sh%s%s\n' "$TAB" "$LINE_COLD" >> "$c/dl-$run/part-unmeasured-1/unmeasured.tsv" ;;
       X) printf 'test-slack-drafts-only-gate.sh%s%s\n' "$TAB" "$LINE_UNTOUCHED" >> "$c/dl-$run/part-unmeasured-1/unmeasured.tsv" ;;
-      L) printf 'test-slack-drafts-only-gate.sh%s%s\n' "$TAB" "$LINE_UNTOUCHED_LIVE" >> "$c/dl-$run/part-unmeasured-1/unmeasured.tsv" ;;
-      B) printf 'test-slack-drafts-only-gate.sh%s%s\n' "$TAB" "$LINE_UNTOUCHED" "$TAB" "$LINE_UNTOUCHED_LIVE" >> "$c/dl-$run/part-unmeasured-1/unmeasured.tsv" ;;
+      B) printf 'test-slack-drafts-only-gate.sh%s%s\n' "$TAB" "$LINE_UNTOUCHED" "$TAB" "$LINE_COLD" >> "$c/dl-$run/part-unmeasured-1/unmeasured.tsv" ;;
     esac
     if [ "$letter" = I ]; then
       printf 'test-slack-drafts-only-gate.sh%s%s\n' "$TAB" "$LINE_COLD" > "$c/dl-$run/part-unmeasured-1/unmeasured.tsv"
@@ -183,19 +178,11 @@ case "$(run_case red-untouched)" in
   *"ran out of the gate's seconds"*) check "#4054 that red never says the gate's seconds ran out, which no tree's line said" "answered: $(run_case red-untouched | tr '\n' '|')" ;;
   *) check "#4054 that red never says the gate's seconds ran out, which no tree's line said" ok ;;
 esac
-# This tree's own copy, held to its limit in units by itself (#4870), past it on untouched trees:
-# its line starts with the same words, and no reference commit moves its limit, so the red says
-# to cut what judging the suite costs and never to name a later reference commit.
-make_case red-untouched-live "$(rep L "$STREAK")"
-answered "#4870 main's last $STREAK trees with this tree's copy past its unit limit on untouched changes are red, and say the suite costs the gate more than that limit allows" red "it was unmeasured on each of main's last $STREAK readable trees:*c000000001 (run 1001)*. On $STREAK of them this tree's own copy of the suite read past its limit in units on a change that touched nothing the judgement read, so the suite main already holds costs the gate more than that limit allows, the limit that keeps a judgement inside the gate's 11 s budget; cut what judging the suite costs, in the suite or in the gate, since no reference commit moves that limit (#4870)." "red-untouched-live"
-case "$(run_case red-untouched-live)" in
-  *"have a later reference commit named"*|*"over the reference gate"*) check "#4870 that red never sends its reader to the reference gate, which does not hold that copy" "answered: $(run_case red-untouched-live | tr '\n' '|')" ;;
-  *) check "#4870 that red never sends its reader to the reference gate, which does not hold that copy" ok ;;
-esac
-# A tree can hold both lines, the cold case and this tree's copy each past its limit untouched, and
-# the red then gives both pieces of advice, each counting every tree that held its line.
-make_case red-untouched-both "$(rep B "$STREAK")"
-answered "#4870 trees holding both untouched lines are red with both pieces of advice, each counting every tree" red "it was unmeasured on each of main's last $STREAK readable trees:*. On $STREAK of them the reading was past its limit on a change that touched nothing the judgement read, so the gate main already holds costs more than its share over the reference gate allows*(#4054, #4870). On $STREAK of them this tree's own copy of the suite read past its limit in units*(#4870)." "red-untouched-both"
+# A tree can hold lines of two causes, the cold case past its limit untouched and this tree's copy
+# (suite-live, #4870) run out of the gate's seconds, its line starting with the same words: the red
+# then gives both pieces of advice, each counting every tree that held its line.
+make_case red-both-causes "$(rep B "$STREAK")"
+answered "#4870 trees holding a line of each cause are red with both pieces of advice, each counting every tree" red "it was unmeasured on each of main's last $STREAK readable trees:*. On $STREAK of them every sample ran out of the gate's seconds*(#3406). On $STREAK of them the reading was past its limit on a change that touched nothing the judgement read*(#4054, #4870)." "red-both-causes"
 make_case red-mixed "$(rep U 2)$(rep X $((STREAK - 2)))"
 answered "#4054 a streak of both kinds is red and counts each kind" red "*trees:*. On 2 of them every sample ran out of the gate's seconds*(#3406). On $((STREAK - 2)) of them the reading was past its limit on a change that touched nothing the judgement read*(#4054, #4870)." "red-mixed"
 
@@ -354,6 +341,7 @@ make_case drift-just-past "$(rep M 9)"
 readings drift-just-past 100.0 "$PAST" "$PAST" "$PAST" "$PAST" "$PAST" "$PAST" "$PAST" "$PAST" "$PAST"
 drifted "#3863 and at $PAST_S it is past it" red "*took $PAST_S of its limit, past its line of $cold_line*" drift-just-past
 
+
 # The first reading is the one read. A run takes a second only when its first was past the limit,
 # and passes alone on the least of them: 84.0 then 70.0 against 80.0 passes at 70.0, and is 1.050 here.
 make_case drift-first-reading "$(rep M 9)"
@@ -466,6 +454,29 @@ make_case middle "$(rep M 9)"
 readings middle 80.0 "${HEALTHY[@]}"
 for n in 1 2 3 4 5 6 7 8 9; do budget_row middle "$n" 5.5; done
 drifted "#4370 a row in the middle of its limit is green" green "every one of the drafts gate's 2 cost rows was within its line*budget-test-pr-review 0.500 (line 0.813)*" middle
+
+# suite-live (#4870), this tree's own copy of the suite, fails no run alone, so a sustained rise
+# past its line is red here with its own advice, and never says a pull request will fail on it.
+# Its line is read from the rule, as the cold row's is, and its readings are made from it.
+live_line="$(python3 -B "$DIR/gate-cost-rows.py" line suite-live within 2>&1)"
+[[ "$live_line" =~ ^0\.[0-9]{3}$ ]] && [ "$live_line" != 0.000 ] \
+  && check "#4870 the rule the walk reads holds a line for the live suite's row, a share of its limit under one" ok \
+  || check "#4870 the rule the walk reads holds a line for the live suite's row, a share of its limit under one" "it said '$live_line'"
+LIVE_ROW(){ printf '2026-12-10T09:34:29.4688035Z           note: drafts gate costs on Linux, every case but suite-cold: suite-live %s (11.54 s of processor time, unit 0.170 s, ceiling 80.0, samples %s; seconds per reading 11.538; yardstick per reading 0.1718 median of 7; yardstick 7 samples 0.1718, 0.1912, 0.1706, 0.1795, 0.1899, 0.1714, 0.1699; yardstick least 0.1699, median 0.1718, greatest 0.1912) (#3170)' "$1" "$1"; }
+LSLOW="$(python3 -c 'import sys; print("%.1f" % (80 * float(sys.argv[1]) + 1.36))' "$live_line")"; LSLOW_S="$(share "$LSLOW" 80.0)"
+LMID="$(python3 -c 'import sys; print("%.1f" % (80 * float(sys.argv[1]) - 9.44))' "$live_line")"; LMID_S="$(share "$LMID" 80.0)"
+make_case drift-live "$(rep M 9)"
+readings drift-live 80.0 "${HEALTHY[@]}"
+for n in 1 2 3 4 5 6 7 8 9; do row drift-live "$n" "$(LIVE_ROW "$LSLOW")"; done
+drifted "#4870 nine runs of this tree's own suite past the live line are red with that row's advice" red "1 of the drafts gate's cost rows ran close to their limit over main's last runs. suite-live: the middle one of the last 9 runs with a reading took $LSLOW_S of its limit, past its line of $live_line*suite-live judges this tree's own copy of the claude-sync suite, and no single run fails on it, so this is where its cost growing is seen: cut what judging the suite costs, in the suite or in the gate (#4870).*Within their line: suite-cold $HMID_S (line $cold_line)." drift-live
+case "$(run_case drift-live)" in
+  *"fails a pull request"*) check "#4870 that red never says a pull request will fail on the live suite's row" "answered: $(run_case drift-live | tr '\n' '|' | cut -c1-600)" ;;
+  *) check "#4870 that red never says a pull request will fail on the live suite's row" ok ;;
+esac
+make_case drift-live-ok "$(rep M 9)"
+readings drift-live-ok 80.0 "${HEALTHY[@]}"
+for n in 1 2 3 4 5 6 7 8 9; do row drift-live-ok "$n" "$(LIVE_ROW "$LMID")"; done
+drifted "#4870 and nine under it are green beside the cold row" green "every one of the drafts gate's 2 cost rows was within its line*suite-live $LMID_S (line $live_line)*" drift-live-ok
 
 # A row with no reading in some trees is unmeasured, named, and never counted within its limit,
 # however green the other rows are: here the budget row is missing from four of nine trees.

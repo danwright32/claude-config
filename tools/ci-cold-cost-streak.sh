@@ -321,7 +321,7 @@ tree_rows(){
 # the larger of DRIFT_LOOKBACK and WAIT_LOOKBACK, until the second and third questions have their runs (wait_open says the third
 # still needs more). read_n and skipped are the streak's own.
 read_n=0; skipped=0; seen=""; trees=" "; idx=0
-n_ran_out=0; n_untouched=0; n_untouched_units=0; n_other=0
+n_ran_out=0; n_untouched=0; n_other=0
 with_rows=0; bare=0; bare_names=""; unread=0
 # Trees whose lines the reader failed on: downloaded like a tree without a reading, and counted
 # toward the same bound, but named apart with what the reader said.
@@ -431,14 +431,12 @@ while read -r sha tree; do
     read_n=$((read_n + 1))
     # Each line starting with the MARKER names its cause, and the red names every cause a tree's
     # lines gave: every sample ran out of the gate's seconds (#3406), or the reading was past its
-    # limit on a change that touched nothing the judgement read. That second cause has two owners:
-    # a line naming the reference gate's reading is the gate's own cost over its share on the
-    # reference commit's copy of the suite, and one naming none is this tree's copy over its limit
-    # in units, the suite's cost (#4870). A tree can hold lines of both, so it is counted under each
-    # cause it gave, once.
+    # share over the reference gate on a change that touched nothing the judgement read (#4054).
+    # The cold case and this tree's own copy of the suite (suite-live, #4870) both start with the
+    # MARKER, so a tree can hold lines of both causes, and it is counted under each it gave, once.
     kind="$(find "$d" -name unmeasured.tsv -type f -exec cat {} + | awk -F'\t' -v s="$SUITE" -v m="$MARKER" '
       $1 == s && index(substr($0, length($1) + 2), m) == 1 {
-        k = index($0, "this change touches nothing this judgement read") ? (index($0, "the reference gate took") ? "untouched" : "untouched-units") : (index($0, "every judgement of this case ran out of the gate") ? "ran-out" : "other")
+        k = index($0, "this change touches nothing this judgement read") ? "untouched" : (index($0, "every judgement of this case ran out of the gate") ? "ran-out" : "other")
         if (!(k in seen)) { seen[k] = 1; out = out (out == "" ? "" : " ") k }
       }
       END { if (out != "") print out }')"
@@ -449,7 +447,6 @@ while read -r sha tree; do
         case "$cause" in
           ran-out) n_ran_out=$((n_ran_out + 1)) ;;
           untouched) n_untouched=$((n_untouched + 1)) ;;
-          untouched-units) n_untouched_units=$((n_untouched_units + 1)) ;;
           *) n_other=$((n_other + 1)) ;;
         esac
       done
@@ -458,7 +455,6 @@ while read -r sha tree; do
         streak_why="it was unmeasured on each of main's last $STREAK readable trees:$seen."
         [ "$n_ran_out" -eq 0 ] || streak_why="$streak_why On $n_ran_out of them every sample ran out of the gate's seconds, so whether the gate has grown past its limit is not known there; read its step clock readings in those runs' logs (#3406)."
         [ "$n_untouched" -eq 0 ] || streak_why="$streak_why On $n_untouched of them the reading was past its limit on a change that touched nothing the judgement read, so the gate main already holds costs more than its share over the reference gate allows on the copy of the suite both judge, whichever change is judged; only the gate's own code moves that reading, so cut what the gate costs, or have a later reference commit named (#4054, #4870)."
-        [ "$n_untouched_units" -eq 0 ] || streak_why="$streak_why On $n_untouched_units of them this tree's own copy of the suite read past its limit in units on a change that touched nothing the judgement read, so the suite main already holds costs the gate more than that limit allows, the limit that keeps a judgement inside the gate's 11 s budget; cut what judging the suite costs, in the suite or in the gate, since no reference commit moves that limit (#4870)."
         [ "$n_other" -eq 0 ] || streak_why="$streak_why On $n_other of them the line gave a reason this tool does not know; read it in those runs' records of unmeasured parts."
       fi
     else
@@ -519,7 +515,13 @@ else
     [ "$n_few" -eq 0 ] || others=" Too few runs to judge: $(brief unmeasured)."
     others="$others$unfilled"
     [ "$n_green" -eq 0 ] || others="$others Within their line: $(brief green)."
-    drift_why="$n_red of the drafts gate's cost rows ran close to their limit over main's last runs. $(words red).$passed_over One run passes alone up to its limit, so every one of these runs can be green; together they say the row has grown dearer and stayed so, and the next change to add to it fails a pull request that did little to cause it (#3863, #4370).$others"
+    # suite-live fails no run alone (#4870), so of it the red says only where to cut, and the
+    # sentence about a pull request failing is said of the other rows red beside it.
+    held_red="$(awk -F'\t' '$1 == "red" && $2 != "suite-live" { n++ } END { print n + 0 }' <<< "$verdicts")"
+    advice=""
+    [ "$held_red" -eq 0 ] || advice=" One run passes alone up to its limit, so every one of these runs can be green; together they say the row has grown dearer and stayed so, and the next change to add to it fails a pull request that did little to cause it (#3863, #4370)."
+    [ "$held_red" -eq "$n_red" ] || advice="$advice suite-live judges this tree's own copy of the claude-sync suite, and no single run fails on it, so this is where its cost growing is seen: cut what judging the suite costs, in the suite or in the gate (#4870)."
+    drift_why="$n_red of the drafts gate's cost rows ran close to their limit over main's last runs. $(words red).$passed_over$advice$others"
   elif [ "$n_few" -gt 0 ]; then
     drift=unmeasured
     [ "$n_green" -eq 0 ] || others=" Within their line: $(brief green)."

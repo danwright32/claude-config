@@ -283,17 +283,15 @@ check "#4370 a row that prints no limit has no share" "$([[ "$out" != *long-line
 { cat "$WORK/run.txt"; printf '          note: drafts gate on Linux, bash tests/test-claude-sync.sh from an empty cache: at 40.0 (%s) (#3167)\n' "${cold_body/samples 60.4/samples 40.0}"; } > "$WORK/twice.txt"
 out="$(python3 -B "$TOOL" shares "$WORK/twice.txt" 2>&1)"
 check "#4370 a row printed twice in one run has no share, and the others still do" "$([[ "$out" != *"suite-cold"$'\t'* ]] && [[ "$out" == *"one-lesson"$'\t'* ]] && [[ "$out" == *"suite-cold: 2 readings"* ]] && echo ok || echo "$out")"
-# suite-live (#4870) is this tree's own claude-sync suite, judged from an empty cache and held to its
-# limit in units, while the cold row reads the copy at the reference commit. rows gives it, as it
-# gives every case, but shares does not: its share moves with every edit to claude-sync, its libs
-# and its suite, which is what the check over main's last runs stopped watching, and a reading past
-# its limit is that run's to fail.
+# suite-live (#4870) is this tree's own claude-sync suite, judged from an empty cache, while the
+# cold row reads the copy at the reference commit. No run fails on it alone, so it is watched here
+# like every row: rows and shares both give it.
 LIVE="suite-live 60.4 ($cold_body)"
 printf '          note: drafts gate costs on Linux, every case but suite-cold: one-lesson 30.7 (%s) | %s (#3170)\n' "$BODY" "$LIVE" > "$WORK/live.txt"
 out="$(python3 -B "$TOOL" rows "$WORK/live.txt" 2>&1)"
 has "#4870 rows gives the live suite's row, as every case's" "$(printf 'live.txt\tsuite-live\t77.0\t60.4\t')" "$out"
 out="$(python3 -B "$TOOL" shares "$WORK/live.txt" 2>&1)"; rc=$?
-check "#4870 shares gives the live suite no share, and the case beside it one" "$([ "$rc" = 0 ] && [[ "$out" != *suite-live* ]] && [[ "$out" == *"one-lesson"$'\t'* ]] && echo ok || echo "exit $rc: $out")"
+check "#4870 shares gives the live suite its share of its limit, 60.4 of 77.0, and the case beside it one" "$([ "$rc" = 0 ] && [[ "$out" == *"suite-live"$'\t'"0.784"$'\t'"within"* ]] && [[ "$out" == *"one-lesson"$'\t'* ]] && echo ok || echo "exit $rc: $out")"
 out="$(python3 -B "$TOOL" shares "$WORK/bare.log" 2>&1)"; rc=$?
 check "#4370 shares exits 1 on a run holding no cost line" "$([ "$rc" = 1 ] && [[ "$out" == *"holds no drafts gate cost line"* ]] && echo ok || echo "exit $rc: $out")"
 # The main suite's cost lines, when its log shows them, stand in for its two notes, never for the
@@ -323,6 +321,17 @@ check "#4870 a cold row whose middle is at its line of $cold_line is green" "$([
 judge_tsv cold-past suite-cold within "$cold_past" "$cold_past" "$cold_past" "$cold_past" "$cold_past" "$cold_past" "$cold_past" "$cold_past" "$cold_past"
 out="$(python3 -B "$TOOL" judge "$WORK/cold-past.tsv" 2>&1)"; rc=$?
 check "#4870 and at $cold_past, one thousandth past it, red" "$([ "$rc" = 1 ] && [[ "$out" == "red"$'\t'"suite-cold"$'\t'*"took $cold_past of its limit, past its line of $cold_line"* ]] && echo ok || echo "exit $rc: $out")"
+# suite-live's line is its own, read here as the cold row's is (#4870): at it green, one thousandth
+# past it red.
+live_line="$(line_of suite-live within)"
+check "#4870 the live suite's row has a line of its own, a share of its limit under one, not the rule's" "$([[ "$live_line" =~ ^0\.[0-9]{3}$ ]] && [ "$live_line" != 0.000 ] && [ "$live_line" != 0.800 ] && echo ok || echo "it said $live_line")"
+live_past="$(python3 -c 'import sys; print("%.3f" % (float(sys.argv[1]) + 0.001))' "$live_line" 2>&1)"
+judge_tsv live-at suite-live within "$live_line" "$live_line" "$live_line" "$live_line" "$live_line" "$live_line" "$live_line" "$live_line" "$live_line"
+out="$(python3 -B "$TOOL" judge "$WORK/live-at.tsv" 2>&1)"; rc=$?
+check "#4870 a live suite row whose middle is at its line of $live_line is green" "$([ "$rc" = 0 ] && [[ "$out" == "green"$'\t'"suite-live"$'\t'* ]] && echo ok || echo "exit $rc: $out")"
+judge_tsv live-past suite-live within "$live_past" "$live_past" "$live_past" "$live_past" "$live_past" "$live_past" "$live_past" "$live_past" "$live_past"
+out="$(python3 -B "$TOOL" judge "$WORK/live-past.tsv" 2>&1)"; rc=$?
+check "#4870 and at $live_past, one thousandth past it, red" "$([ "$rc" = 1 ] && [[ "$out" == "red"$'\t'"suite-live"$'\t'*"took $live_past of its limit, past its line of $live_line"* ]] && echo ok || echo "exit $rc: $out")"
 check "#4370 a row nobody named gets the rule's line, so no row is left out" "$([ "$(line_of a-row-added-tomorrow within)" = 0.800 ] && echo ok || echo "it said $(line_of a-row-added-tomorrow within)")"
 
 judge_tsv creep own-suite within 0.700 0.710 0.720 0.730 0.740 0.750 0.760 0.770 0.780
