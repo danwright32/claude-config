@@ -301,6 +301,14 @@ check "#3804 the skill says a branch or pull request holds a session that is not
 check "#3804 the skill says no command lets a session that is not the claimant through" "$(holds "$claiming" 'no command of this script lets it through' 'no word that nothing lets another session through')"
 check "#3804 Finish says what a NOT RELEASED answer means" "$(holds "$finish" '`NOT RELEASED`' 'Finish does not say what a NOT RELEASED answer means')"
 check "#3804 Finish never takes a claim over to clear it" "$(holds "$finish" '`takeover` is never part of finishing' 'Finish does not say takeover is never part of finishing')"
+# claude-config#4515: a claim's short name matches nothing ListAgents prints, so a peer messaged the
+# wrong session. The skill passes this session's ListAgents ref to the claim, says why a script
+# cannot read it, and keeps the session's name and title off the public issue.
+check "#4515 the claim command passes this session's ListAgents ref" "$(holds "$claiming" 'claim-issue.sh claim <owner/repo> <issue number> <branch> <ref>' 'no ref in the claim command')"
+check "#4515 the skill says where the ref is read" "$(holds "$claiming" 'the hex digits in brackets on the first line `ListAgents` prints' 'no word of where the ref comes from')"
+check "#4515 the skill says a script cannot read the ref for itself" "$(holds "$claiming" 'A script cannot read the ref for itself' 'no word of why the ref is passed in')"
+check "#4515 the skill keeps the session's name and title off the issue" "$(holds "$claiming" "never the session's name or title" 'no word that the title stays off the public issue')"
+check "#4515 the skill says what a claim with no ref tells a peer" "$(holds "$claiming" 'so a peer comments on the issue instead' 'no word of a claim with no ref')"
 check "#3804 the skill says a take over ends this session's own claim on that branch with it" "$(holds "$claiming" "this session's own claim on that branch, if it has one, ends with it" 'no word that a take over ends the caller own claim on the branch too')"
 # claude-config#4754: a session can build one issue on more than one branch. The skill says each
 # branch is claimed before its builder starts, that only a claim call adds a branch, and that a
