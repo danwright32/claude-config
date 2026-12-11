@@ -16519,16 +16519,22 @@ status in its task notification (#1579): a job it lists or reports as completed,
 stopped, or one the stopping agent started that its own list leaves out, is one Claude Code has
 finished; a notification with no status (a Monitor event) says nothing of it. That word never ends a
 job, only the measure of its process group does; it changes how the job is named: one whose group
-still runs is named as finished with `kill -TERM -<group>` as the remedy, since TaskStop then
-answers "not running" or "No task found", and one whose group cannot be read is named as unreadable,
-never as running. A job an agent left that is measured as ended is said to this conversation once,
-with Claude Code's last status for it, then never named again (#1517). A background agent listed as
-running with no tool call started or finished for twenty minutes is said to this conversation once,
-with its last tool call (#759). When this conversation is idle (no turn of its own running), that
-notice starts a turn of its own through `$.prompt.submit` instead, waking it once per quiet spell;
-one that reaches the twenty minutes while a turn runs rides on its next tool call, and one that turn
-ends without reading wakes it as the turn ends. A wake that is refused or fails is said once in a
-line and carried on the next tool call instead. While the Mac is asleep the conversation is still
+still runs is named as finished with a signal as the remedy, since TaskStop then answers "not
+running" or "No task found", and one whose group cannot be read is named as unreadable, never as
+running. The remedy is `kill -TERM -<group>` only when ps lists every process in the group as the
+job's own: one its exited shell left to launchd, or a child of one inside the group (#4791). The
+job's shell leads its group, so a group whose leader still runs, or that holds the Claude Code
+process, is someone else's and nothing in it is named. A group holding a process whose parent runs
+outside it (an agent's shell, a terminal) has only the job's own pids named, and a group ps cannot
+list is never advised as a whole. A job an agent left that is measured as ended is said to this
+conversation once, with Claude Code's last status for it, then never named again (#1517). A
+background agent listed as running with no tool call started or finished for twenty minutes is
+said to this conversation once, with its last tool call (#759). When this conversation is idle (no
+turn of its own running), that notice starts a turn of its own through `$.prompt.submit` instead,
+waking it once per quiet spell; one that reaches the twenty minutes while a turn runs rides on its
+next tool call, and one that turn ends without reading wakes it as the turn ends. A wake that is
+refused or fails is said once in a line
+and carried on the next tool call instead. While the Mac is asleep the conversation is still
 woken (it reaches Claude, never Dan) and the agent is noted for the morning report (#1234). A
 session list that cannot be asked is said as such and asked again once a minute later; an unreadable
 record is named (#753). The status bar reads this session's jobs through `$.jobs.list()` and the
