@@ -238,7 +238,7 @@ def main():
     ap.add_argument('--root', required=True)
     ap.add_argument('--judged', action='store_true')
     args = ap.parse_args()
-    found = []
+    found, unread = [], []
     for rel in sys.stdin.buffer.read().decode('utf-8', 'replace').split('\n'):
         rel = rel.strip()
         if not rel.endswith('.sh') or os.path.basename(rel).startswith('test-'):
@@ -247,18 +247,17 @@ def main():
             with open(os.path.join(args.root, rel), encoding='utf-8', errors='replace') as fh:
                 text = fh.read()
         except OSError as e:
-            # A hook it cannot read is not a clean one.
-            found.append('%s:0: could not be read (%s), so its first filter was not judged' % (rel, e.strerror or e))
+            # A hook it cannot read is not a clean one, in either mode.
+            unread.append('%s:0: could not be read (%s), so its first filter was not judged' % (rel, e.strerror or e))
             continue
         findings, judged = judge(rel, text)
         if args.judged:
             print('\n'.join(judged)) if judged else None
         found.extend(findings)
-    if args.judged:
-        return 0
-    for f in found:
+    shown = unread if args.judged else found + unread
+    for f in shown:
         print(f)
-    return 1 if found else 0
+    return 1 if shown else 0
 
 
 if __name__ == '__main__':

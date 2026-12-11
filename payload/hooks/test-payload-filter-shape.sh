@@ -125,6 +125,11 @@ case "$rc:$out" in
   1:*gone.sh*"could not be read"*) check "a listed hook it cannot read fails the scan rather than passing it" ok ;;
   *) check "a listed hook it cannot read fails the scan rather than passing it" "exit $rc: $out" ;;
 esac
+unread="$(printf 'payload/hooks/clean.sh\npayload/hooks/gone.sh\n' | python3 "$SCAN" --root "$TMPROOT" --judged)"; unread_rc=$?
+case "$unread_rc:$unread" in
+  1:*gone.sh*"could not be read"*) check "--judged says a listed hook it cannot read and exits 1, rather than dropping it" ok ;;
+  *) check "--judged says a listed hook it cannot read and exits 1, rather than dropping it" "exit $unread_rc: $unread" ;;
+esac
 judged="$(printf 'payload/hooks/clean.sh\npayload/hooks/branch-only.sh\n' | python3 "$SCAN" --root "$TMPROOT" --judged)"
 [ "$judged" = "payload/hooks/clean.sh:4" ] \
   && check "--judged names the first filter it read, and nothing for a hook with none at its own level" ok \
@@ -134,7 +139,10 @@ judged="$(printf 'payload/hooks/clean.sh\npayload/hooks/branch-only.sh\n' | pyth
 # The real tree: none at all.
 # ---------------------------------------------------------------------------------------------
 FILES="$(bash "$DIR/lib/repo-files.sh" "$ROOT" 2>/dev/null || true)"
-judged="$(printf '%s\n' "$FILES" | python3 "$SCAN" --root "$ROOT" --judged)"
+judged="$(printf '%s\n' "$FILES" | python3 "$SCAN" --root "$ROOT" --judged)"; judged_rc=$?
+[ "$judged_rc" = 0 ] \
+  && check "every hook listed in the tree could be read" ok \
+  || check "every hook listed in the tree could be read" "exit $judged_rc: $judged"
 # A scan that read no filter would pass over everything (L98), so a hook whose first filter is a
 # case pattern must be among those read: review-before-pr-gate.sh's, around its anchored expression.
 case "$judged" in

@@ -2,7 +2,9 @@
 # The first filters claude-config#4570 rewrote from a glob with two working stars to one regular
 # expression anchored by ^.*: review-after-pr-nudge.sh, scratchpad-subagent-gate.sh and
 # server-skill-ask.sh. Each answers every payload as the glob it replaced did, under C and under
-# UTF-8, and a large payload naming the first part many times is read once. Each hook's other
+# UTF-8. The nudge and the scratchpad gate, whose old globs took time in the square of the payload's
+# size, read a large payload naming the first part many times once; server-skill-ask.sh's old glob
+# was never slow, so it has no timing row (said where its rows are). Each hook's other
 # behavior is in its own suite (the nudge's in test-review-before-pr-gate.sh, R24).
 set -uo pipefail
 
@@ -15,7 +17,13 @@ suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$DIR/lib/hang-wait.sh" || { echo "FAIL: lib/hang-wait.sh is missing"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
-WORKDIR="$(mktemp -d)"
+WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/anchored-first-filters.XXXXXXXX")" || WORKDIR=""
+case "${WORKDIR%/}" in
+  ''|/|"${HOME%/}")
+    printf 'SUITE-NOT-RUN %s\n' "mktemp gave no throwaway folder ('$WORKDIR'), so there was nowhere safe to write the payloads"
+    exit 2 ;;
+esac
+[ -d "$WORKDIR" ] || { printf 'SUITE-NOT-RUN %s\n' "mktemp gave '$WORKDIR', which is not a folder"; exit 2; }
 trap 'rm -rf "$WORKDIR"' EXIT
 
 pass=0; fail=0
