@@ -16,6 +16,7 @@ import {
   isDocs,
   issueSubject,
   passKey,
+  placedIn,
   readPass,
   uncovered,
 } from '../hooks/passes.ts'
@@ -1117,4 +1118,15 @@ test('#4768: every decisions line that says a pass was replaced says it as a lis
     ],
   ])
   for (const l of w.decisions()) expect(Object.keys(l)).not.toContain('replacedOffer')
+})
+
+test('where a subject stands is read only from a subject the guard writes: its branch, or its issue as the guard numbers it, and no other spelling of a number', () => {
+  expect(placedIn(`${APP}@12-faster-export`, APP)).toEqual({ branch: '12-faster-export', issue: null, shown: '12-faster-export in app' })
+  for (const n of [5, 13, 4767, 1234567]) expect(placedIn(issueSubject(APP, n), APP)).toEqual({ branch: null, issue: n, shown: `issue ${n} in app` })
+  // Another repository's, and one whose folder only starts with this one's.
+  expect(placedIn(issueSubject('/w/tools', 13), APP)).toBeUndefined()
+  expect(placedIn(issueSubject(`${APP}-old`, 13), APP)).toBeUndefined()
+  expect(placedIn(`tree:${APP}`, APP)).toBeUndefined()
+  // A number the guard never writes names no issue, and is never read as the one it resembles.
+  for (const odd of ['', '0', '007', '+7', '7.0', '1e3', ' 7', '7 ', '12abc', '-7', '99999999999999999999', '0x10']) expect(placedIn(`issue:${APP}#${odd}`, APP)).toBeUndefined()
 })

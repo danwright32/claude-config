@@ -1,6 +1,7 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { HUNDRED } from './fixtures.ts'
+import { earliestClaim } from '../hooks/merged.ts'
 import { APP, KIT, KIT_SCOPE_LIVE, T0, answered, daysMeasured, onBranch, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
 daysMeasured()
@@ -337,4 +338,86 @@ test('a look whose claim of the ten minutes loses to another session asks GitHub
   await bash($, w)
   expect(heads(w)).toEqual([BRANCH])
   expect(missing(w)).toHaveLength(1)
+})
+
+const unreadLooks = (w: TW) => w.logs.filter(l => l.startsWith(FAILED) && l.includes('read when it last asked GitHub about the bigger picks'))
+
+test('a session start that cannot read what the guard keeps of its looks says so, and still asks GitHub and lists the pick that merged', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await w.clock.advance(HOUR)
+  w.tctl.lists[BRANCH] = [{ number: 34, mergedAt: iso(T0 + 30 * MINUTE) }]
+  // The store refuses every read of that record, and of no other.
+  w.tctl.faultsOn = 'merged-sought'
+  w.tctl.readsLeft = 0
+  await again($, w, 's2')
+  expect(heads(w)).toEqual([BRANCH])
+  expect(missing(w)).toEqual([['o1', 'github', 34, SUBJECT]])
+  expect(said(w)).toHaveLength(1)
+  expect(said(w)[0]).toContain(`${BRANCH} in app (offer o1, pull request #34,`)
+  expect(unreadLooks(w)).toHaveLength(1)
+  expect(unreadLooks(w)[0]).toContain('the store could not be read')
+  expect(unreadLooks(w)[0]).toContain('as if none had been asked about before')
+})
+
+test('a look that cannot read when the picks were last asked about says so, and still asks GitHub and says the pick that merged', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await w.clock.advance(HOUR)
+  w.tctl.lists[BRANCH] = [{ number: 34, mergedAt: iso(T0 + 30 * MINUTE) }]
+  // The look's own read of the record is the first, and the seek's the second.
+  w.tctl.faultsOn = 'merged-sought'
+  w.tctl.readFailsAt = 2
+  await bash($, w)
+  expect(heads(w)).toEqual([BRANCH])
+  expect(missing(w)).toEqual([['o1', 'github', 34, SUBJECT]])
+  expect(said(w)).toHaveLength(1)
+  expect(unreadLooks(w)).toHaveLength(1)
+  expect(of(w.events(), 'merged-sought').at(-1)).toMatchObject({ asked: 1, found: 1, failed: 0 })
+})
+
+const failures = (w: TW) => w.logs.filter(l => l.startsWith(FAILED) && l.includes('ask GitHub whether the bigger pick'))
+
+test('a merged pull request GitHub lists with no time it merged at is a read that failed, never one merged before the claim', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await w.clock.advance(HOUR)
+  w.tctl.lists[BRANCH] = [{ number: 34, mergedAt: 'soon' }]
+  await bash($, w)
+  expect(failures(w)).toHaveLength(1)
+  expect(failures(w)[0]).toContain('without saying whether or when it merged')
+  expect(w.kept('result:')).toEqual([])
+  expect(of(w.events(), 'merged-sought').at(-1)).toMatchObject({ asked: 1, found: 0, failed: 1 })
+  w.tctl.lists[BRANCH] = [{ number: 34, mergedAt: iso(T0 + 30 * MINUTE) }]
+  await w.clock.advance(EVERY)
+  await bash($, w)
+  expect(missing(w)).toEqual([['o1', 'github', 34, SUBJECT]])
+})
+
+test('a pull request GitHub lists as closing an issue without saying whether or when it merged is a read that failed, and one it says is open is not', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1', HUNDRED, 'Bigger (Recommended)')
+  expect((await tool($, COVER, { offer: 'o1', issues: [13], path: APP })).deny).toBeUndefined()
+  await w.clock.advance(HOUR)
+  w.tctl.closers = { '13': [{ number: 41, merged: false, mergedAt: null }] }
+  await bash($, w)
+  expect(failures(w)).toEqual([])
+  for (const unread of [{ number: 41, merged: true, mergedAt: null }, { number: 41, mergedAt: iso(T0 + 30 * MINUTE) }, null]) {
+    w.tctl.closers = { '13': [unread as never] }
+    await w.clock.advance(EVERY)
+    await bash($, w)
+    expect(of(w.events(), 'merged-sought').at(-1)).toMatchObject({ asked: 1, found: 0, failed: 1 })
+  }
+  // The same failure, said once.
+  expect(failures(w)).toHaveLength(1)
+  expect(missing(w)).toEqual([])
+  w.tctl.closers = { '13': [{ number: 41, merged: true, mergedAt: iso(T0 + 30 * MINUTE) }] }
+  await w.clock.advance(EVERY)
+  await bash($, w)
+  expect(missing(w)).toEqual([['o1', 'github', 41, `issue:${APP}#13`]])
+})
+
+test('the claim a subject is asked about from is the earliest of its picks, and a pick that does not say when it was claimed is a read that failed, never a claim no merge comes after', () => {
+  expect(earliestClaim([{ at: iso(T0 + HOUR) }, { at: iso(T0) }, { at: iso(T0 + MINUTE) }])).toBe(T0)
+  for (const at of ['never', '', 'yesterday']) expect(() => earliestClaim([{ at: iso(T0) }, { at }])).toThrow('does not say when it was claimed')
 })

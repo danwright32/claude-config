@@ -106,9 +106,10 @@ export const placedIn = (subject: string, main: string): { branch: string | null
     const branch = subject.slice(main.length + 1)
     return { branch, issue: null, shown: `${branch} in ${base(main)}` }
   }
+  // An issue's subject is read back as issueSubject wrote it, so a number spelled any other way names none.
   const lead = `issue:${main}#`
-  const issue = subject.startsWith(lead) ? subject.slice(lead.length) : ''
-  return /^\d+$/.test(issue) ? { branch: null, issue: Number(issue), shown: `issue ${issue} in ${base(main)}` } : undefined
+  const issue = subject.startsWith(lead) ? Number(subject.slice(lead.length)) : 0
+  return Number.isSafeInteger(issue) && issue > 0 && subject === issueSubject(main, issue) ? { branch: null, issue, shown: `issue ${issue} in ${base(main)}` } : undefined
 }
 
 // ---- A pass ----

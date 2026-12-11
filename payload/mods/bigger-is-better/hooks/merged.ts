@@ -17,7 +17,9 @@
 //
 // A caller can rely on: a read of GitHub that fails being said, and never taken for nothing
 // merged (the pick is asked about again, and a failure is said again only after a read of it has
-// worked); a merge found by a look being said to Dan once, in the session that is looking once he
+// worked), and so is a pull request gh lists without saying whether or when it merged; what the
+// guard keeps of its looks, where it cannot be read, being said and costing a seek only the order
+// it asks in; a merge found by a look being said to Dan once, in the session that is looking once he
 // is there to read it, and never after a session start's list has said it; `mergedLooked` and
 // `mergedSaid` never throwing; and a look where the guard keeps no pick costing no write.
 
@@ -103,6 +105,14 @@ async function soughtChanged($: EngineInterface, change: (s: Sought) => Sought |
 
 type Merged = { number: number; at: number }
 const sinceOnly = (merged: readonly Merged[], sinceMs: number): Merged[] => merged.filter(m => m.at >= sinceMs).sort((a, b) => a.at - b.at)
+// One pull request of gh's answer: its merge, or none where it says it has not merged. One that
+// does not say whether or when it merged throws: left out, it would read as not merged.
+const mergeOf = (p: unknown, merged: (p: Record<string, unknown>) => unknown): Merged[] => {
+  const is = isFields(p) ? merged(p) : undefined
+  if (is === false) return []
+  if (!isFields(p) || is !== true || !isCount(p.number) || !isTime(p.mergedAt)) throw new Error('gh listed a pull request without saying whether or when it merged')
+  return [{ number: p.number, at: Date.parse(p.mergedAt) }]
+}
 // What gh answers a question asked in `main`, as any account it is logged in to. Throws where none answers.
 async function answered($: EngineInterface, main: string, args: string[]): Promise<unknown> {
   const r = await askAnyAccount((argv, env) => ran($, argv, { cwd: main, timeoutMs: ASK_MS, ...(env ? { env } : {}) }), args)
@@ -115,7 +125,7 @@ async function branchMerged($: EngineInterface, main: string, branch: string, si
   const listed = await answered($, main, ['pr', 'list', '--head', branch, '--state', 'merged', '--json', 'number,mergedAt', '--limit', '20'])
   if (!Array.isArray(listed)) throw new Error("gh's answer does not read as a list of pull requests")
   return sinceOnly(
-    listed.flatMap((p: unknown) => (isFields(p) && isCount(p.number) && isTime(p.mergedAt) ? [{ number: p.number, at: Date.parse(p.mergedAt) }] : [])),
+    listed.flatMap((p: unknown) => mergeOf(p, () => true)),
     sinceMs,
   )
 }
@@ -132,7 +142,7 @@ async function issueMerged($: EngineInterface, main: string, issue: number, sinc
   // One left out could be the merge, so a list cut short is no answer.
   if (closers.totalCount > closers.nodes.length) throw new Error(`GitHub lists ${closers.totalCount} pull requests as closing the issue and gave ${closers.nodes.length} of them`)
   return sinceOnly(
-    closers.nodes.flatMap((p: unknown) => (isFields(p) && isCount(p.number) && p.merged === true && isTime(p.mergedAt) ? [{ number: p.number, at: Date.parse(p.mergedAt) }] : [])),
+    closers.nodes.flatMap((p: unknown) => mergeOf(p, x => x.merged)),
     sinceMs,
   )
 }
@@ -140,6 +150,13 @@ async function issueMerged($: EngineInterface, main: string, issue: number, sinc
 // ---- The seek ----
 
 type Due<P> = { subject: string; main: string; branch: string | null; issue: number | null; shown: string; picks: P[] }
+
+/** When the earliest of `picks` was claimed. Throws where one does not say when: every merge would compare as before its claim, and the pick would read as not merged. */
+export const earliestClaim = (picks: readonly { at: string }[]): number => {
+  const at = Math.min(...picks.map(p => Date.parse(p.at)))
+  if (Number.isNaN(at)) throw new Error('a pick for it does not say when it was claimed')
+  return at
+}
 
 /**
  * The seek, for the picks handed in that stand in one of `mains`: each whose pass ended is kept as
@@ -174,7 +191,16 @@ export async function picksMerged<P extends Pick, R>($: EngineInterface, picks: 
     else due.set(p.subject, { subject: p.subject, main, ...at, picks: [p] })
   }
   if (!due.size) return seek
-  const before = (await soughtAt($)).sought
+  // A record that cannot be read costs the order the picks are asked about in, and no more.
+  const read = await step(
+    $,
+    'read when it last asked GitHub about the bigger picks',
+    look.mid
+      ? 'they are asked about as if none had been asked about before: one asked about at the last look may be asked about again, and a read of GitHub that failed before may be said again'
+      : 'they are asked about as if none had been asked about before: the same ones may be asked about again before the others',
+    () => soughtAt($),
+  )
+  const before = 'said' in read ? EMPTY : read.value.sought
   const last = (d: Due<P>) => Date.parse(before.asked[d.subject] ?? '') || 0
   const used = (d: Due<P>) => Math.max(...d.picks.map(p => Date.parse(p.used)))
   const order = [...due.values()].filter(d => !look.mid || now - last(d) >= SEEK_EVERY_MS).sort((a, b) => last(a) - last(b) || Number(a.branch === null) - Number(b.branch === null) || used(b) - used(a))
@@ -189,8 +215,10 @@ export async function picksMerged<P extends Pick, R>($: EngineInterface, picks: 
     }
     seek.asked += 1
     asked[d.subject] = iso(now)
-    const since = Math.min(...d.picks.map(p => Date.parse(p.at)))
-    const ask = () => (d.branch !== null ? branchMerged($, d.main, d.branch, since) : issueMerged($, d.main, d.issue ?? 0, since))
+    const ask = async () => {
+      const since = earliestClaim(d.picks)
+      return d.branch !== null ? branchMerged($, d.main, d.branch, since) : issueMerged($, d.main, d.issue ?? 0, since)
+    }
     // The failure reaches the step as it was thrown, so a gone folder is still said as one.
     const s: Stepped<Merged[]> =
       look.mid && before.failing.includes(d.subject)

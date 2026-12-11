@@ -12023,7 +12023,11 @@ merged`, as before; about an issue, one GraphQL question for the issue's
   time, an issue with no closing pull request answers an empty list, and a number that is no
   issue fails with gh's own words
   ([what gh answered](#what-gh-answered-for-an-issues-closing-pull-requests)). A list GitHub
-  says is longer than what it gave is a failed read.
+  says is longer than what it gave is a failed read. So is a pull request listed without
+  saying whether or when it merged: left out of the list it would read as not merged, and
+  compared against a claim its time would come before every one. A pull request GitHub says
+  has not merged is left out, as before. A pick that does not say when it was claimed fails
+  the same way, though the one reader of passes already refuses such a pass.
 - **Said once.** A merge is written down by a write that lands only where the offer has no
   result, so of two sessions that find it one writes it. The look that wrote it adds the offer
   to `unsaid` in the record, and the lines are said from there: taken off the record over the
@@ -12042,6 +12046,12 @@ merged`, as before; about an issue, one GraphQL question for the issue's
 - **The record is replaced where it does not read.** It holds the two times, the failing
   list and what is still to say. One that does not read is said once and started again, since
   left as it was it would stop every look.
+- **A record the store will not give costs the order, never the list.** The seek reads the
+  record for one thing, which branch or issue was asked about longest ago. Where the store
+  refuses that read, or another write changes the record each time it is read, the seek says
+  so and asks as if none had been asked about before. A session start still lists what
+  merged and the results it has. A look may ask about one it asked about at the last look,
+  and may say again a read of GitHub that was already failing.
 
 Not covered, each known:
 
