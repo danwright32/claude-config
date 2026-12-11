@@ -981,6 +981,40 @@ else
   check_eq "#4886 ... and no sleep" "" "$(sleeps)"
 fi
 
+# =================================================================================================
+# 14. What one call costs beyond gh itself: every subshell is a fork of a shell holding this whole
+#     library, and on macOS under load that fork, not gh, is the time (#4934). Counted by a DEBUG
+#     trap that every subshell inherits under functrace, which notes each subshell once, at its
+#     first command; the counter's own subshell for the caller's $( ) is one of those counted.
+# =================================================================================================
+cat > "$WORKDIR/count.sh" <<'CNT'
+count(){ local _lvl=$BASH_SUBSHELL; : > "$FC"; set -o functrace
+  trap '[ "$BASH_SUBSHELL" = "$_lvl" ] || { _lvl=$BASH_SUBSHELL; printf x >> "$FC"; }' DEBUG
+  "$@"
+  trap - DEBUG; set +o functrace; printf '%s' "$(wc -c < "$FC" | tr -d ' ')"; }
+one_sub(){ x="$(echo a)"; }
+two_subs(){ x="$(echo "$(echo a)")"; }
+read1(){ ans="$(gha_gh api repos/a/b)"; }
+write1(){ ans="$(gha_gh api -X POST repos/a/b)"; }
+counts(){ gha_read_counts; }
+replays1(){ gha_read_replays; }
+CNT
+export FC="$WORKDIR/forks"
+scenario $'core 4904 5000 1796938557 -\t{"ok":1}' $'core 4903 5000 1796938557 -\t{"ok":2}' $'core 4902 5000 1796938557 -\t{"ok":3}'
+out="$(run_sh ". $(printf %q "$WORKDIR/count.sh"); echo \"control=\$(count one_sub),\$(count two_subs) read=\$(count read1) again=\$(count read1) write=\$(count write1) counts=\$(count counts) tries=\$(gha_read_counts; echo \$GHA_N_TRIES) refused=\$(gha_read_counts; echo \$GHA_N_REFUSED)\"")"
+check "#4934 the counter counts one subshell as one and a nested one as two, so its numbers mean something" "control=1,2 " "$out"
+check "#4934 a read over the floor costs the caller's subshell and the helper's three: the answer's, and gh and its log's reader either side of the pipe" "read=4 again=4 " "$out"
+check "#4934 so does a write" "write=4 " "$out"
+check "#4934 reading the run's counts of tries and refusals starts no subshell" "counts=0 tries=0 refused=0" "$out"
+check_eq "#4934 every call above reached the stand in gh" "3" "$(calls)"
+scenario $'core 4000 5000 1796938557 - 502\t{"m":1}' $'core 4000 5000 1796938557 -\t[9]' $'core 0 5000 1796938557 - 403\t{"m":1}'
+out="$(GH_ALLOWANCE_RETRIES=1 GH_ALLOWANCE_WAIT=0 run_sh 'gha_gh api repos/a/b >/dev/null; gha_gh api repos/a/c >/dev/null; gha_read_counts; echo "tries=$GHA_N_TRIES refused=$GHA_N_REFUSED same=$([ "$GHA_N_TRIES $GHA_N_REFUSED" = "$(gha_tries) $(gha_refused)" ] && echo yes || echo no)"')"
+check "#4934 the counts read without a subshell are the counts gha_tries and gha_refused print" "tries=1 refused=1 same=yes" "$out"
+scenario $'core 4000 5000 1796938557 -\t[1]'
+run_sh 'gha_checkpoint_open cnt k; gha_gh api x' >/dev/null
+out="$(run_sh ". $(printf %q "$WORKDIR/count.sh"); gha_checkpoint_open cnt k; gha_gh api x >/dev/null; echo \"replays=\$(count replays1) n=\$(gha_read_replays; echo \$GHA_N_REPLAYS) printed=\$(gha_replays)\"")"
+check "#4934 reading a checkpoint's replays starts no subshell, and reads what gha_replays prints" "replays=0 n=1 printed=1" "$out"
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
