@@ -2105,6 +2105,95 @@ run takeover "$REPO" 4754 "$BR_B" "this session posted it before claims named th
 has "#4754 a claim with no session recorded, posted under another such claim: taken over" "TAKEN OVER" "$out"
 has "#4754 a claim with no session recorded, posted under another such claim: it had no name to pass on" "The branch name was not that claim's to pass on" "$out"
 
+# ---- 20. a claim says how a peer reaches its session (claude-config#4515) ----
+# The short name in the marker matches nothing ListAgents prints, so a session that needed the
+# claimant guessed a session and messaged the wrong one. A claim made with the ref ListAgents shows
+# for the claiming session (the "[aad18f]" of its "This session is" line) carries it; one made
+# without says its session cannot be messaged, so a peer comments on the issue instead.
+REF=aad18f
+reach() { echo "$((NOW - $1)) <!-- orchestrate-reach branch=${3:-$MINE} host=$2 ref=$4 -->"; }
+
+# 20a. With a ref: the comment says which ListAgents row to message, and a hidden line carries it.
+new_case
+run claim "$REPO" 4515 "$MINE" "$REF"
+is "#4515 a claim with a ref: exit 0" 0 "$code"
+body="$(cat "$FAKE/posted.1" 2>/dev/null)"
+has "#4515 a claim with a ref names the ListAgents row to message" "message the session ListAgents shows with the ref \`[$REF]\`" "$body"
+has "#4515 a claim with a ref says another Mac lists that row only under Remote Control" "elsewhere it is listed only while the session is on Remote Control" "$body"
+has "#4515 a claim with a ref says which Mac lists it to every session" "Sessions on the personal MacBook see it listed" "$body"
+has "#4515 a claim with a ref says what to do when no row carries it" "Where no row carries that ref, comment on this issue instead." "$body"
+has "#4515 a claim with a ref carries it in a hidden line beside the claim" "<!-- orchestrate-reach branch=$MINE host=$THIS_MAC,session=$SID ref=$REF -->" "$body"
+is "#4515 the claim marker is still the six words every earlier version reads" 1 \
+  "$(awk 'NF == 5 && $1 == "<!--" && $2 == "orchestrate-claim" && $3 ~ /^branch=/ && $4 ~ /^host=/ && $5 == "-->"' "$FAKE/posted.1" 2>/dev/null | wc -l | tr -d ' ')"
+# Every earlier version reads a seven word marker only when its second word is takeover or
+# renewed, so the reach line is passed over there and changes nothing an earlier version decides.
+is "#4515 the reach line is seven words, a shape no earlier version takes for a claim, release, renewal or take over" 1 \
+  "$(awk 'NF == 6 && $1 == "<!--" && $2 == "orchestrate-reach" && $6 == "-->"' "$FAKE/posted.1" 2>/dev/null | wc -l | tr -d ' ')"
+is "#4515 the first line a person reads is unchanged by the ref" \
+  "Claimed for building by an orchestrating session on the personal MacBook at 11:25 AM ET on 2026-11-19, on branch \`$MINE\`. Another session should not start on this issue while the claim stands. If the work is dropped or handed back unfinished, a release is posted here; a claim with no release stops counting after 24 hours." \
+  "$(sed -n 1p "$FAKE/posted.1" 2>/dev/null)"
+
+# 20b. Without a ref: the comment says plainly that its session cannot be messaged.
+new_case
+run claim "$REPO" 4515 "$MINE"
+is "#4515 a claim with no ref: exit 0" 0 "$code"
+body="$(cat "$FAKE/posted.1" 2>/dev/null)"
+has "#4515 a claim with no ref says its session cannot be messaged, and to comment instead" "This claim carries no ListAgents ref, so the session holding it cannot be found to message: to reach it, comment on this issue." "$body"
+lacks "#4515 a claim with no ref carries no reach line" "orchestrate-reach" "$body"
+
+# 20c. A ref that is not a ListAgents ref is refused before anything is read or posted: only hex
+# digits go into the public comment, never a session's title or name.
+for bad_ref in "Project notes/ops" "AAD18F" "aad18f extra" "[aad18f]" "abc" "aad18faad18faad18f"; do
+  new_case
+  run claim "$REPO" 4515 "$MINE" "$bad_ref"
+  is "#4515 a ref that is not one ('$bad_ref'): exit 2" 2 "$code"
+  is "#4515 a ref that is not one ('$bad_ref'): nothing posted" 0 "$(posted_count)"
+  has "#4515 a ref that is not one ('$bad_ref'): says what a ref is" "is not a ListAgents ref" "$out"
+done
+
+# 20d. A peer held by a claim that carries a ref is told which row to message.
+new_case
+{ theirs 3600 claim; reach 3600 "$THIS_MAC,session=$OSID" "$MINE" "$REF"; } >"$FAKE/markers"
+run claim "$REPO" 4515 "$MINE"
+is "#4515 held by a claim with a ref: exit 1" 1 "$code"
+has "#4515 held by a claim with a ref: names the row to message" "to reach its session, message the session ListAgents shows with the ref [$REF]" "$out"
+# The same from the other Mac's claim, read by check.
+new_case
+{ marker 3600 claim "$MINE" "Dans-MacBook-Pro,session=$OSID"; reach 3600 "Dans-MacBook-Pro,session=$OSID" "$MINE" "$REF"; } >"$FAKE/markers"
+run check "$REPO" 4515 "$MINE"
+is "#4515 the other Mac's claim with a ref: exit 1" 1 "$code"
+has "#4515 the other Mac's claim with a ref: names the row and Remote Control" "message the session ListAgents shows with the ref [$REF], listed on this Mac only while it is on Remote Control" "$out"
+
+# 20e. Claims made before refs, or without one, still hold and say to comment on the issue.
+for fixture in theirs unnamed other_mac; do
+  new_case
+  case "$fixture" in
+    theirs) theirs 3600 claim >"$FAKE/markers" ;;
+    unnamed) unnamed 3600 claim "$MINE" Dans-MacBook-Pro >"$FAKE/markers" ;;
+    other_mac) marker 3600 claim "$MINE" "Dans-MacBook-Pro,session=$OSID" >"$FAKE/markers" ;;
+  esac
+  run claim "$REPO" 4515 "$MINE"
+  is "#4515 held by a claim with no ref ($fixture): exit 1" 1 "$code"
+  has "#4515 held by a claim with no ref ($fixture): says to comment on the issue" "it carries no ListAgents ref, so its session cannot be messaged: comment on the issue to reach it" "$out"
+done
+
+# 20f. A ref belongs to the claim it was posted with: a claim the session released and posted again
+# without one carries none, and a reach line naming another session gives this claim nothing.
+new_case
+{
+  theirs 7200 claim; reach 7200 "$THIS_MAC,session=$OSID" "$MINE" "$REF"
+  theirs 5400 release
+  theirs 3600 claim
+} >"$FAKE/markers"
+run claim "$REPO" 4515 "$MINE"
+is "#4515 a claim posted again without its ref: exit 1" 1 "$code"
+lacks "#4515 a claim posted again without its ref: the released claim's ref is not shown" "[$REF]" "$out"
+has "#4515 a claim posted again without its ref: says to comment on the issue" "comment on the issue to reach it" "$out"
+new_case
+{ theirs 3600 claim; reach 3600 "$THIS_MAC,session=$SID" "$MINE" "$REF"; } >"$FAKE/markers"
+run claim "$REPO" 4515 "$MINE"
+lacks "#4515 a reach line naming another session gives the claim no ref" "[$REF]" "$out"
+
 echo ""
 echo "passed: $pass, failed: $fail"
 echo "SUITE-RESULT passed=$pass failed=$fail"
