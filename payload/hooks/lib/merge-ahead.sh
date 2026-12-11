@@ -272,7 +272,8 @@
 # the merge. A consumed tree with no recorded merge time is kept, never deleted. A branch under
 # merge-line/ with no entry here (the other Mac's, or a lost record) is deleted only once its commit
 # is older than --orphan-age, its own runs canceled by its head.
-#   Answer:  sweep: clean calls=1   (nothing under merge-line/ and nothing in the ledger)
+#   Answer:  sweep: clean calls=1   (nothing under merge-line/, nothing in the ledger and no note
+#            left by a killed sweep; with such a note it answers done, carrying it)
 #   or:      sweep: done deleted=<n> canceled=<n> kept=<n> orphans=<n> unread=<n> uncanceled=<n> repriced=<n> unpriced=<n> calls=<n>
 #   (repriced and unpriced: the prices written as unreadable that it took again, and those still unread;
 #   deleted, orphans and canceled also count the branches deleted and the runs canceled by a sweep
@@ -1430,7 +1431,8 @@ cmd_tick(){
       conflict) say_as tick "conflict branch=merge-line/${h:0:16}" ;;
       declined) say_as tick "off $(entry_get "$h" | jq -r '.why // "declined"')" ;;
       canceled|cleaned)
-        entry_set "$h" '.state = "planned" | .merge_sha = null | .runs = [] | .consumer = null | .cost = {} | .restarts = $r | .created = $now' --argjson r "$restarts" --argjson now "$now" ;;
+        # Who ended it, why and when go with it, or a later cancel by another reads as theirs.
+        entry_set "$h" '.state = "planned" | .merge_sha = null | .runs = [] | .consumer = null | .cost = {} | .restarts = $r | .created = $now | del(.ended_by, .why, .ended)' --argjson r "$restarts" --argjson now "$now" ;;
     esac
     entry_set "$h" '.holder = $hold' --argjson hold "$hold"
   else
@@ -1787,7 +1789,7 @@ cmd_sweep(){
       [ "$r_head" = "$msha" ] || continue
       sweep_cancel "$repo" "$id" "$([ "$r_status" != completed ] && echo 1)"
     done
-    case "$state" in planned|ref-created|merged|dispatched) entry_set "$h" '.state = "canceled" | .why = "holder-gone" | .ended = $now' --argjson now "$now" ;; esac
+    case "$state" in planned|ref-created|merged|dispatched) entry_set "$h" '.state = "canceled" | .why = "holder-gone" | .ended = $now | .ended_by = "sweep"' --argjson now "$now" ;; esac
     case "$live" in running) kept=$((kept + 1)); continue ;; unread|uncanceled) continue ;; esac
     cons="$(printf '%s' "$e" | jq -r '.consumer.outcome // ""')"
     merged="$(printf '%s' "$e" | jq -r '.merged.recorded // ""')"
@@ -1888,7 +1890,12 @@ sweep_hold(){
   while [ ! -e "$f" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
 }
 unsaid_file(){ printf '%s/sweep-unsaid' "$line_dir"; }
-unsaid_list(){ sort -u "$(unsaid_file)" 2>/dev/null | grep -E '^(tree [0-9a-f]+|branch merge-line/[^ ]+|run [0-9]+)$'; }
+unsaid_list(){   # only the three kinds of note, one pattern each
+  sort -u "$(unsaid_file)" 2>/dev/null | grep -E \
+    -e '^tree [0-9a-f]+$' \
+    -e '^run [0-9]+$' \
+    -e '^branch merge-line/[^ ]+$'
+}
 unsaid_has(){ grep -q -x -F "$1" "$(unsaid_file)" 2>/dev/null; }
 # Two helpers starting at once sweep at once, so every change to the notes, and one sweep's list,
 # answer and clear together, happen under one lock (lib/pid-lock.sh, sweep-unsaid.lock): a note is
@@ -1933,7 +1940,7 @@ unsaid_clear(){
   local f new; f="$(unsaid_file)"
   [ -n "$1" ] && [ -f "$f" ] || return 0
   new="$f.$$"
-  { grep -v -x -F -f <(printf '%s\n' "$1") "$f" > "$new"; mv -f "$new" "$f"; } 2>/dev/null || { rm -f "$new" 2>/dev/null; die "sweep: could not clear the notes its answer carried from $f."; }
+  { grep -v -x -F -f /dev/stdin "$f" > "$new" <<< "$1"; mv -f "$new" "$f"; } 2>/dev/null || { rm -f "$new" 2>/dev/null; die "sweep: could not clear the notes its answer carried from $f."; }
 }
 unsaid_drop(){
   unsaid_lock

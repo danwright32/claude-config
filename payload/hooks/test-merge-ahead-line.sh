@@ -560,6 +560,15 @@ check "#4772 a tree adopted by a live helper is left alone by another's sweep" "
 consumed(){ upd_world; after >/dev/null; bash "$MA" record-merge --repo "$R" --pr 2 --head "$NH" --now "$NOW" --sha "$MSQ" --merged-at 2033-05-18T04:00:00Z >/dev/null
   refs "[{\"ref\":\"refs/heads/$B\",\"object\":{\"sha\":\"$M\"}}]"; entry_holder_gone; }
 entry_holder_gone(){ local f="$LD/ahead/$H.json"; jq -c --argjson d "$DEAD" '.holder.pid = $d' "$f" > "$f.t" && mv "$f.t" "$f"; }
+# A tree an at-turn ended, started over by a tick and then canceled by a sweep for a gone holder: the
+# at-turn run again finds no live entry and must not answer with the sweep's cancel as its own.
+world; tick >/dev/null; f="$LD/ahead/$H.json"
+jq -c '.state = "canceled" | .why = "outside-move:abc" | .ended = 1 | .ended_by = "at-turn"' "$f" > "$f.t" && mv "$f.t" "$f"
+tick >/dev/null
+check_eq "#4976 a tree started over keeps nothing of who ended it before" "null null null" "$(entry "$H" | jq -r '"\(.ended_by) \(.why) \(.ended)"')"
+entry_holder_gone; refs "[{\"ref\":\"refs/heads/$B\",\"object\":{\"sha\":\"$M\"}}]"; sweep >/dev/null
+check_eq "#4976 the sweep's cancel of a gone holder's tree is recorded as the sweep's" "canceled holder-gone sweep" "$(entry "$H" | jq -r '"\(.state) \(.why) \(.ended_by)"')"
+check "#4976 and an at-turn run again never answers with it" "at-turn: none" "$(at_turn)"
 consumed; put GET "repos/$R/actions/runs?head_sha=$MSQ&event=push&per_page=10" '{"workflow_runs":[{"id":801,"status":"in_progress"}]}'
 check "#4772 a consumed tree is kept while the push to main after its merge still runs" "deleted=0 canceled=0 kept=1" "$(sweep)"
 consumed; put GET "repos/$R/actions/runs?head_sha=$MSQ&event=push&per_page=10" '{"workflow_runs":[{"id":801,"status":"completed"}]}'

@@ -119,7 +119,7 @@ ahead_record_merge(){
   [[ "$at" =~ ^[0-9TZ:-]+$ ]] || at=""
   ahead_call record-merge --repo "$slug" --pr "$pr" --head "$head" --now "$(now)" ${sha:+--sha "$sha"} ${at:+--merged-at "$at"} || return 0
   case "$MAH_ANS" in
-    "recorded sha="*|"already sha="*) mah_ok record-merge ;;
+    "recorded sha="*) mah_ok record-merge ;;
     *) ahead_unread record-merge ;;
   esac
 }
