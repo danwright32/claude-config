@@ -547,9 +547,10 @@ export type ModKitGoalMet = { condition: string; reason: string; id: string }
 /**
  * A gh command as `gh` reads it: its subcommand (`pr`, `api`) and action (`merge`), each empty
  * when absent; each flag with its value, or true for one that takes none; the words that are
- * neither. `named` is the repository it names itself, as owner/name in lower case (-R or --repo,
- * else a github.com link among its positionals, else a `gh repo` owner/name): absent when it names
- * none, so gh takes GH_REPO or the checkout's, null when it names one that cannot be read.
+ * neither. `named` is the repository it names itself, as owner/name in lower case (for `gh pr` and
+ * `gh issue`, a github.com link standing where the pull request or issue is named; else -R or
+ * --repo, else a github.com link among its positionals, else a `gh repo` owner/name): absent when
+ * it names none, so gh takes GH_REPO or the checkout's, null when it names one that cannot be read.
  * `unreadable` marks a flag before the subcommand that is not one of gh's global flags, or one
  * between the subcommand and its action: what it does cannot be said, and `named` is null.
  */

@@ -44,11 +44,14 @@
 // none (Dan, 2026-12-10: "Read the value (Recommended)"), and refused by both where its value is
 // empty, is filled in by the shell, or is no repository gh can read. Whether it REACHES gh is where
 // the two differ on purpose: the gates read the words in order, so they read one that env sets or
-// that stands in front of rtk, and refuse one with sudo, doas, env, exec or xargs standing after
-// it; the mod's reader gives no order, so the mod reads it only on a command typed as it runs or
-// run by rtk, and refuses it behind any other word. A GH_REPO set
+// that stands in front of rtk, and refuse one that sudo or doas gives or that has sudo, doas, env,
+// exec or xargs standing after it; the mod's reader gives no order, so the mod reads it only on a
+// command typed as it runs or run by rtk, and refuses it behind any other word. A GH_REPO set
 // elsewhere in the line (export, a bare assignment, a setting on a shell or a function that runs
 // the merge) is refused by the gates and not seen by the judge, whose night guard refuses the line.
+//
+// A pull request named by a link is merged in the link's repository whatever -R or GH_REPO says,
+// and the rows that carry a link beside each hold both to the link's.
 //
 // `repo` is the repository both must say the merge is about: owner/name in lower case; "" for a
 // merge that names none, so gh merges in the folder's and both must read it as naming none; or null
@@ -169,6 +172,11 @@ export const API_MERGE_CASES: ApiMergeCase[] = [
   {"command": "GH_REPO=acme/other env GH_REPO=acme/widget gh pr merge 7 --squash", "merge": true, "repo": null, "gatesRepo": "acme/widget", "why": "gh merges in the repository GH_REPO names when the command names none (measured on gh 2.88.1), and the gates read it as that one, since they read which word stands before which; the mod's reader gives the settings a command runs with and the words it runs behind, never their order, so behind env or sudo it cannot tell a setting that reaches gh from one that word takes away, and refuses the merge as one whose repository cannot be told"},
   {"command": "GH_REPO=acme/other gh pr merge 7 --squash -R acme/widget", "merge": true, "repo": "acme/widget"},
   {"command": "GH_REPO=acme/other gh pr -R acme/widget merge 7 --squash", "merge": true, "repo": "acme/widget"},
+  {"command": "gh pr merge https://github.com/acme/widget/pull/7 --squash", "merge": true, "repo": "acme/widget"},
+  {"command": "gh pr merge https://github.com/acme/widget/pull/7 --squash -R acme/other", "merge": true, "repo": "acme/widget"},
+  {"command": "gh -R acme/other pr merge https://github.com/acme/widget/pull/7 --squash", "merge": true, "repo": "acme/widget"},
+  {"command": "gh pr -R acme/other merge https://github.com/acme/widget/pull/7 --squash", "merge": true, "repo": "acme/widget"},
+  {"command": "GH_REPO=acme/other gh pr merge https://github.com/acme/widget/pull/7 --squash", "merge": true, "repo": "acme/widget"},
   {"command": "GH_REPO=nonsense gh pr merge 7 --squash", "merge": true, "repo": null},
   {"command": "GH_REPO=\"$R\" gh pr merge 7 --squash", "merge": true, "repo": null},
   {"command": "export GH_REPO=acme/widget && gh pr merge 7 --squash", "merge": true, "repo": "", "gatesRepo": null, "why": "gh merges in the repository an exported GH_REPO names; the gates refuse a merge naming no repository in a line that sets GH_REPO for the shell, and the mod's reader gives a command only the settings written in front of it, so the judge reads this merge as naming none, and the night's own guard refuses every GitHub write in a line that sets a GH_ variable (overnight.ts, hidden)"},

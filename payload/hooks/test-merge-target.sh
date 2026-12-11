@@ -739,6 +739,8 @@ if mt_api_merge_untold "unset GH_REPO; gh pr merge 7"; then fail "#4873 a merge 
 # would be judged as one repository's pull request while gh merges the folder's.
 for c in "GH_REPO=acme/widget env -u GH_REPO gh pr merge 7" "GH_REPO=acme/widget env -i gh pr merge 7" \
          "GH_REPO=acme/widget sudo gh pr merge 7" "GH_REPO=acme/widget doas gh pr merge 7" \
+         "sudo GH_REPO=acme/widget gh pr merge 7" "doas GH_REPO=acme/widget gh pr merge 7" \
+         "env GH_REPO=acme/widget env -u GH_REPO gh pr merge 7" \
          "GH_REPO=acme/widget exec -c gh pr merge 7" "GH_REPO=acme/widget xargs gh pr merge 7" \
          "GH_REPO=acme/widget env -u GH_REPO gh pr merge 7 --body GH_REPO=acme/widget" \
          "GH_REPO=acme/widget env -u GH_REPO gh api -X PUT 'repos/{owner}/{repo}/pulls/7/merge'"; do

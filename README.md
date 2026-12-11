@@ -3603,7 +3603,17 @@ the filter every merge gate asks first, claude-config#3772, below). What counts 
 merge is held to the overnight judge's answer by one table both suites read,
 `payload/mods/scope-modes/tests/api-merge-cases.ts`. Merging one branch into another with no pull
 request (`repos/<o>/<r>/merges`, `mergeBranch`) is refused overnight but not judged by the gates,
-which have no pull request to read, and the table says so.
+which have no pull request to read, and the table says so. Which repository a merge lands in is
+held by the same table (claude-config#4873): every merge row names its repository or says why it
+can name none, and both suites fail on a row that does neither. The gates judge the pull request
+gh merges: the one `-R` or `--repo` names in each place `gh pr merge` takes it, the one a link
+names whatever the flag says, and the one `GH_REPO` names when it is written in front of a merge
+that names no repository itself (Dan, 2026-12-10: "Read the value (Recommended)"). A merge whose
+repository cannot be told is refused, never judged as this folder's: a `GH_REPO` that is empty,
+that the shell fills in, that is no repository gh can read, that is set elsewhere in the line (an
+export, an assignment standing alone, a setting in front of a shell or a function), or that
+`sudo` or `doas` gives or has `sudo`, `doas`, `env`, `exec` or `xargs` standing after it, and a
+merge through `gh api` carrying a repository flag after `api`, which gh api does not take.
 
 The overnight judge reads whether a `gh api` call is GraphQL from the address gh requests too
 (claude-config#4649), in one function its three judges ask (`graphqlCall` in mod-kit's

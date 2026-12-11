@@ -2419,15 +2419,23 @@ is still asked once at bedtime and closed if unanswered.
   The refusal tells Claude to leave the green PR open and note it for the report. Phase 3's bans
   (#834) apply on top; `mayDeploy` lifts only this phase's deploy refusals.
   The daytime merge gates are held to this judge's answer by `tests/api-merge-cases.ts`, which
-  since #1186 also names the repository each merge is about: a `-R` or `--repo` written in front of
-  the subcommand (`gh -R o/x pr merge 7`) is read by both, and a value gh cannot read is a
-  repository that cannot be told to both. A flag this judge does not know in front of a subcommand
-  (`gh -X PUT api ...`) it still refuses as unreadable, where the gates read it as gh does; the
-  table leaves the repository off that row and says why. A `-R` or `--repo` between the subcommand
-  and the action (`gh pr -R o/x merge 7`) it refused the same way before #4788. mod-kit's gh
-  reader now passes that flag over in that place, so this judge reads the command as a merge in
-  o/x. The table's row for that spelling carries no repository, so the reading is held by mod-kit's
-  own test (`tests/gh.test.ts`) and not by the shared table. Since #1188 the
+  since #1186 also names the repository each merge is about, and since #4873 on every merge row:
+  a row names its repository, or says why it can name none (a GraphQL merge, which names its pull
+  request by a node id), and both suites fail on a merge row that does neither. A `-R` or `--repo`
+  is read by both in each place `gh pr merge` takes one (in front of the subcommand, between it and
+  the action as in `gh pr -R o/x merge 7`, and after the action), the last one given winning and a
+  link to the pull request winning over the flag, as gh decides it (measured on gh 2.88.1); a
+  value gh cannot read is a repository that cannot be told to both. `GH_REPO` written in front of
+  a merge that names no repository is read by both as the repository gh merges in (Dan,
+  2026-12-10: "Read the value (Recommended)"), and refused by both where it is empty, is filled in
+  by the shell or is no repository gh can read. Where it may not reach gh the two differ on
+  purpose, and the table says so row by row: the gates read the words in order and refuse it where
+  `sudo` or `doas` gives it or `sudo`, `doas`, `env`, `exec` or `xargs` stands after it; this
+  judge's reader gives no order, so the judge reads it only on a command typed as it runs or run
+  by `rtk` and refuses it behind any other word. A merge through `gh api` carrying a repository
+  flag after `api`, which gh api does not take, is refused by the gates. A flag this judge does
+  not know in front of a subcommand (`gh -X PUT api ...`) it still refuses as unreadable, where
+  the gates read it as gh does, and the table says why on that row. Since #1188 the
   gates' reading is the one every hook shares (`hooks/lib/shell-words.py`), and it also looks past
   the shell's `exec` and `command` in front of gh or git, which this judge does not. Since #4788
   this judge reads a merge sent through GitHub's API with mod-kit's `hooks/apimerge.ts`, kept as
