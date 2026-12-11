@@ -93,8 +93,9 @@
 # itself, so a fresh run asks exactly what it always did. The folder and its files are its owner's
 # alone (700 and 600). The answers are GitHub's own bodies, so a reader keeps them only while a run
 # could still resume: it closes the checkpoint when it ends whole, and keeps it when it was stopped,
-# killed, or left something unread for a read GitHub did not answer. A folder left more than a day is removed by the next open
-# of any checkpoint, whatever its NAME.
+# killed, or left something unread for a read GitHub did not answer. A folder left longer than
+# GH_ALLOWANCE_CHECKPOINT_AGE, past any resume, is removed by the next open of any checkpoint,
+# whatever its NAME.
 #   gha_checkpoint_open NAME KEY    sets and exports GHA_CHECKPOINT; GHA_CKPT_RESUMED is the first
 #                                   run's start (epoch seconds) when it resumed, empty when fresh, and
 #                                   GHA_CKPT_KEPT how many answers it can read back. 1 when the
@@ -412,14 +413,15 @@ gha__ckpt_take(){   # LOCK OWNER
   GHA_CKPT_HOLDER="${holder:-unknown}"
   return 2
 }
-# Removes every reader's checkpoint left more than a day (a setting, not measured), since each
-# holds GitHub's own answers and a reader that never runs again would leave it for good, unless its
-# run still lives.
+# Removes every reader's checkpoint left longer than a run could resume it
+# (GH_ALLOWANCE_CHECKPOINT_AGE, a day by default), since each holds GitHub's own answers and a
+# reader that never runs again would leave it for good, unless its run still lives.
 gha__ckpt_sweep(){   # BASE
-  local d f found
+  local d f found mins
+  mins=$(( ( $(gha__num "${GH_ALLOWANCE_CHECKPOINT_AGE:-}" "$GHA_CKPT_AGE_DEFAULT") + 59 ) / 60 ))
   # Each list is read whole into a variable first, which waits for find, and fed from a here
   # document, whose one line when the list is empty is skipped.
-  found="$(find "$1" -mindepth 2 -maxdepth 2 -type d -mmin +1440 2>/dev/null)"
+  found="$(find "$1" -mindepth 2 -maxdepth 2 -type d -mmin +"$mins" 2>/dev/null)"
   while IFS= read -r d; do
     [ -n "$d" ] || continue
     f="$(gha__ckpt_lockfile "$d")"
@@ -428,7 +430,7 @@ gha__ckpt_sweep(){   # BASE
   done <<FOUND
 $found
 FOUND
-  found="$(find "$1" -mindepth 2 -maxdepth 2 -type f -name '.*.lock*' -mmin +1440 2>/dev/null)"
+  found="$(find "$1" -mindepth 2 -maxdepth 2 -type f -name '.*.lock*' -mmin +"$mins" 2>/dev/null)"
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     case "$f" in

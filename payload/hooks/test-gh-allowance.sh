@@ -658,6 +658,11 @@ run_sh 'gha_checkpoint_open sweep k' >/dev/null
 check_eq "#4830 a checkpoint of this reader left 25 hours is removed when it next opens one" "gone" "$([ -e "$GH_ALLOWANCE_CHECKPOINT_DIR/sweep/stale" ] && echo left || echo gone)"
 check_eq "#4830 ... and so is another reader's" "gone" "$([ -e "$GH_ALLOWANCE_CHECKPOINT_DIR/other/stale" ] && echo left || echo gone)"
 check_eq "#4830 ... while one left 23 hours stays" "left" "$([ -e "$GH_ALLOWANCE_CHECKPOINT_DIR/other/recent" ] && echo left || echo gone)"
+# The sweep keeps what a run could still resume: a resume window set to two days keeps a folder
+# left 25 hours.
+mkdir -p "$GH_ALLOWANCE_CHECKPOINT_DIR/other/longer"; touch -t "$(hours_ago 25)" "$GH_ALLOWANCE_CHECKPOINT_DIR/other/longer"
+GH_ALLOWANCE_CHECKPOINT_AGE=172800 run_sh 'gha_checkpoint_open sweep k' >/dev/null
+check_eq "#4830 with GH_ALLOWANCE_CHECKPOINT_AGE at two days a folder left 25 hours is kept" "left" "$([ -e "$GH_ALLOWANCE_CHECKPOINT_DIR/other/longer" ] && echo left || echo gone)"
 
 # Three runs: the third counts only its own read backs, never those of the run it resumed.
 scenario $'core 4000 5000 1796938557 -\t[1]' $'core 3999 5000 1796938557 -\t[2]'
