@@ -22,21 +22,24 @@ the inline code runs itself is the starter's. It is then one of:
                  call was recorded, or the code ran inline (`python3 -c`, `perl -e`) with no file
 
 Each miss is printed as `MISS: <path> ran gh <word> (<n> calls)`, and the check exits 1 when there is
-any, 0 when none, 2 when called wrongly. A call with no file found is printed with the parent chain
-it had and does not fail the check: no file can be held against the scan for it. A file of records
+any, 0 when none, 2 when called wrongly, and 3 when the check itself crashed (a root git cannot
+list, a scan that raised), so a crash is never read as a miss found. A call with no file found is
+printed with the parent chain it had and does not fail the check: no file can be held against the
+scan for it. A file of records
 that is missing or empty counts no call, and a run with none says nothing was checked rather than
 passing quietly (L98).
 
     gh-call-check.py <repository root> --unrecorded
 
 lists each gh stand-in a suite writes for an interpreter other than bash, which reads no BASH_ENV and
-so is never recorded, and exits 1 when there is any.
+so is never recorded, and exits 1 when there is any, 3 when it crashed.
 """
 
 import importlib.util
 import os
 import re
 import sys
+import traceback
 
 sys.dont_write_bytecode = True
 _here = os.path.dirname(os.path.abspath(__file__))
@@ -395,13 +398,18 @@ def main(argv):
     if len(argv) < 2 or argv[1] in ("-h", "--help"):
         print("usage: gh-call-check.py <repository root> <record file>... | --unrecorded", file=sys.stderr)
         return 2
-    if argv[2:] == ["--unrecorded"]:
-        found = unrecorded(argv[1])
-        for path, n, text in found:
-            print("UNRECORDED: %s:%d: its gh calls are never recorded: %s" % (path, n, text))
-        return 1 if found else 0
-    rc, _ = check(argv[1], argv[2:])
-    return rc
+    try:
+        if argv[2:] == ["--unrecorded"]:
+            found = unrecorded(argv[1])
+            for path, n, text in found:
+                print("UNRECORDED: %s:%d: its gh calls are never recorded: %s" % (path, n, text))
+            return 1 if found else 0
+        rc, _ = check(argv[1], argv[2:])
+        return rc
+    except Exception as e:
+        traceback.print_exc()
+        print("gh-call-check: the check crashed, so no call was checked: %s: %s" % (type(e).__name__, e))
+        return 3
 
 
 if __name__ == "__main__":

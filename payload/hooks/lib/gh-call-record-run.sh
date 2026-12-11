@@ -49,9 +49,17 @@ ghr_check(){
   [ "${#files[@]}" -gt 0 ] || return 0
   out="$(python3 "$GHR_CHECK" "$GHR_ROOT" "${files[@]}" 2>&1)"; rc=$?
   printf '%s\n' "$out" | grep -v '^test code: '
+  # Python exits 1 on an error the check could not catch itself, the same code as a miss, so a 1
+  # counts as misses only when a miss is printed.
   case "$rc" in
     0) return 0 ;;
-    1) echo "  Each MISS is a gh call a suite made from code tools/gh-bulk-scan.py does not see run gh with that word, so a bulk read there would pass the scan. Teach the scan the shape, or route the call through payload/hooks/lib/gh-allowance.sh." ;;
+    1) case $'\n'"$out" in
+         *$'\n''MISS: '*) ;;
+         *) echo "GH CALL CHECK CRASHED (exit 1, naming no MISS), so the gh calls the suites made were not checked."
+            return 1 ;;
+       esac
+       echo "  Each MISS is a gh call a suite made from code tools/gh-bulk-scan.py does not see run gh with that word, so a bulk read there would pass the scan. Teach the scan the shape, or route the call through payload/hooks/lib/gh-allowance.sh." ;;
+    3) echo "GH CALL CHECK CRASHED (exit 3), so the gh calls the suites made were not checked." ;;
     *) echo "GH CALL CHECK COULD NOT RUN (exit $rc), so the gh calls the suites made were not checked." ;;
   esac
   return 1

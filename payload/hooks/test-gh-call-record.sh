@@ -15,9 +15,9 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT="$(cd "$HERE/../.." && pwd)"
+ROOT="$(bash "$HERE/lib/checkout-root.sh" "$HERE/.." 2>/dev/null || true)"
 RECORDER="$HERE/lib/gh-call-record.sh"
-CHECK="$ROOT/tools/gh-call-check.py"
+CHECK="${ROOT:+$ROOT/tools/gh-call-check.py}"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 pass=0; fail=0
@@ -181,9 +181,35 @@ out="$(BASH_ENV="$RECORDER" GH_CALL_RECORD="$NREC" GH_CALL_RECORD_ROOT="$FIX" PA
 check "a node fake behind a bash gh answers" "fake: issue comment 1" "$out"
 check_eq "and is recorded once, by the gh in front of it" 1 "$(wc -l < "$NREC" | tr -d ' ')"
 
-# The checker lives beside the scan in the repository; an installed copy of the hooks has neither.
-if [ ! -f "$CHECK" ]; then
-  echo "SUITE-PART-UNMEASURED the check of recorded calls against the scan, because $CHECK is not here: this copy of the hooks is not inside the repository"
+# 8. lib/gh-call-record-run.sh, the runner's half: a check that cannot run or crashes fails the run
+#    in words of its own, never read as a check that found nothing or one that found misses.
+mkdir -p "$WORK/broken" "$WORK/norecords"
+printf 'x\tgh\t\t\n' > "$WORK/broken/1.ghrec"
+ghr(){ ( . "$HERE/lib/gh-call-record-run.sh"; GHR_CHECK="$WORK/broken/check.py" GHR_ROOT="$WORK"; ghr_check "$1" ); }
+printf 'raise SystemExit(2)\n' > "$WORK/broken/check.py"
+out="$(ghr "$WORK/broken")"; rc=$?
+check_eq "a check that cannot run fails" 1 "$rc"
+check "and says so" "GH CALL CHECK COULD NOT RUN (exit 2)" "$out"
+printf 'raise SystemExit(3)\n' > "$WORK/broken/check.py"
+out="$(ghr "$WORK/broken")"; rc=$?
+check_eq "a check that crashed fails" 1 "$rc"
+check "and says it crashed" "GH CALL CHECK CRASHED (exit 3)" "$out"
+check_not "with no word of misses" "Each MISS" "$out"
+printf 'raise RuntimeError("boom")\n' > "$WORK/broken/check.py"
+out="$(ghr "$WORK/broken")"; rc=$?
+check_eq "a check dying before it could catch its own error fails" 1 "$rc"
+check "and says it crashed, not that it found misses" "GH CALL CHECK CRASHED (exit 1, naming no MISS)" "$out"
+check_not "with no word of misses" "Each MISS" "$out"
+printf 'print("MISS: bin/a.sh ran gh api (1 calls)")\nraise SystemExit(1)\n' > "$WORK/broken/check.py"
+out="$(ghr "$WORK/broken")"; rc=$?
+check_eq "a check that found a miss fails" 1 "$rc"
+check "and says what a miss is" "Each MISS is a gh call a suite made" "$out"
+out="$(ghr "$WORK/norecords")"; rc=$?
+check_eq "with no record file it is quiet and passes" "0:" "$rc:$out"
+
+# The checker and the scan live in the repository; an installed copy of the hooks has neither.
+if [ -z "$ROOT" ] || [ ! -f "$CHECK" ]; then
+  echo "SUITE-PART-UNMEASURED the repository's own fakes (2c), the check of recorded calls against the scan (3 to 6b), the runner's recording (7) and the unrecorded fakes scan (7b), because $HERE/.. is not the payload of a claude-config checkout, so tools/gh-call-check.py is not here"
   echo
   echo "passed: $pass, failed: $fail"
   printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
@@ -292,6 +318,14 @@ git -C "$FIX" rm -q -r --cached mods/again && rm -rf "$FIX/mods/again"
 out="$(python3 "$CHECK" "$FIX" "$WORK/none.rec" 2>&1)"; rc=$?
 check_eq "no record exits 0" 0 "$rc"
 check "and says nothing was checked" "no gh call was recorded, so nothing was checked" "$out"
+
+# 6b. A check that crashes exits 3 in words of its own, never 1, which means a miss was found.
+mkdir -p "$WORK/nogit"
+printf 'x\tgh\tapi\t\n' > "$WORK/nogit.rec"
+out="$(python3 "$CHECK" "$WORK/nogit" "$WORK/nogit.rec" 2>&1)"; rc=$?
+check_eq "a check that crashes (a root git cannot list) exits 3" 3 "$rc"
+check "and says it crashed, naming the error" "gh-call-check: the check crashed, so no call was checked: CalledProcessError" "$out"
+check_not "and names no miss" "MISS:" "$out"
 
 # 7. run-all-tests.sh records the suites that name gh and fails the run on a miss. The repository
 #    carries the check, as this one does; a suite that never names gh is never armed.
@@ -407,17 +441,6 @@ check_not "and one it writes for bash is not" "tests/writes.test.js:2" "$out"
 check "nor one whose text is on the next line" "UNRECORDED: tests/writes.test.js:3" "$out"
 out="$(python3 "$CHECK" "$ROOT" --unrecorded 2>&1)"; rc=$?
 check_eq "the repository writes no gh stand-in the recorder cannot see" "0:" "$rc:$out"
-
-# 8. lib/gh-call-record-run.sh, the runner's half: a check that cannot run fails the run in words of
-#    its own, never read as a check that found nothing.
-mkdir -p "$WORK/broken"
-printf 'x\tgh\t\t\n' > "$WORK/broken/1.ghrec"
-printf 'raise SystemExit(2)\n' > "$WORK/broken/check.py"
-out="$(. "$HERE/lib/gh-call-record-run.sh"; GHR_CHECK="$WORK/broken/check.py" GHR_ROOT="$FIX"; ghr_check "$WORK/broken")"; rc=$?
-check_eq "a check that cannot run fails" 1 "$rc"
-check "and says so" "GH CALL CHECK COULD NOT RUN (exit 2)" "$out"
-out="$(. "$HERE/lib/gh-call-record-run.sh"; GHR_CHECK="$WORK/broken/check.py" GHR_ROOT="$FIX"; ghr_check "$WORK/fx-home")"; rc=$?
-check_eq "with no record file it is quiet and passes" "0:" "$rc:$out"
 
 echo
 echo "passed: $pass, failed: $fail"
