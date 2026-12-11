@@ -9396,22 +9396,22 @@ types, in a folder the gate is certain of, and only to a refusal that is no find
 test file that posts is refused as a post and is told to save a draft, as before. Nothing is refused
 or allowed that was not before. Suite: `test-slack-drafts-mod-tests.sh`.
 
-A word that adds to a name in front of a command (`NAME+=value`) is read two ways, and a line
-either reading refuses is refused (claude-config#4873). The first is the shell's: the word is a
-setting and the command behind it is judged as it is behind `NAME=value`, so a `cd` behind it is
-followed and a `PYTHONPATH+=`, `NODE_OPTIONS+=` or `CURL_HOME+=` is read for what it loads. The
-second is the reading the gate had before the shared reader took such a word for a setting: the
-word is a program the gate does not know, so the words behind it are read as a command it may run
-(the rule described next), and a builtin behind it changes nothing for the commands after it.
-That reading refuses lines the first passes (`X+=1 echo 'python3 post.py'`, a quoted command line
-handed to a program that runs nothing; `X+=1 cd other && python3 post.py`, where post.py posts in
-the folder the line starts in and not in `other`), and no refusal the gate gave is dropped without
-Dan's say, so both are kept. The second reading is the gate run a second time on the same payload
-(`judged_as_before`, the one argument `--adds=name`, the reader's `ADDS_NAME`), only where the
-first reading allowed the call and the reader took such a word for a setting in front of a command
-(its `ADDS_TAKEN`). A statement that only adds to names (`args+=(x)`) reads the same both ways and
-starts no second run. A judgement that needed the second run is never kept in the judgement cache,
-since the files that run read are recorded nowhere, and a refusal only it gives says so.
+A word that adds to a name in front of a command (`NAME+=value`) is read by this gate as the
+command's name, a program it does not know, where the shell and the other gates read it as a
+setting (claude-config#4873). The gate asks the shared reader for that reading (`load_reader`, the
+reader's `ADDS_NAME`), so the words behind such a word are read as a command it may run (the rule
+described next), and a builtin behind it changes nothing for the commands after it. That refuses
+lines the shell would run harmlessly (`X+=1 echo 'python3 post.py'`, a quoted command line handed
+to a program that runs nothing), and it leaves unread what only the shell's reading shows: a `cd`
+behind such a word is not followed (`X+=1 cd other && python3 post.py` is judged by the post.py of
+the folder the line starts in), `CURL_HOME=` and `NODE_OPTIONS=` behind `X+=1` are not read for
+what they load, nor is a `CURL_HOME+=`, `XDG_CONFIG_HOME+=` or `HOME+=` that adds to a value held
+from before the command, and a script with no extension run by its path behind `X+=1` is not
+opened. A `PYTHONPATH+=` and a `NODE_OPTIONS+=` in front of the program itself are read. Judging
+such a line both ways, and refusing what either reading refused, closed those gaps and doubled the
+gate's processor time on every call that reads a script holding such words (`claude-sync lesson
+L174`: 6.7 s against 3.4 s, past the cost limits of `test-slack-drafts-only-gate.sh`), so the gate
+judges each call once, by this reading. Suite: `test-slack-drafts-settings-added-to.sh`.
 
 Since claude-config#3277 the words written after a program the gate does not know are read as the
 command they spell (`lib/unknown-program.py`, `judge_behind_unknown`), one more reading after the
