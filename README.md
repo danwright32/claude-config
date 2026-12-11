@@ -9714,14 +9714,21 @@ main's last 5 readable trees (its `STREAK` setting). It reads each tree's provin
 through that run, and that run's `part-unmeasured-<n>` records, whose retention went from 1 day to
 7 for this. A tree with no live green record, or whose run handed back fewer records than it had
 parts, is skipped and never read as measured; fewer than 5 readable trees in main's newest 20 is a
-warning that the streak was not measured, never a pass. Suite: `tools/test-ci-cold-cost-streak.sh`.
+warning that the streak was not measured, never a pass. Since #4870 two lines start with those
+words, the cold check's (both gates judging the reference commit's copy) and this tree's own copy's
+(suite-live, held to its limit in units), so the streak reads either one. Where the reading was past
+its limit on a change that touched nothing it read, the red tells them apart by whether the line
+names the reference gate's reading: for the cold check the gate's own cost has passed its share,
+cut by cutting the gate or accepted by naming a later reference commit; for this tree's copy the
+suite costs the gate more than its limit in units, cut in the suite or the gate, which no reference
+commit moves. Suite: `tools/test-ci-cold-cost-streak.sh`.
 
 The same tool, on the same walk, asks a second question of those trees (#3863, #4370): has any cost
 row of the drafts gate's suites run close to its limit across them. One run is held to each row's
 limit, with room for one run's scatter, so a steady rise smaller than that room passes on every run
 until one change crosses the limit and fails a pull request that did little to cause it. The rows
 are every one the drafts suites print: the main suite's cold row and every other case of its cost
-log, the scripts suite's budget row (how much of the gate's 11 seconds, a budget it sets and not a measurement, judging
+log but suite-live (below), the scripts suite's budget row (how much of the gate's 11 seconds, a budget it sets and not a measurement, judging
 `bash payload/hooks/test-pr-review.sh` took, #4328) and the runners suite's two long lines rows
 (#4427). Each part keeps the cost lines `python3 tools/gate-cost-rows.py keep` picks out of its log
 and hands them on as `part-cost-rows-<part>`, kept 7 days; the part that ran the main suite still
@@ -9735,7 +9742,16 @@ row's own middles on a healthy main pass 0.800 more often than once in 2,000 win
 rows have lines of their own, measured on 2026-12-10 over 93 runs that proved main's trees
 (three-lessons 0.928, one-lesson 0.826, short-budget 0.841, the budget row 0.813, long-lines-binds
 0.944, long-lines-outside 0.826). The cold row's line is 0.958, refit on 2026-12-10 from the nine
-main runs that turned main red (#4870). The four controls, which the
+main runs that turned main red (#4870). Since #4870 the cold row reads the reference commit's copy
+of `tests/test-claude-sync.sh` (the reference gate, below), so its share moves only when the gate's
+own code does, never with an edit to `claude-sync`, its libs, the suite or a program the suite
+names. On that input the share sits near 0.82 on the Mac, so 0.958 is loose until it is refit from
+the first nine main runs on the frozen input, which #4870 holds. The line has one home,
+`ROW_LINES` in `tools/gate-cost-rows.py`: the two suites that test the rule read it from there and
+make every reading near it from it. This tree's own copy of the suite is still judged cold on every
+run, as suite-live, and printed with the other cases, but it has no share here (`NOT_WATCHED`):
+it moves with every edit to what it reads, and a reading of it past its limit fails its own run.
+The four controls, which the
 main suite holds to read past their limit, say so in their record, and are red when their middle
 falls under 1.200 of it. The limit a run printed is the suite's own figure for that runner, so no
 row's limit is copied anywhere. A run the suite called unmeasured printed its step clock readings
@@ -9924,7 +9940,16 @@ Four cost cases are held to a reference gate, not to a number of units (#4054, #
 three lessons, the short budget case and the cold check of `bash tests/test-claude-sync.sh`. The
 suite unpacks the tree of one fixed commit (`cost_reference commit` in
 `payload/hooks/test-slack-drafts-only-gate.sh`) and, right after each case's own readings, has that
-commit's gate judge the same line from an empty cache on the same machine. The case fails when its
+commit's gate judge the same line from an empty cache on the same machine. For the cold check both
+gates judge that commit's own copy of `tests/test-claude-sync.sh` (#4870): until then the case's gate
+judged this tree's copy, which reaches this tree's `claude-sync` and libs, so every edit to them,
+and one `/bin/mkdir` path the suite named that the gate read in full on Linux, moved the share with
+no change to the gate. On the frozen input today's gate read 5.30 s against the reference gate's
+5.81 on the Mac (least of three, 2026-12-10), a share of about 0.82. This tree's own copy is judged
+cold as well, as suite-live: held to the limit in units (67 on macOS, the line off it) by itself, so
+a slowdown only this tree's suite brings on still fails, and a reading past it on a change that
+touched nothing it read is unmeasured, as below. Its cache is the one the warm case reads back. A
+case held to the reference gate fails when its
 least reading is more than its share over the reference gate's least reading: 16.5 percent for one
 lesson and the short budget case, 13 for three lessons, 11 for the cold check. Why: over 431 attempts
 of the tests workflow from 2026-11-27 to 2026-12-03 the same gate work read up to 30 percent apart in
@@ -9968,7 +9993,9 @@ The reference gate is handed a phase log of its own wherever the case's gate is 
 timing its phases is work the gate does only when asked.
 It costs each run of the suite more cold judgements: reference readings for each of the four cases
 (two at least, and a third after each later reading still past its limit; none where there is no
-reference tree), the slowed copy's own readings of the gate that must fail against the gate itself,
+reference tree), the cold judgement of this tree's own `tests/test-claude-sync.sh` beside the frozen
+one (#4870, about 6 s on the Mac and 6 to 12 s on a runner, estimated), the slowed copy's own
+readings of the gate that must fail against the gate itself,
 a second count of how often
 `claude-sync` is read, and real judgements of a made script of 4,000 commands.
 

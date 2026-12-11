@@ -321,7 +321,7 @@ tree_rows(){
 # the larger of DRIFT_LOOKBACK and WAIT_LOOKBACK, until the second and third questions have their runs (wait_open says the third
 # still needs more). read_n and skipped are the streak's own.
 read_n=0; skipped=0; seen=""; trees=" "; idx=0
-n_ran_out=0; n_untouched=0; n_other=0
+n_ran_out=0; n_untouched=0; n_untouched_units=0; n_other=0
 with_rows=0; bare=0; bare_names=""; unread=0
 # Trees whose lines the reader failed on: downloaded like a tree without a reading, and counted
 # toward the same bound, but named apart with what the reader said.
@@ -431,10 +431,15 @@ while read -r sha tree; do
     read_n=$((read_n + 1))
     # The case has two unmeasured lines, and the red names the cause each tree's line gave: every
     # sample ran out of the gate's seconds (#3406), or the reading was past its limit on a change
-    # that touched nothing the judgement read (#4054), which says main's own gate is past it.
+    # that touched nothing the judgement read (#4054), which says main's own gate is past it. Since
+    # #4870 two cases start with the MARKER: the cold case, where both gates judge the reference
+    # commit's copy of the suite and the line names the reference gate's reading, and this tree's
+    # own copy (suite-live), held to its limit in units, whose line names no reference gate. Past
+    # the limit untouched, the first is the gate's own cost and the second the suite's, so each is
+    # counted and advised apart.
     kind="$(find "$d" -name unmeasured.tsv -type f -exec cat {} + | awk -F'\t' -v s="$SUITE" -v m="$MARKER" '
       $1 == s && index(substr($0, length($1) + 2), m) == 1 && k == "" {
-        k = index($0, "this change touches nothing this judgement read") ? "untouched" : (index($0, "every judgement of this case ran out of the gate") ? "ran-out" : "other")
+        k = index($0, "this change touches nothing this judgement read") ? (index($0, "the reference gate took") ? "untouched" : "untouched-units") : (index($0, "every judgement of this case ran out of the gate") ? "ran-out" : "other")
       }
       END { if (k != "") print k }')"
     if [ -n "$kind" ]; then
@@ -443,13 +448,15 @@ while read -r sha tree; do
       case "$kind" in
         ran-out) n_ran_out=$((n_ran_out + 1)) ;;
         untouched) n_untouched=$((n_untouched + 1)) ;;
+        untouched-units) n_untouched_units=$((n_untouched_units + 1)) ;;
         *) n_other=$((n_other + 1)) ;;
       esac
       if [ "$read_n" -ge "$STREAK" ]; then
         streak=red
         streak_why="it was unmeasured on each of main's last $STREAK readable trees:$seen."
         [ "$n_ran_out" -eq 0 ] || streak_why="$streak_why On $n_ran_out of them every sample ran out of the gate's seconds, so whether the gate has grown past its limit is not known there; read its step clock readings in those runs' logs (#3406)."
-        [ "$n_untouched" -eq 0 ] || streak_why="$streak_why On $n_untouched of them the reading was past its limit on a change that touched nothing the judgement read, so the gate main already holds costs more than its limit allows, whichever change is judged; cut what judging the command costs, or have a later reference commit named (#4054)."
+        [ "$n_untouched" -eq 0 ] || streak_why="$streak_why On $n_untouched of them the reading was past its limit on a change that touched nothing the judgement read, so the gate main already holds costs more than its share over the reference gate allows on the copy of the suite both judge, whichever change is judged; only the gate's own code moves that reading, so cut what the gate costs, or have a later reference commit named (#4054, #4870)."
+        [ "$n_untouched_units" -eq 0 ] || streak_why="$streak_why On $n_untouched_units of them this tree's own copy of the suite read past its limit in units on a change that touched nothing the judgement read, so the suite main already holds costs the gate more than that limit allows, the limit that keeps a judgement inside the gate's 11 s budget; cut what judging the suite costs, in the suite or in the gate, since no reference commit moves that limit (#4870)."
         [ "$n_other" -eq 0 ] || streak_why="$streak_why On $n_other of them the line gave a reason this tool does not know; read it in those runs' records of unmeasured parts."
       fi
     else

@@ -73,7 +73,7 @@ holding none, a code of its own so that a crash, which Python exits 1 on, is nev
 prints, for one run, each row's first reading over the limit that run was held to, to three places,
 and which way it is held, one row a line ("case<TAB>share<TAB>within|past"); a row whose cache was
 never filled (its first reading is of another case) has "unfilled" for its share, and a row
-printed twice in the run or one with no limit has no line. The main suite's cost lines, where its
+printed twice in the run, one with no limit, or one of NOT_WATCHED has no line. The main suite's cost lines, where its
 log shows them, stand in for its two notes, never for another suite's note. judge holds every row
 to THE ONE RULE (#4370, #4619) over lines of "run<TAB>case<TAB>share<TAB>within|past", newest run
 first, a run with no row at all being its name alone on a line: the middle share of the newest
@@ -158,6 +158,20 @@ ROW_LINES = {
 # nine read 0.874 to 0.934, past 0.930 early on 2026-12-07, and in the rise 0.915 to 0.948.
 # The line is 0.958, refit from the nine main runs that 0.930 turned red on 2026-12-10: their middle
 # 0.931 plus 3.29 times the scatter a middle of nine has (1.25 of one run's sd, 0.020, over three).
+# THE COLD ROW NOW READS THE FROZEN INPUT (#4870). Until then the case's own gate judged this tree's
+# claude-sync suite while the reference gate judged the reference commit's copy, so every edit to
+# claude-sync, its libs or the suite (and to a runner's programs the suite names, as one /bin/mkdir
+# path did) moved the share with no change to the gate. Both gates now judge the reference commit's
+# copy, so the share moves only when the gate's code does. On that input today's gate reads about
+# 8.6 percent under the reference gate on the Mac, a share near 0.82, so 0.958 is loose until it is
+# refit from the first nine main runs on the frozen input, which #4870 holds (Dan's choice). This
+# tree's own suite is still judged from an empty cache, as suite-live, and held to the limit in units
+# by itself on every run; it is not watched here (NOT_WATCHED).
+# Rows printed and read like every other, with no share and so no verdict over main's runs: the
+# drafts suite's judgement of this tree's own claude-sync suite (#4870), whose share moves with every
+# edit to claude-sync, its libs and the suite, the drift the cold row was moved off. A reading of it
+# past its limit fails that run, a pull request that touched what it read.
+NOT_WATCHED = ("suite-live",)
 COLUMNS = ("run", "case", "limit", "least", "readings in units", "readings in seconds", "yardstick used",
            "yardstick per reading", "yardstick samples", "yardstick least", "yardstick median",
            "yardstick greatest", "step clock", "cache never filled")
@@ -464,7 +478,7 @@ def run_shares(text, name):
     out = {}
     for r in found:
         case = r["case"]
-        if count[case] > 1:
+        if count[case] > 1 or case in NOT_WATCHED:
             continue
         if r["unfilled"]:
             out[case] = ("unfilled", r["held"])
