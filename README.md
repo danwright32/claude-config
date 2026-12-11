@@ -10057,7 +10057,11 @@ recorded runs are pull request attempts in the order they ran, standing in for m
 it has never yet read. After a fix it stays red until five of the newest nine trees are healthy.
 It watches the drafts gate's suites only; a cost row another suite prints is not read. The two
 long lines rows' lines rest on 18 runs, against 93 for the others, so fit them again once the
-runners suite has proved a few dozen more trees.
+runners suite has proved a few dozen more trees. Since #4816 each long lines figure is the median of
+seven interleaved readings, long-lines-binds is held to 1.22 of the search plus 0.01 s (it was
+1.07), measured from 117 CI runs, and the note goes on to time each part of
+sh_binds beyond the search, which the reader does not read. Its line stays the one fitted under the
+old limit until nine runs of main under the new one can fit it again.
 
 The line is two numbers measured on one day (on the two days before, the middle run
 sits within 1 percent of it). When the gate's work for this command or GitHub's processors change
@@ -13071,7 +13075,11 @@ code it was closed on: the commit that closed it, or the default branch's head a
 close, never today's head. A close below 100%, with no score, an unreadable score or a score for other
 code, gets one comment on the Match issue (the score read, and the way to 100%: score and post, a new
 design round, or an exception Dan approves in the design file) and is reopened; a closed milestone is
-reopened and its comment goes on its Match issue. The comment carries a mark naming that close and is
+reopened and its comment goes on its Match issue. A score naming a commit GitHub answers it does not
+hold (404 or 422, the status gh reports) is a score for other code; any other failed read of that
+commit, a 502 or no answer at all, is a close that could not be checked, so it is left closed, said
+by name and read again next run, as the gate refuses a close on the same reading (#4837).
+The comment carries a mark naming that close and is
 written before the reopen, so a run that dies between the two, or the same run on both Macs, comments
 once; a close made again after the reopen is a new close. A close at 100%, an exception included, is
 left alone, and so is a Match issue GitHub reports closed as not planned or as a duplicate
@@ -16533,16 +16541,22 @@ status in its task notification (#1579): a job it lists or reports as completed,
 stopped, or one the stopping agent started that its own list leaves out, is one Claude Code has
 finished; a notification with no status (a Monitor event) says nothing of it. That word never ends a
 job, only the measure of its process group does; it changes how the job is named: one whose group
-still runs is named as finished with `kill -TERM -<group>` as the remedy, since TaskStop then
-answers "not running" or "No task found", and one whose group cannot be read is named as unreadable,
-never as running. A job an agent left that is measured as ended is said to this conversation once,
-with Claude Code's last status for it, then never named again (#1517). A background agent listed as
-running with no tool call started or finished for twenty minutes is said to this conversation once,
-with its last tool call (#759). When this conversation is idle (no turn of its own running), that
-notice starts a turn of its own through `$.prompt.submit` instead, waking it once per quiet spell;
-one that reaches the twenty minutes while a turn runs rides on its next tool call, and one that turn
-ends without reading wakes it as the turn ends. A wake that is refused or fails is said once in a
-line and carried on the next tool call instead. While the Mac is asleep the conversation is still
+still runs is named as finished with a signal as the remedy, since TaskStop then answers "not
+running" or "No task found", and one whose group cannot be read is named as unreadable, never as
+running. The remedy is `kill -TERM -<group>` only when ps lists every process in the group as the
+job's own: one its exited shell left to launchd, or a child of one inside the group (#4791). The
+job's shell leads its group, so a group whose leader still runs, or that holds the Claude Code
+process, is someone else's and nothing in it is named. A group holding a process whose parent runs
+outside it (an agent's shell, a terminal) has only the job's own pids named, and a group ps cannot
+list is never advised as a whole. A job an agent left that is measured as ended is said to this
+conversation once, with Claude Code's last status for it, then never named again (#1517). A
+background agent listed as running with no tool call started or finished for twenty minutes is
+said to this conversation once, with its last tool call (#759). When this conversation is idle (no
+turn of its own running), that notice starts a turn of its own through `$.prompt.submit` instead,
+waking it once per quiet spell; one that reaches the twenty minutes while a turn runs rides on its
+next tool call, and one that turn ends without reading wakes it as the turn ends. A wake that is
+refused or fails is said once in a line
+and carried on the next tool call instead. While the Mac is asleep the conversation is still
 woken (it reaches Claude, never Dan) and the agent is noted for the morning report (#1234). A
 session list that cannot be asked is said as such and asked again once a minute later; an unreadable
 record is named (#753). The status bar reads this session's jobs through `$.jobs.list()` and the
@@ -17756,12 +17770,17 @@ The review is a script, run by hand or by a session Dan asks:
 `node --experimental-strip-types --no-warnings ~/.claude/hooks/lib/bigger-is-better-review.mjs`,
 with `--since YYYY-MM-DD` to count from a day on. It prints tallies only and writes no file: what
 followed each would have held line, picks by pairing, exemptions, every exempt pairing with the jobs
-it let through, questions unanswered, merges with no result and judgement time. A count nothing
-writes a line for yet prints as not measured, and a pairing with fewer picks than the test bar as
-not yet measured. The end of turn issue review carries one line about the guard, at most once a week
+it let through, questions unanswered, merges with no result, judgement time and how long each
+merge judgment's read of the stored offers took (an `offers-read` line in `events.jsonl` at every
+merge command, with its milliseconds, the offers it read and the picks it looked up, #4811). A
+count nothing writes a line for yet prints as not measured, and a pairing with fewer picks than the
+test bar as not yet measured. The end of turn issue review carries one line about the guard, at most
+once a week
 and only when something needs Dan: errors, a mod that never started, questions unanswered for over a
-day, merges with no result, exemptions past their bar, a record file that could not be read. A clean
-week says nothing. The week restarts in `~/.claude-bigger-is-better/weekly-line.stamp` only once the
+day, merges with no result, exemptions past their bar, a record file that could not be read, a read
+of the stored offers before a merge that took more than half the 10 seconds a guard has. A line that
+goes out names the week's slowest such read. A clean week says nothing. The week restarts in
+`~/.claude-bigger-is-better/weekly-line.stamp` only once the
 review carrying the line went out, and a suite never reaches the real records: under a test run or a
 redirected spool nothing runs unless `CLAUDE_BIGGER_IS_BETTER_DIR` names a folder
 (`docs/mods-design.md`, "Reviews and exempt pairings"). `tests/test-bigger-is-better-records.sh`

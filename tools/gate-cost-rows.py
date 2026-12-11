@@ -58,8 +58,9 @@ Every drafts gate suite's cost rows are read (#4370), not the main suite's alone
 `drafts gate budget on <OS>, judging bash <command>: <seconds> s of the <budget> second budget ...
 (#4328)` is a row named budget-<the command's file name>, held to that budget, and the runners
 suite's `long lines (#4427): ...` note gives two rows, long-lines-outside and long-lines-binds,
-each held to the limit it prints. A record a control writes ("held past this ceiling, a control")
-is held to read past its limit.
+each held to the limit it prints; what the note says after the second limit (since #4816, how many
+readings each figure is the median of and what each part of sh_binds cost) is not read. A record
+a control writes ("held past this ceiling, a control") is held to read past its limit.
 
     python3 tools/gate-cost-rows.py keep <log>
     python3 tools/gate-cost-rows.py shares <log>
@@ -101,7 +102,7 @@ COSTS_NOTE = re.compile(r"drafts gate costs on \S+[^:]*: (.*) \(#3170\)$")
 ENTRY = re.compile(r"^([a-z][a-z-]*) (" + NUM + r") \((.*)\)$")
 MARK = "cost measured (#2918): "
 BUDGET_NOTE = re.compile(r"drafts gate budget on \S+, judging bash (\S+): (" + NUM + r") s of the ([0-9]+) second budget \([0-9]+ percent\), " + NUM + r" s of processor time \(#4328\)$")
-LONG_NOTE = re.compile(r"long lines \(#4427\): sh_binds_outside (" + NUM + r") s against " + NUM + r" s cutting and asking(?:, limit (" + NUM + r") s)?; sh_binds (" + NUM + r") s against " + NUM + r" s searching(?:, limit (" + NUM + r") s)?$")
+LONG_NOTE = re.compile(r"long lines \(#4427\): sh_binds_outside (" + NUM + r") s against " + NUM + r" s cutting and asking(?:, limit (" + NUM + r") s)?; sh_binds (" + NUM + r") s against " + NUM + r" s searching(?:, limit (" + NUM + r") s)?(?:; .*)?$")
 
 # THE ONE RULE (#4370, #4619). Every row is read the way #3863 first read the cold one: each run's
 # FIRST reading as a share of the limit that run was held to, and the middle share of the newest
@@ -133,6 +134,10 @@ LINE = {"within": 0.800, "past": 1.200}
 # the runners suite holds them to) and the scatter a middle of nine has under a normal curve,
 # 1.25 of one run's standard deviation over three: binds middles 0.906 to 0.923 (one run's sd 0.021),
 # outside 0.776 to 0.779 (0.035). Measure each again when its row's limit changes (L316).
+# #4816 widened long-lines-binds' limit from 1.07 of the search to 1.22, each figure a median of
+# seven readings. Under it a run's share falls, so the line fitted under the old limit stays until
+# nine runs of main under the new one can fit its own: until then a rise trips it later, never
+# sooner, and a window of nine holding both old and new shares is not turned red by the new limit.
 ROW_LINES = {
     "suite-cold": 0.958,
     "suite-live": 0.896,
