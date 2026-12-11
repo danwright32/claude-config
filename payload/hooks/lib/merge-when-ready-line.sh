@@ -283,7 +283,7 @@ ahead_after_update(){
 }
 # What the sweep at the start of the run did, said only when it deleted, canceled or could not read.
 ahead_swept(){   # $1 = its answer
-  local d c k o u gone said
+  local d c k o u x gone said
   d="$(num_or "$(ahead_word deleted "$1")" 0)"; c="$(num_or "$(ahead_word canceled "$1")" 0)"
   k="$(num_or "$(ahead_word kept "$1")" 0)"; o="$(num_or "$(ahead_word orphans "$1")" 0)"; u="$(num_or "$(ahead_word unread "$1")" 0)"
   gone=$(( d + o ))
@@ -291,6 +291,11 @@ ahead_swept(){   # $1 = its answer
     said="The merge line's sweep in $slug deleted $gone $([ "$gone" -eq 1 ] && echo branch || echo branches) under merge-line/ and canceled $c $([ "$c" -eq 1 ] && echo run || echo runs) left behind"
     [ "$k" -eq 0 ] || said="$said; $k kept for a run that may still read it"
     say "$said."
+  fi
+  x="$(num_or "$(ahead_word uncanceled "$1")" 0)"
+  if [ "$x" -gt 0 ]; then
+    said="The merge line's sweep in $slug could not cancel $x $([ "$x" -eq 1 ] && echo "run under merge-line/, so it may still be running and its branch was" || echo "runs under merge-line/, so they may still be running and their branches were") left for the next sweep."
+    say "$said"; ahead_spool "$said"
   fi
   if [ "$u" -eq 1 ]; then say "The merge line's sweep in $slug could not read 1 branch or run under merge-line/, so it was left in place."
   elif [ "$u" -gt 1 ]; then say "The merge line's sweep in $slug could not read $u branches or runs under merge-line/, so they were left in place."; fi

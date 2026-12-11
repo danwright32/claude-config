@@ -1129,6 +1129,11 @@ fresh "$OLD" 0 "$GREEN"; switch_on
 printf '%s\n' "done deleted=0 canceled=0 kept=2 orphans=0 unread=0 calls=3" > "$ST/ls-sweep"
 out="$(MWR_LINE_SCRIPT="$AL" run 7 --squash)"; rc=$?
 check_not "#4772 a sweep that only kept what is in use says nothing" "sweep in acme/widget" "$out"
+fresh "$OLD" 0 "$GREEN"; switch_on
+printf '%s\n' "done deleted=0 canceled=0 kept=0 orphans=0 unread=0 uncanceled=2 calls=5" > "$ST/ls-sweep"
+out="$(MWR_LINE_SCRIPT="$AL" run 7 --squash)"; rc=$?
+check "#4772 runs the sweep could not cancel are said, with their branches left for the next sweep" "The merge line's sweep in acme/widget could not cancel 2 runs under merge-line/, so they may still be running and their branches were left for the next sweep." "$out"
+check "#4772 and noted in the issue spool" "could not cancel 2 runs under merge-line/" "$(spool)"
 
 # THE MISSED RUN DETECTOR, after the sweep: this Mac's merges the line should have tested ahead and
 # did not, three running, are said and noted once, with every merge's tally.

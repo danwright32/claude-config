@@ -239,14 +239,15 @@
 # first hundred, in one call, and this Mac's ledger. An entry whose helper is alive (the pid that built it running
 # and, with --turn-dir, its ticket there naming that pid) is left alone. Otherwise a run still going
 # is canceled by its id once its head reads as the line's commit, and the branch is deleted by its
-# exact name once nothing can read it again: at once for a tree never consumed (its runs priced as
-# wasted); for a consumed one, once the push to main after its merge has finished (priced as the
+# exact name once nothing can read it again and GitHub says each such run has ended (a canceled run
+# keeps its branch until a later sweep reads it ended, and a cancel GitHub refuses is counted as
+# uncanceled): for a tree never consumed, then (its runs priced as wasted); for a consumed one, once the push to main after its merge has finished (priced as the
 # line's cost when it ran in full after a hit) or, with no such push found, --retention seconds after
 # the merge. A consumed tree with no recorded merge time is kept, never deleted. A branch under
 # merge-line/ with no entry here (the other Mac's, or a lost record) is deleted only once its commit
 # is older than --orphan-age, its own runs canceled by its head.
 #   Answer:  sweep: clean calls=1   (nothing under merge-line/ and nothing in the ledger)
-#   or:      sweep: done deleted=<n> canceled=<n> kept=<n> orphans=<n> unread=<n> calls=<n>
+#   or:      sweep: done deleted=<n> canceled=<n> kept=<n> orphans=<n> unread=<n> uncanceled=<n> calls=<n>
 #   or:      sweep: unreadable api-error calls=1
 #
 # The line's folder is MWR_LINE_DIR, by default ~/.claude/state/merge-line, never synced.
@@ -1504,7 +1505,7 @@ holder_alive(){   # holder_alive <entry json> <turn dir or empty>
   return 0
 }
 cmd_sweep(){
-  local repo="" turn_dir="" orphan="" keep="" ans n refs entries h e state branch msha runs id deleted=0 canceled=0 kept=0 orphans=0 unread=0 cons merged at pushes c
+  local repo="" turn_dir="" orphan="" keep="" ans n refs entries h e state branch msha runs id deleted=0 canceled=0 kept=0 orphans=0 unread=0 uncanceled=0 cons merged at pushes c live
   now=""
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -1533,13 +1534,20 @@ cmd_sweep(){
     e="$(entry_get "$h")"; state="$(printf '%s' "$e" | jq -r .state)"; branch="$(printf '%s' "$e" | jq -r .branch)"
     if holder_alive "$e" "$turn_dir"; then kept=$((kept + 1)); continue; fi
     # Its holder is gone: a run still going is canceled by its id, once its head reads as the line's.
+    # Its branch and entry stay until GitHub says every such run has ended, since a cancel only asks.
     msha="$(printf '%s' "$e" | jq -r '.merge_sha // ""')"
+    live=""
     for id in $(printf '%s' "$e" | jq -r '.runs[]? | .id // empty'); do
-      read_run "$repo" "$id" || { unread=$((unread + 1)); continue; }
+      read_run "$repo" "$id" || { unread=$((unread + 1)); live=unread; continue; }
       [ "$r_status" != completed ] && [ "$r_head" = "$msha" ] || continue
-      api_s -X POST "repos/$repo/actions/runs/$id/cancel" && canceled=$((canceled + 1))
+      if api_s -X POST "repos/$repo/actions/runs/$id/cancel"; then
+        canceled=$((canceled + 1)); [ -n "$live" ] || live=running
+      else
+        uncanceled=$((uncanceled + 1)); live=uncanceled
+      fi
     done
     case "$state" in planned|ref-created|merged|dispatched) entry_set "$h" '.state = "canceled" | .why = "holder-gone" | .ended = $now' --argjson now "$now" ;; esac
+    case "$live" in running) kept=$((kept + 1)); continue ;; unread|uncanceled) continue ;; esac
     cons="$(printf '%s' "$e" | jq -r '.consumer.outcome // ""')"
     merged="$(printf '%s' "$e" | jq -r '.merged.recorded // ""')"
     if [ -n "$cons" ]; then
@@ -1592,14 +1600,16 @@ cmd_sweep(){
     at="$(printf '%s' "$ans" | jq -r '.committer.date // empty | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601' 2>/dev/null)"
     case "$at" in ''|*[!0-9]*) unread=$((unread + 1)); continue ;; esac
     [ $(( now - at )) -ge "$orphan" ] || { kept=$((kept + 1)); continue; }
-    if api "repos/$repo/actions/runs?head_sha=$msha&per_page=20"; then
-      for id in $(printf '%s' "$ans" | jq -r --arg b "$branch" '.workflow_runs[]? | select(.head_branch == $b and .status != "completed") | .id' 2>/dev/null); do
-        api_s -X POST "repos/$repo/actions/runs/$id/cancel" && canceled=$((canceled + 1))
-      done
-    fi
+    api "repos/$repo/actions/runs?head_sha=$msha&per_page=20" || { unread=$((unread + 1)); continue; }
+    live=""
+    for id in $(printf '%s' "$ans" | jq -r --arg b "$branch" '.workflow_runs[]? | select(.head_branch == $b and .status != "completed") | .id' 2>/dev/null); do
+      if api_s -X POST "repos/$repo/actions/runs/$id/cancel"; then canceled=$((canceled + 1)); [ -n "$live" ] || live=running
+      else uncanceled=$((uncanceled + 1)); live=uncanceled; fi
+    done
+    case "$live" in running) kept=$((kept + 1)); continue ;; uncanceled) continue ;; esac
     if delete_branch "$repo" "$branch"; then orphans=$((orphans + 1)); else unread=$((unread + 1)); fi
   done
-  printf 'sweep: done deleted=%s canceled=%s kept=%s orphans=%s unread=%s calls=%s\n' "$deleted" "$canceled" "$kept" "$orphans" "$unread" "$calls"
+  printf 'sweep: done deleted=%s canceled=%s kept=%s orphans=%s unread=%s uncanceled=%s calls=%s\n' "$deleted" "$canceled" "$kept" "$orphans" "$unread" "$uncanceled" "$calls"
 }
 
 sub="${1:-}"; [ $# -gt 0 ] && shift

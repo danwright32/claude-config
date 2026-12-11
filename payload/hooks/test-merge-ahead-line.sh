@@ -463,9 +463,20 @@ check_eq "#4772 and nothing is written" "" "$(grep -e '-X POST' -e '-X DELETE' "
 world; TICK_PID="$DEAD" tick >/dev/null; refs "[{\"ref\":\"refs/heads/$B\",\"object\":{\"sha\":\"$M\"}}]"
 put GET "repos/$R/actions/runs/501/jobs?filter=all&per_page=100&page=1" "$(job_json 2033-05-18T03:10:00Z)"
 out="$(sweep)"
-check "#4772 a killed helper's entry is cleaned by the next sweep" "deleted=1 canceled=1" "$out"
+check "#4772 a killed helper's run is canceled by the next sweep, its branch kept until the run has ended" "deleted=0 canceled=1 kept=1" "$out"
+check_eq "#4772 and nothing is deleted while it runs" "0" "$(callsof "DELETE repos/$R/git/refs/heads/$B")"
+run_is 501 completed cancelled "$M"
+out="$(sweep)"
+check "#4772 once its run has ended the next sweep deletes the branch" "deleted=1 canceled=0" "$out"
 check_eq "#4772 its branch is deleted by its exact name" "1" "$(callsof "DELETE repos/$R/git/refs/heads/$B")"
 check_eq "#4772 and its wasted run is priced into the ledger" "cleaned 10" "$(entry "$H" | jq -r '"\(.state) \(.cost.ahead)"')"
+# A cancel GitHub refuses is counted and said, and its branch and entry are left for the next sweep.
+world; TICK_PID="$DEAD" tick >/dev/null; refs "[{\"ref\":\"refs/heads/$B\",\"object\":{\"sha\":\"$M\"}}]"
+status POST "repos/$R/actions/runs/501/cancel" 500
+out="$(sweep)"
+check "#4772 a cancel GitHub refuses is counted, never passed over" "deleted=0 canceled=0 kept=0 orphans=0 unread=0 uncanceled=1" "$out"
+check_eq "#4772 and its branch stays, its entry not cleaned" "0 canceled" "$(callsof "DELETE repos/$R/git/refs/heads/$B") $(entry "$H" | jq -r .state)"
+unstatus POST "repos/$R/actions/runs/501/cancel"
 # Adoption: a helper is killed, a new helper adopts the tree, and a third helper's sweep leaves it.
 world; TICK_PID="$DEAD" tick >/dev/null
 TICK_PID=$$ tick >/dev/null
@@ -513,8 +524,11 @@ put POST "repos/$R/actions/runs/555/cancel" ''
 put DELETE "repos/$R/git/refs/heads/merge-line/abc" ''
 check "#4772 a young branch with no entry here is kept" "deleted=0 canceled=0 kept=1 orphans=0" "$(sweep)"
 out="$(SWEEP_NOW=$(( $(jq -rn '"2033-05-18T03:00:00Z" | fromdateiso8601') + 30001 )) sweep)"
-check "#4772 an old branch with no entry here is deleted by age" "canceled=1 kept=0 orphans=1" "$out"
+check "#4772 an old branch with no entry here has its run canceled, and is kept while the run ends" "canceled=1 kept=1 orphans=0" "$out"
 check_eq "#4772 only its own run is canceled, never a run of another branch on that commit" "1 0" "$(callsof 'runs/555/cancel') $(callsof 'runs/556/cancel')"
+put GET "repos/$R/actions/runs?head_sha=$T2&per_page=20" '{"workflow_runs":[{"id":555,"head_branch":"merge-line/abc","status":"completed"},{"id":556,"head_branch":"feat/x","status":"queued"}]}'
+out="$(SWEEP_NOW=$(( $(jq -rn '"2033-05-18T03:00:00Z" | fromdateiso8601') + 30001 )) sweep)"
+check "#4772 and is deleted by age once its run has ended" "canceled=0 kept=0 orphans=1" "$out"
 world; status GET "repos/$R/git/matching-refs/heads/merge-line/?per_page=100" 502
 check_eq "#4772 a list GitHub will not give is unreadable, never clean" "sweep: unreadable api-error calls=1" "$(sweep)"
 
