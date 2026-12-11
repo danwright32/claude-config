@@ -79,7 +79,8 @@
 # under ~/.claude/state/gh-checkpoints: a run stopped or killed part way, run again with the same
 # arguments within a day, says it resumed, keeps the clock the stopped run's windows ended at, reads
 # back what that run read and asks GitHub for the rest, and calls= counts only what it asked. The
-# checkpoint is removed once a run reaches its end. A window costs the calls above; at 4,500 calls an
+# checkpoint is removed once a run measures every window; a run that left a window unmeasured keeps
+# it, so the next run reads back what this one read. A window costs the calls above; at 4,500 calls an
 # hour above the default floor, the hours a run takes are its calls over 4,500, each hour past the
 # first one wait for the reset (an estimate from those figures, not a measurement).
 #

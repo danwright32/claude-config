@@ -8,7 +8,8 @@ place of running gh itself:
     run(ARGS, exe=None, **kw)  `gh ARGS` through the helper, as subprocess.run would run it
                                (output captured as text unless the caller says otherwise); exe is
                                the gh to run when it is not the one on PATH. Raises
-                               Stopped when the run is stopped: the call was not made, or a paged
+                               Stopped when the run is stopped: the call was not made, GitHub
+                               refused it for the rate limit (it was made), or a paged
                                listing stopped between pages (without --slurp its pages so far
                                are on e.stdout; with --slurp e.stdout is empty, since its pages
                                are printed only once the listing is whole).
