@@ -25,7 +25,8 @@ WHAT IT DOES NOT SEE. A first filter written as a regular expression, one that c
 defined elsewhere or in a library, and a pattern held in a variable are not judged.
 
 Usage: the files to read, relative to --root, one per line on stdin. Prints `path:line: pattern` for
-each finding, and exits 1 when any is found and 0 when none is. With --judged it prints `path:line`
+each finding, a listed file it could not read among them, and exits 1 when any is found and 0 when
+none is. With --judged it prints `path:line`
 for each filter statement it read instead, so a caller can tell a clean tree from an unread one.
 """
 import argparse
@@ -245,7 +246,9 @@ def main():
         try:
             with open(os.path.join(args.root, rel), encoding='utf-8', errors='replace') as fh:
                 text = fh.read()
-        except OSError:
+        except OSError as e:
+            # A hook it cannot read is not a clean one.
+            found.append('%s:0: could not be read (%s), so its first filter was not judged' % (rel, e.strerror or e))
             continue
         findings, judged = judge(rel, text)
         if args.judged:

@@ -120,6 +120,11 @@ for f in branch-only.sh file-read.sh test-shapes.sh clean.sh; do
     && check "$f is not reported" ok \
     || check "$f is not reported" "exit $rc: $out"
 done
+scan gone.sh
+case "$rc:$out" in
+  1:*gone.sh*"could not be read"*) check "a listed hook it cannot read fails the scan rather than passing it" ok ;;
+  *) check "a listed hook it cannot read fails the scan rather than passing it" "exit $rc: $out" ;;
+esac
 judged="$(printf 'payload/hooks/clean.sh\npayload/hooks/branch-only.sh\n' | python3 "$SCAN" --root "$TMPROOT" --judged)"
 [ "$judged" = "payload/hooks/clean.sh:4" ] \
   && check "--judged names the first filter it read, and nothing for a hook with none at its own level" ok \

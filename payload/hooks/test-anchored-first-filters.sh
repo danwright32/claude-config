@@ -23,8 +23,14 @@ ok(){ pass=$((pass + 1)); }
 bad(){ fail=$((fail + 1)); echo "FAIL: $1"; }
 check_eq(){ if [[ "$3" == "$2" ]]; then ok; else bad "$1 (expected '$2', got '$3')"; fi; }
 
-UTF8_LOCALE="$(locale -a 2>/dev/null | grep -i -m1 -E '^(en_US|C)\.utf-?8$')"
-[ -n "$UTF8_LOCALE" ] || echo "SUITE-PART-UNMEASURED the filters under a UTF-8 locale: locale -a lists neither en_US.UTF-8 nor C.UTF-8"
+# The UTF-8 locale this machine has, from the shared helper, and only where bash's =~ is measured to
+# stop at a byte that is not UTF-8 under it: elsewhere it falls back to C and those rows would pass
+# with or without the filters' LC_ALL=C.
+. "$DIR/lib/test_bad_byte_locale.sh" || bad "lib/test_bad_byte_locale.sh is missing, so the rows have no UTF-8 locale to run under"
+UTF8_LOCALE=""
+if declare -F bad_byte_measured >/dev/null && bad_byte_measured regex "the anchored first filters under a UTF-8 locale"; then
+  UTF8_LOCALE="$(bad_byte_locale)"
+fi
 
 # sentinel <hook>: a copy of the hook whose lib/hook-notice.sh, the first library each loads once
 # its filter has let a payload through, only marks that it was reached. A payload the filter let
