@@ -171,7 +171,10 @@ world; echo 502 > "$FX/remaining"
 out="$(GH_ALLOWANCE_WAIT=0 GH_ALLOWANCE_NOW=1796938000 GHA_FAKE_ALLOWANCE="core 0 5000 1796938557" GHA_FAKE_REMAINING_FILE="$FX/remaining" price)"
 check_eq "#4830 a price stopped at the floor without the wait is unreadable for the floor" "price: unreadable allowance-floor calls=4" "$out"
 check "#4830 ... and says it picks up from its checkpoint" "picks up from its checkpoint" "$(cat "$WORKDIR/stderr")"
-out="$(GH_ALLOWANCE_WAIT=0 price)"
+# The checkpoint's age is read on the helper's clock, so a run again on the real clock would find
+# the pinned first run more than a day old, once the real date passes it, and start afresh.
+AGAIN=1796938600
+out="$(GH_ALLOWANCE_WAIT=0 GH_ALLOWANCE_NOW=$AGAIN price)"
 check_eq "#4830 run again, it gives the same price, counting as calls only the five it asked" "${WHOLE/calls=9/calls=5}" "$out"
 check_eq "#4830 ... nine calls over both runs, as one whole run makes" "9" "$(calls)"
 check "#4830 ... saying it resumed" "price resumes the run started at" "$(cat "$WORKDIR/stderr")"
@@ -183,7 +186,7 @@ GH_ALLOWANCE_WAIT=0 GH_ALLOWANCE_NOW=1796938000 GHA_FAKE_ALLOWANCE="core 0 5000 
 ck="$(ls -d "$GH_ALLOWANCE_CHECKPOINT_DIR"/merge-ahead-price/*)"; lock="${ck%/*}/.${ck##*/}.lock"
 check_eq "#4830 a price stopped at the floor lets go of its checkpoint's lock, keeping the folder" "gone|kept" "$([ -e "$lock" ] && echo left || echo gone)|$([ -d "$ck" ] && echo kept || echo gone)"
 printf '%s\n' "$$" > "$lock"; : > "$FX/gh-calls"
-out="$(GH_ALLOWANCE_WAIT=0 price)"
+out="$(GH_ALLOWANCE_WAIT=0 GH_ALLOWANCE_NOW=$AGAIN price)"
 check_eq "#4830 a price whose checkpoint another live run holds is unreadable for it, before any call" "price: unreadable another-run $$ calls=0" "$out"
 check "#4830 ... the helper saying which run and what to do" "another run (pid $$) has the checkpoint" "$(cat "$WORKDIR/stderr")"
 check_eq "#4830 ... asking GitHub nothing" "0" "$(grep -c . "$FX/gh-calls")"
