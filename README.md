@@ -5395,10 +5395,10 @@ the whole gate, lifts it too, while `ALLOW_NO_SCREENSHOTS=1` lifts it alone.
 
 A rule no word lifts has a row too, with no word in it (#4878); the table above lists each
 one. Every word the rule's hook takes is tried against it, and a word that starts to let a merge
-past it fails the suite. A refusal there has no word of its own to name, so the suite's case says which words are that rule's alone. Such a rule
-is never a part of another, since a word that lifts a rule lifts its parts. What the suite cannot
-see is a word read in a spelling other than the two the hooks use (a glob in a case, and a grep),
-unless its name starts `ALLOW_` or `SKIP_`.
+past it fails the suite. Such a refusal names no word that lifts it, so each case names the words
+its refusal holds as that rule's own. Such a rule is never a part of another, since a word that
+lifts a rule lifts its parts. What the suite cannot see is a word read in a spelling other than
+the two the hooks use (a glob in a case, and a grep), unless its name starts `ALLOW_` or `SKIP_`.
 
 #### A pull request opens only once its branch's reviews are done (#4358)
 
