@@ -268,10 +268,13 @@ ahead_after_update(){
   case "$net" in ''|*[!0-9.]*) net="not measured" ;; *) net="$net Linux minutes" ;; esac
   case "$verdict" in
     waiting) mah_ok after-update; return 0 ;;
-    # Held by the floor, no fault of the line: asked again at the next look.
-    unreadable) [ "$(printf '%s' "$ans" | cut -d ' ' -f 2)" = allowance-floor ] || { ahead_unread after-update; return 0; }
-      mah_ok after-update
-      ahead_once "floor:after:$head" "The merge line did not read whether #$pr's own run stood on its ahead test: the GitHub allowance is under the floor kept for merges." || true
+    # A read it could not make is an answer, never a fault: asked again at the next look.
+    unreadable) mah_ok after-update
+      if [ "$(printf '%s' "$ans" | cut -d ' ' -f 2)" = allowance-floor ]; then
+        ahead_once "floor:after:$head" "The merge line did not read whether #$pr's own run stood on its ahead test: the GitHub allowance is under the floor kept for merges." || true
+      else
+        ahead_once "unreadable:after:$head" "The merge line could not read whether #$pr's own run stood on its ahead test (${ans% calls=*}), so it asks again at the next look." || true
+      fi
       return 0 ;;
     none) mah_ok after-update; ahead_after_for="$head"; return 0 ;;
     hit|miss-tree|reused-other|full-despite-match|wasted-*) mah_ok after-update; ahead_after_for="$head"; ahead_line="$verdict" ;;

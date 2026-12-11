@@ -1039,6 +1039,15 @@ check "#4841 an after-update held by the allowance floor is said as that" "The m
 check_eq "#4841 once" "1" "$(printf '%s\n' "$out" | grep -c "floor kept for merges")"
 check_eq "#4841 and is no fault of the line" "0" "$(find "$MWR_LINE_DIR" -name 'faults.after-update' 2>/dev/null | grep -c .)"
 check_eq "#4841 and the run merges" "0|1" "$rc|$(count gh-calls "^pr merge 7 --repo acme/widget --squash --match-head-commit $NEW")"
+# Any read the after-update could not make is in its contract, never a fault: said once, asked again.
+ahead_world
+printf '%s\n' "passed run=501 url=$AURL calls=3" > "$ST/ls-tick"
+printf '%s\n' "passed run=501 url=$AURL calls=3" > "$ST/ls-at-turn"
+printf '%s\n' "unreadable api-error runs of the head calls=1" > "$ST/ls-after-update"
+ahead_run
+check "#4772 an after-update GitHub would not answer is said as unreadable" "The merge line could not read whether #7's own run stood on its ahead test (unreadable api-error runs of the head), so it asks again at the next look." "$out"
+check_eq "#4772 and is no fault of the line" "0" "$(find "$MWR_LINE_DIR" -name 'faults.after-update' 2>/dev/null | grep -c .)"
+check_eq "#4772 and the run merges, recorded" "0|1" "$rc|$(args_of record-merge | grep -c .)"
 
 # AN OUTSIDE MOVE OF MAIN: the tree built before it was canceled and built again, which is said.
 ahead_world
