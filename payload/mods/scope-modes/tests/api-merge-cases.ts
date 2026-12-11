@@ -37,8 +37,9 @@
 //                sends nothing. GH_REPO fills an endpoint's {owner}/{repo} (and :owner/:repo)
 //                placeholders; an endpoint that names its repository is not moved by it.
 //   GraphQL      names the pull request by a node id, so neither a flag nor GH_REPO moves it.
-// The rows #1186 added for a flag in front of `api` hold both recognisers to reading it as the
-// repository of a placeholder endpoint, which passes no merge gh would make, since gh makes none.
+// The rows #1186 added for a flag in front of `api` hold both recognisers to judging the call as a
+// merge into the repository the flag names, as if it filled the endpoint's placeholders. gh refuses
+// such a call and merges nothing, so that reading can let no real merge through.
 //
 // GH_REPO written in front of the command is read by both as the repository of a merge that names
 // none (Dan, 2026-12-10: "Read the value (Recommended)"), and refused by both where its value is
@@ -56,8 +57,7 @@
 // A setting written NAME+=value in front of the command adds the value to what the name already
 // holds, and the shell runs the command all the same (bash and zsh, checked with printenv). Both
 // read it as a setting, so the merge behind it is a merge, and the rows carry it in front of each
-// route. GH_REPO+= is refused by both (Dan, 2026-12-10: "1.1 Fold into #4873 (Recommended)"):
-// what it adds to is the session's GH_REPO, which the command does not show. GH_HOST+= is refused
+// route. GH_REPO+= is refused by both: what it adds to is the session's GH_REPO, which the command does not show. GH_HOST+= is refused
 // by both the same way on every route, a merge that names its repository included: gh sends
 // every call that names no host of its own to the host GH_HOST names (#4382), a repository
 // written owner/name and a GraphQL call among them.

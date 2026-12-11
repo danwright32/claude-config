@@ -3418,7 +3418,9 @@ mt__push_elsewhere() {  # $1 = command
       case "${PS__R_CMD[$i]}" in
         pushd|pushd[[:space:]]*) MT__PUSH_ELSE=pushd ;;
         export[[:space:]]*GIT_DIR=*|declare[[:space:]]*GIT_DIR=*|typeset[[:space:]]*GIT_DIR=*) MT__PUSH_ELSE=GIT_DIR ;;
+        export[[:space:]]*GIT_DIR+=*|declare[[:space:]]*GIT_DIR+=*|typeset[[:space:]]*GIT_DIR+=*) MT__PUSH_ELSE=GIT_DIR ;;
         export[[:space:]]*GIT_WORK_TREE=*|declare[[:space:]]*GIT_WORK_TREE=*|typeset[[:space:]]*GIT_WORK_TREE=*) MT__PUSH_ELSE=GIT_WORK_TREE ;;
+        export[[:space:]]*GIT_WORK_TREE+=*|declare[[:space:]]*GIT_WORK_TREE+=*|typeset[[:space:]]*GIT_WORK_TREE+=*) MT__PUSH_ELSE=GIT_WORK_TREE ;;
         *--git-dir*) if ps_runs_at git "$i" push; then MT__PUSH_ELSE=--git-dir; fi ;;
         *--work-tree*) if ps_runs_at git "$i" push; then MT__PUSH_ELSE=--work-tree; fi ;;
       esac
@@ -3433,8 +3435,8 @@ mt__push_elsewhere() {  # $1 = command
 $seg
 MTCRUDE
     case "$seg" in
-      *GIT_DIR=*) MT__PUSH_ELSE=GIT_DIR ;;
-      *GIT_WORK_TREE=*) MT__PUSH_ELSE=GIT_WORK_TREE ;;
+      *GIT_DIR=*|*GIT_DIR+=*) MT__PUSH_ELSE=GIT_DIR ;;
+      *GIT_WORK_TREE=*|*GIT_WORK_TREE+=*) MT__PUSH_ELSE=GIT_WORK_TREE ;;
       *--git-dir*) MT__PUSH_ELSE=--git-dir ;;
       *--work-tree*) MT__PUSH_ELSE=--work-tree ;;
     esac

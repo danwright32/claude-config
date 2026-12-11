@@ -590,6 +590,20 @@ case "$( PS_SHELL_WORDS="$nopy_root/no-such-shell-words.py"; mt_reader_absent_wh
   *) fail "the sentence about an absent shell-words.py does not name it" ;;
 esac
 
+# GIT_DIR or GIT_WORK_TREE added to with += names another repository just as = does, whether it is
+# exported first or read from the crude cut when the reader is gone (claude-config#4873).
+for c in 'export GIT_DIR+=/x; git push origin HEAD:main' 'declare -x GIT_WORK_TREE+=/x; git push origin HEAD:main' \
+  'export GIT_DIR=/x; git push origin HEAD:main'; do
+  if mt__push_elsewhere "$c"; then pass; else fail "#4873 a push after $c is not seen as in another repository"; fi
+done
+for c in 'GIT_DIR+=/x git push origin HEAD:main' 'GIT_WORK_TREE+=/x git push origin HEAD:main' \
+  'GIT_DIR=/x git push origin HEAD:main'; do
+  if ( PS_SHELL_WORDS="$nopy_root/no-such-shell-words.py"; mt__push_elsewhere "$c" ); then pass; else
+    fail "#4873 with no reader, a push behind ${c%% *} is not seen as in another repository"; fi
+done
+if mt__push_elsewhere 'NOTE+=/x git push origin HEAD:main'; then
+  fail "#4873 control: a push behind another name added to is taken as in another repository"; else pass; fi
+
 # The sentence every gate says it with, one vocabulary rather than one wording per gate (L613).
 # It has to NAME the interpreter, or it is the message this issue exists to replace.
 reader_why="$(mt_reader_absent_why)"
