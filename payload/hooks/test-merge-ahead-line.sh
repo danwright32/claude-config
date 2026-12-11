@@ -240,6 +240,18 @@ check_eq "#4772 so it is sent twice in all" "2" "$(callsof dispatches)"
 unsent "$((NOW - 10))"; out="$(tick)"
 check_not "#4772 one recorded seconds ago is waited for, never sent again" "resent=" "$out"
 check_eq "#4772 and not sent again" "1" "$(callsof dispatches)"
+# Only a lookup that read GitHub's list of runs may say no run started: a refused lookup, or an
+# answer that is not that list, leaves the record as it is for the next tick, said as unreadable.
+unsent "$((NOW - 600))"; status GET "repos/$R/actions/workflows/tests.yml/runs?branch=$B&event=workflow_dispatch&head_sha=$M&per_page=5" 502; out="$(tick)"
+check "#4772 a refused lookup of runs is said as unreadable" "tick: unreadable api-error runs of $B" "$out"
+check_eq "#4772 and the old dispatch is not sent again" "1" "$(callsof dispatches)"
+check_eq "#4772 and its record is kept for the next tick" "true" "$(jq -r '.runs[0].dispatched' "$LD/ahead/$H.json")"
+unstatus GET "repos/$R/actions/workflows/tests.yml/runs?branch=$B&event=workflow_dispatch&head_sha=$M&per_page=5"
+for body in 'not json' '{"message":"Server Error"}'; do
+  unsent "$((NOW - 600))"; put GET "repos/$R/actions/workflows/tests.yml/runs?branch=$B&event=workflow_dispatch&head_sha=$M&per_page=5" "$body"; out="$(tick)"
+  check "#4772 a runs answer that is not a list of runs ($body) is said as unreadable" "tick: unreadable api-error runs of $B" "$out"
+  check_eq "#4772 and the old dispatch is not sent again ($body)" "1" "$(callsof dispatches)"
+done
 # A dispatch GitHub refuses is taken back out of the record, so the next tick sends it again.
 world; status POST "repos/$R/actions/workflows/tests.yml/dispatches" 502
 check "#4772 a dispatch GitHub refuses is unreadable" "tick: unreadable api-error dispatch of tests.yml on $B (502)" "$(tick)"

@@ -1078,6 +1078,8 @@ read_run(){   # read_run <repo> <run id>; 1 when unread
 find_run(){   # find_run <repo> <workflow> <branch> <sha>
   f_id=""
   api "repos/$1/actions/workflows/$2/runs?branch=$3&event=workflow_dispatch&head_sha=$4&per_page=5" || return 1
+  # Only GitHub's list of runs can say no run started; any other answer is a lookup that read nothing.
+  [ "$(printf '%s' "$ans" | jq -r '.workflow_runs | type' 2>/dev/null)" = array ] || return 1
   f_id="$(printf '%s' "$ans" | jq -r --arg s "$4" '[.workflow_runs[]? | select(.head_sha == $s)] | sort_by(.id) | .[0].id // empty' 2>/dev/null)"
   return 0
 }
