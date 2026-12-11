@@ -126,6 +126,8 @@ GHD="$TMPROOT/gh-bin"; mkdir -p "$GHD"; GH_LOG="$TMPROOT/gh.log"
 cat > "$GHD/gh" <<'STUB'
 #!/bin/bash
 printf '%s\n' "$*" >> "$GH_LOG"
+# Under GH_DEBUG=api it logs the allowance GHA_FAKE_ALLOWANCE names, as gh does (gh-allowance.sh).
+. "$GHA_FAKE_LOG_LIB" && gha_fake_log
 case "$1 $2" in
   "issue list")
     [ "${STUB_GH_FAIL:-}" = list ] && exit 1
@@ -156,6 +158,9 @@ cat > "$LOGS/load-engine.log" <<'LOG'
 FAIL: all: every mod given was seen loading (the control) (never seen loading: picker-manners)
 SUITE-RESULT passed=3 failed=1
 LOG
+export GHA_FAKE_LOG_LIB="$ROOT/payload/hooks/gh-allowance-fixtures/fake-log.sh"
+export GH_ALLOWANCE_STATE_DIR="$TMPROOT/allowance"; mkdir -p "$GH_ALLOWANCE_STATE_DIR"
+unset GHA_RUN GHA_FAKE_ALLOWANCE GH_ALLOWANCE_FLOOR 2>/dev/null || true
 report(){   # env words -> out, code; what gh was asked in GH_LOG, what it was given in GH_LOG.body or .comment
   : > "$GH_LOG"; rm -f "$GH_LOG.body" "$GH_LOG.comment"
   out="$(env PATH="$GHD:$PATH" GH_LOG="$GH_LOG" GH_REPO=o/r RUN_URL=https://example.invalid/run/1 "$@" bash "$REPORT" "$LOGS" 2>&1)"; code=$?
@@ -193,6 +198,17 @@ report RESULT=failure STUB_GH_FAIL=list
 [ "$code" -ne 0 ] && ! grep -qE '^issue (create|comment)' "$GH_LOG" \
   && check "#3297 when the open issues cannot be listed it posts nothing and fails, rather than opening a second" ok \
   || check "#3297 when the open issues cannot be listed it posts nothing and fails, rather than opening a second" "exit=$code gh: $(cat "$GH_LOG")"
+# The list goes through the allowance helper (#4841). Its own answer under the floor still posts the
+# report, one write Dan needs; a run already held by an earlier call posts nothing and says why.
+report RESULT=failure GHA_RUN=mods-low GHA_FAKE_ALLOWANCE="core 10 1000"
+[ "$code" -eq 0 ] && grep -q '^issue create' "$GH_LOG" \
+  && check "#4841 a list under the allowance floor still lets the failure be reported" ok \
+  || check "#4841 a list under the allowance floor still lets the failure be reported" "exit=$code out=$out gh: $(cat "$GH_LOG")"
+report RESULT=failure GHA_RUN=mods-low
+[ "$code" -eq 75 ] && ! grep -qE '^issue (create|comment)' "$GH_LOG" && [ ! -s "$GH_LOG" ] \
+  && case "$out" in *"STOPPED FOR THE GITHUB ALLOWANCE"*) true ;; *) false ;; esac \
+  && check "#4841 a run already held at the floor asks nothing, posts nothing, exits 75 and says why" ok \
+  || check "#4841 a run already held at the floor asks nothing, posts nothing, exits 75 and says why" "exit=$code out=$out gh: $(cat "$GH_LOG")"
 report RESULT=failure STUB_GH_FAIL=create
 [ "$code" -ne 0 ] && check "#3297 an issue that cannot be opened fails the run, so GitHub's own failure email goes out" ok \
   || check "#3297 an issue that cannot be opened fails the run, so GitHub's own failure email goes out" "exit=$code out=$out"

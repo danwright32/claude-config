@@ -486,10 +486,16 @@ else pass; fi
 rm -rf "$dir"
 
 # The visible override still works here, or a genuine case with no other route becomes unmergeable.
-dir=$(make_repo with-ci "$NONE_CONFLICTING")
-if denied "$(run_hook "$dir" "ALLOW_RED_MERGE=1 gh pr merge 7 --squash")"; then
-  fail "the visible override did not let a no-checks merge through"
+# It lifts the rules about the checks and no other (claude-config#4867), so the merge it lets
+# through is one that pins the head, and the same merge unpinned is refused by the pin.
+dir=$(make_repo with-ci "$(printf '%s' "$NONE_CONFLICTING" | jq -c --arg sha "$HEAD_SHA" '. + {headRefName: "feat/x", headRefOid: $sha}')")
+if denied "$(run_hook "$dir" "ALLOW_RED_MERGE=1 gh pr merge 7 --squash --match-head-commit $HEAD_SHA")"; then
+  fail "the visible override did not let a pinned no-checks merge through"
 else pass; fi
+out=$(run_hook "$dir" "ALLOW_RED_MERGE=1 gh pr merge 7 --squash")
+if denied "$out" && holds "$out" "ALLOW_UNPINNED_MERGE=1"; then pass; else
+  fail "#4867 the checks override let a no-checks merge through unpinned, and the pin has a word of its own: $out"
+fi
 rm -rf "$dir"
 
 echo "block-red-merge: repos the active gh account cannot see (nursedex, 2026-08-30)"
@@ -1217,10 +1223,11 @@ if [ "$NOREAD_RC" -eq 0 ] && [ -z "$NOREAD_OUT" ]; then pass; else
   fail "an ordinary command was refused because the payload could not be read (rc=$NOREAD_RC): $NOREAD_OUT"; fi
 
 # The documented override still works, or the refusal is one nothing in the session can clear
-# (L109). It is read off the payload text, because the command itself cannot be parsed here.
+# (L109). It is read off the payload text, because the command itself cannot be parsed here. The
+# pass says which rules went unchecked (claude-config#4867), which a later section holds in full.
 run_hook_on "$dir" "$noread" "ALLOW_RED_MERGE=1 gh pr merge 7 --squash"
-if [ "$NOREAD_RC" -eq 0 ] && [ -z "$NOREAD_OUT" ]; then pass; else
-  fail "the visible override did not clear the unreadable payload refusal (rc=$NOREAD_RC): $NOREAD_OUT"; fi
+if [ "$NOREAD_RC" -eq 0 ] && says "$NOREAD_OUT" "could not be checked"; then pass; else
+  fail "the visible override did not clear the unreadable payload refusal, saying what went unchecked (rc=$NOREAD_RC): $NOREAD_OUT"; fi
 
 # jq alone missing, python3 present: the command IS readable, so the gate knows this is a merge,
 # and it must still refuse, because nothing left on the machine can tell a green rollup from a red
@@ -1963,35 +1970,35 @@ if denied "$out" && holds "$out" "merge-line/7-on-6"; then pass; else
   fail "#4839 under the override a merge through the GitHub API of a merge-line/ branch was not refused: $out"; fi
 rm -rf "$dir"
 
-# The control: the override still lets a red, unpinned pull request from any other branch through,
-# one whose name only holds the words further in included.
+# The control: the override still lets a red pull request from any other branch through, one
+# whose name only holds the words further in included. Its merge pins the head, since the override
+# lifts the rules about the checks and not the pin (claude-config#4867).
+OVER_PINNED="$OVER --match-head-commit $HEAD_SHA"
 for branch in feat/x feat/merge-line/x merge-lines/x; do
   dir=$(make_repo without-tool "$(with_branch "$RED" "$branch")")
-  out="$(run_hook "$dir" "$OVER")"
+  out="$(run_hook "$dir" "$OVER_PINNED")"
   if denied "$out"; then
     fail "#4839 the override no longer lets a red pull request from $branch through: $out"
   else pass; fi
   rm -rf "$dir"
 done
 # And one with no checks at all that conflicts, which the gate refuses without the override.
-dir=$(make_repo with-ci "$(with_branch "$NONE_CONFLICTING" feat/x)")
-if denied "$(run_hook "$dir" "$OVER")"; then
+dir=$(make_repo with-ci "$(with_branch "$NONE_CONFLICTING" feat/x | jq -c --arg sha "$HEAD_SHA" '. + {headRefOid: $sha}')")
+if denied "$(run_hook "$dir" "$OVER_PINNED")"; then
   fail "#4839 the override no longer lets a pull request with no checks through"
 else pass; fi
 rm -rf "$dir"
 
-# In a repository that merges through its own tool, the override still lifts that rule, and the
-# refusal still holds: the tool's rule must not answer first and let the branch through.
+# In a repository that merges through its own tool, that rule holds under the override as it does
+# without it (claude-config#4867), so a branch under merge-line/ is refused there twice over: by
+# the tool's rule, which is asked first, and once that rule's own word lifts it, for its branch.
 dir=$(make_repo with-tool "$(with_branch "$RED" merge-line/7-on-6)")
 out="$(run_hook "$dir" "$OVER")"
+if denied "$out" && holds "$out" "SKIP_MERGE_TOOL=1"; then pass; else
+  fail "#4867 under the override, in a repository with its own merge tool, a plain merge was not refused by the tool's rule: $out"; fi
+out="$(run_hook "$dir" "SKIP_MERGE_TOOL=1 $OVER")"
 if denied "$out" && holds "$out" "merge-line/7-on-6" && says "$out" "never merged"; then pass; else
   fail "#4839 under the override, in a repository with its own merge tool, a merge-line/ branch was not refused for being one: $out"; fi
-rm -rf "$dir"
-dir=$(make_repo with-tool "$(with_branch "$RED" feat/x)")
-out="$(run_hook "$dir" "$OVER")"
-if denied "$out"; then
-  fail "#4839 the override no longer lifts the merge tool's rule: $out"
-else pass; fi
 rm -rf "$dir"
 
 # Three refusals that are not about the checks either hold under the override, each made before
@@ -2015,8 +2022,11 @@ rm -rf "$dir"
 # branch that could not be read is not refused: the read is asked again as every read is, and the
 # merge is then let through with a notice saying the branch could not be checked. The time the
 # override gives its reads is set past anything this suite spends, so the case counts tries.
-unchecked() {  # $1 = the hook's stdout: a notice that the merge-line/ rule could not be checked, and no refusal
-  holds "$1" '"systemMessage"' && holds "$1" "merge-line/" && says "$1" "could not be checked" && ! denied "$1"
+# The notice names every rule the override does not lift that went unchecked (claude-config#4867):
+# the one about merge-line/, the up to date rule and the commit pin.
+unchecked() {  # $1 = the hook's stdout: a notice of the rules that could not be checked, and no refusal
+  holds "$1" '"systemMessage"' && holds "$1" "merge-line/" && says "$1" "could not be checked" \
+    && says "$1" "up to date rule" && says "$1" "commit pin" && ! denied "$1"
 }
 dir=$(make_repo without-tool "$(with_branch "$RED" merge-line/7-on-6)")
 BRM_SLEEP_LOG="$(mktemp)"; export BRM_SLEEP_LOG
@@ -2035,11 +2045,12 @@ out="$(GH_VIEW_FAILS="$f" BRM_OVERRIDE_READ_SECONDS=3600 run_hook "$dir" "$OVER"
 if denied "$out" && holds "$out" "merge-line/7-on-6"; then pass; else
   fail "#4839 under the override a read that failed once and then answered did not refuse the merge-line/ branch: $out"; fi
 rm -f "$f" "$BRM_SLEEP_LOG"; unset BRM_SLEEP_LOG; rm -rf "$dir"
-# A view that names no branch is not refused for this rule. Under the override it is one more pull
-# request whose branch was not read, so it is let through with the same notice.
+# A view that names no branch is not refused for this rule. Under the override the merge is let
+# through with a notice that its branch could not be checked, once the rules that answer can be
+# asked have been (claude-config#4867, whose section below holds those).
 dir=$(make_repo without-tool "$RED")
-out="$(run_hook "$dir" "$OVER" 2>/dev/null)"; rc=$?
-if [ "$rc" -eq 0 ] && unchecked "$out" && says "$out" "named no branch"; then pass; else
+out="$(run_hook "$dir" "$OVER_PINNED" 2>/dev/null)"; rc=$?
+if [ "$rc" -eq 0 ] && ! denied "$out" && holds "$out" '"systemMessage"' && holds "$out" "merge-line/" && says "$out" "named no branch"; then pass; else
   fail "#4839 under the override a pull request whose view names no branch was not let through with a notice that its branch could not be checked (rc=$rc): $out"; fi
 rm -rf "$dir"
 
@@ -2118,6 +2129,296 @@ out="$(HOOK="$T/block-red-merge.sh" run_hook "$dir" "$OVER" 2>&1)"; rc=$?
 if [ "$rc" -eq 0 ] && ! holds "$out" "bounded-run:"; then pass; else
   fail "#4839 under the override a gate without lib/whole-number.sh gave lib/bounded-run.sh's complaint as gh's answer (rc=$rc): $out"; fi
 rm -rf "$dir" "$T"
+
+echo "block-red-merge: ALLOW_RED_MERGE=1 lifts the rules about the checks and no other (#4867)"
+
+# The override used to end the gate right after the merge-line/ rule, so a merge that needed only
+# its red check let past was also let through behind its base, unpinned, and around its
+# repository's own merge tool: three rules that each have a word of their own.
+# test-merge-override-scope.sh tries every word of this gate against every rule, alone and in
+# pairs. These rows are about what the gate reads and says under the override. The time the
+# override gives its reads is set past anything this suite spends.
+export BRM_OVERRIDE_READ_SECONDS=3600
+red_at="$(with_branch "$RED" feat/x)"
+# The rules after the checks say a pull request is green where the checks were judged so. Under
+# the override nothing judged them, so a refusal there must not say it.
+claims_green() { says "$1" "is green" || says "$1" "reads green"; }
+
+# Read, up to date and pinned: let through with nothing said, since nothing went unchecked. The
+# comparison with the base was asked for, and the workflow runs, which only a rule about the
+# checks reads, were not.
+dir=$(make_repo without-tool "$red_at")
+GH_RUNS_LOG="$dir/runs-log"; GH_COMPARE_LOG="$dir/compare-log"; export GH_RUNS_LOG GH_COMPARE_LOG
+out="$(run_hook "$dir" "$OVER_PINNED" 2>&1)"; rc=$?
+if [ "$rc" -eq 0 ] && [ -z "$out" ]; then pass; else
+  fail "#4867 under the override a red pull request, up to date and pinned, was not let through with nothing said (rc=$rc): $out"; fi
+if [ "$(grep -c . "$GH_COMPARE_LOG" 2>/dev/null)" = 1 ]; then pass; else
+  fail "#4867 under the override the head was not compared with its base once: $(cat "$GH_COMPARE_LOG" 2>/dev/null)"; fi
+if [ ! -s "$GH_RUNS_LOG" ]; then pass; else
+  fail "#4867 under the override the workflow runs were read, and no answer about them could change what the gate does: $(cat "$GH_RUNS_LOG")"; fi
+unset GH_RUNS_LOG GH_COMPARE_LOG
+
+# Unpinned: the pin refuses, naming its own word and the commit, and never calls the pull request
+# green, which nothing here found it to be.
+out="$(run_hook "$dir" "$OVER")"
+if denied "$out" && holds "$out" "ALLOW_UNPINNED_MERGE=1" && holds "$out" "--match-head-commit $HEAD_SHA"; then pass; else
+  fail "#4867 under the override an unpinned merge was not refused by the pin, naming its word and the commit to pin: $out"; fi
+if claims_green "$out"; then fail "#4867 the pin's refusal under the override calls a red pull request green: $out"; else pass; fi
+if holds "$out" "ALLOW_RED_MERGE=1"; then pass; else
+  fail "#4867 the pin's refusal under the override does not say the override lifts no other rule: $out"; fi
+out="$(run_hook "$dir" "$OVER --match-head-commit 0000000000000000000000000000000000000000")"
+if denied "$out" && says "$out" "a different commit" && holds "$out" "ALLOW_UNPINNED_MERGE=1"; then pass; else
+  fail "#4867 under the override a merge pinned to another commit was not refused by the pin: $out"; fi
+if claims_green "$out"; then fail "#4867 the refusal of another commit's pin under the override calls a red pull request green: $out"; else pass; fi
+out="$(run_hook "$dir" "ALLOW_UNPINNED_MERGE=1 $OVER" 2>&1)"; rc=$?
+if [ "$rc" -eq 0 ] && [ -z "$out" ]; then pass; else
+  fail "#4867 the override and the pin's own word together did not let a red, unpinned merge through (rc=$rc): $out"; fi
+
+# Behind its base: the up to date rule refuses, naming its own word and the distance.
+out="$(GH_COMPARE_JSON="$BEHIND3" run_hook "$dir" "$OVER_PINNED")"
+if denied "$out" && holds "$out" "ALLOW_BEHIND_MERGE=1" && holds "$out" "3 commits behind main"; then pass; else
+  fail "#4867 under the override a pull request behind its base was not refused by the up to date rule: $out"; fi
+if claims_green "$out"; then fail "#4867 the up to date refusal under the override calls a red pull request green: $out"; else pass; fi
+out="$(GH_COMPARE_JSON="$BEHIND3" run_hook "$dir" "ALLOW_UNPINNED_MERGE=1 $OVER")"
+if denied "$out" && holds "$out" "ALLOW_BEHIND_MERGE=1"; then pass; else
+  fail "#4867 the override and the pin's word together let a pull request behind its base through: $out"; fi
+out="$(GH_COMPARE_JSON="$BEHIND3" run_hook "$dir" "ALLOW_BEHIND_MERGE=1 $OVER_PINNED" 2>&1)"; rc=$?
+if [ "$rc" -eq 0 ] && [ -z "$out" ]; then pass; else
+  fail "#4867 the override and the up to date rule's own word together did not let a red, behind, pinned merge through (rc=$rc): $out"; fi
+# A comparison GitHub would not make is the up to date rule's to refuse. The pull request was
+# read, so it is no pull request let through unread with a notice.
+out="$(GH_COMPARE_FAIL=1 run_hook "$dir" "$OVER_PINNED" 2>/dev/null)"
+if denied "$out" && holds "$out" "ALLOW_BEHIND_MERGE=1" && ! holds "$out" '"systemMessage"'; then pass; else
+  fail "#4867 under the override a comparison GitHub would not make was not refused by the up to date rule: $out"; fi
+rm -rf "$dir"
+
+# A repository's own merge tool: its rule refuses, naming its own word and the tool's command.
+dir=$(make_repo with-tool "$red_at")
+out="$(run_hook "$dir" "$OVER_PINNED")"
+if denied "$out" && holds "$out" "SKIP_MERGE_TOOL=1" && holds "$out" "wait_for_checks.py 7 --merge"; then pass; else
+  fail "#4867 under the override a plain merge in a repository carrying its own merge tool was not refused by that rule: $out"; fi
+out="$(run_hook "$dir" "SKIP_MERGE_TOOL=1 $OVER_PINNED" 2>&1)"; rc=$?
+if [ "$rc" -eq 0 ] && [ -z "$out" ]; then pass; else
+  fail "#4867 the override and the tool rule's own word together did not let a red, pinned merge through (rc=$rc): $out"; fi
+# A gate without the library that reads who is calling cannot tell the tool's own call from a
+# typed one, so under the override the tool's rule refuses, where it used to be skipped. A
+# repository carrying no tool has no use for the library, and the override still lets its merge by.
+T="$(mktemp -d)"
+cp "$HOOK" "$T/block-red-merge.sh"; cp -R "${HOOK%/*}/lib" "$T/lib"; rm -f "$T/lib/merge-caller.sh"
+out="$(HOOK="$T/block-red-merge.sh" run_hook "$dir" "$OVER_PINNED" 2>&1)"
+if denied "$out" && holds "$out" "SKIP_MERGE_TOOL=1" && holds "$out" "lib/merge-caller.sh"; then pass; else
+  fail "#4867 under the override a gate without lib/merge-caller.sh did not refuse a plain merge in a repository carrying its own merge tool, naming the file: $out"; fi
+rm -rf "$dir"
+dir=$(make_repo without-tool "$red_at")
+out="$(HOOK="$T/block-red-merge.sh" run_hook "$dir" "$OVER_PINNED" 2>&1)"; rc=$?
+if [ "$rc" -eq 0 ] && [ -z "$out" ]; then pass; else
+  fail "#4867 under the override a gate without lib/merge-caller.sh refused a merge in a repository that carries no merge tool (rc=$rc): $out"; fi
+rm -rf "$dir" "$T"
+# A repository named with --repo that carries the tool, and one GitHub will not say that about.
+two_repos FAILURE
+pr_json other/repo FAILURE | jq -c '. + {headRefName: "feat/x"}' > "$dir/prs/other_repo"
+out="$(GH_API_BROKEN=1 run_hook "$dir" "ALLOW_RED_MERGE=1 gh pr merge 7 --repo other/repo $PIN" 2>/dev/null)"
+if denied "$out" && says "$out" "could not tell whether other/repo" && holds "$out" "SKIP_MERGE_TOOL=1"; then pass; else
+  fail "#4867 under the override a named repository GitHub would not say carries a merge tool was not refused by the tool's rule: $out"; fi
+mkdir -p "$dir/remote/repos/other/repo/contents/tools"
+: > "$dir/remote/repos/other/repo/contents/tools/wait_for_checks.py"
+out="$(run_hook "$dir" "ALLOW_RED_MERGE=1 gh pr merge 7 --repo other/repo $PIN")"
+if denied "$out" && holds "$out" "SKIP_MERGE_TOOL=1" && holds "$out" "wait_for_checks.py 7 --merge"; then pass; else
+  fail "#4867 under the override a merge named by --repo skipped that repository's own merge tool: $out"; fi
+out="$(run_hook "$dir" "SKIP_MERGE_TOOL=1 ALLOW_RED_MERGE=1 gh pr merge 7 --repo other/repo $PIN" 2>&1)"; rc=$?
+if [ "$rc" -eq 0 ] && [ -z "$out" ]; then pass; else
+  fail "#4867 the override and the tool rule's own word together did not let a red, pinned merge named by --repo through (rc=$rc): $out"; fi
+# That pull request not read at all: let through, and the notice names the tool's rule too,
+# which for a named repository is asked only once the pull request is read.
+out="$(GH_OFFLINE=1 run_hook "$dir" "ALLOW_RED_MERGE=1 gh pr merge 7 --repo other/repo $PIN" 2>/dev/null)"
+if unchecked "$out" && holds "$out" "SKIP_MERGE_TOOL=1"; then pass; else
+  fail "#4867 the notice for a pull request not read in a named repository does not name the merge tool's rule as unchecked: $out"; fi
+rm -rf "$dir"
+
+# A repository with nothing that could have judged the pull request leaves as it does without the
+# override: there is no verdict, so nothing to have been earned against a base and nothing to pin.
+dir=$(make_repo without-tool "$(with_branch "$NONE_CLEAN" feat/x)")
+out="$(run_hook "$dir" "$OVER" 2>&1)"; rc=$?
+if [ "$rc" -eq 0 ] && [ -z "$out" ]; then pass; else
+  fail "#4867 under the override a merge in a repository with no checks and no CI was not let through as it is without it (rc=$rc): $out"; fi
+rm -rf "$dir"
+# No checks where some were due is a refusal the override lifts, and the two rules after it are
+# then asked. This view names no head commit, so each refuses in turn, under its own word.
+dir=$(make_repo with-ci "$(with_branch "$NONE_CLEAN" feat/x)")
+out="$(run_hook "$dir" "$OVER")"
+if denied "$out" && holds "$out" "ALLOW_BEHIND_MERGE=1" && says "$out" "did not report its head commit"; then pass; else
+  fail "#4867 under the override a pull request with no checks where some were due, and no head commit named, was not refused by the up to date rule: $out"; fi
+out="$(run_hook "$dir" "ALLOW_BEHIND_MERGE=1 $OVER")"
+if denied "$out" && holds "$out" "ALLOW_UNPINNED_MERGE=1" && says "$out" "did not report its head commit"; then pass; else
+  fail "#4867 the override and the up to date rule's word together let a merge that cannot be pinned through: $out"; fi
+if claims_green "$out"; then fail "#4867 the pin's refusal of a head nobody named calls a pull request with no checks green: $out"; else pass; fi
+out="$(run_hook "$dir" "ALLOW_BEHIND_MERGE=1 ALLOW_UNPINNED_MERGE=1 $OVER" 2>&1)"; rc=$?
+if [ "$rc" -eq 0 ] && [ -z "$out" ]; then pass; else
+  fail "#4867 the three words together did not let a pull request with no checks and no head commit named through (rc=$rc): $out"; fi
+rm -rf "$dir"
+
+# The notice for a pull request not read names each rule that went unchecked by the word that
+# lifts it, and leaves out a rule whose own word is in the command, since that rule was not due.
+# In a checkout the merge tool's rule is asked before the read, so it is not among them.
+dir=$(make_repo without-tool "$red_at")
+f=$(fails_file "$TLS" "$TLS" "$TLS" "$TLS" "$TLS")
+out="$(GH_VIEW_FAILS="$f" run_hook "$dir" "$OVER" 2>/dev/null)"
+if unchecked "$out" && holds "$out" "ALLOW_BEHIND_MERGE=1" && holds "$out" "ALLOW_UNPINNED_MERGE=1"; then pass; else
+  fail "#4867 the notice for a pull request not read does not name the up to date rule and the commit pin by their words: $out"; fi
+if holds "$out" "SKIP_MERGE_TOOL"; then
+  fail "#4867 the notice names the merge tool's rule as unchecked in a checkout, where it was asked before the read: $out"
+else pass; fi
+rm -f "$f"; f=$(fails_file "$TLS" "$TLS" "$TLS" "$TLS" "$TLS")
+out="$(GH_VIEW_FAILS="$f" run_hook "$dir" "ALLOW_BEHIND_MERGE=1 ALLOW_UNPINNED_MERGE=1 $OVER" 2>/dev/null)"
+if holds "$out" '"systemMessage"' && holds "$out" "merge-line/" && ! denied "$out" && ! says "$out" "up to date rule" && ! says "$out" "commit pin"; then pass; else
+  fail "#4867 the notice for a pull request not read names the up to date rule or the commit pin as unchecked when each rule's own word was given: $out"; fi
+rm -f "$f"; rm -rf "$dir"
+
+echo "block-red-merge: under ALLOW_RED_MERGE=1 the merge tool's rule is asked before a pull request is let through unread (#4867)"
+
+# Four things stop the gate reading a pull request before it reaches the merge tool's rule: gh, jq
+# or python3 missing, and lib/bounded-run.sh not loading. Under the override each lets the merge
+# through unread. In a checkout the tool's rule reads only the folder and who is calling, so it is
+# asked first, and the override alone does not lift it there.
+bin_lacking() {  # $1 = a fixture dir, $2.. = the tools to leave out, gh among them ; prints a bin directory that holds ps
+  local out p
+  out="$(bin_without "$@")"
+  p="$(command -v ps 2>/dev/null)"; [ -n "$p" ] && ln -s "$p" "$out/ps" 2>/dev/null
+  for p in "${@:2}"; do [ "$p" != gh ] || rm -f "$out/gh"; done
+  printf '%s' "$out"
+}
+tool_refused() {  # NOREAD_OUT and NOREAD_RC: refused by the merge tool's rule, as JSON or on stderr with exit 2
+  { denied "$NOREAD_OUT" || [ "$NOREAD_RC" -eq 2 ]; } && ! holds "$NOREAD_OUT" '"systemMessage"' \
+    && holds "$NOREAD_OUT" "SKIP_MERGE_TOOL=1" && holds "$NOREAD_OUT" "tools/wait_for_checks.py"
+}
+let_by_unread() { [ "$NOREAD_RC" -eq 0 ] && unchecked "$NOREAD_OUT"; }
+names_tool_rule() { says "$1" "merge tool's rule"; }
+for lacking in gh jq python3; do
+  dir=$(make_repo with-tool "$red_at")
+  bin="$(bin_lacking "$dir" "$lacking")"
+  if PATH="$bin" bash -c 'command -v "$1" >/dev/null 2>&1' _ "$lacking"; then
+    fail "#4867 control: the bare directory still reaches a $lacking, so the rows without it measure nothing"
+  else pass; fi
+  run_hook_on "$dir" "$bin" "$OVER_PINNED"
+  if tool_refused; then pass; else
+    fail "#4867 with $lacking missing, the override alone let a plain merge through in a checkout carrying its own merge tool (rc=$NOREAD_RC): $NOREAD_OUT"; fi
+  run_hook_on "$dir" "$bin" "SKIP_MERGE_TOOL=1 $OVER_PINNED"
+  if let_by_unread && ! names_tool_rule "$NOREAD_OUT"; then pass; else
+    fail "#4867 with $lacking missing, the override and the tool rule's own word did not let the merge through with the notice of the rules left unchecked, the tool's rule not among them (rc=$NOREAD_RC): $NOREAD_OUT"; fi
+  rm -rf "$dir"
+  # A checkout carrying no tool is still let through unread. With python3 missing the gate cannot
+  # read whether the command names another repository, so the tool's rule stays among the unknown.
+  dir=$(make_repo without-tool "$red_at")
+  bin="$(bin_lacking "$dir" "$lacking")"
+  run_hook_on "$dir" "$bin" "$OVER_PINNED"
+  if let_by_unread; then pass; else
+    fail "#4867 with $lacking missing, the override did not let a merge through unread in a checkout carrying no merge tool (rc=$NOREAD_RC): $NOREAD_OUT"; fi
+  if [ "$lacking" = python3 ]; then
+    if names_tool_rule "$NOREAD_OUT"; then pass; else
+      fail "#4867 with python3 missing the notice does not name the merge tool's rule, and nothing read whether the command names another repository: $NOREAD_OUT"; fi
+  elif names_tool_rule "$NOREAD_OUT"; then
+    fail "#4867 with $lacking missing the notice names the merge tool's rule as unchecked in a checkout that was read and carries none: $NOREAD_OUT"
+  else pass; fi
+  rm -rf "$dir"
+done
+# A merge naming another repository from a checkout that carries the tool: this folder's tool says
+# nothing about it, and the other repository's is read from GitHub, so it stays among the unknown.
+dir=$(make_repo with-tool "$red_at")
+bin="$(bin_lacking "$dir" gh)"
+run_hook_on "$dir" "$bin" "ALLOW_RED_MERGE=1 gh pr merge 7 --repo other/repo --squash --match-head-commit $HEAD_SHA"
+if let_by_unread && names_tool_rule "$NOREAD_OUT"; then pass; else
+  fail "#4867 with gh missing, a merge naming another repository was judged by this checkout's merge tool, or its notice left the tool's rule out (rc=$NOREAD_RC): $NOREAD_OUT"; fi
+rm -rf "$dir"
+# lib/bounded-run.sh not loading.
+T="$(mktemp -d)"
+cp "$HOOK" "$T/block-red-merge.sh"; cp -R "${HOOK%/*}/lib" "$T/lib"; rm -f "$T/lib/bounded-run.sh"
+dir=$(make_repo with-tool "$red_at")
+out="$(HOOK="$T/block-red-merge.sh" run_hook "$dir" "$OVER_PINNED" 2>&1)"
+if denied "$out" && holds "$out" "SKIP_MERGE_TOOL=1" && holds "$out" "wait_for_checks.py 7 --merge"; then pass; else
+  fail "#4867 without lib/bounded-run.sh, the override alone let a plain merge through in a checkout carrying its own merge tool: $out"; fi
+out="$(HOOK="$T/block-red-merge.sh" run_hook "$dir" "SKIP_MERGE_TOOL=1 $OVER_PINNED" 2>&1)"; rc=$?
+if [ "$rc" -eq 0 ] && unchecked "$out" && holds "$out" "lib/bounded-run.sh" && ! names_tool_rule "$out"; then pass; else
+  fail "#4867 without lib/bounded-run.sh, the override and the tool rule's own word did not let the merge through with the notice (rc=$rc): $out"; fi
+rm -rf "$dir" "$T"
+
+echo "block-red-merge: every pass under ALLOW_RED_MERGE=1 of a command the gate could not read names the rules left unchecked (#4867)"
+
+# Where the gate cannot read the command at all (a library that will not load, neither jq nor
+# python3, a payload that is no call) the override lets it through, and no rule was asked: the
+# notice names all four, each left out where its own word is in the payload.
+all_unchecked() { unchecked "$1" && names_tool_rule "$1"; }
+dir=$(make_repo with-tool "$red_at")
+T="$(mktemp -d)"
+cp "$HOOK" "$T/block-red-merge.sh"; cp -R "${HOOK%/*}/lib" "$T/lib"; rm -f "$T/lib/merge-target.sh"
+out="$(HOOK="$T/block-red-merge.sh" run_hook "$dir" "gh pr merge 7 --squash" 2>&1)"; rc=$?
+if [ "$rc" -eq 2 ] && holds "$out" "lib/merge-target.sh"; then pass; else
+  fail "#4867 control: a gate without lib/merge-target.sh did not refuse a merge, naming the file (rc=$rc): $out"; fi
+out="$(HOOK="$T/block-red-merge.sh" run_hook "$dir" "$OVER_PINNED" 2>&1)"; rc=$?
+if [ "$rc" -eq 0 ] && all_unchecked "$out" && holds "$out" "lib/merge-target.sh"; then pass; else
+  fail "#4867 under the override a gate without lib/merge-target.sh let the command through without naming the rules left unchecked (rc=$rc): $out"; fi
+out="$(HOOK="$T/block-red-merge.sh" run_hook "$dir" "ALLOW_BEHIND_MERGE=1 ALLOW_UNPINNED_MERGE=1 SKIP_MERGE_TOOL=1 $OVER" 2>&1)"; rc=$?
+if [ "$rc" -eq 0 ] && holds "$out" '"systemMessage"' && holds "$out" "merge-line/" && ! says "$out" "up to date rule" && ! says "$out" "commit pin" && ! names_tool_rule "$out"; then pass; else
+  fail "#4867 the notice of a command not read names a rule as unchecked whose own word is in the payload (rc=$rc): $out"; fi
+rm -rf "$T"
+# A lib/merge-read.sh older than the gate.
+T="$(mktemp -d)"
+cp "$HOOK" "$T/block-red-merge.sh"; cp -R "${HOOK%/*}/lib" "$T/lib"
+python3 - "$T/lib/merge-read.sh" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+assert s.count("mt_check_verdicts() {") == 1
+open(p, "w").write(s.replace("mt_check_verdicts() {", "mt_check_verdicts_not_yet_written() {"))
+PY
+out="$(HOOK="$T/block-red-merge.sh" run_hook "$dir" "$OVER_PINNED" 2>&1)"; rc=$?
+if [ "$rc" -eq 0 ] && all_unchecked "$out" && holds "$out" "mt_check_verdicts"; then pass; else
+  fail "#4867 under the override a gate beside a lib/merge-read.sh without mt_check_verdicts let the command through without naming the rules left unchecked (rc=$rc): $out"; fi
+rm -rf "$T"
+# Neither jq nor python3.
+noread="$(bin_without "$dir" jq python3)"
+run_hook_on "$dir" "$noread" "$OVER_PINNED"
+if [ "$NOREAD_RC" -eq 0 ] && all_unchecked "$NOREAD_OUT" && says "$NOREAD_OUT" "jq" && says "$NOREAD_OUT" "python3"; then pass; else
+  fail "#4867 under the override, with neither jq nor python3, the command was let through without naming the rules left unchecked (rc=$NOREAD_RC): $NOREAD_OUT"; fi
+# A payload that is no call. One that names no merge, push or script run passes with nothing said,
+# with the override in it or not, since the gate would not have refused it.
+raw_hook() {  # $1 = the payload as sent ; sets NOREAD_OUT and NOREAD_RC
+  NOREAD_OUT="$(printf '%s' "$1" | (cd "$dir/repo" && PATH="$dir/bin:$PATH" bash "$HOOK" 2>&1))"
+  NOREAD_RC=$?
+}
+raw_hook 'this is not json: gh pr merge 7 --squash'
+if [ "$NOREAD_RC" -eq 2 ] && holds "$NOREAD_OUT" "could not read its hook payload"; then pass; else
+  fail "#4867 control: a payload that is not JSON and names a merge was not refused as one the gate could not read (rc=$NOREAD_RC): $NOREAD_OUT"; fi
+raw_hook 'this is not json: ALLOW_RED_MERGE=1 gh pr merge 7 --squash'
+if [ "$NOREAD_RC" -eq 0 ] && all_unchecked "$NOREAD_OUT" && says "$NOREAD_OUT" "could not be read as a call"; then pass; else
+  fail "#4867 under the override a payload that is not JSON and names a merge was let through without naming the rules left unchecked (rc=$NOREAD_RC): $NOREAD_OUT"; fi
+raw_hook 'this is not json: ALLOW_RED_MERGE=1 ls -la'
+if [ "$NOREAD_RC" -eq 0 ] && [ -z "$NOREAD_OUT" ]; then pass; else
+  fail "#4867 a payload that is not JSON, holds the override and names no merge was not passed with nothing said (rc=$NOREAD_RC): $NOREAD_OUT"; fi
+rm -rf "$dir"
+
+echo "block-red-merge: under ALLOW_RED_MERGE=1 an answer naming no branch still has its base and its pin asked (#4867)"
+
+# gh answered, and named the head commit and the base but no branch. The rule about merge-line/
+# cannot be asked of that answer; the up to date rule and the commit pin can, so they are, and
+# the notice beside a merge they let by says only what was left unchecked.
+dir=$(make_repo without-tool "$RED")
+out="$(run_hook "$dir" "$OVER" 2>/dev/null)"
+if denied "$out" && holds "$out" "ALLOW_UNPINNED_MERGE=1" && holds "$out" "$HEAD_SHA"; then pass; else
+  fail "#4867 under the override an unpinned merge of a pull request whose view names its head commit and no branch was not refused by the commit pin: $out"; fi
+out="$(GH_COMPARE_JSON='{"status":"diverged","ahead_by":1,"behind_by":3}' run_hook "$dir" "$OVER_PINNED" 2>/dev/null)"
+if denied "$out" && holds "$out" "ALLOW_BEHIND_MERGE=1"; then pass; else
+  fail "#4867 under the override a merge behind its base, of a pull request whose view names no branch, was not refused by the up to date rule: $out"; fi
+out="$(run_hook "$dir" "$OVER_PINNED" 2>/dev/null)"; rc=$?
+if [ "$rc" -eq 0 ] && ! denied "$out" && holds "$out" '"systemMessage"' && holds "$out" "merge-line/" && says "$out" "named no branch" \
+   && ! says "$out" "up to date rule" && ! says "$out" "commit pin" && ! says "$out" "nothing here read the pull request"; then pass; else
+  fail "#4867 under the override a pinned, up to date merge of a pull request whose view names no branch was not let through with a notice naming the rule about merge-line/ alone (rc=$rc): $out"; fi
+# Without the override the same answer is judged as before, with nothing said about the branch.
+rm -rf "$dir"
+dir=$(make_repo without-tool "$GREEN")
+out="$(run_hook "$dir" "gh pr merge 7 --squash --match-head-commit $HEAD_SHA" 2>&1)"; rc=$?
+if [ "$rc" -eq 0 ] && [ -z "$out" ]; then pass; else
+  fail "#4867 control: without the override a green, pinned merge whose view names no branch was not let through with nothing said (rc=$rc): $out"; fi
+rm -rf "$dir"
+unset BRM_OVERRIDE_READ_SECONDS
 
 echo "  $passed passed, $failed failed"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$passed" "$failed"

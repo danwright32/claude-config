@@ -183,9 +183,14 @@ same "a run the record lacks is added where it belongs" "$RECORD" "$WORK/record-
 
 # ---- 7. The live path lists both events and fetches each log through gh ----
 mkdir -p "$WORK/bin"
+# Under GH_DEBUG=api it logs the allowance GHA_FAKE_ALLOWANCE names, as gh does (gh-allowance.sh).
+export GHA_FAKE_LOG_LIB="$DIR/../payload/hooks/gh-allowance-fixtures/fake-log.sh"
+export GH_ALLOWANCE_STATE_DIR="$WORK/allowance"; mkdir -p "$GH_ALLOWANCE_STATE_DIR"
+unset GHA_RUN GHA_FAKE_ALLOWANCE GH_ALLOWANCE_FLOOR 2>/dev/null || true
 cat > "$WORK/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$GH_STUB_LOG"
+. "$GHA_FAKE_LOG_LIB" && gha_fake_log
 case "$1 $2" in
   "run list")
     case " $* " in
@@ -235,6 +240,15 @@ GH_STUB_FAIL_ID=42566634695 PATH="$WORK/bin:$PATH" "$TOOL" --record "$WORK/recor
 rc_not "a new run whose log gh fails to fetch fails the refresh" 0 "$rc"
 says "and names the run" "COULD NOT READ run 42566634695" "$(cat "$WORK/err7d")"
 same "and leaves the record alone" "$WORK/record-new-before.tsv" "$WORK/record-new.tsv"
+# Under the allowance floor (#4841) the refresh stops at its next call, exit 75, and writes nothing.
+cp "$RECORD" "$WORK/record-floor.tsv"
+: > "$GH_STUB_LOG"
+GHA_FAKE_ALLOWANCE="core 450" PATH="$WORK/bin:$PATH" "$TOOL" --record "$WORK/record-floor.tsv" --cache "$WORK/cache-floor" >/dev/null 2>"$WORK/err7e"; rc=$?
+rc_is "#4841 under the allowance floor the refresh exits 75" 75 "$rc"
+says "#4841 ... saying it stopped for the allowance" "STOPPED FOR THE GITHUB ALLOWANCE" "$(cat "$WORK/err7e")"
+says "#4841 ... with what was left" "450 of 5000 left" "$(cat "$WORK/err7e")"
+same "#4841 ... and leaves the record alone" "$RECORD" "$WORK/record-floor.tsv"
+if [ "$(grep -c . "$GH_STUB_LOG")" -eq 1 ]; then ok; else bad "#4841 ... after the one call that read it ($(grep -c . "$GH_STUB_LOG") made)"; fi
 
 # ---- 8. The reference reading and the judged figure are recorded (#3256) ----
 # Since #3239 the budget decides on the section time judged at a reference speed, and the note says

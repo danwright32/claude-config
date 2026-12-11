@@ -492,6 +492,19 @@ sd = tempfile.mkdtemp(dir=T)
 rc, out = hook(sd, 1_000_000, CLAUDE_DETACHED_RUN="1")
 check("a detached headless run starts nothing", not os.path.exists(os.path.join(sd, "last-start")) and rc == 0, out)
 
+# The check reads every listed repository's closed issues and milestones, page after page, so the
+# GitHub it makes for itself asks for the allowance floor kept for merges (claude-config#4841).
+mod = load_check()
+asked, made = {}, sg.GitHub
+w = world()
+mod.sg.GitHub = lambda *a, **kw: asked.update(kw) or made(runner=w.run)
+try:
+    rc = mod.main(["design-score-reopen.py", "--state-dir", tempfile.mkdtemp(dir=T), "--repo", REPO],
+                  now="2026-10-20T12:00:00Z", out=io.StringIO())
+finally:
+    mod.sg.GitHub = made
+check("the check's own GitHub reader asks for the allowance floor", rc == 0 and asked == {"floor": True}, asked)
+
 shutil.rmtree(T, ignore_errors=True)
 print()
 print("passed: %d, failed: %d" % (passed, failed))

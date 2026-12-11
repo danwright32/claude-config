@@ -1115,9 +1115,13 @@ while IFS= read -r h; do
   out="$(raw_gate "$h" '{"tool_name":"Bash","tool_input":{"command":["ls","-la"]}}')"
   if [ "$out" = "$silent_pass" ]; then pass; else fail "control: $h did not pass a command sent as a list of words that names no merge, push or script run in silence: $out"; fi
 done <<< "$merge_gates"
-# The gate's override is read off the same words, so the refusal is never a dead end.
+# The gate's override is read off the same words, so the refusal is never a dead end. It says its
+# override was used, of a payload it would have refused unread, and names the rules left unchecked
+# (claude-config#4867).
 out="$(raw_gate block-red-merge.sh 'this is not json: ALLOW_RED_MERGE=1 bash ./ship.sh')"
-if [ "$out" = "$silent_pass" ]; then pass; else fail "block-red-merge.sh did not pass a payload it could not read that holds its override: $out"; fi
+if holds "$out" "exit=0" && holds "$out" "ALLOW_RED_MERGE=1 let this command through" && holds "$out" "merge-line/"; then pass; else fail "block-red-merge.sh did not say its override let through a payload it could not read that names a shell: $out"; fi
+out="$(raw_gate block-red-merge.sh 'this is not json: ALLOW_RED_MERGE=1 ls -la')"
+if [ "$out" = "$silent_pass" ]; then pass; else fail "control: block-red-merge.sh did not pass in silence a payload it could not read that holds its override and names no merge, push or script run: $out"; fi
 # The changelog gate says its override was used, of a payload it would have refused unread.
 out="$(raw_gate require-changelog-tag.sh 'this is not json: ALLOW_UNTAGGED_MERGE=1 bash ./ship.sh')"
 if holds "$out" "exit=0" && holds "$out" "ALLOW_UNTAGGED_MERGE=1 let this command through"; then pass; else fail "require-changelog-tag.sh did not say its override let through a payload it could not read that names a shell: $out"; fi

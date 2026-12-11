@@ -740,6 +740,19 @@ else
 fi
 kill "$JBUSY" 2>/dev/null; wait "$JBUSY" 2>/dev/null
 
+# The allowance floor kept for merges (#4841) holds the sweep, a bulk reader, and never the look at
+# the one worktree a merge has just landed: here the run they are part of is already stopped.
+mkdir -p "$TMP/allowance"
+printf '9999999999\tthe graphql allowance has 100 of 5000 left this hour\n' >"$TMP/allowance/gh-allowance-stop.stopped-run"
+export GH_ALLOWANCE_STATE_DIR="$TMP/allowance"
+GHA_RUN=stopped-run run "$JREPO"
+check "#4841 the sweep is held under the allowance floor" "could not read the merged pull requests" "$OUT"
+check_eq "#4841 ... and asks GitHub nothing" 0 "$(grep -c . "$GH_CALLS" || true)"
+GHA_RUN=stopped-run run --remove --just-merged "$JWT/agent-other" "$JREPO"
+check "#4841 a just merged worktree is judged under the floor all the same" "removed agent-other [fix/701-other]: PR #701 merged" "$OUT"
+check_eq "#4841 ... from the merged list, read as ever" 1 "$(grep -c 'pr list --state merged' "$GH_CALLS" || true)"
+unset GH_ALLOWANCE_STATE_DIR
+
 # A folder that is not one of the repository's agent worktrees is refused, not reported clean (L98).
 run --remove --just-merged "$JREPO_REAL" "$JREPO"
 check_eq "#1521 a folder that is not an agent worktree exits 2" 2 "$RC"

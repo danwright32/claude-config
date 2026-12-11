@@ -4402,6 +4402,15 @@ mt_repo_flag() {  # $1 = command ; prints owner/name, or nothing
   printf '%s' "$MT_SEL_REPO"
 }
 
+# The same answer from the command's own words alone, with GitHub not asked, for a caller that
+# must not wait on GitHub or cannot reach it. Returns 1, printing nothing, for a GraphQL merge:
+# only GitHub can say which repository a pull request node is in, so there is no answer to give.
+mt_repo_flag_unasked() {  # $1 = command ; prints owner/name, or nothing
+  mt__read_selector "$1"
+  [ "$MT_SEL_ROUTE" != graphql ] || return 1
+  printf '%s' "$MT_SEL_REPO"
+}
+
 # WHETHER the reader above is installed at all, and what to say when it is not (claude-config#475).
 #
 # mt_pr_number used to fall back to grep, so the number survived a machine with no python3. It no

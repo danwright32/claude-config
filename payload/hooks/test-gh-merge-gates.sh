@@ -126,8 +126,9 @@ red_row "a shell handed the command" sh -c 'gh pr merge 7 --squash'
 
 # An override word in the environment is no override to the guard. Typed in front of the merge,
 # where the hook reads it, the same word is one to the gate, which is what makes these rows about
-# the guard leaving it out.
-typed_over="$(gate block-red-merge.sh "$FEAT" "ALLOW_RED_MERGE=1 $MERGE")"
+# the guard leaving it out. The typed merge pins the stand in's head, because that word lifts the
+# rules about the checks and not the commit pin (claude-config#4867).
+typed_over="$(gate block-red-merge.sh "$FEAT" "ALLOW_RED_MERGE=1 $MERGE --match-head-commit a1b2c3d4e5f60718293a4b5c6d7e8f9012345678")"
 if refused "$typed_over"; then fail "control: block-red-merge.sh refused the typed merge with ALLOW_RED_MERGE=1 in front, so the override rows below would be red for another reason: $typed_over"; else pass; fi
 red_row "make, with the override in its environment" env ALLOW_RED_MERGE=1 make -s land
 red_row "a python subprocess, with the override in its environment" env ALLOW_RED_MERGE=1 python3 land.py
