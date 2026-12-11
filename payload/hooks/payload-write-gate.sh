@@ -1174,7 +1174,9 @@ def xargs_writes(seg):
 
 def segments_of(text):
     """text cut into segments at each separator, as it always was, with one more after each xargs
-    that runs a command that writes: that command given the words the pipeline before it names."""
+    that runs a command that writes: that command given the words the pipeline before it names.
+    Ahead of them comes each command whose quoted word holds a separator, read whole (Whole), so
+    the cut never stands alone in judging it."""
     bits = re.split("(" + SEP + ")", text)
     out, fed = [], []
     for i in range(0, len(bits), 2):
