@@ -42,6 +42,16 @@ for reads_commands in merge-target.sh push-scope.sh; do
   else pass; fi
 done
 
+# The rule for a red the pull request did not cause lives in its own file so the helper stays
+# under SCRIPT_MAX_BYTES (#4777). The helper stops early without it, so it has to be installed
+# with the helper and define what the helper calls of it.
+if [ -f "$WORK/lib/merge-untouched-red.sh" ]; then pass
+else fail "lib/merge-untouched-red.sh is not installed with the merge helper, so every merge stops early saying it is missing"; fi
+if ( MWR_LIB="$HOOK_DIR/lib"; . "$HOOK_DIR/lib/merge-untouched-red.sh" >/dev/null 2>&1 \
+  && declare -F untouched_red >/dev/null && declare -F untouched_rerun >/dev/null \
+  && declare -F uc_claim >/dev/null && declare -F uc_count >/dev/null && declare -F uc_spent >/dev/null ); then pass
+else fail "lib/merge-untouched-red.sh did not load, or lacks one of untouched_red, untouched_rerun, uc_claim, uc_count and uc_spent, which the merge helper calls"; fi
+
 echo "merge-helper-sources: every reading the helper asks for is in what it sources (#3772)"
 
 # Each mt_ name on a line of code in the helper and the files it sources, but for the file that

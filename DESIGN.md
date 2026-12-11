@@ -5354,6 +5354,65 @@ table; their merges and prices are in the comment.
   not one window. A repository with merges in only one or two windows (B, E, G and J here) has
   too few windows for a spread to compare with.
 
+## The merge helper updates or reruns past a red only when the pull request did not cause it (#4777)
+
+`merge-when-ready.sh` stops on a behind head whose run already has a failed job (#4604), because
+an update cancels that run and spends a new one before the same red shows. That stop also caught
+reds no commit on the branch could fix. Counted from this Mac's merge logs on 2026-12-10, 3 of the
+5 such stops between Dec 9 6:11 PM ET and Dec 10 2:55 PM ET were suites the pull request did not
+touch, with main green (#4792, #4797 and #4801, all the drafts gate's timing case), and #4303 on the
+work MacBook was a fourth; each needed `gh pr update-branch` by hand.
+
+- **The suite comes from a note, never the log.** The runner writes one annotation on a red CI job,
+  titled `Suites failed`, one entry a line: each failed suite, FLAKY where its recheck passed, and
+  anything else that made the run red under a name of its own. The fan in, red only because a part
+  failed, carries `Suites failed in another job`. Both titles and the line format have one home,
+  `lib/suites-failed-note.sh`, which the runner writes through and the helper reads through, and
+  `tests/test-ci-workflow.sh` holds the workflow's copy of the second title equal to it. A log's
+  wording changes with the runner; an annotation is read through the same call the helper already
+  makes for what the checks did not test.
+- **Every condition must hold, and anything unread is no.** Every failed job failed (not timed out,
+  not failed to start), has exactly one failed step, and carries a note; the run's latest attempt
+  has no job timed out, and no job canceled for any reason but the one below; every note names
+  only suites; main's latest finished run of the workflow passed (a canceled or skipped run is
+  passed over); the pull request touches none of the suites, by the same rule the untested step
+  uses (`lib/touched-suites.sh`) against the head's tree; and every file it changes or deletes is
+  one a suite could name. A file the rule gives no key, such as `DESIGN.md` beside
+  `payload/skills/production-ready/DESIGN.md`, leaves what the change touches unread, so it stops.
+  Main is judged by its run's conclusion rather than suite by suite, so a main red in some other
+  suite stops too: stricter than needed, and the reading is one call.
+- **A canceled job.** A job canceled because a newer run of its concurrency group superseded it is
+  not a stop. Dan chose this on 2026-12-10 at 9:43 PM ET, answering whether such a cancel should
+  count as not blocking: "Yes, concurrency cancels only". It is told apart by GitHub's own note on the job,
+  `Canceling since a higher priority waiting request for <group> exists`, as on #4797's run
+  48456930467, never by how long it ran. Any other cancel stops, and so does one whose notes also
+  say it exceeded its maximum execution time.
+- **A timed out job.** A reviewer noted that a job reaching its time limit may report CANCELLED
+  rather than TIMED_OUT. No job in the last 99 finished tests runs reached its limit (read on
+  2026-12-10), so this was not measured, and settling it needs a deliberately timed out probe
+  run, which was not started. The rule does not depend on the answer: TIMED_OUT stops, and so
+  does a canceled job without the superseded note or with a time limit note.
+- **One update and one rerun per pull request, at most.** A red misread as untouched costs a run
+  for each pass. So a pull request gets one update past such a red and one rerun of its failed
+  jobs (`gh run rerun --failed`), and then stops as before. Each pass is recorded before it is
+  sent, under `~/.claude/state/merge-untouched/<owner>/<repo>/<pr>`, where a restart or a later
+  run of the helper reads it, and a record that cannot be read or written is no pass. That record
+  is this Mac's own, never synced, so a helper on the other Mac has passes of its own. A rerun is
+  also refused unless GitHub, read just before it, shows the run finished on its first attempt,
+  which a helper on either Mac reads alike. A red that comes back is left to
+  `block-red-merge.sh`, which stops it as before. The rerun can turn an intermittent real failure
+  green; the FLAKY mark and the record below keep it visible.
+- **Its own file.** The rule and its passes live in `lib/merge-untouched-red.sh`, which the helper
+  sources. The command reader leaves a script over `SCRIPT_MAX_BYTES` (256 KiB,
+  `lib/shell-words.py`) unread, and a script that runs a helper it cannot read is not seen to
+  merge, so `test-merge-helper-sources.sh` holds the helper under that size.
+- **Counted.** Each update or rerun past such a red is a line in the run's merge timings record
+  (`untouched_red`: kind, time, head, runs and suites with their FLAKY marks).
+- **What it cannot see.** A suite that reaches changed code without naming it reads as untouched,
+  as it does for the untested step. The cost is bounded by the passes above: at most two extra
+  runs per pull request on each Mac whose helper takes it (the update's and the rerun's) before it
+  stops, and the merge still needs green.
+
 ## The merge line tests one pull request ahead, and only the line's own runs are stood on (#4772)
 
 Phase 4 of the merge line builds the ahead test at depth 2: while one pull request holds the turn,
