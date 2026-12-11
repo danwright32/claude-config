@@ -57,12 +57,18 @@ https://github.com/$1/pull/$2"; link "$1" "$2"; }
 pr(){ printf '{"number":%s,"title":"Change %s","state":"%s","author":{"login":"%s"},"createdAt":"2026-12-08T10:00:00Z","body":"","headRefName":"fix/x","closingIssuesReferences":[]%s}' "$1" "$1" "$2" "$3" "${4:-}"; }
 listing(){ local f="$G/prs-$(printf '%s' "$1" | tr / _).json"; shift; local IFS=,; printf '[%s]\n' "$*" > "$f"; }
 
+# The hook holds each gh call to 5 seconds and its reading to 12, which on a loaded Mac the stand in
+# gh (a Python process behind the allowance helper) can take, so a case reading an answer would
+# fail on the clock, not on the hook (#4934). A case not
+# about those limits waits for the answer, bounded only by these and the suite's own wall clock;
+# the slow cases set GH_TIMEOUT and DEADLINE to test the limits themselves.
+WAIT_GH=300; WAIT_ALL=600
 # fire [stop_hook_active]: runs the hook as Claude Code does at the end of a turn; sets out and code.
 fire(){
   : > "$G/calls"
   out="$(printf '{"session_id":"%s","transcript_path":"%s","stop_hook_active":%s}' "${SID:-s1}" "$T" "${1:-false}" \
     | env CLAUDE_HOME="$S/claude" CLAUDE_SLEEP_RECORD="$S/no-sleep.json" OLD_PRS_GH="$S/gh-run" FAKE_GH_DIR="$G" \
-      ${DETACHED:+CLAUDE_DETACHED_RUN=1} ${GH_TIMEOUT:+OLD_PRS_GH_TIMEOUT=$GH_TIMEOUT} ${DEADLINE:+OLD_PRS_DEADLINE=$DEADLINE} \
+      ${DETACHED:+CLAUDE_DETACHED_RUN=1} OLD_PRS_GH_TIMEOUT="${GH_TIMEOUT:-$WAIT_GH}" OLD_PRS_DEADLINE="${DEADLINE:-$WAIT_ALL}" \
       bash "$HOOK" 2>"$S/err")"
   code=$?
 }
@@ -96,7 +102,7 @@ same "opened: no merge is told without the check before it" 1 "$(printf '%s' "$o
 printf '[%s]\n' "$(pr 5 OPEN dan-a ',"mergeable":"CONFLICTING"')" > "$G/prs.json"
 handed=""; [[ "$out" =~ (check\ 5\ --own[^\&]*) ]] && handed="${BASH_REMATCH[1]}"
 : > "$G/calls"
-(cd "$S" && OLD_PRS_GH="$S/gh-run" FAKE_GH_DIR="$G" OLD_PRS_LISTS="$S/lists" python3 "$HELPER" $handed > "$S/handed.out" 2>&1)
+(cd "$S" && OLD_PRS_GH="$S/gh-run" FAKE_GH_DIR="$G" OLD_PRS_LISTS="$S/lists" OLD_PRS_GH_TIMEOUT="$WAIT_GH" python3 "$HELPER" $handed > "$S/handed.out" 2>&1)
 same "opened: that check, run from another repository's folder, passes on the named repository's pull request" 0 "$?"
 has "opened: reading the named repository, not the folder's" "pr view 5 --repo o/r" "$(cat "$G/calls")"
 rm -f "$G/prs.json"
@@ -230,7 +236,7 @@ python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$S/alone" session-open-prs.p
 T="$S/t6.jsonl"; : > "$T"
 created o/w 61
 listing o/w "$(pr 61 OPEN dan-a)"
-lone(){ out="$(env OLD_PRS_GH="$S/gh-run" FAKE_GH_DIR="$G" python3 "$1/session-open-prs.py" --transcript "$T" --session s6 \
+lone(){ out="$(env OLD_PRS_GH="$S/gh-run" FAKE_GH_DIR="$G" OLD_PRS_GH_TIMEOUT="$WAIT_GH" OLD_PRS_DEADLINE="$WAIT_ALL" python3 "$1/session-open-prs.py" --transcript "$T" --session s6 \
   --state-dir "$S/claude/state/session-open-prs" --helper "$HELPER" 2>"$S/err")"; code=$?; }
 lone "$S/alone"
 same "no reader: the check exits 0" 0 "$code"
@@ -260,7 +266,7 @@ mkdir -p "$S/tmp"
 crash(){
   out="$(printf '{"session_id":"%s","transcript_path":"%s","stop_hook_active":false}' "$1" "$T" \
     | env CLAUDE_HOME="$2" TMPDIR="$S/tmp" CLAUDE_SLEEP_RECORD="$S/no-sleep.json" OLD_PRS_GH="$S/gh-run" FAKE_GH_DIR="$G" \
-      bash "$HOOK" 2>"$S/err")"; code=$?
+      OLD_PRS_GH_TIMEOUT="$WAIT_GH" OLD_PRS_DEADLINE="$WAIT_ALL" bash "$HOOK" 2>"$S/err")"; code=$?
 }
 crash s8 "$S/home-file"
 same "crash: the hook still exits 0, so the turn is not stopped by an error" 0 "$code"
