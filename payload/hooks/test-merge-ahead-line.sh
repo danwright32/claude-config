@@ -348,6 +348,7 @@ for i in 1 2 3; do
   out="$(tick)"
 done
 check "#4772 a third move in one wait builds no more" "tick: off restarts-spent" "$out"
+check "#4933 nor does the next tick of that wait, which finds no live tree" "tick: off restarts-spent" "$(tick)"
 # A conflict between the two pull requests: no ahead test, its branch deleted, nothing started.
 world; status POST "repos/$R/merges" 409
 out="$(tick)"
@@ -630,6 +631,93 @@ rm -f "$LD/ahead/$H.json"; : > "$FX/gh-calls"
 out="$(GHA_RUN=held tick)"
 check_eq "#4841 a tick in a run stopped at the allowance floor is unreadable for the floor, asking nothing" "tick: unreadable allowance-floor calls=0|0" "$out|$(grep -c . "$FX/gh-calls")"
 rm -f "$GH_ALLOWANCE_STATE_DIR/gh-allowance-stop.held"
+
+# =================================================================================================
+# 8. A step killed just after any one of its writes, then run again, leaves what one whole run does
+#    (claude-config#4933). MERGE_AHEAD_KILL_AT=<n> kills the script outright just after its nth
+#    write lands, as a caller's bound kills it, so nothing it would have done next is done.
+# =================================================================================================
+# kill_each <label> <setup> <step> <state>: <state> after <setup> and one whole <step>; then, for each
+# write in turn, <setup>, <step> killed just after that write, <step> again, and <state>, which must
+# read as the whole run left it. It goes on until a kill point lies past the step's last write, so
+# every write the step makes is reached, and sets kills to how many it killed.
+kill_each(){
+  local label="$1" setup="$2" step="$3" state="$4" want out rc=0 n
+  kills=0
+  "$setup"; "$step" >/dev/null; want="$("$state")"
+  for n in $(seq 1 40); do
+    "$setup"
+    # A killed run skips its exit trap, so its temp folders go under WORKDIR, which the suite removes.
+    mkdir -p "$WORKDIR/killed"
+    out="$(TMPDIR="$WORKDIR/killed" MERGE_AHEAD_KILL_AT="$n" "$step")"; rc=$?
+    [ "$rc" -eq 137 ] || break
+    kills=$((kills + 1))
+    check_eq "#4933 $label killed after write $n has answered nothing" "" "$out"
+    "$step" >/dev/null
+    check_eq "#4933 $label killed after write $n, then run again, reads as one whole run" "$want" "$("$state")"
+  done
+  check_eq "#4933 $label with a kill point past its last write runs to its answer" "0" "$rc"
+}
+H_TWO="$(printf 'a second tree' | shasum -a 256 | cut -d ' ' -f 1)"
+MERGED_AT=2033-05-18T04:00:00Z
+# Two ahead trees the same merge consumed, so a kill can also land between their two marks, each
+# held by a helper that has gone, with no push to main found after the merge.
+rec_world(){
+  upd_world; after >/dev/null; entry_holder_gone
+  jq -c --arg h "$H_TWO" '.h = $h' "$LD/ahead/$H.json" > "$LD/ahead/$H_TWO.json"
+  refs "[{\"ref\":\"refs/heads/$B\",\"object\":{\"sha\":\"$M\"}}]"
+  put GET "repos/$R/actions/runs?head_sha=$MSQ&event=push&per_page=10" '{"workflow_runs":[]}'
+}
+record(){ bash "$MA" record-merge --repo "$R" --pr 2 --head "$NH" --now "$NOW" --sha "$MSQ" --merged-at "$MERGED_AT" 2>"$WORKDIR/stderr"; }
+mark_of(){ entry "$1" | jq -r '"\(.merged.sha) \(.merged.at) \(.merged.recorded)"'; }
+# The ledger's lines, each tree's mark, and what the sweep makes of them once the retention from the
+# merge has passed: a tree with no mark is read as never merged, and kept for ever.
+rec_state(){
+  printf 'ledger=%s %s %s %s\n' "$(grep -c . "$LD/merged.jsonl" 2>/dev/null)" "$(mark_of "$H")" "$(mark_of "$H_TWO")" \
+    "$(SWEEP_NOW=$(( $(jq -rn --arg a "$MERGED_AT" '$a | fromdateiso8601') + 7300 )) sweep | grep -o 'deleted=[0-9]* canceled=[0-9]* kept=[0-9]*')"
+}
+rec_world; record >/dev/null
+check_eq "#4933 a whole record marks both trees it consumed, and the sweep reads both as merged" \
+  "ledger=1 $MSQ $MERGED_AT $NOW $MSQ $MERGED_AT $NOW deleted=2 canceled=0 kept=0" "$(rec_state)"
+kill_each record-merge rec_world record rec_state
+check_eq "#4933 record-merge is killed once after each of its writes: the ledger line and each tree's mark" "3" "$kills"
+rec_world; MERGE_AHEAD_KILL_AT=1 record >/dev/null
+check_eq "#4933 a record run again over its own ledger line answers already" "record-merge: already sha=$MSQ" "$(record)"
+check_eq "#4933 and writes the marks the killed record left unwritten" "$MSQ $MERGED_AT $NOW $MSQ $MERGED_AT $NOW" "$(mark_of "$H") $(mark_of "$H_TWO")"
+
+# Every other step that records, killed after each of its writes in turn.
+both_entries(){ entry "$H"; entry "${H_T2:-none}"; }
+move_world(){
+  world; tick >/dev/null
+  main_at "$T2"; put GET "repos/$R/compare/$T2...$H1" '{"behind_by":0}'; workflows_at "$T2"; built "$T2" "$H1" "$H2" "$MSQ" 502
+}
+kill_each "tick building a tree" world tick both_entries
+check "#4933 tick building a tree is killed at least once" "1" "$([ "$kills" -gt 0 ] && echo 1)"
+kill_each "tick building again after main moved" move_world tick both_entries
+check "#4933 tick building again is killed at least once" "1" "$([ "$kills" -gt 0 ] && echo 1)"
+turn_passed(){ turn_world; run_is 501 completed success "$M"; }
+turn_moved(){ turn_world; put GET "repos/$R/git/commits/$MSQ" "{\"tree\":{\"sha\":\"$TREE_B\"}}"; }
+kill_each "at-turn with main as predicted" turn_passed at_turn both_entries
+check "#4933 at-turn with main as predicted is killed at least once" "1" "$([ "$kills" -gt 0 ] && echo 1)"
+kill_each "at-turn after an outside move" turn_moved at_turn both_entries
+check "#4933 at-turn after an outside move is killed at least once" "1" "$([ "$kills" -gt 0 ] && echo 1)"
+kill_each after-update upd_world after both_entries
+check "#4933 after-update is killed at least once" "1" "$([ "$kills" -gt 0 ] && echo 1)"
+sweep_consumed(){
+  consumed; put GET "repos/$R/actions/runs?head_sha=$MSQ&event=push&per_page=10" '{"workflow_runs":[{"id":801,"status":"completed"}]}'
+  put GET "repos/$R/actions/runs/801/jobs?per_page=100" '{"jobs":[{"id":901}]}'
+  put GET "repos/$R/actions/jobs/901/logs" "ran every suite"
+  put GET "repos/$R/actions/runs/801/jobs?filter=all&per_page=100&page=1" "$(job_json 2033-05-18T03:07:00Z)"
+}
+sweep_wasted(){
+  world; TICK_PID="$DEAD" tick >/dev/null; refs "[{\"ref\":\"refs/heads/$B\",\"object\":{\"sha\":\"$M\"}}]"
+  run_is 501 completed cancelled "$M"
+  put GET "repos/$R/actions/runs/501/jobs?filter=all&per_page=100&page=1" "$(job_json 2033-05-18T03:10:00Z)"
+}
+kill_each "the sweep of a consumed tree" sweep_consumed sweep both_entries
+check "#4933 the sweep of a consumed tree is killed at least once" "1" "$([ "$kills" -gt 0 ] && echo 1)"
+kill_each "the sweep of a tree never consumed" sweep_wasted sweep both_entries
+check "#4933 the sweep of a tree never consumed is killed at least once" "1" "$([ "$kills" -gt 0 ] && echo 1)"
 
 echo
 echo "passed: $pass, failed: $fail"
