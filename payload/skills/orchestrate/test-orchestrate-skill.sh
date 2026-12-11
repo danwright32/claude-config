@@ -302,9 +302,9 @@ check "#3804 the skill says no command lets a session that is not the claimant t
 check "#3804 Finish says what a NOT RELEASED answer means" "$(holds "$finish" '`NOT RELEASED`' 'Finish does not say what a NOT RELEASED answer means')"
 check "#3804 Finish never takes a claim over to clear it" "$(holds "$finish" '`takeover` is never part of finishing' 'Finish does not say takeover is never part of finishing')"
 check "#3804 the skill says a take over ends this session's own claim on that branch with it" "$(holds "$claiming" "this session's own claim on that branch, if it has one, ends with it" 'no word that a take over ends the caller own claim on the branch too')"
-# claude-config#4754: a session building one issue on a second branch was held by its own claim, so
-# the check before a dispatch was skipped. The skill says each branch is claimed before its builder
-# starts, that only a claim call adds a branch, and that a release ends one branch's claim.
+# claude-config#4754: a session can build one issue on more than one branch. The skill says each
+# branch is claimed before its builder starts, that only a claim call adds a branch, and that a
+# release ends one branch's claim.
 check "#4754 the skill says each branch of one issue is claimed before its builder" "$(holds "$claiming" 'claims each branch before that branch'"'"'s builder is dispatched' 'no word of claiming each branch of one issue')"
 check "#4754 the skill says the second claim adds the branch to the session's claim" "$(holds "$claiming" 'answers `CLAIMED` and adds the branch to the session'"'"'s claim' 'no word that a second claim adds its branch')"
 check "#4754 the skill says a branch joins only by its own claim call" "$(holds "$claiming" 'A branch joins only by its own `claim` call, never from its name' 'no word that a branch never joins from its name')"

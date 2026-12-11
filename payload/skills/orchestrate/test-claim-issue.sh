@@ -1907,10 +1907,10 @@ is "#4598 lapsed with a bad repository: exit 2" 2 "$code"
 is "#4598 lapsed with a bad repository: gh never called" "" "$(cat "$FAKE/calls")"
 
 # ---- 19. a second branch joins this session's claim by its own claim call (claude-config#4754) ----
-# A claim was one branch, so a session that opened a second pull request for one issue was told HELD
-# by its own claim, its own pull requests and its own branches. A claim call for another branch now
-# adds it to the session's claim; a branch never joins from its name alone, and what any other
-# session holds is refused as before. Branch names and pull request numbers are fixtures.
+# A session can build one issue on several branches. A claim call for another branch adds it to the
+# session's claim, so the session is not held by its own claim, pull requests or branches. A branch
+# never joins from its name alone, and whatever another session holds still holds. Branch names and
+# pull request numbers are fixtures.
 BR_A=fix/4754-claim-every-branch
 BR_B=fix/4754-second-part
 BR_C=fix/4754-never-claimed
