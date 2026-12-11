@@ -389,8 +389,10 @@ upd_world(){
 }
 after(){ bash "$MA" after-update --repo "$R" --pr 2 --head "$NH" --now "$NOW" 2>"$WORKDIR/stderr"; }
 upd_world
+: > "$FX/gh-calls"
 out="$(after)"
 check "#4772 a real head that stood on the ahead run is a hit, its net the real head's own minutes" "after-update: hit run=501 net=2.00" "$out"
+check_eq "#4772 the calls an answer counts include the ones pricing its runs made" "calls=$(wc -l < "$FX/gh-calls" | tr -d ' ')" "${out##* }"
 check_eq "#4772 the outcome and both prices are in the ledger" "hit 10 2" "$(entry "$H" | jq -r '"\(.consumer.outcome) \(.cost.ahead) \(.cost.consumer)"')"
 upd_world; put GET "repos/$R/actions/jobs/701/logs" "ran every suite"
 check "#4772 a matching tree that ran in full is said as such" "after-update: full-despite-match run=501 net=10.00" "$(after)"
@@ -454,6 +456,13 @@ put GET "repos/$R/actions/jobs/901/logs" "ran every suite"
 put GET "repos/$R/actions/runs/801/jobs?filter=all&per_page=100&page=1" "$(job_json 2033-05-18T03:07:00Z)"
 sweep >/dev/null
 check_eq "#4772 a push to main that ran in full after a hit is priced as the line's cost" "7" "$(entry "$H" | jq -r .cost.main_push)"
+consumed; put GET "repos/$R/actions/runs?head_sha=$MSQ&event=push&per_page=10" '{"workflow_runs":[{"id":801,"status":"completed"}]}'
+put GET "repos/$R/actions/runs/801/jobs?per_page=100" '{"jobs":[{"id":901}]}'
+status GET "repos/$R/actions/jobs/901/logs" 502
+put GET "repos/$R/actions/runs/801/jobs?filter=all&per_page=100&page=1" "$(job_json 2033-05-18T03:07:00Z)"
+sweep >/dev/null
+check_eq "#4772 a push whose logs cannot be read is left unpriced, never priced as a full run" "null" "$(entry "$H" | jq -r .cost.main_push)"
+unstatus GET "repos/$R/actions/jobs/901/logs"
 consumed; put GET "repos/$R/actions/runs?head_sha=$MSQ&event=push&per_page=10" '{"workflow_runs":[]}'
 out="$(SWEEP_NOW=$(( $(jq -rn '"2033-05-18T04:00:00Z" | fromdateiso8601') + 100 )) sweep)"
 check "#4772 with no push run found it is kept for the retention from the merge" "deleted=0 canceled=0 kept=1" "$out"

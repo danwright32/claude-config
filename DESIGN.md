@@ -5392,3 +5392,7 @@ decided, and why:
   past a run's time in line, its deadline and the longest turn together, plus an hour.
 - **The missed run detector counts only this Mac's helper merges** (its merged ledger), so the other
   Mac's merges never count as misses; outside moves and correct declines are tallied by name.
+- **The helper's part of the line is a file it sources**, `hooks/lib/merge-when-ready-line.sh`. The
+  merge guard tells a copy of the helper from the helper by reading the copy's text, and reads no
+  script past `SCRIPT_MAX_BYTES` (256 KiB, set by the code), which the helper passed with this
+  work. `hooks/test-merge-helper-sources.sh` holds the helper under that size.

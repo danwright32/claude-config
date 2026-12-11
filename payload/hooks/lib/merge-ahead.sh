@@ -921,7 +921,7 @@ read_switch(){   # read_switch <repo> <prefix>
 # recovery is judged on what came after, never on the samples that tripped it. <line dir>/workflows
 # holds "<the workflows folder's hash on main> <since>": a change to main's workflows starts the window
 # again from that look (a re-baseline).
-field_of(){ sed -n "s/^$2 //p" "$1" 2>/dev/null | head -1; }
+field_of(){ sed -n "/^$2 /{s/^$2 //p;q;}" "$1" 2>/dev/null; }
 brake_standing(){   # brake_standing <now>: 0 with b_until while it stands
   local f="$line_dir/brake" u
   [ -f "$f" ] || return 1
@@ -1374,24 +1374,28 @@ cmd_at_turn(){
   esac
 }
 
-# price_of <repo> <ids, comma separated>: the Linux minutes those runs billed, by the one price rule
-# run as a child; empty when they cannot be priced.
+# price_of <repo> <ids, comma separated>: sets priced to the Linux minutes those runs billed, by the
+# one price rule run as a child, or empty when they cannot be priced. It answers in priced, never on
+# stdout, because it also adds the child's calls to calls, which a command substitution would drop.
 price_of(){
   local out c
-  [ -n "$2" ] || { printf '0'; return 0; }
+  priced=""
+  [ -n "$2" ] || { priced=0; return 0; }
   out="$(bash "${BASH_SOURCE[0]}" price-runs --repo "$1" --runs "$2" 2>/dev/null)" || return 0
   c="$(field "$out" calls)"; case "$c" in ''|*[!0-9]*) ;; *) calls=$((calls + c)) ;; esac
-  case "$out" in "price-runs: billed="*) field "$out" billed ;; esac
+  case "$out" in "price-runs: billed="*) priced="$(field "$out" billed)" ;; esac
 }
-# Which run, if any, the checks of the runs named say they stood on: prints its id.
+# Which run, if any, the checks of the runs named say they stood on: sets reused to its id, or empty.
+# It answers in reused, never on stdout, so the calls it makes stay counted in calls.
 reused_from(){   # reused_from <repo> <run ids, one a line>
   local id jid
+  reused=""
   while IFS= read -r id; do
     [ -n "$id" ] || continue
     api "repos/$1/actions/runs/$id/jobs?per_page=100" || return 1
     for jid in $(printf '%s' "$ans" | jq -r '.jobs[]?.id' 2>/dev/null); do
       api "repos/$1/actions/jobs/$jid/logs" || return 1
-      if [[ "$ans" =~ $REUSE_OUTCOME_RE ]]; then printf '%s' "${BASH_REMATCH[3]}"; return 0; fi
+      if [[ "$ans" =~ $REUSE_OUTCOME_RE ]]; then reused="${BASH_REMATCH[3]}"; return 0; fi
     done
   done <<< "$2"
   return 0
@@ -1436,16 +1440,17 @@ cmd_after_update(){
     [ -n "$t_head" ] && [ -n "$t_ahead" ] || say_as after-update "unreadable api-error trees"
     if [ "$t_head" != "$t_ahead" ]; then outcome=miss-tree
     else
-      from="$(reused_from "$repo" "$ids")" || say_as after-update "unreadable api-error logs of the head's checks"
+      reused_from "$repo" "$ids" || say_as after-update "unreadable api-error logs of the head's checks"
+      from="$reused"
       if [ -z "$from" ]; then outcome=full-despite-match
-      elif printf ',%s,' "$ahead_ids" | grep -q ",$from,"; then outcome=hit
+      elif [[ ",$ahead_ids," == *",$from,"* ]]; then outcome=hit
       else outcome=reused-other; fi
     fi
   fi
   # What the line spent, by the one price rule: the ahead runs and the real head's runs, in Linux
   # minutes. Either one unpriced is left out, and the brake counts the entry as unpriced, never as 0.
-  c_ahead="$(price_of "$repo" "$ahead_ids")"
-  c_cons="$(price_of "$repo" "$(printf '%s' "$ids" | paste -sd , -)")"
+  price_of "$repo" "$ahead_ids"; c_ahead="$priced"
+  price_of "$repo" "$(printf '%s' "$ids" | paste -sd , -)"; c_cons="$priced"
   entry_set "$h" '.consumer = {head: $head, outcome: $o, runs: ($ids | split("\n") | map(select(length > 0) | tonumber)), at: $now}
     | .cost.ahead = (if $ca == "" then null else ($ca | tonumber) end) | .cost.consumer = (if $cc == "" then null else ($cc | tonumber) end)' \
     --arg head "$head" --arg o "$outcome" --arg ids "$ids" --argjson now "$now" --arg ca "$c_ahead" --arg cc "$c_cons"
@@ -1524,10 +1529,13 @@ cmd_sweep(){
         fi
         if [ -n "$pushes" ] && [ "$(printf '%s' "$pushes" | jq length)" -gt 0 ]; then
           [ "$(printf '%s' "$pushes" | jq '[.[] | select(.status != "completed")] | length')" -eq 0 ] || { kept=$((kept + 1)); continue; }
-          # A push that ran in full after a hit is a cost of the line.
+          # A push that ran in full after a hit is a cost of the line; one whose logs cannot be read is
+          # left unpriced, which the brake counts as such, never as 0.
           c=0
-          if [ "$cons" = hit ] && [ -z "$(reused_from "$repo" "$(printf '%s' "$pushes" | jq -r '.[].id')")" ]; then
-            c="$(price_of "$repo" "$(printf '%s' "$pushes" | jq -r '[.[].id] | map(tostring) | join(",")')")"
+          if [ "$cons" = hit ]; then
+            if reused_from "$repo" "$(printf '%s' "$pushes" | jq -r '.[].id')"; then
+              [ -n "$reused" ] || { price_of "$repo" "$(printf '%s' "$pushes" | jq -r '[.[].id] | map(tostring) | join(",")')"; c="$priced"; }
+            else c=""; fi
           fi
           entry_set "$h" '.main_push = {checked: true} | .cost.main_push = (if $c == "" then null else ($c | tonumber) end)' --arg c "$c"
         elif [ $(( now - $(num_or "${at%.*}" "$now") )) -lt "$keep" ]; then
@@ -1539,7 +1547,7 @@ cmd_sweep(){
     else
       # Never consumed: nothing will read it once its run has ended. Its runs are priced, as wasted.
       if [ "$(printf '%s' "$e" | jq -r '(.cost.ahead | type) == "number"')" != true ]; then
-        c="$(price_of "$repo" "$(printf '%s' "$e" | jq -r '[.runs[]? | .id // empty] | map(tostring) | join(",")')")"
+        price_of "$repo" "$(printf '%s' "$e" | jq -r '[.runs[]? | .id // empty] | map(tostring) | join(",")')"; c="$priced"
         [ -z "$c" ] || entry_set "$h" '.cost.ahead = ($c | tonumber)' --arg c "$c"
       fi
     fi

@@ -5102,12 +5102,14 @@ cleanly are noted in the issue spool, once (`hooks/test-merge-ahead-call.sh`, an
 one repository share none of this unprotected: each run's script speaks to a file of its own, and
 the switch's record is updated under a lock (`hooks/lib/pid-lock.sh`).
 
-The line tests the next pull request ahead of its turn, at depth 2 (claude-config#4772). The switch
+The line tests the next pull request ahead of its turn, at depth 2 (claude-config#4772); the helper's
+part of it is `hooks/lib/merge-when-ready-line.sh`, which the helper sources. The switch
 must then also say `"testAhead": true, "depth": 2`, the workflows to start (`"workflows":
 ["tests.yml"]`, each declaring a `workflow_dispatch` input named `ahead`), the accounts whose own
 pull requests are tested and whose runs are stood on (`"accounts"`), the file patterns that rule a
-pull request out (`"reuse_inputs"`), and may say a `"brake"` (`tolerance` in Linux minutes per merge,
-0 unless given, `window_days` 7, `min_merges` 10, `expiry_hours` 24). A depth above 2 is refused,
+pull request out (`"reuse_inputs"`), and may say a `"brake"` (`tolerance` in Linux minutes per merge;
+its defaults are set by the code, not measured: `tolerance` 0, `window_days` 7, `min_merges` 10,
+`expiry_hours` 24). A depth above 2 is refused,
 since no more is built. While one run holds the turn and runs its own checks, the run next behind it
 asks `merge-ahead.sh tick`, at each look at GitHub and at once when the holder says it has brought its
 head up to date (a hint beside its ticket in the turn's folder). Only that run starts an ahead test,
