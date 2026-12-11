@@ -533,18 +533,20 @@ const groupMembers = async ($: EngineInterface, pgid: number): Promise<Member[] 
   return members.length ? members : 'unknown'
 }
 
-// #4791: what of a finished job's process group is safe to stop. The job's own processes are the
-// ones its exited shell left to launchd (pid 1) and, inside the group, their children. A process
-// whose parent runs outside the group (the Claude Code process, an agent's shell, a terminal) is
-// not the job's, nor is anything under it, nor any process named claude wherever it sits. A group
-// holding the Claude Code process, or whose leader still runs and is not the job's, belongs to
-// someone else, so nothing in it is the job's: Claude Code's own group can hold a process left to
-// launchd that it started itself.
+// #4791: what of a finished job's process group is safe to stop. The job's shell is its group's
+// leader, and a finished job's shell has exited, so a group whose leader still runs is someone
+// else's (launchd starts Terminal and the desktop app too) and nothing in it is the job's. Otherwise
+// the job's own processes are the ones its exited shell left to launchd (pid 1) and, inside the
+// group, their children. A process whose parent runs outside the group (the Claude Code process, an
+// agent's shell, a terminal) is not the job's, nor is anything under it, nor any process named
+// claude wherever it sits, and a group holding one named claude is the session's: Claude Code's own
+// group can hold a process left to launchd that it started itself.
 const isClaudeCode = (m: Member) => m.name.split('/').pop() === 'claude'
 const stoppableOf = (group: number, members: Member[]): NonNullable<JobWatch['stoppable']> => {
   const own = new Set<number>()
   const claude = members.some(isClaudeCode)
-  for (let grew = !claude; grew; ) {
+  const leaderRuns = members.some(m => m.pid === group)
+  for (let grew = !claude && !leaderRuns; grew; ) {
     grew = false
     for (const m of members) {
       if (own.has(m.pid) || isClaudeCode(m) || !(m.parent === 1 || own.has(m.parent))) continue
@@ -552,7 +554,6 @@ const stoppableOf = (group: number, members: Member[]): NonNullable<JobWatch['st
       grew = true
     }
   }
-  if (members.some(m => m.pid === group && !own.has(m.pid))) own.clear()
   return { group, whole: own.size === members.length, own: members.filter(m => own.has(m.pid)).map(m => m.pid), claude }
 }
 

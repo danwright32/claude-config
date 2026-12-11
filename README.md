@@ -16518,11 +16518,12 @@ job, only the measure of its process group does; it changes how the job is named
 still runs is named as finished with `kill -TERM -<group>` as the remedy, since TaskStop then
 answers "not running" or "No task found", and one whose group cannot be read is named as unreadable,
 never as running. That group kill is advised only when ps lists every process in the group as the
-job's own: one its exited shell left to launchd, or a child of one inside the group (#4791). A group
-holding the Claude Code process, or a process whose parent runs outside the group (an agent's shell, a
-terminal), is never advised as a whole: the job's own pids are named instead, or none at all when
-nothing in it is the job's, and a group ps cannot list is never advised either. A job an agent left that is measured as ended is said to this conversation once,
-with Claude Code's last status for it, then never named again (#1517). A background agent listed as
+job's own: one its exited shell left to launchd, or a child of one inside the group (#4791). The
+job's shell leads its group, so a group whose leader still runs, or that holds the Claude Code
+process, is someone else's and nothing in it is named. A group holding a process whose parent runs
+outside it (an agent's shell, a terminal) has only the job's own pids named, and a group ps cannot
+list is never advised as a whole. A job an agent left that is measured as ended is said to this
+conversation once, with Claude Code's last status for it, then never named again (#1517). A background agent listed as
 running with no tool call started or finished for twenty minutes is said to this conversation once,
 with its last tool call (#759). When this conversation is idle (no turn of its own running), that
 notice starts a turn of its own through `$.prompt.submit` instead, waking it once per quiet spell;
