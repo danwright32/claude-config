@@ -86,6 +86,21 @@ if ( . "$HOOK_DIR/lib/merge-target.sh" && declare -F mt_pr_view >/dev/null && de
      && declare -F mt_review_allowed >/dev/null && [ "$MT_SIGNIN_RC" = 6 ] && [ "$MT_CONNECT_RC" = 7 ] ); then pass
 else fail "lib/merge-target.sh no longer hands its callers the reading of GitHub (mt_pr_view, mt_review_allowed, MT_SIGNIN_RC, MT_CONNECT_RC) beside the reading of commands"; fi
 
+echo "merge-helper-sources: the helper fits in what the command reader reads of a script (#4777)"
+
+# The reader leaves a script over SCRIPT_MAX_BYTES unread, so a script that runs a helper grown past
+# it no longer reads as one that merges, and the gates stop refusing it. What the helper grows by
+# goes in a file it sources instead.
+kib="$(sed -n -E 's/^SCRIPT_MAX_BYTES = ([0-9]+) \* 1024$/\1/p' "$HOOK_DIR/lib/shell-words.py")"
+case "$kib" in
+  ''|*[!0-9]*) fail "control: SCRIPT_MAX_BYTES was not found in lib/shell-words.py as <n> * 1024, so the helper's size is judged against nothing" ;;
+  *)
+    pass
+    size="$(wc -c < "$HOOK_DIR/lib/merge-when-ready.sh" | tr -d ' ')"
+    if [ "$size" -le $((kib * 1024)) ]; then pass
+    else fail "lib/merge-when-ready.sh is $size bytes, over the $((kib * 1024)) the command reader reads of a script (SCRIPT_MAX_BYTES in lib/shell-words.py), so a script that runs it is not read as one that merges"; fi ;;
+esac
+
 echo "  $passed passed, $failed failed"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$passed" "$failed"
 [ "$failed" -eq 0 ]

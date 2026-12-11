@@ -5400,6 +5400,10 @@ work MacBook was a fourth; each needed `gh pr update-branch` by hand.
   which a helper on either Mac reads alike. A red that comes back is left to
   `block-red-merge.sh`, which stops it as before. The rerun can turn an intermittent real failure
   green; the FLAKY mark and the record below keep it visible.
+- **Its own file.** The rule and its passes live in `lib/merge-untouched-red.sh`, which the helper
+  sources. The command reader leaves a script over `SCRIPT_MAX_BYTES` (256 KiB,
+  `lib/shell-words.py`) unread, and a script that runs a helper it cannot read is not seen to
+  merge, so `test-merge-helper-sources.sh` holds the helper under that size.
 - **Counted.** Each update or rerun past such a red is a line in the run's merge timings record
   (`untouched_red`: kind, time, head, runs and suites with their FLAKY marks).
 - **What it cannot see.** A suite that reaches changed code without naming it reads as untouched,
