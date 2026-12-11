@@ -675,6 +675,16 @@ check_eq "#4830 ... while one left 23 hours stays" "left" "$(here "$GH_ALLOWANCE
 fake_ckpt other "$H3" 25
 GH_ALLOWANCE_CHECKPOINT_AGE=172800 run_sh 'gha_checkpoint_open sweep k' >/dev/null
 check_eq "#4830 with GH_ALLOWANCE_CHECKPOINT_AGE at two days a folder left 25 hours is kept" "left" "$(here "$GH_ALLOWANCE_CHECKPOINT_DIR/other/$H3")"
+# A run's own files in the state folder (its stop and the counts beside it) are removed by the next
+# stop any run writes once they are a day old. find's -mtime +1 matched only files 48 hours old,
+# on this Mac's find as on GNU's (measured 2026-12-11), so the age is said in minutes.
+scenario $'core 300 5000 1796938557 -\t[1]'
+st="$GH_ALLOWANCE_STATE_DIR"
+printf '1\tlow\n' > "$st/gh-allowance-stop.day"; printf '..' > "$st/gh-allowance-stop.day.tries"; printf '1\tlow\n' > "$st/gh-allowance-stop.fresh"
+touch -t "$(hours_ago 25)" "$st/gh-allowance-stop.day" "$st/gh-allowance-stop.day.tries"; touch -t "$(hours_ago 23)" "$st/gh-allowance-stop.fresh"
+run_sh 'gha_gh api x >/dev/null'
+check_eq "#4945 a run's stop and its count of tries left 25 hours are removed by the next stop written" "gone|gone" "$(here "$st/gh-allowance-stop.day")|$(here "$st/gh-allowance-stop.day.tries")"
+check_eq "#4945 ... while a stop left 23 hours stays" "left" "$(here "$st/gh-allowance-stop.fresh")"
 # GH_ALLOWANCE_CHECKPOINT_DIR is a caller's setting, so the sweep removes only what a checkpoint
 # wrote there: a folder that is not one, however old, and a file that only looks like a lock, stay.
 scenario
@@ -851,7 +861,8 @@ dead="$(bash -c 'echo $$')"
 printf '%s\n' "$dead" > "$lock"
 out="$(run_sh 'gha_checkpoint_open busy k; echo "rc=$? kept=$GHA_CKPT_KEPT"; echo "holder=$(cat '"$(printf %q "$lock")"')"; echo "me=$$"')"
 check "#4830 a lock whose run has gone is taken over, and the checkpoint resumed" "rc=0 kept=1" "$out"
-check_eq "#4830 ... the lock now this run's" "1" "$(printf '%s\n' "$out" | awk -F= '/^holder=/ { h = $2 } /^me=/ { m = $2 } END { print (h == m && h != "") }')"
+check_eq "#4830 ... the lock now this run's" "1" "$(printf '%s\n' "$out" | awk -F= '/^holder=/ { split($2, w, " "); h = w[1] } /^me=/ { m = $2 } END { print (h == m && h != "") }')"
+check_eq "#4945 ... naming when this run started beside its pid, so a pid handed on later is told from it" "1" "$(printf '%s\n' "$out" | awk -F= '/^holder=/ { n = split($2, w, " ") } END { print (n >= 5) }')"
 out="$(run_sh 'gha_checkpoint_open busy k; gha_checkpoint_close; echo closed')"
 check_eq "#4830 closing removes the lock with the folder" "gone" "$([ -e "$lock" ] && echo left || echo gone)"
 run_sh 'gha_checkpoint_open busy k; GHA_SAID=low; gha_stop_exit "the reader"' >/dev/null 2>&1
@@ -872,7 +883,7 @@ import gh_allowance
 gh_allowance.checkpoint_open("pyheld", "k")
 folder = os.environ["GHA_CHECKPOINT"]
 lock = os.path.join(os.path.dirname(folder), "." + os.path.basename(folder) + ".lock")
-print("mine", open(lock).read().strip() == str(os.getpid()))
+print("mine", open(lock).read().split()[0] == str(os.getpid()))
 with open(lock, "w") as f:
     f.write(sys.argv[2] + "\n")
 try:

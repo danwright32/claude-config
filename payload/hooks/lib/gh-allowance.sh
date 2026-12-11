@@ -102,8 +102,11 @@
 # and renamed into place, and renamed away before it is removed, so a run killed at any step leaves
 # a whole checkpoint to resume or a leftover the next sweep removes, never a folder that blocks the
 # reader for good. Nothing is removed under GH_ALLOWANCE_CHECKPOINT_DIR but a checkpoint's own
-# folder (named for a hash, holding its started file), its lock, and such a leftover
-# (.new.<hash>.<pid> or .del.<hash>.<pid>) once its run has gone; anything else there stays.
+# folder (named for a hash, holding its started file), its lock and the files beside it, and such
+# a leftover (.new.<hash>.<pid> or .del.<hash>.<pid>) once its run has gone or it is as old as a
+# checkpoint the sweep removes; anything else there stays. The lock names its run by pid and by
+# when that process started, so a killed run whose pid the system has handed to another process
+# never holds it.
 #   gha_checkpoint_open NAME KEY    sets and exports GHA_CHECKPOINT; GHA_CKPT_RESUMED is the first
 #                                   run's start (epoch seconds) when it resumed, empty when fresh, and
 #                                   GHA_CKPT_KEPT how many answers it can read back. 1 when the
@@ -111,7 +114,8 @@
 #                                   2 when another run with the same NAME and KEY still has it open,
 #                                   said on stderr with that run's pid (GHA_CKPT_HOLDER): the reader
 #                                   stops, asking nothing, since it would ask for the same answers.
-#                                   A lock whose run has gone is taken over.
+#                                   A lock whose run has gone is taken over, as is one whose pid
+#                                   now names a process that started at another time.
 #   gha_checkpoint_value NAME DEFAULT   prints the value the run pinned as NAME, pinning DEFAULT the
 #                                   first time: a value a resumed run must share with the first one,
 #                                   such as the clock its windows end at.
@@ -126,7 +130,8 @@
 #
 # Seams: GH_ALLOWANCE_NOW (epoch seconds, the clock), GH_ALLOWANCE_STATE_DIR, GH_ALLOWANCE_GH (the
 # gh to run, gh on PATH by default), GH_ALLOWANCE_SLEEP (the command every wait and retry sleeps
-# with, given the seconds; sleep by default).
+# with, given the seconds; sleep by default), GH_ALLOWANCE_KILL_AT (kills the run just after its nth
+# write to a checkpoint; see gha__wrote).
 
 GHA_FLOOR_DEFAULT=500
 GHA_STOP_EXIT=75
@@ -245,7 +250,8 @@ gha__set(){
   IFS=$'\037' read -r GHA_R_RES GHA_R_REM GHA_R_LIM GHA_R_RST GHA_R_NEXT GHA_R_STATUS GHA_R_RETRY <<< "${1##*$'\035'}"
 }
 gha__read(){ gha__set "$(gha__parse < "$1")"; }   # $1 = a file holding gh's log
-gha__sweep(){ find "$1" -maxdepth 1 -name 'gh-allowance-stop.*' -mtime +1 -delete 2>/dev/null; }
+# A day in minutes: find's -mtime +1 matches only files at least two days old, on macOS as on Linux.
+gha__sweep(){ find "$1" -maxdepth 1 -name 'gh-allowance-stop.*' -mmin +1440 -delete 2>/dev/null; }
 
 # GitHub refused the call for the rate limit: a 403 or 429 with none of the allowance left.
 gha__refused(){
@@ -410,6 +416,21 @@ gha_failed(){
 }
 
 # --- the checkpoint -------------------------------------------------------------------------------
+# A test seam: GH_ALLOWANCE_KILL_AT=<n> kills the run outright just after its nth write to a
+# checkpoint lands (a lock, a folder, an answer, a value, a removal), as a crash or a caller's bound
+# would, so a suite can start the next run from every point a kill can leave. Unset, it does
+# nothing. The count is a file beside the run's stop, since a write may be made in a command
+# substitution; the kill takes the run's shell and the shell making the write.
+gha__wrote(){
+  local f n
+  case "${GH_ALLOWANCE_KILL_AT:-}" in ''|*[!0-9]*) return 0 ;; esac
+  f="$(gha__stop_file).writes"
+  printf '.' >> "$f"
+  n="$(wc -c < "$f" | tr -d ' ')"
+  # bash 3.2 has no BASHPID, so a child sh names this shell, subshell or not, as its parent.
+  [ "$n" != "$GH_ALLOWANCE_KILL_AT" ] || { kill -KILL "$$" 2>/dev/null; sh -c 'kill -KILL "$PPID"'; }
+  return 0
+}
 gha__hash(){
   if command -v shasum >/dev/null 2>&1; then shasum -a 256; else sha256sum; fi | cut -c1-32
 }
@@ -421,12 +442,21 @@ gha__ckpt_ok(){
     && [ -f "$GHA_CHECKPOINT/started" ] && [ ! -L "$GHA_CHECKPOINT/started" ]
 }
 
-# The checkpoint's lock: a hidden file beside its folder holding the pid of the run that has it open,
-# made by hard linking a file that already holds the pid, so it never exists empty (pid-lock.sh).
-# The owner is the shell's own pid, or GHA_CKPT_OWNER, the pid of the Python process that runs this
-# as a command.
+# The checkpoint's lock: a hidden file beside its folder holding one line naming the run that has it
+# open, made by hard linking a file that already holds the line, so it never exists empty
+# (pid-lock.sh). The line is the run's pid and the time that process started, as ps gives it, so a
+# pid the system has handed to another process since is told from the run that wrote it; it is the
+# pid alone where ps could not say. The run is the shell's own pid, or GHA_CKPT_OWNER, the pid of
+# the Python process that runs this as a command.
 gha__ckpt_lockfile(){ printf '%s/.%s.lock' "${1%/*}" "${1##*/}"; }
 gha__ckpt_owner(){ gha__num "${GHA_CKPT_OWNER:-}" "$$"; }
+gha__ckpt_ident(){   # PID
+  local s
+  s="$(LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | tr -s ' \t' '  ')"
+  s="${s# }"; s="${s% }"
+  printf '%s%s' "$1" "${s:+ $s}"
+}
+gha__ckpt_me(){ gha__ckpt_ident "$(gha__ckpt_owner)"; }
 # 0 when the pid is gone; 1 while it runs, or when the shell could not tell, which keeps the lock.
 gha__pid_gone(){
   local alive=0
@@ -434,22 +464,51 @@ gha__pid_gone(){
   pid_running "$1" || alive=$?
   [ "$alive" = 1 ]
 }
-# Takes LOCK for OWNER: 0 taken (or already OWNER's), 2 held by a run still going, its pid in
-# GHA_CKPT_HOLDER, 1 when it could not be written.
-gha__ckpt_take(){   # LOCK OWNER
-  local lock="$1" owner="$2" mine="$1.$2" t holder=""
+# 0 when the run a lock's line names has gone: no process has its pid, or the one that has it now
+# started at another time than the line records. 1 while it may still run, which keeps the lock: a
+# line recording no start, or a start ps cannot read now, leaves the pid to decide alone.
+gha__holder_gone(){   # a lock's line
+  local pid="${1%% *}" now
+  gha__pid_gone "$pid" && return 0
+  [ "$pid" != "$1" ] || return 1
+  now="$(gha__ckpt_ident "$pid")"
+  [ "$now" != "$pid" ] && [ "$now" != "$1" ]
+}
+# Takes LOCK for the run IDENT names: 0 taken (or already its), 2 held by a run still going, its pid
+# in GHA_CKPT_HOLDER, 1 when it could not be written.
+gha__ckpt_take(){   # LOCK IDENT
+  local lock="$1" me="$2" mine="$1.${2%% *}" t holder=""
   GHA_CKPT_HOLDER=""
-  ( umask 077 && printf '%s\n' "$owner" > "$mine" ) 2>/dev/null || { rm -f "$mine" 2>/dev/null; return 1; }
+  ( umask 077 && printf '%s\n' "$me" > "$mine" ) 2>/dev/null || { rm -f "$mine" 2>/dev/null; return 1; }
+  gha__wrote
   for t in 1 2; do
-    if ln "$mine" "$lock" 2>/dev/null; then rm -f "$mine"; return 0; fi
+    if ln "$mine" "$lock" 2>/dev/null; then gha__wrote; rm -f "$mine"; gha__wrote; return 0; fi
     holder="$(cat "$lock" 2>/dev/null)"
-    if [ "$holder" = "$owner" ]; then rm -f "$mine"; return 0; fi
-    gha__pid_gone "$holder" || break
-    break_stale_pid_lock "$lock" "$holder"
+    if [ "$holder" = "$me" ]; then rm -f "$mine"; gha__wrote; return 0; fi
+    gha__holder_gone "$holder" || break
+    gha__ckpt_break "$lock" "$holder" "$mine"
   done
-  rm -f "$mine"
+  rm -f "$mine"; gha__wrote
+  holder="${holder%% *}"
   GHA_CKPT_HOLDER="${holder:-unknown}"
   return 2
+}
+# Takes over LOCK from HOLDER, a run that has gone. LOCK.break, linked from MINE as the lock is, lets
+# one run at a time re-read the lock and remove it, so a lock another run took meanwhile is never
+# removed. A break left by a run killed while it held one is removed once that run has gone too, so
+# a kill there never keeps every later run out. Two runs finding the same left break at once could
+# both go on, which needs a second kill inside a takeover of the same lock.
+gha__ckpt_break(){   # LOCK HOLDER MINE
+  local brk="$1.break" b
+  if ! ln "$3" "$brk" 2>/dev/null; then
+    b="$(cat "$brk" 2>/dev/null)"
+    [ -n "$b" ] && gha__holder_gone "$b" || return 0
+    [ "$(cat "$brk" 2>/dev/null)" != "$b" ] || { rm -f "$brk"; gha__wrote; }
+    ln "$3" "$brk" 2>/dev/null || return 0
+  fi
+  gha__wrote
+  if [ "$(cat "$1" 2>/dev/null)" = "$2" ] && gha__holder_gone "$2"; then rm -f "$1"; gha__wrote; fi
+  rm -f "$brk"; gha__wrote
 }
 # A checkpoint's folder appears and goes away whole, so a run killed at any step leaves either a
 # whole checkpoint or a leftover the sweep can name: it is built as .new.<hash>.<pid> beside where
@@ -460,19 +519,24 @@ gha__ckpt_temp(){ printf '%s/.%s.%s.%s' "${1%/*}" "$2" "${1##*/}" "$$"; }   # DI
 gha__ckpt_drop(){   # DIR
   local del
   del="$(gha__ckpt_temp "$1" del)"
-  rm -rf "$del"
+  rm -rf "$del"; gha__wrote
   mv "$1" "$del" 2>/dev/null || return 1
-  rm -rf "$del"
+  gha__wrote
+  rm -rf "$del" || return 1
+  gha__wrote
 }
 # Removes every reader's checkpoint left longer than a run could resume it
 # (GH_ALLOWANCE_CHECKPOINT_AGE, a day by default), since each holds GitHub's own answers and a
 # reader that never runs again would leave it for good, unless its run still lives. The base is a
 # caller's setting, so only what gha_checkpoint_open writes is removed: a folder named for a key's
-# hash that holds its started file, a lock named for such a folder, and the leftover of a run
-# killed while it built or removed one, once that run has gone. Anything else stays.
+# hash that holds its started file, a lock named for such a folder or the files beside one, and the
+# leftover of a run killed while it built or removed one, once that run has gone or the leftover is
+# as old as a checkpoint the sweep removes, since its pid may since have been handed to another
+# process. Anything else stays.
 gha__ckpt_sweep(){   # BASE
-  local d f n found mins
+  local d f n found mins me
   mins=$(( ( $(gha__num "${GH_ALLOWANCE_CHECKPOINT_AGE:-}" "$GHA_CKPT_AGE_DEFAULT") + 59 ) / 60 ))
+  me="$(gha__ckpt_ident "$$")"
   # Each list is read whole into a variable first, which waits for find, and fed from a here
   # document, whose one line when the list is empty is skipped.
   found="$(find "$1" -mindepth 2 -maxdepth 2 -type d -mmin +"$mins" 2>/dev/null)"
@@ -482,10 +546,10 @@ gha__ckpt_sweep(){   # BASE
     # The sweep takes the folder's lock as a run would, so a run opening it meanwhile is never
     # removed from under, then looks at its age again, since that run may have used it since.
     f="$(gha__ckpt_lockfile "$d")"
-    [ "$(cat "$f" 2>/dev/null)" != "$$" ] || continue
-    gha__ckpt_take "$f" "$$" || continue
+    [ "$(cat "$f" 2>/dev/null)" != "$me" ] || continue
+    gha__ckpt_take "$f" "$me" || continue
     [ -z "$(find "$d" -maxdepth 0 -mmin +"$mins" 2>/dev/null)" ] || gha__ckpt_drop "$d"
-    rm -f "$f"
+    rm -f "$f"; gha__wrote
   done <<FOUND
 $found
 FOUND
@@ -493,25 +557,27 @@ FOUND
   while IFS= read -r d; do
     [ -n "$d" ] || continue
     [[ "${d##*/}" =~ ^\.(new|del)\.([0-9a-f]{32})\.([0-9]+)$ ]] || continue
-    gha__pid_gone "${BASH_REMATCH[3]}" || continue
-    rm -rf "$d"
+    gha__pid_gone "${BASH_REMATCH[3]}" || [ -n "$(find "$d" -maxdepth 0 -mmin +"$mins" 2>/dev/null)" ] || continue
+    rm -rf "$d"; gha__wrote
   done <<FOUND
 $found
 FOUND
   found="$(find "$1" -mindepth 2 -maxdepth 2 -type f -name '.*.lock*' -mmin +"$mins" 2>/dev/null)"
   while IFS= read -r f; do
     [ -n "$f" ] || continue
-    # .<hash>.lock, the lock, or .<hash>.lock.<pid>, the file it is linked from.
+    # .<hash>.lock, the lock; .<hash>.lock.<pid>, the file it is linked from; .<hash>.lock.break, a
+    # takeover's, which lasts a moment unless its run was killed.
     n="${f##*/}"; n="${n#.}"
     case "$n" in
       *.lock) gha__ckpt_is_hash "${n%.lock}" || continue
               [ ! -d "${f%/*}/${n%.lock}" ] || continue
-              [ "$(cat "$f" 2>/dev/null)" != "$$" ] || continue
-              gha__ckpt_take "$f" "$$" || continue ;;
+              [ "$(cat "$f" 2>/dev/null)" != "$me" ] || continue
+              gha__ckpt_take "$f" "$me" || continue ;;
+      *.lock.break) gha__ckpt_is_hash "${n%.lock.break}" || continue ;;
       *.lock.*) gha__ckpt_is_hash "${n%.lock.*}" && [[ "${n##*.lock.}" =~ ^[0-9]+$ ]] || continue ;;
       *) continue ;;
     esac
-    rm -f "$f"
+    rm -f "$f"; gha__wrote
   done <<FOUND
 $found
 FOUND
@@ -522,7 +588,7 @@ gha_checkpoint_release(){
   local f
   [ -n "${GHA_CHECKPOINT:-}" ] || return 0
   f="$(gha__ckpt_lockfile "$GHA_CHECKPOINT")"
-  [ "$(cat "$f" 2>/dev/null)" != "$(gha__ckpt_owner)" ] || rm -f "$f"
+  [ "$(cat "$f" 2>/dev/null)" != "$(gha__ckpt_me)" ] || { rm -f "$f"; gha__wrote; }
   return 0
 }
 
@@ -536,6 +602,7 @@ gha_checkpoint_open(){   # NAME KEY
     echo "gh-allowance: the checkpoint folder ${base%/}/$name could not be made, so this run keeps no checkpoint and a stopped run would start again from the beginning." >&2
     return 1
   fi
+  gha__wrote
   if ! declare -F pid_running >/dev/null; then
     echo "gh-allowance: pid-lock.sh did not load beside gh-allowance.sh, so two runs of one checkpoint could not be kept apart, and this run keeps no checkpoint: a stopped run would start again from the beginning." >&2
     return 1
@@ -544,7 +611,7 @@ gha_checkpoint_open(){   # NAME KEY
   # Two runs of one checkpoint at once would ask for and keep the same answers, and the first one's
   # close would remove the folder under the second, so a second is refused while the first lives.
   lock="$(gha__ckpt_lockfile "$dir")"
-  gha__ckpt_take "$lock" "$(gha__ckpt_owner)" || rc=$?
+  gha__ckpt_take "$lock" "$(gha__ckpt_me)" || rc=$?
   if [ "$rc" = 2 ]; then
     echo "gh-allowance: another run (pid $GHA_CKPT_HOLDER) has the checkpoint $dir open, the same reader with the same arguments, so this run stops before asking GitHub anything: it would ask for and keep the same answers. Run it again once that run has ended; if no such run is going, remove $lock." >&2
     return 2
@@ -555,23 +622,24 @@ gha_checkpoint_open(){   # NAME KEY
   fi
   if [ -e "$dir" ] && { [ ! -d "$dir" ] || [ ! -f "$dir/started" ] || [ -L "$dir/started" ]; }; then
     echo "gh-allowance: $dir holds no checkpoint's started file, so it was not written by one and is left as it is; this run keeps no checkpoint, and a stopped run would start again from the beginning." >&2
-    rm -f "$lock"
+    rm -f "$lock"; gha__wrote
     return 1
   fi
   if [ -d "$dir" ]; then
     started="$(gha__num "$(cat "$dir/started" 2>/dev/null)" 0)"
     if [ "$started" -gt 0 ] && [ $(( now - started )) -le "$age" ] && ( umask 077 && mkdir -p "$dir/kept" ); then
+      gha__wrote
       # The answers of the runs before are read back from kept/. Each next page link moves before
       # its body, so a body is never found in kept/ without the link it pages on with.
-      for f in "$dir"/n.*; do [ -e "$f" ] && mv -f "$f" "$dir/kept/"; done
-      for f in "$dir"/a.*; do [ -e "$f" ] && mv -f "$f" "$dir/kept/"; done
+      for f in "$dir"/n.*; do [ -e "$f" ] && mv -f "$f" "$dir/kept/" && gha__wrote; done
+      for f in "$dir"/a.*; do [ -e "$f" ] && mv -f "$f" "$dir/kept/" && gha__wrote; done
       # The read backs counted are this run's own, so a reader's count of calls stays right.
-      rm -f "$dir/replays"
+      rm -f "$dir/replays"; gha__wrote
       GHA_CKPT_RESUMED="$started"
       for f in "$dir"/kept/a.*; do [ -e "$f" ] && [ -e "$dir/kept/n.${f##*/a.}" ] && GHA_CKPT_KEPT=$(( GHA_CKPT_KEPT + 1 )); done
     elif ! gha__ckpt_drop "$dir"; then
       echo "gh-allowance: the checkpoint $dir is past resuming and could not be removed, so this run keeps no checkpoint and a stopped run would start again from the beginning." >&2
-      rm -f "$lock"
+      rm -f "$lock"; gha__wrote
       return 1
     fi
   fi
@@ -580,13 +648,14 @@ gha_checkpoint_open(){   # NAME KEY
     # folder always holds its started file. mv puts a folder INSIDE one already there, which the
     # lock leaves only something else to have made; that is undone and refused.
     new="$(gha__ckpt_temp "$dir" new)"
-    rm -rf "$new"
-    if ! ( umask 077 && mkdir "$new" && printf '%s\n' "$now" > "$new/started" ) 2>/dev/null \
-      || ! mv "$new" "$dir" 2>/dev/null || [ -e "$dir/${new##*/}" ] || [ -e "$new" ]; then
+    rm -rf "$new"; gha__wrote
+    if ! { ( umask 077 && mkdir "$new" ) 2>/dev/null && gha__wrote \
+           && ( umask 077 && printf '%s\n' "$now" > "$new/started" ) 2>/dev/null && gha__wrote; } \
+      || ! mv "$new" "$dir" 2>/dev/null || ! gha__wrote || [ -e "$dir/${new##*/}" ] || [ -e "$new" ]; then
       [ ! -d "$dir/${new##*/}" ] || mv "$dir/${new##*/}" "$new" 2>/dev/null
       rm -rf "$new"
       echo "gh-allowance: the checkpoint $dir could not be made, so this run keeps no checkpoint and a stopped run would start again from the beginning." >&2
-      rm -f "$lock"
+      rm -f "$lock"; gha__wrote
       return 1
     fi
   fi
@@ -598,7 +667,7 @@ gha_checkpoint_value(){   # NAME DEFAULT
   gha__ckpt_ok || { printf '%s' "${2:-}"; return 0; }
   f="$GHA_CHECKPOINT/v.$(printf '%s' "$1" | tr -c 'A-Za-z0-9_-' '_')"
   if [ -f "$f" ]; then cat "$f"; return 0; fi
-  ( umask 077 && printf '%s' "${2:-}" > "$f.$$" && mv "$f.$$" "$f" ) 2>/dev/null \
+  { ( umask 077 && printf '%s' "${2:-}" > "$f.$$" ) 2>/dev/null && gha__wrote && mv "$f.$$" "$f" 2>/dev/null && gha__wrote; } \
     || echo "gh-allowance: the value $1 could not be kept in the checkpoint at $GHA_CHECKPOINT, so a resumed run would not share it." >&2
   printf '%s' "${2:-}"
 }
@@ -628,14 +697,15 @@ gha__replay(){
   body="$(cat "$d/a.$1"; printf '\036')" || return 1
   GHA_R_RES=""; GHA_R_REM=""; GHA_R_LIM=""; GHA_R_RST=""; GHA_R_STATUS=""; GHA_R_RETRY=""
   GHA_R_NEXT="$(cat "$d/n.$1")"
-  printf '.' >> "$GHA_CHECKPOINT/replays"
+  printf '.' >> "$GHA_CHECKPOINT/replays"; gha__wrote
   printf '%s' "${body%$'\036'}"
 }
 # Keeps BODY and the next page link for KEY: each written whole, then renamed, the link first.
 gha__keep(){
   local d="$GHA_CHECKPOINT" t="$GHA_CHECKPOINT/.tmp.$$.$1"
-  if ( umask 077 && printf '%s' "$GHA_R_NEXT" > "$t.n" && printf '%s' "$2" > "$t.a" ) 2>/dev/null \
-    && mv -f "$t.n" "$d/n.$1" && mv -f "$t.a" "$d/a.$1"; then
+  if ( umask 077 && printf '%s' "$GHA_R_NEXT" > "$t.n" ) 2>/dev/null && gha__wrote \
+    && ( umask 077 && printf '%s' "$2" > "$t.a" ) 2>/dev/null && gha__wrote \
+    && mv -f "$t.n" "$d/n.$1" && gha__wrote && mv -f "$t.a" "$d/a.$1" && gha__wrote; then
     return 0
   fi
   rm -f "$t.n" "$t.a"
