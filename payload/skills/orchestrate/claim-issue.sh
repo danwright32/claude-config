@@ -2,7 +2,7 @@
 # claim-issue.sh: claim a GitHub issue on the issue itself before a builder starts on it
 # (claude-config#3317).
 #
-#   claim-issue.sh claim   <owner/repo> <issue> <branch>
+#   claim-issue.sh claim   <owner/repo> <issue> <branch> [<ref>]
 #   claim-issue.sh check   <owner/repo> <issue> <branch>
 #   claim-issue.sh release <owner/repo> <issue> <branch> <reason>
 #   claim-issue.sh takeover <owner/repo> <issue> <branch> <reason>
@@ -102,6 +102,20 @@
 #     session's claim would have ended that live claim with its routine release.
 #   - A session id that cannot be read (the variable missing or not an id, or the short name not
 #     made) stops the script with exit 2 before it reads or posts anything.
+#
+# How a peer reaches the session holding a claim (claude-config#4515). The short name matches
+# nothing ListAgents prints, and ListAgents names each session by a title and a short ref, as in
+# "This session is <title> [aad18f]". Neither is on disk where a script can find it from the
+# session's id: Claude Code's own record of the session holds the title but not the ref, and the
+# ref is not a hash of the id. So claim takes the ref as an optional last argument, which the
+# orchestrate skill reads from its own ListAgents line. A claim made with one says in its comment
+# which ListAgents row to message and carries the ref in a line of its own:
+#   <!-- orchestrate-reach branch=<branch> host=<host>,session=<session> ref=<ref> -->
+# A claim made without one says its session cannot be messaged, so a peer comments on the issue.
+# HELD names the ref of each claim that holds, or says to comment on the issue. Only hex digits are
+# taken, because the issue is public and a title is written from Dan's words. The line is seven
+# words with the time, and every earlier version reads a seven word line only as a renewal or a
+# take over, so it passes over this one.
 #
 # Whose a branch is. The builder pushes the claimed branch and opens its pull request, so a session
 # resuming its own claim finds both on GitHub, and must not be held by them. Nothing GitHub records
@@ -219,7 +233,8 @@ BRANCH_READER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../hooks/lib/bra
 REGISTRY_READER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../hooks/lib/session_registry.py"
 
 usage() {
-  echo "usage: claim-issue.sh claim|check <owner/repo> <issue> <branch>" >&2
+  echo "usage: claim-issue.sh claim <owner/repo> <issue> <branch> [<this session's ListAgents ref>]" >&2
+  echo "       claim-issue.sh check <owner/repo> <issue> <branch>" >&2
   echo "       claim-issue.sh release|takeover <owner/repo> <issue> <branch> <reason>" >&2
   echo "       claim-issue.sh lapsed <owner/repo>" >&2
   exit 2
@@ -235,6 +250,14 @@ case "$mode" in claim|check|release|takeover|lapsed) ;; *) usage ;; esac
 if [ "$mode" != lapsed ]; then
   [[ "$issue" =~ ^[0-9]+$ ]] || { echo "COULD NOT CHECK: '$issue' is not an issue number." >&2; usage; }
   [[ "$branch" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "COULD NOT CHECK: '$branch' is not a branch name this script can record." >&2; usage; }
+fi
+ref=""
+if [ "$mode" = claim ] && [ -n "$reason" ]; then
+  ref="$reason"
+  [[ "$ref" =~ ^[0-9a-f]{4,16}$ ]] || {
+    echo "COULD NOT CHECK: '$ref' is not a ListAgents ref, the hex digits in brackets after this session's name on the first line ListAgents prints, given without the brackets. Nothing was read or claimed." >&2
+    usage
+  }
 fi
 if [ "$mode" = release ] && [ -z "$reason" ]; then
   echo "COULD NOT CHECK: a release needs a reason, such as 'handed back unfinished'." >&2
@@ -329,14 +352,15 @@ read_issue() { # [own-claim] fills $tmp/issue; returns non zero, with the reason
   fi
 }
 
-# The claims on the issue, read out of its marker lines in the order GitHub shows them. Two kinds of
-# line come out:
+# The claims on the issue, read out of its marker lines in the order GitHub shows them. Three kinds
+# of line come out:
 #   LIVE <epoch> <branch> <host> <session> <renewed>
 #                                            a claim no release has ended, stale or not, in the
 #                                            order of each claim's latest post, or of the post
 #                                            before it when the two are AGAIN_SECONDS or less apart;
 #                                            <renewed> is its latest renewal's epoch, or "-"
 #   NAME <branch> <host> <session>           whose that branch name is (see "Whose a branch is")
+#   REACH <branch> <host> <session> <ref>    the ListAgents ref a live claim was posted with
 # A renewal line renews the live claim with the same branch, host and session, wherever it falls,
 # and a claim counts from the later of its post and its renewal, here and when judging whether a
 # later claim held the issue.
@@ -379,6 +403,17 @@ live_claims() {
       if ((key in when) && (!(key in renewed) || at > renewed[key])) renewed[key] = at
       next
     }
+    # The ListAgents ref a claim was posted with, on the line after its marker in the same comment.
+    NF == 7 && $2 == "<!--" && $3 == "orchestrate-reach" && $7 == "-->" &&
+      $1 ~ /^[0-9]+$/ && $6 ~ /^ref=[0-9a-f]+$/ &&
+      $4 ~ /^branch=/ && $5 ~ /^host=[^,]+,session=[0-9a-f]+$/ {
+      b = substr($4, 8); h = substr($5, 6)
+      if (length(h) - index(h, ",session=") - 8 != 12) next
+      s = substr(h, index(h, ",session=") + 9); h = substr(h, 1, index(h, ",session=") - 1)
+      key = b " " h " " s
+      if (key in when) reach[key] = substr($6, 5)
+      next
+    }
     NF == 6 && $2 == "<!--" && $6 == "-->" &&
       $1 ~ /^[0-9]+$/ &&
       $4 ~ /^branch=/ && $5 ~ /^host=/ {
@@ -409,6 +444,8 @@ live_claims() {
         # post that was not seen. No apostrophe in this program: it sits in single quotes.
         if (!(key in when) || $1 - when[key] > again) { n++; order[n] = key; pos[key] = n }
         when[key] = $1
+        # A claim posted again carries the ref of its own comment or none.
+        delete reach[key]
         ended = ""
       } else if ($3 == "orchestrate-release") {
         if (s == "-") {
@@ -419,11 +456,12 @@ live_claims() {
           if (ended == b " " h " " $1 && (b in name) && name[b] == h " -") name[b] = h " " s
           ended = ""
         }
-        delete when[key]; delete renewed[key]
+        delete when[key]; delete renewed[key]; delete reach[key]
       }
     }
     END {
       for (i = 1; i <= n; i++) { k = order[i]; if ((k in when) && pos[k] == i) print "LIVE", when[k], k, ((k in renewed) ? renewed[k] : "-") }
+      for (k in reach) if (k in when) print "REACH", k, reach[k]
       for (i = 1; i <= m; i++) print "NAME", names[i], name[names[i]]
     }
   ' "$tmp/issue"
@@ -466,6 +504,20 @@ read_registry() {
     why="the session registry reader failed: $(tr '\n' ' ' <"$tmp/registry.err")"
     : >"$tmp/registry"
     while read -r s; do printf '%s\tunknown\t%s\n' "$s" "$why" >>"$tmp/registry"; done <"$tmp/shorts"
+  fi
+}
+# reach_words <branch> <host> <session>: how a peer reaches the session behind a claim that holds,
+# from the REACH lines in $tmp/live. A session on the other Mac is in ListAgents only while it is on
+# Remote Control, which nothing here can read, so the words say so rather than promise the row.
+reach_words() {
+  local r
+  r="$(awk -v k="$1 $2 $3" '$1 == "REACH" && $2 " " $3 " " $4 == k { print $5; exit }' "$tmp/live")"
+  if [ -z "$r" ]; then
+    echo "it carries no ListAgents ref, so its session cannot be messaged: comment on the issue to reach it"
+  elif [ "$2" = "$host" ]; then
+    echo "to reach its session, message the session ListAgents shows with the ref [$r]; where no row carries it, comment on the issue"
+  else
+    echo "to reach its session, message the session ListAgents shows with the ref [$r], listed on this Mac only while it is on Remote Control; where no row carries it, comment on the issue"
   fi
 }
 # Returns non zero, with the reason in $tmp/live.err, when the claims could not be read out of the
@@ -525,7 +577,7 @@ judge_claims() {
     else
       [ -n "$first_holder" ] || first_holder=other
       [ "$s" = - ] && [ "$h" = "$host" ] && who="$who, so it is not taken for this session's own"
-      blocking+=("claim: $who")
+      blocking+=("claim: $who; $(reach_words "$b" "$h" "$s")")
     fi
   done <"$tmp/live"
   return 0
@@ -1096,7 +1148,14 @@ fi
     echo "This branch is added to the claim the same session already holds on this issue, which now covers branches $(claim_branches comment). Each branch is released by itself."
   fi
   echo ""
+  if [ -n "$ref" ]; then
+    echo "To reach the session holding this claim, message the session ListAgents shows with the ref \`[$ref]\`. Sessions on $(mac_name "$host") see it listed; elsewhere it is listed only while the session is on Remote Control. Where no row carries that ref, comment on this issue instead."
+  else
+    echo "This claim carries no ListAgents ref, so the session holding it cannot be found to message: to reach it, comment on this issue."
+  fi
+  echo ""
   echo "$claim_marker"
+  [ -z "$ref" ] || echo "<!-- orchestrate-reach branch=$branch host=$host,session=$session ref=$ref -->"
 } >"$tmp/claim"
 # A post that errored (a timeout, a 5xx) may still have landed, and GitHub's read path can lag its
 # write, so the issue is read back after a pause, up to READBACK_TRIES times, whatever the post said.
