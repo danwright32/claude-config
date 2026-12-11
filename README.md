@@ -4657,8 +4657,11 @@ of stopping, never asking under the floor; `tools/merge-gap-report.sh` and `merg
 do so by default. A reader can open a checkpoint (`gha_checkpoint_open`, under
 `~/.claude/state/gh-checkpoints`, folders 700 and files 600): each good read's answer is kept,
 written whole and then renamed, and the same reader run again with the same arguments within a day,
-after a stop or a kill, reads those back and asks GitHub only for the rest. It is removed when the
-run reaches its end, since it holds GitHub's own answers. Pricing reads GitHub 6 to 10 times per
+after a stop or a kill, reads those back and asks GitHub only for the rest. A second run with the
+same arguments while the first is still going is refused before it asks anything (a lock beside
+the folder holds the first run's pid; one whose run has gone is taken over). It is removed when the
+run reaches its end, and any reader's left more than a day is removed by the next open, since it
+holds GitHub's own answers. Pricing reads GitHub 6 to 10 times per
 merged pull request against 4,500 calls an hour above the floor, so 2,000 merged pull requests are
 12,000 to 20,000 calls, about 2.7 to 4.4 hours and as many resets past the first (an estimate from
 those two figures). Every wait and retry sleeps through `GH_ALLOWANCE_SLEEP`, so the suites

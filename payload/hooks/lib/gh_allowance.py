@@ -19,6 +19,8 @@ place of running gh itself:
     checkpoint_open(NAME, KEY) the shell's checkpoint, opened for this process and every call it
                                makes: returns (the first run's start when it resumed or None, how
                                many answers it can read back), or (None, 0) with no checkpoint.
+                               Raises CheckpointHeld when another run still going has it open:
+                               nothing should be asked then.
     checkpoint_value(NAME, DEFAULT), checkpoint_close(), replays()   as the shell's.
 
 Retries of server errors and, with GH_ALLOWANCE_WAIT=1 in the environment, the wait for GitHub's
@@ -49,6 +51,10 @@ class Stopped(Exception):
         super().__init__(said)
         self.said = said
         self.stdout = stdout
+
+
+class CheckpointHeld(Exception):
+    """Another run still going has this checkpoint open; the message is the helper's, naming it."""
 
 
 def _said(stderr):
@@ -97,12 +103,18 @@ def floor(limit=5000):
 
 
 def stop_exit(what):
-    subprocess.run(["bash", str(HELPER), "stop-exit", what])
+    subprocess.run(["bash", str(HELPER), "stop-exit", what], env=_owned_env())
     sys.exit(STOP_EXIT)
 
 
+def _owned_env():
+    # The checkpoint's lock holds this process's pid, not that of the helper run for one step.
+    return dict(os.environ, GHA_CKPT_OWNER=str(os.getpid()))
+
+
 def _helper(*args):
-    return subprocess.run(["bash", str(HELPER)] + list(args), capture_output=True, text=True, errors="replace")
+    return subprocess.run(["bash", str(HELPER)] + list(args), capture_output=True, text=True, errors="replace",
+                          env=_owned_env())
 
 
 def failed():
@@ -116,6 +128,8 @@ def checkpoint_open(name, key):
         sys.stderr.write(out.stderr)
     if out.returncode != 0:
         os.environ.pop("GHA_CHECKPOINT", None)
+        if out.returncode == 2:
+            raise CheckpointHeld(out.stderr.strip())
         return None, 0
     folder, resumed, kept = (out.stdout.rstrip("\n").split("\t") + ["", "", "0"])[:3]
     os.environ["GHA_CHECKPOINT"] = folder

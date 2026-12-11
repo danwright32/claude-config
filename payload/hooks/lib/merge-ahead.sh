@@ -77,7 +77,8 @@
 #   yet), unknown-runner <n> <up to five labels> (jobs it has no rate for), runs-incomplete,
 #   jobs-incomplete, window-not-whole-days, api-error <what was read> (with "(GitHub answered HTTP
 #   <status> on each of <n> tries)" when GitHub's server errors outlasted the helper's retries),
-#   allowance-floor. An unreadable answer is never a zero.
+#   allowance-floor, another-run <pid> (a price with the same arguments still has the checkpoint
+#   open, so this one asked nothing). An unreadable answer is never a zero.
 #
 #   So that one run prices a whole window, price (and price-check, whose prices it runs) waits for
 #   GitHub's hourly reset when the allowance falls under the floor, rather than stopping, unless the
@@ -385,12 +386,12 @@ price_listed_runs(){   # price_listed_runs <repo> <answer prefix>
   mills="$b"; list_mills="$l"; minutes="$mi"; free="$f"; selfhosted="$s"; jobs="$j"; skus="$sk"
 }
 
-# A price stopped at the floor keeps its checkpoint, so the same price run again picks up from it;
-# any other end of a price closes it.
+# A price stopped at the floor keeps its checkpoint and lets go of its lock, so the same price run
+# again picks up from it; any other end of a price closes it.
 say_unreadable(){
   local why="$2"
   case "$why" in api-error*) [ -z "$api_failed" ] || why="$why (GitHub answered $api_failed)" ;; esac
-  [ "$2" = allowance-floor ] || gha_checkpoint_close
+  if [ "$2" = allowance-floor ]; then gha_checkpoint_release; else gha_checkpoint_close; fi
   printf '%s: unreadable %s calls=%s\n' "$1" "$why" "$calls"; exit 0
 }
 
@@ -443,8 +444,11 @@ cmd_price(){
   bulk_reader
   # The same window and source is the same price: one stopped or killed part way picks up from what
   # it had read (gh-allowance.sh, THE CHECKPOINT).
-  gha_checkpoint_open merge-ahead-price "$repo $since $until $source" \
-    && [ -n "$GHA_CKPT_RESUMED" ] && printf 'merge-ahead: price resumes the run started at %s, reading back the %s answers it kept.\n' "$(gha_et "$GHA_CKPT_RESUMED")" "$GHA_CKPT_KEPT" >&2
+  local ckpt=0
+  gha_checkpoint_open merge-ahead-price "$repo $since $until $source" || ckpt=$?
+  # Another price with the same arguments still has it open, as the helper said on stderr.
+  [ "$ckpt" != 2 ] || say_unreadable price "another-run $GHA_CKPT_HOLDER"
+  [ "$ckpt" = 0 ] && [ -n "$GHA_CKPT_RESUMED" ] && printf 'merge-ahead: price resumes the run started at %s, reading back the %s answers it kept.\n' "$(gha_et "$GHA_CKPT_RESUMED")" "$GHA_CKPT_KEPT" >&2
 
   if [ "$source" = billing ]; then
     case "$since$until" in *T00:00:00Z*T00:00:00Z) ;; *) say_unreadable price "window-not-whole-days" ;; esac
