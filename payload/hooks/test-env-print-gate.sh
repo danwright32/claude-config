@@ -159,6 +159,51 @@ agent_allowed "env running a command" 'env FOO=1 ls'
 agent_allowed "env running a command with a variable taken out" 'env -u FOO ls -la'
 agent_allowed "env -i running a shell" "env -i bash -c 'echo hi'"
 agent_allowed "env -i alone, which has nothing to print" 'env -i'
+# The value of -S is a command line env splits and runs, so env lists nothing itself.
+agent_allowed "env -S running a command" "env -S 'FOO=1 python3 x.py'"
+agent_allowed "env --split-string running a command" "env --split-string 'FOO=1 python3 x.py'"
+agent_allowed "env --split-string= running a command" "env --split-string='FOO=1 python3 x.py'"
+agent_allowed "env -S glued to its command" "env -S'FOO=1 python3 x.py'"
+agent_allowed "env -S after another option, running a command" "env -u HOME -S 'python3 x.py'"
+agent_allowed "env -S running a command, a variable set in front" "BAR=2 env -S 'FOO=1 python3 x.py'"
+agent_refused "env -S whose command is a listing" "env -S 'printenv'"
+agent_refused "env -S whose string only sets a variable, so env prints" "env -S 'FOO=1'"
+agent_refused "env --split-string= whose string only takes a variable out" "env --split-string='-u HOME'"
+agent_allowed "env -S whose string empties the environment first" "env -S '-i FOO=1'"
+# The same reading asked of the library alone, which the gate must not owe to the wrapper reading
+# that runs in front of it.
+listing_of() { # listing_of <command>: the listing the library reads the command as, empty for none
+  python3 -B - "$LIB" "$1" <<'PY'
+import importlib.util
+import os
+import sys
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
+spec = importlib.util.spec_from_file_location("agent_overrides", sys.argv[1])
+ao = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ao)
+text = ao.sw.commands(sys.argv[2], "")[0][1]
+print(ao._listing(text, ao.sw.command_rest(text)[0]))
+PY
+}
+reads_none() { # reads_none <label> <command>
+  local got; got="$(listing_of "$2" 2>&1)" || got="could not ask: $got"
+  if [ -z "$got" ]; then check "$1" ok; else check "$1" "read as: ${got:0:300}"; fi
+}
+reads_listing() { # reads_listing <label> <command> <the listing>
+  local got; got="$(listing_of "$2" 2>&1)" || got="could not ask: $got"
+  if [ "$got" = "$3" ]; then check "$1" ok; else check "$1" "read as: ${got:0:300}"; fi
+}
+reads_none "the library reads env -S with a command as no listing" "env -S 'FOO=1 python3 x.py'"
+reads_none "the library reads env --split-string with a command as no listing" "env --split-string 'FOO=1 python3 x.py'"
+reads_none "the library reads env --split-string= with a command as no listing" "env --split-string='FOO=1 python3 x.py'"
+reads_none "the library reads env -S glued to its command as no listing" "env -S'FOO=1 python3 x.py'"
+reads_none "the library reads env -S after another option as no listing" "env -u HOME -S 'python3 x.py'"
+reads_none "the library reads env -vS with a command as no listing" "env -vS 'python3 x.py'"
+reads_none "the library reads env -S with a command and more words as no listing" "env -S 'python3' x.py"
+reads_none "the library reads env -vi, which empties the environment, as no listing" "env -vi"
+reads_listing "control: the library reads env -u HOME as a listing" "env -u HOME" "env -u"
+reads_listing "control: the library reads env -uS, which takes S out, as a listing" "env -uS" "env -uS"
+reads_listing "the library reads env -vS with only a variable as a listing" "env -vS 'FOO=1'" "env -vS"
 agent_allowed "a variable set in front of a command" 'FOO=1 ls'
 
 echo "the names alone go through"
@@ -312,6 +357,27 @@ printf '%s' "$made" | python3 "$LIB" environment-refusal a1b2c3d4 >/dev/null 2>"
 if [ "$lrc" -eq 3 ] && grep -q "only a crude cut can read the command" "$WORK/untold.err"; then check "the library exits 3, saying why, for a listing a filter makes as the line runs" ok
 else check "the library exits 3, saying why, for a listing a filter makes as the line runs" "exit $lrc: $(cat "$WORK/untold.err")"; fi
 agent_allowed "control: a quote that never closes in a command that lists nothing" 'git status "x'
+# A shell handed a shell handed a shell, deeper than the reader follows: the listing is in no record.
+nested() { # nested <command> <how many bash -c around it>
+  python3 -c '
+import shlex, sys
+c = sys.argv[1]
+for _ in range(int(sys.argv[2])):
+    c = "bash -c " + shlex.quote(c)
+print(c)
+' "$1" "$2"
+}
+agent_refused "control: a listing five shells deep is read and refused" "$(nested 'declare -p' 5)"
+nested 'declare -p' 6 | python3 "$LIB" environment-refusal a1b2c3d4 >/dev/null 2>"$WORK/untold.err"; lrc=$?
+if [ "$lrc" -eq 3 ] && grep -q "only a crude cut can read the command" "$WORK/untold.err"; then check "the library exits 3, saying why, for a listing deeper than it follows" ok
+else check "the library exits 3, saying why, for a listing deeper than it follows" "exit $lrc: $(cat "$WORK/untold.err")"; fi
+run_hook "$(bash_payload "$(nested 'declare -p' 6)" a1b2c3d4)"
+exits "a listing deeper than the reader follows is refused" 2
+says "saying the reader could not read it" "lib/agent-overrides.py could not read it"
+run_hook "$(bash_payload "$(nested 'cd out && env' 9)" a1b2c3d4)"
+exits "a listing nine shells deep is refused" 2
+agent_allowed "control: a command deeper than the reader follows that lists nothing" "$(nested 'ls -la' 6)"
+agent_allowed "control: one variable asked for by name, deeper than the reader follows" "$(nested 'declare -p HOME' 6)"
 printf '%s' 'declare -p HOME' | python3 "$LIB" environment-refusal a1b2c3d4 >/dev/null 2>&1; lrc=$?
 if [ "$lrc" -eq 10 ]; then check "control: the library exits 10 for one variable asked for by name" ok
 else check "control: the library exits 10 for one variable asked for by name" "exit $lrc"; fi

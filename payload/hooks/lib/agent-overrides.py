@@ -47,8 +47,8 @@ the commands cannot come to disagree about what a skip is (L263, L370).
         exit 0 printing what agent <agent> is told for a command that prints the whole environment,
         values included, where the transcript shows it (a `declare -p`, `env`, `printenv` or `set`
         naming no variable and running no command; see environment_prints), 10 printing nothing
-        when there is none, 3 as rewrite-refusal answers it, never 1. Said by env-print-gate.sh
-        (claude-config#4762).
+        when there is none, 3 as rewrite-refusal answers it and also where a wrapper is deeper
+        than the reading follows, never 1. Said by env-print-gate.sh (claude-config#4762).
     agent-overrides.py runs-script <name>    stdin: one command line
         exit 0 when a command in it runs the script <name> (by name or path, directly or through a
         shell), 10 when none does.
@@ -653,7 +653,9 @@ PASSES_ON = frozenset(("cat", "sort", "head", "tail", "less", "more", "tee", "un
 SHOWN_FILES = frozenset(("/dev/stdout", "/dev/stderr", "/dev/tty", "/dev/fd/1", "/dev/fd/2"))
 _OUT_REDIRECT = re.compile(r"^(?P<fd>\d*)(?P<op>&>>|&>|>>|>\||>&|>)\s*(?P<target>.*)$", re.S)
 # env's options that take the next word as their value.
-ENV_VALUED = frozenset(("-u", "--unset", "-C", "--chdir", "-P", "-S", "--split-string"))
+ENV_VALUED = frozenset(("-u", "--unset", "-C", "--chdir", "-P"))
+# env's options whose value is more of env's own words, written as one string for it to split.
+ENV_SPLITS = frozenset(("-S", "--split-string"))
 # env's options under which it prints nothing of the environment it was started in.
 ENV_PRINTS_NONE = frozenset(("-i", "-", "--ignore-environment", "--help", "--version"))
 NAMES_ONLY = ("Print the names only: `compgen -v` in bash, `typeset +` in zsh, or "
@@ -663,8 +665,9 @@ NAMES_ONLY = ("Print the names only: `compgen -v` in bash, `typeset +` in zsh, o
 
 def _env_lists(after):
     """Whether env's words after its name leave it printing the environment: options and
-    assignments only, with no command to run and nothing that empties the environment first."""
-    i = 0
+    assignments only, with no command to run and nothing that empties the environment first. A
+    split string's words are read where the string stands, as env reads them."""
+    after, i, splits = list(after), 0, 0
     while i < len(after):
         w = after[i]
         if w in ENV_PRINTS_NONE:
@@ -672,8 +675,37 @@ def _env_lists(after):
         if w in ENV_VALUED:
             i += 2
             continue
+        string, used = None, 1
+        if w in ENV_SPLITS:
+            string, used = (after[i + 1] if i + 1 < len(after) else ""), 2
+        elif w.startswith("--split-string="):
+            string = w.split("=", 1)[1]
+        elif w.startswith("-") and not w.startswith("--"):
+            # Short options written as one word: a letter that takes a value takes the rest of
+            # the word, or the next word when it is the last letter.
+            for n, ch in enumerate(w[1:], 1):
+                if ch == "i":
+                    return False
+                if ch == "S":
+                    string = w[n + 1:]
+                elif "-" + ch not in ENV_VALUED:
+                    continue
+                if n == len(w) - 1:
+                    string, used = (after[i + 1] if string is not None and i + 1 < len(after) else string), 2
+                break
+        if string is not None:
+            splits += 1
+            if splits > sw.MAX_DEPTH:
+                return False
+            try:
+                words = sw.command_words(string)
+            except Exception:
+                # A string that cannot be split is left to the reading of it as a command line.
+                return False
+            after[i:i + used] = words
+            continue
         if w.startswith("-") or _assignment(w):
-            i += 1
+            i += used
             continue
         return False
     return True
@@ -776,13 +808,14 @@ def _shown(s, cut, parts, nth, depth=0):
     return _shown(s, cut, parts, held, depth + 1)
 
 
-def environment_prints(s, depth=0):
+def environment_prints(s, depth=0, unread=None):
     """Every command s runs that prints the whole environment, values included, where the
     transcript shows it: a `declare`, `typeset`, `export`, `env`, `printenv` or `set` that names no
     variable and runs no command, alone, behind a runner, in a string or a text a shell is handed,
     as short descriptions (claude-config#4762). A listing sent to a file, kept in a variable, or
     piped into a command that searches, counts or cuts it is not one, and neither is a wrapper's
-    whose own output goes there."""
+    whose own output goes there. A wrapper deeper than the reader follows is added to unread
+    where that is a list, since what it runs is in no description."""
     bodies, parts, spans = [], [], []
     try:
         cut = sw.commands(s, "", heredocs=bodies, parts=parts, spans=spans)
@@ -793,24 +826,28 @@ def environment_prints(s, depth=0):
     for nth, (_d, text) in enumerate(cut):
         rest = sw.command_rest(text)[0]
         handed = sw.wrapped(rest)
-        what = _listing(text, rest) if handed is None else ""
+        # env's split string holds env's own words, so one with no command in it leaves env
+        # printing, which the reading of the string as a command line cannot see.
+        what = _listing(text, rest) if handed is None or handed[0] == "env -S" else ""
         if handed is None and not what:
             continue
         if parts is not None and not _shown(s, cut, parts, nth):
             continue
-        if handed is None:
+        if what:
             found.append("%s: %s" % (what, text.strip().split("\n")[0][:160]))
             continue
         wrapper, string, why = handed
         if depth >= sw.MAX_DEPTH:
+            if unread is not None:
+                unread.append(text)
             continue
         if string is not None:
-            found.extend(environment_prints(string, depth + 1))
+            found.extend(environment_prints(string, depth + 1, unread))
         elif parts is not None and (wrapper in sw.SHELLS or wrapper in ("source", "direct")):
             if fed is None:
                 fed = sw._Fed(s, cut, parts, spans, bodies)
             for script in fed.scripts(nth, wrapper, why):
-                found.extend(environment_prints(script, depth + 1))
+                found.extend(environment_prints(script, depth + 1, unread))
     return found
 
 
@@ -1408,8 +1445,9 @@ def main(argv):
         print(rewrite_refusal(argv[2], found))
         return 0
     if mode == "environment-refusal" and len(argv) > 2 and argv[2]:
-        found = environment_prints(data)
-        if not found and untold(data):
+        unread = []
+        found = environment_prints(data, unread=unread)
+        if not found and (unread or untold(data)):
             sys.stderr.write(UNTOLD + "\n")
             return UNTOLD_EXIT
         if not found:
