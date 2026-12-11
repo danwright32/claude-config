@@ -664,8 +664,9 @@ kill_each(){
     if [ -n "$out" ]; then
       late=$((late + 1))
       check_eq "#4976 $label killed after write $n, past its answer, had printed the whole answer" "$said" "$(printf '%s\n' "$out" | answer_of)"
-      "$step" >/dev/null
-      check_eq "#4976 $label killed after write $n, past its answer, then run again, reads as one whole run" "$want" "$("$state")"
+      # Every write was made, so it already reads as one whole run; a run again would be the next
+      # step, which a world moved on since (a canceled run ended) lets go further.
+      check_eq "#4976 $label killed after write $n, past its answer, reads as one whole run" "$want" "$("$state")"
       continue
     fi
     check_eq "#4933 $label killed after write $n has answered nothing" "" "$out"
@@ -762,6 +763,45 @@ kill_each "the sweep of a consumed tree" sweep_consumed sweep_listed both_entrie
 check "#4933 the sweep of a consumed tree is killed at least once" "1" "$([ "$kills" -gt 0 ] && echo 1)"
 kill_each "the sweep of a tree never consumed" sweep_wasted sweep_listed both_entries 1
 check "#4933 the sweep of a tree never consumed is killed at least once" "1" "$([ "$kills" -gt 0 ] && echo 1)"
+# GitHub reads a run whose cancel was sent as ended, so a sweep run again after a killed one that
+# sent a cancel finds that run over, not still going.
+sweep_seen(){
+  local id f
+  for id in $(sed -n 's|^api -X POST repos/[^ ]*/actions/runs/\([0-9]*\)/cancel$|\1|p' "$FX/gh-calls" 2>/dev/null); do
+    f="$FX/$(key GET "repos/$R/actions/runs/$id")"
+    [ ! -f "$f" ] || run_is "$id" completed cancelled "$(jq -r .head_sha "$f")"
+    for f in "$FX"/GET_repos_*_actions_runs_head_sha_*; do
+      case "$f" in *.count|*.t) continue ;; esac
+      [ -f "$f" ] && jq -c --argjson i "$id" '.workflow_runs |= map(if .id == $i then .status = "completed" else . end)' "$f" > "$f.t" && mv "$f.t" "$f"
+    done
+  done
+  sweep_listed
+}
+# A gone holder's run still going: the sweep cancels it and keeps the branch while it ends.
+sweep_cancel_world(){
+  world; TICK_PID="$DEAD" tick >/dev/null; refs "[{\"ref\":\"refs/heads/$B\",\"object\":{\"sha\":\"$M\"}}]"
+  put GET "repos/$R/actions/runs/501/jobs?filter=all&per_page=100&page=1" "$(job_json 2033-05-18T03:10:00Z)"
+}
+sweep_cancel_world; check "#4976 the sweep of a gone holder's run still going cancels it and keeps its branch" "deleted=0 canceled=1 kept=1" "$(sweep_seen)"
+kill_each "the sweep canceling a gone holder's run" sweep_cancel_world sweep_seen both_entries 1
+check "#4976 the sweep canceling a gone holder's run is killed at least once" "1" "$([ "$kills" -gt 0 ] && echo 1)"
+# A branch with no entry here, old enough to go: deleted by age, its run of that branch canceled
+# first when one is still going.
+orphan_world(){
+  world; refs "[{\"ref\":\"refs/heads/merge-line/abc\",\"object\":{\"sha\":\"$T2\"}}]"
+  put GET "repos/$R/git/commits/$T2" '{"committer":{"date":"2033-05-18T03:00:00Z"}}'
+  put GET "repos/$R/actions/runs?head_sha=$T2&per_page=20" "{\"workflow_runs\":[{\"id\":555,\"head_branch\":\"merge-line/abc\",\"status\":\"${1:-completed}\"},{\"id\":556,\"head_branch\":\"feat/x\",\"status\":\"queued\"}]}"
+  put POST "repos/$R/actions/runs/555/cancel" ''
+  put DELETE "repos/$R/git/refs/heads/merge-line/abc" ''
+}
+orphan_running(){ orphan_world queued; }
+sweep_aged(){ SWEEP_NOW=$(( $(jq -rn '"2033-05-18T03:00:00Z" | fromdateiso8601') + 30001 )) sweep_seen; }
+orphan_world; check "#4976 the sweep of an old branch with no entry deletes it" "canceled=0 kept=0 orphans=1" "$(sweep_aged)"
+kill_each "the sweep of an old branch with no entry" orphan_world sweep_aged both_entries 1
+check "#4976 the sweep of an old branch with no entry is killed at least once" "1" "$([ "$kills" -gt 0 ] && echo 1)"
+orphan_running; check "#4976 the sweep of an old branch with no entry cancels its run still going and keeps it" "canceled=1 kept=1 orphans=0" "$(sweep_aged)"
+kill_each "the sweep canceling the run of an old branch with no entry" orphan_running sweep_aged both_entries 1
+check "#4976 the sweep canceling the run of an old branch with no entry is killed at least once" "1" "$([ "$kills" -gt 0 ] && echo 1)"
 
 echo
 echo "passed: $pass, failed: $fail"

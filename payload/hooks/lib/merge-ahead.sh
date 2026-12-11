@@ -275,7 +275,8 @@
 #   Answer:  sweep: clean calls=1   (nothing under merge-line/ and nothing in the ledger)
 #   or:      sweep: done deleted=<n> canceled=<n> kept=<n> orphans=<n> unread=<n> uncanceled=<n> repriced=<n> unpriced=<n> calls=<n>
 #   (repriced and unpriced: the prices written as unreadable that it took again, and those still unread;
-#   deleted also counts the branches of entries here that a sweep killed before its answer deleted)
+#   deleted, orphans and canceled also count the branches deleted and the runs canceled by a sweep
+#   killed before its answer, so a sweep run again after one answers what that one did as well)
 #   or:      sweep: unreadable api-error calls=1
 #
 # The line's folder is MWR_LINE_DIR, by default ~/.claude/state/merge-line, never synced.
@@ -1732,7 +1733,7 @@ holder_alive(){   # holder_alive <entry json> <turn dir or empty>
   return 0
 }
 cmd_sweep(){
-  local repo="" turn_dir="" orphan="" keep="" ans n refs entries h e state branch msha runs id deleted=0 canceled=0 kept=0 orphans=0 unread=0 uncanceled=0 cons merged at pushes c live ids said
+  local repo="" turn_dir="" orphan="" keep="" ans n refs entries h e state branch msha runs id deleted=0 canceled=0 kept=0 orphans=0 unread=0 uncanceled=0 cons merged at pushes c live ids said gone_now="" rst
   now=""
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -1779,12 +1780,8 @@ cmd_sweep(){
     fi
     for id in $ids; do
       read_run "$repo" "$id" || { unread=$((unread + 1)); live=unread; continue; }
-      [ "$r_status" != completed ] && [ "$r_head" = "$msha" ] || continue
-      if api_s -X POST "repos/$repo/actions/runs/$id/cancel"; then
-        canceled=$((canceled + 1)); [ -n "$live" ] || live=running
-      else
-        uncanceled=$((uncanceled + 1)); live=uncanceled
-      fi
+      [ "$r_head" = "$msha" ] || continue
+      sweep_cancel "$repo" "$id" "$([ "$r_status" != completed ] && echo 1)"
     done
     case "$state" in planned|ref-created|merged|dispatched) entry_set "$h" '.state = "canceled" | .why = "holder-gone" | .ended = $now' --argjson now "$now" ;; esac
     case "$live" in running) kept=$((kept + 1)); continue ;; unread|uncanceled) continue ;; esac
@@ -1822,7 +1819,7 @@ cmd_sweep(){
       fi
     fi
     if delete_branch "$repo" "$branch"; then
-      unsaid_add "$h"
+      unsaid_add "tree $h"
       entry_set "$h" '.state = "cleaned" | .cleaned = $now' --argjson now "$now"
     else
       unread=$((unread + 1))
@@ -1838,42 +1835,68 @@ cmd_sweep(){
     [ $(( now - at )) -ge "$orphan" ] || { kept=$((kept + 1)); continue; }
     api "repos/$repo/actions/runs?head_sha=$msha&per_page=20" || { unread=$((unread + 1)); continue; }
     live=""
-    for id in $(printf '%s' "$ans" | jq -r --arg b "$branch" '.workflow_runs[]? | select(.head_branch == $b and .status != "completed") | .id' 2>/dev/null); do
-      if api_s -X POST "repos/$repo/actions/runs/$id/cancel"; then canceled=$((canceled + 1)); [ -n "$live" ] || live=running
-      else uncanceled=$((uncanceled + 1)); live=uncanceled; fi
-    done
+    while read -r id rst; do
+      [ -n "$id" ] || continue
+      sweep_cancel "$repo" "$id" "$([ "$rst" != completed ] && echo 1)"
+    done <<< "$(printf '%s' "$ans" | jq -r --arg b "$branch" '.workflow_runs[]? | select(.head_branch == $b) | "\(.id) \(.status)"' 2>/dev/null)"
     case "$live" in running) kept=$((kept + 1)); continue ;; uncanceled) continue ;; esac
-    if delete_branch "$repo" "$branch"; then orphans=$((orphans + 1)); else unread=$((unread + 1)); fi
+    # No entry keeps this branch's record, so it is noted before the delete: a sweep killed between
+    # the two finds the branch still listed and deletes it then. One GitHub refuses is taken back out.
+    unsaid_add "branch $branch"
+    if delete_branch "$repo" "$branch"; then gone_now="$gone_now $branch"
+    else unsaid_drop "branch $branch"; unread=$((unread + 1)); fi
   done
-  said="$(unsaid_list)"
-  deleted="$(printf '%s' "$said" | grep -c .)"
+  # What this answer carries: every note, but a branch noted by a killed sweep that GitHub still lists
+  # and this sweep did not delete, which is left for the sweep that does.
+  said="$(unsaid_list | while read -r k v; do
+    if [ "$k" = branch ] && [[ " $gone_now " != *" $v "* ]] && printf '%s' "$refs" | jq -e --arg b "$v" 'any(.[]; .name == $b)' >/dev/null 2>&1; then continue; fi
+    printf '%s %s\n' "$k" "$v"
+  done)"
+  deleted="$(printf '%s\n' "$said" | grep -c '^tree ')"; orphans="$(printf '%s\n' "$said" | grep -c '^branch ')"
+  canceled="$(printf '%s\n' "$said" | grep -c '^run ')"
   printf 'sweep: done deleted=%s canceled=%s kept=%s orphans=%s unread=%s uncanceled=%s repriced=%s unpriced=%s calls=%s\n' "$deleted" "$canceled" "$kept" "$orphans" "$unread" "$uncanceled" "$repriced" "$still_unpriced" "$calls"
   unsaid_clear "$said"
 }
-# The trees whose branch a sweep deleted and whose deletion no answer has carried yet, one h a line
-# in <line dir>/sweep-unsaid. Each is noted just after its branch is deleted and before its entry is
-# marked cleaned, so a sweep killed anywhere after the delete leaves a note that the next sweep's
-# answer counts; a sweep killed before the note deletes the branch again, which GitHub answers as
-# already gone. The notes are cleared only after the answer is printed. The caller drops the answer
-# of a run it killed, so a kill between the print and the clear is counted once, by the rerun; the
-# error this order keeps is a kill after the clear and before the exit, which loses that answer's
-# count. The other order, clearing first, would lose it for a kill anywhere between the clear and
+# What a sweep did that no answer has carried yet, one note a line in <line dir>/sweep-unsaid: "tree
+# <h>" for an entry's deleted branch, "branch <name>" for a branch with no entry deleted by age, and
+# "run <id>" for a canceled run. Each is noted before the step is counted as done (a tree's just
+# after its delete, since its entry is marked cleaned only after; a branch's and a run's just before
+# the call, since nothing else records them), so a sweep killed after the step leaves a note the next
+# sweep's answer counts, and one killed before it does the step again. The answer is counted from
+# the notes, and the notes it carried are cleared only after it is printed. The caller drops the
+# answer of a run it killed, so a kill between the print and the clear is counted once, by the rerun;
+# the error this order keeps is a kill after the clear and before the exit, which loses that answer's
+# counts. The other order, clearing first, would lose them for a kill anywhere between the clear and
 # the print, a wider window, so the narrow one is kept.
 unsaid_file(){ printf '%s/sweep-unsaid' "$line_dir"; }
-unsaid_list(){ sort -u "$(unsaid_file)" 2>/dev/null | grep -E '^[0-9a-f]+$'; }
-unsaid_add(){   # unsaid_add <h>
+unsaid_list(){ sort -u "$(unsaid_file)" 2>/dev/null | grep -E '^(tree [0-9a-f]+|branch merge-line/[^ ]+|run [0-9]+)$'; }
+unsaid_has(){ grep -q -x -F "$1" "$(unsaid_file)" 2>/dev/null; }
+unsaid_add(){   # unsaid_add <note>
   mkdir -p "$line_dir" 2>/dev/null || die "sweep: could not make $line_dir."
-  { printf '%s\n' "$1" >> "$(unsaid_file)"; } 2>/dev/null || die "sweep: could not note the deletion of $1's branch in $(unsaid_file)."
+  { printf '%s\n' "$1" >> "$(unsaid_file)"; } 2>/dev/null || die "sweep: could not write the note $1 in $(unsaid_file)."
   wrote
 }
-# unsaid_clear <the h an answer carried, one a line>: only those, so a note another sweep wrote since
-# stays for its own answer.
+# unsaid_clear <notes, one a line>: only those, so a note another sweep wrote since stays for its own
+# answer. unsaid_drop <note>: one note, for a step GitHub refused.
 unsaid_clear(){
   local f new; f="$(unsaid_file)"
   [ -n "$1" ] && [ -f "$f" ] || return 0
   new="$f.$$"
-  { grep -v -x -F -f <(printf '%s\n' "$1") "$f" > "$new"; mv -f "$new" "$f"; } 2>/dev/null || { rm -f "$new" 2>/dev/null; die "sweep: could not clear the deletions its answer carried from $f."; }
+  { grep -v -x -F -f <(printf '%s\n' "$1") "$f" > "$new"; mv -f "$new" "$f"; } 2>/dev/null || { rm -f "$new" 2>/dev/null; die "sweep: could not clear the notes its answer carried from $f."; }
   wrote
+}
+unsaid_drop(){ unsaid_has "$1" || return 0; unsaid_clear "$1"; }
+# sweep_cancel <repo> <run id> <1 when GitHub reads the run as still going>: cancels a run still going,
+# noted first, and sets live to running while a cancel this sweep or a killed one sent is ending,
+# so its branch is kept this pass as the sweep that sent it would have kept it.
+sweep_cancel(){
+  if [ "$3" = 1 ]; then
+    unsaid_has "run $2" || unsaid_add "run $2"
+    if api_s -X POST "repos/$1/actions/runs/$2/cancel"; then [ -n "$live" ] || live=running
+    else unsaid_drop "run $2"; uncanceled=$((uncanceled + 1)); live=uncanceled; fi
+  elif unsaid_has "run $2"; then
+    [ -n "$live" ] || live=running
+  fi
 }
 
 sub="${1:-}"; [ $# -gt 0 ] && shift
