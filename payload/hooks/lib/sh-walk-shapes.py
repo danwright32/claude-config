@@ -48,6 +48,7 @@ shell's -c or to eval as that shell gets it wherever the string as written misle
 (sh_inner_text, through string_handed): string_as_handed and, for a function's string,
 headed_filled (claude-config#3252).
 """
+import bisect
 import os
 import re
 
@@ -94,6 +95,9 @@ LONE_VAR = re.compile(r'"?\$\{?([A-Za-z_]\w*)(?:\[[@*]\])?\}?"?')
 LONE_SUBST = re.compile(r'"?(?:\$\((?!\()[\s\S]*\)|`[^`]*`)"?')
 # A command that fills variables from its input: the builtin, then its words up to what ends it.
 READS = re.compile(r"(?:^|(?<=[\s;&|({]))(read|mapfile|readarray)(?=\s)([^;&|\n(){}]*)")
+# Where one of those three words can start (readarray starts as read does): READS is tried there
+# and nowhere else (reads_in).
+READ_WORD = re.compile(r"read|mapfile")
 # xargs' options that take a value, glued or as the next word (as the shared reader's RUNNERS has
 # them), and a backslash in front of a $ or a backquote.
 XARGS_VALUED = "EIJLnPRSsad"
@@ -533,7 +537,7 @@ def make(sh_special, sh_param, unknown_dir=None):
 
         def held_first_word(self, text):
             """The first word of one command's text as written (written_redirs), past the
-            assignments in front of it, or None where it has none: what held_calls asks of every
+            assignments in front of it, or None where it has none: what held_named asks of each
             command of a text to find a function's calls. Worked out once for each text, which is
             all it depends on: held_calls asked it afresh for each function whose body holds a
             program that runs its input, 152,000 readings of 8,500 commands judging the
@@ -559,6 +563,91 @@ def make(sh_special, sh_param, unknown_dir=None):
                 cmds, parts = self.parsed(s, cwd)
                 got = self.held_texts[key] = (cmds, parts, list(zip(cmds, parts)))
             return got
+
+        # What the three looks below hold, one Judge a process, so that none passes over every
+        # command or block of a text each time it is asked (claude-config#4939). Each is kept under
+        # the id of the list it was made from and beside that list, so an id handed out again is
+        # never taken for it.
+        held_firsts = {}  # {id of a text's commands: (them, {a first word: where its commands are}, those not yet cut)}
+        held_blocks = {}  # {id of a text's sh_struct: (it, where each block opens, the last close up to it, the blocks)}
+        held_exec_at = {}  # {id of a text's commands: (them, where those holding the word exec are)}
+
+        def held_execs(self, cmds):
+            """Where the commands of cmds (as held_parsed gives them) whose text holds the word
+            exec are, in order: the only ones held_feed's look for an `exec < file` reads."""
+            got = self.held_exec_at.get(id(cmds))
+            if got is None or got[0] is not cmds:
+                got = self.held_exec_at[id(cmds)] = (cmds, [j for j, (_, t) in enumerate(cmds) if "exec" in t])
+            return got[1]
+
+        def held_named(self, items, name, lo, hi):
+            """(Where the commands of items whose first word is name are, in order, leaving out
+            those from lo to hi, a function's own body; the error of the first command outside
+            the body that cannot be cut into words, or None.) With an error, only the calls
+            before that command are given, and the caller raises it once it has read them: the
+            answers a look at every command in turn gave. A command is cut into its words
+            (held_first_word) the first time a look reaches it, and filed under its first word:
+            one inside the body asked about stays uncut, as it did, until a look for another
+            function's calls passes over it, and one that cannot be cut is cut again by every
+            look that reaches it."""
+            got = self.held_firsts.get(id(items))
+            if got is None or got[0] is not items:
+                got = self.held_firsts[id(items)] = (items, {}, list(range(len(items))))
+            _, by_first, uncut = got
+            stop = None
+            if uncut:
+                left, firsts = [], self.first_words
+                for at, j in enumerate(uncut):
+                    if lo <= j <= hi:
+                        left.append(j)
+                        continue
+                    text = items[j][0][1]
+                    try:
+                        # A held answer is read here, without a call for each command of the text.
+                        first = firsts.get(text, firsts)
+                        if first is firsts:
+                            first = self.held_first_word(text)
+                    except self.sw.Unreadable as failed:
+                        stop = (j, failed)
+                        left += uncut[at:]
+                        break
+                    bisect.insort(by_first.setdefault(first, []), j)
+                uncut[:] = left
+            calls = [j for j in by_first.get(name, ()) if not lo <= j <= hi and (stop is None or j < stop[0])]
+            return calls, stop[1] if stop else None
+
+        def held_around(self, struct, lo, hi):
+            """The blocks of struct (the Judge's sh_struct of a text) that the commands from lo to
+            hi are inside, the last opened first, or None where struct is None or one of its
+            blocks never closes. A block is around them where it opens at or before lo and closes
+            after hi. The blocks are put in the order they open once for each struct, with the
+            last close of any block up to each one, so the look goes back from the last block
+            opening at or before lo and ends where no earlier block closes after hi."""
+            if struct is None:
+                return None
+            got = self.held_blocks.get(id(struct))
+            if got is None or got[0] is not struct:
+                blocks = list(struct[1])
+                if any(b["close"] is None for b in blocks):
+                    got = (struct, None, None, None)
+                else:
+                    blocks = [b for _, _, b in sorted(((b["open"], n, b) for n, b in enumerate(blocks)), key=lambda x: x[:2])]
+                    reach, most = [], -1
+                    for b in blocks:
+                        most = max(most, b["close"])
+                        reach.append(most)
+                    got = (struct, [b["open"] for b in blocks], reach, blocks)
+                self.held_blocks[id(struct)] = got
+            _, opens, reach, blocks = got
+            if opens is None:
+                return None
+            around = []
+            k = bisect.bisect_right(opens, lo) - 1
+            while k >= 0 and reach[k] > hi:
+                if blocks[k]["close"] > hi:
+                    around.append(blocks[k])
+                k -= 1
+            return around
 
         def held_calls(self, s, cwd, items, b, base, whole, hops, seen):
             """What the body of the function b (a block of the Judge's sh_struct) is handed as its
@@ -589,21 +678,19 @@ def make(sh_special, sh_param, unknown_dir=None):
             (cd, ct), cp = items[b["close"]]
             pieces = readable(self.sh_given(cd, ct, placed(cp["start"]), whole))
             name = b.get("name")
-            firsts, lo, hi = self.first_words, b["open"], b["close"]
-            for j in range(len(items)) if name and hops < MAX_HELD else ():
-                if lo <= j <= hi:
-                    continue
+            # The calls outside the body, in the text's order, without a look at every command of
+            # the text (held_named).
+            calls, failed = self.held_named(items, name, b["open"], b["close"]) if name and hops < MAX_HELD else ((), None)
+            for j in calls:
                 (jd, jt), jp = items[j]
-                # Held answers are read here, without a call for each command of the text.
-                first = firsts.get(jt, firsts)
-                if (self.held_first_word(jt) if first is firsts else first) != name:
-                    continue
                 got = self.sh_given(jd, jt, placed(jp["start"]), whole)
                 if got is None:
                     got = self.sh_pipe_into(s, items, jp["start"], base, whole)
                 if got is None:
                     got = self.held_feed(s, cwd, j, base, whole, hops + 1, seen)
                 pieces += readable(got)
+            if failed is not None:
+                raise failed
             return pieces + self.held_unknown()
 
         def held_feed(self, s, cwd, k, base, whole, hops=0, seen=None):
@@ -673,11 +760,10 @@ def make(sh_special, sh_param, unknown_dir=None):
                     got = self.sh_pipe_into(s, items, o, base, whole)
                     if got is not None:
                         return got
-            struct = self.sh_struct_of(s, cwd, items)
-            if struct is None or any(b["close"] is None for b in struct[1]):
+            around = self.held_around(self.sh_struct_of(s, cwd, items), lo_i, hi_i)
+            if around is None:
                 return self.held_unknown()
-            around = [(b["open"], n, b) for n, b in enumerate(struct[1]) if b["open"] <= lo_i and hi_i < b["close"]]
-            for _, _, b in sorted(around, key=lambda x: x[:2], reverse=True):
+            for b in around:
                 if b["kind"] == "func":
                     return self.held_calls(s, cwd, items, b, base, whole, hops, seen)
                 got = self.sh_given(cmds[b["close"]][0], cmds[b["close"]][1], placed(parts[b["close"]]["start"]), whole)
@@ -686,8 +772,10 @@ def make(sh_special, sh_param, unknown_dir=None):
                 if got is not None:
                     return got
             if "exec" in s:
-                for j in range(lo_i - 1, -1, -1):
-                    if "exec" in cmds[j][1] and self.written_redirs(cmds[j][1])[0] == ["exec"]:
+                # The commands before this one that hold the word, the nearest first.
+                execs = self.held_execs(cmds)
+                for j in reversed(execs[:bisect.bisect_left(execs, lo_i)]):
+                    if self.written_redirs(cmds[j][1])[0] == ["exec"]:
                         got = self.sh_given(cmds[j][0], cmds[j][1], placed(parts[j]["start"]), whole)
                         if got is not None:
                             return got
@@ -910,6 +998,22 @@ def make(sh_special, sh_param, unknown_dir=None):
                                       "is text read from a file, which it runs",
                                       "is text that was read, run as commands", unread)
 
+        @staticmethod
+        def reads_in(s):
+            """Every read, mapfile and readarray command of the text s, as READS.finditer(s) gives
+            them, in order and none inside another. READS opens on a lookbehind, so a search of a
+            text tries it at every character. It can match only where one of its three words
+            starts, so it is tried there alone, from the end of the match before
+            (claude-config#4939)."""
+            found, end = [], 0
+            for word in READ_WORD.finditer(s):
+                if word.start() >= end:
+                    m = READS.match(s, word.start())
+                    if m:
+                        found.append(m)
+                        end = m.end()
+            return found
+
         def read_feed(self, name, d, text, whole):
             """What the read, mapfile or readarray that fills the variable name reads, as pieces, or
             None where the text being read has none before this command or nothing feeds it. Its
@@ -925,7 +1029,7 @@ def make(sh_special, sh_param, unknown_dir=None):
                     self.reads_memo.clear()
                 reads = self.reads_memo[s] = [
                     (m, frozenset(re.findall(r"[A-Za-z_]\w*", m.group(2).split("<", 1)[0])))
-                    for m in READS.finditer(s)] if "read" in s or "mapfile" in s else []
+                    for m in self.reads_in(s)] if "read" in s or "mapfile" in s else []
             found = None
             for m, names in reads:
                 if name in names and (at is None or m.start(1) < at):
