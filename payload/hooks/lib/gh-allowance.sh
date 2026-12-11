@@ -580,7 +580,7 @@ gha_checkpoint_value(){   # NAME DEFAULT
 
 gha_checkpoint_close(){
   if gha__ckpt_ok && ! gha__ckpt_drop "$GHA_CHECKPOINT"; then
-    echo "gh-allowance: the checkpoint $GHA_CHECKPOINT could not be removed; it holds GitHub's answers until a sweep removes it, a day after its run started." >&2
+    echo "gh-allowance: the checkpoint $GHA_CHECKPOINT could not be removed; it holds GitHub's answers until the next open of any checkpoint sweeps it, once the folder has gone unchanged longer than GH_ALLOWANCE_CHECKPOINT_AGE seconds ($(gha__num "${GH_ALLOWANCE_CHECKPOINT_AGE:-}" "$GHA_CKPT_AGE_DEFAULT") now)." >&2
   fi
   gha_checkpoint_release
   unset GHA_CHECKPOINT
