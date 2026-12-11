@@ -466,3 +466,25 @@ test('#4744: a job offered again and answered again counts as one pick, while a 
   expect(before.pairs.map(p => [p.asked, p.bigger])).toEqual([[2, 6]])
   expect(before.offeredAgain).toBe(0)
 })
+
+const CLEAN_EVENTS = [rec('loaded', NOW - DAY, 's1', { cwd: '/w/app' }), would(NOW - DAY, 's1', X, 12)]
+const offersRead = (at: number, ms: number, offers: number) => rec('offers-read', at, 's1', { ms, offers, looked: 3 })
+
+test("#4811: the weekly line names the week's slowest read of the stored offers, and goes out for one over half the limit", () => {
+  const slow: Records = { ...CLEAN, events: read([...CLEAN_EVENTS, offersRead(NOW - 2 * DAY, 900, 318), offersRead(NOW - DAY, 6200, 320), offersRead(NOW - 9 * DAY, 9000, 300)]) }
+  expect(weeklyLine(slow, NOW)).toBe(
+    `${HEAD}its slowest read of the stored offers before a merge took 6200 ms over 320 offers, more than half the 10000 ms Claude Code gives a guard to answer before it refuses the merge.${TAIL}`,
+  )
+  // Under half the limit is nothing to look into on its own, and is named once the line goes out for something else.
+  const quick: Records = { ...CLEAN, events: read([...CLEAN_EVENTS, offersRead(NOW - DAY, 900, 318), offersRead(NOW - 9 * DAY, 9000, 300)]) }
+  expect(weeklyLine(quick, NOW)).toBe(null)
+  expect(weeklyLine({ ...quick, errors: read([rec('error', NOW - DAY, 's3', { doing: 'x', error: 'y' })]) }, NOW)).toBe(
+    `${HEAD}1 error of its own, kept in ~/.claude-bigger-is-better/errors.jsonl. Its slowest read of the stored offers before a merge took 900 ms over 318 offers.${TAIL}`,
+  )
+})
+
+test('#4811: the review prints how many reads of the stored offers were timed and the slowest, and with none says not measured', () => {
+  const timed = printed({ ...RECORDS, events: read([...EVENTS, offersRead(NOW - DAY, 900, 318), offersRead(NOW - 2 * DAY, 1400, 310)]) })
+  expect(timed).toContain('  Reads of the stored offers before a merge: 2 timed, the slowest 1400 ms over 310 offers.')
+  expect(printed()).toContain('  Reads of the stored offers before a merge: not measured (no merge was judged against stored offers in these records).')
+})
