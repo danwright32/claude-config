@@ -1520,21 +1520,40 @@ def sh_comment_at(text, at):
 SH_QUOTED_BINDER = re.compile(r"(?:^|[\s;&|(){}!`])(?:export|local|declare|typeset|readonly)\s[^;&|]*\Z")
 
 
+# The characters that change sh_quote_open's reading outside quotes, and inside double quotes. Inside
+# single quotes only the closing ' does.
+SH_QUOTE_OR_ESCAPE = re.compile(r"[\\'\"]")
+SH_DOUBLE_END_OR_ESCAPE = re.compile(r'[\\"]')
+
+
 def sh_quote_open(text, at):
     """Where the quoted string holding offset at opens, read from the start of its line (the index
     of its ' or "), or -1 where at is in no quotes on its line. A string that began on an earlier
-    line is not seen, so what it holds still counts as code."""
+    line is not seen, so what it holds still counts as code. A backslash outside single quotes
+    escapes the character after it. The reading jumps from one character that can change it to the
+    next: read one character at a time in Python, a line of thousands was most of what sh_binds cost
+    beyond its search there (#4816)."""
     i, q, open_at = text.rfind("\n", 0, at) + 1, None, -1
     while i < at:
-        c = text[i]
-        if q != "'" and c == "\\":
-            i += 2
+        if q == "'":
+            j = text.find("'", i, at)
+            if j < 0:
+                break
+            q, open_at, i = None, -1, j + 1
             continue
-        if q is None and c in "'\"":
-            q, open_at = c, i
-        elif c == q:
+        m = (SH_QUOTE_OR_ESCAPE if q is None else SH_DOUBLE_END_OR_ESCAPE).search(text, i, at)
+        if not m:
+            break
+        j = m.start()
+        c = text[j]
+        if c == "\\":
+            i = j + 2
+            continue
+        if q is None:
+            q, open_at = c, j
+        else:
             q, open_at = None, -1
-        i += 1
+        i = j + 1
     return open_at if q else -1
 
 
@@ -5031,8 +5050,10 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 # a stale value was believed); text a fixture writes, the builtin in the quotes too or
                 # the name inside a longer quoted word (`local top='NAME=...'`), still binds nothing.
                 nm = m.end() - len(name)
-                handed = sh_quote_open(text, nm) == nm - 1 and text[nm - 2:nm - 1] in (" ", "\t") and \
-                    sh_quote_open(text, m.start() + 1) < 0
+                # A quote opening at nm - 1 is first read from the character there, which settles
+                # most names without reading the line (#4816).
+                handed = text[nm - 1:nm] in ("'", '"') and text[nm - 2:nm - 1] in (" ", "\t") and \
+                    sh_quote_open(text, nm) == nm - 1 and sh_quote_open(text, m.start() + 1) < 0
                 if not SH_VALUE_KEPT.match(m.group(0)) and (m.group(0).startswith("$")
                                                              or (sh_command_at(text, start, m.start()) and
                                                                  (handed or not sh_quoted_word_at(text, nm)))):

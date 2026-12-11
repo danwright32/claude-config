@@ -112,7 +112,7 @@ case "$1 $2" in
     printf '{"data":{"repository":{"nameWithOwner":"%s/%s","object":%s}}}\n' "$o" "$n" "$object"; exit 0 ;;
 esac
 for a in "$@"; do
-  case "$a" in -|*=@-) cat > "$FAKE_STDIN_SAVE" ;; esac
+  case "$a" in -|--input=-|*=@-) cat > "$FAKE_STDIN_SAVE" ;; esac
 done
 printf 'POST|%s\n' "$*" >> "$FAKE_CALLS"
 echo "fake gh ran: $*"
@@ -201,6 +201,24 @@ r = subprocess.run(["gh", "issue", "edit", "7", "--repo", "danwright-test/public
 sys.exit(r.returncode)'
 check "(control) a clean body on standard input posts: rc=$rc $out" [ "$rc" -eq 0 ]
 check "and the real gh reads the same bytes the script sent" [ "$(cat "$STDIN_SAVE" 2>/dev/null)" = "Clean notes" ]
+
+# claude-config#4606: gh api is told to read standard input in each spelling lib/gh-stdin-words.txt
+# lists, and a body a script sends in any of them is read and judged, then handed to the real gh as
+# the same bytes.
+api_stdin(){   # $1 = the words that tell gh api to read standard input, as python strings ; $2 = the body
+  guard 'import subprocess, sys
+r = subprocess.run(["gh", "api", "-X", "POST", "repos/danwright-test/public-notes/issues/7/comments", '"$1"'], input=b"'"$2"'\n")
+sys.exit(r.returncode)'
+}
+for form in '"--input", "-"' '"--input=-"' '"-F", "body=@-"'; do
+  api_stdin "$form" "Notes from acme-hq"
+  check "#4606 a body a script sends gh api on standard input, spelled $form, is read and judged: rc=$rc $out" [ "$rc" -ne 0 ]
+  check "#4606 and never posted ($form)" not_posted
+  check "#4606 and says why ($form): $out" has "$out" "WORK NAME IN PUBLIC TEXT"
+  api_stdin "$form" "Clean notes"
+  check "#4606 (control) a clean body on standard input, spelled $form, posts: rc=$rc $out" [ "$rc" -eq 0 ]
+  check "#4606 and the real gh reads the same bytes the script sent ($form)" [ "$(cat "$STDIN_SAVE" 2>/dev/null)" = "Clean notes" ]
+done
 
 # claude-config#2909: a body file's path is not posted, so a notes folder named after a work project
 # does not refuse it; its text still does, and a file that cannot be read is refused for that.
@@ -338,6 +356,45 @@ check "#4360 a word that could be an alias, when the aliases cannot be read, is 
 check "#4360 and the answer says the aliases could not be read: $out" has "$out" "aliases could not be read"
 check "#4360 (control) one of gh's own commands is still none when the aliases cannot be read: $(alias_of pr view 5)" [ "$(alias_of pr view 5)" = $'none\n\n-' ]
 ALIAS_SRC="$ALIASES"
+
+# claude-config#4606: the spellings of standard input come from one list, lib/gh-stdin-words.txt,
+# which the guard reads for the merge gates too. With no list to read, or one it cannot use, the
+# judge refuses a call holding a word that could be a spelling, and the alias reader answers cannot.
+cat > "$WORK/with-list.py" <<'PY'
+import importlib.util, sys
+s = importlib.util.spec_from_file_location("g", sys.argv[1]); g = importlib.util.module_from_spec(s); s.loader.exec_module(g)
+g.STDIN_WORDS_FILE = sys.argv[2]
+if sys.argv[3] == "gh":
+    sys.exit(g.gh_main(sys.argv[4], sys.argv[5:]))
+sys.exit(g.alias_main(sys.argv[4:]))
+PY
+with_list(){   # $1 = the list's file, $2 = gh or alias, the rest = gh's arguments ; output in out, code in rc
+  local list="$1" mode="$2"; shift 2
+  : > "$CALLS"
+  if [ "$mode" = gh ]; then set -- gh "$BIN/gh" "$@"; else set -- alias "$@"; fi
+  out="$(cd "$CO" && GATE_DIR="$HERE" fixture_env PATH="$BIN:$PATH" python3 -B "$WORK/with-list.py" "$HERE/work_names_publish_gate.py" "$list" "$@" 2>&1 <<<"Clean notes")"; rc=$?
+}
+printf '# no spelling\n\n' > "$WORK/list-empty.txt"
+printf '%s\n' '-' '--input=-' '*=@-' '--input' > "$WORK/list-no-dash.txt"
+with_list "$HERE/lib/gh-stdin-words.txt" gh api -X POST repos/danwright-test/public-notes/issues/7/comments --input=-
+check "#4606 (control) with the real list, a clean body sent as --input=- posts: rc=$rc $out" [ "$rc" -eq 0 ]
+check "#4606 (control) and it was posted" has "$(cat "$CALLS")" "POST|api -X POST repos/danwright-test/public-notes/issues/7/comments --input=-"
+for list in "$WORK/no-such-list.txt" "$WORK/list-empty.txt" "$WORK/list-no-dash.txt"; do
+  for form in "--input -" "--input=-" "-F body=@-"; do
+    # shellcheck disable=SC2086 # the form is one or two words by design
+    with_list "$list" gh api -X POST repos/danwright-test/public-notes/issues/7/comments $form
+    check "#4606 with ${list##*/} for the list of standard input spellings, a call that may read it ($form) is refused: rc=$rc $out" [ "$rc" -eq 1 ]
+    check "#4606 and never posted (${list##*/}, $form)" not_posted
+    check "#4606 and names the list (${list##*/}, $form): $out" has "$out" "${list##*/}"
+  done
+  with_list "$list" gh issue comment 5 --repo danwright-test/public-notes --body "a clean comment"
+  check "#4606 (control) with ${list##*/}, a call with no word that could be a spelling still posts: rc=$rc $out" [ "$rc" -eq 0 ]
+  with_list "$list" alias gq --input -
+  check "#4606 with ${list##*/}, an alias handed --input - is answered cannot: $out" [ "${out%%$'\n'*}" = "cannot" ]
+  check "#4606 and the answer names the list (${list##*/}): $out" has "$out" "${list##*/}"
+  with_list "$list" alias co 5
+  check "#4606 (control) with ${list##*/}, an alias with no word that could be a spelling is still read: $out" [ "$out" = $'plain\nco\n-\ngh pr checkout 5' ]
+done
 
 # Programs gh starts itself (claude-config#2207). gh runs a shell alias's command, an extension, a
 # pager, an editor and git with its own PATH, so the real gh the guard hands a command to must get the

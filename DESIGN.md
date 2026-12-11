@@ -5159,9 +5159,10 @@ finish clean. Anything found is refused as before.
   to 600 seconds. Now the timer looks for its gate four times a second, and once the gate has gone
   it ends the run the way the stop does and ends itself. In the review gate that is the run's
   shell killed and a hangup to its group, so a review started under nohup goes on; in the scanners
-  gate it is the run's group killed, and a scanner in a session of its own goes on. One gap is
-  left: scanners such a gate had started without a key are stopped by the gate at its stop, and
-  are not stopped by the timer.
+  gate it is the run's group killed, and a scanner in a session of its own goes on. Scanners such
+  a gate had started without a key are not stopped by the timer. Since #4809 each one is recorded
+  in the gate's state folder under a run key naming the gate run (its pid and start time), and the
+  next push stops those whose gate run has gone before it starts its own.
 - **What the longer wait costs (the limits are settings, not measured).** A foreground push blocks for longer. A scanner that fails beside
   one still running is said when the slow one finishes or the budget ends, which was 140 seconds at
   most and is now ten minutes at most. Ending the wait early on a failure was left out: which exit
@@ -5381,7 +5382,8 @@ work MacBook was a fourth; each needed `gh pr update-branch` by hand.
   Main is judged by its run's conclusion rather than suite by suite, so a main red in some other
   suite stops too: stricter than needed, and the reading is one call.
 - **A canceled job.** A job canceled because a newer run of its concurrency group superseded it is
-  not a stop (Dan's decision, 2026-12-10). It is told apart by GitHub's own note on the job,
+  not a stop. Dan chose this on 2026-12-10 at 9:43 PM ET, answering whether such a cancel should
+  count as not blocking: "Yes, concurrency cancels only". It is told apart by GitHub's own note on the job,
   `Canceling since a higher priority waiting request for <group> exists`, as on #4797's run
   48456930467, never by how long it ran. Any other cancel stops, and so does one whose notes also
   say it exceeded its maximum execution time.
@@ -5410,6 +5412,60 @@ work MacBook was a fourth; each needed `gh pr update-branch` by hand.
   as it does for the untested step. The cost is bounded by the passes above: at most two extra
   runs per pull request on each Mac whose helper takes it (the update's and the rerun's) before it
   stops, and the merge still needs green.
+
+## The merge line tests one pull request ahead, and only the line's own runs are stood on (#4772)
+
+Phase 4 of the merge line builds the ahead test at depth 2: while one pull request holds the turn,
+the helper next behind it tests its own pull request on top of the holder's on top of main, so when
+the holder merges and the next one is updated, its real run finds its tree already passed. What was
+decided, and why:
+
+- **Only the run next behind the holder, only for the merging account's own pull request.** An
+  update dismisses a teammate's approval, so time saved on someone else's pull request could not
+  land, and two helpers both building ahead would spend twice for one saving.
+- **Built on GitHub, ledger first.** No checkout is made. A ledger entry is written before each
+  write it records (the branch, the merge, the dispatch), and the tree's hash covers main's tip, the
+  ordered pull requests and heads and the workflows, so any step can run again and arrive at the
+  same branch. The tested commit has exactly two parents, the holder's head then the waiting head,
+  no ref outside `merge-line/` is written, and no run is started on a pull request's head.
+- **It starts as soon as the holder's head holds main's tip, in parallel with the holder's own
+  run**, not once that run is green: the holder writes a hint beside its ticket when its head is
+  current, and the waiting helper ticks at once on it, besides its look at GitHub every ten minutes.
+  The plan's two minute look for the next in line was not built; the hint gives the same start
+  without the extra reads.
+- **A red ahead run is reported only in the helper's status line and the issue spool** (#4772):
+  never in a pull request comment, which teammates would read as their change failing
+  when the fault may be in either pull request. The waiting pull request keeps its place, and its
+  own run decides.
+- **A push to main may stand on the ahead run** (#4772): after a hit, the pull request's
+  own run stood on the ahead run and uploaded no record of its own, so without this every merged
+  hit would run in full on main and spend what the hit saved. One hop and never two (a run that
+  itself reused is never stood on), and only a run an account in main's switch started, and never
+  ran again, on a `merge-line/` branch.
+- **The brake is net, per merge, from this Mac's ledger.** It judges the line's own cost (its ahead
+  runs and any full push after a hit, less what real runs skipped) per merged pull request against
+  a tolerance, 0 unless the switch says, never total CI spend. **Open:** the level Dan set on
+  2026-12-09, 353 billed CI minutes per merged pull request (above), is a total spend level for
+  one work repository and is not yet restated as a net tolerance per runner type, as Dan's comment
+  on #4772 asks; until it is, the brake trips on any net spend. A ledger or merge record it cannot
+  read, or a run whose price could not be read, keeps the line off and is said and noted, never
+  counted as nothing spent; a price not taken yet is no fault.
+- **The sweep deletes only what nothing can read again**, and the other Mac's branches only by age
+  past a run's time in line, its deadline and the longest turn together, plus an hour.
+- **The missed run detector counts only this Mac's helper merges** (its merged ledger), so the other
+  Mac's merges never count as misses; outside moves and correct declines are tallied by name.
+- **The helper's part of the line is a file it sources**, `hooks/lib/merge-when-ready-line.sh`. The
+  merge guard tells a copy of the helper from the helper by reading the copy's text, and reads no
+  script past `SCRIPT_MAX_BYTES` (256 KiB, set by the code), which the helper passed with this
+  work. `hooks/test-merge-helper-sources.sh` holds the helper under that size.
+- **Every GitHub call the line makes keeps the allowance floor (#4841) but the two a merge needs
+  first**: the switch and the sweep's list of the line's branches, the two reads the bulk scan
+  (`tools/gh-bulk-scan.py`) exempts, since a merge makes them before anything else. The rest
+  (tick, at-turn, after-update, the sweep's reads, cancels and deletes) is held, since the merge
+  never waits on it: a held tick starts no run, a held at-turn updates the pull request without
+  the test, a held after-update is asked again at the next look and is no fault of the line, and a
+  held sweep leaves what it would clean up for a later sweep. Taking any of them off the floor
+  would be a direct read the scan refuses until it is entered in its exemptions.
 
 ## An override word lifts one rule, held by one table and a scan (#4867)
 
@@ -5474,9 +5530,15 @@ another's.
 - **One table, and a scan by behavior.** `hooks/lib/merge-overrides.tsv` names, for each hook
   that reads a merge, each word it takes and the one rule the word lifts.
   `hooks/test-merge-override-scope.sh` holds each hook's file to its rows, the README's table to
-  the file, and, for a hook that takes more than one word, runs the real hook on a case that
-  trips one rule with no word, each word and each pair. A bash gate has no structure that says
-  which rule an exit belongs to, so scope is proven on cases and never read out of the code.
+  the file, and, for a hook that takes a word and has a second rule, runs the real hook on a case
+  that trips one rule with no word, each word and each pair. A bash gate has no structure that
+  says which rule an exit belongs to, so scope is proven on cases and never read out of the code.
+- **A rule no word lifts has a row (#4878).** Its row names no word, and every word its
+  hook takes is tried against it, so a word that starts to lift it fails the scan. Left out of
+  the table, such a rule was held only by its own hook's suite, which tries the words that suite
+  thought of. Its row may not record it as a part of another rule, because a word lifts its own
+  rule's parts. Each case the scan holds is held to a row, since the scan walks the table and a
+  rule whose row was deleted would otherwise be tried against nothing with nothing said.
 - **A rule can be a part of another.** `ALLOW_UNVERIFIED_MERGE=1` leaves
   `require-verification-run.sh` before the screenshots check, which has a word of its own. That
   is recorded as the screenshots check being a part of the verification gate, since there is no
@@ -5490,9 +5552,15 @@ and beside each word that was not the rule's own, against each of the three rule
 scan took 47 seconds once, on a Mac at a load average between 25 and 45, which is one reading and
 no measure of its usual time.
 
-Not done. A rule no word lifts has no row and is not tried by the scan; each hook's own suite
-holds those (`merge-line/` under `ALLOW_RED_MERGE=1`, a pull request labeled `changelog/announce`
-under `ALLOW_UNTAGGED_MERGE=1`). The scan finds a word where a hook reads it as a glob or a grep,
+Counted on 2026-12-11, with a row for each rule no word lifts in `block-red-merge.sh` and in
+`require-changelog-tag.sh`, four in each: the scan is 143 cases, 106 of them runs of a real hook,
+88 of `block-red-merge.sh`, 8 of `require-verification-run.sh` and 10 of
+`require-changelog-tag.sh`, which takes one word and is tried because it has a second rule. With
+the up to date rule's word given the row of the rule about a folder holding several checkouts, 22
+of them failed. Against a gate changed so the word for the checks let by the three refusals that
+leave no one pull request to read, 12 did.
+
+Not done. The scan finds a word where a hook reads it as a glob or a grep,
 or by a name starting `ALLOW_` or `SKIP_`, so a word of another name read another way is not
 listed. Under the override, a pass of a pull request not read comes before the rules that leave
 no one pull request to read (two merges in one command, an API merge nothing can name, a folder

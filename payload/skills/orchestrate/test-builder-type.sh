@@ -53,10 +53,10 @@ PAYLOAD=""
 # builder makes, so past the budget somebody decides what a builder stops carrying rather than the
 # prompt growing unseen. claude-config#3389's trial on 2026-11-25 measured 2.85 characters a token
 # for this text (three runs). The payload rendered to 91,934 bytes on 2026-12-02 (one reading).
-# Raised by 250 on 2026-12-10 to carry the bulk GitHub reads rule (claude-config#4841, Dan's call).
+# The budget has to hold that prompt with the bulk GitHub reads rule (claude-config#4841) in it.
 BUDGET="${BUILDER_TYPE_BUDGET:-92250}"
 # The same for the reader type, which leaves the lessons core out (claude-config#4412). The payload
-# rendered it to 39,210 bytes on 2026-12-04 (one reading). Raised by 250 with the builder's.
+# rendered it to 39,210 bytes on 2026-12-04 (one reading). It has to hold the same rule.
 READER_BUDGET="${READER_TYPE_BUDGET:-41250}"
 
 pass=0

@@ -103,20 +103,22 @@ if ( . "$HOOK_DIR/lib/merge-target.sh" && declare -F mt_pr_view >/dev/null && de
      && declare -F mt_review_allowed >/dev/null && [ "$MT_SIGNIN_RC" = 6 ] && [ "$MT_CONNECT_RC" = 7 ] ); then pass
 else fail "lib/merge-target.sh no longer hands its callers the reading of GitHub (mt_pr_view, mt_review_allowed, MT_SIGNIN_RC, MT_CONNECT_RC) beside the reading of commands"; fi
 
-echo "merge-helper-sources: the helper fits in what the command reader reads of a script (#4777)"
+echo "merge-helper-sources: the helper stays within the size the merge guard reads a script to (#4772)"
 
-# The reader leaves a script over SCRIPT_MAX_BYTES unread, so a script that runs a helper grown past
-# it no longer reads as one that merges, and the gates stop refusing it. What the helper grows by
-# goes in a file it sources instead.
-kib="$(sed -n -E 's/^SCRIPT_MAX_BYTES = ([0-9]+) \* 1024$/\1/p' "$HOOK_DIR/lib/shell-words.py")"
-case "$kib" in
-  ''|*[!0-9]*) fail "control: SCRIPT_MAX_BYTES was not found in lib/shell-words.py as <n> * 1024, so the helper's size is judged against nothing" ;;
-  *)
-    pass
-    size="$(wc -c < "$HOOK_DIR/lib/merge-when-ready.sh" | tr -d ' ')"
-    if [ "$size" -le $((kib * 1024)) ]; then pass
-    else fail "lib/merge-when-ready.sh is $size bytes, over the $((kib * 1024)) the command reader reads of a script (SCRIPT_MAX_BYTES in lib/shell-words.py), so a script that runs it is not read as one that merges"; fi ;;
-esac
+# The merge guard reads a script's text to find a merge in it, and a copy of the helper is refused
+# as a merge only because that text is read. Past shell-words.py's SCRIPT_MAX_BYTES the copy is not
+# read at all, so the helper's growth goes into the files it sources.
+limit="$(sed -n -E 's/^SCRIPT_MAX_BYTES = ([0-9]+) \* ([0-9]+).*/\1 \2/p' "$HOOK_DIR/lib/shell-words.py")"
+if [ -n "$limit" ]; then pass
+else fail "control: SCRIPT_MAX_BYTES was not found in lib/shell-words.py in the form N * M, so the size row below compares against nothing"; fi
+limit=$(( ${limit% *} * ${limit#* } ))
+size="$(wc -c < "$WORK/lib/merge-when-ready.sh" | tr -d ' ')"
+if [ "${size:-0}" -gt 0 ] && [ "$size" -le "$limit" ]; then pass
+else fail "lib/merge-when-ready.sh is $size bytes, past the $limit the merge guard reads a script to, so a copy of it is no longer read as a merge. Move a part of it into a file it sources, as lib/merge-when-ready-line.sh is."; fi
+for part in merge-when-ready-line.sh reuse-outcome.sh; do
+  if [ -f "$WORK/lib/$part" ]; then pass
+  else fail "the merge helper does not source lib/$part, which holds a part of it"; fi
+done
 
 echo "  $passed passed, $failed failed"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$passed" "$failed"

@@ -97,6 +97,8 @@ except (OSError, ValueError) as e:
 check("the manifest names its format and every file by the hash of claude-config's copy",
       man.get("format") == "design-score-vendor" and man.get("version") == 1
       and man.get("files") == {n: sha(p) for n, p in EXPECTED.items()}, json.dumps(man, indent=1))
+check("the manifest says the copy came from the score folder, design_file.py and both allowance helpers",
+      all(w in man.get("from", "") for w in ("design-rounds/score", "design_file.py") + HOOK_LIB_FILES), man.get("from"))
 check("the manifest records no path from this Mac (it is committed in another repository)",
       HOME not in json.dumps(man) and os.path.expanduser("~") not in json.dumps(man) and "/Users/" not in json.dumps(man),
       json.dumps(man, indent=1))
