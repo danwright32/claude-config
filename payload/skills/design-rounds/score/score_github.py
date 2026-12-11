@@ -303,7 +303,7 @@ class GitHub:
                 env["GH_TOKEN"] = tok.stdout.strip()
             try:
                 if self.floor and read:
-                    proc = gh_allowance.run(args, gh=self.gh, env=env, cwd=cwd, text=False)
+                    proc = gh_allowance.run(args, exe=self.gh, env=env, cwd=cwd, text=False)
                 else:
                     proc = self.run([self.gh] + args, capture_output=True, env=env, cwd=cwd)
             except gh_allowance.Stopped as err:

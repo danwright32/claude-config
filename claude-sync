@@ -13462,7 +13462,7 @@ remote_ci_state(){   # $1 = commit sha  [$2 = the one check to read, by name]
   local err rc=0
   err="$(mktemp "${TMPDIR:-/tmp}/claude-sync-ci-err.XXXXXXXX" 2>/dev/null)" || err=""
   if [ "${#held[@]}" -gt 0 ]; then
-    out="$("${held[@]}" gh api "repos/$slug/commits/$1/check-runs" \
+    out="$("${held[@]}" call api "repos/$slug/commits/$1/check-runs" \
           --jq "$jq" 2>"${err:-/dev/null}")" || rc=$?
   else
     out="$(${bound[@]+"${bound[@]}"} "$gh" api "repos/$slug/commits/$1/check-runs" \

@@ -238,7 +238,7 @@ def gh(args, where=HERE):
             proc = _plain(exe, args, env, timeout)
         else:
             # The helper runs it in its own process group, so a timeout stops gh and anything it started.
-            proc = gh_allowance.run(args, gh=exe, env=env, text=False, stdin=subprocess.DEVNULL, timeout=timeout)
+            proc = gh_allowance.run(args, exe=exe, env=env, text=False, stdin=subprocess.DEVNULL, timeout=timeout)
     except gh_allowance.Stopped as e:
         HELD = e.said
         raise Unread(f"{gh_allowance.MARK} {e.said}")

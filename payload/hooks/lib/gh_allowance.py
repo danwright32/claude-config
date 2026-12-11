@@ -5,8 +5,9 @@ It runs the shell helper for every call, so the reading, the floor, the stop and
 the shell's one rule and never a copy of it (L370). A Python reader calls GitHub through run() in
 place of running gh itself:
 
-    run(ARGS, gh=None, **kw)   `gh ARGS` through the helper, as subprocess.run would run it
-                               (output captured as text unless the caller says otherwise). Raises
+    run(ARGS, exe=None, **kw)  `gh ARGS` through the helper, as subprocess.run would run it
+                               (output captured as text unless the caller says otherwise); exe is
+                               the gh to run when it is not the one on PATH. Raises
                                Stopped when the run is stopped: the call was not made, or a paged
                                listing stopped between pages (its pages so far are on e.stdout).
     stop_exit(WHAT)            the reader's last word, the shell's sentence, and exit 75.
@@ -48,18 +49,18 @@ def _said(stderr):
     return None
 
 
-def run(args, gh=None, **kw):
+def run(args, exe=None, **kw):
     env = dict(kw.pop("env", None) or os.environ)
     env.setdefault("GHA_RUN", os.environ["GHA_RUN"])
-    if gh:
-        env["GH_ALLOWANCE_GH"] = gh
+    if exe:
+        env["GH_ALLOWANCE_GH"] = exe
     timeout = kw.pop("timeout", None)
     text = kw.pop("text", True)
     kw.pop("capture_output", None)
     given = kw.pop("input", None)
     stdin = subprocess.PIPE if given is not None else kw.pop("stdin", None)
     # Its own process group, so a timeout ends gh as well as the shell running it.
-    proc = subprocess.Popen(["bash", str(HELPER), "gh"] + list(args), env=env, text=text, stdin=stdin,
+    proc = subprocess.Popen(["bash", str(HELPER), "call"] + list(args), env=env, text=text, stdin=stdin,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, **kw)
     try:
         out, err = proc.communicate(given, timeout=timeout)
@@ -80,7 +81,7 @@ def run(args, gh=None, **kw):
 
 
 def floor(limit=5000):
-    out = subprocess.run(["bash", str(HELPER), "floor", str(limit)], capture_output=True, text=True)
+    out = subprocess.run(["bash", str(HELPER), "floor", str(limit)], capture_output=True, text=True, errors="replace")
     return int(out.stdout.strip())
 
 

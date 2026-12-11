@@ -69,6 +69,11 @@ cat >"$TMP/created.json" <<'JSON'
 JSON
 
 export GH_CREATED="$TMP/created.json"
+# The allowance helper the milestone readers run under (gh-allowance.sh) keeps its stop and its
+# notes in the folder TMPDIR names unless told where. They go in the suite's own folder, so a case
+# that counts what a refusal leaves in TMPDIR counts the helper under test's files and no other's.
+export GH_ALLOWANCE_STATE_DIR="$TMP/allowance"; mkdir -p "$GH_ALLOWANCE_STATE_DIR"
+unset GHA_RUN GH_ALLOWANCE_FLOOR 2>/dev/null || true
 
 # The helper asks this Mac's dev update registry whether the repository announces to agents
 # (claude-config#3669). Every case runs against a registry of the suite's own, never the one this Mac

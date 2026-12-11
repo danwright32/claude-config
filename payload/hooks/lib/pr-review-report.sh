@@ -180,12 +180,15 @@ if [ "$github" = 1 ] && [ "$needed" -gt 0 ]; then
   # GH_DEBUG=api; claude-config#1014). The next lookup may be charged to a window this read did not
   # see, which is why every lookup's own answer is judged again by gh-allowance.sh.
   rl="$(gha_gh api graphql -f query='query { rateLimit { limit remaining resetAt } }' \
-    --jq '.data.rateLimit | "\(.remaining) \(.limit) \(.resetAt | fromdateiso8601)"' 2>&1)"; rl_rc=$?
-  case "$rl_rc:$rl" in
-    0:*) [[ "$rl" =~ ^[0-9]+\ [0-9]+\ [0-9]+$ ]] || rl_rc=1 ;;
-  esac
+    --jq '.data.rateLimit | "\(.remaining) \(.limit) \(.resetAt | fromdateiso8601)"' 2>"$work/rl-said")"; rl_rc=$?
+  # stderr is kept apart, so a note the helper adds on a good read never lands in the three numbers.
+  rl_out="${rl%%$'\n'*}"; rl_err="$(grep -m 1 . "$work/rl-said" 2>/dev/null)"
+  if [ "$rl_rc" -eq 0 ]; then
+    if [[ "$rl" =~ ^[0-9]+\ [0-9]+\ [0-9]+$ ]]; then cat "$work/rl-said" >&2
+    else rl_rc=1; rl_err="${rl_out:-$rl_err}"; fi
+  fi
   if [ "$rl_rc" -ne 0 ]; then
-    refuse "refusing to start, because it could not read GitHub's rate limit (gh said: ${rl%%$'\n'*}), and it does not spend calls against an allowance it cannot see. Run it again later, or with --no-github for the figures the ledgers alone can give."
+    refuse "refusing to start, because it could not read GitHub's rate limit (gh said: ${rl_err:-$rl_out}), and it does not spend calls against an allowance it cannot see. Run it again later, or with --no-github for the figures the ledgers alone can give."
   fi
   read -r rl_left rl_limit rl_reset <<< "$rl"
   floor="$(gha_floor "$rl_limit")"

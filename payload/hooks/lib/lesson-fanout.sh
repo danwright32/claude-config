@@ -352,14 +352,17 @@ file_in(){   # $1 = Lnnn, $2 = owner/name, $3 = token or "-", $4 = body file
     fi
     : >"$RUN_DIR/ensured-$key"
   fi
+  # stderr apart, so a note the helper adds on a good create never stands in for the issue's address.
   if ! url="$(GH_TOKEN="$tok" gha_gh issue create --repo "$r" --title "$L_TITLE" --body-file "$body" \
-      --label "$PRIORITY,$LABEL" --milestone "$MILESTONE" 2>&1)"; then
+      --label "$PRIORITY,$LABEL" --milestone "$MILESTONE" 2>"$RUN_DIR/create-err")"; then
     if gha_stopped; then OUTCOME=STOPPED; STOP_WHY="$GHA_SAID"; return 3; fi
-    if ghp_rate_limited "$url"; then
-      OUTCOME=STOPPED; STOP_WHY="GitHub answered the create in $r with a rate limit: $url"; return 3
+    err="$(cat "$RUN_DIR/create-err")"; [ -n "$err" ] || err="$url"
+    if ghp_rate_limited "$err"; then
+      OUTCOME=STOPPED; STOP_WHY="GitHub answered the create in $r with a rate limit: $err"; return 3
     fi
-    echo "FAILED $num $r: the create was refused: $url"; return 1
+    echo "FAILED $num $r: the create was refused: $err"; return 1
   fi
+  cat "$RUN_DIR/create-err" >&2
   url="$(printf '%s' "$url" | tail -1)"
   # The run's copy of the list learns what the run filed, so nothing later in it files a twin.
   jq --arg n "${url##*/}" --arg t "$L_TITLE" --arg b "<!-- lesson-id: $L_ID -->" \

@@ -99,7 +99,7 @@ case "$1 ${2:-}" in
   "api graphql")
     case "$*" in *rateLimit*)
       [ -n "${RL_FAIL:-}" ] && { echo "HTTP 503: Service Unavailable" >&2; exit 1; }
-      gha_fake_log graphql "${RL_REMAINING:-5000}"
+      [ -n "${RL_UNLOGGED:-}" ] || gha_fake_log graphql "${RL_REMAINING:-5000}"
       # What the report's --jq makes of GraphQL's own rateLimit: remaining, limit, reset (epoch).
       printf '%s %s %s\n' "${RL_REMAINING:-5000}" 5000 "${RL_RESET:-1760000000}"; exit 0 ;;
     esac
@@ -259,6 +259,15 @@ check "an unreadable rate limit refuses" "could not read GitHub's rate limit" "$
 check "naming what gh said" "HTTP 503" "$out"
 check_eq "as a temporary failure" 75 "$rc"
 check_eq "with no lookup" 0 "$(lookups)"
+
+# 10b. What the allowance helper says on stderr about a good read stays out of the three numbers.
+# It notes, once a run, a good answer whose log carried no allowance, and here that answer is the
+# rate limit read itself.
+out="$(RL_UNLOGGED=1 run)"; rc=$?
+check_eq "a rate limit read with the helper's note beside it still starts the run" 0 "$rc"
+check_not "with no refusal" "refusing to start" "$out"
+check "and the report runs" "pull requests opened: 5" "$out"
+check "and the note is still said" "no allowance header was read" "$out"
 
 # 11. A lookup that fails is its own reason, and the window has no verdict.
 out="$(GH_GRAPHQL_FAIL=1 run)"

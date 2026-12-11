@@ -165,8 +165,8 @@ _sq_gh_limit() { printf '%s\n' "${SLEEP_GH_TIMEOUT:-60}"; }
 _sq_gh_as() { # TOKEN-or-empty gh-arguments...
   local tok="$1"
   shift
-  if [ -n "$tok" ]; then ( export GH_TOKEN="$tok"; _sq_deadline "$(_sq_gh_limit)" bash "$_SQ_LIB/gh-allowance.sh" gh "$@" )
-  else _sq_deadline "$(_sq_gh_limit)" bash "$_SQ_LIB/gh-allowance.sh" gh "$@"; fi
+  if [ -n "$tok" ]; then ( export GH_TOKEN="$tok"; _sq_deadline "$(_sq_gh_limit)" bash "$_SQ_LIB/gh-allowance.sh" call "$@" )
+  else _sq_deadline "$(_sq_gh_limit)" bash "$_SQ_LIB/gh-allowance.sh" call "$@"; fi
 }
 # Exit 0 with the token (empty for the active account), 1 when no account can see it, 4 when
 # GitHub did not answer within the deadline and 5 when the allowance floor held a call, each said

@@ -16529,7 +16529,7 @@ printf '[]\n'
 STUB
 chmod +x "$WORK/ci-low-gh"
 GH_ALLOWANCE_GH="$WORK/ci-low-gh" GH_ALLOWANCE_STATE_DIR="$_gha_dir" GHA_RUN=ci-held \
-  bash "${SCRIPT%/*}/payload/hooks/lib/gh-allowance.sh" gh api user >/dev/null 2>&1
+  bash "${SCRIPT%/*}/payload/hooks/lib/gh-allowance.sh" call api user >/dev/null 2>&1
 check "#4841 the fixture really holds the run (its stop is recorded)" \
   "[ -f '$_gha_dir/gh-allowance-stop.ci-held' ]"
 : > "$CI_CALLS"

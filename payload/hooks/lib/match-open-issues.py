@@ -180,7 +180,7 @@ def gh_list(argv, cwd, timeout):
     It runs through the GitHub allowance helper (gh_allowance.py, #4841): a list held under the floor
     kept for merges is `what went wrong` "held", its sentence as the error line."""
     try:
-        out = gh_allowance.run(argv[1:], gh=argv[0], cwd=cwd, timeout=timeout, errors="replace",
+        out = gh_allowance.run(argv[1:], exe=argv[0], cwd=cwd, timeout=timeout, errors="replace",
                                stdin=subprocess.DEVNULL)
     except gh_allowance.Stopped as exc:
         return None, gh_allowance.STOP_EXIT, ["%s %s" % (gh_allowance.MARK, exc.said)], "held"

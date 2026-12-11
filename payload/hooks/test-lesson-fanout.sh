@@ -47,6 +47,8 @@ cat >"$TMP/bin/gh" <<'STUB'
 # Answers from files under $FAKE; records "<token> <args>" for every call.
 printf '%s %s\n' "${GH_TOKEN:-<none>}" "$*" >>"$FAKE/calls"
 # Under GH_DEBUG=api it logs the allowance GHA_FAKE_ALLOWANCE names, as gh does (gh-allowance.sh).
+# The one kind of call $FAKE/unlogged names is answered with no allowance in its log.
+[ -f "$FAKE/unlogged" ] && [ "$1 $2" = "$(cat "$FAKE/unlogged")" ] && unset GHA_FAKE_ALLOWANCE
 . "$GHA_FAKE_LOG_LIB" && gha_fake_log
 key(){ printf '%s' "$1" | tr '/' '_'; }
 case "$1 $2" in
@@ -592,6 +594,20 @@ check "fo-low: says why each repo was left" "FAILED L900 Acme-Corp/storefront: t
 check_eq "fo-low: one issue read, the one that showed the allowance" "1" "$(grep -c "issue list" "$FAKE/calls")"
 check_eq "fo-low: nothing filed" "" "$(cat "$FAKE/created" 2>/dev/null)"
 check_eq "fo-low: the ledger is not written" "" "$(cat "$CLAUDE_HOME/state/lesson-fanout.done" 2>/dev/null)"
+
+# ---- 29b. what the allowance helper says about a create stays out of the line naming the issue ----
+# The helper notes on stderr, once a run, a good answer whose log carried no allowance. The create
+# is the first such answer here, so its note arrives with the issue's address.
+reset_world bf-note
+echo "issue create" >"$FAKE/unlogged"
+export GHA_FAKE_ALLOWANCE="graphql 4000 5000"
+backfill L900
+unset GHA_FAKE_ALLOWANCE
+check_eq "bf-note: exits 0" "0" "$rc"
+check "bf-note: the created line ends in the issue's address" \
+  "CREATED L900 Acme-Corp/bidboard https://github.com/Acme-Corp/bidboard/issues/77" "$out"
+check_not "bf-note: and holds none of the helper's note" "allowance header" "$(printf '%s\n' "$out" | grep '^CREATED')"
+check "bf-note: the note is still said" "no allowance header was read" "$out"
 
 # ---- 30. backfill usage ----
 reset_world bf-usage
