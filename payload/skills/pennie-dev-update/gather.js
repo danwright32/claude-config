@@ -52,6 +52,14 @@ const REGISTRY_PATH = path.join(__dirname, '..', '..', 'hooks', 'lib', 'dev-upda
 // The one comparison of an announcement with what Slack holds, words only (claude-config#3668),
 // shared since #3667 with the is it live mod, which judges a draft of one through its command line.
 const COMPARE_PATH = path.join(__dirname, '..', '..', 'hooks', 'lib', 'announce-compare.js');
+// The floor of GitHub allowance every bulk reader stops at, so merges keep room: every read runs
+// through its call mode, as the Python twin does, so the floor and its stop are the library's alone.
+const ALLOWANCE_PATH = path.join(__dirname, '..', '..', 'hooks', 'lib', 'gh-allowance.sh');
+const ALLOWANCE_STOP_EXIT = 75;
+const ALLOWANCE_MARK = 'STOPPED FOR THE GITHUB ALLOWANCE:';
+// One run of the floor for this process: a stop one read finds holds every later read, and the
+// floor's warnings are said once. An id the caller set is kept, so a run it is part of goes on.
+const GHA_RUN = process.env.GHA_RUN || 'gather' + process.pid + '.' + Math.random().toString(36).slice(2, 10);
 
 const PER_PAGE = 100;
 const MAX_PAGES = 200;             // 20,000 PRs, far past any repo here; a guard against a loop
@@ -257,8 +265,13 @@ function readAs(account, who) {
 function gh(as, apiPath) {
   // A read with no account would run as whichever one is active, the fault this exists to end.
   if (!as || !as.token) throw new Error('gather.js read ' + apiPath + ' without naming the account to read it as.');
-  const r = spawnSync(ghBin(), ['api', apiPath], { encoding: 'utf8', timeout: GH_TIMEOUT_MS, maxBuffer: 256 * 1024 * 1024, env: ghEnv(as.token) });
+  const env = Object.assign(ghEnv(as.token), { GHA_RUN: GHA_RUN, GH_ALLOWANCE_GH: ghBin() });
+  const r = spawnSync('bash', [ALLOWANCE_PATH, 'call', 'api', apiPath], { encoding: 'utf8', timeout: GH_TIMEOUT_MS, maxBuffer: 256 * 1024 * 1024, env: env });
   if (r.error) throw new Unreachable('gh could not run for ' + apiPath + ' (read as ' + as.account + '): ' + r.error.message);
+  // The floor's own lines (a warning said once a run, a retry) reach the terminal; gh's log never does.
+  String(r.stderr || '').split('\n').forEach(function (l) { if (l.indexOf('gh-allowance:') === 0) process.stderr.write(l + '\n'); });
+  const stopped = r.status === ALLOWANCE_STOP_EXIT && String(r.stderr || '').split('\n').filter(function (l) { return l.indexOf(ALLOWANCE_MARK) === 0; })[0];
+  if (stopped) throw new Unreachable('gh api ' + apiPath + ', read as ' + as.account + ', was not read: ' + stopped.trim());
   if (r.status !== 0) {
     const said = String(r.stderr || r.stdout || '').trim();
     throw new Unreachable('gh api ' + apiPath + ', read as ' + as.account + ', failed (exit ' + r.status + '): ' + said

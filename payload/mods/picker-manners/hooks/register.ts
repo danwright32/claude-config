@@ -5,6 +5,7 @@ import type {} from '../types/index.d.ts'
 import { asksQuiet, heldToReadable, issuesNamedIn, leftOffIssues, owedLeftOff, ownRepoIssues, refusal, unreadRefusal } from './pickers.ts'
 import { bareIssuesIn, etDateOf, issueRefsIn, leavesUnanswered, questionWords, withQuestion } from './mod-kit/openquestions.ts'
 import { askAnyAccount, type GhRun } from './mod-kit/ghaccounts.ts'
+import { allowanceLib, allowanceRun, throughAllowance } from './mod-kit/ghallowance.ts'
 import { guardAsks, guardIgnores } from './mod-kit/designquestions.ts'
 import { askFault, drawnQuestion } from './mod-kit/shown.ts'
 import { biggerOffer, biggerOwed, biggerSpareRows } from './mod-kit/biggerisbetter.ts'
@@ -86,14 +87,23 @@ const recordOnIssues = async ($: EngineInterface, question: string, answer: stri
 // The same for issues already chosen: each one's Open questions read and written whole through gh.
 const recordOnRefs = async ($: EngineInterface, refs: readonly { repo: string; issue: number }[], question: string, answer: string | null, choices: readonly string[]) => {
   const words = questionWords(question)
+  if (!refs.length) return
+  // As each account gh is logged in to, as /sleep asks: Dan's work repositories are visible only to
+  // his work account (lessons review), through mod-kit's one helper. Each issue is read through the
+  // GitHub allowance floor, all of them in one run, so a stop on one read holds the rest; the write
+  // back is not a read, so is made as before.
+  const gh = (argv: string[], env?: Record<string, string>, stdin?: string) =>
+    $.process.run(argv, { timeoutMs: 20_000, ...(env ? { env } : {}), ...(stdin !== undefined ? { stdin } : {}) })
+  const home = await $.env.get('HOME')
+  const viaFloor = home ? throughAllowance(allowanceRun(allowanceLib(home), 'picker-manners', await $.clock.now()), gh) : null
   for (const ref of refs) {
     const said = (why: string) => $.ui.log(`Picker manners could not add this question to ${ref.repo}#${ref.issue}'s Open questions (${why}), so /sleep will not see it there.`)
+    if (!viaFloor) {
+      said("HOME is not set, so the GitHub allowance floor's library cannot be found and the issue was not read")
+      continue
+    }
     try {
-      // As each account gh is logged in to, as /sleep asks: Dan's work repositories are visible only to
-      // his work account (lessons review), through mod-kit's one helper.
-      const gh = (argv: string[], env?: Record<string, string>, stdin?: string) =>
-        $.process.run(argv, { timeoutMs: 20_000, ...(env ? { env } : {}), ...(stdin !== undefined ? { stdin } : {}) })
-      const view = await askAnyAccount(gh, ['issue', 'view', String(ref.issue), '--repo', ref.repo, '--json', 'state,body,url'])
+      const view = await askAnyAccount(viaFloor, ['issue', 'view', String(ref.issue), '--repo', ref.repo, '--json', 'state,body,url'])
       if (!('stdout' in view)) {
         said(saidOf(view.failures))
         continue

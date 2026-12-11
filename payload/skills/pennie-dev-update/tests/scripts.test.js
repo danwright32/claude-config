@@ -104,7 +104,13 @@ function env(ws, extra) {
   // wants one in the caller's environment sets it in extra.
   const base = Object.assign({}, process.env);
   delete base.GH_TOKEN; delete base.GITHUB_TOKEN;
+  // Nor is a run of the allowance floor, or any of its settings: each case is a run of its own,
+  // keeping its stops and warnings in its own folder.
+  Object.keys(base).forEach(function (k) { if (k === 'GHA_RUN' || k.indexOf('GH_ALLOWANCE_') === 0) delete base[k]; });
+  const floorDir = ws && ws.dir ? path.join(ws.dir, 'allowance') : fs.mkdtempSync(path.join(SCRATCH, 'allowance-'));
+  fs.mkdirSync(floorDir, { recursive: true });
   return Object.assign(base, {
+    GH_ALLOWANCE_STATE_DIR: floorDir,
     HOME: HOME,
     TZ: 'America/New_York',
     PATH: POISON + path.delimiter + process.env.PATH,
@@ -200,6 +206,56 @@ const LIVE_OK = ['--live', PET + '=' + sha(900) + '@2026-10-08T10:00:00Z'];
   check(s && s.status === 'unreachable' && /502/.test(s.reason), 'an unreachable repo says so with GitHub\'s own error, never as an empty window', s && JSON.stringify(s));
   check(repoOf(r, PET).status === 'ok', 'the reachable repo still gathers', repoOf(r, PET).status);
   check(r.code === 3, 'an unreachable repo exits 3', r.code);
+}
+
+// The GitHub allowance floor (hooks/lib/gh-allowance.sh, #4886): every read goes through it, in
+// one run. A run the floor has stopped asks GitHub nothing, and each repo says it was not read
+// because of the floor, in the floor's own words, never as an empty window.
+{
+  const ws = workspace({ pulls: { [PET]: [pr(1, '2026-10-05T12:00:00Z')], [SONAR]: [] } },
+    null, { [PET]: { lastEnd: '2026-10-01T00:00:00Z' }, [SONAR]: { lastEnd: '2026-10-01T00:00:00Z' } });
+  const stateDir = path.join(ws.dir, 'allowance');
+  fs.mkdirSync(stateDir);
+  fs.writeFileSync(path.join(stateDir, 'gh-allowance-stop.pdu-stopped'), '9999999999\tthe core allowance has 300 of 5000 left this hour, under the floor of 500\n');
+  const r = gather(ws, LIVE_OK, { GHA_RUN: 'pdu-stopped', GH_ALLOWANCE_STATE_DIR: stateDir });
+  const asked = fs.existsSync(ws.ghLog) ? fs.readFileSync(ws.ghLog, 'utf8').split('\n').filter(function (l) { return l.indexOf('"api"') !== -1; }) : [];
+  check(asked.length === 0, 'a run the allowance floor stopped asks GitHub nothing', asked.join('\n'));
+  [PET, SONAR].forEach(function (slug) {
+    const s = repoOf(r, slug);
+    check(s && s.status === 'unreachable' && /STOPPED FOR THE GITHUB ALLOWANCE: the core allowance has 300 of 5000 left/.test(s.reason) && /was not made/.test(s.reason),
+      slug + ' says it was not read because the allowance floor stopped the run, in the floor\'s words', s && JSON.stringify(s));
+  });
+  check(r.code === 3, 'a run the floor stopped exits as an unreachable one does, 3', r.code);
+}
+{
+  // The fake gh writes no GH_DEBUG=api log, so no read carries an allowance header: the floor says
+  // so, and gather passes it on to the terminal once for the whole run.
+  const ws = workspace({ pulls: { [PET]: [], [SONAR]: [] } },
+    null, { [PET]: { lastEnd: '2026-10-01T00:00:00Z' }, [SONAR]: { lastEnd: '2026-10-01T00:00:00Z' } });
+  const stateDir = path.join(ws.dir, 'allowance');
+  fs.mkdirSync(stateDir);
+  const r = gather(ws, LIVE_OK, { GH_ALLOWANCE_STATE_DIR: stateDir });
+  const warned = r.err.split('\n').filter(function (l) { return /^gh-allowance: no allowance header was read/.test(l); });
+  check(warned.length === 1, 'the floor\'s warning that no allowance header was read reaches the terminal once a run', r.err.slice(0, 1500));
+  check(repoOf(r, PET).status === 'ok' && repoOf(r, SONAR).status === 'ok', 'and the reads it warns of are still made and gathered', r.all.slice(0, 600));
+}
+{
+  // The session running these tests may carry a run of its own and the floor's settings; none of
+  // them reaches a case that does not set it, so a stop of the session's run holds no case.
+  const ws = workspace({ pulls: { [PET]: [], [SONAR]: [] } },
+    null, { [PET]: { lastEnd: '2026-10-01T00:00:00Z' }, [SONAR]: { lastEnd: '2026-10-01T00:00:00Z' } });
+  const carried = { GHA_RUN: process.env.GHA_RUN, GH_ALLOWANCE_STATE_DIR: process.env.GH_ALLOWANCE_STATE_DIR };
+  const sessionFloor = path.join(ws.dir, 'session floor');
+  fs.mkdirSync(sessionFloor);
+  fs.writeFileSync(path.join(sessionFloor, 'gh-allowance-stop.pdu-session-run'), '9999999999\tthe core allowance has 300 of 5000 left this hour, under the floor of 500\n');
+  process.env.GHA_RUN = 'pdu-session-run';
+  process.env.GH_ALLOWANCE_STATE_DIR = sessionFloor;
+  let r;
+  try { r = gather(ws, LIVE_OK); } finally {
+    Object.keys(carried).forEach(function (k) { if (carried[k] === undefined) delete process.env[k]; else process.env[k] = carried[k]; });
+  }
+  check(repoOf(r, PET).status === 'ok' && repoOf(r, SONAR).status === 'ok', 'the run and floor settings the session carries are never handed to a case', r.all.slice(0, 600));
+  check(fs.existsSync(path.join(ws.dir, 'allowance')), 'each case keeps the floor\'s files in its own folder, never the shared temp folder', fs.readdirSync(ws.dir).join(','));
 }
 
 // ---------------------------------------------------------------- the records
