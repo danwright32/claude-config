@@ -247,7 +247,8 @@
 # merge-line/ with no entry here (the other Mac's, or a lost record) is deleted only once its commit
 # is older than --orphan-age, its own runs canceled by its head.
 #   Answer:  sweep: clean calls=1   (nothing under merge-line/ and nothing in the ledger)
-#   or:      sweep: done deleted=<n> canceled=<n> kept=<n> orphans=<n> unread=<n> uncanceled=<n> calls=<n>
+#   or:      sweep: done deleted=<n> canceled=<n> kept=<n> orphans=<n> unread=<n> uncanceled=<n> repriced=<n> unpriced=<n> calls=<n>
+#   (repriced and unpriced: the prices written as unreadable that it took again, and those still unread)
 #   or:      sweep: unreadable api-error calls=1
 #
 # The line's folder is MWR_LINE_DIR, by default ~/.claude/state/merge-line, never synced.
@@ -1501,6 +1502,49 @@ cmd_after_update(){
   say_as after-update "$outcome run=${ahead_ids%%,*} net=$net"
 }
 
+# What a push to main that has finished cost the line after a hit (<outcome>): sets pc to 0 when it
+# stood on a run, its Linux minutes when it ran in full, or empty when its logs or price cannot be read.
+push_cost(){   # push_cost <repo> <outcome> <the push runs, a JSON list>
+  pc=0
+  [ "$2" = hit ] || return 0
+  if reused_from "$1" "$(printf '%s' "$3" | jq -r '.[].id')"; then
+    [ -n "$reused" ] || { price_of "$1" "$(printf '%s' "$3" | jq -r '[.[].id] | map(tostring) | join(",")')"; pc="$priced"; }
+  else pc=""; fi
+}
+# Every entry of this repository with a price written as unreadable (null) is priced again once its
+# runs have ended, so a brief fault does not keep the brake off for its whole window: sets repriced
+# and still_unpriced.
+reprice_all(){   # reprice_all <repo>
+  local h e k ids id ended pushes
+  repriced=0; still_unpriced=0
+  for h in $(all_entries | jq -r --arg r "$1" '.[] | select(.repo == $r and ((.cost // {}) | to_entries | any(.value == null and (.key == "ahead" or .key == "consumer" or .key == "main_push")))) | .h' 2>/dev/null); do
+    for k in ahead consumer main_push; do
+      e="$(entry_get "$h")"
+      [ "$(printf '%s' "$e" | jq -r --arg k "$k" '(.cost // {}) | has($k) and .[$k] == null')" = true ] || continue
+      if [ "$k" = main_push ]; then
+        pushes=""
+        api "repos/$1/actions/runs?head_sha=$(printf '%s' "$e" | jq -r '.merged.sha // ""')&event=push&per_page=10" \
+          && pushes="$(printf '%s' "$ans" | jq -c '[.workflow_runs[]?]' 2>/dev/null)"
+        pc=""
+        [ -z "$pushes" ] || push_cost "$1" "$(printf '%s' "$e" | jq -r '.consumer.outcome // ""')" "$pushes"
+        priced="$pc"
+      else
+        if [ "$k" = ahead ]; then ids="$(printf '%s' "$e" | jq -r '.runs[]? | .id // empty')"
+        else ids="$(printf '%s' "$e" | jq -r '.consumer.runs[]? // empty')"; fi
+        ended=1
+        for id in $ids; do read_run "$1" "$id" && [ "$r_status" = completed ] || { ended=""; break; }; done
+        priced=""
+        [ -z "$ended" ] || price_of "$1" "$(printf '%s' "$ids" | paste -sd , -)"
+      fi
+      if [ -n "$priced" ]; then
+        entry_set "$h" '.cost[$k] = ($c | tonumber)' --arg k "$k" --arg c "$priced"; repriced=$((repriced + 1))
+      else
+        still_unpriced=$((still_unpriced + 1))
+      fi
+    done
+  done
+}
+
 # THE SWEEP, at every helper start: each ledger entry whose holder is gone has its run canceled and,
 # once nothing can read it again, its branch deleted, by exact name; a branch under merge-line/ with
 # no entry here is deleted by age only.
@@ -1540,8 +1584,9 @@ cmd_sweep(){
     if type == "array" and all(.[]; type == "object" and (.ref | type) == "string") then
       [.[] | select(.ref | startswith("refs/heads/merge-line/")) | {name: (.ref | ltrimstr("refs/heads/")), sha: (.object.sha // "")}]
     else error("not a list of branches") end' 2>/dev/null)" || say_unreadable sweep api-error
+  reprice_all "$repo"
   entries="$(all_entries | jq -c '[.[] | select(.repo == $r and .state != "cleaned")]' --arg r "$repo")"
-  if [ "$(printf '%s' "$refs" | jq length)" -eq 0 ] && [ "$(printf '%s' "$entries" | jq length)" -eq 0 ]; then
+  if [ "$(printf '%s' "$refs" | jq length)" -eq 0 ] && [ "$(printf '%s' "$entries" | jq length)" -eq 0 ] && [ $(( repriced + still_unpriced )) -eq 0 ]; then
     printf 'sweep: clean calls=%s\n' "$calls"; return 0
   fi
   for h in $(printf '%s' "$entries" | jq -r '.[].h'); do
@@ -1588,12 +1633,7 @@ cmd_sweep(){
           [ "$(printf '%s' "$pushes" | jq '[.[] | select(.status != "completed")] | length')" -eq 0 ] || { kept=$((kept + 1)); continue; }
           # A push that ran in full after a hit is a cost of the line; one whose logs cannot be read is
           # left unpriced, which the brake counts as such, never as 0.
-          c=0
-          if [ "$cons" = hit ]; then
-            if reused_from "$repo" "$(printf '%s' "$pushes" | jq -r '.[].id')"; then
-              [ -n "$reused" ] || { price_of "$repo" "$(printf '%s' "$pushes" | jq -r '[.[].id] | map(tostring) | join(",")')"; c="$priced"; }
-            else c=""; fi
-          fi
+          push_cost "$repo" "$cons" "$pushes"; c="$pc"
           entry_set "$h" '.main_push = {checked: true} | .cost.main_push = (if $c == "" then null else ($c | tonumber) end)' --arg c "$c"
         elif [ $(( now - $(num_or "${at%.*}" "$now") )) -lt "$keep" ]; then
           kept=$((kept + 1)); continue
@@ -1632,7 +1672,7 @@ cmd_sweep(){
     case "$live" in running) kept=$((kept + 1)); continue ;; uncanceled) continue ;; esac
     if delete_branch "$repo" "$branch"; then orphans=$((orphans + 1)); else unread=$((unread + 1)); fi
   done
-  printf 'sweep: done deleted=%s canceled=%s kept=%s orphans=%s unread=%s uncanceled=%s calls=%s\n' "$deleted" "$canceled" "$kept" "$orphans" "$unread" "$uncanceled" "$calls"
+  printf 'sweep: done deleted=%s canceled=%s kept=%s orphans=%s unread=%s uncanceled=%s repriced=%s unpriced=%s calls=%s\n' "$deleted" "$canceled" "$kept" "$orphans" "$unread" "$uncanceled" "$repriced" "$still_unpriced" "$calls"
 }
 
 sub="${1:-}"; [ $# -gt 0 ] && shift

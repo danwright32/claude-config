@@ -541,7 +541,25 @@ status GET "repos/$R/actions/jobs/901/logs" 502
 put GET "repos/$R/actions/runs/801/jobs?filter=all&per_page=100&page=1" "$(job_json 2033-05-18T03:07:00Z)"
 sweep >/dev/null
 check_eq "#4772 a push whose logs cannot be read is left unpriced, never priced as a full run" "null" "$(entry "$H" | jq -r .cost.main_push)"
-unstatus GET "repos/$R/actions/jobs/901/logs"
+unstatus GET "repos/$R/actions/jobs/901/logs"; put GET "repos/$R/actions/jobs/901/logs" "ran every suite"
+out="$(sweep)"
+check_eq "#4772 the next sweep prices that push again once its logs can be read" "7" "$(entry "$H" | jq -r .cost.main_push)"
+check "#4772 and says so" "repriced=1 unpriced=0" "$out"
+# A price the after-update could not read is taken again by each sweep until it can be.
+JOBS501="repos/$R/actions/runs/501/jobs?filter=all&per_page=100&page=1"
+upd_world; status GET "$JOBS501" 502; after >/dev/null
+check_eq "#4772 an ahead run the after-update could not price is written unpriced" "null" "$(entry "$H" | jq -r .cost.ahead)"
+refs '[]'
+out="$(sweep)"
+check "#4772 a sweep whose price lookup still fails keeps it unpriced and counts it" "repriced=0 unpriced=1" "$out"
+check_eq "#4772 and it stays unpriced" "null" "$(entry "$H" | jq -r .cost.ahead)"
+unstatus GET "$JOBS501"
+out="$(sweep)"
+check "#4772 once the lookup answers the sweep prices it" "repriced=1 unpriced=0" "$out"
+check_eq "#4772 with the run's own minutes" "10" "$(entry "$H" | jq -r .cost.ahead)"
+upd_world; status GET "$JOBS501" 502; after >/dev/null; unstatus GET "$JOBS501"; run_is 501 in_progress null "$M"; refs '[]'
+out="$(sweep)"
+check "#4772 a run not ended yet is not priced" "repriced=0 unpriced=1" "$out"
 consumed; put GET "repos/$R/actions/runs?head_sha=$MSQ&event=push&per_page=10" '{"workflow_runs":[]}'
 out="$(SWEEP_NOW=$(( $(jq -rn '"2033-05-18T04:00:00Z" | fromdateiso8601') + 100 )) sweep)"
 check "#4772 with no push run found it is kept for the retention from the merge" "deleted=0 canceled=0 kept=1" "$out"
