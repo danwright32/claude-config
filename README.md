@@ -3612,7 +3612,9 @@ that names no repository itself (Dan, 2026-12-10: "Read the value (Recommended)"
 repository cannot be told is refused, never judged as this folder's: a `GH_REPO` that is empty,
 that the shell fills in, that is no repository gh can read, that is set elsewhere in the line (an
 export, an assignment standing alone, a setting in front of a shell or a function), or that
-`sudo` or `doas` gives or has `sudo`, `doas`, `env`, `exec` or `xargs` standing after it, and a
+`sudo` or `doas` gives or has `sudo`, `doas`, `env`, `exec` or `xargs` standing after it, or that
+stands in a command with a word in front of gh that is named gh too (an option's value, a folder)
+or whose gh is named by a path holding a `=`, and a
 merge through `gh api` carrying a repository flag after `api`, which gh api does not take. A
 setting written `NAME+=value` in front of a merge is read as a setting, so the merge behind it is
 judged like any other (Dan, 2026-12-10: "1.1 Fold into #4873 (Recommended)"); read as the
@@ -4174,7 +4176,11 @@ front of their subcommand, so `gh -R o/x pr create`, `gh pr -R o/x edit 3`, `env
 `sudo git commit` are seen by every gate (before, a flag in front walked a pull request past the
 closing keyword check, and env or sudo in front of git walked a push past every push gate). The bash
 gates ask it through `ps_runs_gh`, `ps_runs_git` and `ps_runs_at` in `lib/push-scope.sh`, from the
-one reading of the command they already hold. `test-gh-reader.sh` runs `lib/word-position-scan.py`,
+one reading of the command they already hold. That reading also says where the program stands
+among the command's words (`name_place`, kept as `PS__R_AT`), so a gate that asks what stands in
+front of the program, as the merge gates do for `GH_REPO`, never looks for the program's name among
+the words, where an option's value or a folder of that name is such a word too (claude-config#4873).
+`test-gh-reader.sh` runs `lib/word-position-scan.py`,
 which fails on a hook that reads a gh or git subcommand by word position again; the only lines it
 allows carry `gh-reader:` with a reason, in the reader itself and in the crude readings a few callers
 keep for when it cannot be loaded, which see more commands than are there, never fewer.

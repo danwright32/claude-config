@@ -23,7 +23,9 @@ hook that slow is killed and the command goes unscreened.
       subcommand, rtk_field, in the same shape, or empty>" 0x1c "<the wrapper, `bash -c`, `eval` or
       `env -S`, when it hands a string to a shell or eval, with 0x1d and why after it when that string
       cannot be read; `direct` or `source` with 0x1d and why, for a script file run by its path or
-      sourced, which hands no string (claude-config#1623); else empty>" 0x1e, the commands a wrapper runs being records of their own right
+      sourced, which hands no string (claude-config#1623); else empty>" 0x1c "<the place of its
+      own name among its words, counted from 0, or empty when none can be given, name_place>"
+      0x1e, the commands a wrapper runs being records of their own right
       after it (claude-config#1478), and so are the commands of a heredoc a shell reads its commands
       from, after that shell's record, which keeps its reason (claude-config#4497), and those of
       every other text the line itself hands a shell or a script file it runs: a pipe from echo,
@@ -1704,16 +1706,40 @@ def command_words(text):
     split on whitespace instead, the reading that still lets a push be seen. A redirection glued to
     a word is a word of its own, as the shell reads it (spaced, claude-config#3252).
     """
-    text = spaced(join_continuations(text))
-    try:
-        words = shell_split(text)
-    except ValueError:
-        words = text.split()
-    words = past_coproc_name(words)
+    words = past_coproc_name(_cut_words(text))
     i = 0
     while i < len(words) and words[i] in RESERVED:
         i += 1
     return words[i:]
+
+
+def _cut_words(text):
+    """text cut into words as command_words cuts one command's, with no word passed over."""
+    text = spaced(join_continuations(text))
+    try:
+        return shell_split(text)
+    except ValueError:
+        return text.split()
+
+
+def name_place(words, rest):
+    """Where one command's own name stands among its words, counted from 0 and given as text, or
+    "" when no place can be given. words are command_words of its text and rest is the command
+    from its own name on (command_rest), so the place is the one reading's of which word is the
+    program. A caller asking what stands in front of the program (a setting, a runner and its
+    options) reads it from here and never looks for the program's name among the words itself: an
+    option's value or a folder of that name is such a word too (`sudo -u gh gh pr merge 7`), and
+    lib/word-position-scan.py refuses a hook that looks.
+
+    No place is given for a command that holds no name (settings alone), for one whose words from
+    its name on are not the last of its words, and for a name with a ( or a { glued to it, which
+    tool_read takes off before it reads the name: in each the word at the place would not be the
+    program as written, so a caller refuses rather than reads it."""
+    own = _cut_words(rest)
+    at = len(words) - len(own)
+    if not own or at < 0 or words[at:] != own or own[0][:1] in "({":
+        return ""
+    return str(at)
 
 
 def git_dir(rest):
@@ -4134,8 +4160,9 @@ def read(s):
         # A script run by its path or sourced holds no records of its own (claude-config#1623), so
         # it can be alone as any plain command can.
         container = wrap and wrap.partition("\x1d")[0] not in ("direct", "source")
-        fields = (d, t, "\x1f".join(command_words(t)), git_dir(rest), "1" if not container and alone(t) else "0",
-                  rest, assigns, field, wrap)
+        words = command_words(t)
+        fields = (d, t, "\x1f".join(words), git_dir(rest), "1" if not container and alone(t) else "0",
+                  rest, assigns, field, wrap, name_place(words, rest))
         out.append("\x1c".join(fields) + "\x1e")
     return "".join(out), 3 if crude else 0
 

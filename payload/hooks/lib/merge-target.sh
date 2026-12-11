@@ -4042,10 +4042,14 @@ MTHOSTEOF
 # whether one reaches it cannot be told, and nothing where the line gives gh none
 # (lib/merge-selector.py, from_env, reads them and says what each kind is).
 #
-# The setting is the last GH_REPO among the command's own settings, found again among its words,
-# where its place is known. It is not read (unread) when the words in front of gh hold another
-# count of GH_REPO settings than the reader's list does: a setting whose value holds a line
-# spelling one shows in that list as a setting nobody made. It may not reach gh (drop) when sudo,
+# The setting is the last GH_REPO among the command's own settings, found again among the words in
+# front of gh, where its place is known. Which word is gh is the reader's to say (PS__R_AT), never
+# found here by its name. The setting is not read (unread) when the reader gives no place; when a
+# reading of the words alone could take another word for the program or the program for a
+# setting, which is a word in front that is no setting and is named as the program is (an
+# option's value, a folder) and a program whose path holds a =; and when the words in front of gh
+# hold another count of GH_REPO settings than the reader's list does: a setting whose value holds
+# a line spelling one shows in that list as a setting nobody made. It may not reach gh (drop) when sudo,
 # doas, env, exec or xargs stands anywhere after it, or when sudo or doas is the word that gives
 # it: each can start gh without the settings in front of it, or with words the command does not
 # show, and which of their options do that is not read. A setting env gives stands after env, so
@@ -4059,7 +4063,7 @@ MTHOSTEOF
 # records of their own.
 MT__ENV_FRONT=""
 mt__env_repo_front() {  # $1 = record index
-  local line own="" has=0 append=0 n=0 g=-1 p=-1 k w base giver="" j end sq="'"
+  local line own="" has=0 append=0 n=0 g p=-1 k w prog base giver="" j end sq="'"
   MT__ENV_FRONT=""
   while IFS= read -r line; do
     case "$line" in
@@ -4075,16 +4079,22 @@ MTENVEOF
     # told apart here, before the setting is looked for among the words.
     case "$own" in *'$'*|*'`'*) MT__ENV_FRONT="MT_GH_REPO_UNTOLD='fill:' "; return 0 ;; esac
     ps__words_at "$1"
+    g="${PS__R_AT[$1]-}"
+    if [ -z "$g" ] || [ "$g" -ge "${#PS__W[@]}" ]; then MT__ENV_FRONT="MT_GH_REPO_UNTOLD='unread:' "; return 0; fi
+    prog="${PS__W[$g]}"
+    case "$prog" in *=*) MT__ENV_FRONT="MT_GH_REPO_UNTOLD='unread:' "; return 0 ;; esac
+    prog="${prog##*/}"
     k=0
-    for w in ${PS__W[@]+"${PS__W[@]}"}; do
+    while [ "$k" -lt "$g" ]; do
+      w="${PS__W[$k]}"
       case "$w" in
         GH_REPO=*) n=$((n + 1)); p=$k ;;
         *=*) ;;
-        *) if [ "${w##*/}" = gh ]; then g=$k; break; fi ;;
+        *) if [ "${w##*/}" = "$prog" ]; then MT__ENV_FRONT="MT_GH_REPO_UNTOLD='unread:' "; return 0; fi ;;
       esac
       k=$((k + 1))
     done
-    if [ "$g" -lt 0 ] || [ "$n" -ne "$has" ] || [ "${PS__W[$p]}" != "GH_REPO=$own" ]; then
+    if [ "$n" -ne "$has" ] || [ "${PS__W[$p]}" != "GH_REPO=$own" ]; then
       MT__ENV_FRONT="MT_GH_REPO_UNTOLD='unread:' "; return 0
     fi
     # The last such word in front of the setting is the one that gives it, when one does.

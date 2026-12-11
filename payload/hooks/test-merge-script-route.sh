@@ -1746,8 +1746,8 @@ each_dump() {  # $1 = command ; prints the reading this shell holds of it, or ma
   [ "$rc" -ne 1 ] || return 0
   i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
   while [ "$i" -lt "$end" ]; do
-    printf '\x1e%s\x1c%s\x1c%s\x1c%s\x1c%s\x1c%s\x1c%s\x1c%s' "${PS__R_DIR[$i]}" "${PS__R_TEXT[$i]}" "${PS__R_WORDS[$i]}" \
-      "${PS__R_GITDIR[$i]}" "${PS__R_CMD[$i]}" "${PS__R_ASSIGNS[$i]}" "${PS__R_TOOL[$i]}" "${PS__R_WRAP[$i]}"
+    printf '\x1e%s\x1c%s\x1c%s\x1c%s\x1c%s\x1c%s\x1c%s\x1c%s\x1c%s' "${PS__R_DIR[$i]}" "${PS__R_TEXT[$i]}" "${PS__R_WORDS[$i]}" \
+      "${PS__R_GITDIR[$i]}" "${PS__R_CMD[$i]}" "${PS__R_ASSIGNS[$i]}" "${PS__R_TOOL[$i]}" "${PS__R_WRAP[$i]}" "${PS__R_AT[$i]-not kept}"
     i=$((i + 1))
   done
 }
@@ -1878,6 +1878,7 @@ alone_text=$'git push origin topic\nX=1 env A=b git -C /tmp/alone commit -m "a b
         && [ "${PS__R_WORDS[$alone_j]}" = "${PS__R_WORDS[$alone_i]}" ] && [ "${PS__R_GITDIR[$alone_j]}" = "${PS__R_GITDIR[$alone_i]}" ] \
         && [ "${PS__R_CMD[$alone_j]}" = "${PS__R_CMD[$alone_i]}" ] && [ "${PS__R_ASSIGNS[$alone_j]}" = "${PS__R_ASSIGNS[$alone_i]}" ] \
         && [ "${PS__R_TOOL[$alone_j]}" = "${PS__R_TOOL[$alone_i]}" ] && [ "${PS__R_WRAP[$alone_j]}" = "${PS__R_WRAP[$alone_i]}" ] \
+        && [ "${PS__R_AT[$alone_j]-not copied}" = "${PS__R_AT[$alone_i]-not kept}" ] \
         || alone_bad="$alone_bad ${PS__R_TEXT[$alone_i]} |"
       PS__HIT=$alone_whole
     fi

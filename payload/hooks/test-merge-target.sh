@@ -792,6 +792,33 @@ for c in 'GH_REPO="$R" gh pr merge 7' 'GH_REPO=$(cat repo) gh pr merge 7' "GH_RE
 done
 eq "$MT_API_ROUTE" "untold" "#4873 its route is one that cannot be told"
 
+# WHERE gh STANDS AMONG THE COMMAND'S WORDS (#4873) is the reader's to say (PS__R_AT), never found
+# by looking for its name among them. THE FAILURE PATH: a word in front that spells the program's
+# name, or a program whose path holds a =, is one a reading of the words alone takes for the
+# program or for a setting, so which words stand in front of gh is not read from such a command and
+# its GH_REPO is one that cannot be told.
+for c in "env -C /tmp/gh GH_REPO=acme/widget gh pr merge 7" "sudo -u gh GH_REPO=acme/widget gh pr merge 7" \
+         "env -u gh GH_REPO=acme/widget gh pr merge 7" "GH_REPO=acme/widget /opt/a=b/gh pr merge 7" \
+         "GH_REPO=acme/widget nice -n gh gh pr merge 7" "GH_REPO=acme/widget timeout -s gh 30 gh pr merge 7" \
+         "GH_REPO=acme/widget /opt/a=b/gh pr merge gh"; do
+  if mt_api_merge_untold "$c"; then
+    case "$MT_API_WHY" in *GH_REPO*"--repo"*) pass ;; *) fail "#4873 the refusal of a GH_REPO among words that spell the program in front of it does not name it and say how to name the repository [$c]: $MT_API_WHY" ;; esac
+  else fail "#4873 a merge with GH_REPO in front and a word in front of gh that spells gh was judged [$c]"; fi
+  eq "$(mt_repo_flag "$c")" "" "#4873 and names no repository a gate could ask about [$c]"
+done
+# Still possible: a word of gh's own, or a setting's value, that spells the program moves nothing.
+for c in "GH_REPO=acme/widget gh pr merge 7 --body gh" "X=gh GH_REPO=acme/widget gh pr merge 7" \
+         "GH_REPO=acme/widget X=/usr/bin/gh gh pr merge 7" "GH_REPO=acme/widget /opt/homebrew/bin/gh pr merge 7" \
+         "GH_REPO=acme/widget rtk gh pr merge 7" "GH_REPO=acme/widget timeout 30 gh pr merge 7"; do
+  eq "$(mt_repo_flag "$c")" "acme/widget" "#4873 GH_REPO is read where no word in front of gh spells it [$c]"
+done
+# The place is kept with each record of a reading, for a command read within its line and for the
+# same command read on its own, which is answered from the reading already held.
+ps__read "cd /tmp && GH_REPO=acme/widget env -u A gh pr merge 7"
+eq "${PS__R_AT[$((PS__M_FIRST[PS__HIT] + 1))]-unset}" "4" "#4873 a reading keeps the place of each command's own name among its words"
+ps__read "GH_REPO=acme/widget env -u A gh pr merge 7"
+eq "${PS__R_AT[${PS__M_FIRST[$PS__HIT]}]-unset}" "4" "#4873 and keeps it for a command of the line read on its own"
+
 # A SETTING WRITTEN NAME+=value IN FRONT OF A MERGE (#4873). The shell adds the value to what the
 # name holds and runs the command all the same, so the merge behind it is a merge. The table holds
 # the plain spellings on each route; these are the places a setting can stand.
