@@ -10,8 +10,8 @@
 # THE MERGE LINE'S SWITCH (claude-config#4770, see merge-when-ready.sh's header). ahead_on is set only by a switch read
 # cleanly as on, in this run, with no breaker standing, and every fault clears it, so each use of the
 # line below is one test of it and a run with it empty asks GitHub what it always asked. ahead_record
-# is set with it and never cleared, so a merge the run makes once the line was on is still recorded
-# after a fault or the breaker stops new ahead work. The script
+# is set with it, and a fault clears it only before this run built a tree, so a merge that may consume
+# one is still recorded after a fault or the breaker stops new ahead work. The script
 # and its bound are named from the environment only under the test marker (see mwr_script).
 AHEAD_SCRIPT="$(mwr_script "${MWR_LINE_SCRIPT:-}" "$MWR_LIB/merge-ahead.sh")"
 AHEAD_BOUND="$(num_or "${MWR_LINE_TIMEOUT_SECONDS:-}" 60)"; [ "$AHEAD_BOUND" -ge 1 ] || AHEAD_BOUND=1
@@ -45,6 +45,8 @@ ahead_start(){
 # After a fault, which mah_run or mah_fault has counted: said, and the line is off for this run.
 ahead_faulted(){
   ahead_on=""
+  # A faulting script is not run again, unless a tree this run built may be consumed by the merge.
+  [ -n "$ahead_ticked" ] || ahead_record=""
   case "${ahead_line:-off}" in off|not-next|unhandled|attempted) ahead_line=fault ;; esac
   say "The merge line's script faulted ($MAH_FAULT), so this run merges as it would without the line ($(if [ -n "$MAH_COUNT" ]; then printf 'fault %s of %s running in %s' "$MAH_COUNT" "$MAH_FAULTS" "$slug"; else printf 'the fault could not be counted in %s' "$MAH_DIR"; fi))."
   [ -n "$MAH_TRIPPED" ] || return 0
