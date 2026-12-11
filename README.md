@@ -5404,9 +5404,17 @@ for row:
 | `block-red-merge.sh` | `SKIP_MERGE_TOOL=1` | The rule that a repository carrying its own merge tool merges through it. |
 | `block-red-merge.sh` | `ALLOW_BEHIND_MERGE=1` | The rule that the head holds the current tip of its base branch. |
 | `block-red-merge.sh` | `ALLOW_UNPINNED_MERGE=1` | The rule that the merge pins the commit at the head. |
+| `block-red-merge.sh` | none | No word lifts the rule that a branch under merge-line/ is never merged. |
+| `block-red-merge.sh` | none | No word lifts the rule that one command merges one pull request. |
+| `block-red-merge.sh` | none | No word lifts the rule that a merge is written so its pull request can be told. |
+| `block-red-merge.sh` | none | No word lifts the rule that a merge is not run from a folder holding more than one checkout. |
 | `require-verification-run.sh` | `ALLOW_UNVERIFIED_MERGE=1` | The whole gate: the passing verification run each touched area needs, and the screenshots check, which is a part of it. |
 | `require-verification-run.sh` | `ALLOW_NO_SCREENSHOTS=1` | The screenshots check alone, never the run records. |
 | `require-changelog-tag.sh` | `ALLOW_UNTAGGED_MERGE=1` | The rule that the change carries a changelog record, except for a pull request labeled changelog/announce, which is judged in full. |
+| `require-changelog-tag.sh` | none | No word lifts the rule that a pull request labeled changelog/announce is judged in full. |
+| `require-changelog-tag.sh` | none | No word lifts the rule that one command merges one pull request, where the registry may gate one of them. |
+| `require-changelog-tag.sh` | none | No word lifts the rule that a merge is written so its pull request can be told. |
+| `require-changelog-tag.sh` | none | No word lifts the rule that a pull request finishing a feature Dan said yes to announcing carries changelog/announce, unless he declined. |
 | `pr-review-gate.sh` | `SKIP_PR_REVIEW=1` | The rule that the lessons review of the head has finished and its findings were read. |
 | `check-closing-merge.sh` | `SKIP_CLOSING_CHECK=1` | The rule about closing words in the pull request's body. |
 | `pr-merge-quiz.sh` | `SKIP_PR_QUIZ=1` | The quiz asked after a merge. |
@@ -5423,18 +5431,23 @@ against its own word: the merge tool's rule and the commit pin shared one word (
 `hooks/test-merge-override-scope.sh` holds three things to the file. Each hook reads exactly the
 words its rows name, so a new word needs a row saying which rule it lifts, and a hook that reads a
 merge needs a row even when it takes none. The table above says what the rows say. And for a hook
-that takes more than one word (`block-red-merge.sh` and `require-verification-run.sh` today), each
-rule's refusal is produced by the real hook against a stand in gh and tried with no word, with
-each word alone and with each pair of words: the merge is refused unless one of the words given
-lifts that rule, and a refusal names the rule's own word. So a word that lets a merge past a rule
-that is not its own fails the suite, and so does a rule the suite holds no case for.
+that takes a word and has a second rule (`block-red-merge.sh`, `require-verification-run.sh` and
+`require-changelog-tag.sh` today), each rule's refusal is produced by the real hook against a
+stand in gh and tried with no word, with each word alone and with each pair of words: the merge is
+refused unless one of the words given lifts that rule, and a refusal names the rule's own word. So
+a word that lets a merge past a rule that is not its own fails the suite, and so does a rule the
+suite holds no case for, and a case whose rule has lost its row.
 
 A row can record one rule as a part of another, and lifting a rule lifts its parts: the
 screenshots check is a part of the verification gate, so `ALLOW_UNVERIFIED_MERGE=1`, which lifts
-the whole gate, lifts it too, while `ALLOW_NO_SCREENSHOTS=1` lifts it alone. A rule no word lifts
-(a branch under `merge-line/`, a pull request labeled `changelog/announce`) has no row, and its own
-hook's suite holds it. What the suite cannot see is a word read in a spelling other than the two
-the hooks use (a glob in a case, and a grep), unless its name starts `ALLOW_` or `SKIP_`.
+the whole gate, lifts it too, while `ALLOW_NO_SCREENSHOTS=1` lifts it alone.
+
+A rule no word lifts has a row too, with no word in it (#4878); the table above lists each
+one. Every word the rule's hook takes is tried against it, and a word that starts to let a merge
+past it fails the suite. Such a refusal names no word that lifts it, so each case names the words
+its refusal holds as that rule's own. Such a rule is never a part of another, since a word that
+lifts a rule lifts its parts. What the suite cannot see is a word read in a spelling other than
+the two the hooks use (a glob in a case, and a grep), unless its name starts `ALLOW_` or `SKIP_`.
 
 #### A pull request opens only once its branch's reviews are done (#4358)
 
