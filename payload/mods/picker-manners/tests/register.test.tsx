@@ -7,6 +7,7 @@ import { checkOffAnswered, offTheDialog } from '../hooks/register.ts'
 import { GO_TO_SLEEP, itemChoices, openQuestionsIn, SKIP_QUESTION } from '../hooks/mod-kit/openquestions.ts'
 import { dialogOf } from '../hooks/mod-kit/asked.ts'
 import { rowsAt } from '../hooks/mod-kit/shown.ts'
+import { allowanceCall } from '../hooks/mod-kit/ghallowance.ts'
 
 // Picker manners (#615) leaves the asking to Claude Code's own dialog (#744, decided with Dan on
 // 2026-10-05): its band question waited for a press through the mod's own $ noun, which Claude Code
@@ -220,10 +221,11 @@ const kitWithRepo: { name: string; register: Register } = {
     })
   },
 }
-type IssueWorld = { answer: string | string[] | null; bodies: Record<number, string>; edits: { issue: number; repo: string; body: string }[]; logs: string[]; viewFails?: string; editFails?: string; noRepo?: boolean; onlyAccount?: string; pulls?: number[]; away?: boolean; repoAsked: number; settle: () => Promise<void> }
+type IssueWorld = { answer: string | string[] | null; bodies: Record<number, string>; edits: { issue: number; repo: string; body: string }[]; logs: string[]; runs: string[][]; floorStops?: boolean; viewFails?: string; editFails?: string; noRepo?: boolean; onlyAccount?: string; pulls?: number[]; away?: boolean; repoAsked: number; settle: () => Promise<void> }
 const issueWorld = (on: On, answer: string | string[] | null, bodies: Record<number, string> = {}): IssueWorld => {
   const clock = mock.clock(on, { now: 0 })
-  const w: IssueWorld = { answer, bodies: { ...bodies }, edits: [], logs: [], repoAsked: 0, settle: () => clock.settle() }
+  const w: IssueWorld = { answer, bodies: { ...bodies }, edits: [], logs: [], runs: [], repoAsked: 0, settle: () => clock.settle() }
+  on('env.get', ($, e) => ({ value: (e as unknown as { name: string }).name === 'HOME' ? `${'/Users'}/dan` : undefined }) as never)
   on('tool.call', ($, e) => {
     const q = String((e as unknown as { questions: { question: string }[] }).questions[0]?.question)
     // #2261: a dialog that closed while Dan was away can still carry the answer it closed on.
@@ -237,7 +239,12 @@ const issueWorld = (on: On, answer: string | string[] | null, bodies: Record<num
   const ok = (stdout = '') => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }) as never
   const fail = (stderr: string) => ({ value: { exitCode: 1, stdout: '', stderr, isStdoutTruncated: false, isStderrTruncated: false } }) as never
   on('process.run', ($, e) => {
-    const a = e.argv
+    w.runs.push([...e.argv])
+    // #4886: a read through the GitHub allowance floor is answered as the gh command it runs; the
+    // library's notice comes before its stop line on a refused read's stderr.
+    const viaFloor = allowanceCall(e.argv)
+    if (viaFloor && w.floorStops) return { value: { exitCode: 75, stdout: '', stderr: `${FLOOR_NOTICE}\n${FLOOR_STOP}\n`, isStdoutTruncated: false, isStderrTruncated: false } } as never
+    const a = viaFloor ? ['gh', ...viaFloor.words] : e.argv
     const env = (e as unknown as { init?: { env?: Record<string, string> } }).init?.env
     // Only one account can see the repository: the active one is told it does not exist.
     if (a[0] === 'gh' && a[1] === 'auth' && a[2] === 'status') return ok(`  Logged in to github.com account dan-personal\n  Logged in to github.com account ${w.onlyAccount ?? 'dan-personal'}\n`)
@@ -262,6 +269,32 @@ const issueWorld = (on: On, answer: string | string[] | null, bodies: Record<num
 }
 const askAbout = ($: T$, question: string) => $.tool.call({ tool: 'AskUserQuestion', tool_use_id: 'q2', questions: [{ ...QUESTION, question }] } as never) as Promise<Answered>
 const SECTION = 'The bug.\n\n## Open questions\n\nNone'
+const FLOOR_STOP = 'STOPPED FOR THE GITHUB ALLOWANCE: the core allowance has 300 of 5000 left this hour, under the floor of 500 that bulk reads leave for merges and status checks (GH_ALLOWANCE_FLOOR). This call was not made.'
+const FLOOR_NOTICE = 'gh-allowance: GitHub answered HTTP 502 to `gh api x`; trying again in 2s (try 2 of 4).'
+
+// #4886: each issue a question names is read through the GitHub allowance floor, every one of them
+// in one run; the edit that writes the question back is a write, made as before.
+test("the issues a question names are read through the allowance floor in one run, and written back as before", { plugins: [kitWithRepo] }, async ($, on) => {
+  const w = issueWorld(on, '7 days', { 7: SECTION, 8: SECTION })
+  await askAbout($ as never, 'For o/r#7 and o/r#8, how long should the registry keep a record?')
+  await w.settle()
+  const views = w.runs.filter(r => allowanceCall(r)?.words.slice(0, 2).join(' ') === 'issue view' || r.slice(0, 3).join(' ') === 'gh issue view')
+  expect(views.map(r => allowanceCall(r)?.words[2])).toEqual(['7', '8'])
+  expect(new Set(views.map(r => allowanceCall(r)?.run)).size).toBe(1)
+  expect(views.every(r => r[r.indexOf('bash') + 1] === `${'/Users'}/dan/.claude/hooks/lib/gh-allowance.sh`)).toBe(true)
+  expect(w.runs.filter(r => r.slice(0, 3).join(' ') === 'gh issue edit')).toHaveLength(2)
+  expect(w.edits.map(e => e.issue)).toEqual([7, 8])
+})
+
+test("a run the floor stopped says each issue it names was not read, in the floor's words, and edits none", { plugins: [kitWithRepo] }, async ($, on) => {
+  const w = issueWorld(on, '7 days', { 7: SECTION, 8: SECTION })
+  w.floorStops = true
+  await askAbout($ as never, 'For o/r#7 and o/r#8, how long should the registry keep a record?')
+  await w.settle()
+  expect(w.edits).toEqual([])
+  expect(w.logs.filter(l => l.includes(`(${FLOOR_STOP})`)).map(l => l.match(/o\/r#\d+/)?.[0])).toEqual(['o/r#7', 'o/r#8'])
+  expect(w.logs.join('\n')).not.toContain(FLOOR_NOTICE)
+})
 
 test('a question about an issue Dan answers is added to its Open questions, checked off with the answer (#1279)', { plugins: [kitWithRepo] }, async ($, on) => {
   const w = issueWorld(on, '7 days', { 7: SECTION })
