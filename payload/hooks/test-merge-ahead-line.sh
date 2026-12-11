@@ -647,7 +647,9 @@ kill_each(){
   "$setup"; "$step" >/dev/null; want="$("$state")"
   for n in $(seq 1 40); do
     "$setup"
-    out="$(MERGE_AHEAD_KILL_AT="$n" "$step")"; rc=$?
+    # A killed run skips its exit trap, so its temp folders go under WORKDIR, which the suite removes.
+    mkdir -p "$WORKDIR/killed"
+    out="$(TMPDIR="$WORKDIR/killed" MERGE_AHEAD_KILL_AT="$n" "$step")"; rc=$?
     [ "$rc" -eq 137 ] || break
     kills=$((kills + 1))
     check_eq "#4933 $label killed after write $n has answered nothing" "" "$out"
@@ -696,6 +698,7 @@ check "#4933 tick building again is killed at least once" "1" "$([ "$kills" -gt 
 turn_passed(){ turn_world; run_is 501 completed success "$M"; }
 turn_moved(){ turn_world; put GET "repos/$R/git/commits/$MSQ" "{\"tree\":{\"sha\":\"$TREE_B\"}}"; }
 kill_each "at-turn with main as predicted" turn_passed at_turn both_entries
+check "#4933 at-turn with main as predicted is killed at least once" "1" "$([ "$kills" -gt 0 ] && echo 1)"
 kill_each "at-turn after an outside move" turn_moved at_turn both_entries
 check "#4933 at-turn after an outside move is killed at least once" "1" "$([ "$kills" -gt 0 ] && echo 1)"
 kill_each after-update upd_world after both_entries
