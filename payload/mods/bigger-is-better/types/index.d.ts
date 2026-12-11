@@ -36,6 +36,11 @@ export type BiggerIsBetterOwed = { held: string[]; sought: Record<string, number
  */
 export type BiggerIsBetterResults = { sized: string[] }
 /**
+ * When this session last looked for bigger picks merged with no result, by the guard's clock, so a
+ * session looks once in ten minutes however many commands it runs.
+ */
+export type BiggerIsBetterMerged = { looked: number }
+/**
  * The files the last reading of git status listed as changed or new this session, by subject, so
  * the next reading judges only what it did not list.
  */
@@ -75,6 +80,7 @@ declare module 'claude-code' {
       watch: BiggerIsBetterWatch
       owed: BiggerIsBetterOwed
       results: BiggerIsBetterResults
+      merged: BiggerIsBetterMerged
       // When this session's start asked GitHub about a question, by the question's id.
       owedStart: Record<string, number>
       // The keep or build bigger questions worded as one, while that question is asked; null once it is answered.
