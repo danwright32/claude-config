@@ -33,11 +33,20 @@ export FX="$WORKDIR/fx"
 # Under GH_DEBUG=api it logs the allowance GHA_FAKE_ALLOWANCE names, as gh does (gh-allowance.sh).
 export GHA_FAKE_LOG_LIB="$DIR/../payload/hooks/gh-allowance-fixtures/fake-log.sh"
 export GH_ALLOWANCE_STATE_DIR="$WORKDIR/allowance"; mkdir -p "$GH_ALLOWANCE_STATE_DIR"
-unset GHA_RUN GHA_FAKE_ALLOWANCE GH_ALLOWANCE_FLOOR 2>/dev/null || true
+# Checkpoints in the suite's own folder; every wait and retry recorded, never slept (L524). The
+# recording sleep stands in for GitHub's reset too: it puts the allowance back.
+export GH_ALLOWANCE_CHECKPOINT_DIR="$WORKDIR/checkpoints"
+export GH_ALLOWANCE_SLEEP="$BIN/fake-sleep"
+unset GHA_RUN GHA_FAKE_ALLOWANCE GH_ALLOWANCE_FLOOR GH_ALLOWANCE_WAIT GHA_CHECKPOINT GH_ALLOWANCE_NOTICE_FD GHA_FAKE_REMAINING_FILE 2>/dev/null || true
+cat > "$BIN/fake-sleep" <<'EOS'
+#!/usr/bin/env bash
+printf '%s after %s\n' "$1" "$(grep -c . "$FX/gh-calls" 2>/dev/null || echo 0)" >> "$FX/sleeps"
+[ -z "${GHA_FAKE_REMAINING_FILE:-}" ] || echo 5000 > "$GHA_FAKE_REMAINING_FILE"
+EOS
+chmod +x "$BIN/fake-sleep"
 cat > "$BIN/gh" <<'EOS'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FX/gh-calls"
-. "$GHA_FAKE_LOG_LIB" && gha_fake_log
 [ "${1:-}" = api ] || { echo "fake gh: only api is faked" >&2; exit 3; }
 shift
 ep=""; q=""
@@ -51,6 +60,10 @@ done
 # A GraphQL query is answered by the file named after its first pull request alias, graphql_p<n>.
 if [ "$ep" = graphql ] && [[ "$q" =~ (p[0-9]+): ]]; then ep="graphql_${BASH_REMATCH[1]}"; fi
 key="$(printf '%s' "$ep" | tr -c 'A-Za-z0-9' '_')"
+# <name>.502 answers HTTP 502 with gh's log of it, so the helper sees a server error.
+[ -e "$FX/$key.502" ] && GHA_FAKE_STATUS="502 Bad Gateway"
+. "$GHA_FAKE_LOG_LIB" && gha_fake_log
+[ -e "$FX/$key.502" ] && { printf '%s' '{"message":"Server Error"}'; echo "gh: Server Error (HTTP 502)" >&2; exit 1; }
 [ -e "$FX/$key.fail" ] && { echo "gh: HTTP 502" >&2; exit 1; }
 [ -e "$FX/$key" ] && { cat "$FX/$key"; exit 0; }
 echo "fake gh: unexpected call $ep" >&2; exit 3
@@ -60,6 +73,7 @@ export PATH="$BIN:$PATH"
 key(){ printf '%s' "$1" | tr -c 'A-Za-z0-9' '_'; }
 put(){ printf '%s' "$2" > "$FX/$(key "$1")"; }
 breaks(){ : > "$FX/$(key "$1").fail"; }
+server_errors(){ : > "$FX/$(key "$1").502"; }
 
 R=acme/widget
 export MERGE_GAP_DIR="$WORKDIR/out"
@@ -102,7 +116,7 @@ trees(){
   printf '%s\n' "${items[@]}" | jq -sc '{data: {repository: from_entries}}'
 }
 world(){
-  rm -rf "$FX" "$MERGE_GAP_DIR" "$MWR_TIMINGS_DIR"; mkdir -p "$FX" "$MWR_TIMINGS_DIR/acme"
+  rm -rf "$FX" "$MERGE_GAP_DIR" "$MWR_TIMINGS_DIR" "$GH_ALLOWANCE_CHECKPOINT_DIR"; mkdir -p "$FX" "$MWR_TIMINGS_DIR/acme"
   put "repos/$R" '{"default_branch":"main"}'
   # Four merges: #1, then #2 (waiting before #1 merged, with a timing record), then #3 (opened after
   # #2 merged, so not waiting), then #4 (waiting before #3 merged, with no record). A closed pull
@@ -181,7 +195,7 @@ check "#4769 the summary file holds what was printed" "busy_median_gap=600s" "$(
 # Under the allowance floor (#4841) the report stops at its next call: the distinct exit, the reason
 # and the reset in ET, and no window that reads as measured.
 world
-out="$(GHA_FAKE_ALLOWANCE="core 400" bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"; rc=$?
+out="$(GH_ALLOWANCE_WAIT=0 GHA_FAKE_ALLOWANCE="core 400" bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"; rc=$?
 check_eq "#4841 under the allowance floor the report exits 75" "75" "$rc"
 check "#4841 ... saying it stopped for the allowance" "STOPPED FOR THE GITHUB ALLOWANCE: the merge gap report stopped" "$out"
 check "#4841 ... how much was left and when it resets" "400 of 5000 left this hour" "$out"
@@ -190,6 +204,53 @@ case "$out" in *"merge-gap: window"*) bad "#4841 ... with no window printed as m
 world
 out="$(GHA_FAKE_ALLOWANCE="core 600" bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"; rc=$?
 check_eq "#4841 over the floor the report runs as before" "0" "$rc"
+
+# One run finishes the job (#4830). The allowance runs down a call at a time from 503, so the fifth
+# answer leaves it under the floor of 500, and the reset puts it back. The yardstick is the same
+# report read with the allowance never low.
+NOW=1796938000
+gap(){ MERGE_GAP_NOW="$NOW" GH_ALLOWANCE_NOW="$NOW" GHA_FAKE_ALLOWANCE="core 0" GHA_FAKE_REMAINING_FILE="$FX/remaining" bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>"$WORKDIR/gap-err"; }
+world; echo 5000 > "$FX/remaining"
+whole="$(gap)"; whole_calls="$(grep -c . "$FX/gh-calls")"; whole_pairs="$(cat "$MERGE_GAP_DIR"/acme/widget/*-pairs.tsv)"
+check "#4830 the yardstick report reads more calls than the floor case below stops at" "calls=" "$whole"
+world; echo 503 > "$FX/remaining"
+out="$(gap)"; rc=$?
+check_eq "#4830 a report that goes under the floor part way waits for the reset and finishes in one run" "0" "$rc"
+check_eq "#4830 ... printing what the run with the allowance never low printed" "$whole" "$out"
+check_eq "#4830 ... waiting once, from the clock to the reset and 5 seconds more, before the sixth call" "3605 after 5" "$(cat "$FX/sleeps" 2>/dev/null)"
+check "#4830 ... saying it waits, on stderr" "gh-allowance: waiting until" "$(cat "$WORKDIR/gap-err")"
+check_eq "#4830 ... and closing its checkpoint once it ends" "" "$(ls "$GH_ALLOWANCE_CHECKPOINT_DIR"/merge-gap-report/ 2>/dev/null)"
+
+# Stopped (GH_ALLOWANCE_WAIT=0), then run again an hour later: it resumes the stopped run, its
+# window ending where that run's did, reads back what that run read, and asks GitHub for the rest.
+world; echo 503 > "$FX/remaining"
+out="$(GH_ALLOWANCE_WAIT=0 gap)"; rc=$?
+check_eq "#4830 without the wait the report stops at the floor, 75" "75" "$rc"
+check "#4830 ... saying it picks up from its checkpoint" "picks up from its checkpoint" "$(cat "$WORKDIR/gap-err")"
+out="$(NOW=$((NOW + 3600)) gap)"; rc=$?
+check_eq "#4830 run again, it finishes" "0" "$rc"
+check "#4830 ... saying it resumed the run stopped before" "merge-gap: resumed the run started at" "$out"
+check_eq "#4830 ... the same rows as the whole run" "$whole_pairs" "$(cat "$MERGE_GAP_DIR"/acme/widget/*-pairs.tsv)"
+check_eq "#4830 ... with as many calls over both runs as the one whole run, none asked twice" "$whole_calls" "$(grep -c . "$FX/gh-calls")"
+check_eq "#4830 ... and the checkpoint closed" "" "$(ls "$GH_ALLOWANCE_CHECKPOINT_DIR"/merge-gap-report/ 2>/dev/null)"
+
+# A relative window resumes with the clock of the run it resumes, so its windows end where that
+# run's did, not an hour later.
+world; quiet_window 2026-10-25T00:00:00Z 2026-10-31T23:59:59Z; echo 503 > "$FX/remaining"
+U_EPOCH="$(jq -rn '"2026-11-08T00:00:00Z" | fromdateiso8601')"
+MERGE_GAP_NOW="$U_EPOCH" GH_ALLOWANCE_WAIT=0 GHA_FAKE_ALLOWANCE="core 0" GHA_FAKE_REMAINING_FILE="$FX/remaining" bash "$TOOL" --repo "$R" --window 7d --windows 2 >/dev/null 2>&1
+out="$(MERGE_GAP_NOW=$((U_EPOCH + 3600)) bash "$TOOL" --repo "$R" --window 7d --windows 2 2>&1)"
+check "#4830 a resumed 7d report keeps the stopped run's clock" "merge-gap: window $S..$U merges=4" "$out"
+
+# A server error on every try is named beside the window it leaves unmeasured, never waited on as
+# a reset, and the run's checkpoint is closed, since running it again would not mend it.
+world; server_errors "repos/$R/actions/runs/41/jobs?filter=latest&per_page=100&page=1"
+out="$(GHA_FAKE_ALLOWANCE="core 4000" bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"; rc=$?
+check_eq "#4830 a run's jobs GitHub answers 502 on every try leave the report exiting 1" "1" "$rc"
+check "#4830 ... the window unmeasured" "UNMEASURED: GitHub did not answer for the jobs of run 41 of #4" "$out"
+check "#4830 ... and the server error named in the report" "merge-gap: GitHub answered HTTP 502 on each of 4 tries to gh api repos/$R/actions/runs/41/jobs" "$out"
+check_eq "#4830 ... after waits of 2, 8 and 32 seconds and none for a reset" "2|8|32" "$(cut -d' ' -f1 "$FX/sleeps" | paste -sd'|' -)"
+check_eq "#4830 ... and its checkpoint closed" "" "$(ls "$GH_ALLOWANCE_CHECKPOINT_DIR"/merge-gap-report/ 2>/dev/null)"
 
 # =================================================================================================
 # 2. Several windows: each said alone, then the spread across the ones that measured anything.

@@ -38,11 +38,14 @@ export FX="$WORKDIR/fx"
 # Under GH_DEBUG=api it logs the allowance GHA_FAKE_ALLOWANCE names, as gh does (gh-allowance.sh).
 export GHA_FAKE_LOG_LIB="$DIR/gh-allowance-fixtures/fake-log.sh"
 export GH_ALLOWANCE_STATE_DIR="$WORKDIR/allowance"; mkdir -p "$GH_ALLOWANCE_STATE_DIR"
-unset GHA_RUN GHA_FAKE_ALLOWANCE GH_ALLOWANCE_FLOOR 2>/dev/null || true
+# Checkpoints in the suite's own folder; every wait and retry recorded, never slept (L524). The
+# recording sleep is a stand in for GitHub's reset too: it puts the allowance back.
+export GH_ALLOWANCE_CHECKPOINT_DIR="$WORKDIR/checkpoints"
+export GH_ALLOWANCE_SLEEP="$WORKDIR/bin/fake-sleep"
+unset GHA_RUN GHA_FAKE_ALLOWANCE GH_ALLOWANCE_FLOOR GH_ALLOWANCE_WAIT GHA_CHECKPOINT GH_ALLOWANCE_NOTICE_FD GHA_FAKE_REMAINING_FILE 2>/dev/null || true
 cat > "$BIN/gh" <<'EOS'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FX/gh-calls"
-. "$GHA_FAKE_LOG_LIB" && gha_fake_log
 [ "${1:-}" = api ] || { echo "fake gh: only api is faked" >&2; exit 3; }
 shift
 ep=""
@@ -50,6 +53,10 @@ while [ $# -gt 0 ]; do
   case "$1" in -X|-f|-F|-H) shift 2 ;; *) [ -z "$ep" ] && ep="$1"; shift ;; esac
 done
 key="$(printf '%s' "$ep" | tr -c 'A-Za-z0-9' '_')"
+# <name>.502 answers HTTP 502 with gh's log of it, so the helper sees a server error.
+[ -e "$FX/$key.502" ] && GHA_FAKE_STATUS="502 Bad Gateway"
+. "$GHA_FAKE_LOG_LIB" && gha_fake_log
+[ -e "$FX/$key.502" ] && { printf '%s' '{"message":"Server Error"}'; echo "gh: Server Error (HTTP 502)" >&2; exit 1; }
 [ -e "$FX/$key.fail" ] && { echo "gh: HTTP 502" >&2; exit 1; }
 # GitHub's own answer for a path that is not there, read with gh 2.89 on 2026-12-09.
 [ -e "$FX/$key.404" ] && { printf '%s' '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
@@ -57,6 +64,12 @@ key="$(printf '%s' "$ep" | tr -c 'A-Za-z0-9' '_')"
 echo "fake gh: unexpected call $ep" >&2; exit 3
 EOS
 chmod +x "$BIN/gh"
+cat > "$BIN/fake-sleep" <<'EOS'
+#!/usr/bin/env bash
+printf '%s after %s\n' "$1" "$(grep -c . "$FX/gh-calls" 2>/dev/null || echo 0)" >> "$FX/sleeps"
+[ -z "${GHA_FAKE_REMAINING_FILE:-}" ] || echo 5000 > "$GHA_FAKE_REMAINING_FILE"
+EOS
+chmod +x "$BIN/fake-sleep"
 export PATH="$BIN:$PATH"
 key(){ printf '%s' "$1" | tr -c 'A-Za-z0-9' '_'; }
 put(){ printf '%s' "$2" > "$FX/$(key "$1")"; }
@@ -65,7 +78,7 @@ calls(){ grep -c . "$FX/gh-calls" 2>/dev/null || echo 0; }
 # The line's state on this Mac (claude-config#4770) is kept in the suite's own folder, emptied with
 # the fixtures, so no case reads or writes this Mac's own.
 export MWR_LINE_DIR="$WORKDIR/line"
-reset(){ rm -rf "$FX" "$MWR_LINE_DIR"; mkdir -p "$FX"; }
+reset(){ rm -rf "$FX" "$MWR_LINE_DIR" "$GH_ALLOWANCE_CHECKPOINT_DIR"; mkdir -p "$FX"; }
 
 R=acme/widget
 S=2026-11-01T00:00:00Z; U=2026-11-08T00:00:00Z
@@ -125,10 +138,40 @@ check_eq "#4769 the call count printed is the calls made" "9" "$(calls)"
 # Under the allowance floor (#4841) a price stops at its next call and answers unreadable for that
 # reason, exit 0 as every answer here is, saying why on stderr; never a price of what it had read.
 world
-out="$(GHA_FAKE_ALLOWANCE="core 300" price)"; rc=$?
+out="$(GH_ALLOWANCE_WAIT=0 GHA_FAKE_ALLOWANCE="core 300" price)"; rc=$?
 check_eq "#4841 under the allowance floor a price is unreadable for the floor, after the one call" "price: unreadable allowance-floor calls=1|0" "$out|$rc"
 check "#4841 ... saying why on stderr" "STOPPED FOR THE GITHUB ALLOWANCE: merge-ahead price stopped" "$(cat "$WORKDIR/stderr")"
 check_eq "#4841 ... and GitHub was asked once" "1" "$(calls)"
+
+# One run prices the whole window (#4830): under the floor part way, a price waits for GitHub's reset
+# and carries on, rather than stopping. The allowance runs down a call at a time from 502, so the
+# fourth answer leaves it under the floor of 500; the reset puts it back.
+WHOLE="price: 16.00 billed=64 usd=0.384 list_usd=0.384 minutes=64 free_minutes=0 selfhosted_minutes=4 runs=3 jobs=6 merged=4 skus=actions_linux:64 calls=9 source=jobs rates=$RATES_READ window=$S..$U"
+world; echo 502 > "$FX/remaining"
+out="$(GH_ALLOWANCE_NOW=1796938000 GHA_FAKE_ALLOWANCE="core 0 5000 1796938557" GHA_FAKE_REMAINING_FILE="$FX/remaining" price)"; rc=$?
+check_eq "#4830 a price that goes under the floor part way waits and finishes in one run, the same price" "$WHOLE|0" "$out|$rc"
+check_eq "#4830 ... waiting once, for the reset, after the fourth call and before the fifth" "562 after 4" "$(cat "$FX/sleeps" 2>/dev/null)"
+check "#4830 ... saying it waits, on stderr" "gh-allowance: waiting until 4:35 PM ET" "$(cat "$WORKDIR/stderr")"
+check_eq "#4830 ... and its checkpoint is closed once it answers" "" "$(ls "$GH_ALLOWANCE_CHECKPOINT_DIR"/merge-ahead-price/ 2>/dev/null)"
+
+# Stopped (GH_ALLOWANCE_WAIT=0) and run again: it picks up from its checkpoint, asking GitHub only
+# for what it had not read, and gives the same price.
+world; echo 502 > "$FX/remaining"
+out="$(GH_ALLOWANCE_WAIT=0 GH_ALLOWANCE_NOW=1796938000 GHA_FAKE_ALLOWANCE="core 0 5000 1796938557" GHA_FAKE_REMAINING_FILE="$FX/remaining" price)"
+check_eq "#4830 a price stopped at the floor without the wait is unreadable for the floor" "price: unreadable allowance-floor calls=4" "$out"
+check "#4830 ... and says it picks up from its checkpoint" "picks up from its checkpoint" "$(cat "$WORKDIR/stderr")"
+out="$(GH_ALLOWANCE_WAIT=0 price)"
+check_eq "#4830 run again, it gives the same price, counting as calls only the five it asked" "${WHOLE/calls=9/calls=5}" "$out"
+check_eq "#4830 ... nine calls over both runs, as one whole run makes" "9" "$(calls)"
+check "#4830 ... saying it resumed" "price resumes the run started at" "$(cat "$WORKDIR/stderr")"
+
+# A server error on every try is named in the unreadable answer, and never waited on as a reset.
+world; : > "$FX/$(key "$(jobs_ep 102 1)").502"
+out="$(GHA_FAKE_ALLOWANCE="core 4000" price)"
+check_eq "#4830 a run's jobs GitHub answers 502 on every try are unreadable, naming the server error" \
+  "price: unreadable api-error jobs of run 102 (GitHub answered HTTP 502 on each of 4 tries) calls=10" "$out"
+check_eq "#4830 ... tried four times, waiting 2, 8 and 32 seconds, never for a reset" "2 after 7|8 after 8|32 after 9" "$(tr '\n' '|' < "$FX/sleeps" | sed 's/|$//')"
+check_eq "#4830 ... and the checkpoint is closed, since a rerun cannot mend it" "" "$(ls "$GH_ALLOWANCE_CHECKPOINT_DIR"/merge-ahead-price/ 2>/dev/null)"
 
 # Rounding, alone, through price-runs: 1s is 1 minute, 60s is 1, 61s is 2, 0s is 0 (fixture times,
 # not measured).

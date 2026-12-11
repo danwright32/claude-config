@@ -69,15 +69,28 @@
 # Each refuses, as unmeasured too-many-runs, more runs to read than MERGE_GAP_MAX_RUNS (default
 # 1000, the most GitHub lists for a filtered query); a refusal is not a failure of the report. With more than one window, a spread line gives the min, median and max
 # of the median waiting gap over the windows that measured one (L395). A window with no merges says
-# so; one GitHub did not answer for says UNMEASURED and what failed, and the exit is then 1.
+# so; one GitHub did not answer for says UNMEASURED and what failed, and the exit is then 1. A read
+# GitHub answered with a server error on every one of the helper's tries is named in its own line
+# ("GitHub answered HTTP 502 on each of 4 tries to ...").
+#
+# One run finishes the job (#4830): under the allowance floor it waits for GitHub's hourly reset and
+# carries on, saying so on stderr (GH_ALLOWANCE_WAIT=0 stops it instead). It keeps a checkpoint of
+# what it read for its repository, window and number of windows (gh-allowance.sh, THE CHECKPOINT),
+# under ~/.claude/state/gh-checkpoints: a run stopped or killed part way, run again with the same
+# arguments within a day, says it resumed, keeps the clock the stopped run's windows ended at, reads
+# back what that run read and asks GitHub for the rest, and calls= counts only what it asked. The
+# checkpoint is removed once a run reaches its end. A window costs the calls above; at 4,500 calls an
+# hour above the default floor, the hours a run takes are its calls over 4,500, each hour past the
+# first one wait for the reset (an estimate from those figures, not a measurement).
 #
 # Output goes to $MERGE_GAP_DIR/<owner>/<repo>/ (by default ~/.claude/state/merge-gap, never
 # committed): <stamp>-pairs.tsv, one row per gap of every window, and <stamp>-summary.txt, what was
 # printed. MERGE_GAP_NOW (epoch seconds) is the clock the windows end at, a test seam; unset, the
-# real clock. gh is reached through PATH. It reads only, and writes nothing but those two files.
+# real clock. gh is reached through PATH. It reads only, and writes nothing but those two files and
+# its checkpoint.
 #
 # Exit: 0 every window measured or empty, 1 GitHub did not answer for something a window needed, 75 it
-# stopped at the GitHub allowance floor (what it printed is partial), 64 arguments it cannot read, 3
+# stopped at the GitHub allowance floor (what it printed is partial; run again, it resumes), 64 arguments it cannot read, 3
 # the allowance helper (payload/hooks/lib/gh-allowance.sh) could not be loaded, so nothing was asked. Every
 # number in this header is one the code sets or a definition, not measured.
 set -uo pipefail
@@ -110,28 +123,51 @@ first_since=$(( last_until - windows * len ))
 iso(){ jq -rn --argjson t "$1" '$t | todateiso8601'; }
 
 max_runs="${MERGE_GAP_MAX_RUNS:-1000}"; [[ "$max_runs" =~ ^[1-9][0-9]*$ ]] || usage "MERGE_GAP_MAX_RUNS must be a whole number from 1."
-# Every call goes through the allowance floor (payload/hooks/lib/gh-allowance.sh, #4841): once an
-# answer leaves the hour's allowance under it, the report stops at its next call, exit 75.
+# Every call goes through the allowance floor (payload/hooks/lib/gh-allowance.sh, #4841). Once an
+# answer leaves the hour's allowance under it, the report waits for GitHub's reset and carries on,
+# so one run finishes; with GH_ALLOWANCE_WAIT=0 it stops at its next call instead, exit 75. The
+# helper's notices (a wait, a retry) reach stderr through descriptor 4, since gh's own messages are
+# kept from it.
 TOOLS_DIR="${BASH_SOURCE[0]%/*}"; [ "$TOOLS_DIR" != "${BASH_SOURCE[0]}" ] || TOOLS_DIR=.
 . "$TOOLS_DIR/../payload/hooks/lib/gh-allowance.sh" || {
   echo "merge-gap-report: payload/hooks/lib/gh-allowance.sh could not be loaded, so the report could not keep the allowance floor and asked GitHub nothing." >&2
   exit 3
 }
-calls=0
+export GH_ALLOWANCE_WAIT="${GH_ALLOWANCE_WAIT:-1}"
+if [ -z "${GH_ALLOWANCE_NOTICE_FD:-}" ]; then exec 4>&2; export GH_ALLOWANCE_NOTICE_FD=4; fi
+# calls counts every try GitHub was asked, the helper's tries again after a server error included,
+# and no answer read back from the checkpoint. A read that failed on server errors on every try is
+# named in the report beside what it leaves unmeasured.
+calls=0; replays=0; tries=0
 api(){   # sets ans; never in a substitution, so a stop ends the report itself
-  local rc
+  local rc r w
   calls=$((calls + 1)); ans="$(gha_gh api "$@" 2>/dev/null)"; rc=$?
+  r="$(gha_replays)"; [ "$r" = "$replays" ] || { replays="$r"; calls=$((calls - 1)); }
+  r="$(gha_tries)"; [ "$r" = "$tries" ] || { calls=$((calls + r - tries)); tries="$r"; }
   [ "$rc" -ne "$GHA_STOP_EXIT" ] || gha_stop_exit "the merge gap report"
+  if [ "$rc" -ne 0 ] && w="$(gha_failed)"; then say "merge-gap: GitHub answered $w to gh api $1, a server error, not the allowance."; fi
   return "$rc"
 }
 
 work="$(mktemp -d)" || usage "could not make a temporary folder."
 trap 'rm -rf "$work"' EXIT
-out_dir="${MERGE_GAP_DIR:-$HOME/.claude/state/merge-gap}/$repo"
-stamp="$(jq -rn --argjson t "$now" '$t | strftime("%Y%m%dT%H%M%SZ")')"
 summary="$work/summary"; : > "$summary"
 say(){ printf '%s\n' "$1"; printf '%s\n' "$1" >> "$summary"; }
 failed=""
+
+# The checkpoint (gh-allowance.sh, THE CHECKPOINT): the same repository, window and number of windows
+# is the same report, so one stopped or killed part way and run again within a day reads back what it
+# had read and asks GitHub for the rest. It keeps the clock of the run it resumes, so a relative
+# window ends where that run's did. It is closed when the report reaches its end, whatever it found.
+if gha_checkpoint_open merge-gap-report "$repo $window $windows"; then
+  now="$(gha_checkpoint_value now "$now")"
+  if [ -n "$GHA_CKPT_RESUMED" ]; then
+    say "merge-gap: resumed the run started at $(gha_et "$GHA_CKPT_RESUMED"), reading back the $GHA_CKPT_KEPT answers it kept; its windows end at $(iso "$now")."
+  fi
+fi
+if [[ "$window" =~ ^[1-9][0-9]*d$ ]]; then last_until="$now"; first_since=$(( last_until - windows * len )); fi
+out_dir="${MERGE_GAP_DIR:-$HOME/.claude/state/merge-gap}/$repo"
+stamp="$(jq -rn --argjson t "$now" '$t | strftime("%Y%m%dT%H%M%SZ")')"
 
 # read_pages <endpoint ending in per_page=100> <key> <out file>: every page of a listing answered as
 # {total_count, <key>: [...]}, one item a line into <out file>. 0 read GitHub's whole count, 1 GitHub
@@ -461,5 +497,6 @@ else
   echo "merge-gap-report: could not write the report files under $out_dir; what is printed above is all there is." >&2
   failed=1
 fi
+gha_checkpoint_close
 [ -z "$failed" ] || exit 1
 exit 0

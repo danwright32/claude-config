@@ -4647,7 +4647,22 @@ Python twin `gh_allowance.py`, which reads the allowance from each answer's own 
 per bucket (GraphQL by GraphQL, REST by REST), and stops the run once what is left is under
 `GH_ALLOWANCE_FLOOR` (500 of 5,000, scaled to the bucket's limit). It says it stopped for the
 allowance, how much is left and when it resets in ET, exits 75 (or the reader's own documented
-code), and never prints a partial answer as a whole one. `tools/gh-bulk-scan.py`, run by
+code), and never prints a partial answer as a whole one. So that a bulk read finishes in one run
+(claude-config#4830), the helper tries a read again when GitHub answers a server error (5xx) or a
+secondary rate limit, three more times after 2, 8 and 32 seconds (or GitHub's Retry-After), and
+then names the status and the tries; a server error is never waited on as if the allowance would
+reset. A call GitHub refuses for the rate limit (403 or 429 with nothing left) stops the run with
+75, never gh's own exit. A reader that sets `GH_ALLOWANCE_WAIT=1` waits for GitHub's reset in place
+of stopping, never asking under the floor; `tools/merge-gap-report.sh` and `merge-ahead.sh price`
+do so by default. A reader can open a checkpoint (`gha_checkpoint_open`, under
+`~/.claude/state/gh-checkpoints`, folders 700 and files 600): each good read's answer is kept,
+written whole and then renamed, and the same reader run again with the same arguments within a day,
+after a stop or a kill, reads those back and asks GitHub only for the rest. It is removed when the
+run reaches its end, since it holds GitHub's own answers. Pricing reads GitHub 6 to 10 times per
+merged pull request against 4,500 calls an hour above the floor, so 2,000 merged pull requests are
+12,000 to 20,000 calls, about 2.7 to 4.4 hours and as many resets past the first (an estimate from
+those two figures). Every wait and retry sleeps through `GH_ALLOWANCE_SLEEP`, so the suites
+record what was asked for and never sleep (`hooks/test-gh-allowance.sh`). `tools/gh-bulk-scan.py`, run by
 `tests/test-gh-allowance-scan.sh`, fails on a script that reads in bulk without it, and
 `--unseen` lists the readers it cannot see. A run waiting for its turn (below) leaves GitHub to the run holding it (claude-config#2715):
 on 2026-11-10 one session's 102 merge logs held 2,845 waits on that cap, 251 of them by the run

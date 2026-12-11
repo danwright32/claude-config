@@ -14,6 +14,15 @@ place of running gh itself:
                                are printed only once the listing is whole).
     stop_exit(WHAT)            the reader's last word, the shell's sentence, and exit 75.
     floor(LIMIT)               the floor for a bucket of LIMIT.
+    failed()                   the shell's gha_failed: why the last call gave up on server errors,
+                               in short, or None.
+    checkpoint_open(NAME, KEY) the shell's checkpoint, opened for this process and every call it
+                               makes: returns (the first run's start when it resumed or None, how
+                               many answers it can read back), or (None, 0) with no checkpoint.
+    checkpoint_value(NAME, DEFAULT), checkpoint_close(), replays()   as the shell's.
+
+Retries of server errors and, with GH_ALLOWANCE_WAIT=1 in the environment, the wait for GitHub's
+reset are the shell's, so every call through run() has them.
 
 The run is GHA_RUN, set here to this process and a random part when nothing set it (the system
 hands a process id out again), and passed to every call, so a stop found by one call holds for the
@@ -90,3 +99,37 @@ def floor(limit=5000):
 def stop_exit(what):
     subprocess.run(["bash", str(HELPER), "stop-exit", what])
     sys.exit(STOP_EXIT)
+
+
+def _helper(*args):
+    return subprocess.run(["bash", str(HELPER)] + list(args), capture_output=True, text=True, errors="replace")
+
+
+def failed():
+    out = _helper("failed")
+    return out.stdout.strip() or None if out.returncode == 0 else None
+
+
+def checkpoint_open(name, key):
+    out = _helper("checkpoint-open", name, key)
+    if out.stderr:
+        sys.stderr.write(out.stderr)
+    if out.returncode != 0:
+        os.environ.pop("GHA_CHECKPOINT", None)
+        return None, 0
+    folder, resumed, kept = (out.stdout.rstrip("\n").split("\t") + ["", "", "0"])[:3]
+    os.environ["GHA_CHECKPOINT"] = folder
+    return (resumed or None), int(kept or 0)
+
+
+def checkpoint_value(name, default):
+    return _helper("checkpoint-value", name, str(default)).stdout.rstrip("\n")
+
+
+def checkpoint_close():
+    _helper("checkpoint-close")
+    os.environ.pop("GHA_CHECKPOINT", None)
+
+
+def replays():
+    return int(_helper("replays").stdout.strip() or 0)
