@@ -51,8 +51,8 @@ git init -q "$FIX/src" 2>/dev/null
 
 HOLD="$FIX/hold"
 PIDF="$FIX/watch.pid"
-# It sleeps longer than this suite is allowed to run (SUITE_WALL_DEFAULT is 1200 seconds), and the
-# last check of the suite says so if it ever goes before the end (claude-config#3775).
+# It sleeps longer than lib/suite-deadline.sh lets this suite run, and the last check of the suite
+# says so if it ever goes before the end (claude-config#3775).
 ( bash -c 'exec -a "'"$FIX"'/src/claude-sync watch" sleep 1500' </dev/null >/dev/null 2>&1 &
   printf '%s\n' "$!" > "$PIDF" ) </dev/null >/dev/null 2>&1
 WPID="$(cat "$PIDF" 2>/dev/null)"
