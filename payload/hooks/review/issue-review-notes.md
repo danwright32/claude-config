@@ -90,6 +90,8 @@ the step asks for no line.
 ## The Open questions section
 Every issue body ends with a "## Open questions" section (claude-config#1279, Dan 2026-10-17): one "- [ ]"
 line for each decision only Dan can make, or None, so /sleep asks each before the night begins. Each
-line ends with the answers he can pick, as "(choices: Keep it / Drop it)", which /sleep offers in its
-dialog (claude-config#1771); a yes or no question is offered Yes and No without them. The
-filing gate refuses a create without it, and its refusal says what to write; NAMING.md has the rule.
+line that asks a question names the answers he can pick, the one recommended and one line of why, as
+"(choices: Keep it on / Turn it off) Recommended: Keep it on, since nothing reads the new one.",
+which /sleep offers in its dialog (claude-config#1771, #4757). The filing gate refuses a create
+without the section, or with a question that lacks those, and its refusal says what to write;
+NAMING.md has the rule.

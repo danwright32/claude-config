@@ -55,7 +55,6 @@ import { committedHosts, groupAfter, tabsAfter, type Browser, type BrowserTabs, 
 import { wakeCheck, workedOn } from './wakecheck.ts'
 import { lastSource, powerChange, powerOf, sleepRefusal, type Power } from './power.ts'
 import {
-  answerChoices,
   answerKey,
   answerPicked,
   type Advice,
@@ -72,13 +71,12 @@ import {
   groupQuestions,
   heldGuardsSaid,
   type HeldIssueState,
-  markedOf,
-  sameText as oneSpaced,
   orderQuestions,
   priorityRank,
   questionsIn,
   RECOMMENDED,
   refusedWhy,
+  sectionQuestion,
   SKIP_QUESTION,
   unansweredText,
   type IssueQuestion,
@@ -93,7 +91,7 @@ import { overnightData } from './overnightdata.ts'
 import { errorText, missingOf, skewNews } from './mod-kit/skew.ts'
 import { HOLD_MAX_MS, whileHeld } from './mod-kit/held.ts'
 import { type AskedIo, type AskedOptions, recordedAsk } from './mod-kit/asked.ts'
-import { itemChoices, openQuestionsIn, withQuestion } from './mod-kit/openquestions.ts'
+import { openQuestionsIn, withQuestion } from './mod-kit/openquestions.ts'
 import { guardQuestion } from './mod-kit/designquestions.ts'
 import { askAnyAccount } from './mod-kit/ghaccounts.ts'
 import { answeredLook, failedLook, nextWaitMs, pollLib, takeLook, type Poll } from './mod-kit/ghpoll.ts'
@@ -1108,13 +1106,10 @@ const openQuestions = async ($: EngineInterface, dir: string, repos: string[], g
       problems.push(`${g.repo}#${g.issue} has no Open questions section, so nothing in it was asked.`)
       continue
     }
-    // Each item with the answers it names, or Yes and No for a yes or no question (#1771); its words
-    // without them are the question, as an answer is recorded and checked off by.
-    for (const item of section.open) {
-      const { words, choices } = itemChoices(item)
-      const marked = markedOf(choices)
-      found.push({ repo: g.repo, issue: g.issue, text: oneSpaced(words), options: answerChoices(words, choices), at: 0, inSection: [g.issue], ...(marked ? { marked } : {}) })
-    }
+    // Each item with the answers it names and the one it recommends (#4757), or Yes and No for a yes
+    // or no question (#1771); its words without them are the question, as an answer is recorded and
+    // checked off by.
+    for (const item of section.open) found.push(sectionQuestion(g.repo, g.issue, item))
   }
   const open: IssueQuestion[] = []
   // A design round guard question is settled only by the guard's own picker (#2261): asked here, its

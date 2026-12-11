@@ -16,6 +16,8 @@ import {
   groupQuestions,
   heldGuardsSaid,
   markedOf,
+  NO_CHOICES_LINE,
+  NOT_A_QUESTION_LINE,
   OLD_SHAPE_LINE,
   orderQuestions,
   answerPicked,
@@ -24,6 +26,7 @@ import {
   questionFaults,
   questionsIn,
   refusedWhy,
+  sectionQuestion,
   SKIP_QUESTION,
   unansweredText,
   type OpenQuestion,
@@ -154,7 +157,7 @@ describe('answerChoices: the choices a question is offered with (#1771)', () => 
 describe('the dialog', () => {
   test('the question names its issues, and one with no choices offers to skip it and to go to sleep', () => {
     const one: OpenQuestion = { repo: 'o/r', text: 'Keep the old flag?', issues: [12, 14], options: [], at: 1 }
-    expect(askText(one)).toBe(`o/r#12 and #14: Keep the old flag?\n${OLD_SHAPE_LINE}`)
+    expect(askText(one)).toBe(`o/r#12 and #14: Keep the old flag?\n${NO_CHOICES_LINE}`)
     expect(askOptions(one)).toEqual([SKIP_QUESTION, GO_TO_SLEEP])
   })
 
@@ -192,7 +195,7 @@ describe('the dialog', () => {
     const one: OpenQuestion = { repo: 'o/r', text: 'Keep the old flag?', issues: [3], options: [SKIP_QUESTION, GO_TO_SLEEP], at: 1 }
     expect(askOptions(one)).toEqual([SKIP_QUESTION, GO_TO_SLEEP])
     expect(askOptions(one, true)).toEqual([SKIP_QUESTION, GO_TO_SLEEP])
-    expect(askText(one)).toBe(`o/r#3: Keep the old flag?\n${OLD_SHAPE_LINE}`)
+    expect(askText(one)).toBe(`o/r#3: Keep the old flag?\n${NO_CHOICES_LINE}`)
   })
 
   test('a question with more choices than fit names the rest in its text, to be typed (#1792)', () => {
@@ -263,12 +266,63 @@ describe('a bedtime question carries its recommended answer, and one that is no 
     expect(refusedWhy(none)).toBe('not asked before bed, since it has fewer than two answers to pick from')
   })
 
-  test("an issue's Open questions line is asked as it is, never refused, so its issue is never kept out of the night for it", () => {
+  test("an issue's Open questions line is never refused, so its issue is never kept out of the night for it; with no choices it is asked as a free answer, saying none were given (#4757)", () => {
     const line: OpenQuestion = { repo: 'o/r', text: 'Should the proof be the path, or the record? The record is stronger.', issues: [7], options: [], at: 0, inSection: [7] }
     expect(refusedWhy(line)).toBeNull()
     expect(refusedWhy({ ...line, text: 'The proof is the record.' })).toBeNull()
     expect(askOptions(line)).toEqual([SKIP_QUESTION, GO_TO_SLEEP])
-    expect(askText(line)).toBe(`o/r#7: Should the proof be the path, or the record? The record is stronger.\n${OLD_SHAPE_LINE}`)
+    expect(NO_CHOICES_LINE).toBe('No choices were given with this question, so type your answer.')
+    expect(askText(line)).toBe(`o/r#7: Should the proof be the path, or the record? The record is stronger.\n${NO_CHOICES_LINE}`)
+  })
+
+  test('a line with no question mark is still asked, saying plainly that it is not worded as a question (#4757)', () => {
+    const line: OpenQuestion = { repo: 'o/r', text: 'Whether to trim by age or by count.', issues: [7], options: [], at: 0, inSection: [7] }
+    expect(refusedWhy(line)).toBeNull()
+    expect(NOT_A_QUESTION_LINE).toBe('No choices were given, and this line is not worded as a question, so type what should be done about it.')
+    expect(askText(line)).toBe(`o/r#7: Whether to trim by age or by count.\n${NOT_A_QUESTION_LINE}`)
+    expect(askOptions(line)).toEqual([SKIP_QUESTION, GO_TO_SLEEP])
+    // With choices it is asked with them, and nothing says it is no question.
+    const chosen = { ...line, options: ['Trim by age', 'Trim by count'] }
+    expect(askText(chosen)).toBe(`o/r#7: Whether to trim by age or by count.\n${OLD_SHAPE_LINE}`)
+    expect(askOptions(chosen)).toEqual(['Trim by age', 'Trim by count', SKIP_QUESTION, GO_TO_SLEEP])
+  })
+
+  test("an Open questions item naming its choices and the recommended one is asked with them, the recommended first, labeled, its reason under the question (#4757)", () => {
+    const q = sectionQuestion('o/r', 7, 'Rewrite the old lines in place? (choices: Rewrite them in place / Ask them as free answers) Recommended: Ask them as free answers, since a rewrite changes records other sessions read.')
+    expect(q).toEqual({
+      repo: 'o/r',
+      issue: 7,
+      text: 'Rewrite the old lines in place?',
+      options: ['Rewrite them in place', 'Ask them as free answers'],
+      at: 0,
+      inSection: [7],
+      advice: { recommended: 'Ask them as free answers', reason: 'a rewrite changes records other sessions read.', preference: false },
+    })
+    const [asked] = groupQuestions([q])
+    expect(askText(asked as OpenQuestion)).toBe('o/r#7: Rewrite the old lines in place?\nRecommended: Ask them as free answers. Why: a rewrite changes records other sessions read.')
+    expect(askOptions(asked as OpenQuestion)).toEqual(['Ask them as free answers (Recommended)', 'Rewrite them in place', SKIP_QUESTION, GO_TO_SLEEP])
+    expect(answerPicked(asked as OpenQuestion, 'Ask them as free answers (Recommended)')).toBe('Ask them as free answers')
+    expect(refusedWhy(asked as OpenQuestion)).toBeNull()
+  })
+
+  test('an Open questions item read as it was before #4757: its words, its choices or Yes and No, and any choice it labeled (Recommended)', () => {
+    expect(sectionQuestion('o/r', 7, 'Keep the old flag?')).toEqual({ repo: 'o/r', issue: 7, text: 'Keep the old flag?', options: ['Yes', 'No'], at: 0, inSection: [7] })
+    expect(sectionQuestion('o/r', 7, 'Which copy? (choices: The short copy / The long copy (Recommended))')).toEqual({ repo: 'o/r', issue: 7, text: 'Which copy?', options: ['The short copy', 'The long copy'], at: 0, inSection: [7], marked: 'The long copy' })
+    expect(sectionQuestion('o/r', 7, 'Which  ceiling  should the guard use?')).toEqual({ repo: 'o/r', issue: 7, text: 'Which ceiling should the guard use?', options: [], at: 0, inSection: [7] })
+  })
+
+  test('an item recommending an answer with no reason, or with no choices to pick it from, says so and is still asked (#4757)', () => {
+    const [bare] = groupQuestions([sectionQuestion('o/r', 7, 'Which copy? (choices: The short copy / The long copy) Recommended: The short copy.')])
+    expect(askText(bare as OpenQuestion)).toBe('o/r#7: Which copy?\nRecommended: The short copy. No reason was written with it.')
+    expect(askOptions(bare as OpenQuestion)).toEqual(['The short copy (Recommended)', 'The long copy', SKIP_QUESTION, GO_TO_SLEEP])
+    const [free] = groupQuestions([sectionQuestion('o/r', 7, 'Should this land before the move, or as part of it? Recommended: before, since the hole is live.')])
+    expect(askText(free as OpenQuestion)).toBe('o/r#7: Should this land before the move, or as part of it?\nRecommended: before. Why: the hole is live. No choices were given with it, so type your answer.')
+    expect(askOptions(free as OpenQuestion)).toEqual([SKIP_QUESTION, GO_TO_SLEEP])
+    expect(refusedWhy(free as OpenQuestion)).toBeNull()
+    // A recommended answer that is none of the choices is said, and no choice is labeled.
+    const [other] = groupQuestions([sectionQuestion('o/r', 7, 'Which copy? (choices: The short copy / The long copy) Recommended: The medium copy, since it reads best.')])
+    expect(askText(other as OpenQuestion)).toBe('o/r#7: Which copy?\nRecommended: The medium copy. Why: it reads best.')
+    expect(askOptions(other as OpenQuestion)).toEqual(['The short copy', 'The long copy', SKIP_QUESTION, GO_TO_SLEEP])
   })
 
   test('a status line noted as a question is not asked, however old; a question with context after it is', () => {
@@ -319,6 +373,9 @@ describe('a bedtime question carries its recommended answer, and one that is no 
   test("picker manners reads the question's own words, without the line saying what is recommended", () => {
     expect(questionWords(askText(advised))).toBe('Keep the old export flag?')
     expect(questionWords(askText({ ...advised, advice: undefined }))).toBe('Keep the old export flag?')
+    // Nor the line saying no choices were given (#4757).
+    expect(questionWords(askText({ repo: 'o/r', text: 'Which ceiling should the guard use?', issues: [7], options: [], at: 0, inSection: [7] }))).toBe('Which ceiling should the guard use?')
+    expect(questionWords(askText({ repo: 'o/r', text: 'Whether to trim by age or by count.', issues: [7], options: [], at: 0, inSection: [7] }))).toBe('Whether to trim by age or by count.')
   })
 })
 

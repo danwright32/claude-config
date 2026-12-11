@@ -9,18 +9,24 @@
 // The shape:
 //   ## Open questions
 //
-//   - [ ] Keep the old flag?
-//   - [ ] Which copy? (choices: Short / Long)
+//   - [ ] Keep the old flag? (choices: Keep it on / Turn it off) Recommended: Keep it on, since nothing reads the new one.
+//   1. Which copy? (choices: The short copy / The long copy)
+//   - [ ] Which ceiling should the guard use?
 //   - [x] Rename it? (answered 2026-10-16 ET: Yes)
-// An unchecked box or a plain bullet is open; a checked box is answered; None means none. An item
-// may end with the answers Dan can pick (#1771), which /sleep offers as its dialog's choices.
+// An item is a line opening with a bullet or a number (#4757). An unchecked box or none is open; a
+// checked box is answered; None means none. An item may end with the answers Dan can pick (#1771),
+// which /sleep offers as its dialog's choices, and after them the one recommended and why (#4757),
+// which the filing gate asks of a new issue's question. The gate reads items by the same rule
+// (open_items in hooks/issue_field_gate.py), both held to tests/openquestions-item-fixtures.ts.
 
 // The whole heading, so "## Open questions about the API" is another section (lessons review); the
 // filing gate reads a markdown body by the same whole line (HEADING_LINE), and create-milestone.sh
 // asks the gate's reader (issue_field_gate.py --holds-open-questions) rather than matching it itself.
 const HEADING = /^#{1,6}[ \t]*Open questions[ \t]*$/i
 const ANY_HEADING = /^#{1,6}[ \t]/
-const BULLET = /^[ \t]*[-*][ \t]+(?:\[([ xX])\][ \t]+)?(.*)$/
+// An item's line: a bullet or a number of up to three digits (a longer one is a year opening a
+// sentence), then an optional box.
+const BULLET = /^[ \t]*(?:[-*]|\d{1,3}[.)])[ \t]+(?:\[([ xX])\][ \t]+)?(.*)$/
 const SESSION = /^Claude-Session:/
 
 // A fenced code block (#1320), by CommonMark's rule as GitHub renders it: a line of three or more
@@ -76,12 +82,64 @@ const wordsOf = (text: string) => itemChoices(text.replace(/ \(answered \d{4}-\d
 // the same question with or without them is one item, checked off by its words alone.
 const CHOICES = /\s*\(choices:\s*(.*)\)\s*$/i
 
-/** An item's question and the answers it names, each once; none when it names none. */
-export const itemChoices = (item: string): { words: string; choices: string[] } => {
-  const m = CHOICES.exec(item)
-  if (!m) return { words: oneLine(item), choices: [] }
-  const choices = [...new Set((m[1] ?? '').split(' / ').map(oneLine).filter(Boolean))]
-  return { words: oneLine(item.slice(0, m.index)), choices }
+// The answer an item recommends and why (#4757), named after its choices: "... (choices: Keep it /
+// Drop it) Recommended: Keep it, since nothing reads the new one." Read only after the choices or a
+// sentence's end, in this spelling, so the word inside a question stays the question's.
+const RECOMMENDED_AT = /[?.!)]\s+Recommended:\s*/g
+const SINCE = ', since '
+
+// Whether a text ends with a choices list whose parentheses pair up, so the parenthesis that ends
+// the text is the list's own and not one inside a choice.
+const endsWithChoices = (text: string): boolean => {
+  const m = CHOICES.exec(text)
+  if (!m) return false
+  const list = text.slice(m.index).trim()
+  let depth = 0
+  for (let i = 0; i < list.length; i++) {
+    if (list[i] === '(') depth++
+    else if (list[i] === ')' && --depth === 0) return i === list.length - 1
+  }
+  return false
+}
+
+// An item split at its "Recommended:": what stands before it and what it says; null when the item
+// names none. An item ending in a closing parenthesis may end with its choices or with a reason
+// such as "since it fits (see #5)", so there the split is the first one that leaves a whole choices
+// list before it, and with none the item ends with its choices.
+const recommendedTail = (item: string): { rest: string; said: string } | null => {
+  const closed = CHOICES.test(item)
+  for (const m of item.matchAll(RECOMMENDED_AT)) {
+    const at = m.index ?? 0
+    const rest = item.slice(0, at + 1)
+    if (!closed || endsWithChoices(rest)) return { rest, said: item.slice(at + m[0].length) }
+  }
+  return null
+}
+
+// The recommended answer and its reason in what follows "Recommended:". The answer is the choice
+// those words open with, the longest first, since a choice may hold a ", since" of its own; else
+// the words before ", since"; without one it is all of them, less a closing period.
+const adviceIn = (said: string, choices: readonly string[]): { recommended: string; reason: string } => {
+  const own = [...choices].sort((a, b) => b.length - a.length).find(c => said === c || said.startsWith(`${c}${SINCE}`))
+  if (own !== undefined) return { recommended: own, reason: said.slice(own.length + SINCE.length).trim() }
+  const at = said.indexOf(SINCE)
+  if (at < 0) return { recommended: said.replace(/[.!]+$/, '').trim(), reason: '' }
+  return { recommended: said.slice(0, at).trim(), reason: said.slice(at + SINCE.length).trim() }
+}
+
+/**
+ * An item's question and the answers it names, each once, none when it names none; and, where it
+ * names one after them, the answer it recommends with its reason ('' when it gives none). An item
+ * that ends with its choices is read as before it could name one.
+ */
+export const itemChoices = (item: string): { words: string; choices: string[]; recommended?: string; reason?: string } => {
+  const tail = recommendedTail(item)
+  const rest = tail ? tail.rest : item
+  const m = CHOICES.exec(rest)
+  const choices = m ? [...new Set((m[1] ?? '').split(' / ').map(oneLine).filter(Boolean))] : []
+  const words = oneLine(m ? rest.slice(0, m.index) : rest)
+  const advice = tail ? adviceIn(oneLine(tail.said), choices) : null
+  return advice?.recommended ? { words, choices, ...advice } : { words, choices }
 }
 
 // The two ways /sleep's before bed dialog leaves a question unanswered (#1771, Dan 2026-10-19: "just
@@ -135,11 +193,13 @@ export const bareIssuesIn = (question: string): number[] => {
 }
 
 // The line /sleep's before bed dialog puts under a question (#4734): which answer it recommends and
-// why, or that it has none. Named here, since /sleep writes it and picker manners must read past it.
+// why, or that it has none; or, for one with no answers to pick, that no choices were given with it
+// (#4757). Named here, since /sleep writes it and picker manners must read past it.
 export const RECOMMENDED_LEAD = 'Recommended: '
 export const NO_RECOMMENDATION_LEAD = 'No recommendation: '
+export const NO_CHOICES_LEAD = 'No choices were given'
 const SLEEP_ISSUES = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#\d+(?: and #\d+)*:\s*/
-const RECOMMENDATION_LINE = new RegExp(`\\n(?:${RECOMMENDED_LEAD}|${NO_RECOMMENDATION_LEAD})[^\\n]*$`)
+const RECOMMENDATION_LINE = new RegExp(`\\n(?:${RECOMMENDED_LEAD}|${NO_RECOMMENDATION_LEAD}|${NO_CHOICES_LEAD})[^\\n]*$`)
 
 /**
  * A question's own words, without the issues /sleep puts in front of them ("o/r#12 and #14: ") or

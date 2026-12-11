@@ -16264,9 +16264,12 @@ question more issues wait on first, then the issue with fewest questions left, t
 issue, each with its answers to pick (#1771: the `options` the worker noted, which the overnight
 rules show and `sleep_note` refuses fewer than two of, its recommended answer first and labeled
 "(Recommended)" with its reason, a noted question with no answers or no question left for the
-morning saying what it lacks rather than asked (#4734); the ones an Open questions item names at its
-end as `(choices: A / B)`, read by mod-kit's shared reader, which checks the item off by its words
-alone; or Yes and No for a yes or no question), then "Skip this one" and "Go to sleep, no more
+morning saying what it lacks rather than asked (#4734); the ones an Open questions item names as
+`(choices: A / B)`, with the one it recommends and why where `Recommended: A, since <why>` follows
+them (#4757), read by mod-kit's shared reader, which checks the item off by its words alone; or Yes
+and No for a yes or no question; an item with none of those is never refused: it is asked as a free
+answer whose text says no choices were given, and says plainly that it is not worded as a question
+when no sentence of it ends in a question mark), then "Skip this one" and "Go to sleep, no more
 questions", the last question leaving skip off when it has answers, and a question with three
 answers or more showing three and no skip, any past three named in its text to be typed, so no
 choice is hidden (#1792; anything typed is the answer). Each answer is posted on its issue as Dan's
@@ -18351,9 +18354,15 @@ with a question mark ending it or one of its sentences, and give at least two an
 what picking it does, one of them recommended with a one line reason, or say the choice is only
 your preference; `sleep_note` refuses one that does not (claude-config#4734). The recommended
 answer is listed first, labeled "(Recommended)", with its reason under the question; a question
-with none says why in a "No recommendation:" line. An Open questions item is asked as it is
-written, its "(Recommended)" choice first where it marks one, and with no choices you type the
-answer. A question noted on an earlier night with no answers or no question is not asked; it is
+with none says why in a "No recommendation:" line. An Open questions item, bulleted or numbered, is
+never refused (claude-config#4757). One written as
+`Keep the old flag? (choices: Keep it on / Turn it off) Recommended: Keep it on, since <why>.` is
+asked with those choices, the recommended one first and labeled, its reason under the question; a
+new issue's question must be written that way, or `require-issue-fields.sh` refuses the create and
+says how to write it. An older item is asked as it is written, its "(Recommended)" choice first
+where it marks one; with no choices the line under it says "No choices were given with this
+question, so type your answer.", and says the line is not worded as a question when it has no
+question mark. A question noted on an earlier night with no answers or no question is not asked; it is
 left for the morning saying what it lacks. Every question also has "Go to sleep, no more questions", which
 asks nothing more, and an issue's question has "Skip this one", which goes on to the next; the last
 question leaves skip off when it has answers, since nothing follows it. The questions share one 10
