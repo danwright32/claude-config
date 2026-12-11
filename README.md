@@ -17732,12 +17732,13 @@ pull request or whose issue a merged pull request closes, in every repository a 
 writes it down as merged with no result and says so in the session, once. One look in ten minutes
 asks GitHub at all on this Mac, about at most six branches or issues, the ones asked longest ago
 first; a session start asks about three. A read of GitHub that fails is said and asked again, never
-taken for nothing merged (`docs/mods-design.md`, "Merges found after they ran"). Since #4500 the mod keeps the jobs claimed
-under each offer in a record of the offer's own, beside the passes: a branch holds one pass, which
-names only the offer that claimed it last, so a result is recorded for a job whatever claimed its
-branch since, a refused result says what the mod found (the offer and its pick, each dispatch that
-names it, each claim under it and what replaced that claim), and a merge is held until every bigger
-pick its branch was claimed under has a result (Dan, 2026-12-05: "1.1 Wait for both (Recommended)"),
+taken for nothing merged (`docs/mods-design.md`, "Merges found after they ran").
+Since #4500 the mod keeps the jobs claimed under each offer in a record of the offer's own,
+beside the passes: a branch holds one pass, which names only the offer that claimed it last, so a
+result is recorded for a job whatever claimed its branch since, a refused result says what the mod
+found (the offer and its pick, each dispatch that names it, each claim under it and what replaced
+that claim), and a merge is held until every bigger pick its branch was claimed under has a result
+(Dan, 2026-12-05: "1.1 Wait for both (Recommended)"),
 each of them listed at a session start if the branch merged without one (`docs/mods-design.md`, "The
 jobs claimed under each offer"). Since #4184 the pairings Dan exempted are a list in the mod,
 `pairings.json`, each entry with the day he decided and its issue, changed only by a pull request
