@@ -151,6 +151,11 @@ type Job = {
    * launchd (1, the default here) once it has exited. 'error' when ps cannot say.
    */
   owner?: number | 'error'
+  /**
+   * #4791: what ps -g <its group> -o pid=,ppid=,comm= prints, one "pid ppid comm" row a member, in
+   * place of its leader (parent owner) and one child of the leader.
+   */
+  members?: string
   kill?: 'ok' | 'survives' | 'fails'
   /** Its process group; 501, 502, ... by its place when not given. */
   pgid?: number
@@ -354,12 +359,12 @@ const world = (on: On, jobOrJobs: Job | Job[], o: World = {}) => {
       return ok('')
     }
     // Who owns a group: each member and its parent. The leader's parent is the job's owner.
-    if (cmd === 'ps' && args.includes('pid=,ppid=')) {
+    if (cmd === 'ps' && args.includes('pid=,ppid=,comm=')) {
       const i = byGroup(Number(args[args.indexOf('-g') + 1]))
       const j = list[i]
       if (!j || j.gone) return res(1, '')
       if (j.owner === 'error') return res(1, '', 'ps: Operation not permitted')
-      return ok(`${groupOf(i)} ${j.owner ?? 1}\n${groupOf(i) + 1000} ${groupOf(i)}\n`)
+      return ok(j.members ?? `${groupOf(i)} ${j.owner ?? 1} /bin/zsh\n${groupOf(i) + 1000} ${groupOf(i)} node\n`)
     }
     if (cmd === 'ps' && args.includes('pgid=')) return ok(`${args[args.length - 1]}\n`)
     if (cmd === 'ps' && args.includes('-g')) {
@@ -2246,6 +2251,86 @@ test('a report of a job whose process group still runs keeps it named, as finish
   )
   // Still on the status bar: something of it still runs.
   expect((await jobsOf($)).length).toBe(1)
+})
+
+// #4791: the group a job was traced to can be one it does not own. On 2026-12-09 the watcher advised
+// kill -TERM -83183, and group 83183 was the Claude Code session (its leader, named claude) and a
+// caffeinate it had started. A job's own processes are the ones its exited shell left to launchd and
+// their children in the group; a group holding anything else is never advised as a whole.
+test('a finished job whose process group is the Claude Code session is never advised a group kill, and nothing in it is named to stop (#4791)', withDeps, async ($, on) => {
+  mock.clock(on, { now: 0 })
+  world(on, { tail: 'waiting\n', size: 8, pgid: 83183, members: '83183 1201 claude\n83190 83183 caffeinate\n' })
+  await start($)
+  await $.tool.call({ tool: 'Bash', command: 'until test -f done; do sleep 5; done', run_in_background: true } as never)
+  await notify($, 'job1')
+  const said = contextOf(await $.tool.call({ tool: 'Bash', command: 'git status' } as never))
+  expect(said).not.toContain('kill -TERM')
+  expect(said).toBe(
+    'Claude Code has finished background job job1 (until test -f done; do sleep 5; done), but its process group 83183 still has processes in it. TaskStop has no task to stop, and nothing in process group 83183 is safe to stop: none of its processes was started by the job, and it holds the Claude Code process, so never kill the group, or keep it with mcp__job-watcher__keep_job and a reason, before you finish.',
+  )
+})
+
+test('a finished job whose process group also holds a process it did not start is advised to stop only its own pids (#4791)', withDeps, async ($, on) => {
+  mock.clock(on, { now: 0 })
+  // 600 was left to launchd by the job's exited shell, 601 is its child; 700's parent 650 runs outside the group.
+  world(on, { tail: 'serving\n', size: 8, pgid: 600, members: '600 1 node\n601 600 node\n700 650 /bin/zsh\n' })
+  await start($)
+  await $.tool.call({ tool: 'Bash', command: 'npm run dev &', run_in_background: true } as never)
+  await notify($, 'job1')
+  const said = contextOf(await $.tool.call({ tool: 'Bash', command: 'git status' } as never))
+  expect(said).not.toContain('kill -TERM -600')
+  expect(said).toBe(
+    'Claude Code has finished background job job1 (npm run dev &), but its process group 600 still has processes in it. TaskStop has no task to stop, and process group 600 also holds processes the job did not start, so never kill the group: end only its own with kill -TERM 600 601, or keep it with mcp__job-watcher__keep_job and a reason, before you finish.',
+  )
+})
+
+test('a process named claude is never counted as the job own, even when left to launchd (#4791)', withDeps, async ($, on) => {
+  mock.clock(on, { now: 0 })
+  world(on, { tail: 'serving\n', size: 8, pgid: 600, members: '600 1 /Users/dan/.local/bin/claude\n601 600 node\n' })
+  await start($)
+  await $.tool.call({ tool: 'Bash', command: 'npm run dev &', run_in_background: true } as never)
+  await notify($, 'job1')
+  const said = contextOf(await $.tool.call({ tool: 'Bash', command: 'git status' } as never))
+  expect(said).not.toContain('kill -TERM')
+  expect(said).toContain('nothing in process group 600 is safe to stop: none of its processes was started by the job, and it holds the Claude Code process')
+})
+
+// Measured on this Mac 2026-12-10: a Claude Code session's own group, with a caffeinate left to
+// launchd in it. That orphan is the session's, never the job's.
+test('nothing in the Claude Code session group is named to stop, an orphan in it included (#4791)', withDeps, async ($, on) => {
+  mock.clock(on, { now: 0 })
+  const members = ' 3163   977 claude\n 3508  3163 npm exec @playwright/mcp@latest\n 3829  3508 node\n14741  3163 caffeinate\n78657     1 caffeinate\n'
+  world(on, { tail: 'waiting\n', size: 8, pgid: 3163, members })
+  await start($)
+  await $.tool.call({ tool: 'Bash', command: 'npm run dev &', run_in_background: true } as never)
+  await notify($, 'job1')
+  const said = contextOf(await $.tool.call({ tool: 'Bash', command: 'git status' } as never))
+  expect(said).not.toContain('kill -TERM')
+  expect(said).toContain('nothing in process group 3163 is safe to stop: none of its processes was started by the job, and it holds the Claude Code process, so never kill the group')
+})
+
+test('a group whose leader still runs under another process is not the job group, so its orphan is not named (#4791)', withDeps, async ($, on) => {
+  mock.clock(on, { now: 0 })
+  world(on, { tail: 'serving\n', size: 8, pgid: 600, members: '600 650 /bin/zsh\n601 600 node\n602 1 node\n' })
+  await start($)
+  await $.tool.call({ tool: 'Bash', command: 'npm run dev &', run_in_background: true } as never)
+  await notify($, 'job1')
+  const said = contextOf(await $.tool.call({ tool: 'Bash', command: 'git status' } as never))
+  expect(said).not.toContain('kill -TERM')
+  expect(said).toContain('nothing in process group 600 is safe to stop: none of its processes was started by the job, so never kill the group')
+})
+
+test('a finished job whose process group ps cannot list is never advised a group kill (#4791)', withDeps, async ($, on) => {
+  mock.clock(on, { now: 0 })
+  world(on, { tail: 'serving\n', size: 8, owner: 'error' })
+  await start($)
+  await $.tool.call({ tool: 'Bash', command: 'npm run dev &', run_in_background: true } as never)
+  await notify($, 'job1')
+  const said = contextOf(await $.tool.call({ tool: 'Bash', command: 'git status' } as never))
+  expect(said).not.toContain('kill -TERM')
+  expect(said).toBe(
+    'Claude Code has finished background job job1 (npm run dev &), but its process group 501 still has processes in it. TaskStop has no task to stop, and which processes are in process group 501 could not be read, so never kill the group, or keep it with mcp__job-watcher__keep_job and a reason, before you finish.',
+  )
 })
 
 test('a report of a job naming no status, or one that has not ended, leaves it named as running', withDeps, async ($, on) => {

@@ -509,6 +509,53 @@ const runsNow = async ($: EngineInterface, pgid: number | null): Promise<boolean
   }
 }
 
+// Each process in a process group, with its parent and its command name, as macOS ps prints them:
+// none once the group has no processes left (ps exits 1 and prints nothing at all), and unknown for
+// anything else, a row it cannot parse included, so a list is only ever the whole group.
+type Member = { pid: number; parent: number; name: string }
+const groupMembers = async ($: EngineInterface, pgid: number): Promise<Member[] | 'none' | 'unknown'> => {
+  let r
+  try {
+    r = await $.process.run(['ps', '-g', String(pgid), '-o', 'pid=,ppid=,comm='], { timeoutMs: 10_000 })
+  } catch {
+    return 'unknown'
+  }
+  if (r.exitCode === 1 && !r.stdout.trim() && !r.stderr.trim()) return 'none'
+  if (r.exitCode !== 0) return 'unknown'
+  const members: Member[] = []
+  for (const line of r.stdout.split('\n')) {
+    if (!line.trim()) continue
+    const m = /^\s*(\d+)\s+(\d+)\s+(\S.*?)\s*$/.exec(line)
+    const pid = Number(m?.[1])
+    if (!m || !(pid > 0)) return 'unknown'
+    members.push({ pid, parent: Number(m[2]), name: m[3] ?? '' })
+  }
+  return members.length ? members : 'unknown'
+}
+
+// #4791: what of a finished job's process group is safe to stop. The job's own processes are the
+// ones its exited shell left to launchd (pid 1) and, inside the group, their children. A process
+// whose parent runs outside the group (the Claude Code process, an agent's shell, a terminal) is
+// not the job's, nor is anything under it, nor any process named claude wherever it sits. A group
+// holding the Claude Code process, or whose leader still runs and is not the job's, belongs to
+// someone else, so nothing in it is the job's: Claude Code's own group can hold a process left to
+// launchd that it started itself.
+const isClaudeCode = (m: Member) => m.name.split('/').pop() === 'claude'
+const stoppableOf = (group: number, members: Member[]): NonNullable<JobWatch['stoppable']> => {
+  const own = new Set<number>()
+  const claude = members.some(isClaudeCode)
+  for (let grew = !claude; grew; ) {
+    grew = false
+    for (const m of members) {
+      if (own.has(m.pid) || isClaudeCode(m) || !(m.parent === 1 || own.has(m.parent))) continue
+      own.add(m.pid)
+      grew = true
+    }
+  }
+  if (members.some(m => m.pid === group && !own.has(m.pid))) own.clear()
+  return { group, whole: own.size === members.length, own: members.filter(m => own.has(m.pid)).map(m => m.pid), claude }
+}
+
 // Whether a file is not there: the engine's stat rejects naming ENOENT (measured of the real engine
 // 2026-11-01: "<mod>: $.fs.stat(<path>) failed: ENOENT", and EACCES or ENOTDIR for the others). Any
 // other failure says nothing either way, so it is never gone (#2016). Decided by the code, since
@@ -833,6 +880,7 @@ const ended = async ($: EngineInterface, job: Job, w: Watch, live: Live, quiet =
 const measure = async ($: EngineInterface, job: Job, w: Watch, live: Live, quiet: boolean): Promise<'ended' | 'runs' | 'unknown'> => {
   if (job.pgid !== null) {
     const runs = await runsNow($, job.pgid)
+    if (runs) await readStoppable($, w, job.pgid, live)
     return runs === false ? 'ended' : runs ? 'runs' : 'unknown'
   }
   const groups = await groupsHolding($, job.outputPath)
@@ -851,6 +899,7 @@ const measure = async ($: EngineInterface, job: Job, w: Watch, live: Live, quiet
         return true
       })
     }
+    await readStoppable($, w, group, live)
     return 'runs'
   }
   // An untraced job whose output file is no longer there has nothing left to watch: Claude Code
@@ -872,16 +921,42 @@ const measure = async ($: EngineInterface, job: Job, w: Watch, live: Live, quiet
 // measured on 2.1.309), so a job whose shell ended while what it started runs on in its group is
 // ended by its traced group (L1011), never by TaskStop.
 const finishedByHarness = (w: Watch | undefined): boolean => w?.harness !== undefined && harnessFinished(w.harness)
-const remedyFor = (job: Job, w: Watch | undefined): string =>
-  !finishedByHarness(w)
-    ? 'Stop it with TaskStop'
-    : w?.measured === 'runs' && job.pgid !== null
-      ? `TaskStop has no task to stop: end it with kill -TERM -${job.pgid}`
-      : 'TaskStop has no task to stop'
-// The one sentence the reminder says of a job Claude Code has finished but that has not ended.
+// #4791: who is in a finished job's group is read only then, since only then is a kill advised. A
+// look given up meanwhile writes nothing (#706).
+const readStoppable = async ($: EngineInterface, w: Watch, group: number, live: Live) => {
+  if (!finishedByHarness(w)) return
+  const members = await groupMembers($, group)
+  if (live()) w.stoppable = Array.isArray(members) ? stoppableOf(group, members) : { group, unread: true }
+}
+// What was read of this group, or undefined when nothing usable was: read of another group, never
+// read, ps could not list it, or a stored copy of the wrong shape.
+const stoppableIn = (group: number, w: Watch | undefined) => {
+  const s = w?.stoppable
+  return s && s.group === group && !('unread' in s) && Array.isArray(s.own) ? s : undefined
+}
+const remedyFor = (job: Job, w: Watch | undefined): string => {
+  if (!finishedByHarness(w)) return 'Stop it with TaskStop'
+  if (w?.measured !== 'runs' || job.pgid === null) return 'TaskStop has no task to stop'
+  const group = job.pgid
+  const s = stoppableIn(group, w)
+  if (!s) return `TaskStop has no task to stop, and which processes are in process group ${group} could not be read, so never kill the group`
+  if (s.whole) return `TaskStop has no task to stop: end it with kill -TERM -${group}`
+  if (s.own.length) {
+    return `TaskStop has no task to stop, and process group ${group} also holds processes the job did not start${
+      s.claude ? ', the Claude Code process among them' : ''
+    }, so never kill the group: end only its own with kill -TERM ${s.own.join(' ')}`
+  }
+  return `TaskStop has no task to stop, and nothing in process group ${group} is safe to stop: none of its processes was started by the job${
+    s.claude ? ', and it holds the Claude Code process' : ''
+  }, so never kill the group`
+}
+// The one sentence the reminder says of a job Claude Code has finished but that has not ended. Its
+// group is said to hold what the job started only when every process in it is the job's own.
 const finishedSentence = (job: Job, name: string, w: Watch | undefined): string =>
   w?.measured === 'runs' && job.pgid !== null
-    ? `Claude Code has finished background job ${name}, but what it started still runs in its process group ${job.pgid}. ${remedyFor(job, w)}, or keep it with ${KEEP_CALL} and a reason, before you finish.`
+    ? `Claude Code has finished background job ${name}, but ${
+        stoppableIn(job.pgid, w)?.whole ? `what it started still runs in its process group ${job.pgid}` : `its process group ${job.pgid} still has processes in it`
+      }. ${remedyFor(job, w)}, or keep it with ${KEEP_CALL} and a reason, before you finish.`
     : `Claude Code has finished background job ${name}, but whether anything it started still runs could not be read: ${
         job.pgid === null ? 'it could not be traced to a process group' : `ps could not read its process group ${job.pgid}`
       }. ${remedyFor(job, w)}: keep it with ${KEEP_CALL} and a reason if it is still needed; it is dropped once ${job.pgid === null ? 'nothing holds its output file' : 'its process group has ended'}.`
@@ -1176,21 +1251,11 @@ const STOP_SETTLE_MS = 2_000
 // outside the group other than launchd belongs to a process still running. A group with nobody left
 // in it is owned by nothing; anything ps cannot say is unknown, never taken as either.
 const ownedByRunning = async ($: EngineInterface, pgid: number): Promise<boolean | 'unknown'> => {
-  let r
-  try {
-    r = await $.process.run(['ps', '-g', String(pgid), '-o', 'pid=,ppid='], { timeoutMs: 10_000 })
-  } catch {
-    return 'unknown'
-  }
-  if (r.exitCode === 1 && !r.stdout.trim() && !r.stderr.trim()) return false
-  if (r.exitCode !== 0) return 'unknown'
-  const rows = r.stdout
-    .split('\n')
-    .map(l => l.trim().split(/\s+/).map(Number))
-    .filter(x => x.length === 2 && x.every(n => Number.isInteger(n) && n > 0)) as [number, number][]
-  if (!rows.length) return 'unknown'
-  const members = new Set(rows.map(([pid]) => pid))
-  return rows.some(([, parent]) => parent !== 1 && !members.has(parent))
+  const members = await groupMembers($, pgid)
+  if (members === 'none') return false
+  if (members === 'unknown') return 'unknown'
+  const pids = new Set(members.map(m => m.pid))
+  return members.some(m => m.parent !== 1 && !pids.has(m.parent))
 }
 
 // A leftover is judged by one session at a time (#706). Two sessions starting together would both
