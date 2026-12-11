@@ -125,6 +125,41 @@ def unworked_paths_refused():
 # string of its own it would make this file one the gate refuses to run, its suites with it.
 MARKER = re.compile(r"chat[._](postMessage|scheduleMessage|postEphemeral|meMessage)|hooks\.slack\.com|"
                     r"(?P<name>slack_webhook)", re.I)
+# The plain word each alternative of MARKER opens on, lowered: marker_search looks only where one
+# stands. An alternative added to MARKER needs its word here, and the held once suite, which spells
+# every text MARKER matches out of the pattern, fails on one that opens on none of these.
+MARKER_OPENS = ("chat", "hooks", "slack")
+# The long s, which MARKER takes for an s and str.lower leaves as it is (marker_search).
+LONG_S = chr(0x17F)
+
+
+def marker_search(text):
+    """MARKER.search(text), the same match or the same None, for a text the size of a script: the
+    pattern is tried only where one of MARKER_OPENS stands in the text lowered, where MARKER.search
+    tries it at every character (no word opens every alternative, so re has nothing to scan for).
+
+    A match opens on characters MARKER takes for the letters of one of those words, and lowering
+    turns each such character into its letter, so no match is passed over. Two texts are left to
+    MARKER.search: one holding a long s, which MARKER takes for an s and lowering leaves as it is,
+    and one that lowering makes longer, where a place in the lowered text is no longer the same
+    place in the text (claude-config#4970)."""
+    low = text.lower()
+    if len(low) != len(text) or LONG_S in low:
+        return MARKER.search(text)
+    best = None
+    for word in MARKER_OPENS:
+        # Only a match that starts before the best so far can replace it.
+        end = len(low) if best is None else best.start() + len(word) - 1
+        at = low.find(word, 0, end)
+        while at >= 0:
+            hit = MARKER.match(text, at)
+            if hit:
+                best = hit
+                break
+            at = low.find(word, at + 1, end)
+    return best
+
+
 SEND_TOOLS = {"slack_send_message", "slack_schedule_message", "slack_post_message", "slack_reply_to_thread"}
 
 SENDERS = {"curl", "wget", "http", "https", "xh", "httpie", "curlie"}
@@ -798,7 +833,7 @@ def py_marker(text, docs_read=False, held=None):
 def py_marker_read(text, docs_read, want_held):
     """py_marker's reading of one text: (what it returns, a tuple of the one thing it puts in held,
     empty where it puts nothing there)."""
-    hit = MARKER.search(text)
+    hit = marker_search(text)
     if not hit:
         return None, ()
     try:
@@ -854,7 +889,7 @@ def py_marker_read(text, docs_read, want_held):
                 continue
             out += [text[last:a], " " * (b - a)]
             last = b
-        return MARKER.search("".join(out) + text[last:])
+        return marker_search("".join(out) + text[last:])
     sent = blanked(spans + data)
     return sent, ((blanked(spans),) if sent is None and data else ())
 
@@ -1411,6 +1446,18 @@ SH_BINDERS = (r"\b(?:read|for|select|local|declare|typeset|export|readonly|unset
               r"[^\n;&|]*?(?<![\w$]){0}\b|\bprintf\b[^\n;&|]*?\s-v\s*['\"]?{0}\b|\$\{{{0}:?=")
 # export and readonly with no = keep a name's value, so sh_binds does not count them as binding it.
 SH_VALUE_KEPT = re.compile(r"(?:export|readonly)\b")
+# What the walk asks of every command or word it reads, each compiled here once: asked through the
+# re module's own functions, a pattern is looked up again among those it holds on every call, and
+# a script's commands ask these some hundreds of thousands of times (claude-config#4970).
+SH_EXPANDS = re.compile(r"[$`]")
+SH_EXPANDS_OR_SLASH = re.compile(r"[$`/]")
+SH_FUNCTION_NAMED = re.compile(r"function\s+[A-Za-z_][\w:.-]*")
+SH_QUOTE_MARK = re.compile(r"""['"]""")
+SH_PLAIN_NAME = re.compile(r"[A-Za-z_]\w*")
+SH_ASSIGN_HEAD = re.compile(r"(?:export\s+)?([A-Za-z_]\w*)=")
+SH_ARITH_ASSIGN = re.compile(r"\(\([^()]*\$\{?\w+\}?\s*(?:[-+*/%&|^]|<<|>>)?=(?!=)")
+# The brackets every function written `name()` holds (sh_funcs_of).
+SH_BRACKETS = re.compile(r"\(\s*\)")
 # A run of word characters, as the lookarounds in SH_BINDERS and sh_bind_pattern see one.
 SH_WORD_RUN = re.compile(r"\w+")
 # The names already found to be a run of word characters (SH_WORD_RUN), for Judge.sh_binds_any.
@@ -1735,8 +1782,11 @@ def sh_funcs_of(s):
     of a text's variables, the reading of a sed or git command's output (once for each such name)
     and the reading of the words after an unknown program each searched the whole text for them,
     six searches of the claude-sync suite's 1.8 MB where one serves (claude-config#3406)."""
-    return (tuple(re.findall(r"(?m)^\s*(?:function\s+)?([A-Za-z_][\w:.-]*)\s*\(\s*\)", s)),
-            tuple(re.findall(r"\bfunction\s+([A-Za-z_][\w:.-]*)", s)))
+    # Each pattern is tried at every character or line of a text, and each needs a piece of text of
+    # its own: a pair of brackets, the word. A text without the piece is not searched for the
+    # pattern, and most texts asked are one command (claude-config#4970).
+    return (tuple(re.findall(r"(?m)^\s*(?:function\s+)?([A-Za-z_][\w:.-]*)\s*\(\s*\)", s)) if SH_BRACKETS.search(s) else (),
+            tuple(re.findall(r"\bfunction\s+([A-Za-z_][\w:.-]*)", s)) if "function" in s else ())
 
 
 @functools.lru_cache(maxsize=None)
@@ -1822,6 +1872,15 @@ def load_lib(name, file, **asked):
     CODE[file] = hashlib.sha256(source).hexdigest()
     LIBS.append(mod)
     return mod
+
+
+@functools.lru_cache(maxsize=256)
+def abs_dir(d):
+    """os.path.abspath(d) for a folder written from the root, worked out once: such a folder is the
+    same one whatever folder the gate itself runs in, and every command of a script asks for the
+    folder it runs in (Judge.record), a script's few folders some tens of thousands of times
+    (claude-config#4970)."""
+    return os.path.abspath(d)
 
 
 @functools.lru_cache(maxsize=8)
@@ -3425,7 +3484,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             body = self.content(real).decode("utf-8", "replace")
         except OSError:
             return None  # unreadable to us is unreadable to the shell that would run it
-        hit = MARKER.search(body)
+        hit = marker_search(body)
         first = body.split("\n", 1)[0]
         is_shell = shell_hint or real.endswith(SHELL_EXT) or bool(SHELL_BANG.match(first))
         prog = self.reading_shell(shell_hint, sourced, first) if is_shell else None
@@ -3444,7 +3503,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             # as any file run that is not a script is, and only the rest is read as commands. A NUL
             # left in that rest is past a first line: bash drops it and runs the word without it,
             # zsh keeps it, so the commands cannot be worked out.
-            binary_hit = MARKER.search(binary.decode("utf-8", "replace"))
+            binary_hit = marker_search(binary.decode("utf-8", "replace"))
             if binary_hit:
                 return f"{label} posts to Slack (it names {binary_hit.group(0)})"
             body = self.content(real, part="text").decode("utf-8", "replace")
@@ -3452,7 +3511,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 return self.unfollow(f"{label} holds a NUL byte after its first line, which bash drops and zsh "
                                      "keeps inside a word, so the commands it runs cannot be worked out "
                                      "(claude-config#2892)")
-            hit = MARKER.search(body)
+            hit = marker_search(body)
         if is_shell and depth < MAX_DEPTH:
             # Read as commands even with no endpoint in it: it can run another script that posts.
             # Only a text the reader itself says it cannot read (its Unreadable) is judged by what
@@ -4159,7 +4218,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             name, exported = words[1].split("=", 1)[0], True
         else:
             return
-        if not re.fullmatch(r"[A-Za-z_]\w*", name):
+        if not SH_PLAIN_NAME.fullmatch(name):
             return
         self.shell["pending"][name] = (text, d)
         if exported:
@@ -4975,7 +5034,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
 
     def sh_assignment(self, head):
         """(name, raw value) for a command that only sets one name (NAME=value, export NAME=value)."""
-        m = re.match(r"(?:export\s+)?([A-Za-z_]\w*)=", head)
+        m = SH_ASSIGN_HEAD.match(head)
         if not m:
             return None
         end = self.sh_word_end(head, m.end())
@@ -5162,7 +5221,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
 
     def sh_indirect_read(self, text):
         """sh_indirect, read afresh."""
-        if re.search(r"\(\([^()]*\$\{?\w+\}?\s*(?:[-+*/%&|^]|<<|>>)?=(?!=)", text):
+        if SH_ARITH_ASSIGN.search(text):
             return True
         # A case branch's pattern comes with its first command (`unset) : ;;` read as unset ":"), and
         # a word closed by ) can open nothing but a pattern, so the command is read past it
@@ -5175,7 +5234,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             if kind == "op":
                 k += 2 if SH_REDIRECT.fullmatch(raw) else 1  # a redirection and its target
                 continue
-            words.append(raw if re.search(r"[$`]", raw) else re.sub(r"""['"]""", "", raw))
+            words.append(raw if SH_EXPANDS.search(raw) else SH_QUOTE_MARK.sub("", raw))
             k += 1
             if raw.endswith("=") and k < len(toks) and toks[k] == ("op", "("):
                 # NAME=( ... ): the words inside are the array's values, not names (local -a q=("" x)
@@ -5192,7 +5251,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         if w0 == "eval":
             return True
         if w0 == "let":
-            return any(re.search(r"[$`]", a) for a in args)
+            return any(SH_EXPANDS.search(a) for a in args)
         if w0 in ("declare", "typeset", "local", "export", "readonly"):
             if w0 in ("declare", "typeset") and any(re.fullmatch(r"-[A-Za-z]*[fFp][A-Za-z]*", a) for a in args):
                 # declare -F, -f and -p only print what is defined, or (-fx) mark a function, and bind
@@ -6542,7 +6601,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         # it runs was never judged (claude-config#2832). It is judged from past the opener, as the
         # same command on a line of its own is.
         lead = text.lstrip()
-        if SH_FUNC_DEF.match(lead) or re.match(r"function\s+[A-Za-z_][\w:.-]*", lead):
+        if SH_FUNC_DEF.match(lead) or SH_FUNCTION_NAMED.match(lead):
             body = self.sh_strip_openers(text)
             if body:
                 text = body
@@ -6574,7 +6633,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                     self.exported = self.py_path(self.sh_pythonpath(w[len("PYTHONPATH="):], text, d), d)
         elif not words and value is not None:
             self.exported = self.py_path(value, d)
-        here = os.path.abspath(d or os.getcwd())
+        here = abs_dir(d) if d and d[0] == "/" else os.path.abspath(d or os.getcwd())
         if value is not None:
             path, raw = self.py_path(value, d), value
         elif self.exported is not None:
@@ -6777,7 +6836,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         if "$" not in text and "`" not in text:
             return None
         rest = self.rest_of(text)[0].lstrip()
-        if not re.search(r"[$`]", rest):
+        if not SH_EXPANDS.search(rest):
             return None
         # Only a command judge_written reads files or addresses for: a program named through a
         # variable or by a path, a shell, an interpreter, a launcher, a package manager or a sender.
@@ -6786,7 +6845,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         # alone, before the rest is cut into words.
         first = rest[:self.sh_word_end(rest, 0)]
         name = os.path.basename(first.strip("'\""))
-        if not first or first in ("source", ".") or not (re.search(r"[$`/]", first) or judged_by_name(name)):
+        if not first or first in ("source", ".") or not (SH_EXPANDS_OR_SLASH.search(first) or judged_by_name(name)):
             return None
         toks = self.sh_tokens(rest)
         if not toks or toks[0][0] != "word":
@@ -6796,7 +6855,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         for kind, raw in toks:
             if kind == "op" and not SH_REDIRECT.fullmatch(raw):
                 break  # one command's words end at an operator that is not a redirection
-            if kind == "word" and re.search(r"[$`]", raw):
+            if kind == "word" and SH_EXPANDS.search(raw):
                 v, splits = self.sh_word(raw, wd, self.sh_source_var, script, False)
                 if v is not None and not splits and (wd != SH_UNKNOWN_DIR or os.path.isabs(os.path.expanduser(v))):
                     raw, changed = shlex.quote(v), True

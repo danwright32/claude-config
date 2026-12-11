@@ -194,6 +194,12 @@ def file_shaped(path):
     return os.path.lexists(path) or re.search(r".\.\w+$", os.path.basename(path)) is not None
 
 
+# A variable and a plain path character as raw_path reads them, compiled here once: it asks one of
+# them of every character of every word it is handed.
+RAW_VARIABLE = re.compile(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))")
+RAW_PLAIN = re.compile(r"[\w./@+,:%-]")
+
+
 def raw_path(raw):
     """A redirection's target or an argument as written, where it names one path the same way wherever
     it is written: double quoted variables ($X, ${X}) and plain path characters, every $ inside
@@ -207,14 +213,14 @@ def raw_path(raw):
             dq = not dq
             i += 1
             continue
-        m = re.match(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))", raw[i:])
+        m = RAW_VARIABLE.match(raw[i:])
         if m:
             if not dq:
                 return None
             out.append("${" + (m.group(1) or m.group(2)) + "}")
             i += m.end()
             continue
-        if not re.match(r"[\w./@+,:%-]", c):
+        if not RAW_PLAIN.match(c):
             return None
         out.append(c)
         i += 1
@@ -223,8 +229,10 @@ def raw_path(raw):
 
 
 def names_file(text, base):
-    """Whether code text names a file called base: not inside a longer name (run.sh.bak, xrun.sh)."""
-    return bool(base) and re.search(r"(?<![\w.-])" + re.escape(base) + r"(?![\w-]|\.\w)", text) is not None
+    """Whether code text names a file called base: not inside a longer name (run.sh.bak, xrun.sh).
+    The pattern opens on a look behind, so it is tried at every character of the text, and only of a
+    text that holds the name at all."""
+    return bool(base) and base in text and re.search(r"(?<![\w.-])" + re.escape(base) + r"(?![\w-]|\.\w)", text) is not None
 
 
 def make(interpreter, shells, awks, senders):

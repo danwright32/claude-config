@@ -617,6 +617,408 @@ check "#4939 a function's calls, the compound commands around a command and a te
 case "$(tail -n 1 "$T/same.err")" in "read commands (#4939): "*) printf 'SUITE-NOTE %s\n' "$(tail -n 1 "$T/same.err")" ;; esac
 
 echo
+echo "slack drafts held once: a read named only in a comment fills no variable (claude-config#4970)"
+
+# A command that is one variable runs what a read before it put there, so the gate looks back for
+# that read (read_feed). It took the words of a comment for one: `# read l from the pipe` above a
+# group fed a script that posts made `$l` text read from that script. Dan's decision of 2026-12-11:
+# a read named only in comment text is not followed. Only comment text: a read the shell runs, one
+# inside a quoted string, one in a heredoc's text and one a backslash joins to a word are followed
+# as they were, and so is one in a comment inside a command substitution, which the gate does not
+# tell from the command around it.
+run_plain() { # run_plain <command>: judged from S by the gate itself, from an empty cache of its own
+  local errf; errf="$(mktemp "${TMPDIR:-/tmp}/slack-gate-err.XXXXXXXX")"
+  OUT="$(payload Bash "$(bash_input "$1")" "$S" | SLACK_GATE_CACHE_DIR="$(mktemp -d "$T/cache.XXXXXX")" bash "$HOOK" 2>"$errf")"; RC=$?
+  ERR="$(cat "$errf")"; rm -f "$errf"
+}
+# typed <file>: the text of a case kept in a file, judged as the command a session types.
+typed() { run_plain "$(cat "$S/$1")"; }
+cat > "$S/said.sh" <<'EOF'
+#!/bin/bash
+# read l from the pipe
+cat posts.sh | { $l; }
+EOF
+sed 1d "$S/said.sh" > "$S/said.txt"
+cat > "$S/trailing.txt" <<'EOF'
+cat posts.sh | { : # read l
+$l; }
+EOF
+cat > "$S/joined-comment.txt" <<'EOF'
+cat posts.sh | { echo a \
+# read l
+$l; }
+EOF
+run_plain "bash said.sh"
+allowed "#4970 a script whose comment names a read of the variable its group runs, fed a script that posts, passes"
+typed said.txt
+allowed "#4970 the same lines typed pass"
+typed trailing.txt
+allowed "#4970 a read named in a comment after a command on its line is not followed"
+typed joined-comment.txt
+allowed "#4970 nor one in a comment on a line a backslash joins after a space, where a word starts"
+# What is not a comment is followed as it was.
+cat > "$S/real.sh" <<'EOF'
+#!/bin/bash
+# the read below fills l
+read -r l < posts.sh
+$l
+EOF
+sed 1d "$S/real.sh" > "$S/real.txt"
+cat > "$S/after-quoted.txt" <<'EOF'
+echo "a # b"; read -r l < posts.sh; $l
+EOF
+cat > "$S/in-quotes.txt" <<'EOF'
+cat posts.sh | { echo "x # read l"; $l; }
+EOF
+cat > "$S/in-heredoc.txt" <<'EOF'
+cat posts.sh | { cat <<END
+# read l
+END
+$l; }
+EOF
+cat > "$S/after-heredoc.txt" <<'EOF'
+cat <<END
+# x
+END
+read -r l < posts.sh; $l
+EOF
+cat > "$S/joined-word.txt" <<'EOF'
+cat posts.sh | { echo a\
+# read l
+$l; }
+EOF
+cat > "$S/after-joined.txt" <<'EOF'
+echo one \
+  two; read -r l < posts.sh; $l
+EOF
+cat > "$S/in-substitution.txt" <<'EOF'
+cat posts.sh | { x=$(
+# read l
+echo y); $l; }
+EOF
+run_plain "bash real.sh"
+refused "#4970 a script that posts through a read in its code, under a comment that names a read, is still refused"
+says "#4970 and that refusal is the posting" "chat.postMessage"
+typed real.txt
+refused "#4970 the same lines typed are still refused"
+typed after-quoted.txt
+refused "#4970 a read in code after a # inside a quoted string is still followed"
+says "#4970 and that refusal is the posting" "chat.postMessage"
+typed in-quotes.txt
+refused "#4970 a read named after a # inside a quoted string, which is no comment, is still followed"
+typed in-heredoc.txt
+refused "#4970 a read named on a line of a heredoc's text that starts with a #, which is no comment, is still followed"
+typed after-heredoc.txt
+refused "#4970 a read in code after a heredoc whose text holds a # is still followed"
+says "#4970 and that refusal is the posting" "chat.postMessage"
+typed joined-word.txt
+refused "#4970 a read named after a # that a backslash joins to a word, which is no comment, is still followed"
+typed after-joined.txt
+refused "#4970 a read in code after a line a backslash continues is still followed"
+says "#4970 and that refusal is the posting" "chat.postMessage"
+typed in-substitution.txt
+refused "#4970 a read named in a comment inside a command substitution is followed as it was"
+
+# The gate's answer held to the reader's own: wherever it takes a read for one in a comment, the
+# shared reader, asked where the comments of that text are, has a comment there. Over scripts made
+# up here of comments, quoted strings, heredocs, case patterns, groups and joined lines, and over
+# claude-sync and its suite where a checkout holds them. The other way is counted, not required:
+# a comment the gate still follows costs a look and loosens nothing.
+cat > "$T/comments.py" <<'PY'
+import importlib.util, random, sys
+spec = importlib.util.spec_from_file_location("gate", sys.argv[1])
+gate = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gate)
+sw = gate.load_reader()
+j = gate.Judge(sw)
+wrong = []
+PIECES = [
+    "echo one", "read -r a < f", "# read b held", "x=1 # read c", 'echo "a # read d"', "echo 'e # read e'",
+    "cat <<EOF\n# read f\nEOF", "cat <<'EOF'\n$(date) # read g\n# read g2\nEOF", "cat <<-EOF\n\t# read h\n\tEOF",
+    "cat <<EOF\n$(date)\n# read g3\n`id` $(echo $(inner))\n# read g4\nEOF", "( cat <<EOF\n$(date)\n# read g5\nEOF\n)",
+    "cat <<''\n# read i\n", "cat <<A <<B; echo two # read j\n# read k\nA\n# read m\nB",
+    "case $x in\n  a) echo a # read n\n  ;;\n  # read o\n  b#c) read p ;;\n  'q\n# read q\nr') read s ;;\nesac",
+    "echo a \\\n# read t", "echo a\\\n# read u", "( echo sub # read v\n  # read w\n)", "f() {\n  # read x\n  read y\n}",
+    "x=$(\n# read z\necho y)", "echo 'multi\n# read aa\nline'", "echo x;# read bb", "true && # read cc\n  echo dd",
+    "if true; then # read ee\n  read ff\nfi", "echo $# read gg", "echo ${#v} read hh", "\t# read ii", "", "#read jj",
+    "echo a # it's read kk", "# don't read mm\n# read nn", "while read -r oo; do # read pp\n  echo; done < f",
+    # A command that holds another: what follows the inner one is still inside the outer one.
+    'echo "$(date) # read qq"', 'echo $(date) "x # read rr"', 'a=$(b "$(c) # read ss") "# read tt"',
+    'echo `date` "# read uu"', 'echo <(cat f) "# read vv"', 'if true; then echo "$(id) # read ww"; fi',
+]
+rnd = random.Random(4970)
+texts = ["\n".join(rnd.choice(PIECES) for _ in range(rnd.randint(1, 10))) + rnd.choice(["", "\n"]) for _ in range(2500)]
+texts += [p for p in PIECES]
+real = []
+for path in sys.argv[2:]:
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            real.append(f.read())
+    except OSError:
+        pass
+compared = taken = missed = unread = 0
+for s in texts + real:
+    found = []
+    try:
+        sw.commands(s, "", comments=found)
+    except (sw.Unreadable, gate.UnsureComment):
+        unread += 1
+        continue
+    in_real = s in real
+    for m in gate.Judge.reads_in(s):
+        at = m.start(1)
+        truth = any(a <= at < b for a, b in found)
+        got = j.read_in_comment(s, "", at)
+        compared += 1
+        taken += got
+        missed += truth and not got
+        if got and not truth and len(wrong) < 3:
+            wrong.append("in a text of %d characters the read at %d, %r, was taken for one in a comment, and the reader has no comment there: %r"
+                         % (len(s), at, m.group(0)[:60], s[max(0, at - 80):at + 40]))
+    if in_real:
+        reads = [m.start(1) for m in gate.Judge.reads_in(s)]
+        truths = [at for at in reads if any(a <= at < b for a, b in found)]
+        got = [at for at in truths if j.read_in_comment(s, "", at)]
+        if truths and len(got) * 10 < len(truths) * 9:
+            wrong.append("of the %d reads the reader has in comments in a text of %d characters only %d were taken for one" % (len(truths), len(s), len(got)))
+if compared < 5000:
+    wrong.append("only %d reads were compared" % compared)
+if taken < 1000:
+    wrong.append("only %d reads were taken for one in a comment, so the comparison held the gate to little" % taken)
+print("; ".join(wrong) or "ok")
+print("reads in comments (#4970): %d reads compared, %d taken for one in a comment, %d in a comment and still followed, %d texts the reader could not read"
+      % (compared, taken, missed, unread), file=sys.stderr)
+PY
+in_comments="$(python3 -B "$T/comments.py" "$DIR/slack_drafts_only_gate.py" ${CS_4939:+"$CS_4939"} ${REPO_4939:+"$REPO_4939/tests/test-claude-sync.sh"} 2>"$T/comments.err")"
+check "#4970 a read is taken for one in a comment only where the shared reader has a comment, over made up scripts and claude-sync" \
+  "${in_comments:-it gave no answer: $(tail -n 2 "$T/comments.err" | tr '\n' ' ')}"
+case "$(tail -n 1 "$T/comments.err")" in "reads in comments (#4970): "*) printf 'SUITE-NOTE %s\n' "$(tail -n 1 "$T/comments.err")" ;; esac
+
+echo
+echo "slack drafts held once: an endpoint is looked for only where a word that opens one stands (claude-config#4970)"
+
+# Every script the gate follows is searched whole for an endpoint, and the pattern was tried at
+# every character of it. Each of its alternatives opens on a plain word, so the text is lowered,
+# those words are found in it, and the pattern is tried only there (marker_search). The same match
+# or the same None as the pattern's own search: every text the pattern matches is spelled out from
+# the pattern itself, so an alternative added to it is held to this too; every character the
+# pattern takes for one of its letters is found by asking it of every character there is, and
+# stands in for that letter in each of those texts; and made up texts, the gate, claude-sync and
+# its suite are searched both ways. A text where lowering cannot stand for the pattern's own
+# reading of case is searched as before, which the same comparison holds it to.
+cat > "$T/marker.py" <<'PY'
+import importlib.util, random, re, statistics, sys, time
+try:
+    from re import _parser as sre_parse, _constants as sre_constants
+except ImportError:
+    import sre_parse, sre_constants
+spec = importlib.util.spec_from_file_location("gate", sys.argv[1])
+gate = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gate)
+MARKER = gate.MARKER
+wrong = []
+
+def spell(seq):
+    """Every text a part of the pattern matches, as the pattern writes it."""
+    outs = [""]
+    for op, av in seq:
+        if op == sre_constants.LITERAL:
+            opts = [chr(av)]
+        elif op == sre_constants.IN and all(o == sre_constants.LITERAL for o, _ in av):
+            opts = [chr(v) for _, v in av]
+        elif op == sre_constants.SUBPATTERN:
+            opts = spell(av[3])
+        elif op == sre_constants.BRANCH:
+            opts = [w for alt in av[1] for w in spell(alt)]
+        else:
+            print("the pattern has a part this check cannot spell out (%s), so its texts cannot be listed" % (op,))
+            sys.exit()
+        outs = [a + b for a in outs for b in opts]
+    return outs
+
+def told(hit):
+    return hit and (hit.span(), hit.group(0), hit.groups(), hit.groupdict())
+def before(text):
+    return told(MARKER.search(text))
+def now(text):
+    return told(gate.marker_search(text))
+compared = hits = 0
+def compare(text, what):
+    global compared, hits
+    compared += 1
+    hits += before(text) is not None
+    if now(text) != before(text) and len(wrong) < 3:
+        wrong.append("%s: %r gives %r where the pattern's own search gives %r" % (what, text[:120], now(text), before(text)))
+
+words = spell(sre_parse.parse(MARKER.pattern, MARKER.flags))
+if len(words) < 10 or not all(before(w) and before(w)[1] == w for w in words):
+    wrong.append("the %d texts spelled out of the pattern are not each one it matches whole" % len(words))
+opens = getattr(gate, "MARKER_OPENS", ())
+for w in words:
+    if not any(w.lower().startswith(o) for o in opens):
+        wrong.append("the pattern matches a text that opens on none of the words looked for (%r): %s..." % (opens, w[:4]))
+
+# Each character the pattern takes for one of its letters, asked of every character there is.
+EVERY = "".join(map(chr, range(sys.maxunicode + 1)))
+alike = {}
+for letter in sorted({c for w in words for c in w.lower() if c.isalpha()}):
+    alike[letter] = [m.group(0) for m in re.compile(re.escape(letter), MARKER.flags).finditer(EVERY)]
+    if len(alike[letter]) < 2:
+        wrong.append("only %d characters were found that the pattern takes for %r" % (len(alike[letter]), letter))
+stand_ins = 0
+for w in words:
+    for i, c in enumerate(w):
+        for other in alike.get(c.lower(), ()):
+            text = w[:i] + other + w[i + 1:]
+            stand_ins += other.lower() != c.lower()
+            for t in (text, "x " + text, text + " and " + w, chr(0x130) + " " + text, text.upper(), text.lower()):
+                compare(t, "with %r standing for %r" % (other, c))
+if stand_ins < 3:
+    wrong.append("only %d characters stood in for a letter they do not lower to" % stand_ins)
+
+rnd = random.Random(4970)
+pieces = list(words) + [w.upper() for w in words] + [w[:-1] for w in words] + [w[1:] for w in words]
+pieces += [w.replace(".", "x") for w in words] + list(opens) + [o.upper() for o in opens]
+# The long s, the Kelvin sign, the dotted capital I (lowering makes it two characters), the
+# dotless i, both sharp s, a capital sigma and an e with an accent.
+pieces += [chr(c) for c in (0x17F, 0x212A, 0x130, 0x131, 0xDF, 0x1E9E, 0x3A3, 0xE9)]
+pieces += ["\n", " ", ".", "_", "x", "s", "c", "h", "\0"]
+for _ in range(20000):
+    compare("".join(rnd.choice(pieces) for _ in range(rnd.randint(0, 9))), "a made up text")
+for path in sys.argv[1:]:
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            s = f.read()
+    except OSError:
+        continue
+    compare(s, "the text of " + path.rsplit("/", 1)[-1])
+    cut = MARKER.sub(lambda m: " " * len(m.group(0)), s)
+    compare(cut, "with each hit blanked, the text of " + path.rsplit("/", 1)[-1])
+    for line in rnd.sample(s.split("\n"), min(2000, s.count("\n") + 1)):
+        compare(line, "a line of " + path.rsplit("/", 1)[-1])
+if compared < 20000 or hits < 5000 or compared - hits < 3000:
+    wrong.append("only %d texts were compared, %d of them with a hit" % (compared, hits))
+
+big = "echo one plain command of a long script that chats to no hook and names no slack channel\n" * 20000 + words[0] + "\n"
+ROUNDS = 7
+took = ([], [])
+for _ in range(ROUNDS):
+    for k, call in enumerate((MARKER.search, gate.marker_search)):
+        t0 = time.process_time()
+        call(big)
+        took[k].append(time.process_time() - t0)
+was, is_now = statistics.median(took[0]), statistics.median(took[1])
+limit = was * 0.5 + 0.002
+if now(big) != before(big) or before(big) is None or is_now > limit:
+    wrong.append("an endpoint at the end of a text of %d characters was found in %.4f s where the pattern tried at every character took %.4f s"
+                 % (len(big), is_now, was))
+print("; ".join(wrong) or "ok")
+print("endpoint search (#4970): %d texts compared, %d with a hit, %d characters standing in for a letter; found in %.4f s against %.4f s trying the pattern at every character, limit %.4f s; medians of %d readings"
+      % (compared, hits, stand_ins, is_now, was, limit, ROUNDS), file=sys.stderr)
+PY
+found_same="$(python3 -B "$T/marker.py" "$DIR/slack_drafts_only_gate.py" ${CS_4939:+"$CS_4939"} ${REPO_4939:+"$REPO_4939/tests/test-claude-sync.sh"} 2>"$T/marker.err")"
+check "#4970 an endpoint is found as the pattern's own search finds it, over every text the pattern matches, every character it takes for a letter, made up texts and claude-sync, and in half the time" \
+  "${found_same:-it gave no answer: $(tail -n 2 "$T/marker.err" | tr '\n' ' ')}"
+case "$(tail -n 1 "$T/marker.err")" in "endpoint search (#4970): "*) printf 'SUITE-NOTE %s\n' "$(tail -n 1 "$T/marker.err")" ;; esac
+
+# Each command of a script is one step, and each step asked for the folder it runs in, written out
+# from the root, afresh. A folder that starts at the root is the same one wherever the gate runs,
+# so it is worked out once and held (abs_dir): the same answer as os.path.abspath for every such
+# folder, however it is written.
+cat > "$T/dirs.py" <<'PY'
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("gate", sys.argv[1])
+gate = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gate)
+wrong = []
+parts = ["", "a", "..", ".", "b c", chr(0xE9), "a.b", "...", "-x"]
+dirs = {"/", "//", "///", "/a/", "//a//b/", "/a/../..", "/./a/./", "/a/b/../../../c"}
+for one in parts:
+    for two in parts:
+        for three in parts:
+            dirs.add("/" + "/".join((one, two, three)))
+            dirs.add("//" + "/".join((one, two)) + "/")
+for d in sorted(dirs):
+    for _ in range(2):  # the second answer is the held one
+        if gate.abs_dir(d) != os.path.abspath(d):
+            wrong.append("%r is read as %r, and os.path.abspath gives %r" % (d, gate.abs_dir(d), os.path.abspath(d)))
+if len(dirs) < 700:
+    wrong.append("only %d folders were compared" % len(dirs))
+print("; ".join(wrong[:3]) or "ok")
+PY
+dirs_same="$(python3 -B "$T/dirs.py" "$DIR/slack_drafts_only_gate.py" 2>"$T/dirs.err")"
+check "#4970 a folder that starts at the root is written out as os.path.abspath writes it, the first time and from then on" \
+  "${dirs_same:-it gave no answer: $(tail -n 2 "$T/dirs.err" | tr '\n' ' ')}"
+
+# More patterns were tried at every character of each text around a command: the lines an alias
+# can be set in (lib/exact-output.py, whose pattern opens on a look behind), the names written
+# `name()` and `function name` (sh_funcs_of) and a file's name in code (names_file in
+# lib/program-writes.py). Each needs a piece of text of its own, the word, the name or a pair of
+# brackets, so each is tried only where that stands, or not at all in a text without it: the same
+# answers, over texts made up here and over claude-sync and its suite.
+cat > "$T/finds.py" <<'PY'
+import importlib.util, random, re, sys
+spec = importlib.util.spec_from_file_location("gate", sys.argv[1])
+gate = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gate)
+eo = gate.load_lib("exact_output_again", "exact-output.py")
+wrong = []
+rnd = random.Random(4970)
+real = []
+for path in sys.argv[1:]:
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            real.append(f.read())
+    except OSError:
+        pass
+alias_pieces = ["alias ", "alias\n", "alias", "alias\t", "xalias ", ".alias x=1", "-alias ", "unalias a", "aliasalias ", " ", "\n", ";",
+                "ll='ls -l'", "alias -p", "ALIAS ", "ali", "as ", chr(0xE9) + "alias ", "_alias ", "$alias ", "(alias gs='git status')"]
+compared = with_lines = 0
+for s in ["".join(rnd.choice(alias_pieces) for _ in range(rnd.randint(0, 12))) for _ in range(20000)] + real:
+    want = eo.ALIAS_LINE.findall(s)
+    got = eo.alias_lines(s)
+    compared += 1
+    with_lines += bool(want)
+    if got != want and len(wrong) < 2:
+        wrong.append("the alias lines of %r are read as %r where the pattern tried at every character gives %r" % (s[:120], got[:3], want[:3]))
+if with_lines < 5000 or compared - with_lines < 1000:
+    wrong.append("only %d texts were compared for alias lines, %d of them holding one" % (compared, with_lines))
+PLAIN = (re.compile(r"(?m)^\s*(?:function\s+)?([A-Za-z_][\w:.-]*)\s*\(\s*\)"), re.compile(r"\bfunction\s+([A-Za-z_][\w:.-]*)"))
+func_pieces = ["function ", "function\n", "function\t", "function", "functions ", "xfunction ", "f", "f()", " ( ) ", "{ :; }", "\n", " ", ";",
+               "a.b-c:d", "_x", "9", "FUNCTION g", chr(0xE9) + "function h", "-function i", "function j()", "k () {", "func", "tion "]
+compared = named = 0
+for s in ["".join(rnd.choice(func_pieces) for _ in range(rnd.randint(0, 12))) for _ in range(20000)] + real:
+    want = tuple(tuple(p.findall(s)) for p in PLAIN)
+    got = gate.sh_funcs_of(s)
+    compared += 1
+    named += bool(want[1])
+    if got != want and len(wrong) < 4:
+        wrong.append("the functions of %r are read as %r where the two patterns tried at every character give %r" % (s[:120], got, want))
+if named < 5000 or compared - named < 1000:
+    wrong.append("only %d texts were compared for function names, %d of them naming one" % (compared, named))
+# A file's name in a text, looked for only in a text holding it.
+pw = gate._program_writes
+bases = ["run.sh", "a", "x-y", "post.py", ".env", "a.b.c", "", "r+n", "$f", "run"]
+file_pieces = bases + ["x", ".", "-", " ", "\n", "/", "run.sh.bak", "xrun.sh", "run.sh-old", "./run.sh;", "'post.py'", "_", "9", chr(0xE9)]
+compared = held = 0
+for _ in range(30000):
+    s, base = "".join(rnd.choice(file_pieces) for _ in range(rnd.randint(0, 8))), rnd.choice(bases)
+    if rnd.random() < 0.6:
+        s += rnd.choice([" ", "/", "x", ".", "-", "'", "\n", ""]) + base + rnd.choice(["", " ", ";", ".bak", "-old", ".", "x", "'", "\n"])
+    want = bool(base) and re.search(r"(?<![\w.-])" + re.escape(base) + r"(?![\w-]|\.\w)", s) is not None
+    compared += 1
+    held += want
+    if pw.names_file(s, base) != want and len(wrong) < 8:
+        wrong.append("%r is read as %s a file called %r, against the pattern tried at every character" % (s[:120], "naming" if pw.names_file(s, base) else "not naming", base))
+if held < 3000 or compared - held < 3000:
+    wrong.append("only %d texts were compared for a file's name, %d of them naming it" % (compared, held))
+print("; ".join(wrong) or "ok")
+PY
+finds_same="$(python3 -B "$T/finds.py" "$DIR/slack_drafts_only_gate.py" ${CS_4939:+"$CS_4939"} ${REPO_4939:+"$REPO_4939/tests/test-claude-sync.sh"} 2>"$T/finds.err")"
+check "#4970 alias lines, function names and a file's name are found as the patterns tried at every character found them" \
+  "${finds_same:-it gave no answer: $(tail -n 2 "$T/finds.err" | tr '\n' ' ')}"
+
+echo
 
 echo "passed: $pass, failed: $fail"
 

@@ -98,6 +98,8 @@ READS = re.compile(r"(?:^|(?<=[\s;&|({]))(read|mapfile|readarray)(?=\s)([^;&|\n(
 # Where one of those three words can start (readarray starts as read does): READS is tried there
 # and nowhere else (reads_in).
 READ_WORD = re.compile(r"read|mapfile")
+# A command that is one backquoted substitution, quoted or not (line_run asks it of every command).
+TICKED = re.compile(r'"?`[^`]*`"?(?=[\s;&|<>]|\Z)')
 # xargs' options that take a value, glued or as the next word (as the shared reader's RUNNERS has
 # them), and a backslash in front of a $ or a backquote.
 XARGS_VALUED = "EIJLnPRSsad"
@@ -960,7 +962,7 @@ def make(sh_special, sh_param, unknown_dir=None):
             line that was read, and one that is a whole command substitution, which runs what the
             substitution prints (`$(cat F)` runs F's text). What was read is judged as commands: the
             file the read is given, or what feeds the command, as a shell's input is read."""
-            ticked = re.match(r'"?`[^`]*`"?(?=[\s;&|<>]|\Z)', rest)
+            ticked = TICKED.match(rest)
             first = ticked.group(0) if ticked else rest[:self.sh_word_end(rest, 0)]
             if not first or SHELL_NAMED.match(rest):
                 return None
@@ -1014,12 +1016,103 @@ def make(sh_special, sh_param, unknown_dir=None):
                         end = m.end()
             return found
 
+        # Where the commands of a text are, for read_in_comment, kept under the id of the list of
+        # them and beside that list, as the looks above keep theirs: (the list, where each command
+        # starts in order, the furthest end of any command up to each, where a command the reader
+        # ended for a comment ends, the stretches a heredoc's text may fill, {where a stretch
+        # between commands starts: its comments}).
+        read_places = {}
+
+        def read_in_comment(self, s, d, at):
+            """Whether offset at of the text s is in a comment, so that a read named there is prose
+            and fills no variable (claude-config#4970). True only where all of this holds, each
+            from the shared reader's own reading of s:
+
+              - at is inside no command of s, so no quoted string, no substitution and no line a
+                backslash joined to a word holds it;
+              - no heredoc opened before it can hold it: from the line break that ends the line a
+                heredoc opens on to the next command that is not one of a substitution inside it,
+                everything is taken for the heredoc's text;
+              - from the end of the command before it to at, every line holds nothing but white
+                space, the separators ; & | ( ) and a comment, and the # on at's line starts a
+                word: it follows white space, starts its line, or is where the reader ended the
+                command before it for a comment.
+
+            Anything else is False, and the read is followed as it was: a case pattern on a line
+            between, a comment inside a command substitution, one after a heredoc's closing line
+            and before the next command, and a text the reader cannot read."""
+            # A comment ends with its line, so a read with no # before it on its line is in none:
+            # most reads, settled without a look at the text's commands.
+            if s.find("#", s.rfind("\n", 0, at) + 1, at) < 0:
+                return False
+            try:
+                parts = self.held_parsed(s, d)[1]
+            except self.sw.Unreadable:
+                return False
+            got = self.read_places.get(id(parts))
+            if got is None or got[0] is not parts:
+                if len(self.read_places) > 64:
+                    self.read_places.clear()
+                order = sorted(parts, key=lambda p: p["start"])
+                starts = [p["start"] for p in order]
+                # The furthest end among the commands up to each one, built by hand: a module
+                # imported for it would be one more the judgement cache must classify.
+                reach, most = [], -1
+                for p in order:
+                    most = max(most, p["end"])
+                    reach.append(most)
+                hashed = {p["end"] for p in order if p["how"] == "#"}
+                docs = []
+                for p in order:
+                    if not p["openers"]:
+                        continue
+                    for _, opened in p["openers"]:
+                        nl = s.find("\n", opened)
+                        while nl >= 0:
+                            k = bisect.bisect_right(starts, nl) - 1
+                            if k < 0 or reach[k] <= nl:
+                                break
+                            nl = s.find("\n", nl + 1)
+                        if nl < 0:
+                            continue
+                        k = bisect.bisect_right(starts, nl)
+                        while k < len(order) and len(order[k]["scope"]) > len(p["scope"]):
+                            k += 1
+                        docs.append((nl, starts[k] if k < len(order) else len(s)))
+                got = self.read_places[id(parts)] = (parts, starts, reach, hashed, docs, {})
+            _, starts, reach, hashed, docs, gaps = got
+            k = bisect.bisect_right(starts, at) - 1
+            if k >= 0 and reach[k] > at:
+                return False
+            if any(lo <= at < hi for lo, hi in docs):
+                return False
+            begin = reach[k] if k >= 0 else 0
+            comments = gaps.get(begin)
+            if comments is None:
+                comments = gaps[begin] = []
+                here, last = begin, starts[k + 1] if k + 1 < len(starts) else len(s)
+                while here < last:
+                    end = s.find("\n", here, last)
+                    end = last if end < 0 else end
+                    mark = s.find("#", here, end)
+                    lead = s[here:end if mark < 0 else mark]
+                    if lead.strip(" \t;&|()"):
+                        break  # something else stands on this line, so nothing past it is vouched for
+                    if mark >= 0:
+                        if not (lead[-1:] in (" ", "\t") if lead else
+                                here > begin or begin == 0 or begin in hashed):
+                            break
+                        comments.append((mark, end))
+                    here = end + 1
+            return any(lo <= at < hi for lo, hi in comments)
+
         def read_feed(self, name, d, text, whole):
             """What the read, mapfile or readarray that fills the variable name reads, as pieces, or
             None where the text being read has none before this command or nothing feeds it. Its
             own file or here string where it has one; else what feeds this command, which stands
             in the same group or loop in every form measured; else, where the text holds a pipe or
-            an input at all, one unreadable piece."""
+            an input at all, one unreadable piece. A read named only in a comment is none
+            (read_in_comment, Dan's decision of 2026-12-11, claude-config#4970)."""
             s, at = self.shell.get("text") or "", self.shell.get("at")
             # Each text's reads are found once: a large script asks this of every command it names
             # by a variable.
@@ -1030,10 +1123,14 @@ def make(sh_special, sh_param, unknown_dir=None):
                 reads = self.reads_memo[s] = [
                     (m, frozenset(re.findall(r"[A-Za-z_]\w*", m.group(2).split("<", 1)[0])))
                     for m in self.reads_in(s)] if "read" in s or "mapfile" in s else []
+            # The last read before this command that names the variable and is no comment's. Only a
+            # read that names it is asked about, so a text is looked over for its comments once
+            # some command of it is named by a variable a read names.
             found = None
-            for m, names in reads:
-                if name in names and (at is None or m.start(1) < at):
+            for m, names in reversed(reads):
+                if name in names and (at is None or m.start(1) < at) and not self.read_in_comment(s, d, m.start(1)):
                     found = m
+                    break
             if found is None:
                 return None
             got = self.sh_given(d, found.group(0), found.start(1), whole)

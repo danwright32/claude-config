@@ -9978,6 +9978,42 @@ commands; twelve calls under an `exec`: 4,002 looks at 337 commands), holds the 
 the time of the search it replaces, and compares each new look with the one it replaces over 300
 scripts made up there and over `claude-sync` and its suite.
 
+A `read` named only in a comment fills no variable, and since 2026-12-11 the gate does not follow
+one (#4970, Dan's decision of that day). The reader asks the shared reader of shell text where the
+comments of the script stand (`read_in_comment`), so a `#` inside quotes, in a here document's
+text or joined to a word by a backslash is no comment and a read after it is followed as before,
+and so is a read in a comment inside a command substitution. Nothing else about what the gate
+follows changed: a script that posts through a read in its code is refused as it was. The rule
+saves no steps: one lesson is 23,938 steps of the gate's step clock before and after, measured
+2026-12-11.
+
+The same change cut what the gate costs without changing a verdict, to give three cost rows room
+under their lines. On main's CI on 2026-12-11 (nine runs ending about 3:58 PM ET) the budget row
+for the pull request review suite stood at 0.808 against its line of 0.813, the live suite row at
+0.834 against 0.896 and the gate's own suite row at 0.722 against 0.800. The savings:
+
+- the endpoint pattern was tried at every character of every script read. It is now tried only
+  where one of the three words an endpoint can open with stands (`marker_search`), and the
+  pattern's own search still answers for a text holding a character that lower casing changes the
+  length of, or the long s;
+- patterns written out at each call in the shell reader are compiled once;
+- a folder that starts at the root is written out in full once for each folder (`abs_dir`);
+- alias lines, function names and a file's name are looked for only in a text that holds the
+  word, the brackets or the name they need (`alias_lines`, `sh_funcs_of`, `names_file`).
+
+Timed base against branch in interleaved rounds on the personal MacBook on 2026-12-11 (processor
+seconds, middle reading): the budget row's judgement 5.043 s and 4.428 s (12.2 percent less, seven
+rounds, load 28 to 25), the live suite's 6.087 s and 5.866 s (3.6 percent less, seven rounds, load
+25 to 17), the gate's own suite's 1.035 s and 1.003 s (3.0 percent less, nine rounds, load 17 to
+16) and one lesson's 2.919 s and 2.822 s (3.3 percent less, five rounds, load 16 to 13). The step
+clock counted the same steps before and after for each (73,436, 47,178, 3,175 and 23,938). No
+limit and no line was changed. What the rows read on CI is known only once nine runs of main
+carry the change. The budget row is wall seconds with no yardstick, and across 25 runs of main on
+2026-12-11 it read from 0.418 to 1.265 of its limit, so its room depends more on the runners a
+window drew than on this saving. The suite compares each new look with the one it replaces: every
+text the endpoint pattern can match and every character it takes for a letter, 20,000 made up
+texts and `claude-sync`, and holds the endpoint search to half the time of the pattern's own.
+
 Three things that pull request left were settled on 2026-11-21 (#3255), all measured that day on the
 personal MacBook with a unit at 0.097 s:
 
@@ -10132,6 +10168,18 @@ reads the cold row, which was measured on those runs, so nothing else watches a 
 unfilled. The same suite holds it, on lines written as a
 part's log holds them. The same rule over saved logs, one per run, newest first, is
 `python3 tools/gate-cost-rows.py margins <logs>`, for a person reading CI's logs.
+
+A row short of room is named before it turns main red (#4970). Once the walk has judged the rows
+it asks `python3 tools/gate-cost-rows.py room` of the same shares, and each row whose middle leaves
+under 5 percent of room against its line (`ROOM_PERCENT`) is named in one warning in the deal
+job's log, titled "Drafts gate cost rows short of room", with its room, its line and its middle.
+For a row held within its limit the room is how far its middle is under its line, as a share of the
+line; for a control, how far over. A row already past its line is named there as past it. It is a
+report: neither answer reads it, no exit code changes, and a walk where every row has room prints
+no such line. A room reader that fails says so in a warning of its own, so silence only ever means
+room. Over the rows main's CI printed on 2026-12-11 it names the budget row alone on the newest
+window read that day (a middle of 0.808 against its line of 0.813, 0.6 percent of room) and no row
+on a window from earlier the same day. The suites of the rule and of the walk hold it.
 
 Unmeasured cannot last (#3863, Dan's decision of 2026-11-29). After every walk the deal job runs
 the tool's `settle` mode, which counts the pushes to main in a row on which the second check gave
