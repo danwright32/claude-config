@@ -1255,6 +1255,9 @@ miss=""
 grep -qE 'HOOK_TESTS_RESULTS:[[:space:]]*\$\{\{ runner\.temp \}\}/suite-results' <<< "$gr_env" || miss="$miss the runner keeps no results to read;"
 grep -qE 'ci-suite-growth\.py collect --results "\$RUNNER_TEMP/suite-results"' <<< "$gr_col" || miss="$miss no part collects its suites' seconds;"
 grep -qE 'ci-suite-growth\.py collect .*\|\|' <<< "$(tr -d '\\\n' <<< "$gr_col")" || miss="$miss a part whose seconds cannot be read fails;"
+# The collect names the tool by a path from the checkout, and its failure only reports, so a cd
+# earlier in the step that outlasts its block would make it fail on every run and read as success.
+! grep -qE '^[[:space:]]*cd[[:space:]]' <<< "$gr_col" || miss="$miss a cd outlasts its block, so the collect runs outside the checkout;"
 grep -qE 'suite-seconds\.tsv' <<< "$gr_up" || miss="$miss the seconds never reach the fan in;"
 grep -qE "if:.*$REUSED == ''" <<< "$gr" || miss="$miss it runs on a reuse too;"
 grep -qE 'continue-on-error:[[:space:]]*true' <<< "$gr" || miss="$miss it can fail the run;"
