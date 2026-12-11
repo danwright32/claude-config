@@ -85,6 +85,12 @@ export type JobWatch = {
   toldLookFailed: boolean
   harness?: string
   measured?: 'runs' | 'unknown'
+  /**
+   * #4791: what of the process group a finished job still runs in is safe to stop, as last read of
+   * that group: whether every process in it is the job's own, the pids that are, and whether one is
+   * the Claude Code process; or unread when ps could not list it. Only ever used for that group.
+   */
+  stoppable?: { group: number; whole: boolean; own: number[]; claude: boolean } | { group: number; unread: true }
   stalledBy?: 'silent' | 'repeating'
   /** #1976: each of the job's logs by path, with its size at the last look that could read it. */
   logSizes?: Record<string, number>
