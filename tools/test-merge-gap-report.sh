@@ -26,6 +26,7 @@ ok(){ pass=$((pass + 1)); }
 bad(){ fail=$((fail + 1)); echo "FAIL: $1"; }
 check_eq(){ if [[ "$3" == "$2" ]]; then ok; else bad "$1"; echo "  expected: $2"; echo "  actual:   ${3:0:3000}"; fi; }
 check(){ if [[ "$3" == *"$2"* ]]; then ok; else bad "$1"; echo "  expected to contain: $2"; echo "  actual: ${3:0:3000}"; fi; }
+check_not(){ if [[ "$3" != *"$2"* ]]; then ok; else bad "$1"; echo "  must not contain: $2"; echo "  actual: ${3:0:3000}"; fi; }
 
 # --- the fake gh, as in payload/hooks/test-merge-ahead.sh: the endpoint names its answer file.
 BIN="$WORKDIR/bin"; mkdir -p "$BIN"
@@ -62,8 +63,11 @@ if [ "$ep" = graphql ] && [[ "$q" =~ (p[0-9]+): ]]; then ep="graphql_${BASH_REMA
 key="$(printf '%s' "$ep" | tr -c 'A-Za-z0-9' '_')"
 # <name>.502 answers HTTP 502 with gh's log of it, so the helper sees a server error.
 [ -e "$FX/$key.502" ] && GHA_FAKE_STATUS="502 Bad Gateway"
+# <name>.429 answers a secondary rate limit: HTTP 429 with the allowance left.
+[ -e "$FX/$key.429" ] && GHA_FAKE_STATUS="429 Too Many Requests"
 . "$GHA_FAKE_LOG_LIB" && gha_fake_log
 [ -e "$FX/$key.502" ] && { printf '%s' '{"message":"Server Error"}'; echo "gh: Server Error (HTTP 502)" >&2; exit 1; }
+[ -e "$FX/$key.429" ] && { printf '%s' '{"message":"You have exceeded a secondary rate limit"}'; echo "gh: Too Many Requests (HTTP 429)" >&2; exit 1; }
 [ -e "$FX/$key.fail" ] && { echo "gh: HTTP 502" >&2; exit 1; }
 [ -e "$FX/$key" ] && { cat "$FX/$key"; exit 0; }
 echo "fake gh: unexpected call $ep" >&2; exit 3
@@ -251,6 +255,27 @@ check "#4830 ... the window unmeasured" "UNMEASURED: GitHub did not answer for t
 check "#4830 ... and the server error named in the report" "merge-gap: GitHub answered HTTP 502 on each of 4 tries to gh api repos/$R/actions/runs/41/jobs" "$out"
 check_eq "#4830 ... after waits of 2, 8 and 32 seconds and none for a reset" "2|8|32" "$(cut -d' ' -f1 "$FX/sleeps" | paste -sd'|' -)"
 check_eq "#4830 ... and its checkpoint closed" "" "$(ls "$GH_ALLOWANCE_CHECKPOINT_DIR"/merge-gap-report/ 2>/dev/null)"
+
+# A secondary rate limit on every try is named as one, never as a server error.
+world; : > "$FX/$(key "repos/$R/actions/runs/41/jobs?filter=latest&per_page=100&page=1").429"
+out="$(GHA_FAKE_ALLOWANCE="core 4000" bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"
+check "#4830 a run's jobs GitHub answers 429 on every try are named in the report" "merge-gap: GitHub answered HTTP 429 on each of 4 tries to gh api repos/$R/actions/runs/41/jobs" "$out"
+check "#4830 ... as a secondary rate limit" "page=1, a secondary rate limit, not the hourly allowance." "$out"
+check_not "#4830 ... never as a server error" "server error" "$out"
+
+# A setting it cannot read is refused before anything is asked or kept.
+world
+out="$(MERGE_GAP_TREE_BATCH=0 bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"; rc=$?
+check_eq "#4830 a tree batch it cannot read is a usage error" "64" "$rc"
+check_eq "#4830 ... before any call" "0" "$(cat "$FX/gh-calls" 2>/dev/null | grep -c .)"
+check_eq "#4830 ... and before a checkpoint is opened, so the next run starts fresh" "" "$(ls "$GH_ALLOWANCE_CHECKPOINT_DIR"/merge-gap-report/ 2>/dev/null)"
+
+# Started under a run id a parent already tried past server errors in, it counts only its own tries.
+world
+own="$(bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1 | grep -o 'merges=4 .* calls=[0-9]*')"
+world; printf '...' > "$GH_ALLOWANCE_STATE_DIR/gh-allowance-stop.gapparent.tries"
+out="$(GHA_RUN=gapparent bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"
+check "#4830 a report under a parent's run id counts none of the parent's extra tries as its calls" "$own" "$out"
 
 # =================================================================================================
 # 2. Several windows: each said alone, then the spread across the ones that measured anything.

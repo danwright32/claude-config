@@ -70,7 +70,8 @@
 #
 # REFUSED FOR THE RATE LIMIT. A 403 or 429 whose X-Ratelimit-Remaining is 0 stops the run as an answer
 # under the floor does, and the call returns 75, never gh's own exit, so a reader tells it apart from
-# a server error. Its body is not printed.
+# a server error. A read's refusal body is not printed; a write's output reaches the caller as gh
+# writes it, before the refusal is known, and a refused write is never made again, the wait or not.
 #
 # THE WAIT. With GH_ALLOWANCE_WAIT=1 (exported, so a child and the Python twin wait too) a stopped
 # run waits in place of refusing: the next call sleeps until GitHub's reset and 5 seconds more,
@@ -91,7 +92,7 @@
 # alone (700 and 600). The answers are GitHub's own bodies, so a reader keeps them only while a run
 # could still resume: it closes the checkpoint when it ends on its own, whatever it found, and keeps
 # it only when it was stopped or killed. A folder left more than a day is removed by the next open
-# of that NAME.
+# of any checkpoint, whatever its NAME.
 #   gha_checkpoint_open NAME KEY    sets and exports GHA_CHECKPOINT; GHA_CKPT_RESUMED is the first
 #                                   run's start (epoch seconds) when it resumed, empty when fresh, and
 #                                   GHA_CKPT_KEPT how many answers it can read back. 1 when the
@@ -325,10 +326,18 @@ gha__is_read(){
 }
 # How a person names the call: `gh api <endpoint>`, or gh's first two words.
 gha__what(){
-  local a
+  local a skip=0
   if [ "${1:-}" = api ]; then
     shift
-    for a in "$@"; do case "$a" in -*) ;; *) printf 'gh api %s' "$a"; return ;; esac; done
+    # The endpoint is the first word that is neither an option nor an option's value.
+    for a in "$@"; do
+      if [ "$skip" = 1 ]; then skip=0; continue; fi
+      case "$a" in
+        -X|--method|-H|--header|-f|-F|--field|--raw-field|--input|-q|--jq|-t|--template|--hostname|--cache|-p|--preview) skip=1 ;;
+        -*) ;;
+        *) printf 'gh api %s' "$a"; return ;;
+      esac
+    done
     printf 'gh api'; return
   fi
   printf 'gh %s %s' "${1:-}" "${2:-}"
@@ -366,8 +375,9 @@ gha_checkpoint_open(){   # NAME KEY
     echo "gh-allowance: the checkpoint folder ${base%/}/$name could not be made, so this run keeps no checkpoint and a stopped run would start again from the beginning." >&2
     return 1
   fi
-  # Another run's checkpoint of this NAME left more than a day is removed.
-  find "${base%/}/$name" -mindepth 1 -maxdepth 1 -type d -mtime +1 -exec rm -rf {} + 2>/dev/null
+  # A checkpoint of any reader left more than a day (1440 minutes) is removed, since it holds
+  # GitHub's own answers and a reader that never runs again would leave it for good.
+  find "${base%/}" -mindepth 2 -maxdepth 2 -type d -mmin +1440 -exec rm -rf {} + 2>/dev/null
   if [ -d "$dir" ]; then
     started="$(gha__num "$(cat "$dir/started" 2>/dev/null)" 0)"
     if [ "$started" -gt 0 ] && [ $(( now - started )) -le "$age" ] && ( umask 077 && mkdir -p "$dir/kept" ); then
@@ -375,6 +385,8 @@ gha_checkpoint_open(){   # NAME KEY
       # its body, so a body is never found in kept/ without the link it pages on with.
       for f in "$dir"/n.*; do [ -e "$f" ] && mv -f "$f" "$dir/kept/"; done
       for f in "$dir"/a.*; do [ -e "$f" ] && mv -f "$f" "$dir/kept/"; done
+      # The read backs counted are this run's own, so a reader's count of calls stays right.
+      rm -f "$dir/replays"
       GHA_CKPT_RESUMED="$started"
       for f in "$dir"/kept/a.*; do [ -e "$f" ] && [ -e "$dir/kept/n.${f##*/a.}" ] && GHA_CKPT_KEPT=$(( GHA_CKPT_KEPT + 1 )); done
     else
@@ -434,6 +446,10 @@ gha__keep(){
 }
 
 # --- one call -------------------------------------------------------------------------------------
+gha__say_refused(){   # gh's arguments
+  gha_stopped || GHA_SAID="GitHub refused the call for the rate limit"
+  printf '%s %s. GitHub refused %s for the rate limit.\n' "$GHA_MARK" "$GHA_SAID" "$(gha__what "$@")" >&2
+}
 gha__one(){
   local vals rc unread all rest body key="" read=0 tries=0 refusals=0 max delay base waits="" said f
   # $1 = the refusal's closing words, then gh's arguments.
@@ -459,6 +475,7 @@ gha__one(){
       rc="$(gha__num "${vals##*$'\036'}" 1)"
       gha__judge
       body=""
+      if [ "$rc" -ne 0 ] && gha__refused; then gha__say_refused "$@"; return "$GHA_STOP_EXIT"; fi
     else
       # A read's answer is held in memory until it is known good, so a try that failed never
       # reaches the caller: its body, then the reading after a \035 mark, then the exit after \036.
@@ -475,8 +492,7 @@ gha__one(){
       if [ "$rc" -ne 0 ] && gha__refused; then
         refusals=$(( refusals + 1 ))
         if [ "${GH_ALLOWANCE_WAIT:-0}" = 1 ] && [ "$refusals" -le "$max" ]; then continue; fi
-        gha_stopped || GHA_SAID="GitHub refused the call for the rate limit"
-        printf '%s %s. GitHub refused %s for the rate limit.\n' "$GHA_MARK" "$GHA_SAID" "$(gha__what "$@")" >&2
+        gha__say_refused "$@"
         return "$GHA_STOP_EXIT"
       fi
       if [ "$rc" -ne 0 ] && gha__transient && [ "$tries" -lt "$max" ]; then
@@ -493,7 +509,10 @@ gha__one(){
         # "2, 8 and 32": every wait but the last joined by commas, the last by and.
         case "$waits" in *' '*) waits="${waits% *} and ${waits##* }"; waits="${waits// /, }"; waits="${waits//, and, / and }" ;; esac
         said="GitHub answered HTTP $GHA_R_STATUS to \`$(gha__what "$@")\` on each of $(( tries + 1 )) tries, waiting $waits seconds between them, so the call failed"
-        gha__notice "gh-allowance: $said. A server error is not the allowance running out, so it was not waited on as one."
+        case "$GHA_R_STATUS" in
+          5*) gha__notice "gh-allowance: $said. A server error is not the allowance running out, so it was not waited on as one." ;;
+          *) gha__notice "gh-allowance: $said. A secondary rate limit is not the hourly allowance running out, so it was not waited on as one." ;;
+        esac
         printf 'HTTP %s on each of %s tries\n' "$GHA_R_STATUS" "$(( tries + 1 ))" > "$(gha__fail_file)" 2>/dev/null
       fi
       [ "$rc" -ne 0 ] || [ -z "$key" ] || gha__keep "$key" "$body"

@@ -493,6 +493,11 @@ scenario $'core 4000 5000 1796938557 - 403 30\t{"message":"secondary rate limit"
 out="$(run_sh 'gha_gh api repos/a/b; echo "rc=$?"')"
 check "#4830 a secondary rate limit is tried again after GitHub's Retry-After" $'[9]\nrc=0' "$out"
 check_eq "#4830 ... waiting the 30 seconds it named" "30 after 1|" "$(sleeps)"
+scenario $'core 4000 5000 1796938557 - 429\t{"m":1}' $'core 3999 5000 1796938557 - 429\t{"m":2}' $'core 3998 5000 1796938557 - 429\t{"m":3}' $'core 3997 5000 1796938557 - 429\t{"m":4}'
+out="$(run_sh 'gha_gh api repos/a/b; echo "rc=$?"; gha_failed')"
+check "#4830 a secondary rate limit on every try is named as one" "on each of 4 tries, waiting 2, 8 and 32 seconds between them, so the call failed. A secondary rate limit is not the hourly allowance running out" "$out"
+check "#4830 ... read back in short by its status" "HTTP 429 on each of 4 tries" "$out"
+check_not "#4830 ... and never called a server error" "server error" "$out"
 scenario $'core 4000 5000 1796938557 - 403\t{"message":"Resource not accessible"}' $'core 3999 5000 1796938557 -\t[9]'
 out="$(run_sh 'gha_gh api repos/a/b; echo "rc=$?"')"
 check_eq "#4830 a 403 with allowance left and no Retry-After is a refusal, never tried again" "1|" "$(calls)|$(sleeps)"
@@ -520,6 +525,12 @@ check "#4830 ... saying it stopped for the allowance" "STOPPED FOR THE GITHUB AL
 check_not "#4830 ... and printing no refusal body as an answer" "API rate limit exceeded\"}" "$out"
 check "#4830 ... the next call is not made" "rc2=75" "$out"
 check_eq "#4830 ... and nothing is tried again or waited on" "1|" "$(calls)|$(sleeps)"
+
+scenario $'core 0 5000 1796938557 - 403\t{"message":"API rate limit exceeded"}' $'core 4999 5000 1796938557 -\t[9]'
+out="$(GH_ALLOWANCE_WAIT=1 run_sh 'gha_gh api -X POST repos/a/b/issues -f title=x; echo "rc=$?"')"
+check "#4830 a write GitHub refuses for the rate limit returns 75 as a read does" "rc=75" "$out"
+check "#4830 ... saying GitHub refused it for the rate limit" "GitHub refused gh api repos/a/b/issues for the rate limit" "$out"
+check_eq "#4830 ... and is never made again, even with the wait on" "1|" "$(calls)|$(sleeps)"
 
 scenario $'core 0 5000 1796938557 - 403\t{"message":"API rate limit exceeded"}' $'core 4999 5000 1796938557 -\t[9]'
 out="$(GH_ALLOWANCE_WAIT=1 run_sh 'gha_gh api repos/a/b; echo "rc=$?"')"
@@ -616,6 +627,27 @@ out="$(run_sh 'gha_checkpoint_open pin k; gha_checkpoint_value now 111; echo; gh
 check_eq "#4830 a value a run pins in its checkpoint is the first one given" $'111\n111' "$out"
 out="$(run_sh 'gha_checkpoint_open pin k; gha_checkpoint_value now 333')"
 check_eq "#4830 ... and a resumed run reads it back" "111" "$out"
+
+# A checkpoint left more than a day, of any reader, is removed by the next open of any. The sweep
+# reads the folders' own times, so these are set on disk, a day and an hour back and a day less one.
+hours_ago(){ date -v-"$1"H +%Y%m%d%H%M 2>/dev/null || date -d "$1 hours ago" +%Y%m%d%H%M; }
+scenario
+mkdir -p "$GH_ALLOWANCE_CHECKPOINT_DIR/other/stale" "$GH_ALLOWANCE_CHECKPOINT_DIR/other/recent" "$GH_ALLOWANCE_CHECKPOINT_DIR/sweep/stale"
+touch -t "$(hours_ago 25)" "$GH_ALLOWANCE_CHECKPOINT_DIR/other/stale" "$GH_ALLOWANCE_CHECKPOINT_DIR/sweep/stale"
+touch -t "$(hours_ago 23)" "$GH_ALLOWANCE_CHECKPOINT_DIR/other/recent"
+run_sh 'gha_checkpoint_open sweep k' >/dev/null
+check_eq "#4830 a checkpoint of this reader left 25 hours is removed when it next opens one" "gone" "$([ -e "$GH_ALLOWANCE_CHECKPOINT_DIR/sweep/stale" ] && echo left || echo gone)"
+check_eq "#4830 ... and so is another reader's" "gone" "$([ -e "$GH_ALLOWANCE_CHECKPOINT_DIR/other/stale" ] && echo left || echo gone)"
+check_eq "#4830 ... while one left 23 hours stays" "left" "$([ -e "$GH_ALLOWANCE_CHECKPOINT_DIR/other/recent" ] && echo left || echo gone)"
+
+# Three runs: the third counts only its own read backs, never those of the run it resumed.
+scenario $'core 4000 5000 1796938557 -\t[1]' $'core 3999 5000 1796938557 -\t[2]'
+run_sh 'gha_checkpoint_open three k; gha_gh api x' >/dev/null
+run_sh 'gha_checkpoint_open three k; gha_gh api x; gha_gh api y' >/dev/null
+out="$(run_sh 'gha_checkpoint_open three k; echo "start=$(gha_replays)"; gha_gh api x >/dev/null; gha_gh api y >/dev/null; echo "replays=$(gha_replays)"')"
+check "#4830 a run resumed from a resumed run starts with no read backs of its own" "start=0" "$out"
+check "#4830 ... and counts the two it read back, not the second run's as well" "replays=2" "$out"
+check_eq "#4830 ... GitHub asked twice over all three runs" "2" "$(calls)"
 
 # Killed mid answer: the answers before are kept, the one being read is not, and the next run asks
 # only for that one.

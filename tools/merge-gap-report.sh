@@ -123,6 +123,9 @@ first_since=$(( last_until - windows * len ))
 iso(){ jq -rn --argjson t "$1" '$t | todateiso8601'; }
 
 max_runs="${MERGE_GAP_MAX_RUNS:-1000}"; [[ "$max_runs" =~ ^[1-9][0-9]*$ ]] || usage "MERGE_GAP_MAX_RUNS must be a whole number from 1."
+# Pull requests asked for in one GraphQL query, a test seam; GitHub's first: argument stops at 100.
+# Read with the other settings, so a run refused for one has asked nothing and opened no checkpoint.
+tree_batch="${MERGE_GAP_TREE_BATCH:-100}"; [[ "$tree_batch" =~ ^[1-9][0-9]*$ ]] && [ "$tree_batch" -le 100 ] || usage "MERGE_GAP_TREE_BATCH must be a whole number from 1 to 100."
 # Every call goes through the allowance floor (payload/hooks/lib/gh-allowance.sh, #4841). Once an
 # answer leaves the hour's allowance under it, the report waits for GitHub's reset and carries on,
 # so one run finishes; with GH_ALLOWANCE_WAIT=0 it stops at its next call instead, exit 75. The
@@ -137,15 +140,21 @@ export GH_ALLOWANCE_WAIT="${GH_ALLOWANCE_WAIT:-1}"
 if [ -z "${GH_ALLOWANCE_NOTICE_FD:-}" ]; then exec 4>&2; export GH_ALLOWANCE_NOTICE_FD=4; fi
 # calls counts every try GitHub was asked, the helper's tries again after a server error included,
 # and no answer read back from the checkpoint. A read that failed on server errors on every try is
-# named in the report beside what it leaves unmeasured.
-calls=0; replays=0; tries=0
+# named in the report beside what it leaves unmeasured. The helper counts tries for the whole run,
+# which a parent that exported its run id shares, so only those made after this report started count.
+calls=0; replays=0; tries="$(gha_tries)"
 api(){   # sets ans; never in a substitution, so a stop ends the report itself
   local rc r w
   calls=$((calls + 1)); ans="$(gha_gh api "$@" 2>/dev/null)"; rc=$?
   r="$(gha_replays)"; [ "$r" = "$replays" ] || { replays="$r"; calls=$((calls - 1)); }
   r="$(gha_tries)"; [ "$r" = "$tries" ] || { calls=$((calls + r - tries)); tries="$r"; }
   [ "$rc" -ne "$GHA_STOP_EXIT" ] || gha_stop_exit "the merge gap report"
-  if [ "$rc" -ne 0 ] && w="$(gha_failed)"; then say "merge-gap: GitHub answered $w to gh api $1, a server error, not the allowance."; fi
+  if [ "$rc" -ne 0 ] && w="$(gha_failed)"; then
+    case "$w" in
+      "HTTP 5"*) say "merge-gap: GitHub answered $w to gh api $1, a server error, not the allowance." ;;
+      *) say "merge-gap: GitHub answered $w to gh api $1, a secondary rate limit, not the hourly allowance." ;;
+    esac
+  fi
   return "$rc"
 }
 
@@ -440,9 +449,6 @@ main_red_report(){   # main_red_report <since epoch> <until epoch>
   done < "$work/red-list"
   say "main_red: window $label red_after_green_pr=$green${green_ids:+ (runs ${green_ids// /, })} of $n failed push runs on main; $pr_red whose pull request was red itself; $unjudged could not be judged, calls=$((calls - c0))"
 }
-
-# Pull requests asked for in one GraphQL query, a test seam; GitHub's first: argument stops at 100.
-tree_batch="${MERGE_GAP_TREE_BATCH:-100}"; [[ "$tree_batch" =~ ^[1-9][0-9]*$ ]] && [ "$tree_batch" -le 100 ] || usage "MERGE_GAP_TREE_BATCH must be a whole number from 1 to 100."
 
 tree_report(){   # tree_report <since epoch> <until epoch>
   local label="$(iso "$1")..$(iso "$2")" c0="$calls" n chunk num q same diff unj

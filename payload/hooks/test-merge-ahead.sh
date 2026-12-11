@@ -54,9 +54,11 @@ while [ $# -gt 0 ]; do
 done
 key="$(printf '%s' "$ep" | tr -c 'A-Za-z0-9' '_')"
 # <name>.502 answers HTTP 502 with gh's log of it, so the helper sees a server error.
-[ -e "$FX/$key.502" ] && GHA_FAKE_STATUS="502 Bad Gateway"
+# <name>.502once answers so once, and then as the endpoint's own file says.
+once=""; [ ! -e "$FX/$key.502once" ] || { once=1; rm -f "$FX/$key.502once"; }
+[ -e "$FX/$key.502" ] || [ -n "$once" ] && GHA_FAKE_STATUS="502 Bad Gateway"
 . "$GHA_FAKE_LOG_LIB" && gha_fake_log
-[ -e "$FX/$key.502" ] && { printf '%s' '{"message":"Server Error"}'; echo "gh: Server Error (HTTP 502)" >&2; exit 1; }
+[ -e "$FX/$key.502" ] || [ -n "$once" ] && { printf '%s' '{"message":"Server Error"}'; echo "gh: Server Error (HTTP 502)" >&2; exit 1; }
 [ -e "$FX/$key.fail" ] && { echo "gh: HTTP 502" >&2; exit 1; }
 # GitHub's own answer for a path that is not there, read with gh 2.89 on 2026-12-09.
 [ -e "$FX/$key.404" ] && { printf '%s' '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
@@ -430,6 +432,12 @@ check_world
 out="$(bash "$MA" price-check --repo "$R" --since "$CS" --until "$CU")"; rc=$?
 check_eq "#4833 the check: jobs priced at the table's rates match the bill, SKU by SKU, and the calls of both reads are counted" \
   "price-check: gap_pct=0.0 gap_billed=0 jobs_list_billed=30.67 bill_billed=30.67 gap_usd=0.000 jobs_list_usd=0.184 bill_usd=0.184 jobs_minutes=12 bill_minutes=12 rates=match rate_diffs=none compared=jobs-list_usd-vs-bill-gross skus=actions_linux:10/10,actions_macos:2/2 calls=7 window=$CS..$CU|0" "$out|$rc"
+# A retry in the billing price is counted once: the jobs price, a child of its own in the same run,
+# does not count it again.
+check_world; : > "$FX/$(key "$CB").502once"
+out="$(GHA_FAKE_ALLOWANCE="core 4000" bash "$MA" price-check --repo "$R" --since "$CS" --until "$CU")"
+check "#4830 the check: a server error the billing price tried again past is one more call, counted once" " calls=8 window=" "$out"
+check_eq "#4830 ... eight calls asked in all" "8" "$(calls)"
 check_world; put "$CB" "$(jq -sc '{usageItems: .}' <(usage 2026-11-29T00:00:00Z widget 10) <(usage 2026-11-29T00:00:00Z widget 2 Minutes "Actions macOS" 0.07) <(usage 2026-11-29T00:00:00Z widget 3 Minutes "Actions Windows" 0.01))"
 out="$(bash "$MA" price-check --repo "$R" --since "$CS" --until "$CU")"
 check_eq "#4833 the check: a rate the table holds wrong and minutes the jobs never priced are each said, and the gap printed" \
