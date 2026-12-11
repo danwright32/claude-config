@@ -2286,7 +2286,7 @@ test('a finished job whose process group also holds a process it did not start i
 
 test('a process named claude is never counted as the job own, even when left to launchd (#4791)', withDeps, async ($, on) => {
   mock.clock(on, { now: 0 })
-  world(on, { tail: 'serving\n', size: 8, pgid: 600, members: '600 1 /Users/dan/.local/bin/claude\n601 600 node\n' })
+  world(on, { tail: 'serving\n', size: 8, pgid: 600, members: '600 1 /opt/homebrew/bin/claude\n601 600 node\n' })
   await start($)
   await $.tool.call({ tool: 'Bash', command: 'npm run dev &', run_in_background: true } as never)
   await notify($, 'job1')
