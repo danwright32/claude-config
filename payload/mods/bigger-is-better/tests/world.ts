@@ -254,7 +254,11 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     // The Claude Code this world says it is: left unset, one whose store answers with versions;
     // null, one that cannot say which it is.
     release?: string | null
+    // How far the test clock moves while the store answers one read of a stored offer.
+    offerReadMs?: number
   } = { appendFails: [], rotated: {}, running: {} }
+  // Every read the store answered, by key.
+  const storeAsks = { gets: {} as Record<string, number> }
   // Every process the guard asked ps about, by number.
   const looked: number[] = []
   const clock = mock.clock(on, { now: T0 })
@@ -274,9 +278,12 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     versions[key] = before + 1
   }
   on('store.get', ($, e) => {
+    storeAsks.gets[e.key] = (storeAsks.gets[e.key] ?? 0) + 1
     if (ctl.getFails) return { deny: 'the store could not be read' } as never
     const asked = e as StoreAsk
-    return (ahead.storeGet?.(asked) ?? (asked.isVersioned ? { value: copy(store[e.key]), version: ver(e.key) } : { value: copy(store[e.key]) })) as never
+    const answer = ahead.storeGet?.(asked) ?? (asked.isVersioned ? { value: copy(store[e.key]), version: ver(e.key) } : { value: copy(store[e.key]) })
+    if (ctl.offerReadMs !== undefined && e.key.startsWith('offer:')) return clock.advance(ctl.offerReadMs).then(() => answer) as never
+    return answer as never
   })
   on('store.set', ($, e) => {
     if (ctl.setFails) return { deny: 'the store could not be written' } as never
@@ -439,7 +446,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
   const seedEvents = (bytes: number) => {
     appended[`${dir}/events.jsonl`] = (JSON.stringify({ v: 1, kind: 'loaded' }) + '\n').repeat(Math.ceil(bytes / 24) + 1)
   }
-  return { clock, ctl, store, versions, land, logs, debug, appended, pages, ran, looked, asked, sentWhole, tools, typed, decisions, events, errors, written, seedEvents, dir }
+  return { clock, ctl, store, storeAsks, versions, land, logs, debug, appended, pages, ran, looked, asked, sentWhole, tools, typed, decisions, events, errors, written, seedEvents, dir }
 }
 
 export type W = ReturnType<typeof world>

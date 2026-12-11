@@ -10287,7 +10287,8 @@ with `tests/test-bigger-is-better-review.sh`. What ran in real sessions is under
   against the recommendation, and for bigger picks the ceilings met, short, not judged and still
   pending. It also counts exemptions by reason, exemptions that crossed their bar, changes seen
   only afterwards, questions owed to Dan and unanswered, merges of a bigger pick with no result,
-  and judgement time. Releases are counted apart from the picks.
+  judgement time, and the reads of the stored offers merge judgments timed, with the slowest
+  (#4811). Releases are counted apart from the picks.
 - **A count whose line nothing writes prints as not measured, never as zero.** Until the guard
   refuses a change (#4185) no module writes a `held` line or a `seeded` one, so the review joins
   from the would have held lines and says so, and prints holds and seeded passes as not
@@ -10331,7 +10332,9 @@ with `tests/test-bigger-is-better-review.sh`. What ran in real sessions is under
   answers nothing for a clean week. It speaks for a mod that never wrote a record of a session
   start, for one that recorded none in the window, for a record file that could not be read,
   for errors of the mod's own, for questions unanswered for over a day, for merges of a bigger
-  pick with no result and for exemptions past their bar. "Never started" is what keeps a silent
+  pick with no result, for exemptions past their bar, and for a read of the stored offers before
+  a merge that took more than half the 10 seconds Claude Code gives a guard (#4811); a line that
+  goes out names the week's slowest such read. "Never started" is what keeps a silent
   week meaning a healthy one (R13). The window is the last 7 days, or everything since the last
   line where that went out longer ago, so nothing between two lines is dropped. A question
   still unanswered is said every week until it is answered.
@@ -11659,6 +11662,17 @@ Must always be true:
   the sweep in `hooks/passes.ts` uses too), at the first command mod-kit reads as a merge, once
   for the whole command. About 195 offers were stored in those six days, so about 450 at the 14
   days an offer is kept: one local read each.
+- **The dispatches are read once per merge, not once per pick (#4811).** Looking up what names
+  each of this session's bigger picks read every dispatch the store keeps for each pick, so a
+  session holding 53 picks (the most any session held on the work MacBook on 2026-12-10, against
+  318 offers and 335 dispatches) made about 18,000 reads per merge. In the mod's test engine
+  that judgment took about 0.9 seconds, and about 9.5 seconds on a store ten times the size,
+  against Claude Code's 10 seconds for a guard. `unclaimedPicks` now reads the dispatches at most
+  once, from the keys the judgment read, through `dispatchesKept` in `hooks/agents.ts`, and
+  `namedBy` takes them, so the reads grow with the store and not with picks times dispatches.
+  Every offer is still read: a pick left unread would let a merge through unheld. Each judgment
+  writes an `offers-read` line with its milliseconds, the offers it read and the picks it looked
+  up, and the weekly line names the slowest (above, "Reviews and exempt pairings").
 - **The hold** is added in `pullJudged`, so it holds on every route that finds the pull request
   (the command's word for it, its branch, a repository its folder may be in). It is one hold
   for the pull request however many picks stand, each named newest first by its job, its offer
