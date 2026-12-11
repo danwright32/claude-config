@@ -4993,6 +4993,18 @@ being off. With no sleep record the helper runs
 nothing new and behaves as it did. Two things sleep mode holds a typed admin merge to are not asked
 of the helper's: that it is a squash, and that the base branch requires at least one check. The
 merge method is judged against the ruleset, and the checks by `block-red-merge.sh`, as above.
+
+An update the helper makes can drop the approval a pull request had (claude-config#4868: on
+2026-12-10 one in a work repository waited out the line and the checks, 65 minutes, before the
+merge was refused for it). So each update is armed with the review decision read just before it,
+in `hooks/lib/merge-approval-dropped.sh`, and the looks that show the head the update made read
+the decision there. Where GitHub read APPROVED before and reads REVIEW_REQUIRED now, on a pull
+request someone else opened, the helper stops at once with exit 1, naming the new head, and so
+gives up its place in the merge line. One the merging account opened itself goes on, for the
+bypass merge above to judge. A decision, an author or a login that cannot be read is said once as
+unknown and stops nothing, and is read again at the next look. A pull request that had no
+approval before the update, or whose policy asks for none, is never stopped by this. Its checks
+are in `hooks/test-merge-when-ready-bypass.sh`, beside the bypass merge's.
 The bypass merge and sleep mode checks are `hooks/test-merge-when-ready-bypass.sh`. Since
 claude-config#3572 the helper's checks are several suites, not one: on 2026-11-24 the single
 `hooks/test-merge-when-ready.sh` ran past the runner's 1,200 second wall limit on GitHub's runners,
