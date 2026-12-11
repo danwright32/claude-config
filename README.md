@@ -6559,12 +6559,15 @@ And a fifth reads it for what an agent's command prints:
   zsh, the shell the Bash tool runs here. The reading is the library's `environment-refusal`. Let
   through: one variable asked for by name, a command env runs (`env VAR=x cmd`), a listing sent to a
   file or kept in a variable, a listing piped into a command that searches, counts or cuts it
-  (`env | grep -c NAME`), a mention in an echo, a grep pattern or a message, and the main session.
+  (`grep`, `rg`, `wc` or `cut`, as in `env | grep -c NAME`), a mention in an echo, a grep pattern
+  or a message, and the main session. A listing piped into any other command, a loop or an
+  inverted search (`grep -v`) included, counts as shown, so a printing filter no list names
+  (`sed p`, `awk 1`, `base64`) is refused rather than let through.
   A payload it cannot read is refused when its text holds one of the words where a command starts
   with nothing but options after it.
 
   What it costs in refused commands, measured on 2026-12-11 with the gate's own reading over every
-  Bash command an agent typed in this Mac's transcripts from 2026-11-26 to 2026-12-11 (140,873
+  Bash command an agent typed in this Mac's transcripts from 2026-11-26 to 2026-12-11 (141,015
   commands, 16 days): none refused, 27 commands holding a listing let through because another
   command searched it or it went to a file (25 commands with `env`, 2 with `declare -p`), and
   python3 started for 5,153 commands. So no command an agent typed in those days, 2026-12-09 included, is one this refuses:

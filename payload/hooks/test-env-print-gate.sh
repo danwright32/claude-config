@@ -246,11 +246,26 @@ agent_allowed "env counted by grep" 'env | grep -c TOKEN'
 agent_allowed "env searched by grep" 'env | grep PATH'
 agent_allowed "env counted by wc" 'env | wc -l'
 agent_allowed "printenv sorted, then counted" 'printenv | sort | grep -c X'
-agent_allowed "set read by a loop" 'set | while read -r line; do :; done'
+agent_refused "set read by a loop, whose body is not read" 'set | while read -r line; do :; done'
 agent_allowed "declare -p inside bash -c, searched" "bash -c 'declare -p' | grep -c x"
 agent_allowed "env searched inside bash -c" "bash -c 'env | grep -c PATH'"
 agent_allowed "env searched in a heredoc bash reads" "bash <<'EOF'"$'\nenv | grep -c PATH\nEOF'
 agent_allowed "env handed to echo by a substitution, then counted" 'echo "$(env)" | wc -l'
+
+echo "a listing piped into a command that prints what it is given is refused"
+agent_refused "env piped into sed p" 'env | sed p'
+agent_refused "env piped into awk 1" 'env | awk 1'
+agent_refused "env piped into tr" "env | tr '\\n' ' '"
+agent_refused "env piped into xargs echo" 'env | xargs -n1 echo'
+agent_refused "env piped into base64" 'env | base64'
+agent_refused "env piped into od -c" 'env | od -c'
+agent_refused "env piped into a command no list names" 'env | some-new-tool'
+agent_refused "env piped into an inverted grep" 'env | grep -v ZZZ'
+agent_refused "env piped into grep with v in an option cluster" 'env | grep -iv zzz'
+agent_refused "env piped into grep --invert-match" 'env | grep --invert-match ZZZ'
+agent_refused "printenv sorted, then into sed" 'printenv | sort | sed p'
+agent_allowed "control: env searched by rg" 'env | rg -c PATH'
+agent_allowed "control: a grep whose pattern after -- starts with -v" 'env | grep -c -- -v'
 
 echo "a listing kept in a file or a variable goes through"
 agent_allowed "env to a file" 'env > out/env.txt'

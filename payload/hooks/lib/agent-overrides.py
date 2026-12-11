@@ -650,6 +650,12 @@ def rewrite_refusal(agent, found):
 
 # The commands that print every line they are given, or a run of them, as it came.
 PASSES_ON = frozenset(("cat", "sort", "head", "tail", "less", "more", "tee", "uniq", "nl"))
+# The commands that search, count or cut what they are given. Any other command a listing is piped
+# into is taken to show it, so a printing filter nobody listed (sed, awk, tr, xargs, base64) is
+# refused rather than let through. cut keeps the field asked for on every line, so the later lines
+# of a value that spans several lines still reach the transcript through it.
+HIDES = frozenset(("grep", "egrep", "fgrep", "rg", "wc", "cut"))
+SEARCHES = frozenset(("grep", "egrep", "fgrep", "rg"))
 # A file that is the transcript's own output.
 SHOWN_FILES = frozenset(("/dev/stdout", "/dev/stderr", "/dev/tty", "/dev/fd/1", "/dev/fd/2"))
 _OUT_REDIRECT = re.compile(r"^(?P<fd>\d*)(?P<op>&>>|&>|>>|>\||>&|>)\s*(?P<target>.*)$", re.S)
@@ -788,6 +794,22 @@ def _holder(parts, nth):
     return best[0] if best else None
 
 
+def _hides(words):
+    """Whether the command words name keeps what it is given from reaching the transcript whole.
+    A search that prints the lines it does not match shows nearly all of them, so an inverted one
+    does not hide; an option cluster holding a v is read as one."""
+    name = words[0].rsplit("/", 1)[-1]
+    if name not in HIDES:
+        return False
+    if name in SEARCHES:
+        for w in words[1:]:
+            if w == "--":
+                break
+            if w == "--invert-match" or (w.startswith("-") and not w.startswith("--") and "v" in w[1:]):
+                return False
+    return True
+
+
 def _shown(s, cut, parts, nth, depth=0):
     """Whether what the command at parts[nth] prints reaches the transcript whole. A reading
     that cannot tell says it does."""
@@ -802,8 +824,10 @@ def _shown(s, cut, parts, nth, depth=0):
             # Piped into a group or a subshell, which is not followed.
             return True
         words = sw.tool_words(sw.command_rest(cut[nxt][1])[0])
-        if not words or words[0].rsplit("/", 1)[-1] not in PASSES_ON:
-            return False
+        if not words:
+            return True
+        if words[0].rsplit("/", 1)[-1] not in PASSES_ON:
+            return not _hides(words)
         k = nxt
     held = _holder(parts, nth)
     if held is None or depth >= 8:
