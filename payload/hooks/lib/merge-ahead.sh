@@ -185,7 +185,9 @@
 #   or:      record-merge: already sha=<merge commit|none>
 #
 #   The merge's commit and time are also written into the ledger entry of the ahead tree this merge
-#   consumed (claude-config#4772), from which the sweep keeps that tree's branch.
+#   consumed (claude-config#4772), from which the sweep keeps that tree's branch. That mark is
+#   written on the already path too, so a record killed between its ledger line and a mark leaves
+#   nothing the next record of the same merge does not finish; it answers only once every mark is in.
 #
 # THE AHEAD LINE AT DEPTH 2 (claude-config#4772). While the holder of the repository's turn (PR1) runs
 # its own checks, the helper next behind it (PR2) tests PR2 on top of PR1 on top of main, so when
@@ -214,7 +216,8 @@
 # finds its run by its head. With an entry for the same main and heads it reports the run. When main
 # moved, either head moved or the holder changed, the run is canceled by its recorded id (once its
 # head reads as the line's commit), its branch deleted by its exact name, and the tree built again
-# from the new main, at most twice in one wait.
+# from the new main, at most twice in one wait, counted from the ledger: a tick killed between a
+# cancel and the next tree reads the count back from the tree it canceled.
 #   Answer:  tick: started branch=<b> run=pending prev=<why the last tree was canceled|none> calls=<n>
 #   or:      tick: running run=<id> since=<epoch> url=<url> prev=<...> calls=<n>
 #   or:      tick: passed run=<id> url=<url> calls=<n>
@@ -273,6 +276,7 @@
 # MERGE_AHEAD_NOW (epoch seconds) when set, a test seam. Otherwise nothing here reads a clock: a
 # subcommand that records a time takes it from its caller. MERGE_AHEAD_FIND_TRIES and
 # MERGE_AHEAD_FIND_WAIT (3 looks, 3 seconds apart) bound how long a dispatch waits for its run.
+# MERGE_AHEAD_KILL_AT, a test seam, kills the script just after its nth write (see wrote, below).
 set -uo pipefail
 
 MAX_RUNS_CEILING=1000
@@ -429,6 +433,16 @@ run_jobs(){   # run_jobs <repo> <run id> <out file>
 }
 
 tmp=""; held_lock=""
+# A test seam: MERGE_AHEAD_KILL_AT=<n> kills this process outright just after its nth write lands
+# (the merged ledger, a tree's entry, the brake's files, or a write to GitHub), as a caller's bound
+# kills it, so a suite can run a step again from every point a kill can leave it. Unset, it does
+# nothing. Every write a step makes calls it, in this process and never in a subshell, or the count
+# misses that write.
+writes=0
+wrote(){
+  writes=$((writes + 1))
+  [ "${MERGE_AHEAD_KILL_AT:-}" != "$writes" ] || kill -KILL $$
+}
 cleanup(){ [ -z "$held_lock" ] || rm -f "$held_lock" "${held_lock%.lock}.$$"; [ -z "$tmp" ] || rm -rf "$tmp"; }
 trap cleanup EXIT
 mktmp(){ tmp="$(mktemp -d)" || die "could not make a temporary folder."; }
@@ -827,7 +841,7 @@ cmd_enabled(){
 }
 
 cmd_record_merge(){
-  local repo="" pr="" head="" sha="" at="" now="" file line new rc old
+  local repo="" pr="" head="" sha="" at="" now="" file rc old said
   while [ $# -gt 0 ]; do
     case "$1" in
       --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
@@ -865,11 +879,29 @@ cmd_record_merge(){
     [ "$rc" -ne 1 ] || rm -f "$old" 2>/dev/null
   done
   # Read a line at a time, so one line that is not JSON hides no line after it.
+  said=recorded
   if [ -f "$file" ] && jq -R -e -n --arg pr "$pr" --arg head "$head" --arg sha "$sha" \
       'any(inputs | fromjson? | select(type == "object"); .pr == ($pr | tonumber) and .head == $head and (.sha // "") == $sha)' "$file" >/dev/null 2>&1; then
-    rm -f "$held_lock"; held_lock=""
-    printf 'record-merge: already sha=%s\n' "${sha:-none}"; return 0
+    said=already
+  else
+    record_ledger_line
   fi
+  # The ahead tree this merge consumed (claude-config#4772) gets the merge's commit and time beside
+  # it, from which the sweep keeps its branch for the push to main that may stand on it. A merge
+  # already in the ledger is marked too: a record killed after its ledger line and before a mark
+  # left that tree without one, and only a record run again writes it.
+  local ch
+  for ch in $(all_entries | jq -r --argjson pr "$pr" --arg head "$head" '.[] | select(.prs[1].pr == $pr and .consumer.head == $head and .merged == null) | .h' 2>/dev/null); do
+    entry_set "$ch" '.merged = {sha: (if $sha == "" then null else $sha end), at: (if $at == "" then null else $at end), recorded: $now}' \
+      --arg sha "$sha" --arg at "$at" --argjson now "$now"
+  done
+  rm -f "$held_lock"; held_lock=""
+  printf 'record-merge: %s sha=%s\n' "$said" "${sha:-none}"
+}
+# The merge's line, written into the ledger by a rename, every line recorded before the cut dropped.
+# Uses record-merge's repo, pr, head, sha, at, now and file.
+record_ledger_line(){
+  local line new
   line="$(jq -nc --arg repo "$repo" --arg pr "$pr" --arg head "$head" --arg sha "$sha" --arg at "$at" --arg now "$now" '
     def or_null: if . == "" then null else . end;
     {v: 1, repo: $repo, pr: ($pr | tonumber), head: $head, sha: ($sha | or_null), merged_at: ($at | or_null),
@@ -888,15 +920,7 @@ cmd_record_merge(){
   fi
   { printf '%s\n' "$line" >> "$new"; } 2>/dev/null || die "record-merge: could not write $new, the ledger's next copy, so $file is as it was."
   mv -f "$new" "$file" 2>/dev/null || die "record-merge: could not put $new in place of $file, which is as it was."
-  # The ahead tree this merge consumed (claude-config#4772) gets the merge's commit and time beside
-  # it, from which the sweep keeps its branch for the push to main that may stand on it.
-  local ch
-  for ch in $(all_entries | jq -r --argjson pr "$pr" --arg head "$head" '.[] | select(.prs[1].pr == $pr and .consumer.head == $head and .merged == null) | .h' 2>/dev/null); do
-    entry_set "$ch" '.merged = {sha: (if $sha == "" then null else $sha end), at: (if $at == "" then null else $at end), recorded: $now}' \
-      --arg sha "$sha" --arg at "$at" --argjson now "$now"
-  done
-  rm -f "$held_lock"; held_lock=""
-  printf 'record-merge: recorded sha=%s\n' "${sha:-none}"
+  wrote
 }
 
 # =================================================================================================
@@ -932,6 +956,7 @@ api_s(){
     st="$(sed -n 's/.*(HTTP \([0-9][0-9][0-9]\)).*/\1/p' "$tmp/api.err" 2>/dev/null | tail -1)"
     st="${st:-0}"
   fi
+  if [ "$rc" -eq 0 ]; then case " $* " in *" -X POST "*|*" -X DELETE "*) wrote ;; esac; fi
   return "$rc"
 }
 # The answer of a line subcommand that went no further, and its exit 0. say_as <prefix> <words>
@@ -955,6 +980,7 @@ entry_put(){
   local f; f="$(entry_file "$1")"
   mkdir -p "$(ledger_dir)" 2>/dev/null || die "could not make $(ledger_dir)."
   { printf '%s\n' "$2" > "$f.$$" && mv -f "$f.$$" "$f"; } 2>/dev/null || { rm -f "$f.$$" 2>/dev/null; die "could not write the ledger entry $f."; }
+  wrote
 }
 # entry_set <h> <jq filter> [jq arguments...]: the entry changed by that filter, written back.
 entry_set(){
@@ -1015,8 +1041,8 @@ brake_standing(){   # brake_standing <now>: 0 with b_until while it stands
   [ -f "$f" ] || return 1
   u="$(num_or "$(field_of "$f" until)" 0)"
   if [ "$u" -gt "$1" ]; then b_until="$u"; return 0; fi
-  { printf 'ended %s\n' "$u" > "$line_dir/brake.ended.$$" && mv -f "$line_dir/brake.ended.$$" "$line_dir/brake.ended"; } 2>/dev/null
-  rm -f "$f" 2>/dev/null
+  { printf 'ended %s\n' "$u" > "$line_dir/brake.ended.$$" && mv -f "$line_dir/brake.ended.$$" "$line_dir/brake.ended"; } 2>/dev/null && wrote
+  rm -f "$f" 2>/dev/null && wrote
   return 1
 }
 # brake_judge <now> <workflows hash>: sets b_net (net Linux minutes per merged pull request, or
@@ -1035,7 +1061,7 @@ brake_judge(){
     # of other workflows are left out by their own recorded hash either way.
     if [ -n "$wf_line" ]; then rebase="$now"; else rebase=0; fi
     mkdir -p "$line_dir" 2>/dev/null
-    { printf '%s %s\n' "$wsha" "$rebase" > "$line_dir/workflows.$$" && mv -f "$line_dir/workflows.$$" "$line_dir/workflows"; } 2>/dev/null
+    { printf '%s %s\n' "$wsha" "$rebase" > "$line_dir/workflows.$$" && mv -f "$line_dir/workflows.$$" "$line_dir/workflows"; } 2>/dev/null && wrote
   else
     rebase="$(num_or "${wf_line#* }" 0)"
   fi
@@ -1067,6 +1093,7 @@ brake_judge(){
   { printf 'until %s\nsince %s\nwhy net %s Linux minutes per merged pull request over %s merges since %s, above the tolerance %s\n' \
       "$(( now + b_exp * 3600 ))" "$now" "$b_net" "$b_merges" "$since" "$b_tol" > "$line_dir/brake.$$" && mv -f "$line_dir/brake.$$" "$line_dir/brake"; } 2>/dev/null \
     || die "could not write the brake to $line_dir/brake."
+  wrote
   b_until=$(( now + b_exp * 3600 ))
   return 0
 }
@@ -1319,6 +1346,18 @@ cmd_tick(){
     cancel_entry "$repo" "$h" canceled "$why_prev"
     restarts=$((restarts + 1))
     [ "$restarts" -le "$MAX_RESTARTS" ] || say_as tick "off restarts-spent prev=$why_prev"
+  else
+    # A tick killed after canceling a moved tree and before writing the next one leaves no live
+    # entry, so this wait's restarts and the reason are read back from the tree it canceled: the
+    # newest of this pull request under this ticket and pid, when a move canceled it.
+    e="$(all_entries | jq -c --argjson pr "$pr" --argjson t "$ticket" --argjson p "$pid" '
+      [.[] | select(.prs[1].pr == $pr and .holder.ticket == $t and .holder.pid == $p)] | sort_by(.restarts // 0, .ended // 0) | last
+      | select(.state == "canceled" and ((.why // "") | test("^(outside-move|new-holder|new-head-1|new-head-2):")))' 2>/dev/null)"
+    if [ -n "$e" ]; then
+      why_prev="$(printf '%s' "$e" | jq -r .why)"
+      restarts=$(( $(printf '%s' "$e" | jq -r '.restarts // 0') + 1 ))
+      [ "$restarts" -le "$MAX_RESTARTS" ] || say_as tick "off restarts-spent prev=$why_prev"
+    fi
   fi
 
   # The holder's head must already hold main's tip: before its update there is nothing to test on.

@@ -4736,7 +4736,10 @@ do so by default. A reader can open a checkpoint (`gha_checkpoint_open`, under
 written whole and then renamed, and the same reader run again with the same arguments within a day,
 after a stop or a kill, reads those back and asks GitHub only for the rest. A second run with the
 same arguments while the first is still going is refused before it asks anything (a lock beside
-the folder holds the first run's pid; one whose run has gone is taken over). It is removed when the
+the folder holds the first run's pid and when that process started; one whose run has gone, or
+whose pid now names a process started at another time, is taken over). `hooks/test-gh-allowance-checkpoint.sh`
+kills each step of the checkpoint's life just after each of its writes in turn
+(`GH_ALLOWANCE_KILL_AT`) and checks the next run resumes or starts clean (claude-config#4945). It is removed when the
 run ends whole, kept when a read GitHub did not answer left part of it unmeasured, and any reader's left more than a day is removed by the next open, since it
 holds GitHub's own answers. Pricing reads GitHub 6 to 10 times per
 merged pull request against 4,500 calls an hour above the floor, so 2,000 merged pull requests are
