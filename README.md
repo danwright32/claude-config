@@ -17308,9 +17308,10 @@ kept for a checkout on no branch, since no merge would end it and no result coul
 it: the main session's claim there is refused, logged `detached`, with the way out, and a builder's
 is kept for the issue its dispatch names (#4743). With no dispatch a builder is told to stop and
 hand back both versions to the main session, with each route and when it fits, and a subagent can
-put a pass on record no other way. The design tool refuses a checkout on no branch as a refusal of
-its own (`detached` in `design-refused`), which says nothing was bound and to send the design call
-again. A claim written over a live claim under another offer says so in its answer, and a claim
+put a pass on record no other way. What the claim under a design call refuses is the design tool's
+own refusal (in `design-refused`, a checkout on no branch as `detached`): where it says what was
+left undone or which call to send again, nothing was bound and the call is the design call.
+A claim written over a live claim under another offer says so in its answer, and a claim
 or a cover that replaced passes the mod could not read says that too, with where each is kept, to
 a builder as to the main session (#4768). Every line of the decisions file that says its write
 replaced something lists it under `replaced`, in one shape whichever tool wrote it. A

@@ -741,7 +741,10 @@ async function agentClaim($: EngineInterface, input: Record<string, unknown>, ag
   }
   const underHis = (standing: Pass, whose: string) =>
     `${subject.shown} is already being built under ${standing.offer !== undefined ? `Dan's pick (offer ${standing.offer})` : "a pass from Dan's own answer"}, and ${whose} never replaces his answer. Carry on under that pass.`
-  const replacedOf = (k: { replaced?: Pass }) => replacedSaid(replacedBy(k))
+  // What a tool's pass replaced is the live pass it was written over and nothing else: keepPass sets
+  // a pass that does not read aside only for a claim under Dan's pick, so the answers below say
+  // nothing of one.
+  const replacedOf = (k: Parameters<typeof replacedBy>[0]) => replacedSaid(replacedBy(k))
   const lasts = subject.lasting ? '' : ' This session only.'
 
   if (d.released !== undefined) {

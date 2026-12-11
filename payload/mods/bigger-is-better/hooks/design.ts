@@ -165,7 +165,7 @@ async function takeDesign($: EngineInterface, input: Record<string, unknown>, ag
   const storedStep = await step($, `read offer ${id}`, 'nothing was bound', () => storedOffer($, id))
   if ('said' in storedStep) return { deny: `${storedStep.said} Send it again, and if it fails again tell Dan.` }
   const stored: Stored | undefined = storedStep.value
-  // An offer with no pick of his is refused by the claim below, in the claim's own words.
+  // An offer with no pick of his is refused by the claim below, as this call's own refusal.
   if (stored?.state === 'picked' && stored.picked !== undefined && stored.picked.picked !== want)
     return refused(
       $,
@@ -174,7 +174,7 @@ async function takeDesign($: EngineInterface, input: Record<string, unknown>, ag
       { offer: id, chose: record.chose, picked: stored.picked.picked },
     )
 
-  const claimed = await claimFor($, id, input.path as string, { tool: 'design', nothing: NOTHING, again: 'send the design call again' })
+  const claimed = await claimFor($, id, input.path as string, { tool: 'design', called: 'design call', done: 'bound' })
   if (!('result' in claimed)) return claimed
   await logged(
     $,

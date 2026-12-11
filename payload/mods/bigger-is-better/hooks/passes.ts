@@ -355,11 +355,11 @@ export const oneOf = (name: string, list: readonly string[], v: unknown): string
 export const refusal = (what: string, faults: readonly string[]): string =>
   `${GUARD_SAID} refused this ${what}: ${faults.slice(0, FAULTS_MAX).join('; ')}${faults.length > FAULTS_MAX ? `; and ${faults.length - FAULTS_MAX} more` : ''}. Nothing was recorded.`
 
-/** Why an input is no claim, or undefined when it is one. */
-export const claimProblem = (input: Record<string, unknown>): string | undefined => {
+/** Why an input is no claim, or undefined when it is one. `what` is the call the claim was made by, as its refusal names it. */
+export const claimProblem = (input: Record<string, unknown>, what = 'claim'): string | undefined => {
   const issueFault = input.issue === undefined ? [] : ['"issue" is for an agent the main session dispatched, and the main session claims with "offer"']
   const faults = [...strangers(input, CLAIM_SCHEMA, 'claim'), ...offerFault(input.offer), ...issueFault, ...pathFault(input.path)]
-  return faults.length ? refusal('claim', faults) : undefined
+  return faults.length ? refusal(what, faults) : undefined
 }
 /** Why an input covers nothing, or undefined when it names issues to cover. */
 export const coverProblem = (input: Record<string, unknown>): string | undefined => {
@@ -1100,10 +1100,11 @@ export async function refused($: EngineInterface, tool: string, why: string, den
 // An offer a pass can be written from: one Dan picked a version on, in this session. A missing
 // answer is never read as his choice, so an offer still waiting, and one he closed, bind nothing.
 // `boundElsewhere` is for a caller that holds a live pass naming this offer, which binds his answer
-// whichever session he gave it in.
-export async function pickedHere($: EngineInterface, id: string, tool: string, boundElsewhere = false): Promise<{ stored: Stored; picked: StoredPick } | Answer> {
+// whichever session he gave it in. A refusal is logged under the tool's own name, and `called` is
+// the call to send again where the offer could not be read.
+export async function pickedHere($: EngineInterface, id: string, tool: string, boundElsewhere = false, called: string = tool): Promise<{ stored: Stored; picked: StoredPick } | Answer> {
   const read = await step($, `read offer ${id}`, 'nothing was recorded', () => storedOffer($, id))
-  if ('said' in read) return { deny: `${read.said} Send the ${tool} again, and if it fails again tell Dan.` }
+  if ('said' in read) return { deny: `${read.said} Send the ${called} again, and if it fails again tell Dan.` }
   const s: Stored | undefined = read.value
   if (s === undefined) return refused($, tool, 'unknown-offer', `No offer is stored under ${id}. Make the offer with ${OFFER_TOOL} and ask Dan first.`, { offer: id })
   if (s.state === 'pending') return refused($, tool, 'unanswered', `Offer ${id} still waits on Dan's choice, so there is nothing to build under yet. Ask him with the call the offer tool handed over.`, { offer: id })
@@ -1129,17 +1130,18 @@ export async function placed($: EngineInterface, path: string, tool: string, cal
  * path is not on disk: `placed` finds the checkout of a path by the nearest folder above it that
  * is one, so a worktree not made yet is placed in the main checkout, which is another job's
  * (#4722). Undefined where the path is there. A tool that reads only which repository a path is in
- * (dispatch, cover) does not ask. `called` is the word Dan reads for what the tool records, and
- * `builder` is for a dispatched agent, which is told to hand back at any other refusal.
+ * (dispatch, cover) does not ask. `called` is the word Dan reads for what the tool records,
+ * `builder` is for a dispatched agent, which is told to hand back at any other refusal, and `done`
+ * is what the call would have done, for a tool that neither claims nor records.
  */
 export async function notOnDisk(
   $: EngineInterface,
   path: string,
   tool: string,
   called: string = tool,
-  told: { builder?: boolean; rest?: Record<string, unknown> } = {},
+  told: { builder?: boolean; rest?: Record<string, unknown>; done?: string } = {},
 ): Promise<Answer | undefined> {
-  const done = tool === 'claim' ? 'claimed' : 'recorded'
+  const done = told.done ?? (tool === 'claim' ? 'claimed' : 'recorded')
   const look = await step($, `look whether the path of this ${called} is on disk`, `nothing was ${done}`, () => $.fs.exists(tidy(path)))
   if ('said' in look) return unkept(look, 'Send it again, and if it fails again tell Dan.')
   if (look.value) return undefined
@@ -1221,12 +1223,12 @@ export async function claimReplaced($: EngineInterface, took: Took, offer: strin
 }
 
 /**
- * The call a claim is made by, as the refusal of a checkout on no branch names it: the tool its
- * refusal is logged under, what the call left undone and the call to send again. The claim tool's
- * own, unless another tool of the guard makes the claim for the session.
+ * The call a claim is made by, as each refusal of that call names it: the tool its refusals are
+ * logged under, the call to send again, and what the call would have done, which a refusal says
+ * was not. The claim tool's own, unless another tool of the guard makes the claim for the session.
  */
-export type ClaimedBy = { tool: string; nothing: string; again: string }
-const BY_CLAIM: ClaimedBy = { tool: 'claim', nothing: 'Nothing was claimed.', again: 'send the claim again' }
+export type ClaimedBy = { tool: string; called: string; done: string }
+const BY_CLAIM: ClaimedBy = { tool: 'claim', called: 'claim', done: 'claimed' }
 
 /**
  * What refuses the main session's claim for a checkout on no branch, with the way out. A pass ends
@@ -1234,7 +1236,7 @@ const BY_CLAIM: ClaimedBy = { tool: 'claim', nothing: 'Nothing was claimed.', ag
  * a checkout on no branch has neither.
  */
 export const onNoBranch = (root: string, by: ClaimedBy = BY_CLAIM): string =>
-  `${clip(root)} is on no branch, so no pull request could end a pass kept for it and no result could be recorded for the job. ${by.nothing} Check out the job's branch there, or name a path in the worktree the job is built in, then ${by.again}.`
+  `${clip(root)} is on no branch, so no pull request could end a pass kept for it and no result could be recorded for the job. Nothing was ${by.done}. Check out the job's branch there, or name a path in the worktree the job is built in, then send the ${by.called} again.`
 
 /**
  * What refuses a cover named from a checkout on no branch, with the way out. The repository of such
@@ -1243,19 +1245,25 @@ export const onNoBranch = (root: string, by: ClaimedBy = BY_CLAIM): string =>
 export const coverOnNoBranch = (root: string): string =>
   `${clip(root)} is on no branch, and a cover is taken only from a checkout that is on a branch. Nothing was covered. Name a path in a checkout of the repository that is on a branch, such as a worktree a phase is built in, then send the cover again.`
 
-async function takeClaim($: EngineInterface, input: Record<string, unknown>, agent: string | null, by: ClaimedBy = BY_CLAIM): Promise<Answer> {
+async function takeClaim($: EngineInterface, input: Record<string, unknown>, agent: string | null): Promise<Answer> {
   if (agent !== null) return refused($, 'claim', 'subagent', `Only the main session claims an offer for a job. ${SUBAGENT}`, { agent })
-  const problem = claimProblem(input)
-  if (problem !== undefined) return refused($, 'claim', 'input', problem)
+  return claimUnder($, input, BY_CLAIM)
+}
+
+// The main session's claim, whichever call of the guard makes it. Every refusal here is that
+// call's own: it is logged under the tool `by` names, and where it says what was left undone or
+// which call to send again it names that call, so a session refused through another tool is never
+// told to send a claim.
+async function claimUnder($: EngineInterface, input: Record<string, unknown>, by: ClaimedBy): Promise<Answer> {
+  const problem = claimProblem(input, by.called)
+  if (problem !== undefined) return refused($, by.tool, 'input', problem)
   const id = input.offer as string
-  const offer = await pickedHere($, id, 'claim')
+  const offer = await pickedHere($, id, by.tool, false, by.called)
   if (!('stored' in offer)) return offer
-  const at = await placedThere($, input.path as string, 'claim')
+  const at = await placedThere($, input.path as string, by.tool, by.called, { done: by.done })
   if (!('subject' in at)) return at
   const { stored } = offer
   const { subject } = at
-  // The one refusal here whose way out is to send the same call again from another checkout, so it
-  // names the call that was sent and is logged as that tool's.
   if (subject.branch === null) return refused($, by.tool, 'detached', onNoBranch(subject.root, by), { offer: id })
   const now = await $.clock.now()
   const session = await $.session.id()
@@ -1276,10 +1284,10 @@ async function takeClaim($: EngineInterface, input: Record<string, unknown>, age
     picked: offer.picked,
   }
   const key = await passKey(subject.key, subject.lasting, session)
-  const keptStep = await step($, 'keep the pass for this claim', 'nothing was claimed', () => keepPass($, key, () => pass))
-  if ('said' in keptStep) return unkept(keptStep, 'Send the claim again, and if it fails again tell Dan.')
+  const keptStep = await step($, `keep the pass for this ${by.called}`, `nothing was ${by.done}`, () => keepPass($, key, () => pass))
+  if ('said' in keptStep) return unkept(keptStep, `Send the ${by.called} again, and if it fails again tell Dan.`)
   const kept = keptStep.value
-  if ('standing' in kept) return { deny: `${GUARD_SAID} could not replace the pass ${subject.shown} already has. Nothing was claimed.` }
+  if ('standing' in kept) return { deny: `${GUARD_SAID} could not replace the pass ${subject.shown} already has. Nothing was ${by.done}.` }
   await $.ui.log(claimLine(stored, subject.shown, subject.lasting, now))
   await logged(
     $,
@@ -1460,11 +1468,12 @@ const agentOf = (x: Record<string, unknown>): string | null => (typeof x.agentId
 
 /**
  * A claim of `offer` for the branch `path` stands in, made for the main session by another feature
- * of this mod: the claim tool's own code, so its pass, its line to Dan and its refusals are a claim's.
- * A checkout on no branch is refused as the call `by` names, which is the one to send again.
+ * of this mod: the claim tool's own code, so its pass and its line to Dan are a claim's, and it is
+ * refused wherever a claim would be. Each refusal is the call's that `by` names: logged under its
+ * tool, and naming that call wherever it says what was left undone or which call to send again.
  */
 export async function claimFor($: EngineInterface, offer: string, path: string, by: ClaimedBy): Promise<Answer> {
-  return takeClaim($, { offer, path }, null, by)
+  return claimUnder($, { offer, path }, by)
 }
 /** What every tool of this mod reads a call and words a refusal with, for a tool kept in another module. */
 export const toolParts = { agentOf, clip, refusal, strangers, SUBAGENT } as const

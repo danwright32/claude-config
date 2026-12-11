@@ -9324,7 +9324,13 @@ measured and set by #4186.
   in `claim-refused`) with the way out: check out the job's branch, or name a path in the
   worktree the job is built in. The design tool claims through the same code, and there the
   refusal is its own (`detached` in `design-refused`): it says nothing was bound and to send the
-  design call again, where it used to be worded and logged as a claim's. A dispatched agent's
+  design call again, where it used to be worded and logged as a claim's. So is every other
+  refusal of that code (`claimUnder` in `hooks/passes.ts`, which takes the call it is made by):
+  an offer with no pick of Dan's in this session and a path in no checkout or not on disk yet
+  are logged under the tool that was called, and wherever an answer says what was left undone
+  or which call to send again, the answer for a pass the store would not keep among them, it
+  names that call, so a session refused through the design tool is never told to send a claim.
+  Whether a call is refused is the same for both tools. A dispatched agent's
   claim there is kept for the issue its dispatch names (`onIssue` in `hooks/agents.ts`): the
   pass is the issue's, it lasts, the merge that closes the issue ends it, and a result is placed
   for it. A checkout on no branch names
@@ -9824,10 +9830,13 @@ with one answer, and makes the answer reach the branch as a pass.
   one direction where the offer holds the other, or that names an offer of no bigger version.
   Then it calls `claimFor` in `hooks/passes.ts`, which is the claim tool's own code: the pass is
   a `claimed` pass from Dan, the line he is shown is the claim's line, and an offer still
-  waiting, closed with no pick or answered in another session is refused in the claim's words.
-  Last it writes a `design-settled` line to `decisions.jsonl` naming the offer, the direction and
-  the file. A reader that exits any other way, prints more than can be read whole or cannot be
-  found is the mod's own failure, kept and said to Dan, and binds nothing.
+  waiting, closed with no pick or answered in another session is refused where a claim would
+  be, as the design call's own refusal: logged in `design-refused` with the claim's reason
+  (`unanswered`, `declined`, `another-session`, `unknown-offer`, `no-checkout`,
+  `path-not-there`, `detached`), and where it says which call to send again, that is the design
+  call. Last it writes a `design-settled` line to `decisions.jsonl` naming the offer, the
+  direction and the file. A reader that exits any other way, prints more than can be read whole
+  or cannot be found is the mod's own failure, kept and said to Dan, and binds nothing.
 - **No format changed.** The pass is format 1's `claimed` pass and the offer is the stored offer
   as it is, so no offer format module changed for it and nothing was added to the frozen suite's
   list. `hooks/design.ts` takes `OFFER_ID`, `isFields` and the type `StoredPick` from the current

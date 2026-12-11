@@ -2,7 +2,7 @@
 //
 // An offer Dan picked the bigger version of owes a result, and a result is recorded only for a job
 // claimed under the pick. A pick nothing names is one whose job was never tied to it, so its result
-// would be refused. Two conditions make a pick one of those:
+// would be refused. Three conditions make a pick one of those:
 //
 //   1. the stored offer reads, its state is picked, its pick is the bigger version, and Dan gave
 //      the answer in this session, the only one that can claim it;
