@@ -5,8 +5,9 @@ Every issue Dan tracks carries four things, so the backlog can be read three way
 priority (how urgent), at least one category label (what it is about), and an Open
 questions section in its body (claude-config#1279), each question in it naming the answers
 Dan can pick and the one recommended (claude-config#4757). The full model is in
-~/.claude/skills/milestone/NAMING.md, which is the source of truth; this file only
-enforces presence.
+~/.claude/skills/milestone/NAMING.md, which is the source of truth; this file enforces
+that the four are present, and that each open question carries its choices, a recommended
+answer and the reason for it.
 
 This replaced three near-identical hooks (require-milestone-on-issue.sh,
 require-priority-on-issue.sh, require-category-on-issue.sh). They shared the hard part
