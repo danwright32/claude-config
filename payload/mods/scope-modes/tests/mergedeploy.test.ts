@@ -381,14 +381,26 @@ describe('what a command does, by effect', () => {
     expect(API_MERGE_CASES.filter(c => c.gates !== undefined && !c.why).map(c => c.command)).toEqual([])
   })
   // #1186: and the repository each merge is about, where the table names one: every merge act the
-  // mod reads from the row is about that repository, or about one that cannot be told (null).
+  // mod reads from the row is about that repository, about one that cannot be told (null), or
+  // about none of its own (the empty name), which the judge then reads as the folder's.
   test('every merge in the shared table that names a repository is about that repository (#1186)', () => {
-    const withRepo = API_MERGE_CASES.filter(c => c.repo !== undefined)
+    const withRepo = API_MERGE_CASES.filter(c => c.merge && c.repo !== undefined)
     expect(withRepo.length).toBeGreaterThan(10)
     const wrong = withRepo
-      .map(c => ({ command: c.command, repos: acts(c.command).filter(a => a.kind === 'merge').map(a => a.repo) }))
-      .filter((r, i) => r.repos.length === 0 || r.repos.some(x => x !== withRepo[i]?.repo))
+      .map(c => ({ command: c.command, want: c.repo === '' ? undefined : c.repo, repos: acts(c.command).filter(a => a.kind === 'merge').map(a => a.repo) }))
+      .filter(r => r.repos.length === 0 || r.repos.some(x => x !== r.want))
     expect(wrong).toEqual([])
+  })
+  // #4873: a row that leaves the repository out is a row nobody holds either recogniser to, which
+  // is how a flag written between `pr` and `merge` came to be read by the judge with no row saying
+  // where it merges.
+  test('every merge in the shared table names its repository or says why it can name none (#4873)', () => {
+    const silent = (rows: typeof API_MERGE_CASES) => rows.filter(c => (c.merge || c.gates) && c.repo === undefined && c.gatesRepo === undefined && !c.why).map(c => c.command)
+    expect(silent(API_MERGE_CASES)).toEqual([])
+    // The control: the check does fail on a merge row that says nothing.
+    expect(silent([{ command: 'gh pr merge 7', merge: true }])).toEqual(['gh pr merge 7'])
+    // Where the gates are held to another repository than the mod, the row says why.
+    expect(API_MERGE_CASES.filter(c => c.gatesRepo !== undefined && !c.why).map(c => c.command)).toEqual([])
   })
   // #4788: the reading of a merge sent through the API is mod-kit's, which takes whatever stands
   // where the pull request's number does. The row is the mod's own: what the daytime gates answer

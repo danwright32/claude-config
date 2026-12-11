@@ -112,6 +112,53 @@ def untold_repo(problem, value):
     return {"route": "untold", "why": problem, "detail": value or ""}
 
 
+# ---- GH_REPO -----------------------------------------------------------------------------------
+# gh merges in the repository GH_REPO names whenever the command names none itself: gh pr merge with
+# no repository flag and no link, and gh api on an endpoint written with gh's placeholders (measured
+# on gh 2.88.1; the flag wins over it, a link wins over both, and an endpoint naming its repository
+# and a GraphQL merge are not moved by it). Read as naming no repository, such a merge would be
+# judged as the folder's pull request while gh merges another's (claude-config#4873).
+#
+# The command arrives from its own name on, past its settings, so lib/merge-target.sh writes the
+# setting that reaches gh back in front of it (mt__env_repo_front): GH_REPO=<value>, or, when
+# whether one reaches gh cannot be told, MT_GH_REPO_UNTOLD=<kind>:<what>. Only words written in
+# front of the command are read here, so a word of gh's own that spells a setting is never one.
+SETTING = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.S)
+ENV_UNTOLD = {"drop": "envdrop", "set": "envset"}
+
+
+def env_repo(words):
+    """(GH_REPO's value as written in front of the command, or MISSING; the MT_GH_REPO_UNTOLD
+    written there, or None)."""
+    value, untold = MISSING, None
+    for w in words:
+        m = SETTING.match(w)
+        if not m:
+            break
+        if m.group(1) == "GH_REPO":
+            value = m.group(2)
+        elif m.group(1) == "MT_GH_REPO_UNTOLD":
+            untold = m.group(2)
+    return value, untold
+
+
+def from_env(found, env):
+    """found, with the repository GH_REPO gives a merge that names none itself, or the refusal of one
+    whose GH_REPO cannot be told. An empty GH_REPO is none to gh, which then merges in the
+    folder's. A value the shell fills in as it runs is one nothing here can read."""
+    value, untold = env
+    if not found or found.get("route") not in ("pr", "rest") or found.get("repo"):
+        return found
+    if untold is not None:
+        kind, _, what = untold.partition(":")
+        return untold_repo(ENV_UNTOLD.get(kind, "envunread"), what)
+    if value is MISSING or value == "":
+        return found
+    if "$" in value or "`" in value or repo_flag_problem(value):
+        return untold_repo("envrepo", value)
+    return dict(found, repo=norm(value))
+
+
 # ---- gh pr merge -------------------------------------------------------------------------------
 # The flags gh pr merge takes a VALUE for. A value is neither a flag nor the pull request, so
 # without this list a commit sha or a message would be read as the thing being merged.
