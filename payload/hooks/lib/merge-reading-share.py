@@ -196,7 +196,7 @@ def claim(path, pid):
             if held[0] == pid:
                 return "mine"
             if held[0].isdigit() and int(held[0]) > 0 and START.match(held[1]):
-                return "%s %s" % (held[0].decode("ascii"), held[1].decode("ascii"))
+                return "%s %s" % (held[0].decode("ascii", "strict"), held[1].decode("ascii", "strict"))
             return "0"
         # A claim a waiting gate could not tell from a later process given the same number is
         # never made: each gate then reads for itself.
