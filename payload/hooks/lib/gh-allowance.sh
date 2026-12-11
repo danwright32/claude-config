@@ -66,7 +66,7 @@
 # tried again the same way after the Retry-After (at most 300 seconds). Only the last try's answer
 # reaches the caller. A call that runs out of tries says so on the notice stream, naming the status
 # and the tries, and gha_failed reads it back. It is never waited on as if the allowance would
-# reset: the 502s of the merge gap baseline (#4830) came back on every rerun.
+# reset, since a server error is not cured by the reset (#4830).
 #
 # REFUSED FOR THE RATE LIMIT. A 403 or 429 whose X-Ratelimit-Remaining is 0 stops the run as an answer
 # under the floor does, and the call returns 75, never gh's own exit, so a reader tells it apart from

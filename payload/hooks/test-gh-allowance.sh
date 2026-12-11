@@ -429,7 +429,7 @@ sleeps(){ [ ! -f "$FAKE_DIR/sleeps" ] || tr '\n' '|' < "$FAKE_DIR/sleeps"; }
 # =================================================================================================
 # 10. A server error (5xx) on a read is tried again a bounded number of times, with backoff, and
 #     then named; it is never waited on as if the allowance would reset. The answer status is read
-#     from gh's own log, as the real gh 2.89 writes it for an error (captured 2026-12-10).
+#     from gh's own log, as the real gh 2.89 writes it for an error (gh-2.89-not-found.stderr).
 # =================================================================================================
 out="$(run_sh "gha__read $(printf %q "$FIX/gh-2.89-not-found.stderr") 2>/dev/null; echo \"\$GHA_R_STATUS \$GHA_R_REM\"")"
 check_eq "#4830 the answer's HTTP status is read from gh's log of an error" "404 4915" "$out"
