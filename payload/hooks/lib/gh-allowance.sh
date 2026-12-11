@@ -146,10 +146,13 @@ GHA_SAID=""
 GHA_STOP_RST=0
 
 gha__num(){ case "$1" in ''|*[!0-9]*) printf '%s' "$2" ;; *) printf '%s' "$1" ;; esac; }
-# gha__num into the variable named first, with no subshell. Every call passes through the helpers
-# below, and each subshell is a fork of a shell holding this whole file, which under load cost more
-# than gh itself did (#4934, test-gh-allowance.sh section 14 counts them).
-gha__numv(){ case "$2" in ''|*[!0-9]*) printf -v "$1" '%s' "$3" ;; *) printf -v "$1" '%s' "$2" ;; esac; }
+# gha__num into GHA__N, with no subshell. Every call passes through the helpers below, and each
+# subshell is a fork of a shell holding this whole file, which under load cost more than gh itself
+# did (#4934, test-gh-allowance.sh section 14 counts them).
+# These setters write names spelled out here, never a name handed in as an argument: the Slack
+# drafts gate reads every script that sources this file, and past a name set through a variable it
+# is sure of no variable, so it refuses any later source through one (tests/test-hang-wait-suites-gate.sh).
+gha__numset(){ case "$1" in ''|*[!0-9]*) GHA__N="$2" ;; *) GHA__N="$1" ;; esac; }
 gha__now(){ case "${GH_ALLOWANCE_NOW:-}" in ''|*[!0-9]*) date +%s ;; *) printf '%s' "$GH_ALLOWANCE_NOW" ;; esac; }
 # The stop is the run's, whatever account each call read as: a caller reads it after the call, when
 # the call's own token is gone from the environment, so a run that reads as several accounts stops
@@ -180,12 +183,12 @@ gha__notice(){
   printf '%s\n' "$1" >&"$fd"
 }
 
-gha_floor(){ gha__floorv GHA__FLOOR "${1:-}"; printf '%s' "$GHA__FLOOR"; }   # $1 = the bucket's limit
-gha__floorv(){   # VAR LIMIT: gha_floor into VAR, with no subshell
-  local _gf_f _gf_l
-  gha__numv _gf_f "${GH_ALLOWANCE_FLOOR:-}" "$GHA_FLOOR_DEFAULT"
-  gha__numv _gf_l "${2:-}" 5000; [ "$_gf_l" -ge 1 ] || _gf_l=5000
-  printf -v "$1" '%s' $(( _gf_f * _gf_l / 5000 ))
+gha_floor(){ gha__floorset "${1:-}"; printf '%s' "$GHA__FLOOR"; }   # $1 = the bucket's limit
+gha__floorset(){   # LIMIT: gha_floor into GHA__FLOOR, with no subshell
+  local _gf_f
+  gha__numset "${GH_ALLOWANCE_FLOOR:-}" "$GHA_FLOOR_DEFAULT"; _gf_f="$GHA__N"
+  gha__numset "${1:-}" 5000; [ "$GHA__N" -ge 1 ] || GHA__N=5000
+  GHA__FLOOR=$(( _gf_f * GHA__N / 5000 ))
 }
 
 # gh's GH_DEBUG=api log on standard input: each request is a block from "* Request at" to "* Request
@@ -264,7 +267,7 @@ gha__transient(){
 gha__judge(){
   local floor said f
   [ -n "$GHA_R_REM" ] || return 0
-  gha__floorv floor "$GHA_R_LIM"
+  gha__floorset "$GHA_R_LIM"; floor="$GHA__FLOOR"
   [ "$GHA_R_REM" -lt "$floor" ] || gha__refused || return 0
   said="the ${GHA_R_RES:-unnamed} allowance has $GHA_R_REM of ${GHA_R_LIM:-5000} left this hour, under the floor of $floor that bulk reads leave for merges and status checks (GH_ALLOWANCE_FLOOR)"
   if [ -n "$GHA_R_RST" ]; then said="$said, and GitHub resets it at $(gha_et "$GHA_R_RST")"; fi
@@ -280,7 +283,7 @@ gha_stopped(){
   gha__stop_path; f="$GHA__STOP"
   [ -f "$f" ] || return 1
   IFS= read -r line < "$f" || [ -n "$line" ] || return 1
-  gha__numv rst "${line%%$'\t'*}" 0
+  gha__numset "${line%%$'\t'*}" 0; rst="$GHA__N"
   if [ "$rst" -gt 0 ] && [ "$(gha__now)" -ge "$rst" ]; then rm -f "$f"; return 1; fi
   GHA_SAID="${line#*$'\t'}"; GHA_STOP_RST="$rst"
   return 0
@@ -381,19 +384,23 @@ gha__what(){
 }
 
 gha__fail_file(){ gha__stop_path; printf '%s.failed' "$GHA__STOP"; }
-gha__dotsv(){   # VAR SUFFIX: the number of dots in the run's file of that suffix, into VAR
+# The number of dots in a file of dots, into GHA__DOTS: 0 where there is no such file.
+gha__dotsin(){
   local _gd_x=""
-  gha__stop_path
   # read stops at the end of the file with 1 and what it read set, so its exit is not the answer.
-  if [ -f "$GHA__STOP.$2" ]; then IFS= read -r -d '' _gd_x < "$GHA__STOP.$2" || :; fi
-  printf -v "$1" '%s' "${#_gd_x}"
+  if [ -f "$1" ]; then IFS= read -r -d '' _gd_x < "$1" || :; fi
+  GHA__DOTS="${#_gd_x}"
 }
-gha__dots(){ gha__dotsv GHA__DOTS "$1"; printf '%s\n' "$GHA__DOTS"; }
+gha__dotsset(){ gha__stop_path; gha__dotsin "$GHA__STOP.$1"; }   # SUFFIX: the run's file of that suffix
+gha__dots(){ gha__dotsset "$1"; printf '%s\n' "$GHA__DOTS"; }
 gha_tries(){ gha__dots tries; }
 gha_refused(){ gha__dots refused; }
 # Sets GHA_N_TRIES and GHA_N_REFUSED to what gha_tries and gha_refused print, with no subshell, for a
 # caller that reads them after every call.
-gha_read_counts(){ gha__dotsv GHA_N_TRIES tries; gha__dotsv GHA_N_REFUSED refused; }
+gha_read_counts(){
+  gha__dotsset tries; GHA_N_TRIES="$GHA__DOTS"
+  gha__dotsset refused; GHA_N_REFUSED="$GHA__DOTS"
+}
 gha_failed(){
   local f line
   gha__stop_path; f="$GHA__STOP.failed"
@@ -605,10 +612,13 @@ gha_checkpoint_close(){
   return 0
 }
 
-gha_replays(){
-  local n=0
-  gha__ckpt_ok && [ -f "$GHA_CHECKPOINT/replays" ] && n="$(wc -c < "$GHA_CHECKPOINT/replays" | tr -d ' ')"
-  printf '%s\n' "$n"
+gha_replays(){ gha_read_replays; printf '%s\n' "$GHA_N_REPLAYS"; }
+# Sets GHA_N_REPLAYS to what gha_replays prints, with no subshell, for a caller that reads it after
+# every call.
+gha_read_replays(){
+  GHA_N_REPLAYS=0
+  gha__ckpt_ok || return 0
+  gha__dotsin "$GHA_CHECKPOINT/replays"; GHA_N_REPLAYS="$GHA__DOTS"
 }
 
 # Reads back a kept answer for KEY: prints it, sets GHA_R_NEXT, 0. 1 when there is none whole.
@@ -652,8 +662,8 @@ gha__one(){
     key="$(gha__key "$@")"
     gha__replay "$key" && return 0
   fi
-  gha__numv max "${GH_ALLOWANCE_RETRIES:-}" "$GHA_RETRIES_DEFAULT"
-  gha__numv base "${GH_ALLOWANCE_BACKOFF:-}" "$GHA_BACKOFF_DEFAULT"
+  gha__numset "${GH_ALLOWANCE_RETRIES:-}" "$GHA_RETRIES_DEFAULT"; max="$GHA__N"
+  gha__numset "${GH_ALLOWANCE_BACKOFF:-}" "$GHA_BACKOFF_DEFAULT"; base="$GHA__N"
   while :; do
     gha__gate "$closing" || return "$GHA_STOP_EXIT"
     if [ "$read" = 0 ]; then
@@ -664,7 +674,7 @@ gha__one(){
       { vals="$(set +e; { GH_DEBUG=api "${GH_ALLOWANCE_GH:-gh}" "$@" 2>&1 >&3 3>&-; } | gha__parse 3>&-
                 printf '\036%s' "${PIPESTATUS[0]}")"; } 3>&1
       gha__set "${vals%$'\036'*}"
-      gha__numv rc "${vals##*$'\036'}" 1
+      gha__numset "${vals##*$'\036'}" 1; rc="$GHA__N"
       gha__judge
       body=""
       if [ "$rc" -ne 0 ] && gha__refused; then gha__say_refused "$@"; return "$GHA_STOP_EXIT"; fi
@@ -675,7 +685,7 @@ gha__one(){
       # the order holds.
       all="$(set +e; { { GH_DEBUG=api "${GH_ALLOWANCE_GH:-gh}" "$@" 2>&1 >&3 3>&-; } | gha__parse 3>&-
                printf '\036%s' "${PIPESTATUS[0]}"; } 3>&1)"
-      gha__numv rc "${all##*$'\036'}" 1; rest="${all%$'\036'*}"
+      gha__numset "${all##*$'\036'}" 1; rc="$GHA__N"; rest="${all%$'\036'*}"
       case "$rest" in
         *$'\035'*) body="${rest%$'\035'*}"; gha__set "$rest" ;;
         *) body="$rest"; gha__set "" ;;

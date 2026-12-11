@@ -57,9 +57,9 @@ https://github.com/$1/pull/$2"; link "$1" "$2"; }
 pr(){ printf '{"number":%s,"title":"Change %s","state":"%s","author":{"login":"%s"},"createdAt":"2026-12-08T10:00:00Z","body":"","headRefName":"fix/x","closingIssuesReferences":[]%s}' "$1" "$1" "$2" "$3" "${4:-}"; }
 listing(){ local f="$G/prs-$(printf '%s' "$1" | tr / _).json"; shift; local IFS=,; printf '[%s]\n' "$*" > "$f"; }
 
-# The hook holds each gh call to 5 seconds and its reading to 12, which on a loaded Mac the stand in
-# gh (a Python process behind the allowance helper) can take, so a case reading an answer would
-# fail on the clock, not on the hook (#4934). A case not
+# On a loaded Mac the stand in gh (a Python process behind the allowance helper) can outrun the
+# hook's own limits on a gh call and on its reading, so a case reading an answer would fail on the
+# clock, not on the hook (#4934). A case not
 # about those limits waits for the answer, bounded only by these and the suite's own wall clock;
 # the slow cases set GH_TIMEOUT and DEADLINE to test the limits themselves.
 WAIT_GH=300; WAIT_ALL=600

@@ -973,7 +973,8 @@ fi
 # =================================================================================================
 # 14. What one call costs beyond gh itself: every subshell is a fork of a shell holding this whole
 #     library, and on macOS under load that fork, not gh, was the time (#4934: the merge line suite's
-#     2,041 calls took 34 seconds more through gha_gh, at 15 subshells a read). Counted by a DEBUG
+#     2,041 calls took 34 seconds more through gha_gh, at 15 subshells a read, measured on
+#     2026-12-11 on the personal MacBook at a load of 9 to 13). Counted by a DEBUG
 #     trap that every subshell inherits under functrace, which notes each subshell once, at its
 #     first command; the counter's own subshell for the caller's $( ) is one of those counted.
 # =================================================================================================
@@ -987,6 +988,7 @@ two_subs(){ x="$(echo "$(echo a)")"; }
 read1(){ ans="$(gha_gh api repos/a/b)"; }
 write1(){ ans="$(gha_gh api -X POST repos/a/b)"; }
 counts(){ gha_read_counts; }
+replays1(){ gha_read_replays; }
 CNT
 export FC="$WORKDIR/forks"
 scenario $'core 4904 5000 1796938557 -\t{"ok":1}' $'core 4903 5000 1796938557 -\t{"ok":2}' $'core 4902 5000 1796938557 -\t{"ok":3}'
@@ -999,6 +1001,10 @@ check_eq "#4934 every call above reached the stand in gh" "3" "$(calls)"
 scenario $'core 4000 5000 1796938557 - 502\t{"m":1}' $'core 4000 5000 1796938557 -\t[9]' $'core 0 5000 1796938557 - 403\t{"m":1}'
 out="$(GH_ALLOWANCE_RETRIES=1 GH_ALLOWANCE_WAIT=0 run_sh 'gha_gh api repos/a/b >/dev/null; gha_gh api repos/a/c >/dev/null; gha_read_counts; echo "tries=$GHA_N_TRIES refused=$GHA_N_REFUSED same=$([ "$GHA_N_TRIES $GHA_N_REFUSED" = "$(gha_tries) $(gha_refused)" ] && echo yes || echo no)"')"
 check "#4934 the counts read without a subshell are the counts gha_tries and gha_refused print" "tries=1 refused=1 same=yes" "$out"
+scenario $'core 4000 5000 1796938557 -\t[1]'
+run_sh 'gha_checkpoint_open cnt k; gha_gh api x' >/dev/null
+out="$(run_sh ". $(printf %q "$WORKDIR/count.sh"); gha_checkpoint_open cnt k; gha_gh api x >/dev/null; echo \"replays=\$(count replays1) n=\$(gha_read_replays; echo \$GHA_N_REPLAYS) printed=\$(gha_replays)\"")"
+check "#4934 reading a checkpoint's replays starts no subshell, and reads what gha_replays prints" "replays=0 n=1 printed=1" "$out"
 
 echo
 echo "passed: $pass, failed: $fail"

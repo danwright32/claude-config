@@ -151,7 +151,7 @@ calls=0; replays=0; tries="$GHA_N_TRIES"
 api(){   # sets ans; never in a substitution, so a stop ends the report itself
   local rc r w
   calls=$((calls + 1)); ans="$(gha_gh api "$@" 2>/dev/null)"; rc=$?
-  r="$(gha_replays)"; [ "$r" = "$replays" ] || { replays="$r"; calls=$((calls - 1)); }
+  gha_read_replays; r="$GHA_N_REPLAYS"; [ "$r" = "$replays" ] || { replays="$r"; calls=$((calls - 1)); }
   gha_read_counts; r="$GHA_N_TRIES"; [ "$r" = "$tries" ] || { calls=$((calls + r - tries)); tries="$r"; }
   [ "$rc" -ne "$GHA_STOP_EXIT" ] || gha_stop_exit "the merge gap report"
   if [ "$rc" -ne 0 ] && w="$(gha_failed)"; then

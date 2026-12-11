@@ -225,7 +225,7 @@ def judge(a):
         except OSError as e:
             print(f"ci-suite-growth: the summary could not be written ({e}).", file=sys.stderr)
 
-    kept, lost = 0, 0
+    lost = 0
     try:
         os.makedirs(hist_dir, exist_ok=True)
     except OSError as e:
@@ -238,7 +238,6 @@ def judge(a):
             with open(tmp, "w") as f:
                 f.write(line + "\n")
             os.replace(tmp, os.path.join(hist_dir, key(s)))
-            kept += 1
         except OSError:
             lost += 1
     if lost:
