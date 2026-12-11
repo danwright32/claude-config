@@ -1253,6 +1253,32 @@ one string, 512 files of a pattern, 8 script files, 256 quoted paths of one scri
 a link).
 `hooks/test-payload-write-gate-script-string.sh` holds the cases, on stand in files.
 
+A command is judged whole when a quoted word of it holds a separator (#4417). The gate cuts a
+command into segments at every `&&`, `||`, `;`, `|` and line break, quoted or not, and judges each
+segment by its first word and the words after it. So `sed -i 's|a|b|g' payload/x` was a `sed` with
+no file and three segments that run nothing, and went through with no words. So did a write whose
+word is a substitution holding a separator (`cp "$(ls | head -1)" payload/x`), and one continued
+onto a second line with a backslash. `lib/shell-words.py` reads each of these as the one command
+it is, so every command it reads that the cut splits is now judged whole as well, in the folder
+that reader places it in and again in each folder the shell may run it in. The cut is still made
+and each piece still judged, and the whole command is read after every other segment, so nothing
+refused before is let through. One kind of command is newly refused without writing under
+`payload/`: a command that writes whose quoted word holds a separator and then a payload path
+(`rm -f /tmp/x 'note; payload/x'`). The gate cuts words at blanks, and already refused the same
+command with a blank in place of the separator. A command the shared reader cannot read at all (a
+quote or a bracket that never closes) has no whole reading, so where it holds a separator and a
+mark a word can hold one behind (a quote, a backslash, a dollar sign, a backquote, a process
+substitution), every payload path it holds is taken for a write and judged by where it is, as a
+command string that cannot be read already was; run inside a payload folder at risk, where a write
+need not name one, it is refused as a command the gate could not read. So a search of a payload
+file in such a command is refused too. One with no such mark is judged by its pieces, as before,
+and so is a heredoc body that is only text: one in a command that holds no shell, `eval`, `env -S`
+or runner anywhere, as a commit message written with `$(cat <<'EOF' ...)` is. Its prose often
+holds a separator beside a lone apostrophe, which the reader cannot read as shell.
+Still let through, handed to the gate on stand in files: `find` with `-delete` or `-exec`, which
+is not read whatever its words hold. `hooks/test-payload-write-gate-quoted-separators.sh` holds
+the cases, on stand in files.
+
 A command is judged in the folder the shell really runs it in (#3855). The gate follows each `cd`
 and `pushd` in the order it is written, and a shell does not keep every one: a `cd` in brackets,
 in a substitution, in a member of a pipeline or in a command sent to the background moves a shell
@@ -3827,8 +3853,14 @@ The merge gates of one tool call read its script files once between them
 every script the call runs. Now the first gate to ask claims the reading, walks, and leaves its
 answer as a record in `~/.claude/state/merge-readings`; the gates beside it wait for that record
 for as long as the claiming process lives and holds its claim, and until the waiting gate has
-itself run 20 seconds, which a row of the suite holds ten seconds under the shortest time a merge
-gate is registered with, and take it. The wait is counted on the waiting gate's own clock, as its
+itself run 25 seconds, five under the shortest time a merge gate is registered with (30, which a
+row of the suite holds to the hooks block), and take it. The claiming process is known by its
+number and its start time together, both written in the claim, so a gate that died is seen as gone
+at the next look even when a later process has been given its number (#4506). The bound is late
+because a reader that lives is ahead of any walk a waiting gate could start, so the wait ends when
+the reader is gone or done, and the bound is only for a reader that lives and never finishes: it
+leaves five seconds for the gate's own walk.
+The wait is counted on the waiting gate's own clock, as its
 time for reading GitHub is: it stands in for that gate's own walk of the same files, which is
 counted there too and takes at least as long. A gate whose wait ends with no record walks for
 itself, so no gate ever passes a command for the want of one. The folder
@@ -5404,9 +5436,17 @@ for row:
 | `block-red-merge.sh` | `SKIP_MERGE_TOOL=1` | The rule that a repository carrying its own merge tool merges through it. |
 | `block-red-merge.sh` | `ALLOW_BEHIND_MERGE=1` | The rule that the head holds the current tip of its base branch. |
 | `block-red-merge.sh` | `ALLOW_UNPINNED_MERGE=1` | The rule that the merge pins the commit at the head. |
+| `block-red-merge.sh` | none | No word lifts the rule that a branch under merge-line/ is never merged. |
+| `block-red-merge.sh` | none | No word lifts the rule that one command merges one pull request. |
+| `block-red-merge.sh` | none | No word lifts the rule that a merge is written so its pull request can be told. |
+| `block-red-merge.sh` | none | No word lifts the rule that a merge is not run from a folder holding more than one checkout. |
 | `require-verification-run.sh` | `ALLOW_UNVERIFIED_MERGE=1` | The whole gate: the passing verification run each touched area needs, and the screenshots check, which is a part of it. |
 | `require-verification-run.sh` | `ALLOW_NO_SCREENSHOTS=1` | The screenshots check alone, never the run records. |
 | `require-changelog-tag.sh` | `ALLOW_UNTAGGED_MERGE=1` | The rule that the change carries a changelog record, except for a pull request labeled changelog/announce, which is judged in full. |
+| `require-changelog-tag.sh` | none | No word lifts the rule that a pull request labeled changelog/announce is judged in full. |
+| `require-changelog-tag.sh` | none | No word lifts the rule that one command merges one pull request, where the registry may gate one of them. |
+| `require-changelog-tag.sh` | none | No word lifts the rule that a merge is written so its pull request can be told. |
+| `require-changelog-tag.sh` | none | No word lifts the rule that a pull request finishing a feature Dan said yes to announcing carries changelog/announce, unless he declined. |
 | `pr-review-gate.sh` | `SKIP_PR_REVIEW=1` | The rule that the lessons review of the head has finished and its findings were read. |
 | `check-closing-merge.sh` | `SKIP_CLOSING_CHECK=1` | The rule about closing words in the pull request's body. |
 | `pr-merge-quiz.sh` | `SKIP_PR_QUIZ=1` | The quiz asked after a merge. |
@@ -5423,18 +5463,23 @@ against its own word: the merge tool's rule and the commit pin shared one word (
 `hooks/test-merge-override-scope.sh` holds three things to the file. Each hook reads exactly the
 words its rows name, so a new word needs a row saying which rule it lifts, and a hook that reads a
 merge needs a row even when it takes none. The table above says what the rows say. And for a hook
-that takes more than one word (`block-red-merge.sh` and `require-verification-run.sh` today), each
-rule's refusal is produced by the real hook against a stand in gh and tried with no word, with
-each word alone and with each pair of words: the merge is refused unless one of the words given
-lifts that rule, and a refusal names the rule's own word. So a word that lets a merge past a rule
-that is not its own fails the suite, and so does a rule the suite holds no case for.
+that takes a word and has a second rule (`block-red-merge.sh`, `require-verification-run.sh` and
+`require-changelog-tag.sh` today), each rule's refusal is produced by the real hook against a
+stand in gh and tried with no word, with each word alone and with each pair of words: the merge is
+refused unless one of the words given lifts that rule, and a refusal names the rule's own word. So
+a word that lets a merge past a rule that is not its own fails the suite, and so does a rule the
+suite holds no case for, and a case whose rule has lost its row.
 
 A row can record one rule as a part of another, and lifting a rule lifts its parts: the
 screenshots check is a part of the verification gate, so `ALLOW_UNVERIFIED_MERGE=1`, which lifts
-the whole gate, lifts it too, while `ALLOW_NO_SCREENSHOTS=1` lifts it alone. A rule no word lifts
-(a branch under `merge-line/`, a pull request labeled `changelog/announce`) has no row, and its own
-hook's suite holds it. What the suite cannot see is a word read in a spelling other than the two
-the hooks use (a glob in a case, and a grep), unless its name starts `ALLOW_` or `SKIP_`.
+the whole gate, lifts it too, while `ALLOW_NO_SCREENSHOTS=1` lifts it alone.
+
+A rule no word lifts has a row too, with no word in it (#4878); the table above lists each
+one. Every word the rule's hook takes is tried against it, and a word that starts to let a merge
+past it fails the suite. Such a refusal names no word that lifts it, so each case names the words
+its refusal holds as that rule's own. Such a rule is never a part of another, since a word that
+lifts a rule lifts its parts. What the suite cannot see is a word read in a spelling other than
+the two the hooks use (a glob in a case, and a grep), unless its name starts `ALLOW_` or `SKIP_`.
 
 #### A pull request opens only once its branch's reviews are done (#4358)
 
@@ -6530,6 +6575,39 @@ A fourth gate reads the same library for a different thing an agent does to its 
   the flags, `--fixup`, `--no-force`, and the main session are untouched. A payload it cannot read
   is refused when it names an amend or a force, as `no-verify-gate.sh` does with a skip.
 
+And a fifth reads it for what an agent's command prints:
+
+- `env-print-gate.sh` (PreToolUse, Bash) refuses an AGENT's command that prints the whole
+  environment, values included, into its transcript (claude-config#4762): a `declare`, `typeset`,
+  `export`, `env`, `printenv` or `set` that names no variable and runs no command, alone, after
+  `;` or `&&`, at the end of a pipeline, behind rtk or `command`, in a `bash -c` string or a
+  heredoc a shell reads, or passed on whole by `sort`, `cat`, `head`, `tail`, `less`, `more`, `tee`,
+  `uniq` or `nl`. A transcript is kept on disk and read back by the issue harvest, the reflection
+  and later sessions, so a secret printed there spreads. The refusal ends on the library's
+  `NAMES_ONLY`: `compgen -v` in bash, `typeset +` in zsh, or
+  `awk 'BEGIN { for (n in ENVIRON) print n }'`, and `declare -p NAME` for one variable. It does not
+  name `declare -p | cut -d= -f1`, the form the issue gives, because that prints the later lines of
+  any value that spans lines (measured on 2026-12-11 with a two line value), and for the same reason
+  it refuses that form; `compgen` is not in zsh, the shell the Bash tool runs here. The reading is
+  the library's `environment-refusal`. Let through: one variable asked for by name, a command env
+  runs (`env VAR=x cmd`), a listing sent to a file or kept in a variable, a listing piped into a
+  command that searches or counts it (`grep`, `rg` or `wc`, as in `env | grep -c NAME`), with any
+  run of `cut`, `sort`, `head` and the like between, a mention in an echo, a grep pattern or a
+  message, and the main session. A listing piped into any other command, a loop or an inverted
+  search (`grep -v`, `--invert`) included, counts as shown, and so does one that ends at `cut`, so
+  a printing filter no list names (`sed p`, `awk 1`, `base64`) is refused rather than let through.
+  A payload it cannot read is refused when its text holds one of the words where a command starts
+  with nothing but options after it.
+
+  What it costs in refused commands, measured on 2026-12-11 with the gate's own reading over every
+  Bash command an agent typed in this Mac's transcripts from 2026-11-26 to 2026-12-11 (141,015
+  commands, 16 days): none refused, 27 commands holding a listing let through because another
+  command searched it or it went to a file (25 commands with `env`, 2 with `declare -p`), and
+  python3 started for 5,153 commands. So no command an agent typed in those days, 2026-12-09 included, is one this refuses:
+  the two `declare -p` listings typed that day were piped into `grep` and sent to a file. What it
+  does not see: a listing a script file prints, one read back from the file it was sent to, and a
+  listing a search passes on (`env | grep -i token` prints what it matches).
+
 One more gate holds a rule the briefs give every agent, for everyone:
 
 - `temp-worktree-gate.sh` (PreToolUse, Bash and EnterWorktree) refuses a git worktree placed under a
@@ -6759,7 +6837,7 @@ the rule lives, which was 8 to 16 ms of python3 on the same day.
 
 ### What a push actually waits on
 
-Forty-five PreToolUse hooks fire on a `git push` here, declaring timeouts of 10 to 650 seconds,
+Forty-six PreToolUse hooks fire on a `git push` here, declaring timeouts of 10 to 650 seconds,
 which the settings SET and are not measurements of anything. `bash tools/time-push-gates.sh --list`
 names them from the installed settings, and `tools/test-time-push-gates.sh` reads the same list from
 `payload/settings.hooks.json` and fails until this sentence carries its count and its timeouts
@@ -7017,6 +7095,20 @@ the main session's `git push -u origin feat/x`, five readings on 2026-10-28 (loa
 since a payload with no agent id leaves before anything loads; 0.105 to 0.126 seconds on a
 subagent's same push, which starts the shared reader to find no force; 0.105 to 0.148 seconds on a
 subagent's `git push --force`, refused
+
+</td></tr>
+<tr><td>
+
+`env-print-gate.sh` (#4762)
+
+</td><td>
+
+2026-12-11: 0.006 to 0.007 seconds on the main session's `git push -u origin feat/x`, since a
+payload with no agent id leaves before anything loads; 0.007 to 0.009 seconds on a subagent's same
+push, which holds none of the words and starts no program; 0.110 to 0.184 seconds on a subagent's
+`env | grep -c PATH`, which starts the shared reader and passes; 0.113 to 0.142 seconds on a
+subagent's `declare -p`, refused. Five readings of each by bash's timer around the gate alone, at
+load average 38
 
 </td></tr>
 <tr><td>
@@ -7526,7 +7618,13 @@ turn back) is passed over at once by the next push, and so is a live one that ha
 over says so when it goes through. A gate killed outright, which can stop nothing itself, does not
 leave its run holding the turn to the end of that budget: the gate's timer looks for the gate four
 times a second and, once it has gone, kills the run and ends itself (#4359), so the next push
-finds a holder that has gone. A queue that cannot be joined is said and the push is scanned
+finds a holder that has gone. Scanners that gate had started without a key, which only their own
+gate stops, are recorded under `~/.claude/state/scanners-passed/unkeyed/` with the pid and start
+time of the gate run that started them, and the next push stops those whose gate run has gone
+before it starts its own (#4809). How many it stopped is said in whatever the push answers, a
+refusal included, and so is a scanner that could not be recorded there: it still runs, and the
+words name the folder that could not be written. A gate run still going is never judged gone, and
+its scanners are left alone. A queue that cannot be joined is said and the push is scanned
 without a turn, as before. What it does not space: a scanner left running past the budget goes on
 after its push gives the turn back, and nothing else on the Mac takes this turn.
 
