@@ -2398,8 +2398,9 @@ sys.stdout.write("".join("\x1dunread\x1f" + kind + "\x1f" + clean(what) + "\x1f\
 #
 # THE GATES OF ONE CALL START TOGETHER, so the first to ask claims the reading and the others wait
 # for its record: for as long as the claiming process lives and holds its claim, and no longer than
-# the two bounds below. A gate whose wait ends without a record walks for itself, so a claim left
-# by a gate that died costs the others one look.
+# the two bounds below. The claiming process is known by its number and its start together, so a
+# later process given the number of a gate that died is not waited on. A gate whose wait ends
+# without a record walks for itself, so a claim left by a gate that died costs the others one look.
 #
 # THE WAIT IS CHARGED TO THE WAITING GATE'S OWN CLOCK, which its time for reading GitHub is counted
 # on as well. A wait for a gate that is reading stands in for this gate's own walk of the same
@@ -2409,18 +2410,40 @@ sys.stdout.write("".join("\x1dunread\x1f" + kind + "\x1f" + clean(what) + "\x1f\
 # lives and is not the reader, and the bounds below are for that.
 MT_CALL_PAYLOAD=""
 MT__SHARE_DIR=""; MT__SHARE_KEY=""; MT__SHARE_MINE=0; MT__SHARE_RC=1; MT__SHARE_SAID=""
-# A gate stops waiting once its pauses come to MT__SHARE_WAIT_TENTHS tenths of a second, or once
-# the gate itself has been running MT__SHARE_WAIT_SECONDS by bash's own clock, which counts what
-# each look costs as well: whichever comes first. test-merge-reading-share.sh holds the second
-# under the shortest time any merge gate is registered with, so a gate whose wait runs out still
-# has time to read an ordinary script for itself. It is no shorter because a long reading is the
-# one worth waiting for: a gate that gives up starts the same walk again from nothing, beside the
-# gate still making it.
-MT__SHARE_WAIT_TENTHS=200
-MT__SHARE_WAIT_SECONDS=20
+# A gate stops waiting on a reader that lives once its pauses come to MT__SHARE_WAIT_TENTHS tenths
+# of a second, or once the gate itself has been running MT__SHARE_WAIT_SECONDS by bash's own clock,
+# which counts what each look costs as well: whichever comes first.
+#
+# HOW LONG. A reader that lives is ahead of any reading a waiting gate could start: the gates start
+# together, it has the same script files to walk, and a gate that starts its own walk only adds a
+# process to share the processor with. So waiting for it is never slower than reading alone, give
+# or take one look, and giving up on it early is what makes a gate slower: on 2026-12-05, with the
+# 1 minute load average at 49, the reader was not done in 20 seconds, all eight gates then walked
+# for themselves, and the last answered after 43 (#4506). The wait ends at once when the reader is
+# gone (mt__share_alive) or lets go of its claim, so the time bound is only for a reader that lives
+# and never finishes. It is set as late as leaves MT__SHARE_OWN_READ_SECONDS of the shortest time
+# any merge gate is registered with, MT__SHARE_GATE_SECONDS, for the gate's own reading; most
+# readings take under a second. test-merge-reading-share.sh holds MT__SHARE_GATE_SECONDS to the
+# hooks block.
+MT__SHARE_GATE_SECONDS=30
+MT__SHARE_OWN_READ_SECONDS=5
+MT__SHARE_WAIT_SECONDS=$((MT__SHARE_GATE_SECONDS - MT__SHARE_OWN_READ_SECONDS))
+MT__SHARE_WAIT_TENTHS=$((MT__SHARE_WAIT_SECONDS * 10))
 # The process a claim names: the gates beside this one wait on it for as long as it lives.
 MT__SHARE_PID="$$"
 mt__share_pause() { sleep "0.$1"; }  # $1 = tenths of a second, 1 to 9
+
+# True while the process a claim names is the one that made it: a process has that number, and its
+# start is the one the claim holds, read as lib/merge-reading-share.py reads it. A number alone can
+# have been given to a later process by the time a gate looks.
+mt__share_alive() {  # $1 = pid, $2 = its start as the claim holds it
+  local now a b c d e
+  [ -n "$2" ] || return 1
+  kill -0 "$1" 2>/dev/null || return 1
+  now="$(LC_ALL=C TZ=UTC0 ps -o lstart= -p "$1" 2>/dev/null)" || return 1
+  read -r a b c d e <<< "$now"
+  [ "$a $b $c $d $e" = "$2" ]
+}
 
 # The record keeper's answer for this reading, into MT__SHARE_SAID: empty when it could not be asked.
 mt__share_ask() {  # $1 = command ; the cut's output is mt__script_route's $out
@@ -2448,7 +2471,7 @@ mt__share_hit() {
 # 0 when a record of this reading was taken. 1 when the caller must walk, with MT__SHARE_KEY the
 # name its answer is to be given under, or empty where nothing is shared.
 mt__share_take() {  # $1 = command ; the cut's output is mt__script_route's $out
-  local cmd="$1" head key pid waited=0 tick
+  local cmd="$1" head key pid start waited=0 tick
   # Held by name from here: bash 3.2 copies a function's arguments for every function it calls.
   set --
   MT__SHARE_KEY=""; MT__SHARE_MINE=0
@@ -2463,7 +2486,9 @@ mt__share_take() {  # $1 = command ; the cut's output is mt__script_route's $out
   mt__share_ask "$cmd"
   mt__share_hit && return 0
   head="${MT__SHARE_SAID%%$'\n'*}"
+  # "held <key> <pid> <start>": the start is the rest, words and all.
   key="${head#* }"; pid="${key#* }"; key="${key%% *}"
+  start=""; case "$pid" in *" "*) start="${pid#* }"; pid="${pid%% *}" ;; esac
   case "$key" in *[!0-9a-f]*) return 1 ;; esac
   [ "${#key}" -eq 64 ] || return 1
   case "$head" in
@@ -2471,9 +2496,10 @@ mt__share_take() {  # $1 = command ; the cut's output is mt__script_route's $out
     "held "*) ;;
     *) return 1 ;;
   esac
-  # A claim that names no process, this process, or one that is gone is nobody reading.
+  # A claim that names no process, this process, or one that is gone is nobody reading, and so is
+  # one whose number a later process has taken.
   pid="$(whole_above_zero "$pid")" || pid=""
-  while [ -n "$pid" ] && [ "$pid" != "$MT__SHARE_PID" ] && kill -0 "$pid" 2>/dev/null && [ "$waited" -lt "$MT__SHARE_WAIT_TENTHS" ] && [ "$SECONDS" -lt "$MT__SHARE_WAIT_SECONDS" ]; do
+  while [ -n "$pid" ] && [ "$pid" != "$MT__SHARE_PID" ] && mt__share_alive "$pid" "$start" && [ "$waited" -lt "$MT__SHARE_WAIT_TENTHS" ] && [ "$SECONDS" -lt "$MT__SHARE_WAIT_SECONDS" ]; do
     # Looked for often at first, since most readings are done in under a second, then less often:
     # each look is a process started, and a long reading is waited for by every other gate.
     if [ "$waited" -lt 10 ]; then tick=1; elif [ "$waited" -lt 50 ]; then tick=3; else tick=9; fi

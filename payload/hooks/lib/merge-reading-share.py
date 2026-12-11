@@ -11,8 +11,9 @@ the one tool call whose gates run together, and to everything the reading was ma
       prints one of
         hit <key> <rc>\\n<sentence>x   a record of this reading: its answer, and for a merge its sentence
         mine <key>                    no record, and this process now holds the claim to make one
-        held <key> <pid>              no record, and the process <pid> holds the claim (0 when the
-                                      claim names none)
+        held <key> <pid> <start>      no record, and the process <pid>, started at <start>, holds the
+                                      claim (<pid> 0 and no start when the claim names none, or this
+                                      process's start could not be read to make one)
         none                          nothing is shared: the payload names no tool call, or the folder
                                       is not one only this user can write
   give <folder> <key> <rc> <pid>    stdin: the sentence
@@ -23,6 +24,10 @@ program in it, the session's folder, the command, what the cut printed, and the 
 file the cut names. A record is used only when it is a regular file of this user's, no older than
 MAX_AGE, whole to its last line, says the key it is filed under, and ends in a code only a holder of
 the gates' secret can work out; anything else is no record.
+
+A claim holds the claiming process's number and its start, as ps prints it in the C locale and UTC
+with its spaces made single, so a waiting gate can tell the claimer from a later process given the
+same number (lib/merge-target.sh, mt__share_alive, reads the start the same way).
 
 The secret is a file beside the folder, <folder>.key, made and read by lib/judgement-cache.py's
 signing_key as that cache's own is: for its owner alone, made once, never replaced. With no usable
@@ -35,6 +40,7 @@ import json
 import os
 import re
 import stat
+import subprocess
 import sys
 import time
 
@@ -156,24 +162,53 @@ def read(directory, key):
     return rc, why
 
 
+START = re.compile(rb"^[A-Z][a-z]{2} [A-Z][a-z]{2} [0-9]{1,2} [0-9]{2}:[0-9]{2}:[0-9]{2} [0-9]{4}$")
+
+
+def started(pid):
+    """When the process pid started, as a claim holds it, or None where ps cannot say."""
+    try:
+        out = subprocess.run(["ps", "-o", "lstart=", "-p", pid.decode("ascii", "strict")],
+                             env=dict(os.environ, LC_ALL="C", TZ="UTC0"), stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10)
+    except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
+        return None
+    start = b" ".join(out.stdout.split())
+    return start if out.returncode == 0 and START.match(start) else None
+
+
+def holder(path):
+    """The pid and the start a claim holds, as bytes, or None where it cannot be read."""
+    try:
+        with open(path, "rb") as f:
+            held = f.read(64).strip()
+    except OSError:
+        return None
+    pid, _, start = held.partition(b" ")
+    return pid, start
+
+
 def claim(path, pid):
-    """This process's claim to make the record: "mine", or the pid the claim already names."""
+    """This process's claim to make the record: "mine", or the pid and start the claim already names."""
     for _ in range(2):
-        try:
-            with open(path, "rb") as f:
-                held = f.read(32).strip()
-        except OSError:
-            held = None
+        held = holder(path)
         if held is not None:
-            if held == pid:
+            if held[0] == pid:
                 return "mine"
-            return held.decode("ascii", "replace") if held.isdigit() and int(held) > 0 else "0"
+            if held[0].isdigit() and int(held[0]) > 0 and START.match(held[1]):
+                return "%s %s" % (held[0].decode("ascii"), held[1].decode("ascii"))
+            return "0"
+        # A claim a waiting gate could not tell from a later process given the same number is
+        # never made: each gate then reads for itself.
+        start = started(pid)
+        if start is None:
+            return "0"
         # Written whole under another name, then linked into place: a claim is never seen half written.
         tmp = "%s.%s.tmp" % (path[:-len(".claim")], pid.decode("ascii", "strict"))
         try:
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "wb") as f:
-                f.write(pid)
+                f.write(pid + b" " + start)
             os.link(tmp, path)
             return "mine"
         except FileExistsError:
@@ -249,13 +284,12 @@ def give(argv):
                 os.unlink(tmp)
                 raise
     finally:
-        try:
-            with open(path + ".claim", "rb") as f:
-                mine = f.read(32).strip() == pid
-            if mine:
+        held = holder(path + ".claim")
+        if held is not None and held[0] == pid:
+            try:
                 os.unlink(path + ".claim")
-        except OSError:
-            pass
+            except OSError:
+                pass
         # A lower bound is a suite's own, read only under the hooks' test runner.
         try:
             keep = int(os.environ.get("MT_READING_KEEP", "")) if os.environ.get("HOOK_TESTS_RUNNING") == "1" else KEEP

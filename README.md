@@ -3827,8 +3827,15 @@ The merge gates of one tool call read its script files once between them
 every script the call runs. Now the first gate to ask claims the reading, walks, and leaves its
 answer as a record in `~/.claude/state/merge-readings`; the gates beside it wait for that record
 for as long as the claiming process lives and holds its claim, and until the waiting gate has
-itself run 20 seconds, which a row of the suite holds ten seconds under the shortest time a merge
-gate is registered with, and take it. The wait is counted on the waiting gate's own clock, as its
+itself run 25 seconds, five under the shortest time a merge gate is registered with (30, which a
+row of the suite holds to the hooks block), and take it. The claiming process is known by its
+number and its start time together, both written in the claim, so a gate that died is seen as gone
+at the next look even when a later process has been given its number (#4506). The bound is late
+because a reader that lives is ahead of any walk a waiting gate could start: on 2026-12-05, at a 1
+minute load average of 49, the reader was not done in the old 20 seconds, all eight gates then
+walked for themselves, and the last answered after 43. It is only for a reader that lives and
+never finishes, and leaves five seconds for the gate's own walk, where most walks take under one.
+The wait is counted on the waiting gate's own clock, as its
 time for reading GitHub is: it stands in for that gate's own walk of the same files, which is
 counted there too and takes at least as long. A gate whose wait ends with no record walks for
 itself, so no gate ever passes a command for the want of one. The folder

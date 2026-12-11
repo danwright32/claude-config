@@ -13,7 +13,8 @@
 # a gate read for itself: another tool call or none, a changed script, another folder, a changed
 # reader, a record that is cut short, altered, another reading's or old, and a folder for the
 # records that somebody else could write. Then a reading another gate is still making: waited for
-# while that gate lives, read alone when it is gone or the wait runs out. Then what a record's
+# while that gate lives, known by its number and start together (#4506), read alone at once when it
+# is gone, killed, or its number belongs to a later process, and read alone when the wait runs out. Then what a record's
 # folder is left holding. Last every merge gate the hooks block registers, run as the hook it is,
 # with the starts of the record keeper counted by a stand in python3: a gate that walked gives a
 # record, and a gate that took one gives none.
@@ -280,38 +281,75 @@ rm -rf "$WORK/userhome/.claude"
 
 echo "merge-reading-share: a reading another gate is still making (#4337)"
 
+# A process's start as a claim gives it: as ps prints it in the C locale and UTC, single spaced.
+started() { local a b c d e; read -r a b c d e <<< "$(LC_ALL=C TZ=UTC0 ps -o lstart= -p "$1" 2>/dev/null)"; printf '%s %s %s %s %s' "$a" "$b" "$c" "$d" "$e"; }
 # A record made ahead, then taken away, stands for the one a gate still reading will write.
 # A process that has ended, for a claim to name. Nothing is printed between its start and its wait.
 ( : ) & DEAD="$!"
 wait "$DEAD"
 sleep 300 & LIVE="$!"
+LIVE_AT="$(started "$LIVE")"
+case "$LIVE_AT" in *[0-9][0-9]:[0-9][0-9]:[0-9][0-9]\ [0-9]*) pass ;; *) fail "control: ps gave no start time for a process that is running: [$LIVE_AT]" ;; esac
+# A claim the record keeper makes names this process and its start, so a waiting gate can tell it
+# from a later process given the same number.
+fresh
+mkdir -m 700 "$SHARE"
+said="$(printf '%s\0' "$P1" "" 'bash ./ship.sh' 'cut' | python3 -B "$HOOK_DIR/lib/merge-reading-share.py" take "$SHARE" "$HOOK_DIR/lib" "$$")"
+claimed="$(cat "$SHARE/"*.claim 2>/dev/null)"
+if [ "${said%% *}" = mine ] && [ "$claimed" = "$$ $(started "$$")" ]; then pass
+else fail "a claim made for a running process does not hold its number and its start: said [$said], claim [$claimed], start [$(started "$$")]"; fi
+# A process whose start cannot be read makes no claim, so no gate waits on a claim it cannot check.
+fresh
+mkdir -m 700 "$SHARE"
+said="$(printf '%s\0' "$P1" "" 'bash ./ship.sh' 'cut' | python3 -B "$HOOK_DIR/lib/merge-reading-share.py" take "$SHARE" "$HOOK_DIR/lib" "$DEAD")"
+if [ "${said%% *}" = held ] && [ "${said##* }" = 0 ] && [ -z "$(ls "$SHARE" | grep claim)" ]; then pass
+else fail "a process that is gone was given a claim, or was told another holds one: said [$said], folder [$(ls -A "$SHARE")]"; fi
 again
 mv "$SHARE/$name" "$WORK/held.rec"
 # The reader gone without a record: its claim names a process that is not there.
-printf '%s' "$DEAD" > "$SHARE/$name.claim"
+printf '%s %s' "$DEAD" "$LIVE_AT" > "$SHARE/$name.claim"
 : > "$SHARE/$name.$DEAD.tmp"
 : > "$WORK/walks"
 got="$(asks 'bash ./ship.sh' "$REPO" "$P1")"
 if [ "$(walks)" = 1 ] && [ "$(pauses)" = 0 ] && holds "$got" "0|script|"; then pass; else fail "a claim left by a reader that is gone: the script was not read alone at once: $got, $(walks) walks, $(pauses) waits"; fi
 if [ -f "$SHARE/$name" ]; then pass; else fail "a gate that read alone past a dead reader's claim left no record for the gates after it"; fi
+# The reader gone and its number taken by a process that started at another time: nobody is
+# reading, so read alone at once. The starts are another day, LIVE's own with one character more,
+# and none at all.
+for other in "Thu Jan 1 00:00:00 2026" "${LIVE_AT}x" ""; do
+  rm -f "$SHARE/$name"; printf '%s %s' "$LIVE" "$other" > "$SHARE/$name.claim"; : > "$WORK/walks"; : > "$WORK/pauses"
+  got="$(asks 'bash ./ship.sh' "$REPO" "$P1" 'MT__SHARE_WAIT_TENTHS=12')"
+  if [ "$(walks)" = 1 ] && [ "$(pauses)" = 0 ] && holds "$got" "0|script|"; then pass
+  else fail "a claim naming a running process with the start [$other], not its own [$LIVE_AT]: the script was not read alone at once: $got, $(walks) walks, $(pauses) waits"; fi
+done
+# The reader killed while it is waited for: the wait ends at the next look, not when it runs out.
+# Started from a shell that ends at once, so the system reaps it when it is killed, as Claude Code
+# reaps a gate.
+GONE="$(sleep 300 >/dev/null 2>&1 & printf '%s' "$!")"
+GONE_AT="$(started "$GONE")"
+rm -f "$SHARE/$name"; printf '%s %s' "$GONE" "$GONE_AT" > "$SHARE/$name.claim"; : > "$WORK/walks"; : > "$WORK/pauses"
+got="$(asks 'bash ./ship.sh' "$REPO" "$P1" "MT__SHARE_WAIT_TENTHS=200; mt__share_pause() { echo pause >> \"\$WORK/pauses\"; [ \"\$(grep -c pause \"\$WORK/pauses\")\" -lt 2 ] || { kill $GONE; hang_wait '! kill -0 $GONE 2>/dev/null'; }; }")"
+kill "$GONE" 2>/dev/null
+if [ "$(walks)" = 1 ] && [ "$(pauses)" = 2 ] && holds "$got" "0|script|"; then pass
+else fail "a reader killed while it was waited for: the script was not read alone at the next look: $got, $(walks) walks, $(pauses) waits"; fi
 # The reader alive and never done: waited for as long as the wait runs, then read alone.
-rm -f "$SHARE/$name"; printf '%s' "$LIVE" > "$SHARE/$name.claim"; : > "$WORK/walks"; : > "$WORK/pauses"
+rm -f "$SHARE/$name"; printf '%s %s' "$LIVE" "$LIVE_AT" > "$SHARE/$name.claim"; : > "$WORK/walks"; : > "$WORK/pauses"
 got="$(asks 'bash ./ship.sh' "$REPO" "$P1" 'MT__SHARE_WAIT_TENTHS=12')"
 if [ "$(walks)" = 1 ] && [ "$(pauses)" -ge 4 ] && [ "$(pauses)" -le 12 ] && holds "$got" "0|script|"; then pass
 else fail "a reader that never finishes: the script was not read alone once the wait ran out: $got, $(walks) walks, $(pauses) waits"; fi
 # A gate that has itself run as long as a gate may wait reads alone at once.
-rm -f "$SHARE/$name"; printf '%s' "$LIVE" > "$SHARE/$name.claim"; : > "$WORK/walks"; : > "$WORK/pauses"
+rm -f "$SHARE/$name"; printf '%s %s' "$LIVE" "$LIVE_AT" > "$SHARE/$name.claim"; : > "$WORK/walks"; : > "$WORK/pauses"
 got="$(asks 'bash ./ship.sh' "$REPO" "$P1" 'SECONDS=$MT__SHARE_WAIT_SECONDS')"
 if [ "$(walks)" = 1 ] && [ "$(pauses)" = 0 ] && holds "$got" "0|script|"; then pass
 else fail "a gate that had run as long as a gate may wait still waited on a live reader: $got, $(walks) walks, $(pauses) waits"; fi
 # The reader alive, its record arriving on the third wait: taken, with no walk.
-rm -f "$SHARE/$name"; printf '%s' "$LIVE" > "$SHARE/$name.claim"; : > "$WORK/walks"; : > "$WORK/pauses"
+rm -f "$SHARE/$name"; printf '%s %s' "$LIVE" "$LIVE_AT" > "$SHARE/$name.claim"; : > "$WORK/walks"; : > "$WORK/pauses"
 got="$(asks 'bash ./ship.sh' "$REPO" "$P1" 'mt__share_pause() { echo pause >> "$WORK/pauses"; [ "$(grep -c pause "$WORK/pauses")" -lt 3 ] || cp "$WORK/held.rec" "$SHARE/$name"; }')"
 if [ "$(walks)" = 0 ] && [ "$(pauses)" = 3 ] && holds "$got" "0|script|" && holds "$got" "ship.sh"; then pass
 else fail "a reader whose record arrives while it is waited for: the record was not taken without a walk: $got, $(walks) walks, $(pauses) waits"; fi
 # The reader alive, letting go of its claim on the second wait with no record left: read alone then,
 # with the wait not run out.
-rm -f "$SHARE/$name"; printf '%s' "$LIVE" > "$SHARE/$name.claim"; : > "$WORK/walks"; : > "$WORK/pauses"
+rm -f "$SHARE/$name"; printf '%s %s' "$LIVE" "$LIVE_AT" > "$SHARE/$name.claim"; : > "$WORK/walks"; : > "$WORK/pauses"
 got="$(asks 'bash ./ship.sh' "$REPO" "$P1" 'mt__share_pause() { echo pause >> "$WORK/pauses"; [ "$(grep -c pause "$WORK/pauses")" -lt 2 ] || rm -f "$SHARE/$name.claim"; }')"
 if [ "$(walks)" = 1 ] && [ "$(pauses)" = 2 ] && holds "$got" "0|script|"; then pass
 else fail "a reader that let go of its claim with no record: the script was not read alone as soon as it did: $got, $(walks) walks, $(pauses) waits"; fi
@@ -406,17 +444,23 @@ merge_gates="$(jq -r '.hooks.PreToolUse[]? | select((.matcher // "") | test("(^|
       [ -f "$HOOK_DIR/$h" ] && grep -Eq 'mt_(runs_merge|is_pr_merge) "\$command" "\$cwd"' "$HOOK_DIR/$h" && printf '%s\n' "$h"
     done)"
 case "$merge_gates" in *block-red-merge.sh*) pass ;; *) fail "control: the hooks block lists no block-red-merge.sh as a merge gate that reads script files: [$merge_gates]" ;; esac
-# A gate whose wait runs out by its own clock has ten seconds left of the shortest time any of
-# these gates is registered with.
-wait_s="$( . "$HOOK_DIR/lib/merge-target.sh" && printf '%s' "$MT__SHARE_WAIT_SECONDS" )"
+# A gate whose wait on a live reader runs out by its own clock has the time the library keeps for
+# its own read left of the shortest time any of these gates is registered with, which is the time
+# the library counts from.
+sized="$( . "$HOOK_DIR/lib/merge-target.sh" && printf '%s %s %s' "$MT__SHARE_WAIT_SECONDS" "$MT__SHARE_OWN_READ_SECONDS" "$MT__SHARE_GATE_SECONDS" )"
+read -r wait_s own_s gate_s <<< "$sized"
 least="$(while IFS= read -r h; do
     [ -n "$h" ] || continue
     jq -r --arg h "/$h" '.hooks.PreToolUse[]? | select((.matcher // "") | test("(^|[|])Bash($|[|])")) | .hooks[]? | select((.command // "") | endswith($h)) | .timeout' "$SETTINGS_FILE" 2>/dev/null
   done <<< "$merge_gates" | sort -n | head -1)"
 case "$wait_s" in ''|*[!0-9]*) wait_s="" ;; esac
+case "$own_s" in ''|*[!0-9]*) own_s="" ;; esac
+case "$gate_s" in ''|*[!0-9]*) gate_s="" ;; esac
 case "$least" in ''|*[!0-9]*) least="" ;; esac
-if [ -n "$wait_s" ] && [ -n "$least" ] && [ $((wait_s + 10)) -le "$least" ]; then pass
-else fail "a gate may wait until it has run [$wait_s] seconds, which does not leave ten of the shortest time a merge gate is registered with, [$least]"; fi
+if [ -n "$gate_s" ] && [ "$gate_s" = "$least" ]; then pass
+else fail "the library counts a gate's time from [$gate_s] seconds, not the shortest time a merge gate is registered with, [$least]"; fi
+if [ -n "$wait_s" ] && [ -n "$own_s" ] && [ -n "$least" ] && [ "$own_s" -ge 1 ] && [ $((wait_s + own_s)) -le "$least" ]; then pass
+else fail "a gate may wait until it has run [$wait_s] seconds, which does not leave the [$own_s] kept for its own read of the shortest time a merge gate is registered with, [$least]"; fi
 gate_count=0
 rm -rf "$SHARE"
 while IFS= read -r h; do
