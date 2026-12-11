@@ -218,7 +218,7 @@ echo "slack drafts only: the shared reader gives each caller the reading of NAME
 # lib/shell-words.py ADDS_NAME, set on the module before its code runs: asked for nothing, every
 # NAME+=value in front is a setting; asked for the name (True), each is the command's name.
 reading() { # reading <what ADDS_NAME is set to, as python> <the text>: assignments | rest | what ASSIGNMENT takes X+=1 for
-  python3 -c '
+  python3 -B -c '
 import importlib.util, sys
 path, asked, text = sys.argv[1], eval(sys.argv[2]), sys.argv[3]
 mod = importlib.util.module_from_spec(importlib.util.spec_from_file_location("sw4873", path))
