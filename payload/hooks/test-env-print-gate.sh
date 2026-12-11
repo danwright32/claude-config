@@ -1,0 +1,362 @@
+#!/usr/bin/env bash
+# A whole tree scan: a send touching these paths runs this suite (claude-config#809).
+# send-gate: scans settings.hooks.json
+# Tests for env-print-gate.sh, which refuses a SUBAGENT's command that prints the whole environment,
+# values included, into its transcript: a `declare -p`, `typeset`, `export -p`, `env`, `printenv` or
+# `set` that names no variable and runs no command, whose listing reaches the transcript whole
+# (claude-config#4762).
+#
+# A transcript is kept on disk and read back by later sessions, so a secret printed there spreads.
+# One variable asked for by name, a listing another command counts or searches, and a listing kept
+# in a file or a variable are not the whole environment in the transcript, and go through.
+set -uo pipefail
+
+# Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
+  echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+suite_deadline_arm || exit $?
+
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+GATE="$DIR/env-print-gate.sh"
+LIB="$DIR/lib/agent-overrides.py"
+. "$DIR/lib/settings-file.sh"
+SETTINGS="$(hook_settings_file "$DIR/..")"
+
+pass=0
+fail=0
+check() { if [[ "$2" == "ok" ]]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1 ($2)"; fi; }
+
+missing=""
+for f in "$GATE" "$LIB"; do
+  [ -f "$f" ] || missing="$missing $(basename "$f")"
+done
+if [ -n "$missing" ]; then
+  echo "FAIL: test-env-print-gate: missing beside this suite:$missing"
+  printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" 1
+  exit 1
+fi
+
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/env-print.XXXXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+
+bash_payload() { # bash_payload <command> [agent_id]
+  python3 -c '
+import json, sys
+d = {"session_id": "s-4762", "transcript_path": "/tmp/s-4762.jsonl", "cwd": "/tmp",
+     "hook_event_name": "PreToolUse", "tool_name": "Bash",
+     "tool_input": {"command": sys.argv[1], "description": "Run a command"}, "tool_use_id": "toolu_01"}
+if sys.argv[2]:
+    d["agent_id"] = sys.argv[2]
+    d["agent_type"] = "general-purpose"
+print(json.dumps(d))
+' "$1" "${2:-}"
+}
+RC=0; OUT=""; ERR=""
+run_hook() { # run_hook <payload>
+  local errf; errf="$(mktemp "$WORK/err.XXXXXXXX")"
+  OUT="$(printf '%s' "$1" | bash "$GATE" 2>"$errf")"; RC=$?
+  ERR="$(cat "$errf")"; rm -f "$errf"
+}
+agent_refused() { # agent_refused <label> <command>
+  # Refused by the library's reading of the command, not by the degraded path that refuses on words.
+  run_hook "$(bash_payload "$2" a1b2c3d4)"
+  case "$RC:$ERR" in
+    "2:REFUSED (env-print-gate.sh): agent a1b2c3d4 ran a command that prints the whole environment, values included, into its transcript:"*) check "$1" ok ;;
+    *) check "$1" "exit $RC, stderr: ${ERR:0:300}" ;;
+  esac
+}
+agent_allowed() { # agent_allowed <label> <command>
+  run_hook "$(bash_payload "$2" a1b2c3d4)"
+  if [ "$RC" -eq 0 ] && [ -z "$ERR" ] && [ -z "$OUT" ]; then check "$1" ok; else check "$1" "exit $RC, stderr: ${ERR:0:300}"; fi
+}
+main_allowed() { # main_allowed <label> <command>
+  run_hook "$(bash_payload "$2")"
+  if [ "$RC" -eq 0 ] && [ -z "$ERR" ] && [ -z "$OUT" ]; then check "$1" ok; else check "$1" "exit $RC, stderr: ${ERR:0:300}"; fi
+}
+says() { case "$ERR$OUT" in *"$2"*) check "$1" ok ;; *) check "$1" "did not say '$2': ${ERR:0:500}" ;; esac; }
+exits() { # exits <label> <code>: the last run's exit code
+  if [ "$RC" -eq "$2" ]; then check "$1" ok; else check "$1" "exit $RC, not $2: ${ERR:0:300}"; fi
+}
+
+# ---------------------------------------------------------------------------------------------
+echo "a subagent's listing of the whole environment is refused"
+agent_refused "declare -p" 'declare -p'
+says "the refusal names the agent" "a1b2c3d4"
+says "the refusal names the issue" "claude-config#4762"
+says "the refusal says to print the names only" "Print the names only"
+says "the refusal gives a form that prints names in bash" "compgen -v"
+says "the refusal gives a form that prints names in zsh" "typeset +"
+says "the refusal gives a form that prints the exported names in any shell" "awk 'BEGIN { for (n in ENVIRON) print n }'"
+says "the refusal says how to read one variable" "declare -p NAME"
+says "the refusal shows the command it read" "declare -p: declare -p"
+agent_refused "env" 'env'
+agent_refused "printenv" 'printenv'
+agent_refused "set" 'set'
+agent_refused "typeset -p, the same builtin as declare" 'typeset -p'
+agent_refused "declare with no option" 'declare'
+agent_refused "typeset with no option" 'typeset'
+agent_refused "declare -x, the exported ones" 'declare -x'
+agent_refused "declare -px" 'declare -px'
+agent_refused "export -p" 'export -p'
+agent_refused "export with nothing after it" 'export'
+agent_refused "env by its path" '/usr/bin/env'
+agent_refused "printenv by its path" '/usr/bin/printenv'
+agent_refused "env that only takes a variable out" 'env -u HOME'
+agent_refused "env that only adds a variable" 'env FOO=1'
+agent_refused "printenv -0" 'printenv -0'
+
+echo "and so is one that ends a command line or a pipeline"
+agent_refused "declare -p after a cd" 'cd /tmp/repo && declare -p'
+agent_refused "declare -p after a ;" 'source ./lib.sh; declare -p'
+agent_refused "env after a line break" $'cd /tmp/repo\nenv'
+agent_refused "printenv after ||" 'test -f x || printenv'
+agent_refused "env with more after it" 'env && echo done'
+agent_refused "set, then another command" 'set; echo done'
+agent_refused "env at the end of a pipeline" 'cat notes.txt | env'
+agent_refused "declare -p with its errors joined" 'declare -p 2>&1'
+agent_refused "env sent to the error stream" 'env >&2'
+agent_refused "env to /dev/stderr" 'env > /dev/stderr'
+agent_refused "env in the background" 'env &'
+agent_refused "printenv inside an if" 'if true; then printenv; fi'
+agent_refused "env inside a loop" 'for i in 1 2; do env; done'
+agent_refused "declare -p in a function's body" 'f() { declare -p; }; f'
+agent_refused "set in a subshell" '( set )'
+
+echo "and one a command passes on whole"
+agent_refused "env through sort" 'env | sort'
+agent_refused "declare -p through head" 'declare -p | head -50'
+agent_refused "printenv through cat" 'printenv | cat'
+agent_refused "set through less" 'set | less'
+agent_refused "env through sort and head" 'env | sort | head -20'
+agent_refused "env through tee, which prints it too" 'env | tee /tmp/env.txt'
+agent_refused "env with its errors, through tail" 'env 2>&1 | tail -30'
+
+echo "and one behind a runner, a wrapper or a text a shell is handed"
+agent_refused "env behind command" 'command env'
+agent_refused "env behind rtk" 'rtk env'
+agent_refused "declare -p behind builtin" 'builtin declare -p'
+agent_refused "printenv behind a redirection" '2>/dev/null printenv'
+agent_refused "declare -p inside bash -c" "bash -c 'declare -p'"
+agent_refused "declare -p inside bash -c by its path" "/bin/bash -c 'declare -p'"
+agent_refused "env inside zsh -c" 'zsh -c env'
+agent_refused "env inside eval" 'eval env'
+agent_refused "declare -p inside bash -c, passed on whole" "bash -c 'declare -p' | sort"
+agent_refused "declare -p in a heredoc bash reads" "bash <<'EOF'"$'\ndeclare -p\nEOF'
+agent_refused "env echoed into sh" 'echo env | sh'
+agent_refused "env handed to echo by a substitution" 'echo "$(env)"'
+agent_refused "declare -p handed to printf by a substitution" 'printf "%s\n" "$(declare -p)"'
+
+# ---------------------------------------------------------------------------------------------
+echo "one variable asked for by name, and a command run by env, go through"
+agent_allowed "declare -p of one variable" 'declare -p HOME'
+agent_allowed "declare -p of two variables" 'declare -p PATH HOME'
+agent_allowed "typeset -p of one variable" 'typeset -p PATH'
+agent_allowed "printenv of one variable" 'printenv HOME'
+agent_allowed "env running a command" 'env FOO=1 ls'
+agent_allowed "env running a command with a variable taken out" 'env -u FOO ls -la'
+agent_allowed "env -i running a shell" "env -i bash -c 'echo hi'"
+agent_allowed "env -i alone, which has nothing to print" 'env -i'
+agent_allowed "a variable set in front of a command" 'FOO=1 ls'
+
+echo "the names alone go through"
+agent_allowed "compgen -v" 'compgen -v'
+agent_allowed "compgen -e inside bash -c" "bash -c 'compgen -e'"
+agent_allowed "typeset +" 'typeset +'
+agent_allowed "awk over ENVIRON" "awk 'BEGIN { for (n in ENVIRON) print n }'"
+agent_allowed "the form the issue names" 'declare -p | cut -d= -f1'
+
+echo "a listing another command counts or searches goes through"
+agent_allowed "env counted by grep" 'env | grep -c TOKEN'
+agent_allowed "env searched by grep" 'env | grep PATH'
+agent_allowed "env counted by wc" 'env | wc -l'
+agent_allowed "printenv sorted, then counted" 'printenv | sort | grep -c X'
+agent_allowed "set read by a loop" 'set | while read -r line; do :; done'
+agent_allowed "declare -p inside bash -c, searched" "bash -c 'declare -p' | grep -c x"
+agent_allowed "env searched inside bash -c" "bash -c 'env | grep -c PATH'"
+agent_allowed "env searched in a heredoc bash reads" "bash <<'EOF'"$'\nenv | grep -c PATH\nEOF'
+agent_allowed "env handed to echo by a substitution, then counted" 'echo "$(env)" | wc -l'
+
+echo "a listing kept in a file or a variable goes through"
+agent_allowed "env to a file" 'env > /tmp/env.txt'
+agent_allowed "declare -p to a file, errors too" 'declare -p > /tmp/vars.txt 2>&1'
+agent_allowed "env appended to a file" 'env >> /tmp/env.txt'
+agent_allowed "env to /dev/null" 'env >/dev/null'
+agent_allowed "env sorted to a file" 'env | sort > /tmp/sorted.txt'
+agent_allowed "declare -p inside bash -c, to a file" "bash -c 'declare -p' > /tmp/vars.txt"
+agent_allowed "env kept in a variable" 'before=$(env)'
+agent_allowed "declare -p kept in a quoted variable" 'before="$(declare -p)"'
+agent_allowed "declare -p kept in an exported variable" 'export SAVED="$(declare -p)"'
+agent_allowed "a count of env kept in a variable" 'count=$(env | wc -l)'
+agent_allowed "printenv only tested for being empty" '[ -n "$(printenv)" ] && echo yes'
+agent_allowed "env only tested by test" 'test -z "$(env)" || echo some'
+agent_allowed "set only tested inside [[ ]]" '[[ "$(set)" == *FOO* ]] && echo found'
+agent_allowed "a listing a file is written from and never run" "cat > /tmp/x.sh <<'EOF'"$'\nset -e\ndeclare -p\nEOF'
+agent_refused "a listing in a file the line writes and then runs" "cat > /tmp/x.sh <<'EOF'"$'\ndeclare -p\nEOF\nbash /tmp/x.sh'
+
+echo "the same words doing something else go through"
+agent_allowed "set -e" 'set -e'
+agent_allowed "set -uo pipefail" 'set -uo pipefail'
+agent_allowed "set -- a b" 'set -- a b'
+agent_allowed "set +x" 'set +x'
+agent_allowed "set -o, which lists options" 'set -o'
+agent_allowed "declare -f, the functions" 'declare -f'
+agent_allowed "declare -F, the function names" 'declare -F'
+agent_allowed "declare -f of one function" 'declare -f main'
+agent_allowed "declare -i, the integers only" 'declare -i'
+agent_allowed "declare -r, the read only ones" 'declare -r'
+agent_allowed "typeset -a, the arrays only" 'typeset -a'
+agent_allowed "export -f, the exported functions" 'export -f'
+agent_allowed "declare -x setting a variable" 'declare -x FOO=1'
+agent_allowed "declare -a naming a list" 'declare -a items'
+agent_allowed "typeset -i setting a number" 'typeset -i n=0'
+agent_allowed "export setting a variable" 'export FOO=bar'
+agent_allowed "export -f of one function" 'export -f main'
+agent_allowed "readonly setting a variable" 'readonly X=1'
+agent_allowed "an echo of the words" 'echo "run declare -p to see them"'
+agent_allowed "an echo of env" 'echo env'
+agent_allowed "a grep for declare -p" 'grep -n "declare -p" payload/hooks/x.sh'
+agent_allowed "a commit message naming env" 'git commit -m "refuse env and printenv from agents"'
+agent_allowed "a heredoc that is text" "cat <<'EOF'"$'\ndeclare -p\nenv\nEOF'
+agent_allowed "which env" 'which env'
+agent_allowed "a file named for the environment" 'ls -la .env.example'
+agent_allowed "python reading how many there are" "python3 -c 'import os; print(len(os.environ))'"
+agent_allowed "a command that names none of them" 'ls -la'
+
+# ---------------------------------------------------------------------------------------------
+echo "the main session is not judged"
+main_allowed "the main session's declare -p" 'declare -p'
+main_allowed "the main session's env" 'env'
+main_allowed "the main session's printenv" 'printenv'
+main_allowed "the main session's set" 'set'
+
+# ---------------------------------------------------------------------------------------------
+echo "an agent payload the gate cannot read"
+run_hook '{"agent_id": "a1b2", "tool_name": "Bash", "tool_input": {"command": "declare -p"'
+exits "a broken agent payload naming declare -p is refused" 2
+says "saying the payload could not be read" "could not read the hook payload"
+run_hook '{"agent_id": "a1b2", "tool_name": "Bash", "tool_input": {"command": "cd /tmp && env"'
+exits "a broken agent payload ending in env is refused" 2
+run_hook '{"agent_id": "a1b2", "tool_name": "Bash", "tool_input": {"command": "cd /tmp\nprintenv"'
+exits "a broken agent payload with printenv on its second line is refused" 2
+run_hook '{"agent_id": "a1b2", "tool_name": "Bash", "tool_input": {"command": "git status"'
+exits "a broken agent payload naming none of them goes through" 0
+run_hook '{"agent_id": "a1b2", "tool_name": "Bash", "tool_input": {"command": "declare -p HOME"'
+exits "a broken agent payload naming one variable goes through" 0
+run_hook '{"agent_id": "a1b2", "tool_name": "Bash", "tool_input": {"command": "env FOO=1 ls"'
+exits "a broken agent payload whose env runs a command goes through" 0
+run_hook '{"agent_id": "a1b2", "tool_name": "Bash", "tool_input": {"command": "set -e"'
+exits "a broken agent payload with set -e goes through" 0
+
+NOPY="$WORK/nopy"; mkdir -p "$NOPY"
+for t in bash cat dirname sed head tail tr date mkdir rm mv grep cut wc printf env; do
+  p="$(command -v "$t" 2>/dev/null)"; case "$p" in /*) ln -sf "$p" "$NOPY/$t" ;; esac
+done
+run_nopy() { # run_nopy <payload>
+  local errf; errf="$(mktemp "$WORK/err.XXXXXXXX")"
+  OUT="$(printf '%s' "$1" | PATH="$NOPY" "$NOPY/bash" "$GATE" 2>"$errf")"; RC=$?
+  ERR="$(cat "$errf")"; rm -f "$errf"
+}
+run_nopy "$(bash_payload 'cd /tmp && declare -p' a1b2c3d4)"
+exits "with no python3 an agent's declare -p is refused" 2
+says "naming python3" "python3"
+run_nopy "$(bash_payload 'declare -p HOME' a1b2c3d4)"
+exits "with no python3 one variable asked for by name goes through" 0
+run_nopy "$(bash_payload 'ls -la' a1b2c3d4)"
+exits "with no python3 an unrelated command goes through" 0
+
+# A reader that crashes exits 1, as Python does on an uncaught exception, and that must never read
+# as "nothing to refuse": the payload is read for real, the command reader is made to crash.
+CRASHPY="$WORK/crashpy"; mkdir -p "$CRASHPY"
+REALPY="$(command -v python3)"
+printf '#!/bin/bash\ncase "$*" in *agent-overrides.py*) echo "Traceback: boom" >&2; exit 1 ;; esac\nexec "%s" "$@"\n' "$REALPY" > "$CRASHPY/python3"
+chmod +x "$CRASHPY/python3"
+run_crashpy() { # run_crashpy <payload>
+  local errf; errf="$(mktemp "$WORK/err.XXXXXXXX")"
+  OUT="$(printf '%s' "$1" | PATH="$CRASHPY:$PATH" bash "$GATE" 2>"$errf")"; RC=$?
+  ERR="$(cat "$errf")"; rm -f "$errf"
+}
+run_crashpy "$(bash_payload 'declare -p' a1b2c3d4)"
+exits "a reader that crashes still refuses an agent's declare -p" 2
+says "saying the reader could not read it" "lib/agent-overrides.py could not read it"
+run_crashpy "$(bash_payload 'cd /tmp; env' a1b2c3d4)"
+exits "a reader that crashes still refuses an agent's env" 2
+run_crashpy "$(bash_payload 'command env' a1b2c3d4)"
+exits "a reader that crashes still refuses an agent's env behind command" 2
+run_crashpy "$(bash_payload 'if true; then printenv; fi' a1b2c3d4)"
+exits "a reader that crashes still refuses an agent's printenv inside an if" 2
+run_crashpy "$(bash_payload "zsh -c env" a1b2c3d4)"
+exits "a reader that crashes still refuses an agent's env inside zsh -c" 2
+run_crashpy "$(bash_payload 'test -f x || typeset -p || true' a1b2c3d4)"
+exits "a reader that crashes still refuses an agent's typeset -p between two ||" 2
+run_crashpy "$(bash_payload 'env | grep -c PATH' a1b2c3d4)"
+exits "a reader that crashes lets a listing another command counts through" 0
+run_crashpy "$(bash_payload 'declare -f; echo "the environment is set"' a1b2c3d4)"
+exits "a reader that crashes lets a command that only holds the words through" 0
+run_crashpy "$(bash_payload 'set -e; env FOO=1 ls' a1b2c3d4)"
+exits "a reader that crashes lets a command that lists nothing through" 0
+
+echo "a command only a crude cut can read is judged by the words it holds"
+# A quote that never closes: no reading of it is whole, so the gate refuses on the words whichever
+# way the library answers.
+printf '%s' 'env; echo "x' | python3 "$LIB" environment-refusal a1b2c3d4 >/dev/null 2>"$WORK/untold.err"; lrc=$?
+if [ "$lrc" -eq 0 ] || [ "$lrc" -eq 3 ]; then check "the library answers 0 or 3 for a listing beside a quote that never closes" ok
+else check "the library answers 0 or 3 for a listing beside a quote that never closes" "exit $lrc: $(cat "$WORK/untold.err")"; fi
+run_hook "$(bash_payload 'env; echo "x' a1b2c3d4)"
+exits "a listing beside a quote that never closes is refused" 2
+# A filter uncomments its heredoc and a shell runs the result: the listing is in no record.
+made="$(printf "sed -e 's/^#//' <<'EOF' | bash\n#declare -p\nEOF")"
+printf '%s' "$made" | python3 "$LIB" environment-refusal a1b2c3d4 >/dev/null 2>"$WORK/untold.err"; lrc=$?
+if [ "$lrc" -eq 3 ] && grep -q "only a crude cut can read the command" "$WORK/untold.err"; then check "the library exits 3, saying why, for a listing a filter makes as the line runs" ok
+else check "the library exits 3, saying why, for a listing a filter makes as the line runs" "exit $lrc: $(cat "$WORK/untold.err")"; fi
+agent_allowed "control: a quote that never closes in a command that lists nothing" 'git status "x'
+printf '%s' 'declare -p HOME' | python3 "$LIB" environment-refusal a1b2c3d4 >/dev/null 2>&1; lrc=$?
+if [ "$lrc" -eq 10 ]; then check "control: the library exits 10 for one variable asked for by name" ok
+else check "control: the library exits 10 for one variable asked for by name" "exit $lrc"; fi
+
+# ---------------------------------------------------------------------------------------------
+echo "settings.hooks.json: the gate runs before every Bash call, and blocks when it fails"
+if jq -e '[.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[] | select(.command | endswith("/hooks/env-print-gate.sh"))] | length == 1' "$SETTINGS" >/dev/null 2>&1; then
+  check "env-print-gate.sh is registered under Bash once" ok
+else
+  check "env-print-gate.sh is registered under Bash once" "not registered in $SETTINGS"
+fi
+if jq -e '[.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[] | select(.command | endswith("/hooks/env-print-gate.sh")) | select(.onFailure == "block")] | length == 1' "$SETTINGS" >/dev/null 2>&1; then
+  check "env-print-gate.sh blocks the call when it fails" ok
+else
+  check "env-print-gate.sh blocks the call when it fails" "no onFailure block in $SETTINGS"
+fi
+
+# ---------------------------------------------------------------------------------------------
+echo "the gate starts no reader for a command that names none of the words"
+# The reader is python3, and every Bash call of every agent meets this gate. A python3 that
+# writes a file when it starts shows whether the gate started one.
+SPYPY="$WORK/spypy"; mkdir -p "$SPYPY"
+printf '#!/bin/bash\n: > "%s/started"\nexec "%s" "$@"\n' "$WORK" "$REALPY" > "$SPYPY/python3"
+chmod +x "$SPYPY/python3"
+run_spy() { # run_spy <payload>
+  rm -f "$WORK/started"
+  printf '%s' "$1" | PATH="$SPYPY:$PATH" bash "$GATE" >/dev/null 2>&1; RC=$?
+}
+started() { [ -e "$WORK/started" ] && echo yes || echo no; }
+run_spy "$(bash_payload 'git status && ls -la' a1b2c3d4)"
+if [ "$RC" -eq 0 ] && [ ! -e "$WORK/started" ]; then check "no python3 starts for a command naming none of them" ok
+else check "no python3 starts for a command naming none of them" "exit $RC, started: $(started)"; fi
+run_spy "$(bash_payload 'cat settings.json | grep -c environment' a1b2c3d4)"
+if [ "$RC" -eq 0 ] && [ ! -e "$WORK/started" ]; then check "no python3 starts for words that only hold one of them" ok
+else check "no python3 starts for words that only hold one of them" "exit $RC, started: $(started)"; fi
+run_spy "$(bash_payload 'declare -p' a1b2c3d4)"
+if [ "$RC" -eq 2 ] && [ -e "$WORK/started" ]; then check "control: python3 starts for a command naming one" ok
+else check "control: python3 starts for a command naming one" "exit $RC, started: $(started)"; fi
+run_spy "$(bash_payload $'cd /tmp\nenv' a1b2c3d4)"
+if [ "$RC" -eq 2 ] && [ -e "$WORK/started" ]; then check "control: python3 starts for one that opens a later line" ok
+else check "control: python3 starts for one that opens a later line" "exit $RC, started: $(started)"; fi
+run_spy "$(bash_payload 'declare -p')"
+if [ "$RC" -eq 0 ] && [ ! -e "$WORK/started" ]; then check "no python3 starts for the main session" ok
+else check "no python3 starts for the main session" "exit $RC, started: $(started)"; fi
+
+echo "passed: $pass, failed: $fail"
+printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]
