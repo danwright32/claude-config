@@ -356,7 +356,14 @@ if [ -f "$SPOOL_LIB" ]; then
     esac
   fi
   if [ $(( $(date +%s) - muted_last )) -ge "$MUTED_REPORT_SECONDS" ]; then
-    muted_line=$(CLAUDE_ISSUE_SPOOL_READ_KEYS="$spool_keys" bash "$SPOOL_LIB" muted-summary "$proj" "$transcript" 2>/dev/null) || muted_line=""
+    muted_rc=0
+    muted_line=$(CLAUDE_ISSUE_SPOOL_READ_KEYS="$spool_keys" bash "$SPOOL_LIB" muted-summary "$proj" "$transcript" 2>/dev/null) || muted_rc=$?
+    if [ "$muted_rc" -ne 0 ]; then muted_line=""; fi
+    # A count that found nothing held back starts the week too, or the count runs at every turn end
+    # (#4796). Exit 5 is the library's ISSUE_SPOOL_NONE_HELD_RC, which no failure gives, so a count
+    # that could not run writes nothing and runs again next time. There is nothing to deliver, so
+    # this does not wait for the review to speak.
+    if [ "$muted_rc" -eq 5 ]; then bash "$SPOOL_LIB" muted-sent "$proj" >/dev/null 2>&1 || true; fi
     if [ -n "$muted_line" ] && [ -n "$muted_note" ]; then muted_line="$muted_line $muted_note"; fi
   fi
 fi
