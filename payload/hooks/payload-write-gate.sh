@@ -1113,9 +1113,23 @@ class Whole(str):
     folder = ""
 
 WHOLE_READ = {}
+# Each text the shared reader could not read that holds a separator and a mark a word can hold
+# one behind (WORD_HOLDS). Which of its separators cut and which are part of a word cannot be
+# told from it, so the pieces of the cut are no reading of it: every payload path it holds is
+# taken for a write (where the targets are printed), never left to the pieces alone, the reading
+# that let such a write through. A text with no such mark has no separator inside a word, so its
+# pieces are its commands and it is judged by them as it was.
+WHOLE_UNREAD = []
+# What lets a word hold a separator: a quote, a backslash, a substitution or an arithmetic or
+# parameter expansion (each opens with a dollar sign or a backquote), and a process substitution.
+WORD_HOLDS = r"[\"\x27\\$`]|[<>]\("
+# A word of a command that names a payload path, as far as it can be read with no reading of the
+# command: taken for a write wherever the commands of a text cannot be read.
+PAYLOAD_WORD = r"[^\s\"\x27;&|<>()]*(?i:payload)/[^\s\"\x27;&|<>()]*"
 def whole_commands(text):
     """Each command of text the cut into segments splits, whole, or [] where the shared reader
-    cannot read text, which leaves the pieces of the cut as the only reading, as they were."""
+    cannot read text. Such a text is noted in WHOLE_UNREAD when a separator of it may be part of
+    a word."""
     if text not in WHOLE_READ:
         found = []
         try:
@@ -1125,6 +1139,8 @@ def whole_commands(text):
                     found[-1].folder = d
         except Exception:
             found = []
+            if re.search(WORD_HOLDS, text):
+                WHOLE_UNREAD.append(text)
         WHOLE_READ[text] = found
     return list(WHOLE_READ[text])
 
@@ -1368,7 +1384,7 @@ if unread:
         for m in re.finditer(r"(?:^|[\s;&|(])(?:cd|pushd)\s+([^\s;&|<>()]+)", cmd):
             last = move(m.group(1), last)
             bases += [move(m.group(1), cwd), last]
-        for m in re.finditer(r"[^\s\"\x27;&|<>()]*(?i:payload)/[^\s\"\x27;&|<>()]*", cmd):
+        for m in re.finditer(PAYLOAD_WORD, cmd):
             for b in bases:
                 add(m.group(0), b)
 # An inline script that can write, and names a payload path. Most of this repo own payload edits
@@ -1520,7 +1536,7 @@ def string_segments(text, b):
             if depth > 0 or "$(" in text or "`" in text or "<<" in text:
                 out += [(CD_TO, move(d, b) if d else b)] + whole_commands(inner) + re.split(SEP, inner)
     except Exception:
-        for m in re.finditer(r"[^\s\"\x27;&|<>()]*(?i:payload)/[^\s\"\x27;&|<>()]*", text):
+        for m in re.finditer(PAYLOAD_WORD, text):
             add(m.group(0), b)
     # And each command of the string in the folder the shell really runs it in (claude-config#3855,
     # shell_runs). A string that reading cannot vouch for has each segment judged where the string
@@ -2419,6 +2435,33 @@ try:
 except Exception:
     untold("a command whose script files this gate could not read",
            "payload-write-gate.sh could not tell which script files this command runs: the reading of them failed partway.", cwd)
+
+# Last, once every reading above has asked for its whole commands: each text none could be read
+# from (WHOLE_UNREAD) has every payload path it holds taken for a write, in every folder a cd of
+# the command could leave it in. That is the reading a command string that cannot be read is given
+# (string_segments): it sees more writes, never fewer, and still judges each path by where it is.
+# A write that names no payload path lands in one only where the command runs inside a payload
+# folder, and there the text is refused as one this gate could not read, on the terms a pattern
+# with more files than are read is: only where that folder is in a checkout at risk.
+for unread_text in WHOLE_UNREAD:
+    for b in ALL_BASES:
+        for m in re.finditer(PAYLOAD_WORD, unread_text):
+            add(m.group(0), b)
+        inside = b.lstrip(UNKNOWN)
+        if not re.search(IN_PAYLOAD, inside):
+            continue
+        while inside.startswith("/") and inside != "/" and not os.path.isdir(inside):
+            inside = os.path.dirname(inside) or "/"
+        t = (UNTOLD + re.sub(r"\s+", " ", "a command this gate could not read: " + unread_text[:80]) + "\t"
+             + "payload-write-gate.sh could not read this command: the reader every gate shares (lib/shell-words.py) "
+               "could not read it, most often because a quote or a bracket in it never closes. It holds a separator "
+               "beside a quote, a backslash or an expansion (a dollar sign, a backquote, a process substitution), so "
+               "which separators end a command and which are part of a word cannot be told, and it runs inside a "
+               "payload folder, where a write need not name one." + "\t"
+             + "Close every quote and bracket the command opens and run it again, or run its commands one at a time."
+             + "\t" + (inside if inside.startswith("/") else ""))
+        if t not in targets:
+            targets.append(t)
 
 seen = []
 for t in targets:
