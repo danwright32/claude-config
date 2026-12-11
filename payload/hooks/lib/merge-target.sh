@@ -2417,9 +2417,9 @@ MT__SHARE_DIR=""; MT__SHARE_KEY=""; MT__SHARE_MINE=0; MT__SHARE_RC=1; MT__SHARE_
 # HOW LONG. A reader that lives is ahead of any reading a waiting gate could start: the gates start
 # together, it has the same script files to walk, and a gate that starts its own walk only adds a
 # process to share the processor with. So waiting for it is never slower than reading alone, give
-# or take one look, and giving up on it early is what makes a gate slower: on 2026-12-05, with the
-# 1 minute load average at 49, the reader was not done in 20 seconds, all eight gates then walked
-# for themselves, and the last answered after 43 (#4506). The wait ends at once when the reader is
+# or take one look, and giving up on it early is what makes a gate slower: every gate that gives up
+# walks beside the reader and beside each other, and each walk is slowed by the rest (#4506). The
+# wait ends at once when the reader is
 # gone (mt__share_alive) or lets go of its claim, so the time bound is only for a reader that lives
 # and never finishes. It is set as late as leaves MT__SHARE_OWN_READ_SECONDS of the shortest time
 # any merge gate is registered with, MT__SHARE_GATE_SECONDS, for the gate's own reading; most

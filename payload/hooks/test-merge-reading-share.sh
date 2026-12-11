@@ -325,7 +325,8 @@ done
 # The reader killed while it is waited for: the wait ends at the next look, not when it runs out.
 # Started from a shell that ends at once, so the system reaps it when it is killed, as Claude Code
 # reaps a gate.
-GONE="$(sleep 300 >/dev/null 2>&1 & printf '%s' "$!")"
+( sleep 300 </dev/null >/dev/null 2>&1 & printf '%s\n' "$!" > "$WORK/gone.pid" ) </dev/null >/dev/null 2>&1
+GONE="$(cat "$WORK/gone.pid")"
 GONE_AT="$(started "$GONE")"
 rm -f "$SHARE/$name"; printf '%s %s' "$GONE" "$GONE_AT" > "$SHARE/$name.claim"; : > "$WORK/walks"; : > "$WORK/pauses"
 got="$(asks 'bash ./ship.sh' "$REPO" "$P1" "MT__SHARE_WAIT_TENTHS=200; mt__share_pause() { echo pause >> \"\$WORK/pauses\"; [ \"\$(grep -c pause \"\$WORK/pauses\")\" -lt 2 ] || { kill $GONE; hang_wait '! kill -0 $GONE 2>/dev/null'; }; }")"
