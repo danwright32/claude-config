@@ -202,8 +202,9 @@ sys.exit(r.returncode)'
 check "(control) a clean body on standard input posts: rc=$rc $out" [ "$rc" -eq 0 ]
 check "and the real gh reads the same bytes the script sent" [ "$(cat "$STDIN_SAVE" 2>/dev/null)" = "Clean notes" ]
 
-# claude-config#4606: gh api is told to read standard input in three spellings, and a body a script
-# sends in any of them is read and judged, then handed to the real gh as the same bytes.
+# claude-config#4606: gh api is told to read standard input in each spelling lib/gh-stdin-words.txt
+# lists, and a body a script sends in any of them is read and judged, then handed to the real gh as
+# the same bytes.
 api_stdin(){   # $1 = the words that tell gh api to read standard input, as python strings ; $2 = the body
   guard 'import subprocess, sys
 r = subprocess.run(["gh", "api", "-X", "POST", "repos/danwright-test/public-notes/issues/7/comments", '"$1"'], input=b"'"$2"'\n")
