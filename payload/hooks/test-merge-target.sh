@@ -210,6 +210,17 @@ eq "$(printf '%s' 'a; b && c || d' | sw_texts)" "a"$'\n'" b "$'\n'" c "$'\n'" d"
 eq "$(printf '%s' 'echo "a; b" && c' | sw_texts)" 'echo "a; b" '$'\n'' c' "and not inside them"
 eq "$(printf '%s' 'A="x y" B=$(p q) cmd arg' | python3 "$SW" split)" "A=x y"$'\n'"B=\$(p q)"$'\n'$'\x1f'$'\n'"cmd arg" "shell-words splits leading assignments from the command"
 printf 'x' | python3 "$SW" nonsense >/dev/null 2>&1; eq "$?" "64" "shell-words refuses an unknown mode"
+# The readers that tell a setting from a word by its shape read NAME+=value as one, as the split
+# above does (claude-config#4873): the cd behind it, the words a caller split written back with the
+# settings they give, and env's settings in front of its -S. A word that only resembles one is none.
+sw_plus="$(python3 -B -c '
+import importlib.util, sys
+s = importlib.util.spec_from_file_location("sw", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+print(m.cd_target("NOTE+=x cd /w"), m.cd_target("NOTE=x cd /w"), m.cd_target("1NOTE+=x cd /w"))
+words = ["NOTE+=a b", "gh", "pr", "merge", "7"]
+print(m.rejoin(words), m.command_settings(words), m.rejoin(["1NOTE+=a b", "gh"]))
+print(m._env_split_string(["env", "NOTE+=x", "-S", "gh pr merge 7"]), m._env_split_string(["env", "note", "-S", "gh pr merge 7"]))' "$SW" 2>&1)"
+eq "$sw_plus" "/w /w None"$'\n'"NOTE+='a b' gh pr merge 7 ['NOTE+=a b'] '1NOTE+=a b' gh"$'\n'"('env -S', 'gh pr merge 7', '') None" "#4873 shell-words reads NAME+=value as a setting in front of a cd, in words written back and in front of env -S"
 # A reader that CRASHES must fall back to the plain reading, never answer "no merge" (L42, L490).
 BROKEN_SW="$(mktemp "${TMPDIR:-/tmp}/broken-sw.XXXXXX")"
 printf 'import sys\nsys.exit(3)\n' > "$BROKEN_SW"
@@ -413,6 +424,13 @@ eq "$(mt_repo_dir $'cat > /dev/null <<\'EOF\'\nit\'s a note\nEOF\ncd '"$root/pla
 eq "$(mt_repo_dir "cd $root/deep && git status; cd $root/plain && $MERGE 7" "$root/parent")" "$root/plain" "of two cds the last before the merge decides"
 eq "$(mt_repo_dir "cd $root/plain && $MERGE 7 && cd $root/deep" "$root/parent")" "$root/plain" "a cd after the merge does not decide"
 eq "$(mt_repo_dir "(cd $root/deep && git status); $MERGE 7" "$root/plain")" "$root/plain" "a cd in a subshell closed before the merge does not decide"
+# A cd behind a setting moves the shell all the same, written NAME=value or NAME+=value: the shell
+# runs the cd itself, with the setting in force for it alone (claude-config#4873).
+eq "$(mt_repo_dir "NOTE=x cd $root/plain && $MERGE 7" "$root/parent")" "$root/plain" "a cd behind a setting written NAME=value decides"
+eq "$(mt_repo_dir "NOTE+=x cd $root/plain && $MERGE 7" "$root/parent")" "$root/plain" "#4873 a cd behind a setting written NAME+=value decides"
+eq "$(mt_repo_dir "NOTE+=x NOTE=y builtin cd $root/plain && $MERGE 7" "$root/parent")" "$root/plain" "#4873 a cd behind both spellings of a setting and builtin decides"
+# Still: a first word that is no setting names a command, and the cd after it is a word of that command.
+eq "$(mt_repo_dir "1NOTE+=x cd $root/plain && $MERGE 7" "$root/parent")" "$root/parent/pet" "#4873 a cd after a word that is no setting does not decide"
 
 echo "merge-target: a command merging more than one pull request (#1062)"
 

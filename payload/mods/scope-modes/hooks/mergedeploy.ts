@@ -191,8 +191,13 @@ const isFlag = (w: string) => w.startsWith('-') && w !== '-'
 const name = (w: string | undefined) => (w ?? '').split('/').pop() ?? ''
 // The merge helper hands its arguments to `gh pr merge`, so mod-kit alone finds it and reads them as
 // gh reads them (L613, #961, #1251), asked once per command: the repository it names, undefined for
-// none, null for one that cannot be read.
-const helperRepo = (h: ModKitGh): string | null | undefined => (h.unreadable ? null : h.named)
+// none, null for one that cannot be read. GH_REPO in front of the helper is not read here: the
+// helper names its repository to gh on every call, the one its --repo gives or else the origin of
+// the folder it runs in, and a repository a gh command names wins over GH_REPO, so judged by
+// GH_REPO a merge into the folder's repository would pass as another's. GH_HOST+= in front of it
+// is read (ghHostAdded): the helper's gh calls take the session's host as any gh command does, so
+// the host its repository is on cannot be told.
+const helperRepo = (c: Cmd, h: ModKitGh): string | null | undefined => (h.unreadable || ghHostAdded(c) ? null : h.named)
 // The word naming a command's program, where mod-kit's reader says a value the shell expands names
 // it (its `unread`, #3021): `$sh` in `$sh -c '...'`, past the `builtin` that only runs it.
 const valueNamed = (c: Cmd): string | undefined => (c.unread?.startsWith('named by a value') ? c.words[c.words[0] === 'builtin' ? 1 : 0] : undefined)
@@ -269,7 +274,7 @@ export const actsOf = (c: Cmd, where: Where): Act[] => {
         ? 'run a command that may run merge-when-ready.sh, which cannot be read'
         : 'merge a PR with merge-when-ready.sh'
     const rewrite = word ? { rewrite: `If it merges nothing, write the command out where \`${word}\` stands: written that way it can be read, and you may send it again.` } : {}
-    out.push({ kind: 'merge', what, repo: helperRepo(c.mergeHelper), ...rewrite })
+    out.push({ kind: 'merge', what, repo: helperRepo(c, c.mergeHelper), ...rewrite })
   }
   if (c.git?.sub === 'push') {
     const p = pushToDefault(c.git.args, where)

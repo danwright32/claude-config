@@ -2438,7 +2438,10 @@ is still asked once at bedtime and closed if unanswered.
   and the gates' `hooks/lib/shell-words.py`), so the merge behind it is a merge to both (Dan,
   2026-12-10: "1.1 Fold into #4873 (Recommended)"). `GH_REPO+=` there is refused by both, and so
   is `GH_HOST+=` on every route and whatever repository the merge names: each adds to a value the
-  session holds and the command does not show. The night guard refuses a GitHub write in a line
+  session holds and the command does not show. This judge refuses the merge helper behind
+  `GH_HOST+=` the same way, and leaves a `GH_REPO` in front of the helper out of its reading: the
+  helper names its repository to gh on every call (its `--repo`, else the origin of the folder it
+  runs in), and a repository a gh command names wins over `GH_REPO`. The night guard refuses a GitHub write in a line
   that adds to a `GH_` variable or a GitHub token with `+=`, as it does one that sets it, and
   mod-kit's git reader takes `GIT_DIR+=` and `GIT_WORK_TREE+=` for the variable set. A reader in
   another mod that keys on a setting by its name still matches `NAME=` only. A flag this judge does

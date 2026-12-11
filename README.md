@@ -3619,7 +3619,8 @@ judged like any other (Dan, 2026-12-10: "1.1 Fold into #4873 (Recommended)"); re
 command's name, it hid the merge from every gate. `GH_REPO+=` there is refused, and so is
 `GH_HOST+=` whatever repository the merge names: each adds to a value the session holds and the
 command does not show, and gh sends every call that names no host of its own to the host
-`GH_HOST` names.
+`GH_HOST` names. A `cd` behind a setting written either way decides the folder the merge is judged
+in.
 
 The overnight judge reads whether a `gh api` call is GraphQL from the address gh requests too
 (claude-config#4649), in one function its three judges ask (`graphqlCall` in mod-kit's

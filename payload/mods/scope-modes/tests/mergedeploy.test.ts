@@ -391,9 +391,8 @@ describe('what a command does, by effect', () => {
       .filter(r => r.repos.length === 0 || r.repos.some(x => x !== r.want))
     expect(wrong).toEqual([])
   })
-  // #4873: a row that leaves the repository out is a row nobody holds either recogniser to, which
-  // is how a flag written between `pr` and `merge` came to be read by the judge with no row saying
-  // where it merges.
+  // A merge row that names neither a repository nor a reason holds neither recogniser to where
+  // the merge lands, so every merge row names the one or gives the other.
   test('every merge in the shared table names its repository or says why it can name none (#4873)', () => {
     const silent = (rows: typeof API_MERGE_CASES) => rows.filter(c => (c.merge || c.gates) && c.repo === undefined && c.gatesRepo === undefined && !c.why).map(c => c.command)
     expect(silent(API_MERGE_CASES)).toEqual([])
@@ -479,6 +478,35 @@ describe('what a command does, by effect', () => {
       // Still possible: GH_HOST written with = is a setting like any other, and so is a name that only starts the same.
       expect(judged('GH_HOST=github.com gh pr merge 12', 'o/open')).toBeUndefined()
       expect(judged('GH_HOSTS+=x gh pr merge 12', 'o/open')).toBeUndefined()
+    })
+    const HELPER = '~/.claude/hooks/lib/merge-when-ready.sh'
+    // The helper hands gh the host of the session with every call, as any gh command does, so with
+    // GH_HOST+= in front of it the repository it names is one on a host that cannot be told.
+    test('the merge helper behind GH_HOST+= is one that cannot be told, whatever repository it names', () => {
+      for (const command of [
+        `GH_HOST+=x bash ${HELPER} 12`,
+        `GH_HOST+=x bash ${HELPER} 12 --repo o/open`,
+        `GH_HOST=github.com GH_HOST+=x bash ${HELPER} 12`,
+        `GH_HOST+=x ${HELPER} 12 --squash`,
+        `NOTE=a GH_HOST+=x zsh ${HELPER} https://github.com/o/open/pull/12`,
+      ])
+        expect({ command, deny: judged(command, 'o/open')?.deny ?? 'allowed' }).toEqual({ command, deny: expect.stringMatching(UNTOLD) })
+      // Still possible: GH_HOST written with = is a setting like any other, and so is a name that only starts the same.
+      expect(judged(`GH_HOST=github.com bash ${HELPER} 12`, 'o/open')).toBeUndefined()
+      expect(judged(`GH_HOSTS+=x bash ${HELPER} 12`, 'o/open')).toBeUndefined()
+    })
+    // The helper names its repository to gh on every call it makes: the one its --repo gives, else
+    // the origin of the folder it runs in. A repository a gh command names wins over GH_REPO, so
+    // GH_REPO in front of the helper moves nothing, and judging the helper by it would pass a merge
+    // into a repository closed tonight.
+    test('GH_REPO in front of the merge helper moves nothing: it is judged by the repository it names, else by the folder', () => {
+      expect(judged(`GH_REPO=o/open bash ${HELPER} 12`, 'o/shut')?.deny).toMatch(/o\/shut is on neither list/)
+      expect(judged(`GH_REPO=o/open ${HELPER} 12`, 'o/shut')?.deny).toMatch(/o\/shut is on neither list/)
+      expect(judged(`GH_REPO=o/open bash ${HELPER} 12 --repo o/shut`, 'o/open')?.deny).toMatch(/o\/shut is on neither list/)
+      expect(judged(`GH_REPO+=o/open bash ${HELPER} 12`, 'o/shut')?.deny).toMatch(/o\/shut is on neither list/)
+      // Still possible: the helper's own repository open tonight, whatever GH_REPO says.
+      expect(judged(`GH_REPO=o/shut bash ${HELPER} 12`, 'o/open')).toBeUndefined()
+      expect(judged(`GH_REPO=o/shut bash ${HELPER} 12 --repo o/open`, 'o/shut')).toBeUndefined()
     })
   })
   // #4788: the reading of a merge sent through the API is mod-kit's, which takes whatever stands

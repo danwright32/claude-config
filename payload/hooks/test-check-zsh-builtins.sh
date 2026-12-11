@@ -98,6 +98,7 @@ refused "in a command substitution" 'echo "$(log show --last 1m)"' "/usr/bin/log
 refused "in a backquote substitution" 'x=`log show`' "/usr/bin/log show"
 refused "in a substitution in an unquoted heredoc body" $'cat <<EOF\n$(log show)\nEOF' "/usr/bin/log show"
 refused "behind an assignment" "FOO=1 log show" "/usr/bin/log show"
+refused "#4873 behind a setting written NAME+=value" "FOO+=1 log show" "/usr/bin/log show"
 refused "behind a leading redirection" "2>/dev/null log show" "/usr/bin/log show"
 refused "inside if" "if true; then log show; fi" "/usr/bin/log show"
 refused "inside a for loop" "for i in 1; do log show; done" "/usr/bin/log show"

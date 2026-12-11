@@ -425,7 +425,9 @@ MARKER_START = re.compile(r"""\\?[A-Za-z_]|\$?['"]""")
 ANSI_ESCAPES = {"\\": "\\", "'": "'", '"': '"', "?": "?", "a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b",
                 "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
 ANSI_ESCAPE = re.compile(r"\\(?:x([0-9A-Fa-f]{1,2})|([0-7]{1,3})|(.))", re.S)
-ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+# A word that sets a name, written NAME=value or NAME+=value: the shell runs the command behind
+# either, so a reader that passes over the one passes over the other, as split() does.
+ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
 # A case command's head up to its `in`, past any reserved words before it, and an esac ending one
 # (claude-config#2074): a pattern after the `in`, or after a `;;` or `;&`, ends at a `)` that closes
 # no subshell, and its `|` joins two patterns rather than piping.
@@ -3074,7 +3076,6 @@ PROGRAM_DIRS = ("/bin/", "/sbin/", "/usr/bin/", "/usr/sbin/", "/usr/libexec/", "
                 "/Library/Developer/CommandLineTools/", "/usr/local/bin/", "/usr/local/sbin/",
                 "/opt/homebrew/bin/", "/opt/homebrew/sbin/")
 READ_BY_NAME = {"git", "gh", "rtk"}
-ARRAY_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
 
 
 def _script_run(word, rest):
@@ -3095,7 +3096,7 @@ def _script_run(word, rest):
     # and neither is a word whose name before its first slash holds = or : (a URL, `k=v/x`): the
     # guard's fast path (check-wrapped-commands.sh RUNS_FILE_WORD) passes those over too, so the two
     # agree on what a path is.
-    if ARRAY_ASSIGNMENT.match(word) or any(ch in word.split("/")[0] for ch in "=:"):
+    if ASSIGNMENT.match(word) or any(ch in word.split("/")[0] for ch in "=:"):
         return None
     if word.startswith("/") and (os.path.normpath(word) + "/").startswith(PROGRAM_DIRS):
         return None

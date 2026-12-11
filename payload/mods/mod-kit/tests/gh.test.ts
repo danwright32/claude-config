@@ -283,9 +283,9 @@ describe('the repository a gh command names', () => {
     // A link that names no repository gh could have is one that cannot be read, never none.
     expect(gh('gh pr ready https://github.com/o/.git/pull/5').named).toBeNull()
   })
-  // gh acts on the pull request or issue a link names, whatever -R says (measured on gh 2.88.1:
-  // `gh pr view <link> -R <other>` and `gh issue view <link> -R <other>` ask about the link's
-  // repository), so read flag first, a merge by link was judged as another repository's (#4873).
+  // A link standing where gh takes the pull request or issue names the repository gh acts on, so
+  // it wins over -R wherever the flag stands (measured on gh 2.88.1: `gh pr view <link> -R <other>`
+  // and `gh issue view <link> -R <other>` ask about the link's repository).
   test('a link to a pull request or an issue wins over the repository flag, wherever the flag stands', () => {
     expect(gh('gh pr merge https://github.com/acme/other/pull/4 -R acme/widget').named).toBe('acme/other')
     expect(gh('gh pr -R acme/widget merge https://github.com/acme/other/pull/4').named).toBe('acme/other')
