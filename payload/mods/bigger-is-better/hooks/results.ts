@@ -49,12 +49,11 @@ import type { BiggerIsBetterResults } from '../types/index.d.ts'
 import { READER_ROWS, asked, readAbout, readTyped, rowsFact, typedSaid, type About, type Answer as Choice, type Parts, type Step, type Typed } from './asked.ts'
 import type { Claimed, ClaimedJob } from './claimed.ts'
 import { GUARD, GUARD_SAID, MOD, type OffersTool } from './feature.ts'
-import { among, isCount, isTime, writtenLater } from './kept-values.ts'
+import { among, isCount, isTime, isWords as words, writtenLater } from './kept-values.ts'
 import { biggerOwed } from './mod-kit/biggerisbetter.ts'
 import { askAnyAccount, type GhRunner } from './mod-kit/ghaccounts.ts'
 import { cutCall, cutOwn, watchesOnly } from './mod-kit/hold.ts'
 import { shownFault } from './mod-kit/shown.ts'
-import { errorText } from './mod-kit/skew.ts'
 import { apiMergeRepos, namesApiMerge } from './mod-kit/apimerge.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { DIRECTIONS, OFFER_ID, isFields, type Fields, type Promises, type StoredPick } from './offer-format-4.ts'
@@ -102,7 +101,7 @@ import { DECISIONS, errorKept, event, headlessOf, logged } from './records.ts'
 import { fault, ran, step } from './step.ts'
 import { namedBy, offeredAgain, pickListed, pickNamed, unclaimedPicks, type Unclaimed } from './unclaimed.ts'
 import { TRIES } from './versions.ts'
-import { behind, expands, mergeOf, originOf, type MergeCommand } from './watcher.ts'
+import { behind, expands, mergeOf, originOf, readable, type MergeCommand } from './watcher.ts'
 
 // ---- The bars and the limits ----
 
@@ -177,7 +176,6 @@ export type Result = {
   parts?: PromisePart[]
 }
 
-const words = (v: unknown): v is string => typeof v === 'string' && v.trim() !== ''
 const CHOSE = /^[a-z][a-z-]{0,30}$/
 
 // A day is Dan's own: the calendar day where this Mac is.
@@ -391,15 +389,6 @@ export const readResultAsked = (offer: string, kept: unknown): { asked: ResultAs
 
 // ---- The words ----
 
-const msg = (err: unknown) => errorText(err, MOD)
-// A failure's words for a line, where the failure itself may not read.
-const readable = (err: unknown): string => {
-  try {
-    return msg(err)
-  } catch {
-    return 'a failure that could not be read'
-  }
-}
 const firstLine = (s: string) => s.trim().split('\n')[0] ?? ''
 const many = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`
 const quoted = (text: string, max = QUOTED_MAX) => clip(bare(text), max)

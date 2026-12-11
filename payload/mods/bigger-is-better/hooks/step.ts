@@ -18,10 +18,19 @@
 
 import type { EngineInterface } from 'claude-code'
 import { started, type StartInit, type Started } from './programs.ts'
-import { event, failed, newlyGone, type GoneList } from './records.ts'
+import { TooOld, event, failed, newlyGone, type GoneList } from './records.ts'
 
 /** What a step came to: its value, or the line said for its failure and the failure itself. */
 export type Stepped<T> = { value: T } | { said: string; err: unknown }
+
+/**
+ * A tool's refusal where a step failed: the line the step said, then what to do about it. A Claude
+ * Code too old is not mended by sending the call again, so its line stands alone. Every refusal
+ * that words a step's failure goes through here (tests/test-bigger-is-better-refusals.sh).
+ */
+export function unkept(s: { said: string; err: unknown }, then: string): { deny: string } {
+  return { deny: s.err instanceof TooOld ? s.said : `${s.said} ${then}` }
+}
 
 /**
  * One step, its failure kept and said as the guard's own. `doing` completes "could not", and `so`

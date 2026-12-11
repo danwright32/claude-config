@@ -18,8 +18,8 @@ import { cutOwn } from './mod-kit/hold.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { OFFER_ID, isFields, type StoredPick } from './offer-format-4.ts'
 import { OFFER_TOOL, storedOffer, type Stored } from './offer.ts'
-import { EXEMPT_TOOL, claimFor, toolParts } from './passes.ts'
-import { DECISIONS, event, logged } from './records.ts'
+import { EXEMPT_TOOL, claimFor, pathFault, refused, toolParts, unkept } from './passes.ts'
+import { DECISIONS, logged } from './records.ts'
 import { ran, step } from './step.ts'
 
 const { agentOf, clip, refusal, strangers, SUBAGENT } = toolParts
@@ -118,7 +118,6 @@ const NOTHING = 'Nothing was bound.'
 const AGAIN = 'Write the settled design again with make-settled.py and send the file it wrote.'
 
 const designFault = (v: unknown): string[] => (typeof v === 'string' && v.startsWith('/') ? [] : ['"design" must be the absolute path of the settled design file make-settled.py wrote'])
-const pathFault = (v: unknown): string[] => (typeof v === 'string' && v.startsWith('/') ? [] : ['"path" must be the absolute path of a file or folder this job is about to change'])
 
 /** Why an input names no settled design to bind, or undefined when it does. */
 export const designProblem = (input: Record<string, unknown>): string | undefined => {
@@ -126,10 +125,6 @@ export const designProblem = (input: Record<string, unknown>): string | undefine
   return faults.length ? refusal('design call', faults) : undefined
 }
 
-async function refused($: EngineInterface, why: string, deny: string, rest: Record<string, unknown> = {}): Promise<Answer> {
-  await event($, 'design-refused', { why, ...rest })
-  return { deny }
-}
 
 // What the offer holds where it is not what the record says, in the words Dan and the session read.
 const holds = (id: string, picked: StoredPick): string =>
@@ -138,24 +133,25 @@ const holds = (id: string, picked: StoredPick): string =>
     : `offer ${id} holds his pick of ${picked === 'bigger' ? 'the bigger version' : 'the version he asked for'}`
 
 async function takeDesign($: EngineInterface, input: Record<string, unknown>, agent: string | null): Promise<Answer> {
-  if (agent !== null) return refused($, 'subagent', `Only the main session binds a settled design's pick. ${SUBAGENT}`, { agent })
+  if (agent !== null) return refused($, 'design', 'subagent', `Only the main session binds a settled design's pick. ${SUBAGENT}`, { agent })
   const problem = designProblem(input)
-  if (problem !== undefined) return refused($, 'input', problem)
+  if (problem !== undefined) return refused($, 'design', 'input', problem)
   const design = input.design as string
   const shown = clip(design)
 
   const readStep = await step($, 'read the settled design', 'nothing was bound', () => recordIn($, design))
-  if ('said' in readStep) return { deny: `${readStep.said} Send it again, and if it fails again tell Dan.` }
+  if ('said' in readStep) return unkept(readStep, 'Send it again, and if it fails again tell Dan.')
   const read: Read = readStep.value
-  if ('noFile' in read) return refused($, 'no-file', `${shown} holds no file. ${NOTHING} Send the path make-settled.py wrote the settled design to.`)
-  if ('notSealed' in read) return refused($, 'not-sealed', `${shown} is not a settled design as make-settled.py wrote it: ${clip(read.notSealed, WHY_MAX)}. ${NOTHING} ${AGAIN}`)
+  if ('noFile' in read) return refused($, 'design', 'no-file', `${shown} holds no file. ${NOTHING} Send the path make-settled.py wrote the settled design to.`)
+  if ('notSealed' in read) return refused($, 'design', 'not-sealed', `${shown} is not a settled design as make-settled.py wrote it: ${clip(read.notSealed, WHY_MAX)}. ${NOTHING} ${AGAIN}`)
   if ('noRecord' in read)
-    return refused($, 'no-record', `${shown} holds no how far record the guard can bind: ${clip(read.noRecord, WHY_MAX)}. ${NOTHING} Give "howFar" in the spec, the offer the round was asked through and the direction Dan chose. ${AGAIN}`)
+    return refused($, 'design', 'no-record', `${shown} holds no how far record the guard can bind: ${clip(read.noRecord, WHY_MAX)}. ${NOTHING} Give "howFar" in the spec, the offer the round was asked through and the direction Dan chose. ${AGAIN}`)
   const record = readHowFar(read.record)
-  if ('unread' in record) return refused($, 'unread-record', `The how far record in ${shown} does not read: ${record.unread}. ${NOTHING} ${AGAIN}`)
+  if ('unread' in record) return refused($, 'design', 'unread-record', `The how far record in ${shown} does not read: ${record.unread}. ${NOTHING} ${AGAIN}`)
   if ('none' in record)
     return refused(
       $,
+      'design',
       'no-round',
       `${shown} records that the design had no how far to go round (${clip(record.none, WHY_MAX)}), so it holds no pick of Dan's. ${NOTHING} Before the first change, make the offer with ${OFFER_TOOL} and put it to Dan, or say why the job needs none with ${loadFirst(EXEMPT_TOOL)}.`,
     )
@@ -163,12 +159,13 @@ async function takeDesign($: EngineInterface, input: Record<string, unknown>, ag
   const id = record.offer
   const want = PICK_OF[record.chose]
   const storedStep = await step($, `read offer ${id}`, 'nothing was bound', () => storedOffer($, id))
-  if ('said' in storedStep) return { deny: `${storedStep.said} Send it again, and if it fails again tell Dan.` }
+  if ('said' in storedStep) return unkept(storedStep, 'Send it again, and if it fails again tell Dan.')
   const stored: Stored | undefined = storedStep.value
   // An offer with no pick of his is refused by the claim below, as this call's own refusal.
   if (stored?.state === 'picked' && stored.picked !== undefined && stored.picked.picked !== want)
     return refused(
       $,
+      'design',
       'disagrees',
       `${shown} records that Dan chose the ${record.chose} direction, and ${holds(id, stored.picked.picked)}. ${NOTHING} The offer holds what he answered: if the record is wrong, correct "howFar" in the spec and write the settled design again; if the round was asked another way, make the offer with ${OFFER_TOOL} and put it to him.`,
       { offer: id, chose: record.chose, picked: stored.picked.picked },

@@ -380,7 +380,7 @@ test('awake and at the prompt the turn end is held, and the sleep predicate is r
   expect(w.events().filter(e => e.kind === 'owed-held')).toHaveLength(2)
 })
 
-test('scope modes not loaded reads as home and awake, and so does a scope modes that cannot answer', KIT, async ($, on) => {
+test('scope modes not loaded reads as home and awake', KIT, async ($, on) => {
   const w = await app($, on)
   await tool($, URGENT, PATCH)
   await merged($, w)
@@ -1114,7 +1114,7 @@ test('R9: away, a stored offer is released as asked: its own kind of pass and re
   ])
 })
 
-test('a release names why nobody could answer: asleep before away, and a headless session before either', KIT_SCOPE_LIVE, async ($, on) => {
+test('a release names why nobody could answer: asleep before away', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await awayWith($, on)
   w.tctl.asleep = true
   await tool($, RELEASE, { offer: 'o1', path: FILE })
