@@ -5062,7 +5062,7 @@ its turn, calling nothing itself, so the replay over past merges and the line ju
 Every price is said as `unreadable` with a reason, never as a zero (`hooks/test-merge-ahead.sh`,
 `tools/test-merge-gap-report.sh`).
 
-The merge line is switched on per repository (claude-config#4770). The line changes no merge yet, apart from the refusal of a `merge-line/` branch described below, which holds in every repository. The
+The merge line is switched on per repository (claude-config#4770). The refusal of a `merge-line/` branch described below holds in every repository, line on or off. The
 switch is the file `.claude/merge-ahead.json` on the repository's default branch,
 holding `{"enabled": true}`. Once a run, the helper runs `merge-ahead.sh enabled` as a child process
 under a bound (`MWR_LINE_TIMEOUT_SECONDS`, 60 seconds, a setting, not measured), which reads that file through the
@@ -5071,7 +5071,8 @@ that says off and a file or a read that cannot be made out are all off, and none
 the line off on one Mac for every repository, create the file `OFF` in `~/.claude/state/merge-line/`
 (`MWR_LINE_DIR`, never synced): GitHub is then asked nothing, and since that file has no end of its
 own, every run it turns off says where it is. With the line on, the run says so,
-lists the branches under `merge-line/` once (`sweep`, which deletes nothing) and records its own
+sweeps the branches under `merge-line/` and that Mac's ledger of ahead trees once (`sweep`, below),
+counts that Mac's merges the line should have tested ahead and did not (below), and records its own
 merge in that Mac's merged ledger, `<owner>/<repo>/merged.jsonl` under the same folder
 (`record-merge`, with the merge commit the read back after the merge already names, or none when
 GitHub had not given it). The ledger keeps 90 days (claude-config#4839), a setting: as a new merge
@@ -5115,7 +5116,55 @@ cleanly are noted in the issue spool, once (`hooks/test-merge-ahead-call.sh`, an
 one repository share none of this unprotected: each run's script speaks to a file of its own, and
 the switch's record is updated under a lock (`hooks/lib/pid-lock.sh`).
 
-A pull request whose branch is under `merge-line/`, where the line will keep the code it tests
+The line tests the next pull request ahead of its turn, at depth 2 (claude-config#4772); the helper's
+part of it is `hooks/lib/merge-when-ready-line.sh`, which the helper sources. The switch
+must then also say `"testAhead": true, "depth": 2`, the workflows to start (`"workflows":
+["tests.yml"]`, each declaring a `workflow_dispatch` input named `ahead`), the accounts whose own
+pull requests are tested and whose runs are stood on (`"accounts"`), the file patterns that rule a
+pull request out (`"reuse_inputs"`), and may say a `"brake"` (`tolerance` in Linux minutes per merge;
+its defaults are set by the code, not measured: `tolerance` 0, `window_days` 7, `min_merges` 10,
+`expiry_hours` 24). A depth above 2 is refused,
+since no more is built. While one run holds the turn and runs its own checks, the run next behind it
+asks `merge-ahead.sh tick`, at each look at GitHub and at once when the holder says it has brought its
+head up to date (a hint beside its ticket in the turn's folder). Only that run starts an ahead test,
+only for the merging account's own pull request, only once the holder's head holds main's tip, and
+only when `eligible` says yes for the pair and no job is queued in the owner's five most recently
+pushed repositories. Everything is built on GitHub with no checkout: a ledger entry is written first
+(`<owner>/<repo>/ahead/<hash>.json` under the line's folder), then `merge-line/<hash>` is created at
+the holder's head and the waiting pull request's head is merged into it through the merges API, so
+the commit tested has exactly two parents, the holder's head and then its own; each workflow is
+started by hand on that commit with `ahead=true`, and found by its head. The hash covers main's tip,
+the two pull requests and heads in order and the workflows, so a retry, a restart or the other Mac
+arrives at the same tree. No ref outside `merge-line/` is ever written and no run is ever started on
+a pull request's head. Main moving by a merge outside the line, a new head on either pull request or
+a new holder cancels the run by its recorded id and builds again from the new main, at most twice in
+one wait, which is said. A red ahead run is said in the helper's status line with its failed job and
+that the fault may be in either pull request, and noted in the issue spool, never on a pull request;
+the waiting pull request keeps its place and its own run decides. Once it takes the turn, a passed
+test has it updated at once, a test still running is waited on for no longer than the repository's
+recent check runs took (30 minutes unmeasured), and anything else lets its own run decide. After the
+update, `after-update` says whether its own run stood on the ahead run, priced by `price-runs`; a
+predicted hit that ran in full writes the breaker at once. The merge itself is the usual squash of
+the updated head, so its closing keywords act as they always did.
+
+The spending brake judges, before anything is built, the line's net Linux minutes per merged pull
+request from that Mac's ledger alone: the ahead runs and any full push to main after a hit, less what
+a real run skipped on a hit, over the window, once `min_merges` merges are in it. Above the tolerance
+it stands for `expiry_hours`, and recovery is judged only on what happened after it ended; a change
+of main's workflows starts the window again. The sweep, at every helper start, leaves alone a tree
+whose run still holds its ticket, cancels a run left going by its id, and deletes a branch only once
+nothing can read it again: at once for a tree never consumed, and for a consumed one once the push to
+main after its merge has finished (or a day after the merge when none is found). A branch under
+`merge-line/` that Mac has no record of is deleted only once its commit is older than a run's time in
+line, its deadline and the longest turn together, plus an hour. The missed run detector counts that
+Mac's own merges in the repository (its merged ledger) by what the line did for each, from the
+`line` field of each run's timing record (version 2): three running that the line should have tested
+ahead and did not, or that left no record, are said and noted in the issue spool once, beside the
+tally of every outcome, outside moves and correct declines by their own names. Suites:
+`hooks/test-merge-ahead-line.sh` for the script, section 37 of `hooks/test-merge-when-ready-line.sh`
+for the helper.
+
+A pull request whose branch is under `merge-line/`, where the line keeps the code it tests
 ahead of its turn, is never merged: the helper refuses it at its first look, in every repository,
 and `block-red-merge.sh` refuses the same for a merge made any other way, with no override. That
 holds under `ALLOW_RED_MERGE=1` too (claude-config#4839): with that override the gate still reads
@@ -5361,9 +5410,17 @@ for row:
 | `block-red-merge.sh` | `SKIP_MERGE_TOOL=1` | The rule that a repository carrying its own merge tool merges through it. |
 | `block-red-merge.sh` | `ALLOW_BEHIND_MERGE=1` | The rule that the head holds the current tip of its base branch. |
 | `block-red-merge.sh` | `ALLOW_UNPINNED_MERGE=1` | The rule that the merge pins the commit at the head. |
+| `block-red-merge.sh` | none | No word lifts the rule that a branch under merge-line/ is never merged. |
+| `block-red-merge.sh` | none | No word lifts the rule that one command merges one pull request. |
+| `block-red-merge.sh` | none | No word lifts the rule that a merge is written so its pull request can be told. |
+| `block-red-merge.sh` | none | No word lifts the rule that a merge is not run from a folder holding more than one checkout. |
 | `require-verification-run.sh` | `ALLOW_UNVERIFIED_MERGE=1` | The whole gate: the passing verification run each touched area needs, and the screenshots check, which is a part of it. |
 | `require-verification-run.sh` | `ALLOW_NO_SCREENSHOTS=1` | The screenshots check alone, never the run records. |
 | `require-changelog-tag.sh` | `ALLOW_UNTAGGED_MERGE=1` | The rule that the change carries a changelog record, except for a pull request labeled changelog/announce, which is judged in full. |
+| `require-changelog-tag.sh` | none | No word lifts the rule that a pull request labeled changelog/announce is judged in full. |
+| `require-changelog-tag.sh` | none | No word lifts the rule that one command merges one pull request, where the registry may gate one of them. |
+| `require-changelog-tag.sh` | none | No word lifts the rule that a merge is written so its pull request can be told. |
+| `require-changelog-tag.sh` | none | No word lifts the rule that a pull request finishing a feature Dan said yes to announcing carries changelog/announce, unless he declined. |
 | `pr-review-gate.sh` | `SKIP_PR_REVIEW=1` | The rule that the lessons review of the head has finished and its findings were read. |
 | `check-closing-merge.sh` | `SKIP_CLOSING_CHECK=1` | The rule about closing words in the pull request's body. |
 | `pr-merge-quiz.sh` | `SKIP_PR_QUIZ=1` | The quiz asked after a merge. |
@@ -5380,18 +5437,23 @@ against its own word: the merge tool's rule and the commit pin shared one word (
 `hooks/test-merge-override-scope.sh` holds three things to the file. Each hook reads exactly the
 words its rows name, so a new word needs a row saying which rule it lifts, and a hook that reads a
 merge needs a row even when it takes none. The table above says what the rows say. And for a hook
-that takes more than one word (`block-red-merge.sh` and `require-verification-run.sh` today), each
-rule's refusal is produced by the real hook against a stand in gh and tried with no word, with
-each word alone and with each pair of words: the merge is refused unless one of the words given
-lifts that rule, and a refusal names the rule's own word. So a word that lets a merge past a rule
-that is not its own fails the suite, and so does a rule the suite holds no case for.
+that takes a word and has a second rule (`block-red-merge.sh`, `require-verification-run.sh` and
+`require-changelog-tag.sh` today), each rule's refusal is produced by the real hook against a
+stand in gh and tried with no word, with each word alone and with each pair of words: the merge is
+refused unless one of the words given lifts that rule, and a refusal names the rule's own word. So
+a word that lets a merge past a rule that is not its own fails the suite, and so does a rule the
+suite holds no case for, and a case whose rule has lost its row.
 
 A row can record one rule as a part of another, and lifting a rule lifts its parts: the
 screenshots check is a part of the verification gate, so `ALLOW_UNVERIFIED_MERGE=1`, which lifts
-the whole gate, lifts it too, while `ALLOW_NO_SCREENSHOTS=1` lifts it alone. A rule no word lifts
-(a branch under `merge-line/`, a pull request labeled `changelog/announce`) has no row, and its own
-hook's suite holds it. What the suite cannot see is a word read in a spelling other than the two
-the hooks use (a glob in a case, and a grep), unless its name starts `ALLOW_` or `SKIP_`.
+the whole gate, lifts it too, while `ALLOW_NO_SCREENSHOTS=1` lifts it alone.
+
+A rule no word lifts has a row too, with no word in it (#4878); the table above lists each
+one. Every word the rule's hook takes is tried against it, and a word that starts to let a merge
+past it fails the suite. Such a refusal names no word that lifts it, so each case names the words
+its refusal holds as that rule's own. Such a rule is never a part of another, since a word that
+lifts a rule lifts its parts. What the suite cannot see is a word read in a spelling other than
+the two the hooks use (a glob in a case, and a grep), unless its name starts `ALLOW_` or `SKIP_`.
 
 #### A pull request opens only once its branch's reviews are done (#4358)
 
@@ -6487,6 +6549,39 @@ A fourth gate reads the same library for a different thing an agent does to its 
   the flags, `--fixup`, `--no-force`, and the main session are untouched. A payload it cannot read
   is refused when it names an amend or a force, as `no-verify-gate.sh` does with a skip.
 
+And a fifth reads it for what an agent's command prints:
+
+- `env-print-gate.sh` (PreToolUse, Bash) refuses an AGENT's command that prints the whole
+  environment, values included, into its transcript (claude-config#4762): a `declare`, `typeset`,
+  `export`, `env`, `printenv` or `set` that names no variable and runs no command, alone, after
+  `;` or `&&`, at the end of a pipeline, behind rtk or `command`, in a `bash -c` string or a
+  heredoc a shell reads, or passed on whole by `sort`, `cat`, `head`, `tail`, `less`, `more`, `tee`,
+  `uniq` or `nl`. A transcript is kept on disk and read back by the issue harvest, the reflection
+  and later sessions, so a secret printed there spreads. The refusal ends on the library's
+  `NAMES_ONLY`: `compgen -v` in bash, `typeset +` in zsh, or
+  `awk 'BEGIN { for (n in ENVIRON) print n }'`, and `declare -p NAME` for one variable. It does not
+  name `declare -p | cut -d= -f1`, the form the issue gives, because that prints the later lines of
+  any value that spans lines (measured on 2026-12-11 with a two line value), and for the same reason
+  it refuses that form; `compgen` is not in zsh, the shell the Bash tool runs here. The reading is
+  the library's `environment-refusal`. Let through: one variable asked for by name, a command env
+  runs (`env VAR=x cmd`), a listing sent to a file or kept in a variable, a listing piped into a
+  command that searches or counts it (`grep`, `rg` or `wc`, as in `env | grep -c NAME`), with any
+  run of `cut`, `sort`, `head` and the like between, a mention in an echo, a grep pattern or a
+  message, and the main session. A listing piped into any other command, a loop or an inverted
+  search (`grep -v`, `--invert`) included, counts as shown, and so does one that ends at `cut`, so
+  a printing filter no list names (`sed p`, `awk 1`, `base64`) is refused rather than let through.
+  A payload it cannot read is refused when its text holds one of the words where a command starts
+  with nothing but options after it.
+
+  What it costs in refused commands, measured on 2026-12-11 with the gate's own reading over every
+  Bash command an agent typed in this Mac's transcripts from 2026-11-26 to 2026-12-11 (141,015
+  commands, 16 days): none refused, 27 commands holding a listing let through because another
+  command searched it or it went to a file (25 commands with `env`, 2 with `declare -p`), and
+  python3 started for 5,153 commands. So no command an agent typed in those days, 2026-12-09 included, is one this refuses:
+  the two `declare -p` listings typed that day were piped into `grep` and sent to a file. What it
+  does not see: a listing a script file prints, one read back from the file it was sent to, and a
+  listing a search passes on (`env | grep -i token` prints what it matches).
+
 One more gate holds a rule the briefs give every agent, for everyone:
 
 - `temp-worktree-gate.sh` (PreToolUse, Bash and EnterWorktree) refuses a git worktree placed under a
@@ -6716,7 +6811,7 @@ the rule lives, which was 8 to 16 ms of python3 on the same day.
 
 ### What a push actually waits on
 
-Forty-five PreToolUse hooks fire on a `git push` here, declaring timeouts of 10 to 650 seconds,
+Forty-six PreToolUse hooks fire on a `git push` here, declaring timeouts of 10 to 650 seconds,
 which the settings SET and are not measurements of anything. `bash tools/time-push-gates.sh --list`
 names them from the installed settings, and `tools/test-time-push-gates.sh` reads the same list from
 `payload/settings.hooks.json` and fails until this sentence carries its count and its timeouts
@@ -6974,6 +7069,20 @@ the main session's `git push -u origin feat/x`, five readings on 2026-10-28 (loa
 since a payload with no agent id leaves before anything loads; 0.105 to 0.126 seconds on a
 subagent's same push, which starts the shared reader to find no force; 0.105 to 0.148 seconds on a
 subagent's `git push --force`, refused
+
+</td></tr>
+<tr><td>
+
+`env-print-gate.sh` (#4762)
+
+</td><td>
+
+2026-12-11: 0.006 to 0.007 seconds on the main session's `git push -u origin feat/x`, since a
+payload with no agent id leaves before anything loads; 0.007 to 0.009 seconds on a subagent's same
+push, which holds none of the words and starts no program; 0.110 to 0.184 seconds on a subagent's
+`env | grep -c PATH`, which starts the shared reader and passes; 0.113 to 0.142 seconds on a
+subagent's `declare -p`, refused. Five readings of each by bash's timer around the gate alone, at
+load average 38
 
 </td></tr>
 <tr><td>
@@ -7483,7 +7592,13 @@ turn back) is passed over at once by the next push, and so is a live one that ha
 over says so when it goes through. A gate killed outright, which can stop nothing itself, does not
 leave its run holding the turn to the end of that budget: the gate's timer looks for the gate four
 times a second and, once it has gone, kills the run and ends itself (#4359), so the next push
-finds a holder that has gone. A queue that cannot be joined is said and the push is scanned
+finds a holder that has gone. Scanners that gate had started without a key, which only their own
+gate stops, are recorded under `~/.claude/state/scanners-passed/unkeyed/` with the pid and start
+time of the gate run that started them, and the next push stops those whose gate run has gone
+before it starts its own (#4809). How many it stopped is said in whatever the push answers, a
+refusal included, and so is a scanner that could not be recorded there: it still runs, and the
+words name the folder that could not be written. A gate run still going is never judged gone, and
+its scanners are left alone. A queue that cannot be joined is said and the push is scanned
 without a turn, as before. What it does not space: a scanner left running past the budget goes on
 after its push gives the turn back, and nothing else on the Mac takes this turn.
 
@@ -11757,8 +11872,9 @@ own `tests.yml` and not a fork's, and the commit it tested, read back from GitHu
 exactly this tree. Every job then still reports under its own name, skips its work, and says in its
 log which run and commit it stood on. Any doubt, an API failure included, is the full suite.
 
-A push to main stands only on a pull request run of its exact tree, the run its merge followed, so
-a merge no longer runs the suites twice on the same files (claude-config#2717, Dan's choice on
+A push to main stands on a pull request run of its exact tree, the run its merge followed, or, after
+a merge line hit, on the ahead run that pull request's run stood on (below), so a merge no longer
+runs the suites twice on the same files (claude-config#2717, Dan's choice on
 2026-11-10). Every tree on main still has a verdict of its own, which is what #594 kept every main
 run for: a sync push from a Mac, or any commit whose tree no pull request passed, runs in full, and
 so does a push to another branch or a run by hand.
@@ -11777,8 +11893,12 @@ disagree or one named none, so the record never names a Node some part did not r
 Only two kinds of run are ever stood on (claude-config#4771): a pull request run, and a run started
 by hand with the `ahead` input on a `merge-line/` branch. A run started ahead needs both marks of
 the input, the name `ahead <branch>` and a record saying `ahead=true` with that branch as its
-`ref=`, and only a pull request stands on one: a push to main still stands only on a pull request
-run. A push run, a scheduled run and any other run by hand are never stood on, so a pull request no
+`ref=`, and must have been started, and never run again, by an account the `accounts` of main's
+`.claude/merge-ahead.json` lists, read at the moment of deciding; a switch that cannot be read or
+names none stands on no run by hand. A push to main may stand on one too (claude-config#4772):
+after a line hit the pull request's own run stood on the ahead run, so the push stands on that
+same run, one hop and never two, since the tree was already proved there and a second full run
+would only repeat it. A push run, a scheduled run and any other run by hand are never stood on, so a pull request no
 longer stands on a push run of its tree. Whatever its kind, the run must have passed on its first
 attempt, and must have run the suites itself, so reuse never chains: the helper reads the run's
 jobs, where a run that stood on an earlier one runs the step `Reused a green run of this exact
