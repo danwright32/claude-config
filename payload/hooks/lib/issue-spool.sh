@@ -53,10 +53,11 @@
 #   issue-spool.sh file-muted   <dir>          file the held-back failures, once
 #                                              their periodic count has gone out
 #   issue-spool.sh muted-summary <dir>         the periodic count of held-back
-#                                              failures; exit 1 if none
+#                                              failures; exit 5 if none
 #   issue-spool.sh muted-stamp  <dir>          where the review records when that count
 #                                              last went out, beside the spool (#2296)
-#   issue-spool.sh muted-sent   <dir>          record that it went out now
+#   issue-spool.sh muted-sent   <dir>          record that it went out, or found
+#                                              nothing held back, now
 #   issue-spool.sh reach-report                which pending keys no session can open
 #
 # `raw` and `archive` exit 0 on an empty spool. They used to exit non-zero,
@@ -1661,12 +1662,15 @@ PY_HF
 # repeats into one record carrying the true total, and counting lines would
 # understate the fault by exactly the amount compaction tidied away.
 #
-# Exits 1 when nothing is held back, so a caller can tell "still happening" from
-# "stopped" rather than printing a reassuring zero (L98).
-issue_spool_muted_summary() { # muted-summary <dir> [session-transcript] -> exit 1 when nothing is held back
+# Exits ISSUE_SPOOL_NONE_HELD_RC when nothing is held back, so a caller can tell "still happening"
+# from "stopped" rather than printing a reassuring zero (L98). The review starts the week on that exit
+# alone, so it must never be one a failure can give: a reader that could not run exits 1 (Python's
+# exit on an uncaught error, and mktemp's), and a count that failed must run again at the next review.
+ISSUE_SPOOL_NONE_HELD_RC=5
+issue_spool_muted_summary() { # muted-summary <dir> [session-transcript] -> exit 5 when nothing is held back
   local file rc; file="$(issue_spool_collect "$1" "${2:-}")" || return
-  if [ ! -s "$file" ]; then issue_spool_collect_done "$file"; return 1; fi
-  CLAUDE_SPOOL_MUTED="$MUTED_ERROR_REASONS" python3 - "$file" <<'PY_MUTED'
+  if [ ! -s "$file" ]; then issue_spool_collect_done "$file"; return "$ISSUE_SPOOL_NONE_HELD_RC"; fi
+  CLAUDE_SPOOL_MUTED="$MUTED_ERROR_REASONS" CLAUDE_SPOOL_NONE_HELD_RC="$ISSUE_SPOOL_NONE_HELD_RC" python3 - "$file" <<'PY_MUTED'
 import json, os, sys
 sys.stdout.reconfigure(errors="replace")
 
@@ -1697,7 +1701,7 @@ for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
         first = ts
 
 if not (unreadable or unparsed):
-    sys.exit(1)
+    sys.exit(int(os.environ["CLAUDE_SPOOL_NONE_HELD_RC"]))
 
 # The two are REPORTED SEPARATELY on purpose. An unwritten transcript can never
 # be fixed; a reply the harvest could not parse is a prompt that can be. One
@@ -2204,7 +2208,7 @@ issue_spool_muted_stamp() { # muted-stamp <dir> -> where the review records when
   local k; k="$(issue_spool_sha12 "${1:-$PWD}")" || return; printf '%s/muted/%s.stamp' "$(issue_spool_root)" "$k"
 }
 
-# Record that the count went out now. Written beside and renamed into place, so a reader never sees a
+# Record that the count went out now, or ran and found nothing held back (#4796). Written beside and renamed into place, so a reader never sees a
 # half written time, and refused into the real spool from a test run like every other writer (#278).
 # Says why on failure; the review then finds no record next time and says so in the count's line.
 issue_spool_muted_sent() { # muted-sent <dir>
