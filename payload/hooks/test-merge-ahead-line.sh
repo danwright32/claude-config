@@ -524,6 +524,17 @@ out="$(sweep)"
 check "#4772 once its run has ended the next sweep deletes the branch" "deleted=1 canceled=0" "$out"
 check_eq "#4772 its branch is deleted by its exact name" "1" "$(callsof "DELETE repos/$R/git/refs/heads/$B")"
 check_eq "#4772 and its wasted run is priced into the ledger" "cleaned 10" "$(entry "$H" | jq -r '"\(.state) \(.cost.ahead)"')"
+# A wasted run the sweep cannot price is written unpriced, so the brake counts it, and a later sweep
+# prices it though its tree is cleaned.
+world; TICK_PID="$DEAD" tick >/dev/null; refs "[{\"ref\":\"refs/heads/$B\",\"object\":{\"sha\":\"$M\"}}]"
+run_is 501 completed cancelled "$M"; status GET "repos/$R/actions/runs/501/jobs?filter=all&per_page=100&page=1" 502
+sweep >/dev/null
+check_eq "#4772 a wasted run the sweep could not price is cleaned and written unpriced" "cleaned null true" "$(entry "$H" | jq -r '"\(.state) \(.cost.ahead) \(.cost | has("ahead"))"')"
+unstatus GET "repos/$R/actions/runs/501/jobs?filter=all&per_page=100&page=1"
+put GET "repos/$R/actions/runs/501/jobs?filter=all&per_page=100&page=1" "$(job_json 2033-05-18T03:10:00Z)"; refs '[]'
+out="$(sweep)"
+check "#4772 a later sweep prices it, cleaned as it is" "repriced=1 unpriced=0" "$out"
+check_eq "#4772 with its run's own minutes" "10" "$(entry "$H" | jq -r .cost.ahead)"
 # A run whose id was never recorded (a kill between its dispatch and the record) is found on the
 # line's branch at the line's commit and canceled.
 world; TICK_PID="$DEAD" tick >/dev/null; refs "[{\"ref\":\"refs/heads/$B\",\"object\":{\"sha\":\"$M\"}}]"

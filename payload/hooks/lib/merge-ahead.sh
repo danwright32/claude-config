@@ -1681,7 +1681,8 @@ cmd_sweep(){
       # Never consumed: nothing will read it once its run has ended. Its runs are priced, as wasted.
       if [ "$(printf '%s' "$e" | jq -r '(.cost.ahead | type) == "number"')" != true ]; then
         price_of "$repo" "$(printf '%s' "$e" | jq -r '[.runs[]? | .id // empty] | map(tostring) | join(",")')"; c="$priced"
-        [ -z "$c" ] || entry_set "$h" '.cost.ahead = ($c | tonumber)' --arg c "$c"
+        # One it cannot price is written unpriced, for the brake to count and a later sweep to price.
+        entry_set "$h" '.cost.ahead = (if $c == "" then null else ($c | tonumber) end)' --arg c "$c"
       fi
     fi
     if delete_branch "$repo" "$branch"; then
