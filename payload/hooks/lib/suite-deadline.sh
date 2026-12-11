@@ -190,8 +190,14 @@ suite_deadline_arm(){   # [$1] = the suite's own limit in seconds, when it is no
   # set here, and no trap runs for a suite killed outright. Until this, nothing but claude-sync's
   # sweep of scratch four hours old removed one, and this Mac held 1,687 on 2026-11-19. With a
   # deadline the watchdog below does it as it ends; with none, a waiter that kills nothing does.
+  #
+  # Each is started with job control on for that one start (set -m), which makes it the leader of
+  # a process group of its own: it outlives the suite by up to one poll, and in the suite's group
+  # it read as a process the suite left running, which lib/run-with-limit.sh stops, failing a
+  # passing suite with 123 (claude-config#4763). Job control in a non interactive shell changes no
+  # terminal: a background start is given none.
   if [ "$limit" -eq 0 ]; then
-    [ -n "$isolated" ] && ( bash "$_suite_deadline_dir/suite-deadline.sh" --reap "$$" "$isolated" "$poll" \
+    [ -n "$isolated" ] && ( set -m; bash "$_suite_deadline_dir/suite-deadline.sh" --reap "$$" "$isolated" "$poll" \
       </dev/null >/dev/null 2>&1 & )
     return 0
   fi
@@ -199,7 +205,7 @@ suite_deadline_arm(){   # [$1] = the suite's own limit in seconds, when it is no
   trap '_suite_deadline_expired' USR1
   # Safe as it is (#1989): started by a subshell that ends at once, so the watchdog is never the
   # suite's child and its exit cannot interrupt anything the suite writes (L1035).
-  ( bash "$_suite_deadline_dir/suite-deadline.sh" --watch "$$" "$limit" "$started" "$poll" "$pidfile" "$isolated" \
+  ( set -m; bash "$_suite_deadline_dir/suite-deadline.sh" --watch "$$" "$limit" "$started" "$poll" "$pidfile" "$isolated" \
       </dev/null >/dev/null 2>&1 & )
   return 0
 }
