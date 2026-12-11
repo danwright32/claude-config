@@ -2296,8 +2296,8 @@ test('a process named claude is never counted as the job own, even when left to 
   expect(said).toContain('nothing in process group 600 is safe to stop: none of its processes was started by the job, and it holds the Claude Code process')
 })
 
-// Measured on this Mac 2026-12-10: a Claude Code session's own group, with a caffeinate left to
-// launchd in it. That orphan is the session's, never the job's.
+// A Claude Code session's own group can hold a process it left to launchd (a caffeinate here), so
+// a parent of 1 alone does not make a process the job's.
 test('nothing in the Claude Code session group is named to stop, an orphan in it included (#4791)', withDeps, async ($, on) => {
   mock.clock(on, { now: 0 })
   const members = ' 3163   977 claude\n 3508  3163 npm exec @playwright/mcp@latest\n 3829  3508 node\n14741  3163 caffeinate\n78657     1 caffeinate\n'

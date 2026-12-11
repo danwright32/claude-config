@@ -920,7 +920,8 @@ const measure = async ($: EngineInterface, job: Job, w: Watch, live: Live, quiet
 // the status in its task notification, #1579), which alone never ends it: only the measure of its processes does. What it changes is the remedy.
 // TaskStop of a task Claude Code has finished answers "is not running" or "No task found" (both
 // measured on 2.1.309), so a job whose shell ended while what it started runs on in its group is
-// ended by its traced group (L1011), never by TaskStop.
+// ended by signal (L1011), never by TaskStop: by its traced group when every process in it is the
+// job's, else by the job's own pids, else not at all (stoppableOf).
 const finishedByHarness = (w: Watch | undefined): boolean => w?.harness !== undefined && harnessFinished(w.harness)
 // #4791: who is in a finished job's group is read only then, since only then is a kill advised. A
 // look given up meanwhile writes nothing (#706).
@@ -2102,7 +2103,8 @@ export const register: Register = on => {
   // while what it started runs on in its group stays on the record, named as finished (below).
   // #1579: the status the notice gives the job is what Claude Code says of it, recorded as a
   // subagent's stop records its list's (#1517), so one it has finished whose group still runs is
-  // named as finished, with its group as the remedy, since TaskStop then answers "not running". A
+  // named as finished, with a signal as the remedy (its group, its own pids or none, see
+  // stoppableOf), since TaskStop then answers "not running". A
   // notice with no status (a Monitor event) says nothing of the job.
   on('prompt.submit', async ($, e, next) => {
     const result = await next(e)

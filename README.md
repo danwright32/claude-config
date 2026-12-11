@@ -16515,9 +16515,9 @@ status in its task notification (#1579): a job it lists or reports as completed,
 stopped, or one the stopping agent started that its own list leaves out, is one Claude Code has
 finished; a notification with no status (a Monitor event) says nothing of it. That word never ends a
 job, only the measure of its process group does; it changes how the job is named: one whose group
-still runs is named as finished with `kill -TERM -<group>` as the remedy, since TaskStop then
-answers "not running" or "No task found", and one whose group cannot be read is named as unreadable,
-never as running. That group kill is advised only when ps lists every process in the group as the
+still runs is named as finished with a signal as the remedy, since TaskStop then answers "not
+running" or "No task found", and one whose group cannot be read is named as unreadable, never as
+running. The remedy is `kill -TERM -<group>` only when ps lists every process in the group as the
 job's own: one its exited shell left to launchd, or a child of one inside the group (#4791). The
 job's shell leads its group, so a group whose leader still runs, or that holds the Claude Code
 process, is someone else's and nothing in it is named. A group holding a process whose parent runs
