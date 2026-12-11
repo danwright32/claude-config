@@ -19,6 +19,7 @@ import { branchAt } from './mod-kit/hooks/branch.ts'
 import { isDans } from './mod-kit/hooks/origin.ts'
 import { isOwnDialog } from '../hooks/mod-kit/asked.ts'
 import { NO_RECOMMENDATION_LEAD, RECOMMENDED_LEAD } from '../hooks/mod-kit/openquestions.ts'
+import { allowanceCall } from '../hooks/mod-kit/ghallowance.ts'
 
 // The line a before bed question carries under it, saying what it recommends or that it has none
 // (#4734). A test names a question by its words; askedFull holds it as Dan saw it.
@@ -571,6 +572,8 @@ export const world = (on: On, o: Opts = {}) => {
     sent: [] as { to: unknown; text: string }[],
     prompts: [] as string[],
     runs: [] as string[][],
+    /** The run id of each read made through the GitHub allowance floor, in order (#4886). */
+    allowanceRuns: [] as string[],
     /** Each time the wake check dated the installed LESSONS.md through $.fs.stat (#2016). */
     lessonsStats: 0,
     /** Every mv, ln and rm, in order, as the Mac saw them (#843). */
@@ -703,7 +706,10 @@ export const world = (on: On, o: Opts = {}) => {
   // Each wake check read already moved on the engine's clock, so answering it moves it no further.
   const timed = new WeakSet<object>()
   on('process.run', function answer($, e) {
-    const argv = [...e.argv]
+    // A read through the allowance floor is answered, and recorded, as the gh command it runs.
+    const viaFloor = allowanceCall(e.argv)
+    if (viaFloor && !timed.has(e)) w.allowanceRuns.push(viaFloor.run)
+    const argv = viaFloor ? ['gh', ...viaFloor.words] : [...e.argv]
     const [cmd, ...a] = argv
     if (o.refuseFrom && argv.join(' ').includes(o.refuseFrom)) w.refusing = true
     if (w.refusing) return refused(`process.run(${cmd})`)
