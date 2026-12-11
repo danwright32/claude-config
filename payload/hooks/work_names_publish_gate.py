@@ -2351,7 +2351,7 @@ def stdin_words_among(words):
         return frozenset()
     try:
         # No newline is translated, so a line is read as the shell reader reads it.
-        with open(STDIN_WORDS_FILE, encoding="utf-8", newline="") as f:
+        with open(STDIN_WORDS_FILE, encoding="utf-8", errors="strict", newline="") as f:
             forms = [line for line in f.read().split("\n") if line and not line.startswith("#")]
     except (OSError, ValueError) as e:
         raise CannotTell("the list of the ways a gh call is told to read standard input (%s) could not be "
