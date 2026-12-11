@@ -15,7 +15,9 @@
 # The helper is started with its requests on standard input, its answers on standard output, and
 # the Python process's own standard input as its standard error, since those are the descriptors a
 # caller can place without naming a number at run time; it moves each where it belongs and writes
-# its own errors to DIR/helper.log.
+# the shell's own errors to DIR/helper.log. Why it stopped, when it stops on a request it refuses,
+# goes to DIR/helper.said, which it leaves for the twin to read and remove; the log holds notices
+# of calls killed by a timeout too, so it is removed with the folder.
 #
 # A request comes as fields each ended by a NUL:
 #   call ID STDIN CWD N NAME... N NAME=VALUE... N WORD...
@@ -84,6 +86,9 @@ gha__serve_one(){
   gha__command "${GHA__ARGS[@]}"
   printf '%s\n' "$?" > "$GHA__DIR/$GHA__ID.rc"
 }
+gha__serve_said(){   # WHAT
+  printf 'gh-allowance: serve %s, so it stops.\n' "$1" >> "$GHA__DIR/helper.said"
+}
 gha__serve(){   # DIR
   local kind p
   [ -d "${1:-}" ] || { echo "gh-allowance: serve takes the folder its calls' pipes are made in, and '${1:-}' is not one." >&2; return 64; }
@@ -94,21 +99,22 @@ gha__serve(){   # DIR
     kind="$GHA__F"
     case "$kind" in
       call)
-        gha__serve_call || { echo "gh-allowance: serve was sent a call it could not read whole, so it stops." >&2; break; }
+        gha__serve_call || { gha__serve_said "was sent a call it could not read whole"; break; }
         gha__serve_one &
         printf '%s pid %s\n' "$GHA__ID" "$!" >&4 ;;
       reap)
         gha__serve_field || break
         p="$GHA__F"
-        case "$p" in ''|*[!0-9]*) echo "gh-allowance: serve was asked to reap '$p', which is not a process id, so it stops." >&2; break ;; esac
+        case "$p" in ''|*[!0-9]*) gha__serve_said "was asked to reap '$p', which is not a process id"; break ;; esac
         wait "$p"
         printf 'p%s reaped %s\n' "$p" "$?" >&4 ;;
-      *) echo "gh-allowance: serve was sent '$kind', which is not a request, so it stops." >&2; break ;;
+      *) gha__serve_said "was sent '$kind', which is not a request"; break ;;
     esac
   done
   for p in $(jobs -p); do kill -KILL -- "-$p" 2>/dev/null; done
   wait
   rm -f -- "$GHA__DIR"/*.out "$GHA__DIR"/*.err "$GHA__DIR"/*.in "$GHA__DIR"/*.rc "$GHA__DIR/helper.log"
+  # Left in place when helper.said is there, for the twin to remove once it has read it.
   rmdir -- "$GHA__DIR" 2>/dev/null
   return 0
 }

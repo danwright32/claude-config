@@ -205,6 +205,47 @@ elif mode == "env":
         g.run(["api", "x"], cwd=os.path.join(sys.argv[3], "not-there"))
     except FileNotFoundError:
         print("missing folder: FileNotFoundError")
+elif mode == "universal":
+    # Text unless every one of text, universal_newlines, encoding and errors says otherwise, as
+    # subprocess reads them, with text on unless the caller turns it off.
+    for kw in ({"universal_newlines": True}, {"universal_newlines": False},
+               {"text": False, "universal_newlines": True}, {"text": False, "universal_newlines": False}):
+        try:
+            r = g.run(["api", "x"], **kw)
+            print(sorted(kw.items()), type(r.stdout).__name__, type(r.stderr).__name__)
+        except Exception as e:
+            print(sorted(kw.items()), "raised", type(e).__name__, e)
+elif mode in ("helper-ends-whole", "helper-refuses"):
+    g.run(["api", "x"])
+    h = g._state["helper"]
+    if mode == "helper-ends-whole":
+        # Its requests end, so it stops as it would when this process exits, and removes its folder.
+        h.proc.stdin.close()
+    else:
+        h._send([b"nonsense"])
+    end = time.monotonic() + 10
+    while h.dead is None and time.monotonic() < end:
+        time.sleep(0.02)
+    print("helper ended:", h.dead is not None)
+    start = time.monotonic()
+    try:
+        g.run(["api", "x"])
+        print("answered")
+    except g.HelperFailed as e:
+        print("HelperFailed within bound:", time.monotonic() - start < 5, str(e)[:400])
+elif mode == "folder-gone":
+    # What a call starting while the helper ends whole meets: its folder already removed.
+    import shutil
+    g.run(["api", "x"])
+    shutil.rmtree(g._state["helper"].dir)
+    start = time.monotonic()
+    try:
+        g.run(["api", "x"])
+        print("answered")
+    except g.HelperFailed as e:
+        print("HelperFailed within bound:", time.monotonic() - start < 5, str(e)[:400])
+    except OSError as e:
+        print("raised", type(e).__name__, e)
 elif mode == "stdin":
     print(g.run(["api", "stdin/x"], input="hello").stdout)
     print(g.run(["api", "stdin/x"], stdin=subprocess.DEVNULL).stdout)
@@ -297,6 +338,31 @@ check "#4977 a call takes the caller's environment and folder" "\"args\": \"api 
 check "#4977 ... and the next call has neither" "\"args\": \"api echo/b\", \"token\": \"\", \"pwd\": \"$(pwd -P)\"" "$out"
 check "#4977 a call runs in the folder the process is in now, not the one it started the helper in" "\"args\": \"api echo/c\", \"token\": \"\", \"pwd\": \"$here\"" "$out"
 check "#4977 a folder that is not there raises as subprocess does" "missing folder: FileNotFoundError" "$out"
+
+fresh
+out="$(served universal)"
+check "#4977 universal_newlines=True gives text, as subprocess does" "[('universal_newlines', True)] str str" "$out"
+check "#4977 universal_newlines=False leaves text on, as text defaults to on" "[('universal_newlines', False)] str str" "$out"
+check "#4977 text off with universal_newlines on gives text" "[('text', False), ('universal_newlines', True)] str str" "$out"
+check "#4977 text and universal_newlines both off give bytes" "[('text', False), ('universal_newlines', False)] bytes bytes" "$out"
+
+fresh
+start_s=$SECONDS
+out="$(served helper-ends-whole)"
+took=$((SECONDS - start_s))
+check "#4977 a helper that ends whole, folder and all, is seen to end" "helper ended: True" "$out"
+check "#4977 ... and the next call fails loudly at once rather than waiting out the limit" "HelperFailed within bound: True the GitHub allowance helper" "$out"
+check_eq "#4977 ... and the process exits without waiting out the limit (took ${took}s)" "yes" "$([ "$took" -lt 20 ] && echo yes)"
+
+fresh
+out="$(served helper-refuses)"
+check "#4977 a helper that refuses a request ends, and the next call fails loudly at once" "HelperFailed within bound: True the GitHub allowance helper" "$out"
+check "#4977 ... with what the helper said about it" "It said: gh-allowance: serve was sent 'nonsense', which is not a request, so it stops." "$out"
+
+fresh
+out="$(served folder-gone)"
+check "#4977 a call that finds the helper's folder gone fails with HelperFailed, not a missing file" "HelperFailed within bound: True the GitHub allowance helper" "$out"
+check "#4977 ... saying so" "removed the folder its calls use" "$out"
 
 fresh
 out="$(served stdin)"

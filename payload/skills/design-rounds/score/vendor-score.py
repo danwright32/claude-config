@@ -92,7 +92,7 @@ def sources(score_dir):
 
 def is_claude_config_copy(score_dir):
     """claude-config's own score folder: every source in place, design_file.py one folder up and the
-    two allowance helpers in hooks/lib included, and no manifest (which only a vendored copy carries)."""
+    allowance helpers in hooks/lib included, and no manifest (which only a vendored copy carries)."""
     if not os.path.isdir(score_dir) or os.path.exists(os.path.join(score_dir, MANIFEST)):
         return False
     return all(os.path.isfile(p) for p in sources(score_dir).values())
@@ -111,7 +111,7 @@ def copy(folder, from_dir):
     src = os.path.abspath(from_dir or HERE)
     if not is_claude_config_copy(src):
         say("%s is not claude-config's copy of the score (its files with design_file.py one folder up and the "
-            "two allowance helpers in hooks/lib, and no manifest), so there is nothing to copy from. Run copy from claude-config's copy, %s/vendor-score.py, "
+            "allowance helpers in hooks/lib, and no manifest), so there is nothing to copy from. Run copy from claude-config's copy, %s/vendor-score.py, "
             "or name it with --from <claude-config's payload/skills/design-rounds/score>." % (src, INSTALLED))
         return 2
     os.makedirs(folder, exist_ok=True)
@@ -164,7 +164,7 @@ def check(folder, against):
         upstream = os.path.abspath(against)
         if not is_claude_config_copy(upstream):
             say("--against %s is not claude-config's copy of the score (its files with design_file.py one folder "
-                "up and the two allowance helpers in hooks/lib), so the copy cannot be compared with it" % against)
+                "up and the allowance helpers in hooks/lib), so the copy cannot be compared with it" % against)
             return 2
     else:
         installed = os.path.expanduser(INSTALLED)

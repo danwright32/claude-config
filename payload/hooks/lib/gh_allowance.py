@@ -145,7 +145,12 @@ class _Helper:
         threading.Thread(target=self._listen, name="gh-allowance helper", daemon=True).start()
 
     def _remove(self):
-        for name in os.listdir(self.dir):
+        # A helper that ended whole has removed the folder already.
+        try:
+            names = os.listdir(self.dir)
+        except OSError:
+            return
+        for name in names:
             try:
                 os.unlink(os.path.join(self.dir, name))
             except OSError:
@@ -179,21 +184,28 @@ class _Helper:
             # Whoever came first is ending it: this returns once that is done.
             self.ended.wait(_limit())
             return
-        _kill(self.proc.pid)
-        for pid in going:
-            _kill(pid)
-        # The helper removes its folder when it ends whole; ended here, it cannot.
+        # Every later call and this process's exit wait on ended, so it is set whatever fails here.
         try:
-            self.proc.wait(_limit())
-        except subprocess.TimeoutExpired:
-            pass
-        try:
-            with open(os.path.join(self.dir, "helper.log"), "rb") as fh:
-                self.said = fh.read().decode("utf-8", "replace").strip()
-        except OSError:
-            pass
-        self._remove()
-        self.ended.set()
+            _kill(self.proc.pid)
+            for pid in going:
+                _kill(pid)
+            # The helper removes its folder when it ends whole, but for helper.said, which says why
+            # it stopped; ended here, it cannot, and helper.log holds what its shell said.
+            try:
+                self.proc.wait(_limit())
+            except subprocess.TimeoutExpired:
+                pass
+            said = []
+            for name in ("helper.said", "helper.log"):
+                try:
+                    with open(os.path.join(self.dir, name), "rb") as fh:
+                        said.append(fh.read().decode("utf-8", "replace").strip())
+                except OSError:
+                    pass
+            self.said = " ".join(s for s in said if s)
+            self._remove()
+        finally:
+            self.ended.set()
 
     def _failed(self, why=None):
         self._end(why or self.dead or "stopped answering")
@@ -235,13 +247,19 @@ class _Helper:
         pipe = os.path.join(self.dir, rid)
         made, fds, pid, reaped, feeder = [pipe + ".rc"], {}, None, False, None
         try:
-            for end in ("out", "err") + (("in",) if inmode == "fifo" else ()):
-                os.mkfifo(pipe + "." + end, 0o600)
-                made.append(pipe + "." + end)
-            # Opened before the request, without waiting for a writer, so the call's own open of
-            # each never waits on this process.
-            for end in ("out", "err"):
-                fds[end] = os.open(pipe + "." + end, os.O_RDONLY | os.O_NONBLOCK)
+            try:
+                for end in ("out", "err") + (("in",) if inmode == "fifo" else ()):
+                    os.mkfifo(pipe + "." + end, 0o600)
+                    made.append(pipe + "." + end)
+                # Opened before the request, without waiting for a writer, so the call's own open
+                # of each never waits on this process.
+                for end in ("out", "err"):
+                    fds[end] = os.open(pipe + "." + end, os.O_RDONLY | os.O_NONBLOCK)
+            except OSError:
+                # The folder goes when the helper ends, which may be under way as this call starts.
+                if self.dead is not None or not os.path.isdir(self.dir):
+                    raise self._failed(None if self.dead else "removed the folder its calls use") from None
+                raise
             if inmode == "fifo":
                 feeder = threading.Thread(target=_feed, args=(pipe + ".in", data), daemon=True)
                 feeder.start()
@@ -456,7 +474,8 @@ def run(args, exe=None, **kw):
     kw.pop("capture_output", None)
     encoding = kw.pop("encoding", None)
     errors = kw.pop("errors", None)
-    text = bool(encoding or errors or text or kw.pop("universal_newlines", None))
+    universal = kw.pop("universal_newlines", None)
+    text = bool(encoding or errors or text or universal)
     cwd = kw.pop("cwd", None)
     given = kw.pop("input", None)
     stdin = kw.pop("stdin", None)
