@@ -257,15 +257,18 @@ brm_view() {  # $1 = the one check's conclusion, $2 = the head's branch
 }
 BRM_LEVEL='{"status":"ahead","ahead_by":1,"behind_by":0}'
 BRM_BEHIND='{"status":"diverged","ahead_by":1,"behind_by":3}'
-brm_run() {  # $1 = plain or tool, $2 = the check's conclusion, $3 = the comparison, $4 = the command, $5 = the head's branch, where the case is about it ; sets OUT and RC
-  OUT="$(printf '{"tool_input":{"command":%s},"cwd":%s}' "$(json "$4")" "$(json "$WORK/brm/$1")" \
-    | (cd "$WORK/brm/$1" && PATH="$WORK/brm/bin:$PATH" SCOPE_VIEW="$(brm_view "$2" "${5:-feat/x}")" SCOPE_COMPARE="$3" \
+brm_run() {  # $1 = plain or tool, or above for the folder that holds both, $2 = the check's conclusion, $3 = the comparison, $4 = the command, $5 = the head's branch, where the case is about it ; sets OUT and RC
+  local in="$WORK/brm/$1"
+  [ "$1" != above ] || in="$WORK/brm"
+  OUT="$(printf '{"tool_input":{"command":%s},"cwd":%s}' "$(json "$4")" "$(json "$in")" \
+    | (cd "$in" && PATH="$WORK/brm/bin:$PATH" SCOPE_VIEW="$(brm_view "$2" "${5:-feat/x}")" SCOPE_COMPARE="$3" \
         BRM_SLEEP=true BRM_READ_BUDGET_SECONDS=3600 BRM_OVERRIDE_READ_SECONDS=3600 bash "$HOOK_DIR/block-red-merge.sh" 2>&1))"; RC=$?
 }
 
 # require-changelog-tag.sh: a checkout of a repository its registry gates and that announces, and
-# a gh that answers with the pull request a case hands it and says that it closes no issue. The
-# record of approved wording is this fixture's own folder, never this Mac's.
+# a gh that answers with the pull request a case hands it and says that it closes no issue, unless
+# the case hands it the issues too. The record of approved wording is this fixture's own folder,
+# never this Mac's.
 mkdir -p "$WORK/rct/bin" "$WORK/rct/approvals"
 git init -q "$WORK/rct/repo"
 git -C "$WORK/rct/repo" remote add origin "https://github.com/acme/widget.git"
@@ -276,16 +279,20 @@ case "$*" in
   *"auth status"*) printf 'Logged in to github.com account someone (keyring)\n' ;;
   *"auth token -u "*) printf 'tok\n' ;;
   *"pr view"*) printf '%s\n' "$SCOPE_VIEW" ;;
-  *"api graphql"*closingIssuesReferences*) printf '%s\n' '{"data":{"repository":{"pullRequest":{"closingIssuesReferences":{"totalCount":0,"nodes":[]}}}}}' ;;
+  *"api graphql"*closingIssuesReferences*) printf '%s\n' "$SCOPE_CLOSES" ;;
 esac
 SH
 chmod +x "$WORK/rct/bin/gh"
-rct_view() {  # $1 = the pull request's one label
-  printf '{"number":7,"url":"https://github.com/acme/widget/pull/7","author":{"login":"someone"},"labels":[{"name":"%s"}],"body":"prose only"}' "$1"
+RCT_CLOSES_NONE='{"data":{"repository":{"pullRequest":{"closingIssuesReferences":{"totalCount":0,"nodes":[]}}}}}'
+# The last open issue of a milestone whose description holds a yes to announcing it to agents.
+RCT_CLOSES_YES='{"data":{"repository":{"pullRequest":{"closingIssuesReferences":{"totalCount":1,"nodes":[{"number":12,"repository":{"nameWithOwner":"acme/widget"},"milestone":{"number":28,"title":"Hand back","description":"Rework the hand back.\n\nAnnounce to agents: yes (Dan answered \"Announce it\" on 2026-11-20)","issues":{"totalCount":1,"nodes":[{"number":12}]}}}]}}}}}'
+rct_view() {  # $1 = the pull request's one label, $2 = its body as the inside of a JSON string
+  printf '{"number":7,"url":"https://github.com/acme/widget/pull/7","author":{"login":"someone"},"labels":[{"name":"%s"}],"body":"%s"}' "$1" "${2:-prose only}"
 }
-rct_run() {  # $1 = the pull request's one label, $2 = the command ; sets OUT and RC
+rct_run() {  # $1 = the pull request's one label, $2 = the command, $3 = its body, $4 = the issues it closes, where the case is about them ; sets OUT and RC
   OUT="$(printf '{"tool_input":{"command":%s},"cwd":%s}' "$(json "$2")" "$(json "$WORK/rct/repo")" \
-    | (cd "$WORK/rct/repo" && PATH="$WORK/rct/bin:$PATH" SCOPE_VIEW="$(rct_view "$1")" \
+    | (cd "$WORK/rct/repo" && PATH="$WORK/rct/bin:$PATH" SCOPE_VIEW="$(rct_view "$1" "${3:-}")" \
+        SCOPE_CLOSES="${4:-$RCT_CLOSES_NONE}" \
         CHANGELOG_REGISTRY="$WORK/rct/repos.json" ANNOUNCE_APPROVALS_DIR="$WORK/rct/approvals" \
         bash "$HOOK_DIR/require-changelog-tag.sh" 2>&1))"; RC=$?
 }
@@ -306,11 +313,33 @@ vr_run() {  # $1 = the fixture's spec, $2 = the command ; sets OUT and RC
 # Returns 3 where this file holds no case for the rule. A rule no word lifts has no word for its
 # refusal to name, so its case says in RULE_SAYS which words are that rule's refusal alone.
 CASES="block-red-merge.sh:checks block-red-merge.sh:merge-tool block-red-merge.sh:up-to-date block-red-merge.sh:commit-pin block-red-merge.sh:merge-line"
+CASES="$CASES block-red-merge.sh:several-merges block-red-merge.sh:untold-pull-request block-red-merge.sh:several-checkouts"
 CASES="$CASES require-verification-run.sh:verification require-verification-run.sh:screenshots"
 CASES="$CASES require-changelog-tag.sh:changelog-record require-changelog-tag.sh:announce"
+CASES="$CASES require-changelog-tag.sh:several-merges require-changelog-tag.sh:untold-pull-request require-changelog-tag.sh:announced-feature"
+# A merge whose repository flag names no repository, so no gate can tell its pull request.
+UNTOLD="gh -R nonsense ${MERGE#gh } 7 --squash"
 drive() {  # $1 = a hook's file, $2 = a rule, $3 = the words in front, each with its =1 and a space after
   RULE_SAYS=""
   case "$1 $2" in
+    "block-red-merge.sh several-merges")
+      RULE_SAYS="this command merges more than one pull request"
+      brm_run plain SUCCESS "$BRM_LEVEL" "$3$MERGE 7 --squash --match-head-commit $BRM_SHA; $MERGE 8 --squash --match-head-commit $BRM_SHA" ;;
+    "block-red-merge.sh untold-pull-request")
+      RULE_SAYS="which is not a repository gh can read"
+      brm_run plain SUCCESS "$BRM_LEVEL" "$3$UNTOLD --match-head-commit $BRM_SHA" ;;
+    "block-red-merge.sh several-checkouts")
+      RULE_SAYS="is not a checkout and holds more than one below it"
+      brm_run above SUCCESS "$BRM_LEVEL" "$3$MERGE 7 --squash --match-head-commit $BRM_SHA" ;;
+    "require-changelog-tag.sh several-merges")
+      RULE_SAYS="with several merges in one command this gate cannot rule one out among them"
+      rct_run changelog/technical "$3$MERGE 7 --squash; $MERGE 8 --squash" ;;
+    "require-changelog-tag.sh untold-pull-request")
+      RULE_SAYS="a command written so that its pull request cannot be told may be merging one"
+      rct_run changelog/technical "$3$UNTOLD" ;;
+    "require-changelog-tag.sh announced-feature")
+      RULE_SAYS="only Dan's answer in a picker does"
+      rct_run changelog/technical "$3$MERGE 7 --squash" "" "$RCT_CLOSES_YES" ;;
     "block-red-merge.sh checks")      brm_run plain FAILURE "$BRM_LEVEL" "$3$MERGE 7 --squash --match-head-commit $BRM_SHA" ;;
     "block-red-merge.sh merge-tool")  brm_run tool SUCCESS "$BRM_LEVEL" "$3$MERGE 7 --squash --match-head-commit $BRM_SHA" ;;
     "block-red-merge.sh up-to-date")  brm_run plain SUCCESS "$BRM_BEHIND" "$3$MERGE 7 --squash --match-head-commit $BRM_SHA" ;;

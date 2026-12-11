@@ -5419,7 +5419,7 @@ another's.
   the file, and, for a hook that takes a word and has a second rule, runs the real hook on a case
   that trips one rule with no word, each word and each pair. A bash gate has no structure that
   says which rule an exit belongs to, so scope is proven on cases and never read out of the code.
-- **A rule no word lifts can have a row (#4878).** Its row names no word, and every word its
+- **A rule no word lifts has a row (#4878).** Its row names no word, and every word its
   hook takes is tried against it, so a word that starts to lift it fails the scan. Left out of
   the table, such a rule was held only by its own hook's suite, which tries the words that suite
   thought of. Its row may not record it as a part of another rule, because a word lifts its own
@@ -5438,17 +5438,15 @@ and beside each word that was not the rule's own, against each of the three rule
 scan took 47 seconds once, on a Mac at a load average between 25 and 45, which is one reading and
 no measure of its usual time.
 
-Counted on 2026-12-11, with a row each for the two rules no word lifts that have one (a branch
-under `merge-line/`, and a pull request labeled `changelog/announce`): the scan is 95 cases, 67 of
-them runs of a real hook, 55 of `block-red-merge.sh`, 8 of `require-verification-run.sh` and 4 of
+Counted on 2026-12-11, with a row for each rule no word lifts in `block-red-merge.sh` and in
+`require-changelog-tag.sh`, four in each: the scan is 140 cases, 106 of them runs of a real hook,
+88 of `block-red-merge.sh`, 8 of `require-verification-run.sh` and 10 of
 `require-changelog-tag.sh`, which takes one word and is tried because it has a second rule. With
-the word for the checks given the row of the rule about `merge-line/`, 22 of them failed, and
-against a gate changed so that word let such a branch by, 4 did.
+the up to date rule's word given the row of the rule about a folder holding several checkouts, 22
+of them failed. Against a gate changed so the word for the checks let by the three refusals that
+leave no one pull request to read, 12 did.
 
-Not done. The other rules no word lifts have no row and are not tried by the scan; each hook's own
-suite holds those (the refusals of `block-red-merge.sh` that leave no one pull request to read,
-and in `require-changelog-tag.sh` a pull request that finishes a feature Dan said yes to
-announcing). The scan finds a word where a hook reads it as a glob or a grep,
+Not done. The scan finds a word where a hook reads it as a glob or a grep,
 or by a name starting `ALLOW_` or `SKIP_`, so a word of another name read another way is not
 listed. Under the override, a pass of a pull request not read comes before the rules that leave
 no one pull request to read (two merges in one command, an API merge nothing can name, a folder

@@ -5356,10 +5356,16 @@ for row:
 | `block-red-merge.sh` | `ALLOW_BEHIND_MERGE=1` | The rule that the head holds the current tip of its base branch. |
 | `block-red-merge.sh` | `ALLOW_UNPINNED_MERGE=1` | The rule that the merge pins the commit at the head. |
 | `block-red-merge.sh` | none | No word lifts the rule that a branch under merge-line/ is never merged. |
+| `block-red-merge.sh` | none | No word lifts the rule that one command merges one pull request. |
+| `block-red-merge.sh` | none | No word lifts the rule that a merge is written so its pull request can be told. |
+| `block-red-merge.sh` | none | No word lifts the rule that a merge is not run from a folder holding more than one checkout. |
 | `require-verification-run.sh` | `ALLOW_UNVERIFIED_MERGE=1` | The whole gate: the passing verification run each touched area needs, and the screenshots check, which is a part of it. |
 | `require-verification-run.sh` | `ALLOW_NO_SCREENSHOTS=1` | The screenshots check alone, never the run records. |
 | `require-changelog-tag.sh` | `ALLOW_UNTAGGED_MERGE=1` | The rule that the change carries a changelog record, except for a pull request labeled changelog/announce, which is judged in full. |
 | `require-changelog-tag.sh` | none | No word lifts the rule that a pull request labeled changelog/announce is judged in full. |
+| `require-changelog-tag.sh` | none | No word lifts the rule that one command merges one pull request, where the registry may gate one of them. |
+| `require-changelog-tag.sh` | none | No word lifts the rule that a merge is written so its pull request can be told. |
+| `require-changelog-tag.sh` | none | No word lifts the rule that a pull request finishing a feature Dan said yes to announcing carries changelog/announce, unless he declined. |
 | `pr-review-gate.sh` | `SKIP_PR_REVIEW=1` | The rule that the lessons review of the head has finished and its findings were read. |
 | `check-closing-merge.sh` | `SKIP_CLOSING_CHECK=1` | The rule about closing words in the pull request's body. |
 | `pr-merge-quiz.sh` | `SKIP_PR_QUIZ=1` | The quiz asked after a merge. |
@@ -5387,13 +5393,15 @@ A row can record one rule as a part of another, and lifting a rule lifts its par
 screenshots check is a part of the verification gate, so `ALLOW_UNVERIFIED_MERGE=1`, which lifts
 the whole gate, lifts it too, while `ALLOW_NO_SCREENSHOTS=1` lifts it alone.
 
-Two rules no word lifts have a row too, with no word in it (#4878): a branch under `merge-line/`,
-and a pull request labeled `changelog/announce`. Every word their hook takes is tried against
-them, and a word that starts to let a merge past one fails the suite. A refusal there has no word
-of its own to name, so the suite's case says which words are that rule's alone. Such a rule is
-never a part of another, since a word that lifts a rule lifts its parts. A rule with no row is
-tried against nothing, and its own hook's suite holds it: the three refusals of
-`block-red-merge.sh` that leave no one pull request to read are among those. What the suite cannot
+A rule no word lifts has a row too, with no word in it (#4878). `block-red-merge.sh` has four: a
+branch under `merge-line/`, more than one merge in a command, a merge written so that its pull
+request cannot be told, and a merge run from a folder holding more than one checkout.
+`require-changelog-tag.sh` has four: a pull request labeled `changelog/announce`, more than one
+merge in a command, a merge written so that its pull request cannot be told, and a pull request
+that finishes a feature Dan said yes to announcing. Every word the rule's hook takes is tried
+against it, and a word that starts to let a merge past it fails the suite. A refusal there has no
+word of its own to name, so the suite's case says which words are that rule's alone. Such a rule
+is never a part of another, since a word that lifts a rule lifts its parts. What the suite cannot
 see is a word read in a spelling other than the two the hooks use (a glob in a case, and a grep),
 unless its name starts `ALLOW_` or `SKIP_`.
 

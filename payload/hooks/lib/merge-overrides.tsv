@@ -25,10 +25,16 @@ block-red-merge.sh	SKIP_MERGE_TOOL	merge-tool	-	The rule that a repository carry
 block-red-merge.sh	ALLOW_BEHIND_MERGE	up-to-date	-	The rule that the head holds the current tip of its base branch.
 block-red-merge.sh	ALLOW_UNPINNED_MERGE	commit-pin	-	The rule that the merge pins the commit at the head.
 block-red-merge.sh	-	merge-line	-	No word lifts the rule that a branch under merge-line/ is never merged.
+block-red-merge.sh	-	several-merges	-	No word lifts the rule that one command merges one pull request.
+block-red-merge.sh	-	untold-pull-request	-	No word lifts the rule that a merge is written so its pull request can be told.
+block-red-merge.sh	-	several-checkouts	-	No word lifts the rule that a merge is not run from a folder holding more than one checkout.
 require-verification-run.sh	ALLOW_UNVERIFIED_MERGE	verification	-	The whole gate: the passing verification run each touched area needs, and the screenshots check, which is a part of it.
 require-verification-run.sh	ALLOW_NO_SCREENSHOTS	screenshots	verification	The screenshots check alone, never the run records.
 require-changelog-tag.sh	ALLOW_UNTAGGED_MERGE	changelog-record	-	The rule that the change carries a changelog record, except for a pull request labeled changelog/announce, which is judged in full.
 require-changelog-tag.sh	-	announce	-	No word lifts the rule that a pull request labeled changelog/announce is judged in full.
+require-changelog-tag.sh	-	several-merges	-	No word lifts the rule that one command merges one pull request, where the registry may gate one of them.
+require-changelog-tag.sh	-	untold-pull-request	-	No word lifts the rule that a merge is written so its pull request can be told.
+require-changelog-tag.sh	-	announced-feature	-	No word lifts the rule that a pull request finishing a feature Dan said yes to announcing carries changelog/announce, unless he declined.
 pr-review-gate.sh	SKIP_PR_REVIEW	lessons-review	-	The rule that the lessons review of the head has finished and its findings were read.
 check-closing-merge.sh	SKIP_CLOSING_CHECK	closing-words	-	The rule about closing words in the pull request's body.
 pr-merge-quiz.sh	SKIP_PR_QUIZ	quiz	-	The quiz asked after a merge.
