@@ -56,6 +56,11 @@ key="$(printf '%s' "$ep" | tr -c 'A-Za-z0-9' '_')"
 # <name>.502 answers HTTP 502 with gh's log of it, so the helper sees a server error.
 # <name>.502once answers so once, and then as the endpoint's own file says.
 once=""; [ ! -e "$FX/$key.502once" ] || { once=1; rm -f "$FX/$key.502once"; }
+# GHA_FAKE_REFUSE=1 refuses every call for the rate limit, a 403 as the allowance names.
+if [ -n "${GHA_FAKE_REFUSE:-}" ]; then
+  GHA_FAKE_STATUS="403 Forbidden"; . "$GHA_FAKE_LOG_LIB" && gha_fake_log
+  printf '%s' '{"message":"API rate limit exceeded"}'; echo "gh: API rate limit exceeded (HTTP 403)" >&2; exit 1
+fi
 [ -e "$FX/$key.502" ] || [ -n "$once" ] && GHA_FAKE_STATUS="502 Bad Gateway"
 . "$GHA_FAKE_LOG_LIB" && gha_fake_log
 [ -e "$FX/$key.502" ] || [ -n "$once" ] && { printf '%s' '{"message":"Server Error"}'; echo "gh: Server Error (HTTP 502)" >&2; exit 1; }
@@ -144,6 +149,10 @@ out="$(GH_ALLOWANCE_WAIT=0 GHA_FAKE_ALLOWANCE="core 300" price)"; rc=$?
 check_eq "#4841 under the allowance floor a price is unreadable for the floor, after the one call" "price: unreadable allowance-floor calls=1|0" "$out|$rc"
 check "#4841 ... saying why on stderr" "STOPPED FOR THE GITHUB ALLOWANCE: merge-ahead price stopped" "$(cat "$WORKDIR/stderr")"
 check_eq "#4841 ... and GitHub was asked once" "1" "$(calls)"
+# A call GitHub refuses for the rate limit was made, though it returns 75 as one the stop held does.
+world
+out="$(GH_ALLOWANCE_WAIT=0 GHA_FAKE_REFUSE=1 GHA_FAKE_ALLOWANCE="core 0" price)"
+check_eq "#4830 a price whose first call GitHub refuses for the rate limit counts that call" "price: unreadable allowance-floor calls=1|1" "$out|$(calls)"
 
 # One run prices the whole window (#4830): under the floor part way, a price waits for GitHub's reset
 # and carries on, rather than stopping. The allowance runs down a call at a time from 502, so the

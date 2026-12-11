@@ -212,7 +212,7 @@ LIB_DIR="${BASH_SOURCE[0]%/*}"; [ "$LIB_DIR" != "${BASH_SOURCE[0]}" ] || LIB_DIR
 
 # A run's extra tries are counted for the whole run, which a child shares (price-check runs both
 # prices as children), so this process counts only those made after it started.
-calls=0; api_failed=""; replays=0; tries="$(gha_tries)"
+calls=0; api_failed=""; replays=0; tries="$(gha_tries)"; refused="$(gha_refused)"
 # Sets ans to the answer and returns gh's exit. Never in a command substitution, which would lose the
 # count and the stop. A call through it keeps the allowance floor (gh-allowance.sh, #4841): once an
 # answer leaves the hour's allowance under it, the next call is not made and the subcommand answers
@@ -229,7 +229,9 @@ api(){
   fi
   r="$(gha_tries)"; [ "$r" = "$tries" ] || { calls=$((calls + r - tries)); tries="$r"; }
   if [ "$rc" -eq "$GHA_STOP_EXIT" ]; then
-    calls=$((calls - 1)); gha_stopped
+    # A call GitHub refused for the rate limit was made; one the stop held was not.
+    r="$(gha_refused)"; if [ "$r" = "$refused" ]; then calls=$((calls - 1)); else refused="$r"; fi
+    gha_stopped
     r=""; [ -z "${GHA_CHECKPOINT:-}" ] || r=" Run the same price again after the reset and it picks up from its checkpoint."
     printf '%s merge-ahead %s stopped, because %s.%s\n' "$GHA_MARK" "$sub" "$GHA_SAID" "$r" >&2
     say_unreadable "$sub" allowance-floor

@@ -526,6 +526,16 @@ check_not "#4830 ... and printing no refusal body as an answer" "API rate limit 
 check "#4830 ... the next call is not made" "rc2=75" "$out"
 check_eq "#4830 ... and nothing is tried again or waited on" "1|" "$(calls)|$(sleeps)"
 
+# A reader counting its calls tells a call GitHub refused, which was made, from one the stop held,
+# which was not: both return 75.
+scenario $'core 0 5000 1796938557 - 403\t{"message":"API rate limit exceeded"}' $'core 4999 5000 1796938557 -\t[9]'
+out="$(run_sh 'gha_gh api repos/a/b; echo "refused=$(gha_refused)"; gha_gh api repos/a/c; echo "refused2=$(gha_refused)"')"
+check "#4830 a call GitHub refused for the rate limit is counted as one GitHub was asked" "refused=1" "$out"
+check "#4830 ... and one the stop held, never made, is not" "refused2=1" "$out"
+scenario $'core 0 5000 1796938557 - 403\t{"message":"API rate limit exceeded"}' $'core 4999 5000 1796938557 -\t[9]'
+out="$(GH_ALLOWANCE_WAIT=1 run_sh 'gha_gh api repos/a/b >/dev/null; echo "extra=$(gha_tries) refused=$(gha_refused)"')"
+check "#4830 with the wait, the call made again after a refusal is an extra try, and nothing is left refused" "extra=1 refused=0" "$out"
+
 scenario $'core 0 5000 1796938557 - 403\t{"message":"API rate limit exceeded"}' $'core 4999 5000 1796938557 -\t[9]'
 out="$(GH_ALLOWANCE_WAIT=1 run_sh 'gha_gh api -X POST repos/a/b/issues -f title=x; echo "rc=$?"')"
 check "#4830 a write GitHub refuses for the rate limit returns 75 as a read does" "rc=75" "$out"
