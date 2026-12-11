@@ -113,12 +113,15 @@ gha__parse(){
       printf "%s", said > "/dev/stderr"
       printf "%s\037%s\037%s\037%s\037%s", res, rem, lim, rst, nxt
     }'
+  # Whatever awk left unread is read to its end, so a reader that failed early never closes the
+  # pipe on gh while it is still answering.
+  local rest
+  while IFS= read -r rest || [ -n "$rest" ]; do :; done
 }
-# Sets GHA_R_RES, GHA_R_REM, GHA_R_LIM, GHA_R_RST and GHA_R_NEXT from gha__parse's line, and GHA_R_RC
-# from the exit gha__one puts after it.
+# Sets GHA_R_RES, GHA_R_REM, GHA_R_LIM, GHA_R_RST and GHA_R_NEXT from gha__parse's line.
 gha__set(){
-  GHA_R_RES=""; GHA_R_REM=""; GHA_R_LIM=""; GHA_R_RST=""; GHA_R_NEXT=""; GHA_R_RC=""
-  IFS=$'\037' read -r GHA_R_RES GHA_R_REM GHA_R_LIM GHA_R_RST GHA_R_NEXT GHA_R_RC <<< "$1"
+  GHA_R_RES=""; GHA_R_REM=""; GHA_R_LIM=""; GHA_R_RST=""; GHA_R_NEXT=""
+  IFS=$'\037' read -r GHA_R_RES GHA_R_REM GHA_R_LIM GHA_R_RST GHA_R_NEXT <<< "$1"
 }
 gha__read(){ gha__set "$(gha__parse < "$1")"; }   # $1 = a file holding gh's log
 gha__sweep(){ find "$1" -maxdepth 1 -name 'gh-allowance-stop.*' -mtime +1 -delete 2>/dev/null; }
@@ -166,11 +169,12 @@ gha__one(){
   local vals rc unread
   # gh's output goes straight to the caller's and its log down a pipe to the reader, so no file ever
   # holds the answers' bodies, whatever ends the call. errexit is put off inside, so a failing gh
-  # still has its exit read.
+  # still has its exit read. The exit follows the reading after a mark of its own, so a reader that
+  # printed nothing (awk failing) leaves no reading, never the exit read as one.
   { vals="$(set +e; { GH_DEBUG=api "${GH_ALLOWANCE_GH:-gh}" "$@" 2>&1 >&3 3>&-; } | gha__parse 3>&-
-            printf '\037%s' "${PIPESTATUS[0]}")"; } 3>&1
-  gha__set "$vals"
-  rc="$(gha__num "$GHA_R_RC" 1)"
+            printf '\036%s' "${PIPESTATUS[0]}")"; } 3>&1
+  gha__set "${vals%$'\036'*}"
+  rc="$(gha__num "${vals##*$'\036'}" 1)"
   gha__judge
   # gh asked GitHub, it worked, and no allowance header was read, whatever its log looked like: the
   # floor is not being kept. Said once a run, so it is never silent (L551).

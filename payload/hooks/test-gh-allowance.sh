@@ -314,6 +314,18 @@ scenario
 out="$(GH_ALLOWANCE_GH="$WORKDIR/bin/gh-quiet" run_sh 'gha_gh auth token -u someone; gha_gh fail')"
 check_not "#4841 a command that asks GitHub nothing, or that failed, is not a missing reading" "not held" "$out"
 
+# The reader of gh's log failing (awk broken) leaves no reading, said the same way: gh's exit is
+# never taken for an allowance.
+mkdir -p "$WORKDIR/noawk"
+printf '#!/bin/bash\necho "awk: simulated failure" >&2\nexit 2\n' > "$WORKDIR/noawk/awk"
+chmod +x "$WORKDIR/noawk/awk"
+scenario $'core 4000 5000 1796938557 -\t[1]' $'core 3999 5000 1796938557 -\t[2]'
+out="$(PATH="$WORKDIR/noawk:$PATH" run_sh 'gha_gh api x; echo "rc1=$?"; gha_gh api x; echo "rc2=$?"')"
+check "#4841 with the log's reader failing, gh's answer still passes through" "[1]" "$out"
+check "#4841 ... and its exit" "rc1=0" "$out"
+check "#4841 ... the run is not stopped by a reading that was never made, nor gh cut off" $'[2]\nrc2=0' "$out"
+check "#4841 ... and it is said that the floor is not being kept" "not held to the allowance floor" "$out"
+
 # =================================================================================================
 # 8. gh's log holds the answers' bodies, so no copy of it or of a listing's pages is left on disk,
 #    whatever ends the call: here the whole process group is killed while gh is answering, as a
