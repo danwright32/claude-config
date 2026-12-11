@@ -4,9 +4,9 @@
 #
 # This is the one home of which word lifts which rule. test-merge-override-scope.sh holds every
 # hook the hooks block registers that reads a merge to it: a hook reads exactly the words its rows
-# name, the README's table says what the rows say, and where a hook takes more than one word, each
-# word alone and each pair of them is tried against every rule's refusal, and a word that lets a
-# merge past a rule that is not its own fails the suite (claude-config#4867).
+# name, the README's table says what the rows say, and where a hook takes a word and has a second
+# rule, each word alone and each pair of them is tried against every rule's refusal, and a word
+# that lets a merge past a rule that is not its own fails the suite (claude-config#4867).
 #
 # A rule no word lifts has a row too, with - as its word, so that every word its hook takes is
 # tried against it and one that starts to lift it fails the suite. A rule with no row is tried
