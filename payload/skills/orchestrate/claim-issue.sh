@@ -2,7 +2,7 @@
 # claim-issue.sh: claim a GitHub issue on the issue itself before a builder starts on it
 # (claude-config#3317).
 #
-#   claim-issue.sh claim   <owner/repo> <issue> <branch>
+#   claim-issue.sh claim   <owner/repo> <issue> <branch> [<ref>]
 #   claim-issue.sh check   <owner/repo> <issue> <branch>
 #   claim-issue.sh release <owner/repo> <issue> <branch> <reason>
 #   claim-issue.sh takeover <owner/repo> <issue> <branch> <reason>
@@ -506,8 +506,6 @@ read_registry() {
     while read -r s; do printf '%s\tunknown\t%s\n' "$s" "$why" >>"$tmp/registry"; done <"$tmp/shorts"
   fi
 }
-# Returns non zero, with the reason in $tmp/live.err, when the claims could not be read out of the
-# issue: no claim seen is then not the same as no claim there (claude-config#3788).
 # reach_words <branch> <host> <session>: how a peer reaches the session behind a claim that holds,
 # from the REACH lines in $tmp/live. A session on the other Mac is in ListAgents only while it is on
 # Remote Control, which nothing here can read, so the words say so rather than promise the row.
@@ -522,6 +520,8 @@ reach_words() {
     echo "to reach its session, message the session ListAgents shows with the ref [$r], listed on this Mac only while it is on Remote Control; where no row carries it, comment on the issue"
   fi
 }
+# Returns non zero, with the reason in $tmp/live.err, when the claims could not be read out of the
+# issue: no claim seen is then not the same as no claim there (claude-config#3788).
 judge_claims() {
   local kind t b h s r who since state why junk answer
   blocking=(); stale=(); takeover=(); first_holder=""; name_is_ours=no; own_since=""
