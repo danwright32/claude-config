@@ -1354,7 +1354,7 @@ def shell_runs(text, start, shown=None, depth=0):
             out.append((f["in"], " | ".join(f["pipe"])))
     # What cat prints can still be run: piped into a shell, or handed to bash -c through a
     # substitution. So a body is text only in a command run by no shell and holding no runner.
-    no_runner = depth == 0 and not any(body_runs(t) for _, t in found)
+    no_runner = bool(spans) and depth == 0 and not any(body_runs(t) for _, t in found)
     for opener, body_start, body_end in spans:
         at = next((k for k, p in enumerate(parts) if any(o[0] == opener for o in p["openers"])), None)
         if at is None:
