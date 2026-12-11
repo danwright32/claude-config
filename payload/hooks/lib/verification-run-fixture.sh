@@ -72,7 +72,7 @@ CHECKS = [("C1", "The list shows every sent invoice."), ("C2", "Opening an invoi
           ("C3", "A draft can be sent.")]
 def w(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    open(path, "w").write(text)
+    open(path, "w", encoding="utf-8", errors="replace").write(text)
 mode = spec.get("mode", "block")
 areas = {"schema": "verification-areas/1", "mode": mode, "url": "http://127.0.0.1:4173",
          "commands": {"serve": "x", "ready": "true", "stop": "true", "drive": "x"},
@@ -163,7 +163,7 @@ if spec.get("block"):
          "folder": folder, "no_visible_change": False,
          "screens": [{"area": "invoices", "screen": "list", "path": "/invoices", "seed": "demo", "synthetic": True}],
          "shots": [dict(r, sha256="0" * 64, url=s.image_url("acme/widget", COMMIT, folder, r["name"])) for r in req]}
-    view = json.load(open(os.path.join(fake, "view.json")))
+    view = json.load(open(os.path.join(fake, "view.json"), encoding="utf-8", errors="replace"))
     view["body"] = s.render_into_body(m, view["body"], home=home)
     w(os.path.join(fake, "view.json"), json.dumps(view))
     w(os.path.join(fake, "listing.json"), json.dumps([{"name": r["name"], "type": "file"} for r in req]))
@@ -180,7 +180,7 @@ setup() {  # $1 = fixture spec JSON ; sets FAKE, HOME_V and REPO for this case
 }
 
 payload() {  # $1 = command, $2 = cwd, $3 = extra JSON fields (with a leading comma) or empty
-  python3 -c 'import json,sys; print(json.dumps(dict({"tool_input": {"command": sys.argv[1]}, "cwd": sys.argv[2]}, **json.loads(sys.argv[3] or "{}"))))' "$1" "$2" "${3:-}"
+  python3 -c 'import json,sys; sys.stdout.reconfigure(errors="replace"); print(json.dumps(dict({"tool_input": {"command": sys.argv[1]}, "cwd": sys.argv[2]}, **json.loads(sys.argv[3] or "{}"))))' "$1" "$2" "${3:-}"
 }
 
 run_hook() {  # $1 = command ; extra env through the environment of the call
