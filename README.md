@@ -3472,7 +3472,12 @@ to, so none of those calls says merge. Three readings close that:
   standard input in a file only this user reads, hands the gates the call with that file in its
   place, removes the file, and gh then reads the same bytes. Input it cannot keep is refused. No
   other call's standard input is read or copied, a body sent to `repos/{owner}/{repo}/issues`
-  included.
+  included. The words that tell gh to read standard input are written once, in
+  `lib/gh-stdin-words.txt` (claude-config#4606): the guard reads them from there for the merge
+  gates, and the work names judge reads the same file for a call's own words and for an alias's,
+  so a body sent as `--input=-` is checked for work names as one sent as `--input -` is. With
+  that list gone, empty, or holding a spelling that does not end in the dash a kept file's name
+  replaces, a call that may read standard input is refused by whichever of the two is asked.
 - A gh alias, in the guard only. A first word that is not one of gh's own commands is asked of
   `work_names_publish_gate.py --alias`, the one reader of `gh alias list`, and the alias is judged
   as the command it runs: gh and its words for a plain alias, `sh -c` with its text and arguments
