@@ -130,7 +130,7 @@ except RecursionError:
 sys.exit(1)' "$WORK/deep.jsonl" 2>/dev/null; then DEEP_PY="$py"; break; fi
 done
 if [ -z "$DEEP_PY" ]; then
-  echo "UNMEASURED: no Python on this Mac raises RecursionError on a deeply nested line, so the deep line cases did not run"
+  echo "SUITE-PART-UNMEASURED the deep line cases: no Python on this Mac raises RecursionError on a deeply nested line"
 else
 "$DEEP_PY" -B "$FILTER" < "$WORK/deep.jsonl" > "$WORK/deep.out" 2> "$WORK/deep.err"; rc=$?
 ok "a line nested too deep to parse ($DEEP_PY) is counted as unreadable, and the stream goes on: exit 0" '[ $rc -eq 0 ] && grep -q "1 lines" "$WORK/deep.err" && grep -q "\"last\"" "$WORK/deep.out"'
