@@ -23,7 +23,7 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB="$DIR/lib/gh-allowance.sh"
 WORKDIR="$(mktemp -d)"
 BG=""
-cleanup(){ local p; for p in $BG; do kill -KILL "$p" 2>/dev/null; done; rm -rf "$WORKDIR"; }
+cleanup(){ local p; for p in $BG; do kill -KILL "$p" 2>/dev/null; done; wait $BG 2>/dev/null; rm -rf "$WORKDIR"; }
 trap cleanup EXIT
 
 pass=0; fail=0
@@ -81,14 +81,25 @@ SH
 
 # The keys of the three reads and the folder of the reader's checkpoint, as the helper names them.
 printf '. %q || exit 99\ngha__key api x; gha__key api y; gha__key api z; printf %%s "acme/widget 7d" | gha__hash\n' "$LIB" > "$WORKDIR/keys.sh"
-{ read -r KX; read -r KY; read -r KZ; read -r H_LIFE; } < <(bash "$WORKDIR/keys.sh")
+keys="$(bash "$WORKDIR/keys.sh")"
+{ read -r KX; read -r KY; read -r KZ; read -r H_LIFE; } <<KEYS
+$keys
+KEYS
 FOLDER="$CK/life/$H_LIFE"
 LOCK="$CK/life/.$H_LIFE.lock"
 H_OTHER=11111111111111111111111111111111
 
 hours_ago(){ date -v-"$1"H +%Y%m%d%H%M 2>/dev/null || date -d "$1 hours ago" +%Y%m%d%H%M; }
 reset_world(){ rm -rf "$CK" "$GH_ALLOWANCE_STATE_DIR"; mkdir -p "$CK" "$GH_ALLOWANCE_STATE_DIR"; : > "$FAKE_LOG"; }
-field(){ printf '%s\n' "$out" | sed -n "s/^.*$1=\([^ ]*\).*$/\1/p" | head -n 1; }
+# The value of NAME=value in the first line of out that carries it.
+field(){
+  local l re="(^| )$1=([^ ]*)"
+  while IFS= read -r l; do
+    if [[ "$l" =~ $re ]]; then printf '%s' "${BASH_REMATCH[2]}"; return; fi
+  done <<OUT
+$out
+OUT
+}
 runs=0
 # reader <clock> <end> <endpoints...>: one run of the reader named life, a run id of its own, its
 # kill point KILL when set. Sets out (stdout and stderr) and rrc.
@@ -197,7 +208,8 @@ hold(){
   runs=$((runs + 1))
   GHA_RUN="h$runs" GH_ALLOWANCE_NOW="$clock" LIB="$LIB" HOLD_READY="$WORKDIR/p.r$n" HOLD_GO="$WORKDIR/p.g$n" \
     bash "$WORKDIR/reader.sh" life "$@" > "$WORKDIR/o$n" 2>&1 &
-  eval "hp$n=\$!"; BG="$BG $!"
+  BG="$BG $!"
+  eval "hp$n=\${BG##* }"
 }
 
 # Started together: one opens it and the other is refused, never both.
@@ -266,7 +278,7 @@ print("ended")
 PY
 reset_world; setup_first; pipes
 runs=$((runs + 1))
-GHA_RUN="py$runs" GH_ALLOWANCE_NOW="$T0" python3 "$WORKDIR/py-reader.py" "$DIR/lib" "$WORKDIR/p.r1" "$WORKDIR/p.g1" > "$WORKDIR/o1" 2>&1 &
+GHA_RUN="py$runs" GH_ALLOWANCE_NOW="$T0" python3 -B "$WORKDIR/py-reader.py" "$DIR/lib" "$WORKDIR/p.r1" "$WORKDIR/p.g1" > "$WORKDIR/o1" 2>&1 &
 hp1=$!; BG="$BG $hp1"
 a="$(ready "$WORKDIR/p.r1")"
 reader "$T0" close x y z
@@ -279,7 +291,7 @@ reset_world; setup_first; pipes
 hold 1 "$T0" close x y z
 a="$(ready "$WORKDIR/p.r1")"
 runs=$((runs + 1))
-pout="$(GHA_RUN="py$runs" GH_ALLOWANCE_NOW="$T0" python3 "$WORKDIR/py-reader.py" "$DIR/lib" "" "" 2>&1)"; prc=$?
+pout="$(GHA_RUN="py$runs" GH_ALLOWANCE_NOW="$T0" python3 -B "$WORKDIR/py-reader.py" "$DIR/lib" "" "" 2>&1)"; prc=$?
 check_eq "#4945 Python: a Python run while a shell run has the checkpoint raises CheckpointHeld" "4" "$prc"
 check "#4945 Python: ... with the helper's words naming the shell run" "another run (pid $hp1) has the checkpoint" "$pout"
 echo go > "$WORKDIR/p.g1"; wait "$hp1"; r1=$?
@@ -289,8 +301,8 @@ next_run_ok "#4945 Python: after a shell run held it against a Python one" "$T0"
 # A whole Python run resumes what a shell run kept, as a shell run would.
 reset_world; setup_first; : > "$FAKE_LOG"
 runs=$((runs + 1))
-pout="$(GHA_RUN="py$runs" GH_ALLOWANCE_NOW="$T0" python3 "$WORKDIR/py-reader.py" "$DIR/lib" "" "" 2>&1)"; prc=$?
-check_eq "#4945 Python: a Python run resumes the shell run's checkpoint and asks only for z" "0|open resumed=yes kept=2|api z" "$prc|$(printf '%s\n' "$pout" | head -n 1)|$(cat "$FAKE_LOG")"
+pout="$(GHA_RUN="py$runs" GH_ALLOWANCE_NOW="$T0" python3 -B "$WORKDIR/py-reader.py" "$DIR/lib" "" "" 2>&1)"; prc=$?
+check_eq "#4945 Python: a Python run resumes the shell run's checkpoint and asks only for z" "0|open resumed=yes kept=2|api z" "$prc|${pout%%$'\n'*}|$(cat "$FAKE_LOG")"
 check "#4945 Python: ... printing every answer" $'["x"]\n["y"]\n["z"]\nended' "$pout"
 
 echo
