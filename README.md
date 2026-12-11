@@ -4641,7 +4641,15 @@ real engine by `tests/test-session-id-agreement.sh`, claude-config#1575). A rate
 answer to any read or update pauses every look in the session for GitHub's Retry-After, the reset
 time of an allowance it reports spent, or, for a burst limit naming no time, a minute doubling while
 it holds; the wait is said as a rate limit, with a heartbeat inside any wait longer than two
-minutes. A run waiting for its turn (below) leaves GitHub to the run holding it (claude-config#2715):
+minutes. Bulk reads give way to merges (claude-config#4841): every script that reads GitHub in
+bulk (lists, pages, loops over items) sends its calls through `hooks/lib/gh-allowance.sh`, or its
+Python twin `gh_allowance.py`, which reads the allowance from each answer's own headers, judged
+per bucket (GraphQL by GraphQL, REST by REST), and stops the run once what is left is under
+`GH_ALLOWANCE_FLOOR` (500 of 5,000, scaled to the bucket's limit). It says it stopped for the
+allowance, how much is left and when it resets in ET, exits 75 (or the reader's own documented
+code), and never prints a partial answer as a whole one. `tools/gh-bulk-scan.py`, run by
+`tests/test-gh-allowance-scan.sh`, fails on a script that reads in bulk without it, and
+`--unseen` lists the readers it cannot see. A run waiting for its turn (below) leaves GitHub to the run holding it (claude-config#2715):
 on 2026-11-10 one session's 102 merge logs held 2,845 waits on that cap, 251 of them by the run
 holding the turn, with a median of 8 runs in line behind it. A run in line reads the turn, and the
 line moving, from the queue on this Mac, and reads GitHub only every ten minutes
@@ -5276,8 +5284,11 @@ already exists), so those rows are counted with no lookup. For older rows, which
 a commit comes from one batched GraphQL query per repository per 50 commits, held
 to `PR_REVIEW_REPORT_CALL_BUDGET` (100 by default); whatever the budget does not reach is reported as
 UNMEASURED with its count. Before the first call it reads the allowance left and refuses to start,
-exit 75, when that is under the budget plus `PR_REVIEW_REPORT_RATE_MARGIN` (1000, kept wide because one reading of the allowance is approximate:
-GitHub answered two different GraphQL windows for one token within a second, #1014). It never fetches
+exit 75, when that is under the budget plus the floor every bulk reader keeps for merges
+(`GH_ALLOWANCE_FLOOR`, see the gh-poll section). One reading of the allowance is approximate
+(GitHub answered two different GraphQL windows for one token within a second, #1014), so every
+lookup's own answer is judged again, and one under the floor holds the rest as UNMEASURED and ends
+the run with exit 75 (#4841). It never fetches
 into a checkout: a final head the checkout lacks is fetched into a scratch repository that borrows
 the checkout's objects read only. `--no-github` asks GitHub nothing.
 

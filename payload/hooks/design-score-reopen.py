@@ -477,7 +477,10 @@ def run(argv, github, now, out):
 def main(argv, github=None, now=None, out=None):
     out = out or sys.stdout
     now = now or iso(datetime.now(timezone.utc))
-    github = github or sg.GitHub()
+    # A sweep of every listed repository's closed issues and milestones, page after page: a bulk
+    # reader, so its reads keep the GitHub allowance floor. A repository it is stopped in is said
+    # and not marked as checked, like any other that could not be read.
+    github = github or sg.GitHub(floor=True)
     if "--scheduled" not in argv:
         return run(argv, github, now, out)
     args = argv[1:]
