@@ -11800,8 +11800,9 @@ own `tests.yml` and not a fork's, and the commit it tested, read back from GitHu
 exactly this tree. Every job then still reports under its own name, skips its work, and says in its
 log which run and commit it stood on. Any doubt, an API failure included, is the full suite.
 
-A push to main stands only on a pull request run of its exact tree, the run its merge followed, so
-a merge no longer runs the suites twice on the same files (claude-config#2717, Dan's choice on
+A push to main stands on a pull request run of its exact tree, the run its merge followed, or, after
+a merge line hit, on the ahead run that pull request's run stood on (below), so a merge no longer
+runs the suites twice on the same files (claude-config#2717, Dan's choice on
 2026-11-10). Every tree on main still has a verdict of its own, which is what #594 kept every main
 run for: a sync push from a Mac, or any commit whose tree no pull request passed, runs in full, and
 so does a push to another branch or a run by hand.
@@ -11822,9 +11823,10 @@ by hand with the `ahead` input on a `merge-line/` branch. A run started ahead ne
 the input, the name `ahead <branch>` and a record saying `ahead=true` with that branch as its
 `ref=`, and must have been started, and never run again, by an account the `accounts` of main's
 `.claude/merge-ahead.json` lists, read at the moment of deciding; a switch that cannot be read or
-names none stands on no run by hand. A push to main may stand on one too (claude-config#4772, Dan's
-answer of 2026-12-10): after a line hit the pull request's own run stood on the ahead run, so the
-push stands on that same run, one hop and never two. A push run, a scheduled run and any other run by hand are never stood on, so a pull request no
+names none stands on no run by hand. A push to main may stand on one too (claude-config#4772):
+after a line hit the pull request's own run stood on the ahead run, so the push stands on that
+same run, one hop and never two, since the tree was already proved there and a second full run
+would only repeat it. A push run, a scheduled run and any other run by hand are never stood on, so a pull request no
 longer stands on a push run of its tree. Whatever its kind, the run must have passed on its first
 attempt, and must have run the suites itself, so reuse never chains: the helper reads the run's
 jobs, where a run that stood on an earlier one runs the step `Reused a green run of this exact

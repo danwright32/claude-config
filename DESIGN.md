@@ -5373,11 +5373,11 @@ decided, and why:
   current, and the waiting helper ticks at once on it, besides its look at GitHub every ten minutes.
   The plan's two minute look for the next in line was not built; the hint gives the same start
   without the extra reads.
-- **A red ahead run is reported only in the helper's status line and the issue spool** (Dan,
-  answer 1): never in a pull request comment, which teammates would read as their change failing
+- **A red ahead run is reported only in the helper's status line and the issue spool** (#4772):
+  never in a pull request comment, which teammates would read as their change failing
   when the fault may be in either pull request. The waiting pull request keeps its place, and its
   own run decides.
-- **A push to main may stand on the ahead run** (Dan, answer 2): after a hit, the pull request's
+- **A push to main may stand on the ahead run** (#4772): after a hit, the pull request's
   own run stood on the ahead run and uploaded no record of its own, so without this every merged
   hit would run in full on main and spend what the hit saved. One hop and never two (a run that
   itself reused is never stood on), and only a run an account in main's switch started, and never
@@ -5399,12 +5399,13 @@ decided, and why:
   script past `SCRIPT_MAX_BYTES` (256 KiB, set by the code), which the helper passed with this
   work. `hooks/test-merge-helper-sources.sh` holds the helper under that size.
 - **Every GitHub call the line makes keeps the allowance floor (#4841) but the two a merge needs
-  first**: the switch and the sweep's list of the line's branches, the two reads Dan exempted on
-  2026-12-10. The rest (tick, at-turn, after-update, the sweep's reads, cancels and deletes) is
-  held, since the merge never waits on it: a held tick starts no run, a held at-turn updates the
-  pull request without the test, a held after-update is asked again at the next look and is no
-  fault of the line, and a held sweep leaves what it would clean up for a later sweep. Taking any
-  of them off the floor would be a direct read the bulk scan needs Dan to exempt.
+  first**: the switch and the sweep's list of the line's branches, the two reads the bulk scan
+  (`tools/gh-bulk-scan.py`) exempts, since a merge makes them before anything else. The rest
+  (tick, at-turn, after-update, the sweep's reads, cancels and deletes) is held, since the merge
+  never waits on it: a held tick starts no run, a held at-turn updates the pull request without
+  the test, a held after-update is asked again at the next look and is no fault of the line, and a
+  held sweep leaves what it would clean up for a later sweep. Taking any of them off the floor
+  would be a direct read the scan refuses until it is entered in its exemptions.
 
 ## An override word lifts one rule, held by one table and a scan (#4867)
 

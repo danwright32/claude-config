@@ -921,7 +921,7 @@ check_eq "#4770 failed reads in a repository never switched on are counted and n
 check_not "#4770 and the run says nothing of the line" "merge line" "$out"
 
 # =================================================================================================
-# 36. A branch under merge-line/ is never merged (claude-config#4770). The line will keep the code it
+# 36. A branch under merge-line/ is never merged (claude-config#4770). The line keeps the code it
 #     tests ahead of its turn on branches of that name, which hold other pull requests' code
 #     combined, so a pull request from one is refused at the first look, before any gate, update or
 #     wait, whether or not the line is switched on.

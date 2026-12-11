@@ -149,7 +149,6 @@ run_is(){ # run_is <id> <status> <conclusion> <head>
 H="$(tree_h "$T" "$H1" "$H2")"; B="merge-line/${H:0:16}"
 tick(){ bash "$MA" tick --repo "$R" --pr 2 --holder-pr 1 --ticket 5 --pid "${TICK_PID:-$$}" --account helper --now "${TICK_NOW:-$NOW}" 2>"$WORKDIR/stderr"; }
 entry(){ cat "$LD/ahead/$1.json" 2>/dev/null; }
-writes(){ grep -e '-X POST' -e '-X DELETE' -e '^api graphql' -v "$FX/gh-calls" >/dev/null; grep -e '-X POST' -e '-X DELETE' "$FX/gh-calls" 2>/dev/null || true; }
 
 # =================================================================================================
 # 1. tick builds main + PR1 + PR2 on GitHub, ledger first, and starts its ahead run.

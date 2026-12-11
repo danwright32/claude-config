@@ -230,8 +230,9 @@ fresh; sed -i.bak "s/\"id\":$RUN,\"repository_id\"/\"id\":$ME,\"repository_id\"/
 full_because "#2690 a run never stands on its own record" "this run"
 
 # 10. A push to main may stand on a pull request run that passed on exactly this tree, the run the
-# merge just followed (Dan, 2026-11-10, claude-config#2717). Nothing else reuses: a run by hand, a
-# push anywhere but main, and a push to main whose only proof is another push run all run in full.
+# merge just followed (Dan, 2026-11-10, claude-config#2717), or on the ahead run that pull request
+# run stood on (case 4772 below). A run by hand, a push anywhere but main, and a push to main whose
+# only proof is another push run all run in full.
 fresh; DECIDE_REF=refs/heads/main decide push
 grep -qx "reused-run=$RUN" <<< "$out" && [ "$rc" -eq 0 ] \
   && check "#2717 a push to main whose exact tree passed in a pull request run reuses that run" ok \
@@ -276,9 +277,9 @@ reused_ok "#4771 a run started ahead on a merge-line/ branch, named so and recor
   "refs/heads/merge-line/x" "line-runner"
 fresh; push_proof; decide
 full_because "#4771 a pull request never stands on a push run of its tree" "push run"
-# Dan's answer of 2026-12-10 (claude-config#4772): after a hit, a push to main may stand on the
-# ahead run that produced its tree, one hop and never two, and only on one the merge line's own
-# account started on a merge-line/ branch.
+# After a hit, a push to main may stand on the ahead run that produced its tree, one hop and never
+# two, and only on one the merge line's own account started on a merge-line/ branch: the tree was
+# already proved there (claude-config#4772).
 fresh; ahead_proof; DECIDE_REF=refs/heads/main decide push
 reused_ok "#4772 a push to main stands on the ahead run its account started on a merge-line/ branch, and says who started it" \
   "refs/heads/merge-line/x" "line-runner"

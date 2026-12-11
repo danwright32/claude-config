@@ -36,7 +36,7 @@
 # A pull request run consumes either kind of proof, and so does a push to main: the merge it follows
 # was tested as exactly this tree, so that run is the verdict for this commit, and a red main still
 # names its commit (claude-config#594), since a commit whose tree never passed runs in full. Dan
-# chose a pull request run only on 2026-11-10 (claude-config#2717), and widened it on 2026-12-10
+# chose a pull request run only on 2026-11-10 (claude-config#2717). The merge line adds one more
 # (claude-config#4772): after a merge line hit, the pull request's own run stood on the ahead run, so
 # the push stands on that same ahead run, one hop, never two (rule 4 refuses a run that itself
 # reused), and only on one the line's account started on a merge-line/ branch (rule 3). A sync push

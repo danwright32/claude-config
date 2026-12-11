@@ -79,8 +79,8 @@
 #                             misses; MAH_TALLY counts every merge by what the line did, correct
 #                             declines and outside moves by their own names; MAH_MISS_NOTE is 1 once
 #                             MAH_MISSED reaches K, set once for each run of them. A record from
-#                             before the line kept its outcome (v 1) ends a run of misses and counts
-#                             as before-line
+#                             before the line kept its outcome (no line field) ends a run of misses
+#                             and counts as before-line
 
 # Its own folder by parameter expansion, never dirname (claude-config#1104, test-lib-self-locate.sh).
 _MAH_LIB="${BASH_SOURCE[0]%/*}"; [ "$_MAH_LIB" != "${BASH_SOURCE[0]}" ] || _MAH_LIB=.
