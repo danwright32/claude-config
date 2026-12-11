@@ -273,6 +273,53 @@ check_eq "#4770 six failed reads at once are each counted" "failed 6" "$(grep '^
 check_eq "#4770 and the third of them is the one flagged, once" "3" "$(cat "$WORKDIR"/lost.* 2>/dev/null)"
 check_eq "#4770 and no lock is left behind" "switch.lock*" "$(cd "$D" && echo switch.lock*)"
 
+# mah_trip (claude-config#4772): a predicted hit that still ran in full writes the breaker at once,
+# and one already standing is left as it is.
+reset
+mah_trip "$T" "a predicted hit ran in full"
+check_eq "#4772 a trip writes the breaker at once" "1 $(( T + DAY ))" "$MAH_TRIPPED $MAH_UNTIL"
+check_eq "#4772 with its reason" "why a predicted hit ran in full" "$(grep '^why ' "$D/breaker")"
+mah_trip "$(( T + 5 ))" "again"
+check_eq "#4772 a breaker already standing is not written again" "|why a predicted hit ran in full" "$MAH_TRIPPED|$(grep '^why ' "$D/breaker")"
+
+# mah_missed (claude-config#4772): the missed run detector, over this Mac's own merges only.
+TF="$WORKDIR/timings.jsonl"
+merged_line(){ printf '{"v":1,"pr":%s,"head":"h%s","recorded":1}\n' "$1" "$1" >> "$D/merged.jsonl"; }
+timing(){ printf '{"v":2,"pr":%s,"head":"h%s","outcome":"merged","line":"%s"}\n' "$1" "$1" "$2" >> "$TF"; }
+reset; rm -f "$TF"; mkdir -p "$D"
+merged_line 1; timing 1 hit
+merged_line 2; timing 2 unhandled
+merged_line 3
+mah_missed "$TF" 3
+check_eq "#4772 a merge next behind the holder with no answer, and one with no timing record, are misses" "2" "$MAH_MISSED"
+check_eq "#4772 below K no note is due" "" "$MAH_MISS_NOTE"
+merged_line 4; timing 4 unhandled
+mah_missed "$TF" 3
+check_eq "#4772 K misses running make one note" "3 1" "$MAH_MISSED $MAH_MISS_NOTE"
+mah_missed "$TF" 3
+check_eq "#4772 and only one for that run of them" "3 " "$MAH_MISSED $MAH_MISS_NOTE"
+check "#4772 every merge is tallied by what the line did" "hit=1" "$MAH_TALLY"
+check "#4772 misses are tallied by their kind" "no-record=1" "$MAH_TALLY"
+# Correct declines and outside moves end a run of misses and are their own tallies.
+merged_line 5; timing 5 "declined:not-own"
+merged_line 6; timing 6 "canceled:outside-move"
+merged_line 7; timing 7 not-next
+mah_missed "$TF" 3
+check_eq "#4772 correct declines, outside moves and the first of a stretch are never misses" "0" "$MAH_MISSED"
+check "#4772 and are tallied by their clause" "declined:not-own=1" "$MAH_TALLY"
+check "#4772 outside moves by their own name" "canceled:outside-move=1" "$MAH_TALLY"
+check_eq "#4772 the note's mark goes once a merge breaks the run" "no" "$(there "$D/missed.noted")"
+# A merge whose record predates the line's outcome field ends a run, and is not counted as a miss.
+reset; rm -f "$TF"; mkdir -p "$D"
+merged_line 1; printf '{"v":1,"pr":1,"head":"h1","outcome":"merged"}\n' >> "$TF"
+mah_missed "$TF" 1
+check_eq "#4772 a record from before the line kept its outcome is not a miss" "0" "$MAH_MISSED"
+check "#4772 and is tallied as before-line" "before-line=1" "$MAH_TALLY"
+# The other Mac's merges are not in this Mac's ledger, so a timing record with no ledger line is not counted.
+reset; rm -f "$TF"; mkdir -p "$D"; timing 9 unhandled; : > "$D/merged.jsonl"
+mah_missed "$TF" 1
+check_eq "#4772 only merges in this Mac's own ledger are counted" "0 " "$MAH_MISSED $MAH_TALLY"
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

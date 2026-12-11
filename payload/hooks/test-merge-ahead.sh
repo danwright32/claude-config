@@ -615,24 +615,23 @@ check_eq "#4839 a merge already recorded removes them too" \
   "record-merge: already sha=none|merged.jsonl merged.jsonl.$$ merged.jsonl.bak merged.jsonl.lock.$$" "$(rec_at 9)|$(ls "${LEDGER%/*}" | paste -sd ' ' -)"
 
 # =================================================================================================
-# 9. The sweep (claude-config#4770): the branches under merge-line/ the repository holds on GitHub,
-#    in one call. It deletes nothing: no phase makes such a branch yet, so none is the line's own.
+# 9. The sweep (claude-config#4770, #4772): the branches under merge-line/ the repository holds on
+#    GitHub, in one call, and nothing more when there are none and the ledger is empty. What it
+#    deletes, and when, is tested in test-merge-ahead-line.sh, section 7.
 # =================================================================================================
 REFS="repos/$R/git/matching-refs/heads/merge-line/?per_page=100"
-sweep(){ bash "$MA" sweep --repo "$R" 2>"$WORKDIR/stderr"; }
+sweep(){ bash "$MA" sweep --repo "$R" --now 1000 --orphan-age 100 --retention 100 2>"$WORKDIR/stderr"; }
 reset; put "$REFS" '[]'
 out="$(sweep)"; rc=$?
 check_eq "#4770 a repository with no merge-line/ branch sweeps clean" "sweep: clean calls=1|0" "$out|$rc"
-reset; put "$REFS" '[{"ref":"refs/heads/merge-line/7-on-6"},{"ref":"refs/heads/merge-line/odd name"}]'
-check_eq "#4770 leftover branches are counted and named, on one line" "sweep: leftover 2 merge-line/7-on-6,merge-line/odd?name calls=1" "$(sweep)"
-check_eq "#4770 the sweep is one read and deletes nothing" "api $REFS" "$(cat "$FX/gh-calls")"
-reset; put "$REFS" "$(jq -nc '[range(0; 8) | {ref: "refs/heads/merge-line/b\(.)"}]')"
-check_eq "#4770 more than five are counted in full and the first five named" "sweep: leftover 8 merge-line/b0,merge-line/b1,merge-line/b2,merge-line/b3,merge-line/b4 calls=1" "$(sweep)"
 reset; breaks "$REFS"
 out="$(sweep)"; rc=$?
 check_eq "#4770 a list GitHub would not give is unreadable, never clean" "sweep: unreadable api-error calls=1|0" "$out|$rc"
 reset; put "$REFS" '{"message":"odd"}'
 check_eq "#4770 an answer that is not a list of branches is unreadable, never clean" "sweep: unreadable api-error calls=1" "$(sweep)"
+reset; put "$REFS" '[]'
+bash "$MA" sweep --repo "$R" >/dev/null 2>"$WORKDIR/stderr"; rc=$?
+check_eq "#4772 a sweep not told the time and its limits refuses, exit 2, rather than judge ages it cannot" "2" "$rc"
 
 # An option given last with no value after it is refused with exit 2, never read as nothing. A script
 # that never answers is stopped at the hang ceiling and reads as "hung".
@@ -649,7 +648,8 @@ for args in "enabled --repo" "sweep --repo" "price --repo" "price-runs --repo" "
   "price --repo $R --until" "price --repo $R --source" "price-runs --repo $R --runs" \
   "record-merge --repo" "record-merge --repo $R --pr" "record-merge --repo $R --pr 7 --head" \
   "record-merge --repo $R --pr 7 --head $HEAD_A --sha" "record-merge --repo $R --pr 7 --head $HEAD_A --merged-at" \
-  "record-merge --repo $R --pr 7 --head $HEAD_A --now"; do
+  "record-merge --repo $R --pr 7 --head $HEAD_A --now" "tick --repo" "tick --repo $R --account" "at-turn --repo $R --pr" \
+  "after-update --repo $R --head" "sweep --repo $R --retention"; do
   # shellcheck disable=SC2086 # each case is a list of words
   got="$(trailing $args)"
   check_eq "#4770 '${args/$R/<repo>}' with no value after its last option is refused, exit 2" "2" "$got"

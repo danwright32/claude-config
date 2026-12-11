@@ -82,6 +82,14 @@
 #   turn_leave                  gives up this run's place
 #   turn_line                   prints "<held|waits> <pid> <joined>" for each ticket, read only,
 #                               for a reader outside the line (claude-config#4676)
+#   turn_hint_write <head>      the holder's hint (claude-config#4772): the head it has brought up to
+#                               date with its base, beside its ticket as <ticket>.updated, so the run
+#                               next in line can test ahead of its turn on that head at once, from
+#                               the queue, rather than at its next look at GitHub. Best effort: a
+#                               hint that cannot be written leaves that run to its look. Every path
+#                               that removes a ticket removes its hint with it
+#   turn_hint_read <ticket>     prints that ticket's hint, or nothing when it has none or holds
+#                               anything but a commit
 #
 # TURN_PID and TURN_PID_START name the run (this shell and its start time by default).
 
@@ -390,7 +398,7 @@ turn_look(){   # $1 = now, $2 = the bound on holding it, in seconds
     pid="$(turn_field "$f" pid)"; start="$(turn_field "$f" start)"; startc="$(turn_field "$f" startc)"
     pr="$(turn_field "$f" pr)"; fv="$(turn_field "$f" first)"
     if [ "$n" != "$TURN_TICKET" ] && ! turn_alive "$pid" "$start" "$startc"; then
-      rm -f "$f" "$f.head"
+      rm -f "$f" "$f.head" "$f.updated"
       TURN_SAID="${TURN_SAID}#${pr:-?}'s place in line was passed over: its run (pid $pid) is no longer running."$'\n'
       continue
     fi
@@ -402,7 +410,7 @@ turn_look(){   # $1 = now, $2 = the bound on holding it, in seconds
     if [ -z "$head" ]; then
       turn_mark "$n" "$pid" "$now"
       if [ "$n" != "$TURN_TICKET" ] && [ -n "$TURN_TICKET" ] && [ $(( now - turn_since )) -ge "$bound" ]; then
-        rm -f "$f" "$f.head"
+        rm -f "$f" "$f.head" "$f.updated"
         TURN_SAID="${TURN_SAID}#${pr:-?}'s turn ran out after $(turn_dur $(( now - turn_since ))), past the $(turn_dur "$bound") any one pull request may hold it, so it passed to the next in line."$'\n'
         continue
       fi
@@ -452,8 +460,23 @@ turn_retake(){   # $1 = pull request, $2 = when this run first joined
   return 0
 }
 
+turn_hint_write(){   # $1 = the head
+  [ -n "$TURN_TICKET" ] && [ -n "$TURN_REPO_DIR" ] || return 0
+  { printf '%s\n' "$1" > "$TURN_REPO_DIR/$TURN_TICKET.updated.$$" \
+      && mv -f "$TURN_REPO_DIR/$TURN_TICKET.updated.$$" "$TURN_REPO_DIR/$TURN_TICKET.updated"; } 2>/dev/null \
+    || rm -f "$TURN_REPO_DIR/$TURN_TICKET.updated.$$" 2>/dev/null
+  return 0
+}
+turn_hint_read(){   # $1 = a ticket
+  local h=""
+  [ -n "$TURN_REPO_DIR" ] && [ -f "$TURN_REPO_DIR/$1.updated" ] || return 0
+  IFS= read -r h < "$TURN_REPO_DIR/$1.updated" 2>/dev/null
+  [[ "$h" =~ ^[0-9a-f]{40}$ ]] && printf '%s' "$h"
+  return 0
+}
+
 turn_leave(){
-  [ -n "$TURN_TICKET" ] && [ -n "$TURN_REPO_DIR" ] && rm -f "$TURN_REPO_DIR/$TURN_TICKET" "$TURN_REPO_DIR/$TURN_TICKET.head"
+  [ -n "$TURN_TICKET" ] && [ -n "$TURN_REPO_DIR" ] && rm -f "$TURN_REPO_DIR/$TURN_TICKET" "$TURN_REPO_DIR/$TURN_TICKET.head" "$TURN_REPO_DIR/$TURN_TICKET.updated"
   TURN_TICKET=""
   return 0
 }

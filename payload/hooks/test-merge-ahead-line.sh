@@ -1,0 +1,472 @@
+#!/usr/bin/env bash
+# Tests for the merge line at depth 2 in lib/merge-ahead.sh (claude-config#4772): tick (the run next
+# behind the holder builds main + PR1 + PR2 on GitHub and starts its ahead run), at-turn, after-update,
+# the spending brake, record-merge's note on the tree a merge consumed, and the sweep. GitHub is a
+# fake gh on PATH answering from fixture files by method and endpoint, logging every call, so nothing
+# reaches the network.
+set -uo pipefail
+
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
+  echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+suite_deadline_arm || exit $?
+
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+MA="${MERGE_AHEAD_UNDER_TEST:-$DIR/lib/merge-ahead.sh}"
+WORKDIR="$(mktemp -d)"
+trap 'rm -rf "$WORKDIR"' EXIT
+
+pass=0; fail=0
+ok(){ pass=$((pass + 1)); }
+bad(){ fail=$((fail + 1)); echo "FAIL: $1"; }
+check_eq(){ if [[ "$3" == "$2" ]]; then ok; else bad "$1"; echo "  expected: $2"; echo "  actual:   ${3:0:2000}"; fi; }
+check(){ if [[ "$3" == *"$2"* ]]; then ok; else bad "$1"; echo "  expected to contain: $2"; echo "  actual: ${3:0:2000}"; fi; }
+check_not(){ if [[ "$3" != *"$2"* ]]; then ok; else bad "$1"; echo "  must not contain: $2"; echo "  actual: ${3:0:2000}"; fi; }
+
+# --- the fake gh. "gh api [-X M] [-H h] [-f k=v]... <endpoint>" is answered from $FX/<M>_<endpoint>,
+# every character but letters and digits made _, the method GET unless named (a call with fields and
+# no method is a POST, as gh makes it). <key>.<n> answers the nth call of that key, before <key>.
+# <key>.status makes it fail with that HTTP status, printing <key> first when there is one. A graphql
+# call's key carries its p= field, the pull request it asks about.
+BIN="$WORKDIR/bin"; mkdir -p "$BIN"
+export FX="$WORKDIR/fx"
+cat > "$BIN/gh" <<'EOS'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$FX/gh-calls"
+[ "${1:-}" = api ] || { echo "fake gh: only api is faked" >&2; exit 3; }
+shift
+ep=""; m=""; fields=""; p=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -X) m="$2"; shift 2 ;;
+    -H) shift 2 ;;
+    -f|-F) fields=1; case "$2" in p=*) p="${2#p=}" ;; esac; shift 2 ;;
+    *) [ -z "$ep" ] && ep="$1"; shift ;;
+  esac
+done
+[ -n "$m" ] || { if [ -n "$fields" ]; then m=POST; else m=GET; fi; }
+[ "$ep" = graphql ] && ep="graphql_$p"
+key="$(printf '%s_%s' "$m" "$ep" | tr -c 'A-Za-z0-9' '_')"
+n=$(( $(cat "$FX/$key.count" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$FX/$key.count"
+if [ -e "$FX/$key.status" ]; then
+  [ -e "$FX/$key" ] && cat "$FX/$key"
+  echo "gh: error (HTTP $(cat "$FX/$key.status"))" >&2; exit 1
+fi
+[ -e "$FX/$key.$n" ] && { cat "$FX/$key.$n"; exit 0; }
+[ -e "$FX/$key" ] && { cat "$FX/$key"; exit 0; }
+echo "fake gh: unexpected call $m $ep" >&2; exit 3
+EOS
+chmod +x "$BIN/gh"
+export PATH="$BIN:$PATH"
+key(){ printf '%s_%s' "$1" "$2" | tr -c 'A-Za-z0-9' '_'; }
+put(){ printf '%s' "$3" > "$FX/$(key "$1" "$2")"; }      # put <method> <endpoint> <answer>
+putn(){ printf '%s' "$4" > "$FX/$(key "$1" "$2").$3"; }  # putn <method> <endpoint> <nth call> <answer>
+status(){ printf '%s' "$3" > "$FX/$(key "$1" "$2").status"; }
+unstatus(){ rm -f "$FX/$(key "$1" "$2").status"; }
+callsof(){ grep -c -e "$1" "$FX/gh-calls" 2>/dev/null || true; }
+export MWR_LINE_DIR="$WORKDIR/line"
+export MERGE_AHEAD_FIND_WAIT=0
+LD="$MWR_LINE_DIR/acme/widget"
+
+R=acme/widget
+sha(){ printf '%040d' "$1" | tr 0 "$2"; }
+T="$(sha 0 a)"; T2="$(sha 0 b)"; H1="$(sha 0 1)"; H2="$(sha 0 2)"; H2B="$(sha 0 3)"; M="$(sha 0 4)"; W="$(sha 0 5)"
+TREE_A="$(sha 0 6)"; TREE_B="$(sha 0 7)"; MSQ="$(sha 0 8)"
+NOW=2000000000
+SWITCH='{"enabled":true,"testAhead":true,"depth":2,"workflows":["tests.yml"],"accounts":["helper"],"reuse_inputs":[".github/workflows/*","tools/ci-reuse-green-tree.sh"]}'
+WF_YAML='name: tests
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      ahead:
+        description: started by the merge line
+        type: boolean
+jobs: {}
+'
+WF_NO_AHEAD='name: tests
+on:
+  pull_request:
+  workflow_dispatch:
+jobs: {}
+'
+# The branch and ledger name of a tree: the base, the ordered pull requests and heads, the workflows
+# and their folder's hash.
+tree_h(){ printf '%s 1@%s 2@%s tests.yml %s' "$1" "$2" "$3" "$W" | shasum -a 256 | cut -d ' ' -f 1; }
+pull(){ # pull <number> <head> [login] [base] [user type]
+  jq -nc --arg h "$2" --arg l "${3:-helper}" --arg b "${4:-main}" --arg t "${5:-User}" \
+    '{head: {sha: $h, repo: {full_name: "acme/widget"}}, user: {login: $l, type: $t}, base: {ref: $b}, draft: false, state: "open", changed_files: 1}'
+}
+world(){ # main at T, PR1 (#1) at H1 holding T, PR2 (#2) at H2, both by helper, eligible, nothing queued
+  rm -rf "$FX" "$MWR_LINE_DIR"; mkdir -p "$FX"
+  put GET "repos/$R/contents/.claude/merge-ahead.json" "$SWITCH"
+  put GET "repos/$R" '{"default_branch":"main","private":true,"owner":{"type":"Organization","login":"acme"}}'
+  main_at "$T"
+  put GET "repos/$R/pulls/1" "$(pull 1 "$H1")"
+  put GET "repos/$R/pulls/2" "$(pull 2 "$H2")"
+  put GET "repos/$R/compare/$T...$H1" '{"behind_by":0}'
+  put GET "repos/$R/pulls/1/files?per_page=100&page=1" '[{"filename":"a.sh"}]'
+  put GET "repos/$R/pulls/2/files?per_page=100&page=1" '[{"filename":"b.sh"}]'
+  put GET "repos/$R/rules/branches/main" '[]'
+  put POST graphql_1 '{"data":{"repository":{"pullRequest":{"closingIssuesReferences":{"totalCount":0,"nodes":[]}}}}}'
+  put POST graphql_2 '{"data":{"repository":{"pullRequest":{"closingIssuesReferences":{"totalCount":0,"nodes":[]}}}}}'
+  put GET "orgs/acme/repos?sort=pushed&per_page=5" '[{"full_name":"acme/widget"},{"full_name":"acme/other"}]'
+  put GET "repos/acme/widget/actions/runs?status=queued&per_page=1" '{"total_count":0}'
+  put GET "repos/acme/other/actions/runs?status=queued&per_page=1" '{"total_count":0}'
+  workflows_at "$T"
+  built "$T" "$H1" "$H2" "$M"
+}
+main_at(){ put GET "repos/$R/git/ref/heads/main" "{\"object\":{\"sha\":\"$1\"}}"; }
+workflows_at(){
+  put GET "repos/$R/contents/.github?ref=$1" "[{\"name\":\"workflows\",\"type\":\"dir\",\"sha\":\"$W\"}]"
+  put GET "repos/$R/contents/.github/workflows/tests.yml?ref=$1" "$WF_YAML"
+}
+# built <base> <head 1> <head 2> <merge commit>: GitHub's answers for building that tree, its run 501
+# shown at the second look for it, after the dispatch.
+built(){
+  local h b
+  h="$(tree_h "$1" "$2" "$3")"; b="merge-line/${h:0:16}"
+  put POST "repos/$R/git/refs" '{}'
+  put POST "repos/$R/merges" "{\"sha\":\"$4\",\"parents\":[{\"sha\":\"$2\"},{\"sha\":\"$3\"}]}"
+  putn GET "repos/$R/actions/workflows/tests.yml/runs?branch=$b&event=workflow_dispatch&head_sha=$4&per_page=5" 1 '{"workflow_runs":[]}'
+  put GET "repos/$R/actions/workflows/tests.yml/runs?branch=$b&event=workflow_dispatch&head_sha=$4&per_page=5" "{\"workflow_runs\":[{\"id\":${5:-501},\"head_sha\":\"$4\"}]}"
+  put POST "repos/$R/actions/workflows/tests.yml/dispatches" ''
+  run_is "${5:-501}" in_progress null "$4"; put POST "repos/$R/actions/runs/${5:-501}/cancel" ''
+  put DELETE "repos/$R/git/refs/heads/$b" ''
+}
+run_is(){ # run_is <id> <status> <conclusion> <head>
+  put GET "repos/$R/actions/runs/$1" "{\"id\":$1,\"status\":\"$2\",\"conclusion\":$( [ "$3" = null ] && echo null || echo "\"$3\""),\"html_url\":\"https://github.com/$R/actions/runs/$1\",\"created_at\":\"2033-05-18T03:30:00Z\",\"head_sha\":\"$4\"}"
+}
+H="$(tree_h "$T" "$H1" "$H2")"; B="merge-line/${H:0:16}"
+tick(){ bash "$MA" tick --repo "$R" --pr 2 --holder-pr 1 --ticket 5 --pid "${TICK_PID:-$$}" --account helper --now "${TICK_NOW:-$NOW}" 2>"$WORKDIR/stderr"; }
+entry(){ cat "$LD/ahead/$1.json" 2>/dev/null; }
+writes(){ grep -e '-X POST' -e '-X DELETE' -e '^api graphql' -v "$FX/gh-calls" >/dev/null; grep -e '-X POST' -e '-X DELETE' "$FX/gh-calls" 2>/dev/null || true; }
+
+# =================================================================================================
+# 1. tick builds main + PR1 + PR2 on GitHub, ledger first, and starts its ahead run.
+# =================================================================================================
+world
+out="$(tick)"; rc=$?
+check_eq "#4772 tick answers with exit 0" "0" "$rc"
+check "#4772 a first tick starts the ahead run and names it" "tick: running run=501 " "$out"
+check_eq "#4772 the tree is named by the base, the ordered pull requests and heads and the workflows" "yes" "$([ -f "$LD/ahead/$H.json" ] && echo yes || echo no)"
+check_eq "#4772 its branch is merge-line/ and the name's first sixteen" "$B" "$(entry "$H" | jq -r .branch)"
+check "#4772 the branch is made at the holder's head" "api -X POST repos/$R/git/refs -f ref=refs/heads/$B -f sha=$H1" "$(cat "$FX/gh-calls")"
+check "#4772 the second head is merged into it by the merges API" "api -X POST repos/$R/merges -f base=$B -f head=$H2" "$(cat "$FX/gh-calls")"
+check_eq "#4772 the entry records the merge commit the line made" "$M" "$(entry "$H" | jq -r .merge_sha)"
+check "#4772 the run is started by hand on that branch with the ahead input" "api -X POST repos/$R/actions/workflows/tests.yml/dispatches -f ref=$B -f inputs[ahead]=true" "$(cat "$FX/gh-calls")"
+check_eq "#4772 and found by its head, its id recorded" "501" "$(entry "$H" | jq -r '.runs[0].id')"
+check_eq "#4772 the entry is held by this run's ticket and pid" "5 $$" "$(entry "$H" | jq -r '"\(.holder.ticket) \(.holder.pid)"')"
+check_not "#4772 no run is ever started on a pull request's head" "dispatches -f ref=$H1" "$(cat "$FX/gh-calls")"
+check_eq "#4772 every ref the line writes is under merge-line/" "" "$(grep -e '-X POST repos/acme/widget/git/refs' -e '-X DELETE repos/acme/widget/git/refs' "$FX/gh-calls" | grep -v 'merge-line/')"
+check_eq "#4772 no dispatch names a commit that is a pull request's head" "" "$(grep dispatches "$FX/gh-calls" | grep -e "$H1" -e "$H2")"
+# Run again on the same main and heads: nothing is built or started twice.
+before="$(grep -c -e '-X POST' "$FX/gh-calls")"
+out="$(tick)"
+check "#4772 a second tick reports the same run" "tick: running run=501" "$out"
+check_eq "#4772 and writes nothing to GitHub" "$before" "$(grep -c -e '-X POST' "$FX/gh-calls")"
+
+# Crash and rerun: the merge fails after the branch was made; the next tick adopts the branch (a 422
+# read back at the holder's head) and goes on from there, once.
+world
+status POST "repos/$R/merges" 502
+out="$(tick)"
+check "#4772 a merge GitHub refuses is unreadable, never a pass" "tick: unreadable api-error merging into $B (502)" "$out"
+check_eq "#4772 the entry stays at the step it reached" "ref-created" "$(entry "$H" | jq -r .state)"
+unstatus POST "repos/$R/merges"
+out="$(tick)"
+check "#4772 the rerun goes on from the branch already made" "tick: running run=501" "$out"
+check_eq "#4772 and the branch was made once" "1" "$(callsof "POST repos/$R/git/refs")"
+# A branch already there at the holder's head (a run that crashed before recording it) is adopted.
+world
+entry_dir="$LD/ahead"; mkdir -p "$entry_dir"
+status POST "repos/$R/git/refs" 422
+put GET "repos/$R/git/ref/heads/$B" "{\"object\":{\"sha\":\"$H1\"}}"
+out="$(tick)"
+check "#4772 a branch already made at the holder's head is adopted" "tick: running run=501" "$out"
+# One holding anything else is never built on.
+world
+status POST "repos/$R/git/refs" 422
+put GET "repos/$R/git/ref/heads/$B" "{\"object\":{\"sha\":\"$T2\"}}"
+put GET "repos/$R/git/commits/$T2" "{\"parents\":[{\"sha\":\"$T\"}]}"
+out="$(tick)"
+check "#4772 a branch of that name holding another commit is refused" "tick: off branch-taken $B" "$out"
+check_eq "#4772 and nothing is merged into it or started" "0 0" "$(callsof "repos/$R/merges") $(callsof dispatches)"
+# A dispatch whose run GitHub has not shown yet is looked for again at the next tick, never sent twice.
+world
+rm -f "$FX/$(key GET "repos/$R/actions/workflows/tests.yml/runs?branch=$B&event=workflow_dispatch&head_sha=$M&per_page=5")"
+put GET "repos/$R/actions/workflows/tests.yml/runs?branch=$B&event=workflow_dispatch&head_sha=$M&per_page=5" '{"workflow_runs":[]}'
+out="$(tick)"
+check "#4772 a run not shown yet is reported as started, its id pending" "tick: started branch=$B run=pending" "$out"
+out="$(tick)"
+check_eq "#4772 the next tick does not dispatch again" "1" "$(callsof dispatches)"
+
+# =================================================================================================
+# 2. Ineligible pairs, and a switch that does not ask for the line, write nothing to GitHub.
+# =================================================================================================
+nowrite(){ check_eq "#4772 $1: nothing is written to GitHub" "" "$(grep -e '-X POST' -e '-X DELETE' "$FX/gh-calls" 2>/dev/null)"; }
+world; put GET "repos/$R/pulls/2" "$(pull 2 "$H2" teammate)"; out="$(tick)"
+check "#4772 a teammate's pull request is never tested ahead" "tick: off not-own" "$out"; nowrite "a teammate's pull request"
+world; put GET "repos/$R/pulls/2/files?per_page=100&page=1" '[{"filename":".github/workflows/tests.yml"}]'; out="$(tick)"
+check "#4772 a pull request touching a reuse input is ineligible, by the one predicate" "tick: off ineligible reuse-input:2" "$out"; nowrite "a reuse input"
+world; put GET "repos/acme/other/actions/runs?status=queued&per_page=1" '{"total_count":2}'; out="$(tick)"
+check "#4772 jobs queued in the owner's recently pushed repositories hold the ahead run back" "tick: off ineligible queue:both" "$out"; nowrite "jobs queued"
+world; put GET "repos/$R/pulls/1" "$(pull 1 "$H1" helper main Bot)"; out="$(tick)"
+check "#4772 a bot's pull request never enters a tree" "tick: off ineligible bot:1" "$out"; nowrite "a bot"
+world; put POST graphql_2 '{"data":{"repository":{"pullRequest":{"closingIssuesReferences":{"totalCount":1,"nodes":[{"title":"Match the settled design"}]}}}}}'; out="$(tick)"
+check "#4772 a pull request closing a Match the settled design issue is ineligible" "tick: off ineligible design-issue:2" "$out"
+world; put GET "repos/$R/rules/branches/main" '[{"type":"pull_request","parameters":{"required_approving_review_count":1}}]'; out="$(tick)"
+check "#4772 a required approval with the bypass applying stays eligible (the line's own pull requests)" "tick: running run=501" "$out"
+world; put GET "repos/$R/pulls/1" "$(pull 1 "$H1")"; put GET "repos/$R/compare/$T...$H1" '{"behind_by":1}'; out="$(tick)"
+check "#4772 a holder not yet up to date with main is waited for" "tick: wait holder-behind" "$out"; nowrite "a holder behind main"
+world; put GET "repos/$R/contents/.github/workflows/tests.yml?ref=$T" "$WF_NO_AHEAD"; out="$(tick)"
+check "#4772 a workflow on main that does not declare the ahead input is never started" "tick: off undeclared tests.yml" "$out"; nowrite "an undeclared workflow"
+world; put GET "repos/$R/contents/.claude/merge-ahead.json" "$(printf '%s' "$SWITCH" | jq -c '.depth = 3')"; out="$(tick)"
+check "#4772 a switch asking for more depth than is built is refused" "tick: off depth-unbuilt 3" "$out"
+check_eq "#4772 and asks GitHub nothing past the switch" "1" "$(grep -c . "$FX/gh-calls")"
+world; put GET "repos/$R/contents/.claude/merge-ahead.json" "$(printf '%s' "$SWITCH" | jq -c '.depth = 1')"; out="$(tick)"
+check "#4772 depth 1 is no ahead test" "tick: off depth-1" "$out"
+world; put GET "repos/$R/contents/.claude/merge-ahead.json" "$(printf '%s' "$SWITCH" | jq -c 'del(.testAhead)')"; out="$(tick)"
+check "#4772 a switch on for the line's scaffolding but not for ahead tests starts nothing" "tick: off ahead-off" "$out"
+world; put GET "repos/$R/contents/.claude/merge-ahead.json" "$(printf '%s' "$SWITCH" | jq -c '.accounts = ["someone"]')"; out="$(tick)"
+check "#4772 an account the switch does not name never starts an ahead run" "tick: off account-not-listed" "$out"
+world; put GET "repos/$R/contents/.claude/merge-ahead.json" "$(printf '%s' "$SWITCH" | jq -c '.brake = {min_merges: 2.5}')"; out="$(tick)"
+check "#4772 a brake setting that is not a whole number is malformed" "tick: off malformed-brake" "$out"
+world; mkdir -p "$MWR_LINE_DIR"; : > "$MWR_LINE_DIR/OFF"; out="$(tick)"
+check "#4772 the OFF file on this Mac starts nothing and asks nothing" "tick: off off-file calls=0" "$out"
+# A personal account's queue is readable only by its owner: for another account the clause is not
+# applied, which the predicate's answer names, and the ahead run goes on.
+world; put GET "repos/$R" '{"default_branch":"main","private":false,"owner":{"type":"User","login":"acme"}}'; out="$(tick)"
+check "#4772 a personal account's queue unreadable by another account is not applied, and the run goes on" "tick: running run=501" "$out"
+check_eq "#4772 no queue is read for it" "0" "$(callsof 'actions/runs?status=queued')"
+
+# =================================================================================================
+# 3. A move cancels by the recorded id and builds again from the new main; a merge conflict and a red
+#    ahead run each answer for themselves.
+# =================================================================================================
+world; tick >/dev/null
+main_at "$T2"; put GET "repos/$R/compare/$T2...$H1" '{"behind_by":0}'; workflows_at "$T2"
+H_T2="$(tree_h "$T2" "$H1" "$H2")"; built "$T2" "$H1" "$H2" "$MSQ" 502
+out="$(tick)"
+check "#4772 an outside move of main cancels the run and builds again from the new main" "prev=outside-move:$T2" "$out"
+check "#4772 the old run is canceled by its recorded id" "api -X POST repos/$R/actions/runs/501/cancel" "$(cat "$FX/gh-calls")"
+check "#4772 the old branch is deleted by its exact name" "api -X DELETE repos/$R/git/refs/heads/$B" "$(cat "$FX/gh-calls")"
+check_eq "#4772 the old entry is canceled with why" "canceled outside-move:$T2" "$(entry "$H" | jq -r '"\(.state) \(.why)"')"
+check_eq "#4772 the new tree is its own entry, its restart counted" "1" "$(entry "$H_T2" | jq -r .restarts)"
+# A new head on the second pull request does the same.
+world; tick >/dev/null
+put GET "repos/$R/pulls/2" "$(pull 2 "$H2B")"; built "$T" "$H1" "$H2B" "$MSQ" 502
+out="$(tick)"
+check "#4772 a new head on the second pull request cancels and builds again" "prev=new-head-2:$H2B" "$out"
+# A run whose head is not the line's commit is never canceled.
+world; tick >/dev/null
+run_is 501 in_progress null "$H2"
+main_at "$T2"; put GET "repos/$R/compare/$T2...$H1" '{"behind_by":0}'; workflows_at "$T2"; built "$T2" "$H1" "$H2" "$MSQ" 502
+tick >/dev/null
+check_eq "#4772 a recorded run whose head is not the line's commit is not canceled" "0" "$(callsof 'runs/501/cancel')"
+# At most two rebuilds per wait.
+world; tick >/dev/null
+for i in 1 2 3; do
+  nt="$(sha "$i" c)"; main_at "$nt"; put GET "repos/$R/compare/$nt...$H1" '{"behind_by":0}'; workflows_at "$nt"; built "$nt" "$H1" "$H2" "$MSQ" "50$((i + 2))"
+  out="$(tick)"
+done
+check "#4772 a third move in one wait builds no more" "tick: off restarts-spent" "$out"
+# A conflict between the two pull requests: no ahead test, its branch deleted, nothing started.
+world; status POST "repos/$R/merges" 409
+out="$(tick)"
+check "#4772 a merge conflict is its own answer" "tick: conflict branch=$B" "$out"
+check_eq "#4772 its branch is deleted and nothing is started" "1 0" "$(callsof "DELETE repos/$R/git/refs/heads/$B") $(callsof dispatches)"
+out="$(tick)"
+check "#4772 the same conflicting tree is not built again" "tick: conflict" "$out"
+check_eq "#4772 and its branch was made once" "1" "$(callsof "POST repos/$R/git/refs")"
+# A merge commit with any parents but the two heads, holder first, is refused.
+world; put POST "repos/$R/merges" "{\"sha\":\"$M\",\"parents\":[{\"sha\":\"$H2\"},{\"sha\":\"$H1\"}]}"
+out="$(tick)"
+check "#4772 a merge commit whose first parent is not the holder's head is refused" "tick: off not-two-parents" "$out"
+check_eq "#4772 and never started" "0" "$(callsof dispatches)"
+# A red ahead run names its failing job, for the helper's status line.
+world; tick >/dev/null
+run_is 501 completed failure "$M"
+put GET "repos/$R/actions/runs/501/jobs?per_page=100" '{"jobs":[{"name":"lint","conclusion":"success"},{"name":"suite (part 2)","conclusion":"failure"}]}'
+out="$(tick)"
+check "#4772 a red ahead run is said with the job that failed" "tick: failed run=501 url=https://github.com/$R/actions/runs/501" "$out"
+check "#4772 the job named last, words and all" "job=suite (part 2)" "$out"
+
+# =================================================================================================
+# 4. The spending brake: the line's own net spend from its ledger, per merged pull request, never
+#    total CI spend; a minimum sample; a step down with an expiry; recovery judged only on what came
+#    after it; and a new baseline when main's workflows change.
+# =================================================================================================
+# seed <n> <ahead> <consumer> <outcome> [main push]: n ledger entries of this repository, priced.
+seed(){
+  local i
+  mkdir -p "$LD/ahead"
+  for i in $(seq 1 "$1"); do
+    jq -nc --arg h "seed$i" --argjson a "$2" --argjson c "$3" --arg o "$4" --argjson mp "${5:-0}" --arg w "$W" --argjson now "$((NOW - 100))" \
+      '{h: $h, branch: "merge-line/x", repo: "acme/widget", state: "cleaned", created: $now, workflows_sha: $w, prs: [{pr: 1}, {pr: 99}],
+        runs: [{id: 1}], consumer: {outcome: $o}, cost: {ahead: $a, consumer: $c, main_push: $mp}}' > "$LD/ahead/seed$i.json"
+  done
+}
+merges(){ local i; mkdir -p "$LD"; for i in $(seq 1 "$1"); do printf '{"v":1,"pr":%s,"recorded":%s}\n' "$((100 + i))" "$((NOW - 50))" >> "$LD/merged.jsonl"; done; }
+world; seed 3 20 20 miss-tree; merges 10
+out="$(tick)"
+check "#4772 wasted ahead runs above the tolerance step the line down, with an expiry" "tick: off brake-tripped until=$((NOW + 86400)) net=6.00 merges=10 tolerance=0" "$out"
+check_eq "#4772 a step down writes nothing to GitHub" "" "$(grep -e '-X POST' -e '-X DELETE' "$FX/gh-calls")"
+check_eq "#4772 the brake never prices total CI spend" "0" "$(callsof 'actions/runs?created')"
+out="$(tick)"
+check "#4772 while it stands every tick is off, asking GitHub nothing" "tick: off brake until=$((NOW + 86400)) calls=0" "$out"
+world; seed 3 20 20 miss-tree; merges 9
+out="$(tick)"
+check "#4772 below the minimum sample the brake judges nothing" "tick: running run=501" "$out"
+world; seed 10 20 0 hit; merges 10
+out="$(tick)"
+check "#4772 hits whose real heads skipped what the ahead run ran net to nothing, so it does not trip" "tick: running run=501" "$out"
+world; seed 10 20 0 hit 30; merges 10
+out="$(tick)"
+check "#4772 a full main push after a hit raises the figure" "tick: off brake-tripped until=$((NOW + 86400)) net=30.00" "$out"
+world; put GET "repos/$R/contents/.claude/merge-ahead.json" "$(printf '%s' "$SWITCH" | jq -c '.brake = {tolerance: 10}')"; seed 3 20 20 miss-tree; merges 10
+out="$(tick)"
+check "#4772 a net figure under the tolerance does not trip" "tick: running run=501" "$out"
+# Recovery: once a step down ends, the samples before it are not judged again.
+world; seed 3 20 20 miss-tree; merges 10
+printf 'until %s\nsince %s\nwhy x\n' "$((NOW - 10))" "$((NOW - 90000))" > "$LD/brake"
+out="$(tick)"
+check "#4772 after a step down ends the samples that tripped it are not judged again" "tick: running run=501" "$out"
+check_eq "#4772 and its end is kept as where the window starts" "ended $((NOW - 10))" "$(cat "$LD/brake.ended")"
+# A change to main's workflows starts the window again.
+world; seed 3 20 20 miss-tree; merges 10
+printf '%s %s\n' "$(sha 0 9)" "$((NOW - 1000))" > "$LD/workflows"
+out="$(tick)"
+check "#4772 a change to main's workflows re-baselines the brake" "tick: running run=501" "$out"
+check_eq "#4772 the new workflows are recorded from this look" "$W $NOW" "$(cat "$LD/workflows")"
+
+# =================================================================================================
+# 5. at-turn: when the holder has merged and this run takes the turn.
+# =================================================================================================
+turn_world(){ world; tick >/dev/null; main_at "$MSQ"; put GET "repos/$R/git/commits/$MSQ" "{\"tree\":{\"sha\":\"$TREE_A\"}}"; put GET "repos/$R/git/commits/$H1" "{\"tree\":{\"sha\":\"$TREE_A\"}}"; }
+at_turn(){ bash "$MA" at-turn --repo "$R" --pr 2 --now "$NOW" 2>"$WORKDIR/stderr"; }
+turn_world; run_is 501 completed success "$M"
+check "#4772 main as predicted and the ahead run green: update at once" "at-turn: passed run=501" "$(at_turn)"
+turn_world
+check "#4772 still running: how long it has run, to wait on" "at-turn: running run=501 elapsed=$(( NOW - $(jq -rn '"2033-05-18T03:30:00Z" | fromdateiso8601') ))" "$(at_turn)"
+turn_world; put GET "repos/$R/git/commits/$MSQ" "{\"tree\":{\"sha\":\"$TREE_B\"}}"
+out="$(at_turn)"
+check "#4772 main moved by something other than the holder's squash cancels" "at-turn: canceled outside-move sha=$MSQ" "$out"
+check "#4772 by the recorded run id" "api -X POST repos/$R/actions/runs/501/cancel" "$(cat "$FX/gh-calls")"
+turn_world; put GET "repos/$R/pulls/2" "$(pull 2 "$H2B")"
+check "#4772 a new head on this pull request at its turn cancels" "at-turn: canceled new-head-2 sha=$H2B" "$(at_turn)"
+turn_world; run_is 501 completed failure "$M"; put GET "repos/$R/actions/runs/501/jobs?per_page=100" '{"jobs":[{"name":"suite","conclusion":"failure"}]}'
+check "#4772 a red ahead run at the turn is said, and the real run decides" "at-turn: failed run=501" "$(at_turn)"
+world
+check "#4772 no entry: nothing to wait on" "at-turn: none" "$(at_turn)"
+
+# =================================================================================================
+# 6. after-update: the real head's run, and whether it stood on the ahead run.
+# =================================================================================================
+NH="$(sha 0 d)"
+job_json(){ jq -nc --arg s "2033-05-18T03:00:00Z" --arg c "$1" '{total_count: 1, jobs: [{id: 701, status: "completed", started_at: $s, completed_at: $c, labels: ["ubuntu-latest"], runner_group_name: "GitHub Actions", runner_name: "GitHub Actions 2"}]}'; }
+upd_world(){
+  turn_world; run_is 501 completed success "$M"
+  put GET "repos/$R/actions/runs?head_sha=$NH&event=pull_request&per_page=30" '{"workflow_runs":[{"id":601,"status":"completed","path":".github/workflows/tests.yml"}]}'
+  put GET "repos/$R/git/commits/$NH" "{\"tree\":{\"sha\":\"$TREE_A\"}}"
+  put GET "repos/$R/git/commits/$M" "{\"tree\":{\"sha\":\"$TREE_A\"}}"
+  put GET "repos/$R/actions/runs/601/jobs?per_page=100" '{"jobs":[{"id":701}]}'
+  put GET "repos/$R/actions/jobs/701/logs" "x NOT RUN AGAIN. Tree $TREE_A already passed in run https://github.com/$R/actions/runs/501 on commit $M y"
+  put GET "repos/$R/actions/runs/501/jobs?filter=all&per_page=100&page=1" "$(job_json 2033-05-18T03:10:00Z)"
+  put GET "repos/$R/actions/runs/601/jobs?filter=all&per_page=100&page=1" "$(job_json 2033-05-18T03:02:00Z)"
+}
+after(){ bash "$MA" after-update --repo "$R" --pr 2 --head "$NH" --now "$NOW" 2>"$WORKDIR/stderr"; }
+upd_world
+out="$(after)"
+check "#4772 a real head that stood on the ahead run is a hit, its net the real head's own minutes" "after-update: hit run=501 net=2.00" "$out"
+check_eq "#4772 the outcome and both prices are in the ledger" "hit 10 2" "$(entry "$H" | jq -r '"\(.consumer.outcome) \(.cost.ahead) \(.cost.consumer)"')"
+upd_world; put GET "repos/$R/actions/jobs/701/logs" "ran every suite"
+check "#4772 a matching tree that ran in full is said as such" "after-update: full-despite-match run=501 net=10.00" "$(after)"
+upd_world; put GET "repos/$R/git/commits/$NH" "{\"tree\":{\"sha\":\"$TREE_B\"}}"
+check "#4772 a real tree unlike the ahead tree is a miss" "after-update: miss-tree run=501" "$(after)"
+upd_world; run_is 501 completed failure "$M"; put GET "repos/$R/actions/runs/501/jobs?per_page=100" '{"jobs":[]}'
+check "#4772 a red ahead run is wasted" "after-update: wasted-failed run=501" "$(after)"
+upd_world; put GET "repos/$R/actions/runs?head_sha=$NH&event=pull_request&per_page=30" '{"workflow_runs":[{"id":601,"status":"in_progress","path":".github/workflows/tests.yml"}]}'
+check "#4772 a real run still going is waited for" "after-update: waiting running" "$(after)"
+upd_world; rm -f "$FX/$(key GET "repos/$R/actions/runs/601/jobs?filter=all&per_page=100&page=1")"
+check "#4772 a run that cannot be priced is unmeasured, never 0" "net=unmeasured" "$(after)"
+
+# record-merge notes the merge beside the tree it consumed, for the sweep's keep rule.
+upd_world; after >/dev/null
+bash "$MA" record-merge --repo "$R" --pr 2 --head "$NH" --now "$NOW" --sha "$MSQ" --merged-at 2033-05-18T04:00:00Z >/dev/null
+check_eq "#4772 a merge's commit and time are kept beside the ahead tree it consumed" "$MSQ 2033-05-18T04:00:00Z $NOW" "$(entry "$H" | jq -r '"\(.merged.sha) \(.merged.at) \(.merged.recorded)"')"
+
+# =================================================================================================
+# 7. The sweep: a gone holder's run canceled by id, a branch deleted by exact name only once nothing
+#    can read it again, and a branch with no entry here deleted by age only.
+# =================================================================================================
+sweep(){ bash "$MA" sweep --repo "$R" --now "${SWEEP_NOW:-$NOW}" --turn-dir "$WORKDIR/turns" --orphan-age 30000 --retention 7200 2>"$WORKDIR/stderr"; }
+refs(){ put GET "repos/$R/git/matching-refs/heads/merge-line/?per_page=100" "$1"; }
+DEAD=99999999
+rm -rf "$WORKDIR/turns"; mkdir -p "$WORKDIR/turns"
+world; refs '[]'
+check_eq "#4772 nothing under merge-line/ and nothing in the ledger sweeps clean" "sweep: clean calls=1" "$(sweep)"
+# Its holder alive: left alone.
+world; tick >/dev/null; refs "[{\"ref\":\"refs/heads/$B\",\"object\":{\"sha\":\"$M\"}}]"
+printf 'pr 2\npid %s\n' "$$" > "$WORKDIR/turns/5"
+out="$(sweep)"
+check "#4772 an entry whose holder is alive is left alone" "deleted=0 canceled=0 kept=1" "$out"
+check_eq "#4772 and nothing is written" "" "$(grep -e '-X POST' -e '-X DELETE' "$FX/gh-calls" | grep -v -e 'git/refs -f' -e merges -e dispatches)"
+# Its holder gone: its run canceled by id, its branch deleted, its spend priced as wasted.
+world; TICK_PID="$DEAD" tick >/dev/null; refs "[{\"ref\":\"refs/heads/$B\",\"object\":{\"sha\":\"$M\"}}]"
+put GET "repos/$R/actions/runs/501/jobs?filter=all&per_page=100&page=1" "$(job_json 2033-05-18T03:10:00Z)"
+out="$(sweep)"
+check "#4772 a killed helper's entry is cleaned by the next sweep" "deleted=1 canceled=1" "$out"
+check_eq "#4772 its branch is deleted by its exact name" "1" "$(callsof "DELETE repos/$R/git/refs/heads/$B")"
+check_eq "#4772 and its wasted run is priced into the ledger" "cleaned 10" "$(entry "$H" | jq -r '"\(.state) \(.cost.ahead)"')"
+# Adoption: a helper is killed, a new helper adopts the tree, and a third helper's sweep leaves it.
+world; TICK_PID="$DEAD" tick >/dev/null
+TICK_PID=$$ tick >/dev/null
+refs "[{\"ref\":\"refs/heads/$B\",\"object\":{\"sha\":\"$M\"}}]"
+out="$(sweep)"
+check "#4772 a tree adopted by a live helper is left alone by another's sweep" "deleted=0 canceled=0 kept=1" "$out"
+# Consumed and merged: kept until the push to main after the merge has finished.
+consumed(){ upd_world; after >/dev/null; bash "$MA" record-merge --repo "$R" --pr 2 --head "$NH" --now "$NOW" --sha "$MSQ" --merged-at 2033-05-18T04:00:00Z >/dev/null
+  refs "[{\"ref\":\"refs/heads/$B\",\"object\":{\"sha\":\"$M\"}}]"; entry_holder_gone; }
+entry_holder_gone(){ local f="$LD/ahead/$H.json"; jq -c --argjson d "$DEAD" '.holder.pid = $d' "$f" > "$f.t" && mv "$f.t" "$f"; }
+consumed; put GET "repos/$R/actions/runs?head_sha=$MSQ&event=push&per_page=10" '{"workflow_runs":[{"id":801,"status":"in_progress"}]}'
+check "#4772 a consumed tree is kept while the push to main after its merge still runs" "deleted=0 canceled=0 kept=1" "$(sweep)"
+consumed; put GET "repos/$R/actions/runs?head_sha=$MSQ&event=push&per_page=10" '{"workflow_runs":[{"id":801,"status":"completed"}]}'
+put GET "repos/$R/actions/runs/801/jobs?per_page=100" '{"jobs":[{"id":901}]}'
+put GET "repos/$R/actions/jobs/901/logs" "NOT RUN AGAIN. Tree $TREE_A already passed in run https://github.com/$R/actions/runs/501 on commit $M"
+check "#4772 once that push has finished, standing on it, the branch goes" "deleted=1" "$(sweep)"
+check_eq "#4772 and a push that stood on it costs the line nothing" "0" "$(entry "$H" | jq -r .cost.main_push)"
+consumed; put GET "repos/$R/actions/runs?head_sha=$MSQ&event=push&per_page=10" '{"workflow_runs":[{"id":801,"status":"completed"}]}'
+put GET "repos/$R/actions/runs/801/jobs?per_page=100" '{"jobs":[{"id":901}]}'
+put GET "repos/$R/actions/jobs/901/logs" "ran every suite"
+put GET "repos/$R/actions/runs/801/jobs?filter=all&per_page=100&page=1" "$(job_json 2033-05-18T03:07:00Z)"
+sweep >/dev/null
+check_eq "#4772 a push to main that ran in full after a hit is priced as the line's cost" "7" "$(entry "$H" | jq -r .cost.main_push)"
+consumed; put GET "repos/$R/actions/runs?head_sha=$MSQ&event=push&per_page=10" '{"workflow_runs":[]}'
+out="$(SWEEP_NOW=$(( $(jq -rn '"2033-05-18T04:00:00Z" | fromdateiso8601') + 100 )) sweep)"
+check "#4772 with no push run found it is kept for the retention from the merge" "deleted=0 canceled=0 kept=1" "$out"
+out="$(SWEEP_NOW=$(( $(jq -rn '"2033-05-18T04:00:00Z" | fromdateiso8601') + 7300 )) sweep)"
+check "#4772 and deleted once the retention has passed" "deleted=1" "$out"
+# Consumed with no recorded merge time: kept, never deleted, however old.
+upd_world; after >/dev/null; refs "[{\"ref\":\"refs/heads/$B\",\"object\":{\"sha\":\"$M\"}}]"; entry_holder_gone
+out="$(SWEEP_NOW=$((NOW + 99999999)) sweep)"
+check "#4772 a consumed tree with no recorded merge time is kept, never deleted" "deleted=0 canceled=0 kept=1" "$out"
+# A branch with no entry here goes by age only, by its exact name, its runs canceled by head.
+world; refs "[{\"ref\":\"refs/heads/merge-line/abc\",\"object\":{\"sha\":\"$T2\"}}]"
+put GET "repos/$R/git/commits/$T2" '{"committer":{"date":"2033-05-18T03:00:00Z"}}'
+put GET "repos/$R/actions/runs?head_sha=$T2&per_page=20" '{"workflow_runs":[{"id":555,"head_branch":"merge-line/abc","status":"queued"},{"id":556,"head_branch":"feat/x","status":"queued"}]}'
+put POST "repos/$R/actions/runs/555/cancel" ''
+put DELETE "repos/$R/git/refs/heads/merge-line/abc" ''
+check "#4772 a young branch with no entry here is kept" "deleted=0 canceled=0 kept=1 orphans=0" "$(sweep)"
+out="$(SWEEP_NOW=$(( $(jq -rn '"2033-05-18T03:00:00Z" | fromdateiso8601') + 30001 )) sweep)"
+check "#4772 an old branch with no entry here is deleted by age" "canceled=1 kept=0 orphans=1" "$out"
+check_eq "#4772 only its own run is canceled, never a run of another branch on that commit" "1 0" "$(callsof 'runs/555/cancel') $(callsof 'runs/556/cancel')"
+world; status GET "repos/$R/git/matching-refs/heads/merge-line/?per_page=100" 502
+check_eq "#4772 a list GitHub will not give is unreadable, never clean" "sweep: unreadable api-error calls=1" "$(sweep)"
+
+echo
+echo "passed: $pass, failed: $fail"
+printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
+[[ "$fail" -eq 0 ]]
