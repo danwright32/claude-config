@@ -48,7 +48,9 @@ Show the board, then one picker: start as planned, or change something. Nothing 
 
 On 2026-11-19 two sessions, one on each Mac, built the same fix, because a branch that exists only in a local worktree is invisible to the other Mac and nothing on the issue said the work was taken (claude-config#3317). So a `build` item whose Source is a GitHub issue is claimed on the issue before its builder is dispatched, in the response that dispatches it, in a Bash call of its own just before the `Agent` call:
 
-    bash ~/.claude/skills/orchestrate/claim-issue.sh claim <owner/repo> <issue number> <branch>
+    bash ~/.claude/skills/orchestrate/claim-issue.sh claim <owner/repo> <issue number> <branch> <ref>
+
+`<ref>` is this session's ListAgents ref: the hex digits in brackets on the first line `ListAgents` prints ("This session is <name> [aad18f]"), given without the brackets. Call `ListAgents` once before the first claim of the session to read it. The claim comment then tells a peer which ListAgents row to message, and a peer told `HELD` sees it on the claim's line (claude-config#4515). A script cannot read the ref for itself: it is on no file the session writes, and it is not made from the session's id. Only the ref goes on the issue, never the session's name or title, which come from Dan's words and the issue is public. Leave `<ref>` out only when `ListAgents` cannot be called; the claim then says its session cannot be messaged, so a peer comments on the issue instead.
 
 It reads the issue's claims, the open pull requests built for it and the remote branches carrying its number, and posts the claim (which Mac, the time in ET, the branch) only when none of them shows another session at work. A pull request is built for an issue when its branch or its title names the issue, or its body names it straight after a closing keyword, "Part of" or "Refs". One that only mentions the number is printed as a `mentioned, not held` line and holds nothing (claude-config#3788). Dispatch on exit 0 only:
 
