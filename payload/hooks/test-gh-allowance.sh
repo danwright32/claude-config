@@ -522,6 +522,12 @@ check "#4830 ... the next call is not made" "rc2=75" "$out"
 check_eq "#4830 ... and nothing is tried again or waited on" "1|" "$(calls)|$(sleeps)"
 
 scenario $'core 0 5000 1796938557 - 403\t{"message":"API rate limit exceeded"}' $'core 4999 5000 1796938557 -\t[9]'
+out="$(GH_ALLOWANCE_WAIT=1 run_sh 'gha_gh api -X POST repos/a/b/issues -f title=x; echo "rc=$?"')"
+check "#4830 a write GitHub refuses for the rate limit returns 75 as a read does" "rc=75" "$out"
+check "#4830 ... saying GitHub refused it for the rate limit" "GitHub refused gh api repos/a/b/issues for the rate limit" "$out"
+check_eq "#4830 ... and is never made again, even with the wait on" "1|" "$(calls)|$(sleeps)"
+
+scenario $'core 0 5000 1796938557 - 403\t{"message":"API rate limit exceeded"}' $'core 4999 5000 1796938557 -\t[9]'
 out="$(GH_ALLOWANCE_WAIT=1 run_sh 'gha_gh api repos/a/b; echo "rc=$?"')"
 check "#4830 with GH_ALLOWANCE_WAIT=1 a call refused for the rate limit waits for the reset and is made again" $'[9]\nrc=0' "$out"
 check_eq "#4830 ... waiting from the clock to GitHub's reset and 5 seconds more, before the second call" "562 after 1|" "$(sleeps)"

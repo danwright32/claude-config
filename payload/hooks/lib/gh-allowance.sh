@@ -70,7 +70,8 @@
 #
 # REFUSED FOR THE RATE LIMIT. A 403 or 429 whose X-Ratelimit-Remaining is 0 stops the run as an answer
 # under the floor does, and the call returns 75, never gh's own exit, so a reader tells it apart from
-# a server error. Its body is not printed.
+# a server error. A read's refusal body is not printed; a write's output reaches the caller as gh
+# writes it, before the refusal is known, and a refused write is never made again, the wait or not.
 #
 # THE WAIT. With GH_ALLOWANCE_WAIT=1 (exported, so a child and the Python twin wait too) a stopped
 # run waits in place of refusing: the next call sleeps until GitHub's reset and 5 seconds more,
@@ -325,10 +326,18 @@ gha__is_read(){
 }
 # How a person names the call: `gh api <endpoint>`, or gh's first two words.
 gha__what(){
-  local a
+  local a skip=0
   if [ "${1:-}" = api ]; then
     shift
-    for a in "$@"; do case "$a" in -*) ;; *) printf 'gh api %s' "$a"; return ;; esac; done
+    # The endpoint is the first word that is neither an option nor an option's value.
+    for a in "$@"; do
+      if [ "$skip" = 1 ]; then skip=0; continue; fi
+      case "$a" in
+        -X|--method|-H|--header|-f|-F|--field|--raw-field|--input|-q|--jq|-t|--template|--hostname|--cache|-p|--preview) skip=1 ;;
+        -*) ;;
+        *) printf 'gh api %s' "$a"; return ;;
+      esac
+    done
     printf 'gh api'; return
   fi
   printf 'gh %s %s' "${1:-}" "${2:-}"
@@ -436,6 +445,10 @@ gha__keep(){
 }
 
 # --- one call -------------------------------------------------------------------------------------
+gha__say_refused(){   # gh's arguments
+  gha_stopped || GHA_SAID="GitHub refused the call for the rate limit"
+  printf '%s %s. GitHub refused %s for the rate limit.\n' "$GHA_MARK" "$GHA_SAID" "$(gha__what "$@")" >&2
+}
 gha__one(){
   local vals rc unread all rest body key="" read=0 tries=0 refusals=0 max delay base waits="" said f
   # $1 = the refusal's closing words, then gh's arguments.
@@ -461,6 +474,7 @@ gha__one(){
       rc="$(gha__num "${vals##*$'\036'}" 1)"
       gha__judge
       body=""
+      if [ "$rc" -ne 0 ] && gha__refused; then gha__say_refused "$@"; return "$GHA_STOP_EXIT"; fi
     else
       # A read's answer is held in memory until it is known good, so a try that failed never
       # reaches the caller: its body, then the reading after a \035 mark, then the exit after \036.
@@ -477,8 +491,7 @@ gha__one(){
       if [ "$rc" -ne 0 ] && gha__refused; then
         refusals=$(( refusals + 1 ))
         if [ "${GH_ALLOWANCE_WAIT:-0}" = 1 ] && [ "$refusals" -le "$max" ]; then continue; fi
-        gha_stopped || GHA_SAID="GitHub refused the call for the rate limit"
-        printf '%s %s. GitHub refused %s for the rate limit.\n' "$GHA_MARK" "$GHA_SAID" "$(gha__what "$@")" >&2
+        gha__say_refused "$@"
         return "$GHA_STOP_EXIT"
       fi
       if [ "$rc" -ne 0 ] && gha__transient && [ "$tries" -lt "$max" ]; then
