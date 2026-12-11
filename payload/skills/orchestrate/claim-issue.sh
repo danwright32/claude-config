@@ -2,7 +2,7 @@
 # claim-issue.sh: claim a GitHub issue on the issue itself before a builder starts on it
 # (claude-config#3317).
 #
-#   claim-issue.sh claim   <owner/repo> <issue> <branch>
+#   claim-issue.sh claim   <owner/repo> <issue> <branch> [<ref>]
 #   claim-issue.sh check   <owner/repo> <issue> <branch>
 #   claim-issue.sh release <owner/repo> <issue> <branch> <reason>
 #   claim-issue.sh takeover <owner/repo> <issue> <branch> <reason>
@@ -15,13 +15,15 @@
 #
 # claim does three reads, and refuses when any of them shows another session holds the issue:
 #   1. the claims on the issue: a live claim posted by this script by any other session, on this
-#      Mac or the other, and this session's own claim under another branch name;
+#      Mac or the other;
 #   2. open pull requests built for it: a branch or a title that names it, or a body that names it
 #      straight after a closing keyword, "Part of" or "Refs". A pull request that only mentions the
 #      number is printed as a note and holds nothing (claude-config#3788);
 #   3. remote branches that name it.
 # A pull request or a remote branch under the very name being claimed holds as well, unless this
-# session's own claim accounts for it (see "Whose a branch is" below).
+# session's own claim accounts for it (see "Whose a branch is" below). What is up under another
+# branch this session has claimed for the issue is its own and holds nothing (see "More than one
+# branch in a claim" below).
 # Which issues a branch names is read by hooks/lib/branch-issues.mjs, the one shared reader.
 # When none does, it posts a claim naming the Mac (as Dan names them), the time in ET and the
 # branch, then reads the issue back. Two sessions that both found the issue free both post; the
@@ -101,6 +103,20 @@
 #   - A session id that cannot be read (the variable missing or not an id, or the short name not
 #     made) stops the script with exit 2 before it reads or posts anything.
 #
+# How a peer reaches the session holding a claim (claude-config#4515). The short name matches
+# nothing ListAgents prints, and ListAgents names each session by a title and a short ref, as in
+# "This session is <title> [aad18f]". Neither is on disk where a script can find it from the
+# session's id: Claude Code's own record of the session holds the title but not the ref, and the
+# ref is not a hash of the id. So claim takes the ref as an optional last argument, which the
+# orchestrate skill reads from its own ListAgents line. A claim made with one says in its comment
+# which ListAgents row to message and carries the ref in a line of its own:
+#   <!-- orchestrate-reach branch=<branch> host=<host>,session=<session> ref=<ref> -->
+# A claim made without one says its session cannot be messaged, so a peer comments on the issue.
+# HELD names the ref of each claim that holds, or says to comment on the issue. Only hex digits are
+# taken, because the issue is public and a title is written from Dan's words. The line is seven
+# words with the time, and every earlier version reads a seven word line only as a renewal or a
+# take over, so it passes over this one.
+#
 # Whose a branch is. The builder pushes the claimed branch and opens its pull request, so a session
 # resuming its own claim finds both on GitHub, and must not be held by them. Nothing GitHub records
 # says which session pushed a branch (every session pushes as the same GitHub user), so the claims
@@ -111,6 +127,30 @@
 # recorded no session or was another session's lapsed claim. Anything else under that name, such as a branch another session pushed and left with
 # no claim (#3546, 2026-11-26, answered CLAIMED), is not this session's, or cannot be told to be,
 # and holds.
+#
+# More than one branch in a claim (claude-config#4754). A session can build one issue on several
+# branches. Were it held by its own claim, pull requests and branches under another name, the check
+# before a dispatch could never pass for the second branch, and a check that cannot pass gets
+# skipped. So a session's claim covers every branch it has claimed for the issue:
+#   - A branch joins by a claim call of its own, and no other way: never by its name, by a push, or
+#     by what a pull request says. claim for another branch, by the session whose claim stands on
+#     the issue, posts that branch's own comment and marker, and the comment lists every branch the
+#     claim then covers; a renewal's line lists them too. The marker is the one every version of
+#     this script reads, so every other session, on any version, is held by each branch's claim.
+#   - A pull request or a remote branch under another branch of the claim is this session's own
+#     when the session has a claim on that branch no release has ended, counting or stale, and the
+#     branch name is its own by the rule in "Whose a branch is". A stale claim is enough, as it is
+#     for the branch being claimed: with two branches lapsed, each one's pull request would
+#     otherwise hold the other's claim until both were merged or closed. A released branch has left
+#     the claim, and what is still up under it holds.
+#   - The session's live claim on another branch does not stop a claim it posts from holding the
+#     issue, so the name of an added branch is its own. Two claims that record no session are never
+#     taken for one session's.
+#   - On the read back, a branch being added wins only when no other session's claim that counts
+#     was posted before it. The session's older claim on another branch is passed over there, so a
+#     session that claimed in between is never told CLAIMED beside this one; the added branch is
+#     released and the claim is run again.
+#   - release and takeover name one branch and end that branch's claim alone.
 #
 # Taking over another session's lapsed claim (claude-config#4598). A claim that has lapsed no longer
 # counts, but its pull request and branch hold every other session for as long as they are up, and
@@ -194,7 +234,8 @@ BRANCH_READER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../hooks/lib/bra
 REGISTRY_READER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../hooks/lib/session_registry.py"
 
 usage() {
-  echo "usage: claim-issue.sh claim|check <owner/repo> <issue> <branch>" >&2
+  echo "usage: claim-issue.sh claim <owner/repo> <issue> <branch> [<this session's ListAgents ref>]" >&2
+  echo "       claim-issue.sh check <owner/repo> <issue> <branch>" >&2
   echo "       claim-issue.sh release|takeover <owner/repo> <issue> <branch> <reason>" >&2
   echo "       claim-issue.sh lapsed <owner/repo>" >&2
   exit 2
@@ -210,6 +251,14 @@ case "$mode" in claim|check|release|takeover|lapsed) ;; *) usage ;; esac
 if [ "$mode" != lapsed ]; then
   [[ "$issue" =~ ^[0-9]+$ ]] || { echo "COULD NOT CHECK: '$issue' is not an issue number." >&2; usage; }
   [[ "$branch" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "COULD NOT CHECK: '$branch' is not a branch name this script can record." >&2; usage; }
+fi
+ref=""
+if [ "$mode" = claim ] && [ -n "$reason" ]; then
+  ref="$reason"
+  [[ "$ref" =~ ^[0-9a-f]{4,16}$ ]] || {
+    echo "COULD NOT CHECK: '$ref' is not a ListAgents ref, the hex digits in brackets after this session's name on the first line ListAgents prints, given without the brackets. Nothing was read or claimed." >&2
+    usage
+  }
 fi
 if [ "$mode" = release ] && [ -z "$reason" ]; then
   echo "COULD NOT CHECK: a release needs a reason, such as 'handed back unfinished'." >&2
@@ -304,14 +353,15 @@ read_issue() { # [own-claim] fills $tmp/issue; returns non zero, with the reason
   fi
 }
 
-# The claims on the issue, read out of its marker lines in the order GitHub shows them. Two kinds of
-# line come out:
+# The claims on the issue, read out of its marker lines in the order GitHub shows them. Three kinds
+# of line come out:
 #   LIVE <epoch> <branch> <host> <session> <renewed>
 #                                            a claim no release has ended, stale or not, in the
 #                                            order of each claim's latest post, or of the post
 #                                            before it when the two are AGAIN_SECONDS or less apart;
 #                                            <renewed> is its latest renewal's epoch, or "-"
 #   NAME <branch> <host> <session>           whose that branch name is (see "Whose a branch is")
+#   REACH <branch> <host> <session> <ref>    the ListAgents ref a live claim was posted with
 # A renewal line renews the live claim with the same branch, host and session, wherever it falls,
 # and a claim counts from the later of its post and its renewal, here and when judging whether a
 # later claim held the issue.
@@ -319,7 +369,8 @@ read_issue() { # [own-claim] fills $tmp/issue; returns non zero, with the reason
 # and session; a release ends the claim with the same three. A host word that is not a Mac's name
 # alone, or a Mac's name and ",session=" and 12 hex digits, is read whole as a Mac nobody here is.
 # A branch name passes to the session whose claim on it held the issue: one posted while no other
-# claim stood live on it (within the stale window of its own time). And it passes from a claim the
+# session's claim stood live on it (within the stale window of its own time); the same session's
+# live claim on another branch does not count against it. And it passes from a claim the
 # session took over: one with no session recorded, by a release that ended it followed in the same
 # comment by the release naming the session, or another session's lapsed claim, by the
 # orchestrate-takeover line.
@@ -327,6 +378,8 @@ read_issue() { # [own-claim] fills $tmp/issue; returns non zero, with the reason
 live_claims() {
   awk -v window="$((STALE_HOURS * 3600))" -v again="$AGAIN_SECONDS" '
     function since(k) { return ((k in renewed) && renewed[k] > when[k]) ? renewed[k] : when[k] }
+    # The host and session of a claim key, which is "<branch> <host> <session>".
+    function claimant(k) { return substr(k, index(k, " ") + 1) }
     # A take over of another session claim (see the header paragraph that begins "Taking over" in the
     # header): the branch name passes from that claim to the session taking it over, when it was
     # that claim name. The release line beside it is what ends the claim.
@@ -351,6 +404,17 @@ live_claims() {
       if ((key in when) && (!(key in renewed) || at > renewed[key])) renewed[key] = at
       next
     }
+    # The ListAgents ref a claim was posted with, on the line after its marker in the same comment.
+    NF == 7 && $2 == "<!--" && $3 == "orchestrate-reach" && $7 == "-->" &&
+      $1 ~ /^[0-9]+$/ && $6 ~ /^ref=[0-9a-f]+$/ &&
+      $4 ~ /^branch=/ && $5 ~ /^host=[^,]+,session=[0-9a-f]+$/ {
+      b = substr($4, 8); h = substr($5, 6)
+      if (length(h) - index(h, ",session=") - 8 != 12) next
+      s = substr(h, index(h, ",session=") + 9); h = substr(h, 1, index(h, ",session=") - 1)
+      key = b " " h " " s
+      if (key in when) reach[key] = substr($6, 5)
+      next
+    }
     NF == 6 && $2 == "<!--" && $6 == "-->" &&
       $1 ~ /^[0-9]+$/ &&
       $4 ~ /^branch=/ && $5 ~ /^host=/ {
@@ -360,8 +424,11 @@ live_claims() {
       }
       key = b " " h " " s
       if ($3 == "orchestrate-claim") {
+        # A live claim by the same session on another branch does not stop this one holding the
+        # issue: the session is adding a branch to its own claim. Two claims that record no
+        # session are never known to be one session, so each stops the other.
         held = 1
-        for (k in when) if (k != key && $1 - since(k) <= window) held = 0
+        for (k in when) if (k != key && (s == "-" || claimant(k) != h " " s) && $1 - since(k) <= window) held = 0
         if (held) { if (!(b in name)) { m++; names[m] = b }; name[b] = h " " s }
         # A claim posted again over one its session judged over takes the place of this, its
         # latest post, never the place of the earlier one: another session that judged the same
@@ -378,6 +445,8 @@ live_claims() {
         # post that was not seen. No apostrophe in this program: it sits in single quotes.
         if (!(key in when) || $1 - when[key] > again) { n++; order[n] = key; pos[key] = n }
         when[key] = $1
+        # A claim posted again carries the ref of its own comment or none.
+        delete reach[key]
         ended = ""
       } else if ($3 == "orchestrate-release") {
         if (s == "-") {
@@ -388,11 +457,12 @@ live_claims() {
           if (ended == b " " h " " $1 && (b in name) && name[b] == h " -") name[b] = h " " s
           ended = ""
         }
-        delete when[key]; delete renewed[key]
+        delete when[key]; delete renewed[key]; delete reach[key]
       }
     }
     END {
       for (i = 1; i <= n; i++) { k = order[i]; if ((k in when) && pos[k] == i) print "LIVE", when[k], k, ((k in renewed) ? renewed[k] : "-") }
+      for (k in reach) if (k in when) print "REACH", k, reach[k]
       for (i = 1; i <= m; i++) print "NAME", names[i], name[names[i]]
     }
   ' "$tmp/issue"
@@ -406,12 +476,22 @@ live_claims() {
 # which this session can take over if it is its own), name_is_ours (yes when the branch name being
 # claimed is this session's, so a pull request or a remote branch under it is its own) and own_since
 # (when this session's live claim on the branch counts from, its renewal or else its post).
+# first_holder passes over this session's claims on other branches, so a branch being added is
+# judged against other sessions' claims alone (see "More than one branch in a claim" in the header).
+# And four about the branches of this session's claim: covered (the branch of each claim of this
+# session's that counts, in the order claimed), also (covered less the branch being claimed),
+# own_unreleased (the branch of each claim of this session's on another branch that no release has
+# ended, counting or stale) and own_names (every branch name that is this session's).
 blocking=()
 stale=()
 takeover=()
 first_holder=""
 name_is_ours=no
 own_since=""
+covered=()
+also=()
+own_unreleased=()
+own_names=()
 # Whether the session behind each other session's claim from this Mac is still open, read from the
 # session registry into $tmp/registry as "<short name> TAB open|gone|unknown TAB why". A reader that
 # fails leaves every one unknown, with its error as the why, so nothing turns stale on a failed read.
@@ -427,19 +507,38 @@ read_registry() {
     while read -r s; do printf '%s\tunknown\t%s\n' "$s" "$why" >>"$tmp/registry"; done <"$tmp/shorts"
   fi
 }
+# reach_words <branch> <host> <session>: how a peer reaches the session behind a claim that holds,
+# from the REACH lines in $tmp/live. A session on the other Mac is in ListAgents only while it is on
+# Remote Control, which nothing here can read, so the words say so rather than promise the row.
+reach_words() {
+  local r
+  r="$(awk -v k="$1 $2 $3" '$1 == "REACH" && $2 " " $3 " " $4 == k { print $5; exit }' "$tmp/live")"
+  if [ -z "$r" ]; then
+    echo "it carries no ListAgents ref, so its session cannot be messaged: comment on the issue to reach it"
+  elif [ "$2" = "$host" ]; then
+    echo "to reach its session, message the session ListAgents shows with the ref [$r]; where no row carries it, comment on the issue"
+  else
+    echo "to reach its session, message the session ListAgents shows with the ref [$r], listed on this Mac only while it is on Remote Control; where no row carries it, comment on the issue"
+  fi
+}
 # Returns non zero, with the reason in $tmp/live.err, when the claims could not be read out of the
 # issue: no claim seen is then not the same as no claim there (claude-config#3788).
 judge_claims() {
   local kind t b h s r who since state why junk answer
   blocking=(); stale=(); takeover=(); first_holder=""; name_is_ours=no; own_since=""
+  covered=(); also=(); own_unreleased=(); own_names=()
   live_claims >"$tmp/live" 2>"$tmp/live.err" || return 1
   read_registry
   while read -r kind t b h s r; do
     if [ "$kind" = NAME ]; then # NAME <branch> <host> <session>, read here as t, b and h
-      [ "$t" = "$branch" ] && [ "$b" = "$host" ] && [ "$h" = "$session" ] && name_is_ours=yes
+      if [ "$b" = "$host" ] && [ "$h" = "$session" ]; then
+        own_names+=("$t")
+        [ "$t" = "$branch" ] && name_is_ours=yes
+      fi
       continue
     fi
     [ "$kind" = LIVE ] || continue
+    [ "$h" = "$host" ] && [ "$s" = "$session" ] && [ "$b" != "$branch" ] && own_unreleased+=("$b")
     since="$t"
     who="$(mac_name "$h") claimed it at $(et_time "$t"), branch $b"
     if [[ "$r" =~ ^[0-9]+$ ]] && [ "$r" -gt "$t" ]; then
@@ -470,16 +569,52 @@ judge_claims() {
     if [ "$b" = "$branch" ] && [ "$h" = "$host" ] && [ "$s" = "$session" ]; then
       [ -n "$first_holder" ] || first_holder=ours
       own_since="$since"
+      covered+=("$b")
     elif [ "$h" = "$host" ] && [ "$s" = "$session" ]; then
-      [ -n "$first_holder" ] || first_holder=other
-      blocking+=("claim: this session's own claim, under another branch name, posted at $(et_time "$t"), branch $b: claim under that name, or release that claim first")
+      # This session's claim on another branch: part of its own claim on the issue, so it neither
+      # holds the issue against this call nor counts as the first holder.
+      covered+=("$b")
+      also+=("$b")
     else
       [ -n "$first_holder" ] || first_holder=other
       [ "$s" = - ] && [ "$h" = "$host" ] && who="$who, so it is not taken for this session's own"
-      blocking+=("claim: $who")
+      blocking+=("claim: $who; $(reach_words "$b" "$h" "$s")")
     fi
   done <"$tmp/live"
   return 0
+}
+# Is a branch other than the one being claimed in this session's claim on the issue? Only when the
+# session has a claim on it that no release has ended and the branch name is its own, which is the
+# evidence asked of the branch being claimed ("Whose a branch is" in the header). A stale claim
+# counts here as it does there: with two branches lapsed, each one's pull request would otherwise
+# hold the other's claim until both were merged or closed.
+in_own_claim() { # in_own_claim <branch>
+  local x claimed=no
+  for x in "${own_unreleased[@]+"${own_unreleased[@]}"}"; do [ "$x" = "$1" ] && claimed=yes; done
+  [ "$claimed" = yes ] || return 1
+  for x in "${own_names[@]+"${own_names[@]}"}"; do [ "$x" = "$1" ] && return 0; done
+  return 1
+}
+# The branches of this session's claim that count, as "a and b" or "a, b and c", with the branch
+# being claimed last when it has no claim that counts yet. For a comment on the issue each name is
+# set in backticks.
+claim_branches() { # claim_branches [comment]
+  local q="" x out="" seen=no i n
+  local -a all=()
+  [ "${1:-}" != comment ] || q='`'
+  for x in "${covered[@]+"${covered[@]}"}"; do
+    all+=("$x")
+    [ "$x" = "$branch" ] && seen=yes
+  done
+  [ "$seen" = yes ] || all+=("$branch")
+  n="${#all[@]}"
+  for ((i = 0; i < n; i++)); do
+    if [ "$i" -eq 0 ]; then out="$q${all[$i]}$q"
+    elif [ "$i" -eq $((n - 1)) ]; then out="$out and $q${all[$i]}$q"
+    else out="$out, $q${all[$i]}$q"
+    fi
+  done
+  echo "$out"
 }
 
 fail_read() { # fail_read <what> <error file>
@@ -891,6 +1026,12 @@ while IFS=$'\t' read -r n head title body; do
     fi
     continue
   fi
+  # What is up under another branch of this session's claim is its own too. A branch joins the
+  # claim only by a claim call of its own, never by its name or by what its pull request says.
+  if in_own_claim "$head"; then
+    notes+=("$own_note: pull request #$n ($head)")
+    continue
+  fi
   if names_it "$head" || [[ "$title" =~ $ref_re ]] || built_for "$body"; then
     blocking+=("pull request: #$n ($head) $title$(last_commit "$head")")
   elif [[ "$body" =~ $ref_re ]]; then
@@ -907,15 +1048,22 @@ while IFS= read -r b; do
     fi
     continue
   fi
+  if in_own_claim "$b"; then
+    notes+=("$own_note: remote branch $b")
+    continue
+  fi
   names_it "$b" && blocking+=("remote branch: $b$(last_commit "$b")")
 done <"$tmp/branches"
 
 print_list() { local l; for l in "$@"; do echo "  $l"; done; }
 # What was seen and does not hold the issue, printed under every outcome: stale claims, the pull
-# requests that only mention it, and what is up on GitHub under this session's own claim.
+# requests that only mention it, what is up on GitHub under this session's own claim, and the other
+# branches that claim covers.
 print_unheld() {
+  local b
   print_list "${stale[@]+"${stale[@]}"}"
   print_list "${notes[@]+"${notes[@]}"}"
+  for b in "${also[@]+"${also[@]}"}"; do echo "  this session's own claim on the issue also covers branch $b"; done
 }
 # Under a held outcome: how to take over a claim from this Mac that names no session, which only
 # the session that posted it before claims named their session can know to be its own.
@@ -958,7 +1106,7 @@ renew() {
     END { while (n > 0 && lines[n] == "") n--; for (i = 1; i <= n; i++) print lines[i] }' "$tmp/body" >"$tmp/renewed" 2>"$tmp/renew.err" || return 1
   {
     echo ""
-    echo "Renewed by the same session on $(mac_name "$host") at $(et_time "$now"): the claim counts from then and stops counting $STALE_HOURS hours later unless renewed or released."
+    echo "Renewed by the same session on $(mac_name "$host") at $(et_time "$now"): the claim counts from then and stops counting $STALE_HOURS hours later unless renewed or released.$([ "${#also[@]}" -gt 0 ] && echo " This session's claim on this issue covers branches $(claim_branches comment).")"
     echo ""
     echo "$renewed_marker"
   } >>"$tmp/renewed"
@@ -987,14 +1135,28 @@ fi
 if [ "$mode" = check ]; then
   echo "FREE: nothing holds $repo#$issue. Nothing posted."
   print_unheld
+  [ "${#also[@]}" -gt 0 ] && echo "  branch $branch is not in that claim until a claim call adds it"
   exit 0
 fi
 
 # ---- post the claim, then read it back ----
+# A branch added to a claim this session already holds on the issue gets a comment and a marker of
+# its own, which says every branch the claim then covers (see "More than one branch in a claim").
 {
   echo "Claimed for building by an orchestrating session on $(mac_name "$host") at $(et_time "$now"), on branch \`$branch\`. Another session should not start on this issue while the claim stands. If the work is dropped or handed back unfinished, a release is posted here; a claim with no release stops counting after $STALE_HOURS hours."
+  if [ "${#also[@]}" -gt 0 ]; then
+    echo ""
+    echo "This branch is added to the claim the same session already holds on this issue, which now covers branches $(claim_branches comment). Each branch is released by itself."
+  fi
+  echo ""
+  if [ -n "$ref" ]; then
+    echo "To reach the session holding this claim, message the session ListAgents shows with the ref \`[$ref]\`. Sessions on $(mac_name "$host") see it listed; elsewhere it is listed only while the session is on Remote Control. Where no row carries that ref, comment on this issue instead."
+  else
+    echo "This claim carries no ListAgents ref, so the session holding it cannot be found to message: to reach it, comment on this issue."
+  fi
   echo ""
   echo "$claim_marker"
+  [ -z "$ref" ] || echo "<!-- orchestrate-reach branch=$branch host=$host,session=$session ref=$ref -->"
 } >"$tmp/claim"
 # A post that errored (a timeout, a 5xx) may still have landed, and GitHub's read path can lag its
 # write, so the issue is read back after a pause, up to READBACK_TRIES times, whatever the post said.
@@ -1015,6 +1177,10 @@ release_cmd="claim-issue.sh release $repo $issue $branch \"<reason>\""
 case "$first_holder" in
   ours)
     echo "CLAIMED: $repo#$issue for branch $branch, from $(mac_name "$host") at $(et_time "$now"). Start the builder."
+    if [ "${#also[@]}" -gt 0 ]; then
+      echo "  added to this session's claim on the issue, which now covers branches $(claim_branches)"
+      also=() # said in the line above
+    fi
     print_unheld
     exit 0 ;;
   other)
