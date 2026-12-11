@@ -6502,10 +6502,10 @@ And a fifth reads it for what an agent's command prints:
   with nothing but options after it.
 
   What it costs in refused commands, measured on 2026-12-11 with the gate's own reading over every
-  Bash command an agent typed in this Mac's transcripts from 2026-11-26 to 2026-12-11 (140,473
-  commands, 16 days): none refused, 25 holding a listing let through because another command
-  searched it or it went to a file (27 of `env`, 2 of `declare -p`), and python3 started for 5,112
-  of them. So no command an agent typed in those days, 2026-12-09 included, is one this refuses:
+  Bash command an agent typed in this Mac's transcripts from 2026-11-26 to 2026-12-11 (140,873
+  commands, 16 days): none refused, 27 commands holding a listing let through because another
+  command searched it or it went to a file (25 commands with `env`, 2 with `declare -p`), and
+  python3 started for 5,153 commands. So no command an agent typed in those days, 2026-12-09 included, is one this refuses:
   the two `declare -p` listings typed that day were piped into `grep` and sent to a file. What it
   does not see: a listing a script file prints, one read back from the file it was sent to, and a
   listing a search passes on (`env | grep -i token` prints what it matches).
