@@ -3208,6 +3208,38 @@ fi
 rm -f "$HOLDL4809"
 [ -n "$_kl_pid" ] && { hang_wait '! kill -0 "$_kl_pid" 2>/dev/null' || kill -KILL -- "-$_kl_pid" 2>/dev/null; }
 
+# A PUSH REFUSED AFTER IT STOPPED AN EARLIER PUSH'S SCANNER SAYS SO TOO (claude-config#4809). Staged
+# as a record whose gate run has ended (a process this suite started and waited for) over a held
+# run, and a push whose own scanner fails.
+DEAD4809="$TMPROOT/keyless-dead-run"; HOLDD4809="$TMPROOT/hold-4809-dead"; mkdir -p "$DEAD4809"; : > "$HOLDD4809"
+_kd_pid="$(perl -e 'use POSIX (); my $pid = fork(); exit 1 unless defined $pid;
+  if ($pid == 0) { POSIX::setsid(); open(STDIN, "<", "/dev/null"); open(STDOUT, ">", "/dev/null"); open(STDERR, ">", "/dev/null");
+    exec("bash", "-c", q{n=0; while [ -e "$1" ] && [ "$n" -lt 1200 ]; do sleep 0.1; n=$((n+1)); done}, "staged-run", @ARGV); exit 127 }
+  print $pid' "$HOLDD4809" "$DEAD4809")"
+printf '%s' "$_kd_pid" > "$DEAD4809/pid"; date +%s > "$DEAD4809/started"; echo "$_kd_pid" >> "$HELD_PIDS"
+: & _kd_owner=$!; wait "$_kd_owner"
+printf 'owner %s\nstartc \nrun %s\n' "$_kd_owner" "$DEAD4809" > "$S4809/unkeyed/dead.staged"
+RF4809="$(mkrepo keyless-refused)"; add_scanner "$RF4809" sigma 1; commit_all "$RF4809"
+o4809f="$(fire4809 "$RF4809" "git push" 2>&1)"; c4809f=$?
+if [ "$c4809f" -eq 2 ] && grep -q 'stopped 1 scanner(s) an earlier push had started without a key' <<< "$o4809f" \
+   && hang_wait '! kill -0 "$_kd_pid" 2>/dev/null'; then
+  check "#4809 a push refused after it stopped an earlier push's scanner says it stopped it" ok
+else
+  check "#4809 a push refused after it stopped an earlier push's scanner says it stopped it" "exit=$c4809f staged run running: $(kill -0 "$_kd_pid" 2>/dev/null && echo yes || echo no) out=${o4809f:0:900}"
+fi
+rm -f "$HOLDD4809" "$S4809/unkeyed/dead.staged"
+[ -n "$_kd_pid" ] && { hang_wait '! kill -0 "$_kd_pid" 2>/dev/null' || kill -KILL -- "-$_kd_pid" 2>/dev/null; }
+
+# A SCANNER RUN THAT COULD NOT BE RECORDED STILL RUNS, AND THE PUSH SAYS SO (claude-config#4809). The
+# folder for the records is a plain file here, so nothing can be written into it.
+S4809u="$TMPROOT/keyless-unrecorded-state"; mkdir -p "$S4809u"; : > "$S4809u/unkeyed"
+RU4809="$(mkrepo keyless-unrecorded)"; add_scanner "$RU4809" tau 0; commit_all "$RU4809"
+o4809u="$(TMPDIR="$TMPROOT/keyless-killed-tmp" SCANNERS_STATE_DIR="$S4809u" H="$F4809/scanners-before-push.sh" fire "$RU4809" "git push" 2>&1)"; c4809u=$?
+[ "$c4809u" -eq 0 ] && grep -q '1 whole tree scan(s) passed' <<< "$o4809u" \
+  && grep -q "could not be recorded in ${S4809u}/unkeyed" <<< "$o4809u" \
+  && check "#4809 a scanner run that could not be recorded still runs, and the push names the folder it could not write" ok \
+  || check "#4809 a scanner run that could not be recorded still runs, and the push names the folder it could not write" "exit=$c4809u out=${o4809u:0:900}"
+
 # A LIVE HOLDER STUCK PAST THE HARD STOP is passed over (L523): no gate run lives past the hard
 # stop's cap from its start (a setting the gate sets, not a measurement), so a ticket that has held
 # the turn longer is not a push being scanned. Staged with a live process this suite owns and a mark
