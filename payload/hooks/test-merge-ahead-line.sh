@@ -50,6 +50,9 @@ done
 [ "$ep" = graphql ] && ep="graphql_$p"
 key="$(printf '%s_%s' "$m" "$ep" | tr -c 'A-Za-z0-9' '_')"
 n=$(( $(cat "$FX/$key.count" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$FX/$key.count"
+# <key>.snap names a file copied to <key>.snapped as it stood when this call came: what was on disk
+# before the write.
+[ -e "$FX/$key.snap" ] && cp "$(cat "$FX/$key.snap")" "$FX/$key.snapped" 2>/dev/null
 if [ -e "$FX/$key.status" ]; then
   [ -e "$FX/$key" ] && cat "$FX/$key"
   echo "gh: error (HTTP $(cat "$FX/$key.status"))" >&2; exit 1
@@ -219,6 +222,17 @@ out="$(tick)"
 check "#4772 a run not shown yet is reported as started, its id pending" "tick: started branch=$B run=pending" "$out"
 out="$(tick)"
 check_eq "#4772 the next tick does not dispatch again" "1" "$(callsof dispatches)"
+# The dispatch is written down before it is sent, so a kill between leaves a record the sweep can find.
+world
+printf '%s' "$LD/ahead/$H.json" > "$FX/$(key POST "repos/$R/actions/workflows/tests.yml/dispatches").snap"
+tick >/dev/null
+check_eq "#4772 the ledger records the dispatch before it is sent" "tests.yml true" "$(jq -r '.runs[0] | "\(.workflow) \(.dispatched)"' "$FX/$(key POST "repos/$R/actions/workflows/tests.yml/dispatches").snapped" 2>/dev/null)"
+# A dispatch GitHub refuses is taken back out of the record, so the next tick sends it again.
+world; status POST "repos/$R/actions/workflows/tests.yml/dispatches" 502
+check "#4772 a dispatch GitHub refuses is unreadable" "tick: unreadable api-error dispatch of tests.yml on $B (502)" "$(tick)"
+check_eq "#4772 and leaves no dispatch in the record" "merged 0" "$(entry "$H" | jq -r '"\(.state) \(.runs | length)"')"
+unstatus POST "repos/$R/actions/workflows/tests.yml/dispatches"
+check "#4772 so the next tick sends it" "tick: running run=501" "$(tick)"
 
 # =================================================================================================
 # 2. Ineligible pairs, and a switch that does not ask for the line, write nothing to GitHub.
@@ -470,6 +484,14 @@ out="$(sweep)"
 check "#4772 once its run has ended the next sweep deletes the branch" "deleted=1 canceled=0" "$out"
 check_eq "#4772 its branch is deleted by its exact name" "1" "$(callsof "DELETE repos/$R/git/refs/heads/$B")"
 check_eq "#4772 and its wasted run is priced into the ledger" "cleaned 10" "$(entry "$H" | jq -r '"\(.state) \(.cost.ahead)"')"
+# A run whose id was never recorded (a kill between its dispatch and the record) is found on the
+# line's branch at the line's commit and canceled.
+world; TICK_PID="$DEAD" tick >/dev/null; refs "[{\"ref\":\"refs/heads/$B\",\"object\":{\"sha\":\"$M\"}}]"
+f="$LD/ahead/$H.json"; jq -c '.runs[0].id = null' "$f" > "$f.t" && mv "$f.t" "$f"
+put GET "repos/$R/actions/runs?head_sha=$M&per_page=20" "{\"workflow_runs\":[{\"id\":501,\"head_branch\":\"$B\",\"status\":\"in_progress\"},{\"id\":502,\"head_branch\":\"feat/x\",\"status\":\"queued\"}]}"
+out="$(sweep)"
+check "#4772 a run of the line's branch with no recorded id is canceled by the sweep" "canceled=1 kept=1" "$out"
+check_eq "#4772 and only that run" "1 0" "$(callsof 'runs/501/cancel') $(callsof 'runs/502/cancel')"
 # A cancel GitHub refuses is counted and said, and its branch and entry are left for the next sweep.
 world; TICK_PID="$DEAD" tick >/dev/null; refs "[{\"ref\":\"refs/heads/$B\",\"object\":{\"sha\":\"$M\"}}]"
 status POST "repos/$R/actions/runs/501/cancel" 500

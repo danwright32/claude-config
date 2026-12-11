@@ -1131,9 +1131,13 @@ dispatch_all(){   # dispatch_all <repo> <h>
     if [ -z "$id" ]; then
       find_run "$1" "$wf" "$branch" "$msha" || say_as tick "unreadable api-error runs of $branch"
       if [ -z "$f_id" ] && [ "$(printf '%s' "$e" | jq -r --argjson i "$i" '.runs[$i].dispatched // false')" != true ]; then
-        api_s -X POST "repos/$1/actions/workflows/$wf/dispatches" -f "ref=$branch" -f "inputs[ahead]=true" \
-          || say_as tick "unreadable api-error dispatch of $wf on $branch ($st)"
+        # Written before it is sent, so a kill between leaves a dispatch the next tick never sends
+        # again and the sweep finds on the line's branch; one GitHub refuses is taken back out.
         entry_set "$2" '.runs[$i] = {workflow: $wf, id: null, dispatched: true} | .state = "dispatched"' --argjson i "$i" --arg wf "$wf"
+        if ! api_s -X POST "repos/$1/actions/workflows/$wf/dispatches" -f "ref=$branch" -f "inputs[ahead]=true"; then
+          entry_set "$2" '.runs |= .[:$i] | .state = (if $i == 0 then "merged" else "dispatched" end)' --argjson i "$i"
+          say_as tick "unreadable api-error dispatch of $wf on $branch ($st)"
+        fi
         tries=0
         while [ -z "$f_id" ] && [ "$tries" -lt "$FIND_TRIES" ]; do
           [ "$FIND_WAIT" -eq 0 ] || sleep "$FIND_WAIT"
@@ -1505,7 +1509,7 @@ holder_alive(){   # holder_alive <entry json> <turn dir or empty>
   return 0
 }
 cmd_sweep(){
-  local repo="" turn_dir="" orphan="" keep="" ans n refs entries h e state branch msha runs id deleted=0 canceled=0 kept=0 orphans=0 unread=0 uncanceled=0 cons merged at pushes c live
+  local repo="" turn_dir="" orphan="" keep="" ans n refs entries h e state branch msha runs id deleted=0 canceled=0 kept=0 orphans=0 unread=0 uncanceled=0 cons merged at pushes c live ids
   now=""
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -1537,7 +1541,16 @@ cmd_sweep(){
     # Its branch and entry stay until GitHub says every such run has ended, since a cancel only asks.
     msha="$(printf '%s' "$e" | jq -r '.merge_sha // ""')"
     live=""
-    for id in $(printf '%s' "$e" | jq -r '.runs[]? | .id // empty'); do
+    ids="$(printf '%s' "$e" | jq -r '.runs[]? | .id // empty')"
+    # A dispatch recorded without its run's id: the run is found on the line's branch at its commit.
+    if [ "$(printf '%s' "$e" | jq -r '[.runs[]? | select(.dispatched == true and .id == null)] | length')" != 0 ] && is_sha "$msha"; then
+      if api "repos/$repo/actions/runs?head_sha=$msha&per_page=20"; then
+        ids="$(printf '%s\n%s' "$ids" "$(printf '%s' "$ans" | jq -r --arg b "$branch" '.workflow_runs[]? | select(.head_branch == $b) | .id' 2>/dev/null)" | sort -u)"
+      else
+        unread=$((unread + 1)); live=unread
+      fi
+    fi
+    for id in $ids; do
       read_run "$repo" "$id" || { unread=$((unread + 1)); live=unread; continue; }
       [ "$r_status" != completed ] && [ "$r_head" = "$msha" ] || continue
       if api_s -X POST "repos/$repo/actions/runs/$id/cancel"; then
