@@ -470,52 +470,127 @@ PY
 shortcuts="$(python3 -B "$T/shortcuts.py" "$DIR/slack_drafts_only_gate.py" 2>&1)"
 check "the gate's shortcuts give the answers of what each stands in for, and are taken (#4427)" "$shortcuts"
 
+# sh_quote_open reads a line by jumping between the characters that can change its reading (#4816).
+# It must give, at every offset of random lines, what reading the line one character at a time
+# gives: below is that reading as the gate had it. A reading that wrongly lets a backslash escape
+# inside single quotes is the control: the same lines must catch it, or they hold too few of the
+# cases that matter.
+cat > "$T/quoteopen.py" <<'PY'
+import importlib.util, random, sys
+spec = importlib.util.spec_from_file_location("gate", sys.argv[1])
+gate = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gate)
+def by_character(text, at, escape_in_single=False):
+    i, q, open_at = text.rfind("\n", 0, at) + 1, None, -1
+    while i < at:
+        c = text[i]
+        if (escape_in_single or q != "'") and c == "\\":
+            i += 2
+            continue
+        if q is None and c in "'\"":
+            q, open_at = c, i
+        elif c == q:
+            q, open_at = None, -1
+        i += 1
+    return open_at if q else -1
+rnd = random.Random(4816)
+pieces = ["'", '"', "\\", "\\\\", " ", "a", "Yz", "\n", "$", "=", ";", "read ", "'a b'", '"a $b"']
+wrong, caught, offsets = [], 0, 0
+for _ in range(5000):
+    t = "".join(rnd.choice(pieces) for _ in range(rnd.randint(0, 30)))
+    for at in range(len(t) + 1):
+        offsets += 1
+        want = by_character(t, at)
+        got = gate.sh_quote_open(t, at)
+        if got != want:
+            wrong.append("sh_quote_open(%r, %d) gave %d where reading one character at a time gives %d" % (t, at, got, want))
+            break
+        caught += by_character(t, at, escape_in_single=True) != want
+    if wrong:
+        break
+if not wrong and caught < 100:
+    wrong.append("the control was hardly caught: a backslash escaping inside single quotes changed %d of %d readings" % (caught, offsets))
+print("; ".join(wrong) or "ok")
+PY
+quoteopen="$(python3 -B "$T/quoteopen.py" "$DIR/slack_drafts_only_gate.py" 2>&1)"
+check "sh_quote_open gives at every offset what reading the line one character at a time gives, and the lines catch a wrong reading (#4816)" "$quoteopen"
+
 # A shortcut must cost no line more than the reading it stands in for, or the gate's time limit turns
 # the extra into a different verdict on a long line. Two long lines, each timed against what the gate
 # did there before the shortcuts: a local's cut line holding many quoted assignments of it, against
 # sh_binds over the cut text; and a line of binder words with the name only at its end, against the
-# binders pattern's search of it. The best of three interleaved readings of each, by processor time.
+# binders pattern's search of it. Each figure is the median of ROUNDS interleaved readings, by
+# processor time, where the least of three let one lucky reading of either side decide (#4816). The
+# parts of sh_binds beyond the search on that line are timed in the same rounds and printed, so a run
+# on CI's runners shows where sh_binds' time goes there.
 cat > "$T/longlines.py" <<'PY'
-import importlib.util, sys, time
+import importlib.util, statistics, sys, time
 spec = importlib.util.spec_from_file_location("gate", sys.argv[1])
 gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
+# Seven rounds: on CI's slowest runner one round of the four long calls took about 1.4 s in the
+# logs of main's runs read on 2026-12-10, so the four rounds past the old three are estimated, not
+# measured, to add about 6 s to a suite of about 75 (#4816).
+ROUNDS = 7
 # The gate caches its readings of a text, so every reading starts with the caches empty: otherwise
-# only the first of three pays for the pass over the line, and the best of three is a cache hit.
+# only the first round pays for the pass over the line, and the rest are cache hits.
 caches = [f for f in vars(gate).values() if callable(getattr(f, "cache_clear", None))]
-def best(calls):
-    took = [[] for _ in calls]
-    for _ in range(3):
+def medians(calls):
+    took, got = [[] for _ in calls], [None] * len(calls)
+    for _ in range(ROUNDS):
         for i, call in enumerate(calls):
             for f in caches:
                 f.cache_clear()
             t0 = time.process_time()
-            got = call()
+            got[i] = call()
             took[i].append(time.process_time() - t0)
-    return [min(t) for t in took], got
+    return [statistics.median(t) for t in took], got
 wrong = []
 s = 'fz() { local Yq=quiet.sh; echo "' + "Yq=1 " * 1500 + '"; bash "$DIR/$Yq"; }\nfz\n'
 at = s.index("local")
 spans = [(at, s.index(";", at))]
 j = gate.Judge(gate.load_reader())
-(cut, outside), got = best([lambda: gate.Judge.sh_binds("Yq", gate.sh_cut_sorted(s, spans)),
-                            lambda: j.sh_binds_outside("Yq", s, spans)])
+(cut, outside), (_, got) = medians([lambda: gate.Judge.sh_binds("Yq", gate.sh_cut_sorted(s, spans)),
+                                    lambda: j.sh_binds_outside("Yq", s, spans)])
 outside_limit = cut * 1.25 + 0.01
 if got is not False or outside > outside_limit:
     wrong.append("sh_binds_outside answered %r in %.3f s where sh_binds over the cut text took %.3f s" % (got, outside, cut))
 line = "echo " + "for format reads export " * 700 + "; read Yz\n"
+# The one match sh_binds weighs on the line, at its end, and where the name sits in it.
+m = gate.sh_bind_pattern("binders", "Yz").search(line)
+nm = m.end() - len("Yz")
 # The pattern is built inside the reading, as sh_binds builds it once its cache is cleared, so both
 # sides pay the same compile.
-(search, binds), got = best([lambda: gate.sh_bind_pattern("binders", "Yz").search(line),
-                             lambda: gate.Judge.sh_binds("Yz", line)])
-binds_limit = search * 1.07 + 0.01
-if got is not True or binds > binds_limit:
-    wrong.append("sh_binds answered %r in %.3f s where the binders search took %.3f s" % (got, binds, search))
+(search, binds, quote_open, command_at, quoted_word), got = medians([
+    lambda: gate.sh_bind_pattern("binders", "Yz").search(line),
+    lambda: gate.Judge.sh_binds("Yz", line),
+    lambda: gate.sh_quote_open(line, nm),
+    lambda: gate.sh_command_at(line, 0, m.start()),
+    lambda: gate.sh_quoted_word_at(line, nm)])
+# Over 117 CI runs of 2026-12-09 and 10 (32 of main, 85 of pull requests, seven processor kinds,
+# Python 3.14.4) sh_binds read 1.012 of the search at the median, 1.226 at most, mean 1.019 and
+# standard deviation 0.062, each the best of three; AMD EPYC 7763 runners read 1.076 at the median.
+# 1.22 is that mean plus 3.29 deviations, the point a normal curve passes once in 2,000 runs, and the
+# 0.01 s on top is the margin, 3 to 6 percent of a search of 0.16 to 0.31 s there. Fit it again from
+# the medians this case now prints (#4816).
+BINDS_OVER = 1.22
+binds_limit = search * BINDS_OVER + 0.01
+if got[1] is not True or binds > binds_limit:
+    wrong.append("sh_binds answered %r in %.3f s where the binders search took %.3f s" % (got[1], binds, search))
+# Each part is timed on the path sh_binds takes there, the name in no quotes and in command position,
+# so a part that answered otherwise timed a path sh_binds does not take.
+if got[0] is None or got[0].start() != m.start() or got[2] != -1 or got[3] is not True or got[4] is not False:
+    wrong.append("the parts of sh_binds were timed off the path it takes on the long line: sh_quote_open %r,"
+                 " sh_command_at %r, sh_quoted_word_at %r" % (got[2], got[3], got[4]))
 print("; ".join(wrong) or "ok")
 # Each limit is printed beside its reading: tools/gate-cost-rows.py reads both, and the walk over
-# main's runs holds the share of the limit over main's last runs (#4370).
+# main's runs holds the share of the limit over main's last runs (#4370). It reads nothing after the
+# second limit.
 print("long lines (#4427): sh_binds_outside %.3f s against %.3f s cutting and asking, limit %.3f s; sh_binds %.3f s"
-      " against %.3f s searching, limit %.3f s" % (outside, cut, outside_limit, binds, search, binds_limit), file=sys.stderr)
+      " against %.3f s searching, limit %.3f s; medians of %d readings; inside sh_binds (#4816): sh_quote_open"
+      " %.4f s, sh_command_at %.4f s, sh_quoted_word_at %.4f s"
+      % (outside, cut, outside_limit, binds, search, binds_limit, ROUNDS, quote_open, command_at, quoted_word),
+      file=sys.stderr)
 PY
 longlines="$(python3 -B "$T/longlines.py" "$DIR/slack_drafts_only_gate.py" 2>"$T/longlines.err")"
 check "a shortcut costs a long line no more than the reading it stands in for (#4427)" "$longlines"
