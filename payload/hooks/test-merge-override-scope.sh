@@ -49,7 +49,7 @@ MERGE="gh pr me""rge"
 # and -C below, so the hooks the cases run and the README check would read the hook's repository.
 # Every case runs without them. rct_repo still clears them itself, so the case that sets them
 # can show it does.
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_NAMESPACE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT
 
 passed=0
 failed=0
@@ -278,7 +278,7 @@ mkdir -p "$WORK/rct/bin" "$WORK/rct/approvals"
 # Started from a git hook the suite inherits git's own variables, and a GIT_DIR there outranks
 # -C: the remote below would be added to the repository the hook belongs to. So the checkout is
 # made with none of them carried.
-GIT_OWN="GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY"
+GIT_OWN="GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_NAMESPACE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT"
 rct_repo() {  # $1 = the folder to make the checkout in
   # shellcheck disable=SC2086 # a list of names by design
   ( unset $GIT_OWN; git init -q "$1" && git -C "$1" remote add origin "https://github.com/acme/widget.git" )
