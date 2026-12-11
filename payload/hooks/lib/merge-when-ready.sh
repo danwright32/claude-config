@@ -3304,11 +3304,12 @@ EOF_VIEW
   # merges (claude-config#4770, see ahead_switch).
   [ -n "$ahead_asked" ] || { ahead_asked=1; ahead_switch; }
 
+  # An approval this run's update dropped stops here, in line or not (lib/merge-approval-dropped.sh).
+  approval_check || continue
+
   # The repository's turn, before any update, wait or lessons review is spent on a head another
   # helper's merge would put behind (claude-config#1515). Each look while waiting still reads the
   # pull request, so one merged or closed meanwhile stops here as it would have anyway.
-  # An approval this run's update dropped stops here, in line or not (lib/merge-approval-dropped.sh).
-  approval_check || continue
   if ! turn_check; then
     # GitHub is read in line only every LINE_LOOK, to see this pull request is still open: at one
     # read a minute a line of 15 waiters spent about 900 of the account's 5,000 GraphQL points an
