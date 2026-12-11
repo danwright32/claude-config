@@ -12,8 +12,9 @@ place of running gh itself:
     stop_exit(WHAT)            the reader's last word, the shell's sentence, and exit 75.
     floor(LIMIT)               the floor for a bucket of LIMIT.
 
-The run is GHA_RUN, set here to this process when nothing set it, and passed to every call, so a
-stop found by one call holds for the rest of the process and for any shell reader it starts.
+The run is GHA_RUN, set here to this process and a random part when nothing set it (the system
+hands a process id out again), and passed to every call, so a stop found by one call holds for the
+rest of the process and for any shell reader it starts.
 """
 
 import os
@@ -26,7 +27,7 @@ HELPER = Path(__file__).resolve().with_name("gh-allowance.sh")
 STOP_EXIT = 75
 MARK = "STOPPED FOR THE GITHUB ALLOWANCE:"
 
-os.environ.setdefault("GHA_RUN", "py%d" % os.getpid())
+os.environ.setdefault("GHA_RUN", "py%d.%s" % (os.getpid(), os.urandom(4).hex()))
 
 
 class Stopped(Exception):

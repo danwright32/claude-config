@@ -18,7 +18,10 @@
 #                        list, gh issue list and gh api graphql, core for REST. REST's rate_limit
 #                        endpoint is never read for it: on 2026-10-09 its graphql entry said 4,876
 #                        left while GraphQL's own rateLimit said 502 (L82). gh's log never reaches
-#                        the caller; gh's own messages, its output and its exit do.
+#                        the caller; gh's own messages, its output and its exit do. The log holds
+#                        the answers' bodies, so it is read down a pipe and never put in a file,
+#                        and a listing's pages are held in memory: a call killed part way leaves
+#                        nothing of either on disk.
 #                        When an answer leaves its bucket under the floor, the answer is still
 #                        printed (it is good), and the RUN is stopped: every later gha_gh call in
 #                        it, in a command substitution or a child process too, returns
@@ -36,8 +39,10 @@
 # the same allowance, and GitHub's own figure is approximate (pr-review-report.sh, #1014).
 #
 # THE RUN is GHA_RUN, the id of the first shell to source this (exported, so a child process and the
-# Python twin share it). Its stop is a file in GH_ALLOWANCE_STATE_DIR (default TMPDIR) holding the
-# reset time and the sentence; it holds until GitHub's reset time, then lifts.
+# Python twin share it): its process id and a random part, since the system hands a process id out
+# again and a later process must not take up an older one's stop. Its stop is a file in
+# GH_ALLOWANCE_STATE_DIR (default TMPDIR) holding the reset time and the sentence; it holds until
+# GitHub's reset time, then lifts.
 #
 # Phase 2 of #4841 adds the wait for the reset: it belongs in gha_gh's check of gha_stopped, the one
 # place a stopped call is refused, and takes its sleep through GH_ALLOWANCE_SLEEP.
@@ -48,7 +53,7 @@
 GHA_FLOOR_DEFAULT=500
 GHA_STOP_EXIT=75
 GHA_MARK="STOPPED FOR THE GITHUB ALLOWANCE:"
-GHA_RUN="${GHA_RUN:-$$}"; export GHA_RUN
+GHA_RUN="${GHA_RUN:-$$.$RANDOM$RANDOM}"; export GHA_RUN
 GHA_SAID=""
 
 gha__num(){ case "$1" in ''|*[!0-9]*) printf '%s' "$2" ;; *) printf '%s' "$1" ;; esac; }
@@ -70,29 +75,26 @@ gha_floor(){   # $1 = the bucket's limit
   printf '%s' $(( f * lim / 5000 ))
 }
 
-# gh's GH_DEBUG=api log, file $1: each request is a block from "* Request at" to "* Request took"
-# and the blank line after it (gh 2.89, held by test-gh-allowance.sh against logs captured from it).
-# Sets GHA_R_RES, GHA_R_REM, GHA_R_LIM, GHA_R_RST from the last answer carrying rate limit headers
-# (empty when none did, as for an answer from gh's cache), GHA_R_NEXT from the last answer's Link
-# header, and prints everything outside the blocks, gh's own messages, to stderr.
-gha__read(){
-  local vals
-  GHA_R_RES=""; GHA_R_REM=""; GHA_R_LIM=""; GHA_R_RST=""; GHA_R_NEXT=""
-  vals="$(awk '
+# gh's GH_DEBUG=api log on standard input: each request is a block from "* Request at" to "* Request
+# took" and the blank line after it (gh 2.89, held by test-gh-allowance.sh against logs captured
+# from it). Prints one line of fields for gha__set: the resource, remaining, limit and reset of the
+# last answer carrying rate limit headers (empty when none did, as for an answer from gh's cache)
+# and the last answer's next page, from its Link header. Everything outside the blocks, gh's own
+# messages, goes to stderr once the log has ended, so it follows gh's output.
+gha__parse(){
+  awk '
     function val(s) { sub(/^[^:]*: */, "", s); sub(/ *$/, "", s); return s }
     function commit() {
       if (q_rem != "") { res = q_res; rem = q_rem; lim = q_lim; rst = q_rst }
-      if (q_ans) answered++
       nxt = q_nxt
     }
     { sub(/\r$/, "") }
-    /^\* Request at / { blk = 1; skip = 0; q_ans = 0; q_res = q_rem = q_lim = q_rst = q_nxt = ""; next }
+    /^\* Request at / { blk = 1; skip = 0; q_res = q_rem = q_lim = q_rst = q_nxt = ""; next }
     blk && /^\* Request took / { blk = 0; skip = 1; commit(); next }
     blk {
       if (substr($0, 1, 2) == "< ") {
         l = tolower($0)
-        if (l ~ /^< http\//) q_ans = 1
-        else if (l ~ /^< x-ratelimit-remaining: *[0-9]+ *$/) q_rem = val($0)
+        if (l ~ /^< x-ratelimit-remaining: *[0-9]+ *$/) q_rem = val($0)
         else if (l ~ /^< x-ratelimit-limit: *[0-9]+ *$/) q_lim = val($0)
         else if (l ~ /^< x-ratelimit-reset: *[0-9]+ *$/) q_rst = val($0)
         else if (l ~ /^< x-ratelimit-resource: /) q_res = val($0)
@@ -105,10 +107,21 @@ gha__read(){
       next
     }
     skip && /^$/ { skip = 0; next }
-    { skip = 0; print > "/dev/stderr" }
-    END { if (blk) commit(); printf "%s\037%s\037%s\037%s\037%s\037%d\n", res, rem, lim, rst, nxt, answered }' "$1")"
-  IFS=$'\037' read -r GHA_R_RES GHA_R_REM GHA_R_LIM GHA_R_RST GHA_R_NEXT GHA_R_ANSWERED <<< "$vals"
+    { skip = 0; said = said $0 "\n" }
+    END {
+      if (blk) commit()
+      printf "%s", said > "/dev/stderr"
+      printf "%s\037%s\037%s\037%s\037%s", res, rem, lim, rst, nxt
+    }'
 }
+# Sets GHA_R_RES, GHA_R_REM, GHA_R_LIM, GHA_R_RST and GHA_R_NEXT from gha__parse's line, and GHA_R_RC
+# from the exit gha__one puts after it.
+gha__set(){
+  GHA_R_RES=""; GHA_R_REM=""; GHA_R_LIM=""; GHA_R_RST=""; GHA_R_NEXT=""; GHA_R_RC=""
+  IFS=$'\037' read -r GHA_R_RES GHA_R_REM GHA_R_LIM GHA_R_RST GHA_R_NEXT GHA_R_RC <<< "$1"
+}
+gha__read(){ gha__set "$(gha__parse < "$1")"; }   # $1 = a file holding gh's log
+gha__sweep(){ find "$1" -maxdepth 1 -name 'gh-allowance-stop.*' -mtime +1 -delete 2>/dev/null; }
 
 # Judges the reading gha__read left: under the floor, the run is stopped until GitHub's reset.
 gha__judge(){
@@ -119,7 +132,7 @@ gha__judge(){
   said="the ${GHA_R_RES:-unnamed} allowance has $GHA_R_REM of ${GHA_R_LIM:-5000} left this hour, under the floor of $floor that bulk reads leave for merges and status checks (GH_ALLOWANCE_FLOOR)"
   if [ -n "$GHA_R_RST" ]; then said="$said, and GitHub resets it at $(gha_et "$GHA_R_RST")"; fi
   f="$(gha__stop_file)"
-  find "$(dirname "$f")" -maxdepth 1 -name 'gh-allowance-stop.*' -mtime +1 -delete 2>/dev/null
+  gha__sweep "${f%/*}"
   printf '%s\t%s\n' "${GHA_R_RST:-0}" "$said" > "$f.$$" && mv "$f.$$" "$f" \
     || echo "gh-allowance: the stop could not be written to $f, so later calls in this run are not held to the floor." >&2
 }
@@ -143,20 +156,28 @@ gha_stop_exit(){   # $1 = what stopped, as a person names it ("the merge gap rep
   exit "$GHA_STOP_EXIT"
 }
 
+# Whether `gh ARGS` asks GitHub anything: these words only read or write gh's own settings on this Mac.
+gha__asks(){
+  case "${1:-}" in ''|auth|config|alias|completion|help|version|--help|--version) return 1 ;; esac
+  return 0
+}
+
 gha__one(){
-  local err rc
-  err="$(mktemp "${TMPDIR:-/tmp}/gh-allowance-log.XXXXXX")" \
-    || { echo "gh-allowance: no temporary file could be made for gh's log, so the call was not made." >&2; return 1; }
-  GH_DEBUG=api "${GH_ALLOWANCE_GH:-gh}" "$@" 2>"$err"; rc=$?
-  gha__read "$err"
-  rm -f "$err"
+  local vals rc unread
+  # gh's output goes straight to the caller's and its log down a pipe to the reader, so no file ever
+  # holds the answers' bodies, whatever ends the call. errexit is put off inside, so a failing gh
+  # still has its exit read.
+  { vals="$(set +e; { GH_DEBUG=api "${GH_ALLOWANCE_GH:-gh}" "$@" 2>&1 >&3 3>&-; } | gha__parse 3>&-
+            printf '\037%s' "${PIPESTATUS[0]}")"; } 3>&1
+  gha__set "$vals"
+  rc="$(gha__num "$GHA_R_RC" 1)"
   gha__judge
-  # GitHub answered, gh logged it, and no answer carried the headers: gh's log is not the shape this
-  # reads, so the floor is not being kept. Said once a run, so it is never silent (L551).
-  if [ "$rc" -eq 0 ] && [ "${GHA_R_ANSWERED:-0}" -gt 0 ] && [ -z "$GHA_R_REM" ]; then
-    err="$(gha__stop_file).unread"
-    [ -e "$err" ] || { : > "$err" 2>/dev/null
-      echo "gh-allowance: gh logged GitHub's answer with no rate limit headers in it, so this run is not held to the allowance floor: gh's log may have changed shape (test-gh-allowance.sh holds the shape this reads)." >&2; }
+  # gh asked GitHub, it worked, and no allowance header was read, whatever its log looked like: the
+  # floor is not being kept. Said once a run, so it is never silent (L551).
+  if [ "$rc" -eq 0 ] && [ -z "$GHA_R_REM" ] && gha__asks "$@"; then
+    unread="$(gha__stop_file).unread"
+    [ -e "$unread" ] || { gha__sweep "${unread%/*}"; : > "$unread" 2>/dev/null
+      echo "gh-allowance: no allowance header was read from gh's log of \`gh ${1:-} ${2:-}\` (GH_DEBUG=api), so that call was not held to the allowance floor. An answer from gh's cache carries none; otherwise gh's log has changed shape and nothing in this run is held (test-gh-allowance.sh holds the shape this reads). Said once a run." >&2; }
   fi
   return "$rc"
 }
@@ -165,7 +186,7 @@ gha__one(){
 # query is in the endpoint is paged; fields would be sent again on every page, so a call carrying
 # them is refused (64) rather than paged wrong.
 gha__paginate(){
-  local args=() a ep_i=-1 slurp=0 jq=0 take=0 pages="" rc
+  local args=() a ep_i=-1 slurp=0 jq=0 take=0 pages="" page last rc
   shift
   for a in "$@"; do
     if [ "$take" = 1 ]; then args+=("$a"); take=0; continue; fi
@@ -189,20 +210,26 @@ gha__paginate(){
   done
   [ "$ep_i" -ge 0 ] || { echo "gh-allowance: gha_gh api --paginate was given no endpoint. Nothing was asked." >&2; return 64; }
   if [ "$slurp" = 1 ] && [ "$jq" = 1 ]; then echo "gh-allowance: --slurp does not go with --jq or --template, as in gh. Nothing was asked." >&2; return 64; fi
-  if [ "$slurp" = 1 ]; then pages="$(mktemp "${TMPDIR:-/tmp}/gh-allowance-pages.XXXXXX")" || { echo "gh-allowance: no temporary file could be made for the pages. Nothing was asked." >&2; return 1; }; fi
   while :; do
-    if [ -n "$pages" ]; then gha__one api "${args[@]}" >> "$pages"; else gha__one api "${args[@]}"; fi
-    rc=$?
-    if [ "$rc" -ne 0 ]; then [ -z "$pages" ] || rm -f "$pages"; return "$rc"; fi
+    if [ "$slurp" = 1 ]; then
+      # The pages are held here, never in a file. A page is read in a command substitution, which
+      # keeps nothing gha__one set, so its exit and the next page come back on a last line.
+      page="$(gha__one api "${args[@]}"; printf '\n%s\t%s' "$?" "$GHA_R_NEXT")"
+      last="${page##*$'\n'}"; page="${page%$'\n'*}"
+      rc="$(gha__num "${last%%$'\t'*}" 1)"; GHA_R_NEXT="${last#*$'\t'}"
+      pages="$pages$page"$'\n'
+    else
+      gha__one api "${args[@]}"; rc=$?
+    fi
+    [ "$rc" -eq 0 ] || return "$rc"
     [ -n "$GHA_R_NEXT" ] || break
     if gha_stopped; then
       printf '%s %s. The listing stopped before its next page, so what was printed is partial.\n' "$GHA_MARK" "$GHA_SAID" >&2
-      [ -z "$pages" ] || rm -f "$pages"
       return "$GHA_STOP_EXIT"
     fi
     args[$ep_i]="$GHA_R_NEXT"
   done
-  if [ -n "$pages" ]; then jq -s . "$pages"; rc=$?; rm -f "$pages"; return "$rc"; fi
+  if [ "$slurp" = 1 ]; then printf '%s' "$pages" | jq -s .; rc=$?; return "$rc"; fi
   return 0
 }
 

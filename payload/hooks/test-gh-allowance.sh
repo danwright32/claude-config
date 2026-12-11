@@ -294,6 +294,96 @@ python3 "$WORKDIR/twin.py" "$DIR/lib" two >/dev/null 2>&1
 out="$(run_sh 'gha_gh api x; echo "rc=$?"')"
 check "#4841 a stop the Python twin found holds for the shell in the same run" "rc=75" "$out"
 
+# =================================================================================================
+# 7. A run that reads GitHub and finds no allowance header at all says so once, whatever gh's log
+#    looks like: a gh that logs nothing under GH_DEBUG=api leaves the floor off, and silence would
+#    read as the floor being kept (L551).
+# =================================================================================================
+cat > "$WORKDIR/bin/gh-quiet" <<'GH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$FAKE_LOG"
+[ "${1:-}" != fail ] || { echo "gh: no such thing" >&2; exit 1; }
+echo '[1]'
+GH
+chmod +x "$WORKDIR/bin/gh-quiet"
+scenario
+out="$(GH_ALLOWANCE_GH="$WORKDIR/bin/gh-quiet" run_sh 'gha_gh api x; gha_gh pr list --repo a/b; echo "rc=$?"')"
+check_eq "#4841 a gh that logs nothing of its answers is said, once a run" "1" "$(grep -c "not held to the allowance floor" <<< "$out")"
+check "#4841 ... and the calls are still made" "rc=0" "$out"
+scenario
+out="$(GH_ALLOWANCE_GH="$WORKDIR/bin/gh-quiet" run_sh 'gha_gh auth token -u someone; gha_gh fail')"
+check_not "#4841 a command that asks GitHub nothing, or that failed, is not a missing reading" "not held" "$out"
+
+# =================================================================================================
+# 8. gh's log holds the answers' bodies, so no copy of it or of a listing's pages is left on disk,
+#    whatever ends the call: here the whole process group is killed while gh is answering, as a
+#    reader's deadline and the Python twin's timeout do.
+# =================================================================================================
+cat > "$WORKDIR/bin/gh-hold" <<'GH'
+#!/usr/bin/env bash
+n=$(( $(cat "$HOLD_DIR/n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$HOLD_DIR/n"
+if [ "$n" -ge "$HOLD_ON" ]; then
+  printf '* Request at 2026-12-10\n< HTTP/2.0 200 OK\n\n{"private": "body"}\n' >&2
+  : > "$HOLD_DIR/started"
+  exec sleep 60
+fi
+printf '* Request at 2026-12-10\n< HTTP/2.0 200 OK\n< Link: <https://api.github.com/x?page=2>; rel="next"\n< X-Ratelimit-Limit: 5000\n< X-Ratelimit-Remaining: 4000\n< X-Ratelimit-Reset: 1796938557\n< X-Ratelimit-Resource: core\n\n[1]\n\n* Request took 1ms\n\n' >&2
+echo '[1]'
+GH
+chmod +x "$WORKDIR/bin/gh-hold"
+cat > "$WORKDIR/kill.py" <<'PYK'
+import os, signal, subprocess, sys, time
+helper, hold_dir, tmp = sys.argv[1], sys.argv[2], sys.argv[3]
+env = dict(os.environ, TMPDIR=tmp, HOLD_DIR=hold_dir)
+proc = subprocess.Popen(["bash", helper, "gh"] + sys.argv[4:], env=env, start_new_session=True,
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+deadline = time.time() + 30
+while not os.path.exists(os.path.join(hold_dir, "started")) and time.time() < deadline and proc.poll() is None:
+    time.sleep(0.02)
+print("started" if os.path.exists(os.path.join(hold_dir, "started")) else "never started")
+try:
+    os.killpg(proc.pid, signal.SIGKILL)
+except OSError:
+    pass
+proc.wait()
+print("left:", sorted(os.listdir(tmp)))
+PYK
+killed(){   # $1 = the call gh holds on, then the gh arguments; in the scenario just made
+  local on="$1"; shift
+  mkdir -p "$FAKE_DIR/hold" "$FAKE_DIR/tmp"
+  GH_ALLOWANCE_GH="$WORKDIR/bin/gh-hold" HOLD_ON="$on" python3 "$WORKDIR/kill.py" "$LIB" "$FAKE_DIR/hold" "$FAKE_DIR/tmp" "$@" 2>&1
+}
+scenario
+out="$(killed 1 api repos/a/b)"
+check "#4841 the call was killed while gh was answering" "started" "$out"
+check "#4841 ... and nothing of gh's log is left behind" "left: []" "$out"
+scenario
+out="$(killed 2 api --paginate --slurp "repos/a/b/branches?per_page=100")"
+check "#4841 a paged listing was killed on its second page" "started" "$out"
+check "#4841 ... and neither the log nor the pages read so far are left behind" "left: []" "$out"
+
+# =================================================================================================
+# 9. The run is more than a process id, which the system hands out again: a stop left under the id
+#    alone does not hold a later process that was given the same one.
+# =================================================================================================
+scenario $'core 4000 5000 1796938557 -\t[1]'
+out="$(unset GHA_RUN; run_sh 'printf "9999999999\tan older process\n" > "$GH_ALLOWANCE_STATE_DIR/gh-allowance-stop.$$"; gha_gh api x; echo "rc=$?"')"
+check "#4841 a stop filed under this process id alone does not hold this run" "rc=0" "$out"
+cat > "$WORKDIR/reuse.py" <<'PYR'
+import os, sys
+sys.path.insert(0, sys.argv[1])
+import gh_allowance
+with open(os.path.join(os.environ["GH_ALLOWANCE_STATE_DIR"], "gh-allowance-stop.py%d" % os.getpid()), "w") as fh:
+    fh.write("9999999999\tan older process\n")
+try:
+    print("ran", gh_allowance.run(["api", "x"]).returncode)
+except gh_allowance.Stopped as e:
+    print("stopped:", e.said)
+PYR
+scenario $'core 4000 5000 1796938557 -\t[1]'
+out="$(unset GHA_RUN; python3 "$WORKDIR/reuse.py" "$DIR/lib" 2>&1)"
+check_eq "#4841 Python: nor does one filed under the Python process id alone" "ran 0" "$out"
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
