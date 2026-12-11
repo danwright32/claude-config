@@ -670,6 +670,9 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     lists: Record<string, Record<string, unknown>[] | string>
     // The exit code gh fails a list of pull requests with, where it is not 1: 4 is gh not signed in.
     listExit?: number
+    // What GitHub lists as the pull requests that close an issue, by the issue's number, as its
+    // GraphQL API answers for them; a string is the error gh fails that question with.
+    closers?: Record<string, Record<string, unknown>[] | string>
     // git failing to list a checkout's remotes.
     remotesFail?: boolean
     // The programs mod-kit's write reader does not know: asked about a command of one, it answers a run.
@@ -992,6 +995,13 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
       const head = argv.indexOf('--head')
       const listed = tctl.lists[head === -1 ? '*' : (argv[head + 1] as string)] ?? []
       return typeof listed === 'string' ? answer({ exitCode: tctl.listExit ?? 1, stdout: '', stderr: listed }) : answer(ok(JSON.stringify(listed)))
+    }
+    if (argv[0] === 'gh' && argv[1] === 'api' && argv[2] === 'graphql' && argv.some(a => a.includes('closedByPullRequestsReferences'))) {
+      counts.gh.push(argv)
+      const issue = (argv.find(a => a.startsWith('issue=')) ?? '').slice('issue='.length)
+      const listed = tctl.closers?.[issue] ?? []
+      if (typeof listed === 'string') return answer({ exitCode: 1, stdout: '', stderr: listed })
+      return answer(ok(JSON.stringify({ data: { repository: { issue: { closedByPullRequestsReferences: { totalCount: listed.length, nodes: listed } } } } })))
     }
     if (argv[0] === 'gh') {
       counts.gh.push(argv)

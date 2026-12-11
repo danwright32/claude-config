@@ -58,6 +58,11 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1
 }
+. "$DIR/lib/slack-drafts-gate-cost-reads.sh" || {
+  echo "FAIL: $(basename "$0"): lib/slack-drafts-gate-cost-reads.sh is missing, so what the cost cases judged cannot be read. Refusing to run."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 
 # The helpers every case is driven through, copied as they are into each of the six suites: the
 # gate knows a shell function only where the text calling it defines it (lib/unknown-program.py,
@@ -2187,53 +2192,6 @@ if isinstance(before, str) and re.fullmatch("[0-9a-f]{40}", before) and before.s
   within() {  # <case> <the limit in units, in words>
     if [ -n "$ref_tree" ]; then printf '%s percent of what the gate at %s takes on this machine in the same run' "$(cost_reference "$1")" "${ref_commit:0:9}"; else printf '%s' "$2"; fi
   }
-  # reads_under <cache folder> <folder>: how many paths under the folder the judgements kept in that
-  # cache asked about, or "none kept" where the cache holds no judgement (#4870). Every question the
-  # kept record holds about a path counts: a read, its first bytes, whether it is there or is a
-  # file, folder or link, its real path, a folder's entries, and a pattern, taken as the folder
-  # before its first wildcard, as cost.py's untouched() takes it. A path written from the
-  # directory the judgement ran in is not counted: the suite's judgements run in /, never in the
-  # checkout.
-  # reads_under <cache folder> <folder> list: those paths themselves, for a failure to name.
-  # reads_under <cache folder> <folder> count|list <control cache folder>: leaving out every path the
-  # judgements kept in the control cache asked about. The gate asks whether files beside itself are
-  # there on any script it judges, whatever the script, so a control judgement of a script that
-  # touches nothing gives those questions, which belong to the gate's code and not to its input.
-  reads_under() {
-    python3 -B - "$@" <<'PY' 2>&1
-import json, os, re, sys
-under = os.path.realpath(sys.argv[2]).rstrip(os.sep) + os.sep
-PATHS = ("read", "head", "isfile", "isdir", "exists", "lexists", "islink", "realpath", "listdir", "dirsplit", "glob")
-def asked_in(d):
-    kept, asked = 0, set()
-    for name in sorted(os.listdir(d)):
-        if not name.endswith(".json") or name.startswith("parse-"):
-            continue
-        with open(os.path.join(d, name)) as f:
-            entry = json.load(f)
-        kept += 1
-        for q in entry["reads"]:
-            if not (isinstance(q, list) and len(q) >= 2 and q[0] in PATHS and isinstance(q[1], list) and q[1] and isinstance(q[1][0], str)):
-                continue
-            p = q[1][0]
-            if q[0] == "glob":
-                fixed = re.split(r"[*?\[]", p, maxsplit=1)[0]
-                p = fixed[:fixed.rfind(os.sep)] or os.sep
-            if os.path.isabs(p) and (os.path.realpath(p) + os.sep).startswith(under):
-                asked.add(os.path.realpath(p))
-    return kept, asked
-kept, asked = asked_in(sys.argv[1])
-if len(sys.argv) > 4:
-    control_kept, control = asked_in(sys.argv[4])
-    if not control_kept:
-        print("the control cache %s holds no judgement, so the gate's own questions are not known" % sys.argv[4]); sys.exit()
-    asked -= control
-if len(sys.argv) > 3 and sys.argv[3] == "list":
-    print(", ".join(sorted(asked)))
-else:
-    print(len(asked) if kept else "none kept")
-PY
-  }
   # Seen on kept judgements made up here: one that only asks whether a checkout file is there,
   # lists a checkout folder and matches a pattern in one has still asked about the checkout, and a
   # question kept with two parts, or one about a file elsewhere, is not counted and breaks nothing.
@@ -2246,15 +2204,34 @@ PY
     check "a judgement that only asks whether a checkout file is there, lists a checkout folder and matches a pattern in one is counted as asking about three checkout paths (#4870)" "$([ "$asked" = 3 ] && echo ok || echo "it counted '$asked'")"
     asked="$(reads_under "$asked_dir" "$REPO" count "$asked_ctl")/$(reads_under "$asked_dir" "$REPO" list "$asked_ctl")"
     check "a checkout path a control judgement also asked about is left out of that count, and the others are not (#4870)" "$([ "$asked" = "2/$(realpath "$REPO")/payload/hooks, $(realpath "$REPO")/tests" ] && echo ok || echo "it gave '$asked'")"
+    # Seen on a folder of kept caches made up here: only the one whose judgement asked about the named
+    # gate's folder is counted, so the reference gate's caches beside it are not (#4932).
+    asked_row="$(mktemp -d "$T/asked-row.XXXXXX")"; asked_none="$(mktemp -d "$T/asked-none.XXXXXX")"; mkdir -p "$asked_row/tree" "$asked_row/reference"
+    python3 -B -c 'import json, sys; r, g = sys.argv[1], sys.argv[2]; json.dump({"reads": [["exists", [g + "/lib"], ["ok", True]], ["read", [r + "/claude-sync"], ["ok", "x"]]]}, open(sys.argv[3], "w"))' "$REPO" "$asked_row/gate" "$asked_row/tree/entry.json"
+    python3 -B -c 'import json, sys; r = sys.argv[1]; json.dump({"reads": [["read", [r + "/tests/x.sh"], ["ok", "x"]]]}, open(sys.argv[2], "w"))' "$REPO" "$asked_row/reference/entry.json"
+    python3 -B -c 'import json, sys; json.dump({"reads": [["read", ["/etc/hosts"], ["ok", "x"]]]}, open(sys.argv[1], "w"))' "$asked_none/entry.json"
+    asked="$(reads_under "$asked_row" "$REPO" list "$asked_none" "$asked_row/gate")"
+    check "over a folder of caches, only the judgements of the gate named are counted (#4932)" "$([ "$asked" = "$(realpath "$REPO")/claude-sync" ] && echo ok || echo "it gave '$asked'")"
   fi
+  cost_control
+  # EVERY ROW THAT JUDGES CLAUDE-SYNC JUDGES THE REFERENCE COMMIT'S COPY (#4932), as the cold row
+  # judges its copy of the suite (#4870): claude-sync and the libs it sources grow with most merges,
+  # and judged against the reference gate's reading of the commit's own copy, that growth moved the
+  # share with no change to the gate. On one frozen input the share moves only when the gate's code
+  # does. With no reference tree there is no frozen copy, and the rows judge this tree's.
+  lesson_cs="$CS"; [ -z "$ref_tree" ] || lesson_cs="$ref_tree/claude-sync"
   several="one-lesson"
   lesson_ceiling="$(cost_limit one-lesson)"
   ref_on one-lesson "$ref_tree/claude-sync lesson L174"
-  cost="$(SLACK_GATE_COST_LABEL=one-lesson SLACK_GATE_COST_SAMPLES=3 SLACK_GATE_CACHE_DIR="$(mktemp -d "$T/cold.XXXXXX")" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$HOOK" "$CS" "$lesson_ceiling" L174 2>&1)"
+  one_cache="$(row_cache)"
+  cost="$(SLACK_GATE_COST_LABEL=one-lesson SLACK_GATE_COST_SAMPLES=3 SLACK_GATE_CACHE_DIR="$one_cache" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$HOOK" "$lesson_cs" "$lesson_ceiling" L174 2>&1)"
   cost_case "one claude-sync lesson is judged within $(within one-lesson "$lesson_ceiling units of the yardstick") on $(uname -s) (#2784, #3170, #4054)" "$cost" "#4054"
+  frozen_reads one-lesson "$(dirname "$one_cache")" "$DIR"
   ref_on three-lessons "$ref_tree/claude-sync lesson L174 ; $ref_tree/claude-sync lesson L290 ; $ref_tree/claude-sync lesson L656"
-  cost="$(SLACK_GATE_COST_LABEL=three-lessons SLACK_GATE_CACHE_DIR="$(mktemp -d "$T/cold.XXXXXX")" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$HOOK" "$CS" 66 L174 L290 L656 2>&1)"
+  three_cache="$(row_cache)"
+  cost="$(SLACK_GATE_COST_LABEL=three-lessons SLACK_GATE_CACHE_DIR="$three_cache" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$HOOK" "$lesson_cs" 66 L174 L290 L656 2>&1)"
   cost_case "three claude-sync lessons in one line are judged within $(within three-lessons "66 units of the yardstick") (#2784, #4054)" "$cost" "#4054"
+  frozen_reads three-lessons "$(dirname "$three_cache")" "$DIR"
   ref_off
   # The rule itself, on records (SLACK_GATE_COST_REPLAY): each judgement carries its processor
   # seconds and, as "reference", the reference gate's readings taken after it, in order. The tree's
@@ -2524,12 +2501,14 @@ PY
     # rise: the slowed copy against the gate itself as its reference, on this machine in this run,
     # must fail, on every run, so the rule is seen to catch a rise wherever it is seen to pass one.
     # And in units, as before: its reading must be past a quarter over the one lesson reading.
-    cost="$(SLACK_GATE_COST_REFERENCE_HOOK="$HOOK" SLACK_GATE_COST_OVER_REFERENCE="$(cost_reference one-lesson)" SLACK_GATE_COST_LABEL=slow-reader SLACK_GATE_COST_HELD_PAST=1 SLACK_GATE_COST_ATTEMPTS=1 SLACK_GATE_CACHE_DIR="$(mktemp -d "$T/cold.XXXXXX")" HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET=1000000000 python3 -B "$T/cost.py" "$slow/slack-drafts-only-gate.sh" "$CS" "$over" L174 2>&1)"
+    slow_cache="$(row_cache)"
+    cost="$(SLACK_GATE_COST_REFERENCE_HOOK="$HOOK" SLACK_GATE_COST_OVER_REFERENCE="$(cost_reference one-lesson)" SLACK_GATE_COST_LABEL=slow-reader SLACK_GATE_COST_HELD_PAST=1 SLACK_GATE_COST_ATTEMPTS=1 SLACK_GATE_CACHE_DIR="$slow_cache" HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET=1000000000 python3 -B "$T/cost.py" "$slow/slack-drafts-only-gate.sh" "$lesson_cs" "$over" L174 2>&1)"
     case "$cost" in
       "judging it took"*"the reference gate took"*) planted=ok ;;
       *) planted="the slowed gate was not failed against the gate itself: ${cost:0:400}" ;;
     esac
     check "a gate whose reader is eleven times as slow fails against the gate itself as its reference, past $(cost_reference one-lesson) percent over it (#4054)" "$planted"
+    frozen_reads slow-reader "$(dirname "$slow_cache")" "$slow"
     slow_units="$(sed -n 's/^slow-reader .*: \([0-9.]*\) (.*/\1/p' "$T/cost.log" | sed -n 1p)"
     cost="$(awk -v u="$slow_units" -v o="$over" 'BEGIN { if (u == "") print "no slow-reader line in the cost log"; else if (u + 0 > o + 0) print "ok"; else printf "the slowed gate read %s units, no dearer than %s, so the yardstick moved with the gate", u, o }')"
     check "a gate whose reader is eleven times as slow is measured as dearer, past $over against $base (#2918)" "$cost"
@@ -2631,12 +2610,7 @@ if [ -n "$CS" ] && [ -n "$REPO" ] && [ -f "$REPO/tests/test-claude-sync.sh" ]; t
   # cannot move the share. A judgement that ran out of the gate's seconds is not kept, so there it
   # is not known, and the run says so (L411).
   if [ -n "$ref_tree" ]; then
-    # The control: the same gate judging, from an empty cache, a script outside the checkout that
-    # names nothing of it, so whatever of the checkout it asks about is the gate's own question.
-    control_cache="$(mktemp -d "$T/control.XXXXXX")"
-    printf '#!/bin/bash\nmkdir -p "$1"\nls "$1"\n' > "$T/control.sh"
-    python3 -B -c 'import json, sys; print(json.dumps({"session_id": "s", "transcript_path": "/tmp/t.jsonl", "cwd": "/", "permission_mode": "auto", "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "bash " + sys.argv[1], "description": "d"}, "tool_use_id": "t"}))' "$T/control.sh" \
-      | SLACK_GATE_CACHE_DIR="$control_cache" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING -u SLACK_GATE_PHASE_LOG bash "$HOOK" > /dev/null 2>&1
+    # control_cache is the control the lesson rows are read against, made where they are.
     cold_reads="$(reads_under "$cold_cache" "$REPO" count "$control_cache")/$(reads_under "$cold_cache" "$ref_tree")"
     case "$cold_reads" in
       0/[1-9]*) check "the cold judgement of bash tests/test-claude-sync.sh asks about the reference commit's copy and no path of this checkout, so an edit here cannot move its share (#4870)" ok ;;
@@ -2646,8 +2620,7 @@ if [ -n "$CS" ] && [ -n "$REPO" ] && [ -f "$REPO/tests/test-claude-sync.sh" ]; t
     # THIS TREE'S OWN COPY (suite-live, #4870), read against a limit of its own and printed with the
     # other cases, failing no run alone: it moves with every edit to what it reads, so main's runs
     # watch its share instead (tools/gate-cost-rows.py), where a sustained rise turns main red. Its
-    # name starts as the cold case's, so tools/ci-cold-cost-streak.sh reads it running out too. Its
-    # cache is the one the warm case below reads back.
+    # name starts as the cold case's, so tools/ci-cold-cost-streak.sh reads it running out too.
     live_ceiling="$(cost_limit suite-live)"
     live_within="$(limit_words "$live_ceiling" "$(cost_unit suite-live)")"
     cost="$(SLACK_GATE_COST_LABEL=suite-live SLACK_GATE_COST_UNIT="$(cost_unit suite-live)" SLACK_GATE_COST_RAN_OUT_UNMEASURED=1 SLACK_GATE_PHASE_LOG="$warm_phases" SLACK_GATE_CACHE_DIR="$warm" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$HOOK" "$CS" "$live_ceiling" --line "bash $REPO/tests/test-claude-sync.sh" 2>&1)"
@@ -2689,9 +2662,8 @@ if [ -n "$CS" ] && [ -n "$REPO" ] && [ -f "$REPO/tests/test-claude-sync.sh" ]; t
   # Where that judgement's time went, phase by phase (#3170): the gate writes one line per judgement
   # to SLACK_GATE_PHASE_LOG, collected here for each cold judgement cost.py made and printed at the
   # end of this part, so a slow runner's log says which part of the gate grew. The warm judgement
-  # below names the file the judgement that filled its cache named (warm_phases: suite-live's, or
-  # this one where there is no reference tree), since the variable is part of the cache's key, and
-  # is answered from the cache.
+  # below reads this judgement's cache back, the frozen copy's where there is a reference tree
+  # (#4932), and names this same file, since the variable is part of the cache's key.
   cold_phases="$(grep -c '^phases: ' "$T/phases.log" 2>/dev/null || true)"
   if [ "${cold_phases:-0}" -ge 1 ] 2>/dev/null; then
     # Printed after the note with every cost reading, below, in one note with this tree's copy's:
@@ -2716,12 +2688,14 @@ if [ -n "$CS" ] && [ -n "$REPO" ] && [ -f "$REPO/tests/test-claude-sync.sh" ]; t
   # cannot refuse it first and the units decide. Measured 2026-11-17: 95.6 units on the personal
   # MacBook against 41.0 for the gate itself.
   if [ -f "$T/slow-gate/slack-drafts-only-gate.sh" ]; then
-    cost="$(SLACK_GATE_COST_LABEL=suite-slowed SLACK_GATE_COST_HELD_PAST=1 SLACK_GATE_COST_UNIT="$cold_unit" SLACK_GATE_COST_ATTEMPTS=1 SLACK_GATE_CACHE_DIR="$(mktemp -d "$T/cold.XXXXXX")" HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET=1000000000 python3 -B "$T/cost.py" "$T/slow-gate/slack-drafts-only-gate.sh" "$CS" "$cold_ceiling" --line "bash $REPO/tests/test-claude-sync.sh" 2>&1)"
+    slowed_cache="$(row_cache)"
+    cost="$(SLACK_GATE_COST_LABEL=suite-slowed SLACK_GATE_COST_HELD_PAST=1 SLACK_GATE_COST_UNIT="$cold_unit" SLACK_GATE_COST_ATTEMPTS=1 SLACK_GATE_CACHE_DIR="$slowed_cache" HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET=1000000000 python3 -B "$T/cost.py" "$T/slow-gate/slack-drafts-only-gate.sh" "$CS" "$cold_ceiling" --line "$cold_cmd" 2>&1)"
     case "$cost" in
       "judging it took"*) cost=ok ;;
       ok) cost="the slowed gate read within $cold_within so this limit passes a gate that slow: $(grep '^suite-slowed' "$T/cost.log")" ;;
     esac
     check "a gate whose reader is eleven times as slow is past the limit of $cold_within for bash tests/test-claude-sync.sh on $(uname -s) (#3167)" "$cost"
+    frozen_reads suite-slowed "$(dirname "$slowed_cache")" "$T/slow-gate"
   else
     # With a claude-sync to judge the copy is always made above, so its absence is a fault, not a skip.
     check "a gate whose reader is eleven times as slow is past the limit of $cold_within for bash tests/test-claude-sync.sh on $(uname -s) (#3167)" "the slowed copy of the gate was not made at $T/slow-gate, so this limit was not seen to fail"
@@ -2730,8 +2704,10 @@ if [ -n "$CS" ] && [ -n "$REPO" ] && [ -f "$REPO/tests/test-claude-sync.sh" ]; t
   # filled, it is unmeasured.
   # Judged again with nothing changed, it is answered from the judgement cache: every file it read
   # and every disk test it answered is checked again, and nothing is walked.
-  cost="$(SLACK_GATE_COST_LABEL=suite-warm SLACK_GATE_PHASE_LOG="$warm_phases" SLACK_GATE_CACHE_DIR="$warm" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$HOOK" "$CS" 6 --line "bash $REPO/tests/test-claude-sync.sh" 2>&1)"
+  warm_cache="$cold_cache"
+  cost="$(SLACK_GATE_COST_LABEL=suite-warm SLACK_GATE_PHASE_LOG="$T/phases.log" SLACK_GATE_CACHE_DIR="$warm_cache" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$HOOK" "$CS" 6 --line "$cold_cmd" 2>&1)"
   cost_case "judged a second time, bash tests/test-claude-sync.sh takes at most 6 units of the yardstick, from the cache (#2918)" "$cost"
+  frozen_reads suite-warm "$warm_cache"
   # What a cached case answers, on doctored records in place of the gate (#3170, L1): cost.py's own
   # loop and verdict, replayed (SLACK_GATE_COST_REPLAY), so no gate runs and each takes a fraction of
   # a second. The first is run 44965167694's own record (2026-11-21, a Linux runner at 0.151 s a
@@ -3126,12 +3102,12 @@ PY
   mkdir -p "$short" && cp "$HOOK" "$short/" && cp -R "$DIR/lib" "$short/lib" \
     && sed 's/^BUDGET_SECONDS = 11$/BUDGET_SECONDS = 0.2/' "$DIR/slack_drafts_only_gate.py" > "$short/slack_drafts_only_gate.py"
   if grep -q '^BUDGET_SECONDS = 0\.2$' "$short/slack_drafts_only_gate.py" 2>/dev/null; then
-    short_cold="$(mktemp -d "$T/cold.XXXXXX")"
+    short_cold="$(row_cache)"
     ref_on short-budget "$ref_tree/claude-sync lesson L174"
     # The gate judged here is the copy in $short, where no changed path can be.
     check "the short budget case, handed the list of what a change touches, names the gate's folder in the checkout (#4054)" \
       "$(if [ -z "${SLACK_GATE_COST_CHANGED:-}" ] || [ "${SLACK_GATE_COST_GATE_DIR:-}" = "$DIR" ]; then echo ok; else echo "it is handed the list and names '${SLACK_GATE_COST_GATE_DIR:-}' as the gate's folder, not $DIR, so a change to the gate's code is looked for beside the copy"; fi)"
-    cost="$(SLACK_GATE_COST_LABEL=short-budget SLACK_GATE_COST_SAMPLES=3 SLACK_GATE_CACHE_DIR="$short_cold" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$short/slack-drafts-only-gate.sh" "$CS" "$(cost_limit short-budget)" L174 2>&1)"
+    cost="$(SLACK_GATE_COST_LABEL=short-budget SLACK_GATE_COST_SAMPLES=3 SLACK_GATE_CACHE_DIR="$short_cold" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$short/slack-drafts-only-gate.sh" "$lesson_cs" "$(cost_limit short-budget)" L174 2>&1)"
     if [ "$cost" = ok ] && ! grep -q '^short-budget .*ran out on this machine' "$T/cost.log"; then
       cost="the copy with a budget of 0.2 s did not run out of it, so the step clock reading was never taken: $(grep '^short-budget' "$T/cost.log")"
     fi
@@ -3150,19 +3126,22 @@ PY
       sb_n="judged from ${sb_n:-0} reading(s), ${sb_out:-0} of them where the seconds ran out: ${sb_line:-no short-budget line in the cost log}"
     fi
     check "where the gate's seconds run out, it is judged from at least 3 readings, each on the step clock (#3170)" "$sb_n"
-    cost="$(SLACK_GATE_COST_LABEL=short-budget-over SLACK_GATE_COST_HELD_PAST=1 SLACK_GATE_COST_ATTEMPTS=1 SLACK_GATE_CACHE_DIR="$(mktemp -d "$T/cold.XXXXXX")" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$short/slack-drafts-only-gate.sh" "$CS" 1 L174 2>&1)"
+    frozen_reads short-budget "$(dirname "$short_cold")" "$short"
+    over_cache="$(row_cache)"
+    cost="$(SLACK_GATE_COST_LABEL=short-budget-over SLACK_GATE_COST_HELD_PAST=1 SLACK_GATE_COST_ATTEMPTS=1 SLACK_GATE_CACHE_DIR="$over_cache" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$short/slack-drafts-only-gate.sh" "$lesson_cs" 1 L174 2>&1)"
     case "$cost" in
       "judging it took"*) cost=ok ;;
       ok) cost="a ceiling of 1 unit passed, so a gate whose seconds run out is held to nothing: $(grep '^short-budget-over' "$T/cost.log")" ;;
     esac
     check "where the gate's seconds run out, a gate past its ceiling still fails (#3170)" "$cost"
+    frozen_reads short-budget-over "$(dirname "$over_cache")" "$short"
     # The never filled cache, made by this machine and not doctored (L48, L3): the first judgement
     # of the short-budget measurement above was made in $short_cold and ran out, so nothing is kept
     # there. Asked for the one lesson line in that folder as a cached case is, the gate itself must
     # be reported unmeasured: cost.py wrote down that the judgement ran out, read that back here, and
     # the cache's own trace for the first sample says it found nothing. Its record is kept out of the
     # cost log, in a log of its own, so the notes and the counts above hold the measurements only.
-    cost="$(SLACK_GATE_COST_LABEL=unfilled-warm SLACK_GATE_COST_LOG="$T/cost-unfilled.log" SLACK_GATE_CACHE_DIR="$short_cold" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$HOOK" "$CS" 6 L174 2>&1)"
+    cost="$(SLACK_GATE_COST_LABEL=unfilled-warm SLACK_GATE_COST_LOG="$T/cost-unfilled.log" SLACK_GATE_CACHE_DIR="$short_cold" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$HOOK" "$lesson_cs" 6 L174 2>&1)"
     case "$cost" in
       "unmeasured: the cache this case was handed was never filled"*"short-budget"*"ran out of the gate's seconds"*) cost=ok ;;
       *) cost="cost.py answered: ${cost:0:700}; the record of judgements that ran out: $(head -c 300 "$T/cost-cache-unfilled.log" 2>&1)" ;;

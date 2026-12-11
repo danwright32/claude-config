@@ -668,7 +668,9 @@ record beside that promise before it merges, and the guard holds the merge until
    then and record it with the same tool. A shortfall found after shipping is his to answer too,
    asked the same way: close the gap, keep it as shipped, or roll it back. Closing the gap and
    rolling it back are then each a new job with an offer of its own. When he chooses to roll it back, change nothing yet: work out what
-   rolling it back takes, make its offer, ask him, and build the version he picks.
+   rolling it back takes, make its offer, ask him, and build the version he picks. The guard also
+   looks for a bigger pick merged with no result while the session runs, after a command, whichever way it merged (a
+   script, an alias, GitHub's API, the website), and says it in the session once it finds one.
 
 The guard also writes down the size of each merged pull request beside the size the version Dan
 picked stated, for a job picked as asked or built while he was away too. It holds nothing for size

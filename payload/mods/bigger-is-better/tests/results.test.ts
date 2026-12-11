@@ -2705,7 +2705,8 @@ const PLAIN_WORDS =
 const OPEN_FOR_JOB = `Pull request #34 (${SHOWN}, built under Dan's pick of the bigger version) is open, and its merge is judged before it runs.`
 /** Each time the guard looked for a merge's pull request another way, and how that ended. */
 const placed = (w: TW) => of(w.events(), 'merge-placed').map(e => Object.fromEntries(['why', 'outcome', 'by', 'pr'].flatMap(k => (e[k] === undefined ? [] : [[k, e[k]]]))))
-const lists = (w: TW) => w.counts.gh.filter(a => a[1] === 'pr' && a[2] === 'list')
+/** The lists of pull requests the hold asked gh for. The look after a command, which asks for the merged ones of a branch, is not the hold's. */
+const lists = (w: TW) => w.counts.gh.filter(a => a[1] === 'pr' && a[2] === 'list' && !a.includes('merged'))
 /** The lines that say a merge was let through because the guard could not read which pull request it is of. */
 const letThrough = (w: TW) => w.logs.filter(l => l.includes('which pull request a merge command is for') || l.includes('before its merge'))
 
@@ -4769,8 +4770,9 @@ test('a question the results feature worded is never rewritten under the format 
 type Catch = ($: unknown, e: unknown, next: unknown) => unknown
 const mergeCatch = (): Catch => {
   let caught: Catch | undefined
+  // The hold is the first hook the feature registers on Bash; the one after it only looks once a command has returned.
   const record = (name: string, matcher: unknown) => ({
-    catch: (c: Catch) => void (name === 'tool.call' && (matcher as { tool?: string } | undefined)?.tool === 'Bash' && (caught = c)),
+    catch: (c: Catch) => void (name === 'tool.call' && (matcher as { tool?: string } | undefined)?.tool === 'Bash' && (caught ??= c)),
   })
   resultsFeature(record as never, () => {})
   if (caught === undefined) throw new Error('the results feature registered no catch on the hook that holds a merge')

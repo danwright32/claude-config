@@ -10056,7 +10056,14 @@ main runs that turned main red (#4870). Since #4870 the cold row reads the refer
 of `tests/test-claude-sync.sh` (the reference gate, below), so its share moves only when the gate's
 own code does, never with an edit to `claude-sync`, its libs, the suite or a program the suite
 names. On that input the share sits near 0.82 on the Mac, so 0.958 is loose until it is refit from
-the first nine main runs on the frozen input, which #4870 holds. The line has one home,
+the first nine main runs on the frozen input, which #4870 holds. Since #4932 every other row
+that judges `claude-sync` does the same: one-lesson, three-lessons, short-budget and their controls
+(slow-reader, short-budget-over) judge the reference commit's `claude-sync`, and suite-slowed and
+suite-warm the cold row's frozen copy of the suite, so a merge that only grows `claude-sync` or its
+libs moves none of them. Measured on 2026-12-11 with one gate and only that input changed,
+today's `claude-sync` cost about a quarter more to judge than the reference commit's, which is
+what had turned main red. On the frozen input those rows sit well under their lines, which stay
+as they are until refit from nine main runs on it. The line has one home,
 `ROW_LINES` in `tools/gate-cost-rows.py`: the two suites that test the rule read it from there and
 make every reading near it from it. This tree's own copy of the suite is judged cold on every run
 too, as suite-live, and no run fails on it alone: it moves with every edit to what it reads, so it
@@ -17941,12 +17948,21 @@ past `GREW_TEST_BAR` (three times its lines or its files) is a `grew` line in `d
 and nothing is held for size until #4186 sets the bar. Each session start in a repository lists
 the results due after shipping whose day has passed and the bigger picks whose pull request merged
 with no result, until one is recorded
-(`docs/mods-design.md`, "Results and the merge hold"). Since #4500 the mod keeps the jobs claimed
-under each offer in a record of the offer's own, beside the passes: a branch holds one pass, which
-names only the offer that claimed it last, so a result is recorded for a job whatever claimed its
-branch since, a refused result says what the mod found (the offer and its pick, each dispatch that
-names it, each claim under it and what replaced that claim), and a merge is held until every bigger
-pick its branch was claimed under has a result (Dan, 2026-12-05: "1.1 Wait for both (Recommended)"),
+(`docs/mods-design.md`, "Results and the merge hold"). Since #4767 a merge the hold could not see
+(a script or an alias whose command never says merge, a merge through GitHub's API whose address
+the shell fills in, a merge on the website) is also found while the session runs: once a command
+has returned the mod looks, off the command's path, for a bigger pick whose branch has a merged
+pull request or whose issue a merged pull request closes, in every repository a pick is kept for,
+writes it down as merged with no result and says so in the session, once. One look in ten minutes
+asks GitHub at all on this Mac, about at most six branches or issues, the ones asked longest ago
+first; a session start asks about three. A read of GitHub that fails is said and asked again, never
+taken for nothing merged (`docs/mods-design.md`, "Merges found after they ran").
+Since #4500 the mod keeps the jobs claimed under each offer in a record of the offer's own,
+beside the passes: a branch holds one pass, which names only the offer that claimed it last, so a
+result is recorded for a job whatever claimed its branch since, a refused result says what the mod
+found (the offer and its pick, each dispatch that names it, each claim under it and what replaced
+that claim), and a merge is held until every bigger pick its branch was claimed under has a result
+(Dan, 2026-12-05: "1.1 Wait for both (Recommended)"),
 each of them listed at a session start if the branch merged without one (`docs/mods-design.md`, "The
 jobs claimed under each offer"). Since #4184 the pairings Dan exempted are a list in the mod,
 `pairings.json`, each entry with the day he decided and its issue, changed only by a pull request
