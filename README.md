@@ -6543,6 +6543,39 @@ A fourth gate reads the same library for a different thing an agent does to its 
   the flags, `--fixup`, `--no-force`, and the main session are untouched. A payload it cannot read
   is refused when it names an amend or a force, as `no-verify-gate.sh` does with a skip.
 
+And a fifth reads it for what an agent's command prints:
+
+- `env-print-gate.sh` (PreToolUse, Bash) refuses an AGENT's command that prints the whole
+  environment, values included, into its transcript (claude-config#4762): a `declare`, `typeset`,
+  `export`, `env`, `printenv` or `set` that names no variable and runs no command, alone, after
+  `;` or `&&`, at the end of a pipeline, behind rtk or `command`, in a `bash -c` string or a
+  heredoc a shell reads, or passed on whole by `sort`, `cat`, `head`, `tail`, `less`, `more`, `tee`,
+  `uniq` or `nl`. A transcript is kept on disk and read back by the issue harvest, the reflection
+  and later sessions, so a secret printed there spreads. The refusal ends on the library's
+  `NAMES_ONLY`: `compgen -v` in bash, `typeset +` in zsh, or
+  `awk 'BEGIN { for (n in ENVIRON) print n }'`, and `declare -p NAME` for one variable. It does not
+  name `declare -p | cut -d= -f1`, the form the issue gives, because that prints the later lines of
+  any value that spans lines (measured on 2026-12-11 with a two line value), and for the same reason
+  it refuses that form; `compgen` is not in zsh, the shell the Bash tool runs here. The reading is
+  the library's `environment-refusal`. Let through: one variable asked for by name, a command env
+  runs (`env VAR=x cmd`), a listing sent to a file or kept in a variable, a listing piped into a
+  command that searches or counts it (`grep`, `rg` or `wc`, as in `env | grep -c NAME`), with any
+  run of `cut`, `sort`, `head` and the like between, a mention in an echo, a grep pattern or a
+  message, and the main session. A listing piped into any other command, a loop or an inverted
+  search (`grep -v`, `--invert`) included, counts as shown, and so does one that ends at `cut`, so
+  a printing filter no list names (`sed p`, `awk 1`, `base64`) is refused rather than let through.
+  A payload it cannot read is refused when its text holds one of the words where a command starts
+  with nothing but options after it.
+
+  What it costs in refused commands, measured on 2026-12-11 with the gate's own reading over every
+  Bash command an agent typed in this Mac's transcripts from 2026-11-26 to 2026-12-11 (141,015
+  commands, 16 days): none refused, 27 commands holding a listing let through because another
+  command searched it or it went to a file (25 commands with `env`, 2 with `declare -p`), and
+  python3 started for 5,153 commands. So no command an agent typed in those days, 2026-12-09 included, is one this refuses:
+  the two `declare -p` listings typed that day were piped into `grep` and sent to a file. What it
+  does not see: a listing a script file prints, one read back from the file it was sent to, and a
+  listing a search passes on (`env | grep -i token` prints what it matches).
+
 One more gate holds a rule the briefs give every agent, for everyone:
 
 - `temp-worktree-gate.sh` (PreToolUse, Bash and EnterWorktree) refuses a git worktree placed under a
@@ -6772,7 +6805,7 @@ the rule lives, which was 8 to 16 ms of python3 on the same day.
 
 ### What a push actually waits on
 
-Forty-five PreToolUse hooks fire on a `git push` here, declaring timeouts of 10 to 650 seconds,
+Forty-six PreToolUse hooks fire on a `git push` here, declaring timeouts of 10 to 650 seconds,
 which the settings SET and are not measurements of anything. `bash tools/time-push-gates.sh --list`
 names them from the installed settings, and `tools/test-time-push-gates.sh` reads the same list from
 `payload/settings.hooks.json` and fails until this sentence carries its count and its timeouts
@@ -7030,6 +7063,20 @@ the main session's `git push -u origin feat/x`, five readings on 2026-10-28 (loa
 since a payload with no agent id leaves before anything loads; 0.105 to 0.126 seconds on a
 subagent's same push, which starts the shared reader to find no force; 0.105 to 0.148 seconds on a
 subagent's `git push --force`, refused
+
+</td></tr>
+<tr><td>
+
+`env-print-gate.sh` (#4762)
+
+</td><td>
+
+2026-12-11: 0.006 to 0.007 seconds on the main session's `git push -u origin feat/x`, since a
+payload with no agent id leaves before anything loads; 0.007 to 0.009 seconds on a subagent's same
+push, which holds none of the words and starts no program; 0.110 to 0.184 seconds on a subagent's
+`env | grep -c PATH`, which starts the shared reader and passes; 0.113 to 0.142 seconds on a
+subagent's `declare -p`, refused. Five readings of each by bash's timer around the gate alone, at
+load average 38
 
 </td></tr>
 <tr><td>
