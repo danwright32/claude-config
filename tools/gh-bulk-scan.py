@@ -47,8 +47,11 @@ from shell_code_lines import heredoc_body_lines  # noqa: E402
 
 READ =r"(?:api|search|(?:pr|issue|run|release|repo|workflow|cache|label|project|ruleset)\s+(?:list|view|checks|diff|download|status))"
 GH_WORD = re.compile(r"(?<![\w./$-])gh\s+" + READ + r"\b")
-# What may stand before a command: the start, an operator, a keyword, or VAR=value assignments.
-CMD_LEAD = re.compile(r"(?:^|[;&|(`{!]|\$\(|\b(?:then|do|else|if|while|until|exec|time|command)\b)\s*(?:[A-Za-z_][A-Za-z_0-9]*=\S*\s+)*$")
+# What may stand before a command: the start, an operator, a keyword, or VAR=value assignments. A
+# value is read as quoted and bare pieces run together, so GH_TOKEN="$(gh auth token -u "$login")",
+# whose quotes hold spaces, is one assignment.
+CMD_LEAD = re.compile(r"(?:^|[;&|(`{!]|\$\(|\b(?:then|do|else|if|while|until|exec|time|command)\b)\s*"
+                      r"(?:[A-Za-z_][A-Za-z_0-9]*=(?:\"[^\"]*\"|'[^']*'|[^\s\"'])*\s+)*$")
 PAGE_STEP = re.compile(r"[?&]page=(?:\$|%|\{)|[\"']page[\"']\s*:")
 LOOP_OPEN = re.compile(r"(?:^|[;&|(]\s*|\s)(?:for|while|until)\s")
 DO_WORD = re.compile(r"(?:^|[;\s])do(?:\s|$)")

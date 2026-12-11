@@ -78,8 +78,24 @@
 #   Reasons: too-many-runs <n> (above the limit), no-merged-pull-requests (never a division by
 #   zero), unfinished-jobs <n> (a job in the window has not finished, so its minutes are not known
 #   yet), unknown-runner <n> <up to five labels> (jobs it has no rate for), runs-incomplete,
-#   jobs-incomplete, window-not-whole-days, api-error <what was read>. An unreadable answer is never
-#   a zero.
+#   jobs-incomplete, window-not-whole-days, api-error <what was read> (with "(GitHub answered HTTP
+#   <status> on each of <n> tries)" when GitHub's server errors, or a secondary rate limit, outlasted
+#   the helper's retries),
+#   allowance-floor, another-run <pid> (a price with the same arguments still has the checkpoint
+#   open, so this one asked nothing). An unreadable answer is never a zero.
+#
+#   So that one run prices a whole window, price (and price-check, whose prices it runs) waits for
+#   GitHub's hourly reset when the allowance falls under the floor, rather than stopping, unless the
+#   caller set GH_ALLOWANCE_WAIT=0; a reset more than an hour and five minutes away still stops it, as
+#   allowance-floor. It keeps a checkpoint for its repository, window and source (gh-allowance.sh,
+#   THE CHECKPOINT): a price stopped at the floor or killed, run again with the same arguments within
+#   a day, reads back what it had read and asks GitHub for the rest, saying so on stderr, and calls=
+#   counts only what it asked. So does one unreadable for api-error, so a read GitHub did not answer
+#   costs none of the good ones; any other answer closes the checkpoint. Pricing reads GitHub about 6 to
+#   10 times per merged pull request, against 4,500 calls an hour above the default floor, so 1,000
+#   merged pull requests are 6,000 to 10,000 calls: about 1.3 to 2.2 hours of allowance, and as
+#   many waits for the reset as there are hours past the first. That is an estimate from those two
+#   figures, not a measurement.
 #
 # PRICE-RUNS: the same rule for runs the caller names, for a caller that knows which runs are its
 # own (the spending brake prices only the line's runs, a few an hour). One call for the repository
@@ -274,16 +290,41 @@ LIB_DIR="${BASH_SOURCE[0]%/*}"; [ "$LIB_DIR" != "${BASH_SOURCE[0]}" ] || LIB_DIR
 # shellcheck source=gh-allowance.sh
 . "$LIB_DIR/gh-allowance.sh" 2>/dev/null || die "gh-allowance.sh is missing beside this script, so it could not keep the GitHub allowance floor."
 
-calls=0
+# A run's extra tries are counted for the whole run, which a child shares (price-check runs both
+# prices as children), so this process counts only those made after it started.
+calls=0; api_failed=""; replays=0; tries="$(gha_tries)"; refused="$(gha_refused)"
 # Sets ans to the answer and returns gh's exit. Never in a command substitution, which would lose the
 # count and the stop. A call through it keeps the allowance floor (gh-allowance.sh, #4841): once an
 # answer leaves the hour's allowance under it, the next call is not made and the subcommand answers
-# unreadable allowance-floor, saying why on stderr.
+# unreadable allowance-floor, saying why on stderr, unless the subcommand waits for the reset
+# (GH_ALLOWANCE_WAIT, set by price and price-check). calls counts every try GitHub was asked, the
+# helper's tries again after a server error or a secondary rate limit included, and no answer read
+# back from a checkpoint. A read GitHub answered with either on every try leaves its cause in
+# api_failed, which
+# say_unreadable names.
 api(){
-  local rc
+  local rc r
   calls=$((calls + 1)); ans="$(gha_gh api "$@" 2>/dev/null)"; rc=$?
-  floor_held "$rc"
+  if [ -n "${GHA_CHECKPOINT:-}" ]; then
+    r="$(gha_replays)"; [ "$r" = "$replays" ] || { replays="$r"; calls=$((calls - 1)); }
+  fi
+  r="$(gha_tries)"; [ "$r" = "$tries" ] || { calls=$((calls + r - tries)); tries="$r"; }
+  if [ "$rc" -eq "$GHA_STOP_EXIT" ]; then
+    # A call GitHub refused for the rate limit was made; one the stop held was not.
+    r="$(gha_refused)"; if [ "$r" = "$refused" ]; then calls=$((calls - 1)); else refused="$r"; fi
+    gha_stopped
+    r=""; [ -z "${GHA_CHECKPOINT:-}" ] || r=" Run the same price again after the reset and it picks up from its checkpoint."
+    printf '%s merge-ahead %s stopped, because %s.%s\n' "$GHA_MARK" "$sub" "$GHA_SAID" "$r" >&2
+    say_unreadable "$sub" allowance-floor
+  fi
+  api_failed=""; [ "$rc" -eq 0 ] || api_failed="$(gha_failed)"
   return "$rc"
+}
+# A bulk price waits for GitHub's reset rather than stopping, unless its caller set GH_ALLOWANCE_WAIT,
+# and shows the helper's notices (a wait, a retry) on its own stderr, which api() keeps gh's from.
+bulk_reader(){
+  export GH_ALLOWANCE_WAIT="${GH_ALLOWANCE_WAIT:-1}"
+  if [ -z "${GH_ALLOWANCE_NOTICE_FD:-}" ]; then exec 4>&2; export GH_ALLOWANCE_NOTICE_FD=4; fi
 }
 # A call the floor held was not made: it is not counted, and the subcommand ends there.
 floor_held(){
@@ -436,7 +477,14 @@ price_listed_runs(){   # price_listed_runs <repo> <answer prefix>
   mills="$b"; list_mills="$l"; minutes="$mi"; free="$f"; selfhosted="$s"; jobs="$j"; skus="$sk"
 }
 
-say_unreadable(){ printf '%s: unreadable %s calls=%s\n' "$1" "$2" "$calls"; exit 0; }
+# A price stopped at the floor, or unreadable for a read GitHub did not answer, keeps its checkpoint
+# and lets go of its lock, so the same price run again picks up from it; any other end closes it.
+say_unreadable(){
+  local why="$2"
+  case "$why" in api-error*) [ -z "$api_failed" ] || why="$why (GitHub answered $api_failed)" ;; esac
+  case "$2" in allowance-floor|api-error*) gha_checkpoint_release ;; *) gha_checkpoint_close ;; esac
+  printf '%s: unreadable %s calls=%s\n' "$1" "$why" "$calls"; exit 0
+}
 
 default_branch(){   # default_branch <repo> [<answer prefix>]: sets def and repo_json, or answers
   local ans
@@ -484,6 +532,14 @@ cmd_price(){
   case "$source" in jobs|billing) ;; *) die "price: --source is jobs or billing." ;; esac
   linux_rate
   mktmp
+  bulk_reader
+  # The same window and source is the same price: one stopped or killed part way picks up from what
+  # it had read (gh-allowance.sh, THE CHECKPOINT).
+  local ckpt=0
+  gha_checkpoint_open merge-ahead-price "$repo $since $until $source" || ckpt=$?
+  # Another price with the same arguments still has it open, as the helper said on stderr.
+  [ "$ckpt" != 2 ] || say_unreadable price "another-run $GHA_CKPT_HOLDER"
+  [ "$ckpt" = 0 ] && [ -n "$GHA_CKPT_RESUMED" ] && printf 'merge-ahead: price resumes the run started at %s, reading back the %s answers it kept.\n' "$(gha_et "$GHA_CKPT_RESUMED")" "$GHA_CKPT_KEPT" >&2
 
   if [ "$source" = billing ]; then
     case "$since$until" in *T00:00:00Z*T00:00:00Z) ;; *) say_unreadable price "window-not-whole-days" ;; esac
@@ -529,6 +585,7 @@ cmd_price(){
       | ($it | map({s: sku, q: .quantity, p: .pricePerUnit}) | group_by(.s)) as $g
       | "\([$it[].quantity] | add // 0 | ceil) \([$it[].grossAmount] | add // 0 | . * 1000 | round) \([$it[].netAmount] | add // 0 | . * 1000 | round) \([$it[] | if $public and .grossAmount > 0 and .discountAmount >= .grossAmount then 0 else .grossAmount end] | add // 0 | . * 1000 | round) \($g | map("\(.[0].s):\(map(.q) | add | ceil)") | join(",") | if . == "" then "none" else . end) \($g | map("\(.[0].s):\(map(.p) | unique | map(tostring) | join("+"))") | join(",") | if . == "" then "none" else . end)"' "$tmp/usage" 2>/dev/null)"
     case "$minutes$mills$net_mills$billed_mills" in ''|*[!0-9]*) say_unreadable price "api-error billing usage could not be summed" ;; esac
+    gha_checkpoint_close
     printf 'price: %s billed=%s usd=%s list_usd=%s net_usd=%s minutes=%s free_minutes=unmeasured selfhosted_minutes=unmeasured runs=unmeasured jobs=unmeasured merged=%s skus=%s prices=%s calls=%s source=billing rates=github-bill window=%s..%s\n' \
       "$(per_pr "$billed_mills" "$merged")" "$(lmin "$billed_mills")" "$(usd "$net_mills")" "$(usd "$mills")" "$(usd "$net_mills")" "$minutes" "$merged" "$skus" "$prices" "$calls" "$since" "$until"
     return 0
@@ -553,6 +610,7 @@ cmd_price(){
   visibility price
   merged_count "$repo" "$since" "$until"
   price_listed_runs "$repo" price
+  gha_checkpoint_close
   printf 'price: %s billed=%s usd=%s list_usd=%s minutes=%s free_minutes=%s selfhosted_minutes=%s runs=%s jobs=%s merged=%s skus=%s calls=%s source=jobs rates=%s window=%s..%s\n' \
     "$(per_pr "$mills" "$merged")" "$(lmin "$mills")" "$(usd "$mills")" "$(usd "$list_mills")" "$minutes" "$free" "$selfhosted" "$total" "$jobs" "$merged" "$skus" "$calls" "$(rates_read)" "$since" "$until"
 }
@@ -613,6 +671,7 @@ cmd_price_check(){
     printf 'price-check: unmeasured window-not-over last day %s is not over in UTC calls=0\n' "$(jq -rn --arg u "$until" '($u | fromdateiso8601) - 86400 | strftime("%Y-%m-%d")')"; return 0
   fi
   self="${BASH_SOURCE[0]}"
+  bulk_reader
   # The bill first: it is a call a month, and without it there is nothing to compare the jobs with.
   bill="$(bash "$self" price --repo "$repo" --since "$since" --until "$until" --source billing)" || die "price-check: the billing price crashed."
   # A line that is not an answer is said before any field of it is read; its calls are not known.
@@ -1160,7 +1219,7 @@ runs_state(){   # runs_state <repo> <h>
 }
 # Looks for, and if needed starts, the run of every workflow on the entry's commit.
 dispatch_all(){   # dispatch_all <repo> <h>
-  local e wf branch msha i id tries
+  local e wf branch msha i id finds
   resent=""
   e="$(entry_get "$2")"; branch="$(printf '%s' "$e" | jq -r .branch)"; msha="$(printf '%s' "$e" | jq -r .merge_sha)"
   line_ref "$branch"
@@ -1183,10 +1242,11 @@ dispatch_all(){   # dispatch_all <repo> <h>
           entry_set "$2" '.runs |= .[:$i] | .state = (if $i == 0 then "merged" else "dispatched" end)' --argjson i "$i"
           say_as tick "unreadable api-error dispatch of $wf on $branch ($st)"
         fi
-        tries=0
-        while [ -z "$f_id" ] && [ "$tries" -lt "$FIND_TRIES" ]; do
+        # Not named tries: api() counts GitHub's own tries in the global of that name.
+        finds=0
+        while [ -z "$f_id" ] && [ "$finds" -lt "$FIND_TRIES" ]; do
           [ "$FIND_WAIT" -eq 0 ] || sleep "$FIND_WAIT"
-          tries=$((tries + 1))
+          finds=$((finds + 1))
           find_run "$1" "$wf" "$branch" "$msha" || break
         done
       fi

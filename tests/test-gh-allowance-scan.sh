@@ -59,7 +59,20 @@ scan loop
 exits "a raw read once per item fails the scan" 1 "$rc" "$out"
 check "as a loop" "tools/each-issue.sh:3: loop:" "$out"
 
-# 3. A loop that leaves at its first answer reads once, as one trying each account in turn does.
+# 3. A loop that leaves at its first answer reads once, as one trying each account in turn does. The
+#    read stands behind a GH_TOKEN="$(...)" lead, so its twin that reads on through every account is
+#    seen to fail first: the pass below is the break, never a read the scan did not see.
+plant every-answer tools/each-account.sh <<'SH'
+#!/usr/bin/env bash
+for login in work personal; do
+  if out="$(GH_TOKEN="$(gh auth token -u "$login")" gh repo view "$1" --json name)"; then
+    echo "$out"
+  fi
+done
+SH
+scan every-answer
+exits "the same loop reading on through every account fails the scan" 1 "$rc" "$out"
+check "as a loop, the read behind its GH_TOKEN lead seen" "tools/each-account.sh:3: loop:" "$out"
 plant first-answer tools/try-accounts.sh <<'SH'
 #!/usr/bin/env bash
 for login in work personal; do
