@@ -260,7 +260,9 @@
 # MWR_LESSONS_GATE, MWR_REVIEW_LIB, MWR_WORKTREE_CHECK (the check that judges the merged branch's agent worktree),
 # MWR_UNTESTED_RUNNER (the runner the untested suites are run by, the head's own run-all-tests.sh),
 # MWR_LINE_SCRIPT (the merge line's script, lib/merge-ahead.sh),
-# MWR_TIMINGS_DIR (~/.claude/state/merge-timings: where the timing record of each run is appended).
+# MWR_TIMINGS_DIR (~/.claude/state/merge-timings: where the timing record of each run is appended),
+# MWR_UNTOUCHED_DIR (~/.claude/state/merge-untouched: where each pull request's passes past a red it
+# did not cause are recorded, see uc_spent).
 # For the merge line, honoured always: MWR_LINE_DIR (~/.claude/state/merge-line: its state on this
 # Mac) and MWR_LINE_TIMEOUT_SECONDS (60: how long one run of its script may take before it is stopped
 # and counted as a fault; a setting, not a measurement).
@@ -1099,27 +1101,30 @@ failed_verdicts(){
   printf '%s' "$verdicts" | jq -c '.[] | select((.url | test("/actions/runs/[0-9]+/job/[0-9]+"))
       and (.result | IN("FAILURE", "TIMED_OUT", "STARTUP_FAILURE")))' 2>/dev/null
 }
-# A RED THE PULL REQUEST DID NOT CAUSE (claude-config#4777). The stop above, on a behind head with a
-# failed job, also stopped heads red only from a flaky suite or a base broken since fixed: 3 of the
-# 5 such stops on 2026-12-09 and 10 were suites the pull request did not touch, with main green, and
-# each needed an update by hand. So a red is read as not this pull request's, and the head updated
-# past it (or, up to date, its failed jobs rerun once, see untouched_rerun), only when every one of
-# these holds, and stops as before otherwise:
+# A RED THE PULL REQUEST DID NOT CAUSE (claude-config#4777). The stop on a behind head with a failed
+# job also catches reds no commit on the branch can fix: a flaky suite, or a base broken since fixed.
+# So a red is read as not this pull request's, and the head updated past it (or, up to date, its
+# failed jobs rerun once, see untouched_rerun), only when every one of these holds, and stops as
+# before otherwise:
 #   - every failed job FAILED (never timed out or failed to start), its run's latest attempt has no
-#     job canceled or timed out (GitHub may report a job that reached its time limit as canceled,
-#     which is not settled, so any canceled job is read as not knowing), and the job has exactly one
-#     failed step;
+#     job timed out, and the job has exactly one failed step;
+#   - every canceled job of that attempt carries GitHub's note that a newer run of its concurrency
+#     group superseded it, and no note that it reached its time limit (GitHub may report a job that
+#     reached its time limit as canceled, so a cancel with any other note is read as not knowing);
 #   - every failed job carries the runner's note naming its failed suites, or the fan in's note that
 #     it is red only because a part of the same run was, beside a job of that run carrying the first
 #     (lib/suites-failed-note.sh); a note naming anything but a suite is not knowing;
 #   - main's latest finished run of each workflow concerned passed (a canceled or skipped run is
 #     passed over), so main is green for every suite, the named ones included;
 #   - none of the suites is one the pull request touches, read by the one rule the untested step
-#     uses (lib/touched-suites.sh) against the head's tree, fetched into a clone of its own.
+#     uses (lib/touched-suites.sh) against the head's tree, fetched into a clone of its own, and
+#     every file it changes or deletes is one a suite could name (a file the rule cannot key leaves
+#     what it touches unread);
+#   - the pull request has not had that kind of pass already (see uc_spent).
 # Nothing here ever merges: block-red-merge.sh judges the newest run of every check, as always.
-# Judged once per head. Returns 0 (sets uc_said, uc_runs, uc_attempts, uc_suites), 1 (sets uc_why),
-# or 5 when GitHub paused this session's reads, which decides nothing.
-uc_for=""; uc_rc=1; uc_why=""; uc_said=""; uc_runs=""; uc_attempts=""; uc_suites=""; uc_dir=""; uc_pass_for=""
+# Judged once per head. Returns 0 (sets uc_said, uc_runs, uc_suites), 1 (sets uc_why), or 5 when
+# GitHub paused this session's reads, which decides nothing.
+uc_for=""; uc_rc=1; uc_why=""; uc_said=""; uc_runs=""; uc_suites=""; uc_dir=""; uc_pass_for=""
 uc_cleanup(){ [ -z "$uc_dir" ] || rm -rf "$uc_dir"; uc_dir=""; return 0; }
 uc_no(){ uc_why="$1"; uc_rc=1; uc_for="$head"; uc_cleanup; return 1; }
 uc_get(){   # uc_get <what is read> <API path>: 0 with the answer in ut_ans, 5 to look again, or uc_no
@@ -1133,9 +1138,9 @@ uc_get(){   # uc_get <what is read> <API path>: 0 with the answer in ut_ans, 5 t
 uc_join(){ awk 'NF { a[++n] = $0 } END { for (i = 1; i <= n; i++) printf "%s%s", a[i], (i == n ? "" : (i == n - 1 ? " and " : ", ")) }'; }
 untouched_red(){
   local rows id run name result runs="" jobs n_jobs listed bad steps notes msg entries rc wid attempt wf
-  local b mains="" main_id main_c elsewhere="" named="" tip paths missing s
+  local b mains="" main_id main_c elsewhere="" named="" tip paths missing s cid cname superseded=""
   [ "$uc_for" = "$head" ] && return "$uc_rc"
-  uc_why=""; uc_said=""; uc_runs=""; uc_attempts=""; uc_suites=""
+  uc_why=""; uc_said=""; uc_runs=""; uc_suites=""
   rows="$(failed_verdicts | jq -r '"\(.url | capture("/job/(?<i>[0-9]+)").i)\t\(.url | capture("/runs/(?<r>[0-9]+)/").r)\t\(.result)\t\(.name)"' 2>/dev/null)"
   [ -n "$rows" ] || { uc_no "its failed jobs could not be read from GitHub's answer"; return 1; }
   # The notes first: a job with none, as in every repository whose runner writes none, is decided by
@@ -1184,12 +1189,22 @@ untouched_red(){
     jobs="$ut_ans"
     read -r n_jobs listed <<< "$(printf '%s' "$jobs" | jq -r '"\(.total_count // -1) \(.jobs | length)"' 2>/dev/null)"
     [ -n "$listed" ] && [ "$n_jobs" = "$listed" ] || { uc_no "the jobs of workflow run $run could not all be read (GitHub listed ${listed:-none} of ${n_jobs:-an unknown number})"; return 1; }
-    bad="$(printf '%s' "$jobs" | jq -r '[.jobs[] | select(.conclusion == "cancelled" or .conclusion == "timed_out") | "\(.name)\t\(.conclusion)"] | first // empty')"
-    if [ -n "$bad" ]; then
-      if [ "${bad#*$'\t'}" = timed_out ]; then uc_no "${bad%%$'\t'*} of run $run timed out"
-      else uc_no "${bad%%$'\t'*} of run $run was canceled, which GitHub may also report for a job that reached its time limit"; fi
-      return 1
-    fi
+    bad="$(printf '%s' "$jobs" | jq -r '[.jobs[] | select(.conclusion == "timed_out") | .name] | first // empty')"
+    [ -z "$bad" ] || { uc_no "$bad of run $run timed out"; return 1; }
+    # A canceled job is told apart by GitHub's own note on it, never by how long it ran.
+    while IFS=$'\t' read -r cid cname; do
+      [ -n "$cid" ] || continue
+      uc_get "what GitHub said on canceling $cname of run $run" "repos/$slug/check-runs/$cid/annotations?per_page=100"; rc=$?
+      [ "$rc" -eq 0 ] || return "$rc"
+      case "$(printf '%s' "$ut_ans" | jq -r '[.[]? | .message // ""] as $m
+          | if any($m[]; test("exceeded the maximum execution time"; "i")) then "limit"
+            elif any($m[]; test("^Canceling since a higher priority waiting request for .+ exists$")) then "superseded"
+            else "other" end' 2>/dev/null)" in
+        superseded) superseded="$superseded$cname of run $run"$'\n' ;;
+        limit) uc_no "$cname of run $run was canceled, and GitHub's notes on it say it reached its time limit"; return 1 ;;
+        *) uc_no "$cname of run $run was canceled, and GitHub's notes on it do not say a newer run superseded it"; return 1 ;;
+      esac
+    done <<< "$(printf '%s' "$jobs" | jq -r '.jobs[] | select(.conclusion == "cancelled") | "\(.id)\t\(.name)"' 2>/dev/null)"
     while IFS=$'\t' read -r id s result name; do
       [ -n "$id" ] && [ "$s" = "$run" ] || continue
       steps="$(printf '%s' "$jobs" | jq -r --argjson i "$id" '[.jobs[] | select(.id == $i)] | if length == 0 then "none" else ([.[0].steps[]? | select(.conclusion == "failure")] | length) end' 2>/dev/null)"
@@ -1204,7 +1219,7 @@ untouched_red(){
     [ -n "$main_id" ] || { uc_no "$base has no finished run of $wf among its latest 20 to say it is green"; return 1; }
     [ "$main_c" = success ] || { uc_no "$base's latest finished run of $wf (run $main_id) ended $main_c"; return 1; }
     mains="$mains$wf (run $main_id)"$'\n'
-    uc_runs="${uc_runs:+$uc_runs }$run"; uc_attempts="${uc_attempts:+$uc_attempts }$attempt"
+    uc_runs="${uc_runs:+$uc_runs }$run"
   done
   uc_suites="$(printf '%s' "$uc_suites" | awk 'NF && !seen[$0]++')"
   # Which of them the pull request touches, read against the head's own tree.
@@ -1233,12 +1248,17 @@ untouched_red(){
     uc_no "this pull request touches $(awk -F'\t' '{ n = split($1, p, "/"); print p[n] " (" $2 ")" }' "$uc_dir/chosen" | uc_join)"
     return 1
   fi
+  if [ -s "$uc_dir/cannot" ]; then
+    uc_no "this pull request changes $(cut -f1 "$uc_dir/cannot" | uc_join), which no suite can name alone (another file in the tree has a path ending the same way), so whether it touches the failed suites cannot be read"
+    return 1
+  fi
   uc_cleanup
   case "$(printf '%s\n' "$mains" | grep -c .)" in
     1) mains="$base's latest run of $(printf '%s' "$mains" | uc_join) passed" ;;
     *) mains="$base's latest runs of $(printf '%s' "$mains" | uc_join) passed" ;;
   esac
   uc_said="failed only in $(printf '%s\n' "$uc_suites" | sed 's/ FLAKY$/ (FLAKY)/' | uc_join), which this pull request does not touch, and $mains"
+  [ -z "$superseded" ] || uc_said="$uc_said ($(printf '%s' "$superseded" | uc_join) was canceled because a newer run superseded it)"
   uc_rc=0; uc_for="$head"
   return 0
 }
@@ -1248,6 +1268,34 @@ uc_count(){   # uc_count <update|rerun>
   tm_add tm_untouched "$(jq -nc --arg k "$1" --argjson at "$(now)" --arg h "$head" --arg r "$uc_runs" --arg s "$uc_suites" \
     '{kind: $k, at: $at, head: $h, runs: ($r | split(" ") | map(select(length > 0))), suites: ($s | split("\n") | map(select(length > 0)))}')"
 }
+# PASSES ARE COUNTED PER PULL REQUEST, ACROSS RUNS. A red misread as not this pull request's (a suite
+# reaching changed code without naming it) costs a run for each pass, so one update and one rerun
+# past such a red are the most a pull request gets, and then it stops as before. Each is recorded
+# before it is sent, as <kind> <head> <time> under MWR_UNTOUCHED_DIR/<owner>/<repo>/<pr>, where a
+# restart or a later run of this helper reads it. A record that cannot be read or written is no pass.
+UC_RECORDS="${MWR_UNTOUCHED_DIR:-${CLAUDE_HOME:-$HOME/.claude}/state/merge-untouched}"
+uc_own=" "
+# uc_spent <update|rerun>: 0, with uc_why set, when the pull request has had that pass or the record
+# cannot be read; 1 when it may have it. The one this run recorded for this head is its own.
+uc_spent(){
+  local f line kind h
+  f="$UC_RECORDS/$slug/$pr"
+  [ -e "$f" ] || return 1
+  [ -f "$f" ] && [ -r "$f" ] || { uc_why="the record of its passes past such a red, $f, could not be read"; return 0; }
+  line="$(awk -v k="$1" -v own="$uc_own" '$1 == k && !index(own, " " $1 ":" $2 " ") { print $1 " " $2; exit }' "$f" 2>/dev/null)" \
+    || { uc_why="the record of its passes past such a red, $f, could not be read"; return 0; }
+  [ -n "$line" ] || return 1
+  read -r kind h <<< "$line"
+  if [ "$kind" = update ]; then uc_why="it has already been updated once past a red it did not cause (from head ${h:0:7}), the most it is"
+  else uc_why="its failed jobs have already been rerun once past a red it did not cause (at head ${h:0:7}), the most they are"; fi
+  return 0
+}
+uc_claim(){   # uc_claim <update|rerun>: records the pass before it is sent; 1, with uc_why set, when it cannot
+  case "$uc_own" in *" $1:$head "*) return 0 ;; esac
+  mkdir -p "$UC_RECORDS/$slug" 2>/dev/null && printf '%s %s %s\n' "$1" "$head" "$(now)" 2>/dev/null >> "$UC_RECORDS/$slug/$pr" \
+    || { uc_why="the pass could not be recorded in $UC_RECORDS, so a restart could not read it"; return 1; }
+  uc_own="$uc_own$1:$head "
+}
 # AN UP TO DATE HEAD RED ONLY FROM SUITES IT DOES NOT TOUCH (claude-config#4777): its failed jobs are
 # rerun once (gh run rerun --failed) rather than left to the gate's stop, and the newest run is then
 # judged as every run is. A run already on a later attempt, rerun by this helper or anyone, is never
@@ -1255,7 +1303,7 @@ uc_count(){   # uc_count <update|rerun>
 # ur_said set while that rerun is to be waited on, and 1 to let the gates decide.
 ur_for=""; ur_at=""; ur_runs=""; ur_said=""
 untouched_rerun(){
-  local failed rc run attempt out i=0
+  local failed rc run attempt out st
   failed="$(failed_jobs_now)" || return 1
   [ -n "$failed" ] || return 1
   if [ "$ur_for" = "$head" ]; then
@@ -1274,13 +1322,27 @@ untouched_rerun(){
     say_once "uc:$head" "Head ${head:0:7} has a failed job ($failed), and it is not rerun as a red this pull request did not cause: $uc_why."
     return 1
   fi
-  for attempt in $uc_attempts; do
-    i=$((i + 1)); run="$(printf '%s' "$uc_runs" | awk -v i="$i" '{ print $i }')"
-    if [ "$attempt" != 1 ]; then
-      say_once "uc-again:$head" "Head ${head:0:7}: run $run is on attempt $attempt, so it has had its rerun and is not rerun again."
-      return 1
-    fi
+  if uc_spent rerun; then
+    say_once "uc-capped:$head" "Head ${head:0:7}: $uc_why, so they are not rerun again."
+    return 1
+  fi
+  # Read again just before: a rerun another helper sent shows as the run queued or running before
+  # every answer gives its new attempt.
+  for run in $uc_runs; do
+    read -r st attempt <<< "$(gh_as api "repos/$slug/actions/runs/$run" 2>/dev/null </dev/null | jq -r '"\(.status // "") \(.run_attempt // "")"' 2>/dev/null)"
+    case "$st:$attempt" in
+      completed:1) ;;
+      completed:[0-9]*)
+        say_once "uc-again:$head" "Head ${head:0:7}: run $run is on attempt $attempt, so it has had its rerun and is not rerun again."
+        return 1 ;;
+      :*|completed:*) say_once "uc-unread:$head" "Head ${head:0:7}: whether run $run is running again could not be read from GitHub, so it is not rerun."; return 1 ;;
+      *) say_once "uc-running:$head" "Head ${head:0:7}: run $run is $st on GitHub, so it is not rerun."; return 1 ;;
+    esac
   done
+  if ! uc_claim rerun; then
+    say_once "uc-unrecorded:$head" "Head ${head:0:7}: $uc_why, so its failed jobs are not rerun."
+    return 1
+  fi
   for run in $uc_runs; do
     if ! out="$(gh_as run rerun "$run" --failed --repo "$slug" 2>&1 </dev/null)"; then
       say_once "uc-refused:$head" "Head ${head:0:7}: GitHub refused to rerun the failed jobs of run $run (${out:0:300}), so the gates decide on it as it stands."
@@ -3561,6 +3623,7 @@ EOF_VIEW
     if [ -n "$failed_jobs" ]; then
       untouched_red; urc=$?
       [ "$urc" -eq 5 ] && continue
+      if [ "$urc" -eq 0 ] && uc_spent update; then urc=1; fi
       if [ "$urc" -ne 0 ]; then
         stop 1 "Stopped: head ${head:0:7} of #$pr is $behind behind $base, and its run already has a failed job: $failed_jobs. It is not read as a red this pull request did not cause: $uc_why. It was not updated, since an update cancels that run and spends a new one before the same failure shows again. If the failure is this branch's, fix it, then run this again. If it may come from $base instead (a base broken since fixed, or a flaky job), update the branch by hand with: gh pr update-branch $pr --repo $slug , then run this again: $SELF $pr --repo $slug${flags[*]:+ ${flags[*]}}${want_first:+ --first} . Nothing was merged."
       fi
@@ -3575,6 +3638,9 @@ EOF_VIEW
       out_of_time "is behind $base, with $base still moving"
       wait_a_look "settle:$base" "Head ${head:0:7}: behind $base, with $base still moving; updating once it has been still for $(mins "$SETTLE")."
       continue
+    fi
+    if [ "$uc_pass_for" = "$head" ] && ! uc_claim update; then
+      stop 1 "Stopped: head ${head:0:7} of #$pr is $behind behind $base, and its run's failed jobs $uc_said, but $uc_why, so it was not updated past them. Nothing was merged."
     fi
     upd_sent="$(now)"
     if ! upd="$(gh_as pr update-branch "$pr" --repo "$slug" 2>&1)"; then

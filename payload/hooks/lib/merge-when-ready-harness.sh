@@ -592,6 +592,9 @@ export MWR_PHASE_DIR="$WORKDIR/phases"
 # And the timing record each run appends at its end (claude-config#4769), so no case writes to this
 # Mac's own record of merge timings, emptied by fresh() like the turn.
 export MWR_TIMINGS_DIR="$WORKDIR/timings"
+# And the record of passes past a red the pull request did not cause (claude-config#4777), emptied by
+# fresh() too, so no case reads or spends this Mac's own.
+export MWR_UNTOUCHED_DIR="$WORKDIR/untouched"
 # And the merge line's state (claude-config#4770): its breaker, its record of switch reads and the
 # merged ledger, emptied by fresh() too, so no case reads this Mac's own OFF file or breaker. What the
 # helper notes in the issue spool goes to a spool of this world's own, emptied the same way.
@@ -644,7 +647,7 @@ git init -q "$REPO"
 git -C "$REPO" remote add origin https://github.com/acme/widget.git
 
 fresh(){ # fresh <head> <behind> <rollup>
-  rm -rf "$ST" "$GH_POLL_STATE_DIR" "$MWR_TURN_DIR" "$AI_REVIEW_STATE_DIR" "$MWR_PHASE_DIR" "$MWR_TIMINGS_DIR" "$MWR_LINE_DIR" "$CLAUDE_ISSUE_SPOOL_DIR"; mkdir -p "$ST"
+  rm -rf "$ST" "$GH_POLL_STATE_DIR" "$MWR_TURN_DIR" "$AI_REVIEW_STATE_DIR" "$MWR_PHASE_DIR" "$MWR_TIMINGS_DIR" "$MWR_UNTOUCHED_DIR" "$MWR_LINE_DIR" "$CLAUDE_ISSUE_SPOOL_DIR"; mkdir -p "$ST"
   printf '%s' "$1" > "$ST/head"; printf '%s' "$2" > "$ST/behind"; printf '%s' "$3" > "$ST/rollup"
   printf '%s' "$PENDING" > "$ST/rollup-after-update"
   : > "$ST/next-heads"; : > "$ST/on-sleep"; : > "$ST/stacked"

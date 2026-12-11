@@ -914,11 +914,10 @@ unset MWR_UNTESTED_MAX_SECONDS
 
 # =================================================================================================
 # 33b. A red the pull request did not cause is updated past, or its job rerun once (claude-config#4777).
-#      On 2026-12-09 and 10, 3 of the 5 stops on a behind head with a failed job were suites the pull
-#      request did not touch, with main green (#4792, #4797, #4801), and each needed an update by
-#      hand. The failed part's job carries the runner's note naming its suites, and the fan in's
-#      carries the note saying it is red only because a part was (lib/suites-failed-note.sh). The
-#      suite fixture is section 33's: test-a.sh names nothing, test-b.sh names hooks/lib/b-code.sh.
+#      The failed part's job carries the runner's note naming its suites, and the fan in's carries
+#      the note saying it is red only because a part was (lib/suites-failed-note.sh). The suite
+#      fixture is section 33's: test-a.sh names nothing, test-b.sh names hooks/lib/b-code.sh, and
+#      notes.txt is a file no suite can name alone, so the passing cases change docs.txt instead.
 # =================================================================================================
 export MWR_UNTESTED_SKIP="section 33b judges a red the pull request did not cause"
 uc_job(){ # uc_job <name> <conclusion> <job id> <started at>
@@ -945,10 +944,11 @@ uc_state(){
   jq -nc --arg c "$2" '{total_count: 2, workflow_runs: [{id: 4901, status: "completed", conclusion: "cancelled", head_branch: "main"}, {id: 4900, status: "completed", conclusion: $c, head_branch: "main"}]}' > "$ST/wfruns-77"
 }
 uc_record(){ jq -c '.untouched_red' "$MWR_TIMINGS_DIR/acme/widget.jsonl" 2>/dev/null | tail -1; }
+UC_PASSES="$MWR_UNTOUCHED_DIR/acme/widget/7"
 
 # Behind, red only in a suite it does not touch, main green: updated past it, said in one line, and
-# counted in the merge timings record. The fixture's edit is to notes.txt, which no suite names.
-ut_fixture uc-notes 'echo more >> notes.txt'
+# counted in the merge timings record and in the record of passes a restart reads.
+ut_fixture uc-notes 'echo d > docs.txt'
 uc_state 4 success 'test-a.sh FLAKY'
 printf '%s\n' "$NEW" > "$ST/next-heads"
 printf '%s\n' ': > "$ST/merged"' > "$ST/on-sleep"
@@ -958,9 +958,75 @@ check "#4777 saying so in one line, with the suite, its FLAKY mark and main's ru
 check_not "#4777 and not stopped on the failed job" "It was not updated, since an update cancels that run" "$out"
 check_eq "#4777 the update past it is in the merge timings record, with its suites" '[{"kind":"update","head":"'"$UT_HEAD"'","runs":["5100"],"suites":["test-a.sh FLAKY"]}]' "$(jq -c '[.untouched_red[] | del(.at)]' "$MWR_TIMINGS_DIR/acme/widget.jsonl" 2>/dev/null | tail -1)"
 check_eq "#4777 and the throwaway clone is removed" "0" "$(find "$UT_TMP" -mindepth 1 -maxdepth 1 -name 'mwr-untouched*' | wc -l | tr -d ' ')"
+check_eq "#4777 the update is in the record of passes a restart reads, before it is sent" "update $UT_HEAD" "$(cut -d' ' -f1,2 "$UC_PASSES" 2>/dev/null)"
+
+# A restart of the helper, or a later run of it, reads that record: one update past a red the pull
+# request did not cause is the most it gets, so the next such red stops as before.
+ut_fixture uc-capped 'echo d > docs.txt'
+uc_state 4 success 'test-a.sh'
+mkdir -p "${UC_PASSES%/*}"; printf 'update 1111111111111111111111111111111111111111 1700000000\n' > "$UC_PASSES"
+out="$(ut_run 7 --squash)"; rc=$?
+check_eq "#4777 a pull request already updated past such a red once stops, not updated" "1 0" "$rc $(count gh-calls 'pr update-branch')"
+check "#4777 saying it has had its one update" "it has already been updated once past a red it did not cause (from head 1111111), the most it is" "$out"
+check_eq "#4777 and nothing more is recorded" "1" "$(grep -c . "$UC_PASSES")"
+
+# The record cannot be written: no pass, since a restart could not read it.
+ut_fixture uc-unrecorded 'echo d > docs.txt'
+uc_state 4 success 'test-a.sh'
+: > "$WORKDIR/uc-not-a-folder"
+out="$(MWR_UNTOUCHED_DIR="$WORKDIR/uc-not-a-folder/passes" ut_run 7 --squash)"; rc=$?
+check_eq "#4777 a pass that cannot be recorded is not taken" "1 0" "$rc $(count gh-calls 'pr update-branch')"
+check "#4777 saying the record could not be written" "could not be recorded in $WORKDIR/uc-not-a-folder/passes" "$out"
+
+# A changed file no suite can name alone (notes.txt beside hooks/lib/notes.txt): which suites it
+# touches cannot be read, so stopped as before.
+ut_fixture uc-cannot 'echo more >> notes.txt'
+uc_state 4 success 'test-a.sh'
+out="$(ut_run 7 --squash)"; rc=$?
+check_eq "#4777 a change to a file no suite can name alone stops, not updated" "1 0" "$rc $(count gh-calls 'pr update-branch')"
+check "#4777 naming the file" "this pull request changes notes.txt, which no suite can name alone" "$out"
+
+# Each way the notes can fail to say why the job is red stops, naming that way.
+ut_fixture uc-nonote 'echo d > docs.txt'
+uc_state 4 success 'test-a.sh'
+printf '[]' > "$ST/annotations-611"
+out="$(ut_run 7 --squash)"; rc=$?
+check_eq "#4777 a failed job with no note stops, not updated" "1 0" "$rc $(count gh-calls 'pr update-branch')"
+check "#4777 saying it carries no note" "job suites part 2 of run 5100 carries no note naming which suites failed" "$out"
+ut_fixture uc-emptynote 'echo d > docs.txt'
+uc_state 4 success ''
+out="$(ut_run 7 --squash)"; rc=$?
+check_eq "#4777 a note naming nothing stops, not updated" "1 0" "$rc $(count gh-calls 'pr update-branch')"
+check "#4777 saying it names no suite" "job suites part 2 of run 5100 carries a note naming no suite" "$out"
+ut_fixture uc-twonotes 'echo d > docs.txt'
+uc_state 4 success 'test-a.sh'
+jq -c '. + .' "$ST/annotations-611" > "$ST/annotations-611.n" && mv "$ST/annotations-611.n" "$ST/annotations-611"
+out="$(ut_run 7 --squash)"; rc=$?
+check_eq "#4777 two notes on one job stop, not updated" "1 0" "$rc $(count gh-calls 'pr update-branch')"
+check "#4777 saying it carries more than one" "job suites part 2 of run 5100 carries more than one note naming why it is red" "$out"
+ut_fixture uc-orphan 'echo d > docs.txt'
+uc_state 4 success 'test-a.sh'
+jq -c 'map(if .name == "suites part 2" then .conclusion = "SUCCESS" else . end)' <<< "$UC_RED" > "$ST/rollup"
+out="$(ut_run 7 --squash)"; rc=$?
+check_eq "#4777 a fan in note with no part of its run naming a suite stops, not updated" "1 0" "$rc $(count gh-calls 'pr update-branch')"
+check "#4777 saying no job of that run names a suite" "a job of run 5100 says it is red only because another job was, and no job of that run names a suite" "$out"
+ut_fixture uc-twosteps 'echo d > docs.txt'
+uc_state 4 success 'test-a.sh'
+jq -c '.jobs |= map(if .id == 611 then .steps[1].conclusion = "failure" else . end)' "$ST/jobsjson-5100" > "$ST/jobsjson-5100.n" && mv "$ST/jobsjson-5100.n" "$ST/jobsjson-5100"
+out="$(ut_run 7 --squash)"; rc=$?
+check_eq "#4777 a failed job with two failed steps stops, not updated" "1 0" "$rc $(count gh-calls 'pr update-branch')"
+check "#4777 saying its note does not cover both" "job suites part 2 of run 5100 has 2 failed steps" "$out"
+
+# GitHub's head of the pull request moved past the head judged: stopped, never read against it.
+ut_fixture uc-moved 'echo d > docs.txt'
+uc_state 4 success 'test-a.sh'
+git -C "$UW" commit -q --allow-empty -m later && git -C "$UW" push -q "$UB" +HEAD:refs/pull/7/head
+out="$(ut_run 7 --squash)"; rc=$?
+check_eq "#4777 a pull request head moved past the one judged stops, not updated" "1 0" "$rc $(count gh-calls 'pr update-branch')"
+check "#4777 saying which head GitHub has" "GitHub's head of #7 is at $(git -C "$UB" rev-parse --short=7 refs/pull/7/head), not ${UT_HEAD:0:7}, which this run judged" "$out"
 
 # The same red with main's latest run red: stopped as before, not updated, saying why.
-ut_fixture uc-mainred 'echo more >> notes.txt'
+ut_fixture uc-mainred 'echo d > docs.txt'
 uc_state 4 failure 'test-a.sh'
 out="$(ut_run 7 --squash)"; rc=$?
 check_eq "#4777 an untouched red with main red stops, not updated" "1 0" "$rc $(count gh-calls 'pr update-branch')"
@@ -975,36 +1041,55 @@ check "#4777 naming the suite and why it is touched" "test-b.sh (names hooks/lib
 check_eq "#4777 nothing is recorded as a pass through" "[]" "$(uc_record)"
 
 # A note naming something that is not a suite (the runner's cost ceiling) is not knowing: stopped.
-ut_fixture uc-notsuite 'echo more >> notes.txt'
+ut_fixture uc-notsuite 'echo d > docs.txt'
 uc_state 4 success "$(printf 'test-a.sh\nsuite-cost-ceiling')"
 out="$(ut_run 7 --squash)"; rc=$?
 check_eq "#4777 a note naming something that is not a suite stops, not updated" "1 0" "$rc $(count gh-calls 'pr update-branch')"
 check "#4777 naming the entry" "suite-cost-ceiling" "$out"
 
-# A job of the run canceled (an update's cancel, a person's, or a time limit GitHub may report as
-# canceled) is not a red that can be read: stopped.
-ut_fixture uc-canceled 'echo more >> notes.txt'
+# A job of the run canceled by anything but CI's concurrency rule (an update's cancel, a person's, or
+# a time limit GitHub may report as canceled) is not a red that can be read: stopped.
+ut_fixture uc-canceled 'echo d > docs.txt'
 uc_state 4 success 'test-a.sh' 1 cancelled
+jq -nc '[{path:".github",annotation_level:"failure",title:"",message:"The operation was canceled."}]' > "$ST/annotations-613"
 out="$(ut_run 7 --squash)"; rc=$?
-check_eq "#4777 a run with a canceled job stops, not updated" "1 0" "$rc $(count gh-calls 'pr update-branch')"
-check "#4777 naming the canceled job" "suites part 3 of run 5100 was canceled" "$out"
-ut_fixture uc-timedout 'echo more >> notes.txt'
+check_eq "#4777 a run with a job canceled for no reason GitHub names stops, not updated" "1 0" "$rc $(count gh-calls 'pr update-branch')"
+check "#4777 naming the canceled job" "suites part 3 of run 5100 was canceled, and GitHub's notes on it do not say a newer run superseded it" "$out"
+# Canceled because a newer run of its concurrency group superseded it, in the words GitHub's note
+# uses (as on #4797's run 48456930467): not a stop, and said.
+ut_fixture uc-superseded 'echo d > docs.txt'
+uc_state 4 success 'test-a.sh' 1 cancelled
+jq -nc '[{path:".github",annotation_level:"failure",title:"",message:"Canceling since a higher priority waiting request for tests-refs/pull/7/merge exists"},{path:".github",annotation_level:"failure",title:"",message:"The operation was canceled."}]' > "$ST/annotations-613"
+printf '%s\n' "$NEW" > "$ST/next-heads"
+printf '%s\n' ': > "$ST/merged"' > "$ST/on-sleep"
+out="$(ut_run 7 --squash)"; rc=$?
+check_eq "#4777 a job canceled because a newer run superseded it is not a stop, and it is updated" "0 1" "$rc $(count gh-calls 'pr update-branch 7')"
+check "#4777 saying the job was superseded" "suites part 3 of run 5100 was canceled because a newer run superseded it" "$out"
+# The same note beside one saying the job ran out of time is a time limit: stopped.
+ut_fixture uc-cancel-limit 'echo d > docs.txt'
+uc_state 4 success 'test-a.sh' 1 cancelled
+jq -nc '[{path:".github",annotation_level:"failure",title:"",message:"Canceling since a higher priority waiting request for tests-refs/pull/7/merge exists"},{path:".github",annotation_level:"failure",title:"",message:"The job running on runner GitHub Actions 3 has exceeded the maximum execution time of 45 minutes."}]' > "$ST/annotations-613"
+out="$(ut_run 7 --squash)"; rc=$?
+check_eq "#4777 a canceled job whose notes also say it ran out of time stops, not updated" "1 0" "$rc $(count gh-calls 'pr update-branch')"
+check "#4777 naming the time limit" "suites part 3 of run 5100 was canceled, and GitHub's notes on it say it reached its time limit" "$out"
+ut_fixture uc-timedout 'echo d > docs.txt'
 uc_state 4 success 'test-a.sh' 1 timed_out
 out="$(ut_run 7 --squash)"; rc=$?
 check_eq "#4777 a run with a timed out job stops, not updated" "1 0" "$rc $(count gh-calls 'pr update-branch')"
 
 # Up to date and red only in a suite it does not touch: the failed job is rerun once, and the
 # newest run judged as ever. Green, it merges.
-ut_fixture uc-rerun 'echo more >> notes.txt'
+ut_fixture uc-rerun 'echo d > docs.txt'
 uc_state 0 success 'test-a.sh FLAKY'
 printf '%s\n' "printf '%s' '$UC_RERUN_GREEN' > \"\$ST/rollup\"; jq -c '.run_attempt = 2' \"\$ST/runjson-5100\" > \"\$ST/runjson-5100.n\" && mv \"\$ST/runjson-5100.n\" \"\$ST/runjson-5100\"" > "$ST/on-rerun"
 out="$(ut_run 7 --squash)"; rc=$?
 check_eq "#4777 an up to date head red only in a suite it does not touch reruns the failed job once, then merges green" "0 1" "$rc $(count gh-calls 'run rerun 5100 --failed --repo acme/widget')"
 check "#4777 saying so in one line" "so the failed jobs of run 5100 were rerun once" "$out"
 check_eq "#4777 the rerun is in the merge timings record" '["rerun"]' "$(jq -c '[.untouched_red[].kind]' "$MWR_TIMINGS_DIR/acme/widget.jsonl" 2>/dev/null | tail -1)"
+check_eq "#4777 and in the record of passes a restart reads" "rerun $UT_HEAD" "$(cut -d' ' -f1,2 "$UC_PASSES" 2>/dev/null)"
 
 # Red again after its rerun: never a second rerun, and the gate stops it as before.
-ut_fixture uc-rerun-red 'echo more >> notes.txt'
+ut_fixture uc-rerun-red 'echo d > docs.txt'
 uc_state 0 success 'test-a.sh'
 printf '%s\n' "printf '%s' '$UC_RERUN_RED' > \"\$ST/rollup\"; jq -c '.run_attempt = 2' \"\$ST/runjson-5100\" > \"\$ST/runjson-5100.n\" && mv \"\$ST/runjson-5100.n\" \"\$ST/runjson-5100\"" > "$ST/on-rerun"
 printf 'PR #7 is not green: suites part 2=FAILURE.' > "$ST/red-gate-deny"
@@ -1013,11 +1098,30 @@ check_eq "#4777 red again after the rerun stops, rerun once only, nothing merged
 check "#4777 stopped by the gate, as any red head is" "block-red-merge.sh refused the merge" "$out"
 
 # A run already on a later attempt (rerun by anyone) is not rerun again.
-ut_fixture uc-attempt2 'echo more >> notes.txt'
+ut_fixture uc-attempt2 'echo d > docs.txt'
 uc_state 0 success 'test-a.sh' 2
 printf 'PR #7 is not green: suites part 2=FAILURE.' > "$ST/red-gate-deny"
 out="$(ut_run 7 --squash)"; rc=$?
 check_eq "#4777 a run on its second attempt is not rerun" "1 0" "$rc $(count gh-calls 'run rerun')"
+
+# A run GitHub shows as queued or running again (a rerun another helper sent, not yet a new attempt
+# in every answer) is not rerun.
+ut_fixture uc-running 'echo d > docs.txt'
+uc_state 0 success 'test-a.sh'
+jq -c '.status = "queued"' "$ST/runjson-5100" > "$ST/runjson-5100.n" && mv "$ST/runjson-5100.n" "$ST/runjson-5100"
+printf 'PR #7 is not green: suites part 2=FAILURE.' > "$ST/red-gate-deny"
+out="$(ut_run 7 --squash)"; rc=$?
+check_eq "#4777 a run GitHub shows as queued again is not rerun" "1 0" "$rc $(count gh-calls 'run rerun')"
+check "#4777 saying so" "run 5100 is queued on GitHub, so it is not rerun" "$out"
+
+# A rerun already recorded for this pull request, by a run since restarted: not rerun again.
+ut_fixture uc-capped-rerun 'echo d > docs.txt'
+uc_state 0 success 'test-a.sh'
+mkdir -p "${UC_PASSES%/*}"; printf 'rerun %s 1700000000\n' "$UT_HEAD" > "$UC_PASSES"
+printf 'PR #7 is not green: suites part 2=FAILURE.' > "$ST/red-gate-deny"
+out="$(ut_run 7 --squash)"; rc=$?
+check_eq "#4777 a pull request whose failed jobs were already rerun once is not rerun" "1 0" "$rc $(count gh-calls 'run rerun')"
+check "#4777 saying it has had its one rerun" "its failed jobs have already been rerun once past a red it did not cause (at head ${UT_HEAD:0:7}), the most they are" "$out"
 
 # Up to date and red in a suite it touches: no rerun, the gate stops it.
 ut_fixture uc-touched-up 'echo "echo more" >> hooks/lib/b-code.sh'
