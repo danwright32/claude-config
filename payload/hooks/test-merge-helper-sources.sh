@@ -51,6 +51,13 @@ if ( MWR_LIB="$HOOK_DIR/lib"; . "$HOOK_DIR/lib/merge-untouched-red.sh" >/dev/nul
   && declare -F untouched_red >/dev/null && declare -F untouched_rerun >/dev/null \
   && declare -F uc_claim >/dev/null && declare -F uc_count >/dev/null && declare -F uc_spent >/dev/null ); then pass
 else fail "lib/merge-untouched-red.sh did not load, or lacks one of untouched_red, untouched_rerun, uc_claim, uc_count and uc_spent, which the merge helper calls"; fi
+# The stop on an approval the helper's own update dropped lives in its own file for the same reason
+# (#4868), and the helper stops early without it too.
+if [ -f "$WORK/lib/merge-approval-dropped.sh" ]; then pass
+else fail "lib/merge-approval-dropped.sh is not installed with the merge helper, so every merge stops early saying it is missing"; fi
+if ( MWR_LIB="$HOOK_DIR/lib"; . "$HOOK_DIR/lib/merge-approval-dropped.sh" >/dev/null 2>&1 \
+  && declare -F approval_arm >/dev/null && declare -F approval_check >/dev/null ); then pass
+else fail "lib/merge-approval-dropped.sh did not load, or lacks one of approval_arm and approval_check, which the merge helper calls"; fi
 
 echo "merge-helper-sources: every reading the helper asks for is in what it sources (#3772)"
 
