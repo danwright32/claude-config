@@ -5382,7 +5382,8 @@ work MacBook was a fourth; each needed `gh pr update-branch` by hand.
   Main is judged by its run's conclusion rather than suite by suite, so a main red in some other
   suite stops too: stricter than needed, and the reading is one call.
 - **A canceled job.** A job canceled because a newer run of its concurrency group superseded it is
-  not a stop (Dan's decision, 2026-12-10). It is told apart by GitHub's own note on the job,
+  not a stop. Dan chose this on 2026-12-10 at 9:43 PM ET, answering whether such a cancel should
+  count as not blocking: "Yes, concurrency cancels only". It is told apart by GitHub's own note on the job,
   `Canceling since a higher priority waiting request for <group> exists`, as on #4797's run
   48456930467, never by how long it ran. Any other cancel stops, and so does one whose notes also
   say it exceeded its maximum execution time.
