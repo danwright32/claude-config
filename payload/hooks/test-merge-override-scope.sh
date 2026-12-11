@@ -48,8 +48,13 @@ MERGE="gh pr me""rge"
 # Started from a git hook the suite inherits git's own variables, and a GIT_DIR outranks every cd
 # and -C below, so the hooks the cases run and the README check would read the hook's repository.
 # Every case runs without them. rct_repo still clears them itself, so the case that sets them
-# can show it does.
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_NAMESPACE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT
+# can show it does. This is the one list of them.
+clear_git_env() {
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY \
+    GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_NAMESPACE GIT_CONFIG_PARAMETERS \
+    GIT_CONFIG_COUNT
+}
+clear_git_env
 
 passed=0
 failed=0
@@ -278,24 +283,20 @@ mkdir -p "$WORK/rct/bin" "$WORK/rct/approvals"
 # Started from a git hook the suite inherits git's own variables, and a GIT_DIR there outranks
 # -C: the remote below would be added to the repository the hook belongs to. So the checkout is
 # made with none of them carried.
-GIT_OWN="GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_NAMESPACE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT"
 rct_repo() {  # $1 = the folder to make the checkout in
-  # shellcheck disable=SC2086 # a list of names by design
-  ( unset $GIT_OWN; git init -q "$1" && git -C "$1" remote add origin "https://github.com/acme/widget.git" )
+  ( clear_git_env; git init -q "$1" && git -C "$1" remote add origin "https://github.com/acme/widget.git" )
 }
 rct_repo "$WORK/rct/repo"
 # Under a GIT_DIR naming another repository, the fixture's checkout is still made where it was
 # asked for and that repository is left as it was. The decoy is this suite's own.
-# shellcheck disable=SC2086
-( unset $GIT_OWN; git init -q "$WORK/decoy" )
+( clear_git_env; git init -q "$WORK/decoy" )
 ( export GIT_DIR="$WORK/decoy/.git"; git -C "$WORK" remote add control "https://github.com/acme/control.git" ) >/dev/null 2>&1
 if holds "$(cat "$WORK/decoy/.git/config" 2>/dev/null)" "acme/control"; then pass; else
   fail "control: with GIT_DIR naming a decoy repository, a git -C elsewhere did not write to the decoy, so the case below cannot see a fixture that does"
 fi
 decoy_was="$(cat "$WORK/decoy/.git/config" 2>/dev/null)"
 ( export GIT_DIR="$WORK/decoy/.git"; rct_repo "$WORK/rct-under-git-dir" ) >/dev/null 2>&1
-# shellcheck disable=SC2086
-made_origin="$(unset $GIT_OWN; git -C "$WORK/rct-under-git-dir" remote get-url origin 2>/dev/null)"
+made_origin="$(clear_git_env; git -C "$WORK/rct-under-git-dir" remote get-url origin 2>/dev/null)"
 if [ "$(cat "$WORK/decoy/.git/config" 2>/dev/null)" = "$decoy_was" ] && [ "$made_origin" = "https://github.com/acme/widget.git" ]; then pass; else
   fail "started under a GIT_DIR naming another repository, the changelog fixture wrote to that repository, or did not make its own checkout (its origin reads [$made_origin]). From a git hook that repository is the real one. The other repository's config: $(cat "$WORK/decoy/.git/config" 2>/dev/null | tr '\n' ' ')"
 fi

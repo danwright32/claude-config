@@ -5393,14 +5393,9 @@ A row can record one rule as a part of another, and lifting a rule lifts its par
 screenshots check is a part of the verification gate, so `ALLOW_UNVERIFIED_MERGE=1`, which lifts
 the whole gate, lifts it too, while `ALLOW_NO_SCREENSHOTS=1` lifts it alone.
 
-A rule no word lifts has a row too, with no word in it (#4878). `block-red-merge.sh` has four: a
-branch under `merge-line/`, more than one merge in a command, a merge written so that its pull
-request cannot be told, and a merge run from a folder holding more than one checkout.
-`require-changelog-tag.sh` has four: a pull request labeled `changelog/announce`, more than one
-merge in a command, a merge written so that its pull request cannot be told, and a pull request
-that finishes a feature Dan said yes to announcing. Every word the rule's hook takes is tried
-against it, and a word that starts to let a merge past it fails the suite. A refusal there has no
-word of its own to name, so the suite's case says which words are that rule's alone. Such a rule
+A rule no word lifts has a row too, with no word in it (#4878); the table above lists each
+one. Every word the rule's hook takes is tried against it, and a word that starts to let a merge
+past it fails the suite. A refusal there has no word of its own to name, so the suite's case says which words are that rule's alone. Such a rule
 is never a part of another, since a word that lifts a rule lifts its parts. What the suite cannot
 see is a word read in a spelling other than the two the hooks use (a glob in a case, and a grep),
 unless its name starts `ALLOW_` or `SKIP_`.
