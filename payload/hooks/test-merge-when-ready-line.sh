@@ -1040,6 +1040,22 @@ check "#4772 and a test canceled at the turn is said the same way" "#7's ahead t
 check_eq "#4772 a canceled test is never asked whether the update stood on it" "" "$(args_of after-update)"
 check_eq "#4772 the timing record names the outside move, as its own tally" "canceled:outside-move|0" "$(line_of)|$rc"
 
+# A passed test lets the update skip the settle wait only for the main it was measured on: main
+# moving again later in the same run is waited out as usual.
+ahead_world
+printf '%s\n%s\n' "$NEW" "$NEWER" > "$ST/next-heads"
+step="[ -e \"\$ST/s-hint\" ] || { $(hint 9 3333333333333333333333333333333333333333); touch \"\$ST/s-hint\"; exit 0; }; [ -e \"\$ST/s-left\" ] || { $(leave 9); printf m1 > \"\$ST/main-tip\"; touch \"\$ST/s-left\"; exit 0; }; if [ \"\$(cat \"\$ST/head\")\" = $NEW ] && [ ! -e \"\$ST/s-moved\" ]; then printf 2 > \"\$ST/behind\"; printf m2 > \"\$ST/main-tip\"; touch \"\$ST/s-moved\"; exit 0; fi; [ \"\$(cat \"\$ST/head\")\" != $NEWER ] || printf '%s' '$GREEN' > \"\$ST/rollup\""
+: > "$ST/on-sleep"; for _ in $(seq 1 60); do printf '%s\n' "$step" >> "$ST/on-sleep"; done
+printf '%s\n' "started branch=merge-line/0123456789abcdef run=pending prev=none calls=7" \
+  "running run=501 since=1000000 url=$AURL prev=none calls=6" > "$ST/ls-tick"
+printf '%s\n' "passed run=501 url=$AURL sha=m1 calls=3" > "$ST/ls-at-turn"
+printf '%s\n' "hit run=601 net=0 calls=4" > "$ST/ls-after-update"
+out="$(MWR_LINE_SCRIPT="$AL" MWR_SETTLE_SECONDS=90 run 7 --squash)"; rc=$?
+check "#4772 the passed test lets the first update go at once" "#7's ahead test passed for the tree its update will make" "$out"
+check_eq "#4772 the first update is made at once though main had just moved" "1000060" "$(head -n 1 "$ST/update-times")"
+check "#4772 a later move of main in the same run is waited out" "still moving" "$out"
+check_eq "#4772 and the run updates twice and merges" "2|0" "$(count gh-calls 'pr update-branch 7')|$rc"
+
 # A DECLINE: said once, the line asked nothing more in this run, and recorded as a decline.
 ahead_world
 printf '%s\n' "off not-own calls=3" > "$ST/ls-tick"

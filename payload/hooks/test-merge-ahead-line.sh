@@ -413,7 +413,9 @@ check_eq "#4772 the new workflows are recorded from this look" "$W $NOW" "$(cat 
 turn_world(){ world; tick >/dev/null; main_at "$MSQ"; put GET "repos/$R/git/commits/$MSQ" "{\"tree\":{\"sha\":\"$TREE_A\"}}"; put GET "repos/$R/git/commits/$H1" "{\"tree\":{\"sha\":\"$TREE_A\"}}"; }
 at_turn(){ bash "$MA" at-turn --repo "$R" --pr 2 --now "$NOW" 2>"$WORKDIR/stderr"; }
 turn_world; run_is 501 completed success "$M"
-check "#4772 main as predicted and the ahead run green: update at once" "at-turn: passed run=501" "$(at_turn)"
+out="$(at_turn)"
+check "#4772 main as predicted and the ahead run green: update at once" "at-turn: passed run=501" "$out"
+check "#4772 naming the main it was measured on" "sha=$MSQ calls=" "$out"
 turn_world
 check "#4772 still running: how long it has run, to wait on" "at-turn: running run=501 elapsed=$(( NOW - $(jq -rn '"2033-05-18T03:30:00Z" | fromdateiso8601') ))" "$(at_turn)"
 turn_world; put GET "repos/$R/git/commits/$MSQ" "{\"tree\":{\"sha\":\"$TREE_B\"}}"

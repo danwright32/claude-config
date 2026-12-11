@@ -211,7 +211,7 @@
 #
 # AT-TURN, run once PR2 takes the turn. Main is as predicted when its tip's tree is PR1's head's tree
 # (PR1's squash); anything else, or a new head on PR2, cancels the run and deletes the branch.
-#   Answer:  at-turn: passed run=<id> url=<url> calls=<n>     (update at once)
+#   Answer:  at-turn: passed run=<id> url=<url> sha=<main> calls=<n>   (update at once, for that main)
 #   or:      at-turn: running run=<id> elapsed=<s> url=<url> calls=<n>   (worth waiting on, bounded)
 #   or:      at-turn: failed run=<id> url=<url> calls=<n> job=<name>      (PR2's own real run decides)
 #   or:      at-turn: canceled <outside-move sha=<tip>|new-head-2 sha=<head>|run-canceled|no-run> calls=<n>
@@ -1405,7 +1405,7 @@ cmd_at_turn(){
   entry_set "$h" '.squash = $t' --arg t "$tip"
   runs_state "$repo" "$h"
   case "$a_word" in
-    passed) say_as at-turn "passed run=$a_run url=$a_url" ;;
+    passed) say_as at-turn "passed run=$a_run url=$a_url sha=$tip" ;;
     running) say_as at-turn "running run=$a_run elapsed=$(( now - ${a_since:-$now} )) url=$a_url" ;;
     failed) printf 'at-turn: failed run=%s url=%s calls=%s job=%s\n' "$a_run" "$a_url" "$calls" "${a_job//$'\n'/ }"; exit 0 ;;
     canceled) say_as at-turn "canceled run-canceled" ;;

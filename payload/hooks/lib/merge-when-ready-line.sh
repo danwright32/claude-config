@@ -121,7 +121,7 @@ ahead_record_merge(){
 # (next behind one with no answer from the line yet), declined:<why>, attempted, canceled:<why>,
 # fault, or what after-update found.
 ahead_line=off; ahead_ticked=""; ahead_stop=""; ahead_tick_key=""; ahead_said=""
-ahead_at=""; ahead_wait_bound=""; ahead_after_for=""; ahead_look=""
+ahead_at=""; ahead_at_tip=""; ahead_wait_bound=""; ahead_after_for=""; ahead_look=""
 # A run of misses this long is said and noted. The wait on a test still running at the turn is
 # bounded by how long the repository's recent check runs took (turn_weigh), or by this when unmeasured.
 AHEAD_MISSED_K=3
@@ -218,7 +218,7 @@ ahead_at_turn(){
   ans="$MAH_ANS"; read -r verdict why _ <<<"$ans"
   url="$(ahead_word url "$ans")"; id="$(ahead_word run "$ans")"
   case "$verdict" in
-    passed) mah_ok at-turn; ahead_at=passed
+    passed) mah_ok at-turn; ahead_at=passed; ahead_at_tip="$(ahead_word sha "$ans")"
       say "#$pr's ahead test passed for the tree its update will make, so it is updated now and its own run can stand on that one." ;;
     running) mah_ok at-turn
       el="$(num_or "$(ahead_word elapsed "$ans")" 0)"
@@ -249,6 +249,9 @@ ahead_at_turn(){
   esac
   return 1
 }
+# Whether the update may skip waiting for main to be still: only for the main tip the passed test
+# was measured on, never for a later move in the same run.
+ahead_skips_settle(){ [ "$ahead_at" = passed ] && [ -n "$ahead_at_tip" ] && [ "$ahead_at_tip" = "$base_tip" ]; }
 # Once every run of the head after the update has finished: whether they stood on the ahead test, and
 # what the line spent. A predicted hit that ran in full writes the breaker at once.
 ahead_after_update(){
