@@ -76,7 +76,7 @@ SCRIPTS='\.(py|sh|bash|zsh|js|mjs|cjs|ts|mts|rb|pl|php|command)([^A-Za-z0-9_]|$)
 # not send every call to python3 under nocasematch; since claude-config#3229 by anything else that ends
 # the name too, further down). A package manager, whose scripts are followed.
 # Where a command starts (the JSON's "command":", or after ; & | ( { ` or an escaped newline), past
-# any NAME=value assignments: a first word holding a slash at all (/abs, ~/x, ./x, bin/x, a leading
+# any NAME=value or NAME+=value assignments: a first word holding a slash at all (/abs, ~/x, ./x, bin/x, a leading
 # redirect), so a script with no extension is still read; and any runner or reserved word the shared
 # reader reads through (sudo, env, rtk, nohup, time, xargs, then, ...), whatever follows it. find's
 # -exec runs a command mid line. Lessons review, 2026-11-05, twice: each shape listed here was one a
@@ -90,7 +90,7 @@ SCRIPTS='\.(py|sh|bash|zsh|js|mjs|cjs|ts|mts|rb|pl|php|command)([^A-Za-z0-9_]|$)
 # break and the word, and the start was not seen (lessons review at d06d7aa, claude-config#3020).
 START='("command"[[:space:]]*:[[:space:]]*"|[;&|(`]|\{[[:space:]]|\\[nr])([[:space:]]|\\[nrt])*'
 RUNS='(^|[^A-Za-z0-9_]|\\[nrt])(python[0-9.]*|pypy[0-9.]*|node|nodejs|ruby|perl|php|deno|bun|bunx|npx|pnpx|npm|pnpm|yarn|tsx|ts-node|osascript|uv|source|pytest|py\.test)([^A-Za-z0-9_.]|$)|(^|[^A-Za-z0-9_]|\\[nrt])(bash|sh|zsh|dash|ksh)[[:space:]]|\./'
-RUNS+="|${START}([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*[^[:space:];&|()]*/"
+RUNS+="|${START}([A-Za-z_][A-Za-z0-9_]*\\+?=[^[:space:]]*[[:space:]]+)*[^[:space:];&|()]*/"
 RUNS+="|${START}(sudo|doas|env|rtk|command|exec|nohup|nice|time|timeout|gtimeout|caffeinate|stdbuf|xargs|if|then|else|elif|do|while|until|!|\\.)([[:space:]]|\$)"
 RUNS+='|[[:space:]]-(exec|execdir|ok|okdir)[[:space:]]'
 # NODE_OPTIONS set for any program, which loads the modules it names in every node that program
@@ -124,7 +124,7 @@ RUNS+='|(^|[^A-Za-z0-9_"]|\\[nrt])(bash|sh|zsh|dash|ksh)"'
 # shell, script or interpreter as written, so with a file of no extension the call never reached
 # python3. In the payload's JSON a double quote is \" and a backslash \\; the \n, \r and \t of a
 # line break or a tab are no part of a word, so the word is read up to its first backslash.
-RUNS+="|${START}([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*[^[:space:];&|()'\\\\\$\`]*('|\\\\\\\\|\\\\\"|\\\$|\`)"
+RUNS+="|${START}([A-Za-z_][A-Za-z0-9_]*\\+?=[^[:space:]]*[[:space:]]+)*[^[:space:];&|()'\\\\\$\`]*('|\\\\\\\\|\\\\\"|\\\$|\`)"
 RUNS+='|(^|[^A-Za-z0-9_]|\\[nrt])curl(ie)?[[:space:]](.*[[:space:]])?(-[A-Za-z]*K|--config)'
 # curl also reads a default config unless -q is its first word (claude-config#2893): so any curl
 # call goes to python3 while one of the places curl reads one from holds a file, and so does a call
@@ -135,7 +135,7 @@ for curl_dir in "${CURL_HOME:-}" "${XDG_CONFIG_HOME:-}" "${HOME:-}" "${HOME:+$HO
     break
   fi
 done
-RUNS+='|(^|[^A-Za-z0-9_]|\\[nrt])(CURL_HOME|XDG_CONFIG_HOME|HOME)=|curlrc'
+RUNS+='|(^|[^A-Za-z0-9_]|\\[nrt])(CURL_HOME|XDG_CONFIG_HOME|HOME)\+?=|curlrc'
 # Under a UTF-8 locale bash's =~ stops at a byte that is not UTF-8, so a word after one would read as
 # absent and the call would pass unjudged (claude-config#1885); the C locale is tried as well.
 # Its answer is the last =~'s: 0 for a match, 1 for none, and 2 for a pattern that does not compile.

@@ -1222,6 +1222,11 @@ shell_list "a commit that could add a new list in a subfolder is asked about" as
 rm -rf "$TESTP/app"
 shell_list "a commit naming a checkout held in a variable is asked about" ask 'git -C "$REPO" commit -m x'
 shell_list "a commit outside any checkout passes" none 'git commit -m x' "$APPLY"
+# A git folder or work tree the command sets, or adds to with +=, points git at a checkout this hook
+# does not read, so the commit is asked about wherever it is typed (claude-config#4873).
+shell_list "a commit with GIT_DIR set before git is asked about" ask "GIT_DIR=$TESTP/.git git commit -m x" "$APPLY"
+shell_list "a commit with GIT_DIR added to with += before git is asked about" ask "GIT_DIR+=$TESTP/.git git commit -m x" "$APPLY"
+shell_list "a commit with GIT_WORK_TREE added to with += behind another setting is asked about" ask "X4873=1 GIT_WORK_TREE+=$TESTP git commit -m x" "$APPLY"
 FRESH="$APPLY/fresh"; mkdir -p "$FRESH/.claude"; git -C "$FRESH" init -q
 printf 'liveprojectref000009\n' > "$FRESH/.claude/supabase-test-projects"; git -C "$FRESH" add -f .claude/supabase-test-projects
 shell_list "a first commit of a list holding a ref is asked about" ask 'git commit -m first' "$FRESH"

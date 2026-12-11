@@ -1220,10 +1220,14 @@ CURL_REMOTE_LONG = {"--remote-name", "--remote-name-all", "--remote-header-name"
 CURL_REMOTE_VALUED = {"--output-dir", "--config"}
 CURL_VALUED = "EKCbcdDFPHhmoUQreXYytzTuAwx"
 # An assignment to the variable %s (Judge.curl_defaults, claude-config#2893): where a command starts,
-# past export, env and their kin with their options, and past other assignments.
+# past export, env and their kin with their options, and past other assignments, NAME+=value among
+# them. A caller reading a variable that may be added to passes its name with \+? after it.
+# CURL_ASSIGN_NO_ADDS is the same with no NAME+=value among the assignments passed over, for the
+# second judging of a call (judged_as_before), in which such a word is no assignment.
 CURLRC_NAMES = (".curlrc", "curlrc")
-CURL_ASSIGN = (r"(?:^|[;&|(`{])\s*(?:(?:export|env|declare|typeset|local|readonly)\s+(?:-\S*\s+)*)?"
-               r"""(?:[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|[^\s"'])*\s+)*%s=""")
+CURL_ASSIGN_NO_ADDS = (r"(?:^|[;&|(`{])\s*(?:(?:export|env|declare|typeset|local|readonly)\s+(?:-\S*\s+)*)?"
+                       r"""(?:[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|[^\s"'])*\s+)*%s=""")
+CURL_ASSIGN = CURL_ASSIGN_NO_ADDS.replace(r"\w*=", r"\w*\+?=", 1)
 # One printf conversion the gate works out exactly (claude-config#2721): flags, a width and a precision
 # written as digits, and a string, %b, a character or an integer conversion.
 PRINTF_SPEC = re.compile(r"%([-+ #0]*)(\d*)(?:\.(\d*))?([sbcdiuxXo%])")
@@ -1792,6 +1796,8 @@ SH_PRINTERS = frozenset({"printf", "gprintf", "echo", "gecho", "cat", "gcat"})
 SH_UNKNOWN_DIR = "${unknown directory}"
 # An assignment, as raw_words steps past it: plain, an append, or an array element.
 SH_ASSIGN_LIKE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=")
+# A setting that adds to a name, NAME+=value, among those a command makes for itself.
+SH_ADDS = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+=")
 # The builtins that cannot change a shell variable, the only commands a `local` value is taken across
 # (claude-config#2465): any other command can be a function, and a function can set its caller's
 # local. printf is one only without -v.
@@ -1858,10 +1864,19 @@ def remember_readings(mod):
     never kept, in this run or between runs."""
     plain, memo = mod.commands, {}
 
+    def adds_counted(cmds):
+        # Each command that may hold a word adding to a name is read once more here, which is where
+        # the reader counts one it takes for a setting (its ADDS_TAKEN, read by main()): a parse
+        # kept between runs is handed out without the reader running at all.
+        for _, text in cmds:
+            if "+=" in text:
+                command_rest(text)
+        return cmds
+
     def sure(s, cwd, **asked):
         marks = []
         try:
-            return plain(s, cwd, unsure=marks, **asked)
+            return adds_counted(plain(s, cwd, unsure=marks, **asked))
         finally:
             # Whether the reading ended or gave up (Unreadable, which a # read as a comment can
             # cause by itself: it hides the ) or the quote that closes something).
@@ -1895,6 +1910,7 @@ def remember_readings(mod):
                 # through this run's os, which a judgement records (the parse's key holds them too).
                 for name in sorted(_cache.tilde_names(s) or ()):
                     os.path.expanduser("~" + name)
+                adds_counted(got[0])
             else:
                 got = once(s, cwd)
                 if kept is not None:
@@ -1948,13 +1964,64 @@ def remember_readings(mod):
 PARSES = [None]
 
 
-def load_reader():
+def load_reader(adds_name="alone"):
     # This gate judges builtin, noglob and the shell's other words in front of a command itself,
     # and refuses a program it does not know, so it asks the reader for them as the command's name
     # (claude-config#4526). Its own reading of what stands behind them is claude-config#4049.
-    mod = load_lib("shell_words", "shell-words.py", MODIFIERS_NAME=True)
+    # A word that adds to a name (NAME+=value) is asked for as the command's name where no command
+    # stands behind it, and, for the second judging of a call (judged_as_before), wherever it
+    # stands (the reader's ADDS_NAME, claude-config#4873).
+    mod = load_lib("shell_words", "shell-words.py", MODIFIERS_NAME=True, ADDS_NAME=adds_name)
     remember_readings(mod)
     return mod
+
+
+# The one argument this file takes when it is run: judge the call with a word that adds to a name
+# read as the command's name wherever it stands (judged_as_before).
+ADDS_AS_NAME = "--adds=name"
+# What a refusal only that reading gives says after it, so a session can tell which reading refused.
+ADDS_AS_NAME_NOTE = (" This refusal comes from the gate's second reading of the command, in which a word that adds "
+                     "to a name (NAME+=value) is read as a program of its own, as it was before the gate read it as "
+                     "a setting: a line either reading refuses is refused (claude-config#4873).")
+
+
+def judged_as_before(data, judge):
+    """What main() prints in place of `allow` for a call its own reading allows, or None where the
+    second reading allows it too. The second reading is this file run again on the same payload,
+    data, with a word that adds to a name (NAME+=value) read as the command's name wherever it
+    stands: a program the gate does not know, so the words behind it are read as a command it may
+    run and a builtin behind it changes nothing for the commands after it. Every line was judged
+    that way before claude-config#4873, and a line that reading refuses is refused still.
+
+    It is a process of its own, so nothing one reading remembers of a text is used by the other. It
+    uses no judgement cache and writes none of this run's logs, and main() keeps no judgement that
+    needed it: the files it read are recorded nowhere. Asked only where the reader took such a word
+    for a setting (its ADDS_TAKEN), since a line holding none reads the same both ways. A run that
+    ends with no verdict ends this one as a failure, which the wrapper refuses as a call it could
+    not judge; one still running when this run's own time is up is refused as out of time."""
+    import subprocess
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("SLACK_GATE_CACHE_TRACE", "SLACK_GATE_PHASE_LOG", "SLACK_GATE_TIME_LOG")}
+    left = HARD_STOP_SECONDS
+    if judge.clock is time.monotonic:
+        left = max(1.0, judge.budget - (judge.clock() - judge.started))
+    try:
+        got = subprocess.run([sys.executable, os.path.abspath(__file__), ADDS_AS_NAME], input=data,
+                             capture_output=True, env=env, timeout=left)
+    except subprocess.TimeoutExpired:
+        return "outoftime\n" + judge.out_of_time(
+            "judging the command a second time, with a word that adds to a name read as a program of its own")
+    said = got.stdout.decode("utf-8", "replace")
+    verdict = said.partition("\n")[0].strip()
+    if got.returncode == 0 and verdict == "allow":
+        return None
+    if got.returncode == 0 and verdict == "refuse":
+        return said.rstrip("\n") + ADDS_AS_NAME_NOTE
+    if got.returncode == 0 and verdict == "outoftime":
+        return said.rstrip("\n")
+    sys.stdout.write("the second judging of this call (%s) gave no verdict, rc=%d: %s %s\n" % (
+        ADDS_AS_NAME, got.returncode, said.strip(), got.stderr.decode("utf-8", "replace").strip()))
+    raise SystemExit(got.returncode or 1)
 
 
 # What a write to a path that cannot be worked out can name (claude-config#2785): Judge's base.
@@ -3055,24 +3122,64 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         itself or earlier, adds the places its value names, and never takes away the session's own,
         so an assignment misread still refuses only more. Only an assignment is read as one: at a
         command's start, past other assignments, export, env and the like (CURL_ASSIGN); a NAME=
-        inside a string or a curl argument is not (`echo "CURL_HOME=$CURL_HOME"` was refused)."""
+        inside a string or a curl argument is not (`echo "CURL_HOME=$CURL_HOME"` was refused).
+
+        A variable the command adds to with += (claude-config#4873) names the session's value with
+        the addition after it, and, where the text assigns the variable anywhere else, the value it
+        holds at this command with the addition too. Where that value is not certain, or the
+        command's own words set the variable and then add to it, it is a value the gate cannot
+        work out."""
         home = os.environ.get("HOME") or os.path.expanduser("~")
         env = {"CURL_HOME": [os.environ.get("CURL_HOME")], "XDG_CONFIG_HOME": [os.environ.get("XDG_CONFIG_HOME")],
                "HOME": [home]}
+        # In the second judging of a call (judged_as_before) a word that adds to a name is the
+        # command's name, so none is read as an assignment of the variable or passed over as one.
+        plus = "" if self.sw.ADDS_NAME is True else r"\+?"
         for var, values in env.items():
-            set_here = re.search(CURL_ASSIGN % var, text, re.M)
+            assign = (CURL_ASSIGN if plus else CURL_ASSIGN_NO_ADDS) % (var + plus)
+            named = re.compile(r"(?<![\w$])%s(%s)=" % (var, plus))
             key = (var, whole or "")
             if key not in self.curl_assign_memo:
-                self.curl_assign_memo[key] = re.search(CURL_ASSIGN % var, whole or "", re.M) is not None
-            if set_here:
-                value = self.sh_value(text[set_here.end():self.sh_word_end(text, set_here.end())], d)
-            elif self.curl_assign_memo[key]:
+                # Whether the text assigns var where a command starts, and how many times it writes
+                # var with an = or a += after it anywhere.
+                self.curl_assign_memo[key] = (re.search(assign, whole or "", re.M) is not None,
+                                              len(named.findall(whole or "")))
+            assigned, written = self.curl_assign_memo[key]
+            # Each assignment of var among the command's own, in the order written: whether it adds,
+            # and where its value starts. The pattern ends at the last of one command's prefix.
+            own = [(bool(k.group(1)), k.end()) for m in re.finditer(assign, text, re.M)
+                   for k in named.finditer(text, m.start(), m.end())]
+            # Counted loosely, a var= inside a string included: a line that only may assign var
+            # elsewhere is then read by the value var holds here, and refused where that is not
+            # certain.
+            elsewhere = written > len(named.findall(text))
+            if not own:
+                if not assigned:
+                    continue
                 value = self.sh_var(var)
-            else:
+                if value is None:
+                    return [(None, var)]
+                values.append(value)
                 continue
-            if value is None:
-                return [(None, var)]
-            values.append(value)
+            session, plain = values[0] or "", False
+            for adds, at in own:
+                value = self.sh_value(text[at:self.sh_word_end(text, at)], d)
+                if value is None:
+                    return [(None, var)]
+                if not adds:
+                    plain = True
+                    values.append(value)
+                    continue
+                if plain:
+                    # Refused, never joined to the value set before it: joined, a line passes that
+                    # is refused as unread without this reading (#4873).
+                    return [(None, var)]
+                values.append(session + value)
+                if elsewhere:
+                    held = self.sh_var(var)
+                    if held is None:
+                        return [(None, var)]
+                    values += [held, held + value]
         dirs = env["CURL_HOME"] + env["XDG_CONFIG_HOME"] + env["HOME"]
         dirs += [os.path.join(h, ".config") for h in env["HOME"] if h]
         out = []
@@ -6549,21 +6656,20 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         rest, assigns = self.rest_of(text)
         words = self.words_of(rest)
         self.sh_note(text, words, assigns, d)
-        value = None
-        for a in assigns.split("\n"):
-            for w in self.words_of(a) if a.strip() else ():
-                if w.startswith("PYTHONPATH="):
-                    value = self.sh_pythonpath(w[len("PYTHONPATH="):], text, d)
-        # An assignment the reader left among the words, behind one that adds to a variable
-        # (py_appended in lib/py-file-runs.py, #3600); one adding to PYTHONPATH adds to the session's.
-        # Where the command itself, or the text before it, gave the variable a value, the shell
-        # adds to that one: it is kept as a second PYTHONPATH (also), which a PYTHONWARNINGS
-        # module is looked for through as well (py_env_loads), so it can only refuse more.
-        also = None
-        for w in words[:self.py_appended(words)]:
+        # The command's own settings in the order written, NAME=value and NAME+=value alike: those the
+        # reader hands apart from the words, then any it left among them (py_appended in
+        # lib/py-file-runs.py, #3600). One adding to PYTHONPATH adds to the session's. Where the
+        # command itself, or the text before it, gave the variable a value, the shell adds to that
+        # one: it is kept as a second PYTHONPATH (also), which a PYTHONWARNINGS module is looked for
+        # through as well (py_env_loads), so it can only refuse more.
+        value = also = None
+        added = False
+        settings = [w for a in assigns.split("\n") if a.strip() for w in self.words_of(a)]
+        for w in settings + words[:self.py_appended(words)]:
             if w.startswith("PYTHONPATH="):
                 value, also = self.sh_pythonpath(w[len("PYTHONPATH="):], text, d), None
             elif w.startswith("PYTHONPATH+="):
+                added = True
                 held = also if also is not None else self.sh_var("PYTHONPATH") if value is None else value
                 if held is not None:
                     also = self.sh_pythonpath(held + w[len("PYTHONPATH+="):], text, d)
@@ -6572,7 +6678,9 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             for w in words[1:]:
                 if w.startswith("PYTHONPATH="):
                     self.exported = self.py_path(self.sh_pythonpath(w[len("PYTHONPATH="):], text, d), d)
-        elif not words and value is not None:
+        elif not words and value is not None and not added:
+            # A statement that only adds to PYTHONPATH changes nothing kept here: the folders it
+            # adds would let a module pass that is refused as not found without them (#4873).
             self.exported = self.py_path(value, d)
         here = os.path.abspath(d or os.getcwd())
         if value is not None:
@@ -6598,7 +6706,10 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             typed = self.sw.command_words(text.lstrip().lstrip("("))
             while typed and (typed[0] in self.sw.RESERVED or SH_ASSIGN_LIKE.match(typed[0].lstrip("\"'"))):
                 typed = typed[1:]
-            plain = typed[:1] == [interp] and not PY_ENV_CHANGE.search(whole or "")
+            # Nor is it plain behind a setting that adds to a name: a module it imports that the gate
+            # does not find is then refused as unread, never left to the gate's own python (#4873).
+            plain = (typed[:1] == [interp] and not PY_ENV_CHANGE.search(whole or "")
+                     and not any(SH_ADDS.match(w) for w in settings))
         saved, self.py_cmd = self.py_cmd, {"path": path, "cwd": here, "interp": interp, "plain": plain,
                                            "empty": empty}
         if also:
@@ -8843,7 +8954,10 @@ def main():
     # ends it with a failure, which the wrapper refuses as a call it could not judge.
     if budget_clock()[0] is time.monotonic:
         faulthandler.dump_traceback_later(HARD_STOP_SECONDS, exit=True)
-    raw = sys.stdin.buffer.read().decode("utf-8", "replace")
+    data = sys.stdin.buffer.read()
+    raw = data.decode("utf-8", "replace")
+    # The second judging of a call (judged_as_before), where this run was started for one.
+    again = __name__ == "__main__" and sys.argv[1:] == [ADDS_AS_NAME]
     try:
         d = json.loads(raw)
     except Exception as e:
@@ -8869,10 +8983,11 @@ def main():
         return
     cmd = ti["command"]
     cwd = d.get("cwd") if isinstance(d.get("cwd"), str) else ""
-    sw = load_reader()
+    sw = load_reader(True) if again else load_reader()
     # A call this gate allowed before, with every input it read unchanged, is allowed from the cache;
     # any other is judged with each disk read recorded, and kept only if allowed (claude-config#2918).
-    kept, recorder = _cache.call(cmd, cwd, CODE, HERE, __file__, __name__ == "__main__"), None
+    # The second judging of a call neither asks the cache nor keeps anything in it.
+    kept, recorder = None if again else _cache.call(cmd, cwd, CODE, HERE, __file__, __name__ == "__main__"), None
     if kept and kept.hit():
         print("allow")
         return
@@ -8947,7 +9062,19 @@ def main():
         if kept:
             _cache.trace("not stored: refused")
     else:
-        if kept:
+        # A call in which the reader took a word that adds to a name for a setting reads differently
+        # with that word as the command's name, so it is judged that way too, and refused where
+        # that reading refuses it (judged_as_before, claude-config#4873).
+        taken = not again and sw.ADDS_TAKEN[0] > 0
+        said = judged_as_before(data, judge) if taken else None
+        if said:
+            print(said)
+            if kept:
+                _cache.trace("not stored: refused")
+            return
+        if kept and taken:
+            _cache.trace("not stored: judged a second time, whose reads are not recorded")
+        elif kept:
             kept.keep(recorder)
         print("allow")
 

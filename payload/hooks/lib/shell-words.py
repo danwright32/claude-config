@@ -202,13 +202,22 @@ def split(s, limit=None):
 
     NAME+=value is one too, kept as written: the shell adds the value to what the name holds and
     runs the command after it all the same, so read as the command's name it hid that command
-    from every reader (claude-config#4873)."""
-    assigns = []
+    from every reader (claude-config#4873). A caller that asked for such a word as the command's
+    name (ADDS_NAME) gets the text from the first one on as the text after the assignments: every
+    time, or, asked for it "alone", only where nothing stands behind the assignments. Each
+    reading that takes one for an assignment is counted (ADDS_TAKEN)."""
+    assigns, first_add = [], None
     s = join_continuations(s).lstrip()
     while limit is None or len(assigns) < limit:
         eq = s.find("=")
-        if eq <= 0 or not is_name(s[:eq - 1] if s[eq - 1] == "+" else s[:eq]):
+        adds = eq > 0 and s[eq - 1] == "+"
+        if eq <= 0 or not is_name(s[:eq - 1] if adds else s[:eq]):
             break
+        if adds:
+            if ADDS_NAME is True:
+                break
+            if first_add is None:
+                first_add = (len(assigns), s)
         name, i, n, val, stack = s[:eq], eq + 1, len(s), [], []
         while i < n:
             c = s[i]
@@ -277,6 +286,10 @@ def split(s, limit=None):
             i += 1
         assigns.append(name + "=" + "".join(val))
         s = s[i:].lstrip()
+    if first_add is not None:
+        if ADDS_NAME == "alone" and not s:
+            return assigns[:first_add[0]], first_add[1]
+        ADDS_TAKEN[0] += 1
     return assigns, s
 
 
@@ -429,7 +442,33 @@ ANSI_ESCAPES = {"\\": "\\", "'": "'", '"': '"', "?": "?", "a": "\a", "b": "\b", 
 ANSI_ESCAPE = re.compile(r"\\(?:x([0-9A-Fa-f]{1,2})|([0-7]{1,3})|(.))", re.S)
 # A word that sets a name, written NAME=value or NAME+=value: the shell runs the command behind
 # either, so a reader that passes over the one passes over the other, as split() does.
-ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
+#
+# A caller whose verdicts rest on NAME+=value being read as the command's name asks for that
+# reading still, on the module before its code runs, as MODIFIERS_NAME is asked for
+# (claude-config#4873): ADDS_NAME = True, and every such word is the command's name; ADDS_NAME =
+# "alone", and only one with no command behind it is, which is the reading every caller had of a
+# statement that only adds to names. The Slack drafts gate asks for both, each on a reader of its
+# own: read as a program it does not know, such a word had it refuse lines that pass with the
+# word read as a setting, so it judges a line both ways and refuses what either reading refuses.
+# ADDS_TAKEN counts the words a reader took for a setting, which is how that gate knows a text
+# reads differently the other way.
+ADDS_NAME = globals().get("ADDS_NAME")
+if ADDS_NAME not in (None, True, "alone"):
+    raise ValueError("ADDS_NAME is asked for as True or \"alone\", not %r" % (ADDS_NAME,))
+ADDS_TAKEN = [0]
+SETS_OR_ADDS = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
+ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=") if ADDS_NAME is True else SETS_OR_ADDS
+
+
+def _setting(word):
+    """ASSIGNMENT's match of one word of a command, counted where the word adds to a name."""
+    m = ASSIGNMENT.match(word)
+    if m and m.group().endswith("+="):
+        ADDS_TAKEN[0] += 1
+    return m
+
+
+
 # A case command's head up to its `in`, past any reserved words before it, and an esac ending one
 # (claude-config#2074): a pattern after the `in`, or after a `;;` or `;&`, ends at a `)` that closes
 # no subshell, and its `|` joins two patterns rather than piping.
@@ -769,7 +808,7 @@ def cd_target(text):
     i, n = 0, len(words)
     # A cd behind a modifier that leaves it running in the shell itself moves the commands after
     # it (`builtin cd x && git push` pushes from x).
-    while i < n and (words[i] in STAYS_IN_SHELL or ASSIGNMENT.match(words[i])
+    while i < n and (words[i] in STAYS_IN_SHELL or _setting(words[i])
                      or (MODIFIERS_PAST and words[i] in ZSH_IN_SHELL)):
         i += 1
     if i >= n or words[i] != "cd":
@@ -2895,7 +2934,7 @@ def rejoin(words):
     # whether that one was quoted as written.
     pieces = [str(w) if isinstance(w, Redirection) else
               w[:m.end()] + shlex.quote(w[m.end():]) if m else shlex.quote(w)
-              for w, m in ((w, ASSIGNMENT.match(w)) for w in words)]
+              for w, m in ((w, _setting(w)) for w in words)]
     # A redirection in front of the command's name (claude-config#2235) is written as one, its
     # operator bare, so command_rest passes over it: quoted, `2>/dev/null gh issue create` read as a
     # command named 2>/dev/null and no gate built on these words saw the create. A word is written
@@ -3122,7 +3161,7 @@ def _script_run(word, rest):
     # and neither is a word whose name before its first slash holds = or : (a URL, `k=v/x`): the
     # guard's fast path (check-wrapped-commands.sh RUNS_FILE_WORD) passes those over too, so the two
     # agree on what a path is.
-    if ASSIGNMENT.match(word) or any(ch in word.split("/")[0] for ch in "=:"):
+    if SETS_OR_ADDS.match(word) or any(ch in word.split("/")[0] for ch in "=:"):
         return None
     if word.startswith("/") and (os.path.normpath(word) + "/").startswith(PROGRAM_DIRS):
         return None
@@ -3790,7 +3829,7 @@ def _env_split_string(words):
         if w.startswith("--"):
             k += 2 if ("=" not in w and w in longs) else 1
             continue
-        if ASSIGNMENT.match(w):
+        if _setting(w):
             k += 1
             continue
         return None

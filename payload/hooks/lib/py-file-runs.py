@@ -904,9 +904,10 @@ def make(py_nodes, unknown_dir):
         def py_appended(words):
             """How many of a command's first words are assignments made for it that the shared
             reader left among its words. bash and zsh take `NAME+=value` in front of a command
-            for an assignment, as they take `NAME=value`; the reader takes only the second for
-            one, so from the first word that adds to a variable every word of either form
-            still stands in front of the program."""
+            for an assignment, as they take `NAME=value`, and the reader hands both apart from
+            the words (its assigns, which a caller reads first). Where it left a word that adds
+            to a variable in front of the program all the same, that word and every word of
+            either form after it is still read as an assignment here."""
             n = 0
             if words and PY_ENV_ADDS.match(words[0]):
                 while n < len(words) and PY_ENV_SETS.match(words[n]):
