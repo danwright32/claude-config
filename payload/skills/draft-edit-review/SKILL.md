@@ -68,6 +68,13 @@ exit code first:
 - Exit 3 or 2: tell Dan what it said and stop.
 - Exit 0: go on.
 
+Any count you take from session transcripts beyond what this reader prints goes through the shared
+filter `~/.claude/hooks/lib/conversation_records.py` (shell:
+`python3 ~/.claude/hooks/lib/conversation_records.py < <transcript>.jsonl`; Python: its
+`conversation_records(lines)`, imported with bytecode off as its header shows), which keeps only
+the user and assistant records. Claude Code's api-request-blob records repeat earlier turns, tool
+calls included, so a count without it counts them again.
+
 Tell Dan the counts in plain words: how many pairs, how many were sent as drafted, how many heavily
 rewritten, and each kind of edit with the pairs and threads it rests on. Say what was left out, with
 its count: read results it could not read, concise reads (which show no time, so nothing is paired
