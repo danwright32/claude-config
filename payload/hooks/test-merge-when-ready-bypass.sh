@@ -526,15 +526,7 @@ rm -f "$BY_REC"
 check_eq "#3534 sleep mode's answer: no record" "awake: none" "$(by_verdict)"
 
 # =================================================================================================
-# An approval this run's own update drops (claude-config#4868). On 2026-12-10, in a work repository,
-#     the helper brought a pull request someone else opened up to date while it waited its turn, and
-#     GitHub dropped the approval main's policy asks for. The helper then waited out the line and the
-#     checks, 65 minutes, before GitHub's refusal of the merge said so. Now the first look that shows
-#     the head the update made reads the review decision there, and when GitHub reads it as
-#     REVIEW_REQUIRED, where it read APPROVED before the update, it stops at once, naming the new
-#     head, and so gives up its place in the merge line. A decision that cannot be read is unknown,
-#     said as such, and stops nothing; a pull request the merging account opened itself goes on to
-#     the bypass merge as before, since a missing review is not what stops that one.
+# An approval gone since this run's own update stops the run at once, unless it opened it (#4868).
 # =================================================================================================
 AD_SOMEONE='{"id":"U_kgDOsomeone","is_bot":false,"login":"someone","name":""}'
 ad_state(){   # ad_state <decision after the update>: approved, one commit behind, someone else's
@@ -544,27 +536,46 @@ ad_state(){   # ad_state <decision after the update>: approved, one commit behin
   printf 'printf %%s %q > "$ST/review-decision"' "$1" > "$ST/on-update"
 }
 ad_turns(){ grep -l -x 'pr 7' "$MWR_TURN_DIR"/acme/widget/[0-9]* 2>/dev/null | wc -l | tr -d ' '; }
-AD_STOP="GitHub reads its review as REVIEW_REQUIRED at its new head ${NEW:0:7}, where it read APPROVED before this run updated it with main"
+# How many reads of the pull request came after the update, one a look.
+AD_LOOKS_AWK='$1 > u { n++ } END { print n + 0 }'
+ad_looks(){ awk -v u="$(head -1 "$ST/update-times")" "$AD_LOOKS_AWK" "$ST/view-times"; }
+# The new head's checks turn green at a sleep once <n> reads have come since the update.
+ad_green_after(){
+  local i step
+  step="$(printf '[ "$(awk -v u="$(head -1 "$ST/update-times")" %q "$ST/view-times")" -ge %s ] && printf %%s %q > "$ST/rollup"' "$AD_LOOKS_AWK" "$1" "$GREEN")"
+  for i in $(seq 1 40); do printf '%s\n' "$step" >> "$ST/on-sleep"; done
+}
+AD_STOP="GitHub has read its review as REVIEW_REQUIRED at head ${NEW:0:7} at two looks since this run updated it with main, where it read APPROVED before"
 
-# The approval is dropped by the update, the checks of the new head still running: it stops at the
-# first look that shows the new head, not after the checks and the merge's refusal.
+# The approval is gone after the update, the checks of the new head still running: it stops at the
+# second look that reads it so, not after the checks and the merge's refusal.
 ad_state REVIEW_REQUIRED; : > "$ST/policy-blocks"
 out="$(run 7 --repo acme/widget --squash)"; rc=$?
-check_eq "#4868 an approval the update dropped stops for a person" "1" "$rc"
-check "#4868 it says GitHub dropped the approval, naming the new head" "$AD_STOP" "$out"
+check_eq "#4868 an approval gone since the update stops for a person" "1" "$rc"
+check "#4868 it says so, naming the new head" "$AD_STOP" "$out"
 check "#4868 and who opened it, which is why no bypass is made" "#7 was opened by someone, not by the active gh account this merge is made as" "$out"
 check "#4868 and that its place in the merge line is given up" "Its place in the merge line is given up." "$out"
 check "#4868 and what to do" "Have it approved again, then run the same command again. Nothing was merged." "$out"
-check_not "#4868 it never waits out the new head's checks" "waiting, checks still running" "$out"
+check_not "#4868 it claims only what it read, never that the update dropped it" "the update dropped" "$out"
 check_eq "#4868 one update was made" "1" "$(count gh-calls 'pr update-branch 7')"
 check_eq "#4868 no merge was sent" "0" "$(count gh-calls 'pr merge')"
-check_eq "#4868 it stopped at the first look after the update, one poll in" "$MWR_POLL_SECONDS" "$(el)"
+check_eq "#4868 it stopped at the second look after the update" "2" "$(ad_looks)"
 check_eq "#4868 its ticket in the line is gone" "0" "$(ad_turns)"
+
+# One read of REVIEW_REQUIRED, then APPROVED again at the next look: a moment's answer stops nothing.
+ad_state APPROVED; printf 'REVIEW_REQUIRED\n' > "$ST/review-next.after"
+printf '; cp "$ST/review-next.after" "$ST/review-next"' >> "$ST/on-update"
+printf '%s' "$PENDING" > "$ST/rollup-after-update"; ad_green_after 2
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4868 a REVIEW_REQUIRED read once, then APPROVED, merges" "0" "$rc"
+check "#4868 read once: the new head is the one merged" "--match-head-commit $NEW" "$(grep 'pr merge' "$ST/gh-calls")"
+check_eq "#4868 read once: the moment's answer was spent" "" "$(cat "$ST/review-next")"
+check_not "#4868 read once: not stopped for the review" "Stopped" "$out"
 
 # A bot opened it: someone else whatever its login, so it stops without asking GitHub who merges.
 ad_state REVIEW_REQUIRED; printf '%s' '{"is_bot":true,"login":"app/renovate"}' > "$ST/author"
 out="$(run 7 --squash)"; rc=$?
-check_eq "#4868 a bot's pull request whose approval was dropped stops" "1" "$rc"
+check_eq "#4868 a bot's pull request whose approval is gone stops" "1" "$rc"
 check "#4868 a bot's: said as a bot" "#7 was opened by app/renovate, a bot" "$out"
 check_eq "#4868 a bot's: with no read of who merges" "0" "$(count gh-calls '^api user')"
 
@@ -591,39 +602,42 @@ ad_state REVIEW_REQUIRED; printf '%s' "$GREEN" > "$ST/rollup-after-update"
 printf 'printf %%s REVIEW_REQUIRED > "$ST/review-decision"; printf 99 > "$ST/review-absent"' > "$ST/on-update"
 out="$(run 7 --squash)"; rc=$?
 check_eq "#4868 a decision that cannot be read merges" "0" "$rc"
-check "#4868 unreadable: it says the decision is unknown" "GitHub's answer for #7 at its new head ${NEW:0:7} did not say how it reads the review, so whether this run's update dropped the approval it had is unknown. It goes on, and reads it again at the next look." "$out"
+check "#4868 unreadable: it says the decision is unknown" "GitHub's answer for #7 at head ${NEW:0:7} did not say how it reads the review, so whether the approval it had before this run's update is still there is unknown. It goes on, and reads it again at the next look." "$out"
 check_eq "#4868 unreadable: said once for the head, not at every look" "1" "$(printf '%s\n' "$out" | grep -c 'did not say how it reads the review')"
 # Read again at the next look: unreadable once, then GitHub answers REVIEW_REQUIRED, and it stops.
 ad_state REVIEW_REQUIRED
 printf 'printf %%s REVIEW_REQUIRED > "$ST/review-decision"; printf 1 > "$ST/review-absent"' > "$ST/on-update"
 out="$(run 7 --squash)"; rc=$?
-check_eq "#4868 unreadable, then read: it stops at the look that reads it" "1" "$rc"
+check_eq "#4868 unreadable, then read: it stops once read so at two looks" "1" "$rc"
 check "#4868 unreadable, then read: said first as unknown" "did not say how it reads the review" "$out"
-check "#4868 unreadable, then read: then as dropped" "$AD_STOP" "$out"
+check "#4868 unreadable, then read: then as gone" "$AD_STOP" "$out"
+check_eq "#4868 unreadable, then read: at the third look" "3" "$(ad_looks)"
 check_eq "#4868 unreadable, then read: no merge was sent" "0" "$(count gh-calls 'pr merge')"
 # A read of the pull request that fails after the update is retried, never read as no approval.
 ad_state REVIEW_REQUIRED
 printf '; printf "%%s\\n" %q > "$ST/view-fails"' "$WRONG" >> "$ST/on-update"
 out="$(run 7 --squash)"; rc=$?
 check_eq "#4868 a failed read after the update: stopped once GitHub answers" "1" "$rc"
-check "#4868 a failed read after the update: for the dropped approval" "$AD_STOP" "$out"
+check "#4868 a failed read after the update: for the approval gone" "$AD_STOP" "$out"
 check_eq "#4868 a failed read after the update: the failure was spent on a read" "" "$(cat "$ST/view-fails")"
 
 # Its own pull request: the bypass merge can still take it past the missing review, so it goes on to
 # that merge as before (claude-config#3534), saying why it did not stop.
-ad_state REVIEW_REQUIRED; rm -f "$ST/author"; printf '%s' "$GREEN" > "$ST/rollup-after-update"
+ad_state REVIEW_REQUIRED; rm -f "$ST/author"; printf '%s' "$PENDING" > "$ST/rollup-after-update"; ad_green_after 2
 : > "$ST/policy-blocks"
 cp "$BY_FIX/rules.json" "$ST/rules"; cp "$BY_FIX/ruleset-501.json" "$ST/ruleset-501"; cp "$BY_FIX/ruleset-502.json" "$ST/ruleset-502"
 out="$(run 7 --squash)"; rc=$?
-check_eq "#4868 its own pull request whose approval was dropped still merges as a bypass" "0" "$rc"
+check_eq "#4868 its own pull request whose approval is gone still merges as a bypass" "0" "$rc"
 check "#4868 its own: merged as a bypass at the new head" "Merged #7 in acme/widget at ${NEW:0:7} $BY_AS" "$out"
 check "#4868 its own: says why it goes on" "#7 was opened by the active gh account this merge is made as, so the bypass merge may still take it past that review. It goes on." "$out"
-# Who merges cannot be read: unknown, said, and it goes on, to be judged where the merge is refused.
+# Who merges cannot be read: unknown, said, read once for the head, and it goes on.
 ad_state REVIEW_REQUIRED; rm -f "$ST/author"
 printf '; printf "%%s\\n" %q > "$ST/user-down"' "$SIGNIN" >> "$ST/on-update"
-out="$(run 7 --squash)"; rc=$?
-check "#4868 who merges unreadable: said as unknown" "so whether #7 was opened by the account this merge is made as is unknown. It goes on, and reads it again at the next look." "$out"
+out="$(MWR_READ_TRIES=1 MWR_DEADLINE_SECONDS=900 run 7 --squash)"; rc=$?
+check "#4868 who merges unreadable: said as unknown" "so whether #7 was opened by the account this merge is made as is unknown. It goes on." "$out"
 check_not "#4868 who merges unreadable: never stopped for the review on that" "Stopped: $AD_STOP" "$out"
+check_eq "#4868 who merges unreadable: it looked at least twice more after reading it" "yes" "$( [ "$(ad_looks)" -ge 4 ] && echo yes || echo "only $(ad_looks) looks")"
+check_eq "#4868 who merges unreadable: GitHub asked who merges once for the head, not at every look" "1" "$(count gh-calls '^api user')"
 
 echo
 mwr_harness_result
