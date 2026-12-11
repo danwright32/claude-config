@@ -16,16 +16,18 @@
 #      lib/merge-gates.sh) has rows in the table, and reads exactly the words its rows name.
 #   2. The README. Its table of the words says what the rows say. Measured only in a checkout,
 #      since the README is not installed.
-#   3. The rules. For a hook that takes more than one word, each rule's refusal is produced by the
-#      real hook against a stand in gh, and tried with no word, with each word alone and with each
-#      pair of words. The merge is refused unless one of the words given lifts that rule by the
-#      table, and a refusal names the rule's own word.
+#   3. The rules. For a hook that takes a word and has a second rule, each rule's refusal is
+#      produced by the real hook against a stand in gh, and tried with no word, with each word
+#      alone and with each pair of words. The merge is refused unless one of the words given lifts
+#      that rule by the table, and a refusal names the rule's own word. A rule no word lifts has a
+#      row too, with - as its word: every word is tried against it, none may let the merge past,
+#      and its refusal holds the words the case names as that rule's own.
 #
 # What this cannot see. A word is found in a hook's file where it is read as a glob (*WORD=1*) or
 # as a grep pattern, or anywhere outside a comment when its name starts ALLOW_ or SKIP_, so a word
 # of another name read another way is not listed. And a rule is tried only through the case this
-# file holds for it, so a rule with no row in the table (one no word lifts) is not tried here; each
-# hook's own suite holds those.
+# file holds for it, so a rule with no row in the table is not tried here; each hook's own suite
+# holds those.
 #
 # The merge command is assembled from $MERGE rather than written out, because writing it literally
 # makes this file trip the merge gates on the way in.
@@ -55,7 +57,7 @@ finish() {
   [ "$failed" -eq 0 ]
 }
 
-for tool in jq python3; do
+for tool in jq python3 node; do
   command -v "$tool" >/dev/null 2>&1 || {
     echo "FAIL: $(basename "$0"): $tool is not on PATH, so this suite cannot run."
     printf 'SUITE-RESULT passed=0 failed=1\n'
@@ -129,25 +131,31 @@ lifts() {  # $1 = a hook's file, $2 = a word, $3 = a rule
   return 1
 }
 
-# A word names one rule, a rule has one word, and a rule a row says it is a part of is a rule of
+# A word names one rule, a rule has one row, and a rule a row says it is a part of is a rule of
 # the same hook: a table that broke any of those would make the cases below mean something else.
 shape=""
 for ((i = 0; i < ROWS; i++)); do
-  if [ "${T_WORD[$i]}" = - ]; then
-    { [ "${T_RULE[$i]}" = - ] && [ "${T_IN[$i]}" = - ]; } || shape="$shape [${T_HOOK[$i]}: a row with no word names a rule]"
+  if [ "${T_RULE[$i]}" = - ]; then
+    if [ "${T_WORD[$i]}" != - ]; then shape="$shape [${T_WORD[$i]}: no rule]"
+    elif [ "${T_IN[$i]}" != - ]; then shape="$shape [${T_HOOK[$i]}: a row with no rule is a part of ${T_IN[$i]}]"; fi
     continue
   fi
-  [ "${T_RULE[$i]}" != - ] || shape="$shape [${T_WORD[$i]}: no rule]"
   for ((j = i + 1; j < ROWS; j++)); do
-    [ "${T_WORD[$j]}" != "${T_WORD[$i]}" ] || shape="$shape [${T_WORD[$i]}: two rows]"
-    { [ "${T_HOOK[$j]}" = "${T_HOOK[$i]}" ] && [ "${T_RULE[$j]}" = "${T_RULE[$i]}" ]; } && shape="$shape [${T_HOOK[$i]} ${T_RULE[$i]}: two words]"
+    { [ "${T_WORD[$i]}" != - ] && [ "${T_WORD[$j]}" = "${T_WORD[$i]}" ]; } && shape="$shape [${T_WORD[$i]}: two rows]"
+    { [ "${T_HOOK[$j]}" = "${T_HOOK[$i]}" ] && [ "${T_RULE[$j]}" = "${T_RULE[$i]}" ]; } && shape="$shape [${T_HOOK[$i]} ${T_RULE[$i]}: two rows]"
   done
+  if [ "${T_WORD[$i]}" = - ]; then
+    # A rule no word lifts is a part of no other: lifting a rule lifts its parts, so as a part of
+    # one it would be lifted by that rule's word.
+    [ "${T_IN[$i]}" = - ] || shape="$shape [${T_HOOK[$i]} ${T_RULE[$i]}: no word lifts it, and it is a part of ${T_IN[$i]}, whose word would]"
+    continue
+  fi
   if [ "${T_IN[$i]}" != - ]; then
     row_of "${T_HOOK[$i]}" "${T_IN[$i]}" >/dev/null || shape="$shape [${T_WORD[$i]}: a part of ${T_IN[$i]}, which is no rule of ${T_HOOK[$i]}]"
     [ "${T_IN[$i]}" != "${T_RULE[$i]}" ] || shape="$shape [${T_WORD[$i]}: a part of itself]"
   fi
 done
-if [ -z "$shape" ]; then pass; else fail "the table does not hold one word to a rule and one rule to a word:$shape"; fi
+if [ -z "$shape" ]; then pass; else fail "the table does not hold one word to a rule and one rule to a row:$shape"; fi
 
 # ---- 1. the hooks ----
 echo "merge-override-scope: each hook that reads a merge reads exactly the words its rows name"
@@ -244,15 +252,42 @@ case "$*" in
 esac
 SH
 chmod +x "$WORK/brm/bin/gh"
-brm_view() {  # $1 = the one check's conclusion
-  printf '{"number":7,"baseRefName":"main","headRefName":"feat/x","url":"https://github.com/acme/widget/pull/7","statusCheckRollup":[{"name":"tests","conclusion":"%s"}],"headRefOid":"%s"}' "$1" "$BRM_SHA"
+brm_view() {  # $1 = the one check's conclusion, $2 = the head's branch
+  printf '{"number":7,"baseRefName":"main","headRefName":"%s","url":"https://github.com/acme/widget/pull/7","statusCheckRollup":[{"name":"tests","conclusion":"%s"}],"headRefOid":"%s"}' "$2" "$1" "$BRM_SHA"
 }
 BRM_LEVEL='{"status":"ahead","ahead_by":1,"behind_by":0}'
 BRM_BEHIND='{"status":"diverged","ahead_by":1,"behind_by":3}'
-brm_run() {  # $1 = plain or tool, $2 = the check's conclusion, $3 = the comparison, $4 = the command ; sets OUT and RC
+brm_run() {  # $1 = plain or tool, $2 = the check's conclusion, $3 = the comparison, $4 = the command, $5 = the head's branch, where the case is about it ; sets OUT and RC
   OUT="$(printf '{"tool_input":{"command":%s},"cwd":%s}' "$(json "$4")" "$(json "$WORK/brm/$1")" \
-    | (cd "$WORK/brm/$1" && PATH="$WORK/brm/bin:$PATH" SCOPE_VIEW="$(brm_view "$2")" SCOPE_COMPARE="$3" \
+    | (cd "$WORK/brm/$1" && PATH="$WORK/brm/bin:$PATH" SCOPE_VIEW="$(brm_view "$2" "${5:-feat/x}")" SCOPE_COMPARE="$3" \
         BRM_SLEEP=true BRM_READ_BUDGET_SECONDS=3600 BRM_OVERRIDE_READ_SECONDS=3600 bash "$HOOK_DIR/block-red-merge.sh" 2>&1))"; RC=$?
+}
+
+# require-changelog-tag.sh: a checkout of a repository its registry gates and that announces, and
+# a gh that answers with the pull request a case hands it and says that it closes no issue. The
+# record of approved wording is this fixture's own folder, never this Mac's.
+mkdir -p "$WORK/rct/bin" "$WORK/rct/approvals"
+git init -q "$WORK/rct/repo"
+git -C "$WORK/rct/repo" remote add origin "https://github.com/acme/widget.git"
+printf '%s' '{"repos":[{"name":"Widget","repo":"acme/widget","changelogFrom":"2026-01-01","announceChannel":"C0000TEST02"}]}' > "$WORK/rct/repos.json"
+cat > "$WORK/rct/bin/gh" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+  *"auth status"*) printf 'Logged in to github.com account someone (keyring)\n' ;;
+  *"auth token -u "*) printf 'tok\n' ;;
+  *"pr view"*) printf '%s\n' "$SCOPE_VIEW" ;;
+  *"api graphql"*closingIssuesReferences*) printf '%s\n' '{"data":{"repository":{"pullRequest":{"closingIssuesReferences":{"totalCount":0,"nodes":[]}}}}}' ;;
+esac
+SH
+chmod +x "$WORK/rct/bin/gh"
+rct_view() {  # $1 = the pull request's one label
+  printf '{"number":7,"url":"https://github.com/acme/widget/pull/7","author":{"login":"someone"},"labels":[{"name":"%s"}],"body":"prose only"}' "$1"
+}
+rct_run() {  # $1 = the pull request's one label, $2 = the command ; sets OUT and RC
+  OUT="$(printf '{"tool_input":{"command":%s},"cwd":%s}' "$(json "$2")" "$(json "$WORK/rct/repo")" \
+    | (cd "$WORK/rct/repo" && PATH="$WORK/rct/bin:$PATH" SCOPE_VIEW="$(rct_view "$1")" \
+        CHANGELOG_REGISTRY="$WORK/rct/repos.json" ANNOUNCE_APPROVALS_DIR="$WORK/rct/approvals" \
+        bash "$HOOK_DIR/require-changelog-tag.sh" 2>&1))"; RC=$?
 }
 
 # require-verification-run.sh: the fixture its own suite runs it against.
@@ -268,29 +303,44 @@ vr_run() {  # $1 = the fixture's spec, $2 = the command ; sets OUT and RC
 }
 
 # The case that trips one rule of one hook and no other, run with the words given in front.
-# Returns 3 where this file holds no case for the rule.
+# Returns 3 where this file holds no case for the rule. A rule no word lifts has no word for its
+# refusal to name, so its case says in RULE_SAYS which words are that rule's refusal alone.
+CASES="block-red-merge.sh:checks block-red-merge.sh:merge-tool block-red-merge.sh:up-to-date block-red-merge.sh:commit-pin block-red-merge.sh:merge-line"
+CASES="$CASES require-verification-run.sh:verification require-verification-run.sh:screenshots"
+CASES="$CASES require-changelog-tag.sh:changelog-record require-changelog-tag.sh:announce"
 drive() {  # $1 = a hook's file, $2 = a rule, $3 = the words in front, each with its =1 and a space after
+  RULE_SAYS=""
   case "$1 $2" in
     "block-red-merge.sh checks")      brm_run plain FAILURE "$BRM_LEVEL" "$3$MERGE 7 --squash --match-head-commit $BRM_SHA" ;;
     "block-red-merge.sh merge-tool")  brm_run tool SUCCESS "$BRM_LEVEL" "$3$MERGE 7 --squash --match-head-commit $BRM_SHA" ;;
     "block-red-merge.sh up-to-date")  brm_run plain SUCCESS "$BRM_BEHIND" "$3$MERGE 7 --squash --match-head-commit $BRM_SHA" ;;
     "block-red-merge.sh commit-pin")  brm_run plain SUCCESS "$BRM_LEVEL" "$3$MERGE 7 --squash" ;;
+    "block-red-merge.sh merge-line")
+      RULE_SAYS="is under merge-line/, where"
+      brm_run plain SUCCESS "$BRM_LEVEL" "$3$MERGE 7 --squash --match-head-commit $BRM_SHA" merge-line/7-on-6 ;;
     "require-verification-run.sh verification")
       [ -n "$vr_fixture" ] || return 3
       vr_run '{"no_record": true}' "$3$MERGE 7 --squash --match-head-commit $HEAD" ;;
     "require-verification-run.sh screenshots")
       [ -n "$vr_fixture" ] || return 3
       vr_run '{"screens": true, "shots_mode": "block"}' "$3$MERGE 7 --squash --match-head-commit $HEAD" ;;
+    "require-changelog-tag.sh changelog-record") rct_run priority-p2 "$3$MERGE 7 --squash" ;;
+    "require-changelog-tag.sh announce")
+      RULE_SAYS="does not cover a pull request carrying changelog/announce"
+      rct_run changelog/announce "$3$MERGE 7 --squash" ;;
     *) return 3 ;;
   esac
   return 0
 }
 refused() { denied "$OUT" || [ "$RC" -ne 0 ]; }
 
+TRIED=" "
 try() {  # $1 = a hook's file, $2 = a rule, the rest = the words given
-  local hook="$1" rule="$2" front="" lifted="" w own
+  local hook="$1" rule="$2" front="" lifted="" w own only
   shift 2
+  TRIED="$TRIED$hook:$rule "
   own="${T_WORD[$(row_of "$hook" "$rule")]}"
+  if [ "$own" = - ]; then only="which no word lifts"; else only="which only $own=1 lifts"; fi
   for w in "$@"; do
     front="$front$w=1 "
     lifts "$hook" "$w" "$rule" && lifted="$w"
@@ -301,7 +351,11 @@ try() {  # $1 = a hook's file, $2 = a rule, the rest = the words given
       fail "$hook: the merge its $rule rule refuses was still refused with [$front] in front, and $lifted lifts that rule by lib/merge-overrides.tsv, so either the case trips a second rule or the word no longer lifts its own: ${OUT:0:500}"
     else pass; fi
   elif ! refused; then
-    fail "$hook: [${front:-no word}] let a merge past the $rule rule, which only $own=1 lifts by lib/merge-overrides.tsv. A word that lifts a rule other than its own widens every use of it (claude-config#4867): ${OUT:0:300}"
+    fail "$hook: [${front:-no word}] let a merge past the $rule rule, $only by lib/merge-overrides.tsv. A word that lifts a rule other than its own widens every use of it (claude-config#4867): ${OUT:0:300}"
+  elif [ "$own" = - ]; then
+    if [ -n "$RULE_SAYS" ] && holds "$OUT" "$RULE_SAYS"; then pass; else
+      fail "$hook: with [${front:-no word}] in front the merge was refused, but not in the words of its $rule rule, which no word lifts and whose refusal says [$RULE_SAYS], so the case did not reach that rule: ${OUT:0:500}"
+    fi
   elif holds "$OUT" "$own=1"; then pass
   else
     fail "$hook: with [${front:-no word}] in front the merge was refused, but not in the words of its $rule rule, which name $own=1, so the case did not reach that rule: ${OUT:0:500}"
@@ -311,7 +365,8 @@ try() {  # $1 = a hook's file, $2 = a rule, the rest = the words given
 tried_hooks=0
 for h in $(table_hooks); do
   words=($(hook_words "$h"))
-  [ "${#words[@]}" -ge 2 ] || continue
+  # A word can meet a rule that is not its own only where its hook has a second rule.
+  { [ "${#words[@]}" -ge 1 ] && [ "$(hook_rules "$h" | grep -c .)" -ge 2 ]; } || continue
   tried_hooks=$((tried_hooks + 1))
   before="$passed"
   for rule in $(hook_rules "$h"); do
@@ -325,9 +380,19 @@ for h in $(table_hooks); do
   done
   echo "  $h: $((passed - before)) cases held, of ${#words[@]} words against $(hook_rules "$h" | grep -c .) rules"
 done
-# Two hooks take more than one word today. A table read as holding none would try nothing above.
-if [ "$tried_hooks" -ge 2 ]; then pass; else
-  fail "control: $tried_hooks hooks were found to take more than one word, and block-red-merge.sh and require-verification-run.sh both do, so the rules of one of them were tried against nothing"
+# The loop above walks the table's rows, so a rule whose row is gone is tried against nothing and
+# nothing above says so. Every case this file holds is held to a row and to having been tried.
+for c in $CASES; do
+  if ! row_of "${c%%:*}" "${c#*:}" >/dev/null; then
+    fail "this suite holds a case that trips the ${c#*:} rule of ${c%%:*}, and lib/merge-overrides.tsv has no row for that rule, so no word was tried against it. Give the rule a row, with - as its word where no word lifts it."
+  elif holds "$TRIED" " $c "; then pass
+  else
+    fail "this suite holds a case that trips the ${c#*:} rule of ${c%%:*}, which has a row in lib/merge-overrides.tsv, and no word was tried against it, so the rules of that hook were passed over"
+  fi
+done
+# A table read as holding no hook with a second rule would try nothing above.
+if [ "$tried_hooks" -ge 3 ]; then pass; else
+  fail "control: $tried_hooks hooks were found to take a word and have a second rule, and block-red-merge.sh, require-verification-run.sh and require-changelog-tag.sh all do, so the rules of one of them were tried against nothing"
 fi
 
 finish

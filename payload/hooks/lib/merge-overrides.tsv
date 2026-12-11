@@ -8,20 +8,27 @@
 # word alone and each pair of them is tried against every rule's refusal, and a word that lets a
 # merge past a rule that is not its own fails the suite (claude-config#4867).
 #
+# A rule no word lifts has a row too, with - as its word, so that every word its hook takes is
+# tried against it and one that starts to lift it fails the suite. A rule with no row is tried
+# against nothing here.
+#
 # A row is five fields with a tab between them:
 #   the hook's file
-#   the word, without its =1, or - for a hook that takes none
-#   a short name for the rule the word lifts, which the suite's cases are named by, or -
+#   the word, without its =1, or - for a rule no word lifts and for a hook that takes no word
+#   a short name for the rule, which the suite's cases are named by, or - for a hook that takes
+#     no word
 #   the rule this one is a part of, or -. Lifting a rule lifts its parts, so a word may let a merge
-#     past a rule that is a part of its own, and past no other.
-#   what the word lifts, as the README says it
+#     past a rule that is a part of its own, and past no other. Always - for a rule no word lifts.
+#   what the word lifts, or the rule no word lifts, as the README says it
 block-red-merge.sh	ALLOW_RED_MERGE	checks	-	The rules about the checks: one red or unfinished, none where some were due, a workflow run still to finish, a pull request it could not read.
 block-red-merge.sh	SKIP_MERGE_TOOL	merge-tool	-	The rule that a repository carrying its own merge tool merges through it.
 block-red-merge.sh	ALLOW_BEHIND_MERGE	up-to-date	-	The rule that the head holds the current tip of its base branch.
 block-red-merge.sh	ALLOW_UNPINNED_MERGE	commit-pin	-	The rule that the merge pins the commit at the head.
+block-red-merge.sh	-	merge-line	-	No word lifts the rule that a branch under merge-line/ is never merged.
 require-verification-run.sh	ALLOW_UNVERIFIED_MERGE	verification	-	The whole gate: the passing verification run each touched area needs, and the screenshots check, which is a part of it.
 require-verification-run.sh	ALLOW_NO_SCREENSHOTS	screenshots	verification	The screenshots check alone, never the run records.
 require-changelog-tag.sh	ALLOW_UNTAGGED_MERGE	changelog-record	-	The rule that the change carries a changelog record, except for a pull request labeled changelog/announce, which is judged in full.
+require-changelog-tag.sh	-	announce	-	No word lifts the rule that a pull request labeled changelog/announce is judged in full.
 pr-review-gate.sh	SKIP_PR_REVIEW	lessons-review	-	The rule that the lessons review of the head has finished and its findings were read.
 check-closing-merge.sh	SKIP_CLOSING_CHECK	closing-words	-	The rule about closing words in the pull request's body.
 pr-merge-quiz.sh	SKIP_PR_QUIZ	quiz	-	The quiz asked after a merge.

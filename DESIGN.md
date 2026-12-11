@@ -5416,9 +5416,15 @@ another's.
 - **One table, and a scan by behavior.** `hooks/lib/merge-overrides.tsv` names, for each hook
   that reads a merge, each word it takes and the one rule the word lifts.
   `hooks/test-merge-override-scope.sh` holds each hook's file to its rows, the README's table to
-  the file, and, for a hook that takes more than one word, runs the real hook on a case that
-  trips one rule with no word, each word and each pair. A bash gate has no structure that says
-  which rule an exit belongs to, so scope is proven on cases and never read out of the code.
+  the file, and, for a hook that takes a word and has a second rule, runs the real hook on a case
+  that trips one rule with no word, each word and each pair. A bash gate has no structure that
+  says which rule an exit belongs to, so scope is proven on cases and never read out of the code.
+- **A rule no word lifts can have a row (#4878).** Its row names no word, and every word its
+  hook takes is tried against it, so a word that starts to lift it fails the scan. Left out of
+  the table, such a rule was held only by its own hook's suite, which tries the words that suite
+  thought of. Its row may not record it as a part of another rule, because a word lifts its own
+  rule's parts. Each case the scan holds is held to a row, since the scan walks the table and a
+  rule whose row was deleted would otherwise be tried against nothing with nothing said.
 - **A rule can be a part of another.** `ALLOW_UNVERIFIED_MERGE=1` leaves
   `require-verification-run.sh` before the screenshots check, which has a word of its own. That
   is recorded as the screenshots check being a part of the verification gate, since there is no
@@ -5432,9 +5438,17 @@ and beside each word that was not the rule's own, against each of the three rule
 scan took 47 seconds once, on a Mac at a load average between 25 and 45, which is one reading and
 no measure of its usual time.
 
-Not done. A rule no word lifts has no row and is not tried by the scan; each hook's own suite
-holds those (`merge-line/` under `ALLOW_RED_MERGE=1`, a pull request labeled `changelog/announce`
-under `ALLOW_UNTAGGED_MERGE=1`). The scan finds a word where a hook reads it as a glob or a grep,
+Counted on 2026-12-11, with a row each for the two rules no word lifts that have one (a branch
+under `merge-line/`, and a pull request labeled `changelog/announce`): the scan is 95 cases, 67 of
+them runs of a real hook, 55 of `block-red-merge.sh`, 8 of `require-verification-run.sh` and 4 of
+`require-changelog-tag.sh`, which takes one word and is tried because it has a second rule. With
+the word for the checks given the row of the rule about `merge-line/`, 22 of them failed, and
+against a gate changed so that word let such a branch by, 4 did.
+
+Not done. The other rules no word lifts have no row and are not tried by the scan; each hook's own
+suite holds those (the refusals of `block-red-merge.sh` that leave no one pull request to read,
+and in `require-changelog-tag.sh` a pull request that finishes a feature Dan said yes to
+announcing). The scan finds a word where a hook reads it as a glob or a grep,
 or by a name starting `ALLOW_` or `SKIP_`, so a word of another name read another way is not
 listed. Under the override, a pass of a pull request not read comes before the rules that leave
 no one pull request to read (two merges in one command, an API merge nothing can name, a folder
