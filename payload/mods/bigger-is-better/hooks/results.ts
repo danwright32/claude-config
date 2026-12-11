@@ -3268,7 +3268,7 @@ export async function resultsWaiting($: EngineInterface, cwd: string): Promise<W
     if (due.length) lines.push(`${GUARD_SAID} has ${many(due.length, 'result')} due after shipping in ${repo}: ${some(due.map(r => `${r.shown} (offer ${r.offer}, due after ${r.date ?? ''}, promised ${quoted(r.promised.text, QUOTED_TIGHT)})`))}. ${TELL}`)
     if (missing.length) lines.push(missingSaid(missing, repo))
     // Once the start's list has said them, a look after a command says none of them again.
-    return { lines, counts: { resultsDue: due.length, resultsUnrecorded: missing.length }, ...(missing.length ? { said: () => mergedSaid($, missing.map(r => r.offer)) } : {}) }
+    return { lines, counts: { resultsDue: due.length, resultsUnrecorded: missing.length }, ...(missing.length ? { said: () => mergedSaid($, missing.map(r => r.offer), seek.outage) } : {}) }
   })
   return 'said' in s ? none : s.value
 }
