@@ -466,6 +466,20 @@ describe('what a command does, by effect', () => {
       // Still possible: what the command names itself wins over it.
       expect(judged('GH_REPO+=o/shut gh pr merge 12 -R o/open', 'o/shut')).toBeUndefined()
     })
+    test('a merge behind GH_HOST+=, which adds to a GH_HOST the command does not show, is one that cannot be told, whatever repository it names', () => {
+      for (const command of [
+        'GH_HOST+=x gh pr merge 12',
+        'GH_HOST+=x gh pr merge 12 -R o/open',
+        'GH_HOST=github.com GH_HOST+=x gh pr merge 12',
+        'GH_HOST+=x rtk gh pr merge 12',
+        'GH_HOST+=x gh api -X PUT repos/o/open/pulls/12/merge',
+        `GH_HOST+=x gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: "PR_1"}) { clientMutationId } }'`,
+      ])
+        expect({ command, deny: judged(command, 'o/open')?.deny ?? 'allowed' }).toEqual({ command, deny: expect.stringMatching(UNTOLD) })
+      // Still possible: GH_HOST written with = is a setting like any other, and so is a name that only starts the same.
+      expect(judged('GH_HOST=github.com gh pr merge 12', 'o/open')).toBeUndefined()
+      expect(judged('GH_HOSTS+=x gh pr merge 12', 'o/open')).toBeUndefined()
+    })
   })
   // #4788: the reading of a merge sent through the API is mod-kit's, which takes whatever stands
   // where the pull request's number does. The row is the mod's own: what the daytime gates answer

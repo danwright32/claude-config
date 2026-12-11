@@ -3059,7 +3059,9 @@ export const git = (words: string[], env: readonly string[] = []): GitCommand | 
   const names = (name: string) => (Object.prototype.hasOwnProperty.call(GIT_NAMES_APART, name) ? GIT_NAMES_APART[name] : undefined)
   for (const set of env) {
     const eq = set.indexOf('=')
-    const field = eq > 0 ? names(set.slice(0, eq)) : undefined
+    // NAME+=value adds the value to what the name holds, which is nothing where the session sets
+    // none, so it is read as the name set to the value.
+    const field = eq > 0 ? names(set.slice(0, set[eq - 1] === '+' ? eq - 1 : eq)) : undefined
     if (field) apart[field] = set.slice(eq + 1)
   }
   for (let i = 1; i < words.length; i++) {

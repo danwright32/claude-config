@@ -802,6 +802,27 @@ else fail "#4873 a merge with GH_REPO+= in front was judged"; fi
 # Still possible: a merge that names its repository itself is not moved by it.
 eq "$(mt_repo_flag "GH_REPO+=acme/other gh pr merge 7 -R acme/widget")" "acme/widget" "#4873 the flag wins over GH_REPO+="
 if mt_api_merge_untold "GH_REPO+=acme/other gh pr merge 7 -R acme/widget"; then fail "#4873 a merge naming its repository by flag was refused for a GH_REPO+= it does not use: $MT_API_WHY"; else pass; fi
+# THE FAILURE PATH: GH_HOST+= adds to whatever GH_HOST holds in the session, which the command does
+# not show, so the host gh sends the merge to cannot be told. A repository named owner/name is on
+# that host too, so naming the repository does not settle it.
+for c in "GH_HOST+=x gh pr merge 7" "GH_HOST+=x gh pr merge 7 -R acme/widget" "GH_HOST=github.com GH_HOST+=x gh pr merge 7" \
+         "GH_HOST+=x GH_HOST=github.com gh pr merge 7" "GH_HOST+=x rtk gh pr merge 7" "env GH_HOST+=x gh pr merge 7" \
+         "NOTE=a GH_HOST+=x NOTE+=b gh pr merge 7" "GH_HOST+=x GH_REPO=acme/widget gh pr merge 7" \
+         "GH_HOST+=x gh api -X PUT repos/acme/widget/pulls/7/merge" \
+         "GH_HOST+=x gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"PR_kwDOA1\"}) { clientMutationId } }'"; do
+  if mt_api_merge_untold "$c"; then
+    case "$MT_API_WHY" in *"GH_HOST+="*"which host"*"Take GH_HOST+= out"*) pass ;; *) fail "#4873 the refusal of a merge with GH_HOST+= in front does not name it, say the host cannot be told and say to take it out [$c]: $MT_API_WHY" ;; esac
+  else fail "#4873 a merge with GH_HOST+= in front was judged [$c]"; fi
+  if mt_runs_merge "$c" </dev/null; then pass; else fail "#4873 a merge with GH_HOST+= in front was read as no merge [$c]"; fi
+done
+# Still possible: GH_HOST written with = is a setting like any other, and so is a name that only
+# starts the same, so the merge behind each is judged as it was.
+for c in "GH_HOST=github.com gh pr merge 7" "GH_HOSTS+=x gh pr merge 7" "NOTE+=GH_HOST+=x gh pr merge 7"; do
+  if mt_api_merge_untold "$c"; then fail "#4873 a merge with no GH_HOST+= in front was refused [$c]: $MT_API_WHY"; else pass; fi
+  eq "$(mt_pr_number "$c")" "7" "#4873 a merge with no GH_HOST+= in front names its pull request [$c]"
+done
+# A read with GH_HOST+= in front merges nothing.
+if mt_runs_merge "GH_HOST+=x gh pr view 7 --json mergeable" </dev/null; then fail "#4873 a read with GH_HOST+= in front was read as a merge"; else pass; fi
 
 # gh api takes no repository flag (#4873): gh refuses a call carrying one, so a call that would
 # merge and carries one after `api` is refused here too, never judged as the folder's pull request,

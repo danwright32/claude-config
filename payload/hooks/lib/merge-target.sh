@@ -3981,33 +3981,58 @@ mt_merge_each() {  # $1 = command, $2 = session cwd
 # only from the command's own name on, would otherwise never see it (mt__env_repo_front). A command
 # that nothing here could read into records is handed over marked as one whose GH_REPO cannot be
 # told wherever the line names the variable at all.
+#
+# GH_HOST+= among a command's own settings is marked in front of it the same way
+# (mt__env_host_front): what it adds to is the session's GH_HOST, which the command does not show,
+# and gh sends every call that names no host of its own to the host GH_HOST names. A command that
+# nothing here could read into records is marked wherever the line spells GH_HOST+= at all.
 mt__selector_input() {  # $1 = command
-  local i end seg env=0
+  local i end seg env=0 host=0
   case "$1" in *GH_REPO*) env=1 ;; esac
-  MT__ENV_FRONT=""
+  case "$1" in *'GH_HOST+='*) host=1 ;; esac
+  MT__ENV_FRONT=""; MT__HOST_FRONT=""
   if ps__read "$1" || [ "$?" -eq 3 ]; then
     i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
     while [ "$i" -lt "$end" ]; do
       mt__flat "${PS__R_CMD[$i]}"; seg="$MT__FLAT"
       if ps_runs_at gh "$i" pr merge; then
         [ "$env" -eq 0 ] || mt__env_repo_front "$i"
-        printf '%s\n' "$MT__ENV_FRONT$seg"; return 0
+        [ "$host" -eq 0 ] || mt__env_host_front "$i"
+        printf '%s\n' "$MT__HOST_FRONT$MT__ENV_FRONT$seg"; return 0
       fi
       if [ "$PS_RUN_SUB" = api ]; then
         [ "$env" -eq 0 ] || mt__env_repo_front "$i"
-        printf '%s\n' "$MT__ENV_FRONT$seg"
+        [ "$host" -eq 0 ] || mt__env_host_front "$i"
+        printf '%s\n' "$MT__HOST_FRONT$MT__ENV_FRONT$seg"
       fi
       i=$((i + 1))
     done
     return 0
   fi
   [ "$env" -eq 0 ] || MT__ENV_FRONT="MT_GH_REPO_UNTOLD='unread:' "
+  [ "$host" -eq 0 ] || MT__HOST_FRONT="MT_GH_HOST_UNTOLD='append:' "
   while IFS= read -r seg; do
-    if ps_runs_gh "$seg" pr merge; then printf '%s\n' "$MT__ENV_FRONT$seg"; return 0; fi
-    ps_runs_gh "$seg" api && printf '%s\n' "$MT__ENV_FRONT$seg"
+    if ps_runs_gh "$seg" pr merge; then printf '%s\n' "$MT__HOST_FRONT$MT__ENV_FRONT$seg"; return 0; fi
+    ps_runs_gh "$seg" api && printf '%s\n' "$MT__HOST_FRONT$MT__ENV_FRONT$seg"
   done <<MTSEOF
 $(mt_command_segments "$1")
 MTSEOF
+  return 0
+}
+
+# Whether the gh command at record $1 of the reading this shell holds has GH_HOST+= among its own
+# settings, as the word mt__selector_input writes in front of that command, into MT__HOST_FRONT:
+# MT_GH_HOST_UNTOLD='append:' where it has, and nothing where it has not (lib/merge-selector.py,
+# host_appended, reads it).
+MT__HOST_FRONT=""
+mt__env_host_front() {  # $1 = record index
+  local line
+  MT__HOST_FRONT=""
+  while IFS= read -r line; do
+    case "$line" in GH_HOST+=*) MT__HOST_FRONT="MT_GH_HOST_UNTOLD='append:' "; return 0 ;; esac
+  done <<MTHOSTEOF
+${PS__R_ASSIGNS[$1]-}
+MTHOSTEOF
   return 0
 }
 
@@ -4312,6 +4337,7 @@ mt_api_merge_untold() {  # $1 = command
     envset) MT_API_WHY="this command runs a merge that names no repository itself, in a line that names GH_REPO somewhere other than in front of that merge: an export, an assignment standing alone, a setting in front of a shell or a function, or a word of another command. Whether that GH_REPO reaches gh, and so whether gh merges in its repository or in this folder's, cannot be told here. $name_repo" ;;
     envappend) MT_API_WHY="this command writes GH_REPO+= in front of a merge that names no repository itself. That adds to whatever GH_REPO already holds in this session, which the command does not show, so no gate can tell which repository gh merges in. $name_repo" ;;
     envunread) MT_API_WHY="this command sets GH_REPO in front of a merge that names no repository itself, and where that setting stands among the command's words could not be read here (it may be part of another setting's value), so whether it reaches gh cannot be told. $name_repo" ;;
+    hostappend) MT_API_WHY="this command writes GH_HOST+= in front of a merge. That adds to whatever GH_HOST already holds in this session, which the command does not show, so no gate can tell which host gh sends the merge to, and a repository named owner/name is on that host too. Take GH_HOST+= out of the command. Where the merge is on another host than github.com, name the host with the repository: gh pr merge <number> --repo <host>/<owner>/<name>." ;;
     apirepo) MT_API_WHY="this command merges a pull request through gh api and carries a repository flag ($MT_SEL_DETAIL). gh api takes no -R or --repo and refuses a call that carries one (measured on gh 2.88.1), so as written it merges nothing, and no gate can tell which repository was meant. Take the flag out: a merge endpoint names its repository itself, as repos/<owner>/<name>/pulls/<number>/merge, and a GraphQL merge names its pull request by id. Or merge with gh pr merge <number> --repo <owner>/<name>." ;;
     *) MT_API_WHY="this command merges a pull request through the GitHub API in a way nothing here can read. Merge with gh pr merge instead." ;;
   esac

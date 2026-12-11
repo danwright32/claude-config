@@ -24,8 +24,9 @@
 #             gh can read), envdrop (a word after it may keep it from gh), envset (it is set
 #             elsewhere in the line), envappend (it is written GH_REPO+=, which adds to a value
 #             the command does not show) and envunread (the setting could not be found among the
-#             command's words); and apirepo, for a merge through gh api carrying a repository flag
-#             after `api`, which gh api does not take
+#             command's words); and hostappend, for a merge with GH_HOST+= written in front,
+#             which adds to a host the command does not show; and apirepo, for a merge through
+#             gh api carrying a repository flag after `api`, which gh api does not take
 #   detail  for untold, the words concerned (the endpoint, the file, the address gh would
 #             request), for the sentence a gate says
 #
@@ -156,6 +157,21 @@ def env_repo(words):
         elif m.group(1) == "MT_GH_REPO_UNTOLD" and not m.group(2):
             untold = m.group(3)
     return value, untold or ("append:" if appended else None)
+
+
+def host_appended(words):
+    """Whether GH_HOST+= stands among the settings written in front of the command, as itself or as
+    lib/merge-target.sh marks it there (MT_GH_HOST_UNTOLD, mt__env_host_front). It adds to whatever
+    GH_HOST holds in the session, which the command does not show, and gh sends every call that
+    names no host of its own to the host GH_HOST names, so a merge behind it is one whose host
+    cannot be told, whatever repository it names."""
+    for w in words:
+        m = SETTING.match(w)
+        if not m:
+            return False
+        if (m.group(1) == "GH_HOST" and m.group(2)) or (m.group(1) == "MT_GH_HOST_UNTOLD" and not m.group(2)):
+            return True
+    return False
 
 
 def from_env(found, env):
@@ -890,6 +906,8 @@ while i < n:
                 found = from_env(read_pr_merge(front + after), env)
             elif sub == "api":
                 found = read_api(front, after, env)
+            if found and found.get("route") != "untold" and host_appended(toks[i:k]):
+                found = untold_repo("hostappend", "")
             if found:
                 break
         i = k

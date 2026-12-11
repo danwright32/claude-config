@@ -57,7 +57,10 @@
 // holds, and the shell runs the command all the same (bash and zsh, checked with printenv). Both
 // read it as a setting, so the merge behind it is a merge, and the rows carry it in front of each
 // route. GH_REPO+= is refused by both (Dan, 2026-12-10: "1.1 Fold into #4873 (Recommended)"):
-// what it adds to is the session's GH_REPO, which the command does not show.
+// what it adds to is the session's GH_REPO, which the command does not show. GH_HOST+= is refused
+// by both the same way on every route, a merge that names its repository included: gh sends
+// every call that names no host of its own to the host GH_HOST names (#4382), a repository
+// written owner/name and a GraphQL call among them.
 //
 // `repo` is the repository both must say the merge is about: owner/name in lower case; "" for a
 // merge that names none, so gh merges in the folder's and both must read it as naming none; or null
@@ -218,5 +221,11 @@ export const API_MERGE_CASES: ApiMergeCase[] = [
   {"command": "GH_REPO+=acme/widget rtk gh pr merge 7 --squash", "merge": true, "repo": null, "why": "GH_REPO+= adds to whatever GH_REPO already holds in the session, which nothing in the command shows, so the repository gh merges in cannot be told and both refuse it"},
   {"command": "GH_REPO+=acme/widget gh api -X PUT 'repos/{owner}/{repo}/pulls/7/merge'", "merge": true, "repo": null, "why": "GH_REPO+= adds to whatever GH_REPO already holds in the session, which nothing in the command shows, so the repository gh merges in cannot be told and both refuse it"},
   {"command": "GH_REPO+=acme/other gh pr merge 7 --squash -R acme/widget", "merge": true, "repo": "acme/widget"},
+  {"command": "GH_HOST+=x gh pr merge 7 --squash", "merge": true, "repo": null, "why": "GH_HOST+= adds to whatever GH_HOST already holds in the session, which nothing in the command shows, so the host gh sends the merge to cannot be told and both refuse it"},
+  {"command": "GH_HOST+=x gh pr merge 7 --squash -R acme/widget", "merge": true, "repo": null, "why": "GH_HOST+= adds to whatever GH_HOST already holds in the session, which nothing in the command shows, so the host gh sends the merge to cannot be told and both refuse it"},
+  {"command": "GH_HOST+=x rtk gh pr merge 7 --squash", "merge": true, "repo": null, "why": "GH_HOST+= adds to whatever GH_HOST already holds in the session, which nothing in the command shows, so the host gh sends the merge to cannot be told and both refuse it"},
+  {"command": "GH_HOST+=x gh api -X PUT repos/acme/widget/pulls/7/merge", "merge": true, "repo": null, "why": "GH_HOST+= adds to whatever GH_HOST already holds in the session, which nothing in the command shows, so the host gh sends the merge to cannot be told and both refuse it"},
+  {"command": "GH_HOST+=x gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"PR_kwDOA1\"}) { clientMutationId } }'", "merge": true, "repo": null, "why": "GH_HOST+= adds to whatever GH_HOST already holds in the session, which nothing in the command shows, so the host gh sends the merge to cannot be told and both refuse it"},
+  {"command": "GH_HOST+=x gh pr view 7 --json mergeable", "merge": false},
   {"command": "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"PR_kwDOA1\"}) { clientMutationId } }' --repo acme/widget","merge": true, "why": "gh api takes no repository flag and refuses the call (measured on gh 2.88.1: unknown flag), so nothing merges however this is read, and a GraphQL merge names its pull request by a node id, so this row can name no repository: the gates refuse a call through gh api that would merge and carries the flag after api, and the mod reads the flag as mod-kit's reader of gh does"},
 ]

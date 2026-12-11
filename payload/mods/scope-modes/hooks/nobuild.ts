@@ -43,6 +43,13 @@ export const ghRepoWritten = (c: ModKitCommand): string | null | undefined => {
   return value
 }
 
+/**
+ * Whether GH_HOST+= stands among a command's own settings. It adds to whatever GH_HOST holds in the
+ * session, which the command does not show, and gh sends every call that names no host of its own
+ * to the host GH_HOST names, so where such a command reaches cannot be told.
+ */
+export const ghHostAdded = (c: ModKitCommand): boolean => (c.env ?? []).some(e => e.startsWith('GH_HOST+='))
+
 /** The words a command runs gh with, any npx or bunx before it (and a flag of theirs) taken off; undefined when it runs no gh. */
 export const ghWords = (words: readonly string[]): string[] | undefined => {
   let w = [...words]

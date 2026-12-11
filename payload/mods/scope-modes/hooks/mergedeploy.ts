@@ -1,6 +1,6 @@
 import type { ModKitGh } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { apiMerges, graphqlCall, graphqlWords, mutationFields } from './mod-kit/apimerge.ts'
-import { deployWith, hasFlag, runnerScript, type Cmd } from './nobuild.ts'
+import { deployWith, ghHostAdded, hasFlag, runnerScript, type Cmd } from './nobuild.ts'
 import { resolveDir, syncCall } from './overnight.ts'
 import { gitEnvNamed, gitFolder, gitGlobals, gitPlace, gitSpellsNaming } from './gitplace.ts'
 
@@ -290,17 +290,20 @@ export const actsOf = (c: Cmd, where: Where): Act[] => {
     // it (measured), so it is judged as before. What `gh workflow run` makes of it was not
     // measured, so with the setting written such a run is one whose repository cannot be told.
     const viaEnv = named === undefined && c.ghRepoSet !== undefined
-    const repo = viaEnv ? c.ghRepoSet : named
+    // GH_HOST+= written in front of the command (#4873): the host it reaches cannot be told
+    // (ghHostAdded), so neither can the repository, one the command names itself included.
+    const hostAdded = ghHostAdded(c)
+    const repo = hostAdded ? null : viaEnv ? c.ghRepoSet : named
     if (a.unreadable) out.push({ kind: 'merge', what: 'run a gh command whose flags cannot be read', repo: null })
     if (sub === 'pr' && act === 'merge') out.push({ kind: 'merge', what: `merge a PR${hasFlag(a, '--auto') ? ' (auto merge)' : ''}`, repo })
-    if (sub === 'workflow' && act === 'run') out.push({ kind: 'deploy', what: 'run a workflow (gh workflow run)', repo: viaEnv ? null : named })
+    if (sub === 'workflow' && act === 'run') out.push({ kind: 'deploy', what: 'run a workflow (gh workflow run)', repo: viaEnv || hostAdded ? null : named })
     if (sub === 'api' && a.api) {
       const { method, endpoint, query: doc } = a.api
       // The repository its endpoint names as gh reaches it, else the one the command names; an
       // endpoint whose repository cannot be read is one that cannot be told (null), never the
       // command's or the checkout's (#961).
-      const at = a.api.repo === undefined ? repo : a.api.repo
-      const atGraphql = a.api.repo === undefined ? named : a.api.repo
+      const at = hostAdded ? null : a.api.repo === undefined ? repo : a.api.repo
+      const atGraphql = hostAdded ? null : a.api.repo === undefined ? named : a.api.repo
       const graphql = graphqlCall(a.api)
       // Which calls merge, by a GraphQL document or by REST, is mod-kit's one reading of them.
       const merges = apiMerges(a.api)
