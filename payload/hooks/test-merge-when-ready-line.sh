@@ -1127,6 +1127,15 @@ check "#4772 a predicted hit that ran in full is said, with the breaker" "#7's o
 check_eq "#4772 the breaker is written, naming why" "why full-despite-match on #7 (run 601)" "$(grep '^why ' "$BREAKER" 2>/dev/null)"
 check "#4772 and noted in the issue spool" "ran in full though its ahead test had passed the same tree" "$(spool)"
 check_eq "#4772 and the merge still lands" "0|full-despite-match" "$rc|$(line_of)"
+check_eq "#4772 and is still recorded in the line's ledger, though no new ahead work starts" "1" "$(args_of record-merge | grep -c .)"
+# A fault later in the run stops new ahead work, never the record of the merge it makes.
+ahead_world
+printf '%s\n' "passed run=501 url=$AURL calls=4" > "$ST/ls-tick"
+printf '%s\n' "passed run=501 url=$AURL calls=3" > "$ST/ls-at-turn"
+printf '%s\n' "no-such-answer calls=1" > "$ST/ls-after-update"
+ahead_run
+check "#4772 an after-update outside the contract is a fault" "The merge line's script faulted (after-update answered 'no-such-answer calls=1'" "$out"
+check_eq "#4772 and the merge it makes is still recorded" "0|1" "$rc|$(args_of record-merge | grep -c .)"
 
 # THE HOLDER'S HINT: a run holding the turn with the line on says the head it has brought up to
 # date, so the run behind it can build at once. With the line off it says nothing.

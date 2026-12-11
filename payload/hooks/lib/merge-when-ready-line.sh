@@ -9,11 +9,13 @@
 
 # THE MERGE LINE'S SWITCH (claude-config#4770, see merge-when-ready.sh's header). ahead_on is set only by a switch read
 # cleanly as on, in this run, with no breaker standing, and every fault clears it, so each use of the
-# line below is one test of it and a run with it empty asks GitHub what it always asked. The script
+# line below is one test of it and a run with it empty asks GitHub what it always asked. ahead_record
+# is set with it and never cleared, so a merge the run makes once the line was on is still recorded
+# after a fault or the breaker stops new ahead work. The script
 # and its bound are named from the environment only under the test marker (see mwr_script).
 AHEAD_SCRIPT="$(mwr_script "${MWR_LINE_SCRIPT:-}" "$MWR_LIB/merge-ahead.sh")"
 AHEAD_BOUND="$(num_or "${MWR_LINE_TIMEOUT_SECONDS:-}" 60)"; [ "$AHEAD_BOUND" -ge 1 ] || AHEAD_BOUND=1
-ahead_on=""; ahead_asked=""; ahead_breaker=""
+ahead_on=""; ahead_record=""; ahead_asked=""; ahead_breaker=""
 ahead_et(){ TZ=America/New_York date -r "$1" '+%Y-%m-%d %-I:%M %p ET' 2>/dev/null || TZ=America/New_York date -d "@$1" '+%Y-%m-%d %-I:%M %p ET' 2>/dev/null || printf 'epoch second %s' "$1"; }
 ahead_spool(){
   bash "$MWR_LIB/issue-spool.sh" note "$top" "$1" "merge-when-ready.sh" >/dev/null 2>&1 \
@@ -81,7 +83,7 @@ ahead_switch(){
   [ "$reason" != off-file ] || say "The merge line (lib/merge-ahead.sh) is off on this Mac for every repository, because the file $MAH_ROOT/OFF is there. Remove that file to have each repository's own switch asked again."
   [ -z "$MAH_SWITCH_LOST" ] || ahead_spool "merge-when-ready.sh could not read the merge line's switch (.claude/merge-ahead.json) in $slug $MAH_SWITCH_LOST times running ($reason), and it was on when last read cleanly, so pull requests there are merging without the line."
   [ "$verdict" = on ] || return 0
-  ahead_on=1; ahead_line=not-next
+  ahead_on=1; ahead_record=1; ahead_line=not-next
   say "The merge line (lib/merge-ahead.sh) is switched on for $slug."
   # The turn is not joined yet, so its folder is named here: the sweep leaves alone a tree whose
   # run still holds a ticket there.
@@ -104,7 +106,7 @@ ahead_switch(){
 # whose merge commit is absent when the merge was found by a later look.
 ahead_record_merge(){
   local sha at
-  [ -n "$ahead_on" ] || return 0
+  [ -n "$ahead_record" ] || return 0
   sha="$(printf '%s' "$1" | jq -r '.mergeCommit.oid // ""' 2>/dev/null)" || sha=""
   at="$(printf '%s' "$1" | jq -r '.mergedAt // ""' 2>/dev/null)" || at=""
   # Each is passed as one word or not at all: anything but a commit or a time is left out.
