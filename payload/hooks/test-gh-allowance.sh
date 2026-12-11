@@ -572,9 +572,10 @@ scenario $'core 4000 5000 1796938557 -\t[1]' $'core 3999 5000 1796938557 -\t[2]'
 out="$(run_sh 'gha_checkpoint_open gap "acme/widget 7d"; echo "resumed=[$GHA_CKPT_RESUMED]"; gha_gh api x; gha_gh api y; gha_gh api -X POST z >/dev/null')"
 check "#4830 a first run starts a checkpoint fresh" "resumed=[]" "$out"
 ck="$(ls -d "$GH_ALLOWANCE_CHECKPOINT_DIR"/gap/* 2>/dev/null)"
-check_eq "#4830 ... in a folder only its owner can open" "700" "$(stat -f %Lp "$ck" 2>/dev/null || stat -c %a "$ck")"
+check_eq "#4830 ... in a folder only its owner can open" "700" "$(stat -c %a "$ck" 2>/dev/null || stat -f %Lp "$ck")"
 check_eq "#4830 ... keeping the two reads, never the write" "2" "$(ls "$ck" | grep -c '^a\.')"
-check_eq "#4830 ... each answer readable by its owner alone" "600" "$(stat -f %Lp "$(ls -d "$ck"/a.* | head -1)" 2>/dev/null || stat -c %a "$(ls -d "$ck"/a.* | head -1)")"
+answers=("$ck"/a.*)
+check_eq "#4830 ... each answer readable by its owner alone" "600" "$(stat -c %a "${answers[0]}" 2>/dev/null || stat -f %Lp "${answers[0]}")"
 : > "$FAKE_LOG"; printf '%s\n' $'core 3000 5000 1796938557 -\t[3]' > "$FAKE_DIR/answers"
 out="$(run_sh 'gha_checkpoint_open gap "acme/widget 7d"; echo "resumed=[$GHA_CKPT_RESUMED] kept=$GHA_CKPT_KEPT"; gha_gh api x; gha_gh api y; gha_gh api w; echo "replays=$(gha_replays)"')"
 check "#4830 the same name and key resume it, saying when the first run started and what it kept" "resumed=[1796938000] kept=2" "$out"
