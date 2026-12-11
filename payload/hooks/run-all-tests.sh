@@ -2987,6 +2987,17 @@ if [ "$failed" -eq 0 ] && [ "$overload_count" -eq 0 ] && [ -z "$empty_dirs" ]; t
   fi
   exit 0
 fi
+# The run is red. Under GitHub Actions the job carries a note naming why, which the merge helper
+# reads to tell a red the pull request caused from one it did not (lib/suites-failed-note.sh,
+# claude-config#4777). A copy without the library says so, and the helper then reads the job as
+# unexplained.
+if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+  if [ -f "$SELF_DIR/lib/suites-failed-note.sh" ] && . "$SELF_DIR/lib/suites-failed-note.sh"; then
+    suites_failed_note "$failed_names" "$flaky_names" "$overload_names" "$empty_dirs"
+  else
+    echo "run-all-tests: $SELF_DIR/lib/suites-failed-note.sh is missing, so this job carries no note naming its failed suites."
+  fi
+fi
 if [ "$failed" -gt 0 ]; then
   echo "$failed of $ran SUITES FAILED:$failed_names"
   [ "$overload_count" -eq 0 ] || echo "and $overload_count SUITE(S) WERE UNMEASURED:$overload_names"

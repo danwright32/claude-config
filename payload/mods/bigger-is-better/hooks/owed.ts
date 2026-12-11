@@ -1492,8 +1492,8 @@ async function mainAt($: EngineInterface, cwd: string): Promise<string | null> {
   return (await subjectAt($, cwd))?.main ?? null
 }
 
-/** What another feature has waiting on Dan in this repository at a session start: the lines to say, and each count for the list's own line in the events file. */
-export type Waiting = { lines: string[]; counts: Record<string, number> }
+/** What another feature has waiting on Dan in this repository at a session start: the lines to say, each count for the list's own line in the events file, and what that feature does once its lines have been said. */
+export type Waiting = { lines: string[]; counts: Record<string, number>; said?: () => Promise<void> }
 
 /**
  * The session start's list, the one place the guard says what waits on Dan: an answered question
@@ -1552,6 +1552,7 @@ export async function listed($: EngineInterface, cwd: string, more: Waiting = { 
           `${GUARD_SAID} is waiting to see ${many(waiting.length, 'urgent patch', 'urgent patches')} merge in ${repo}: ${some(waiting.map(o => named(o, now)))}. The deeper fix is offered once it does. To settle one now, tell the session to ask you about it.`,
         )
       for (const line of more.lines) await $.ui.log(line)
+      await more.said?.()
       const alone = remoteless.filter(o => !told.has(o.id))
       if (alone.length)
         await $.ui.log(

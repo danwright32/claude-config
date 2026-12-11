@@ -16358,6 +16358,13 @@ if [ "\${CI_STATE:-}" = "ratelimited" ]; then
   esac
   exit 1
 fi
+# A 502, logged as gh 2.89 logs one under GH_DEBUG=api, so the allowance helper reads its status.
+if [ "\${CI_STATE:-}" = "server502" ]; then
+  . "${SCRIPT%/*}/payload/hooks/gh-allowance-fixtures/fake-log.sh"
+  GHA_FAKE_STATUS="502 Bad Gateway" gha_fake_log core 4000
+  echo "gh: Server Error (HTTP 502)" >&2
+  exit 1
+fi
 printf '%s\n' "\$CI_STATE"
 STUB
 chmod +x "$CIBIN/gh"
@@ -16391,6 +16398,9 @@ CI_REG="$WORK/ci-clone-registry"; : > "$CI_REG"
 # is lost, so each publish records whether it landed, and one check at the end of the section reads
 # the record.
 ci_publish_a(){   # ci_publish_a <text> -> a commit making from-A.sh hold that text lands on the shared main
+  # Each publish asked is recorded before it is tried, so the check counts what the cases asked for
+  # rather than a number written down, and a publish that ended before saying how it went is seen.
+  printf 'asked %s\n' "$1" >> "$WORK/ci-publish.log"
   printf '%s\n' "$1" > "$WORK/ci-from-A.sh"
   # To stderr, so a FAIL it prints is seen in the run's log rather than captured as B's output.
   if fixture_land "$CIA" hooks/from-A.sh "$WORK/ci-from-A.sh" >&2; then
@@ -16574,6 +16584,21 @@ out_reuse="$(unset GHA_RUN; GH_ALLOWANCE_STATE_DIR="$_gha_dir" SCRIPT="$WORK/ci-
 dbg "#4841 a reused process id: $out_reuse"
 check "#4841 a stop filed under a process id alone does not hold the claude-sync given that id" \
   "grep -q 'check-runs' '$CI_CALLS' && ci_applied reuse"
+# The verdict read is made once per commit of a walk, so a server error there is never tried again
+# after a sleep inside the sync, nor waited on for a reset (#4830): the helper's retries are off for
+# it. The sleep is a stand in that records what it was asked for, so nothing here waits.
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$1" >> "%s"\n' "$WORK/ci-5xx-sleeps" > "$WORK/ci-5xx-sleep"
+chmod +x "$WORK/ci-5xx-sleep"
+: > "$CI_CALLS"; : > "$WORK/ci-5xx-sleeps"
+out_5xx="$(GH_ALLOWANCE_SLEEP="$WORK/ci-5xx-sleep" GH_ALLOWANCE_WAIT=1 \
+  GH_ALLOWANCE_STATE_DIR="$_gha_dir" GHA_RUN=ci-5xx ci_case server5xx server502)"
+dbg "#4830 a 502 on the verdict read: $out_5xx"
+check "#4830 the fixture really answers the verdict read with a 502" "grep -q 'check-runs' '$CI_CALLS'"
+check "#4830 a 502 on the verdict read is never slept on and tried again inside the sync" \
+  "[ ! -s '$WORK/ci-5xx-sleeps' ]"
+check "#4830 so each commit's verdict is asked once" \
+  "[ \"\$(grep -c 'check-runs' '$CI_CALLS')\" = \"\$(sort -u '$CI_CALLS' | grep -c 'check-runs')\" ]"
+check "#4830 and the head is not applied on a verdict nobody read" "! ci_applied server5xx"
 
 # AN UNREADABLE VERDICT MUST NOT BLOCK FOR EVER (claude-config#327). Failing closed is right while
 # the answer might still arrive, and wrong once it is clear no answer is coming: gh not logged in,
@@ -16806,10 +16831,10 @@ rm -f "$(ci_repo red)/.ci-red-since"
 out_rdstk2="$(CLAUDE_HOME="$(ci_home red)" SYNC_REPO="$(ci_repo red)" SYNC_NO_NOTIFY=1 bash "$SCRIPT" stuck 2>&1 || true)"
 check "#391 and says nothing at all once there is no record" \
   "[ -z \"\$out_rdstk2\" ]"
-# The record ci_publish_a keeps: 15 cases and the two clock commits, every one on the shared main
-# when it was published, so no refusal above passed on a commit that was never there (#2460).
-check "#2460 every commit A published reached the shared main, all 20 of them" \
-  "[ \"\$(grep -c '^landed ' '$WORK/ci-publish.log')\" -eq 20 ] && ! grep -q '^MISSING ' '$WORK/ci-publish.log'"
+# The record ci_publish_a keeps: each case's commit and the two clock commits, every one on the
+# shared main when it was published, so no refusal above passed on a commit that was never there (#2460).
+check "#2460 every commit A published reached the shared main, as many as the cases asked for" \
+  "[ \"\$(grep -c '^asked ' '$WORK/ci-publish.log')\" -gt 0 ] && [ \"\$(grep -c '^landed ' '$WORK/ci-publish.log')\" -eq \"\$(grep -c '^asked ' '$WORK/ci-publish.log')\" ] && ! grep -q '^MISSING ' '$WORK/ci-publish.log'"
 
 section "== the Mac that SENT a commit learns when its tests failed (#340) =="
 # needs: only a commit CI has passed is applied automatically

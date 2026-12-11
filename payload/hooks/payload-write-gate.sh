@@ -1106,6 +1106,66 @@ def script_link_reads(text, base):
 
 SEP = r"&&|\|\||;|\||\n"
 
+# A SEPARATOR INSIDE A QUOTED WORD CUTS NOTHING FOR THE SHELL (claude-config#4417). The cut into
+# segments is made at every separator, quoted or not, and a segment is judged by its first word
+# and the words after it. So a command whose quoted word holds a separator was judged as pieces
+# that each write nothing: sed -i with a pattern written s|a|b|g and a payload file after it was a
+# sed with no file. lib/shell-words.py reads such a command as the one command it is, so each
+# command it reads that the cut splits is judged whole as well. The cut is still made and every
+# piece of it still judged: this reading is only added. Each such command is read after every
+# other segment (whole_back, below), so it places and moves nothing for a segment read before it.
+class Whole(str):
+    """One command as lib/shell-words.py reads it, which the cut into segments splits. folder is
+    where that reading leaves the command from the folder its text starts in, "" for that folder."""
+    folder = ""
+
+WHOLE_READ = {}
+# Each text the shared reader could not read that holds a separator and a mark a word can hold
+# one behind (WORD_HOLDS). Which of its separators cut and which are part of a word cannot be
+# told from it, so the pieces of the cut are no reading of it: every payload path it holds is
+# taken for a write (where the targets are printed), never left to the pieces alone, the reading
+# that let such a write through. A text with no such mark has no separator inside a word, so its
+# pieces are its commands and it is judged by them as it was.
+WHOLE_UNREAD = []
+# What lets a word hold a separator: a quote, a backslash, a substitution or an arithmetic or
+# parameter expansion (each opens with a dollar sign or a backquote), and a process substitution.
+WORD_HOLDS = r"[\"\x27\\$`]|[<>]\("
+# A word of a command that names a payload path, as far as it can be read with no reading of the
+# command: taken for a write wherever the commands of a text cannot be read.
+PAYLOAD_WORD = r"[^\s\"\x27;&|<>()]*(?i:payload)/[^\s\"\x27;&|<>()]*"
+class Unrun(str):
+    """A heredoc body whose command runs no commands from it (cat, the input of a program): text the
+    shell never runs, so a body the shared reader cannot read is no unread command. A commit
+    message is the common one, prose holding a separator and a lone apostrophe."""
+
+def body_runs(command):
+    """Whether a command may run a string or its input as commands: a shell, eval, env -S or a
+    runner. A command the reader cannot read is taken to run one."""
+    try:
+        return _sw.wrapped(_sw.command_rest(command)[0]) is not None
+    except Exception:
+        return True
+
+def whole_commands(text):
+    """Each command of text the cut into segments splits, whole, or [] where the shared reader
+    cannot read text. Such a text is noted in WHOLE_UNREAD when a separator of it may be part of
+    a word, unless it is a heredoc body no command runs (Unrun)."""
+    if text not in WHOLE_READ:
+        found, unread = [], False
+        try:
+            for d, t in (_sw.commands(text) if re.search(SEP, text) else ()):
+                if re.search(SEP, t):
+                    found.append(Whole(t))
+                    found[-1].folder = d
+        except Exception:
+            found = []
+            unread = bool(re.search(WORD_HOLDS, text))
+        WHOLE_READ[text] = (found, unread)
+    found, unread = WHOLE_READ[text]
+    if unread and not isinstance(text, Unrun) and text not in WHOLE_UNREAD:
+        WHOLE_UNREAD.append(text)
+    return list(found)
+
 # A COMMAND XARGS RUNS IS GIVEN ITS WORDS BY THE PIPELINE BEFORE IT (claude-config#3855). xargs is
 # read as a launcher, so xargs rm payload/x is the remove it runs, but in echo payload/x | xargs rm
 # the remove was read with no words and nothing was judged (found in the review of 2026-11-27).
@@ -1152,7 +1212,9 @@ def xargs_writes(seg):
 
 def segments_of(text):
     """text cut into segments at each separator, as it always was, with one more after each xargs
-    that runs a command that writes: that command given the words the pipeline before it names."""
+    that runs a command that writes: that command given the words the pipeline before it names.
+    Ahead of them comes each command whose quoted word holds a separator, read whole (Whole), so
+    the cut never stands alone in judging it."""
     bits = re.split("(" + SEP + ")", text)
     out, fed = [], []
     for i in range(0, len(bits), 2):
@@ -1164,7 +1226,8 @@ def segments_of(text):
             fed = fed + fed_words(seg) if bits[i + 1:i + 2] == ["|"] else []
         except Exception:
             fed = []
-    return out
+    # First, so each is met in the folder text starts in, before a piece of the cut moves it.
+    return whole_commands(text) + out
 
 # WHERE THE SHELL REALLY RUNS EACH COMMAND (claude-config#3855).
 #
@@ -1296,11 +1359,15 @@ def shell_runs(text, start, shown=None, depth=0):
     for f in shells.values():
         if f["pipe"]:
             out.append((f["in"], " | ".join(f["pipe"])))
+    # What cat prints can still be run: piped into a shell, or handed to bash -c through a
+    # substitution. So a body is text only in a command run by no shell and holding no runner.
+    no_runner = bool(spans) and depth == 0 and not any(body_runs(t) for _, t in found)
     for opener, body_start, body_end in spans:
         at = next((k for k, p in enumerate(parts) if any(o[0] == opener for o in p["openers"])), None)
         if at is None:
             raise ValueError("a heredoc body no command was found for")
-        out.append((ran_in[at], (shown if shown is not None else text)[body_start:body_end]))
+        body = (shown if shown is not None else text)[body_start:body_end]
+        out.append((ran_in[at], Unrun(body) if no_runner else body))
     return out
 
 base = cwd
@@ -1325,7 +1392,7 @@ try:
             # The directory itself, never a cd segment: those are cut into words at each space,
             # so a checkout whose path holds one resolved against its first word (#2080). One the
             # reading could not work out is kept as its words, never as where the session is (#2128).
-            segments += [(CD_TO, move(d, cwd) if d else cwd)] + re.split(r"&&|\|\||;|\||\n", text)
+            segments += [(CD_TO, move(d, cwd) if d else cwd)] + whole_commands(text) + re.split(r"&&|\|\||;|\||\n", text)
     # A reading that may leave out a command the line hands a shell, one made as the line runs or
     # one behind a quote that never closes, is no reading of that command (claude-config#4507).
     unread = _sw.read_crudely(cmd)
@@ -1343,7 +1410,7 @@ if unread:
         for m in re.finditer(r"(?:^|[\s;&|(])(?:cd|pushd)\s+([^\s;&|<>()]+)", cmd):
             last = move(m.group(1), last)
             bases += [move(m.group(1), cwd), last]
-        for m in re.finditer(r"[^\s\"\x27;&|<>()]*(?i:payload)/[^\s\"\x27;&|<>()]*", cmd):
+        for m in re.finditer(PAYLOAD_WORD, cmd):
             for b in bases:
                 add(m.group(0), b)
 # An inline script that can write, and names a payload path. Most of this repo own payload edits
@@ -1493,9 +1560,9 @@ def string_segments(text, b):
     try:
         for d, inner, _, _, depth in _sw.every_command(text):
             if depth > 0 or "$(" in text or "`" in text or "<<" in text:
-                out += [(CD_TO, move(d, b) if d else b)] + re.split(SEP, inner)
+                out += [(CD_TO, move(d, b) if d else b)] + whole_commands(inner) + re.split(SEP, inner)
     except Exception:
-        for m in re.finditer(r"[^\s\"\x27;&|<>()]*(?i:payload)/[^\s\"\x27;&|<>()]*", text):
+        for m in re.finditer(PAYLOAD_WORD, text):
             add(m.group(0), b)
     # And each command of the string in the folder the shell really runs it in (claude-config#3855,
     # shell_runs). A string that reading cannot vouch for has each segment judged where the string
@@ -1718,18 +1785,30 @@ FOLDER_CHANGE = re.compile(r"cd|pushd")
 # and is then read in its turn (READ LAST, above).
 held_back = []
 reading_held = [False]
+# Each command read whole (Whole) waits here, with the folder it runs in, until every other
+# segment has been read, those held back included, and is then read as a segment put together
+# here is. One found while these are read waits for the next round the same way.
+whole_back = []
 def in_turn():
     at = 0
     while True:
         if at == len(segments):
-            if reading_held[0] or not held_back:
+            if not reading_held[0] and held_back:
+                reading_held[0] = True
+                segments.extend(held_back)
+                continue
+            if not whole_back:
                 return
             reading_held[0] = True
-            segments.extend(held_back)
+            segments.extend(whole_back)
+            del whole_back[:]
             continue
         yield at, segments[at]
         at += 1
 for at, seg in in_turn():
+    if isinstance(seg, Whole):
+        whole_back.extend([(CD_TO, move(seg.folder, base) if seg.folder else base), Fed(seg)])
+        continue
     # A segment put together here from the words a pipeline feeds xargs (Fed) is no segment of the
     # command itself, wherever it stands in the list.
     typed = at < OWN_SEGMENTS and not isinstance(seg, Fed)
@@ -2382,6 +2461,33 @@ try:
 except Exception:
     untold("a command whose script files this gate could not read",
            "payload-write-gate.sh could not tell which script files this command runs: the reading of them failed partway.", cwd)
+
+# Last, once every reading above has asked for its whole commands: each text none could be read
+# from (WHOLE_UNREAD) has every payload path it holds taken for a write, in every folder a cd of
+# the command could leave it in. That is the reading a command string that cannot be read is given
+# (string_segments): it sees more writes, never fewer, and still judges each path by where it is.
+# A write that names no payload path lands in one only where the command runs inside a payload
+# folder, and there the text is refused as one this gate could not read, on the terms a pattern
+# with more files than are read is: only where that folder is in a checkout at risk.
+for unread_text in WHOLE_UNREAD:
+    for b in ALL_BASES:
+        for m in re.finditer(PAYLOAD_WORD, unread_text):
+            add(m.group(0), b)
+        inside = b.lstrip(UNKNOWN)
+        if not re.search(IN_PAYLOAD, inside):
+            continue
+        while inside.startswith("/") and inside != "/" and not os.path.isdir(inside):
+            inside = os.path.dirname(inside) or "/"
+        t = (UNTOLD + re.sub(r"\s+", " ", "a command this gate could not read: " + unread_text[:80]) + "\t"
+             + "payload-write-gate.sh could not read this command: the reader every gate shares (lib/shell-words.py) "
+               "could not read it, most often because a quote or a bracket in it never closes. It holds a separator "
+               "and also a quote, a backslash or an expansion (a dollar sign, a backquote, a process substitution), so "
+               "which separators end a command and which are part of a word cannot be told, and it runs inside a "
+               "payload folder, where a write need not name one." + "\t"
+             + "Close every quote and bracket the command opens and run it again, or run its commands one at a time."
+             + "\t" + (inside if inside.startswith("/") else ""))
+        if t not in targets:
+            targets.append(t)
 
 seen = []
 for t in targets:

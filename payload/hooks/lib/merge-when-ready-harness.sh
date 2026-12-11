@@ -163,7 +163,11 @@ case "$*" in
     # base-ref names the branch the pull request is based on, main when unset (claude-config#3118).
     br="$(rd base-ref)"
     # review-decision holds what GitHub reads the pull request's reviews as (claude-config#3534):
-    # empty when unset, as GitHub answers where no rule asks for a review.
+    # empty when unset, as GitHub answers where no rule asks for a review. It is in an answer only
+    # when the --json list names reviewDecision, as gh prints it, and review-absent holds how many
+    # such answers still leave it out, one spent by each, as an answer missing it (claude-config#4868).
+    # review-next holds decisions, one per line, each spent by one such answer in place of
+    # review-decision, as a decision GitHub shows for a moment (claude-config#4868).
     # author holds who opened the pull request, as gh prints it (claude-config#3571): a person as
     # {id, is_bot: false, login, name} and a bot as {is_bot: true, login: "app/<name>"}, measured
     # with gh 2.89 on 2026-11-25 on two pull requests a person opened and one a bot opened. Unset,
@@ -181,11 +185,17 @@ case "$*" in
     # stand in when unset, and the word none makes GitHub answer null for a merged pull request.
     mc="$(rd merge-commit)"; mcasked=false
     case "$*" in *"--json "*mergeCommit*) mcasked=true ;; esac
-    jq -nc --arg h "$(rd head)" --arg s "$state" --arg ms "$ms" --argjson r "$(rd rollup)" --argjson l "${lb:-[]}" --argjson x "${cx:-false}" --arg fo "${fo:-acme}" --arg br "${br:-main}" --arg rv "$(rd review-decision)" \
+    rvasked=false; case "$*" in *"--json "*reviewDecision*) rvasked=true ;; esac
+    ra="$(rd review-absent)"
+    if [ "$rvasked" = true ] && [ "${ra:-0}" -gt 0 ]; then printf '%s' "$(( ra - 1 ))" > "$ST/review-absent"; rvasked=false; fi
+    rv="$(rd review-decision)"
+    if [ "$rvasked" = true ] && nx="$(pop review-next)"; then rv="$nx"; fi
+    jq -nc --arg h "$(rd head)" --arg s "$state" --arg ms "$ms" --argjson r "$(rd rollup)" --argjson l "${lb:-[]}" --argjson x "${cx:-false}" --arg fo "${fo:-acme}" --arg br "${br:-main}" --arg rv "$rv" \
       --argjson au "$au" --argjson asked "$asked" --arg body "$(rd body)" --arg hr "$(rd head-ref)" \
-      --arg mc "${mc:-4444444444444444444444444444444444444444}" --argjson mcasked "$mcasked" \
-      '{number:7,state:$s,headRefOid:$h,headRefName:(if $hr == "" then "feat/x" else $hr end),baseRefName:$br,isCrossRepository:$x,headRepositoryOwner:{login:$fo},headRepository:{name:"widget"},statusCheckRollup:$r,mergeStateStatus:$ms,mergeable:"MERGEABLE",reviewDecision:$rv,url:"https://github.com/acme/widget/pull/7",labels:$l,body:$body}
+      --arg mc "${mc:-4444444444444444444444444444444444444444}" --argjson mcasked "$mcasked" --argjson rvasked "$rvasked" \
+      '{number:7,state:$s,headRefOid:$h,headRefName:(if $hr == "" then "feat/x" else $hr end),baseRefName:$br,isCrossRepository:$x,headRepositoryOwner:{login:$fo},headRepository:{name:"widget"},statusCheckRollup:$r,mergeStateStatus:$ms,mergeable:"MERGEABLE",url:"https://github.com/acme/widget/pull/7",labels:$l,body:$body}
        + (if $asked then {author:$au} else {} end)
+       + (if $rvasked then {reviewDecision:$rv} else {} end)
        + (if $mcasked then {mergeCommit: (if $s == "MERGED" and $mc != "none" then {oid: $mc} else null end),
                             mergedAt: (if $s == "MERGED" then "2026-12-09T03:15:20Z" else null end)} else {} end)'
     ;;
@@ -265,6 +275,12 @@ case "$*" in
     fail_read pr-files
     jq -Rnc '[inputs | select(. != "") | {filename: .}]' "$ST/changed-files" 2>/dev/null || echo '[]'
     ;;
+  # One workflow's runs on a branch (claude-config#4777): wfruns-<workflow id> holds GitHub's answer,
+  # none when unset.
+  "api repos/acme/widget/actions/workflows/"*"/runs"*)
+    fail_read wfruns
+    id="$(printf '%s\n' "$*" | sed -nE 's#.*actions/workflows/([0-9]+)/runs.*#\1#p')"
+    if [ -s "$ST/wfruns-$id" ]; then cat "$ST/wfruns-$id"; else printf '%s\n' '{"total_count":0,"workflow_runs":[]}'; fi ;;
   # The repository's workflows as GitHub lists them, with each one's state (claude-config#4317):
   # wf-states holds GitHub's answer, none when unset.
   "api repos/acme/widget/actions/workflows"*)
@@ -429,6 +445,13 @@ case "$*" in
     fail_read rerun
     if [ -s "$ST/on-rerun" ]; then s="$(cat "$ST/on-rerun")"; : > "$ST/on-rerun"; eval "$s"; fi
     ;;
+  # One workflow run read on its own (claude-config#4777): runjson-<id> holds GitHub's answer, and
+  # with none it is GitHub's 404 for a run it does not have.
+  "api repos/acme/widget/actions/runs/"[0-9]*)
+    fail_read run
+    id="$(printf '%s\n' "$*" | sed -nE 's#.*actions/runs/([0-9]+).*#\1#p')"
+    [ -s "$ST/runjson-$id" ] && { cat "$ST/runjson-$id"; exit 0; }
+    printf '%s\n' '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
   # The repository's runs created in a window, read to count the jobs running while one waited for a
   # runner (claude-config#2714): pool-runs holds GitHub's answer.
   "api repos/acme/widget/actions/runs?created="*)
@@ -467,6 +490,9 @@ case "$*" in
     fi
     nh="$(head -1 "$ST/next-heads")"; tail -n +2 "$ST/next-heads" > "$ST/next-heads.tmp"; mv "$ST/next-heads.tmp" "$ST/next-heads"
     printf '%s' "$nh" > "$ST/head"; printf '0' > "$ST/behind"; cat "$ST/rollup-after-update" > "$ST/rollup"
+    # on-update: a step run once when an update is made, as GitHub dropping the approvals it had
+    # (claude-config#4868).
+    if [ -s "$ST/on-update" ]; then s="$(cat "$ST/on-update")"; : > "$ST/on-update"; eval "$s"; fi
     ;;
   "pr merge"*)
     # on-merge: a step run once when the merge is asked for, to read this Mac's state at that moment.
@@ -579,6 +605,9 @@ export MWR_PHASE_DIR="$WORKDIR/phases"
 # And the timing record each run appends at its end (claude-config#4769), so no case writes to this
 # Mac's own record of merge timings, emptied by fresh() like the turn.
 export MWR_TIMINGS_DIR="$WORKDIR/timings"
+# And the record of passes past a red the pull request did not cause (claude-config#4777), emptied by
+# fresh() too, so no case reads or spends this Mac's own.
+export MWR_UNTOUCHED_DIR="$WORKDIR/untouched"
 # And the merge line's state (claude-config#4770): its breaker, its record of switch reads and the
 # merged ledger, emptied by fresh() too, so no case reads this Mac's own OFF file or breaker. What the
 # helper notes in the issue spool goes to a spool of this world's own, emptied the same way.
@@ -631,7 +660,7 @@ git init -q "$REPO"
 git -C "$REPO" remote add origin https://github.com/acme/widget.git
 
 fresh(){ # fresh <head> <behind> <rollup>
-  rm -rf "$ST" "$GH_POLL_STATE_DIR" "$MWR_TURN_DIR" "$AI_REVIEW_STATE_DIR" "$MWR_PHASE_DIR" "$MWR_TIMINGS_DIR" "$MWR_LINE_DIR" "$CLAUDE_ISSUE_SPOOL_DIR"; mkdir -p "$ST"
+  rm -rf "$ST" "$GH_POLL_STATE_DIR" "$MWR_TURN_DIR" "$AI_REVIEW_STATE_DIR" "$MWR_PHASE_DIR" "$MWR_TIMINGS_DIR" "$MWR_UNTOUCHED_DIR" "$MWR_LINE_DIR" "$CLAUDE_ISSUE_SPOOL_DIR"; mkdir -p "$ST"
   printf '%s' "$1" > "$ST/head"; printf '%s' "$2" > "$ST/behind"; printf '%s' "$3" > "$ST/rollup"
   printf '%s' "$PENDING" > "$ST/rollup-after-update"
   : > "$ST/next-heads"; : > "$ST/on-sleep"; : > "$ST/stacked"
@@ -699,7 +728,10 @@ turn_open "\$1" && turn_join "\$2" "\$(cat "\$ST/clock")"
 EOS
 chmod +x "$BIN/take-turn"
 # leave <pr>: the step that ends that pull request's place in line, whichever ticket it has.
-leave(){ printf 'for f in "$MWR_TURN_DIR"/acme/widget/[0-9]*; do grep -qx "pr %s" "$f" && rm -f "$f" "$f.head"; done' "$1"; }
+leave(){ printf 'for f in "$MWR_TURN_DIR"/acme/widget/[0-9]*; do grep -qx "pr %s" "$f" && rm -f "$f" "$f.head" "$f.updated"; done' "$1"; }
+# hint <pr> <head>: the step by which that pull request's run, holding the turn, says the head it has
+# brought up to date with main (lib/merge-turn.sh's turn_hint_write, claude-config#4772).
+hint(){ printf 'for f in "$MWR_TURN_DIR"/acme/widget/[0-9]*; do case "${f##*/}" in *.*) continue ;; esac; grep -qx "pr %s" "$f" && echo %s > "$f.updated"; done' "$1" "$2"; }
 # An installed copy of the helper, whose installed scripts are stand ins, and fake_in, which runs a
 # command outside a test run with every setting naming a decoy (sections 10 and 20).
 FAKE_HOOKS="$WORKDIR/installed-hooks"

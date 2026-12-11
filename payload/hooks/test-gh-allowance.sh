@@ -37,6 +37,10 @@ done
 #   answers   one line per call, in order: "<resource> <remaining> <limit> <reset> <next url or ->"
 #             then a tab and the body to print; a line whose resource is "none" logs no rate limit
 #             headers (an answer served from gh's cache), and "fail" prints an error and exits 1.
+#             Two more fields may follow the next url: the HTTP status (200 when left out), and a
+#             Retry-After in seconds or -. A status other than 200 prints the body and then gh's
+#             own "gh: ... (HTTP <status>)" and exits 1, as gh 2.89 does
+#             (gh-allowance-fixtures/gh-2.89-not-found.stderr).
 # The log goes to standard error only under GH_DEBUG=api, as the real gh's does.
 mkdir -p "$WORKDIR/bin"
 cat > "$WORKDIR/bin/gh" <<'GH'
@@ -45,7 +49,9 @@ printf '%s\n' "$*" >> "$FAKE_LOG"
 n=$(( $(wc -l < "$FAKE_LOG") ))
 line="$(sed -n "${n}p" "$FAKE_DIR/answers")"
 head="${line%%$'\t'*}"; body="${line#*$'\t'}"
-read -r res rem lim rst next <<< "$head"
+read -r res rem lim rst next st ra <<< "$head"
+st="${st:-200}"
+case "$st" in 200) word=OK ;; 403) word=Forbidden ;; 404) word="Not Found" ;; 429) word="Too Many Requests" ;; 502) word="Bad Gateway" ;; 503) word="Service Unavailable" ;; *) word=Status ;; esac
 if [ "${GH_DEBUG:-}" = api ]; then
   {
     printf '* Request at 2026-12-10 16:17:37.392877 -0500 EST m=+0.045668918\n'
@@ -55,8 +61,9 @@ if [ "${GH_DEBUG:-}" = api ]; then
     if [ "$res" = fail ]; then
       printf '* dial tcp: lookup api.github.com: no such host\n'
     else
-      printf '< HTTP/2.0 200 OK\n< Content-Type: application/json; charset=utf-8\n'
-      [ "$next" = - ] || printf '< Link: <%s>; rel="next", <https://api.github.com/x?page=9>; rel="last"\n' "$next"
+      printf '< HTTP/2.0 %s %s\n< Content-Type: application/json; charset=utf-8\n' "$st" "$word"
+      [ "$next" = - ] || [ -z "$next" ] || printf '< Link: <%s>; rel="next", <https://api.github.com/x?page=9>; rel="last"\n' "$next"
+      [ -z "$ra" ] || [ "$ra" = - ] || printf '< Retry-After: %s\n' "$ra"
       if [ "$res" != none ]; then
         printf '< X-Ratelimit-Limit: %s\n< X-Ratelimit-Remaining: %s\n< X-Ratelimit-Reset: %s\n< X-Ratelimit-Resource: %s\n< X-Ratelimit-Used: 1\n' "$lim" "$rem" "$rst" "$res"
       fi
@@ -68,13 +75,23 @@ fi
 if [ "$res" = fail ]; then echo "error connecting to api.github.com" >&2; exit 1; fi
 [ -z "${FAKE_STDERR:-}" ] || printf '%s\n' "$FAKE_STDERR" >&2
 printf '%s\n' "$body"
+[ "$st" = 200 ] || { echo "gh: $word (HTTP $st)" >&2; exit 1; }
 GH
 chmod +x "$WORKDIR/bin/gh"
+# The sleep every wait and retry takes (GH_ALLOWANCE_SLEEP): it records the seconds asked for, and how
+# many calls gh had answered by then, and returns at once (L524, L290).
+cat > "$WORKDIR/bin/fake-sleep" <<'SL'
+#!/usr/bin/env bash
+printf '%s after %s\n' "$1" "$(awk 'END { print NR }' "$FAKE_LOG")" >> "$FAKE_DIR/sleeps"
+SL
+chmod +x "$WORKDIR/bin/fake-sleep"
+export GH_ALLOWANCE_SLEEP="$WORKDIR/bin/fake-sleep"
 export PATH="$WORKDIR/bin:$PATH"
 export GH_ALLOWANCE_STATE_DIR="$WORKDIR/state"
 mkdir -p "$GH_ALLOWANCE_STATE_DIR"
+export GH_ALLOWANCE_CHECKPOINT_DIR="$WORKDIR/checkpoints"
 export GH_ALLOWANCE_NOW=1796938000      # 4:26 PM ET on 2026-12-10; the answers reset at 4:35 PM ET
-unset GH_ALLOWANCE_FLOOR GHA_RUN 2>/dev/null || true
+unset GH_ALLOWANCE_FLOOR GHA_RUN GH_ALLOWANCE_WAIT GH_ALLOWANCE_RETRIES GHA_CHECKPOINT GH_ALLOWANCE_NOTICE_FD 2>/dev/null || true
 
 # A fresh scenario: its answers, an empty call log, and a run id of its own.
 n_case=0
@@ -406,6 +423,552 @@ PYR
 scenario $'core 4000 5000 1796938557 -\t[1]'
 out="$(unset GHA_RUN; python3 "$WORKDIR/reuse.py" "$DIR/lib" 2>&1)"
 check_eq "#4841 Python: nor does one filed under the Python process id alone" "ran 0" "$out"
+
+sleeps(){ [ ! -f "$FAKE_DIR/sleeps" ] || tr '\n' '|' < "$FAKE_DIR/sleeps"; }
+
+# =================================================================================================
+# 10. A server error (5xx) on a read is tried again a bounded number of times, with backoff, and
+#     then named; it is never waited on as if the allowance would reset. The answer status is read
+#     from gh's own log, as the real gh 2.89 writes it for an error (gh-2.89-not-found.stderr).
+# =================================================================================================
+out="$(run_sh "gha__read $(printf %q "$FIX/gh-2.89-not-found.stderr") 2>/dev/null; echo \"\$GHA_R_STATUS \$GHA_R_REM\"")"
+check_eq "#4830 the answer's HTTP status is read from gh's log of an error" "404 4915" "$out"
+out="$(run_sh "gha__read $(printf %q "$FIX/gh-2.89-pr-list.stderr") 2>/dev/null; echo \"\$GHA_R_STATUS\"")"
+check_eq "#4830 ... and of a good answer" "200" "$out"
+
+scenario $'core 4000 5000 1796938557 - 502\t{"message":"Server Error"}' $'core 3999 5000 1796938557 - 502\t{"message":"Server Error"}' $'core 3998 5000 1796938557 -\t{"ok":3}'
+out="$(run_sh 'gha_gh api repos/a/b/actions/runs/1/jobs; echo "rc=$?"; echo "extra=$(gha_tries)"')"
+check "#4830 a read GitHub answers 502 is tried again and its good answer printed" '{"ok":3}' "$out"
+check "#4830 ... and the run counts the two tries beyond the first, for a reader's call count" "extra=2" "$out"
+check "#4830 ... with gh's exit for that answer" "rc=0" "$out"
+check_not "#4830 ... and none of the failed tries' bodies" "Server Error" "$out"
+check_eq "#4830 ... after waits of 2 and 8 seconds, each before the next try" "2 after 1|8 after 2|" "$(sleeps)"
+check_eq "#4830 ... three calls in all" "3" "$(calls)"
+
+scenario $'core 4000 5000 1796938557 - 502\t{"m":1}' $'core 3999 5000 1796938557 - 502\t{"m":2}' $'core 3998 5000 1796938557 - 502\t{"m":3}' $'core 3997 5000 1796938557 - 502\t{"m":4}' $'core 3996 5000 1796938557 -\t[9]'
+out="$(GH_ALLOWANCE_WAIT=1 run_sh 'gha_gh api repos/a/b/actions/runs/1/jobs; echo "rc=$?"; gha_failed; echo "failed_rc=$?"; gha_stopped && echo STOPPED || echo running')"
+check "#4830 a 502 on every try ends with gh's exit" "rc=1" "$out"
+check_eq "#4830 ... after a bounded four tries, never a fifth" "4" "$(calls)"
+check_eq "#4830 ... with backoff of 2, 8 and 32 seconds, never a wait for the reset" "2 after 1|8 after 2|32 after 3|" "$(sleeps)"
+check "#4830 ... naming what failed, and how often" "GitHub answered HTTP 502 to \`gh api repos/a/b/actions/runs/1/jobs\` on each of 4 tries" "$out"
+check "#4830 ... and saying a server error is not the allowance" "not the allowance running out" "$out"
+check "#4830 ... which a reader reads back in short" $'HTTP 502 on each of 4 tries\nfailed_rc=0' "$out"
+check "#4830 ... and the run is not stopped by it" "running" "$out"
+check "#4830 the last try's body is what gh printed, as without a retry" '{"m":4}' "$out"
+
+scenario $'core 4000 5000 1796938557 - 502\t{"m":1}' $'core 4000 5000 1796938557 - 502\t{"m":2}' $'core 4000 5000 1796938557 - 502\t{"m":3}' \
+  $'core 4000 5000 1796938557 - 502\t{"m":4}' $'core 4000 5000 1796938557 - 502\t{"m":5}' $'core 4000 5000 1796938557 - 502\t{"m":6}' \
+  $'core 4000 5000 1796938557 - 502\t{"m":7}' $'core 4000 5000 1796938557 - 502\t{"m":8}' $'core 4000 5000 1796938557 - 502\t{"m":9}'
+out="$(GH_ALLOWANCE_RETRIES=8 run_sh 'gha_gh api repos/a/b; echo "rc=$?"')"
+check_eq "#4830 with many retries the backoff stops growing at 300 seconds a wait" \
+  "2 after 1|8 after 2|32 after 3|128 after 4|300 after 5|300 after 6|300 after 7|300 after 8|" "$(sleeps)"
+
+scenario $'core 4000 5000 1796938557 - 502\t{"m":1}' $'core 3999 5000 1796938557 -\t[9]'
+out="$(GH_ALLOWANCE_RETRIES=0 run_sh 'gha_gh api repos/a/b; echo "rc=$?"')"
+check_eq "#4830 GH_ALLOWANCE_RETRIES=0 tries a read once" "1|" "$(calls)|$(sleeps)"
+
+scenario $'core 4000 5000 1796938557 - 404\t{"message":"Not Found"}' $'core 3999 5000 1796938557 -\t[9]'
+out="$(run_sh 'gha_gh api repos/a/b; echo "rc=$?"; gha_failed || echo "none failed"')"
+check_eq "#4830 a 404 is an answer, never tried again" "1|" "$(calls)|$(sleeps)"
+check "#4830 ... its body and gh's exit pass through as before" $'{"message":"Not Found"}\n' "$out"
+check "#4830 ... with nothing named as a server error" "none failed" "$out"
+
+scenario $'core 4000 5000 1796938557 - 502\t{"m":1}' $'core 3999 5000 1796938557 -\t[9]'
+out="$(run_sh 'gha_gh api -X POST repos/a/b/issues -f title=x; echo "rc=$?"')"
+check_eq "#4830 a write is never tried again, since a server error does not say it was not made" "1|" "$(calls)|$(sleeps)"
+scenario $'core 4000 5000 1796938557 - 502\t{"m":1}' $'core 3999 5000 1796938557 -\t[9]'
+out="$(run_sh 'gha_gh api repos/a/b/issues -f title=x; echo "rc=$?"')"
+check_eq "#4830 ... nor a call that sends fields, which gh sends as a POST" "1|" "$(calls)|$(sleeps)"
+scenario $'graphql 4000 5000 1796938557 - 502\t{"m":1}' $'graphql 3999 5000 1796938557 -\t[9]'
+out="$(run_sh 'gha_gh api graphql -f query="mutation { addStar(input: {}) { clientMutationId } }"; echo "rc=$?"')"
+check_eq "#4830 ... nor a GraphQL mutation" "1|" "$(calls)|$(sleeps)"
+scenario $'graphql 4000 5000 1796938557 - 502\t{"m":1}' $'graphql 3999 5000 1796938557 -\t[9]'
+out="$(run_sh 'gha_gh api graphql -f query="query { viewer { login } }"; echo "rc=$?"')"
+check_eq "#4830 a GraphQL query is a read and is tried again" "2|2 after 1|" "$(calls)|$(sleeps)"
+scenario $'core 4000 5000 1796938557 - 502\t{"m":1}' $'core 3999 5000 1796938557 -\t[9]'
+out="$(run_sh 'gha_gh api -X GET search/issues -f q=repo:a/b; echo "rc=$?"')"
+check_eq "#4830 ... and so is a GET that carries its query as fields" "2|2 after 1|" "$(calls)|$(sleeps)"
+scenario $'core 4000 5000 1796938557 - 502\t{"m":1}' $'core 3999 5000 1796938557 -\t[9]'
+out="$(run_sh 'gha_gh issue comment 5 --body x; echo "rc=$?"')"
+check_eq "#4830 ... and a gh word that writes is never tried again" "1|" "$(calls)|$(sleeps)"
+scenario $'graphql 4000 5000 1796938557 - 502\t{"m":1}' $'graphql 3999 5000 1796938557 -\t[9]'
+out="$(run_sh 'gha_gh pr list --repo a/b; echo "rc=$?"')"
+check_eq "#4830 ... while gh pr list, a read, is" "2|2 after 1|" "$(calls)|$(sleeps)"
+
+# A secondary rate limit (403 or 429 with allowance left) is waited out for its Retry-After.
+scenario $'core 4000 5000 1796938557 - 403 30\t{"message":"secondary rate limit"}' $'core 3999 5000 1796938557 -\t[9]'
+out="$(run_sh 'gha_gh api repos/a/b; echo "rc=$?"')"
+check "#4830 a secondary rate limit is tried again after GitHub's Retry-After" $'[9]\nrc=0' "$out"
+check_eq "#4830 ... waiting the 30 seconds it named" "30 after 1|" "$(sleeps)"
+scenario $'core 4000 5000 1796938557 - 429\t{"m":1}' $'core 3999 5000 1796938557 - 429\t{"m":2}' $'core 3998 5000 1796938557 - 429\t{"m":3}' $'core 3997 5000 1796938557 - 429\t{"m":4}'
+out="$(run_sh 'gha_gh api repos/a/b; echo "rc=$?"; gha_failed')"
+check "#4830 a secondary rate limit on every try is named as one" "on each of 4 tries, waiting 2, 8 and 32 seconds between them, so the call failed. A secondary rate limit is not the hourly allowance running out" "$out"
+check "#4830 ... read back in short by its status" "HTTP 429 on each of 4 tries" "$out"
+check_not "#4830 ... and never called a server error" "server error" "$out"
+scenario $'core 4000 5000 1796938557 - 403\t{"message":"Resource not accessible"}' $'core 3999 5000 1796938557 -\t[9]'
+out="$(run_sh 'gha_gh api repos/a/b; echo "rc=$?"')"
+check_eq "#4830 a 403 with allowance left and no Retry-After is a refusal, never tried again" "1|" "$(calls)|$(sleeps)"
+
+scenario $'core 4000 5000 1796938557 - 502\t{"m":1}' $'core 3999 5000 1796938557 -\t[9]'
+cat > "$WORKDIR/retry.py" <<'PYR'
+import sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import gh_allowance
+r = gh_allowance.run(["api", "repos/a/b"])
+print("rc", r.returncode, r.stdout.strip())
+PYR
+out="$(python3 "$WORKDIR/retry.py" "$DIR/lib" 2>&1)"
+check_eq "#4830 Python: a server error is tried again by the shell's one rule" "rc 0 [9]|2 after 1|" "$out|$(sleeps)"
+
+# =================================================================================================
+# 11. Refused for the rate limit: without GH_ALLOWANCE_WAIT the run stops (75); with it, the next
+#     call waits for GitHub's reset and the run carries on, never asking under the floor first.
+# =================================================================================================
+scenario $'core 0 5000 1796938557 - 403\t{"message":"API rate limit exceeded"}' $'core 4999 5000 1796938557 -\t[9]'
+out="$(run_sh 'gha_gh api repos/a/b; echo "rc=$?"; gha_gh api repos/a/c; echo "rc2=$?"')"
+check "#4830 a call GitHub refuses for the rate limit stops the run, 75, told apart from a server error" "rc=75" "$out"
+check "#4830 ... saying it stopped for the allowance" "STOPPED FOR THE GITHUB ALLOWANCE: the core allowance has 0 of 5000 left" "$out"
+check_not "#4830 ... and printing no refusal body as an answer" "API rate limit exceeded\"}" "$out"
+check "#4830 ... the next call is not made" "rc2=75" "$out"
+check_eq "#4830 ... and nothing is tried again or waited on" "1|" "$(calls)|$(sleeps)"
+
+# A reader under set -u (merge-ahead.sh is one) whose run is already stopped: a slurped listing's
+# first page is held at the gate, before any reading is set, and the run stops with 75, no crash.
+scenario $'core 480 5000 1796938557 -\t[1]'
+run_sh 'gha_gh api x' >/dev/null
+out="$(run_sh 'set -u; gha_gh api --paginate --slurp "repos/a/b/branches?per_page=100"; echo "rc=$?"')"
+check "#4830 under set -u a slurped listing a stopped run holds returns 75" "rc=75" "$out"
+check_not "#4830 ... never crashing on a reading that was never set" "unbound variable" "$out"
+
+# A reader counting its calls tells a call GitHub refused, which was made, from one the stop held,
+# which was not: both return 75.
+scenario $'core 0 5000 1796938557 - 403\t{"message":"API rate limit exceeded"}' $'core 4999 5000 1796938557 -\t[9]'
+out="$(run_sh 'gha_gh api repos/a/b; echo "refused=$(gha_refused)"; gha_gh api repos/a/c; echo "refused2=$(gha_refused)"')"
+check "#4830 a call GitHub refused for the rate limit is counted as one GitHub was asked" "refused=1" "$out"
+check "#4830 ... and one the stop held, never made, is not" "refused2=1" "$out"
+scenario $'core 0 5000 1796938557 - 403\t{"message":"API rate limit exceeded"}' $'core 4999 5000 1796938557 -\t[9]'
+out="$(GH_ALLOWANCE_WAIT=1 run_sh 'gha_gh api repos/a/b >/dev/null; echo "extra=$(gha_tries) refused=$(gha_refused)"')"
+check "#4830 with the wait, the call made again after a refusal is an extra try, and nothing is left refused" "extra=1 refused=0" "$out"
+
+scenario $'core 0 5000 1796938557 - 403\t{"message":"API rate limit exceeded"}' $'core 4999 5000 1796938557 -\t[9]'
+out="$(GH_ALLOWANCE_WAIT=1 run_sh 'gha_gh api -X POST repos/a/b/issues -f title=x; echo "rc=$?"')"
+check "#4830 a write GitHub refuses for the rate limit returns 75 as a read does" "rc=75" "$out"
+check "#4830 ... saying GitHub refused it for the rate limit" "GitHub refused gh api repos/a/b/issues for the rate limit" "$out"
+check_eq "#4830 ... and is never made again, even with the wait on" "1|" "$(calls)|$(sleeps)"
+
+scenario $'core 0 5000 1796938557 - 403\t{"message":"API rate limit exceeded"}' $'core 4999 5000 1796938557 -\t[9]'
+out="$(GH_ALLOWANCE_WAIT=1 run_sh 'gha_gh api repos/a/b; echo "rc=$?"')"
+check "#4830 with GH_ALLOWANCE_WAIT=1 a call refused for the rate limit waits for the reset and is made again" $'[9]\nrc=0' "$out"
+check_eq "#4830 ... waiting from the clock to GitHub's reset and 5 seconds more, before the second call" "562 after 1|" "$(sleeps)"
+check "#4830 ... saying it waits, and until when in ET" "waiting until 4:35 PM ET" "$out"
+
+scenario $'core 480 5000 1796938557 -\t[1]' $'core 4999 5000 1796938557 -\t[2]'
+out="$(GH_ALLOWANCE_WAIT=1 run_sh 'gha_gh api x; echo "rc1=$?"; gha_gh api y; echo "rc2=$?"; gha_stopped && echo STOPPED || echo running')"
+check "#4830 waiting: the answer that went under the floor is printed" $'[1]\nrc1=0' "$out"
+check "#4830 ... and the next call waits for the reset, then is made" $'[2]\nrc2=0' "$out"
+check_eq "#4830 ... no call made under the floor: the wait comes before the second call" "562 after 1|" "$(sleeps)"
+check "#4830 ... and the stop is lifted once waited out" "running" "$out"
+
+scenario $'core 480 5000 1796945200 -\t[1]' $'core 4999 5000 1796945200 -\t[2]'
+out="$(GH_ALLOWANCE_WAIT=1 run_sh 'gha_gh api x; gha_gh api y; echo "rc2=$?"')"
+check "#4830 a reset more than an hour and five minutes away is not waited for: the run stops" "rc2=75" "$out"
+check "#4830 ... saying why" "more than 3900 seconds away" "$out"
+check_eq "#4830 ... and nothing slept" "" "$(sleeps)"
+
+scenario $'core 480 5000 1796938557 https://api.github.com/x?page=2\t[1]' $'core 4999 5000 1796938557 -\t[2]'
+out="$(GH_ALLOWANCE_WAIT=1 run_sh 'gha_gh api --paginate "repos/a/b/branches?per_page=100"; echo "rc=$?"')"
+check "#4830 a paged listing under the floor waits between pages and comes back whole" $'[1]\ngh-allowance: waiting until 4:35 PM ET' "$out"
+check "#4830 ... its second page after the wait" $'[2]\nrc=0' "$out"
+check_eq "#4830 ... the wait before the second page" "562 after 1|" "$(sleeps)"
+
+scenario $'core 480 5000 1796938557 -\t[1]' $'core 4999 5000 1796938557 -\t[2]'
+out="$(GH_ALLOWANCE_WAIT=1 python3 "$WORKDIR/twin.py" "$DIR/lib" two 2>&1)"
+check "#4830 Python: with GH_ALLOWANCE_WAIT=1 the twin waits as the shell does" "second ran" "$out"
+check_eq "#4830 Python: ... for the same reset" "562 after 1|" "$(sleeps)"
+
+# =================================================================================================
+# 12. A checkpoint (gha_checkpoint_open) keeps each good answer to a read, so a run that is stopped
+#     or killed and started again with the same name and key reads those again from it and asks
+#     GitHub only for the rest. Each answer is written whole and then renamed, so a crash mid write
+#     leaves nothing that is read as an answer.
+# =================================================================================================
+scenario $'core 4000 5000 1796938557 -\t[1]' $'core 3999 5000 1796938557 -\t[2]' $'core 3998 5000 1796938557 -\t[3]'
+out="$(run_sh 'gha_checkpoint_open gap "acme/widget 7d"; echo "resumed=[$GHA_CKPT_RESUMED]"; gha_gh api x; gha_gh api y; gha_gh api -X POST z >/dev/null')"
+check "#4830 a first run starts a checkpoint fresh" "resumed=[]" "$out"
+ck="$(ls -d "$GH_ALLOWANCE_CHECKPOINT_DIR"/gap/* 2>/dev/null)"
+check_eq "#4830 ... in a folder only its owner can open" "700" "$(stat -c %a "$ck" 2>/dev/null || stat -f %Lp "$ck")"
+check_eq "#4830 ... keeping the two reads, never the write" "2" "$(ls "$ck" | grep -c '^a\.')"
+answers=("$ck"/a.*)
+check_eq "#4830 ... each answer readable by its owner alone" "600" "$(stat -c %a "${answers[0]}" 2>/dev/null || stat -f %Lp "${answers[0]}")"
+: > "$FAKE_LOG"; printf '%s\n' $'core 3000 5000 1796938557 -\t[3]' > "$FAKE_DIR/answers"
+out="$(run_sh 'gha_checkpoint_open gap "acme/widget 7d"; echo "resumed=[$GHA_CKPT_RESUMED] kept=$GHA_CKPT_KEPT"; gha_gh api x; gha_gh api y; gha_gh api w; echo "replays=$(gha_replays)"')"
+check "#4830 the same name and key resume it, saying when the first run started and what it kept" "resumed=[1796938000] kept=2" "$out"
+check "#4830 ... the kept answers are read from it" $'[1]\n[2]\n[3]' "$out"
+check_eq "#4830 ... and GitHub is asked only for the one not kept" "api w" "$(cat "$FAKE_LOG")"
+check "#4830 ... and the reader can count what it did not ask" "replays=2" "$out"
+out="$(run_sh 'gha_checkpoint_open gap "acme/widget 30d"; echo "resumed=[$GHA_CKPT_RESUMED]"')"
+check "#4830 another key is another run, never resumed from this one" "resumed=[]" "$out"
+
+scenario $'core 4000 5000 1796938557 -\t[1]' $'core 3999 5000 1796938557 -\t[2]'
+out="$(run_sh 'gha_checkpoint_open again k; gha_gh api x; gha_gh api x')"
+check_eq "#4830 a run never reads its own answers back: only a stopped run's are kept for the next" "2" "$(calls)"
+
+scenario $'core 4000 5000 1796938557 - 502\t{"m":1}' $'core 4000 5000 1796938557 - 404\t{"m":2}'
+out="$(GH_ALLOWANCE_RETRIES=0 run_sh 'gha_checkpoint_open bad k; gha_gh api x; gha_gh api y')"
+check_eq "#4830 an answer that failed is never kept" "0" "$(ls "$GH_ALLOWANCE_CHECKPOINT_DIR"/bad/*/ | grep -c '^a\.')"
+
+scenario $'core 4000 5000 1796938557 -\t[1]' $'core 4000 5000 1796938557 -\t[1]'
+out="$(run_sh 'gha_checkpoint_open close k; gha_gh api x >/dev/null; d="$GHA_CHECKPOINT"; gha_checkpoint_close; [ -e "$d" ] && echo left || echo gone')"
+check "#4830 closing a checkpoint removes it and every answer it held" "gone" "$out"
+out="$(run_sh 'gha_checkpoint_open close k; echo "resumed=[$GHA_CKPT_RESUMED]"')"
+check "#4830 ... so the next run starts fresh" "resumed=[]" "$out"
+
+scenario $'core 4000 5000 1796938557 -\t[1]' $'core 4000 5000 1796938557 -\t[1]'
+run_sh 'gha_checkpoint_open old k; gha_gh api x' >/dev/null
+out="$(GH_ALLOWANCE_NOW=$((GH_ALLOWANCE_NOW + 86401)) run_sh 'gha_checkpoint_open old k; echo "resumed=[$GHA_CKPT_RESUMED]"; gha_gh api x')"
+check "#4830 a checkpoint started more than a day before is not resumed" "resumed=[]" "$out"
+check_eq "#4830 ... and its answers are asked for again" "2" "$(calls)"
+
+scenario $'core 4000 5000 1796938557 -\t[1]' $'core 4000 5000 1796938557 -\t[fresh]'
+run_sh 'gha_checkpoint_open torn k; gha_gh api x' >/dev/null
+ck="$(ls -d "$GH_ALLOWANCE_CHECKPOINT_DIR"/torn/*)"
+a="$(ls "$ck" | grep '^a\.')"; printf '[1, 2' > "$ck/.tmp.999.${a#a.}.a"; rm -f "$ck/$a"
+out="$(run_sh 'gha_checkpoint_open torn k; echo "kept=$GHA_CKPT_KEPT"; gha_gh api x')"
+check "#4830 an answer whose write was cut short is never read as one" "kept=0" "$out"
+check "#4830 ... and is asked for again" "[fresh]" "$out"
+
+scenario $'core 4000 5000 1796938557 https://api.github.com/x?page=2\t[1]' $'core 480 5000 1796938557 https://api.github.com/x?page=3\t[2]' $'core 4999 5000 1796938557 -\t[3]'
+out="$(run_sh 'gha_checkpoint_open pages k; gha_gh api --paginate "repos/a/b/branches?per_page=100"; echo "rc=$?"')"
+check "#4830 a paged listing stopped between pages" "rc=75" "$out"
+check "#4830 ... says it picks up from its checkpoint when run again" "picks up from its checkpoint" "$(run_sh 'GHA_CHECKPOINT=/x; GHA_SAID=low; gha_stop_exit "the reader"' )"
+# Run again as a new process is: a run of its own, which the stop above does not hold.
+: > "$FAKE_LOG"; printf '%s\n' $'core 4999 5000 1796938557 -\t[3]' > "$FAKE_DIR/answers"
+out="$(GHA_RUN="t${n_case}again" run_sh 'gha_checkpoint_open pages k; gha_gh api --paginate "repos/a/b/branches?per_page=100"; echo "rc=$?"')"
+check "#4830 ... run again, it comes back whole, its kept pages read with their next page links" $'[1]\n[2]\n[3]\nrc=0' "$out"
+check_eq "#4830 ... asking GitHub only for the page it never read" "api https://api.github.com/x?page=3" "$(cat "$FAKE_LOG")"
+
+scenario $'core 4000 5000 1796938557 -\t[1]'
+out="$(run_sh 'gha_checkpoint_open pin k; gha_checkpoint_value now 111; echo; gha_checkpoint_value now 222')"
+check_eq "#4830 a value a run pins in its checkpoint is the first one given" $'111\n111' "$out"
+out="$(run_sh 'gha_checkpoint_open pin k; gha_checkpoint_value now 333')"
+check_eq "#4830 ... and a resumed run reads it back" "111" "$out"
+
+# A checkpoint left more than a day, of any reader, is removed by the next open of any. The sweep
+# reads the folders' own times, so these are set on disk, a day and an hour back and a day less one.
+# A checkpoint is a folder named for a hash, holding the started file its writer makes first.
+hours_ago(){ date -v-"$1"H +%Y%m%d%H%M 2>/dev/null || date -d "$1 hours ago" +%Y%m%d%H%M; }
+H1=11111111111111111111111111111111; H2=22222222222222222222222222222222; H3=33333333333333333333333333333333
+fake_ckpt(){   # fake_ckpt <reader> <hash> <hours ago>: a checkpoint as gha_checkpoint_open leaves one
+  mkdir -p "$GH_ALLOWANCE_CHECKPOINT_DIR/$1/$2"; printf '1\n' > "$GH_ALLOWANCE_CHECKPOINT_DIR/$1/$2/started"
+  touch -t "$(hours_ago "$3")" "$GH_ALLOWANCE_CHECKPOINT_DIR/$1/$2"
+}
+here(){ [ -e "$1" ] && echo left || echo gone; }
+scenario
+fake_ckpt other "$H1" 25; fake_ckpt other "$H2" 23; fake_ckpt sweep "$H3" 25
+run_sh 'gha_checkpoint_open sweep k' >/dev/null
+check_eq "#4830 a checkpoint of this reader left 25 hours is removed when it next opens one" "gone" "$(here "$GH_ALLOWANCE_CHECKPOINT_DIR/sweep/$H3")"
+check_eq "#4830 ... and so is another reader's" "gone" "$(here "$GH_ALLOWANCE_CHECKPOINT_DIR/other/$H1")"
+check_eq "#4830 ... while one left 23 hours stays" "left" "$(here "$GH_ALLOWANCE_CHECKPOINT_DIR/other/$H2")"
+# The sweep keeps what a run could still resume: a resume window set to two days keeps a folder
+# the fixture ages to 25 hours (both are settings of this test, not measured).
+fake_ckpt other "$H3" 25
+GH_ALLOWANCE_CHECKPOINT_AGE=172800 run_sh 'gha_checkpoint_open sweep k' >/dev/null
+check_eq "#4830 with GH_ALLOWANCE_CHECKPOINT_AGE at two days a folder left 25 hours is kept" "left" "$(here "$GH_ALLOWANCE_CHECKPOINT_DIR/other/$H3")"
+# GH_ALLOWANCE_CHECKPOINT_DIR is a caller's setting, so the sweep removes only what a checkpoint
+# wrote there: a folder that is not one, however old, and a file that only looks like a lock, stay.
+scenario
+mkdir -p "$GH_ALLOWANCE_CHECKPOINT_DIR/notes/$H1" "$GH_ALLOWANCE_CHECKPOINT_DIR/notes/drafts"
+printf 'keep\n' > "$GH_ALLOWANCE_CHECKPOINT_DIR/notes/$H1/mine.txt"; printf '1\n' > "$GH_ALLOWANCE_CHECKPOINT_DIR/notes/drafts/started"
+printf 'keep\n' > "$GH_ALLOWANCE_CHECKPOINT_DIR/notes/.todo.lock"
+dead="$(bash -c 'echo $$')"; printf '%s\n' "$dead" > "$GH_ALLOWANCE_CHECKPOINT_DIR/notes/.$H2.lock"
+touch -t "$(hours_ago 25)" "$GH_ALLOWANCE_CHECKPOINT_DIR/notes/$H1" "$GH_ALLOWANCE_CHECKPOINT_DIR/notes/drafts" "$GH_ALLOWANCE_CHECKPOINT_DIR/notes/.todo.lock" "$GH_ALLOWANCE_CHECKPOINT_DIR/notes/.$H2.lock"
+run_sh 'gha_checkpoint_open sweep3 k' >/dev/null
+check_eq "#4830 an old folder named like a checkpoint but holding no started file is left alone" "left" "$(here "$GH_ALLOWANCE_CHECKPOINT_DIR/notes/$H1/mine.txt")"
+check_eq "#4830 ... and so is an old folder with a started file but not a checkpoint's name" "left" "$(here "$GH_ALLOWANCE_CHECKPOINT_DIR/notes/drafts")"
+check_eq "#4830 ... and an old file that is not a checkpoint's lock" "left" "$(here "$GH_ALLOWANCE_CHECKPOINT_DIR/notes/.todo.lock")"
+check_eq "#4830 ... while an old checkpoint lock whose run has gone and whose folder is gone is removed" "gone" "$(here "$GH_ALLOWANCE_CHECKPOINT_DIR/notes/.$H2.lock")"
+# The other two places that remove a folder hold to the same rule. A folder at a checkpoint's own
+# path that holds no started file was not written by a checkpoint, and is left as it is.
+scenario
+ck="$(run_sh 'gha_checkpoint_open shape k; printf %s "$GHA_CHECKPOINT"')"
+rm -f "$ck/started"; printf 'keep\n' > "$ck/mine.txt"
+out="$(run_sh 'gha_checkpoint_open shape k; echo "rc=$?"')"
+check "#4830 a folder at a checkpoint's path with no started file is not opened as one" "rc=1" "$out"
+check_eq "#4830 ... and nothing in it is removed" "left" "$(here "$ck/mine.txt")"
+# Close removes only a checkpoint, whatever GHA_CHECKPOINT names (the Python twin passes it in).
+mkdir -p "$WORKDIR/notmine"; printf '1\n' > "$WORKDIR/notmine/started"; printf 'keep\n' > "$WORKDIR/notmine/mine.txt"
+run_sh "GHA_CHECKPOINT=$(printf %q "$WORKDIR/notmine"); gha_checkpoint_close" >/dev/null
+check_eq "#4830 closing a GHA_CHECKPOINT that is not a checkpoint's folder removes nothing" "left" "$(here "$WORKDIR/notmine/mine.txt")"
+# A close that cannot remove the folder says when the sweep will, by what the sweep goes by.
+scenario
+ck="$(run_sh 'gha_checkpoint_open stuck k; printf %s "$GHA_CHECKPOINT"')"
+chmod 500 "${ck%/*}"
+out="$(run_sh "GHA_CHECKPOINT=$(printf %q "$ck"); gha_checkpoint_close")"
+chmod 700 "${ck%/*}"
+check "#4830 a close that could not remove its checkpoint says so" "could not be removed" "$out"
+check "#4830 ... and names the setting the sweep reads the folder's age against" "GH_ALLOWANCE_CHECKPOINT_AGE" "$out"
+
+# KILL POINTS. The run is killed (SIGKILL, every shell of it) right before or after the first
+# COMMAND whose arguments match PATTERN, as a crash there would leave it; the next run must resume
+# or start clean, and never be left with no checkpoint for good.
+die_at(){   # die_at before|after COMMAND PATTERN SCRIPT
+  rm -f "$WORKDIR/fired"
+  printf '. %q || exit 99\n%s(){ case "$*" in %s) [ %s = before ] || command %s "$@"; : > %q; kill -9 $$; sh -c "kill -9 \$PPID"; exit 137 ;; esac; command %s "$@"; }\n%s\n' \
+    "$LIB" "$2" "$3" "$1" "$2" "$WORKDIR/fired" "$2" "$4" > "$WORKDIR/driver.sh"
+  ( bash "$WORKDIR/driver.sh" >/dev/null 2>&1; true ) 2>/dev/null
+  check_eq "#4830 the kill $1 $2 $3 fired, in: $4" "fired" "$(fired)"
+}
+# Killed just after the removal of a checkpoint starts: the first rm -rf of a folder holding a
+# started file, the checkpoint itself or the .del.<hash>.<pid> it was renamed to, gets as far as
+# that file and the run is killed there.
+die_mid_rm(){   # die_mid_rm SCRIPT
+  rm -f "$WORKDIR/fired"
+  printf '. %q || exit 99\nrm(){ if [ "$1" = -rf ] && [[ "${2##*/}" =~ ^(\\.del\\.)?[0-9a-f]{32}(\\.[0-9]+)?$ ]] && [ -f "$2/started" ]; then command rm -f "$2/started"; : > %q; kill -9 $$; sh -c "kill -9 \$PPID"; exit 137; fi; command rm "$@"; }\n%s\n' \
+    "$LIB" "$WORKDIR/fired" "$1" > "$WORKDIR/driver.sh"
+  ( bash "$WORKDIR/driver.sh" >/dev/null 2>&1; true ) 2>/dev/null
+  check_eq "#4830 the kill part way through an rm -rf fired, in: $1" "fired" "$(fired)"
+}
+fired(){ [ -e "$WORKDIR/fired" ] && echo fired || echo "never fired"; }
+reopen(){ run_sh "gha_checkpoint_open $1 k; echo \"rc=\$? resumed=[\$GHA_CKPT_RESUMED] kept=\$GHA_CKPT_KEPT\""; }
+leftovers(){ ls -A "$GH_ALLOWANCE_CHECKPOINT_DIR/$1" 2>/dev/null | grep -c -E '^\.(new|del)\.' || true; }
+later=$((GH_ALLOWANCE_NOW + 86401))
+
+scenario
+die_at after mkdir "*/kmk/*" 'gha_checkpoint_open kmk k'
+check "#4830 killed once open made the checkpoint's folder, the next run starts clean" "rc=0 resumed=[] kept=0" "$(reopen kmk)"
+check_eq "#4830 ... and nothing of the killed open is left" "0" "$(leftovers kmk)"
+scenario
+die_at before mv "*/kmv/.new.*" 'gha_checkpoint_open kmv k'
+check "#4830 killed with started written but the folder not yet in place, the next run starts clean" "rc=0 resumed=[] kept=0" "$(reopen kmv)"
+check_eq "#4830 ... and the folder it was building is removed" "0" "$(leftovers kmv)"
+scenario
+die_at after mv "*/kin/.new.*" 'gha_checkpoint_open kin k'
+check "#4830 killed just after the folder went into place, the next run resumes it" "rc=0 resumed=[1796938000] kept=0" "$(reopen kin)"
+scenario
+die_at before ln "*" 'gha_checkpoint_open kln k'
+check "#4830 killed before taking the lock, the next run starts clean" "rc=0 resumed=[] kept=0" "$(reopen kln)"
+scenario
+die_at after ln "*" 'gha_checkpoint_open klk k'
+check "#4830 killed holding the lock with no folder yet, the next run takes the lock and starts clean" "rc=0 resumed=[] kept=0" "$(reopen klk)"
+scenario $'core 4000 5000 1796938557 -\t[1]' $'core 3999 5000 1796938557 -\t[2]' $'core 3998 5000 1796938557 -\t[3]'
+run_sh 'gha_checkpoint_open krs k; gha_gh api x; gha_gh api y' >/dev/null
+die_at after mv "*/kept/" 'gha_checkpoint_open krs k'
+check "#4830 killed while a resume moved the kept answers, the next run resumes with both" "rc=0 resumed=[1796938000] kept=2" "$(reopen krs)"
+scenario $'core 4000 5000 1796938557 -\t[1]' $'core 4000 5000 1796938557 -\t[1]'
+die_at after mv "*/n.*" 'gha_checkpoint_open kan k; gha_gh api x'
+check "#4830 killed between an answer's link and its body, the next run keeps no half answer" "rc=0 resumed=[1796938000] kept=0" "$(reopen kan)"
+scenario $'core 4000 5000 1796938557 -\t[1]'
+run_sh 'gha_checkpoint_open kex k; gha_gh api x' >/dev/null
+GH_ALLOWANCE_NOW=$later die_at after mv "*/.del.*" 'gha_checkpoint_open kex k'
+check "#4830 killed removing an expired checkpoint, the next run starts clean" "rc=0 resumed=[] kept=0" "$(GH_ALLOWANCE_NOW=$later reopen kex)"
+check_eq "#4830 ... and what the killed run was removing is gone" "0" "$(leftovers kex)"
+scenario $'core 4000 5000 1796938557 -\t[1]'
+run_sh 'gha_checkpoint_open kxr k; gha_gh api x' >/dev/null
+GH_ALLOWANCE_NOW=$later die_mid_rm 'gha_checkpoint_open kxr k'
+check "#4830 killed part way through removing an expired checkpoint, the next run starts clean" "rc=0 resumed=[] kept=0" "$(GH_ALLOWANCE_NOW=$later reopen kxr)"
+scenario $'core 4000 5000 1796938557 -\t[1]'
+die_at after mv "*/.del.*" 'gha_checkpoint_open kcl k; gha_gh api x; gha_checkpoint_close'
+check "#4830 killed closing a checkpoint, the next run starts clean" "rc=0 resumed=[] kept=0" "$(reopen kcl)"
+check_eq "#4830 ... and what the close was removing is gone" "0" "$(leftovers kcl)"
+scenario $'core 4000 5000 1796938557 -\t[1]'
+die_mid_rm 'gha_checkpoint_open kcr k; gha_gh api x; gha_checkpoint_close'
+check "#4830 killed part way through a close, the next run is not left without a checkpoint" "rc=0 resumed=[] kept=0" "$(reopen kcr)"
+scenario
+fake_ckpt other "$H1" 25
+die_at after mv "*/.del.*" 'gha_checkpoint_open ksw k'
+run_sh 'gha_checkpoint_open ksw2 k' >/dev/null
+check_eq "#4830 killed while the sweep removed an old checkpoint, the next sweep finishes it" "gone|0" "$(here "$GH_ALLOWANCE_CHECKPOINT_DIR/other/$H1")|$(leftovers other)"
+scenario
+fake_ckpt other "$H1" 25
+die_mid_rm 'gha_checkpoint_open ksr k'
+run_sh 'gha_checkpoint_open ksr2 k' >/dev/null
+check_eq "#4830 killed part way through the sweep removing an old checkpoint, the next sweep removes the rest" "gone" "$(here "$GH_ALLOWANCE_CHECKPOINT_DIR/other/$H1")"
+scenario
+fake_ckpt other "$H1" 25
+die_at after ln "*/other/*" 'gha_checkpoint_open ksl k'
+run_sh 'gha_checkpoint_open ksl2 k' >/dev/null
+check_eq "#4830 killed holding an old checkpoint's lock in the sweep, the next sweep takes it over and removes it" "gone" "$(here "$GH_ALLOWANCE_CHECKPOINT_DIR/other/$H1")"
+# Something else making the folder just before the rename would have mv put the new one inside it:
+# that is undone, refused, and what the other made is left as it was.
+scenario
+printf '. %q || exit 99\nmv(){ case "$1" in */.new.*) command mkdir "$2"; printf keep > "$2/mine.txt" ;; esac; command mv "$@"; }\ngha_checkpoint_open krace k; echo "rc=$?"\n' "$LIB" > "$WORKDIR/driver.sh"
+out="$(bash "$WORKDIR/driver.sh" 2>&1)"
+check "#4830 a folder made in the checkpoint's place just before the rename is not opened as one" "rc=1" "$out"
+check_eq "#4830 ... and is left holding only what was put there" "mine.txt" "$(ls -A "$GH_ALLOWANCE_CHECKPOINT_DIR"/krace/*/)"
+check_eq "#4830 ... with nothing of the run's own left beside it" "0" "$(leftovers krace)"
+# The sweep removes the leftover of a killed open or removal only in its exact shape and only once
+# its run has gone: one of a live run, and anything merely named like one, stay.
+scenario
+mkdir -p "$GH_ALLOWANCE_CHECKPOINT_DIR/other/.new.$H1.$$" "$GH_ALLOWANCE_CHECKPOINT_DIR/other/.new.notahash.1" "$GH_ALLOWANCE_CHECKPOINT_DIR/other/.del.$H2.x"
+run_sh 'gha_checkpoint_open kshape k' >/dev/null
+check_eq "#4830 a leftover of a run still going is kept" "left" "$(here "$GH_ALLOWANCE_CHECKPOINT_DIR/other/.new.$H1.$$")"
+check_eq "#4830 ... and folders only named like one stay" "left|left" "$(here "$GH_ALLOWANCE_CHECKPOINT_DIR/other/.new.notahash.1")|$(here "$GH_ALLOWANCE_CHECKPOINT_DIR/other/.del.$H2.x")"
+
+# Three runs: the third counts only its own read backs, never those of the run it resumed.
+scenario $'core 4000 5000 1796938557 -\t[1]' $'core 3999 5000 1796938557 -\t[2]'
+run_sh 'gha_checkpoint_open three k; gha_gh api x' >/dev/null
+run_sh 'gha_checkpoint_open three k; gha_gh api x; gha_gh api y' >/dev/null
+out="$(run_sh 'gha_checkpoint_open three k; echo "start=$(gha_replays)"; gha_gh api x >/dev/null; gha_gh api y >/dev/null; echo "replays=$(gha_replays)"')"
+check "#4830 a run resumed from a resumed run starts with no read backs of its own" "start=0" "$out"
+check "#4830 ... and counts the two it read back, not the second run's as well" "replays=2" "$out"
+check_eq "#4830 ... GitHub asked twice over all three runs" "2" "$(calls)"
+
+# Killed mid answer: the answers before are kept, the one being read is not, and the next run asks
+# only for that one.
+scenario
+mkdir -p "$FAKE_DIR/hold" "$FAKE_DIR/tmp"
+run_sh 'gha_checkpoint_open killed k' >/dev/null
+ckpt="$(ls -d "$GH_ALLOWANCE_CHECKPOINT_DIR"/killed/*)"
+out="$(GHA_CHECKPOINT="$ckpt" GH_ALLOWANCE_GH="$WORKDIR/bin/gh-hold" HOLD_ON=2 python3 "$WORKDIR/kill.py" "$LIB" "$FAKE_DIR/hold" "$FAKE_DIR/tmp" api --paginate "repos/a/b/branches?per_page=100" 2>&1)"
+check "#4830 a paged listing in a checkpoint was killed on its second page" "gh answering: yes" "$out"
+check_eq "#4830 ... its first page is kept whole, the second not at all" "1" "$(ls "$ckpt" | grep -c '^a\.')"
+cat > "$WORKDIR/bin/gh-last" <<'GH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$FAKE_LOG"
+printf '* Request at 2026-12-10\n< HTTP/2.0 200 OK\n< X-Ratelimit-Limit: 5000\n< X-Ratelimit-Remaining: 4000\n< X-Ratelimit-Reset: 1796938557\n< X-Ratelimit-Resource: core\n\n[2]\n\n* Request took 1ms\n\n' >&2
+echo '[2]'
+GH
+chmod +x "$WORKDIR/bin/gh-last"
+out="$(GH_ALLOWANCE_GH="$WORKDIR/bin/gh-last" run_sh 'gha_checkpoint_open killed k; gha_gh api --paginate "repos/a/b/branches?per_page=100"; echo "rc=$?"')"
+check "#4830 ... and the next run reads the kept page and asks only for the one it lost" $'[1]\n[2]\nrc=0' "$out"
+check_eq "#4830 ... one call" "api https://api.github.com/x?page=2" "$(cat "$FAKE_LOG")"
+
+# Two runs of one checkpoint at once: the second is refused while the first lives, since it would ask
+# for and keep the same answers and the first one's close would remove its folder under it. The
+# lock is a hidden file beside the folder, holding the pid of the run that has it open.
+scenario $'core 4000 5000 1796938557 -\t[1]' $'core 3999 5000 1796938557 -\t[2]'
+run_sh 'gha_checkpoint_open busy k; gha_gh api x' >/dev/null
+ck="$(ls -d "$GH_ALLOWANCE_CHECKPOINT_DIR"/busy/*)"; lock="${ck%/*}/.${ck##*/}.lock"
+check_eq "#4830 a run that ended without closing leaves its lock behind, with its pid" "yes" "$([ -s "$lock" ] && echo yes || echo no)"
+printf '%s\n' "$$" > "$lock"
+out="$(run_sh 'gha_checkpoint_open busy k; echo "rc=$? ck=[${GHA_CHECKPOINT:-}]"; gha_gh api x')"
+check "#4830 a second run while the first lives is refused, 2, with no checkpoint" "rc=2 ck=[]" "$out"
+check "#4830 ... naming the run that has it and what to do" "another run (pid $$) has the checkpoint" "$out"
+check "#4830 ... and the lock to remove if no such run is going" "remove $lock" "$out"
+check_eq "#4830 ... leaving the first run's folder and answers as they were" "1" "$(ls "$ck" | grep -c '^a\.')"
+dead="$(bash -c 'echo $$')"
+printf '%s\n' "$dead" > "$lock"
+out="$(run_sh 'gha_checkpoint_open busy k; echo "rc=$? kept=$GHA_CKPT_KEPT"; echo "holder=$(cat '"$(printf %q "$lock")"')"; echo "me=$$"')"
+check "#4830 a lock whose run has gone is taken over, and the checkpoint resumed" "rc=0 kept=1" "$out"
+check_eq "#4830 ... the lock now this run's" "1" "$(printf '%s\n' "$out" | awk -F= '/^holder=/ { h = $2 } /^me=/ { m = $2 } END { print (h == m && h != "") }')"
+out="$(run_sh 'gha_checkpoint_open busy k; gha_checkpoint_close; echo closed')"
+check_eq "#4830 closing removes the lock with the folder" "gone" "$([ -e "$lock" ] && echo left || echo gone)"
+run_sh 'gha_checkpoint_open busy k; GHA_SAID=low; gha_stop_exit "the reader"' >/dev/null 2>&1
+ck="$(ls -d "$GH_ALLOWANCE_CHECKPOINT_DIR"/busy/*)"; lock="${ck%/*}/.${ck##*/}.lock"
+check_eq "#4830 a run that stops for the allowance lets go of the lock and keeps the folder to resume" "gone|kept" "$([ -e "$lock" ] && echo left || echo gone)|$([ -d "$ck" ] && echo kept || echo gone)"
+
+# The sweep never removes a folder a live run has open, however long it has been left.
+scenario
+fake_ckpt other "$H1" 25; printf '%s\n' "$$" > "$GH_ALLOWANCE_CHECKPOINT_DIR/other/.$H1.lock"
+run_sh 'gha_checkpoint_open sweep2 k' >/dev/null
+check_eq "#4830 a folder left 25 hours whose run still lives is kept by the sweep" "left" "$(here "$GH_ALLOWANCE_CHECKPOINT_DIR/other/$H1")"
+
+cat > "$WORKDIR/held.py" <<'PYH'
+import os, sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import gh_allowance
+gh_allowance.checkpoint_open("pyheld", "k")
+folder = os.environ["GHA_CHECKPOINT"]
+lock = os.path.join(os.path.dirname(folder), "." + os.path.basename(folder) + ".lock")
+print("mine", open(lock).read().strip() == str(os.getpid()))
+with open(lock, "w") as f:
+    f.write(sys.argv[2] + "\n")
+try:
+    gh_allowance.checkpoint_open("pyheld", "k")
+    print("opened twice")
+except gh_allowance.CheckpointHeld as e:
+    print("held", "GHA_CHECKPOINT" in os.environ)
+PYH
+scenario
+out="$(python3 "$WORKDIR/held.py" "$DIR/lib" "$$" 2>&1)"
+check "#4830 Python: the lock holds the Python process's own pid, not the helper's" "mine True" "$out"
+check "#4830 Python: a checkpoint another live run holds raises CheckpointHeld, with no checkpoint set" "held False" "$out"
+
+cat > "$WORKDIR/ckpt.py" <<'PYC'
+import sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import gh_allowance
+resumed, kept = gh_allowance.checkpoint_open("py", "k")
+print("resumed", resumed, "kept", kept, "now", gh_allowance.checkpoint_value("now", sys.argv[2]))
+print(gh_allowance.run(["api", "x"]).stdout.strip(), "replays", gh_allowance.replays())
+if sys.argv[3] == "close":
+    gh_allowance.checkpoint_close()
+PYC
+scenario $'core 4000 5000 1796938557 -\t[1]' $'core 4000 5000 1796938557 -\t[2]'
+out1="$(python3 "$WORKDIR/ckpt.py" "$DIR/lib" 5 keep 2>&1)"
+out2="$(python3 "$WORKDIR/ckpt.py" "$DIR/lib" 6 close 2>&1)"
+check "#4830 Python: a first run starts the checkpoint" "resumed None kept 0 now 5" "$out1"
+check "#4830 Python: the next run resumes it, its pinned value and its answer read back" $'resumed 1796938000 kept 1 now 5\n[1] replays 1' "$out2"
+check_eq "#4830 Python: ... GitHub asked once over both runs" "1" "$(calls)"
+check_eq "#4830 Python: closing it removes it" "" "$(ls "$GH_ALLOWANCE_CHECKPOINT_DIR"/py/ 2>/dev/null)"
+
+# =================================================================================================
+# 13. TypeScript and JavaScript reach the library through mod-kit's hooks/ghallowance.ts, which builds
+#     the command its call mode runs, with the run's id in it (#4886). Driven here by the real file,
+#     against the real library, the way a hook runs it: no GHA_RUN inherited, each read a process of
+#     its own, so only the id in the command can carry a stop from one read to the next.
+# =================================================================================================
+KIT="$DIR/../mods/mod-kit/hooks/ghallowance.ts"
+cat > "$WORKDIR/kit.mjs" <<'JS'
+import { spawnSync } from 'node:child_process'
+import { pathToFileURL } from 'node:url'
+const [kitPath, lib, mode] = process.argv.slice(2)
+const kit = await import(pathToFileURL(kitPath).href)
+const read = (run, words) => {
+  const [cmd, ...args] = kit.viaAllowance(run, words)
+  const r = spawnSync(cmd, args, { encoding: 'utf8' })
+  return { exitCode: r.status, stdout: r.stdout, stderr: r.stderr }
+}
+const a = kit.allowanceRun(lib, 'probe', 1796938000000)
+if (mode === 'two') {
+  const r1 = read(a, ['api', 'x']), r2 = read(a, ['api', 'x'])
+  console.log(`rc1=${r1.exitCode} out1=${r1.stdout.trim()} stop1=${kit.allowanceStop(r1)}`)
+  console.log(`rc2=${r2.exitCode} out2=${r2.stdout.trim()} stop2=${kit.allowanceStop(r2)}`)
+} else if (mode === 'other') {
+  read(a, ['api', 'x'])
+  const b = kit.allowanceRun(lib, 'probe', 1796938000000)
+  console.log(`ids differ=${a.run !== b.run} rc=${read(b, ['api', 'x']).exitCode}`)
+} else if (mode === 'quiet') {
+  const said = [read(a, ['api', 'x']), read(a, ['pr', 'list', '--repo', 'a/b']), read(a, ['api', 'y'])].map(r => kit.allowanceWarning(r.stderr))
+  console.log(`warned=${said.map(w => (w === null ? 0 : 1)).join(',')} first=${said[0] ?? ''}`)
+} else if (mode === 'once') {
+  const r = read(a, ['api', 'x'])
+  console.log(`rc=${r.exitCode} out=${r.stdout.trim()}`)
+}
+JS
+kit(){ env -u GHA_RUN node --experimental-strip-types --no-warnings "$WORKDIR/kit.mjs" "$KIT" "$LIB" "$@" 2>&1; }
+if [ ! -f "$KIT" ]; then
+  bad "#4886 mod-kit's hooks/ghallowance.ts exists"
+elif ! command -v node > /dev/null 2>&1; then
+  bad "#4886 node is installed, so the route from TypeScript can be driven"
+else
+  scenario $'graphql 480 5000 1796938557 -\t[1]' $'graphql 470 5000 1796938557 -\t[2]'
+  out="$(kit two)"
+  check "#4886 TypeScript: the answer that went under the floor is still handed back" "rc1=0 out1=[1] stop1=null" "$out"
+  check "#4886 TypeScript: the next read of the run is refused with the distinct exit" "rc2=75 out2= " "$out"
+  check "#4886 ... read as stopped, in the library's own words" "stop2=STOPPED FOR THE GITHUB ALLOWANCE: the graphql allowance has 480 of 5000 left" "$out"
+  check_eq "#4886 ... and never reaches GitHub" "1" "$(calls)"
+  scenario $'core 100 5000 1796938557 -\t[1]' $'core 4000 5000 1796938557 -\t[2]'
+  out="$(kit other)"
+  check "#4886 TypeScript: the stop is the run's, so a run of its own is not held by it" "ids differ=true rc=0" "$out"
+  scenario
+  out="$(GH_ALLOWANCE_GH="$WORKDIR/bin/gh-quiet" kit quiet)"
+  check "#4886 TypeScript: a run whose reads carry no allowance header is told once, on its first read" "warned=1,0,0 first=gh-allowance: no allowance header was read" "$out"
+  check_eq "#4886 ... and every read was still made" "3" "$(calls)"
+  # A hook's own timeout kills bash but not the sleep under it, so the library must not retry there.
+  scenario $'core 4000 5000 1796938557 - 502\t{"m":1}' $'core 3999 5000 1796938557 -\t[9]'
+  out="$(GH_ALLOWANCE_RETRIES=3 kit once)"
+  check "#4886 TypeScript: a read GitHub answers 502 is not tried again, even under an inherited setting" "rc=1 out=" "$out"
+  check_eq "#4886 ... one call" "1" "$(calls)"
+  check_eq "#4886 ... and no sleep" "" "$(sleeps)"
+  scenario $'core 4000 5000 1796938557 - 429\t{"m":1}' $'core 3999 5000 1796938557 -\t[9]'
+  out="$(GH_ALLOWANCE_WAIT=1 kit once)"
+  check_eq "#4886 TypeScript: a read refused for the rate limit is not waited on, even under an inherited setting" "1" "$(calls)"
+  check_eq "#4886 ... and no sleep" "" "$(sleeps)"
+fi
 
 echo
 echo "passed: $pass, failed: $fail"
