@@ -204,6 +204,34 @@ reads_none "the library reads env -vi, which empties the environment, as no list
 reads_listing "control: the library reads env -u HOME as a listing" "env -u HOME" "env -u"
 reads_listing "control: the library reads env -uS, which takes S out, as a listing" "env -uS" "env -uS"
 reads_listing "the library reads env -vS with only a variable as a listing" "env -vS 'FOO=1'" "env -vS"
+reads_listing "the library reads env -vu HOME, whose last letter takes the next word, as a listing" "env -vu HOME" "env -vu"
+reads_none "the library reads env -vu HOME with a command as no listing" "env -vu HOME ls"
+reads_listing "the library reads env -S with no string as a listing" "env -S" "env -S"
+agent_allowed "env -vS running a command" "env -vS 'FOO=1 python3 x.py'"
+agent_refused "env -vS whose string only sets a variable" "env -vS 'FOO=1'"
+agent_refused "env -vS glued to a string that only sets a variable" "env -vSFOO=1"
+# A split string the reading cannot follow is not shown to run a command, so it counts as a listing.
+agent_refused "env -S whose string has a quote that never closes" "env -S '\"FOO=1'"
+says "the refusal says the string could not be split" "a split string that cannot be split"
+agent_refused "env -S whose command has a quote that never closes" "env -S '\"python3 x.py'"
+agent_refused "env --split-string= whose string ends on a lone backslash" 'env --split-string="FOO=1 \\"'
+reads_listing "the library counts a split string it cannot split as a listing" "env -S '\"FOO=1'" "env, a split string that cannot be split (a quote that never closes, or a backslash at its end)"
+split_nested() { # split_nested <env's words> <how many -S strings around them>
+  python3 -c '
+import sys
+c = sys.argv[1]
+for _ in range(int(sys.argv[2])):
+    c = "-S \"" + c.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+print("env " + c)
+' "$1" "$2"
+}
+agent_refused "control: a variable alone, five split strings deep, is read and refused" "$(split_nested 'FOO=1' 5)"
+says "control: the refusal names the listing as env read it" "env -S"
+agent_allowed "control: a command five split strings deep goes through" "$(split_nested 'FOO=1 python3 x.py' 5)"
+agent_refused "a variable alone, six split strings deep, is refused" "$(split_nested 'FOO=1' 6)"
+says "the refusal says the strings are deeper than the reader follows" "split strings nested deeper than the reader follows"
+agent_refused "a variable alone, nine split strings deep, is refused" "$(split_nested 'FOO=1' 9)"
+reads_listing "the library counts split strings deeper than it follows as a listing" "$(split_nested 'FOO=1' 6)" "env, split strings nested deeper than the reader follows"
 agent_allowed "a variable set in front of a command" 'FOO=1 ls'
 
 echo "the names alone go through"

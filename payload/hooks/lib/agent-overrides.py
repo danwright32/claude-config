@@ -95,6 +95,7 @@ import json
 import os
 import re
 import io
+import shlex
 import sys
 
 # Loading shell-words.py would otherwise leave a __pycache__ in lib/, which is the synced payload
@@ -658,6 +659,10 @@ ENV_VALUED = frozenset(("-u", "--unset", "-C", "--chdir", "-P"))
 ENV_SPLITS = frozenset(("-S", "--split-string"))
 # env's options under which it prints nothing of the environment it was started in.
 ENV_PRINTS_NONE = frozenset(("-i", "-", "--ignore-environment", "--help", "--version"))
+# Why a split string could not be followed to the words env is given. Such an env is counted as
+# a listing: nothing shows that it runs a command.
+ENV_UNSPLIT = "a split string that cannot be split (a quote that never closes, or a backslash at its end)"
+ENV_DEEP = "split strings nested deeper than the reader follows"
 NAMES_ONLY = ("Print the names only: `compgen -v` in bash, `typeset +` in zsh, or "
               "`awk 'BEGIN { for (n in ENVIRON) print n }'` for the exported ones in any shell. To read "
               "one variable, name it: `declare -p NAME`.")
@@ -666,7 +671,9 @@ NAMES_ONLY = ("Print the names only: `compgen -v` in bash, `typeset +` in zsh, o
 def _env_lists(after):
     """Whether env's words after its name leave it printing the environment: options and
     assignments only, with no command to run and nothing that empties the environment first. A
-    split string's words are read where the string stands, as env reads them."""
+    split string's words are read where the string stands, as env reads them. Where a split
+    string cannot be followed the answer is the reason (ENV_UNSPLIT, ENV_DEEP), which is true as
+    any listing is."""
     after, i, splits = list(after), 0, 0
     while i < len(after):
         w = after[i]
@@ -696,13 +703,12 @@ def _env_lists(after):
         if string is not None:
             splits += 1
             if splits > sw.MAX_DEPTH:
-                return False
+                return ENV_DEEP
             try:
-                words = sw.command_words(string)
-            except Exception:
-                # A string that cannot be split is left to the reading of it as a command line.
-                return False
-            after[i:i + used] = words
+                shlex.split(string)
+            except ValueError:
+                return ENV_UNSPLIT
+            after[i:i + used] = sw.command_words(string)
             continue
         if w.startswith("-") or _assignment(w):
             i += used
@@ -738,6 +744,8 @@ def _listing(text, rest):
     base = name.rsplit("/", 1)[-1]
     if base == "env":
         lists = _env_lists(after)
+        if isinstance(lists, str):
+            return "env, " + lists
     elif base == "printenv":
         lists = _options_only(after)
     elif name == "set":
