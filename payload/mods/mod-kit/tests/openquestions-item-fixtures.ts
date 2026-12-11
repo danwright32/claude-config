@@ -15,7 +15,9 @@
 // item. An item may end "(choices: A / B)", and after that "Recommended: A, since <why>". The
 // recommended answer is the choice those words open with, else the words before ", since"; without
 // ", since" it is all of them, less a closing period. "Recommended:" is read only after the choices
-// or a sentence's end, and never when the item ends with its choices.
+// or a sentence's end, and never when the item ends with its choices. An item ending in a closing
+// parenthesis ends with its choices unless a whole choices list, its parentheses paired, stands
+// before a "Recommended:": then the parenthesis is the reason's or the recommended answer's own.
 //
 // Everything after the `=` below, to the `]` that closes it at the start of a line, is plain JSON,
 // which is what lets the shell suite read it too: keep it JSON (double quotes, no trailing commas,
@@ -35,6 +37,10 @@ export const ITEM_FIXTURES = [
   { "name": "an item ending with its choices keeps what comes before them as its words", "body": "## Open questions\n- [ ] Which route? Recommended: route 1. (choices: Take route 1 / Take route 2)", "items": [{ "words": "Which route? Recommended: route 1.", "choices": ["Take route 1", "Take route 2"] }] },
   { "name": "a choice labeled (Recommended) is a choice, and names no recommended answer", "body": "## Open questions\n- [ ] Run it? (choices: Run it tonight (Recommended) / Hold it a day)", "items": [{ "words": "Run it?", "choices": ["Run it tonight (Recommended)", "Hold it a day"] }] },
   { "name": "Recommended: with nothing after it names no answer", "body": "## Open questions\n- [ ] Keep it? (choices: Keep it on / Turn it off) Recommended:", "items": [{ "words": "Keep it?", "choices": ["Keep it on", "Turn it off"] }] },
+  { "name": "a reason ending in a closing parenthesis is still the reason, and the choices before it the choices", "body": "## Open questions\n- [ ] Keep the old flag? (choices: Keep it on / Turn it off) Recommended: Keep it on, since it fits (see #5)", "items": [{ "words": "Keep the old flag?", "choices": ["Keep it on", "Turn it off"], "recommended": "Keep it on", "reason": "it fits (see #5)" }] },
+  { "name": "choices holding parentheses of their own, then a reason ending in one", "body": "## Open questions\n1. Which copy? (choices: Keep the old (2019) copy / Keep the new copy) Recommended: Keep the new copy, since it is newer (see #7)", "items": [{ "words": "Which copy?", "choices": ["Keep the old (2019) copy", "Keep the new copy"], "recommended": "Keep the new copy", "reason": "it is newer (see #7)" }] },
+  { "name": "a recommended answer with no reason, ending in a closing parenthesis", "body": "## Open questions\n- [ ] Which copy? (choices: Keep the old copy (2019) / Keep the new copy (2026)) Recommended: Keep the new copy (2026)", "items": [{ "words": "Which copy?", "choices": ["Keep the old copy (2019)", "Keep the new copy (2026)"], "recommended": "Keep the new copy (2026)", "reason": "" }] },
+  { "name": "Recommended: inside a choice, after a parenthesis that does not close the choices, is the choice's own words", "body": "## Open questions\n- [ ] Which plan? (choices: Take plan (a) Recommended: by Ana / Take plan (b))", "items": [{ "words": "Which plan?", "choices": ["Take plan (a) Recommended: by Ana", "Take plan (b)"] }] },
   { "name": "an item with no question mark is still an item", "body": "## Open questions\n- [ ] Whether to trim by age or by count.\n1. This waits for pull request 12.", "items": [{ "words": "Whether to trim by age or by count.", "choices": [] }, { "words": "This waits for pull request 12.", "choices": [] }] },
   { "name": "None, a paragraph and a year are no items", "body": "## Open questions\n\nNone\n\nShould the guard refuse it?\n2026. That was the year.\n", "items": [] },
   { "name": "a body with no section has no items", "body": "B\n\n- [ ] Keep it? (choices: Keep it on / Turn it off)", "items": [] },

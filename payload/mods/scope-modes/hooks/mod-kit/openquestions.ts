@@ -85,8 +85,36 @@ const CHOICES = /\s*\(choices:\s*(.*)\)\s*$/i
 // The answer an item recommends and why (#4757), named after its choices: "... (choices: Keep it /
 // Drop it) Recommended: Keep it, since nothing reads the new one." Read only after the choices or a
 // sentence's end, in this spelling, so the word inside a question stays the question's.
-const RECOMMENDED_TAIL = /^(.*?[?.!)])\s+Recommended:\s*(.*)$/
+const RECOMMENDED_AT = /[?.!)]\s+Recommended:\s*/g
 const SINCE = ', since '
+
+// Whether a text ends with a choices list whose parentheses pair up, so the parenthesis that ends
+// the text is the list's own and not one inside a choice.
+const endsWithChoices = (text: string): boolean => {
+  const m = CHOICES.exec(text)
+  if (!m) return false
+  const list = text.slice(m.index).trim()
+  let depth = 0
+  for (let i = 0; i < list.length; i++) {
+    if (list[i] === '(') depth++
+    else if (list[i] === ')' && --depth === 0) return i === list.length - 1
+  }
+  return false
+}
+
+// An item split at its "Recommended:": what stands before it and what it says; null when the item
+// names none. An item ending in a closing parenthesis may end with its choices or with a reason
+// such as "since it fits (see #5)", so there the split is the first one that leaves a whole choices
+// list before it, and with none the item ends with its choices.
+const recommendedTail = (item: string): { rest: string; said: string } | null => {
+  const closed = CHOICES.test(item)
+  for (const m of item.matchAll(RECOMMENDED_AT)) {
+    const at = m.index ?? 0
+    const rest = item.slice(0, at + 1)
+    if (!closed || endsWithChoices(rest)) return { rest, said: item.slice(at + m[0].length) }
+  }
+  return null
+}
 
 // The recommended answer and its reason in what follows "Recommended:". The answer is the choice
 // those words open with, the longest first, since a choice may hold a ", since" of its own; else
@@ -105,12 +133,12 @@ const adviceIn = (said: string, choices: readonly string[]): { recommended: stri
  * that ends with its choices is read as before it could name one.
  */
 export const itemChoices = (item: string): { words: string; choices: string[]; recommended?: string; reason?: string } => {
-  const tail = CHOICES.test(item) ? null : RECOMMENDED_TAIL.exec(item)
-  const rest = tail ? (tail[1] ?? '') : item
+  const tail = recommendedTail(item)
+  const rest = tail ? tail.rest : item
   const m = CHOICES.exec(rest)
   const choices = m ? [...new Set((m[1] ?? '').split(' / ').map(oneLine).filter(Boolean))] : []
   const words = oneLine(m ? rest.slice(0, m.index) : rest)
-  const advice = tail ? adviceIn(oneLine(tail[2] ?? ''), choices) : null
+  const advice = tail ? adviceIn(oneLine(tail.said), choices) : null
   return advice?.recommended ? { words, choices, ...advice } : { words, choices }
 }
 

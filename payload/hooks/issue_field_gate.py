@@ -205,25 +205,59 @@ def has_open_questions(args, command, place=None):
 # (mods/mod-kit/tests/openquestions-item-fixtures.ts), and a question is judged by the check
 # sleep_note's writer holds a noted one to (bedtime_question_faults in lib/sleep-report.py), so the
 # two sources of a bedtime question are held to one rule.
-WHOLE_HEADING = re.compile(r"(?i)^[ \t]*#{1,6}[ \t]*Open questions[ \t]*$")
+WHOLE_HEADING = re.compile(r"(?i)^[ \t]*#{1,6}[ \t]*Open questions[ \t]*\r?$")
 ANY_HEADING = re.compile(r"^#{1,6}[ \t]")
 # An item's line: a bullet or a number of up to three digits, then an optional box.
 ITEM = re.compile(r"^[ \t]*(?:[-*]|\d{1,3}[.)])[ \t]+(?:\[([ xX])\][ \t]+)?(.*)$")
 CHOICES = re.compile(r"(?i)\s*\(choices:\s*(.*)\)\s*$")
-RECOMMENDED_TAIL = re.compile(r"^(.*?[?.!)])\s+Recommended:\s*(.*)$")
+RECOMMENDED_AT = re.compile(r"[?.!)]\s+Recommended:\s*")
 SINCE = ", since "
 NONE_LINE = re.compile(r"(?i)^none\.?$")
+# The section's heading as a command spells a body: on a line that ends with it, at the line's start
+# or right after the quote that opens the body there.
+SPELLED_HEADING = re.compile(r"(?i)(?:^|[\"'])[ \t]*#{1,6}[ \t]*Open questions[ \t]*$")
 
 
 def _one_line(text):
     return " ".join(text.split())
 
 
+def _ends_with_choices(text):
+    """Whether a text ends with a choices list whose parentheses pair up, so the parenthesis that
+    ends the text is the list's own and not one inside a choice."""
+    m = CHOICES.search(text)
+    if not m:
+        return False
+    listed = text[m.start():].strip()
+    depth = 0
+    for i, ch in enumerate(listed):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return i == len(listed) - 1
+    return False
+
+
+def _recommended_tail(item):
+    """An item split at its "Recommended:": what stands before it and what it says, or None when
+    it names none. An item ending in a closing parenthesis may end with its choices or with a reason
+    such as "since it fits (see #5)", so there the split is the first one that leaves a whole
+    choices list before it, and with none the item ends with its choices."""
+    closed = CHOICES.search(item) is not None
+    for m in RECOMMENDED_AT.finditer(item):
+        rest = item[:m.start() + 1]
+        if not closed or _ends_with_choices(rest):
+            return rest, item[m.end():]
+    return None
+
+
 def item_choices(item):
     """An item's question, the answers it names, and the one it recommends with its reason where it
     names one, as mod-kit's itemChoices reads them."""
-    tail = None if CHOICES.search(item) else RECOMMENDED_TAIL.match(item)
-    rest = tail.group(1) if tail else item
+    tail = _recommended_tail(item)
+    rest = tail[0] if tail else item
     m = CHOICES.search(rest)
     choices = []
     for c in (m.group(1).split(" / ") if m else []):
@@ -231,7 +265,7 @@ def item_choices(item):
         if c and c not in choices:
             choices.append(c)
     out = {"words": _one_line(rest[:m.start()] if m else rest), "choices": choices}
-    said = _one_line(tail.group(2)) if tail else ""
+    said = _one_line(tail[1]) if tail else ""
     if not said:
         return out
     own = next((c for c in sorted(choices, key=len, reverse=True) if said == c or said.startswith(c + SINCE)), None)
@@ -252,7 +286,11 @@ def section_entries(text, spelled=False, every=False):
     continuation of an item. The first section, as mod-kit reads a body; `every`: each section the
     text holds, for a command's text, which may spell more than one body.
 
-    Only a heading that is a whole line counts here: a body spelled another way is not read as lines.
+    A section is entered at a heading that ends its line: the whole line in a body, and in a spelled
+    one also right after the quote that opens the body. Where the section rule's finder sees the
+    heading (holds_open_questions) and no section could be entered, the one entry is ("unread", None):
+    the lines under the heading cannot be told from the rest of the command, and a caller must say
+    so rather than take the section for one that holds no question.
     """
     lines = (SPELLED_LINE_BREAK if spelled else LINE_BREAK).split(text)
     code = fenced_lines(lines, spelled)
@@ -261,12 +299,13 @@ def section_entries(text, spelled=False, every=False):
     for line, is_code in zip(lines, code):
         if is_code:
             continue
+        if (SPELLED_HEADING.search(line) if spelled else WHOLE_HEADING.match(line)) and (every or not seen):
+            inside, seen, in_item = True, True, False
+            continue
         # Any heading at a line's start, or the session line, ends the section, as in mod-kit.
         if inside and (ANY_HEADING.match(line) or line.startswith(SESSION_MARK)):
             inside = False
         if not inside:
-            if WHOLE_HEADING.match(line) and (every or not seen):
-                inside, seen, in_item = True, True, False
             continue
         m = ITEM.match(line)
         if m:
@@ -277,6 +316,8 @@ def section_entries(text, spelled=False, every=False):
             in_item = False
         elif not in_item and not NONE_LINE.match(line.strip()):
             out.append(("paragraph", line.strip()))
+    if not seen and holds_open_questions(text, spelled):
+        return [("unread", None)]
     return out
 
 
@@ -311,6 +352,10 @@ QUESTION_NEEDS = {
     "no-reason": "it needs the reason after the recommended answer, as , since <one line of why>",
 }
 NOT_A_QUESTION = "not-a-question"
+UNREAD_SECTION = ("the Open questions heading: the gate found it in this command but could not read the lines "
+                  "under it as the command spells the body, so it cannot tell whether a question there names "
+                  "its choices. Write the body as a heredoc or in a file passed with --body-file, the heading "
+                  "and each item on a line of its own")
 
 
 def _quoted(line):
@@ -324,8 +369,12 @@ def question_line_faults(args, command, place=None):
     Read from the create's own --body and any --body-file the gate can read, where a question
     written as a paragraph is named too, since /sleep reads only items. A body neither shows (a
     variable, a file this command writes) is read from the command's text, items only, since what
-    follows a body there is the rest of the command. A body file the gate cannot read is not judged
-    here: the body file rule refuses it. A line that asks nothing is never judged.
+    follows a body there is the rest of the command. A line that asks nothing is never judged.
+
+    A section whose heading is found and whose lines cannot be read is said (UNREAD_SECTION), never
+    passed as holding no question. Two bodies are left to the rules that own them: a body file the
+    gate cannot read, which the body file rule refuses by its path, and one this command writes from
+    something it does not show, which no rule of the gate holds against a create (body_carries).
     """
     sources = []
     for body in scan.flag_values(args, "--body", "-b"):
@@ -336,15 +385,16 @@ def question_line_faults(args, command, place=None):
         if state == "text" and holds_open_questions(detail):
             sources.append(section_entries(detail))
     if not sources and not any(state in ("hidden", "unreadable", "missing") for _, state, _ in files):
-        sources.append([e for e in section_entries(command, spelled=True, every=True) if e[0] == "item"])
+        sources.append([e for e in section_entries(command, spelled=True, every=True) if e[0] != "paragraph"])
+    out = [UNREAD_SECTION] if any(kind == "unread" for entries in sources for kind, _ in entries) else []
+    sources = [[e for e in entries if e[0] != "unread"] for entries in sources]
     if not any(sources):
-        return []
+        return out
     try:
         rules = _sleep_report()
     except Exception as e:  # the library is missing or broken: said, never passed over or crashed on
-        return ["the gate could not load lib/sleep-report.py, which holds what a bedtime question needs "
-                "(claude-sync pull restores it): %s" % e]
-    out = []
+        return out + ["the gate could not load lib/sleep-report.py, which holds what a bedtime question "
+                      "needs (claude-sync pull restores it): %s" % e]
     for entries in sources:
         for kind, entry in entries:
             if kind == "paragraph":

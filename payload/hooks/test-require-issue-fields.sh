@@ -532,6 +532,7 @@ WHOLE='Rename the parser? (choices: Rename it tonight / Leave it as it is) Recom
 qcreate() { printf 'gh issue create --title t --body "b\n\n## Open questions\n\n%s" %s %s %s' "$1" "$M" "$P" "$C"; }
 allows "#4757 an item naming its choices, the recommended one and why passes" "$(qcreate "- [ ] $WHOLE")"
 allows "#4757 and so does a numbered one" "$(qcreate "1. $WHOLE")"
+allows "#4757 a reason ending in a closing parenthesis is read with its choices" "$(qcreate '- [ ] Keep the old flag? (choices: Keep it on / Turn it off) Recommended: Keep it on, since it fits (see #5)')"
 denies "#4757 a question with no choices is refused" "$(qcreate '- [ ] Keep the old flag?')"
 says "#4757 naming what is missing" "choices and a recommended answer on each open question" "$(qcreate '- [ ] Keep the old flag?')"
 says "#4757 quoting the line" "Keep the old flag?" "$(qcreate '- [ ] Keep the old flag?')"
@@ -620,6 +621,27 @@ allows "#4757 and passes with a whole item" "BODY=\"b
 
 - [ ] $WHOLE\"
 gh issue create --title t --body \"\$BODY\" $M $P $C"
+# A section the section rule finds is one this rule reads or says it cannot: it never passes a
+# create as if the section held no question because of how the command spells the body.
+denies "#4757 a body in a variable that opens with the heading is judged too" "BODY=\"## Open questions
+
+- [ ] Keep the old flag?\"
+gh issue create --title t --body \"\$BODY\" $M $P $C"
+allows "#4757 and passes with a whole item" "BODY=\"## Open questions
+
+- [ ] $WHOLE\"
+gh issue create --title t --body \"\$BODY\" $M $P $C"
+allows "#4757 and with None" "BODY='## Open questions
+
+None'
+gh issue create --title t --body \"\$BODY\" $M $P $C"
+denies "#4757 a section spelled so the lines under it cannot be read is refused, never passed unread" "echo \"## Open questions\" > $QWF; echo \"- [ ] Keep the old flag?\" >> $QWF
+gh issue create --title t --body-file $QWF $M $P $C"
+says "#4757 saying the gate could not read it" "could not read the lines under" "echo \"## Open questions\" > $QWF; echo \"- [ ] Keep the old flag?\" >> $QWF
+gh issue create --title t --body-file $QWF $M $P $C"
+says "#4757 and how to write the body so it can" "on a line of its own" "echo \"## Open questions\" > $QWF; echo \"- [ ] Keep the old flag?\" >> $QWF
+gh issue create --title t --body-file $QWF $M $P $C"
+omits "#4757 a section it read is never called unread" "could not read the lines under" "$(qcreate '- [ ] Keep the old flag?')"
 says "#4757 of two creates, only the one whose question lacks is counted" "would file 1 issue " "$(qcreate "- [ ] $WHOLE") && $(qcreate '- [ ] Keep the old flag?')"
 allows "#4757 the rule has the section's own visible override" "SKIP_OPEN_QUESTIONS_CHECK=1 $(qcreate '- [ ] Keep the old flag?')"
 denies "#4757 and that override waives nothing else" "SKIP_OPEN_QUESTIONS_CHECK=1 gh issue create --title t --body \"## Open questions
