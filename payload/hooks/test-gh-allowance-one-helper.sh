@@ -17,7 +17,9 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT="$(cd "$DIR/../.." && pwd)"
+# The checkout, from the one shared test; empty for an installed copy, whose section 1 is then not
+# measured, since it loads each caller from the repository.
+ROOT="$(bash "$DIR/lib/checkout-root.sh" "$DIR/.." 2>/dev/null || true)"
 LIB="$DIR/lib/gh-allowance.sh"
 WORKDIR="$(mktemp -d)"
 trap 'rm -rf "$WORKDIR"' EXIT
@@ -125,6 +127,7 @@ elif mode == "twin":
     g.checkpoint_close()
     print("twin done")
 PY
+if [ -n "$ROOT" ]; then
 fresh
 out="$(python3 -B "$WORKDIR/callers.py" "$ROOT" control 2>&1)"
 check_eq "#4977 control: the recording bash counts two helpers started by hand as two" "control done|2" "$out|$(starts)"
@@ -149,6 +152,9 @@ callers="$(cd "$ROOT" && grep -rlE 'gh_allowance\.run\(' --include='*.py' . | gr
 check_eq "#4977 every Python caller of gh_allowance.run is driven by this suite" \
   "payload/hooks/lib/match-open-issues.py payload/hooks/lib/posted-text-scan.py payload/skills/design-rounds/score/score_github.py payload/skills/next-issue/old-pull-requests.py " \
   "$callers"
+else
+  echo "SUITE-PART-UNMEASURED $DIR/.. is not the payload of a claude-config checkout, so no Python caller's gh path was driven"
+fi
 
 # =================================================================================================
 # 2. The served helper gives what a command of its own gave, and fails loudly.
