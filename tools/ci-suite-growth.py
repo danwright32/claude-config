@@ -25,7 +25,8 @@ named when all of these hold:
 A part's pace is the median, over its suites with at least MIN_SAMPLES readings and a median of at
 least 5 seconds, of seconds over median, when there are at least MIN_SAMPLES such suites, and never
 under 1. Suites in one part share a runner, so a slow runner slows them all; a part whose pace is
-GROWTH or more is named once as a part, never suite by suite. Calibrated on 7,323 readings of 563
+GROWTH or more is named once as a part, and its suites are judged at that pace, so only a suite
+slow even for its part is named as well. Calibrated on 7,323 readings of 563
 suites from 14 runs of main on 2026-12-11 (9 of them with enough history to judge): this rule named
 3 readings of 2 suites, both lasting steps (test-merge-override-scope.sh 25s to 40s and more, once;
 test-old-pull-requests.sh 21s to 35s and more, on its first two runs); without the pace and the

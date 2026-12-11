@@ -11900,7 +11900,8 @@ and the fan in judges each against the median of its last ten runs, kept as `sui
 timings store it saves. A suite is named, as a warning on the run and on its summary page, when it
 took more than one and a half times that median, at least ten seconds more, and longer than any of
 those runs; with fewer than five earlier runs it is unmeasured and only counted. A part whose suites
-all ran slow is named once as a slow part instead. For a part of the sync suite it names the sections
+all ran slow is named once as a slow part, and its suites are judged at that part's pace, so a suite
+is named as well only when it is slow even for its part. For a part of the sync suite it names the sections
 that grew most. A run where nothing grew adds nothing, and the step can never fail the run. Measured
 on 2026-12-11 over 14 runs of main: the rule named 3 readings of 2 suites, both lasting slowdowns, and
 the step takes 0.2 seconds in a job that already runs.

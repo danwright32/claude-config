@@ -983,9 +983,7 @@ fi
 
 # =================================================================================================
 # 14. What one call costs beyond gh itself: every subshell is a fork of a shell holding this whole
-#     library, and on macOS under load that fork, not gh, was the time (#4934: the merge line suite's
-#     2,041 calls took 34 seconds more through gha_gh, at 15 subshells a read, measured on
-#     2026-12-11 on the personal MacBook at a load of 9 to 13). Counted by a DEBUG
+#     library, and on macOS under load that fork, not gh, is the time (#4934). Counted by a DEBUG
 #     trap that every subshell inherits under functrace, which notes each subshell once, at its
 #     first command; the counter's own subshell for the caller's $( ) is one of those counted.
 # =================================================================================================

@@ -310,10 +310,10 @@ calls=0; api_failed=""; replays=0; tries="$GHA_N_TRIES"; refused="$GHA_N_REFUSED
 api(){
   local rc r
   calls=$((calls + 1)); ans="$(gha_gh api "$@" 2>/dev/null)"; rc=$?
+  # Read with no subshell: this runs after every call.
   if [ -n "${GHA_CHECKPOINT:-}" ]; then
-    r="$(gha_replays)"; [ "$r" = "$replays" ] || { replays="$r"; calls=$((calls - 1)); }
+    gha_read_replays; r="$GHA_N_REPLAYS"; [ "$r" = "$replays" ] || { replays="$r"; calls=$((calls - 1)); }
   fi
-  # Read with no subshell: this runs after every call (#4934).
   gha_read_counts
   r="$GHA_N_TRIES"; [ "$r" = "$tries" ] || { calls=$((calls + r - tries)); tries="$r"; }
   if [ "$rc" -eq "$GHA_STOP_EXIT" ]; then

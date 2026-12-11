@@ -59,9 +59,8 @@ listing(){ local f="$G/prs-$(printf '%s' "$1" | tr / _).json"; shift; local IFS=
 
 # On a loaded Mac the stand in gh (a Python process behind the allowance helper) can outrun the
 # hook's own limits on a gh call and on its reading, so a case reading an answer would fail on the
-# clock, not on the hook (#4934). A case not
-# about those limits waits for the answer, bounded only by these and the suite's own wall clock;
-# the slow cases set GH_TIMEOUT and DEADLINE to test the limits themselves.
+# clock, not on the hook. A case not about those limits waits for the answer, bounded only by these
+# and the suite's own wall clock; the slow cases set GH_TIMEOUT and DEADLINE to test the limits.
 WAIT_GH=300; WAIT_ALL=600
 # fire [stop_hook_active]: runs the hook as Claude Code does at the end of a turn; sets out and code.
 fire(){
