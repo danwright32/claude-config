@@ -3990,7 +3990,7 @@ mt__selector_input() {  # $1 = command
   local i end seg env=0 host=0
   case "$1" in *GH_REPO*) env=1 ;; esac
   case "$1" in *'GH_HOST+='*) host=1 ;; esac
-  MT__ENV_FRONT=""; MT__HOST_FRONT=""
+  local MT__ENV_FRONT="" MT__HOST_FRONT=""
   if ps__read "$1" || [ "$?" -eq 3 ]; then
     i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
     while [ "$i" -lt "$end" ]; do
