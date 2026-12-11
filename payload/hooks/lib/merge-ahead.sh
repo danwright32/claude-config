@@ -282,12 +282,15 @@ calls=0
 api(){
   local rc
   calls=$((calls + 1)); ans="$(gha_gh api "$@" 2>/dev/null)"; rc=$?
-  if [ "$rc" -eq "$GHA_STOP_EXIT" ]; then
-    calls=$((calls - 1)); gha_stopped
-    printf '%s merge-ahead %s stopped, because %s.\n' "$GHA_MARK" "$sub" "$GHA_SAID" >&2
-    say_unreadable "$sub" allowance-floor
-  fi
+  floor_held "$rc"
   return "$rc"
+}
+# A call the floor held was not made: it is not counted, and the subcommand ends there.
+floor_held(){
+  [ "$1" -eq "$GHA_STOP_EXIT" ] || return 0
+  calls=$((calls - 1)); gha_stopped
+  printf '%s merge-ahead %s stopped, because %s.\n' "$GHA_MARK" "$sub" "$GHA_SAID" >&2
+  say_unreadable "$sub" allowance-floor
 }
 
 # Its own folder by parameter expansion, never dirname (claude-config#1104, test-lib-self-locate.sh),
@@ -858,11 +861,13 @@ resent=""
 BRAKE_TOLERANCE=0; BRAKE_WINDOW_DAYS=7; BRAKE_MIN_MERGES=10; BRAKE_EXPIRY_HOURS=24
 
 # Sets ans and st, GitHub's status for the call (200 when gh succeeded, 0 when gh named none), and
-# returns gh's exit. gh prints GitHub's status at the end of its error line.
+# returns gh's exit. gh prints GitHub's status at the end of its error line. It keeps the allowance
+# floor as api does: a held call is not made and the subcommand answers unreadable allowance-floor.
 api_s(){
   local rc
   calls=$((calls + 1))
-  ans="$(gh api "$@" 2>"$tmp/api.err")"; rc=$?
+  ans="$(gha_gh api "$@" 2>"$tmp/api.err")"; rc=$?
+  floor_held "$rc"
   st=200
   if [ "$rc" -ne 0 ]; then
     st="$(sed -n 's/.*(HTTP \([0-9][0-9][0-9]\)).*/\1/p' "$tmp/api.err" 2>/dev/null | tail -1)"

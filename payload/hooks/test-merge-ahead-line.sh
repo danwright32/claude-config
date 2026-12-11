@@ -63,6 +63,9 @@ echo "fake gh: unexpected call $m $ep" >&2; exit 3
 EOS
 chmod +x "$BIN/gh"
 export PATH="$BIN:$PATH"
+# The allowance floor's state is this suite's own, never the Mac's or a run the shell carries.
+export GH_ALLOWANCE_STATE_DIR="$WORKDIR/allowance"; mkdir -p "$GH_ALLOWANCE_STATE_DIR"
+unset GHA_RUN GHA_FAKE_ALLOWANCE GH_ALLOWANCE_FLOOR 2>/dev/null || true
 key(){ printf '%s_%s' "$1" "$2" | tr -c 'A-Za-z0-9' '_'; }
 put(){ printf '%s' "$3" > "$FX/$(key "$1" "$2")"; }      # put <method> <endpoint> <answer>
 putn(){ printf '%s' "$4" > "$FX/$(key "$1" "$2").$3"; }  # putn <method> <endpoint> <nth call> <answer>
@@ -608,6 +611,15 @@ out="$(SWEEP_NOW=$(( $(jq -rn '"2033-05-18T03:00:00Z" | fromdateiso8601') + 3000
 check "#4772 and is deleted by age once its run has ended" "canceled=0 kept=0 orphans=1" "$out"
 world; status GET "repos/$R/git/matching-refs/heads/merge-line/?per_page=100" 502
 check_eq "#4772 a list GitHub will not give is unreadable, never clean" "sweep: unreadable api-error calls=1" "$(sweep)"
+
+# The line's own calls that send or read with a status keep the allowance floor too (#4841): in a
+# run already stopped at it, a tick asks GitHub nothing, not even the switch, and starts no run.
+world; tick >/dev/null
+printf '9999999999\tthe core allowance has 300 of 5000 left\n' > "$GH_ALLOWANCE_STATE_DIR/gh-allowance-stop.held"
+rm -f "$LD/ahead/$H.json"; : > "$FX/gh-calls"
+out="$(GHA_RUN=held tick)"
+check_eq "#4841 a tick in a run stopped at the allowance floor is unreadable for the floor, asking nothing" "tick: unreadable allowance-floor calls=0|0" "$out|$(grep -c . "$FX/gh-calls")"
+rm -f "$GH_ALLOWANCE_STATE_DIR/gh-allowance-stop.held"
 
 echo
 echo "passed: $pass, failed: $fail"
