@@ -1129,6 +1129,37 @@ uc_state 0 success 'test-b.sh'
 printf 'PR #7 is not green: suites part 2=FAILURE.' > "$ST/red-gate-deny"
 out="$(ut_run 7 --squash)"; rc=$?
 check_eq "#4777 an up to date head red in a suite it touches is not rerun" "1 0" "$rc $(count gh-calls 'run rerun')"
+
+# One run, two heads: updated past such a red at the first, the second behind and red the same way
+# stops, since the update this run recorded was for another head.
+ut_fixture uc-again-update 'echo d > docs.txt'
+git -C "$UW" commit -q --allow-empty -m second && git -C "$UW" push -q "$UB" HEAD:refs/heads/second
+UC_H2="$(git -C "$UW" rev-parse HEAD)"
+uc_state 4 success 'test-a.sh'
+printf '%s\n' "$UC_H2" > "$ST/next-heads"; printf '%s' "$UC_RED" > "$ST/rollup-after-update"
+printf '%s\n' "git -C '$UB' update-ref refs/pull/7/head '$UC_H2'; printf 4 > \"\$ST/behind\"" > "$ST/on-sleep"
+out="$(ut_run 7 --squash)"; rc=$?
+check_eq "#4777 one run updates past such a red once, and the next head red the same way stops" "1 1" "$rc $(count gh-calls 'pr update-branch')"
+check "#4777 saying the pull request has had its update" "it has already been updated once past a red it did not cause (from head ${UT_HEAD:0:7}), the most it is" "$out"
+
+# One run, two heads by way of a plain update: rerun at the first, then the head updated while that
+# rerun ran, and the second up to date and red the same way is not rerun.
+ut_fixture uc-again-rerun 'echo d > docs.txt'
+git -C "$UW" commit -q --allow-empty -m second && git -C "$UW" push -q "$UB" HEAD:refs/heads/second
+UC_H2="$(git -C "$UW" rev-parse HEAD)"
+uc_state 0 success 'test-a.sh'
+printf '%s\n' "$UC_H2" > "$ST/next-heads"; printf '%s' "$UC_RED" > "$ST/rollup-after-update"
+printf '%s\n' "printf '%s' '$PENDING' > \"\$ST/rollup\"; printf 4 > \"\$ST/behind\"; git -C '$UB' update-ref refs/pull/7/head '$UC_H2'" > "$ST/on-rerun"
+printf 'PR #7 is not green: suites part 2=FAILURE.' > "$ST/red-gate-deny"
+out="$(ut_run 7 --squash)"; rc=$?
+check_eq "#4777 one run reruns past such a red once, and the next head red the same way is not rerun" "1 1 1" "$rc $(count gh-calls 'pr update-branch') $(count gh-calls 'run rerun')"
+check "#4777 saying its failed jobs have had their rerun" "its failed jobs have already been rerun once past a red it did not cause (at head ${UT_HEAD:0:7}), the most they are" "$out"
+
+# An exit before the passes are defined (no GitHub origin) runs the exit's cleanup without error.
+mkdir -p "$UT/uc-no-origin" && git init -q "$UT/uc-no-origin"
+out="$(cd "$UT/uc-no-origin" && bash "$HELPER" 7 --squash 2>&1)"; rc=$?
+check_eq "#4777 a checkout with no GitHub origin is a usage stop" "64" "$rc"
+check_not "#4777 and its exit cleanup finds every command it calls" "command not found" "$out"
 unset MWR_UNTESTED_SKIP
 
 echo

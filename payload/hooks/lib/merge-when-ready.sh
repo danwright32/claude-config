@@ -545,6 +545,9 @@ ut_hold_clear(){ [ -z "$ut_hold" ] || mp_suites_clear "$ut_hold"; ut_hold=""; re
 # The folder expected_runs hands its reader (claude-config#4317), removed however the run ends.
 ex_dir=""
 ex_cleanup(){ [ -z "$ex_dir" ] || rm -rf "$ex_dir"; ex_dir=""; return 0; }
+# The clone untouched_red reads which suites a pull request touches in, removed however the run ends.
+uc_dir=""
+uc_cleanup(){ [ -z "$uc_dir" ] || rm -rf "$uc_dir"; uc_dir=""; return 0; }
 # The timing record (claude-config#4769, see the header). Each tm_ list holds what was seen, one
 # entry a line: an epoch second, or "<head> <epoch second>" for a head's checks and review. Only the
 # first sighting of each head's green checks and finished review is kept, so a look repeated while
@@ -1124,8 +1127,7 @@ failed_verdicts(){
 # Nothing here ever merges: block-red-merge.sh judges the newest run of every check, as always.
 # Judged once per head. Returns 0 (sets uc_said, uc_runs, uc_suites), 1 (sets uc_why), or 5 when
 # GitHub paused this session's reads, which decides nothing.
-uc_for=""; uc_rc=1; uc_why=""; uc_said=""; uc_runs=""; uc_suites=""; uc_dir=""; uc_pass_for=""
-uc_cleanup(){ [ -z "$uc_dir" ] || rm -rf "$uc_dir"; uc_dir=""; return 0; }
+uc_for=""; uc_rc=1; uc_why=""; uc_said=""; uc_runs=""; uc_suites=""; uc_pass_for=""
 uc_no(){ uc_why="$1"; uc_rc=1; uc_for="$head"; uc_cleanup; return 1; }
 uc_get(){   # uc_get <what is read> <API path>: 0 with the answer in ut_ans, 5 to look again, or uc_no
   local rrc
@@ -1282,7 +1284,7 @@ uc_spent(){
   f="$UC_RECORDS/$slug/$pr"
   [ -e "$f" ] || return 1
   [ -f "$f" ] && [ -r "$f" ] || { uc_why="the record of its passes past such a red, $f, could not be read"; return 0; }
-  line="$(awk -v k="$1" -v own="$uc_own" '$1 == k && !index(own, " " $1 ":" $2 " ") { print $1 " " $2; exit }' "$f" 2>/dev/null)" \
+  line="$(awk -v k="$1" -v h="$head" -v own="$uc_own" '$1 == k && !($2 == h && index(own, " " $1 ":" $2 " ")) { print $1 " " $2; exit }' "$f" 2>/dev/null)" \
     || { uc_why="the record of its passes past such a red, $f, could not be read"; return 0; }
   [ -n "$line" ] || return 1
   read -r kind h <<< "$line"
