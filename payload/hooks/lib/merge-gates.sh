@@ -258,24 +258,63 @@ mg__alias() {  # gh's arguments
   return 1
 }
 
+# The words that tell gh to read standard input, from lib/gh-stdin-words.txt, the one list of
+# them, which the work names judge reads too (stdin_words_among in work_names_publish_gate.py).
+# Sets MG_STDIN_WORDS, and returns 1 when the list cannot be read, holds no spelling, or holds one
+# that does not end in the dash a kept file's name is written over.
+MG_STDIN_WORDS=()
+mg__stdin_words() {
+  local line
+  [ "${#MG_STDIN_WORDS[@]}" -eq 0 ] || return 0
+  [ -r "$_MG_LIB/gh-stdin-words.txt" ] || return 1
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      ""|\#*) ;;
+      *-) MG_STDIN_WORDS+=("$line") ;;
+      *) MG_STDIN_WORDS=(); return 1 ;;
+    esac
+  done < "$_MG_LIB/gh-stdin-words.txt"
+  [ "${#MG_STDIN_WORDS[@]}" -gt 0 ]
+}
+
+# Is this word one that tells gh to read standard input? A spelling that starts with * is any
+# word ending in the rest of it, and any other is that word alone. Asked once mg__stdin_words has
+# read the list: with none read, no word is one.
+mg__stdin_word() {  # one word of gh's arguments
+  local form
+  for form in ${MG_STDIN_WORDS[@]+"${MG_STDIN_WORDS[@]}"}; do
+    case "$form" in
+      \**) case "$1" in *"${form#\*}") return 0 ;; esac ;;
+      *) [ "$1" != "$form" ] || return 0 ;;
+    esac
+  done
+  return 1
+}
+
 # May this call send GitHub's GraphQL address what it reads on standard input (--input -, or a
 # field of =@-)? Only such a call has its standard input read here: a document on it names no
 # merge in the call's words and may hold one. Any other call's standard input is left alone.
-# The alias reader answers for the same spellings in an alias's words (alias_word_reads_stdin in
-# work_names_publish_gate.py), and test-gh-merge-gates.sh asks it about each one written here.
 # The address is any spelling that may name a GraphQL one (mfw_names_graphql, claude-config#4599),
 # which a placeholder inside a path that goes on is not: a body for repos/{owner}/{repo}/issues
 # is left on standard input, however large it is.
+# Returns 0 when it may, 1 when it does not, and 2 when the list of spellings could not be read
+# for a call it is needed for. Every spelling ends in a dash, so it is needed only for a call
+# with a word that does.
 mg__sends_stdin() {  # gh's arguments
-  local a api=0 reads=0
+  local a api=0 dash=0
   mfw_names_graphql " $* " || return 1
   for a in "$@"; do
     case "$a" in
       api) api=1 ;;
-      -|--input=-|*=@-) reads=1 ;;
+      *-) dash=1 ;;
     esac
   done
-  [ "$api$reads" = 11 ]
+  [ "$api$dash" = 11 ] || return 1
+  mg__stdin_words || return 2
+  for a in "$@"; do
+    ! mg__stdin_word "$a" || return 0
+  done
+  return 1
 }
 
 # Keeps standard input in a file only this user reads, named in MG_STDIN, so the reader and the
@@ -310,7 +349,7 @@ mg_gh_judge() {  # gh's arguments
 }
 
 mg__judge() {  # gh's arguments
-  local hooks settings gates gate why left="" a shown
+  local hooks settings gates gate why left="" a shown sends
   local -a judged=()
   mg__alias "$@" || return 1
   if [ -n "$MG_ALIAS" ]; then
@@ -327,21 +366,20 @@ mg__judge() {  # gh's arguments
     mg_gh_text "$@"
     mfw_may_merge "$MG_TEXT" || return 0
     mg__gh_could_merge "$@" || return 0
-    if mg__sends_stdin "$@"; then
+    mg__sends_stdin "$@" && sends=0 || sends=$?
+    if [ "$sends" -eq 0 ]; then
       mg__keep_stdin || return 1
       # The gates read a command, so they are handed this one with the kept file where standard
       # input stood. A message shows the call as it was made.
       shown="$MG_SHOWN"
       for a in "$@"; do
-        case "$a" in
-          -) judged+=("$MG_STDIN") ;;
-          --input=-) judged+=("--input=$MG_STDIN") ;;
-          *=@-) judged+=("${a%-}$MG_STDIN") ;;
-          *) judged+=("$a") ;;
-        esac
+        if mg__stdin_word "$a"; then judged+=("${a%-}$MG_STDIN"); else judged+=("$a"); fi
       done
       mg_gh_text "${judged[@]}"
       MG_SHOWN="$shown"
+    elif [ "$sends" -ne 1 ]; then
+      mg__refuse_unread "This call may send GitHub's GraphQL address what it reads on standard input, and the guard on gh could not read the list of the ways a gh call is told to read standard input ($_MG_LIB/gh-stdin-words.txt), so whether this call reads standard input, and whether a document on it merges a pull request, was not read. A list nothing read is not a call that reads nothing. Reinstall the hooks with claude-sync pull."
+      return 1
     fi
   fi
 

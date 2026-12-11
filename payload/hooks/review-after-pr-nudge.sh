@@ -27,11 +27,17 @@ HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 payload="$(cat)"
 
 # Most Agent calls are no review: a payload without the label's two words leaves before anything
-# loads. Either word may be in any letter case, as the reader takes them.
-case "$payload" in
-  *[Rr][Ee][Vv][Ii][Ee][Ww]*[Bb][Rr][Aa][Nn][Cc][Hh]*) ;;
-  *) exit 0 ;;
-esac
+# loads. Either word may be in any letter case, as the reader takes them. It is one regular
+# expression anchored by ^.* and read byte by byte, never a case pattern with a star before each
+# word: bash tries the second star again from every review, so a payload naming review many times
+# and branch never takes time in the square of its size (claude-config#4570), and an unanchored
+# expression is tried again from every review by the Linux C library in the same way.
+NAMES_REVIEW_BRANCH='^.*[Rr][Ee][Vv][Ii][Ee][Ww].*[Bb][Rr][Aa][Nn][Cc][Hh]'
+names_review_branch() {   # $1 = the payload as it came
+  local LC_ALL=C
+  [[ "$1" =~ $NAMES_REVIEW_BRANCH ]]
+}
+names_review_branch "$payload" || exit 0
 
 # shellcheck source=lib/hook-notice.sh
 . "$HOOK_DIR/lib/hook-notice.sh" 2>/dev/null || hook_allow_notice() {  # the library is missing

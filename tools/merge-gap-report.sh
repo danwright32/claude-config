@@ -69,15 +69,32 @@
 # Each refuses, as unmeasured too-many-runs, more runs to read than MERGE_GAP_MAX_RUNS (default
 # 1000, the most GitHub lists for a filtered query); a refusal is not a failure of the report. With more than one window, a spread line gives the min, median and max
 # of the median waiting gap over the windows that measured one (L395). A window with no merges says
-# so; one GitHub did not answer for says UNMEASURED and what failed, and the exit is then 1.
+# so; one GitHub did not answer for says UNMEASURED and what failed, and the exit is then 1. A read
+# GitHub answered with a server error or a secondary rate limit on every one of the helper's tries
+# is named in its own line, by its status ("GitHub answered HTTP 502 on each of 4 tries to ...").
+#
+# One run finishes the job (#4830): under the allowance floor it waits for GitHub's hourly reset and
+# carries on, saying so on stderr (GH_ALLOWANCE_WAIT=0 stops it instead). It keeps a checkpoint of
+# what it read for its repository, window and number of windows (gh-allowance.sh, THE CHECKPOINT),
+# under ~/.claude/state/gh-checkpoints: a run stopped or killed part way, run again with the same
+# arguments within a day, says it resumed, keeps the clock the stopped run's windows ended at, reads
+# back what that run read and asks GitHub for the rest, and calls= counts only what it asked. The
+# checkpoint is removed once a run measures every window; a run that left a window unmeasured keeps
+# it, so the next run reads back what this one read. A window costs the calls above; at 4,500 calls an
+# hour above the default floor, the hours a run takes are its calls over 4,500, each hour past the
+# first one wait for the reset (an estimate from those figures, not a measurement).
 #
 # Output goes to $MERGE_GAP_DIR/<owner>/<repo>/ (by default ~/.claude/state/merge-gap, never
 # committed): <stamp>-pairs.tsv, one row per gap of every window, and <stamp>-summary.txt, what was
 # printed. MERGE_GAP_NOW (epoch seconds) is the clock the windows end at, a test seam; unset, the
-# real clock. gh is reached through PATH. It reads only, and writes nothing but those two files.
+# real clock. gh is reached through PATH. It reads only, and writes nothing but those two files and
+# its checkpoint.
 #
 # Exit: 0 every window measured or empty, 1 GitHub did not answer for something a window needed, 75 it
-# stopped at the GitHub allowance floor (what it printed is partial), 64 arguments it cannot read. Every
+# stopped at the GitHub allowance floor (what it printed is partial; run again, it resumes), 64 arguments it cannot read, 3
+# the allowance helper (payload/hooks/lib/gh-allowance.sh) could not be loaded, so nothing was asked, 4
+# another report with the same arguments still has the checkpoint open (the helper names its pid on
+# stderr), so nothing was asked. Every
 # number in this header is one the code sets or a definition, not measured.
 set -uo pipefail
 
@@ -109,25 +126,65 @@ first_since=$(( last_until - windows * len ))
 iso(){ jq -rn --argjson t "$1" '$t | todateiso8601'; }
 
 max_runs="${MERGE_GAP_MAX_RUNS:-1000}"; [[ "$max_runs" =~ ^[1-9][0-9]*$ ]] || usage "MERGE_GAP_MAX_RUNS must be a whole number from 1."
-# Every call goes through the allowance floor (payload/hooks/lib/gh-allowance.sh, #4841): once an
-# answer leaves the hour's allowance under it, the report stops at its next call, exit 75.
+# Pull requests asked for in one GraphQL query, a test seam; GitHub's first: argument stops at 100.
+# Read with the other settings, so a run refused for one has asked nothing and opened no checkpoint.
+tree_batch="${MERGE_GAP_TREE_BATCH:-100}"; [[ "$tree_batch" =~ ^[1-9][0-9]*$ ]] && [ "$tree_batch" -le 100 ] || usage "MERGE_GAP_TREE_BATCH must be a whole number from 1 to 100."
+# Every call goes through the allowance floor (payload/hooks/lib/gh-allowance.sh, #4841). Once an
+# answer leaves the hour's allowance under it, the report waits for GitHub's reset and carries on,
+# so one run finishes; with GH_ALLOWANCE_WAIT=0 it stops at its next call instead, exit 75. The
+# helper's notices (a wait, a retry) reach stderr through descriptor 4, since gh's own messages are
+# kept from it.
 TOOLS_DIR="${BASH_SOURCE[0]%/*}"; [ "$TOOLS_DIR" != "${BASH_SOURCE[0]}" ] || TOOLS_DIR=.
-. "$TOOLS_DIR/../payload/hooks/lib/gh-allowance.sh" || usage "payload/hooks/lib/gh-allowance.sh could not be loaded, so the report could not keep the allowance floor and asked GitHub nothing."
-calls=0
+. "$TOOLS_DIR/../payload/hooks/lib/gh-allowance.sh" || {
+  echo "merge-gap-report: payload/hooks/lib/gh-allowance.sh could not be loaded, so the report could not keep the allowance floor and asked GitHub nothing." >&2
+  exit 3
+}
+export GH_ALLOWANCE_WAIT="${GH_ALLOWANCE_WAIT:-1}"
+if [ -z "${GH_ALLOWANCE_NOTICE_FD:-}" ]; then exec 4>&2; export GH_ALLOWANCE_NOTICE_FD=4; fi
+# calls counts every try GitHub was asked, the helper's tries again after a server error or a
+# secondary rate limit included, and no answer read back from the checkpoint. A read that failed on
+# either on every try is
+# named in the report beside what it leaves unmeasured. The helper counts tries for the whole run,
+# which a parent that exported its run id shares, so only those made after this report started count.
+calls=0; replays=0; tries="$(gha_tries)"
 api(){   # sets ans; never in a substitution, so a stop ends the report itself
-  local rc
+  local rc r w
   calls=$((calls + 1)); ans="$(gha_gh api "$@" 2>/dev/null)"; rc=$?
+  r="$(gha_replays)"; [ "$r" = "$replays" ] || { replays="$r"; calls=$((calls - 1)); }
+  r="$(gha_tries)"; [ "$r" = "$tries" ] || { calls=$((calls + r - tries)); tries="$r"; }
   [ "$rc" -ne "$GHA_STOP_EXIT" ] || gha_stop_exit "the merge gap report"
+  if [ "$rc" -ne 0 ] && w="$(gha_failed)"; then
+    case "$w" in
+      "HTTP 5"*) say "merge-gap: GitHub answered $w to gh api $1, a server error, not the allowance." ;;
+      *) say "merge-gap: GitHub answered $w to gh api $1, a secondary rate limit, not the hourly allowance." ;;
+    esac
+  fi
   return "$rc"
 }
 
 work="$(mktemp -d)" || usage "could not make a temporary folder."
 trap 'rm -rf "$work"' EXIT
-out_dir="${MERGE_GAP_DIR:-$HOME/.claude/state/merge-gap}/$repo"
-stamp="$(jq -rn --argjson t "$now" '$t | strftime("%Y%m%dT%H%M%SZ")')"
 summary="$work/summary"; : > "$summary"
 say(){ printf '%s\n' "$1"; printf '%s\n' "$1" >> "$summary"; }
 failed=""
+
+# The checkpoint (gh-allowance.sh, THE CHECKPOINT): the same repository, window and number of windows
+# is the same report, so one stopped or killed part way and run again within a day reads back what it
+# had read and asks GitHub for the rest. It keeps the clock of the run it resumes, so a relative
+# window ends where that run's did. It is closed when the report ends whole, and kept when a window
+# went unmeasured, so the next run asks only for what failed.
+ckpt=0; gha_checkpoint_open merge-gap-report "$repo $window $windows" || ckpt=$?
+# Another report with the same arguments is still going, which the helper has named on stderr.
+[ "$ckpt" != 2 ] || exit 4
+if [ "$ckpt" = 0 ]; then
+  now="$(gha_checkpoint_value now "$now")"
+  if [ -n "$GHA_CKPT_RESUMED" ]; then
+    say "merge-gap: resumed the run started at $(gha_et "$GHA_CKPT_RESUMED"), reading back the $GHA_CKPT_KEPT answers it kept; its windows end at $(iso "$now")."
+  fi
+fi
+if [[ "$window" =~ ^[1-9][0-9]*d$ ]]; then last_until="$now"; first_since=$(( last_until - windows * len )); fi
+out_dir="${MERGE_GAP_DIR:-$HOME/.claude/state/merge-gap}/$repo"
+stamp="$(jq -rn --argjson t "$now" '$t | strftime("%Y%m%dT%H%M%SZ")')"
 
 # read_pages <endpoint ending in per_page=100> <key> <out file>: every page of a listing answered as
 # {total_count, <key>: [...]}, one item a line into <out file>. 0 read GitHub's whole count, 1 GitHub
@@ -401,9 +458,6 @@ main_red_report(){   # main_red_report <since epoch> <until epoch>
   say "main_red: window $label red_after_green_pr=$green${green_ids:+ (runs ${green_ids// /, })} of $n failed push runs on main; $pr_red whose pull request was red itself; $unjudged could not be judged, calls=$((calls - c0))"
 }
 
-# Pull requests asked for in one GraphQL query, a test seam; GitHub's first: argument stops at 100.
-tree_batch="${MERGE_GAP_TREE_BATCH:-100}"; [[ "$tree_batch" =~ ^[1-9][0-9]*$ ]] && [ "$tree_batch" -le 100 ] || usage "MERGE_GAP_TREE_BATCH must be a whole number from 1 to 100."
-
 tree_report(){   # tree_report <since epoch> <until epoch>
   local label="$(iso "$1")..$(iso "$2")" c0="$calls" n chunk num q same diff unj
   if [ -z "$list_ok" ]; then say "tree: window $label UNMEASURED: GitHub did not answer for the closed pull requests into the default branch."; failed=1; return; fi
@@ -457,5 +511,14 @@ else
   echo "merge-gap-report: could not write the report files under $out_dir; what is printed above is all there is." >&2
   failed=1
 fi
-[ -z "$failed" ] || exit 1
-exit 0
+# A whole report closes its checkpoint. One with a window left unmeasured keeps it, so the answers
+# it did read are not lost to one that failed: run again, it asks only for the rest.
+if [ -z "$failed" ]; then
+  gha_checkpoint_close
+  exit 0
+fi
+if [ -n "${GHA_CHECKPOINT:-}" ]; then
+  gha_checkpoint_release
+  echo "merge-gap: kept the checkpoint, since something went unmeasured: the same report run again within a day reads back what this one read and asks GitHub only for the rest." >&2
+fi
+exit 1
