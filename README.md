@@ -10041,7 +10041,14 @@ main runs that turned main red (#4870). Since #4870 the cold row reads the refer
 of `tests/test-claude-sync.sh` (the reference gate, below), so its share moves only when the gate's
 own code does, never with an edit to `claude-sync`, its libs, the suite or a program the suite
 names. On that input the share sits near 0.82 on the Mac, so 0.958 is loose until it is refit from
-the first nine main runs on the frozen input, which #4870 holds. The line has one home,
+the first nine main runs on the frozen input, which #4870 holds. Since #4932 every other row
+that judges `claude-sync` does the same: one-lesson, three-lessons, short-budget and their controls
+(slow-reader, short-budget-over) judge the reference commit's `claude-sync`, and suite-slowed and
+suite-warm the cold row's frozen copy of the suite, so a merge that only grows `claude-sync` or its
+libs moves none of them. Measured on 2026-12-11 with one gate and only that input changed,
+today's `claude-sync` cost about a quarter more to judge than the reference commit's, which is
+what had turned main red. On the frozen input those rows sit well under their lines, which stay
+as they are until refit from nine main runs on it. The line has one home,
 `ROW_LINES` in `tools/gate-cost-rows.py`: the two suites that test the rule read it from there and
 make every reading near it from it. This tree's own copy of the suite is judged cold on every run
 too, as suite-live, and no run fails on it alone: it moves with every edit to what it reads, so it
