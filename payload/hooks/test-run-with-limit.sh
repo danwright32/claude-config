@@ -264,14 +264,19 @@ end_case "a child left running that ignores TERM"
 # lib/suite-deadline.sh, whose watchdog, or with the deadline off the waiter that removes its
 # throwaway folder, outlives the suite by up to one poll. It is not the suite's, so the runner must
 # not count it as left running: a passing suite comes back 0 and a failing one with its own code.
-# The fixture ends only once that helper is asleep for a poll of 5 seconds, five times the moment
-# the runner gives a leftover to end by itself, so the helper is certain to outlive it.
+# The fixture ends only once that helper is asleep for a poll of ARMED_POLL seconds, which the
+# check below holds at more than twice the moment the runner gives a leftover to end by itself
+# (SETTLE in the program), so the helper is certain to outlive it.
 # ---------------------------------------------------------------------------
+ARMED_POLL=5
+settle="$(sed -n 's/^SETTLE = \([0-9.]*\).*/\1/p' "$PY")"
+check "the poll these cases give the suite's helper is more than twice the runner's SETTLE, so the helper outlives the suite" \
+  "$(awk -v p="$ARMED_POLL" -v s="$settle" 'BEGIN { exit !(s != "" && p > 2 * s) }' && echo ok || echo "poll $ARMED_POLL, SETTLE read as [$settle]")"
 ARMED="$TMP/armed.sh"
 cat > "$ARMED" <<'SH'
 #!/usr/bin/env bash
-# armed.sh <dir> <lib folder> <ticks> <pass|fail|hang|off>
-d="$1"; lib="$2"; ticks="$3"; how="$4"
+# armed.sh <dir> <lib folder> <hang ticks> <pass|fail|hang|off>
+d="$1"; lib="$2"; HANG_TICKS="$3"; how="$4"
 echo "$$" > "$d/leader.pid"
 if [ "$how" = off ]; then
   # As a suite typed into a shell: no seam is set, so arming makes a throwaway folder, here inside
@@ -286,31 +291,31 @@ n=0
 if [ "$how" = off ]; then
   # The waiter writes no record of its own, so it is found in the process table, and counts as
   # asleep once its sleep is there.
-  while [ "$n" -lt "$ticks" ]; do
+  while [ "$n" -lt "$HANG_TICKS" ]; do
     tab="$(ps -axo pid=,ppid=,command= 2>/dev/null)"
-    w="$(printf '%s\n' "$tab" | awk -v me="$$" 'index($0, "suite-deadline.sh --reap " me " ") { print $1; exit }')"
+    w="$(printf '%s\n' "$tab" | awk -v me="$$" 'w == "" && index($0, "suite-deadline.sh --reap " me " ") { w = $1 } END { print w }')"
     [ -n "$w" ] && printf '%s\n' "$tab" | awk -v w="$w" '$2 == w && $3 == "sleep" { f = 1 } END { exit !f }' && break
     sleep 0.1; n=$((n + 1))
   done
   [ -n "$w" ] && echo "$w" > "$d/waiter.pid"
 else
   # The watchdog writes what it has seen once each poll, just before it sleeps.
-  while [ ! -e "$d/watchdog.pid.seen" ] && [ "$n" -lt "$ticks" ]; do sleep 0.1; n=$((n + 1)); done
+  while [ ! -e "$d/watchdog.pid.seen" ] && [ "$n" -lt "$HANG_TICKS" ]; do sleep 0.1; n=$((n + 1)); done
 fi
-[ "$n" -lt "$ticks" ] || { echo "the suite's helper never went to sleep" >&2; exit 3; }
+[ "$n" -lt "$HANG_TICKS" ] || { echo "the suite's helper never went to sleep" >&2; exit 3; }
 : > "$d/ready"
 case "$how" in
   pass|off) echo "SUITE-RESULT passed=1 failed=0"; exit 0 ;;
   fail) echo "SUITE-RESULT passed=0 failed=1"; exit 1 ;;
 esac
 n=0
-while [ -e "$d/hold" ] && kill -0 "$RWL_SUITE_PID" 2>/dev/null && [ "$n" -lt "$ticks" ]; do sleep 0.1; n=$((n + 1)); done
+while [ -e "$d/hold" ] && kill -0 "$RWL_SUITE_PID" 2>/dev/null && [ "$n" -lt "$HANG_TICKS" ]; do sleep 0.1; n=$((n + 1)); done
 echo "should never be printed"
 SH
 helper_still_up() { local p; p="$(cat "$1" 2>/dev/null)"; [ -n "$p" ] && kill -0 "$p" 2>/dev/null; }
 
 new_case armed-pass
-SUITE_WALL_POLL=5 SUITE_WALL_PIDFILE="$CASE/watchdog.pid" bash "$RUNNER" 300 bash "$ARMED" "$CASE" "$DIR/lib" "$HANG_TICKS" pass > "$CASE/out" 2> "$CASE/err"; rc=$?
+SUITE_WALL_POLL="$ARMED_POLL" SUITE_WALL_PIDFILE="$CASE/watchdog.pid" bash "$RUNNER" 300 bash "$ARMED" "$CASE" "$DIR/lib" "$HANG_TICKS" pass > "$CASE/out" 2> "$CASE/err"; rc=$?
 up="$(helper_still_up "$CASE/watchdog.pid" && echo yes || echo no)"
 check "a passing suite under the runner comes back 0, and the runner says nothing" \
   "$([ "$rc" -eq 0 ] && [ "$(runner_lines "$CASE/err")" = 0 ] && grep -q 'passed=1 failed=0' "$CASE/out" && echo ok || echo "rc $rc, said: $(cat "$CASE/err")")"
@@ -322,13 +327,13 @@ fi
 end_case "a passing suite under the runner"
 
 new_case armed-fail
-SUITE_WALL_POLL=5 SUITE_WALL_PIDFILE="$CASE/watchdog.pid" bash "$RUNNER" 300 bash "$ARMED" "$CASE" "$DIR/lib" "$HANG_TICKS" fail > "$CASE/out" 2> "$CASE/err"; rc=$?
+SUITE_WALL_POLL="$ARMED_POLL" SUITE_WALL_PIDFILE="$CASE/watchdog.pid" bash "$RUNNER" 300 bash "$ARMED" "$CASE" "$DIR/lib" "$HANG_TICKS" fail > "$CASE/out" 2> "$CASE/err"; rc=$?
 check "a failing suite under the runner comes back with its own code, 1, and the runner says nothing" \
   "$([ "$rc" -eq 1 ] && [ "$(runner_lines "$CASE/err")" = 0 ] && echo ok || echo "rc $rc, said: $(cat "$CASE/err")")"
 end_case "a failing suite under the runner"
 
 new_case armed-hang
-SUITE_WALL_POLL=5 SUITE_WALL_PIDFILE="$CASE/watchdog.pid" bash "$RUNNER" 4 bash "$ARMED" "$CASE" "$DIR/lib" "$HANG_TICKS" hang > "$CASE/out" 2> "$CASE/err"; rc=$?
+SUITE_WALL_POLL="$ARMED_POLL" SUITE_WALL_PIDFILE="$CASE/watchdog.pid" bash "$RUNNER" 4 bash "$ARMED" "$CASE" "$DIR/lib" "$HANG_TICKS" hang > "$CASE/out" 2> "$CASE/err"; rc=$?
 if [ -e "$CASE/ready" ]; then
   check "a suite past its limit under the runner still comes back 124, with the runner's one line" \
     "$([ "$rc" -eq 124 ] && one_line "$CASE/err" && grep -q '4 second limit' "$CASE/err" && echo ok || echo "rc $rc, said: $(cat "$CASE/err")")"
@@ -339,7 +344,7 @@ else
 fi
 
 new_case armed-off
-SUITE_WALL_POLL=5 bash "$RUNNER" 300 bash "$ARMED" "$CASE" "$DIR/lib" "$HANG_TICKS" off > "$CASE/out" 2> "$CASE/err"; rc=$?
+SUITE_WALL_POLL="$ARMED_POLL" bash "$RUNNER" 300 bash "$ARMED" "$CASE" "$DIR/lib" "$HANG_TICKS" off > "$CASE/out" 2> "$CASE/err"; rc=$?
 check "a passing suite with its deadline off under the runner comes back 0, and the runner says nothing" \
   "$([ "$rc" -eq 0 ] && [ "$(runner_lines "$CASE/err")" = 0 ] && [ -e "$CASE/ready" ] && echo ok || echo "rc $rc, said: $(cat "$CASE/err")")"
 end_case "a passing suite with its deadline off under the runner"
