@@ -11931,6 +11931,18 @@ runner (`tools/ci-queue-wait.sh`), and warns by name of any job that waited more
 reports and never fails the run. A run whose tree already passed starts one part job, which says
 which run it stood on.
 
+The fan in also names any suite that slowed by more than half (`tools/ci-suite-growth.py`,
+claude-config#4934). Each part hands back its suites' own seconds from the runner's results folder,
+and the fan in judges each against the median of its last ten runs, kept as `suite-history/` in the
+timings store it saves. A suite is named, as a warning on the run and on its summary page, when it
+took more than one and a half times that median, at least ten seconds more, and longer than any of
+those runs; with fewer than five earlier runs it is unmeasured and only counted. A part whose suites
+all ran slow is named once as a slow part, and its suites are judged at that part's pace, so a suite
+is named as well only when it is slow even for its part. For a part of the sync suite it names the sections
+that grew most. A run where nothing grew adds nothing, and the step can never fail the run. Measured
+on 2026-12-11 over 14 runs of main: the rule named 3 readings of 2 suites, both lasting slowdowns, and
+the step takes 0.2 seconds in a job that already runs.
+
 A run that starts while other runs hold runners may deal into fewer parts (claude-config#4523), where
 fewer, longer parts should end sooner than more parts that queue behind the other run's. The deal is
 made at the cap first; then `tools/ci-free-runners.sh` is handed the measured seconds it dealt and
