@@ -1,7 +1,7 @@
 import { repoFromRemotes, type GithubOf } from './overnight.ts'
 import { etWhen } from './sleep.ts'
 import { errorText } from './mod-kit/skew.ts'
-import { allowanceCall, allowanceLib, allowanceRun, allowanceStop, allowanceWarning, viaAllowance, type AllowanceRun } from './mod-kit/ghallowance.ts'
+import { allowanceCall, allowanceLib, allowanceRun, allowanceStop, allowanceWarning, viaAllowance } from './mod-kit/ghallowance.ts'
 
 // Sleep mode phase 3 (#834): the wake check. The overnight rules (overnight.ts) judge the words of a
 // call, and a text match always has a way around it, so at wake the real state since sleep began is
@@ -207,13 +207,13 @@ const at = (s: unknown) => (typeof s === 'string' ? Date.parse(s) : Number.NaN)
  * live sync clone's among them, as mod-kit's one reader does (#951). `mtimeOf` dates a file (ms),
  * rejecting with the reason when it cannot (#2016). `worked` are the issues and pull requests the
  * night's notes say its sessions worked (workedOn), which explain a milestone they moved (#2393).
- * Every GitHub read goes through the allowance floor (mod-kit's ghallowance.ts) as one run, `allowance`
- * when given, else one started here: a read the floor refuses is said as not checked, in the floor's
+ * Every GitHub read goes through the allowance floor (mod-kit's ghallowance.ts) as one run started
+ * here: a read the floor refuses is said as not checked, in the floor's
  * own words, and so is every read after it.
  */
 export const wakeCheck = async (
   runAny: Runner,
-  o: { since: number; home: string; github: GithubOf; repos?: string[]; worked?: string[]; now: Clock; budgetMs?: number; mtimeOf: (path: string) => Promise<number>; allowance?: AllowanceRun },
+  o: { since: number; home: string; github: GithubOf; repos?: string[]; worked?: string[]; now: Clock; budgetMs?: number; mtimeOf: (path: string) => Promise<number> },
 ): Promise<WakeFindings> => {
   const hits: string[] = []
   const filed: Filed[] = []
@@ -238,7 +238,7 @@ export const wakeCheck = async (
   // What the parts read one repository at a time had finished, and the events window not reached.
   let repoDone = 0
   let eventsWindow: string | null = null
-  const allowance = o.allowance ?? allowanceRun(allowanceLib(o.home), 'wake-check', started)
+  const allowance = allowanceRun(allowanceLib(o.home), 'wake-check', started)
   let unkept: string | null = null
   const run = async (argv: string[], step = ''): Promise<Ran> => {
     if (argv[0] !== 'gh' && !allowanceCall(argv)) return runAny(argv)

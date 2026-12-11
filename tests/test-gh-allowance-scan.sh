@@ -252,6 +252,48 @@ export async function login(run: Run, accounts: string[]) {
 TS
 scan ts-first-answer
 exits "a TypeScript loop that leaves at its first answer passes" 0 "$rc" "$out"
+# A break inside a switch ends the switch, not the loop, so the loop still reads on every turn.
+plant ts-switch-break mods/each.ts <<'TS'
+export async function states(run: Run, numbers: number[]) {
+  for (const n of numbers) {
+    const r = await run(['gh', 'pr', 'view', String(n)])
+    switch (r.exitCode) {
+      case 0: out.push(r.stdout); break
+      default: break
+    }
+  }
+}
+TS
+scan ts-switch-break
+exits "a loop whose only break is inside a switch fails" 1 "$rc" "$out"
+check "as a loop" "mods/each.ts:3: loop:" "$out"
+plant ts-switch-top-break mods/account.ts <<'TS'
+export async function login(run: Run, accounts: string[]) {
+  let found
+  for (const account of accounts) {
+    const r = await run(['gh', 'api', 'user'], { GH_TOKEN: account })
+    switch (r.exitCode) { case 0: found = r; break; default: continue }
+    if (found) break
+  }
+  return found
+}
+TS
+scan ts-switch-top-break
+exits "a loop with a switch and a break of its own passes" 0 "$rc" "$out"
+plant ts-switch-return mods/account.ts <<'TS'
+export async function login(run: Run, accounts: string[]) {
+  outer: for (const account of accounts) {
+    const r = await run(['gh', 'api', 'user'], { GH_TOKEN: account })
+    switch (r.exitCode) {
+      case 0: return r
+      case 1: break outer
+      default: break
+    }
+  }
+}
+TS
+scan ts-switch-return
+exits "a return or a labeled break inside a switch still leaves the loop" 0 "$rc" "$out"
 plant js-page-loop tools/gather.js <<'JS'
 function gh(apiPath) { return spawnSync(ghBin(), ['api', apiPath], { encoding: 'utf8' }) }
 function merged(repo) {

@@ -15,7 +15,8 @@ for each raw gh read that reads in bulk:
   loop       a raw gh read inside a loop that reads on through every item, a JavaScript method
              that calls back once per item (map, forEach) included: a loop that leaves at its first
              answer (break or return), as one trying each signed in account in turn does, reads
-             once, not in bulk
+             once, not in bulk. In JavaScript a break with no label inside a switch ends only the
+             switch, so is not a leaving; a return or a labeled break there is
 
 and exits 1 when there is any, 0 when none, 2 when called wrongly.
 
@@ -41,7 +42,8 @@ WHAT IT CANNOT SEE, said here so its silence is not read as more than it is (L56
     "--paginate" is caught wherever gh is run;
   - a loop that returns early on a failure: it reads as one that leaves at its first answer;
   - a JavaScript command written as one string, and a return inside a function nested in a loop,
-    which reads as the loop's own.
+    which reads as the loop's own, as does any labeled break, even one naming a label inside the
+    loop.
 --unseen lists the TypeScript and JavaScript that page a GitHub listing with no read written out.
 
 The files judged are the tracked *.sh, *.py, *.ts, *.tsx, *.js, *.mjs, *.cjs and extensionless bash
@@ -294,6 +296,9 @@ JS_HANDED = re.compile(r"(?:\b" + JS_GH + r"\s*\(\s*(?:\)\s*,\s*)?|" + _JS_GH_WO
 # A loop statement, or a call that runs its callback once per item.
 JS_LOOP = re.compile(r"\b(?:for|while)\b\s*(?:await\s*)?\(|\bdo\s*\{|\.(?:map|forEach|flatMap|filter|some|every|find|reduce)\s*\(|\bArray\.from\s*\(")
 JS_LEAVES = re.compile(r"\b(?:break|return)\b")
+JS_SWITCH = re.compile(r"\bswitch\s*\(")
+# A break with no label: one ends at its line, since a label must stand on the break's own line.
+JS_BARE_BREAK = re.compile(r"\bbreak\b(?![ \t]*[A-Za-z_$])")
 _REGEX_LEAD = "(,=:[!&|?{};+-*%<>~^"
 
 
@@ -380,7 +385,15 @@ def _js_close(bare, at):
 def _js_loops(bare):
     """Each loop as [start, end, leaves]: a for, while or do with its body, and the call of a
     method that runs its callback once per item. Only a loop statement can leave at its first
-    answer; a callback's return ends one turn."""
+    answer; a callback's return ends one turn, and a break with no label inside a switch ends only
+    the switch."""
+    switches = []
+    for m in JS_SWITCH.finditer(bare):
+        k = _js_close(bare, m.end() - 1) + 1
+        while k < len(bare) and bare[k].isspace():
+            k += 1
+        if k < len(bare) and bare[k] == "{":
+            switches.append((k, _js_close(bare, k)))
     loops = []
     for m in JS_LOOP.finditer(bare):
         last = m.end() - 1
@@ -415,6 +428,12 @@ def _js_loops(bare):
             if loop[0] < other[0] and other[1] <= loop[1]:
                 for k in range(other[0] - loop[0], other[1] - loop[0] + 1):
                     own[k] = " "
+        for a, b in switches:
+            if loop[0] < a and b <= loop[1]:
+                body = "".join(own[a - loop[0]:b - loop[0] + 1])
+                for m in JS_BARE_BREAK.finditer(body):
+                    for k in range(a - loop[0] + m.start(), a - loop[0] + m.end()):
+                        own[k] = " "
         loop[2] = bool(JS_LEAVES.search("".join(own)))
     return loops
 
