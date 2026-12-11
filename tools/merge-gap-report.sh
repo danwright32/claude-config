@@ -123,6 +123,9 @@ first_since=$(( last_until - windows * len ))
 iso(){ jq -rn --argjson t "$1" '$t | todateiso8601'; }
 
 max_runs="${MERGE_GAP_MAX_RUNS:-1000}"; [[ "$max_runs" =~ ^[1-9][0-9]*$ ]] || usage "MERGE_GAP_MAX_RUNS must be a whole number from 1."
+# Pull requests asked for in one GraphQL query, a test seam; GitHub's first: argument stops at 100.
+# Read with the other settings, so a run refused for one has asked nothing and opened no checkpoint.
+tree_batch="${MERGE_GAP_TREE_BATCH:-100}"; [[ "$tree_batch" =~ ^[1-9][0-9]*$ ]] && [ "$tree_batch" -le 100 ] || usage "MERGE_GAP_TREE_BATCH must be a whole number from 1 to 100."
 # Every call goes through the allowance floor (payload/hooks/lib/gh-allowance.sh, #4841). Once an
 # answer leaves the hour's allowance under it, the report waits for GitHub's reset and carries on,
 # so one run finishes; with GH_ALLOWANCE_WAIT=0 it stops at its next call instead, exit 75. The
@@ -441,9 +444,6 @@ main_red_report(){   # main_red_report <since epoch> <until epoch>
   done < "$work/red-list"
   say "main_red: window $label red_after_green_pr=$green${green_ids:+ (runs ${green_ids// /, })} of $n failed push runs on main; $pr_red whose pull request was red itself; $unjudged could not be judged, calls=$((calls - c0))"
 }
-
-# Pull requests asked for in one GraphQL query, a test seam; GitHub's first: argument stops at 100.
-tree_batch="${MERGE_GAP_TREE_BATCH:-100}"; [[ "$tree_batch" =~ ^[1-9][0-9]*$ ]] && [ "$tree_batch" -le 100 ] || usage "MERGE_GAP_TREE_BATCH must be a whole number from 1 to 100."
 
 tree_report(){   # tree_report <since epoch> <until epoch>
   local label="$(iso "$1")..$(iso "$2")" c0="$calls" n chunk num q same diff unj

@@ -252,6 +252,13 @@ check "#4830 ... and the server error named in the report" "merge-gap: GitHub an
 check_eq "#4830 ... after waits of 2, 8 and 32 seconds and none for a reset" "2|8|32" "$(cut -d' ' -f1 "$FX/sleeps" | paste -sd'|' -)"
 check_eq "#4830 ... and its checkpoint closed" "" "$(ls "$GH_ALLOWANCE_CHECKPOINT_DIR"/merge-gap-report/ 2>/dev/null)"
 
+# A setting it cannot read is refused before anything is asked or kept.
+world
+out="$(MERGE_GAP_TREE_BATCH=0 bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"; rc=$?
+check_eq "#4830 a tree batch it cannot read is a usage error" "64" "$rc"
+check_eq "#4830 ... before any call" "0" "$(cat "$FX/gh-calls" 2>/dev/null | grep -c .)"
+check_eq "#4830 ... and before a checkpoint is opened, so the next run starts fresh" "" "$(ls "$GH_ALLOWANCE_CHECKPOINT_DIR"/merge-gap-report/ 2>/dev/null)"
+
 # Started under a run id a parent already tried past server errors in, it counts only its own tries.
 world
 own="$(bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1 | grep -o 'merges=4 .* calls=[0-9]*')"
