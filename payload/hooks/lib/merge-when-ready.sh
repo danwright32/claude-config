@@ -164,7 +164,9 @@
 #      read, or that is not all a bypass would skip (claude-config#3534, see bypass_judge), or that
 #      sleep mode does not allow a merge past in this repository tonight (see bypass_sleep), or that
 #      is missing from a pull request someone other than the account merging opened, or whose opener
-#      or merging account could not be read (claude-config#3571, see bypass_author)
+#      or merging account could not be read (claude-config#3571, see bypass_author), or an approval
+#      GitHub reads as REVIEW_REQUIRED at two looks since this run updated a pull request someone
+#      else opened (claude-config#4868, see approval_check in lib/merge-approval-dropped.sh)
 #   3  still waiting (on checks, the review, a base still moving, the repository's turn, or the
 #      pull request of the branch it is based on, claude-config#3118) when the
 #      deadline, the time in line (the line standing still for MWR_LINE_SECONDS, claude-config#1697;
@@ -503,6 +505,8 @@ interval="$POLL"
 . "$MWR_LIB/suites-failed-note.sh" 2>/dev/null || early "$MWR_LIB/suites-failed-note.sh is missing, so which suites a failed job names cannot be read. Nothing was merged."
 # shellcheck source=merge-untouched-red.sh
 . "$MWR_LIB/merge-untouched-red.sh" 2>/dev/null || early "$MWR_LIB/merge-untouched-red.sh is missing, so a red this pull request did not cause cannot be told apart. Nothing was merged."
+# shellcheck source=merge-approval-dropped.sh
+. "$MWR_LIB/merge-approval-dropped.sh" 2>/dev/null || early "$MWR_LIB/merge-approval-dropped.sh is missing, so an approval an update drops cannot be seen. Nothing was merged."
 # A DELIBERATE LOAD WINDOW is named beside every failure (claude-config#1618). On 2026-10-23 this
 # helper stopped five times on GitHub reads at a load average of 342 while a builder's load
 # reproduction ran, and nothing it said named that load. tools/load-window.sh records each window in
@@ -923,7 +927,8 @@ signin_or_unread(){   # $1 = what was being read, $2 = what with_retries returne
 }
 read_pr(){   # sets view_env
   local rc
-  view_env="$(mt_pr_view "$pr" "number,state,headRefOid,headRefName,baseRefName,isCrossRepository,headRepositoryOwner,headRepository,statusCheckRollup,mergeStateStatus,url" "$slug" "$slug")"
+  # reviewDecision and author are for approval_check (lib/merge-approval-dropped.sh, #4868).
+  view_env="$(mt_pr_view "$pr" "number,state,headRefOid,headRefName,baseRefName,isCrossRepository,headRepositoryOwner,headRepository,statusCheckRollup,mergeStateStatus,url,reviewDecision,author" "$slug" "$slug")"
   mt_view_class "$view_env"; rc=$?
   read_err="$MT_VIEW_ERR"
   [ "$rc" -ne 0 ] && ghp_rate_limited "$read_err" && return 5
@@ -3225,6 +3230,9 @@ EOF_VIEW
   # merges (claude-config#4770, see ahead_switch).
   [ -n "$ahead_asked" ] || { ahead_asked=1; ahead_switch; }
 
+  # An approval this run's update dropped stops here, in line or not (lib/merge-approval-dropped.sh).
+  approval_check || continue
+
   # The repository's turn, before any update, wait or lessons review is spent on a head another
   # helper's merge would put behind (claude-config#1515). Each look while waiting still reads the
   # pull request, so one merged or closed meanwhile stops here as it would have anyway.
@@ -3335,7 +3343,7 @@ EOF_VIEW
       if ghp_rate_limited "$upd"; then rate_pause "the update of #$pr with $base" "$upd"; continue; fi
       phase_local "merging $base into ${head:0:7} here, after GitHub refused the update"
       if readme_rows_merge; then
-        tm_updated "$upd_sent"; [ "$uc_pass_for" != "$head" ] || uc_count update
+        tm_updated "$upd_sent"; [ "$uc_pass_for" != "$head" ] || uc_count update; approval_arm
         updates=$((updates + 1))
         updated_from="$head"; updated_at="$(now)"; catching_up=1; tip_ok_for=""
         say "GitHub would not update #$pr with $base (${upd:0:200}), and the only conflict was in rows of README.md's mods table, so this merged $base into it here and pushed ${rr_new:0:7} to $branch (update $updates): $rr_report. Waiting for the new head's checks and lessons review."
@@ -3344,7 +3352,7 @@ EOF_VIEW
       fi
       stop 1 "Stopped: GitHub refused to update #$pr with $base: ${upd:0:500}. $rr_why Nothing was merged; resolve it by hand."
     fi
-    tm_updated "$upd_sent"; [ "$uc_pass_for" != "$head" ] || uc_count update
+    tm_updated "$upd_sent"; [ "$uc_pass_for" != "$head" ] || uc_count update; approval_arm
     updates=$((updates + 1))
     # The next look confirms the head against the branch again even if GitHub shows the same one,
     # since that is how an update GitHub has not shown looks (claude-config#1500).
