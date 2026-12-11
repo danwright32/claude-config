@@ -3274,6 +3274,8 @@ type ModRead = {
   localsOf: (k: number, x: string) => readonly Local[]
   fnsNamed: (x: string) => readonly number[]
   topsNamed: (x: string) => readonly Statement[]
+  // The top level statement holding an offset, by a search.
+  statementAt: (i: number) => Statement | undefined
 }
 
 /**
@@ -4153,11 +4155,12 @@ const readWhole = (f: ModFile): ModRead | null => {
     notText.push([from, to])
     for (const k of stringsInside(from, to)) notHeard.add((strings[k] as Span)[0])
   }
+  const messageStarts = new Set(messages.map(([s]) => s))
   for (const m of blank.matchAll(NOT_TEXT_CALL)) {
     const paren = (m.index as number) + m[0].length - 1
     const end = close.get(paren)
     // A notifier run is a message: its words are heard.
-    if (end === undefined || messages.some(([s]) => s === m.index)) continue
+    if (end === undefined || messageStarts.has(m.index as number)) continue
     let to = end
     // What replace puts in is text; only what it looks for is not.
     if (/replace(?:All)?\s*\($/.test(m[0])) {
@@ -4312,7 +4315,7 @@ const readWhole = (f: ModFile): ModRead | null => {
   }
   const fnsNamed = (x: string): readonly number[] => fnsBy.get(x) ?? none
   const topsNamed = (x: string): readonly Statement[] => topsBy.get(x) ?? []
-  return { name: f.name, statements, imports, units, messages, stringsIn, code, refs, isTop: x => tops.has(x), refsAt, fns, locals, calls, args, ownParen, returns, cutCode, strings: spans.strings, text, around, localsOf, fnsNamed, topsNamed }
+  return { name: f.name, statements, imports, units, messages, stringsIn, code, refs, isTop: x => tops.has(x), refsAt, fns, locals, calls, args, ownParen, returns, cutCode, strings: spans.strings, text, around, localsOf, fnsNamed, topsNamed, statementAt }
 }
 
 /**
@@ -4610,19 +4613,18 @@ const messageReading = (others: readonly ModFile[], name: string, text: string):
   // Everything a call is handed of each top level function that sends a message, itself or through
   // another such function (the goal tracker's waitingOnYou, through notifySoon's promise, to
   // notify's terminal-notifier, which the values followed do not reach).
-  const fnsAt = r.statements.filter(s => s.name !== undefined && !s.isType)
+  // Found by walking once outward from the messages through each sender's call sites, so the cost
+  // grows with the file rather than with statements times senders (#4916).
   const sends = new Set<string>()
-  for (let grew = true; grew; ) {
-    grew = false
-    for (const s of fnsAt) {
-      if (sends.has(s.name as string)) continue
-      const inS = (p: number) => s.from <= p && p < s.to
-      if (r.messages.some(([a]) => inS(a)) || [...sends].some(x => (r.calls.get(x) ?? []).some(inS))) {
-        sends.add(s.name as string)
-        grew = true
-      }
-    }
+  const queue: string[] = []
+  const reach = (p: number) => {
+    const s = r.statementAt(p)
+    if (s?.name === undefined || s.isType || sends.has(s.name)) return
+    sends.add(s.name)
+    queue.push(s.name)
   }
+  for (const [a] of r.messages) reach(a)
+  for (let x = queue.pop(); x !== undefined; x = queue.pop()) for (const p of r.calls.get(x) ?? []) reach(p)
   const spans: Span[] = [...d.parts, ...d.followed]
   for (const x of sends) for (const p of r.calls.get(x) ?? []) spans.push(...(r.args(p) ?? []))
   // Each wording once: the same words moved into a helper, or said from one more place, say
