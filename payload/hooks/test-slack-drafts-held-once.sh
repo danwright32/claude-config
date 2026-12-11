@@ -9,8 +9,9 @@
 # And that a function's calls, the compound commands around a command and an exec before a call
 # are found without a look at every command of the text each time (claude-config#4939).
 #
-# A count, never a time: a time measures the Mac's load. The gate's own code runs, with four of its
-# readings counted by a copy that wraps them, as test-slack-drafts-code-loaders-shell-input.sh wraps
+# Counts, not times, wherever a count can hold it: a time measures the Mac's load, so the one timed
+# case compares two searches in the same run. The gate's own code runs, with its readings and looks
+# counted by a copy that wraps them, as test-slack-drafts-code-loaders-shell-input.sh wraps
 # one to make it fail. Kept apart from the code loaders suites (test-slack-drafts-code-loaders.sh and
 # the four cut from it, #3624) so none grows past its wall clock; the helpers are copied
 # from test-slack-drafts-made-lines.sh as they are. Nothing a case names is ever run.
