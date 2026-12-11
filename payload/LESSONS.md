@@ -491,6 +491,11 @@ for reference; L6 was reviewed and deliberately not adopted.
   migration applied in production, the live site serving the new commit, behavior
   confirmed in a production build. CI must exercise the artifact production actually
   runs. (20 issues, 5 repos)
+- **L915. A check comparing a live system's configuration with the copy shipped in the
+  deployed build reads every change made on the live side first as drift until the deploy
+  lands, so a finding must be seen again by a later run before it pages.** (bidspoke#5002, 2026-12-10)
+  NO CHECK: which comparisons span a deploy is a design judgment no scan can see
+  SHORT: A check of live config against the deployed build's copy reads a config first change as drift until deploy, so page only when the next run sees it too.
 - **L581. A merge or conflict resolution that writes its result to the LOCAL copy must read
   back the SHARED copy and confirm the merged entries are there before reporting success,
   because a merge that resolved correctly and a merge that also propagated produce the

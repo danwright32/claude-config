@@ -7,7 +7,7 @@
 // Every count is a join a script can run over the lines the mod writes. A count whose line no
 // module writes yet answers as not measured, never as zero.
 
-import { KINDS_OF_WORK, WHAT_IT_IS_FOR } from './offer-format-4.ts'
+import { KINDS_OF_WORK, WHAT_IT_IS_FOR, isFields } from './offer-format-4.ts'
 import { pairingName, samePairing, type KindOfWork, type Pairing, type PairingsRead, type WhatItIsFor } from './pairings-format-1.ts'
 import { DIR_SHOWN, ERRORS, FORMAT, linesIn, type Lines } from './records.ts'
 
@@ -29,9 +29,13 @@ export const NOT_WRITTEN_YET: readonly string[] = [HOLD_KIND, SEEDED_KIND]
 /** Every kind of line the review counts from, by the file it is written to. */
 export const COUNTED_KINDS = {
   decisions: ['offered', 'picked', 'declined', 'claimed', 'exempt', 'released', 'paired', SEEDED_KIND, 'result', 'owed', 'owed-due', 'owed-answered', 'owed-typed'],
-  events: ['loaded', 'refused', WOULD_HOLD_KIND, HOLD_KIND, 'exemption-crossed', 'unseen-change', 'owed-withdrawn', 'result-missing'],
+  events: ['loaded', 'refused', WOULD_HOLD_KIND, HOLD_KIND, 'exemption-crossed', 'unseen-change', 'owed-withdrawn', 'result-missing', 'offers-read'],
   errors: ['error'],
 } as const
+/** How long Claude Code waits for a guard to answer before it refuses the call. */
+export const GUARD_LIMIT_MS = 10_000
+/** A read of the stored offers before a merge slower than this sends the weekly line by itself: half the limit, so it is said before merges are refused. */
+export const SLOW_OFFERS_READ_MS = GUARD_LIMIT_MS / 2
 /** The verdicts of a result the review counts by name. */
 export const COUNTED_VERDICTS = ['met', 'short', 'unjudged', 'pending'] as const
 
@@ -79,6 +83,8 @@ export type Tallies = {
   pairs: PairTally[]
   unlabeled: number
   released: number
+  /** Picks left out because their job was offered again and Dan answered the offer made in their place. */
+  offeredAgain: number
   seeded: { measured: boolean; count: number }
   exempt: { byReason: [string, number][]; crossed: number }
   pairings: PairingsRead
@@ -92,10 +98,14 @@ export type Tallies = {
   typed: { times: number; questions: number }
   mergesNoResult: number
   judged: { count: number; median: number; p90: number; max: number }
+  /** The reads of the stored offers a merge judgment timed, and the slowest of them with how many offers it read. */
+  offersRead: { count: number; slowest?: { ms: number; offers: number } }
   errors: number
 }
 
 const text = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined)
+// The offers whose pick a line says its offer was made in place of, from the line's `replaced` list.
+const picksReplaced = (v: unknown): string[] => (Array.isArray(v) ? v.flatMap((x: unknown) => (isFields(x) && x.what === 'pick' && typeof x.offer === 'string' ? [x.offer] : [])) : [])
 const timeOf = (v: unknown): number | undefined => {
   const s = text(v)
   if (s === undefined) return undefined
@@ -140,6 +150,8 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
   }
   const picks = new Map<string, { t: number; k: KindOfWork; f: WhatItIsFor; picked: string; recommended: unknown }>()
   const results = new Map<string, { t: number; verdict: unknown }>()
+  const offeredInPlace = new Map<string, string>()
+  const answeredOffers = new Set<string>()
   const declined = new Map<string, number>()
   const byReason = new Map<string, number>()
   const paired: { t: number; k: unknown; f: unknown }[] = []
@@ -162,6 +174,7 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
   const recommended: Tallies['recommended'] = { answered: 0, followed: 0, judge: { met: 0, metFollowed: 0, notMet: 0, notMetFollowed: 0 } }
   let typedTimes = 0
   const typedAt = new Set<string>()
+  const offersRead: Tallies['offersRead'] = { count: 0 }
 
   const each =(name: keyof Records, take: (kind: string, t: number, session: string, l: Record<string, unknown>) => void) => {
     const src = records[name]
@@ -193,8 +206,12 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
   each('decisions', (kind, t, session, l) => {
     const offer = text(l.offer)
     const subject = text(l.subject)
-    if (kind === 'offered') step(session, { t, n: n++, what: 'offered' })
-    else if (kind === 'picked' || kind === 'declined') {
+    if (kind === 'offered') {
+      step(session, { t, n: n++, what: 'offered' })
+      // The last offer made in place of a pick is the one the guard keeps for it.
+      if (offer !== undefined) for (const old of picksReplaced(l.replaced)) offeredInPlace.set(old, offer)
+    } else if (kind === 'picked' || kind === 'declined') {
+      if (offer !== undefined) answeredOffers.add(offer)
       if (!among(KINDS_OF_WORK, l.kindOfWork) || !among(WHAT_IT_IS_FOR, l.whatItIsFor)) {
         if (inWindow(t)) unlabeled += 1
         return
@@ -282,6 +299,12 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
     } else if (kind === 'result-missing') {
       const offer = text(l.offer)
       if (offer !== undefined && inWindow(t)) missing.set(offer, Math.max(missing.get(offer) ?? 0, t))
+    } else if (kind === 'offers-read') {
+      const offers = count(l.offers)
+      if (ms !== undefined && offers !== undefined && inWindow(t)) {
+        offersRead.count += 1
+        if (offersRead.slowest === undefined || ms > offersRead.slowest.ms) offersRead.slowest = { ms, offers }
+      }
     }
   })
 
@@ -343,6 +366,16 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
     }
     for (const held of open.values()) held.into.nothing += 1
     if (refusedRun) offers.neverFollowed += 1
+  }
+
+  // A pick whose job was offered again, once Dan answered the offer made in its place, is the same
+  // job as that answer: counted once, under the later offer where he picked there.
+  let offeredAgain = 0
+  for (const [old, by] of offeredInPlace) {
+    const pick = picks.get(old)
+    if (pick === undefined || !answeredOffers.has(by)) continue
+    picks.delete(old)
+    if (inWindow(pick.t)) offeredAgain += 1
   }
 
   // The picks, by pairing. A release and a seeded pass write no picked line, so neither is one.
@@ -413,6 +446,7 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
     pairs: [...pairs.values()].sort((a, b) => b.asked + b.bigger + b.noneBigger - (a.asked + a.bigger + a.noneBigger) || pairingName(a).localeCompare(pairingName(b))),
     unlabeled,
     released,
+    offeredAgain,
     seeded: { measured: measured(SEEDED_KIND), count: seeded },
     exempt: { byReason: [...byReason].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])), crossed },
     pairings,
@@ -424,6 +458,7 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
     typed: { times: typedTimes, questions: typedAt.size },
     mergesNoResult,
     judged: { count: times.length, median: at(0.5), p90: at(0.9), max: times[times.length - 1] ?? 0 },
+    offersRead,
     errors,
   }
 }
@@ -505,7 +540,7 @@ export const reviewLines = (t: Tallies): string[] => {
     )
   }
   if (t.unlabeled > 0) out.push(`  ${many(t.unlabeled, 'answer')} carried a label outside the two lists, or no pick, and ${t.unlabeled === 1 ? 'is' : 'are'} in no pairing.`)
-  out.push(`  Left out of the picks: ${many(t.released, 'release')}, ${t.seeded.measured ? many(t.seeded.count, 'seeded pass', 'seeded passes') : 'seeded passes not measured (nothing writes a line for one yet)'}.`)
+  out.push(`  Left out of the picks: ${many(t.released, 'release')}, ${t.seeded.measured ? many(t.seeded.count, 'seeded pass', 'seeded passes') : 'seeded passes not measured (nothing writes a line for one yet)'}, ${many(t.offeredAgain, 'pick')} whose job was offered again.`)
 
   out.push('', 'Exemptions')
   out.push(`  By reason: ${t.exempt.byReason.length ? t.exempt.byReason.map(([reason, n]) => `${reason} ${n}`).join(', ') : 'none recorded'}.`)
@@ -540,6 +575,12 @@ export const reviewLines = (t: Tallies): string[] => {
       ? `  Judgement time: ${many(t.judged.count, 'timed call')}, median ${t.judged.median} ms, 9 in 10 within ${t.judged.p90} ms, longest ${t.judged.max} ms. A call is timed only where it wrote a would have held line or a change seen afterwards.`
       : '  Judgement time: not measured (no line in these records carries a time).',
   )
+  const slowest = t.offersRead.slowest
+  out.push(
+    slowest !== undefined
+      ? `  Reads of the stored offers before a merge: ${t.offersRead.count} timed, the slowest ${slowest.ms} ms over ${many(slowest.offers, 'offer')}.`
+      : '  Reads of the stored offers before a merge: not measured (no merge was judged against stored offers in these records).',
+  )
   out.push(`  Errors of the mod's own: ${t.errors}.`)
   return out
 }
@@ -562,7 +603,9 @@ const TAIL = `Ask this session to run the review and go through these with you: 
 /**
  * The weekly line, or null on a week with nothing for Dan to look into. It speaks for a mod that
  * never started, which is what keeps a silent week meaning a healthy one, and for errors, questions
- * left unanswered, merges with no result, exemptions over their bar and a file that cannot be read.
+ * left unanswered, merges with no result, exemptions over their bar, a file that cannot be read and
+ * a read of the stored offers before a merge slower than SLOW_OFFERS_READ_MS. A line that goes out
+ * names the slowest such read.
  */
 export const weeklyLine = (records: Records, now: number, last?: number): string | null => {
   const since = weeklySince(now, last)
@@ -578,5 +621,11 @@ export const weeklyLine = (records: Records, now: number, last?: number): string
   if (t.owed.overdue > 0) parts.push(`${many(t.owed.overdue, 'question')} it owes you unanswered for over a day`)
   if (t.mergesNoResult > 0) parts.push(`${many(t.mergesNoResult, 'merge')} of a bigger pick with no result recorded`)
   if (t.exempt.crossed > 0) parts.push(`${many(t.exempt.crossed, 'exemption')} that grew past ${t.exempt.crossed === 1 ? 'its' : 'their'} bar`)
-  return parts.length ? `${HEAD} ${parts.join('; ')}. ${TAIL}` : null
+  const slowest = t.offersRead.slowest
+  const slowRead = slowest !== undefined && slowest.ms > SLOW_OFFERS_READ_MS
+  if (slowest !== undefined && slowRead)
+    parts.push(`its slowest read of the stored offers before a merge took ${slowest.ms} ms over ${many(slowest.offers, 'offer')}, more than half the ${GUARD_LIMIT_MS} ms Claude Code gives a guard to answer before it refuses the merge`)
+  // A read under the bar is nothing to look into on its own, so it is named only on a line going out anyway.
+  const named = slowest !== undefined && !slowRead ? ` Its slowest read of the stored offers before a merge took ${slowest.ms} ms over ${many(slowest.offers, 'offer')}.` : ''
+  return parts.length ? `${HEAD} ${parts.join('; ')}.${named} ${TAIL}` : null
 }

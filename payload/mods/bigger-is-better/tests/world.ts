@@ -254,7 +254,11 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     // The Claude Code this world says it is: left unset, one whose store answers with versions;
     // null, one that cannot say which it is.
     release?: string | null
+    // How far the test clock moves while the store answers one read of a stored offer.
+    offerReadMs?: number
   } = { appendFails: [], rotated: {}, running: {} }
+  // Every read the store answered, by key.
+  const storeAsks = { gets: {} as Record<string, number> }
   // Every process the guard asked ps about, by number.
   const looked: number[] = []
   const clock = mock.clock(on, { now: T0 })
@@ -274,9 +278,12 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     versions[key] = before + 1
   }
   on('store.get', ($, e) => {
+    storeAsks.gets[e.key] = (storeAsks.gets[e.key] ?? 0) + 1
     if (ctl.getFails) return { deny: 'the store could not be read' } as never
     const asked = e as StoreAsk
-    return (ahead.storeGet?.(asked) ?? (asked.isVersioned ? { value: copy(store[e.key]), version: ver(e.key) } : { value: copy(store[e.key]) })) as never
+    const answer = ahead.storeGet?.(asked) ?? (asked.isVersioned ? { value: copy(store[e.key]), version: ver(e.key) } : { value: copy(store[e.key]) })
+    if (ctl.offerReadMs !== undefined && e.key.startsWith('offer:')) return clock.advance(ctl.offerReadMs).then(() => answer) as never
+    return answer as never
   })
   on('store.set', ($, e) => {
     if (ctl.setFails) return { deny: 'the store could not be written' } as never
@@ -439,7 +446,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
   const seedEvents = (bytes: number) => {
     appended[`${dir}/events.jsonl`] = (JSON.stringify({ v: 1, kind: 'loaded' }) + '\n').repeat(Math.ceil(bytes / 24) + 1)
   }
-  return { clock, ctl, store, versions, land, logs, debug, appended, pages, ran, looked, asked, sentWhole, tools, typed, decisions, events, errors, written, seedEvents, dir }
+  return { clock, ctl, store, storeAsks, versions, land, logs, debug, appended, pages, ran, looked, asked, sentWhole, tools, typed, decisions, events, errors, written, seedEvents, dir }
 }
 
 export type W = ReturnType<typeof world>
@@ -677,6 +684,10 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     // The text of the mod's exempt pairings file, where it is not the empty list, and the file failing to be read with these words.
     pairings?: string
     pairingsFails?: string
+    // Folders on disk that are in no checkout, with everything under each: the engine answers that
+    // each is there, and mod-kit finds no working tree around it. A path outside every checkout
+    // that is not listed here is not on disk.
+    outside?: string[]
     // Folders removed from disk: a program started in one fails to start, as the engine's spawn
     // does, and the engine answers that each is not there.
     gone?: string[]
@@ -754,12 +765,13 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   const ok = (stdout: string): Run => ({ exitCode: 0, stdout, stderr: '' })
   const answer = (r: Run) => ({ value: { ...r, isStdoutTruncated: false, isStderrTruncated: false } }) as never
 
-  // A checkout is there until a test removes it, and so are the root folder and the home folder
-  // itself; nothing else is.
+  // A checkout is there until a test removes it, and so are the root folder, the home folder itself
+  // and each folder a test put outside every checkout; nothing else is.
+  const isOutside = (path: string) => (tctl.outside ?? []).some(o => path === o || path.startsWith(`${o}/`))
   on('fs.exists', ($, e) =>
     (tctl.existsFails?.includes(e.path)
       ? { deny: `EIO: i/o error, stat '${e.path}'` }
-      : { value: !isGone(e.path) && (e.path === '/' || e.path === HOME || rootOf(e.path) !== undefined) }) as never,
+      : { value: !isGone(e.path) && (e.path === '/' || e.path === HOME || rootOf(e.path) !== undefined || isOutside(e.path)) }) as never,
   )
   on('fs.read', ($, e) => {
     if (e.path.endsWith('/pairings.json')) {

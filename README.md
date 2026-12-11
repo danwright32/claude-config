@@ -4641,7 +4641,15 @@ real engine by `tests/test-session-id-agreement.sh`, claude-config#1575). A rate
 answer to any read or update pauses every look in the session for GitHub's Retry-After, the reset
 time of an allowance it reports spent, or, for a burst limit naming no time, a minute doubling while
 it holds; the wait is said as a rate limit, with a heartbeat inside any wait longer than two
-minutes. A run waiting for its turn (below) leaves GitHub to the run holding it (claude-config#2715):
+minutes. Bulk reads give way to merges (claude-config#4841): every script that reads GitHub in
+bulk (lists, pages, loops over items) sends its calls through `hooks/lib/gh-allowance.sh`, or its
+Python twin `gh_allowance.py`, which reads the allowance from each answer's own headers, judged
+per bucket (GraphQL by GraphQL, REST by REST), and stops the run once what is left is under
+`GH_ALLOWANCE_FLOOR` (500 of 5,000, scaled to the bucket's limit). It says it stopped for the
+allowance, how much is left and when it resets in ET, exits 75 (or the reader's own documented
+code), and never prints a partial answer as a whole one. `tools/gh-bulk-scan.py`, run by
+`tests/test-gh-allowance-scan.sh`, fails on a script that reads in bulk without it, and
+`--unseen` lists the readers it cannot see. A run waiting for its turn (below) leaves GitHub to the run holding it (claude-config#2715):
 on 2026-11-10 one session's 102 merge logs held 2,845 waits on that cap, 251 of them by the run
 holding the turn, with a median of 8 runs in line behind it. A run in line reads the turn, and the
 line moving, from the queue on this Mac, and reads GitHub only every ten minutes
@@ -5108,10 +5116,30 @@ holds under `ALLOW_RED_MERGE=1` too (claude-config#4839): with that override the
 the pull request and refuses a branch under `merge-line/`. Three refusals that leave no one pull
 request to read hold under it as well: two merges in one command, a merge through the GitHub API
 that nothing can name, and a folder holding more than one checkout. The override lifts the rules
-about the checks. A pull request the gate could name and still not read under the override (gh or
-jq missing, GitHub not answering after the usual tries, an answer naming no branch) passes, since
-the override is the stated remedy for a pull request GitHub will not answer about, and the gate says beside the merge that
-its branch could not be checked. Under the override every call to gh is stopped at one deadline,
+about the checks and no other rule (claude-config#4867). It used to end the gate once the branch
+was read, so a merge let past a red check was also let through behind its base, unpinned, and
+around its repository's own merge tool. Those three rules have words of their own
+(`ALLOW_BEHIND_MERGE=1`, `ALLOW_UNPINNED_MERGE=1`, `SKIP_MERGE_TOOL=1`) and each holds under
+`ALLOW_RED_MERGE=1`, so a merge that needs more than one rule lifted carries each rule's word.
+Their refusals under the override say the checks were let past, never that the pull request is
+green. A repository with nothing that could have judged the pull request (no checks, and no
+workflow that runs on pull requests) leaves as it does without the override, with no base or pin
+asked for. A pull request the gate could name and still not read under the override (gh, jq or
+python3 missing, GitHub not answering after the usual tries) passes, since
+the override is the stated remedy for a pull request GitHub will not answer about, and the gate
+says beside the merge each rule that could not be checked: the one about `merge-line/`, the up to
+date rule and the commit pin, each of those two left out where its own word is in the command,
+and the merge tool's rule where it could not be asked. In a checkout that rule reads only the
+folder and who is calling, so it is asked before any such pass and the override alone does not
+lift it there; it stays among the unknown for a repository named with `--repo`, whose tool is read
+from GitHub, and where python3 is missing and the folder carries no tool, since nothing then read
+whether the command names another repository. A command the gate could not read at all (a
+library that will not load, neither jq nor python3, a payload that is no call) passes under the
+override with the same notice, naming all four rules, each left out where its own word is in the
+payload. And where gh answers and names no branch, the gate judges what it did answer: the up to
+date rule and the commit pin are asked, and a merge they let by carries a notice that the rule
+about `merge-line/` alone could not be checked. Under the override every call to gh is
+stopped at one deadline,
 25 seconds from the hook's start (a setting, not measured, inside the hook's 30 second timeout,
 past which the harness blocks the merge), so a GitHub that never answers ends in that notice
 (`hooks/test-block-red-merge.sh`).
@@ -5256,8 +5284,11 @@ already exists), so those rows are counted with no lookup. For older rows, which
 a commit comes from one batched GraphQL query per repository per 50 commits, held
 to `PR_REVIEW_REPORT_CALL_BUDGET` (100 by default); whatever the budget does not reach is reported as
 UNMEASURED with its count. Before the first call it reads the allowance left and refuses to start,
-exit 75, when that is under the budget plus `PR_REVIEW_REPORT_RATE_MARGIN` (1000, kept wide because one reading of the allowance is approximate:
-GitHub answered two different GraphQL windows for one token within a second, #1014). It never fetches
+exit 75, when that is under the budget plus the floor every bulk reader keeps for merges
+(`GH_ALLOWANCE_FLOOR`, see the gh-poll section). One reading of the allowance is approximate
+(GitHub answered two different GraphQL windows for one token within a second, #1014), so every
+lookup's own answer is judged again, and one under the floor holds the rest as UNMEASURED and ends
+the run with exit 75 (#4841). It never fetches
 into a checkout: a final head the checkout lacks is fetched into a scratch repository that borrows
 the checkout's objects read only. `--no-github` asks GitHub nothing.
 
@@ -5309,6 +5340,52 @@ without the marker starting its next line), and in all 13 the line the quote sta
 the finding was about. The other 10 did neither and stay unplaced. Each review records the two as
 `across` and `past_end` in `placement=`, and the report counts them under how placed; a mark now only
 ever says neither, and the report's shape count reads the older marks.
+
+#### Override words on a merge (#4867)
+
+An override word typed in front of a merge (`WORD=1 <the same command>`) lifts one rule, its own.
+`hooks/lib/merge-overrides.tsv` is the one table of which word lifts which rule, for every hook the
+hooks block registers that reads a merge: the merge gates, the two hooks that act after a merge
+(the quiz, and the merge of main into dev), and the gate on Monitor. This table is that file, row
+for row:
+
+| Hook | Word | What it lifts |
+|---|---|---|
+| `block-red-merge.sh` | `ALLOW_RED_MERGE=1` | The rules about the checks: one red or unfinished, none where some were due, a workflow run still to finish, a pull request it could not read. |
+| `block-red-merge.sh` | `SKIP_MERGE_TOOL=1` | The rule that a repository carrying its own merge tool merges through it. |
+| `block-red-merge.sh` | `ALLOW_BEHIND_MERGE=1` | The rule that the head holds the current tip of its base branch. |
+| `block-red-merge.sh` | `ALLOW_UNPINNED_MERGE=1` | The rule that the merge pins the commit at the head. |
+| `require-verification-run.sh` | `ALLOW_UNVERIFIED_MERGE=1` | The whole gate: the passing verification run each touched area needs, and the screenshots check, which is a part of it. |
+| `require-verification-run.sh` | `ALLOW_NO_SCREENSHOTS=1` | The screenshots check alone, never the run records. |
+| `require-changelog-tag.sh` | `ALLOW_UNTAGGED_MERGE=1` | The rule that the change carries a changelog record, except for a pull request labeled changelog/announce, which is judged in full. |
+| `pr-review-gate.sh` | `SKIP_PR_REVIEW=1` | The rule that the lessons review of the head has finished and its findings were read. |
+| `check-closing-merge.sh` | `SKIP_CLOSING_CHECK=1` | The rule about closing words in the pull request's body. |
+| `pr-merge-quiz.sh` | `SKIP_PR_QUIZ=1` | The quiz asked after a merge. |
+| `sync-main-to-dev.sh` | `SKIP_MAIN_DEV_SYNC=1` | The merge of main into dev after a merge into main. |
+| `check-work-names-merge.sh` | none | No override word. |
+| `design-score-gate.sh` | none | No override word. |
+| `lessons-merge-gate.sh` | none | No override word. |
+| `monitor-action-gate.sh` | none | No override word. |
+
+A word that lifts a second rule widens every use of it, and nothing where it is typed says so.
+That has shipped twice, and was found by reading both times, because each rule was only ever tried
+against its own word: the merge tool's rule and the commit pin shared one word (#347), and
+`ALLOW_RED_MERGE=1` let a merge past three rules that each had a word of their own (#4867).
+`hooks/test-merge-override-scope.sh` holds three things to the file. Each hook reads exactly the
+words its rows name, so a new word needs a row saying which rule it lifts, and a hook that reads a
+merge needs a row even when it takes none. The table above says what the rows say. And for a hook
+that takes more than one word (`block-red-merge.sh` and `require-verification-run.sh` today), each
+rule's refusal is produced by the real hook against a stand in gh and tried with no word, with
+each word alone and with each pair of words: the merge is refused unless one of the words given
+lifts that rule, and a refusal names the rule's own word. So a word that lets a merge past a rule
+that is not its own fails the suite, and so does a rule the suite holds no case for.
+
+A row can record one rule as a part of another, and lifting a rule lifts its parts: the
+screenshots check is a part of the verification gate, so `ALLOW_UNVERIFIED_MERGE=1`, which lifts
+the whole gate, lifts it too, while `ALLOW_NO_SCREENSHOTS=1` lifts it alone. A rule no word lifts
+(a branch under `merge-line/`, a pull request labeled `changelog/announce`) has no row, and its own
+hook's suite holds it. What the suite cannot see is a word read in a spelling other than the two
+the hooks use (a glob in a case, and a grep), unless its name starts `ALLOW_` or `SKIP_`.
 
 #### A pull request opens only once its branch's reviews are done (#4358)
 
@@ -9746,14 +9823,20 @@ main's last 5 readable trees (its `STREAK` setting). It reads each tree's provin
 through that run, and that run's `part-unmeasured-<n>` records, whose retention went from 1 day to
 7 for this. A tree with no live green record, or whose run handed back fewer records than it had
 parts, is skipped and never read as measured; fewer than 5 readable trees in main's newest 20 is a
-warning that the streak was not measured, never a pass. Suite: `tools/test-ci-cold-cost-streak.sh`.
+warning that the streak was not measured, never a pass. Since #4870 two lines start with those
+words, the cold check's (both gates judging the reference commit's copy) and this tree's own copy's
+(suite-live, which fails no run alone), so the streak reads either one running out, and a tree
+holding lines of both causes is counted under each. Where the cold check's reading was past its
+share on a change that touched nothing it read, the gate's own cost has passed its share, cut by
+cutting the gate or accepted by naming a later reference commit. Suite:
+`tools/test-ci-cold-cost-streak.sh`.
 
 The same tool, on the same walk, asks a second question of those trees (#3863, #4370): has any cost
 row of the drafts gate's suites run close to its limit across them. One run is held to each row's
 limit, with room for one run's scatter, so a steady rise smaller than that room passes on every run
 until one change crosses the limit and fails a pull request that did little to cause it. The rows
 are every one the drafts suites print: the main suite's cold row and every other case of its cost
-log, the scripts suite's budget row (how much of the gate's 11 seconds, a budget it sets and not a measurement, judging
+log, suite-live included (below), the scripts suite's budget row (how much of the gate's 11 seconds, a budget it sets and not a measurement, judging
 `bash payload/hooks/test-pr-review.sh` took, #4328) and the runners suite's two long lines rows
 (#4427). Each part keeps the cost lines `python3 tools/gate-cost-rows.py keep` picks out of its log
 and hands them on as `part-cost-rows-<part>`, kept 7 days; the part that ran the main suite still
@@ -9767,7 +9850,20 @@ row's own middles on a healthy main pass 0.800 more often than once in 2,000 win
 rows have lines of their own, measured on 2026-12-10 over 93 runs that proved main's trees
 (three-lessons 0.928, one-lesson 0.826, short-budget 0.841, the budget row 0.813, long-lines-binds
 0.944, long-lines-outside 0.826). The cold row's line is 0.958, refit on 2026-12-10 from the nine
-main runs that turned main red (#4870). The four controls, which the
+main runs that turned main red (#4870). Since #4870 the cold row reads the reference commit's copy
+of `tests/test-claude-sync.sh` (the reference gate, below), so its share moves only when the gate's
+own code does, never with an edit to `claude-sync`, its libs, the suite or a program the suite
+names. On that input the share sits near 0.82 on the Mac, so 0.958 is loose until it is refit from
+the first nine main runs on the frozen input, which #4870 holds. The line has one home,
+`ROW_LINES` in `tools/gate-cost-rows.py`: the two suites that test the rule read it from there and
+make every reading near it from it. This tree's own copy of the suite is judged cold on every run
+too, as suite-live, and no run fails on it alone: it moves with every edit to what it reads, so it
+is watched here instead, by a line of its own, 0.896. Its limit's headroom was refit on 2026-12-10
+from main's 20 runs that read this same judgement as the cold row, so their middle sits at 0.850
+of it, and the line is fitted from those runs the way the cold row's was. A suite-live red says to
+cut what judging the suite costs, in the suite or in the gate, and never that a pull request will
+fail on it.
+The four controls, which the
 main suite holds to read past their limit, say so in their record, and are red when their middle
 falls under 1.200 of it. The limit a run printed is the suite's own figure for that runner, so no
 row's limit is copied anywhere. A run the suite called unmeasured printed its step clock readings
@@ -9960,7 +10056,16 @@ Four cost cases are held to a reference gate, not to a number of units (#4054, #
 three lessons, the short budget case and the cold check of `bash tests/test-claude-sync.sh`. The
 suite unpacks the tree of one fixed commit (`cost_reference commit` in
 `payload/hooks/test-slack-drafts-only-gate.sh`) and, right after each case's own readings, has that
-commit's gate judge the same line from an empty cache on the same machine. The case fails when its
+commit's gate judge the same line from an empty cache on the same machine. For the cold check both
+gates judge that commit's own copy of `tests/test-claude-sync.sh` (#4870): until then the case's gate
+judged this tree's copy, which reaches this tree's `claude-sync` and libs, so every edit to them,
+and one `/bin/mkdir` path the suite named that the gate read in full on Linux, moved the share with
+no change to the gate. On the frozen input today's gate read 5.30 s against the reference gate's
+5.81 on the Mac (least of three, 2026-12-10), a share of about 0.82. This tree's own copy is judged
+cold as well, as suite-live, read against its own limit in units (74 on macOS, 29.3 percent over
+the same line off it) and printed, failing no run alone: main's runs watch its share, so a slowdown
+only this tree's suite brings on is seen there. Its cache is the one the warm case reads back. A
+case held to the reference gate fails when its
 least reading is more than its share over the reference gate's least reading: 16.5 percent for one
 lesson and the short budget case, 13 for three lessons, 11 for the cold check. Why: over 431 attempts
 of the tests workflow from 2026-11-27 to 2026-12-03 the same gate work read up to 30 percent apart in
@@ -10004,7 +10109,9 @@ The reference gate is handed a phase log of its own wherever the case's gate is 
 timing its phases is work the gate does only when asked.
 It costs each run of the suite more cold judgements: reference readings for each of the four cases
 (two at least, and a third after each later reading still past its limit; none where there is no
-reference tree), the slowed copy's own readings of the gate that must fail against the gate itself,
+reference tree), the cold judgement of this tree's own `tests/test-claude-sync.sh` beside the frozen
+one (#4870, about 6 s on the Mac and 6 to 12 s on a runner, estimated), the slowed copy's own
+readings of the gate that must fail against the gate itself,
 a second count of how often
 `claude-sync` is read, and real judgements of a made script of 4,000 commands.
 
@@ -17342,10 +17449,15 @@ cover still take such a path. A checkout in the middle of a rebase is read as on
 rebased, and one on no branch as part of its repository, both from mod-kit's reading. No claim is
 kept for a checkout on no branch, since no merge would end it and no result could be recorded for
 it: the main session's claim there is refused, logged `detached`, with the way out, and a builder's
-is kept for the issue its dispatch names (#4743). A claim written over a live claim under another
-offer says so in its answer. With no dispatch it is told to stop and hand back both versions to the
-main session, with each route and when it fits, and a subagent can put a pass on record no other
-way. A
+is kept for the issue its dispatch names (#4743). With no dispatch a builder is told to stop and
+hand back both versions to the main session, with each route and when it fits, and a subagent can
+put a pass on record no other way. What the claim under a design call refuses is the design tool's
+own refusal (in `design-refused`, a checkout on no branch as `detached`): where it says what was
+left undone or which call to send again, nothing was bound and the call is the design call.
+A claim written over a live claim under another offer says so in its answer, and a claim
+or a cover that replaced passes the mod could not read says that too, with where each is kept, to
+a builder as to the main session (#4768). Every line of the decisions file that says its write
+replaced something lists it under `replaced`, in one shape whichever tool wrote it. A
 claim under a release or an urgent patch keeps a record beside its pass (`hooks/handed.ts`), so the
 agent's branch is judged at its merge as the main session's own: the deeper fix comes due when that
 branch merges, and a released job is sized against the version asked for. A reviewer's throwaway
@@ -17589,18 +17701,29 @@ back instead, since only the main session claims an offer. A pick of the version
 given in another session, an offer waiting or closed and a pick a dispatch names hold nothing, and
 no turn end is held. The hold and the result tool's refusal read "nothing names this offer" through
 one function (`hooks/unclaimed.ts`), so a merge is held exactly where a result would be refused for
-that reason. Each hold of #4638 for a merge the mod cannot place also stands where all that is at
-stake is such a pick; from a folder the mod could not follow, the merge is held for the pick unless
-a job or a record already held it, or it names the repository a job is kept for and its pull
-request was read and judged there, and the one step is a folder written out, since a pick names no
-repository to look in. A stored offer that does not read, that nothing names
-and that may be this session's, is said as the mod's own failure and holds nothing. Once a merge
-has returned, the
-pull request's size is written to `events.jsonl` (`merge-size`) beside the size the picked version
-stated, for a released job and one picked as asked too. One past `GREW_TEST_BAR` (three times its
-lines or its files) is a `grew` line in `decisions.jsonl`, and nothing is held for size until #4186
-sets the bar. Each session start in a repository lists the results due after shipping whose day has
-passed and the bigger picks whose pull request merged with no result, until one is recorded
+that reason. A job offered a second time says so on the new offer, with `replaces`, the id of the
+earlier offer (#4744): the mod cannot tell that two offers are one job, and 4 of the 20 bigger
+picks nothing named in a week on the work MacBook were a first offer followed within ten minutes
+by a second for the same job. The offer tool refuses, with the reason, a `replaces` that names
+anything but a bigger pick of this session that nothing names, keeps the link beside the offer
+(`hooks/replaced.ts`, since a stored offer's format is frozen), lists the pick under `replaced` on
+the offer's decisions line and shows Dan a line. The earlier pick stops counting as one nothing
+was built under once Dan answers the new offer, whichever way, and a new offer still waiting
+retires nothing: the merge hold then leaves it out, a refused result for it names the offer that
+replaced it, and the weekly review counts the job as one pick. An offer the main session makes
+without `replaces`, while it holds such picks, names them in its answer and says how to send it
+again as one of them (`hooks/again.ts`). Each hold of #4638 for a merge the mod cannot place also
+stands where all that is at stake is such a pick; from a folder the mod could not follow, the
+merge is held for the pick unless a job or a record already held it, or it names the repository
+a job is kept for and its pull request was read and judged there, and the one step is a folder
+written out, since a pick names no repository to look in. A stored offer that does not read, that
+nothing names and that may be this session's, is said as the mod's own failure and holds nothing.
+Once a merge has returned, the pull request's size is written to `events.jsonl` (`merge-size`)
+beside the size the picked version stated, for a released job and one picked as asked too. One
+past `GREW_TEST_BAR` (three times its lines or its files) is a `grew` line in `decisions.jsonl`,
+and nothing is held for size until #4186 sets the bar. Each session start in a repository lists
+the results due after shipping whose day has passed and the bigger picks whose pull request merged
+with no result, until one is recorded
 (`docs/mods-design.md`, "Results and the merge hold"). Since #4500 the mod keeps the jobs claimed
 under each offer in a record of the offer's own, beside the passes: a branch holds one pass, which
 names only the offer that claimed it last, so a result is recorded for a job whatever claimed its
@@ -17619,12 +17742,17 @@ The review is a script, run by hand or by a session Dan asks:
 `node --experimental-strip-types --no-warnings ~/.claude/hooks/lib/bigger-is-better-review.mjs`,
 with `--since YYYY-MM-DD` to count from a day on. It prints tallies only and writes no file: what
 followed each would have held line, picks by pairing, exemptions, every exempt pairing with the jobs
-it let through, questions unanswered, merges with no result and judgement time. A count nothing
-writes a line for yet prints as not measured, and a pairing with fewer picks than the test bar as
-not yet measured. The end of turn issue review carries one line about the guard, at most once a week
+it let through, questions unanswered, merges with no result, judgement time and how long each
+merge judgment's read of the stored offers took (an `offers-read` line in `events.jsonl` at every
+merge command, with its milliseconds, the offers it read and the picks it looked up, #4811). A
+count nothing writes a line for yet prints as not measured, and a pairing with fewer picks than the
+test bar as not yet measured. The end of turn issue review carries one line about the guard, at most
+once a week
 and only when something needs Dan: errors, a mod that never started, questions unanswered for over a
-day, merges with no result, exemptions past their bar, a record file that could not be read. A clean
-week says nothing. The week restarts in `~/.claude-bigger-is-better/weekly-line.stamp` only once the
+day, merges with no result, exemptions past their bar, a record file that could not be read, a read
+of the stored offers before a merge that took more than half the 10 seconds a guard has. A line that
+goes out names the week's slowest such read. A clean week says nothing. The week restarts in
+`~/.claude-bigger-is-better/weekly-line.stamp` only once the
 review carrying the line went out, and a suite never reaches the real records: under a test run or a
 redirected spool nothing runs unless `CLAUDE_BIGGER_IS_BETTER_DIR` names a folder
 (`docs/mods-design.md`, "Reviews and exempt pairings"). `tests/test-bigger-is-better-records.sh`

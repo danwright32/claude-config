@@ -55,7 +55,7 @@ import { LEFT_OPEN, dialogClosed, dialogOpened, elsewhereSaid, ownProcess, stand
 import { OFFER_ID, isFields, readAsking, type Asking, type Fields, type StoredPick } from './offer-format-4.ts'
 import { OFFER_TOOL, OfferUnread, answeredSaid, holdsAnswer, pickedAt, refusedOf, removesNothing, samePicker, storedOffer, versionBuilt, versionsSaid, type Picker, type Stored } from './offer.ts'
 import { statusFiles, statusRun } from './unseen.ts'
-import { CLAIM_TOOL, KEEP_DAYS, PASS_FORMAT, PATH_THERE, URGENT_REASON, ago, notOnDisk, passFor, passKept, passOf, storeRead, storeRemove, storeWrite, subjectAt, unkept, type Pass, type Subject } from './passes.ts'
+import { CLAIM_TOOL, KEEP_DAYS, PASS_FORMAT, PATH_THERE, URGENT_REASON, ago, notOnDisk, passFor, passKept, passOf, replacedBy, replacedSaid, storeRead, storeRemove, storeWrite, subjectAt, unkept, type Pass, type Subject } from './passes.ts'
 import { DECISIONS, event, headlessOf, logged, readRecords } from './records.ts'
 import { fault, ran, step } from './step.ts'
 import { TRIES } from './versions.ts'
@@ -1767,7 +1767,7 @@ async function takeUrgent($: EngineInterface, input: Record<string, unknown>, ca
     $,
     DECISIONS,
     'exempt',
-    { reason: URGENT_REASON, why: broken, kindOfWork: 'bug fix', subject: subject.key, lasting: subject.lasting, owed: id, ...(kept.replaced !== undefined ? { replaced: kept.replaced.kind } : {}) },
+    { reason: URGENT_REASON, why: broken, kindOfWork: 'bug fix', subject: subject.key, lasting: subject.lasting, owed: id, ...replacedSaid(replacedBy(kept)) },
     'write the decisions line for this urgent patch',
     `the pass stands in the guard's store and is missing from ${DECISIONS}`,
   )
@@ -1868,7 +1868,7 @@ async function takeRelease($: EngineInterface, input: Record<string, unknown>, c
     $,
     DECISIONS,
     'released',
-    { offer, owed: id, absent, read: who.read, kindOfWork: s.offer.kindOfWork, whatItIsFor: s.offer.whatItIsFor, subject: subject.key, lasting: subject.lasting, ...(kept.replaced !== undefined ? { replaced: kept.replaced.kind } : {}) },
+    { offer, owed: id, absent, read: who.read, kindOfWork: s.offer.kindOfWork, whatItIsFor: s.offer.whatItIsFor, subject: subject.key, lasting: subject.lasting, ...replacedSaid(replacedBy(kept)) },
     'write the decisions line for this release',
     `the release stands in the guard's store and is missing from ${DECISIONS}`,
   )

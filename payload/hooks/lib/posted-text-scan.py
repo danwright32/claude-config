@@ -18,8 +18,10 @@ names as the thing to run first.
   --budget  the seconds the whole run may take (default 100, which fits one command's default time
             limit). A run that spends it fails and says so; it never reports what it had by then.
 
-IT READS ONLY. Every call is a GET through `gh api --paginate --slurp`, or a GraphQL query. It posts
-nothing, edits nothing, and writes no file: the report is its standard output.
+IT READS ONLY. Every call is a GET through `gh api --paginate --slurp`, or a GraphQL query, each run
+through lib/gh_allowance.py, which pages the listing one call a page and stops the run at the
+GitHub allowance floor kept for merges. It posts nothing, edits nothing, and writes no file: the
+report is its standard output.
 
 THE CONTROL GOES FIRST (L1, L248). Before anything is read from the repository, a name taken from
 the lists at run time is planted on one line of a made up text, with a second text that holds no
@@ -55,7 +57,8 @@ A FAILURE IS NEVER A SHORT CLEAN RESULT (L98). A call that fails, a page that is
 for, an item missing the field its text is in, a text GitHub left out of an edit history answer, a
 history longer than one answer holds and a spent budget each end the run with exit 2.
 
-Exit: 0 none found in what was read; 1 at least one line names one (each listed); 2 could not check.
+Exit: 0 none found in what was read; 1 at least one line names one (each listed); 2 could not check;
+75 stopped at the GitHub allowance floor kept for merges (lib/gh_allowance.py), so it could not check.
 
 Volume, measured on this repository on 2026-11-24. The calls are one per branch and two per pull
 request updated in the window, run six at a time, and one per 50 texts for the edit history: a nine
@@ -71,7 +74,6 @@ import importlib.util
 import json
 import os
 import re
-import signal
 import subprocess
 import sys
 import threading
@@ -110,6 +112,13 @@ KINDS_READ = ("issue", "pull request", "comment", "review comment", "review", "c
 
 class Failed(Exception):
     """The scan could not be completed; the message says what could not be read."""
+
+
+# Every call keeps the GitHub allowance floor (lib/gh_allowance.py, claude-config#4841): once an
+# answer leaves the hour's allowance under it, the next call raises gh_allowance.Stopped and the
+# run ends with exit 75.
+sys.path.insert(0, HERE)
+import gh_allowance  # noqa: E402
 
 
 def load_library():
@@ -190,27 +199,20 @@ class Reader:
         with self.lock:
             self.calls += 1
         try:
-            # Its own process group, so a call stopped at the deadline takes with it the real gh
-            # the guard on PATH started (L321).
-            p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                 stdin=subprocess.DEVNULL, start_new_session=True)
+            # The helper runs gh in a process group of its own, so a call stopped at the deadline
+            # takes with it the real gh the guard on PATH started (L321).
+            p = gh_allowance.run(argv[1:], text=False, stdin=subprocess.DEVNULL,
+                                 timeout=min(CALL_TIMEOUT, left))
         except FileNotFoundError:
-            raise Failed("gh is not on PATH, so %s could not be read" % what)
-        try:
-            out, err = p.communicate(timeout=min(CALL_TIMEOUT, left))
+            raise Failed("bash is not on PATH, so gh could not be run to read %s" % what)
         except subprocess.TimeoutExpired:
-            try:
-                os.killpg(p.pid, signal.SIGKILL)
-            except OSError:
-                pass
-            p.communicate()
             if self.left() <= 0:
                 raise self.spent(what)
             raise Failed("gh did not answer for %s within %d seconds" % (what, CALL_TIMEOUT))
         if p.returncode != 0:
             raise Failed("gh could not read %s (exit %d): %s"
-                         % (what, p.returncode, err.decode("utf-8", "replace").strip()[:300]))
-        return out.decode("utf-8", "replace")
+                         % (what, p.returncode, p.stderr.decode("utf-8", "replace").strip()[:300]))
+        return p.stdout.decode("utf-8", "replace")
 
     def pages(self, path, of=list):
         """Every page of one GET. -> the items of every page (of=list), or the one object (of=dict)."""
@@ -558,6 +560,12 @@ def main(argv):
         gather_history(reader, got, progress)
         for label, text in got.texts:
             lib.scan_text(text, label, matcher, hits, odd)
+    except gh_allowance.Stopped as e:
+        sys.stdout.flush()
+        sys.stderr.write("%s posted-text-scan stopped before reading everything, because %s. A scan "
+                         "that could not read everything is not a clean one (%s); run it again after "
+                         "the reset.\n" % (gh_allowance.MARK, e.said, ISSUE))
+        return gh_allowance.STOP_EXIT
     except Failed as e:
         sys.stderr.write("posted-text-scan: %s. A scan that could not read everything is not a clean "
                          "one (%s).\n" % (e, ISSUE))

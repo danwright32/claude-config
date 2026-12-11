@@ -18,10 +18,18 @@
 #   RUN_URL  the workflow run, linked from what is posted
 #   GH_REPO  owner/name to post in; gh reads it, with GH_TOKEN
 # Exit 0 when nothing needed saying or it was posted; 1 when posting failed, which turns the run red,
-# and GitHub then emails whoever last changed the workflow's schedule.
+# and GitHub then emails whoever last changed the workflow's schedule; 75 when the run was already held
+# at the GitHub allowance floor kept for merges (payload/hooks/lib/gh-allowance.sh, #4841), so the
+# list was not read and nothing was posted, which turns the run red too. Its own list answering under
+# the floor still lets the report post: that one write is what Dan needs.
 set -uo pipefail
 
 LOGS="${1:-}"
+# shellcheck source=../payload/hooks/lib/gh-allowance.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../payload/hooks/lib/gh-allowance.sh" || {
+  echo "report-mods-on-newest-claude-code: payload/hooks/lib/gh-allowance.sh could not be loaded, so nothing was read or posted." >&2
+  exit 1
+}
 MARKER="<!-- mods-on-newest-claude-code -->"
 say(){ echo "report-mods-on-newest-claude-code: $*" >&2; }
 
@@ -68,8 +76,9 @@ $lines
 body_file="$(mktemp "${TMPDIR:-/tmp}/mods-newest-report.XXXXXX")" || { say "could not make a scratch file."; exit 1; }
 trap 'rm -f "$body_file"' EXIT
 
-open="$(gh issue list --state open --label mods --limit 200 --json number,body \
+open="$(gha_gh issue list --state open --label mods --limit 200 --json number,body \
   --jq "[.[] | select(.body | contains(\"$MARKER\"))][0].number // empty")" || {
+  gha_stopped && gha_stop_exit "report-mods-on-newest-claude-code, posting nothing,"
   say "gh could not list the open issues, so whether one is already open is unknown and nothing was posted."
   exit 1
 }

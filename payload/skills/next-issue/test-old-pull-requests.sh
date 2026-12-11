@@ -33,7 +33,11 @@ lacks(){ case "$3" in *"$2"*) check "$1" "unexpected [$2] in [$3]" ;; *) check "
 SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/old-pull-requests-test.XXXXXXXX")"
 trap 'rm -rf "$SCRATCH"' EXIT
 G="$SCRATCH/gh"
-printf '#!/bin/bash\nexec python3 -I %q "$@"\n' "$DIR/tests/fake-gh.py" > "$SCRATCH/gh-run"
+# Under GH_DEBUG=api it logs the allowance GHA_FAKE_ALLOWANCE names, as gh does (gh-allowance.sh).
+printf '#!/bin/bash\n. %q && gha_fake_log\nexec python3 -I %q "$@"\n' \
+  "$DIR/../../hooks/gh-allowance-fixtures/fake-log.sh" "$DIR/tests/fake-gh.py" > "$SCRATCH/gh-run"
+export GH_ALLOWANCE_STATE_DIR="$SCRATCH/allowance"; mkdir -p "$GH_ALLOWANCE_STATE_DIR"
+unset GHA_RUN GHA_FAKE_ALLOWANCE GH_ALLOWANCE_FLOOR 2>/dev/null || true
 chmod +x "$SCRATCH/gh-run"
 NOW=2026-12-08T12:00:00Z
 
@@ -382,6 +386,12 @@ run check 51 --now "$NOW"
 same "check: one no longer open exits 4" 4 "$code"
 run check
 same "check: needs a number" 2 "$code"
+# The single pull request check reads without the allowance floor (Dan, 2026-12-10, #4841): a merge
+# offered in /next-issue is what the floor keeps room for.
+GHA_FAKE_ALLOWANCE="graphql 100" run check 21 --now "$NOW"
+same "check: under the allowance floor still answers" 0 "$code"
+has "check: with its own answer" "MERGE #21" "$out"
+lacks "check: and never says it stopped for the allowance" "STOPPED FOR THE GITHUB ALLOWANCE" "$out$err"
 
 # ==== 6. nothing here closes or merges a pull request ====
 # A pull request is closed only on Dan's own pick in a picker that names it, so the helper holds no
@@ -439,6 +449,17 @@ if [ -f "$CHECKER" ]; then
 fi
 run count --now "$NOW"
 same "count: no repository at all is refused, never counted as none" 2 "$code"
+# Under the allowance floor kept for merges (gh-allowance.sh, #4841) nothing more is asked: each
+# repository not read says why, and the exit is the stop's own.
+rm -f "$G/prs-o_two.json.fail"
+GHA_FAKE_ALLOWANCE="graphql 100" run count --repo o/one --repo o/two --now "$NOW"
+same "count: a run stopped at the allowance floor exits 75" 75 "$code"
+has "count: says it stopped for the allowance" "STOPPED FOR THE GITHUB ALLOWANCE" "$err"
+has "count: a repository not read is FAILED, naming the allowance" "FAILED	o/two	STOPPED FOR THE GITHUB ALLOWANCE" "$out"
+lacks "count: never counted as none" "REPO	o/two" "$out"
+# gh's own words about the accounts signed in on this Mac ask GitHub nothing, so they are not counted.
+same "count: GitHub is asked once, the answer that showed the floor" 1 "$(grep -c -v '^auth ' "$G/calls")"
+has "count: the accounts are still read from this Mac, which spends none of the allowance" "auth status" "$(calls)"
 
 # ==== 9. the list is kept, so /next-issue reads GitHub for it once a day ====
 reset
