@@ -40,11 +40,13 @@
 # how many records it read and how many lines of the file it skipped as not a JSON object. Only the
 # waiting gaps' runs, jobs (each run's latest attempt, every page) and reviews are read, so a window
 # costs a page of runs, a page of jobs for each of those runs and one of reviews per waiting gap, plus
-# the listing and what the reuse and main_red lines read; the calls made are printed.
+# the listing and what the reuse and main_red lines read, and one GraphQL call per hundred merges for
+# the tree line; the calls made are printed.
 #
 # Each window prints one line (merges, gaps, waiting gaps, the share of gaps under 20 minutes, the
 # median waiting gap, merges with no record, calls) and a line per part (median, p75, how many gaps
-# measured it, nearest rank). Then two lines about the window's runs, each with its own calls:
+# measured it, nearest rank). Then three lines about the window's runs and merges, each with its own
+# calls:
 #
 #   reuse     of the window's green pull request runs that carry the step tests.yml runs only when a
 #             run stands on an earlier green run of the same tree ("Reused a green run of this exact
@@ -57,6 +59,12 @@
 #             failure the pull request's own run did not show, with their run ids; how many such pull
 #             requests were red themselves, and how many runs could not be judged (no pull request
 #             merged as that commit, or none of its runs of that workflow finished green or red).
+#
+#   tree      of the window's merges, how many have a merge commit whose tree is exactly the tree of
+#             the head that merged, the code that passed its checks, read from GitHub's GraphQL API in
+#             one query for each hundred merges (MERGE_GAP_TREE_BATCH, a test seam). A merge is judged
+#             only where GitHub names its merge commit's tree and the pull request's last commit is
+#             the head that merged; the rest are counted as could not be judged, never as a match.
 #
 # Each refuses, as unmeasured too-many-runs, more runs to read than MERGE_GAP_MAX_RUNS (default
 # 1000, the most GitHub lists for a filtered query); a refusal is not a failure of the report. With more than one window, a spread line gives the min, median and max
@@ -383,12 +391,48 @@ main_red_report(){   # main_red_report <since epoch> <until epoch>
   say "main_red: window $label red_after_green_pr=$green${green_ids:+ (runs ${green_ids// /, })} of $n failed push runs on main; $pr_red whose pull request was red itself; $unjudged could not be judged, calls=$((calls - c0))"
 }
 
+# Pull requests asked for in one GraphQL query, a test seam; GitHub's first: argument stops at 100.
+tree_batch="${MERGE_GAP_TREE_BATCH:-100}"; [[ "$tree_batch" =~ ^[1-9][0-9]*$ ]] && [ "$tree_batch" -le 100 ] || usage "MERGE_GAP_TREE_BATCH must be a whole number from 1 to 100."
+
+tree_report(){   # tree_report <since epoch> <until epoch>
+  local label="$(iso "$1")..$(iso "$2")" c0="$calls" n chunk num q same diff unj
+  if [ -z "$list_ok" ]; then say "tree: window $label UNMEASURED: GitHub did not answer for the closed pull requests into the default branch."; failed=1; return; fi
+  jq -s -r --argjson s "$1" --argjson u "$2" "$JQ_DEFS merges(\$s; \$u) | .[].n" "$work/pulls" > "$work/tree-nums"
+  n="$(grep -c . "$work/tree-nums")"
+  if [ "$n" -eq 0 ]; then say "tree: window $label merges=0: no merge to compare, calls=0"; return; fi
+  : > "$work/tree-verdicts"
+  # The window's merges, tree_batch to a line, each line one query naming each pull request p<number>.
+  awk -v b="$tree_batch" '{ printf "%s%s", $0, (NR % b == 0 ? "\n" : " ") } END { if (NR % b) printf "\n" }' "$work/tree-nums" > "$work/tree-chunks"
+  while read -r chunk; do
+    [ -n "$chunk" ] || continue
+    q="query { repository(owner: \"${repo%%/*}\", name: \"${repo#*/}\") {"
+    for num in $chunk; do
+      q="$q p$num: pullRequest(number: $num) { headRefOid mergeCommit { oid tree { oid } } commits(last: 1) { nodes { commit { oid tree { oid } } } } }"
+    done
+    q="$q } }"
+    if ! api graphql -f query="$q" || ! printf '%s' "$ans" | jq -e '(.errors | not) and ((.data.repository | type) == "object")' >/dev/null 2>&1; then
+      say "tree: window $label UNMEASURED: GitHub did not answer for the trees of the merges."; failed=1; return
+    fi
+    # A merge is judged only where GitHub names its merge commit's tree and the pull request's last
+    # commit is the head that merged.
+    printf '%s' "$ans" | jq -r --arg nums "$chunk" '.data.repository as $r | $nums | split(" ")[] | $r["p" + .] as $p
+      | if $p == null or ($p.mergeCommit.tree.oid // null) == null then "unjudged"
+        else (($p.commits.nodes // []) | last) as $c
+          | if $c == null or $c.commit.oid != $p.headRefOid or ($c.commit.tree.oid // null) == null then "unjudged"
+            elif $c.commit.tree.oid == $p.mergeCommit.tree.oid then "same" else "different" end
+        end' >> "$work/tree-verdicts"
+  done < "$work/tree-chunks"
+  same="$(grep -c '^same$' "$work/tree-verdicts")"; diff="$(grep -c '^different$' "$work/tree-verdicts")"; unj="$(grep -c '^unjudged$' "$work/tree-verdicts")"
+  say "tree: window $label same_tree=$same/$((same + diff)) merges whose merge commit has the merged head's tree; $unj of $n could not be judged, calls=$((calls - c0))"
+}
+
 printf 'prev\tpr\tgap\tbusy\trecord\tturn_wait\tsettle_wait\tupdate_to_first_job\tci\tlessons_review\tapproval_wait\tpoll_lag\tmerge\tother\trunner_queue\tunsplit_before_ci\tunsplit_after_green\n' > "$work/pairs"
 : > "$work/medians"
 for (( i = 0; i < windows; i++ )); do
   window_report $(( last_until - (i + 1) * len )) $(( last_until - i * len ))
   reuse_report $(( last_until - (i + 1) * len )) $(( last_until - i * len ))
   main_red_report $(( last_until - (i + 1) * len )) $(( last_until - i * len ))
+  tree_report $(( last_until - (i + 1) * len )) $(( last_until - i * len ))
 done
 if [ "$windows" -gt 1 ]; then
   if [ -s "$work/medians" ]; then

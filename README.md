@@ -5003,17 +5003,49 @@ files under `~/.claude/state/merge-gap/` (`MERGE_GAP_DIR`), never into a reposit
 it also says how many green pull request runs stood on an earlier green run of the same tree, read
 from the step tests.yml runs only on a reuse (unmeasured, never 0, where no run carries that step),
 and how many failed push runs on main merged a pull request whose own last run of that workflow was
-green, with their run ids and how many could not be judged.
+green, with their run ids and how many could not be judged. It also counts, per window, the merges
+whose merge commit has exactly the tree of the head that merged, read from GitHub's GraphQL API in one
+query for each hundred merges; a merge whose merge commit GitHub does not name, or whose pull request's
+last commit is not the head that merged, is counted as could not be judged, never as a match
+(claude-config#4833).
 `hooks/lib/merge-ahead.sh` is the line's own script, run as a child process and never sourced, whose
 every subcommand exits 0 with one parsable answer line and exits non zero only when it crashed.
-`price` gives billed minutes per merged pull request over a window: from the jobs API (every run
-created in the window, every job of every attempt rounded up to whole minutes, self hosted jobs at 0
-and reported apart, refused above `MERGE_AHEAD_PRICE_MAX_RUNS` runs, 500 by default and never above
-GitHub's 1,000), or with `--source billing` from the owner's billing usage report, a call a month,
-which dates usage by its own UTC day. `price-runs` prices runs the caller names, and `eligible`
+`price` gives billed CI minutes per merged pull request over a window, each job priced at GitHub's
+own rate for its runner (claude-config#4833) and counted as Linux equivalent minutes: its dollars
+divided by the Linux rate in the rate table (`actions_linux`). The first field is in Linux minutes so
+that a spending level set in billed minutes (the brake's, #4772) keeps its meaning across runner
+types: a Linux minute in a private repository counts as one, and a minute on a dearer runner as its
+rate over the Linux rate. A public repository's standard runners cost nothing,
+so they read 0 there and their minutes are said apart. The answer gives the same total as `billed=`
+and in dollars as `usd=`. It reads from the jobs API (every run created in the window, every job of
+every attempt rounded up to whole minutes, self hosted jobs at 0 and reported apart, refused above
+`MERGE_AHEAD_PRICE_MAX_RUNS` runs, 500 by default and never above GitHub's 1,000), or with
+`--source billing` from the owner's billing usage report, a call a month, which dates usage by its
+own UTC day. The billing source's first field counts GitHub's gross amount (before any discount),
+so a private repository's included minutes never shrink it below the minutes the brake level was
+measured in. GitHub's price list says "The per-minute rates above determine the cost deducted from
+your included compute usage" (https://docs.github.com/en/billing/reference/actions-runner-pricing,
+read 2026-12-10), so a net amount is what is left after included usage. In a public repository a line discounted in full (its free standard runners) reads 0,
+as the jobs source reads it. `usd=` is the net amount, what was paid, and `list_usd=` the gross.
+Those are the field names GitHub's REST reference gives; which discounts land on which line has not
+been read from a real bill. The rates are
+`hooks/lib/github-runner-rates.json`, GitHub's price list with the day it was read and where: a
+standard runner is priced by its label, a larger Linux or Windows runner from the owner's hosted
+runner list by its platform and cores (by the runner's name in the job's labels, or by the job's
+runner group when every larger runner in it is one SKU), and a runner it has no rate for, a job in a
+group of its own that names no group included, is refused as `unknown-runner` with its labels, never
+priced as Linux or as 0. A runner list it cannot read is `api-error hosted runners`. Both sources
+give each SKU's minutes. `price-check` sets the jobs price at list rates beside the bill's gross
+amount for the same whole UTC days, and says so in `compared=`, so free and included minutes leave
+both alike. It prints how far apart they are, in Linux equivalent minutes and in dollars, each SKU's
+minutes on both sides and every rate the bill disagrees with. A bill it cannot read is `unmeasured`
+with the reason, never a gap of 0, and so is a window whose last day is today or later in UTC,
+since GitHub posts usage hours late. When GitHub changes its prices, re-read the price list, change
+the table and its date, and run `price-check` on a recent window.
+`price-runs` prices runs the caller names, and `eligible`
 judges from facts the caller passes whether the second pull request in line may be tested ahead of
 its turn, calling nothing itself, so the replay over past merges and the line judge by one rule.
-Both prices are said as `unreadable` with a reason, never as a zero (`hooks/test-merge-ahead.sh`,
+Every price is said as `unreadable` with a reason, never as a zero (`hooks/test-merge-ahead.sh`,
 `tools/test-merge-gap-report.sh`).
 
 The merge line is switched on per repository (claude-config#4770). The line changes no merge yet, apart from the refusal of a `merge-line/` branch described below, which holds in every repository. The
