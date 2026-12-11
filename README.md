@@ -9924,6 +9924,42 @@ same median (below); macOS keeps 67 of the least.
 Suite: `test-slack-drafts-held-once.sh`, which holds each reading by a count and saw each count
 fail on the gate as it was.
 
+The looks those readings serve were taken out on 2026-12-11 (#4939), with every verdict as it was,
+after #4887 took the one lesson and three lessons cost rows past their drift lines on main (0.844
+against 0.826 and 0.944 against 0.928 over nine runs). #4887 put an array run as a command inside a
+function of `claude-sync` (`"${held[@]}" call api ...`). The gate reads such a command as a line a
+`read` earlier in the text may have filled, so as fed by whatever feeds the function, and looks
+for the function's calls and for the calls of each function those stand in. Timed with each of
+#4887's constructs taken out of `claude-sync` in turn (seven interleaved readings each, load 13 to
+25, the personal MacBook, 2026-12-11), the array was the dear one: 2.961 s for one lesson with it and 2.925 s
+without, 4.902 s and 4.715 s for three, where taking out the call of
+`bash "$SYNC_SELF_PAYLOAD/hooks/lib/gh-allowance.sh"` moved neither (2.975 s and 4.881 s). Four
+looks passed over the whole text each time they were asked, and judging one lesson line asked the
+first of them 55 times and the second 96:
+
+- a function's calls, among every one of claude-sync's 19,468 commands (`held_calls`). The commands
+  are now filed under their first word as they are cut (`held_named`), so a look reads the calls
+  alone. A command inside the body asked about still stays uncut, and a command that cannot be cut
+  still ends the look where it did;
+- the compound commands around a command, twice over every one of the text (`held_feed`). They
+  are now put in the order they open, once (`held_around`);
+- an `exec < file` before a call given nothing of its own, among every command before it. Only
+  the commands holding the word are read (`held_execs`);
+- a text's read commands, by a pattern tried at every character of it (0.037 s of claude-sync's 1.3
+  million). It is tried only where one of its three words stands (`reads_in`, 0.007 s).
+
+In the same rounds on 2026-12-11 one lesson took 2.961 s before and 2.838 s after (4.2 percent less), and three
+4.902 s and 4.462 s (9.0 percent less); the tree before #4887 read 2.809 s and 4.574 s, where the
+two lines stand 3.0 and 2.9 percent over what that tree read on main. No limit and no line was
+changed. The helper is still read in full wherever `claude-sync` runs or sources it (the one call
+is 1,043 of the 23,710 commands the gate judges for a lesson line, by its step clock); holding one
+reading of a helper for every place that names it was the larger version of this change and was
+not built. The suite holds each look by a count that
+failed on the gate as it was (twelve functions: 4,356 looks at 336 commands and 288 at 12 compound
+commands; twelve calls under an `exec`: 4,002 looks at 337 commands), holds the read search to half
+the time of the search it replaces, and compares each new look with the one it replaces over 300
+scripts made up there and over `claude-sync` and its suite.
+
 Three things that pull request left were settled on 2026-11-21 (#3255), all measured that day on the
 personal MacBook with a unit at 0.097 s:
 
