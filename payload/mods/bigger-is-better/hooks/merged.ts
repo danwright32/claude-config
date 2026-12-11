@@ -19,9 +19,12 @@
 // merged (the pick is asked about again, and a failure is said again only after a read of it has
 // worked), and so is a pull request gh lists without saying whether or when it merged; what the
 // guard keeps of its looks, where it cannot be read, being said and costing a seek only the order
-// it asks in; a merge found by a look being said to Dan once, in the session that is looking once he
-// is there to read it, and never after a session start's list has said it; `mergedLooked` and
-// `mergedSaid` never throwing; and a look where the guard keeps no pick costing no write.
+// it asks in; one outage of what it keeps of its looks being said in one line at a session start,
+// and in one at a look, with what it costs; a merge found by a look being said to Dan once, in the
+// session that is looking once he is there to read it, and never after a session start's list has
+// said it; a merge a look found being said by that look where he is there, whether or not it could
+// be kept as still to say; `mergedLooked` and `mergedSaid` never throwing; and a look where the
+// guard keeps no pick costing no write.
 
 import type { EngineInterface } from 'claude-code'
 import { isCount, isTime } from './kept-values.ts'
@@ -47,8 +50,10 @@ const firstLine = (s: string) => s.trim().split('\n')[0] ?? ''
 export type Pick = { offer: string; subject: string; at: string; used: string; ended?: { at: string; pr?: number } }
 /** How a caller keeps that a pick merged with no result: what it wrote, or undefined where it wrote nothing. */
 export type Write<P, R> = (pick: P, main: string, pr: number | undefined, by: 'pass-ended' | 'github') => Promise<R | undefined>
-/** What a seek came to: each result written with its offer, and what it asked of GitHub. */
-export type Seek<R> = { written: { offer: string; result: R }[]; asked: number; found: number; failed: number; waiting: number }
+/** Whether a failure of what the guard keeps of its looks has been said in this session start or this look. */
+export type Outage = { said: boolean }
+/** What a seek came to: each result written with its offer, what it asked of GitHub, and whether it said a failure of what the guard keeps of its looks. */
+export type Seek<R> = { written: { offer: string; result: R }[]; asked: number; found: number; failed: number; waiting: number; outage: Outage }
 
 // ---- What the store keeps of the looks ----
 
@@ -100,6 +105,26 @@ async function soughtChanged($: EngineInterface, change: (s: Sought) => Sought |
   }
   throw new Error('what it keeps of its looks for merged picks was changed by another write each time it was tried')
 }
+
+// One step on the record. An outage of the store fails each such step of a session start or of a
+// look in turn, so the first to fail is said, with what the outage costs from there on, and one
+// that fails after it is not said again.
+async function recordStep<T>($: EngineInterface, outage: Outage, doing: string, so: string, work: () => Promise<T>): Promise<Stepped<T>> {
+  if (outage.said)
+    return work().then(
+      value => ({ value }),
+      (err: unknown) => ({ said: '', err }),
+    )
+  const s = await step($, doing, so, work)
+  if ('said' in s) outage.said = true
+  return s
+}
+
+// What an outage costs past the step it is said at: the steps after that one fail unsaid.
+const RESAID = 'a look after a command may say once more a pick this start lists as merged'
+const AT_NEXT_START = 'listed at the next session start in its repository and said by no look'
+const UNKEPT = `a merge this look finds with nobody there to read it may be ${AT_NEXT_START}`
+const SAID_LATER = 'each is said by a later look, or listed at the next session start in its repository'
 
 // ---- What GitHub is asked ----
 
@@ -169,7 +194,7 @@ export const earliestClaim = (picks: readonly { at: string }[]): number => {
 export async function picksMerged<P extends Pick, R>($: EngineInterface, picks: readonly P[], mains: readonly string[], write: Write<P, R>, look: { asks: number; mid: boolean }): Promise<Seek<R>> {
   const now = await $.clock.now()
   const done = new Set<string>()
-  const seek: Seek<R> = { written: [], asked: 0, found: 0, failed: 0, waiting: 0 }
+  const seek: Seek<R> = { written: [], asked: 0, found: 0, failed: 0, waiting: 0, outage: { said: false } }
   const keep = async (p: P, main: string, pr: number | undefined, by: 'pass-ended' | 'github') => {
     done.add(p.offer)
     const result = await write(p, main, pr, by)
@@ -192,12 +217,13 @@ export async function picksMerged<P extends Pick, R>($: EngineInterface, picks: 
   }
   if (!due.size) return seek
   // A record that cannot be read costs the order the picks are asked about in, and no more.
-  const read = await step(
+  const read = await recordStep(
     $,
+    seek.outage,
     'read when it last asked GitHub about the bigger picks',
     look.mid
-      ? 'they are asked about as if none had been asked about before: one asked about at the last look may be asked about again, and a read of GitHub that failed before may be said again'
-      : 'they are asked about as if none had been asked about before: the same ones may be asked about again before the others',
+      ? `they are asked about as if none had been asked about before: one asked about at the last look may be asked about again, a read of GitHub that failed before may be said again, and ${UNKEPT}`
+      : `they are asked about as if none had been asked about before: the same ones may be asked about again before the others, and ${RESAID}`,
     () => soughtAt($),
   )
   const before = 'said' in read ? EMPTY : read.value.sought
@@ -242,7 +268,7 @@ export async function picksMerged<P extends Pick, R>($: EngineInterface, picks: 
   }
   seek.failed = failed.length
   if (seek.asked)
-    await step($, 'keep when it asked GitHub about the bigger picks', 'the same ones may be asked about again before the others', () =>
+    await recordStep($, seek.outage, 'keep when it asked GitHub about the bigger picks', `the same ones may be asked about again before the others, and ${look.mid ? UNKEPT : RESAID}`, () =>
       soughtChanged($, s => {
         // A subject not asked about for a day is no longer anybody's: its pick has a result, or its checkout is gone.
         const kept = Object.fromEntries(Object.entries({ ...s.asked, ...asked }).filter(([, at]) => now - Date.parse(at) < DAY_MS))
@@ -259,25 +285,36 @@ const lookRef = { plugin: 'bigger-is-better', key: 'merged' } as const
 /** What a look is handed: the picks with no result and the main working trees they are kept for, how one found merged is kept, and the lines that say the ones named. */
 export type Open<P, R> = { picks: () => Promise<{ picks: P[]; mains: string[] }>; write: Write<P, R>; lines: (offers: readonly string[]) => Promise<string[]> }
 
-// The merges a look wrote down and nobody has said, said where Dan is there to read them. They
-// come off the record before they are said, over the version read, so two sessions looking at
-// once say them once between them.
-async function unsaidSaid($: EngineInterface, lines: Open<never, never>['lines']): Promise<void> {
-  const held = await soughtAt($)
+// The merges a look wrote down and nobody has said, said where Dan is there to read them. The
+// ones on the record come off it before they are said, over the version read, so two sessions
+// looking at once say them once between them. `unkept` are the ones this look found and could not
+// put on the record: no other look can read them, so they are said first and whatever the record does.
+async function unsaidSaid($: EngineInterface, lines: Open<never, never>['lines'], unkept: readonly string[], outage: Outage): Promise<void> {
+  const here = async () => {
+    const there = await absence($)
+    return there.absent === null && there.headless === false
+  }
+  const say = async (offers: readonly string[], said: readonly string[]) => {
+    for (const line of said) await $.ui.log(line)
+    if (said.length) await event($, 'result-missing-said', { offers: [...offers] })
+  }
+  if (unkept.length && (await here())) await say(unkept, await lines(unkept))
+  const read = await recordStep($, outage, 'read the merged picks it keeps as still to say', SAID_LATER, () => soughtAt($))
+  if ('said' in read) return
+  const held = read.value
   const offers = held.sought.unsaid
-  if (!offers.length) return
-  const there = await absence($)
-  if (there.absent !== null || there.headless !== false) return
+  if (!offers.length || !(await here())) return
   const said = await lines(offers)
-  if (!(await storeWrite($, SOUGHT_KEY, { ...held.sought, unsaid: [] }, held.version))) return
-  for (const line of said) await $.ui.log(line)
-  if (said.length) await event($, 'result-missing-said', { offers: [...offers] })
+  const taken = await recordStep($, outage, 'keep that it is saying the merged picks it kept as still to say', SAID_LATER, () => storeWrite($, SOUGHT_KEY, { ...held.sought, unsaid: [] }, held.version))
+  if ('said' in taken || !taken.value) return
+  await say(offers, said)
 }
 
 /**
  * A look for bigger picks merged with no result, once a command has returned. A session looks
  * once in SEEK_EVERY_MS, and of the sessions on this Mac one in SEEK_EVERY_MS asks GitHub. What it
- * finds is kept as still to say, and said in this session where Dan is there. Never throws.
+ * finds is kept as still to say, and said in this session where Dan is there; what it finds and
+ * cannot keep is said then too. Never throws.
  */
 export async function mergedLooked<P extends Pick, R>($: EngineInterface, open: Open<P, R>): Promise<void> {
   await step($, 'look for bigger picks whose pull request merged with no result', 'one that merged is found by a later look, or at the next session start in its repository', async () => {
@@ -287,24 +324,37 @@ export async function mergedLooked<P extends Pick, R>($: EngineInterface, open: 
     if (looked !== undefined && now - looked < SEEK_EVERY_MS) return
     await $.state.set(lookRef, { looked: now })
     const { picks, mains } = await open.picks()
+    let outage: Outage = { said: false }
+    const unkept: string[] = []
     if (picks.length) {
       const held = await soughtAt($)
       const due = held.sought.at === null || now - Date.parse(held.sought.at) >= SEEK_EVERY_MS
       // A write another session got in first is that session's look.
       if (due && (await storeWrite($, SOUGHT_KEY, { ...held.sought, at: iso(now) }, held.version))) {
         const seek = await picksMerged($, picks, mains, open.write, { asks: SEEK_BUDGET, mid: true })
+        outage = seek.outage
         const offers = seek.written.map(w => w.offer)
-        if (offers.length) await soughtChanged($, s => ({ ...s, unsaid: [...new Set([...s.unsaid, ...offers])] }))
+        // The seek has written these down, so a later look finds none of them: one this write does not keep is said by this look or by none.
+        if (offers.length) {
+          const kept = await recordStep($, outage, 'keep that the merged picks it found are still to say', `each is said now where Dan is there to read it, and otherwise ${AT_NEXT_START}`, () =>
+            soughtChanged($, s => ({ ...s, unsaid: [...new Set([...s.unsaid, ...offers])] })),
+          )
+          if ('said' in kept) unkept.push(...offers)
+        }
         if (seek.asked) await event($, 'merged-sought', { asked: seek.asked, budget: SEEK_BUDGET, found: seek.found, failed: seek.failed, waiting: seek.waiting })
       }
     }
-    await unsaidSaid($, open.lines)
+    await unsaidSaid($, open.lines, unkept, outage)
   })
 }
 
-/** A session start's list has said the picks of `offers` merged with no result, so no look says them after it. Never throws. */
-export async function mergedSaid($: EngineInterface, offers: readonly string[]): Promise<void> {
-  await step($, 'keep that this start said the picks merged with no result', 'a look after a command may say one of them once more', () =>
+/**
+ * A session start's list has said the picks of `offers` merged with no result, so no look says
+ * them after it. `outage` is the seek's of that start: a failure here after one it said is not
+ * said again. Never throws.
+ */
+export async function mergedSaid($: EngineInterface, offers: readonly string[], outage: Outage): Promise<void> {
+  await recordStep($, outage, 'keep that this start said the picks merged with no result', 'a look after a command may say one of them once more', () =>
     soughtChanged($, s => (s.unsaid.some(o => offers.includes(o)) ? { ...s, unsaid: s.unsaid.filter(o => !offers.includes(o)) } : undefined)),
   )
 }

@@ -229,7 +229,9 @@ test('a command returns before GitHub is asked anything about a merge it may hav
   expect(missing(w)).toHaveLength(1)
 })
 
-test('a merge found while Dan is away is written down then, and said once he is back, once', KIT_SCOPE_LIVE, async ($, on) => {
+// Whether a merge said once is said again is asked by the tests of that rule, which start from a
+// record written here and never from Dan being away, so neither rule's tests rest on the other's.
+test('a merge found while Dan is away is written down then, and said once he is back', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await app($, on)
   await built($, w)
   await w.clock.advance(HOUR)
@@ -246,9 +248,6 @@ test('a merge found while Dan is away is written down then, and said once he is 
   await bash($, w)
   expect(said(w)).toHaveLength(1)
   expect(said(w)[0]).toContain('(offer o1, pull request #34,')
-  await w.clock.advance(EVERY)
-  await bash($, w)
-  expect(said(w)).toHaveLength(1)
 })
 
 test('a merge found while Dan was away whose result the session has since recorded is not said when he is back', KIT_SCOPE_LIVE, async ($, on) => {
@@ -306,21 +305,63 @@ test('a session start asks GitHub about an issue a bigger pick covers, as a look
   expect(said(w)).toHaveLength(1)
 })
 
-test('a merge found while Dan was away that the next session start lists is not said again by a look after it', KIT_SCOPE_LIVE, async ($, on) => {
+/** What the guard keeps of its looks as a look leaves it at `at` with `offers` found merged and nobody there to read it: kept as still to say. */
+const leftUnsaid = (at: number, offers: string[]) => ({ v: 1, at: iso(at), asked: {}, failing: [], unsaid: offers })
+const failedLines = (w: TW) => w.logs.filter(l => l.startsWith(FAILED))
+
+test('a merge a look kept as still to say that the next session start lists is not said again by a look after it', KIT, async ($, on) => {
   const w = await app($, on)
   await built($, w)
   await w.clock.advance(HOUR)
   w.tctl.lists[BRANCH] = [{ number: 34, mergedAt: iso(T0 + 30 * MINUTE) }]
-  w.tctl.place = 'away'
+  // A look writes the merge down, and the record is then as one leaves it that could not say it.
   await bash($, w)
   expect(missing(w)).toHaveLength(1)
-  expect(said(w)).toEqual([])
-  w.tctl.place = undefined
+  w.store['merged-sought'] = leftUnsaid(T0 + HOUR, ['o1'])
+  const before = said(w).length
   await again($, w, 's2')
-  expect(said(w)).toHaveLength(1)
+  expect(said(w)).toHaveLength(before + 1)
+  expect(said(w).at(-1)).toContain('(offer o1, pull request #34,')
   await w.clock.advance(EVERY)
   await bash($, w)
-  expect(said(w)).toHaveLength(1)
+  expect(said(w)).toHaveLength(before + 1)
+})
+
+test("a merge another session's look takes to say first is not said by this one", KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await w.clock.advance(HOUR)
+  w.tctl.lists[BRANCH] = [{ number: 34, mergedAt: iso(T0 + 30 * MINUTE) }]
+  await bash($, w)
+  expect(missing(w)).toHaveLength(1)
+  await w.clock.advance(EVERY)
+  // Two sessions read the merge as still to say, and the other takes it off the record first.
+  const theirs = leftUnsaid(T0 + HOUR + EVERY, ['o1'])
+  w.store['merged-sought'] = theirs
+  w.tctl.race = { key: 'merged-sought', value: { ...theirs, unsaid: [] } }
+  const before = said(w).length
+  await bash($, w)
+  expect(w.tctl.race).toBeUndefined()
+  expect(said(w)).toHaveLength(before)
+  expect(failedLines(w)).toEqual([])
+})
+
+test("what another session wrote of its looks while a session start was asking GitHub is kept, and the start's own goes in over it", KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await w.clock.advance(HOUR)
+  w.tctl.lists[BRANCH] = [{ number: 34, mergedAt: iso(T0 + 30 * MINUTE) }]
+  // The other session's record lands between this start's read of the record and its write.
+  const other = `${APP}@15-other-job`
+  const theirs = { v: 1, at: iso(T0 + 50 * MINUTE), asked: { [other]: iso(T0 + 50 * MINUTE) }, failing: [other], unsaid: ['o7'] }
+  w.tctl.race = { key: 'merged-sought', value: theirs }
+  await again($, w, 's2')
+  expect(w.tctl.race).toBeUndefined()
+  expect(missing(w)).toEqual([['o1', 'github', 34, SUBJECT]])
+  expect(failedLines(w)).toEqual([])
+  const kept = w.store['merged-sought'] as typeof theirs
+  expect(Object.keys(kept.asked).sort()).toEqual([other, SUBJECT].sort())
+  expect({ ...kept, asked: { [other]: kept.asked[other] } }).toEqual(theirs)
 })
 
 test('a look whose claim of the ten minutes loses to another session asks GitHub nothing, and that session is left to ask', KIT, async ($, on) => {
@@ -374,6 +415,118 @@ test('a look that cannot read when the picks were last asked about says so, and 
   expect(said(w)).toHaveLength(1)
   expect(unreadLooks(w)).toHaveLength(1)
   expect(of(w.events(), 'merged-sought').at(-1)).toMatchObject({ asked: 1, found: 1, failed: 0 })
+})
+
+const UNKEPT = 'keep that the merged picks it found are still to say'
+const AT_NEXT_START = 'listed at the next session start in its repository'
+
+test('a merge a look found is said by that look where the guard could not keep it as still to say, and the look is not said to have failed', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await w.clock.advance(HOUR)
+  w.tctl.lists[BRANCH] = [{ number: 34, mergedAt: iso(T0 + 30 * MINUTE) }]
+  // Of the look's writes of the record, the third adds what it found to the merges still to say.
+  w.tctl.faultsOn = 'merged-sought'
+  w.tctl.writeFailsAt = 3
+  await bash($, w)
+  expect(missing(w)).toEqual([['o1', 'github', 34, SUBJECT]])
+  expect(said(w)).toHaveLength(1)
+  expect(said(w)[0]).toContain('(offer o1, pull request #34,')
+  expect(failedLines(w)).toHaveLength(1)
+  expect(failedLines(w)[0]).toContain(UNKEPT)
+  expect(failedLines(w)[0]).toContain('the store could not be written')
+  expect(of(w.events(), 'merged-sought').at(-1)).toMatchObject({ asked: 1, found: 1, failed: 0 })
+  await w.clock.advance(EVERY)
+  await bash($, w)
+  expect(said(w)).toHaveLength(1)
+  expect(failedLines(w)).toHaveLength(1)
+})
+
+test('a merge a look found with Dan away and could not keep as still to say is listed at the next session start in its repository, as the failure said', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await w.clock.advance(HOUR)
+  w.tctl.lists[BRANCH] = [{ number: 34, mergedAt: iso(T0 + 30 * MINUTE) }]
+  w.tctl.place = 'away'
+  w.tctl.faultsOn = 'merged-sought'
+  w.tctl.writeFailsAt = 3
+  await bash($, w)
+  expect(missing(w)).toHaveLength(1)
+  expect(said(w)).toEqual([])
+  expect(failedLines(w)).toHaveLength(1)
+  expect(failedLines(w)[0]).toContain(UNKEPT)
+  expect(failedLines(w)[0]).toContain(AT_NEXT_START)
+  w.tctl.place = undefined
+  await w.clock.advance(EVERY)
+  await bash($, w)
+  expect(said(w)).toEqual([])
+  await again($, w, 's2')
+  expect(said(w)).toHaveLength(1)
+  expect(said(w)[0]).toContain('(offer o1, pull request #34,')
+})
+
+const RESAID = 'a look after a command may say once more a pick this start lists as merged'
+
+test('a session start that cannot read what the guard keeps of its looks says so in one line, with what that costs', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await w.clock.advance(HOUR)
+  w.tctl.lists[BRANCH] = [{ number: 34, mergedAt: iso(T0 + 30 * MINUTE) }]
+  w.tctl.faultsOn = 'merged-sought'
+  w.tctl.readsLeft = 0
+  await again($, w, 's2')
+  expect(said(w)).toHaveLength(1)
+  expect(failedLines(w)).toHaveLength(1)
+  expect(failedLines(w)[0]).toContain('read when it last asked GitHub about the bigger picks')
+  expect(failedLines(w)[0]).toContain('the same ones may be asked about again before the others')
+  expect(failedLines(w)[0]).toContain(RESAID)
+})
+
+test('a session start that cannot write what the guard keeps of its looks says so in one line, with what that costs', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await w.clock.advance(HOUR)
+  w.tctl.lists[BRANCH] = [{ number: 34, mergedAt: iso(T0 + 30 * MINUTE) }]
+  // One pick a look wrote down and kept as still to say, and a second no look has asked about.
+  await bash($, w)
+  expect(missing(w)).toHaveLength(1)
+  w.store['merged-sought'] = leftUnsaid(T0 + HOUR, ['o1'])
+  const worktree = `${APP}/.claude/worktrees/14-faster-print`
+  w.trees[worktree] = onBranch('14-faster-print', [], { gitdir: `${APP}/.git/worktrees/14-faster-print` })
+  await built($, w, 'o2', `${worktree}/src/print.ts`)
+  w.tctl.lists['14-faster-print'] = [{ number: 35, mergedAt: iso(T0 + 2 * HOUR) }]
+  await w.clock.advance(2 * HOUR)
+  w.tctl.faultsOn = 'merged-sought'
+  w.tctl.writesLeft = 0
+  await again($, w, 's2')
+  expect(missing(w)).toHaveLength(2)
+  expect(said(w).at(-1)).toContain('found 2 bigger picks in app')
+  expect(failedLines(w)).toHaveLength(1)
+  expect(failedLines(w)[0]).toContain('keep when it asked GitHub about the bigger picks')
+  expect(failedLines(w)[0]).toContain('the store could not be written')
+  expect(failedLines(w)[0]).toContain(RESAID)
+})
+
+test('a look that loses what the guard keeps of its looks once it has begun says so in one line, and still says the pick that merged', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await w.clock.advance(HOUR)
+  w.tctl.lists[BRANCH] = [{ number: 34, mergedAt: iso(T0 + 30 * MINUTE) }]
+  // The look's own read of the record is answered, and every read after it refused.
+  w.tctl.faultsOn = 'merged-sought'
+  w.tctl.readsLeft = 1
+  await bash($, w)
+  expect(missing(w)).toEqual([['o1', 'github', 34, SUBJECT]])
+  expect(said(w)).toHaveLength(1)
+  expect(failedLines(w)).toHaveLength(1)
+  expect(failedLines(w)[0]).toContain('read when it last asked GitHub about the bigger picks')
+  expect(failedLines(w)[0]).toContain('the store could not be read')
+  expect(failedLines(w)[0]).toContain(AT_NEXT_START)
+  w.tctl.readsLeft = undefined
+  await w.clock.advance(EVERY)
+  await bash($, w)
+  expect(said(w)).toHaveLength(1)
+  expect(failedLines(w)).toHaveLength(1)
 })
 
 const failures = (w: TW) => w.logs.filter(l => l.startsWith(FAILED) && l.includes('ask GitHub whether the bigger pick'))

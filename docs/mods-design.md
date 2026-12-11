@@ -12052,6 +12052,19 @@ merged`, as before; about an issue, one GraphQL question for the issue's
   so and asks as if none had been asked about before. A session start still lists what
   merged and the results it has. A look may ask about one it asked about at the last look,
   and may say again a read of GitHub that was already failing.
+- **One outage of the record, one line (#4938).** An outage of the store fails each step on
+  the record in turn: at a session start the read, the write of what was asked and the write
+  that takes what the list said off `unsaid`, which were three lines about one outage. Every
+  step on the record now runs through `recordStep` with the `Outage` of its start or its look
+  (the seek hands it back on its `Seek`). The first step to fail is said, with what the outage
+  costs from there on, and a step that fails after it is neither said again nor kept in the
+  errors file. A failed read of GitHub is no part of this and keeps its own line.
+- **What a look found is said whether or not it was kept (#4938).** The write that adds what
+  a look found to `unsaid` is a step of its own. The seek has written those picks down by
+  then, so no later look finds them: where the write fails, the look holds the offers itself
+  and says them, where Dan is there, before it reads the record. Where he is not, they are
+  listed at the next session start in their repository and said by no look, and the failure's
+  line says so.
 
 Not covered, each known:
 
