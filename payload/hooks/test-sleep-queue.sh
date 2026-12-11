@@ -282,6 +282,35 @@ check_has "named as GitHub not answering in time" "GitHub did not answer within 
 check_eq "within one deadline, not the hang" yes "$(inside_hang "$WORK/hanggh" "$t1")"
 check_eq "the stand-in gh really ran, and is stopped" "ran stopped" "$(ran_and_stopped "$WORK/hanggh")"
 
+# The real gh path under the GitHub allowance floor (#4841): the answer that leaves the allowance
+# under it is the last call made, and the reads after it fail saying they stopped for the allowance,
+# so the queue is refused for that reason, never offered from what was read.
+mkdir -p "$WORK/floorbin" "$WORK/allowance"
+cat > "$WORK/floorbin/gh" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >> "$WORK/floor-calls"
+. "$DIR/gh-allowance-fixtures/fake-log.sh" && gha_fake_log graphql 200
+case "\$1 \$2" in
+  "repo view") echo '{"nameWithOwner":"danwright32/claude-config"}' ;;
+  *) echo '{}' ;;
+esac
+EOF
+chmod +x "$WORK/floorbin/gh"
+out="$(PATH="$WORK/floorbin:$PATH" SLEEP_QUEUE_SOURCE= GHA_RUN=floor-case GH_ALLOWANCE_STATE_DIR="$WORK/allowance" sleep_queue "$ROOT" s1 "${GOAL[@]}")"; rc=$?
+check_eq "#4841 under the allowance floor the queue is refused" 3 "$rc"
+check_has "#4841 ... saying it stopped for the allowance" "STOPPED FOR THE GITHUB ALLOWANCE" "$out"
+# gh's words about the accounts signed in on this Mac ask GitHub nothing, so they still run.
+check_eq "#4841 ... after the one call to GitHub that read it" 1 "$(grep -c -v '^auth ' "$WORK/floor-calls")"
+# A run already stopped when the queue is asked for: the read that finds an account is held, and
+# that is the reason given, with the allowance left, never that no account is signed in.
+: > "$WORK/floor-calls"
+out="$(PATH="$WORK/floorbin:$PATH" SLEEP_QUEUE_SOURCE= GHA_RUN=floor-case GH_ALLOWANCE_STATE_DIR="$WORK/allowance" sleep_queue "$ROOT" s1 "${GOAL[@]}")"; rc=$?
+check_eq "#4841 a run already under the floor is refused" 3 "$rc"
+check_has "#4841 ... as held by the allowance floor" "the GitHub allowance floor held the read" "$out"
+check_has "#4841 ... with the allowance left" "200 of 5000" "$out"
+check_not "#4841 ... never as no account signed in" "no signed in GitHub account" "$out"
+check_eq "#4841 ... and GitHub is asked nothing" 0 "$(grep -c . "$WORK/floor-calls")"
+
 # The goal's issues, in the goal's order, still judged by every exclusion but priority.
 printf '{"number":12,"title":"Theirs","labels":[],"author":{"login":"somebody-else"},"state":"OPEN"}' > "$FX/issue-12.json"
 printf '{"number":8,"title":"Low","labels":[{"name":"priority-p4"}],"author":{"login":"danwright32"},"state":"OPEN"}' > "$FX/issue-8.json"

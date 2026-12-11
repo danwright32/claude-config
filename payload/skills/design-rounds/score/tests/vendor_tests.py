@@ -29,7 +29,11 @@ EXPECTED = {
     "shared-playwright.json": os.path.join(SCORE_DIR, "shared-playwright.json"),
     "headless_chrome.py": os.path.join(SCORE_DIR, "headless_chrome.py"),
     "vendor-score.py": TOOL,
+    # The GitHub allowance helper score_github.py calls gh through (claude-config#4841).
+    "gh_allowance.py": os.path.join(SKILL_DIR, "..", "..", "hooks", "lib", "gh_allowance.py"),
+    "gh-allowance.sh": os.path.join(SKILL_DIR, "..", "..", "hooks", "lib", "gh-allowance.sh"),
 }
+HOOK_LIB_FILES = ("gh_allowance.py", "gh-allowance.sh")
 
 passed = 0
 failed = 0
@@ -66,10 +70,14 @@ def sha(path):
 
 def upstream(name):
     """A claude-config of our own, laid out as the real one is, which a test can move on."""
-    root = os.path.join(T, name, "design-rounds")
+    root = os.path.join(T, name, "skills", "design-rounds")
     os.makedirs(os.path.join(root, "score"))
+    lib = os.path.join(T, name, "hooks", "lib")
+    os.makedirs(lib)
     for dest, src in EXPECTED.items():
         to = os.path.join(root, dest) if dest in ("design_file.py", "headless-dom.sh") else os.path.join(root, "score", dest)
+        if dest in HOOK_LIB_FILES:
+            to = os.path.join(lib, dest)
         shutil.copy(src, to)
     return os.path.join(root, "score")
 
@@ -116,6 +124,11 @@ p = subprocess.run([sys.executable, "-I", os.path.join(V, "design_score.py"), "f
                    capture_output=True, text=True, env=ENV, cwd=T)
 check("the vendored design_score.py reads a design's frames with only its own folder",
       p.returncode == 0 and '"f1"' in p.stdout, p.stdout + p.stderr)
+p = subprocess.run([sys.executable, "-I", "-B", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import score_github, gh_allowance; "
+                    "print(gh_allowance.HELPER.parent == __import__('pathlib').Path(sys.argv[1]).resolve())", V],
+                   capture_output=True, text=True, env=ENV, cwd=T)
+check("the vendored score_github.py calls gh through the allowance helper copied beside it (#4841)",
+      p.returncode == 0 and p.stdout.strip() == "True", p.stdout + p.stderr)
 if shutil.which("node"):
     app = os.path.join(T, "app")
     os.makedirs(app)
@@ -215,6 +228,9 @@ check("after the refresh it matches again", rc == 0, out)
 # 11. claude-config's copy found where it is installed, ~/.claude, when nothing names one.
 installed = os.path.join(HOME, ".claude", "skills", "design-rounds")
 shutil.copytree(os.path.dirname(U), installed)
+# hooks/lib beside skills, where the allowance helper is installed.
+shutil.copytree(os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(U))), "hooks"),
+                os.path.join(HOME, ".claude", "hooks"))
 rc, out = run("check", V2)
 check("with nothing named, claude-config's copy in ~/.claude is compared", rc == 0 and "matches claude-config" in out, out)
 with open(os.path.join(installed, "design_file.py"), "a") as fh:
