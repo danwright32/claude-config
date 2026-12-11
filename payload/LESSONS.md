@@ -9223,6 +9223,12 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A plan shipped with its own audit unresolved is read as THE plan, so file the correction as a gating issue alongside the phase issues.
 
 ## Cross-system reliability
+- **L916. When a job moves to a different login or service account, every trigger, flow or webhook
+  its writes set off in the other system runs with that account's permissions, so list those
+  automations and what each needs before the switch, because their failures land in the other system
+  where nothing on our side sees them.** (bidspoke#5020, 2026-12-11)
+  NO CHECK: the triggers live in each external system's own config, so no repository check can enumerate them; bidspoke#5020 tracks a per port script
+  SHORT: A job moved to a new login runs every trigger its writes fire under that login, so list those triggers and what each needs before switching.
 - **L907. A count kept by reading a value and writing it back plus one on an eventually consistent
   store, such as Workers KV, loses increments when a writer reads a stale copy, so keep any count an
   alert depends on where writes are ordered (a Durable Object or a database row).** (bidspoke#4868, 2026-12-09)
