@@ -27,6 +27,7 @@
 reads_under() {
   python3 -B - "$@" <<'PY' 2>&1
 import json, os, re, sys
+sys.stdout.reconfigure(errors="replace")
 under = os.path.realpath(sys.argv[2]).rstrip(os.sep) + os.sep
 PATHS = ("read", "head", "isfile", "isdir", "exists", "lexists", "islink", "realpath", "listdir", "dirsplit", "glob")
 def asked_in(d, root=under):
@@ -34,7 +35,7 @@ def asked_in(d, root=under):
     for name in sorted(os.listdir(d)):
         if not name.endswith(".json") or name.startswith("parse-"):
             continue
-        with open(os.path.join(d, name)) as f:
+        with open(os.path.join(d, name), encoding="utf-8", errors="replace") as f:
             entry = json.load(f)
         kept += 1
         for q in entry["reads"]:
