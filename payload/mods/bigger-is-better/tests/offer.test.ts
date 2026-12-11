@@ -532,7 +532,7 @@ test('the call a session is handed asks under the offer own id', () => {
 
 test('the tool takes evidence before verdicts: the labels, the job, each version, the ceiling, then the reason and last the recommendation', () => {
   const top = OFFER_SCHEMA.properties
-  expect(Object.keys(top)).toEqual(['kindOfWork', 'whatItIsFor', 'subject', 'now', 'asked', 'bigger', 'noBigger', 'reason', 'recommended'])
+  expect(Object.keys(top)).toEqual(['kindOfWork', 'whatItIsFor', 'replaces', 'subject', 'now', 'asked', 'bigger', 'noBigger', 'reason', 'recommended'])
   expect(Object.keys(top.asked.properties)).toEqual(['what', 'size', 'risk', 'removes', 'removesPaths', 'recurringCost', 'safetyControls', 'gets', 'change', 'plan', 'breaks', 'noticedBy'])
   expect(Object.keys(top.bigger.properties)).toEqual(['what', 'size', 'risk', 'removes', 'removesPaths', 'recurringCost', 'safetyControls', 'change', 'plan', 'breaks', 'noticedBy', 'ceilingBasis', 'ceilingLabel', 'promises'])
   expect(Object.keys(top.now.properties)).toEqual(['text', 'number'])

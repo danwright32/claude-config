@@ -1369,14 +1369,20 @@ kept_and_handed(){ # kept_and_handed <workflow> <keep step> <upload step> <artif
   done
   body="$(step_run_body "$1" parts "$2")"
   if [ -n "$body" ]; then
-    d="$TMPROOT/kept-$4"; rm -rf "$d"; mkdir -p "$d/with" "$d/without"
+    d="$TMPROOT/kept-$4"; rm -rf "$d"; mkdir -p "$d/with" "$d/frozen" "$d/without"
     printf '%s\n' "PASS test-a.sh" \
       "          note: drafts gate on Linux, bash tests/test-claude-sync.sh from an empty cache: at 68.4 (10.66 s of processor time, unit 0.156 s, ceiling 80.0, samples 68.4) (#3167)" \
       "          note: drafts gate phases on Linux, bash tests/test-claude-sync.sh cold (#3170): 6.884 s" > "$d/with/run-all-tests.log"
+    # The note as it reads where both gates judge the reference commit's copy of the suite (#4870).
+    printf '%s\n' "PASS test-a.sh" \
+      "          note: drafts gate on Linux, bash tests/test-claude-sync.sh as it stands at e360e95f9 from an empty cache: at 68.4 (10.66 s of processor time, unit 0.156 s, ceiling 80.0, samples 68.4) (#3167)" \
+      "          note: drafts gate phases on Linux, bash tests/test-claude-sync.sh as it stands at e360e95f9 cold (#3170): 6.884 s" > "$d/frozen/run-all-tests.log"
     printf '%s\n' "PASS test-a.sh" "          note: drafts gate phases on Linux, bash tests/test-claude-sync.sh cold (#3170): 6.884 s" > "$d/without/run-all-tests.log"
-    (cd "$DIR/.." && RUNNER_TEMP="$d/with" bash -e -c "$body") > /dev/null 2>&1 || out="$out the keep step failed on a log holding the note;"
-    [ "$(cat "$d/with/$5" 2>/dev/null)" = "$(sed -n 2p "$d/with/run-all-tests.log")" ] \
-      || out="$out from a log holding the note it kept '$(head -c 200 "$d/with/$5" 2>&1)';"
+    for s in with frozen; do
+      (cd "$DIR/.." && RUNNER_TEMP="$d/$s" bash -e -c "$body") > /dev/null 2>&1 || out="$out the keep step failed on a log holding the $s note;"
+      [ "$(cat "$d/$s/$5" 2>/dev/null)" = "$(sed -n 2p "$d/$s/run-all-tests.log")" ] \
+        || out="$out from a log holding the $s note it kept '$(head -c 200 "$d/$s/$5" 2>&1)';"
+    done
     (cd "$DIR/.." && RUNNER_TEMP="$d/without" bash -e -c "$body") > /dev/null 2>&1 || out="$out the keep step failed on a log without the note;"
     [ ! -e "$d/without/$5" ] || out="$out from a log without the note it still left a record;"
   else
