@@ -1,0 +1,32 @@
+# merge-overrides.tsv: every override word a hook that reads a merge takes, and the one rule it
+# lifts. An override word is one typed in front of a merge (WORD=1 <the same command>) that a hook
+# reads as leave to pass what it would refuse, or to leave out what it would do.
+#
+# This is the one home of which word lifts which rule. test-merge-override-scope.sh holds every
+# hook the hooks block registers that reads a merge to it: a hook reads exactly the words its rows
+# name, the README's table says what the rows say, and where a hook takes more than one word, each
+# word alone and each pair of them is tried against every rule's refusal, and a word that lets a
+# merge past a rule that is not its own fails the suite (claude-config#4867).
+#
+# A row is five fields with a tab between them:
+#   the hook's file
+#   the word, without its =1, or - for a hook that takes none
+#   a short name for the rule the word lifts, which the suite's cases are named by, or -
+#   the rule this one is a part of, or -. Lifting a rule lifts its parts, so a word may let a merge
+#     past a rule that is a part of its own, and past no other.
+#   what the word lifts, as the README says it
+block-red-merge.sh	ALLOW_RED_MERGE	checks	-	The rules about the checks: one red or unfinished, none where some were due, a workflow run still to finish, a pull request it could not read.
+block-red-merge.sh	SKIP_MERGE_TOOL	merge-tool	-	The rule that a repository carrying its own merge tool merges through it.
+block-red-merge.sh	ALLOW_BEHIND_MERGE	up-to-date	-	The rule that the head holds the current tip of its base branch.
+block-red-merge.sh	ALLOW_UNPINNED_MERGE	commit-pin	-	The rule that the merge pins the commit at the head.
+require-verification-run.sh	ALLOW_UNVERIFIED_MERGE	verification	-	The whole gate: the passing verification run each touched area needs, and the screenshots check, which is a part of it.
+require-verification-run.sh	ALLOW_NO_SCREENSHOTS	screenshots	verification	The screenshots check alone, never the run records.
+require-changelog-tag.sh	ALLOW_UNTAGGED_MERGE	changelog-record	-	The rule that the change carries a changelog record, except for a pull request labeled changelog/announce, which is judged in full.
+pr-review-gate.sh	SKIP_PR_REVIEW	lessons-review	-	The rule that the lessons review of the head has finished and its findings were read.
+check-closing-merge.sh	SKIP_CLOSING_CHECK	closing-words	-	The rule about closing words in the pull request's body.
+pr-merge-quiz.sh	SKIP_PR_QUIZ	quiz	-	The quiz asked after a merge.
+sync-main-to-dev.sh	SKIP_MAIN_DEV_SYNC	main-to-dev	-	The merge of main into dev after a merge into main.
+check-work-names-merge.sh	-	-	-	No override word.
+design-score-gate.sh	-	-	-	No override word.
+lessons-merge-gate.sh	-	-	-	No override word.
+monitor-action-gate.sh	-	-	-	No override word.
