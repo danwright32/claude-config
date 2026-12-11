@@ -283,7 +283,6 @@ echo "merge-reading-share: a reading another gate is still making (#4337)"
 
 # A process's start as a claim gives it: as ps prints it in the C locale and UTC, single spaced.
 started() { local a b c d e; read -r a b c d e <<< "$(LC_ALL=C TZ=UTC0 ps -o lstart= -p "$1" 2>/dev/null)"; printf '%s %s %s %s %s' "$a" "$b" "$c" "$d" "$e"; }
-# A record made ahead, then taken away, stands for the one a gate still reading will write.
 # A process that has ended, for a claim to name. Nothing is printed between its start and its wait.
 ( : ) & DEAD="$!"
 wait "$DEAD"
@@ -304,6 +303,7 @@ mkdir -m 700 "$SHARE"
 said="$(printf '%s\0' "$P1" "" 'bash ./ship.sh' 'cut' | python3 -B "$HOOK_DIR/lib/merge-reading-share.py" take "$SHARE" "$HOOK_DIR/lib" "$DEAD")"
 if [ "${said%% *}" = held ] && [ "${said##* }" = 0 ] && [ -z "$(ls "$SHARE" | grep claim)" ]; then pass
 else fail "a process that is gone was given a claim, or was told another holds one: said [$said], folder [$(ls -A "$SHARE")]"; fi
+# A record made ahead, then taken away, stands for the one a gate still reading will write.
 again
 mv "$SHARE/$name" "$WORK/held.rec"
 # The reader gone without a record: its claim names a process that is not there.

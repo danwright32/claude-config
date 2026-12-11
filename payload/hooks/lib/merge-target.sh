@@ -2418,7 +2418,7 @@ MT__SHARE_DIR=""; MT__SHARE_KEY=""; MT__SHARE_MINE=0; MT__SHARE_RC=1; MT__SHARE_
 # together, it has the same script files to walk, and a gate that starts its own walk only adds a
 # process to share the processor with. So waiting for it is never slower than reading alone, give
 # or take one look, and giving up on it early is what makes a gate slower: every gate that gives up
-# walks beside the reader and beside each other, and each walk is slowed by the rest (#4506). The
+# walks beside the reader and beside each other, and each walk is slowed by the rest. The
 # wait ends at once when the reader is
 # gone (mt__share_alive) or lets go of its claim, so the time bound is only for a reader that lives
 # and never finishes. It is set as late as leaves MT__SHARE_OWN_READ_SECONDS of the shortest time
