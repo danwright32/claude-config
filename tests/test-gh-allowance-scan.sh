@@ -93,6 +93,30 @@ SH
 scan one-item
 exits "one pull request's own files pass" 0 "$rc" "$out"
 
+# A heredoc's body is a stand in the file writes, not the file's own reads, however its end marker
+# is quoted; the read after the body is the file's own again.
+plant heredoc-body tools/write-stub.sh <<'SH'
+#!/usr/bin/env bash
+cat > "$1" <<\STUB
+gh api --paginate "repos/o/r/branches"
+STUB
+cat > "$2" <<E"ND"
+gh api --paginate "repos/o/r/tags"
+END
+SH
+scan heredoc-body
+exits "a read written into a heredoc's body passes, the marker quoted by a backslash or in part" 0 "$rc" "$out"
+plant heredoc-then-read tools/write-stub.sh <<'SH'
+#!/usr/bin/env bash
+cat > "$1" <<\STUB
+echo stub
+STUB
+gh api --paginate "repos/$slug/branches"
+SH
+scan heredoc-then-read
+exits "a read after the heredoc ends is judged" 1 "$rc" "$out"
+check "on its own line" "tools/write-stub.sh:5: paginate:" "$out"
+
 # 6. Python: --paginate handed to gh by a file that does not use the twin, and a read per item.
 plant python lib/reader.py <<'PY'
 import subprocess
@@ -142,18 +166,28 @@ TS
 out="$(python3 "$SCAN" "$WORK/unseen" --unseen 2>&1)"
 check "--unseen lists a TypeScript reader the scan cannot judge" "mods/reader.ts" "$out"
 
-# 9. The exemptions: each entry is Dan's, names its reason, and still names a line in its file, so
-#    an entry whose line was rewritten or removed fails here rather than exempting nothing.
+# 9. The exemptions: each entry is Dan's, names its reason, and still names a read the scan would
+#    report, so an entry whose line was rewritten or removed, or that never held such a read, fails
+#    here rather than exempting nothing.
 out="$(python3 "$SCAN" "$ROOT" --exemptions 2>&1)"; rc=$?
-exits "every exemption still names a line in its file" 0 "$rc" "$out"
+exits "every exemption still names a read the scan would report" 0 "$rc" "$out"
 check "the lessons review's pull request view is exempt, with Dan's word" "payload/hooks/ai-review-on-pr.sh" "$out"
-check "the single pull request check and close are exempt" "payload/skills/next-issue/old-pull-requests.py" "$out"
 check "the merge line's switch read is exempt" "the merge line's switch, one read a merge" "$out"
 check "and the merge line's sweep read" "the merge line's sweep, run by a merge" "$out"
 check "each carries who decided it and when" "Dan, 2026-12-10, #4841" "$out"
 check_eq_n(){ if [ "$2" = "$3" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1 (expected '$2', got '$3')"; fi; }
-check_eq_n "exactly the four exemptions Dan approved" 4 "$(printf '%s\n' "$out" | grep -c 'Dan, 2026-12-10, #4841')"
+check_eq_n "exactly the three exemptions that exempt a read" 3 "$(printf '%s\n' "$out" | grep -c 'Dan, 2026-12-10, #4841')"
 check_eq_n "two of them in the merge line's library, its two reads a merge makes" 2 "$(printf '%s\n' "$out" | grep -c '^payload/hooks/lib/merge-ahead.sh')"
+# The single pull request modes of old-pull-requests.py run gh with its words built apart from it,
+# which the scan does not see, so an entry for them exempted nothing: the decision is in that file.
+check_not "no entry stands for a file whose reads the scan cannot report" "old-pull-requests.py" "$out"
+plant exempt-idle payload/hooks/ai-review-on-pr.sh <<'SH'
+#!/usr/bin/env bash
+gh pr view --json state,baseRefName
+SH
+out="$(python3 "$SCAN" "$WORK/exempt-idle" --exemptions 2>&1)"; rc=$?
+exits "an entry whose text is in the file on a line the scan reports nothing for fails" 1 "$rc" "$out"
+check "and says the entry exempts nothing" "gh pr view --json state,baseRefName"$'\t'"one pr view per repository a push names, on the lessons review path the floor protects (Dan, 2026-12-10, #4841)"$'\t'"STALE: the scan reports no read on a line holding that text" "$out"
 plant exempt-moved payload/hooks/ai-review-on-pr.sh <<'SH'
 #!/usr/bin/env bash
 for d in a b c; do

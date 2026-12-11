@@ -457,7 +457,9 @@ same "count: a run stopped at the allowance floor exits 75" 75 "$code"
 has "count: says it stopped for the allowance" "STOPPED FOR THE GITHUB ALLOWANCE" "$err"
 has "count: a repository not read is FAILED, naming the allowance" "FAILED	o/two	STOPPED FOR THE GITHUB ALLOWANCE" "$out"
 lacks "count: never counted as none" "REPO	o/two" "$out"
-same "count: GitHub is asked once, the answer that showed the floor" 1 "$(grep -c . "$G/calls")"
+# gh's own words about the accounts signed in on this Mac ask GitHub nothing, so they are not counted.
+same "count: GitHub is asked once, the answer that showed the floor" 1 "$(grep -c -v '^auth ' "$G/calls")"
+has "count: the accounts are still read from this Mac, which spends none of the allowance" "auth status" "$(calls)"
 
 # ==== 9. the list is kept, so /next-issue reads GitHub for it once a day ====
 reset

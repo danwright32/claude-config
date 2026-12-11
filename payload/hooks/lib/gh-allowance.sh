@@ -26,6 +26,8 @@
 #                        printed (it is good), and the RUN is stopped: every later gha_gh call in
 #                        it, in a command substitution or a child process too, returns
 #                        GHA_STOP_EXIT (75) without asking GitHub and says why on stderr.
+#                        gh's words about its own settings (auth, config) ask GitHub nothing
+#                        and are run whatever the run's state.
 #                        `gh api --paginate` is paged here, one call a page, so a stop falls between
 #                        pages and the listing ends with 75, never as a whole answer.
 #   gha_stopped          0 when the run is stopped, with GHA_SAID saying why.
@@ -58,6 +60,9 @@ GHA_SAID=""
 
 gha__num(){ case "$1" in ''|*[!0-9]*) printf '%s' "$2" ;; *) printf '%s' "$1" ;; esac; }
 gha__now(){ case "${GH_ALLOWANCE_NOW:-}" in ''|*[!0-9]*) date +%s ;; *) printf '%s' "$GH_ALLOWANCE_NOW" ;; esac; }
+# The stop is the run's, whatever account each call read as: a caller reads it after the call, when
+# the call's own token is gone from the environment, so a run that reads as several accounts stops
+# for all of them at the first one found low.
 gha__stop_file(){
   local d="${GH_ALLOWANCE_STATE_DIR:-${TMPDIR:-/tmp}}"
   printf '%s/gh-allowance-stop.%s' "${d%/}" "$(printf '%s' "$GHA_RUN" | tr -c 'A-Za-z0-9_-' '_')"
@@ -239,6 +244,8 @@ gha__paginate(){
 
 gha_gh(){
   local a
+  # Words that only touch gh's own settings spend none of the allowance, so no stop holds them.
+  gha__asks "$@" || { "${GH_ALLOWANCE_GH:-gh}" "$@"; return; }
   if gha_stopped; then
     printf '%s %s. This call was not made.\n' "$GHA_MARK" "$GHA_SAID" >&2
     return "$GHA_STOP_EXIT"

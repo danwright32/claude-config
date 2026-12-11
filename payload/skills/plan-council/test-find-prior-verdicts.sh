@@ -52,6 +52,7 @@ printf '%s\n' "$*" >>"$GH_CALLS"
 # Under GH_DEBUG=api it logs the allowance GHA_FAKE_ALLOWANCE names, as gh does (gh-allowance.sh).
 . "$GHA_FAKE_LOG_LIB" && gha_fake_log
 if [ -n "${GH_FAIL:-}" ]; then echo "gh: simulated API failure" >&2; exit 1; fi
+[ -z "${GH_NOTICE:-}" ] || printf '%s\n' "$GH_NOTICE" >&2
 case "$*" in
   *"issue list"*)
     case "$*" in
@@ -110,6 +111,16 @@ out="$(GH_FAIL=1 run --dir "$REPO" --repo acme/widgets "carrier pigeons")"; rc=$
 check_eq "a failed issue search exits 2" "2" "$rc"
 check "a failed issue search says COULD NOT SEARCH" "COULD NOT SEARCH" "$out"
 check_not "a failed issue search never claims nothing was found" "NONE FOUND" "$out"
+check "a failed issue search gives gh's own reason" "COULD NOT SEARCH issues in acme/widgets: gh: simulated API failure" "$out"
+
+# 3b. What a search that worked says beside its answer (a notice from gh, the allowance helper's
+#     own line) is not an issue: it is never a row, and never stands for a hit.
+out="$(GH_NOTICE="A new release of gh is available" run --dir "$REPO" --repo acme/widgets "carrier pigeons")"; rc=$?
+check "an empty search with a notice beside it still says NONE FOUND" "NONE FOUND" "$out"
+check_not "the notice is not listed as an issue" "#A new release" "$out"
+out="$(GH_NOTICE="A new release of gh is available" run --dir "$REPO" --repo acme/widgets "path scoped")"
+check "a search with a hit and a notice beside it lists the issue" "#541 CLOSED 2026-09-23" "$out"
+check_not "and not the notice" "#A new release" "$out"
 
 # 4. Several terms are each searched, and a hit on any one counts.
 : >"$GH_CALLS"

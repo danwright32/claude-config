@@ -147,9 +147,8 @@ LIB_DIR="${BASH_SOURCE[0]%/*}"; [ "$LIB_DIR" != "${BASH_SOURCE[0]}" ] || LIB_DIR
 
 calls=0
 # Sets ans to the answer and returns gh's exit. Never in a command substitution, which would lose the
-# count and the stop. Every call through it keeps the allowance floor (gh-allowance.sh, #4841), which
-# is every read but the two a merge makes, the switch and the sweep: once an answer
-# leaves the hour's allowance under it, the next call is not made and the subcommand answers
+# count and the stop. A call through it keeps the allowance floor (gh-allowance.sh, #4841): once an
+# answer leaves the hour's allowance under it, the next call is not made and the subcommand answers
 # unreadable allowance-floor, saying why on stderr.
 api(){
   local rc

@@ -249,6 +249,7 @@ check_eq "#4841 ... before asking GitHub" "0" "$(calls)"
 # =================================================================================================
 cat > "$WORKDIR/twin.py" <<'PYT'
 import sys
+sys.dont_write_bytecode = True
 sys.path.insert(0, sys.argv[1])
 import gh_allowance
 mode = sys.argv[2]
@@ -313,6 +314,15 @@ check "#4841 ... and the calls are still made" "rc=0" "$out"
 scenario
 out="$(GH_ALLOWANCE_GH="$WORKDIR/bin/gh-quiet" run_sh 'gha_gh auth token -u someone; gha_gh fail')"
 check_not "#4841 a command that asks GitHub nothing, or that failed, is not a missing reading" "not held" "$out"
+# A stopped run still runs the words that ask GitHub nothing: an account's token comes from this
+# Mac's own settings, and a caller walking its accounts needs it whatever the allowance is.
+scenario
+printf '9999999999\tthe core allowance has 300 of 5000 left\n' > "$GH_ALLOWANCE_STATE_DIR/gh-allowance-stop.$GHA_RUN"
+out="$(GH_ALLOWANCE_GH="$WORKDIR/bin/gh-quiet" run_sh 'gha_gh auth token -u someone; echo "auth=$?"; gha_gh config get git_protocol; echo "config=$?"; gha_gh api x; echo "api=$?"')"
+check "#4841 a stopped run still reads an account's token" $'[1]\nauth=0' "$out"
+check "#4841 ... and gh's settings" "config=0" "$out"
+check "#4841 ... while a call that asks GitHub is refused as before" "api=75" "$out"
+check_eq "#4841 ... so gh ran for the two that ask nothing and not for the third" "2" "$(calls)"
 
 # The reader of gh's log failing (awk broken) leaves no reading, said the same way: gh's exit is
 # never taken for an allowance.
@@ -383,6 +393,7 @@ out="$(unset GHA_RUN; run_sh 'printf "9999999999\tan older process\n" > "$GH_ALL
 check "#4841 a stop filed under this process id alone does not hold this run" "rc=0" "$out"
 cat > "$WORKDIR/reuse.py" <<'PYR'
 import os, sys
+sys.dont_write_bytecode = True
 sys.path.insert(0, sys.argv[1])
 import gh_allowance
 with open(os.path.join(os.environ["GH_ALLOWANCE_STATE_DIR"], "gh-allowance-stop.py%d" % os.getpid()), "w") as fh:

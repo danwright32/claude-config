@@ -41,7 +41,11 @@ import re
 import subprocess
 import sys
 
-READ = r"(?:api|search|(?:pr|issue|run|release|repo|workflow|cache|label|project|ruleset)\s+(?:list|view|checks|diff|download|status))"
+sys.dont_write_bytecode = True   # no cache left in the hooks lib (#2600)
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "payload", "hooks", "lib"))
+from shell_code_lines import heredoc_body_lines  # noqa: E402
+
+READ =r"(?:api|search|(?:pr|issue|run|release|repo|workflow|cache|label|project|ruleset)\s+(?:list|view|checks|diff|download|status))"
 GH_WORD = re.compile(r"(?<![\w./$-])gh\s+" + READ + r"\b")
 # What may stand before a command: the start, an operator, a keyword, or VAR=value assignments.
 CMD_LEAD = re.compile(r"(?:^|[;&|(`{!]|\$\(|\b(?:then|do|else|if|while|until|exec|time|command)\b)\s*(?:[A-Za-z_][A-Za-z_0-9]*=\S*\s+)*$")
@@ -50,7 +54,6 @@ LOOP_OPEN = re.compile(r"(?:^|[;&|(]\s*|\s)(?:for|while|until)\s")
 DO_WORD = re.compile(r"(?:^|[;\s])do(?:\s|$)")
 DONE_WORD = re.compile(r"(?:^|[;\s&|])done(?:\s|$|[;)|>&<])")
 LEAVES = re.compile(r"(?:^|[;\s&|{])(?:break|return(?:\s+0)?)(?:\s*$|\s*[;}]|\s+#)")
-HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z_0-9]*)\1")
 # One item's own listing: a path naming one item before its last segment, or a filter to one commit.
 ONE_ITEM = re.compile(r"/(?:issues|pulls|commits|runs|check-suites|check-runs|milestones|releases|gists|jobs)/[^/?\"' ]+/|[?&](?:head_sha|sha|commit_sha)=")
 PY_READ_NOUNS = {"pr", "issue", "run", "release", "repo", "workflow", "cache", "label", "project", "ruleset"}
@@ -59,15 +62,12 @@ PY_READ_VERBS = {"list", "view", "checks", "diff", "download", "status"}
 
 # The reads that do not go through the helper on purpose, each Dan's decision: (path, text of the
 # exempt line, why). A hit is exempt only on a line of that file holding that text, so another read in
-# the file is still judged, and --exemptions fails once the text is gone, so an entry is never left
-# exempting nothing. Adding one is Dan's call alone.
+# the file is still judged, and --exemptions fails once the text is gone or is on no line the scan
+# reports a read for, so an entry is never left exempting nothing. Adding one is Dan's call alone.
 EXEMPT = [
     ("payload/hooks/ai-review-on-pr.sh", "gh pr view --json state,baseRefName",
      "one pr view per repository a push names, on the lessons review path the floor protects"
      " (Dan, 2026-12-10, #4841)"),
-    ("payload/skills/next-issue/old-pull-requests.py", 'UNHELD_MODES = ("check", "close")',
-     "the single pull request check and close modes, one call each, read without the floor; its"
-     " listing modes stay held (Dan, 2026-12-10, #4841)"),
     ("payload/hooks/lib/merge-ahead.sh", 'gh api "repos/$repo/contents/.claude/merge-ahead.json"',
      "the merge line's switch, one read a merge, on the merge path the floor keeps room for"
      " (Dan, 2026-12-10, #4841)"),
@@ -82,7 +82,8 @@ def exempt(path, line):
 
 
 def exemptions(root):
-    """Prints each exemption; 1 when an entry's text is no longer in its file."""
+    """Prints each exemption; 1 when an entry exempts nothing: its text is no longer in its file, or
+    is on no line the scan reports a read for."""
     rc = 0
     for path, text, why in EXEMPT:
         try:
@@ -90,8 +91,13 @@ def exemptions(root):
                 there = text in f.read()
         except OSError:
             there = False
-        print("%s\t%s\t%s%s" % (path, text, why, "" if there else "\tSTALE: that text is not in the file"))
-        rc = rc if there else 1
+        stale = ""
+        if not there:
+            stale = "\tSTALE: that text is not in the file"
+        elif not any(text in l for _, _, _, l in scan(root, [path], exempting=False)):
+            stale = "\tSTALE: the scan reports no read on a line holding that text"
+        print("%s\t%s\t%s%s" % (path, text, why, stale))
+        rc = 1 if stale else rc
     return rc
 
 
@@ -139,18 +145,9 @@ def raw_reads(code):
 
 def scan_shell(text):
     lines = text.splitlines()
-    codes, heredoc = [], None
-    for line in lines:
-        if heredoc is not None:
-            codes.append("")
-            if line.strip() == heredoc:
-                heredoc = None
-            continue
-        code = code_of(line)
-        codes.append(code)
-        m = HEREDOC.search(code)
-        if m:
-            heredoc = m.group(2)
+    # A heredoc's body is text the file writes, a stand in's commands and not its own.
+    bodies = heredoc_body_lines(text)
+    codes = ["" if n in bodies else code_of(line) for n, line in enumerate(lines, 1)]
     steps_pages = any(PAGE_STEP.search(c) for c in codes)
     # Loops: each line's innermost loop, and whether that loop leaves at its first answer.
     stack, inner, loops = [], [], []
@@ -251,7 +248,7 @@ def scan_python(text):
     return sorted(hits)
 
 
-def scan(root, paths=None):
+def scan(root, paths=None, exempting=True):
     found = []
     for path in paths if paths is not None else tracked(root):
         if is_test(path):
@@ -265,7 +262,7 @@ def scan(root, paths=None):
         except OSError:
             continue
         hits = scan_shell(text) if kind == "sh" else scan_python(text)
-        found += [(path, n, k, l) for n, k, l in hits if not exempt(path, l)]
+        found += [(path, n, k, l) for n, k, l in hits if not (exempting and exempt(path, l))]
     return found
 
 

@@ -995,7 +995,8 @@ del ENV["GHA_FAKE_ALLOWANCE"]
 out = proc.stdout + proc.stderr
 check("a reader that asks for the floor has its next read held, naming the allowance",
       "first 9" in out and "held: STOPPED FOR THE GITHUB ALLOWANCE" in out, out)
-check("and its write is made all the same", "write made" in out, out)
+check("and its write is made all the same, the reader ending without a fault",
+      "write made" in out and proc.returncode == 0, (proc.returncode, out))
 check("GitHub is asked for the read that showed the floor and for the write, and nothing between",
       [c["args"][:2] for c in calls()] == [["api", "repos/%s/issues/9" % REPO], ["api", "-X"]], calls())
 

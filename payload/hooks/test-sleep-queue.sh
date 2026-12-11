@@ -299,7 +299,8 @@ chmod +x "$WORK/floorbin/gh"
 out="$(PATH="$WORK/floorbin:$PATH" SLEEP_QUEUE_SOURCE= GHA_RUN=floor-case GH_ALLOWANCE_STATE_DIR="$WORK/allowance" sleep_queue "$ROOT" s1 "${GOAL[@]}")"; rc=$?
 check_eq "#4841 under the allowance floor the queue is refused" 3 "$rc"
 check_has "#4841 ... saying it stopped for the allowance" "STOPPED FOR THE GITHUB ALLOWANCE" "$out"
-check_eq "#4841 ... after the one call that read it" 1 "$(grep -c . "$WORK/floor-calls")"
+# gh's words about the accounts signed in on this Mac ask GitHub nothing, so they still run.
+check_eq "#4841 ... after the one call to GitHub that read it" 1 "$(grep -c -v '^auth ' "$WORK/floor-calls")"
 # A run already stopped when the queue is asked for: the read that finds an account is held, and
 # that is the reason given, with the allowance left, never that no account is signed in.
 : > "$WORK/floor-calls"

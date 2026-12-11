@@ -87,6 +87,9 @@ done <<LS_RECORDS
 $ls_records
 LS_RECORDS
 
+gh_said="$(mktemp)" || { echo "COULD NOT SEARCH: no temporary file could be made for what gh says."; exit 2; }
+trap 'rm -f "$gh_said"' EXIT
+
 line_date() { # line_date <file> <line>: the date the line was committed, or "uncommitted"
   local sha
   # Read whole, then cut: a `| head -1` would close the pipe under pipefail (L183).
@@ -127,9 +130,11 @@ DOC_HITS
     could_not=1
     continue
   fi
+  # Standard error is kept apart from the rows: what gh or the allowance helper says beside an
+  # answer that worked is no issue, and read as a row it would stand for a hit.
   if issues="$(gha_gh issue list --repo "$repo" --state all --search "$term" --limit "$MAX_ISSUES" \
       --json number,state,closedAt,updatedAt,title \
-      --jq '.[] | "\(.number)\t\(.state)\t\((.closedAt // .updatedAt)[0:10])\t\(.title)"' 2>&1)"; then
+      --jq '.[] | "\(.number)\t\(.state)\t\((.closedAt // .updatedAt)[0:10])\t\(.title)"' 2>"$gh_said")"; then
     while IFS=$'\t' read -r num state date title; do
       [ -n "$num" ] || continue
       printf '  #%s %s %s %s\n' "$num" "$state" "$date" "$title"
@@ -137,7 +142,8 @@ DOC_HITS
     done <<<"$issues"
   else
     gha_stopped && stopped=1
-    echo "  COULD NOT SEARCH issues in $repo: ${issues%%$'\n'*}"
+    IFS= read -r why < "$gh_said" || why="${why:-${issues%%$'\n'*}}"
+    echo "  COULD NOT SEARCH issues in $repo: ${why:-gh failed and gave no reason}"
     could_not=1
   fi
 done
