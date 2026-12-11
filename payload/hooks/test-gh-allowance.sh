@@ -357,12 +357,12 @@ cat > "$WORKDIR/kill.py" <<'PYK'
 import os, signal, subprocess, sys, time
 helper, hold_dir, tmp = sys.argv[1], sys.argv[2], sys.argv[3]
 env = dict(os.environ, TMPDIR=tmp, HOLD_DIR=hold_dir)
-proc = subprocess.Popen(["bash", helper, "gh"] + sys.argv[4:], env=env, start_new_session=True,
+proc = subprocess.Popen(["bash", helper, "call"] + sys.argv[4:], env=env, start_new_session=True,
                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 deadline = time.time() + 30
 while not os.path.exists(os.path.join(hold_dir, "started")) and time.time() < deadline and proc.poll() is None:
     time.sleep(0.02)
-print("started" if os.path.exists(os.path.join(hold_dir, "started")) else "never started")
+print("gh answering: yes" if os.path.exists(os.path.join(hold_dir, "started")) else "gh answering: no")
 try:
     os.killpg(proc.pid, signal.SIGKILL)
 except OSError:
@@ -377,11 +377,11 @@ killed(){   # $1 = the call gh holds on, then the gh arguments; in the scenario 
 }
 scenario
 out="$(killed 1 api repos/a/b)"
-check "#4841 the call was killed while gh was answering" "started" "$out"
+check "#4841 the call was killed while gh was answering" "gh answering: yes" "$out"
 check "#4841 ... and nothing of gh's log is left behind" "left: []" "$out"
 scenario
 out="$(killed 2 api --paginate --slurp "repos/a/b/branches?per_page=100")"
-check "#4841 a paged listing was killed on its second page" "started" "$out"
+check "#4841 a paged listing was killed on its second page" "gh answering: yes" "$out"
 check "#4841 ... and neither the log nor the pages read so far are left behind" "left: []" "$out"
 
 # =================================================================================================

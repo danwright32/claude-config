@@ -24,8 +24,9 @@
 # baseline entries included. A lesson citing no repo at all costs no GitHub call. The accounts and
 # the digest list are read once per run, at the first lesson citing any repo, and a lesson whose
 # cited repos are not in the digest costs nothing after that. One citing a digest repo is read and
-# filed exactly as a fan out reads and files it, with the source wording. Every
-# GitHub read and write goes through gh-allowance.sh, which reads the allowance from each answer's
+# filed exactly as a fan out reads and files it, with the source wording. The few reads made once
+# per run or once per repo (the digest list, each repo's push permission) are plain gh; every
+# other GitHub read and write goes through gh-allowance.sh, which reads the allowance from each answer's
 # own headers, so the run stops cleanly, exit 3, once the allowance of the account it files with is
 # under GH_ALLOWANCE_FLOOR (the reserve bulk work leaves for merges), or when GitHub answers a read or
 # a create with a rate limit (gh-poll.sh's ghp_rate_limited, the one reading of that text). It then
