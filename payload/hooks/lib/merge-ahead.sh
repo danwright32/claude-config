@@ -208,7 +208,9 @@ LIB_DIR="${BASH_SOURCE[0]%/*}"; [ "$LIB_DIR" != "${BASH_SOURCE[0]}" ] || LIB_DIR
 # shellcheck source=gh-allowance.sh
 . "$LIB_DIR/gh-allowance.sh" 2>/dev/null || die "gh-allowance.sh is missing beside this script, so it could not keep the GitHub allowance floor."
 
-calls=0; api_failed=""; replays=0; tries=0
+# A run's extra tries are counted for the whole run, which a child shares (price-check runs both
+# prices as children), so this process counts only those made after it started.
+calls=0; api_failed=""; replays=0; tries="$(gha_tries)"
 # Sets ans to the answer and returns gh's exit. Never in a command substitution, which would lose the
 # count and the stop. A call through it keeps the allowance floor (gh-allowance.sh, #4841): once an
 # answer leaves the hour's allowance under it, the next call is not made and the subcommand answers

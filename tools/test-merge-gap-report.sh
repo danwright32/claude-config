@@ -252,6 +252,13 @@ check "#4830 ... and the server error named in the report" "merge-gap: GitHub an
 check_eq "#4830 ... after waits of 2, 8 and 32 seconds and none for a reset" "2|8|32" "$(cut -d' ' -f1 "$FX/sleeps" | paste -sd'|' -)"
 check_eq "#4830 ... and its checkpoint closed" "" "$(ls "$GH_ALLOWANCE_CHECKPOINT_DIR"/merge-gap-report/ 2>/dev/null)"
 
+# Started under a run id a parent already tried past server errors in, it counts only its own tries.
+world
+own="$(bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1 | grep -o 'merges=4 .* calls=[0-9]*')"
+world; printf '...' > "$GH_ALLOWANCE_STATE_DIR/gh-allowance-stop.gapparent.tries"
+out="$(GHA_RUN=gapparent bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"
+check "#4830 a report under a parent's run id counts none of the parent's extra tries as its calls" "$own" "$out"
+
 # =================================================================================================
 # 2. Several windows: each said alone, then the spread across the ones that measured anything.
 # =================================================================================================

@@ -137,8 +137,9 @@ export GH_ALLOWANCE_WAIT="${GH_ALLOWANCE_WAIT:-1}"
 if [ -z "${GH_ALLOWANCE_NOTICE_FD:-}" ]; then exec 4>&2; export GH_ALLOWANCE_NOTICE_FD=4; fi
 # calls counts every try GitHub was asked, the helper's tries again after a server error included,
 # and no answer read back from the checkpoint. A read that failed on server errors on every try is
-# named in the report beside what it leaves unmeasured.
-calls=0; replays=0; tries=0
+# named in the report beside what it leaves unmeasured. The helper counts tries for the whole run,
+# which a parent that exported its run id shares, so only those made after this report started count.
+calls=0; replays=0; tries="$(gha_tries)"
 api(){   # sets ans; never in a substitution, so a stop ends the report itself
   local rc r w
   calls=$((calls + 1)); ans="$(gha_gh api "$@" 2>/dev/null)"; rc=$?
