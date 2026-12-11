@@ -181,6 +181,11 @@ runbash "grep 'x; rm payload/LESSONS.md' notes.txt" "$FIX/dev"
 refused "#4417 a search for quoted words that read as a remove of a payload file is refused, as it was"
 runbash "cd payload && sed -i 's|a|b|g' LESSONS.md" "$FIX/dev"
 refused "#4417 the sed after a cd into the payload folder is refused, as it was"
+# The whole command is judged by its words at each blank, as every piece is, so a quoted word
+# holding a separator and then a payload path reads as a payload path to a command that writes.
+# The file it names is not under payload: this refusal is the known cost of judging the whole.
+runbash "rm -f /tmp/x 'note; payload/x'" "$FIX/dev"
+refused "#4417 a remove of a file whose quoted name holds a semicolon and then a payload path is refused, which it was not"
 
 case "$(ps -o command= -p "$WPID" 2>/dev/null || true)" in
   *claude-sync*watch*) check "the stand in watcher lived to the end of the suite" ok ;;
