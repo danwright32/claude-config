@@ -10039,7 +10039,11 @@ recorded runs are pull request attempts in the order they ran, standing in for m
 it has never yet read. After a fix it stays red until five of the newest nine trees are healthy.
 It watches the drafts gate's suites only; a cost row another suite prints is not read. The two
 long lines rows' lines rest on 18 runs, against 93 for the others, so fit them again once the
-runners suite has proved a few dozen more trees.
+runners suite has proved a few dozen more trees. Since #4816 each long lines figure is the median of
+seven interleaved readings, long-lines-binds is held to 1.22 of the search plus 0.01 s (it was
+1.07), measured from 117 CI runs, and the note goes on to time each part of
+sh_binds beyond the search, which the reader does not read. Its line stays the one fitted under the
+old limit until nine runs of main under the new one can fit it again.
 
 The line is two numbers measured on one day (on the two days before, the middle run
 sits within 1 percent of it). When the gate's work for this command or GitHub's processors change
@@ -17743,12 +17747,17 @@ The review is a script, run by hand or by a session Dan asks:
 `node --experimental-strip-types --no-warnings ~/.claude/hooks/lib/bigger-is-better-review.mjs`,
 with `--since YYYY-MM-DD` to count from a day on. It prints tallies only and writes no file: what
 followed each would have held line, picks by pairing, exemptions, every exempt pairing with the jobs
-it let through, questions unanswered, merges with no result and judgement time. A count nothing
-writes a line for yet prints as not measured, and a pairing with fewer picks than the test bar as
-not yet measured. The end of turn issue review carries one line about the guard, at most once a week
+it let through, questions unanswered, merges with no result, judgement time and how long each
+merge judgment's read of the stored offers took (an `offers-read` line in `events.jsonl` at every
+merge command, with its milliseconds, the offers it read and the picks it looked up, #4811). A
+count nothing writes a line for yet prints as not measured, and a pairing with fewer picks than the
+test bar as not yet measured. The end of turn issue review carries one line about the guard, at most
+once a week
 and only when something needs Dan: errors, a mod that never started, questions unanswered for over a
-day, merges with no result, exemptions past their bar, a record file that could not be read. A clean
-week says nothing. The week restarts in `~/.claude-bigger-is-better/weekly-line.stamp` only once the
+day, merges with no result, exemptions past their bar, a record file that could not be read, a read
+of the stored offers before a merge that took more than half the 10 seconds a guard has. A line that
+goes out names the week's slowest such read. A clean week says nothing. The week restarts in
+`~/.claude-bigger-is-better/weekly-line.stamp` only once the
 review carrying the line went out, and a suite never reaches the real records: under a test run or a
 redirected spool nothing runs unless `CLAUDE_BIGGER_IS_BETTER_DIR` names a folder
 (`docs/mods-design.md`, "Reviews and exempt pairings"). `tests/test-bigger-is-better-records.sh`

@@ -2839,9 +2839,13 @@ async function mergeJudged($: EngineInterface, callId: unknown, command: string,
       const gh: MergeCommand = seen.named === undefined && !seen.unreadable && takesStated && stated !== undefined ? { ...seen, named: stated } : seen
       let addressed: string[] = []
       if (unnamed === undefined) {
+        // Timed at every merge, since a read past Claude Code's limit for a guard refuses every merge.
+        const from = await $.clock.now()
         const read = await unclaimedPicks($, keys, { passes, broken })
-        unnamed = { picks: read.picks, session: read.session, now: await $.clock.now(), agent }
+        const now = await $.clock.now()
+        unnamed = { picks: read.picks, session: read.session, now, agent }
         offersUnread = read.unread
+        await event($, 'offers-read', { ms: now - from, offers: read.offers, looked: read.looked })
       }
       const staked = jobs.length > 0 || broken.length > 0 || unnamed.picks.length > 0
       if (gh.unreadable) {

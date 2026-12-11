@@ -23,10 +23,10 @@
 // where nothing names it and its value does not say another session answered it.
 
 import type { EngineInterface } from 'claude-code'
-import { dispatchedUnder } from './agents.ts'
+import { dispatchedFor, dispatchedUnder, dispatchesKept, type DispatchKept } from './agents.ts'
 import type { ClaimedJob } from './claimed.ts'
 import { isFields } from './offer-format-4.ts'
-import { OfferUnread, offersKept, storedOffer } from './offer.ts'
+import { OFFER_PREFIX, OfferUnread, offersKept, storedOffer } from './offer.ts'
 import { ago, bare, claimedUnder, clip, type Broken, type Pass } from './passes.ts'
 import { replacedAt } from './replaced.ts'
 
@@ -35,11 +35,13 @@ export type Named = { dispatches: { subject: string; issue: number }[]; jobs: Cl
 
 /**
  * What the store holds that names `offer`, among the passes in `kept` and the records read here.
- * Throws when the store fails, or when the record of the jobs claimed under the offer does not read.
+ * The dispatches are those in `kept.dispatches` where it holds every dispatch the store keeps, and
+ * are read from the store otherwise. Throws when the store fails, or when the record of the jobs
+ * claimed under the offer does not read.
  */
-export async function namedBy($: EngineInterface, offer: string, kept: { passes: readonly Pass[] }): Promise<Named> {
+export async function namedBy($: EngineInterface, offer: string, kept: { passes: readonly Pass[]; dispatches?: readonly DispatchKept[] }): Promise<Named> {
   return {
-    dispatches: await dispatchedUnder($, offer),
+    dispatches: kept.dispatches !== undefined ? dispatchedFor(kept.dispatches, offer) : await dispatchedUnder($, offer),
     jobs: (await claimedUnder($, offer)).jobs,
     passes: kept.passes.filter(p => p.kind === 'claimed' && p.offer === offer),
   }
@@ -87,20 +89,29 @@ const maybeHere = (value: unknown, session: string): boolean => {
 /**
  * This session's bigger picks that nothing names and whose job was not offered again, the newest
  * first, among the stored offers under `keys`. `unread` counts each stored offer that does not
- * read, may be this session's and is named by nothing, with why the first does not. Throws when
- * the store fails.
+ * read, may be this session's and is named by nothing, with why the first does not. `offers` is
+ * how many offer keys were read, and `looked` how many offers were looked up for what names them.
+ * Throws when the store fails.
+ *
+ * Every offer under `keys` is read, and none is passed over for being slow to read: a pick left
+ * unread would let a merge through unheld. The dispatches are read at most once, from `keys`,
+ * however many picks are looked up: read once for each pick they cost a merge seconds (#4811).
  */
 export async function unclaimedPicks(
   $: EngineInterface,
   keys: readonly string[],
   kept: { passes: readonly Pass[]; broken: readonly Broken[] },
-): Promise<{ picks: Unclaimed[]; unread: { count: number; why: string }; session: string }> {
+): Promise<{ picks: Unclaimed[]; unread: { count: number; why: string }; session: string; offers: number; looked: number }> {
   const session = await $.session.id()
   const picks: Unclaimed[] = []
   const unread = { count: 0, why: '' }
+  let dispatches: DispatchKept[] | undefined
+  let looked = 0
   const isNamed = async (offer: string): Promise<boolean> => {
+    looked += 1
     if (kept.broken.some(b => b.offer === offer)) return true
-    const named = await namedBy($, offer, kept)
+    dispatches ??= await dispatchesKept($, keys)
+    const named = await namedBy($, offer, { passes: kept.passes, dispatches })
     return named.dispatches.length > 0 || named.jobs.length > 0 || named.passes.length > 0
   }
   for (const o of await offersKept($, keys)) {
@@ -118,5 +129,5 @@ export async function unclaimedPicks(
     picks.push({ offer: s.id, at: s.picked.at, ...(subject !== undefined ? { subject } : {}) })
   }
   picks.sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
-  return { picks, unread, session }
+  return { picks, unread, session, offers: keys.filter(k => k.startsWith(OFFER_PREFIX)).length, looked }
 }

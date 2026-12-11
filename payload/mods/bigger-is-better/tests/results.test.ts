@@ -2033,6 +2033,54 @@ test('#4700: a pull request already merged or closed is not held for a bigger pi
   expect((await merge($, w)).deny).toBe(HELD_UNCLAIMED)
 })
 
+test('#4811: each merge judged logs how long its read of the stored offers took and how many it read', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1', HUNDRED)
+  // Another session's pick is read, and nothing more is looked up for it.
+  w.tctl.session = 's2'
+  await answered($, w, 'o2', HUNDRED)
+  w.tctl.session = undefined
+  w.tctl.prs['34'] = pr()
+  w.ctl.offerReadMs = 40
+  expect((await merge($, w)).deny).toBe(HELD_UNCLAIMED)
+  expect(of(w.events(), 'offers-read')).toMatchObject([{ ms: 80, offers: 2, looked: 1 }])
+  // A command that is no merge reads no offer and logs no read.
+  await w.call($, 'Bash', { command: 'ls' })
+  expect(of(w.events(), 'offers-read')).toHaveLength(1)
+})
+
+test("#4811: one merge judged on a store ten times today's size reads every offer and every dispatch once", KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1', HUNDRED)
+  const made = w.store['offer:o1'] as Record<string, unknown> & { picked: Record<string, unknown> }
+  // Ten times the live store on the work MacBook at 9:14 PM ET on 2026-12-10 (318 offers, 335
+  // dispatches), with this session holding 53 bigger picks nothing names, the most any session held there.
+  const OFFERS = 3180
+  const DISPATCHES = 3350
+  const MINE = 53
+  for (let k = 2; k <= OFFERS; k++) {
+    const session = k <= MINE ? 's1' : `s${k}`
+    w.store[`offer:o${k}`] = { ...made, id: `o${k}`, session, picked: { ...made.picked, session } }
+  }
+  for (let k = 1; k <= DISPATCHES; k++)
+    w.store[`dispatch:d${k}`] = { v: 2, subject: `issue:/w/other#${k}`, issue: k, at: iso(T0), session: 's9', headless: false, kindOfWork: 'number goal', whatItIsFor: 'internal tool screen', offer: `o${OFFERS + k}` }
+  w.tctl.prs['34'] = pr()
+  w.storeAsks.gets = {}
+  expect((await merge($, w)).deny).toContain('is holding this merge of pull request #34')
+  const reads = (prefix: string) => Object.entries(w.storeAsks.gets).filter(([k]) => k.startsWith(prefix))
+  const total = Object.values(w.storeAsks.gets).reduce((a, n) => a + n, 0)
+  // Counted, never timed, so a busy Mac cannot fail it: each offer once whichever session picked
+  // it, each dispatch once however many picks are looked up, and a few reads more for each pick.
+  expect({
+    offersRead: reads('offer:').length,
+    offersReadAgain: reads('offer:').filter(([, n]) => n !== 1).length,
+    dispatchesReadAgain: reads('dispatch:').filter(([, n]) => n !== 1).length,
+    readsOverBound: Math.max(0, total - (Object.keys(w.store).length + 4 * MINE)),
+  }).toEqual({ offersRead: OFFERS, offersReadAgain: 0, dispatchesReadAgain: 0, readsOverBound: 0 })
+  expect((of(w.events(), 'merge-held')[0]?.offers as string[]).length).toBe(MINE)
+  expect(of(w.events(), 'offers-read')).toMatchObject([{ offers: OFFERS, looked: MINE }])
+})
+
 test('Dan choosing Keep building until it meets it holds the merge until a new result is recorded, and Ship what I asked for instead lets it through', KIT, async ($, on) => {
   const w = await app($, on)
   await built($, w)
