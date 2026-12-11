@@ -263,17 +263,21 @@
 # Mac) and MWR_LINE_TIMEOUT_SECONDS (60: how long one run of its script may take before it is stopped
 # and counted as a fault; a setting, not a measurement).
 #
-# THE MERGE LINE, SWITCHED ON PER REPOSITORY (claude-config#4770). The line will test a pull request
-# ahead of its turn; this is its switch, and the line changes no merge yet (the refusal of a branch
-# under merge-line/, below, holds in every repository, line on or off). Once a run, at the
+# THE MERGE LINE, SWITCHED ON PER REPOSITORY (claude-config#4770). The line tests a pull request
+# ahead of its turn (below); this is its switch (the refusal of a branch under merge-line/, below,
+# holds in every repository, line on or off). Once a run, at the
 # first look that finds the pull request open on the default branch, it runs lib/merge-ahead.sh
 # enabled as a child process under a bound, which reads .claude/merge-ahead.json on the repository's
 # default branch in one call. Only a switch read as on turns the line on for that run: no file, a
 # file that says off and a file or a read that cannot be made out are all off, and none of them is a
 # fault. The file OFF in MWR_LINE_DIR turns it off on this Mac for every repository, with no call,
 # and every run it turns off says where that file is.
-# With the line on, the run says so, lists the branches under merge-line/ once (sweep, which deletes
-# nothing) and records its own merge in this Mac's merged ledger (record-merge, from the merge commit
+# With the line on, the run says so, sweeps the branches under merge-line/ and this Mac's ledger of
+# ahead trees once (sweep: what nothing can read again is deleted, a run left going is canceled by
+# its id, and what it did is said only when it did something), then counts this Mac's merges the line
+# should have tested ahead and did not (the missed run detector, lib/merge-ahead-call.sh's
+# mah_missed: three running are said and noted in the issue spool once), and records its own merge
+# in this Mac's merged ledger (record-merge, from the merge commit
 # the read back after the merge already names), which keeps 90 days: record-merge drops older lines
 # as it writes a new one (claude-config#4839). With the line off, GitHub is asked exactly what it
 # was asked before the line existed, apart from that one read of the switch and the read back after
@@ -291,13 +295,29 @@
 # of a switch that was on when last read cleanly are noted in the issue spool, once.
 #   A pull request whose branch is under merge-line/ is refused at the first look, in every
 # repository, and block-red-merge.sh refuses the same.
+#   THE AHEAD TEST AT DEPTH 2 (claude-config#4772). With the line on, a run waiting next behind the
+# run holding the turn asks lib/merge-ahead.sh tick to test its pull request on top of the holder's
+# on top of main, in parallel with the holder's own checks: at each look at GitHub, and at once when
+# the holder says it has brought its head up to date with main (the hint lib/merge-turn.sh keeps
+# beside its ticket, written here by a run holding the turn once its head is current). The script
+# judges eligibility, the queue and the spending brake, and says what it did, which is said here once
+# each: the tree built, its run and link, a cancel (main moved by a merge outside the line, or a new
+# head), a decline with its reason, or a red run with its failed job, which is said here and noted in
+# the issue spool, never on either pull request, and changes nothing about its place in line. Once it
+# takes the turn it asks at-turn: a passed test has it updated at once (no wait for main to settle),
+# one still running is waited on for no longer than the repository's recent check runs took (or 30
+# minutes unmeasured), and anything else lets its own run decide. Once the updated head's runs have
+# finished it asks after-update whether they stood on the ahead test; a predicted hit that ran in
+# full writes the breaker at once and is noted. The merge itself is the same squash of the updated
+# head as any other, so a closing keyword acts as it always did.
 #
 # A TIMING RECORD OF EVERY RUN (claude-config#4769). At its end, however it ends, it appends one JSON
 # line to $MWR_TIMINGS_DIR/<owner>/<repo>.jsonl (by default ~/.claude/state/merge-timings, never
 # synced): when it joined the line and took the turn, each update from its base, each wait for the
 # base to settle (ended by an update, a look finding the head current, or the run's end), when the checks of each head were seen green and its lessons review done, each
 # merge sent, the head it ended on, its exit and the outcome (merged, already-merged, stopped,
-# out-of-time, refused, signal or other). Times are epoch seconds from this run's clock. The writer
+# out-of-time, refused, signal or other), and what the merge line did for it (line, version 2,
+# claude-config#4772: see ahead_line). Times are epoch seconds from this run's clock. The writer
 # is best effort and never changes the exit (L95): a record it cannot write is said on stderr and in
 # the log. tools/merge-gap-report.sh reads it, and counts the merges it finds no record for (L90).
 #
@@ -596,15 +616,15 @@ tm_write(){   # tm_write <exit>: one line appended, never a change to the exit
   line="$(jq -nc --arg repo "$slug" --arg pr "$pr" --arg started "$t0" --arg ended "$ended" --arg rc "$rc" \
     --arg outcome "$outcome" --arg head "${head:-}" --arg joined "$tm_joined" --arg taken "$tm_taken" \
     --arg updates "$tm_updates" --arg settles "$tm_settles" --arg green "$tm_green" --arg review "$tm_review" \
-    --arg sent "$tm_sent" '
+    --arg sent "$tm_sent" --arg aline "${ahead_line:-off}" '
     def nums: split("\n") | map(select(length > 0) | tonumber);
     def marks: split("\n") | map(select(length > 0) | split(" ") | {head: .[0], at: (.[1] | tonumber)});
-    {v: 1, repo: $repo, pr: ($pr | tonumber), started: ($started | tonumber), ended: ($ended | tonumber),
+    {v: 2, repo: $repo, pr: ($pr | tonumber), started: ($started | tonumber), ended: ($ended | tonumber),
      exit: ($rc | tonumber), outcome: $outcome, head: $head,
      turn_joined: ($joined | nums), turn_taken: ($taken | nums), updates: ($updates | nums),
      settle_waits: ($settles | split("\n") | map(select(length > 0) | split(" ")
        | {from: (.[0] | tonumber), to: (.[1] | tonumber), until: .[2]})),
-     checks_green: ($green | marks), review_done: ($review | marks), merge_sent: ($sent | nums)}' 2>/dev/null)" \
+     checks_green: ($green | marks), review_done: ($review | marks), merge_sent: ($sent | nums), line: $aline}' 2>/dev/null)" \
     && [ -n "$line" ] && mkdir -p "$dir" 2>/dev/null && printf '%s\n' "$line" 2>/dev/null >> "$file" && return 0
   printf 'merge-when-ready: could not append this run'"'"'s timing record to %s, so tools/merge-gap-report.sh counts this run as one with no record. The exit is unchanged.\n' "$file" >&2
   to_log "merge-when-ready: could not append this run's timing record to $file. The exit is unchanged."
@@ -711,6 +731,7 @@ ahead_start(){
 # After a fault, which mah_run or mah_fault has counted: said, and the line is off for this run.
 ahead_faulted(){
   ahead_on=""
+  case "${ahead_line:-off}" in off|not-next|unhandled|attempted) ahead_line=fault ;; esac
   say "The merge line's script faulted ($MAH_FAULT), so this run merges as it would without the line ($(if [ -n "$MAH_COUNT" ]; then printf 'fault %s of %s running in %s' "$MAH_COUNT" "$MAH_FAULTS" "$slug"; else printf 'the fault could not be counted in %s' "$MAH_DIR"; fi))."
   [ -n "$MAH_TRIPPED" ] || return 0
   ahead_breaker=1
@@ -748,20 +769,21 @@ ahead_switch(){
   [ "$reason" != off-file ] || say "The merge line (lib/merge-ahead.sh) is off on this Mac for every repository, because the file $MAH_ROOT/OFF is there. Remove that file to have each repository's own switch asked again."
   [ -z "$MAH_SWITCH_LOST" ] || ahead_spool "merge-when-ready.sh could not read the merge line's switch (.claude/merge-ahead.json) in $slug $MAH_SWITCH_LOST times running ($reason), and it was on when last read cleanly, so pull requests there are merging without the line."
   [ "$verdict" = on ] || return 0
-  ahead_on=1
+  ahead_on=1; ahead_line=not-next
   say "The merge line (lib/merge-ahead.sh) is switched on for $slug."
-  ahead_call sweep --repo "$slug" || return 0
+  # The turn is not joined yet, so its folder is named here: the sweep leaves alone a tree whose
+  # run still holds a ticket there.
+  [ -n "$TURN_REPO_DIR" ] || turn_open "$slug"
+  ahead_call sweep --repo "$slug" --now "$(now)" --turn-dir "$TURN_REPO_DIR" --orphan-age "$AHEAD_ORPHAN_AGE" --retention "$AHEAD_RETENTION" || return 0
   case "$MAH_ANS" in
     "clean calls="*) mah_ok sweep ;;
-    "leftover "*)
-      mah_ok sweep
-      read -r _ n names _ <<<"$MAH_ANS"
-      say "$slug holds $n branch(es) under merge-line/ ($names). The merge line makes none yet, so none is its own and nothing was deleted." ;;
+    "done "*) mah_ok sweep; ahead_swept "$MAH_ANS" ;;
     "unreadable "*)
       mah_ok sweep
       say "The merge line could not list the branches under merge-line/ in $slug, so whether one was left behind is not known." ;;
-    *) ahead_unread sweep ;;
+    *) ahead_unread sweep; return 0 ;;
   esac
+  ahead_missed
 }
 # A merge this run made, recorded in this Mac's merged ledger. $1 is the view it was read back in,
 # whose merge commit is absent when the merge was found by a later look.
@@ -778,6 +800,191 @@ ahead_record_merge(){
     "recorded sha="*|"already sha="*) mah_ok record-merge ;;
     *) ahead_unread record-merge ;;
   esac
+}
+
+# THE AHEAD TEST AT DEPTH 2 (claude-config#4772, see the header). Every step is a child process call
+# of the line's script through ahead_call, made only with ahead_on, so a repository switched off asks
+# GitHub nothing more. ahead_line is what the line did for this run, written into its timing record
+# for the missed run detector: off, not-next (never next behind a run holding the turn), unhandled
+# (next behind one with no answer from the line yet), declined:<why>, attempted, canceled:<why>,
+# fault, or what after-update found.
+ahead_line=off; ahead_ticked=""; ahead_stop=""; ahead_tick_key=""; ahead_said=""
+ahead_at=""; ahead_wait_bound=""; ahead_after_for=""; ahead_look=""
+# A run of misses this long is said and noted. The wait on a test still running at the turn is
+# bounded by how long the repository's recent check runs took (turn_weigh), or by this when unmeasured.
+AHEAD_MISSED_K=3
+AHEAD_WAIT_DEFAULT=1800
+# A branch under merge-line/ this Mac has no record of may still be used by a run of the other Mac's
+# for its time in line, its deadline and the longest a turn is held, so it is deleted only past all
+# three and an hour; a consumed tree whose push to main is never found is kept a day after its merge.
+AHEAD_ORPHAN_AGE=$(( LINE + DEADLINE + TURN_HOLD + 3600 ))
+AHEAD_RETENTION=86400
+ahead_once(){   # ahead_once <key> <line>: said once a run for each key; 1 when it was said before
+  case $'\n'"$ahead_said" in *$'\n'"$1"$'\n'*) return 1 ;; esac
+  ahead_said="$ahead_said$1"$'\n'; say "$2"; return 0
+}
+ahead_word(){   # ahead_word <name> <answer>: the value of <name>=, up to the next space
+  local w=" $2 "
+  [[ "$w" == *" $1="* ]] || return 0
+  w="${w#* "$1"=}"; printf '%s' "${w%% *}"
+}
+ahead_prev_said(){   # $1 = why the tree before was canceled, as <why>:<what>
+  local why="${1%%:*}" what="${1#*:}"
+  case "$why" in
+    outside-move) printf 'main moved to %s, a merge outside the line' "${what:0:7}" ;;
+    new-holder) printf 'the turn passed to #%s' "$what" ;;
+    new-head-1) printf "the pull request it was built on has a new head, %s" "${what:0:7}" ;;
+    new-head-2) printf '#%s has a new head, %s' "$pr" "${what:0:7}" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+# A reason that holds for the whole run: the line is asked nothing more in it.
+ahead_lasting(){
+  case "$1" in off-file|brake|brake-tripped|no-switch|switched-off|ahead-off|depth-unbuilt|depth-1|malformed-*|account-not-listed|not-own|undeclared|restarts-spent) return 0 ;; esac
+  return 1
+}
+ahead_key(){ printf '%s %s' "${TURN_HEAD_TICKET:-}" "$(turn_hint_read "${TURN_HEAD_TICKET:-}")"; }
+# Whether the wait for the turn should end for a tick: this run is next behind the holder, and the
+# holder (or the head it says it has brought up to date) is not the one last ticked for.
+ahead_hint_moved(){
+  [ -n "$ahead_on" ] && [ -z "$ahead_stop" ] && [ "${TURN_AHEAD:-0}" = 1 ] && [ -n "${TURN_HEAD_TICKET:-}" ] \
+    && [ "$(ahead_key)" != "$ahead_tick_key" ]
+}
+# While this run waits next behind the run holding the turn: at each look at GitHub, and between
+# them when the holder or its hint changed. What the tree's test does is said once each.
+ahead_maybe_tick(){   # $1 = 1 at a look at GitHub
+  local ans verdict why url id prev branch job
+  [ -n "$ahead_on" ] && [ -z "$ahead_stop" ] || return 0
+  [ "${TURN_AHEAD:-0}" = 1 ] && [ -n "${TURN_HEAD_TICKET:-}" ] && [ -n "${TURN_HEAD_PR:-}" ] || return 0
+  [ "$ahead_line" != not-next ] || ahead_line=unhandled
+  if [ -z "${1:-}" ] && [ "$(ahead_key)" = "$ahead_tick_key" ]; then return 0; fi
+  ahead_tick_key="$(ahead_key)"
+  ahead_call tick --repo "$slug" --pr "$pr" --holder-pr "$TURN_HEAD_PR" --ticket "$TURN_TICKET" --pid "$TURN_PID" ${account:+--account "$account"} --now "$(now)" || return 0
+  ans="$MAH_ANS"; read -r verdict why _ <<<"$ans"
+  url="$(ahead_word url "$ans")"; id="$(ahead_word run "$ans")"; prev="$(ahead_word prev "$ans")"; branch="$(ahead_word branch "$ans")"
+  case "$verdict" in
+    started|running|passed|failed|canceled)
+      mah_ok tick; ahead_ticked=1
+      case "$ahead_line" in unhandled|declined:*) ahead_line=attempted ;; esac
+      [ -z "$prev" ] || [ "$prev" = none ] || ahead_once "prev:$prev" "The ahead test before it was canceled: $(ahead_prev_said "$prev")." || true
+      case "$verdict" in
+        started) ahead_once "started:$branch" "Testing #$pr ahead of its turn, on top of #$TURN_HEAD_PR on top of main: built $branch on GitHub and started its checks there." ;;
+        running) ahead_once "running:$id" "#$pr's ahead test on top of #$TURN_HEAD_PR is running: $url." ;;
+        passed) ahead_once "passed:$id" "#$pr's ahead test on top of #$TURN_HEAD_PR passed: $url." ;;
+        canceled) ahead_once "canceled:$id" "#$pr's ahead test on top of #$TURN_HEAD_PR was canceled: $url." ;;
+        failed)
+          # Said here and in the issue spool only, never on either pull request (claude-config#4772).
+          job="${ans#* job=}"
+          if ahead_once "failed:$id" "#$pr's ahead test on top of #$TURN_HEAD_PR failed: $job (the fault may be in either pull request): $url. #$pr keeps its place in line, and its own checks decide."; then
+            ahead_spool "The ahead test of $slug#$pr on top of #$TURN_HEAD_PR failed: $job (the fault may be in either pull request), run $url. #$pr kept its place in line and its own checks decide; nothing was said on either pull request."
+          fi ;;
+      esac ;;
+    conflict) mah_ok tick; ahead_line="declined:conflict"
+      ahead_once conflict "#$pr and #$TURN_HEAD_PR cannot be merged together, so #$pr is not tested ahead of its turn on top of it." || true ;;
+    wait) mah_ok tick ;;
+    off) mah_ok tick; ahead_line="declined:$why"; why="${ans#off }"
+      ahead_once "off:$ahead_line" "#$pr is not tested ahead of its turn on top of #$TURN_HEAD_PR (the merge line's reason: ${why% calls=*})." || true
+      ! ahead_lasting "${ahead_line#declined:}" || ahead_stop=1 ;;
+    unreadable) mah_ok tick
+      ahead_once "unreadable:$why" "The merge line could not read what it needs to test #$pr ahead of its turn (${ans% calls=*}), so it asks again at the next look." || true ;;
+    *) ahead_unread tick ;;
+  esac
+  return 0
+}
+# Once this run holds the turn, for a tree the line built for it: how its test stands. 0 when it
+# waited on a test still running, so the caller looks again; 1 when the run goes on.
+ahead_at_turn(){
+  local ans verdict why url id el bound
+  [ -n "$ahead_on" ] && [ -n "$ahead_ticked" ] || return 1
+  [ -z "$ahead_at" ] || [ "$ahead_at" = running ] || return 1
+  ahead_call at-turn --repo "$slug" --pr "$pr" --now "$(now)" || { ahead_at=fault; return 1; }
+  ans="$MAH_ANS"; read -r verdict why _ <<<"$ans"
+  url="$(ahead_word url "$ans")"; id="$(ahead_word run "$ans")"
+  case "$verdict" in
+    passed) mah_ok at-turn; ahead_at=passed
+      say "#$pr's ahead test passed for the tree its update will make, so it is updated now and its own run can stand on that one." ;;
+    running) mah_ok at-turn
+      el="$(num_or "$(ahead_word elapsed "$ans")" 0)"
+      bound="$(num_or "${checks_took:-}" "$AHEAD_WAIT_DEFAULT")"
+      if [ "$el" -ge "$bound" ]; then
+        ahead_at=gave-up
+        say "#$pr's ahead test has run for $(dur "$el"), past the $(dur "$bound") it is waited on for, so it is updated without waiting on it."
+        return 1
+      fi
+      [ -n "$ahead_wait_bound" ] || ahead_wait_bound=$(( bound - el ))
+      ahead_at=running
+      out_of_time "is waiting for its ahead test to finish"
+      wait_a_look "ahead:$id" "Head ${head:0:7}: waiting up to $(dur "$ahead_wait_bound") for its ahead test ($url) to finish, since its own run after the update can then stand on it." grows
+      return 0 ;;
+    failed) mah_ok at-turn; ahead_at=failed
+      say "#$pr's ahead test failed: ${ans#* job=} (the fault may be in either pull request). It is updated as usual, and its own checks decide." ;;
+    canceled) mah_ok at-turn; ahead_at=canceled; ahead_line="canceled:$why"
+      case "$why" in
+        outside-move) say "#$pr's ahead test was canceled: main moved to $(ahead_word sha "$ans" | cut -c 1-7), a merge outside the line." ;;
+        new-head-2) say "#$pr's ahead test was canceled: #$pr has a new head, $(ahead_word sha "$ans" | cut -c 1-7)." ;;
+        run-canceled) say "#$pr's ahead test was canceled: its run was canceled." ;;
+        *) say "#$pr's ahead test was canceled: it never started a run." ;;
+      esac ;;
+    none) mah_ok at-turn; ahead_at=none ;;
+    unreadable) mah_ok at-turn; ahead_at=unreadable
+      say "The merge line could not read how #$pr's ahead test stands (${ans% calls=*}), so it is updated without it." ;;
+    *) ahead_unread at-turn; ahead_at=fault ;;
+  esac
+  return 1
+}
+# Once every run of the head after the update has finished: whether they stood on the ahead test, and
+# what the line spent. A predicted hit that ran in full writes the breaker at once.
+ahead_after_update(){
+  local ans verdict id net
+  [ -n "$ahead_on" ] && [ -n "$ahead_ticked" ] && [ "$ahead_after_for" != "$head" ] || return 0
+  case "$ahead_at" in passed|running|gave-up|failed|unreadable) ;; *) return 0 ;; esac
+  ahead_call after-update --repo "$slug" --pr "$pr" --head "$head" --now "$(now)" || return 0
+  ans="$MAH_ANS"; read -r verdict _ <<<"$ans"
+  id="$(ahead_word run "$ans")"; net="$(ahead_word net "$ans")"
+  case "$net" in ''|*[!0-9.]*) net="not measured" ;; *) net="$net Linux minutes" ;; esac
+  case "$verdict" in
+    waiting) mah_ok after-update; return 0 ;;
+    none) mah_ok after-update; ahead_after_for="$head"; return 0 ;;
+    hit|miss-tree|reused-other|full-despite-match|wasted-*) mah_ok after-update; ahead_after_for="$head"; ahead_line="$verdict" ;;
+    *) ahead_unread after-update; return 0 ;;
+  esac
+  case "$verdict" in
+    hit) say "#$pr's own run stood on its ahead test (run $id); the line's net spend on it: $net." ;;
+    miss-tree) say "#$pr's own run tested another tree than its ahead test did (run $id), so the ahead test saved nothing; its net spend: $net." ;;
+    reused-other) say "#$pr's own run stood on a run other than its ahead test (run $id); the ahead test's net spend: $net." ;;
+    wasted-*) say "#$pr's ahead test (run $id) saved nothing (${verdict#wasted-}); its net spend: $net." ;;
+    full-despite-match)
+      mah_trip "$(now)" "full-despite-match on #$pr (run $id)"
+      ahead_on=""; ahead_breaker=1
+      if [ -n "$MAH_TRIPPED" ]; then
+        say "#$pr's own run ran in full though its ahead test had passed the same tree, so the merge line is off for $slug on this Mac until $(ahead_et "$MAH_UNTIL"). $(ahead_off_until)"
+        ahead_spool "merge-when-ready.sh turned the merge line off for $slug on this Mac until $(ahead_et "$MAH_UNTIL"): #$pr's own run (run $id) ran in full though its ahead test had passed the same tree, so the line spent its ahead runs for nothing there. Merges go on as they did without the line. Once the cause is fixed, remove $MAH_DIR/breaker to end it sooner."
+      else
+        say "#$pr's own run ran in full though its ahead test had passed the same tree; the merge line's breaker for $slug already stands."
+      fi ;;
+  esac
+}
+# What the sweep at the start of the run did, said only when it deleted, canceled or could not read.
+ahead_swept(){   # $1 = its answer
+  local d c k o u gone said
+  d="$(num_or "$(ahead_word deleted "$1")" 0)"; c="$(num_or "$(ahead_word canceled "$1")" 0)"
+  k="$(num_or "$(ahead_word kept "$1")" 0)"; o="$(num_or "$(ahead_word orphans "$1")" 0)"; u="$(num_or "$(ahead_word unread "$1")" 0)"
+  gone=$(( d + o ))
+  if [ $(( gone + c )) -gt 0 ]; then
+    said="The merge line's sweep in $slug deleted $gone $([ "$gone" -eq 1 ] && echo branch || echo branches) under merge-line/ and canceled $c $([ "$c" -eq 1 ] && echo run || echo runs) left behind"
+    [ "$k" -eq 0 ] || said="$said; $k kept for a run that may still read it"
+    say "$said."
+  fi
+  if [ "$u" -eq 1 ]; then say "The merge line's sweep in $slug could not read 1 branch or run under merge-line/, so it was left in place."
+  elif [ "$u" -gt 1 ]; then say "The merge line's sweep in $slug could not read $u branches or runs under merge-line/, so they were left in place."; fi
+}
+# THE MISSED RUN DETECTOR, after the sweep (lib/merge-ahead-call.sh's mah_missed).
+ahead_missed(){
+  declare -F mah_missed >/dev/null || return 0
+  mah_missed "${MWR_TIMINGS_DIR:-$HOME/.claude/state/merge-timings}/${slug%%/*}/${slug#*/}.jsonl" "$AHEAD_MISSED_K"
+  [ "$(num_or "$MAH_MISSED" 0)" -ge "$AHEAD_MISSED_K" ] || return 0
+  say "The merge line did not test ahead the last $MAH_MISSED merges this Mac made in $slug that it should have ($MAH_TALLY)."
+  [ -z "$MAH_MISS_NOTE" ] || ahead_spool "merge-when-ready.sh: the merge line did not test ahead the last $MAH_MISSED merges this Mac made in $slug that it should have (every merge by what the line did: $MAH_TALLY). Each was next behind a run holding the turn with the line switched on and had no answer from it, or left no timing record. The merges are unaffected; the line's tick (lib/merge-ahead.sh) is where to look."
 }
 
 # The exact command the gates judge and gh runs, as one line of text and as an argument list.
@@ -1237,7 +1444,11 @@ ut_tool_read(){
 # (tools/ci-reuse-green-tree.sh), so what it left untested is what these checks left untested. A log,
 # a run or a notice that cannot be found or read refuses the merge, saying which run was looked for.
 ut_q=""; ut_ans=""; ut_via=""; ut_reused_mains=""; ut_reused_for=""
-UT_REUSED_RE='NOT RUN AGAIN\. Tree ([0-9a-f]{40}) already passed in run https://github\.com/([^[:space:]/]+/[^[:space:]/]+)/actions/runs/([0-9]+) on commit ([0-9a-f]{40})'
+# The pattern is shared with the merge line's reader of the same line (lib/reuse-outcome.sh).
+# shellcheck source=reuse-outcome.sh
+. "$MWR_LIB/reuse-outcome.sh" 2>/dev/null && [ -n "${REUSE_OUTCOME_RE:-}" ] \
+  || early "$MWR_LIB/reuse-outcome.sh is missing or names no pattern, so a check run that reused an earlier one could not be told from one that ran nothing. Nothing was merged; reinstall the hooks with claude-sync pull."
+UT_REUSED_RE="$REUSE_OUTCOME_RE"
 # Reads GitHub's answer to ut_q into ut_ans; 0 answered, 5 rate limited, and any other failure classed
 # by mt_gh_read_class, as ut_tool_read and ut_dl_read are.
 ut_api_read(){
@@ -3057,6 +3268,8 @@ turn_moved(){
   [ "$TURN_MINE" = 1 ] && return 0
   [ -n "$TURN_GONE" ] && return 0
   line_note "$t" && return 0
+  # The holder says its head is up to date, or this run became next behind it: a tick is due now.
+  ahead_hint_moved && return 0
   [ $(( t - last_said )) -ge "$HEARTBEAT" ]
 }
 
@@ -3276,8 +3489,11 @@ EOF_VIEW
     # read from the queue on this Mac at the base pace between those looks (turn_moved), so a turn
     # passing is taken at once, and a line that moves is said again from the queue, never by reading
     # GitHub. The look that finds the turn is this run's reads GitHub first, as every look does.
-    line_look_at="$(now)"
+    line_look_at="$(now)"; ahead_look=1
     while :; do
+      # Next behind the holder, the merge line tests this pull request on top of the holder's
+      # (claude-config#4772): at this look at GitHub, and between looks when the holder's hint moves.
+      ahead_maybe_tick "$ahead_look"; ahead_look=""
       line_long_note
       out_of_time "is waiting for its turn to merge in $slug, which #${TURN_HEAD_PR:-?} holds"
       line_left=$(( line_look_at + LINE_LOOK - $(now) ))
@@ -3292,6 +3508,10 @@ EOF_VIEW
     done
     continue
   fi
+
+  # Holding the turn, with a tree the merge line built for this run while it waited: how its test
+  # stands, waited on while it still runs, for no longer than a run here takes (see ahead_at_turn).
+  ahead_at_turn && continue
 
   # The first time a head is seen, confirm it is the branch's tip before an update, a wait or a
   # lessons review is spent on it (claude-config#1458).
@@ -3341,7 +3561,8 @@ EOF_VIEW
     # MAIN STILL MOVING: wait for it to be still before updating. Each update starts a fresh check
     # run of 15 to 30 minutes (as they ran on 2026-10-16), and a base still taking merges would leave the new head behind again
     # before it finished, so a burst of merges is answered with one update after it, not one each.
-    if [ -n "$tip_moved_at" ] && [ $(( $(now) - tip_moved_at )) -lt "$SETTLE" ]; then
+    # A tree the merge line already tested is updated to at once: main moved as it predicted.
+    if [ -n "$tip_moved_at" ] && [ $(( $(now) - tip_moved_at )) -lt "$SETTLE" ] && [ "$ahead_at" != passed ]; then
       [ -n "$tm_settle_from" ] || tm_settle_from="$(now)"
       out_of_time "is behind $base, with $base still moving"
       wait_a_look "settle:$base" "Head ${head:0:7}: behind $base, with $base still moving; updating once it has been still for $(mins "$SETTLE")."
@@ -3378,6 +3599,9 @@ EOF_VIEW
   # Not behind: a settle wait still open ended without this run's update (the branch was brought up
   # to date some other way), so it ends at this look rather than at the run's end.
   tm_settle_end current
+  # Holding the turn and up to date: the run next behind can test on top of this head now
+  # (claude-config#4772, see ahead_hint_moved).
+  [ -z "$ahead_on" ] || [ "$turn_state" != held ] || turn_hint_write "$head"
 
   # The review of THIS head runs alongside its checks: started the first time the head is seen. A
   # server side update fires no local push hook, so nothing else would start it.
@@ -3425,7 +3649,7 @@ EOF_VIEW
       expected_runs || continue
     fi
     # Every run of the head has finished: say any of its jobs that waited for a runner.
-    [ -n "$waiting" ] || { pool_note; tm_mark tm_green "$head"; }
+    [ -n "$waiting" ] || { pool_note; tm_mark tm_green "$head"; ahead_after_update; }
   fi
   phase_local "asking the lessons review of ${head:0:7}"
   rev_out="$(PR_REVIEW_READ="$read_key" bash "$REVIEW_LIB" check "${rev_args[@]}" 2>&1)"; rev_rc=$?

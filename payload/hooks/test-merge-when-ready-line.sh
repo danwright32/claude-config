@@ -779,10 +779,11 @@ check_eq "#4770 nothing is noted in the issue spool by a run with no fault" "" "
 fresh "$OLD" 0 "$GREEN"; switch_on; printf none > "$ST/merge-commit"
 out="$(run 7 --squash)"; rc=$?
 check_eq "#4770 a merge whose commit GitHub did not give is recorded without one" "0|null" "$rc|$(jq -r '.sha | tojson' "$LEDGER" 2>/dev/null)"
-# Branches left under merge-line/ are said, and none is deleted.
+# A branch left under merge-line/ whose commit cannot be read is said as left in place, and nothing
+# is deleted (claude-config#4772: the sweep deletes another Mac's branch only by its commit's age).
 fresh "$OLD" 0 "$GREEN"; switch_on; printf '[{"ref":"refs/heads/merge-line/9-on-8"}]' > "$ST/line-refs"
 out="$(run 7 --squash)"; rc=$?
-check "#4770 a branch left under merge-line/ is said, by name" "acme/widget holds 1 branch(es) under merge-line/ (merge-line/9-on-8). The merge line makes none yet, so none is its own and nothing was deleted." "$out"
+check "#4772 a branch under merge-line/ the sweep could not read is said as left in place" "The merge line's sweep in acme/widget could not read 1 branch or run under merge-line/, so it was left in place." "$out"
 check_eq "#4770 and nothing is deleted" "0|0" "$rc|$(count gh-calls '-X DELETE')"
 fresh "$OLD" 0 "$GREEN"; switch_on; printf 'gh: Server Error (HTTP 502)' > "$ST/line-refs-down"
 out="$(run 7 --squash)"; rc=$?
@@ -938,6 +939,203 @@ fresh "$OLD" 0 "$GREEN"; printf 'feat/merge-line/x' > "$ST/head-ref"
 out="$(run 7 --squash)"; rc=$?
 check_not "#4770 a branch that only holds merge-line/ further in is not refused for it" "is under merge-line/" "$out"
 [ "$(grep -c . "$ST/gh-calls")" -gt 1 ] && ok || bad "#4770 a branch that only holds merge-line/ further in is read past the first look ($(grep -c . "$ST/gh-calls") call(s))"
+
+# =================================================================================================
+# 37. The ahead test at depth 2, wired in (claude-config#4772). The run next behind the one holding
+#     the turn asks the line's script to test its pull request on top of the holder's, while it
+#     waits: at its looks at GitHub, and at once when the holder says it has brought its head up to
+#     date (its hint). Once it takes the turn it asks how that test stands; once its own head's
+#     runs have finished it asks whether they stood on it. Every one of those is a child process
+#     call of the line's script, made only with the switch on, so these cases answer each from a
+#     stand in and check what the helper does with the answer. What the script itself does is
+#     test-merge-ahead-line.sh's.
+# =================================================================================================
+# The stand in answers a subcommand from ls-<subcommand> in the world, one line a call and its last
+# line again once they run out, and runs the real script for any subcommand with no answers. Every
+# call's arguments go to line-args.
+cat > "$LS/answers.sh" <<EOS
+#!/usr/bin/env bash
+sub="\${1:-}"
+printf '%s\n' "\$*" >> "\$ST/line-args"
+f="\$ST/ls-\$sub"
+if [ -f "\$f" ]; then
+  n=\$(( \$(cat "\$f.n" 2>/dev/null || echo 0) + 1 )); printf '%s' "\$n" > "\$f.n"
+  l="\$(sed -n "\${n}p" "\$f")"; [ -n "\$l" ] || l="\$(tail -n 1 "\$f")"
+  printf '%s: %s\n' "\$sub" "\$l"; exit 0
+fi
+exec bash '$DIR/lib/merge-ahead.sh' "\$@"
+EOS
+AL="$LS/answers.sh"
+AURL="https://github.com/acme/widget/actions/runs/501"
+TIMINGS="$MWR_TIMINGS_DIR/acme/widget.jsonl"
+args_of(){ grep "^$1 " "$ST/line-args" 2>/dev/null; }
+line_of(){ jq -r '.line // "none"' "$TIMINGS" 2>/dev/null | tail -n 1; }
+# #9's run holds the turn and #7's waits next behind it. Each sleep runs this step: the first has #9
+# say its head is up to date, the second has #9 merge and leave, and once #7 is updated its new
+# head's checks go green.
+ahead_world(){
+  fresh "$OLD" 4 "$GREEN"; switch_on
+  printf '%s\n' "$NEW" > "$ST/next-heads"
+  printf '3\n0\n' > "$ST/review-answers"
+  "$BIN/take-turn" acme/widget 9
+  local step
+  step="[ -e \"\$ST/s-hint\" ] || { $(hint 9 3333333333333333333333333333333333333333); touch \"\$ST/s-hint\"; exit 0; }; [ -e \"\$ST/s-left\" ] || { $(leave 9); touch \"\$ST/s-left\"; exit 0; }; [ \"\$(cat \"\$ST/head\")\" != $NEW ] || printf '%s' '$GREEN' > \"\$ST/rollup\""
+  for _ in $(seq 1 40); do printf '%s\n' "$step" >> "$ST/on-sleep"; done
+}
+ahead_run(){ out="$(MWR_LINE_SCRIPT="$AL" run 7 --squash)"; rc=$?; }
+
+# THE WHOLE PATH: built while #9 holds the turn, passed by the time #7 takes it, and #7's own run
+# after its update stands on it.
+ahead_world
+printf '%s\n' "started branch=merge-line/0123456789abcdef run=pending prev=none calls=7" \
+  "running run=501 since=1000000 url=$AURL prev=none calls=6" > "$ST/ls-tick"
+printf '%s\n' "passed run=501 url=$AURL calls=3" > "$ST/ls-at-turn"
+printf '%s\n' "hit run=601 net=0 calls=4" > "$ST/ls-after-update"
+ahead_run
+check_eq "#4772 a run tested ahead of its turn merges" "0" "$rc"
+check "#4772 the tree is said when it is built, naming the holder and the branch" "Testing #7 ahead of its turn, on top of #9 on top of main: built merge-line/0123456789abcdef on GitHub and started its checks there." "$out"
+check_eq "#4772 the first tick is at the first look in line, the second at once when the holder says its head is up to date" "2" "$(args_of tick | grep -c .)"
+check_eq "#4772 the tick names this run's pull request, the holder's, this run's own ticket and pid, and the time" \
+  "tick --repo acme/widget --pr 7 --holder-pr 9 --ticket 2 --pid" "$(args_of tick | head -n 1 | sed -E 's/ --pid .*/ --pid/')"
+check_not "#4772 merging as gh's active account it names no account, so the script reads which that is" "--account" "$(args_of tick | head -n 1)"
+check "#4772 the running test is said with its link" "#7's ahead test on top of #9 is running: $AURL." "$out"
+check_eq "#4772 at-turn is asked once the turn is taken, and before the update" "at-turn --repo acme/widget --pr 7 --now" "$(args_of at-turn | head -n 1 | sed -E 's/ [0-9]+$//')"
+check "#4772 a passed test is said, and the run is updated at once" "#7's ahead test passed for the tree its update will make, so it is updated now and its own run can stand on that one." "$out"
+check_eq "#4772 after-update is asked for the head the update made" "after-update --repo acme/widget --pr 7 --head $NEW --now" "$(args_of after-update | head -n 1 | sed -E 's/ [0-9]+$//')"
+check "#4772 a hit is said" "#7's own run stood on its ahead test (run 601)" "$out"
+check_eq "#4772 the timing record names what the line did, at version 2" "2|hit" "$(jq -r '.v' "$TIMINGS" 2>/dev/null | tail -n 1)|$(line_of)"
+# R3: the line changes nothing about how the merge is made. It goes through the same squash merge
+# as any other, matched to the head, read back as merged, with the closing keywords judged first,
+# so GitHub closes the issues it names; nothing is pushed from a branch under merge-line/.
+check_eq "#4772 R3 the merge is today's squash merge of the updated head" "1" "$(count gh-calls "^pr merge 7 --repo acme/widget --squash --match-head-commit $NEW")"
+check "#4772 R3 and is read back merged" "Merged #7 in acme/widget at ${NEW:0:7}" "$out"
+check "#4772 R3 its closing keywords were judged before the merge" "pr merge 7" "$(cat "$ST/closing-gate-payloads" 2>/dev/null)"
+check_eq "#4772 R3 nothing reaches GitHub from the line but through its script, past the sweep's one read" "0" "$(grep -v -x -F -- "$SWEEP_READ" "$ST/gh-calls" | grep -c -e 'merge-line' -e 'git/refs' -e '/merges' -e '/dispatches')"
+check_eq "#4772 R3 and nothing is said on the pull request" "0" "$(grep -c -e '^pr comment' -e '/comments' "$ST/gh-calls")"
+
+# A RED AHEAD TEST: said in the status line, with the failed job and that the fault may be in either
+# pull request, and noted in the issue spool, never on the pull request. #7 keeps its place, its own
+# run decides, and it merges on that.
+ahead_world
+printf '%s\n' "failed run=501 url=$AURL calls=4 job=tests (ubuntu-latest)" > "$ST/ls-tick"
+printf '%s\n' "failed run=501 url=$AURL calls=3 job=tests (ubuntu-latest)" > "$ST/ls-at-turn"
+printf '%s\n' "wasted-failed run=501 net=12 calls=4" > "$ST/ls-after-update"
+ahead_run
+check "#4772 a red ahead test is said with its job, and that the fault may be in either pull request" "#7's ahead test on top of #9 failed: tests (ubuntu-latest) (the fault may be in either pull request): $AURL. #7 keeps its place in line, and its own checks decide." "$out"
+check_eq "#4772 and is said once, however often it is asked" "1" "$(printf '%s\n' "$out" | grep -c "ahead test on top of #9 failed")"
+check "#4772 and noted in the issue spool" "ahead test of acme/widget#7 on top of #9 failed: tests (ubuntu-latest)" "$(spool)"
+check_eq "#4772 once" "1" "$(spool | grep -c 'on top of #9 failed')"
+check_eq "#4772 never on the pull request" "0" "$(grep -c -e '^pr comment' -e '/comments' "$ST/gh-calls")"
+check_eq "#4772 and the run still merges on its own checks" "0|1" "$rc|$(count gh-calls "^pr merge 7 --repo acme/widget --squash --match-head-commit $NEW")"
+check_eq "#4772 the timing record says what the line spent for nothing" "wasted-failed" "$(line_of)"
+
+# AN OUTSIDE MOVE OF MAIN: the tree built before it was canceled and built again, which is said.
+ahead_world
+printf '%s\n' "started branch=merge-line/0123456789abcdef run=pending prev=none calls=7" \
+  "started branch=merge-line/fedcba9876543210 run=pending prev=outside-move:4444444444444444444444444444444444444444 calls=9" > "$ST/ls-tick"
+printf '%s\n' "canceled outside-move sha=5555555555555555555555555555555555555555 calls=3" > "$ST/ls-at-turn"
+ahead_run
+check "#4772 a tree canceled because main moved outside the line is said, naming main's new tip" "The ahead test before it was canceled: main moved to 4444444, a merge outside the line." "$out"
+check "#4772 and a test canceled at the turn is said the same way" "#7's ahead test was canceled: main moved to 5555555, a merge outside the line." "$out"
+check_eq "#4772 a canceled test is never asked whether the update stood on it" "" "$(args_of after-update)"
+check_eq "#4772 the timing record names the outside move, as its own tally" "canceled:outside-move|0" "$(line_of)|$rc"
+
+# A DECLINE: said once, the line asked nothing more in this run, and recorded as a decline.
+ahead_world
+printf '%s\n' "off not-own calls=3" > "$ST/ls-tick"
+ahead_run
+check "#4772 a decline is said with its reason" "#7 is not tested ahead of its turn on top of #9 (the merge line's reason: not-own)." "$out"
+check_eq "#4772 a reason that holds for the run is asked once, and nothing after it" "1|" "$(args_of tick | grep -c .)|$(args_of at-turn)$(args_of after-update)"
+check_eq "#4772 the timing record names the decline" "declined:not-own|0" "$(line_of)|$rc"
+# A reason that can pass (the owner's queue busy) is asked again at the holder's hint.
+ahead_world
+printf '%s\n' "off ineligible queue calls=4" > "$ST/ls-tick"
+ahead_run
+check_eq "#4772 a reason that can pass is asked again" "2" "$(args_of tick | grep -c .)"
+check_eq "#4772 and said once" "1" "$(printf '%s\n' "$out" | grep -c "is not tested ahead of its turn")"
+
+# WAITING ON A TEST STILL RUNNING when the turn comes, for no longer than a run here takes.
+ahead_world
+printf '%s\n' "running run=501 since=1000000 url=$AURL prev=none calls=6" > "$ST/ls-tick"
+printf '%s\n' "running run=501 elapsed=100 url=$AURL calls=3" "passed run=501 url=$AURL calls=3" > "$ST/ls-at-turn"
+ahead_run
+check "#4772 a test still running at the turn is waited on, bounded" "Head ${OLD:0:7}: waiting up to " "$out"
+check "#4772 saying why" "for its ahead test ($AURL) to finish, since its own run after the update can then stand on it." "$out"
+check_eq "#4772 at-turn is asked again after the wait, and the run then updates and merges" "2|1|0" "$(args_of at-turn | grep -c .)|$(count gh-calls '^pr update-branch 7')|$rc"
+ahead_world
+printf '%s\n' "running run=501 since=1000000 url=$AURL prev=none calls=6" > "$ST/ls-tick"
+printf '%s\n' "running run=501 elapsed=99999 url=$AURL calls=3" > "$ST/ls-at-turn"
+ahead_run
+check "#4772 a test that has run past the bound is not waited on" "#7's ahead test has run for 1666m 39s, past the 30m 00s it is waited on for, so it is updated without waiting on it." "$out"
+check_eq "#4772 and the run updates at once" "1|1|0" "$(args_of at-turn | grep -c .)|$(count gh-calls '^pr update-branch 7')|$rc"
+
+# A PREDICTED HIT THAT RAN IN FULL turns the line off here, at once, with the breaker, and is noted.
+ahead_world
+printf '%s\n' "passed run=501 url=$AURL calls=4" > "$ST/ls-tick"
+printf '%s\n' "passed run=501 url=$AURL calls=3" > "$ST/ls-at-turn"
+printf '%s\n' "full-despite-match run=601 net=24 calls=4" > "$ST/ls-after-update"
+ahead_run
+check "#4772 a predicted hit that ran in full is said, with the breaker" "#7's own run ran in full though its ahead test had passed the same tree, so the merge line is off for acme/widget on this Mac until 1970-01-13 " "$out"
+check_eq "#4772 the breaker is written, naming why" "why full-despite-match on #7 (run 601)" "$(grep '^why ' "$BREAKER" 2>/dev/null)"
+check "#4772 and noted in the issue spool" "ran in full though its ahead test had passed the same tree" "$(spool)"
+check_eq "#4772 and the merge still lands" "0|full-despite-match" "$rc|$(line_of)"
+
+# THE HOLDER'S HINT: a run holding the turn with the line on says the head it has brought up to
+# date, so the run behind it can build at once. With the line off it says nothing.
+fresh "$OLD" 0 "$PENDING"; switch_on
+printf '%s\n' "cp \"\$MWR_TURN_DIR\"/acme/widget/1.updated \"\$ST/hint-seen\" 2>/dev/null; printf '%s' '$GREEN' > \"\$ST/rollup\"" > "$ST/on-sleep"
+printf '0\n' > "$ST/review-answers"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4772 the holder says its up to date head" "0|$OLD" "$rc|$(cat "$ST/hint-seen" 2>/dev/null)"
+check_eq "#4772 and the hint goes with its ticket" "no" "$(ls "$MWR_TURN_DIR"/acme/widget/*.updated >/dev/null 2>&1 && echo yes || echo no)"
+fresh "$OLD" 0 "$PENDING"
+printf '%s\n' "cp \"\$MWR_TURN_DIR\"/acme/widget/1.updated \"\$ST/hint-seen\" 2>/dev/null; printf '%s' '$GREEN' > \"\$ST/rollup\"" > "$ST/on-sleep"
+printf '0\n' > "$ST/review-answers"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4772 control: with the line off the holder says nothing" "0|" "$rc|$(cat "$ST/hint-seen" 2>/dev/null)"
+
+# THE SWITCH OFF while waiting behind a holder: the line's script is run once, for the switch, and
+# never for the ahead test, so GitHub is asked nothing more than it was.
+ahead_world; rm -f "$ST/switch"
+printf '%s\n' "started branch=merge-line/0123456789abcdef run=pending prev=none calls=7" > "$ST/ls-tick"
+ahead_run
+check_eq "#4772 R8 with no switch the line's script is asked only whether it is on" "enabled" "$(cut -d ' ' -f 1 "$ST/line-args" 2>/dev/null | sort -u | paste -sd ' ' -)"
+check_eq "#4772 R8 and the timing record says the line was off" "off|0" "$(line_of)|$rc"
+# Switched on but the test ahead not built for this run (it was never next behind a holder).
+fresh "$OLD" 0 "$GREEN"; switch_on
+out="$(MWR_LINE_SCRIPT="$AL" run 7 --squash)"; rc=$?
+check_eq "#4772 a run never next behind a holder asks no ahead test" "|not-next" "$(args_of tick)$(args_of at-turn)$(args_of after-update)|$(line_of)"
+
+# THE SWEEP is given the time, the folder of turns, and how long a branch it has no record of may
+# still be in use: a run's time in line, its deadline and the longest a turn is held, with an hour
+# more, so another Mac's branch is never deleted while a run could still be using it.
+fresh "$OLD" 0 "$GREEN"; switch_on
+out="$(MWR_LINE_SCRIPT="$AL" MWR_LINE_SECONDS=100 MWR_DEADLINE_SECONDS=200 MWR_TURN_HOLD_SECONDS=300 run 7 --squash)"; rc=$?
+check_eq "#4772 the sweep is given the now, the folder of turns, the age past which a branch it has no record of is gone, and how long a consumed tree is kept" \
+  "sweep --repo acme/widget --now 1000000 --turn-dir $MWR_TURN_DIR/acme/widget --orphan-age 4200 --retention 86400" "$(args_of sweep)"
+printf '%s\n' "done deleted=2 canceled=1 kept=1 orphans=1 unread=0 calls=9" > "$ST/ls-sweep"
+fresh "$OLD" 0 "$GREEN"; switch_on
+printf '%s\n' "done deleted=2 canceled=1 kept=1 orphans=1 unread=0 calls=9" > "$ST/ls-sweep"
+out="$(MWR_LINE_SCRIPT="$AL" run 7 --squash)"; rc=$?
+check "#4772 what the sweep deleted and canceled is said" "The merge line's sweep in acme/widget deleted 3 branches under merge-line/ and canceled 1 run left behind; 1 kept for a run that may still read it." "$out"
+fresh "$OLD" 0 "$GREEN"; switch_on
+printf '%s\n' "done deleted=0 canceled=0 kept=2 orphans=0 unread=0 calls=3" > "$ST/ls-sweep"
+out="$(MWR_LINE_SCRIPT="$AL" run 7 --squash)"; rc=$?
+check_not "#4772 a sweep that only kept what is in use says nothing" "sweep in acme/widget" "$out"
+
+# THE MISSED RUN DETECTOR, after the sweep: this Mac's merges the line should have tested ahead and
+# did not, three running, are said and noted once, with every merge's tally.
+fresh "$OLD" 0 "$GREEN"; switch_on
+mkdir -p "$MWR_LINE_DIR/acme/widget" "$MWR_TIMINGS_DIR/acme"
+for p in 3 4 5 6; do
+  printf '{"v":1,"repo":"acme/widget","pr":%s,"head":"%s","sha":null,"merged_at":null,"recorded":999000}\n' "$p" "$OLD" >> "$MWR_LINE_DIR/acme/widget/merged.jsonl"
+done
+printf '{"v":2,"pr":3,"head":"%s","line":"hit"}\n' "$OLD" > "$TIMINGS"
+for p in 4 5 6; do printf '{"v":2,"pr":%s,"head":"%s","line":"unhandled"}\n' "$p" "$OLD" >> "$TIMINGS"; done
+out="$(run 7 --squash)"; rc=$?
+check "#4772 three misses running are said, with the tally" "The merge line did not test ahead the last 3 merges this Mac made in acme/widget that it should have (hit=1,unhandled=3)." "$out"
+check "#4772 and noted in the issue spool" "did not test ahead the last 3 merges this Mac made in acme/widget" "$(spool)"
+check_eq "#4772 and the run merges" "0" "$rc"
 
 echo
 mwr_harness_result

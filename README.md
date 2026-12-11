@@ -5048,7 +5048,7 @@ its turn, calling nothing itself, so the replay over past merges and the line ju
 Every price is said as `unreadable` with a reason, never as a zero (`hooks/test-merge-ahead.sh`,
 `tools/test-merge-gap-report.sh`).
 
-The merge line is switched on per repository (claude-config#4770). The line changes no merge yet, apart from the refusal of a `merge-line/` branch described below, which holds in every repository. The
+The merge line is switched on per repository (claude-config#4770). The refusal of a `merge-line/` branch described below holds in every repository, line on or off. The
 switch is the file `.claude/merge-ahead.json` on the repository's default branch,
 holding `{"enabled": true}`. Once a run, the helper runs `merge-ahead.sh enabled` as a child process
 under a bound (`MWR_LINE_TIMEOUT_SECONDS`, 60 seconds, a setting, not measured), which reads that file through the
@@ -5057,7 +5057,8 @@ that says off and a file or a read that cannot be made out are all off, and none
 the line off on one Mac for every repository, create the file `OFF` in `~/.claude/state/merge-line/`
 (`MWR_LINE_DIR`, never synced): GitHub is then asked nothing, and since that file has no end of its
 own, every run it turns off says where it is. With the line on, the run says so,
-lists the branches under `merge-line/` once (`sweep`, which deletes nothing) and records its own
+sweeps the branches under `merge-line/` and that Mac's ledger of ahead trees once (`sweep`, below),
+counts that Mac's merges the line should have tested ahead and did not (below), and records its own
 merge in that Mac's merged ledger, `<owner>/<repo>/merged.jsonl` under the same folder
 (`record-merge`, with the merge commit the read back after the merge already names, or none when
 GitHub had not given it). The ledger keeps 90 days (claude-config#4839), a setting: as a new merge
@@ -5101,7 +5102,53 @@ cleanly are noted in the issue spool, once (`hooks/test-merge-ahead-call.sh`, an
 one repository share none of this unprotected: each run's script speaks to a file of its own, and
 the switch's record is updated under a lock (`hooks/lib/pid-lock.sh`).
 
-A pull request whose branch is under `merge-line/`, where the line will keep the code it tests
+The line tests the next pull request ahead of its turn, at depth 2 (claude-config#4772). The switch
+must then also say `"testAhead": true, "depth": 2`, the workflows to start (`"workflows":
+["tests.yml"]`, each declaring a `workflow_dispatch` input named `ahead`), the accounts whose own
+pull requests are tested and whose runs are stood on (`"accounts"`), the file patterns that rule a
+pull request out (`"reuse_inputs"`), and may say a `"brake"` (`tolerance` in Linux minutes per merge,
+0 unless given, `window_days` 7, `min_merges` 10, `expiry_hours` 24). A depth above 2 is refused,
+since no more is built. While one run holds the turn and runs its own checks, the run next behind it
+asks `merge-ahead.sh tick`, at each look at GitHub and at once when the holder says it has brought its
+head up to date (a hint beside its ticket in the turn's folder). Only that run starts an ahead test,
+only for the merging account's own pull request, only once the holder's head holds main's tip, and
+only when `eligible` says yes for the pair and no job is queued in the owner's five most recently
+pushed repositories. Everything is built on GitHub with no checkout: a ledger entry is written first
+(`<owner>/<repo>/ahead/<hash>.json` under the line's folder), then `merge-line/<hash>` is created at
+the holder's head and the waiting pull request's head is merged into it through the merges API, so
+the commit tested has exactly two parents, the holder's head and then its own; each workflow is
+started by hand on that commit with `ahead=true`, and found by its head. The hash covers main's tip,
+the two pull requests and heads in order and the workflows, so a retry, a restart or the other Mac
+arrives at the same tree. No ref outside `merge-line/` is ever written and no run is ever started on
+a pull request's head. Main moving by a merge outside the line, a new head on either pull request or
+a new holder cancels the run by its recorded id and builds again from the new main, at most twice in
+one wait, which is said. A red ahead run is said in the helper's status line with its failed job and
+that the fault may be in either pull request, and noted in the issue spool, never on a pull request;
+the waiting pull request keeps its place and its own run decides. Once it takes the turn, a passed
+test has it updated at once, a test still running is waited on for no longer than the repository's
+recent check runs took (30 minutes unmeasured), and anything else lets its own run decide. After the
+update, `after-update` says whether its own run stood on the ahead run, priced by `price-runs`; a
+predicted hit that ran in full writes the breaker at once. The merge itself is the usual squash of
+the updated head, so its closing keywords act as they always did.
+
+The spending brake judges, before anything is built, the line's net Linux minutes per merged pull
+request from that Mac's ledger alone: the ahead runs and any full push to main after a hit, less what
+a real run skipped on a hit, over the window, once `min_merges` merges are in it. Above the tolerance
+it stands for `expiry_hours`, and recovery is judged only on what happened after it ended; a change
+of main's workflows starts the window again. The sweep, at every helper start, leaves alone a tree
+whose run still holds its ticket, cancels a run left going by its id, and deletes a branch only once
+nothing can read it again: at once for a tree never consumed, and for a consumed one once the push to
+main after its merge has finished (or a day after the merge when none is found). A branch under
+`merge-line/` that Mac has no record of is deleted only once its commit is older than a run's time in
+line, its deadline and the longest turn together, plus an hour. The missed run detector counts that
+Mac's own merges in the repository (its merged ledger) by what the line did for each, from the
+`line` field of each run's timing record (version 2): three running that the line should have tested
+ahead and did not, or that left no record, are said and noted in the issue spool once, beside the
+tally of every outcome, outside moves and correct declines by their own names. Suites:
+`hooks/test-merge-ahead-line.sh` for the script, section 37 of `hooks/test-merge-when-ready-line.sh`
+for the helper.
+
+A pull request whose branch is under `merge-line/`, where the line keeps the code it tests
 ahead of its turn, is never merged: the helper refuses it at its first look, in every repository,
 and `block-red-merge.sh` refuses the same for a merge made any other way, with no override. That
 holds under `ALLOW_RED_MERGE=1` too (claude-config#4839): with that override the gate still reads
@@ -11660,8 +11707,11 @@ disagree or one named none, so the record never names a Node some part did not r
 Only two kinds of run are ever stood on (claude-config#4771): a pull request run, and a run started
 by hand with the `ahead` input on a `merge-line/` branch. A run started ahead needs both marks of
 the input, the name `ahead <branch>` and a record saying `ahead=true` with that branch as its
-`ref=`, and only a pull request stands on one: a push to main still stands only on a pull request
-run. A push run, a scheduled run and any other run by hand are never stood on, so a pull request no
+`ref=`, and must have been started, and never run again, by an account the `accounts` of main's
+`.claude/merge-ahead.json` lists, read at the moment of deciding; a switch that cannot be read or
+names none stands on no run by hand. A push to main may stand on one too (claude-config#4772, Dan's
+answer of 2026-12-10): after a line hit the pull request's own run stood on the ahead run, so the
+push stands on that same run, one hop and never two. A push run, a scheduled run and any other run by hand are never stood on, so a pull request no
 longer stands on a push run of its tree. Whatever its kind, the run must have passed on its first
 attempt, and must have run the suites itself, so reuse never chains: the helper reads the run's
 jobs, where a run that stood on an earlier one runs the step `Reused a green run of this exact

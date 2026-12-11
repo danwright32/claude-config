@@ -5352,3 +5352,43 @@ table; their merges and prices are in the comment.
   this baseline with its spread (#4773), so a change is judged against the range across windows,
   not one window. A repository with merges in only one or two windows (B, E, G and J here) has
   too few windows for a spread to compare with.
+
+## The merge line tests one pull request ahead, and only the line's own runs are stood on (#4772)
+
+Phase 4 of the merge line builds the ahead test at depth 2: while one pull request holds the turn,
+the helper next behind it tests its own pull request on top of the holder's on top of main, so when
+the holder merges and the next one is updated, its real run finds its tree already passed. What was
+decided, and why:
+
+- **Only the run next behind the holder, only for the merging account's own pull request.** An
+  update dismisses a teammate's approval, so time saved on someone else's pull request could not
+  land, and two helpers both building ahead would spend twice for one saving.
+- **Built on GitHub, ledger first.** No checkout is made. A ledger entry is written before each
+  write it records (the branch, the merge, the dispatch), and the tree's hash covers main's tip, the
+  ordered pull requests and heads and the workflows, so any step can run again and arrive at the
+  same branch. The tested commit has exactly two parents, the holder's head then the waiting head,
+  no ref outside `merge-line/` is written, and no run is started on a pull request's head.
+- **It starts as soon as the holder's head holds main's tip, in parallel with the holder's own
+  run**, not once that run is green: the holder writes a hint beside its ticket when its head is
+  current, and the waiting helper ticks at once on it, besides its look at GitHub every ten minutes.
+  The plan's two minute look for the next in line was not built; the hint gives the same start
+  without the extra reads.
+- **A red ahead run is reported only in the helper's status line and the issue spool** (Dan,
+  answer 1): never in a pull request comment, which teammates would read as their change failing
+  when the fault may be in either pull request. The waiting pull request keeps its place, and its
+  own run decides.
+- **A push to main may stand on the ahead run** (Dan, answer 2): after a hit, the pull request's
+  own run stood on the ahead run and uploaded no record of its own, so without this every merged
+  hit would run in full on main and spend what the hit saved. One hop and never two (a run that
+  itself reused is never stood on), and only a run an account in main's switch started, and never
+  ran again, on a `merge-line/` branch.
+- **The brake is net, per merge, from this Mac's ledger.** It judges the line's own cost (its ahead
+  runs and any full push after a hit, less what real runs skipped) per merged pull request against
+  a tolerance, 0 unless the switch says, never total CI spend. **Open:** the level Dan set on
+  2026-12-09, 353 billed CI minutes per merged pull request (above), is a total spend level for
+  one work repository and is not yet restated as a net tolerance per runner type, as Dan's comment
+  on #4772 asks; until it is, the brake trips on any net spend.
+- **The sweep deletes only what nothing can read again**, and the other Mac's branches only by age
+  past a run's time in line, its deadline and the longest turn together, plus an hour.
+- **The missed run detector counts only this Mac's helper merges** (its merged ledger), so the other
+  Mac's merges never count as misses; outside moves and correct declines are tallied by name.

@@ -10,7 +10,7 @@
 #   bash ~/.claude/hooks/lib/merge-ahead.sh enabled --repo <owner/repo>
 #   bash ~/.claude/hooks/lib/merge-ahead.sh record-merge --repo <owner/repo> --pr <n> --head <sha> --now <epoch> [--sha <merge commit>] [--merged-at <iso>]
 #   bash ~/.claude/hooks/lib/merge-ahead.sh sweep --repo <owner/repo> --now <epoch> --orphan-age <s> --retention <s> [--turn-dir <folder>]
-#   bash ~/.claude/hooks/lib/merge-ahead.sh tick --repo <owner/repo> --pr <n> --holder-pr <n> --ticket <n> --pid <pid> --account <login> --now <epoch>
+#   bash ~/.claude/hooks/lib/merge-ahead.sh tick --repo <owner/repo> --pr <n> --holder-pr <n> --ticket <its own ticket> --pid <its own pid> [--account <login>] --now <epoch>
 #   bash ~/.claude/hooks/lib/merge-ahead.sh at-turn --repo <owner/repo> --pr <n> --now <epoch>
 #   bash ~/.claude/hooks/lib/merge-ahead.sh after-update --repo <owner/repo> --pr <n> --head <sha> --now <epoch>
 #
@@ -236,7 +236,7 @@
 # current workflows count.
 #
 # SWEEP, at every helper start: the branches under merge-line/ the repository holds on GitHub, its
-# first hundred, in one call, and this Mac's ledger. An entry whose holder is alive (its pid running
+# first hundred, in one call, and this Mac's ledger. An entry whose helper is alive (the pid that built it running
 # and, with --turn-dir, its ticket there naming that pid) is left alone. Otherwise a run still going
 # is canceled by its id once its head reads as the line's commit, and the branch is deleted by its
 # exact name once nothing can read it again: at once for a tree never consumed (its runs priced as
@@ -1151,12 +1151,18 @@ cmd_tick(){
   done
   line_repo tick "$repo"
   for v in "$pr" "$hpr" "$ticket" "$pid" "$now"; do case "$v" in ''|*[!0-9]*) die "tick: --pr, --holder-pr, --ticket, --pid and --now must be whole numbers." ;; esac; done
-  [[ "$account" =~ ^[A-Za-z0-9_.-]+$ ]] || die "tick: --account must be a login."
+  [ -z "$account" ] || [[ "$account" =~ ^[A-Za-z0-9_.-]+$ ]] || die "tick: --account must be a login."
   [ "$pr" != "$hpr" ] || die "tick: --pr and --holder-pr must be two pull requests."
   mktmp
   [ ! -e "$LINE_DIR/OFF" ] || say_as tick "off off-file"
   brake_standing "$now" && say_as tick "off brake until=$b_until"
   read_switch "$repo" tick
+  # A helper merging as gh's active account may not know its login: it is the account gh answers as.
+  if [ -z "$account" ]; then
+    api user || say_as tick "unreadable api-error user"
+    account="$(printf '%s' "$ans" | jq -r '.login // empty' 2>/dev/null)"
+    [[ "$account" =~ ^[A-Za-z0-9_.-]+$ ]] || say_as tick "unreadable api-error user"
+  fi
   printf '%s' "$sw" | jq -e --arg a "$account" '.accounts | index($a)' >/dev/null 2>&1 || say_as tick "off account-not-listed"
   default_branch "$repo" tick
   owner_type="$(printf '%s' "$repo_json" | jq -r '.owner.type // "unknown"' 2>/dev/null)"
@@ -1467,7 +1473,7 @@ holder_alive(){   # holder_alive <entry json> <turn dir or empty>
   return 0
 }
 cmd_sweep(){
-  local repo="" turn_dir="" orphan="" keep="" ans n refs entries h e state branch msha runs id deleted=0 canceled=0 kept=0 orphans=0 unread=0 cons merged at pushes pid_ok c
+  local repo="" turn_dir="" orphan="" keep="" ans n refs entries h e state branch msha runs id deleted=0 canceled=0 kept=0 orphans=0 unread=0 cons merged at pushes c
   now=""
   while [ $# -gt 0 ]; do
     case "$1" in

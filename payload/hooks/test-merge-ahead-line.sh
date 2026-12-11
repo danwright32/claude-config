@@ -209,6 +209,16 @@ check_eq "#4772 the next tick does not dispatch again" "1" "$(callsof dispatches
 nowrite(){ check_eq "#4772 $1: nothing is written to GitHub" "" "$(grep -e '-X POST' -e '-X DELETE' "$FX/gh-calls" 2>/dev/null)"; }
 world; put GET "repos/$R/pulls/2" "$(pull 2 "$H2" teammate)"; out="$(tick)"
 check "#4772 a teammate's pull request is never tested ahead" "tick: off not-own" "$out"; nowrite "a teammate's pull request"
+# A helper merging as gh's active account names none: the account is the one gh answers as.
+world; put GET "repos/$R/pulls/2" "$(pull 2 "$H2" teammate)"; put GET user '{"login":"helper"}'
+out="$(bash "$MA" tick --repo "$R" --pr 2 --holder-pr 1 --ticket 5 --pid $$ --now "$NOW" 2>/dev/null)"
+check "#4772 with no account named, the login gh answers as is judged as the merging account" "tick: off not-own" "$out"
+check_eq "#4772 read once" "1" "$(callsof '^api user$')"
+world; put GET user '{"login":"teammate"}'
+out="$(bash "$MA" tick --repo "$R" --pr 2 --holder-pr 1 --ticket 5 --pid $$ --now "$NOW" 2>/dev/null)"
+check "#4772 and a login the switch does not list is no account of the line's" "tick: off account-not-listed" "$out"
+world; out="$(bash "$MA" tick --repo "$R" --pr 2 --holder-pr 1 --ticket 5 --pid $$ --now "$NOW" 2>/dev/null)"
+check "#4772 a login gh will not give is unreadable, never a guess" "tick: unreadable api-error user" "$out"; nowrite "an unread login"
 world; put GET "repos/$R/pulls/2/files?per_page=100&page=1" '[{"filename":".github/workflows/tests.yml"}]'; out="$(tick)"
 check "#4772 a pull request touching a reuse input is ineligible, by the one predicate" "tick: off ineligible reuse-input:2" "$out"; nowrite "a reuse input"
 world; put GET "repos/acme/other/actions/runs?status=queued&per_page=1" '{"total_count":2}'; out="$(tick)"

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # ci-reuse-green-tree.sh: may this pull request run, or this push to main, stand on an earlier green
-# run of EXACTLY the same tree, rather than running every suite again? (claude-config#2690, #2717)
+# run of EXACTLY the same tree, rather than running every suite again? (claude-config#2690, #2717,
+# #4772)
 #
 # Dan's choice, 2026-11-10: keep the merge gate that refuses a head behind main (#766) exactly as it
 # is, and make the run that follows `gh pr update-branch` cheap instead, when the tree it produces has
@@ -15,7 +16,10 @@
 #   3. the kind of run it is (claude-config#4771): a pull request run, or a run started by hand
 #      with the ahead input on a merge-line/ branch. A run object carries no inputs, so the input
 #      is read from the two marks tests.yml leaves, the run's name "ahead <branch>" and its
-#      record's ahead=true with that branch as its ref, and both are needed. No other kind of
+#      record's ahead=true with that branch as its ref, and both are needed. A run by hand must
+#      also have been started, and never run again, by an account main's merge line switch
+#      (.claude/merge-ahead.json) lists in its accounts, read from main at the moment of deciding;
+#      a switch that cannot be read, or names none, stands on no run by hand. No other kind of
 #      run is ever stood on;
 #   4. that run's jobs: it ran the suites itself. A run that stood on an earlier one runs the step
 #      named in reuse_step below and a full run skips it, so reuse never chains;
@@ -29,11 +33,14 @@
 #      changes how the suites are run is never proof for another run.
 # Anything else, including any API call failing or an answer that will not parse, is the full suite.
 #
-# A pull request run consumes either kind of proof. A push to main consumes only a PULL REQUEST
-# run's proof: the merge it follows was tested as exactly this tree, so that run is the verdict for
-# this commit, and a red main still names its commit (claude-config#594), since a commit whose tree
-# never passed runs in full. Dan chose this on 2026-11-10 (claude-config#2717); a sync push from a
-# Mac makes a tree no pull request ran, so it runs in full. A push anywhere else and a run by hand
+# A pull request run consumes either kind of proof, and so does a push to main: the merge it follows
+# was tested as exactly this tree, so that run is the verdict for this commit, and a red main still
+# names its commit (claude-config#594), since a commit whose tree never passed runs in full. Dan
+# chose a pull request run only on 2026-11-10 (claude-config#2717), and widened it on 2026-12-10
+# (claude-config#4772): after a merge line hit, the pull request's own run stood on the ahead run, so
+# the push stands on that same ahead run, one hop, never two (rule 4 refuses a run that itself
+# reused), and only on one the line's account started on a merge-line/ branch (rule 3). A sync push
+# from a Mac makes a tree no run tested, so it runs in full. A push anywhere else and a run by hand
 # always run in full.
 #
 # Input, from the environment:
@@ -93,12 +100,12 @@ index_head="$(jq -r '.workflow_run.head_sha // empty' <<< "$art")"
 # 2. The run, read by its id.
 run="$("$gh" api "repos/$repo/actions/runs/$run_id" 2> /dev/null)" \
   || full "could not read run $run_id, which recorded tree $tree."
-fields="$(jq -r '[.status, (.conclusion // ""), .path, .repository.full_name, (.head_repository.full_name // ""), .head_sha, .event, .html_url, .run_attempt, (.head_branch // ""), (.actor.login // ""), (.display_title // "")] | map(tostring) | join("\u001f")' <<< "$run" 2> /dev/null)" \
+fields="$(jq -r '[.status, (.conclusion // ""), .path, .repository.full_name, (.head_repository.full_name // ""), .head_sha, .event, .html_url, .run_attempt, (.head_branch // ""), (.actor.login // ""), (.triggering_actor.login // ""), (.display_title // "")] | map(tostring) | join("\u001f")' <<< "$run" 2> /dev/null)" \
   || full "could not read the answer for run $run_id."
 # Split on the unit separator, never a tab: a tab is whitespace to read, so two in a row (an empty
 # conclusion, a deleted fork's null head repository) would collapse and shift every later field.
 # The title is last because it is free text: whatever it holds stays in its own field.
-IFS=$'\x1f' read -r status conclusion path run_repo head_repo run_head run_event url attempt branch actor title <<< "$fields"
+IFS=$'\x1f' read -r status conclusion path run_repo head_repo run_head run_event url attempt branch actor trigger title <<< "$fields"
 [ "$status" = completed ] || full "run $run_id, which recorded tree $tree, is $status, not completed."
 [ "$conclusion" = success ] || full "run $run_id, which recorded tree $tree, ended in ${conclusion:-no conclusion}, not success."
 [ "$path" = "$workflow_path" ] || full "run $run_id is of workflow $path, not $workflow_path."
@@ -112,12 +119,20 @@ is_sha "$run_head" || full "run $run_id has no head commit."
 case "$run_event" in
   pull_request) ;;
   workflow_dispatch)
-    [ "$event" = pull_request ] \
-      || full "a push to main stands only on a pull request run of its tree, and run $run_id is a run started by hand."
     [[ "$branch" == merge-line/?* ]] \
       || full "run $run_id was started by hand on '$branch', and only one started ahead on a merge-line/ branch is stood on."
     [ "$title" = "ahead $branch" ] \
       || full "run $run_id was started by hand without the ahead input: its name is '$title', not 'ahead $branch'."
+    # Who started it, against the accounts main's switch names: anyone who can push may start a
+    # run by hand, and only the merge line's own runs are stood on.
+    switch="$("$gh" api "repos/$repo/contents/.claude/merge-ahead.json?ref=refs/heads/main" -H "Accept: application/vnd.github.raw" 2> /dev/null)" \
+      || full "could not read main's merge line switch (.claude/merge-ahead.json), which names the accounts whose runs started ahead are stood on."
+    jq -e '(.accounts | type) == "array" and (.accounts | length) > 0 and all(.accounts[]; type == "string")' <<< "$switch" > /dev/null 2>&1 \
+      || full "main's merge line switch names no accounts, so no run started ahead is stood on."
+    for who in "$actor" "$trigger"; do
+      jq -e --arg a "$who" '.accounts | index($a)' <<< "$switch" > /dev/null 2>&1 \
+        || full "run $run_id was started ahead by '${actor:-nobody GitHub names}' and run by '${trigger:-nobody GitHub names}', and only an account main's merge line switch lists is stood on."
+    done
     ;;
   *) full "run $run_id is a $run_event run, and only a pull request run, or a run started ahead on a merge-line/ branch, is stood on." ;;
 esac

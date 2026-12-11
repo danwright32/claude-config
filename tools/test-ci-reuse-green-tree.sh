@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# tools/ci-reuse-green-tree.sh decides whether a pull request run, or a push to main (which may stand
-# only on a pull request run, #2717), may stand on an earlier green run of EXACTLY the same tree
+# tools/ci-reuse-green-tree.sh decides whether a pull request run, or a push to main (which since
+# #4772 may also stand on the merge line's own ahead run), may stand on an earlier green run of EXACTLY the same tree
 # instead of running the suites again (claude-config#2690). It may only say
 # yes on proof (L312): an index artifact named for the tree, a completed green run of this
 # repository's own tests.yml that is not a fork's, and the commit that run tested, read by its own
@@ -72,6 +72,8 @@ case "$1 $2" in
   # One listing of .github per ref, filed under the ref's last part: a commit's sha, or main.
   "api repos/owner/repo/contents/.github?ref="*) serve "contents-${2##*[=/]}.json" ;;
   "api repos/owner/repo/git/commits/"*) serve "commit-${2##*/}.json" ;;
+  # The merge line's switch on main, raw, naming the accounts whose ahead runs are stood on.
+  "api repos/owner/repo/contents/.claude/merge-ahead.json?ref=refs/heads/main") serve switch.json ;;
   "run download")
     id="$3"; shift 3; dir=""
     while [ $# -gt 0 ]; do case "$1" in -D|--dir) dir="$2"; shift 2 ;; *) shift ;; esac; done
@@ -97,6 +99,7 @@ JSON
   jobs_json skipped > "$C/jobs-$RUN.json"
   contents_json "$W" > "$C/contents-$S.json"
   contents_json "$W" > "$C/contents-main.json"
+  printf '{"enabled":true,"testAhead":true,"depth":2,"workflows":["tests.yml"],"accounts":["line-runner"]}\n' > "$C/switch.json"
 }
 push_proof(){ # push_proof -> case $C's proof becomes a push run's, which tested its own head
   run_json push "$S" success completed "$REPO" ".github/workflows/tests.yml" > "$C/run-$RUN.json"
@@ -108,7 +111,7 @@ ahead_proof(){ # ahead_proof [branch] -> case $C's proof becomes a run started b
   # input on that branch (merge-line/x unless given), which tested its own head
   local b="${1:-merge-line/x}"
   mutate "run-$RUN.json" --arg b "$b" --arg s "$S" \
-    '.event = "workflow_dispatch" | .head_sha = $s | .head_branch = $b | .display_title = "ahead " + $b | .actor.login = "line-runner"'
+    '.event = "workflow_dispatch" | .head_sha = $s | .head_branch = $b | .display_title = "ahead " + $b | .actor.login = "line-runner" | .triggering_actor.login = "line-runner"'
   mutate artifacts.json --arg s "$S" '.artifacts[0].workflow_run.head_sha = $s'
   commit_json "$S" "$T" "$BASE" > "$C/commit-$S.json"
   record_set ahead true; record_set ref "refs/heads/$b"; record_set actor line-runner
@@ -273,8 +276,32 @@ reused_ok "#4771 a run started ahead on a merge-line/ branch, named so and recor
   "refs/heads/merge-line/x" "line-runner"
 fresh; push_proof; decide
 full_because "#4771 a pull request never stands on a push run of its tree" "push run"
+# Dan's answer of 2026-12-10 (claude-config#4772): after a hit, a push to main may stand on the
+# ahead run that produced its tree, one hop and never two, and only on one the merge line's own
+# account started on a merge-line/ branch.
 fresh; ahead_proof; DECIDE_REF=refs/heads/main decide push
-full_because "#4771 a push to main never stands on a run started ahead" "pull request"
+reused_ok "#4772 a push to main stands on the ahead run its account started on a merge-line/ branch, and says who started it" \
+  "refs/heads/merge-line/x" "line-runner"
+fresh; ahead_proof; jobs_json success > "$C/jobs-$RUN.json"; DECIDE_REF=refs/heads/main decide push
+full_because "#4772 a push to main never stands on an ahead run that itself reused" "itself reused"
+fresh; jobs_json success > "$C/jobs-$RUN.json"; DECIDE_REF=refs/heads/main decide push
+full_because "#4772 a push to main never takes a second hop, through a pull request run that stood on another" "itself reused"
+fresh; ahead_proof; mutate "run-$RUN.json" '.actor.login = "someone"'; DECIDE_REF=refs/heads/main decide push
+full_because "#4772 a push to main never stands on an ahead run another account started" "someone"
+fresh; ahead_proof; mutate "run-$RUN.json" '.triggering_actor.login = "someone"'; DECIDE_REF=refs/heads/main decide push
+full_because "#4772 a push to main never stands on an ahead run another account ran again or started" "someone"
+fresh; ahead_proof "fix/a-change"; DECIDE_REF=refs/heads/main decide push
+full_because "#4772 a push to main never stands on a run started by hand outside merge-line/" "started by hand on 'fix/a-change'"
+fresh; ahead_proof; mutate "run-$RUN.json" '.actor.login = "someone"'; decide
+full_because "#4772 a pull request never stands on an ahead run another account started either" "someone"
+fresh; ahead_proof; rm -f "$C/switch.json"; decide
+full_because "#4772 an ahead run is never stood on when main's switch naming the line's accounts cannot be read" "switch"
+fresh; ahead_proof; printf '{"enabled":true}\n' > "$C/switch.json"; decide
+full_because "#4772 an ahead run is never stood on when main's switch names no accounts" "accounts"
+fresh; DECIDE_REF=refs/heads/main decide push
+[ "$(grep -c 'merge-ahead.json' "$C/calls")" = 0 ] \
+  && check "#4772 a pull request run's proof needs no read of the switch" ok \
+  || check "#4772 a pull request run's proof needs no read of the switch" "called: $(tr '\n' ' ' < "$C/calls")"
 
 # The ahead input leaves two marks, the run's name and a line of its record, and both are needed.
 # A run by hand without the input, or with it false, has neither: GitHub's own title and ahead=false.
