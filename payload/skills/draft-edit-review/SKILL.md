@@ -72,9 +72,8 @@ Any count you take from session transcripts beyond what this reader prints goes 
 filter `~/.claude/hooks/lib/conversation_records.py` (shell:
 `python3 ~/.claude/hooks/lib/conversation_records.py < <transcript>.jsonl`; Python: its
 `conversation_records(lines)`, imported with bytecode off as its header shows), which keeps only
-the user and assistant records. Claude Code's
-api-request-blob records repeat earlier turns, tool calls included, so a count without it counts
-them again.
+the user and assistant records. Claude Code's api-request-blob records repeat earlier turns, tool
+calls included, so a count without it counts them again.
 
 Tell Dan the counts in plain words: how many pairs, how many were sent as drafted, how many heavily
 rewritten, and each kind of edit with the pairs and threads it rests on. Say what was left out, with
