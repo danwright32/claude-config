@@ -100,6 +100,17 @@ export const branchSubject = (root: string, main: string, branch: string, isDefa
 export const treeSubject = (root: string, main: string, git: string): Subject => ({ key: `tree:${root}`, root, main, branch: null, issues: [], lasting: false, shown: `the detached checkout ${base(root)}`, git })
 /** The subject one issue of a repository is. */
 export const issueSubject = (main: string, issue: number): string => `issue:${main}#${issue}`
+/** Where a pass's subject stands in the repository `main`: its branch, or its issue where it is an issue's, and how Dan reads it. Undefined for a subject of another repository. */
+export const placedIn = (subject: string, main: string): { branch: string | null; issue: number | null; shown: string } | undefined => {
+  if (subject.startsWith(`${main}@`)) {
+    const branch = subject.slice(main.length + 1)
+    return { branch, issue: null, shown: `${branch} in ${base(main)}` }
+  }
+  // An issue's subject is read back as issueSubject wrote it, so a number spelled any other way names none.
+  const lead = `issue:${main}#`
+  const issue = subject.startsWith(lead) ? Number(subject.slice(lead.length)) : 0
+  return Number.isSafeInteger(issue) && issue > 0 && subject === issueSubject(main, issue) ? { branch: null, issue, shown: `issue ${issue} in ${base(main)}` } : undefined
+}
 
 // ---- A pass ----
 
