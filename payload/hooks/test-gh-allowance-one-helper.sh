@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The Python twin of lib/gh-allowance.sh starts the shell helper ONCE per Python process and sends
-# every call to it (gh_allowance.py, gha__serve), since starting bash and reading the helper cost
+# every call to it (gh_allowance.py, lib/gh-allowance-serve.sh), since starting bash and reading the helper cost
 # more than most of a call (claude-config#4977). This suite holds that for every Python file that
 # calls GitHub through the twin, by driving each one's own gh path three times and counting the
 # helper's starts with a bash on PATH that records each one; and it holds the served helper to what
@@ -39,7 +39,7 @@ mkdir -p "$WORKDIR/bin" "$WORKDIR/state" "$WORKDIR/checkpoints" "$WORKDIR/elsewh
 # The bash every Python here starts: it records each start of the allowance helper, then is bash.
 cat > "$WORKDIR/bin/bash" <<'SH'
 #!/bin/sh
-case "${1:-}" in */gh-allowance.sh) printf '%s\n' "${2:-}" >> "$HELPER_STARTS" ;; esac
+case "${1:-}" in */gh-allowance.sh|*/gh-allowance-serve.sh) printf '%s\n' "${1##*/} ${2:-}" >> "$HELPER_STARTS" ;; esac
 exec "$REAL_BASH" "$@"
 SH
 chmod +x "$WORKDIR/bin/bash"
@@ -202,6 +202,8 @@ elif mode == "env":
 elif mode == "stdin":
     print(g.run(["api", "stdin/x"], input="hello").stdout)
     print(g.run(["api", "stdin/x"], stdin=subprocess.DEVNULL).stdout)
+elif mode == "stdin-inherit":
+    print(g.run(["api", "stdin/x"]).stdout)
 elif mode == "threads":
     got = {}
 
@@ -293,6 +295,9 @@ check "#4977 a folder that is not there raises as subprocess does" "missing fold
 fresh
 out="$(served stdin)"
 check_eq "#4977 input reaches gh, and DEVNULL gives it none" $'in:hello\nin:' "$out"
+fresh
+out="$(printf 'from the caller' | served stdin-inherit)"
+check_eq "#4977 with no stdin named, gh reads the Python process's own, as before" "in:from the caller" "$out"
 
 fresh
 out="$(served threads)"

@@ -32,8 +32,9 @@ EXPECTED = {
     # The GitHub allowance helper score_github.py calls gh through (claude-config#4841).
     "gh_allowance.py": os.path.join(SKILL_DIR, "..", "..", "hooks", "lib", "gh_allowance.py"),
     "gh-allowance.sh": os.path.join(SKILL_DIR, "..", "..", "hooks", "lib", "gh-allowance.sh"),
+    "gh-allowance-serve.sh": os.path.join(SKILL_DIR, "..", "..", "hooks", "lib", "gh-allowance-serve.sh"),
 }
-HOOK_LIB_FILES = ("gh_allowance.py", "gh-allowance.sh")
+HOOK_LIB_FILES = ("gh_allowance.py", "gh-allowance.sh", "gh-allowance-serve.sh")
 
 passed = 0
 failed = 0

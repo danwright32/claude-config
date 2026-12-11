@@ -4725,7 +4725,7 @@ those two figures). Every wait and retry sleeps through `GH_ALLOWANCE_SLEEP`, so
 record what was asked for and never sleep (`hooks/test-gh-allowance.sh`). `tools/gh-bulk-scan.py`, run by
 `tests/test-gh-allowance-scan.sh`, fails on a script that reads in bulk without it, and
 `--unseen` lists the readers it cannot see. The Python twin starts the shell helper once per
-process (`gh-allowance.sh serve`) and sends it every call, each run as a command of its own would
+process (`gh-allowance-serve.sh`, kept out of the file readers source) and sends it every call, each run as a command of its own would
 be, so the rule stays in the shell without a bash start for every call; a helper that ends, or does
 not answer within `GH_ALLOWANCE_HELPER_LIMIT` seconds (30), fails the call as `HelperFailed`, and
 `hooks/test-gh-allowance-one-helper.sh` fails if any Python caller starts it once a call again

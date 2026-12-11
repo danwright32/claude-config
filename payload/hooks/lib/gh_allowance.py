@@ -3,7 +3,7 @@ reader stops at so merges and status checks keep room (claude-config#4841).
 
 Every call is answered by the shell helper, so the reading, the floor, the stop and its wording are
 the shell's one rule and never a copy of it (L370). The helper is started once for this process
-(`gh-allowance.sh serve`, see gha__serve) and answers every call after, each one as a command of
+(gh-allowance-serve.sh, which runs gh-allowance.sh's own commands) and answers every call after, each one as a command of
 its own would, since starting bash and reading the helper cost more than most of a call. A Python
 reader calls GitHub through run() in place of running gh itself:
 
@@ -55,6 +55,7 @@ import time
 from pathlib import Path
 
 HELPER = Path(__file__).resolve().with_name("gh-allowance.sh")
+SERVE = Path(__file__).resolve().with_name("gh-allowance-serve.sh")
 STOP_EXIT = 75
 MARK = "STOPPED FOR THE GITHUB ALLOWANCE:"
 HELPER_LIMIT = 30.0
@@ -108,7 +109,7 @@ def _kill(pid):
 
 
 class _Helper:
-    """One `gh-allowance.sh serve`, and the thread reading its answers."""
+    """One gh-allowance-serve.sh, and the thread reading its answers."""
 
     def __init__(self):
         self.owner = os.getpid()
@@ -123,20 +124,24 @@ class _Helper:
         self.ended = threading.Event()
         self.next = 0
         self.wlock = threading.Lock()
-        r, w = os.pipe()
+        # Requests go on the helper's standard input and answers come on its standard output; this
+        # process's own standard input goes as its standard error, which the helper moves to where
+        # a call that inherits it finds it (gh-allowance-serve.sh).
         try:
-            with open(os.path.join(self.dir, "helper.log"), "wb") as log:
-                # A session of its own, so no call it runs has a terminal, as before.
-                self.proc = subprocess.Popen(["bash", str(HELPER), "serve", str(r), self.dir], stdin=None,
-                                             stdout=subprocess.PIPE, stderr=log, pass_fds=(r,),
-                                             start_new_session=True)
+            mine = os.dup(0)
+        except OSError:
+            mine = subprocess.DEVNULL
+        try:
+            # A session of its own, so no call it runs has a terminal, as before.
+            self.proc = subprocess.Popen(["bash", str(SERVE), self.dir], stdin=subprocess.PIPE,
+                                         stdout=subprocess.PIPE, stderr=mine, start_new_session=True)
         except BaseException:
-            os.close(w)
             self._remove()
             raise
         finally:
-            os.close(r)
-        self.w = w
+            if mine != subprocess.DEVNULL:
+                os.close(mine)
+        self.w = self.proc.stdin.fileno()
         threading.Thread(target=self._listen, name="gh-allowance helper", daemon=True).start()
 
     def _remove(self):
@@ -192,9 +197,9 @@ class _Helper:
 
     def _failed(self, why=None):
         self._end(why or self.dead or "stopped answering")
-        return HelperFailed("the GitHub allowance helper (%s serve) %s, so what this call asked of GitHub "
+        return HelperFailed("the GitHub allowance helper (%s) %s, so what this call asked of GitHub "
                             "is unknown, and nothing more is asked through it in this process.%s"
-                            % (HELPER, self.dead, (" It said: %s" % self.said[-600:]) if self.said else ""))
+                            % (SERVE, self.dead, (" It said: %s" % self.said[-600:]) if self.said else ""))
 
     def _send(self, fields):
         data = b"".join(f + b"\0" for f in fields)

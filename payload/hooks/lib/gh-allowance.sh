@@ -882,8 +882,8 @@ gha_gh(){
 #   checkpoint-value NAME DEFAULT  gha_checkpoint_value, in the checkpoint GHA_CHECKPOINT names
 #   checkpoint-close               gha_checkpoint_close, of the one GHA_CHECKPOINT names
 #   replays                        gha_replays
-#   serve FD DIR                   answers the Python twin's requests for the life of its process,
-#                                  each one as the commands above would (gha__serve, below)
+# gh-allowance-serve.sh, beside this file, answers the Python twin's requests for the life of its
+# process, each one through gha__command as the commands above.
 # Returns where the command would exit; stop-exit's exit is kept in a subshell of its own.
 gha__command(){
   case "${1:-}" in
@@ -896,101 +896,10 @@ gha__command(){
     checkpoint-value) gha_checkpoint_value "${2:-}" "${3:-}"; echo ;;
     checkpoint-close) gha_checkpoint_close ;;
     replays) gha_replays ;;
-    *) echo "usage: gh-allowance.sh call ARGS... | floor [LIMIT] | stop-exit WHAT | said | failed | checkpoint-open NAME KEY | checkpoint-value NAME DEFAULT | checkpoint-close | replays | serve FD DIR" >&2; return 64 ;;
+    *) echo "usage: gh-allowance.sh call ARGS... | floor [LIMIT] | stop-exit WHAT | said | failed | checkpoint-open NAME KEY | checkpoint-value NAME DEFAULT | checkpoint-close | replays" >&2; return 64 ;;
   esac
-}
-
-# --- serving the Python twin ----------------------------------------------------------------------
-# Starting bash and reading this file costs more than most of a call, so gh_allowance.py starts one
-# helper per Python process and sends every call to it. The rules run here exactly as in a command:
-# each request runs in a subshell of the helper, which starts from the helper's state as this file
-# left it, takes the caller's environment and folder, and runs gha__command.
-#
-# A request comes on descriptor FD as fields each ended by a NUL:
-#   call ID STDIN CWD N NAME... N NAME=VALUE... N WORD...
-#     STDIN is inherit (the helper's own, which is the Python process's), null, or fifo
-#     (DIR/ID.in); CWD the folder to run in. The names are unset and the pairs exported, which
-#     turns the helper's environment into the caller's. Its output and errors go down the fifos
-#     DIR/ID.out and DIR/ID.err, which the caller has opened, so no answer is ever put in a file;
-#     what gha__command returned is written to DIR/ID.rc.
-#   reap PID   waits for that call to end.
-# The answers are lines on standard output: "ID pid PID" once the call is started, "ID go" once it
-# has opened its pipes, "ID cwd" when it could not go into CWD, and "pPID reaped N" with wait's
-# status. A call killed by a signal leaves no ID.rc, and wait's status says which signal.
-#
-# Job control puts each call in a process group of its own, so the twin's timeout ends gh with it,
-# and a GH_ALLOWANCE_KILL_AT kill ends that call and never the helper. When the Python process ends
-# its requests end, and any call still going is killed, since nobody will read its answer.
-gha__serve_field(){ IFS= read -r -d '' -u 3 "$1"; }
-gha__serve_list(){   # NAME: a count, then that many fields, into the array NAME
-  local n i=0 v
-  gha__serve_field n || return 1
-  case "$n" in ''|*[!0-9]*) return 1 ;; esac
-  eval "$1=()"
-  while [ "$i" -lt "$n" ]; do
-    gha__serve_field v || return 1
-    eval "$1[$i]=\$v"
-    i=$(( i + 1 ))
-  done
-}
-gha__serve_one(){
-  exec 3<&-
-  case "$GHA__IN" in
-    null) exec </dev/null ;;
-    fifo) exec <"$GHA__DIR/$GHA__ID.in" ;;
-  esac
-  exec >"$GHA__DIR/$GHA__ID.out" 2>"$GHA__DIR/$GHA__ID.err"
-  for GHA__V in "${GHA__UNSET[@]}"; do unset -v "$GHA__V" 2>/dev/null; done
-  # IFS from the environment is never the shell's, as in a bash just started.
-  for GHA__V in "${GHA__SET[@]}"; do
-    case "$GHA__V" in IFS=*) ;; *) export "$GHA__V" 2>/dev/null ;; esac
-  done
-  if [ -n "$GHA__CWD" ] && ! cd -- "$GHA__CWD" 2>/dev/null; then
-    printf '%s cwd\n' "$GHA__ID" >&4
-    return 0
-  fi
-  # A temporary file's name carries GHA__SELF in place of $$, which every call served here shares
-  # while several may run at once.
-  GHA__SELF="$$.$GHA__ID"; GHA__SERVED=1
-  printf '%s go\n' "$GHA__ID" >&4
-  # Let go of the answers' pipe, so it ends with the helper, whatever a call still holds.
-  exec 4>&-
-  gha__command "${GHA__ARGS[@]}"
-  printf '%s\n' "$?" > "$GHA__DIR/$GHA__ID.rc"
-}
-gha__serve(){   # FD DIR
-  local fd="${1:-}" kind p
-  case "$fd" in [0-9]|[1-9][0-9]) ;; *) echo "gh-allowance: serve takes the descriptor its requests come on, not '$fd'." >&2; return 64 ;; esac
-  [ -d "${2:-}" ] || { echo "gh-allowance: serve takes the folder its calls' pipes are made in, and '${2:-}' is not one." >&2; return 64; }
-  GHA__DIR="$2"
-  eval "exec 9<&$fd" || return 64
-  [ "$fd" = 9 ] || eval "exec $fd<&-"
-  exec 3<&9 9<&- 4>&1 1>/dev/null
-  set -m
-  while gha__serve_field kind; do
-    case "$kind" in
-      call)
-        gha__serve_field GHA__ID && gha__serve_field GHA__IN && gha__serve_field GHA__CWD \
-          && gha__serve_list GHA__UNSET && gha__serve_list GHA__SET && gha__serve_list GHA__ARGS \
-          || { echo "gh-allowance: serve was sent a call it could not read whole, so it stops." >&2; break; }
-        gha__serve_one &
-        printf '%s pid %s\n' "$GHA__ID" "$!" >&4 ;;
-      reap)
-        gha__serve_field p || break
-        case "$p" in ''|*[!0-9]*) echo "gh-allowance: serve was asked to reap '$p', which is not a process id, so it stops." >&2; break ;; esac
-        wait "$p"
-        printf 'p%s reaped %s\n' "$p" "$?" >&4 ;;
-      *) echo "gh-allowance: serve was sent '$kind', which is not a request, so it stops." >&2; break ;;
-    esac
-  done
-  for p in $(jobs -p); do kill -KILL -- "-$p" 2>/dev/null; done
-  wait
-  rm -f -- "$GHA__DIR"/*.out "$GHA__DIR"/*.err "$GHA__DIR"/*.in "$GHA__DIR"/*.rc "$GHA__DIR/helper.log"
-  rmdir -- "$GHA__DIR" 2>/dev/null
-  return 0
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
-  if [ "${1:-}" = serve ]; then gha__serve "${2:-}" "${3:-}"; exit $?; fi
   gha__command "$@"; exit $?
 fi
