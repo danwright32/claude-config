@@ -30,6 +30,10 @@ Before those, the newest prompt is read for tests/test-session-id-agreement.sh's
 <prompt>` hands the prompt to a general purpose subagent, `PROBE-RUN: <command>` runs the command,
 each once. The newest prompt, not the first, since a probe step comes after /compact and /clear.
 
+tests/test-bigger-is-better-proofs.sh (#4185) sends `PROBE-STEPS: <a JSON list of tool calls>`, read
+ahead of the other probe steps: each call is sent in its order, a value can be taken from the answer
+an earlier call got, and an agent's prompt can carry a list of its own (`steps_step`).
+
 tests/test-rule-files-reload.sh (#1580) drives it with the same PROBE-RUN steps; for it, each request's
 log line also carries the PROBE-RUN command it answers, every rule file marker it was sent, and how
 many of rule-files-changed.sh's notices.
@@ -133,6 +137,81 @@ def probe_step(messages, tools):
     return bash(run.group(1).strip())
 
 
+STEPS = 'PROBE-STEPS: '
+# A value a step takes from the answer an earlier step got: <<N:PATTERN>> is the first group of
+# PATTERN in step N's answer, and <<json N:WORDS>> the JSON value written right after WORDS there.
+TAKEN = re.compile(r'^<<(json )?(\d+):(.+)>>$', re.S)
+
+
+def steps_step(messages, tools):
+    """The PROBE-STEPS of tests/test-bigger-is-better-proofs.sh (#4185), read from the newest prompt:
+    a JSON list of tool calls, each {"tool": NAME, "input": {...}}, sent one a request in their
+    order, then the turn ends with `done`, or at a step {"say": [PART...]} with those parts as its
+    answer. An agent's prompt can carry a list of its own, so a subagent plays its part the same
+    way and can say back what its calls were answered. A step that cannot be filled from the answer it names ends
+    the turn saying which, never sending a call with the value missing. A prompt naming no list is
+    not this script's (None)."""
+    said, at = last_prompt(messages)
+    i = said.find(STEPS)
+    if i < 0:
+        return None
+    try:
+        steps, _ = json.JSONDecoder().raw_decode(said[i + len(STEPS):])
+    except ValueError as err:
+        return text(f'PROBE-STEPS: the list could not be read as JSON ({err})')
+    asked, answers = [], {}
+    for m in messages[at + 1:]:
+        for c in m.get('content') if isinstance(m.get('content'), list) else []:
+            if not isinstance(c, dict):
+                continue
+            if c.get('type') == 'tool_use':
+                asked.append(c.get('id'))
+            elif c.get('type') == 'tool_result':
+                body = c.get('content')
+                answers[c.get('tool_use_id')] = body if isinstance(body, str) else '\n'.join(texts_of(body))
+    if len(asked) >= len(steps):
+        return text('done')
+    step = steps[len(asked)]
+
+    class Unfilled(Exception):
+        pass
+
+    def filled(value):
+        if isinstance(value, dict):
+            return {k: filled(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [filled(v) for v in value]
+        taken = TAKEN.match(value) if isinstance(value, str) else None
+        if not taken:
+            return value
+        n = int(taken.group(2))
+        answer = answers.get(asked[n], '') if n < len(asked) else ''
+        if taken.group(1):
+            j = answer.find(taken.group(3))
+            if j < 0:
+                raise Unfilled(f'step {len(asked)}: the answer of step {n} does not hold "{taken.group(3)}": {answer[:300]}')
+            try:
+                return json.JSONDecoder().raw_decode(answer[j + len(taken.group(3)):].lstrip())[0]
+            except ValueError:
+                raise Unfilled(f'step {len(asked)}: no JSON follows "{taken.group(3)}" in the answer of step {n}: {answer[:300]}')
+        found = re.search(taken.group(3), answer)
+        if not found:
+            raise Unfilled(f'step {len(asked)}: nothing in the answer of step {n} matches {taken.group(3)}: {answer[:300]}')
+        return found.group(1)
+
+    try:
+        # A step that says: the turn ends there with its parts, filled and joined, as the answer.
+        if 'say' in step:
+            return text(''.join(str(filled(part)) for part in step['say']))
+        given = filled(step.get('input') or {})
+    except Unfilled as err:
+        return text(f'PROBE-STEPS: {err}')
+    name = step.get('tool')
+    if name == 'Agent' and 'Agent' not in tools and 'Task' in tools:
+        name = 'Task'
+    return {'kind': 'tool', 'name': name, 'input': given}
+
+
 def probe_of(messages):
     """The PROBE-RUN command the newest prompt names, or '' (logged, so a suite can tell which step a
     request belongs to)."""
@@ -221,6 +300,9 @@ def answer(body):
         return text('{"ok": false, "reason": "not yet"}')
     if 'Bash' not in tools:
         return text('ok')
+    steps = steps_step(messages, tools)
+    if steps is not None:
+        return steps
     probe = probe_step(messages, tools)
     if probe is not None:
         return probe

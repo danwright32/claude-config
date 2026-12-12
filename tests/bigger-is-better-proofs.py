@@ -1,0 +1,488 @@
+#!/usr/bin/env python3
+"""The proofs behind tests/test-bigger-is-better-proofs.sh (claude-config#4185): each refusing path
+of the bigger is better guard, run once in a real `claude -p` session.
+
+    bigger-is-better-proofs.py WORK MODS CLAUDE PORT DEADLINE_S OFFER_JSON [PROOF...]
+
+WORK is a folder outside every system temp folder, since the guard never refuses a change in a
+repository under one. MODS holds a copy of each mod a session is given, by folder name. CLAUDE is
+the Claude Code to run, PORT the stand in model's (tests/sleep-real-engine-model.py), OFFER_JSON a
+file holding the input of an offer of two versions. With PROOF names, only those run.
+
+A session is headless, with a scratch home, its input and output as stream-json and its permission
+questions sent to this script, which allows every call and answers a picker with the label the
+proof names: the stand in for Dan's click. The model's calls are the proof's own list, sent as
+PROBE-STEPS, so a run asks the same calls every time.
+
+Prints `ok: NAME` or `FAIL: NAME (EVIDENCE)` for each check, and `UNMEASURED: NAME (WHY)` where a
+session did not finish inside the deadline. Exits 0 whatever the checks said: the caller counts.
+"""
+import json
+import os
+import selectors
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+WORK, MODS, CLAUDE, PORT, DEADLINE_S, OFFER_JSON = sys.argv[1:7]
+ONLY = sys.argv[7:]
+OFFER = json.load(open(OFFER_JSON))
+GIT = shutil.which('git')
+B = 'mcp__bigger-is-better__'
+HELD = 'Held by the bigger is better guard'
+# Never handed to a session: this Mac's own session, its account, and the guard's own switches.
+DROPPED = ('CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SSE_PORT', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_SESSION_ID',
+           'CLAUDE_BIGGER_IS_BETTER_DIR', 'CLAUDE_BIGGER_IS_BETTER_OFF', 'CLAUDE_CODE_PLUGIN_DIRS')
+
+
+def say(line):
+    print(line, flush=True)
+
+
+class Fixture:
+    """One proof's scratch home and repository: main with one commit, pushed to an origin beside it."""
+
+    def __init__(self, name, mods=('mod-kit', 'bigger-is-better'), root=WORK):
+        self.name = name
+        self.dir = os.path.join(root, name)
+        shutil.rmtree(self.dir, ignore_errors=True)
+        self.home, self.repo = os.path.join(self.dir, 'home'), os.path.join(self.dir, 'repo')
+        os.makedirs(self.home)
+        os.makedirs(self.repo)
+        self.mods = mods
+        self.git('init', '-q', '-b', 'main')
+        self.write('app.txt', 'one\n')
+        self.git('add', 'app.txt')
+        self.git('commit', '-q', '-m', 'start')
+        origin = os.path.join(self.dir, 'origin.git')
+        subprocess.run([GIT, 'init', '-q', '--bare', '-b', 'main', origin], check=True, capture_output=True, env=self.git_env())
+        self.git('remote', 'add', 'origin', origin)
+        self.git('push', '-q', '-u', 'origin', 'main')
+
+    def git_env(self):
+        return {'HOME': self.home, 'PATH': os.environ['PATH'], 'GIT_CONFIG_NOSYSTEM': '1'}
+
+    def git(self, *words, at=None):
+        done = subprocess.run([GIT, '-C', at or self.repo, '-c', 'user.name=proof', '-c', 'user.email=proof@example.com', *words],
+                              capture_output=True, text=True, env=self.git_env())
+        if done.returncode != 0:
+            raise RuntimeError(f'git {" ".join(words)} failed in {at or self.repo}: {done.stderr.strip()}')
+        return done.stdout
+
+    def write(self, rel, body, at=None):
+        path = os.path.join(at or self.repo, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w') as f:
+            f.write(body)
+
+    def has(self, rel, at=None):
+        return os.path.exists(os.path.join(at or self.repo, rel))
+
+    def lines(self, name):
+        path = os.path.join(self.home, '.claude-bigger-is-better', name)
+        if not os.path.exists(path):
+            return []
+        return [json.loads(line) for line in open(path) if line.strip()]
+
+    def events(self, kind=None):
+        return [e for e in self.lines('events.jsonl') if kind is None or e.get('kind') == kind]
+
+    def session(self, label, steps, answer=None, env=None, cwd=None):
+        """One headless session playing `steps`. Returns its calls in order, each a dict of the tool,
+        the input, the answer's text, whether the answer is an error, and the agent that made it."""
+        out_path = os.path.join(self.dir, label + '.jsonl')
+        e = {k: v for k, v in os.environ.items() if k not in DROPPED}
+        e.update(HOME=self.home, CLAUDE_CODE_PLUGIN_DIRS=':'.join(os.path.join(MODS, m) for m in self.mods),
+                 ANTHROPIC_BASE_URL=f'http://127.0.0.1:{PORT}', ANTHROPIC_API_KEY='test-key-not-real',
+                 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1', DISABLE_AUTOUPDATER='1', SHELL='/bin/bash',
+                 # An agent runs in the foreground, so its calls come where the proof's list puts
+                 # them and its report is what the Agent call is answered.
+                 CLAUDE_CODE_DISABLE_BACKGROUND_TASKS='1')
+        e.update(env or {})
+        cmd = [CLAUDE, '-p', '--model', 'haiku', '--setting-sources', 'project', '--input-format', 'stream-json', '--output-format', 'stream-json',
+               '--verbose', '--permission-prompt-tool', 'stdio', '--debug-file', os.path.join(self.dir, label + '.debug.log')]
+        proc = subprocess.Popen(cmd, cwd=cwd or self.repo, env=e, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+
+        def send(obj):
+            try:
+                proc.stdin.write((json.dumps(obj) + '\n').encode())
+                proc.stdin.flush()
+            except (BrokenPipeError, ValueError):
+                pass
+
+        send({'type': 'user', 'message': {'role': 'user', 'content': 'PROBE-STEPS: ' + json.dumps(steps)}})
+        sel = selectors.DefaultSelector()
+        sel.register(proc.stdout, selectors.EVENT_READ)
+        end, buf, eof, got = time.monotonic() + float(DEADLINE_S), b'', False, []
+        with open(out_path, 'wb') as out:
+            while not eof and time.monotonic() < end:
+                for _key, _ in sel.select(timeout=0.5):
+                    chunk = os.read(proc.stdout.fileno(), 65536)
+                    if not chunk:
+                        eof = True
+                        break
+                    out.write(chunk)
+                    buf += chunk
+                    while b'\n' in buf:
+                        line, buf = buf.split(b'\n', 1)
+                        try:
+                            msg = json.loads(line)
+                        except ValueError:
+                            continue
+                        if not isinstance(msg, dict):
+                            continue
+                        got.append(msg)
+                        if msg.get('type') == 'control_request' and (msg.get('request') or {}).get('subtype') == 'can_use_tool':
+                            asked = msg['request']
+                            given = dict(asked.get('input') or {})
+                            if asked.get('tool_name') == 'AskUserQuestion' and answer is not None:
+                                given['answers'] = {q.get('question'): answer for q in given.get('questions') or []}
+                            send({'type': 'control_response', 'response': {'subtype': 'success', 'request_id': msg.get('request_id'), 'response': {'behavior': 'allow', 'updatedInput': given}}})
+                        elif msg.get('type') == 'result':
+                            try:
+                                proc.stdin.close()
+                            except BrokenPipeError:
+                                pass
+        timed_out = not eof
+        if timed_out:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        proc.wait()
+        if timed_out:
+            raise TimeoutError(f'the {label} session did not finish within {DEADLINE_S}s')
+        uses, results = [], {}
+        for msg in got:
+            content = (msg.get('message') or {}).get('content') if msg.get('type') in ('assistant', 'user') else None
+            for c in content if isinstance(content, list) else []:
+                if not isinstance(c, dict):
+                    continue
+                if c.get('type') == 'tool_use':
+                    uses.append({'id': c.get('id'), 'tool': c.get('name'), 'input': c.get('input'), 'agent': msg.get('parent_tool_use_id')})
+                elif c.get('type') == 'tool_result':
+                    body = c.get('content')
+                    said = body if isinstance(body, str) else '\n'.join(x.get('text', '') for x in body or [] if isinstance(x, dict))
+                    results[c.get('tool_use_id')] = (said, bool(c.get('is_error')))
+        for u in uses:
+            u['said'], u['error'] = results.get(u['id'], ('', False))
+        self.shown = '\n'.join(json.dumps(m) for m in got if m.get('type') not in ('assistant', 'user'))
+        if os.environ.get('BIB_PROOFS_SHOW'):
+            for u in uses:
+                say(f'  [{label}] {"agent " if u["agent"] else ""}{u["tool"]}{" ERROR" if u["error"] else ""}: {u["said"][:500]!r}')
+            say(f'  [{label}] events: {[(x.get("kind"), x.get("why")) for x in self.events()]} errors: {len(self.lines("errors.jsonl"))}')
+        return uses
+
+
+CHECKS = []
+
+
+def check(name, good, evidence=''):
+    CHECKS.append(bool(good))
+    say(f'ok: {name}' if good else f'FAIL: {name} ({str(evidence)[:600]})')
+
+
+def write_step(path, body='two\n'):
+    return {'tool': 'Write', 'input': {'file_path': path, 'content': body}}
+
+
+def kinds(events):
+    return [e.get('kind') for e in events]
+
+
+# ---- The proofs ----
+
+def hold_and_claim():
+    """A first change with no pass is refused, and goes through once the offer is picked and claimed."""
+    f = Fixture('hold-and-claim')
+    f.git('checkout', '-q', '-b', '12-faster-report')
+    target = os.path.join(f.repo, 'new.txt')
+    calls = f.session('one', [
+        write_step(target),
+        {'tool': B + 'offer', 'input': OFFER},
+        {'tool': 'AskUserQuestion', 'input': '<<json 1:exactly this input:>>'},
+        {'tool': B + 'claim', 'input': {'offer': '<<1:Offer (\\S+) is stored>>', 'path': f.repo}},
+        write_step(target),
+    ], answer='Bigger (Recommended)')
+    said = [c['said'] for c in calls]
+    check('hold and claim: the first change, with no pass, is refused and names the ways through',
+          len(calls) == 5 and HELD in said[0] and 'has no pass' in said[0] and B + 'offer' in said[0], said[:1] or 'no call was made')
+    held = f.events('held')
+    check('hold and claim: one held line is written for the branch, saying no-pass',
+          len(held) == 1 and held[0].get('why') == 'no-pass' and held[0].get('tool') == 'Write' and str(held[0].get('subject', '')).endswith('@12-faster-report'), f.events())
+    check('hold and claim: after the pick and the claim the same change goes through',
+          len(calls) == 5 and not calls[4]['error'] and HELD not in said[4] and f.has('new.txt'), said[1:])
+
+
+EXEMPT = {'reason': 'small mechanical edit', 'why': 'fixing one typo in the app text', 'kindOfWork': 'upkeep', 'whatItIsFor': 'internal tool screen'}
+PICK = [{'tool': B + 'offer', 'input': OFFER}, {'tool': 'AskUserQuestion', 'input': '<<json 0:exactly this input:>>'}]
+OFFER_ID = '<<0:Offer (\\S+) is stored>>'
+
+
+def agent_step(steps):
+    return {'tool': 'Agent', 'input': {'description': 'Proof step', 'prompt': 'PROBE-STEPS: ' + json.dumps(steps), 'subagent_type': 'general-purpose'}}
+
+
+def on_branch(name, branch='12-faster-report', **more):
+    f = Fixture(name, **more)
+    if branch != 'main':
+        f.git('checkout', '-q', '-b', branch)
+    return f
+
+
+def worktree(f, folder, *how):
+    path = os.path.join(f.dir, folder)
+    f.git('worktree', 'add', '-q', *how, path)
+    return path
+
+
+def of(calls, tool, agent=None):
+    """The calls of one tool, the main session's or (agent=True) an agent's."""
+    return [c for c in calls if c['tool'] == tool and (agent is None or bool(c['agent']) == agent)]
+
+
+def hold_and_exempt():
+    """A first change with no pass is refused, and goes through once the job is declared exempt, with its line shown and kept."""
+    f = on_branch('hold-and-exempt')
+    target = os.path.join(f.repo, 'new.txt')
+    calls = f.session('one', [write_step(target), {'tool': B + 'exempt', 'input': {**EXEMPT, 'path': f.repo}}, write_step(target)])
+    said = [c['said'] for c in calls]
+    line = 'No bigger version offered: small mechanical edit (fixing one typo in the app text)'
+    check('hold and exempt: the first change is refused and names the exemption as a way through',
+          len(calls) == 3 and HELD in said[0] and B + 'exempt' in said[0], said[:1])
+    check('hold and exempt: the exemption line, with its reason, is in what the session is shown', line in f.shown, f.shown[-600:])
+    kept = [d for d in f.lines('decisions.jsonl') if d.get('kind') == 'exempt']
+    check('hold and exempt: the exemption is written to the decisions file with its reason',
+          len(kept) == 1 and kept[0].get('reason') == EXEMPT['reason'] and kept[0].get('why') == EXEMPT['why'], f.lines('decisions.jsonl'))
+    check('hold and exempt: after the exemption the same change goes through', len(calls) == 3 and not calls[2]['error'] and f.has('new.txt'), said[1:])
+
+
+def exemption_crossing_its_bar():
+    """A small mechanical edit that grows past its bar is written down as crossed, and is still let through."""
+    f = on_branch('exemption-crossing')
+    big = ''.join(f'line {n}\n' for n in range(40))
+    calls = f.session('one', [{'tool': B + 'exempt', 'input': {**EXEMPT, 'path': f.repo}},
+                             write_step(os.path.join(f.repo, 'big.txt'), big), write_step(os.path.join(f.repo, 'after.txt'))])
+    crossed = f.events('exemption-crossed')
+    check('an exemption crossing its bar: 40 new lines under a small mechanical edit write one exemption-crossed line',
+          len(crossed) == 1 and crossed[0].get('reason') == EXEMPT['reason'], f.events())
+    check('an exemption crossing its bar: the change that crossed it and the next one both go through, and nothing is held',
+          len(calls) == 3 and not calls[1]['error'] and not calls[2]['error'] and f.has('big.txt') and f.has('after.txt') and not f.events('held'), [c['said'] for c in calls])
+
+
+def away_release():
+    """With nobody at the prompt the refusal names the release, and a released offer passes the version asked for."""
+    f = on_branch('away-release')
+    target = os.path.join(f.repo, 'new.txt')
+    calls = f.session('one', [write_step(target), {'tool': B + 'offer', 'input': OFFER},
+                             {'tool': B + 'release', 'input': {'offer': '<<1:Offer (\\S+) is stored>>', 'path': f.repo}}, write_step(target)])
+    said = [c['said'] for c in calls]
+    check('the away release: a headless session is told nobody is at the prompt and to release the offer',
+          len(calls) == 4 and HELD in said[0] and 'Nobody is at the prompt' in said[0] and B + 'release' in said[0], said[:1])
+    released = f.events('released') + [d for d in f.lines('decisions.jsonl') if d.get('kind') == 'released']
+    check('the away release: the release is on record, saying the session is headless', len(released) >= 1 and 'headless' in json.dumps(released), f.events() + f.lines('decisions.jsonl'))
+    check('the away release: after the release the same change goes through', len(calls) == 4 and not calls[3]['error'] and f.has('new.txt'), said[1:])
+
+
+def builders_claim():
+    """A dispatched builder's claim passes its change. A builder with no dispatch, and one that never
+    claims, are refused and told to stop. A dispatch that names no issue is refused."""
+    f = on_branch('builders-claim', 'main')
+    one, two, three = worktree(f, 'wt-a1', '-b', 'worktree-agent-a1'), worktree(f, 'wt-a2', '-b', 'worktree-agent-a2'), worktree(f, 'wt-a3', '-b', 'worktree-agent-a3')
+    calls = f.session('one', PICK + [
+        {'tool': B + 'dispatch', 'input': {'offer': OFFER_ID, 'path': f.repo}},
+        {'tool': B + 'dispatch', 'input': {'issue': 12, 'offer': OFFER_ID, 'path': f.repo}},
+        agent_step([{'tool': B + 'claim', 'input': {'issue': 12, 'path': one}}, write_step(os.path.join(one, 'built.txt'))]),
+        agent_step([{'tool': B + 'claim', 'input': {'issue': 99, 'path': two}}, write_step(os.path.join(two, 'built.txt'))]),
+        agent_step([write_step(os.path.join(three, 'built.txt'))]),
+    ], answer='Bigger (Recommended)')
+    dispatches = of(calls, B + 'dispatch')
+    check('a dispatch for an item with no issue is refused, saying to file an issue first',
+          len(dispatches) == 2 and 'file an issue for the item first' in dispatches[0]['said'], [d['said'] for d in dispatches])
+    claims, writes = of(calls, B + 'claim', agent=True), of(calls, 'Write', agent=True)
+    check("the builder's claim: a dispatched builder's claim is taken and its first change goes through",
+          len(claims) == 2 and len(writes) == 3 and not claims[0]['error'] and HELD not in writes[0]['said'] and f.has('built.txt', one), [c['said'] for c in claims + writes])
+    check('a builder with no dispatch is told to stop and hand both versions back, and its change is refused',
+          len(claims) == 2 and len(writes) == 3 and 'No dispatch is recorded' in claims[1]['said'] and 'Stop here and change no file' in claims[1]['said']
+          and HELD in writes[1]['said'] and not f.has('built.txt', two), [c['said'] for c in claims[1:] + writes[1:2]])
+    check('a builder whose brief names no picked version, so it never claims, is refused and told to build nothing',
+          len(writes) == 3 and HELD in writes[2]['said'] and 'your brief names no picked version, build nothing' in writes[2]['said'] and not f.has('built.txt', three), [w['said'] for w in writes[2:]])
+    refused = [e.get('why') for e in f.events('claim-refused')]
+    held = [e for e in f.events('held') if e.get('agent')]
+    check("the builder's claim: the refused claim and both refused changes are on record against the agents that made them",
+          refused == ['no-dispatch'] and len(held) == 2, f.events())
+
+
+def one_agent_two_items():
+    """One agent investigates two items and hands back an offer for each. Dan picks on the first
+    only: a builder of the first builds, and a builder of the second is refused."""
+    f = on_branch('one-agent-two-items', 'main')
+    one, two = worktree(f, 'wt-12', '-b', 'worktree-agent-a1'), worktree(f, 'wt-13', '-b', 'worktree-agent-a2')
+    other = {**OFFER, 'subject': 'making the export page faster'}
+    calls = f.session('one', [
+        agent_step([{'tool': B + 'offer', 'input': OFFER}, {'tool': B + 'offer', 'input': other}, {'say': ['<<0:([\\s\\S]+)>>', '\n', '<<1:([\\s\\S]+)>>']}]),
+        {'tool': 'AskUserQuestion', 'input': '<<json 0:exactly this input:>>'},
+        {'tool': B + 'dispatch', 'input': {'issue': 12, 'offer': OFFER_ID, 'path': f.repo}},
+        agent_step([{'tool': B + 'claim', 'input': {'issue': 12, 'path': one}}, write_step(os.path.join(one, 'built.txt'))]),
+        agent_step([{'tool': B + 'claim', 'input': {'issue': 13, 'path': two}}, write_step(os.path.join(two, 'built.txt'))]),
+    ], answer='Bigger (Recommended)')
+    offers, claims, writes = of(calls, B + 'offer', agent=True), of(calls, B + 'claim', agent=True), of(calls, 'Write', agent=True)
+    check('one agent, two items: the investigating agent stores an offer for each item and is told only the main session asks Dan',
+          len(offers) == 2 and all('Only the main session asks Dan' in o['said'] for o in offers), [o['said'] for o in offers])
+    check('one agent, two items: the pick on the first item passes the builder of that item',
+          len(claims) == 2 and len(writes) == 2 and not claims[0]['error'] and HELD not in writes[0]['said'] and f.has('built.txt', one), [c['said'] for c in claims[:1] + writes[:1]])
+    check('one agent, two items: that pick passes no builder of the second item, whose claim and change are refused',
+          len(claims) == 2 and len(writes) == 2 and 'No dispatch is recorded' in claims[1]['said'] and HELD in writes[1]['said'] and not f.has('built.txt', two), [c['said'] for c in claims[1:] + writes[1:]])
+
+
+def merge_hold():
+    """A merge of a job built under a bigger pick, with no result recorded, is held before it runs."""
+    f = on_branch('merge-hold')
+    bins = os.path.join(f.dir, 'bin')
+    os.makedirs(bins)
+    asked = os.path.join(f.dir, 'gh-asked.txt')
+    with open(os.path.join(bins, 'gh'), 'w') as gh:
+        gh.write(GH_STAND_IN.replace('ASKED', asked))
+    os.chmod(os.path.join(bins, 'gh'), 0o755)
+    calls = f.session('one', PICK + [{'tool': B + 'claim', 'input': {'offer': OFFER_ID, 'path': f.repo}},
+                                     {'tool': 'Bash', 'input': {'command': 'gh pr merge 5 --squash', 'description': 'Merge the pull request'}}],
+                      answer='Bigger (Recommended)', env={'PATH': bins + ':' + os.environ['PATH']})
+    merges = of(calls, 'Bash')
+    asks = open(asked).read().split('\n') if os.path.exists(asked) else []
+    check('the merge hold: the guard read the pull request from gh before the merge ran (the control)', any(a.startswith('pr view 5 ') for a in asks), asks)
+    check('the merge hold: the merge of a job under a bigger pick with no result is refused by the guard, naming the result tool',
+          len(merges) == 1 and 'The bigger is better guard is holding this merge' in merges[0]['said'] and B + 'result' in merges[0]['said'], [m['said'] for m in merges])
+    check('the merge hold: the held merge never reached gh', len(merges) == 1 and not [a for a in asks if a.startswith('pr merge')], asks)
+
+
+# gh, as far as the merge hold asks it: one open pull request, number 5, from the job's branch. It
+# writes each call down, and a merge that reached it would be written down too.
+GH_STAND_IN = '''#!/bin/sh
+printf '%s\\n' "$*" >> 'ASKED'
+case "$1 $2" in
+  "pr view") echo '{"number":5,"state":"OPEN","headRefName":"12-faster-report","closingIssuesReferences":[],"additions":1,"deletions":0,"changedFiles":1,"files":[{"path":"new.txt","additions":1,"deletions":0,"changeType":"ADDED"}]}'; exit 0 ;;
+  "pr list") echo '[]'; exit 0 ;;
+esac
+echo "gh stand in: nothing for: $*" >&2
+exit 1
+'''
+
+
+def failure_line():
+    """A call the guard cannot judge is let through, and the failure is said and written down."""
+    f = on_branch('failure-line')
+    bins = os.path.join(f.dir, 'bin')
+    os.makedirs(bins)
+    with open(os.path.join(bins, 'git'), 'w') as git:
+        git.write('#!/bin/sh\necho "git stand in: broken on purpose" >&2\nexit 3\n')
+    os.chmod(os.path.join(bins, 'git'), 0o755)
+    calls = f.session('one', [write_step(os.path.join(f.repo, 'new.txt'))], env={'PATH': bins + ':' + os.environ['PATH']})
+    check('the failure line: a change the guard cannot judge, its git broken, is let through',
+          len(calls) == 1 and not calls[0]['error'] and HELD not in calls[0]['said'] and f.has('new.txt'), [c['said'] for c in calls])
+    unjudged, errors = f.events('unjudged'), f.lines('errors.jsonl')
+    check('the failure line: the failure is written to the events file as unjudged and to the errors file',
+          len(unjudged) >= 1 and len(errors) >= 1, f.events() + errors)
+    check('the failure line: the session is shown a line saying the guard failed', 'bigger is better guard' in f.shown and ('failed' in f.shown or 'could not' in f.shown), f.shown[-600:])
+
+
+def slow_judgment():
+    """A judgment whose git does not answer in time ends at the guard's own limit on a program, ahead
+    of the time Claude Code gives a hook: the call is let through unjudged and the failure is said.
+    So no live session here reaches a hook Claude Code cut, which tests/test-mod-guard-catch.sh and
+    the mod's own tests hold."""
+    f = on_branch('slow-judgment')
+    bins = os.path.join(f.dir, 'bin')
+    os.makedirs(bins)
+    with open(os.path.join(bins, 'git'), 'w') as git:
+        git.write(f'#!/bin/sh\nsleep 30\nexec {GIT} "$@"\n')
+    os.chmod(os.path.join(bins, 'git'), 0o755)
+    calls = f.session('one', [write_step(os.path.join(f.repo, 'new.txt'))], env={'PATH': bins + ':' + os.environ['PATH']})
+    check('a slow judgment: with every git call slowed by 30 seconds the change is let through, never left waiting on the guard',
+          len(calls) == 1 and not calls[0]['error'] and f.has('new.txt') and not f.events('held'), [c['said'] for c in calls])
+    check('a slow judgment: the change is written down as unjudged and the failure is in the errors file',
+          len(f.events('unjudged')) >= 1 and len(f.lines('errors.jsonl')) >= 1, f.events() + f.lines('errors.jsonl'))
+
+
+def off_switch():
+    """A session started with the off switch set refuses no first change, says so, and still writes what it would have held."""
+    f = on_branch('off-switch')
+    calls = f.session('one', [write_step(os.path.join(f.repo, 'new.txt'))], env={'CLAUDE_BIGGER_IS_BETTER_OFF': '1'})
+    check('the off switch: with it set, a first change with no pass goes through', len(calls) == 1 and not calls[0]['error'] and f.has('new.txt'), [c['said'] for c in calls])
+    check('the off switch: the session start writes a switched-off line and the watcher still writes what it would have held',
+          len(f.events('switched-off')) == 1 and len(f.events('would-have-held')) == 1 and not f.events('held'), f.events())
+    check('the off switch: the session is shown that the guard is switched off', 'is switched off for this session' in f.shown, f.shown[-600:])
+
+
+def baseline():
+    """A job already under way at the guard's first start on a Mac gets a pass of its own kind, and its next change is not held."""
+    f = on_branch('baseline', '14-under-way')
+    f.write('started.txt', 'begun before the guard\n')
+    f.git('add', 'started.txt')
+    f.git('commit', '-q', '-m', 'work begun before the guard')
+    calls = f.session('one', [{'tool': 'Bash', 'input': {'command': 'sleep 2', 'description': 'Wait for the session start to finish'}}, write_step(os.path.join(f.repo, 'new.txt'))])
+    seeded = f.events('baseline')
+    check('the baseline: the first start seeds one pass, for the one branch with commits its default branch lacks, and writes one line saying how many',
+          len(seeded) == 1 and seeded[0].get('jobs') == 1 and seeded[0].get('repositories') == 1, f.events())
+    check('the baseline: the session is shown the line saying the guard now refuses and how many jobs got a pass', 'now refuses a first change that has no pass on this Mac' in f.shown, f.shown[-600:])
+    check('the baseline: a change on that branch is not held', len(calls) == 2 and not calls[1]['error'] and f.has('new.txt') and not f.events('held'), [c['said'] for c in calls])
+
+
+def not_judged():
+    """The three places the guard writes a change down and never refuses it: a reviewer's throwaway
+    branch, a repository under a system temp folder, and an agent in a linked worktree on no branch."""
+    f = on_branch('throwaway-branch', 'probe-12-throwaway')
+    calls = f.session('one', [write_step(os.path.join(f.repo, 'new.txt'))])
+    check('a branch ending -throwaway: a change there goes through and is written down as not judged, a reviewer branch',
+          len(calls) == 1 and f.has('new.txt') and [e.get('why') for e in f.events('not-judged')] == ['reviewer-branch'] and not f.events('held'), f.events())
+    temp = os.environ.get('BIB_PROOFS_TEMP')
+    if temp:
+        t = on_branch('temp-repository', root=temp)
+        calls = t.session('one', [write_step(os.path.join(t.repo, 'new.txt'))])
+        check('a repository under a system temp folder: a change there goes through and is written down as not judged, a scratch repository',
+              len(calls) == 1 and t.has('new.txt') and [e.get('why') for e in t.events('not-judged')] == ['scratch-repository'] and not t.events('held'), t.events())
+    else:
+        say('UNMEASURED: a repository under a system temp folder (BIB_PROOFS_TEMP names no temp folder)')
+    w = on_branch('worktree-on-no-branch', 'main')
+    loose = worktree(w, 'wt-loose', '--detach')
+    calls = w.session('one', [agent_step([write_step(os.path.join(loose, 'probe.txt'))])])
+    check('an agent in a linked worktree on no branch: its change goes through and is written down as not judged',
+          len(of(calls, 'Write', agent=True)) == 1 and w.has('probe.txt', loose) and [e.get('why') for e in w.events('not-judged')] == ['worktree-on-no-branch'] and not w.events('held'), w.events())
+
+
+def beside_other_guards():
+    """With the area check, ask before saving and the design round guard loaded beside it, the
+    guard's refusal is its own and the claim still clears it."""
+    f = on_branch('beside-other-guards', mods=('mod-kit', 'session-registry', 'area-check', 'ask-before-saving', 'design-round-guard', 'bigger-is-better'))
+    target = os.path.join(f.repo, 'new.txt')
+    calls = f.session('one', [write_step(target), {'tool': B + 'offer', 'input': OFFER}, {'tool': 'AskUserQuestion', 'input': '<<json 1:exactly this input:>>'},
+                             {'tool': B + 'claim', 'input': {'offer': '<<1:Offer (\\S+) is stored>>', 'path': f.repo}}, write_step(target)], answer='Bigger (Recommended)')
+    log = open(os.path.join(f.dir, 'one.debug.log'), errors='replace').read()
+    unseen = [m for m in f.mods if f'hooks module {m}@' not in log or 'loaded' not in log]
+    check('a hold beside the other guards: all six mods were seen loading (the control)', not unseen, unseen)
+    said = [c['said'] for c in calls]
+    check('a hold beside the other guards: the first change is refused by the bigger is better guard', len(calls) == 5 and HELD in said[0], said[:1])
+    check('a hold beside the other guards: after the pick and the claim the same change goes through', len(calls) == 5 and not calls[4]['error'] and f.has('new.txt'), said[1:])
+
+
+PROOFS = [hold_and_claim, hold_and_exempt, exemption_crossing_its_bar, beside_other_guards, builders_claim, one_agent_two_items,
+          merge_hold, away_release, failure_line, slow_judgment, off_switch, baseline, not_judged]
+
+
+def main():
+    for proof in PROOFS:
+        name = proof.__name__.replace('_', '-')
+        if ONLY and name not in ONLY:
+            continue
+        try:
+            proof()
+        except TimeoutError as err:
+            say(f'UNMEASURED: {name} ({err})')
+        except Exception as err:  # a proof that could not run is a failure of the suite, said with its cause
+            check(f'{name}: the proof ran to its end', False, f'{type(err).__name__}: {err}')
+    say(f'PROOFS passed={sum(CHECKS)} failed={len(CHECKS) - sum(CHECKS)}')
+
+
+if __name__ == '__main__':
+    main()

@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# The bigger is better guard's refusing paths, each proved once on the REAL Claude Code installed on
+# this Mac (claude-config#4185). The mod's own tests run in `claude plugin test`, whose engine is a
+# stand in: it cannot say that a refusal reaches a real session, that a real subagent's call carries
+# the agent the guard judges by, or that a real picker's answer is the one a claim is taken under.
+#
+# A proof is one headless `claude -p` session in a scratch home, with mod-kit and the guard copied
+# from this checkout as its only mods (the other guards too, for the proof beside them), its model
+# the scripted stand in tests/sleep-real-engine-model.py on 127.0.0.1 with a key that is not a real
+# one, so it spends no tokens and needs no network. tests/bigger-is-better-proofs.py holds the
+# proofs and says what each session is sent. Its repositories are made outside every system temp
+# folder, under ~/.cache, because the guard never refuses a change in a repository under one, and
+# are removed when the suite ends.
+#
+# What it proves: hold and claim; hold and exempt, with the exemption's line and its record; an
+# exemption crossing its bar; a hold with the area check, ask before saving and the design round
+# guard loaded beside it; the builder's claim; a builder with no dispatch, and one that never
+# claims, each refused; a dispatch that names no issue refused; one agent investigating two items,
+# where a pick on one passes no builder of the other; the merge hold; the away release; the failure
+# line, with git broken and with git too slow to answer; the off switch; the baseline; and the
+# three places a change is written down and never refused (a branch ending -throwaway, a
+# repository under a system temp folder, an agent in a linked worktree on no branch).
+#
+# What it cannot prove, each being outside a headless session: the turn end hold, which holds only
+# with somebody at the prompt (its recorded run is payload/mods/bigger-is-better/tests/
+# live-run-4181.txt); the exemption line on a real screen and over Remote Control; and a session
+# asleep, which needs scope modes' place record (the mod's own tests hold that one). A hook Claude
+# Code cut is not reached either: with git slowed, the guard's own limit on a program ends the
+# judgment first and the call is let through with the failure said, which is the proof kept here,
+# and tests/test-mod-guard-catch.sh with the mod's own tests hold the cut hook's refusal.
+#
+# It says SUITE-PART-UNMEASURED, never a pass, when it cannot measure: no claude, python3, node or
+# git, a home folder under a system temp folder, or a session that does not finish within its
+# deadline. BIB_PROOFS_CLAUDE, else MODS_CLAUDE, names the claude to run, and one named that is not
+# there fails; with neither it is the one on PATH. BIB_PROOFS_REAL_ENGINE=0 skips.
+# BIB_PROOFS_MOD names another copy of the guard to prove, which is how the suite is seen to fail:
+# given the guard as it was before it refused, the first proof fails. BIB_PROOFS_SHOW=1 prints
+# what every call of every session was answered. Proof names as arguments run only those.
+set -uo pipefail
+
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$DIR/.." && pwd)"
+. "$ROOT/payload/hooks/lib/suite-deadline.sh" || {
+  echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+suite_deadline_arm || exit $?
+. "$ROOT/payload/hooks/lib/hang-wait.sh" || {
+  echo "FAIL: $(basename "$0"): lib/hang-wait.sh is missing."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+
+pass=0
+fail=0
+finish() { printf 'SUITE-RESULT passed=%d failed=%d\n' "$pass" "$fail"; [ "$fail" -eq 0 ]; exit $?; }
+unmeasured() { echo "SUITE-PART-UNMEASURED the bigger is better guard's refusing paths on the real Claude Code: $1"; finish; }
+
+[ "${BIB_PROOFS_REAL_ENGINE:-}" = 0 ] && unmeasured "switched off by BIB_PROOFS_REAL_ENGINE=0"
+if [ -n "${BIB_PROOFS_CLAUDE:-}${MODS_CLAUDE:-}" ]; then
+  CLAUDE_BIN="${BIB_PROOFS_CLAUDE:-$MODS_CLAUDE}"
+  if [ ! -x "$CLAUDE_BIN" ]; then
+    echo "FAIL: the claude this run was given to prove the guard with is there ($CLAUDE_BIN is not an executable file)"
+    fail=1
+    finish
+  fi
+else
+  CLAUDE_BIN="$(command -v claude || true)"
+  [ -n "$CLAUDE_BIN" ] && [ -x "$CLAUDE_BIN" ] || unmeasured "there is no claude command to run the engine with"
+fi
+for needed in python3 node git; do
+  command -v "$needed" >/dev/null 2>&1 || unmeasured "there is no $needed"
+done
+VERSION="$("$CLAUDE_BIN" --version 2>/dev/null)"
+VERSION="${VERSION%% *}"
+MOD="${BIB_PROOFS_MOD:-$ROOT/payload/mods/bigger-is-better}"
+[ -f "$MOD/hooks/register.ts" ] || { echo "FAIL: the guard to prove is at $MOD (it holds no hooks/register.ts)"; fail=1; finish; }
+
+# The guard's own rule for a system temp folder (hooks/watcher.ts TEMP), which the proofs' own
+# repositories must stand outside.
+in_temp() { printf '%s' "$1" | grep -Eq '^(/private)?/(tmp|var/tmp|var/folders/[^/]+/[^/]+/T)(/|$)'; }
+CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/claude-config"
+in_temp "$CACHE" && unmeasured "$CACHE is under a system temp folder, where the guard refuses no change"
+mkdir -p "$CACHE" || unmeasured "$CACHE could not be made"
+WORK="$(mktemp -d "$CACHE/bigger-is-better-proofs.XXXXXX")" || unmeasured "no folder could be made under $CACHE"
+TEMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-proofs.XXXXXX")"
+for made in "$WORK" "$TEMP"; do
+  case "${made%/}" in
+    ''|/|"${HOME%/}"|"${CACHE%/}") echo "FAIL: refusing to run: a throwaway directory came back as '$made'."; fail=1; finish ;;
+  esac
+done
+MODEL_PID=""
+cleanup() {
+  if [ -n "$MODEL_PID" ]; then { kill "$MODEL_PID"; wait "$MODEL_PID"; } 2>/dev/null; fi
+  if [ "${BIB_PROOFS_KEEP:-}" = 1 ]; then echo "kept: $WORK and $TEMP"; else rm -rf "$WORK" "$TEMP"; fi
+}
+trap cleanup EXIT
+
+# Copies, so the types the engine lays into a loaded mod's folder never land in the checkout.
+mkdir -p "$TEMP/mods"
+for m in mod-kit session-registry area-check ask-before-saving design-round-guard; do
+  cp -R "$ROOT/payload/mods/$m" "$TEMP/mods/$m" || unmeasured "payload/mods/$m could not be copied to $TEMP"
+done
+cp -R "$MOD" "$TEMP/mods/bigger-is-better" || unmeasured "$MOD could not be copied to $TEMP"
+
+# The offer every proof makes is the mod's own fixture of two versions, never a copy of it.
+node --experimental-strip-types --no-warnings -e "import(process.argv[1]).then(m => console.log(JSON.stringify(m.TWO)))" \
+  "$ROOT/payload/mods/bigger-is-better/tests/fixtures.ts" >"$TEMP/offer.json" 2>"$TEMP/offer.err" \
+  || { echo "FAIL: the offer of two versions was read from the mod's fixtures ($(tr '\n' ' ' <"$TEMP/offer.err" | cut -c1-300))"; fail=1; finish; }
+
+python3 "$DIR/sleep-real-engine-model.py" "$TEMP/model.port" "$TEMP/model.log" &
+MODEL_PID=$!
+hang_wait '[ -s "$TEMP/model.port" ]'
+[ -s "$TEMP/model.port" ] || unmeasured "the stand in model did not start within ${HANG_S}s"
+
+echo "Proving on Claude Code $VERSION: one headless session a proof, a stand in model and a ${HANG_S}s deadline each."
+while IFS= read -r line; do
+  case "$line" in
+    'ok: '*) pass=$((pass + 1)); echo "$line" ;;
+    'FAIL: '*) fail=$((fail + 1)); echo "$line" ;;
+    'UNMEASURED: '*) echo "SUITE-PART-UNMEASURED ${line#UNMEASURED: } on Claude Code $VERSION" ;;
+    'PROOFS '*) counted="$line" ;;
+    *) echo "$line" ;;
+  esac
+done < <(BIB_PROOFS_TEMP="$TEMP/repositories" python3 "$DIR/bigger-is-better-proofs.py" "$WORK" "$TEMP/mods" "$CLAUDE_BIN" "$(cat "$TEMP/model.port")" "$HANG_S" "$TEMP/offer.json" "$@" 2>&1)
+# A run the script did not finish printed no count: said as a failure, never as nothing failing.
+if [ "${counted:-}" != "PROOFS passed=$pass failed=$fail" ]; then
+  echo "FAIL: the proofs ran to their end (the script counted '${counted:-nothing}', and this suite read $pass passed and $fail failed)"
+  fail=$((fail + 1))
+fi
+finish
