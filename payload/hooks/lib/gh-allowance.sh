@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # gh-allowance.sh: the floor of GitHub allowance every bulk reader stops at, so merges and status
 # checks keep room (claude-config#4841), with the retries, the wait for the reset and the checkpoint
-# that let a bulk read finish in one run (claude-config#4830). Sourced by a shell reader; run as a
-# command by its Python twin, gh_allowance.py, so both follow this one rule and never a copy of it
-# (L370).
+# that let a bulk read finish in one run (claude-config#4830). Sourced by a shell reader, and by
+# gh-allowance-serve.sh, the one helper its Python twin gh_allowance.py starts, so both follow this one
+# rule and never a copy of it (L370).
 #
 # WHY. The account's hourly allowance (5,000 REST calls, 5,000 GraphQL points) is shared by every
 # session on both Macs. On 2026-12-09 two bulk counts spent it between 9:02 and 9:10 PM ET, and 8
@@ -450,7 +450,7 @@ gha__ckpt_ok(){
 # (pid-lock.sh). The line is the run's pid and the time that process started, as ps gives it, so a
 # pid the system has handed to another process since is told from the run that wrote it; it is the
 # pid alone where ps could not say. The run is the shell's own pid, or GHA_CKPT_OWNER, the pid of
-# the Python process that runs this as a command.
+# the Python process whose served helper runs it, since that helper's own pid is not the run's.
 gha__ckpt_lockfile(){ printf '%s/.%s.lock' "${1%/*}" "${1##*/}"; }
 gha__ckpt_owner(){ gha__num "${GHA_CKPT_OWNER:-}" "$$"; }
 gha__ckpt_ident(){   # PID

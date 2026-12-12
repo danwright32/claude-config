@@ -148,7 +148,16 @@ check_eq "#4977 ... through one helper" "1" "$(starts)"
 
 # Every Python file that calls GitHub through the twin is driven above, so a new one cannot start
 # a shell per call unseen.
-callers="$(cd "$ROOT" && grep -rlE 'gh_allowance\.run\(' --include='*.py' . | grep -v '/gh_allowance\.py$' | sed 's#^\./##' | sort | tr '\n' ' ')"
+# The repository's own files, from the shared list, so the copies in ignored worktrees under
+# .claude/worktrees are never counted with them.
+pyfiles="$(bash "$DIR/lib/repo-files.sh" "$ROOT" '*.py' 2>/dev/null | sort -u)"
+callers=""
+while IFS= read -r f; do
+  case "$f" in ''|*/gh_allowance.py) continue ;; esac
+  if grep -qE 'gh_allowance\.run\(' "$ROOT/$f" 2>/dev/null; then callers="$callers$f "; fi
+done <<PYFILES
+$pyfiles
+PYFILES
 check_eq "#4977 every Python caller of gh_allowance.run is driven by this suite" \
   "payload/hooks/lib/match-open-issues.py payload/hooks/lib/posted-text-scan.py payload/skills/design-rounds/score/score_github.py payload/skills/next-issue/old-pull-requests.py " \
   "$callers"
