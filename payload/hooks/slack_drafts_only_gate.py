@@ -1952,7 +1952,10 @@ def load_reader():
     # This gate judges builtin, noglob and the shell's other words in front of a command itself,
     # and refuses a program it does not know, so it asks the reader for them as the command's name
     # (claude-config#4526). Its own reading of what stands behind them is claude-config#4049.
-    mod = load_lib("shell_words", "shell-words.py", MODIFIERS_NAME=True)
+    # A word that adds to a name (NAME+=value) is asked for as the command's name as well (the
+    # reader's ADDS_NAME, claude-config#4873): what this gate refuses behind a program it does not
+    # know, and its reading of a PYTHONPATH+= among a command's words (py_appended), rest on it.
+    mod = load_lib("shell_words", "shell-words.py", MODIFIERS_NAME=True, ADDS_NAME=True)
     remember_readings(mod)
     return mod
 
