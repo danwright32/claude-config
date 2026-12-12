@@ -4259,18 +4259,16 @@ it by its path), and any file handed to zsh, sh, dash or ksh or sourced. Reading
 commands, so nothing refused before passes for it. The Slack drafts gate reads files with its own
 code and never read a compiled program run by its path as commands; its suite holds that too.
 
-It reads past the shell's own words in front of a command (`then`, `do`, `{`, `!`, `time`). For
-the merge gates it also reads past `coproc`, which starts its command beside the shell: `coproc gh
-pr merge 7`, `coproc git push origin HEAD:main` and `coproc ./ship.sh` were commands named coproc
-to every merge gate, so each merged unread (claude-config#3772). The merge gates ask for that
-reading in each call of the reader (`--coproc=past` as its first argument, or `COPROC_PAST` set
-on the module before it loads), never through an environment variable, which a session could
-carry into every other caller and which no cached judgement is keyed on. The name bash reads
-between `coproc` and a compound command (`coproc P { git push; }`) is passed too, and a `cd`
-behind `coproc` moves no later command. Every other caller of the reader still sees a command
-named coproc: the Slack
-drafts gate refuses that as a program it does not know, and whether it should read through it too
-is not decided.
+It reads past the shell's own words in front of a command (`then`, `do`, `{`, `!`, `time`). It
+also reads past `coproc`, which starts its command beside the shell: `coproc gh pr merge 7`,
+`coproc git push origin HEAD:main` and `coproc ./ship.sh` were commands named coproc to every
+merge gate, so each merged unread (claude-config#3772), and stayed so to every other gate until
+the reading was given to every caller (claude-config#4597, below). The name bash reads between
+`coproc` and a compound command (`coproc P { git push; }`) is passed too, and a `cd` behind
+`coproc` moves no later command. A caller that judges `coproc` itself asks for it as the
+command's name in its own call of the reader (`--coproc=name` as its first argument, or
+`COPROC_PAST = False` set on the module before it loads), never through an environment variable,
+which a session could carry into every other caller and which no cached judgement is keyed on.
 
 `coproc` is not the only such word. A session's commands run in zsh, which runs a command behind
 its precommand modifiers (`-`, `builtin`, `nocorrect`, `noglob`, `command`, `exec`), behind
@@ -4280,7 +4278,7 @@ cmd`, `while (( 1 )) cmd`), a function with no name (`function { cmd }`, `() { c
 that ends in the middle of a command (`{ true } always { cmd }`) and a case written with braces
 (`case x { x) cmd ;; }`). `noglob gh pr merge 7`, `repeat 1 git push origin HEAD:main` and `for x
 (1) ./ship.sh` were commands named noglob, repeat and for to every merge gate, so each merged
-unread (claude-config#3772). With the same asking the reader now passes each of these over, a
+unread (claude-config#3772). The reader passes each of these over, a
 modifier with its quotes off as zsh reads it (`"noglob" gh pr merge 7`), and the command behind
 is judged as if it were typed bare. The count of `repeat`, like the duration of `timeout`, is
 passed over as one word as the shell cuts it, with the blanks an arithmetic expansion, a
@@ -4337,17 +4335,58 @@ script file, and a `cd` behind one that leaves it running in the shell (`builtin
 push`) moves the commands after it. `command -v` and `command -V` only look a program up, and
 they are read as they were before this change, as the program with its words (`command -v gh`
 is gh with no subcommand, which no gate asks about); the same lookup behind `builtin` reads the
-same way. `repeat`, `coproc` and the short forms above are still read past for the merge gates
-alone, and every other caller is answered about those as before.
+same way.
 
-One caller asks for the modifiers as the command's name, in its own call as `coproc` is asked
-for (`--modifiers=name` among the reader's first arguments, or `MODIFIERS_NAME` set on the module
-before it loads): the Slack drafts gate. It refuses a program it does not know and reads
-`builtin` and `command` with its own code, so passing a word over there would let through what it
-refuses today: passed over, `builtin` no longer stands in front of a shell a filter feeds, and
-the gate's look for a shell behind `builtin` finds none.
+`coproc`, `repeat` with its count and the short forms above are read past for every caller too
+(claude-config#4597). `coproc git push --force origin main`, `repeat 1 git push --force origin
+main` and `for x (1) git push --force origin main` were commands named coproc, repeat and for to
+every gate but the merge gates, and the force push gate, the no verify gate, the worktree gate,
+the database ask, the payload write gate and the stacked branch delete gate each passed the
+command behind them. The merge gates no longer ask for the reading: it is the one every caller
+gets, from the same code and with no second list of words. The count of `repeat` is not read, so
+a command behind `repeat 0`, which zsh runs no times, is judged as one that runs, and zsh reads no
+option of `repeat`, so a count that starts with a minus (`repeat -1+2 cmd`) is the count. Each
+of those gates is held to a call behind each entry of `FORMS_IN_FRONT` in
+`lib/shell-feed-shapes.py` (`coproc`, and `repeat` bare, with braces, with a modifier and with
+such a count), run under a real zsh, and the
+suites of the force push gate, the no verify gate, the worktree gate, the database ask and the
+stacked branch delete gate hold `repeat 0` and the heads of a short `for` and a short test as
+rows of their own. A gate that judges a push by the commit it sends (tests, style, scope) reads
+a push behind these forms through `lib/push-scope.sh`, which test-merge-push-route.sh holds.
+
+The same reading starts a command at a brace zsh opens or ends a group with in the middle of a
+line (`{ true } always { gh pr merge 7 }`). A brace standing behind a command's name is that
+command's word to bash, and a `{` there is to zsh too: `{ git commit -m { --no-verify; }` runs
+the commit with a message of `{` in both, and `bash -c '{ git commit -m } --no-verify; }'` runs
+it with a message of `}`. Cut alone, such a line left the flag out of the command it belongs to.
+So where the reading starts a command at a brace behind a command's name, the command as typed
+is a record too, after the others (`commands()`'s `wholes`, added by the record builder), and a
+gate judges both. The calls of `BRACE_WORDS` in `lib/shell-feed-shapes.py` hold the worktree
+gate, the no verify gate, the force push gate, the database ask and the stacked branch delete
+gate to it under a real bash and zsh.
+
+The command as typed is read for what the line hands it as well (a here string, a heredoc, a
+pipe, a file), as every other record is, among the commands the line would hold had no brace cut
+it: `{ bash -s { <<< 'echo hi'; }` hands `echo hi` to that shell, and the line is read in full.
+The command the cut left at its start (`{ bash -s`) is handed nothing a reading can tell. Where
+the brace is a `{` every shell hands the command as a word (`_word_in_every_shell`), no shell
+runs that shorter command, so what cannot be told of it is dropped once the command as typed has
+been read for the same. Behind a `}`, a loop's or a test's head, a modifier or a setting it is
+kept, and the line is not read in full.
+
+One caller asks for these words as the command's name, in its own call (`--modifiers=name` among
+the reader's first arguments, or `MODIFIERS_NAME` set on the module before it loads): the Slack
+drafts gate. The one asking answers it with the modifiers, `coproc`, `repeat` and the short forms
+all as names, since reading those forms needs the modifiers passed over. It refuses a program it
+does not know and reads `builtin` and `command` with its own code, so passing a word over there
+would let through what it refuses today: passed over, `builtin` no longer stands in front of a
+shell a filter feeds, and the gate's look for a shell behind `builtin` finds none.
 test-slack-drafts-code-loaders-shell-input.sh holds it to refusing a shell behind `builtin` that
-a filter feeds, and a Slack send behind `builtin`, `noglob`, `nocorrect` and `-`. What it reads behind these words is claude-config#4049.
+a filter feeds, and a Slack send behind `builtin`, `noglob`, `nocorrect`, `-`, `coproc` and
+`repeat` with any count. What it reads behind these words is claude-config#4049. It does not
+refuse a send behind the head of a short loop or a short test (`for x (1) cmd`, `if [[ -n x ]]
+cmd`), which zsh runs: that is claude-config#4663, and the calls that hold every gate to those
+heads under a real shell join `FORMS_IN_FRONT` with it.
 
 It also reads through the programs that run a command for you (claude-config#1478), so each gate
 judges a wrapped command exactly as the bare one: the launchers that run their arguments (nohup,

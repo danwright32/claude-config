@@ -307,18 +307,21 @@ def split(s, limit=None):
 # of a word; inside quotes each is text. One read where the shell runs none (an escaped <, a test's
 # comparison) only gives a command more than are there, the direction a gate needs.
 RESERVED = {"!", "{", "if", "then", "else", "elif", "do", "while", "until", "time"}
-# coproc starts the command after it beside the shell, in a shell of its own. A caller that asks
-# has it passed over to reach that command's name, as the words above are: the merge gates' reader
-# (lib/merge-target.sh), to which `coproc gh pr merge 7` was a command named coproc
-# (claude-config#3772). Every other caller reads coproc as the command's name: the Slack drafts
-# gate refuses it as a program it does not know, and passing it over there would change what that
-# gate decides. A cd behind coproc moves no later command either way.
-# A caller asks in its own call, never through the environment: with --coproc=past as the first
-# argument when this file is run (--coproc=name says the other reading out loud; either is taken
-# off the arguments here, as is --modifiers=name, which the comment on ZSH_MODIFIERS below
-# explains), or by setting COPROC_PAST = True on the module before its code runs
-# when it is loaded. A variable would reach every program that loads this file from whatever a
-# session's environment held, and a cached judgement is keyed on none it does not know.
+# coproc starts the command after it beside the shell, in a shell of its own. Every caller has it
+# passed over to reach that command's name, as the words above are, with `repeat` and its count
+# and zsh's short forms (ZSH_PAST, claude-config#4597), since the shell runs the command behind
+# them, and a gate that asks for a command by its name has to be given that name. A cd
+# behind coproc moves no later command either way.
+# A caller that judges these words itself asks for them as the command's name. The Slack drafts
+# gate does, by the asking it makes for the modifiers (the comment on ZSH_MODIFIERS below): it
+# judges what stands behind them with its own code (claude-config#4049).
+# A caller asks in its own call, never through the environment: with --coproc=name as the first
+# argument when this file is run (--coproc=past says the reading every caller gets out loud, and
+# holds whatever else is asked; either is taken off the arguments here, as is --modifiers=name),
+# or by setting COPROC_PAST = False on the module before its code runs when it is loaded
+# (COPROC_PAST = True is --coproc=past). A variable would reach every program that loads this
+# file from whatever a session's environment held, and a cached judgement is keyed on none it
+# does not know.
 # bash reads one word between coproc and a compound command as the coprocess's name
 # (`coproc P { git push; }`), so that word is passed over too: the text from the name up to what
 # opens the compound. Before a simple command the word is the command's own name.
@@ -326,7 +329,9 @@ STAYS_IN_SHELL = frozenset(RESERVED)
 _ASKED = set()
 while __name__ == "__main__" and sys.argv[1:2] and sys.argv[1] in ("--coproc=past", "--coproc=name", "--modifiers=name"):
     _ASKED.add(sys.argv.pop(1))
-if "--coproc=past" in _ASKED or globals().get("COPROC_PAST") is True:
+_MODIFIERS_NAMED = "--modifiers=name" in _ASKED or globals().get("MODIFIERS_NAME") is True
+_COPROC_NAMED = "--coproc=name" in _ASKED or globals().get("COPROC_PAST") is False or _MODIFIERS_NAMED
+if "--coproc=past" in _ASKED or globals().get("COPROC_PAST") is True or not _COPROC_NAMED:
     RESERVED.add("coproc")
 # zsh's precommand modifiers (zshmisc, "Precommand Modifiers"). Each runs the command after it,
 # and a session's commands run in zsh, so a reading that stops at one of these words takes the
@@ -341,8 +346,9 @@ if "--coproc=past" in _ASKED or globals().get("COPROC_PAST") is True:
 # arguments when this file is run, or MODIFIERS_NAME = True on the module before its code runs.
 # The Slack drafts gate asks: it refuses a program it does not know, so passing a word over there
 # would let through what it refuses today, and its own reading of these words is
-# claude-config#4049. A caller that asks for coproc to be passed over has the modifiers passed
-# over whatever else it asks, with zsh's short forms (ZSH_PAST, claude-config#3772).
+# claude-config#4049. A caller that asks for the modifiers as names is answered with coproc,
+# repeat and zsh's short forms as names too, because reading those needs the modifiers passed
+# over; one told that coproc is passed over has the modifiers passed over whatever else it asks.
 # ZSH_IN_SHELL names the modifiers that leave the command after them running in the shell itself,
 # so a cd behind one moves the commands after it, and a cd behind any other moves none. Its words
 # are written out because the tuple's order means nothing, and each must also be in
@@ -351,7 +357,7 @@ if "--coproc=past" in _ASKED or globals().get("COPROC_PAST") is True:
 ZSH_MODIFIERS = ("-", "builtin", "nocorrect", "noglob", "command", "exec")
 ZSH_IN_SHELL = frozenset(("-", "builtin", "nocorrect", "noglob"))
 ZSH_PAST = "coproc" in RESERVED
-MODIFIERS_PAST = ZSH_PAST or not ("--modifiers=name" in _ASKED or globals().get("MODIFIERS_NAME") is True)
+MODIFIERS_PAST = ZSH_PAST or not _MODIFIERS_NAMED
 COPROC_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\s+(?=[{(]|\[\[|(?:if|while|until|for|case|select)(?:\s|$))")
 
 
@@ -1042,7 +1048,7 @@ def heredoc_close(s, j, word, strip_tabs, quoted, line_break="\n"):
         pos = m.end()
 
 
-def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, unsure=None, joined=None, lines=None, typed=False, reread=None):
+def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, unsure=None, joined=None, lines=None, typed=False, reread=None, wholes=None):
     """Every simple command in s, in the order the shell finishes reading them, as (dir, text).
 
     reread, when a list, is given the text another shell may read differently from this one
@@ -1166,10 +1172,21 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
     commands it is given separately, and know which shell each command
     runs in, a pipeline's members and a backgrounded command each running in one of their own
     (claude-config#2076).
+
+    wholes, a list, is given (cwd, text, start, end, sure) for each command the reading started a
+    second command inside of at a brace standing behind that command's name (claude-config#4597):
+    the command as typed, s[start:end], from its start to the separator that ends it, and
+    whether the first such brace is a { every shell hands the command as a word
+    (_word_in_every_shell), so that the cut there is no shell's reading. zsh ends a group at a } there and opens
+    one at a { there inside a group, which is the reading the result holds; bash hands the
+    command both as words, and zsh a { where no group is open, so the words behind the brace are
+    that command's too. The result and parts are the same whether or not it is asked for, and a
+    reading not asked for it keeps what it found for the record builder (_wholes_of).
     """
     n = len(s)
     line_break = "\n" if typed or "\n" in s else "; "
     out, pending = [], []
+    kept = [] if wholes is None else wholes
     frames = [{"k": "top", "start": 0, "cwd": cwd, "old": None, "id": 0, "inner": [], "openers": []}]
     ids = [0]
     # The unquoted heredoc bodies being read, innermost last: each is also a frame, kind "hd", that
@@ -1277,7 +1294,23 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
         f["cases"][-1] = "body"
         f["start"] = at + 1
 
-    def cut(f, end, how):
+    def keep_whole(f, before, opening):
+        """A brace is about to start a command inside the one f holds: where it stands behind
+        that command's name, or where that cannot be read, the command as typed is kept for
+        wholes from here to the separator that ends it, with whether the brace is a { every
+        shell hands that command."""
+        if "whole" not in f and _zsh_name_before(before) != "":
+            # A loop's or a test's own commands end at the { that opens its body in zsh (`while
+            # a; b { cmd }`), and which command of the text is one of those is not followed
+            # here, so a text that names such a head anywhere before the brace is not known.
+            sure = opening and not ZSH_LIST_HEADS.search(s, 0, f["start"] + len(before))
+            f["whole"] = (f["start"], f["cwd"], sure and _word_in_every_shell(before))
+
+    def cut(f, end, how, at_brace=False):
+        if not at_brace and "whole" in f:
+            at, was_in, sure = f.pop("whole")
+            if s[at:end].strip():
+                kept.append((was_in, s[at:end], at, end, sure))
         note_case(f, end)
         text = s[f["start"]:end]
         if not text.strip():
@@ -1546,12 +1579,14 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
                 elif (not _zsh_argument(before, f.get("groups", 0)) if alone
                       else _zsh_starts_command(before)):
                     f["groups"] = f.get("groups", 0) + 1
-                    cut(f, i, ";")
+                    keep_whole(f, before, alone)
+                    cut(f, i, ";", True)
                     f["start"] = i
             elif alone and f.get("groups", 0):
                 f["groups"] -= 1
                 if before.strip():
-                    cut(f, i, ";")
+                    keep_whole(f, before, False)
+                    cut(f, i, ";", True)
                     f["start"] = i
         if s.startswith("<<<", i):
             i += 3
@@ -1706,7 +1741,36 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
     if lines is not None and pending and line_break == "\n":
         lines.append(("end", n, [at for _, _, _, _, at, _ in pending]))
     cut(frames[0], n, "end")
+    if kept is not wholes:
+        _LAST_WHOLES[0] = ((s, cwd, typed), tuple(kept))
     return out
+
+
+# What the last reading that was not asked for wholes found of them, and of which text: the
+# record builder calls commands() by its name, which a caller may have put a function of its own
+# in front of (one that remembers readings, one that asks for unsure), so it is handed nothing
+# that function does not know, and reads the wholes of the text it just read from here. One
+# entry, replaced whole, so a reader on another thread never pairs one text with another's.
+_LAST_WHOLES = [(None, ())]
+_commands_read = commands
+
+
+def _wholes_of(s, cwd):
+    """The wholes of commands(s, cwd), which the caller has just run: what that reading kept, or,
+    where the function in front of commands() answered without a reading (a remembered answer),
+    a reading of its own for a text that holds a brace."""
+    if not ZSH_PAST:
+        return []
+    read, kept = _LAST_WHOLES[0]
+    if read == (s, cwd, False):
+        return list(kept)
+    found = []
+    if "{" in s or "}" in s:
+        try:
+            _commands_read(s, cwd, wholes=found)
+        except Unreadable:
+            return []
+    return found
 
 
 def command_words(text):
@@ -2116,6 +2180,28 @@ def _zsh_argument(before, groups):
         return False
     name = _zsh_name_before(before)
     return bool(name) and name not in ZSH_GROUP_HEADS
+
+
+# The words zsh reads a list of commands behind and then opens a group, wherever one is written.
+ZSH_LIST_HEADS = re.compile(r"(?<![\w$-])(?:while|until|if|elif)(?![\w-])")
+
+
+def _word_in_every_shell(before):
+    """True when a { standing as a word after `before`, a command's text so far, is a word that
+    command is handed in bash and in zsh whatever group is open: the text holds no } (one glued
+    to a word ends a group in zsh, and what follows it is then no command's name), and past the
+    { of any group it opens on a command's own name, which is no reserved word, no modifier
+    and no word zsh reads a group behind, with no setting or runner in front of it. zsh reads a
+    { as a word wherever one stands behind such a name, so a reading that starts a command
+    there is no shell's. False says only that it is not known."""
+    if "}" in before or FUNC_PARENS_LAST.search(before):
+        return False
+    words = before.split()
+    while words and words[0] == "{":
+        words = words[1:]
+    if not words or words[0] in RESERVED or words[0] in ZSH_MODIFIERS or words[0] in ZSH_GROUP_HEADS:
+        return False
+    return _zsh_name_before(before) == words[0]
 
 
 def _zsh_starts_command(before):
@@ -2620,6 +2706,10 @@ def past_runners(rest, passed=None, unread=None):
             opt, after_opt = first_word(s)
             if opt is None:
                 return rest, assigns
+            if w.split("/")[-1] == "repeat":
+                # zsh reads no option of repeat's: the word after it is the count whatever it
+                # starts with, so `repeat -1+2 cmd` runs cmd once.
+                break
             if opt == "--":
                 s = after_opt
                 break
@@ -3981,6 +4071,49 @@ def _behind_builtin(rest):
     return name is None or name.split("/")[-1] == "builtin"
 
 
+def _typed_parts(cut, parts, wholes):
+    """(cut, parts, where, heads) for reading what each command as typed is handed
+    (claude-config#4597). cut and parts are the given ones with the commands each of wholes was
+    cut into put back as the one command it was typed as, which stands where the last of them
+    stood, behind every command inside it. where[j] is the place of wholes[j] in them, None for
+    one that has none. heads[j] is the place in the given cut of a command no shell runs, the
+    one the first cut of wholes[j] left at its start, and None where that cut may be a shell's
+    reading or the whole has no place."""
+    where, heads = [None] * len(wholes), [None] * len(wholes)
+    if len(cut) != len(parts):
+        return cut, parts, where, heads
+    owner, pieces = {}, {}
+    for j, (_, _, start, end, _) in enumerate(wholes):
+        head = next((k for k, p in enumerate(parts) if p["start"] == start and p["end"] <= end), None)
+        if head is None:
+            continue
+        found = [k for k, p in enumerate(parts)
+                 if k >= head and p["scope"] == parts[head]["scope"] and start <= p["start"] and p["end"] <= end]
+        if any(k in owner for k in found):
+            continue
+        pieces[j] = found
+        for k in found:
+            owner[k] = j
+    typed_cut, typed = [], []
+    for k, p in enumerate(parts):
+        j = owner.get(k)
+        if j is None:
+            typed_cut.append(cut[k])
+            typed.append(p)
+        elif k == pieces[j][-1]:
+            d, text, start, end, sure = wholes[j]
+            cuts = [parts[x] for x in pieces[j]]
+            where[j] = len(typed)
+            typed_cut.append((d, text))
+            typed.append({"start": start, "end": end, "scope": cuts[0]["scope"],
+                          "inner": [x for q in cuts for x in q["inner"]],
+                          "openers": [x for q in cuts for x in q["openers"]],
+                          "how": cuts[-1]["how"]})
+            if sure:
+                heads[j] = pieces[j][0]
+    return typed_cut, typed, where, heads
+
+
 def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True):
     """(records, crude) for a command line: each record (dir, text, wrap, rest, assigns, field, depth), a
     wrapper's commands right after it (claude-config#1478). wrap is "" for a command that is no
@@ -4006,8 +4139,9 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True):
     for a caller whose own reading does not look behind that word."""
     try:
         cut, crude = commands(s, cwd), False
+        wholes = _wholes_of(s, cwd)
     except Unreadable:
-        cut, crude = crude_commands(s, cwd), True
+        cut, crude, wholes = crude_commands(s, cwd), True, []
     # What each command is handed, asked only of a line that hands a shell or a script file
     # something, and never of a line only the crude cut can read, which says so already. The
     # line is read plainly first and where each command is (with any heredoc bodies) only once
@@ -4015,8 +4149,12 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True):
     # large text cannot answer one asking for bodies from it, so that one reads the whole text
     # afresh (claude-config#4497).
     fed, cut_whole = None, not crude
-    out = []
-    for nth, (d, t) in enumerate(cut):
+    out, held_back = [], {}
+    # A command the reading cut at a brace standing behind its name is a record as typed too,
+    # after the others (commands()'s wholes), so the words behind the brace are judged as that
+    # command's as well as the start of one of their own. nth is below zero for it: -1 for the
+    # first of them.
+    for nth, (d, t) in list(enumerate(cut)) + [(-1 - j, whole[:2]) for j, whole in enumerate(wholes)]:
         if fields:
             rest, assigns, field = program_field(t)
         else:
@@ -4074,18 +4212,35 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True):
                 parts, spans, bodies = [], [], []
                 commands(s, cwd, heredocs=bodies, parts=parts, spans=spans)
                 fed = _Fed(s, cut, parts, spans, bodies)
-            left_out, fed.made = False, False
-            for script in fed.scripts(nth, wrapper, why):
-                if depth >= MAX_DEPTH:
-                    left_out = True
-                    break
-                handed, handed_crude = _records(script, d, depth + 1, scripts, fields, unheld, feed)
-                inner.extend(handed)
-                left_out = left_out or handed_crude
-            left_out = left_out or fed.doubt
-            crude = crude or left_out
-            if left_out and unheld is not None:
-                unheld.append((rest, fed.made))
+                # A command as typed is read among the commands the line would hold had no
+                # brace cut it. Where its first cut is no shell's reading the command that cut
+                # left at its start is no shell's either, so what cannot be told of that one is
+                # held back, and dropped once the command as typed has been read for the same.
+                typed_cut, typed_parts, typed_at, heads = _typed_parts(cut, parts, wholes)
+                fed_typed = _Fed(s, typed_cut, typed_parts, spans, bodies)
+            reader, k = (fed, nth) if nth >= 0 else (fed_typed, typed_at[-1 - nth])
+            if k is not None:
+                no_shell = nth >= 0 and nth in heads
+                doubted = reader.doubt
+                left_out, reader.made = False, False
+                for script in reader.scripts(k, wrapper, why):
+                    if depth >= MAX_DEPTH:
+                        left_out = True
+                        break
+                    handed, handed_crude = _records(script, d, depth + 1, scripts, fields,
+                                                    None if no_shell else unheld, feed)
+                    inner.extend(handed)
+                    left_out = left_out or handed_crude
+                left_out = left_out or reader.doubt
+                if no_shell:
+                    if left_out:
+                        held_back[nth] = (rest, reader.made)
+                    left_out, reader.doubt = False, doubted
+                elif nth < 0:
+                    held_back.pop(heads[-1 - nth], None)
+                crude = crude or left_out
+                if left_out and unheld is not None:
+                    unheld.append((rest, reader.made))
         if string is not None:
             if depth >= MAX_DEPTH:
                 why = why or WHY_DEEP
@@ -4106,6 +4261,10 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True):
                         why = WHY_EVAL_CD
         out.append((d, t, wrapper + ("\x1d" + why if why else ""), rest, assigns, field, depth))
         out.extend(inner)
+    for rest, made in held_back.values():
+        crude = True
+        if unheld is not None:
+            unheld.append((rest, made))
     return out, crude
 
 

@@ -300,6 +300,15 @@ expect_bash "a psql -c update is asked about" ask "$PSQL_UPDATE"
 reason="$(reason_of "$(bash_payload "$PSQL_UPDATE")")"
 case "$reason" in *"update workflows set note = note where false"*) check "the question about a psql update names the statement" ok ;; *) check "the question about a psql update names the statement" "reason: ${reason:0:300}" ;; esac
 expect_bash "a psql -c select is not" none 'psql "$DATABASE_URL" -c "select id, name from workflows where active = true"'
+# zsh runs the command behind coproc, behind repeat and its count, and behind the head of a short
+# loop or test, so none of those is the command's name (claude-config#4597). The count is not read.
+for front in "coproc" "repeat 1" "repeat 0" "for x (1)" "if [[ -n x ]]"; do
+  expect_bash "#4597 a psql -c update behind $front is asked about" ask "$front $PSQL_UPDATE"
+done
+expect_bash "#4597 a psql -c update in braces behind repeat is asked about" ask "repeat 2 { $PSQL_UPDATE }"
+expect_bash "#4597 a psql -c update in braces behind the head of a short for is asked about" ask "for x (1) { $PSQL_UPDATE }"
+expect_bash "#4597 control: a psql -c select behind repeat is not" none 'repeat 2 psql "$DATABASE_URL" -c "select id, name from workflows where active = true"'
+expect_bash "#4597 control: a psql -c select behind the head of a short for is not" none 'for x (1) psql "$DATABASE_URL" -c "select id, name from workflows where active = true"'
 UNKNOWN_WRITE="$(tool_payload mcp__acme_warehouse__run_sql '{"sql": "update orders set total = 0"}')"
 expect "an unknown database tool's write is asked about" ask "$UNKNOWN_WRITE"
 expect "an unknown database tool's read is not" none "$(tool_payload mcp__acme_warehouse__run_sql '{"sql": "select id from orders"}')"

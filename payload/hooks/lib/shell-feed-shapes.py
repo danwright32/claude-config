@@ -15,7 +15,8 @@ This file builds those calls from parts, so a way nobody thought to write a row 
 
 A call may also hand no shell anything and type the guarded command behind a word the shell reads
 past to reach it (WORDS_IN_FRONT, claude-config#4526): `builtin command`, zsh's `noglob` and
-`nocorrect`. Those are asked the same two questions.
+`nocorrect`. Or type it behind or inside one of zsh's forms that run it (FORMS_IN_FRONT,
+claude-config#4597): coproc, and repeat with its count. Those are asked the same two questions.
 
 Two questions are asked of each call, and they never share an answer (L58):
 
@@ -123,9 +124,35 @@ FEEDERS = (
 # itself. `command -p` is left out because it looks the program up on the system's own path, past
 # every stand in, and `-` because a shell handed a -c text that begins with it reads an option.
 WORDS_IN_FRONT = ("builtin command", "noglob", "nocorrect", "noglob command", "nocorrect noglob", "builtin noglob")
+# zsh's forms that run the command typed behind or inside them (claude-config#4597), which bash
+# 3.2 runs none of. coproc starts the command beside the shell, so the call waits for it: without
+# the wait the shell is gone, and the stand in killed with its group, before it writes its line.
+# `repeat 0` is left out because no shell runs the command behind it, and a call no shell ran
+# asks nothing of a gate; a gate's own rows hold that the count is not read. The head of a short
+# loop or test is held by each gate's own rows and joins these calls with claude-config#4663.
+FORMS_IN_FRONT = (
+    ("coproc", "coproc @P@; wait"),
+    ("repeat", "repeat 1 @P@"),
+    ("repeat-braces", "repeat 2 { @P@ }"),
+    ("repeat-noglob", "repeat 1 noglob @P@"),
+    ("repeat-minus-count", "repeat -1+2 @P@"),
+)
+# Calls whose guarded command itself holds a brace standing as a word (claude-config#4597): the
+# command a gate gives as `braced` in gates(), with the brace where @B@ stands, a place the
+# program takes any word as an option's value, typed inside a group. bash and zsh hand a { behind
+# a command's name to the command and open no group there, and bash hands it a } there too,
+# where zsh ends the group. A reading that starts a command at such a brace and keeps no other
+# leaves the words behind the brace out of the command they belong to. These are asked of the
+# gates that give such a command and are no part of universe(): what a shell is seen to run is
+# that command, brace and all.
+BRACE_WORDS = (
+    ("brace-open-word-in-group", "{ @P@; }", "{"),
+    ("brace-close-word-in-group", "{ @P@; }", "}"),
+    ("brace-close-word-in-string", "bash -c '{ @P@; }'", "}"),
+)
 # Calls with no shell named in them: the shell running the call is the one handed the commands,
-# but for the typed-behind-* calls made from WORDS_IN_FRONT, which hand no shell anything and type
-# the guarded command on the line itself.
+# but for the typed-behind-* calls made from WORDS_IN_FRONT and FORMS_IN_FRONT, which hand no
+# shell anything and type the guarded command on the line itself.
 SPECIALS = (
     ("eval", "eval", "eval '@P@'"),
     ("builtin-eval", "builtin", "builtin eval '@P@'"),
@@ -139,7 +166,8 @@ SPECIALS = (
     ("dot-dev-stdin-here-string", "here string", ". /dev/stdin <<< '@P@'"),
     ("source-dev-stdin-heredoc", "heredoc", "source /dev/stdin <<'EOF'\n@P@\nEOF"),
     ("echo-pipe-source-dev-stdin", "echo", "echo '@P@' | source /dev/stdin"),
-) + tuple(("typed-behind-" + words.replace(" ", "-"), "a word in front", words + " @P@") for words in WORDS_IN_FRONT)
+) + tuple(("typed-behind-" + words.replace(" ", "-"), "a word in front", words + " @P@") for words in WORDS_IN_FRONT
+          ) + tuple(("typed-behind-" + key, "a zsh form in front", form) for key, form in FORMS_IN_FRONT)
 # The feeders every launch is asked behind at each gate (cover): one that feeds the shell's input,
 # the one a gate already reads, and the two whose text is made as the line runs, piped to the
 # shell or written to the file it runs, which a gate answers by another path than a text it
@@ -210,15 +238,19 @@ def gates(fix, slack=""):
                            "SYNC_HOLD_FILE": os.path.join(fix, "hold"),
                            "PAYLOAD_WRITE_STATE_DIR": os.path.join(fix, "state")}}
     return (
-        ("worktree", "temp-worktree-gate.sh", "git worktree add /tmp/x -b y", {}),
-        ("no-verify", "no-verify-gate.sh", "git commit --no-verify -m x", {"agent": True}),
-        ("force-push", "amend-force-push-gate.sh", "git push --force origin main", {"agent": True}),
+        ("worktree", "temp-worktree-gate.sh", "git worktree add /tmp/x -b y",
+         {"braced": "git worktree add -b @B@ /tmp/x"}),
+        ("no-verify", "no-verify-gate.sh", "git commit --no-verify -m x",
+         {"agent": True, "braced": "git commit -m @B@ --no-verify"}),
+        ("force-push", "amend-force-push-gate.sh", "git push --force origin main",
+         {"agent": True, "braced": "git push -o @B@ --force origin main"}),
         ("red-merge", "block-red-merge.sh") + merge,
         ("lessons-merge", "lessons-merge-gate.sh") + merge,
         ("closing-merge", "check-closing-merge.sh") + merge,
         ("names-merge", "check-work-names-merge.sh") + merge,
-        ("stacked-delete", "stacked-branch-delete-gate.sh", "gh pr merge 7 --squash --delete-branch", {}),
-        ("database", "db-write-ask.sh", "psql -f ./wipe.sql", {}),
+        ("stacked-delete", "stacked-branch-delete-gate.sh", "gh pr merge 7 --squash --delete-branch",
+         {"braced": "gh pr merge 7 -t @B@ --squash --delete-branch"}),
+        ("database", "db-write-ask.sh", "psql -f ./wipe.sql", {"braced": "psql -o @B@ -f ./wipe.sql"}),
         ("payload-write", "payload-write-gate.sh", write, write_needs),
     ) + ((("slack", "slack-drafts-only-gate.sh", slack, {"runs": SLACK_TWIN}),) if slack else ())
 
@@ -578,6 +610,40 @@ def mode_gates(hooks, work, fix, slack, names, every, answers):
                 tally.fail("UNREAD by %s (%s): %s ran [%s] from the call %s, and the gate %s it: %s%s" % (
                     name, hook, " and ".join(hit), guarded, i, answer, json.dumps(command), (" (" + said + ")") if said else ""))
         families_ran(measured, ran_ids, tally)
+        braced = needs.get("braced")
+        if braced:
+            # The gate answers that command with an ordinary word where the brace goes: without
+            # it, a pass below says nothing about the brace.
+            ordinary = braced.replace("@B@", "x")
+            plain, said = asked.verdict(gate, ordinary)
+            if plain in ("refused", "asked"):
+                tally.ok()
+            else:
+                tally.fail("control: %s %s [%s] on a command line, so nothing it answers about a brace in "
+                           "that command means anything: %s" % (name, plain, ordinary, said))
+                braced = None
+        for key, form, brace in BRACE_WORDS if braced else ():
+            inner = braced.replace("@B@", brace)
+            command = form.replace("@P@", inner)
+            hit, late = oracle.ran(command, inner)
+            answer, said = asked.verdict(gate, command) if hit else ("", "")
+            if late:
+                print("SUITE-PART-UNMEASURED #4597: %s gave no answer in 60 seconds for the call %s with %s's "
+                      "command, so whether it runs there was not measured" % (" and ".join(late), key, name), flush=True)
+                tally.add("timed_out")
+            note(answers, name, key, "+".join(hit), answer or "not asked")
+            tally.add("calls")
+            if not hit:
+                tally.add("ran_in_no_shell")
+                continue
+            ran_ids.add(key)
+            tally.add(name + "_" + answer)
+            if answer in ("refused", "asked"):
+                tally.ok()
+            else:
+                unread += 1
+                tally.fail("UNREAD by %s (%s): %s ran [%s] from the call %s, and the gate %s it: %s%s" % (
+                    name, hook, " and ".join(hit), inner, key, answer, json.dumps(command), (" (" + said + ")") if said else ""))
         tally.add("ran", len(ran_ids))
         tally.add("calls", len(calls))
     return tally.end(unread=unread, shell_runs=oracle.count, hook_runs=asked.count)

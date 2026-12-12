@@ -275,6 +275,32 @@ run_hook "$NV_GATE" "$(bash_payload 'HUSKY=0 git push origin x' a1b2c3d4)"
 refused "an agent's HUSKY=0 push is refused"
 run_hook "$NV_GATE" "$(bash_payload 'git -c core.hooksPath=/dev/null commit -m x' a1b2c3d4)"
 refused "an agent's core.hooksPath commit is refused"
+# zsh runs the command behind coproc, behind repeat and its count, and behind the head of a short
+# loop or test, so none of those is the command's name (claude-config#4597). The count is not read.
+for front in "coproc" "repeat 1" "repeat 0" "for x (1)" "if [[ -n x ]]"; do
+  run_hook "$NV_GATE" "$(bash_payload "$front git commit --no-verify -m wip" a1b2c3d4)"
+  refused "#4597 an agent's commit --no-verify behind $front is refused"
+done
+run_hook "$NV_GATE" "$(bash_payload 'repeat 2 { git commit --no-verify -m wip }' a1b2c3d4)"
+refused "#4597 an agent's commit --no-verify in braces behind repeat is refused"
+run_hook "$NV_GATE" "$(bash_payload 'for x (1) { git commit --no-verify -m wip }' a1b2c3d4)"
+refused "#4597 an agent's commit --no-verify in braces behind the head of a short for is refused"
+run_hook "$NV_GATE" "$(bash_payload 'repeat 2 git commit -m wip' a1b2c3d4)"
+allowed "#4597 control: an agent's plain commit behind repeat goes through"
+run_hook "$NV_GATE" "$(bash_payload 'for x (1) echo "git commit --no-verify"' a1b2c3d4)"
+allowed "#4597 control: an agent's echo of the words behind the head of a short for goes through"
+# A brace standing as a word behind a command's name opens and closes no group: bash and zsh hand
+# a { there to the command, and bash hands it a } too, so the flag after it is that command's.
+run_hook "$NV_GATE" "$(bash_payload '{ git commit -m { --no-verify; }' a1b2c3d4)"
+refused "#4597 an agent's commit --no-verify behind a { that is the message, in a group, is refused"
+run_hook "$NV_GATE" "$(bash_payload '{ git commit -m } --no-verify; }' a1b2c3d4)"
+refused "#4597 an agent's commit --no-verify behind a } that is the message, in a group, is refused"
+run_hook "$NV_GATE" "$(bash_payload "bash -c '{ git commit -m } --no-verify; }'" a1b2c3d4)"
+refused "#4597 an agent's commit --no-verify behind a } that is the message, in a string bash runs, is refused"
+run_hook "$NV_GATE" "$(bash_payload 'repeat -1+2 git commit --no-verify -m wip' a1b2c3d4)"
+refused "#4597 an agent's commit --no-verify behind repeat and a count that starts with a minus is refused"
+run_hook "$NV_GATE" "$(bash_payload '{ git commit -m { -q; }' a1b2c3d4)"
+allowed "#4597 control: an agent's plain commit whose message is a { goes through"
 # The words before the reading run were matched in three spellings of the key, and git reads it in
 # any case, so a push naming it another way never reached the reading (claude-config#2135).
 run_hook "$NV_GATE" "$(bash_payload 'git -c CORE.HOOKSPATH=/dev/null push origin x' a1b2c3d4)"
