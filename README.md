@@ -17934,10 +17934,12 @@ columns by 24 rows: the dialog's own rows are 10, so a picker of two versions, 2
 fits whole. The window cuts it from the top: the chip and up to six rows of the question (the line
 of labels, then the start of the version asked for) are above the top edge, the dialog says how many
 lines are above, and the bigger version, the recommendation and the answers stay in view. Since
-#4195 the mod logs the shape of each Artifact call and never a value: at the permission check, at
-the call and for its result, one `artifact-shape` line in `events.jsonl` with the action, each key
-and the type of its value, and whether the result carries a claude.ai link and a version id. It
-refuses and changes nothing (`docs/mods-design.md`, "The Artifact shape log"). Since #4181 two more
+#4195 the mod logs the shape of each call of a publishing tool and never a value: the Artifact
+tool, and the claude-artifacts tools a session has in its place, one list (`hooks/publishing.ts`)
+that the page check reads too. At the permission check, at the call and for its result, one
+`artifact-shape` line in `events.jsonl` names the tool, the action, each key and the type of its
+value, and whether the result carries a claude.ai link and a version id. It refuses and changes
+nothing (`docs/mods-design.md`, "The Artifact shape log"). Since #4181 two more
 tools pass a job with no pick of Dan's, for the main session only. Each first writes the question it
 owes him to the store (`owed:<id>`) and reads it back, and where that record cannot be kept no pass
 is made. `mcp__bigger-is-better__urgent` takes `broken`, one sentence saying what is broken and for
