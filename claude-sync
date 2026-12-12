@@ -958,9 +958,9 @@ lock_unread_refusal(){   # $1 = the pid  $2 = the host the lock records  $3 = se
     "$SYNC_LOCK" "$p" "$(pid_unread_cause "$p")" "${cmd:-run}" "$waited" "$ending"
 }
 
-# The identity every git command that can WRITE a commit runs under, including the rebase inside
-# `pull --rebase`, which is not obvious: the tool already passed this to its own two commits so it
-# would not depend on whoever's machine it runs on, and then left the rebase to find one ambiently.
+# The identity every git command that can WRITE a commit runs under, including the rebase that
+# receives the shared head, which is not obvious: the tool already passed this to its own two commits
+# so it would not depend on whoever's machine it runs on, and then left the rebase to find one ambiently.
 # A Mac hides that, because git there quietly invents user@hostname when none is configured. A
 # machine where git refuses to guess instead fails the pull, and the failure arrives as "both Macs
 # changed the same config", which is not what happened and is not something the person can fix
