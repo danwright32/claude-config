@@ -573,9 +573,10 @@ A third records the how far to go round (claude-config#4183): `"howFar": {"offer
 id>", "chose": "expected"}`, or `"ambitious"`, written from what Dan answered and never from which
 direction was recommended; or, for a design that had no such round, `"howFar": {"none": "<the
 reason>"}`. The page says it in one sentence above the decisions and carries it in a block of its
-own, which `design_file.py --how-far` prints. Left out, the design is still written, as one settled
-before the round existed is, and `make-settled.py` warns that it records neither a round nor a
-reason; a `"howFar"` that does not read is refused.
+own, which `design_file.py --how-far` prints. It is required: `make-settled.py` refuses a spec that
+leaves it out or gives one that does not read, and writes nothing, since the bigger is better guard
+refuses the first change of a job with no pass and a design with no record gives it no pick to bind
+(claude-config#4185). A design settled before the round existed still reads, as one with no record.
 The page follows the reader's light or dark scheme, and a decision's reason is its own sentence ahead
 of its owner (claude-config#1426), so a settled file written before then changes when regenerated,
 though nothing the score or `check-decision-map.py` reads does. The fixture

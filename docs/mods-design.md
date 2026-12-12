@@ -9861,9 +9861,10 @@ with one answer, and makes the answer reach the branch as a pass.
   list. `hooks/design.ts` takes `OFFER_ID`, `isFields` and the type `StoredPick` from the current
   offer format's module, as `hooks/passes.ts` does, and moves with step 3 of "How a later part
   is added" below.
-- **The warning.** `make-settled.py` warns on stderr, and still writes, when a spec gives no
-  `"howFar"`. It is a warning because the guard refuses nothing yet; #4185 turns the first change
-  with no pass into a refusal, and that is what a design with no record then meets.
+- **A spec with no record is refused.** `make-settled.py` refuses a spec that gives no `"howFar"`,
+  exit 2, and writes nothing (#4185): the guard refuses the first change of a job with no pass, and
+  a design with no record gives it no pick to bind. It was a warning while the guard refused
+  nothing. A design settled before the round existed still reads, as one that holds no record.
 - **The two sides are held to each other by a suite of their own.** The mod's tests answer for the
   reader with a fake, and the skill's tests never load the mod, so
   `tests/test-bigger-is-better-design-rounds.sh` writes real settled designs with `make-settled.py`

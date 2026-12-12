@@ -38,7 +38,7 @@ SKILL="$ROOT/payload/skills/design-rounds"
 MOD="$ROOT/payload/mods/bigger-is-better"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-design-rounds.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
-EXPECTED=12
+EXPECTED=14
 # Whether the skill's folder held a bytecode folder before this run, which it then must not leave behind.
 cached_before=no; [ -e "$SKILL/__pycache__" ] && cached_before=yes
 
@@ -80,10 +80,24 @@ spec expected ', "howFar": {"offer": "o1", "chose": "expected"}'
 spec none ', "howFar": {"none": "One confirmation line, with no further direction to take it in"}'
 spec plain ''
 written=ok
-for name in ambitious expected none plain; do
+for name in ambitious expected none; do
   out="$(python3 -I -B "$SKILL/make-settled.py" "$TMP/design/$name.json" "$TMP/design/$name.html" 2>&1)" || written="make-settled.py refused the $name spec: $out"
 done
 check "make-settled.py writes a settled design for each how far record, and for none" "$written"
+# A spec that gives no how far record is refused, so the design the guard reads as holding none is
+# one settled before the round existed: the page the skill's own suite keeps from that time.
+refused=ok
+if out="$(python3 -I -B "$SKILL/make-settled.py" "$TMP/design/plain.json" "$TMP/design/plain.html" 2>&1)"; then
+  refused="make-settled.py wrote a design from a spec with no how far record: $out"
+elif [ -e "$TMP/design/plain.html" ]; then
+  refused="make-settled.py left a file behind for a spec it refused"
+else
+  case "$out" in *'"howFar"'*) ;; *) refused="its refusal does not name the field to give: $out" ;; esac
+fi
+check "make-settled.py refuses a spec with no how far record, writing nothing, and names the field to give" "$refused"
+before=ok
+cp "$SKILL/tests/settled-before-how-far.html" "$TMP/design/plain.html" 2>/dev/null || before="tests/settled-before-how-far.html of the design rounds skill could not be copied"
+check "the page settled before the how far round existed is there to read" "$before"
 # One settled design edited after it was sealed.
 sed 's/Late orders/Late parcels/' "$TMP/design/ambitious.html" >"$TMP/design/edited.html"
 
@@ -145,7 +159,7 @@ for (const [file, fixture, record] of [
 {
   n++
   const got = await read('plain.html')
-  say('a settled design written with no how far record is read as holding none, with the reader\'s reason', typeof got.noRecord === 'string' && got.noRecord.includes('no how far to go round'), JSON.stringify(got))
+  say('a design settled before the how far round existed is read as holding none, with the reader\'s reason', typeof got.noRecord === 'string' && got.noRecord.includes('no how far to go round'), JSON.stringify(got))
 }
 {
   n++
@@ -168,7 +182,9 @@ console.log(`DONE\t${n}`)
 JS
 
 out="$(node --experimental-strip-types --no-warnings "$TMP/run.mjs" "$MOD/hooks/design.ts" "$MOD/tests/fixtures.ts" "$MOD/hooks/offer-format-1.ts" "$SKILL" "$TMP" 2>&1)"; rc=$?
-RAN=$((EXPECTED - 3))
+# The checks node does not run are taken off: the designs written, the refused spec, the page
+# settled before the round, the count under node itself and the bytecode folder.
+RAN=$((EXPECTED - 5))
 if [ "$rc" -ne 0 ]; then
   check "the design tool's reading was run against the real skill under node" "exit=$rc out=$out"
 else

@@ -93,8 +93,8 @@ The spec, with paths resolved against the spec's own folder:
                                          direction Dan chose there, or the reason there was no such
                                          round. Given, the page says it and carries it in a block the
                                          bigger is better guard reads before it binds the pick to the
-                                         job (design_file.py --how-far). Left out, the design is written
-                                         as it always was, with a warning (claude-config#4183)
+                                         job (design_file.py --how-far). Required: a spec that leaves it
+                                         out is refused (claude-config#4183, #4185)
     }
 
 It writes NOTHING when it refuses, and refuses: a chrome that is not a captured one (no stand ins), a
@@ -117,10 +117,9 @@ source's, that names a frame for a decision exception or a decision for a frame 
 frame of another width or a decision of that id saying something else, a "notCarried" that is not a list
 of ids, a "carriedFrom" or "notCarried" naming an exception the source does not hold, or given with no
 "frozenFrom", an exception giving "carriedFromDesign" itself, which only this tool writes, and a "howFar"
-that is not one of its two shapes (design_file.read_how_far says which part). Exit 2 with the reason.
-
-It WARNS, and still writes, when the spec gives no "howFar": the design records neither its how far to
-go round nor a reason it had none.
+that is left out, since the design would record neither its how far to go round nor a reason it had
+none, or that is not one of its two shapes (design_file.read_how_far says which part). Exit 2 with the
+reason.
 """
 import html
 import json
@@ -297,14 +296,19 @@ def main(argv):
             design_file.read_requirements(requirements)
         except ValueError as err:
             fail(str(err))
-    # The how far to go round (claude-config#4183). Present and unreadable is refused rather than read
-    # as absent, as the two fields above are; absent is warned of once the design is written.
-    how_far = None
-    if "howFar" in spec:
-        try:
-            how_far = design_file.read_how_far(spec["howFar"])
-        except ValueError as err:
-            fail(str(err))
+    # The how far to go round (claude-config#4183). Absent is refused as unreadable is: the bigger is
+    # better guard refuses the first change of a job with no pass, and a design with no record gives
+    # it no pick to bind to the job (claude-config#4185).
+    if "howFar" not in spec:
+        fail('the spec gives no "howFar", so the design would record neither its how far to go round nor a reason it '
+             'had none, and nothing was written. Give "howFar" in the spec: the id of the bigger is better offer the '
+             'round was asked through and the direction Dan chose, {"offer": "<id>", "chose": "expected" or '
+             '"ambitious"}, or {"none": "<the reason>"}. Without it the guard has no pick to bind to this job, and '
+             "refuses the first change of the build.")
+    try:
+        how_far = design_file.read_how_far(spec["howFar"])
+    except ValueError as err:
+        fail(str(err))
 
     exceptions = spec.get("exceptions", [])
     if not isinstance(exceptions, list):
@@ -370,14 +374,6 @@ def main(argv):
         if named:
             print('make-settled: the decisions name Requirement %s, and the spec gives no "requirements", so the '
                   "page shows those numbers without their sentences" % ", ".join(named), file=sys.stderr)
-    if how_far is None:
-        # A warning and no refusal, so a design settled before the round existed is still written. It
-        # becomes a refusal with the bigger is better guard's own refusal at the first change, #4185.
-        print('make-settled: warning: this design is written, and %s and no reason it had none. Give "howFar" in the spec: '
-              'the id of the bigger is better offer the round was asked through and the direction Dan chose, '
-              '{"offer": "<id>", "chose": "expected" or "ambitious"}, or {"none": "<the reason>"}. Without '
-              "it the guard has no pick to bind to this job, and Dan is asked the two version question "
-              "again before the first change." % design_file.NO_HOW_FAR, file=sys.stderr)
     return 0
 
 

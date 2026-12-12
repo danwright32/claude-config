@@ -18110,8 +18110,8 @@ record from the sealed file with the skill's own `design_file.py --how-far`, che
 pick the offer holds, and writes the pass with the claim tool's code, showing Dan the claim's line,
 so the build of a settled design is not asked for two versions again. It binds nothing when the file
 is not as `make-settled.py` wrote it, records no round, names an offer holding no pick of his in
-this session, or says one direction where the offer holds the other. `make-settled.py` warns when a
-design records neither a round nor a reason it had none, and #4185 turns that into a refusal.
+this session, or says one direction where the offer holds the other. `make-settled.py` refuses a
+spec that records neither a round nor a reason it had none, and writes nothing (#4185).
 `tests/test-bigger-is-better-design-rounds.sh` runs the tool's reading against the real
 `make-settled.py` and `design_file.py`.
 
