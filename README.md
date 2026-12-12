@@ -9978,25 +9978,18 @@ commands; twelve calls under an `exec`: 4,002 looks at 337 commands), holds the 
 the time of the search it replaces, and compares each new look with the one it replaces over 300
 scripts made up there and over `claude-sync` and its suite.
 
-A `read` named only in a comment fills no variable, and since 2026-12-11 the gate does not follow
-one (#4970, Dan's decision of that day). The reader asks the shared reader of shell text where the
-comments of the script stand (`read_in_comment`), so a `#` inside quotes, in a here document's
-text or joined to a word by a backslash is no comment and a read after it is followed as before,
-and so is a read in a comment inside a command substitution. zsh takes its comment character from
-`histchars`, and with the option interactive comments off a `#` starts no comment, so a text that
-names either, `setopt`, `unsetopt`, `emulate` or a `set +k` (in any case, through quotes,
-backslashes, underscores and hyphens) ends the rule for the rest of the judgement
-(`comment_setting_in`): every read is followed again, as it was before. Where such a text is
-reached after a read was already passed over, the gate refuses the call as one it could not check,
-since a function written first and called after can run that read with the setting changed. The
-look is at the text as written, so a name put together as the command runs (`typeset $a$b=...`)
-is not seen. Nothing else about what the gate
-follows changed: a script that posts through a read in its code is refused as it was. The rule
-saves no steps: one lesson is 23,938 steps of the gate's step clock before and after, measured
-2026-12-11.
+A `read` named behind a `#` is followed as any other read is (#4970, Dan's decision of 2026-12-11).
+A rule that passed such a read over was tried that day and not kept. zsh takes its comment
+character from `histchars`, and with the option interactive comments off a `#` starts no comment.
+Either can be set by a name put together as the command runs (`typeset $a$b=...`, `${c}late csh`),
+which no look at the text finds, and the read behind the `#` is then a command. The rule could act
+only at a command that is one variable, which is itself such a name, so closing that gap switched
+the rule off wherever it applied. It had saved no time: the step clock counted the same steps with
+it and without it (measured 2026-12-11). The held once suite keeps the commands that showed this,
+each refused as a post.
 
-The same change cut what the gate costs without changing a verdict, to give three cost rows room
-under their lines. On main's CI on 2026-12-11 (nine runs ending about 3:58 PM ET) the budget row
+A change of 2026-12-11 (#4970) cut what the gate costs without changing a verdict, to give three
+cost rows room under their lines. On main's CI on 2026-12-11 (nine runs ending about 3:58 PM ET) the budget row
 for the pull request review suite stood at 0.808 against its line of 0.813, the live suite row at
 0.834 against 0.896 and the gate's own suite row at 0.722 against 0.800. The savings:
 

@@ -100,48 +100,6 @@ READS = re.compile(r"(?:^|(?<=[\s;&|({]))(read|mapfile|readarray)(?=\s)([^;&|\n(
 READ_WORD = re.compile(r"read|mapfile")
 # A command that is one backquoted substitution, quoted or not (line_run asks it of every command).
 TICKED = re.compile(r'"?`[^`]*`"?(?=[\s;&|<>]|\Z)')
-# How comment_setting_in spells a text before it looks: as bytes, capitals lowered, and its
-# backslashes, quotes, underscores and hyphens taken out. Then three of the ways a text can change
-# what zsh takes for a comment, asked of that spelling: the emulate builtin, a word of options to
-# turn off that holds k (interactive comments), and what must stand before that word in its
-# command: set, or a shell.
-SETTING_LOWER = bytes.maketrans(b"ABCDEFGHIJKLMNOPQRSTUVWXYZ", b"abcdefghijklmnopqrstuvwxyz")
-SETTING_DROPS = b"\\'\"_-"
-EMULATES = re.compile(rb"\bemulate\b")
-OPTIONS_OFF_K = re.compile(rb"\+[a-z0-9]*k")
-SET_OR_SHELL = re.compile(rb"(?:\bset|sh)\b")
-
-
-def comment_setting_in(s):
-    """Whether the text s names something that can change what zsh takes for a comment in a text
-    it reads afterwards: histchars, whose third character is the comment character, the option
-    interactive comments, without which a # starts no comment, setopt or unsetopt (which take an
-    option by its letter, by a pattern and by a name put together as they run), emulate, or
-    `set +k` (a shell started with +k too).
-
-    Every mention counts, whatever it does, and a text that names one only in passing is taken
-    for one that sets it: the cost of that is a read in a comment followed, as every read was
-    before a comment was passed over. The text is lowered and its quotes, backslashes, underscores
-    and hyphens are taken out first, since zsh reads an option's name whatever its case and
-    underscores, a name through its quotes, and an option handed to a shell by its long name with
-    hyphens anywhere in it (claude-config#4970)."""
-    if "\\\n" in s:
-        s = s.replace("\\\n", "")
-    t = s.encode("utf-8", "replace").translate(SETTING_LOWER, SETTING_DROPS)
-    if b"histchars" in t or b"interactivecomments" in t or b"setopt" in t:
-        return True
-    if b"emulate" in t and EMULATES.search(t):
-        return True
-    at = t.find(b"+")
-    while at >= 0:
-        if at and t[at - 1] in b" \t" and OPTIONS_OFF_K.match(t, at):
-            start = max(t.rfind(end, 0, at) for end in (b"\n", b";", b"&", b"|")) + 1
-            if SET_OR_SHELL.search(t, start, at):
-                return True
-        at = t.find(b"+", at + 1)
-    return False
-
-
 # xargs' options that take a value, glued or as the next word (as the shared reader's RUNNERS has
 # them), and a backslash in front of a $ or a backquote.
 XARGS_VALUED = "EIJLnPRSsad"
@@ -1058,136 +1016,12 @@ def make(sh_special, sh_param, unknown_dir=None):
                         end = m.end()
             return found
 
-        # Where the commands of a text are, for read_in_comment, kept under the id of the list of
-        # them and beside that list, as the looks above keep theirs: (the list, where each command
-        # starts in order, the furthest end of any command up to each, where a command the reader
-        # ended for a comment ends, the stretches a heredoc's text may fill, {where a stretch
-        # between commands starts: its comments}).
-        read_places = {}
-        # Whether a text read so far in this judgement may change what zsh takes for a comment,
-        # which stays so once it is, and how many reads were passed over as a comment's before.
-        comments_unsure = False
-        comment_skips = 0
-        # What comment_setting_in said of each text: one judgement can be handed the same text many
-        # times, and the look at it is paid once.
-        setting_texts = {}
-
-        def comment_text(self, s):
-            """Told each text read as shell commands, before any of it is judged (Judge.line): one
-            that names a setting of zsh's comments (comment_setting_in) ends the passing over of
-            reads in comments for the rest of the judgement.
-
-            True where a read was passed over before this text was reached. The setting can take
-            effect before that read's text runs, whatever the order the two were read in (a
-            function written first and called after), and what was judged on it cannot be judged
-            again, so the judgement cannot stand (claude-config#4970)."""
-            if self.comments_unsure:
-                return False
-            named = self.setting_texts.get(s)
-            if named is None:
-                named = self.setting_texts[s] = comment_setting_in(s)
-            if not named:
-                return False
-            self.comments_unsure = True
-            return self.comment_skips > 0
-
-        def read_in_comment(self, s, d, at):
-            """Whether offset at of the text s is in a comment, so that a read named there is prose
-            and fills no variable (claude-config#4970). True only where all of this holds, each
-            from the shared reader's own reading of s:
-
-              - at is inside no command of s, so no quoted string, no substitution and no line a
-                backslash joined to a word holds it;
-              - no heredoc opened before it can hold it: from the line break that ends the line a
-                heredoc opens on to the next command that is not one of a substitution inside it,
-                everything is taken for the heredoc's text;
-              - from the end of the command before it to at, every line holds nothing but white
-                space, the separators ; & | ( ) and a comment, and the # on at's line starts a
-                word: it follows white space, starts its line, or is where the reader ended the
-                command before it for a comment.
-
-            Anything else is False, and the read is followed as it was: a case pattern on a line
-            between, a comment inside a command substitution, one after a heredoc's closing line
-            and before the next command, and a text the reader cannot read. And every read is
-            followed once a text of this judgement may have changed what zsh takes for a comment
-            (comment_text): its # may then be an ordinary word, and the read behind it a command."""
-            if self.comments_unsure:
-                return False
-            # A comment ends with its line, so a read with no # before it on its line is in none:
-            # most reads, settled without a look at the text's commands.
-            if s.find("#", s.rfind("\n", 0, at) + 1, at) < 0:
-                return False
-            try:
-                parts = self.held_parsed(s, d)[1]
-            except self.sw.Unreadable:
-                return False
-            got = self.read_places.get(id(parts))
-            if got is None or got[0] is not parts:
-                if len(self.read_places) > 64:
-                    self.read_places.clear()
-                order = sorted(parts, key=lambda p: p["start"])
-                starts = [p["start"] for p in order]
-                # The furthest end among the commands up to each one, built by hand: a module
-                # imported for it would be one more the judgement cache must classify.
-                reach, most = [], -1
-                for p in order:
-                    most = max(most, p["end"])
-                    reach.append(most)
-                hashed = {p["end"] for p in order if p["how"] == "#"}
-                docs = []
-                for p in order:
-                    if not p["openers"]:
-                        continue
-                    for _, opened in p["openers"]:
-                        nl = s.find("\n", opened)
-                        while nl >= 0:
-                            k = bisect.bisect_right(starts, nl) - 1
-                            if k < 0 or reach[k] <= nl:
-                                break
-                            nl = s.find("\n", nl + 1)
-                        if nl < 0:
-                            continue
-                        k = bisect.bisect_right(starts, nl)
-                        while k < len(order) and len(order[k]["scope"]) > len(p["scope"]):
-                            k += 1
-                        docs.append((nl, starts[k] if k < len(order) else len(s)))
-                got = self.read_places[id(parts)] = (parts, starts, reach, hashed, docs, {})
-            _, starts, reach, hashed, docs, gaps = got
-            k = bisect.bisect_right(starts, at) - 1
-            if k >= 0 and reach[k] > at:
-                return False
-            if any(lo <= at < hi for lo, hi in docs):
-                return False
-            begin = reach[k] if k >= 0 else 0
-            comments = gaps.get(begin)
-            if comments is None:
-                comments = gaps[begin] = []
-                here, last = begin, starts[k + 1] if k + 1 < len(starts) else len(s)
-                while here < last:
-                    end = s.find("\n", here, last)
-                    end = last if end < 0 else end
-                    mark = s.find("#", here, end)
-                    lead = s[here:end if mark < 0 else mark]
-                    if lead.strip(" \t;&|()"):
-                        break  # something else stands on this line, so nothing past it is vouched for
-                    if mark >= 0:
-                        if not (lead[-1:] in (" ", "\t") if lead else
-                                here > begin or begin == 0 or begin in hashed):
-                            break
-                        comments.append((mark, end))
-                    here = end + 1
-            if any(lo <= at < hi for lo, hi in comments):
-                self.comment_skips += 1  # comment_text asks whether any read was passed over
-                return True
-            return False
-
         def read_feed(self, name, d, text, whole):
             """What the read, mapfile or readarray that fills the variable name reads, as pieces, or
             None where the text being read has none before this command or nothing feeds it. Its
             own file or here string where it has one; else what feeds this command, which stands
             in the same group or loop in every form measured; else, where the text holds a pipe or
-            an input at all, one unreadable piece. A read named only in a comment is none
-            (read_in_comment, Dan's decision of 2026-12-11, claude-config#4970)."""
+            an input at all, one unreadable piece."""
             s, at = self.shell.get("text") or "", self.shell.get("at")
             # Each text's reads are found once: a large script asks this of every command it names
             # by a variable.
@@ -1198,14 +1032,10 @@ def make(sh_special, sh_param, unknown_dir=None):
                 reads = self.reads_memo[s] = [
                     (m, frozenset(re.findall(r"[A-Za-z_]\w*", m.group(2).split("<", 1)[0])))
                     for m in self.reads_in(s)] if "read" in s or "mapfile" in s else []
-            # The last read before this command that names the variable and is no comment's. Only a
-            # read that names it is asked about, so a text is looked over for its comments once
-            # some command of it is named by a variable a read names.
             found = None
-            for m, names in reversed(reads):
-                if name in names and (at is None or m.start(1) < at) and not self.read_in_comment(s, d, m.start(1)):
+            for m, names in reads:
+                if name in names and (at is None or m.start(1) < at):
                     found = m
-                    break
             if found is None:
                 return None
             got = self.sh_given(d, found.group(0), found.start(1), whole)

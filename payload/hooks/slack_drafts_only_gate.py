@@ -2127,10 +2127,6 @@ class NulPath(BaseException):
 
 NUL_WHY = ("it names a path holding a NUL byte, which bash drops, zsh keeps inside the word and every program "
            "reads as the end of the name, so which file it is cannot be worked out (claude-config#2892)")
-COMMENT_SETTING_WHY = ("it reads a text that names a setting of zsh's comments (histchars, the option interactive "
-                       "comments, setopt, emulate or set +k) after a read named in a comment was passed over. With that "
-                       "setting changed the # may start no comment, and the read behind it may fill a variable the "
-                       "command runs, which was not followed (claude-config#4970)")
 HANDED_WHY = ("it hands a shell behind `builtin` commands the reader cannot read before they run (another "
               "program's output, or commands deeper than the reader follows), so whether it posts cannot be "
               "checked. Write the commands into the command itself, or hand the shell the file by name with "
@@ -2152,14 +2148,6 @@ def handed_unread(sw, cmd, cwd):
         return False
     except Exception:
         return True
-
-
-class CommentSetting(BaseException):
-    """Raised by Judge.line for a text that names a setting of zsh's comments, reached after a read
-    was passed over as a comment's (ShWalkShapes.comment_text): what was judged on that read cannot
-    be judged again, so main() refuses the call as one it could not check. A BaseException, as
-    OutOfTime is, so that no `except Exception` in the walk reads it as a text that could not be
-    parsed (claude-config#4970)."""
 
 
 class UnsureComment(BaseException):
@@ -6455,11 +6443,6 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             return self.unfollow("it holds a NUL byte, which bash drops, zsh keeps inside a word and every "
                                  "program reads as the end of one, so what it runs cannot be worked out "
                                  "(claude-config#2892)")
-        # Before any of it is judged: a text that names a setting of zsh's comments ends the passing
-        # over of reads in comments, and where one was passed over already the judgement cannot
-        # stand (ShWalkShapes.comment_text).
-        if self.comment_text(s):
-            raise CommentSetting()
         saved, self.shell = self.shell, self.shell_scope(s, cwd, self.next_script, self.next_cwd_known)
         self.shell["on_disk"] = self.next_on_disk
         self.shell["program"] = self.next_program
@@ -8965,8 +8948,6 @@ def main():
                 reason = judge.unfollow(HANDED_WHY)
         except NulPath:
             reason = judge.unfollow(NUL_WHY)  # never kept: only an allowed judgement is
-        except CommentSetting:
-            reason = judge.unfollow(COMMENT_SETTING_WHY)
         except UnsureComment as e:
             reason = judge.unfollow(heredoc_why(e.line, e.one_line, e.opener) if e.heredoc else comment_why(e.line))
         finally:

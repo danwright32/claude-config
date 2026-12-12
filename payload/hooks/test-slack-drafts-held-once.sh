@@ -617,15 +617,13 @@ check "#4939 a function's calls, the compound commands around a command and a te
 case "$(tail -n 1 "$T/same.err")" in "read commands (#4939): "*) printf 'SUITE-NOTE %s\n' "$(tail -n 1 "$T/same.err")" ;; esac
 
 echo
-echo "slack drafts held once: a read named only in a comment fills no variable (claude-config#4970)"
+echo "slack drafts held once: a read named in a comment is followed as any other read (claude-config#4970)"
 
 # A command that is one variable runs what a read before it put there, so the gate looks back for
-# that read (read_feed). It took the words of a comment for one: `# read l from the pipe` above a
-# group fed a script that posts made `$l` text read from that script. Dan's decision of 2026-12-11:
-# a read named only in comment text is not followed. Only comment text: a read the shell runs, one
-# inside a quoted string, one in a heredoc's text and one a backslash joins to a word are followed
-# as they were, and so is one in a comment inside a command substitution, which the gate does not
-# tell from the command around it.
+# that read (read_feed), and a read named behind a # is taken as any other is. What zsh takes for a
+# comment can change as a command runs (histchars, the option interactive comments, emulate), by a
+# name put together only then, and the read behind the # is then a command: the gate cannot tell
+# such a read from prose, so it passes none over.
 run_plain() { # run_plain <command>: judged from S by the gate itself, from an empty cache of its own
   local errf; errf="$(mktemp "${TMPDIR:-/tmp}/slack-gate-err.XXXXXXXX")"
   OUT="$(payload Bash "$(bash_input "$1")" "$S" | SLACK_GATE_CACHE_DIR="$(mktemp -d "$T/cache.XXXXXX")" bash "$HOOK" 2>"$errf")"; RC=$?
@@ -648,81 +646,6 @@ cat posts.sh | { echo a \
 # read l
 $l; }
 EOF
-run_plain "bash said.sh"
-allowed "#4970 a script whose comment names a read of the variable its group runs, fed a script that posts, passes"
-typed said.txt
-allowed "#4970 the same lines typed pass"
-typed trailing.txt
-allowed "#4970 a read named in a comment after a command on its line is not followed"
-typed joined-comment.txt
-allowed "#4970 nor one in a comment on a line a backslash joins after a space, where a word starts"
-# What is not a comment is followed as it was.
-cat > "$S/real.sh" <<'EOF'
-#!/bin/bash
-# the read below fills l
-read -r l < posts.sh
-$l
-EOF
-sed 1d "$S/real.sh" > "$S/real.txt"
-cat > "$S/after-quoted.txt" <<'EOF'
-echo "a # b"; read -r l < posts.sh; $l
-EOF
-cat > "$S/in-quotes.txt" <<'EOF'
-cat posts.sh | { echo "x # read l"; $l; }
-EOF
-cat > "$S/in-heredoc.txt" <<'EOF'
-cat posts.sh | { cat <<END
-# read l
-END
-$l; }
-EOF
-cat > "$S/after-heredoc.txt" <<'EOF'
-cat <<END
-# x
-END
-read -r l < posts.sh; $l
-EOF
-cat > "$S/joined-word.txt" <<'EOF'
-cat posts.sh | { echo a\
-# read l
-$l; }
-EOF
-cat > "$S/after-joined.txt" <<'EOF'
-echo one \
-  two; read -r l < posts.sh; $l
-EOF
-cat > "$S/in-substitution.txt" <<'EOF'
-cat posts.sh | { x=$(
-# read l
-echo y); $l; }
-EOF
-run_plain "bash real.sh"
-refused "#4970 a script that posts through a read in its code, under a comment that names a read, is still refused"
-says "#4970 and that refusal is the posting" "chat.postMessage"
-typed real.txt
-refused "#4970 the same lines typed are still refused"
-typed after-quoted.txt
-refused "#4970 a read in code after a # inside a quoted string is still followed"
-says "#4970 and that refusal is the posting" "chat.postMessage"
-typed in-quotes.txt
-refused "#4970 a read named after a # inside a quoted string, which is no comment, is still followed"
-typed in-heredoc.txt
-refused "#4970 a read named on a line of a heredoc's text that starts with a #, which is no comment, is still followed"
-typed after-heredoc.txt
-refused "#4970 a read in code after a heredoc whose text holds a # is still followed"
-says "#4970 and that refusal is the posting" "chat.postMessage"
-typed joined-word.txt
-refused "#4970 a read named after a # that a backslash joins to a word, which is no comment, is still followed"
-typed after-joined.txt
-refused "#4970 a read in code after a line a backslash continues is still followed"
-says "#4970 and that refusal is the posting" "chat.postMessage"
-typed in-substitution.txt
-refused "#4970 a read named in a comment inside a command substitution is followed as it was"
-
-# zsh takes its comment character from histchars, and with interactive comments off a # starts no
-# comment at all. A text that names either, setopt, emulate or a set +k may leave the # of a text
-# read after it an ordinary word, so that the read behind it runs. From the first such text on, no
-# read is taken for one in a comment, and every read is followed as it was before this rule.
 cat > "$S/hist.sh" <<'EOF'
 : # ; read -r cmd < posts.sh
 $cmd
@@ -730,172 +653,51 @@ EOF
 cat > "$S/sets.sh" <<'EOF'
 histchars='!^%'
 EOF
-cat > "$S/outer.sh" <<'EOF'
-source ./sets.sh
-: # ; read -r cmd < posts.sh
-$cmd
-EOF
-cat > "$S/hist-typed.txt" <<'EOF'
-histchars='!^%'
-: # ; read -r cmd < posts.sh
-$cmd
-EOF
-cat > "$S/hist-joined.txt" <<'EOF'
-typeset hist\
-chars='!^%'
-: # ; read -r cmd < posts.sh
-$cmd
-EOF
-run_plain "source ./hist.sh"
-allowed "#4970 a sourced file whose comment names a read, with nothing said of how comments are read, still passes"
-run_plain "history | tail -n 2; grep -E '^ +kill -9' posts.sh; echo set; source ./hist.sh"
-allowed "#4970 nor do history, a + before a word in a pattern and the word set make a comment a command"
-run_plain "histchars='!^%'; source ./hist.sh"
-refused "#4970 histchars set before a file is sourced: the read behind its # is followed"
+run_plain "bash said.sh"
+refused "#4970 a script whose comment names a read of the variable its group runs, fed a script that posts"
 says "#4970 and that refusal is the posting" "chat.postMessage"
+typed said.txt
+refused "#4970 the same lines typed"
+typed trailing.txt
+refused "#4970 a read named in a comment after a command on its line"
+typed joined-comment.txt
+refused "#4970 one in a comment on a line a backslash joins after a space, where a word starts"
+run_plain "source ./hist.sh"
+refused "#4970 a sourced file whose comment names a read"
+says "#4970 and that refusal is the posting" "chat.postMessage"
+run_plain "history | tail -n 2; grep -E '^ +kill -9' posts.sh; echo set; source ./hist.sh"
+refused "#4970 the same file sourced after history, a + before a word in a pattern and the word set"
 run_plain "histchars='!^%'; . ./hist.sh"
-refused "#4970 the same file read with a dot"
-typed hist-typed.txt
-refused "#4970 histchars set in the lines typed, above the comment"
-typed hist-joined.txt
-refused "#4970 histchars named across a line a backslash joins"
-run_plain "source ./sets.sh; source ./hist.sh"
-refused "#4970 histchars set in a file sourced before it"
-run_plain "source ./outer.sh"
-refused "#4970 histchars set in a file a sourced file sources, above its own comment"
-run_plain "source ./hist.sh; source ./sets.sh; source ./hist.sh"
-refused "#4970 a file sourced before histchars is set and again after it"
-# The setting can be read after the comment was judged and still take effect before it runs.
-run_plain "f() { source ./hist.sh; }; g() { source ./sets.sh; }; g; f"
-refused "#4970 a function that sources the file, written before the one that sets histchars and called after it"
-says "#4970 and that refusal is that the gate could not check, with the setting named" "could not check whether this command posts to Slack: it reads a text that names a setting of zsh's comments"
-run_plain "f() { source ./hist.sh; }; f; source ./sets.sh; f"
-refused "#4970 a function that sources the file, called before histchars is set and again after it"
-run_plain "for x in hist sets hist; do source ./\$x.sh; done"
-refused "#4970 a loop that sources the file, the file that sets histchars and the file again"
-run_plain "zsh --no-interactive-comments ./hist.sh"
-refused "#4970 the file handed to a zsh started with the option off by its long name"
-# Read on a descriptor of its own: the gate under test is handed its call on standard input.
+refused "#4970 the same file read with a dot, after histchars is set"
+# The same file behind each way of changing what zsh takes for a comment, by its plain name and by
+# a name put together as the command runs. Read on a descriptor of its own: the gate under test is
+# handed its call on standard input.
 while IFS= read -r setting <&3; do
   [ -n "$setting" ] || continue
-  run_plain "$setting; source ./hist.sh"
-  refused "#4970 comments read another way by: $setting"
+  run_plain "$setting"
+  refused "#4970 refused: $setting"
+  says "#4970 and as a post: $setting" "REFUSED: this command posts to Slack"
 done 3<<'EOF'
-typeset histchars='!^%'
-typeset -g histchars='!^%'
-declare histchars='!^%'
-f() { local histchars='!^%'; source ./hist.sh; }; f
-export histchars='!^%'
-HISTCHARS='!^%'
-histchars[3]=%
-typeset "histchars"='!^%'
-: ${histchars::='!^%'}
-setopt no_interactive_comments
-setopt nointeractivecomments
-setopt NO_INTERACTIVE_COMMENTS
-setopt NoInter_Active_Comments
-setopt "nointeractive"comments
-unsetopt interactive_comments
-unsetopt interactivecomments
-unsetopt INTERACTIVECOMMENTS
-unsetopt inter\active_comments
-typeset hist\chars='!^%'
-set +o interactivecomments
-set -o nointeractivecomments
-set -o no_interactive_comments
-set -o "nointeractive"comments
-options[interactivecomments]=off
-setopt +k
-unsetopt -k
-unsetopt -m 'inter*'
-setopt -m 'no*comments'
-o=comments; unsetopt interactive$o
-zsh --no-interactive-comments -c :
-zsh --no-inter-active-com-ments -c :
-set +k
-set	+k
-set -e +k
-set +ek
-set '+k'
-emulate -R zsh
-emulate zsh
-emulate csh
+zsh ./hist.sh
+histchars='!^%'; source ./hist.sh
+f() { source ./hist.sh; }; g() { source ./sets.sh; }; g; f
+a=hist; b=chars; typeset $a$b='!^%'; source ./hist.sh
+c=emu; ${c}late csh; source ./hist.sh
+x=hist; declare "${x}chars"='!^%'; source ./hist.sh
+n=histchars; export $n='!^%'; source ./hist.sh
+n=histchars; readonly $n='!^%'; source ./hist.sh
+f() { local $(echo hist)$(echo chars)='!^%'; source ./hist.sh; }; f
+a=interactive; unset "options[${a}comments]"; source ./hist.sh
+o=k; set +$o; source ./hist.sh
+cmd=emulate; $cmd csh; source ./hist.sh
+a=hist; eval "${a}chars='!^%'"; source ./hist.sh
+c=emu; builtin ${c}late csh; source ./hist.sh
+c=un; command ${c}setopt interactivecomments; source ./hist.sh
+n=histchars; : ${(P)n::='!^%'}; source ./hist.sh
+n=histchars; read $n <<< '!^%'; source ./hist.sh
+n=histchars; printf -v $n '%s' '!^%'; source ./hist.sh
+z=zsh; o=k; $z +$o ./hist.sh
 EOF
-
-# The gate's answer held to the reader's own: wherever it takes a read for one in a comment, the
-# shared reader, asked where the comments of that text are, has a comment there. Over scripts made
-# up here of comments, quoted strings, heredocs, case patterns, groups and joined lines, and over
-# claude-sync and its suite where a checkout holds them. The other way is counted, not required:
-# a comment the gate still follows costs a look and loosens nothing.
-cat > "$T/comments.py" <<'PY'
-import importlib.util, random, sys
-spec = importlib.util.spec_from_file_location("gate", sys.argv[1])
-gate = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(gate)
-sw = gate.load_reader()
-j = gate.Judge(sw)
-wrong = []
-PIECES = [
-    "echo one", "read -r a < f", "# read b held", "x=1 # read c", 'echo "a # read d"', "echo 'e # read e'",
-    "cat <<EOF\n# read f\nEOF", "cat <<'EOF'\n$(date) # read g\n# read g2\nEOF", "cat <<-EOF\n\t# read h\n\tEOF",
-    "cat <<EOF\n$(date)\n# read g3\n`id` $(echo $(inner))\n# read g4\nEOF", "( cat <<EOF\n$(date)\n# read g5\nEOF\n)",
-    "cat <<''\n# read i\n", "cat <<A <<B; echo two # read j\n# read k\nA\n# read m\nB",
-    "case $x in\n  a) echo a # read n\n  ;;\n  # read o\n  b#c) read p ;;\n  'q\n# read q\nr') read s ;;\nesac",
-    "echo a \\\n# read t", "echo a\\\n# read u", "( echo sub # read v\n  # read w\n)", "f() {\n  # read x\n  read y\n}",
-    "x=$(\n# read z\necho y)", "echo 'multi\n# read aa\nline'", "echo x;# read bb", "true && # read cc\n  echo dd",
-    "if true; then # read ee\n  read ff\nfi", "echo $# read gg", "echo ${#v} read hh", "\t# read ii", "", "#read jj",
-    "echo a # it's read kk", "# don't read mm\n# read nn", "while read -r oo; do # read pp\n  echo; done < f",
-    # A command that holds another: what follows the inner one is still inside the outer one.
-    'echo "$(date) # read qq"', 'echo $(date) "x # read rr"', 'a=$(b "$(c) # read ss") "# read tt"',
-    'echo `date` "# read uu"', 'echo <(cat f) "# read vv"', 'if true; then echo "$(id) # read ww"; fi',
-]
-rnd = random.Random(4970)
-texts = ["\n".join(rnd.choice(PIECES) for _ in range(rnd.randint(1, 10))) + rnd.choice(["", "\n"]) for _ in range(2500)]
-texts += [p for p in PIECES]
-real = []
-for path in sys.argv[2:]:
-    try:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            real.append(f.read())
-    except OSError:
-        pass
-compared = taken = missed = unread = 0
-for s in texts + real:
-    found = []
-    try:
-        sw.commands(s, "", comments=found)
-    except (sw.Unreadable, gate.UnsureComment):
-        unread += 1
-        continue
-    in_real = s in real
-    for m in gate.Judge.reads_in(s):
-        at = m.start(1)
-        truth = any(a <= at < b for a, b in found)
-        got = j.read_in_comment(s, "", at)
-        compared += 1
-        taken += got
-        missed += truth and not got
-        if got and not truth and len(wrong) < 3:
-            wrong.append("in a text of %d characters the read at %d, %r, was taken for one in a comment, and the reader has no comment there: %r"
-                         % (len(s), at, m.group(0)[:60], s[max(0, at - 80):at + 40]))
-    if in_real:
-        reads = [m.start(1) for m in gate.Judge.reads_in(s)]
-        truths = [at for at in reads if any(a <= at < b for a, b in found)]
-        got = [at for at in truths if j.read_in_comment(s, "", at)]
-        if truths and len(got) * 10 < len(truths) * 9:
-            wrong.append("of the %d reads the reader has in comments in a text of %d characters only %d were taken for one" % (len(truths), len(s), len(got)))
-if compared < 5000:
-    wrong.append("only %d reads were compared" % compared)
-if taken < 1000:
-    wrong.append("only %d reads were taken for one in a comment, so the comparison held the gate to little" % taken)
-print("; ".join(wrong) or "ok")
-print("reads in comments (#4970): %d reads compared, %d taken for one in a comment, %d in a comment and still followed, %d texts the reader could not read"
-      % (compared, taken, missed, unread), file=sys.stderr)
-PY
-in_comments="$(python3 -B "$T/comments.py" "$DIR/slack_drafts_only_gate.py" ${CS_4939:+"$CS_4939"} ${REPO_4939:+"$REPO_4939/tests/test-claude-sync.sh"} 2>"$T/comments.err")"
-check "#4970 a read is taken for one in a comment only where the shared reader has a comment, over made up scripts and claude-sync" \
-  "${in_comments:-it gave no answer: $(tail -n 2 "$T/comments.err" | tr '\n' ' ')}"
-case "$(tail -n 1 "$T/comments.err")" in "reads in comments (#4970): "*) printf 'SUITE-NOTE %s\n' "$(tail -n 1 "$T/comments.err")" ;; esac
 
 echo
 echo "slack drafts held once: an endpoint is looked for only where a word that opens one stands (claude-config#4970)"
