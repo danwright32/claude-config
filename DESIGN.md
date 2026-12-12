@@ -2060,7 +2060,9 @@ another Mac, which is public already, and the repository a gh call posts to (`po
 that Mac's list holds a checkout of this repository. Only a name that list alone gave is left out,
 so neither lets through a name that the hashes, the work repository list, the registry or the work
 MacBook's block in the public file holds; the hashes and the work repository list each have a
-check of that in `test-work-names-publish.sh`. The writer refuses on a Mac whose
+check of that in `test-work-names-publish.sh`. `lib/posted-text-scan.py` applies the same
+`posting_to` to the repository it scans, since text already posted there names it
+(`test-posted-text-scan.sh`). The writer refuses on a Mac whose
 projects the public CLAUDE.md lists today, which keeps no file of its own. The guard on gh does not
 print the scanner's sentence: its error output belongs to the calling script, which may capture it
 with gh's answer.

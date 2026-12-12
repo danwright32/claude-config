@@ -30,7 +30,9 @@ run stops and says the scan cannot be trusted: a scan that cannot see a planted 
 by finding none, and one that reports every line proves nothing by finding some.
 
 WHAT IT READS, each scanned by lib/work-names.py's own work_repo_names and scan_text, the lists and
-the line scan the publish gate and --work-repos use (one reader, never a second copy of the rule):
+the line scan the publish gate and --work-repos use (one reader, never a second copy of the rule),
+with the scanned repository's own name left out where only the work MacBook's own project list
+gave it, as the publish gate leaves out the repository a call posts to (posting_to there):
   issues and pull requests updated in the window: title and body
   issue and pull request comments, review comments and commit comments updated in the window
   the review bodies and the commit messages of every pull request updated in the window, which
@@ -550,6 +552,11 @@ def main(argv):
             matcher, _owners, odd = lib.work_repo_names(lib.GitHub(budget, "the posted text scan"))
         except (lib.CannotTell, ValueError) as e:
             raise Failed("%s" % e)
+        # Text posted to a repository names it, and the work MacBook's own list holds a checkout of
+        # this one, so its name is left out where that list alone gave it: the publish gate's rule
+        # for the repository a call posts to. Before the control, which then proves the matcher
+        # the texts are scanned with.
+        matcher, odd = lib.posting_to(matcher, odd, repo)
         control(lib, matcher, odd)
         print("posted-text-scan: %s, text posted or changed since %s%s"
               % (repo, since.strftime("%Y-%m-%dT%H:%M:%SZ"), eastern(since)))
