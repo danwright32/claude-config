@@ -30,7 +30,7 @@ export const NOT_WRITTEN_YET: readonly string[] = [HOLD_KIND, SEEDED_KIND]
 /** Every kind of line the review counts from, by the file it is written to. */
 export const COUNTED_KINDS = {
   decisions: ['offered', 'picked', 'declined', 'claimed', 'exempt', 'released', 'paired', SEEDED_KIND, 'result', 'owed', 'owed-due', 'owed-answered', 'owed-typed'],
-  events: ['loaded', 'refused', WOULD_HOLD_KIND, HOLD_KIND, 'exemption-crossed', 'unseen-change', 'owed-withdrawn', 'result-missing', 'offers-read'],
+  events: ['loaded', 'refused', WOULD_HOLD_KIND, HOLD_KIND, 'exemption-crossed', 'unseen-change', 'unjudged', 'owed-withdrawn', 'result-missing', 'offers-read'],
   errors: ['error'],
 } as const
 /** How long Claude Code waits for a guard to answer before it refuses the call. */
@@ -92,6 +92,8 @@ export type Tallies = {
   through: { pairing: Pairing; jobs: number }[]
   throughElsewhere: number
   unseen: { lines: number; files: number }
+  /** The calls the watcher did not judge, each counted once however many lines it left, and those of them the end of a turn or of a session stopped waiting for. */
+  neverJudged: { calls: number; atEnd: number }
   owed: { unanswered: number; overdue: number; notDue: number }
   /** Answers to a question asked with the session's recommendation, and those Dan chose as recommended; at the judge step, each of its two answers apart. */
   recommended: { answered: number; followed: number; judge: { met: number; metFollowed: number; notMet: number; notMetFollowed: number } }
@@ -171,6 +173,8 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
   let crossed = 0
   let errors = 0
   const unseen = { lines: 0, files: 0 }
+  // Each call the watcher did not judge, and whether an end stopped waiting for it.
+  const unjudgedCalls = new Map<string, boolean>()
   const recommended: Tallies['recommended'] = { answered: 0, followed: 0, judge: { met: 0, metFollowed: 0, notMet: 0, notMetFollowed: 0 } }
   let typedTimes = 0
   const typedAt = new Set<string>()
@@ -292,6 +296,14 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
         unseen.lines += 1
         unseen.files += count(l.count) ?? 0
         if (ms !== undefined) times.push(ms)
+      }
+    } else if (kind === 'unjudged') {
+      if (inWindow(t)) {
+        // One call can leave several lines: one at an end that stopped waiting, then one when its
+        // judgment fails, or one for each checkout it could not read. A line naming no call counts by itself.
+        const id = text(l.call)
+        const key = id === undefined ? `line ${unjudgedCalls.size}` : `${text(l.session) ?? ''} ${id}`
+        unjudgedCalls.set(key, (unjudgedCalls.get(key) ?? false) || l.why === 'end-wait-ran-out')
       }
     } else if (kind === 'owed-withdrawn') {
       const id = text(l.owed)
@@ -453,6 +465,7 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
     through,
     throughElsewhere,
     unseen,
+    neverJudged: { calls: unjudgedCalls.size, atEnd: [...unjudgedCalls.values()].filter(Boolean).length },
     owed: { unanswered, overdue, notDue },
     recommended,
     typed: { times: typedTimes, questions: typedAt.size },
@@ -557,6 +570,7 @@ export const reviewLines = (t: Tallies): string[] => {
 
   out.push('', 'Also')
   out.push(`  Changes seen only afterwards: ${many(t.unseen.lines, 'time')}, ${many(t.unseen.files, 'file')}.`)
+  out.push(`  Calls the watcher never judged: ${t.neverJudged.calls}${t.neverJudged.atEnd > 0 ? `, of them ${t.neverJudged.atEnd} still unjudged when their turn or session ended` : ''}.`)
   out.push(`  Questions owed to Dan and unanswered: ${t.owed.unanswered} (${t.owed.overdue} for over a day), and ${t.owed.notDue} not yet due.`)
   const r = t.recommended
   out.push(r.answered > 0 ? `  Answers the session recommended to Dan: ${r.answered} answered, ${r.followed} as recommended.` : '  Answers the session recommended to Dan: none answered in this period.')
@@ -602,10 +616,10 @@ const TAIL = `Ask this session to run the review and go through these with you: 
 
 /**
  * The weekly line, or null on a week with nothing for Dan to look into. It speaks for a mod that
- * never started, which is what keeps a silent week meaning a healthy one, and for errors, questions
- * left unanswered, merges with no result, exemptions over their bar, a file that cannot be read and
- * a read of the stored offers before a merge slower than SLOW_OFFERS_READ_MS. A line that goes out
- * names the slowest such read.
+ * never started, which is what keeps a silent week meaning a healthy one, and for errors, calls the
+ * watcher never judged, questions left unanswered, merges with no result, exemptions over their
+ * bar, a file that cannot be read and a read of the stored offers before a merge slower than
+ * SLOW_OFFERS_READ_MS. A line that goes out names the slowest such read.
  */
 export const weeklyLine = (records: Records, now: number, last?: number): string | null => {
   const since = weeklySince(now, last)
@@ -618,6 +632,7 @@ export const weeklyLine = (records: Records, now: number, last?: number): string
     parts.push(`the mod has recorded no session start in ${days} days. If a session was started here in that time, it is not loading: check it is installed with claude-sync status`)
   for (const name of FILES) if (t.files[name].state === 'unreadable') parts.push(`its ${name} file could not be read (${t.files[name].why ?? 'no reason given'}), so what rests on it is not counted`)
   if (t.errors > 0) parts.push(`${many(t.errors, 'error')} of its own, kept in ${DIR_SHOWN}/${ERRORS}`)
+  if (t.neverJudged.calls > 0) parts.push(`${many(t.neverJudged.calls, 'call')} it watched and never judged`)
   if (t.owed.overdue > 0) parts.push(`${many(t.owed.overdue, 'question')} it owes you unanswered for over a day`)
   if (t.mergesNoResult > 0) parts.push(`${many(t.mergesNoResult, 'merge')} of a bigger pick with no result recorded`)
   if (t.exempt.crossed > 0) parts.push(`${many(t.exempt.crossed, 'exemption')} that grew past ${t.exempt.crossed === 1 ? 'its' : 'their'} bar`)
