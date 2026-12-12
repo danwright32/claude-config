@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # gh-allowance.sh: the floor of GitHub allowance every bulk reader stops at, so merges and status
 # checks keep room (claude-config#4841), with the retries, the wait for the reset and the checkpoint
-# that let a bulk read finish in one run (claude-config#4830). Sourced by a shell reader; run as a
-# command by its Python twin, gh_allowance.py, so both follow this one rule and never a copy of it
-# (L370).
+# that let a bulk read finish in one run (claude-config#4830). Sourced by a shell reader, and by
+# gh-allowance-serve.sh, the one helper its Python twin gh_allowance.py starts, so both follow this one
+# rule and never a copy of it (L370).
 #
 # WHY. The account's hourly allowance (5,000 REST calls, 5,000 GraphQL points) is shared by every
 # session on both Macs. On 2026-12-09 two bulk counts spent it between 9:02 and 9:10 PM ET, and 8
@@ -279,7 +279,7 @@ gha__judge(){
   if [ -n "$GHA_R_RST" ]; then said="$said, and GitHub resets it at $(gha_et "$GHA_R_RST")"; fi
   gha__stop_path; f="$GHA__STOP"
   gha__sweep "${f%/*}"
-  printf '%s\t%s\n' "${GHA_R_RST:-0}" "$said" > "$f.$$" && mv "$f.$$" "$f" \
+  printf '%s\t%s\n' "${GHA_R_RST:-0}" "$said" > "$f.${GHA__SELF:-$$}" && mv "$f.${GHA__SELF:-$$}" "$f" \
     || echo "gh-allowance: the stop could not be written to $f, so later calls in this run are not held to the floor." >&2
 }
 
@@ -427,8 +427,11 @@ gha__wrote(){
   f="$(gha__stop_file).writes"
   printf '.' >> "$f"
   n="$(wc -c < "$f" | tr -d ' ')"
+  [ "$n" = "$GH_ALLOWANCE_KILL_AT" ] || return 0
+  # Served, the run's shell is the request's process group, never the helper serving it.
+  [ -z "${GHA__SERVED:-}" ] || kill -KILL 0
   # bash 3.2 has no BASHPID, so a child sh names this shell, subshell or not, as its parent.
-  [ "$n" != "$GH_ALLOWANCE_KILL_AT" ] || { kill -KILL "$$" 2>/dev/null; sh -c 'kill -KILL "$PPID"'; }
+  { kill -KILL "$$" 2>/dev/null; sh -c 'kill -KILL "$PPID"'; }
   return 0
 }
 gha__hash(){
@@ -447,7 +450,7 @@ gha__ckpt_ok(){
 # (pid-lock.sh). The line is the run's pid and the time that process started, as ps gives it, so a
 # pid the system has handed to another process since is told from the run that wrote it; it is the
 # pid alone where ps could not say. The run is the shell's own pid, or GHA_CKPT_OWNER, the pid of
-# the Python process that runs this as a command.
+# the Python process whose served helper runs it, since that helper's own pid is not the run's.
 gha__ckpt_lockfile(){ printf '%s/.%s.lock' "${1%/*}" "${1##*/}"; }
 gha__ckpt_owner(){ gha__num "${GHA_CKPT_OWNER:-}" "$$"; }
 gha__ckpt_ident(){   # PID
@@ -667,7 +670,7 @@ gha_checkpoint_value(){   # NAME DEFAULT
   gha__ckpt_ok || { printf '%s' "${2:-}"; return 0; }
   f="$GHA_CHECKPOINT/v.$(printf '%s' "$1" | tr -c 'A-Za-z0-9_-' '_')"
   if [ -f "$f" ]; then cat "$f"; return 0; fi
-  { ( umask 077 && printf '%s' "${2:-}" > "$f.$$" ) 2>/dev/null && gha__wrote && mv "$f.$$" "$f" 2>/dev/null && gha__wrote; } \
+  { ( umask 077 && printf '%s' "${2:-}" > "$f.${GHA__SELF:-$$}" ) 2>/dev/null && gha__wrote && mv "$f.${GHA__SELF:-$$}" "$f" 2>/dev/null && gha__wrote; } \
     || echo "gh-allowance: the value $1 could not be kept in the checkpoint at $GHA_CHECKPOINT, so a resumed run would not share it." >&2
   printf '%s' "${2:-}"
 }
@@ -702,7 +705,7 @@ gha__replay(){
 }
 # Keeps BODY and the next page link for KEY: each written whole, then renamed, the link first.
 gha__keep(){
-  local d="$GHA_CHECKPOINT" t="$GHA_CHECKPOINT/.tmp.$$.$1"
+  local d="$GHA_CHECKPOINT" t="$GHA_CHECKPOINT/.tmp.${GHA__SELF:-$$}.$1"
   if ( umask 077 && printf '%s' "$GHA_R_NEXT" > "$t.n" ) 2>/dev/null && gha__wrote \
     && ( umask 077 && printf '%s' "$2" > "$t.a" ) 2>/dev/null && gha__wrote \
     && mv -f "$t.n" "$d/n.$1" && gha__wrote && mv -f "$t.a" "$d/a.$1" && gha__wrote; then
@@ -879,17 +882,24 @@ gha_gh(){
 #   checkpoint-value NAME DEFAULT  gha_checkpoint_value, in the checkpoint GHA_CHECKPOINT names
 #   checkpoint-close               gha_checkpoint_close, of the one GHA_CHECKPOINT names
 #   replays                        gha_replays
-if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+# gh-allowance-serve.sh, beside this file, answers the Python twin's requests for the life of its
+# process, each one through gha__command as the commands above.
+# Returns where the command would exit; stop-exit's exit is kept in a subshell of its own.
+gha__command(){
   case "${1:-}" in
-    call) shift; gha_gh "$@"; exit $? ;;
-    floor) gha_floor "${2:-5000}"; echo; exit 0 ;;
-    stop-exit) gha_stop_exit "${2:-the reader}" ;;
-    said) gha_stopped || exit 1; printf '%s\n' "$GHA_SAID"; exit 0 ;;
-    failed) gha_failed; exit $? ;;
-    checkpoint-open) gha_checkpoint_open "${2:-}" "${3:-}" || exit $?; printf '%s\t%s\t%s\n' "$GHA_CHECKPOINT" "$GHA_CKPT_RESUMED" "$GHA_CKPT_KEPT"; exit 0 ;;
-    checkpoint-value) gha_checkpoint_value "${2:-}" "${3:-}"; echo; exit 0 ;;
-    checkpoint-close) gha_checkpoint_close; exit 0 ;;
-    replays) gha_replays; exit 0 ;;
-    *) echo "usage: gh-allowance.sh call ARGS... | floor [LIMIT] | stop-exit WHAT | said | failed | checkpoint-open NAME KEY | checkpoint-value NAME DEFAULT | checkpoint-close | replays" >&2; exit 64 ;;
+    call) shift; gha_gh "$@" ;;
+    floor) gha_floor "${2:-5000}"; echo ;;
+    stop-exit) ( gha_stop_exit "${2:-the reader}" ) ;;
+    said) gha_stopped || return 1; printf '%s\n' "$GHA_SAID" ;;
+    failed) gha_failed ;;
+    checkpoint-open) gha_checkpoint_open "${2:-}" "${3:-}" || return $?; printf '%s\t%s\t%s\n' "$GHA_CHECKPOINT" "$GHA_CKPT_RESUMED" "$GHA_CKPT_KEPT" ;;
+    checkpoint-value) gha_checkpoint_value "${2:-}" "${3:-}"; echo ;;
+    checkpoint-close) gha_checkpoint_close ;;
+    replays) gha_replays ;;
+    *) echo "usage: gh-allowance.sh call ARGS... | floor [LIMIT] | stop-exit WHAT | said | failed | checkpoint-open NAME KEY | checkpoint-value NAME DEFAULT | checkpoint-close | replays" >&2; return 64 ;;
   esac
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  gha__command "$@"; exit $?
 fi

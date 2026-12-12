@@ -1,0 +1,420 @@
+#!/usr/bin/env bash
+# The Python twin of lib/gh-allowance.sh starts the shell helper ONCE per Python process and sends
+# every call to it (gh_allowance.py, lib/gh-allowance-serve.sh), since starting bash and reading the helper cost
+# more than most of a call (claude-config#4977). This suite holds that for every Python file that
+# calls GitHub through the twin, by driving each one's own gh path three times and counting the
+# helper's starts with a bash on PATH that records each one; and it holds the served helper to what
+# a command of its own gave: the same output, errors and exit, the caller's environment, folder and
+# input, calls at once kept apart, a timeout ending the call's whole process group, and a helper
+# that ends or stops answering failing loudly and at once, never a hang or a made up answer.
+set -uo pipefail
+
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
+  echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+suite_deadline_arm || exit $?
+
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The checkout, from the one shared test; empty for an installed copy, whose section 1 is then not
+# measured, since it loads each caller from the repository.
+ROOT="$(bash "$DIR/lib/checkout-root.sh" "$DIR/.." 2>/dev/null || true)"
+LIB="$DIR/lib/gh-allowance.sh"
+WORKDIR="$(mktemp -d)"
+trap 'rm -rf "$WORKDIR"' EXIT
+
+pass=0; fail=0
+ok(){ pass=$((pass + 1)); }
+bad(){ fail=$((fail + 1)); echo "FAIL: $1"; }
+check(){ if [[ "$3" == *"$2"* ]]; then ok; else bad "$1"; echo "  expected to contain: $2"; echo "  actual: ${3:0:2000}"; fi; }
+check_eq(){ if [[ "$3" == "$2" ]]; then ok; else bad "$1 (expected '$2', got '${3:0:2000}')"; fi; }
+
+for f in "$LIB" "$DIR/lib/gh_allowance.py"; do
+  [ -f "$f" ] || { bad "#4977 $(basename "$f") exists"; printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"; exit 1; }
+done
+
+REAL_BASH="$(command -v bash)"
+export REAL_BASH
+mkdir -p "$WORKDIR/bin" "$WORKDIR/state" "$WORKDIR/checkpoints" "$WORKDIR/elsewhere"
+
+# The bash every Python here starts: it records each start of the allowance helper, then is bash.
+cat > "$WORKDIR/bin/bash" <<'SH'
+#!/bin/sh
+case "${1:-}" in */gh-allowance.sh|*/gh-allowance-serve.sh) printf '%s\n' "${1##*/} ${2:-}" >> "$HELPER_STARTS" ;; esac
+exec "$REAL_BASH" "$@"
+SH
+chmod +x "$WORKDIR/bin/bash"
+
+# The stand in gh: it logs each call, answers with rate limit headers well over the floor, and
+# acts on the endpoint's first word: echo (its arguments, GH_TOKEN and folder), fail (exit 3),
+# hold (records its pid, then sleeps), killgroup (kills its own process group), stdin (prints its
+# input). Anything else answers [].
+cat > "$WORKDIR/bin/gh" <<'GH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$FAKE_LOG"
+if [ "${GH_DEBUG:-}" = api ]; then
+  printf '* Request at 2026-12-11\n< HTTP/2.0 200 OK\n< X-Ratelimit-Limit: 5000\n< X-Ratelimit-Remaining: 4000\n< X-Ratelimit-Reset: 1796938557\n< X-Ratelimit-Resource: core\n\n* Request took 1ms\n\n' >&2
+fi
+case "${2:-}" in
+  echo/*) printf '{"args": "%s", "token": "%s", "pwd": "%s"}\n' "$*" "${GH_TOKEN:-}" "$(pwd -P)" ;;
+  fail/*) printf 'part of an answer\n'; echo "gh: no such thing (HTTP 404)" >&2; exit 3 ;;
+  hold/*) echo "$$" > "$HOLD_PID"; exec sleep 30 ;;
+  killgroup/*) kill -KILL 0 ;;
+  stdin/*) printf 'in:'; cat ;;
+  *) echo '[]' ;;
+esac
+GH
+chmod +x "$WORKDIR/bin/gh"
+
+export PATH="$WORKDIR/bin:$PATH"
+# Each helper makes its pipes' folder here, so a folder left behind is seen.
+mkdir -p "$WORKDIR/tmp"
+export TMPDIR="$WORKDIR/tmp"
+export HELPER_STARTS="$WORKDIR/starts" FAKE_LOG="$WORKDIR/log" HOLD_PID="$WORKDIR/hold.pid"
+export GH_ALLOWANCE_STATE_DIR="$WORKDIR/state" GH_ALLOWANCE_CHECKPOINT_DIR="$WORKDIR/checkpoints"
+export GH_ALLOWANCE_NOW=1796938000
+unset GHA_RUN GHA_CHECKPOINT GH_ALLOWANCE_FLOOR GH_ALLOWANCE_WAIT GH_ALLOWANCE_RETRIES GH_ALLOWANCE_NOTICE_FD GH_ALLOWANCE_KILL_AT GHA_CKPT_OWNER GH_ALLOWANCE_HELPER_LIMIT GH_TOKEN 2>/dev/null || true
+fresh(){ : > "$HELPER_STARTS"; : > "$FAKE_LOG"; rm -f "$HOLD_PID"; }
+starts(){ awk 'END { print NR }' "$HELPER_STARTS"; }
+asked(){ awk 'END { print NR }' "$FAKE_LOG"; }
+
+# =================================================================================================
+# 1. Each Python caller's own gh path, three calls in one process, starts the helper once.
+# =================================================================================================
+cat > "$WORKDIR/callers.py" <<'PY'
+import importlib.util, os, subprocess, sys
+sys.dont_write_bytecode = True
+root, mode = sys.argv[1], sys.argv[2]
+
+
+def load(rel, name):
+    spec = importlib.util.spec_from_file_location(name, os.path.join(root, rel))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+if mode == "control":
+    # Two helpers started by hand, as the twin once did for every call: the count must say two.
+    helper = os.path.join(root, "payload", "hooks", "lib", "gh-allowance.sh")
+    for _ in range(2):
+        subprocess.run(["bash", helper, "floor", "5000"], capture_output=True)
+    print("control done")
+elif mode == "match-open-issues":
+    m = load("payload/hooks/lib/match-open-issues.py", "match_open_issues")
+    for _ in range(3):
+        print(m.gh_list(["gh", "issue", "list", "--json", "number"], os.getcwd(), 30)[1:])
+elif mode == "posted-text-scan":
+    m = load("payload/hooks/lib/posted-text-scan.py", "posted_text_scan")
+    reader = m.Reader(100)
+    for _ in range(3):
+        print(reader.gh(["gh", "api", "repos/a/b/pulls"], "the pull requests").strip())
+elif mode == "score_github":
+    m = load("payload/skills/design-rounds/score/score_github.py", "score_github")
+    hub = m.GitHub(floor=True)
+    for _ in range(3):
+        print(hub.api("repos/a/b/issues", "a/b"))
+elif mode == "old-pull-requests":
+    m = load("payload/skills/next-issue/old-pull-requests.py", "old_pull_requests")
+    for _ in range(3):
+        print(m.gh(["api", "repos/a/b/pulls"]).strip())
+elif mode == "twin":
+    sys.path.insert(0, os.path.join(root, "payload", "hooks", "lib"))
+    import gh_allowance as g
+    print(g.floor(5000), g.run(["api", "x"]).returncode, g.run(["api", "y"]).returncode, g.failed())
+    print(g.checkpoint_open("one-helper", "k"), g.checkpoint_value("now", "7"), g.replays())
+    g.checkpoint_close()
+    print("twin done")
+PY
+if [ -n "$ROOT" ]; then
+fresh
+out="$(python3 -B "$WORKDIR/callers.py" "$ROOT" control 2>&1)"
+check_eq "#4977 control: the recording bash counts two helpers started by hand as two" "control done|2" "$out|$(starts)"
+
+for caller in match-open-issues posted-text-scan score_github old-pull-requests; do
+  fresh
+  out="$(python3 -B "$WORKDIR/callers.py" "$ROOT" "$caller" 2>&1)"; rc=$?
+  check_eq "#4977 $caller: its gh path ran, asking GitHub three times" "0|3" "$rc|$(asked)"
+  [ "$rc" = 0 ] || echo "  output: ${out:0:1500}"
+  check_eq "#4977 $caller: ... and started the allowance helper once, never once a call" "1" "$(starts)"
+done
+
+fresh
+out="$(python3 -B "$WORKDIR/callers.py" "$ROOT" twin 2>&1)"
+check "#4977 the twin's floor, calls, failed and checkpoint all ran" "twin done" "$out"
+check_eq "#4977 ... asking GitHub twice" "2" "$(asked)"
+check_eq "#4977 ... through one helper" "1" "$(starts)"
+
+# Every Python file that calls GitHub through the twin is driven above, so a new one cannot start
+# a shell per call unseen.
+# Only the folders the repository's code lives in, so the copies in worktrees beside them are never
+# counted. Listing the whole tree would make this a whole tree scanner, run on every push.
+pyfiles="$(cd "$ROOT" && grep -rlE 'gh_allowance\.run\(' --include='*.py' payload tools tests 2>/dev/null | sort -u)"
+callers=""
+while IFS= read -r f; do
+  case "$f" in ''|*/gh_allowance.py) continue ;; esac
+  callers="$callers$f "
+done <<PYFILES
+$pyfiles
+PYFILES
+check_eq "#4977 every Python caller of gh_allowance.run is driven by this suite" \
+  "payload/hooks/lib/match-open-issues.py payload/hooks/lib/posted-text-scan.py payload/skills/design-rounds/score/score_github.py payload/skills/next-issue/old-pull-requests.py " \
+  "$callers"
+else
+  echo "SUITE-PART-UNMEASURED $DIR/.. is not the payload of a claude-config checkout, so no Python caller's gh path was driven"
+fi
+
+# =================================================================================================
+# 2. The served helper gives what a command of its own gave, and fails loudly.
+# =================================================================================================
+cat > "$WORKDIR/served.py" <<'PY'
+import os, signal, subprocess, sys, threading, time
+sys.dont_write_bytecode = True
+lib, mode = sys.argv[1], sys.argv[2]
+sys.path.insert(0, lib)
+import gh_allowance as g
+HELPER = os.path.join(lib, "gh-allowance.sh")
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def wait_for(path, bound=20):
+    end = time.monotonic() + bound
+    while not os.path.exists(path) and time.monotonic() < end:
+        time.sleep(0.02)
+    with open(path) as fh:
+        return int(fh.read().strip())
+
+
+if mode == "parity":
+    # Each call as a command of its own, then through the served twin: the same three things.
+    for words in (["api", "x"], ["api", "fail/x"], ["api", "echo/x"]):
+        own = subprocess.run(["bash", HELPER, "call"] + words, capture_output=True, start_new_session=True)
+        served = g.run(words, text=False)
+        same = (own.returncode, own.stdout, own.stderr) == (served.returncode, served.stdout, served.stderr)
+        print(" ".join(words), "same" if same else "DIFFERENT %r %r" % ((own.returncode, own.stdout, own.stderr),
+                                                                      (served.returncode, served.stdout, served.stderr)))
+    t = g.run(["api", "fail/x"], errors="replace")
+    print("text", t.returncode, repr(t.stdout), repr(t.stderr.strip()))
+elif mode == "env":
+    a = g.run(["api", "echo/a"], env=dict(os.environ, GH_TOKEN="t1"), cwd=sys.argv[3])
+    b = g.run(["api", "echo/b"])
+    print(a.stdout.strip())
+    print(b.stdout.strip())
+    os.chdir(sys.argv[3])
+    print(g.run(["api", "echo/c"]).stdout.strip())
+    try:
+        g.run(["api", "x"], cwd=os.path.join(sys.argv[3], "not-there"))
+    except FileNotFoundError:
+        print("missing folder: FileNotFoundError")
+elif mode == "universal":
+    # Text unless every one of text, universal_newlines, encoding and errors says otherwise, as
+    # subprocess reads them, with text on unless the caller turns it off.
+    for kw in ({"universal_newlines": True}, {"universal_newlines": False},
+               {"text": False, "universal_newlines": True}, {"text": False, "universal_newlines": False}):
+        try:
+            r = g.run(["api", "x"], **kw)
+            print(sorted(kw.items()), type(r.stdout).__name__, type(r.stderr).__name__)
+        except Exception as e:
+            print(sorted(kw.items()), "raised", type(e).__name__, e)
+elif mode in ("helper-ends-whole", "helper-refuses"):
+    g.run(["api", "x"])
+    h = g._state["helper"]
+    if mode == "helper-ends-whole":
+        # Its requests end, so it stops as it would when this process exits, and removes its folder.
+        h.proc.stdin.close()
+    else:
+        h._send([b"nonsense"])
+    end = time.monotonic() + 10
+    while h.dead is None and time.monotonic() < end:
+        time.sleep(0.02)
+    print("helper ended:", h.dead is not None)
+    start = time.monotonic()
+    try:
+        g.run(["api", "x"])
+        print("answered")
+    except g.HelperFailed as e:
+        print("HelperFailed within bound:", time.monotonic() - start < 5, str(e)[:400])
+elif mode == "folder-gone":
+    # What a call starting while the helper ends whole meets: its folder already removed.
+    import shutil
+    g.run(["api", "x"])
+    shutil.rmtree(g._state["helper"].dir)
+    start = time.monotonic()
+    try:
+        g.run(["api", "x"])
+        print("answered")
+    except g.HelperFailed as e:
+        print("HelperFailed within bound:", time.monotonic() - start < 5, str(e)[:400])
+    except OSError as e:
+        print("raised", type(e).__name__, e)
+elif mode == "stdin":
+    print(g.run(["api", "stdin/x"], input="hello").stdout)
+    print(g.run(["api", "stdin/x"], stdin=subprocess.DEVNULL).stdout)
+elif mode == "stdin-inherit":
+    print(g.run(["api", "stdin/x"]).stdout)
+elif mode == "threads":
+    got = {}
+
+    def one(i):
+        got[i] = g.run(["api", "echo/%d" % i]).stdout
+    ts = [threading.Thread(target=one, args=(i,)) for i in range(6)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(60)
+    print("kept apart" if all('"args": "api echo/%d"' % i in got.get(i, "") for i in range(6)) else "MIXED %r" % got)
+elif mode == "timeout":
+    start = time.monotonic()
+    try:
+        g.run(["api", "hold/x"], timeout=1)
+        print("no timeout")
+    except subprocess.TimeoutExpired as e:
+        print("TimeoutExpired after", e.timeout)
+    pid = wait_for(os.environ["HOLD_PID"])
+    end = time.monotonic() + 10
+    while alive(pid) and time.monotonic() < end:
+        time.sleep(0.02)
+    print("gh killed:", not alive(pid), "within bound:", time.monotonic() - start < 15)
+    print("next call", g.run(["api", "x"]).returncode)
+elif mode == "killgroup":
+    own = subprocess.run(["bash", HELPER, "call", "api", "killgroup/x"], capture_output=True, start_new_session=True)
+    print("own", own.returncode, "served", g.run(["api", "killgroup/x"]).returncode, "next", g.run(["api", "x"]).returncode)
+elif mode == "helper-killed":
+    g.run(["api", "x"])
+    h = g._state["helper"]
+    os.kill(h.proc.pid, signal.SIGKILL)
+    h.proc.wait()
+    for n in (1, 2):
+        start = time.monotonic()
+        try:
+            r = g.run(["api", "x"])
+            print("call", n, "answered", r.returncode)
+        except g.HelperFailed as e:
+            print("call", n, "HelperFailed", isinstance(e, OSError), time.monotonic() - start < 10, str(e)[:120])
+    print("asked", sum(1 for _ in open(os.environ["FAKE_LOG"])))
+elif mode == "helper-killed-mid-call":
+    said = []
+
+    def holding():
+        try:
+            said.append("answered %s" % g.run(["api", "hold/x"]).returncode)
+        except g.HelperFailed as e:
+            said.append("HelperFailed: " + str(e)[:80])
+    t = threading.Thread(target=holding)
+    t.start()
+    pid = wait_for(os.environ["HOLD_PID"])
+    os.kill(g._state["helper"].proc.pid, signal.SIGKILL)
+    t.join(20)
+    print("call ended:", not t.is_alive(), said)
+    end = time.monotonic() + 10
+    while alive(pid) and time.monotonic() < end:
+        time.sleep(0.02)
+    print("gh killed:", not alive(pid))
+elif mode == "helper-stuck":
+    g.run(["api", "x"])
+    h = g._state["helper"]
+    os.kill(h.proc.pid, signal.SIGSTOP)
+    start = time.monotonic()
+    try:
+        g.run(["api", "x"])
+        print("answered")
+    except g.HelperFailed as e:
+        print("HelperFailed within bound:", time.monotonic() - start < 10, str(e)[:400])
+    h.proc.wait(10)
+    print("helper ended:", h.proc.poll() is not None)
+PY
+served(){ python3 -B "$WORKDIR/served.py" "$DIR/lib" "$@" 2>&1; }
+
+fresh
+out="$(served parity)"
+check "#4977 a read over the floor: the same output, errors and exit as a command of its own" "api x same" "$out"
+check "#4977 a call gh fails: the same partial output, gh's own error and its exit" "api fail/x same" "$out"
+check "#4977 an answer naming the call's arguments: the same" "api echo/x same" "$out"
+check "#4977 text mode decodes as subprocess does" "text 3 'part of an answer\n' 'gh: no such thing (HTTP 404)'" "$out"
+
+fresh
+out="$(served env "$WORKDIR/elsewhere")"
+here="$(cd "$WORKDIR/elsewhere" && pwd -P)"
+check "#4977 a call takes the caller's environment and folder" "\"args\": \"api echo/a\", \"token\": \"t1\", \"pwd\": \"$here\"" "$out"
+check "#4977 ... and the next call has neither" "\"args\": \"api echo/b\", \"token\": \"\", \"pwd\": \"$(pwd -P)\"" "$out"
+check "#4977 a call runs in the folder the process is in now, not the one it started the helper in" "\"args\": \"api echo/c\", \"token\": \"\", \"pwd\": \"$here\"" "$out"
+check "#4977 a folder that is not there raises as subprocess does" "missing folder: FileNotFoundError" "$out"
+
+fresh
+out="$(served universal)"
+check "#4977 universal_newlines=True gives text, as subprocess does" "[('universal_newlines', True)] str str" "$out"
+check "#4977 universal_newlines=False leaves text on, as text defaults to on" "[('universal_newlines', False)] str str" "$out"
+check "#4977 text off with universal_newlines on gives text" "[('text', False), ('universal_newlines', True)] str str" "$out"
+check "#4977 text and universal_newlines both off give bytes" "[('text', False), ('universal_newlines', False)] bytes bytes" "$out"
+
+fresh
+start_s=$SECONDS
+out="$(served helper-ends-whole)"
+took=$((SECONDS - start_s))
+check "#4977 a helper that ends whole, folder and all, is seen to end" "helper ended: True" "$out"
+check "#4977 ... and the next call fails loudly at once rather than waiting out the limit" "HelperFailed within bound: True the GitHub allowance helper" "$out"
+check_eq "#4977 ... and the process exits without waiting out the limit (took ${took}s)" "yes" "$([ "$took" -lt 20 ] && echo yes)"
+
+fresh
+out="$(served helper-refuses)"
+check "#4977 a helper that refuses a request ends, and the next call fails loudly at once" "HelperFailed within bound: True the GitHub allowance helper" "$out"
+check "#4977 ... with what the helper said about it" "It said: gh-allowance: serve was sent 'nonsense', which is not a request, so it stops." "$out"
+
+fresh
+out="$(served folder-gone)"
+check "#4977 a call that finds the helper's folder gone fails with HelperFailed, not a missing file" "HelperFailed within bound: True the GitHub allowance helper" "$out"
+check "#4977 ... saying so" "removed the folder its calls use" "$out"
+
+fresh
+out="$(served stdin)"
+check_eq "#4977 input reaches gh, and DEVNULL gives it none" $'in:hello\nin:' "$out"
+fresh
+out="$(printf 'from the caller' | served stdin-inherit)"
+check_eq "#4977 with no stdin named, gh reads the Python process's own, as before" "in:from the caller" "$out"
+
+fresh
+out="$(served threads)"
+check_eq "#4977 six calls at once each get their own answer" "kept apart" "$out"
+check_eq "#4977 ... through one helper" "1" "$(starts)"
+
+fresh
+out="$(served timeout)"
+check "#4977 a call past its timeout raises TimeoutExpired" "TimeoutExpired after 1" "$out"
+check "#4977 ... with gh, in the call's process group, killed" "gh killed: True within bound: True" "$out"
+check "#4977 ... and the helper answers the next call" "next call 0" "$out"
+
+fresh
+out="$(served killgroup)"
+check_eq "#4977 a call killed by a signal gives the same negative exit as a command of its own, and the helper goes on" "own -9 served -9 next 0" "$out"
+
+fresh
+out="$(GH_ALLOWANCE_HELPER_LIMIT=2 served helper-killed)"
+check "#4977 the helper ended: the next call raises HelperFailed, an OSError, at once" "call 1 HelperFailed True True the GitHub allowance helper" "$out"
+check "#4977 ... and so does every later call: it is not started again" "call 2 HelperFailed True True" "$out"
+check "#4977 ... and neither asked GitHub" "asked 1" "$out"
+check_eq "#4977 ... one helper was started in all" "1" "$(starts)"
+
+fresh
+out="$(served helper-killed-mid-call)"
+check "#4977 the helper ended during a call: the call ends with HelperFailed, not when gh would have" "call ended: True ['HelperFailed: the GitHub allowance helper" "$out"
+check "#4977 ... and the call's gh is killed" "gh killed: True" "$out"
+
+fresh
+out="$(GH_ALLOWANCE_HELPER_LIMIT=1 served helper-stuck)"
+check "#4977 a helper that stops answering fails the call within GH_ALLOWANCE_HELPER_LIMIT" "HelperFailed within bound: True" "$out"
+check "#4977 ... naming the limit" "did not start a call within 1 seconds" "$out"
+check "#4977 ... and is ended" "helper ended: True" "$out"
+
+check_eq "#4977 no helper left its folder of pipes behind, ended whole or not" "" "$(ls -A "$TMPDIR")"
+
+echo "passed: $pass, failed: $fail"
+printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
+[[ "$fail" -eq 0 ]]
