@@ -11243,6 +11243,25 @@ whenever they find a `claude`. A daily run, `.github/workflows/mods-on-newest-cl
 the mods on the newest release instead; it never runs on a push or a pull request, so a release that
 breaks a mod turns nobody's pull request red. Details under "Mods" below.
 
+### Tests tied to the real date
+
+A test that pins a clock and then reads the real one passes on every pull request until the real
+date moves off the pin, then turns main red with no commit to blame (#4985). Two checks find one
+while the change is fresh (#4987):
+
+- `tools/test-clock-mix.sh`, a whole tree scan, fails a shell suite that makes the same call twice in
+  one case, once with a clock setting pinned to a fixed moment and once without it
+  (`tools/clock-mix.py` says exactly what counts).
+- `.github/workflows/shifted-clock.yml` runs every suite each night with the clock a year ahead and
+  again a day behind, through `tools/shifted-clock.sh`. It builds a pinned libfaketime, proves the
+  shift reaches every clock the suites read before running any, and runs each suite that failed again
+  at the real clock, so the run's summary says which failures are tied to the date. A failed night is
+  the alert: GitHub's own notice of a failed run, nothing posted. It never runs on a push or a pull
+  request. By hand: `gh workflow run shifted-clock.yml`.
+
+A suite that needs the real date reads it through a setting it can be handed (a clock seam), never
+through an exemption from either check.
+
 ### Proving a check would notice
 
 A guard is only real once it has been seen to fail. That was done by hand here, by editing a

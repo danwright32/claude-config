@@ -1,0 +1,126 @@
+name: suites at a shifted clock
+
+# Every night, every suite with the clock moved a year ahead, and again a day behind
+# (claude-config#4987). On 2026-12-11 main turned red with no new commit: a suite pinned a helper's
+# clock for one run and let the run after it read the real clock, and once the real date passed the
+# pinned one by a day the two disagreed (#4985). A test like that passes on every pull request until
+# the date moves. Run here with the clock moved, it fails on the night it merges, and the date it
+# leans on is named while the change is fresh. Both ways (L497): a year ahead finds a pin the real
+# date has left behind, a day behind finds a pin it has not reached yet.
+#
+# tools/shifted-clock.sh does the work: it builds a pinned libfaketime, proves the shift reaches
+# every clock the suites read before running any of them (L322), runs every suite under it, and runs
+# each suite that failed again at the real clock, so the summary says which failures are tied to
+# the date and which fail on any clock. run-all-tests.sh names every failed suite on the job, as it
+# does on a pull request.
+#
+# It never runs on a push or a pull request, so it can turn neither red. Its alert is the failed run
+# itself: GitHub notifies whoever last changed the schedule below, and the run is red in the Actions
+# tab. It posts nowhere and holds no permission to write. tests/test-ci-workflow.sh holds the rules
+# this file keeps.
+#
+# By hand: `gh workflow run shifted-clock.yml`.
+on:
+  schedule:
+    # 07:43 UTC, which is 2:43 AM ET in winter, when nobody is merging and off the hour when
+    # GitHub's scheduled runs bunch up.
+    - cron: '43 7 * * *'
+  workflow_dispatch:
+
+# One night's run at a time, never canceled: a run by hand beside the scheduled one waits for it.
+concurrency:
+  group: shifted-clock
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  shifted:
+    name: suites ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: a year ahead
+            faketime: '+365d'
+            seconds: 31536000
+          - name: a day behind
+            faketime: '-1d'
+            seconds: -86400
+    runs-on: ubuntu-26.04
+    # The whole suite in one job per shift, two runner slots a night, where splitting it into parts
+    # as tests.yml does would hold many slots for little gain at an hour nobody waits on. Above the
+    # suite's own ceilings below, so a suite that hangs is named by the runner before the job is
+    # canceled (#210).
+    timeout-minutes: 150
+    steps:
+      # First, as in tests.yml (#1901): the runner holds every flake recheck to end before this job's
+      # timeout, counted from here. tools/shifted-clock.sh moves it by the shift, so the runner reads
+      # it on the clock it runs on.
+      - name: Record when the job started
+        run: echo "HOOK_TESTS_JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Built from a pinned commit, never Ubuntu's package, which leaves the file times python and
+      # find read on the real clock (tools/shifted-clock.sh says what was measured).
+      - name: Build the pinned libfaketime
+        run: |
+          lib="$(bash tools/shifted-clock.sh build "$RUNNER_TEMP/libfaketime")"
+          echo "FAKETIME_LIB=$lib" >> "$GITHUB_ENV"
+
+      # The tools the suites need, installed as tests.yml's parts install them, so a suite that
+      # would say UNMEASURED there for want of one does not fail here for it instead.
+      # tests/test-ci-workflow.sh holds each install here to the one in tests.yml.
+      - name: Where the separate headless Chrome goes
+        id: hidden-chrome
+        run: echo "root=$HOME/$(jq -r .root payload/skills/design-rounds/score/shared-playwright.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the separate headless Chrome
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.hidden-chrome.outputs.root }}
+          key: design-score-playwright-${{ runner.os }}-${{ hashFiles('payload/skills/design-rounds/score/shared-playwright.json') }}
+
+      - name: Install the separate headless Chrome
+        run: bash payload/skills/design-rounds/score/install-playwright.sh
+
+      - name: Install the pinned TypeScript compiler
+        run: npm ci --prefix tools/typescript --no-audit --no-fund
+
+      - name: Restore Claude Code for the mods' tests
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/claude-code-for-mods
+          key: claude-code-for-mods-${{ runner.os }}-${{ hashFiles('.github/claude-code-version') }}
+
+      - name: Install Claude Code for the mods' tests
+        run: |
+          claude_bin="$(bash tools/install-claude-code.sh "$HOME/claude-code-for-mods")"
+          echo "MODS_CLAUDE=$claude_bin" >> "$GITHUB_ENV"
+
+      # The shift reaches the suites alone, through the tool: the actions' own steps before and
+      # after this one read the real clock.
+      - name: Every suite with the clock moved
+        env:
+          CLOCK_SHIFT: ${{ matrix.faketime }}
+          CLOCK_SHIFT_SECONDS: ${{ matrix.seconds }}
+          SUITE_DEBUG: 1
+          # As tests.yml sets them for its parts, and in the same order: the stall bound catches a
+          # hang, the ceiling sits above it, and the job's timeout above both (#210).
+          SUITE_STALL_TIMEOUT: 480
+          SUITE_TIMEOUT: 1800
+          HOOK_TESTS_BUDGET: 4
+          HOOK_TESTS_FLAKY_OUTPUT: ${{ runner.temp }}/flaky-first-output
+        run: bash tools/shifted-clock.sh run
+
+      - name: Keep the first output of each suite that failed and then passed
+        if: failure()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flaky-first-output-${{ matrix.seconds }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/flaky-first-output
+          retention-days: 14
+          if-no-files-found: ignore

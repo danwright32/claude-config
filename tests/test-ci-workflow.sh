@@ -2102,6 +2102,109 @@ else
     || check "#4173 a checkout that is not a pull request's merge fails the step, saying nothing was checked" "exit $credit_rc: $credit_out"
 fi
 
+# ---------------------------------------------------------------------------
+# #4987: every suite runs each night with the clock moved, both ways.
+# ---------------------------------------------------------------------------
+# A test that passes only while the real date stays near a date it pinned turned main red on
+# 2026-12-11 with no commit to blame (#4985). shifted-clock.yml runs every suite a year ahead and a
+# day behind (L497), through tools/shifted-clock.sh, so such a test fails the night it merges. Each
+# rule below is what keeps that true, and each is seen to fail on a fixture that breaks it.
+SHIFTED="$WORKFLOWS/shifted-clock.yml"
+fake_offset_seconds(){ # fake_offset_seconds <libfaketime offset like +365d or -1d> -> seconds, or nothing
+  local v="$1" sign=1 n unit
+  case "$v" in -*) sign=-1; v="${v#-}" ;; +*) v="${v#+}" ;; *) return 0 ;; esac
+  n="${v%[smhdy]}"; unit="${v#"$n"}"
+  [[ "$n" =~ ^[0-9]+$ ]] || return 0
+  case "$unit" in s) echo $(( sign * n )) ;; m) echo $(( sign * n * 60 )) ;; h) echo $(( sign * n * 3600 )) ;; d) echo $(( sign * n * 86400 )) ;; y) echo $(( sign * n * 31536000 )) ;; esac
+}
+shifted_clock_rules(){ # shifted_clock_rules <workflow> <tests.yml> -> "<rule>\t<ok, or why not>" per rule
+  local code job triggers entries ahead=0 behind=0 mism="" first missing="" line f s
+  code="$(code_of "$1")"
+  job="$(wf_job_block "$1" shifted)"
+  # Never on a push or a pull request, so it can only ever report, never hold a merge.
+  triggers="$(awk '/^on:[[:space:]]*$/ { s = 1; next } s && /^[^[:space:]]/ { s = 0 } s && /^  [a-z_]+:/ { sub(/^  /, ""); sub(/:.*/, ""); print }' <<< "$code" | sort | tr '\n' ' ')"
+  [ "$triggers" = "schedule workflow_dispatch " ] && [[ "$code" =~ cron:[[:space:]]*\' ]] \
+    && printf '#4987 it runs on a schedule and by hand, never on a push or a pull request\tok\n' \
+    || printf '#4987 it runs on a schedule and by hand, never on a push or a pull request\tits triggers are [%s]\n' "$triggers"
+  # Both ways, each with its seconds matching its offset, since the tool checks the shift by them.
+  entries="$(awk '/^[[:space:]]*- name:/ { if (f != "") print f "\t" s; f = ""; s = "" } /^[[:space:]]*faketime:/ { f = $2 } /^[[:space:]]*seconds:/ { s = $2 } END { if (f != "") print f "\t" s }' <<< "$job" | tr -d "'\"")"
+  while IFS="$(printf '\t')" read -r f s; do
+    [ -n "$f" ] || continue
+    case "$f" in +*) ahead=$((ahead + 1)) ;; -*) behind=$((behind + 1)) ;; esac
+    [ "$(fake_offset_seconds "$f")" = "$s" ] || mism="$mism $f is not $s seconds;"
+  done <<< "$entries"
+  [ "$ahead" -ge 1 ] && [ "$behind" -ge 1 ] && [ -z "$mism" ] \
+    && printf '#4987 it moves the clock both ways, each offset matching its seconds\tok\n' \
+    || printf '#4987 it moves the clock both ways, each offset matching its seconds\t%s ahead, %s behind;%s\n' "$ahead" "$behind" "$mism"
+  grep -qE '^[[:space:]]*fail-fast:[[:space:]]*false[[:space:]]*$' <<< "$job" \
+    && printf '#4987 one direction failing never cancels the other\tok\n' \
+    || printf '#4987 one direction failing never cancels the other\tno fail-fast: false\n'
+  first="$(printf '%s\n' "$job" | awk '/^[[:space:]]*steps:[[:space:]]*$/ && !s { s = 1; next } s && /^[[:space:]]*- / { k++ } s && k == 1 { print }')"
+  [[ "$first" =~ HOOK_TESTS_JOB_STARTED=\$\(date\ \+%s\).*GITHUB_ENV ]] \
+    && printf '#4987 its first step records when the job started, for the runner deadline\tok\n' \
+    || printf '#4987 its first step records when the job started, for the runner deadline\tthe first step does not\n'
+  grep -qF 'bash tools/shifted-clock.sh build "$RUNNER_TEMP/libfaketime"' <<< "$job" \
+    && grep -qF 'run: bash tools/shifted-clock.sh run' <<< "$job" \
+    && grep -qF 'CLOCK_SHIFT: ${{ matrix.faketime }}' <<< "$job" \
+    && grep -qF 'CLOCK_SHIFT_SECONDS: ${{ matrix.seconds }}' <<< "$job" \
+    && printf '#4987 it builds the pinned libfaketime and runs the suites through tools/shifted-clock.sh at the matrix shift\tok\n' \
+    || printf '#4987 it builds the pinned libfaketime and runs the suites through tools/shifted-clock.sh at the matrix shift\ta build, the run or its shift settings are missing\n'
+  # Every tool the pull request checks install before the suites, installed the same way, read from
+  # the parts job of tests.yml so a tool added there and not here is named (L96).
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    grep -qF -- "$line" <<< "$job" || missing="$missing [$line]"
+  done <<< "$(wf_job_block "$2" parts | awk '/^[[:space:]]*- name: Install / { s = 1; next } /^[[:space:]]*- / { s = 0 } s && /run:/ { sub(/^[[:space:]]*run:[[:space:]]*/, ""); if ($0 != "|") print } s && /^[[:space:]]+[a-z_]+=.*install-claude-code/ { sub(/^[[:space:]]*/, ""); print }')"
+  [ -z "$missing" ] \
+    && printf '#4987 it installs every tool the pull request checks install before the suites, the same way\tok\n' \
+    || printf '#4987 it installs every tool the pull request checks install before the suites, the same way\tmissing:%s\n' "$missing"
+  # The shift is the tool's to apply, to the suites alone: in a step's env or GITHUB_ENV it would
+  # reach the actions' own steps too, whose certificate checks would then read a year ahead.
+  grep -qE 'LD_PRELOAD|FAKETIME=' <<< "$code" \
+    && printf '#4987 the preload is set by the tool, never in the workflow\tthe workflow sets it\n' \
+    || printf '#4987 the preload is set by the tool, never in the workflow\tok\n'
+  # Its alert is GitHub's own failed run notice: nothing here may post or write anywhere.
+  if grep -qiE 'secrets\.|slack|:[[:space:]]*write[[:space:]]*$' <<< "$code"; then
+    printf '#4987 it reads no secret and writes nowhere: a failed run is the alert\tit names a secret, Slack or a write permission\n'
+  else
+    printf '#4987 it reads no secret and writes nowhere: a failed run is the alert\tok\n'
+  fi
+}
+if [ ! -f "$SHIFTED" ]; then
+  check "#4987 the nightly run at a shifted clock exists" "no $SHIFTED"
+else
+  while IFS="$(printf '\t')" read -r rule verdict; do
+    [ -n "$rule" ] || continue
+    check "$rule" "$verdict"
+  done <<< "$(shifted_clock_rules "$SHIFTED" "$REAL")"
+  # Each rule, seen to fail on the real file broken in exactly its way.
+  sc_refuses(){ # sc_refuses <what the fixture breaks> <fixture> <rule's words>
+    local v
+    v="$(shifted_clock_rules "$2" "$REAL" | grep -F "$3" | cut -f2)"
+    [ -n "$v" ] && [ "$v" != ok ] && check "#4987 refused: $1" ok || check "#4987 refused: $1" "the rule [$3] said: ${v:-nothing}"
+  }
+  awk '{ print } /^on:[[:space:]]*$/ { print "  push:" }' "$SHIFTED" > "$TMPROOT/sc-push.yml"
+  sc_refuses "a push trigger" "$TMPROOT/sc-push.yml" "never on a push"
+  sed "s/faketime: '-1d'/faketime: '+1d'/; s/seconds: -86400/seconds: 86400/" "$SHIFTED" > "$TMPROOT/sc-oneway.yml"
+  sc_refuses "both shifts ahead" "$TMPROOT/sc-oneway.yml" "both ways"
+  sed "s/seconds: 31536000/seconds: 3153600/" "$SHIFTED" > "$TMPROOT/sc-seconds.yml"
+  sc_refuses "seconds that do not match the offset" "$TMPROOT/sc-seconds.yml" "both ways"
+  sed 's/fail-fast: false/fail-fast: true/' "$SHIFTED" > "$TMPROOT/sc-failfast.yml"
+  sc_refuses "fail-fast" "$TMPROOT/sc-failfast.yml" "never cancels the other"
+  sed '/HOOK_TESTS_JOB_STARTED=/d' "$SHIFTED" > "$TMPROOT/sc-start.yml"
+  sc_refuses "no recorded start" "$TMPROOT/sc-start.yml" "first step records"
+  sed '/npm ci --prefix tools\/typescript/d' "$SHIFTED" > "$TMPROOT/sc-tsc.yml"
+  sc_refuses "the TypeScript compiler not installed" "$TMPROOT/sc-tsc.yml" "installs every tool"
+  sed '/install-claude-code/d' "$SHIFTED" > "$TMPROOT/sc-claude.yml"
+  sc_refuses "Claude Code not installed" "$TMPROOT/sc-claude.yml" "installs every tool"
+  sed 's/CLOCK_SHIFT: \${{ matrix.faketime }}/CLOCK_SHIFT: +1d/' "$SHIFTED" > "$TMPROOT/sc-fixed.yml"
+  sc_refuses "a shift not read from the matrix" "$TMPROOT/sc-fixed.yml" "runs the suites through"
+  awk '{ print } /^[[:space:]]*CLOCK_SHIFT_SECONDS:/ { print "          LD_PRELOAD: /x.so" }' "$SHIFTED" > "$TMPROOT/sc-preload.yml"
+  sc_refuses "a preload in a step's env" "$TMPROOT/sc-preload.yml" "never in the workflow"
+  awk '{ print } /^[[:space:]]*CLOCK_SHIFT_SECONDS:/ { print "          HOOK: ${{ secrets.SLACK_WEBHOOK }}" }' "$SHIFTED" > "$TMPROOT/sc-slack.yml"
+  sc_refuses "a secret for Slack" "$TMPROOT/sc-slack.yml" "reads no secret"
+fi
+
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
