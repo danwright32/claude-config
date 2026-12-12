@@ -97,7 +97,7 @@ import {
   type Pass,
 } from './passes.ts'
 import { FolderGone } from './programs.ts'
-import { DECISIONS, errorKept, event, headlessOf, logged } from './records.ts'
+import { DECISIONS, TooOld, errorKept, event, headlessOf, logged } from './records.ts'
 import { fault, ran, step } from './step.ts'
 import { namedBy, offeredAgain, pickListed, pickNamed, unclaimedPicks, type Unclaimed } from './unclaimed.ts'
 import { TRIES } from './versions.ts'
@@ -1539,9 +1539,11 @@ const jobsAmong = (mine: readonly Standing[], subjects: ReadonlySet<string>): St
  * job either: the offers of this session's bigger picks that nothing names, the newest first.
  * `handedBack` marks one said to an agent, whose way out is the main session's: it ends by handing
  * back, and is never told to send the merge again. `maybe` is there for a hold of a command that
- * only may be a merge: what is said of that, once, after everything else.
+ * only may be a merge: what is said of that, once, after everything else. `unmended` marks one no
+ * second send can clear, a Claude Code too old for the guard: it is never told to send the merge
+ * again either, and its `safe` is empty, so its card shows no safe way.
  */
-export type Hold = { offer: string; pr: number | null; shown: string; why: string; said: string; card: string; safe: string; earlier?: string | null; note?: string; unclaimed?: readonly string[]; handedBack?: true; maybe?: string }
+export type Hold = { offer: string; pr: number | null; shown: string; why: string; said: string; card: string; safe: string; earlier?: string | null; note?: string; unclaimed?: readonly string[]; handedBack?: true; unmended?: true; maybe?: string }
 
 const SAFE_ASK ='The session asks you the question, then sends the same merge again.'
 const SAFE_TOLD = 'The session tells you what failed, then sends the same merge again.'
@@ -1680,7 +1682,9 @@ async function jobJudged($: EngineInterface, callId: unknown, job: Standing, mai
   const read = await resultForMerge($, job.offer)
   if ('err' in read) {
     const said = await fault($, `read the result of offer ${job.offer}, kept in its store as ${keyOf(job.offer)}`, 'its merge is held', read.err)
-    return [hold('result-unread', `${said} ${read.route}`, `the guard cannot read the result it keeps for ${at.shown}.`, read.safe)]
+    const { deny } = unkept({ said, err: read.err }, read.route)
+    const card = `the guard cannot read the result it keeps for ${at.shown}.`
+    return [read.err instanceof TooOld ? { ...hold('result-unread', deny, card, ''), unmended: true } : hold('result-unread', deny, card, read.safe)]
   }
   const held = read.held
   if (held.result === undefined || held.result.label === UNRECORDED) {
@@ -2771,7 +2775,7 @@ const heldSaid = (holds: readonly Hold[]): string => {
   }
   const notes = once(holds.flatMap(h => (h.note !== undefined ? [h.note] : [])))
   // A caller told to hand back has no step of its own that ends the hold, so it is not told to send again.
-  const again = holds.some(h => h.pr !== null && !h.handedBack)
+  const again = holds.some(h => h.pr !== null && !h.handedBack && !h.unmended)
   const maybes = once(holds.flatMap(h => (h.maybe !== undefined ? [h.maybe] : [])))
   return [...(blocks.length ? [`${blocks.join(' ')}${again ? ' Then send the same merge again.' : ''}`] : []), ...notes, ...unplaced, ...maybes].join(' ').replace(/\n /g, '\n')
 }
@@ -2865,7 +2869,7 @@ async function mergeJudged($: EngineInterface, callId: unknown, command: string,
           toolUseId: callId,
           guard: CARD_GUARD,
           reason: first.pr === null ? first.card : `This merge of pull request #${first.pr} is held: ${first.card}`,
-          safeWay: first.safe,
+          ...(first.safe ? { safeWay: first.safe } : {}),
           ...(notes.length ? { note: notes.join(' ') } : {}),
         }),
       )
