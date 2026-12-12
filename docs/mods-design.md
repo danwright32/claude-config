@@ -11049,15 +11049,16 @@ Then one error is kept and said: "The bigger is better guard could not judge a B
 watched before the turn ended (the judgment was still running after the 5000 ms the end of a turn
 waits for one), so whether that change had a pass is not known, and nothing was held". A call is
 said as left once: a later end writes no second line for it. Where the session goes on, its
-judgment still finishes and writes its own line then.
+judgment starts no further program: one it still needed is refused and said as cut off, and a
+judgment that needs none, its running program having answered, finishes and writes its line
+(#5005, below).
 
 **The review.** Every `unjudged` line the watcher writes carries the call's id, and the review
 counts a call once however many lines it left (one when an end stopped waiting and one when its
 judgment then failed, or one for each checkout a Bash call could not be read in); a line naming
 no call counts by itself. The report says "Calls the watcher never judged: N, of them M still
 unjudged when their turn or session ended", and the weekly line speaks for any ("N calls it
-watched and never judged"). A call left at a turn's end and judged later in a session that went
-on is still counted: the line says what was true at that end.
+watched and never judged").
 
 **What was measured.** On the work MacBook on 2026-12-11, Claude Code 2.1.346, with other
 sessions building on it (load average 12 to 98). First with a throwaway mod on a real `claude -p`
@@ -11096,15 +11097,72 @@ Then with the built mod, one Bash call a session on a scratch repository with no
 **What is not covered.**
 
 - A session killed outright is heard by no hook, and its last calls leave no line.
-- Once a turn's wait has run out and its line is written, the process can still stay until the
-  one program the judgment is waiting on ends or reaches its own time limit. That program was
-  started inside the turn's end, and Claude Code does not begin shutting down while it runs:
-  the exit came 8.1, 8.5 and 10.1 seconds after the answer where git took 8 and 20 seconds a
-  call. A git read is given 10,000 ms (measured) and a `gh` read of a merge 20,000 ms (not
-  measured). A session's end is not held this way: its 1,500 ms is real time.
+- A program the judgment started before the wait began can still hold the exit past the line
+  (#5005, below; #5009).
 - An interactive session ended by ctrl+c or by closing its terminal was not driven, and neither
   was a build with a JIT, whose 10,000 ms the limits are sized for.
 - A real model, which answers slower than the stand in and so leaves the timer more room.
+
+#### The programs an end waits on stop with its wait (#5005)
+
+Claude Code does not exit while a program a mod started with `$.process.run` is still running,
+whichever hook or timer started it (measured below). So once a turn's wait had run out and its line
+was written, the process stayed until the program the judgment was waiting on ended or reached its
+own limit: 8.1, 8.5 and 10.1 seconds after the answer where git took 8 and 20 seconds a call.
+
+**What it does.** When an end starts waiting, every call it waits on is given the moment the wait
+runs out (`until` on the call, earliest wins). Every program the judgment of that call starts reads
+it, through `programs.ts` `within`: the program gets the smaller of its own limit and what the wait
+has left, and none is started once the wait has passed. Each program the judgment starts carries
+it: the `git` reads (`check-ignore`, `status`, `rev-parse --git-path HEAD`, `remote get-url`),
+`gh` reading a merge, and the search for a program in the Bash tool's shell. A program stopped
+that way, or not started, is never read as an answer: `step.ts` `ran` writes a `program-cut-off`
+line to `events.jsonl` (`program`, `ms` it ran, null for one never started, and `waiting`, which
+wait ran out), and the judgment's own step then says it as its failure through the shared
+`failed`, for example "could not judge a Bash call it watched in ... (git was stopped after
+5020 ms, when the wait at the end of the turn ran out)". The engine stops a program at its own
+limit with every process under it, so a program cut leaves nothing running (measured).
+
+**Two decisions, settled on 2026-12-11.**
+
+- Ends only. Dan's pick: "Ends only, as built (Recommended)". The bigger version also gave every
+  program in every hook a deadline from its hook's time; that part was dropped. Claude Code pauses
+  a hook's clock while its programs run (#4333: a hook waiting 50 seconds on programs was not cut),
+  so outside an end no guard hook outlasts its time, and a deadline there would only cut `gh` and
+  the log rotation sooner on a build whose hook time is 10 seconds. Every other hook keeps the
+  limits its programs had.
+- A judgment an end gave up on stays given up. Its call is recorded as unjudged, and in a session
+  that goes on (an SDK session with several headless turns), its later programs are refused and
+  each is logged as cut off. Finishing it later would start programs that hold the next exit the
+  same way.
+
+**What was measured.** On the work MacBook on 2026-12-11, Claude Code 2.1.346, load average 8 to
+33, with #4333's live harness (one `claude -p`, a stand in model, every git call slowed):
+
+- Where the judgment's git started inside the wait: the git was stopped 5.02 s in, its
+  `program-cut-off` line and the judgment's line were written, and the process exited 55 and
+  62 ms after the `unjudged` line (git 8 and 20 seconds a call).
+- A throwaway mod: an 8 second program held the exit to 8.2 s whether started in the turn's end,
+  in a tool call's hook, or from a timer that hook set. A program started with `$.process.spawn`
+  did not hold it: the engine ended it with SIGTERM at the exit, its child with it.
+
+**What is not covered.**
+
+- A program the judgment started before the wait began keeps its own limit, since `until` is read
+  as a program starts. The timer can start a judgment a few milliseconds before a turn's end sets
+  its wait, and then its git ran its full 8 seconds: in 2 of 4 `claude -p` runs on Claude Code
+  2.1.346 on 2026-12-11 the exit came 3.0 s after
+  the line. The engine has no way to stop a `$.process.run` already running, so a fix changes how a
+  judgment starts its programs everywhere, not only at an end.
+- mod-kit's own git reads behind `$.modkit.branch` carry no deadline. They hold the exit too, up
+  to their own 3,000 ms each (measured), which is under a turn's 5,000 ms wait, so one that starts
+  as the wait starts ends inside it; one started late in the wait can hold the exit up to about
+  3 seconds past the line.
+- The guard's own record writes and reads (`records.ts`, through `/bin/sh`) carry no deadline
+  either, and a line written after the wait runs out starts one.
+- A session's end is held by none of these: its 1,500 ms is real time.
+
+Bounding them is #5009.
 
 ### Which tools load up front (#4411)
 
