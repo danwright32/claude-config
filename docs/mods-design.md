@@ -13106,7 +13106,7 @@ in the issue.
     request meets a release nobody pinned, so this run is the only place the proofs do. It
     also sets `BIB_PROOFS_MUST_MEASURE=1`, which turns whatever could not be measured, the
     whole run or one proof, into a failure: a release that hangs every session leaves the
-    suite unmeasured with exit 0, and that day would otherwise be green. The sessions talk
+    suite unmeasured, exiting 0, and that day would otherwise be green. The sessions talk
     to a stand in model on the runner, so the run costs no tokens.
   - The lever not pulled: the two checks the suite makes of its own script with no session
     (a proof name that matches none, and the git variables a session is handed) are skipped
