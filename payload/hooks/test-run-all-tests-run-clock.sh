@@ -74,6 +74,18 @@ out="$(run_fixture "$R" "$C")"
 check "a suite the clock moved a year during is reported at that reading" \
   "$(line_is '  ok +test-beta\.sh .*\(31536000s\)' "$out" && echo ok || echo "${out:0:2000}")"
 
+# ---- the clock is chosen once: a reading that fails mid run is said, never taken from SECONDS ----
+# The run starts on a clock reading 0, so a suite's end read from SECONDS instead would come out as a
+# plausible few seconds, a time from two clocks; the suite here leaves the clock unreadable.
+R="$TMPROOT/lost"; C="$R/clock"; mkdir -p "$R"
+printf '0.50 5.00\n' > "$C"
+mk_moving "$R/suites" epsilon "$C" gone
+out="$(run_fixture "$R" "$C")"
+check "a suite whose end the run clock could not read is reported as not measured" \
+  "$(line_is '  ok +test-epsilon\.sh .*\(not measured\)' "$out" && echo ok || echo "${out:0:2000}")"
+has "... and the run says the clock could not be read, naming it" "the run clock, $C, could not be read" "$out"
+check "... and records no time for it" "$([ ! -e "$R/store/$(key epsilon)" ] && echo ok || echo "record reads '$(cat "$R/store/$(key epsilon)")'")"
+
 # ---- a clock file that cannot be read, or holds no time, is refused before any suite runs ----
 R="$TMPROOT/missing"; mkdir -p "$R"
 mk_moving "$R/suites" gamma "$R/unused" 1.00

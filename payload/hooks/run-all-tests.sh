@@ -900,8 +900,9 @@ rank_key(){   # rank_key <whole seconds> -> sets _rank_key
 # drift apart into a shape some reader does match.
 progress_say(){   # progress_say <what happened> <seconds since the run began> <the suite, and what it did>
   local _pl_s="$2" _pl_t
-  case "$_pl_s" in ''|*[!0-9]*) _pl_s=0 ;; esac
-  if [ "$_pl_s" -ge 3600 ]; then _pl_t="$(( _pl_s / 3600 ))h $(( _pl_s % 3600 / 60 ))m"
+  case "$_pl_s" in ''|*[!0-9]*) _pl_s="" ;; esac
+  if [ -z "$_pl_s" ]; then _pl_t="an unread time"
+  elif [ "$_pl_s" -ge 3600 ]; then _pl_t="$(( _pl_s / 3600 ))h $(( _pl_s % 3600 / 60 ))m"
   elif [ "$_pl_s" -ge 60 ]; then _pl_t="$(( _pl_s / 60 ))m $(( _pl_s % 60 ))s"
   else _pl_t="${_pl_s}s"
   fi
@@ -2003,7 +2004,8 @@ LIVECOPY
       # Less any time it said it spent waiting for a lock another run held (#1297): that is the
       # other run's cost, and recorded as this suite's it would set launch order and the slowest
       # list by how busy the machine was rather than by the suite (L323). Never below zero.
-      run_clock; _spent=$(( _rc_now - _run_at ))
+      # Empty when the run clock could not be read at either end, which leaves the suite not measured.
+      run_clock_since "$_run_at"; _spent="$_rc_since"
       if [ -n "${HOOK_TESTS_SUITE_SECONDS:-}" ]; then
         _ss_k="$(suite_key "$suite")"
         if [ -n "$_ss_k" ] && [ -f "$HOOK_TESTS_SUITE_SECONDS/$_ss_k" ]; then
@@ -2025,7 +2027,7 @@ LIVECOPY
       # name, so a suite whose output merely quotes the wording is not named for it.
       _stopped="$(grep -E "^(FAIL|STOPPED, UNMEASURED): $(basename "$suite" | sed 's/[.[\*^$]/\\&/g') ran past its own wall clock of [0-9]+s and was stopped" "$WORK/$idx.out" 2>/dev/null | sed -n '1s/.*ran past its own wall clock of \([0-9][0-9]*\)s.*/\1/p')"
       if [ -n "$_stopped" ]; then
-        printf 'run-all-tests: STOPPED %s ran past its own wall clock of %ss and was stopped, %ss after it started. Named now, while other suites may still be running; its verdict is printed with the rest.\n' "$(basename "$suite")" "$_stopped" "$(( _rc_now - _run_at ))"
+        printf 'run-all-tests: STOPPED %s ran past its own wall clock of %ss and was stopped, %ss after it started. Named now, while other suites may still be running; its verdict is printed with the rest.\n' "$(basename "$suite")" "$_stopped" "${_spent:-an unread number of }"
       fi
       # The load the moment it finished, read for every suite because a failure is only known once
       # its output is judged below, by which time the moment has passed (claude-config#1083).
@@ -2043,8 +2045,8 @@ LIVECOPY
         _done_n=$(( _done_n + 1 ))
         [ "$_done_n" -le "$ran" ] || { _done_n='?'; break; }
       done
-      run_clock
-      progress_line "$_done_n" "$ran" "${suite##*/}" "$_src" "$(( _rc_now - RUN_CLOCK_BEGAN ))" ) < /dev/null &
+      run_clock_since "$RUN_CLOCK_BEGAN"
+      progress_line "$_done_n" "$ran" "${suite##*/}" "$_src" "$_rc_since" ) < /dev/null &
     lane_pid[$lane]=$!
     # The share it was granted, kept beside its time, because its time means nothing without it: a
     # suite that divides its work by its share measures a fraction of its ordinary time in lane 1
@@ -2485,7 +2487,7 @@ run-all-tests: this suite left no exit status, so it was killed or never started
         if [ "$_fl_left" -le 0 ]; then
           _fl_skip=" (not rechecked: $DEADLINE_WHAT leaves no time to run it again)"
         else
-          run_clock; _fl_stop_at=$(( _rc_now + _fl_left ))
+          if run_clock; then _fl_stop_at=$(( _rc_now + _fl_left )); else _fl_skip=" (not rechecked: the run clock could not be read, so its deadline could not be kept)"; fi
         fi
       fi
       if [ -n "$_fl_skip" ]; then
@@ -2512,8 +2514,8 @@ run-all-tests: this suite left no exit status, so it was killed or never started
         # cannot read them as repeating. The end line gives the exit status, never FLAKY: that is
         # decided below from the recheck's whole output (L11).
         rechecks=$(( rechecks + 1 ))
-        run_clock
-        progress_say "flake recheck $rechecks started" "$(( _rc_now - RUN_CLOCK_BEGAN ))" "$name allowed up to ${_fl_max}s"
+        run_clock_since "$RUN_CLOCK_BEGAN"
+        progress_say "flake recheck $rechecks started" "$_rc_since" "$name allowed up to ${_fl_max}s"
         # Nothing is written while it runs (the loop below only looks and sleeps), and it is reaped on
         # both paths before the next line is, so its exit cannot interrupt a write (L1035, #1989).
         ( HOOK_TESTS_FLAKE_RECHECK=0 SUITE_LOCK_WAIT=0 bash "$suite" > "$WORK/$((idx - 1)).recheck" 2>&1; _fl_rc=$?; exit "$_fl_rc" ) < /dev/null &
@@ -2526,7 +2528,8 @@ run-all-tests: this suite left no exit status, so it was killed or never started
         if [ -n "$_fl_stop_at" ] && [ "$_fl_stop_at" -lt "$_fl_cut" ]; then
           _fl_cut="$_fl_stop_at"; _fl_by_deadline=1
         fi
-        while pid_not_gone "$_fl_pid" && { run_clock; [ "$_rc_now" -lt "$_fl_cut" ]; }; do
+        # A reading that fails ends the wait, as a limit reached does; run_clock has said why.
+        while pid_not_gone "$_fl_pid" && { run_clock && [ "$_rc_now" -lt "$_fl_cut" ]; }; do
           sleep "$FLAKE_RECHECK_POLL"
         done
         if pid_not_gone "$_fl_pid"; then
@@ -2540,17 +2543,19 @@ run-all-tests: this suite left no exit status, so it was killed or never started
           # Reaped here, before the line below, or its exit lands while that line is being written and
           # bash 3.2 cuts the write short (L1035, #1989). After a KILL the wait returns at once.
           wait "$_fl_pid" 2>/dev/null || true
-          run_clock
-          progress_say "flake recheck $rechecks stopped" "$(( _rc_now - RUN_CLOCK_BEGAN ))" "$name still running after $(( _rc_now - _fl_began ))s"
+          run_clock_since "$_fl_began"; _fl_took="${_rc_since:-an unread number of }"
+          run_clock_since "$RUN_CLOCK_BEGAN"
+          progress_say "flake recheck $rechecks stopped" "$_rc_since" "$name still running after ${_fl_took}s"
           if [ "$_fl_by_deadline" -eq 1 ]; then
-            _flake=" (recheck stopped after $(( _rc_now - _fl_began ))s, so this report is printed before $DEADLINE_WHAT)"
+            _flake=" (recheck stopped after ${_fl_took}s, so this report is printed before $DEADLINE_WHAT)"
           else
-            _flake=" (recheck timed out after $(( _rc_now - _fl_began ))s, its allowance of ${_fl_max}s)"
+            _flake=" (recheck timed out after ${_fl_took}s, its allowance of ${_fl_max}s)"
           fi
         else
           wait "$_fl_pid"; _fl_rc=$?
-          run_clock
-          progress_say "flake recheck $rechecks ended" "$(( _rc_now - RUN_CLOCK_BEGAN ))" "$name exited $_fl_rc after $(( _rc_now - _fl_began ))s"
+          run_clock_since "$_fl_began"; _fl_took="${_rc_since:-an unread number of }"
+          run_clock_since "$RUN_CLOCK_BEGAN"
+          progress_say "flake recheck $rechecks ended" "$_rc_since" "$name exited $_fl_rc after ${_fl_took}s"
           _fl_out="$(cat "$WORK/$((idx - 1)).recheck" 2>/dev/null)"
           _fl_holder="$(suite_lock_holder "$_fl_out")"
           if [ "$_fl_rc" -eq 0 ] && suite_output_clean "$_fl_out"; then

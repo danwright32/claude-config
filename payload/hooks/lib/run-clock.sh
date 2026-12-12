@@ -14,13 +14,33 @@
 
 RUN_CLOCK_FILE="${HOOK_TESTS_RUN_CLOCK:-/proc/uptime}"
 
-run_clock(){   # run_clock -> sets _rc_now to whole seconds on the run's clock
+run_clock_file_read(){   # sets _rc_now from RUN_CLOCK_FILE, or returns 1 when it holds no reading
   local _rc_u=""
-  if [ -r "$RUN_CLOCK_FILE" ] && read -r _rc_u _ < "$RUN_CLOCK_FILE" 2>/dev/null; then
-    _rc_u="${_rc_u%%.*}"
-    case "$_rc_u" in ''|*[!0-9]*) ;; *) _rc_now="$_rc_u"; return 0 ;; esac
-  fi
-  _rc_now="$SECONDS"
+  { [ -r "$RUN_CLOCK_FILE" ] && read -r _rc_u _ < "$RUN_CLOCK_FILE"; } 2>/dev/null || return 1
+  _rc_u="${_rc_u%%.*}"
+  case "$_rc_u" in ''|*[!0-9]*) return 1 ;; esac
+  _rc_now="$_rc_u"
+}
+
+# Which clock is decided ONCE, here: a reading that later fails says so and gives no reading, never
+# one from SECONDS, since a time taken between two clocks is the fault this file exists to end.
+if run_clock_file_read; then RUN_CLOCK_KIND=file; else RUN_CLOCK_KIND=seconds; fi
+
+run_clock(){   # run_clock -> sets _rc_now to whole seconds on the run's clock; empty, and 1, when unread
+  if [ "$RUN_CLOCK_KIND" = seconds ]; then _rc_now="$SECONDS"; return 0; fi
+  run_clock_file_read && return 0
+  _rc_now=""
+  echo "run-all-tests: the run clock, $RUN_CLOCK_FILE, could not be read, so a time that needed this reading is not measured; it is never read from another clock." >&2
+  return 1
+}
+
+# run_clock_since <start reading> -> sets _rc_since to the seconds since it on the run's clock, or
+# empty, and 1, when either reading is missing.
+run_clock_since(){
+  _rc_since=""
+  run_clock || return 1
+  case "$1" in ''|*[!0-9]*) return 1 ;; esac
+  _rc_since=$(( _rc_now - $1 ))
 }
 
 # run_clock_check: 0 when HOOK_TESTS_RUN_CLOCK is unset or names a file holding a reading; otherwise
