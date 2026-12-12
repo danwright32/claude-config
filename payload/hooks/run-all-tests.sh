@@ -2874,7 +2874,8 @@ fi
 # suite splits merged, and put the sync suite at 777 seconds while the same run measured it at 328.
 #
 # The limit is the one this run armed every suite with: SUITE_WALL_TIMEOUT when the run sets it,
-# otherwise the default read from lib/suite-deadline.sh, its one home, never copied here. Every real
+# otherwise the default read from lib/suite-deadline.sh, its one home, never copied here, and either
+# times SUITE_WALL_SCALE when the run sets that. Every real
 # suite arms that limit or a longer one of its own (the sync suite's halves), so a suite under half
 # of it is under half its own. A run on a Mac is never judged: it deals nothing, and its
 # figures move with the machine's load (L294), so a red there would only stop the sync.
@@ -2883,14 +2884,30 @@ if [ -n "$dealt_part" ] && [ "$ran" -gt 0 ]; then
   _cl_lib="$SELF_DIR/lib/suite-deadline.sh"
   _cl_from=""
   # SUITE_WALL_TIMEOUT, when set, is the limit every suite of this run was armed with in place of the
-  # default (the nightly run at a shifted clock raises it for its slower suites), so it is the limit
-  # judged.
+  # default, so it is the limit judged.
   if [ -n "${SUITE_WALL_TIMEOUT+set}" ]; then
     _cl_limit="$SUITE_WALL_TIMEOUT"; _cl_from=" SUITE_WALL_TIMEOUT sets for this run"
   else
     _cl_limit="$(sed -n 's/^SUITE_WALL_DEFAULT=\([0-9][0-9]*\)$/\1/p' "$_cl_lib" 2>/dev/null)"
   fi
-  if ! _cl_limit="$(whole_above_zero "$_cl_limit")"; then
+  # SUITE_WALL_SCALE, when set, multiplies every suite's limit in this run, the one above included
+  # (the nightly run at a shifted clock, whose preload slows every suite), so the limit judged is
+  # the product.
+  _cl_scale_bad=""
+  if [ -n "${SUITE_WALL_SCALE+set}" ]; then
+    if ! _cl_scale="$(whole_above_zero "$SUITE_WALL_SCALE")"; then
+      _cl_scale_bad=1
+    elif _cl_base="$(whole_above_zero "$_cl_limit")"; then
+      if [ -n "$_cl_from" ]; then _cl_from=", SUITE_WALL_TIMEOUT's ${_cl_base}s"; else _cl_from=", the default ${_cl_base}s"; fi
+      _cl_from="$_cl_from times the SUITE_WALL_SCALE of $_cl_scale this run sets"
+      _cl_limit=$(( _cl_base * _cl_scale ))
+    fi
+  fi
+  if [ -n "$_cl_scale_bad" ]; then
+    echo "SUITE COST NOT JUDGED: SUITE_WALL_SCALE='$SUITE_WALL_SCALE' multiplies every suite's wall limit in this run, and it is not a whole number above zero, so no suite of this part was held to $SUITE_COST_PERCENT percent of a limit."
+    failed=$((failed + 1))
+    failed_names="$failed_names suite-cost-ceiling"
+  elif ! _cl_limit="$(whole_above_zero "$_cl_limit")"; then
     if [ -n "$_cl_from" ]; then
       echo "SUITE COST NOT JUDGED: SUITE_WALL_TIMEOUT='$SUITE_WALL_TIMEOUT' arms every suite of this run, and it is not a whole number of seconds above zero, so no suite of this part was held to $SUITE_COST_PERCENT percent of a limit."
     else

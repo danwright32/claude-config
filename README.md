@@ -11281,10 +11281,10 @@ while the change is fresh (#4987):
   the suites read before running any, and runs each suite that failed again at the real clock. The
   run's summary says which failures are tied to the date, which fail on any clock, and which suites
   were stopped at a time limit. The preload makes every suite about twice as slow, so the night sets
-  `SUITE_WALL_TIMEOUT` to twice the default wall limit: a suite that arms the default runs under
-  double it, one that arms its own number (or 0 for none) runs under that same raised limit, the sync
-  suite's own two deadlines stay as the pull request checks set them, and the cost ceiling judges
-  half of the raised limit, in that run alone. A night on main that fails opens one issue for Dan, or comments on the one already
+  `SUITE_WALL_SCALE` to 2, which doubles each suite's own limit exactly, in that run alone (Dan,
+  2026-12-12): a suite that arms the default runs under twice the default, one that arms its own
+  number under twice that number, one that arms 0 still has none, the sync suite's `SUITE_TIMEOUT`
+  and stall limit are doubled inside it, and the cost ceiling judges half of the doubled default. A night on main that fails opens one issue for Dan, or comments on the one already
   open, naming each suite as its part did (`.github/workflows/shifted-clock-report.yml`, which runs
   once the night's run ends, and `tools/report-shifted-clock.sh`); a part that died before its
   suites is named from the run's own list of jobs, and a clean night posts nothing. A night that did
@@ -12602,7 +12602,8 @@ execve), by the rule `hooks/lib/recorded-pid.sh` holds for every check of a reco
 (claude-config#1909). The limit is
 `SUITE_WALL_DEFAULT`, one number for every suite, derived and dated in DESIGN.md's measured numbers
 table from the slowest suite that takes it, and overridden for one run by `SUITE_WALL_TIMEOUT`,
-which set to 0 turns the deadline off. `tests/test-claude-sync.sh` is the one suite with a limit of
+which set to 0 turns the deadline off. `SUITE_WALL_SCALE`, a whole number above zero, multiplies
+whatever limit a suite arms for one run, and anything else refuses the run. `tests/test-claude-sync.sh` is the one suite with a limit of
 its own, its `SUITE_TIMEOUT` plus a margin, because a healthy run of it on a loaded Mac outlasts the
 shared default. A suite that does not arm it is a failure in `test-suite-deadline.sh`, which scans
 the suites the runner runs, so the next suite added cannot quietly have no bound

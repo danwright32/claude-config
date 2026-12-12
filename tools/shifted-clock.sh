@@ -229,7 +229,7 @@ shift_setup(){
   # At the real clock a suite runs under its own wall limit, not the one raised for the slower
   # shifted run, and without the settings that were the run's own.
   # The run's own are taken out by suite_isolation_unset_run_own, in the rerun's subshell.
-  REAL_CLOCK=(env -u LD_PRELOAD -u FAKETIME -u FAKETIME_DONT_FAKE_MONOTONIC -u FAKE_UTIME -u SUITE_WALL_TIMEOUT)
+  REAL_CLOCK=(env -u LD_PRELOAD -u FAKETIME -u FAKETIME_DONT_FAKE_MONOTONIC -u FAKE_UTIME -u SUITE_WALL_TIMEOUT -u SUITE_WALL_SCALE)
 }
 
 # probe_shift: reads every clock under SHIFTED and judges the readings; 1, saying so on the summary,

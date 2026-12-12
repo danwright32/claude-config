@@ -117,7 +117,7 @@ has "... and says it could not name them" "exited 137 and named no failed suite"
 # ---- a suite stopped at its time limit, and the cost ceiling, told apart from a failure ----
 # The stand in keeps each suite's output where run-all-tests.sh does (HOOK_TESTS_RESULTS), under the
 # name it gives a suite: its path with every / written as %2F.
-printf '#!/usr/bin/env bash\nif [ -n "${SUITE_WALL_TIMEOUT:-}" ] || [ -n "${LD_PRELOAD:-}" ]; then exit 1; fi\nexit 0\n' > "$R/b/test-walls.sh"
+printf '#!/usr/bin/env bash\nif [ -n "${SUITE_WALL_TIMEOUT:-}" ] || [ -n "${SUITE_WALL_SCALE:-}" ] || [ -n "${LD_PRELOAD:-}" ]; then exit 1; fi\nexit 0\n' > "$R/b/test-walls.sh"
 printf '#!/usr/bin/env bash\n: > "%s/slow-rerun"\nexit 0\n' "$WORK" > "$R/b/test-slow.sh"
 git -C "$R" add -A
 STOPPED="$WORK/stopped.sh"
@@ -134,7 +134,7 @@ echo "4 of 4 SUITES FAILED: test-slow.sh test-dated.sh test-walls.sh suite-cost-
 exit 1
 EOF
 : > "$WORK/summary"; rm -f "$WORK/slow-rerun"
-run "${base[@]}" SHIFTED_CLOCK_RUNNER="$STOPPED" SUITE_WALL_TIMEOUT=2400
+run "${base[@]}" SHIFTED_CLOCK_RUNNER="$STOPPED" SUITE_WALL_SCALE=2 SUITE_WALL_TIMEOUT=2400
 exits "a run with a suite stopped at its time limit fails" 1 "$rc" "$out"
 summary="$(cat "$WORK/summary")"
 has "... naming it as stopped at its time limit, not as failed" "test-slow.sh (b/test-slow.sh): stopped at its time limit with the clock a year ahead, so it timed out rather than failed" "$summary"

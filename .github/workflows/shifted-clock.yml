@@ -161,10 +161,10 @@ jobs:
       matrix:
         part: ${{ fromJSON(needs.deal.outputs.parts) }}
     runs-on: ubuntu-26.04
-    # Above SUITE_WALL_TIMEOUT below, so a suite that hangs is stopped and named before the job is
-    # canceled, and above the sync suite's own ceiling (#210). The deal above keeps a part's suites
-    # to at most half of it at the slowdown.
-    timeout-minutes: 60
+    # Above every suite's limit as SUITE_WALL_SCALE below doubles it, the sync suite's included, so
+    # a suite that hangs is stopped and named before the job is canceled (#210).
+    # The deal above keeps a part's suites to at most half of it at the slowdown.
+    timeout-minutes: 65
     steps:
       # First, as in tests.yml (#1901): the runner holds every flake recheck to end before this job's
       # timeout, counted from here. tools/shifted-clock.sh moves it by the shift, so the runner reads
@@ -229,15 +229,15 @@ jobs:
           CLOCK_SHIFT: ${{ needs.deal.outputs.faketime }}
           CLOCK_SHIFT_SECONDS: ${{ needs.deal.outputs.seconds }}
           SUITE_DEBUG: 1
-          # The sync suite's two deadlines as tests.yml sets them: its parts took at most 188
-          # seconds in the pull request checks (2026-12-11 ET), so at twice that they stay well under
-          # the refusal at half the ceiling, and a hang is still caught at the stall bound.
+          # The sync suite's two deadlines as tests.yml sets them, which SUITE_WALL_SCALE below
+          # doubles inside the suite.
           SUITE_STALL_TIMEOUT: 480
           SUITE_TIMEOUT: 1800
-          # Every other suite's wall limit, raised from lib/suite-deadline.sh's default by the
-          # measured slowdown and no further, so a suite twice as slow here is not stopped for it and
-          # one that hangs still is. The runner's cost ceiling judges half of this.
-          SUITE_WALL_TIMEOUT: 2400
+          # Every suite's own limits multiplied by the measured slowdown and no further (Dan,
+          # 2026-12-12): lib/suite-deadline.sh's default, a number a suite arms itself, and the sync
+          # suite's two deadlines above. A suite twice as slow here is not stopped for it, and one
+          # that hangs still is. The runner's cost ceiling judges half the doubled default.
+          SUITE_WALL_SCALE: 2
           HOOK_TESTS_BUDGET: 4
           HOOK_TESTS_PART: ${{ matrix.part }}
           HOOK_TESTS_PARTS: ${{ needs.deal.outputs.count }}

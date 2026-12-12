@@ -783,6 +783,31 @@ for _sw in abc 0; do
     || check "#4987 a raised limit of '$_sw' fails rather than judging nothing" "rc=$cost_rc: $(grep -iE 'ceiling|JUDGED|FAILED' <<< "$cost_out" | tr '\n' ' ')"
 done
 unset SUITE_WALL_TIMEOUT
+# SUITE_WALL_SCALE, which the nightly run at a shifted clock sets, multiplies every suite's limit,
+# the default included, so the ceiling takes the same factor. A factor of 10 here: this copy's
+# default is a few seconds, and the stand in suite's sleep must sit far under half the product.
+export SUITE_WALL_SCALE=10
+cost_run "$CG/hooks/run-all-tests.sh" "" "$CG/deal3.tsv"
+_cg_default="$(sed -n 's/^SUITE_WALL_DEFAULT=\([0-9][0-9]*\)$/\1/p' "$CG/hooks/lib/suite-deadline.sh")"
+{ [ "$cost_rc" -eq 0 ] && grep -qF "cost ceiling $(( 5 * ${_cg_default:-0} ))s (half the $(( 10 * ${_cg_default:-0} ))s wall limit, the default ${_cg_default}s times the SUITE_WALL_SCALE of 10 this run sets)" <<< "$cost_out"; } \
+  && check "#4987 a factor multiplies the default limit a part is judged against, exactly" ok \
+  || check "#4987 a factor multiplies the default limit a part is judged against, exactly" "rc=$cost_rc: $(grep -iE 'ceiling|took|FAILED' <<< "$cost_out" | tr '\n' ' ')"
+export SUITE_WALL_SCALE=2
+export SUITE_WALL_TIMEOUT=2
+cost_run "$CG/hooks/run-all-tests.sh" "" "$CG/deal3.tsv"
+{ [ "$cost_rc" -ne 0 ] && grep -qF "cost ceiling 2s (half the 4s wall limit, SUITE_WALL_TIMEOUT's 2s times the SUITE_WALL_SCALE of 2 this run sets)" <<< "$cost_out" \
+    && grep -qE '^  t/test-slow\.sh took [3-9]s, over the 2s ceiling' <<< "$cost_out"; } \
+  && check "#4987 ... and a limit SUITE_WALL_TIMEOUT sets, so a suite over half the product still turns its part red" ok \
+  || check "#4987 ... and a limit SUITE_WALL_TIMEOUT sets, so a suite over half the product still turns its part red" "rc=$cost_rc: $(grep -iE 'ceiling|took|FAILED' <<< "$cost_out" | tr '\n' ' ')"
+unset SUITE_WALL_TIMEOUT
+for _sw in abc 0 1.5; do
+  export SUITE_WALL_SCALE="$_sw"
+  cost_run "$CG/hooks/run-all-tests.sh" "" "$CG/deal3.tsv"
+  { [ "$cost_rc" -ne 0 ] && grep -qF "SUITE COST NOT JUDGED: SUITE_WALL_SCALE='$_sw'" <<< "$cost_out"; } \
+    && check "#4987 a factor of '$_sw' fails rather than judging nothing" ok \
+    || check "#4987 a factor of '$_sw' fails rather than judging nothing" "rc=$cost_rc: $(grep -iE 'ceiling|JUDGED|FAILED' <<< "$cost_out" | tr '\n' ' ')"
+done
+unset SUITE_WALL_SCALE
 # The limit has ONE home. A copy of the deadline library that no longer says it leaves the part
 # unable to judge anything, and that is a red, never a quiet pass (L98).
 grep -v '^SUITE_WALL_DEFAULT=' "$DIR/../payload/hooks/lib/suite-deadline.sh" > "$CG/hooks/lib/suite-deadline.sh"
@@ -2147,7 +2172,7 @@ wf_number(){ # wf_number <lines> <name> -> the whole number a `name: N` line set
   grep -E "^[[:space:]]*$2:[[:space:]]*'?[0-9]+'?[[:space:]]*\$" <<< "$1" | grep -oE '[0-9]+' | sed -n 1p
 }
 shifted_clock_rules(){ # shifted_clock_rules <workflow> <tests.yml> -> "<rule>\t<ok, or why not>" per rule
-  local code deal parts triggers missing="" line first secs cap mins wall wall_default st stall rst rstall o
+  local code deal parts triggers missing="" line first secs cap mins scale wall wall_default st stall rst rstall o
   code="$(code_of "$1")"
   deal="$(wf_job_block "$1" deal)"
   parts="$(wf_job_block "$1" parts)"
@@ -2235,20 +2260,23 @@ shifted_clock_rules(){ # shifted_clock_rules <workflow> <tests.yml> -> "<rule>\t
   [ -z "$missing" ] \
     && printf '#4987 it installs every tool the pull request checks install before the suites, the same way\tok\n' \
     || printf '#4987 it installs every tool the pull request checks install before the suites, the same way\tmissing:%s\n' "$missing"
-  # Every suite's wall limit raised by the measured slowdown and no further, so a suite that hangs is
-  # still stopped and named, before its job is cancelled; the sync suite's own two deadlines left as
-  # the pull request checks set them, which its parts fit at the slowdown.
-  wall="$(wf_number "$parts" SUITE_WALL_TIMEOUT)"
+  # Every suite's own limits multiplied by the measured slowdown and no further (Dan, 2026-12-12:
+  # double each suite exactly), through SUITE_WALL_SCALE: the default, a number a suite arms itself,
+  # and the sync suite's two deadlines, which the night gives as the pull request checks do and the
+  # factor doubles. No one flat limit for every suite (SUITE_WALL_TIMEOUT), which would replace each
+  # suite's own. The job outlasts the longest of them, so a suite that hangs is stopped and named
+  # before its job is canceled.
+  scale="$(wf_number "$parts" SUITE_WALL_SCALE)"; wall="$(wf_number "$parts" SUITE_WALL_TIMEOUT)"
   wall_default="$(sed -n 's/^SUITE_WALL_DEFAULT=\([0-9][0-9]*\)$/\1/p' "$DIR/../payload/hooks/lib/suite-deadline.sh")"
   st="$(wf_number "$parts" SUITE_TIMEOUT)"; stall="$(wf_number "$parts" SUITE_STALL_TIMEOUT)"
   rst="$(wf_number "$(wf_job_block "$2" parts)" SUITE_TIMEOUT)"; rstall="$(wf_number "$(wf_job_block "$2" parts)" SUITE_STALL_TIMEOUT)"
-  if [ -n "$wall" ] && [ -n "$wall_default" ] && [ "$wall" -eq $(( SHIFT_SLOWDOWN * wall_default )) ] \
+  if [ "${scale:-}" = "$SHIFT_SLOWDOWN" ] && ! grep -q 'SUITE_WALL_TIMEOUT' <<< "$parts" && [ -n "$wall_default" ] \
      && [ -n "$st" ] && [ "$st" = "$rst" ] && [ -n "$stall" ] && [ "$stall" = "$rstall" ] \
-     && [ -n "$mins" ] && [ $(( mins * 60 )) -gt "$wall" ]; then
+     && [ -n "$mins" ] && [ $(( mins * 60 )) -gt $(( scale * wall_default )) ] && [ $(( mins * 60 )) -gt $(( scale * (st + 60) )) ]; then
     printf '#4987 each suite'"'"'s wall limit is raised by the measured slowdown alone, under the job'"'"'s own\tok\n'
   else
-    printf '#4987 each suite'"'"'s wall limit is raised by the measured slowdown alone, under the job'"'"'s own\twall %ss against %sx %ss, SUITE_TIMEOUT %s against %s, stall %s against %s, job %s minutes\n' \
-      "${wall:-unset}" "$SHIFT_SLOWDOWN" "${wall_default:-unread}" "${st:-unset}" "${rst:-unset}" "${stall:-unset}" "${rstall:-unset}" "${mins:-unset}"
+    printf '#4987 each suite'"'"'s wall limit is raised by the measured slowdown alone, under the job'"'"'s own\tfactor %s against the slowdown %s, a flat SUITE_WALL_TIMEOUT %s, SUITE_TIMEOUT %s against %s, stall %s against %s, job %s minutes against the longest doubled limit\n' \
+      "${scale:-unset}" "$SHIFT_SLOWDOWN" "${wall:-not set}" "${st:-unset}" "${rst:-unset}" "${stall:-unset}" "${rstall:-unset}" "${mins:-unset}"
   fi
   # Shifted timings must never reach the store the pull request checks deal from: every step on that
   # store only restores it. The tool caches (Chrome, Claude Code) save as the pull request checks do,
@@ -2360,8 +2388,14 @@ else
   sc_refuses "the TypeScript compiler not installed" "$TMPROOT/sc-tsc.yml" "installs every tool"
   sed '/install-claude-code/d' "$SHIFTED" > "$TMPROOT/sc-claude.yml"
   sc_refuses "Claude Code not installed" "$TMPROOT/sc-claude.yml" "installs every tool"
-  sed 's/SUITE_WALL_TIMEOUT: [0-9]*/SUITE_WALL_TIMEOUT: 9600/' "$SHIFTED" > "$TMPROOT/sc-wall.yml"
+  sed 's/SUITE_WALL_SCALE: [0-9]*/SUITE_WALL_SCALE: 3/' "$SHIFTED" > "$TMPROOT/sc-wall.yml"
   sc_refuses "a wall limit raised past the slowdown" "$TMPROOT/sc-wall.yml" "wall limit is raised"
+  sed '/SUITE_WALL_SCALE: /d' "$SHIFTED" > "$TMPROOT/sc-noscale.yml"
+  sc_refuses "no factor at all, so no suite's limit is raised" "$TMPROOT/sc-noscale.yml" "wall limit is raised"
+  awk '{ print } /^[[:space:]]*SUITE_WALL_SCALE:/ { print "          SUITE_WALL_TIMEOUT: 1200" }' "$SHIFTED" > "$TMPROOT/sc-flat.yml"
+  sc_refuses "one flat limit over every suite's own" "$TMPROOT/sc-flat.yml" "wall limit is raised"
+  awk '/^  parts:/ { p = 1 } p && /^    timeout-minutes:/ { print "    timeout-minutes: 62"; next } { print }' "$SHIFTED" > "$TMPROOT/sc-62.yml"
+  sc_refuses "a part's job no longer than the sync suite's doubled limit" "$TMPROOT/sc-62.yml" "wall limit is raised"
   sed 's/SUITE_TIMEOUT: [0-9]*/SUITE_TIMEOUT: 3600/' "$SHIFTED" > "$TMPROOT/sc-ceiling.yml"
   sc_refuses "the sync suite's ceiling moved from the pull request checks'" "$TMPROOT/sc-ceiling.yml" "wall limit is raised"
   awk '/^  parts:/ { p = 1 } p && /^    timeout-minutes:/ { print "    timeout-minutes: 40"; next } { print }' "$SHIFTED" > "$TMPROOT/sc-short.yml"
@@ -2424,10 +2458,11 @@ else
   [ -n "$v" ] && [ "$v" != ok ] && check "#4987 refused: a report matching parts by another name" ok || check "#4987 refused: a report matching parts by another name" "the rule said: ${v:-nothing}"
 fi
 # The cost ceiling of a dealt part is half the wall limit its suites were armed with, and
-# SUITE_WALL_TIMEOUT raises that limit (#4987). Only the night's run at a shifted clock may set it:
-# set by the pull request checks, it would raise their ceiling too.
-wall_set_by(){ # wall_set_by <workflow> -> ok, or the line that sets SUITE_WALL_TIMEOUT
-  local l; l="$(code_of "$1" | grep -n 'SUITE_WALL_TIMEOUT' | sed -n 1p)"
+# SUITE_WALL_SCALE multiplies that limit (#4987), as SUITE_WALL_TIMEOUT replaces it. Only the
+# night's run at a shifted clock may set the factor, and no workflow sets the flat limit: set by the
+# pull request checks, either would raise their ceiling too.
+wall_set_by(){ # wall_set_by <workflow> -> ok, or the line that sets SUITE_WALL_SCALE or SUITE_WALL_TIMEOUT
+  local l; l="$(code_of "$1" | grep -n -E 'SUITE_WALL_(SCALE|TIMEOUT)' | sed -n 1p)"
   [ -z "$l" ] && echo ok || echo "line $l"
 }
 bad=""
@@ -2436,12 +2471,14 @@ for wf in "$WORKFLOWS"/*.yml "$WORKFLOWS"/*.yaml; do
   r="$(wall_set_by "$wf")"; [ "$r" = ok ] || bad="$bad ${wf##*/}: $r;"
 done
 [ -z "$bad" ] \
-  && check "#4987 no workflow but the night's run sets SUITE_WALL_TIMEOUT, so the pull request checks' cost ceiling stays half the default limit" ok \
-  || check "#4987 no workflow but the night's run sets SUITE_WALL_TIMEOUT, so the pull request checks' cost ceiling stays half the default limit" "${bad# }"
-awk '{ print } /^[[:space:]]*SUITE_TIMEOUT:/ { print "          SUITE_WALL_TIMEOUT: 2400" }' "$REAL" > "$TMPROOT/tests-wall.yml"
-[ "$(wall_set_by "$TMPROOT/tests-wall.yml")" != ok ] \
-  && check "#4987 refused: the pull request checks raising the wall limit" ok \
-  || check "#4987 refused: the pull request checks raising the wall limit" "it passed"
+  && check "#4987 no workflow but the night's run sets SUITE_WALL_SCALE, and none SUITE_WALL_TIMEOUT, so the pull request checks' cost ceiling stays half the default limit" ok \
+  || check "#4987 no workflow but the night's run sets SUITE_WALL_SCALE, and none SUITE_WALL_TIMEOUT, so the pull request checks' cost ceiling stays half the default limit" "${bad# }"
+for _wv in 'SUITE_WALL_SCALE: 2' 'SUITE_WALL_TIMEOUT: 2400'; do
+  awk -v l="          $_wv" '{ print } /^[[:space:]]*SUITE_TIMEOUT:/ { print l }' "$REAL" > "$TMPROOT/tests-wall.yml"
+  [ "$(wall_set_by "$TMPROOT/tests-wall.yml")" != ok ] \
+    && check "#4987 refused: the pull request checks raising the wall limit with ${_wv%%:*}" ok \
+    || check "#4987 refused: the pull request checks raising the wall limit with ${_wv%%:*}" "it passed"
+done
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

@@ -60,6 +60,10 @@
 #                        leaving only the waiter that removes the throwaway folder, if one was made.
 #                        Defaults to the number the suite passes, or SUITE_WALL_DEFAULT when it
 #                        passes none; DESIGN.md records and derives both.
+#   SUITE_WALL_SCALE     a whole number above zero that multiplies the limit above, whichever it is,
+#                        for one run (the nightly run at a shifted clock, whose preload slows every
+#                        suite). Unset is 1. A suite with deadlines of its own reads it through
+#                        suite_deadline_scale before arming, and multiplies those too.
 #   SUITE_WALL_POLL      how often the watchdog looks (default 2, the same granularity as the sync
 #                        suite's SUITE_POLL_INTERVAL).
 #   SUITE_WALL_STARTED   the epoch second the clock is counted from. A seam, so a test can put a
@@ -137,11 +141,28 @@ _suite_deadline_remove_isolated(){
   return 0
 }
 
+# suite_deadline_scale: prints SUITE_WALL_SCALE, the factor this run multiplies every wall limit by,
+# or 1 when it is unset; says why and returns 2 when it is not a whole number above zero.
+suite_deadline_scale(){
+  local scale
+  if [ -z "${SUITE_WALL_SCALE+set}" ]; then
+    echo 1
+    return 0
+  fi
+  if ! . "${BASH_SOURCE[0]%suite-deadline.sh}./whole-number.sh" 2>/dev/null \
+     || ! scale="$(whole_above_zero "$SUITE_WALL_SCALE")"; then
+    echo "$(basename "$0"): SUITE_WALL_SCALE='$SUITE_WALL_SCALE' is not a whole number above zero. Refusing to run rather than guessing how far to stretch every limit. Leave it unset for none." >&2
+    return 2
+  fi
+  echo "$scale"
+}
+
 suite_deadline_arm(){   # [$1] = the suite's own limit in seconds, when it is not SUITE_WALL_DEFAULT
   local limit="${SUITE_WALL_TIMEOUT-${1:-$SUITE_WALL_DEFAULT}}" poll="${SUITE_WALL_POLL:-2}" started="${SUITE_WALL_STARTED:-}"
-  local isolated=""
+  local isolated="" scale
   local pidfile="${SUITE_WALL_PIDFILE:-}"
-  unset SUITE_WALL_TIMEOUT SUITE_WALL_POLL SUITE_WALL_STARTED SUITE_WALL_PIDFILE
+  scale="$(suite_deadline_scale)" || return 2
+  unset SUITE_WALL_TIMEOUT SUITE_WALL_POLL SUITE_WALL_STARTED SUITE_WALL_PIDFILE SUITE_WALL_SCALE
   _suite_deadline_label="$(basename "$0")"
   # Refused rather than guessed at. This decides whether a suite is killed, and an unreadable value
   # must not quietly mean either "never" or "at once" (L50).
@@ -150,6 +171,7 @@ suite_deadline_arm(){   # [$1] = the suite's own limit in seconds, when it is no
       echo "$_suite_deadline_label: SUITE_WALL_TIMEOUT='$limit' is not a whole number of seconds. Refusing to run rather than guessing when to stop. Set it to 0 to turn the deadline off." >&2
       return 2 ;;
   esac
+  [ "$scale" -eq 1 ] || limit=$(( 10#$limit * scale ))
   case "$poll" in
     ''|*[!0-9.]*|*.*.*|.)
       echo "$_suite_deadline_label: SUITE_WALL_POLL='$poll' is not a number of seconds. Refusing to run rather than guessing how often to look." >&2
