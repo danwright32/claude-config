@@ -24,7 +24,7 @@ the inline code runs itself is the starter's. It is then one of:
 Each miss is printed as `MISS: <path> ran gh <word> (<n> calls)`, and the check exits 1 when there is
 any, 0 when none, 2 when called wrongly, and 3 when the check itself crashed (a root git cannot
 list, a scan that raised), so a crash is never read as a miss found. A call with no file found is
-printed with the parent chain it had and does not fail the check: no file can be held against the
+printed with its nearest parent's command line and does not fail the check: no file can be held against the
 scan for it. A file of records
 that is missing or empty counts no call, and a run with none says nothing was checked rather than
 passing quietly (L98).
@@ -61,11 +61,10 @@ def read_records(paths):
             parts = line.split("\t")
             if len(parts) != 4:
                 continue
-            debug, _, args, chain = parts
+            _, _, args, chain = parts
             calls.append({
-                "args": [a for a in args.split("\037")[1:]],
+                "args": args.split("\037")[1:],
                 "chain": [c for c in chain.split("\036")[1:] if c],
-                "debug": debug,
             })
     return calls
 
