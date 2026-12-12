@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# When the bigger is better guard's proofs run. They are real headless sessions, about 73 seconds
-# of them, so they run only when a change touches a file they exercise, and every other push is
-# spared their usage and time.
+# When the bigger is better guard's proofs run. They are real headless sessions (about 73 seconds
+# of them, measured on 2026-12-12), so they run only when a change touches a file they exercise,
+# and every other push is spared their usage and time.
 #
 # tests/bigger-is-better-proofs-touched.sh decides, from the files that differ between the
 # checkout as it stands and where it left origin/main, and tests/test-bigger-is-better-proofs.sh

@@ -11,7 +11,7 @@
 #   proofs_exercises <path>    whether a path, as git prints it, is one of them
 #   proofs_touched <root>      sets PROOFS_TOUCHED_WHY, a clause that says what it found, and returns
 #                                0  a file the proofs exercise differs: run them
-#                                1  files were read and none is one the proofs exercise: do not
+#                                1  every differing file was read and none is one the proofs exercise: do not
 #                                2  it could not be told: run them
 #
 # The change is every file that differs between the checkout as it stands (its commits, what is

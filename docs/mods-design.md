@@ -13098,8 +13098,8 @@ in the issue.
   - On CI the same rule runs: the checkout there has its whole history, a pull request's run,
     which is a detached merge commit of main and the branch, is read against `origin/main`,
     and a push to main from the commit before the push. The cadence suite builds both shapes
-    with real git. Not seen on CI: this rule has not yet run there, so whether that checkout
-    knows `origin/main` is not measured; where it does not, the proofs run.
+    with real git. Where a checkout does not know `origin/main`, whether a change touches the
+    guard cannot be told, and the proofs run.
   - Once a day they run whatever changed: `.github/workflows/mods-on-newest-claude-code.yml`
     runs the suite on the newest Claude Code release with `BIB_PROOFS_ALWAYS=1`, into
     `proofs.log`, which the report reads beside the mods' logs. With the rule above, no pull
