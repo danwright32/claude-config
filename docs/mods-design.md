@@ -12929,8 +12929,11 @@ in the issue.
   pass that has ended, a notes or docs exemption and a push from a worktree built on no branch
   are still refused, and so is a call sent before the start has written the marker. The weekly
   review counts these under "At the first change". A branch whose stored pass ended at a merge
-  gets none, and a repository git could not list is said and not tried again, since a later try
-  would seed jobs begun after the day.
+  gets none. A repository git could not list is said, gets no pass, and is read again at a later
+  session start until it is read once ("A repository the baseline could not read is tried
+  again" below, #5052). As first built it was said and never tried again, on the reasoning that
+  a later try would seed jobs begun after the day; a later try now counts each branch by the day
+  the baseline was first seeded, so it does not.
 - **Which branches the baseline counts.** As first built it passed every local branch with
   commits its default branch lacks. In a squash merge repository an old merged branch still on
   disk holds such commits for ever, so that rule passed 127 of this repository's 134 local
@@ -12998,17 +13001,90 @@ in the issue.
   answering, so the question is not asked after it and the repository is counted under both:
   as first built a GitHub outage cost two waits a repository, which across ten repositories
   could pass the 10 minutes after which another session start takes the seeding over.
-- **A Mac seeded before this rule keeps what it was given.** The baseline runs once on a Mac
-  and is not run again for the new rule: the passes the older rule gave, old merged branches
-  included, stand until each branch's pull request merges. A seeded pass is a lasting one,
-  which the clearing out of old passes leaves alone until it has ended, so the pass of a branch
-  that never merges again stays, and nothing withdraws it. The work MacBook was seeded on
-  2026-12-12 at 10:47 AM ET under the older rule, so there the new rule takes no pass away:
-  of this repository's 95 recent branches GitHub held a merged pull request for 92, and 33
-  more were older, and every one of them keeps the pass it was given for as long as the
-  branch exists. The review of 2026-12-12 offered a one time withdrawal, said to Dan, of the
-  passes the new rule would not give; the session carrying out his answers kept them, for
-  him to confirm on the pull request.
+- **A Mac seeded under an older rule is seeded again (#5051).** As first built the baseline ran
+  once on a Mac and never again, so a Mac seeded before the 14 day rule kept every pass the
+  older rule gave, old merged branches included, for as long as each branch existed: a seeded
+  pass is a lasting one, which the clearing out of old passes leaves alone until it has ended.
+  Dan chose on 2026-12-12 (issue #5051, his pick at 3:58 PM ET) to end those passes and to have
+  any later change to the rule apply itself. The rule now has a number, `BASELINE_RULE` in
+  `hooks/baseline.ts` (2 today; the rule before the number counts as older than any number),
+  and whoever changes which branches get a pass raises it. The record under `baseline:seeded`
+  stays `v: 1` and gains `rule`, the number it was seeded under, `read`, the main working tree
+  of each repository whose branches were read, `unread`, each repository or checkout that could
+  not be read, and `again`, the take and the result of the latest later run (`at`, `session`,
+  then `done`, `added`, `ended`). A guard older than these fields reads only `done`, which
+  stays true throughout, so it is not affected and `seedingNow` lets nothing through while a
+  Mac is seeded again. A session start whose record names a lower rule, no rule or a rule that
+  is no whole number seeds the Mac again (`seededAgain`); one whose record names a HIGHER rule
+  does nothing, since a newer guard wrote it and nothing seeds a Mac back under an older rule.
+  A Mac with nothing left to do still costs a session start one plain read of the store.
+  - **What seeding again does.** It reads every repository the first seeding would (the same
+    places), gives each job the rule gives a pass that has none, and only then ends each pass
+    the baseline gave that the rule does not give, so no job the rule passes is without a pass
+    in between. A pass is ended only where all of these hold: it is of kind `predates-guard`,
+    it is live, it sits under its branch's own seeded key, its repository was read in this run,
+    and the rule gives its branch nothing. It is read again with its version just before it is
+    removed, for its kind as well as its version, and removed on that version
+    (`versions.ts` `deleteAt`), so a claim, an exemption or any other pass written over it at
+    any moment stands and is counted under `changedSince`, never as ended. Each pass ended
+    writes one `pass-ended` events line (`why: baseline-rule`, `pass`, `rule`, and `seeded`,
+    when the pass was given), the run writes one `baseline-again` line with every count, and
+    Dan is told once how many were ended, how many stand and how many were given
+    (`againSaid`). The first seeding's `baseline` line and `baselineSaid` are that seeding's
+    alone.
+  - **Ending is removing.** The stored pass is deleted, never marked ended. The pass format's
+    one ending is `merged`: a new ending value would make every older guard fail to read the
+    pass, and the first change refusal says of an ended pass that "its pull request merged, or
+    its pairing is no longer exempt", which would be false here. Removed, the branch reads as
+    `no-pass`, which is exactly what the rule gives it, and the refusal's wording is unchanged.
+    The record of each removal is its `pass-ended` line.
+  - **A branch is counted by the day the baseline was first seeded**, the record's `at`, never
+    by the day it is seeded again (decided by the session carrying out Dan's pick, 2026-12-12).
+    The baseline is the jobs under way when the guard began to refuse on that Mac, so a rule
+    change months later does not end every seeded pass for having sat idle since. It follows
+    that a branch committed to after the first seeding counts as recent, so a branch begun
+    since can get a pass on a later read. The other choice, counting from the day of the later
+    run, ends more.
+  - **It runs once, however many sessions start together.** The record is taken with a
+    conditional write at the version it was read at, so one start of several seeds again and
+    the rest do nothing. No start tries sooner than 10 minutes (`BASELINE_RETAKE_MS`) after the
+    last try. A run over thousands of passes takes minutes (the first seeding of the work
+    MacBook took 3 minutes 40 seconds for 3,426 passes), so the run writes its hold on the
+    record afresh every 2 minutes (`BASELINE_BEAT_MS`, `stillHeld`) and is not taken over while
+    it works; a run that finds its hold taken by another start stops there, before the next
+    repository or the next pass, and what it did stands under the start that took it. Seeding
+    again under the same rule changes nothing.
+  - **What it leaves alone, and says.** A seeded pass in a repository this run could not read,
+    or did not find, is left and counted (`left`). Where GitHub neither lists the open pull
+    requests nor answers the question, an older branch's seeded pass is ended, as a first
+    seeding would have given it none, and the line says GitHub did not answer; keeping those
+    and trying again would try for ever in a repository whose remote is not GitHub. Where a
+    pass cannot be kept or ended because the store fails, the failure is said, the pass still
+    passes, and the record keeps its older rule, so a session start 10 minutes on does all of
+    it again.
+  - **The off switch** (`CLAUDE_BIGGER_IS_BETTER_OFF`) still turns off only the refusal: a Mac
+    is seeded again with it set.
+  - **The work MacBook** was seeded on 2026-12-12 at 10:45 AM ET under the older rule. Read on
+    that day at 4:30 PM ET, its store held 3,422 live seeded passes, in 10 of the 12 repositories that seeding read, far
+    more than the 417 on the personal MacBook that #5051 was filed for. How many of the 3,422
+    the rule ends was not measured before this was written: the count needs each repository's
+    branch tips and GitHub's answers, and the dry run built to take it with the guard's own
+    code was refused by another guard on this Mac.
+- **A repository the baseline could not read is tried again (#5052).** A repository git could
+  not list, or a checkout git could name no main working tree for, gets no pass and is kept in
+  the record's `unread`. A later session start, no sooner than 10 minutes after the last try,
+  reads those places again beside the repositories already read, under the same rule and
+  counting by the day the baseline was first seeded, until each is read once: its jobs then
+  get their passes and it moves to `read`. A place that turns out to be a worktree of a
+  repository already read is not read a second time, and one no longer on disk is no longer
+  tried. Dan was told of each when it first could not be read; a place that still cannot be
+  read is written to the `baseline-again` line (`unread`, `why`) and not said again, or a
+  checkout broken for good would say a failure every 10 minutes of session starts. No
+  repository is ever passed without being read.
+- **What each rule number gives is pinned by a test.** `GIVEN[BASELINE_RULE]` in
+  `tests/baseline.test.ts` holds what each number gives over one fixed set of branches. A
+  change to what the rule gives fails there until the number is raised and a new entry added;
+  an entry is never edited once a Mac may hold its number.
 - **Where 14 days lands here**, read on the work MacBook on 2026-12-12 at about 11:20 AM ET
   from this repository's 128 local branches with commits `origin/main` lacks: 95 had a tip
   committed in the last 14 days and 33 were older, none of the 33 with an open pull request;

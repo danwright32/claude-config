@@ -521,7 +521,8 @@ async function freshOf($: EngineInterface, at: string, session: string): Promise
 type Owed = { whole: true } | { whole: false; unread: string[]; read: string[] }
 type Later = { mark: Record<string, unknown>; version: number; owed: Owed; now: number }
 
-const pathsOf = (v: unknown): string[] | undefined => (Array.isArray(v) && v.every((x): x is string => typeof x === 'string') ? v : undefined)
+// A list of places as a record keeps one, or undefined where what it keeps is no list of texts.
+const placesKept = (v: unknown): string[] | undefined => (Array.isArray(v) && v.every((x): x is string => typeof x === 'string') ? v : undefined)
 
 // What the record of a seeded Mac leaves to do, or undefined where it leaves nothing. A record
 // that names a rule newer than this guard has was written by a newer guard, whose sessions act on
@@ -530,8 +531,8 @@ function owedOf(mark: Record<string, unknown>): Owed | undefined {
   const rule = mark.rule
   if (typeof rule !== 'number' || !Number.isSafeInteger(rule) || rule < BASELINE_RULE) return { whole: true }
   if (rule > BASELINE_RULE) return undefined
-  const unread = pathsOf(mark.unread)
-  const read = pathsOf(mark.read)
+  const unread = placesKept(mark.unread)
+  const read = placesKept(mark.read)
   if (unread === undefined || read === undefined) return { whole: true }
   return unread.length === 0 ? undefined : { whole: false, unread, read }
 }

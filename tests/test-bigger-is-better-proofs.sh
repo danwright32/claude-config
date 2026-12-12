@@ -19,7 +19,8 @@
 # guard loaded beside it; the builder's claim; a builder with no dispatch, and one that never
 # claims, each refused; a dispatch that names no issue refused; one agent investigating two items,
 # where a pick on one passes no builder of the other; the merge hold; the away release; the failure
-# line, with git broken and with git too slow to answer; the off switch; the baseline; the
+# line, with git broken and with git too slow to answer; the off switch; the baseline; a Mac seeded under an older rule seeded
+# again, with the pass that rule no longer gives ended and the one it gives standing; the
 # three places a change is written down and never refused (a reviewer's branch, one ending
 # -throwaway and one under review/, a repository under a system temp folder, an agent in a linked
 # worktree on no branch); and the push

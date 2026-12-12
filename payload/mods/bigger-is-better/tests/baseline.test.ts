@@ -713,6 +713,21 @@ test('#5051: a claim that lands on a seeded pass just as the seeding again ends 
   expect(await edit(w, $)).toEqual(RAN)
 })
 
+test('#5051: a claim that lands on a seeded pass after the seeding again found it and before it reads it to end it stands: the pass is read again for its kind, not only its version, and the claim is not counted as ended', KIT, async ($, on) => {
+  const w = mac($, on, '3-old-idea', [3])
+  w.land(BASELINE_KEY, OLDER)
+  const subject = `${APP}@3-old-idea`
+  await landSeeded(w, subject, `${APP}@4-other-old`)
+  w.tctl.raceAtRead = { key: await seededKey(subject), value: keptPass(subject, 'claimed') }
+  w.tctl.aheadOf = { [APP]: [{ branch: '3-old-idea', tip: OLD }, { branch: '4-other-old', tip: OLD }] }
+  await start($, w)
+  expect(passes(w).map(p => [p.subject, p.kind])).toEqual([[subject, 'claimed']])
+  expect(endedLines(w).map(l => l.subject)).toEqual([`${APP}@4-other-old`])
+  expect(againLines(w)[0]).toMatchObject({ ended: 1, changedSince: 1, unended: 0 })
+  expect(failures(w)).toEqual([])
+  expect(await edit(w, $)).toEqual(RAN)
+})
+
 test('#5051: seeding again under the same rule changes nothing: a later start asks git for no branch and says nothing, and a seeding again run a second time over the same passes ends none and gives none', KIT, async ($, on) => {
   const w = mac($, on, '3-old-idea', [3])
   w.land(BASELINE_KEY, OLDER)

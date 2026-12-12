@@ -686,6 +686,8 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     deleteFails?: boolean
     // A writer that got to a key first, once: its value lands before the next conditional delete there.
     raceAtDelete?: { key: string; value: unknown }
+    // A writer that got to a key first, once: its value lands before the next versioned read there.
+    raceAtRead?: { key: string; value: unknown }
     // A store that answers a versioned read with no version, as an engine without them would.
     noVersions?: boolean
     // The one versioned read the store refuses, counted from the next: 1 is the next one.
@@ -892,6 +894,12 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     if (tctl.readsLeft !== undefined && faulted(e.key)) {
       if (tctl.readsLeft === 0) return { deny: 'the store could not be read' }
       tctl.readsLeft -= 1
+    }
+    if (tctl.raceAtRead !== undefined && tctl.raceAtRead.key === e.key) {
+      const first = ver(e.key)
+      store[e.key] = copy(tctl.raceAtRead.value)
+      versions[e.key] = first + 1
+      tctl.raceAtRead = undefined
     }
     return tctl.noVersions ? { value: copy(store[e.key]) } : { value: copy(store[e.key]), version: ver(e.key) }
   }
