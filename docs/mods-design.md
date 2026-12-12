@@ -9677,7 +9677,9 @@ on a merge that grew past the version picked.
   back.
 - **A reviewer's branch.** The orchestrate skill puts a reviewer's worktree on a branch of one
   shape. That shape is the constant `REVIEWER_BRANCH_SHAPE` in `hooks/agents.ts`, and the test of
-  a branch is built from it, so there is one spelling. The watcher judges no change on such a
+  a branch is built from it, so there is one spelling: a branch is a reviewer's when it is in the
+  folder the shape opens with (`REVIEW_FOLDER`, `review/`), whatever follows, or ends as the shape
+  does (`THROWAWAY_ENDING`), whatever comes before. The watcher judges no change on such a
   branch and writes one `not-judged` line for each in a session. The orchestrate skill's suite
   reads the constant and fails when the brief spells a reviewer's branch another way.
 - **Two hooks on the claim tool.** The claim tool has the hook `hooks/passes.ts` registers and
@@ -9692,7 +9694,8 @@ on a merge that grew past the version picked.
   `KEEP_DAYS` is this part's choice. Dan's answer of 2026-12-02 quoted above was about offers and
   passes, and was not asked about these records.
 - **What this part does not see or stop.** A reviewer's branch is named by whoever makes the
-  branch, so any agent that puts its worktree on a branch of that shape is not judged; the
+  branch, so any agent that puts its worktree on a branch under `review/`, or on one with the
+  shape's ending, is not judged; the
   `not-judged` lines are the count of them. With nobody at the prompt there is no answer to
   dispatch under: the session releases the offer with the release tool (#4181) and dispatches
   the builder under `released` (#4331), and the builder claims as any builder does. The dispatch names
@@ -12862,10 +12865,14 @@ in the issue.
      refusal of the push, not a merge hold, because the push is the one step of that work the
      hook reads ahead of its run. Not seen: a push a script runs, and a push that names those
      commits from another checkout (the main checkout pushing a branch made in the worktree). A
-     reviewer's throwaway branch still pushes, as rule 2 says.
-  2. Any branch ending `-throwaway` is a reviewer's throwaway branch (`agents.ts`
-     `isReviewerBranch`), logged `not-judged` with `why: reviewer-branch`. A branch that only
-     holds the word is not one.
+     reviewer's branch still pushes, as rule 2 says.
+  2. Any branch under `review/`, and any branch ending `-throwaway`, is a reviewer's branch
+     (`agents.ts` `isReviewerBranch`), logged `not-judged` with `why: reviewer-branch`. A branch
+     that only holds either word elsewhere in its name is not one. The rule began as the ending
+     alone, which left an agent on `review/<number>-<round>-lab-<word>` refused, and Dan widened
+     it on 2026-12-12 (#4185): "Widen rule 2 to every review/ branch, and leave the 6 main
+     session lines held (a main session at the prompt can give its exemption)". Those 6 lines
+     are a main session's in a linked worktree on no branch, which rule 1 still refuses.
   3. A repository whose main working tree is under a system temp folder (`watcher.ts` `TEMP`:
      `/tmp`, `/var/tmp` and the per user folder under `/var/folders`, with or without `/private`,
      which is where Claude Code keeps a session's scratchpad too) is logged `not-judged` with
@@ -12906,7 +12913,9 @@ in the issue.
   start after the mod arrives, ahead of the slower start work. It looks in every folder a
   `loaded` line names, every project of `~/.claude/projects.local.txt` and the folder the
   session started in, and gives a pass of kind `predates-guard` to every local branch with
-  commits its default branch lacks and to the head branch of every open pull request gh lists.
+  commits its default branch lacks whose tip was committed in the 14 days before the seeding,
+  unless it has no commit since its newest pull request merged, and to the head branch of every
+  open pull request ("Which branches the baseline counts" below).
   A folder under a system temp folder or no longer on disk is left out before mod-kit is asked
   about it, and a checkout git can name no main working tree for is said ("find the repository
   of ...") and named in the line's list of what could not be read. The start that took the
@@ -12921,9 +12930,91 @@ in the issue.
   are still refused, and so is a call sent before the start has written the marker. The weekly
   review counts these under "At the first change". A branch whose stored pass ended at a merge
   gets none, and a repository git could not list is said and not tried again, since a later try
-  would seed jobs begun after the day. In a squash merge repository an old merged branch still on disk reads as
-  a job and gets a pass: that is the choice that refuses less, and it is listed for Dan in the
-  pull request.
+  would seed jobs begun after the day.
+- **Which branches the baseline counts.** As first built it passed every local branch with
+  commits its default branch lacks. In a squash merge repository an old merged branch still on
+  disk holds such commits for ever, so that rule passed 127 of this repository's 134 local
+  branches on the work MacBook. Dan's answer of 2026-12-12 (#4185): "Count only branches with a
+  commit in the last 14 days, plus open pull request branches (old merged branches get no
+  pass)". So a local branch counts only when its tip was committed no more than
+  `BASELINE_RECENT_DAYS` (14) days before the seeding: the tip's committer time, read with
+  `git for-each-ref --format='%(committerdate:unix) %(refname:short)'`, against the clock's
+  reading when the seeding began (`$.clock.now()`, which a test sets). Exactly 14 days counts,
+  and so does a tip committed after that reading by a clock that differs. The head branch of an
+  open pull request counts whatever its age. A line of git's with no time to read is never
+  taken for a recent branch: the repository is said as one whose branches could not be read,
+  and no branch there gets a pass. An older branch with no open pull request gets none, the
+  `baseline` line counts those under `old` beside `days`, the window it was seeded with, and
+  the line to Dan says how many and that work picked up again on one needs a pass first. A
+  `seeded` line's `why` is `recent-commit` or `open-pull-request`; a line written before this
+  rule says `commits-ahead`.
+- **A branch whose pull request has merged gets no pass either.** The 14 days alone left most
+  of the old rule's passes standing here: on 2026-12-12 at 11:49 AM ET, 95 of this
+  repository's 128 local branches with commits `origin/main` lacks had a tip inside 14 days,
+  and GitHub held a merged pull request for 92 of those 95 (350 pull requests merged here in
+  those 14 days). So the session that carried out Dan's answer above ("old merged
+  branches get no pass") added, for him to confirm: a branch that would get a pass for a
+  recent commit alone gets none where GitHub holds a merged pull request whose head is that
+  branch name. That left 3 of the 95 under the rule as first built, which matched by name
+  alone. One question names up to 100 branches (`MERGED_ASK`), each handed to
+  `gh api graphql` as a variable, through `askAnyAccount` like the list of open pull requests,
+  with no other helper between; the 95 here took one question and 1.8 seconds as first built.
+  A repository with no remote, or with no branch to ask about, is not asked. The `baseline`
+  line counts the branches given none under `merged`, and the line to Dan says how many.
+- **The question stands by itself, and a merge ends only the work before it (review of
+  2026-12-12).** As first built the question asked only for a count of merged pull requests,
+  of the branches the list of open ones did not name. Two faults followed. Where the list
+  failed and the question answered, a branch with an open pull request and an earlier merged
+  one lost its pass, and the line to Dan said otherwise. And any merged pull request of any
+  age under a branch's name ended its pass, so a name used again, or a long lived branch
+  merged into the default one again and again (`staging`, `dev`), got none in the gap between
+  two pull requests (L179: a question about work in flight is scoped to the revision it asks
+  about). The question now asks three things of each branch it names:
+  `pullRequests(headRefName:, states: MERGED, last: 1, orderBy: {field: CREATED_AT, direction: ASC}) { totalCount nodes { mergedAt } }`
+  and `pullRequests(headRefName:, states: OPEN) { totalCount }`. A branch is finished only
+  where no pull request of it is open, one has merged, and its tip's commit time is not after
+  that merge. A tip committed after the merge is new work and keeps the pass its 14 days give
+  it. GitHub sorts pull requests by when they were opened and not by when they merged, so
+  the time read is that of the newest opened one that merged; where an earlier one merged
+  later, the time is too early, which passes a finished branch and never holds one under
+  way. Asked once against this repository on 2026-12-12 at about 12:40 PM ET, naming a branch
+  merged that morning and this one: the answer came back in the shape the guard reads. Where
+  gh does not answer, or its answer leaves out a count or a merge time for a branch it was
+  asked about, no branch of that repository is taken as merged: every branch there with a
+  recent commit keeps its pass, the `baseline` line counts the repository under `unchecked`,
+  and the line to Dan names it and says a branch whose pull request has merged may hold a
+  pass there. The other direction, giving none of them a pass, would hold every job in flight
+  in that repository on a day GitHub was down.
+- **A list of open pull requests that failed or may be cut costs no branch on this Mac its
+  pass.** `gh pr list --limit 200` cuts a longer list without a word, so a list of 200 rows
+  is never taken for all of them: its rows still count, and the repository is counted under
+  `unlisted` like one whose list failed. In such a repository the older branches are named in
+  the question too, and one the question says has an open pull request gets its pass
+  (`why: open-pull-request`, with no number). What the list alone can give is a pass for an
+  open pull request whose branch this Mac does not hold, and the line to Dan says so. Where
+  the question fails too, an older branch with an open pull request gets none, and the line
+  says that instead and no longer says the older branches have no open pull request. A gh
+  that is waited on to its 20 seconds listing the pull requests means GitHub is not
+  answering, so the question is not asked after it and the repository is counted under both:
+  as first built a GitHub outage cost two waits a repository, which across ten repositories
+  could pass the 10 minutes after which another session start takes the seeding over.
+- **A Mac seeded before this rule keeps what it was given.** The baseline runs once on a Mac
+  and is not run again for the new rule: the passes the older rule gave, old merged branches
+  included, stand until each branch's pull request merges. A seeded pass is a lasting one,
+  which the clearing out of old passes leaves alone until it has ended, so the pass of a branch
+  that never merges again stays, and nothing withdraws it. The work MacBook was seeded on
+  2026-12-12 at 10:47 AM ET under the older rule, so there the new rule takes no pass away:
+  of this repository's 95 recent branches GitHub held a merged pull request for 92, and 33
+  more were older, and every one of them keeps the pass it was given for as long as the
+  branch exists. The review of 2026-12-12 offered a one time withdrawal, said to Dan, of the
+  passes the new rule would not give; the session carrying out his answers kept them, for
+  him to confirm on the pull request.
+- **Where 14 days lands here**, read on the work MacBook on 2026-12-12 at about 11:20 AM ET
+  from this repository's 128 local branches with commits `origin/main` lacks: 95 had a tip
+  committed in the last 14 days and 33 were older, none of the 33 with an open pull request;
+  4 tips were between 12 and 16 days old. So the rule gives 33 fewer passes there than the
+  older one, and the 95 are mostly branches merged by a squash in the last two weeks, which
+  still read as under way. Not measured: any other repository, and the personal MacBook.
 - **A settled design spec that records no how far round is refused** by the maker, as
   [a settled design binds its pick](#a-settled-design-binds-its-pick-4183-built-2026-12-03)
   now says. Phase 7 shipped it as a warning.
@@ -12956,6 +13047,70 @@ in the issue.
   in the caller's repository. The suite runs the proofs with those variables naming an unrelated
   repository and checks it is left as it was made. Each proof and what it showed
   is under [what was measured](#what-was-measured-of-the-refusing-paths).
+- **When the proofs run.** Only when the change touches a file they exercise (Dan, 2026-12-12,
+  #4185: "Only when a change touches the guard files (saves the usage and time on every other
+  push)"). The rule is `tests/bigger-is-better-proofs-touched.sh`, which the suite asks before
+  it starts anything, and `tests/test-bigger-is-better-proofs-cadence.sh` holds it in throwaway
+  repositories with real git.
+  - What they exercise (`proofs_exercised_paths`): the guard's folder
+    `payload/mods/bigger-is-better/`; the mods a proof loads beside it (`PROOFS_MODS`, such as
+    mod-kit and the design round guard); the suite, its script
+    `tests/bigger-is-better-proofs.py`, the rule itself and the stand in model
+    `tests/sleep-real-engine-model.py`; the libraries that bound the suite (`suite-deadline.sh`,
+    `hang-wait.sh` and the libraries the first loads); and what decides which Claude Code CI runs
+    them on, which is CI's folder `.github/` (the pinned version and every workflow) and
+    `tools/install-claude-code.sh`. So any change under `.github/` runs the proofs. The list
+    holds the folder because `tools/test-install-claude-code.sh` lets the installer alone name
+    the pinned version file. The skill, the README and this file are not among them. The
+    cadence suite fails when the proofs suite or its script names a library, file or mod the
+    list lacks, and the suite copies its mods from the list's own `PROOFS_MODS`.
+  - What the change is: every file that differs between the checkout as it stands (commits,
+    staged and unstaged edits, new files git does not ignore) and the branch's merge base with
+    `origin/main`. What main gained after the branch was cut is not the branch's. A deleted
+    file counts, and a renamed one under both paths.
+  - On main itself there is no such difference, so the change is the head commit, read against
+    its first parent, which for a merge commit is main as it was before the merge: a merge
+    that touched the guard is proved once more on main, and any other is not. A push to main
+    can carry several commits, so where `BIB_PROOFS_BEFORE` names the commit main was at
+    before the push, the change is everything since that commit. CI hands it to every suite
+    (`github.event.before`, in `tests.yml`); on a pull request it is empty, and on a branch
+    with commits of its own it narrows nothing. It must be a hash, a commit the checkout
+    holds, not the head commit, and one the head commit descends from.
+  - When it does not run, the suite prints one line, `SUITE-PART-UNMEASURED the bigger is
+    better guard's refusing paths on the real Claude Code: not run by its cadence rule, since
+    none of the N files that differ from origin/main (<commit>) is one the proofs exercise`,
+    with how to run them anyway, and `SUITE-RESULT passed=0 failed=0`. The runner counts that
+    as a part not measured, names it in its summary and never counts it as a pass.
+  - CI's summary of what a run left untested compares each suite with main's last run, and a
+    run skipped by this rule is no loss of coverage. The words "not run by its cadence rule"
+    are the mark: `tools/ci-unmeasured-summary.sh` holds them as `CADENCE_MARK`, lists such
+    a part with the rest, leaves it out of the comparison on both sides and says how many it
+    left out. So a pull request that skipped the proofs is not told it left more untested
+    than a main whose last commit ran them, and a main that skipped them does not hide a
+    proof a later run could not measure. A run switched off another way
+    (`BIB_PROOFS_REAL_ENGINE=0`) does not say those words and is compared as before. A test
+    on each side holds the words equal.
+  - It runs wherever git cannot tell (no git, a tree that is not the root of a checkout, no
+    `origin/main`, no merge base, a head commit with no parent, a commit before the push that
+    fails one of the conditions above, a git command that fails), and whenever it is asked
+    for: `BIB_PROOFS_ALWAYS=1`, a proof named as an argument, or `BIB_PROOFS_MOD`. Every git
+    call of the rule drops the caller's git variables, for the reason the sessions do.
+  - On CI the same rule runs: the checkout there has its whole history, a pull request's run,
+    which is a detached merge commit of main and the branch, is read against `origin/main`,
+    and a push to main from the commit before the push. The cadence suite builds both shapes
+    with real git. Where a checkout does not know `origin/main`, whether a change touches the
+    guard cannot be told, and the proofs run.
+  - Once a day they run whatever changed: `.github/workflows/mods-on-newest-claude-code.yml`
+    runs the suite on the newest Claude Code release with `BIB_PROOFS_ALWAYS=1`, into
+    `proofs.log`, which the report reads beside the mods' logs. With the rule above, no pull
+    request meets a release nobody pinned, so this run is the only place the proofs do. It
+    also sets `BIB_PROOFS_MUST_MEASURE=1`, which turns whatever could not be measured, the
+    whole run or one proof, into a failure: a release that hangs every session leaves the
+    suite unmeasured, exiting 0, and that day would otherwise be green. The sessions talk
+    to a stand in model on the runner, so the run costs no tokens.
+  - The lever not pulled: the two checks the suite makes of its own script with no session
+    (a proof name that matches none, and the git variables a session is handed) are skipped
+    with the rest, though they cost under a second.
 - **What no headless session can prove.** The turn end hold holds only with somebody at the
   prompt, and its run is in `payload/mods/bigger-is-better/tests/live-run-4181.txt`. The
   exemption line on a real screen and over Remote Control waits for Dan, and so does the check
@@ -12988,6 +13143,22 @@ that a session is handed none of the caller's git variables, and one that the un
 repository the run's git variables name is left as it was made. With those variables set and
 the script as it was at e0ce77bb2, which handed them on, the two proofs run (hold and claim,
 and the push of what was let through) failed 5 of their 6 checks.
+
+Run a fifth time after Dan's three answers of 2026-12-12 were built, on Claude Code 2.1.346 on
+the work MacBook on 2026-12-12, finishing at 12:26 PM ET, the suite at 4d87c9f7e passed 49 of
+49 checks: the 46, one that a Write on a `review/` branch is never refused, one that a Write on
+a branch a month old, which the baseline gave no pass, is held, and one that a branch
+committed to that day whose pull request has merged gets no pass. The run started because the
+branch changes the guard's own files, which the suite said in its first line. Given the guard
+as it stood one commit back, at dffe45d59, the baseline's proof failed 2 of its 8 checks: the
+merged branch got a pass, so the line counted 2 jobs and no merged branch.
+
+Run a sixth time after the fixes for the review of those three answers, on Claude Code 2.1.346 on
+the work MacBook on 2026-12-12, finishing at 1:21 PM ET, the suite at d8f5f568e passed 50 of 50
+checks: the 49, and one that a branch committed to after its pull request merged keeps its pass
+as new work, as does one the question to GitHub says has an open pull request though the list
+of open ones left it out. The run started because the branch changes a workflow under
+`.github/`, which the suite said in its first line.
 
 - **Hold and claim.** A Write on `12-faster-report` with no pass was answered "Held by the
   bigger is better guard: new.txt is in 12-faster-report in repo, which has no pass, so this
@@ -13032,10 +13203,25 @@ and the push of what was let through) failed 5 of their 6 checks.
   `baseline` line was written about 0.8 seconds after `loaded`, and a Write sent 50 ms after
   the start was judged before it and held. Since the review's fixes such a Write is let through
   while the seeding runs, as the second run showed in five proofs, and only a call sent before
-  the start has written its marker is still held.
+  the start has written its marker is still held. Since the baseline counts a branch by its
+  age (the fifth run): beside that branch the home's repository held one whose tip real git
+  had committed 30 days before, with no pull request. The `baseline` line read 1 job and
+  `old: 1`, the session was shown "gave no pass to the 1 older branch", and a Write on the old
+  branch in a second session was held (`why: no-pass`). Given the guard as it stood at bf99697
+  the same proof failed: the old branch got a pass and the Write ran. Since a branch whose pull
+  request has merged gets no pass (the fifth run too): the repository also held a branch
+  committed to that day, and a stand in for gh answered that it had a merged pull request and
+  that no pull request was open. gh was asked once, about the two recent branches and not the
+  month old one, the `baseline` line read 1 job, `old: 1` and `merged: 1` with nothing
+  unlisted or unchecked, and the session was shown "gave no pass to the 1 branch there whose
+  pull request has merged".
 - **Never refused.** A Write on `probe-12-throwaway`, one in a repository under
   `/var/folders/.../T`, and a subagent's in a linked worktree on no branch each ran and wrote
   one `not-judged` line (`reviewer-branch`, `scratch-repository`, `worktree-on-no-branch`).
+  Since rule 2 covers every `review/` branch (the fifth run): a Write on
+  `review/12-1-lab-clean`, in a second session of the first of those homes, ran and wrote one
+  `not-judged` line (`reviewer-branch`). Given the guard as it stood at bf99697 that Write was
+  held.
 - **A push of what was let through** (the third run). A subagent wrote a file in a linked
   worktree on no branch, and its `git push origin HEAD:refs/heads/quick-fix` from there was
   answered "Held by the bigger is better guard: this pushes from the detached checkout
@@ -13053,12 +13239,14 @@ and the push of what was let through) failed 5 of their 6 checks.
   the rule reads the entry point and waits 10 minutes.
 - **The checks before the change**, read on 2026-12-11 from the guard's own log of 2026-12-02
   to 2026-12-11: 297 would have held lines, 356 unseen changes and 5,587 unjudged. 97 of the 297
-  were misreads, 77 of them by agents with no way through. 88 of the 97 are in a shape the seven
-  rules let through, and 9 are in two shapes no rule covers (6 by a main session in a linked
-  worktree on no branch, 3 by agents on a `review/<n>-<round>-lab-<word>` branch), which stay
-  refused and are listed for Dan in the pull request.
-- Not measured: an interactive session, a real screen, Remote Control, the personal MacBook,
-  and the suite on CI.
+  were misreads, 77 of them by agents with no way through. 88 of the 97 were in a shape the seven
+  rules let through as first built, and 9 were in two shapes no rule covered (6 by a main session
+  in a linked worktree on no branch, 3 by agents on a `review/<n>-<round>-lab-<word>` branch).
+  Dan's answer of 2026-12-12 widened rule 2 to every `review/` branch, so 91 of the 97 are now
+  let through and the 6 main session lines stay refused: a main session at the prompt can
+  declare its exemption.
+- Not measured by the proofs: an interactive session, a real screen, Remote Control and the
+  personal MacBook.
 
 ## Not design decisions
 

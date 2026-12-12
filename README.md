@@ -11210,7 +11210,11 @@ any are left out its last line says how many more there are and that the run's s
 all. The run is compared, suite by suite, with the record of main's last green
 full run, kept in the Actions cache under `claude-config-untested-main-`: a run that left more
 untested says so on the summary's first line and in a second notice,
-`Not tested by the checks and more than on main`, held to the same length the same way. A part that handed back no record is named, and
+`Not tested by the checks and more than on main`, held to the same length the same way. A part
+its suite skipped by its own cadence rule, as the bigger is better guard's proofs are when a change
+does not touch the guard (#4185), is listed with the rest and left out of that comparison on both
+sides, and the summary says how many: the tool knows such a part by the words
+"not run by its cadence rule" in its reason (`CADENCE_MARK`). A part that handed back no record is named, and
 such a run is neither compared nor kept as main's baseline. None of it can turn a run red: the tool
 exits 0 and every step it adds continues on an error. `merge-when-ready.sh` reads those notices back
 from each check's annotations before it merges and prints them, so a merge's log says what its green
@@ -17786,7 +17790,8 @@ through (offer and claim, claim an offer already answered, declare an exemption;
 where nobody is at the prompt; for an agent, claim under its dispatch or build nothing and hand
 both versions back) and writes one `held` line a session for a subject, a reason and a tool. Never
 refused, each written down in its place: an agent in a linked worktree on no branch, a branch
-ending `-throwaway`, a repository whose main working tree is under a system temp folder (all three
+under `review/` or ending `-throwaway`, a repository whose main working tree is under a system
+temp folder (all three
 `not-judged`), a tool that names a path and is not one of those five (judged once it has returned),
 a call the hook cannot judge (`unjudged`, with the failure said: a command that may change files
 behind a `cd` mod-kit could not follow, a `git push` it cannot place, or a call made while scope
@@ -17803,15 +17808,41 @@ read once, at the start, and set or taken away later changes nothing in that ses
 started from an off one inherits it and is off too. The start writes a `switched-off` line and says
 so, the watcher still writes what it would have held, and the weekly line counts the session
 starts it was set in. At the first session start on each Mac the guard gives a pass to every job
-already under way (a branch with commits its default branch lacks, or an open pull request) and
-says how many. While that seeding is under way, for up to 10 minutes, a change held only for the
+already under way and says how many: a branch with commits its default branch lacks whose tip was
+committed in the 14 days before that start, or the branch of an open pull request whatever its age
+(Dan, 2026-12-12, #4185: "Count only branches with a commit in the last 14 days, plus open pull
+request branches (old merged branches get no pass)"). An older branch gets none, and neither does a
+branch with a commit in those 14 days that has no open pull request and no commit since its newest
+pull request merged, since a branch merged by a squash days ago is a finished job. A branch
+committed to after that merge holds new work and is judged by the 14 days like any other. The line
+says how many there were of each, and work picked up again on one needs a pass like any new job.
+Where GitHub does not say which branches have a merged pull request, the branches with a recent
+commit keep their passes and the line names the repository; where it does not list every open pull
+request (the list fails, or is as long as the 200 asked for), the older branches are asked about by
+name, so one with an open pull request still gets its pass, and the line names the repository. A
+Mac seeded before that rule is not seeded again and keeps the passes it was given, old and merged
+branches included: the rule takes no pass away. While that seeding is under way, for up to 10
+minutes, a change held only for the
 lack of a pass is let through (`let-through`, `why: baseline-seeding`). The review script
 counts those beside the ones let through while asleep ("Let through where it would have held");
 the weekly line counts neither. At each start
 with somebody at the prompt it names, once, the sessions open since before it arrived, which do
 not load it until they are restarted. `tests/test-bigger-is-better-proofs.sh` runs each refusing
 path once on the real Claude Code, in a headless session with a stand in model; what it showed is
-in `docs/mods-design.md`, "What was measured of the refusing paths". What the watcher still does
+in `docs/mods-design.md`, "What was measured of the refusing paths". It runs only when the change
+touches a file the proofs exercise (the guard's folder, the mods loaded beside it, the proofs' own
+files and what bounds them, and what decides which Claude Code CI runs them on: everything under
+`.github/` and `tools/install-claude-code.sh`), read from what differs between the checkout and
+where its branch left `origin/main`, and on main itself from the head commit, or on CI from the
+commit main was at before the push, which CI hands over in `BIB_PROOFS_BEFORE`, so a push of
+several commits is read whole (Dan, 2026-12-12, #4185: "Only when a
+change touches the guard files (saves the usage and time on every other push)"). Otherwise it
+starts nothing and prints one `SUITE-PART-UNMEASURED` line saying it was not run by its cadence
+rule and why, which is never counted as a pass; `BIB_PROOFS_ALWAYS=1` runs it anyway, and it runs
+wherever git cannot tell what the change touches. The daily run on the newest Claude Code runs it
+whatever changed, with `BIB_PROOFS_MUST_MEASURE=1`, under which anything it could not measure is a
+failure. The rule is `tests/bigger-is-better-proofs-touched.sh`, held by
+`tests/test-bigger-is-better-proofs-cadence.sh`. What the watcher still does
 not see is in `docs/mods-design.md`, "The
 watcher reads what a command changed (#4206)". An end waits for the watcher (#4333): a call not yet
 judged when a session ends is judged by the end itself, because the timer behind it never fires in
@@ -17883,9 +17914,11 @@ a builder as to the main session (#4768). Every line of the decisions file that 
 replaced something lists it under `replaced`, in one shape whichever tool wrote it. A
 claim under a release or an urgent patch keeps a record beside its pass (`hooks/handed.ts`), so the
 agent's branch is judged at its merge as the main session's own: the deeper fix comes due when that
-branch merges, and a released job is sized against the version asked for. A reviewer's throwaway
+branch merges, and a released job is sized against the version asked for. A reviewer's
 branch is not judged, and is logged `not-judged` once a session: its shape is one constant in
-`hooks/agents.ts`, which the orchestrate skill's suite reads its brief against. Dispatch records
+`hooks/agents.ts`, which the orchestrate skill's suite reads its brief against, and every branch
+under the `review/` that shape opens with counts as one, as does every branch that ends as it does
+(Dan, 2026-12-12, #4185: "Widen rule 2 to every review/ branch"). Dispatch records
 `KEEP_DAYS` days old go at a session start, and so do the records beside an agent's pass that old,
 once the pass is gone or has ended. Its passes need Claude Code 2.1.333 or newer: on an older one
 none is kept, and it says once a session that this Claude Code is too old for it to judge changes
@@ -18270,7 +18303,12 @@ change the version line in `.github/claude-code-version` and open a pull request
 Once a day (6:17 AM ET in winter), `.github/workflows/mods-on-newest-claude-code.yml` installs the
 newest release and runs the real tree's parts and the load test on it, so a release that breaks a
 mod is found within a day without turning any pull request red (it never runs on a push or a pull
-request). A passing day posts
+request). It runs the bigger is better guard's proofs there too
+(`tests/test-bigger-is-better-proofs.sh`, #4185), asked for by name and into a `proofs.log` of
+their own: a pull request runs them only when it touches the guard, and on the pinned version, so
+this is the one run where they meet a new release. A proof that could not be measured fails that
+run (`BIB_PROOFS_MUST_MEASURE=1`), and a failing proof names bigger-is-better among the failing
+mods. A passing day posts
 nothing. A failing day opens one issue (labels `priority-p1`, `bug`, `mods`, milestone Ungrouped)
 naming the version and the failing mods, or, while that issue is open, comments on it instead
 (`tools/report-mods-on-newest-claude-code.sh`). Only the job that posts has write access, and it

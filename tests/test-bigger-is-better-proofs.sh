@@ -20,8 +20,9 @@
 # claims, each refused; a dispatch that names no issue refused; one agent investigating two items,
 # where a pick on one passes no builder of the other; the merge hold; the away release; the failure
 # line, with git broken and with git too slow to answer; the off switch; the baseline; the
-# three places a change is written down and never refused (a branch ending -throwaway, a
-# repository under a system temp folder, an agent in a linked worktree on no branch); and the push
+# three places a change is written down and never refused (a reviewer's branch, one ending
+# -throwaway and one under review/, a repository under a system temp folder, an agent in a linked
+# worktree on no branch); and the push
 # of what an agent built in such a worktree, refused there on no branch and once put on a branch,
 # and not refused from a worktree made again at the same path.
 #
@@ -41,6 +42,20 @@
 # given the guard as it was before it refused, the first proof fails. BIB_PROOFS_SHOW=1 prints
 # what every call of every session was answered. Proof names as arguments run only those, and a
 # name that is no proof's fails the run with no proof run.
+#
+# When it runs: the proofs are real sessions that cost usage and time, so only when the change
+# touches a file they exercise, by the rule in tests/bigger-is-better-proofs-touched.sh. The change is what differs between this
+# checkout and where its branch left origin/main, and on main itself the head commit. When none of
+# it is the guard's, the suite starts nothing and says so in one SUITE-PART-UNMEASURED line with
+# the reason, which the runner counts as a part not measured and never as a pass. It runs wherever
+# that cannot be told, and whenever it is asked for: with BIB_PROOFS_ALWAYS=1, with a proof named,
+# or with BIB_PROOFS_MOD. A run skipped by that rule says so in the words CADENCE_MARK holds in
+# tools/ci-unmeasured-summary.sh, which leaves such a part out of its comparison with main's last
+# run: a skip by design is no loss of coverage, and no other unmeasured part uses those words.
+#
+# BIB_PROOFS_MUST_MEASURE=1 makes whatever could not be measured a failure, the whole run or one
+# proof. The daily run on the newest Claude Code sets it: that run is the one place the proofs
+# meet a release nobody pinned, and a run there that measured nothing would otherwise pass.
 set -uo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -60,9 +75,33 @@ suite_deadline_arm || exit $?
 pass=0
 fail=0
 finish() { printf 'SUITE-RESULT passed=%d failed=%d\n' "$pass" "$fail"; [ "$fail" -eq 0 ]; exit $?; }
-unmeasured() { echo "SUITE-PART-UNMEASURED the bigger is better guard's refusing paths on the real Claude Code: $1"; finish; }
+unmeasured() {
+  if [ "${BIB_PROOFS_MUST_MEASURE:-}" = 1 ]; then
+    echo "FAIL: the bigger is better guard's refusing paths were measured on the real Claude Code, which this run requires (BIB_PROOFS_MUST_MEASURE=1): $1"
+    fail=$((fail + 1))
+    finish
+  fi
+  echo "SUITE-PART-UNMEASURED the bigger is better guard's refusing paths on the real Claude Code: $1"
+  finish
+}
 
 [ "${BIB_PROOFS_REAL_ENGINE:-}" = 0 ] && unmeasured "switched off by BIB_PROOFS_REAL_ENGINE=0"
+
+. "$DIR/bigger-is-better-proofs-touched.sh" || {
+  echo "FAIL: $(basename "$0"): bigger-is-better-proofs-touched.sh is missing, so it cannot be told whether this change touches the guard."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+if [ "${BIB_PROOFS_ALWAYS:-}" = 1 ] || [ "$#" -gt 0 ] || [ -n "${BIB_PROOFS_MOD:-}" ]; then
+  echo "Running the proofs because this run asked for them (BIB_PROOFS_ALWAYS=1, a proof named, or BIB_PROOFS_MOD)."
+else
+  proofs_touched "$ROOT"
+  case $? in
+    1) unmeasured "not run by its cadence rule, since $PROOFS_TOUCHED_WHY. BIB_PROOFS_ALWAYS=1 runs them anyway." ;;
+    *) echo "Running the proofs: $PROOFS_TOUCHED_WHY." ;;
+  esac
+fi
+
 if [ -n "${BIB_PROOFS_CLAUDE:-}${MODS_CLAUDE:-}" ]; then
   CLAUDE_BIN="${BIB_PROOFS_CLAUDE:-$MODS_CLAUDE}"
   if [ ! -x "$CLAUDE_BIN" ]; then
@@ -104,7 +143,7 @@ trap cleanup EXIT
 
 # Copies, so the types the engine lays into a loaded mod's folder never land in the checkout.
 mkdir -p "$TEMP/mods"
-for m in mod-kit session-registry area-check ask-before-saving design-round-guard; do
+for m in $PROOFS_MODS; do
   cp -R "$ROOT/payload/mods/$m" "$TEMP/mods/$m" || unmeasured "payload/mods/$m could not be copied to $TEMP"
 done
 cp -R "$MOD" "$TEMP/mods/bigger-is-better" || unmeasured "$MOD could not be copied to $TEMP"
@@ -171,6 +210,7 @@ hang_wait '[ -s "$TEMP/model.port" ]'
 [ -s "$TEMP/model.port" ] || unmeasured "the stand in model did not start within ${HANG_S}s"
 
 echo "Proving on Claude Code $VERSION: one headless session a proof, a stand in model and a ${HANG_S}s deadline each."
+unmeasured_fail=0
 # Read whole before the loop, so the script is a child this shell waits for (#2040).
 proofs_out="$(GIT_DIR="$TEMP/decoy/.git" GIT_INDEX_FILE="$TEMP/decoy/.git/index" GIT_WORK_TREE="$TEMP/decoy" BIB_PROOFS_TEMP="$TEMP/repositories" \
   python3 "$DIR/bigger-is-better-proofs.py" "$WORK" "$TEMP/mods" "$CLAUDE_BIN" "$(cat "$TEMP/model.port")" "$HANG_S" "$TEMP/offer.json" "$@" 2>&1)"
@@ -179,7 +219,13 @@ while IFS= read -r line; do
     '') ;;
     'ok: '*) pass=$((pass + 1)); echo "$line" ;;
     'FAIL: '*) fail=$((fail + 1)); echo "$line" ;;
-    'UNMEASURED: '*) echo "SUITE-PART-UNMEASURED ${line#UNMEASURED: } on Claude Code $VERSION" ;;
+    'UNMEASURED: '*)
+      if [ "${BIB_PROOFS_MUST_MEASURE:-}" = 1 ]; then
+        unmeasured_fail=$((unmeasured_fail + 1))
+        echo "FAIL: ${line#UNMEASURED: } was measured on Claude Code $VERSION, which this run requires (BIB_PROOFS_MUST_MEASURE=1)"
+      else
+        echo "SUITE-PART-UNMEASURED ${line#UNMEASURED: } on Claude Code $VERSION"
+      fi ;;
     'PROOFS '*) counted="$line" ;;
     *) echo "$line" ;;
   esac
@@ -191,6 +237,8 @@ if [ "${counted:-}" != "PROOFS passed=$((pass - named_pass)) failed=$((fail - na
   echo "FAIL: the proofs ran to their end (the script counted '${counted:-nothing}', and this suite read $((pass - named_pass)) passed and $((fail - named_fail)) failed)"
   fail=$((fail + 1))
 fi
+# Added after the script's own count is checked, since that count holds no proof it could not measure.
+fail=$((fail + unmeasured_fail))
 decoy_after="$(decoy_state 2>&1)"
 if [ "$decoy_after" = "$decoy_before" ]; then
   pass=$((pass + 1))

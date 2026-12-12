@@ -709,6 +709,11 @@ jobs:
           # Every part a suite said it could not measure here, with its reason, for the fan in to
           # put on the run's summary (claude-config#3312). The log caps them and nothing reads it.
           HOOK_TESTS_UNMEASURED_FILE: ${{ runner.temp }}/unmeasured.tsv
+          # The commit main was at before this push, for the bigger is better guard's proofs
+          # (claude-config#4185). On main they run only when the change touches the guard, and a
+          # push can carry several commits, so the change there is everything since this commit and
+          # never the last commit alone. Empty on a pull request, which is read against origin/main.
+          BIB_PROOFS_BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
           # Where the first, failing output of a suite that then passed its recheck is kept (#1788),
           # in a folder of this job's own so the step below can upload it (claude-config#3170).
           HOOK_TESTS_FLAKY_OUTPUT: ${{ runner.temp }}/flaky-first-output

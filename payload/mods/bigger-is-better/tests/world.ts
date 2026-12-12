@@ -726,6 +726,16 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     // What GitHub lists as the pull requests that close an issue, by the issue's number, as its
     // GraphQL API answers for them; a string is the error gh fails that question with.
     closers?: Record<string, Record<string, unknown>[] | string>
+    // The branches GitHub holds a merged pull request for, as its GraphQL API answers a question
+    // that names branches, each with when its newest one merged (the test's start where none is
+    // given); a string is the error gh fails that question with.
+    mergedHeads?: (string | { branch: string; at: number })[] | string
+    // The branches that question counts an open pull request for, beside the ones gh lists as open.
+    openHeads?: string[]
+    // The very text gh answers that question with, where it is not the answer it would read.
+    mergedAnswer?: string
+    // How many of those questions gh answers before it fails each later one.
+    mergedFailsAfter?: number
     // git failing to list a checkout's remotes.
     remotesFail?: boolean
     // The programs mod-kit's write reader does not know: asked about a command of one, it answers a run.
@@ -775,7 +785,9 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     prsOnMerge?: Record<string, Record<string, unknown> | string>
     // The local branches git lists as holding commits a repository's default branch lacks, by the
     // repository's main working tree; a string is git's failure. A repository not listed has none.
-    aheadOf?: Record<string, string[] | string>
+    // A branch given by name alone has a tip committed at T0; `tip` is when another's was, in
+    // milliseconds, or the very text git prints for it.
+    aheadOf?: Record<string, (string | { branch: string; tip: number | string })[] | string>
     // The text of the Mac's project list, where it has one.
     projects?: string
   } = { kitFails: [], unreadable: [], writes: {}, pipeline: {}, helper: {}, prs: {}, headFails: [], notes: [], verdicts: {}, lists: {} }
@@ -1064,7 +1076,15 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
       // The local branches with commits a ref lacks, as `git for-each-ref --no-merged=<ref>` prints them.
       if (argv.includes('for-each-ref')) {
         const listed = tctl.aheadOf?.[t.main] ?? []
-        return typeof listed === 'string' ? answer({ exitCode: 128, stdout: '', stderr: listed }) : answer(ok(listed.map(b => `${b}\n`).join('')))
+        if (typeof listed === 'string') return answer({ exitCode: 128, stdout: '', stderr: listed })
+        // Each field the format asks for, as git prints it: the tip's commit time in seconds, then the name.
+        const format = (argv.find(a => a.startsWith('--format=')) ?? '').slice('--format='.length)
+        const line = (b: string | { branch: string; tip: number | string }) => {
+          const { branch, tip } = typeof b === 'string' ? { branch: b, tip: T0 } : b
+          const seconds = typeof tip === 'number' ? String(Math.floor(tip / 1000)) : tip
+          return `${format.replace('%(committerdate:unix)', seconds).replace('%(refname:short)', branch)}\n`
+        }
+        return answer(ok(listed.map(line).join('')))
       }
       throw new Error(`unexpected git: ${argv.join(' ')}`)
     }
@@ -1088,6 +1108,29 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
       const head = argv.indexOf('--head')
       const listed = tctl.lists[head === -1 ? '*' : (argv[head + 1] as string)] ?? []
       return typeof listed === 'string' ? answer({ exitCode: tctl.listExit ?? 1, stdout: '', stderr: listed }) : answer(ok(JSON.stringify(listed)))
+    }
+    if (argv[0] === 'gh' && argv[1] === 'api' && argv[2] === 'graphql' && argv.some(a => a.includes('headRefName'))) {
+      counts.gh.push(argv)
+      const merged = tctl.mergedHeads ?? []
+      const before = counts.gh.filter(a => a[2] === 'graphql' && a.some(x => x.includes('headRefName'))).length - 1
+      if (typeof merged === 'string' || (tctl.mergedFailsAfter !== undefined && before >= tctl.mergedFailsAfter)) return answer({ exitCode: 1, stdout: '', stderr: typeof merged === 'string' ? merged : 'gh: HTTP 502' })
+      if (tctl.mergedAnswer !== undefined) return answer(ok(tctl.mergedAnswer))
+      // Each branch is handed over as a variable of the question, and answered under that variable's
+      // name: its merged pull requests with when the newest merged, and its open ones under `o`.
+      const openList = tctl.lists['*']
+      const open = [...(tctl.openHeads ?? []), ...(Array.isArray(openList) ? openList.map(row => row.headRefName) : [])]
+      const named = argv.flatMap((a, i) => {
+        const field = argv[i - 1] === '-f' ? /^b(\d+)=(.*)$/s.exec(a) : null
+        if (field === null) return []
+        const branch = field[2] as string
+        const held = merged.find(m => (typeof m === 'string' ? m : m.branch) === branch)
+        const at = held === undefined || typeof held === 'string' ? T0 : held.at
+        return [
+          [`b${field[1]}`, { totalCount: held === undefined ? 0 : 1, nodes: held === undefined ? [] : [{ mergedAt: new Date(at).toISOString().replace('.000Z', 'Z') }] }] as const,
+          [`o${field[1]}`, { totalCount: open.includes(branch) ? 1 : 0 }] as const,
+        ]
+      })
+      return answer(ok(JSON.stringify({ data: { repository: Object.fromEntries(named) } })))
     }
     if (argv[0] === 'gh' && argv[1] === 'api' && argv[2] === 'graphql' && argv.some(a => a.includes('closedByPullRequestsReferences'))) {
       counts.gh.push(argv)

@@ -346,15 +346,16 @@ test('rule 1, the push, R13: where the mark that a change was let through cannot
   expect((await pushFrom(w, $, PROBE, 'HEAD:refs/heads/quick-fix', { agentId: 'a1' })).deny).toContain('a linked worktree on no branch that has no pass')
 })
 
-test('rule 2: any branch ending -throwaway is a reviewer\'s throwaway branch, and one that only holds the word is not', KIT, async ($, on) => {
+test('rule 2: every branch under review/ and any branch ending -throwaway is a reviewer\'s branch, and one that only holds either word is not', KIT, async ($, on) => {
   const w = await app($, on, 'check/7-widget-throwaway', [])
-  for (const branch of ['check/7-widget-throwaway', 'review/item3-throwaway', 'review/41-throwaway', 'inv/cache-throwaway', 'review/4246-2-throwaway']) {
+  const reviewers = ['check/7-widget-throwaway', 'review/item3-throwaway', 'review/41-throwaway', 'inv/cache-throwaway', 'review/4246-2-throwaway', 'review/41-2-lab-clean', 'review/4246-2-throwaway-more', 'review/notes']
+  for (const branch of reviewers) {
     w.trees[APP] = onBranch(branch, [])
     expect(await edit(w, $, FILE, { agentId: 'a1' })).toEqual(RAN)
   }
   expect(held(w)).toEqual([])
-  expect(lines(w, 'not-judged').map(l => l.why)).toEqual(['reviewer-branch', 'reviewer-branch', 'reviewer-branch', 'reviewer-branch', 'reviewer-branch'])
-  for (const branch of ['review/4246-2-throwaway-more', 'review/41-2-lab-clean', 'throwaway/41']) {
+  expect(lines(w, 'not-judged').map(l => l.why)).toEqual(reviewers.map(() => 'reviewer-branch'))
+  for (const branch of ['throwaway/41', 'my-review/41-2-lab-clean', 'feat/review/41', 'reviews/41', 'review-41-2']) {
     w.trees[APP] = onBranch(branch, [])
     expect((await edit(w, $, FILE, { agentId: 'a1' })).deny).toContain('which has no pass')
   }
@@ -653,18 +654,18 @@ const MISREADS: Shape[] = [
   { name: 'an agent on review/<words>-<number>-throwaway', lines: 1, root: APP, tree: onBranch('review/slow-list-12-throwaway'), tool: 'Edit', agent: true, now: 'reviewer-branch' },
   { name: 'an agent on check/<number>-<word>-throwaway', lines: 1, root: APP, tree: onBranch('check/7-widget-throwaway'), tool: 'Edit', agent: true, now: 'reviewer-branch' },
   { name: 'an agent on review/<number>-throwaway', lines: 1, root: APP, tree: onBranch('review/12-throwaway'), tool: 'Edit', agent: true, now: 'reviewer-branch' },
-  { name: 'an agent on review/<number>-<round>-lab-<word>', lines: 3, root: APP, tree: onBranch('review/12-1-lab-clean'), tool: 'Bash', agent: true, now: 'held' },
+  { name: 'an agent on review/<number>-<round>-lab-<word>', lines: 3, root: APP, tree: onBranch('review/12-1-lab-clean'), tool: 'Bash', agent: true, now: 'reviewer-branch' },
 ]
 
-test('the record\'s 97 misread lines are all here, 88 of them in a shape now let through and 9 in shapes no rule covers', () => {
+test('the record\'s 97 misread lines are all here, 91 of them in a shape now let through and 6 still held, each a main session\'s in a linked worktree on no branch', () => {
   const count = (now: (s: Shape) => boolean) => MISREADS.filter(now).reduce((sum, s) => sum + s.lines, 0)
   expect(count(() => true)).toBe(97)
   expect(count(s => s.agent)).toBe(77)
-  expect(count(s => s.now !== 'held')).toBe(88)
+  expect(count(s => s.now !== 'held')).toBe(91)
+  expect(count(s => s.now === 'held' && s.agent)).toBe(0)
   expect(MISREADS.filter(s => s.now === 'held').map(s => [s.name, s.lines])).toEqual([
     ['a main session in a linked worktree on no branch, by a command', 4],
     ['a main session in a linked worktree on no branch, editing a file', 2],
-    ['an agent on review/<number>-<round>-lab-<word>', 3],
   ])
 })
 

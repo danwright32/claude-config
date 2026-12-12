@@ -5,6 +5,7 @@ import {
   DISPATCH_SCHEMA,
   HAND_BACK,
   REVIEWER_BRANCH_SHAPE,
+  REVIEW_FOLDER,
   THROWAWAY_ENDING,
   agentClaimProblem,
   dispatchKey,
@@ -332,7 +333,7 @@ test('R14: a dispatch another session recorded passes no builder of this one', K
   expect((await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)).deny).toBeUndefined()
 })
 
-test('a reviewer on a throwaway branch is never judged, and each such branch is written down once', KIT, async ($, on) => {
+test('a reviewer on any branch under review/ or any branch ending -throwaway is never judged, and each such branch is written down once', KIT, async ($, on) => {
   const w = await app($, on, 'review/4246-2-throwaway')
   await edit(w, $)
   await edit(w, $, `${WT}/src/other.ts`)
@@ -346,21 +347,35 @@ test('a reviewer on a throwaway branch is never judged, and each such branch is 
   }
   expect(held(w)).toEqual([])
   expect(lines(w, 'not-judged').map(l => l.subject)).toEqual([`${APP}@review/4246-2-throwaway`, `${APP}@my-review/4246-2-throwaway`, `${APP}@review/x-2-throwaway`])
-  for (const judged of ['review/4246-2-throwaway-more', 'review/notes']) {
+  // So is every branch under review/, whatever follows it.
+  for (const review of ['review/4246-2-lab-clean', 'review/notes']) {
+    w.trees[WT] = onBranch(review, [], { gitdir: `${APP}/.git/worktrees/agent-a1` })
+    expect(await edit(w, $)).toEqual({ result: 'ran beneath' })
+  }
+  expect(held(w)).toEqual([])
+  expect(lines(w, 'not-judged').slice(3).map(l => [l.subject, l.why])).toEqual([
+    [`${APP}@review/4246-2-lab-clean`, 'reviewer-branch'],
+    [`${APP}@review/notes`, 'reviewer-branch'],
+  ])
+  for (const judged of ['my-review/4246-2-throwaway-more', 'feat/review/notes']) {
     w.trees[WT] = onBranch(judged, [], { gitdir: `${APP}/.git/worktrees/agent-a1` })
     expect((await edit(w, $)).deny).toContain('which has no pass')
   }
   expect(held(w).map(l => [l.kind, l.subject])).toEqual([
-    ['held', `${APP}@review/4246-2-throwaway-more`],
-    ['held', `${APP}@review/notes`],
+    ['held', `${APP}@my-review/4246-2-throwaway-more`],
+    ['held', `${APP}@feat/review/notes`],
   ])
 })
 
-test('the reviewer branch rule is an ending, taken from the one shape the review brief gives its branch', () => {
+test('the reviewer branch rule is every branch under review/ and every branch with the throwaway ending, both taken from the one shape the review brief gives its branch', () => {
   expect(REVIEWER_BRANCH_SHAPE).toBe('review/<pull request or issue number>-<round>-throwaway')
+  expect(REVIEW_FOLDER).toBe('review/')
   expect(THROWAWAY_ENDING).toBe('-throwaway')
-  for (const branch of ['review/4246-2-throwaway', 'review/7-r3-throwaway', 'review/-2-throwaway', 'review/4246--throwaway', 'xreview/4246-2-throwaway', 'check/7-widget-throwaway', 'x-throwaway']) expect([branch, isReviewerBranch(branch)]).toEqual([branch, true])
-  for (const branch of ['review/4246-2-throwaway/x', 'review/4246-2-throwaway-more', 'review/4246-2-throwaways', 'throwaway', '-throwaway', 'throwaway/41', '']) expect([branch, isReviewerBranch(branch)]).toEqual([branch, false])
+  const under = ['review/4246-2-lab-clean', 'review/12-1-lab-word', 'review/notes', 'review/4246-2-throwaway/x', 'review/4246-2-throwaway-more', 'review/4246-2-throwaways', 'review/a/b', 'review/x']
+  const ending = ['review/4246-2-throwaway', 'review/7-r3-throwaway', 'review/-2-throwaway', 'review/4246--throwaway', 'xreview/4246-2-throwaway', 'check/7-widget-throwaway', 'x-throwaway']
+  for (const branch of [...under, ...ending]) expect([branch, isReviewerBranch(branch)]).toEqual([branch, true])
+  const neither = ['review', 'review/', 'reviews/12-1', 'xreview/12-1', 'my-review/notes', 'feat/review/12-1', 'Review/12-1', 'review-12-1', 'throwaway', '-throwaway', 'throwaway/41', '']
+  for (const branch of neither) expect([branch, isReviewerBranch(branch)]).toEqual([branch, false])
   expect(isReviewerBranch(null)).toBe(false)
 })
 
