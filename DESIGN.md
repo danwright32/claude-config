@@ -5582,8 +5582,8 @@ Both are now a fetch of `+refs/heads/<branch>:refs/remotes/origin/<branch>` with
 `--no-write-fetch-head`, then `rebase --autostash --fork-point refs/remotes/origin/<branch>` or
 `merge --ff-only refs/remotes/origin/<branch>`. `--fork-point` is how the pull chose which commits
 to replay. The other two rebases the sync runs already named their base: onto the tested commit
-when the head is still being tested, and `--onto` in `adopt_sent_over_untested`. So all four take
-the commit they are given and read nothing else to choose it. `tests/test-sync-named-upstream.sh`
+when the head is still being tested, and `--onto` in `adopt_sent_over_untested`. So every rebase and
+fast forward the sync runs names its base, and reads nothing else to choose it. `tests/test-sync-named-upstream.sh`
 plants a second `branch.main.merge` and a hook that adds a second line marked for merge to
 FETCH_HEAD whenever a ref transaction commits, checks a plain `git pull` in that clone is refused
 both ways, then walks a typed pull, a sync, a tick onto a tested commit and the tick that adopts.

@@ -250,8 +250,12 @@ check "and the sent stamp and stuck notice read what is unsent before the end of
 # ---- 7. a fetch of the shared branch that fails is said as that, not as git refusing to combine ----
 # The run's first and only refusal is this one, so it was not also reported as git refusing to combine.
 unreached(){   # $1 = output
-  [ "$(grep -c '^claude-sync: ' <<< "$1")" = 1 ] \
-    && grep -m 1 '^claude-sync: ' <<< "$1" | grep -q 'could not reach the shared repo to take in its head'
+  local refusals first
+  refusals="$(grep '^claude-sync: ' <<< "$1")"
+  first="${refusals%%$'\n'*}"
+  [ "$refusals" = "$first" ] || return 1
+  case "$first" in *'could not reach the shared repo to take in its head'*) return 0 ;; esac
+  return 1
 }
 o9="$(run B sync PATH="$WRAP:$PATH" NU_FETCHES="$WORK/fetches-fail" NU_FAIL_SHARED=1)"
 check "a sync whose fetch of the shared branch fails says the shared repo was not reached" \
