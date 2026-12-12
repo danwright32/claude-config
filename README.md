@@ -10039,13 +10039,15 @@ for the pull request review suite stood at 0.808 against its line of 0.813, the 
 - alias lines, function names and a file's name are looked for only in a text that holds the
   word, the brackets or the name they need (`alias_lines`, `sh_funcs_of`, `names_file`).
 
-Timed base against branch in interleaved rounds on the personal MacBook on 2026-12-11 (processor
-seconds, middle reading): the budget row's judgement 5.043 s and 4.428 s (12.2 percent less, seven
-rounds, load 28 to 25), the live suite's 6.087 s and 5.866 s (3.6 percent less, seven rounds, load
-25 to 17), the gate's own suite's 1.035 s and 1.003 s (3.0 percent less, nine rounds, load 17 to
-16) and one lesson's 2.919 s and 2.822 s (3.3 percent less, five rounds, load 16 to 13). The step
-clock counted the same steps before and after for each (73,436, 47,178, 3,175 and 23,938). No
-limit and no line was changed. What the rows read on CI is known only once nine runs of main
+Timed main against the branch in interleaved rounds on the personal MacBook on 2026-12-11
+(processor seconds, middle reading of seven rounds, twice each about 9:10 PM ET, load 6 to 9): the
+budget row's judgement 4.673 s and 4.225 s (9.6 percent less) then 4.744 s and 4.160 s (12.3
+percent less), and the live suite's 5.769 s and 5.566 s (3.5 percent less) then 5.818 s and
+5.589 s (3.9 percent less). Earlier that day, on a build that still held the comment rule, the
+gate's own suite read 1.035 s and 1.003 s (3.0 percent less, nine rounds, load 17 to 16) and one
+lesson 2.919 s and 2.822 s (3.3 percent less, five rounds, load 16 to 13). The step clock counted
+the same steps on main and on the branch for the first two (73,988 and 47,203), and on main and
+that earlier build for the other two (3,175 and 23,938). No limit and no line was changed. What the rows read on CI is known only once nine runs of main
 carry the change. The budget row is wall seconds with no yardstick, and across 25 runs of main on
 2026-12-11 it read from 0.418 to 1.265 of its limit, so its room depends more on the runners a
 window drew than on this saving. The suite compares each new look with the one it replaces: every
