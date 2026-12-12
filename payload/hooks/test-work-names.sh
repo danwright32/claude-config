@@ -384,8 +384,8 @@ printf -- 'Mac: Dans-MacBook-Pro\nMac: Dans-MacBook-Pro\n- `~/Apps/Lanternwick`:
 local_texts "$OTHER_HASH" "$LW_TEXT"
 check "#4852 the same line twice still names one Mac, so the list is read (exit $text_rc): $text_out" [ "$text_rc" -eq 1 ]
 # On the work MacBook itself a list with no line is that Mac's, written before the line existed, so
-# its entries are work names from the moment this is installed, before check-project-list.sh has
-# added the line. Only a list with no line is judged by the Mac it is on: one naming another Mac,
+# its entries are work names whether or not the writer has been run there to add the line. Only a
+# list with no line is judged by the Mac it is on: one naming another Mac,
 # or whose lines name no one Mac, stays unread there too.
 printf -- '- `~/Apps/Lanternwick`: a work app\n' > "$LOCALDIR/projects.local.txt"
 WORK_NAMES_HOST=Dans-MacBook-Pro local_texts "$OTHER_HASH" "$LW_TEXT"

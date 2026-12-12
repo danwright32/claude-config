@@ -11101,9 +11101,10 @@ because on the work MacBook the paths name work repositories. Tests point it els
 Each Mac's own project list, `~/.claude/projects.local.txt`, says which Mac it lists on a line
 `Mac: <short hostname>` (#4852). The work name guard reads its entries as work names only where
 that line names the work MacBook, so the personal MacBook's own projects are never taken for work
-names. `hooks/lib/write-project-list-local.sh` writes the line, and it and
-`hooks/check-project-list.sh` add it above everything a file without one held, saying so. Until
-then a file with no line is read as work names on the work MacBook and on no other Mac. A file
+names. `hooks/lib/write-project-list-local.sh` writes the line, and adds it above everything a
+file without one held, saying so. `hooks/check-project-list.sh` writes nothing: it reads a file
+with no line as this Mac's own, checks its entries, and says in one line that the writer adds the
+line. Until then such a file is read as work names on the work MacBook and on no other Mac. A file
 that names another Mac, or whose lines do not name one Mac, is exit 9 from the check and exit 6 from
 the writer, which leave it as it is: change the line where the entries are this Mac's projects, or
 move the file away and run the writer. The writer exits 5 and writes nothing on a Mac whose

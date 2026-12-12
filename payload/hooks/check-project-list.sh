@@ -61,14 +61,13 @@
 #          count and never the entry, which may be a work repository's name.
 # Exit 8 = this machine's block names its own projects.local.txt and nothing in the Projects section
 #          imports it, so no session is given the list. The remedy is one import inside a sentence.
-# Exit 9 = this machine's projects.local.txt does not say it is this machine's list
-#          (claude-config#4852): its "Mac:" line names another Mac, its lines do not name one Mac,
-#          or it has no such line and one could not be added. Nothing in it was checked.
+# Exit 9 = this machine's projects.local.txt says it is not this machine's list
+#          (claude-config#4852): its "Mac:" line names another Mac, or its lines do not name one
+#          Mac. Nothing in it was checked.
 #
-# One thing it writes: a projects.local.txt with no "Mac:" line gets the line naming this machine,
-# above everything it held and with nothing else changed, and the run says so. lib/work-names.py
-# reads a list's entries as work names only where that line names the work MacBook, and this is
-# what gives the line to a list written before it existed.
+# It writes nothing. A projects.local.txt with no "Mac:" line is read as this machine's own, since
+# the sync never carries the file, and one line on stdout says the line is missing and that
+# lib/write-project-list-local.sh adds it; the exit code is whatever its entries give.
 #
 # Environment:
 #   PROJECT_LIST_FILE        read this file instead of the synced CLAUDE.md
@@ -177,8 +176,8 @@ EOF
     exit 6
   fi
   # Whose list the file says it is. One that names another Mac is not read as this Mac's; one that
-  # does not say is given this Mac's name here, since the sync never carries the file, so a list on
-  # this Mac was written on it.
+  # does not say is read as this Mac's and left as it is, since the sync never carries the file, so
+  # a list on this Mac was written on it.
   list_mac="$(pl_list_mac < "$LOCAL" 2>/dev/null)"; mac_rc=$?
   case "$mac_rc" in
     0)
@@ -187,11 +186,7 @@ EOF
         exit 9
       fi ;;
     1)
-      if ! pl_add_mac_line "$LOCAL" "$HOST"; then
-        echo "check-project-list: $LOCAL does not say which Mac it lists, and the line \"$PL_MAC_KEY $HOST\" could not be added to it (the file or its folder could not be written), so none of this Mac's projects were checked. Add that line above everything the file holds." >&2
-        exit 9
-      fi
-      echo "check-project-list: $LOCAL did not say which Mac it lists, so the line \"$PL_MAC_KEY $HOST\" was added above everything it held. Its entries are unchanged." ;;
+      echo "check-project-list: $LOCAL has no \"$PL_MAC_KEY\" line saying which Mac's projects it lists, so it was read as this Mac's own and left as it is. This adds the line \"$PL_MAC_KEY $HOST\" above everything it holds and changes nothing else: bash ~/.claude/hooks/lib/write-project-list-local.sh" ;;
     *)
       echo "check-project-list: the \"$PL_MAC_KEY\" lines of $LOCAL do not name one Mac, so whose list it is cannot be told and none of this Mac's projects were checked. Keep one such line: \"$PL_MAC_KEY $HOST\" where its entries are this Mac's projects." >&2
       exit 9 ;;

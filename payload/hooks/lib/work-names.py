@@ -72,11 +72,11 @@ neither the list nor the registry holds, so --work-repos and the publish gate al
 WHOSE LIST THE LOCAL FILE IS (claude-config#4852). Each Mac keeps a projects.local.txt, and the
 personal MacBook's lists that Mac's own projects, the repository its posts go to among them. So the
 file says which Mac it lists on a line "Mac: <short hostname>", written by
-lib/write-project-list-local.sh and added to an older file by check-project-list.sh, and its entries
+lib/write-project-list-local.sh, which also adds it to an older file, and its entries
 are work names only where that line names the work MacBook. A file with no such line was written
 before the line existed, on the Mac it is on, so it is read where this Mac's short name
-(lib/this-mac.sh) is the work MacBook's and nowhere else; the work MacBook's own file is read from
-the day this is installed, before the check has added its line. A file naming another Mac, or
+(lib/this-mac.sh) is the work MacBook's and nowhere else; the work MacBook's own file is read
+whether or not the writer has been run there to add its line. A file naming another Mac, or
 whose lines do not name one Mac, is not read on any Mac. Each of these is said on stderr and never
 passed over; the hashes cover the work MacBook's projects whatever the file says. Two names
 that file gives are still not work names: a project the public CLAUDE.md lists under another Mac,
@@ -447,10 +447,11 @@ def work_mac_project_sources(say=on_stderr):
         if listed is not None:
             mac, why = list_mac(listed)
             unsaid = "%s has no \"Mac:\" line saying which Mac's projects it lists" % local
-            adds = "hooks/check-project-list.sh adds the line the next time it runs on this Mac."
+            adds = ("This adds the line and changes nothing else: "
+                    "bash ~/.claude/hooks/lib/write-project-list-local.sh")
             # A list with no line was written before the line existed, on the Mac it is on (the
-            # sync never carries it). So on the work MacBook it is that Mac's, and is read from the
-            # moment this is installed, never only once the project check has added the line.
+            # sync never carries it). So on the work MacBook it is that Mac's, and is read whether
+            # or not the writer has been run there to add the line.
             here, no_name = this_mac() if why == "none" else (None, "")
             if mac == WORK_MAC or (why == "none" and here == WORK_MAC):
                 if why == "none":

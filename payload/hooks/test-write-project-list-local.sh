@@ -272,6 +272,79 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# The two readers of a list's "Mac:" line agree (claude-config#4852). pl_list_mac in
+# lib/project-list.sh is the one the check and the writer use, and list_mac in lib/work-names.py is
+# the work name guard's. Each is handed the same bytes and must give the same answer, which is also
+# the answer written here: a name, none (no line says), or several (the lines do not name one Mac).
+# The scanner's reader is reached through the scanner itself, by the sentence it gives for a list
+# it does not read, so the file is opened as a real run opens it. The name is an invented Mac's,
+# since the scanner says nothing of a list that names the work MacBook.
+#
+# Two shapes are left out because the readers differ on them: line ends that are a lone carriage
+# return (the scanner reads the name, pl_list_mac says several) and a control character inside the
+# name (the scanner says several, pl_list_mac gives the name).
+# ---------------------------------------------------------------------------
+shell_says() { # shell_says <list>
+  local name rc
+  name="$(bash -c '. "$1" || exit 7; pl_list_mac' reader "$DIR/lib/project-list.sh" < "$1" 2>/dev/null)"; rc=$?
+  case "$rc" in
+    0) printf 'name %s' "$name" ;;
+    1) printf 'none' ;;
+    2) printf 'several' ;;
+    *) printf 'no answer (exit %s)' "$rc" ;;
+  esac
+}
+scanner_says() { # scanner_says <folder holding a CLAUDE.md and the list beside it>
+  local out
+  out="$(guard_reads "$1/CLAUDE.md" "nothing in this line is a name")"
+  case "$out" in
+    *'has no "Mac:" line'*) printf 'none' ;;
+    *'do not name one Mac'*) printf 'several' ;;
+    *'says it lists the projects of '*)
+      out="${out#*says it lists the projects of }"
+      printf 'name %s' "${out%%, which is not the work MacBook*}" ;;
+    *) printf 'no answer (%s)' "$out" ;;
+  esac
+}
+agree_n=0
+agree() { # agree <what the list holds> <the answer both must give> <the list, as a printf format>
+  local d shell scanner
+  agree_n=$((agree_n + 1))
+  d="$E2E/agree/$agree_n"
+  mkdir -p "$d"
+  cp "$BOTH_LIST" "$d/CLAUDE.md"
+  # shellcheck disable=SC2059  # the format is the fixture: its escapes are the bytes under test
+  printf -- "$3" > "$d/projects.local.txt"
+  if ! grep -q 'Lanternwick' "$d/projects.local.txt"; then
+    check "the list for \"$1\" could be written (UNMEASURED, not a pass)" "the fixture holds no entry, so neither reader was asked"
+    return
+  fi
+  shell="$(shell_says "$d/projects.local.txt")"
+  scanner="$(scanner_says "$d")"
+  [ "$shell" = "$2" ] && [ "$scanner" = "$2" ] \
+    && check "both readers of the Mac line say \"$2\" for $1 (#4852)" ok \
+    || check "both readers of the Mac line say \"$2\" for $1 (#4852)" "pl_list_mac: $shell; the scanner: $scanner"
+}
+if ! command -v python3 >/dev/null 2>&1 || ! command -v node >/dev/null 2>&1 || [ ! -f "$BOTH_LIST" ]; then
+  check "the two readers of the Mac line can be compared (UNMEASURED, not a pass)" "python3 or node is not on PATH, or the fixture list could not be built"
+else
+  agree "a list with no Mac line" "none" '- `~/Apps/Lanternwick`\n'
+  agree "one line" "name Juniper-Mac" 'Mac: Juniper-Mac\n- `~/Apps/Lanternwick`\n'
+  agree "the same line twice" "name Juniper-Mac" 'Mac: Juniper-Mac\nMac: Juniper-Mac\n- `~/Apps/Lanternwick`\n'
+  agree "two lines that differ" "several" 'Mac: Juniper-Mac\nMac: Hazel-Mac\n- `~/Apps/Lanternwick`\n'
+  agree "a line with no value" "several" 'Mac:\n- `~/Apps/Lanternwick`\n'
+  agree "a line whose value is only spaces" "several" 'Mac:   \n- `~/Apps/Lanternwick`\n'
+  agree "a good line beside one with no value" "several" 'Mac: Juniper-Mac\nMac:\n- `~/Apps/Lanternwick`\n'
+  agree "a value of two words" "several" 'Mac: Juniper Mac\n- `~/Apps/Lanternwick`\n'
+  agree "spaces and a tab around the value" "name Juniper-Mac" 'Mac:   Juniper-Mac \t \n- `~/Apps/Lanternwick`\n'
+  agree "no space after the colon" "name Juniper-Mac" 'Mac:Juniper-Mac\n- `~/Apps/Lanternwick`\n'
+  agree "CRLF line ends" "name Juniper-Mac" 'Mac: Juniper-Mac\r\n- `~/Apps/Lanternwick`\r\n'
+  agree "the key not at the start of its line" "none" ' Mac: Juniper-Mac\n# Mac: Juniper-Mac\nthe Mac: Juniper-Mac\n- `~/Apps/Lanternwick`\n'
+  agree "the key in lower case" "none" 'mac: Juniper-Mac\n- `~/Apps/Lanternwick`\n'
+  agree "the line last, with no line end" "name Juniper-Mac" '- `~/Apps/Lanternwick`\nMac: Juniper-Mac'
+fi
+
+# ---------------------------------------------------------------------------
 # Nothing to take: refused, and no file, so the check goes on saying the list is missing.
 # ---------------------------------------------------------------------------
 NONE="$TMPROOT/none/projects.local.txt"

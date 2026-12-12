@@ -2040,16 +2040,20 @@ personal MacBook's lists that Mac's own projects, this repository among them. `w
 read whichever file was beside the CLAUDE.md as the work MacBook's, so on the personal MacBook the
 gate took this repository's own name for a work name and refused every post to it, with the name
 only in `--repo`. The file now says which Mac it lists, on a line `Mac: <short hostname>`:
-`lib/write-project-list-local.sh` writes it, and it and `check-project-list.sh` add it above
-everything an older file held, with nothing else changed. The scanner reads a file's entries as
+`lib/write-project-list-local.sh` writes it, and adds it above everything an older file held, with
+nothing else changed. `check-project-list.sh` never writes it: a check that rewrote the file it
+inspects would be run by somebody only looking, so it reads a file with no line as this Mac's own,
+checks its entries and says the writer adds the line. The scanner reads a file's entries as
 work names only where that line names the work MacBook. A file naming another Mac, or whose lines
 do not name one Mac, is not read on any Mac, and the check gives it its own exit code. A file with
 no line was written before the line existed, on the Mac it is on, since the sync never carries it.
 So it is the one case judged by the Mac the scanner runs on, asked of `lib/this-mac.sh`: on the
 work MacBook it is read, and anywhere else, or where the name cannot be read, it is not. Without
 that, the work MacBook would pass the names only its file holds from the day this is installed
-until the first prompt of a session there, when the check adds the line. The scanner says on stderr
-which of these it did. `WORK_NAMES_HOST` sets that Mac for a suite and is believed only under
+until somebody ran the writer there. The two readers of the line, `pl_list_mac` for the check and
+the writer and `list_mac` for the scanner, are held to one answer by the case "both readers of the
+Mac line say" in `test-write-project-list-local.sh`, for the shapes it lists. The scanner says on
+stderr which of these it did. `WORK_NAMES_HOST` sets that Mac for a suite and is believed only under
 `HOOK_TESTS_RUNNING=1`, so no case depends on the Mac it runs on. Two names the
 work MacBook's file gives are still not work names: a project the public CLAUDE.md lists under
 another Mac, which is public already, and the repository a gh call posts to (`posting_to`), since

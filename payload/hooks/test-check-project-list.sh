@@ -603,29 +603,44 @@ grep -q '2 project(s)' <<< "$out_lp" \
   && check "and its entries are counted" ok \
   || check "and its entries are counted" "out=$out_lp"
 
-# The local file says which Mac it lists, on a line "Mac: <name>" (claude-config#4852): the work name
-# guard reads its entries as work names only where that names the work MacBook, so a list written
-# before the line existed gets it here, the first time the check runs, above everything it held.
-[ "$(head -1 "$LOCALFILE")" = "Mac: MacTwo" ] \
-  && check "a local file that does not say which Mac it lists gets the line naming this one (#4852)" ok \
-  || check "a local file that does not say which Mac it lists gets the line naming this one (#4852)" "first line=$(head -1 "$LOCALFILE")"
-[ "$(tail -n +2 "$LOCALFILE")" = "$(cat "$TMPROOT/local-before-line.txt")" ] \
-  && check "and everything it held is below the line, unchanged (#4852)" ok \
-  || check "and everything it held is below the line, unchanged (#4852)" "file=$(cat "$LOCALFILE")"
-grep -q 'was added' <<< "$out_lp" \
-  && check "and the check says the line was added (#4852)" ok \
-  || check "and the check says the line was added (#4852)" "out=$out_lp"
+# The local file says which Mac it lists, on a line "Mac: <name>" (claude-config#4852). One written
+# before the line existed sits on the Mac that wrote it, since the sync never carries it, so the
+# check reads it as this Mac's, writes nothing, and says in one line what adds the line.
+cmp -s "$LOCALFILE" "$TMPROOT/local-before-line.txt" \
+  && check "a local file that does not say which Mac it lists is left byte for byte as it was (#4852)" ok \
+  || check "a local file that does not say which Mac it lists is left byte for byte as it was (#4852)" "file=$(cat "$LOCALFILE")"
+[ "$(grep -c 'has no "Mac:" line' <<< "$out_lp")" = "1" ] \
+  && check "and the check says in one line that the list has no Mac line (#4852)" ok \
+  || check "and the check says in one line that the list has no Mac line (#4852)" "out=$out_lp"
+grep 'has no "Mac:" line' <<< "$out_lp" | grep -q 'write-project-list-local.sh' \
+  && check "and that line names the writer as what adds one (#4852)" ok \
+  || check "and that line names the writer as what adds one (#4852)" "out=$out_lp"
 [ "$(ls -A "$TMPROOT/localcase" | grep -c 'projects.local')" = "1" ] \
-  && check "and no half written copy is left beside it (#4852)" ok \
-  || check "and no half written copy is left beside it (#4852)" "dir=$(ls -A "$TMPROOT/localcase")"
+  && check "and nothing is written beside it (#4852)" ok \
+  || check "and nothing is written beside it (#4852)" "dir=$(ls -A "$TMPROOT/localcase")"
+
+# Its entries are checked like any list's: one that is missing is still found, and still nothing
+# is written.
+printf '%s\n' "- \`$TMPROOT/here/AppOne\`" "- \`$TMPROOT/here/GoneFromHere\`" > "$TMPROOT/noline-missing.txt"
+cp "$TMPROOT/noline-missing.txt" "$TMPROOT/noline-missing-before.txt"
+out_ln="$(PROJECT_LIST_LOCAL_FILE="$TMPROOT/noline-missing.txt" run "$LOCALLIST" MacTwo)"; code_ln=$?
+[ "$code_ln" -eq 1 ] && grep -q 'GoneFromHere' <<< "$out_ln" \
+  && check "a missing project in a list with no Mac line is still found (#4852)" ok \
+  || check "a missing project in a list with no Mac line is still found (#4852)" "exit=$code_ln out=$out_ln"
+cmp -s "$TMPROOT/noline-missing.txt" "$TMPROOT/noline-missing-before.txt" \
+  && check "and that list is left byte for byte as it was too (#4852)" ok \
+  || check "and that list is left byte for byte as it was too (#4852)" "file=$(cat "$TMPROOT/noline-missing.txt")"
+
+# With the line naming this Mac: read, untouched, and nothing said about a line.
+printf '%s\n' "Mac: MacTwo" "These are this Mac's projects." "- \`$TMPROOT/here/AppOne\`: from the local file" "- \`$TMPROOT/here/AppTwo\`" > "$LOCALFILE"
 cp "$LOCALFILE" "$TMPROOT/local-with-line.txt"
 out_lq="$(run "$LOCALLIST" MacTwo)"; code_lq=$?
 [ "$code_lq" -eq 0 ] && cmp -s "$LOCALFILE" "$TMPROOT/local-with-line.txt" \
   && check "a local file that names this Mac is read and left exactly as it was (#4852)" ok \
   || check "a local file that names this Mac is read and left exactly as it was (#4852)" "exit=$code_lq out=$out_lq"
-grep -q 'was added' <<< "$out_lq" \
-  && check "and nothing is said about a line on the second run (#4852)" "out=$out_lq" \
-  || check "and nothing is said about a line on the second run (#4852)" ok
+grep -q 'Mac:' <<< "$out_lq" \
+  && check "and nothing is said about a Mac line (#4852)" "out=$out_lq" \
+  || check "and nothing is said about a Mac line (#4852)" ok
 
 # A list that says it is ANOTHER Mac's is not this Mac's list: its own outcome, the file untouched.
 OTHERMAC="$(mkfile othermac-projects.local.txt "Mac: MacOne
@@ -657,21 +672,19 @@ grep -q 'do not name one Mac' <<< "$out_ly" \
   && check "and says they do not name one Mac (#4852)" ok \
   || check "and says they do not name one Mac (#4852)" "out=$out_ly"
 
-# The line cannot be added (the folder refuses a new file): said, and the list left whole.
+# A list with no Mac line in a folder nothing can be written to is checked like any other: the
+# check has nothing to write, so it has nothing to fail at.
 mkdir -p "$TMPROOT/stuckcase"
 printf '%s\n' "- \`$TMPROOT/here/AppOne\`" > "$TMPROOT/stuckcase/projects.local.txt"
 cp "$TMPROOT/stuckcase/projects.local.txt" "$TMPROOT/stuck-before.txt"
 chmod 555 "$TMPROOT/stuckcase"
 if [ -w "$TMPROOT/stuckcase" ]; then
-  check "an unwritable directory can be made for the line that cannot be added (UNMEASURED, not a pass)" "the fixture directory is still writable, so the failure could not be set up"
+  check "an unwritable directory can be made for the list with no Mac line (UNMEASURED, not a pass)" "the fixture directory is still writable, so the case could not be set up"
 else
   out_lz="$(PROJECT_LIST_LOCAL_FILE="$TMPROOT/stuckcase/projects.local.txt" run "$LOCALLIST" MacTwo)"; code_lz=$?
-  [ "$code_lz" -eq 9 ] \
-    && check "a line that cannot be added is its own outcome, not a pass (#4852)" ok \
-    || check "a line that cannot be added is its own outcome, not a pass (#4852)" "exit=$code_lz out=$out_lz"
-  grep -q 'could not be added' <<< "$out_lz" \
-    && check "and says the line could not be added (#4852)" ok \
-    || check "and says the line could not be added (#4852)" "out=$out_lz"
+  [ "$code_lz" -eq 0 ] && grep -q '1 project(s)' <<< "$out_lz" \
+    && check "a list with no Mac line in a folder that cannot be written is checked all the same (#4852)" ok \
+    || check "a list with no Mac line in a folder that cannot be written is checked all the same (#4852)" "exit=$code_lz out=$out_lz"
   cmp -s "$TMPROOT/stuckcase/projects.local.txt" "$TMPROOT/stuck-before.txt" \
     && check "and the list is left whole (#4852)" ok \
     || check "and the list is left whole (#4852)" "file=$(cat "$TMPROOT/stuckcase/projects.local.txt")"

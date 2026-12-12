@@ -30,9 +30,10 @@ PL_LOCAL_NAME="projects.local.txt"
 
 # The start of the line by which a Mac's own file says which Mac it lists, "Mac: <short hostname>"
 # (claude-config#4852). Each Mac keeps a file of this name, and lib/work-names.py reads its entries
-# as work names only where the line names the work MacBook, by the same rule pl_list_mac reads it
-# with here: the two are kept alike by test-write-project-list-local.sh, which hands the writer's
-# file to that scanner.
+# as work names only where the line names the work MacBook, by a reader of its own (list_mac). The
+# case "both readers of the Mac line say ..." in test-write-project-list-local.sh hands both the
+# same lists and holds them to one answer for each shape it lists, and names the shapes it leaves
+# out because the two differ on them.
 PL_MAC_KEY="Mac:"
 
 # stdin: a Mac's own list. stdout: the Mac its "Mac:" line says it lists.
