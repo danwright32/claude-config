@@ -12972,6 +12972,12 @@ new, so its first Write arrived while the baseline was being seeded and was let 
 starting after a first session in its home has written its `baseline` line (`Fixture.seed`, at
 c2570c1a0), 40 of 40 passed. The figures below are from the first run unless they say so.
 
+Run a third time after the second review's fixes, on Claude Code 2.1.346 on the work MacBook on
+2026-12-12, finishing at 3:13 AM ET, the suite at 882d92549 passed 44 of 44 checks: the 40, one
+that a proof name matching no proof fails the run with no proof run, and the three of the push
+of what was let through, below. Given the guard as it was at 4f226b3e7, the last of those three
+failed: the push from the worktree made again was refused in the words for the one before it.
+
 - **Hold and claim.** A Write on `12-faster-report` with no pass was answered "Held by the
   bigger is better guard: new.txt is in 12-faster-report in repo, which has no pass, so this
   Write call did not run." with the ways through, and one `held` line was written (`why:
@@ -13019,6 +13025,16 @@ c2570c1a0), 40 of 40 passed. The figures below are from the first run unless the
 - **Never refused.** A Write on `probe-12-throwaway`, one in a repository under
   `/var/folders/.../T`, and a subagent's in a linked worktree on no branch each ran and wrote
   one `not-judged` line (`reviewer-branch`, `scratch-repository`, `worktree-on-no-branch`).
+- **A push of what was let through** (the third run). A subagent wrote a file in a linked
+  worktree on no branch, and its `git push origin HEAD:refs/heads/quick-fix` from there was
+  answered "Held by the bigger is better guard: this pushes from the detached checkout
+  wt-loose, where an agent's changes were let through with no pass while it was a linked
+  worktree on no branch, and it still has no pass", with one `held` line (`why: push-unpassed`,
+  `built: true`). With the file committed and the worktree put on `quick-fix`, a second session's
+  push of that branch was refused the same way, so the record and the time git made the
+  worktree were read back in another session. With the worktree removed and one made again at
+  the same path on a new branch, a third session's push ran, the branch reached the remote, and
+  no `held` or `unjudged` line was written.
 - **Sessions with no line of the guard's.** The two shell calls of `hooks/unguarded.ts`, run by
   hand the same night, read 11 session records in 118 ms: 9 with a line in the guard's events
   files and 2 with none, one a session open since December 2 and one a `claude -p` run 18
