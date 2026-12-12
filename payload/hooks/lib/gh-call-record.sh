@@ -27,11 +27,11 @@
 if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = --record-for ] && [ "${4:-}" = -- ]; then
   # Run as a script by a fake in another language.
   [ -n "${GH_CALL_RECORD:-}" ] && [ -z "${GH_CALL_RECORD_SEEN:-}" ] || exit 0
-  _ghr_self="$2" _ghr_pid="$3"
+  _ghr_self="$2" _ghr_pid="$3" _ghr_script=1
   shift 4
   _GHR_RECORDING=1
 else
-  _ghr_self="$0" _ghr_pid="$PPID"
+  _ghr_self="$0" _ghr_pid="$PPID" _ghr_script=""
 fi
 
 # The trap is the last command this file runs when read as BASH_ENV: a DEBUG trap fires before the
@@ -62,16 +62,18 @@ if [ -n "${_GHR_RECORDING:-}" ]; then
     _ghr_args=""
     for _ghr_a in "$@"; do _ghr_args="$_ghr_args"$'\037'"$_ghr_a"; done
     _ghr_args="${_ghr_args:0:2000}"
-    printf '%s\t%s\t%s\t%s\n' "${GH_DEBUG:-}" "$_ghr_self" "${_ghr_args//[$'\t\n']/ }" "${_ghr_chain//[$'\t\n']/ }" >> "$GH_CALL_RECORD" 2> /dev/null || true
+    printf '%s\t%s\t%s\t%s\n' "${GH_DEBUG:-}" "$_ghr_self" "${_ghr_args//[$'\t\n']/ }" "${_ghr_chain//[$'\t\n']/ }" >> "$GH_CALL_RECORD" 2> /dev/null \
+      || { [ -z "$_ghr_script" ] || exit 70; }
+    # A stand-in carries on unrecorded; a fake that asked through --record-for is told, and stops.
     unset _ghr_chain _ghr_n _ghr_line _ghr_cmd _ghr_args _ghr_a _ghr_ps
   fi
-  unset _ghr_self _ghr_pid
+  unset _ghr_self _ghr_pid _ghr_script
 elif [ -n "${GH_CALL_RECORD:-}" ]; then
-  unset _ghr_self _ghr_pid
+  unset _ghr_self _ghr_pid _ghr_script
   # The name matched comes through GH_CALL_RECORD_PROGRAM (gh unless set): this compares a script's
   # own name, never a command's words, which lib/word-position-scan.py keeps to the one reading in
   # lib/shell-words.py.
   trap 'trap - DEBUG; case "${0##*/}" in *.*) ;; "${GH_CALL_RECORD_PROGRAM:-gh}" | "${GH_CALL_RECORD_PROGRAM:-gh}"[-_]* | *[-_]"${GH_CALL_RECORD_PROGRAM:-gh}") _GHR_RECORDING=1 . '"$(printf '%q' "${BASH_SOURCE[0]}")"' "$@" ;; esac' DEBUG
 else
-  unset _ghr_self _ghr_pid
+  unset _ghr_self _ghr_pid _ghr_script
 fi

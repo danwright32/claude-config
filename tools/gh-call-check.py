@@ -61,7 +61,7 @@ def read_records(paths):
             parts = line.split("\t")
             if len(parts) != 4:
                 continue
-            debug, standin, args, chain = parts
+            debug, _, args, chain = parts
             calls.append({
                 "args": [a for a in args.split("\037")[1:]],
                 "chain": [c for c in chain.split("\036")[1:] if c],
@@ -271,7 +271,7 @@ def check(root, record_paths):
     calls = read_records(record_paths)
     if not calls:
         print("gh-call-check: no gh call was recorded, so nothing was checked.")
-        return 0, ""
+        return 0
     tracked = scan.tracked(root)
     files = Files(root, tracked)
     loads = Loads(root, tracked)
@@ -329,7 +329,7 @@ def check(root, record_paths):
               % (word, n, plural(n), parent or "(gone)"))
     for t, n in sorted(tests.items()):
         print("test code: %s ran gh %d time%s itself, which the scan does not judge." % (t, n, plural(n)))
-    return (1 if misses else 0), ""
+    return 1 if misses else 0
 
 
 # The names lib/gh-call-record.sh records a bash stand-in under: gh, or a name with no dot that
@@ -404,8 +404,7 @@ def main(argv):
             for path, n, text in found:
                 print("UNRECORDED: %s:%d: its gh calls are never recorded: %s" % (path, n, text))
             return 1 if found else 0
-        rc, _ = check(argv[1], argv[2:])
-        return rc
+        return check(argv[1], argv[2:])
     except Exception as e:
         traceback.print_exc()
         print("gh-call-check: the check crashed, so no call was checked: %s: %s" % (type(e).__name__, e))

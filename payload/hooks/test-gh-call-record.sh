@@ -180,6 +180,13 @@ printf '#!/usr/bin/env bash\nexec "%s" "$@"\n' "$WORK/named/fake.js" > "$WORK/na
 out="$(BASH_ENV="$RECORDER" GH_CALL_RECORD="$NREC" GH_CALL_RECORD_ROOT="$FIX" PATH="$WORK/named/wrap:$PATH" bash "$FIX/bin/seen.sh")"
 check "a node fake behind a bash gh answers" "fake: issue comment 1" "$out"
 check_eq "and is recorded once, by the gh in front of it" 1 "$(wc -l < "$NREC" | tr -d ' ')"
+# A fake stops when its record cannot be written, which it learns only from the exit of
+# --record-for: a record path that is a folder cannot be appended to.
+mkdir -p "$WORK/unwritable.rec"
+rc=0; GH_CALL_RECORD="$WORK/unwritable.rec" bash "$RECORDER" --record-for "$WORK/named/fake.js" "$$" -- api x 2>/dev/null || rc=$?
+check_eq "--record-for exits non-zero when it cannot write the record" 70 "$rc"
+rc=0; GH_CALL_RECORD="$WORK/named-ok.rec" bash "$RECORDER" --record-for "$WORK/named/fake.js" "$$" -- api x 2>/dev/null || rc=$?
+check_eq "and 0 when it wrote it" "0 1" "$rc $(wc -l < "$WORK/named-ok.rec" | tr -d ' ')"
 
 # 8. lib/gh-call-record-run.sh, the runner's half: a check that cannot run or crashes fails the run
 #    in words of its own, never read as a check that found nothing or one that found misses.
