@@ -9,9 +9,10 @@
 // job. Nothing else an agent can call makes a pass. DISPATCH_ROUTES lists the routes with the kind
 // of pass each writes, and unrouted() names a kind of pass with no route and no reason to need none.
 //
-// A reviewer's worktree is on a throwaway branch and is not judged. The shape of that branch's name
-// is REVIEWER_BRANCH_SHAPE, here and nowhere else in the mod: the orchestrate skill's brief spells
-// the same shape, and that skill's suite fails when the two differ.
+// A reviewer's worktree is on a throwaway branch and is not judged. The name the orchestrate
+// skill's brief gives that branch is REVIEWER_BRANCH_SHAPE, here and nowhere else in the mod, and
+// that skill's suite fails when the two differ. Any branch that ends as that shape does counts as
+// one, whatever comes before the ending.
 //
 // It holds and refuses no edit. What it refuses is input to the mod's own tools.
 //
@@ -28,7 +29,7 @@ import { cutOwn } from './mod-kit/hold.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { OFFER_ID, isFields, type Fields } from './offer-format-4.ts'
 import { KINDS_OF_WORK, OFFER_TOOL, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
-import { QuestionUnread, QuestionUnwritable, RELEASE_TOOL, URGENT_TOOL, absence, questionAt, releasesOf, urgentTied, type Owed } from './owed.ts'
+import { QuestionUnread, QuestionUnwritable, RELEASE_TOOL, URGENT_TOOL, questionAt, releaseAbsence, releasesOf, urgentTied, type Owed } from './owed.ts'
 import { HANDED_FORMAT, HANDED_PREFIX, keepHanded, sweptHanded } from './handed.ts'
 import { exemptPairings } from './pairings-file.ts'
 import { PAIRINGS_FILE, pairingName, samePairing, type KindOfWork, type Pairing, type WhatItIsFor } from './pairings-format-1.ts'
@@ -85,16 +86,13 @@ import { TRIES, deleteAt, readAt, setAt } from './versions.ts'
 
 /** The branch an orchestrated reviewer's worktree is put on, as the orchestrate skill's brief spells it. */
 export const REVIEWER_BRANCH_SHAPE = 'review/<pull request or issue number>-<round>-throwaway'
-// What each named part of the shape may hold. A part with no entry here matches no branch.
-const SHAPE_PARTS: Record<string, string> = { 'pull request or issue number': '[0-9]+', round: '[A-Za-z0-9]+' }
-const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
-const REVIEWER_BRANCH = new RegExp(
-  `^${REVIEWER_BRANCH_SHAPE.split(/<([^>]+)>/)
-    .map((part, i) => (i % 2 === 1 ? (SHAPE_PARTS[part] ?? '(?!)') : literal(part)))
-    .join('')}$`,
-)
-/** Whether a branch is a reviewer's throwaway one, which the guard does not judge. */
-export const isReviewerBranch = (branch: string | null): boolean => branch !== null && REVIEWER_BRANCH.test(branch)
+/** How the name of a throwaway branch ends: what the shape holds after its last named part. */
+export const THROWAWAY_ENDING = REVIEWER_BRANCH_SHAPE.slice(REVIEWER_BRANCH_SHAPE.lastIndexOf('>') + 1)
+/**
+ * Whether a branch is a reviewer's throwaway one, which the guard does not judge: any branch whose
+ * name ends as the shape does, with something ahead of the ending.
+ */
+export const isReviewerBranch = (branch: string | null): boolean => branch !== null && THROWAWAY_ENDING.length > 0 && branch.length > THROWAWAY_ENDING.length && branch.endsWith(THROWAWAY_ENDING)
 
 // What follows the guard's own failure line in a refusal of each tool. `unkept` leaves it off on a
 // Claude Code too old, which no second send can mend.
@@ -677,7 +675,7 @@ async function releasedHere($: EngineInterface, id: string, tool: 'dispatch' | '
     return tool === 'dispatch'
       ? refused($, tool, 'release-answered', `Dan has answered the question the release of offer ${id} kept, so nothing is dispatched under that release: make the offer for the job with ${OFFER_TOOL} and ask him.`, { offer: id })
       : refused($, tool, 'release-answered', `Dan has answered the question the release of offer ${id} kept, so nothing is built under that release. ${HAND_BACK}`, { ...rest, offer: id })
-  const who = await absence($)
+  const who = await releaseAbsence($)
   if (who.absent === null)
     return tool === 'dispatch'
       ? refused($, tool, 'at-the-prompt', `Dan is at the prompt, so nothing is dispatched under the release of offer ${id}: ask him with the call the offer tool handed over, and dispatch under his pick. What the guard read: ${who.read}.`, { offer: id, read: who.read })
