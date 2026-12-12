@@ -2419,15 +2419,34 @@ is still asked once at bedtime and closed if unanswered.
   The refusal tells Claude to leave the green PR open and note it for the report. Phase 3's bans
   (#834) apply on top; `mayDeploy` lifts only this phase's deploy refusals.
   The daytime merge gates are held to this judge's answer by `tests/api-merge-cases.ts`, which
-  since #1186 also names the repository each merge is about: a `-R` or `--repo` written in front of
-  the subcommand (`gh -R o/x pr merge 7`) is read by both, and a value gh cannot read is a
-  repository that cannot be told to both. A flag this judge does not know in front of a subcommand
-  (`gh -X PUT api ...`) it still refuses as unreadable, where the gates read it as gh does; the
-  table leaves the repository off that row and says why. A `-R` or `--repo` between the subcommand
-  and the action (`gh pr -R o/x merge 7`) it refused the same way before #4788. mod-kit's gh
-  reader now passes that flag over in that place, so this judge reads the command as a merge in
-  o/x. The table's row for that spelling carries no repository, so the reading is held by mod-kit's
-  own test (`tests/gh.test.ts`) and not by the shared table. Since #1188 the
+  since #1186 also names the repository each merge is about, and since #4873 on every merge row:
+  a row names its repository, or says why it can name none (a GraphQL merge, which names its pull
+  request by a node id), and both suites fail on a merge row that does neither. A `-R` or `--repo`
+  is read by both in each place `gh pr merge` takes one (in front of the subcommand, between it and
+  the action as in `gh pr -R o/x merge 7`, and after the action), the last one given winning and a
+  link to the pull request winning over the flag, as gh decides it (measured on gh 2.88.1); a
+  value gh cannot read is a repository that cannot be told to both. `GH_REPO` written in front of
+  a merge that names no repository is read by both as the repository gh merges in (Dan,
+  2026-12-10: "Read the value (Recommended)"), and refused by both where it is empty, is filled in
+  by the shell or is no repository gh can read. Where it may not reach gh the two differ on
+  purpose, and the table says so row by row: the gates read the words in order and refuse it where
+  `sudo` or `doas` gives it or `sudo`, `doas`, `env`, `exec` or `xargs` stands after it; this
+  judge's reader gives no order, so the judge reads it only on a command typed as it runs or run
+  by `rtk` and refuses it behind any other word. A merge through `gh api` carrying a repository
+  flag after `api`, which gh api does not take, is refused by the gates. A setting written
+  `NAME+=value` in front of a merge is read by both as a setting (mod-kit's `hooks/commands.ts`
+  and the gates' `hooks/lib/shell-words.py`), so the merge behind it is a merge to both (Dan,
+  2026-12-10: "1.1 Fold into #4873 (Recommended)"). `GH_REPO+=` there is refused by both, and so
+  is `GH_HOST+=` on every route and whatever repository the merge names: each adds to a value the
+  session holds and the command does not show. This judge refuses the merge helper behind
+  `GH_HOST+=` the same way, and leaves a `GH_REPO` in front of the helper out of its reading: the
+  helper names its repository to gh on every call (its `--repo`, else the origin of the folder it
+  runs in), and a repository a gh command names wins over `GH_REPO`. The night guard refuses a GitHub write in a line
+  that adds to a `GH_` variable or a GitHub token with `+=`, as it does one that sets it, and
+  mod-kit's git reader takes `GIT_DIR+=` and `GIT_WORK_TREE+=` for the variable set. A reader in
+  another mod that keys on a setting by its name still matches `NAME=` only. A flag this judge does
+  not know in front of a subcommand (`gh -X PUT api ...`) it still refuses as unreadable, where
+  the gates read it as gh does, and the table says why on that row. Since #1188 the
   gates' reading is the one every hook shares (`hooks/lib/shell-words.py`), and it also looks past
   the shell's `exec` and `command` in front of gh or git, which this judge does not. Since #4788
   this judge reads a merge sent through GitHub's API with mod-kit's `hooks/apimerge.ts`, kept as
@@ -9662,8 +9681,8 @@ change on, and #4182 adds the hold on a merge that grew past the version picked.
 - **What this part does not see or stop.** A reviewer's branch is named by whoever makes the
   branch, so any agent that puts its worktree on a branch of that shape is not judged; the
   `not-judged` lines are the count of them. With nobody at the prompt there is no answer to
-  dispatch under, so a builder sent then makes no claim and its changes are logged with no pass,
-  until #4181 gives those sessions a release and #4331 a dispatch under it. The dispatch names
+  dispatch under: the session releases the offer with the release tool (#4181) and dispatches
+  the builder under `released` (#4331), and the builder claims as any builder does. The dispatch names
   an issue, so a job with no issue has nothing to be recorded under. A builder that never claims is not stopped: its first
   change is logged `would-have-held` with its agent id, by the watcher. The bytes the `swept`
   line reports do not count dispatch records.

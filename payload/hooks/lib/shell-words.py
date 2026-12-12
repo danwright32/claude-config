@@ -23,7 +23,9 @@ hook that slow is killed and the command goes unscreened.
       subcommand, rtk_field, in the same shape, or empty>" 0x1c "<the wrapper, `bash -c`, `eval` or
       `env -S`, when it hands a string to a shell or eval, with 0x1d and why after it when that string
       cannot be read; `direct` or `source` with 0x1d and why, for a script file run by its path or
-      sourced, which hands no string (claude-config#1623); else empty>" 0x1e, the commands a wrapper runs being records of their own right
+      sourced, which hands no string (claude-config#1623); else empty>" 0x1c "<the place of its
+      own name among its words, counted from 0, or empty when none can be given, name_place>"
+      0x1e, the commands a wrapper runs being records of their own right
       after it (claude-config#1478), and so are the commands of a heredoc a shell reads its commands
       from, after that shell's record, which keeps its reason (claude-config#4497), and those of
       every other text the line itself hands a shell or a script file it runs: a pipe from echo,
@@ -196,12 +198,18 @@ def shlex_quoted_split(text):
 
 def split(s, limit=None):
     """(the leading NAME=value assignments of s, the text after them); at most limit of them when
-    limit is given, so past_redirects can read one redirection's target as one value."""
+    limit is given, so past_redirects can read one redirection's target as one value.
+
+    NAME+=value is one too, kept as written: the shell adds the value to what the name holds and
+    runs the command after it all the same, so read as the command's name it hid that command
+    from every reader (claude-config#4873). A caller that asked for such a word as the command's
+    name (ADDS_NAME) gets the text from the first one on as the text after the assignments."""
     assigns = []
     s = join_continuations(s).lstrip()
     while limit is None or len(assigns) < limit:
         eq = s.find("=")
-        if eq <= 0 or not is_name(s[:eq]):
+        adds = eq > 0 and s[eq - 1] == "+"
+        if eq <= 0 or (adds and ADDS_NAME) or not is_name(s[:eq - 1] if adds else s[:eq]):
             break
         name, i, n, val, stack = s[:eq], eq + 1, len(s), [], []
         while i < n:
@@ -421,7 +429,20 @@ MARKER_START = re.compile(r"""\\?[A-Za-z_]|\$?['"]""")
 ANSI_ESCAPES = {"\\": "\\", "'": "'", '"': '"', "?": "?", "a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b",
                 "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
 ANSI_ESCAPE = re.compile(r"\\(?:x([0-9A-Fa-f]{1,2})|([0-7]{1,3})|(.))", re.S)
-ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+# A word that sets a name, written NAME=value or NAME+=value: the shell runs the command behind
+# either, so a reader that passes over the one passes over the other, as split() does.
+#
+# A caller whose verdicts rest on NAME+=value being read as the command's name asks for that
+# reading, on the module before its code runs, as MODIFIERS_NAME is asked for (claude-config#4873):
+# ADDS_NAME = True, and every such word is the command's name. The Slack drafts gate asks for it:
+# read as a program it does not know, such a word has it refuse lines that pass with the word
+# read as a setting.
+ADDS_NAME = globals().get("ADDS_NAME")
+if ADDS_NAME not in (None, True):
+    raise ValueError("ADDS_NAME is asked for as True, not %r" % (ADDS_NAME,))
+SETS_OR_ADDS = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
+ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=") if ADDS_NAME else SETS_OR_ADDS
+
 # A case command's head up to its `in`, past any reserved words before it, and an esac ending one
 # (claude-config#2074): a pattern after the `in`, or after a `;;` or `;&`, ends at a `)` that closes
 # no subshell, and its `|` joins two patterns rather than piping.
@@ -1698,16 +1719,40 @@ def command_words(text):
     split on whitespace instead, the reading that still lets a push be seen. A redirection glued to
     a word is a word of its own, as the shell reads it (spaced, claude-config#3252).
     """
-    text = spaced(join_continuations(text))
-    try:
-        words = shell_split(text)
-    except ValueError:
-        words = text.split()
-    words = past_coproc_name(words)
+    words = past_coproc_name(_cut_words(text))
     i = 0
     while i < len(words) and words[i] in RESERVED:
         i += 1
     return words[i:]
+
+
+def _cut_words(text):
+    """text cut into words as command_words cuts one command's, with no word passed over."""
+    text = spaced(join_continuations(text))
+    try:
+        return shell_split(text)
+    except ValueError:
+        return text.split()
+
+
+def name_place(words, rest):
+    """Where one command's own name stands among its words, counted from 0 and given as text, or
+    "" when no place can be given. words are command_words of its text and rest is the command
+    from its own name on (command_rest), so the place is the one reading's of which word is the
+    program. A caller asking what stands in front of the program (a setting, a runner and its
+    options) reads it from here and never looks for the program's name among the words itself: an
+    option's value or a folder of that name is such a word too (`sudo -u gh gh pr merge 7`), and
+    lib/word-position-scan.py refuses a hook that looks.
+
+    No place is given for a command that holds no name (settings alone), for one whose words from
+    its name on are not the last of its words, and for a name with a ( or a { glued to it, which
+    tool_read takes off before it reads the name: in each the word at the place would not be the
+    program as written, so a caller refuses rather than reads it."""
+    own = _cut_words(rest)
+    at = len(words) - len(own)
+    if not own or at < 0 or words[at:] != own or own[0][:1] in "({":
+        return ""
+    return str(at)
 
 
 def git_dir(rest):
@@ -3070,7 +3115,6 @@ PROGRAM_DIRS = ("/bin/", "/sbin/", "/usr/bin/", "/usr/sbin/", "/usr/libexec/", "
                 "/Library/Developer/CommandLineTools/", "/usr/local/bin/", "/usr/local/sbin/",
                 "/opt/homebrew/bin/", "/opt/homebrew/sbin/")
 READ_BY_NAME = {"git", "gh", "rtk"}
-ARRAY_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
 
 
 def _script_run(word, rest):
@@ -3091,7 +3135,7 @@ def _script_run(word, rest):
     # and neither is a word whose name before its first slash holds = or : (a URL, `k=v/x`): the
     # guard's fast path (check-wrapped-commands.sh RUNS_FILE_WORD) passes those over too, so the two
     # agree on what a path is.
-    if ARRAY_ASSIGNMENT.match(word) or any(ch in word.split("/")[0] for ch in "=:"):
+    if SETS_OR_ADDS.match(word) or any(ch in word.split("/")[0] for ch in "=:"):
         return None
     if word.startswith("/") and (os.path.normpath(word) + "/").startswith(PROGRAM_DIRS):
         return None
@@ -4129,8 +4173,9 @@ def read(s):
         # A script run by its path or sourced holds no records of its own (claude-config#1623), so
         # it can be alone as any plain command can.
         container = wrap and wrap.partition("\x1d")[0] not in ("direct", "source")
-        fields = (d, t, "\x1f".join(command_words(t)), git_dir(rest), "1" if not container and alone(t) else "0",
-                  rest, assigns, field, wrap)
+        words = command_words(t)
+        fields = (d, t, "\x1f".join(words), git_dir(rest), "1" if not container and alone(t) else "0",
+                  rest, assigns, field, wrap, name_place(words, rest))
         out.append("\x1c".join(fields) + "\x1e")
     return "".join(out), 3 if crude else 0
 

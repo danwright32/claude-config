@@ -55,7 +55,39 @@ import { LEFT_OPEN, dialogClosed, dialogOpened, elsewhereSaid, ownProcess, stand
 import { OFFER_ID, isFields, readAsking, type Asking, type Fields, type StoredPick } from './offer-format-4.ts'
 import { OFFER_TOOL, OfferUnread, answeredSaid, holdsAnswer, pickedAt, refusedOf, removesNothing, samePicker, storedOffer, versionBuilt, versionsSaid, type Picker, type Stored } from './offer.ts'
 import { statusFiles, statusRun } from './unseen.ts'
-import { CLAIM_TOOL, KEEP_DAYS, PASS_FORMAT, PATH_THERE, URGENT_REASON, ago, notOnDisk, passFor, passKept, passOf, replacedBy, replacedSaid, storeRead, storeRemove, storeWrite, subjectAt, unkept, type Pass, type Subject } from './passes.ts'
+import { among, isCount, isTime, isWords as words } from './kept-values.ts'
+import {
+  CLAIM_TOOL,
+  GIT_MS,
+  KEEP_DAYS,
+  PASS_FORMAT,
+  PATH_THERE,
+  SUBAGENT,
+  URGENT_REASON,
+  ago,
+  bare,
+  base,
+  clip,
+  iso,
+  notOnDisk,
+  passFor,
+  passKept,
+  passOf,
+  pathFault,
+  refusal,
+  refused,
+  replacedBy,
+  replacedSaid,
+  storeRead,
+  storeRemove,
+  storeWrite,
+  strangers,
+  subjectAt,
+  unkept,
+  type Answer,
+  type Pass,
+  type Subject,
+} from './passes.ts'
 import { DECISIONS, event, headlessOf, logged, readRecords } from './records.ts'
 import { fault, ran, step } from './step.ts'
 import { TRIES } from './versions.ts'
@@ -63,14 +95,11 @@ import { TRIES } from './versions.ts'
 const DAY_MS = 24 * 60 * 60 * 1000
 const BROKEN_MAX = 160
 const BROKEN_MIN_WORDS = 4
-const FAULTS_MAX = 5
-const SAID_MAX = 120
 const LISTED_MAX = 5
 // How often GitHub is asked about one urgent patch it has not shown merged, and about how many at once.
 const SEEK_EVERY_MS = 10 * 60 * 1000
 const SEEK_AT_ONCE = 3
 const GH_MS = 15_000
-const GIT_MS = 10_000
 const HELD_MAX = 50
 
 // ---- A question the guard owes Dan ----
@@ -171,11 +200,6 @@ export type Owed = {
   dispatched?: { issue: number; subject: string; at: string }
   asking?: Asking
 }
-
-const isTime = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d\d-\d\dT/.test(v) && !Number.isNaN(Date.parse(v))
-const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0
-const among = <T extends string>(list: readonly T[], v: unknown): v is T => list.some(x => x === v)
-const words = (v: unknown): v is string => typeof v === 'string' && v.trim() !== ''
 
 // The answers a question offers: its own where another feature worded it, an urgent one its two, a released one by whether its offer had a bigger version.
 const choicesOf = (o: Owed): readonly string[] =>
@@ -424,12 +448,7 @@ export const readOwed = (id: string, kept: unknown): { owed: Owed } | { unread: 
 // ---- What Dan reads ----
 
 const msg = (err: unknown) => errorText(err, MOD)
-const iso = (ms: number) => new Date(ms).toISOString()
-// A field as a sentence quotes it inside its own punctuation.
-const bare = (text: string) => text.replace(/[.\s]+$/, '')
 const many = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`
-const clip = (text: string, max = SAID_MAX) => (text.length > max ? `${text.slice(0, max - 3)}...` : text)
-const base = (path: string) => path.replace(/\/+$/, '').split('/').pop() || path
 
 const REMOTELESS_WHY: Record<Remoteless, (repo: string) => string> = {
   'no-remote': repo => `git lists no remote for ${repo}`,
@@ -464,7 +483,7 @@ const picksOn = (offer: OfferSaid | undefined): boolean => offer?.waits === true
 
 // What the record text of that question says an answer that names a version does: it is his pick
 // where picksOn says so, and anywhere else the job is offered to him again.
-const PICKS = 'recorded as your pick on its offer'
+const PICK_RECORDED = 'recorded as your pick on its offer'
 const OFFERED_AGAIN = 'offered to you again first, for your pick'
 
 /**
@@ -473,7 +492,7 @@ const OFFERED_AGAIN = 'offered to you again first, for your pick'
  * his (`other`), or no pick, with the job offered again (`again`).
  */
 type Came = 'picked' | 'stood' | 'other' | 'again'
-const CAME: Record<Came, string> = { picked: PICKS, stood: 'already your pick on its offer', other: 'no pick, as its offer holds another pick of yours', again: OFFERED_AGAIN }
+const CAME: Record<Came, string> = { picked: PICK_RECORDED, stood: 'already your pick on its offer', other: 'no pick, as its offer holds another pick of yours', again: OFFERED_AGAIN }
 
 const THEN: Record<Absent, string> = { away: 'while you were away', asleep: 'while you slept', headless: 'with nobody at the prompt' }
 const COULD_NOT_TELL = 'The guard could not tell whether it was built.'
@@ -544,7 +563,7 @@ export const releasedParts = (o: Owed, at: { built: Built; offer?: OfferSaid }):
   const again = picks
     ? `nothing was built for it, and this answer could not be recorded as his pick on offer ${o.offer}: make the offer for it again with ${OFFER_TOOL} and ask him, before its first change.`
     : `nothing was built for it, and this answer is no pick the claim tool reads: make the offer for it again with ${OFFER_TOOL} and ask him, before its first change. He picks once more there.`
-  const version = (chose: string, label: string) => ({ chose, label, does: picks ? PICKS : OFFERED_AGAIN, tells: again })
+  const version = (chose: string, label: string) => ({ chose, label, does: picks ? PICK_RECORDED : OFFERED_AGAIN, tells: again })
   const asAsked = version(AS_ASKED, 'Build it as asked')
   const stands = (tells: string) => ({ chose: 'keep', label: 'Leave the job as it stands', does: 'nothing more is built', tells: `${tells}${find}` })
   if (o.bigger === undefined) {
@@ -732,13 +751,6 @@ export const RECOMMEND_DESCRIPTION =
 export const URGENT_TOOL = `mcp__${MOD}__urgent`
 export const RELEASE_TOOL = `mcp__${MOD}__release`
 
-const strangers = (input: Record<string, unknown>, schema: { properties: object }, name: string): string[] =>
-  Object.keys(input)
-    .filter(k => !Object.keys(schema.properties).includes(k))
-    .map(k => `the ${name} tool has no place for "${clip(k, 40)}"`)
-const pathFault = (v: unknown): string[] => (typeof v === 'string' && v.startsWith('/') ? [] : ['"path" must be the absolute path of a file or folder this job is about to change'])
-const refusal = (what: string, faults: readonly string[]): string =>
-  `${GUARD_SAID} refused this ${what}: ${faults.slice(0, FAULTS_MAX).join('; ')}${faults.length > FAULTS_MAX ? `; and ${faults.length - FAULTS_MAX} more` : ''}. Nothing was recorded.`
 const brokenFault = (v: unknown): string[] => {
   const short = '"broken" must say what is broken and for whom, in a sentence of its own'
   if (typeof v !== 'string' || !v.trim()) return [short]
@@ -981,8 +993,8 @@ const answeredText = (o: Owed, chose: string, came?: Came): string => {
   if (o.parts === undefined) return recordedText(o).text
   // An answer worded as his pick with nothing said of what came of it wrote none, and its `tells`
   // told the session to make the offer again.
-  const chosen = (does: string): string => (came !== undefined ? CAME[came] : does === PICKS ? CAME.again : does)
-  return recordText({ ...o.parts, answers: o.parts.answers.map(a => ({ ...a, does: a.chose === chose ? chosen(a.does) : a.does === PICKS ? 'not chosen' : a.does })) })
+  const chosen = (does: string): string => (came !== undefined ? CAME[came] : does === PICK_RECORDED ? CAME.again : does)
+  return recordText({ ...o.parts, answers: o.parts.answers.map(a => ({ ...a, does: a.chose === chose ? chosen(a.does) : a.does === PICK_RECORDED ? 'not chosen' : a.does })) })
 }
 
 /** The input of the call that asks a question, as the session is handed it. */
@@ -1653,20 +1665,12 @@ async function turnEnd($: EngineInterface, chained: boolean, asleep: () => Promi
 
 // ---- The tools ----
 
-type Answer = { deny: string } | { result: string }
-
-async function refused($: EngineInterface, tool: 'urgent' | 'release', why: string, deny: string, rest: Record<string, unknown> = {}): Promise<Answer> {
-  await event($, `${tool}-refused`, { why, ...rest })
-  return { deny }
-}
-
-const SUBAGENT = 'Stop, and hand what you have back to the main session in your report.'
 // What follows the guard's own failure line in a refusal. `unkept` leaves it off on a Claude Code
 // too old, which no second send can mend.
 const AGAIN = 'Send it again, and if it fails again tell Dan.'
 
 // The subject a tool's path stands in with no pass from Dan's own answer on it, or the answer that refuses the call.
-async function placed($: EngineInterface, path: string, tool: 'urgent' | 'release', called: string): Promise<{ subject: Subject } | Answer> {
+async function placedUnanswered($: EngineInterface, path: string, tool: 'urgent' | 'release', called: string): Promise<{ subject: Subject } | Answer> {
   const read = await step($, `read which branch this ${called} is for`, 'nothing was recorded', async () => {
     const subject = await subjectAt($, path)
     let standing: Pass | undefined
@@ -1702,7 +1706,7 @@ async function takeUrgent($: EngineInterface, input: Record<string, unknown>, ca
   const problem = urgentProblem(input)
   if (problem !== undefined) return refused($, 'urgent', 'input', problem)
   const broken = (input.broken as string).trim()
-  const at = await placed($, input.path as string, 'urgent', 'urgent patch')
+  const at = await placedUnanswered($, input.path as string, 'urgent', 'urgent patch')
   if (!('subject' in at)) return at
   const { subject } = at
   const now = await $.clock.now()
@@ -1795,7 +1799,7 @@ async function takeRelease($: EngineInterface, input: Record<string, unknown>, c
   if (who.absent === null)
     return refused($, 'release', 'at-the-prompt', `Dan is at the prompt, so nothing is released: ask him with the call the offer tool handed over, and build what he picks. What the guard read: ${who.read}.`, { offer, read: who.read })
   const absent = who.absent
-  const at = await placed($, input.path as string, 'release', 'release')
+  const at = await placedUnanswered($, input.path as string, 'release', 'release')
   if (!('subject' in at)) return at
   const { subject } = at
   const now = await $.clock.now()

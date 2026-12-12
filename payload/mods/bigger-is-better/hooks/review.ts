@@ -7,6 +7,7 @@
 // Every count is a join a script can run over the lines the mod writes. A count whose line no
 // module writes yet answers as not measured, never as zero.
 
+import { among } from './kept-values.ts'
 import { KINDS_OF_WORK, WHAT_IT_IS_FOR, isFields } from './offer-format-4.ts'
 import { pairingName, samePairing, type KindOfWork, type Pairing, type PairingsRead, type WhatItIsFor } from './pairings-format-1.ts'
 import { DIR_SHOWN, ERRORS, FORMAT, linesIn, type Lines } from './records.ts'
@@ -113,7 +114,6 @@ const timeOf = (v: unknown): number | undefined => {
   return Number.isNaN(t) ? undefined : t
 }
 const count = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined)
-const among = <T extends string>(list: readonly T[], v: unknown): v is T => list.some(x => x === v)
 // A reason is printed only where it reads as one of the mod's own short labels.
 const REASON = /^[a-z][a-z ]{0,39}$/
 

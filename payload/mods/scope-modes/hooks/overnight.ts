@@ -867,8 +867,9 @@ const apiVerdict = (a: ModKitGh): GhVerdict => {
 // quoted message that spells an assignment is refused too, which fails closed. `hidden` says which
 // of them the line holds, for the refusal (#4382), or undefined for none.
 const hidden = (call: OvernightCall): string | undefined => {
-  // Anywhere in the line, quotes included, so `env -S 'GH_REPO=x gh ...'` is seen too.
-  const set = /\b(GH_\w+|GITHUB_TOKEN|GITHUB_ENTERPRISE_TOKEN)=/.exec(call.raw)
+  // Anywhere in the line, quotes included, so `env -S 'GH_REPO=x gh ...'` is seen too. One written
+  // NAME+=value reaches gh as well, the value added to what the name held.
+  const set = /\b(GH_\w+|GITHUB_TOKEN|GITHUB_ENTERPRISE_TOKEN)\+?=/.exec(call.raw)
   if (set) return `${set[1]} is set in the line`
   if (call.commands.some(c => name(c.words[0]) === 'gh' && c.xargs)) return 'xargs feeds gh its words'
   // A file sourced in the same line can set any of those without the line showing it, and so can

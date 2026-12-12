@@ -540,9 +540,10 @@ async function takeDispatch($: EngineInterface, input: Record<string, unknown>, 
     const questionStep = await step($, `read question ${id}`, 'nothing was dispatched', () => questionAt($, id))
     if ('said' in questionStep) {
       if (questionStep.err instanceof QuestionUnread)
-        return {
-          deny: `${questionStep.said} It will not read however often the dispatch is sent again. Declare the patch again with ${loadFirst(URGENT_TOOL)}, which keeps a new question beside it, dispatch under the question it names, and tell Dan question ${id} does not read.`,
-        }
+        return unkept(
+          questionStep,
+          `It will not read however often the dispatch is sent again. Declare the patch again with ${loadFirst(URGENT_TOOL)}, which keeps a new question beside it, dispatch under the question it names, and tell Dan question ${id} does not read.`,
+        )
       return unkept(questionStep, DISPATCH_AGAIN)
     }
     const o: Owed | undefined = questionStep.value
@@ -566,7 +567,7 @@ async function takeDispatch($: EngineInterface, input: Record<string, unknown>, 
   } else if (route === 'pairing') {
     const p = input.pairing as { kindOfWork: KindOfWork; whatItIsFor: WhatItIsFor }
     const listStep = await step($, LIST_UNREAD.what, LIST_UNREAD.then, () => exemptPairings($))
-    if ('said' in listStep) return { deny: `${listStep.said} Make the offer with ${OFFER_TOOL} for this job, and tell Dan.` }
+    if ('said' in listStep) return unkept(listStep, `Make the offer with ${OFFER_TOOL} for this job, and tell Dan.`)
     const list: Pairing[] = listStep.value
     const entry = list.find(e => samePairing(e, p))
     if (entry === undefined) return refused($, 'dispatch', 'not-exempt', notExemptSaid(p), { ...p })
@@ -621,7 +622,7 @@ async function takeDispatch($: EngineInterface, input: Record<string, unknown>, 
     if ('said' in tieStep) {
       if (!before(tieStep.err)) return unkept(tieStep, DISPATCH_AGAIN)
       const tell = tieStep.err instanceof QuestionUnread ? 'does not read' : 'cannot hold the issue its patch is dispatched for'
-      return { deny: `${tieStep.said} It will not change however often the dispatch is sent again. Declare the patch again with ${loadFirst(URGENT_TOOL)}, which keeps a new question beside it, dispatch under the question it names, and tell Dan question ${tieTo} ${tell}.` }
+      return unkept(tieStep, `It will not change however often the dispatch is sent again. Declare the patch again with ${loadFirst(URGENT_TOOL)}, which keeps a new question beside it, dispatch under the question it names, and tell Dan question ${tieTo} ${tell}.`)
     }
     const tie = tieStep.value
     if ('gone' in tie) {

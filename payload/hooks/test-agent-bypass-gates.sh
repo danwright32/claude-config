@@ -86,6 +86,11 @@ skips_says "core.hooksPath on the git command" 'git -c core.hooksPath=/dev/null 
 skips_says "core.hooksPath in any case" 'git -c Core.HooksPath=/tmp/none push' 0
 skips_says "HUSKY=0 in front of a commit" 'HUSKY=0 git commit -m x' 0
 skips_says "export HUSKY=0" 'export HUSKY=0; git commit -m x' 0
+# A setting written NAME+=value sets the name to the value where the session holds none, so a skip
+# is read from it as from one written NAME=value (claude-config#4873).
+skips_says "#4873 HUSKY+=0 in front of a commit" 'HUSKY+=0 git commit -m x' 0
+skips_says "#4873 export HUSKY+=0" 'export HUSKY+=0; git commit -m x' 0
+skips_says "#4873 control: another name added to in front of a commit is no skip" 'NOTE+=0 git commit -m x' 10
 skips_says "behind rtk" 'rtk git commit --no-verify -m x' 0
 skips_says "inside an if" 'if true; then git commit --no-verify -m x; fi' 0
 skips_says "inside bash -c" "bash -c 'git commit --no-verify -m x'" 0
