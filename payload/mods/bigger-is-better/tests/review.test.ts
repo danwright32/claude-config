@@ -202,13 +202,13 @@ test('a release and a dispatched agent claim under it are one release, and an ur
     rec('exempt', NOW - 2 * DAY + MIN, 's8', { reason: 'urgent patch', why: 'Sign in fails for every agent.', kindOfWork: 'bug fix', subject: agent, lasting: false, owed: 'q4', issue: 18, agent: 'a1' }),
   ]
   const out = printed({ ...RECORDS, decisions: read(more) })
-  expect(out).toContain('  Left out of the picks: 1 release, seeded passes not measured (nothing writes a line for one yet), 0 picks whose job was offered again.')
+  expect(out).toContain('  Left out of the picks: 1 release, 0 seeded passes, 0 picks whose job was offered again.')
   expect(out).toContain('  By reason: small mechanical edit 2, notes or docs only 1, urgent patch 1.')
 })
 
-test('a seeded pass nothing has written prints as not measured, never as zero', () => {
-  expect(NOT_WRITTEN_YET).toContain('seeded')
-  expect(printed()).toContain('  Left out of the picks: 1 release, seeded passes not measured (nothing writes a line for one yet), 0 picks whose job was offered again.')
+test('with no seeded line in the records seeded passes print as zero: the baseline writes a line for each pass it seeds, so no line is no seeded pass', () => {
+  expect(NOT_WRITTEN_YET).not.toContain('seeded')
+  expect(printed()).toContain('  Left out of the picks: 1 release, 0 seeded passes, 0 picks whose job was offered again.')
 })
 
 test('a pick written twice for one offer is one pick', () => {
@@ -472,7 +472,7 @@ test('#4744: a job offered again and answered again counts as one pick, while a 
   const t = tally({ decisions: read(lines), events: MISSING, errors: MISSING }, NONE_EXEMPT, { now: NOW })
   expect(t.pairs.map(p => [p.kindOfWork, p.whatItIsFor, p.asked, p.bigger, p.noResult])).toEqual([['new feature', 'customer screen', 2, 4, 4]])
   expect(t.offeredAgain).toBe(2)
-  expect(reviewLines(t)).toContain('  Left out of the picks: 0 releases, seeded passes not measured (nothing writes a line for one yet), 2 picks whose job was offered again.')
+  expect(reviewLines(t)).toContain('  Left out of the picks: 0 releases, 0 seeded passes, 2 picks whose job was offered again.')
   // The same lines with nothing said to be replaced count every pick.
   const plain = lines.map(l => l.replace(/,"replaced":\[[^\]]*\]/, ''))
   const before = tally({ decisions: read(plain), events: MISSING, errors: MISSING }, NONE_EXEMPT, { now: NOW })

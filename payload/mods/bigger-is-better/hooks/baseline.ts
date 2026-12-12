@@ -1,0 +1,213 @@
+// The baseline: the passes of the jobs already under way on a Mac when the guard began to refuse.
+//
+// Once on each Mac, at the first session start that finds no record of it, every job already under
+// way gets a pass of its own kind (`predates-guard`), so the refusal at the first change holds none
+// of them and none is counted as picked. A job is a local branch of a repository that holds
+// commits its default branch lacks, or the branch of an open pull request. The repositories looked
+// in are the ones this Mac's sessions are known to work in: each folder the events file says a
+// session started in, each project of the Mac's project list, and the folder this session started
+// in. One whose main working tree is under a system temp folder is left out, since nothing there is
+// ever refused.
+//
+// A seeded pass is kept under its branch alone (passes.ts `seededKey`), whichever session works
+// there, and ends at its pull request's merge like any other. A branch that holds a live pass keeps
+// it, and one whose pass ended at a merge gets none: its job is finished. Each seeded pass writes a
+// `seeded` decisions line, the run writes one `baseline` events line, and Dan is told once how many.
+//
+// A caller can rely on: `seeded` never throwing; the baseline running once on a Mac, however many
+// sessions start together; and a repository that could not be read being said, never passed.
+
+import type { EngineInterface } from 'claude-code'
+import { isReviewerBranch } from './agents.ts'
+import { GUARD_SAID } from './feature.ts'
+import { askAnyAccount, type GhRunner } from './mod-kit/ghaccounts.ts'
+import { isFields } from './offer-format-4.ts'
+import { GIT_MS, base, heldAt, iso, keepPass, live, seededKey, type Pass } from './passes.ts'
+import { DECISIONS, EVENTS, event, headlessOf, logged, readRecords } from './records.ts'
+import { fault, ran, step } from './step.ts'
+import { readAt, setAt } from './versions.ts'
+import { inTemp } from './watcher.ts'
+
+/** The store's record that this Mac's baseline was seeded, or is being seeded by a session. */
+export const BASELINE_KEY = 'baseline:seeded'
+/** How long a seeding that never finished stands before another session start takes it over. */
+export const BASELINE_RETAKE_MS = 10 * 60 * 1000
+/** The Mac's project list, under the home folder. */
+export const PROJECTS_FILE = '.claude/projects.local.txt'
+// The most open pull requests asked of one repository, and the longest gh is waited on for them.
+const PULLS_MAX = 200
+const GH_MS = 20_000
+
+/** The folder of each project a project list names: a row that opens with a path in backticks, from the home folder or the root. */
+export const projectsIn = (text: string, home: string): string[] =>
+  [...text.matchAll(/^- `(~?\/[^`]+)`/gm)].map(m => {
+    const path = m[1] as string
+    return path.startsWith('~') ? `${home}${path.slice(1)}` : path
+  })
+
+const many = (n: number, one: string, more: string) => `${n} ${n === 1 ? one : more}`
+const listed = (names: readonly string[]) => (names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(', '))
+
+/** What Dan is told once the baseline is seeded: how many jobs got a pass, and what could not be read. */
+export const baselineSaid = (b: { jobs: number; repositories: number; unread: readonly string[]; unlisted: readonly string[] }): string => {
+  const found =
+    b.jobs > 0
+      ? `It gave a pass to the ${many(b.jobs, 'job', 'jobs')} already under way here, in ${many(b.repositories, 'repository', 'repositories')}, so none of them is held: each is a branch with commits ahead of its default branch, or with an open pull request. A job that starts from now on needs a pick.`
+      : `It found no job already under way here, in ${many(b.repositories, 'repository', 'repositories')}, so it gave no pass.`
+  const unread = b.unread.length ? ` It could not read the branches of ${listed(b.unread)}, so a job already under way there has no pass and is held until it is claimed or declared exempt.` : ''
+  const unlisted = b.unlisted.length ? ` GitHub did not list the open pull requests of ${listed(b.unlisted)}, so only the branches with commits ahead got a pass there.` : ''
+  return `${GUARD_SAID} now refuses a first change that has no pass on this Mac. ${found}${unread}${unlisted}`
+}
+
+const firstLine = (text: string) => text.trim().split('\n')[0] ?? ''
+
+// Every folder a repository of this Mac's work may be found from. A source that cannot be read is
+// said and the others still count. Never throws.
+async function placesOf($: EngineInterface, cwd: string): Promise<string[]> {
+  const places = new Set<string>([cwd])
+  await step($, 'read the folders its sessions started in', 'the baseline looked only in the project list and the folder this session started in', async () => {
+    for (const l of (await readRecords($, EVENTS)).lines) if (l.kind === 'loaded' && typeof l.cwd === 'string' && l.cwd.startsWith('/')) places.add(l.cwd)
+  })
+  await step($, "read this Mac's project list", 'the baseline looked only in the folders its sessions started in', async () => {
+    const home = (await $.env.get('HOME')) ?? ''
+    if (!home.startsWith('/')) throw new Error('HOME is not set')
+    const file = `${home}/${PROJECTS_FILE}`
+    if (!(await $.fs.exists(file))) return
+    for (const path of projectsIn(await $.fs.read(file), home)) places.add(path)
+  })
+  return [...places]
+}
+
+type Repository = { main: string; defaultBranch: string | null }
+
+// The repositories the places are checkouts of, each once, by its main working tree. A folder in
+// no checkout, or one git cannot place, names none.
+async function repositoriesOf($: EngineInterface, places: readonly string[]): Promise<Repository[]> {
+  const found = new Map<string, Repository>()
+  for (const path of places) {
+    const b = await $.modkit.branch({ path })
+    if (b === null || typeof b.main !== 'string' || inTemp(b.main)) continue
+    const was = found.get(b.main)
+    const named = 'branch' in b ? b.defaultBranch : null
+    if (was === undefined) found.set(b.main, { main: b.main, defaultBranch: named })
+    else if (was.defaultBranch === null && named !== null) was.defaultBranch = named
+  }
+  // A place on no branch does not say which branch is the default one, so its main working tree is asked.
+  for (const r of found.values()) {
+    if (r.defaultBranch !== null) continue
+    const b = await $.modkit.branch({ path: r.main })
+    if (b !== null && 'branch' in b) r.defaultBranch = b.defaultBranch
+  }
+  return [...found.values()]
+}
+
+type Job = { branch: string; why: 'commits-ahead' | 'open-pull-request'; pr?: number }
+
+// The jobs already under way in one repository, with whether GitHub listed its open pull requests
+// (true where it has no remote to ask). Throws where git cannot list its branches.
+async function jobsOf($: EngineInterface, r: Repository): Promise<{ jobs: Job[]; isListed: boolean }> {
+  const git = (...args: string[]) => ran($, ['git', '--no-optional-locks', '-C', r.main, ...args], { timeoutMs: GIT_MS })
+  const defaultBranch = r.defaultBranch ?? 'main'
+  // Where origin names the default branch its copy there is compared, since the local one can lag it.
+  const ref = r.defaultBranch !== null ? `refs/remotes/origin/${r.defaultBranch}` : `refs/heads/${defaultBranch}`
+  const ahead = await git('for-each-ref', `--no-merged=${ref}`, '--format=%(refname:short)', 'refs/heads')
+  if (ahead.exitCode !== 0) throw new Error(firstLine(ahead.stderr) || `git exited ${ahead.exitCode}`)
+  const jobs = new Map<string, Job>()
+  const isJob = (branch: string) => branch !== '' && branch !== defaultBranch && !isReviewerBranch(branch)
+  for (const branch of ahead.stdout.split('\n').map(l => l.trim())) if (isJob(branch)) jobs.set(branch, { branch, why: 'commits-ahead' })
+  const remotes = await git('remote')
+  if (remotes.exitCode === 0 && remotes.stdout.trim() === '') return { jobs: [...jobs.values()], isListed: true }
+  let isListed = false
+  try {
+    const run: GhRunner = (argv, env) => ran($, argv, { cwd: r.main, timeoutMs: GH_MS, ...(env ? { env } : {}) })
+    const pulls = await askAnyAccount(run, ['pr', 'list', '--state', 'open', '--json', 'number,headRefName', '--limit', String(PULLS_MAX)])
+    const rows: unknown = 'stdout' in pulls ? JSON.parse(pulls.stdout) : undefined
+    if (Array.isArray(rows)) {
+      isListed = true
+      for (const row of rows) {
+        if (!isFields(row) || typeof row.headRefName !== 'string' || !isJob(row.headRefName) || jobs.has(row.headRefName)) continue
+        jobs.set(row.headRefName, { branch: row.headRefName, why: 'open-pull-request', ...(typeof row.number === 'number' ? { pr: row.number } : {}) })
+      }
+    }
+  } catch {
+    // Said by the caller as pull requests GitHub did not list: the branches with commits ahead still count.
+  }
+  return { jobs: [...jobs.values()], isListed }
+}
+
+type Count = { jobs: number; standing: number; ended: number }
+
+// One job's pass, kept unless its branch holds a pass already. Throws where the store fails.
+async function seedOne($: EngineInterface, r: Repository, job: Job, fresh: Omit<Pass, 'subject'>, count: Count): Promise<void> {
+  const subject = `${r.main}@${job.branch}`
+  const key = await seededKey(subject)
+  const had = (await heldAt($, key, subject)).pass
+  if (had !== undefined) {
+    if (live(had)) count.standing += 1
+    else count.ended += 1
+    return
+  }
+  const kept = await keepPass($, key, () => ({ ...fresh, subject }))
+  if ('standing' in kept) {
+    count.standing += 1
+    return
+  }
+  count.jobs += 1
+  await logged(
+    $,
+    DECISIONS,
+    'seeded',
+    { subject, lasting: true, why: job.why, ...(job.pr !== undefined ? { pr: job.pr } : {}) },
+    `write the line of the pass it seeded for ${job.branch} in ${base(r.main)}`,
+    'the pass stands, and the review does not count it',
+  )
+}
+
+/**
+ * The baseline's part of a session start: on a Mac whose baseline was never seeded, a pass for each
+ * job already under way and one line saying how many; on any other, nothing. `cwd` is the folder
+ * the session started in. Never throws.
+ */
+export async function seeded($: EngineInterface, cwd: string): Promise<void> {
+  await step($, 'seed its baseline of the jobs already under way', 'no job already under way was given a pass by this start, and a session start ten minutes on tries again', async () => {
+    // Read with no version first: a Mac seeded already costs one read, on any Claude Code.
+    const plain: unknown = await $.store.get(BASELINE_KEY)
+    if (isFields(plain) && plain.done === true) return
+    const now = await $.clock.now()
+    const held = await readAt($, BASELINE_KEY)
+    const mark = isFields(held.value) ? held.value : undefined
+    if (mark !== undefined && (mark.done === true || (typeof mark.at === 'string' && now - Date.parse(mark.at) < BASELINE_RETAKE_MS))) return
+    const session = await $.session.id()
+    const at = iso(now)
+    // Taken at the version read, so of sessions starting together one seeds.
+    if (!(await setAt($, BASELINE_KEY, { v: 1, at, session, done: false }, held.version))) return
+
+    const repositories = await repositoriesOf($, await placesOf($, cwd))
+    const fresh: Omit<Pass, 'subject'> = { v: 1, kind: 'predates-guard', from: 'tool', at, session, headless: await headlessOf($), agent: null, lasting: true, used: at }
+    const count: Count = { jobs: 0, standing: 0, ended: 0 }
+    const unread: string[] = []
+    const unlisted: string[] = []
+    const unkept: unknown[] = []
+    for (const r of repositories) {
+      const read = await step($, `list the branches under way in ${base(r.main)}`, 'no job there was given a pass, and one already under way is held until it is claimed or declared exempt', () => jobsOf($, r))
+      if ('said' in read) {
+        unread.push(base(r.main))
+        continue
+      }
+      if (!read.value.isListed) unlisted.push(base(r.main))
+      for (const job of read.value.jobs) {
+        try {
+          await seedOne($, r, job, fresh, count)
+        } catch (err) {
+          unkept.push(err)
+        }
+      }
+    }
+    if (unkept.length) await fault($, `keep a pass for ${many(unkept.length, 'job', 'jobs')} already under way`, 'each has no pass and is held until it is claimed or declared exempt', unkept[0])
+
+    const mine = await readAt($, BASELINE_KEY)
+    if (!(await setAt($, BASELINE_KEY, { v: 1, at, session, done: true, jobs: count.jobs, repositories: repositories.length }, mine.version))) throw new Error('its record of the baseline was changed by another write as the seeding finished')
+    await event($, 'baseline', { ...count, repositories: repositories.length, unread: unread.length, unlisted: unlisted.length, unkept: unkept.length })
+    await $.ui.log(baselineSaid({ jobs: count.jobs, repositories: repositories.length, unread, unlisted }))
+  })
+}

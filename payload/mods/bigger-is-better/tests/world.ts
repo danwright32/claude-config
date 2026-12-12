@@ -3,6 +3,7 @@ import type { On, Register } from 'claude-code'
 import type {} from '../types/index.d.ts'
 import type { ModKit } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { PROCESS_SCRIPT } from '../hooks/asking.ts'
+import { BASELINE_KEY, PROJECTS_FILE } from '../hooks/baseline.ts'
 import { APPEND_SCRIPT, PAGE_ABSENT, PAGE_OVER, PAGE_READ_SCRIPT, PAGE_SCRIPT, READ_SCRIPT, ROTATE_SCRIPT } from '../hooks/records.ts'
 import { HOW_FAR_SCRIPT } from '../hooks/design.ts'
 import { FIND_SCRIPT } from '../hooks/programs.ts'
@@ -101,6 +102,8 @@ export const KIT_SCOPE_LIVE = { plugins: [kit, scope, live] }
 
 export const HOME = `${'/Users'}/dan`
 export const DIR = `${HOME}/.claude-bigger-is-better`
+// Where the Mac's project list is kept.
+const PROJECTS = `${HOME}/${PROJECTS_FILE}`
 export const T0 = Date.UTC(2026, 11, 2, 15, 0, 0)
 /** The day T0 falls on where these tests can be measured, which is the day they name outright. */
 export const T0_DAY = '2026-12-02'
@@ -159,8 +162,14 @@ export const atRest = <T,>(kept: T): T => {
 }
 /** The bytes the engine keeps of what one process prints; a longer print comes back cut and marked. */
 export const ENGINE_KEEPS = 4_194_304
-/** `dir` is what CLAUDE_BIGGER_IS_BETTER_DIR names for the run; unset, the files are kept under HOME. `env` is every other variable the run has set. */
-export type Init = { dir?: string; home?: string; env?: Record<string, string> }
+/**
+ * `dir` is what CLAUDE_BIGGER_IS_BETTER_DIR names for the run; unset, the files are kept under HOME. `env` is every other variable the run has set.
+ * `unseeded` is a Mac whose baseline of jobs already under way was never seeded: without it the
+ * world answers that it was, before the test began, so a session start seeds nothing.
+ */
+export type Init = { dir?: string; home?: string; env?: Record<string, string>; unseeded?: true }
+/** What the store answers for the baseline's record on a Mac seeded before the test began. */
+const SEEDED_BEFORE = { v: 1, at: '2026-12-01T12:00:00.000Z', session: 'before', done: true, jobs: 0, repositories: 0 }
 type Sent = { questions?: { question: string; header: string; options: { label: string; description: string }[] }[]; metadata?: unknown }
 type StoreAsk = { key: string; value?: unknown; isVersioned?: true; ifVersion?: number }
 /**
@@ -278,6 +287,9 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     versions[key] = before + 1
   }
   on('store.get', ($, e) => {
+    // Answered apart from every count and fault a test sets on the store, so the start's one
+    // reading of this record moves none of them.
+    if (e.key === BASELINE_KEY && init.unseeded !== true && store[e.key] === undefined) return { value: copy(SEEDED_BEFORE), ...((e as StoreAsk).isVersioned ? { version: 1 } : {}) } as never
     storeAsks.gets[e.key] = (storeAsks.gets[e.key] ?? 0) + 1
     if (ctl.getFails) return { deny: 'the store could not be read' } as never
     const asked = e as StoreAsk
@@ -726,6 +738,11 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     prsHere?: Record<string, string>
     // What gh answers once a merge command has run, where that differs, by what names the pull request.
     prsOnMerge?: Record<string, Record<string, unknown> | string>
+    // The local branches git lists as holding commits a repository's default branch lacks, by the
+    // repository's main working tree; a string is git's failure. A repository not listed has none.
+    aheadOf?: Record<string, string[] | string>
+    // The text of the Mac's project list, where it has one.
+    projects?: string
   } = { kitFails: [], unreadable: [], writes: {}, pipeline: {}, helper: {}, prs: {}, headFails: [], notes: [], verdicts: {}, lists: {} }
   const isGone = (path: string) => (tctl.gone ?? []).some(g => path === g || path.startsWith(`${g}/`))
   // The pull request a merge command is for: the one it names, or, naming none, the one of the
@@ -789,9 +806,10 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   on('fs.exists', ($, e) =>
     (tctl.existsFails?.includes(e.path)
       ? { deny: `EIO: i/o error, stat '${e.path}'` }
-      : { value: !isGone(e.path) && (e.path === '/' || e.path === HOME || rootOf(e.path) !== undefined || isOutside(e.path)) }) as never,
+      : { value: !isGone(e.path) && (e.path === '/' || e.path === HOME || rootOf(e.path) !== undefined || isOutside(e.path) || (e.path === PROJECTS && tctl.projects !== undefined)) }) as never,
   )
   on('fs.read', ($, e) => {
+    if (e.path === PROJECTS && tctl.projects !== undefined) return { value: tctl.projects } as never
     if (e.path.endsWith('/pairings.json')) {
       pairingReads.push(e.path)
       return (tctl.pairingsFails !== undefined ? { deny: tctl.pairingsFails } : { value: tctl.pairings ?? '{"v":1,"pairings":[]}' }) as never
@@ -998,6 +1016,11 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
         const on = beside.find(([, o]) => o.head.trim() === `ref: ${ref}`)
         if (on === undefined || Number.isNaN(since)) return answer({ exitCode: 128, stdout: '', stderr: `fatal: bad revision '${ref}'` })
         return answer(ok((on[1].commits ?? []).some(at => Date.parse(at) >= since) ? '1111111111111111111111111111111111111111\n' : ''))
+      }
+      // The local branches with commits a ref lacks, as `git for-each-ref --no-merged=<ref>` prints them.
+      if (argv.includes('for-each-ref')) {
+        const listed = tctl.aheadOf?.[t.main] ?? []
+        return typeof listed === 'string' ? answer({ exitCode: 128, stdout: '', stderr: listed }) : answer(ok(listed.map(b => `${b}\n`).join('')))
       }
       throw new Error(`unexpected git: ${argv.join(' ')}`)
     }

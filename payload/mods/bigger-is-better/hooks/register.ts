@@ -10,6 +10,7 @@ import { design } from './design.ts'
 import { UP_FRONT, type Tool } from './feature.ts'
 import { firstChange, offSaid } from './first-change.ts'
 import { artifactShapes } from './artifact-shapes.ts'
+import { seeded } from './baseline.ts'
 import { offer } from './offer.ts'
 import { listed, owed } from './owed.ts'
 import { pairings } from './pairings.ts'
@@ -65,6 +66,9 @@ export const register: Register = on => {
       void (async () => {
         await opened($, e.cwd)
         await offSaid($)
+        // Ahead of everything slower, so a change made right after the first start on a Mac finds
+        // the pass of a job already under way.
+        await seeded($, e.cwd)
         await swept($)
         await sweptDispatches($)
         await listed($, e.cwd, await resultsWaiting($, e.cwd))

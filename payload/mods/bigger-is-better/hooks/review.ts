@@ -30,7 +30,7 @@ export const OFF_KIND = 'switched-off'
 export const SEEDED_KIND = 'seeded'
 const WOULD_HOLD_KIND = 'would-have-held'
 /** Kinds the review counts from that no module writes yet. A count resting on one answers as not measured until a line of it is read. */
-export const NOT_WRITTEN_YET: readonly string[] = [SEEDED_KIND]
+export const NOT_WRITTEN_YET: readonly string[] = []
 /** Every kind of line the review counts from, by the file it is written to. */
 export const COUNTED_KINDS = {
   decisions: ['offered', 'picked', 'declined', 'claimed', 'exempt', 'released', 'paired', SEEDED_KIND, 'result', 'owed', 'owed-due', 'owed-answered', 'owed-typed'],
