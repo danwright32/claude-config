@@ -37,11 +37,18 @@ for that is keep every pipe inside the helper:
 
 THE LIST, lib/fifo-gate-exceptions.tsv beside this file (--list names another): one pipe to a line,
 `<kind><TAB><file><TAB><pipe><TAB><reason>`, where kind is raw (made without the helper) or unheld,
-file is the path from --root, and pipe is the pipe's name as the line that makes it writes it. A
-line that gives the word or the option itself as its pipe is no entry, since it would name every
-such line of the file. A line of the list that is not an entry is a finding. So is an entry whose
-file is not there or has no line naming its pipe any longer, so the list cannot outlive what it
-excuses.
+file is the path from --root, and pipe is what the line that makes the pipe hands the make: the
+path's last part, or the whole argument as written (`$LEDGER`, `pipe + "." + end`). An entry answers
+for that path and nothing else on the line, so its name in a comment, in a message or beside
+another pipe excuses nothing, and a line that makes two pipes needs both named. For an unheld pipe
+the paths are every argument after the option; for a raw one, the first argument of a call written
+with parentheses or each path of a shell command. A line that holds the word with no path handed to
+it (an assignment that keeps or replaces the call) passes only where an entry is a whole name in
+the line's code, dots included, so `listdir` does not answer for `os.listdir`; a name in a comment
+or inside quotes is not in the code. A line that gives the word or the option itself as its pipe is
+no entry, since it would name every such line of the file. A line of the list that is not an entry
+is a finding. So is an entry whose file is not there or has no line naming its pipe any longer, so
+the list cannot outlive what it excuses.
 
 WHAT IT CANNOT SEE, said so it is not taken for coverage (L400, L564): the word put together from
 parts, as the suite testing this scan does to write its probes; a pipe made another way (os.mknod,
@@ -80,6 +87,8 @@ SCRIPT = re.compile(r'\.(sh|bash|zsh|py)$')
 SHEBANG = re.compile(r'#!.*\b(sh|bash|zsh|python[0-9.]*)\b')
 MAKES = 'mkfifo'
 UNHELD = '--unheld'
+STRING = re.compile(r'''"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)\'''')
+NAME = re.compile(r'[A-Za-z_][A-Za-z0-9_.]*')
 KINDS = {
     'raw': (MAKES, 'the word that makes a pipe, outside lib/fifo-gate.sh, where nothing ends a wait at the pipe; '
                    'make it with fifo_gate_make, or name the pipe in %s with its reason (a comment and '
@@ -299,24 +308,152 @@ def read_list(path):
     return entries, bad
 
 
-def names_pipe(line, pipe):
-    """Whether LINE names PIPE as a whole name, the option itself set aside."""
-    return re.search(r'(?<![A-Za-z0-9_.$-])' + re.escape(pipe) + r'(?![A-Za-z0-9_.-])', line.replace(UNHELD, ' ')) is not None
+def shell_args(rest):
+    """The words a shell command is handed, read from the text after it: each without its quotes,
+    up to the first operator, redirection or comment outside quotes."""
+    out, word, quote, started = [], '', '', False
+    for ch in rest:
+        if quote:
+            if ch == quote:
+                quote = ''
+            else:
+                word += ch
+        elif ch in '"\'':
+            quote, started = ch, True
+        elif ch in ' \t':
+            if started:
+                out.append(word)
+            word, started = '', False
+        elif ch in ';&|)' or (ch == '#' and not started):
+            break
+        elif ch in '<>':
+            # The digit before a redirection is its descriptor, not a word handed to the command.
+            if word.isdigit():
+                started = False
+            break
+        else:
+            word, started = word + ch, True
+    else:
+        # A quote left open is text this reading cannot vouch for, so its word is not one.
+        if quote:
+            started = False
+    if started:
+        out.append(word)
+    return out
+
+
+def call_args(rest):
+    """The arguments of a call written with parentheses, read from the text after the one that
+    opens it: each top level argument's own text, up to the one that closes it or the line's end."""
+    args, cur, depth, quote, escaped = [], '', 0, '', False
+    for ch in rest:
+        if quote:
+            cur += ch
+            if escaped:
+                escaped = False
+            elif ch == '\\':
+                escaped = True
+            elif ch == quote:
+                quote = ''
+        elif ch in '"\'':
+            quote, cur = ch, cur + ch
+        elif ch in '([{':
+            depth, cur = depth + 1, cur + ch
+        elif ch in ')]}':
+            if depth == 0:
+                break
+            depth, cur = depth - 1, cur + ch
+        elif ch == ',' and depth == 0:
+            args.append(cur)
+            cur = ''
+        else:
+            cur += ch
+    args.append(cur)
+    return [' '.join(a.split()) for a in args if a.strip()]
+
+
+def names_of(arg, call):
+    """What a made path may be listed as: its whole argument, or the last part of the path."""
+    if not call:
+        return {arg, arg.rstrip('/').rsplit('/', 1)[-1]} - {''}
+    texts = [a or b for a, b in STRING.findall(arg)]
+    return {arg} | ({texts[-1], texts[-1].rstrip('/').rsplit('/', 1)[-1]} - {''} if texts else set())
+
+
+def code_names(line):
+    """The names in a line's code: what stands in a comment or inside quotes is not one."""
+    code, quote = '', ''
+    for i, ch in enumerate(line):
+        if quote:
+            quote = '' if ch == quote else quote
+            code += ' '
+        elif ch in '"\'':
+            quote, code = ch, code + ' '
+        elif ch == '#' and (i == 0 or line[i - 1] in ' \t'):
+            break
+        else:
+            code += ch
+    return set(NAME.findall(code))
+
+
+def made_by(line, kind):
+    """What one line makes, for the list to name. The first answer is a list with one entry per
+    place the line hands the option or the word a path: the ways each of those paths may be
+    listed. The second is whether the line also holds the word with no path handed to it (an
+    assignment, a comment), which only a name in the line's code can answer for."""
+    token, groups, loose = KINDS[kind][0], [], False
+    at = line.find(token)
+    while at != -1:
+        rest = line[at + len(token):]
+        before = line[at - 1] if at else ''
+        if kind == 'unheld':
+            python = re.match(r'["\']\s*,', rest)
+            paths = call_args(rest[python.end():]) if python else shell_args(rest)
+            groups.append([names_of(p, bool(python)) for p in paths])
+        elif rest[:1] == '(' and call_args(rest[1:]):
+            groups.append([names_of(call_args(rest[1:])[0], True)])
+        elif rest[:1] in (' ', '\t') and not (before.isalnum() or before in ('_', '.', '-')):
+            paths, skip = [], False
+            for w in shell_args(rest):
+                if skip or w.startswith('-'):
+                    skip = (w == '-m')
+                    continue
+                paths.append(names_of(w, False))
+            if paths:
+                groups.append(paths)
+            else:
+                loose = True
+        else:
+            loose = True
+        at = line.find(token, at + len(token))
+    return groups, loose
 
 
 def words(rel, text, entries, list_name):
-    """Each line of a file that makes a pipe outside the helper, or makes one unheld, and that no
-    entry of the list for that file names."""
+    """Each line of a file that makes a pipe outside the helper, or makes one unheld, and that the
+    list's entries for that file do not name in full: every path the line makes, and the line
+    itself where it holds the word with no path."""
     found, mine = [], [e for e in entries if e['file'] == rel]
     for n, line in enumerate(text.split('\n'), 1):
         for kind, (token, what) in sorted(KINDS.items()):
             if token not in line:
                 continue
-            named = [e for e in mine if e['kind'] == kind and names_pipe(line, e['pipe'])]
+            listed = [e for e in mine if e['kind'] == kind]
+            groups, loose = made_by(line, kind)
+            named, whole = [], bool(groups) or loose
+            for paths in groups:
+                whole = whole and bool(paths)
+                for names in paths:
+                    by = [e for e in listed if e['pipe'] in names]
+                    named, whole = named + by, whole and bool(by)
+            if loose:
+                by = [e for e in listed if e['pipe'] in code_names(line)]
+                named, whole = named + by, whole and bool(by)
+            if not whole:
+                found.append((n, '%s: %s' % (what % list_name, line.strip())))
+                continue
             for e in named:
                 e['used'] = True
-            if not named:
-                found.append((n, '%s: %s' % (what % list_name, line.strip())))
     return found
 
 

@@ -8,10 +8,12 @@
 #   raw     made without the helper. Nothing but what the reason names ends a wait at it.
 #   unheld  made by the helper with --unheld: an open waits for the other side, as at a plain pipe,
 #           until the keeper ends the wait at the hang ceiling.
-# file is the path from the top of the repository, and pipe is the pipe's name as the line that
-# makes it writes it, never the word that makes a pipe or the option themselves, which would name
-# every such line of the file. A line that holds the word and makes no pipe is listed by a name
-# that line does hold. The reason says why the pipe cannot be a held one.
+# file is the path from the top of the repository. pipe is what the line hands the make: the last
+# part of the path, or the whole argument as it is written. An entry answers for that path alone,
+# so its name in a comment or beside another pipe on the line excuses nothing, and it is never the
+# word that makes a pipe or the option themselves. A line that holds the word and hands it no path
+# is listed by a whole name in that line's code, one no other line holds. The reason says why the
+# pipe cannot be a held one.
 unheld	payload/hooks/test-fifo-gate.sh	g1	The fault the helper exists for is reproduced on it: bash 3.2 waiting in a plain open that a child's end interrupts. A held pipe has no such wait.
 unheld	payload/hooks/test-fifo-gate.sh	tick	Made beside g1 for the same case; it is only ever opened for reading and writing with a limit.
 unheld	payload/hooks/test-fifo-gate.sh	late	Tests that a line said by path into a pipe nobody holds fails, which is only so where no keeper holds it.
@@ -27,4 +29,4 @@ unheld	payload/skills/verification-guides/scripts/test_run_session.py	stop-reaso
 raw	payload/hooks/lib/gh_allowance.py	pipe + "." + end	Not a suite: the allowance helper's own pipes for a call's output. It opens each without waiting and bounds every read by the call's limit.
 raw	payload/hooks/test-gh-allowance-one-helper.sh	real_mkfifo	No pipe of the suite's: the allowance helper's own call, kept aside and called through by a stand in that puts the helper's ending and its pipe making in the worst order. No wait can sit at what it makes.
 raw	payload/hooks/test-gh-allowance-one-helper.sh	helper_pipe_path	The stand in itself: it hands the helper's own pipe path on to the real call unchanged, to order that race, and makes no pipe a wait can sit at.
-raw	payload/hooks/test-gh-allowance-one-helper.sh	listdir	The line that puts the stand ins in the place of the two calls for one run of the helper. It makes no pipe.
+raw	payload/hooks/test-gh-allowance-one-helper.sh	listdir_stand_in	The line that puts the stand ins in the place of the two calls for one run of the helper. It makes no pipe.

@@ -387,7 +387,7 @@ elif mode == "end-between-check-and-pipes":
     listed, made, killed = threading.Event(), threading.Event(), []
     real_listdir, real_mkfifo = os.listdir, os.mkfifo
 
-    def listdir(path):
+    def listdir_stand_in(path):
         names = real_listdir(path)
         if path == h.dir and threading.current_thread() is not caller:
             listed.set()
@@ -404,7 +404,7 @@ elif mode == "end-between-check-and-pipes":
                 listed.wait(10)
         real_mkfifo(helper_pipe_path, *a, **kw)
         made.set()
-    os.listdir, os.mkfifo = listdir, mkfifo
+    os.listdir, os.mkfifo = listdir_stand_in, mkfifo
     try:
         g.run(["api", "x"])
         print("answered")

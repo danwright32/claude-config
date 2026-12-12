@@ -417,6 +417,36 @@ printf 'raw\tpayload/hooks/test-standin.sh\thelper_pipe_path\ta probe\n' > "$P/l
 found="$(printf 'payload/hooks/test-standin.sh\n' | python3 "$SCAN" --root "$P" --list "$P/list-standin.tsv")"; rc=$?
 check_eq "#5036 a line added to a listed file that holds the word and none of its listed names is refused, and the listed lines pass" \
   "1|test-standin.sh:3 test-standin.sh:4" "$rc|$(printf '%s\n' "$found" | sed -n 's|^payload/hooks/\([^:]*:[0-9]*\):.*|\1|p' | paste -sd ' ' -)"
+# An entry names the pipe a line makes, never a word that only stands elsewhere on the line. A made
+# path that is new is refused though a comment or a text beside it holds a listed name, and so is
+# a second pipe on a line whose first is listed. A line that holds the word and calls nothing is
+# named by a name in its code alone. The listed lines pass, by the last part of the path or by the
+# whole argument, in the shell's form and in Python's.
+{
+  printf '%s\n' "fifo_gate_make $_UH \"\$W/waits\""
+  printf '%s\n' "fifo_gate_make $_UH \"\$W/fresh\"  # as waits is"
+  printf '%s\n' "fifo_gate_make $_UH \"\$W/waits\" \"\$W/second\""
+  printf '%s\n' "fifo_gate_make $_UH \"\$WHOLE\""
+  printf '%s\n' "if said=\"\$(fifo_gate_make $_UH \"\$W/waits\" 2>&1)\"; then :; fi"
+  printf '%s\n' "made = make_pipe(\"$_UH\", os.path.join(d, \"ready.fifo\"))"
+  printf '%s\n' "made = make_pipe(\"$_UH\", os.path.join(d, \"other.fifo\"))  # ready.fifo"
+  printf '%s\n' "$_MK \"\$W/fresh\"  # listed"
+  printf '%s\n' "$_MK \"\$W/listed\""
+  printf '%s\n' "os.$_MK(fresh)  # kept_call"
+  printf '%s\n' "kept_call, other = os.$_MK, 1"
+  printf '%s\n' "print(\"kept_call\"); spare = os.$_MK"
+} > "$P/payload/hooks/test-names.sh"
+{
+  printf 'unheld\tpayload/hooks/test-names.sh\twaits\ta probe\n'
+  printf 'unheld\tpayload/hooks/test-names.sh\t$WHOLE\ta probe\n'
+  printf 'unheld\tpayload/hooks/test-names.sh\tready.fifo\ta probe\n'
+  printf 'raw\tpayload/hooks/test-names.sh\tlisted\ta probe\n'
+  printf 'raw\tpayload/hooks/test-names.sh\tkept_call\ta probe\n'
+} > "$P/list-names.tsv"
+found="$(printf 'payload/hooks/test-names.sh\n' | python3 "$SCAN" --root "$P" --list "$P/list-names.tsv")"; rc=$?
+check_eq "#5036 an entry passes the pipe a line makes and no line that only holds its name in a comment, in a text or beside another pipe" \
+  "1|test-names.sh:2 test-names.sh:3 test-names.sh:7 test-names.sh:8 test-names.sh:10 test-names.sh:12" \
+  "$rc|$(printf '%s\n' "$found" | sed -n 's|^payload/hooks/\([^:]*:[0-9]*\):.*|\1|p' | sort -t: -k2 -n | paste -sd ' ' -)"
 # The list is held to the tree: an entry no line answers to, an entry for a file that is not there,
 # and a line that is no entry are each named, and a list that cannot be read is a scan that judged
 # nothing.

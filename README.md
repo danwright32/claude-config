@@ -11393,7 +11393,8 @@ that needs an open to wait or a reader to see the end of file, and the keeper th
 waits at the pipe's end. Each unheld pipe is named, with its reason, in
 `hooks/lib/fifo-gate-exceptions.tsv`, and the same suite fails on the word `mkfifo` in any shell or
 Python file outside the helper, on `--unheld` for a pipe the list does not name, and on a list entry
-that no longer matches a line. `FIFO_GATE_LOG=<file>` makes each keeper record how long its pipe
+that no longer matches a line. An entry answers only for the path its line hands the make, so its
+name in a comment or beside another pipe excuses nothing. `FIFO_GATE_LOG=<file>` makes each keeper record how long its pipe
 lived and what ended it.
 `hooks/test-hand-rolled-wait.sh` fails any suite that hand rolls a wait bounded by its own clock or
 tick count instead (#1679), and any `window_wait` whose running out is not asserted that way, which
