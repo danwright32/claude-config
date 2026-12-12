@@ -173,6 +173,105 @@ test('rule 1 covers only a linked worktree: an agent in the main working tree on
   expect(lines(w, 'not-judged')).toEqual([])
 })
 
+// ---- Rule 1's second half: what was built there is not pushed with no pass ----
+
+const probeAt = () => onBranch('x', [], { ...DETACHED, gitdir: `${APP}/.git/worktrees/review-12-1` })
+const pushFrom = (w: TW, $: T$, root: string, to = 'HEAD:refs/heads/quick-fix', extra: object = {}) => w.call($, 'Bash', { command: `git -C ${root} push origin ${to}` }, extra)
+const builtMarks = (w: TW) => w.kept('built-on-no-branch:')
+
+test('rule 1, the push: what an agent built in a linked worktree on no branch is not pushed with no pass, by the agent or by the main session', KIT, async ($, on) => {
+  const w = await app($, on)
+  w.trees[PROBE] = probeAt()
+  expect(await edit(w, $, `${PROBE}/src/report.ts`, { agentId: 'a1' })).toEqual(RAN)
+  expect(builtMarks(w)).toHaveLength(1)
+  expect(builtMarks(w)[0]).toMatchObject({ v: 1, root: PROBE, main: APP, agent: 'a1', session: 's1' })
+  const agent = await pushFrom(w, $, PROBE, 'HEAD:refs/heads/quick-fix', { agentId: 'a1' })
+  expect(agent.deny).toContain("this pushes from the detached checkout review-12-1, where an agent's changes were let through with no pass while it was a linked worktree on no branch, and it still has no pass")
+  expect(agent.deny).toContain('this Bash call did not run')
+  expect(agent.deny).toContain(`${CLAIM} with "issue"`)
+  expect(held(w)).toHaveLength(1)
+  expect(held(w)[0]).toMatchObject({ subject: `tree:${PROBE}`, tool: 'Bash', why: 'push-unpassed', built: true, agent: 'a1' })
+  const main = await pushFrom(w, $, PROBE)
+  expect(main.deny).toContain('it still has no pass')
+  expect(main.deny).toContain(`make the offer with ${OFFER}`)
+  expect(w.reached).toEqual(['Edit'])
+  expect(w.drawn).toHaveLength(2)
+  expect(String(w.drawn[0]?.reason)).toContain('This would push what was built in the detached checkout review-12-1, which has no pass.')
+})
+
+test('rule 1, the push: put on a branch afterwards, the worktree an agent built in on no branch still pushes nothing with no pass', KIT, async ($, on) => {
+  const w = await app($, on)
+  w.trees[PROBE] = probeAt()
+  const command = 'echo x > src/report.ts'
+  w.tctl.writes[command] = { files: [{ word: 'src/report.ts', path: `${PROBE}/src/report.ts` }], changes: [], unnamed: [] }
+  expect(await w.call($, 'Bash', { command }, { agentId: 'a1' })).toEqual(RAN)
+  w.trees[PROBE] = onBranch('quick-fix', [], { gitdir: `${APP}/.git/worktrees/review-12-1` })
+  const r = await pushFrom(w, $, PROBE, 'quick-fix', { agentId: 'a1' })
+  expect(r.deny).toContain("this pushes from quick-fix in app, where an agent's changes were let through with no pass while it was a linked worktree on no branch, and it still has no pass")
+  expect(held(w)[0]).toMatchObject({ subject: `${APP}@quick-fix`, why: 'push-unpassed', built: true })
+  expect(w.reached).toEqual(['Bash'])
+})
+
+test('rule 1, the push: a linked worktree on no branch with no pass pushes nothing, whether or not a change was seen there', KIT, async ($, on) => {
+  const w = await app($, on)
+  w.trees[PROBE] = probeAt()
+  const r = await pushFrom(w, $, PROBE, 'HEAD:main', { agentId: 'a1' })
+  expect(r.deny).toContain("this pushes from the detached checkout review-12-1, a linked worktree on no branch that has no pass: an agent's changes there are let through unjudged, so nothing is pushed from it with no pass")
+  expect(held(w)[0]).toMatchObject({ subject: `tree:${PROBE}`, why: 'push-unpassed', built: false })
+  expect(builtMarks(w)).toEqual([])
+  expect(w.reached).toEqual([])
+})
+
+test('rule 1, the push: once the checkout has a pass its push runs', KIT, async ($, on) => {
+  const w = await app($, on)
+  w.trees[PROBE] = probeAt()
+  expect(await edit(w, $, `${PROBE}/src/report.ts`, { agentId: 'a1' })).toEqual(RAN)
+  expect((await pushFrom(w, $, PROBE)).deny).toBeDefined()
+  expect((await own($, EXEMPT, { ...SMALL, path: `${PROBE}/src/report.ts` })).deny).toBeUndefined()
+  expect(await pushFrom(w, $, PROBE)).toEqual(RAN)
+  expect(held(w)).toHaveLength(1)
+})
+
+test('rule 1, the push is refused nowhere else: the main working tree, a linked worktree on a branch nothing was let through in, a reviewer\'s throwaway branch and a scratch repository all push', KIT, async ($, on) => {
+  const w = await app($, on)
+  const side = `${APP}/.claude/worktrees/side`
+  w.trees[side] = onBranch('13-side-job', [13], { gitdir: `${APP}/.git/worktrees/side` })
+  w.trees[SCRATCH] = onBranch('x', [], { ...DETACHED, main: SCRATCH })
+  for (const root of [APP, side, SCRATCH]) expect(await pushFrom(w, $, root, 'HEAD', { agentId: 'a1' })).toEqual(RAN)
+  expect(await w.call($, 'Bash', { command: 'git push' })).toEqual(RAN)
+  w.trees[PROBE] = probeAt()
+  expect(await edit(w, $, `${PROBE}/src/report.ts`, { agentId: 'a1' })).toEqual(RAN)
+  w.trees[PROBE] = onBranch('review/12-1-throwaway', [], { gitdir: `${APP}/.git/worktrees/review-12-1` })
+  expect(await pushFrom(w, $, PROBE, 'HEAD', { agentId: 'a1' })).toEqual(RAN)
+  expect(await w.call($, 'Bash', { command: `git -C ${PROBE} status` })).toEqual(RAN)
+  expect(held(w)).toEqual([])
+  expect(failures(w)).toEqual([])
+})
+
+test('rule 1, the push, rule 5: a push behind a cd mod-kit could not follow is let through, and the failure is said once the call has returned', KIT, async ($, on) => {
+  const w = await app($, on)
+  const command = 'cd "$WHERE" && git push origin HEAD:refs/heads/quick-fix'
+  w.tctl.pipeline[command] = [{ words: ['cd', '$WHERE'] }, { words: ['git', 'push', 'origin', 'HEAD:refs/heads/quick-fix'], folder: null }]
+  expect(await w.call($, 'Bash', { command })).toEqual(RAN)
+  expect(held(w)).toEqual([])
+  expect(lines(w, 'unjudged')).toHaveLength(1)
+  expect(lines(w, 'unjudged')[0]).toMatchObject({ tool: 'Bash', when: 'ahead' })
+  expect(JSON.stringify(lines(w, 'unjudged')[0])).toContain('mod-kit could not follow the folder a git push runs in')
+  expect(failures(w)).toHaveLength(1)
+  expect(failures(w)[0]).toContain(`${FAILED}judge a Bash call before it ran`)
+})
+
+test('rule 1, the push, R13: where the mark that a change was let through cannot be kept the failure is said, the change still runs, and a push from the worktree on no branch is still refused', KIT, async ($, on) => {
+  const w = await app($, on)
+  w.trees[PROBE] = probeAt()
+  w.tctl.faultsOn = 'built-on-no-branch:'
+  w.tctl.writesLeft = 0
+  expect(await edit(w, $, `${PROBE}/src/report.ts`, { agentId: 'a1' })).toEqual(RAN)
+  expect(builtMarks(w)).toEqual([])
+  expect(failures(w).some(l => l.includes('keep that a change was let through with no pass in review-12-1'))).toBe(true)
+  expect((await pushFrom(w, $, PROBE, 'HEAD:refs/heads/quick-fix', { agentId: 'a1' })).deny).toContain('a linked worktree on no branch that has no pass')
+})
+
 test('rule 2: any branch ending -throwaway is a reviewer\'s throwaway branch, and one that only holds the word is not', KIT, async ($, on) => {
   const w = await app($, on, 'check/7-widget-throwaway', [])
   for (const branch of ['check/7-widget-throwaway', 'review/item3-throwaway', 'review/41-throwaway', 'inv/cache-throwaway', 'review/4246-2-throwaway']) {

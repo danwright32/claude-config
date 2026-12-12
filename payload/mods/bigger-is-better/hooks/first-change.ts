@@ -11,6 +11,11 @@
 // card is how a guard that asked Dan about the same call knows it never ran, and gives his answer
 // back.
 //
+// A push is refused the same way from a linked worktree an agent's change was let through in on
+// no branch, or one on no branch now, while that checkout has no pass (`pushHolds`): what is let
+// through there is built under no pass, and is not pushed under none. Only a push the guard can
+// read is: one a script runs, or one that names those commits from another checkout, is not seen.
+//
 // What it lets through, each on purpose:
 // - a change the watcher judges nowhere (watcher.ts `NotJudged`), which the watcher writes down;
 // - a tool that names a path and is not in WRITES, and a change no word of a command names: the
@@ -27,16 +32,18 @@
 // marking a pass used. Those stay the watcher's, once the call has run.
 
 import type { EngineInterface, On } from 'claude-code'
+import { isReviewerBranch } from './agents.ts'
 import { CARD_GUARD, GUARD, GUARD_SAID, loadFirst, type OffersTool } from './feature.ts'
 import { cutCall } from './mod-kit/hold.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { OFFER_TOOL } from './offer.ts'
 import { RELEASE_TOOL, scopeSays } from './owed.ts'
-import { CLAIM_TOOL, EXEMPT_TOOL, type Subject } from './passes.ts'
+import { CLAIM_TOOL, EXEMPT_TOOL, passFor, subjectAt, type Subject } from './passes.ts'
 import { event, headlessOf, newlyGone, type GoneList } from './records.ts'
 import { OFF_ENV } from './review.ts'
 import { fault, step } from './step.ts'
-import { a, commandWrites, failedAhead, heard, namedPaths, placedPaths, readable, verdictOn } from './watcher.ts'
+import { gitFolder } from './unseen.ts'
+import { a, builtOnNoBranch, commandWrites, failedAhead, heard, inTemp, keepBuiltOnNoBranch, namedPaths, placedPaths, readable, verdictOn } from './watcher.ts'
 
 /** The tools known to write the files their input names. A call of any other tool is never refused here. */
 export const WRITES: ReadonlySet<string> = new Set(['Edit', 'Write', 'NotebookEdit', 'MultiEdit', 'Bash'])
@@ -45,8 +52,10 @@ export const LET_THROUGH_KIND = 'let-through'
 // The kinds the review counts (review.ts HOLD_KIND and OFF_KIND) are written out where their lines
 // are written: tests/test-bigger-is-better-review.sh reads a kind as written from its quoted name.
 
-type Why = 'no-pass' | 'pass-ended' | 'not-docs'
-type Hold = { subject: Subject; file: string; why: Why }
+// `push-unpassed` holds a push and names no file. `built` says whether the store holds that an
+// agent's change was let through in the checkout it pushes from.
+type Why = 'no-pass' | 'pass-ended' | 'not-docs' | 'push-unpassed'
+type Hold = { subject: Subject; file: string; why: Why; built?: boolean }
 
 const toolOf = (e: unknown): string => {
   const tool = (e as { tool?: unknown }).tool
@@ -90,16 +99,21 @@ export const judgesAhead = (e: unknown, isOff: boolean | undefined): boolean => 
 
 // ---- What a refusal says ----
 
-const FILE_IS: Record<Why, (shown: string) => string> = {
-  'no-pass': shown => `is in ${shown}, which has no pass`,
+const HELD_IS: Record<Why, (hold: Hold) => string> = {
+  'no-pass': h => `${h.file} is in ${h.subject.shown}, which has no pass`,
   // A pass ends at its pull request's merge, and one written for an exempt pairing once the pairing leaves the file.
-  'pass-ended': shown => `is in ${shown}, whose pass has ended (its pull request merged, or its pairing is no longer exempt), so a change there now is a new job`,
-  'not-docs': shown => `is in ${shown}, which is exempt for notes or docs only, and this file is neither`,
+  'pass-ended': h => `${h.file} is in ${h.subject.shown}, whose pass has ended (its pull request merged, or its pairing is no longer exempt), so a change there now is a new job`,
+  'not-docs': h => `${h.file} is in ${h.subject.shown}, which is exempt for notes or docs only, and this file is neither`,
+  'push-unpassed': h =>
+    h.built === true
+      ? `this pushes from ${h.subject.shown}, where an agent's changes were let through with no pass while it was a linked worktree on no branch, and it still has no pass`
+      : `this pushes from ${h.subject.shown}, a linked worktree on no branch that has no pass: an agent's changes there are let through unjudged, so nothing is pushed from it with no pass`,
 }
-const CARD_WHY: Record<Why, (shown: string) => string> = {
-  'no-pass': shown => `${shown} has no pass`,
-  'pass-ended': shown => `the pass of ${shown} has ended`,
-  'not-docs': shown => `${shown} is exempt for notes or docs only`,
+const CARD_IS: Record<Why, (hold: Hold) => string> = {
+  'no-pass': h => `This would change ${h.file}, and ${h.subject.shown} has no pass.`,
+  'pass-ended': h => `This would change ${h.file}, and the pass of ${h.subject.shown} has ended.`,
+  'not-docs': h => `This would change ${h.file}, and ${h.subject.shown} is exempt for notes or docs only.`,
+  'push-unpassed': h => `This would push what was built in ${h.subject.shown}, which has no pass.`,
 }
 const MAIN_WAYS =
   `Before the first change of a job Dan sees both versions and picks one. Do one of these, then send this call again: make the offer with ${OFFER_TOOL} and, once he has picked, claim it with ${CLAIM_TOOL}; ` +
@@ -115,12 +129,12 @@ export const heldSaid = (tool: string, holds: readonly Hold[], who: { isAgent: b
   const more = holds.length - 1
   const others = more > 0 ? ` It changes ${more} more ${more === 1 ? 'checkout' : 'checkouts'} the guard would hold too.` : ''
   const ways = who.isAgent ? AGENT_WAYS : who.isHeadless ? `${MAIN_WAYS} ${NOBODY_THERE}` : MAIN_WAYS
-  return `Held by ${GUARD}: ${first.file} ${FILE_IS[first.why](first.subject.shown)}, so this ${tool} call did not run.${others} ${ways}`
+  return `Held by ${GUARD}: ${HELD_IS[first.why](first)}, so this ${tool} call did not run.${others} ${ways}`
 }
 
 /** The blocked card of a refused change, in Dan's words. */
 export const heldCard = (hold: Hold, isAgent: boolean): { reason: string; safeWay: string } => ({
-  reason: `This would change ${hold.file}, and ${CARD_WHY[hold.why](hold.subject.shown)}.`,
+  reason: CARD_IS[hold.why](hold),
   safeWay: isAgent ? 'The agent claims under the pick you made for its job, or hands both versions back.' : 'Claude offers both versions and builds the one you pick.',
 })
 
@@ -142,6 +156,35 @@ async function firstThisSession($: EngineInterface, key: string): Promise<boolea
   }
 }
 
+// ---- A push of what was built with no pass ----
+
+// A command that holds no such word runs no push the guard can read, and is asked no further.
+const MAY_PUSH = /\bpush\b/
+
+// The pushes of a command that are held, each checkout once: a push from a linked worktree that an
+// agent's change was let through in on no branch, or that is on no branch now, while the checkout
+// has no pass. A change let through there is built under no pass, and the push is the one step
+// between it and a default branch that the guard reads ahead of its run. It throws where a push
+// cannot be placed, which is the guard's own failure and never a verdict.
+async function pushHolds($: EngineInterface, command: string, cwd: string, home: string, agent: string | null): Promise<Hold[]> {
+  const holds: Hold[] = []
+  for (const c of await $.modkit.pipeline({ command, cwd, home })) {
+    const git = await $.modkit.git({ words: c.words, ...(c.env !== undefined ? { env: c.env } : {}) })
+    if (git === undefined || git.sub !== 'push') continue
+    if (git.gitDir !== undefined || git.workTree !== undefined) throw new Error('a git push names its repository apart from the folder it runs in')
+    // More than one -C leads to `chained`, which is null where it cannot be worked out.
+    const pointed = git.chained === undefined ? git.dir : git.chained
+    const dir = pointed === null ? null : gitFolder({ dir: pointed }, c, cwd)
+    if (dir === null) throw new Error('mod-kit could not follow the folder a git push runs in')
+    const subject = await subjectAt($, dir)
+    if (subject === null || subject.root === subject.main || inTemp(subject.main) || isReviewerBranch(subject.branch)) continue
+    const built = await builtOnNoBranch($, subject.root)
+    if ((subject.branch !== null && !built) || holds.some(h => h.subject.key === subject.key)) continue
+    if ('none' in (await passFor($, subject, agent))) holds.push({ subject, file: '', why: 'push-unpassed', built })
+  }
+  return holds
+}
+
 // ---- One call, ahead of its run ----
 
 type Ahead = { deny: string } | { failed: unknown } | undefined
@@ -155,20 +198,32 @@ async function judgedAhead($: EngineInterface, tool: string, id: string | null, 
     const agent = typeof x.agentId === 'string' ? x.agentId : null
     const cwd = await $.session.cwd()
     let paths: string[]
+    let command: { text: string; home: string } | undefined
     if (tool === 'Bash') {
       if (typeof input.command !== 'string' || !input.command.trim()) return undefined
-      paths = (await commandWrites($, input.command, cwd, (await $.env.get('HOME')) ?? '')).named
+      command = { text: input.command, home: (await $.env.get('HOME')) ?? '' }
+      paths = (await commandWrites($, command.text, cwd, command.home)).named
     } else paths = namedPaths(input, cwd)
-    if (!paths.length) return undefined
     const began = await $.clock.now()
     const holds: Hold[] = []
-    for (const placed of await placedPaths($, paths)) {
+    for (const placed of paths.length ? await placedPaths($, paths) : []) {
       const v = await verdictOn($, placed, agent)
-      if ('none' in v) holds.push({ subject: placed.subject, file: placed.files[0] as string, why: v.none })
-      else if ('pass' in v && v.notDocs !== undefined) holds.push({ subject: placed.subject, file: v.notDocs, why: 'not-docs' })
+      if ('notJudged' in v) {
+        if (v.notJudged === 'worktree-on-no-branch') await keepBuiltOnNoBranch($, placed.subject, agent)
+      } else if ('none' in v) holds.push({ subject: placed.subject, file: placed.files[0] as string, why: v.none })
+      else if (v.notDocs !== undefined) holds.push({ subject: placed.subject, file: v.notDocs, why: 'not-docs' })
+    }
+    // A push that cannot be placed is the guard's own failure, said only where nothing else holds the call.
+    let unplaced: { err: unknown } | undefined
+    if (command !== undefined && MAY_PUSH.test(command.text)) {
+      try {
+        holds.push(...(await pushHolds($, command.text, cwd, command.home, agent)))
+      } catch (err) {
+        unplaced = { err }
+      }
     }
     const first = holds[0]
-    if (first === undefined) return undefined
+    if (first === undefined) return unplaced === undefined ? undefined : { failed: unplaced.err }
     // No night has yet been seen to release a job by itself, so a session asleep is not refused:
     // refused, its workers would stop until the morning. The watcher still writes what it would
     // have held once the call has run.
@@ -177,7 +232,8 @@ async function judgedAhead($: EngineInterface, tool: string, id: string | null, 
       return undefined
     }
     const ms = (await $.clock.now()) - began
-    for (const h of holds) if (await firstThisSession($, `${h.subject.key}\n${h.why}\n${tool}`)) await event($, 'held', { subject: h.subject.key, tool, file: h.file, why: h.why, agent, ms })
+    for (const h of holds)
+      if (await firstThisSession($, `${h.subject.key}\n${h.why}\n${tool}`)) await event($, 'held', { subject: h.subject.key, tool, ...(h.why === 'push-unpassed' ? { built: h.built === true } : { file: h.file }), why: h.why, agent, ms })
     if (id !== null) await step($, 'draw the card for a change it held', 'the change is held and shows as a plain refusal', () => $.modkit.blocked({ toolUseId: id, guard: CARD_GUARD, ...heldCard(first, agent !== null) }))
     return { deny: heldSaid(tool, holds, { isAgent: agent !== null, isHeadless: (await headlessOf($)) === true }) }
   } catch (err) {

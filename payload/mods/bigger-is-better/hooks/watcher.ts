@@ -52,11 +52,12 @@ import { askAnyAccount } from './mod-kit/ghaccounts.ts'
 import { errorText } from './mod-kit/skew.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { isFields } from './offer-format-4.ts'
-import { GIT_MS, changedLines, counted, endPasses, isDocs, passFor, stamped, subjectAt, subjectsRead, tidy, type Pass, type Subject } from './passes.ts'
+import { GIT_MS, base, changedLines, counted, endPasses, isDocs, iso, passFor, sha256, stamped, subjectAt, subjectsRead, tidy, type Pass, type Subject } from './passes.ts'
 import { event, headlessOf } from './records.ts'
 import type { Until } from './programs.ts'
 import { fault, ran, step } from './step.ts'
 import { LISTED_MAX, keepListed, listedOf, readsAfter, statusFiles, statusRun } from './unseen.ts'
+import { readAt, setAt } from './versions.ts'
 
 // ---- What a call names ----
 
@@ -158,11 +159,43 @@ const TEMP = /^(?:\/private)?\/(?:tmp|var\/tmp|var\/folders\/[^/]+\/[^/]+\/T)(?:
 /** Whether a folder is under a system temp folder, which is where Claude Code keeps a session's scratchpad too. */
 export const inTemp = (path: string): boolean => TEMP.test(path)
 
+// ---- A checkout an agent's change was let through in on no branch ----
+//
+// A change let through as `worktree-on-no-branch` is built under no pass, so the checkout it was
+// made in is kept in the store by its root, for as long as the folder stands: the hook ahead of a
+// call refuses a push from there while the checkout has no pass (first-change.ts), whichever
+// branch it has been put on since and whichever session pushes.
+
+const BUILT_PREFIX = 'built-on-no-branch:'
+const builtKey = async (root: string): Promise<string> => `${BUILT_PREFIX}${await sha256(root)}`
+
+/** Whether an agent's change was let through with no pass in the checkout at `root` while it was a linked worktree on no branch. Throws where the store fails. */
+export async function builtOnNoBranch($: EngineInterface, root: string): Promise<boolean> {
+  return isFields((await readAt($, await builtKey(root))).value)
+}
+
+/**
+ * Keeps that `agent`'s change was let through with no pass in the checkout of `subject`, a linked
+ * worktree on no branch, once for the checkout. Never throws: a mark that cannot be kept is said,
+ * and a push from there is then refused only while the checkout is still on no branch.
+ */
+export async function keepBuiltOnNoBranch($: EngineInterface, subject: Subject, agent: string | null): Promise<void> {
+  await step($, `keep that a change was let through with no pass in ${base(subject.root)}`, 'a push from there is refused only while it is still on no branch', async () => {
+    const key = await builtKey(subject.root)
+    const held = await readAt($, key)
+    if (isFields(held.value)) return
+    // A write another call landed first kept the same fact.
+    await setAt($, key, { v: 1, root: subject.root, main: subject.main, at: iso(await $.clock.now()), session: await $.session.id(), agent }, held.version)
+  })
+}
+
 // A change judged nowhere is written down once a session for its subject and reason, so what went
 // unjudged can be counted.
 async function unjudgedSeen($: EngineInterface, call: Call, subject: Subject, file: string, why: NotJudged): Promise<void> {
   const key = `${subject.key}\n${why}`
   if ((await watchOf($)).held.includes(key)) return
+  // A change git status found is let through here alone, so its checkout is kept here too.
+  if (why === 'worktree-on-no-branch') await keepBuiltOnNoBranch($, subject, call.agent)
   await keepWatch($, w => ({ ...w, held: [...w.held, key] }))
   await event($, 'not-judged', { subject: subject.key, tool: call.tool, file, why, agent: call.agent })
 }
