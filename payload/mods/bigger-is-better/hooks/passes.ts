@@ -35,6 +35,7 @@ import { toolArgs } from './mod-kit/toolargs.ts'
 import { OFFER_ID, isFields, type Fields, type StoredPick } from './offer-format-4.ts'
 import { KINDS_OF_WORK, OFFER_PREFIX, OFFER_TOOL, WHAT_IT_IS_FOR, offersKept, storedOffer, type Stored } from './offer.ts'
 import { pairingStands } from './pairings-file.ts'
+import type { Until } from './programs.ts'
 import { DECISIONS, errorKept, errorsShown, event, headlessOf, logged, replacedSaid, type Replaced } from './records.ts'
 import { REPLACED_PREFIX } from './replaced.ts'
 import { ran, step, unkept } from './step.ts'
@@ -430,7 +431,7 @@ const cachedIn = (kept: unknown): Record<string, Cached> => {
 // Where a checkout keeps its HEAD. A linked worktree keeps it outside its own folder, so git is
 // asked where, once, and the place is kept for as long as the file there can be read. What the
 // file holds decides nothing here: it does not name the branch for every way git keeps its refs.
-async function headPlace($: EngineInterface, root: string, kept: string | undefined): Promise<string> {
+async function headPlace($: EngineInterface, root: string, kept: string | undefined, until: () => Until | undefined): Promise<string> {
   if (kept !== undefined) {
     try {
       await $.fs.read(kept)
@@ -439,7 +440,7 @@ async function headPlace($: EngineInterface, root: string, kept: string | undefi
       // Asked of git again below: the checkout may have been made anew.
     }
   }
-  const r = await ran($, ['git', '--no-optional-locks', '-C', root, 'rev-parse', '--git-path', 'HEAD'], { timeoutMs: GIT_MS })
+  const r = await ran($, ['git', '--no-optional-locks', '-C', root, 'rev-parse', '--git-path', 'HEAD'], { timeoutMs: GIT_MS, until: until() })
   const said = r.stdout.trim()
   if (r.exitCode !== 0 || !said) throw new Error(`git could not say where ${root} keeps its HEAD: ${(r.stderr || r.stdout).trim().slice(0, 200) || `it exited ${r.exitCode}`}`)
   const at = tidy(said.startsWith('/') ? said : `${root}/${said}`)
@@ -497,9 +498,10 @@ const sameSubject = (a: Subject, b: Subject): boolean =>
  * knows whether a branch it read still stands: a checkout's HEAD file does not say so for every
  * way git keeps its refs. What the session keeps is where git keeps the checkout's HEAD, asked of
  * git once, and the subject, written only when either differs. It throws when the checkout cannot
- * be read, which is the guard's own failure and never a verdict.
+ * be read, which is the guard's own failure and never a verdict. `until` is read as git is asked,
+ * for the end of whatever waits on that read by the clock (programs.ts `Until`).
  */
-export async function subjectAt($: EngineInterface, path: string): Promise<Subject | null> {
+export async function subjectAt($: EngineInterface, path: string, until: () => Until | undefined = () => undefined): Promise<Subject | null> {
   const root = await $.modkit.workingTree({ path: tidy(path) })
   if (!root) return null
   let kept: Record<string, Cached> = {}
@@ -510,7 +512,7 @@ export async function subjectAt($: EngineInterface, path: string): Promise<Subje
   }
   const was = kept[root]
   // Asked at once: each is a wait of its own, and neither needs the other's answer.
-  const [headAt, b] = await Promise.all([headPlace($, root, was?.headAt), $.modkit.branch({ path: root })])
+  const [headAt, b] = await Promise.all([headPlace($, root, was?.headAt, until), $.modkit.branch({ path: root })])
   const git = folderOf(headAt)
   if (b === null) return null
   let subject: Subject

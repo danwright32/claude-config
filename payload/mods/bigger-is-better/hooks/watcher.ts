@@ -31,8 +31,12 @@
 // waiting themselves and wait for the judgments under way, for a limit of their own. A call is
 // judged once whichever of the two starts it. One still unjudged when the wait runs out gets an
 // `unjudged` line naming it (`why: end-wait-ran-out`, with the tool, the call's id, which end it
-// was and how long it waited) and Dan is told. An end with no call waiting asks and waits on
-// nothing. A session killed outright is heard by no hook, and its last calls leave no line.
+// was and how long it waited) and Dan is told. A program the guard's runner starts for such a
+// judgment during the wait is stopped when the wait runs out, or not started after it, and leaves a
+// `program-cut-off` line; the judgment then starts no further program, and finishes only where it
+// needs none. An end with no call waiting asks
+// and waits on nothing. A session killed outright is heard by no hook, and its last calls leave no
+// line.
 
 import type { EngineInterface, On } from 'claude-code'
 import type { BiggerIsBetterWatch } from '../types/index.d.ts'
@@ -46,6 +50,7 @@ import { toolArgs } from './mod-kit/toolargs.ts'
 import { isFields } from './offer-format-4.ts'
 import { GIT_MS, changedLines, counted, endPasses, isDocs, passFor, stamped, subjectAt, subjectsRead, tidy, type Subject } from './passes.ts'
 import { event, headlessOf } from './records.ts'
+import type { Until } from './programs.ts'
 import { fault, ran, step } from './step.ts'
 import { LISTED_MAX, keepListed, listedOf, readsAfter, statusFiles, statusRun } from './unseen.ts'
 
@@ -143,7 +148,7 @@ async function reviewerSeen($: EngineInterface, call: Call, subject: Subject, fi
 
 // Whether git ignores a file. A tracked file is never ignored, whatever a pattern says.
 async function ignored($: EngineInterface, root: string, path: string): Promise<boolean> {
-  const r = await ran($, ['git', '--no-optional-locks', '-C', root, 'check-ignore', '-q', '--', path], { timeoutMs: GIT_MS })
+  const r = await ran($, ['git', '--no-optional-locks', '-C', root, 'check-ignore', '-q', '--', path], { timeoutMs: GIT_MS, until: untilNow() })
   if (r.exitCode === 0) return true
   if (r.exitCode === 1) return false
   throw new Error(`git could not say whether ${path} is ignored: ${r.stderr.trim().split('\n')[0] || `exit ${r.exitCode}`}`)
@@ -176,7 +181,7 @@ async function judged($: EngineInterface, call: Call, subject: Subject, files: r
 async function judgedPaths($: EngineInterface, call: Call, paths: readonly string[], lines: number | null): Promise<void> {
   const by = new Map<string, { subject: Subject; files: string[] }>()
   for (const path of [...new Set(paths.map(tidy))]) {
-    const subject = await subjectAt($, path)
+    const subject = await subjectAt($, path, untilNow)
     if (subject === null) continue
     const rel = within(subject.root, path)
     if (working(rel) || gits(subject, path) || (await ignored($, subject.root, path))) continue
@@ -191,7 +196,7 @@ async function judgedPaths($: EngineInterface, call: Call, paths: readonly strin
 // accounted for. A listing that is not whole is never kept: taken as what the checkout holds, it
 // would let the files it left out read as new at the next reading, or as seen.
 async function judgedStatus($: EngineInterface, call: Call, subject: Subject): Promise<void> {
-  const r = await statusRun($, subject.root, GIT_MS, (argv, init) => ran($, argv, init))
+  const r = await statusRun($, subject.root, GIT_MS, (argv, init) => ran($, argv, { ...init, until: untilNow() }))
   if (r.exitCode !== 0) throw new Error(`git could not read the status of ${subject.root}: ${r.stderr.trim().split('\n')[0]?.slice(0, GIT_SAID_MAX) || `exit ${r.exitCode}`}`)
   if (r.isStdoutTruncated) throw new Error(`git's list of changed and new files in ${subject.root} was more than could be read whole, so none of them was taken as seen: have git ignore what is generated there`)
   const now = statusFiles(r.stdout).filter(f => !working(f.path))
@@ -264,9 +269,12 @@ export async function mergeOf($: EngineInterface, c: Parameters<EngineInterface[
   return { ...merge, filled }
 }
 
-/** The repository a checkout's origin is, as owner/name in lower case; null where it has none. */
-export async function originOf($: EngineInterface, root: string): Promise<string | null> {
-  const r = await ran($, ['git', '--no-optional-locks', '-C', root, 'remote', 'get-url', 'origin'], { timeoutMs: GIT_MS })
+/**
+ * The repository a checkout's origin is, as owner/name in lower case; null where it has none.
+ * `until` is read as git is asked: a judgment hands `untilNow`, and a caller outside one nothing.
+ */
+export async function originOf($: EngineInterface, root: string, until: () => Until | undefined = () => undefined): Promise<string | null> {
+  const r = await ran($, ['git', '--no-optional-locks', '-C', root, 'remote', 'get-url', 'origin'], { timeoutMs: GIT_MS, until: until() })
   if (r.exitCode !== 0) return null
   return (await $.modkit.repo({ root, remote: r.stdout.trim() })).github?.toLowerCase() ?? null
 }
@@ -280,7 +288,7 @@ type Read = 'done' | 'failed' | { open: number }
 
 // What gh says of a pull request, run from `cwd`, and the passes ended when it has merged.
 async function mergeRead($: EngineInterface, at: Asked, cwd: string, main: string | null): Promise<'done' | { open: number }> {
-  const r = await askAnyAccount((argv, env) => ran($, argv, { cwd, timeoutMs: GH_MS, ...(env ? { env } : {}) }), at.args)
+  const r = await askAnyAccount((argv, env) => ran($, argv, { cwd, timeoutMs: GH_MS, until: untilNow(), ...(env ? { env } : {}) }), at.args)
   if ('failures' in r) {
     const why = r.failures[0]?.stderr.trim().split('\n')[0] || 'gh gave no reason'
     await event($, 'merge-unread', { why: 'gh-failed', pr: at.pr, error: why })
@@ -340,7 +348,7 @@ async function placed($: EngineInterface, at: Asked): Promise<{ cwd: string; arg
     const read = await subjectsRead($)
     main = 'unread' in read ? null : (read.subjects.find(s => s.root === at.root)?.main ?? null)
   }
-  const repo = at.repo ?? (at.args.includes('--repo') && isRepo(given) ? given.toLowerCase() : main !== null && (await $.fs.exists(main)) ? await originOf($, main) : null)
+  const repo = at.repo ?? (at.args.includes('--repo') && isRepo(given) ? given.toLowerCase() : main !== null && (await $.fs.exists(main)) ? await originOf($, main, untilNow) : null)
   if (number === undefined || repo === null || main === null) return null
   return { cwd: '/', args: viewArgs(number, repo), main }
 }
@@ -376,7 +384,7 @@ async function mergeSeen($: EngineInterface, cwd: string, gh: MergeCommand): Pro
     await event($, 'merge-unread', { why: 'no-pull-named', by: gh.api })
     return
   }
-  const repo = await originOf($, root)
+  const repo = await originOf($, root, untilNow)
   if (gh.named !== undefined && gh.named.toLowerCase() !== repo) {
     await event($, 'merge-unread', { why: 'another-repository', pr, named: gh.named })
     return
@@ -427,7 +435,7 @@ async function watchedCommand($: EngineInterface, call: Call, command: string, c
     )
   }
   for (const dir of after.dirs) {
-    const s = await step($, `judge a Bash call it watched in ${dir}`, 'what changed there since its last reading is not known, and nothing was held', () => subjectAt($, dir))
+    const s = await step($, `judge a Bash call it watched in ${dir}`, 'what changed there since its last reading is not known, and nothing was held', () => subjectAt($, dir, untilNow))
     if ('said' in s) await event($, 'unjudged', { tool: call.tool, call: call.id, agent: call.agent, root: dir, error: readable(s.err) })
     else if (s.value !== null) read.set(s.value.root, s.value)
   }
@@ -490,9 +498,20 @@ export const behind = <T>(prev: Promise<unknown>, next: () => Promise<T>): Promi
 // `started` is the once only mark: the timer behind the call and the end of a turn or a session
 // both start a judgment through `judgedOnce`, which reads the mark and sets it with no await
 // between, so the one that comes second starts nothing. `leftSaid` is set once the call's line as
-// left unjudged is written, so a later end writes no second one.
-type Returned = { tool: string; id: string | null; input: Record<string, unknown>; agent: string | null; started: boolean; leftSaid: boolean }
+// left unjudged is written, so a later end writes no second one. `until` is when the end that
+// waits on the call stops waiting: its judgment starts no program that would run past it.
+type Returned = { tool: string; id: string | null; input: Record<string, unknown>; agent: string | null; started: boolean; leftSaid: boolean; until: { at: number | null; what: string } }
 const returned: Returned[] = []
+
+// The call whose judgment is running, read by every program that judgment starts. Calls are judged
+// one at a time, and nothing but a judgment runs the functions that read it.
+let judgingNow: Returned | null = null
+
+/** The end of the wait an end of a turn or session holds on the judgment running now, or undefined where none waits on it. */
+function untilNow(): Until | undefined {
+  const at = judgingNow?.until.at
+  return at === undefined || at === null ? undefined : { at, what: judgingNow?.until.what ?? '' }
+}
 
 function judgedOnce($: EngineInterface, call: Returned): void {
   if (call.started) return
@@ -503,9 +522,11 @@ function judgedOnce($: EngineInterface, call: Returned): void {
     (err: unknown): Began => ({ err }),
   )
   judging = behind(judging, async () => {
+    judgingNow = call
     try {
       await watched($, call.tool, call.id, call.input, call.agent, began)
     } finally {
+      judgingNow = null
       const at = returned.indexOf(call)
       if (at >= 0) returned.splice(at, 1)
     }
@@ -547,10 +568,21 @@ type End = 'turn' | 'session'
 // no timer has started is started here, since a process that ends first never fires that timer,
 // and the judgments under way are waited for, `limitMs` at most. A call still unjudged then gets
 // its line, once, and Dan is told. With no call waiting it asks nothing and waits on nothing.
-// Never throws.
+// Every git and gh program those judgments start after the wait began ends by the time the wait
+// does, and none is started after it, since Claude Code does not exit while a program a hook
+// started runs (#5005). So a judgment the wait gave up on starts no further program later either;
+// one it still needed is said as cut off, and one that needs none finishes. A program already running when the wait began, mod-kit's own
+// reads and the guard's record writes keep their own limits (#5009). Never throws.
 async function heldForJudging($: EngineInterface, limitMs: number, end: End): Promise<void> {
   if (!returned.length) return
   await step($, `hold the end of the ${end} for the calls it had not judged`, 'a call still unjudged then has no line saying so', async () => {
+    const at = (await $.clock.now()) + limitMs
+    // A judgment already under way reads this at its next start.
+    for (const call of returned) {
+      if (call.until.at !== null && call.until.at <= at) continue
+      call.until.at = at
+      call.until.what = `the wait at the end of the ${end}`
+    }
     for (const call of [...returned]) judgedOnce($, call)
     if (limitMs > 0) {
       let timer: { cancel: () => void } | undefined
@@ -590,7 +622,7 @@ export const watcher = (on: On, _tool: OffersTool) => {
     if (r.deny !== undefined || tool.startsWith(OWN_TOOLS) || READS_ONLY.has(tool)) return r
     const input = toolArgs(x)
     if (tool !== 'Bash' && pathsOf(input).length === 0) return r
-    const call: Returned = { tool, id: typeof x.tool_use_id === 'string' ? x.tool_use_id : null, input, agent: typeof x.agentId === 'string' ? x.agentId : null, started: false, leftSaid: false }
+    const call: Returned = { tool, id: typeof x.tool_use_id === 'string' ? x.tool_use_id : null, input, agent: typeof x.agentId === 'string' ? x.agentId : null, started: false, leftSaid: false, until: { at: null, what: '' } }
     returned.push(call)
     $.clock.after(0, () => judgedOnce($, call))
     return r

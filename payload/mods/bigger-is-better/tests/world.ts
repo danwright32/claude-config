@@ -174,7 +174,7 @@ export type Ahead = {
   storeGet?: (e: StoreAsk) => unknown
   storeSet?: (e: StoreAsk) => unknown
   storeDelete?: (e: StoreAsk) => unknown
-  run?: (argv: string[], cwd?: string) => unknown
+  run?: (argv: string[], cwd?: string, timeoutMs?: number) => unknown
   // The table this world keeps each key's version in, where the world built on it reads it too.
   versions?: Record<string, number>
 }
@@ -366,7 +366,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
   on('process.run', async ($, e) => {
     const argv = e.argv.map(String)
     const answer = (r: Run) => ({ value: { ...r, isStdoutTruncated: false, isStderrTruncated: false } }) as never
-    const first = ahead.run?.(argv, e.init?.cwd)
+    const first = ahead.run?.(argv, e.init?.cwd, e.init?.timeoutMs)
     if (first !== undefined) return first as never
     if (argv[0] === '__modkit') {
       const input = JSON.parse(argv[2] as string) as Record<string, unknown>
@@ -596,6 +596,9 @@ const HELPER_RUN = /(?:^|\/)merge-when-ready\.sh$/
 const RUNS_HELPER = { sub: 'pr', act: 'merge', flags: [], positionals: [], unreadable: false }
 const setsOnly = (words: readonly string[]): boolean => words.length > 0 && words.every(w => /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(w))
 
+/** A program that never returns: its words, the limit it was started with, and from and to on the test clock. */
+export type Hung = { argv: string[]; from: number; limit: number; to?: number }
+
 export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   const trees: Record<string, Tree> = {}
   const versions: Record<string, number> = {}
@@ -684,6 +687,9 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     statusCut?: boolean
     // git status still running at its time limit, which the engine ends by rejecting the run.
     statusOutOfTime?: boolean
+    // The programs that never return, by their words: each runs until the time limit it was started
+    // with passes on the test clock, and the engine then stops it and rejects the run.
+    hangs?: (argv: readonly string[]) => boolean
     // The text of the mod's exempt pairings file, where it is not the empty list, and the file failing to be read with these words.
     pairings?: string
     pairingsFails?: string
@@ -733,6 +739,10 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   const reached: string[] = []
   // `atVersion` counts the store's versioned reads and its writes and deletes sent on a condition.
   const counts = { branch: 0, head: 0, headPlace: 0, ignore: 0, status: 0, revList: 0, gh: [] as string[][], storeGets: 0, atVersion: 0, found: [] as string[], byPath: [] as string[] }
+  // The time limit each git and gh run was started with, in order, and each program that never
+  // returns: when it started and, once the engine stopped it, when that was, on the test clock.
+  const limits: { argv: string[]; timeoutMs: number | undefined }[] = []
+  const hung: Hung[] = []
   // What the write reader was asked about a command's program, by that program, and each git status as it was run.
   const reads = { asked: [] as string[], status: [] as string[][] }
   // What the reader answers when asked about one command handed a path: the program no reader
@@ -859,9 +869,20 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     delete versions[e.key]
     return { value: { isDeleted: true, version: 0 } }
   }
-  const run = (named: string[], cwd?: string) => {
+  const run = (named: string[], cwd?: string, timeoutMs?: number) => {
     // A hook that throws is skipped, so the run is refused here, which rejects it as a start that failed does.
     if (cwd !== undefined && isGone(cwd)) return { deny: `ENOENT: no such file or directory, posix_spawn '${named[0]}'` } as never
+    if (named[0] === 'git' || named[0] === 'gh') limits.push({ argv: named, timeoutMs })
+    if (tctl.hangs?.(named) === true) {
+      // The engine's own limit when a run names none.
+      const limit = timeoutMs ?? 30_000
+      const one: Hung = { argv: named, from: w.clock.now(), limit }
+      hung.push(one)
+      return w.clock.sleep(limit).then(() => {
+        one.to = w.clock.now()
+        return { deny: `$.process.run(${named[0]}) aborted: still running after ${limit}ms` }
+      }) as never
+    }
     if ((tctl.notOnPath ?? []).includes(named[0] as string)) return { deny: `ENOENT: no such file or directory, posix_spawn '${named[0]}'` } as never
     if (named[0] === '/bin/sh' && named[2] === FIND_SCRIPT) {
       counts.found.push(named[5] as string)
@@ -1057,7 +1078,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   }
   /** What the store holds under the keys beginning `prefix`. */
   const kept = (prefix: string) => Object.entries(w.store).filter(([k]) => k.startsWith(prefix)).map(([, v]) => v as Record<string, unknown>)
-  return { ...w, trees, tctl, counts, reads, versions, call, kept, drawn, reached, pairingReads }
+  return { ...w, trees, tctl, counts, reads, versions, call, kept, drawn, reached, pairingReads, limits, hung }
 }
 export type TW = ReturnType<typeof treeWorld>
 
