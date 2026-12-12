@@ -7763,6 +7763,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Join a time to its AM or PM, and a figure to its unit, with a non-breaking space, or a narrow column wraps the suffix alone.
 
 ## External systems
+- **L921. A CI check that reads a pull request's title or description must read it live from the API, not from the event that started the run, because a re-run replays that event and cannot see a fixed description.**
+  (bidspoke#5110, 2026-12-11)
+  NO CHECK: not built yet; a scan of workflow files for the event body would hold it, tracked in bidspoke#5110
+  SHORT: A CI check reading a pull request's title or body must read it live from the API; a re-run replays the old event and misses a fix.
 - **L913. Send a Supabase publishable or secret key only on the apikey header, and put a key on Authorization Bearer only when it is a legacy JWT, because Supabase refuses its new sb_ keys there as Invalid JWT and retires the legacy keys in early 2027.**
   (automations-stopgap#33, 2026-12-10)
   NO CHECK: the header pairing is written by hand in each app, so only a sweep of each repo for Bearer beside apikey can find it

@@ -17725,8 +17725,18 @@ pass, reads git status after every command mod-kit's reader cannot call read onl
 a git command that changes files) and logs each changed or new file with no pass once, as
 `unseen-change`, and logs a small edit that grows past 3 files or 30 changed lines. It refuses
 nothing; #4185 turns the refusal on. What it still does not see is in `docs/mods-design.md`, "The
-watcher reads what a command changed (#4206)". At a session start, where no sweep has finished in
-the last day, the mod removes ended passes, passes their session left behind and offers no pass
+watcher reads what a command changed (#4206)". An end waits for the watcher (#4333): a call not yet
+judged when a session ends is judged by the end itself, because the timer behind it never fires in
+a process that has gone, and the end waits for that judgment for at most 1 second of the 1.5 Claude
+Code gives a session's end. The end of a turn with nobody at the prompt, which is the last thing a
+`claude -p` run does, waits the same way for at most 5 seconds, after the answer has gone out. A
+call still unjudged when the wait runs out writes one `unjudged` line naming it and an error, and
+the weekly line counts each call the watcher never judged, once however many lines it left. After
+that line the process can stay until the one program the judgment was waiting on ends or reaches
+its own time limit (10 seconds for a git read). A session with no call waiting ends as it did. What
+was measured is in `docs/mods-design.md`, "An end waits for the watcher (#4333)". At a session
+start, where no sweep has finished in the last day, the mod removes ended passes, passes their
+session left behind and offers no pass
 names, each `KEEP_DAYS` days old (`hooks/passes.ts`), so the store stays under the 4 MiB Claude Code
 allows; `decisions.jsonl` keeps every offer whole. The records are kept in
 `~/.claude-bigger-is-better/` (`CLAUDE_BIGGER_IS_BETTER_DIR` moves all three files, and a value that
