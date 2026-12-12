@@ -245,10 +245,11 @@ jobs:
           # doubles inside the suite.
           SUITE_STALL_TIMEOUT: 480
           SUITE_TIMEOUT: 1800
-          # Every suite's own limits multiplied by the measured slowdown and no further (Dan,
-          # 2026-12-12): lib/suite-deadline.sh's default, a number a suite arms itself, and the sync
-          # suite's two deadlines above. A suite twice as slow here is not stopped for it, and one
-          # that hangs still is. The runner's cost ceiling judges half the doubled default.
+          # Every suite's own limits multiplied by the measured slowdown and no further:
+          # lib/suite-deadline.sh's default, a number a suite arms itself, and the sync suite's two
+          # deadlines above. A multiplier keeps each limit in proportion to the suite it bounds, so a
+          # suite only as much slower as the preload makes it is not stopped for that, and one that
+          # hangs still is. The runner's cost ceiling judges half the doubled default.
           SUITE_WALL_SCALE: 2
           HOOK_TESTS_BUDGET: 4
           HOOK_TESTS_PART: ${{ matrix.part }}

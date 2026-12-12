@@ -2276,11 +2276,12 @@ shifted_clock_rules(){ # shifted_clock_rules <workflow> <tests.yml> -> "<rule>\t
   [ -z "$missing" ] \
     && printf '#4987 it installs every tool the pull request checks install before the suites, the same way\tok\n' \
     || printf '#4987 it installs every tool the pull request checks install before the suites, the same way\tmissing:%s\n' "$missing"
-  # Every suite's own limits multiplied by the measured slowdown and no further (Dan, 2026-12-12:
-  # double each suite exactly), through SUITE_WALL_SCALE: the default, a number a suite arms itself,
-  # and the sync suite's two deadlines, which the night gives as the pull request checks do and the
-  # factor doubles. No one flat limit for every suite (SUITE_WALL_TIMEOUT), which would replace each
-  # suite's own. The job outlasts the longest of them, so a suite that hangs is stopped and named
+  # Every suite's own limits multiplied by the measured slowdown and no further, through
+  # SUITE_WALL_SCALE: the default, a number a suite arms itself, and the sync suite's two deadlines,
+  # which the night gives as the pull request checks do and the factor doubles. SUITE_WALL_SCALE is
+  # the setting checked because it multiplies each suite's own limit, keeping it in proportion to
+  # that suite; SUITE_WALL_TIMEOUT would replace every one with a single flat limit, so the limits
+  # suites arm for themselves would no longer apply. The job outlasts the longest of them, so a suite that hangs is stopped and named
   # before its job is canceled.
   scale="$(wf_number "$parts" SUITE_WALL_SCALE)"; wall="$(wf_number "$parts" SUITE_WALL_TIMEOUT)"
   wall_default="$(sed -n 's/^SUITE_WALL_DEFAULT=\([0-9][0-9]*\)$/\1/p' "$DIR/../payload/hooks/lib/suite-deadline.sh")"

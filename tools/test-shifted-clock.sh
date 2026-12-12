@@ -13,6 +13,13 @@ set -uo pipefail
 }
 suite_deadline_arm || exit $?
 
+# Started from a git hook the suite inherits git's own variables, and a GIT_DIR outranks every -C
+# below, so the fixture repositories' files would be staged in the hook's repository. Every case
+# runs without them; the list is the one payload/hooks/test-merge-override-scope.sh clears.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_NAMESPACE GIT_CONFIG_PARAMETERS \
+  GIT_CONFIG_COUNT
+
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TOOL="$DIR/shifted-clock.sh"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/shifted-clock.XXXXXXXX")" || WORK=""
@@ -466,6 +473,22 @@ deal SHIFTED_CLOCK_ROOT="$T" SHIFTED_CLOCK_RUNNER="$DIR/../payload/hooks/run-all
 exits "the real runner's deal of a small tree passes" 0 "$rc" "$out"
 has "... into the parts its cap allows" "count=2" "$out"
 [ "$(grep -c 't/test-' "$WORK/deal.tsv" 2>/dev/null)" = 4 ] && ok || bad "... with every suite dealt once" "$(cat "$WORK/deal.tsv")"
+
+# ---- started from a git hook, the suite stages nothing in the hook's repository ----
+# Git hands a hook GIT_DIR and GIT_INDEX_FILE, and a git -C elsewhere still writes to the
+# repository they name. This suite run again under them, naming a decoy, must leave the decoy's
+# index as it found it.
+if [ -z "${SHIFTED_CLOCK_SUITE_NESTED:-}" ]; then
+  D="$WORK/decoy"; mkdir -p "$D"
+  printf 'kept\n' > "$D/kept.txt"
+  git -C "$D" init -q && git -C "$D" add kept.txt
+  before="$(git -C "$D" ls-files --stage)"
+  nested="$(export GIT_DIR="$D/.git" GIT_INDEX_FILE="$D/.git/index"; SHIFTED_CLOCK_SUITE_NESTED=1 bash "$DIR/test-shifted-clock.sh" 2>&1)"
+  after="$(git -C "$D" ls-files --stage)"
+  [ -n "$before" ] && [ "$before" = "$after" ] && ok || bad "run under a GIT_DIR naming another repository, the suite left that repository's index as it was" "before: [$before] after: [$after]"
+  has "... and passed there" "SUITE-RESULT passed=" "$nested"
+  lacks "... with nothing failed" "FAIL:" "$nested"
+fi
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
