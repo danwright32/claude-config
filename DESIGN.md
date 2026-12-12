@@ -5587,7 +5587,8 @@ the commit they are given and read nothing else to choose it. `tests/test-sync-n
 plants a second `branch.main.merge` and a hook that adds a second line marked for merge to
 FETCH_HEAD whenever a ref transaction commits, checks a plain `git pull` in that clone is refused
 both ways, then walks a typed pull, a sync, a tick onto a tested commit and the tick that adopts.
-Against the two pulls, three of its seven checks failed with the CI's own words.
+Against the two pulls, the checks for a typed pull, a sync and the tick that adopts failed with the
+CI's own words.
 
 What was and was not measured. The mechanism was reproduced on this Mac only; no Linux run was
 made. CI ran git 2.56.1 and this Mac 2.51.1, and the two versions' `builtin/fetch.c` and

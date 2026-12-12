@@ -11881,21 +11881,16 @@ fetch_shared_branch(){   # $1 = the branch
   git -C "$SYNC_REPO" fetch -q --no-write-fetch-head origin "+refs/heads/$1:refs/remotes/origin/$1"
 }
 
-# The receiving half of a pull, with git's answer READ rather than discarded.
+# The receiving half of a pull: fetch_shared_branch, then `merge --ff-only` of
+# refs/remotes/origin/<branch>, with the exit status of each read. It never invents a merge. A
+# failure of either ends the run through die, so nothing after it (the apply, the closing "Pulled
+# shared config onto this Mac" line) can report a receive that did not happen as one with nothing to
+# receive (#78).
 #
-# `--ff-only` stays: refusing to invent a merge is the correct behaviour. What was wrong was that
-# its exit status was thrown away (#78), so a pull git ABORTED fell through to the reachability
-# stamp, the apply, and the closing "Pulled shared config onto this Mac" line. A Mac that received
-# nothing because the pull FAILED then said exactly what a Mac with nothing to receive says (L98),
-# which is judging a command by a line of its output instead of by its exit code (L184). Measured
-# on 2026-08-18: seven commits behind, "fatal: Not possible to fast-forward", exit 0, and the
-# session went on working against a LESSONS.md that was two lessons out of date.
-#
-# Three ways this can fail and three messages, because "the pull failed" names nothing anybody can
-# act on (L11, L151): the repo could not be REACHED, the two Macs have DIVERGED (which --ff-only
-# cannot resolve by design, so the message has to name what does, #80), or git refused for a reason
-# only git can describe. The last one quotes git rather than guessing, because a cause asserted
-# from a state is confidently wrong when it is wrong, and #52 was exactly that.
+# Each way it can fail has its own message, because "the pull failed" names nothing anybody can act
+# on: the repo could not be REACHED (either fetch), the two Macs have DIVERGED, which a fast forward
+# cannot resolve, so the message names what does (#80), or git refused the fast forward for a reason
+# only git can describe, which is quoted rather than guessed at from the state (#52).
 pull_from_repo_or_die(){
   local branch ahead behind err
   local pending="" incoming="" in_both="" clashing="" outside="" p set_aside=0
