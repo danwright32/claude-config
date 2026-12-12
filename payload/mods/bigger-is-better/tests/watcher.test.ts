@@ -1329,7 +1329,8 @@ for (const [name, end, limit, where] of [
     await quiet(w)
     expect(again.done).toBe(true)
     expect(lines(w, 'unjudged')).toHaveLength(1)
-    // Its judgment still finishes where the session goes on, and writes its own line then.
+    // The one program this judgment needed was already running when the wait began, so it keeps
+    // its own limit (#5009), and once it answers the judgment finishes and writes its own line.
     open()
     await quiet(w)
     await w.clock.settle()

@@ -31,8 +31,11 @@
 // waiting themselves and wait for the judgments under way, for a limit of their own. A call is
 // judged once whichever of the two starts it. One still unjudged when the wait runs out gets an
 // `unjudged` line naming it (`why: end-wait-ran-out`, with the tool, the call's id, which end it
-// was and how long it waited) and Dan is told. An end with no call waiting asks and waits on
-// nothing. A session killed outright is heard by no hook, and its last calls leave no line.
+// was and how long it waited) and Dan is told. A program the guard's runner starts for such a
+// judgment during the wait is stopped when the wait runs out, or not started after it, and leaves a
+// `program-cut-off` line; the judgment is then not finished later. An end with no call waiting asks
+// and waits on nothing. A session killed outright is heard by no hook, and its last calls leave no
+// line.
 
 import type { EngineInterface, On } from 'claude-code'
 import type { BiggerIsBetterWatch } from '../types/index.d.ts'
@@ -564,10 +567,11 @@ type End = 'turn' | 'session'
 // no timer has started is started here, since a process that ends first never fires that timer,
 // and the judgments under way are waited for, `limitMs` at most. A call still unjudged then gets
 // its line, once, and Dan is told. With no call waiting it asks nothing and waits on nothing.
-// Every program those judgments start ends by the time the wait does: one still running then is
-// stopped, and none is started after, since Claude Code does not exit while a program a hook
-// started runs (#5005). So a judgment the wait gave up on is not finished later either; what it
-// had left is said as cut off. Never throws.
+// Every program the guard's own runner starts for those judgments after the wait began ends by
+// the time the wait does, and none is started after it, since Claude Code does not exit while a
+// program a hook started runs (#5005). So a judgment the wait gave up on is not finished later
+// either; what it had left is said as cut off. A program already running when the wait began,
+// and mod-kit's own reads, keep their own limits (#5009). Never throws.
 async function heldForJudging($: EngineInterface, limitMs: number, end: End): Promise<void> {
   if (!returned.length) return
   await step($, `hold the end of the ${end} for the calls it had not judged`, 'a call still unjudged then has no line saying so', async () => {
