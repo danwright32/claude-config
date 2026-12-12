@@ -239,27 +239,34 @@ class _Helper:
     def call(self, words, env, cwd, inmode, data, timeout):
         """Runs gha__command WORDS in the helper: (returncode, stdout bytes, stderr bytes)."""
         limit = _limit()
-        with self.cond:
-            if self.dead is not None:
-                raise self._failed()
-            self.next += 1
-            rid = str(self.next)
-        pipe = os.path.join(self.dir, rid)
-        made, fds, pid, reaped, feeder = [pipe + ".rc"], {}, None, False, None
+        rid, pipe, made, fds, pid, reaped, feeder = None, None, [], {}, None, False, None
         try:
             try:
-                for end in ("out", "err") + (("in",) if inmode == "fifo" else ()):
-                    os.mkfifo(pipe + "." + end, 0o600)
-                    made.append(pipe + "." + end)
-                # Opened before the request, without waiting for a writer, so the call's own open
-                # of each never waits on this process.
-                for end in ("out", "err"):
-                    fds[end] = os.open(pipe + "." + end, os.O_RDONLY | os.O_NONBLOCK)
+                # Checked and made under the lock that marks the helper ended, and an ending lists
+                # the folder only after marking it: so it lists either before this call, which then
+                # sees the helper ended and makes nothing, or after these pipes are there, and
+                # removes them with the folder.
+                with self.cond:
+                    if self.dead is None:
+                        self.next += 1
+                        rid = str(self.next)
+                        pipe = os.path.join(self.dir, rid)
+                        made.append(pipe + ".rc")
+                        for end in ("out", "err") + (("in",) if inmode == "fifo" else ()):
+                            os.mkfifo(pipe + "." + end, 0o600)
+                            made.append(pipe + "." + end)
+                if rid is not None:
+                    # Opened before the request, without waiting for a writer, so the call's own
+                    # open of each never waits on this process.
+                    for end in ("out", "err"):
+                        fds[end] = os.open(pipe + "." + end, os.O_RDONLY | os.O_NONBLOCK)
             except OSError:
                 # The folder goes when the helper ends, which may be under way as this call starts.
                 if self.dead is not None or not os.path.isdir(self.dir):
                     raise self._failed(None if self.dead else "removed the folder its calls use") from None
                 raise
+            if rid is None:
+                raise self._failed()
             if inmode == "fifo":
                 feeder = threading.Thread(target=_feed, args=(pipe + ".in", data), daemon=True)
                 feeder.start()
@@ -422,11 +429,32 @@ if hasattr(os, "register_at_fork"):
 
 @atexit.register
 def _settle():
-    # A helper that ended on its own is cleaned up by the thread reading it, which exit would cut
-    # short; one still going cleans up after itself once this process has gone.
+    # The helper's folder goes before this process does, waiting at most the helper's own limit in
+    # all. A helper still going is sent the end of its requests, so it kills any call still going
+    # and removes its folder, and the thread reading it sees it end; one that ended on its own is
+    # cleaned up by that thread, which exit would cut short. Past the limit it is killed and its
+    # folder removed here.
     h = _state["helper"]
-    if h is not None and h.owner == os.getpid() and h.dead is not None:
-        h.ended.wait(_limit())
+    if h is None or h.owner != os.getpid():
+        return
+    until = time.monotonic() + _limit()
+    if h.dead is None and h.wlock.acquire(timeout=_limit()):
+        try:
+            h.proc.stdin.close()
+        except OSError:
+            pass
+        finally:
+            h.wlock.release()
+    if h.ended.wait(max(0.0, until - time.monotonic())):
+        return
+    with h.cond:
+        if h.dead is None:
+            h.dead = "did not end within %g seconds of this process exiting" % _limit()
+        going = list(h.going)
+    _kill(h.proc.pid)
+    for pid in going:
+        _kill(pid)
+    h._remove()
 
 
 def _helper():
