@@ -19,6 +19,7 @@ import { published } from './published.ts'
 import { keepHeadless, opened } from './records.ts'
 import { results, resultsWaiting, typedShown } from './results.ts'
 import { step } from './step.ts'
+import { unguardedSaid } from './unguarded.ts'
 import { watcher } from './watcher.ts'
 
 export const register: Register = on => {
@@ -72,6 +73,7 @@ export const register: Register = on => {
         await swept($)
         await sweptDispatches($)
         await listed($, e.cwd, await resultsWaiting($, e.cwd))
+        await unguardedSaid($, e.isInteractive)
         // Last: it asks nothing of Dan, so what waits on him is said first.
         await typedShown($)
       })()

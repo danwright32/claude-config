@@ -4,7 +4,8 @@ import type {} from '../types/index.d.ts'
 import type { ModKit } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { PROCESS_SCRIPT } from '../hooks/asking.ts'
 import { BASELINE_KEY, PROJECTS_FILE } from '../hooks/baseline.ts'
-import { APPEND_SCRIPT, PAGE_ABSENT, PAGE_OVER, PAGE_READ_SCRIPT, PAGE_SCRIPT, READ_SCRIPT, ROTATE_SCRIPT } from '../hooks/records.ts'
+import { APPEND_SCRIPT, PAGE_ABSENT, PAGE_OVER, PAGE_READ_SCRIPT, PAGE_SCRIPT, READ_SCRIPT, ROTATE_SCRIPT, SEEN_SCRIPT } from '../hooks/records.ts'
+import { SESSION_RECORDS_SCRIPT } from '../hooks/unguarded.ts'
 import { HOW_FAR_SCRIPT } from '../hooks/design.ts'
 import { FIND_SCRIPT } from '../hooks/programs.ts'
 import { ASKS, PATH_HANDED } from '../hooks/unseen.ts'
@@ -223,6 +224,14 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     process?: { pid: number; started: string }
     running: Record<number, string>
     psFails?: PsFails
+    // What another session does while ps is asked about a process, by that process's number.
+    onLook?: (pid: number) => void
+    // Claude Code's own record of each session open on the Mac, as its file holds it; none where
+    // unset. And the read of those records, or of which sessions the events files name, failing
+    // with these words.
+    sessions?: unknown[]
+    sessionsFail?: string
+    seenFails?: string
     // The store failing: every read, or every write from now on.
     getFails?: boolean
     setFails?: boolean
@@ -393,7 +402,25 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     if (argv[0] === '/bin/sh' && argv[2] === PROCESS_SCRIPT) {
       const own = ctl.process ?? OWN_PROCESS
       looked.push(argv[4] === undefined ? own.pid : Number(argv[4]))
+      if (argv[4] !== undefined) ctl.onLook?.(Number(argv[4]))
       return answer(processLook(argv, own, ctl.running, ctl.psFails))
+    }
+    // The start's look for sessions the guard is not loaded in: each session's record on a line of
+    // its own, then which of the sessions asked about the events files name at the head of a line,
+    // the rotated files included. The real scripts are proved against a real shell by
+    // tests/test-bigger-is-better-unguarded.sh. Neither is counted among the programs a test ran,
+    // since every start with somebody at the prompt runs the first.
+    if (argv[0] === '/bin/sh' && argv[2] === SESSION_RECORDS_SCRIPT) {
+      if (ctl.sessionsFail !== undefined) return answer({ exitCode: 1, stdout: '', stderr: ctl.sessionsFail })
+      return answer(ok((ctl.sessions ?? []).map(s => (typeof s === 'string' ? s : JSON.stringify(s)) + '\n').join('')))
+    }
+    if (argv[0] === '/bin/sh' && argv[2] === SEEN_SCRIPT) {
+      if (ctl.seenFails !== undefined) return answer({ exitCode: 1, stdout: '', stderr: ctl.seenFails })
+      const folder = argv[4] as string
+      const texts = [appended[`${folder}/events.jsonl`] ?? '', ...Object.entries(ctl.rotated).filter(([name]) => name.startsWith(`${folder}/rotated/`)).map(([, text]) => text)]
+      const head = /^\{"v":[0-9]+,"kind":"[^"]*","at":"[^"]*","session":"([^"]*)"/
+      const wrote = new Set(texts.flatMap(text => text.split('\n').map(l => head.exec(l)?.[1])))
+      return answer(ok(argv.slice(5).filter(s => wrote.has(s)).map(s => `${s}\n`).join('')))
     }
     ran.push(argv)
     if (argv[0] === '/bin/sh' && argv[2] === APPEND_SCRIPT) {

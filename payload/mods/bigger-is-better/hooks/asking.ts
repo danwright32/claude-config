@@ -53,6 +53,11 @@ async function looked($: EngineInterface, pid?: number): Promise<Process | undef
   throw new Error(`ps could not say whether process ${named} is running (exit ${r.exitCode}${flat(r.stderr) ? `: ${flat(r.stderr).slice(0, 120)}` : ''})`)
 }
 
+/** The process running under a number, or undefined where none is. Throws where ps could not say. */
+export async function processAt($: EngineInterface, pid: number): Promise<Process | undefined> {
+  return looked($, pid)
+}
+
 /** The process of the session this hook runs in. Throws where ps does not name it. */
 export async function ownProcess($: EngineInterface): Promise<Process> {
   const own = await looked($)
