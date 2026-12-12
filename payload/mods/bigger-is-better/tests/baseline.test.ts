@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { BASELINE_KEY, BASELINE_RECENT_DAYS, BASELINE_RETAKE_MS, BASELINE_RULE, againSaid, baselineSaid, projectsIn } from '../hooks/baseline.ts'
+import { BASELINE_ASKS, BASELINE_KEY, BASELINE_RECENT_DAYS, BASELINE_RETAKE_MS, BASELINE_RULE, BASELINE_TRIES, againSaid, baselineSaid, projectsIn } from '../hooks/baseline.ts'
 import { PASS_KINDS, passKey, seededKey } from '../hooks/passes.ts'
 import { APP, HOME, KIT, T0, onBranch, start, treeWorld, type T$, type TW } from './world.ts'
 
@@ -627,23 +627,27 @@ const againLines = (w: TW) => w.events().filter(l => l.kind === 'baseline-again'
 const endedLines = (w: TW) => w.events().filter(l => l.kind === 'pass-ended')
 const saidAgain = (w: TW) => w.logs.filter(l => l.includes('under the rule it has now'))
 const listings = (w: TW, main = APP) => w.limits.filter(l => l.argv.includes('for-each-ref') && l.argv.includes(main))
-const NONE_LEFT = { unended: 0, left: 0, unread: [], unlisted: [], unchecked: [] }
+const NONE_LEFT = { unended: 0, left: 0, since: 0, asked: [], unread: [], unlisted: [], unchecked: [], unasked: [], unaskedPasses: 0, stoppedUnread: [], stoppedUnasked: [], isLast: false }
+// A job under way on the day the baseline was first seeded that the baseline gave no pass.
+const MISSED = { branch: '14-missed-job', tip: SEEDED_AT - DAY }
+const ghLists = (w: TW) => w.counts.gh.filter(a => a[1] === 'pr' && a[2] === 'list')
 
-test('#5051: a Mac whose baseline record names no rule is seeded again under the rule the guard has now: the seeded passes this rule does not give are ended, a job it gives a pass that had none gets one, the line says how many of each, and the record names the rule and the repository read', KIT, async ($, on) => {
+test('#5051: a Mac whose baseline record names no rule is seeded again under the rule the guard has now: the seeded passes this rule does not give are ended, a job under way on the day the baseline was first seeded that had no pass gets one, a branch begun since gets none, the line says how many of each, and the record names the rule and the repository read', KIT, async ($, on) => {
   const w = mac($, on, '3-old-idea', [3])
   w.land(BASELINE_KEY, OLDER)
   await landSeeded(w, `${APP}@3-old-idea`, `${APP}@spike-layout`, `${APP}@6-merged`, `${APP}@9-deleted`)
-  w.tctl.aheadOf = { [APP]: [{ branch: '3-old-idea', tip: OLD }, { branch: 'spike-layout', tip: T0 - 3 * DAY }, { branch: '6-merged', tip: T0 - 2 * DAY }, '14-new-job', 'main'] }
+  w.tctl.aheadOf = { [APP]: [{ branch: '3-old-idea', tip: OLD }, { branch: 'spike-layout', tip: T0 - 3 * DAY }, { branch: '6-merged', tip: T0 - 2 * DAY }, MISSED, '15-begun-since', 'main'] }
   w.tctl.mergedHeads = ['6-merged']
   await start($, w)
-  expect(passes(w).map(p => p.subject).sort()).toEqual([`${APP}@14-new-job`, `${APP}@spike-layout`])
+  expect(passes(w).map(p => p.subject).sort()).toEqual([`${APP}@14-missed-job`, `${APP}@spike-layout`])
   for (const p of passes(w)) expect(p).toMatchObject({ kind: 'predates-guard', lasting: true })
   expect(endedLines(w).map(l => l.subject).sort()).toEqual([`${APP}@3-old-idea`, `${APP}@6-merged`, `${APP}@9-deleted`])
   for (const l of endedLines(w)) expect(l).toMatchObject({ why: 'baseline-rule', pass: 'predates-guard', rule: BASELINE_RULE })
-  expect(seededLines(w).map(l => [l.subject, l.why])).toEqual([[`${APP}@14-new-job`, 'recent-commit']])
+  expect(seededLines(w).map(l => [l.subject, l.why])).toEqual([[`${APP}@14-missed-job`, 'recent-commit']])
   expect(againLines(w)).toHaveLength(1)
-  expect(againLines(w)[0]).toMatchObject({ whole: true, rule: BASELINE_RULE, was: null, added: 1, ended: 3, kept: 1, left: 0, old: 1, merged: 1, days: 14, repositories: 1, read: 1, unread: 0 })
-  expect(saidAgain(w)).toEqual([againSaid({ whole: true, reread: [], repositories: 1, added: 1, ended: 3, kept: 1, ...NONE_LEFT })])
+  expect(againLines(w)[0]).toMatchObject({ whole: true, rule: BASELINE_RULE, was: null, added: 1, since: 1, ended: 3, kept: 1, left: 0, old: 1, merged: 1, days: 14, repositories: 1, read: 1, unread: 0 })
+  expect(saidAgain(w)).toEqual([againSaid({ whole: true, reread: [], repositories: 1, added: 1, ended: 3, kept: 1, ...NONE_LEFT, since: 1 })])
+  expect(saidAgain(w)[0]).toContain('It gave no pass to the 1 branch there that had none and has a commit newer than that day, or an open pull request it could not date to that day or before: a job begun since the baseline was first seeded needs a pick, like a job that starts now.')
   expect(saidAgain(w)[0]).toContain("seeded this Mac's baseline again, in 1 repository, under the rule it has now")
   expect(saidAgain(w)[0]).toContain('It ended the 3 passes it had given there that this rule does not give: work picked up again on one of those branches needs a pass first, like a job that starts now.')
   expect(saidAgain(w)[0]).toContain('It gave a pass to the 1 job already under way there that had none.')
@@ -732,10 +736,10 @@ test('#5051: seeding again under the same rule changes nothing: a later start as
   const w = mac($, on, '3-old-idea', [3])
   w.land(BASELINE_KEY, OLDER)
   await landSeeded(w, `${APP}@3-old-idea`, `${APP}@spike-layout`)
-  w.tctl.aheadOf = { [APP]: [{ branch: '3-old-idea', tip: OLD }, { branch: 'spike-layout', tip: T0 - 3 * DAY }, '14-new-job'] }
+  w.tctl.aheadOf = { [APP]: [{ branch: '3-old-idea', tip: OLD }, { branch: 'spike-layout', tip: T0 - 3 * DAY }, MISSED] }
   await start($, w)
   const after = JSON.stringify(passes(w))
-  expect(passes(w).map(p => p.subject).sort()).toEqual([`${APP}@14-new-job`, `${APP}@spike-layout`])
+  expect(passes(w).map(p => p.subject).sort()).toEqual([`${APP}@14-missed-job`, `${APP}@spike-layout`])
   // A start once the record names the rule: one read of the record, and nothing else.
   await w.clock.advance(BASELINE_RETAKE_MS)
   w.tctl.session = 's2'
@@ -762,7 +766,7 @@ test('#5051 assume it runs twice: of two session starts that find a Mac seeded u
   const w = mac($, on, '3-old-idea', [3])
   w.land(BASELINE_KEY, OLDER)
   await landSeeded(w, `${APP}@3-old-idea`)
-  w.tctl.aheadOf = { [APP]: [{ branch: '3-old-idea', tip: OLD }, '14-new-job'] }
+  w.tctl.aheadOf = { [APP]: [{ branch: '3-old-idea', tip: OLD }, MISSED] }
   // Another start's take lands between this start's read of the record and its own take.
   w.tctl.race = { key: BASELINE_KEY, value: { ...OLDER, again: { at: iso(T0), session: 's9' } } }
   await start($, w)
@@ -779,7 +783,7 @@ test('#5051 assume it runs twice: of two session starts that find a Mac seeded u
   await w.clock.advance(BASELINE_RETAKE_MS)
   w.tctl.session = 's3'
   await start($, w)
-  expect(passes(w).map(p => p.subject)).toEqual([`${APP}@14-new-job`])
+  expect(passes(w).map(p => p.subject)).toEqual([`${APP}@14-missed-job`])
   expect(w.store[BASELINE_KEY]).toMatchObject({ rule: BASELINE_RULE, again: { session: 's3', done: true } })
   expect(saidAgain(w)).toHaveLength(1)
   expect(failures(w)).toEqual([])
@@ -821,7 +825,7 @@ const waits = async (w: TW, n: number) => {
 }
 const listsAsked = (w: TW) => w.limits.filter(l => l.argv[0] === 'gh' && l.argv[1] === 'pr')
 
-test('#5051 assume it runs twice: a seeding again that works for longer than ten minutes writes its hold on the record afresh as it goes, so a session start in that time does not take it over, and it finishes with one line', KIT, async ($, on) => {
+test('#5051 assume it runs twice: a seeding again that works for longer than ten minutes writes its hold on the record afresh as it goes, so a session start in that time does not take it over, and it finishes with one line; GitHub answered nothing in that time, so the older branch keeps its pass and its repository is owed', KIT, async ($, on) => {
   const w = await slowMac($, on, 31)
   await $.session.start({ cwd: APP, surface: 'cli', isInteractive: true } as never)
   await waits(w, 30)
@@ -832,10 +836,11 @@ test('#5051 assume it runs twice: a seeding again that works for longer than ten
   await $.session.start({ cwd: APP, surface: 'cli', isInteractive: true } as never)
   await waits(w, 3)
   expect(listsAsked(w)).toHaveLength(32)
-  expect(w.store[BASELINE_KEY]).toMatchObject({ rule: BASELINE_RULE, again: { session: 's1', done: true, ended: 1 } })
+  expect(w.store[BASELINE_KEY]).toMatchObject({ rule: BASELINE_RULE, unasked: [APP], again: { session: 's1', done: true, ended: 0 } })
   expect(againLines(w)).toHaveLength(1)
+  expect(againLines(w)[0]).toMatchObject({ ended: 0, unasked: 1 })
   expect(saidAgain(w)).toHaveLength(1)
-  expect(passes(w)).toEqual([])
+  expect(passes(w).map(p => p.subject)).toEqual([`${APP}@3-old-idea`])
   expect(failures(w)).toEqual([])
 })
 
@@ -855,7 +860,7 @@ test('#5051 assume it runs twice: a seeding again that finds another start has t
   expect(failures(w)).toEqual([])
 })
 
-test('#5052: a repository the baseline could not read is tried again at a later session start until it is read once: no branch there gets a pass while it cannot be read, nothing more is said to Dan until it is read, and once read it is not asked about again', KIT, async ($, on) => {
+test('#5052: a repository the baseline could not read is tried again at a later session start until it is read once: no branch there gets a pass while it cannot be read, nothing more is said to Dan until it is read, a try that reads nothing reads no pass from the store, a branch begun since the baseline gets no pass when it is read, and once read it is not asked about again', KIT, async ($, on) => {
   const w = mac($, on)
   w.trees[SITE] = onBranch('7-nav', [7], { main: SITE })
   w.tctl.aheadOf = { [APP]: 'fatal: bad object refs/remotes/origin/main', [SITE]: ['7-nav'] }
@@ -864,14 +869,20 @@ test('#5052: a repository the baseline could not read is tried again at a later 
   expect(passes(w).map(p => p.subject)).toEqual([`${SITE}@7-nav`])
   expect(w.store[BASELINE_KEY]).toMatchObject({ done: true, rule: BASELINE_RULE, read: [SITE], unread: [APP] })
   expect(failures(w)).toHaveLength(1)
-  // A start inside ten minutes of the last try asks nothing.
+  // A start inside ten minutes of the last try asks nothing. What it reads of the passes in the
+  // store is what any session start reads of them.
+  const passReads = () => Object.entries(w.storeAsks.gets).reduce((sum, [key, n]) => sum + (key.startsWith('pass:') ? n : 0), 0)
+  const readBefore = passReads()
   w.tctl.session = 's2'
   await start($, w)
+  const readByAnyStart = passReads() - readBefore
   expect(listings(w)).toHaveLength(1)
   // Ten minutes on it is tried again, and still cannot be read: no pass, and no line to Dan.
   await w.clock.advance(BASELINE_RETAKE_MS)
   w.tctl.session = 's3'
+  const readBeforeTry = passReads()
   await start($, w)
+  expect(passReads() - readBeforeTry).toBe(readByAnyStart)
   expect(listings(w)).toHaveLength(2)
   expect(listings(w, SITE)).toHaveLength(1)
   expect(passes(w).map(p => p.subject)).toEqual([`${SITE}@7-nav`])
@@ -882,14 +893,14 @@ test('#5052: a repository the baseline could not read is tried again at a later 
   expect(w.store[BASELINE_KEY]).toMatchObject({ rule: BASELINE_RULE, read: [SITE], unread: [APP], again: { session: 's3', done: true } })
   expect((await edit(w, $)).deny).toContain('which has no pass')
   // Once git lists its branches it is read, the job under way there gets its pass, and Dan is told.
-  w.tctl.aheadOf = { [APP]: ['12-faster-report', { branch: '3-old-idea', tip: OLD }], [SITE]: ['7-nav'] }
+  w.tctl.aheadOf = { [APP]: ['12-faster-report', { branch: '3-old-idea', tip: OLD }, { branch: '15-begun-since', tip: T0 + BASELINE_RETAKE_MS }], [SITE]: ['7-nav'] }
   await w.clock.advance(BASELINE_RETAKE_MS)
   w.tctl.session = 's4'
   await start($, w)
   expect(passes(w).map(p => p.subject).sort()).toEqual([`${APP}@12-faster-report`, `${SITE}@7-nav`])
   expect(listings(w, SITE)).toHaveLength(1)
-  expect(againLines(w)[1]).toMatchObject({ whole: false, read: 1, unread: 0, added: 1, ended: 0, old: 1 })
-  expect(saidAgain(w)).toEqual([againSaid({ whole: false, reread: ['app'], repositories: 1, added: 1, ended: 0, kept: 0, ...NONE_LEFT })])
+  expect(againLines(w)[1]).toMatchObject({ whole: false, read: 1, unread: 0, added: 1, since: 1, ended: 0, old: 1 })
+  expect(saidAgain(w)).toEqual([againSaid({ whole: false, reread: ['app'], repositories: 1, added: 1, ended: 0, kept: 0, ...NONE_LEFT, since: 1 })])
   expect(saidAgain(w)[0]).toContain("read the branches of app, which it could not read when it last seeded this Mac's baseline, and seeded them under the rule it has now")
   expect(saidAgain(w)[0]).toContain('It gave a pass to the 1 job already under way there that had none.')
   expect(w.store[BASELINE_KEY]).toMatchObject({ rule: BASELINE_RULE, read: [SITE, APP], unread: [] })
@@ -974,9 +985,9 @@ test('#5051: with the off switch set a Mac seeded under an older rule is still s
   w.trees[APP] = onBranch('3-old-idea', [3])
   w.land(BASELINE_KEY, OLDER)
   await landSeeded(w, `${APP}@3-old-idea`)
-  w.tctl.aheadOf = { [APP]: [{ branch: '3-old-idea', tip: OLD }, '14-new-job'] }
+  w.tctl.aheadOf = { [APP]: [{ branch: '3-old-idea', tip: OLD }, MISSED] }
   await start($, w)
-  expect(passes(w).map(p => p.subject)).toEqual([`${APP}@14-new-job`])
+  expect(passes(w).map(p => p.subject)).toEqual([`${APP}@14-missed-job`])
   expect(againLines(w)[0]).toMatchObject({ added: 1, ended: 1 })
   expect(saidAgain(w)).toHaveLength(1)
   expect(w.events().filter(l => l.kind === 'switched-off')).toHaveLength(1)
@@ -985,20 +996,151 @@ test('#5051: with the off switch set a Mac seeded under an older rule is still s
   expect(w.events().filter(l => l.kind === 'would-have-held').map(l => l.why)).toEqual(['no-pass'])
 })
 
-test('#5051: where GitHub neither lists the open pull requests nor answers the question as a Mac is seeded again, an older branch\'s seeded pass is ended as a first seeding would have given it none, a recent one stands, and the line says both', KIT, async ($, on) => {
+const NOT_SIGNED_IN = 'gh: not signed in'
+// What gh itself says of a checkout none of whose remotes is on a GitHub it knows (gh 2.88.1).
+const NO_GITHUB_HOST = 'none of the git remotes configured for this repository point to a known GitHub host. To tell gh about a new GitHub host, please use `gh auth login`'
+// A Mac seeded under the older rule whose app holds a seeded pass on an older branch with no pull
+// request, on an older branch with an open one, on a recent branch, and on the branch of an open
+// pull request this Mac does not hold.
+const silentMac = async ($: T$, on: On, gh: string) => {
   const w = mac($, on, '3-old-idea', [3])
   w.land(BASELINE_KEY, OLDER)
-  await landSeeded(w, `${APP}@3-old-idea`, `${APP}@spike-layout`)
-  w.tctl.aheadOf = { [APP]: [{ branch: '3-old-idea', tip: OLD }, { branch: 'spike-layout', tip: T0 - 3 * DAY }] }
-  w.tctl.lists['*'] = 'gh: not signed in'
-  w.tctl.mergedHeads = 'gh: not signed in'
+  await landSeeded(w, `${APP}@3-old-idea`, `${APP}@5-old-with-pr`, `${APP}@spike-layout`, `${APP}@8-not-held-here`)
+  w.tctl.aheadOf = { [APP]: [{ branch: '3-old-idea', tip: OLD }, { branch: '5-old-with-pr', tip: OLD }, { branch: 'spike-layout', tip: T0 - 3 * DAY }] }
+  w.tctl.lists['*'] = gh
+  w.tctl.mergedHeads = gh
+  return w
+}
+const ALL_FOUR = [`${APP}@3-old-idea`, `${APP}@5-old-with-pr`, `${APP}@8-not-held-here`, `${APP}@spike-layout`]
+
+test('#5051: where GitHub neither lists the open pull requests nor answers the question as a Mac is seeded again, no pass the baseline gave there is ended on its silence, on an older branch or on one this Mac does not hold: they are counted and said, the repository stays owed in the record, and a start ten minutes on asks GitHub again and ends only what GitHub then says the rule does not give', KIT, async ($, on) => {
+  const w = await silentMac($, on, NOT_SIGNED_IN)
+  await start($, w)
+  expect(passes(w).map(p => p.subject).sort()).toEqual(ALL_FOUR)
+  expect(endedLines(w)).toEqual([])
+  expect(againLines(w)[0]).toMatchObject({ whole: true, ended: 0, kept: 1, unasked: 3, unaskedIn: 1, unlisted: 1, unchecked: 1 })
+  expect(w.store[BASELINE_KEY]).toMatchObject({ rule: BASELINE_RULE, read: [APP], unread: [], unasked: [APP] })
+  expect(saidAgain(w)).toEqual([againSaid({ whole: true, reread: [], repositories: 1, added: 0, ended: 0, kept: 1, ...NONE_LEFT, unlisted: ['app'], unchecked: ['app'], unasked: ['app'], unaskedPasses: 3 })])
+  expect(saidAgain(w)[0]).toContain('GitHub said nothing of the open pull requests of app, so the 3 passes it had given there on branches with no commit that recent stand until GitHub answers: a session start ten minutes on asks again.')
+  expect(saidAgain(w)[0]).not.toContain('holds no pass, one with an open pull request included')
+  expect(saidAgain(w)[0]).toContain('GitHub did not say which branches of app have a merged pull request, so every branch there with a commit that recent holds a pass, one whose pull request has merged included.')
+  expect(await edit(w, $)).toEqual(RAN)
+  // Inside ten minutes of that try GitHub is not asked.
+  const asked = ghLists(w).length
+  w.tctl.session = 's2'
+  await start($, w)
+  expect(ghLists(w)).toHaveLength(asked)
+  // Ten minutes on GitHub answers: the two branches with an open pull request keep their passes, and the older one with none loses its.
+  w.tctl.lists['*'] = [{ number: 41, headRefName: '5-old-with-pr' }, { number: 42, headRefName: '8-not-held-here' }]
+  w.tctl.mergedHeads = []
+  await w.clock.advance(BASELINE_RETAKE_MS)
+  w.tctl.session = 's3'
+  await start($, w)
+  expect(ghLists(w)).toHaveLength(asked + 1)
+  expect(passes(w).map(p => p.subject).sort()).toEqual(ALL_FOUR.filter(subject => subject !== `${APP}@3-old-idea`))
+  expect(endedLines(w).map(l => l.subject)).toEqual([`${APP}@3-old-idea`])
+  expect(againLines(w)[1]).toMatchObject({ whole: false, ended: 1, kept: 3, unasked: 0, unaskedIn: 0, read: 1 })
+  expect(w.store[BASELINE_KEY]).toMatchObject({ rule: BASELINE_RULE, read: [APP], unread: [], unasked: [] })
+  expect(saidAgain(w)[1]).toBe(againSaid({ whole: false, reread: [], repositories: 1, added: 0, ended: 1, kept: 3, ...NONE_LEFT, asked: ['app'] }))
+  expect(saidAgain(w)[1]).toContain('asked GitHub again about the open pull requests of app, which GitHub said nothing of when it last seeded this Mac\'s baseline, and seeded them under the rule it has now')
+  expect((await edit(w, $)).deny).toContain('3-old-idea in app, which has no pass')
+  // Answered once, GitHub is not asked again.
+  await w.clock.advance(BASELINE_RETAKE_MS)
+  w.tctl.session = 's4'
+  await start($, w)
+  expect(ghLists(w)).toHaveLength(asked + 1)
+  expect(failures(w)).toEqual([])
+})
+
+test('#5051: where GitHub does not list the open pull requests as a Mac is seeded again and answers the question, it is asked by name about each branch a seeded pass stands on, one this Mac does not hold too: the one with an open pull request keeps its pass, the ones with none lose theirs, and nothing is owed', KIT, async ($, on) => {
+  const w = mac($, on, '3-old-idea', [3])
+  w.land(BASELINE_KEY, OLDER)
+  await landSeeded(w, `${APP}@3-old-idea`, `${APP}@8-not-held-here`, `${APP}@9-deleted`)
+  w.tctl.aheadOf = { [APP]: [{ branch: '3-old-idea', tip: OLD }] }
+  w.tctl.lists['*'] = 'gh: HTTP 502'
+  w.tctl.openHeads = ['8-not-held-here']
+  await start($, w)
+  expect(mergedAsks(w)).toEqual([['3-old-idea', '8-not-held-here', '9-deleted']])
+  expect(passes(w).map(p => p.subject)).toEqual([`${APP}@8-not-held-here`])
+  expect(endedLines(w).map(l => l.subject).sort()).toEqual([`${APP}@3-old-idea`, `${APP}@9-deleted`])
+  expect(againLines(w)[0]).toMatchObject({ ended: 2, kept: 1, unasked: 0, unaskedIn: 0, unlisted: 1, unchecked: 0 })
+  expect(w.store[BASELINE_KEY]).toMatchObject({ rule: BASELINE_RULE, unasked: [] })
+})
+
+test('#5051: where gh says none of a repository\'s remotes is on a GitHub it knows, there is no GitHub to ask as a Mac is seeded again: an older branch\'s seeded pass is ended as a first seeding would have given it none, and the repository is not owed', KIT, async ($, on) => {
+  const w = await silentMac($, on, NO_GITHUB_HOST)
   await start($, w)
   expect(passes(w).map(p => p.subject)).toEqual([`${APP}@spike-layout`])
-  expect(againLines(w)[0]).toMatchObject({ ended: 1, kept: 1, unlisted: 1, unchecked: 1 })
-  expect(saidAgain(w)).toEqual([againSaid({ whole: true, reread: [], repositories: 1, added: 0, ended: 1, unended: 0, kept: 1, left: 0, unread: [], unlisted: ['app'], unchecked: ['app'] })])
+  expect(againLines(w)[0]).toMatchObject({ ended: 3, kept: 1, unasked: 0, unaskedIn: 0, unlisted: 1, unchecked: 1 })
+  expect(w.store[BASELINE_KEY]).toMatchObject({ rule: BASELINE_RULE, unasked: [] })
+  expect(saidAgain(w)).toEqual([againSaid({ whole: true, reread: [], repositories: 1, added: 0, ended: 3, kept: 1, ...NONE_LEFT, unlisted: ['app'], unchecked: ['app'] })])
   expect(saidAgain(w)[0]).toContain('GitHub did not list every open pull request of app, so a branch there with no commit that recent holds no pass, one with an open pull request included.')
-  expect(saidAgain(w)[0]).toContain('GitHub did not say which branches of app have a merged pull request, so every branch there with a commit that recent holds a pass, one whose pull request has merged included.')
-  expect(saidAgain(w)[0]).not.toContain('and came after any pull request of its that merged')
+  const asked = ghLists(w).length
+  await w.clock.advance(BASELINE_RETAKE_MS)
+  w.tctl.session = 's2'
+  await start($, w)
+  expect(ghLists(w)).toHaveLength(asked)
+})
+
+test('#5051: a repository GitHub goes on saying nothing of is asked about at no more than BASELINE_ASKS later starts: nothing is said of it again until the last of them, which says once that it asks no more, its passes stand, the record names it as stopped, and no start after that asks', KIT, async ($, on) => {
+  const w = await silentMac($, on, NOT_SIGNED_IN)
+  await start($, w)
+  expect(w.store[BASELINE_KEY]).toMatchObject({ unasked: [APP] })
+  const stopLines = () => w.logs.filter(l => l.includes('so it asks no more'))
+  for (let i = 1; i <= BASELINE_ASKS; i += 1) {
+    expect(stopLines()).toEqual([])
+    expect(w.store[BASELINE_KEY]).toMatchObject({ unasked: [APP] })
+    await w.clock.advance(BASELINE_RETAKE_MS)
+    w.tctl.session = `t${i}`
+    await start($, w)
+    expect(againLines(w)).toHaveLength(1 + i)
+  }
+  expect(saidAgain(w)).toHaveLength(1)
+  expect(stopLines()).toHaveLength(1)
+  expect(stopLines()[0]).toContain(`GitHub has said nothing of the open pull requests of app at ${BASELINE_ASKS} session starts since, so it asks no more: the 3 passes it had given there on branches with no commit that recent stand as they were.`)
+  expect(againLines(w)[BASELINE_ASKS]).toMatchObject({ whole: false, tries: BASELINE_ASKS, stopped: 1, unasked: 3, ended: 0 })
+  expect(w.store[BASELINE_KEY]).toMatchObject({ rule: BASELINE_RULE, unread: [], unasked: [], stopped: [APP] })
+  expect(passes(w).map(p => p.subject).sort()).toEqual(ALL_FOUR)
+  const asked = ghLists(w).length
+  await w.clock.advance(BASELINE_RETAKE_MS)
+  w.tctl.session = 'after'
+  await start($, w)
+  expect(ghLists(w)).toHaveLength(asked)
+  expect(againLines(w)).toHaveLength(1 + BASELINE_ASKS)
+  expect(stopLines()).toHaveLength(1)
+})
+
+test('#5051: a seeding again, and a later read of a repository, give no pass to a branch begun after the baseline was first seeded: a branch with no pass gets one only where its newest commit is from the 14 days up to that day, or its open pull request was opened by that day; one committed to since, or whose open pull request was opened since or cannot be dated, gets none, and a pass the baseline had given a branch committed to since stands', KIT, async ($, on) => {
+  const w = mac($, on, 'b-begun-since', [])
+  w.land(BASELINE_KEY, OLDER)
+  await landSeeded(w, `${APP}@c-kept-since`)
+  w.tctl.aheadOf = {
+    [APP]: [
+      { branch: 'a-under-way-then', tip: SEEDED_AT - DAY },
+      'b-begun-since',
+      'c-kept-since',
+      { branch: 'd-old-opened-before', tip: OLD },
+      { branch: 'e-old-opened-since', tip: OLD },
+      { branch: 'f-old-undated', tip: OLD },
+      'g-since-opened-before',
+      { branch: 'h-at-that-moment', tip: SEEDED_AT },
+    ],
+  }
+  w.tctl.lists['*'] = [
+    { number: 60, headRefName: 'd-old-opened-before', createdAt: iso(SEEDED_AT - 5 * DAY).replace('.000Z', 'Z') },
+    { number: 61, headRefName: 'e-old-opened-since', createdAt: iso(SEEDED_AT + 1000).replace('.000Z', 'Z') },
+    { number: 62, headRefName: 'f-old-undated' },
+    { number: 63, headRefName: 'g-since-opened-before', createdAt: iso(SEEDED_AT).replace('.000Z', 'Z') },
+  ]
+  await start($, w)
+  expect(passes(w).map(p => p.subject).sort()).toEqual(['a-under-way-then', 'c-kept-since', 'd-old-opened-before', 'g-since-opened-before', 'h-at-that-moment'].map(branch => `${APP}@${branch}`))
+  expect(seededLines(w).map(l => [String(l.subject).slice(APP.length + 1), l.why]).sort()).toEqual([['a-under-way-then', 'recent-commit'], ['d-old-opened-before', 'open-pull-request'], ['g-since-opened-before', 'recent-commit'], ['h-at-that-moment', 'recent-commit']])
+  expect(againLines(w)[0]).toMatchObject({ added: 4, since: 3, kept: 1, ended: 0 })
+  expect(ghLists(w)[0]).toContain('number,headRefName,createdAt')
+  expect(saidAgain(w)).toEqual([againSaid({ whole: true, reread: [], repositories: 1, added: 4, ended: 0, kept: 1, ...NONE_LEFT, since: 3 })])
+  expect(saidAgain(w)[0]).toContain('It gave no pass to the 3 branches there that had none and have a commit newer than that day, or an open pull request it could not date to that day or before: a job begun since the baseline was first seeded needs a pick, like a job that starts now.')
+  expect((await edit(w, $)).deny).toContain('b-begun-since in app, which has no pass')
+  expect(failures(w)).toEqual([])
 })
 
 test('#5051: a repository that cannot be read as a Mac is seeded again keeps the passes it was given, is said, and is tried again later under the rule the guard has now; a seeded pass in a repository not found is left and counted', KIT, async ($, on) => {
@@ -1011,7 +1153,7 @@ test('#5051: a repository that cannot be read as a Mac is seeded again keeps the
   await start($, w)
   expect(passes(w).map(p => p.subject).sort()).toEqual([`${APP}@3-old-idea`, '/w/gone@1-old'].sort())
   expect(againLines(w)[0]).toMatchObject({ whole: true, ended: 1, left: 2, read: 1, unread: 1 })
-  expect(saidAgain(w)).toEqual([againSaid({ whole: true, reread: [], repositories: 1, added: 0, ended: 1, unended: 0, kept: 0, left: 2, unread: ['app'], unlisted: [], unchecked: [] })])
+  expect(saidAgain(w)).toEqual([againSaid({ whole: true, reread: [], repositories: 1, added: 0, ended: 1, kept: 0, ...NONE_LEFT, left: 2, unread: ['app'] })])
   expect(saidAgain(w)[0]).toContain('It could not read the branches of app, so the passes it had given there stand as they were and no job there got one: a later session start tries again.')
   expect(saidAgain(w)[0]).toContain('It left the 2 passes it had given in a repository it could not read or did not find here.')
   expect(failures(w).filter(l => l.includes('list the branches under way in app'))).toHaveLength(1)
@@ -1058,17 +1200,136 @@ test('#5051 R13: where the record cannot be written once a Mac is seeded again, 
   const w = mac($, on, '3-old-idea', [3])
   w.land(BASELINE_KEY, OLDER)
   await landSeeded(w, `${APP}@3-old-idea`)
-  w.tctl.aheadOf = { [APP]: [{ branch: '3-old-idea', tip: OLD }, '14-new-job'] }
+  w.tctl.aheadOf = { [APP]: [{ branch: '3-old-idea', tip: OLD }, MISSED] }
   w.tctl.faultsOn = BASELINE_KEY
   w.tctl.writeFailsAt = 2
   await start($, w)
-  expect(passes(w).map(p => p.subject)).toEqual([`${APP}@14-new-job`])
+  expect(passes(w).map(p => p.subject)).toEqual([`${APP}@14-missed-job`])
   expect(failures(w)).toHaveLength(1)
   expect(failures(w)[0]).toContain(`${FAILED}record that its baseline was seeded again`)
   expect(failures(w)[0]).toContain('the 1 pass it ended and the 1 it gave stand as they are now, and a session start ten minutes on looks again')
   expect(againLines(w)).toEqual([])
   expect(saidAgain(w)).toEqual([])
   expect((w.store[BASELINE_KEY] as { rule?: unknown }).rule).toBeUndefined()
+})
+
+test('#5051: a Mac seeded again where a pass can never be ended is seeded again no more than BASELINE_TRIES times: the last of them records the rule all the same, names the pass in the record and in its line, says once that it tries no more, and no start after that seeds the Mac again', KIT, async ($, on) => {
+  const w = mac($, on, '3-old-idea', [3])
+  w.land(BASELINE_KEY, OLDER)
+  const subject = `${APP}@3-old-idea`
+  // What the store holds under the branch's key no longer reads as a pass: it names no session.
+  w.land(await seededKey(subject), { ...seededPass(subject), session: '' })
+  w.tctl.aheadOf = { [APP]: [{ branch: '3-old-idea', tip: OLD }] }
+  for (let i = 1; i <= BASELINE_TRIES; i += 1) {
+    expect((w.store[BASELINE_KEY] as { rule?: unknown }).rule).toBeUndefined()
+    if (i > 1) await w.clock.advance(BASELINE_RETAKE_MS)
+    w.tctl.session = `t${i}`
+    await start($, w)
+    expect(listings(w)).toHaveLength(i)
+    expect(againLines(w)[i - 1]).toMatchObject({ whole: true, ended: 0, unended: 1, tries: i })
+  }
+  expect(failures(w)).toHaveLength(BASELINE_TRIES)
+  expect(failures(w)[0]).toContain('each still passes, and a session start ten minutes on tries again')
+  expect(failures(w)[BASELINE_TRIES - 1]).toContain('each still passes, and it tries no more: its record names each')
+  expect(saidAgain(w)[0]).toContain('so that one still passes: a session start ten minutes on tries again.')
+  expect(saidAgain(w)[BASELINE_TRIES - 1]).toContain('It could not end 1 pass it had given there that this rule does not give, so that one still passes, and it tries no more: its record names it.')
+  expect(againLines(w)[BASELINE_TRIES - 1]).toMatchObject({ unsettled: [subject] })
+  expect(w.store[BASELINE_KEY]).toMatchObject({ rule: BASELINE_RULE, read: [APP], unread: [], unsettled: [subject] })
+  await w.clock.advance(BASELINE_RETAKE_MS)
+  w.tctl.session = 'after'
+  await start($, w)
+  expect(listings(w)).toHaveLength(BASELINE_TRIES)
+  expect(againLines(w)).toHaveLength(BASELINE_TRIES)
+  expect(saidAgain(w)).toHaveLength(BASELINE_TRIES)
+})
+
+test('#5051: a removal lost to a write that is no claim is sent again: a seeded pass a session marks as used just as the seeding again ends it is read again, is still the baseline\'s own, and is ended', KIT, async ($, on) => {
+  const w = mac($, on, '3-old-idea', [3])
+  w.land(BASELINE_KEY, OLDER)
+  const subject = `${APP}@3-old-idea`
+  await landSeeded(w, subject)
+  w.tctl.raceAtDelete = { key: await seededKey(subject), value: { ...seededPass(subject), used: iso(T0) } }
+  w.tctl.aheadOf = { [APP]: [{ branch: '3-old-idea', tip: OLD }] }
+  await start($, w)
+  expect(passes(w)).toEqual([])
+  expect(endedLines(w).map(l => l.subject)).toEqual([subject])
+  expect(againLines(w)[0]).toMatchObject({ ended: 1, changedSince: 0, unended: 0 })
+  expect(w.store[BASELINE_KEY]).toMatchObject({ rule: BASELINE_RULE })
+  expect(failures(w)).toEqual([])
+})
+
+test('#5051 R13: a seeded pass whose removal is lost to such a write every time is counted as one that could not be ended, never as one changed since: the failure is said, the pass still passes, and the record keeps its older rule', KIT, async ($, on) => {
+  const w = mac($, on, '3-old-idea', [3])
+  w.land(BASELINE_KEY, OLDER)
+  const subject = `${APP}@3-old-idea`
+  await landSeeded(w, subject)
+  w.tctl.raceAtDelete = { key: await seededKey(subject), value: { ...seededPass(subject), used: iso(T0) }, always: true }
+  w.tctl.aheadOf = { [APP]: [{ branch: '3-old-idea', tip: OLD }] }
+  await start($, w)
+  expect(passes(w).map(p => p.subject)).toEqual([subject])
+  expect(endedLines(w)).toEqual([])
+  expect(againLines(w)[0]).toMatchObject({ ended: 0, changedSince: 0, unended: 1 })
+  expect(failures(w)).toHaveLength(1)
+  expect(failures(w)[0]).toContain(`${FAILED}end 1 pass its baseline gave that the rule it has now does not give`)
+  expect(failures(w)[0]).toContain('another write landed on it each time')
+  expect((w.store[BASELINE_KEY] as { rule?: unknown }).rule).toBeUndefined()
+})
+
+test('#5052: a repository that can never be read is tried at no more than BASELINE_ASKS later starts: nothing is said of it again until the last of them, which says once that it tries no more, the record names it as stopped, and no start after that asks git about it', KIT, async ($, on) => {
+  const w = mac($, on)
+  w.tctl.aheadOf = { [APP]: 'fatal: bad object refs/remotes/origin/main' }
+  await start($, w)
+  expect(w.store[BASELINE_KEY]).toMatchObject({ unread: [APP] })
+  expect(listings(w)).toHaveLength(1)
+  const stopLines = () => w.logs.filter(l => l.includes('and tries no more'))
+  for (let i = 1; i <= BASELINE_ASKS; i += 1) {
+    expect(stopLines()).toEqual([])
+    expect(w.store[BASELINE_KEY]).toMatchObject({ unread: [APP] })
+    await w.clock.advance(BASELINE_RETAKE_MS)
+    w.tctl.session = `t${i}`
+    await start($, w)
+    expect(listings(w)).toHaveLength(1 + i)
+  }
+  expect(stopLines()).toHaveLength(1)
+  expect(stopLines()[0]).toContain(`It has tried at ${BASELINE_ASKS} session starts since to read the branches of app, and tries no more: a job already under way there has no pass from the baseline, and is held until it is claimed or declared exempt.`)
+  expect(againLines(w)[BASELINE_ASKS - 1]).toMatchObject({ whole: false, tries: BASELINE_ASKS, stopped: 1, read: 0, unread: 1 })
+  expect(w.store[BASELINE_KEY]).toMatchObject({ rule: BASELINE_RULE, unread: [], unasked: [], stopped: [APP] })
+  expect(failures(w)).toHaveLength(1)
+  await w.clock.advance(BASELINE_RETAKE_MS)
+  w.tctl.session = 'after'
+  await start($, w)
+  expect(listings(w)).toHaveLength(1 + BASELINE_ASKS)
+  expect(againLines(w)).toHaveLength(BASELINE_ASKS)
+  expect(stopLines()).toHaveLength(1)
+  expect((await edit(w, $)).deny).toContain('which has no pass')
+})
+
+test('#5051: each pass ended as a Mac is seeded again is written whole into its pass-ended line, with the key it was kept under, so an ended pass can be put back from that line', KIT, async ($, on) => {
+  const w = mac($, on, '3-old-idea', [3])
+  w.land(BASELINE_KEY, OLDER)
+  const subject = `${APP}@3-old-idea`
+  // A field this guard does not read is written back out with the rest.
+  const held = { ...seededPass(subject), used: iso(T0 - 5000), note: 'kept by a later guard' }
+  w.land(await seededKey(subject), held)
+  w.tctl.aheadOf = { [APP]: [{ branch: '3-old-idea', tip: OLD }] }
+  await start($, w)
+  expect(passes(w)).toEqual([])
+  expect(endedLines(w)).toHaveLength(1)
+  expect(endedLines(w)[0]).toMatchObject({ subject, why: 'baseline-rule', pass: 'predates-guard', key: await seededKey(subject) })
+  expect(endedLines(w)[0]?.removed).toEqual(held)
+})
+
+test('#5051: a seeded pass whose subject splits at more than one @ is ended only in the repository that holds its branch: one that names a branch with an @ in this repository is ended, and one of a repository at a path with an @ that was not found here is left and counted, though its subject starts with this repository\'s path', KIT, async ($, on) => {
+  const w = mac($, on, '3-old-idea', [3])
+  w.land(BASELINE_KEY, OLDER)
+  // The pass of branch 1-old in a repository at /w/app@x/c, and the pass of this repository's own branch feat@2.
+  await landSeeded(w, `${APP}@x/c@1-old`, `${APP}@feat@2`)
+  w.tctl.aheadOf = { [APP]: [{ branch: 'feat@2', tip: OLD }] }
+  await start($, w)
+  expect(passes(w).map(p => p.subject)).toEqual([`${APP}@x/c@1-old`])
+  expect(endedLines(w).map(l => l.subject)).toEqual([`${APP}@feat@2`])
+  expect(againLines(w)[0]).toMatchObject({ ended: 1, left: 1, kept: 0 })
+  expect(saidAgain(w)[0]).toContain('It left the 1 pass it had given in a repository it could not read or did not find here.')
 })
 
 // What each rule the baseline has seeded under gives, over one set of branches. A Mac's record

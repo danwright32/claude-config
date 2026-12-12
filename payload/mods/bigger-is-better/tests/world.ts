@@ -684,8 +684,9 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     writeFailsAt?: number
     // The store refusing every conditional delete.
     deleteFails?: boolean
-    // A writer that got to a key first, once: its value lands before the next conditional delete there.
-    raceAtDelete?: { key: string; value: unknown }
+    // A writer that got to a key first: its value lands before the next conditional delete there,
+    // once, or before every one where `always` is set.
+    raceAtDelete?: { key: string; value: unknown; always?: true }
     // A writer that got to a key first, once: its value lands before the next versioned read there.
     raceAtRead?: { key: string; value: unknown }
     // A store that answers a versioned read with no version, as an engine without them would.
@@ -790,6 +791,8 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     // A branch given by name alone has a tip committed at T0; `tip` is when another's was, in
     // milliseconds, or the very text git prints for it.
     aheadOf?: Record<string, (string | { branch: string; tip: number | string })[] | string>
+    // Every head of a repository, by its main working tree, where that is more than `aheadOf` lists for it.
+    heads?: Record<string, string[]>
     // The text of the Mac's project list, where it has one.
     projects?: string
   } = { kitFails: [], unreadable: [], writes: {}, pipeline: {}, helper: {}, prs: {}, headFails: [], notes: [], verdicts: {}, lists: {} }
@@ -947,7 +950,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
       const first = ver(e.key)
       store[e.key] = copy(tctl.raceAtDelete.value)
       versions[e.key] = first + 1
-      tctl.raceAtDelete = undefined
+      if (tctl.raceAtDelete.always !== true) tctl.raceAtDelete = undefined
     }
     if (ver(e.key) !== e.ifVersion) return { value: { isDeleted: false, version: ver(e.key) } }
     delete store[e.key]
@@ -1093,6 +1096,12 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
           return `${format.replace('%(committerdate:unix)', seconds).replace('%(refname:short)', branch)}\n`
         }
         return answer(ok(listed.map(line).join('')))
+      }
+      // Whether a branch is one of the repository's heads, as `git show-ref --verify --quiet` says by its exit code.
+      if (argv.includes('show-ref')) {
+        const ahead = tctl.aheadOf?.[t.main]
+        const heads = tctl.heads?.[t.main] ?? (Array.isArray(ahead) ? ahead.map(b => (typeof b === 'string' ? b : b.branch)) : [])
+        return answer({ exitCode: heads.includes((argv[argv.length - 1] as string).replace('refs/heads/', '')) ? 0 : 1, stdout: '', stderr: '' })
       }
       throw new Error(`unexpected git: ${argv.join(' ')}`)
     }
