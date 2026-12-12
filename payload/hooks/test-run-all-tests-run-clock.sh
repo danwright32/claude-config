@@ -86,6 +86,30 @@ check "a suite whose end the run clock could not read is reported as not measure
 has "... and the run says the clock could not be read, naming it" "the run clock, $C, could not be read" "$out"
 check "... and records no time for it" "$([ ! -e "$R/store/$(key epsilon)" ] && echo ok || echo "record reads '$(cat "$R/store/$(key epsilon)")'")"
 
+# ---- a lock wait has nothing to come off when the suite was not measured ----
+# The time a suite says it waited on another run's lock is taken off its own, and with no reading
+# there is nothing to take it from: the suite stays not measured, never a negative record.
+R="$TMPROOT/lost-wait"; C="$R/clock"; mkdir -p "$R/suites"
+printf '0.50 5.00\n' > "$C"
+printf '#!/usr/bin/env bash\necho "SUITE-LOCK-WAITED 3"\nprintf "gone 5.00\\n" > "%s"\nprintf "SUITE-RESULT passed=1 failed=0\\n"\n' "$C" > "$R/suites/test-eta.sh"
+chmod +x "$R/suites/test-eta.sh"
+out="$(run_fixture "$R" "$C")"
+check "a suite that waited on a lock and whose end the clock could not read is not measured" \
+  "$(line_is '  ok +test-eta\.sh .*\(not measured\)' "$out" && echo ok || echo "${out:0:2000}")"
+check "... with no record, never the wait taken off nothing" "$([ ! -e "$R/store/$(key eta)" ] && echo ok || echo "record reads '$(cat "$R/store/$(key eta)")'")"
+lacks "... and no comparison made on an empty reading" "integer expression" "$out"
+
+# ---- a suite stopped at its own wall clock is named with how long it really ran ----
+# Its record has the lock wait taken off; the line naming it says how long after it started it was
+# stopped, which is the whole time, wait included.
+R="$TMPROOT/stopped"; C="$R/clock"; mkdir -p "$R/suites"
+printf '1000.50 5.00\n' > "$C"
+printf '#!/usr/bin/env bash\necho "SUITE-LOCK-WAITED 3"\nprintf "1010.50 5.00\\n" > "%s"\necho "FAIL: test-zeta.sh ran past its own wall clock of 1200s and was stopped (SUITE_WALL_TIMEOUT)."\nprintf "SUITE-RESULT passed=0 failed=1\\n"\nexit 1\n' "$C" > "$R/suites/test-zeta.sh"
+chmod +x "$R/suites/test-zeta.sh"
+out="$(HOOK_TESTS_FLAKE_RECHECK=0 run_fixture "$R" "$C")"
+has "a stopped suite is named with the whole time since it started, its lock wait included" \
+  "STOPPED test-zeta.sh ran past its own wall clock of 1200s and was stopped, 10s after it started" "$out"
+
 # ---- a clock file that cannot be read, or holds no time, is refused before any suite runs ----
 R="$TMPROOT/missing"; mkdir -p "$R"
 mk_moving "$R/suites" gamma "$R/unused" 1.00

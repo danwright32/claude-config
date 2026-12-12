@@ -2005,7 +2005,8 @@ LIVECOPY
       # other run's cost, and recorded as this suite's it would set launch order and the slowest
       # list by how busy the machine was rather than by the suite (L323). Never below zero.
       # Empty when the run clock could not be read at either end, which leaves the suite not measured.
-      run_clock_since "$_run_at"; _spent="$_rc_since"
+      # _elapsed stays the whole time since it started, for the line naming a suite that was stopped.
+      run_clock_since "$_run_at"; _spent="$_rc_since"; _elapsed="$_rc_since"
       if [ -n "${HOOK_TESTS_SUITE_SECONDS:-}" ]; then
         _ss_k="$(suite_key "$suite")"
         if [ -n "$_ss_k" ] && [ -f "$HOOK_TESTS_SUITE_SECONDS/$_ss_k" ]; then
@@ -2017,7 +2018,9 @@ LIVECOPY
       _waited="${_waited#SUITE-LOCK-WAITED }"
       case "$_waited" in
         ''|*[!0-9]*) ;;
-        *) if [ "$_waited" -ge "$_spent" ]; then _spent=0; else _spent=$(( _spent - _waited )); fi ;;
+        # Nothing to take it from when the suite was not measured.
+        *) if [ -z "$_spent" ]; then :
+           elif [ "$_waited" -ge "$_spent" ]; then _spent=0; else _spent=$(( _spent - _waited )); fi ;;
       esac
       printf '%s' "$_spent" > "$WORK/$idx.sec"
       # A suite STOPPED AT ITS OWN WALL CLOCK is named now, not only in the report (claude-config#1901).
@@ -2027,7 +2030,7 @@ LIVECOPY
       # name, so a suite whose output merely quotes the wording is not named for it.
       _stopped="$(grep -E "^(FAIL|STOPPED, UNMEASURED): $(basename "$suite" | sed 's/[.[\*^$]/\\&/g') ran past its own wall clock of [0-9]+s and was stopped" "$WORK/$idx.out" 2>/dev/null | sed -n '1s/.*ran past its own wall clock of \([0-9][0-9]*\)s.*/\1/p')"
       if [ -n "$_stopped" ]; then
-        printf 'run-all-tests: STOPPED %s ran past its own wall clock of %ss and was stopped, %ss after it started. Named now, while other suites may still be running; its verdict is printed with the rest.\n' "$(basename "$suite")" "$_stopped" "${_spent:-an unread number of }"
+        printf 'run-all-tests: STOPPED %s ran past its own wall clock of %ss and was stopped, %ss after it started. Named now, while other suites may still be running; its verdict is printed with the rest.\n' "$(basename "$suite")" "$_stopped" "${_elapsed:-an unread number of }"
       fi
       # The load the moment it finished, read for every suite because a failure is only known once
       # its output is judged below, by which time the moment has passed (claude-config#1083).
