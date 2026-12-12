@@ -11277,8 +11277,12 @@ while the change is fresh (#4987):
   ahead on one night and a day behind on the next, by the date, so a test tied to the date fails
   within two nights of merging (Dan's decision, 2026-12-11). The suites are dealt into parts by the
   runner's own deal, as the pull request checks deal them, and each part runs its share through
-  `tools/shifted-clock.sh`, which builds a pinned libfaketime, proves the shift reaches every clock
-  the suites read before running any, and runs each suite that failed again at the real clock. The
+  `tools/shifted-clock.sh`, which builds a pinned libfaketime, with a small stand in put before it
+  that makes node read file times through `stat`, which the preload shifts, proves the shift reaches
+  every clock the suites read before running any, and runs each suite that failed again at the real
+  clock. The runner times every suite on `/proc/uptime` (`payload/hooks/lib/run-clock.sh`), which
+  no preload moves, because bash's own clock reads real for a process's first seconds under the
+  preload and shifted after (#4987). The
   run's summary says which failures are tied to the date, which fail on any clock, and which suites
   were stopped at a time limit. The preload makes every suite about twice as slow, so the night sets
   `SUITE_WALL_SCALE` to 2, which doubles each suite's own limit exactly, in that run alone (Dan,

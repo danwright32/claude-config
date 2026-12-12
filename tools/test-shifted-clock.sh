@@ -31,11 +31,11 @@ judge(){ out="$(printf '%s\n' "$1" | bash "$TOOL" judge 2>&1)"; rc=$?; }
 GOOD='core date 1828574212 1828574212
 core python 1828574213 1828574212
 core node 1828574212 1828574212
-gap node-file-time 1797038212 1828574212'
+gap bash-epochseconds 1797038212 1828574212'
 judge "$GOOD"
 exits "every clock the suites read moved by the shift passes" 0 "$rc" "$out"
 has "... saying each one moved" "shifted: date" "$out"
-has "... and naming a known gap as measured, not as a failure" "not shifted, a known gap: node-file-time" "$out"
+has "... and naming a known gap as measured, not as a failure" "not shifted, a known gap: bash-epochseconds" "$out"
 judge "$(printf '%s\n' "$GOOD" | sed 's/^core python 1828574213/core python 1797038212/')"
 exits "a clock left on the real time fails the probe" 1 "$rc" "$out"
 has "... naming it, what it read and what the shift should have read" "NOT SHIFTED: python read 1797038212, the shift puts it at 1828574212" "$out"
@@ -46,7 +46,7 @@ exits "no readings at all measured nothing, so it fails" 1 "$rc" "$out"
 has "... saying so" "no clock was read" "$out"
 judge 'core date notanumber 1828574212'
 exits "a reading that is not a number fails" 1 "$rc" "$out"
-judge 'gap node-file-time 1797038212 1828574212'
+judge 'gap bash-epochseconds 1797038212 1828574212'
 exits "readings of known gaps alone measured no clock the probe stands on" 1 "$rc" "$out"
 
 # ---- the run's refusals ----
@@ -59,6 +59,21 @@ exits "a shift in seconds that is not a whole number is refused" 2 "$rc" "$out"
 run CLOCK_SHIFT=+365d CLOCK_SHIFT_SECONDS=31536000 FAKETIME_LIB="$WORK/missing.so"
 exits "a preload library that is not there is refused" 2 "$rc" "$out"
 has "... naming it" "$WORK/missing.so" "$out"
+# The build prints two libraries, the statx stand in first, as LD_PRELOAD takes them.
+run CLOCK_SHIFT=+365d CLOCK_SHIFT_SECONDS=31536000 FAKETIME_LIB="$WORK/fake.so:$WORK/missing.so"
+exits "a list of preload libraries with one not there is refused" 2 "$rc" "$out"
+has "... naming the one missing" "'$WORK/missing.so' is not a file" "$out"
+run CLOCK_SHIFT=+365d CLOCK_SHIFT_SECONDS=31536000 FAKETIME_LIB="$WORK/fake.so:"
+exits "a list with an empty entry is refused" 2 "$rc" "$out"
+
+# ---- node's file times are a clock the probe stands on ----
+# node reads a file's times through statx by a raw system call, which the preload cannot reach, so
+# the build puts a stand in before it that answers that call as absent, and node falls back to stat,
+# which the preload shifts. A file's age read by node is how several tools judge a lock or a record
+# stale, so a node file time left real fails the probe, never passes it as a known gap.
+reads="$(CLOCK_SHIFT_SECONDS=0 bash "$TOOL" read 2>/dev/null)"
+has "the reader reads node's file time as a core clock" "core node-file-time " "$reads"
+lacks "... and no longer as a known gap" "gap node-file-time" "$reads"
 
 # ---- the run, with stand ins ----
 # A repository of three suites: one fails on any clock, one fails only when the clock is moved, and
@@ -249,7 +264,9 @@ if os.path.exists(path):
 EOF
   chmod +x "$FINDDIR/find"
 fi
-find_reads(){ env ${FINDDIR:+PATH="$FINDDIR:$PATH"} CLOCK_SHIFT_SECONDS="$1" bash "$TOOL" read 2>/dev/null | awk '$2 == "file-time-find" { print ($3 == $4) ? "moved" : "not moved" }'; }
+# With the preload taken off, as the comment above says: the nightly run sets it for this suite too,
+# and a find that a year's preload reaches reads the file a year ahead, which is what moved means.
+find_reads(){ env -u LD_PRELOAD -u FAKETIME ${FINDDIR:+PATH="$FINDDIR:$PATH"} CLOCK_SHIFT_SECONDS="$1" bash "$TOOL" read 2>/dev/null | awk '$2 == "file-time-find" { print ($3 == $4) ? "moved" : "not moved" }'; }
 [ "$(find_reads 0)" = moved ] && ok || bad "a file time read where no shift was asked for reads as where it should be (the control)" "$(find_reads 0)"
 [ "$(find_reads -86400)" = "not moved" ] && ok || bad "a file time left real reads as not moved a day behind" "$(find_reads -86400)"
 [ "$(find_reads 31536000)" = "not moved" ] && ok || bad "... and a year ahead" "$(find_reads 31536000)"

@@ -14,13 +14,14 @@
 #   shifted-clock.sh deal <file>      run-all-tests.sh's own deal (HOOK_TESTS_DEAL=auto, sized by
 #                                     HOOK_TESTS_DEAL_PART_SECONDS, at most HOOK_TESTS_DEAL_MAX_PARTS)
 #                                     into <file>, then count= and parts= lines for the matrix
-#   shifted-clock.sh build <folder>   build the pinned libfaketime into <folder> and print the path
-#                                     of its preload library on stdout, nothing else
+#   shifted-clock.sh build <folder>   build the pinned libfaketime and the statx stand in into
+#                                     <folder> and print their paths on stdout as LD_PRELOAD takes
+#                                     them (stand in first, colon between), nothing else
 #   shifted-clock.sh run              the probe, then the suites at the shift (a dealt part when
 #                                     HOOK_TESTS_PART is set), then each failed suite again at the
 #                                     real clock; needs CLOCK_SHIFT (libfaketime's FAKETIME, as +365d
 #                                     or -1d), CLOCK_SHIFT_SECONDS (the same shift in seconds) and
-#                                     FAKETIME_LIB (the library build printed). A suite stopped at its
+#                                     FAKETIME_LIB (the libraries build printed). A suite stopped at its
 #                                     time limit is named as stopped and not run again
 #   shifted-clock.sh probe            the probe alone, with the same three settings: exit 0 when the
 #                                     shift reached every core clock
@@ -35,8 +36,12 @@
 # file times python, find and perl read, so a file written a moment ago read as a year old and
 # hundreds of suites failed on the harness, not on a date (measured in a Linux VM, 2026-12-11).
 # 0.9.14 shifts every stat entry point glibc has, and with FAKE_UTIME=1 a time set with touch -d
-# reads back as set. What it still cannot reach is a known gap the probe measures and names: node's
-# fs.stat (libuv calls the kernel directly) and bash's own EPOCHSECONDS and printf %(%s)T.
+# reads back as set. node's file times (libuv calls statx through a raw system call) are reached
+# through the statx stand in build puts first, which makes node fall back to stat. What is still not
+# reached is a known gap the probe measures and names: bash's own EPOCHSECONDS and printf %(%s)T,
+# which read the real clock for about a bash process's first ten seconds and the shifted one after
+# (measured on Ubuntu 26.04, claude-config#4987; run-all-tests.sh times suites on /proc/uptime for
+# it), and a process's start time as ps prints it, which procps works out from /proc.
 #
 # The monotonic clock is left real (FAKETIME_DONT_FAKE_MONOTONIC=1): timeouts, sleeps and the suites'
 # own deadlines measure durations, and a year added to them changes nothing a test means.
@@ -138,8 +143,41 @@ build(){
     make -C "$dir/src" all >&2 || { say "libfaketime at $LIBFAKETIME_COMMIT did not build"; return 1; }
   fi
   [ -f "$dir/src/libfaketime.so.1" ] || { say "the build left no $dir/src/libfaketime.so.1"; return 1; }
-  printf '%s\n' "$dir/src/libfaketime.so.1"
+  # node (libuv) reads a file's times through statx by a raw system call, which no preload can
+  # reach, so node read a file written a moment ago as a year old against its own shifted Date.now,
+  # and a lock or a record looked stale on no real date. This stand in, put first, answers that one
+  # call as absent: libuv then falls back to stat, which libfaketime shifts, and a time set through
+  # utimes reads back as set (measured on Ubuntu 26.04 with node 22, claude-config#4987).
+  if [ ! -f "$dir/no-statx.so" ]; then
+    printf '%s\n' "$NO_STATX_C" > "$dir/no-statx.c" \
+      && cc -shared -fPIC -O2 -Wall -Wextra -Werror -o "$dir/no-statx.so" "$dir/no-statx.c" -ldl >&2 \
+      || { say "the statx stand in did not build, so node's file times would stay on the real clock"; return 1; }
+  fi
+  printf '%s\n' "$dir/no-statx.so:$dir/src/libfaketime.so.1"
 }
+
+# The statx stand in's source: every other system call goes on to the real syscall.
+NO_STATX_C='#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <stdarg.h>
+#include <sys/syscall.h>
+
+long syscall(long number, ...) {
+  static long (*real_syscall)(long, ...);
+  va_list ap;
+  long a[6];
+  int i;
+  va_start(ap, number);
+  for (i = 0; i < 6; i++) a[i] = va_arg(ap, long);
+  va_end(ap);
+#ifdef SYS_statx
+  if (number == SYS_statx) { errno = ENOSYS; return -1; }
+#endif
+  if (!real_syscall) real_syscall = (long (*)(long, ...))dlsym(RTLD_NEXT, "syscall");
+  if (!real_syscall) { errno = ENOSYS; return -1; }
+  return real_syscall(number, a[0], a[1], a[2], a[3], a[4], a[5]);
+}'
 
 # Every clock a suite reads, each with where the shift should put it. The real time is read by a
 # date the preload is taken off, never by the clocks being judged (L345).
@@ -170,7 +208,7 @@ read_clocks(){
   fi
   touch -d "@$set" "$d/set" 2>/dev/null
   emit core file-time-set "$(python3 -c 'import os, sys; print(int(os.stat(sys.argv[1]).st_mtime))' "$d/set" 2>/dev/null)" "$set"
-  emit gap node-file-time "$(node -e 'console.log(Math.floor(require("fs").statSync(process.argv[1]).mtimeMs / 1000))' "$d/new" 2>/dev/null)" "$exp"
+  emit core node-file-time "$(node -e 'console.log(Math.floor(require("fs").statSync(process.argv[1]).mtimeMs / 1000))' "$d/new" 2>/dev/null)" "$exp"
   emit gap bash-epochseconds "${EPOCHSECONDS:-unread}" "$exp"
   rm -rf "$d"
 }
@@ -223,7 +261,13 @@ shift_setup(){
   local what="$1" shift="${CLOCK_SHIFT:-}" shift_s="${CLOCK_SHIFT_SECONDS:-}" lib="${FAKETIME_LIB:-}"
   [ -n "$shift" ] || { say "$what needs CLOCK_SHIFT, the shift in libfaketime's words (+365d, -1d)"; return 2; }
   whole "$shift_s" || { say "$what needs CLOCK_SHIFT_SECONDS, the same shift as a whole number of seconds, and got '$shift_s'"; return 2; }
-  [ -f "$lib" ] || { say "$what needs FAKETIME_LIB, the preload library build printed, and '$lib' is not a file"; return 2; }
+  # One or more libraries, as LD_PRELOAD takes them and as build prints them, each a file.
+  local one rest="$lib:"
+  [ -n "$lib" ] || { say "$what needs FAKETIME_LIB, the preload libraries build printed, and it is empty"; return 2; }
+  while [ -n "$rest" ]; do
+    one="${rest%%:*}"; rest="${rest#*:}"
+    [ -f "$one" ] || { say "$what needs FAKETIME_LIB, the preload libraries build printed, and '$one' is not a file"; return 2; }
+  done
   WORDS="$(label "$shift_s")"
   SHIFTED=(env LD_PRELOAD="$lib" FAKETIME="$shift" FAKETIME_DONT_FAKE_MONOTONIC=1 FAKE_UTIME=1 CLOCK_SHIFT_SECONDS="$shift_s")
   # At the real clock a suite runs under its own wall limit, not the one raised for the slower
