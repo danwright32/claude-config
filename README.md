@@ -17790,7 +17790,8 @@ through (offer and claim, claim an offer already answered, declare an exemption;
 where nobody is at the prompt; for an agent, claim under its dispatch or build nothing and hand
 both versions back) and writes one `held` line a session for a subject, a reason and a tool. Never
 refused, each written down in its place: an agent in a linked worktree on no branch, a branch
-under `review/` or ending `-throwaway`, a repository whose main working tree is under a system temp folder (all three
+under `review/` or ending `-throwaway`, a repository whose main working tree is under a system
+temp folder (all three
 `not-judged`), a tool that names a path and is not one of those five (judged once it has returned),
 a call the hook cannot judge (`unjudged`, with the failure said: a command that may change files
 behind a `cd` mod-kit could not follow, a `git push` it cannot place, or a call made while scope
@@ -17820,7 +17821,8 @@ commit keep their passes and the line names the repository; where it does not li
 request (the list fails, or is as long as the 200 asked for), the older branches are asked about by
 name, so one with an open pull request still gets its pass, and the line names the repository. A
 Mac seeded before that rule is not seeded again and keeps the passes it was given, old and merged
-branches included: the rule takes no pass away. While that seeding is under way, for up to 10 minutes, a change held only for the
+branches included: the rule takes no pass away. While that seeding is under way, for up to 10
+minutes, a change held only for the
 lack of a pass is let through (`let-through`, `why: baseline-seeding`). The review script
 counts those beside the ones let through while asleep ("Let through where it would have held");
 the weekly line counts neither. At each start
