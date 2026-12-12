@@ -42,6 +42,8 @@ row "$((t + 200))" simplify override c12 id13 "" "" "" "" "" "$((t + 200))" ""
 for i in 1 2 3 4; do row "$((t + 30))" tests pass "c$i" "id$i" sonnet 30 29000 0.05 9000 "$t" ""; done
 row "$((t + 200))" tests block c5 id5 sonnet 30 29000 0.05 9000 "$((t + 170))" "the x change"
 row "$((t + 30))" tests pass c10 id10 sonnet 30 29000 0.05 9000 "$t" ""
+# The test gate's own refusal for time before its first reading reads as one too.
+row "$((t + 111))" tests cantjudge c14 id14 "" "" "" "" "" "$t" "The gate ran out of time before its first reading: 111 seconds had gone reading the push, and the hook must finish inside 120"
 # Outside a 30 day window, and a line nothing can read.
 row "$((NOW - 40 * 86400))" simplify block old idold haiku 10 9000 0.01 5000 "$((NOW - 40 * 86400))" "old"
 printf 'garbage line\n' >> "$L"
@@ -59,6 +61,8 @@ want "judge wall time: median 11s, slowest 90s, over 8 calls" "simplify judge ti
 want "judge cost: \$0.06 in all, \$0.0100 a call, from the 6 calls that reported one" "simplify cost"
 want "could not decide 1 times: judge timed out after 90s" "fail open reasons"
 want "tests gate (require-tests-before-push.sh), judge: sonnet" "the test gate"
+want "of the 6 judged: passed 5, blocked 1 (17% of those it decided)" "the test gate's refusal for time before its first reading is not a block"
+want "ran out of time before a verdict 1 times, 0 of them with the judge already called" "the test gate's refusal for time before its first reading has its own line"
 want "both judges on one push: 5 of the 9 pushes either judge was called on (56%); their calls overlapped in time on 4 of those 5" "co-firing and overlap"
 
 # No ledger yet: said plainly, exit 0, never an empty report that reads as a quiet gate.
