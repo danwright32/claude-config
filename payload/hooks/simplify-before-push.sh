@@ -42,13 +42,9 @@ JUDGE_MODEL="haiku"    # the simplification judgment is coarse (block only on bl
 JUDGE_TIMEOUT=90       # seconds for the model call
 DIFF_BUDGET=60000      # max bytes of source diff sent to the model
 # The gate's own finish line, inside the 120 seconds its registration in settings.hooks.json sets,
-# as in require-tests-before-push.sh (settings, not measured). The work before the review grows with
-# the files a push carries, so a review given its full JUDGE_TIMEOUT late ran past 120, and Claude
-# Code stopped the hook and refused the push with no reason and no record (claude-config#4969). So
-# the deadline is checked for every file read, the review is started only with JUDGE_MIN_SECONDS
-# left and given no more than what is left, and where the time runs out the push is refused in
-# words, recorded as cantjudge. A review given its full JUDGE_TIMEOUT that times out still fails
-# open, as before. SIMPLIFY_CLOCK_FILE, set by the suite, holds seconds added to the clock.
+# as in require-tests-before-push.sh (settings, not measured). The review starts only with
+# JUDGE_MIN_SECONDS left and is given no more than what is left, so the hook ends inside its limit
+# (claude-config#4969). SIMPLIFY_CLOCK_FILE, set by the suite, holds seconds added to the clock.
 SIMPLIFY_DEADLINE=110
 JUDGE_MIN_SECONDS=20
 
@@ -82,41 +78,6 @@ allow() {   # $1 = outcome  $2 = detail  $3 = judged
     exit 0
   fi
   hook_allow_notice "SIMPLIFY GATE allowed this push ($1), but its record could not be written to $(pc_ledger_path)."
-}
-
-# The gate's clock, left in GATE_NOW: the seconds the hook has run, plus the whole number above zero
-# SIMPLIFY_CLOCK_FILE holds when the suite names one. With no clock file it starts no subshell.
-gate_now() {
-  local skew=0 v=""
-  if [ -n "${SIMPLIFY_CLOCK_FILE:-}" ] && [ -r "$SIMPLIFY_CLOCK_FILE" ]; then
-    IFS= read -r v < "$SIMPLIFY_CLOCK_FILE" || :
-    v="$(whole_above_zero "$v" 2>/dev/null)" && skew=$v
-  fi
-  GATE_NOW=$(( SECONDS + skew ))
-}
-gate_over() {
-  gate_now
-  [ "$GATE_NOW" -ge "$SIMPLIFY_DEADLINE" ]
-}
-# Refuses the push for time, recorded as cantjudge, the message saying where the time ran out.
-time_cut() {   # $1 = what the gate was doing, completing "ran out of time while"  $2 = judged, when a review was started
-  {
-    echo "PUSH BLOCKED: the simplification review ran out of time while $1."
-    echo ""
-    echo "${GATE_NOW:-$SECONDS} seconds had gone and the hook must finish inside 120, so this push was not"
-    echo "reviewed. This is not a finding about the push: how long the review takes depends on how"
-    echo "many files the push carries and how busy the Mac is. Send the same push again, when fewer"
-    echo "test suites are running if you can."
-    echo ""
-    echo "OVERRIDE: to push without this review, re-run with:"
-    echo "    SKIP_SIMPLIFY_CHECK=1 <your original git push command>"
-    echo "BEFORE overriding you MUST explain to the user, in plain non-technical language, that the"
-    echo "review ran out of time and why shipping unreviewed is the right call, so they can judge."
-    echo "Never override silently."
-    pc_record cantjudge "ran out of time while $1, at ${GATE_NOW:-$SECONDS} seconds" "${2:-}" \
-      || echo "(This refusal could not be written to the gate's record, $(pc_ledger_path).)"
-  } >&2
-  exit 2
 }
 
 # What the push carries, the judge call and the record, shared with the test gate (#1076). Loaded
@@ -154,6 +115,13 @@ PC_GATE=simplify
 # The one reader of a number above zero (claude-config#1948), for the suite's clock file only.
 # shellcheck source=lib/whole-number.sh
 . "$HOOK_DIR/lib/whole-number.sh" 2>/dev/null || true
+# The deadline and the refusal for time, shared with the test gate.
+# shellcheck source=lib/gate-deadline.sh
+. "$HOOK_DIR/lib/gate-deadline.sh" 2>/dev/null || fail_open "shared gate-deadline library missing"
+GD_DEADLINE=$SIMPLIFY_DEADLINE
+GD_CLOCK_FILE="${SIMPLIFY_CLOCK_FILE:-}"
+GD_WHO="the simplification review"
+GD_OVERRIDE=SKIP_SIMPLIFY_CHECK
 
 # ---------------------------------------------------------------------------
 # 1. Parse the hook payload (JSON on stdin) -> command + cwd.
@@ -279,9 +247,11 @@ judge_input="$(printf 'COMMIT MESSAGES:\n%s\n%s\n%s\nSOURCE DIFF:\n%s\n' "$msgs"
 
 # One isolated model call, shared with the test gate (lib/push-changes.sh). It names a judge that was
 # missing, timed out, returned nothing, an error envelope or no JSON object, and this gate fails open
-# on each, saying which.
+# on each, saying which. The one exception is a review the gate's own deadline cut short, given less
+# than JUDGE_TIMEOUT because the reading before it ran long: that refuses in words, recorded as
+# cantjudge. A review given its full JUDGE_TIMEOUT that times out still fails open.
 gate_now
-judge_left=$(( SIMPLIFY_DEADLINE - GATE_NOW ))
+judge_left=$(( GD_DEADLINE - GATE_NOW ))
 [ "$judge_left" -ge "$JUDGE_MIN_SECONDS" ] || time_cut "reading this push, before the review could start"
 judge_t=$JUDGE_TIMEOUT; [ "$judge_left" -lt "$judge_t" ] && judge_t=$judge_left
 if ! pc_judge "$JUDGE_MODEL" "$judge_t" "$RUBRIC" "$judge_input"; then

@@ -236,6 +236,30 @@ DIFF
 got="$(fh_files < "$WORK/diff" | tr '\n' ' ')"
 want="src/send.ts payload/hooks/poll.sh "
 if [ "$got" = "$want" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: fh_files listed [$got], expected [$want]"; fi
+
+# A path with a space: git ends its +++ line with a tab, which is not part of the name, so the
+# file is named once, without the tab, and read as the shell its extension says (claude-config#4969).
+SPACE_REPO="$WORK/space-repo"
+git init -q "$SPACE_REPO"
+git -C "$SPACE_REPO" config user.email t@example.com; git -C "$SPACE_REPO" config user.name tester
+git -C "$SPACE_REPO" config commit.gpgsign false
+printf 'echo start\n' > "$SPACE_REPO/my script.sh"
+git -C "$SPACE_REPO" add "my script.sh"; git -C "$SPACE_REPO" commit -qm base
+printf 'echo start\n  delay=$(( delay * 2 ))  # backoff\n  mt_retry_read 3 2 sleep\n' > "$SPACE_REPO/my script.sh"
+git -C "$SPACE_REPO" diff > "$WORK/spacediff"
+if grep -q $'^+++ b/my script.sh\t$' "$WORK/spacediff"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #4969 the fixture's git diff did not end the +++ line of a path with a space with a tab, so the case below measures nothing"; fi
+got="$(fh_files < "$WORK/spacediff")"
+if [ "$got" = "my script.sh" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #4969 fh_files listed [$(printf '%s' "$got" | od -c | head -3 | tr -s ' ')] for a path with a space, expected [my script.sh]"; fi
+
+# FH_STOP names a function asked before each path: answering 0, the reading stops with status 3
+# and nothing past it is listed; answering 1, the list is the whole one and the status 0.
+fh_stop_now() { return 0; }
+fh_stop_never() { return 1; }
+got="$(FH_STOP=fh_stop_now fh_files < "$WORK/diff")"; rc=$?
+if [ "$rc" = 3 ] && [ -z "$got" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #4969 with FH_STOP answering stop, fh_files exited $rc and listed [$got], expected exit 3 and nothing"; fi
+got="$(FH_STOP=fh_stop_never fh_files < "$WORK/diff" | tr '\n' ' ')"
+if [ "$got" = "src/send.ts payload/hooks/poll.sh " ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #4969 with FH_STOP answering go on, fh_files listed [$got]"; fi
+
 # Runnable as a command too, for callers that are not shell (the review runner).
 got="$(bash "$LIB" files < "$WORK/diff" | tr '\n' ' ')"
 if [ "$got" = "$want" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: 'failure-handling.sh files' listed [$got], expected [$want]"; fi

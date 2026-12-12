@@ -748,6 +748,12 @@ esac
 want_code 2 "#4969 a review cut short at the gate's deadline refuses"
 want_stderr "ran out of time" "#4969 the refusal for a review cut short says the time ran out"
 if [ "$(ledger_last 4)" = cantjudge ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #4969 a review cut short was recorded as [$(ledger_last 4)], expected cantjudge"; fi
+# The report reads that line as a refusal for time, not a block: the detail this gate writes and the
+# list the report matches it against agree.
+tail -n 1 "$LEDGER" > "$TMPROOT/ledger-4969.tsv"
+report_4969="$(python3 "$DIR/lib/push-gate-report.py" --ledger "$TMPROOT/ledger-4969.tsv" --days 1 2>&1)"
+if grep -Fq "ran out of time before a verdict 1 times, 1 of them with the judge already called" <<< "$report_4969"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #4969 the report did not read the review cut short as a refusal for time:"; echo "$report_4969"; fi
 
 # Control: a review given its full 90 seconds that times out still fails open, as before.
 W="$(mk_repo)"; seed_source "$W"

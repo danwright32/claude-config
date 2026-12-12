@@ -12,14 +12,15 @@
 # it a test (L263, L370, L613). So it moved here, and both gates source it.
 #
 # Every pattern is matched inside the shell (sc__match), and no program is started: the gates call
-# these for every file a push carries, inside a fixed time limit, so a program per pattern made a
-# push of many files outlast that limit (claude-config#4969). Each pattern is an extended regular
+# these for every file a push carries inside a fixed time limit, so the cost of one call must not
+# grow with the number of patterns (claude-config#4969). Each pattern is an extended regular
 # expression, matched as `grep -E` matches one line, and the ones marked i without regard to case,
 # as `grep -Ei`.
 #
 # Each function is defined exactly once; test-source-class.sh fails on a second definition, because
 # bash keeps the last one without a word (the push-scope.sh precedent, claude-config#440). Both are
-# pure: they read the one path argument and return, touching no globals, nocasematch included.
+# pure but for BASH_REMATCH, which every match sets: they read the one path argument and return,
+# and leave nocasematch as they found it.
 
 # 0 when the text matches the pattern, as `grep -Eq` (s) or `grep -Eiq` (i) reading the text would:
 # a text of several lines matches when any one line does.

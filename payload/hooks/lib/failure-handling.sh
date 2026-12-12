@@ -393,9 +393,8 @@ fh_handles_failure() {   # $1 = path  $2 = a file holding the added lines
 
 # A unified diff on stdin; prints each file whose ADDED lines handle failure, in diff order.
 #
-# One awk pass splits the added lines into a file per path, so each path's lines are then read once
-# by the scan: reading the whole diff again for every path grew with the paths times the diff, and a
-# push gate calls this inside a fixed time limit (claude-config#4969).
+# One awk pass splits the added lines into a file per path, so the diff is read once whatever the
+# number of paths: a push gate calls this inside a fixed time limit (claude-config#4969).
 #
 # FH_STOP, when set, names a function asked before each path is read: when it answers 0 the reading
 # stops, what was found so far is printed, and the status is 3, so a caller with a deadline can stop
@@ -409,7 +408,9 @@ fh_files() {
   # names: each path with added lines, once, in the order the diff first gives it; <n>: the added
   # lines of the nth path, in diff order, appended so a path the diff gives twice keeps both.
   LC_ALL=C awk -v dir="$tmp" '
-    /^\+\+\+ / { f = substr($0, 5); sub(/^b\//, "", f); if (f == "/dev/null") f = ""; next }
+    # git ends the +++ line of a path holding a space with a tab, which is not part of the name: the
+    # name is what stands before the first tab (a path holding a tab itself git writes quoted).
+    /^\+\+\+ / { f = substr($0, 5); sub(/\t.*$/, "", f); sub(/^b\//, "", f); if (f == "/dev/null") f = ""; next }
     /^diff --git / { f = ""; next }
     # The lessons review appends whole files AFTER its diff (lib/ai-review-common.sh), so the first
     # such header ends the diff. Their text is not added lines, even a line beginning with + or a

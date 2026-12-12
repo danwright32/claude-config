@@ -2812,6 +2812,11 @@ calls_4969=("$JUDGE_LOG"/call.*)
 if [ ! -e "${calls_4969[0]}" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #4969 the judge was asked after the deadline had gone"; fi
 if [ "$(ledger_last 3)" = tests ] && [ "$(ledger_last 4)" = cantjudge ]; then pass=$((pass+1))
 else fail=$((fail+1)); echo "FAIL: #4969 the refusal for time was not recorded as cantjudge, got [$(ledger_last 3) $(ledger_last 4)]"; fi
+# The report reads that line as a refusal for time, not a block.
+tail -n 1 "$LEDGER" > "$TMPROOT/ledger-4969.tsv"
+report_4969="$(python3 "$DIR/lib/push-gate-report.py" --ledger "$TMPROOT/ledger-4969.tsv" --days 1 2>&1)"
+if grep -Fq "ran out of time before a verdict 1 times, 0 of them with the judge already called" <<< "$report_4969"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #4969 the report did not read the refusal as one for time:"; echo "$report_4969"; fi
 
 echo
 echo "passed: $pass, failed: $fail"

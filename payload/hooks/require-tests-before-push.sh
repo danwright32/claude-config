@@ -223,48 +223,19 @@ TESTS_DEADLINE="$(whole_above_zero "${REQUIRE_TESTS_DEADLINE_SECONDS:-}" 2>/dev/
 parts_setting=""
 parts_setting="$(whole_above_zero "${REQUIRE_TESTS_MAX_PARTS:-}" 2>/dev/null)" || parts_setting=""
 [ -n "$parts_setting" ] && [ "$parts_setting" -lt "$TEST_PARTS_MAX" ] 2>/dev/null && TEST_PARTS_MAX=$parts_setting
-# The gate's clock, read against TESTS_DEADLINE: the seconds the hook has run, plus a whole number
-# above zero read from REQUIRE_TESTS_CLOCK_FILE when the suite names one, so a case can move the
-# clock past a deadline while a reading runs, with no real wait (claude-config#3327, L524). It can
-# only move the clock FORWARD, so like REQUIRE_TESTS_DEADLINE_SECONDS it can only end the readings
-# sooner, which refuses; it can never let a push through.
+# The gate's deadline and its refusal for time, shared with simplify-before-push.sh. The clock adds
+# what REQUIRE_TESTS_CLOCK_FILE holds when the suite names one, so a case can move it past a
+# deadline while a reading runs, with no real wait (claude-config#3327, L524). It only ever moves
+# the clock FORWARD, so like REQUIRE_TESTS_DEADLINE_SECONDS it can only end the readings sooner.
+# shellcheck source=lib/gate-deadline.sh
+. "$HOOK_DIR/lib/gate-deadline.sh" 2>/dev/null || fail_open "shared gate-deadline library missing"
+GD_DEADLINE=$TESTS_DEADLINE
+GD_CLOCK_FILE="${REQUIRE_TESTS_CLOCK_FILE:-}"
+GD_WHO="the test gate"
+GD_OVERRIDE=SKIP_TEST_CHECK
 gate_clock() {
   gate_now
   printf '%s' "$GATE_NOW"
-}
-# The same reading left in GATE_NOW, for the checks made once per file: with no clock file, the only
-# case outside the suite, it starts no subshell.
-gate_now() {
-  local skew=0 v=""
-  if [ -n "${REQUIRE_TESTS_CLOCK_FILE:-}" ] && [ -r "$REQUIRE_TESTS_CLOCK_FILE" ]; then
-    IFS= read -r v < "$REQUIRE_TESTS_CLOCK_FILE" || :
-    v="$(whole_above_zero "$v" 2>/dev/null)" && skew=$v
-  fi
-  GATE_NOW=$(( SECONDS + skew ))
-}
-# 0 once the gate's deadline has gone. The work before the first reading grows with the files a push
-# carries, so it is checked for every file as well as before each reading: past the deadline the
-# gate refuses in words (time_cut) rather than run on until Claude Code stops it at its limit, which
-# refuses with no reason and leaves no record (claude-config#4969).
-gate_over() {
-  gate_now
-  [ "$GATE_NOW" -ge "$TESTS_DEADLINE" ]
-}
-time_cut() {   # $1 = what the gate was doing, completing "ran out of time while"
-  refuse cantjudge "ran out of time while $1, at ${GATE_NOW:-$SECONDS} seconds" <<REFUSAL
-PUSH BLOCKED: the test gate ran out of time while $1.
-
-${GATE_NOW:-$SECONDS} seconds had gone and the hook must finish inside 120, so this push was not
-judged. This is not a finding about the push: how long the gate takes depends on how many files the
-push carries and how busy the Mac is. Send the same push again, when fewer test suites are running
-if you can.
-
-OVERRIDE: if you have checked that every change in this push IS tested, re-run with:
-    SKIP_TEST_CHECK=1 <your original git push command>
-BEFORE overriding you MUST explain to the user, in plain non-technical
-language, WHY skipping is legitimate here so they can judge whether it
-makes sense. Never override silently.
-REFUSAL
 }
 
 # ---------------------------------------------------------------------------
