@@ -978,12 +978,20 @@ const PROXY_UNREAD = 'run a command through rtk proxy that could not be read as 
 // Where the files a line writes may be, when a gh in it runs through rtk proxy (Dan's standing rule
 // for this repository, recorded on the PR for #2937's open question): the null device, the session
 // notes folder and the scratchpad, never any other path. Taken from mod-kit's write reader, which
-// does not say which command of the line writes a file, so it holds for every file the line writes;
-// one whose path the reader cannot give (a variable) cannot be placed, and is refused.
+// does not say which command of the line writes a file, so it holds for every file the line writes.
+// A file whose path the reader cannot give is judged by the folder it is in, where the reader names
+// one: a pattern's (`folder`), or the folder a name holding an expansion is written in by its own
+// text (`inFolder`, a loop's value in a log's name, #4044). The second is no promise: an expansion
+// that holds a `..` lands the file elsewhere, unseen here. One with no folder (a variable for the
+// whole word or its folder, a cd that cannot be followed) cannot be placed, and is refused.
 const proxiedOutputRefusal = (writes: ModKitWrites, home: string): string | undefined => {
+  const allowed = (p: string) => inScratch(p) || (!p.split('/').includes('..') && p.startsWith(`${home}/.claude/state/session-notes/`))
   for (const f of writes.files) {
     const p = f.path
-    if (p !== undefined && (['/dev/null', '/dev/stdout', '/dev/stderr', '/dev/tty'].includes(p) || inScratch(p) || (!p.split('/').includes('..') && p.startsWith(`${home}/.claude/state/session-notes/`)))) continue
+    if (p !== undefined && (['/dev/null', '/dev/stdout', '/dev/stderr', '/dev/tty'].includes(p) || allowed(p))) continue
+    // The folder with a slash after it, so the notes folder's own parent is never read as inside it.
+    const folder = p === undefined ? (f.folder ?? f.inFolder) : undefined
+    if (folder !== undefined && allowed(`${folder}/`)) continue
     return `write the output of gh run through rtk proxy to ${p ?? f.word}, outside the session notes folder and the scratchpad`
   }
   return undefined

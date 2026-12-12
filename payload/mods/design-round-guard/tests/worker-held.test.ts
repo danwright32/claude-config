@@ -2,6 +2,7 @@ import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { SKIP_QUESTION, drawnParts, fileReads, modHookTsChangeUnread, type ModFile } from '../hooks/rules.ts'
 import { call, refusalOf, withKit, world, type W } from './world.ts'
+import { register } from '../hooks/register.ts'
 
 // Claude Code replaces the hooks worker every mod shares when it runs plain code for 5 seconds with
 // no wait that reaches the engine, and the call in flight is then refused in whichever guard's
@@ -172,4 +173,35 @@ test('#4591: an edit whose reading cannot pause, the engine failing its clock, i
   w.ctl.engineCall = undefined
   expect(why).toContain('the design round guard could not check this call')
   expect(w.ran).toEqual([])
+})
+
+// A Bash call whose hook was cut after the command ran is answered from one replay of its result:
+// a second read repeats the work behind it and can settle differently (#4044). The catch is taken
+// from the guard's own registration and driven as the engine drives it.
+type Settled = { result?: unknown; text?: string; isError?: true; deny?: string; context?: string[] }
+type BashCatch = ($: unknown, e: { tool: string }, next: ((e: unknown) => Promise<Settled>) & { called: boolean; error?: { kind: string; message?: string } }) => Promise<Settled> | undefined
+const bashCatch = (): BashCatch => {
+  let caught: BashCatch | undefined
+  const on = (event: string, matcher: unknown) => ({
+    catch: (c: BashCatch) => void (event === 'tool.call' && (matcher as { tool?: string } | undefined)?.tool === 'Bash' && (caught = c)),
+  })
+  register(on as never, {})
+  if (caught === undefined) throw new Error('the guard registered no catch on its tool.call hook for Bash')
+  return caught
+}
+const replaying = (settled: Settled, error: { kind: string; message?: string }) => {
+  let reads = 0
+  const next = Object.assign(async (_e: unknown): Promise<Settled> => ((reads += 1), settled), { called: true, error })
+  return { next, reads: () => reads }
+}
+
+test('#4044: a Bash call cut after it ran is read back once, whether it ran or Claude Code stopped it with its hooks worker', async () => {
+  const c = bashCatch()
+  const ran = replaying({ result: 'ran' }, { kind: 'timeout' })
+  const r = await c({}, { tool: 'Bash' }, ran.next)
+  expect({ result: r?.result, note: r?.context?.some(s => s.includes('could not check afterwards')), reads: ran.reads() }).toEqual({ result: 'ran', note: true, reads: 1 })
+  const words = "The user doesn't want to take this action right now. STOP what you are doing and wait for the user to tell you how to proceed."
+  const stopped = replaying({ result: words, text: words, isError: true }, { kind: 'throw', message: 'no answer to a heartbeat within 5000ms: the hooks worker is wedged' })
+  const s = await c({}, { tool: 'Bash' }, stopped.next)
+  expect({ refused: s?.deny?.includes('Claude Code replaced its hooks worker'), reads: stopped.reads() }).toEqual({ refused: true, reads: 1 })
 })

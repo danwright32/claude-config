@@ -1195,5 +1195,5 @@ export const offer = (on: On, tool: OffersTool) => {
     const answered = r.deny !== undefined || r.isError ? r : await recorded($, r, ready)
     if (opened.own !== undefined) await closedOn($, id, opened.own)
     return answered
-  }).catch(($, e, next) => cutCall(GUARD, e, next, { mine: () => offerOf(e) !== undefined, held: () => unopened($, e, next), after: () => unfinished($, e, next) }))
+  }).catch(($, e, next) => cutCall(GUARD, e, next, { mine: () => offerOf(e) !== undefined, held: () => unopened($, e, next), after: replay => unfinished($, e, replay) }))
 }

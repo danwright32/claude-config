@@ -2906,7 +2906,7 @@ export const owed = (on: On, tool: OffersTool) => {
     const answered = r.deny !== undefined || r.isError ? r : await recorded($, r, ready)
     if (opened.own !== undefined) await closedOn($, id, opened.own)
     return answered
-  }).catch(($, e, next) => cutCall(GUARD, e, next, { mine: () => owedOf(e) !== undefined || (morningParts(e as unknown as Record<string, unknown>)?.some(p => biggerOwed(p) !== undefined) ?? false), held: () => unopened($, e, next), after: () => unfinished($, e, next) }))
+  }).catch(($, e, next) => cutCall(GUARD, e, next, { mine: () => owedOf(e) !== undefined || (morningParts(e as unknown as Record<string, unknown>)?.some(p => biggerOwed(p) !== undefined) ?? false), held: () => unopened($, e, next), after: replay => unfinished($, e, replay) }))
 
   // The hold leads to a question for Dan, so this hook reads the sleep predicate itself and the
   // hold is decided on that reading: while the Mac is asleep nothing is held and nothing is asked.

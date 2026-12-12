@@ -16388,7 +16388,11 @@ exec, eval or the like, or a program piped in), which since #3287 is refused say
 command itself with nothing built or loaded as it runs, never a file run by name, which no reader
 opens, while everything else on the list keeps "Do not look for another way", and a write through
 `&>`, which was cut off before the write check and ran, and a line running gh that way
-writing files only into the session notes folder or the scratchpad (#2937), LESSONS.md (a script
+writing files only into the session notes folder or the scratchpad (#2937; since #4044 a file whose
+name the reader cannot spell, a pattern or a name holding an expansion such as `job-$j.log`, is
+judged by the folder its own text puts it in, where before it was refused wherever it stood, and one
+whose folder cannot be named either is still refused; an expansion that holds a `..` would land the
+file outside that folder unseen, which no reader of the command can rule out), LESSONS.md (a script
 file handed it as its argument included, #1592), write tools under claude.ai and PostHog, since
 #3740 a tool on any other MCP server (a plugin's own, one added by hand) whose own name holds
 delet, remov or paus in any case, since the list named only those two families and a worker's
@@ -18486,6 +18490,39 @@ it in every full suite run, on a stand in mod for each route and on `payload/mod
 elsewhere that carries a mod (a hooks module in its `hooks/hooks.json` or in what its manifest's
 `hooks` names), as enabled everywhere, off at user scope or unreadable. It reads files only and
 never disables anything (`tests/test-status-plugin-mods.sh`).
+
+A call that comes back declined when nobody declined it (#4044). Claude Code runs every mod in one
+hooks worker, and replaces it when it does not answer a heartbeat within 5 seconds. Replacing it,
+Claude Code also stops every call that is in flight beneath a mod's `tool.call` hook, in every agent
+of the session at once. No prompt is shown and nothing answers one. A call still waiting (in a
+settings hook, or at its permission check) settles as "The user doesn't want to take this action
+right now", "The user doesn't want to proceed with this tool use", or in a subagent "Permission for
+this tool use was denied", and a command already running is killed and settles as "Exit code 137".
+Read from the records of two sessions on the personal MacBook, 2026-11-26 to 2026-12-03 (every such
+decline sat within about a second after the notice "the hooks worker was lost with ... hook in
+flight", and the ones with no notice before them were Dan's own), and reproduced on 2026-12-03 on
+Claude Code 2.1.335 in a headless session with one scratch mod: 2 of 2 for a waiting call, 1 of 1
+for a running one. Which hook holds the worker that long is not known: the notice names the design
+round guard every time, and the line that says why is in a debug log the live sessions did not
+keep. So the stop itself is Claude Code's, and what this repository does is word it truthfully:
+mod-kit's `cutCall`, the catch of every hook that can refuse, reads what the call settled to, and
+where the worker was lost and the call came back in one of those sentences it answers "Blocked:
+Claude Code replaced its hooks worker while this call was still waiting (the design round guard was
+on it and could not finish: it ran out of time), and the call came back stopped in the words of a
+person declining it. Claude Code does that to every call still waiting when it replaces the worker,
+so nobody declined this one. It did not run: send the same call again. If it keeps happening, tell
+Dan." A refusal from a catch reaches Claude in place of Claude Code's sentence (1 of 1 the same
+day). A hook cut for its own time has a worker that is alive, so the same sentence under it is a
+person's and is handed on unchanged. `tests/test-stopped-call-engine.sh` runs both on the real
+Claude Code: with no catch reading it the model is handed Claude Code's sentence, and with
+`cutCall` it is handed the refusal and the command has not run. The first half is also the check
+that fails when Claude Code words a stopped call another way. Where the first session never loses
+the hooks worker and its command simply ran, the suite says SUITE-PART-UNMEASURED with the version
+and what that session saw, and does not fail; a missing line in any other shape (the call stopped,
+or no tool result at all) fails. `tests/test-stopped-call-engine-verdicts.sh` checks both with a
+stand in for Claude Code, and that a wrong answer once the worker is lost still fails. Not covered:
+the command killed while running, which still settles as a bare "Exit code 137", and a session
+with no mod hook on the call, which has no catch to speak.
 
 Every hook a mod registers at `tool.call` or `tool.check` ends in a catch built by mod-kit's
 `hooks/hold.ts` (#3655). Claude Code cuts a hook at 10 seconds of its own time and skips one that

@@ -165,6 +165,21 @@ export const patternFolder = (word: string, dir: string | undefined, home: strin
   return cut < 0 ? dir : absolutePath(word.slice(0, cut) || '/', dir, home)
 }
 
+/**
+ * The folder a word is written in by its own text when its name holds an expansion (#4044): its
+ * folder part, or the folder the command is in for a bare name, named as a path is. Every slash the
+ * word spells is in that folder part, so the name leaves the folder only by what an expansion holds
+ * (a `..`), which cannot be read: this is where the word puts the file, never a promise it lands
+ * there, and so not patternFolder's. Undefined where the folder part cannot be named, and for a bare
+ * name that starts with the expansion or a ~, which may be a whole path of its own ($OUT.log).
+ */
+export const expandedNameFolder = (word: string, dir: string | undefined, home: string): string | undefined => {
+  const cut = word.lastIndexOf('/')
+  const name = word.slice(cut + 1)
+  if (!/[$`]/.test(name) || (cut < 0 && /^[$`~]/.test(name))) return undefined
+  return cut < 0 ? dir : absolutePath(word.slice(0, cut) || '/', dir, home)
+}
+
 const baseOf = (p: string) => p.split('/').filter(Boolean).pop() ?? p
 
 // The operands of a command after its options, taking a value from the next word for the options
@@ -1417,15 +1432,20 @@ const readWrites = (cmds: readonly Command[], cwd: string | undefined, home: str
       // name lands here, on the write the first one made.
       if (had && extra?.shared) had.shared = true
       if (had && alone.has(had) && aloneIn(had.word) === null) alone.set(had, null)
+      // A word with no path is given once, so one written again from another folder names no one
+      // folder (#4044).
+      if (had && !path && had.inFolder !== undefined && had.inFolder !== expandedNameFolder(word, dir, home)) delete had.inFolder
       return
     }
     seen.add(key)
     const sources = extra?.sources
     const folder = path ? undefined : patternFolder(word, dir, home)
+    const inFolder = path || folder ? undefined : expandedNameFolder(word, dir, home)
     const entry: ModKitWrite = {
       word: shown ?? asWritten.get(word) ?? word,
       ...(path ? { path } : {}),
       ...(folder ? { folder } : {}),
+      ...(inFolder ? { inFolder } : {}),
       ...(sources && sources.length ? { sources } : {}),
       ...(extra?.edits ? { edits: true as const } : {}),
       ...(extra?.mayBeFolder ? { mayBeFolder: true as const } : {}),

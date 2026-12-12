@@ -88,7 +88,38 @@ describe('writes: the folder a pattern lands in (#1123)', () => {
     // A pattern in the folder part names no one folder.
     expect(read('rm -f src/*/x.css').changes).toEqual([{ word: 'src/*/x.css', does: 'remove' }])
     // A name with no pattern but a variable is not a pattern's folder either.
-    expect(read('echo x > out/$NAME').files).toEqual([{ word: 'out/$NAME' }])
+    expect(read('echo x > out/$NAME').files.map(f => f.folder)).toEqual([undefined])
+  })
+})
+
+// claude-config#4044: a name built from an expansion (a loop's value read from a command, a date)
+// has no path and no pattern's folder, so a reader that places a write by where it lands could only
+// refuse it, in a folder it would have allowed any spelled name in. `inFolder` is the folder the
+// word's own text puts it in. It is not `folder`: what the expansion holds may carry the name
+// elsewhere, which the reader cannot rule out, so it is a field of its own for a reader to choose.
+describe('writes: the folder a name holding an expansion is written in (#4044)', () => {
+  test('a name with an expansion in it, in a folder that can be named, carries that folder', () => {
+    expect(read('cd /tmp/scratch && for j in $(cat ids.txt); do echo x > job-$j.log; done').files).toEqual([{ word: 'job-$j.log', inFolder: '/tmp/scratch' }])
+    expect(read('echo x > "out/job-$(date +%s).log"').files).toEqual([{ word: 'out/job-$(date +%s).log', inFolder: `${CWD}/out` }])
+    expect(read('echo x > ~/logs/$NAME').files).toEqual([{ word: '~/logs/$NAME', inFolder: `${HOME}/logs` }])
+    expect(read('echo x > $HOME/logs/run-${N}.txt').files).toEqual([{ word: '$HOME/logs/run-${N}.txt', inFolder: `${HOME}/logs` }])
+  })
+  test('none where the folder cannot be named, or the whole word may be a path of its own', () => {
+    expect(read('cd $X && echo x > job-$j.log').files).toEqual([{ word: 'job-$j.log' }])
+    expect(read('echo x > $D/job-$j.log').files).toEqual([{ word: '$D/job-$j.log' }])
+    expect(read('echo x > logs/*/job-$j.log').files).toEqual([{ word: 'logs/*/job-$j.log' }])
+    // A bare name that starts with the expansion may be a whole path: $OUT, and $OUT.log alike.
+    expect(read('echo x > $OUT').files.map(f => f.inFolder)).toEqual([undefined])
+    expect(read('echo x > $OUT.log').files).toEqual([{ word: '$OUT.log' }])
+    expect(read('cd /tmp/scratch && echo x > `mktemp`').files).toEqual([{ word: '`mktemp`' }])
+  })
+  test('a spelled name and a pattern are placed as before, with no such folder', () => {
+    expect(read('cd /tmp/scratch && echo x > job-1.log').files).toEqual([{ word: 'job-1.log', path: '/tmp/scratch/job-1.log' }])
+    expect(read('cd /tmp/scratch && echo x > job-[1].log').files).toEqual([{ word: 'job-[1].log', folder: '/tmp/scratch' }])
+  })
+  test('one word written in two folders is placed in neither, since it is given once', () => {
+    expect(read('cd /tmp/a && echo x > job-$j.log; cd /tmp/b && echo x > job-$j.log').files).toEqual([{ word: 'job-$j.log' }])
+    expect(read('cd /tmp/a && echo x > job-$j.log; echo y >> job-$j.log').files).toEqual([{ word: 'job-$j.log', inFolder: '/tmp/a' }])
   })
 })
 
@@ -2479,7 +2510,7 @@ describe('writes: a script handed a word holding old arithmetic (#3070)', () => 
     expect(marked('python3 s.py "$[N]" "$P$[1]" "$[010]"')).toEqual([[['$[N]', false], ['$P$[1]', false], ['$[010]', false]]])
   })
   test('only a word handed to a run is given both ways: a write the command itself makes is read as before', () => {
-    expect(read('echo x > "out$[1+1].txt"').files).toEqual([{ word: 'out$[1+1].txt' }])
+    expect(read('echo x > "out$[1+1].txt"').files).toEqual([{ word: 'out$[1+1].txt', inFolder: CWD }])
     expect(read('cp a.txt "out$[1+1].txt"').files.map(f => f.word)).toEqual(['out$[1+1].txt'])
   })
   // #3088: every shell works out `$((...))` (bash, zsh, sh, dash and ksh measured 2026-11-16), so a

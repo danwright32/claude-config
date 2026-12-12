@@ -1628,6 +1628,33 @@ describe('gh and git run through rtk proxy are judged as written plainly (#2937)
     expect(await bash(`rtk proxy gh issue view 7 -R other/x > ${notes}/../../../../escape.txt`)).toBe(outside(`${HOME}/.claude/state/escape.txt`))
     expect(await bash('rtk proxy gh issue view 7 -R other/x > "$OUT"')).toBe(outside('$OUT'))
   })
+  // #4044: three job logs saved in a loop after a cd into the scratchpad, each name a fixed word, the
+  // loop's value and .log. The reader cannot spell such a name, and the folder it is in was not asked.
+  test('a name the reader cannot spell, in a folder it can place, is judged by the folder (#4044)', async () => {
+    for (const c of [
+      `cd ${scratch}/logs && for j in $(cat jobs.txt); do rtk proxy gh run view --job "$j" --log -R other/x > "job-$j.log"; done`,
+      `for j in $(cat ${scratch}/jobs.txt); do rtk proxy gh run view --job "$j" --log -R other/x > ${notes}/job-$j.log 2>&1; done`,
+      `rtk proxy gh issue view 7 -R other/x > ${scratch}/i7-$(date +%s).txt`,
+      // A name that is a pattern, which the reader places in its folder.
+      `cd ${notes} && rtk proxy gh issue view 7 -R other/x > i7-[a].txt`,
+    ])
+      expect({ c, r: await bash(c, { look: nowhere }) }).toEqual({ c, r: undefined })
+  })
+  test('controls: such a name in a folder that cannot be placed, or placed outside both folders, stays refused (#4044)', async () => {
+    const loop = (to: string, cd = '') => `${cd}for j in $(cat ${scratch}/jobs.txt); do rtk proxy gh run view --job "$j" --log -R other/x > ${to}; done`
+    // A folder the reader cannot place: a cd it cannot follow, and a variable in the folder part.
+    expect(await bash(loop('job-$j.log', 'cd "$WHERE" && '), { look: nowhere })).toBe(outside('job-$j.log'))
+    expect(await bash(loop('$DIR/job-$j.log'), { look: nowhere })).toBe(outside('$DIR/job-$j.log'))
+    // A folder it can place that is neither of the two.
+    expect(await bash(loop('job-$j.log'), { look: nowhere })).toBe(outside('job-$j.log'))
+    expect(await bash(loop(`${notes}/../../../../job-$j.log`), { look: nowhere })).toBe(outside(`${notes}/../../../../job-$j.log`))
+    expect(await bash(loop(`${HOME}/.claude/state/session-notes/../job-$j.log`), { look: nowhere })).toBe(outside(`${HOME}/.claude/state/session-notes/../job-$j.log`))
+    expect(await bash('rtk proxy gh issue view 7 -R other/x > i7-[a].txt', { look: nowhere })).toBe(outside('i7-[a].txt'))
+    // A bare name that starts with the expansion may be a whole path, wherever the command stands.
+    expect(await bash(loop('$j.log', `cd ${scratch} && `), { look: nowhere })).toBe(outside('$j.log'))
+    // The same word written in a second folder is placed in neither.
+    expect(await bash(`cd ${scratch} && rtk proxy gh issue view 7 -R other/x > i-$N.txt; cd /etc && rtk proxy gh issue view 8 -R other/x > i-$N.txt`, { look: nowhere })).toBe(outside('i-$N.txt'))
+  })
   test('controls: a write through rtk proxy to a repository that cannot be resolved stays refused', async () => {
     expect(await bash('rtk proxy gh issue comment 7 --body x', { look: nowhere })).toBe(oddRemotes(CWD))
     expect(await bash('rtk proxy gh issue close 7', { look: nowhere })).toBe('run gh issue close')

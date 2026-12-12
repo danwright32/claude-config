@@ -590,7 +590,13 @@ export type ModKitGhApi = { method: string; endpoint: string | undefined; fields
  * a brace the shell expands) carries `folder`, the absolute folder it lands in, where its folder
  * part (or, for a bare name, the folder the command is in) is named as a path would be, a cd before
  * it followed (#1123); absent where that cannot be named or the name may reach below it (a variable
- * in it, a whole `**`). `values`, on a write with no path whose word is one variable alone (`$T`,
+ * in it, a whole `**`). `inFolder`, on a file with no path and no `folder` whose name holds an
+ * expansion (`job-$j.log`, `out/run-$(date +%s).txt`), is the folder the word's own text puts it in,
+ * named the same way (#4044). It is weaker than `folder`: what the expansion holds cannot be read,
+ * and a `..` in it carries the name elsewhere, so a reader takes it only where being wrong about
+ * that is acceptable to it. Absent where the folder part cannot be named, for a bare name that
+ * starts with the expansion or a `~` (it may be a whole path, `$OUT.log`), and once the same word is
+ * written again from another folder. `values`, on a write with no path whose word is one variable alone (`$T`,
  * `${T}`), is every value any plain assignment in the command gives it, as written (`$(mktemp)`),
  * however many and wherever they stand (#2171); absent where it was not set before the write, where
  * anything else may set it (read, a loop, printf -v, an append, a declare with options, `${T:=x}`),
@@ -606,7 +612,7 @@ export type ModKitGhApi = { method: string; endpoint: string | undefined; fields
  * from where a write put it must take a write marked `shared` as no such place, as ask before
  * saving does.
  */
-export type ModKitWrite = { word: string; path?: string; folder?: string; sources?: string[]; edits?: true; mayBeFolder?: true; tree?: true; values?: string[]; shared?: true }
+export type ModKitWrite = { word: string; path?: string; folder?: string; inFolder?: string; sources?: string[]; edits?: true; mayBeFolder?: true; tree?: true; values?: string[]; shared?: true }
 
 /**
  * One change a command makes to a file that puts no content in it: removed, stamped (touch),

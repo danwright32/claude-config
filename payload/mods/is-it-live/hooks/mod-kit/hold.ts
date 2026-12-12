@@ -115,7 +115,7 @@ export type Cut = { readonly kind?: string; readonly message?: string } | undefi
 export type Caught = { readonly called: boolean; readonly error?: Cut }
 
 /** What a guard's catch does of its own, each part optional, none of it able to make the catch throw. */
-export type Own<A> = {
+export type Own<A, N = unknown> = {
   /** Tried first: the guard's own judgement of the failed call (a rerun starts through withinGrace). */
   readonly work?: () => A | Promise<A>
   /** The guard's own refusal, in its own words, where `work` is absent or failed. */
@@ -125,9 +125,12 @@ export type Own<A> = {
   /**
    * For a tool.call hook that judges the call's RESULT: what it answers when it was cut after the
    * call ran, in place of the bare replay (the result with a note that it went unjudged, say). Where
-   * this fails too, the replay stands.
+   * this fails too, the replay stands. It reads the result through the `next` it is handed, never
+   * the catch's own: that one answers every read with the single replay the catch makes, and carries
+   * every other field of the engine's. A call Claude Code stopped with its hooks worker is refused
+   * in words that say so (stoppedRefusal) ahead of both this answer and the replay.
    */
-  readonly after?: () => A | Promise<A>
+  readonly after?: (next: N) => A | Promise<A>
   /**
    * Whether the failed call is one this hook judges, for a hook that passes the rest straight on.
    * Where it is not, this catch answers nothing and the mod's next catch is asked. Where this throws,
@@ -164,18 +167,52 @@ export const cutRefusal = (mod: string, cut: Cut): string =>
 export const ownRefusal = (mod: string, cut: Cut): string =>
   `Blocked: ${mod} could not finish answering this call to its own tool (${cutWhy(cut)}), so the call was refused. What it had done by then stands, so check before sending the call again. If it keeps happening, tell Dan.`
 
+// A call Claude Code stopped with its hooks worker (#4044).
+//
+// Replacing the hooks worker, Claude Code also stops every call still waiting beneath a mod's
+// tool.call hook (in its settings hooks, or at its permission check), in every agent at once, and
+// the call settles in the words of a person declining it, though no prompt was shown. The hook had
+// passed the call on, so its catch replays that settlement, and handed on it tells Claude a person
+// refused. A { deny } from the catch reaches Claude in place of those words, so cutCall answers one.
+//
+// Told by all three of: the hook failed because the worker was lost (the failure's words name the
+// hooks worker), it had passed the call on, and the replay is an error in one of the sentences
+// below. A hook cut for its own time has a worker that is alive and a call nothing stopped, so
+// such words under it are a person's and are handed on. The sentences are Claude Code's own and may
+// change with it: tests/test-stopped-call-engine.sh reads them from the real engine and fails when
+// they no longer match. A command that was already RUNNING is killed instead and settles as its
+// exit status, which is replayed as it is.
+const WORKER_LOST = /\bhooks worker\b/i
+const STOPPED_AS_DECLINED =
+  /^(?:Error: )?(?:The user doesn't want to take this action right now\.|The user doesn't want to proceed with this tool use\.|Permission for this tool use was denied\. The tool use was rejected\b)/
+
+const stoppedWithWorker = (cut: Cut, settled: unknown): boolean => {
+  try {
+    if (typeof cut?.message !== 'string' || !WORKER_LOST.test(cut.message)) return false
+    if (typeof settled !== 'object' || settled === null) return false
+    const call = settled as { isError?: unknown; text?: unknown; result?: unknown }
+    return call.isError === true && [call.text, call.result].some(s => typeof s === 'string' && STOPPED_AS_DECLINED.test(s))
+  } catch {
+    return false
+  }
+}
+
+/** What Claude reads in place of a decline nobody made. `mod` is the guard as it names itself. */
+export const stoppedRefusal = (mod: string, cut: Cut): string =>
+  `Blocked: Claude Code replaced its hooks worker while this call was still waiting (${mod} was on it and could not finish: ${cutWhy(cut)}), and the call came back stopped in the words of a person declining it. Claude Code does that to every call still waiting when it replaces the worker, so nobody declined this one. It did not run: send the same call again. If it keeps happening, tell Dan.`
+
 type Deny = { deny: string }
 type Denied = { decision: 'deny'; reason: string }
 
 // One body for the three: `work`, then the refusal, then `last`, never a throw.
-const answer = <A, B>(own: Own<A>, refusal: () => B, last: A | B): Promise<A | B> => {
+const answer = <A, B>(own: Omit<Own<A>, 'after'>, refusal: () => B, last: A | B): Promise<A | B> => {
   const held = (): A | B | Promise<A | B> => (own.held ? own.held() : refusal())
   return neverThrows<A | B>(() => (own.work ? own.work() : held()), held, last)
 }
 
 // Whether the catch leaves the failed call to the mod's next catch: only where `mine` says, without
 // throwing, that the call is not this hook's.
-const handsOn = <A>(own: Own<A>): boolean => {
+const handsOn = <A>(own: Omit<Own<A>, 'after'>): boolean => {
   if (!own.mine) return false
   try {
     return own.mine() === false
@@ -184,27 +221,50 @@ const handsOn = <A>(own: Own<A>): boolean => {
   }
 }
 
-// A result judging hook cut after the call ran: its own answer about the result, else the replay.
-const replayed = async <E, N extends (e: E) => unknown, A>(e: E, next: N, after: () => A | Promise<A>): Promise<A | Awaited<ReturnType<N>>> => {
-  try {
-    return await after()
-  } catch {
-    return (await next(e)) as Awaited<ReturnType<N>>
+// A hook cut after it passed the call on: the refusal of a call Claude Code stopped with its worker,
+// else a result judging hook's own answer about the result, else the replay.
+//
+// The replay is read once. A second read repeats the work behind it and can settle differently, so
+// `after` is handed a `next` that answers every read with that one read. `after` runs first, since
+// it may read state that settling the replay changes, and the stopped check reads the same result.
+// A replay that rejects says nothing of how the call settled, so the hook's own answer stands where
+// it gives one, and the rejection goes on otherwise, as the bare replay's would.
+const replayed = async <E, N extends ((e: E) => unknown) & Caught, A>(mod: string, e: E, next: N, after: ((next: N) => A | Promise<A>) | undefined): Promise<A | Deny | Awaited<ReturnType<N>>> => {
+  let read: Promise<Awaited<ReturnType<N>>> | undefined
+  const replay = (): Promise<Awaited<ReturnType<N>>> => (read ??= Promise.resolve().then(() => next(e)) as Promise<Awaited<ReturnType<N>>>)
+  // Only the call is replaced: every field reads through to the engine's own next, its budget, a
+  // getter it serves live and any field it adds later included, so `after` reads what the hook would.
+  const once = new Proxy(next, { apply: () => replay(), get: (target, key) => Reflect.get(target, key) })
+  let own: { answer: A } | undefined
+  if (after) {
+    try {
+      own = { answer: await after(once) }
+    } catch {
+      own = undefined
+    }
   }
+  let settled: Awaited<ReturnType<N>>
+  try {
+    settled = await replay()
+  } catch (lost) {
+    if (own) return own.answer
+    throw lost
+  }
+  if (stoppedWithWorker(next.error, settled)) return { deny: stoppedRefusal(mod, next.error) }
+  return own ? own.answer : settled
 }
 
 /**
  * What the catch of a tool.call hook that can refuse or ask answers. A hook cut after it passed the
  * call on replays what the call settled to (it already ran, so a refusal saying it did not would be
- * false); one cut before that refuses.
+ * false), but for a call Claude Code stopped with its hooks worker, which did not run and is refused
+ * in words that say so (stoppedRefusal); one cut before it passed the call on refuses.
  */
-export const cutCall = <E, N extends ((e: E) => unknown) & Caught, A = Deny>(mod: string, e: E, next: N, own: Own<A> = {}): ReturnType<N> | Promise<A | Deny | Awaited<ReturnType<N>>> | undefined =>
+export const cutCall = <E, N extends ((e: E) => unknown) & Caught, A = Deny>(mod: string, e: E, next: N, own: Own<A, N> = {}): Promise<A | Deny | Awaited<ReturnType<N>>> | undefined =>
   handsOn(own)
     ? undefined
     : next.called
-      ? own.after
-        ? replayed(e, next, own.after)
-        : (next(e) as ReturnType<N>)
+      ? replayed(mod, e, next, own.after)
       : answer<A, Deny>(own, () => ({ deny: cutRefusal(mod, next.error) }), own.last ?? { deny: cutRefusal(mod, undefined) })
 
 /**

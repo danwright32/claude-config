@@ -1730,3 +1730,14 @@ test('R28: on a Claude Code too old for the guard, a question the store holds is
   expect(tooOldLines(w)).toHaveLength(1)
   expect(w.store['owed:t1']).toEqual(DUE)
 })
+
+// A second read of a cut call's result repeats the work behind it and can settle differently (#4044).
+const STOPPED_WORDS = "The user doesn't want to take this action right now. STOP what you are doing and wait for the user to tell you how to proceed."
+const HEARTBEAT = 'no answer to a heartbeat within 5000ms: the hooks worker is wedged'
+test("the guard's own question cut after the call ran reads the dialog's result once, whether Dan answered or Claude Code stopped it with its hooks worker", async () => {
+  const answered = cutNext(true, dialogSaid(DEEPER), 'timeout')
+  await askCatch()(engine({ 'owed:t1': WORDED }).$, OWN, answered)
+  const stopped = Object.assign(async () => ((stopped.times += 1), { result: STOPPED_WORDS, text: STOPPED_WORDS, isError: true }), { called: true, times: 0, error: { kind: 'throw', message: HEARTBEAT } })
+  const r = await askCatch()(engine({ 'owed:t1': WORDED }).$, OWN, stopped)
+  expect({ answered: answered.times, stopped: stopped.times, refused: String((r as { deny?: string }).deny).includes('Claude Code replaced its hooks worker') }).toEqual({ answered: 1, stopped: 1, refused: true })
+})
