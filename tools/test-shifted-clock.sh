@@ -222,7 +222,8 @@ has "... while one the deadline library stopped is named stopped" "test-own-stop
 # a reading bounded below alone took a day behind as moved. GNU find parses -newermt @<epoch>, as the
 # runner's does; where find is BSD's, which cannot, a stand in reads the file time for this test.
 FINDDIR=""
-if ! find --version 2>/dev/null | grep -q GNU; then
+find_version="$(find --version 2>/dev/null)"
+if [[ "$find_version" != *GNU* ]]; then
   FINDDIR="$WORK/gnu-find"; mkdir -p "$FINDDIR"
   cat > "$FINDDIR/find" <<'EOF'
 #!/usr/bin/env python3

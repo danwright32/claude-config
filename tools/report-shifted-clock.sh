@@ -90,16 +90,24 @@ how_ended(){
 
 # summarized <file>: true when the part's summary says something under its heading. A part stopped
 # mid run has written the heading alone, which is no summary.
-summarized(){ [ -f "$1" ] && grep -v -e '^### ' -e '^[[:space:]]*$' "$1" | grep -q .; }
+summarized(){
+  local said
+  [ -f "$1" ] || return 1
+  said="$(grep -v -e '^### ' -e '^[[:space:]]*$' "$1")"
+  [ -n "$said" ]
+}
 
 # part_lines <reports folder>: what the issue says of each part. A part whose job ran and left no
 # summary is named from the run's own jobs (read from GitHub, never from the parts' summaries, which
 # are what it is missing); the parts whose suites all passed share one line; every other part's
 # summary follows in full. Sets PART_LINES and PART_DETAIL.
 part_lines(){
-  local reports="$1" jobs part how f passed="" missing="" detail="" rest named=" "
+  local reports="$1" jobs sorted files part how f passed="" missing="" detail="" rest named=" "
   if jobs="$(gha_gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?per_page=100" --paginate \
       --jq '.jobs[] | select(.name | startswith("suites part ")) | "\(.name | capture("^suites part (?<n>[0-9]+)").n) \(.conclusion // .status)"')"; then
+    sorted="$(printf '%s\n' "$jobs" | sort -n -u)"
+    # Read whole before the loop, so no child is left running beside it; an empty list is one
+    # empty line here, which the loop skips.
     while read -r part how; do
       [ -n "$part" ] || continue
       summarized "$reports/part-$part.md" && continue
@@ -111,7 +119,9 @@ part-$part's summary could not be read, though its job passed: keeping or fetchi
         missing="$missing
 part-$part left no summary: its job $(how_ended "$how") before its suites were judged, so they were not all run. The run's log says where it stopped."
       fi
-    done < <(printf '%s\n' "$jobs" | sort -n -u)
+    done <<EOF
+$sorted
+EOF
     if [ -z "$jobs" ]; then
       missing="
 No part ran, so no suite did: the deal or the run stopped first. The run's log says where."
@@ -121,6 +131,7 @@ No part ran, so no suite did: the deal or the run stopped first. The run's log s
     missing="
 Which parts ran could not be read from GitHub, so a part that left no summary is not named here."
   fi
+  files="$(find "$reports" -maxdepth 1 -name 'part-*.md' -type f 2>/dev/null | awk -F'part-' '{ print $NF "\t" $0 }' | sort -n | cut -f2-)"
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     if ! summarized "$f"; then
@@ -138,7 +149,9 @@ part-$part left only its heading: it stopped before its suites were judged, so t
 }$(basename "$f" .md):
 $(cat "$f")"
     fi
-  done < <(find "$reports" -maxdepth 1 -name 'part-*.md' -type f 2>/dev/null | awk -F'part-' '{ print $NF "\t" $0 }' | sort -n | cut -f2-)
+  done <<EOF
+$files
+EOF
   PART_LINES="${missing#$'\n'}"
   [ -z "$passed" ] || PART_LINES="${PART_LINES:+$PART_LINES
 }Every suite passed in ${passed#, }."

@@ -762,9 +762,11 @@ cost_out="$(HOOK_TESTS_ROOT="$CG" HOOK_TESTS_TIMINGS="$CG/store" HOOK_TESTS_FLAK
 printf '#!/usr/bin/env bash\nsleep 3\necho "SUITE-RESULT passed=1 failed=0"\n' > "$CG/t/test-slow.sh"
 git -C "$CG" add t
 HOOK_TESTS_ROOT="$CG" HOOK_TESTS_TIMINGS= HOOK_TESTS_DEAL=1 bash "$CG/hooks/run-all-tests.sh" > "$CG/deal3.tsv" 2>/dev/null
-export SUITE_WALL_TIMEOUT=8
+# The ceiling set here sits far above the stand in suite's sleep, so a loaded runner cannot push
+# it over.
+export SUITE_WALL_TIMEOUT=30
 cost_run "$CG/hooks/run-all-tests.sh" "" "$CG/deal3.tsv"
-{ [ "$cost_rc" -eq 0 ] && grep -qF 'cost ceiling 4s (half the 8s wall limit SUITE_WALL_TIMEOUT sets for this run)' <<< "$cost_out" \
+{ [ "$cost_rc" -eq 0 ] && grep -qF 'cost ceiling 15s (half the 30s wall limit SUITE_WALL_TIMEOUT sets for this run)' <<< "$cost_out" \
     && ! grep -qE '^  t/test-slow\.sh took' <<< "$cost_out"; } \
   && check "#4987 a run whose wall limit SUITE_WALL_TIMEOUT raised is judged against the raised limit" ok \
   || check "#4987 a run whose wall limit SUITE_WALL_TIMEOUT raised is judged against the raised limit" "rc=$cost_rc: $(grep -iE 'ceiling|took|FAILED' <<< "$cost_out" | tr '\n' ' ')"
