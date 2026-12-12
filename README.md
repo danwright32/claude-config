@@ -17777,12 +17777,16 @@ already under way and says how many: a branch with commits its default branch la
 committed in the 14 days before that start, or the branch of an open pull request whatever its age
 (Dan, 2026-12-12, #4185: "Count only branches with a commit in the last 14 days, plus open pull
 request branches (old merged branches get no pass)"). An older branch gets none, and neither does a
-branch with a commit in those 14 days that GitHub holds a merged pull request for and no open one,
-since a branch merged by a squash days ago is a finished job. The line says how many there were of
-each, and work picked up again on one needs a pass like any new job. Where GitHub does not say
-which branches have a merged pull request, the branches with a recent commit keep their passes and
-the line names the repository. A Mac seeded
-before that rule is not seeded again and keeps the passes it was given. While that seeding is under way, for up to 10 minutes, a change held only for the
+branch with a commit in those 14 days that has no open pull request and no commit since its newest
+pull request merged, since a branch merged by a squash days ago is a finished job. A branch
+committed to after that merge holds new work and is judged by the 14 days like any other. The line
+says how many there were of each, and work picked up again on one needs a pass like any new job.
+Where GitHub does not say which branches have a merged pull request, the branches with a recent
+commit keep their passes and the line names the repository; where it does not list every open pull
+request (the list fails, or is as long as the 200 asked for), the older branches are asked about by
+name, so one with an open pull request still gets its pass, and the line names the repository. A
+Mac seeded before that rule is not seeded again and keeps the passes it was given, old and merged
+branches included: the rule takes no pass away, on the work MacBook or anywhere. While that seeding is under way, for up to 10 minutes, a change held only for the
 lack of a pass is let through (`let-through`, `why: baseline-seeding`). The review script
 counts those beside the ones let through while asleep ("Let through where it would have held");
 the weekly line counts neither. At each start

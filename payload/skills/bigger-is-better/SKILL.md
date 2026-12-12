@@ -377,9 +377,11 @@ The guard keeps a pass for each branch a job changes, and refuses a first change
 pass (#4185): an Edit, Write, NotebookEdit, MultiEdit or Bash call that would change a file there
 does not run, and the refusal says which of the ways below to take before sending the call again.
 A job already under way when the guard arrived on a Mac (a branch with an open pull request, or
-with a commit in the 14 days before and no merged pull request) has a pass of its own and is not
-held; an older branch, or one whose pull request had merged, got none, and work picked up again on
-it needs a pass like any new job. A
+with a commit in the 14 days before that came after any pull request of its that merged) has a
+pass of its own and is not held; an older branch, or one with no commit since its pull request
+merged, got none, and work picked up again on it needs a pass like any new job. A Mac the guard
+reached before that rule, as the work MacBook is, gave a pass to every branch with commits of its
+own and keeps them, so an old or merged branch there is not held. A
 reviewer's branch, a repository kept under a system temp folder (a session's scratchpad
 is one), and an agent's probe in a linked worktree on no branch are written down and never
 refused, though a push from that worktree with no pass is. Put the pass

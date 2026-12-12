@@ -727,8 +727,11 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     // GraphQL API answers for them; a string is the error gh fails that question with.
     closers?: Record<string, Record<string, unknown>[] | string>
     // The branches GitHub holds a merged pull request for, as its GraphQL API answers a question
-    // that names branches; a string is the error gh fails that question with.
-    mergedHeads?: string[] | string
+    // that names branches, each with when its newest one merged (the test's start where none is
+    // given); a string is the error gh fails that question with.
+    mergedHeads?: (string | { branch: string; at: number })[] | string
+    // The branches that question counts an open pull request for, beside the ones gh lists as open.
+    openHeads?: string[]
     // The very text gh answers that question with, where it is not the answer it would read.
     mergedAnswer?: string
     // How many of those questions gh answers before it fails each later one.
@@ -1112,10 +1115,20 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
       const before = counts.gh.filter(a => a[2] === 'graphql' && a.some(x => x.includes('headRefName'))).length - 1
       if (typeof merged === 'string' || (tctl.mergedFailsAfter !== undefined && before >= tctl.mergedFailsAfter)) return answer({ exitCode: 1, stdout: '', stderr: typeof merged === 'string' ? merged : 'gh: HTTP 502' })
       if (tctl.mergedAnswer !== undefined) return answer(ok(tctl.mergedAnswer))
-      // Each branch is handed over as a variable of the question, and answered under that variable's name.
+      // Each branch is handed over as a variable of the question, and answered under that variable's
+      // name: its merged pull requests with when the newest merged, and its open ones under `o`.
+      const openList = tctl.lists['*']
+      const open = [...(tctl.openHeads ?? []), ...(Array.isArray(openList) ? openList.map(row => row.headRefName) : [])]
       const named = argv.flatMap((a, i) => {
-        const field = argv[i - 1] === '-f' ? /^(b\d+)=(.*)$/s.exec(a) : null
-        return field === null ? [] : [[field[1] as string, { totalCount: merged.includes(field[2] as string) ? 1 : 0 }] as const]
+        const field = argv[i - 1] === '-f' ? /^b(\d+)=(.*)$/s.exec(a) : null
+        if (field === null) return []
+        const branch = field[2] as string
+        const held = merged.find(m => (typeof m === 'string' ? m : m.branch) === branch)
+        const at = held === undefined || typeof held === 'string' ? T0 : held.at
+        return [
+          [`b${field[1]}`, { totalCount: held === undefined ? 0 : 1, nodes: held === undefined ? [] : [{ mergedAt: new Date(at).toISOString().replace('.000Z', 'Z') }] }] as const,
+          [`o${field[1]}`, { totalCount: open.includes(branch) ? 1 : 0 }] as const,
+        ]
       })
       return answer(ok(JSON.stringify({ data: { repository: Object.fromEntries(named) } })))
     }
