@@ -97,6 +97,7 @@ cat > "$WORKDIR/holdbin/rm" <<'SH'
 case " $* " in
   *"/helper.log "*)
     if [ "${HOLD_RM:-}" = always ] || { [ "${HOLD_RM:-}" = gone ] && ! kill -0 "${PY_PID:-}" 2>/dev/null; }; then
+      echo "$$" > "$RM_HELD"
       n=0
       while [ ! -e "$RM_RELEASE" ] && [ "$n" -lt 400 ]; do sleep 0.05; n=$((n + 1)); done
     fi ;;
@@ -104,7 +105,17 @@ esac
 exec /bin/rm "$@"
 SH
 chmod +x "$WORKDIR/holdbin/rm"
-export RM_RELEASE="$WORKDIR/rm-released"
+export RM_RELEASE="$WORKDIR/rm-released" RM_HELD="$WORKDIR/rm-held.pid"
+# Lets a held rm go and waits for it to end, so none outlives its scenario or the suite.
+release_rm(){
+  local pid n=0
+  : > "$RM_RELEASE"
+  pid="$(cat "$RM_HELD" 2>/dev/null)"
+  [ -n "$pid" ] || return 0
+  while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 200 ]; do sleep 0.05; n=$((n + 1)); done
+  kill -0 "$pid" 2>/dev/null && bad "#5037 a held rm ended once released (pid $pid)"
+  rm -f "$RM_HELD"
+}
 
 # =================================================================================================
 # 1. Each Python caller's own gh path, three calls in one process, starts the helper once.
@@ -538,7 +549,7 @@ rm -f "$RM_RELEASE"
 out="$(PATH="$WORKDIR/holdbin:$PATH" HOLD_RM=gone served exit-held)"
 check "#5037 a helper still going at exit answered its call" "call 0 exit-held done" "$out"
 leftover "exit-held: Python waits at exit for the helper's cleanup"
-: > "$RM_RELEASE"
+release_rm
 
 # A helper whose cleanup does not finish: Python waits no longer than the helper's own limit, then
 # ends it and removes the folder itself.
@@ -550,7 +561,7 @@ took=$((SECONDS - start_s))
 check "#5037 a helper whose cleanup is held answered its call" "call 0 exit-held done" "$out"
 leftover "exit-held past the limit: Python removes the folder itself"
 check_eq "#5037 ... and the exit waited no longer than about the limit (took ${took}s)" "yes" "$([ "$took" -lt 10 ] && echo yes)"
-: > "$RM_RELEASE"
+release_rm
 
 
 echo "passed: $pass, failed: $fail"
