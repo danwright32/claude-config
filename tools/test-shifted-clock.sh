@@ -256,7 +256,8 @@ has "... while one the deadline library stopped is named stopped" "test-own-stop
 FINDDIR=""
 find_version="$(find --version 2>/dev/null)"
 if [[ "$find_version" != *GNU* ]]; then
-  FINDDIR="$WORK/gnu-find"; mkdir -p "$FINDDIR"
+  # A space in its name, as a PATH entry under Application Support has, so find_reads must quote it.
+  FINDDIR="$WORK/gnu find"; mkdir -p "$FINDDIR"
   cat > "$FINDDIR/find" <<'EOF'
 #!/usr/bin/env python3
 # Stand in for GNU find's: find <dir> -maxdepth 1 -name <name> [!] -newermt @<epoch> ...
