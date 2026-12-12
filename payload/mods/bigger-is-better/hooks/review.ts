@@ -91,7 +91,7 @@ export type Tallies = {
   through: { pairing: Pairing; jobs: number }[]
   throughElsewhere: number
   unseen: { lines: number; files: number }
-  /** The lines the watcher wrote for a call it did not judge, and those of them written because the end of a turn or of a session stopped waiting for the judgment. */
+  /** The calls the watcher did not judge, each counted once however many lines it left, and those of them the end of a turn or of a session stopped waiting for. */
   neverJudged: { calls: number; atEnd: number }
   owed: { unanswered: number; overdue: number; notDue: number }
   /** Answers to a question asked with the session's recommendation, and those Dan chose as recommended; at the judge step, each of its two answers apart. */
@@ -173,7 +173,8 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
   let crossed = 0
   let errors = 0
   const unseen = { lines: 0, files: 0 }
-  const neverJudged = { calls: 0, atEnd: 0 }
+  // Each call the watcher did not judge, and whether an end stopped waiting for it.
+  const unjudgedCalls = new Map<string, boolean>()
   const recommended: Tallies['recommended'] = { answered: 0, followed: 0, judge: { met: 0, metFollowed: 0, notMet: 0, notMetFollowed: 0 } }
   let typedTimes = 0
   const typedAt = new Set<string>()
@@ -298,8 +299,11 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
       }
     } else if (kind === 'unjudged') {
       if (inWindow(t)) {
-        neverJudged.calls += 1
-        if (l.why === 'end-wait-ran-out') neverJudged.atEnd += 1
+        // One call can leave several lines: one at an end that stopped waiting, then one when its
+        // judgment fails, or one for each checkout it could not read. A line naming no call counts by itself.
+        const id = text(l.call)
+        const key = id === undefined ? `line ${unjudgedCalls.size}` : `${text(l.session) ?? ''} ${id}`
+        unjudgedCalls.set(key, (unjudgedCalls.get(key) ?? false) || l.why === 'end-wait-ran-out')
       }
     } else if (kind === 'owed-withdrawn') {
       const id = text(l.owed)
@@ -461,7 +465,7 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
     through,
     throughElsewhere,
     unseen,
-    neverJudged,
+    neverJudged: { calls: unjudgedCalls.size, atEnd: [...unjudgedCalls.values()].filter(Boolean).length },
     owed: { unanswered, overdue, notDue },
     recommended,
     typed: { times: typedTimes, questions: typedAt.size },

@@ -2,7 +2,7 @@ import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { SMALL_EDIT_TEST_BAR, tidy } from '../hooks/passes.ts'
 import { STORE_VERSIONS_SINCE } from '../hooks/versions.ts'
-import { MERGE_ASK_AGAIN_MS, SESSION_END_HOLD_MS, SESSION_END_KEPT_MS, TURN_END_HOLD_MS, behind, pathsOf, sessionEndLimit } from '../hooks/watcher.ts'
+import { MERGE_ASK_AGAIN_MS, SESSION_END_HOLD_MS, SESSION_END_KEPT_MS, TURN_END_HOLD_MS, TURN_END_KEPT_MS, behind, pathsOf, sessionEndLimit, turnEndLimit } from '../hooks/watcher.ts'
 import { TWO } from './fixtures.ts'
 import { API_MERGE_FIXTURES } from './mod-kit/tests/api-merge-fixtures.ts'
 import { APP, KIT, OLD_RELEASE, T0, answered, onBranch, start, treeWorld, type R, type T$, type TW } from './world.ts'
@@ -571,7 +571,7 @@ for (const [name, breakIt, words] of [
       expect(w.logs.filter(l => l.startsWith(`${FAILED}judge an Edit call it watched`))).toHaveLength(n)
     }
     expect(JSON.stringify(lines(w, 'unjudged')[0])).toContain(words)
-    expect(lines(w, 'unjudged')[0]).toMatchObject({ tool: 'Edit', agent: null })
+    expect(lines(w, 'unjudged')[0]).toMatchObject({ tool: 'Edit', call: 'c1', agent: null })
     expect(held(w)).toEqual([])
   })
 
@@ -1091,7 +1091,7 @@ test('R28: a reading of one checkout that fails ends neither the reading of the 
   expect(lines(w, 'unseen-change').map(l => [l.subject, l.files])).toEqual([[`${BILLING}@7-other-job`, ['lib/x.ts']]])
   expect(lines(w, 'pass-ended').map(l => l.subject)).toEqual([`issue:${APP}#12`])
   expect(lines(w, 'unjudged')).toHaveLength(1)
-  expect(lines(w, 'unjudged')[0]).toMatchObject({ tool: 'Bash', root: APP })
+  expect(lines(w, 'unjudged')[0]).toMatchObject({ tool: 'Bash', call: 'c1', root: APP })
   const said = w.logs.filter(l => l.startsWith(FAILED))
   expect(said).toHaveLength(1)
   expect(said[0]).toContain(`${FAILED}judge a Bash call it watched in ${APP} (git could not read the status of ${APP}: fatal: index file corrupt)`)
@@ -1115,7 +1115,7 @@ test('R28: a checkout whose branch cannot be read ends neither the reading of th
   await w.call($, 'Bash', { command })
   expect(w.reads.status.map(a => a[3])).toEqual([APP])
   expect(lines(w, 'pass-ended').map(l => l.subject)).toEqual([`issue:${APP}#12`])
-  expect(lines(w, 'unjudged')).toMatchObject([{ tool: 'Bash', root: BILLING }])
+  expect(lines(w, 'unjudged')).toMatchObject([{ tool: 'Bash', call: 'c1', root: BILLING }])
   const said = w.logs.filter(l => l.startsWith(FAILED))
   expect(said).toHaveLength(1)
   expect(said[0]).toContain(`${FAILED}judge a Bash call it watched in ${BILLING} (git could not say which branch ${BILLING} is on`)
@@ -1181,7 +1181,7 @@ test("a command run in a folder mod-kit cannot follow is never read as run in th
   ]
   await w.call($, 'Bash', { command })
   expect(w.reads.status).toEqual([])
-  expect(lines(w, 'unjudged')).toMatchObject([{ tool: 'Bash', why: 'unfollowed-folder', commands: 1 }])
+  expect(lines(w, 'unjudged')).toMatchObject([{ tool: 'Bash', call: 'c1', why: 'unfollowed-folder', commands: 1 }])
   const said = w.logs.filter(l => l.startsWith(FAILED))
   expect(said).toHaveLength(1)
   expect(said[0]).toContain(`${FAILED}judge 1 command of a Bash call it watched (mod-kit could not follow the folder it ran in), so what it changed is not known, and nothing was held`)
@@ -1380,4 +1380,15 @@ test('the time a session end may be held is what Claude Code has left for it les
   expect(sessionEndLimit({ ms: 0, remainingMs: 0 })).toBe(SESSION_END_HOLD_MS)
   expect(SESSION_END_HOLD_MS + SESSION_END_KEPT_MS).toBeLessThanOrEqual(1500)
   expect(TURN_END_HOLD_MS).toBeLessThanOrEqual(10_000 / 2)
+})
+
+test('the time a turn end may be held fits what Claude Code gives a hook on either kind of build, and shrinks with what is left rather than being cut', () => {
+  // A build with a JIT gives a hook 10,000 ms of its own time and one without gives 40,000.
+  expect(turnEndLimit({ ms: 10_000, remainingMs: 10_000 })).toBe(TURN_END_HOLD_MS)
+  expect(turnEndLimit({ ms: 40_000, remainingMs: 39_990 })).toBe(TURN_END_HOLD_MS)
+  expect(turnEndLimit({ ms: 10_000, remainingMs: TURN_END_KEPT_MS + 300 })).toBe(300)
+  expect(turnEndLimit({ ms: 10_000, remainingMs: TURN_END_KEPT_MS })).toBe(0)
+  expect(turnEndLimit({ ms: 10_000, remainingMs: 20 })).toBe(0)
+  expect(turnEndLimit({ ms: 0, remainingMs: Infinity })).toBe(TURN_END_HOLD_MS)
+  expect(TURN_END_HOLD_MS + TURN_END_KEPT_MS).toBeLessThanOrEqual(10_000)
 })

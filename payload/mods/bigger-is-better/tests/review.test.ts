@@ -490,19 +490,29 @@ test('#4811: the review prints how many reads of the stored offers were timed an
 })
 
 const notJudged = (at: number, session: string, rest: Record<string, unknown>) => rec('unjudged', at, session, { tool: 'Bash', agent: null, ...rest })
-const LEFT_AT_END = (end: string, waited: number) => ({ call: 'c7', why: 'end-wait-ran-out', end, waited, files: [] })
+const LEFT_AT_END = (end: string, waited: number, call = 'c7') => ({ call, why: 'end-wait-ran-out', end, waited, files: [] })
 
 test('#4333: the review counts the calls the watcher never judged, and apart those still unjudged when their turn or session ended', () => {
   const events = read([
     ...EVENTS,
     notJudged(NOW - 2 * DAY, 's5', { error: 'git could not say whether src/a.ts is ignored' }),
     notJudged(NOW - DAY, 's6', LEFT_AT_END('session', 1000)),
-    notJudged(NOW - DAY + MIN, 's6', LEFT_AT_END('turn', 5000)),
+    notJudged(NOW - DAY + MIN, 's6', LEFT_AT_END('turn', 5000, 'c8')),
   ])
   expect(printed({ ...RECORDS, events })).toContain('  Calls the watcher never judged: 3, of them 2 still unjudged when their turn or session ended.')
   expect(printed()).toContain('  Calls the watcher never judged: 0.')
   // Counted from the day asked for, as every other line is.
   expect(printed({ ...RECORDS, events }, NONE_EXEMPT, NOW - DAY - HOUR)).toContain('  Calls the watcher never judged: 2, of them 2 still unjudged when their turn or session ended.')
+})
+
+test('#4333: a call that left more than one line is counted once, and a line naming no call counts by itself', () => {
+  // What one slow call left in a real session: its line at the turn's end, then the line of its judgment failing.
+  const twice = [notJudged(NOW - DAY, 's6', LEFT_AT_END('turn', 5000)), notJudged(NOW - DAY + MIN, 's6', { call: 'c7', root: '/w/app', error: 'git could not say which branch /w/app is on' })]
+  expect(printed({ ...RECORDS, events: read([...EVENTS, ...twice]) })).toContain('  Calls the watcher never judged: 1, of them 1 still unjudged when their turn or session ended.')
+  // The same id in another session is another call, and two lines with no id are two.
+  const apart = [...twice, notJudged(NOW - DAY, 's7', LEFT_AT_END('session', 1000)), notJudged(NOW - DAY, 's7', { error: 'x' }), notJudged(NOW - DAY, 's7', { error: 'y' })]
+  expect(printed({ ...RECORDS, events: read([...EVENTS, ...apart]) })).toContain('  Calls the watcher never judged: 4, of them 2 still unjudged when their turn or session ended.')
+  expect(weeklyLine({ ...CLEAN, events: read([...CLEAN_EVENTS, ...twice]) }, NOW)).toBe(`${HEAD}1 call it watched and never judged.${TAIL}`)
 })
 
 test('#4333, R13: the weekly line counts the calls never judged in the week, speaks for one by itself, and leaves out one older than the week', () => {

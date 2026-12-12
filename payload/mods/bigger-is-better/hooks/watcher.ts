@@ -107,7 +107,7 @@ async function sawFiles($: EngineInterface, subject: string, files: readonly str
 
 // ---- Judging one write ----
 
-type Call = { tool: string; agent: string | null; began: number }
+type Call = { tool: string; id: string | null; agent: string | null; began: number }
 
 const msg = (err: unknown) => errorText(err, MOD)
 // A failure's words for a line, where the failure itself may not read.
@@ -418,7 +418,7 @@ async function watchedCommand($: EngineInterface, call: Call, command: string, c
   // A command whose folder could not be followed is read nowhere, so it is counted and said, once
   // a call, in place of a reading of a folder it may never have run in.
   if (after.unfollowed > 0) {
-    await event($, 'unjudged', { tool: call.tool, agent: call.agent, why: 'unfollowed-folder', commands: after.unfollowed })
+    await event($, 'unjudged', { tool: call.tool, call: call.id, agent: call.agent, why: 'unfollowed-folder', commands: after.unfollowed })
     await fault(
       $,
       `judge ${after.unfollowed} ${after.unfollowed === 1 ? 'command' : 'commands'} of a Bash call it watched`,
@@ -428,7 +428,7 @@ async function watchedCommand($: EngineInterface, call: Call, command: string, c
   }
   for (const dir of after.dirs) {
     const s = await step($, `judge a Bash call it watched in ${dir}`, 'what changed there since its last reading is not known, and nothing was held', () => subjectAt($, dir))
-    if ('said' in s) await event($, 'unjudged', { tool: call.tool, agent: call.agent, root: dir, error: readable(s.err) })
+    if ('said' in s) await event($, 'unjudged', { tool: call.tool, call: call.id, agent: call.agent, root: dir, error: readable(s.err) })
     else if (s.value !== null) read.set(s.value.root, s.value)
   }
   const merges: { gh: MergeCommand; folder: string | null }[] = []
@@ -442,7 +442,7 @@ async function watchedCommand($: EngineInterface, call: Call, command: string, c
   // under. Each reading and each merge is a step of its own, so one that fails stops none of the rest.
   for (const subject of read.values()) {
     const s = await step($, `judge a Bash call it watched in ${subject.root}`, 'what changed there since its last reading is not known, and nothing was held', () => judgedStatus($, call, subject))
-    if ('said' in s) await event($, 'unjudged', { tool: call.tool, agent: call.agent, root: subject.root, error: readable(s.err) })
+    if ('said' in s) await event($, 'unjudged', { tool: call.tool, call: call.id, agent: call.agent, root: subject.root, error: readable(s.err) })
   }
   for (const m of merges) {
     const pr = m.gh.positionals[0] ?? 'of this branch'
@@ -460,11 +460,11 @@ async function watchedCommand($: EngineInterface, call: Call, command: string, c
 type Began = { ms: number } | { err: unknown }
 
 // Never throws: a call the watcher cannot judge is the guard's own failure, logged and said.
-async function watched($: EngineInterface, tool: string, input: Record<string, unknown>, agent: string | null, began: Promise<Began>): Promise<void> {
+async function watched($: EngineInterface, tool: string, id: string | null, input: Record<string, unknown>, agent: string | null, began: Promise<Began>): Promise<void> {
   const s = await step($, `judge ${/^[aeiou]/i.test(tool) ? 'an' : 'a'} ${tool} call it watched`, 'whether that change had a pass is not known, and nothing was held', async () => {
     const at = await began
     if ('err' in at) throw at.err
-    const call: Call = { tool, agent, began: at.ms }
+    const call: Call = { tool, id, agent, began: at.ms }
     const cwd = await $.session.cwd()
     if (tool === 'Bash') {
       if (typeof input.command === 'string' && input.command.trim()) await watchedCommand($, call, input.command, cwd)
@@ -472,7 +472,7 @@ async function watched($: EngineInterface, tool: string, input: Record<string, u
     }
     await judgedPaths($, call, pathsOf(input).map(p => (p.startsWith('/') ? p : `${cwd}/${p}`)), changedLines(tool, input))
   })
-  if ('said' in s) await event($, 'unjudged', { tool, agent, error: readable(s.err) })
+  if ('said' in s) await event($, 'unjudged', { tool, call: id, agent, error: readable(s.err) })
 }
 
 // Watched calls are judged one after another, in the order they returned. What the watcher keeps
@@ -504,7 +504,7 @@ function judgedOnce($: EngineInterface, call: Returned): void {
   )
   judging = behind(judging, async () => {
     try {
-      await watched($, call.tool, call.input, call.agent, began)
+      await watched($, call.tool, call.id, call.input, call.agent, began)
     } finally {
       const at = returned.indexOf(call)
       if (at >= 0) returned.splice(at, 1)
@@ -514,10 +514,13 @@ function judgedOnce($: EngineInterface, call: Returned): void {
 
 /**
  * How long the end of a turn with nobody at the prompt waits for the calls before it to be judged.
- * Half the shortest time Claude Code gives a hook of its own, so the wait ends itself, with time to
- * write its lines, and is never cut (#4333).
+ * Half the shortest time Claude Code gives a hook of its own (10,000 ms on a build with a JIT,
+ * 40,000 on one without), since the wait is a clock wait and so is paid out of that time: the wait
+ * ends itself, with time to write its lines, and is never cut (#4333).
  */
 export const TURN_END_HOLD_MS = 5_000
+/** What a turn's end keeps of the time its hook has left, to write the line of each call left unjudged. */
+export const TURN_END_KEPT_MS = 500
 /** The longest a session's end waits for the same. */
 export const SESSION_END_HOLD_MS = 1_000
 /**
@@ -526,12 +529,17 @@ export const SESSION_END_HOLD_MS = 1_000
  */
 export const SESSION_END_KEPT_MS = 500
 
-/**
- * How long a session's end may wait: what Claude Code has left for it less what writing the lines
- * takes, and the limit at most. A `ms` of 0 is a hook nothing meters, which the limit alone bounds.
- */
-export const sessionEndLimit = (budget: { ms: number; remainingMs: number }): number =>
-  budget.ms > 0 ? Math.max(0, Math.min(SESSION_END_HOLD_MS, Math.floor(budget.remainingMs) - SESSION_END_KEPT_MS)) : SESSION_END_HOLD_MS
+type Budget = { ms: number; remainingMs: number }
+
+// What Claude Code has left for the hook less what writing the lines takes, and `limitMs` at most.
+// A `ms` of 0 is a hook nothing meters, which the limit alone bounds.
+const endLimit = (limitMs: number, keptMs: number, budget: Budget): number =>
+  budget.ms > 0 ? Math.max(0, Math.min(limitMs, Math.floor(budget.remainingMs) - keptMs)) : limitMs
+
+/** How long a turn's end may wait, read from the hook's own time as Claude Code reports it. */
+export const turnEndLimit = (budget: Budget): number => endLimit(TURN_END_HOLD_MS, TURN_END_KEPT_MS, budget)
+/** How long a session's end may wait, read from the one stretch of time the whole end is given. */
+export const sessionEndLimit = (budget: Budget): number => endLimit(SESSION_END_HOLD_MS, SESSION_END_KEPT_MS, budget)
 
 type End = 'turn' | 'session'
 
@@ -594,7 +602,7 @@ export const watcher = (on: On, _tool: OffersTool) => {
   on('turn.complete', async ($, e, next) => {
     const r = await next(e)
     if (e.agentId !== undefined || !returned.length) return r
-    if ((await headlessOf($)) !== false) await heldForJudging($, TURN_END_HOLD_MS, 'turn')
+    if ((await headlessOf($)) !== false) await heldForJudging($, turnEndLimit(next.budget), 'turn')
     return r
   })
 
