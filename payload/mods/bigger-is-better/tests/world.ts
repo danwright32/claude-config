@@ -775,7 +775,9 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     prsOnMerge?: Record<string, Record<string, unknown> | string>
     // The local branches git lists as holding commits a repository's default branch lacks, by the
     // repository's main working tree; a string is git's failure. A repository not listed has none.
-    aheadOf?: Record<string, string[] | string>
+    // A branch given by name alone has a tip committed at T0; `tip` is when another's was, in
+    // milliseconds, or the very text git prints for it.
+    aheadOf?: Record<string, (string | { branch: string; tip: number | string })[] | string>
     // The text of the Mac's project list, where it has one.
     projects?: string
   } = { kitFails: [], unreadable: [], writes: {}, pipeline: {}, helper: {}, prs: {}, headFails: [], notes: [], verdicts: {}, lists: {} }
@@ -1064,7 +1066,15 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
       // The local branches with commits a ref lacks, as `git for-each-ref --no-merged=<ref>` prints them.
       if (argv.includes('for-each-ref')) {
         const listed = tctl.aheadOf?.[t.main] ?? []
-        return typeof listed === 'string' ? answer({ exitCode: 128, stdout: '', stderr: listed }) : answer(ok(listed.map(b => `${b}\n`).join('')))
+        if (typeof listed === 'string') return answer({ exitCode: 128, stdout: '', stderr: listed })
+        // Each field the format asks for, as git prints it: the tip's commit time in seconds, then the name.
+        const format = (argv.find(a => a.startsWith('--format=')) ?? '').slice('--format='.length)
+        const line = (b: string | { branch: string; tip: number | string }) => {
+          const { branch, tip } = typeof b === 'string' ? { branch: b, tip: T0 } : b
+          const seconds = typeof tip === 'number' ? String(Math.floor(tip / 1000)) : tip
+          return `${format.replace('%(committerdate:unix)', seconds).replace('%(refname:short)', branch)}\n`
+        }
+        return answer(ok(listed.map(line).join('')))
       }
       throw new Error(`unexpected git: ${argv.join(' ')}`)
     }

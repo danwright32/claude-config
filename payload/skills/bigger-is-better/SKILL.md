@@ -376,7 +376,9 @@ and resuming this one in a new process (`claude --resume`), is what brings the g
 The guard keeps a pass for each branch a job changes, and refuses a first change made with no
 pass (#4185): an Edit, Write, NotebookEdit, MultiEdit or Bash call that would change a file there
 does not run, and the refusal says which of the ways below to take before sending the call again.
-A job already under way when the guard arrived on a Mac has a pass of its own and is not held. A
+A job already under way when the guard arrived on a Mac (a branch with a commit in the 14 days
+before, or with an open pull request) has a pass of its own and is not held; an older branch got
+none, and work picked up again on it needs a pass like any new job. A
 reviewer's branch, a repository kept under a system temp folder (a session's scratchpad
 is one), and an agent's probe in a linked worktree on no branch are written down and never
 refused, though a push from that worktree with no pass is. Put the pass

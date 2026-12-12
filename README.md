@@ -17773,8 +17773,12 @@ read once, at the start, and set or taken away later changes nothing in that ses
 started from an off one inherits it and is off too. The start writes a `switched-off` line and says
 so, the watcher still writes what it would have held, and the weekly line counts the session
 starts it was set in. At the first session start on each Mac the guard gives a pass to every job
-already under way (a branch with commits its default branch lacks, or an open pull request) and
-says how many. While that seeding is under way, for up to 10 minutes, a change held only for the
+already under way and says how many: a branch with commits its default branch lacks whose tip was
+committed in the 14 days before that start, or the branch of an open pull request whatever its age
+(Dan, 2026-12-12, #4185: "Count only branches with a commit in the last 14 days, plus open pull
+request branches (old merged branches get no pass)"). An older branch gets none, the line says how
+many there were, and work picked up again on one needs a pass like any new job. A Mac seeded
+before that rule is not seeded again and keeps the passes it was given. While that seeding is under way, for up to 10 minutes, a change held only for the
 lack of a pass is let through (`let-through`, `why: baseline-seeding`). The review script
 counts those beside the ones let through while asleep ("Let through where it would have held");
 the weekly line counts neither. At each start

@@ -12913,7 +12913,9 @@ in the issue.
   start after the mod arrives, ahead of the slower start work. It looks in every folder a
   `loaded` line names, every project of `~/.claude/projects.local.txt` and the folder the
   session started in, and gives a pass of kind `predates-guard` to every local branch with
-  commits its default branch lacks and to the head branch of every open pull request gh lists.
+  commits its default branch lacks whose tip was committed in the 14 days before the seeding,
+  and to the head branch of every open pull request gh lists ("Which branches the baseline
+  counts" below).
   A folder under a system temp folder or no longer on disk is left out before mod-kit is asked
   about it, and a checkout git can name no main working tree for is said ("find the repository
   of ...") and named in the line's list of what could not be read. The start that took the
@@ -12928,9 +12930,36 @@ in the issue.
   are still refused, and so is a call sent before the start has written the marker. The weekly
   review counts these under "At the first change". A branch whose stored pass ended at a merge
   gets none, and a repository git could not list is said and not tried again, since a later try
-  would seed jobs begun after the day. In a squash merge repository an old merged branch still on disk reads as
-  a job and gets a pass: that is the choice that refuses less, and it is listed for Dan in the
-  pull request.
+  would seed jobs begun after the day.
+- **Which branches the baseline counts.** As first built it passed every local branch with
+  commits its default branch lacks. In a squash merge repository an old merged branch still on
+  disk holds such commits for ever, so that rule passed 127 of this repository's 134 local
+  branches on the work MacBook. Dan's answer of 2026-12-12 (#4185): "Count only branches with a
+  commit in the last 14 days, plus open pull request branches (old merged branches get no
+  pass)". So a local branch counts only when its tip was committed no more than
+  `BASELINE_RECENT_DAYS` (14) days before the seeding: the tip's committer time, read with
+  `git for-each-ref --format='%(committerdate:unix) %(refname:short)'`, against the clock's
+  reading when the seeding began (`$.clock.now()`, which a test sets). Exactly 14 days counts,
+  and so does a tip committed after that reading by a clock that differs. The head branch of an
+  open pull request counts whatever its age. A line of git's with no time to read is never
+  taken for a recent branch: the repository is said as one whose branches could not be read,
+  and no branch there gets a pass. An older branch with no open pull request gets none, the
+  `baseline` line counts those under `old` beside `days`, the window it was seeded with, and
+  the line to Dan says how many and that work picked up again on one needs a pass first. A
+  `seeded` line's `why` is `recent-commit` or `open-pull-request`; a line written before this
+  rule says `commits-ahead`.
+- **A Mac seeded before this rule keeps what it was given.** The baseline runs once on a Mac
+  and is not run again for the new rule: the passes the older rule gave, old merged branches
+  included, stand until each branch's pull request merges. A seeded pass is a lasting one,
+  which the clearing out of old passes leaves alone until it has ended, so the pass of a branch
+  that never merges again stays, and nothing withdraws it. The work MacBook was seeded on
+  2026-12-12 at 10:47 AM ET under the older rule.
+- **Where 14 days lands here**, read on the work MacBook on 2026-12-12 at about 11:25 AM ET
+  from this repository's 128 local branches with commits `origin/main` lacks: 95 had a tip
+  committed in the last 14 days and 33 were older, none of the 33 with an open pull request;
+  4 tips were between 12 and 16 days old. So the rule gives 33 fewer passes there than the
+  older one, and the 95 are mostly branches merged by a squash in the last two weeks, which
+  still read as under way. Not measured: any other repository, and the personal MacBook.
 - **A settled design spec that records no how far round is refused** by the maker, as
   [a settled design binds its pick](#a-settled-design-binds-its-pick-4183-built-2026-12-03)
   now says. Phase 7 shipped it as a warning.
@@ -13039,10 +13068,19 @@ and the push of what was let through) failed 5 of their 6 checks.
   `baseline` line was written about 0.8 seconds after `loaded`, and a Write sent 50 ms after
   the start was judged before it and held. Since the review's fixes such a Write is let through
   while the seeding runs, as the second run showed in five proofs, and only a call sent before
-  the start has written its marker is still held.
+  the start has written its marker is still held. Since the baseline counts a branch by its
+  age (the fourth run): beside that branch the home's repository held one whose tip real git
+  had committed 30 days before, with no pull request. The `baseline` line read 1 job and
+  `old: 1`, the session was shown "gave no pass to the 1 older branch", and a Write on the old
+  branch in a second session was held (`why: no-pass`). Given the guard as it stood at bf99697
+  the same proof failed: the old branch got a pass and the Write ran.
 - **Never refused.** A Write on `probe-12-throwaway`, one in a repository under
   `/var/folders/.../T`, and a subagent's in a linked worktree on no branch each ran and wrote
   one `not-judged` line (`reviewer-branch`, `scratch-repository`, `worktree-on-no-branch`).
+  Since rule 2 covers every `review/` branch (the fourth run): a Write on
+  `review/12-1-lab-clean`, in a second session of the first of those homes, ran and wrote one
+  `not-judged` line (`reviewer-branch`). Given the guard as it stood at bf99697 that Write was
+  held.
 - **A push of what was let through** (the third run). A subagent wrote a file in a linked
   worktree on no branch, and its `git push origin HEAD:refs/heads/quick-fix` from there was
   answered "Held by the bigger is better guard: this pushes from the detached checkout

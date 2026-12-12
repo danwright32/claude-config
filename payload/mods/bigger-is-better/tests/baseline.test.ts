@@ -25,28 +25,99 @@ const said = (w: TW) => w.logs.filter(l => l.includes('now refuses a first chang
 const failures = (w: TW) => w.logs.filter(l => l.startsWith(FAILED))
 const edit = (w: TW, $: T$, file = FILE) => w.call($, 'Edit', { file_path: file, old_string: 'a', new_string: 'b' })
 const iso = (ms: number) => new Date(ms).toISOString()
+const DAY = 24 * 60 * 60 * 1000
 
-test('R14: at the first session start on a Mac every branch with commits ahead of its default branch or an open pull request gets a pass of its own kind, one line says how many, and a change there is not held', KIT, async ($, on) => {
+test('R14: at the first session start on a Mac every branch whose tip was committed in the last 14 days, and every branch with an open pull request, gets a pass of its own kind, an older branch gets none, one line says how many of each, and a change on a passed branch is not held', KIT, async ($, on) => {
   const w = mac($, on)
-  w.tctl.aheadOf = { [APP]: ['12-faster-report', 'spike-layout', 'main'] }
-  w.tctl.lists['*'] = [{ number: 40, headRefName: '31-export' }, { number: 41, headRefName: '12-faster-report' }]
+  w.tctl.aheadOf = {
+    [APP]: ['12-faster-report', { branch: 'spike-layout', tip: T0 - 3 * DAY }, 'main', { branch: '3-old-idea', tip: T0 - 40 * DAY }, { branch: '5-old-with-pr', tip: T0 - 90 * DAY }, { branch: '6-merged-long-ago', tip: T0 - 15 * DAY }],
+  }
+  w.tctl.lists['*'] = [{ number: 40, headRefName: '31-export' }, { number: 41, headRefName: '12-faster-report' }, { number: 42, headRefName: '5-old-with-pr' }]
   await start($, w)
-  expect(passes(w).map(p => p.subject).sort()).toEqual([`${APP}@12-faster-report`, `${APP}@31-export`, `${APP}@spike-layout`])
+  expect(passes(w).map(p => p.subject).sort()).toEqual([`${APP}@12-faster-report`, `${APP}@31-export`, `${APP}@5-old-with-pr`, `${APP}@spike-layout`])
   for (const p of passes(w)) expect(p).toMatchObject({ v: 1, kind: 'predates-guard', from: 'tool', lasting: true, agent: null, session: 's1' })
   expect(seededLines(w).map(l => [l.subject, l.why]).sort()).toEqual([
-    [`${APP}@12-faster-report`, 'commits-ahead'],
+    [`${APP}@12-faster-report`, 'recent-commit'],
     [`${APP}@31-export`, 'open-pull-request'],
-    [`${APP}@spike-layout`, 'commits-ahead'],
+    [`${APP}@5-old-with-pr`, 'open-pull-request'],
+    [`${APP}@spike-layout`, 'recent-commit'],
   ])
   expect(baselineLines(w)).toHaveLength(1)
-  expect(baselineLines(w)[0]).toMatchObject({ jobs: 3, repositories: 1, unread: 0, unlisted: 0 })
-  expect(said(w)).toEqual([baselineSaid({ jobs: 3, repositories: 1, unread: [], unlisted: [] })])
-  expect(said(w)[0]).toContain('gave a pass to the 3 jobs already under way here, in 1 repository')
-  expect(w.limits.find(l => l.argv.includes('for-each-ref'))?.argv).toContain('--no-merged=refs/remotes/origin/main')
-  expect(w.store[BASELINE_KEY]).toMatchObject({ v: 1, done: true, jobs: 3, repositories: 1 })
+  expect(baselineLines(w)[0]).toMatchObject({ jobs: 4, old: 2, days: 14, repositories: 1, unread: 0, unlisted: 0 })
+  expect(said(w)).toEqual([baselineSaid({ jobs: 4, old: 2, repositories: 1, unread: [], unlisted: [] })])
+  expect(said(w)[0]).toContain('gave a pass to the 4 jobs already under way here, in 1 repository')
+  expect(said(w)[0]).toContain('each is a branch with a commit of its own in the last 14 days, or with an open pull request')
+  expect(said(w)[0]).toContain('It gave no pass to the 2 older branches')
+  const listing = w.limits.find(l => l.argv.includes('for-each-ref'))?.argv
+  expect(listing).toContain('--no-merged=refs/remotes/origin/main')
+  expect(listing).toContain('--format=%(committerdate:unix) %(refname:short)')
+  expect(w.store[BASELINE_KEY]).toMatchObject({ v: 1, done: true, jobs: 4, repositories: 1 })
   expect(await edit(w, $)).toEqual(RAN)
   expect(w.events().filter(l => l.kind === 'held')).toEqual([])
   expect(failures(w)).toEqual([])
+})
+
+test('an older branch with no open pull request gets no pass from the baseline: a first change there is refused, and the line names how to carry on', KIT, async ($, on) => {
+  const w = mac($, on, '3-old-idea', [3])
+  w.tctl.aheadOf = { [APP]: [{ branch: '3-old-idea', tip: T0 - 40 * DAY }] }
+  await start($, w)
+  expect(passes(w)).toEqual([])
+  expect(seededLines(w)).toEqual([])
+  expect(baselineLines(w)[0]).toMatchObject({ jobs: 0, old: 1 })
+  expect(said(w)).toEqual([baselineSaid({ jobs: 0, old: 1, repositories: 1, unread: [], unlisted: [] })])
+  expect(said(w)[0]).toContain('found no job already under way here')
+  expect(said(w)[0]).toContain('It gave no pass to the 1 older branch there, which has no commit in the last 14 days and no open pull request: work picked up again on it needs a pass first, like a job that starts now.')
+  expect((await edit(w, $)).deny).toContain('3-old-idea in app, which has no pass')
+})
+
+// The 14 days run from the tip's commit time to the clock's reading when the baseline is seeded,
+// so each side of the line is reached by moving the tip and by moving the clock.
+const EDGE: [string, number, number, boolean][] = [
+  ['a tip committed 14 days to the second before the seeding', T0 - 14 * DAY, 0, true],
+  ['a tip committed a second inside the 14 days', T0 - 14 * DAY + 1000, 0, true],
+  ['a tip committed a second past the 14 days', T0 - 14 * DAY - 1000, 0, false],
+  ['a tip committed 13 days before a seeding that runs 2 days late', T0 - 13 * DAY, 2 * DAY, false],
+  ['a tip committed 13 days before a seeding that runs half a day late', T0 - 13 * DAY, DAY / 2, true],
+  ['a tip committed after the seeding by this Mac\'s clock', T0 + 5 * 60 * 1000, 0, true],
+]
+for (const [name, tip, late, isPassed] of EDGE)
+  test(`the 14 days are measured from the branch tip's commit time to when the baseline is seeded: ${name} ${isPassed ? 'gets a pass' : 'gets none'}`, KIT, async ($, on) => {
+    const w = mac($, on, 'spike-layout', [])
+    w.tctl.aheadOf = { [APP]: [{ branch: 'spike-layout', tip }] }
+    if (late > 0) await w.clock.advance(late)
+    await start($, w)
+    expect(passes(w).map(p => p.subject)).toEqual(isPassed ? [`${APP}@spike-layout`] : [])
+    expect(baselineLines(w)[0]).toMatchObject(isPassed ? { jobs: 1, old: 0 } : { jobs: 0, old: 1 })
+    const first = await edit(w, $)
+    if (isPassed) expect(first).toEqual(RAN)
+    else expect(first.deny).toContain('which has no pass')
+  })
+
+for (const tip of ['', 'soon', '-5', '1.5', '17e9', '0x10'])
+  test(`R13: a branch whose tip git gives no commit time for (${JSON.stringify(tip)}) is never taken for a recent one: the repository is said as one whose branches could not be read, and no branch there gets a pass`, KIT, async ($, on) => {
+    const w = mac($, on)
+    w.tctl.aheadOf = { [APP]: ['12-faster-report', { branch: 'spike-layout', tip }] }
+    await start($, w)
+    expect(passes(w)).toEqual([])
+    expect(baselineLines(w)[0]).toMatchObject({ jobs: 0, old: 0, unread: 1 })
+    expect(said(w)[0]).toContain('It could not read the branches of app, so a job already under way there has no pass')
+    expect(failures(w).filter(l => l.includes('list the branches under way in app'))).toHaveLength(1)
+    expect(failures(w)[0]).toContain('spike-layout')
+    expect((await edit(w, $)).deny).toContain('which has no pass')
+  })
+
+test('a Mac whose baseline was seeded under the older rule is not seeded again and keeps the passes it gave: an old branch passed then is still passed, and git is not asked for the branches', KIT, async ($, on) => {
+  const w = mac($, on, '3-old-idea', [3])
+  const subject = `${APP}@3-old-idea`
+  w.land(BASELINE_KEY, { v: 1, at: iso(T0 - DAY), session: 's0', done: true, jobs: 1, repositories: 1 })
+  w.land(await seededKey(subject), { v: 1, subject, kind: 'predates-guard', from: 'tool', at: iso(T0 - DAY), session: 's0', headless: false, agent: null, lasting: true, used: iso(T0 - DAY) })
+  w.tctl.aheadOf = { [APP]: [{ branch: '3-old-idea', tip: T0 - 40 * DAY }] }
+  await start($, w)
+  expect(await edit(w, $)).toEqual(RAN)
+  expect(passes(w)).toHaveLength(1)
+  expect(baselineLines(w)).toEqual([])
+  expect(said(w)).toEqual([])
+  expect(w.limits.filter(l => l.argv.includes('for-each-ref'))).toEqual([])
 })
 
 test('a seeded pass is its branch\'s alone: a branch that names no issue is passed in a later session too, and no pick is counted for it', KIT, async ($, on) => {
@@ -76,11 +147,12 @@ test('the baseline is seeded once on a Mac: a second session start seeds and say
 
 test('the default branch, a branch with nothing ahead and a reviewer\'s throwaway branch get no pass: the line says no job was found, and a first change is still refused', KIT, async ($, on) => {
   const w = mac($, on)
-  w.tctl.aheadOf = { [APP]: ['main', 'review-12-1-throwaway'] }
+  w.tctl.aheadOf = { [APP]: ['main', 'review-12-1-throwaway', 'review/12-1-lab-clean'] }
+  w.tctl.lists['*'] = [{ number: 43, headRefName: 'review/12-2-lab-clean' }]
   await start($, w)
   expect(passes(w)).toEqual([])
   expect(seededLines(w)).toEqual([])
-  expect(said(w)).toEqual([baselineSaid({ jobs: 0, repositories: 1, unread: [], unlisted: [] })])
+  expect(said(w)).toEqual([baselineSaid({ jobs: 0, old: 0, repositories: 1, unread: [], unlisted: [] })])
   expect(said(w)[0]).toContain('found no job already under way here')
   expect((await edit(w, $)).deny).toContain('which has no pass')
   expect(w.store[BASELINE_KEY]).toMatchObject({ done: true, jobs: 0 })
@@ -202,7 +274,7 @@ test('R13: a repository whose branches git cannot list and one whose pull reques
   await start($, w)
   expect(passes(w).map(p => p.subject)).toEqual([`${SITE}@7-nav`])
   expect(baselineLines(w)[0]).toMatchObject({ jobs: 1, repositories: 2, unread: 1, unlisted: 1 })
-  expect(said(w)).toEqual([baselineSaid({ jobs: 1, repositories: 2, unread: ['app'], unlisted: ['site'] })])
+  expect(said(w)).toEqual([baselineSaid({ jobs: 1, old: 0, repositories: 2, unread: ['app'], unlisted: ['site'] })])
   expect(said(w)[0]).toContain('It could not read the branches of app, so a job already under way there has no pass')
   expect(said(w)[0]).toContain('GitHub did not list the open pull requests of site')
   expect(w.store[BASELINE_KEY]).toMatchObject({ done: true })
@@ -218,7 +290,7 @@ test('R13: a checkout git cannot place is said as one whose branches could not b
   await start($, w)
   expect(passes(w).map(p => p.subject)).toEqual([`${APP}@12-faster-report`])
   expect(baselineLines(w)[0]).toMatchObject({ jobs: 1, repositories: 1, unread: 1 })
-  expect(said(w)).toEqual([baselineSaid({ jobs: 1, repositories: 1, unread: ['site'], unlisted: [] })])
+  expect(said(w)).toEqual([baselineSaid({ jobs: 1, old: 0, repositories: 1, unread: ['site'], unlisted: [] })])
   expect(said(w)[0]).toContain('It could not read the branches of site, so a job already under way there has no pass')
   expect(failures(w).filter(l => l.includes('find the repository of site'))).toHaveLength(1)
   expect(failures(w)[0]).toContain('git could not list its worktrees')

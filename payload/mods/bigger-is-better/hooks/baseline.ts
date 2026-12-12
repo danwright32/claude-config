@@ -3,7 +3,10 @@
 // Once on each Mac, at the first session start that finds no record of it, every job already under
 // way gets a pass of its own kind (`predates-guard`), so the refusal at the first change holds none
 // of them and none is counted as picked. A job is a local branch of a repository that holds
-// commits its default branch lacks, or the branch of an open pull request. The repositories looked
+// commits its default branch lacks and whose tip was committed in the BASELINE_RECENT_DAYS days
+// before the seeding, or the branch of an open pull request whatever its age. An older branch with
+// no open pull request gets no pass, since a branch merged by a squash still holds commits its
+// default branch lacks, and the run says how many there were. The repositories looked
 // in are the ones this Mac's sessions are known to work in: each folder the events file says a
 // session started in, each project of the Mac's project list, and the folder this session started
 // in. One whose main working tree is under a system temp folder is left out, since nothing there is
@@ -35,6 +38,9 @@ import { inTemp } from './watcher.ts'
 export const BASELINE_KEY = 'baseline:seeded'
 /** How long a seeding that never finished stands before another session start takes it over. */
 export const BASELINE_RETAKE_MS = 10 * 60 * 1000
+/** How many days before the seeding a branch's tip may have been committed for the branch to count as under way. */
+export const BASELINE_RECENT_DAYS = 14
+const RECENT_MS = BASELINE_RECENT_DAYS * 24 * 60 * 60 * 1000
 /** The Mac's project list, under the home folder. */
 export const PROJECTS_FILE = '.claude/projects.local.txt'
 // The most open pull requests asked of one repository, and the longest gh is waited on for them.
@@ -51,15 +57,22 @@ export const projectsIn = (text: string, home: string): string[] =>
 const many = (n: number, one: string, more: string) => `${n} ${n === 1 ? one : more}`
 const listed = (names: readonly string[]) => (names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(', '))
 
-/** What Dan is told once the baseline is seeded: how many jobs got a pass, and what could not be read. */
-export const baselineSaid = (b: { jobs: number; repositories: number; unread: readonly string[]; unlisted: readonly string[] }): string => {
+/**
+ * What Dan is told once the baseline is seeded: how many jobs got a pass, how many older branches
+ * (`old`) got none, and what could not be read.
+ */
+export const baselineSaid = (b: { jobs: number; old: number; repositories: number; unread: readonly string[]; unlisted: readonly string[] }): string => {
   const found =
     b.jobs > 0
-      ? `It gave a pass to the ${many(b.jobs, 'job', 'jobs')} already under way here, in ${many(b.repositories, 'repository', 'repositories')}, so none of them is held: each is a branch with commits ahead of its default branch, or with an open pull request. A job that starts from now on needs a pick.`
+      ? `It gave a pass to the ${many(b.jobs, 'job', 'jobs')} already under way here, in ${many(b.repositories, 'repository', 'repositories')}, so none of them is held: each is a branch with a commit of its own in the last ${BASELINE_RECENT_DAYS} days, or with an open pull request. A job that starts from now on needs a pick.`
       : `It found no job already under way here, in ${many(b.repositories, 'repository', 'repositories')}, so it gave no pass.`
+  const old =
+    b.old > 0
+      ? ` It gave no pass to the ${many(b.old, 'older branch', 'older branches')} there, which ${b.old === 1 ? 'has' : 'have'} no commit in the last ${BASELINE_RECENT_DAYS} days and no open pull request: work picked up again on ${b.old === 1 ? 'it' : 'one of them'} needs a pass first, like a job that starts now.`
+      : ''
   const unread = b.unread.length ? ` It could not read the branches of ${listed(b.unread)}, so a job already under way there has no pass and is held until it is claimed or declared exempt.` : ''
-  const unlisted = b.unlisted.length ? ` GitHub did not list the open pull requests of ${listed(b.unlisted)}, so only the branches with commits ahead got a pass there.` : ''
-  return `${GUARD_SAID} now refuses a first change that has no pass on this Mac. ${found}${unread}${unlisted}`
+  const unlisted = b.unlisted.length ? ` GitHub did not list the open pull requests of ${listed(b.unlisted)}, so only the branches with a commit in the last ${BASELINE_RECENT_DAYS} days got a pass there.` : ''
+  return `${GUARD_SAID} now refuses a first change that has no pass on this Mac. ${found}${old}${unread}${unlisted}`
 }
 
 const firstLine = (text: string) => text.trim().split('\n')[0] ?? ''
@@ -125,22 +138,38 @@ async function repositoriesOf($: EngineInterface, places: readonly string[]): Pr
   return { repositories: [...found.values()], unplaced }
 }
 
-type Job = { branch: string; why: 'commits-ahead' | 'open-pull-request'; pr?: number }
+type Job = { branch: string; why: 'recent-commit' | 'open-pull-request'; pr?: number }
 
-// The jobs already under way in one repository, with whether GitHub listed its open pull requests
-// (true where it has no remote to ask). Throws where git cannot list its branches.
-async function jobsOf($: EngineInterface, r: Repository): Promise<{ jobs: Job[]; isListed: boolean }> {
+// One line of the branch listing: when the branch's tip was committed, in seconds, then its name.
+const LISTING = '%(committerdate:unix) %(refname:short)'
+
+// The jobs already under way in one repository at `now`, how many older branches got none, and
+// whether GitHub listed its open pull requests (true where it has no remote to ask). Throws where
+// git cannot list its branches, or gives a line the tip's commit time cannot be read from.
+async function jobsOf($: EngineInterface, r: Repository, now: number): Promise<{ jobs: Job[]; old: number; isListed: boolean }> {
   const git = (...args: string[]) => ran($, ['git', '--no-optional-locks', '-C', r.main, ...args], { timeoutMs: GIT_MS })
   const defaultBranch = r.defaultBranch ?? 'main'
   // Where origin names the default branch its copy there is compared, since the local one can lag it.
   const ref = r.defaultBranch !== null ? `refs/remotes/origin/${r.defaultBranch}` : `refs/heads/${defaultBranch}`
-  const ahead = await git('for-each-ref', `--no-merged=${ref}`, '--format=%(refname:short)', 'refs/heads')
+  const ahead = await git('for-each-ref', `--no-merged=${ref}`, `--format=${LISTING}`, 'refs/heads')
   if (ahead.exitCode !== 0) throw new Error(firstLine(ahead.stderr) || `git exited ${ahead.exitCode}`)
   const jobs = new Map<string, Job>()
+  const old = new Set<string>()
   const isJob = (branch: string) => branch !== '' && branch !== defaultBranch && !isReviewerBranch(branch)
-  for (const branch of ahead.stdout.split('\n').map(l => l.trim())) if (isJob(branch)) jobs.set(branch, { branch, why: 'commits-ahead' })
+  for (const line of ahead.stdout.split('\n')) {
+    if (line.trim() === '') continue
+    const read = /^(\d+) (\S+)$/.exec(line.trimEnd())
+    const tip = read === null ? Number.NaN : Number(read[1]) * 1000
+    // A time that cannot be read is never taken for a recent one.
+    if (read === null || !Number.isSafeInteger(tip)) throw new Error(`git gave a line of its branches with no commit time to read: "${line.trim()}"`)
+    const branch = read[2] as string
+    if (!isJob(branch)) continue
+    // A tip committed after `now`, by a clock that differs, is recent.
+    if (now - tip <= RECENT_MS) jobs.set(branch, { branch, why: 'recent-commit' })
+    else old.add(branch)
+  }
   const remotes = await git('remote')
-  if (remotes.exitCode === 0 && remotes.stdout.trim() === '') return { jobs: [...jobs.values()], isListed: true }
+  if (remotes.exitCode === 0 && remotes.stdout.trim() === '') return { jobs: [...jobs.values()], old: old.size, isListed: true }
   let isListed = false
   try {
     const run: GhRunner = (argv, env) => ran($, argv, { cwd: r.main, timeoutMs: GH_MS, ...(env ? { env } : {}) })
@@ -151,15 +180,16 @@ async function jobsOf($: EngineInterface, r: Repository): Promise<{ jobs: Job[];
       for (const row of rows) {
         if (!isFields(row) || typeof row.headRefName !== 'string' || !isJob(row.headRefName) || jobs.has(row.headRefName)) continue
         jobs.set(row.headRefName, { branch: row.headRefName, why: 'open-pull-request', ...(typeof row.number === 'number' ? { pr: row.number } : {}) })
+        old.delete(row.headRefName)
       }
     }
   } catch {
-    // Said by the caller as pull requests GitHub did not list: the branches with commits ahead still count.
+    // Said by the caller as pull requests GitHub did not list: the branches with a recent commit still count.
   }
-  return { jobs: [...jobs.values()], isListed }
+  return { jobs: [...jobs.values()], old: old.size, isListed }
 }
 
-type Count = { jobs: number; standing: number; ended: number }
+type Count = { jobs: number; standing: number; ended: number; old: number }
 
 // One job's pass, kept unless its branch holds a pass already. Throws where the store fails.
 async function seedOne($: EngineInterface, r: Repository, job: Job, fresh: Omit<Pass, 'subject'>, count: Count): Promise<void> {
@@ -220,7 +250,7 @@ export async function seeded($: EngineInterface, cwd: string): Promise<void> {
 
     const { repositories, unplaced } = await repositoriesOf($, await placesOf($, cwd))
     const fresh: Omit<Pass, 'subject'> = { v: 1, kind: 'predates-guard', from: 'tool', at, session, headless: await headlessOf($), agent: null, lasting: true, used: at }
-    const count: Count = { jobs: 0, standing: 0, ended: 0 }
+    const count: Count = { jobs: 0, standing: 0, ended: 0, old: 0 }
     const unread: string[] = []
     const unlisted: string[] = []
     const unkept: unknown[] = []
@@ -229,12 +259,13 @@ export async function seeded($: EngineInterface, cwd: string): Promise<void> {
       unread.push(base(root))
     }
     for (const r of repositories) {
-      const read = await step($, `list the branches under way in ${base(r.main)}`, 'no job there was given a pass, and one already under way is held until it is claimed or declared exempt', () => jobsOf($, r))
+      const read = await step($, `list the branches under way in ${base(r.main)}`, 'no job there was given a pass, and one already under way is held until it is claimed or declared exempt', () => jobsOf($, r, now))
       if ('said' in read) {
         unread.push(base(r.main))
         continue
       }
       if (!read.value.isListed) unlisted.push(base(r.main))
+      count.old += read.value.old
       for (const job of read.value.jobs) {
         try {
           await seedOne($, r, job, fresh, count)
@@ -255,7 +286,7 @@ export async function seeded($: EngineInterface, cwd: string): Promise<void> {
       return true
     })
     if ('said' in finished || !finished.value) return
-    await event($, 'baseline', { ...count, repositories: repositories.length, unread: unread.length, unlisted: unlisted.length, unkept: unkept.length })
-    await $.ui.log(baselineSaid({ jobs: count.jobs, repositories: repositories.length, unread, unlisted }))
+    await event($, 'baseline', { ...count, days: BASELINE_RECENT_DAYS, repositories: repositories.length, unread: unread.length, unlisted: unlisted.length, unkept: unkept.length })
+    await $.ui.log(baselineSaid({ jobs: count.jobs, old: count.old, repositories: repositories.length, unread, unlisted }))
   })
 }

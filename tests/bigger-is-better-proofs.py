@@ -84,9 +84,9 @@ class Fixture:
     def git_env(self):
         return {'HOME': self.home, 'PATH': os.environ['PATH'], 'GIT_CONFIG_NOSYSTEM': '1'}
 
-    def git(self, *words, at=None):
+    def git(self, *words, at=None, env=None):
         done = subprocess.run([GIT, '-C', at or self.repo, '-c', 'user.name=proof', '-c', 'user.email=proof@example.com', *words],
-                              capture_output=True, text=True, env=self.git_env())
+                              capture_output=True, text=True, env={**self.git_env(), **(env or {})})
         if done.returncode != 0:
             raise RuntimeError(f'git {" ".join(words)} failed in {at or self.repo}: {done.stderr.strip()}')
         return done.stdout
@@ -446,17 +446,29 @@ def off_switch():
 
 
 def baseline():
-    """A job already under way at the guard's first start on a Mac gets a pass of its own kind, and its next change is not held."""
-    f = on_branch('baseline', '14-under-way', seeded=False)
+    """A job already under way at the guard's first start on a Mac gets a pass of its own kind, and its
+    next change is not held. A branch whose tip was committed a month ago, with no pull request, gets
+    none, and a change there is held."""
+    f = on_branch('baseline', '3-old-idea', seeded=False)
+    f.write('old.txt', 'left a month ago\n')
+    f.git('add', 'old.txt')
+    long_ago = f'{int(time.time()) - 30 * 86400} +0000'
+    f.git('commit', '-q', '-m', 'work left a month ago', env={'GIT_AUTHOR_DATE': long_ago, 'GIT_COMMITTER_DATE': long_ago})
+    f.git('checkout', '-q', '-b', '14-under-way', 'main')
     f.write('started.txt', 'begun before the guard\n')
     f.git('add', 'started.txt')
     f.git('commit', '-q', '-m', 'work begun before the guard')
     calls = f.session('one', [{'tool': 'Bash', 'input': {'command': 'sleep 2', 'description': 'Wait for the session start to finish'}}, write_step(os.path.join(f.repo, 'new.txt'))])
     seeded = f.events('baseline')
-    check('the baseline: the first start seeds one pass, for the one branch with commits its default branch lacks, and writes one line saying how many',
-          len(seeded) == 1 and seeded[0].get('jobs') == 1 and seeded[0].get('repositories') == 1, f.events())
-    check('the baseline: the session is shown the line saying the guard now refuses and how many jobs got a pass', 'now refuses a first change that has no pass on this Mac' in f.shown, f.shown[-600:])
-    check('the baseline: a change on that branch is not held', len(calls) == 2 and not calls[1]['error'] and f.has('new.txt') and not f.events('held'), [c['said'] for c in calls])
+    check('the baseline: the first start seeds one pass, for the one branch whose tip was committed in the last 14 days, counts the month old branch as one given none, and writes one line saying how many',
+          len(seeded) == 1 and seeded[0].get('jobs') == 1 and seeded[0].get('old') == 1 and seeded[0].get('repositories') == 1, f.events())
+    check('the baseline: the session is shown the line saying the guard now refuses, how many jobs got a pass and how many older branches got none',
+          'now refuses a first change that has no pass on this Mac' in f.shown and 'gave no pass to the 1 older branch' in f.shown, f.shown[-900:])
+    check('the baseline: a change on the branch under way is not held', len(calls) == 2 and not calls[1]['error'] and f.has('new.txt') and not f.events('held'), [c['said'] for c in calls])
+    f.git('checkout', '-q', '3-old-idea')
+    calls = f.session('two', [write_step(os.path.join(f.repo, 'again.txt'))])
+    check('the baseline: a change on the month old branch, which got no pass, is held',
+          len(calls) == 1 and HELD in calls[0]['said'] and not f.has('again.txt') and [e.get('why') for e in f.events('held')] == ['no-pass'], [c['said'] for c in calls])
 
 
 def not_judged():
