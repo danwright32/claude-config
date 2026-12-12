@@ -163,12 +163,13 @@ check_eq "#5000 and nothing is left in the pipe for a later reader" "1" "$rc"
 #     status, and one that never ends (here a plain read of a pipe nobody writes, with a child of
 #     its own) is stopped with everything it started, the step named.
 # =================================================================================================
-# The ceilings are set and put back around each reap rather than given as prefixes, so the reap
-# stands where lib/unwaited-children.py reads a command.
+# Each reap's ceiling is set just before it and put back straight after it, so every other wait here
+# keeps the hang ceiling, and it is not given as a prefix, so the reap stands where
+# lib/unwaited-children.py reads a command.
 hang_was="$HANG_S"
 bash -c 'exit 3' &
 ends=$!
-HANG_S=5; FIFO_GATE_FAILED=""; fifo_gate_reap "$ends" "a process that ends"; rc=$?
+HANG_S=5; FIFO_GATE_FAILED=""; fifo_gate_reap "$ends" "a process that ends"; rc=$?; HANG_S="$hang_was"
 check_eq "#5000 reaping a process that ends gives its own status" "3" "$rc"
 fifo_gate_make "$WORKDIR/stuck"
 bash -c 'sleep 120 & echo "$!" > "$2"; read -r _ < "$1"' _ "$WORKDIR/stuck" "$WORKDIR/stuck.kid" 2>/dev/null &
@@ -176,7 +177,7 @@ stuck=$!
 hang_wait '[ -s "$WORKDIR/stuck.kid" ]'
 kid="$(cat "$WORKDIR/stuck.kid" 2>/dev/null)"
 t0=$SECONDS
-HANG_S=1; fifo_gate_reap "$stuck" "a process stuck at a pipe" 2> "$WORKDIR/reap.err"; rc=$?
+HANG_S=1; fifo_gate_reap "$stuck" "a process stuck at a pipe" 2> "$WORKDIR/reap.err"; rc=$?; HANG_S="$hang_was"
 took=$((SECONDS - t0))
 check_eq "#5000 reaping a process that never ends fails at the ceiling, naming the step" \
   "124|fifo gate: a process stuck at a pipe: process $stuck had not ended within 1s, so it was stopped with everything it started" \
@@ -187,7 +188,7 @@ check_eq "#5000 and the process and the child it started are gone" "gone gone" \
 bash -c 'read -r _ < "$1"' _ "$WORKDIR/stuck" 2>/dev/null &
 stuck=$!
 t0=$SECONDS
-HANG_S="$hang_was"; FIFO_GATE_FAILED="the gate before"; fifo_gate_reap "$stuck" "a process after a failed gate" 2> "$WORKDIR/reap.err"; rc=$?
+FIFO_GATE_FAILED="the gate before"; fifo_gate_reap "$stuck" "a process after a failed gate" 2> "$WORKDIR/reap.err"; rc=$?
 took=$((SECONDS - t0))
 FIFO_GATE_FAILED=""
 check_eq "#5000 once a gate has failed a reap gets one second, not the ceiling, and names the gate that failed" \
