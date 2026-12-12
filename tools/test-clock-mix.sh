@@ -156,7 +156,7 @@ exits "a root that is not a folder cannot be scanned" 2 "$rc" "$out"
 scan locked 'tick'
 chmod 000 "$WORK/t/test-locked.sh"
 if [ -r "$WORK/t/test-locked.sh" ]; then
-  echo "UNMEASURED: $WORK/t/test-locked.sh is still readable with no permissions (run as root?), so an unreadable suite cannot be made here."
+  echo "SUITE-PART-UNMEASURED an unreadable listed suite: $WORK/t/test-locked.sh is still readable with no permissions (run as root?), so one cannot be made here"
 else
   out="$(printf 't/test-locked.sh\n' | python3 -B "$TOOL" --root "$WORK" 2>&1)"; rc=$?
   exits "a listed suite that cannot be read stops the scan as unable to run, not as a finding" 2 "$rc" "$out"
