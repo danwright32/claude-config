@@ -103,6 +103,66 @@ test('the repositories looked in are the folders the events file says sessions s
   expect(failures(w)).toEqual([])
 })
 
+test('a folder under a system temp folder and a folder no longer on disk are left out before mod-kit is asked where they are', KIT, async ($, on) => {
+  const w = treeWorld($, on, { unseeded: true })
+  w.trees[APP] = onBranch('main', [])
+  w.trees[SITE] = onBranch('7-nav', [7], { main: SITE })
+  w.trees[SCRATCH] = onBranch('x', [], { main: SCRATCH })
+  w.tctl.aheadOf = { [SITE]: ['7-nav'], [SCRATCH]: ['x'] }
+  w.tctl.projects = '- `~/Apps/Gone`: a project that is not on disk.'
+  const loaded = [`${SITE}/src`, SCRATCH, '/private/var/folders/3z/g1qn46g5/T/tmp.Jx3/clone1', '/w/removed/src', '/tmp/claude-suite/7/run']
+  w.appended[`${w.dir}/events.jsonl`] = loaded.map(cwd => `${JSON.stringify({ v: 1, kind: 'loaded', cwd })}\n`).join('')
+  await start($, w)
+  expect(w.reads.branch).toContain(`${SITE}/src`)
+  for (const left of [SCRATCH, '/private/var/folders/3z/g1qn46g5/T/tmp.Jx3/clone1', '/w/removed/src', '/tmp/claude-suite/7/run', `${HOME}/Apps/Gone`]) expect(w.reads.branch).not.toContain(left)
+  expect(passes(w).map(p => p.subject)).toEqual([`${SITE}@7-nav`])
+  expect(baselineLines(w)[0]).toMatchObject({ jobs: 1, repositories: 2 })
+  expect(failures(w)).toEqual([])
+})
+
+test('work in flight is not held while the baseline is being seeded: a first change with no pass sent before the seeding ends runs with a let-through line saying why, and gets its pass when the seeding ends', KIT, async ($, on) => {
+  const w = mac($, on)
+  w.tctl.aheadOf = { [APP]: ['12-faster-report'] }
+  // GitHub is slow to list the pull requests, so the seeding is still under way when the change is sent.
+  w.tctl.hangs = argv => argv[0] === 'gh' && argv.includes('list')
+  await $.session.start({ cwd: APP, surface: 'cli', isInteractive: true } as never)
+  await w.clock.advance(1_000)
+  expect(w.store[BASELINE_KEY]).toMatchObject({ done: false })
+  expect(passes(w)).toEqual([])
+  expect(await $.tool.call({ tool: 'Edit', tool_use_id: 'c1', file_path: FILE, old_string: 'a', new_string: 'b' } as never)).toEqual(RAN)
+  await w.clock.settle()
+  const through = w.events().filter(l => l.kind === 'let-through')
+  expect(through).toHaveLength(1)
+  expect(through[0]).toMatchObject({ subject: `${APP}@12-faster-report`, tool: 'Edit', file: 'src/report.ts', why: 'baseline-seeding', held: 'no-pass', agent: null })
+  expect(w.events().filter(l => l.kind === 'held')).toEqual([])
+  // gh is given up on at its own limit, for each account asked, and the seeding ends.
+  await w.clock.advance(120_000)
+  await w.clock.settle()
+  expect(w.store[BASELINE_KEY]).toMatchObject({ done: true, jobs: 1 })
+  expect(passes(w)).toHaveLength(1)
+  expect(await edit(w, $)).toEqual(RAN)
+  expect(w.events().filter(l => l.kind === 'let-through')).toHaveLength(1)
+})
+
+test('a seeding another session left unfinished lets a first change with no pass through only until its retake time, and one held for any other reason is refused throughout', KIT, async ($, on) => {
+  const w = mac($, on)
+  w.land(BASELINE_KEY, { v: 1, at: iso(T0 - 1000), session: 's0', done: false })
+  await start($, w)
+  expect(await edit(w, $)).toEqual(RAN)
+  expect(await edit(w, $, `${APP}/src/other.ts`)).toEqual(RAN)
+  expect(w.events().filter(l => l.kind === 'let-through').map(l => [l.why, l.held])).toEqual([['baseline-seeding', 'no-pass']])
+  expect(w.events().filter(l => l.kind === 'would-have-held')).toHaveLength(1)
+  // A pass that ended is a job that finished, which no baseline passes again.
+  const ended = { v: 1, subject: `${APP}@8-old-job`, kind: 'released', from: 'tool', at: iso(T0 - 5000), session: 's0', headless: true, agent: null, lasting: true, used: iso(T0 - 5000), ended: { at: iso(T0 - 2000), why: 'merged', pr: 30 } }
+  w.land(await passKey(ended.subject, true, 's1'), ended)
+  w.trees[APP] = onBranch('8-old-job', [8])
+  expect((await edit(w, $)).deny).toContain('whose pass has ended')
+  w.trees[APP] = onBranch('12-faster-report', [12])
+  await w.clock.advance(BASELINE_RETAKE_MS)
+  expect((await edit(w, $)).deny).toContain('which has no pass')
+  expect(w.events().filter(l => l.kind === 'held').map(l => l.why)).toEqual(['pass-ended', 'no-pass'])
+})
+
 test('projectsIn reads each project the list names by its path, from the home folder or the root, and nothing else', () => {
   const text = ['- `~/Apps/Shop`: Next.js.', '- `/w/site`: a site.', 'On this Mac: `~/not-a-row`', '- no path here', '- `relative/path`: no'].join('\n')
   expect(projectsIn(text, HOME)).toEqual([`${HOME}/Apps/Shop`, '/w/site'])

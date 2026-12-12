@@ -7,7 +7,10 @@
 // in are the ones this Mac's sessions are known to work in: each folder the events file says a
 // session started in, each project of the Mac's project list, and the folder this session started
 // in. One whose main working tree is under a system temp folder is left out, since nothing there is
-// ever refused.
+// ever refused, and a folder under a system temp folder or no longer on disk is not asked about.
+//
+// While a seeding is under way a job already under way has no pass yet. `seedingNow` says so, and
+// the refusal at the first change lets through a change held for the lack of a pass alone.
 //
 // A seeded pass is kept under its branch alone (passes.ts `seededKey`), whichever session works
 // there, and ends at its pull request's merge like any other. A branch that holds a live pass keeps
@@ -80,11 +83,25 @@ async function placesOf($: EngineInterface, cwd: string): Promise<string[]> {
 
 type Repository = { main: string; defaultBranch: string | null }
 
+// Whether a place is worth asking mod-kit about: one under a system temp folder is not, and neither
+// is one no longer on disk. A suite's sessions start in such folders by the hundred, and each ask
+// is a wait a first change sent meanwhile sits behind.
+async function standsOutsideTemp($: EngineInterface, path: string): Promise<boolean> {
+  if (inTemp(path)) return false
+  try {
+    return await $.fs.exists(path)
+  } catch {
+    // mod-kit is asked, and says whether the place is a checkout.
+    return true
+  }
+}
+
 // The repositories the places are checkouts of, each once, by its main working tree. A folder in
 // no checkout, or one git cannot place, names none.
 async function repositoriesOf($: EngineInterface, places: readonly string[]): Promise<Repository[]> {
   const found = new Map<string, Repository>()
   for (const path of places) {
+    if (!(await standsOutsideTemp($, path))) continue
     const b = await $.modkit.branch({ path })
     if (b === null || typeof b.main !== 'string' || inTemp(b.main)) continue
     const was = found.get(b.main)
@@ -161,6 +178,18 @@ async function seedOne($: EngineInterface, r: Repository, job: Job, fresh: Omit<
     `write the line of the pass it seeded for ${job.branch} in ${base(r.main)}`,
     'the pass stands, and the review does not count it',
   )
+}
+
+/**
+ * Whether this Mac's baseline is being seeded now: a session start has taken the seeding, has not
+ * finished it, and took it less than BASELINE_RETAKE_MS ago. A job already under way has no pass
+ * yet then, and gets one when the seeding ends. Throws where the store fails.
+ */
+export async function seedingNow($: EngineInterface): Promise<boolean> {
+  const mark: unknown = await $.store.get(BASELINE_KEY)
+  if (!isFields(mark) || mark.done === true || typeof mark.at !== 'string') return false
+  const at = Date.parse(mark.at)
+  return !Number.isNaN(at) && (await $.clock.now()) - at < BASELINE_RETAKE_MS
 }
 
 /**

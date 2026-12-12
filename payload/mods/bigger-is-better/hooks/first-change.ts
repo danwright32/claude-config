@@ -24,6 +24,8 @@
 //   (watcher.ts `failedAhead`) and never turned into a refusal;
 // - a session while the Mac is asleep, with a `let-through` line once a session for a subject, a
 //   reason and a tool;
+// - a change held for the lack of a pass alone while this Mac's baseline is being seeded
+//   (baseline.ts `seedingNow`), with a `let-through` line the same way;
 // - every call of a session started with OFF_ENV set, which its start writes down and says.
 //
 // A hook Claude Code cut refuses the call, through mod-kit's shared catch.
@@ -33,6 +35,7 @@
 
 import type { EngineInterface, On } from 'claude-code'
 import { isReviewerBranch } from './agents.ts'
+import { seedingNow } from './baseline.ts'
 import { CARD_GUARD, GUARD, GUARD_SAID, loadFirst, type OffersTool } from './feature.ts'
 import { cutCall } from './mod-kit/hold.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
@@ -224,13 +227,21 @@ async function judgedAhead($: EngineInterface, tool: string, id: string | null, 
     }
     const first = holds[0]
     if (first === undefined) return unplaced === undefined ? undefined : { failed: unplaced.err }
+    // What would be refused and is let through, written once a session for a reason, a subject, what held it and a tool.
+    const letThrough = async (why: 'asleep' | 'baseline-seeding'): Promise<undefined> => {
+      for (const h of holds)
+        if (await firstThisSession($, `${LET_THROUGH_KIND}\n${why}\n${h.subject.key}\n${h.why}\n${tool}`))
+          await event($, LET_THROUGH_KIND, { subject: h.subject.key, tool, ...(h.why === 'push-unpassed' ? {} : { file: h.file }), why, held: h.why, agent })
+      return undefined
+    }
     // No night has yet been seen to release a job by itself, so a session asleep is not refused:
     // refused, its workers would stop until the morning. The watcher still writes what it would
     // have held once the call has run.
-    if ((await scopeSays($, 'isAsleep')) === true) {
-      for (const h of holds) if (await firstThisSession($, `${LET_THROUGH_KIND}\n${h.subject.key}\n${h.why}\n${tool}`)) await event($, LET_THROUGH_KIND, { subject: h.subject.key, tool, file: h.file, why: 'asleep', held: h.why, agent })
-      return undefined
-    }
+    if ((await scopeSays($, 'isAsleep')) === true) return letThrough('asleep')
+    // While this Mac's baseline is being seeded a job already under way has no pass yet, so a
+    // change held for nothing but the lack of one is let through: refused, work in flight on the
+    // day would be told to make an offer for a job that gets its pass moments later.
+    if (holds.every(h => h.why === 'no-pass') && (await seedingNow($))) return letThrough('baseline-seeding')
     const ms = (await $.clock.now()) - began
     for (const h of holds)
       if (await firstThisSession($, `${h.subject.key}\n${h.why}\n${tool}`)) await event($, 'held', { subject: h.subject.key, tool, ...(h.why === 'push-unpassed' ? { built: h.built === true } : { file: h.file }), why: h.why, agent, ms })

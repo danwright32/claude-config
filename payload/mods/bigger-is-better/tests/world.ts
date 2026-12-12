@@ -792,8 +792,9 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   // returns: when it started and, once the engine stopped it, when that was, on the test clock.
   const limits: { argv: string[]; timeoutMs: number | undefined }[] = []
   const hung: Hung[] = []
-  // What the write reader was asked about a command's program, by that program, and each git status as it was run.
-  const reads = { asked: [] as string[], status: [] as string[][] }
+  // What the write reader was asked about a command's program, by that program, each git status as
+  // it was run, and each path mod-kit was asked the branch of.
+  const reads = { asked: [] as string[], status: [] as string[][], branch: [] as string[] }
   // What the reader answers when asked about one command handed a path: the program no reader
   // knows always as a run, and the command's own program as one where the test says so.
   const askedAnswer = (command: string) => {
@@ -950,6 +951,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
       if (what === 'workingTree') return answer(ok(JSON.stringify(rootOf(input.path ?? '') ?? null)))
       if (what === 'branch') {
         counts.branch += 1
+        reads.branch.push(input.path ?? '')
         const root = rootOf(input.path ?? '')
         const t = root === undefined ? undefined : trees[root]
         if (root === undefined || t === undefined) return answer(ok('null'))
