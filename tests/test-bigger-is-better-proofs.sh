@@ -139,9 +139,9 @@ mkdir -p "$TEMP/decoy" "$TEMP/decoy-home"
 decoy_before="$(decoy_state 2>&1)" || unmeasured "the unrelated repository could not be read ($(tr '\n' ' ' <<<"$decoy_before" | cut -c1-300))"
 
 # The environment a session is given holds none of the caller's git variables, read from the
-# script's own builder with them set as this run sets them below.
-env_out="$(GIT_DIR="$TEMP/decoy/.git" GIT_INDEX_FILE="$TEMP/decoy/.git/index" GIT_WORK_TREE="$TEMP/decoy" GIT_AUTHOR_NAME=caller \
-  python3 - "$DIR/bigger-is-better-proofs.py" "$WORK/unknown-name" "$TEMP/mods" "$TEMP/no-claude" 0 "$HANG_S" "$TEMP/offer.json" 2>&1 <<'PY'
+# script's own builder with them set as this run sets them below. The program is read outside the
+# substitution, which bash 3.2 cannot parse around a here document holding a quote (#1690).
+IFS= read -r -d '' env_prog <<'PY' || true
 import importlib.util
 import sys
 sys.argv = sys.argv[1:]
@@ -152,7 +152,8 @@ given = proofs.session_env('/scratch/home', ('mod-kit',), {'PATH': '/proof/bin'}
 print('git variables handed on: ' + (', '.join(sorted(k for k in given if k.startswith('GIT_'))) or 'none'))
 print('HOME=' + given.get('HOME', '') + ' PATH=' + given.get('PATH', ''))
 PY
-)"
+env_out="$(GIT_DIR="$TEMP/decoy/.git" GIT_INDEX_FILE="$TEMP/decoy/.git/index" GIT_WORK_TREE="$TEMP/decoy" GIT_AUTHOR_NAME=caller \
+  python3 -c "$env_prog" "$DIR/bigger-is-better-proofs.py" "$WORK/unknown-name" "$TEMP/mods" "$TEMP/no-claude" 0 "$HANG_S" "$TEMP/offer.json" 2>&1 </dev/null)"
 if [ "$env_out" = "git variables handed on: none
 HOME=/scratch/home PATH=/proof/bin" ]; then
   pass=$((pass + 1))

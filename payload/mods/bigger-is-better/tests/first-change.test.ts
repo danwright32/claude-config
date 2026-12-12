@@ -656,7 +656,7 @@ const MISREADS: Shape[] = [
   { name: 'an agent on review/<number>-<round>-lab-<word>', lines: 3, root: APP, tree: onBranch('review/12-1-lab-clean'), tool: 'Bash', agent: true, now: 'held' },
 ]
 
-test('the record\'s 97 misread lines are all here, 88 of them in a shape now let through and 9 in the two shapes no rule covers', () => {
+test('the record\'s 97 misread lines are all here, 88 of them in a shape now let through and 9 in shapes no rule covers', () => {
   const count = (now: (s: Shape) => boolean) => MISREADS.filter(now).reduce((sum, s) => sum + s.lines, 0)
   expect(count(() => true)).toBe(97)
   expect(count(s => s.agent)).toBe(77)
