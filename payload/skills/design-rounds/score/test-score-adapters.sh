@@ -187,7 +187,7 @@ function buildScreen(variant) {
 JS
   printf '{"open": {"Tue": 42, "Wed": 17}}\n' > "$CH/fixture.json"
   cat > "$CH/settled.json" <<'JSON'
-{"title": "Chain", "builder": "builder.js", "fixture": "fixture.json",
+{"title": "Chain", "howFar": {"none": "A fixture design, with no further direction to take it in"}, "builder": "builder.js", "fixture": "fixture.json",
  "chrome": {"captured": "chrome.html", "from": "the fixture app, 2026-10-19", "slot": "#main", "width": 600},
  "frames": [{"id": "f1", "title": "Tuesday", "width": 600, "height": 200, "variant": {"day": "Tue"}},
             {"id": "f2", "title": "Wednesday", "width": 600, "height": 200, "variant": {"day": "Wed"}}],
@@ -269,7 +269,7 @@ function buildScreen(variant) {
 JS
   printf '{"open": {"Tue": 42, "Wed": 17}}\n' > "$MC/fixture.json"
   cat > "$MC/settled.json" <<'JSON'
-{"title": "Lead validation", "builder": "builder.js", "fixture": "fixture.json",
+{"title": "Lead validation", "howFar": {"none": "A fixture design, with no further direction to take it in"}, "builder": "builder.js", "fixture": "fixture.json",
  "chromes": [{"name": "edit", "captured": "edit.html", "from": "the fixture app, edit mode, 2026-10-22", "slot": "#main", "width": 600},
              {"name": "view", "captured": "view.html", "from": "the fixture app, view mode, 2026-10-22", "slot": "#card", "width": 600}],
  "frames": [{"id": "f1", "title": "The panel, editing", "chrome": "edit", "width": 600, "height": 200, "variant": {"day": "Tue"}},
