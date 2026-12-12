@@ -307,6 +307,29 @@ fresh; DECIDE_REF=refs/heads/main decide push
   && check "#4772 a pull request run's proof needs no read of the switch" ok \
   || check "#4772 a pull request run's proof needs no read of the switch" "called: $(tr '\n' ' ' < "$C/calls")"
 
+# This repository's own switch (.claude/merge-ahead.json, claude-config#5018), served as main will
+# hold it: a run started ahead by each account it lists is stood on, by a pull request and by a
+# push to main, and one any other account started is not. tests/test-merge-line-switch.sh holds
+# the rest of the file.
+OWN_SWITCH="$DIR/../.claude/merge-ahead.json"
+own_accounts="$(jq -r '.accounts[] | strings' "$OWN_SWITCH" 2> /dev/null)"
+[ -n "$own_accounts" ] \
+  && check "#5018 this repository's own switch names the accounts whose ahead runs are stood on" ok \
+  || check "#5018 this repository's own switch names the accounts whose ahead runs are stood on" "no account could be read from $OWN_SWITCH"
+own_proof(){ # own_proof <login> -> an ahead run that login started, against this repository's switch
+  fresh; ahead_proof; cp "$OWN_SWITCH" "$C/switch.json" 2> /dev/null || rm -f "$C/switch.json"
+  mutate "run-$RUN.json" --arg a "$1" '.actor.login = $a | .triggering_actor.login = $a'; record_set actor "$1"
+}
+while IFS= read -r who; do
+  [ -n "$who" ] || continue
+  own_proof "$who"; decide
+  reused_ok "#5018 a pull request stands on an ahead run started by $who, whom this repository's switch lists" "refs/heads/merge-line/x" "$who"
+  own_proof "$who"; DECIDE_REF=refs/heads/main decide push
+  reused_ok "#5018 a push to main stands on an ahead run started by $who, whom this repository's switch lists" "refs/heads/merge-line/x" "$who"
+done <<< "$own_accounts"
+own_proof an-account-the-switch-does-not-list; decide
+full_because "#5018 an ahead run started by an account this repository's switch does not list is never stood on" "an-account-the-switch-does-not-list"
+
 # The ahead input leaves two marks, the run's name and a line of its record, and both are needed.
 # A run by hand without the input, or with it false, has neither: GitHub's own title and ahead=false.
 fresh; ahead_proof; mutate "run-$RUN.json" '.display_title = "tests"'; record_set ahead false; decide

@@ -5276,6 +5276,28 @@ tally of every outcome, outside moves and correct declines by their own names. S
 `hooks/test-merge-ahead-line.sh` for the script, section 37 of `hooks/test-merge-when-ready-line.sh`
 for the helper.
 
+This repository's own switch is `.claude/merge-ahead.json` (claude-config#5018), and it is in the
+first of two stages: the line is on and the ahead test is off (`"testAhead": false`). Every merge
+the helper makes here says the line is on, sweeps `merge-line/`, runs the missed run detector,
+records itself in that Mac's merged ledger and keeps the breaker, and a run waiting next behind
+another says once that it is not tested ahead of its turn (`ahead-off`) and builds nothing. The
+reuse step reads the same file from main for its `accounts`, so from this stage on a run started by
+hand with the ahead input on a `merge-line/` branch by `danwright32` or `dwright-pennie` can be
+stood on by a pull request run, or a push to main, of exactly its tree. Those are the accounts of
+the personal and the work MacBook, and the only authors and mergers of the 60 pull requests merged
+up to 2026-12-12. That is how the round trip (an ahead run, then a real run of the same tree
+standing on it) is seen by hand on GitHub before the second stage turns `testAhead` on, the order
+Dan chose on 2026-12-12 (claude-config#5018). `reuse_inputs` lists what the reuse decision executes
+or reads, so a pull request that changes any of it is never tested ahead: every workflow file,
+`tools/ci-reuse-green-tree.sh`, the switch itself and `hooks/lib/reuse-outcome.sh`. The switch sets
+no `brake`, and no cap on CI slots is built in its place: Dan decided on 2026-12-12
+(claude-config#5018) that the spending brake does not apply in this repository, which is public, so
+its CI is free. The brake's code still runs with its defaults once the ahead test is on. Every run
+here prices at 0 (two pull request runs priced on 2026-12-11: 140 runner minutes each, billed 0), so
+its net figure stays at 0 and never passes the tolerance. `tests/test-merge-line-switch.sh` holds
+the file to the line's own readers and to its stage, and the #5018 cases of
+`tools/test-ci-reuse-green-tree.sh` to the reuse step's reading of its accounts.
+
 A pull request whose branch is under `merge-line/`, where the line keeps the code it tests
 ahead of its turn, is never merged: the helper refuses it at its first look, in every repository,
 and `block-red-merge.sh` refuses the same for a merge made any other way, with no override. That
