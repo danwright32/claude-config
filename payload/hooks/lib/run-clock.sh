@@ -1,0 +1,41 @@
+# run-clock.sh: the clock run-all-tests.sh reads every duration on, each suite's time, its progress
+# lines and a recheck's wait (claude-config#4987). Sourced; defines run_clock and run_clock_check.
+#
+# Linux's /proc/uptime where it can be read, by the shell's own read, so a reading costs no process.
+# It never steps with the date, and a time preload cannot move it, since it is a file. Under
+# libfaketime bash's own SECONDS read the real clock for a process's first ten seconds and the
+# shifted one after: bash answers the preload's getenv from its variable table, which does not hold
+# FAKETIME yet when bash first reads the time, and libfaketime keeps that answer for ten seconds. So
+# the suites a shifted run launched at once were recorded at a year. Where there is no /proc/uptime
+# (the Mac, whose system shell no preload reaches) the clock is SECONDS.
+#
+# HOOK_TESTS_RUN_CLOCK names a file read in place of /proc/uptime, a seam for tests, which
+# run_clock_check refuses unless it holds a reading.
+
+RUN_CLOCK_FILE="${HOOK_TESTS_RUN_CLOCK:-/proc/uptime}"
+
+run_clock(){   # run_clock -> sets _rc_now to whole seconds on the run's clock
+  local _rc_u=""
+  if [ -r "$RUN_CLOCK_FILE" ] && read -r _rc_u _ < "$RUN_CLOCK_FILE" 2>/dev/null; then
+    _rc_u="${_rc_u%%.*}"
+    case "$_rc_u" in ''|*[!0-9]*) ;; *) _rc_now="$_rc_u"; return 0 ;; esac
+  fi
+  _rc_now="$SECONDS"
+}
+
+# run_clock_check: 0 when HOOK_TESTS_RUN_CLOCK is unset or names a file holding a reading; otherwise
+# says why on stderr and returns 1, so a seam nobody can read is refused rather than replaced by
+# another clock unseen (L50).
+run_clock_check(){
+  local _rc_u=""
+  [ -n "${HOOK_TESTS_RUN_CLOCK:-}" ] || return 0
+  if [ ! -r "$HOOK_TESTS_RUN_CLOCK" ] || ! read -r _rc_u _ < "$HOOK_TESTS_RUN_CLOCK" 2>/dev/null; then
+    echo "run-all-tests: HOOK_TESTS_RUN_CLOCK='$HOOK_TESTS_RUN_CLOCK' cannot be read. Refusing rather than timing every suite by another clock instead." >&2
+    return 1
+  fi
+  case "${_rc_u%%.*}" in
+    ''|*[!0-9]*)
+      echo "run-all-tests: HOOK_TESTS_RUN_CLOCK='$HOOK_TESTS_RUN_CLOCK' holds '$_rc_u', not a reading in seconds as /proc/uptime gives one. Refusing rather than timing every suite by another clock instead." >&2
+      return 1 ;;
+  esac
+}

@@ -632,7 +632,7 @@ mkdir -p "$DEP"
 cp "$RUNNER" "$DEP/run-all-tests.sh"
 # The libraries it cannot run without, as an installed copy always has them beside it (#1948,
 # #2156: the list of throwaway records every suite is handed).
-python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$DEP/lib" whole-number.sh suite-isolation.sh pid-lock.sh >/dev/null \
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$DEP/lib" whole-number.sh suite-isolation.sh pid-lock.sh run-clock.sh >/dev/null \
   || check "#2204 the runner's helpers could be installed with what they source" "the install refused"
 mk_suite "$DEP" plain 0
 mk_notrun_suite "$DEP" auditsrepo "needs the repository, and there is none here"

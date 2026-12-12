@@ -51,6 +51,8 @@
 #   HOOK_TESTS_SUITE_SECONDS  a directory, set for tests (#4116): a suite with a file there, named as its
 #                             record is, has that file's whole number of seconds read as its time in
 #                             place of the clock; every other suite is timed by the clock
+#   HOOK_TESTS_RUN_CLOCK      a file, set for tests (#4987): read in place of /proc/uptime as the
+#                             clock every duration is measured on (lib/run-clock.sh)
 #   HOOK_TESTS_JOB_STARTED    the epoch second the CI job started, recorded by the workflow's first step
 #   HOOK_TESTS_JOBS           how many suites run at once
 #   HOOK_TESTS_BUDGET         processes this whole run may have in flight (default: the cores up
@@ -226,7 +228,7 @@ FAIL_DETAIL_MAX="${HOOK_TESTS_FAIL_DETAIL_MAX:-40}"
 # On by default because the cost is paid only by a run that is already red, and off inside the
 # recheck itself so a suite that fails every time cannot recurse.
 FLAKE_RECHECK="${HOOK_TESTS_FLAKE_RECHECK:-1}"
-# The floor on how long a recheck may take, in SECONDS on the clock. Raised to three times what the
+# The floor on how long a recheck may take, in seconds on the run clock. Raised to three times what the
 # suite measured on its first run, so a slow suite is not called hung for being slow, and a suite
 # with no measurement at all still has this bound. It was a count of polls until #1901, printed as
 # seconds: an allowance of 200 with a poll of 0.05 gave up after ten seconds and said 200, and on a
@@ -277,7 +279,7 @@ esac
 # so the time a case leaves before its deadline is SET rather than whatever the machine has left of
 # it once this run has started and the suite has run once: counted on the real clock, a busy Mac
 # spent all of a two second deadline before the recheck it was testing began (L290). The wait
-# itself stays on SECONDS, so a recheck held to a deadline still really waits for the time left.
+# itself stays on the run clock, so a recheck held to a deadline still really waits for the time left.
 # Refused when it is not an epoch second, for the same reason as the deadline (L50).
 case "${HOOK_TESTS_NOW:-}" in
   *[!0-9]*)
@@ -285,6 +287,10 @@ case "${HOOK_TESTS_NOW:-}" in
     exit 1 ;;
 esac
 run_now() { if [ -n "${HOOK_TESTS_NOW:-}" ]; then printf '%s\n' "$HOOK_TESTS_NOW"; else date +%s; fi; }
+# Every duration is read on run_clock, never SECONDS (claude-config#4987, lib/run-clock.sh says why).
+. "$SELF_DIR/lib/run-clock.sh" || { echo "run-all-tests: refusing to run: lib/run-clock.sh is missing, so no suite could be timed." >&2; exit 1; }
+run_clock_check || exit 1
+run_clock; RUN_CLOCK_BEGAN="$_rc_now"
 
 # The same seam for a suite's own time (claude-config#4116): a test of how readings become records
 # and launch order sets each reading, because a fixture suite that does nothing reads 0 or 1 by where
@@ -1975,8 +1981,8 @@ LIVECOPY
       done
       [ "$lane" -eq 0 ] && sleep 0.2
     done
-    # SECONDS is a bash builtin reset to zero in this subshell, so timing a suite costs no
-    # process of its own and cannot perturb what it is measuring. The exit status is written
+    # Timed on run_clock, read by the shell itself, so timing a suite costs no process of its own
+    # and cannot perturb what it is measuring. The exit status is written
     # LAST, because that file is what marks a suite finished and a reader of it must not find a
     # suite that has an exit status but no duration.
     #
@@ -1989,15 +1995,15 @@ LIVECOPY
     # the bare wait after this loop the runner writes nothing (it only reads the list, looks and
     # sleeps), so no exit can interrupt one of its writes; the suite's own progress line is written by
     # the job itself, whose children are all waited for in the foreground.
-    # _run_at is this run's own clock when the suite launched, read before SECONDS is reset, so its
-    # progress line can say how long the whole run has been going.
-    ( _run_at="$SECONDS"; SECONDS=0
+    # _run_at is the run clock's reading when the suite launched; its progress line says how long
+    # the whole run has been going from RUN_CLOCK_BEGAN, on the same clock.
+    ( run_clock; _run_at="$_rc_now"
       [ -z "$GHR_CHECK" ] || ghr_arm "$suite" "$WORK/$idx.ghrec"
       HOOK_TESTS_SLOTS="${LANES[$lane]}" bash "$suite" > "$WORK/$idx.out" 2>&1; _src=$?
       # Less any time it said it spent waiting for a lock another run held (#1297): that is the
       # other run's cost, and recorded as this suite's it would set launch order and the slowest
       # list by how busy the machine was rather than by the suite (L323). Never below zero.
-      _spent="$SECONDS"
+      run_clock; _spent=$(( _rc_now - _run_at ))
       if [ -n "${HOOK_TESTS_SUITE_SECONDS:-}" ]; then
         _ss_k="$(suite_key "$suite")"
         if [ -n "$_ss_k" ] && [ -f "$HOOK_TESTS_SUITE_SECONDS/$_ss_k" ]; then
@@ -2019,7 +2025,7 @@ LIVECOPY
       # name, so a suite whose output merely quotes the wording is not named for it.
       _stopped="$(grep -E "^(FAIL|STOPPED, UNMEASURED): $(basename "$suite" | sed 's/[.[\*^$]/\\&/g') ran past its own wall clock of [0-9]+s and was stopped" "$WORK/$idx.out" 2>/dev/null | sed -n '1s/.*ran past its own wall clock of \([0-9][0-9]*\)s.*/\1/p')"
       if [ -n "$_stopped" ]; then
-        printf 'run-all-tests: STOPPED %s ran past its own wall clock of %ss and was stopped, %ss after it started. Named now, while other suites may still be running; its verdict is printed with the rest.\n' "$(basename "$suite")" "$_stopped" "$SECONDS"
+        printf 'run-all-tests: STOPPED %s ran past its own wall clock of %ss and was stopped, %ss after it started. Named now, while other suites may still be running; its verdict is printed with the rest.\n' "$(basename "$suite")" "$_stopped" "$(( _rc_now - _run_at ))"
       fi
       # The load the moment it finished, read for every suite because a failure is only known once
       # its output is judged below, by which time the moment has passed (claude-config#1083).
@@ -2037,7 +2043,8 @@ LIVECOPY
         _done_n=$(( _done_n + 1 ))
         [ "$_done_n" -le "$ran" ] || { _done_n='?'; break; }
       done
-      progress_line "$_done_n" "$ran" "${suite##*/}" "$_src" "$(( _run_at + SECONDS ))" ) < /dev/null &
+      run_clock
+      progress_line "$_done_n" "$ran" "${suite##*/}" "$_src" "$(( _rc_now - RUN_CLOCK_BEGAN ))" ) < /dev/null &
     lane_pid[$lane]=$!
     # The share it was granted, kept beside its time, because its time means nothing without it: a
     # suite that divides its work by its share measures a fraction of its ordinary time in lane 1
@@ -2478,7 +2485,7 @@ run-all-tests: this suite left no exit status, so it was killed or never started
         if [ "$_fl_left" -le 0 ]; then
           _fl_skip=" (not rechecked: $DEADLINE_WHAT leaves no time to run it again)"
         else
-          _fl_stop_at=$(( SECONDS + _fl_left ))
+          run_clock; _fl_stop_at=$(( _rc_now + _fl_left ))
         fi
       fi
       if [ -n "$_fl_skip" ]; then
@@ -2505,20 +2512,21 @@ run-all-tests: this suite left no exit status, so it was killed or never started
         # cannot read them as repeating. The end line gives the exit status, never FLAKY: that is
         # decided below from the recheck's whole output (L11).
         rechecks=$(( rechecks + 1 ))
-        progress_say "flake recheck $rechecks started" "$SECONDS" "$name allowed up to ${_fl_max}s"
+        run_clock
+        progress_say "flake recheck $rechecks started" "$(( _rc_now - RUN_CLOCK_BEGAN ))" "$name allowed up to ${_fl_max}s"
         # Nothing is written while it runs (the loop below only looks and sleeps), and it is reaped on
         # both paths before the next line is, so its exit cannot interrupt a write (L1035, #1989).
         ( HOOK_TESTS_FLAKE_RECHECK=0 SUITE_LOCK_WAIT=0 bash "$suite" > "$WORK/$((idx - 1)).recheck" 2>&1; _fl_rc=$?; exit "$_fl_rc" ) < /dev/null &
         _fl_pid=$!
-        # Both limits on one clock, SECONDS, in seconds: whichever comes first ends the wait, and
+        # Both limits on one clock, run_clock, in seconds: whichever comes first ends the wait, and
         # the poll only decides how often that is looked at (#1901).
-        _fl_began="$SECONDS"
+        run_clock; _fl_began="$_rc_now"
         _fl_cut=$(( _fl_began + _fl_max ))
         _fl_by_deadline=0
         if [ -n "$_fl_stop_at" ] && [ "$_fl_stop_at" -lt "$_fl_cut" ]; then
           _fl_cut="$_fl_stop_at"; _fl_by_deadline=1
         fi
-        while pid_not_gone "$_fl_pid" && [ "$SECONDS" -lt "$_fl_cut" ]; do
+        while pid_not_gone "$_fl_pid" && { run_clock; [ "$_rc_now" -lt "$_fl_cut" ]; }; do
           sleep "$FLAKE_RECHECK_POLL"
         done
         if pid_not_gone "$_fl_pid"; then
@@ -2532,15 +2540,17 @@ run-all-tests: this suite left no exit status, so it was killed or never started
           # Reaped here, before the line below, or its exit lands while that line is being written and
           # bash 3.2 cuts the write short (L1035, #1989). After a KILL the wait returns at once.
           wait "$_fl_pid" 2>/dev/null || true
-          progress_say "flake recheck $rechecks stopped" "$SECONDS" "$name still running after $(( SECONDS - _fl_began ))s"
+          run_clock
+          progress_say "flake recheck $rechecks stopped" "$(( _rc_now - RUN_CLOCK_BEGAN ))" "$name still running after $(( _rc_now - _fl_began ))s"
           if [ "$_fl_by_deadline" -eq 1 ]; then
-            _flake=" (recheck stopped after $(( SECONDS - _fl_began ))s, so this report is printed before $DEADLINE_WHAT)"
+            _flake=" (recheck stopped after $(( _rc_now - _fl_began ))s, so this report is printed before $DEADLINE_WHAT)"
           else
-            _flake=" (recheck timed out after $(( SECONDS - _fl_began ))s, its allowance of ${_fl_max}s)"
+            _flake=" (recheck timed out after $(( _rc_now - _fl_began ))s, its allowance of ${_fl_max}s)"
           fi
         else
           wait "$_fl_pid"; _fl_rc=$?
-          progress_say "flake recheck $rechecks ended" "$SECONDS" "$name exited $_fl_rc after $(( SECONDS - _fl_began ))s"
+          run_clock
+          progress_say "flake recheck $rechecks ended" "$(( _rc_now - RUN_CLOCK_BEGAN ))" "$name exited $_fl_rc after $(( _rc_now - _fl_began ))s"
           _fl_out="$(cat "$WORK/$((idx - 1)).recheck" 2>/dev/null)"
           _fl_holder="$(suite_lock_holder "$_fl_out")"
           if [ "$_fl_rc" -eq 0 ] && suite_output_clean "$_fl_out"; then

@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# Tests that run-all-tests.sh times every suite, and its own progress, on one clock that a time
+# preload cannot move (claude-config#4987).
+#
+# Under libfaketime the runner's bash read the real clock for its first ten seconds and the shifted
+# clock after (bash answers libfaketime's getenv from its own variable table, which does not hold
+# FAKETIME yet when bash first reads the time, and libfaketime keeps that answer for ten seconds).
+# So the suites launched at once were recorded at a year, and every progress line said "8760h in".
+# The runner now reads Linux's /proc/uptime, a file the preload does not touch, and the shell's
+# SECONDS where there is none. HOOK_TESTS_RUN_CLOCK names a file read in its place, so here the
+# clock is SET: each fixture suite moves it while it runs, as a year's jump did, and the runner
+# must report exactly what the file says, never what the shell's own clock read.
+set -uo pipefail
+
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+RUNNER="$DIR/run-all-tests.sh"
+
+. "$DIR/lib/suite-deadline.sh" || {
+  echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+suite_deadline_arm || exit $?
+
+pass=0
+fail=0
+check() { # check <description> <result>   ("ok" passes, anything else is the failure text)
+  if [ "$2" = "ok" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1 ($2)"; fi
+}
+has() { case "$3" in *"$2"*) check "$1" ok ;; *) check "$1" "expected to contain [$2], got: ${3:0:3000}" ;; esac; }
+# line_is <regex> <text>: 0 when one line of <text> matches <regex> whole.
+line_is() { local l; while IFS= read -r l; do [[ "$l" =~ ^$1$ ]] && return 0; done <<< "$2"; return 1; }
+lacks() { case "$3" in *"$2"*) check "$1" "expected NOT to contain [$2], got: ${3:0:3000}" ;; *) check "$1" ok ;; esac; }
+
+TMPROOT="$(mktemp -d "${TMPDIR:-/tmp}/claude-sync-work.run-clock.XXXXXXXX")" || TMPROOT=""
+case "${TMPROOT%/}" in ''|/|"${HOME%/}") echo "refusing to run: throwaway directory came back as '$TMPROOT'" >&2; exit 2 ;; esac
+trap 'rm -rf "$TMPROOT"' EXIT
+
+# mk_moving <dir> <name> <clock file> <reading>: a suite that passes one check and, while it runs,
+# sets the run's clock to <reading>, written as /proc/uptime writes it.
+mk_moving() {
+  mkdir -p "$1"
+  printf '#!/usr/bin/env bash\nprintf "%%s 5.00\\n" "%s" > "%s"\nprintf "SUITE-RESULT passed=1 failed=0\\n"\n' "$4" "$3" > "$1/test-$2.sh"
+  chmod +x "$1/test-$2.sh"
+}
+key() { printf '%s' "suites/test-$1.sh" | sed 's/%/%25/g; s#/#%2F#g'; }   # the runner's suite_key
+run_fixture() { # run_fixture <root> <clock file>
+  env -u HOOK_TESTS_BUDGET -u HOOK_TESTS_JOBS -u HOOK_TESTS_SUITE_SECONDS HOOK_TESTS_ROOT="$1" \
+    HOOK_TESTS_TIMINGS="$1/store" HOOK_TESTS_RUN_CLOCK="$2" \
+    HOOK_TESTS_FLAKY_OUTPUT= HOOK_TESTS_SLOT=0 HOOK_TESTS_BUDGET=2 HOOK_TESTS_JOBS=1 \
+    bash "$RUNNER" "$1/suites" 2>&1
+}
+
+# ---- one suite, during which the fixture sets the run's clock 7 seconds on (set, not measured) ----
+R="$TMPROOT/seven"; C="$R/clock"; mkdir -p "$R"
+printf '1000.50 5.00\n' > "$C"
+mk_moving "$R/suites" alpha "$C" 1007.20
+out="$(run_fixture "$R" "$C")"; code=$?
+check "a run whose suite passes exits 0" "$([ "$code" -eq 0 ] && echo ok || echo "exit $code: ${out:0:2000}")"
+check "the suite is reported at the seconds the run's clock moved while it ran" \
+  "$(line_is '  ok +test-alpha\.sh .*\(7s\)' "$out" && echo ok || echo "${out:0:2000}")"
+check "... and recorded at them, so the next run's order is dealt from them" \
+  "$(rec="$(cat "$R/store/$(key alpha)" 2>/dev/null)"; [ "${rec%% *}" = 7 ] && echo ok || echo "record reads '$rec'")"
+has "its progress line counts from the run's start on the same clock" "1 of 1 suite(s) finished, 7s in, test-alpha.sh exited 0" "$out"
+
+# ---- a suite during which the clock moves a year: reported at exactly that ----
+# What the shifted run met, a year between a suite's two readings, SET on the run's clock: the report
+# gives the reading the clock gave, so what the cost ceiling and the record are fed is the run
+# clock's difference and nothing else's.
+R="$TMPROOT/year"; C="$R/clock"; mkdir -p "$R"
+printf '200.00 5.00\n' > "$C"
+mk_moving "$R/suites" beta "$C" 31536200.00
+out="$(run_fixture "$R" "$C")"
+check "a suite the clock moved a year during is reported at that reading" \
+  "$(line_is '  ok +test-beta\.sh .*\(31536000s\)' "$out" && echo ok || echo "${out:0:2000}")"
+
+# ---- a clock file that cannot be read, or holds no time, is refused before any suite runs ----
+R="$TMPROOT/missing"; mkdir -p "$R"
+mk_moving "$R/suites" gamma "$R/unused" 1.00
+out="$(run_fixture "$R" "$R/no-such-clock")"; code=$?
+check "a clock file that cannot be read is refused, exit 1" "$([ "$code" -eq 1 ] && echo ok || echo "exit $code: ${out:0:2000}")"
+has "... naming the setting and the file" "HOOK_TESTS_RUN_CLOCK='$R/no-such-clock'" "$out"
+lacks "... and running no suite" "test-gamma.sh" "$out"
+R="$TMPROOT/garbled"; mkdir -p "$R"; printf 'soon\n' > "$R/clock"
+mk_moving "$R/suites" delta "$R/unused" 1.00
+out="$(run_fixture "$R" "$R/clock")"; code=$?
+check "a clock file holding no reading is refused, exit 1" "$([ "$code" -eq 1 ] && echo ok || echo "exit $code: ${out:0:2000}")"
+has "... saying what it held" "holds 'soon'" "$out"
+
+# ---- where the system has one, the default is /proc/uptime, and it moves with the time ----
+if [ -r /proc/uptime ]; then
+  R="$TMPROOT/uptime"; mkdir -p "$R/suites"
+  printf '#!/usr/bin/env bash\nsleep 2\nprintf "SUITE-RESULT passed=1 failed=0\\n"\n' > "$R/suites/test-sleeper.sh"
+  out="$(env -u HOOK_TESTS_RUN_CLOCK -u HOOK_TESTS_SUITE_SECONDS -u HOOK_TESTS_BUDGET -u HOOK_TESTS_JOBS \
+    HOOK_TESTS_ROOT="$R" HOOK_TESTS_TIMINGS= HOOK_TESTS_FLAKY_OUTPUT= HOOK_TESTS_SLOT=0 HOOK_TESTS_BUDGET=2 \
+    HOOK_TESTS_JOBS=1 bash "$RUNNER" "$R/suites" 2>&1)"
+  check "a suite that sleeps two seconds reads two or three on /proc/uptime" \
+    "$(line_is '  ok +test-sleeper\.sh .*\((2|3)s\)' "$out" && echo ok || echo "${out:0:2000}")"
+else
+  echo "SUITE-PART-UNMEASURED the default clock: this system has no /proc/uptime, so the runner times suites by the shell's SECONDS here"
+fi
+
+echo
+echo "passed: $pass, failed: $fail"
+printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]
