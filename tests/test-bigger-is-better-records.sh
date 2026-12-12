@@ -37,7 +37,7 @@ fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-records.XXXXXX")"
 trap 'chmod -R u+rwx "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
-EXPECTED=19
+EXPECTED=20
 
 cat >"$TMP/run.mjs" <<'JS'
 import { spawnSync } from 'node:child_process'
@@ -308,6 +308,37 @@ const seeded = () => {
   say('the read of a page reads no more of a file than the most it is handed: the page as written and a file of exactly that many bytes are printed whole, a file one byte over, one of five million bytes and one with no end each print nothing and exit as over, and the page is then written over the file with no end',
     R.PAGE_OVER > 1 && R.PAGE_OVER !== R.PAGE_ABSENT && Buffer.byteLength(page) <= most && own.status === 0 && own.stdout === page && at.status === 0 && at.stdout === 'x'.repeat(most) && isOver(over) && isOver(far) && isOver(endless) && put,
     `over=${R.PAGE_OVER} most=${most} page=${Buffer.byteLength(page)}b own=${size(own)} at=${size(at)} over=${size(over)} far=${size(far)} endless=${size(endless)} signal=${endless.signal} put=${put}`)
+}
+{
+  // The search of a file for the guard's mark, on this machine's own grep, which bounds how often a
+  // pattern may repeat: the line a page is marked on comes back whole from a file of any size and
+  // any bytes, a file with no mark prints nothing and is no failure, no more lines are printed than
+  // the search is bounded to, and a path with no file at it exits as absent. A copy of a page is
+  // read through the same bounded read as the page itself.
+  n++
+  const h = home()
+  const MARK = 'bigger-is-better-offer'
+  const line = `<meta name="${MARK}" content="${'o'.repeat(80)}">`
+  const put = (name, bytes) => {
+    writeFileSync(`${h}/${name}`, bytes)
+    return `${h}/${name}`
+  }
+  const got = (r) => `${r.status}:${JSON.stringify((r.stdout ?? '').slice(0, 160))}:${(r.stderr ?? '').trim().slice(0, 80)}`
+  const marked = run(R.marksArgv(put('marked.html', Buffer.concat([Buffer.from(`<!DOCTYPE html>\n<head>\n${line}\n</head>\n<p>`), Buffer.from([0xff, 0xfe, 0x00]), Buffer.from('</p>\n')])), MARK))
+  const plain = run(R.marksArgv(put('plain.html', '<p>no mark here</p>\n'), MARK))
+  const big = run(R.marksArgv(put('big.html', `${'x'.repeat(3_000_000)}\n${line}\n${'y'.repeat(3_000_000)}`), MARK))
+  const many = run(R.marksArgv(put('many.html', `${line}\n`.repeat(50)), MARK))
+  const absent = run(R.marksArgv(`${h}/absent.html`, MARK))
+  const folder = run(R.marksArgv(h, MARK))
+  const page = `${line}\n<main>café</main>\n`
+  const copy = put('copy.html', page)
+  const whole = run(R.copyReadArgv(copy, R.pageMost(page)))
+  const over = run(R.copyReadArgv(put('long.html', 'x'.repeat(R.pageMost(page) + 1)), R.pageMost(page)))
+  const gone = run(R.copyReadArgv(`${h}/absent.html`, R.pageMost(page)))
+  say("the search of a file for the guard's mark runs on this machine's grep and prints the marked line whole, from a file of any size or bytes, nothing for a file with no mark, no more lines than it is bounded to, and exits as absent where no file is; and a copy of a page is read whole, as over, or as absent",
+    marked.status === 0 && marked.stdout === `${line}\n` && plain.status === 0 && plain.stdout === '' && big.status === 0 && big.stdout === `${line}\n` && many.status === 0 && many.stdout === `${line}\n`.repeat(8)
+      && absent.status === R.PAGE_ABSENT && folder.status === R.PAGE_ABSENT && whole.status === 0 && whole.stdout === page && over.status === R.PAGE_OVER && over.stdout === '' && gone.status === R.PAGE_ABSENT,
+    `marked=${got(marked)} plain=${got(plain)} big=${got(big)} many=${got(many)} absent=${got(absent)} folder=${got(folder)} whole=${got(whole)} over=${got(over)} gone=${got(gone)}`)
 }
 console.log(`DONE\t${n}`)
 JS

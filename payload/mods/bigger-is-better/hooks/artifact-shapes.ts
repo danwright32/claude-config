@@ -1,10 +1,12 @@
-// The Artifact shape log: what an Artifact call looks like to this mod's hooks, recorded as shapes
-// and never as values, for the offer page (#4195) to be built on what was seen rather than guessed.
+// The Artifact shape log: what a call of a publishing tool looks like to this mod's hooks, recorded
+// as shapes and never as values, so the offer page (#4195) rests on what was seen rather than
+// guessed. The tools are those of publishing.ts, the one list the page check reads too: the
+// Artifact tool, and the claude-artifacts tools a session has in its place.
 //
-// At each event it hooks on an Artifact call (the permission check, the call as it arrives, and the
+// At each event it hooks on such a call (the permission check, the call as it arrives, and the
 // result the call came back with) it writes one `artifact-shape` line to the events file through
-// records.ts. A line holds the event, the tool, the action when it is one of the tool's own words,
-// and each key of the input or result with the type of its value; a result line adds whether a
+// records.ts. A line holds the event, the tool, the action when it is one of the Artifact tool's
+// own words, and each key of the input or result with the type of its value; a result line adds whether a
 // claude.ai artifact link and a version id are present, and under which keys. No value is ever
 // written: no path, link, title, description, file, prompt or text, nor any part of one.
 //
@@ -17,14 +19,14 @@ import type { EngineInterface, On } from 'claude-code'
 import { GUARD, type OffersTool } from './feature.ts'
 import { cutCall, cutCheck, cutWhy, type Cut } from './mod-kit/hold.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
+import { ARTIFACT, ARTIFACT_ACTIONS, PUBLISHING_TOOLS, type Hooked } from './publishing.ts'
 import { EVENTS, event } from './records.ts'
 import { fault } from './step.ts'
 
-const ARTIFACT = 'Artifact'
 export const SHAPE_KIND = 'artifact-shape'
 
-/** The tool's own words for `action`. Any other value is recorded as `other`, and none as null. */
-export const ACTIONS = ['publish', 'read', 'list', 'delete', 'open', 'pin', 'unpin', 'quickstart'] as const
+/** The Artifact tool's own words for `action`. Any other value is recorded as `other`, and none as null. */
+export const ACTIONS = ARTIFACT_ACTIONS
 /** A key's name is kept to this many characters. */
 export const KEY_CHARS = 40
 /** Keys past this many, in sorted order, are counted in `cut` and never named. */
@@ -122,34 +124,36 @@ function later($: EngineInterface, line: Record<string, unknown>): void {
  * A cut hook's catch saying so: the mod's own failure, kept and said, started and never waited on.
  * Never throws, and answers false, so the catch that asks it answers nothing for the call.
  */
-function cutSaid($: EngineInterface, at: string, cut: Cut): false {
+function cutSaid($: EngineInterface, tool: string, at: string, cut: Cut): false {
   try {
-    void fault($, `finish its hooks on an Artifact call at ${at}`, `that call's shape lines may be missing from ${EVENTS}, and the call went on unchanged`, cutWhy(cut)).catch(() => undefined)
+    void fault($, `finish its hooks on ${tool === ARTIFACT ? 'an Artifact' : `a ${tool}`} call at ${at}`, `that call's shape lines may be missing from ${EVENTS}, and the call went on unchanged`, cutWhy(cut)).catch(() => undefined)
   } catch {
     // The call goes on all the same.
   }
   return false
 }
 
-/** The Artifact shape log feature: a hook at the permission check and one at the call, each on Artifact alone. */
+/** The Artifact shape log feature: a hook at the permission check and one at the call, on each publishing tool. */
 export const artifactShapes = (on: On, _tool: OffersTool) => {
-  // Every hook of this mod that matches a cut call has its catch asked, so these catches say a cut
-  // in words that do not claim which hook it was.
-  on('tool.check', { tool: ARTIFACT }, async ($, e, next) => {
-    const x = e as unknown as { input?: unknown }
-    const input = isObject(x.input) ? x.input : {}
-    later($, { event: 'tool.check', tool: ARTIFACT, ...inputOf(input) })
-    return next(e)
-  }).catch(($, e, next) => cutCheck(GUARD, next, { mine: () => cutSaid($, 'tool.check', next.error) }))
+  for (const tool of PUBLISHING_TOOLS) {
+    // Every hook of this mod that matches a cut call has its catch asked, so these catches say a
+    // cut in words that do not claim which hook it was.
+    on('tool.check', { tool: tool as Hooked }, async ($, e, next) => {
+      const x = e as unknown as { input?: unknown }
+      const input = isObject(x.input) ? x.input : {}
+      later($, { event: 'tool.check', tool, ...inputOf(input) })
+      return next(e)
+    }).catch(($, e, next) => cutCheck(GUARD, next, { mine: () => cutSaid($, tool, 'tool.check', next.error) }))
 
-  // Cut before the call ran, the catch answers nothing and the call goes on; cut after, it answers
-  // what the call settled to.
-  on('tool.call', { tool: ARTIFACT }, async ($, e, next) => {
-    const input = toolArgs(e as unknown as Record<string, unknown>)
-    const action = actionOf(input)
-    later($, { event: 'tool.call', tool: ARTIFACT, ...inputOf(input) })
-    const r = await next(e)
-    later($, { event: 'result', tool: ARTIFACT, action, ...resultOf(r) })
-    return r
-  }).catch(($, e, next) => cutCall(GUARD, e, next, { mine: () => next.called || cutSaid($, 'tool.call', next.error), after: () => (cutSaid($, 'tool.call', next.error), next(e)) }))
+    // Cut before the call ran, the catch answers nothing and the call goes on; cut after, it
+    // answers what the call settled to.
+    on('tool.call', { tool: tool as Hooked }, async ($, e, next) => {
+      const input = toolArgs(e as unknown as Record<string, unknown>)
+      const action = actionOf(input)
+      later($, { event: 'tool.call', tool, ...inputOf(input) })
+      const r = await next(e)
+      later($, { event: 'result', tool, action, ...resultOf(r) })
+      return r
+    }).catch(($, e, next) => cutCall(GUARD, e, next, { mine: () => next.called || cutSaid($, tool, 'tool.call', next.error), after: () => (cutSaid($, tool, 'tool.call', next.error), next(e)) }))
+  }
 }

@@ -277,12 +277,46 @@ export type PageOver = { over: number }
  */
 export async function readPage($: EngineInterface, id: string, page: string): Promise<string | undefined | PageOver> {
   const { dir } = await folderOf($)
-  const most = pageMost(page)
-  const { r } = await started($, pageReadArgv(dir, id, most), { timeoutMs: READ_MS })
+  return readFor($, pageReadArgv(dir, id, pageMost(page)), pageMost(page))
+}
+async function readFor($: EngineInterface, argv: string[], most: number): Promise<string | undefined | PageOver> {
+  const { r } = await started($, argv, { timeoutMs: READ_MS })
   if (r.exitCode === PAGE_ABSENT) return undefined
   if (r.exitCode === PAGE_OVER) return { over: most }
   if (r.exitCode !== 0) throw new Error(`the page could not be read: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`)
   if (r.isStdoutTruncated) throw new Error('the page holds more than could be read whole')
+  return r.stdout
+}
+/** The call that prints the file at `path`, wherever it is, where it holds no more than `most` bytes: the read of a page, of a copy of one. */
+export const copyReadArgv = (path: string, most: number): string[] => ['/bin/sh', '-c', PAGE_READ_SCRIPT, MOD, path, String(PAGE_ABSENT), String(most + 1), String(PAGE_OVER)]
+/** A file anywhere, read for `page` as readPage reads the file at a page's place, and answered the same three ways. `path` is a full path. */
+export async function readCopy($: EngineInterface, path: string, page: string): Promise<string | undefined | PageOver> {
+  return readFor($, copyReadArgv(path, pageMost(page)), pageMost(page))
+}
+
+/**
+ * Prints each stretch of a file that holds a mark, one a line: the mark with up to 120 bytes before
+ * it and up to 200 after, which is the whole of the line of a page the mark is written on (grep
+ * on macOS takes no count over 255). It reads
+ * a file of any size and any bytes, prints nothing for a file that holds no mark, stops after its
+ * fourth word's count of lines that hold one, and exits with its second word where no file is at
+ * the path. Its third word is the mark, which must be plain letters and dashes.
+ */
+export const MARKS_SCRIPT = 'if [ -f "$1" ]; then LC_ALL=C grep -a -o -m "$4" ".\\{0,120\\}$3.\\{0,200\\}" "$1" || [ "$?" -eq 1 ]; else exit "$2"; fi'
+// The most lines holding a mark that one search prints. A page of the guard's holds one.
+const MARK_LINES = 8
+/** The call that prints where the file at `path` holds `mark`. */
+export const marksArgv = (path: string, mark: string): string[] => ['/bin/sh', '-c', MARKS_SCRIPT, MOD, path, String(PAGE_ABSENT), mark, String(MARK_LINES)]
+/**
+ * Each stretch of the file at `path` that holds `mark`, as MARKS_SCRIPT prints them: an empty text
+ * for a file that holds none, and undefined where no file is there. `path` is a full path. Throws
+ * when the file cannot be searched, or holds more of the mark than one call hands back.
+ */
+export async function marksIn($: EngineInterface, path: string, mark: string): Promise<string | undefined> {
+  const { r } = await started($, marksArgv(path, mark), { timeoutMs: READ_MS })
+  if (r.exitCode === PAGE_ABSENT) return undefined
+  if (r.exitCode !== 0) throw new Error(`the file could not be searched for the guard's mark: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`)
+  if (r.isStdoutTruncated) throw new Error("the file holds more of the guard's mark than could be read whole")
   return r.stdout
 }
 

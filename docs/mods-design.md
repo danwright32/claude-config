@@ -10625,7 +10625,16 @@ other (Dan, 2026-12-02).
 
 The offer page is built on three things about an Artifact call that a session without a claude.ai
 login cannot show, so the mod first records them from real use. `hooks/artifact-shapes.ts` hooks
-Artifact alone, at `tool.check` and at `tool.call`, and writes an `artifact-shape` line to
+every publishing tool, at `tool.check` and at `tool.call`: the Artifact tool, and the
+claude-artifacts tools a session has in its place (`publish_version`, `publish_files`,
+`edit_version`, `copy_file`, `create_from_type`, `declare_capabilities`, `copy_asset`,
+`upload_asset`, `delete_asset`, `delete_artifact`). Which of the two a session has differs by Mac
+(see [what was measured](#what-was-measured-of-an-artifact-publish)), so the tools are one list,
+`PUBLISHING_TOOLS` in `hooks/publishing.ts`, that this log and the page check both register on,
+and `tests/publishing.test.ts` fails when a tool known to publish or change a page is in neither
+that list nor the list of tools that leave every page as it is. A line names the tool it was
+written for, and a tool that is not Artifact has no action, so its `action` is null. It writes an
+`artifact-shape` line to
 `events.jsonl` at each of three points: the call as it arrives (`event` `tool.call`), the permission
 check (`tool.check`), and what the call came back with (`result`). A line holds the event, the tool,
 the action when it is one of the tool's own words (`other` for any other value, null for none), and
@@ -10637,7 +10646,8 @@ under. No value is written, nor any part of one; in `linkAt` and `versionAt` a k
 read as a name (a file's path, say) is written `?`. Each line is written off the call's path, so
 the call never waits on it. The hook refuses nothing and changes nothing; a write that fails, and
 a hook Claude Code cuts, are the mod's own failure, said to Dan and kept in `errors.jsonl`
-("finish its hooks on an Artifact call"), and the cut call goes on as if the hook were absent.
+("finish its hooks on an Artifact call", or on a call of the tool by its name), and the cut call
+goes on as if the hook were absent.
 
 How each answer is read, over the current file and every rotated one
 (`CLAUDE_BIGGER_IS_BETTER_DIR` in place of the folder where it is set):
@@ -10746,18 +10756,50 @@ it is 21 rows at most.
   page", since it holds no plan to draw a page from, and its "You get" fact has no line for the
   version asked for (Dan, 2026-12-05: "Keep, table without Explain").
 - **"Explain in a page" is no pick.** The guard writes the page from the stored offer
-  (`hooks/page.ts` `pageOf`, through `pageFor` in `hooks/offer.ts`) to `pages/<offer id>.html`
-  in the records folder, whole each time, by `writePage` in `hooks/records.ts`. It writes a
-  decisions line `explained` with the offer, `shown: "page"` and the page's path, records no
-  pick, and tells the session to publish that file as it is as a private artifact, to open the
-  published page for him with the Artifact tool's open action (with no Artifact tool, to run
-  `open -a "Google Chrome"` on the file), and then to ask again with the same call. Every
-  `offered` line says `shown: "picker"`. Where the page cannot be written the session is told so,
-  no page is claimed, and the offer still waits. Before the page or its line is written the
-  answer is held to what a pick is held to (`stillAsked` in `hooks/offer.ts`, the one check both
-  make): the dialog answered for the question the guard sent, and the offer still waits in the
-  store as it was asked. Where either does not hold, no page and no line is written, and the
-  session is told which, as the guard's own failure.
+  (`hooks/page.ts`, through `pageFor` in `hooks/offer.ts`) to `pages/<offer id>.html` in the
+  records folder, whole each time, by `writePage` in `hooks/records.ts`, and records no pick.
+  Before the page or its line is written the answer is held to what a pick is held to
+  (`stillAsked` in `hooks/offer.ts`, the one check both make): the dialog answered for the
+  question the guard sent, and the offer still waits in the store as it was asked. Where either
+  does not hold, no page and no line is written, and the session is told which, as the guard's
+  own failure.
+- **The page is published with the tool the session has (#4195).** The guard reads the session's
+  tools (`$.tool.list()`) and picks the route by `routeOf` in `hooks/publishing.ts`: the Artifact
+  tool where the session has one, else `mcp__claude-artifacts__publish_version`, which takes a
+  page as text, else `publish_files`, which takes it from a file. The page has two forms, drawn
+  from the same parts so they show the same thing to the character: `pageOf`, the page as the
+  Artifact tool takes a file (it begins with `<title>`, as #4364 shipped it), and `documentOf`,
+  one whole document that begins `<!DOCTYPE html>`, which the claude-artifacts tools need. Each
+  carries a line that shows nothing, `<meta name="bigger-is-better-offer" content="<offer id>">`:
+  the mark the page check knows a publish of the page by, whatever it is sent as. The session is
+  told the tool by name and exactly how to call it: the file for Artifact; for `publish_version`
+  the title, no slug, and the whole document's text, handed over in the instruction because a
+  session may not be let read the guard's folder (`publish_files` refused to attach from it); for
+  `publish_files`, to copy the file unchanged to a folder it may attach from and publish the
+  copy as `index.html`. It is told to open nothing: a publish opened the page by itself on both
+  Macs, and where it does not, the link in the session's reply is how Dan opens it. The
+  decisions line `explained` holds the offer, the page's path, `route` (the tool, or null) and
+  `listed`, the artifact tools the session listed. Where the tools cannot be read, that is said
+  as the guard's own failure and both routes are named, each for the session that has it. Where
+  the list names no publishing tool and names ToolSearch, the session may have one it has not
+  loaded, so both routes are named too and nothing says it has none. A tool of either family
+  that is on neither of the guard's lists is said as the guard's own failure, as a tool nothing
+  checks.
+- **The picker is the backup to the page (#4195's R13).** Where the page of an offer stands is
+  kept in the store under `page:<offer id>` (`hooks/page-state.ts`): asked for, shown, or not
+  shown with why. `pickerOf(offer, why)` words the picker Dan is asked in from it. Until a
+  publish of the page has come back with no error, the only picker the guard takes for that
+  offer is the one with every fact of the first, to the character, then one line, "Page not
+  shown: " and why, and no "Explain in a page" answer, whose row the line takes, so the picker
+  is no taller. The reasons are what was measured and no more: no publish of the page reached the
+  guard (`no-publish`), the session has no tool that publishes a page (`no-tool`), the guard
+  could not write the page (`unwritten`), the publishing tool answered an error (`failed`), the
+  publish was refused before it ran (`refused`). Each time a page he asked for is not shown, a
+  decisions line `page-not-shown` says `shown: "picker"` and `why`; each publish of the page that
+  comes back with no error writes `page-shown` with `shown: "page"`, the tool, and the address
+  and version the tool answered. Every `offered` line says `shown: "picker"`, and every `picked`
+  or `declined` line given in the offer's own picker says `shown`, `"page"` only where the page
+  was shown, with `pageNotShown` and the question as he read it where it was not.
 - **The page** is one column: a title "Two versions of <subject>" with the day in Eastern time,
   the two plans side by side, the three figures as bars measured against the largest (the same
   three rows as words, with no bars, where the offer has no numbers: Dan, 2026-12-05, "Looks
@@ -10768,10 +10810,25 @@ it is 21 rows at most.
   until #4501: the page is read on the phone too). It is drawn in grays, light and dark, and every
   field is escaped. The design drew no dark scheme, no form for a published artifact and no
   "Files deleted" part; all three were added here.
-- **A changed page is not published (`hooks/published.ts`, #4195's R15).** A hook on each
-  Artifact call that publishes reads the local files it names: the page, a list of files, the
-  files beside the page. One in the pages folder is held to the page `pageFor` draws from the
-  stored offer it is named for. The same text is passed on. A changed one is refused before the
+- **A changed page is not published, by any tool, and a published one is not changed
+  (`hooks/published.ts`, #4195's R15).** A hook on each call of each publishing tool reads the
+  call ahead of the tool for three things. First, a page the guard let through: each is recorded
+  under `published:<address>`, the slug or link id the tool answered, and a call that can change
+  an artifact and names that address anywhere in its input (to edit it, publish over it, copy
+  into or out of it, add to it, or delete it) is refused, `why` `published-page`; a read, a list,
+  an open and a pin go ahead. Second, the page sent as text: text under `publish_version`'s
+  `content` that carries an offer's mark is held to `documentOf` for that offer, and passed on
+  only as that text, under the page's own name (`other-title`), as a new artifact
+  (`onto-another`); other text is refused and said by where it first differs, runs on or stops,
+  and the mark in any other text of a call, an edit's included, is refused (`not-whole`), since
+  a page of an offer is published whole. Third, the page sent as a file: a file in the pages
+  folder is held to the page of the offer it is named for in the form the call's tool takes, as
+  below, and a file anywhere else that is published as a page (the page of the call, or a file
+  whose name or served name ends `.html`) is searched for the mark by one bounded `grep`, and
+  one that carries it is held to the page too and left as it is (`changed-copy`). The page is
+  published by itself (`not-alone`): never beside another file, and never as a file that is not
+  the page of its artifact. Every refusal's events line names the `tool`.
+  For a file in the pages folder: the same text is passed on. A changed one is refused before the
   tool runs, said in a `publish-refused` events line (`offer`, `why`), and written again from
   the offer, so the same call then publishes the right page. One that is not there is refused
   the same way and written from the offer, in words of its own and with a `why` of its own
@@ -10785,11 +10842,20 @@ it is 21 rows at most.
   size or one with no end, and never reaches the 4,194,304 bytes the engine keeps of a
   command's output. One named for no
   offer on record, or for an offer with no plan to explain, is refused and left as it is. A read, a list, an open
-  and a publish naming no file of that folder are passed on with nothing read. Where the check
-  cannot be made, that is the guard's own failure, said, and the publish goes ahead with the
-  session told it was not checked. Not held: a copy of the page kept anywhere else, a page the
-  session words itself, a file changed after the check and before the tool reads it (nothing
-  holds a file between a hook and the tool), and whether a publish that was passed on succeeded.
+  and a publish that carries no mark are passed on. Where the check
+  cannot be made, that is the guard's own failure, said, and the call goes ahead with the
+  session told it was not checked; a call that names more than 32 pages to search is such a
+  case. A publish of the page that was passed on is followed to what the tool answered: with no
+  error, its address and version are recorded and the session is told to open nothing and to ask
+  again; refused beneath the guard or answered with an error, the page is recorded as not shown
+  and the session is handed the picker that says so. An answer that gives no slug and no
+  artifact link is said as the guard's own failure, since a later change to that page cannot be
+  refused. Not held: a page the session words itself with no mark on it, a file changed after
+  the check and before the tool reads it (nothing holds a file between a hook and the tool), a
+  change made to a page by anything but these tools (Dan's own hand on claude.ai, another Mac:
+  the records are in this Mac's store), and a publish made while a hook of the check was cut
+  after the tool ran. The records under `page:` and `published:` are a few words each and are
+  never removed.
   What the check rests on, and what of it nobody has yet seen, is in
   [what was measured of an Artifact publish](#what-was-measured-of-an-artifact-publish).
 
@@ -10921,8 +10987,35 @@ of this Mac's session records. The personal MacBook is not measured.
   installed, this Mac's session records hold 4 Artifact calls, every one in a session that began
   before the guard and so never loaded it. The shape log records the first one that does.
 - The published page opened nowhere: the front app stayed as it was, and Chrome's history holds
-  no visit to it (the same read counts 430 earlier artifact pages). So the session is told to
-  open the page for Dan. A publish by the main session itself was not made.
+  no visit to it (the same read counts 430 earlier artifact pages). A publish by the main session
+  itself was not made that day.
+
+Measured again on 2026-12-12, on Claude Code 2.1.346, on both Macs (#4195):
+
+- No session on the personal MacBook has a tool named `Artifact`: it has the claude-artifacts
+  server's tools (`mcp__claude-artifacts__*`) in its place. A session on the work MacBook, on the
+  same release, has `Artifact`. So the difference is no difference of release, and the guard
+  hooks both families.
+- `publish_files` refused to attach the page from the guard's pages folder ("only files this
+  session is allowed to read can be attached"), so a session with that tool alone is told to
+  copy the page first.
+- `publish_version` takes a page as text that must begin `<!DOCTYPE html>`, and the page as
+  `pageOf` drew it began with `<title>`, so the page has a second form for it.
+- A publish from the main session opened the page by itself: on the personal MacBook in Safari,
+  within 5 seconds, bringing Safari forward; on the work MacBook in a Chrome tab, without
+  bringing Chrome forward. So the session is told to open nothing, and never to run `open` on a
+  published link. The reading of 2026-12-05 above was a publish by a dispatched agent.
+- `$.tool.list()` answers on the real engine: the proof `explain-falls-back`
+  (`tests/bigger-is-better-proofs.py`) asks for the page in a headless session, where the list
+  named ToolSearch and no tool of either family, and the guard then took only the picker that
+  says no publish reached it.
+
+Not yet seen, and so said here and not assumed: the guard's own hooks on a real publish by either
+tool; what either tool's answer looks like to a hook, which the page check reads the address and
+version from (it reads a slug or a link under any key, in a record or in text, and says so when it
+finds neither; the shape log records the first real one); whether `$.tool.list()` names a tool a
+session has and has not loaded; whether the Artifact tool is let read the guard's pages folder
+on the work MacBook since 2026-12-05; and the published page on both Macs in light and dark.
 
 ### The watcher reads what a command changed (#4206)
 

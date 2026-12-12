@@ -4,7 +4,7 @@ import type {} from '../types/index.d.ts'
 import type { ModKit } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { PROCESS_SCRIPT } from '../hooks/asking.ts'
 import { BASELINE_KEY, PROJECTS_FILE } from '../hooks/baseline.ts'
-import { APPEND_SCRIPT, PAGE_ABSENT, PAGE_OVER, PAGE_READ_SCRIPT, PAGE_SCRIPT, READ_SCRIPT, ROTATE_SCRIPT, SEEN_SCRIPT } from '../hooks/records.ts'
+import { APPEND_SCRIPT, MARKS_SCRIPT, PAGE_ABSENT, PAGE_OVER, PAGE_READ_SCRIPT, PAGE_SCRIPT, READ_SCRIPT, ROTATE_SCRIPT, SEEN_SCRIPT } from '../hooks/records.ts'
 import { SESSION_RECORDS_SCRIPT } from '../hooks/unguarded.ts'
 import { HOW_FAR_SCRIPT } from '../hooks/design.ts'
 import { FIND_SCRIPT } from '../hooks/programs.ts'
@@ -197,6 +197,8 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
   const appended: Record<string, string> = {}
   // Every page the mod wrote, by its path.
   const pages: Record<string, string> = {}
+  // Every file searched for the guard's mark, by its path, in the order searched.
+  const marksSought: string[] = []
   const ran: string[][] = []
   const asked: Sent[] = []
   const tools: { name: string; description: string; inputSchema: unknown; isDeferred: unknown }[] = []
@@ -269,6 +271,9 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     recordsUnread?: boolean
     // The write of a page that explains an offer failing.
     pageFails?: boolean
+    // The tools the session has, by name: left unset, a session with the Artifact tool; null, a
+    // Claude Code that cannot list them.
+    tools?: string[] | null
     // The Claude Code this world says it is: left unset, one whose store answers with versions;
     // null, one that cannot say which it is.
     release?: string | null
@@ -338,6 +343,9 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     return { value: { tool: `mcp__bigger-is-better__${x.name}` } } as never
   })
   on('session.start', ($, e) => ({ cwd: e.cwd }))
+  on('tool.list', () =>
+    (ctl.tools === null ? { deny: 'the tools could not be listed' } : { value: (ctl.tools ?? ['Bash', 'Read', 'AskUserQuestion', 'Artifact']).map(name => ({ name, description: '', mcp: name.startsWith('mcp__') })) }) as never,
+  )
   on('state.set', async ($, e, next) => {
     if (ctl.stateFails) return { deny: 'the state could not be kept' } as never
     const versioned = (e as { ifVersion?: number }).ifVersion
@@ -451,6 +459,20 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
       pages[file] = e.init?.stdin ?? ''
       return answer(ok(''))
     }
+    // A search of one file for the guard's mark, answered as the script answers: with the exit the
+    // call names where no file is at that path, and otherwise with each stretch of the file that
+    // holds the mark, one a line, or nothing where it holds none.
+    if (argv[0] === '/bin/sh' && argv[2] === MARKS_SCRIPT) {
+      if (argv[5] !== String(PAGE_ABSENT)) throw new Error(`a search for the mark that names no exit for a file not there: ${argv.join(' ')}`)
+      marksSought.push(argv[4] as string)
+      if (ctl.recordsUnread) return answer({ exitCode: 2, stdout: '', stderr: 'Permission denied' })
+      const file = pages[argv[4] as string]
+      if (file === undefined) return answer({ exitCode: PAGE_ABSENT, stdout: '', stderr: '' })
+      if (!/^[a-z-]+$/.test(argv[6] ?? '') || !/^[1-9][0-9]*$/.test(argv[7] ?? '')) throw new Error(`a search for the mark that names no mark, or no most lines to print: ${argv.join(' ')}`)
+      const holds = file.split('\n').filter(line => line.includes(argv[6] as string)).slice(0, Number(argv[7]))
+      const found = holds.flatMap(line => line.match(new RegExp(`.{0,120}${argv[6]}.{0,200}`, 'g')) ?? [])
+      return answer(ok(found.map(f => `${f}\n`).join('')))
+    }
     // A read of one page, answered as the script answers: with the exit the call names where no
     // page is at that path, with the exit it names for a file of as many bytes as the most it
     // reads, and otherwise with the page as it stands. The read must name a most under what the
@@ -485,7 +507,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
   const seedEvents = (bytes: number) => {
     appended[`${dir}/events.jsonl`] = (JSON.stringify({ v: 1, kind: 'loaded' }) + '\n').repeat(Math.ceil(bytes / 24) + 1)
   }
-  return { clock, ctl, store, storeAsks, versions, land, logs, debug, appended, pages, ran, looked, asked, sentWhole, tools, typed, decisions, events, errors, written, seedEvents, dir }
+  return { clock, ctl, store, storeAsks, versions, land, logs, debug, appended, pages, marksSought, ran, looked, asked, sentWhole, tools, typed, decisions, events, errors, written, seedEvents, dir }
 }
 
 export type W = ReturnType<typeof world>

@@ -654,7 +654,7 @@ test('Done looks like: choosing the bigger version writes one decisions line car
   const r = await ask($, call)
   const picked = w.decisions().filter(l => l.kind === 'picked')
   expect(picked).toEqual([
-    { v: 1, kind: 'picked', at: AT, session: 's1', headless: false, offer: 'o1', kindOfWork: 'number goal', whatItIsFor: 'internal tool screen', picked: 'bigger', recommended: 'bigger', label: 'Bigger (Recommended)', question: TWO_QUESTION },
+    { v: 1, kind: 'picked', at: AT, session: 's1', headless: false, offer: 'o1', kindOfWork: 'number goal', whatItIsFor: 'internal tool screen', picked: 'bigger', recommended: 'bigger', label: 'Bigger (Recommended)', question: TWO_QUESTION, shown: 'picker' },
   ])
   expect(kinds(w.decisions())).toEqual(['offered', 'picked'])
   expect(w.store['offer:o1']).toMatchObject({ state: 'picked', picked: { picked: 'bigger', recommended: 'bigger', at: AT, session: 's1' } })
@@ -681,7 +681,7 @@ test('an offer of no bigger version is stored and asked as its own picker, recom
   const r = await ask($, call)
   expect(w.asked[0]?.questions?.[0]?.question).toBe(NONE_QUESTION)
   expect(w.decisions().filter(l => l.kind === 'picked')).toEqual([
-    { v: 1, kind: 'picked', at: AT, session: 's1', headless: false, offer: 'o1', kindOfWork: 'bug fix', whatItIsFor: 'background job', picked: 'none-bigger-confirmed', recommended: 'none-bigger', label: 'Go ahead as asked', question: NONE_QUESTION },
+    { v: 1, kind: 'picked', at: AT, session: 's1', headless: false, offer: 'o1', kindOfWork: 'bug fix', whatItIsFor: 'background job', picked: 'none-bigger-confirmed', recommended: 'none-bigger', label: 'Go ahead as asked', question: NONE_QUESTION, shown: 'picker' },
   ])
   expect(said(r)).toContain('Dan chose Go ahead as asked: build the version he asked for (Retry the nightly export once when the file server refuses it). He agrees there is no bigger version. Recorded on offer o1.')
 })
