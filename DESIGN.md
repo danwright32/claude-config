@@ -5567,3 +5567,34 @@ no one pull request to read (two merges in one command, an API merge nothing can
 holding several checkouts), so those are not asked there and the notice does not name them. And
 a gate that could not load `lib/merge-first-words.sh` goes on under the override with a filter of
 its own, saying nothing of the missing file.
+
+## Every receive names the branch it takes in, and none runs git pull (#4986)
+
+Two runs at once in `tests/test-sync-send-pr.sh` both stopped on CI with `fatal: Cannot rebase
+onto multiple branches`, on #4903 and #4974 (run 48858362506), and passed on the personal MacBook.
+git says that when a pull reads more than one line marked for merge. A pull reads them from
+FETCH_HEAD, which every fetch in the clone empties and then appends to, so a second fetch running at
+the same moment leaves two lines there; a bare `git pull` also reads them from
+`branch.<name>.merge`, where a second entry does the same. The sync ran two pulls: `pull --rebase
+--autostash origin <branch>` in `do_sync`, and a bare `pull --ff-only` in `pull_from_repo_or_die`.
+
+Both are now a fetch of `+refs/heads/<branch>:refs/remotes/origin/<branch>` with
+`--no-write-fetch-head`, then `rebase --autostash --fork-point refs/remotes/origin/<branch>` or
+`merge --ff-only refs/remotes/origin/<branch>`. `--fork-point` is how the pull chose which commits
+to replay. The other two rebases the sync runs already named their base: onto the tested commit
+when the head is still being tested, and `--onto` in `adopt_sent_over_untested`. So all four take
+the commit they are given and read nothing else to choose it. `tests/test-sync-named-upstream.sh`
+plants a second `branch.main.merge` and a hook that adds a second line marked for merge to
+FETCH_HEAD whenever a ref transaction commits, checks a plain `git pull` in that clone is refused
+both ways, then walks a typed pull, a sync, a tick onto a tested commit and the tick that adopts.
+Against the two pulls, three of its seven checks failed with the CI's own words.
+
+What was and was not measured. The mechanism was reproduced on this Mac only; no Linux run was
+made. CI ran git 2.56.1 and this Mac 2.51.1, and the two versions' `builtin/fetch.c` and
+`builtin/pull.c` write and read FETCH_HEAD the same way. Which fetch overlapped on CI is not known.
+With every git call in that suite logged on this Mac, the runs at once were kept apart by the lock,
+and the one fetch made in a clone outside it was a run's own, after it let go of the lock and before
+it exited (`clear_behind_skips_if_caught_up`, from the exit trap), 1.1 seconds before the next run's
+first fetch. `status` fetches without the lock by design. Neither explains both runs failing in the
+same row, which both CI failures showed. Left as it was: those fetches still write FETCH_HEAD, and
+`@{upstream}` is still read for counts, which takes the first `branch.<name>.merge` entry.

@@ -11871,6 +11871,17 @@ report_set_aside(){   # $1 = why they were set aside, a clause
 # cannot resolve by design, so the message has to name what does, #80), or git refused for a reason
 # only git can describe. The last one quotes git rather than guessing, because a cause asserted
 # from a state is confidently wrong when it is wrong, and #52 was exactly that.
+#
+# Every receive takes in refs/remotes/origin/<branch> by that name and never runs git pull
+# (claude-config#4986). A pull takes what to combine from FETCH_HEAD, which every fetch in the clone
+# rewrites, so a fetch running at the same moment (a status, a run's exit after it let go of the
+# lock) leaves a second line there and git stops with "Cannot rebase onto multiple branches"; a
+# bare pull also takes it from branch.<name>.merge, where a second entry does the same. This fetch
+# is the one the pull made, named outright, and it leaves FETCH_HEAD alone, so it cannot do the
+# same to anybody else's pull in this clone either.
+fetch_shared_branch(){   # $1 = the branch -> git's own words on stderr when it fails
+  git -C "$SYNC_REPO" fetch -q --no-write-fetch-head origin "+refs/heads/$1:refs/remotes/origin/$1"
+}
 pull_from_repo_or_die(){
   local branch ahead behind err
   local pending="" incoming="" in_both="" clashing="" outside="" p set_aside=0
@@ -11969,7 +11980,7 @@ pull_from_repo_or_die(){
       report_set_aside "The shared repo has changed the same files, and this pull receives them"
     fi
   fi
-  if ! err="$(git -C "$SYNC_REPO" pull --ff-only -q 2>&1)"; then
+  if ! err="$(fetch_shared_branch "$branch" 2>&1 && git -C "$SYNC_REPO" merge --ff-only -q "refs/remotes/origin/$branch" 2>&1)"; then
     # What stands in the way, named from what was measured above, so the reader is not left to work
     # out from git's words alone whose edits these are and what clears them (claude-config#947).
     local in_way="" changed="nothing on this Mac was changed"
@@ -14164,12 +14175,14 @@ do_sync(){
       # Counted around the pull because git DROPS the autostash on a clean restore and
       # KEEPS it on a conflicted one. See the check after the pull for why that matters.
       stash_before="$(git -C "$SYNC_REPO" stash list 2>/dev/null | wc -l | tr -d ' ')"
-      # With a target, a rebase onto it rather than a pull, which would take in the shared head.
+      # With a target, a rebase onto it, which leaves the shared head out. Without one, a rebase onto
+      # the shared head, fetched and named outright rather than pulled (fetch_shared_branch says why).
+      # --fork-point is how the pull chose which commits to replay, from the same ref's reflog.
       local pull_rc=0
       if [ -n "$target" ]; then
         pull_err="$(git -C "$SYNC_REPO" "${SYNC_GIT_IDENTITY[@]}" rebase --autostash -q "$target" 2>&1)" || pull_rc=$?
       else
-        pull_err="$(git -C "$SYNC_REPO" "${SYNC_GIT_IDENTITY[@]}" pull --rebase --autostash -q origin "$branch" 2>&1)" || pull_rc=$?
+        pull_err="$(fetch_shared_branch "$branch" 2>&1 && git -C "$SYNC_REPO" "${SYNC_GIT_IDENTITY[@]}" rebase --autostash -q --fork-point "refs/remotes/origin/$branch" 2>&1)" || pull_rc=$?
       fi
       if [ "$pull_rc" -ne 0 ]; then
         # Which failure this is, decided from git's own STATE rather than from the words
