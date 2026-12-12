@@ -42,7 +42,8 @@ WHAT IT REPORTS, one line per site, `<path>:<line>: <kind>: <text>`:
                    on one line, `ok(){ ...; }`, ends on that line, so it neither hides a bare wait
                    from the job before it nor lends its own to the top level after it (#2838);
                  - the statement straight after it keeps its pid (`p=$!`, `lane[$i]=$!`,
-                   `inflight="$inflight $!"`) and the file has a `wait` naming that variable. A
+                   `inflight="$inflight $!"`) and the file has a `wait` naming that variable
+                   (or a `fifo_gate_reap`, lib/fifo-gate.sh's bounded wait, which ends in one). A
                    wait on a loop's variable, `for p in $pids; do wait "$p"`, names the list the
                    nearest `for` before it walks (#2040);
                  - it is in a function that calls `wait` (#1984's rule).
@@ -508,7 +509,8 @@ def walk_line(w, line, n, background):
                 else:
                     what = ('named', set(re.findall(r"\$\{?([A-Za-z_]\w*)", ' '.join(args))))
                 w.disowns.append((n, w.func_id, what))
-            elif boundary and word == 'wait':
+            # lib/fifo-gate.sh's fifo_gate_reap ends in `wait` on the pid it names (#5000).
+            elif boundary and word in ('wait', 'fifo_gate_reap'):
                 w.func_wait = True
                 if WAITPOS.search(line[:i]):
                     args = stmt_rest(line[m.end():])

@@ -216,10 +216,9 @@ pipes(){
 }
 # ready <descriptor> <step>: the line a held reader writes once it has opened, in ready_line.
 ready(){ ready_line=""; fifo_gate_wait "$1" "$2" || { fail=$((fail + 1)); echo "FAIL: $2: the held reader never said it had opened"; return 1; }; ready_line="$FIFO_GATE_LINE"; }
-# go <descriptor> <step>: lets a held reader go, and closes this shell's end, so a reader reading
-# to the end of the pipe finds it.
-# The go descriptor stays held after the word is said: a run may open its go pipe only after it, and
-# a pipe nobody holds loses the line. pipes() drops it for the next case.
+# go <descriptor> <step>: lets a held reader go. The descriptor stays held after the word is said:
+# a run may open its go pipe only after it, and a pipe nobody holds loses the line. pipes() drops it
+# for the next case.
 go(){ fifo_gate_say "$1" "$2" go; }
 # hold <n> <clock> <end> <endpoints...>: a reader in the background, held once it has opened; its
 # pid in hp<n>, its output in $WORKDIR/o<n>.

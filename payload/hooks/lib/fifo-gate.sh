@@ -54,13 +54,16 @@ if [ -z "${HANG_S:-}" ]; then
 fi
 
 FIFO_GATE_FAILED="${FIFO_GATE_FAILED:-}"
-case "${BASH_SOURCE[0]}" in */*) _FIFO_GATE_DIR="${BASH_SOURCE[0]%/*}" ;; *) _FIFO_GATE_DIR=. ;; esac
+_FIFO_GATE_DIR="${BASH_SOURCE[0]%/*}"; [ "$_FIFO_GATE_DIR" != "${BASH_SOURCE[0]}" ] || _FIFO_GATE_DIR=.
+{ . "$_FIFO_GATE_DIR/whole-number.sh" && declare -F whole_above_zero >/dev/null; } || {
+  echo "fifo gate: lib/whole-number.sh could not be read beside lib/fifo-gate.sh, so no limit could be read" >&2
+  return 1 2>/dev/null || exit 1
+}
 
-# Sets FIFO_GATE_LIMIT rather than printing it: a command substitution forks a child, and the end of
-# a child is the very signal a gate must not meet.
+# The limit is HANG_S read as a whole number above zero, else 300. Its capture forks a child, which
+# is safe here: no open in this file waits, and a read -t is not cut short by a child's end.
 _fifo_gate_limit(){
-  FIFO_GATE_LIMIT="${HANG_S:-}"
-  case "$FIFO_GATE_LIMIT" in ''|*[!0-9]*|0) FIFO_GATE_LIMIT=300 ;; esac
+  FIFO_GATE_LIMIT="$(whole_above_zero "${HANG_S:-}")" || FIFO_GATE_LIMIT=300
   [ -z "$FIFO_GATE_FAILED" ] || FIFO_GATE_LIMIT=1
 }
 

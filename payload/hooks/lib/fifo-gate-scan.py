@@ -28,8 +28,8 @@ for with no limit, held at a plain open, is not followed (the suite's side of su
 judged: held with <> it lets that open through at once). Python suites are not read.
 
 Reads the paths to judge, relative to --root, one per line on stdin. Prints `<path>:<line>: <what>`
-for each finding and exits 1 when there is any, 2 when a listed suite could not be read, 0 when
-there is none.
+for each finding and exits 1 when there is any, 2 when a listed suite could not be read (a heredoc
+the shared reader cannot vouch for counts as not read, named on stderr), 0 when there is none.
 """
 import argparse
 import io
@@ -39,7 +39,7 @@ import sys
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from shell_code_lines import read_lines  # noqa: E402
+from shell_code_lines import read_lines, unsure_heredocs  # noqa: E402
 
 JUDGED = re.compile(r'(^|/)(test-[^/]*|[^/]*-harness)\.sh$')
 MAKER = re.compile(r'(?:^|[\s;&|({!\'"])(?:mkfifo|fifo_gate_make)\s+([^;&|)]*)')
@@ -248,7 +248,21 @@ def main():
             print('%s: could not be read, so it was not judged (%s)' % (rel, e), file=sys.stderr)
             unread = True
             continue
-        for n, t in judge(text):
+        # Past a heredoc the shared reader cannot vouch for, its lines are not what bash runs, so
+        # the file is refused rather than judged on them and passed.
+        unsure = unsure_heredocs(text)
+        for n, why in unsure:
+            print('%s:%d: could not be read for certain (%s), so it was not judged' % (rel, n, why), file=sys.stderr)
+        if unsure:
+            unread = True
+            continue
+        try:
+            found = judge(text)
+        except Exception as e:  # noqa: BLE001  any failure to read it is a file not judged, never a clean one
+            print('%s: could not be read as shell, so it was not judged (%s: %s)' % (rel, type(e).__name__, e), file=sys.stderr)
+            unread = True
+            continue
+        for n, t in found:
             any_found = True
             print('%s:%d: %s' % (rel, n, t))
     if any_found:

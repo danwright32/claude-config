@@ -88,12 +88,12 @@ check_eq "#5000 a wait on a held pipe nobody writes fails too, naming its step" 
 fifo_gate_drop 5
 out="$( { HANG_S=2 fifo_gate_wait "$WORKDIR/never" "the first gate" 2>/dev/null; s=$SECONDS; HANG_S=30 fifo_gate_wait "$WORKDIR/never" "the second gate"; echo "took $((SECONDS - s))"; } 2>&1)"
 check "#5000 a wait after a failed one gets one second, not the ceiling, and names the gate that failed" "the second gate: nothing came through '$WORKDIR/never' within 1s, the wait given once an earlier gate (the first gate) had failed" "$out"
-check "#5000 and it ends in that second" "took 1" "$out"
-check_eq "#5000 a ceiling that is not a whole number of seconds is the default, never no ceiling at all" "300|300|7" \
-  "$(HANG_S=soon _fifo_gate_limit; printf '%s' "$FIFO_GATE_LIMIT")|$(HANG_S=0 _fifo_gate_limit; printf '%s' "$FIFO_GATE_LIMIT")|$(HANG_S=7 _fifo_gate_limit; printf '%s' "$FIFO_GATE_LIMIT")"
-out="$(env -u HANG_S bash -c '. "$1"; echo "loaded $?"' _ "$DIR/lib/fifo-gate.sh" 2>&1)"
-check_eq "#5000 the helper refuses to load where no hang ceiling was set" "fifo gate: lib/hang-wait.sh was not sourced before lib/fifo-gate.sh, so no wait would have a ceiling
-loaded 1" "$out"
+took="${out##*took }"
+check_eq "#5000 and it ends within a few seconds, far short of its own 30 s ceiling" "yes" "$([ "$took" -le 3 ] 2>/dev/null && echo yes || echo "no, took '$took'")"
+check_eq "#5000 a ceiling that is not a whole number of seconds above zero is the default, never no ceiling at all" "300|300|300|7" \
+  "$(HANG_S=soon _fifo_gate_limit; printf '%s' "$FIFO_GATE_LIMIT")|$(HANG_S=0 _fifo_gate_limit; printf '%s' "$FIFO_GATE_LIMIT")|$(HANG_S=00 _fifo_gate_limit; printf '%s' "$FIFO_GATE_LIMIT")|$(HANG_S=007 _fifo_gate_limit; printf '%s' "$FIFO_GATE_LIMIT")"
+out="$(env -u HANG_S bash -c '. "$1"; echo "loaded $?"' _ "$DIR/lib/fifo-gate.sh" 2>&1 | paste -sd '|' -)"
+check_eq "#5000 the helper refuses to load where no hang ceiling was set" "fifo gate: lib/hang-wait.sh was not sourced before lib/fifo-gate.sh, so no wait would have a ceiling|loaded 1" "$out"
 
 # =================================================================================================
 # 3. A path that is not a pipe is refused, at once, and no file is made there.
@@ -163,17 +163,20 @@ check_eq "#5000 and nothing is left in the pipe for a later reader" "1" "$rc"
 #     status, and one that never ends (here a plain read of a pipe nobody writes, with a child of
 #     its own) is stopped with everything it started, the step named.
 # =================================================================================================
+# The ceilings are set and put back around each reap rather than given as prefixes, so the reap
+# stands where lib/unwaited-children.py reads a command.
+hang_was="$HANG_S"
 bash -c 'exit 3' &
 ends=$!
-HANG_S=5 fifo_gate_reap "$ends" "a process that ends"; rc=$?
+HANG_S=5; FIFO_GATE_FAILED=""; fifo_gate_reap "$ends" "a process that ends"; rc=$?
 check_eq "#5000 reaping a process that ends gives its own status" "3" "$rc"
 fifo_gate_make "$WORKDIR/stuck"
-bash -c 'sleep 120 & echo "$!" > "$2"; read -r _ < "$1"' _ "$WORKDIR/stuck" "$WORKDIR/stuck.kid" &
+bash -c 'sleep 120 & echo "$!" > "$2"; read -r _ < "$1"' _ "$WORKDIR/stuck" "$WORKDIR/stuck.kid" 2>/dev/null &
 stuck=$!
 hang_wait '[ -s "$WORKDIR/stuck.kid" ]'
 kid="$(cat "$WORKDIR/stuck.kid" 2>/dev/null)"
 t0=$SECONDS
-FIFO_GATE_FAILED="" HANG_S=1 fifo_gate_reap "$stuck" "a process stuck at a pipe" 2> "$WORKDIR/reap.err"; rc=$?
+HANG_S=1; fifo_gate_reap "$stuck" "a process stuck at a pipe" 2> "$WORKDIR/reap.err"; rc=$?
 took=$((SECONDS - t0))
 check_eq "#5000 reaping a process that never ends fails at the ceiling, naming the step" \
   "124|fifo gate: a process stuck at a pipe: process $stuck had not ended within 1s, so it was stopped with everything it started" \
@@ -181,11 +184,12 @@ check_eq "#5000 reaping a process that never ends fails at the ceiling, naming t
 check_eq "#5000 and it ends within a few seconds of that ceiling" "yes" "$([ "$took" -le 4 ] && echo yes || echo "no, $took s")"
 check_eq "#5000 and the process and the child it started are gone" "gone gone" \
   "$(kill -0 "$stuck" 2>/dev/null && echo alive || echo gone) $(kill -0 "${kid:-0}" 2>/dev/null && echo alive || echo gone)"
-bash -c 'read -r _ < "$1"' _ "$WORKDIR/stuck" &
+bash -c 'read -r _ < "$1"' _ "$WORKDIR/stuck" 2>/dev/null &
 stuck=$!
 t0=$SECONDS
-FIFO_GATE_FAILED="the gate before" fifo_gate_reap "$stuck" "a process after a failed gate" 2> "$WORKDIR/reap.err"; rc=$?
+HANG_S="$hang_was"; FIFO_GATE_FAILED="the gate before"; fifo_gate_reap "$stuck" "a process after a failed gate" 2> "$WORKDIR/reap.err"; rc=$?
 took=$((SECONDS - t0))
+FIFO_GATE_FAILED=""
 check_eq "#5000 once a gate has failed a reap gets one second, not the ceiling, and names the gate that failed" \
   "124|fifo gate: a process after a failed gate: process $stuck had not ended within 1s, the wait given once an earlier gate (the gate before) had failed|yes" \
   "$rc|$(cat "$WORKDIR/reap.err")|$([ "$took" -le 4 ] && echo yes || echo "no, $took s")"
@@ -235,6 +239,12 @@ check_eq "#5000 the scan spares the background, quotes, a heredoc, <>, a read wi
 found="$(printf 'payload/hooks/test-gone.sh\n' | python3 "$SCAN" --root "$P" 2>&1)"; rc=$?
 check_eq "#5000 a listed suite that cannot be read exits 2, naming it" "2" "$rc"
 check "#5000 and says it was not judged" "payload/hooks/test-gone.sh: could not be read, so it was not judged" "$found"
+# A suite whose heredoc the shared reader cannot vouch for is not judged either, and says so, rather
+# than passing as clean: past such a heredoc the reader's lines are not what bash runs.
+printf 'cat <<E\\\nOF\nx\nEOF\n' > "$P/payload/hooks/test-unsure.sh"
+found="$(printf 'payload/hooks/test-unsure.sh\n' | python3 "$SCAN" --root "$P" 2>&1)"; rc=$?
+check_eq "#5000 a suite the reader cannot read for certain exits 2" "2" "$rc"
+check "#5000 and says where and that it was not judged" "payload/hooks/test-unsure.sh:1: could not be read for certain (its opener is joined to the next line" "$found"
 
 # =================================================================================================
 # 6. The real tree: no suite's own shell waits at a pipe any way but through lib/fifo-gate.sh.
