@@ -32,6 +32,8 @@ OFFER = json.load(open(OFFER_JSON))
 GIT = shutil.which('git')
 B = 'mcp__bigger-is-better__'
 HELD = 'Held by the bigger is better guard'
+# How long a first start is given to finish seeding its baseline.
+SEED_S = 60
 # Never handed to a session: this Mac's own session, its account, and the guard's own switches.
 DROPPED = ('CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SSE_PORT', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_SESSION_ID',
            'CLAUDE_BIGGER_IS_BETTER_DIR', 'CLAUDE_BIGGER_IS_BETTER_OFF', 'CLAUDE_CODE_PLUGIN_DIRS')
@@ -89,9 +91,20 @@ class Fixture:
     def events(self, kind=None):
         return [e for e in self.lines('events.jsonl') if kind is None or e.get('kind') == kind]
 
-    def session(self, label, steps, answer=None, env=None, cwd=None):
+    def seed(self):
+        """The first start in this home, run alone and kept open until its baseline line is written.
+        While a Mac's baseline is being seeded the guard lets through a change held only for the lack
+        of a pass, so a proof of a refusal starts after the seeding has finished, as on any day but a
+        Mac's first."""
+        self.session('seed', [{'tool': 'Read', 'input': {'file_path': os.path.join(self.repo, 'app.txt')}}], until=lambda: self.events('baseline'))
+        if not self.events('baseline'):
+            raise RuntimeError(f'the first start in {self.name} wrote no baseline line within {SEED_S}s: {kinds(self.events())}')
+
+    def session(self, label, steps, answer=None, env=None, cwd=None, until=None):
         """One headless session playing `steps`. Returns its calls in order, each a dict of the tool,
-        the input, the answer's text, whether the answer is an error, and the agent that made it."""
+        the input, the answer's text, whether the answer is an error, and the agent that made it.
+        With `until`, the session is kept open after its last answer until `until()` is true, for at
+        most SEED_S seconds."""
         out_path = os.path.join(self.dir, label + '.jsonl')
         e = {k: v for k, v in os.environ.items() if k not in DROPPED}
         e.update(HOME=self.home, CLAUDE_CODE_PLUGIN_DIRS=':'.join(os.path.join(MODS, m) for m in self.mods),
@@ -141,6 +154,9 @@ class Fixture:
                                 given['answers'] = {q.get('question'): answer for q in given.get('questions') or []}
                             send({'type': 'control_response', 'response': {'subtype': 'success', 'request_id': msg.get('request_id'), 'response': {'behavior': 'allow', 'updatedInput': given}}})
                         elif msg.get('type') == 'result':
+                            held_until = time.monotonic() + SEED_S
+                            while until is not None and not until() and time.monotonic() < held_until:
+                                time.sleep(0.1)
                             try:
                                 proc.stdin.close()
                             except BrokenPipeError:
@@ -198,6 +214,7 @@ def hold_and_claim():
     """A first change with no pass is refused, and goes through once the offer is picked and claimed."""
     f = Fixture('hold-and-claim')
     f.git('checkout', '-q', '-b', '12-faster-report')
+    f.seed()
     target = os.path.join(f.repo, 'new.txt')
     calls = f.session('one', [
         write_step(target),
@@ -225,10 +242,12 @@ def agent_step(steps):
     return {'tool': 'Agent', 'input': {'description': 'Proof step', 'prompt': 'PROBE-STEPS: ' + json.dumps(steps), 'subagent_type': 'general-purpose'}}
 
 
-def on_branch(name, branch='12-faster-report', **more):
+def on_branch(name, branch='12-faster-report', seeded=True, **more):
     f = Fixture(name, **more)
     if branch != 'main':
         f.git('checkout', '-q', '-b', branch)
+    if seeded:
+        f.seed()
     return f
 
 
@@ -417,7 +436,7 @@ def off_switch():
 
 def baseline():
     """A job already under way at the guard's first start on a Mac gets a pass of its own kind, and its next change is not held."""
-    f = on_branch('baseline', '14-under-way')
+    f = on_branch('baseline', '14-under-way', seeded=False)
     f.write('started.txt', 'begun before the guard\n')
     f.git('add', 'started.txt')
     f.git('commit', '-q', '-m', 'work begun before the guard')
