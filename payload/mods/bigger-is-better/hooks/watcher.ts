@@ -1,6 +1,8 @@
 // The watcher feature: what the guard would have held, written to the events file once a call has
 // returned. It refuses nothing, asks nothing and changes no call: the call runs as it was sent, and
-// everything here happens after its answer has gone back.
+// everything here happens after its answer has gone back. The refusal ahead of a call is
+// first-change.ts's, which judges with what this module exports (`placedPaths`, `verdictOn`), so
+// the two cannot judge one change two ways.
 //
 // What is judged is a call that by its shape can write a file: any tool but a known reader whose
 // input names a path, and a command, by the files mod-kit reads its words as writing. A file is
@@ -17,9 +19,11 @@
 // docs exemption does not cover), once a session for a subject, a reason and a tool;
 // `unseen-change` (changed and new files with no pass, found by git status); `exemption-crossed`;
 // `pass-ended` and the `merge-` lines for a pull request's merge; `branch-issues-unread` for a
-// merge read while the branches this session read could not be; `not-judged` for a change on a
-// reviewer's throwaway branch, once a session for each such branch; and `unjudged` for a call it
-// could not judge, which is the guard's own failure and is also said to Dan, every time. On a
+// merge read while the branches this session read could not be; `not-judged` for a change the
+// guard judges nowhere (`NotJudged` lists why), once a session for each subject and reason; and
+// `unjudged` for a call it could not judge, which is the guard's own failure and is also said to
+// Dan, every time. A call the hook ahead of it could not judge and this module then could gets
+// that line with `when: ahead`, and is said the same way. On a
 // Claude Code too old for the guard each call still gets its `unjudged` line, and Dan is told
 // once a session, with one `too-old` line beside that telling.
 //
@@ -48,7 +52,7 @@ import { watchesOnly } from './mod-kit/hold.ts'
 import { errorText } from './mod-kit/skew.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { isFields } from './offer-format-4.ts'
-import { GIT_MS, changedLines, counted, endPasses, isDocs, passFor, stamped, subjectAt, subjectsRead, tidy, type Subject } from './passes.ts'
+import { GIT_MS, changedLines, counted, endPasses, isDocs, passFor, stamped, subjectAt, subjectsRead, tidy, type Pass, type Subject } from './passes.ts'
 import { event, headlessOf } from './records.ts'
 import type { Until } from './programs.ts'
 import { fault, ran, step } from './step.ts'
@@ -115,6 +119,8 @@ async function sawFiles($: EngineInterface, subject: string, files: readonly str
 type Call = { tool: string; id: string | null; agent: string | null; began: number }
 
 const msg = (err: unknown) => errorText(err, MOD)
+/** The article a tool's name takes in a line said to Dan. */
+export const a = (tool: string): string => (/^[aeiou]/i.test(tool) ? 'an' : 'a')
 // A failure's words for a line, where the failure itself may not read.
 export const readable = (err: unknown): string => {
   try {
@@ -137,21 +143,78 @@ async function wouldHold($: EngineInterface, call: Call, subject: Subject, file:
   await event($, 'would-have-held', { subject: subject.key, tool: call.tool, file, why, agent: call.agent, ms: (await $.clock.now()) - call.began })
 }
 
-// A change on a reviewer's throwaway branch is not judged. Each such branch is written down once a
-// session, so what went unjudged can be counted.
-async function reviewerSeen($: EngineInterface, call: Call, subject: Subject, file: string): Promise<void> {
-  const key = `${subject.key}\nreviewer-branch`
+// ---- Where a change is judged, and where it is not ----
+
+/**
+ * Why a change is judged nowhere, ahead of its call or after it:
+ *
+ *   reviewer-branch        its branch is a reviewer's throwaway one
+ *   scratch-repository     its repository's main working tree is under a system temp folder
+ *   worktree-on-no-branch  an agent made it with no pass in a linked worktree on no branch
+ */
+export type NotJudged = 'reviewer-branch' | 'scratch-repository' | 'worktree-on-no-branch'
+
+const TEMP = /^(?:\/private)?\/(?:tmp|var\/tmp|var\/folders\/[^/]+\/[^/]+\/T)(?:\/|$)/
+/** Whether a folder is under a system temp folder, which is where Claude Code keeps a session's scratchpad too. */
+export const inTemp = (path: string): boolean => TEMP.test(path)
+
+// A change judged nowhere is written down once a session for its subject and reason, so what went
+// unjudged can be counted.
+async function unjudgedSeen($: EngineInterface, call: Call, subject: Subject, file: string, why: NotJudged): Promise<void> {
+  const key = `${subject.key}\n${why}`
   if ((await watchOf($)).held.includes(key)) return
   await keepWatch($, w => ({ ...w, held: [...w.held, key] }))
-  await event($, 'not-judged', { subject: subject.key, tool: call.tool, file, why: 'reviewer-branch', agent: call.agent })
+  await event($, 'not-judged', { subject: subject.key, tool: call.tool, file, why, agent: call.agent })
 }
 
 // Whether git ignores a file. A tracked file is never ignored, whatever a pattern says.
-async function ignored($: EngineInterface, root: string, path: string): Promise<boolean> {
-  const r = await ran($, ['git', '--no-optional-locks', '-C', root, 'check-ignore', '-q', '--', path], { timeoutMs: GIT_MS, until: untilNow() })
+async function ignored($: EngineInterface, root: string, path: string, until: () => Until | undefined): Promise<boolean> {
+  const r = await ran($, ['git', '--no-optional-locks', '-C', root, 'check-ignore', '-q', '--', path], { timeoutMs: GIT_MS, until: until() })
   if (r.exitCode === 0) return true
   if (r.exitCode === 1) return false
   throw new Error(`git could not say whether ${path} is ignored: ${r.stderr.trim().split('\n')[0] || `exit ${r.exitCode}`}`)
+}
+
+/** The files of one checkout a call names, each as its path from the checkout's root. */
+export type Placed = { subject: Subject; files: string[] }
+
+/**
+ * Each named path placed in its checkout, and the judged ones grouped by subject: a file in a git
+ * checkout that git does not ignore, and that is neither a working file under the checkout's own
+ * .claude folder nor in the folder git keeps for itself. It throws when a checkout cannot be read,
+ * which is the guard's own failure and never a verdict. `until` is read as git is asked.
+ */
+export async function placedPaths($: EngineInterface, paths: readonly string[], until: () => Until | undefined = () => undefined): Promise<Placed[]> {
+  const by = new Map<string, Placed>()
+  for (const path of [...new Set(paths.map(tidy))]) {
+    const subject = await subjectAt($, path, until)
+    if (subject === null) continue
+    const rel = within(subject.root, path)
+    if (working(rel) || gits(subject, path) || (await ignored($, subject.root, path, until))) continue
+    const group = by.get(subject.key) ?? { subject, files: [] }
+    group.files.push(rel)
+    by.set(subject.key, group)
+  }
+  return [...by.values()]
+}
+
+/** What the guard makes of a change: judged nowhere, under no pass, or under a pass, with the first file a notes or docs exemption does not cover as `notDocs`. */
+export type Verdict = { notJudged: NotJudged } | { none: 'no-pass' | 'pass-ended' } | { pass: Pass; key: string; notDocs?: string }
+
+/**
+ * The one judgment of the files of a checkout that `agent` (null for the main session) changes:
+ * the hook ahead of a call refuses on it and the watcher logs from it. It reads what `passFor`
+ * reads, writes nothing, and throws what that throws.
+ */
+export async function verdictOn($: EngineInterface, placed: Placed, agent: string | null): Promise<Verdict> {
+  const { subject, files } = placed
+  if (isReviewerBranch(subject.branch)) return { notJudged: 'reviewer-branch' }
+  if (inTemp(subject.main)) return { notJudged: 'scratch-repository' }
+  const found = await passFor($, subject, agent)
+  // A pass the agent holds is read first, so a builder on no branch still builds under its claim.
+  if ('none' in found) return agent !== null && subject.branch === null && subject.root !== subject.main ? { notJudged: 'worktree-on-no-branch' } : found
+  const notDocs = found.pass.exempt?.reason === 'notes or docs only' ? files.find(f => !isDocs(f)) : undefined
+  return { ...found, ...(notDocs !== undefined ? { notDocs } : {}) }
 }
 
 // The files of one checkout, judged against the pass they are written under. `lines` is what the
@@ -159,37 +222,24 @@ async function ignored($: EngineInterface, root: string, path: string): Promise<
 // status found the files: how many of them are new, and whether it is the subject's first reading.
 async function judged($: EngineInterface, call: Call, subject: Subject, files: readonly string[], lines: number | null, status: { made: number; first: boolean } | null): Promise<void> {
   if (!files.length) return
-  if (isReviewerBranch(subject.branch)) return reviewerSeen($, call, subject, files[0] as string)
-  const found = await passFor($, subject, call.agent)
-  if ('none' in found) {
+  const v = await verdictOn($, { subject, files: [...files] }, call.agent)
+  if ('notJudged' in v) return unjudgedSeen($, call, subject, files[0] as string, v.notJudged)
+  if ('none' in v) {
     if (status !== null)
-      await event($, 'unseen-change', { subject: subject.key, tool: call.tool, why: found.none, count: files.length, made: status.made, first: status.first, files: files.slice(0, FILES_LOGGED), agent: call.agent, ms: (await $.clock.now()) - call.began })
-    else await wouldHold($, call, subject, files[0] as string, found.none)
+      await event($, 'unseen-change', { subject: subject.key, tool: call.tool, why: v.none, count: files.length, made: status.made, first: status.first, files: files.slice(0, FILES_LOGGED), agent: call.agent, ms: (await $.clock.now()) - call.began })
+    else await wouldHold($, call, subject, files[0] as string, v.none)
   } else {
-    if (found.pass.exempt?.reason === 'notes or docs only') {
-      const other = files.find(f => !isDocs(f))
-      if (other !== undefined) await wouldHold($, call, subject, other, 'not-docs')
-    }
+    if (v.notDocs !== undefined) await wouldHold($, call, subject, v.notDocs, 'not-docs')
     // An exemption that has been crossed counts no further file.
-    for (const f of files) if (await counted($, found, f, lines)) break
-    await stamped($, found)
+    for (const f of files) if (await counted($, v, f, lines)) break
+    await stamped($, v)
   }
   await sawFiles($, subject.key, files)
 }
 
 // Each named path placed in its checkout, and the judged ones grouped by subject.
 async function judgedPaths($: EngineInterface, call: Call, paths: readonly string[], lines: number | null): Promise<void> {
-  const by = new Map<string, { subject: Subject; files: string[] }>()
-  for (const path of [...new Set(paths.map(tidy))]) {
-    const subject = await subjectAt($, path, untilNow)
-    if (subject === null) continue
-    const rel = within(subject.root, path)
-    if (working(rel) || gits(subject, path) || (await ignored($, subject.root, path))) continue
-    const group = by.get(subject.key) ?? { subject, files: [] }
-    group.files.push(rel)
-    by.set(subject.key, group)
-  }
-  for (const g of by.values()) await judged($, call, g.subject, g.files, lines, null)
+  for (const g of await placedPaths($, paths, untilNow)) await judged($, call, g.subject, g.files, lines, null)
 }
 
 // What git status lists in a checkout that neither a named write nor the reading before it
@@ -413,10 +463,18 @@ async function waitingRead($: EngineInterface): Promise<void> {
 
 // ---- One call, once it has returned ----
 
+/** A command as mod-kit reads what it writes, and the files that reading names by their path. A write behind a folder mod-kit could not follow has no path and is not among them. */
+export async function commandWrites($: EngineInterface, command: string, cwd: string, home: string) {
+  const w = await $.modkit.writes({ command, cwd, home })
+  return { w, named: [...w.files, ...w.changes, ...(w.byGit ?? [])].flatMap(f => (f.path !== undefined ? [f.path] : [])) }
+}
+
+/** The files a tool's input names, each as an absolute path: one not given from the root is in the session's folder. */
+export const namedPaths = (input: Record<string, unknown>, cwd: string): string[] => pathsOf(input).map(p => (p.startsWith('/') ? p : `${cwd}/${p}`))
+
 async function watchedCommand($: EngineInterface, call: Call, command: string, cwd: string): Promise<void> {
   const home = (await $.env.get('HOME')) ?? ''
-  const w = await $.modkit.writes({ command, cwd, home })
-  const named = [...w.files, ...w.changes, ...(w.byGit ?? [])].flatMap(f => (f.path !== undefined ? [f.path] : []))
+  const { w, named } = await commandWrites($, command, cwd, home)
   await judgedPaths($, call, named, null)
   const commands = await $.modkit.pipeline({ command, cwd, home })
   // One reading a checkout, however many of the call's commands ran in it. Which checkout a folder
@@ -468,8 +526,8 @@ async function watchedCommand($: EngineInterface, call: Call, command: string, c
 type Began = { ms: number } | { err: unknown }
 
 // Never throws: a call the watcher cannot judge is the guard's own failure, logged and said.
-async function watched($: EngineInterface, tool: string, id: string | null, input: Record<string, unknown>, agent: string | null, began: Promise<Began>): Promise<void> {
-  const s = await step($, `judge ${/^[aeiou]/i.test(tool) ? 'an' : 'a'} ${tool} call it watched`, 'whether that change had a pass is not known, and nothing was held', async () => {
+async function watched($: EngineInterface, tool: string, id: string | null, input: Record<string, unknown>, agent: string | null, began: Promise<Began>, ahead: { err: unknown } | undefined): Promise<void> {
+  const s = await step($, `judge ${a(tool)} ${tool} call it watched`, 'whether that change had a pass is not known, and nothing was held', async () => {
     const at = await began
     if ('err' in at) throw at.err
     const call: Call = { tool, id, agent, began: at.ms }
@@ -478,9 +536,33 @@ async function watched($: EngineInterface, tool: string, id: string | null, inpu
       if (typeof input.command === 'string' && input.command.trim()) await watchedCommand($, call, input.command, cwd)
       return
     }
-    await judgedPaths($, call, pathsOf(input).map(p => (p.startsWith('/') ? p : `${cwd}/${p}`)), changedLines(tool, input))
+    await judgedPaths($, call, namedPaths(input, cwd), changedLines(tool, input))
   })
   if ('said' in s) await event($, 'unjudged', { tool, call: id, agent, error: readable(s.err) })
+  // What stopped the judgment ahead of the call stopped this one too where it failed, and was said
+  // just above. Where this one went through, the call ran with nothing having judged it first.
+  else if (ahead !== undefined) {
+    await event($, 'unjudged', { tool, call: id, agent, when: 'ahead', error: readable(ahead.err) })
+    await fault($, `judge ${a(tool)} ${tool} call before it ran`, 'the call was let through, and was judged once it had returned', ahead.err)
+  }
+}
+
+// ---- A call the hook ahead of it could not judge ----
+
+// What stopped the judgment ahead of a call, by the call's id, until the call has returned.
+const aheadFailed = new Map<string, unknown>()
+const AHEAD_MAX = 100
+
+/**
+ * Keeps that the judgment ahead of call `id` failed with `err`. The call is let through, and the
+ * judgment once it has returned says the failure, once: its own where it fails too, and this one
+ * where it goes through.
+ */
+export const failedAhead = (id: string, err: unknown): void => {
+  // A call that never returns leaves its entry, so the oldest goes once the list is full.
+  const oldest = aheadFailed.size >= AHEAD_MAX ? aheadFailed.keys().next() : undefined
+  if (oldest !== undefined && !oldest.done) aheadFailed.delete(oldest.value)
+  aheadFailed.set(id, err)
 }
 
 // Watched calls are judged one after another, in the order they returned. What the watcher keeps
@@ -500,7 +582,7 @@ export const behind = <T>(prev: Promise<unknown>, next: () => Promise<T>): Promi
 // between, so the one that comes second starts nothing. `leftSaid` is set once the call's line as
 // left unjudged is written, so a later end writes no second one. `until` is when the end that
 // waits on the call stops waiting: its judgment starts no program that would run past it.
-type Returned = { tool: string; id: string | null; input: Record<string, unknown>; agent: string | null; started: boolean; leftSaid: boolean; until: { at: number | null; what: string } }
+type Returned = { tool: string; id: string | null; input: Record<string, unknown>; agent: string | null; started: boolean; leftSaid: boolean; until: { at: number | null; what: string }; ahead?: { err: unknown } }
 const returned: Returned[] = []
 
 // The call whose judgment is running, read by every program that judgment starts. Calls are judged
@@ -524,7 +606,7 @@ function judgedOnce($: EngineInterface, call: Returned): void {
   judging = behind(judging, async () => {
     judgingNow = call
     try {
-      await watched($, call.tool, call.id, call.input, call.agent, began)
+      await watched($, call.tool, call.id, call.input, call.agent, began, call.ahead)
     } finally {
       judgingNow = null
       const at = returned.indexOf(call)
@@ -603,7 +685,7 @@ async function heldForJudging($: EngineInterface, limitMs: number, end: End): Pr
     if (first === undefined) return
     await fault(
       $,
-      left.length === 1 ? `judge ${/^[aeiou]/i.test(first.tool) ? 'an' : 'a'} ${first.tool} call it watched before the ${end} ended` : `judge ${left.length} calls it watched before the ${end} ended`,
+      left.length === 1 ? `judge ${a(first.tool)} ${first.tool} call it watched before the ${end} ended` : `judge ${left.length} calls it watched before the ${end} ended`,
       left.length === 1 ? 'whether that change had a pass is not known, and nothing was held' : 'whether those changes had a pass is not known, and nothing was held',
       new Error(limitMs > 0 ? `the judgment was still running after the ${limitMs} ms the end of a ${end} waits for one` : 'the end had no time left to wait for the judgment'),
     )
@@ -619,10 +701,13 @@ export const watcher = (on: On, _tool: OffersTool) => {
     const r = await next(e)
     const x = e as unknown as Record<string, unknown>
     const tool = typeof x.tool === 'string' ? x.tool : ''
+    const id = typeof x.tool_use_id === 'string' ? x.tool_use_id : null
+    const ahead = id !== null && aheadFailed.has(id) ? { err: aheadFailed.get(id) } : undefined
+    if (id !== null) aheadFailed.delete(id)
     if (r.deny !== undefined || tool.startsWith(OWN_TOOLS) || READS_ONLY.has(tool)) return r
     const input = toolArgs(x)
     if (tool !== 'Bash' && pathsOf(input).length === 0) return r
-    const call: Returned = { tool, id: typeof x.tool_use_id === 'string' ? x.tool_use_id : null, input, agent: typeof x.agentId === 'string' ? x.agentId : null, started: false, leftSaid: false, until: { at: null, what: '' } }
+    const call: Returned = { tool, id, input, agent: typeof x.agentId === 'string' ? x.agentId : null, started: false, leftSaid: false, until: { at: null, what: '' }, ...(ahead !== undefined ? { ahead } : {}) }
     returned.push(call)
     $.clock.after(0, () => judgedOnce($, call))
     return r

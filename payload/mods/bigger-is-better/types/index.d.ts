@@ -70,6 +70,12 @@ export type BiggerIsBetterFoldersGone = { session: string; folders: string[] }
  * of, so each is said once a session. A session with another id is told again.
  */
 export type BiggerIsBetterHandedUnreadTold = { session: string; told: string[] }
+/**
+ * The lines the hook ahead of a change has written in the session named, each by its subject, its
+ * reason and its tool, so each is written once a session. Kept as the lists of gone folders are,
+ * whose field name it takes: `folders` holds those keys.
+ */
+export type BiggerIsBetterFirstChange = { session: string; folders: string[] }
 
 declare module 'claude-code' {
   interface PluginState {
@@ -93,6 +99,7 @@ declare module 'claude-code' {
       goneTold: BiggerIsBetterGoneTold
       foldersGone: BiggerIsBetterFoldersGone
       handedUnreadTold: BiggerIsBetterHandedUnreadTold
+      firstChange: BiggerIsBetterFirstChange
     }
   }
 }
