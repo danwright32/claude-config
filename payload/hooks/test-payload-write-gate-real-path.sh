@@ -253,6 +253,11 @@ link_refused "ruby FileUtils.ln_s" "ruby -rfileutils -e 'FileUtils.ln_s \"payloa
 link_refused "node symlinkSync" "node -e 'require(\"fs\").symlinkSync(\"payload/hooks\", \"$FIX/elsewhere/l6\")'"
 link_refused "node linkSync" "node -e 'require(\"fs\").linkSync(\"payload/LESSONS.md\", \"$FIX/elsewhere/h6\")'"
 link_refused "a script that runs ln itself" "python3 -c \"import subprocess; subprocess.run(['ln', '-s', 'payload/hooks', '$FIX/elsewhere/l7'])\""
+# The same list of words in the other quoting the shell allows inside a body in double quotes.
+runbash "python3 -c \"import subprocess; subprocess.run([\\\"ln\\\", \\\"-s\\\", \\\"payload/hooks\\\", \\\"$FIX/elsewhere/l7e\\\"])\"" "$FIX/dev"
+refused "#3923 a script that runs ln itself, its words in escaped double quotes"
+runbash "python3 -c \"import subprocess; subprocess.run([\\\"ls\\\", \\\"-l\\\", \\\"payload/hooks\\\"])\"" "$FIX/dev"
+allowed "#3923 control: a list in the same quoting that only lists the folder is let through"
 link_refused "a script that runs ln as one string" "python3 -c \"import os; os.system('ln -s payload/hooks $FIX/elsewhere/l8')\""
 link_refused "a perl script that runs ln" "perl -e 'system \"ln -s payload/hooks $FIX/elsewhere/l8b\"'"
 link_refused "the link command" "link payload/LESSONS.md $FIX/elsewhere/h8"
