@@ -2755,6 +2755,64 @@ call="$(first_call "$JUDGE_LOG")"
 case "$call" in *lib/other.js*) pass=$((pass+1)) ;; *) fail=$((fail+1)); echo "FAIL: #4555 a commit changing a quoted name test was not judged with the source commit before it" ;; esac
 PASSED_KEEP=0
 
+# --- #4969: the gate's work grows with the files a push carries by work in the shell ----------
+# Claude Code stops a hook at its 120 second limit and refuses the push with no reason, so the work
+# before a reading must not start programs per pattern or rescan the whole diff for each file.
+# Every program the gate starts is counted through stand ins that log their name, on a push of 10
+# files and on one of 70: the 60 more files may cost fewer than two programs each.
+SHIM_4969="$TMPROOT/shim-4969"; mkdir -p "$SHIM_4969"
+for prog in grep awk sed cut tr wc cat head tail paste sort uniq python3 mktemp rm comm xargs; do
+  printf '#!/bin/bash\nprintf "%%s\\n" "${0##*/}" >> "$SHIM_4969_LOG"\nPATH="$SHIM_4969_REAL"\nexec "${0##*/}" "$@"\n' > "$SHIM_4969/$prog"
+  chmod +x "$SHIM_4969/$prog"
+done
+seed_many_4969() {   # $1 = repo  $2 = how many source files, each with a test file beside it
+  (
+    cd "$1" || exit 1
+    mkdir -p lib tests
+    i=0
+    while [ "$i" -lt "$2" ]; do
+      printf 'export function f%s(a) {\n  try { return a + %s; } catch (e) { throw e; }\n}\n' "$i" "$i" > "lib/f$i.js"
+      printf 'test("f%s", () => { expect(f%s(1)).toBe(%s); });\n' "$i" "$i" "$((i + 1))" > "tests/f$i.test.js"
+      i=$((i + 1))
+    done
+    git add lib tests
+    git commit -qm "add many"
+  ) >/dev/null 2>&1
+}
+programs_4969() {   # $1 = how many source files; prints the programs the gate started
+  local w log
+  w="$(mk_repo)"; seed_many_4969 "$w" "$1"
+  log="$TMPROOT/shim-4969-$1.log"; : > "$log"
+  SHIM_4969_LOG="$log" SHIM_4969_REAL="$PATH_STUB" \
+    STUB_CLAUDE_OUT='{"result":"{\"verdict\":\"pass\",\"changes\":[],\"missing\":[]}"}' \
+    run_hook "$w" "git push" "$SHIM_4969:$PATH_STUB"
+  if [ "$CODE" != 0 ]; then
+    echo "#4969 the push of $1 source files and their tests was not let through (exit $CODE): $ERR" >&2
+    echo 0; return 0
+  fi
+  wc -l < "$log" | tr -d ' '
+}
+small_4969="$(programs_4969 5)"
+large_4969="$(programs_4969 35)"
+if [ "$small_4969" -gt 0 ] && [ $(( large_4969 - small_4969 )) -lt 120 ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #4969 the gate started $small_4969 programs for a push of 10 files and $large_4969 for one of 70, so the 60 more files cost $(( (large_4969 - small_4969) / 60 )) or more programs each, where fewer than 2 each was expected"; fi
+
+# --- #4969: the gate keeps to its deadline while it reads the files, not only before a reading --
+# With the deadline gone before the files are read, it refuses at once saying where it stopped,
+# asks the judge nothing, and records the refusal, as it does for a reading cut short.
+W="$(mk_repo)"; seed_source_and_test "$W"
+printf '200\n' > "$TMPROOT/clock-4969"
+JUDGE_LOG="$TMPROOT/judge-4969"; rm -rf "$JUDGE_LOG"; mkdir -p "$JUDGE_LOG"
+REQUIRE_TESTS_CLOCK_FILE="$TMPROOT/clock-4969" STUB_CLAUDE_LOG="$JUDGE_LOG" \
+  STUB_CLAUDE_OUT='{"result":"{\"verdict\":\"pass\",\"changes\":[],\"missing\":[]}"}' run_hook "$W" "git push"
+want_code 2 "#4969 a deadline gone while the files are read refuses"
+want_stderr "ran out of time while reading the files this push carries" "#4969 the refusal says the time ran out while the files were read"
+want_stderr "SKIP_TEST_CHECK=1" "#4969 the refusal names the override"
+calls_4969=("$JUDGE_LOG"/call.*)
+if [ ! -e "${calls_4969[0]}" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #4969 the judge was asked after the deadline had gone"; fi
+if [ "$(ledger_last 3)" = tests ] && [ "$(ledger_last 4)" = cantjudge ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #4969 the refusal for time was not recorded as cantjudge, got [$(ledger_last 3) $(ledger_last 4)]"; fi
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

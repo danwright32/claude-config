@@ -41,6 +41,41 @@ for fn in is_source is_test; do
   if [ "$n" = "1" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: $fn defined $n times in the lib, expected 1"; fi
 done
 
+# Classifying a path starts no program (claude-config#4969). The push gates classify every file a
+# push carries, some more than once, inside a fixed time limit, so a program started per pattern
+# makes a push of many files outlast that limit. Run here with a PATH that holds nothing, so any
+# program the classifier needs is not found and the answer comes out wrong.
+NOPROG_DIR="$(mktemp -d)"
+noprog() {   # $1 = is_test or is_source  $2 = yes or no, the answer expected  $3 = the path
+  local got=no
+  if ( PATH="$NOPROG_DIR"; "$1" "$3" ) 2>/dev/null; then got=yes; fi
+  if [ "$got" = "$2" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: with no program on PATH, $1 $3 answered $got, expected $2"; fi
+}
+noprog is_test yes "tests/x.ts"
+noprog is_test yes "mac/OvertureTests/EngineDivergenceGate.swift"
+noprog is_test yes "src/App.TEST.tsx"
+noprog is_test yes "scripts/test-sync.js"
+noprog is_test yes "scripts/deploy_test.sh"
+noprog is_test yes "Conftest.py"
+noprog is_test yes "scripts/verify-calcom-retired-at-sql.ts"
+noprog is_test no "hooks/test-utils.sh"
+noprog is_test no "src/Latest.swift"
+noprog is_source yes "src/app/api/check-email/route.ts"
+noprog is_source no "README.md"
+noprog is_source no "node_modules/x/index.js"
+noprog is_source no "scripts/check-menjivar.js"
+rmdir "$NOPROG_DIR"
+
+# The classifier matches part of its patterns without regard to case, and leaves the caller's own
+# nocasematch setting as it found it, on or off.
+for setting in -s -u; do
+  shopt "$setting" nocasematch
+  is_test "Tests/x.ts" >/dev/null; is_test "src/Latest.swift" >/dev/null; is_source "src/A.TS" >/dev/null
+  if shopt -q nocasematch; then now=-s; else now=-u; fi
+  if [ "$now" = "$setting" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: is_test or is_source changed nocasematch from shopt $setting"; fi
+done
+shopt -u nocasematch
+
 want_test()    { if is_test "$1";    then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: expected TEST: $1"; fi; }
 want_nottest() { if is_test "$1";    then fail=$((fail+1)); echo "FAIL: expected NOT-test: $1"; else pass=$((pass+1)); fi; }
 want_source()    { if is_source "$1"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: expected SOURCE: $1"; fi; }
