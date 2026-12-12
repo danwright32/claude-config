@@ -186,7 +186,7 @@ class _Helper:
             return
         # Every later call and this process's exit wait on ended, so it is set whatever fails here.
         try:
-            _kill(self.proc.pid)
+            self._kill_helper()
             for pid in going:
                 _kill(pid)
             # The helper removes its folder when it ends whole, but for helper.said, which says why
@@ -206,6 +206,11 @@ class _Helper:
             self._remove()
         finally:
             self.ended.set()
+
+    def _kill_helper(self):
+        # Once reaped, its process group id is free for the system to hand out again.
+        if self.proc.returncode is None:
+            _kill(self.proc.pid)
 
     def _failed(self, why=None):
         self._end(why or self.dead or "stopped answering")
@@ -451,7 +456,7 @@ def _settle():
         if h.dead is None:
             h.dead = "did not end within %g seconds of this process exiting" % _limit()
         going = list(h.going)
-    _kill(h.proc.pid)
+    h._kill_helper()
     for pid in going:
         _kill(pid)
     h._remove()

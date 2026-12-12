@@ -399,6 +399,24 @@ elif mode == "end-between-check-and-pipes":
         os.listdir, os.mkfifo = real_listdir, real_mkfifo
     print("ending done:", h.ended.wait(10))
     print("folder left:", os.path.isdir(h.dir), sorted(os.listdir(h.dir)) if os.path.isdir(h.dir) else [])
+elif mode == "no-signal-after-reaped":
+    # The helper ends whole, as it does at every exit, and the thread reading it reaps it before
+    # ending it: its process group id is free for reuse from then, so nothing may be sent to it.
+    g.run(["api", "x"])
+    h = g._state["helper"]
+    sent, real_killpg = [], os.killpg
+
+    def killpg(pgid, sig):
+        if pgid == h.proc.pid:
+            sent.append("after reaped" if h.proc.returncode is not None else "while alive")
+        return real_killpg(pgid, sig)
+    os.killpg = killpg
+    try:
+        h.proc.stdin.close()
+        print("ending done:", h.ended.wait(10))
+    finally:
+        os.killpg = real_killpg
+    print("signals to the helper's group:", sent)
 elif mode == "exit-held":
     # The helper's cleanup is held by the suite's rm; this process only makes a call and exits.
     os.environ["PY_PID"] = str(os.getpid())
@@ -506,6 +524,12 @@ out="$(served end-between-check-and-pipes)"
 check "#5037 the helper ending as a call starts: the call fails with HelperFailed" "call HelperFailed: the GitHub allowance helper" "$out"
 check "#5037 ... and its ending removes the folder, the call's pipes made in it or not" "folder left: False []" "$out"
 leftover "end-between-check-and-pipes"
+
+fresh
+out="$(served no-signal-after-reaped)"
+check "#5037 a helper that ended whole is seen to end" "ending done: True" "$out"
+check "#5037 ... and no signal goes to its process group once it is reaped, whose id is free for reuse" "signals to the helper's group: []" "$out"
+leftover "no-signal-after-reaped"
 
 # A helper still going when Python exits: Python waits for its cleanup, so the folder is gone by the
 # time the process is. The cleanup's rm here is held only once Python has gone.
