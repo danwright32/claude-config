@@ -148,13 +148,13 @@ check_eq "#4977 ... through one helper" "1" "$(starts)"
 
 # Every Python file that calls GitHub through the twin is driven above, so a new one cannot start
 # a shell per call unseen.
-# The repository's own files, from the shared list, so the copies in ignored worktrees under
-# .claude/worktrees are never counted with them.
-pyfiles="$(bash "$DIR/lib/repo-files.sh" "$ROOT" '*.py' 2>/dev/null | sort -u)"
+# Only the folders the repository's code lives in, so the copies in worktrees beside them are never
+# counted. Listing the whole tree would make this a whole tree scanner, run on every push.
+pyfiles="$(cd "$ROOT" && grep -rlE 'gh_allowance\.run\(' --include='*.py' payload tools tests 2>/dev/null | sort -u)"
 callers=""
 while IFS= read -r f; do
   case "$f" in ''|*/gh_allowance.py) continue ;; esac
-  if grep -qE 'gh_allowance\.run\(' "$ROOT/$f" 2>/dev/null; then callers="$callers$f "; fi
+  callers="$callers$f "
 done <<PYFILES
 $pyfiles
 PYFILES
