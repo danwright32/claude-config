@@ -19,6 +19,11 @@ suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB="$DIR/lib/merge-turn.sh"
+. "$DIR/lib/hang-wait.sh" && . "$DIR/lib/fifo-gate.sh" || {
+  echo "FAIL: $(basename "$0"): lib/hang-wait.sh or lib/fifo-gate.sh could not be read, so its gates would have no ceiling."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 WORKDIR="$(mktemp -d)"
 trap 'rm -rf "$WORKDIR"' EXIT
 
@@ -201,15 +206,21 @@ for i in 1 2 3 4 5 6; do
     read -r _ < "$3/done"
   ' racer "$LIB" "$i" "$WORKDIR" &
 done
-tickets=""; for _ in 1 2 3 4 5 6; do read -r line <&4; tickets="$tickets ${line#ticket }"; done
+# The waits on the claimants are bounded by the hang ceiling and name their step (lib/fifo-gate.sh,
+# claude-config#5000), so a claimant that never reports fails here rather than at the deadline.
+tickets=""
+for _ in 1 2 3 4 5 6; do
+  fifo_gate_wait 4 "#1515 racing claimants: waiting for six places" || { bad "#1515 racing claimants: not every claimant reported its place"; break; }
+  tickets="$tickets ${FIFO_GATE_LINE#ticket }"
+done
 distinct="$(printf '%s\n' $tickets | sort -u | grep -c .)"
 check_eq "#1515 six racing claimants get six different places" "$N" "$distinct"
 check_eq "#1515 numbered one to six" "1 2 3 4 5 6" "$(printf '%s\n' $tickets | sort -n | tr '\n' ' ' | sed 's/ $//')"
 for _ in 1 2 3 4 5 6; do printf 'go\n' >&5; done
 holders=0; holder_ticket=""
 for _ in 1 2 3 4 5 6; do
-  read -r line <&4
-  case "$line" in "mine 1 "*) holders=$((holders + 1)); holder_ticket="${line#mine 1 }" ;; esac
+  fifo_gate_wait 4 "#1515 racing claimants: waiting for six looks" || { bad "#1515 racing claimants: not every claimant reported its look"; break; }
+  case "$FIFO_GATE_LINE" in "mine 1 "*) holders=$((holders + 1)); holder_ticket="${FIFO_GATE_LINE#mine 1 }" ;; esac
 done
 check_eq "#1515 exactly one of the six holds the turn" "1" "$holders"
 check_eq "#1515 and it is the first place" "1" "$holder_ticket"

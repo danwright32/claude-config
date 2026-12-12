@@ -21,6 +21,11 @@ suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB="$DIR/lib/gh-allowance.sh"
+. "$DIR/lib/hang-wait.sh" && . "$DIR/lib/fifo-gate.sh" || {
+  echo "FAIL: $(basename "$0"): lib/hang-wait.sh or lib/fifo-gate.sh could not be read, so its gates would have no ceiling."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 WORKDIR="$(mktemp -d)"
 BG=""
 cleanup(){ local p; for p in $BG; do kill -KILL "$p" 2>/dev/null; done; wait $BG 2>/dev/null; rm -rf "$WORKDIR"; }
@@ -197,17 +202,28 @@ lifecycle "#4945 a run whose open sweeps another reader's checkpoint left a day"
 # =================================================================================================
 # 2. Two runs at once. Each holds on a named pipe once it has opened, so both are alive together.
 # =================================================================================================
-pipes(){ rm -f "$WORKDIR"/p.*; mkfifo "$WORKDIR/p.r1" "$WORKDIR/p.g1" "$WORKDIR/p.r2" "$WORKDIR/p.g2"; }
-# The line a held reader writes once it has opened. Opening a pipe blocks until the writer comes, and
-# a child ending meanwhile can interrupt that open, so it is opened again until a line is read.
-ready(){ local v=""; until IFS= read -r v < "$1"; do :; done 2>/dev/null; printf '%s' "$v"; }
+# This shell holds each pipe from before a reader starts (lib/fifo-gate.sh, claude-config#5000):
+# descriptors 5 and 6 for reader 1's ready and go, 7 and 8 for reader 2's. So no open on either side
+# waits, and every wait here is bounded by the hang ceiling and names its step. A reader is started
+# with the four closed, so it holds no end of them itself.
+pipes(){
+  fifo_gate_drop 5 6 7 8; rm -f "$WORKDIR"/p.*
+  fifo_gate_make "$WORKDIR/p.r1" "$WORKDIR/p.g1" "$WORKDIR/p.r2" "$WORKDIR/p.g2"
+  fifo_gate_hold 5 "$WORKDIR/p.r1" "#4945 holding reader 1's ready" && fifo_gate_hold 6 "$WORKDIR/p.g1" "#4945 holding reader 1's go" \
+    && fifo_gate_hold 7 "$WORKDIR/p.r2" "#4945 holding reader 2's ready" && fifo_gate_hold 8 "$WORKDIR/p.g2" "#4945 holding reader 2's go"
+}
+# ready <descriptor> <step>: the line a held reader writes once it has opened, in ready_line.
+ready(){ ready_line=""; fifo_gate_wait "$1" "$2" || { fail=$((fail + 1)); echo "FAIL: $2: the held reader never said it had opened"; return 1; }; ready_line="$FIFO_GATE_LINE"; }
+# go <descriptor> <step>: lets a held reader go, and closes this shell's end, so a reader reading
+# to the end of the pipe finds it.
+go(){ fifo_gate_say "$1" "$2" go; fifo_gate_drop "$1"; }
 # hold <n> <clock> <end> <endpoints...>: a reader in the background, held once it has opened; its
 # pid in hp<n>, its output in $WORKDIR/o<n>.
 hold(){
   local n="$1" clock="$2"; shift 2
   runs=$((runs + 1))
   GHA_RUN="h$runs" GH_ALLOWANCE_NOW="$clock" LIB="$LIB" HOLD_READY="$WORKDIR/p.r$n" HOLD_GO="$WORKDIR/p.g$n" \
-    bash "$WORKDIR/reader.sh" life "$@" > "$WORKDIR/o$n" 2>&1 &
+    bash "$WORKDIR/reader.sh" life "$@" > "$WORKDIR/o$n" 2>&1 5>&- 6>&- 7>&- 8>&- &
   BG="$BG $!"
   eval "hp$n=\${BG##* }"
 }
@@ -215,10 +231,11 @@ hold(){
 # Started together: one opens it and the other is refused, never both.
 reset_world; pipes
 hold 1 "$T0" close x y z; hold 2 "$T0" close x y z
-a="$(ready "$WORKDIR/p.r1")"; b="$(ready "$WORKDIR/p.r2")"
+ready 5 "#4945 two runs at once: waiting for run 1 to open"; a="$ready_line"
+ready 7 "#4945 two runs at once: waiting for run 2 to open"; b="$ready_line"
 check_eq "#4945 two runs started at once: one opens the checkpoint and the other is refused" "0 2" "$(printf '%s\n%s\n' "$a" "$b" | sort | tr '\n' ' ' | sed 's/ $//')"
-[ "$a" != 0 ] || echo go > "$WORKDIR/p.g1"
-[ "$b" != 0 ] || echo go > "$WORKDIR/p.g2"
+[ "$a" != 0 ] || go 6 "#4945 two runs at once: letting run 1 go"
+[ "$b" != 0 ] || go 8 "#4945 two runs at once: letting run 2 go"
 wait "$hp1"; r1=$?; wait "$hp2"; r2=$?
 check_eq "#4945 ... the refused one stops, 4, and the other ends whole" "0 4" "$(printf '%s\n%s\n' "$r1" "$r2" | sort | tr '\n' ' ' | sed 's/ $//')"
 check "#4945 ... naming the run that has it" "another run (pid " "$(cat "$WORKDIR/o1" "$WORKDIR/o2")"
@@ -227,7 +244,7 @@ next_run_ok "#4945 after two runs at once" "$T0"
 # A run still going is never taken over; once it is killed, the next run resumes what it kept.
 reset_world; setup_first; pipes
 hold 1 "$T0" close x y z
-a="$(ready "$WORKDIR/p.r1")"
+ready 5 "#4945 waiting for the held run to open"; a="$ready_line"
 reader "$T0" close x y z
 check_eq "#4945 a second run while the first is going is refused, 4" "4" "$rrc"
 check "#4945 ... naming the first run's pid" "another run (pid $hp1) has the checkpoint" "$out"
@@ -240,7 +257,7 @@ next_run_ok "#4945 the first run killed while it held the checkpoint" "$T0"
 # the pid is this suite's own, which is running.
 reset_world; setup_first; pipes
 hold 1 "$T0" close x y z
-a="$(ready "$WORKDIR/p.r1")"
+ready 5 "#4945 waiting for the held run to open"; a="$ready_line"
 kill -KILL "$hp1"; wait "$hp1" 2>/dev/null
 line="$(cat "$LOCK" 2>/dev/null)"
 check_eq "#4945 the lock names the pid of the run that holds it" "$hp1" "${line%% *}"
@@ -278,9 +295,9 @@ print("ended")
 PY
 reset_world; setup_first; pipes
 runs=$((runs + 1))
-GHA_RUN="py$runs" GH_ALLOWANCE_NOW="$T0" python3 -B "$WORKDIR/py-reader.py" "$DIR/lib" "$WORKDIR/p.r1" "$WORKDIR/p.g1" > "$WORKDIR/o1" 2>&1 &
+GHA_RUN="py$runs" GH_ALLOWANCE_NOW="$T0" python3 -B "$WORKDIR/py-reader.py" "$DIR/lib" "$WORKDIR/p.r1" "$WORKDIR/p.g1" > "$WORKDIR/o1" 2>&1 5>&- 6>&- 7>&- 8>&- &
 hp1=$!; BG="$BG $hp1"
-a="$(ready "$WORKDIR/p.r1")"
+ready 5 "#4945 waiting for the held run to open"; a="$ready_line"
 reader "$T0" close x y z
 check_eq "#4945 Python: a shell run while a Python run has the checkpoint is refused, 4" "4" "$rrc"
 check "#4945 Python: ... naming the Python run's pid" "another run (pid $hp1) has the checkpoint" "$out"
@@ -289,12 +306,12 @@ next_run_ok "#4945 Python: the Python run killed while it held the checkpoint" "
 
 reset_world; setup_first; pipes
 hold 1 "$T0" close x y z
-a="$(ready "$WORKDIR/p.r1")"
+ready 5 "#4945 waiting for the held run to open"; a="$ready_line"
 runs=$((runs + 1))
 pout="$(GHA_RUN="py$runs" GH_ALLOWANCE_NOW="$T0" python3 -B "$WORKDIR/py-reader.py" "$DIR/lib" "" "" 2>&1)"; prc=$?
 check_eq "#4945 Python: a Python run while a shell run has the checkpoint raises CheckpointHeld" "4" "$prc"
 check "#4945 Python: ... with the helper's words naming the shell run" "another run (pid $hp1) has the checkpoint" "$pout"
-echo go > "$WORKDIR/p.g1"; wait "$hp1"; r1=$?
+go 6 "#4945 Python: letting the shell run go"; wait "$hp1"; r1=$?
 check_eq "#4945 Python: ... and the shell run ends whole" "0" "$r1"
 next_run_ok "#4945 Python: after a shell run held it against a Python one" "$T0"
 

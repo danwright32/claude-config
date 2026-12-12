@@ -73,7 +73,13 @@ elif [ -n "${GH_CALL_RECORD:-}" ]; then
   # The name matched comes through GH_CALL_RECORD_PROGRAM (gh unless set): this compares a script's
   # own name, never a command's words, which lib/word-position-scan.py keeps to the one reading in
   # lib/shell-words.py.
-  trap 'trap - DEBUG; case "${0##*/}" in *.*) ;; "${GH_CALL_RECORD_PROGRAM:-gh}" | "${GH_CALL_RECORD_PROGRAM:-gh}"[-_]* | *[-_]"${GH_CALL_RECORD_PROGRAM:-gh}") _GHR_RECORDING=1 . '"$(printf '%q' "${BASH_SOURCE[0]}")"' "$@" ;; esac' DEBUG
+  # The path is quoted by printf -v, never a command substitution: every bash a recorded suite starts
+  # reads this file, and the child a substitution forks can end while that bash waits in an open,
+  # which bash 3.2 then fails rather than restarts (claude-config#5000: a gate's reader went on
+  # without waiting, and test-merge-ahead.sh hung). The name is left set: the trap must be the last
+  # command here, so nothing may unset it after.
+  printf -v _ghr_path_q '%q' "${BASH_SOURCE[0]}"
+  trap 'trap - DEBUG; case "${0##*/}" in *.*) ;; "${GH_CALL_RECORD_PROGRAM:-gh}" | "${GH_CALL_RECORD_PROGRAM:-gh}"[-_]* | *[-_]"${GH_CALL_RECORD_PROGRAM:-gh}") _GHR_RECORDING=1 . '"$_ghr_path_q"' "$@" ;; esac' DEBUG
 else
   unset _ghr_self _ghr_pid _ghr_script
 fi
