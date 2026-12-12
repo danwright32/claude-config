@@ -77,7 +77,8 @@ _suite_deadline_dir="${BASH_SOURCE[0]%/*}"; [ "$_suite_deadline_dir" != "${BASH_
 _suite_deadline_dir="$(cd "${_suite_deadline_dir:-/}" && pwd)"
 # The one limit every suite takes unless it passes its own (claude-config#465). Its derivation is
 # the DESIGN.md row; test-suite-deadline.sh reads it from this line, so keep it on one line. Not
-# read from the environment: SUITE_WALL_TIMEOUT is the one override, for one run.
+# read from the environment: for one run, SUITE_WALL_TIMEOUT replaces it and SUITE_WALL_SCALE
+# multiplies whichever limit a suite arms.
 SUITE_WALL_DEFAULT=1200
 
 _suite_deadline_expired(){
@@ -149,8 +150,11 @@ suite_deadline_scale(){
     echo 1
     return 0
   fi
-  if ! . "${BASH_SOURCE[0]%suite-deadline.sh}./whole-number.sh" 2>/dev/null \
-     || ! scale="$(whole_above_zero "$SUITE_WALL_SCALE")"; then
+  if ! . "${BASH_SOURCE[0]%suite-deadline.sh}./whole-number.sh" 2>/dev/null; then
+    echo "$(basename "$0"): SUITE_WALL_SCALE is set, and lib/whole-number.sh, which reads it, could not be loaded from $_suite_deadline_dir. Refusing to run rather than guessing how far to stretch every limit." >&2
+    return 2
+  fi
+  if ! scale="$(whole_above_zero "$SUITE_WALL_SCALE")"; then
     echo "$(basename "$0"): SUITE_WALL_SCALE='$SUITE_WALL_SCALE' is not a whole number above zero. Refusing to run rather than guessing how far to stretch every limit. Leave it unset for none." >&2
     return 2
   fi

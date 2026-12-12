@@ -674,6 +674,19 @@ case "$sc_rc:$(cat "$TMPROOT/scaled-none.out")" in
   "0:"*finished*) check "#4987 a suite that arms no limit still has none under a factor" ok ;;
   *) check "#4987 a suite that arms no limit still has none under a factor" "exit=$sc_rc out=$(cat "$TMPROOT/scaled-none.out")" ;;
 esac
+# The factor is read by lib/whole-number.sh; with that file missing, the refusal names it, never the
+# factor, which may be a whole number for all that was read.
+mkdir -p "$TMPROOT/lone" && cp "$LIB" "$TMPROOT/lone/suite-deadline.sh"
+printf '#!/usr/bin/env bash\n. "%s" || exit 3\nsuite_deadline_scale\n' "$TMPROOT/lone/suite-deadline.sh" > "$TMPROOT/lone.sh"
+lone_out="$(SUITE_WALL_SCALE=2 bash "$TMPROOT/lone.sh" 2>&1)"; lone_rc=$?
+case "$lone_rc:$lone_out" in
+  "2:"*"lib/whole-number.sh, which reads it, could not be loaded"*) check "#4987 a factor the missing whole-number.sh cannot read is refused naming the missing file" ok ;;
+  *) check "#4987 a factor the missing whole-number.sh cannot read is refused naming the missing file" "exit=$lone_rc out=$lone_out" ;;
+esac
+case "$lone_out" in
+  *"is not a whole number"*) check "#4987 ... and never as a factor that is not a whole number" "out=$lone_out" ;;
+  *) check "#4987 ... and never as a factor that is not a whole number" ok ;;
+esac
 for bad in two 0 00 1.5 -2 ''; do
   run_scaled scaled-own 125 SUITE_WALL_SCALE="$bad"
   case "$sc_rc:$(cat "$TMPROOT/scaled-own.out")" in
