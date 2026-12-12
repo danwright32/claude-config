@@ -477,7 +477,7 @@ case "$tight_said" in
   *) check "#4970 and the step's log names it in one warning: its room, its line and its middle" "it said: '${tight_said:0:500}' stderr: $(tr '\n' '|' < "$TMPROOT/tight.err" | cut -c1-500)" ;;
 esac
 check "#4970 that warning names no row that has room" "$([[ "$tight_said" != *suite-cold* ]] && echo ok || echo "it said: ${tight_said:0:500}")"
-check "#4970 and says what to do about it, and that a line is not moved to make room" "$([[ "$tight_said" == *"Cut what the row costs"*"only Dan"* ]] && echo ok || echo "it said: ${tight_said:0:700}")"
+check "#4970 and says what to do about it, for a control as for any other row, and that a line is not moved to make room" "$([[ "$tight_said" == *"away from its line"*"a control's up"*"only Dan"* && "$tight_said" != *"Cut what the row costs"* ]] && echo ok || echo "it said: ${tight_said:0:700}")"
 got="$(run_case rise)"
 check "#4970 a row past its line is named there as past it, beside the red that already names it" "$([[ "$got" == *"cost-drift=red"*"exit 0" ]] && grep -q "^${ROOM_MARK}.*budget-test-pr-review is .* percent past its line of $budget_line" "$TMPROOT/rise.err" && echo ok || echo "answered: $(tr '\n' '|' <<< "$got" | cut -c1-300) stderr: $(grep "short of room" "$TMPROOT/rise.err" | cut -c1-400)")"
 # A room reader that fails is said as that, in a warning of its own, never left as a silence that

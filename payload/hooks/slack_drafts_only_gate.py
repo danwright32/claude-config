@@ -1448,7 +1448,7 @@ SH_BINDERS = (r"\b(?:read|for|select|local|declare|typeset|export|readonly|unset
 SH_VALUE_KEPT = re.compile(r"(?:export|readonly)\b")
 # What the walk asks of every command or word it reads, each compiled here once: asked through the
 # re module's own functions, a pattern is looked up again among those it holds on every call, and
-# a script's commands ask these some hundreds of thousands of times (claude-config#4970).
+# every command of a script asks these again (claude-config#4970).
 SH_EXPANDS = re.compile(r"[$`]")
 SH_EXPANDS_OR_SLASH = re.compile(r"[$`/]")
 SH_FUNCTION_NAMED = re.compile(r"function\s+[A-Za-z_][\w:.-]*")
@@ -1878,7 +1878,7 @@ def load_lib(name, file, **asked):
 def abs_dir(d):
     """os.path.abspath(d) for a folder written from the root, worked out once: such a folder is the
     same one whatever folder the gate itself runs in, and every command of a script asks for the
-    folder it runs in (Judge.record), a script's few folders some tens of thousands of times
+    folder it runs in (Judge.record), so a script's few folders are asked for again and again
     (claude-config#4970)."""
     return os.path.abspath(d)
 

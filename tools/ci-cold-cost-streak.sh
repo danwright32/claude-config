@@ -503,7 +503,7 @@ if [ -z "$reader_missing" ] && [ "$with_rows" -gt 0 ]; then
     if [ "$roomed" -ne 0 ]; then
       echo "::warning title=Drafts gate cost rows short of room not read::tools/gate-cost-rows.py room exited $roomed, saying: $(tr '\n' ' ' < "$dl_root/room.err" | cut -c1-300), so whether a row is short of room over main's last runs is not known." >&2
     elif [ -n "$tight" ]; then
-      echo "::warning title=Drafts gate cost rows short of room::Over main's last runs: $(awk '{ printf "%s%s", (n++ ? "; " : ""), $0 }' <<< "$tight"). Cut what the row costs before its middle passes its line and main turns red; its line, in tools/gate-cost-rows.py, is one only Dan moves." >&2
+      echo "::warning title=Drafts gate cost rows short of room::Over main's last runs: $(awk '{ printf "%s%s", (n++ ? "; " : ""), $0 }' <<< "$tight"). Move what the row costs away from its line (a control's up, any other row's down) before its middle crosses it and main turns red; its line, in tools/gate-cost-rows.py, is one only Dan moves." >&2
     fi
   fi
 fi
