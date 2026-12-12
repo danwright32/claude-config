@@ -2493,6 +2493,11 @@ run-all-tests: this suite left no exit status, so it was killed or never started
           if run_clock; then _fl_stop_at=$(( _rc_now + _fl_left )); else _fl_skip=" (not rechecked: the run clock could not be read, so its deadline could not be kept)"; fi
         fi
       fi
+      # The recheck's own limit is on the run clock too, so with no reading it is not started: a
+      # limit counted from nothing would stop it at once, and read as it running too long.
+      if [ -z "$_fl_skip" ] && [ "$FLAKE_RECHECK" = "1" ] && ! run_clock; then
+        _fl_skip=" (not rechecked: the run clock could not be read, so the recheck's wait could not be timed)"
+      fi
       if [ -n "$_fl_skip" ]; then
         _flake="$_fl_skip"
       elif [ "$FLAKE_RECHECK" = "1" ]; then
@@ -2525,14 +2530,17 @@ run-all-tests: this suite left no exit status, so it was killed or never started
         _fl_pid=$!
         # Both limits on one clock, run_clock, in seconds: whichever comes first ends the wait, and
         # the poll only decides how often that is looked at (#1901).
-        run_clock; _fl_began="$_rc_now"
-        _fl_cut=$(( _fl_began + _fl_max ))
+        # A reading that fails ends the wait (run_clock has said why) and is named as the reason it
+        # was stopped, since no limit was measured to have passed.
+        _fl_unread=0; _fl_began=""; _fl_cut=""
+        if run_clock; then _fl_began="$_rc_now"; _fl_cut=$(( _fl_began + _fl_max )); else _fl_unread=1; fi
         _fl_by_deadline=0
-        if [ -n "$_fl_stop_at" ] && [ "$_fl_stop_at" -lt "$_fl_cut" ]; then
+        if [ "$_fl_unread" -eq 0 ] && [ -n "$_fl_stop_at" ] && [ "$_fl_stop_at" -lt "$_fl_cut" ]; then
           _fl_cut="$_fl_stop_at"; _fl_by_deadline=1
         fi
-        # A reading that fails ends the wait, as a limit reached does; run_clock has said why.
-        while pid_not_gone "$_fl_pid" && { run_clock && [ "$_rc_now" -lt "$_fl_cut" ]; }; do
+        while [ "$_fl_unread" -eq 0 ] && pid_not_gone "$_fl_pid"; do
+          run_clock || { _fl_unread=1; break; }
+          [ "$_rc_now" -lt "$_fl_cut" ] || break
           sleep "$FLAKE_RECHECK_POLL"
         done
         if pid_not_gone "$_fl_pid"; then
@@ -2549,7 +2557,9 @@ run-all-tests: this suite left no exit status, so it was killed or never started
           run_clock_since "$_fl_began"; _fl_took="${_rc_since:-an unread number of }"
           run_clock_since "$RUN_CLOCK_BEGAN"
           progress_say "flake recheck $rechecks stopped" "$_rc_since" "$name still running after ${_fl_took}s"
-          if [ "$_fl_by_deadline" -eq 1 ]; then
+          if [ "$_fl_unread" -eq 1 ]; then
+            _flake=" (recheck stopped: the run clock could not be read while it ran, so how long it ran is not measured and its limit could not be kept)"
+          elif [ "$_fl_by_deadline" -eq 1 ]; then
             _flake=" (recheck stopped after ${_fl_took}s, so this report is printed before $DEADLINE_WHAT)"
           else
             _flake=" (recheck timed out after ${_fl_took}s, its allowance of ${_fl_max}s)"

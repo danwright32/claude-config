@@ -99,6 +99,27 @@ check "a suite that waited on a lock and whose end the clock could not read is n
 check "... with no record, never the wait taken off nothing" "$([ ! -e "$R/store/$(key eta)" ] && echo ok || echo "record reads '$(cat "$R/store/$(key eta)")'")"
 lacks "... and no comparison made on an empty reading" "integer expression" "$out"
 
+# ---- a recheck the run clock cannot time is unmeasured, never a timeout ----
+# A failed suite is run once more, held to a limit on the run clock. With the clock unreadable before
+# it would start, it is not started; with a reading failing while it runs, it is stopped and said to
+# be stopped for that, never for running past its allowance, which nothing measured.
+R="$TMPROOT/recheck-unread"; C="$R/clock"; mkdir -p "$R/suites"
+printf '10.50 5.00\n' > "$C"
+printf '#!/usr/bin/env bash\nprintf "gone 5.00\\n" > "%s"\necho "FAIL: theta failed"\nprintf "SUITE-RESULT passed=0 failed=1\\n"\nexit 1\n' "$C" > "$R/suites/test-theta.sh"
+chmod +x "$R/suites/test-theta.sh"
+out="$(HOOK_TESTS_FLAKE_RECHECK=1 run_fixture "$R" "$C")"
+has "a failed suite is not rechecked when the run clock cannot be read before the recheck" \
+  "not rechecked: the run clock could not be read, so the recheck's wait could not be timed" "$out"
+lacks "... and is never said to have timed out" "timed out after" "$out"
+R="$TMPROOT/recheck-lost"; C="$R/clock"; mkdir -p "$R/suites"
+printf '10.50 5.00\n' > "$C"
+printf '#!/usr/bin/env bash\nif [ "${HOOK_TESTS_FLAKE_RECHECK:-}" = 0 ]; then printf "gone 5.00\\n" > "%s"; sleep 4; exit 1; fi\necho "FAIL: iota failed"\nprintf "SUITE-RESULT passed=0 failed=1\\n"\nexit 1\n' "$C" > "$R/suites/test-iota.sh"
+chmod +x "$R/suites/test-iota.sh"
+out="$(HOOK_TESTS_FLAKE_RECHECK=1 run_fixture "$R" "$C")"
+has "a recheck whose run clock fails while it runs is stopped for that" \
+  "recheck stopped: the run clock could not be read while it ran, so how long it ran is not measured" "$out"
+lacks "... and is never said to have timed out" "timed out after" "$out"
+
 # ---- a suite stopped at its own wall clock is named with how long it really ran ----
 # Its record has the lock wait taken off; the line naming it says how long after it started it was
 # stopped, which is the whole time, wait included.
