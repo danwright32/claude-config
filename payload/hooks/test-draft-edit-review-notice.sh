@@ -242,9 +242,9 @@ check_eq "exit 0 when the review is due" "0" "$(printf '{"hook_event_name":"Sess
 check_eq "exit 0 when nothing is due" "0" "$(printf '{"hook_event_name":"SessionStart"}' | DRAFT_EDIT_REVIEW_NOW=$((T0 + 120)) code)"
 echo "last tuesday" > "$STATE/last-offered"
 check_eq "exit 0 when the state cannot be read" "0" "$(printf '{"hook_event_name":"SessionStart"}' | DRAFT_EDIT_REVIEW_NOW=$((T0 + 180)) code)"
-check_eq "exit 0 on a payload that is not JSON" "0" "$(printf 'not json' | code)"
-check_eq "exit 0 on no payload at all" "0" "$(: | code)"
-check_eq "exit 0 on another event" "0" "$(printf '{"hook_event_name":"Stop"}' | code)"
+check_eq "exit 0 on a payload that is not JSON" "0" "$(printf 'not json' | DRAFT_EDIT_REVIEW_NOW=$((T0 + 180)) code)"
+check_eq "exit 0 on no payload at all" "0" "$(: | DRAFT_EDIT_REVIEW_NOW=$((T0 + 180)) code)"
+check_eq "exit 0 on another event" "0" "$(printf '{"hook_event_name":"Stop"}' | DRAFT_EDIT_REVIEW_NOW=$((T0 + 180)) code)"
 if [ "$(id -u)" != 0 ]; then
   chmod 555 "$STATE"
   check_eq "exit 0 when the folder cannot be written" "0" "$(printf '{"hook_event_name":"SessionStart"}' | DRAFT_EDIT_REVIEW_NOW=$((T0 + 240)) code)"
