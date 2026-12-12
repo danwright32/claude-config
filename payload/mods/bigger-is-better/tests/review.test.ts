@@ -488,3 +488,28 @@ test('#4811: the review prints how many reads of the stored offers were timed an
   expect(timed).toContain('  Reads of the stored offers before a merge: 2 timed, the slowest 1400 ms over 310 offers.')
   expect(printed()).toContain('  Reads of the stored offers before a merge: not measured (no merge was judged against stored offers in these records).')
 })
+
+const notJudged = (at: number, session: string, rest: Record<string, unknown>) => rec('unjudged', at, session, { tool: 'Bash', agent: null, ...rest })
+const LEFT_AT_END = (end: string, waited: number) => ({ call: 'c7', why: 'end-wait-ran-out', end, waited, files: [] })
+
+test('#4333: the review counts the calls the watcher never judged, and apart those still unjudged when their turn or session ended', () => {
+  const events = read([
+    ...EVENTS,
+    notJudged(NOW - 2 * DAY, 's5', { error: 'git could not say whether src/a.ts is ignored' }),
+    notJudged(NOW - DAY, 's6', LEFT_AT_END('session', 1000)),
+    notJudged(NOW - DAY + MIN, 's6', LEFT_AT_END('turn', 5000)),
+  ])
+  expect(printed({ ...RECORDS, events })).toContain('  Calls the watcher never judged: 3, of them 2 still unjudged when their turn or session ended.')
+  expect(printed()).toContain('  Calls the watcher never judged: 0.')
+  // Counted from the day asked for, as every other line is.
+  expect(printed({ ...RECORDS, events }, NONE_EXEMPT, NOW - DAY - HOUR)).toContain('  Calls the watcher never judged: 2, of them 2 still unjudged when their turn or session ended.')
+})
+
+test('#4333, R13: the weekly line counts the calls never judged in the week, speaks for one by itself, and leaves out one older than the week', () => {
+  const week = (lines: string[]) => weeklyLine({ ...CLEAN, events: read([...CLEAN_EVENTS, ...lines]) }, NOW)
+  expect(week([notJudged(NOW - DAY, 's1', LEFT_AT_END('session', 1000))])).toBe(`${HEAD}1 call it watched and never judged.${TAIL}`)
+  expect(week([notJudged(NOW - DAY, 's1', LEFT_AT_END('turn', 5000)), notJudged(NOW - 2 * DAY, 's1', { error: 'git could not read the status of /w/app' }), notJudged(NOW - 8 * DAY, 's1', LEFT_AT_END('session', 1000))])).toBe(
+    `${HEAD}2 calls it watched and never judged.${TAIL}`,
+  )
+  expect(week([notJudged(NOW - 8 * DAY, 's1', LEFT_AT_END('session', 1000))])).toBe(null)
+})

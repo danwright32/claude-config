@@ -10353,7 +10353,8 @@ with `tests/test-bigger-is-better-review.sh`. What ran in real sessions is under
 - **The weekly line speaks only when something needs Dan.** `weeklyLine` in `hooks/review.ts`
   answers nothing for a clean week. It speaks for a mod that never wrote a record of a session
   start, for one that recorded none in the window, for a record file that could not be read,
-  for errors of the mod's own, for questions unanswered for over a day, for merges of a bigger
+  for errors of the mod's own, for calls the watcher never judged (every `unjudged` line of the
+  window, #4333), for questions unanswered for over a day, for merges of a bigger
   pick with no result, for exemptions past their bar, and for a read of the stored offers before
   a merge that took more than half the 10 seconds Claude Code gives a guard (#4811); a line that
   goes out names the week's slowest such read. "Never started" is what keeps a silent
@@ -10960,9 +10961,10 @@ called from the watcher's judging of a command.
   follows. A file changed again after it was logged, and a file changed and put back between two
   readings. A change a script makes in a checkout other than the one it ran in. A file another
   server's tool wrote under a key not ending in `path` is not judged at that call; it is logged
-  at the next reading. And the last commands of a headless session on a model that answers at
-  once: the session ends before they are judged, which is true of every line the watcher
-  writes.
+  at the next reading. The last commands of a headless session on a model that answers at once
+  were lost too, the session ending before they were judged, until its end was made to wait for
+  them ("An end waits for the watcher (#4333)" below). Still not seen there: the calls of a
+  session killed outright, which no hook hears.
 
 ### What was measured of the watcher's reading
 
@@ -10996,7 +10998,8 @@ on it, at a load average of 7 to 11. The figures are in
   nothing the program had printed.
 - **A session that ends at once.** The same sessions with no wait between their calls, on a
   stand-in model that answers in milliseconds, wrote one line among eight sessions whose
-  commands had all changed files: each ended before its last command was judged.
+  commands had all changed files: each ended before its last command was judged. #4333 holds
+  the end for that judgment.
 - **Loading.** In the mod's test engine, an exported function that takes `$` and reads state by
   a reference kept in a constant stopped the whole hooks module loading once no hook's code
   called it.

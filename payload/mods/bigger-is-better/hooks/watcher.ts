@@ -25,6 +25,14 @@
 //
 // Calls are judged one at a time, in the order they returned, so calls sent in one message leave
 // what the same calls sent one after another would.
+//
+// A call is judged from a timer, and a process that ends first never fires it. So the end of a
+// session, and the end of a turn with nobody at the prompt, start the judgment of every call still
+// waiting themselves and wait for the judgments under way, for a limit of their own. A call is
+// judged once whichever of the two starts it. One still unjudged when the wait runs out gets an
+// `unjudged` line naming it (`why: end-wait-ran-out`, with the tool, the call's id, which end it
+// was and how long it waited) and Dan is told. An end with no call waiting asks and waits on
+// nothing. A session killed outright is heard by no hook, and its last calls leave no line.
 
 import type { EngineInterface, On } from 'claude-code'
 import type { BiggerIsBetterWatch } from '../types/index.d.ts'
@@ -37,7 +45,7 @@ import { errorText } from './mod-kit/skew.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { isFields } from './offer-format-4.ts'
 import { GIT_MS, changedLines, counted, endPasses, isDocs, passFor, stamped, subjectAt, subjectsRead, tidy, type Subject } from './passes.ts'
-import { event } from './records.ts'
+import { event, headlessOf } from './records.ts'
 import { fault, ran, step } from './step.ts'
 import { LISTED_MAX, keepListed, listedOf, readsAfter, statusFiles, statusRun } from './unseen.ts'
 
@@ -476,7 +484,96 @@ let judging: Promise<void> = Promise.resolve()
 /** `next`, run once `prev` has ended, whichever way it ended: a link that rejects does not stop the one behind it. */
 export const behind = <T>(prev: Promise<unknown>, next: () => Promise<T>): Promise<T> => prev.then(next, next)
 
-/** The watcher feature: one hook that hears every call and, once a call that can write has returned, logs what the guard would have held. */
+// ---- The calls not yet judged, and the end of a turn or of a session ----
+
+// A call that has returned and whose judgment has not ended, in the order the calls returned.
+// `started` is the once only mark: the timer behind the call and the end of a turn or a session
+// both start a judgment through `judgedOnce`, which reads the mark and sets it with no await
+// between, so the one that comes second starts nothing. `leftSaid` is set once the call's line as
+// left unjudged is written, so a later end writes no second one.
+type Returned = { tool: string; id: string | null; input: Record<string, unknown>; agent: string | null; started: boolean; leftSaid: boolean }
+const returned: Returned[] = []
+
+function judgedOnce($: EngineInterface, call: Returned): void {
+  if (call.started) return
+  call.started = true
+  // The clock is read here, ahead of the wait behind the calls before this one, so a line's `ms` counts that wait.
+  const began = $.clock.now().then(
+    (ms): Began => ({ ms }),
+    (err: unknown): Began => ({ err }),
+  )
+  judging = behind(judging, async () => {
+    try {
+      await watched($, call.tool, call.input, call.agent, began)
+    } finally {
+      const at = returned.indexOf(call)
+      if (at >= 0) returned.splice(at, 1)
+    }
+  })
+}
+
+/**
+ * How long the end of a turn with nobody at the prompt waits for the calls before it to be judged.
+ * Half the shortest time Claude Code gives a hook of its own, so the wait ends itself, with time to
+ * write its lines, and is never cut (#4333).
+ */
+export const TURN_END_HOLD_MS = 5_000
+/** The longest a session's end waits for the same. */
+export const SESSION_END_HOLD_MS = 1_000
+/**
+ * What a session's end keeps of the time Claude Code has left for it, to write the line of each
+ * call left unjudged: past that time the process is gone and nothing more is written.
+ */
+export const SESSION_END_KEPT_MS = 500
+
+/**
+ * How long a session's end may wait: what Claude Code has left for it less what writing the lines
+ * takes, and the limit at most. A `ms` of 0 is a hook nothing meters, which the limit alone bounds.
+ */
+export const sessionEndLimit = (budget: { ms: number; remainingMs: number }): number =>
+  budget.ms > 0 ? Math.max(0, Math.min(SESSION_END_HOLD_MS, Math.floor(budget.remainingMs) - SESSION_END_KEPT_MS)) : SESSION_END_HOLD_MS
+
+type End = 'turn' | 'session'
+
+// The end of a turn or of a session, held until every call that has returned is judged: each one
+// no timer has started is started here, since a process that ends first never fires that timer,
+// and the judgments under way are waited for, `limitMs` at most. A call still unjudged then gets
+// its line, once, and Dan is told. With no call waiting it asks nothing and waits on nothing.
+// Never throws.
+async function heldForJudging($: EngineInterface, limitMs: number, end: End): Promise<void> {
+  if (!returned.length) return
+  await step($, `hold the end of the ${end} for the calls it had not judged`, 'a call still unjudged then has no line saying so', async () => {
+    for (const call of [...returned]) judgedOnce($, call)
+    if (limitMs > 0) {
+      let timer: { cancel: () => void } | undefined
+      const out = new Promise<'out'>(resolve => {
+        timer = $.clock.after(limitMs, () => resolve('out'))
+      })
+      const ended = await Promise.race([judging.then(() => 'judged' as const), out])
+      timer?.cancel()
+      if (ended === 'judged') return
+    }
+    const left = returned.filter(call => !call.leftSaid)
+    // The lines first: they are what the review counts, and a session's end may be cut before the telling.
+    for (const call of left) {
+      call.leftSaid = true
+      await event($, 'unjudged', { tool: call.tool, call: call.id, agent: call.agent, why: 'end-wait-ran-out', end, waited: limitMs, files: pathsOf(call.input).slice(0, FILES_LOGGED) })
+    }
+    const first = left[0]
+    if (first === undefined) return
+    await fault(
+      $,
+      left.length === 1 ? `judge ${/^[aeiou]/i.test(first.tool) ? 'an' : 'a'} ${first.tool} call it watched before the ${end} ended` : `judge ${left.length} calls it watched before the ${end} ended`,
+      left.length === 1 ? 'whether that change had a pass is not known, and nothing was held' : 'whether those changes had a pass is not known, and nothing was held',
+      new Error(limitMs > 0 ? `the judgment was still running after the ${limitMs} ms the end of a ${end} waits for one` : 'the end had no time left to wait for the judgment'),
+    )
+  })
+}
+
+/**
+ * The watcher feature: one hook that hears every call and, once a call that can write has returned,
+ * logs what the guard would have held, and two that hold an end until the calls before it are judged.
+ */
 export const watcher = (on: On, _tool: OffersTool) => {
   on('tool.call', async ($, e, next) => {
     const r = await next(e)
@@ -485,15 +582,28 @@ export const watcher = (on: On, _tool: OffersTool) => {
     if (r.deny !== undefined || tool.startsWith(OWN_TOOLS) || READS_ONLY.has(tool)) return r
     const input = toolArgs(x)
     if (tool !== 'Bash' && pathsOf(input).length === 0) return r
-    const agent = typeof x.agentId === 'string' ? x.agentId : null
-    $.clock.after(0, () => {
-      // The clock is read here, ahead of the wait behind the calls before this one, so a line's `ms` counts that wait.
-      const began = $.clock.now().then(
-        (ms): Began => ({ ms }),
-        (err: unknown): Began => ({ err }),
-      )
-      judging = behind(judging, () => watched($, tool, input, agent, began))
-    })
+    const call: Returned = { tool, id: typeof x.tool_use_id === 'string' ? x.tool_use_id : null, input, agent: typeof x.agentId === 'string' ? x.agentId : null, started: false, leftSaid: false }
+    returned.push(call)
+    $.clock.after(0, () => judgedOnce($, call))
     return r
   }).catch(watchesOnly)
+
+  // With nobody at the prompt a turn's end may be the session's, and its process is gone before a
+  // timer fires. The answer has gone out by the time this is heard, so the wait holds back only
+  // the exit. Where somebody is at the prompt the session goes on and the timer judges the call.
+  on('turn.complete', async ($, e, next) => {
+    const r = await next(e)
+    if (e.agentId !== undefined || !returned.length) return r
+    if ((await headlessOf($)) !== false) await heldForJudging($, TURN_END_HOLD_MS, 'turn')
+    return r
+  })
+
+  // Beside the hooks beneath and Claude Code's own end step, never ahead of them: every one of
+  // them shares the one stretch of time a session's end is given.
+  on('session.end', async ($, e, next) => {
+    const held = heldForJudging($, sessionEndLimit(next.budget), 'session')
+    const r = await next(e)
+    await held
+    return r
+  })
 }

@@ -2,7 +2,7 @@ import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { SMALL_EDIT_TEST_BAR, tidy } from '../hooks/passes.ts'
 import { STORE_VERSIONS_SINCE } from '../hooks/versions.ts'
-import { MERGE_ASK_AGAIN_MS, behind, pathsOf } from '../hooks/watcher.ts'
+import { MERGE_ASK_AGAIN_MS, SESSION_END_HOLD_MS, SESSION_END_KEPT_MS, TURN_END_HOLD_MS, behind, pathsOf, sessionEndLimit } from '../hooks/watcher.ts'
 import { TWO } from './fixtures.ts'
 import { API_MERGE_FIXTURES } from './mod-kit/tests/api-merge-fixtures.ts'
 import { APP, KIT, OLD_RELEASE, T0, answered, onBranch, start, treeWorld, type R, type T$, type TW } from './world.ts'
@@ -1197,4 +1197,187 @@ test('a merge whose folder mod-kit cannot follow is logged as unread and never r
   expect(lines(w, 'pass-ended')).toEqual([])
   expect(lines(w, 'merge-unread')).toMatchObject([{ why: 'unfollowed-folder', pr: '34' }])
   expect(lines(w, 'unjudged')).toEqual([])
+})
+
+// ---- The end of a turn and of a session ----
+
+type Ends = { session: { end: (e: never) => Promise<unknown> }; turn: { complete: (e: never) => Promise<unknown> } }
+const sessionEnd = ($: T$, reason = 'other') => ($ as unknown as Ends).session.end({ reason, sessionId: 's1', resume: { id: 's1' } } as never)
+const turnEnd = ($: T$, extra: object = {}) => ($ as unknown as Ends).turn.complete({ reason: 'answer', answer: 'done', durationMs: 5, isAborted: false, turnId: 't1', ...extra } as never)
+// A session with nobody at the prompt, or with somebody there.
+const appAt = async ($: T$, on: Parameters<typeof treeWorld>[1], isInteractive: boolean) => {
+  const w = treeWorld($, on)
+  w.trees[APP] = onBranch('12-faster-report', [12])
+  on('session.end', ($e, e) => ({ sessionId: (e as { sessionId: string }).sessionId }) as never)
+  on('turn.complete', () => ({ text: 'done' }) as never)
+  await start($, w, isInteractive)
+  return w
+}
+// A call that has returned and is not judged: the timer behind it has not fired.
+const unsettled = async ($: T$, id = 'c1', file = FILE) => (await $.tool.call({ tool: 'Edit', tool_use_id: id, file_path: file, old_string: 'a', new_string: 'b' } as never)) as R
+// The judgment of the next call stops at its first read of what the watcher keeps until `open` is called.
+const stuck = (w: TW) => {
+  let open = () => {}
+  w.ctl.stateLate = { key: 'watch', nth: 1, until: new Promise<void>(r => (open = r)) }
+  return () => open()
+}
+const settledFlag = (p: Promise<unknown>) => {
+  const flag = { done: false }
+  void p.then(() => (flag.done = true))
+  return flag
+}
+const END_FAILED = `${FAILED}judge an Edit call it watched before the `
+
+for (const [name, isInteractive, end] of [
+  ['the end of a session with nobody at the prompt', false, ($: T$) => sessionEnd($)],
+  ['the end of a session with somebody at the prompt', true, ($: T$) => sessionEnd($, 'prompt_input_exit')],
+  ['the end of a turn with nobody at the prompt', false, ($: T$) => turnEnd($)],
+] as const)
+  test(`R24: ${name} judges a call not yet judged itself, before the timer behind the call fires, and the timer then judges nothing more`, KIT, async ($, on) => {
+    const w = await appAt($, on, isInteractive)
+    expect(await unsettled($)).toEqual({ result: 'ran beneath' })
+    expect(held(w)).toHaveLength(0)
+    await end($)
+    expect(held(w)).toHaveLength(1)
+    expect(held(w)[0]).toMatchObject({ subject: `${APP}@12-faster-report`, tool: 'Edit', file: 'src/report.ts', why: 'no-pass' })
+    expect(w.counts.ignore).toBe(1)
+    await w.clock.settle()
+    expect(w.counts.ignore).toBe(1)
+    expect(held(w)).toHaveLength(1)
+    expect(lines(w, 'unjudged')).toEqual([])
+    expect(w.logs).toEqual([])
+  })
+
+test('R24: every call not yet judged is judged at the end, in the order the calls returned', KIT, async ($, on) => {
+  const w = await appAt($, on, false)
+  await unsettled($, 'c1', `${APP}/src/one.ts`)
+  await $.tool.call({ tool: 'Write', tool_use_id: 'c2', file_path: `${APP}/src/two.ts`, content: 'x' } as never)
+  await sessionEnd($)
+  expect(held(w).map(l => [l.tool, l.file])).toEqual([
+    ['Edit', 'src/one.ts'],
+    ['Write', 'src/two.ts'],
+  ])
+  await w.clock.settle()
+  expect(w.counts.ignore).toBe(2)
+})
+
+test('a call whose timer fired and whose judgment is under way when the session ends is judged once: the end waits for it and starts no second judgment', KIT, async ($, on) => {
+  const w = await appAt($, on, false)
+  const open = stuck(w)
+  await unsettled($)
+  const settled = w.clock.settle()
+  await quiet(w)
+  // The timer has fired and the judgment is waiting on its read.
+  expect(w.ctl.stateLate).toBeUndefined()
+  const ended = settledFlag(sessionEnd($))
+  await quiet(w)
+  expect(ended.done).toBe(false)
+  open()
+  await settled
+  await quiet(w)
+  await w.clock.settle()
+  expect(ended.done).toBe(true)
+  expect(w.counts.ignore).toBe(1)
+  expect(held(w)).toHaveLength(1)
+  expect(lines(w, 'unjudged')).toEqual([])
+})
+
+test('a timer that fires while the end is judging its call starts no second judgment', KIT, async ($, on) => {
+  const w = await appAt($, on, false)
+  const open = stuck(w)
+  await unsettled($)
+  const ended = settledFlag(sessionEnd($))
+  await quiet(w)
+  // The end has started the judgment, which is waiting on its read, and now the timer fires.
+  expect(w.ctl.stateLate).toBeUndefined()
+  expect(ended.done).toBe(false)
+  const settled = w.clock.settle()
+  await quiet(w)
+  open()
+  await settled
+  await quiet(w)
+  await w.clock.settle()
+  expect(ended.done).toBe(true)
+  expect(w.counts.ignore).toBe(1)
+  expect(held(w)).toHaveLength(1)
+})
+
+for (const [name, end, limit, where] of [
+  ['a session', ($: T$) => sessionEnd($), SESSION_END_HOLD_MS, 'session'],
+  ['a turn with nobody at the prompt', ($: T$) => turnEnd($), TURN_END_HOLD_MS, 'turn'],
+] as const)
+  test(`R13, R24: the end of ${name} waits no longer than its limit for a judgment, then writes one line naming the call left unjudged and tells Dan`, KIT, async ($, on) => {
+    const w = await appAt($, on, false)
+    const open = stuck(w)
+    await unsettled($, 'c7')
+    const ended = settledFlag(end($))
+    await quiet(w)
+    await w.clock.advance(limit - 1)
+    await quiet(w)
+    expect(ended.done).toBe(false)
+    expect(lines(w, 'unjudged')).toEqual([])
+    await w.clock.advance(1)
+    await quiet(w)
+    expect(ended.done).toBe(true)
+    expect(lines(w, 'unjudged')).toMatchObject([{ tool: 'Edit', call: 'c7', agent: null, why: 'end-wait-ran-out', end: where, waited: limit, files: [FILE] }])
+    expect(w.logs.filter(l => l.startsWith(`${END_FAILED}${where} ended`))).toHaveLength(1)
+    expect(held(w)).toEqual([])
+    // The same call is said once: a second end finds it still unjudged and writes no second line.
+    const again = settledFlag(sessionEnd($))
+    await quiet(w)
+    await w.clock.advance(SESSION_END_HOLD_MS)
+    await quiet(w)
+    expect(again.done).toBe(true)
+    expect(lines(w, 'unjudged')).toHaveLength(1)
+    // Its judgment still finishes where the session goes on, and writes its own line then.
+    open()
+    await quiet(w)
+    await w.clock.settle()
+    expect(held(w)).toHaveLength(1)
+    expect(w.counts.ignore).toBe(1)
+  })
+
+test('R24: an end with every call already judged, or with no call at all, waits on nothing and reads nothing', KIT, async ($, on) => {
+  const w = await appAt($, on, false)
+  const quietEnd = async () => {
+    const before = JSON.stringify([w.counts, w.events().length, w.storeAsks])
+    for (const end of [turnEnd, sessionEnd]) {
+      // Ended with the clock where it was: an end that waited on a timer would still be waiting.
+      const ended = settledFlag(end($))
+      await quiet(w)
+      expect(ended.done).toBe(true)
+    }
+    expect(JSON.stringify([w.counts, w.events().length, w.storeAsks])).toBe(before)
+  }
+  await quietEnd()
+  await edit(w, $)
+  await w.call($, 'Read', { file_path: FILE })
+  await quietEnd()
+  expect(lines(w, 'unjudged')).toEqual([])
+})
+
+for (const [name, isInteractive, extra] of [
+  ['where somebody is at the prompt', true, {}],
+  ["that is a subagent's", false, { agentId: 'a1' }],
+] as const)
+  test(`the end of a turn ${name} is not held: the timer judges the call as before`, KIT, async ($, on) => {
+    const w = await appAt($, on, isInteractive)
+    await unsettled($)
+    await turnEnd($, extra)
+    expect(held(w)).toHaveLength(0)
+    expect(w.counts.ignore).toBe(0)
+    await w.clock.settle()
+    expect(held(w)).toHaveLength(1)
+  })
+
+test('the time a session end may be held is what Claude Code has left for it less what writing the lines takes, never more than the limit and never less than nothing', () => {
+  expect(sessionEndLimit({ ms: 1500, remainingMs: 1500 })).toBe(SESSION_END_HOLD_MS)
+  expect(sessionEndLimit({ ms: 5000, remainingMs: 4990 })).toBe(SESSION_END_HOLD_MS)
+  expect(sessionEndLimit({ ms: 1500, remainingMs: SESSION_END_KEPT_MS + 300 })).toBe(300)
+  expect(sessionEndLimit({ ms: 1500, remainingMs: SESSION_END_KEPT_MS })).toBe(0)
+  expect(sessionEndLimit({ ms: 1500, remainingMs: 20 })).toBe(0)
+  // Nothing meters the hook: the limit alone bounds the wait.
+  expect(sessionEndLimit({ ms: 0, remainingMs: 0 })).toBe(SESSION_END_HOLD_MS)
+  expect(SESSION_END_HOLD_MS + SESSION_END_KEPT_MS).toBeLessThanOrEqual(1500)
+  expect(TURN_END_HOLD_MS).toBeLessThanOrEqual(10_000 / 2)
 })
