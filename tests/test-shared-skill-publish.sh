@@ -57,7 +57,7 @@ export PROJECT_LIST_HOST=suite-mac CLAUDE_HOME="$WORK/home"
 # ---- stubs: each calls no git and ends by itself ----
 STUBS="$WORK/bin"; mkdir -p "$STUBS"
 cat > "$STUBS/gh" <<'STUB'
-#!/bin/sh
+#!/bin/bash
 [ -z "${GH_LOG:-}" ] || echo "$*" >> "$GH_LOG"
 case "$*" in
   *permissions.push*)

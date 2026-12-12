@@ -1173,7 +1173,10 @@ function cmdGh(args) {
   const entry = cfg.repos.filter(function (r) { return r.repo.toLowerCase() === distinct[0]; })[0];
   if (!entry) refuse(named[0] + ' is not in ' + configPath + ', so the account to run it as is not recorded. It was not run.');
   const as = readAs(entry.account, entry.name + ' (' + entry.repo + ')');
-  const r = spawnSync(ghBin(), words, { stdio: 'inherit', timeout: GH_TIMEOUT_MS, env: ghEnv(as.token) });
+  // Through the floor's call mode, as gathering's reads are: the issue check lists a repository's
+  // issues. A run the floor stopped exits 75 having asked GitHub nothing, its reason on stderr.
+  const env = Object.assign(ghEnv(as.token), { GHA_RUN: GHA_RUN, GH_ALLOWANCE_GH: ghBin() });
+  const r = spawnSync('bash', [ALLOWANCE_PATH, 'call'].concat(words), { stdio: 'inherit', timeout: GH_TIMEOUT_MS, env: env });
   if (r.error) refuse('gh could not run (' + r.error.message + '), so the command did not take effect.');
   if (r.status === null) refuse('gh was stopped (' + r.signal + ') before it finished, so whether the command took effect is not known.');
   return r.status;

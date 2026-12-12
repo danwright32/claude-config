@@ -192,7 +192,7 @@ fi
 
 # Stand-ins for what lies outside the engine.
 cat > "$WORK/bin/gh" <<EOF
-#!/bin/sh
+#!/bin/bash
 echo "\$*" >> "$WORK/gh-called"
 echo "gh is not available in this test: nothing reaches GitHub" >&2
 exit 1
