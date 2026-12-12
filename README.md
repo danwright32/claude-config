@@ -17726,7 +17726,9 @@ a process that has gone, and the end waits for that judgment for at most 1 secon
 Code gives a session's end. The end of a turn with nobody at the prompt, which is the last thing a
 `claude -p` run does, waits the same way for at most 5 seconds, after the answer has gone out. A
 call still unjudged when the wait runs out writes one `unjudged` line naming it and an error, and
-the weekly line counts every `unjudged` line. A session with no call waiting ends as it did. What
+the weekly line counts each call the watcher never judged, once however many lines it left. After
+that line the process can stay until the one program the judgment was waiting on ends or reaches
+its own time limit (10 seconds for a git read). A session with no call waiting ends as it did. What
 was measured is in `docs/mods-design.md`, "An end waits for the watcher (#4333)". At a session start, where no sweep has finished in
 the last day, the mod removes ended passes, passes their session left behind and offers no pass
 names, each `KEEP_DAYS` days old (`hooks/passes.ts`), so the store stays under the 4 MiB Claude Code

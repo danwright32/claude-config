@@ -10353,8 +10353,8 @@ with `tests/test-bigger-is-better-review.sh`. What ran in real sessions is under
 - **The weekly line speaks only when something needs Dan.** `weeklyLine` in `hooks/review.ts`
   answers nothing for a clean week. It speaks for a mod that never wrote a record of a session
   start, for one that recorded none in the window, for a record file that could not be read,
-  for errors of the mod's own, for calls the watcher never judged (every `unjudged` line of the
-  window, #4333), for questions unanswered for over a day, for merges of a bigger
+  for errors of the mod's own, for calls the watcher never judged (each call with an `unjudged`
+  line in the window, counted once, #4333), for questions unanswered for over a day, for merges of a bigger
   pick with no result, for exemptions past their bar, and for a read of the stored offers before
   a merge that took more than half the 10 seconds Claude Code gives a guard (#4811); a line that
   goes out names the week's slowest such read. "Never started" is what keeps a silent
@@ -11003,6 +11003,107 @@ on it, at a load average of 7 to 11. The figures are in
 - **Loading.** In the mod's test engine, an exported function that takes `$` and reads state by
   a reference kept in a constant stopped the whole hooks module loading once no hook's code
   called it.
+
+### An end waits for the watcher (#4333)
+
+The watcher judges a call from a timer set once the call has returned, and a process that ends
+first never fires that timer. A `claude -p` run on a model that answers at once ended before its
+last call was judged, and nothing said so. Dan chose the bigger version on 2026-12-11 ("Bigger:
+judge it at the end"), for headless and interactive sessions both (2026-12-04: "Both"). Two rules
+must always be true: a broken guard always says it is broken (R13), and a session with nobody
+watching never ends before the watcher has judged its last call, unless the wait runs out, and then
+a line says which call was not judged (R24).
+
+**What the end does.** Two hooks in `hooks/watcher.ts` hold an end:
+
+- `session.end`, at every session's end. It is the only event an interactive exit passes.
+- `turn.complete`, for the main loop of a session with nobody at the prompt, which is the last
+  thing a `claude -p` run does. It is entered after the answer has been printed, so the wait
+  delays the exit and never the answer. With somebody at the prompt the session goes on and the
+  timer judges the call, so that turn's end is not held, and neither is a subagent's.
+
+Each starts the judgment of every call that has returned and is not yet judged, in the order the
+calls returned, then waits for the judgments under way. A call is judged once whichever of the
+timer and the end starts it: both go through `judgedOnce`, which reads the call's mark and sets it
+with no wait between. The timer does still fire during a hold (measured below), so without the
+mark a call would be judged twice. An end with no call waiting asks nothing and waits on nothing.
+
+**The limits.** Both are read from the time Claude Code reports as left (`next.budget`), less
+500 ms kept for writing lines, and capped:
+
+- A session's end waits 1,000 ms at most. Claude Code gives the whole of a session's end, every
+  mod's hook and its own last step together, 1,500 ms of real time, and past it the process is
+  gone and nothing more is written. So the hold runs beside the hooks beneath it, never ahead of
+  them.
+- A turn's end waits 5,000 ms at most. A hook's own time is 10,000 ms on a Claude Code build with
+  a JIT and 40,000 ms on one without (Claude Code's own type file says so of `HookBudget`; this
+  Mac's 2.1.346 reads 40,000), and the wait is a clock wait, which is paid out of that time. Half
+  of the smaller value leaves the hook time to write its lines on either build.
+
+**A call left unjudged.** When the wait runs out, each call still unjudged gets one `unjudged`
+line in `events.jsonl`: `why: end-wait-ran-out`, the tool, `call` (the call's id), `agent`, `end`
+(`turn` or `session`), `waited` (ms) and `files` (the paths the call names, five at most; a Bash
+call names none). The lines are written before the telling, since a session's end can be cut.
+Then one error is kept and said: "The bigger is better guard could not judge a Bash call it
+watched before the turn ended (the judgment was still running after the 5000 ms the end of a turn
+waits for one), so whether that change had a pass is not known, and nothing was held". A call is
+said as left once: a later end writes no second line for it. Where the session goes on, its
+judgment still finishes and writes its own line then.
+
+**The review.** Every `unjudged` line the watcher writes carries the call's id, and the review
+counts a call once however many lines it left (one when an end stopped waiting and one when its
+judgment then failed, or one for each checkout a Bash call could not be read in); a line naming
+no call counts by itself. The report says "Calls the watcher never judged: N, of them M still
+unjudged when their turn or session ended", and the weekly line speaks for any ("N calls it
+watched and never judged"). A call left at a turn's end and judged later in a session that went
+on is still counted: the line says what was true at that end.
+
+**What was measured.** On the work MacBook on 2026-12-11, Claude Code 2.1.346, with other
+sessions building on it (load average 12 to 98). First with a throwaway mod on a real `claude -p`
+and a scripted stand in for the model:
+
+- A headless end with nothing waiting takes about 60 ms: the Stop hook, the `result` line, then
+  `turn.complete`, then `session.end`, then the exit.
+- The end waits on a `session.end` hook for 1,500 ms and no longer (six runs: 1,499 to 1,515 ms).
+  Past it the process exits with code 0, the hook's remaining lines never land, and nothing says
+  it was cut.
+- A wait in the Stop hook delays the answer itself (3,000 ms asked, the `result` line at 3,647).
+  A wait in `turn.complete` does not: the answer was out at 614 ms and the exit came at 3,675.
+- The engine bounds only a hook's own time and its clock waits: a 45,000 ms clock wait was cut at
+  40,000, and a hook waiting on programs for 50 seconds was not cut at all. So the hold carries
+  its own limit.
+- Work left behind a timer is lost without a hold (1, 2 and 2 steps of 10 landed in three runs),
+  and a timer not yet fired at the end never fires (0 of 10). A hold that starts the work itself
+  lands all 10, and the timer then fires during the hold.
+
+Then with the built mod, one Bash call a session on a scratch repository with no pass:
+
+- Headless, real git: with main's mod the call was judged in 0 of 3 sessions and nothing was
+  written; with the built mod in 4 of 4, the exit coming 80 to 108 ms after the answer against
+  7 to 13 ms. A command that changed no file left the exit where it was (12 and 14 ms against
+  10).
+- Headless, every git call taking a second: judged, in 2,140 ms, the exit 2,157 ms after the
+  answer.
+- Headless, every git call taking 8 or 20 seconds: the `unjudged` line (`end: turn`,
+  `waited: 5000`, the call's id) and its error were written 5.0 seconds after the turn ended, in
+  three runs of three. The same sessions on main's mod wrote nothing.
+- Interactive, in a pseudo terminal, ended by `/exit` as the answer was drawn: main's mod wrote
+  nothing; the built mod judged the call where git took 0.3 s a call (the process ending 642 ms
+  after `/exit` was typed) and wrote `unjudged` (`end: session`, `waited: 999` and `1000`) with
+  its error where git took 2 s a call (1,321 and 1,336 ms).
+
+**What is not covered.**
+
+- A session killed outright is heard by no hook, and its last calls leave no line.
+- Once a turn's wait has run out and its line is written, the process can still stay until the
+  one program the judgment is waiting on ends or reaches its own time limit. That program was
+  started inside the turn's end, and Claude Code does not begin shutting down while it runs:
+  the exit came 8.1, 8.5 and 10.1 seconds after the answer where git took 8 and 20 seconds a
+  call. A git read is given 10,000 ms (measured) and a `gh` read of a merge 20,000 ms (not
+  measured). A session's end is not held this way: its 1,500 ms is real time.
+- An interactive session ended by ctrl+c or by closing its terminal was not driven, and neither
+  was a build with a JIT, whose 10,000 ms the limits are sized for.
+- A real model, which answers slower than the stand in and so leaves the timer more room.
 
 ### Which tools load up front (#4411)
 
