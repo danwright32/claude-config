@@ -81,7 +81,7 @@ spec none ', "howFar": {"none": "One confirmation line, with no further directio
 spec plain ''
 written=ok
 for name in ambitious expected none plain; do
-  out="$(python3 -I "$SKILL/make-settled.py" "$TMP/design/$name.json" "$TMP/design/$name.html" 2>&1)" || written="make-settled.py refused the $name spec: $out"
+  out="$(python3 -I -B "$SKILL/make-settled.py" "$TMP/design/$name.json" "$TMP/design/$name.html" 2>&1)" || written="make-settled.py refused the $name spec: $out"
 done
 check "make-settled.py writes a settled design for each how far record, and for none" "$written"
 # One settled design edited after it was sealed.
@@ -188,7 +188,8 @@ fi
 # would carry to the other Mac. A folder that was there before the run cannot say who wrote it.
 if [ "$cached_before" = yes ]; then
   echo "SUITE-NOTE unmeasured: $SKILL/__pycache__ was there before this run, so whether the run writes one could not be seen"
-  check "the run leaves no bytecode folder in the design rounds skill" ok
+  # Not counted as a pass: a check that measured nothing must not read as green (L411).
+  EXPECTED=$((EXPECTED - 1))
 else
   [ ! -e "$SKILL/__pycache__" ] && check "the run leaves no bytecode folder in the design rounds skill" ok || check "the run leaves no bytecode folder in the design rounds skill" "$SKILL/__pycache__ was written by this run: $(ls "$SKILL/__pycache__" | tr '\n' ' ')"
 fi

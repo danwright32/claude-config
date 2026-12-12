@@ -77,8 +77,8 @@ async function firstFallback($: EngineInterface, folder: string): Promise<boolea
  * is written anyway.
  */
 export async function ran($: EngineInterface, argv: readonly string[], init: StartInit): Promise<Started> {
-  const { r, gone, unkept } = await started($, argv, init)
-  for (const err of unkept) await fault($, `keep where it found ${argv[0] ?? 'a program'}`, `the Bash tool's shell is asked where ${argv[0] ?? 'it'} is again the next time`, err)
+  const { r, gone, unkept: notKept } = await started($, argv, init)
+  for (const err of notKept) await fault($, `keep where it found ${argv[0] ?? 'a program'}`, `the Bash tool's shell is asked where ${argv[0] ?? 'it'} is again the next time`, err)
   if (gone !== null) {
     const first = await step($, `keep that ${gone} is gone`, 'its folder-gone line is written again the next time a program falls back from it', () => firstFallback($, gone))
     if ('said' in first || first.value) await event($, 'folder-gone', { folder: gone, program: argv[0] ?? '', instead: init.instead ?? null })
