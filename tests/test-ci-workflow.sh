@@ -2281,9 +2281,13 @@ shifted_clock_rules(){ # shifted_clock_rules <workflow> <tests.yml> -> "<rule>\t
   # Shifted timings must never reach the store the pull request checks deal from: every step on that
   # store only restores it. The tool caches (Chrome, Claude Code) save as the pull request checks do,
   # since what they hold does not depend on the clock.
-  local timings_uses
+  local timings_uses not_restores
   timings_uses="$(awk '/^[[:space:]]*- / { if (b ~ /path: ~\/\.cache\/claude-config/) print u; b = ""; u = "" } /uses:/ { u = $0 } { b = b "\n" $0 } END { if (b ~ /path: ~\/\.cache\/claude-config/) print u }' <<< "$code")"
-  if grep -qF 'actions/cache/save@' <<< "$code" || grep -qv 'actions/cache/restore@' <<< "$timings_uses"; then
+  # How many steps on the store use anything but a restore, counted rather than asked of a quiet
+  # inverted grep, which a grep standing in for grep can answer as "the pattern matched". An empty
+  # list is one empty line here, counted as one: no step restoring the store is refused too.
+  not_restores="$(grep -c -v -F 'actions/cache/restore@' <<< "$timings_uses")"
+  if grep -qF 'actions/cache/save@' <<< "$code" || [ "${not_restores:-0}" -gt 0 ]; then
     printf '#4987 it reads the measured timings and never saves them\ta step saves the timings store\n'
   elif ! grep -qF 'key: ${{ needs.deal.outputs.timings-key }}' <<< "$parts"; then
     printf '#4987 it reads the measured timings and never saves them\tthe parts do not restore the store the deal was made from\n'
