@@ -18,8 +18,10 @@
 #   3. a watcher tick that takes in only the older commit whose tests passed, while this Mac's edit
 #      goes up over the untested head;
 #   4. the tick after, which adopts what went up over the untested head, then takes the head in.
-# Then every fetch a sync and a status make in that clone is logged, to check none can leave a second
-# line for another run's pull: each holds the sync lock or writes no FETCH_HEAD.
+# Then every fetch a sync, a status, a verify and a send held back while behind make in that clone is
+# logged, to check none can leave a second line for another run's pull: each holds the sync lock or
+# writes no FETCH_HEAD. Last, a fetch of the shared branch that fails is said as the shared repo not
+# being reached, by a sync and by a typed pull.
 #
 # The closing line names the git and the system it ran on, since CI's git is not this Mac's.
 #
@@ -172,6 +174,8 @@ check "the tick after adopts what went up and takes in the shared head, with a s
 # A git on PATH ahead of the real one notes, for every fetch in B's clone, whether the sync lock was
 # held and whether the fetch writes FETCH_HEAD, then runs the real git. A fetch that holds neither
 # guard is one that can land in the middle of another run's receive, as the end of run fetch did.
+# It also notes each count of the commits not yet sent, which the sent stamp and the stuck notice
+# read, so their place against the end of run fetch can be checked.
 REALGIT="$(command -v git)"
 WRAP="$WORK/git-wrap"; mkdir -p "$WRAP"
 cat > "$WRAP/git" <<WRAPEOF
@@ -181,6 +185,14 @@ case " \$* " in
     if [ -d "$RB/.sync-lock" ]; then held=locked; else held=unlocked; fi
     case " \$* " in *" --no-write-fetch-head "*) fh=no-fetch-head ;; *) fh=fetch-head ;; esac
     printf '%s %s %s\n' "\$held" "\$fh" "\$*" >> "\$NU_FETCHES" ;;
+  *" -C $RB rev-list --count @{upstream}..HEAD "*)
+    if [ -d "$RB/.sync-lock" ]; then held=locked; else held=unlocked; fi
+    printf '%s unsent-count %s\n' "\$held" "\$*" >> "\$NU_FETCHES" ;;
+esac
+# The fetch of the shared branch by name fails when asked to, as an unreachable repo makes it.
+case " \$* " in
+  *" -C $RB fetch "*" +refs/heads/main:refs/remotes/origin/main "*)
+    if [ -n "\${NU_FAIL_SHARED:-}" ]; then echo "fatal: unable to access the shared repo (fixture)" >&2; exit 128; fi ;;
 esac
 exec "$REALGIT" "\$@"
 WRAPEOF
@@ -196,7 +208,7 @@ o5="$(run B sync PATH="$WRAP:$PATH" NU_FETCHES="$F5")"
 check "a sync that ends caught up clears the record of skipped sends" \
   "runs_has fifth 'N5' && [ ! -e '$RB/.behind-skips' ]" "$o5"
 check "and every fetch it made in its clone held the lock or wrote no FETCH_HEAD, the one at its end included" \
-  "[ -s '$F5' ] && [ -z \"\$(unguarded '$F5')\" ]" "$(cat "$F5")
+  "grep -q ' fetch ' '$F5' && [ -z \"\$(unguarded '$F5')\" ]" "$(cat "$F5")
 $o5"
 F6="$WORK/fetches-status"; : > "$F6"
 o6="$(run B status PATH="$WRAP:$PATH" NU_FETCHES="$F6")"
@@ -205,6 +217,46 @@ o6="$(run B status PATH="$WRAP:$PATH" NU_FETCHES="$F6")"
 check "status still fetches without the lock, and that fetch writes no FETCH_HEAD" \
   "grep -q '^unlocked no-fetch-head ' '$F6' && [ -z \"\$(unguarded '$F6')\" ]" "$(cat "$F6")
 $o6"
+F7="$WORK/fetches-verify"; : > "$F7"
+o7="$(run B verify PATH="$WRAP:$PATH" NU_FETCHES="$F7")"
+check "verify fetches the published state without the lock, and that fetch writes no FETCH_HEAD" \
+  "grep -q '^unlocked no-fetch-head .* refs/claude-sync-state/' '$F7' && [ -z \"\$(unguarded '$F7')\" ]" "$(cat "$F7")
+$o7"
+
+# ---- 6. a send that ends behind keeps the record, and fetches only under the lock ----
+# B holds a commit of its own and the shared repo has moved. The record of skipped sends says the
+# reconcile was just refused, so with a retry window of an hour the send is held off and the record
+# stays: the run ends not caught up. Its end of run fetch is made, and must hold the lock with no
+# second one after the release. The sent stamp and the stuck notice must read the shared branch
+# before that fetch.
+mkskill "$HB/skills/byhand/SKILL.md" 'made in the clone'
+mkskill "$RB/payload/skills/byhand/SKILL.md" 'made in the clone'
+git -C "$RB" add payload/skills/byhand/SKILL.md
+git -C "$RB" -c user.name=fixture -c user.email=fixture@example.invalid commit -q -m "add the byhand skill"
+publish sixth 'N6' >/dev/null
+now8="$(date +%s)"
+printf '1 %s %s %s ci-red\n' "$now8" "$now8" "$now8" > "$RB/.behind-skips"
+F8="$WORK/fetches-send"; : > "$F8"
+o8="$(run B send SYNC_RECONCILE_RETRY=3600 PATH="$WRAP:$PATH" NU_FETCHES="$F8")"
+last_line(){ grep -n -- "$2" "$1" | tail -1 | cut -d: -f1; }   # $1 = a log  $2 = a pattern -> its last line number
+check "a send held back while this Mac is behind keeps the record of skipped sends" \
+  "[ -e '$RB/.behind-skips' ] && ! shared_has byhand 'made in the clone'" "$o8"
+check "and every fetch it made held the lock or wrote no FETCH_HEAD, with none after the release" \
+  "grep -q ' fetch ' '$F8' && [ -z \"\$(unguarded '$F8')\" ]" "$(cat "$F8")
+$o8"
+check "and the sent stamp and stuck notice read what is unsent before the end of run fetch" \
+  "f=\$(last_line '$F8' ' fetch -q origin\$'); c=\$(last_line '$F8' ' unsent-count '); [ -n \"\$f\" ] && [ -n \"\$c\" ] && [ \"\$c\" -lt \"\$f\" ]" "$(cat "$F8")"
+
+# ---- 7. a fetch of the shared branch that fails is said as that, not as git refusing to combine ----
+unreached(){ grep -q 'could not reach the shared repo to take in its head' <<< "$1" && ! grep -q 'refused to' <<< "$1"; }   # $1 = output
+o9="$(run B sync PATH="$WRAP:$PATH" NU_FETCHES="$WORK/fetches-fail" NU_FAIL_SHARED=1)"
+check "a sync whose fetch of the shared branch fails says the shared repo was not reached" \
+  "unreached \"\$o9\" && ! runs_has sixth 'N6'" "$o9"
+run B sync >/dev/null
+publish seventh 'N7' >/dev/null
+o10="$(run B pull PATH="$WRAP:$PATH" NU_FETCHES="$WORK/fetches-fail" NU_FAIL_SHARED=1)"
+check "and so does a typed pull" \
+  "runs_has sixth 'N6' && unreached \"\$o10\" && ! runs_has seventh 'N7'" "$o10"
 
 echo ""
 echo "git $("$REALGIT" --version 2>/dev/null | awk '{print $3}') on $(uname -s)"

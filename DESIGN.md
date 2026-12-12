@@ -5599,12 +5599,17 @@ first fetch. `status` fetches without the lock by design. Neither explains both 
 same row, which both CI failures showed. `@{upstream}` is still read for counts, which takes the
 first `branch.<name>.merge` entry.
 
-Those two fetches no longer leave anything for a pull. The end of run fetch, which asks whether the
-record of skipped sends can go, is now made by `with_lock` before it lets go of the lock, and the
-call the exit trap still makes does nothing once the lock is released, so it runs only on a run that
-leaves through `die`, which still holds the lock there. `status` keeps taking no lock, since waiting
-on or being refused by a running sync would change what it is for, and its fetch now passes
-`--no-write-fetch-head`. What it still does is move `refs/remotes/origin/<branch>` to what the
-shared repo holds, the commit the receive's own fetch would take a moment later; git moves that ref
-only from the value the fetch read, so a slower fetch cannot put it back. The suite logs every fetch
-a sync and a status make in the clone and checks each holds the lock or writes no FETCH_HEAD.
+Those fetches no longer leave anything for a pull. The end of run steps (the sent stamp, the stuck
+notice, then the fetch that asks whether the record of skipped sends can go) are one function,
+`end_of_run_records`, that runs once per run: `with_lock` calls it before it lets go of the lock,
+and the exit trap's call does nothing after that, so the trap runs it only for a run that leaves
+through `die`, which still holds the lock there. The stamp and the notice still come before that
+fetch, so they read the shared branch as the run last fetched it. `status` and `verify` keep taking
+no lock, since waiting on or being refused by a running sync would change what they are for, and
+their fetches now pass `--no-write-fetch-head`. What the status fetch still does is move
+`refs/remotes/origin/<branch>` to what the shared repo holds, the commit the receive's own fetch
+would take a moment later; git moves that ref only from the value the fetch read, so a slower fetch
+cannot put it back. The suite logs every fetch a sync, a status, a verify and a send held back while
+behind make in the clone, and checks each holds the lock or writes no FETCH_HEAD. A fetch of the
+shared branch that fails is said as the shared repo not being reached, never as git refusing to
+combine the two sides.

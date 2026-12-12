@@ -1536,6 +1536,18 @@ retired_since_words(){   # " on <date>" from the record, or nothing when it hold
 lock_busy_words(){
   printf "another claude-sync run is already running and still holds %s, so this one stopped instead of working on the same files at the same time. Nothing was changed. Run 'claude-sync status' to see where things stand." "$SYNC_LOCK"
 }
+# What a mutating run records about its own sending as it ends, once per run, while it still holds
+# the lock: the last step fetches, and a fetch after the release can land in the middle of the next
+# run's receive (claude-config#4986). The sent stamp and the stuck notice read the shared branch as
+# this run last fetched it, so they come before that fetch.
+END_OF_RUN_RECORDED=0
+end_of_run_records(){
+  [ "$END_OF_RUN_RECORDED" = 0 ] || return 0
+  END_OF_RUN_RECORDED=1
+  record_sent_if_shipped
+  report_send_stuck
+  clear_behind_skips_if_caught_up
+}
 with_lock(){   # $@ = the command to run while holding the lock
   local rc=0
   # Re-entrant within one run: do_send falls through to do_sync, and a second acquire
@@ -1577,11 +1589,11 @@ with_lock(){   # $@ = the command to run while holding the lock
   # The sweep rides HERE (claude-config#314), on the one trap every mutating command reaches and
   # no read-only one does, and last, so a run's own scratch is removed by the handlers before it
   # and cannot be counted as somebody else's leftover.
-  trap 'record_sent_if_shipped; report_send_stuck; clear_behind_skips_if_caught_up; release_lock; cleanup_applied_log; reap_scratch_if_due' EXIT
+  trap 'end_of_run_records; release_lock; cleanup_applied_log; reap_scratch_if_due' EXIT
   "$@" || rc=$?
-  # Here as well as in the trap, so the fetch it makes is made under the lock: the trap runs it only
-  # after this release, where it landed in the middle of the next run's receive (claude-config#4986).
-  clear_behind_skips_if_caught_up
+  # Before the release as well as in the trap, so its fetch is made under the lock; it runs once, so
+  # the trap's call does nothing after this one.
+  end_of_run_records
   release_lock
   # After release_lock, never before: this is where the minutes of hook suite behind the closing
   # line are paid, and #181 measured what paying them under the lock does to the watch daemon.
@@ -9768,7 +9780,8 @@ publish_applied_marker(){
 }
 
 fetch_state_refs(){
-  git -C "$SYNC_REPO" fetch -q --force origin "$STATE_REF_PREFIX/*:$STATE_REF_PREFIX/*" 2>/dev/null || true
+  # verify reads these without the lock, so this writes no FETCH_HEAD (fetch_shared_branch says why).
+  git -C "$SYNC_REPO" fetch -q --force --no-write-fetch-head origin "$STATE_REF_PREFIX/*:$STATE_REF_PREFIX/*" 2>/dev/null || true
 }
 
 # The top-level rule files are append-only lists: a lesson, a rule, one entry per
@@ -11859,6 +11872,15 @@ report_set_aside(){   # $1 = why they were set aside, a clause
   return 0
 }
 
+# Fetches the shared branch into refs/remotes/origin/<branch> and writes no FETCH_HEAD. Every receive
+# rebases or fast forwards onto that ref by name and none runs git pull, which takes what to combine
+# from FETCH_HEAD and branch.<name>.merge: another fetch in the clone, or a second entry there, gives
+# it a second branch and git stops with "Cannot rebase onto multiple branches". Callers report a
+# failure as the shared repo not being reached; git's own words are on stderr.
+fetch_shared_branch(){   # $1 = the branch
+  git -C "$SYNC_REPO" fetch -q --no-write-fetch-head origin "+refs/heads/$1:refs/remotes/origin/$1"
+}
+
 # The receiving half of a pull, with git's answer READ rather than discarded.
 #
 # `--ff-only` stays: refusing to invent a merge is the correct behaviour. What was wrong was that
@@ -11874,17 +11896,6 @@ report_set_aside(){   # $1 = why they were set aside, a clause
 # cannot resolve by design, so the message has to name what does, #80), or git refused for a reason
 # only git can describe. The last one quotes git rather than guessing, because a cause asserted
 # from a state is confidently wrong when it is wrong, and #52 was exactly that.
-#
-# Every receive takes in refs/remotes/origin/<branch> by that name and never runs git pull
-# (claude-config#4986). A pull takes what to combine from FETCH_HEAD, which every fetch in the clone
-# rewrites, so a fetch running at the same moment (a status, a run's exit after it let go of the
-# lock) leaves a second line there and git stops with "Cannot rebase onto multiple branches"; a
-# bare pull also takes it from branch.<name>.merge, where a second entry does the same. This fetch
-# is the one the pull made, named outright, and it leaves FETCH_HEAD alone, so it cannot do the
-# same to anybody else's pull in this clone either.
-fetch_shared_branch(){   # $1 = the branch -> git's own words on stderr when it fails
-  git -C "$SYNC_REPO" fetch -q --no-write-fetch-head origin "+refs/heads/$1:refs/remotes/origin/$1"
-}
 pull_from_repo_or_die(){
   local branch ahead behind err
   local pending="" incoming="" in_both="" clashing="" outside="" p set_aside=0
@@ -11983,10 +11994,15 @@ pull_from_repo_or_die(){
       report_set_aside "The shared repo has changed the same files, and this pull receives them"
     fi
   fi
-  if ! err="$(fetch_shared_branch "$branch" 2>&1 && git -C "$SYNC_REPO" merge --ff-only -q "refs/remotes/origin/$branch" 2>&1)"; then
+  local changed="nothing on this Mac was changed"
+  [ "$set_aside" -eq 0 ] || changed="the edits named above were set aside, and nothing else on this Mac was changed"
+  if ! err="$(fetch_shared_branch "$branch" 2>&1)"; then
+    die_transient "could not reach the shared repo to take in its head, so NOTHING was received and $changed. git said: ${err:-<no output>}"
+  fi
+  if ! err="$(git -C "$SYNC_REPO" merge --ff-only -q "refs/remotes/origin/$branch" 2>&1)"; then
     # What stands in the way, named from what was measured above, so the reader is not left to work
     # out from git's words alone whose edits these are and what clears them (claude-config#947).
-    local in_way="" changed="nothing on this Mac was changed"
+    local in_way=""
     if [ -n "$outside" ]; then
       in_way=" The files in the way include uncommitted edits in $SYNC_REPO OUTSIDE the payload, which nothing in claude-sync writes, so they are somebody's own work on the repository: $(printf '%s' "$outside" | tr '\n' ' ' | sed 's/ $//'). Commit or discard them there, then pull again."
       if [ -n "$clashing" ]; then
@@ -11996,7 +12012,6 @@ pull_from_repo_or_die(){
     if [ -n "${left_in_way:-}" ]; then
       in_way="$in_way The files in the way include staged copies this pull left where they were, because each name holds a line break, as said above: $left_in_way. Rename each in this Mac's config so its name holds no line break, send, then pull again."
     fi
-    [ "$set_aside" -eq 0 ] || changed="the edits named above were set aside, and nothing else on this Mac was changed"
     die "git refused to fast-forward this Mac onto the shared repo, so NOTHING was received and $changed. The two sides have not diverged ($(commits_in_words "$ahead") here the repo has not seen, $(commits_in_words "$behind") there), so this is git's own refusal: ${err:-<no output>}${in_way}"
   fi
   return 0
@@ -14179,13 +14194,16 @@ do_sync(){
       # KEEPS it on a conflicted one. See the check after the pull for why that matters.
       stash_before="$(git -C "$SYNC_REPO" stash list 2>/dev/null | wc -l | tr -d ' ')"
       # With a target, a rebase onto it, which leaves the shared head out. Without one, a rebase onto
-      # the shared head, fetched and named outright rather than pulled (fetch_shared_branch says why).
-      # --fork-point is how the pull chose which commits to replay, from the same ref's reflog.
+      # the shared head, fetched and named (fetch_shared_branch says why). --fork-point picks the
+      # commits to replay from that ref's reflog, as git pull --rebase does.
       local pull_rc=0
       if [ -n "$target" ]; then
         pull_err="$(git -C "$SYNC_REPO" "${SYNC_GIT_IDENTITY[@]}" rebase --autostash -q "$target" 2>&1)" || pull_rc=$?
       else
-        pull_err="$(fetch_shared_branch "$branch" 2>&1 && git -C "$SYNC_REPO" "${SYNC_GIT_IDENTITY[@]}" rebase --autostash -q --fork-point "refs/remotes/origin/$branch" 2>&1)" || pull_rc=$?
+        if ! pull_err="$(fetch_shared_branch "$branch" 2>&1)"; then
+          die_transient "could not reach the shared repo to take in its head, so nothing was received this time. git said: ${pull_err:-<no output>}"
+        fi
+        pull_err="$(git -C "$SYNC_REPO" "${SYNC_GIT_IDENTITY[@]}" rebase --autostash -q --fork-point "refs/remotes/origin/$branch" 2>&1)" || pull_rc=$?
       fi
       if [ "$pull_rc" -ne 0 ]; then
         # Which failure this is, decided from git's own STATE rather than from the words
@@ -15545,9 +15563,6 @@ clear_behind_skips(){ rm -f "$BEHIND_SKIPS_FILE" 2>/dev/null || true; }
 # clear it without any of them having to remember to (L78, L370). A count nothing clears stops
 # being a measurement and becomes a standing accusation that only grows (L344).
 clear_behind_skips_if_caught_up(){
-  # Only while this run holds the lock, since the question fetches; the trap's call after with_lock
-  # has let go is the one left out (claude-config#4986).
-  [ "${LOCK_HELD:-0}" = 1 ] || return 0
   [ -f "$BEHIND_SKIPS_FILE" ] || return 0
   have_git || return 0
   unapplied_remote_changes || clear_behind_skips
