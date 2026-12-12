@@ -91,7 +91,10 @@ lacks "... and no longer as a known gap" "gap node-file-time" "$reads"
 # one passes on both. The stand in runner reports the first two failed, as run-all-tests.sh does.
 R="$WORK/repo"; mkdir -p "$R/a" "$R/b"
 printf '#!/usr/bin/env bash\necho "FAIL: broken on any clock"\nexit 1\n' > "$R/a/test-always.sh"
-printf '#!/usr/bin/env bash\nif [ -n "${FAKETIME:-}" ] || [ -n "${LD_PRELOAD:-}" ]; then echo "FAIL: tied to the date"; exit 1; fi\nexit 0\n' > "$R/b/test-dated.sh"
+# Tied to the date: fails on a moved clock, and passes with the preload at the real clock (+0).
+printf '#!/usr/bin/env bash\necho "${FAKETIME:-}|${LD_PRELOAD:-}" >> "%s/dated-runs"\ncase "${FAKETIME:-}" in ""|+0) exit 0 ;; esac\necho "FAIL: tied to the date"\nexit 1\n' "$WORK" > "$R/b/test-dated.sh"
+# Fails on the preload itself, as a processor time check does on its cost, whatever the clock reads.
+printf '#!/usr/bin/env bash\necho "${FAKETIME:-}|${LD_PRELOAD:-}" >> "%s/preload-runs"\nif [ -n "${LD_PRELOAD:-}" ]; then echo "FAIL: dearer under the preload"; exit 1; fi\nexit 0\n' "$WORK" > "$R/b/test-preload.sh"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$R/b/test-fine.sh"
 git -C "$R" init -q && git -C "$R" add -A
 READER="$WORK/reader.sh"
@@ -174,13 +177,15 @@ has "... naming it as stopped at its time limit, not as failed" "test-slow.sh (b
 has "... while a suite that failed is still judged at the real clock" "test-dated.sh (b/test-dated.sh): fails with the clock a year ahead and passes at the real clock, so it is tied to the date" "$summary"
 has "... the cost ceiling named as the suites over it, never as a missing file" "the cost ceiling: b/test-fine.sh took 1300s, over the 1200s ceiling" "$summary"
 lacks "... and never looked for as a file" "suite-cost-ceiling: failed" "$summary"
-has "... and the real clock rerun runs with the suite's own limits, not the raised one" "test-walls.sh (b/test-walls.sh): fails with the clock a year ahead and passes at the real clock" "$summary"
+# It fails under the preload on any clock, so it reaches the rerun without the preload, which must
+# also run without the limits the run raised.
+has "... and the real clock rerun runs with the suite's own limits, not the raised one" "test-walls.sh (b/test-walls.sh): fails with the clock a year ahead and with the preload at the real clock too, and passes without the preload" "$summary"
 
 # ---- the real clock rerun runs a suite without this run's own settings ----
 # run-all-tests.sh takes the settings that belong to its own run out of the environment before any
 # suite starts, so the rerun does too: a suite that starts the runner on a fixture tree would
 # otherwise refuse the part it inherits, on any clock, and be named as failing there too.
-printf '#!/usr/bin/env bash\n[ -z "${LD_PRELOAD:-}" ] || exit 1\nfor v in HOOK_TESTS_PART HOOK_TESTS_PARTS HOOK_TESTS_DEALT HOOK_TESTS_RESULTS HOOK_TESTS_BEGUN_FILE HOOK_TESTS_UNMEASURED_FILE; do [ -z "${!v:-}" ] || { echo "FAIL: inherited $v"; exit 1; }; done\nexit 0\n' > "$R/b/test-parted.sh"
+printf '#!/usr/bin/env bash\ncase "${FAKETIME:-}" in ""|+0) ;; *) exit 1 ;; esac\nfor v in HOOK_TESTS_PART HOOK_TESTS_PARTS HOOK_TESTS_DEALT HOOK_TESTS_RESULTS HOOK_TESTS_BEGUN_FILE HOOK_TESTS_UNMEASURED_FILE; do [ -z "${!v:-}" ] || { echo "FAIL: inherited $v"; exit 1; }; done\nexit 0\n' > "$R/b/test-parted.sh"
 git -C "$R" add -A
 PARTED="$WORK/parted.sh"
 printf '#!/usr/bin/env bash\necho "1 of 1 SUITES FAILED: test-parted.sh"\nexit 1\n' > "$PARTED"
@@ -197,7 +202,7 @@ has "... and so is a named suite's" "test-parted.sh (b/test-parted.sh): fails wi
 # check quoting any of them, or a fixture's line naming another suite, is a failure.
 cat > "$R/b/test-quotes.sh" <<'EOF'
 #!/usr/bin/env bash
-[ -n "${LD_PRELOAD:-}" ] || exit 0
+case "${FAKETIME:-}" in ""|+0) exit 0 ;; esac
 echo "FAIL: #1901 a suite stopped at its wall clock is named (got: FAIL: test-x.sh ran past its own wall clock of 60s and was stopped (SUITE_WALL_TIMEOUT).)"
 echo "STOPPED, UNMEASURED: test-other.sh ran past its own wall clock of 600s and was stopped, at a load average of 30.12"
 echo "  out: test suite: TIMED OUT: 4s of wall clock, still inside section: == push =="
@@ -206,19 +211,19 @@ exit 1
 EOF
 cat > "$R/b/test-own-stop.sh" <<'EOF'
 #!/usr/bin/env bash
-[ -n "${LD_PRELOAD:-}" ] || { : > "$STOP_RERUN"; exit 0; }
+case "${FAKETIME:-}" in ""|+0) : > "$STOP_RERUN"; exit 0 ;; esac
 echo "STOPPED, UNMEASURED: test-own-stop.sh ran past its own wall clock of 2400s and was stopped, at a load average of 30.12"
 exit 1
 EOF
 cat > "$R/b/test-hangs.sh" <<'EOF'
 #!/usr/bin/env bash
-[ -n "${LD_PRELOAD:-}" ] || { : > "$STOP_RERUN"; exit 0; }
+case "${FAKETIME:-}" in ""|+0) : > "$STOP_RERUN"; exit 0 ;; esac
 echo "test suite: TIMED OUT: no progress for 480s, still inside section: == push ==" >&2
 exit 1
 EOF
 cat > "$R/b/test-grown.sh" <<'EOF'
 #!/usr/bin/env bash
-[ -n "${LD_PRELOAD:-}" ] || { : > "$STOP_RERUN"; exit 0; }
+case "${FAKETIME:-}" in ""|+0) : > "$STOP_RERUN"; exit 0 ;; esac
 echo "FAIL: test suite: this run took 1000s of wall clock against a 1800s deadline, which is less than twice it, and 900s of that was the suite's own work. It has grown into its own deadline rather than waited on a busy machine." >&2
 exit 1
 EOF
@@ -237,8 +242,8 @@ QUOTES="$WORK/quotes.sh"
 cat > "$QUOTES" <<'EOF'
 #!/usr/bin/env bash
 mkdir -p "$HOOK_TESTS_RESULTS"
-LD_PRELOAD=x bash "$SHIFTED_CLOCK_ROOT/b/test-quotes.sh" > "$HOOK_TESTS_RESULTS/b%2Ftest-quotes.sh.out" 2>&1
-LD_PRELOAD=x bash "$SHIFTED_CLOCK_ROOT/b/test-own-stop.sh" > "$HOOK_TESTS_RESULTS/b%2Ftest-own-stop.sh.out" 2>&1
+FAKETIME=+365d bash "$SHIFTED_CLOCK_ROOT/b/test-quotes.sh" > "$HOOK_TESTS_RESULTS/b%2Ftest-quotes.sh.out" 2>&1
+FAKETIME=+365d bash "$SHIFTED_CLOCK_ROOT/b/test-own-stop.sh" > "$HOOK_TESTS_RESULTS/b%2Ftest-own-stop.sh.out" 2>&1
 echo "2 of 2 SUITES FAILED: test-quotes.sh test-own-stop.sh"
 exit 1
 EOF
@@ -373,6 +378,21 @@ rm -f "$WORK/seen"
 suites SHIFTED_CLOCK_READER="$BADREADER"
 exits "a probe that finds a clock not shifted fails named suites too" 1 "$rc" "$out"
 [ ! -e "$WORK/seen" ] && ok || bad "... before any of them runs"
+# A suite failed at the shift is run again at the real clock with the same preload (FAKETIME=+0)
+# before it is called tied to the date, and without the preload only when it fails there too, so a
+# failure the preload causes on any clock is never named as a date fault.
+: > "$WORK/summary"; rm -f "$WORK/dated-runs" "$WORK/preload-runs"
+SUITES=(b/test-dated.sh b/test-preload.sh)
+suites
+exits "named suites, one tied to the date and one to the preload, fail" 1 "$rc" "$out"
+summary="$(cat "$WORK/summary")"
+has "... the one that passes at the real clock under the preload is tied to the date" "test-dated.sh (b/test-dated.sh): fails with the clock a year ahead and passes at the real clock, so it is tied to the date" "$summary"
+has "... the one that fails under the preload at the real clock too, and passes without it, is named for the preload, not the date" "test-preload.sh (b/test-preload.sh): fails with the clock a year ahead and with the preload at the real clock too, and passes without the preload, so the preload, not the date, is what it fails on" "$summary"
+lacks "... and is never called tied to the date" "test-preload.sh (b/test-preload.sh): fails with the clock a year ahead and passes at the real clock" "$summary"
+[ "$(cat "$WORK/dated-runs" 2>/dev/null)" = "+365d|$WORK/fake.so"$'\n'"+0|$WORK/fake.so" ] && ok \
+  || bad "... the dated one ran at the shift, then at the real clock under the same preload, and no more" "$(cat "$WORK/dated-runs" 2>&1)"
+[ "$(cat "$WORK/preload-runs" 2>/dev/null)" = "+365d|$WORK/fake.so"$'\n'"+0|$WORK/fake.so"$'\n'"|" ] && ok \
+  || bad "... the other at the shift, under the preload at the real clock, then with no preload at all" "$(cat "$WORK/preload-runs" 2>&1)"
 SUITES=(b/test-sees.sh b/test-gone.sh)
 rm -f "$WORK/seen"
 suites

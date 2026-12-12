@@ -311,6 +311,10 @@ shift_setup(){
   # shifted run, and without the settings that were the run's own.
   # The run's own are taken out by suite_isolation_unset_run_own, in the rerun's subshell.
   REAL_CLOCK=(env -u LD_PRELOAD -u FAKETIME -u FAKETIME_DONT_FAKE_MONOTONIC -u FAKE_UTIME -u SUITE_WALL_TIMEOUT -u SUITE_WALL_SCALE)
+  # The real clock with the same preload loaded (libfaketime moving it by nothing), and the wall
+  # limit the run raised for the preload's slowdown: what a suite fails on here is the preload's,
+  # since only the clock differs from the shifted run.
+  PRELOAD_REAL=(env LD_PRELOAD="$lib" FAKETIME=+0 FAKETIME_DONT_FAKE_MONOTONIC=1 FAKE_UTIME=1 CLOCK_SHIFT_SECONDS=0)
 }
 
 # preload_loads: starts each confined program (SHIFTED_CLOCK_CONFINED in place of CONFINED_PROGRAMS,
@@ -373,8 +377,10 @@ probe_shift(){
 
 # judge_failed <name> <path> <stopped 0|1> <rerun number>: the summary line for one suite that did
 # not pass at the shift. Stopped at its time limit it is named so and never run again, since a pass at
-# the real clock says nothing about a limit; otherwise it is run again at the real clock, up to
-# MAX_RERUNS a run.
+# the real clock says nothing about a limit; otherwise it is run again at the real clock under the
+# same preload, and, failing there too, without the preload, up to MAX_RERUNS suites a run. Only a
+# pass under the preload at the real clock names the date: a suite failing on the preload's own
+# cost, as a processor time check can, is named for the preload.
 judge_failed(){
   local name="$1" path="$2" stopped="$3" n="$4" out_rc
   if [ "$stopped" -eq 1 ]; then
@@ -385,10 +391,19 @@ judge_failed(){
     summary "- $name ($path): failed with the clock $WORDS, and was not run again, past the first $MAX_RERUNS"
     return 0
   fi
-  (cd "$ROOT" && suite_isolation_unset_run_own && "${REAL_CLOCK[@]}" bash "$path") > /dev/null 2>&1
+  # First at the real clock under the same preload, so a pass there names the date and nothing else;
+  # a suite that fails there too is run without the preload, which says whether the preload (its
+  # cost, or a program it changes) is what it fails on, or whether it fails on any clock.
+  (cd "$ROOT" && suite_isolation_unset_run_own && "${PRELOAD_REAL[@]}" bash "$path") > /dev/null 2>&1
   out_rc=$?
   if [ "$out_rc" -eq 0 ]; then
     summary "- $name ($path): fails with the clock $WORDS and passes at the real clock, so it is tied to the date"
+    return 0
+  fi
+  (cd "$ROOT" && suite_isolation_unset_run_own && "${REAL_CLOCK[@]}" bash "$path") > /dev/null 2>&1
+  out_rc=$?
+  if [ "$out_rc" -eq 0 ]; then
+    summary "- $name ($path): fails with the clock $WORDS and with the preload at the real clock too, and passes without the preload, so the preload, not the date, is what it fails on"
   else
     summary "- $name ($path): fails at the real clock too, so this run says nothing about its clock (it exited $out_rc)"
   fi
