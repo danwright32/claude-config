@@ -414,6 +414,8 @@ check "#5036 and a name listed as a plain pipe does not pass an unheld one" "pay
   printf 'unheld\tpayload/hooks/test-words.sh\twaits\t\n'
   printf 'kept\tpayload/hooks/test-words.sh\twaits\ta kind that is not one\n'
   printf 'raw\tpayload/hooks/test-words.sh\tunlisted\n'
+  printf 'raw\tpayload/hooks/test-words.sh\t%s\tthe word itself where a pipe is named\n' "$_MK"
+  printf 'unheld\tpayload/hooks/test-words.sh\t%s\tthe option itself where a pipe is named\n' "$_UH"
 } > "$P/list-stale.tsv"
 found="$(printf '%s\n' "$WORDS" | python3 "$SCAN" --root "$P" --list "$P/list-stale.tsv")"; rc=$?
 check_eq "#5036 a list with an entry nothing answers to fails the scan" "1" "$rc"
@@ -422,6 +424,8 @@ check "#5036 and the entry whose file is not there" "list-stale.tsv:7: names a p
 check "#5036 and an entry with no reason" "list-stale.tsv:8: is not an entry" "$found"
 check "#5036 and an entry of no known kind" "list-stale.tsv:9: is not an entry" "$found"
 check "#5036 and an entry cut short, which passes nothing" "list-stale.tsv:10: is not an entry" "$found"
+check "#5036 and an entry that names the word itself as its pipe, which would pass every such line of the file" "list-stale.tsv:11: is not an entry" "$found"
+check "#5036 and an entry that names the option itself as its pipe" "list-stale.tsv:12: is not an entry" "$found"
 check "#5036 so the line it would have named is still refused" "payload/hooks/test-words.sh:3: the word that makes a pipe" "$found"
 found="$(printf '%s\n' "$WORDS" | python3 "$SCAN" --root "$P" --list "$P/no-such-list.tsv" 2>&1)"; rc=$?
 check_eq "#5036 a list that cannot be read exits 2" "2" "$rc"

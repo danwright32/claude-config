@@ -38,8 +38,10 @@ for that is keep every pipe inside the helper:
 THE LIST, lib/fifo-gate-exceptions.tsv beside this file (--list names another): one pipe to a line,
 `<kind><TAB><file><TAB><pipe><TAB><reason>`, where kind is raw (made without the helper) or unheld,
 file is the path from --root, and pipe is the pipe's name as the line that makes it writes it. A
-line of the list that is not such an entry is a finding. So is an entry whose file is not there or
-has no line naming its pipe any longer, so the list cannot outlive what it excuses.
+line that gives the word or the option itself as its pipe is no entry, since it would name every
+such line of the file. A line of the list that is not an entry is a finding. So is an entry whose
+file is not there or has no line naming its pipe any longer, so the list cannot outlive what it
+excuses.
 
 WHAT IT CANNOT SEE, said so it is not taken for coverage (L400, L564): the word put together from
 parts, as the suite testing this scan does to write its probes; a pipe made another way (os.mknod,
@@ -289,7 +291,8 @@ def read_list(path):
             if not line.strip() or line.lstrip().startswith('#'):
                 continue
             parts = [p.strip() for p in line.split('\t')]
-            if len(parts) != 4 or parts[0] not in KINDS or not all(parts):
+            # The word or the option given as the pipe would name every such line of the file.
+            if len(parts) != 4 or parts[0] not in KINDS or not all(parts) or parts[2] in (MAKES, UNHELD):
                 bad.append(n)
                 continue
             entries.append({'n': n, 'kind': parts[0], 'file': parts[1], 'pipe': parts[2], 'used': False})
