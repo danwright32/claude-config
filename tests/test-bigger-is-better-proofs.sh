@@ -79,7 +79,7 @@ MOD="${BIB_PROOFS_MOD:-$ROOT/payload/mods/bigger-is-better}"
 
 # The guard's own rule for a system temp folder (hooks/watcher.ts TEMP), which the proofs' own
 # repositories must stand outside.
-in_temp() { printf '%s' "$1" | grep -Eq '^(/private)?/(tmp|var/tmp|var/folders/[^/]+/[^/]+/T)(/|$)'; }
+in_temp() { local re='^(/private)?/(tmp|var/tmp|var/folders/[^/]+/[^/]+/T)(/|$)'; [[ $1 =~ $re ]]; }
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/claude-config"
 in_temp "$CACHE" && unmeasured "$CACHE is under a system temp folder, where the guard refuses no change"
 mkdir -p "$CACHE" || unmeasured "$CACHE could not be made"
@@ -115,15 +115,20 @@ hang_wait '[ -s "$TEMP/model.port" ]'
 [ -s "$TEMP/model.port" ] || unmeasured "the stand in model did not start within ${HANG_S}s"
 
 echo "Proving on Claude Code $VERSION: one headless session a proof, a stand in model and a ${HANG_S}s deadline each."
+# Read whole before the loop, so the script is a child this shell waits for (#2040).
+proofs_out="$(BIB_PROOFS_TEMP="$TEMP/repositories" python3 "$DIR/bigger-is-better-proofs.py" "$WORK" "$TEMP/mods" "$CLAUDE_BIN" "$(cat "$TEMP/model.port")" "$HANG_S" "$TEMP/offer.json" "$@" 2>&1)"
 while IFS= read -r line; do
   case "$line" in
+    '') ;;
     'ok: '*) pass=$((pass + 1)); echo "$line" ;;
     'FAIL: '*) fail=$((fail + 1)); echo "$line" ;;
     'UNMEASURED: '*) echo "SUITE-PART-UNMEASURED ${line#UNMEASURED: } on Claude Code $VERSION" ;;
     'PROOFS '*) counted="$line" ;;
     *) echo "$line" ;;
   esac
-done < <(BIB_PROOFS_TEMP="$TEMP/repositories" python3 "$DIR/bigger-is-better-proofs.py" "$WORK" "$TEMP/mods" "$CLAUDE_BIN" "$(cat "$TEMP/model.port")" "$HANG_S" "$TEMP/offer.json" "$@" 2>&1)
+done <<EOF
+$proofs_out
+EOF
 # A run the script did not finish printed no count: said as a failure, never as nothing failing.
 if [ "${counted:-}" != "PROOFS passed=$pass failed=$fail" ]; then
   echo "FAIL: the proofs ran to their end (the script counted '${counted:-nothing}', and this suite read $pass passed and $fail failed)"

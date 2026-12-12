@@ -1170,7 +1170,7 @@ test('a release whose question cannot be kept passes nothing: the stored questio
   expect(kinds(w.decisions())).toEqual(['offered'])
 })
 
-test('R9: a stored offer from an ended session is listed at the next session start once Dan is back, and not while he is away or nobody is at the prompt', KIT_SCOPE_LIVE, async ($, on) => {
+test('R9: a stored offer from an ended session is listed at the next session start once Dan is no longer asleep, and not while he is asleep or nobody is at the prompt', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await asleepWith($, on)
   await tool($, RELEASE, { offer: 'o1', path: FILE })
   wasBuilt(w)

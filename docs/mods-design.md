@@ -9485,8 +9485,10 @@ test bars below are measured and set by #4186.
   only` a file whose name does not end md, mdx, markdown, txt, rst or adoc is refused since
   #4185, with a `held` line saying `why: not-docs` (a `would-have-held` line where the session
   is asleep or switched off).
-- **The watcher runs once the call has returned.** Its one hook hears every tool call, hands the
-  call on, and after the answer is back schedules the judging with `$.clock.after(0, ...)`, so
+- **The watcher runs once the call has returned.** The mod's one `tool.call` hook is
+  `firstChange` in `first-change.ts`: it judges a call ahead of its run, hands it on, and gives
+  each answered call to the watcher's `heard`, which schedules the judging with
+  `$.clock.after(0, ...)`, so
   the call waits on nothing of the watcher's (how long after the answer a line is written is
   under [what was measured](#what-was-measured-of-passes-and-the-watcher)).
   Calls are judged one after another, in
@@ -9504,12 +9506,16 @@ test bars below are measured and set by #4186.
   git status and the changed and new files not already judged are logged as `unseen-change`, as
   [the watcher reads what a command changed](#the-watcher-reads-what-a-command-changed-4206)
   sets out. A first change with no pass that ran anyway (the session asleep or switched off, a
-  tool not known to write, a change no word of a command names) writes one
+  change let through while this Mac's baseline is seeded, which the hook ahead also logs as
+  `let-through` with `why: baseline-seeding`, a tool not known to write, a change no word of a
+  command names) writes one
   `would-have-held` line a session for a subject, a reason and a tool; one refused ahead of its
   run writes a `held` line in its place (#4185). When the watcher cannot
   judge a call it writes `unjudged` and says the guard's own failure to Dan, every time, and
   refuses nothing. On a Claude Code too old for the guard's passes each call still gets its
-  `unjudged` line and Dan is told once a session. Its catch is mod-kit's `watchesOnly`.
+  `unjudged` line and Dan is told once a session. The hook's catch, in
+  `first-change.ts`, ends in mod-kit's `cutCall`: a cut hook refuses a call the hook ahead judges and lets every other call go
+  on.
 - **What the watcher does not see**, each probe recorded under
   [what was measured](#what-was-measured-of-passes-and-the-watcher). As #4179 built it, the
   watcher saw neither a script handed no argument (`bash ../change.sh` appended to a tracked

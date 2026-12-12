@@ -165,10 +165,18 @@ const linesRef = { plugin: 'bigger-is-better', key: 'firstChange' } as const
 // Whether a line keyed `key` is new to this session, which then holds it. Kept apart from what the
 // watcher keeps: that is read and written back by one judgment at a time, and this hook runs beside
 // it. Where the list cannot be kept the line is written again, since a line written twice costs
-// less than one never written.
+// less than one never written. The list is kept under `lines`, and handed to the shared once a
+// session helper in the shape it reads, under `folders`.
 async function firstThisSession($: EngineInterface, key: string): Promise<boolean> {
   try {
-    const list: GoneList = { read: () => $.state.get(linesRef), write: (kept, version) => $.state.set(linesRef, kept, { ifVersion: version }) }
+    const list: GoneList = {
+      read: async () => {
+        const held = await $.state.get(linesRef)
+        const kept = typeof held.value === 'object' && held.value !== null ? (held.value as { session?: unknown; lines?: unknown }) : {}
+        return { value: { session: kept.session, folders: kept.lines }, version: held.version }
+      },
+      write: (kept, version) => $.state.set(linesRef, { session: kept.session, lines: kept.folders }, { ifVersion: version }),
+    }
     return await newlyGone(list, await $.session.id(), key)
   } catch {
     return true

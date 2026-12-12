@@ -58,12 +58,16 @@ test('R1: a first change with no pass is refused before it runs, in words that s
 
 test('a second refused change to the same branch is refused again, and its line is written once a session for a subject, a reason and a tool', KIT, async ($, on) => {
   const w = await app($, on)
+  let kept: { lines?: unknown[]; folders?: unknown } = {}
+  w.ctl.stateWritten = { key: 'firstChange', change: v => (kept = v as typeof kept) }
   expect((await edit(w, $)).deny).toBeDefined()
   expect((await edit(w, $, `${APP}/src/other.ts`)).deny).toBeDefined()
   expect(held(w)).toHaveLength(1)
   expect((await w.call($, 'Write', { file_path: FILE, content: 'a\n' })).deny).toBeDefined()
   expect(held(w).map(l => l.tool)).toEqual(['Edit', 'Write'])
   expect(w.reached).toEqual([])
+  expect(kept.lines).toHaveLength(1)
+  expect(kept.folders).toBeUndefined()
 })
 
 test('#3811: the refusal is drawn as mod-kit\'s blocked card for the call it refused, so an answer Dan gave another guard for that call is given back', KIT, async ($, on) => {
@@ -302,7 +306,7 @@ test('rule 3 reads the main working tree: a linked worktree under a temp folder 
   const w = await app($, on)
   w.trees['/tmp/side'] = onBranch('side', [], { gitdir: `${APP}/.git/worktrees/side` })
   expect((await edit(w, $, '/tmp/side/a.txt')).deny).toContain('which has no pass')
-  for (const main of ['/Users/dan/tmp/repo', '/var/folders/3z/g1qn46g5/C/cache/repo', '/tmpx/repo']) {
+  for (const main of ['/srv/work/tmp/repo','/var/folders/3z/g1qn46g5/C/cache/repo', '/tmpx/repo']) {
     w.trees[main] = onBranch('main', [], { main })
     expect((await edit(w, $, `${main}/a.txt`)).deny).toContain('which has no pass')
   }
@@ -552,10 +556,11 @@ test('on a Claude Code too old for passes every change is let through and Dan is
 
 // ---- The misread shapes of the record ----
 
-// What phase 3 recorded between 2026-12-02 and 2026-12-11 as would have held and should not be:
-// 97 lines, here by shape and labels only. Every repository, branch and file is invented. `lines`
-// is how many of the 97 had the shape, and `now` what the guard does with it: let through under the
-// rule named, or still held because none of the seven rules covers it.
+// The shapes of first change the guard's record showed as would have held when they should not,
+// here by shape and labels only, so each rule that lets one through is tested against a shape that
+// really occurred. Every repository, branch and file is invented. `lines` is how many recorded
+// lines had the shape, and `now` what the guard does with it: let through under the rule named, or
+// still held because no rule covers it.
 type Shape = { name: string; lines: number; root: string; tree: ReturnType<typeof onBranch>; tool: 'Edit' | 'Write' | 'Bash'; agent: boolean; now: 'reviewer-branch' | 'scratch-repository' | 'worktree-on-no-branch' | 'held' }
 const probeTree = onBranch('x', [], { ...DETACHED, gitdir: `${APP}/.git/worktrees/review-12-1` })
 const scratchTree = onBranch('main', [], { main: SCRATCH })

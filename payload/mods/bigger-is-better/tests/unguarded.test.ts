@@ -7,8 +7,8 @@ type On = Parameters<typeof world>[1]
 const FAILED = 'The bigger is better guard could not '
 const NOT_LOADED = 'The bigger is better guard is not loaded in '
 
-// A session as Claude Code's own record of it reads: the fields are the ones its file holds for a
-// session in a terminal (read from 11 records on 2026-12-12), and every value here is invented.
+// A session as Claude Code's own record of it reads, so the reader is tested against the fields a
+// real record of a session in a terminal holds. Every value here is invented.
 const record = (pid: number, sessionId: string, procStart: string, over: Record<string, unknown> = {}) => ({
   pid,
   sessionId,
